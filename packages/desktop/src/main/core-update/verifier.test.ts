@@ -1,5 +1,5 @@
 import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -338,6 +338,15 @@ describe("verifySlotFiles integrity", () => {
 		});
 		expect(okRes.ok).toBe(true);
 		if (okRes.ok) {
+			// Inject undeclared JS file under slot node_modules -> must fail closed
+			mkdirSync(join(okRes.slotDir, "node_modules", "ssh2"), { recursive: true });
+			writeFileSync(join(okRes.slotDir, "node_modules", "ssh2", "index.js"), "module.exports = {};\n");
+			const extraRes = verifySlotFiles(okRes.slotDir, manifest.files);
+			expect(extraRes.ok).toBe(false);
+			if (!extraRes.ok) expect(extraRes.reason).toContain("undeclared file");
+			rmSync(join(okRes.slotDir, "node_modules"), { recursive: true, force: true });
+			expect(verifySlotFiles(okRes.slotDir, manifest.files).ok).toBe(true);
+
 			writeFileSync(join(baseDir, "outside.txt"), "secret");
 			symlinkSync(join(baseDir, "outside.txt"), join(okRes.slotDir, "sneaky-link"));
 			expect(verifySlotFiles(okRes.slotDir, manifest.files).ok).toBe(false);

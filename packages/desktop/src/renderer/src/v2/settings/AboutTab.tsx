@@ -1,7 +1,6 @@
 import {
 	type AntigravityUpdateResult,
 	type AppInfo,
-	DEFAULT_DESKTOP_PREFS,
 	type DesktopPrefs,
 	normalizeDesktopPrefs,
 	type RuntimeEnvironmentStatus,
@@ -10,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { WordmarkLockup } from "../../components/ui/WordmarkLockup";
 import { useT } from "../../i18n";
+import { useDesktopPrefsStore } from "../../stores/desktop-prefs";
 import { pushToast } from "../../stores/toasts";
 import { useUpdateStore } from "../../stores/update";
 import { MetaTag, StatusChip, Switch, V2Button } from "../primitives";
@@ -278,7 +278,7 @@ function AntigravityRow({
 function useAboutTabState() {
 	const [info, setInfo] = useState<AppInfo | null>(null);
 	const [env, setEnv] = useState<RuntimeEnvironmentStatus | null>(null);
-	const [desktopPrefs, setDesktopPrefs] = useState<DesktopPrefs>(DEFAULT_DESKTOP_PREFS);
+	const desktopPrefs = useDesktopPrefsStore((s) => s.prefs);
 	const mountedRef = useRef(true);
 	const envSeqRef = useRef(0);
 
@@ -308,11 +308,11 @@ function useAboutTabState() {
 			void pi
 				.loadUiState()
 				.then((ui) => {
-					if (!cancelled) setDesktopPrefs(normalizeDesktopPrefs(ui?.desktop));
+					if (!cancelled && ui?.desktop) {
+						useDesktopPrefsStore.setState({ prefs: normalizeDesktopPrefs(ui.desktop) });
+					}
 				})
-				.catch(() => {
-					if (!cancelled) setDesktopPrefs(DEFAULT_DESKTOP_PREFS);
-				});
+				.catch(() => undefined);
 		}
 		void refreshEnv();
 		return () => {
@@ -321,18 +321,18 @@ function useAboutTabState() {
 		};
 	}, [refreshEnv]);
 
-	const toggleAutoRestart = useCallback(
-		(next: boolean) => {
-			const updated: DesktopPrefs = { ...desktopPrefs, autoRestartCoreUpdate: next };
-			setDesktopPrefs(updated);
-			const pi = getPi();
-			if (typeof pi.saveUiState !== "function") return;
-			void pi.saveUiState({ desktop: updated }).catch((error) => {
-				pushToast("error", "toast.uiStateSaveFailed", String((error as Error)?.message ?? error));
-			});
-		},
-		[desktopPrefs],
-	);
+	const toggleAutoRestart = useCallback((next: boolean) => {
+		const updated: DesktopPrefs = normalizeDesktopPrefs({
+			...useDesktopPrefsStore.getState().prefs,
+			autoRestartCoreUpdate: next,
+		});
+		useDesktopPrefsStore.setState({ prefs: updated });
+		const pi = getPi();
+		if (typeof pi.saveUiState !== "function") return;
+		void pi.saveUiState({ desktop: updated }).catch((error) => {
+			pushToast("error", "toast.uiStateSaveFailed", String((error as Error)?.message ?? error));
+		});
+	}, []);
 
 	return { info, env, desktopPrefs, refreshEnv, toggleAutoRestart };
 }

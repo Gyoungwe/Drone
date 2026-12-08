@@ -148,4 +148,14 @@ describe("core-update build -> verify -> stage -> selectBootSlot round-trip", ()
 			rmSync(tmp, { recursive: true, force: true });
 		}
 	});
+
+	it("ensures built desktop out/main/index.js and out/main/core.js have zero shared ./chunks/ coupling", () => {
+		const mainOutDir = join(REPO_ROOT, "packages/desktop/out/main");
+		const corePath = join(mainOutDir, "core.js");
+		const indexPath = join(mainOutDir, "index.js");
+		if (!existsSync(corePath) || !existsSync(indexPath)) return;
+		expect(existsSync(join(mainOutDir, "chunks"))).toBe(false);
+		expect(readFileSync(corePath, "utf8")).not.toMatch(/from\s*["']\.\/chunks\//);
+		expect(readFileSync(indexPath, "utf8")).not.toMatch(/from\s*["']\.\/chunks\//);
+	});
 });

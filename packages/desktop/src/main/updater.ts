@@ -175,7 +175,17 @@ export async function initUpdater(options?: InitUpdaterOptions): Promise<void> {
  */
 export async function checkForUpdates(options?: { silent?: boolean }): Promise<void> {
 	if (!app.isPackaged) return;
-	if (state.stagedCoreVersion) return;
+	if (state.stagedCoreVersion) {
+		if (!options?.silent) {
+			emit({
+				phase: "downloaded",
+				version: state.stagedCoreVersion,
+				kind: "core",
+				autoRestartPending: currentDesktopPrefs().autoRestartCoreUpdate,
+			});
+		}
+		return;
+	}
 	if (!options?.silent) emit({ phase: "checking" });
 
 	if (state.coreClient) {
@@ -190,7 +200,8 @@ export async function checkForUpdates(options?: { silent?: boolean }): Promise<v
 				kind: "core",
 				autoRestartPending: res.autoRestartPending,
 			});
-			state.idleRelaunch?.arm(res.version);
+			if (res.autoRestartPending) state.idleRelaunch?.arm(res.version);
+			else state.idleRelaunch?.disarm();
 			return;
 		}
 		if (res.outcome === "up-to-date") {
@@ -281,5 +292,22 @@ export function disposeUpdater(): void {
 	if (state.periodicTimer !== null) {
 		clearInterval(state.periodicTimer);
 		state.periodicTimer = null;
+	}
+}
+
+/** 同步“核心更新空闲自动重启”偏好：关闭时立刻停止轮询定时器（保留磁盘 trial 槽供下次重开生效），重开时恢复 */
+export function syncAutoRestartCoreUpdate(enabled: boolean): void {
+	if (!enabled) {
+		state.idleRelaunch?.disarm();
+	} else if (state.stagedCoreVersion) {
+		state.idleRelaunch?.arm(state.stagedCoreVersion);
+	}
+	if (state.stagedCoreVersion) {
+		emit({
+			phase: "downloaded",
+			version: state.stagedCoreVersion,
+			kind: "core",
+			autoRestartPending: enabled,
+		});
 	}
 }

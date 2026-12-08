@@ -198,6 +198,8 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 		assert.equal(parsed.version, "0.39.2");
 		assert.equal(parsed.seq, 39002);
 		assert.ok(existsSync(join(outDir, "drone-core-0.39.2.tgz")));
+		const cliManifest = JSON.parse(readFileSync(join(outDir, "core-manifest.json"), "utf8"));
+		assert.equal(cliManifest.minShellVersion, "0.39.1");
 
 		assert.throws(
 			() =>
@@ -209,6 +211,23 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 					privateKeyPem: "",
 				}),
 			/Missing signing key/,
+		);
+
+		// Fail closed if main/core.js references shared ./chunks/*
+		writeFileSync(
+			join(inputs.desktopOutDir, "main/core.js"),
+			'import { x } from "./chunks/slots-abc.js"; export async function bootDroneCore() { return x; }\n',
+		);
+		assert.throws(
+			() =>
+				buildCoreUpdate({
+					...inputs,
+					outDir: join(tmp, "chunk-fail"),
+					version: "0.39.2",
+					shellAbi: "electron-45-abi-150-ssh2-1.17.0",
+					dryRunEphemeralKey: true,
+				}),
+			/shared \.\/chunks\//,
 		);
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });

@@ -266,12 +266,14 @@ export function selectBootSlot(baseDir: string, opts: SelectBootSlotOptions): Bo
 
 	if (semverGte(opts.shellVersion, state.current.version)) {
 		const keepLkg = state.lastKnownGood && !semverGte(opts.shellVersion, state.lastKnownGood.version);
-		writeActiveCoreStateAtomic(baseDir, {
+		const resetState: ActiveCoreState = {
 			...state,
 			shellVersionAtInstall: opts.shellVersion,
 			current: null,
 			lastKnownGood: keepLkg ? state.lastKnownGood : null,
-		});
+		};
+		writeActiveCoreStateAtomic(baseDir, resetState);
+		garbageCollectSlots(baseDir, resetState);
 		return { source: "builtin", reason: "shell-upgraded" };
 	}
 

@@ -17,6 +17,7 @@ const PERMISSIONS_MUTATIONS = new Set([
 /** 权限与项目信任 IPC：所有写/应答操作经主帧守卫。 */
 export function registerPermissionSettingsIpc(
 	services: Pick<BackendServices, "sessions" | "permissions" | "approvals">,
+	onTrustResponded?: (requestId: string) => void,
 ): void {
 	const { sessions: backend, permissions, approvals } = services;
 	const implementation: ContractImplementation<typeof PermissionsContract> = {
@@ -31,7 +32,10 @@ export function registerPermissionSettingsIpc(
 		contextManagerSetMode: (mode) => backend.setContextManagerMode(mode),
 		channelWatchGetConfig: () => backend.getChannelWatchConfig(),
 		channelWatchSetEnabled: (enabled) => backend.setChannelWatchEnabled(enabled),
-		respondTrust: (requestId, answer) => backend.respondTrust(requestId, answer),
+		respondTrust: (requestId, answer) => {
+			onTrustResponded?.(requestId);
+			return backend.respondTrust(requestId, answer);
+		},
 		// 信任只读查询与补救：改信任只能经 trustReview 弹出的信任窗，由用户作答
 		trustGet: async (cwd) => backend.getProjectTrust(cwd),
 		trustReview: (cwd) => backend.reviewProjectTrust(cwd),

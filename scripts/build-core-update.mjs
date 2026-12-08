@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_MIN_SHELL_VERSION = "0.39.1";
 const TAR_BLOCK = 512;
 const FORBIDDEN_EXTS = ".node .dylib .so .dll .exe .framework .app .ps1 .bat .cmd .com .msi .pkg .dmg".split(
 	" ",
@@ -201,8 +202,14 @@ function resolveSigningKey(opts) {
 
 function collectCoreEntries(cfg) {
 	const entries = new Map();
+	if (existsSync(join(cfg.desktopOutDir, "main/chunks"))) {
+		throw new Error("main/chunks must not exist: core.js must be self-contained");
+	}
 	for (const rel of ["main/core.js", "preload/index.cjs", "preload/pdf-render.cjs"]) {
 		collectFileEntry(entries, rel, join(cfg.desktopOutDir, rel));
+	}
+	if (/from\s*["']\.\/chunks\//.test(entries.get("main/core.js")?.toString("utf8") ?? "")) {
+		throw new Error("main/core.js imports shared ./chunks/* and cannot run standalone");
 	}
 	walkIntoEntries(entries, join(cfg.desktopOutDir, "renderer"), "renderer", {
 		skipFile: (n) => n.endsWith(".map"),
@@ -245,13 +252,15 @@ function resolveBuildConfig(rawOpts) {
 	if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error(`Invalid seq: ${seq}`);
 	if (!Number.isFinite(ttlDays) || ttlDays <= 0) throw new Error(`Invalid ttlDays: ${ttlDays}`);
 	const p = (v, fallback) => resolve(v ?? join(repoRoot, fallback));
+	const minShell =
+		typeof desktopPkg.droneMinShellVersion === "string" ? desktopPkg.droneMinShellVersion.trim() : "";
 	return {
 		repoRoot,
 		version,
 		seq,
 		ttlDays,
 		keyId: rawOpts.keyId ?? "v1",
-		minShellVersion: rawOpts.minShellVersion ?? desktopPkg.version,
+		minShellVersion: rawOpts.minShellVersion ?? (minShell || DEFAULT_MIN_SHELL_VERSION),
 		shellAbi: rawOpts.shellAbi ?? computeRepoShellAbi(repoRoot),
 		outDir: p(rawOpts.outDir, "packages/desktop/dist/core-update"),
 		desktopOutDir: p(rawOpts.desktopOutDir, "packages/desktop/out"),

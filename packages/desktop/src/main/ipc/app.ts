@@ -36,7 +36,7 @@ import {
 import { previewSkillUrl } from "../skill-repository-sources";
 import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
-import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
+import { checkForUpdates, downloadUpdate, installUpdate, syncAutoRestartCoreUpdate } from "../updater";
 import { getAppWindows } from "../window";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
@@ -263,7 +263,10 @@ export function registerAppIpc(
 			if (state.theme) nativeTheme.themeSource = state.theme;
 			// UI language → reply-language rule for new/reloaded sessions and localized host strings.
 			if (state.language) setReplyLanguage(state.language);
-			if (state.desktop) applyDesktopPrefs(state.desktop, electronDesktopHost, app.isPackaged);
+			if (state.desktop) {
+				const applied = applyDesktopPrefs(state.desktop, electronDesktopHost, app.isPackaged);
+				syncAutoRestartCoreUpdate(applied.autoRestartCoreUpdate);
+			}
 			return saveUiState(state as Partial<UiState>);
 		},
 		pickBackgroundImage: () => pickBackgroundImage(getAppWindows()[0]),

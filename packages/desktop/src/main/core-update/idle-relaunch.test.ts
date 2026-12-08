@@ -79,3 +79,30 @@ describe("createIdleRelaunchController", () => {
 		ctrl.disarm();
 	});
 });
+
+describe("createIdleRelaunchController disarm", () => {
+	it("immediately clears its polling timer on disarm and stops probing", () => {
+		vi.useFakeTimers();
+		try {
+			const isBusy = vi.fn(() => false);
+			const relaunchAndQuit = vi.fn();
+			const ctrl = createIdleRelaunchController({
+				isEnabled: () => true,
+				isBusy,
+				getSystemIdleSeconds: () => 120,
+				relaunchAndQuit,
+				pollIntervalMs: 15_000,
+				minIdleSeconds: 30,
+				gracePeriodMs: 30_000,
+			});
+			ctrl.arm("0.39.2");
+			ctrl.disarm();
+			expect(ctrl.isArmed()).toBe(false);
+			vi.advanceTimersByTime(120_000);
+			expect(isBusy).not.toHaveBeenCalled();
+			expect(relaunchAndQuit).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});

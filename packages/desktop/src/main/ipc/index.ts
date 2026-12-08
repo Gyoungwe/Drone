@@ -56,11 +56,12 @@ export function sendToRenderer(channel: string, payload: unknown): void {
 export function registerIpc(
 	backendServices: BackendServices,
 	coreCtx?: Pick<CoreBootContext, "coreVersion" | "shellVersion" | "source" | "shellAbi">,
+	onTrustResponded?: (requestId: string) => void,
 ): void {
 	registerSessionsIpc(backendServices);
 	registerSettingsIpc(backendServices);
 	registerMcpIpc(backendServices);
-	registerPermissionSettingsIpc(backendServices);
+	registerPermissionSettingsIpc(backendServices, onTrustResponded);
 	registerSubagentsIpc(backendServices);
 	registerBotsIpc(backendServices);
 	registerHandoffsIpc(backendServices, sendToRenderer);

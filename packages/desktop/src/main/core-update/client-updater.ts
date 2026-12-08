@@ -3,7 +3,6 @@ import { type CoreUpdateManifest, MANIFEST_FILENAME, MANIFEST_SIG_FILENAME, semv
 import { stageVerifiedCoreTarball, type VerifyManifestOptions, verifySignedManifest } from "./verifier";
 
 export const LATEST_RELEASE_API_URL = "https://api.github.com/repos/Gyoungwe/Drone/releases/latest";
-
 const ALLOWED_DOWNLOAD_HOSTS = new Set([
 	"api.github.com",
 	"github.com",
@@ -14,15 +13,11 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 const METADATA_TIMEOUT_MS = 15_000;
 const TARBALL_TIMEOUT_MS = 120_000;
-
 export const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 export const MAX_SIG_BYTES = 4 * 1024;
 export const MAX_TARBALL_BYTES = 64 * 1024 * 1024;
 
-interface ReleaseAsset {
-	readonly name: string;
-	readonly browser_download_url: string;
-}
+type ReleaseAsset = { readonly name: string; readonly browser_download_url: string };
 
 export interface CoreUpdateClientDeps {
 	readonly baseDir: string;
@@ -74,6 +69,9 @@ function assertAllowedHttpsUrl(rawUrl: string, baseUrl?: string): URL {
 		throw new Error(`Invalid download URL: ${rawUrl}`);
 	}
 	if (parsed.protocol !== "https:") throw new Error(`Refused non-HTTPS URL: ${parsed.protocol}`);
+	if (parsed.username || parsed.password) throw new Error("Refused URL with embedded credentials");
+	if (parsed.port && parsed.port !== "443")
+		throw new Error(`Refused non-standard HTTPS port: ${parsed.port}`);
 	if (!ALLOWED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())) {
 		throw new Error(`Refused untrusted host: ${parsed.hostname}`);
 	}
@@ -95,6 +93,7 @@ async function fetchWithSafeRedirects(
 		});
 		if (!REDIRECT_STATUSES.has(res.status)) return res;
 		const location = res.headers.get("location")?.trim();
+		void res.body?.cancel?.().catch(() => undefined);
 		if (!location) throw new Error("Redirect missing Location header");
 		currentUrl = assertAllowedHttpsUrl(location, currentUrl).toString();
 	}
@@ -150,23 +149,64 @@ function parseReleaseAssets(raw: unknown): readonly ReleaseAsset[] {
 	return list;
 }
 
-async function downloadAsset(
-	deps: CoreUpdateClientDeps,
-	url: string,
-	maxBytes: number,
-	timeoutMs: number,
-	label: string,
-	expectedTotalBytes?: number,
-	onProgress?: (percent: number) => void,
-): Promise<Uint8Array> {
+interface DownloadAssetRequest {
+	readonly url: string;
+	readonly maxBytes: number;
+	readonly timeoutMs: number;
+	readonly label: string;
+	readonly expectedTotalBytes?: number;
+	readonly onProgress?: (percent: number) => void;
+}
+
+async function downloadAsset(deps: CoreUpdateClientDeps, req: DownloadAssetRequest): Promise<Uint8Array> {
 	const res = await fetchWithSafeRedirects(
-		url,
+		req.url,
 		deps.fetchImpl,
 		{ "User-Agent": `Drone/${deps.coreVersion}` },
-		timeoutMs,
+		req.timeoutMs,
 	);
-	if (!res.ok) throw new Error(`Failed to download ${label} (HTTP ${res.status})`);
-	return readResponseBytesWithLimit(res, maxBytes, label, expectedTotalBytes, onProgress);
+	if (!res.ok) throw new Error(`Failed to download ${req.label} (HTTP ${res.status})`);
+	return readResponseBytesWithLimit(res, req.maxBytes, req.label, req.expectedTotalBytes, req.onProgress);
+}
+
+function evaluateVerifiedManifest(
+	deps: CoreUpdateClientDeps,
+	verified: ReturnType<typeof verifySignedManifest>,
+	activeState: ReturnType<typeof readActiveCoreState>,
+): CoreUpdateCheckOutcome | null {
+	const rejectSeq = (seq: number): CoreUpdateCheckOutcome => ({
+		outcome: "rejected",
+		reason: `manifest seq ${seq} rejected by highWaterSeq ${activeState.highWaterSeq}`,
+	});
+	if (!verified.ok) {
+		if (verified.code === "shell-incompatible" && verified.manifest) {
+			if (semverGte(deps.coreVersion, verified.manifest.version)) return { outcome: "up-to-date" };
+			if (verified.manifest.seq <= activeState.highWaterSeq) return rejectSeq(verified.manifest.seq);
+			deps.onLog?.("info", "core update requires full shell upgrade", {
+				version: verified.manifest.version,
+				reason: verified.reason,
+			});
+			return { outcome: "shell-required", version: verified.manifest.version, reason: verified.reason };
+		}
+		deps.onLog?.("warn", "core update manifest rejected", { reason: verified.reason });
+		return { outcome: "rejected", reason: verified.reason };
+	}
+	if (semverGte(deps.coreVersion, verified.manifest.version)) return { outcome: "up-to-date" };
+	if (
+		activeState.current?.status === "trial" &&
+		activeState.current.slotId === verified.slotId &&
+		!activeState.quarantined.includes(verified.slotId)
+	) {
+		const autoRestartPending = deps.getAutoRestartEnabled?.() ?? true;
+		return {
+			outcome: "staged",
+			version: verified.manifest.version,
+			slotId: verified.slotId,
+			autoRestartPending,
+		};
+	}
+	if (verified.manifest.seq <= activeState.highWaterSeq) return rejectSeq(verified.manifest.seq);
+	return null;
 }
 
 async function fetchReleaseAndVerify(
@@ -188,20 +228,18 @@ async function fetchReleaseAndVerify(
 	if (!manifestAsset || !sigAsset) return { outcome: "no-core-assets" };
 
 	const [rawManifestBytes, rawSigBytes] = await Promise.all([
-		downloadAsset(
-			deps,
-			manifestAsset.browser_download_url,
-			MAX_MANIFEST_BYTES,
-			METADATA_TIMEOUT_MS,
-			MANIFEST_FILENAME,
-		),
-		downloadAsset(
-			deps,
-			sigAsset.browser_download_url,
-			MAX_SIG_BYTES,
-			METADATA_TIMEOUT_MS,
-			MANIFEST_SIG_FILENAME,
-		),
+		downloadAsset(deps, {
+			url: manifestAsset.browser_download_url,
+			maxBytes: MAX_MANIFEST_BYTES,
+			timeoutMs: METADATA_TIMEOUT_MS,
+			label: MANIFEST_FILENAME,
+		}),
+		downloadAsset(deps, {
+			url: sigAsset.browser_download_url,
+			maxBytes: MAX_SIG_BYTES,
+			timeoutMs: METADATA_TIMEOUT_MS,
+			label: MANIFEST_SIG_FILENAME,
+		}),
 	]);
 	const sigBase64 = Buffer.from(rawSigBytes).toString("utf8").trim();
 	const activeState = readActiveCoreState(deps.baseDir, deps.shellVersion);
@@ -217,31 +255,9 @@ async function fetchReleaseAndVerify(
 		...verifyOptions,
 		allowEqualSeq: true,
 	});
-	if (!verified.ok) {
-		if (verified.code === "shell-incompatible" && verified.manifest) {
-			if (semverGte(deps.coreVersion, verified.manifest.version)) return { outcome: "up-to-date" };
-			if (verified.manifest.seq <= activeState.highWaterSeq) {
-				return {
-					outcome: "rejected",
-					reason: `manifest seq ${verified.manifest.seq} rejected by highWaterSeq ${activeState.highWaterSeq}`,
-				};
-			}
-			deps.onLog?.("info", "core update requires full shell upgrade", {
-				version: verified.manifest.version,
-				reason: verified.reason,
-			});
-			return { outcome: "shell-required", version: verified.manifest.version, reason: verified.reason };
-		}
-		deps.onLog?.("warn", "core update manifest rejected", { reason: verified.reason });
-		return { outcome: "rejected", reason: verified.reason };
-	}
-	if (semverGte(deps.coreVersion, verified.manifest.version)) return { outcome: "up-to-date" };
-	if (verified.manifest.seq <= activeState.highWaterSeq) {
-		return {
-			outcome: "rejected",
-			reason: `manifest seq ${verified.manifest.seq} rejected by highWaterSeq ${activeState.highWaterSeq}`,
-		};
-	}
+	const early = evaluateVerifiedManifest(deps, verified, activeState);
+	if (early) return early;
+	if (!verified.ok) return { outcome: "rejected", reason: verified.reason };
 	return { ok: true, assets, rawManifestBytes, sigBase64, manifest: verified.manifest, verifyOptions };
 }
 
@@ -258,15 +274,14 @@ async function downloadAndStageTarball(
 		return { outcome: "rejected", reason: `missing tarball asset: ${manifest.asset.filename}` };
 
 	deps.onProgress?.(0, manifest.version);
-	const tarballBytes = await downloadAsset(
-		deps,
-		tarballAsset.browser_download_url,
-		MAX_TARBALL_BYTES,
-		TARBALL_TIMEOUT_MS,
-		manifest.asset.filename,
-		manifest.asset.size,
-		(percent) => deps.onProgress?.(percent, manifest.version),
-	);
+	const tarballBytes = await downloadAsset(deps, {
+		url: tarballAsset.browser_download_url,
+		maxBytes: MAX_TARBALL_BYTES,
+		timeoutMs: TARBALL_TIMEOUT_MS,
+		label: manifest.asset.filename,
+		expectedTotalBytes: manifest.asset.size,
+		onProgress: (percent) => deps.onProgress?.(percent, manifest.version),
+	});
 	const staged = stageVerifiedCoreTarball({
 		baseDir: deps.baseDir,
 		rawManifestBytes,
@@ -278,23 +293,19 @@ async function downloadAndStageTarball(
 		deps.onLog?.("warn", "core update tarball staging rejected", { reason: staged.reason });
 		return { outcome: "rejected", reason: staged.reason };
 	}
+	const { version, seq, shellAbi } = staged.manifest;
 	activateStagedSlotAsTrial(
 		deps.baseDir,
-		{
-			slotId: staged.slotId,
-			version: staged.manifest.version,
-			seq: staged.manifest.seq,
-			shellAbi: staged.manifest.shellAbi,
-		},
+		{ slotId: staged.slotId, version, seq, shellAbi },
 		deps.shellVersion,
 	);
 	const autoRestartPending = deps.getAutoRestartEnabled?.() ?? true;
 	deps.onLog?.("info", "core update slot staged as trial", {
-		version: staged.manifest.version,
+		version,
 		slotId: staged.slotId,
 		autoRestartPending,
 	});
-	return { outcome: "staged", version: staged.manifest.version, slotId: staged.slotId, autoRestartPending };
+	return { outcome: "staged", version, slotId: staged.slotId, autoRestartPending };
 }
 
 /**
@@ -310,16 +321,11 @@ export function createCoreUpdateClient(deps: CoreUpdateClientDeps): CoreUpdateCl
 
 	const runCheck = async (): Promise<CoreUpdateCheckOutcome> => {
 		if (state.staged) {
-			return {
-				outcome: "staged",
-				version: state.staged.version,
-				slotId: state.staged.slotId,
-				autoRestartPending: deps.getAutoRestartEnabled?.() ?? true,
-			};
+			const autoRestartPending = deps.getAutoRestartEnabled?.() ?? true;
+			return { outcome: "staged", ...state.staged, autoRestartPending };
 		}
 		const verified = await fetchReleaseAndVerify(deps, releaseApiUrl);
-		if (!("ok" in verified)) return verified;
-		const res = await downloadAndStageTarball(deps, verified);
+		const res = "ok" in verified ? await downloadAndStageTarball(deps, verified) : verified;
 		if (res.outcome === "staged") state.staged = { version: res.version, slotId: res.slotId };
 		return res;
 	};

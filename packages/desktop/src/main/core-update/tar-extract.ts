@@ -6,7 +6,9 @@ import { FORBIDDEN_HOT_UPDATE_EXTENSIONS } from "./types";
 const TAR_BLOCK_SIZE = 512;
 const MAX_TAR_ENTRIES = 10_000;
 const MAX_TAR_TOTAL_BYTES = 256 * 1024 * 1024;
+const MAX_TAR_UNCOMPRESSED_BYTES = MAX_TAR_TOTAL_BYTES + 32 * 1024 * 1024;
 const ALLOWED_TYPEFLAGS = new Set(["", "\0", "0", "5", "x", "g", "L"]);
+const NON_NEGATIVE_INT_RE = /^\d+$/;
 
 export interface SafeTarExtractResult {
 	readonly files: readonly string[];
@@ -62,20 +64,41 @@ function parseTarNumber(buf: Uint8Array, start: number, length: number): number 
 }
 
 function parsePaxRecords(data: Uint8Array): Record<string, string> {
-	const text = Buffer.from(data).toString("utf8");
+	const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 	const records: Record<string, string> = {};
 	let offset = 0;
-	while (offset < text.length) {
-		const spaceIdx = text.indexOf(" ", offset);
-		if (spaceIdx === -1) break;
-		const len = Number.parseInt(text.slice(offset, spaceIdx), 10);
-		if (!Number.isFinite(len) || len <= 0) break;
-		const record = text.slice(spaceIdx + 1, offset + len).replace(/\n$/, "");
+	while (offset < buf.length) {
+		const spaceIdx = buf.indexOf(0x20, offset);
+		if (spaceIdx === -1) throw new Error("Malformed PAX header: missing length delimiter");
+		const lenStr = buf.subarray(offset, spaceIdx).toString("ascii");
+		if (!NON_NEGATIVE_INT_RE.test(lenStr)) throw new Error(`Malformed PAX length: ${lenStr}`);
+		const len = Number.parseInt(lenStr, 10);
+		if (!Number.isSafeInteger(len) || len <= spaceIdx - offset + 1 || offset + len > buf.length) {
+			throw new Error(`Invalid PAX record length: ${len}`);
+		}
+		const end = offset + len;
+		const contentEnd = buf[end - 1] === 0x0a ? end - 1 : end;
+		const record = buf.subarray(spaceIdx + 1, contentEnd).toString("utf8");
 		const eqIdx = record.indexOf("=");
 		if (eqIdx > 0) records[record.slice(0, eqIdx)] = record.slice(eqIdx + 1);
-		offset += len;
+		offset = end;
 	}
 	return records;
+}
+
+function resolveTarEntrySize(
+	header: Uint8Array,
+	typeflag: string,
+	pax: Record<string, string> | null,
+): number {
+	const isMetaHeader = typeflag === "x" || typeflag === "g" || typeflag === "L";
+	if (!isMetaHeader && pax?.size !== undefined) {
+		if (!NON_NEGATIVE_INT_RE.test(pax.size)) throw new Error(`Invalid PAX size: ${pax.size}`);
+		const parsed = Number.parseInt(pax.size, 10);
+		if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error("Invalid PAX size");
+		return parsed;
+	}
+	return parseTarNumber(header, 124, 12);
 }
 
 function isZeroBlock(buf: Uint8Array, offset: number): boolean {
@@ -107,11 +130,11 @@ function readRawEntryPath(header: Uint8Array, paxPath: string | null, gnuLongPat
  * Rejects symlinks, hardlinks, device nodes, path traversal, forbidden extensions, and archive bombs.
  */
 export function extractTarGzSafe(tarGzBytes: Uint8Array, destDir: string): SafeTarExtractResult {
-	const tar = gunzipSync(tarGzBytes);
+	const tar = gunzipSync(tarGzBytes, { maxOutputLength: MAX_TAR_UNCOMPRESSED_BYTES });
 	const root = resolve(destDir);
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	const extractedFiles: string[] = [];
-	const seenFiles = new Set<string>();
+	const seenFilesLower = new Set<string>();
 	let offset = 0;
 	let totalBytes = 0;
 	let entryCount = 0;
@@ -126,7 +149,7 @@ export function extractTarGzSafe(tarGzBytes: Uint8Array, destDir: string): SafeT
 		if (!ALLOWED_TYPEFLAGS.has(typeflag)) {
 			throw new Error(`Disallowed tar entry typeflag: ${JSON.stringify(typeflag)}`);
 		}
-		const rawSize = nextPax?.size ? Number.parseInt(nextPax.size, 10) : parseTarNumber(header, 124, 12);
+		const rawSize = resolveTarEntrySize(header, typeflag, nextPax);
 		if (!Number.isSafeInteger(rawSize) || rawSize < 0) throw new Error("Invalid tar entry size");
 		if (offset + rawSize > tar.length) throw new Error("Truncated tar entry payload");
 		const data = tar.subarray(offset, offset + rawSize);
@@ -156,8 +179,9 @@ export function extractTarGzSafe(tarGzBytes: Uint8Array, destDir: string): SafeT
 			mkdirSync(target, { recursive: true, mode: 0o700 });
 			continue;
 		}
-		if (seenFiles.has(safeRel)) throw new Error(`Duplicate tar entry: ${safeRel}`);
-		seenFiles.add(safeRel);
+		const lowerRel = safeRel.toLowerCase();
+		if (seenFilesLower.has(lowerRel)) throw new Error(`Duplicate tar entry: ${safeRel}`);
+		seenFilesLower.add(lowerRel);
 		totalBytes += rawSize;
 		if (totalBytes > MAX_TAR_TOTAL_BYTES) throw new Error("Tar archive exceeds maximum extracted size");
 		mkdirSync(dirname(target), { recursive: true, mode: 0o700 });

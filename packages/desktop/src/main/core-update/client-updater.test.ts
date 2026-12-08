@@ -268,6 +268,36 @@ describe("createCoreUpdateClient SSRF & size cap", () => {
 		expect(ssrfRes.outcome).toBe("error");
 		if (ssrfRes.outcome === "error") expect(ssrfRes.message).toContain("untrusted host");
 
+		const portRes = await createCoreUpdateClient({
+			baseDir,
+			shellVersion: "0.39.1",
+			coreVersion: "0.39.1",
+			shellAbi: bundle.manifest.shellAbi,
+			fetchImpl: makeReleaseFetch(bundle, {
+				tarHandler: () =>
+					new Response(null, { status: 302, headers: { location: "https://github.com:8443/pwn.tgz" } }),
+			}),
+			publicKeys: { v1: bundle.publicKeyPem },
+			nowMs: FIXED_NOW_MS,
+		}).checkAndStage();
+		expect(portRes.outcome).toBe("error");
+		if (portRes.outcome === "error") expect(portRes.message).toContain("non-standard HTTPS port");
+
+		const credsRes = await createCoreUpdateClient({
+			baseDir,
+			shellVersion: "0.39.1",
+			coreVersion: "0.39.1",
+			shellAbi: bundle.manifest.shellAbi,
+			fetchImpl: makeReleaseFetch(bundle, {
+				tarHandler: () =>
+					new Response(null, { status: 302, headers: { location: "https://user:pass@github.com/pwn.tgz" } }),
+			}),
+			publicKeys: { v1: bundle.publicKeyPem },
+			nowMs: FIXED_NOW_MS,
+		}).checkAndStage();
+		expect(credsRes.outcome).toBe("error");
+		if (credsRes.outcome === "error") expect(credsRes.message).toContain("embedded credentials");
+
 		const bigBundle = makeSignedBundle({
 			seq: 11,
 			version: "0.39.3",
@@ -320,5 +350,18 @@ describe("createCoreUpdateClient fallback & autoRestartCoreUpdate=false", () => 
 		expect(res.outcome).toBe("staged");
 		if (res.outcome === "staged") expect(res.autoRestartPending).toBe(false);
 		expect(readActiveCoreState(baseDir, "0.39.1").current?.status).toBe("trial");
+
+		// A fresh client instance seeing the already-staged trial slot on disk reports staged instead of rollback rejection
+		const secondRes = await createCoreUpdateClient({
+			baseDir,
+			shellVersion: "0.39.1",
+			coreVersion: "0.39.1",
+			shellAbi: bundle.manifest.shellAbi,
+			fetchImpl: makeReleaseFetch(bundle),
+			publicKeys: { v1: bundle.publicKeyPem },
+			nowMs: FIXED_NOW_MS,
+			getAutoRestartEnabled: () => false,
+		}).checkAndStage();
+		expect(secondRes.outcome).toBe("staged");
 	});
 });

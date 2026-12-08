@@ -278,22 +278,34 @@ function registerAppMenusAndShutdown() {
 	});
 }
 
-function createCoreBusyDetector(backendServices: BackendServices): () => boolean {
+function createCoreBusyDetector(backendServices: BackendServices): {
+	readonly isBusy: () => boolean;
+	readonly markTrustResponded: (requestId: string) => void;
+} {
 	const pendingAskIds = new Set<string>();
+	const pendingTrustIds = new Set<string>();
 	backendServices.sessions.onAskRequest((req) => {
 		pendingAskIds.add(req.id);
 	});
 	backendServices.sessions.onAskResolved?.((res) => {
 		pendingAskIds.delete(res.requestId);
 	});
-	return () => {
-		try {
-			if (pendingAskIds.size > 0) return true;
-			if (backendServices.approvals.listPending().length > 0) return true;
-			return backendServices.sessions.listActiveSessionRuntime().some((s) => s.streaming || s.compacting);
-		} catch {
-			return true;
-		}
+	backendServices.sessions.onTrustRequest((req) => {
+		pendingTrustIds.add(req.id);
+	});
+	return {
+		markTrustResponded: (requestId) => {
+			pendingTrustIds.delete(requestId);
+		},
+		isBusy: () => {
+			try {
+				if (pendingAskIds.size > 0 || pendingTrustIds.size > 0) return true;
+				if (backendServices.approvals.listPending().length > 0) return true;
+				return backendServices.sessions.listActiveSessionRuntime().some((s) => s.streaming || s.compacting);
+			} catch {
+				return true;
+			}
+		},
 	};
 }
 
@@ -320,12 +332,13 @@ export async function bootDroneCore(ctx: CoreBootContext): Promise<void> {
 	runtimeState.backendServices = backendServices;
 	startHeartbeatTimers(crashLog, consoleDedup);
 
-	registerIpc(backendServices, ctx);
+	const busyDetector = createCoreBusyDetector(backendServices);
+	registerIpc(backendServices, ctx, busyDetector.markTrustResponded);
 	await startMobileGateway(backendServices, sendToRenderer, { staticDir: ctx.rendererDir });
 	await initUpdater({
 		coreCtx: ctx,
 		userDataDir: app.getPath("userData"),
-		isBusy: createCoreBusyDetector(backendServices),
+		isBusy: busyDetector.isBusy,
 	});
 	scheduleAutoUpdateCheck();
 

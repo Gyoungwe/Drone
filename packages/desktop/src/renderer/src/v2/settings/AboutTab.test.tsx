@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
-import type { AntigravityUpdateResult, AppInfo, RuntimeEnvironmentStatus } from "@drone/shared";
+import {
+	type AntigravityUpdateResult,
+	type AppInfo,
+	DEFAULT_DESKTOP_PREFS,
+	type RuntimeEnvironmentStatus,
+} from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
+import { useDesktopPrefsStore } from "../../stores/desktop-prefs";
 import { useUpdateStore } from "../../stores/update";
 import { AboutTab } from "./AboutTab";
 
@@ -49,6 +55,7 @@ const sampleEnv: RuntimeEnvironmentStatus = {
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	useUpdateStore.setState({ state: null });
+	useDesktopPrefsStore.setState({ prefs: DEFAULT_DESKTOP_PREFS });
 	piMock.getAppInfo.mockReset().mockResolvedValue(sampleAppInfo);
 	piMock.getRuntimeEnvironmentStatus.mockReset().mockResolvedValue(sampleEnv);
 	piMock.updateAntigravityRuntime.mockReset();
@@ -127,7 +134,9 @@ describe("V2 AboutTab", () => {
 		fireEvent.click(downloadBtn);
 		expect(piMock.openExternal).toHaveBeenCalledWith(downloadUrl);
 	});
+});
 
+describe("V2 AboutTab core-update version and auto-restart switch", () => {
 	it("renders dual core/shell versions, staged core-update hint, and persists autoRestartCoreUpdate toggle", async () => {
 		useUpdateStore.setState({
 			state: { phase: "downloaded", version: "0.35.3", kind: "core", autoRestartPending: true },
@@ -147,6 +156,7 @@ describe("V2 AboutTab", () => {
 
 		expect(toggle.getAttribute("aria-checked")).toBe("false");
 		expect(screen.getByTestId("v2-about-core-ready-hint").textContent).toContain("下次退出重开时生效");
+		expect(useDesktopPrefsStore.getState().prefs.autoRestartCoreUpdate).toBe(false);
 		expect(piMock.saveUiState).toHaveBeenCalledWith({
 			desktop: expect.objectContaining({ autoRestartCoreUpdate: false }),
 		});

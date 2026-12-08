@@ -76,22 +76,29 @@ async function bootHotSlot(
 		shellEntryUrl: import.meta.url,
 	});
 	const state = { settled: false, coreInvoked: false };
-	const watchdog = setTimeout(() => {
-		onFatalBootError(`boot health timeout (${BOOT_HEALTH_TIMEOUT_MS}ms)`);
-	}, BOOT_HEALTH_TIMEOUT_MS);
-	watchdog.unref();
+	const watchdog =
+		selection.slot.status === "trial"
+			? setTimeout(() => {
+					onFatalBootError(`boot health timeout (${BOOT_HEALTH_TIMEOUT_MS}ms)`);
+				}, BOOT_HEALTH_TIMEOUT_MS)
+			: null;
+	watchdog?.unref();
+
+	const clearWatchdog = (): void => {
+		if (watchdog !== null) clearTimeout(watchdog);
+	};
 
 	const onConfirmHealthy = (): void => {
 		if (state.settled) return;
 		state.settled = true;
-		clearTimeout(watchdog);
+		clearWatchdog();
 		confirmActiveSlotHealthy(baseDir, selection.slot.slotId);
 	};
 
 	const onFatalBootError = (reason: string): void => {
 		if (state.settled) return;
 		state.settled = true;
-		clearTimeout(watchdog);
+		clearWatchdog();
 		console.error("[bootstrap] hot-slot boot failed, rolling back:", {
 			slotId: selection.slot.slotId,
 			reason,
@@ -121,11 +128,15 @@ async function bootHotSlot(
 		});
 	} catch (error) {
 		if (!state.settled) {
-			state.settled = true;
-			clearTimeout(watchdog);
-			deregisterHooks();
 			const reason = error instanceof Error ? error.message : String(error);
-			console.error("[bootstrap] hot-slot import/boot threw, rolling back to builtin:", reason);
+			if (state.coreInvoked) {
+				onFatalBootError(reason);
+				return;
+			}
+			state.settled = true;
+			clearWatchdog();
+			deregisterHooks();
+			console.error("[bootstrap] hot-slot import threw before boot, rolling back to builtin:", reason);
 			rollbackTrialSlot(baseDir, selection.slot.slotId, reason);
 			await bootBuiltinCore(shellVersion, shellAbi);
 		}

@@ -224,6 +224,7 @@ describe("core-update shell upgrade reset and safety hatches", () => {
 			nowMs: NOW_MS,
 		});
 		expect(boot).toEqual({ source: "builtin", reason: "shell-upgraded" });
+		expect(existsSync(slot.slotDir)).toBe(false);
 		const state = readActiveCoreState(baseDir);
 		expect(state.current).toBeNull();
 		expect(state.highWaterSeq).toBe(5);
@@ -257,17 +258,31 @@ describe("core-update shell upgrade reset and safety hatches", () => {
 		).toEqual({ source: "builtin", reason: "safe-mode" });
 	});
 
-	it("falls back to builtin when active slot files are tampered on disk", () => {
+	it("falls back to builtin when active slot files are tampered or undeclared files are injected on disk", () => {
 		const baseDir = makeTempDir();
 		const keys = generateKeyPairSync("ed25519");
 		const slot = stageSignedSlot(baseDir, keys, "0.39.2", 1, 0);
 		confirmActiveSlotHealthy(baseDir, slot.slotId);
-		writeFileSync(join(slot.slotDir, "main", "core.js"), "// tampered!\n");
+		mkdirSync(join(slot.slotDir, "node_modules", "ssh2"), { recursive: true });
+		writeFileSync(join(slot.slotDir, "node_modules", "ssh2", "index.js"), "// injected\n");
+
+		expect(
+			selectBootSlot(baseDir, {
+				shellVersion: "0.39.1",
+				shellAbi: SHELL_ABI,
+				publicKeys: slot.publicKeys,
+				nowMs: NOW_MS,
+			}).source,
+		).toBe("builtin");
+
+		const slot2 = stageSignedSlot(baseDir, keys, "0.39.3", 2, 1);
+		confirmActiveSlotHealthy(baseDir, slot2.slotId);
+		writeFileSync(join(slot2.slotDir, "main", "core.js"), "// tampered!\n");
 
 		const boot = selectBootSlot(baseDir, {
 			shellVersion: "0.39.1",
 			shellAbi: SHELL_ABI,
-			publicKeys: slot.publicKeys,
+			publicKeys: slot2.publicKeys,
 			nowMs: NOW_MS,
 		});
 		expect(boot.source).toBe("builtin");

@@ -39,6 +39,7 @@ export const PUBLIC_KEYS: Readonly<Record<string, string>> = Object.freeze({
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
 const DEFAULT_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const SLOT_METADATA_FILES = new Set<string>([MANIFEST_FILENAME, MANIFEST_SIG_FILENAME]);
 
 export interface VerifyManifestOptions {
 	readonly currentShellAbi: string;
@@ -130,24 +131,21 @@ function validateManifestPayload(
 	if (typeof a.size !== "number" || !Number.isSafeInteger(a.size) || a.size <= 0) return "invalid asset size";
 	if (typeof a.sha256 !== "string" || !SHA256_HEX_RE.test(a.sha256)) return "invalid asset sha256";
 	const files = m.files;
-	if (!files || typeof files !== "object" || Array.isArray(files)) return "missing manifest files";
-	const fileEntries = Object.entries(files as Record<string, unknown>);
-	if (fileEntries.length === 0) return "manifest files map is empty";
-	const validatedFiles: Record<string, string> = {};
-	for (const [relPath, hash] of fileEntries) {
-		if (normalizeSafeRelativePath(relPath) !== relPath) return `unsafe manifest file path: ${relPath}`;
-		if (typeof hash !== "string" || !SHA256_HEX_RE.test(hash)) return `invalid sha256 for ${relPath}`;
-		validatedFiles[relPath] = hash;
-	}
-	for (const required of REQUIRED_MANIFEST_FILES) {
-		if (!(required in validatedFiles)) {
-			return `manifest missing required file entry: ${required}`;
+	if (!Array.isArray(files) && files && typeof files === "object") {
+		const entries = Object.entries(files as Record<string, unknown>);
+		if (entries.length === 0) return "manifest files map is empty";
+		const validatedFiles: Record<string, string> = {};
+		for (const [relPath, hash] of entries) {
+			if (normalizeSafeRelativePath(relPath) !== relPath) return `unsafe manifest file path: ${relPath}`;
+			if (typeof hash !== "string" || !SHA256_HEX_RE.test(hash)) return `invalid sha256 for ${relPath}`;
+			validatedFiles[relPath] = hash;
 		}
+		for (const req of REQUIRED_MANIFEST_FILES) {
+			if (!(req in validatedFiles)) return `manifest missing required file entry: ${req}`;
+		}
+		return { asset: { filename: a.filename, size: a.size, sha256: a.sha256 }, files: validatedFiles };
 	}
-	return {
-		asset: { filename: a.filename, size: a.size, sha256: a.sha256 },
-		files: validatedFiles,
-	};
+	return "missing manifest files";
 }
 
 function verifyEd25519Signature(rawBytes: Uint8Array, sigBase64: string, publicKeyPem: string): boolean {
@@ -200,7 +198,9 @@ function checkManifestPolicy(
 ): Extract<VerifyManifestResult, { readonly ok: false }> | null {
 	const nowMs = opts.nowMs ?? Date.now();
 	const skewMs = opts.clockSkewMs ?? DEFAULT_CLOCK_SKEW_MS;
+	const issuedAtMs = Date.parse(manifest.issuedAt);
 	const expiresAtMs = Date.parse(manifest.expiresAt);
+	if (issuedAtMs > expiresAtMs) return { ok: false, reason: "manifest issuedAt exceeds expiresAt" };
 	if (expiresAtMs + skewMs <= nowMs) return { ok: false, reason: "manifest expired" };
 	if (manifest.minAllowedSeq !== undefined && manifest.seq < manifest.minAllowedSeq) {
 		return { ok: false, reason: "manifest seq below minAllowedSeq" };
@@ -218,36 +218,29 @@ function checkManifestPolicy(
 		return { ok: false, reason: `version or slot is quarantined: ${slotId}` };
 	}
 	if (manifest.shellAbi !== opts.currentShellAbi) {
-		return {
-			ok: false,
-			reason: `shellAbi mismatch: expected ${opts.currentShellAbi}, got ${manifest.shellAbi}`,
-			code: "shell-incompatible",
-			manifest,
-		};
+		const reason = `shellAbi mismatch: expected ${opts.currentShellAbi}, got ${manifest.shellAbi}`;
+		return { ok: false, reason, code: "shell-incompatible", manifest };
 	}
 	if (!semverGte(opts.shellVersion, manifest.minShellVersion)) {
-		return {
-			ok: false,
-			reason: `shellVersion ${opts.shellVersion} below minShellVersion ${manifest.minShellVersion}`,
-			code: "shell-incompatible",
-			manifest,
-		};
+		const reason = `shellVersion ${opts.shellVersion} below minShellVersion ${manifest.minShellVersion}`;
+		return { ok: false, reason, code: "shell-incompatible", manifest };
 	}
 	return null;
 }
 
-function scanSlotTreeSafety(dir: string, relPrefix: string): string | null {
-	const entries = readdirSync(dir);
-	for (const entry of entries) {
+function scanSlotTreeSafety(dir: string, relPrefix: string, foundFiles: Set<string>): string | null {
+	for (const entry of readdirSync(dir)) {
 		const fullPath = join(dir, entry);
 		const relPath = relPrefix ? `${relPrefix}/${entry}` : entry;
 		if (hasForbiddenExtension(relPath)) return `forbidden file in slot: ${relPath}`;
 		const stat = lstatSync(fullPath);
 		if (stat.isSymbolicLink()) return `symlink forbidden in slot: ${relPath}`;
 		if (stat.isDirectory()) {
-			const nestedErr = scanSlotTreeSafety(fullPath, relPath);
+			const nestedErr = scanSlotTreeSafety(fullPath, relPath, foundFiles);
 			if (nestedErr) return nestedErr;
-		} else if (!stat.isFile()) {
+		} else if (stat.isFile()) {
+			foundFiles.add(relPath);
+		} else {
 			return `non-regular file forbidden in slot: ${relPath}`;
 		}
 	}
@@ -256,22 +249,28 @@ function scanSlotTreeSafety(dir: string, relPrefix: string): string | null {
 
 /**
  * Verifies every file listed in `expectedFiles` inside `slotDir` and audits the entire slot tree
- * to guarantee zero symlinks, zero path escapes, and zero forbidden executable/native extensions.
+ * to guarantee zero symlinks, zero path escapes, zero forbidden extensions, and zero undeclared files.
  */
 export function verifySlotFiles(
 	slotDir: string,
 	expectedFiles: Readonly<Record<string, string>>,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
 	const root = resolve(slotDir);
+	const foundFiles = new Set<string>();
 	try {
 		const rootStat = lstatSync(root);
 		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
 			return { ok: false, reason: "slot root is not a regular directory" };
 		}
-		const treeErr = scanSlotTreeSafety(root, "");
+		const treeErr = scanSlotTreeSafety(root, "", foundFiles);
 		if (treeErr) return { ok: false, reason: treeErr };
 	} catch (err) {
 		return { ok: false, reason: `failed to inspect slot directory: ${String(err)}` };
+	}
+	for (const relPath of foundFiles) {
+		if (!SLOT_METADATA_FILES.has(relPath) && !Object.hasOwn(expectedFiles, relPath)) {
+			return { ok: false, reason: `undeclared file in slot: ${relPath}` };
+		}
 	}
 	for (const [relPath, expectedHash] of Object.entries(expectedFiles)) {
 		if (normalizeSafeRelativePath(relPath) !== relPath) {
@@ -320,17 +319,18 @@ export function stageVerifiedCoreTarball(params: StageCoreTarballParams): StageC
 	if (params.tarballBytes.byteLength !== manifest.asset.size) {
 		return { ok: false, reason: `tarball size mismatch: expected ${manifest.asset.size}` };
 	}
-	const actualTarHash = computeSha256Hex(params.tarballBytes);
-	if (!constantTimeHexEqual(actualTarHash, manifest.asset.sha256)) {
+	if (!constantTimeHexEqual(computeSha256Hex(params.tarballBytes), manifest.asset.sha256)) {
 		return { ok: false, reason: "tarball sha256 mismatch" };
 	}
-
 	const slotsRoot = join(params.baseDir, CORE_SLOTS_DIR_NAME);
 	mkdirSync(slotsRoot, { recursive: true, mode: 0o700 });
 	const finalSlotDir = join(slotsRoot, slotId);
 	const stagingDir = join(slotsRoot, `.staging-${slotId}-${randomBytes(4).toString("hex")}`);
 	try {
-		extractTarGzSafe(params.tarballBytes, stagingDir);
+		const extracted = extractTarGzSafe(params.tarballBytes, stagingDir);
+		if (extracted.files.some((f) => SLOT_METADATA_FILES.has(f))) {
+			throw new Error("Tarball must not contain reserved core-manifest metadata files");
+		}
 		writeFileSync(join(stagingDir, MANIFEST_FILENAME), params.rawManifestBytes, { mode: 0o600 });
 		writeFileSync(join(stagingDir, MANIFEST_SIG_FILENAME), params.sigBase64.trim(), { mode: 0o600 });
 		const filesOk = verifySlotFiles(stagingDir, manifest.files);
