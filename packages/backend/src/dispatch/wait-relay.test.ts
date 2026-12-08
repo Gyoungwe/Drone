@@ -119,9 +119,9 @@ describe("ItemsService.updateWait & triggerWaitNow", () => {
 				triggerWaitNow,
 				onWaitUpdated,
 			});
-
-			const updated = await items.updateWait({ id: "wait-edit-1", deadlineAt: "2026-12-08T02:30:00.000Z" });
-			expect(updated?.deadlineAt).toBe("2026-12-08T02:30:00.000Z");
+			const futureDeadline = new Date(Date.now() + 2 * 3600_000).toISOString();
+			const updated = await items.updateWait({ id: "wait-edit-1", deadlineAt: futureDeadline });
+			expect(updated?.deadlineAt).toBe(futureDeadline);
 			expect(onWaitUpdated).toHaveBeenCalledWith("wait-edit-1");
 
 			const fired = await items.triggerWaitNow("wait-edit-1");
