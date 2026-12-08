@@ -174,10 +174,10 @@ export class SessionControlService {
 						mimeType: image.mimeType,
 					})),
 					preflightResult: (disposition) => {
-						if (disposition === "handled" && queuedItem) {
+						if (disposition !== "queued" && queuedItem) {
 							this.host.pendingQueue?.rollback(sessionId, queuedItem.id);
 						}
-						if (disposition === "handled" && receipt.kind === "queued" && sessionFile) {
+						if (disposition !== "queued" && receipt.kind === "queued" && sessionFile) {
 							inboxFor(sessionFile).sync([
 								...entry.session.getSteeringMessages(),
 								...entry.session.getFollowUpMessages(),
@@ -210,7 +210,14 @@ export class SessionControlService {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry) return;
 		log.info("abort", sessionId);
-		if (this.host.pendingQueue && this.host.pendingQueue.count(sessionId) > 0) {
+		if (
+			this.host.pendingQueue &&
+			(this.host.pendingQueue.count(sessionId) > 0 ||
+				(typeof entry.session.getSteeringMessages === "function" &&
+					entry.session.getSteeringMessages().length > 0) ||
+				(typeof entry.session.getFollowUpMessages === "function" &&
+					entry.session.getFollowUpMessages().length > 0))
+		) {
 			this.host.pendingQueue.clear(entry.session);
 		}
 		await this.host.sessionEngine.abort(entry.session);

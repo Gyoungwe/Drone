@@ -155,7 +155,23 @@ function writeAtomicMediaFile(dir: string, fileName: string, buffer: Buffer): vo
 	const tempPath = join(dir, `.${fileName}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
 	try {
 		writeFileSync(tempPath, buffer, { mode: 0o600, flag: "wx" });
-		renameSync(tempPath, target);
+		try {
+			renameSync(tempPath, target);
+		} catch (renameErr) {
+			// 内容寻址 SHA-256 文件幂等：Windows NTFS 并发 rename 到正在读取的目标可能报 EPERM/EEXIST
+			const existing = (() => {
+				try {
+					return lstatSync(target);
+				} catch {
+					return null;
+				}
+			})();
+			if (existing && !existing.isSymbolicLink() && existing.isFile()) {
+				rmSync(tempPath, { force: true });
+				return;
+			}
+			throw renameErr;
+		}
 	} catch (error) {
 		try {
 			rmSync(tempPath, { force: true });

@@ -86,3 +86,36 @@ describe("SessionMinimap", () => {
 		expect(onSelectTurn).not.toHaveBeenCalled();
 	});
 });
+
+describe("SessionMinimap keyboard guards", () => {
+	afterEach(() => {
+		cleanup();
+	});
+
+	it("ignores Alt+Arrow shortcuts when an open dialog or contenteditable element is active", () => {
+		const turns = makeTurns(4);
+		const onSelectTurn = vi.fn();
+		const { rerender } = render(
+			<div>
+				<div data-testid="rich-editor" contentEditable suppressContentEditableWarning />
+				<SessionMinimap turns={turns} activeTurnIndex={1} onSelectTurn={onSelectTurn} />
+			</div>,
+		);
+
+		const editor = screen.getByTestId("rich-editor");
+		editor.focus();
+		fireEvent.keyDown(editor, { key: "ArrowDown", altKey: true });
+		expect(onSelectTurn).not.toHaveBeenCalled();
+
+		rerender(
+			<div>
+				<dialog open>
+					<button type="button">Close</button>
+				</dialog>
+				<SessionMinimap turns={turns} activeTurnIndex={1} onSelectTurn={onSelectTurn} />
+			</div>,
+		);
+		fireEvent.keyDown(window, { key: "ArrowUp", altKey: true });
+		expect(onSelectTurn).not.toHaveBeenCalled();
+	});
+});

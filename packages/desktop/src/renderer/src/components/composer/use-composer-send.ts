@@ -295,22 +295,32 @@ export function useComposerSend(options: UseComposerSendOptions) {
 	const handleStop = async () => {
 		const { activeSessionId, setText } = options;
 		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
+		try {
+			const cleared = await getPi().clearQueue(activeSessionId);
+			const combined = [...cleared.steering, ...cleared.followUp];
+			if (combined.length > 0) {
+				const restored = combined.join("\n");
+				setText((prev) => (prev ? `${prev}\n${restored}` : restored));
+			}
+		} catch (err) {
+			showFeedback(
+				t("composer.queueActionFailed", { reason: err instanceof Error ? err.message : String(err) }),
+				"warn",
+			);
+		}
+		await getPi().abort(activeSessionId);
+	};
+
+	/** 取回排队消息：清队列（SDK 侧 queue_update 随后对齐），整组内容放回输入框继续编辑 */
+	const handleRestoreQueue = async (focus: () => void) => {
+		const { activeSessionId, setText } = options;
+		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
 		const cleared = await getPi().clearQueue(activeSessionId);
 		const combined = [...cleared.steering, ...cleared.followUp];
 		if (combined.length > 0) {
 			const restored = combined.join("\n");
 			setText((prev) => (prev ? `${prev}\n${restored}` : restored));
 		}
-		await getPi().abort(activeSessionId);
-	};
-
-	/** 取回排队消息：清队列（SDK 侧 queue_update 随后对齐），内容放回输入框继续编辑 */
-	const handleRestoreQueue = async (focus: () => void) => {
-		const { activeSessionId, setText } = options;
-		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
-		const cleared = await getPi().clearQueue(activeSessionId);
-		const restored = cleared.steering[0] ?? cleared.followUp[0];
-		if (restored) setText((prev) => (prev ? `${prev}\n${restored}` : restored));
 		requestAnimationFrame(focus);
 	};
 
@@ -318,15 +328,22 @@ export function useComposerSend(options: UseComposerSendOptions) {
 	const handleQueueAction = async (itemId: string, action: QueueActionKind, focus?: () => void) => {
 		const { activeSessionId, setText } = options;
 		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
-		const res = await getPi().queueAction({ sessionId: activeSessionId, itemId, action });
-		if (!res.ok) {
-			showFeedback(t("composer.queueActionFailed", { reason: res.reason ?? "" }), "warn");
-			return;
-		}
-		if (action === "takeBack" && res.takenBackText) {
-			const taken = res.takenBackText;
-			setText((prev) => (prev ? `${prev}\n${taken}` : taken));
-			if (focus) requestAnimationFrame(focus);
+		try {
+			const res = await getPi().queueAction({ sessionId: activeSessionId, itemId, action });
+			if (!res.ok) {
+				showFeedback(t("composer.queueActionFailed", { reason: res.reason ?? "" }), "warn");
+				return;
+			}
+			if (action === "takeBack" && res.takenBackText) {
+				const taken = res.takenBackText;
+				setText((prev) => (prev ? `${prev}\n${taken}` : taken));
+				if (focus) requestAnimationFrame(focus);
+			}
+		} catch (err) {
+			showFeedback(
+				t("composer.queueActionFailed", { reason: err instanceof Error ? err.message : String(err) }),
+				"warn",
+			);
 		}
 	};
 

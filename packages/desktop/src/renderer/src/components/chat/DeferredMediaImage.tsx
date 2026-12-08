@@ -83,9 +83,15 @@ export function DeferredMediaImage({
 		image.width > 0 &&
 		typeof image.height === "number" &&
 		image.height > 0;
+	const hasExplicitWidthClass = /(?:^|\s)w-/.test(className);
 	const boxStyle: CSSProperties | undefined = hasDimensions
 		? { aspectRatio: `${image.width} / ${image.height}` }
 		: undefined;
+	const placeholderStyle: CSSProperties | undefined =
+		!hasExplicitWidthClass && hasDimensions
+			? { width: `${image.width}px`, aspectRatio: `${image.width} / ${image.height}` }
+			: undefined;
+	const fallbackPlaceholderSize = !hasExplicitWidthClass && !hasDimensions ? " h-24 w-36" : "";
 	const src = imageSrc(image);
 
 	return (
@@ -108,7 +114,12 @@ export function DeferredMediaImage({
 					className={`${className} transition-opacity duration-150 ${loaded ? "opacity-100" : "opacity-90"}`}
 				/>
 			) : (
-				<span aria-hidden="true" data-testid="deferred-media-placeholder" className={`block ${className}`} />
+				<span
+					aria-hidden="true"
+					data-testid="deferred-media-placeholder"
+					style={placeholderStyle}
+					className={`block ${className}${fallbackPlaceholderSize}`}
+				/>
 			)}
 		</span>
 	);

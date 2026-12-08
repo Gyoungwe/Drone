@@ -11,16 +11,7 @@ import { inboxFor } from "./durable-inbox";
 
 export const QUEUE_FULL_MESSAGE = "待发送队列已满（最多 3 条），请等待发送或取回/删除后再试";
 
-const LOCAL_SLASH_COMMANDS = new Set([
-	"compact",
-	"status",
-	"name",
-	"export",
-	"settings",
-	"mcp",
-	"clear",
-	"help",
-]);
+const LOCAL_SLASH_COMMANDS = new Set(["compact", "name", "export", "settings", "mcp"]);
 
 export interface SdkImagePayload {
 	type: "image";
@@ -58,12 +49,13 @@ interface SessionQueueState {
 	nextOrder: number;
 	items: InternalItem[];
 	rebuilding: boolean;
+	actionChain: Promise<void>;
 }
 
 export function isLocalSlashCommand(text: string, hasExtCmd: (name: string) => boolean): boolean {
 	if (!text.startsWith("/")) return false;
-	const space = text.indexOf(" ");
-	const name = text.slice(1, space === -1 ? undefined : space).trim();
+	const match = /^\/([^\s]+)/.exec(text);
+	const name = match?.[1] ?? "";
 	return !!name && (LOCAL_SLASH_COMMANDS.has(name) || hasExtCmd(name));
 }
 
@@ -117,7 +109,7 @@ export class PendingQueueCoordinator<S extends QueueableSession = QueueableSessi
 	private getOrCreate(sessionId: string): SessionQueueState {
 		let state = this.sessions.get(sessionId);
 		if (!state) {
-			state = { nextOrder: 0, items: [], rebuilding: false };
+			state = { nextOrder: 0, items: [], rebuilding: false, actionChain: Promise.resolve() };
 			this.sessions.set(sessionId, state);
 		}
 		return state;
@@ -203,25 +195,48 @@ export class PendingQueueCoordinator<S extends QueueableSession = QueueableSessi
 		if (ev) this.deps.emitEvent(session.sessionId, ev);
 	}
 
-	async applyAction(session: S, input: QueueActionInput): Promise<QueueActionResult> {
+	applyAction(session: S, input: QueueActionInput): Promise<QueueActionResult> {
 		const state = this.getOrCreate(session.sessionId);
+		const run = state.actionChain.then(() => this.runAction(session, state, input));
+		state.actionChain = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+
+	private async runAction(
+		session: S,
+		state: SessionQueueState,
+		input: QueueActionInput,
+	): Promise<QueueActionResult> {
+		const prevSig = state.items.map((i) => `${i.id}:${i.kind}`).join("|");
+		this.reconcile(state, session.getSteeringMessages(), session.getFollowUpMessages());
 		const target = state.items.find((i) => i.id === input.itemId);
-		if (!target) return { ok: false, reason: "Queued item not found", pending: this.project(state) };
+		if (!target) {
+			const pending = this.project(state);
+			if (state.items.map((i) => `${i.id}:${i.kind}`).join("|") !== prevSig) {
+				this.emitSnapshot(session, state, pending);
+			}
+			return { ok: false, reason: "Queued item not found", pending };
+		}
 		let takenBackText: string | undefined;
+		let planned: InternalItem[];
 		if (input.action === "takeBack") {
 			takenBackText = target.text;
-			state.items = state.items.filter((i) => i.id !== input.itemId);
+			planned = state.items.filter((i) => i.id !== input.itemId);
 		} else if (input.action === "delete") {
-			state.items = state.items.filter((i) => i.id !== input.itemId);
+			planned = state.items.filter((i) => i.id !== input.itemId);
 		} else if (input.action === "steer") {
 			if (target.kind === "steer") return { ok: true, pending: this.project(state) };
-			target.kind = "steer";
-		} else if (input.action === "unsteer") {
+			planned = state.items.map((i) => (i.id === input.itemId ? { ...i, kind: "steer" as const } : i));
+		} else {
 			if (target.kind === "followUp") return { ok: true, pending: this.project(state) };
-			target.kind = "followUp";
+			planned = state.items.map((i) => (i.id === input.itemId ? { ...i, kind: "followUp" as const } : i));
 		}
-		const pending = await this.rebuildAndBroadcast(session, state);
-		return { ok: true, ...(takenBackText !== undefined ? { takenBackText } : {}), pending };
+		const rebuilt = await this.rebuildAndBroadcast(session, state, planned);
+		if (!rebuilt.ok) return { ok: false, reason: rebuilt.reason, pending: rebuilt.pending };
+		return { ok: true, ...(takenBackText !== undefined ? { takenBackText } : {}), pending: rebuilt.pending };
 	}
 
 	/** Clears both steer and followUp queues, returning texts in order (steer first, then followUp). */
@@ -253,30 +268,46 @@ export class PendingQueueCoordinator<S extends QueueableSession = QueueableSessi
 		this.sessions.delete(sessionId);
 	}
 
-	private async rebuildAndBroadcast(session: S, state: SessionQueueState): Promise<PendingQueueItem[]> {
-		const steerItems = sortByOrder(state.items.filter((i) => i.kind === "steer"));
-		const followUpItems = sortByOrder(state.items.filter((i) => i.kind === "followUp"));
-		state.rebuilding = true;
-		try {
-			this.deps.clearQueue(session);
-			for (const item of steerItems) await this.deps.steer(session, item.text, toSdkImages(item.images));
-			for (const item of followUpItems)
-				await this.deps.followUp(session, item.text, toSdkImages(item.images));
-			state.items = [...steerItems, ...followUpItems];
-		} finally {
-			state.rebuilding = false;
-		}
-		const steerTexts = steerItems.map((i) => i.text);
-		const followUpTexts = followUpItems.map((i) => i.text);
+	private emitSnapshot(session: S, state: SessionQueueState, pending: PendingQueueItem[]): void {
+		const steerTexts = sortByOrder(state.items.filter((i) => i.kind === "steer")).map((i) => i.text);
+		const followUpTexts = sortByOrder(state.items.filter((i) => i.kind === "followUp")).map((i) => i.text);
 		if (session.sessionFile) this.syncInbox(session.sessionFile, [...steerTexts, ...followUpTexts]);
-		const pending = this.project(state);
 		this.deps.emitEvent(session.sessionId, {
 			type: "queue_update",
 			steering: steerTexts,
 			followUp: followUpTexts,
 			pendingMessages: pending,
 		});
-		return pending;
+	}
+
+	private async rebuildAndBroadcast(
+		session: S,
+		state: SessionQueueState,
+		planned: readonly InternalItem[],
+	): Promise<
+		{ ok: true; pending: PendingQueueItem[] } | { ok: false; reason: string; pending: PendingQueueItem[] }
+	> {
+		const steerItems = sortByOrder(planned.filter((i) => i.kind === "steer"));
+		const followUpItems = sortByOrder(planned.filter((i) => i.kind === "followUp"));
+		const beforeIds = new Set(state.items.map((i) => i.id));
+		let errorReason: string | null = null;
+		state.rebuilding = true;
+		try {
+			this.deps.clearQueue(session);
+			for (const item of steerItems) await this.deps.steer(session, item.text, toSdkImages(item.images));
+			for (const item of followUpItems)
+				await this.deps.followUp(session, item.text, toSdkImages(item.images));
+		} catch (error) {
+			errorReason = error instanceof Error ? error.message : String(error);
+		} finally {
+			state.rebuilding = false;
+		}
+		const addedDuringRebuild = state.items.filter((i) => !beforeIds.has(i.id));
+		state.items = [...steerItems, ...followUpItems, ...addedDuringRebuild];
+		this.reconcile(state, session.getSteeringMessages(), session.getFollowUpMessages());
+		const pending = this.project(state);
+		this.emitSnapshot(session, state, pending);
+		return errorReason ? { ok: false, reason: errorReason, pending } : { ok: true, pending };
 	}
 
 	private reconcile(

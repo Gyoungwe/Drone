@@ -45,6 +45,7 @@ describe("session-media-protocol", () => {
 			`${SESSION_MEDIA_PROTOCOL}://media/not-a-hash.png`,
 			`${SESSION_MEDIA_PROTOCOL}://media/${"A".repeat(64)}.png`,
 			`${SESSION_MEDIA_PROTOCOL}://media/${"c".repeat(64)}.svg`,
+			`${SESSION_MEDIA_PROTOCOL}://other-host/${"c".repeat(64)}.png`,
 		];
 		for (const url of badUrls) {
 			const res = await handler(new Request(url));
@@ -56,7 +57,13 @@ describe("session-media-protocol", () => {
 		const secret = join(agentDir, "secret.png");
 		writeFileSync(secret, "secret");
 		const id = `${"d".repeat(64)}.png`;
-		symlinkSync(secret, join(mediaDir, id));
+		try {
+			symlinkSync(secret, join(mediaDir, id));
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) return;
+			throw error;
+		}
 
 		const res = await handler(new Request(`${SESSION_MEDIA_PROTOCOL}://media/${id}`));
 		expect(res.status).toBe(403);

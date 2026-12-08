@@ -41,7 +41,7 @@ function extractMediaFileName(requestUrl: string): string | null {
 	} catch {
 		return null;
 	}
-	if (url.protocol !== `${SESSION_MEDIA_PROTOCOL}:`) return null;
+	if (url.protocol !== `${SESSION_MEDIA_PROTOCOL}:` || url.hostname !== "media") return null;
 	const rawPath = url.pathname;
 	if (rawPath.includes("..") || rawPath.includes("\\") || /%2f|%5c/i.test(rawPath)) return null;
 	let decoded: string;

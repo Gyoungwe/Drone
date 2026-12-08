@@ -25,6 +25,8 @@ function createFakeSession(sessionId = "s-1", sessionFile?: string) {
 		getSteeringMessages: () => [...steering],
 		getFollowUpMessages: () => [...followUp],
 	};
+	const steerCalls: { text: string; images?: unknown }[] = [];
+	const followUpCalls: { text: string; images?: unknown }[] = [];
 	const coordinator = new PendingQueueCoordinator({
 		clearQueue: () => {
 			const cleared = { steering: [...steering], followUp: [...followUp] };
@@ -33,11 +35,13 @@ function createFakeSession(sessionId = "s-1", sessionFile?: string) {
 			emitSdk();
 			return cleared;
 		},
-		steer: async (_s, text) => {
+		steer: async (_s, text, images) => {
+			steerCalls.push({ text, images });
 			steering.push(text);
 			emitSdk();
 		},
-		followUp: async (_s, text) => {
+		followUp: async (_s, text, images) => {
+			followUpCalls.push({ text, images });
 			followUp.push(text);
 			emitSdk();
 		},
@@ -53,8 +57,11 @@ function createFakeSession(sessionId = "s-1", sessionFile?: string) {
 		coordinator,
 		events,
 		syncedSnapshots,
+		steerCalls,
+		followUpCalls,
 		getSdkState: () => ({ steering: [...steering], followUp: [...followUp] }),
 		pushFollowUpSdk: (text: string) => followUp.push(text),
+		consumeFollowUpSdk: () => followUp.shift(),
 	};
 }
 
@@ -70,12 +77,14 @@ describe("PendingQueueCoordinator", () => {
 		expect(() => coordinator.enqueue("s-1", { text: "fourth" })).toThrow(QUEUE_FULL_MESSAGE);
 	});
 
-	it("exempts local slash commands and extension commands from queue capacity", () => {
+	it("exempts local slash commands and extension commands without misclassifying paths or unregistered commands", () => {
 		const hasExt = (name: string) => name === "bot" || name === "custom-ext";
 		expect(isLocalSlashCommand("/compact focus on methods", hasExt)).toBe(true);
-		expect(isLocalSlashCommand("/status", hasExt)).toBe(true);
+		expect(isLocalSlashCommand("/compact\nfocus on methods", hasExt)).toBe(true);
 		expect(isLocalSlashCommand("/bot status", hasExt)).toBe(true);
 		expect(isLocalSlashCommand("/custom-ext run", hasExt)).toBe(true);
+		expect(isLocalSlashCommand("/status", hasExt)).toBe(false);
+		expect(isLocalSlashCommand("/Users/foo/bar.tsv", hasExt)).toBe(false);
 		expect(isLocalSlashCommand("/skill:nature-figure", hasExt)).toBe(false);
 		expect(isLocalSlashCommand("normal research question", hasExt)).toBe(false);
 	});
@@ -217,5 +226,96 @@ describe("PendingQueueCoordinator abort, projection & delivery", () => {
 		coordinator.reconcileSettled(emptySession);
 		expect(coordinator.list("s-1")).toEqual([]);
 		expect(events.at(-1)?.pendingMessages).toEqual([]);
+	});
+});
+
+describe("PendingQueueCoordinator images, races & error recovery", () => {
+	it("preserves image attachments when rebuilding SDK queues across steer, unsteer, and delete", async () => {
+		const { session, coordinator, steerCalls, followUpCalls, pushFollowUpSdk } = createFakeSession();
+		const img = { data: "IMG_BASE64", mimeType: "image/png" };
+		const a = coordinator.enqueue("s-1", { text: "plot A", images: [img] });
+		pushFollowUpSdk("plot A");
+		const b = coordinator.enqueue("s-1", { text: "plot B" });
+		pushFollowUpSdk("plot B");
+
+		await coordinator.applyAction(session, { sessionId: "s-1", itemId: a.id, action: "steer" });
+		expect(steerCalls.at(-1)).toEqual({
+			text: "plot A",
+			images: [{ type: "image", data: "IMG_BASE64", mimeType: "image/png" }],
+		});
+
+		await coordinator.applyAction(session, { sessionId: "s-1", itemId: a.id, action: "unsteer" });
+		expect(followUpCalls.find((c) => c.text === "plot A")?.images).toEqual([
+			{ type: "image", data: "IMG_BASE64", mimeType: "image/png" },
+		]);
+
+		await coordinator.applyAction(session, { sessionId: "s-1", itemId: b.id, action: "delete" });
+		expect(followUpCalls.at(-1)).toEqual({
+			text: "plot A",
+			images: [{ type: "image", data: "IMG_BASE64", mimeType: "image/png" }],
+		});
+	});
+
+	it("does not re-inject an already-consumed message on steer/takeBack", async () => {
+		const { session, coordinator, getSdkState, pushFollowUpSdk, consumeFollowUpSdk } = createFakeSession();
+		const a = coordinator.enqueue("s-1", { text: "already-consumed" });
+		pushFollowUpSdk("already-consumed");
+		const b = coordinator.enqueue("s-1", { text: "still-waiting" });
+		pushFollowUpSdk("still-waiting");
+
+		consumeFollowUpSdk();
+		const steered = await coordinator.applyAction(session, {
+			sessionId: "s-1",
+			itemId: b.id,
+			action: "steer",
+		});
+		expect(steered.ok).toBe(true);
+		expect(getSdkState()).toEqual({ steering: ["still-waiting"], followUp: [] });
+
+		const missing = await coordinator.applyAction(session, {
+			sessionId: "s-1",
+			itemId: a.id,
+			action: "takeBack",
+		});
+		expect(missing.ok).toBe(false);
+	});
+});
+
+describe("PendingQueueCoordinator rebuild error recovery", () => {
+	it("reconciles state and broadcasts real SDK queues when rebuild throws", async () => {
+		let sdkSteering: string[] = [];
+		let sdkFollowUp = ["m1", "m2"];
+		const errEvents: QueueUpdateEvent[] = [];
+		const errCoord = new PendingQueueCoordinator({
+			clearQueue: () => {
+				const out = { steering: [...sdkSteering], followUp: [...sdkFollowUp] };
+				sdkSteering = [];
+				sdkFollowUp = [];
+				return out;
+			},
+			steer: async () => {
+				throw new Error("session stopped");
+			},
+			followUp: async (_s, text) => {
+				sdkFollowUp.push(text);
+			},
+			emitEvent: (_sid, ev) => errEvents.push(ev),
+		});
+		const errSession: QueueableSession = {
+			sessionId: "s-err",
+			getSteeringMessages: () => [...sdkSteering],
+			getFollowUpMessages: () => [...sdkFollowUp],
+		};
+		const m1 = errCoord.enqueue("s-err", { text: "m1" });
+		errCoord.enqueue("s-err", { text: "m2" });
+		const res = await errCoord.applyAction(errSession, {
+			sessionId: "s-err",
+			itemId: m1.id,
+			action: "steer",
+		});
+		expect(res.ok).toBe(false);
+		expect(res.reason).toContain("session stopped");
+		expect(errCoord.list("s-err")).toEqual([]);
+		expect(errEvents.at(-1)?.pendingMessages).toEqual([]);
 	});
 });

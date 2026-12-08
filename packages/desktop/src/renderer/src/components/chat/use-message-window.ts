@@ -46,6 +46,7 @@ interface WindowCompensationParams {
 interface WindowActionsParams extends WindowCompensationParams {
 	hiddenCount: number;
 	turnCount: number;
+	suppressAutoLoadUntilRef: RefObject<number>;
 	setMountedCount: Dispatch<SetStateAction<number>>;
 	setActiveTurnIndex: Dispatch<SetStateAction<number>>;
 	onReleaseFollow: () => void;
@@ -99,11 +100,14 @@ function useWindowScrollCompensation(p: WindowCompensationParams): void {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: startIndex 变化即代表顶部新挂载了一批历史行
 	useLayoutEffect(() => {
 		const scrollEl = scrollRef.current;
-		if (!scrollEl) return;
+		loadingOlderRef.current = false;
+		if (!scrollEl) {
+			pendingAnchorRef.current = null;
+			return;
+		}
 		if (pendingAnchorRef.current) {
 			const { prevScrollHeight, prevScrollTop } = pendingAnchorRef.current;
 			pendingAnchorRef.current = null;
-			loadingOlderRef.current = false;
 			const delta = scrollEl.scrollHeight - prevScrollHeight;
 			if (delta > 0) scrollEl.scrollTop = prevScrollTop + delta;
 			onSyncScrollRefs(scrollEl.scrollTop, scrollEl.scrollHeight);
@@ -139,14 +143,25 @@ function useWindowActions(p: WindowActionsParams) {
 	const handleWindowScroll = useCallback(() => {
 		const el = p.scrollRef.current;
 		if (!el) return;
-		if (p.hiddenCount > 0 && el.scrollTop < LOAD_OLDER_TOP_THRESHOLD_PX) loadOlder();
+		const jumpActive =
+			p.pendingJumpKeyRef.current !== null || Date.now() < p.suppressAutoLoadUntilRef.current;
+		if (!jumpActive && p.hiddenCount > 0 && el.scrollTop < LOAD_OLDER_TOP_THRESHOLD_PX) loadOlder();
 		if (p.turnCount >= 3) p.setActiveTurnIndex((prev) => resolveActiveTurnIndex(el, prev));
-	}, [p.scrollRef, p.hiddenCount, loadOlder, p.turnCount, p.setActiveTurnIndex]);
+	}, [
+		p.scrollRef,
+		p.pendingJumpKeyRef,
+		p.suppressAutoLoadUntilRef,
+		p.hiddenCount,
+		loadOlder,
+		p.turnCount,
+		p.setActiveTurnIndex,
+	]);
 
 	const jumpToTurn = useCallback(
 		(turn: MinimapTurn) => {
 			p.onReleaseFollow();
 			p.setActiveTurnIndex(turn.turnIndex);
+			p.suppressAutoLoadUntilRef.current = Date.now() + 600;
 			if (turn.rowIndex < p.startIndex) {
 				p.pendingJumpKeyRef.current = turn.rowKey;
 				p.setMountedCount((curr) => expandWindowToIncludeRow(p.totalRows, curr, turn.rowIndex));
@@ -163,6 +178,7 @@ function useWindowActions(p: WindowActionsParams) {
 			p.startIndex,
 			p.scrollRef,
 			p.pendingJumpKeyRef,
+			p.suppressAutoLoadUntilRef,
 			p.onReleaseFollow,
 			p.onSyncScrollRefs,
 			p.setMountedCount,
@@ -178,23 +194,36 @@ function useWindowActions(p: WindowActionsParams) {
  */
 export function useMessageWindow(options: UseMessageWindowOptions) {
 	const { sessionId, grouped, scrollRef, onReleaseFollow, onSyncScrollRefs } = options;
+	const [trackedSessionId, setTrackedSessionId] = useState(sessionId);
 	const [mountedCount, setMountedCount] = useState(INITIAL_MOUNT_ROWS);
 	const [activeTurnIndex, setActiveTurnIndex] = useState(0);
 	const pendingAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
 	const pendingJumpKeyRef = useRef<string | null>(null);
 	const loadingOlderRef = useRef(false);
+	const suppressAutoLoadUntilRef = useRef(0);
+
+	// 切换会话时在渲染期即时重置窗口大小，避免首帧沿用旧会话的超大 mountedCount 闪挂全量 DOM
+	if (trackedSessionId !== sessionId) {
+		setTrackedSessionId(sessionId);
+		setMountedCount(INITIAL_MOUNT_ROWS);
+		setActiveTurnIndex(0);
+	}
+	const effectiveMountedCount = trackedSessionId === sessionId ? mountedCount : INITIAL_MOUNT_ROWS;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: sessionId 为刻意的重置触发器
 	useEffect(() => {
-		setMountedCount(INITIAL_MOUNT_ROWS);
 		pendingAnchorRef.current = null;
 		pendingJumpKeyRef.current = null;
 		loadingOlderRef.current = false;
+		suppressAutoLoadUntilRef.current = 0;
 	}, [sessionId]);
 
 	const turns = useMemo(() => extractUserTurns(grouped), [grouped]);
 	const turnIndexByRowKey = useMemo(() => buildTurnIndexMap(turns), [turns]);
-	const slice = useMemo(() => sliceMountedRows(grouped, mountedCount), [grouped, mountedCount]);
+	const slice = useMemo(
+		() => sliceMountedRows(grouped, effectiveMountedCount),
+		[grouped, effectiveMountedCount],
+	);
 
 	useEffect(() => {
 		setActiveTurnIndex((prev) => (turns.length === 0 ? 0 : Math.min(prev, turns.length - 1)));
@@ -214,6 +243,7 @@ export function useMessageWindow(options: UseMessageWindowOptions) {
 		...shared,
 		hiddenCount: slice.hiddenCount,
 		turnCount: turns.length,
+		suppressAutoLoadUntilRef,
 		setMountedCount,
 		setActiveTurnIndex,
 		onReleaseFollow,

@@ -16,7 +16,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
 	const tag = target.tagName;
 	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-	return target.isContentEditable || target.closest("[contenteditable='true']") !== null;
+	return (
+		target.isContentEditable || target.closest("[contenteditable]:not([contenteditable='false'])") !== null
+	);
+}
+
+function hasOpenModal(): boolean {
+	return document.querySelector("dialog[open], [role='dialog'][aria-modal='true']") !== null;
 }
 
 function clampTurnIndex(index: number, total: number): number {
@@ -35,7 +41,8 @@ function useMinimapKeyboard(
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 			if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-			if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+			if (isEditableTarget(event.target) || isEditableTarget(document.activeElement) || hasOpenModal())
+				return;
 			const delta = event.key === "ArrowUp" ? -1 : 1;
 			const nextIndex = clampTurnIndex(safeActive + delta, total);
 			if (nextIndex === safeActive) return;
@@ -73,6 +80,7 @@ function useMinimapPointerDrag(
 	const trackRef = useRef<HTMLDivElement>(null);
 	const draggingRef = useRef(false);
 	const lastDragIndexRef = useRef<number | null>(null);
+	const suppressNextClickRef = useRef(false);
 
 	const indexFromClientY = useCallback(
 		(clientY: number): number => {
@@ -89,6 +97,7 @@ function useMinimapPointerDrag(
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0 || total < MINIMAP_MIN_TURNS) return;
 		draggingRef.current = true;
+		suppressNextClickRef.current = true;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const idx = indexFromClientY(event.clientY);
 		lastDragIndexRef.current = idx;
@@ -113,7 +122,7 @@ function useMinimapPointerDrag(
 		event.currentTarget.releasePointerCapture?.(event.pointerId);
 	};
 
-	return { trackRef, draggingRef, onPointerDown, onPointerMove, onPointerUp };
+	return { trackRef, draggingRef, suppressNextClickRef, onPointerDown, onPointerMove, onPointerUp };
 }
 
 /**
@@ -177,6 +186,10 @@ export function SessionMinimap({ turns, activeTurnIndex, onSelectTurn }: Session
 							onBlur={() => setHoveredIndex((curr) => (curr === idx ? null : curr))}
 							onClick={(event) => {
 								event.stopPropagation();
+								if (drag.suppressNextClickRef.current) {
+									drag.suppressNextClickRef.current = false;
+									return;
+								}
 								selectByIndex(idx);
 							}}
 						>

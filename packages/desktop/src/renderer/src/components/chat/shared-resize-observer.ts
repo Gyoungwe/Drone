@@ -22,7 +22,11 @@ function flushPending(): void {
 		const callbacks = listeners.get(target);
 		if (!callbacks) continue;
 		for (const callback of [...callbacks]) {
-			callback(entry);
+			try {
+				callback(entry);
+			} catch (error) {
+				console.error("[shared-resize-observer] listener threw:", error);
+			}
 		}
 	}
 }

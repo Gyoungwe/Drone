@@ -234,6 +234,10 @@ it("blocks 4th normal message when 3 pending items exist but allows slash comman
 	];
 	await composer("fourth message", { pendingMessages: three }).handleSend();
 	expect(pi.prompt).not.toHaveBeenCalled();
-	await composer("/status", { pendingMessages: three }).handleSend();
+	await composer("/bot status", { pendingMessages: three }).handleSend();
 	expect(pi.prompt).toHaveBeenCalled();
+});
+it("handleQueueAction catches rejected IPC calls without unhandled rejection", async () => {
+	pi.queueAction.mockRejectedValueOnce(new Error("mobile readonly blocked"));
+	await expect(composer("").handleQueueAction("q-1", "steer")).resolves.toBeUndefined();
 });

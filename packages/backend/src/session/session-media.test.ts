@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -48,8 +57,13 @@ describe("session-media", () => {
 
 		const mediaDir = sessionMediaDir(agentDir);
 		expect(mediaDir).toBe(join(agentDir, "drone", "session-media"));
-		expect(existsSync(join(mediaDir, result.mediaId ?? ""))).toBe(true);
+		const writtenFile = join(mediaDir, result.mediaId ?? "");
+		expect(existsSync(writtenFile)).toBe(true);
 		expect(existsSync(join(agentDir, "sessions"))).toBe(false);
+		if (process.platform !== "win32") {
+			expect(statSync(mediaDir).mode & 0o777).toBe(0o700);
+			expect(statSync(writtenFile).mode & 0o777).toBe(0o600);
+		}
 	});
 
 	it("deduplicates identical display images by SHA-256", () => {
@@ -137,12 +151,19 @@ describe("session-media integration & security", () => {
 		writeFileSync(outsideFile, "secret");
 		const fakeHash = "a".repeat(64);
 		const symlinkName = `${fakeHash}.png`;
-		symlinkSync(outsideFile, join(mediaDir, symlinkName));
+		let symlinkCreated = false;
+		try {
+			symlinkSync(outsideFile, join(mediaDir, symlinkName));
+			symlinkCreated = true;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw error;
+		}
 
 		expect(resolveSessionMediaPath("../secret.png", agentDir)).toBeNull();
 		expect(resolveSessionMediaPath("not-a-sha.png", agentDir)).toBeNull();
 		expect(resolveSessionMediaPath(`${"A".repeat(64)}.png`, agentDir)).toBeNull();
-		expect(resolveSessionMediaPath(symlinkName, agentDir)).toBeNull();
+		if (symlinkCreated) expect(resolveSessionMediaPath(symlinkName, agentDir)).toBeNull();
 	});
 
 	it("parses PNG dimensions from buffer header", () => {

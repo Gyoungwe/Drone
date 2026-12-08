@@ -62,7 +62,10 @@ describe("DeferredMediaImage", () => {
 
 		const frame = screen.getByTestId("deferred-media-frame");
 		expect(frame.style.aspectRatio).toBe("1200 / 800");
-		expect(screen.getByTestId("deferred-media-placeholder")).toBeTruthy();
+		const placeholder = screen.getByTestId("deferred-media-placeholder");
+		expect(placeholder).toBeTruthy();
+		expect(placeholder.style.width).toBe("1200px");
+		expect(placeholder.style.aspectRatio).toBe("1200 / 800");
 		expect(frame.querySelector("img")).toBeNull();
 		expect(mockIO.getObserved()).toHaveLength(1);
 

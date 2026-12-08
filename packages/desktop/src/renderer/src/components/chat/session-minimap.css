@@ -33,9 +33,15 @@
 	gap: 3px;
 	padding: 6px 4px;
 	max-height: min(64vh, 420px);
-	overflow: visible;
+	overflow-x: hidden;
+	overflow-y: auto;
+	scrollbar-width: none;
 	touch-action: none;
 	cursor: pointer;
+}
+
+.session-minimap-track::-webkit-scrollbar {
+	display: none;
 }
 
 .session-minimap-tick {

@@ -97,3 +97,60 @@ describe("shared-resize-observer", () => {
 		expect(getSharedResizeObserverStats()).toEqual({ observedElements: 0, hasActiveObserver: false });
 	});
 });
+
+describe("shared-resize-observer resilience", () => {
+	const originalRO = globalThis.ResizeObserver;
+	const originalRAF = globalThis.requestAnimationFrame;
+
+	afterEach(() => {
+		resetSharedResizeObserverForTest();
+		globalThis.ResizeObserver = originalRO;
+		globalThis.requestAnimationFrame = originalRAF;
+	});
+
+	it("isolates throwing callbacks and degrades gracefully when ResizeObserver is unavailable", () => {
+		const holder: { cb: ResizeObserverCallback | null } = { cb: null };
+		const rafQueue: FrameRequestCallback[] = [];
+		class MockRO implements ResizeObserver {
+			constructor(cb: ResizeObserverCallback) {
+				holder.cb = cb;
+			}
+			observe() {
+				return undefined;
+			}
+			unobserve() {
+				return undefined;
+			}
+			disconnect() {
+				return undefined;
+			}
+		}
+		globalThis.ResizeObserver = MockRO;
+		globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+			rafQueue.push(cb);
+			return rafQueue.length;
+		};
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const elA = document.createElement("div");
+		const elB = document.createElement("div");
+		const cbB = vi.fn();
+		const offA = observeResize(elA, () => {
+			throw new Error("boom");
+		});
+		const offB = observeResize(elB, cbB);
+		const fakeObserver: ResizeObserver = { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
+		holder.cb?.([makeResizeEntry(elA), makeResizeEntry(elB)], fakeObserver);
+		rafQueue.shift()?.(16);
+		expect(cbB).toHaveBeenCalledTimes(1);
+		expect(errSpy).toHaveBeenCalled();
+		offA();
+		offB();
+		errSpy.mockRestore();
+
+		// Unavailable ResizeObserver returns a safe no-op cleanup
+		// @ts-expect-error testing non-RO environment
+		globalThis.ResizeObserver = undefined;
+		const offFallback = observeResize(elA, vi.fn());
+		expect(() => offFallback()).not.toThrow();
+	});
+});

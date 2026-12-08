@@ -268,6 +268,8 @@ const APP_SAVE_UI_STATE_CHANNEL = channelOf(AppContract, "saveUiState");
 const GET_DECISION_MODEL_SETTINGS_CHANNEL = channelOf(DecisionModelContract, "getDecisionModelSettings");
 const LOCAL_LAYA_PROGRESS_CHANNEL = channelOf(DecisionModelContract, "localLayaProgress");
 const GET_PENDING_QUEUE_CHANNEL = channelOf(SessionsContract, "getPendingQueue");
+const GET_FOLLOW_UP_CHANNEL = channelOf(SessionsContract, "getFollowUpMessages");
+const CLEAR_QUEUE_CHANNEL = channelOf(SessionsContract, "clearQueue");
 const QUEUE_ACTION_CHANNEL = channelOf(SessionsContract, "queueAction");
 const SESSION_EVENT_CHANNEL = channelOf(SessionsContract, "event");
 
@@ -320,10 +322,14 @@ export function assertMobileMethodAllowed(
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
 
-const ABSOLUTE_AT_ATTACHMENT_RE = /@(?:\/[^\s]+|[A-Za-z]:\\[^\s]+)/g;
+const ABSOLUTE_AT_ATTACHMENT_RE = /@(?:\/[^\s]+|[A-Za-z]:[\\/][^\s]+)/g;
 
 function sanitizeMobileQueueText(text: string): string {
 	return text.replaceAll(ABSOLUTE_AT_ATTACHMENT_RE, "[attachment]");
+}
+
+function sanitizeStringArray(raw: unknown): unknown {
+	return Array.isArray(raw) ? raw.map((s) => (typeof s === "string" ? sanitizeMobileQueueText(s) : s)) : raw;
 }
 
 function sanitizeMobilePendingItem(raw: unknown): unknown {
@@ -343,8 +349,15 @@ function sanitizeMobilePendingItem(raw: unknown): unknown {
 
 /** 纯函数脱敏：避免经手机网关返回宿主机绝对路径（保留渲染所需的其余字段）。 */
 export function redactMobileInvokeResult(channel: string, data: unknown): unknown {
-	if (channel === GET_PENDING_QUEUE_CHANNEL && Array.isArray(data)) {
+	if (channel === GET_PENDING_QUEUE_CHANNEL && Array.isArray(data))
 		return data.map(sanitizeMobilePendingItem);
+	if (channel === GET_FOLLOW_UP_CHANNEL && Array.isArray(data)) return sanitizeStringArray(data);
+	if (channel === CLEAR_QUEUE_CHANNEL && isPlainObject(data)) {
+		return {
+			...data,
+			steering: sanitizeStringArray(data.steering),
+			followUp: sanitizeStringArray(data.followUp),
+		};
 	}
 	if (channel === QUEUE_ACTION_CHANNEL && isPlainObject(data)) {
 		const next: Record<string, unknown> = { ...data };
@@ -355,9 +368,7 @@ export function redactMobileInvokeResult(channel: string, data: unknown): unknow
 	}
 	if (channel !== GET_DECISION_MODEL_SETTINGS_CHANNEL || !isPlainObject(data)) return data;
 	const redacted: Record<string, unknown> = { ...data, localModelDir: null };
-	if (isPlainObject(data.localLaya)) {
-		redacted.localLaya = { ...data.localLaya, modelDir: null };
-	}
+	if (isPlainObject(data.localLaya)) redacted.localLaya = { ...data.localLaya, modelDir: null };
 	return redacted;
 }
 
@@ -373,12 +384,8 @@ export function redactMobileBroadcastPayload(channel: string, payload: unknown):
 				...payload,
 				event: {
 					...ev,
-					steering: Array.isArray(ev.steering)
-						? ev.steering.map((s) => (typeof s === "string" ? sanitizeMobileQueueText(s) : s))
-						: ev.steering,
-					followUp: Array.isArray(ev.followUp)
-						? ev.followUp.map((s) => (typeof s === "string" ? sanitizeMobileQueueText(s) : s))
-						: ev.followUp,
+					steering: sanitizeStringArray(ev.steering),
+					followUp: sanitizeStringArray(ev.followUp),
 					...(Array.isArray(ev.pendingMessages)
 						? { pendingMessages: ev.pendingMessages.map(sanitizeMobilePendingItem) }
 						: {}),

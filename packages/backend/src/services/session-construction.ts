@@ -286,13 +286,16 @@ export class SessionConstructionService {
 		return session.subscribe((event) => {
 			causality.observe(event);
 			recordIntent(event);
-			observeInbox(session.sessionFile, event);
 			autoNameSession(session, event);
 			if (event.type === "queue_update" && this.host.pendingQueue) {
 				const projected = this.host.pendingQueue.observeSdkQueueUpdate(session.sessionId, event);
-				if (projected) this.host.emitEvent(session.sessionId, projected);
+				if (projected) {
+					observeInbox(session.sessionFile, projected);
+					this.host.emitEvent(session.sessionId, projected);
+				}
 				return;
 			}
+			observeInbox(session.sessionFile, event);
 			if (event.type === "agent_settled") this.host.pendingQueue?.reconcileSettled(session);
 			this.host.emitEvent(session.sessionId, event);
 		});

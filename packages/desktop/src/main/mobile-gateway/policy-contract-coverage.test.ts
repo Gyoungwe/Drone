@@ -321,5 +321,20 @@ describe("Mobile Gateway pending queue redaction", () => {
 				],
 			},
 		});
+
+		expect(
+			redactMobileInvokeResult(channelOf(SessionsContract, "clearQueue"), {
+				steering: ["@C:/Users/alice/data.tsv check"],
+				followUp: ["@/Users/alice/secret/table.csv next"],
+			}),
+		).toEqual({
+			steering: ["[attachment] check"],
+			followUp: ["[attachment] next"],
+		});
+		expect(
+			redactMobileInvokeResult(channelOf(SessionsContract, "getFollowUpMessages"), [
+				"@/Users/alice/secret/table.csv next",
+			]),
+		).toEqual(["[attachment] next"]);
 	});
 });
