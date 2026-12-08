@@ -17,6 +17,7 @@
 		"./briefs": "./src/briefs/index.ts",
 		"./channel": "./src/channel/index.ts",
 		"./cloudflare": "./src/cloudflare/index.ts",
+		"./compaction": "./src/compaction/index.ts",
 		"./deliver-files": "./src/deliver-files/index.ts",
 		"./evaporation": "./src/evaporation/index.ts",
 		"./guards": "./src/guards/index.ts",
