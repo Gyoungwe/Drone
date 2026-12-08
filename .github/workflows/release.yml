@@ -480,6 +480,71 @@ jobs:
       tag: ${{ needs.resolve.outputs.tag }}
     secrets: inherit
 
+  core-update:
+    needs: [resolve, finalize]
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Check signing key configuration
+        id: keycheck
+        env:
+          DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "${DRONE_CORE_UPDATE_PRIVATE_KEY:-}" ]; then
+            echo "::notice::DRONE_CORE_UPDATE_PRIVATE_KEY not set; skipping core update bundle upload."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v6
+        if: steps.keycheck.outputs.enabled == 'true'
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-node@v6
+        if: steps.keycheck.outputs.enabled == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
+      - name: Install dependencies and build core bundle
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run stage:extension-packages
+          npm run build
+      - name: Package and sign core update bundle
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+          DRONE_CORE_UPDATE_KEY_ID: ${{ secrets.DRONE_CORE_UPDATE_KEY_ID }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          node scripts/build-core-update.mjs \
+            --version "$VERSION" \
+            --key-id "${DRONE_CORE_UPDATE_KEY_ID:-v1}" \
+            --out-dir core-update-assets
+          ls -lh core-update-assets
+      - name: Upload signed core update assets to GitHub Release
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          gh release upload "$RELEASE_TAG" \
+            "core-update-assets/drone-core-${VERSION}.tgz" \
+            "core-update-assets/core-manifest.json" \
+            "core-update-assets/core-manifest.sig" \
+            -R "${{ github.repository }}" \
+            --clobber
+
   website:
     needs: finalize
     runs-on: ubuntu-latest

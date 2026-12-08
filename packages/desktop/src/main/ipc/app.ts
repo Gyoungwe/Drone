@@ -8,6 +8,8 @@ import { app, ClipboardItem, clipboard, dialog, nativeImage, nativeTheme, shell 
 import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
+import { upgradeHomebrewShell } from "../core-update/homebrew-upgrade";
+import type { CoreBootContext } from "../core-update/types";
 import { ensureDailyDir } from "../daily";
 import { electronDesktopHost } from "../desktop-host";
 import { applyDesktopPrefs, currentDesktopPrefs } from "../desktop-prefs";
@@ -35,7 +37,13 @@ import {
 import { previewSkillUrl } from "../skill-repository-sources";
 import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
-import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
+import {
+	checkForUpdates,
+	downloadUpdate,
+	installUpdate,
+	markShellRestartPending,
+	syncAutoRestartCoreUpdate,
+} from "../updater";
 import { getAppWindows } from "../window";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
@@ -117,6 +125,7 @@ const APP_MUTATIONS = new Set([
 	"checkForUpdates",
 	"downloadUpdate",
 	"installUpdate",
+	"upgradeHomebrewShell",
 	"checkResearchSkills",
 	"updateResearchSkills",
 	"restartForResearchSkills",
@@ -135,18 +144,30 @@ const APP_MUTATIONS = new Set([
  * 应用域：窗口级功能（不依赖会话状态的部分也在此，诊断读取通过显式 service port）。
  * tabs/ui-state 持久化、背景图、更新、文件/目录对话框、git 分支、外链与应用信息。
  */
-export function registerAppIpc(): void {
+export function registerAppIpc(
+	coreCtx?: Pick<CoreBootContext, "coreVersion" | "shellVersion" | "source" | "shellAbi">,
+): void {
 	const implementation: ContractImplementation<typeof AppContract> = {
-		getInfo: () => ({
-			name: app.isPackaged ? app.getName() : "Drone",
-			version: app.isPackaged ? app.getVersion() : desktopPackage.version,
-			electron: process.versions.electron ?? "",
-			chrome: process.versions.chrome ?? "",
-			node: process.versions.node ?? "",
-			platform: process.platform,
-			arch: process.arch,
-			repoUrl: REPO_URL,
-		}),
+		getInfo: () => {
+			const fallbackVersion = app.isPackaged ? app.getVersion() : desktopPackage.version;
+			return {
+				name: app.isPackaged ? app.getName() : "Drone",
+				version: coreCtx?.coreVersion ?? fallbackVersion,
+				...(coreCtx
+					? {
+							shellVersion: coreCtx.shellVersion,
+							coreSource: coreCtx.source,
+							shellAbi: coreCtx.shellAbi,
+						}
+					: {}),
+				electron: process.versions.electron ?? "",
+				chrome: process.versions.chrome ?? "",
+				node: process.versions.node ?? "",
+				platform: process.platform,
+				arch: process.arch,
+				repoUrl: REPO_URL,
+			};
+		},
 		getDailyDir: () => ensureDailyDir(),
 		openExternal: (url) => {
 			if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);
@@ -250,13 +271,21 @@ export function registerAppIpc(): void {
 			if (state.theme) nativeTheme.themeSource = state.theme;
 			// UI language → reply-language rule for new/reloaded sessions and localized host strings.
 			if (state.language) setReplyLanguage(state.language);
-			if (state.desktop) applyDesktopPrefs(state.desktop, electronDesktopHost, app.isPackaged);
+			if (state.desktop) {
+				const applied = applyDesktopPrefs(state.desktop, electronDesktopHost, app.isPackaged);
+				syncAutoRestartCoreUpdate(applied.autoRestartCoreUpdate);
+			}
 			return saveUiState(state as Partial<UiState>);
 		},
 		pickBackgroundImage: () => pickBackgroundImage(getAppWindows()[0]),
 		checkForUpdates: () => checkForUpdates(),
 		downloadUpdate: () => downloadUpdate(),
 		installUpdate: () => installUpdate(),
+		upgradeHomebrewShell: async () => {
+			const result = await upgradeHomebrewShell();
+			if (result.needsRestart) markShellRestartPending();
+			return result;
+		},
 		getResearchSkillStatus: () => getResearchSkillStatus(),
 		checkResearchSkills: (...args) => checkResearchSkillUpdates(args[0]),
 		updateResearchSkills: (...args) => updateResearchSkills(args[0]),

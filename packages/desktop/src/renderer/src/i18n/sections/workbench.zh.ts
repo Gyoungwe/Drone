@@ -73,9 +73,12 @@ export const zhWorkbench = {
 		checkUpdate: "检查更新",
 		checking: "正在检查更新…",
 		download: "下载新版本 v{version}",
+		downloadInstaller: "下载新安装包 v{version}",
 		openRelease: "前往下载 v{version}",
 		downloading: "正在下载 {percent}%",
 		install: "重启以安装 v{version}",
+		applyCore: "重启以启用 v{version}",
+		updateReadyHint: "新版本已就绪，点击查看或重启启用",
 	},
 	modal: {
 		close: "关闭弹窗",

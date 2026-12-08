@@ -9,6 +9,13 @@ const mocks = vi.hoisted(() => ({
 	updateResearchSkills: vi.fn(async () => undefined),
 	checkResearchSkillUpdates: vi.fn(async () => undefined),
 	getResearchSkillStatus: vi.fn(() => ({ phase: "idle" as const, packs: [] })),
+	upgradeHomebrewShell: vi.fn(async () => ({
+		ok: true,
+		updated: true,
+		needsRestart: true,
+		message: "壳体已通过 Homebrew 升级完成，重启应用即可生效",
+	})),
+	markShellRestartPending: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -45,6 +52,12 @@ vi.mock("../updater", () => ({
 	checkForUpdates: vi.fn(),
 	downloadUpdate: vi.fn(),
 	installUpdate: vi.fn(),
+	markShellRestartPending: mocks.markShellRestartPending,
+	syncAutoRestartCoreUpdate: vi.fn(),
+}));
+
+vi.mock("../core-update/homebrew-upgrade", () => ({
+	upgradeHomebrewShell: mocks.upgradeHomebrewShell,
 }));
 
 vi.mock("../research-skill-updater", () => ({
@@ -192,6 +205,32 @@ describe("Settings & App IPC main-frame protection", () => {
 		await expect(statusHandler?.(subframe)).resolves.toEqual({ phase: "idle", packs: [] });
 		await updateHandler?.(main);
 		expect(mocks.updateResearchSkills).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Homebrew shell upgrade IPC main-frame protection", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+		mocks.upgradeHomebrewShell.mockClear();
+		mocks.markShellRestartPending.mockClear();
+	});
+
+	it("guards upgradeHomebrewShell to the main frame and marks shell restart pending on upgrade", async () => {
+		registerAppIpc();
+		const main = makeMainFrameEvent();
+		const subframe = { sender: main.sender, senderFrame: {} };
+
+		const upgradeHandler = mocks.handlers.get(channelOf(AppContract, "upgradeHomebrewShell"));
+		expect(upgradeHandler).toBeDefined();
+
+		await expect(upgradeHandler?.(subframe)).rejects.toThrow(/main frame/);
+		expect(mocks.upgradeHomebrewShell).not.toHaveBeenCalled();
+
+		const result = await upgradeHandler?.(main);
+		expect(result).toMatchObject({ ok: true, updated: true, needsRestart: true });
+		expect(mocks.upgradeHomebrewShell).toHaveBeenCalledTimes(1);
+		expect(mocks.markShellRestartPending).toHaveBeenCalledTimes(1);
 	});
 });
 

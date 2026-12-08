@@ -99,3 +99,37 @@ describe("AppContract filePreview allowMissing arg", () => {
 		);
 	});
 });
+
+describe("AppContract upgradeHomebrewShell", () => {
+	it("declares stable channel and validates HomebrewUpgradeResult schema", () => {
+		expect(channelOf(AppContract, "upgradeHomebrewShell")).toBe("app:upgradeHomebrewShell");
+		expect(Check(AppContract.methods.upgradeHomebrewShell.args, [])).toBe(true);
+		expect(Check(AppContract.methods.upgradeHomebrewShell.args, ["extra"])).toBe(false);
+		expect(
+			Check(AppContract.methods.upgradeHomebrewShell.result, {
+				ok: true,
+				updated: true,
+				needsRestart: true,
+				message: "壳体已通过 Homebrew 升级完成，重启应用即可生效",
+			}),
+		).toBe(true);
+		expect(
+			Check(AppContract.methods.upgradeHomebrewShell.result, {
+				ok: false,
+				updated: false,
+				needsRestart: false,
+				message: "未检测到 Homebrew",
+				releaseUrl: "https://github.com/Gyoungwe/Drone/releases/latest",
+			}),
+		).toBe(true);
+		expect(
+			Check(AppContract.methods.upgradeHomebrewShell.result, {
+				ok: true,
+				updated: false,
+				needsRestart: false,
+				message: "ok",
+				unexpected: true,
+			}),
+		).toBe(false);
+	});
+});

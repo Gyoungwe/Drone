@@ -11,10 +11,13 @@ import {
 describe("desktop prefs (P11)", () => {
 	it("normalizes persisted values", () => {
 		expect(normalizeDesktopPrefs(undefined)).toEqual(DEFAULT_DESKTOP_PREFS);
+		expect(DEFAULT_DESKTOP_PREFS.autoRestartCoreUpdate).toBe(true);
 		expect(normalizeDesktopPrefs({ completionSound: true, openAtLogin: "yes", downloadDir: "  " })).toEqual({
 			...DEFAULT_DESKTOP_PREFS,
 			completionSound: true,
 		});
+		expect(normalizeDesktopPrefs({ autoRestartCoreUpdate: false }).autoRestartCoreUpdate).toBe(false);
+		expect(normalizeDesktopPrefs({ autoRestartCoreUpdate: "no" }).autoRestartCoreUpdate).toBe(true);
 		expect(normalizeDesktopPrefs({ downloadDir: "D:\\dl" }).downloadDir).toBe("D:\\dl");
 	});
 	it("round-trips through JSON", () => {

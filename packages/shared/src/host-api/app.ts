@@ -15,6 +15,8 @@ import {
 	AppInfoSchema,
 	type FigureAnnotation,
 	FigureAnnotationSchema,
+	type HomebrewUpgradeResult,
+	HomebrewUpgradeResultSchema,
 	type ImportedAttachment,
 	ImportedAttachmentSchema,
 	type KnowledgeVaultConfig,
@@ -38,6 +40,7 @@ import {
 
 export type {
 	FigureAnnotation,
+	HomebrewUpgradeResult,
 	ImportedAttachment,
 	KnowledgeVaultConfig,
 	ResourcePreviewResult,
@@ -150,6 +153,10 @@ export const AppContract = defineDomain("app", {
 		checkForUpdates: { args: Type.Tuple([]), result: Type.Void() },
 		downloadUpdate: { args: Type.Tuple([]), result: Type.Void() },
 		installUpdate: { args: Type.Tuple([]), result: Type.Void() },
+		upgradeHomebrewShell: {
+			args: Type.Tuple([]),
+			result: Type.Unsafe<HomebrewUpgradeResult>(HomebrewUpgradeResultSchema),
+		},
 		getResearchSkillStatus: {
 			args: Type.Tuple([]),
 			result: Type.Unsafe<ResearchSkillUpdateState>({ type: "object" }),
@@ -286,6 +293,8 @@ export interface AppApi {
 	downloadUpdate(): Promise<void>;
 	/** 重启并安装已下载的更新 */
 	installUpdate(): Promise<void>;
+	/** macOS 经 Homebrew Cask 一键升级不可变壳体 */
+	upgradeHomebrewShell(): Promise<HomebrewUpgradeResult>;
 	/** 订阅更新状态（checking/available/downloading/downloaded/error）；返回取消函数 */
 	onUpdateEvent(cb: (state: UpdateState) => void): () => void;
 	/** 读取官方 Nature/Scientific 技能包当前本地安装状态（不联网） */

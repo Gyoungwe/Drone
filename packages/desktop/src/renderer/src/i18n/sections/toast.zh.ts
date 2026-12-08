@@ -17,4 +17,7 @@ export const zhToast = {
 	modelsLoadFailed: "加载模型列表失败",
 	modelSwitchFailed: "切换模型失败",
 	thinkingSwitchFailed: "切换思考深度失败",
+	coreUpdateReady: "核心更新已验签就绪",
+	coreUpdateReadyDetailAuto: "v{version} 将在空闲时自动重启生效，也可在退出重开或「设置 › 关于」中立即启用。",
+	coreUpdateReadyDetailManual: "v{version} 将在下次退出重开时生效，也可在「设置 › 关于」中立即重启启用。",
 };

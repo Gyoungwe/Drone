@@ -75,9 +75,12 @@ export const enWorkbench: typeof zhWorkbench = {
 		checkUpdate: "Check for updates",
 		checking: "Checking for updates…",
 		download: "Download v{version}",
+		downloadInstaller: "Download installer v{version}",
 		openRelease: "Get v{version} from the release page",
 		downloading: "Downloading {percent}%",
 		install: "Restart to install v{version}",
+		applyCore: "Restart to apply v{version}",
+		updateReadyHint: "Update ready — click to review or restart",
 	},
 	modal: {
 		close: "Close dialog",

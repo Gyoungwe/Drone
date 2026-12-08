@@ -48,6 +48,9 @@ export const AppInfoSchema = Type.Object(
 	{
 		name: Type.String(),
 		version: Type.String(),
+		shellVersion: Type.Optional(Type.String()),
+		coreSource: Type.Optional(Type.Union([Type.Literal("builtin"), Type.Literal("hot-slot")])),
+		shellAbi: Type.Optional(Type.String()),
 		electron: Type.String(),
 		chrome: Type.String(),
 		node: Type.String(),
@@ -89,6 +92,26 @@ export const KnowledgeVaultConfigSchema = Type.Object(
 			Type.Union([Type.Literal("hybrid"), Type.Literal("project"), Type.Literal("literature")]),
 		),
 		reviewMode: Type.Optional(Type.Union([Type.Literal("automatic"), Type.Literal("strict")])),
+	},
+	{ additionalProperties: false },
+);
+
+/** macOS Homebrew 壳体一键升级结果 */
+export interface HomebrewUpgradeResult {
+	ok: boolean;
+	updated: boolean;
+	needsRestart: boolean;
+	message: string;
+	releaseUrl?: string;
+}
+
+export const HomebrewUpgradeResultSchema = Type.Object(
+	{
+		ok: Type.Boolean(),
+		updated: Type.Boolean(),
+		needsRestart: Type.Boolean(),
+		message: Type.String(),
+		releaseUrl: Type.Optional(Type.String()),
 	},
 	{ additionalProperties: false },
 );

@@ -20,15 +20,16 @@ export function broadcastToMobileGateway(channel: string, payload: unknown): voi
 	gatewayHolder.instance?.broadcast(channel, payload);
 }
 
-/** 启动主进程 Mobile Gateway 并挂载 MobileLinkContract IPC（供 main/index.ts 调用）。 */
+/** 启动主进程 Mobile Gateway 并挂载 MobileLinkContract IPC（供 main/core.ts 调用）。 */
 export async function startMobileGateway(
 	backendServices: BackendServices,
 	sendToRenderer: (channel: string, payload: unknown) => void,
+	options: { readonly staticDir?: string } = {},
 ): Promise<void> {
 	await stopMobileGateway();
 	const agentDir = process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent");
 	const storePath = join(agentDir, "drone", "mobile-gateway.json");
-	const staticDir = join(import.meta.dirname, "../renderer");
+	const staticDir = options.staticDir ?? join(import.meta.dirname, "../renderer");
 	const devRendererUrl = process.env.ELECTRON_RENDERER_URL || undefined;
 	const roster = createProjectRoster({
 		listSessionCwds: async () => (await backendServices.sessions.listAllSessions()).map((s) => s.cwd),

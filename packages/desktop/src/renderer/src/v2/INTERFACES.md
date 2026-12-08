@@ -92,8 +92,8 @@
 ## 侧栏 · 账户
 
 - 负责人定：V2 不要头像 / 称呼 / 版本，底部只留设置入口：`<WorkbenchNav account={<SettingsButton />} />`
-  （`blocks/SettingsButton`：与导航项同一样式，展开时图标 + 「设置」、收起时只剩图标，点击 `openWith("appearance")` 打开系统设置大页面；也可 ⌘,）。
-  更新在设置 › 关于（`updateAction`）。
+  （`blocks/SettingsButton`：与导航项同一样式，展开时图标 + 「设置」、收起时只剩图标，点击 `openWith("appearance")` 打开系统设置大页面；也可 ⌘,）。仅当 `useUpdateStore((s) => s.state?.phase === "downloaded")` 为真时，右上角叠加极克制的 `6px` `var(--color-ok)` 语义绿点并补充 `aria-label` / `title`，供忙碌用户感知新核心已就绪。
+  更新在设置 › 关于（`updateAction`）；`stores/update.ts` 首次收到 `phase === "downloaded" && kind === "core"` 时按版本号去重推送一条非阻塞 `info` Toast（`toast.coreUpdateReady`）。
 
 ## 启动动画（`components/shell/SplashHost`）
 
@@ -133,7 +133,10 @@
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
   自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`（模型配置已由三轮 T806c `ProviderModelPicker` + `ModelInlinePanel` 替代旧 `ModelRowsEditor`）；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载；`LoginDialog` 统一复用 `EditorialModal.actions` 标准底部动作并默认聚焦主按钮，且 `error` / `statusLine` / `authUrl.instructions` / `prompt` / `infoLinks` 全部走 `localizeRuntimeMessage` 双语映射）。
-- 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
+- 关于：`WordmarkLockup size="compact"` + `AboutHorizonVignette` 静态地平线小景，下分三组 `<GroupLabel>` + `<Rows>`：
+  1. **应用更新**（`groupUpdates`）：当前桌面端双版本展示（运行核心版本与来源 `内置 / 热更新` + 不可变壳体 `shellVersion` + Electron/平台架构）+ `updateAction(state, appInfo, t)` 按钮；「核心更新空闲自动重启」开关（复用 `v2/primitives` `Switch`，读写 `UiState.desktop.autoRestartCoreUpdate`，默认开）；仅 macOS（`info?.platform === "darwin"`）显示 `HomebrewUpgradeRow`（`settings/HomebrewUpgradeRow.tsx`：调用 `getPi().upgradeHomebrewShell()` 一键升级壳体，升级中禁用并显示 `StreamBar`，`needsRestart` 时切换为「立即重启」走 `installUpdateWithGuard(askRestartConfirm)`，未装 Homebrew 或失败时附带白名单 `https://github.com/Gyoungwe/Drone/...`「前往下载」按钮）。
+  2. **运行环境**（`groupRuntime`）：`PiKernelRow`（`MetaTag` 展示 SDK 版本）+ `AntigravityRow`（本机运行时识别与手动更新）。
+  3. **关于与隐私**（`groupPrivacy`）：内置昆虫助手编队（`MetaTag`）+ 本地优先与数据去向（`StatusChip tone="ok"` 无框指标）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
 
 ## 研究输入框（`blocks/ResearchComposer`）

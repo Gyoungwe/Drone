@@ -60,7 +60,8 @@ const config: KnipConfig = {
 		"packages/desktop": {
 			// electron-vite default entries; Knip has no electron-vite plugin.
 			entry: [
-				"src/main/index.ts",
+				"src/main/bootstrap.ts",
+				"src/main/core.ts",
 				"src/preload/index.ts",
 				"src/renderer/src/main.tsx",
 				"src/renderer/src/vendor/stream-monaco-stub.ts",

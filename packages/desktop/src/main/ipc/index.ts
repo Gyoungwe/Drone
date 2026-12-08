@@ -14,6 +14,7 @@ import {
 	SessionsContract,
 	SettingsContract,
 } from "@drone/shared";
+import type { CoreBootContext } from "../core-update/types";
 import { broadcastToMobileGateway } from "../mobile-gateway/bootstrap";
 import { onResearchSkillUpdateState, setResearchSkillReloadHandler } from "../research-skill-updater";
 import { onUpdateState } from "../updater";
@@ -52,11 +53,15 @@ export function sendToRenderer(channel: string, payload: unknown): void {
  * IPC 注册组合入口：按域拆在 ./sessions ./settings ./permissions ./subagents ./packages ./app 等文件，
  * 这里只做拼装 + backend/updater 事件转发到 renderer。
  */
-export function registerIpc(backendServices: BackendServices): void {
+export function registerIpc(
+	backendServices: BackendServices,
+	coreCtx?: Pick<CoreBootContext, "coreVersion" | "shellVersion" | "source" | "shellAbi">,
+	onTrustResponded?: (requestId: string) => void,
+): void {
 	registerSessionsIpc(backendServices);
 	registerSettingsIpc(backendServices);
 	registerMcpIpc(backendServices);
-	registerPermissionSettingsIpc(backendServices);
+	registerPermissionSettingsIpc(backendServices, onTrustResponded);
 	registerSubagentsIpc(backendServices);
 	registerBotsIpc(backendServices);
 	registerHandoffsIpc(backendServices, sendToRenderer);
@@ -65,7 +70,7 @@ export function registerIpc(backendServices: BackendServices): void {
 	registerKnowledgeReadIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
 	registerPackagesIpc(backendServices);
-	registerAppIpc();
+	registerAppIpc(coreCtx);
 	registerInstitutionalIpc(backendServices);
 	registerExtensionCredentialsIpc(backendServices);
 	registerMemoryIpc(backendServices);

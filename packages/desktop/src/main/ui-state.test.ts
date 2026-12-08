@@ -44,6 +44,7 @@ describe("ui-state desktop preferences persistence", () => {
 				openAtLogin: true,
 				menuBarIcon: true,
 				downloadDir: "/tmp/downloads",
+				autoRestartCoreUpdate: false,
 			},
 		});
 		expect(normalized.desktop).toEqual({
@@ -52,6 +53,7 @@ describe("ui-state desktop preferences persistence", () => {
 			openAtLogin: true,
 			menuBarIcon: true,
 			downloadDir: "/tmp/downloads",
+			autoRestartCoreUpdate: false,
 		});
 
 		const partial = normalizeUiState({
@@ -63,6 +65,7 @@ describe("ui-state desktop preferences persistence", () => {
 			openAtLogin: false,
 			menuBarIcon: false,
 			downloadDir: null,
+			autoRestartCoreUpdate: true,
 		});
 
 		expect(normalizeUiState({ desktop: "invalid" as never })).not.toHaveProperty("desktop");
@@ -82,6 +85,7 @@ describe("ui-state desktop preferences persistence", () => {
 				openAtLogin: false,
 				menuBarIcon: true,
 				downloadDir: "/Users/test/Downloads",
+				autoRestartCoreUpdate: false,
 			},
 		});
 		await saveUiState({ language: "zh" });
@@ -96,6 +100,7 @@ describe("ui-state desktop preferences persistence", () => {
 				openAtLogin: false,
 				menuBarIcon: true,
 				downloadDir: "/Users/test/Downloads",
+				autoRestartCoreUpdate: false,
 			},
 		});
 	});

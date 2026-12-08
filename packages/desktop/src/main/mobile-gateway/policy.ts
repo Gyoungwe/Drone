@@ -145,6 +145,7 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(AppContract, "checkForUpdates"),
 	channelOf(AppContract, "downloadUpdate"),
 	channelOf(AppContract, "installUpdate"),
+	channelOf(AppContract, "upgradeHomebrewShell"),
 	channelOf(AppContract, "checkResearchSkills"),
 	channelOf(AppContract, "updateResearchSkills"),
 	channelOf(AppContract, "restartForResearchSkills"),

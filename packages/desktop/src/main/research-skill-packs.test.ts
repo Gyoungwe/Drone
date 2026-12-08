@@ -121,7 +121,7 @@ it("does not bundle third-party research skill packs in electron-builder and enf
 	expect(config).not.toContain('from: "resources/research-skills/academic"');
 	expect(config).toContain('beforePack: "../../scripts/verify-desktop-release.cjs"');
 	expect(config).toContain('from: "bundled-preset"');
-	const main = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+	const main = readFileSync(new URL("./core.ts", import.meta.url), "utf8");
 	expect(main).toContain("includeAcademic: false");
 });
 

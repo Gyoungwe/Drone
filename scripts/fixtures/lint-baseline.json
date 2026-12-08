@@ -41,7 +41,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/file-actions.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/file-preview.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/file-preview.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/index.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ipc/app.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ipc/subagents.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/activity-ticker.test.ts": 1,

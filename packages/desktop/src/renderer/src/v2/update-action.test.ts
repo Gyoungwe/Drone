@@ -36,6 +36,12 @@ describe("updateAction", () => {
 		expect(label({ phase: "available", version: "0.34.0", manual: false })).toBe("下载新版本 v0.34.0");
 		expect(label({ phase: "downloading", version: "0.34.0", percent: 41.6 })).toBe("正在下载 42%");
 		expect(label({ phase: "downloaded", version: "0.34.0" })).toBe("重启以安装 v0.34.0");
+		expect(label({ phase: "downloaded", version: "0.34.1", kind: "core", autoRestartPending: true })).toBe(
+			"重启以启用 v0.34.1",
+		);
+		expect(label({ phase: "available", version: "0.35.0", manual: true, kind: "shell" })).toBe(
+			"下载新安装包 v0.35.0",
+		);
 
 		updateAction({ phase: "available", version: "0.34.0", manual: true }, appInfo, t).onSelect();
 		expect(pi.openExternal).toHaveBeenCalledWith("https://github.com/x/drone/releases/tag/v0.34.0");
