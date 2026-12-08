@@ -215,12 +215,14 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 	addPermission: (sessionId, req) => {
 		set((state) => {
 			const current = state.bySession[sessionId];
+			const existing = current?.pendingPermissions ?? [];
+			if (existing.some((p) => p.id === req.id)) return state;
 			return {
 				bySession: {
 					...state.bySession,
 					[sessionId]: {
 						...(current ?? emptyTranscript()),
-						pendingPermissions: [...(current?.pendingPermissions ?? []), req],
+						pendingPermissions: [...existing, req],
 						phase: "awaiting_permission",
 					},
 				},

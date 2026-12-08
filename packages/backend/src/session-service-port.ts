@@ -40,7 +40,9 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	onLoginEvent(handler: (payload: LoginEventPayload) => void): () => void;
 	onMcpStatus(handler: (cwd: string, status: McpStatus) => void): () => void;
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean;
+	listPendingAsks(ownerId?: number): AskRequest[];
 	respondTrust(requestId: string, answer: TrustAnswer): void;
+	listPendingTrusts(): TrustRequest[];
 	getProjectTrust(cwd: string): ProjectTrustState;
 	reviewProjectTrust(cwd: string): Promise<ProjectTrustState>;
 	listProjectAllowed(cwd: string): string[];

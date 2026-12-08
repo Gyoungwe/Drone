@@ -129,9 +129,55 @@ function appendTimelineParts(
 			...(part.kind === "progress" ? { progress: part.progress } : {}),
 			...(index === 0 && usage ? { usage } : {}),
 			...(index === parts.length - 1 && raw.stopReason ? { stopReason: raw.stopReason } : {}),
-			...(index === parts.length - 1 && raw.errorMessage ? { errorMessage: raw.errorMessage } : {}),
+			...(index === parts.length - 1 && typeof raw.errorMessage === "string" && raw.errorMessage.length > 0
+				? { errorMessage: raw.errorMessage }
+				: {}),
 		});
 	}
+}
+
+function errorFields(raw: RawMessage): { stopReason?: string; errorMessage?: string } {
+	return {
+		...(raw.stopReason ? { stopReason: raw.stopReason } : {}),
+		...(typeof raw.errorMessage === "string" && raw.errorMessage.length > 0
+			? { errorMessage: raw.errorMessage }
+			: {}),
+	};
+}
+
+function appendSplitAssistantMessage(
+	out: SessionMessage[],
+	raw: RawMessage,
+	cycleId: string,
+	usage: ReturnType<typeof reportedUsage>,
+	text: string,
+	thinking: string,
+	preTools: SessionToolCall[],
+	postTools: SessionToolCall[],
+): void {
+	const timestamp = raw.timestamp ?? Date.now();
+	if (text || preTools.length > 0) {
+		out.push({
+			role: "assistant",
+			...(usage ? { usage } : {}),
+			cycleId,
+			text,
+			thinking,
+			tools: preTools,
+			images: [],
+			timestamp,
+		});
+	}
+	out.push({
+		role: "assistant",
+		text: "",
+		thinking: "",
+		cycleId,
+		tools: postTools,
+		images: [],
+		timestamp,
+		...errorFields(raw),
+	});
 }
 
 export function appendAssistantMessage(
@@ -146,8 +192,12 @@ export function appendAssistantMessage(
 	const toolBlocks = blockToolCalls(content).filter((block) => block.tool.name !== "set_status");
 	const tools = toolBlocks.map((b) => b.tool);
 	for (const tool of tools) toolById.set(tool.id, tool);
-	const text = blockText(raw.content);
-	const textIndex = content.findIndex((c) => c?.type === "text" && c.text);
+	const rawText = blockText(raw.content);
+	const hasVisibleText = rawText.trim().length > 0;
+	const text = hasVisibleText ? rawText : "";
+	const textIndex = content.findIndex(
+		(c) => c?.type === "text" && typeof c.text === "string" && c.text.trim().length > 0,
+	);
 	if (steps?.length) {
 		const parts = publicTimeline({
 			text,
@@ -159,31 +209,19 @@ export function appendAssistantMessage(
 		appendTimelineParts(out, raw, cycleId, usage, parts);
 		return;
 	}
-	const postBlocks = text && textIndex >= 0 ? toolBlocks.filter((b) => b.index > textIndex) : [];
+	const postBlocks = hasVisibleText && textIndex >= 0 ? toolBlocks.filter((b) => b.index > textIndex) : [];
 	if (postBlocks.length > 0) {
 		const preTools = toolBlocks.filter((b) => b.index < textIndex).map((b) => b.tool);
-		const timestamp = raw.timestamp ?? Date.now();
-		if (text || preTools.length > 0) {
-			out.push({
-				role: "assistant",
-				...(usage ? { usage } : {}),
-				cycleId,
-				text,
-				thinking: blockThinking(content),
-				tools: preTools,
-				images: [],
-				timestamp,
-			});
-		}
-		out.push({
-			role: "assistant",
-			text: "",
-			thinking: "",
+		appendSplitAssistantMessage(
+			out,
+			raw,
 			cycleId,
-			tools: postBlocks.map((b) => b.tool),
-			images: [],
-			timestamp,
-		});
+			usage,
+			text,
+			blockThinking(content),
+			preTools,
+			postBlocks.map((b) => b.tool),
+		);
 		return;
 	}
 	const message: SessionMessage = {
@@ -195,10 +233,7 @@ export function appendAssistantMessage(
 		tools,
 		images: [],
 		timestamp: raw.timestamp ?? Date.now(),
-		...(raw.stopReason ? { stopReason: raw.stopReason } : {}),
-		...(typeof raw.errorMessage === "string" && raw.errorMessage.length > 0
-			? { errorMessage: raw.errorMessage }
-			: {}),
+		...errorFields(raw),
 	};
 	if (
 		message.text ||

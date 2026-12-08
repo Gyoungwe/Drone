@@ -10,65 +10,83 @@ type WillNavigateHandler = (
 	isMainFrame?: boolean,
 ) => void;
 
+const mockState = vi.hoisted(() => ({
+	lastWindowOptions: undefined as Record<string, unknown> | undefined,
+	openHandler: undefined as WindowOpenHandler | undefined,
+	willNavigateHandler: undefined as WillNavigateHandler | undefined,
+	willRedirectHandler: undefined as WillNavigateHandler | undefined,
+	beforeInputHandler: undefined as
+		| ((event: { preventDefault: () => void }, input: Record<string, unknown>) => void)
+		| undefined,
+	resetHandlers() {
+		mockState.lastWindowOptions = undefined;
+		mockState.openHandler = undefined;
+		mockState.willNavigateHandler = undefined;
+		mockState.willRedirectHandler = undefined;
+		mockState.beforeInputHandler = undefined;
+	},
+}));
+
 const mocks = vi.hoisted(() => {
 	const openExternal = vi.fn(async () => undefined);
 	const setWindowOpenHandler = vi.fn();
+	const setZoomFactor = vi.fn();
+	const setVisualZoomLevelLimits = vi.fn(async () => undefined);
 	const webContentsOn = vi.fn();
 	const loadURL = vi.fn(async (_url: string) => undefined);
 	const loadFile = vi.fn(async (_filePath: string, _options?: unknown) => undefined);
 	const windowOn = vi.fn();
 	const show = vi.fn();
+	const maximize = vi.fn();
 	const getPrimaryDisplay = vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }));
-	let lastWindowOptions: Record<string, unknown> | undefined;
-	let openHandler: WindowOpenHandler | undefined;
-	let willNavigateHandler: WillNavigateHandler | undefined;
-	let willRedirectHandler: WillNavigateHandler | undefined;
-
 	class MockBrowserWindow {
 		constructor(options?: Record<string, unknown>) {
-			lastWindowOptions = options;
+			mockState.lastWindowOptions = options;
 		}
 		readonly webContents = {
 			setWindowOpenHandler: (handler: WindowOpenHandler) => {
-				openHandler = handler;
+				mockState.openHandler = handler;
 				setWindowOpenHandler(handler);
 			},
-			on: (event: string, listener: WillNavigateHandler) => {
-				if (event === "will-navigate") willNavigateHandler = listener;
-				if (event === "will-redirect") willRedirectHandler = listener;
+			setZoomFactor,
+			setVisualZoomLevelLimits,
+			on: (event: string, listener: (...args: unknown[]) => void) => {
+				if (event === "will-navigate") mockState.willNavigateHandler = listener as WillNavigateHandler;
+				if (event === "will-redirect") mockState.willRedirectHandler = listener as WillNavigateHandler;
+				if (event === "before-input-event") {
+					mockState.beforeInputHandler = listener as typeof mockState.beforeInputHandler;
+				}
 				webContentsOn(event, listener);
 			},
 		};
 		readonly on = windowOn;
 		readonly show = show;
+		readonly maximize = maximize;
 		readonly loadURL = loadURL;
 		readonly loadFile = loadFile;
 		readonly setBackgroundColor = vi.fn();
 		readonly setTitleBarOverlay = vi.fn();
-
 		static getAllWindows = vi.fn(() => []);
 	}
-
 	return {
 		openExternal,
 		setWindowOpenHandler,
+		setZoomFactor,
+		setVisualZoomLevelLimits,
 		webContentsOn,
 		loadURL,
 		loadFile,
 		windowOn,
 		show,
+		maximize,
 		getPrimaryDisplay,
 		MockBrowserWindow,
-		getLastWindowOptions: () => lastWindowOptions,
-		getOpenHandler: () => openHandler,
-		getWillNavigateHandler: () => willNavigateHandler,
-		getWillRedirectHandler: () => willRedirectHandler,
-		resetHandlers: () => {
-			lastWindowOptions = undefined;
-			openHandler = undefined;
-			willNavigateHandler = undefined;
-			willRedirectHandler = undefined;
-		},
+		getLastWindowOptions: () => mockState.lastWindowOptions,
+		getOpenHandler: () => mockState.openHandler,
+		getWillNavigateHandler: () => mockState.willNavigateHandler,
+		getWillRedirectHandler: () => mockState.willRedirectHandler,
+		getBeforeInputHandler: () => mockState.beforeInputHandler,
+		resetHandlers: () => mockState.resetHandlers(),
 	};
 });
 
@@ -88,6 +106,7 @@ import {
 	isAllowedExternalUrl,
 	isAllowedSubframeRedirect,
 	isHelperWindow,
+	isZoomShortcutInput,
 	markHelperWindow,
 } from "./window";
 
@@ -331,5 +350,39 @@ describe("helper window isolation (getAppWindows / applyChromeTheme)", () => {
 		applyChromeTheme("dark");
 		expect(mainWin.setBackgroundColor).toHaveBeenCalledWith("#171717");
 		expect(hiddenPdfWin.setBackgroundColor).not.toHaveBeenCalled();
+	});
+});
+
+describe("workbench zoom lock (A4)", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.resetHandlers();
+	});
+
+	it("identifies browser zoom shortcuts and leaves normal keys untouched", () => {
+		expect(isZoomShortcutInput({ type: "keyDown", meta: true, key: "+" })).toBe(true);
+		expect(isZoomShortcutInput({ type: "keyDown", control: true, key: "=" })).toBe(true);
+		expect(isZoomShortcutInput({ type: "keyDown", meta: true, key: "-" })).toBe(true);
+		expect(isZoomShortcutInput({ type: "keyDown", control: true, key: "0" })).toBe(true);
+		expect(isZoomShortcutInput({ type: "keyDown", meta: true, code: "NumpadAdd" })).toBe(true);
+		expect(isZoomShortcutInput({ type: "keyUp", meta: true, key: "+" })).toBe(false);
+		expect(isZoomShortcutInput({ type: "keyDown", key: "+" })).toBe(false);
+		expect(isZoomShortcutInput({ type: "keyDown", meta: true, key: "k" })).toBe(false);
+	});
+
+	it("locks zoom factor to 1 and prevents zoom shortcuts on main window", () => {
+		createWindow("light", true);
+		expect(mocks.setZoomFactor).toHaveBeenCalledWith(1);
+		expect(mocks.setVisualZoomLevelLimits).toHaveBeenCalledWith(1, 1);
+
+		const beforeInput = mocks.getBeforeInputHandler();
+		expect(beforeInput).toBeDefined();
+		const preventZoom = vi.fn();
+		beforeInput?.({ preventDefault: preventZoom }, { type: "keyDown", meta: true, key: "=" });
+		expect(preventZoom).toHaveBeenCalledTimes(1);
+
+		const preventNormal = vi.fn();
+		beforeInput?.({ preventDefault: preventNormal }, { type: "keyDown", meta: true, key: "c" });
+		expect(preventNormal).not.toHaveBeenCalled();
 	});
 });

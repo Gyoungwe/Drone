@@ -61,6 +61,7 @@ export function PromptCard({
 	testId,
 	cardRef,
 	className = "",
+	bodyClassName = "",
 	onKeyDown,
 }: {
 	tone?: PromptCardTone;
@@ -78,12 +79,13 @@ export function PromptCard({
 	testId?: string;
 	cardRef?: RefObject<HTMLDivElement | null>;
 	className?: string;
-	onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+	bodyClassName?: string;
+	onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void;
 }) {
 	const surfaceClass = `overflow-hidden rounded-xl border shadow-soft ${CARD_TONE[tone]} ${className}`;
 	const content = (
 		<>
-			<div className="flex items-center gap-2 px-4 pt-3 pb-2">
+			<div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
 				{icon && (
 					<span className="shrink-0" aria-hidden="true">
 						{icon}
@@ -96,16 +98,18 @@ export function PromptCard({
 				</h3>
 				{headerRight}
 			</div>
-			{children && <div className="px-4 pb-3 text-[12px] leading-relaxed text-ink-2">{children}</div>}
+			{children && (
+				<div className={`px-4 pb-3 text-[12px] leading-relaxed text-ink-2 ${bodyClassName}`}>{children}</div>
+			)}
 			{error && (
-				<div className="px-4 pb-3">
+				<div className="shrink-0 px-4 pb-3">
 					<p className="rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err" role="alert">
 						{error}
 					</p>
 				</div>
 			)}
 			{footer && (
-				<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 bg-canvas/50 px-4 py-2">
+				<div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/70 bg-canvas/50 px-4 py-2">
 					{footer}
 				</div>
 			)}
@@ -153,6 +157,7 @@ export function PromptCard({
 			aria-busy={ariaBusy}
 			data-testid={testId}
 			data-prompt-tone={tone}
+			onKeyDown={onKeyDown}
 			className={surfaceClass}
 		>
 			{content}

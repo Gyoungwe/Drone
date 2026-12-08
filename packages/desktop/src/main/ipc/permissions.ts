@@ -1,7 +1,7 @@
 import type { BackendServices } from "@drone/backend";
 import { PermissionsContract } from "@drone/shared";
 import { bindContract, type ContractImplementation } from "./bind-contract";
-import { assertMainFrame } from "./caller-guard";
+import { assertMainFrame, isMobileCallerEvent } from "./caller-guard";
 
 const PERMISSIONS_MUTATIONS = new Set([
 	"respondAsk",
@@ -37,6 +37,11 @@ export function registerPermissionSettingsIpc(
 			return backend.respondTrust(requestId, answer);
 		},
 		// 信任只读查询与补救：改信任只能经 trustReview 弹出的信任窗，由用户作答
+		listPendingPrompts: () => ({
+			permissions: approvals.listPending(),
+			asks: backend.listPendingAsks(),
+			trusts: backend.listPendingTrusts(),
+		}),
 		trustGet: async (cwd) => backend.getProjectTrust(cwd),
 		trustReview: (cwd) => backend.reviewProjectTrust(cwd),
 		allowedList: async (cwd) => backend.listProjectAllowed(cwd),
@@ -47,6 +52,11 @@ export function registerPermissionSettingsIpc(
 		(event) => ({
 			...implementation,
 			respondAsk: (requestId, response) => backend.respondAsk(requestId, response, event.sender.id),
+			listPendingPrompts: () => ({
+				permissions: approvals.listPending(),
+				asks: backend.listPendingAsks(event.sender?.id),
+				trusts: isMobileCallerEvent(event) ? [] : backend.listPendingTrusts(),
+			}),
 		}),
 		{
 			beforeInvoke: (event, _contract, method) => {

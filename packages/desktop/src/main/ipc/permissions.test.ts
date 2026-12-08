@@ -32,6 +32,7 @@ import {
 	type PermissionResolved,
 	PermissionsContract,
 } from "@drone/shared";
+import { createMobileCallerEvent } from "./caller-guard";
 import { forwardSessionEvents } from "./index";
 import { registerPermissionSettingsIpc } from "./permissions";
 
@@ -143,4 +144,27 @@ it("forwards approvals and askResolved events to the renderer channel", () => {
 	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "askResolved"), askRes);
 	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "permissionRequest"), permReq);
 	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "permissionResolved"), permRes);
+});
+
+it("listPendingPrompts returns pending prompts for desktop and strips trusts for mobile callers", async () => {
+	mocks.handlers.clear();
+	const perm = { id: "p-1", sessionId: "s1", title: "run", message: "run cmd", kind: "command" as const };
+	const ask = { id: "a-1", sessionId: "s1", toolCallId: "tc-1", questions: [] };
+	const trust = { id: "t-1", cwd: "/proj", options: [{ key: "trust" as const }] };
+	const listPendingAsks = vi.fn(() => [ask]);
+	const listPendingTrusts = vi.fn(() => [trust]);
+	const approvals = { listPending: vi.fn(() => [perm]), respond: vi.fn() };
+	registerPermissionSettingsIpc({
+		sessions: { listPendingAsks, listPendingTrusts },
+		permissions: { getConfig: vi.fn() },
+		approvals,
+	} as unknown as Parameters<typeof registerPermissionSettingsIpc>[0]);
+
+	const handler = permissionHandler("listPendingPrompts");
+	const desktopRes = await handler({ sender: { id: 7 } });
+	expect(desktopRes).toEqual({ permissions: [perm], asks: [ask], trusts: [trust] });
+	expect(listPendingAsks).toHaveBeenCalledWith(7);
+
+	const mobileRes = await handler(createMobileCallerEvent(1));
+	expect(mobileRes).toEqual({ permissions: [perm], asks: [ask], trusts: [] });
 });

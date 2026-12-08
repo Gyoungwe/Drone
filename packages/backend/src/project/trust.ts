@@ -104,7 +104,7 @@ let nextId = 0;
 export class TrustGate {
 	private readonly pending = new Map<
 		string,
-		{ optionCount: number; resolve: (answer: number | undefined) => void }
+		{ request: TrustRequest; optionCount: number; resolve: (answer: number | undefined) => void }
 	>();
 	/** 同一 cwd 的在途询问去重：选目录预检与会话创建可能并发触发，避免同项目弹两次 */
 	private readonly inflightByCwd = new Map<string, Promise<number | undefined>>();
@@ -116,12 +116,13 @@ export class TrustGate {
 		if (inflight) return inflight;
 		const id = `trust-${nextId++}`;
 		const promise = new Promise<number | undefined>((resolve) => {
-			this.pending.set(id, { optionCount: options.length, resolve });
-			this.onRequest({
+			const request: TrustRequest = {
 				id,
 				cwd,
 				options: options.map((o) => ({ key: o.key })),
-			});
+			};
+			this.pending.set(id, { request, optionCount: options.length, resolve });
+			this.onRequest(request);
 		});
 		this.inflightByCwd.set(cwd, promise);
 		void promise.then(() => this.inflightByCwd.delete(cwd));
@@ -137,6 +138,10 @@ export class TrustGate {
 			return;
 		}
 		entry.resolve(answer);
+	}
+
+	listPending(): TrustRequest[] {
+		return [...this.pending.values()].map((entry) => entry.request);
 	}
 
 	dispose(): void {

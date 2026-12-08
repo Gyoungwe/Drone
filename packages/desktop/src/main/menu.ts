@@ -19,7 +19,16 @@ export function buildMenuTemplate(appName = "Drone"): MenuItemConstructorOptions
 			],
 		},
 		{ role: "editMenu" },
-		{ role: "viewMenu" },
+		{
+			label: "View",
+			submenu: [
+				{ role: "reload" },
+				{ role: "forceReload" },
+				{ role: "toggleDevTools" },
+				{ type: "separator" },
+				{ role: "togglefullscreen" },
+			],
+		},
 		{ role: "windowMenu" },
 	];
 }

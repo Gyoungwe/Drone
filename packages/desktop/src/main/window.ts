@@ -2,6 +2,12 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ThemeMode } from "@drone/shared";
 import { BrowserWindow, nativeTheme, screen, shell } from "electron";
+import {
+	attachWindowBoundsPersistence,
+	getDisplayWorkAreas,
+	loadWindowBoundsSync,
+	resolveRestoredWindowBounds,
+} from "./window-bounds";
 
 const MAIN_DIR = import.meta.dirname;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -133,46 +139,40 @@ export interface CreateWindowPaths {
 	readonly rendererDir?: string;
 }
 
-/** hidden：登录启动只开托盘（P11/P20），窗口创建但不显示，从托盘唤出。 */
-export function createWindow(
-	theme: "dark" | "light" = "light",
-	hidden = false,
-	paths: CreateWindowPaths = {},
-): BrowserWindow {
-	const { width, height } = computeInitialWindowSize();
-	const preloadDir = paths.preloadDir ?? join(MAIN_DIR, "../preload");
-	const rendererDir = paths.rendererDir ?? join(MAIN_DIR, "../renderer");
-	const window = new BrowserWindow({
-		width,
-		height,
-		minWidth: 640,
-		minHeight: 480,
-		show: false,
-		// macOS：hiddenInset 红绿灯嵌入顶栏；Windows：frameless + 右上角系统按钮覆盖层；
-		// Linux 不支持覆盖层，保留原生框架（不指定 titleBarStyle）
-		...(process.platform === "darwin"
-			? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 16 } }
-			: {}),
-		...(process.platform === "win32"
-			? { titleBarStyle: "hidden" as const, titleBarOverlay: titleBarOverlay(theme) }
-			: {}),
-		backgroundColor: windowBackground(theme),
-		webPreferences: {
-			preload: join(preloadDir, "index.cjs"),
-			contextIsolation: true,
-			nodeIntegration: false,
-			sandbox: true,
-			// 页面不可见（最小化/锁屏/屏保）时不节流 setTimeout 等 timer：
-			// agent 后台跑任务时的提醒计时（voice-alerts 安静窗口）不能被 Chromium 后台节流推迟到每分钟一次
-			backgroundThrottling: false,
-		},
-	});
+const ZOOM_SHORTCUT_KEYS = new Set(["+", "=", "-", "_", "0"]);
+const ZOOM_SHORTCUT_CODES = new Set(["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
 
-	window.on("ready-to-show", () => {
-		if (!hidden) window.show();
-	});
+/** 判定是否为浏览器级缩放快捷键（Cmd/Ctrl + +/-/=/0），用于锁定工作台 100% 缩放。 */
+export function isZoomShortcutInput(input: {
+	type?: string;
+	key?: string;
+	code?: string;
+	control?: boolean;
+	meta?: boolean;
+}): boolean {
+	if (input.type !== "keyDown" || (!input.control && !input.meta)) return false;
+	return (
+		(typeof input.key === "string" && ZOOM_SHORTCUT_KEYS.has(input.key)) ||
+		(typeof input.code === "string" && ZOOM_SHORTCUT_CODES.has(input.code))
+	);
+}
 
-	const rendererHtmlPath = join(rendererDir, "index.html");
+function lockWindowZoom(win: BrowserWindow): void {
+	const wc = win.webContents;
+	const enforce = () => {
+		wc.setZoomFactor?.(1);
+		void wc.setVisualZoomLevelLimits?.(1, 1);
+	};
+	enforce();
+	wc.on("dom-ready", enforce);
+	wc.on("did-finish-load", enforce);
+	wc.on("zoom-changed", enforce);
+	wc.on("before-input-event", (event, input) => {
+		if (isZoomShortcutInput(input)) event.preventDefault();
+	});
+}
+
+function attachNavigationGuards(win: BrowserWindow, rendererHtmlPath: string): void {
 	const guardMainNavigation = (
 		event: Electron.Event & { isMainFrame?: boolean; url?: string },
 		legacyUrl?: string,
@@ -191,33 +191,75 @@ export function createWindow(
 		}
 		if (isAllowedAppNavigation(targetUrl, rendererHtmlPath, process.env.ELECTRON_RENDERER_URL)) return;
 		event.preventDefault();
-		if (isAllowedExternalUrl(targetUrl)) {
-			openExternalSafely(targetUrl);
-		} else {
-			console.warn("[window] blocked main-window navigation:", targetUrl);
-		}
+		if (isAllowedExternalUrl(targetUrl)) openExternalSafely(targetUrl);
+		else console.warn("[window] blocked main-window navigation:", targetUrl);
 	};
-
-	window.webContents.setWindowOpenHandler((details) => {
-		if (isAllowedExternalUrl(details.url)) {
-			openExternalSafely(details.url);
-		} else {
-			console.warn("[window] blocked external URL with disallowed protocol:", details.url);
-		}
+	win.webContents.setWindowOpenHandler((details) => {
+		if (isAllowedExternalUrl(details.url)) openExternalSafely(details.url);
+		else console.warn("[window] blocked external URL with disallowed protocol:", details.url);
 		return { action: "deny" };
 	});
+	win.webContents.on("will-navigate", guardMainNavigation);
+	win.webContents.on("will-redirect", guardMainNavigation);
+}
 
-	window.webContents.on("will-navigate", guardMainNavigation);
-	window.webContents.on("will-redirect", guardMainNavigation);
-
+function loadRendererContent(win: BrowserWindow, rendererHtmlPath: string, theme: "dark" | "light"): void {
 	// 已解析主题经 query 传给 renderer（bootstrap-theme.ts 首帧前写入 data-theme）
 	if (process.env.ELECTRON_RENDERER_URL) {
 		const url = new URL(process.env.ELECTRON_RENDERER_URL);
 		url.searchParams.set("theme", theme);
-		void window.loadURL(url.toString());
+		void win.loadURL(url.toString());
 	} else {
-		void window.loadFile(rendererHtmlPath, { search: `theme=${theme}` });
+		void win.loadFile(rendererHtmlPath, { search: `theme=${theme}` });
 	}
+}
 
+/** hidden：登录启动只开托盘（P11/P20），窗口创建但不显示，从托盘唤出。 */
+export function createWindow(
+	theme: "dark" | "light" = "light",
+	hidden = false,
+	paths: CreateWindowPaths = {},
+): BrowserWindow {
+	const savedBounds = loadWindowBoundsSync();
+	const restored = resolveRestoredWindowBounds(
+		savedBounds,
+		getDisplayWorkAreas(),
+		computeInitialWindowSize(),
+	);
+	const preloadDir = paths.preloadDir ?? join(MAIN_DIR, "../preload");
+	const rendererDir = paths.rendererDir ?? join(MAIN_DIR, "../renderer");
+	const window = new BrowserWindow({
+		width: restored.width,
+		height: restored.height,
+		...(restored.x !== undefined && restored.y !== undefined ? { x: restored.x, y: restored.y } : {}),
+		minWidth: 640,
+		minHeight: 480,
+		show: false,
+		...(process.platform === "darwin"
+			? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 16 } }
+			: {}),
+		...(process.platform === "win32"
+			? { titleBarStyle: "hidden" as const, titleBarOverlay: titleBarOverlay(theme) }
+			: {}),
+		backgroundColor: windowBackground(theme),
+		webPreferences: {
+			preload: join(preloadDir, "index.cjs"),
+			contextIsolation: true,
+			nodeIntegration: false,
+			sandbox: true,
+			backgroundThrottling: false,
+		},
+	});
+	window.on("ready-to-show", () => {
+		window.webContents.setZoomFactor?.(1);
+		void window.webContents.setVisualZoomLevelLimits?.(1, 1);
+		if (restored.maximized) window.maximize?.();
+		if (!hidden) window.show();
+	});
+	lockWindowZoom(window);
+	attachWindowBoundsPersistence(window, savedBounds);
+	const rendererHtmlPath = join(rendererDir, "index.html");
+	attachNavigationGuards(window, rendererHtmlPath);
+	loadRendererContent(window, rendererHtmlPath, theme);
 	return window;
 }

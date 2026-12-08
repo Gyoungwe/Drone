@@ -18,7 +18,7 @@ export class AskGate {
 	private sessionId = "";
 	private readonly pending = new Map<
 		string,
-		{ resolve: (response: AskResponse) => void; cleanup: () => void; ownerId?: number }
+		{ request: AskRequest; resolve: (response: AskResponse) => void; cleanup: () => void; ownerId?: number }
 	>();
 
 	constructor(
@@ -51,10 +51,10 @@ export class AskGate {
 			};
 			const onAbort = () => finish({ kind: "cancel" });
 			const cleanup = () => signal?.removeEventListener("abort", onAbort);
-			this.pending.set(id, { resolve: finish, cleanup, ownerId: route?.ownerId });
+			const request: AskRequest = { id, sessionId: this.sessionId, ...input };
+			this.pending.set(id, { request, resolve: finish, cleanup, ownerId: route?.ownerId });
 			if (signal?.aborted) return finish({ kind: "cancel" });
 			signal?.addEventListener("abort", onAbort, { once: true });
-			const request = { id, sessionId: this.sessionId, ...input };
 			if (!(route ? route.send(request) : this.send(request))) finish({ kind: "cancel" });
 		});
 	}
@@ -66,6 +66,15 @@ export class AskGate {
 		// (next ui.select / ask must not land while the previous dialog is still sending).
 		setImmediate(() => pending.resolve(response));
 		return true;
+	}
+
+	listPending(ownerId?: number): AskRequest[] {
+		const out: AskRequest[] = [];
+		for (const item of this.pending.values()) {
+			if (ownerId !== undefined && item.ownerId !== undefined && item.ownerId !== ownerId) continue;
+			out.push(item.request);
+		}
+		return out;
 	}
 
 	dispose(): void {

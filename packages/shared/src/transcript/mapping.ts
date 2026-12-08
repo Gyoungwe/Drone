@@ -106,7 +106,8 @@ export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 			!isUserAbortError(m.errorMessage)
 		) {
 			pendingError = buildLlmUiError(m.errorMessage, m.timestamp);
-			if (text || m.thinking.length > 0 || tools.length > 0 || m.usage || m.progress) ui.push(assistant);
+			if (text.trim().length > 0 || m.thinking.length > 0 || tools.length > 0 || m.usage || m.progress)
+				ui.push(assistant);
 			continue;
 		}
 		flushError();
