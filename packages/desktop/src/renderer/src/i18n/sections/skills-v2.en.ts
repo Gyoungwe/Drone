@@ -286,4 +286,13 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		savedToast: "Knowledge Vault updated",
 		gotoKnowledge: "Open Knowledge page",
 	},
+	npmUpdate: {
+		check: "Check update",
+		checking: "Checking…",
+		updateTo: "Update to v{version}",
+		updating: "Updating…",
+		available: "Update available: v{version}",
+		upToDate: "Up to date {version}",
+		updatedToast: "Third-party extension updated",
+	},
 };

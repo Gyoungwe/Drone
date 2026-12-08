@@ -6,7 +6,7 @@ import { useThemeStore } from "../../stores/theme";
 import { pushToast } from "../../stores/toasts";
 import { Segmented, Select, Switch } from "../primitives";
 import { GroupLabel, PanelHeader, Rows, SettingRow } from "./parts";
-import { READER_FONT_SIZES, type ReaderFontSize, useV2Prefs } from "./v2-prefs";
+import { FONT_SCALES, type FontScale, READER_FONT_SIZES, type ReaderFontSize, useV2Prefs } from "./v2-prefs";
 
 type T = ReturnType<typeof useT>;
 
@@ -51,6 +51,55 @@ const SPLASH_LABEL = {
 	fast: "settings.v2.appearance.splashFast",
 	off: "settings.v2.appearance.splashOff",
 } as const;
+
+const FONT_SCALE_LABEL = {
+	sm: "settings.v2.appearance.scaleSm",
+	md: "settings.v2.appearance.scaleMd",
+	lg: "settings.v2.appearance.scaleLg",
+	xl: "settings.v2.appearance.scaleXl",
+} as const;
+
+function FontScaleRows({ t }: { t: T }) {
+	const uiFontScale = useV2Prefs((s) => s.uiFontScale);
+	const setUiFontScale = useV2Prefs((s) => s.setUiFontScale);
+	const codeFontScale = useV2Prefs((s) => s.codeFontScale);
+	const setCodeFontScale = useV2Prefs((s) => s.setCodeFontScale);
+	const scaleOptions = FONT_SCALES.map((value) => ({ value, label: t(FONT_SCALE_LABEL[value]) }));
+	return (
+		<>
+			<SettingRow
+				title={t("settings.v2.appearance.uiFontScale")}
+				hint={t("settings.v2.appearance.uiFontScaleHint")}
+				control={
+					<Segmented<FontScale>
+						label={t("settings.v2.appearance.uiFontScale")}
+						value={uiFontScale}
+						options={scaleOptions}
+						onChange={(value) => {
+							setUiFontScale(value);
+							saved(`${t("settings.v2.appearance.uiFontScale")} · ${t(FONT_SCALE_LABEL[value])}`);
+						}}
+					/>
+				}
+			/>
+			<SettingRow
+				title={t("settings.v2.appearance.codeFontScale")}
+				hint={t("settings.v2.appearance.codeFontScaleHint")}
+				control={
+					<Segmented<FontScale>
+						label={t("settings.v2.appearance.codeFontScale")}
+						value={codeFontScale}
+						options={scaleOptions}
+						onChange={(value) => {
+							setCodeFontScale(value);
+							saved(`${t("settings.v2.appearance.codeFontScale")} · ${t(FONT_SCALE_LABEL[value])}`);
+						}}
+					/>
+				}
+			/>
+		</>
+	);
+}
 
 function DetailRows({ t }: { t: T }) {
 	const language = useI18nStore((s) => s.language);
@@ -104,6 +153,7 @@ function DetailRows({ t }: { t: T }) {
 					/>
 				}
 			/>
+			<FontScaleRows t={t} />
 			<SettingRow
 				title={t("settings.v2.appearance.fontSize")}
 				hint={t("settings.v2.appearance.fontSizeHint")}

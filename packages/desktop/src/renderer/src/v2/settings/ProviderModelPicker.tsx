@@ -1,10 +1,10 @@
-import type { ProviderInfo, ProviderModelInfo } from "@drone/shared";
+import { isModelHidden, type ProviderInfo, type ProviderModelInfo } from "@drone/shared";
 import { type KeyboardEvent, useId, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatErrorMessage as errorText } from "../../lib/format";
 import { useSettingsStore } from "../../stores/settings";
-import { Segmented, V2Button } from "../primitives";
+import { Segmented, StatusChip, V2Button } from "../primitives";
 import {
 	AddModelsRow,
 	ModelInlinePanel,
@@ -202,8 +202,13 @@ function ModelChipList(p: {
 }
 
 function usePickerState(provider: ProviderInfo) {
-	const hiddenList = useSettingsStore((s) => s.modelPrefs?.hiddenModels[provider.id]);
-	const hidden = useMemo(() => new Set(hiddenList ?? []), [hiddenList]);
+	const modelPrefs = useSettingsStore((s) => s.modelPrefs);
+	const defaultHidden = Boolean(modelPrefs?.hiddenProviders?.includes(provider.id));
+	const hidden = useMemo(
+		() =>
+			new Set(provider.models.filter((m) => isModelHidden(modelPrefs, provider.id, m.id)).map((m) => m.id)),
+		[modelPrefs, provider.id, provider.models],
+	);
 	const [filter, setFilter] = useState<ModelFilter>("all");
 	const [query, setQuery] = useState("");
 	const [activeId, setActiveId] = useState<string | null>(null);
@@ -223,6 +228,7 @@ function usePickerState(provider: ProviderInfo) {
 			.then((result) => setTests((s) => ({ ...s, [modelId]: result })));
 	};
 	return {
+		defaultHidden,
 		hidden,
 		filter,
 		setFilter,
@@ -235,6 +241,25 @@ function usePickerState(provider: ProviderInfo) {
 		activeModel,
 		runTest,
 	};
+}
+
+function applyBulkVisibility(
+	providerId: string,
+	filter: ModelFilter,
+	query: string,
+	shown: readonly ProviderModelInfo[],
+	hide: boolean,
+): void {
+	const store = useSettingsStore.getState();
+	if (filter === "all" && !query.trim()) {
+		void store.setProviderHidden(providerId, hide);
+		return;
+	}
+	void store.setModelsHidden(
+		providerId,
+		shown.map((m) => m.id),
+		hide,
+	);
 }
 
 /** 提供商可用模型胶囊选择 + 下方内联单模型测试与属性配置面板（零弹窗） */
@@ -253,7 +278,6 @@ export function ProviderModelPicker({
 }) {
 	const t = useT();
 	const titleId = useId();
-	const store = useSettingsStore.getState;
 	const s = usePickerState(provider);
 	const activeModel = s.activeModel;
 	const targetId = (draft?.id ?? provider.id).trim();
@@ -268,13 +292,7 @@ export function ProviderModelPicker({
 				onFilter={s.setFilter}
 				query={s.query}
 				onQuery={s.setQuery}
-				onBulk={(hide) =>
-					void store().setModelsHidden(
-						provider.id,
-						s.shown.map((m) => m.id),
-						hide,
-					)
-				}
+				onBulk={(hide) => applyBulkVisibility(provider.id, s.filter, s.query, s.shown, hide)}
 				bulkDisabled={!persisted || s.shown.length === 0}
 				onSync={runSync}
 				syncing={syncing}
@@ -285,13 +303,20 @@ export function ProviderModelPicker({
 				})}
 				t={t}
 			/>
+			{s.defaultHidden && (
+				<div className="v2-pm-policy-hint" data-testid="v2-provider-default-hidden-hint">
+					<StatusChip tone="warn">{t("settings.v2.modelPicker.defaultHiddenHint")}</StatusChip>
+				</div>
+			)}
 			<ModelChipList
 				shown={s.shown}
 				filter={s.filter}
 				hidden={s.hidden}
 				activeId={activeModel?.id}
 				tests={s.tests}
-				onToggle={(id) => persisted && void store().setModelHidden(provider.id, id, !s.hidden.has(id))}
+				onToggle={(id) =>
+					persisted && void useSettingsStore.getState().setModelHidden(provider.id, id, !s.hidden.has(id))
+				}
 				onSelect={s.setActiveId}
 				t={t}
 			/>

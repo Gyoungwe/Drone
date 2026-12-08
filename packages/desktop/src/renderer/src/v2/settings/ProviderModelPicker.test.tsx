@@ -35,6 +35,7 @@ const anthropic: ProviderInfo = {
 
 const setModelHidden = vi.fn(async () => undefined);
 const setModelsHidden = vi.fn(async () => undefined);
+const setProviderHidden = vi.fn(async () => undefined);
 const setModelOverride = vi.fn(async () => undefined);
 const syncProviderModels = vi.fn(async () => ({ synced: 3, total: 3 }));
 
@@ -50,6 +51,7 @@ beforeEach(() => {
 		},
 		setModelHidden,
 		setModelsHidden,
+		setProviderHidden,
 		setModelOverride,
 		syncProviderModels,
 	});
@@ -117,6 +119,30 @@ describe("V2 ProviderModelPicker", () => {
 		fireEvent.click(screen.getByRole("button", { name: "供应商列表" }));
 		fireEvent.change(screen.getByRole("searchbox", { name: "搜索模型" }), { target: { value: "sonnet" } });
 		expect(screen.getAllByRole("listitem")).toHaveLength(1);
+	});
+});
+
+describe("V2 ProviderModelPicker default-hide-all policy", () => {
+	it("uses setProviderHidden when selecting none/all on unfiltered catalog and shows default-hidden hint", () => {
+		useSettingsStore.setState({
+			modelPrefs: {
+				hiddenModels: {},
+				hiddenProviders: ["anthropic"],
+				shownModels: ["anthropic/claude-opus-5-5"],
+				subagentModels: {},
+				subagentThinking: {},
+				backgroundReviewerModel: false,
+			},
+		});
+		render(<ProviderModelPicker provider={anthropic} />);
+		expect(screen.getByTestId("v2-provider-default-hidden-hint")).toBeTruthy();
+		expect(screen.getByText("已选 1 / 3")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "全不选" }));
+		expect(setProviderHidden).toHaveBeenCalledWith("anthropic", true);
+
+		fireEvent.click(screen.getByRole("button", { name: "全选" }));
+		expect(setProviderHidden).toHaveBeenCalledWith("anthropic", false);
 	});
 });
 

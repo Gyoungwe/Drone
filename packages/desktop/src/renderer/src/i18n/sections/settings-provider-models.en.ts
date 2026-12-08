@@ -8,6 +8,7 @@ export const enSettingsProviderModels = {
 	search: "Search models",
 	selectAll: "Select all",
 	selectNone: "Select none",
+	defaultHiddenHint: "New models hidden by default; allow individually",
 	syncUpstream: "Sync upstream models",
 	syncingUpstream: "Syncing…",
 	syncedUpstream: "Synced {count} upstream model(s)",

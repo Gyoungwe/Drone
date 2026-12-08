@@ -62,7 +62,11 @@ function stubSessions(openOk: boolean) {
 describe("buildSidebarSessionMenu", () => {
 	it("offers open, rename, move and a separated danger delete", () => {
 		const groups = buildSidebarSessionMenu(target, t);
-		expect(groups.map((g) => g.map((i) => i.id))).toEqual([["open", "rename"], ["move"], ["delete"]]);
+		expect(groups.map((g) => g.map((i) => i.id))).toEqual([
+			["open", "rename"],
+			["move", "archive"],
+			["delete"],
+		]);
 		expect(groups[2]?.[0]?.danger).toBe(true);
 	});
 

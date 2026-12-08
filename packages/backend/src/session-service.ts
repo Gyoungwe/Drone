@@ -128,6 +128,8 @@ export class SessionService {
 	readonly subagents!: SubagentService;
 	readonly sessionTools = new Map<string, ToolManifest>();
 	readonly askGates = new Map<string, Set<AskGate>>();
+	private readonly pendingAsks = new Map<string, Set<string>>();
+	archive!: import("./services/session-archive").SessionArchiveService;
 	readonly traces = new SessionTraces();
 	readonly contextInjections = new ContextInjections();
 	readonly streamGuard = new StreamGuard();
@@ -227,12 +229,19 @@ export class SessionService {
 		gates.add(gate);
 		this.askGates.set(sessionId, gates);
 	};
+	countPendingAsks = (sessionId: string): number => this.pendingAsks.get(sessionId)?.size ?? 0;
 	dispatchAskRequest = (req: AskRequest): boolean => {
 		if (this.askHandlers.size === 0) return false;
+		const set = this.pendingAsks.get(req.sessionId) ?? new Set<string>();
+		set.add(req.id);
+		this.pendingAsks.set(req.sessionId, set);
 		for (const handler of this.askHandlers) handler(req);
 		return true;
 	};
 	dispatchAskResolved = (result: AskResolved) => {
+		const set = this.pendingAsks.get(result.sessionId);
+		set?.delete(result.requestId);
+		if (set && set.size === 0) this.pendingAsks.delete(result.sessionId);
 		for (const handler of this.askResolvedHandlers) {
 			try {
 				handler(result);
@@ -273,7 +282,17 @@ export class SessionService {
 	openSession = (filePath: string) => this.construction.openSession(filePath);
 	listSessions = (cwd?: string) => this.lifecycle.list(cwd);
 	listAllSessions = () => this.lifecycle.listAll();
-	closeSession = (sessionId: string) => closeSessionOnHost(this, sessionId);
+	archiveSession = async (sessionId: string) => {
+		this.archive.archiveSession(sessionId);
+	};
+	unarchiveSession = async (sessionId: string) => {
+		this.archive.unarchiveSession(sessionId);
+	};
+	listArchivedSessionIds = async () => this.archive.listArchivedSessionIds();
+	closeSession = (sessionId: string) => {
+		this.pendingAsks.delete(sessionId);
+		return closeSessionOnHost(this, sessionId);
+	};
 	deleteSession = (sessionId: string, sessionFile?: string) =>
 		deleteSessionOnHost(this, sessionId, sessionFile);
 	moveSessionToProject = (sessionId: string, sessionFile: string, targetCwd: string) =>

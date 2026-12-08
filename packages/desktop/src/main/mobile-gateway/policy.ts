@@ -66,6 +66,7 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(SettingsContract, "testProvider"),
 	channelOf(SettingsContract, "setModelHidden"),
 	channelOf(SettingsContract, "setModelsHidden"),
+	channelOf(SettingsContract, "setProviderHidden"),
 	channelOf(SettingsContract, "setSubagentModel"),
 	channelOf(SettingsContract, "setSubagentThinking"),
 	channelOf(SettingsContract, "setBackgroundReviewerModel"),
@@ -103,6 +104,7 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(PackagesContract, "previewPluginSource"),
 	channelOf(PackagesContract, "installPluginSource"),
 	channelOf(PackagesContract, "updateInstalledSkill"),
+	channelOf(PackagesContract, "updateThirdPartyNpmPackage"),
 	channelOf(McpContract, "setServerEnabled"),
 	channelOf(McpContract, "openConfig"),
 	channelOf(McpContract, "addPreset"),
@@ -160,6 +162,8 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(MobileLinkContract, "setPrefs"),
 	channelOf(MobileLinkContract, "refreshOtp"),
 	channelOf(MobileLinkContract, "revokeDevice"),
+	channelOf(SessionsContract, "archiveSession"),
+	channelOf(SessionsContract, "unarchiveSession"),
 ]);
 
 /** readonly 模式下仅放行的只读查询白名单。 */
@@ -181,6 +185,7 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(SessionsContract, "getTodos"),
 	channelOf(SessionsContract, "listModels"),
 	channelOf(SessionsContract, "listProjectFiles"),
+	channelOf(SessionsContract, "listArchivedSessionIds"),
 	// Items / Handoffs / Dispatch / Bots / Subagents 只读
 	channelOf(ItemsContract, "listItems"),
 	channelOf(ItemsContract, "getItem"),
@@ -240,6 +245,7 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(PackagesContract, "pluginPackageMetadata"),
 	channelOf(PackagesContract, "listConfiguredPackages"),
 	channelOf(PackagesContract, "listPluginSources"),
+	channelOf(PackagesContract, "checkThirdPartyNpmUpdates"),
 	channelOf(AppContract, "getInfo"),
 	channelOf(AppContract, "getDailyDir"),
 	channelOf(AppContract, "filePreview"),

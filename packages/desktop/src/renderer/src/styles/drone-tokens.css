@@ -45,6 +45,22 @@
 	--ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
 	/* 自然生长与完成确认（easeOutBack）：只用于完成态的轻微弹性 */
 	--ease-growth: cubic-bezier(0.34, 1.56, 0.64, 1);
+	/* 独立字号预设（配合 100% 锁定缩放，由 v2-prefs.ts 动态写入根节点） */
+	--v2-ui-font-size: 14px;
+	--v2-code-font-size: 13px;
+}
+
+.v2-canvas,
+.v2-side-session-name,
+.v2-side-project-name {
+	font-size: var(--v2-ui-font-size, 14px);
+}
+
+.markdown-body pre,
+.markdown-body code,
+.v2-canvas pre,
+.v2-canvas code {
+	font-size: var(--v2-code-font-size, 13px);
 }
 
 [data-theme="dark"] {

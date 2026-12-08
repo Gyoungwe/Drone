@@ -14,6 +14,8 @@ import {
 	type PackageSourcePreview,
 	type PackageSourceRecord,
 	type PackageSourceRequest,
+	type ThirdPartyNpmUpdateInfo,
+	type ThirdPartyNpmUpdateResult,
 } from "@drone/shared";
 import { BUNDLED_EXTENSIONS } from "../extensions/bundled";
 import { createLogger } from "../log";
@@ -24,6 +26,10 @@ import {
 	isInternalDroneScope,
 } from "../packages/first-party-releases";
 import type { PackageSourceInstaller } from "../packages/plugin-source-install";
+import {
+	checkThirdPartyNpmUpdates as runCheckThirdPartyNpmUpdates,
+	updateThirdPartyNpmPackage as runUpdateThirdPartyNpmPackage,
+} from "../packages/third-party-npm-updates";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { packageHasPiResources } from "../session-engine/package-resources";
@@ -77,6 +83,8 @@ export interface PackageServiceDependencies {
 	sourceInstaller?: PackageSourceInstaller;
 	/** Custom fetch implementation (e.g. Electron net.fetch for system proxy support). */
 	fetchImpl?: typeof fetch;
+	/** Verify whether a project directory is trusted before project-scoped mutations. */
+	isProjectTrusted?: (cwd: string) => boolean;
 }
 
 export interface PackageServicePort {
@@ -90,6 +98,12 @@ export interface PackageServicePort {
 	previewPluginSource?(request: PackageSourceRequest): Promise<PackageSourcePreview>;
 	installPluginSource?(request: PackageSourceRequest, integrity: string): Promise<PackageSourceInstallResult>;
 	listPluginSources?(): Promise<PackageSourceRecord[]>;
+	checkThirdPartyNpmUpdates?(cwd?: string): Promise<ThirdPartyNpmUpdateInfo[]>;
+	updateThirdPartyNpmPackage?(
+		source: string,
+		scope: PackageScope,
+		cwd?: string,
+	): Promise<ThirdPartyNpmUpdateResult>;
 }
 
 export class PackageService implements PackageServicePort {
@@ -150,6 +164,20 @@ export class PackageService implements PackageServicePort {
 
 	async listPluginSources(): Promise<PackageSourceRecord[]> {
 		return this.deps.sourceInstaller?.list() ?? [];
+	}
+
+	checkThirdPartyNpmUpdates(cwd?: string) {
+		return runCheckThirdPartyNpmUpdates(this.deps, cwd);
+	}
+
+	async updateThirdPartyNpmPackage(source: string, scope: PackageScope, cwd?: string) {
+		if (this.mutating) throw new Error("A package mutation is already in progress");
+		this.mutating = true;
+		try {
+			return await runUpdateThirdPartyNpmPackage(this.deps, source, scope, cwd);
+		} finally {
+			this.mutating = false;
+		}
 	}
 
 	private sources(): PackageSourceInstaller {

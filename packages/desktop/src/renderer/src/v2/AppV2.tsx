@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
 import { useT } from "../i18n";
@@ -10,6 +10,7 @@ import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { ConversationBlock } from "./blocks/ConversationBlock";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
+import { SessionSearchModal } from "./blocks/SessionSearchModal";
 import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
@@ -122,8 +123,24 @@ export function AppV2() {
 	const mobileReadonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 	const mobileTab = useMobileNavStore((s) => s.tab);
 	const syncFromUiView = useMobileNavStore((s) => s.syncFromUiView);
+	const [searchOpen, setSearchOpen] = useState(false);
 	useAppBootstrap();
 	useApplyV2Prefs();
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "k"
+			) {
+				event.preventDefault();
+				setSearchOpen((open) => !open);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, []);
 	useEffect(() => {
 		if (isMobile) syncFromUiView(view);
 	}, [isMobile, view, syncFromUiView]);
@@ -183,6 +200,7 @@ export function AppV2() {
 			)}
 			<SettingsSheet version={import.meta.env.DRONE_VERSION} />
 			<OnboardingModal />
+			<SessionSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
 			<DialogLayer />
 			<ToastStack />
 		</div>

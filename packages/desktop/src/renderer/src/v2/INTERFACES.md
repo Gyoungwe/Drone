@@ -521,5 +521,19 @@
   - 挂载于 `ConversationBlock.tsx` 的 `.v2-convo-foot` 顶部（消息流与 `ResearchComposer` 之间，不修改 `MessageList.tsx`），展示当前尚未进入模型上下文的 `kind === "steer"` 条目，进入上下文并由后端 `queue_update` 消去后原位消退转正。
   - 复用模板：`StatusChip`（`tone="working"`）、`MetaTag`。
 
+## 科研工作台效率件包（T897 Wave C2 / #331）
+
+- **第三方 npm Pi 扩展原地检查与更新（`v2/skills/{NpmUpdateButtons.tsx,CapabilityRow.tsx,capability-items.ts}`）**：
+  - `<NpmUpdateButtons item env />` 仅针对 `item.npmUpdate`（排除 `@gyoungwe/*` 锁版首方扩展与本地/git 源）渲染「检查更新」与「更新至 vX.Y.Z」`V2Button size="sm"`，并附更新中 `StreamBar` 状态反馈；对接 `PackagesContract.{checkThirdPartyNpmUpdates,updateThirdPartyNpmPackage}`（主帧守卫 + 移动端桌面独占拦截）。
+  - 复用模板：`V2Button`、`StreamBar`、`pushToast`。
+- **全局 `Cmd+K` 会话搜索与安全归档（`v2/blocks/{SessionSearchModal.tsx,session-search-modal.css}`、`v2/session-menu.ts`、`v2/AppV2.tsx`）**：
+  - `<SessionSearchModal open onClose />` 基于 `<EditorialModal>`（原生 `<dialog closedby>` Top Layer），由 `AppV2` 监听全局 `Cmd+K` / `Ctrl+K` 唤醒；支持关键词检索标题/项目/摘要、`↑/↓` 与 `Enter` 键盘直达、`Segmented` 切换「全部 / 活跃 / 已归档」、`<MetaTag>` 归档标记与 `V2Button size="sm"` 一键恢复。
+  - `buildSidebarSessionMenu` 新增「归档会话」入口（`archiveSidebarSession` / `unarchiveSidebarSession`），对接 `SessionsContract.{archiveSession,unarchiveSession,listArchivedSessionIds}`（Fail-Closed 拒绝运行中/排队中/待确认会话，归档元数据仅存 `<agentDir>/drone/archived-sessions.json`）。
+  - 复用模板：`EditorialModal`、`Segmented`、`MetaTag`、`V2Button`、`pushToast`。
+- **外观独立四档字号预设 & Provider「默认隐藏全部模型」持久策略（`v2/settings/{AppearanceTab.tsx,v2-prefs.ts,ProviderModelPicker.tsx}`、`styles/drone-tokens.css`）**：
+  - `AppearanceTab` 新增「界面字号」（13–16px）与「代码字号」（12–15px）两组四档 `Segmented`（小 / 标准 / 大 / 特大），经 `useV2Prefs` 持久化至 `saveUiState` 并由 `useApplyV2Prefs` 写入 `--v2-ui-font-size` / `--v2-code-font-size`。
+  - `ProviderModelPicker` 接入 `isModelHidden` 与 `useSettingsStore.setProviderHidden`：无筛选条件点击「全不选 / 全选」进入或退出 Provider 级默认隐藏模式（新同步模型自动隐藏，单模型开关操作 `shownModels` 白名单），并在默认隐藏态展示无框 `StatusChip` 提示。
+  - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`pushToast`。
+
 
 

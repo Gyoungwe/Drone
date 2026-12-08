@@ -27,15 +27,31 @@ describe("V2 prefs", () => {
 		expect(parseV2Prefs(JSON.stringify({ homeHorizon: false, readerFontSize: 16 }))).toEqual({
 			homeHorizon: false,
 			readerFontSize: 16,
+			uiFontScale: "md",
+			codeFontScale: "md",
 		});
-		expect(parseV2Prefs(JSON.stringify({ homeHorizon: "no", readerFontSize: 13 }))).toEqual(DEFAULT_V2_PREFS);
+		expect(
+			parseV2Prefs(
+				JSON.stringify({ homeHorizon: true, readerFontSize: 15, uiFontScale: "xl", codeFontScale: "sm" }),
+			),
+		).toEqual({
+			homeHorizon: true,
+			readerFontSize: 15,
+			uiFontScale: "xl",
+			codeFontScale: "sm",
+		});
+		expect(
+			parseV2Prefs(JSON.stringify({ homeHorizon: "no", readerFontSize: 13, uiFontScale: "huge" })),
+		).toEqual(DEFAULT_V2_PREFS);
 	});
 
-	it("applies prefs to the root as a data attribute and a font-size variable", () => {
+	it("applies prefs to the root as a data attribute and font-size variables", () => {
 		const root = document.createElement("div");
-		applyV2Prefs({ homeHorizon: false, readerFontSize: 14 }, root);
+		applyV2Prefs({ homeHorizon: false, readerFontSize: 14, uiFontScale: "lg", codeFontScale: "sm" }, root);
 		expect(root.dataset.homeHorizon).toBe("off");
 		expect(root.style.getPropertyValue("--v2-reader-font-size")).toBe("14px");
+		expect(root.style.getPropertyValue("--v2-ui-font-size")).toBe("15px");
+		expect(root.style.getPropertyValue("--v2-code-font-size")).toBe("12px");
 	});
 });
 

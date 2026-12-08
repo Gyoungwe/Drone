@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { createLogger, JsonStore } from "@drone/backend";
-import { normalizeDesktopPrefs, type UiState } from "@drone/shared";
+import { FONT_SCALES, type FontScale, normalizeDesktopPrefs, type UiState } from "@drone/shared";
 import { app } from "electron";
 
 const log = createLogger("ui-state");
@@ -34,6 +34,10 @@ export function normalizeUiState(parsed: Partial<UiState>): UiState {
 		background: { image: typeof background?.image === "string" ? background.image : null, dim },
 		centerOrbEnabled: typeof parsed.centerOrbEnabled === "boolean" ? parsed.centerOrbEnabled : false,
 		...(parsed.language === "zh" || parsed.language === "en" ? { language: parsed.language } : {}),
+		...(FONT_SCALES.includes(parsed.uiFontScale as FontScale) ? { uiFontScale: parsed.uiFontScale } : {}),
+		...(FONT_SCALES.includes(parsed.codeFontScale as FontScale)
+			? { codeFontScale: parsed.codeFontScale }
+			: {}),
 		...(parsed.desktop && typeof parsed.desktop === "object" && !Array.isArray(parsed.desktop)
 			? { desktop: normalizeDesktopPrefs(parsed.desktop) }
 			: {}),

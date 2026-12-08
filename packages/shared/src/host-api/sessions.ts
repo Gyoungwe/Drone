@@ -61,6 +61,7 @@ const SessionMetaSchema = Type.Object(
 		readOnly: Type.Optional(Type.Boolean()),
 		botId: Type.Optional(Type.String()),
 		modifiedAt: Type.Optional(Type.Number()),
+		archived: Type.Optional(Type.Boolean()),
 	},
 	{ additionalProperties: false },
 );
@@ -272,6 +273,9 @@ export const SessionsContract = defineDomain("sessions", {
 			result: Type.Array(Type.String()),
 		},
 		ensureProjectTrust: { args: Type.Tuple([Type.String({ minLength: 1 })]), result: Type.Boolean() },
+		archiveSession: { args: Type.Tuple([Id]), result: Type.Void() },
+		unarchiveSession: { args: Type.Tuple([Id]), result: Type.Void() },
+		listArchivedSessionIds: { args: Type.Tuple([]), result: Type.Array(Id) },
 	},
 	events: { event: Type.Unsafe<SessionEventEnvelope>({ type: "object" }) },
 });
@@ -361,4 +365,7 @@ export type SessionsSchemaTypes = {
 	listModels: [];
 	listProjectFiles: [] | [cwd: string];
 	ensureProjectTrust: [cwd: string];
+	archiveSession: [sessionId: string];
+	unarchiveSession: [sessionId: string];
+	listArchivedSessionIds: [];
 };

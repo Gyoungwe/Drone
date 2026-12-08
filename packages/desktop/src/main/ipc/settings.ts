@@ -25,6 +25,7 @@ const SETTINGS_MUTATIONS = new Set([
 	"testProvider",
 	"setModelHidden",
 	"setModelsHidden",
+	"setProviderHidden",
 	"setSubagentModel",
 	"setSubagentThinking",
 	"setBackgroundReviewerModel",
@@ -59,6 +60,7 @@ export function registerSettingsIpc(services: SettingsServices): void {
 		getModelPrefs: () => models.getPrefs(),
 		setModelHidden: (provider, modelId, hidden) => models.setModelHidden(provider, modelId, hidden),
 		setModelsHidden: (provider, modelIds, hidden) => models.setModelsHidden(provider, modelIds, hidden),
+		setProviderHidden: (provider, hidden) => models.setProviderHidden(provider, hidden),
 		setSubagentModel: (agent, modelRef) => models.setSubagentModel(agent, modelRef),
 		setSubagentThinking: (agent, level) =>
 			models.setSubagentThinking(agent, level as SubagentThinkingLevel | null),

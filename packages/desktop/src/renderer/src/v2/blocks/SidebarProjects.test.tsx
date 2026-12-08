@@ -165,7 +165,7 @@ describe("V2 sidebar: moving sessions", () => {
 		render(<SidebarProjects />);
 		const alpha = projectRow("alpha").closest("[data-testid=v2-side-project]") as HTMLElement;
 		fireEvent.contextMenu(within(alpha).getByRole("button", { name: "比较 scVI" }));
-		expect(menuIds()).toEqual(["open", "rename", "move", "delete"]);
+		expect(menuIds()).toEqual(["open", "rename", "move", "archive", "delete"]);
 
 		act(() => useContextMenuStore.getState().menu?.groups[1]?.[0]?.onSelect());
 		expect(menuIds()).toEqual(["move:/work/beta"]);

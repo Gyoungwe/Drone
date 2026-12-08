@@ -15,6 +15,7 @@ export interface ModelSettingsServicePort {
 	getPrefs(): Promise<ModelPrefs>;
 	setModelHidden(provider: string, modelId: string, hidden: boolean): Promise<ModelPrefs>;
 	setModelsHidden(provider: string, modelIds: string[], hidden: boolean): Promise<ModelPrefs>;
+	setProviderHidden(provider: string, hidden: boolean): Promise<ModelPrefs>;
 	setSubagentModel(agent: string, modelRef: string | null): Promise<ModelPrefs>;
 	getSubagentModel(agent: string): Promise<string | undefined>;
 	setSubagentThinking(agent: string, level: SubagentThinkingLevel | null): Promise<ModelPrefs>;
@@ -47,6 +48,10 @@ export class ModelSettingsService implements ModelSettingsServicePort {
 
 	setModelsHidden(provider: string, modelIds: string[], hidden: boolean): Promise<ModelPrefs> {
 		return this.prefs.setModelsHidden(provider, modelIds, hidden);
+	}
+
+	setProviderHidden(provider: string, hidden: boolean): Promise<ModelPrefs> {
+		return this.prefs.setProviderHidden(provider, hidden);
 	}
 
 	setSubagentModel(agent: string, modelRef: string | null): Promise<ModelPrefs> {

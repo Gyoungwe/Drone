@@ -24,6 +24,7 @@ import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "./
 import { PermissionSettingsService } from "./permissions";
 import { ProjectTrustService } from "./project-trust";
 import { readProjectTrustState } from "./project-trust-remedy";
+import { SessionArchiveService } from "./session-archive";
 import { SessionConstructionService } from "./session-construction";
 import { SessionControlService } from "./session-control";
 import { SessionEventService } from "./session-events";
@@ -42,10 +43,29 @@ const log = createLogger("backend");
 /** Composition-root initialization kept outside the compatibility façade. */
 export function initializeSessionComposition(service: SessionHost, options: SessionServiceOptions): void {
 	service.runtime = options.runtime ?? createDroneRuntime();
+	service.archive = new SessionArchiveService({
+		getGuardState: (sessionId) => {
+			const entry = service.registry.get(sessionId);
+			const session = entry?.session;
+			const queuedCount =
+				(session?.getSteeringMessages?.().length ?? 0) + (session?.getFollowUpMessages?.().length ?? 0);
+			const pendingApprovalCount = service.approvals
+				.listPending()
+				.filter((req) => req.sessionId === sessionId).length;
+			return {
+				streaming: Boolean(session?.isStreaming),
+				compacting: Boolean(session?.isCompacting),
+				queuedCount,
+				pendingApprovalCount,
+				pendingAskCount: service.countPendingAsks(sessionId),
+			};
+		},
+	});
 	service.lifecycle = new SessionLifecycleService(
 		service.registry,
 		service.sessionEngine,
 		options.defaultCwd,
+		(sessionId) => service.archive.isArchived(sessionId),
 	);
 	service.permissions = options.permissions ?? new PermissionSettingsService();
 	service.mcp = new McpService({
@@ -129,6 +149,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		defaultCwd: options.defaultCwd,
 		traces: service.traces,
 		packageVersions,
+		isProjectTrusted: (dir) => readProjectTrustState(service, dir).trusted,
 		...(options.isBuiltinPackage ? { isBuiltinPackage: options.isBuiltinPackage } : {}),
 		...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
 	});

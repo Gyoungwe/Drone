@@ -7,6 +7,10 @@ export interface SavedTabs {
 /** 主题模式：system = 跟随系统 prefers-color-scheme */
 export type ThemeMode = "light" | "dark" | "system";
 
+/** 独立字号预设档位（配合 100% 锁定缩放） */
+export const FONT_SCALES = ["sm", "md", "lg", "xl"] as const;
+export type FontScale = (typeof FONT_SCALES)[number];
+
 /** 自定义背景：image 为主进程 userData/backgrounds/ 下的文件名（renderer 经 pi-bg:// 协议加载）；dim 为遮罩不透明度 0–1（越大背景越淡） */
 export interface BackgroundSettings {
 	image: string | null;
@@ -21,6 +25,8 @@ export interface UiState {
 	background: BackgroundSettings;
 	centerOrbEnabled: boolean;
 	language?: "zh" | "en";
+	uiFontScale?: FontScale;
+	codeFontScale?: FontScale;
 	desktop?: import("./desktop-prefs").DesktopPrefs;
 }
 

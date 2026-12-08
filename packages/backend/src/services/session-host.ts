@@ -95,6 +95,8 @@ export interface SessionHost {
 	projectLoader: ProjectResourceLoader;
 	readonly sessionEngine: SessionEngine;
 	lifecycle: SessionLifecycleService;
+	archive: import("./session-archive").SessionArchiveService;
+	countPendingAsks(sessionId: string): number;
 	readonly settings: SettingsService;
 	readonly models: ModelSettingsService;
 	readonly modelPrefs: ModelSettingsService;

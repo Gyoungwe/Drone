@@ -110,6 +110,8 @@ const ProviderInfoSchema = Type.Object(
 const ModelPrefsSchema = Type.Object(
 	{
 		hiddenModels: Type.Record(Type.String(), Type.Array(Type.String())),
+		hiddenProviders: Type.Optional(Type.Array(Type.String())),
+		shownModels: Type.Optional(Type.Array(Type.String())),
 		subagentModels: Type.Record(Type.String(), Type.String()),
 		subagentThinking: Type.Record(
 			Type.String(),
@@ -222,6 +224,10 @@ export const SettingsContract = defineDomain("settings", {
 			args: Type.Tuple([StringId, Type.Array(StringId), Type.Boolean()]),
 			result: Type.Unsafe<ModelPrefs>(ModelPrefsSchema),
 		},
+		setProviderHidden: {
+			args: Type.Tuple([StringId, Type.Boolean()]),
+			result: Type.Unsafe<ModelPrefs>(ModelPrefsSchema),
+		},
 		setSubagentModel: {
 			args: Type.Tuple([StringId, Type.Union([Type.String(), Type.Null()])]),
 			result: Type.Unsafe<ModelPrefs>(ModelPrefsSchema),
@@ -294,6 +300,7 @@ export interface SettingsApi {
 	setModelHidden(provider: string, modelId: string, hidden: boolean): Promise<ModelPrefs>;
 	/** 批量设置一组模型可见性（一键全隐藏/全显示某 provider 的全部模型）；一次写盘 */
 	setModelsHidden(provider: string, modelIds: string[], hidden: boolean): Promise<ModelPrefs>;
+	setProviderHidden(provider: string, hidden: boolean): Promise<ModelPrefs>;
 	/** 为子代理指定 provider/model；null = 继承父会话模型 */
 	setSubagentModel(agent: string, modelRef: string | null): Promise<ModelPrefs>;
 	/** 为子代理指定 thinking；null = 跟随父会话 thinking。 */

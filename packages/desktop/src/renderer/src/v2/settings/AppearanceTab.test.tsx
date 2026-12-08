@@ -49,6 +49,18 @@ describe("V2 AppearanceTab", () => {
 		expect(JSON.parse(localStorage.getItem("drone.v2.prefs") ?? "{}")).toEqual({
 			homeHorizon: false,
 			readerFontSize: 16,
+			uiFontScale: "md",
+			codeFontScale: "md",
 		});
+	});
+
+	it("updates independent UI and code font scales via four-step Segmented controls", () => {
+		render(<AppearanceTab />);
+		const uiGroup = screen.getByRole("group", { name: "界面字号" });
+		const codeGroup = screen.getByRole("group", { name: "代码字号" });
+		fireEvent.click(uiGroup.querySelector('button[aria-pressed="false"]:last-of-type') as HTMLElement);
+		fireEvent.click(codeGroup.querySelector('button[aria-pressed="false"]:first-of-type') as HTMLElement);
+		expect(useV2Prefs.getState().uiFontScale).toBe("xl");
+		expect(useV2Prefs.getState().codeFontScale).toBe("sm");
 	});
 });
