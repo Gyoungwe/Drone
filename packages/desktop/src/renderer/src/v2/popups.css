@@ -139,7 +139,7 @@
 	border-color: var(--color-ink-dim);
 }
 
-/* ---------- 消息提示条：右下角（防遮挡页头 CTA，外壳与主体穿透点击） ---------- */
+/* ---------- 消息提示条：右下角（Top Layer，防遮挡页头 CTA，外壳穿透、单条可点） ---------- */
 .v2-toasts {
 	position: fixed;
 	inset: auto var(--space-4) var(--space-4) auto;
@@ -151,8 +151,22 @@
 	pointer-events: none;
 }
 
+.v2-toasts[popover] {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	overflow: visible;
+}
+
+.v2-toasts[popover]:not(:popover-open) {
+	display: none;
+}
+
 .v2-toast {
-	pointer-events: none;
+	pointer-events: auto;
+	border-radius: var(--radius-lg);
 	display: flex;
 	align-items: flex-start;
 	gap: var(--space-3);
@@ -352,12 +366,23 @@
 	border-top: 1px solid var(--color-border-subtle, var(--v2-pop-border));
 }
 
-/* ---------- 右键菜单：跟随指针 ---------- */
+/* ---------- 右键菜单：跟随指针（Top Layer） ---------- */
 :root[data-ui="v2"] .context-menu {
 	min-width: 180px;
 	padding: var(--space-1);
 	border-radius: var(--radius-lg);
 	animation: v2-pop-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-ui="v2"] .context-menu[popover] {
+	position: fixed;
+	inset: auto;
+	margin: 0;
+	overflow: visible;
+}
+
+:root[data-ui="v2"] .context-menu[popover]:not(:popover-open) {
+	display: none;
 }
 
 :root[data-ui="v2"] .context-menu .context-menu-item {

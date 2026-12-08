@@ -94,6 +94,7 @@ export function resolveDecisionStatusMeta(
 
 export function DecisionEngineSwitchRow(p: {
 	engine: DecisionModelEngine;
+	disabled?: boolean;
 	onChange: (e: DecisionModelEngine) => void;
 	t: T;
 }) {
@@ -111,6 +112,7 @@ export function DecisionEngineSwitchRow(p: {
 					size="sm"
 					label={title}
 					value={p.engine}
+					disabled={p.disabled}
 					options={opts}
 					onChange={p.onChange}
 				/>
@@ -123,18 +125,24 @@ export interface LocalLayaFieldsProps {
 	status: LocalLayaStatusView | undefined;
 	resolvedModel?: string;
 	busy: boolean;
+	installing?: boolean;
 	testing: boolean;
 	testResult: DecisionModelConnectionResult | null;
 	setSettings: Dispatch<SetStateAction<DecisionModelSettings>>;
 	runBusy: (task: () => Promise<void>) => void;
+	runInstall?: (task: () => Promise<void>) => void;
 	onTest: () => void;
 	t: T;
 }
 
 function useLocalLayaActions(
-	p: Pick<LocalLayaFieldsProps, "busy" | "testing" | "setSettings" | "runBusy" | "t">,
+	p: Pick<
+		LocalLayaFieldsProps,
+		"busy" | "installing" | "testing" | "setSettings" | "runBusy" | "runInstall" | "t"
+	>,
 ) {
 	const { t, setSettings, runBusy } = p;
+	const runInstallTask = p.runInstall ?? runBusy;
 	const sync = (localLaya: LocalLayaStatusView, syncDir = false) =>
 		setSettings((prev) => ({
 			...prev,
@@ -142,7 +150,7 @@ function useLocalLayaActions(
 			...(syncDir ? { localModelDir: localLaya.modelDir } : {}),
 		}));
 	const onInstall = () =>
-		runBusy(async () => {
+		runInstallTask(async () => {
 			const res = await getPi().installLocalLayaModel();
 			sync(res);
 			if (res.installed) pushToast("info", `${DM}.localInstalledToast`);
@@ -262,6 +270,7 @@ export function LocalLayaFields(p: LocalLayaFieldsProps) {
 	const s = p.status ?? DEFAULT_LOCAL_LAYA_STATUS;
 	const chip = localLayaStatusMeta(s, t);
 	const installing = s.state === "installing";
+	const actionBusy = p.busy || Boolean(p.installing) || installing;
 	const showBanner = s.state === "error" || !s.platformSupported || (!s.installed && !installing);
 	const a = useLocalLayaActions(p);
 	const tone = s.state === "error" ? "err" : !s.platformSupported ? "warn" : "info";
@@ -286,7 +295,7 @@ export function LocalLayaFields(p: LocalLayaFieldsProps) {
 						variant="primary"
 						size="sm"
 						data-testid="v2-dm-local-install"
-						disabled={p.busy || !s.platformSupported}
+						disabled={actionBusy || !s.platformSupported}
 						onClick={a.onInstall}
 					>
 						{t(`${DM}.localInstallBtn`)}
@@ -295,7 +304,7 @@ export function LocalLayaFields(p: LocalLayaFieldsProps) {
 						variant="secondary"
 						size="sm"
 						data-testid="v2-dm-local-import"
-						disabled={p.busy}
+						disabled={actionBusy}
 						onClick={a.onImport}
 					>
 						{t(`${DM}.localImportBtn`)}

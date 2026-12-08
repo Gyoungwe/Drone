@@ -39,7 +39,26 @@ function estimateBase64Bytes(base64: string): number {
 	return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
 }
 
-async function renderJob(job: PdfRenderJob): Promise<{
+export function isPdfRenderJob(raw: unknown): raw is PdfRenderJob {
+	if (!raw || typeof raw !== "object") return false;
+	const obj = raw as Record<string, unknown>;
+	return (
+		typeof obj.jobId === "string" &&
+		obj.jobId.length > 0 &&
+		obj.bytes instanceof Uint8Array &&
+		Array.isArray(obj.pages) &&
+		obj.pages.every((p) => typeof p === "number" && Number.isFinite(p)) &&
+		typeof obj.dpi === "number" &&
+		Number.isFinite(obj.dpi) &&
+		typeof obj.maxEdgePx === "number" &&
+		Number.isFinite(obj.maxEdgePx) &&
+		(obj.format === "jpeg" || obj.format === "png") &&
+		typeof obj.quality === "number" &&
+		Number.isFinite(obj.quality)
+	);
+}
+
+export async function renderJob(job: PdfRenderJob): Promise<{
 	jobId: string;
 	ok: true;
 	totalPages: number;
@@ -47,8 +66,9 @@ async function renderJob(job: PdfRenderJob): Promise<{
 }> {
 	ensureWorker();
 	const loadingTask = getDocument({ data: job.bytes });
-	const pdf = await loadingTask.promise;
+	let pdf: Awaited<typeof loadingTask.promise> | null = null;
 	try {
+		pdf = await loadingTask.promise;
 		const totalPages = pdf.numPages;
 		const rendered: RenderedPage[] = [];
 		const mimeType: "image/jpeg" | "image/png" = job.format === "png" ? "image/png" : "image/jpeg";
@@ -91,7 +111,7 @@ async function renderJob(job: PdfRenderJob): Promise<{
 		}
 		return { jobId: job.jobId, ok: true, totalPages, pages: rendered };
 	} finally {
-		await pdf.cleanup().catch(() => undefined);
+		if (pdf) await pdf.cleanup().catch(() => undefined);
 		await loadingTask.destroy().catch(() => undefined);
 	}
 }
@@ -99,7 +119,8 @@ async function renderJob(job: PdfRenderJob): Promise<{
 const bridge = (window as Window & { dronePdfRender?: PdfRenderBridgeApi }).dronePdfRender;
 if (bridge) {
 	bridge.onJob((raw) => {
-		const job = raw as PdfRenderJob;
+		if (!isPdfRenderJob(raw)) return;
+		const job = raw;
 		void renderJob(job)
 			.then((res) => bridge.sendResult(res))
 			.catch((error: unknown) => {

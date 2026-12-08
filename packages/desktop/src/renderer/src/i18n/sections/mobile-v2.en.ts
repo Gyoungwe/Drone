@@ -141,6 +141,14 @@ export const enMobileV2: MobileV2Messages = {
 		deviceRevoked: "This device was removed on desktop. Please scan the QR code again.",
 		offlineRemembered:
 			"Remembered device · Desktop temporarily unreachable. Tap reconnect once desktop is running.",
+		manualTitle: "Manual pairing or paste pairing link",
+		manualOriginLabel: "Desktop address or full pairing link",
+		manualOriginPlaceholder: "http://192.168.1.x:port or full link with ?pair=",
+		manualOtpLabel: "6-digit pairing code (optional if pasted in link)",
+		manualOtpPlaceholder: "Enter 6-digit code",
+		manualSubmit: "Connect to desktop",
+		manualInvalidInput:
+			"Enter a valid desktop URL (http/https) and pairing code, or paste the full pairing link",
 	},
 	push: {
 		title: "Completion notifications",

@@ -175,45 +175,49 @@ export async function renderPdfPageGhostFree<TExtra = undefined>(
 	}
 	if (args.isStale()) return null;
 	const pdfPage: PDFPageProxy = await args.pdf.getPage(args.safePage);
-	if (args.isStale()) return null;
-	const base = pdfPage.getViewport({ scale: 1 });
-	args.onBaseWidth?.(base.width);
-	const eff = args.fitWidth && args.computeFitScale ? args.computeFitScale(base.width) : args.scale;
-	if (args.fitWidth && Math.abs(eff - args.scale) > 0.02) args.onScaleSync?.(eff);
-	const viewport = pdfPage.getViewport({ scale: eff });
-	const dpr = window.devicePixelRatio || 1;
-	args.canvas.width = Math.floor(viewport.width * dpr);
-	args.canvas.height = Math.floor(viewport.height * dpr);
-	if (args.canvas.dataset.fitContainer === "true") {
-		args.canvas.style.width = "100%";
-		args.canvas.style.height = "auto";
-	} else {
-		args.canvas.style.width = `${viewport.width}px`;
-		args.canvas.style.height = args.heightStyle === "auto" ? "auto" : `${viewport.height}px`;
-	}
-	const ctx = args.canvas.getContext("2d");
-	if (!ctx) throw new Error("Canvas 2D context is unavailable");
-	ctx.setTransform(1, 0, 0, 1, 0, 0);
-	ctx.clearRect(0, 0, args.canvas.width, args.canvas.height);
-	const task = pdfPage.render({
-		canvas: args.canvas,
-		canvasContext: ctx,
-		viewport,
-		...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
-	});
-	args.activeTaskRef.current = task;
-	let extra: TExtra;
 	try {
-		await task.promise;
 		if (args.isStale()) return null;
-		extra = args.extractExtra
-			? await args.extractExtra(pdfPage, viewport, args.canvas, args.safePage)
-			: (undefined as TExtra);
+		const base = pdfPage.getViewport({ scale: 1 });
+		args.onBaseWidth?.(base.width);
+		const eff = args.fitWidth && args.computeFitScale ? args.computeFitScale(base.width) : args.scale;
+		if (args.fitWidth && Math.abs(eff - args.scale) > 0.02) args.onScaleSync?.(eff);
+		const viewport = pdfPage.getViewport({ scale: eff });
+		const dpr = window.devicePixelRatio || 1;
+		args.canvas.width = Math.floor(viewport.width * dpr);
+		args.canvas.height = Math.floor(viewport.height * dpr);
+		if (args.canvas.dataset.fitContainer === "true") {
+			args.canvas.style.width = "100%";
+			args.canvas.style.height = "auto";
+		} else {
+			args.canvas.style.width = `${viewport.width}px`;
+			args.canvas.style.height = args.heightStyle === "auto" ? "auto" : `${viewport.height}px`;
+		}
+		const ctx = args.canvas.getContext("2d");
+		if (!ctx) throw new Error("Canvas 2D context is unavailable");
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, args.canvas.width, args.canvas.height);
+		const task = pdfPage.render({
+			canvas: args.canvas,
+			canvasContext: ctx,
+			viewport,
+			...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
+		});
+		args.activeTaskRef.current = task;
+		let extra: TExtra;
+		try {
+			await task.promise;
+			if (args.isStale()) return null;
+			extra = args.extractExtra
+				? await args.extractExtra(pdfPage, viewport, args.canvas, args.safePage)
+				: (undefined as TExtra);
+		} finally {
+			if (args.activeTaskRef.current === task) args.activeTaskRef.current = null;
+		}
+		if (args.isStale()) return null;
+		return { width: viewport.width, height: viewport.height, extra };
 	} finally {
-		if (args.activeTaskRef.current === task) args.activeTaskRef.current = null;
+		if (typeof pdfPage.cleanup === "function") pdfPage.cleanup();
 	}
-	if (args.isStale()) return null;
-	return { width: viewport.width, height: viewport.height, extra };
 }
 
 export function useGhostFreePdfPageRender<TExtra>(opts: {

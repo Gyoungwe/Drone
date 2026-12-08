@@ -1,4 +1,6 @@
+import { useEffect, useRef } from "react";
 import { CloseIcon } from "../../components/icons";
+import { hideManualPopover, showManualPopover } from "../../components/ui/popover-layer";
 import { type MessageKey, useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { type AppToast, useToastsStore } from "../../stores/toasts";
@@ -44,9 +46,30 @@ export function ToastStack() {
 	const t = useT();
 	const toasts = useToastsStore((s) => s.toasts);
 	const dismiss = useToastsStore((s) => s.dismiss);
-	if (toasts.length === 0) return null;
+	const ref = useRef<HTMLDivElement>(null);
+	const prevLatestIdRef = useRef<string | null>(null);
+	const latestId = toasts.at(-1)?.id ?? null;
+
+	useEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		if (toasts.length === 0) {
+			prevLatestIdRef.current = null;
+			hideManualPopover(el);
+			return;
+		}
+		const isNewToast = prevLatestIdRef.current !== null && prevLatestIdRef.current !== latestId;
+		prevLatestIdRef.current = latestId;
+		showManualPopover(el, isNewToast);
+	}, [toasts.length, latestId]);
+
+	useEffect(() => {
+		const el = ref.current;
+		return () => hideManualPopover(el);
+	}, []);
+
 	return (
-		<div className="v2-toasts" aria-live="polite" aria-relevant="additions">
+		<div ref={ref} popover="manual" className="v2-toasts" aria-live="polite" aria-relevant="additions">
 			{toasts.map((toast) => (
 				<div
 					key={toast.id}
