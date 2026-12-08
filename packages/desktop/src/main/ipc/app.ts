@@ -8,6 +8,7 @@ import { app, ClipboardItem, clipboard, dialog, nativeImage, nativeTheme, shell 
 import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
+import type { CoreBootContext } from "../core-update/types";
 import { ensureDailyDir } from "../daily";
 import { electronDesktopHost } from "../desktop-host";
 import { applyDesktopPrefs, currentDesktopPrefs } from "../desktop-prefs";
@@ -135,18 +136,30 @@ const APP_MUTATIONS = new Set([
  * 应用域：窗口级功能（不依赖会话状态的部分也在此，诊断读取通过显式 service port）。
  * tabs/ui-state 持久化、背景图、更新、文件/目录对话框、git 分支、外链与应用信息。
  */
-export function registerAppIpc(): void {
+export function registerAppIpc(
+	coreCtx?: Pick<CoreBootContext, "coreVersion" | "shellVersion" | "source" | "shellAbi">,
+): void {
 	const implementation: ContractImplementation<typeof AppContract> = {
-		getInfo: () => ({
-			name: app.isPackaged ? app.getName() : "Drone",
-			version: app.isPackaged ? app.getVersion() : desktopPackage.version,
-			electron: process.versions.electron ?? "",
-			chrome: process.versions.chrome ?? "",
-			node: process.versions.node ?? "",
-			platform: process.platform,
-			arch: process.arch,
-			repoUrl: REPO_URL,
-		}),
+		getInfo: () => {
+			const fallbackVersion = app.isPackaged ? app.getVersion() : desktopPackage.version;
+			return {
+				name: app.isPackaged ? app.getName() : "Drone",
+				version: coreCtx?.coreVersion ?? fallbackVersion,
+				...(coreCtx
+					? {
+							shellVersion: coreCtx.shellVersion,
+							coreSource: coreCtx.source,
+							shellAbi: coreCtx.shellAbi,
+						}
+					: {}),
+				electron: process.versions.electron ?? "",
+				chrome: process.versions.chrome ?? "",
+				node: process.versions.node ?? "",
+				platform: process.platform,
+				arch: process.arch,
+				repoUrl: REPO_URL,
+			};
+		},
 		getDailyDir: () => ensureDailyDir(),
 		openExternal: (url) => {
 			if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);

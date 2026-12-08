@@ -35,7 +35,6 @@
 	"module-let\tpackages/desktop/src/main/html-preview-protocol.test.ts": 1,
 	"module-let\tpackages/desktop/src/main/ipc/save-content.test.ts": 1,
 	"module-let\tpackages/desktop/src/main/skill-repositories.ts": 1,
-	"module-let\tpackages/desktop/src/main/updater.ts": 4,
 	"module-let\tpackages/desktop/src/preload/file-preview-contract.test.ts": 3,
 	"module-let\tpackages/desktop/src/renderer/src/components/chat/turn-files.test.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/components/chat/turn-timings.test.ts": 1,
@@ -44,6 +43,5 @@
 	"module-let\tpackages/desktop/src/renderer/src/lib/completion-notify.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/lib/daily.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/toasts.ts": 1,
-	"module-let\tpackages/desktop/src/renderer/src/stores/update.ts": 1,
 	"module-let\tpackages/shared/src/transcript/helpers.ts": 3
 }

@@ -1,6 +1,14 @@
 export const zhSettingsV2About = {
 	group: "版本与隐私",
 	version: "当前桌面端版本",
+	coreSourceBuiltin: "内置",
+	coreSourceHotSlot: "热更新",
+	versionLine: "Drone 核心 {version}（{source}）· 壳体 v{shell} · Electron {electron} · {platform}-{arch}",
+	coreReadyAutoHint: "v{version} 已验签预置：空闲时将自动后台重启生效，或在下次退出重开时无缝切入。",
+	coreReadyManualHint: "v{version} 已验签预置：下次退出重开时生效，或点击右侧按钮立即重启启用。",
+	autoRestartCoreUpdate: "核心更新空闲自动重启",
+	autoRestartCoreUpdateHint:
+		"验签预置新核心后，仅在无运行中任务且系统空闲时自动后台重启；关闭后将在下次退出重开时生效",
 	homebrew: "macOS Homebrew 零摩擦升级",
 	homebrewCopy: "复制命令",
 	homebrewCopied: "已复制",

@@ -48,6 +48,9 @@ export const AppInfoSchema = Type.Object(
 	{
 		name: Type.String(),
 		version: Type.String(),
+		shellVersion: Type.Optional(Type.String()),
+		coreSource: Type.Optional(Type.Union([Type.Literal("builtin"), Type.Literal("hot-slot")])),
+		shellAbi: Type.Optional(Type.String()),
 		electron: Type.String(),
 		chrome: Type.String(),
 		node: Type.String(),

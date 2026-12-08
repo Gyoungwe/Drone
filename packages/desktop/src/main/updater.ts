@@ -1,8 +1,14 @@
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { createLogger } from "@drone/backend";
 import type { UpdateState } from "@drone/shared";
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
+import { type CoreUpdateClient, createCoreUpdateClient } from "./core-update/client-updater";
+import { createIdleRelaunchController, type IdleRelaunchController } from "./core-update/idle-relaunch";
+import { CORE_UPDATE_DIR_NAME, type CoreBootContext } from "./core-update/types";
+import { currentDesktopPrefs } from "./desktop-prefs";
+import { systemFetch } from "./system-fetch";
 import { nextUpdateAction } from "./update-policy";
 
 const log = createLogger("updater");
@@ -14,15 +20,37 @@ const { autoUpdater } = require("electron-updater") as typeof import("electron-u
 
 type Listener = (state: UpdateState) => void;
 
+export interface InitUpdaterOptions {
+	readonly coreCtx?: Pick<CoreBootContext, "shellVersion" | "coreVersion" | "shellAbi">;
+	readonly userDataDir?: string;
+	readonly isBusy?: () => boolean;
+}
+
 const listeners = new Set<Listener>();
-/** 最近一次检查到的新版本（download-progress 事件不带版本号） */
-let latestVersion: string | null = null;
-/** 已下载待安装：后续静默检查的中间态不再覆盖 UI，安装失败也不回退 */
-let downloaded = false;
-/** 已上报的 phase：下载中/已下载时屏蔽 checking/not-available，防按钮闪烁/消失 */
-let currentPhase: UpdateState["phase"] | null = null;
-/** 当前构建无法自动安装（mac adhoc/未签名）→ 更新只提示，点击跳 release 页手动下载 */
-let manualInstall = false;
+
+const state: {
+	latestVersion: string | null;
+	downloaded: boolean;
+	stagedCoreVersion: string | null;
+	currentPhase: UpdateState["phase"] | null;
+	manualInstall: boolean;
+	relaunching: boolean;
+	coreClient: CoreUpdateClient | null;
+	idleRelaunch: IdleRelaunchController | null;
+	initialTimer: ReturnType<typeof setTimeout> | null;
+	periodicTimer: ReturnType<typeof setInterval> | null;
+} = {
+	latestVersion: null,
+	downloaded: false,
+	stagedCoreVersion: null,
+	currentPhase: null,
+	manualInstall: false,
+	relaunching: false,
+	coreClient: null,
+	idleRelaunch: null,
+	initialTimer: null,
+	periodicTimer: null,
+};
 
 /**
  * mac 上 Squirrel 安装前强制校验代码签名（旧 app 的 designated requirement），
@@ -52,52 +80,89 @@ export function onUpdateState(cb: Listener): void {
 	listeners.add(cb);
 }
 
-function emit(state: UpdateState): void {
-	if (currentPhase === "downloading" || currentPhase === "downloaded") {
-		if (state.phase === "checking" || state.phase === "not-available") return;
-		if (state.phase === "available" && currentPhase === "downloaded") return;
+function emit(next: UpdateState): void {
+	if (state.currentPhase === "downloading" || state.currentPhase === "downloaded") {
+		if (next.phase === "checking" || next.phase === "not-available") return;
+		if (next.phase === "available" && state.currentPhase === "downloaded") return;
 	}
-	currentPhase = state.phase;
-	for (const cb of listeners) cb(state);
+	state.currentPhase = next.phase;
+	for (const cb of listeners) cb(next);
 }
 
-/** 初始化 autoUpdater 事件转发；dev 模式（未打包）无 app-update.yml，直接跳过 */
-export async function initUpdater(): Promise<void> {
+function relaunchForCoreUpdate(): void {
+	if (state.relaunching) return;
+	state.relaunching = true;
+	state.idleRelaunch?.disarm();
+	log.info("relaunching to activate staged core update", { version: state.stagedCoreVersion });
+	app.relaunch();
+	app.quit();
+}
+
+function setupCoreUpdateClient(options?: InitUpdaterOptions): void {
+	if (!options?.coreCtx) return;
+	const userDataDir = options.userDataDir ?? app.getPath("userData");
+	state.coreClient = createCoreUpdateClient({
+		baseDir: join(userDataDir, CORE_UPDATE_DIR_NAME),
+		shellVersion: options.coreCtx.shellVersion,
+		coreVersion: options.coreCtx.coreVersion,
+		shellAbi: options.coreCtx.shellAbi,
+		fetchImpl: systemFetch,
+		getAutoRestartEnabled: () => currentDesktopPrefs().autoRestartCoreUpdate,
+		onProgress: (percent, version) => emit({ phase: "downloading", version, percent, kind: "core" }),
+		onLog: (level, message, details) => {
+			if (level === "error") log.error(message, details);
+			else if (level === "warn") log.warn(message, details);
+			else log.info(message, details);
+		},
+	});
+	state.idleRelaunch = createIdleRelaunchController({
+		isEnabled: () => currentDesktopPrefs().autoRestartCoreUpdate,
+		isBusy: options.isBusy ?? (() => true),
+		getSystemIdleSeconds: () => powerMonitor.getSystemIdleTime(),
+		relaunchAndQuit: () => relaunchForCoreUpdate(),
+		onLog: (message, details) => log.info(message, details),
+	});
+}
+
+/** 初始化 autoUpdater 与核心热更新客户端；dev 模式（未打包）跳过 */
+export async function initUpdater(options?: InitUpdaterOptions): Promise<void> {
 	if (!app.isPackaged) return;
-	manualInstall = await detectManualInstall();
-	if (manualInstall) {
-		log.info("unsigned/adhoc build: auto-install disabled, update clicks open the release page");
+	state.manualInstall = await detectManualInstall();
+	if (state.manualInstall) {
+		log.info("unsigned/adhoc build: shell auto-install disabled, shell updates open the release page");
 	}
-	// 不做后台自动下载：发现新版只发 available 提示，用户点击后才下载
+	setupCoreUpdateClient(options);
+
 	autoUpdater.autoDownload = false;
-	// 兜底：若下载完成后安装流程未执行，用户完全退出 app 时自动安装
 	autoUpdater.autoInstallOnAppQuit = true;
-	// 安装完成后自动重启应用（默认即 true，显式声明依赖此行为）
 	autoUpdater.autoRunAppAfterInstall = true;
 
 	autoUpdater.on("checking-for-update", () => emit({ phase: "checking" }));
 	autoUpdater.on("update-available", (info) => {
-		latestVersion = info.version;
-		emit({ phase: "available", version: info.version, manual: manualInstall });
+		state.latestVersion = info.version;
+		emit({ phase: "available", version: info.version, manual: state.manualInstall, kind: "shell" });
 	});
 	autoUpdater.on("update-not-available", () => emit({ phase: "not-available" }));
 	autoUpdater.on("download-progress", (progress) => {
-		if (latestVersion) {
-			emit({ phase: "downloading", version: latestVersion, percent: Math.round(progress.percent) });
+		if (state.latestVersion) {
+			emit({
+				phase: "downloading",
+				version: state.latestVersion,
+				percent: Math.round(progress.percent),
+				kind: "shell",
+			});
 		}
 	});
 	autoUpdater.on("update-downloaded", (info) => {
-		latestVersion = info.version;
-		downloaded = true;
-		emit({ phase: "downloaded", version: info.version });
-		// 不自动安装：用户可能有运行中任务，点击「重启」胶囊（或完全退出 app 兜底）才安装
+		state.latestVersion = info.version;
+		state.downloaded = true;
+		emit({ phase: "downloaded", version: info.version, kind: "shell" });
 	});
 	autoUpdater.on("error", (error) => {
 		log.error("update error", error);
-		if (downloaded) return;
-		if (latestVersion) {
-			// 下载失败 → 回退到「发现新版本」保留下载入口，用户可重试
-			emit({ phase: "available", version: latestVersion, manual: manualInstall });
+		if (state.downloaded) return;
+		if (state.latestVersion) {
+			emit({ phase: "available", version: state.latestVersion, manual: state.manualInstall, kind: "shell" });
 		} else {
 			emit({ phase: "error", message: error instanceof Error ? error.message : String(error) });
 		}
@@ -105,55 +170,116 @@ export async function initUpdater(): Promise<void> {
 }
 
 /**
- * 纯检查更新（定时任务与关于页按钮走这里）：autoDownload=false，发现新版只发 available 提示，
- * **绝不下载**——下载只经 downloadUpdate()（用户显式点击）。
+ * 检查更新：优先尝试免安装核心热更新（Ed25519 验签 + 静默预置 trial 槽），
+ * 仅在需要壳体升级或 Release 无核心资产时回退现有 electron-updater / 发布页路径。
  */
-export async function checkForUpdates(): Promise<void> {
+export async function checkForUpdates(options?: { silent?: boolean }): Promise<void> {
 	if (!app.isPackaged) return;
+	if (state.stagedCoreVersion) return;
+	if (!options?.silent) emit({ phase: "checking" });
+
+	if (state.coreClient) {
+		const res = await state.coreClient.checkAndStage();
+		if (res.outcome === "staged") {
+			state.stagedCoreVersion = res.version;
+			state.latestVersion = res.version;
+			state.downloaded = true;
+			emit({
+				phase: "downloaded",
+				version: res.version,
+				kind: "core",
+				autoRestartPending: res.autoRestartPending,
+			});
+			state.idleRelaunch?.arm(res.version);
+			return;
+		}
+		if (res.outcome === "up-to-date") {
+			emit({ phase: "not-available" });
+			return;
+		}
+		if (res.outcome === "shell-required") {
+			state.latestVersion = res.version;
+			emit({ phase: "available", version: res.version, manual: state.manualInstall, kind: "shell" });
+			return;
+		}
+		if (res.outcome === "busy") return;
+		if (res.outcome === "rejected" || res.outcome === "error") {
+			const detail = res.outcome === "rejected" ? res.reason : res.message;
+			log.warn("core update check did not apply", { outcome: res.outcome, detail });
+			if (!options?.silent) emit({ phase: "error", message: detail });
+			return;
+		}
+		// outcome === "no-core-assets": seamlessly fall back to electron-updater below
+	}
+
 	try {
 		await autoUpdater.checkForUpdates();
 	} catch (error) {
-		// 失败经 error 事件上报，这里只兜 unhandled rejection
 		log.error("update check failed", error);
 	}
 }
 
 /**
- * 下载更新（顶栏 UpdateButton 用户点击）：已发现新版未下载且非 manual → 下载；
- * 未发现新版 → 退化为先检查（检查到后用户再点一次下载，语义与按钮状态机一致）。
+ * 下载更新（壳体更新场景）：已发现新版未下载且非 manual → 下载；
+ * 未发现新版 → 退化为先检查。
  */
 export async function downloadUpdate(): Promise<void> {
 	if (!app.isPackaged) return;
-	const action = nextUpdateAction({ latestVersion, downloaded, manualInstall });
+	const action = nextUpdateAction({
+		latestVersion: state.latestVersion,
+		downloaded: state.downloaded,
+		manualInstall: state.manualInstall,
+	});
 	try {
-		if (action === "download" && latestVersion) {
-			// 立即上报 downloading（download-progress 首个事件可能滞后），按钮马上变进度环
-			emit({ phase: "downloading", version: latestVersion, percent: 0 });
+		if (action === "download" && state.latestVersion) {
+			emit({ phase: "downloading", version: state.latestVersion, percent: 0, kind: "shell" });
 			await autoUpdater.downloadUpdate();
 		} else {
-			await autoUpdater.checkForUpdates();
+			await checkForUpdates();
 		}
 	} catch (error) {
-		// 失败经 error 事件上报（downloadUpdate 内部 dispatchError），这里只兜 unhandled rejection
 		log.error("update action failed", error);
 	}
 }
 
-/** 重启并安装（仅用户点击「重启」胶囊时调用；mac 上 Squirrel 退出后 stage，装完自动重启） */
+/**
+ * 重启并启用更新：若已预置核心热更新槽位，直接 app.relaunch() + app.quit()
+ * （绕过 Squirrel，macOS ad-hoc 构建亦可一键生效）；否则走壳体 quitAndInstall。
+ */
 export function installUpdate(): void {
-	if (app.isPackaged) autoUpdater.quitAndInstall();
+	if (!app.isPackaged) return;
+	if (state.stagedCoreVersion) {
+		relaunchForCoreUpdate();
+		return;
+	}
+	autoUpdater.quitAndInstall();
 }
 
-/** 启动后延迟静默检查一次，之后每 2 小时一次（latest-mac.yml 仅几 KB，请求极轻；只检查不下载） */
+/** 启动后延迟静默检查一次，之后每 2 小时一次 */
 export function scheduleAutoUpdateCheck(): void {
 	if (!app.isPackaged) return;
-	setTimeout(() => {
-		void checkForUpdates();
+	state.initialTimer = setTimeout(() => {
+		void checkForUpdates({ silent: true });
 	}, 10_000);
-	setInterval(
+	if (typeof state.initialTimer.unref === "function") state.initialTimer.unref();
+	state.periodicTimer = setInterval(
 		() => {
-			void checkForUpdates();
+			void checkForUpdates({ silent: true });
 		},
 		2 * 60 * 60 * 1000,
 	);
+	if (typeof state.periodicTimer.unref === "function") state.periodicTimer.unref();
+}
+
+/** 退出清理时停止空闲自动重启与定时检查器 */
+export function disposeUpdater(): void {
+	state.idleRelaunch?.disarm();
+	if (state.initialTimer !== null) {
+		clearTimeout(state.initialTimer);
+		state.initialTimer = null;
+	}
+	if (state.periodicTimer !== null) {
+		clearInterval(state.periodicTimer);
+		state.periodicTimer = null;
+	}
 }

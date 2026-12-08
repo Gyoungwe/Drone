@@ -94,8 +94,14 @@ export type TrustAnswer = number;
 export interface AppInfo {
 	/** 应用名 */
 	name: string;
-	/** 应用版本 */
+	/** 当前运行的核心版本 */
 	version: string;
+	/** 不可变桌面壳体版本 */
+	shellVersion?: string;
+	/** 核心代码来源：内置或热更新槽位 */
+	coreSource?: "builtin" | "hot-slot";
+	/** 不可变壳体原生 ABI 指纹 */
+	shellAbi?: string;
 	electron: string;
 	chrome: string;
 	node: string;

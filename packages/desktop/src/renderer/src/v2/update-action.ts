@@ -29,13 +29,19 @@ export function updateAction(state: UpdateState | null, appInfo: AppInfo | null,
 	if (state?.phase === "downloaded")
 		return {
 			...base,
-			label: t("workbench.v2Account.install", { version: state.version }),
+			label:
+				state.kind === "core"
+					? t("workbench.v2Account.applyCore", { version: state.version })
+					: t("workbench.v2Account.install", { version: state.version }),
 			onSelect: () => void installUpdateWithGuard(askRestartConfirm).catch(fail),
 		};
 	if (state?.phase === "available" && state.manual)
 		return {
 			...base,
-			label: t("workbench.v2Account.openRelease", { version: state.version }),
+			label:
+				state.kind === "shell"
+					? t("workbench.v2Account.downloadInstaller", { version: state.version })
+					: t("workbench.v2Account.openRelease", { version: state.version }),
 			disabled: !appInfo,
 			onSelect: () =>
 				void getPi().openExternal(`${appInfo?.repoUrl}/releases/tag/v${state.version}`).catch(fail),

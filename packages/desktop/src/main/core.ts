@@ -37,7 +37,7 @@ import { readSshConfigHosts } from "./ssh-config";
 import { systemFetch } from "./system-fetch";
 import { desktopSystemPrompt } from "./system-prompt";
 import { loadUiState } from "./ui-state";
-import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
+import { disposeUpdater, initUpdater, scheduleAutoUpdateCheck } from "./updater";
 import { applyChromeTheme, createWindow, getAppWindows, isHelperWindow, resolveTheme } from "./window";
 
 const log = createLogger("main");
@@ -266,6 +266,7 @@ function registerAppMenusAndShutdown() {
 	return registerAppLifecycle(app, {
 		log,
 		cleanup: async () => {
+			disposeUpdater();
 			runtimeState.pdfRenderer?.dispose();
 			log.info("app shutdown: stopping mobile gateway");
 			await stopMobileGateway();
@@ -275,6 +276,25 @@ function registerAppMenusAndShutdown() {
 		},
 		onShutdownError: (error) => reportShutdownError(error, { log, dialog, app }),
 	});
+}
+
+function createCoreBusyDetector(backendServices: BackendServices): () => boolean {
+	const pendingAskIds = new Set<string>();
+	backendServices.sessions.onAskRequest((req) => {
+		pendingAskIds.add(req.id);
+	});
+	backendServices.sessions.onAskResolved?.((res) => {
+		pendingAskIds.delete(res.requestId);
+	});
+	return () => {
+		try {
+			if (pendingAskIds.size > 0) return true;
+			if (backendServices.approvals.listPending().length > 0) return true;
+			return backendServices.sessions.listActiveSessionRuntime().some((s) => s.streaming || s.compacting);
+		} catch {
+			return true;
+		}
+	};
 }
 
 /** Hot-swappable desktop core entry invoked by the immutable shell bootstrapper (`bootstrap.ts`). */
@@ -300,9 +320,13 @@ export async function bootDroneCore(ctx: CoreBootContext): Promise<void> {
 	runtimeState.backendServices = backendServices;
 	startHeartbeatTimers(crashLog, consoleDedup);
 
-	registerIpc(backendServices);
+	registerIpc(backendServices, ctx);
 	await startMobileGateway(backendServices, sendToRenderer, { staticDir: ctx.rendererDir });
-	await initUpdater();
+	await initUpdater({
+		coreCtx: ctx,
+		userDataDir: app.getPath("userData"),
+		isBusy: createCoreBusyDetector(backendServices),
+	});
 	scheduleAutoUpdateCheck();
 
 	const uiState = await loadUiState();

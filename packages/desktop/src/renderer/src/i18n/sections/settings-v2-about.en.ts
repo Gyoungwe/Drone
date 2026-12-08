@@ -3,6 +3,16 @@ import type { zhSettingsV2About } from "./settings-v2-about.zh";
 export const enSettingsV2About: typeof zhSettingsV2About = {
 	group: "Version and privacy",
 	version: "Desktop version",
+	coreSourceBuiltin: "Built-in",
+	coreSourceHotSlot: "Hot update",
+	versionLine: "Drone Core {version} ({source}) · Shell v{shell} · Electron {electron} · {platform}-{arch}",
+	coreReadyAutoHint:
+		"v{version} verified & staged: restarts automatically when idle, or applies seamlessly on next launch.",
+	coreReadyManualHint:
+		"v{version} verified & staged: applies on next launch, or click the button to restart now.",
+	autoRestartCoreUpdate: "Auto-restart when idle for core updates",
+	autoRestartCoreUpdateHint:
+		"After a verified core update is staged, restart automatically only when idle with no active tasks; when off, it applies on next launch",
 	homebrew: "macOS Homebrew upgrade",
 	homebrewCopy: "Copy command",
 	homebrewCopied: "Copied",

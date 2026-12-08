@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type CoreUpdateManifest, REQUIRED_MANIFEST_FILES } from "./types";
 import {
 	computeSha256Hex,
+	PUBLIC_KEYS,
 	stageVerifiedCoreTarball,
 	verifySignedManifest,
 	verifySlotFiles,
@@ -120,6 +121,35 @@ function makeTempDir(): string {
 
 afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("PUBLIC_KEYS production key", () => {
+	const nowMs = Date.parse("2026-12-09T01:00:00.000Z");
+
+	it("ships a valid Ed25519 SPKI public key for v1 and rejects manifests signed by another key", () => {
+		const pem = PUBLIC_KEYS.v1;
+		expect(typeof pem).toBe("string");
+		const keyObj = createPublicKey(pem ?? "");
+		expect(keyObj.type).toBe("public");
+		expect(keyObj.asymmetricKeyType).toBe("ed25519");
+
+		const { privateKey: foreignKey } = makeKeyPair();
+		const { manifest } = makeValidBundle({ keyId: "v1" });
+		const raw = Buffer.from(JSON.stringify(manifest), "utf8");
+		const foreignSig = sign(null, raw, foreignKey).toString("base64");
+
+		const res = verifySignedManifest(raw, foreignSig, {
+			currentShellAbi: manifest.shellAbi,
+			shellVersion: "0.39.1",
+			highWaterSeq: 0,
+			nowMs,
+		});
+		expect(res.ok).toBe(false);
+		if (!res.ok) {
+			expect(res.reason).toBe("invalid Ed25519 signature");
+			expect(res.code).toBeUndefined();
+		}
+	});
 });
 
 describe("verifySignedManifest", () => {

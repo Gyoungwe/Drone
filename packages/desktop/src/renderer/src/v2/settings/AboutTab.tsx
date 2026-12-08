@@ -1,11 +1,20 @@
-import type { AntigravityUpdateResult, AppInfo, RuntimeEnvironmentStatus } from "@drone/shared";
+import {
+	type AntigravityUpdateResult,
+	type AppInfo,
+	DEFAULT_DESKTOP_PREFS,
+	type DesktopPrefs,
+	normalizeDesktopPrefs,
+	type RuntimeEnvironmentStatus,
+} from "@drone/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { WordmarkLockup } from "../../components/ui/WordmarkLockup";
 import { useT } from "../../i18n";
+import { pushToast } from "../../stores/toasts";
 import { useUpdateStore } from "../../stores/update";
-import { MetaTag, StatusChip, V2Button } from "../primitives";
+import { MetaTag, StatusChip, Switch, V2Button } from "../primitives";
 import { updateAction } from "../update-action";
+import { AboutHorizonVignette } from "./AboutHorizonVignette";
 import { GroupLabel, Rows, SettingRow, StreamBar } from "./parts";
 
 function isTrustedDownloadUrl(raw: string | undefined): raw is string {
@@ -18,70 +27,36 @@ function isTrustedDownloadUrl(raw: string | undefined): raw is string {
 	}
 }
 
-/** 静态地平线小景：天文太阳 + 起伏地平线 + 蒲公英 / 石块 / 嫩枝 / 麦穗（1px 线描，全部走语义 Token） */
-function HorizonVignette() {
-	return (
-		<svg viewBox="0 0 420 58" className="v2-set-vignette" fill="none" aria-hidden="true">
-			<circle cx="356" cy="16" r="6.5" stroke="var(--color-sun-stroke)" strokeWidth="1.2" />
-			<circle
-				cx="356"
-				cy="16"
-				r="11"
-				stroke="var(--color-border-strong)"
-				strokeWidth="0.9"
-				strokeDasharray="2 3"
-			/>
-			<path d="M 16 44 Q 120 34, 215 41 T 404 43" stroke="var(--color-border-strong)" strokeWidth="1.2" />
-			<line x1="88" y1="40" x2="88" y2="27" stroke="var(--color-ok)" strokeWidth="1.1" />
-			<circle
-				cx="88"
-				cy="25"
-				r="3.5"
-				stroke="var(--color-ink-dim)"
-				strokeWidth="1"
-				strokeDasharray="1.5 1.8"
-			/>
-			<path
-				d="M 152 40 L 157 35 L 164 36.5 L 168 40 Z"
-				fill="var(--color-surface)"
-				stroke="var(--color-ink-faint)"
-				strokeWidth="1"
-			/>
-			<path d="M 218 41 Q 217 33, 219 28" stroke="var(--color-ok)" strokeWidth="1.2" />
-			<ellipse cx="215" cy="34" rx="3" ry="1.5" transform="rotate(-30 215 34)" fill="var(--color-ok)" />
-			<ellipse cx="222" cy="32" rx="3" ry="1.5" transform="rotate(30 222 32)" fill="var(--color-ok)" />
-			<path d="M 326 42 L 326 27" stroke="var(--color-ink-2)" strokeWidth="1.1" />
-			<ellipse
-				cx="323.5"
-				cy="31"
-				rx="1.4"
-				ry="2.2"
-				transform="rotate(-25 323.5 31)"
-				fill="var(--color-stream-head)"
-			/>
-			<ellipse
-				cx="328.5"
-				cy="30"
-				rx="1.4"
-				ry="2.2"
-				transform="rotate(25 328.5 30)"
-				fill="var(--color-stream-head)"
-			/>
-		</svg>
-	);
-}
-
-/** 版本行：更新按钮走 updateAction 状态机（检查 → 下载 vX → 重启安装） */
-function VersionRow({ info }: { info: AppInfo | null }) {
+/** 版本行：双版本展示（运行核心 + 不可变壳体）与更新状态机（检查 → 下载/预置 → 重启启用） */
+function VersionRow({ info, autoRestart }: { info: AppInfo | null; autoRestart: boolean }) {
 	const t = useT();
 	const state = useUpdateStore((s) => s.state);
 	const item = updateAction(state, info, t);
 	const busy = state?.phase === "checking" || state?.phase === "downloading";
+	const sourceLabel =
+		info?.coreSource === "hot-slot"
+			? t("settings.v2.about.coreSourceHotSlot")
+			: t("settings.v2.about.coreSourceBuiltin");
 	const versionText = info
-		? `Drone ${info.version}（Electron ${info.electron} · ${info.platform}-${info.arch}）`
+		? t("settings.v2.about.versionLine", {
+				version: info.version,
+				source: sourceLabel,
+				shell: info.shellVersion ?? info.version,
+				electron: info.electron,
+				platform: info.platform,
+				arch: info.arch,
+			})
 		: "…";
+	const coreReadyHint =
+		state?.phase === "downloaded" && state.kind === "core"
+			? t(autoRestart ? "settings.v2.about.coreReadyAutoHint" : "settings.v2.about.coreReadyManualHint", {
+					version: state.version,
+				})
+			: null;
+
 	return (
 		<SettingRow
+			testId="v2-about-version"
 			title={t("settings.v2.about.version")}
 			hint={
 				<span className="v2-set-mono block truncate" title={info ? versionText : undefined}>
@@ -94,8 +69,43 @@ function VersionRow({ info }: { info: AppInfo | null }) {
 				</V2Button>
 			}
 		>
+			{coreReadyHint && (
+				<p
+					className="v2-set-row-hint"
+					role="status"
+					aria-live="polite"
+					data-testid="v2-about-core-ready-hint"
+				>
+					{coreReadyHint}
+				</p>
+			)}
 			<StreamBar active={busy} />
 		</SettingRow>
+	);
+}
+
+/** 核心更新空闲自动重启开关行 */
+function AutoRestartCoreUpdateRow({
+	checked,
+	onChange,
+}: {
+	checked: boolean;
+	onChange: (next: boolean) => void;
+}) {
+	const t = useT();
+	return (
+		<SettingRow
+			testId="v2-about-auto-restart-core"
+			title={t("settings.v2.about.autoRestartCoreUpdate")}
+			hint={t("settings.v2.about.autoRestartCoreUpdateHint")}
+			control={
+				<Switch
+					checked={checked}
+					aria-label={t("settings.v2.about.autoRestartCoreUpdate")}
+					onCheckedChange={onChange}
+				/>
+			}
+		/>
 	);
 }
 
@@ -265,11 +275,10 @@ function AntigravityRow({
 	);
 }
 
-/** 关于：品牌锁字 + 地平线小景 / 版本与检查更新 / Pi 内核 / Antigravity / 内置编队 / 数据去向 */
-export function AboutTab() {
-	const t = useT();
+function useAboutTabState() {
 	const [info, setInfo] = useState<AppInfo | null>(null);
 	const [env, setEnv] = useState<RuntimeEnvironmentStatus | null>(null);
+	const [desktopPrefs, setDesktopPrefs] = useState<DesktopPrefs>(DEFAULT_DESKTOP_PREFS);
 	const mountedRef = useRef(true);
 	const envSeqRef = useRef(0);
 
@@ -286,7 +295,8 @@ export function AboutTab() {
 	useEffect(() => {
 		mountedRef.current = true;
 		let cancelled = false;
-		void getPi()
+		const pi = getPi();
+		void pi
 			.getAppInfo()
 			.then((data) => {
 				if (!cancelled) setInfo(data);
@@ -294,12 +304,43 @@ export function AboutTab() {
 			.catch(() => {
 				if (!cancelled) setInfo(null);
 			});
+		if (typeof pi.loadUiState === "function") {
+			void pi
+				.loadUiState()
+				.then((ui) => {
+					if (!cancelled) setDesktopPrefs(normalizeDesktopPrefs(ui?.desktop));
+				})
+				.catch(() => {
+					if (!cancelled) setDesktopPrefs(DEFAULT_DESKTOP_PREFS);
+				});
+		}
 		void refreshEnv();
 		return () => {
 			cancelled = true;
 			mountedRef.current = false;
 		};
 	}, [refreshEnv]);
+
+	const toggleAutoRestart = useCallback(
+		(next: boolean) => {
+			const updated: DesktopPrefs = { ...desktopPrefs, autoRestartCoreUpdate: next };
+			setDesktopPrefs(updated);
+			const pi = getPi();
+			if (typeof pi.saveUiState !== "function") return;
+			void pi.saveUiState({ desktop: updated }).catch((error) => {
+				pushToast("error", "toast.uiStateSaveFailed", String((error as Error)?.message ?? error));
+			});
+		},
+		[desktopPrefs],
+	);
+
+	return { info, env, desktopPrefs, refreshEnv, toggleAutoRestart };
+}
+
+/** 关于：品牌锁字 + 地平线小景 / 双版本与更新 / 空闲自动重启 / Pi 内核 / Antigravity / 内置编队 / 数据去向 */
+export function AboutTab() {
+	const t = useT();
+	const { info, env, desktopPrefs, refreshEnv, toggleAutoRestart } = useAboutTabState();
 
 	return (
 		<section
@@ -316,11 +357,12 @@ export function AboutTab() {
 					subtitle={t("home.splash.subtitle")}
 					status="done"
 				/>
-				<HorizonVignette />
+				<AboutHorizonVignette />
 			</div>
 			<GroupLabel>{t("settings.v2.about.group")}</GroupLabel>
 			<Rows>
-				<VersionRow info={info} />
+				<VersionRow info={info} autoRestart={desktopPrefs.autoRestartCoreUpdate} />
+				<AutoRestartCoreUpdateRow checked={desktopPrefs.autoRestartCoreUpdate} onChange={toggleAutoRestart} />
 				<HomebrewUpgradeRow />
 				<PiKernelRow env={env} />
 				<AntigravityRow env={env} onRefreshEnv={refreshEnv} />

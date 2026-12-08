@@ -11,6 +11,8 @@ const piMock = vi.hoisted(() => ({
 	getRuntimeEnvironmentStatus: vi.fn<() => Promise<RuntimeEnvironmentStatus>>(),
 	updateAntigravityRuntime: vi.fn<() => Promise<AntigravityUpdateResult>>(),
 	openExternal: vi.fn<(url: string) => Promise<void>>(),
+	loadUiState: vi.fn(),
+	saveUiState: vi.fn(),
 }));
 
 vi.mock("../../api", () => ({
@@ -19,7 +21,10 @@ vi.mock("../../api", () => ({
 
 const sampleAppInfo: AppInfo = {
 	name: "Drone",
-	version: "0.35.0",
+	version: "0.35.2",
+	shellVersion: "0.35.0",
+	coreSource: "hot-slot",
+	shellAbi: "electron-45-abi-143-ssh2-1.17.0",
 	electron: "43.3.0",
 	chrome: "150.0.0",
 	node: "22.23.0",
@@ -48,6 +53,8 @@ beforeEach(() => {
 	piMock.getRuntimeEnvironmentStatus.mockReset().mockResolvedValue(sampleEnv);
 	piMock.updateAntigravityRuntime.mockReset();
 	piMock.openExternal.mockReset().mockResolvedValue(undefined);
+	piMock.loadUiState.mockReset().mockResolvedValue(null);
+	piMock.saveUiState.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -119,6 +126,30 @@ describe("V2 AboutTab", () => {
 
 		fireEvent.click(downloadBtn);
 		expect(piMock.openExternal).toHaveBeenCalledWith(downloadUrl);
+	});
+
+	it("renders dual core/shell versions, staged core-update hint, and persists autoRestartCoreUpdate toggle", async () => {
+		useUpdateStore.setState({
+			state: { phase: "downloaded", version: "0.35.3", kind: "core", autoRestartPending: true },
+		});
+		render(<AboutTab />);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-about-version").textContent).toContain("Drone 核心 0.35.2（热更新）");
+		});
+		expect(screen.getByTestId("v2-about-version").textContent).toContain("壳体 v0.35.0");
+		expect(screen.getByRole("button", { name: "重启以启用 v0.35.3" })).toBeTruthy();
+		expect(screen.getByTestId("v2-about-core-ready-hint").textContent).toContain("空闲时将自动后台重启生效");
+
+		const toggle = screen.getByRole("switch", { name: "核心更新空闲自动重启" });
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		fireEvent.click(toggle);
+
+		expect(toggle.getAttribute("aria-checked")).toBe("false");
+		expect(screen.getByTestId("v2-about-core-ready-hint").textContent).toContain("下次退出重开时生效");
+		expect(piMock.saveUiState).toHaveBeenCalledWith({
+			desktop: expect.objectContaining({ autoRestartCoreUpdate: false }),
+		});
 	});
 });
 

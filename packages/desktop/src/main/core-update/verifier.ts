@@ -25,10 +25,16 @@ import {
 
 /**
  * Production offline Ed25519 SPKI PEM public keys keyed by `keyId`.
- * Populated when release signing keys are provisioned (T896b); remains empty until then
- * so unsigned/untrusted slots are always rejected in production builds.
+ * Offline release signing public key (`v1`) baked into the immutable shell and core verifier.
  */
-export const PUBLIC_KEYS: Readonly<Record<string, string>> = Object.freeze({});
+export const PUBLIC_KEYS: Readonly<Record<string, string>> = Object.freeze({
+	v1: [
+		"-----BEGIN PUBLIC KEY-----",
+		"MCowBQYDK2VwAyEAyaIpEl9N2NZ8t/enk0q8OM5Fm2BrZEyCdmqe26+VQp4=",
+		"-----END PUBLIC KEY-----",
+		"",
+	].join("\n"),
+});
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
@@ -48,7 +54,12 @@ export interface VerifyManifestOptions {
 
 export type VerifyManifestResult =
 	| { readonly ok: true; readonly manifest: CoreUpdateManifest; readonly slotId: string }
-	| { readonly ok: false; readonly reason: string };
+	| {
+			readonly ok: false;
+			readonly reason: string;
+			readonly code?: "shell-incompatible";
+			readonly manifest?: CoreUpdateManifest;
+	  };
 
 export function computeSha256Hex(bytes: Uint8Array): string {
 	return createHash("sha256").update(bytes).digest("hex");
@@ -179,30 +190,48 @@ export function verifySignedManifest(
 		return { ok: false, reason: "invalid Ed25519 signature" };
 	}
 	const policyErr = checkManifestPolicy(shaped, opts);
-	if (policyErr) return { ok: false, reason: policyErr };
+	if (policyErr) return policyErr;
 	return { ok: true, manifest: shaped, slotId: computeSlotId(shaped.version, shaped.asset.sha256) };
 }
 
-function checkManifestPolicy(manifest: CoreUpdateManifest, opts: VerifyManifestOptions): string | null {
+function checkManifestPolicy(
+	manifest: CoreUpdateManifest,
+	opts: VerifyManifestOptions,
+): Extract<VerifyManifestResult, { readonly ok: false }> | null {
 	const nowMs = opts.nowMs ?? Date.now();
 	const skewMs = opts.clockSkewMs ?? DEFAULT_CLOCK_SKEW_MS;
 	const expiresAtMs = Date.parse(manifest.expiresAt);
-	if (expiresAtMs + skewMs <= nowMs) return "manifest expired";
+	if (expiresAtMs + skewMs <= nowMs) return { ok: false, reason: "manifest expired" };
 	if (manifest.minAllowedSeq !== undefined && manifest.seq < manifest.minAllowedSeq) {
-		return "manifest seq below minAllowedSeq";
+		return { ok: false, reason: "manifest seq below minAllowedSeq" };
 	}
 	const seqOk = opts.allowEqualSeq ? manifest.seq >= opts.highWaterSeq : manifest.seq > opts.highWaterSeq;
-	if (!seqOk) return `manifest seq ${manifest.seq} rejected by highWaterSeq ${opts.highWaterSeq}`;
-	if (manifest.shellAbi !== opts.currentShellAbi) {
-		return `shellAbi mismatch: expected ${opts.currentShellAbi}, got ${manifest.shellAbi}`;
-	}
-	if (!semverGte(opts.shellVersion, manifest.minShellVersion)) {
-		return `shellVersion ${opts.shellVersion} below minShellVersion ${manifest.minShellVersion}`;
+	if (!seqOk) {
+		return {
+			ok: false,
+			reason: `manifest seq ${manifest.seq} rejected by highWaterSeq ${opts.highWaterSeq}`,
+		};
 	}
 	const slotId = computeSlotId(manifest.version, manifest.asset.sha256);
 	const quarantined = opts.quarantined ?? [];
 	if (quarantined.includes(slotId) || quarantined.includes(manifest.version)) {
-		return `version or slot is quarantined: ${slotId}`;
+		return { ok: false, reason: `version or slot is quarantined: ${slotId}` };
+	}
+	if (manifest.shellAbi !== opts.currentShellAbi) {
+		return {
+			ok: false,
+			reason: `shellAbi mismatch: expected ${opts.currentShellAbi}, got ${manifest.shellAbi}`,
+			code: "shell-incompatible",
+			manifest,
+		};
+	}
+	if (!semverGte(opts.shellVersion, manifest.minShellVersion)) {
+		return {
+			ok: false,
+			reason: `shellVersion ${opts.shellVersion} below minShellVersion ${manifest.minShellVersion}`,
+			code: "shell-incompatible",
+			manifest,
+		};
 	}
 	return null;
 }

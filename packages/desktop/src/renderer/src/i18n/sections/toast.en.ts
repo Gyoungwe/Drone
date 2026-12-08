@@ -20,4 +20,9 @@ export const enToast: typeof zhToast = {
 	modelsLoadFailed: "Failed to load models",
 	modelSwitchFailed: "Failed to switch model",
 	thinkingSwitchFailed: "Failed to switch thinking level",
+	coreUpdateReady: "Core update verified & ready",
+	coreUpdateReadyDetailAuto:
+		"v{version} will restart automatically when idle, or apply on next relaunch / Settings › About.",
+	coreUpdateReadyDetailManual:
+		"v{version} will apply on next relaunch, or restart now from Settings › About.",
 };

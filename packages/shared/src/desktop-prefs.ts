@@ -13,6 +13,8 @@ export interface DesktopPrefs {
 	menuBarIcon: boolean;
 	/** 下载默认目录；null = 系统「下载」 */
 	downloadDir: string | null;
+	/** 核心热更新验签预置后，空闲时自动后台重启切入新版本（默认开启） */
+	autoRestartCoreUpdate: boolean;
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -21,6 +23,7 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
 	openAtLogin: false,
 	menuBarIcon: false,
 	downloadDir: null,
+	autoRestartCoreUpdate: true,
 };
 
 /** 旧文件缺字段 / 类型不对时回落默认值，保证读出来的永远是完整对象。 */
@@ -34,6 +37,7 @@ export function normalizeDesktopPrefs(raw: unknown): DesktopPrefs {
 		openAtLogin: bool("openAtLogin"),
 		menuBarIcon: bool("menuBarIcon"),
 		downloadDir: typeof r.downloadDir === "string" && r.downloadDir.trim() ? r.downloadDir : null,
+		autoRestartCoreUpdate: bool("autoRestartCoreUpdate"),
 	};
 }
 
