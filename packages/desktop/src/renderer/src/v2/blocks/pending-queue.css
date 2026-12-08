@@ -66,6 +66,11 @@
 	gap: var(--space-2);
 }
 
+.v2-pq-body > :not(.v2-pq-text) {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
 .v2-pq-text {
 	min-width: 0;
 	flex: 1 1 auto;
@@ -158,9 +163,24 @@
 
 @media (max-width: 640px) {
 	.v2-pq-card {
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+	}
+	.v2-pq-toggle-slot {
+		width: auto;
+		height: auto;
+		flex: 0 0 auto;
+	}
+	.v2-pq-toggle-slot[aria-hidden="true"] {
+		display: none;
+	}
+	.v2-pq-toggle-slot[aria-hidden="true"] + .v2-pq-body {
+		grid-column: 1 / -1;
 	}
 	.v2-pq-actions {
+		grid-column: 1 / -1;
 		width: 100%;
 		justify-content: flex-end;
 	}
