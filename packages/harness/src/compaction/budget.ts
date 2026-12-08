@@ -206,18 +206,28 @@ function boundBlockArray(
 	let originalChars = 0;
 	let boundedChars = 0;
 	let truncated = false;
-	let remaining = itemBudget;
-	const nextBlocks = blocks.map((block) => {
-		if (!isTextBlockLike(block)) return block;
+	let remaining = Math.max(64, Math.floor(itemBudget));
+	const nextBlocks: unknown[] = [];
+	for (const block of blocks) {
+		if (!isTextBlockLike(block)) {
+			nextBlocks.push(block);
+			continue;
+		}
 		originalChars += block.text.length;
-		const allowance = Math.max(64, remaining);
-		const bounded = boundCompactionText(block.text, allowance);
+		if (remaining < 64) {
+			truncated = true;
+			continue;
+		}
+		const bounded = boundCompactionText(block.text, remaining);
 		boundedChars += bounded.text.length;
-		remaining = Math.max(64, remaining - bounded.text.length);
-		if (!bounded.truncated) return block;
+		remaining = Math.max(0, remaining - bounded.text.length);
+		if (!bounded.truncated) {
+			nextBlocks.push(block);
+			continue;
+		}
 		truncated = true;
-		return { ...block, text: bounded.text };
-	});
+		nextBlocks.push({ ...block, text: bounded.text });
+	}
 	return {
 		message: truncated ? ({ ...record, content: nextBlocks } as CompactionMessage) : message,
 		originalChars,

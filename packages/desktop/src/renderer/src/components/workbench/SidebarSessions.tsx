@@ -60,12 +60,13 @@ function buildProjectGroups(
 		}
 	}
 	for (const p of projects) {
+		const groupSessions = sessionsByCwd.get(p.cwd) ?? [];
 		list.push({
 			cwd: p.cwd,
 			label: projectLabels.get(p.cwd) ?? p.name,
 			daily: false,
-			sessions: sessionsByCwd.get(p.cwd) ?? [],
-			count: p.sessionCount,
+			sessions: groupSessions,
+			count: groupSessions.length,
 		});
 	}
 	return list;

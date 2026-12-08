@@ -66,11 +66,46 @@ describe("third-party npm updates", () => {
 		expect(parseThirdPartyNpmPackageName("/local/ext")).toBeNull();
 		expect(parseThirdPartyNpmPackageName("https://github.com/user/repo.git")).toBeNull();
 		expect(parseThirdPartyNpmPackageName("npm:../escape")).toBeNull();
+		expect(parseThirdPartyNpmPackageName("npm:foo%2fbar")).toBeNull();
+		expect(parseThirdPartyNpmPackageName("npm:foo@file:///etc/passwd")).toBeNull();
+		expect(parseThirdPartyNpmPackageName("npm:foo@http://evil.example/pkg.tgz")).toBeNull();
+		expect(parseThirdPartyNpmPackageName("npm:foo@git+https://evil.example/repo.git")).toBeNull();
 		expect(parseThirdPartyNpmPackageName("npm:foo\nbar")).toBeNull();
 		expect(parseThirdPartyNpmPackageName("npm:pi-cool-ext")).toBe("pi-cool-ext");
 		expect(parseThirdPartyNpmPackageName("npm:@community/ext@1.2.0")).toBe("@community/ext");
 		expect(buildNpmLatestUrl("@community/ext")).toBe("https://registry.npmjs.org/@community%2Fext/latest");
 		expect(() => buildNpmLatestUrl("../evil")).toThrow();
+	});
+});
+
+describe("checkThirdPartyNpmUpdates security and semver boundaries", () => {
+	it("rejects registry redirects, skips untrusted project packages, and avoids downgrade false positives", async () => {
+		const projectDir = makeTempDir("drone-npm-untrusted-");
+		const pkgDir = makeTempDir("drone-npm-newer-");
+		writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ version: "2.0.0" }));
+		const { manager } = createFakeManager(
+			[
+				{ source: "npm:community-ext", scope: "user" },
+				{ source: "npm:proj-ext", scope: "project" },
+			],
+			{ "npm:community-ext": pkgDir, "npm:proj-ext": pkgDir },
+		);
+		const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			expect(init?.redirect).toBe("error");
+			return new Response(JSON.stringify({ version: "1.9.0" }), { status: 200 });
+		}) as unknown as typeof fetch;
+
+		const results = await checkThirdPartyNpmUpdates(
+			{
+				packageManagerFactory: () => manager,
+				fetchImpl,
+				isProjectTrusted: () => false,
+			},
+			projectDir,
+		);
+		expect(results).toHaveLength(1);
+		expect(results[0]?.packageName).toBe("community-ext");
+		expect(results[0]?.updateAvailable).toBe(false);
 	});
 
 	it("checks only third-party npm packages and reports updateAvailable & registry errors safely", async () => {
@@ -163,5 +198,24 @@ describe("updateThirdPartyNpmPackage", () => {
 		expect(updated.previousVersion).toBe("1.0.0");
 		expect(updated.version).toBe("2.0.0");
 		expect(updated.receipt.status).toBe("succeeded");
+	});
+
+	it("updates pinned npm:<pkg>@<ver> via installAndPersist without calling removeAndPersist", async () => {
+		const pkgDir = makeTempDir("drone-npm-pinned-");
+		writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ version: "1.0.0" }));
+		const { manager, installAndPersist, removeAndPersist } = createFakeManager(
+			[{ source: "npm:pinned-ext@1.0.0", scope: "user" }],
+			{ "npm:pinned-ext@1.0.0": pkgDir, "npm:pinned-ext": pkgDir },
+		);
+
+		const res = await updateThirdPartyNpmPackage(
+			{ packageManagerFactory: () => manager },
+			"npm:pinned-ext@1.0.0",
+			"user",
+		);
+		expect(installAndPersist).toHaveBeenCalledWith("npm:pinned-ext", { local: false });
+		expect(removeAndPersist).not.toHaveBeenCalled();
+		expect(res.previousVersion).toBe("1.0.0");
+		expect(res.version).toBe("2.1.0");
 	});
 });

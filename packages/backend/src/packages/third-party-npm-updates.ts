@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
 	type ConfiguredPackageInfo,
+	compareVersions,
 	DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES,
 	isPackageName,
 	isPackageVersion,
@@ -44,15 +45,23 @@ function isDisallowedPackage(name: string, isBuiltin?: (name: string) => boolean
 	);
 }
 
+const SAFE_NPM_TAG = /^[a-z0-9][a-z0-9._-]{0,63}$/iu;
+
 /** Validate and extract a safe third-party npm package name from a Pi package source string. */
 export function parseThirdPartyNpmPackageName(
 	source: string,
 	isBuiltin?: (name: string) => boolean,
 ): string | null {
 	if (!source.startsWith("npm:") || hasControlChars(source)) return null;
-	if (source.includes("..") || source.includes("\\")) return null;
+	if (source.includes("..") || source.includes("\\") || source.includes("%")) return null;
 	const name = npmPackageName(source);
 	if (!name || !isPackageName(name)) return null;
+	const rest = source.slice(4 + name.length);
+	if (rest.length > 0) {
+		if (!rest.startsWith("@")) return null;
+		const spec = rest.slice(1);
+		if (!spec || (!isPackageVersion(spec) && !SAFE_NPM_TAG.test(spec))) return null;
+	}
 	if (isDisallowedPackage(name, isBuiltin)) return null;
 	return name;
 }
@@ -142,8 +151,20 @@ async function queryLatestNpmVersion(
 	try {
 		const response = await fetchImpl(url, {
 			signal: controller.signal,
+			redirect: "error",
 			headers: { accept: "application/json" },
 		});
+		if (response.url) {
+			let finalOrigin: string;
+			try {
+				finalOrigin = new URL(response.url).origin;
+			} catch {
+				return { latestVersion: null, error: "Invalid npm registry response URL" };
+			}
+			if (finalOrigin !== NPM_REGISTRY_ORIGIN) {
+				return { latestVersion: null, error: "Unexpected redirect origin from npm registry" };
+			}
+		}
 		if (!response.ok) {
 			return { latestVersion: null, error: `npm registry HTTP ${response.status}` };
 		}
@@ -160,6 +181,27 @@ async function queryLatestNpmVersion(
 	}
 }
 
+function isProjectScopeAllowedForCheck(
+	targetCwd: string,
+	isProjectTrusted?: (dir: string) => boolean,
+): boolean {
+	if (!isProjectTrusted) return true;
+	try {
+		const canonical = realpathSync(resolve(targetCwd));
+		return statSync(canonical).isDirectory() && isProjectTrusted(canonical);
+	} catch {
+		return false;
+	}
+}
+
+function isNewerVersion(latestVersion: string | null, currentVersion: string | null): boolean {
+	if (!latestVersion || currentVersion === null) return false;
+	if (isPackageVersion(latestVersion) && isPackageVersion(currentVersion)) {
+		return compareVersions(latestVersion, currentVersion) > 0;
+	}
+	return latestVersion !== currentVersion;
+}
+
 export async function checkThirdPartyNpmUpdates(
 	deps: ThirdPartyNpmUpdateDeps,
 	cwd?: string,
@@ -171,9 +213,11 @@ export async function checkThirdPartyNpmUpdates(
 	const configured = manager.listConfiguredPackages();
 	const fetchImpl = deps.fetchImpl ?? fetch;
 	const timeoutMs = deps.timeoutMs ?? REGISTRY_TIMEOUT_MS;
+	const projectAllowed = isProjectScopeAllowedForCheck(targetCwd, deps.isProjectTrusted);
 
 	const candidates: Array<{ pkg: ConfiguredPackageInfo; packageName: string }> = [];
 	for (const pkg of configured) {
+		if (pkg.scope === "project" && !projectAllowed) continue;
 		const packageName = parseThirdPartyNpmPackageName(pkg.source, deps.isBuiltinPackage);
 		if (packageName) candidates.push({ pkg, packageName });
 	}
@@ -182,9 +226,7 @@ export async function checkThirdPartyNpmUpdates(
 		candidates.map(async ({ pkg, packageName }) => {
 			const currentVersion = readInstalledVersion(manager, pkg.source, pkg.scope, packageName);
 			const { latestVersion, error } = await queryLatestNpmVersion(packageName, fetchImpl, timeoutMs);
-			const updateAvailable = Boolean(
-				latestVersion && currentVersion !== null && latestVersion !== currentVersion,
-			);
+			const updateAvailable = isNewerVersion(latestVersion, currentVersion);
 			return {
 				source: pkg.source,
 				packageName,
@@ -208,8 +250,9 @@ async function applyThirdPartyUpdate(
 	const unpinnedSource = `npm:${packageName}`;
 	const local = scope === "project";
 	if (source !== unpinnedSource) {
+		// Pi's DefaultPackageManager.installAndPersist replaces matching-identity entries in settings.json
+		// in place; calling removeAndPersist afterwards would uninstall the package from disk.
 		await manager.installAndPersist(unpinnedSource, { local });
-		await manager.removeAndPersist(source, { local });
 		return unpinnedSource;
 	}
 	if (manager.update) {

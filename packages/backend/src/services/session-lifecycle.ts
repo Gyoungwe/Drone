@@ -135,6 +135,7 @@ export async function deleteSessionOnHost(
 	if (entry) await host.closeSession(sessionId);
 	await unlink(file);
 	forgetInbox(file);
+	host.archive?.forgetSession(sessionId);
 	const dir = sessionDir ?? dirname(file);
 	await TraceRecorder.removeAll(dir, sessionId);
 	const sidecar = sessionSidecarDir(dir);

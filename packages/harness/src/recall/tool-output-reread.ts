@@ -182,6 +182,25 @@ function formatBoundedLines(
 	};
 }
 
+function normalizeRereadBounds(
+	params: ReadToolOutputParams,
+	maxChars: number,
+): { offset: number; limit: number; maxChars: number; query: string | undefined } {
+	const rawOffset = typeof params.offset === "number" && Number.isFinite(params.offset) ? params.offset : 1;
+	const rawLimit =
+		typeof params.limit === "number" && Number.isFinite(params.limit) ? params.limit : DEFAULT_REREAD_LIMIT;
+	const safeMaxChars =
+		typeof maxChars === "number" && Number.isFinite(maxChars)
+			? Math.max(128, Math.floor(maxChars))
+			: MAX_REREAD_CHARS;
+	return {
+		offset: Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(rawOffset))),
+		limit: Math.max(1, Math.min(MAX_REREAD_LIMIT, Math.floor(rawLimit))),
+		maxChars: safeMaxChars,
+		query: params.query?.trim(),
+	};
+}
+
 /** Read a bounded, redacted slice (or catalog) of tool outputs from the active branch. */
 export function rereadToolOutputFromBranch(
 	branch: readonly unknown[],
@@ -203,9 +222,7 @@ export function rereadToolOutputFromBranch(
 		};
 	}
 
-	const offset = Math.max(1, Math.floor(params.offset ?? 1));
-	const limit = Math.max(1, Math.min(MAX_REREAD_LIMIT, Math.floor(params.limit ?? DEFAULT_REREAD_LIMIT)));
-	const query = params.query?.trim();
+	const { offset, limit, maxChars: safeMaxChars, query } = normalizeRereadBounds(params, maxChars);
 	const found = outputs.find((item) => item.toolCallId === toolCallId);
 	if (!found) {
 		return {
@@ -232,7 +249,7 @@ export function rereadToolOutputFromBranch(
 		? selectQueryLineIndices(lines, startIndex, query)
 		: Array.from({ length: Math.max(0, lines.length - startIndex) }, (_, i) => startIndex + i);
 
-	const bounded = formatBoundedLines(lines, selectedIndices, limit, Math.max(128, maxChars));
+	const bounded = formatBoundedLines(lines, selectedIndices, limit, safeMaxChars);
 	const hasMore = !bounded.exhaustedSelection;
 	const nextOffset =
 		hasMore && bounded.lastLineNo !== null && bounded.lastLineNo < lines.length

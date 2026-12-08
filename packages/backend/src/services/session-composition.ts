@@ -52,12 +52,16 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			const pendingApprovalCount = service.approvals
 				.listPending()
 				.filter((req) => req.sessionId === sessionId).length;
+			const gatePending = [...(service.askGates.get(sessionId) ?? [])].reduce(
+				(sum, gate) => sum + gate.pendingCount(),
+				0,
+			);
 			return {
 				streaming: Boolean(session?.isStreaming),
 				compacting: Boolean(session?.isCompacting),
 				queuedCount,
 				pendingApprovalCount,
-				pendingAskCount: service.countPendingAsks(sessionId),
+				pendingAskCount: Math.max(gatePending, service.countPendingAsks(sessionId)),
 			};
 		},
 	});

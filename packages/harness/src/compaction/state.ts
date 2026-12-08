@@ -1,4 +1,10 @@
-import type { CompactionResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	type CompactionResult,
+	type ExtensionAPI,
+	type ExtensionContext,
+	estimateTokens,
+	type SessionCompactEvent,
+} from "@earendil-works/pi-coding-agent";
 import type { CompactionBudgetOptions, CompactionPreparation } from "./budget.ts";
 
 export const COMPACTION_GUARD_ENTRY = "drone-compaction-guard" as const;
@@ -31,6 +37,7 @@ export interface CompactionGuardState {
 	lastCompactionTokensAfter: number | null;
 	pendingAutoCompact: boolean;
 	activeAutoCompact: boolean;
+	compactionHandledInRun: boolean;
 }
 
 export type BoundedCompactRunner = (
@@ -64,6 +71,7 @@ export function createCompactionGuardState(): CompactionGuardState {
 		lastCompactionTokensAfter: null,
 		pendingAutoCompact: false,
 		activeAutoCompact: false,
+		compactionHandledInRun: false,
 	};
 }
 
@@ -99,4 +107,45 @@ export function syncModelAndResetIfChanged(state: CompactionGuardState, ctx: Ext
 		state.consecutiveNoProgress = 0;
 	}
 	if (nextKey) state.modelKey = nextKey;
+}
+
+export function readUsageTokens(ctx: ExtensionContext): number | null {
+	const usage = ctx.getContextUsage?.();
+	const tokens = usage?.tokens;
+	return typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? tokens : null;
+}
+
+export function estimateTokensAfterCompaction(event: SessionCompactEvent, ctx: ExtensionContext): number {
+	const liveTokens = readUsageTokens(ctx);
+	if (liveTokens !== null) return liveTokens;
+	const summaryTokens = Math.ceil(event.compactionEntry.summary.length / 4);
+	const branch = ctx.sessionManager?.getBranch?.();
+	if (!Array.isArray(branch) || branch.length === 0) return summaryTokens;
+	const firstKeptId = event.compactionEntry.firstKeptEntryId;
+	const startIdx = branch.findIndex((entry) => entry.id === firstKeptId);
+	if (startIdx < 0) return summaryTokens;
+	let keptTokens = summaryTokens;
+	for (let i = startIdx; i < branch.length; i++) {
+		const entry = branch[i];
+		if (entry?.type === "message") keptTokens += estimateTokens(entry.message);
+	}
+	return keptTokens;
+}
+
+export function normalizeHeaders(
+	headers: Record<string, string | null> | undefined,
+): Record<string, string> | undefined {
+	if (!headers) return undefined;
+	const clean: Record<string, string> = {};
+	for (const [key, value] of Object.entries(headers)) {
+		if (typeof value === "string") clean[key] = value;
+	}
+	return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
+export function appendSkipEntry(pi: ExtensionAPI, data: Omit<CompactionGuardEntryData, "action">): void {
+	pi.appendEntry(COMPACTION_GUARD_ENTRY, {
+		action: "skipped",
+		...data,
+	} satisfies CompactionGuardEntryData);
 }

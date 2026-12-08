@@ -155,16 +155,43 @@ describe("bounded compaction input trimming", () => {
 		expect(note).toContain("Keep genomics stats");
 		expect(note).toContain("read_tool_output");
 	});
+	it("bounds multi-block messages strictly within maxItemChars and maxTotalChars", () => {
+		const manyBlocks = Array.from({ length: 80 }, (_, i) => ({
+			type: "text",
+			text: `block-${i + 1}: ${"z".repeat(80)}`,
+		}));
+		const msg = {
+			role: "toolResult",
+			toolCallId: "tc-multi",
+			toolName: "bash",
+			content: manyBlocks,
+			isError: false,
+			timestamp: 3,
+		} as unknown as CompactionMessage;
+		const res = boundCompactionMessages([msg], { maxItemChars: 500, maxTotalChars: 500 });
+		expect(res.boundedChars).toBeLessThanOrEqual(500);
+		expect(res.truncatedItems).toBe(1);
+	});
 });
 
 describe("registerCompactionGuard triggering and low-yield skip", () => {
-	it("triggers ctx.compact when percentage threshold is reached on turn_end", () => {
+	it("triggers ctx.compact on agent_settled (never mid-run on turn_end) and guards aborted/busy/handled runs", () => {
 		const host = createHarnessHost();
 		registerCompactionGuard(host.pi, { now: () => 1000 });
 		const compactSpy = vi.fn();
 		const ctx = createMockContext({ contextWindow: 128_000, tokens: 103_000, compact: compactSpy });
 		host.emit("session_start", {}, ctx);
+		host.emit("agent_start", {}, ctx);
+		// Multi-turn tool loop: turn_end must NOT call ctx.compact() (which would abort the active run)
 		host.emit("turn_end", {}, ctx);
+		expect(compactSpy).toHaveBeenCalledTimes(0);
+		// Aborted run does not trigger auto-compaction
+		host.emit("agent_settled", { aborted: true }, ctx);
+		expect(compactSpy).toHaveBeenCalledTimes(0);
+		// Normal settled run triggers percentage-threshold compaction once
+		host.emit("agent_start", {}, ctx);
+		host.emit("turn_end", {}, ctx);
+		host.emit("agent_settled", { aborted: false }, ctx);
 		expect(compactSpy).toHaveBeenCalledTimes(1);
 	});
 
@@ -239,7 +266,10 @@ describe("registerCompactionGuard backoff and manual bypass", () => {
 		expect(noProgress.reason).toBe("no_progress");
 		expect(noProgress.backoffRemaining).toBe(2);
 
-		// Auto compaction attempt during backoff is cancelled
+		// Auto compaction attempt during backoff is cancelled even after multiple turn_ends in the same run
+		host.emit("agent_start", {}, ctx);
+		host.emit("turn_end", {}, ctx);
+		host.emit("turn_end", {}, ctx);
 		const autoBefore: SessionBeforeCompactEvent = {
 			type: "session_before_compact",
 			preparation: makePreparation(),
@@ -251,6 +281,10 @@ describe("registerCompactionGuard backoff and manual bypass", () => {
 		expect(await host.emit("session_before_compact", autoBefore, ctx)).toEqual({ cancel: true });
 		const backoffEntry = host.appended.at(-1)?.data as CompactionGuardEntryData | undefined;
 		expect(backoffEntry?.reason).toBe("backoff_active");
+		expect(backoffEntry?.backoffRemaining).toBe(2);
+		// Settling the run decrements backoff once (2 -> 1) without double-triggering ctx.compact
+		host.emit("agent_settled", { aborted: false }, ctx);
+		expect(compactSpy).toHaveBeenCalledTimes(0);
 
 		// Explicit manual /compact bypasses backoff and resets it
 		const manualBefore: SessionBeforeCompactEvent = {

@@ -128,6 +128,7 @@ export function AppV2() {
 	useApplyV2Prefs();
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.isComposing || event.repeat) return;
 			if (
 				(event.metaKey || event.ctrlKey) &&
 				!event.altKey &&

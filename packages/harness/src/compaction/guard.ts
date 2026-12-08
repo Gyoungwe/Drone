@@ -3,7 +3,6 @@ import {
 	compact,
 	type ExtensionAPI,
 	type ExtensionContext,
-	estimateTokens,
 	type SessionBeforeCompactEvent,
 	type SessionBeforeCompactResult,
 	type SessionCompactEvent,
@@ -20,55 +19,21 @@ import {
 	estimatePreparationInputTokens,
 } from "./budget.ts";
 import {
-	COMPACTION_GUARD_ENTRY,
-	type CompactionGuardEntryData,
+	appendSkipEntry,
 	type CompactionGuardOptions,
 	type CompactionGuardState,
 	createCompactionGuardState,
 	DEFAULT_MIN_MESSAGES,
 	DEFAULT_MIN_REDUCTION_RATIO,
 	DEFAULT_MIN_REDUCTION_TOKENS,
+	estimateTokensAfterCompaction,
 	isEffectiveCompaction,
 	modelKeyOf,
 	nextBackoffTurns,
+	normalizeHeaders,
+	readUsageTokens,
 	syncModelAndResetIfChanged,
 } from "./state.ts";
-
-function readUsageTokens(ctx: ExtensionContext): number | null {
-	const usage = ctx.getContextUsage?.();
-	const tokens = usage?.tokens;
-	return typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? tokens : null;
-}
-
-function estimateTokensAfterCompaction(event: SessionCompactEvent, ctx: ExtensionContext): number {
-	const liveTokens = readUsageTokens(ctx);
-	if (liveTokens !== null) return liveTokens;
-	const summaryTokens = Math.ceil(event.compactionEntry.summary.length / 4);
-	const branch = ctx.sessionManager?.getBranch?.();
-	if (!Array.isArray(branch) || branch.length === 0) return summaryTokens;
-	const firstKeptId = event.compactionEntry.firstKeptEntryId;
-	const startIdx = branch.findIndex((entry) => entry.id === firstKeptId);
-	if (startIdx < 0) return summaryTokens;
-	let keptTokens = summaryTokens;
-	for (let i = startIdx; i < branch.length; i++) {
-		const entry = branch[i];
-		if (entry?.type === "message") {
-			keptTokens += estimateTokens(entry.message);
-		}
-	}
-	return keptTokens;
-}
-
-function normalizeHeaders(
-	headers: Record<string, string | null> | undefined,
-): Record<string, string> | undefined {
-	if (!headers) return undefined;
-	const clean: Record<string, string> = {};
-	for (const [key, value] of Object.entries(headers)) {
-		if (typeof value === "string") clean[key] = value;
-	}
-	return Object.keys(clean).length > 0 ? clean : undefined;
-}
 
 async function defaultRunBoundedCompact(
 	preparation: CompactionPreparation,
@@ -86,13 +51,6 @@ async function defaultRunBoundedCompact(
 	const headers = normalizeHeaders(auth.headers);
 	if (!auth.apiKey && !headers) return undefined;
 	return compact(preparation, model, auth.apiKey, headers, customInstructions, signal);
-}
-
-function appendSkipEntry(pi: ExtensionAPI, data: Omit<CompactionGuardEntryData, "action">): void {
-	pi.appendEntry(COMPACTION_GUARD_ENTRY, {
-		action: "skipped",
-		...data,
-	} satisfies CompactionGuardEntryData);
 }
 
 function boundPreparation(
@@ -122,38 +80,42 @@ function boundPreparation(
 	};
 }
 
-function handleTurnEnd(
+function handleAgentSettled(
 	pi: ExtensionAPI,
 	state: CompactionGuardState,
+	aborted: boolean,
 	ctx: ExtensionContext,
 	options: CompactionGuardOptions,
 ): void {
 	syncModelAndResetIfChanged(state, ctx);
-	state.turnsSinceCompaction += 1;
-	const autoEnabled = options.autoCompactEnabled ? options.autoCompactEnabled() : true;
-	if (!autoEnabled || state.pendingAutoCompact) return;
+	const handledInRun = state.compactionHandledInRun;
+	state.compactionHandledInRun = false;
+	if (aborted) return;
 
+	const autoEnabled = options.autoCompactEnabled ? options.autoCompactEnabled() : true;
 	const contextWindow = ctx.model?.contextWindow ?? 0;
 	const budget = computePercentageCompactionBudget(contextWindow, options.budget);
 	const tokens = readUsageTokens(ctx);
-	if (!budget.valid || tokens === null || tokens < budget.triggerTokens) {
-		if (state.backoffRemaining > 0) state.backoffRemaining -= 1;
-		return;
-	}
 
 	if (state.backoffRemaining > 0) {
 		state.backoffRemaining -= 1;
-		const now = options.now ?? Date.now;
-		appendSkipEntry(pi, {
-			reason: "backoff_active",
-			tokensBefore: tokens,
-			contextWindow: budget.contextWindow,
-			backoffRemaining: state.backoffRemaining,
-			consecutiveNoProgress: state.consecutiveNoProgress,
-			timestamp: now(),
-		});
+		if (autoEnabled && !handledInRun && budget.valid && tokens !== null && tokens >= budget.triggerTokens) {
+			const now = options.now ?? Date.now;
+			appendSkipEntry(pi, {
+				reason: "backoff_active",
+				tokensBefore: tokens,
+				contextWindow: budget.contextWindow,
+				backoffRemaining: state.backoffRemaining,
+				consecutiveNoProgress: state.consecutiveNoProgress,
+				timestamp: now(),
+			});
+		}
 		return;
 	}
+
+	if (!autoEnabled || handledInRun || state.pendingAutoCompact) return;
+	if (ctx.isIdle?.() === false || ctx.hasPendingMessages?.() === true) return;
+	if (!budget.valid || tokens === null || tokens < budget.triggerTokens) return;
 
 	state.pendingAutoCompact = true;
 	ctx.compact({
@@ -175,6 +137,7 @@ async function handleBeforeCompact(
 	options: CompactionGuardOptions,
 ): Promise<SessionBeforeCompactResult | undefined> {
 	syncModelAndResetIfChanged(state, ctx);
+	state.compactionHandledInRun = true;
 	const isTriggeredByGuard = state.pendingAutoCompact && !event.customInstructions?.trim();
 	state.pendingAutoCompact = false;
 	const isManual =
@@ -283,6 +246,7 @@ function handleSessionCompact(
 	state.turnsSinceCompaction = 0;
 	state.pendingAutoCompact = false;
 	state.activeAutoCompact = false;
+	state.compactionHandledInRun = true;
 	state.lastCompactionTokensBefore = tokensBefore;
 	state.lastCompactionTokensAfter = tokensAfter;
 
@@ -335,8 +299,17 @@ export function registerCompactionGuard(pi: ExtensionAPI, options: CompactionGua
 		syncModelAndResetIfChanged(state, ctx);
 	});
 
+	pi.on("agent_start", () => {
+		state.compactionHandledInRun = false;
+	});
+
 	pi.on("turn_end", (_event, ctx) => {
-		handleTurnEnd(pi, state, ctx, options);
+		syncModelAndResetIfChanged(state, ctx);
+		state.turnsSinceCompaction += 1;
+	});
+
+	pi.on("agent_settled", (event, ctx) => {
+		handleAgentSettled(pi, state, Boolean(event?.aborted), ctx, options);
 	});
 
 	pi.on("session_before_compact", async (event, ctx) => {
@@ -345,5 +318,10 @@ export function registerCompactionGuard(pi: ExtensionAPI, options: CompactionGua
 
 	pi.on("session_compact", (event, ctx) => {
 		handleSessionCompact(pi, state, event, ctx, options);
+	});
+
+	pi.on("session_compact_failed", () => {
+		state.pendingAutoCompact = false;
+		state.activeAutoCompact = false;
 	});
 }

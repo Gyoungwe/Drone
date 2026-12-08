@@ -58,6 +58,10 @@
 
 .markdown-body pre,
 .markdown-body code,
+.markdown-body .inline-code,
+.markdown-body .chat-code-block .chat-code-plain,
+.markdown-body .chat-code-block .chat-code-highlighted,
+.markdown-body .chat-code-block .chat-code-diff,
 .v2-canvas pre,
 .v2-canvas code {
 	font-size: var(--v2-code-font-size, 13px);

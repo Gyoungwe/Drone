@@ -226,6 +226,7 @@ function handleSearchModalKeyDown(
 	setSelectedIndex: (updater: (prev: number) => number) => void,
 	onClose: () => void,
 ): void {
+	if (event.nativeEvent.isComposing) return;
 	if (event.key === "ArrowDown" && items.length > 0) {
 		event.preventDefault();
 		setSelectedIndex((prev) => (prev + 1) % items.length);
@@ -233,6 +234,7 @@ function handleSearchModalKeyDown(
 		event.preventDefault();
 		setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
 	} else if (event.key === "Enter" && items[clampedIndex]) {
+		if (event.target instanceof HTMLElement && event.target.closest("button")) return;
 		event.preventDefault();
 		openSelectedSession(items[clampedIndex].session, onClose);
 	}

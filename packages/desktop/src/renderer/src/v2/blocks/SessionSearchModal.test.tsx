@@ -88,4 +88,17 @@ describe("SessionSearchModal", () => {
 		await waitFor(() => expect(openSessionMock).toHaveBeenCalledWith(SESSIONS[0]));
 		expect(onClose).toHaveBeenCalledOnce();
 	});
+
+	it("does not open a session on IME composing Enter or when pressing Enter on the Restore button", () => {
+		const onClose = vi.fn();
+		render(<SessionSearchModal open onClose={onClose} />);
+		const input = screen.getByTestId("v2-session-search-input");
+		const composingEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true });
+		input.dispatchEvent(composingEvent);
+		expect(openSessionMock).not.toHaveBeenCalled();
+
+		const restoreBtn = screen.getByTestId("v2-session-restore-s-archived");
+		fireEvent.keyDown(restoreBtn, { key: "Enter" });
+		expect(openSessionMock).not.toHaveBeenCalled();
+	});
 });

@@ -137,6 +137,30 @@ describe("read_tool_output query filtering and hard char cap", () => {
 		expect(res.hasMore).toBe(true);
 		expect(res.nextOffset).toBeGreaterThan(1);
 	});
+
+	it("handles NaN/Infinity/negative offset & limit and regex metacharacters safely", () => {
+		const branch = [
+			makeToolResultEntry({
+				id: "e1",
+				toolCallId: "tc-edge",
+				text: "line1\nerror [a+b]*(c?)\nline3",
+			}),
+		];
+		const res = rereadToolOutputFromBranch(
+			branch,
+			{
+				toolCallId: "tc-edge",
+				offset: Number.NaN,
+				limit: Number.POSITIVE_INFINITY,
+				query: "[a+b]*(c?)",
+			},
+			Number.NaN,
+		) as ReadToolOutputSliceResult;
+		expect(res.found).toBe(true);
+		expect(res.offset).toBe(1);
+		expect(res.limit).toBe(80);
+		expect(res.content).toContain("L2: error [a+b]*(c?)");
+	});
 });
 
 describe("read_tool_output security, registration, and evaporation hint", () => {

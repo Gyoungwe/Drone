@@ -46,6 +46,10 @@ export async function renameSidebarSession(session: SessionMeta, name: string): 
 
 export async function archiveSidebarSession(session: SessionMeta): Promise<void> {
 	await getPi().archiveSession(session.sessionId);
+	const sessionsState = useSessionsStore.getState();
+	if (sessionsState.sessions.some((s) => s.sessionId === session.sessionId)) {
+		await sessionsState.closeSession(session.sessionId);
+	}
 	useProjectsStore.setState((state) => ({
 		allSessions: state.allSessions.map((m) =>
 			m.sessionId === session.sessionId ? { ...m, archived: true } : m,
