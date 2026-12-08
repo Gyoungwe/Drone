@@ -32,6 +32,7 @@ const state: {
 	latestVersion: string | null;
 	downloaded: boolean;
 	stagedCoreVersion: string | null;
+	shellRestartPending: boolean;
 	currentPhase: UpdateState["phase"] | null;
 	manualInstall: boolean;
 	relaunching: boolean;
@@ -43,6 +44,7 @@ const state: {
 	latestVersion: null,
 	downloaded: false,
 	stagedCoreVersion: null,
+	shellRestartPending: false,
 	currentPhase: null,
 	manualInstall: false,
 	relaunching: false,
@@ -93,9 +95,17 @@ function relaunchForCoreUpdate(): void {
 	if (state.relaunching) return;
 	state.relaunching = true;
 	state.idleRelaunch?.disarm();
-	log.info("relaunching to activate staged core update", { version: state.stagedCoreVersion });
+	log.info("relaunching to activate staged update", {
+		version: state.stagedCoreVersion,
+		shellRestartPending: state.shellRestartPending,
+	});
 	app.relaunch();
 	app.quit();
+}
+
+/** 标记外部壳体升级（如 macOS Homebrew）已完成，待用户确认后经 app.relaunch() 干净重启 */
+export function markShellRestartPending(): void {
+	state.shellRestartPending = true;
 }
 
 function setupCoreUpdateClient(options?: InitUpdaterOptions): void {
@@ -258,6 +268,10 @@ export async function downloadUpdate(): Promise<void> {
  * （绕过 Squirrel，macOS ad-hoc 构建亦可一键生效）；否则走壳体 quitAndInstall。
  */
 export function installUpdate(): void {
+	if (state.shellRestartPending) {
+		relaunchForCoreUpdate();
+		return;
+	}
 	if (!app.isPackaged) return;
 	if (state.stagedCoreVersion) {
 		relaunchForCoreUpdate();

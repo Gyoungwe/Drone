@@ -1,7 +1,9 @@
 import type { zhSettingsV2About } from "./settings-v2-about.zh";
 
 export const enSettingsV2About: typeof zhSettingsV2About = {
-	group: "Version and privacy",
+	groupUpdates: "Application updates",
+	groupRuntime: "Runtime environment",
+	groupPrivacy: "About & privacy",
 	version: "Desktop version",
 	coreSourceBuiltin: "Built-in",
 	coreSourceHotSlot: "Hot update",
@@ -13,9 +15,13 @@ export const enSettingsV2About: typeof zhSettingsV2About = {
 	autoRestartCoreUpdate: "Auto-restart when idle for core updates",
 	autoRestartCoreUpdateHint:
 		"After a verified core update is staged, restart automatically only when idle with no active tasks; when off, it applies on next launch",
-	homebrew: "macOS Homebrew upgrade",
-	homebrewCopy: "Copy command",
-	homebrewCopied: "Copied",
+	homebrew: "macOS shell upgrade (Homebrew)",
+	homebrewHint:
+		"Only needed when Electron or the native shell upgrades (~5% of releases); click to run Homebrew upgrade directly",
+	homebrewUpgrade: "Upgrade now",
+	homebrewUpgrading: "Upgrading…",
+	homebrewRestartNow: "Restart now",
+	homebrewDownload: "Download",
 	piKernel: "Pi Kernel",
 	piKernelHint: "Pi SDK {sdk} (updated with desktop app)",
 	piKernelHintWithCli: "Pi SDK {sdk} (updated with desktop app · local CLI {cli})",

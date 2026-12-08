@@ -15,6 +15,7 @@ import { useUpdateStore } from "../../stores/update";
 import { MetaTag, StatusChip, Switch, V2Button } from "../primitives";
 import { updateAction } from "../update-action";
 import { AboutHorizonVignette } from "./AboutHorizonVignette";
+import { HomebrewUpgradeRow } from "./HomebrewUpgradeRow";
 import { GroupLabel, Rows, SettingRow, StreamBar } from "./parts";
 
 function isTrustedDownloadUrl(raw: string | undefined): raw is string {
@@ -104,41 +105,6 @@ function AutoRestartCoreUpdateRow({
 					aria-label={t("settings.v2.about.autoRestartCoreUpdate")}
 					onCheckedChange={onChange}
 				/>
-			}
-		/>
-	);
-}
-
-const HOMEBREW_UPGRADE_CMD = "brew tap Gyoungwe/drone && brew upgrade --cask drone";
-
-/** macOS Homebrew Cask 一键升级指引行（零成本开源分发渠道） */
-function HomebrewUpgradeRow() {
-	const t = useT();
-	const [copied, setCopied] = useState(false);
-
-	const handleCopy = useCallback(async () => {
-		try {
-			await navigator.clipboard.writeText(HOMEBREW_UPGRADE_CMD);
-			setCopied(true);
-			window.setTimeout(() => setCopied(false), 1800);
-		} catch {
-			setCopied(false);
-		}
-	}, []);
-
-	return (
-		<SettingRow
-			testId="v2-about-homebrew"
-			title={t("settings.v2.about.homebrew")}
-			hint={
-				<code className="v2-set-mono block break-all" title={HOMEBREW_UPGRADE_CMD}>
-					{HOMEBREW_UPGRADE_CMD}
-				</code>
-			}
-			control={
-				<V2Button size="sm" onClick={() => void handleCopy()}>
-					{copied ? t("settings.v2.about.homebrewCopied") : t("settings.v2.about.homebrewCopy")}
-				</V2Button>
 			}
 		/>
 	);
@@ -337,7 +303,7 @@ function useAboutTabState() {
 	return { info, env, desktopPrefs, refreshEnv, toggleAutoRestart };
 }
 
-/** 关于：品牌锁字 + 地平线小景 / 双版本与更新 / 空闲自动重启 / Pi 内核 / Antigravity / 内置编队 / 数据去向 */
+/** 关于：品牌锁字 + 地平线小景 / 应用更新 / 运行环境 / 关于与隐私 */
 export function AboutTab() {
 	const t = useT();
 	const { info, env, desktopPrefs, refreshEnv, toggleAutoRestart } = useAboutTabState();
@@ -359,13 +325,19 @@ export function AboutTab() {
 				/>
 				<AboutHorizonVignette />
 			</div>
-			<GroupLabel>{t("settings.v2.about.group")}</GroupLabel>
+			<GroupLabel>{t("settings.v2.about.groupUpdates")}</GroupLabel>
 			<Rows>
 				<VersionRow info={info} autoRestart={desktopPrefs.autoRestartCoreUpdate} />
 				<AutoRestartCoreUpdateRow checked={desktopPrefs.autoRestartCoreUpdate} onChange={toggleAutoRestart} />
-				<HomebrewUpgradeRow />
+				{info?.platform === "darwin" && <HomebrewUpgradeRow />}
+			</Rows>
+			<GroupLabel>{t("settings.v2.about.groupRuntime")}</GroupLabel>
+			<Rows>
 				<PiKernelRow env={env} />
 				<AntigravityRow env={env} onRefreshEnv={refreshEnv} />
+			</Rows>
+			<GroupLabel>{t("settings.v2.about.groupPrivacy")}</GroupLabel>
+			<Rows>
 				<SettingRow
 					title={t("settings.v2.about.squadron")}
 					hint={t("settings.v2.about.squadronHint")}

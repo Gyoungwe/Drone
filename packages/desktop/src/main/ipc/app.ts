@@ -8,6 +8,7 @@ import { app, ClipboardItem, clipboard, dialog, nativeImage, nativeTheme, shell 
 import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
+import { upgradeHomebrewShell } from "../core-update/homebrew-upgrade";
 import type { CoreBootContext } from "../core-update/types";
 import { ensureDailyDir } from "../daily";
 import { electronDesktopHost } from "../desktop-host";
@@ -36,7 +37,13 @@ import {
 import { previewSkillUrl } from "../skill-repository-sources";
 import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
-import { checkForUpdates, downloadUpdate, installUpdate, syncAutoRestartCoreUpdate } from "../updater";
+import {
+	checkForUpdates,
+	downloadUpdate,
+	installUpdate,
+	markShellRestartPending,
+	syncAutoRestartCoreUpdate,
+} from "../updater";
 import { getAppWindows } from "../window";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
@@ -118,6 +125,7 @@ const APP_MUTATIONS = new Set([
 	"checkForUpdates",
 	"downloadUpdate",
 	"installUpdate",
+	"upgradeHomebrewShell",
 	"checkResearchSkills",
 	"updateResearchSkills",
 	"restartForResearchSkills",
@@ -273,6 +281,11 @@ export function registerAppIpc(
 		checkForUpdates: () => checkForUpdates(),
 		downloadUpdate: () => downloadUpdate(),
 		installUpdate: () => installUpdate(),
+		upgradeHomebrewShell: async () => {
+			const result = await upgradeHomebrewShell();
+			if (result.needsRestart) markShellRestartPending();
+			return result;
+		},
 		getResearchSkillStatus: () => getResearchSkillStatus(),
 		checkResearchSkills: (...args) => checkResearchSkillUpdates(args[0]),
 		updateResearchSkills: (...args) => updateResearchSkills(args[0]),

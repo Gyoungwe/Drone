@@ -133,7 +133,10 @@
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
   自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`（模型配置已由三轮 T806c `ProviderModelPicker` + `ModelInlinePanel` 替代旧 `ModelRowsEditor`）；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载；`LoginDialog` 统一复用 `EditorialModal.actions` 标准底部动作并默认聚焦主按钮，且 `error` / `statusLine` / `authUrl.instructions` / `prompt` / `infoLinks` 全部走 `localizeRuntimeMessage` 双语映射）。
-- 关于：`WordmarkLockup size="compact"` + `AboutHorizonVignette` 静态地平线小景；双版本展示（运行核心版本与来源 `内置 / 热更新` + 不可变壳体 `shellVersion` + Electron/平台架构）；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 下载新安装包 vX / 下载中 → 重启以启用 vX（核心热更新）或重启以安装 vX（壳体更新），随 `useUpdateStore` 变化）；核心已预置时下方用 `v2-set-row-hint` 说明空闲自动重启或退出重开生效策略；下方新增「核心更新空闲自动重启」行（复用 `v2/primitives` `Switch`，读写 `UiState.desktop.autoRestartCoreUpdate`，默认开）。
+- 关于：`WordmarkLockup size="compact"` + `AboutHorizonVignette` 静态地平线小景，下分三组 `<GroupLabel>` + `<Rows>`：
+  1. **应用更新**（`groupUpdates`）：当前桌面端双版本展示（运行核心版本与来源 `内置 / 热更新` + 不可变壳体 `shellVersion` + Electron/平台架构）+ `updateAction(state, appInfo, t)` 按钮；「核心更新空闲自动重启」开关（复用 `v2/primitives` `Switch`，读写 `UiState.desktop.autoRestartCoreUpdate`，默认开）；仅 macOS（`info?.platform === "darwin"`）显示 `HomebrewUpgradeRow`（`settings/HomebrewUpgradeRow.tsx`：调用 `getPi().upgradeHomebrewShell()` 一键升级壳体，升级中禁用并显示 `StreamBar`，`needsRestart` 时切换为「立即重启」走 `installUpdateWithGuard(askRestartConfirm)`，未装 Homebrew 或失败时附带白名单 `https://github.com/Gyoungwe/Drone/...`「前往下载」按钮）。
+  2. **运行环境**（`groupRuntime`）：`PiKernelRow`（`MetaTag` 展示 SDK 版本）+ `AntigravityRow`（本机运行时识别与手动更新）。
+  3. **关于与隐私**（`groupPrivacy`）：内置昆虫助手编队（`MetaTag`）+ 本地优先与数据去向（`StatusChip tone="ok"` 无框指标）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
 
 ## 研究输入框（`blocks/ResearchComposer`）

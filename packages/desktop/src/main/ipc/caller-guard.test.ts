@@ -39,6 +39,8 @@ vi.mock("../updater", () => ({
 	checkForUpdates: vi.fn(),
 	downloadUpdate: vi.fn(),
 	installUpdate: vi.fn(),
+	markShellRestartPending: vi.fn(),
+	syncAutoRestartCoreUpdate: vi.fn(),
 }));
 
 vi.mock("../html-preview-protocol", () => ({
@@ -102,5 +104,11 @@ describe("caller-guard helper-window rejection & app:htmlPreviewUrl main-frame g
 		const url = await handler({ sender: mainSender, senderFrame: mainFrame }, "/tmp/report.html");
 		expect(url).toBe(`drone-html://tok/${resolve("/tmp/report.html")}`);
 		expect(mocks.issueHtmlPreviewUrl).toHaveBeenCalledTimes(1);
+
+		const brewHandler = mocks.handlers.get(channelOf(AppContract, "upgradeHomebrewShell"));
+		if (!brewHandler) throw new Error("Missing app:upgradeHomebrewShell handler");
+		await expect(brewHandler({ sender: helperSender, senderFrame: mainFrame })).rejects.toThrow(
+			/requires main frame/,
+		);
 	});
 });

@@ -96,6 +96,26 @@ export const KnowledgeVaultConfigSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** macOS Homebrew 壳体一键升级结果 */
+export interface HomebrewUpgradeResult {
+	ok: boolean;
+	updated: boolean;
+	needsRestart: boolean;
+	message: string;
+	releaseUrl?: string;
+}
+
+export const HomebrewUpgradeResultSchema = Type.Object(
+	{
+		ok: Type.Boolean(),
+		updated: Type.Boolean(),
+		needsRestart: Type.Boolean(),
+		message: Type.String(),
+		releaseUrl: Type.Optional(Type.String()),
+	},
+	{ additionalProperties: false },
+);
+
 export const OptionalResearchSkillSourceArgs = Type.Union([
 	Type.Tuple([]),
 	Type.Tuple([
