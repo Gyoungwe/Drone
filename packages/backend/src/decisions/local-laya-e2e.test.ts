@@ -135,7 +135,7 @@ describe("Local Laya deterministic wiring (CI)", () => {
 			input: { bot: "literature", routine: "daily-digest", goal: "Check new single-cell papers" },
 		});
 		expect(fallbackDec.source).toBe("fallback");
-		expect(fallbackDec.reason).toBe("no-key");
+		expect(fallbackDec.reason).toBe("local-not-installed");
 
 		seedFakeLocalInstall(rootDir, "drone-laya-zh-en-v1");
 		const directConn = await localLaya.testConnection(true);

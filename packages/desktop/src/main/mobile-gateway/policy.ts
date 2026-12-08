@@ -260,6 +260,7 @@ const BLOCKED_BROADCAST_CHANNELS = new Set<string>([
 
 const PERMISSION_SET_MODE_CHANNEL = channelOf(PermissionsContract, "setMode");
 const APP_SAVE_UI_STATE_CHANNEL = channelOf(AppContract, "saveUiState");
+const GET_DECISION_MODEL_SETTINGS_CHANNEL = channelOf(DecisionModelContract, "getDecisionModelSettings");
 
 export function isMobileBroadcastBlocked(channel: string): boolean {
 	return BLOCKED_BROADCAST_CHANNELS.has(channel);
@@ -305,4 +306,17 @@ export function assertMobileMethodAllowed(
 			`Channel ${channel} is blocked while mobile link is in readonly mode`,
 		);
 	}
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 纯函数脱敏：避免经手机网关返回宿主机绝对路径（保留渲染所需的其余字段）。 */
+export function redactMobileInvokeResult(channel: string, data: unknown): unknown {
+	if (channel !== GET_DECISION_MODEL_SETTINGS_CHANNEL || !isPlainObject(data)) return data;
+	const redacted: Record<string, unknown> = { ...data, localModelDir: null };
+	if (isPlainObject(data.localLaya)) {
+		redacted.localLaya = { ...data.localLaya, modelDir: null };
+	}
+	return redacted;
 }

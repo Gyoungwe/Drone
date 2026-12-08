@@ -116,6 +116,7 @@ const settingsView = Type.Object(
 const fallbackReason = Type.Union([
 	Type.Literal("disabled"),
 	Type.Literal("no-key"),
+	Type.Literal("local-not-installed"),
 	Type.Literal("network"),
 	Type.Literal("timeout"),
 	Type.Literal("http-error"),

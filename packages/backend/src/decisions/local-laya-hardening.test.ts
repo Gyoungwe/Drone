@@ -1,6 +1,15 @@
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -8,10 +17,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LocalLayaBridge, resolveLayaWorkerScriptPath } from "./local-laya-bridge";
 import { createLocalLayaInstaller } from "./local-laya-installer";
 import { LOCAL_LAYA_MANIFEST, type LocalLayaManifest } from "./local-laya-manifest";
+import { createLocalLayaRuntime, type LocalLayaRuntime } from "./local-laya-runtime";
 import { extractTarGz } from "./local-laya-tar";
 
 const tempDirs: string[] = [];
 const bridges: LocalLayaBridge[] = [];
+const runtimes: LocalLayaRuntime[] = [];
 const tmp = (prefix: string) => {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	tempDirs.push(dir);
@@ -19,6 +30,7 @@ const tmp = (prefix: string) => {
 };
 
 afterEach(async () => {
+	for (const rt of runtimes.splice(0)) await rt.dispose();
 	for (const bridge of bridges.splice(0)) await bridge.dispose();
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -222,5 +234,122 @@ describe("createLocalLayaInstaller Range resume", () => {
 			"laya.fp16.onnx.data",
 		);
 		expect(readFileSync(installed)).toEqual(data);
+	});
+});
+
+describe("Local Laya Opus §4 install stopWorker", () => {
+	it("stops a running worker before starting runtime.install()", async () => {
+		const agentDir = tmp("laya-install-stop-");
+		const rootDir = join(agentDir, "drone", "local-laya");
+		const rtDir = join(rootDir, "runtime");
+		const modelDir = join(rootDir, "models", LOCAL_LAYA_MANIFEST.modelId);
+		mkdirSync(rtDir, { recursive: true });
+		mkdirSync(join(modelDir, "tokenizer"), { recursive: true });
+		writeFileSync(
+			join(rtDir, ".ready.json"),
+			JSON.stringify({ platformKey: "darwin-arm64", ortVersion: "1.31.1" }),
+		);
+		for (const f of [
+			"laya.fp16.onnx",
+			"laya.fp16.onnx.data",
+			"rl_agent_config.json",
+			"tokenizer/tokenizer.json",
+			"tokenizer/tokenizer_config.json",
+		]) {
+			writeFileSync(join(modelDir, f), "{}");
+		}
+		let pidAtInstallStart: number | null | "unset" = "unset";
+		let runtimeRef: LocalLayaRuntime | undefined;
+		const localLaya = createLocalLayaRuntime({
+			agentDir: () => agentDir,
+			rootDir,
+			platform: "darwin",
+			arch: "arm64",
+			statfs: async () => ({ bavail: 1 << 20, bsize: 4096 }),
+			fetch: async () => {
+				pidAtInstallStart = runtimeRef?.getWorkerPid() ?? null;
+				throw new Error("stop-after-check");
+			},
+			bridgeOverrides: {
+				workerScriptPath: fakeWorker({}),
+				nodeBinary: process.execPath,
+				idleTimeoutMs: 60_000,
+			},
+		});
+		runtimeRef = localLaya;
+		runtimes.push(localLaya);
+
+		expect((await localLaya.testConnection(true)).ok).toBe(true);
+		const pidBefore = localLaya.getWorkerPid();
+		expect(pidBefore).not.toBeNull();
+		await expect(localLaya.install()).rejects.toThrow(/All download mirrors failed|stop-after-check/);
+		expect(pidAtInstallStart).toBeNull();
+		expect(localLaya.getWorkerPid()).toBeNull();
+		if (pidBefore !== null) await waitFor(() => !isAlive(pidBefore));
+	});
+});
+
+describe("Local Laya Opus §4 concurrent import guard", () => {
+	it("rejects importLocalModelDir while an install is in progress without disrupting the install", async () => {
+		const agentDir = tmp("laya-import-busy-");
+		const customDir = tmp("laya-custom-busy-");
+		for (const f of [
+			"rl_agent_config.json",
+			"laya.fp16.onnx",
+			"laya.fp16.onnx.data",
+			"tokenizer.json",
+			"tokenizer_config.json",
+		]) {
+			writeFileSync(join(customDir, f), "{}");
+		}
+		const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+		const runtime = tgz(tarEntry("node_modules/onnxruntime-node/package.json", Buffer.from("{}")));
+		const files = LOCAL_LAYA_MANIFEST.files.map((f) => {
+			const buf = Buffer.from(f.relPath);
+			return { ...f, bytes: buf.length, sha256: sha(buf), buf };
+		});
+		const rt = {
+			...LOCAL_LAYA_MANIFEST.runtimes["darwin-arm64"],
+			bytes: runtime.length,
+			sha256: sha(runtime),
+		};
+		const manifest: LocalLayaManifest = {
+			...LOCAL_LAYA_MANIFEST,
+			files,
+			runtimes: { ...LOCAL_LAYA_MANIFEST.runtimes, "darwin-arm64": rt },
+		};
+		let releaseFetch!: () => void;
+		const gate = new Promise<void>((res) => {
+			releaseFetch = res;
+		});
+		let gated = false;
+		const installer = createLocalLayaInstaller({
+			agentDir: () => agentDir,
+			platform: "darwin",
+			arch: "arm64",
+			statfs: async () => ({ bavail: 1 << 20, bsize: 4096 }),
+			manifest,
+			fetch: async (input) => {
+				if (!gated) {
+					gated = true;
+					await gate;
+				}
+				const url = new URL(String(input));
+				const body = url.pathname.endsWith(".tgz")
+					? runtime
+					: (files.find((f) => url.pathname.endsWith(`/${f.hfPath}`))?.buf ?? Buffer.alloc(0));
+				return new Response(new Uint8Array(body), { status: 200 });
+			},
+		});
+		const installPromise = installer.install();
+		await expect(installer.importLocalModelDir(customDir)).rejects.toThrow(
+			/Local Laya installation is in progress/,
+		);
+		expect((await installer.getStatus()).state).toBe("installing");
+		releaseFetch();
+		const finalStatus = await installPromise;
+		expect(finalStatus.installed).toBe(true);
+		expect(finalStatus.modelSource).toBe("builtin-hf");
+		expect(finalStatus.modelDir).not.toBe(customDir);
 	});
 });

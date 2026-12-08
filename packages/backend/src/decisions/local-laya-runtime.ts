@@ -235,6 +235,7 @@ export function createLocalLayaRuntime(options: LocalLayaRuntimeOptions): LocalL
 	return {
 		getStatus: () => installer.getStatus(),
 		install: async () => {
+			await bridge.stopWorker();
 			const status = await installer.install();
 			await syncBridge(status);
 			emitProgress(status);

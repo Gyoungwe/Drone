@@ -30,6 +30,8 @@ export { validateLocalLayaModelDir };
 
 const ONE_GIB = 1024 * 1024 * 1024;
 const PROGRESS_THROTTLE_MS = 100;
+const INSTALL_BUSY_ERR =
+	"Local Laya installation is in progress; cancel or wait before importing a custom directory.";
 
 export interface LocalLayaInstallerPort {
 	getStatus(): Promise<LocalLayaStatusView>;
@@ -220,11 +222,8 @@ async function verifyAndExtract(
 }
 
 async function runInstallFlow(ctx: InstallerCtx, controller: AbortController): Promise<void> {
-	if (!ctx.platformKey) {
-		throw new Error(
-			`Local Laya is not supported on ${ctx.opts.platform ?? process.platform}-${ctx.opts.arch ?? process.arch}`,
-		);
-	}
+	const target = `${ctx.opts.platform ?? process.platform}-${ctx.opts.arch ?? process.arch}`;
+	if (!ctx.platformKey) throw new Error(`Local Laya is not supported on ${target}`);
 	const rt = ctx.manifest.runtimes[ctx.platformKey];
 	const totalBytes = rt.bytes + ctx.manifest.files.reduce((sum, f) => sum + f.bytes, 0);
 	const push = async (stage: LocalLayaInstallStage, bytes: number, file?: string, force = false) => {
@@ -335,6 +334,7 @@ export function createLocalLayaInstaller(options: LocalLayaInstallerOptions): Lo
 			return emitFresh();
 		},
 		importLocalModelDir: async (dirPath: string) => {
+			if (state.controller || state.activePromise) throw new Error(INSTALL_BUSY_ERR);
 			const resolved = resolve(dirPath.trim());
 			const check = await validateLocalLayaModelDir(resolved);
 			if (!check.ok)

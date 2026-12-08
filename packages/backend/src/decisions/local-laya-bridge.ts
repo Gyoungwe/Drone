@@ -329,7 +329,7 @@ export class LocalLayaBridge {
 		}, idleMs);
 		this.idleTimer.unref?.();
 	}
-	private async stopWorker(): Promise<void> {
+	async stopWorker(): Promise<void> {
 		this.resetIdleTimer(false);
 		// A booting worker would otherwise become `this.worker` after dispose and leak; stale exits only
 		// reject their own requests (rejectPending by child), never a successor's.

@@ -142,7 +142,12 @@ function fallbackDecision(request: DecisionRequest, reason: DecisionFallbackReas
 	return { question: request.question, source: "fallback", reason, verdicts };
 }
 
-function modelDecision(request: DecisionRequest, outcome: ModelOutcome): Decision {
+function modelDecision(
+	request: DecisionRequest,
+	outcome: ModelOutcome | undefined,
+	engine?: string,
+): Decision {
+	if (!outcome) return fallbackDecision(request, engine === "laya-local" ? "local-not-installed" : "no-key");
 	if (!outcome.ok) return fallbackDecision(request, outcome.reason);
 	const threshold = DECISION_QUESTIONS[request.question].threshold;
 	if (Object.values(outcome.verdicts).some((v) => v.confidence < threshold))
@@ -197,10 +202,7 @@ async function judge(
 		await cacheProbeState(store, baseUrl, { resolvedModel }, epoch, keyEpoch);
 	}
 	const traceId = randomUUID();
-	const decision: Decision = {
-		...(outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key")),
-		traceId,
-	};
+	const decision: Decision = { ...modelDecision(request, outcome, settings.engine), traceId };
 	const latencyMs = Math.max(0, Math.round(now() - started));
 	const startedIso = new Date(started).toISOString();
 	const verdicts = compactVerdicts(decision);
