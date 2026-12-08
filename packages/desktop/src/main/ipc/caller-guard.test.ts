@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -99,7 +100,7 @@ describe("caller-guard helper-window rejection & app:htmlPreviewUrl main-frame g
 		expect(mocks.issueHtmlPreviewUrl).not.toHaveBeenCalled();
 
 		const url = await handler({ sender: mainSender, senderFrame: mainFrame }, "/tmp/report.html");
-		expect(url).toBe("drone-html://tok//tmp/report.html");
+		expect(url).toBe(`drone-html://tok/${resolve("/tmp/report.html")}`);
 		expect(mocks.issueHtmlPreviewUrl).toHaveBeenCalledTimes(1);
 	});
 });
