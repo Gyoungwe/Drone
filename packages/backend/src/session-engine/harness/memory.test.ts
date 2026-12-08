@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryStore } from "../../memory/store";
 import { ContextInjections } from "../../session/context-injections";
 import {
@@ -352,5 +352,47 @@ describe("memory extension", () => {
 		expect(out).toContain("修改 plot.R");
 		expect(injections.memoryBlock(ctx.sessionManager)).toBe(out);
 		expect(store.status("p1").lastLoaded).toBe(2);
+	});
+
+	it("skips writing and does not warn when store closes before async summarize resolves (T894)", async () => {
+		store = new MemoryStore(":memory:");
+		const logs: string[] = [];
+		const turn = [
+			{ role: "user", content: "hi" },
+			{ role: "assistant", content: "hello" },
+		];
+		const flush = () => new Promise((r) => setTimeout(r, 0));
+		const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+			logs.push(String(chunk));
+			return true;
+		});
+		try {
+			let resolveSummary: ((value: string) => void) | undefined;
+			const pending = new Promise<string>((resolve) => {
+				resolveSummary = resolve;
+			});
+			session("s-dispose", true, () => pending).end(turn);
+			store.close();
+			expect(store.isClosed()).toBe(true);
+			resolveSummary?.("会话标题\n会话摘要正文");
+			await flush();
+			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
+			store = new MemoryStore(":memory:");
+			session("s-fail", true, async () => {
+				throw new Error("remote proxy: database is not open");
+			}).end(turn);
+			await flush();
+			expect(logs.some((line) => line.includes("warn") && line.includes("memory summary failed"))).toBe(true);
+			logs.length = 0;
+			store = new MemoryStore(":memory:");
+			vi.spyOn(store, "upsertSummary").mockImplementationOnce(() => {
+				throw new Error("database is not open");
+			});
+			session("s-boundary", true, async () => "标题\n正文").end(turn);
+			await flush();
+			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
+		} finally {
+			writeSpy.mockRestore();
+		}
 	});
 });

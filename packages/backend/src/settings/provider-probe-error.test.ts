@@ -262,3 +262,109 @@ describe("disableThinkingOnPayload cloud safety & local llama.cpp (P0-6)", () =>
 		});
 	});
 });
+
+describe("disableThinkingOnPayload compat.thinkingFormat=openai (T894)", () => {
+	it("injects reasoning_effort=none for non-official openai-format endpoints", () => {
+		const model = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4-35b-a3b", messages: [] }, model)).toEqual({
+			model: "qwen4-35b-a3b",
+			messages: [],
+			reasoning_effort: "none",
+		});
+	});
+
+	it("does not inject reasoning_effort when supportsReasoningEffort is false", () => {
+		const model = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai", supportsReasoningEffort: false },
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4-35b-a3b" }, model)).toBeUndefined();
+	});
+
+	it("leaves official OpenAI endpoints untouched even with thinkingFormat=openai", () => {
+		const officialByProvider = {
+			id: "gpt-5",
+			provider: "openai",
+			api: "openai-completions",
+			baseUrl: "https://api.openai.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(disableThinkingOnPayload({ model: "gpt-5" }, officialByProvider)).toBeUndefined();
+
+		const officialByUrl = {
+			id: "gpt-5",
+			provider: "custom",
+			api: "openai-completions",
+			baseUrl: "https://api.openai.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(disableThinkingOnPayload({ model: "gpt-5" }, officialByUrl)).toBeUndefined();
+	});
+
+	it("does not override explicit reasoning_effort provided by caller", () => {
+		const model = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(
+			disableThinkingOnPayload({ model: "qwen4-35b-a3b", reasoning_effort: "low" }, model),
+		).toBeUndefined();
+	});
+});
+
+describe("disableThinkingOnPayload thinkingLevelMap guard (T894 review)", () => {
+	it("skips reasoning_effort when thinkingLevelMap declares off unsupported and respects string off", () => {
+		const kimiModel = {
+			id: "kimi-k3",
+			provider: "moonshotai",
+			api: "openai-completions",
+			baseUrl: "https://api.moonshot.ai/v1",
+			reasoning: true,
+			compat: { thinkingFormat: "openai", supportsReasoningEffort: true },
+			thinkingLevelMap: { off: null, low: "low", high: "high" },
+		};
+		expect(disableThinkingOnPayload({ model: "kimi-k3", messages: [] }, kimiModel)).toBeUndefined();
+
+		const azureModel = {
+			id: "deepseek-v4-pro",
+			provider: "azure",
+			api: "openai-completions",
+			reasoning: true,
+			compat: { thinkingFormat: "openai" },
+			thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: "high" },
+		};
+		expect(disableThinkingOnPayload({ model: "deepseek-v4-pro", messages: [] }, azureModel)).toBeUndefined();
+
+		const basetenOffSupported = {
+			id: "deepseek-ai/DeepSeek-V4-Pro-0813",
+			provider: "baseten",
+			api: "openai-completions",
+			baseUrl: "https://inference.baseten.co/v1",
+			reasoning: true,
+			compat: { thinkingFormat: "openai", supportsReasoningEffort: true },
+			thinkingLevelMap: { off: "none", low: "low", high: "high" },
+		};
+		expect(
+			disableThinkingOnPayload(
+				{ model: "deepseek-ai/DeepSeek-V4-Pro-0813", messages: [] },
+				basetenOffSupported,
+			),
+		).toEqual({
+			model: "deepseek-ai/DeepSeek-V4-Pro-0813",
+			messages: [],
+			reasoning_effort: "none",
+		});
+	});
+});
