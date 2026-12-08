@@ -38,7 +38,15 @@ export interface HarnessDecisionBridgeDeps {
 }
 
 const VALID_ACTIONS = new Set(["accepted", "edited", "rejected", "overridden", "ignored", "dismissed"]);
-const VALID_REASONS = new Set(["disabled", "no-key", "network", "timeout", "http-error", "low-confidence"]);
+const VALID_REASONS = new Set([
+	"disabled",
+	"no-key",
+	"local-not-installed",
+	"network",
+	"timeout",
+	"http-error",
+	"low-confidence",
+]);
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
 	v !== null && typeof v === "object" && !Array.isArray(v);

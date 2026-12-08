@@ -10,6 +10,7 @@ import type {
 import { createDefaultComputeExecutor } from "./compute/default-executor";
 import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DecisionModelServicePort } from "./decisions/decision-point";
+import { createLocalLayaRuntime, type LocalLayaRuntime } from "./decisions/local-laya-runtime";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
 import { WaitRelayService } from "./dispatch/wait-relay";
@@ -105,6 +106,7 @@ export interface BackendServices {
 	/** Per-workspace background jobs settings and daily usage. */
 	backgroundJobs: BackgroundJobsServicePort;
 	decisionModel: DecisionModelServicePort;
+	localLaya: LocalLayaRuntime;
 	/** Pending Jev memory proposals & user-outcome feedback bridge (HarnessHost). */
 	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
 	/** Renderer-facing projection over the durable B1 compute service. */
@@ -170,9 +172,14 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	migrateDronePrivateFiles(getAgentDir());
 	const memory = new MemoryStore(join(droneDir(getAgentDir()), "memory", "memory.db"));
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
+	const localLaya = createLocalLayaRuntime({
+		agentDir: () => getAgentDir(),
+		...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
+	});
 	runtime.registerDisposable?.({ dispose: () => memory.close() });
 	const sessions = new SessionService({
 		...options,
+		localLaya,
 		memory,
 		runtime,
 		permissions,
@@ -358,6 +365,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		compute,
 		backgroundJobs,
 		decisionModel: sessions.decisionModel,
+		localLaya,
 		decisionFeedback: sessions.harness,
 		memory: createMemoryServicePort(memory, sessions.harness.piCore),
 		computeAdapter,
@@ -375,6 +383,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			detachComputeWaits();
 			detachInquiryComputeEvents();
 			await sessions.dispose();
+			await localLaya.dispose();
 			await compute.dispose();
 			await computeAdapter.dispose?.();
 			await runtime.dispose();

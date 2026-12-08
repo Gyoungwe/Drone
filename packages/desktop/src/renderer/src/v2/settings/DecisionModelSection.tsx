@@ -1,14 +1,22 @@
-import type { DecisionModelConnectionResult, DecisionModelSettings, DecisionPointKey } from "@drone/shared";
+import type {
+	DecisionModelConnectionResult,
+	DecisionModelEngine,
+	DecisionModelSettings,
+	DecisionPointKey,
+} from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
+import { MobileDecisionEngineCard } from "../mobile/MobileDecisionCard";
+import { useIsMobileLayout } from "../mobile/use-mobile-layout";
 import { Switch, V2Button } from "../primitives";
 import { DecisionCorpusCard } from "./DecisionCorpusCard";
 import { ApiKeyRow, AvailableModelsRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
-import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta, JEV_LATEST_ALIAS } from "./decision-model-form";
+import { DEFAULT_DECISION_SETTINGS, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { useJevSettingsFocus } from "./jev-focus-store";
+import { DecisionEngineSwitchRow, LocalLayaFields, resolveDecisionStatusMeta } from "./LocalLayaFields";
 import { Rows, SettingRow, StatusChip } from "./parts";
 
 type T = ReturnType<typeof useT>;
@@ -16,6 +24,22 @@ const DM = "settings.v2.modelPicker.decisionModel" as const;
 
 const failToast = (error: unknown) =>
 	pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
+
+function applyProbeResult(
+	prev: DecisionModelSettings,
+	result: DecisionModelConnectionResult,
+): DecisionModelSettings {
+	if (!prev.apiKeySet) return prev;
+	const nextAvailable = result.availableModels?.length ? result.availableModels : prev.availableModels;
+	const nextResolved =
+		result.availableModels?.[0] ?? (!prev.selectedModel && result.model ? result.model : prev.resolvedModel);
+	if (nextResolved === prev.resolvedModel && nextAvailable === prev.availableModels) return prev;
+	return {
+		...prev,
+		...(nextResolved ? { resolvedModel: nextResolved } : {}),
+		...(nextAvailable ? { availableModels: nextAvailable } : {}),
+	};
+}
 
 function useDecisionModelState() {
 	const [settings, setSettings] = useState<DecisionModelSettings>(DEFAULT_DECISION_SETTINGS);
@@ -30,8 +54,15 @@ function useDecisionModelState() {
 	useEffect(() => {
 		mountedRef.current = true;
 		const seq = ++seqRef.current;
+		let unsub: (() => void) | undefined;
 		void Promise.resolve()
-			.then(() => getPi().getDecisionModelSettings())
+			.then(() => {
+				const pi = getPi();
+				unsub = pi.onLocalLayaProgress?.((localLaya) => {
+					if (mountedRef.current) setSettings((prev) => ({ ...prev, localLaya }));
+				});
+				return pi.getDecisionModelSettings();
+			})
 			.then((s) => {
 				if (mountedRef.current && seq === seqRef.current) setSettings(s);
 			})
@@ -40,6 +71,7 @@ function useDecisionModelState() {
 			});
 		return () => {
 			mountedRef.current = false;
+			unsub?.();
 		};
 	}, []);
 
@@ -51,23 +83,7 @@ function useDecisionModelState() {
 			const result = await getPi().testDecisionModelConnection();
 			if (!isCurrent(seq)) return;
 			setTestResult(result);
-			if (result.ok) {
-				setSettings((prev) => {
-					if (!prev.apiKeySet) return prev;
-					const nextAvailable = result.availableModels?.length
-						? result.availableModels
-						: prev.availableModels;
-					const nextResolved =
-						result.availableModels?.[0] ??
-						(!prev.selectedModel && result.model ? result.model : prev.resolvedModel);
-					if (nextResolved === prev.resolvedModel && nextAvailable === prev.availableModels) return prev;
-					return {
-						...prev,
-						...(nextResolved ? { resolvedModel: nextResolved } : {}),
-						...(nextAvailable ? { availableModels: nextAvailable } : {}),
-					};
-				});
-			}
+			if (result.ok) setSettings((prev) => applyProbeResult(prev, result));
 		} catch (error) {
 			if (isCurrent(seq)) failToast(error);
 		} finally {
@@ -96,23 +112,21 @@ function useDecisionModelState() {
 type State = ReturnType<typeof useDecisionModelState>;
 
 function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
+	const save = (
+		patch: Partial<Parameters<ReturnType<typeof getPi>["saveDecisionModelSettings"]>[0]>,
+		toastKey: Parameters<typeof pushToast>[1],
+		arg?: string,
+	) =>
+		s.runBusy(async () => {
+			s.setSettings(await getPi().saveDecisionModelSettings({ enabled: s.settings.enabled, ...patch }));
+			pushToast("info", toastKey, arg);
+		});
 	const onToggle = (v: "on" | "off") => {
 		const enabled = v === "on";
-		if (enabled === s.settings.enabled) return;
-		s.runBusy(async () => {
-			s.setSettings(await getPi().saveDecisionModelSettings({ enabled }));
-			pushToast("info", `${DM}.savedToast`);
-		});
+		if (enabled !== s.settings.enabled) save({ enabled }, `${DM}.savedToast`);
 	};
-	const onTogglePoint = (key: DecisionPointKey) => {
-		const nextPoints = { ...s.settings.points, [key]: !s.settings.points[key] };
-		s.runBusy(async () => {
-			s.setSettings(
-				await getPi().saveDecisionModelSettings({ enabled: s.settings.enabled, points: nextPoints }),
-			);
-			pushToast("info", `${DM}.savedToast`);
-		});
-	};
+	const onTogglePoint = (key: DecisionPointKey) =>
+		save({ points: { ...s.settings.points, [key]: !s.settings.points[key] } }, `${DM}.savedToast`);
 	const onSaveKey = () => {
 		const key = s.apiKeyInput.trim();
 		if (!key) return;
@@ -141,39 +155,39 @@ function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
 				}),
 		);
 	};
-	const onSelectModel = (model: string) => {
-		const current = s.settings.selectedModel ?? JEV_LATEST_ALIAS;
-		if (model === current) return;
-		s.runBusy(async () => {
-			s.setSettings(
-				await getPi().saveDecisionModelSettings({ enabled: s.settings.enabled, selectedModel: model }),
-			);
-			pushToast("info", `${DM}.modelSwitchedToast`, model);
-		});
+	const onSelectModel = (selectedModel: string) => {
+		if (selectedModel !== (s.settings.selectedModel ?? JEV_LATEST_ALIAS)) {
+			save({ selectedModel }, `${DM}.modelSwitchedToast`, selectedModel);
+		}
 	};
 	const onToggleCorpusCapture = (corpusCaptureEnabled: boolean) => {
-		if (corpusCaptureEnabled === s.settings.corpusCaptureEnabled) return;
-		s.runBusy(async () => {
-			s.setSettings(
-				await getPi().saveDecisionModelSettings({
-					enabled: s.settings.enabled,
-					corpusCaptureEnabled,
-				}),
-			);
-			pushToast("info", `${DM}.corpusCaptureSavedToast`);
-		});
+		if (corpusCaptureEnabled !== s.settings.corpusCaptureEnabled) {
+			save({ corpusCaptureEnabled }, `${DM}.corpusCaptureSavedToast`);
+		}
+	};
+	const onSelectEngine = (engine: DecisionModelEngine) => {
+		if (engine !== (s.settings.engine ?? "typesafe-cloud")) save({ engine }, `${DM}.engineSwitchedToast`);
 	};
 	const onTest = () => {
-		if (s.busy || s.testing) return;
-		void s.runTest();
+		if (!s.busy && !s.testing) void s.runTest();
 	};
-	return { onToggle, onTogglePoint, onToggleCorpusCapture, onSaveKey, onClearKey, onSelectModel, onTest };
+	return {
+		onToggle,
+		onTogglePoint,
+		onToggleCorpusCapture,
+		onSaveKey,
+		onClearKey,
+		onSelectModel,
+		onSelectEngine,
+		onTest,
+	};
 }
 
 function DecisionModelCompactControl(p: {
 	enabled: boolean;
 	expanded: boolean;
 	busy: boolean;
+	mobile: boolean;
 	onToggle: (v: "on" | "off") => void;
 	onToggleExpand: () => void;
 	t: T;
@@ -181,15 +195,17 @@ function DecisionModelCompactControl(p: {
 	const { t } = p;
 	return (
 		<div className="v2-dm-compact-actions">
-			<Switch
-				checked={p.enabled}
-				disabled={p.busy}
-				aria-label={t(`${DM}.title`)}
-				data-testid="v2-dm-master-switch"
-				onCheckedChange={(checked) => p.onToggle(checked ? "on" : "off")}
-			/>
+			{!p.mobile && (
+				<Switch
+					checked={p.enabled}
+					disabled={p.busy}
+					aria-label={t(`${DM}.title`)}
+					data-testid="v2-dm-master-switch"
+					onCheckedChange={(checked) => p.onToggle(checked ? "on" : "off")}
+				/>
+			)}
 			<V2Button
-				size="sm"
+				size={p.mobile ? "touch" : "sm"}
 				variant="secondary"
 				data-testid="v2-dm-expand-btn"
 				aria-expanded={p.expanded}
@@ -202,21 +218,16 @@ function DecisionModelCompactControl(p: {
 	);
 }
 
-function DecisionModelExpandedPanel({
-	s,
-	h,
-	showKey,
-	onToggleShow,
-	t,
-}: {
+function CloudEngineFields(p: {
 	s: State;
 	h: ReturnType<typeof useDecisionModelHandlers>;
 	showKey: boolean;
 	onToggleShow: () => void;
 	t: T;
 }) {
+	const { s, h, showKey, onToggleShow, t } = p;
 	return (
-		<div id="v2-dm-panel" className="v2-dm-panel" data-testid="v2-dm-panel">
+		<>
 			<ApiKeyRow
 				apiKeySet={s.settings.apiKeySet}
 				resolvedModel={s.settings.resolvedModel}
@@ -243,8 +254,48 @@ function DecisionModelExpandedPanel({
 				onRefresh={h.onTest}
 				t={t}
 			/>
+		</>
+	);
+}
+
+function DecisionModelExpandedPanel(p: {
+	s: State;
+	h: ReturnType<typeof useDecisionModelHandlers>;
+	showKey: boolean;
+	mobile: boolean;
+	onToggleShow: () => void;
+	t: T;
+}) {
+	const { s, h, showKey, mobile, onToggleShow, t } = p;
+	if (mobile) {
+		return (
+			<div id="v2-dm-panel" className="v2-dm-panel" data-testid="v2-dm-panel">
+				<MobileDecisionEngineCard settings={s.settings} />
+			</div>
+		);
+	}
+	const engine: DecisionModelEngine = s.settings.engine ?? "typesafe-cloud";
+	return (
+		<div id="v2-dm-panel" className="v2-dm-panel" data-testid="v2-dm-panel">
+			<DecisionEngineSwitchRow engine={engine} onChange={h.onSelectEngine} t={t} />
+			{engine === "laya-local" ? (
+				<LocalLayaFields
+					status={s.settings.localLaya}
+					resolvedModel={s.settings.resolvedModel}
+					busy={s.busy}
+					testing={s.testing}
+					testResult={s.testResult}
+					setSettings={s.setSettings}
+					runBusy={s.runBusy}
+					onTest={h.onTest}
+					t={t}
+				/>
+			) : (
+				<CloudEngineFields s={s} h={h} showKey={showKey} onToggleShow={onToggleShow} t={t} />
+			)}
 			<UsagePointsRow
 				enabled={s.settings.enabled}
+				engine={engine}
 				points={s.settings.points}
 				busy={s.busy}
 				onTogglePoint={h.onTogglePoint}
@@ -260,16 +311,17 @@ function DecisionModelExpandedPanel({
 	);
 }
 
-/** Jev 决策模型（默认折叠单行，可并入默认模型分组，展开后含密钥、模型选择与 6 个独立科研决策点开关及语料卡片） */
+/** Jev 决策模型（默认折叠单行，展开后支持本地 Laya 与云端引擎切换、6 科研决策点开关及语料卡片） */
 export function DecisionModelSection({ embedded = false }: { embedded?: boolean } = {}) {
 	const t = useT();
+	const mobile = useIsMobileLayout();
 	const pendingSeq = useJevSettingsFocus((state) => state.pendingSeq);
 	const [expanded, setExpanded] = useState(pendingSeq > 0);
 	const [showKey, setShowKey] = useState(false);
 	const sectionRef = useRef<HTMLDivElement>(null);
 	const s = useDecisionModelState();
 	const h = useDecisionModelHandlers(s, t, () => setShowKey(false));
-	const status = decisionStatusMeta(s.settings, t);
+	const status = resolveDecisionStatusMeta(s.settings, t);
 
 	useEffect(() => {
 		if (pendingSeq <= 0) return;
@@ -287,13 +339,14 @@ export function DecisionModelSection({ embedded = false }: { embedded?: boolean 
 						<StatusChip tone={status.tone}>{status.label}</StatusChip>
 					</>
 				}
-				hint={expanded ? t(`${DM}.hint`) : undefined}
+				hint={expanded ? t(s.settings.engine === "laya-local" ? `${DM}.hintLocal` : `${DM}.hint`) : undefined}
 				testId="v2-dm-enable-row"
 				control={
 					<DecisionModelCompactControl
 						enabled={s.settings.enabled}
 						expanded={expanded}
 						busy={s.busy}
+						mobile={mobile}
 						onToggle={h.onToggle}
 						onToggleExpand={() => setExpanded((prev) => !prev)}
 						t={t}
@@ -314,6 +367,7 @@ export function DecisionModelSection({ embedded = false }: { embedded?: boolean 
 					s={s}
 					h={h}
 					showKey={showKey}
+					mobile={mobile}
 					onToggleShow={() => setShowKey((prev) => !prev)}
 					t={t}
 				/>

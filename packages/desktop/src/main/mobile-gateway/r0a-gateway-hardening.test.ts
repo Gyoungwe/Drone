@@ -131,3 +131,81 @@ describe("R0a Mobile Gateway WS Upgrade Origin allowlist (Capacitor Android http
 		await expect(connectWs(wsUrl, { origin: "http://localhost:5173", cookie })).rejects.toThrow(/403/);
 	});
 });
+
+const SAMPLE_DESKTOP_DECISION_SETTINGS = {
+	enabled: true,
+	engine: "laya-local" as const,
+	localModelDir: "/Users/alice/private/custom-laya",
+	localLaya: {
+		installed: true,
+		runtimeReady: true,
+		platformSupported: true,
+		modelId: "drone-laya-zh-en-v1",
+		modelSource: "custom-local" as const,
+		modelDir: "/Users/alice/private/custom-laya",
+		diskBytes: 123_456,
+		state: "ready-idle" as const,
+	},
+	points: {
+		catalogClassify: true,
+		turnRouting: true,
+		routineScreening: true,
+		recallGate: true,
+		recallRerank: true,
+		memoryWriteGate: true,
+	},
+	apiKeySet: false,
+	corpusCaptureEnabled: false,
+};
+
+describe("Mobile Gateway getDecisionModelSettings path redaction", () => {
+	it("redacts host absolute paths over mobile gateway while keeping desktop direct response intact", async () => {
+		const root = await mkdtemp(join(tmpdir(), "drone-mobile-redact-"));
+		const channel = channelOf(DecisionModelContract, "getDecisionModelSettings");
+		const desktopHandler = vi.fn(async () => SAMPLE_DESKTOP_DECISION_SETTINGS);
+		const gateway = createMobileGateway({
+			storePath: join(root, "mobile-gateway.json"),
+			preferredPort: 0,
+			getAllowedRoots: async () => [root],
+			resolveHandler: (ch) => (ch === channel ? desktopHandler : undefined),
+		});
+		const state = await gateway.start();
+		cleanups.push(async () => {
+			await gateway.dispose();
+			await rm(root, { recursive: true, force: true });
+		});
+
+		const pairRes = await fetch(`http://127.0.0.1:${state.port}/mobile/pair`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ otp: state.pairing.otp, deviceName: "iPhone", platform: "ios" }),
+		});
+		const paired = (await pairRes.json()) as { deviceToken: string };
+		const client = await connectWs(`ws://127.0.0.1:${state.port}/mobile/ws`);
+		client.ws.send(JSON.stringify({ type: "hello", token: paired.deviceToken, lastSeq: 0 }));
+		expect(await client.nextMessage()).toMatchObject({ type: "welcome" });
+
+		client.ws.send(JSON.stringify({ type: "invoke", id: 42, channel, args: [] }));
+		const mobileRes = await client.nextMessage();
+		expect(mobileRes).toMatchObject({ type: "result", id: 42, ok: true });
+		const mobileData = mobileRes.data as typeof SAMPLE_DESKTOP_DECISION_SETTINGS;
+		expect(mobileData.localModelDir).toBeNull();
+		expect(mobileData.localLaya.modelDir).toBeNull();
+		expect(mobileData.localLaya).toMatchObject({
+			installed: true,
+			runtimeReady: true,
+			platformSupported: true,
+			modelId: "drone-laya-zh-en-v1",
+			modelSource: "custom-local",
+			diskBytes: 123_456,
+			state: "ready-idle",
+		});
+
+		const directDesktop = await desktopHandler();
+		expect(directDesktop.localModelDir).toBe("/Users/alice/private/custom-laya");
+		expect(directDesktop.localLaya.modelDir).toBe("/Users/alice/private/custom-laya");
+
+		client.ws.close();
+		await client.waitClose();
+	});
+});

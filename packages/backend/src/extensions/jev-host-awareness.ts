@@ -43,7 +43,18 @@ function formatActivePoints(points: DecisionModelSettings["points"]): string {
 	return labels.length > 0 ? labels.join("、") : "无";
 }
 
+function isLocalEngine(settings: DecisionModelSettings): boolean {
+	return settings.engine === "laya-local";
+}
+
 function resolveActiveModel(settings: DecisionModelSettings, probe?: DecisionModelConnectionResult): string {
+	if (isLocalEngine(settings)) {
+		return sanitizeModelLabel(
+			probe?.ok
+				? (probe.model ?? settings.localLaya?.modelId ?? undefined)
+				: (settings.localLaya?.modelId ?? undefined),
+		);
+	}
 	const selected = settings.selectedModel?.trim();
 	if (selected && selected.toLowerCase() !== JEV_MODEL_ALIAS) {
 		return sanitizeModelLabel(selected);
@@ -53,6 +64,10 @@ function resolveActiveModel(settings: DecisionModelSettings, probe?: DecisionMod
 
 function formatProbeLine(settings: DecisionModelSettings, probe: DecisionModelConnectionResult): string {
 	if (probe.ok) {
+		if (isLocalEngine(settings)) {
+			const model = sanitizeModelLabel(probe.model ?? settings.localLaya?.modelId ?? undefined);
+			return `本轮实测连通：成功（本地 Laya ONNX 热身模型：${model}，耗时：${probe.latencyMs}ms，100% 本地推理零云端消耗）。`;
+		}
 		const model = sanitizeModelLabel(probe.model ?? settings.selectedModel ?? settings.resolvedModel);
 		return `本轮实测连通：成功（服务端解析模型：${model}，往返耗时：${probe.latencyMs}ms，仅探测 /v1/models 零推理 token 消耗）。`;
 	}
@@ -65,11 +80,19 @@ export function buildJevAwarenessBlock(
 	probe?: DecisionModelConnectionResult,
 ): string {
 	const model = resolveActiveModel(settings, probe);
+	const local = isLocalEngine(settings);
+	const localReady = Boolean(settings.localLaya?.installed && settings.localLaya?.runtimeReady);
+	const introLine = local
+		? "在 Drone 科研工作台中，Jev 当前使用本地 Laya ONNX（离线免费）轻量科研判别引擎，所有判断 100% 在本机完成不出本机（绝不是 Java 的 jenv 版本管理器，除非用户明确提到 Java/JDK/jenv）。"
+		: "在 Drone 科研工作台中，Jev 指内置的 TypeSafe System One 轻量科研判别小模型（绝不是 Java 的 jenv 版本管理器，除非用户明确提到 Java/JDK/jenv）。";
+	const statusLine = local
+		? `当前状态：${settings.enabled ? "已启用" : "未启用"} | 引擎：本地 Laya ONNX（离线免费） | 本地模型：${localReady ? "已就绪" : "未安装"} | 已开决策点：${formatActivePoints(settings.points)} | 模型：${model}`
+		: `当前状态：${settings.enabled ? "已启用" : "未启用"} | 密钥：${settings.apiKeySet ? "已配置" : "未配置"} | 已开决策点：${formatActivePoints(settings.points)} | 模型：${model}`;
 	const lines = [
 		"# Drone 内置 Jev 科研判别模型（宿主说明）",
-		"在 Drone 科研工作台中，Jev 指内置的 TypeSafe System One 轻量科研判别小模型（绝不是 Java 的 jenv 版本管理器，除非用户明确提到 Java/JDK/jenv）。",
+		introLine,
 		"它在后台承担 6 个可独立开关的辅助决策点：① 工具与技能目录自动归类（catalogClassify）、② 疑难提问的科研意图路由（turnRouting）、③ 定时例行科研巡检价值筛选（routineScreening）、④ 知识与记忆召回门控（recallGate）、⑤ 粗召候选精排 Top-3（recallRerank）、⑥ 回合后记忆/知识库沉淀判断（memoryWriteGate）。",
-		`当前状态：${settings.enabled ? "已启用" : "未启用"} | 密钥：${settings.apiKeySet ? "已配置" : "未配置"} | 已开决策点：${formatActivePoints(settings.points)} | 模型：${model}`,
+		statusLine,
 	];
 	if (probe) lines.push(formatProbeLine(settings, probe));
 	return lines.join("\n");
@@ -85,11 +108,14 @@ export function attachJevHostAwareness(pi: ExtensionAPI, decisionModel: JevHostD
 		try {
 			const settings = await decisionModel.getSettings();
 			let probe: DecisionModelConnectionResult | undefined;
+			const canProbe = isLocalEngine(settings)
+				? Boolean(settings.localLaya?.installed && settings.localLaya?.runtimeReady)
+				: settings.apiKeySet;
 			const shouldProbe =
 				event.messageType === "user" &&
 				typeof event.prompt === "string" &&
 				mentionsJev(event.prompt) &&
-				settings.apiKeySet;
+				canProbe;
 			if (shouldProbe) {
 				try {
 					probe = await decisionModel.testConnection();

@@ -1,11 +1,13 @@
-import type { ItemRecord } from "@drone/shared";
+import type { DecisionModelSettings, ItemRecord } from "@drone/shared";
 import { useId } from "react";
 import { useT } from "../../i18n";
 import { triggerDecisionHaptic } from "../../mobile-bridge/native-actions";
 import { ClampableText } from "../blocks/ClampableText";
 import { findOpenAsk } from "../blocks/use-grouped-items";
 import { useItemReplyForm } from "../blocks/use-item-reply-form";
-import { MetaTag, V2Button } from "../primitives";
+import { InlineBanner, MetaTag, StatusChip, V2Button } from "../primitives";
+import { countActiveDecisionPoints, DECISION_POINT_TOTAL } from "../settings/decision-model-form";
+import { bytesToMb, resolveDecisionStatusMeta } from "../settings/LocalLayaFields";
 
 function DecisionReplyRow({ form }: { form: ReturnType<typeof useItemReplyForm> }) {
 	const t = useT();
@@ -115,6 +117,39 @@ export function NeedsYouDecisionCard({
 					{!readonly && <DecisionReplyRow form={form} />}
 				</div>
 			)}
+		</article>
+	);
+}
+
+/** 手机端决策引擎只读状态卡：展示本地 Laya / 云端引擎与就绪状态，不暴露桌面独占安装/卸载/导入操作。 */
+export function MobileDecisionEngineCard({ settings }: { settings: DecisionModelSettings }) {
+	const t = useT();
+	const isLocal = settings.engine === "laya-local";
+	const status = resolveDecisionStatusMeta(settings, t);
+	const active = countActiveDecisionPoints(settings.points);
+	const local = settings.localLaya;
+
+	return (
+		<article className="v2-m-card v2-m-engine-card" data-testid="v2-mobile-decision-engine-card">
+			<div className="v2-m-engine-head">
+				<span className="v2-m-engine-name" data-testid="v2-mobile-decision-engine-name">
+					{t(isLocal ? "mobileV2.decisionEngine.engineLocal" : "mobileV2.decisionEngine.engineCloud")}
+				</span>
+				<StatusChip tone={status.tone}>{status.label}</StatusChip>
+			</div>
+			<div className="v2-laya-meta">
+				<MetaTag>
+					{t("mobileV2.decisionEngine.pointsActive", { active, total: DECISION_POINT_TOTAL })}
+				</MetaTag>
+				{isLocal && local?.installed && local.diskBytes > 0 && (
+					<MetaTag>
+						{t("settings.v2.modelPicker.decisionModel.localDiskSize", { size: bytesToMb(local.diskBytes) })}
+					</MetaTag>
+				)}
+			</div>
+			<InlineBanner tone="info" testId="v2-mobile-decision-desktop-only">
+				{t("mobileV2.decisionEngine.desktopOnlyHint")}
+			</InlineBanner>
 		</article>
 	);
 }

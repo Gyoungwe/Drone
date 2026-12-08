@@ -13,7 +13,12 @@ import { createMobileCallerEvent } from "../ipc/caller-guard";
 import { MobileFileAccessError, resolveAuthorizedMobileFile } from "./file-access";
 import { extractSameOriginMobileCookie } from "./http-routes";
 import { isRemoteIpAllowed } from "./network";
-import { assertMobileMethodAllowed, isMobileBroadcastBlocked, MobileGatewayPolicyError } from "./policy";
+import {
+	assertMobileMethodAllowed,
+	isMobileBroadcastBlocked,
+	MobileGatewayPolicyError,
+	redactMobileInvokeResult,
+} from "./policy";
 import type { MobileGatewayStore } from "./store";
 
 const AUTH_TIMEOUT_MS = 5_000;
@@ -152,7 +157,8 @@ async function dispatchMobileInvoke(
 		if (client.revoked || !clients.has(client)) return;
 		const handler = deps.resolveHandler(channel);
 		if (!handler) throw new Error(`Unknown host channel: ${channel}`);
-		const data = await handler(createMobileCallerEvent(client.slotId), ...args);
+		const rawData = await handler(createMobileCallerEvent(client.slotId), ...args);
+		const data = redactMobileInvokeResult(channel, rawData);
 		if (!client.revoked) sendWs(client.ws, { type: "result", id, ok: true, data });
 	} catch (error) {
 		if (client.revoked) return;

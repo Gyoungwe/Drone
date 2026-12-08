@@ -1,3 +1,5 @@
+import type { LocalLayaEndpoint } from "../decisions/local-laya-bridge";
+import { LOCAL_LAYA_PROVIDER } from "../decisions/local-laya-runtime";
 import { registerAntigravityAcpProvider } from "./antigravity-acp";
 import {
 	type AgentSession,
@@ -23,17 +25,55 @@ export class SessionEngine {
 	private readonly disposals = new WeakMap<AgentSession, Promise<void>>();
 	private modelRuntime: ModelRuntime | undefined;
 	private modelPromise: Promise<ModelRuntime> | undefined;
+	private localLayaEndpoint: LocalLayaEndpoint | null = null;
+	private localLayaRegisteredKey: string | null = null;
 
 	async getModelRuntime(): Promise<ModelRuntime> {
 		if (this.modelRuntime) return this.modelRuntime;
 		if (!this.modelPromise) {
 			this.modelPromise = ModelRuntime.create().then(async (runtime) => {
 				await registerAntigravityAcpProvider(runtime);
+				this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
 				return runtime;
 			});
 		}
 		this.modelRuntime = await this.modelPromise;
 		return this.modelRuntime;
+	}
+
+	/** Synchronizes the built-in `laya-local` classifier provider on Pi's ModelRuntime. */
+	async syncLocalLayaProvider(endpoint: LocalLayaEndpoint | null): Promise<void> {
+		this.localLayaEndpoint = endpoint;
+		const runtime = this.modelRuntime ?? (endpoint ? await this.getModelRuntime() : undefined);
+		if (runtime) this.applyLocalLayaProvider(runtime, endpoint);
+	}
+
+	private applyLocalLayaProvider(runtime: ModelRuntime, endpoint: LocalLayaEndpoint | null): void {
+		const nextKey = endpoint ? `${endpoint.baseUrl}\0${endpoint.apiKey}\0${endpoint.modelId}` : null;
+		if (nextKey === this.localLayaRegisteredKey) return;
+		this.localLayaRegisteredKey = nextKey;
+		if (!endpoint) {
+			if (runtime.getRegisteredProviderIds().includes(LOCAL_LAYA_PROVIDER)) {
+				runtime.unregisterProvider(LOCAL_LAYA_PROVIDER);
+			}
+			return;
+		}
+		runtime.registerProvider(LOCAL_LAYA_PROVIDER, {
+			baseUrl: endpoint.baseUrl,
+			apiKey: endpoint.apiKey,
+			models: [
+				{
+					type: "classifier",
+					id: endpoint.modelId,
+					name: endpoint.modelId,
+					api: "typesafe-system-one",
+					baseUrl: endpoint.baseUrl,
+					input: ["text"],
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					contextWindow: 64_000,
+				},
+			],
+		});
 	}
 
 	/** Session lifecycle operations stay behind the SDK boundary. */

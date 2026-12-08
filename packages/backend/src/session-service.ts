@@ -18,7 +18,7 @@ import type {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
-import { createDecisionPoint } from "./decisions/decision-point";
+import { createDecisionPoint, type DecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
 import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
@@ -97,14 +97,8 @@ export class SessionService {
 	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
 	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
-	readonly decisionModel = createDecisionPoint({
-		agentDir: () => getAgentDir(),
-		teacherRunner: createTeacherRunner({
-			getActiveModel: () => this.registry.list().find((entry) => entry.session.model)?.session.model,
-			getModelRuntime: () => this.getModelRuntime(),
-		}),
-	});
-	readonly landings: DecisionLandings = createDecisionLandings(this.decisionModel);
+	readonly decisionModel: DecisionPoint;
+	readonly landings: DecisionLandings;
 	readonly activeEventBuses = new Set<EventBus>();
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
@@ -168,6 +162,15 @@ export class SessionService {
 	readonly packages!: PackageService;
 
 	constructor(readonly options: SessionServiceOptions = {}) {
+		this.decisionModel = createDecisionPoint({
+			agentDir: () => getAgentDir(),
+			localLaya: options.localLaya,
+			teacherRunner: createTeacherRunner({
+				getActiveModel: () => this.registry.list().find((entry) => entry.session.model)?.session.model,
+				getModelRuntime: () => this.getModelRuntime(),
+			}),
+		});
+		this.landings = createDecisionLandings(this.decisionModel);
 		this.harness = new HarnessHost({
 			roots: () => this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
 			agentDir: () => getAgentDir(),

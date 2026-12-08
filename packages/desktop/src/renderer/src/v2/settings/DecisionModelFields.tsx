@@ -1,4 +1,9 @@
-import type { DecisionModelConnectionResult, DecisionPointKey, DecisionPointsConfig } from "@drone/shared";
+import type {
+	DecisionModelConnectionResult,
+	DecisionModelEngine,
+	DecisionPointKey,
+	DecisionPointsConfig,
+} from "@drone/shared";
 import type { useT } from "../../i18n";
 import { FilterPillGroup, Switch, V2Button } from "../primitives";
 import { decisionReasonLabel, JEV_LATEST_ALIAS } from "./decision-model-form";
@@ -220,12 +225,14 @@ export function AvailableModelsRow(p: {
 
 export function UsagePointsRow({
 	enabled,
+	engine,
 	points,
 	busy,
 	onTogglePoint,
 	t,
 }: {
 	enabled: boolean;
+	engine?: DecisionModelEngine;
 	points: DecisionPointsConfig;
 	busy: boolean;
 	onTogglePoint: (key: DecisionPointKey) => void;
@@ -268,7 +275,9 @@ export function UsagePointsRow({
 					);
 				})}
 			</ol>
-			<p className="v2-dm-privacy-note">{t(`${DM}.privacyNote`)}</p>
+			<p className="v2-dm-privacy-note" data-testid="v2-dm-privacy-note">
+				{t(engine === "laya-local" ? `${DM}.privacyNoteLocal` : `${DM}.privacyNote`)}
+			</p>
 		</SettingRow>
 	);
 }

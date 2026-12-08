@@ -14,6 +14,12 @@ import { askDecisionModel, type ModelOutcome, probeDecisionModel } from "./clien
 import { type CorpusOutcome, createDecisionCorpusStore, type DecisionCorpusStore } from "./corpus-store";
 import { decisionEgress, egressFingerprint } from "./egress";
 import {
+	buildDecisionSettingsView,
+	type LocalLayaRuntime,
+	resolveDecisionTarget,
+	testLocalDecisionEngine,
+} from "./local-laya-runtime";
+import {
 	DECISION_QUESTIONS,
 	type DecisionDefaults,
 	type DecisionQuestionId,
@@ -25,7 +31,6 @@ import {
 	createDecisionStore,
 	type DecisionRecord,
 	type DecisionStore,
-	JEV_DECISION_TIMEOUT_MS,
 	JEV_MODEL_ALIAS,
 	JEV_OFFICIAL_BASE_URL,
 	JEV_PROBE_TIMEOUT_MS,
@@ -94,6 +99,8 @@ export interface DecisionPointDeps {
 	readonly teacherRunner?: TeacherModelRunner;
 	/** Injectable RNG for deterministic 10% shadow sampling in tests. */
 	readonly teacherRng?: () => number;
+	/** Optional unified Local Laya ONNX runtime for offline local decisions. */
+	readonly localLaya?: LocalLayaRuntime;
 }
 
 /** After this many slow or failed requests in a row, the service is skipped for a while (same fallback, no wait). */
@@ -103,12 +110,19 @@ const TRANSPORT_FAILURES: ReadonlySet<string> = new Set(["network", "timeout", "
 
 type Breaker = ReturnType<typeof createBreaker>;
 
+/** Scoped per engine: cloud outages must not pause the local Laya engine after a switch (and vice versa). */
 function createBreaker(now: () => number) {
-	const state = { failures: 0, until: 0, last: undefined as ModelOutcome | undefined };
+	const state = { failures: 0, until: 0, last: undefined as ModelOutcome | undefined, scope: "" };
+	const align = (scope = "typesafe-cloud") => {
+		if (scope !== state.scope) Object.assign(state, { failures: 0, until: 0, last: undefined, scope });
+	};
 	return {
-		/** The outcome to reuse while paused, or undefined to call the service. */
-		paused: () => (state.failures >= BREAKER_FAILURES && now() < state.until ? state.last : undefined),
-		record(outcome: ModelOutcome) {
+		paused(scope: string | undefined) {
+			align(scope);
+			return state.failures >= BREAKER_FAILURES && now() < state.until ? state.last : undefined;
+		},
+		record(outcome: ModelOutcome, scope: string | undefined) {
+			align(scope);
 			if (outcome.ok || !TRANSPORT_FAILURES.has(outcome.reason)) {
 				state.failures = 0;
 				return;
@@ -128,10 +142,15 @@ function fallbackDecision(request: DecisionRequest, reason: DecisionFallbackReas
 	return { question: request.question, source: "fallback", reason, verdicts };
 }
 
-function modelDecision(request: DecisionRequest, outcome: ModelOutcome): Decision {
+function modelDecision(
+	request: DecisionRequest,
+	outcome: ModelOutcome | undefined,
+	engine?: string,
+): Decision {
+	if (!outcome) return fallbackDecision(request, engine === "laya-local" ? "local-not-installed" : "no-key");
 	if (!outcome.ok) return fallbackDecision(request, outcome.reason);
 	const threshold = DECISION_QUESTIONS[request.question].threshold;
-	if (Object.values(outcome.verdicts).some((verdict) => verdict.confidence < threshold))
+	if (Object.values(outcome.verdicts).some((v) => v.confidence < threshold))
 		return fallbackDecision(request, "low-confidence");
 	return { question: request.question, source: "model", verdicts: outcome.verdicts };
 }
@@ -142,24 +161,7 @@ function compactVerdicts(decision: Decision): DecisionRecord["verdicts"] {
 	);
 }
 
-function resolveBaseUrl(deps: DecisionPointDeps): string {
-	return deps.baseUrl ?? JEV_OFFICIAL_BASE_URL;
-}
-
-function buildEndpoint(
-	deps: DecisionPointDeps,
-	apiKey: string,
-	model = JEV_MODEL_ALIAS,
-	defaultTimeoutMs = JEV_DECISION_TIMEOUT_MS,
-) {
-	return {
-		baseUrl: resolveBaseUrl(deps),
-		model,
-		apiKey,
-		timeoutMs: deps.timeoutMs ?? defaultTimeoutMs,
-		fetch: deps.fetch,
-	};
-}
+const resolveBaseUrl = (deps: DecisionPointDeps) => deps.baseUrl ?? JEV_OFFICIAL_BASE_URL;
 
 /** Judge one request: egress, model call or fallback, then one trail record. `force` ignores the off switch. */
 async function judge(
@@ -180,27 +182,27 @@ async function judge(
 	const started = now();
 	const baseUrl = resolveBaseUrl(deps);
 	const epoch = keyEpoch.value;
-	const apiKey = await store.readKey(baseUrl);
-	const activeModel = settings.selectedModel ?? JEV_MODEL_ALIAS;
-	const paused = force ? undefined : breaker.paused();
-	const outcome: ModelOutcome | undefined = apiKey
+	const target = await resolveDecisionTarget({
+		settings,
+		store,
+		baseUrl,
+		timeoutMs: deps.timeoutMs,
+		fetch: deps.fetch,
+		localLaya: deps.localLaya,
+	});
+	const activeModel = target?.activeModel ?? settings.selectedModel ?? JEV_MODEL_ALIAS;
+	const paused = force ? undefined : breaker.paused(settings.engine);
+	const outcome: ModelOutcome | undefined = target
 		? (paused ??
-			(await askDecisionModel(
-				buildEndpoint(deps, apiKey, activeModel),
-				DECISION_QUESTIONS[request.question],
-				egress.context,
-			)))
+			(await askDecisionModel(target.endpoint, DECISION_QUESTIONS[request.question], egress.context)))
 		: undefined;
-	if (outcome && outcome !== paused) breaker.record(outcome);
+	if (outcome && outcome !== paused) breaker.record(outcome, settings.engine);
 	const resolvedModel = outcome?.ok ? outcome.resolvedModel : undefined;
-	if (resolvedModel && !settings.selectedModel) {
+	if (resolvedModel && !settings.selectedModel && !target?.isLocal) {
 		await cacheProbeState(store, baseUrl, { resolvedModel }, epoch, keyEpoch);
 	}
 	const traceId = randomUUID();
-	const decision: Decision = {
-		...(outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key")),
-		traceId,
-	};
+	const decision: Decision = { ...modelDecision(request, outcome, settings.engine), traceId };
 	const latencyMs = Math.max(0, Math.round(now() - started));
 	const startedIso = new Date(started).toISOString();
 	const verdicts = compactVerdicts(decision);
@@ -252,7 +254,13 @@ async function runConnectionTest(
 	const now = deps.now ?? Date.now;
 	const started = now();
 	const activeModel = settings.selectedModel ?? JEV_MODEL_ALIAS;
-	const probe = await probeDecisionModel(buildEndpoint(deps, apiKey, activeModel, JEV_PROBE_TIMEOUT_MS));
+	const probe = await probeDecisionModel({
+		baseUrl,
+		model: activeModel,
+		apiKey,
+		timeoutMs: deps.timeoutMs ?? JEV_PROBE_TIMEOUT_MS,
+		fetch: deps.fetch,
+	});
 	if (probe.ok) {
 		await cacheProbeState(
 			store,
@@ -307,19 +315,6 @@ async function runConnectionTest(
 	};
 }
 
-async function readDecisionView(store: DecisionStore, baseUrl: string): Promise<DecisionModelSettings> {
-	const settings = await store.readSettings();
-	return {
-		enabled: settings.enabled,
-		points: settings.points,
-		apiKeySet: (await store.readKey(baseUrl)) !== undefined,
-		corpusCaptureEnabled: settings.corpusCaptureEnabled,
-		...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
-		...(settings.selectedModel ? { selectedModel: settings.selectedModel } : {}),
-		...(settings.availableModels?.length ? { availableModels: [...settings.availableModels] } : {}),
-	};
-}
-
 async function applySettingsSave(store: DecisionStore, input: DecisionModelSettingsInput): Promise<void> {
 	if (input.selectedModel !== undefined && !SAFE_JEV_MODEL_RE.test(input.selectedModel.trim())) {
 		throw new Error("Invalid Jev decision model identifier");
@@ -333,6 +328,9 @@ async function applySettingsSave(store: DecisionStore, input: DecisionModelSetti
 					: input.selectedModel.trim();
 		return {
 			enabled: input.enabled,
+			engine: input.engine ?? current.engine ?? "typesafe-cloud",
+			// New paths only via the validated importLocalLayaModel; settings may only clear it.
+			localModelDir: input.localModelDir === null ? null : (current.localModelDir ?? null),
 			points: input.points ?? current.points,
 			corpusCaptureEnabled: input.corpusCaptureEnabled ?? current.corpusCaptureEnabled,
 			...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
@@ -342,20 +340,18 @@ async function applySettingsSave(store: DecisionStore, input: DecisionModelSetti
 	});
 }
 
-/**
- * The host's decision point. Off, keyless or failing, it answers with the question's deterministic
- * fallback and says why; it never throws for a model failure. Judgments made while enabled are recorded.
- */
 export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 	const store = createDecisionStore(deps.agentDir);
 	const corpus = createDecisionCorpusStore(deps.agentDir);
 	const breaker = createBreaker(deps.now ?? Date.now);
 	const keyEpoch: KeyEpoch = { value: 0 };
 	const baseUrl = resolveBaseUrl(deps);
-	const view = () => readDecisionView(store, baseUrl);
+	const view = () => buildDecisionSettingsView(store, baseUrl, deps.localLaya);
 	const resetProbeCache = () =>
 		store.updateSettings((current) => ({
 			enabled: current.enabled,
+			engine: current.engine,
+			localModelDir: current.localModelDir,
 			points: current.points,
 			corpusCaptureEnabled: current.corpusCaptureEnabled,
 			...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
@@ -394,6 +390,10 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 			await resetProbeCache();
 			return view();
 		},
-		testConnection: () => runConnectionTest(deps, store, corpus, breaker, keyEpoch),
+		testConnection: async () => {
+			const settings = await store.readSettings();
+			if (settings.engine === "laya-local") return testLocalDecisionEngine(deps.localLaya, settings.enabled);
+			return runConnectionTest(deps, store, corpus, breaker, keyEpoch);
+		},
 	};
 }

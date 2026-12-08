@@ -35,7 +35,10 @@ export type ModelOutcome =
 	  }
 	| {
 			readonly ok: false;
-			readonly reason: Exclude<DecisionFallbackReason, "disabled" | "no-key" | "low-confidence">;
+			readonly reason: Exclude<
+				DecisionFallbackReason,
+				"disabled" | "no-key" | "local-not-installed" | "low-confidence"
+			>;
 			readonly status?: number;
 			readonly usage?: DecisionUsage;
 	  };
@@ -46,7 +49,10 @@ export type ProbeOutcome =
 	| {
 			readonly ok: false;
 			readonly unsupported?: false;
-			readonly reason: Exclude<DecisionFallbackReason, "disabled" | "no-key" | "low-confidence">;
+			readonly reason: Exclude<
+				DecisionFallbackReason,
+				"disabled" | "no-key" | "local-not-installed" | "low-confidence"
+			>;
 			readonly status?: number;
 	  };
 

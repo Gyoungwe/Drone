@@ -30,10 +30,61 @@ export const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
 export const SAFE_JEV_MODEL_RE = /^jev-[a-z0-9][a-z0-9._-]{0,60}$/i;
 const jevModelId = Type.String({ pattern: "^[jJ][eE][vV]-[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}$" });
 
+const decisionModelEngine = Type.Union([Type.Literal("typesafe-cloud"), Type.Literal("laya-local")]);
+
+const localLayaModelSource = Type.Union([Type.Literal("builtin-hf"), Type.Literal("custom-local")]);
+
+const localLayaInstallStage = Type.Union([
+	Type.Literal("checking"),
+	Type.Literal("downloading-runtime"),
+	Type.Literal("downloading-model"),
+	Type.Literal("verifying"),
+	Type.Literal("extracting"),
+	Type.Literal("ready"),
+]);
+
+const localLayaInstallProgress = Type.Object(
+	{
+		stage: localLayaInstallStage,
+		downloadedBytes: Type.Integer({ minimum: 0 }),
+		totalBytes: Type.Integer({ minimum: 0 }),
+		file: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+	},
+	{ additionalProperties: false },
+);
+
+const localLayaRuntimeState = Type.Union([
+	Type.Literal("not-installed"),
+	Type.Literal("installing"),
+	Type.Literal("ready-idle"),
+	Type.Literal("running"),
+	Type.Literal("error"),
+]);
+
+const localLayaStatusView = Type.Object(
+	{
+		installed: Type.Boolean(),
+		runtimeReady: Type.Boolean(),
+		platformSupported: Type.Boolean(),
+		modelId: Type.Union([Type.String({ minLength: 1, maxLength: 256 }), Type.Null()]),
+		modelSource: Type.Union([localLayaModelSource, Type.Null()]),
+		modelDir: Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()]),
+		diskBytes: Type.Integer({ minimum: 0 }),
+		state: localLayaRuntimeState,
+		progress: Type.Optional(localLayaInstallProgress),
+		error: Type.Optional(Type.String({ maxLength: 2000 })),
+	},
+	{ additionalProperties: false },
+);
+
+const nullableLocalModelDir = Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()]);
+
 /** Decision-model settings the user toggles. Endpoint and timeout are host-fixed. */
 const settingsInput = Type.Object(
 	{
 		enabled: Type.Boolean(),
+		engine: Type.Optional(decisionModelEngine),
+		localModelDir: Type.Optional(nullableLocalModelDir),
 		points: Type.Optional(DecisionPointsConfigSchema),
 		selectedModel: Type.Optional(jevModelId),
 		corpusCaptureEnabled: Type.Optional(Type.Boolean()),
@@ -44,6 +95,9 @@ const settingsInput = Type.Object(
 const settingsView = Type.Object(
 	{
 		enabled: Type.Boolean(),
+		engine: Type.Optional(decisionModelEngine),
+		localModelDir: Type.Optional(nullableLocalModelDir),
+		localLaya: Type.Optional(localLayaStatusView),
 		points: DecisionPointsConfigSchema,
 		/** Only whether a key is stored; the key itself never leaves the backend. */
 		apiKeySet: Type.Boolean(),
@@ -62,6 +116,7 @@ const settingsView = Type.Object(
 const fallbackReason = Type.Union([
 	Type.Literal("disabled"),
 	Type.Literal("no-key"),
+	Type.Literal("local-not-installed"),
 	Type.Literal("network"),
 	Type.Literal("timeout"),
 	Type.Literal("http-error"),
@@ -156,8 +211,15 @@ const resolveDecisionOutcomeResult = Type.Object(
 	{ additionalProperties: false },
 );
 
+export type DecisionModelEngine = Static<typeof decisionModelEngine>;
+export type LocalLayaModelSource = Static<typeof localLayaModelSource>;
+export type LocalLayaInstallStage = Static<typeof localLayaInstallStage>;
+export type LocalLayaInstallProgress = Static<typeof localLayaInstallProgress>;
+export type LocalLayaRuntimeState = Static<typeof localLayaRuntimeState>;
+export type LocalLayaStatusView = Static<typeof localLayaStatusView>;
 export type DecisionModelSettingsInput = Static<typeof settingsInput>;
 export type DecisionModelSettings = Static<typeof settingsView>;
+export type DecisionModelSettingsView = DecisionModelSettings;
 export type DecisionFallbackReason = Static<typeof fallbackReason>;
 export type DecisionModelConnectionResult = Static<typeof connectionResult>;
 export type DecisionCorpusExportMode = Static<typeof corpusExportMode>;
@@ -203,6 +265,32 @@ export const DecisionModelContract = defineDomain("decisionModel", {
 			result: resolveDecisionOutcomeResult,
 			access: "desktop",
 		},
+		installLocalLayaModel: {
+			args: Type.Tuple([]),
+			result: localLayaStatusView,
+			access: "desktop",
+		},
+		cancelLocalLayaInstall: {
+			args: Type.Tuple([]),
+			result: Type.Void(),
+			access: "desktop",
+		},
+		uninstallLocalLayaModel: {
+			args: Type.Tuple([]),
+			result: localLayaStatusView,
+			access: "desktop",
+		},
+		importLocalLayaModel: {
+			args: Type.Union([
+				Type.Tuple([]),
+				Type.Tuple([Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Undefined()])]),
+			]),
+			result: localLayaStatusView,
+			access: "desktop",
+		},
+	},
+	events: {
+		localLayaProgress: localLayaStatusView,
 	},
 });
 

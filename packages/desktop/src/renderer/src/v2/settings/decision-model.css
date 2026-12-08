@@ -33,6 +33,11 @@
 	padding-right: 120px;
 }
 
+/* 关闭按钮浮在滚动区右上角：滚动锚定与键盘聚焦时留出安全距，避免盖住行尾控件（WCAG 2.4.11） */
+.v2-set-main {
+	scroll-padding-block-start: calc(var(--space-4) + 48px);
+}
+
 .v2-dm-compact-actions {
 	display: inline-flex;
 	align-items: center;

@@ -161,4 +161,12 @@ export const enMobileV2: MobileV2Messages = {
 		disabledToast: "Completion notifications disabled",
 		failedToast: "Failed to update notifications",
 	},
+	decisionEngine: {
+		title: "Active decision engine",
+		engineLocal: "Local Laya ONNX (Offline)",
+		engineCloud: "TypeSafe Cloud",
+		pointsActive: "{active}/{total} research decision points active",
+		desktopOnlyHint:
+			"Installing, importing, uninstalling local models, and editing API keys are desktop-only actions. Mobile shows read-only status.",
+	},
 };
