@@ -36,7 +36,7 @@ import { startMobileGateway, stopMobileGateway } from "./mobile-gateway/bootstra
 import { createElectronPdfPageRenderer, type ElectronPdfPageRendererHandle } from "./pdf-page-renderer";
 import { loadUiState } from "./ui-state";
 import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
-import { applyChromeTheme, createWindow, resolveTheme } from "./window";
+import { applyChromeTheme, createWindow, getAppWindows, isHelperWindow, resolveTheme } from "./window";
 
 const log = createLogger("main");
 // Keep the user-facing app name stable: Electron otherwise derives the macOS About label from the package name.
@@ -144,6 +144,8 @@ app.whenReady().then(async () => {
 	const crashReloads: number[] = [];
 	app.on("web-contents-created", (_e, contents) => {
 		contents.on("render-process-gone", (_event, details) => {
+			// Hidden PDF render window manages its own crash recovery; never reload it or count toward UI crash loop.
+			if (pdfRendererHolder.current?.ownsWebContents(contents.id)) return;
 			crashLog.error("render process gone", details);
 			// clean-exit：reload/quit 等正常退出也触发本事件，不是崩溃
 			if (details.reason === "clean-exit") return;
@@ -319,10 +321,17 @@ app.whenReady().then(async () => {
 	// main 进程原生主题与 app 设置对齐（Windows 窗口按钮覆盖层/后续主题切换的 system 解析依赖它）
 	nativeTheme.themeSource = uiState?.theme ?? "system";
 	applyDesktopPrefs(uiState?.desktop, electronDesktopHost, app.isPackaged);
+	app.on("browser-window-created", (_event, win) => {
+		win.on("closed", () => {
+			if (!isHelperWindow(win) && process.platform !== "darwin" && getAppWindows().length === 0) {
+				pdfRendererHolder.current?.dispose();
+			}
+		});
+	});
 	createWindow(resolveTheme(uiState?.theme), launchedHidden);
 
 	appLifecycle.onActivate(() => {
-		if (BrowserWindow.getAllWindows().length === 0) createWindow(resolveTheme(uiState?.theme));
+		if (getAppWindows().length === 0) createWindow(resolveTheme(uiState?.theme));
 	});
 });
 

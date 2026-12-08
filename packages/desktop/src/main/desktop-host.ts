@@ -1,13 +1,14 @@
 import { HIDDEN_LAUNCH_ARG } from "@drone/shared";
-import { app, BrowserWindow, Menu, nativeImage, Tray } from "electron";
+import { app, Menu, nativeImage, Tray } from "electron";
 import type { DesktopPrefsHost } from "./desktop-prefs";
+import { getAppWindows } from "./window";
 
 export const launchedHidden =
 	process.argv.includes(HIDDEN_LAUNCH_ARG) ||
 	(process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
 function showMainWindow(): void {
-	const win = BrowserWindow.getAllWindows()[0];
+	const win = getAppWindows()[0];
 	if (!win) return;
 	if (win.isMinimized()) win.restore();
 	win.show();

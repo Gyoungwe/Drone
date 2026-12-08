@@ -103,15 +103,25 @@ function extractContextWindow(raw: JsonObject): number | undefined {
 }
 
 function hasMmproj(obj: JsonObject): boolean {
-	return obj.mmproj === true || (typeof obj.mmproj === "string" && obj.mmproj.trim().length > 0);
+	if (obj.mmproj === true) return true;
+	if (typeof obj.mmproj !== "string") return false;
+	const val = obj.mmproj.trim().toLowerCase();
+	return val.length > 0 && val !== "none" && val !== "false" && val !== "null";
 }
 
 function detectImageInput(raw: JsonObject): boolean {
 	if (Array.isArray(raw.input) && raw.input.includes("image")) return true;
 	if (Array.isArray(raw.input_modalities) && raw.input_modalities.includes("image")) return true;
 	if (Array.isArray(raw.modalities) && raw.modalities.includes("image")) return true;
+	if (isObject(raw.modalities)) {
+		if (raw.modalities.vision === true) return true;
+		if (Array.isArray(raw.modalities.input) && raw.modalities.input.includes("image")) return true;
+	}
 	if (isObject(raw.architecture) && typeof raw.architecture.modality === "string") {
 		if (raw.architecture.modality.toLowerCase().includes("image")) return true;
+	}
+	if (Array.isArray(raw.capabilities) && raw.capabilities.some((c) => c === "vision" || c === "multimodal")) {
+		return true;
 	}
 	if (
 		isObject(raw.capabilities) &&
@@ -126,12 +136,11 @@ function detectImageInput(raw: JsonObject): boolean {
 }
 
 function detectReasoning(id: string, raw: JsonObject): boolean {
+	if (raw.reasoning === false) return false;
 	if (raw.reasoning === true) return true;
-	if (
-		isObject(raw.capabilities) &&
-		(raw.capabilities.reasoning === true || raw.capabilities.thinking === true)
-	) {
-		return true;
+	if (isObject(raw.capabilities)) {
+		if (raw.capabilities.reasoning === false || raw.capabilities.thinking === false) return false;
+		if (raw.capabilities.reasoning === true || raw.capabilities.thinking === true) return true;
 	}
 	if (
 		Array.isArray(raw.supported_parameters) &&

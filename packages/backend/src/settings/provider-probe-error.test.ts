@@ -124,7 +124,12 @@ describe("SettingsService.testProvider thinking-off (P0-6)", () => {
 		};
 		const completeSimple = vi.fn(async (_model, _ctx, options) => {
 			const patched = options?.onPayload?.({ model: "qwen4-35b-a3b", messages: [] }, strataModel);
-			expect(patched).toEqual({ model: "qwen4-35b-a3b", messages: [], enable_thinking: false });
+			expect(patched).toEqual({
+				model: "qwen4-35b-a3b",
+				messages: [],
+				enable_thinking: false,
+				chat_template_kwargs: { enable_thinking: false },
+			});
 			return { stopReason: "stop", content: [{ type: "text", text: "pong" }] };
 		});
 		const runtime = {
@@ -143,12 +148,26 @@ describe("SettingsService.testProvider thinking-off (P0-6)", () => {
 		expect(callOptions.reasoning).toBeUndefined();
 		expect(typeof callOptions.onPayload).toBe("function");
 	});
+});
 
-	it("planProviderProbe & disableThinkingOnPayload respect thinkingFormat and leave official OpenAI untouched", () => {
+describe("planProviderProbe & disableThinkingOnPayload thinkingFormat matrix (P0-6)", () => {
+	it("respects thinkingFormat and leaves official OpenAI untouched", () => {
 		const strata = { id: "qwen4-35b-a3b", provider: "strata", api: "openai-completions" };
 		const plan = planProviderProbe("strata", [strata]);
 		expect(plan.reasoning).toBeUndefined();
 		expect(plan.onPayload?.({ model: "qwen4-35b-a3b" }, strata)).toEqual({
+			model: "qwen4-35b-a3b",
+			enable_thinking: false,
+			chat_template_kwargs: { enable_thinking: false },
+		});
+
+		const qwenCompat = {
+			id: "qwen4-35b-a3b",
+			provider: "custom",
+			api: "openai-completions",
+			compat: { thinkingFormat: "qwen" },
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4-35b-a3b" }, qwenCompat)).toEqual({
 			model: "qwen4-35b-a3b",
 			enable_thinking: false,
 		});
@@ -182,5 +201,64 @@ describe("SettingsService.testProvider thinking-off (P0-6)", () => {
 			baseUrl: "https://api.openai.com/v1",
 		};
 		expect(disableThinkingOnPayload({ model: "gpt-5" }, officialOpenAI)).toBeUndefined();
+	});
+});
+
+describe("disableThinkingOnPayload cloud safety & local llama.cpp (P0-6)", () => {
+	it("leaves strict cloud providers untouched and sends local llama.cpp thinking-off fields", () => {
+		for (const cloudModel of [
+			{
+				id: "llama-3.3-70b-versatile",
+				provider: "groq",
+				api: "openai-completions",
+				baseUrl: "https://api.groq.com/openai/v1",
+			},
+			{
+				id: "deepseek-chat",
+				provider: "deepseek",
+				api: "openai-completions",
+				baseUrl: "https://api.deepseek.com",
+			},
+			{
+				id: "grok-3",
+				provider: "xai",
+				api: "openai-completions",
+				baseUrl: "https://api.x.ai/v1",
+			},
+			{
+				id: "gpt-4.1",
+				provider: "github-copilot",
+				api: "openai-completions",
+				baseUrl: "https://api.githubcopilot.com",
+			},
+			{
+				id: "claude-sonnet-4",
+				provider: "anthropic",
+				api: "anthropic-messages",
+				baseUrl: "https://api.anthropic.com",
+			},
+			{
+				id: "gemini-2.5-pro",
+				provider: "google",
+				api: "google-generative-ai",
+			},
+		]) {
+			expect(
+				disableThinkingOnPayload({ model: cloudModel.id }, cloudModel),
+				cloudModel.provider,
+			).toBeUndefined();
+		}
+
+		const localLlama = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-local",
+			api: "openai-completions",
+			baseUrl: "http://10.126.126.5:8080/v1",
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4-35b-a3b" }, localLlama)).toEqual({
+			model: "qwen4-35b-a3b",
+			enable_thinking: false,
+			chat_template_kwargs: { enable_thinking: false },
+		});
 	});
 });

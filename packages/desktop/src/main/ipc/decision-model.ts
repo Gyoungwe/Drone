@@ -6,6 +6,7 @@ import {
 	type LocalLayaStatusView,
 } from "@drone/shared";
 import { BrowserWindow, dialog } from "electron";
+import { getAppWindows } from "../window";
 import { bindContract } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
@@ -33,7 +34,7 @@ export interface LocalLayaIpcPort {
 }
 
 async function pickCorpusExportPath(mode: DecisionCorpusExportMode): Promise<string | undefined> {
-	const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	const win = BrowserWindow.getFocusedWindow() ?? getAppWindows()[0];
 	const stamp = new Date().toISOString().slice(0, 10);
 	const options = {
 		title: mode === "clean-open" ? "Export Open/User-Outcome Jev Corpus" : "Export Full Jev Corpus",
@@ -45,7 +46,7 @@ async function pickCorpusExportPath(mode: DecisionCorpusExportMode): Promise<str
 }
 
 async function pickLocalLayaModelDir(): Promise<string | undefined> {
-	const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	const win = BrowserWindow.getFocusedWindow() ?? getAppWindows()[0];
 	const options = { properties: ["openDirectory" as const] };
 	const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
 	return result.canceled || result.filePaths.length === 0 ? undefined : result.filePaths[0];

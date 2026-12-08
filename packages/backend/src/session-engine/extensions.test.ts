@@ -93,7 +93,12 @@ describe("session summary disables thinking (P0-6)", () => {
 		};
 		const completeSimple = vi.fn(async (_model, _ctx, options) => {
 			const patched = options?.onPayload?.({ model: "qwen4-35b-a3b", messages: [] }, strataModel);
-			expect(patched).toEqual({ model: "qwen4-35b-a3b", messages: [], enable_thinking: false });
+			expect(patched).toEqual({
+				model: "qwen4-35b-a3b",
+				messages: [],
+				enable_thinking: false,
+				chat_template_kwargs: { enable_thinking: false },
+			});
 			return {
 				stopReason: "stop",
 				content: [{ type: "text", text: "标题：完成分析\n已总结关键结论。" }],

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { type BreakdownSession, ContextBreakdownReader } from "./context-breakdown";
+import { ContextInjections } from "./context-injections";
 import { type ContextSource, estimateSegmentTokens, fixedSegments } from "./context-segments";
 
 describe("context-segments: drone-memory deduplication (P1-11)", () => {
@@ -84,15 +86,14 @@ describe("context-segments: drone-memory deduplication (P1-11)", () => {
 });
 
 describe("estimateSegmentTokens: CJK & mixed text estimation (P1-11)", () => {
-	it("converges Chinese token estimates (~1.6 chars/token) instead of underestimating by ~70% at 4 chars/token", () => {
+	it("converges Chinese token estimates (~1 token/char) without +70% inflation or chars/4 undercount", () => {
 		const zh = "上下文构成实时显示，中文内容的估算应当贴近真实分词器。".repeat(4); // 104 CJK/punctuation chars
 		const naiveEnglish = Math.ceil(zh.length / 4);
 		const estimated = estimateSegmentTokens(zh);
 
 		expect(estimated).toBeGreaterThan(naiveEnglish * 2);
-		// ~1.5–1.8 chars/token for pure CJK text
-		expect(estimated).toBeGreaterThanOrEqual(Math.floor(zh.length / 1.8));
-		expect(estimated).toBeLessThanOrEqual(Math.ceil(zh.length / 1.5));
+		expect(estimated).toBe(zh.length);
+		expect(estimated).toBeLessThan(Math.ceil(zh.length * 1.4));
 	});
 
 	it("keeps ASCII text at ~4 chars/token and handles mixed/empty text", () => {
@@ -104,5 +105,28 @@ describe("estimateSegmentTokens: CJK & mixed text estimation (P1-11)", () => {
 		const mixedEst = estimateSegmentTokens(mixed);
 		expect(mixedEst).toBeGreaterThan(Math.ceil(mixed.length / 4));
 		expect(mixedEst).toBeLessThan(mixed.length);
+	});
+
+	it("wires estimateSegmentTokens into ContextBreakdownReader without +70% CJK inflation", () => {
+		const zh = "上下文构成实时显示，中文内容的估算应当贴近真实分词器。".repeat(10);
+		const han = zh.match(/\p{Script=Han}/gu)?.length ?? 0;
+		const session: BreakdownSession = {
+			messages: [{ role: "user", content: zh, timestamp: 1 }],
+			systemPrompt: "Preamble",
+			isStreaming: false,
+			sessionManager: {},
+			model: { provider: "strata", id: "qwen4", contextWindow: 65_536 },
+			settingsManager: {
+				isProjectTrusted: () => true,
+				getCompactionSettings: () => ({ enabled: false, reserveTokens: 0 }),
+			},
+			getContextUsage: () => ({ tokens: null, contextWindow: 65_536 }),
+			getActiveToolNames: () => [],
+			getAllTools: () => [],
+		};
+		const breakdown = new ContextBreakdownReader(new ContextInjections()).breakdown(session);
+		const userTokens = breakdown.categories.find((c) => c.id === "user")?.tokens ?? 0;
+		expect(userTokens).toBeGreaterThanOrEqual(han);
+		expect(userTokens).toBeLessThan(Math.ceil(zh.length * 1.4));
 	});
 });

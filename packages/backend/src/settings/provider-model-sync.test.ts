@@ -335,3 +335,31 @@ describe("parseUpstreamModels & mergeSyncedModels — Strata / llama.cpp / vLLM 
 		]);
 	});
 });
+
+describe("parseUpstreamModels — explicit reasoning:false and llama.cpp shapes", () => {
+	it("honors explicit reasoning:false and supports llama.cpp object modalities / array capabilities", () => {
+		const parsed = parseUpstreamModels({
+			data: [
+				{
+					id: "qwen4-35b-instruct",
+					reasoning: false,
+					modalities: { vision: true, audio: false },
+				},
+				{
+					id: "deepseek-r1-no-think",
+					capabilities: { reasoning: false },
+					mmproj: "none",
+				},
+				{
+					id: "local-multimodal",
+					capabilities: ["completion", "multimodal"],
+				},
+			],
+		});
+		expect(parsed).toEqual([
+			{ id: "qwen4-35b-instruct", imageInput: true },
+			{ id: "deepseek-r1-no-think" },
+			{ id: "local-multimodal", imageInput: true },
+		]);
+	});
+});

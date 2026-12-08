@@ -232,3 +232,91 @@ describe("createElectronPdfPageRenderer idle & dispose", () => {
 		await expect(renderer.renderPdfPages(makeParams("/workspace/after.pdf"))).rejects.toThrow(/disposed/i);
 	});
 });
+
+function createTimeoutRecoveryFactory(ipc: ReturnType<typeof createFakeIpc>) {
+	let attempt = 0;
+	const created: FakeWindowRecord[] = [];
+	const createWindow = vi.fn((options: Electron.BrowserWindowConstructorOptions): HiddenRenderWindowLike => {
+		attempt += 1;
+		const id = 200 + attempt;
+		const shouldSignalReady = attempt !== 1;
+		const shouldReply = attempt === 3;
+		let destroyed = false;
+		const destroySpy = vi.fn(() => {
+			destroyed = true;
+		});
+		const sentJobs: Array<{ channel: string; payload: unknown }> = [];
+		const record: FakeWindowRecord = {
+			id,
+			options,
+			sentJobs,
+			destroySpy,
+			win: {
+				webContents: {
+					id,
+					send(channel: string, payload: unknown) {
+						sentJobs.push({ channel, payload });
+						if (shouldReply && channel === PDF_RENDER_JOB_CHANNEL) {
+							const job = payload as { jobId: string };
+							queueMicrotask(() =>
+								ipc.emit(PDF_RENDER_RESULT_CHANNEL, id, {
+									jobId: job.jobId,
+									ok: true,
+									totalPages: 1,
+									pages: [
+										{ page: 1, mimeType: "image/jpeg", data: "YQ==", width: 100, height: 100, bytes: 1 },
+									],
+								}),
+							);
+						}
+					},
+					on: vi.fn(),
+					setWindowOpenHandler: vi.fn(),
+				},
+				isDestroyed: () => destroyed,
+				destroy: destroySpy,
+				loadURL: vi.fn(async () => undefined),
+				loadFile: vi.fn(async () => {
+					if (shouldSignalReady) queueMicrotask(() => ipc.emit(PDF_RENDER_READY_CHANNEL, id));
+				}),
+				on: vi.fn(),
+			},
+		};
+		created.push(record);
+		return record.win;
+	});
+	return { createWindow, created };
+}
+
+describe("createElectronPdfPageRenderer timeout recovery", () => {
+	it("recovers the serial queue and destroys the wedged window when ready or render times out", async () => {
+		vi.useFakeTimers();
+		const fakeIpc = createFakeIpc();
+		const { createWindow, created } = createTimeoutRecoveryFactory(fakeIpc);
+		const renderer = createElectronPdfPageRenderer({
+			createWindow,
+			ipc: fakeIpc.ipc,
+			readPdfBytes: async () => new Uint8Array([1]),
+			rendererDevUrl: undefined,
+		});
+
+		const stuckReady = renderer.renderPdfPages({ ...makeParams("/workspace/a.pdf"), timeoutMs: 2_000 });
+		const stuckReadyAssertion = expect(stuckReady).rejects.toThrow(/timed out/i);
+		await vi.advanceTimersByTimeAsync(2_001);
+		await stuckReadyAssertion;
+		expect(created[0]?.destroySpy).toHaveBeenCalledOnce();
+
+		const stuckRender = renderer.renderPdfPages({ ...makeParams("/workspace/b.pdf"), timeoutMs: 2_000 });
+		const stuckRenderAssertion = expect(stuckRender).rejects.toThrow(/timed out/i);
+		await vi.advanceTimersByTimeAsync(2_001);
+		await stuckRenderAssertion;
+		expect(created[1]?.destroySpy).toHaveBeenCalledOnce();
+
+		const recovered = await renderer.renderPdfPages({ ...makeParams("/workspace/c.pdf"), timeoutMs: 2_000 });
+		expect(recovered.totalPages).toBe(1);
+		expect(created).toHaveLength(3);
+		expect(renderer.ownsWebContents(created[2]?.id ?? -1)).toBe(true);
+		renderer.dispose();
+		expect(renderer.ownsWebContents(created[2]?.id ?? -1)).toBe(false);
+	});
+});

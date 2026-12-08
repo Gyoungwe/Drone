@@ -120,17 +120,17 @@ const MEMORY_SECTION_NAME = "drone-memory";
 const MEMORY_TAG_WRAPPER_RE = /^<drone-memory>\r?\n([\s\S]*?)\r?\n<\/drone-memory>$/u;
 const CJK_CHAR_RE =
 	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/gu;
-const CJK_CHARS_PER_TOKEN = 1.6;
+const CJK_TOKENS_PER_CHAR = 1;
 const ASCII_CHARS_PER_TOKEN = 4;
 
 /**
- * 中英文混合文本 token 估算：CJK 字符按 ~1.6 chars/token，其余按 ~4 chars/token，
- * 避免中文按英文 4 chars/token 估算时严重低估 ~70%。
+ * 中英文混合文本 token 估算：CJK 字符按 ~1 token/字（收敛旧 1.7x 过估且不低于 1 token/汉字），
+ * 其余按 ~4 chars/token。
  */
 export function estimateSegmentTokens(text: string): number {
 	if (!text) return 0;
 	const cjk = text.match(CJK_CHAR_RE)?.length ?? 0;
-	return Math.ceil(cjk / CJK_CHARS_PER_TOKEN + (text.length - cjk) / ASCII_CHARS_PER_TOKEN);
+	return Math.ceil(cjk * CJK_TOKENS_PER_CHAR + (text.length - cjk) / ASCII_CHARS_PER_TOKEN);
 }
 
 function unwrapMemorySection(text: string): string {

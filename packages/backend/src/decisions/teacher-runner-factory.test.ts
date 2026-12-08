@@ -44,7 +44,12 @@ describe("P0-6: teacher runner disables thinking for short judgment calls", () =
 		expect(opts.reasoning).toBeUndefined();
 		expect(opts.maxTokens).toBe(128);
 		expect(opts.maxRetries).toBe(0);
-		expect(opts.samplingParams).toEqual({
+		expect(opts.samplingParams).toBeUndefined();
+		const onPayload = opts.onPayload as (payload: unknown, model?: unknown) => unknown;
+		expect(typeof onPayload).toBe("function");
+		expect(onPayload({ model: "qwen4-35b-a3b-ud-iq3_xxs", messages: [] }, model)).toEqual({
+			model: "qwen4-35b-a3b-ud-iq3_xxs",
+			messages: [],
 			enable_thinking: false,
 			chat_template_kwargs: { enable_thinking: false },
 		});
@@ -71,6 +76,47 @@ describe("P0-6: teacher runner disables thinking for short judgment calls", () =
 		expect(opts.reasoning).toBeUndefined();
 		expect(opts.maxTokens).toBe(128);
 		expect(opts.samplingParams).toBeUndefined();
+	});
+});
+
+describe("P0-6: teacher runner cloud provider 400 safety", () => {
+	it("does not inject unknown thinking fields on cloud DeepSeek / Groq / Anthropic models (prevents HTTP 400)", async () => {
+		for (const cloudModel of [
+			{
+				provider: "deepseek",
+				id: "deepseek-reasoner",
+				api: "openai-completions",
+				baseUrl: "https://api.deepseek.com",
+			},
+			{
+				provider: "groq",
+				id: "qwen-qwq-32b",
+				api: "openai-completions",
+				baseUrl: "https://api.groq.com/openai/v1",
+			},
+			{
+				provider: "anthropic",
+				id: "claude-sonnet-4-5",
+				api: "anthropic-messages",
+			},
+		]) {
+			const { runtime, completeSimple } = makeFakeRuntime();
+			const runner = createTeacherRunner({
+				getActiveModel: () => cloudModel as unknown as RuntimeModel,
+				getModelRuntime: async () => runtime,
+				timeoutMs: 2_000,
+			});
+			await runner({ prompt: "Judge this turn", maxTokens: 128 });
+			const opts = (completeSimple.mock.calls[0] as unknown[])[2] as Record<string, unknown>;
+			expect(Object.hasOwn(opts, "reasoning"), cloudModel.provider).toBe(true);
+			expect(opts.reasoning, cloudModel.provider).toBeUndefined();
+			expect(opts.samplingParams, cloudModel.provider).toBeUndefined();
+			const onPayload = opts.onPayload as ((payload: unknown, model?: unknown) => unknown) | undefined;
+			expect(
+				onPayload?.({ model: cloudModel.id, messages: [] }, cloudModel),
+				cloudModel.provider,
+			).toBeUndefined();
+		}
 	});
 });
 

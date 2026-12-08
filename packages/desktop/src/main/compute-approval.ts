@@ -1,5 +1,6 @@
 import { BrowserWindow } from "electron";
 import { showHostPromptSheet } from "./host-prompt/window-sheets";
+import { getAppWindows } from "./window";
 
 /** 远程操作的名称（确认窗标题） */
 const LABELS: Record<string, string> = {
@@ -26,7 +27,7 @@ export interface ComputeOperation {
 export async function authorizeComputeOperation(operation: ComputeOperation): Promise<void> {
 	if (operation.hostId === "local") return;
 	const target = operation.hostId ?? operation.jobId ?? "selected host";
-	const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	const window = BrowserWindow.getFocusedWindow() ?? getAppWindows()[0];
 	const approved = window
 		? await showHostPromptSheet(window, {
 				kind: "确认远程操作",

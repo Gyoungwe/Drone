@@ -5,6 +5,7 @@ import type {
 } from "../session-engine/one-shot-text";
 import { resolveDefaultMainModel } from "../session-engine/one-shot-text";
 import type { ModelRuntime } from "../session-engine/sdk";
+import { disableThinkingOptions, type ThinkingModelLike } from "../settings/provider-probe-error";
 import { TEACHER_MAX_TOKENS, type TeacherModelRunner } from "./teacher-judge";
 
 export const DEFAULT_TEACHER_TIMEOUT_MS = 10_000;
@@ -27,23 +28,6 @@ export interface TeacherRunnerFactoryDeps {
 const TEACHER_SYSTEM_PROMPT =
 	"You are a concise structured decision judge. Output ONLY valid compact JSON matching the requested schema.";
 
-const LOCAL_OPENAI_PROVIDER_RE = /^(?:strata|ollama|local|lmstudio|vllm|llamacpp)$/i;
-const THINKING_OPENAI_MODEL_RE = /(?:^|[/:\-_.\s])(?:qwen|deepseek|glm|strata)(?:[0-9]|$|[/:\-_.\s])/i;
-const PRIVATE_HOST_RE =
-	/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)(?::\d+)?(?:\/|$)/i;
-
-function shouldDisableOpenAiThinkingParams(model: OneShotRuntimeModel): boolean {
-	const rec = model as { api?: unknown; provider?: unknown; id?: unknown; baseUrl?: unknown };
-	const api = typeof rec.api === "string" ? rec.api : undefined;
-	if (api && api !== "openai-completions") return false;
-	const provider = typeof rec.provider === "string" ? rec.provider : "";
-	const id = typeof rec.id === "string" ? rec.id : "";
-	const baseUrl = typeof rec.baseUrl === "string" ? rec.baseUrl : "";
-	if (LOCAL_OPENAI_PROVIDER_RE.test(provider)) return true;
-	if (PRIVATE_HOST_RE.test(baseUrl)) return true;
-	return provider !== "openai" && THINKING_OPENAI_MODEL_RE.test(id);
-}
-
 /**
  * Executes a bounded one-shot completion with thinking explicitly disabled so short `<=128` token
  * teacher calls never burn their entire output budget inside `<think>` blocks.
@@ -62,9 +46,6 @@ async function runTeacherOneShot(
 			resolve(undefined);
 		}, timeoutMs);
 	});
-	const samplingParams = shouldDisableOpenAiThinkingParams(req.model)
-		? { enable_thinking: false, chat_template_kwargs: { enable_thinking: false } }
-		: undefined;
 	const completion = Promise.resolve()
 		.then(() =>
 			runtime.completeSimple(
@@ -78,8 +59,7 @@ async function runTeacherOneShot(
 					maxRetries: 0,
 					signal: controller.signal,
 					timeoutMs,
-					reasoning: undefined,
-					...(samplingParams ? { samplingParams } : {}),
+					...disableThinkingOptions(req.model as ThinkingModelLike),
 				},
 			),
 		)

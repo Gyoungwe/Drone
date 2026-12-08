@@ -8,6 +8,7 @@ import type {
 	RenderedPdfPageImage,
 } from "@drone/backend";
 import { BrowserWindow, ipcMain } from "electron";
+import { markHelperWindow } from "./window";
 
 export const PDF_RENDER_JOB_CHANNEL = "drone:pdf-render:job";
 export const PDF_RENDER_RESULT_CHANNEL = "drone:pdf-render:result";
@@ -67,6 +68,7 @@ interface InFlightJob {
 
 export interface ElectronPdfPageRendererHandle {
 	readonly renderPdfPages: PdfPageRenderer;
+	ownsWebContents(webContentsId: number): boolean;
 	dispose(): void;
 }
 
@@ -200,6 +202,7 @@ class ElectronPdfPageRenderer {
 		if (this.win && !this.win.isDestroyed() && this.readyPromise) return this.readyPromise;
 		this.attachIpc();
 		const win = this.createWindow(buildWindowOptions(this.preloadPath));
+		markHelperWindow(win);
 		this.win = win;
 		win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 		const blockNav = (event: { preventDefault(): void }): void => event.preventDefault();
@@ -223,17 +226,38 @@ class ElectronPdfPageRenderer {
 		return this.readyPromise;
 	}
 
+	private async waitForReady(timeoutMs: number): Promise<HiddenRenderWindowLike> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => {
+				const reason = `PDF render window failed to become ready within ${timeoutMs}ms (timed out)`;
+				this.resetWindowState(reason);
+				reject(new Error(reason));
+			}, timeoutMs);
+		});
+		try {
+			return await Promise.race([this.ensureWindow(), timeout]);
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	}
+
 	private async executeOne(params: PdfPageRenderParams): Promise<PdfPageRenderOutput> {
+		const deadlineAt = Date.now() + params.timeoutMs;
 		const bytes = await this.readPdfBytes(params.path);
-		const win = await this.ensureWindow();
+		const readyBudget = Math.max(1, deadlineAt - Date.now());
+		const win = await this.waitForReady(readyBudget);
+		if (win.isDestroyed() || this.win !== win) {
+			throw new Error("PDF render window closed before job dispatch");
+		}
+		const remainingMs = Math.max(1, deadlineAt - Date.now());
 		const jobId = randomUUID();
 		return await new Promise<PdfPageRenderOutput>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				if (this.inFlight?.jobId === jobId) {
-					this.inFlight = null;
-					reject(new Error(`PDF page render timed out after ${params.timeoutMs}ms`));
+					this.resetWindowState(`PDF page render timed out after ${params.timeoutMs}ms`);
 				}
-			}, params.timeoutMs);
+			}, remainingMs);
 			this.inFlight = {
 				jobId,
 				resolve: (output) => {
@@ -255,6 +279,10 @@ class ElectronPdfPageRenderer {
 				quality: params.quality,
 			});
 		});
+	}
+
+	ownsWebContents(webContentsId: number): boolean {
+		return Boolean(this.win && !this.win.isDestroyed() && this.win.webContents.id === webContentsId);
 	}
 
 	readonly renderPdfPages: PdfPageRenderer = (params) => {
@@ -294,6 +322,7 @@ export function createElectronPdfPageRenderer(
 	const renderer = new ElectronPdfPageRenderer(options);
 	return {
 		renderPdfPages: renderer.renderPdfPages,
+		ownsWebContents: (webContentsId: number) => renderer.ownsWebContents(webContentsId),
 		dispose: () => renderer.dispose(),
 	};
 }
