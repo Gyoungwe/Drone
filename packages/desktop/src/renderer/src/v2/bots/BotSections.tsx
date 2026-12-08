@@ -52,18 +52,26 @@ export function BasicsSection({
 						hint={t("bots.v2.nameRoleHint")}
 						control={
 							<span className="v2-bot-fields">
-								<input
-									className="v2-bot-input"
-									aria-label={t("bots.v2.nameLabel")}
-									disabled={readOnly}
-									{...nameProps(name)}
-								/>
-								<input
-									className="v2-bot-input is-wide"
-									aria-label={t("bots.v2.roleLabel")}
-									disabled={readOnly}
-									{...nameProps(role)}
-								/>
+								<label className="v2-bot-field">
+									<span className="v2-bot-form-label">{t("bots.v2.nameLabel")}</span>
+									<input
+										className="v2-bot-input"
+										aria-label={t("bots.v2.nameLabel")}
+										placeholder={t("bots.v2.namePlaceholder")}
+										disabled={readOnly}
+										{...nameProps(name)}
+									/>
+								</label>
+								<label className="v2-bot-field">
+									<span className="v2-bot-form-label">{t("bots.v2.roleLabel")}</span>
+									<input
+										className="v2-bot-input is-wide"
+										aria-label={t("bots.v2.roleLabel")}
+										placeholder={t("bots.v2.rolePlaceholder")}
+										disabled={readOnly}
+										{...nameProps(role)}
+									/>
+								</label>
 							</span>
 						}
 					/>

@@ -25,7 +25,7 @@ export const enSettings: typeof zhSettings = {
 	v2: {
 		title: "Settings",
 		subtitle: "Appearance and models",
-		footer: "Monochrome v2",
+		footer: "Drone",
 		tab: { appearance: "Appearance", providers: "Model providers", mobile: "Mobile Link", about: "About" },
 		moved: "“{name}” moved to Skills & connections, which V2 has not built yet; showing Appearance for now.",
 		saved: "Settings updated",
@@ -72,6 +72,7 @@ export const enSettings: typeof zhSettings = {
 				"Used for inline selection translation in Literature and Knowledge readers; unset falls back to the light summary or primary model",
 			translationAuto: "Auto (summary / primary model)",
 			noModels: "No models yet; configure a provider below first",
+			configureFirst: "Configure a model provider first",
 			endpointsGroup: "Add model provider",
 			storagePathBefore: "Config saved in ",
 			storagePathMiddle: "; credentials in ",

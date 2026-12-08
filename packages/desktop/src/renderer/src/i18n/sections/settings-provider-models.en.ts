@@ -42,8 +42,8 @@ export const enSettingsProviderModels = {
 	reset: "Restore defaults",
 	saved: "Model settings saved",
 	decisionModel: {
-		title: "Jev Decision Model (TypeSafe System One)",
-		hint: "Only a TypeSafe API key is needed; the official endpoint and latest model (jev-latest) are managed automatically.",
+		title: "Smart Routing Decision Model (Jev)",
+		hint: "Only a Jev API key is needed; the official endpoint and latest model are managed automatically.",
 		statusEnabled: "Enabled · {model} · {active}/{total} on",
 		statusNoKey: "No API key",
 		statusOff: "Disabled",

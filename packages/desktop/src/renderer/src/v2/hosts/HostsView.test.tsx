@@ -123,6 +123,8 @@ describe("V2 hosts page", () => {
 		]);
 		await waitFor(() => expect(screen.getAllByTestId("v2-host-gauge")).toHaveLength(3));
 		expect(screen.getByText("44%")).toBeTruthy();
+		const diskGauge = screen.getAllByTestId("v2-host-gauge").find((el) => el.dataset.gauge === "disk");
+		expect(diskGauge?.classList.contains("is-wide")).toBe(true);
 	});
 
 	it("shows a remote host's endpoint and probed specs, and removes it only after confirming", async () => {
@@ -185,6 +187,16 @@ describe("V2 hosts page", () => {
 });
 
 describe("V2 hosts doctor & pipeline drawer", () => {
+	it("renders gauge and doctor skeletons while probing local environment", () => {
+		vi.stubGlobal("pi", {
+			hostEnvironment: vi.fn(() => new Promise(() => undefined)),
+			bootstrapBioEnv,
+			listSshConfig: vi.fn(async () => []),
+		});
+		render(<HostsView />);
+		expect(screen.getAllByTestId("v2-host-gauge-skeleton")).toHaveLength(3);
+		expect(screen.getByTestId("v2-doc-skeleton")).toBeTruthy();
+	});
 	it("renders EnvironmentDoctorCard and bootstraps isolated ~/.drone/envs after confirm", async () => {
 		render(<HostsView />);
 		const doctor = await screen.findByTestId("v2-env-doctor");

@@ -24,7 +24,14 @@ export function BotPicker({
 	const t = useT();
 	return (
 		<fieldset className="v2-sch-bots">
-			<legend className="v2-cap-label">{t("schedule.v2.editor.bot")}</legend>
+			<legend className="v2-cap-label">
+				<span className="v2-sch-label-text">
+					{t("schedule.v2.editor.bot")}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
+			</legend>
 			{bots.map((bot) => (
 				<button
 					key={bot.id}
@@ -63,10 +70,16 @@ export function RhythmFields({ entry, onChange }: { entry: BotScheduleEntry; onC
 			</div>
 			<div className="v2-sch-form-grid">
 				<label className="v2-cap-label">
-					{entry.frequency === "hourly" ? t("schedule.v2.editor.startTime") : t("schedule.v2.editor.time")}
+					<span className="v2-sch-label-text">
+						{entry.frequency === "hourly" ? t("schedule.v2.editor.startTime") : t("schedule.v2.editor.time")}
+						<span className="v2-sch-req" aria-hidden="true">
+							*
+						</span>
+					</span>
 					<input
 						type="time"
 						className="v2-cap-field tabular-nums"
+						required
 						value={entry.time}
 						onChange={(e) => onChange({ time: e.target.value })}
 					/>
@@ -102,7 +115,14 @@ export function RhythmFields({ entry, onChange }: { entry: BotScheduleEntry; onC
 			</div>
 			{entry.frequency === "weekly" && (
 				<fieldset className="v2-sch-days">
-					<legend className="v2-cap-label">{t("schedule.v2.editor.weekdays")}</legend>
+					<legend className="v2-cap-label">
+						<span className="v2-sch-label-text">
+							{t("schedule.v2.editor.weekdays")}
+							<span className="v2-sch-req" aria-hidden="true">
+								*
+							</span>
+						</span>
+					</legend>
 					{BOT_WEEKDAYS.map((day) => (
 						<button
 							key={day}

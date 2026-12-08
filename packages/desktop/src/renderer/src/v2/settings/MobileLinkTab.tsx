@@ -28,9 +28,11 @@ function computeSecondsLeft(expiresAt: number | null, fallback: number): number 
 
 function ChannelsSection({
 	channels,
+	disabled,
 	onToggle,
 }: {
 	channels: MobileLinkChannels;
+	disabled: boolean;
 	onToggle: (key: keyof MobileLinkChannels, value: boolean, label: string) => void;
 }) {
 	const t = useT();
@@ -45,6 +47,7 @@ function ChannelsSection({
 						<Switch
 							id="v2-mlink-lan"
 							checked={channels.lan}
+							disabled={disabled}
 							onCheckedChange={(next) => onToggle("lan", next, t("mobileV2.settings.lanTitle"))}
 						/>
 					}
@@ -56,6 +59,7 @@ function ChannelsSection({
 						<Switch
 							id="v2-mlink-tailscale"
 							checked={channels.tailscale}
+							disabled={disabled}
 							onCheckedChange={(next) => onToggle("tailscale", next, t("mobileV2.settings.tailscaleTitle"))}
 						/>
 					}
@@ -67,6 +71,7 @@ function ChannelsSection({
 						<Switch
 							id="v2-mlink-cloudflare"
 							checked={channels.cloudflareTunnel}
+							disabled={disabled}
 							onCheckedChange={(next) =>
 								onToggle("cloudflareTunnel", next, t("mobileV2.settings.cloudflareTitle"))
 							}
@@ -219,10 +224,12 @@ function useMobileLinkController() {
 }
 
 function MobileLinkHeader({
+	enabled,
 	forcedPreview,
 	onRefreshOtp,
 	onTogglePreview,
 }: {
+	enabled: boolean;
 	forcedPreview: boolean;
 	onRefreshOtp: () => void;
 	onTogglePreview: () => void;
@@ -235,7 +242,7 @@ function MobileLinkHeader({
 				<p className="v2-cap-sub">{t("mobileV2.settings.description")}</p>
 			</div>
 			<div className="v2-cap-head-actions">
-				<V2Button size="sm" data-testid="v2-mlink-refresh-otp" onClick={onRefreshOtp}>
+				<V2Button size="sm" disabled={!enabled} data-testid="v2-mlink-refresh-otp" onClick={onRefreshOtp}>
 					{t("mobileV2.settings.refreshOtp")}
 				</V2Button>
 				<V2Button variant="primary" size="sm" data-testid="v2-mlink-preview-mobile" onClick={onTogglePreview}>
@@ -278,6 +285,7 @@ export function MobileLinkView() {
 			<div className="v2-cap-view" data-testid="v2-settings-mobile">
 				<div className="v2-cap-col v2-mlink-col">
 					<MobileLinkHeader
+						enabled={ctrl.enabled}
 						forcedPreview={forcedPreview}
 						onRefreshOtp={ctrl.refreshOtp}
 						onTogglePreview={toggleMobilePreview}
@@ -298,15 +306,28 @@ export function MobileLinkView() {
 							}
 						/>
 					</Rows>
-					<PairingStrip
-						enabled={ctrl.enabled}
-						otp={ctrl.otp}
-						pairUrl={ctrl.pairUrl}
-						secondsLeft={ctrl.secondsLeft}
-						urls={ctrl.hostState?.urls ?? null}
-					/>
+					{!ctrl.enabled && (
+						<p className="v2-mlink-off-hint" role="status" data-testid="v2-mlink-off-hint">
+							{t("mobileV2.settings.enableRequiredHint")}
+						</p>
+					)}
+					<div
+						className={ctrl.enabled ? undefined : "v2-mlink-disabled-block"}
+						inert={!ctrl.enabled}
+						aria-disabled={!ctrl.enabled}
+						data-testid="v2-mlink-pairing-guard"
+					>
+						<PairingStrip
+							enabled={ctrl.enabled}
+							otp={ctrl.otp}
+							pairUrl={ctrl.pairUrl}
+							secondsLeft={ctrl.secondsLeft}
+							urls={ctrl.hostState?.urls ?? null}
+						/>
+					</div>
 					<ChannelsSection
 						channels={ctrl.channels}
+						disabled={!ctrl.enabled}
 						onToggle={(key, value, label) => ctrl.applyPrefs({ channels: { [key]: value } }, label)}
 					/>
 					<GateSection

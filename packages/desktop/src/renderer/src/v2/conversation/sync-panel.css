@@ -444,7 +444,7 @@ button.v2-tile-row:hover {
 	flex: none;
 	place-items: center;
 	overflow: hidden;
-	border-radius: 6px;
+	border-radius: var(--radius-sm);
 	background: var(--color-hover);
 	color: var(--color-ink-dim);
 }
@@ -685,7 +685,7 @@ button.v2-tile-row:hover {
 	gap: var(--space-2);
 	padding: var(--space-3);
 	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
+	border-radius: var(--radius-lg);
 	background: var(--color-surface);
 }
 .v2-chain-brief-head {
@@ -776,7 +776,7 @@ button.v2-tile-row:hover {
 .v2-chain-tool-pill {
 	padding: 1px 6px;
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-sm);
 	font: 500 10.5px / 16px var(--v2-font-mono, ui-monospace, monospace);
 	color: var(--color-ink-dim);
 }

@@ -355,6 +355,7 @@
 
 - **桌面端全尺寸左中右同图层挤压与三轨拖拽（T806a，`WorkbenchShell`、`WorkbenchNav`、`ResizableRail`、`useHorizontalResize`）**：
   - `WorkbenchShell` 在桌面端（`>=640px`）恒为 `data-mode="embedded"` 静态 flex 同平面挤压，彻底移除桌面端右栏浮层抽屉，仅 `<640px` 移动端保留抽屉；`WorkbenchNav`、`ResizableRail`（`38vw` 上限动态钳制）与 `WorkbenchShell` 右栏统一复用 `useHorizontalResize` 实现三道分栏指针拖拽调宽与视口重钳制。
+  - **无页头壳层避让契约（T883 Opus 复核）**：`.v2-shell.is-headless.has-side:not(.is-side-open)` 暴露 `--v2-shell-toggle-gutter`（桌面 `44px` / 移动 `56px`），页内首行（`.v2-kn-head`、`.v2-cap-head`、`.v2-proj-switcher`）以 `padding-inline-end: var(--v2-shell-toggle-gutter, 0px)` 让位浮动开关；新无页头页面同样消费该变量，禁止写死 `44px`。窄窗（`<1040px`）右栏不经开关展开（受控 `sideOpen` 由 false→true，或宽窗缩窄）时与开关同语义收起左导航（#186）。`PopoverCard` 关闭态由原语 `.v2-popover-card[popover]:not(:popover-open) { display: none }` 硬隔离，消费者 `display` 只写在 `:popover-open` 下；触发器优先用原生 `popoverTarget`。
 - **提供商内联模型测试/配置面板与上游同步（T806c，`v2/settings/ModelInlinePanel.tsx`、`ProviderModelPicker`、`stores/settings.ts`）**：
   - `ModelInlinePanel` 平铺于 `.v2-pm-chips` 正下方，承接单模型与已选模型批量连通测试、`Switch` 图片输入模型开关、`Segmented`/自定义输入上下文窗口覆写，彻底移除 `ModelConfigPopover` 弹出子窗与 `ModelRowsEditor`。
   - `useSettingsStore.syncProviderModels` 对接 `SettingsContract.syncProviderModels`（主帧守卫 IPC → `provider-model-sync.ts`）一键同步上游模型列表并保留现有启用与覆写偏好。

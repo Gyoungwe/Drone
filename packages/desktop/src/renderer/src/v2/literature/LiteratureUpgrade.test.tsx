@@ -77,6 +77,7 @@ describe("T839b Mark #15 topbar tools, Morandi annotations, 译/全 linkage & 1:
 		});
 		render(<LiteratureView />);
 		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
+		expect(screen.getByTestId("lit-more-btn")).toBeTruthy();
 
 		fireEvent.click(screen.getByTestId("lit-tool-annotate"));
 		expect(screen.getByTestId("lit-annotate-popover")).toBeTruthy();

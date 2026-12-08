@@ -12,7 +12,10 @@ vi.mock("../../plugins/slots", () => ({ UI_SLOTS: {} }));
 vi.mock("./AssistantMessage", () => ({ AssistantMessage: () => <div data-testid="assistant-message" /> }));
 vi.mock("./ErrorNote", () => ({ ErrorNote: () => null }));
 vi.mock("./ImagePreview", () => ({ ImagePreviewOverlay: () => null, imageSrc: () => "" }));
-vi.mock("./message-actions", () => ({ CopyButton: () => null, ForkButton: () => null }));
+vi.mock("./message-actions", () => ({
+	CopyButton: () => <button type="button" data-testid="copy-action" />,
+	ForkButton: () => <button type="button" data-testid="fork-action" />,
+}));
 vi.mock("./SystemMessage", () => ({ SystemMessage: () => null }));
 vi.mock("./UserMessage", () => ({ UserMessage: () => null }));
 
@@ -44,4 +47,22 @@ it("does not leave an empty host-status placeholder without a UI contribution", 
 			createElement(MessageItem, { message: { ...message, text: "Ordinary status body" } }),
 		),
 	).toContain('data-testid="assistant-message"');
+});
+
+it("omits CopyButton while keeping ForkButton when showCopyAction is false", () => {
+	const message: UIMessage = {
+		kind: "assistant",
+		id: "reply-1",
+		timestamp: 1,
+		text: "Final answer",
+		thinking: "",
+		tools: [],
+	};
+	const withCopy = renderToStaticMarkup(createElement(MessageItem, { message }));
+	expect(withCopy).toContain('data-testid="copy-action"');
+	expect(withCopy).toContain('data-testid="fork-action"');
+
+	const withoutCopy = renderToStaticMarkup(createElement(MessageItem, { message, showCopyAction: false }));
+	expect(withoutCopy).not.toContain('data-testid="copy-action"');
+	expect(withoutCopy).toContain('data-testid="fork-action"');
 });

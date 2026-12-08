@@ -100,7 +100,8 @@ function ComposerActions({ c, submitLabel }: { c: ComposerController; submitLabe
 				<button
 					type="button"
 					className="v2-submit"
-					disabled={c.readOnly || !c.hasContent || c.send.sending}
+					disabled={c.readOnly || c.noModel || !c.hasContent || c.send.sending}
+					title={c.noModel ? t("composer.noModelHint") : undefined}
 					onClick={() => (c.noModel ? openSettings("models") : void c.send.handleSend())}
 					data-testid="composer-send"
 				>

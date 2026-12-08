@@ -73,6 +73,10 @@ function renderWithheld(message: UIMessage) {
 	return kind ? <WithheldNote kind={kind} /> : undefined;
 }
 
+function renderDeliveries(files: DeliveredFile[], sid: string | null) {
+	return <DeliverablesSection files={files} sessionId={sid} confirmTrash={askTrashConfirm} />;
+}
+
 function ConversationHeader({
 	state,
 	projectLabel,
@@ -141,10 +145,6 @@ export function ConversationBlock() {
 		);
 	};
 
-	const renderDeliveries = (files: DeliveredFile[], sid: string | null) => (
-		<DeliverablesSection files={files} sessionId={sid} confirmTrash={askTrashConfirm} />
-	);
-
 	return (
 		<WorkbenchShell
 			testId="v2-conversation"
@@ -183,6 +183,7 @@ export function ConversationBlock() {
 							);
 						}}
 						confirmTrash={askTrashConfirm}
+						showCopyAction={false}
 					/>
 				</div>
 				<div className="v2-convo-foot">

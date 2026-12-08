@@ -150,15 +150,15 @@ async function testRecommendedMcpSync() {
 	vi.stubGlobal("pi", pi);
 
 	render(<SkillsView />);
-	fireEvent.click(screen.getByRole("button", { name: /推荐目录/ }));
+	fireEvent.click(screen.getByRole("tab", { name: /推荐目录/ }));
 	const biomcpTitle = await screen.findByText(/BioMCP（生物医学变异与临床检索）/);
 	const installBtn = biomcpTitle.closest(".v2-cap-item")?.querySelector("button");
 	expect(installBtn).not.toBeNull();
 	if (installBtn) fireEvent.click(installBtn);
 
 	await waitFor(() => expect(addMcpPreset).toHaveBeenCalledWith("biomcp"));
-	fireEvent.click(screen.getByRole("button", { name: /已安装/ }));
-	fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
+	fireEvent.click(screen.getByRole("tab", { name: /已安装/ }));
+	fireEvent.click(screen.getByRole("radio", { name: /^MCP/ }));
 
 	const installedCard = await screen.findByTestId("v2-cap-mcp:biomcp");
 	expect(installedCard.textContent).toContain("biomcp");
@@ -187,7 +187,7 @@ async function testDraftNullCwdMcpEvent() {
 	});
 
 	await waitFor(() => expect(getMcpConfig).toHaveBeenCalledTimes(2));
-	fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
+	fireEvent.click(screen.getByRole("radio", { name: /^MCP/ }));
 	const installedCard = await screen.findByTestId("v2-cap-mcp:biomcp");
 	expect(installedCard.textContent).toContain("BioMCP（生物医学变异与临床检索）");
 	expect(installedCard.textContent).toContain("5 个工具");
@@ -203,7 +203,7 @@ async function testCatalogPluginVisibility() {
 		await useCatalogStore.getState().installCatalogPackage("pi-lab-notes", "2.3.0");
 	});
 
-	fireEvent.click(screen.getByRole("tab", { name: /^插件/ }));
+	fireEvent.click(screen.getByRole("radio", { name: /^插件/ }));
 	const pluginCard = await screen.findByTestId("v2-cap-plugin:user:npm:pi-lab-notes@2.3.0");
 	expect(pluginCard.textContent).toContain("pi-lab-notes");
 }
@@ -261,7 +261,7 @@ async function testQueuedMcpSyncAndUnmountCleanup() {
 	releaseFirst();
 
 	await waitFor(() => expect(pi.getMcpConfig).toHaveBeenCalledTimes(3));
-	fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
+	fireEvent.click(screen.getByRole("radio", { name: /^MCP/ }));
 	expect(await screen.findByTestId("v2-cap-mcp:pubmed")).toBeTruthy();
 
 	view.unmount();

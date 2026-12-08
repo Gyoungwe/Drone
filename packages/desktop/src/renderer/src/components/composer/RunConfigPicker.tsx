@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { clampThinkingLevel, THINKING_LEVELS } from "../../lib/thinking";
 import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
+import { useSettingsStore } from "../../stores/settings";
+import { modelSupportsThinking, resolveModelDisplay } from "../../v2/composer-menus";
 import { MODEL_PICKER_FOCUS_EVENT } from "../../v2/conversation/BiosafetyFallbackBanner";
-import { ActionChip } from "../../v2/primitives";
+import { ActionChip, PopoverCard, V2Button } from "../../v2/primitives";
 import { WarningIcon } from "../icons";
 import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
@@ -82,17 +84,57 @@ function useRunConfigSummary() {
 	const activeSession = useSessionsStore(selectActiveSession);
 	const fullAccess = useSessionsStore((s) => s.permissionModes[s.activeSessionId ?? ""] === "fullAccess");
 	const effective = activeSession?.model ?? currentModel;
-	const model = effective
-		? models.find((m) => m.provider === effective.provider && m.id === effective.modelId)
-		: null;
-	const modelLabel =
-		model?.label ?? (effective ? `${effective.provider}/${effective.modelId}` : t("composer.modelDefault"));
+	const { model, label: modelLabel, missing } = resolveModelDisplay(effective, models, t);
+	const showThinking = !missing && modelSupportsThinking(model);
 	const supported = model?.thinkingLevels?.length ? model.thinkingLevels : [...THINKING_LEVELS];
 	const level = clampThinkingLevel(activeSession?.thinkingLevel ?? globalThinking, supported);
 	const levelText = (THINKING_LEVELS as readonly string[]).includes(level)
 		? t(`thinkingLevels.${level as (typeof THINKING_LEVELS)[number]}`)
 		: level;
-	return { modelLabel, levelText, fullAccess };
+	return { modelLabel, levelText, showThinking, missing, hasModels: models.length > 0, fullAccess };
+}
+
+function NoModelsGuidePopover({
+	open,
+	onOpenChange,
+	anchorName,
+	openDown,
+}: {
+	open: boolean;
+	onOpenChange: (v: boolean) => void;
+	anchorName: string;
+	openDown: boolean;
+}) {
+	const t = useT();
+	return (
+		<PopoverCard
+			open={open}
+			onOpenChange={onOpenChange}
+			anchorName={anchorName}
+			placement={openDown ? "bottom-end" : "top-end"}
+			ariaLabel={t("composer.noModelPopoverTitle")}
+			className="w-64"
+			testId="run-config-empty-popover"
+		>
+			<div className="flex flex-col gap-2">
+				<p className="m-0 text-xs font-medium text-ink">{t("composer.noModelPopoverTitle")}</p>
+				<p className="m-0 text-xs leading-relaxed text-ink-dim">{t("composer.noModelPopoverBody")}</p>
+				<div className="flex justify-end pt-1">
+					<V2Button
+						size="xs"
+						variant="primary"
+						data-testid="run-config-configure-btn"
+						onClick={() => {
+							onOpenChange(false);
+							useSettingsStore.getState().openWith("models");
+						}}
+					>
+						{t("composer.goToSettings")}
+					</V2Button>
+				</div>
+			</div>
+		</PopoverCard>
+	);
 }
 
 /**
@@ -105,7 +147,8 @@ export function RunConfigPicker() {
 	const [openDown, setOpenDown] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
 	const menuId = useId();
-	const { modelLabel, levelText, fullAccess } = useRunConfigSummary();
+	const anchorName = `--run-config-${menuId.replaceAll(/[^a-zA-Z0-9_-]/g, "")}`;
+	const { modelLabel, levelText, showThinking, missing, hasModels, fullAccess } = useRunConfigSummary();
 
 	useDismissOnOutside(open, ref, setOpen);
 	useModelPickerFocus(ref, setOpenDown, setOpen);
@@ -119,35 +162,52 @@ export function RunConfigPicker() {
 		});
 	};
 
+	const chipIcon = fullAccess ? (
+		<WarningIcon size={12} className="shrink-0 text-warn" aria-label={t("composer.permissionFullAccess")} />
+	) : missing ? (
+		<span
+			className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
+			aria-hidden="true"
+			data-testid="run-config-model-warn"
+		/>
+	) : undefined;
+
 	return (
 		<div ref={ref} className="relative flex min-w-0 items-center gap-1" data-testid="run-config-picker">
 			<ActionChip
 				className="max-w-[260px]"
+				style={{ anchorName } as CSSProperties}
 				active={open}
 				onClick={toggle}
 				aria-expanded={open}
-				aria-controls={menuId}
-				aria-haspopup="menu"
+				aria-controls={hasModels ? menuId : undefined}
+				aria-haspopup={hasModels ? "menu" : "dialog"}
 				title={t("composer.modelGroupHint")}
-				icon={
-					fullAccess ? (
-						<WarningIcon
-							size={12}
-							className="shrink-0 text-warn"
-							aria-label={t("composer.permissionFullAccess")}
-						/>
-					) : undefined
-				}
+				icon={chipIcon}
 				label={
 					<>
 						<span className="truncate text-ink-2">{modelLabel}</span>
-						<span aria-hidden="true">·</span>
-						<span className="shrink-0">{levelText}</span>
+						{showThinking && (
+							<>
+								<span aria-hidden="true">·</span>
+								<span className="shrink-0">{levelText}</span>
+							</>
+						)}
 					</>
 				}
 				caret
 			/>
-			{open && <RunConfigMenu menuId={menuId} openDown={openDown} />}
+			{open &&
+				(hasModels ? (
+					<RunConfigMenu menuId={menuId} openDown={openDown} />
+				) : (
+					<NoModelsGuidePopover
+						open={open}
+						onOpenChange={setOpen}
+						anchorName={anchorName}
+						openDown={openDown}
+					/>
+				))}
 		</div>
 	);
 }

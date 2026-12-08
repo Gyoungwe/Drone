@@ -11,6 +11,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { MobileSidebarDrawer } from "./MobileSidebarDrawer";
+import { MobileTabBar } from "./MobileTabBar";
 import { MobileTopBar } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
 
@@ -119,9 +120,33 @@ describe("MobileSidebarDrawer", () => {
 
 		fireEvent.click(screen.getByTestId("v2-m-drawer-nav-literature"));
 		expect(useUiStore.getState().view).toBe("literature");
-		expect(useMobileNavStore.getState().tab).toBe("chat");
+		expect(useMobileNavStore.getState().tab).toBeNull();
 		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
 		expect(screen.getByTestId("v2-mobile-topbar").textContent).toContain("文献阅读");
+	});
+
+	it("clears bottom tab highlight on non-tab views like Mobile Link and sets title/aria-label on topbar title", () => {
+		render(
+			<>
+				<MobileTopBar />
+				<MobileTabBar />
+				<MobileSidebarDrawer />
+			</>,
+		);
+
+		fireEvent.click(screen.getByTestId("v2-mobile-menu-btn"));
+		fireEvent.click(screen.getByTestId("v2-m-drawer-nav-mobile"));
+
+		expect(useUiStore.getState().view).toBe("mobile");
+		expect(useMobileNavStore.getState().tab).toBeNull();
+		const tabs = screen.getByTestId("v2-mobile-tabbar").querySelectorAll("button");
+		for (const tabBtn of tabs) {
+			expect(tabBtn.classList.contains("is-active")).toBe(false);
+			expect(tabBtn.getAttribute("aria-current")).toBeNull();
+		}
+		const topTitle = screen.getByTestId("v2-mobile-topbar").querySelector(".v2-m-topbar-title");
+		expect(topTitle?.getAttribute("title")).toBe("手机互联");
+		expect(topTitle?.getAttribute("aria-label")).toBe("手机互联");
 	});
 });
 

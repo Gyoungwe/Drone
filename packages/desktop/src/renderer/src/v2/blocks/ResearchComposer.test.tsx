@@ -76,19 +76,18 @@ describe("ResearchComposer actions", () => {
 		expect(screen.getByTestId("composer-send").textContent).not.toBe("开始研究");
 	});
 
-	it("sends through the shared controller, or opens model settings when no model is set", () => {
+	it("sends through the shared controller, and disables submit with a hint when no model is available", () => {
 		const c = controller();
 		fake.controller = c;
 		const { rerender } = render(<ResearchComposer />);
 		fireEvent.click(screen.getByTestId("composer-send"));
 		expect(c.send.handleSend).toHaveBeenCalledOnce();
 
-		const openWith = vi.fn();
-		useSettingsStore.setState({ openWith });
 		fake.controller = controller({ noModel: true });
 		rerender(<ResearchComposer />);
-		fireEvent.click(screen.getByTestId("composer-send"));
-		expect(openWith).toHaveBeenCalledWith("models");
+		const sendBtn = screen.getByTestId("composer-send") as HTMLButtonElement;
+		expect(sendBtn.disabled).toBe(true);
+		expect(sendBtn.title).toContain("模型");
 	});
 
 	it("the paperclip picks a local file and attaches it as an @ reference", async () => {

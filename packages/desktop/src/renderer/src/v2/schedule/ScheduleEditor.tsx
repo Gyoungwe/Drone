@@ -2,7 +2,7 @@ import { BOT_WEEKDAYS, type BotScheduleEntry, type BotSummary } from "@drone/sha
 import { useState } from "react";
 import { cleanSchedule, scheduleValid } from "../../components/bots/BotScheduleEditor";
 import { EditorialModal } from "../../components/ui/EditorialModal";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
 import { askConfirm } from "../confirm-store";
 import { BotPicker, RhythmFields, WhereFields } from "./ScheduleFields";
 import { removeSchedule, reportScheduleFailure, saveSchedule } from "./schedule-actions";
@@ -48,6 +48,79 @@ function useEditor(target: EditorTarget, bots: readonly BotSummary[], onClose: (
 	};
 }
 
+function editorDisabledReason(botId: string, entry: BotScheduleEntry, isEn: boolean): string | null {
+	const missing: string[] = [];
+	if (!botId) missing.push(isEn ? "bot" : "执行 Bot");
+	if (!entry.name.trim()) missing.push(isEn ? "schedule name" : "日程名称");
+	if (!entry.task.trim()) missing.push(isEn ? "task instructions" : "任务指令");
+	if (!/^\d{2}:\d{2}$/u.test(entry.time)) missing.push(isEn ? "trigger time" : "触发时间");
+	if (entry.frequency === "weekly" && !(entry.weekdays && entry.weekdays.length > 0)) {
+		missing.push(isEn ? "weekdays" : "执行星期");
+	}
+	if (missing.length === 0) return null;
+	return isEn ? `Please enter ${missing.join(", ")}` : `请填写${missing.join("与")}`;
+}
+
+function ScheduleEditorBody({
+	bots,
+	botId,
+	setBotId,
+	entry,
+	patch,
+	botName,
+}: {
+	bots: readonly BotSummary[];
+	botId: string;
+	setBotId: (id: string) => void;
+	entry: BotScheduleEntry;
+	patch: (next: Partial<BotScheduleEntry>) => void;
+	botName: string;
+}) {
+	const t = useT();
+	return (
+		<div className="v2-cap-form" data-testid="v2-schedule-editor">
+			<BotPicker bots={bots} value={botId} onChange={setBotId} />
+			<label className="v2-cap-label">
+				<span className="v2-sch-label-text">
+					{t("schedule.v2.editor.name")}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
+				<input
+					className="v2-cap-field is-plain"
+					required
+					aria-required="true"
+					value={entry.name}
+					maxLength={80}
+					placeholder={t("schedule.v2.editor.namePlaceholder")}
+					onChange={(e) => patch({ name: e.target.value })}
+				/>
+			</label>
+			<RhythmFields entry={entry} onChange={patch} />
+			<WhereFields entry={entry} onChange={patch} />
+			<label className="v2-cap-label">
+				<span className="v2-sch-label-text">
+					{t("schedule.v2.editor.task")}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
+				<textarea
+					className="v2-cap-field is-plain v2-sch-textarea"
+					required
+					aria-required="true"
+					value={entry.task}
+					maxLength={2000}
+					placeholder={t("schedule.v2.editor.taskPlaceholder")}
+					onChange={(e) => patch({ task: e.target.value })}
+				/>
+			</label>
+			{botName && <p className="v2-cap-note">{t("schedule.v2.editor.tools", { bot: botName })}</p>}
+		</div>
+	);
+}
+
 /** 新建 / 编辑日程（弹窗卡片模板）：执行 bot、名称、节奏、项目、要做的事；工具沿用该 bot 当前挂载的能力。 */
 export function ScheduleEditor({
 	target,
@@ -59,8 +132,10 @@ export function ScheduleEditor({
 	onClose: () => void;
 }) {
 	const t = useT();
+	const isEn = useI18nStore((s) => s.language === "en");
 	const ed = useEditor(target, bots, onClose);
 	const botName = bots.find((bot) => bot.id === ed.botId)?.name ?? "";
+	const disableReason = editorDisabledReason(ed.botId, ed.entry, isEn);
 	const remove = async () => {
 		const item = ed.original;
 		if (!item) return;
@@ -82,11 +157,30 @@ export function ScheduleEditor({
 			onClose={onClose}
 			onSubmit={ed.save}
 			footer={
-				ed.original && (
-					<button type="button" className="v2-cap-danger" disabled={ed.busy} onClick={() => void remove()}>
-						{t("schedule.v2.editor.remove")}
-					</button>
-				)
+				ed.original || (!ed.busy && disableReason) ? (
+					<>
+						{ed.original && (
+							<button
+								type="button"
+								className="v2-cap-danger"
+								disabled={ed.busy}
+								onClick={() => void remove()}
+							>
+								{t("schedule.v2.editor.remove")}
+							</button>
+						)}
+						{!ed.busy && disableReason && (
+							<span
+								className="v2-sch-submit-reason"
+								role="status"
+								aria-live="polite"
+								data-testid="v2-schedule-editor-reason"
+							>
+								{disableReason}
+							</span>
+						)}
+					</>
+				) : undefined
 			}
 			actions={[
 				{ label: t("common.cancel"), variant: "secondary", onClick: onClose },
@@ -99,32 +193,14 @@ export function ScheduleEditor({
 				},
 			]}
 		>
-			<div className="v2-cap-form" data-testid="v2-schedule-editor">
-				<BotPicker bots={bots} value={ed.botId} onChange={ed.setBotId} />
-				<label className="v2-cap-label">
-					{t("schedule.v2.editor.name")}
-					<input
-						className="v2-cap-field is-plain"
-						value={ed.entry.name}
-						maxLength={80}
-						placeholder={t("schedule.v2.editor.namePlaceholder")}
-						onChange={(e) => ed.patch({ name: e.target.value })}
-					/>
-				</label>
-				<RhythmFields entry={ed.entry} onChange={ed.patch} />
-				<WhereFields entry={ed.entry} onChange={ed.patch} />
-				<label className="v2-cap-label">
-					{t("schedule.v2.editor.task")}
-					<textarea
-						className="v2-cap-field is-plain v2-sch-textarea"
-						value={ed.entry.task}
-						maxLength={2000}
-						placeholder={t("schedule.v2.editor.taskPlaceholder")}
-						onChange={(e) => ed.patch({ task: e.target.value })}
-					/>
-				</label>
-				{botName && <p className="v2-cap-note">{t("schedule.v2.editor.tools", { bot: botName })}</p>}
-			</div>
+			<ScheduleEditorBody
+				bots={bots}
+				botId={ed.botId}
+				setBotId={ed.setBotId}
+				entry={ed.entry}
+				patch={ed.patch}
+				botName={botName}
+			/>
 		</EditorialModal>
 	);
 }

@@ -137,6 +137,9 @@
 	& .v2-shell-aside-head {
 		padding-inline-end: 52px;
 	}
+	& .v2-shell.is-headless.has-side:not(.is-side-open) {
+		--v2-shell-toggle-gutter: 56px;
+	}
 	& .v2-convo-list {
 		padding-block-end: 20px;
 	}
@@ -236,7 +239,8 @@
 			flex-wrap: nowrap;
 			overflow-x: auto;
 			scrollbar-width: none;
-			padding-block: 2px;
+			padding: 2px 8px;
+			mask-image: linear-gradient(to right, transparent, black 10px, black calc(100% - 10px), transparent);
 		}
 	}
 	& .v2-bot-rail-head {
@@ -245,15 +249,23 @@
 	}
 	& .v2-bot-item {
 		inline-size: auto;
+		max-inline-size: min(60vw, 240px);
 		min-block-size: 38px;
 		padding: 6px 10px;
 		border: 1px solid var(--color-border);
 		border-radius: 999px;
 		background: var(--color-surface);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		&.is-active {
 			border-color: var(--color-ink);
 			background: var(--color-hover);
 		}
+	}
+	& .v2-bot-item-text {
+		min-inline-size: 0;
+		overflow: hidden;
 	}
 	& .v2-bot-main {
 		min-inline-size: 0;
@@ -287,7 +299,7 @@
 		gap: 8px;
 	}
 	& .v2-proj-head > .min-w-0 {
-		flex: 1 1 220px;
+		flex: 0 1 auto;
 		min-inline-size: 0;
 	}
 	& .v2-proj-primary {

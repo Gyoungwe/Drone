@@ -3,6 +3,23 @@ import { useEffect, useRef } from "react";
 import { useI18nStore, useT } from "../../i18n";
 import { groupCommands, isSpecializedCommand } from "./slash-filter";
 
+const BUILTIN_DESC_KEYS = {
+	compact: "composer.slashBuiltin.compact",
+	name: "composer.slashBuiltin.name",
+	export: "composer.slashBuiltin.export",
+	settings: "composer.slashBuiltin.settings",
+} as const;
+
+type BuiltinCommandName = keyof typeof BUILTIN_DESC_KEYS;
+
+function resolveCommandDescription(command: SlashCommandInfo, t: ReturnType<typeof useT>): string {
+	if (!command.supported) return t("workflows.unavailable");
+	if (command.source === "builtin" && command.name in BUILTIN_DESC_KEYS) {
+		return t(BUILTIN_DESC_KEYS[command.name as BuiltinCommandName]);
+	}
+	return command.description;
+}
+
 /** 斜杠命令补全面板：纯展示，分组（内置/模板/skill/扩展），受控选中与回调由 Composer 驱动 */
 export function SlashMenu({
 	commands,
@@ -59,19 +76,6 @@ export function SlashMenu({
 			ref={listRef}
 			className="mb-2 max-h-64 overflow-y-auto rounded-lg border border-border bg-surface shadow-pop"
 		>
-			{!query && specializedCount > 0 && onToggleSpecialized && (
-				<button
-					type="button"
-					className="sticky top-0 z-10 w-full border-b border-border bg-surface px-3 py-2 text-left text-xs text-ink-dim hover:bg-hover"
-					aria-expanded={showSpecialized}
-					onMouseDown={(event) => event.preventDefault()}
-					onClick={onToggleSpecialized}
-				>
-					{t(showSpecialized ? "workflows.compact" : "workflows.advanced", {
-						count: specializedCount,
-					})}
-				</button>
-			)}
 			{groups.map((group) => (
 				<div key={group.source} data-command-group={group.source}>
 					<p className="px-3 pt-2 pb-1 text-[11px] font-medium text-ink-faint">
@@ -111,7 +115,7 @@ export function SlashMenu({
 									) : null}
 								</span>
 								<span className="min-w-0 flex-1 truncate text-ink-faint">
-									{unsupported ? t("workflows.unavailable") : command.description}
+									{resolveCommandDescription(command, t)}
 								</span>
 								{command.argumentHint && (
 									<span className="shrink-0 font-mono text-[11px] text-border-strong">
@@ -123,6 +127,19 @@ export function SlashMenu({
 					})}
 				</div>
 			))}
+			{!query && specializedCount > 0 && onToggleSpecialized && (
+				<button
+					type="button"
+					className="sticky bottom-0 z-10 w-full border-t border-border bg-surface px-3 py-2 text-left text-xs text-ink-dim hover:bg-hover"
+					aria-expanded={showSpecialized}
+					onMouseDown={(event) => event.preventDefault()}
+					onClick={onToggleSpecialized}
+				>
+					{t(showSpecialized ? "workflows.compact" : "workflows.advanced", {
+						count: specializedCount,
+					})}
+				</button>
+			)}
 		</div>
 	);
 }

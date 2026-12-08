@@ -59,6 +59,7 @@
 	flex-wrap: wrap;
 	gap: var(--space-4);
 	padding-bottom: var(--space-4);
+	padding-inline-end: var(--v2-shell-toggle-gutter, 0px);
 }
 
 .v2-kn-h1 {
@@ -236,4 +237,32 @@
 	font-size: 12px;
 	line-height: 18px;
 	color: var(--color-ink-2);
+}
+
+.v2-kn-cap-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	padding: var(--space-2) 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-cap-menu:popover-open {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2px;
+	min-inline-size: 168px;
+	padding: var(--space-1);
+}
+
+.v2-kn-cap-menu > .v2-btn {
+	justify-content: flex-start;
+}
+
+.v2-kn-diff-modes {
+	display: inline-flex;
+	flex-shrink: 0;
+	gap: 2px;
 }

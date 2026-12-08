@@ -42,8 +42,8 @@ export const zhSettingsProviderModels = {
 	reset: "恢复默认参数",
 	saved: "模型设置已保存",
 	decisionModel: {
-		title: "Jev 决策模型（TypeSafe System One）",
-		hint: "仅需填写 TypeSafe API 密钥；官方端点与最新模型（jev-latest）自动托管，无需手动配置",
+		title: "智能路由决策模型（Jev）",
+		hint: "仅需填写 Jev API 密钥；官方端点与最新模型自动托管，无需手动配置",
 		statusEnabled: "已启用 · {model} · {active}/{total} 项开启",
 		statusNoKey: "未配置密钥",
 		statusOff: "已关闭",

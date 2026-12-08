@@ -76,6 +76,8 @@ export function CreateBotModal({
 				<input
 					id="v2-bot-new-name"
 					className="v2-bot-input is-full"
+					required
+					aria-required="true"
 					placeholder={t("bots.v2.namePlaceholder")}
 					value={name}
 					onChange={(e) => setName(e.target.value)}

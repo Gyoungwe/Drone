@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
-import { Fold, Segmented, Select, UnderlineTabs, V2Button } from "../primitives";
+import { FilterPillGroup, Fold, Select, UnderlineTabs, V2Button } from "../primitives";
 import { CapabilityRow, type RowEnv } from "./CapabilityRow";
 import { CATEGORIES, type CapItem, type Category } from "./capability-items";
 import type { RecItem } from "./recommended";
@@ -12,7 +12,7 @@ import { installRecommended, reportFailure } from "./skill-actions";
 export { PageHead };
 export type ViewTab = "installed" | "recommended";
 
-/** 已安装 / 精选推荐分段 + 搜索 + 按 bot 筛选（只在已安装下出现）。 */
+/** 已安装 / 精选推荐页面级 1px 下划线页签 + 搜索 + 按 bot 筛选（只在已安装下出现）。 */
 export function Toolbar(props: {
 	tab: ViewTab;
 	onTab: (tab: ViewTab) => void;
@@ -29,11 +29,11 @@ export function Toolbar(props: {
 		tab === "recommended" ? t("skillsConnections.v2.recommendedCatalog") : t(`skillsConnections.v2.${tab}`);
 	return (
 		<div className="v2-cap-toolbar">
-			<Segmented
-				label={t("skillsConnections.v2.title")}
+			<UnderlineTabs
+				ariaLabel={t("skillsConnections.v2.title")}
 				value={props.tab}
-				options={(["installed", "recommended"] as const).map((tab) => ({
-					value: tab,
+				tabs={(["installed", "recommended"] as const).map((tab) => ({
+					id: tab,
 					label: tabLabel(tab),
 					count: props.counts[tab],
 				}))}
@@ -65,7 +65,7 @@ export function Toolbar(props: {
 	);
 }
 
-/** 细线下划线分类条：全部 / 技能 / 连接 / MCP / 插件 / 其他 + 计数。 */
+/** 分类筛选胶囊条：全部 / 技能 / 连接 / MCP / 插件 / 其他 + 计数（与顶层 UnderlineTabs 分层）。 */
 export function CategoryBar({
 	value,
 	counts,
@@ -77,16 +77,17 @@ export function CategoryBar({
 }) {
 	const t = useT();
 	return (
-		<UnderlineTabs
+		<FilterPillGroup
+			mode="single"
 			className="v2-cap-cats"
 			ariaLabel={t("skillsConnections.v2.categories")}
-			value={value}
-			tabs={(["all", ...CATEGORIES] as const).map((cat) => ({
+			items={(["all", ...CATEGORIES] as const).map((cat) => ({
 				id: cat,
 				label: t(`skillsConnections.v2.cat.${cat}`),
 				count: counts[cat],
+				active: cat === value,
 			}))}
-			onChange={onChange}
+			onToggle={onChange}
 		/>
 	);
 }

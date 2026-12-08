@@ -1,6 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../../i18n";
+import { V2Button } from "../../v2/primitives/V2Button";
 import { useDialogLayer } from "./dialog-stack";
 import "./editorial-modal.css";
 
@@ -146,19 +147,24 @@ function ModalFooter({
 			{hint ? <div className="em-hint">{hint}</div> : <span />}
 			<div className="em-actions">
 				{footer}
-				{actions.map((action) => (
-					<button
-						key={action.label}
-						type={action.type ?? "button"}
-						disabled={action.disabled}
-						data-autofocus={action.autoFocus ? "" : undefined}
-						data-testid={action.testId}
-						onClick={action.type === "submit" ? undefined : action.onClick}
-						className={`em-btn em-btn-${action.variant ?? "secondary"}`}
-					>
-						{action.label}
-					</button>
-				))}
+				{actions.map((action) => {
+					const variant = action.variant ?? "secondary";
+					return (
+						<V2Button
+							key={action.label}
+							type={action.type ?? "button"}
+							variant={variant}
+							size="md"
+							disabled={action.disabled}
+							data-autofocus={action.autoFocus ? "" : undefined}
+							data-testid={action.testId}
+							onClick={action.type === "submit" ? undefined : action.onClick}
+							className={`em-btn em-btn-${variant}`}
+						>
+							{action.label}
+						</V2Button>
+					);
+				})}
 			</div>
 		</div>
 	);

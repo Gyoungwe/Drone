@@ -32,6 +32,7 @@ function OnboardingStepsBar({ step }: { step: OnboardingStep }) {
 
 function OnboardingFooter({
 	step,
+	probing,
 	saving,
 	onSkip,
 	onPrev,
@@ -39,6 +40,7 @@ function OnboardingFooter({
 	onFinish,
 }: {
 	step: OnboardingStep;
+	probing: boolean;
 	saving: boolean;
 	onSkip: () => void;
 	onPrev: () => void;
@@ -48,6 +50,11 @@ function OnboardingFooter({
 	const t = useT();
 	return (
 		<>
+			{probing && step < 3 && (
+				<span className="v2-ob-probe-msg" role="status" data-testid="v2-ob-probing-hint">
+					{t("firstRun.wizard.probingHint")}
+				</span>
+			)}
 			<V2Button size="sm" variant="ghost" onClick={onSkip}>
 				{t("firstRun.wizard.skip")}
 			</V2Button>
@@ -57,7 +64,7 @@ function OnboardingFooter({
 				</V2Button>
 			)}
 			{step < 3 ? (
-				<V2Button size="sm" variant="primary" onClick={onNext}>
+				<V2Button size="sm" variant="primary" disabled={probing} onClick={onNext}>
 					{t("firstRun.wizard.next")}
 				</V2Button>
 			) : (
@@ -170,6 +177,8 @@ export function OnboardingModal() {
 		setStep(1);
 	}, [open]);
 
+	const probing = state.loading || (step === 1 && Object.values(probes).some((probe) => probe === "testing"));
+
 	return (
 		<EditorialModal
 			open={open}
@@ -182,6 +191,7 @@ export function OnboardingModal() {
 			footer={
 				<OnboardingFooter
 					step={step}
+					probing={probing}
 					saving={saving}
 					onSkip={completeOnboarding}
 					onPrev={() => setStep((s) => (s === 3 ? 2 : 1))}

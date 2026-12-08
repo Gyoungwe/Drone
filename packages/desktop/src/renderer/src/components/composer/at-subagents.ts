@@ -16,6 +16,9 @@ export type AtMenuItem =
 /** 子智能体候选最多列出条数（定义通常个位数；超出靠输入过滤） */
 export const AT_AGENT_LIMIT = 8;
 
+/** 空查询且同时存在项目文件时，首屏子智能体预览条数，确保「文件」分组同步露在折线之上 */
+export const AT_AGENT_PREVIEW_LIMIT = 2;
+
 /**
  * 子智能体候选是否出现在 @ 菜单。四个条件缺一不可：
  * - `@` 在消息开头（token.start === 0；胶囊不算文本，所以已有 @ 文件胶囊时仍算开头）——避免误伤正文里的邮箱 / 提及；

@@ -10,6 +10,7 @@ export const enFirstRun: typeof zhFirstRun = {
 		finish: "Finish setup",
 		saving: "Saving…",
 		loading: "Checking local configuration…",
+		probingHint: "Probing environment, please wait (or skip for now)",
 		loadFailed: "Failed to load configuration: {error}",
 		saveFailed: "Failed to save: {error}",
 		step1: {

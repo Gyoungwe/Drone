@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useT } from "../../i18n";
-import { CountBadge, FilterPillGroup, MetaTag, StatusChip, UnderlineTabs, V2Button } from "../primitives";
+import { CountBadge, FilterPillGroup, MetaTag, StatusChip, V2Button } from "../primitives";
 import { TrashButton } from "./KnParts";
 import { ALL_WIKI_CATEGORIES, buildWikiFilterOrder, classifyWikiNode } from "./knowledge-categories";
 import type { WikiCategory, WikiFilter, WikiNode } from "./types";
@@ -44,39 +44,45 @@ function summarizeWikiNodes(nodes: readonly WikiNode[]) {
 	return { counts, tags, filterOrder: buildWikiFilterOrder(counts.other) };
 }
 
-export function WikiFilterBar({ view }: { view: KnView }) {
+export function WikiFilterBar({ view, trailing }: { view: KnView; trailing?: ReactNode }) {
 	const t = useT();
 	const { counts, tags, filterOrder } = useMemo(() => summarizeWikiNodes(view.data.nodes), [view.data.nodes]);
+	const items = [
+		...filterOrder.map((cat) => ({
+			id: `cat:${cat}`,
+			label: t(`memoryPage.v2.wiki.cat.${cat}`),
+			count: counts[cat],
+			active: view.nav.wikiCat === cat,
+		})),
+		...(tags.length > 1
+			? tags.map((tag) => ({
+					id: `tag:${tag}`,
+					label: `#${tag}`,
+					active: view.nav.wikiTag === tag,
+				}))
+			: []),
+	];
+
+	const handleToggle = (id: string) => {
+		if (id.startsWith("cat:")) {
+			const cat = id.slice(4) as WikiFilter;
+			view.patch({ wikiCat: cat, wikiExpandAll: false });
+		} else if (id.startsWith("tag:")) {
+			const tag = id.slice(4);
+			view.patch({ wikiTag: view.nav.wikiTag === tag ? "" : tag });
+		}
+	};
 
 	return (
 		<div className="v2-kn-wiki-filters" data-testid="wiki-filter-bar">
-			<UnderlineTabs
-				className="v2-kn-wiki-cats"
+			<FilterPillGroup
+				className="v2-kn-wiki-pills"
+				mode="multi"
 				ariaLabel={t("memoryPage.v2.wiki.filterLabel")}
-				value={view.nav.wikiCat}
-				tabs={filterOrder.map((cat) => ({
-					id: cat,
-					label: t(`memoryPage.v2.wiki.cat.${cat}`),
-					count: counts[cat],
-				}))}
-				onChange={(cat) => view.patch({ wikiCat: cat, wikiExpandAll: false })}
+				items={items}
+				onToggle={handleToggle}
 			/>
-			{tags.length > 1 && (
-				<FilterPillGroup
-					className="v2-kn-wiki-tags"
-					mode="single"
-					ariaLabel={t("memoryPage.v2.wiki.allTags")}
-					items={[
-						{ id: "", label: t("memoryPage.v2.wiki.allTags"), active: !view.nav.wikiTag },
-						...tags.map((tag) => ({
-							id: tag,
-							label: `#${tag}`,
-							active: view.nav.wikiTag === tag,
-						})),
-					]}
-					onToggle={(tag) => view.patch({ wikiTag: tag && view.nav.wikiTag === tag ? "" : tag })}
-				/>
-			)}
+			{trailing}
 		</div>
 	);
 }
@@ -125,7 +131,21 @@ export function WikiGroupedDirectory({ view }: { view: KnView }) {
 	}, [view.derived.filteredNodes]);
 
 	if (groups.length === 0) {
-		return <div className="v2-kn-empty">{t("memoryPage.v2.wiki.emptyFiltered")}</div>;
+		const hasFilter = Boolean(view.nav.query.trim() || view.nav.wikiCat !== "all" || view.nav.wikiTag);
+		return (
+			<div className="v2-kn-empty v2-kn-wiki-empty" data-testid="wiki-dir-empty">
+				<p>{t("memoryPage.v2.wiki.emptyFiltered")}</p>
+				{hasFilter && (
+					<V2Button
+						size="sm"
+						onClick={() => view.patch({ query: "", wikiCat: "all", wikiTag: "", wikiExpandAll: false })}
+						data-testid="wiki-clear-filters-btn"
+					>
+						{t("memoryPage.v2.wiki.clearFilters")}
+					</V2Button>
+				)}
+			</div>
+		);
 	}
 
 	return (

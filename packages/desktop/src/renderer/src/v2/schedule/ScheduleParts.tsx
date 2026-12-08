@@ -2,7 +2,7 @@ import type { BotSummary } from "@drone/shared";
 import type { ReactNode } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { useT } from "../../i18n";
-import { Segmented, Select, StatusChip, V2Button } from "../primitives";
+import { Select, StatusChip, UnderlineTabs, V2Button } from "../primitives";
 import { type HistoryStatus, warnStatus } from "./schedule-model";
 
 export type ScheduleTab = "calendar" | "list" | "history";
@@ -28,7 +28,7 @@ export function PageHead({ onCreate }: { onCreate: () => void }) {
 	);
 }
 
-/** 日历 / 列表 / 运行记录分段 + 搜索 + 按 bot 筛选（与技能页同一套工具条样式）。 */
+/** 日历 / 列表 / 运行记录 1px 下划线页签 + 搜索 + 按 bot 筛选。 */
 export function Toolbar(props: {
 	tab: ScheduleTab;
 	onTab: (tab: ScheduleTab) => void;
@@ -41,12 +41,13 @@ export function Toolbar(props: {
 }) {
 	const t = useT();
 	return (
-		<div className="v2-cap-toolbar">
-			<Segmented
-				label={t("schedule.title")}
+		<div className="v2-cap-toolbar v2-sch-toolbar">
+			<UnderlineTabs
+				className="v2-sch-tabs"
+				ariaLabel={t("schedule.title")}
 				value={props.tab}
-				options={TABS.map((tab) => ({
-					value: tab,
+				tabs={TABS.map((tab) => ({
+					id: tab,
 					label: t(TAB_KEYS[tab]),
 					count: props.counts[tab],
 				}))}

@@ -1,5 +1,6 @@
 import type { MemoryEntryView, MemorySource } from "@drone/shared";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { askConfirm } from "../confirm-store";
 import { InlineBanner, V2Button } from "../primitives";
 import { MemoryRow } from "./MemoryRow";
@@ -78,9 +79,11 @@ export function MemorySection({
 
 export function MemoryNotice({ memory }: { memory: MemoryLayerData }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const { page } = memory;
 	const notice = page.notice;
-	if (page.actionError) return <InlineBanner tone="err">{page.actionError}</InlineBanner>;
+	if (page.actionError)
+		return <InlineBanner tone="err">{localizeRuntimeMessage(page.actionError, language)}</InlineBanner>;
 	if (!notice) return null;
 	const { undo } = notice;
 	return (
@@ -185,12 +188,13 @@ export function MemoryBody({
 	onPickSource: (source: MemorySource) => void;
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const { page } = view.memory;
 	const selectedKey = view.inspectedMemory ? entryKey(view.inspectedMemory) : null;
 	if (page.loadError)
 		return (
 			<p className="v2-kn-memory-error" role="alert">
-				{t("memoryPage.loadFailed", { error: page.loadError })}{" "}
+				{t("memoryPage.loadFailed", { error: localizeRuntimeMessage(page.loadError, language) })}{" "}
 				<button type="button" className="v2-kn-link" onClick={() => void page.reload()}>
 					{t("memoryPage.retry")}
 				</button>

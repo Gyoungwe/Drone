@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	ActionChip,
 	CountBadge,
+	EditorialModal,
 	EditorialSheet,
 	FilterPillGroup,
 	Fold,
@@ -201,5 +202,33 @@ describe("V2 shared primitives — fold, popover & sheet", () => {
 		expect(onSeg).toHaveBeenCalledWith("b");
 		fireEvent.change(screen.getByRole("combobox", { name: "排序" }), { target: { value: "recent" } });
 		expect(onSel).toHaveBeenCalledWith("recent");
+	});
+});
+
+describe("V2 shared primitives — EditorialModal actions", () => {
+	it("EditorialModal renders actions with V2Button destructive/secondary classes", () => {
+		const onCancel = vi.fn();
+		const onDelete = vi.fn();
+		render(
+			<EditorialModal
+				open
+				title="删除项目？"
+				tone="err"
+				onClose={onCancel}
+				actions={[
+					{ label: "取消", variant: "secondary", onClick: onCancel },
+					{ label: "确认删除", variant: "destructive", onClick: onDelete },
+				]}
+			>
+				<p>不可恢复</p>
+			</EditorialModal>,
+		);
+		const cancelBtn = screen.getByRole("button", { name: "取消" });
+		const deleteBtn = screen.getByRole("button", { name: "确认删除" });
+		expect(cancelBtn.className).toContain("v2-btn--secondary");
+		expect(deleteBtn.className).toContain("v2-btn--destructive");
+		expect(deleteBtn.className).toContain("em-btn-destructive");
+		fireEvent.click(deleteBtn);
+		expect(onDelete).toHaveBeenCalledOnce();
 	});
 });

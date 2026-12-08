@@ -1,13 +1,6 @@
 /*
- * V2 弹层统一外观（对齐 docs/design/plugin-ui 的产品样式）：
- * 字体 = 系统无衬线（SF / 苹方），等宽只给命令与路径；标题 14/600 墨色，正文 13 次墨色，
- * 元信息 12 淡墨；状态用小圆点与浅底胶囊；按钮沿用宿主 Button（胶囊描边 / 黑底主按钮）。
- * 位置按用途区分——
- * - 消息提示条（插件加载等通知）：右上角，自动消失；
- * - 确认 / 输入弹窗与其他居中弹窗：EditorialModal 模板（components/ui/editorial-modal.css）；
- * - 权限请求卡（agent 请求运行工具）：当前主工作区居中浮层；
- * - 右键菜单：跟随指针。
- * 范围 = :root[data-ui="v2"]（AppV2 挂载时设置）：portal 到 body 的弹窗同样生效，旧界面不受影响。
+ * V2 弹层统一外观：系统无衬线字体、语义 Token、轻阴影浮层。
+ * 提示条在右下角自动消失；弹窗走 EditorialModal；权限卡居中浮于主工作区；菜单跟随指针。
  */
 
 :root[data-ui="v2"] {
@@ -146,21 +139,20 @@
 	border-color: var(--color-ink-dim);
 }
 
-/* ---------- 消息提示条：右上角 ---------- */
+/* ---------- 消息提示条：右下角（防遮挡页头 CTA，外壳与主体穿透点击） ---------- */
 .v2-toasts {
 	position: fixed;
-	top: 48px;
-	right: var(--space-4);
+	inset: auto var(--space-4) var(--space-4) auto;
 	z-index: var(--z-toast);
-	width: 340px;
+	width: min(340px, calc(100dvw - 2 * var(--space-4)));
 	display: flex;
-	flex-direction: column;
+	flex-direction: column-reverse;
 	gap: var(--space-2);
 	pointer-events: none;
 }
 
 .v2-toast {
-	pointer-events: auto;
+	pointer-events: none;
 	display: flex;
 	align-items: flex-start;
 	gap: var(--space-3);
@@ -220,6 +212,7 @@
 }
 
 .v2-toast-x {
+	pointer-events: auto;
 	flex: none;
 	display: grid;
 	place-items: center;
@@ -230,13 +223,16 @@
 	background: transparent;
 	color: var(--color-ink-faint);
 	cursor: pointer;
-	opacity: 0;
-	transition: opacity 120ms ease;
+	opacity: 0.65;
+	transition:
+		opacity 120ms ease,
+		color 120ms ease;
 }
 
-.v2-toast:hover .v2-toast-x,
+.v2-toast-x:hover,
 .v2-toast-x:focus-visible {
 	opacity: 1;
+	color: var(--color-ink);
 }
 
 .v2-toast-x svg {

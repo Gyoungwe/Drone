@@ -56,6 +56,7 @@
 	flex: none;
 	align-items: center;
 	gap: 6px;
+	min-block-size: 32px;
 	padding: 8px 2px;
 	border: 0;
 	background: transparent;
@@ -214,6 +215,10 @@
 		flip-block flip-inline;
 	overscroll-behavior: contain;
 }
+/* 关闭态硬隔离：消费者 className 写 display 时仍不得常驻文档流（原生 UA 规则特异性过低） */
+.v2-popover-card[popover]:not(:popover-open) {
+	display: none;
+}
 .v2-popover-card[data-placement="bottom-end"] {
 	position-area: block-end span-inline-start;
 }
@@ -224,4 +229,12 @@
 .v2-popover-card[data-placement="top-end"] {
 	position-area: block-start span-inline-start;
 	margin: 0 0 4px;
+}
+
+/* ---------- 5. 移动端导航与胶囊触控热区（>= 44px） ---------- */
+.v2-canvas.is-mobile .v2-utab,
+.v2-canvas.is-mobile .v2-fpill,
+.v2-canvas.is-mobile .v2-achip {
+	min-block-size: 44px;
+	height: auto;
 }

@@ -19,6 +19,18 @@
 	opacity: 0.86;
 }
 
+.v2-mlink-disabled-block {
+	opacity: 0.52;
+	pointer-events: none;
+}
+
+.v2-mlink-off-hint {
+	margin: var(--space-2) 0 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+}
+
 .v2-mlink-qr-svg {
 	display: block;
 	flex: none;

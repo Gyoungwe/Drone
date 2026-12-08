@@ -1,9 +1,10 @@
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { ActionChip, CountBadge, UnderlineTabs, V2Button } from "../primitives";
 import type { CognitiveLayer } from "./types";
 import type { KnView } from "./use-kn-view";
 
-/** 页头：标题 + 说明，右侧【绑定/知识库设置】【体检与整理审核】【蚂蚁联动抽取】。 */
+/** 页头：标题 + 说明，右侧收敛为【绑定/知识库设置】+ 唯一主操作【体检与整理审核】。 */
 export function PageHead({ view }: { view: KnView }) {
 	const t = useT();
 	const unbound = view.vault.kind === "unconfigured";
@@ -22,14 +23,16 @@ export function PageHead({ view }: { view: KnView }) {
 				>
 					{t(unbound ? "memoryPage.v2.vaultUi.bindBtn" : "memoryPage.v2.vaultUi.settingsBtn")}
 				</V2Button>
-				<V2Button size="sm" onClick={() => view.setVaultModal("tidy")} data-testid="v2-kn-head-tidy-btn">
+				<V2Button
+					size="sm"
+					variant={unbound ? "secondary" : "primary"}
+					onClick={() => view.setVaultModal("tidy")}
+					data-testid="v2-kn-head-tidy-btn"
+				>
 					<span>{t("memoryPage.v2.vaultUi.tidyBtn")}</span>
 					{view.pendingBadgeCount > 0 && (
 						<CountBadge count={view.pendingBadgeCount} testId="v2-kn-pending-badge" />
 					)}
-				</V2Button>
-				<V2Button size="sm" onClick={() => void view.actions.antExtract(view.data.docs[0])}>
-					{t("memoryPage.v2.antExtract")}
 				</V2Button>
 			</div>
 		</header>
@@ -38,6 +41,7 @@ export function PageHead({ view }: { view: KnView }) {
 
 function VaultLabel({ view }: { view: KnView }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const { vault } = view;
 	const text =
 		vault.kind === "ready"
@@ -49,7 +53,7 @@ function VaultLabel({ view }: { view: KnView }) {
 					})
 				: t("memoryPage.v2.vault.ready", { label: vault.label, count: vault.noteCount })
 			: vault.kind === "error"
-				? t("memoryPage.v2.vault.error", { message: vault.message })
+				? t("memoryPage.v2.vault.error", { message: localizeRuntimeMessage(vault.message, language) })
 				: t(`memoryPage.v2.vault.${vault.kind}`);
 	return (
 		<ActionChip

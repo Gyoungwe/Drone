@@ -1,7 +1,9 @@
 import type { PendingMemoryProposal } from "@drone/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
+import { formatRunTime } from "../../components/bots/bot-format";
 import { useT } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { InlineBanner, MetaTag, V2Button } from "../primitives";
 
@@ -96,14 +98,30 @@ function usePendingMemoryProposals(cwd?: string | null, onAccepted?: () => void 
 	return { visible, busyId, resolve };
 }
 
+function resolveProposalSource(
+	proposal: PendingMemoryProposal,
+	sessionName: string | undefined,
+	t: ReturnType<typeof useT>,
+): string | null {
+	if (sessionName?.trim()) return t("memoryPage.v2.memory.proposalFromSession", { name: sessionName.trim() });
+	const dirName = proposal.cwd
+		.replace(/[\\/]+$/u, "")
+		.split(/[\\/]/u)
+		.at(-1);
+	if (dirName) return t("memoryPage.v2.memory.proposalFromProject", { name: dirName });
+	return null;
+}
+
 function ProposalItem({
 	proposal,
+	sessionName,
 	busy,
 	disabled,
 	onAccept,
 	onReject,
 }: {
 	proposal: PendingMemoryProposal;
+	sessionName?: string;
 	busy: boolean;
 	disabled: boolean;
 	onAccept: () => void;
@@ -111,14 +129,19 @@ function ProposalItem({
 }) {
 	const t = useT();
 	const shortId = proposal.traceId.slice(0, 8);
+	const targets = formatTargets(proposal, t);
+	const sourceLabel = resolveProposalSource(proposal, sessionName, t);
+	const timeLabel = proposal.createdAt ? formatRunTime(proposal.createdAt) : null;
 	return (
 		<InlineBanner
 			tone="info"
 			testId={`memory-proposal-card-${shortId}`}
 			title={
 				<span className="flex flex-wrap items-center gap-2">
-					<span>{t("memoryPage.proposal.title")}</span>
-					<MetaTag>{shortId}</MetaTag>
+					<span>
+						{targets ? t("memoryPage.v2.memory.proposalTitle", { targets }) : t("memoryPage.proposal.title")}
+					</span>
+					{timeLabel && <span className="v2-kn-dim v2-kn-mono">{timeLabel}</span>}
 				</span>
 			}
 			actions={
@@ -144,7 +167,13 @@ function ProposalItem({
 				</div>
 			}
 		>
-			{t("memoryPage.proposal.targets", { targets: formatTargets(proposal, t) })}
+			<div className="flex flex-wrap items-center gap-2">
+				<span>
+					{sourceLabel ? `${sourceLabel} · ` : ""}
+					{t("memoryPage.proposal.targets", { targets })}
+				</span>
+				<MetaTag title={proposal.traceId}>{t("memoryPage.v2.memory.proposalTrace", { id: shortId })}</MetaTag>
+			</div>
 		</InlineBanner>
 	);
 }
@@ -161,13 +190,16 @@ export function MemoryProposalBanner({
 	onAccepted?: () => void | Promise<void>;
 }) {
 	const { visible, busyId, resolve } = usePendingMemoryProposals(cwd, onAccepted);
+	const sessions = useSessionsStore((s) => s.sessions);
 	if (visible.length === 0) return null;
+	const nameById = new Map(sessions.map((s) => [s.sessionId, s.name]));
 	return (
 		<div className="flex flex-col gap-2" data-testid="memory-proposal-list">
 			{visible.map((proposal) => (
 				<ProposalItem
 					key={proposal.traceId}
 					proposal={proposal}
+					sessionName={nameById.get(proposal.sessionId)}
 					busy={busyId === proposal.traceId}
 					disabled={busyId !== null}
 					onAccept={() => void resolve(proposal, "accepted")}

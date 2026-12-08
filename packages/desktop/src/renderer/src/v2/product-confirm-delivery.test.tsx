@@ -40,9 +40,10 @@ describe("V2 delivery card delete uses the product dialog", () => {
 		useContextMenuStore.setState({ menu: null });
 	});
 
-	it("the V2 conversation hands askTrashConfirm to the message list", () => {
+	it("the V2 conversation hands askTrashConfirm to the message list and hides duplicate copy action", () => {
 		render(<ConversationBlock />);
 		expect(listProps.at(-1)?.confirmTrash).toBe(askTrashConfirm);
+		expect(listProps.at(-1)?.showCopyAction).toBe(false);
 	});
 
 	it("Delete on a delivery card asks in the product dialog; Cancel keeps the file", async () => {

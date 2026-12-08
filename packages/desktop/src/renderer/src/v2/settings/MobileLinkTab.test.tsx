@@ -193,6 +193,30 @@ describe("MobileLinkView live host integration", () => {
 			Reflect.deleteProperty(window, "pi");
 		}
 	});
+
+	it("disables sub-channel switches, refresh OTP, and guards pairing card when master toggle is off", async () => {
+		const state = { ...makeMockMobileLinkState(), enabled: false };
+		Reflect.set(window, "pi", {
+			mobileLink: {
+				getState: vi.fn(async () => state),
+				setPrefs: vi.fn(async () => state),
+				refreshOtp: vi.fn(async () => state),
+				revokeDevice: vi.fn(async () => state),
+				onChanged: vi.fn(() => () => undefined),
+			},
+		});
+		try {
+			render(<MobileLinkView />);
+			expect(await screen.findByTestId("v2-mlink-off-hint")).toBeTruthy();
+			expect(screen.getByTestId("v2-mlink-pairing-guard").getAttribute("aria-disabled")).toBe("true");
+			expect((screen.getByTestId("v2-mlink-refresh-otp") as HTMLButtonElement).disabled).toBe(true);
+			expect((document.getElementById("v2-mlink-lan") as HTMLButtonElement).disabled).toBe(true);
+			expect((document.getElementById("v2-mlink-tailscale") as HTMLButtonElement).disabled).toBe(true);
+			expect((document.getElementById("v2-mlink-cloudflare") as HTMLButtonElement).disabled).toBe(true);
+		} finally {
+			Reflect.deleteProperty(window, "pi");
+		}
+	});
 });
 
 describe("MobilePairingGate remembered device & QR-only guidance", () => {

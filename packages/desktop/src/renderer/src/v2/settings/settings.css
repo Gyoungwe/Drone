@@ -7,7 +7,7 @@ dialog.em-sheet.v2-set-sheet {
 	position: relative;
 	width: min(920px, calc(100vw - 16px));
 	height: min(720px, calc(100dvh - 80px));
-	border-radius: 14px;
+	border-radius: var(--radius-dialog, 18px);
 }
 
 /* ---------- 左侧分类栏 ---------- */

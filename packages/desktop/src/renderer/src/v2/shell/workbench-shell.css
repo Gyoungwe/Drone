@@ -59,6 +59,22 @@
 	padding-inline-end: 46px;
 }
 
+/* 无主区页头但有右栏时，右栏收起态将开关收敛为紧凑浮动角标，不渲染 40px 空白页头条；
+   同时向正文暴露 --v2-shell-toggle-gutter，页内首行标题/动作行据此让位，角标永不压字 */
+.v2-shell.is-headless.has-side:not(.is-side-open) {
+	--v2-shell-toggle-gutter: 44px;
+}
+
+.v2-shell.is-headless.has-side:not(.is-side-open) .v2-shell-top-right {
+	inset-block-start: 10px;
+	inset-inline-end: 16px;
+	padding: 2px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: color-mix(in oklab, var(--color-surface) 92%, transparent);
+	backdrop-filter: blur(6px);
+}
+
 .v2-shell-head-main {
 	display: flex;
 	min-width: 0;

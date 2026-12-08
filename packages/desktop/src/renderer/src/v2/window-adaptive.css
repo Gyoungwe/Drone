@@ -126,3 +126,23 @@ dialog.v2-onboarding {
 	inset: 44px 20px 28px 20px;
 	margin: auto;
 }
+
+/* ---------- 4. 矮窗对话区高度释放（UX-005） ---------- */
+.v2-convo-foot .v2-composer > button[type="button"] {
+	margin-bottom: var(--space-1);
+	padding: 5px var(--space-3);
+	border-radius: var(--radius-lg);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+@media (max-height: 720px) {
+	.v2-session-meadow {
+		display: none;
+	}
+
+	.v2-convo-foot {
+		padding-block: var(--space-1) var(--space-2);
+	}
+}

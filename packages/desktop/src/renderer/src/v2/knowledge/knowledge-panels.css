@@ -16,8 +16,12 @@
 }
 
 .v2-kn-link {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 24px;
 	border: 0;
-	padding: 0;
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-sm);
 	background: none;
 	color: var(--color-accent);
 	font: inherit;
@@ -87,14 +91,15 @@
 /* 真实记忆：标题行右侧淡字「改 / 删」，内容两行截断，类型用细线小标签（事实 = ok，判断 = accent，没标类型 = 虚线） */
 .v2-kn-memory-head {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
 }
 
 .v2-kn-memory-actions {
 	display: inline-flex;
-	gap: var(--space-3);
+	align-items: center;
+	gap: var(--space-2);
 	flex-shrink: 0;
 }
 
@@ -131,11 +136,9 @@
 .v2-kn-claim.is-fact {
 	color: var(--color-ok);
 }
-
 .v2-kn-claim.is-judgment {
 	color: var(--color-accent);
 }
-
 .v2-kn-claim.is-unset {
 	border-style: dashed;
 	color: var(--color-ink-dim);
@@ -221,7 +224,11 @@
 }
 
 .v2-kn-memory-area {
+	field-sizing: content;
+	width: 100%;
 	height: auto;
+	min-block-size: 6lh;
+	max-block-size: 16lh;
 	padding: var(--space-2) var(--space-3);
 	line-height: 1.6;
 	resize: vertical;
@@ -379,8 +386,9 @@
 .v2-kn-source-chip {
 	display: inline-flex;
 	align-items: center;
+	min-block-size: 24px;
 	gap: 4px;
-	padding: 2px 7px;
+	padding: 2px 8px;
 	border-radius: 999px;
 	border: 1px solid var(--color-border);
 	background: var(--color-surface-2);
@@ -410,15 +418,6 @@
 	gap: 6px;
 	margin-bottom: 12px;
 	flex-wrap: wrap;
-}
-.v2-kn-source-select {
-	height: 28px;
-	padding: 0 8px;
-	border-radius: 7px;
-	border: 1px solid var(--color-border);
-	background: var(--color-surface);
-	color: var(--color-ink);
-	font-size: 12px;
 }
 .v2-kn-source-input {
 	flex: 1;

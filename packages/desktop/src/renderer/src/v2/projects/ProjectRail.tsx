@@ -89,9 +89,9 @@ export function ProjectRail({
 	return (
 		<ResizableRail
 			storageKey="drone.v2.rail.projects"
-			defaultWidth={232}
-			min={180}
-			max={380}
+			defaultWidth={208}
+			min={176}
+			max={280}
 			testId="v2-project-rail-resizer"
 		>
 			<nav className="v2-bot-rail v2-proj-rail" aria-label={t("workbench.v2Projects.title")}>

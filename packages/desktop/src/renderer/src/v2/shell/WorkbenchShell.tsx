@@ -11,6 +11,8 @@ import {
 	useState,
 } from "react";
 import { useT } from "../../i18n";
+import { clearInfoToasts } from "../../stores/toasts";
+import { useUiStore } from "../../stores/ui";
 import { readRailWidth, useHorizontalResize, writeRailWidth } from "../sidebar-prefs";
 import "./workbench-shell.css";
 
@@ -34,25 +36,21 @@ export function clampRightSideWidth(width: number, shellWidth?: number): number 
 	return Math.round(Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(width, maxRightSideWidth(shellWidth))));
 }
 
+const readInitialRightWidth = () =>
+	readRailWidth(RIGHT_SIDE_WIDTH_KEY, DEFAULT_RIGHT_SIDE_WIDTH, clampRightSideWidth);
+const persistRightWidth = (w: number) => writeRailWidth(RIGHT_SIDE_WIDTH_KEY, clampRightSideWidth(w));
+
 function useRightSideResize(shellWidth: number) {
 	const clamp = useCallback(
 		(w: number) => clampRightSideWidth(w, shellWidth > 0 ? shellWidth : undefined),
 		[shellWidth],
 	);
-	const readInitial = useCallback(
-		() => readRailWidth(RIGHT_SIDE_WIDTH_KEY, DEFAULT_RIGHT_SIDE_WIDTH, clampRightSideWidth),
-		[],
-	);
-	const persist = useCallback(
-		(w: number) => writeRailWidth(RIGHT_SIDE_WIDTH_KEY, clampRightSideWidth(w)),
-		[],
-	);
 	return useHorizontalResize({
 		direction: "left-edge",
 		defaultWidth: DEFAULT_RIGHT_SIDE_WIDTH,
-		readInitial,
+		readInitial: readInitialRightWidth,
 		clamp,
-		persist,
+		persist: persistRightWidth,
 		reclampOnWindowResize: true,
 	});
 }
@@ -81,10 +79,27 @@ export function useConfirmHost(): HTMLElement | null {
 
 /** 移动端 / 窄屏右栏自动折起与覆盖抽屉断点（px）。 */
 export const SHELL_MOBILE_BREAKPOINT = 767;
+/** 窄桌面左右栏互斥断点（px）：窗口或外壳窄于此宽时，展开一侧自动收起另一侧，始终同平面最多两栏。 */
+export const SHELL_MUTUAL_RAIL_BREAKPOINT = 1040;
 /** 窄窗默认收起断点（px）：仅影响非受控右栏初次挂载是否默认展开；桌面端始终同图层挤压排版。 */
-export const SHELL_COMPACT_BREAKPOINT = 980;
+export const SHELL_COMPACT_BREAKPOINT = 1040;
 /** 含内分栏的三栏页面窄窗默认收起断点（px）。 */
 export const SHELL_THREE_COL_COMPACT_BREAKPOINT = 1140;
+
+function isMutualRailWidth(shellWidth: number): boolean {
+	const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+	if (vw > 0 && vw <= SHELL_MOBILE_BREAKPOINT) return false;
+	if (vw > 0 && vw < SHELL_MUTUAL_RAIL_BREAKPOINT) return true;
+	return shellWidth > 0 && shellWidth < SHELL_MUTUAL_RAIL_BREAKPOINT;
+}
+
+function collapseLeftNavIfOpen(): void {
+	if (typeof document === "undefined") return;
+	const nav = document.querySelector<HTMLElement>('[data-testid="workbench-nav"]');
+	if (nav?.dataset.collapsed === "false") {
+		nav.querySelector<HTMLButtonElement>('[data-testid="workbench-nav-collapse"]')?.click();
+	}
+}
 
 /** 纯图标三点三线开关按钮（无文字），用于展开或收起右侧边栏。 */
 export function SideToggleButton({
@@ -149,9 +164,10 @@ function useShellMetrics(
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el || el.clientWidth <= 0) return;
-		const width = el.clientWidth;
-		const nextCompact = width < resolveShellBreakpoint(el, compactBreakpoint);
-		setMetrics({ compact: nextCompact, shellWidth: width });
+		setMetrics({
+			compact: el.clientWidth < resolveShellBreakpoint(el, compactBreakpoint),
+			shellWidth: el.clientWidth,
+		});
 	}, [compactBreakpoint, ref]);
 	useEffect(() => {
 		const el = ref.current;
@@ -165,10 +181,9 @@ function useShellMetrics(
 			);
 		};
 		if (el && typeof ResizeObserver !== "undefined") {
-			const observer = new ResizeObserver((entries) => {
-				const width = entries[0]?.contentRect.width ?? el.clientWidth;
-				update(width);
-			});
+			const observer = new ResizeObserver((entries) =>
+				update(entries[0]?.contentRect.width ?? el.clientWidth),
+			);
 			observer.observe(el);
 			return () => observer.disconnect();
 		}
@@ -207,6 +222,34 @@ function isNarrowMobileShell(el: HTMLDivElement | null): boolean {
 	return width > 0 && width <= SHELL_MOBILE_BREAKPOINT;
 }
 
+function useMutualRailExclusion(open: boolean, setOpen: (next: boolean) => void, shellWidth: number): void {
+	const stateRef = useRef({ open, setOpen, shellWidth });
+	stateRef.current = { open, setOpen, shellWidth };
+	const view = useUiStore((s) => s.view);
+	const prevViewRef = useRef(view);
+	useEffect(() => {
+		if (prevViewRef.current === view) return;
+		prevViewRef.current = view;
+		clearInfoToasts();
+	}, [view]);
+	useEffect(() => {
+		if (typeof document === "undefined" || typeof MutationObserver === "undefined") return undefined;
+		const nav = document.querySelector<HTMLElement>('[data-testid="workbench-nav"]');
+		if (!nav) return undefined;
+		const observer = new MutationObserver((records) => {
+			const expanded = records.some((r) => r.oldValue === "true") && nav.dataset.collapsed === "false";
+			const cur = stateRef.current;
+			if (expanded && cur.open && isMutualRailWidth(cur.shellWidth)) cur.setOpen(false);
+		});
+		observer.observe(nav, { attributes: true, attributeFilter: ["data-collapsed"], attributeOldValue: true });
+		return () => observer.disconnect();
+	}, []);
+	// 右栏不经开关点击而展开（受控右栏如文献阅读器进入阅读态）或宽窗缩到窄窗：与开关同语义，收起左导航
+	useEffect(() => {
+		if (open && isMutualRailWidth(shellWidth)) collapseLeftNavIfOpen();
+	}, [open, shellWidth]);
+}
+
 function useShellSideOpen(
 	shellRef: RefObject<HTMLDivElement | null>,
 	compact: boolean,
@@ -214,28 +257,30 @@ function useShellSideOpen(
 	sideOpen: boolean | undefined,
 	defaultSideOpen: boolean | undefined,
 	onSideOpenChange: ((open: boolean) => void) | undefined,
+	shellWidth: number,
 ) {
 	const controlled = sideOpen !== undefined;
-	const [internalOpen, setInternalOpen] = useState(() => {
-		if (isNarrowMobileShell(null)) return false;
-		return defaultSideOpen ?? !compact;
-	});
+	const [internalOpen, setInternalOpen] = useState(() =>
+		isNarrowMobileShell(null) ? false : (defaultSideOpen ?? !compact),
+	);
 	useLayoutEffect(() => {
-		if (controlled) return;
 		const el = shellRef.current;
-		if (!el) return;
-		if (isNarrowMobileShell(el)) {
-			setInternalOpen(false);
-			return;
+		if (controlled || !el) return;
+		if (isNarrowMobileShell(el)) return setInternalOpen(false);
+		if (defaultSideOpen === undefined && el.clientWidth > 0) {
+			setInternalOpen(el.clientWidth >= resolveShellBreakpoint(el, compactBreakpoint));
 		}
-		if (defaultSideOpen !== undefined || el.clientWidth <= 0) return;
-		setInternalOpen(el.clientWidth >= resolveShellBreakpoint(el, compactBreakpoint));
 	}, [compactBreakpoint, controlled, defaultSideOpen, shellRef]);
 	const open = controlled ? sideOpen : internalOpen;
-	const setOpen = (next: boolean) => {
-		if (!controlled) setInternalOpen(next);
-		onSideOpenChange?.(next);
-	};
+	const setOpen = useCallback(
+		(next: boolean) => {
+			if (next && isMutualRailWidth(shellWidth)) collapseLeftNavIfOpen();
+			if (!controlled) setInternalOpen(next);
+			onSideOpenChange?.(next);
+		},
+		[controlled, onSideOpenChange, shellWidth],
+	);
+	useMutualRailExclusion(open, setOpen, shellWidth);
 	return { open, setOpen };
 }
 
@@ -262,8 +307,7 @@ export function WorkbenchShell({
 	const confirmHostCtx = useContext(ConfirmHostContext);
 	useLayoutEffect(() => {
 		const el = mainRef.current;
-		if (!el || !confirmHostCtx) return;
-		return confirmHostCtx.register(el);
+		return el && confirmHostCtx ? confirmHostCtx.register(el) : undefined;
 	}, [confirmHostCtx]);
 	const { compact, shellWidth } = useShellMetrics(shellRef, compactBreakpoint);
 	const sideResize = useRightSideResize(shellWidth);
@@ -277,15 +321,16 @@ export function WorkbenchShell({
 		sideOpen,
 		defaultSideOpen,
 		onSideOpenChange,
+		shellWidth,
 	);
 
 	const hasSide = side !== undefined && side !== null;
-	const showHeader = header !== undefined || hasSide;
+	const showHeader = header !== undefined && header !== null;
 
 	return (
 		<div
 			ref={shellRef}
-			className={`v2-shell${compact ? " is-compact" : ""}${hasSide ? " has-side" : ""}${open ? " is-side-open" : ""}${className ? ` ${className}` : ""}`}
+			className={`v2-shell${compact ? " is-compact" : ""}${hasSide ? " has-side" : ""}${open ? " is-side-open" : ""}${showHeader ? "" : " is-headless"}${className ? ` ${className}` : ""}`}
 			data-testid={testId}
 			data-shell-mode={compact ? "compact" : "wide"}
 		>
