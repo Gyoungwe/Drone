@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { askDecisionModel, probeDecisionModel } from "./client";
 import { LocalLayaBridge, resolveLayaWorkerRuntime, resolveLayaWorkerScriptPath } from "./local-laya-bridge";
@@ -53,7 +54,7 @@ function createFakeWorkerScript(): string {
 	const dir = makeTempDir("laya-bridge-worker-");
 	const scriptPath = join(dir, "fake-laya-worker.mjs");
 	const protoUrl = JSON.stringify(
-		resolveLayaWorkerScriptPath().replace("laya-local-worker.mjs", "laya-protocol.mjs"),
+		pathToFileURL(resolveLayaWorkerScriptPath().replace("laya-local-worker.mjs", "laya-protocol.mjs")).href,
 	);
 	const header = `import { assembleRerankAnswers, buildRerankBatchInputs, detectRecallRerank } from ${protoUrl};\n`;
 	writeFileSync(scriptPath, `${header}${FAKE_WORKER_BODY}`);
