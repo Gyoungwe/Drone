@@ -2,7 +2,7 @@ import type { ExtensionCredentialStatus, KnowledgeSkeletonResult } from "@drone/
 import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import type { VaultProfile, VaultReviewMode } from "../knowledge/VaultPolicyRows";
@@ -11,8 +11,6 @@ import {
 	fetchVaultSkeletonPreview,
 	saveVaultConfigAndReset,
 } from "../knowledge/vault-bind-client";
-
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 export interface VaultPanelUiState {
 	vault: string;

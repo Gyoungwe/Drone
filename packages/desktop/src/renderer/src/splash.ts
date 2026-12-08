@@ -5,6 +5,8 @@
  * - 同一次运行只播一次（sessionStorage，刷新不重播）。
  */
 
+import { readStorageString, removeStorageItem, writeStorageString } from "./lib/storage";
+
 /** 旧版「关闭开屏」开关；只读来迁移成 off */
 export const SPLASH_DISABLED_KEY = "drone.splash.disabled";
 export const SPLASH_PREF_KEY = "drone.splash.pref";
@@ -16,22 +18,14 @@ export type SplashPreference = "auto" | SplashMode | "off";
 const PREFERENCES: ReadonlySet<SplashPreference> = new Set(["auto", "full", "fast", "off"]);
 
 export function getSplashPreference(): SplashPreference {
-	try {
-		const stored = localStorage.getItem(SPLASH_PREF_KEY);
-		if (PREFERENCES.has(stored as SplashPreference)) return stored as SplashPreference;
-		return localStorage.getItem(SPLASH_DISABLED_KEY) === "1" ? "off" : "auto";
-	} catch {
-		return "auto";
-	}
+	const stored = readStorageString(SPLASH_PREF_KEY);
+	if (PREFERENCES.has(stored as SplashPreference)) return stored as SplashPreference;
+	return readStorageString(SPLASH_DISABLED_KEY) === "1" ? "off" : "auto";
 }
 
 export function setSplashPreference(pref: SplashPreference): void {
-	try {
-		localStorage.setItem(SPLASH_PREF_KEY, pref);
-		localStorage.removeItem(SPLASH_DISABLED_KEY);
-	} catch {
-		// 存储不可用时静默降级
-	}
+	writeStorageString(SPLASH_PREF_KEY, pref);
+	removeStorageItem(SPLASH_DISABLED_KEY);
 }
 
 /** 旧界面设置页的开关：关 = off，开 = 回到 auto（已选完整 / 极速则保持） */
@@ -58,21 +52,17 @@ export function shouldPlaySplash(): boolean {
 export function splashMode(version: string): SplashMode {
 	const pref = getSplashPreference();
 	if (pref === "full" || pref === "fast") return pref;
-	try {
-		return localStorage.getItem(SPLASH_SEEN_VERSION_KEY) === version ? "fast" : "full";
-	} catch {
-		return "fast";
-	}
+	return readStorageString(SPLASH_SEEN_VERSION_KEY) === version ? "fast" : "full";
 }
 
 /** 播完（含跳过）后记下：本次运行不再播，本版本以后走极速模式 */
 export function markSplashPlayed(version: string): void {
 	try {
 		sessionStorage.setItem(PLAYED_KEY, "1");
-		localStorage.setItem(SPLASH_SEEN_VERSION_KEY, version);
 	} catch {
-		// 存储不可用时静默降级：下次启动按首次处理
+		// 存储不可用时静默降级
 	}
+	writeStorageString(SPLASH_SEEN_VERSION_KEY, version);
 }
 
 const splashRuntime = { active: false };

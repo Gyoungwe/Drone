@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useContextUsage } from "../../hooks/use-context-usage";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
+import { readStorageString, writeStorageString } from "../../lib/storage";
 import { useSessionsStore } from "../../stores/sessions";
 import { V2Button } from "../primitives";
 import { formatTokens } from "./context-model";
@@ -19,20 +20,12 @@ function isMetricMode(value: unknown): value is TurnFooterMetricMode {
 }
 
 function readMetricMode(): TurnFooterMetricMode {
-	try {
-		const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(METRIC_MODE_STORAGE_KEY);
-		return isMetricMode(raw) ? raw : "summary";
-	} catch {
-		return "summary";
-	}
+	const raw = readStorageString(METRIC_MODE_STORAGE_KEY);
+	return isMetricMode(raw) ? raw : "summary";
 }
 
 function writeMetricMode(mode: TurnFooterMetricMode): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(METRIC_MODE_STORAGE_KEY, mode);
-	} catch {
-		// 隐私模式或配额受限时跳过持久化
-	}
+	writeStorageString(METRIC_MODE_STORAGE_KEY, mode);
 	if (typeof window !== "undefined") {
 		window.dispatchEvent(new CustomEvent<TurnFooterMetricMode>(METRIC_MODE_SYNC_EVENT, { detail: mode }));
 	}

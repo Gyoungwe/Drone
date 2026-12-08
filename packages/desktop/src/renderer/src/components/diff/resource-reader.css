@@ -80,7 +80,7 @@
 	display: block;
 	max-width: 100%;
 	background: white;
-	box-shadow: 0 1px 4px color-mix(in srgb, #000 18%, transparent);
+	box-shadow: 0 1px 4px var(--color-bio-shadow);
 }
 .resource-data-tools button:disabled {
 	opacity: 0.35;
@@ -90,7 +90,7 @@
 	padding: var(--space-2) var(--space-3);
 	margin: 0;
 	border-bottom: 1px solid var(--color-border);
-	background: color-mix(in srgb, #d97706 7%, transparent);
+	background: color-mix(in srgb, var(--color-bio-warn) 7%, transparent);
 	color: var(--color-ink-dim);
 	font-size: 11px;
 	line-height: 1.6;
@@ -403,17 +403,17 @@
 	border-radius: 2px;
 }
 .base-A {
-	background: color-mix(in srgb, #288854 18%, transparent);
+	background: color-mix(in srgb, var(--color-bio-green) 18%, transparent);
 }
 .base-C {
-	background: color-mix(in srgb, #437de0 18%, transparent);
+	background: color-mix(in srgb, var(--color-bio-blue) 18%, transparent);
 }
 .base-G {
-	background: color-mix(in srgb, #b88421 18%, transparent);
+	background: color-mix(in srgb, var(--color-bio-amber) 18%, transparent);
 }
 .base-T,
 .base-U {
-	background: color-mix(in srgb, #d85b5b 18%, transparent);
+	background: color-mix(in srgb, var(--color-bio-red) 18%, transparent);
 }
 .base-other {
 	color: var(--color-ink-dim);
@@ -502,34 +502,34 @@
 	font-size: 10px;
 }
 .res-nt-A {
-	background: color-mix(in srgb, #288854 22%, transparent);
+	background: color-mix(in srgb, var(--color-bio-green) 22%, transparent);
 }
 .res-nt-C {
-	background: color-mix(in srgb, #437de0 22%, transparent);
+	background: color-mix(in srgb, var(--color-bio-blue) 22%, transparent);
 }
 .res-nt-G {
-	background: color-mix(in srgb, #b88421 22%, transparent);
+	background: color-mix(in srgb, var(--color-bio-amber) 22%, transparent);
 }
 .res-nt-T {
-	background: color-mix(in srgb, #d85b5b 22%, transparent);
+	background: color-mix(in srgb, var(--color-bio-red) 22%, transparent);
 }
 .res-aa-hydrophobic {
-	background: color-mix(in srgb, #437de0 22%, transparent);
+	background: color-mix(in srgb, var(--color-bio-blue) 22%, transparent);
 }
 .res-aa-positive {
-	background: color-mix(in srgb, #d85b5b 24%, transparent);
+	background: color-mix(in srgb, var(--color-bio-red) 24%, transparent);
 }
 .res-aa-negative {
-	background: color-mix(in srgb, #b54ac9 24%, transparent);
+	background: color-mix(in srgb, var(--color-bio-purple) 24%, transparent);
 }
 .res-aa-polar {
-	background: color-mix(in srgb, #288854 22%, transparent);
+	background: color-mix(in srgb, var(--color-bio-green) 22%, transparent);
 }
 .res-aa-special {
-	background: color-mix(in srgb, #b88421 24%, transparent);
+	background: color-mix(in srgb, var(--color-bio-amber) 24%, transparent);
 }
 .res-aa-aromatic {
-	background: color-mix(in srgb, #2aa3a3 24%, transparent);
+	background: color-mix(in srgb, var(--color-bio-teal) 24%, transparent);
 }
 .res-gap {
 	color: var(--color-ink-faint);
@@ -571,16 +571,16 @@
 	padding: 0 5px;
 	border-radius: 10px;
 	border: 2px solid white;
-	background: #d85b5b;
+	background: var(--color-bio-red);
 	color: white;
 	font:
 		600 11px / 16px system-ui,
 		sans-serif;
-	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+	box-shadow: 0 1px 4px var(--color-bio-shadow-strong);
 	cursor: pointer;
 }
 .figure-pin[data-selected] {
-	background: #437de0;
+	background: var(--color-bio-blue);
 }
 .figure-notes {
 	list-style: none;
@@ -598,7 +598,7 @@
 	min-width: 20px;
 	height: 20px;
 	border-radius: 10px;
-	background: #d85b5b;
+	background: var(--color-bio-red);
 	color: white;
 	font:
 		600 11px / 20px system-ui,
@@ -626,7 +626,7 @@
 	resize: vertical;
 }
 .figure-notes li[data-selected] textarea {
-	border-color: #437de0;
+	border-color: var(--color-bio-blue);
 }
 
 /* P3 预览器 */
@@ -642,13 +642,13 @@
 	padding-left: var(--space-3);
 }
 .preview-nb-code {
-	border-left-color: var(--border, #e5e5e5);
+	border-left-color: var(--color-border);
 }
 .preview-nb-prompt {
 	font:
 		11px / 1.4 ui-monospace,
 		monospace;
-	color: var(--muted-foreground, #888);
+	color: var(--color-ink-dim);
 	margin-bottom: 2px;
 }
 .preview-nb-output,
@@ -710,11 +710,11 @@
 	border-radius: 4px;
 	background: linear-gradient(
 		90deg,
-		rgb(68, 1, 84),
-		rgb(59, 82, 139),
-		rgb(33, 145, 140),
-		rgb(94, 201, 98),
-		rgb(253, 231, 37)
+		var(--color-viridis-1),
+		var(--color-viridis-2),
+		var(--color-viridis-3),
+		var(--color-viridis-4),
+		var(--color-viridis-5)
 	);
 }
 .preview-mesh svg {
@@ -765,7 +765,7 @@
 .preview-pixels {
 	image-rendering: pixelated;
 	border-radius: 6px;
-	background: #111;
+	background: var(--color-bio-stage-dark);
 	display: block;
 }
 .preview-volume-grid {
@@ -785,7 +785,7 @@
 	align-items: center;
 	gap: var(--space-2);
 	font-size: 11px;
-	color: var(--color-ink-dim, #666);
+	color: var(--color-ink-dim);
 }
 .preview-volume-cell input[type="range"] {
 	flex: 1;
@@ -795,11 +795,11 @@
 	width: 180px;
 	height: 180px;
 	border-radius: 6px;
-	background: var(--color-surface-2, #f2f2f2);
+	background: var(--color-surface-2);
 }
 .preview-volume-mip {
 	font-size: 11px;
 	padding: 2px var(--space-2);
 	border-radius: 6px;
-	border: 1px solid var(--color-border, #ddd);
+	border: 1px solid var(--color-border);
 }

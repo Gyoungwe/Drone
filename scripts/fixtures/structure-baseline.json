@@ -11,7 +11,6 @@
 	"file-lines\tpackages/compute/src/types.ts": 675,
 	"file-lines\tpackages/desktop/src/main/skill-repositories.ts": 415,
 	"file-lines\tpackages/desktop/src/renderer/src/stores/sessions.test.ts": 410,
-	"file-lines\tpackages/desktop/src/renderer/src/stores/sessions.ts": 597,
 	"file-lines\tpackages/desktop/src/renderer/src/stores/transcript.test.ts": 1804,
 	"file-lines\tpackages/shared/src/compute.ts": 592,
 	"file-lines\tpackages/shared/src/subagent.ts": 484,
@@ -47,8 +46,6 @@
 	"module-let\tpackages/desktop/src/renderer/src/components/ui/Tooltip.tsx": 2,
 	"module-let\tpackages/desktop/src/renderer/src/lib/completion-notify.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/lib/daily.ts": 1,
-	"module-let\tpackages/desktop/src/renderer/src/stores/compute.ts": 1,
-	"module-let\tpackages/desktop/src/renderer/src/stores/sessions.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/toasts.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/update.ts": 1,
 	"module-let\tpackages/shared/src/transcript/helpers.ts": 3

@@ -2,12 +2,10 @@ import type { KnowledgePreviewReviewView, KnowledgeReviewItemView } from "@drone
 import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { MetaTag, V2Button } from "../primitives";
 import { StatusChip, StreamBar } from "../settings/parts";
-
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 export interface WikiReviewsTabProps {
 	revision: number | null;

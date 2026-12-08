@@ -1,3 +1,4 @@
+import { readStorageJson, writeStorageJson } from "../../lib/storage";
 import type { LiteratureCopy } from "./literature-copy";
 import type { BookshelfItem } from "./literature-storage";
 
@@ -22,16 +23,11 @@ const BOOK_RE =
 const REVIEW_RE =
 	/\b(review|survey|perspective|commentary|notes?|summary|outline|draft|digest|briefing)\b|综述|笔记|文稿|摘要|总结|评述/i;
 
+const isCategoryRecord = (v: unknown): v is Record<string, LiteratureCategory> =>
+	Boolean(v && typeof v === "object" && !Array.isArray(v));
+
 export function readCategoryOverrides(): Record<string, LiteratureCategory> {
-	try {
-		if (typeof localStorage === "undefined") return {};
-		const raw = localStorage.getItem(CATEGORY_OVERRIDES_KEY);
-		if (!raw) return {};
-		const parsed: unknown = JSON.parse(raw);
-		return parsed && typeof parsed === "object" ? (parsed as Record<string, LiteratureCategory>) : {};
-	} catch {
-		return {};
-	}
+	return readStorageJson(CATEGORY_OVERRIDES_KEY, isCategoryRecord, {});
 }
 
 export function writeCategoryOverride(
@@ -39,13 +35,7 @@ export function writeCategoryOverride(
 	category: LiteratureCategory,
 ): Record<string, LiteratureCategory> {
 	const next = { ...readCategoryOverrides(), [path]: category };
-	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(CATEGORY_OVERRIDES_KEY, JSON.stringify(next));
-		}
-	} catch {
-		// ignore quota errors
-	}
+	writeStorageJson(CATEGORY_OVERRIDES_KEY, next);
 	return next;
 }
 

@@ -45,11 +45,6 @@
 	background: var(--color-ink);
 }
 
-.v2-kn-cat-count {
-	font: 11px / 1 var(--v2-font-mono, var(--font-mono));
-	color: var(--color-ink-faint);
-}
-
 .v2-kn-list {
 	container: kn-list / inline-size;
 }
@@ -259,7 +254,7 @@
 	height: 22px;
 	padding: 0 var(--space-2);
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-sm);
 	background: var(--color-surface);
 	color: var(--color-ink-dim);
 	font: inherit;

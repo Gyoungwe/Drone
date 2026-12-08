@@ -24,10 +24,10 @@ type CapabilityDrawer =
 	| "institutional"
 	| "knowledge";
 
-export type CorePanelTab = "tasks" | "process" | "artifacts" | "subagents" | "compute";
+type CorePanelTab = "tasks" | "process" | "artifacts" | "subagents" | "compute";
 export type PanelTab = CorePanelTab | `plugin:${string}`;
 
-export interface LiteratureReaderTarget {
+interface LiteratureReaderTarget {
 	path: string;
 	title?: string;
 	page?: number;

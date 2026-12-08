@@ -255,65 +255,65 @@
 
 /* ── CSS Custom Highlights (Morandi 5-color highlights & 3-weight underlines) ── */
 ::highlight(drone-lit-hl-sage) {
-	background-color: color-mix(in srgb, #c8d5b9 55%, transparent);
+	background-color: color-mix(in srgb, var(--color-lit-hl-sage) 55%, transparent);
 }
 ::highlight(drone-lit-hl-rose) {
-	background-color: color-mix(in srgb, #e2c2b9 55%, transparent);
+	background-color: color-mix(in srgb, var(--color-lit-hl-rose) 55%, transparent);
 }
 ::highlight(drone-lit-hl-oat) {
-	background-color: color-mix(in srgb, #e6d5b8 58%, transparent);
+	background-color: color-mix(in srgb, var(--color-lit-hl-ochre) 58%, transparent);
 }
 ::highlight(drone-lit-hl-slate) {
-	background-color: color-mix(in srgb, #b8c9d9 55%, transparent);
+	background-color: color-mix(in srgb, var(--color-lit-hl-slate) 55%, transparent);
 }
 ::highlight(drone-lit-hl-lilac) {
-	background-color: color-mix(in srgb, #cec6d8 55%, transparent);
+	background-color: color-mix(in srgb, var(--color-lit-hl-plum) 55%, transparent);
 }
 
 ::highlight(drone-lit-ul-sage-w1) {
-	text-decoration: underline 1px #7d9369;
+	text-decoration: underline 1px var(--color-lit-ul-sage);
 }
 ::highlight(drone-lit-ul-sage-w2) {
-	text-decoration: underline 2px #7d9369;
+	text-decoration: underline 2px var(--color-lit-ul-sage);
 }
 ::highlight(drone-lit-ul-sage-w3) {
-	text-decoration: underline 3px #7d9369;
+	text-decoration: underline 3px var(--color-lit-ul-sage);
 }
 ::highlight(drone-lit-ul-rose-w1) {
-	text-decoration: underline 1px #b87e70;
+	text-decoration: underline 1px var(--color-lit-ul-rose);
 }
 ::highlight(drone-lit-ul-rose-w2) {
-	text-decoration: underline 2px #b87e70;
+	text-decoration: underline 2px var(--color-lit-ul-rose);
 }
 ::highlight(drone-lit-ul-rose-w3) {
-	text-decoration: underline 3px #b87e70;
+	text-decoration: underline 3px var(--color-lit-ul-rose);
 }
 ::highlight(drone-lit-ul-oat-w1) {
-	text-decoration: underline 1px #b89a67;
+	text-decoration: underline 1px var(--color-lit-ul-ochre);
 }
 ::highlight(drone-lit-ul-oat-w2) {
-	text-decoration: underline 2px #b89a67;
+	text-decoration: underline 2px var(--color-lit-ul-ochre);
 }
 ::highlight(drone-lit-ul-oat-w3) {
-	text-decoration: underline 3px #b89a67;
+	text-decoration: underline 3px var(--color-lit-ul-ochre);
 }
 ::highlight(drone-lit-ul-slate-w1) {
-	text-decoration: underline 1px #6f8ca6;
+	text-decoration: underline 1px var(--color-lit-ul-slate);
 }
 ::highlight(drone-lit-ul-slate-w2) {
-	text-decoration: underline 2px #6f8ca6;
+	text-decoration: underline 2px var(--color-lit-ul-slate);
 }
 ::highlight(drone-lit-ul-slate-w3) {
-	text-decoration: underline 3px #6f8ca6;
+	text-decoration: underline 3px var(--color-lit-ul-slate);
 }
 ::highlight(drone-lit-ul-lilac-w1) {
-	text-decoration: underline 1px #8c7ea1;
+	text-decoration: underline 1px var(--color-lit-ul-plum);
 }
 ::highlight(drone-lit-ul-lilac-w2) {
-	text-decoration: underline 2px #8c7ea1;
+	text-decoration: underline 2px var(--color-lit-ul-plum);
 }
 ::highlight(drone-lit-ul-lilac-w3) {
-	text-decoration: underline 3px #8c7ea1;
+	text-decoration: underline 3px var(--color-lit-ul-plum);
 }
 
 /* ── Page Annotations Overlay ── */
@@ -562,8 +562,8 @@
 
 .v2-lit-parallel-hotspot:hover,
 .v2-lit-parallel-hotspot.is-synced-hover {
-	border-color: color-mix(in srgb, #b89a67 78%, var(--color-ink));
-	background: color-mix(in srgb, #e6d5b8 34%, transparent);
+	border-color: color-mix(in srgb, var(--color-lit-ul-ochre) 78%, var(--color-ink));
+	background: color-mix(in srgb, var(--color-lit-hl-ochre) 34%, transparent);
 }
 
 .v2-lit-parallel-block {
@@ -676,7 +676,7 @@
 
 .v2-lit-parallel-block.is-synced-hover {
 	border-inline-start-color: var(--color-ink);
-	background: color-mix(in srgb, #e6d5b8 34%, var(--color-canvas));
+	background: color-mix(in srgb, var(--color-lit-hl-ochre) 34%, var(--color-canvas));
 }
 
 .v2-lit-parallel-idx {
@@ -749,16 +749,16 @@
 }
 
 .v2-lit-cover.is-cat-journal .v2-lit-cover-band {
-	background: #7d9369;
+	background: var(--color-lit-ul-sage);
 }
 .v2-lit-cover.is-cat-book .v2-lit-cover-band {
-	background: #b89a67;
+	background: var(--color-lit-ul-ochre);
 }
 .v2-lit-cover.is-cat-software .v2-lit-cover-band {
-	background: #6f8ca6;
+	background: var(--color-lit-ul-slate);
 }
 .v2-lit-cover.is-cat-review .v2-lit-cover-band {
-	background: #8c7ea1;
+	background: var(--color-lit-ul-plum);
 }
 
 .v2-lit-cover-spine {
@@ -869,7 +869,7 @@
 	z-index: 1;
 	padding: 1px 7px;
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-sm);
 	background: var(--color-canvas);
 	color: var(--color-ink-2);
 	font: 500 0.68rem / 1.35 var(--font-sans, inherit);

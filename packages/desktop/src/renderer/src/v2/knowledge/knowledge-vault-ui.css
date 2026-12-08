@@ -14,17 +14,20 @@
 .v2-kn-badge {
 	display: inline-flex;
 	align-items: center;
-	justify-content: center;
-	min-width: 16px;
-	height: 16px;
-	padding: 0 5px;
+	gap: 4px;
 	margin-left: 4px;
-	border-radius: 999px;
-	background: color-mix(in oklab, var(--color-ok) 18%, transparent);
 	color: var(--color-ok);
 	font-size: 11px;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
+}
+.v2-kn-badge::before {
+	content: "";
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	background: var(--color-ok);
+	flex-shrink: 0;
 }
 
 /* ── 未绑定空状态引导卡 ───────────────────────────── */

@@ -5,7 +5,7 @@ import { type AppView, useUiStore } from "../../stores/ui";
 export type MobileTab = "inbox" | "chat" | "knowledge" | "hub";
 export type MobileHubSection = "projects" | "bots" | "schedule" | "hosts";
 
-export const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
+const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
 
 function hasMobileQueryParam(): boolean {
 	if (typeof window === "undefined") return false;

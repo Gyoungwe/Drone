@@ -471,33 +471,6 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 右栏交付产物列表项 ---------- */
-
-.v2-trace-artifact {
-	display: flex;
-	width: 100%;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: var(--space-2);
-	padding: 8px 4px;
-	border: 0;
-	border-bottom: 1px solid var(--color-border);
-	background: transparent;
-	text-align: left;
-	cursor: pointer;
-}
-
-.v2-trace-artifact:hover {
-	background: var(--color-hover);
-}
-
-.v2-trace-artifact-ready {
-	flex: none;
-	font-family: var(--v2-font-mono, ui-monospace, monospace);
-	font-size: 11px;
-	color: var(--color-ok);
-}
-
 .v2-convo-meta {
 	font-family: var(--v2-font-mono, ui-monospace, monospace);
 	font-size: 11px;

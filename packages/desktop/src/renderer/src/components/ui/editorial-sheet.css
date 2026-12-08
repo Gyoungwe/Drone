@@ -28,12 +28,8 @@ dialog.em-sheet:modal {
 dialog.em-sheet::backdrop {
 	overflow: hidden;
 	overscroll-behavior: contain;
-	background: oklch(0 0 0 / 0.16);
+	background: var(--color-backdrop-soft);
 	animation: em-fade 140ms ease-out;
-}
-
-[data-theme="dark"] dialog.em-sheet::backdrop {
-	background: rgb(9 17 29 / 0.56);
 }
 
 @media (max-width: 767px) {

@@ -3,13 +3,13 @@ import { useEffect, useMemo } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { cleanSchedule } from "../../components/bots/BotScheduleEditor";
 import { useT } from "../../i18n";
+import { basenameOf as baseName } from "../../lib/format";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
 import { Segmented, Select } from "../primitives";
 
 type Patch = (next: Partial<BotScheduleEntry>) => void;
 type Frequency = BotScheduleEntry["frequency"];
 const FREQUENCIES: readonly Frequency[] = ["daily", "weekly", "hourly", "monthly"];
-const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 /** 执行 bot：形象 + 名字的胶囊，单选。 */
 export function BotPicker({

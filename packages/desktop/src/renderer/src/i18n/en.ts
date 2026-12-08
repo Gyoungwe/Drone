@@ -2,7 +2,6 @@ import { enAsk } from "./sections/ask.en";
 import { enBots } from "./sections/bots.en";
 import { enComposer } from "./sections/composer.en";
 import { enError } from "./sections/error.en";
-import { enExamples } from "./sections/examples.en";
 import { enFirstRun } from "./sections/first-run.en";
 import { enHandoffs } from "./sections/handoffs.en";
 import { enHome } from "./sections/home.en";
@@ -27,7 +26,6 @@ export const en: Messages = {
 		compact: "Hide specialized tools",
 		unavailable: "No eligible command registered in this session",
 	},
-	examples: enExamples,
 	firstRun: enFirstRun,
 	common: {
 		cancel: "Cancel",
@@ -54,23 +52,6 @@ export const en: Messages = {
 		reload: "Reload",
 	},
 	panel: enPanel,
-	process: {
-		label: "Process",
-		running: "In progress",
-		stopped: "Stopped",
-		stages: "{count} stages",
-		tools: "{count} tool calls",
-		subagents: "{count} subagents",
-		earlier: "{count} earlier steps",
-	},
-	turnFooter: {
-		files: "{count} files",
-		tools: "{count} tool calls",
-		responses: "{count} responses",
-		errors: "{count} errors",
-		inPanel: "Open details in the Process tab",
-		outputAverage: "This turn avg {rate} output tok/s (includes tool wait)",
-	},
 	workbench: enWorkbench,
 	bots: enBots,
 	handoffs: enHandoffs,
@@ -209,16 +190,8 @@ export const en: Messages = {
 			deleteBody: "Its conversation history is deleted too. This cannot be undone.",
 		},
 		tab: {
-			close: "Close",
-			closeOthers: "Close others",
-			closeRight: "Close to the right",
-			closeAll: "Close all",
-			pin: "Pin",
-			unpin: "Unpin",
 			rename: "Rename",
-			hide: "Hide",
 			delete: "Delete task",
-			confirmDelete: "Delete this task and its session history? This cannot be undone.",
 		},
 	},
 	toast: enToast,

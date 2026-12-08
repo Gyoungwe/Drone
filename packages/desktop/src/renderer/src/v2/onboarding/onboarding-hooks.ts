@@ -1,5 +1,5 @@
 import type { HostEnvironment, ProviderInfo } from "@drone/shared";
-import { type RefObject, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useProjectsStore } from "../../stores/projects";
@@ -62,19 +62,6 @@ async function fetchOnboardingData(): Promise<LoadedData> {
 		contactEmail: vaultConfig.contactEmail ?? "",
 		suggestedEmail: vaultConfig.suggestedEmail ?? null,
 	};
-}
-
-export function useOnboardingDialogSync(open: boolean, dialogRef: RefObject<HTMLDialogElement | null>) {
-	useEffect(() => {
-		const el = dialogRef.current;
-		if (!el) return;
-		if (open) {
-			if (!el.open) el.showModal();
-			el.focus();
-		} else if (el.open) {
-			el.close();
-		}
-	}, [open, dialogRef]);
 }
 
 export function useOnboardingLoader(open: boolean) {

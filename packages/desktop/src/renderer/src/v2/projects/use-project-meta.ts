@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { getPi } from "../../api";
 import { initDailyDir, isDailyCwd } from "../../lib/daily";
+import { readStorageString, removeStorageItem, writeStorageJson } from "../../lib/storage";
 
 /**
  * 课题元数据（简介、阶段、默认主机、常用 Bot）的读写适配层：对外只有 `useProjectMeta(cwd)` 与 `setProjectMeta(cwd, patch)`。
@@ -88,22 +89,13 @@ export function parseProjectSpacePrefs(raw: string | null): ProjectSpacePrefs {
 }
 
 function loadLocal(): ProjectSpacePrefs {
-	try {
-		return parseProjectSpacePrefs(localStorage.getItem(KEY));
-	} catch {
-		// localStorage 不可用：只在本次运行生效
-		return EMPTY;
-	}
+	return parseProjectSpacePrefs(readStorageString(KEY));
 }
 
 /** 两项都空就删键；存储不可用时只在本次运行生效 */
 function saveLocal(prefs: ProjectSpacePrefs): void {
-	try {
-		if (!Object.keys(prefs.meta).length && !Object.keys(prefs.archived).length) localStorage.removeItem(KEY);
-		else localStorage.setItem(KEY, JSON.stringify(prefs));
-	} catch {
-		// 存储不可用
-	}
+	if (!Object.keys(prefs.meta).length && !Object.keys(prefs.archived).length) removeStorageItem(KEY);
+	else writeStorageJson(KEY, prefs);
 }
 
 interface ProjectSpaceStore {

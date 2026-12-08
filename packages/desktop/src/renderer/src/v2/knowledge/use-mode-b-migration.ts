@@ -6,11 +6,9 @@ import type {
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { saveVaultConfigAndReset } from "./vault-bind-client";
-
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 function parseSubDirs(raw: string): string[] | undefined {
 	const parts = raw

@@ -1,12 +1,8 @@
 import type { SessionEvent, PermissionRequest as SharedPermissionRequest, TodoItem } from "@drone/shared";
 import {
-	type ActivityEntry,
 	emptyTranscript,
 	reduceEvent,
-	type SessionPhase,
 	type SessionTranscriptState,
-	type StreamingState,
-	type SubagentRunUi,
 	type UIMessage,
 	type UIToolCall,
 } from "@drone/shared";
@@ -54,7 +50,7 @@ function parseTodoArray(list: unknown): TodoItem[] | null {
 }
 
 /** 从 todo / write_todos / todo_write / task_plan 的参数或 details 中提取任务列表 */
-export function extractTodosFromPayload(payload: unknown): TodoItem[] | null {
+function extractTodosFromPayload(payload: unknown): TodoItem[] | null {
 	if (Array.isArray(payload)) return parseTodoArray(payload);
 	if (!payload || typeof payload !== "object") return null;
 	const rec = payload as Record<string, unknown>;
@@ -74,7 +70,7 @@ function isTodoToolName(name: unknown): boolean {
 }
 
 /** 实时流事件中乐观提取任务列表（含 toolcall_end / tool_execution_start / update / end） */
-export function extractTodosFromEvent(event: SessionEvent): TodoItem[] | null {
+function extractTodosFromEvent(event: SessionEvent): TodoItem[] | null {
 	const raw = event as Record<string, unknown>;
 	if (event.type === "message_update") {
 		const ame = raw.assistantMessageEvent as Record<string, unknown> | undefined;
@@ -102,7 +98,7 @@ export function extractTodosFromEvent(event: SessionEvent): TodoItem[] | null {
 }
 
 /** 从历史消息流的最后一次任务工具调用回填 todos（后端 getTodos 返回空时的双保险） */
-export function extractTodosFromMessages(messages: readonly UIMessage[]): TodoItem[] | null {
+function extractTodosFromMessages(messages: readonly UIMessage[]): TodoItem[] | null {
 	for (let i = messages.length - 1; i >= 0; i -= 1) {
 		const msg = messages[i];
 		if (msg?.kind !== "assistant") continue;
@@ -124,10 +120,10 @@ export function extractTodosFromMessages(messages: readonly UIMessage[]): TodoIt
 	return null;
 }
 
-export type { ActivityEntry, SessionPhase, StreamingState, SubagentRunUi, UIMessage, UIToolCall };
+export type { UIMessage, UIToolCall };
 
 /** 跨进程完整请求（含 kind/sessionOnly）；App 订阅转发时缺省字段补齐 */
-export interface PermissionRequest extends SharedPermissionRequest {}
+interface PermissionRequest extends SharedPermissionRequest {}
 
 export interface SessionEntry extends SessionTranscriptState {
 	pendingPermissions: PermissionRequest[];
@@ -262,9 +258,12 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 		});
 	},
 	resetSession: (sessionId) => {
-		set((state) => ({
-			bySession: { ...state.bySession, [sessionId]: { ...emptyTranscript(), pendingPermissions: [] } },
-		}));
+		set((state) => {
+			if (!(sessionId in state.bySession)) return state;
+			const next = { ...state.bySession };
+			delete next[sessionId];
+			return { bySession: next };
+		});
 	},
 	loadHistory: (sessionId, messages) => {
 		set((state) => {

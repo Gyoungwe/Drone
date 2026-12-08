@@ -1,3 +1,4 @@
+import { formatTokenCount } from "../../lib/format";
 import { Select, StatusChip } from "../primitives";
 import type {
 	buildClusterPreview,
@@ -7,7 +8,7 @@ import type {
 	estimateVaultScale,
 } from "./deep-tidy-helpers";
 
-const formatTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const formatTokens = (n: number) => formatTokenCount(n, { millions: false });
 
 export interface DeepTidyFormBodyProps {
 	isEn: boolean;

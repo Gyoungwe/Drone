@@ -11,6 +11,36 @@
 	--color-stream-halo: rgba(245, 158, 11, 0.38);
 	--color-sun-stroke: #d97706;
 	--color-sun-glow: rgba(217, 119, 6, 0.1);
+	/* 弹层与抽屉统一遮罩 */
+	--color-backdrop: oklch(0 0 0 / 0.2);
+	--color-backdrop-soft: oklch(0 0 0 / 0.16);
+	/* 文献高亮与下划线语义色板 */
+	--color-lit-hl-sage: #c8d5b9;
+	--color-lit-hl-rose: #e2c2b9;
+	--color-lit-hl-ochre: #e6d5b8;
+	--color-lit-hl-slate: #b8c9d9;
+	--color-lit-hl-plum: #cec6d8;
+	--color-lit-ul-sage: #7d9369;
+	--color-lit-ul-rose: #b87e70;
+	--color-lit-ul-ochre: #b89a67;
+	--color-lit-ul-slate: #6f8ca6;
+	--color-lit-ul-plum: #8c7ea1;
+	/* 生物序列 / 资源阅读器语义色板 */
+	--color-bio-green: #288854;
+	--color-bio-blue: #437de0;
+	--color-bio-amber: #b88421;
+	--color-bio-red: #d85b5b;
+	--color-bio-purple: #b54ac9;
+	--color-bio-teal: #2aa3a3;
+	--color-bio-warn: #d97706;
+	--color-bio-stage-dark: #111;
+	--color-bio-shadow: oklch(0 0 0 / 0.18);
+	--color-bio-shadow-strong: oklch(0 0 0 / 0.35);
+	--color-viridis-1: rgb(68, 1, 84);
+	--color-viridis-2: rgb(59, 82, 139);
+	--color-viridis-3: rgb(33, 145, 140);
+	--color-viridis-4: rgb(94, 201, 98);
+	--color-viridis-5: rgb(253, 231, 37);
 	/* 界面切换与浮层过渡：干脆启动、安静刹停 */
 	--ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
 	/* 自然生长与完成确认（easeOutBack）：只用于完成态的轻微弹性 */
@@ -25,4 +55,6 @@
 	--color-stream-halo: rgba(252, 211, 77, 0.42);
 	--color-sun-stroke: #fcd34d;
 	--color-sun-glow: rgba(252, 211, 77, 0.16);
+	--color-backdrop: rgb(9 17 29 / 0.65);
+	--color-backdrop-soft: rgb(9 17 29 / 0.56);
 }

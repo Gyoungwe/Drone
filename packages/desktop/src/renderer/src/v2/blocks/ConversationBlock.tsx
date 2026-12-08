@@ -4,6 +4,7 @@ import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { MessageList } from "../../components/chat/MessageList";
 import { useI18nStore, useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
+import { basenameOf as baseName } from "../../lib/format";
 import { useBotsStore } from "../../stores/bots";
 import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
@@ -25,8 +26,6 @@ import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
 import "../conversation/conversation-prose.css";
-
-const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 const AUTO_OPEN_TODO_MIN_WIDTH = 1260;
 
