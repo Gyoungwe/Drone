@@ -116,14 +116,41 @@ function splitBlocks(
 
 const FILE_RE = /<project_instructions path="([^"]*)">\n[\s\S]*?\n<\/project_instructions>/g;
 const SKILL_RE = /<skill>\s*<name>([^<]*)<\/name>[\s\S]*?<\/skill>/g;
+const MEMORY_SECTION_NAME = "drone-memory";
+const MEMORY_TAG_WRAPPER_RE = /^<drone-memory>\r?\n([\s\S]*?)\r?\n<\/drone-memory>$/u;
+const CJK_CHAR_RE =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/gu;
+const CJK_CHARS_PER_TOKEN = 1.6;
+const ASCII_CHARS_PER_TOKEN = 4;
 
-function promptSegments(source: ContextSource): RawSegment[] {
+/**
+ * 中英文混合文本 token 估算：CJK 字符按 ~1.6 chars/token，其余按 ~4 chars/token，
+ * 避免中文按英文 4 chars/token 估算时严重低估 ~70%。
+ */
+export function estimateSegmentTokens(text: string): number {
+	if (!text) return 0;
+	const cjk = text.match(CJK_CHAR_RE)?.length ?? 0;
+	return Math.ceil(cjk / CJK_CHARS_PER_TOKEN + (text.length - cjk) / ASCII_CHARS_PER_TOKEN);
+}
+
+function unwrapMemorySection(text: string): string {
+	const match = MEMORY_TAG_WRAPPER_RE.exec(text.trim());
+	return match?.[1] ?? text;
+}
+
+function promptSegments(source: ContextSource): { segments: RawSegment[]; memorySection?: string } {
 	const replay = replaySystem(source.messages);
 	const prompt = replay ?? { ...parseRenderedPrompt(source.systemPrompt), extra: [] };
 	const out: RawSegment[] = [];
+	let memorySection: string | undefined;
 	if (prompt.base)
 		out.push({ id: "sys:", category: "system", kind: "section", label: "preamble", text: () => prompt.base });
 	for (const [name, text] of prompt.sections) {
+		// drone-memory 归入 memory 分段，不重复计入 system，避免双重计数。
+		if (name === MEMORY_SECTION_NAME) {
+			memorySection = unwrapMemorySection(text);
+			continue;
+		}
 		const id = `sys:${name}`;
 		if (name === "project_context") out.push(...splitBlocks(id, text, FILE_RE, "instructions", "file"));
 		else if (name === "skills") out.push(...splitBlocks(id, text, SKILL_RE, "skills", "skill"));
@@ -132,7 +159,7 @@ function promptSegments(source: ContextSource): RawSegment[] {
 	prompt.extra.forEach((text, i) => {
 		out.push({ id: `sys:+${i}`, category: "system", kind: "section", label: `+${i + 1}`, text: () => text });
 	});
-	return out;
+	return { segments: out, memorySection };
 }
 
 export function toolCategory(tool: ToolSource): ContextCategoryId {
@@ -177,7 +204,9 @@ function memorySegments(block: string | undefined): RawSegment[] {
 
 /** 系统提示词、工具声明、记忆：会话空闲时才重算的部分。 */
 export function fixedSegments(source: ContextSource): RawSegment[] {
-	return [...promptSegments(source), ...toolSegments(source.tools), ...memorySegments(source.memory)];
+	const { segments, memorySection } = promptSegments(source);
+	const memoryBlock = source.memory || memorySection;
+	return [...segments, ...toolSegments(source.tools), ...memorySegments(memoryBlock)];
 }
 
 function userSegment(id: string, m: Loose, kind: "user" | "custom"): RawSegment {
