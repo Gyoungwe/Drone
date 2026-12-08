@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { useDialogLayer } from "./dialog-stack";
+import { hideManualPopover, showManualPopover } from "./popover-layer";
 
 export interface ContextMenuItem {
 	id: string;
@@ -54,6 +55,53 @@ export function contextMenuHandler(build: () => ContextMenuGroups) {
 	};
 }
 
+function useContextMenuLifecycle(
+	ref: RefObject<HTMLDivElement | null>,
+	x: number,
+	y: number,
+	anchorTop: number | undefined,
+	groups: ContextMenuGroups,
+	onClose: () => void,
+) {
+	const [pos, setPos] = useState({ x, y });
+	useDialogLayer(onClose);
+	// 贴边翻转：菜单不超出窗口，窄屏或贴近底部导航栏时自动向上展开
+	useLayoutEffect(() => {
+		void groups;
+		const el = ref.current;
+		if (!el || typeof window === "undefined") return;
+		showManualPopover(el);
+		const r = el.getBoundingClientRect();
+		const marginX = window.innerWidth < 768 ? 12 : 4;
+		const tabBar = document.querySelector(".v2-m-tabbar");
+		const tabBarTop = tabBar ? tabBar.getBoundingClientRect().top : 0;
+		const bottomLimit = tabBarTop > 0 ? tabBarTop - 8 : window.innerHeight - 4;
+		const nextX = Math.max(marginX, Math.min(x, window.innerWidth - r.width - marginX));
+		const overflowsBottom = y + r.height > bottomLimit;
+		const nextY =
+			overflowsBottom && anchorTop !== undefined
+				? Math.max(8, anchorTop - r.height - 8)
+				: Math.max(4, Math.min(y, bottomLimit - r.height));
+		setPos({ x: nextX, y: nextY });
+	}, [x, y, anchorTop, groups, ref]);
+	useEffect(() => {
+		const el = ref.current;
+		showManualPopover(el);
+		el?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+		const onDown = (e: PointerEvent) => {
+			if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+		};
+		window.addEventListener("pointerdown", onDown, true);
+		window.addEventListener("blur", onClose);
+		return () => {
+			window.removeEventListener("pointerdown", onDown, true);
+			window.removeEventListener("blur", onClose);
+			hideManualPopover(el);
+		};
+	}, [onClose, ref]);
+	return pos;
+}
+
 export function ContextMenuView({
 	x,
 	y,
@@ -68,41 +116,11 @@ export function ContextMenuView({
 	onClose: () => void;
 }) {
 	const ref = useRef<HTMLDivElement>(null);
-	const [pos, setPos] = useState({ x, y });
-	useDialogLayer(onClose);
-	// 贴边翻转：菜单不超出窗口，窄屏或贴近底部导航栏时自动向上展开
-	useLayoutEffect(() => {
-		void groups;
-		const el = ref.current;
-		if (!el || typeof window === "undefined") return;
-		const r = el.getBoundingClientRect();
-		const marginX = window.innerWidth < 768 ? 12 : 4;
-		const tabBar = document.querySelector(".v2-m-tabbar");
-		const tabBarTop = tabBar ? tabBar.getBoundingClientRect().top : 0;
-		const bottomLimit = tabBarTop > 0 ? tabBarTop - 8 : window.innerHeight - 4;
-		const nextX = Math.max(marginX, Math.min(x, window.innerWidth - r.width - marginX));
-		const overflowsBottom = y + r.height > bottomLimit;
-		const nextY =
-			overflowsBottom && anchorTop !== undefined
-				? Math.max(8, anchorTop - r.height - 8)
-				: Math.max(4, Math.min(y, bottomLimit - r.height));
-		setPos({ x: nextX, y: nextY });
-	}, [x, y, anchorTop, groups]);
-	useEffect(() => {
-		ref.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
-		const onDown = (e: PointerEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-		};
-		window.addEventListener("pointerdown", onDown, true);
-		window.addEventListener("blur", onClose);
-		return () => {
-			window.removeEventListener("pointerdown", onDown, true);
-			window.removeEventListener("blur", onClose);
-		};
-	}, [onClose]);
+	const pos = useContextMenuLifecycle(ref, x, y, anchorTop, groups, onClose);
 	return (
 		<div
 			ref={ref}
+			popover="manual"
 			className="context-menu"
 			role="menu"
 			data-testid="context-menu"

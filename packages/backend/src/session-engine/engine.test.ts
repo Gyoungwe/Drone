@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type AgentSession, SessionEngine } from "./engine";
+import { type AgentSession, ModelRuntime, SessionEngine } from "./engine";
 
 describe("SessionEngine lifecycle boundary", () => {
 	it("delegates session operations through the SDK boundary", async () => {
@@ -103,4 +103,135 @@ it("finishes every cleanup step and reports shutdown, abort and disposal failure
 	expect(dispose).toHaveBeenCalledOnce();
 	await expect(engine.dispose(session)).rejects.toThrow("Session shutdown failed");
 	expect(dispose).toHaveBeenCalledOnce();
+});
+
+function createLayaSyncMockRuntime(events: string[], firstGate: Promise<void>): ModelRuntime {
+	let refreshAttempt = 0;
+	const registered = new Set<string>();
+	return {
+		getRegisteredProviderIds: vi.fn(() => [...registered]),
+		registerNativeProvider: vi.fn((provider: { id: string; baseUrl?: string }) => {
+			registered.add(provider.id);
+			events.push(`register:${provider.baseUrl}`);
+		}),
+		unregisterProvider: vi.fn((id: string) => {
+			registered.delete(id);
+			events.push(`unregister:${id}`);
+		}),
+		refresh: vi.fn(async () => {
+			refreshAttempt += 1;
+			if (refreshAttempt === 1) throw new Error("transient refresh error");
+			if (refreshAttempt === 2) {
+				events.push("refresh2:start");
+				await firstGate;
+				events.push("refresh2:end");
+				return {};
+			}
+			events.push(`refresh${refreshAttempt}`);
+			return {};
+		}),
+	} as unknown as ModelRuntime;
+}
+
+describe("SessionEngine ModelRuntime recovery and laya-local serialization", () => {
+	it("clears rejected modelPromise so subsequent getModelRuntime() retries and succeeds", async () => {
+		const fakeRuntime = {
+			getRegisteredProviderIds: vi.fn(() => []),
+			registerNativeProvider: vi.fn(),
+			unregisterProvider: vi.fn(),
+			refresh: vi.fn(async () => ({})),
+		} as unknown as ModelRuntime;
+		const createSpy = vi
+			.spyOn(ModelRuntime, "create")
+			.mockRejectedValueOnce(new Error("cold boot boom"))
+			.mockResolvedValueOnce(fakeRuntime);
+		try {
+			const engine = new SessionEngine();
+			await expect(engine.getModelRuntime()).rejects.toThrow("cold boot boom");
+			expect(await engine.getModelRuntime()).toBe(fakeRuntime);
+			expect(createSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
+
+	it("does not latch localLayaRegisteredKey on refresh failure and serializes concurrent syncs", async () => {
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		const fakeRuntime = createLayaSyncMockRuntime(events, firstGate);
+		const createSpy = vi.spyOn(ModelRuntime, "create").mockResolvedValueOnce(fakeRuntime);
+		try {
+			const engine = new SessionEngine();
+			await engine.getModelRuntime();
+			events.length = 0;
+			const ep1 = { baseUrl: "http://127.0.0.1:1001", apiKey: "k1", modelId: "laya-1" };
+			const ep2 = { baseUrl: "http://127.0.0.1:1002", apiKey: "k2", modelId: "laya-1" };
+
+			await expect(engine.syncLocalLayaProvider(ep1)).rejects.toThrow("transient refresh error");
+			const p1 = engine.syncLocalLayaProvider(ep1);
+			const p2 = engine.syncLocalLayaProvider(ep2);
+			await vi.waitFor(() => expect(events).toContain("refresh2:start"));
+			expect(events).not.toContain("register:http://127.0.0.1:1002");
+			releaseFirst();
+			await Promise.all([p1, p2]);
+			expect(events).toEqual([
+				"register:http://127.0.0.1:1001",
+				"register:http://127.0.0.1:1001",
+				"refresh2:start",
+				"refresh2:end",
+				"register:http://127.0.0.1:1002",
+				"refresh3",
+			]);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
+});
+
+describe("SessionEngine laya-local failure unregister and cold-boot race", () => {
+	it("unregisters half-registered laya-local after refresh failure and avoids stale cold-boot re-registration", async () => {
+		const registered = new Set<string>();
+		let failFirstRefresh = true;
+		let releaseBoot!: () => void;
+		const bootGate = new Promise<void>((resolve) => {
+			releaseBoot = resolve;
+		});
+		const fakeRuntime = {
+			getRegisteredProviderIds: vi.fn(() => [...registered]),
+			registerNativeProvider: vi.fn((p: { id: string }) => registered.add(p.id)),
+			unregisterProvider: vi.fn((id: string) => registered.delete(id)),
+			refresh: vi.fn(async () => {
+				if (failFirstRefresh) {
+					failFirstRefresh = false;
+					throw new Error("refresh failed after register");
+				}
+				return {};
+			}),
+		} as unknown as ModelRuntime;
+		const createSpy = vi.spyOn(ModelRuntime, "create").mockImplementationOnce(async () => {
+			await bootGate;
+			return fakeRuntime;
+		});
+		try {
+			const engine = new SessionEngine();
+			const ep1 = { baseUrl: "http://127.0.0.1:1001", apiKey: "k1", modelId: "laya-1" };
+			// Cold boot: ep1 starts boot, then null cancels before boot finishes
+			const coldStart = engine.syncLocalLayaProvider(ep1);
+			await engine.syncLocalLayaProvider(null);
+			releaseBoot();
+			await coldStart;
+			expect(registered.has("laya-local")).toBe(false);
+
+			// Register succeeds then refresh fails -> half-registered in runtime -> sync(null) must unregister
+			await expect(engine.syncLocalLayaProvider(ep1)).rejects.toThrow("refresh failed after register");
+			expect(registered.has("laya-local")).toBe(true);
+			await engine.syncLocalLayaProvider(null);
+			expect(registered.has("laya-local")).toBe(false);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
 });

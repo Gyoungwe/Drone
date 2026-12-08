@@ -4,7 +4,7 @@ import { type BriefService, createBriefService, summaryCompleter } from "../brie
 import { briefsFile, createBriefStore } from "../briefs/store.ts";
 import { type ModelHints, needsModelDomain } from "../router/classify.ts";
 import type { CapabilityEntry } from "../router/entries.ts";
-import { jevEntryDomains } from "./entry-domains.ts";
+import { jevEntryDomainsWithStatus } from "./entry-domains.ts";
 import { createJev } from "./jev.ts";
 import type { ModelSettings } from "./settings.ts";
 
@@ -41,13 +41,19 @@ function briefInput(entry: CapabilityEntry): BriefInput | undefined {
 		: { kind: entry.kind, id: entry.name, name: entry.name, description: entry.description };
 }
 
+export interface ModelHintsResult {
+	readonly hints: Map<string, ModelHints>;
+	/** 分类器未启用，或已启用且实际可用且本轮未发生分类降级时为 true。 */
+	readonly classifierCompleted: boolean;
+}
+
 /** Jev domains at or above the threshold (D2) and fresh briefs (D3), by entry key. */
-export async function modelHints(
+export async function collectModelHints(
 	layer: ModelLayer,
 	entries: readonly CapabilityEntry[],
 	overrides: Readonly<Record<string, string>>,
 	agentDir: string,
-): Promise<Map<string, ModelHints>> {
+): Promise<ModelHintsResult> {
 	if (layer.briefFailure !== undefined) {
 		const failure = layer.briefFailure;
 		layer.briefFailure = undefined;
@@ -55,17 +61,23 @@ export async function modelHints(
 	}
 	const hints = new Map<string, ModelHints>();
 	const current = layer.current;
-	const jev =
-		current && current.settings.jev?.catalogClassify !== false
-			? await createJev(current.registry, current.settings)
-			: undefined;
-	const answers = jev
-		? await jevEntryDomains(
+	const jevRef = current?.settings.jev;
+	const wantsJev = Boolean(jevRef && jevRef.catalogClassify !== false);
+	const jev = wantsJev && current ? await createJev(current.registry, current.settings) : undefined;
+	const hasConfiguredKey =
+		wantsJev &&
+		Boolean(
+			jevRef?.apiKey || (current && jevRef && (await current.registry.getApiKeyForProvider(jevRef.provider))),
+		);
+	const domainResult = jev
+		? await jevEntryDomainsWithStatus(
 				jev,
 				entries.filter((entry) => needsModelDomain(entry, overrides)),
 				agentDir,
 			)
-		: new Map();
+		: { answers: new Map(), degraded: false };
+	const classifierCompleted = !hasConfiguredKey || (Boolean(jev) && !domainResult.degraded);
+	const answers = domainResult.answers;
 	const inputs = entries.flatMap((entry) => briefInput(entry) ?? []);
 	const briefs = layer.briefs.get(inputs);
 	const domainEngine = jev?.model.startsWith("laya-local/") ? "laya-local" : jev ? "hosted-jev" : undefined;
@@ -80,7 +92,16 @@ export async function modelHints(
 			brief: brief?.fresh ? brief.zh : undefined,
 		});
 	}
-	return hints;
+	return { hints, classifierCompleted };
+}
+
+export async function modelHints(
+	layer: ModelLayer,
+	entries: readonly CapabilityEntry[],
+	overrides: Readonly<Record<string, string>>,
+	agentDir: string,
+): Promise<Map<string, ModelHints>> {
+	return (await collectModelHints(layer, entries, overrides, agentDir)).hints;
 }
 
 /**

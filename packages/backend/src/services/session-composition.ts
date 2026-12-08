@@ -146,6 +146,8 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		approvals: service.approvals,
 		sessionPermissions: service.sessionPermissions,
 		sessionTools: service.sessionTools,
+		askGates: service.askGates,
+		activeEventBuses: service.activeEventBuses,
 		traces: service.traces,
 		storage: service.storage,
 		projectLoader: service.projectLoader,
@@ -166,6 +168,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		sessionEngine: service.sessionEngine,
 		mcp: service.mcp,
 		projectLoader: service.projectLoader,
+		activeEventBuses: service.activeEventBuses,
 		packageVersions,
 		requireSession: (id) => service.requireSession(id),
 		log,
@@ -173,7 +176,9 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 }
 
 export async function closeSessionOnHost(host: SessionHost, sessionId: string): Promise<void> {
-	const sessionFile = host.registry.get(sessionId)?.session.sessionFile;
+	const entry = host.registry.get(sessionId);
+	const sessionFile = entry?.session.sessionFile;
+	const eventBus = entry?.eventBus;
 	host.registry.revoke(sessionId);
 	host.modelWait.cleanup(sessionId);
 	await host.lifecycle.close(sessionId, {
@@ -185,6 +190,7 @@ export async function closeSessionOnHost(host: SessionHost, sessionId: string): 
 			host.askGates.delete(id);
 			host.sessionPermissions.remove(id);
 			host.sessionTools.delete(id);
+			if (eventBus) host.activeEventBuses.delete(eventBus);
 			host.streamGuard.cleanup(id);
 			host.eventRates.delete(id);
 		},
@@ -220,9 +226,7 @@ export async function deleteSessionOnHost(
 	log.info("session deleted", sessionId);
 }
 
-export async function disposeSessionHost(
-	host: SessionHost & { readonly activeEventBuses?: Set<EventBus> },
-): Promise<void> {
+export async function disposeSessionHost(host: SessionHost): Promise<void> {
 	host.modelWait.dispose();
 	for (const entry of host.registry.list()) {
 		if (entry.session.sessionFile) forgetInbox(entry.session.sessionFile);
@@ -241,7 +245,7 @@ export async function disposeSessionHost(
 	host.askResolvedHandlers.clear();
 	host.loginHandlers.clear();
 	host.mcpHandlers.clear();
-	host.activeEventBuses?.clear();
+	host.activeEventBuses.clear();
 	host.projectTrust.dispose();
 	host.traces.disposeAll();
 	await host.runtime.dispose();

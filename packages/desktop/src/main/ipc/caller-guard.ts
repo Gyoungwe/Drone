@@ -1,4 +1,5 @@
 import { BrowserWindow } from "electron";
+import { isHelperWindow } from "../window";
 
 /** 模块私有品牌符号（严禁使用 Symbol.for 违反 R4）。 */
 const MOBILE_CALLER_BRAND = Symbol("mobileGatewayCaller");
@@ -31,9 +32,11 @@ export function isMobileCallerEvent(event: unknown): event is MobileCallerEvent 
 export function assertMainFrame(event: unknown, scope: string, method?: string): void {
 	if (isMobileCallerEvent(event)) return;
 	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
+	const win = invokeEvent?.sender ? BrowserWindow.fromWebContents(invokeEvent.sender) : null;
 	if (
 		!invokeEvent?.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
+		!win ||
+		isHelperWindow(win) ||
 		!invokeEvent.senderFrame ||
 		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
 	) {

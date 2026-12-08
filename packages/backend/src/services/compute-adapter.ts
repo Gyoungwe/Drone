@@ -848,9 +848,9 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 	}
 
 	private emitHealth(): void {
-		void this.getHealthSnapshot().then((snapshot) => {
-			for (const handler of this.healthHandlers) handler(snapshot);
-		});
+		void this.getHealthSnapshot()
+			.then((snapshot) => [...this.healthHandlers].map((handler) => handler(snapshot)))
+			.catch(() => undefined);
 	}
 
 	private async emitJob(id: string): Promise<void> {

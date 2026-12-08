@@ -162,13 +162,13 @@ const DESKTOP_ONLY_SAMPLES: Array<[string, unknown[]]> = [
 	[channelOf(AppContract, "pickPath"), ["file"]],
 	[channelOf(AppContract, "openExternal"), ["https://example.com"]],
 	[channelOf(MobileLinkContract, "setPrefs"), [{ accessMode: "collaborate" }]],
+	[channelOf(SettingsContract, "testProvider"), ["openai", "gpt-5"]],
+	[channelOf(DecisionModelContract, "testDecisionModelConnection"), []],
 ];
 
 const READONLY_BLOCKED_SAMPLES: Array<[string, unknown[]]> = [
 	[channelOf(SessionsContract, "prompt"), ["s1", "blocked"]],
 	[channelOf(SessionsContract, "ensureProjectTrust"), ["/tmp"]],
-	[channelOf(SettingsContract, "testProvider"), ["openai", "gpt-5"]],
-	[channelOf(DecisionModelContract, "testDecisionModelConnection"), []],
 	[channelOf(ItemsContract, "answerItem"), ["item-1", "yes"]],
 	[channelOf(PermissionsContract, "respondAsk"), ["req-1", { answer: "ok" }]],
 	[channelOf(MemoryContract, "create"), ["/proj", { text: "note" }]],
@@ -315,12 +315,19 @@ describe("Mobile Gateway policy & file isolation", () => {
 			expect((res.error as { code: string }).code).toBe("mobile_desktop_only");
 		}
 		expect((await client.invoke(id++, channelOf(SessionsContract, "prompt"), ["s1", "hello"])).ok).toBe(true);
-		expect(
-			(await client.invoke(id++, channelOf(SettingsContract, "testProvider"), ["openai", "gpt-5"])).ok,
-		).toBe(true);
-		expect(
-			(await client.invoke(id++, channelOf(DecisionModelContract, "testDecisionModelConnection"), [])).ok,
-		).toBe(true);
+		const testProviderRes = await client.invoke(id++, channelOf(SettingsContract, "testProvider"), [
+			"openai",
+			"gpt-5",
+		]);
+		expect(testProviderRes.ok).toBe(false);
+		expect((testProviderRes.error as { code: string }).code).toBe("mobile_desktop_only");
+		const testDecisionRes = await client.invoke(
+			id++,
+			channelOf(DecisionModelContract, "testDecisionModelConnection"),
+			[],
+		);
+		expect(testDecisionRes.ok).toBe(false);
+		expect((testDecisionRes.error as { code: string }).code).toBe("mobile_desktop_only");
 
 		await gateway.setPrefs({ accessMode: "readonly" });
 		expect(await client.nextMessage()).toEqual({ type: "mode", accessMode: "readonly" });

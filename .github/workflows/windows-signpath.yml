@@ -26,7 +26,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-signpath-${{ github.event_name == 'workflow_call' && inputs.tag || github.ref }}
+  group: windows-signpath-${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -85,9 +85,12 @@ jobs:
         run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Build unsigned Windows NSIS installer
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: npm run dist -w packages/desktop -- --win --x64 --publish never
+        run: |
+          New-Item -ItemType Directory -Force -Path packages/desktop/bundled-preset | Out-Null
+          npm run dist -w packages/desktop -- --win --x64 --publish never
 
       - name: Collect unsigned Windows installer
         shell: pwsh

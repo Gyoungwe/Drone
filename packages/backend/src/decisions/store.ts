@@ -16,6 +16,8 @@ export const JEV_OFFICIAL_BASE_URL = "https://api.typesafe.ai/v1/";
 export const JEV_MODEL_ALIAS = "jev-latest";
 export const JEV_DECISION_TIMEOUT_MS = 4500;
 export const JEV_PROBE_TIMEOUT_MS = 6000;
+export const LOCAL_LAYA_COLD_START_TIMEOUT_MS = 30_000;
+export const LOCAL_LAYA_WARM_TIMEOUT_MS = JEV_DECISION_TIMEOUT_MS;
 
 /** Persisted decision-model settings in decision-model.json (endpoint and timeout are host-fixed). */
 export interface StoredDecisionSettings {

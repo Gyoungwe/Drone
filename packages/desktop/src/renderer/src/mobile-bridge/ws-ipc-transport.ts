@@ -39,6 +39,7 @@ interface PendingCall {
 	channel: string;
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
+	timer: ReturnType<typeof setTimeout>;
 }
 
 type EventListener = (event: unknown, payload: unknown) => void;
@@ -56,6 +57,7 @@ interface TransportState {
 }
 
 const RECONNECT_DELAYS_MS = [300, 1000, 2000, 4000];
+const DEFAULT_INVOKE_TIMEOUT_MS = 30_000;
 
 /** 将桌面端 drone-html://<token>/<path> 重写为网关 HTTP 预览地址，兼容移动 WebView。 */
 export function rewriteHtmlPreviewUrl(rawUrl: unknown, gatewayOrigin: string): unknown {
@@ -130,6 +132,7 @@ function handleWsMessage(
 		const call = pending.get(msg.id);
 		if (!call) return;
 		pending.delete(msg.id);
+		clearTimeout(call.timer);
 		if (msg.ok) {
 			const data =
 				call.channel === "app:htmlPreviewUrl"
@@ -147,17 +150,26 @@ function attachLifecycleReconnect(state: TransportState, reconnectNow: () => voi
 		if (typeof document !== "undefined" && document.visibilityState === "visible") reconnectNow();
 	};
 	if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+	let disposed = false;
 	let capHandle: { remove: () => Promise<void> } | null = null;
 	if (Capacitor.isNativePlatform()) {
 		void CapacitorApp.addListener("appStateChange", ({ isActive }) => {
 			if (isActive) reconnectNow();
-		}).then((handle) => {
-			capHandle = handle;
-		});
+		})
+			.then((handle) => {
+				if (disposed) {
+					void handle.remove();
+					return;
+				}
+				capHandle = handle;
+			})
+			.catch(() => undefined);
 	}
 	return () => {
+		disposed = true;
 		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
 		void capHandle?.remove();
+		capHandle = null;
 		state.cleanupLifecycle = null;
 	};
 }
@@ -182,11 +194,13 @@ function openTransportSocket(
 		state.ws = ws;
 		let settled = false;
 		ws.addEventListener("open", () => {
+			if (state.ws !== ws) return;
 			ws.send(
 				JSON.stringify({ type: "hello", token: options.deviceToken, lastSeq: state.lastSeq, clientInfo }),
 			);
 		});
 		ws.addEventListener("message", (event) => {
+			if (state.ws !== ws) return;
 			const msg = parseWsMessage(event.data);
 			if (!msg) return;
 			handleWsMessage(msg, state, options, listeners, pending, (welcome) => {
@@ -196,7 +210,17 @@ function openTransportSocket(
 				}
 			});
 		});
+		ws.addEventListener("error", () => {
+			if (state.ws !== ws) return;
+		});
 		ws.addEventListener("close", (event) => {
+			if (state.ws !== ws) {
+				if (!settled) {
+					settled = true;
+					reject(new Error("Superseded mobile gateway connection closed"));
+				}
+				return;
+			}
 			state.ready = false;
 			rejectPending("Mobile gateway connection closed");
 			if (event.code === 4001 || event.code === 4002 || event.code === 4401) {
@@ -245,7 +269,11 @@ function sendWsInvoke(
 			return;
 		}
 		const id = state.nextId++;
-		pending.set(id, { channel, resolve, reject });
+		const timer = setTimeout(() => {
+			if (!pending.delete(id)) return;
+			reject(new Error(`Mobile gateway invoke timeout: ${channel}`));
+		}, DEFAULT_INVOKE_TIMEOUT_MS);
+		pending.set(id, { channel, resolve, reject, timer });
 		state.ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
 	});
 }
@@ -258,7 +286,10 @@ export function createMobileWsTransport(options: MobileWsTransportOptions): Mobi
 	const clientInfo = detectMobileClientInfo();
 	const state = createInitialTransportState();
 	const rejectPending = (reason: string) => {
-		for (const call of pending.values()) call.reject(new Error(reason));
+		for (const call of pending.values()) {
+			clearTimeout(call.timer);
+			call.reject(new Error(reason));
+		}
 		pending.clear();
 	};
 	const scheduleReconnect = () => {

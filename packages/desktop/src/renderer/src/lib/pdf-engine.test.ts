@@ -63,6 +63,7 @@ function createGhostFreeTestFixture(events: string[]) {
 	const canvas = document.createElement("canvas");
 	vi.spyOn(canvas, "getContext").mockReturnValue(ctx);
 
+	const pageCleanup = vi.fn();
 	const pdf = {
 		numPages: 5,
 		getPage: vi.fn(async (n: number) => {
@@ -78,11 +79,15 @@ function createGhostFreeTestFixture(events: string[]) {
 						}),
 					} as unknown as RenderTask;
 				}),
+				cleanup: () => {
+					events.push("page.cleanup");
+					pageCleanup();
+				},
 			};
 		}),
 	} as unknown as PDFDocumentProxy;
 
-	return { prevTask, canvas, pdf };
+	return { prevTask, canvas, pdf, pageCleanup };
 }
 
 describe("pdf-engine", () => {
@@ -112,7 +117,7 @@ describe("pdf-engine", () => {
 
 	it("cancels and awaits previous RenderTask before clearing and rendering the next page", async () => {
 		const events: string[] = [];
-		const { prevTask, canvas, pdf } = createGhostFreeTestFixture(events);
+		const { prevTask, canvas, pdf, pageCleanup } = createGhostFreeTestFixture(events);
 		const activeTaskRef = { current: prevTask as RenderTask | null };
 		const res = await renderPdfPageGhostFree({
 			pdf,
@@ -126,6 +131,7 @@ describe("pdf-engine", () => {
 
 		expect(res).toEqual({ width: 400, height: 600, extra: undefined });
 		expect(prevTask.cancel).toHaveBeenCalledTimes(1);
+		expect(pageCleanup).toHaveBeenCalledTimes(1);
 		expect(events).toEqual([
 			"prev.cancel",
 			"prev.settled",
@@ -133,8 +139,29 @@ describe("pdf-engine", () => {
 			"canvas.clear",
 			"next.render.start",
 			"next.render.done",
+			"page.cleanup",
 		]);
 		expect(activeTaskRef.current).toBeNull();
+	});
+
+	it("calls pdfPage.cleanup() even when render becomes stale immediately after getPage", async () => {
+		const events: string[] = [];
+		const { canvas, pdf, pageCleanup } = createGhostFreeTestFixture(events);
+		let calls = 0;
+		const res = await renderPdfPageGhostFree({
+			pdf,
+			safePage: 1,
+			scale: 1,
+			fitWidth: false,
+			canvas,
+			activeTaskRef: { current: null },
+			isStale: () => {
+				calls += 1;
+				return calls > 1;
+			},
+		});
+		expect(res).toBeNull();
+		expect(pageCleanup).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -197,6 +224,7 @@ function createPendingRenderPdf() {
 					resolveRender = r;
 				}),
 			})),
+			cleanup: vi.fn(),
 		})),
 	} as unknown as PDFDocumentProxy;
 	return { pdf, cancel };

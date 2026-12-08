@@ -65,8 +65,9 @@ function normalizeRemoteIp(remoteAddress: string | undefined): string {
 /** 实时核验来访客户端 IP 是否符合当前启用的网卡暴露通道（回环始终放行，关闭 LAN / 隧道即刻拦截）。 */
 export function isRemoteIpAllowed(remoteAddress: string | undefined, channels: MobileLinkChannels): boolean {
 	const ip = normalizeRemoteIp(remoteAddress);
-	if (!ip || ip === "::1" || ip.startsWith("127.")) return true;
+	if (!ip) return false;
+	if (ip === "::1" || ip.startsWith("127.")) return true;
 	if (isTailscaleCgnat(ip) || ip.startsWith("10.126.")) return channels.tailscale;
 	if (isPrivateLanIp(ip)) return channels.lan;
-	return channels.lan || channels.tailscale || channels.cloudflareTunnel;
+	return channels.cloudflareTunnel;
 }

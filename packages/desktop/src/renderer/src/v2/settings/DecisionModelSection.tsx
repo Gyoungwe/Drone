@@ -1,199 +1,22 @@
-import type {
-	DecisionModelConnectionResult,
-	DecisionModelEngine,
-	DecisionModelSettings,
-	DecisionPointKey,
-} from "@drone/shared";
+import type { DecisionModelEngine } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
-import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { pushToast } from "../../stores/toasts";
-import { askConfirm } from "../confirm-store";
 import { MobileDecisionEngineCard } from "../mobile/MobileDecisionCard";
 import { useIsMobileLayout } from "../mobile/use-mobile-layout";
 import { Switch, V2Button } from "../primitives";
 import { DecisionCorpusCard } from "./DecisionCorpusCard";
 import { ApiKeyRow, AvailableModelsRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
-import { DEFAULT_DECISION_SETTINGS, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { useJevSettingsFocus } from "./jev-focus-store";
 import { DecisionEngineSwitchRow, LocalLayaFields, resolveDecisionStatusMeta } from "./LocalLayaFields";
 import { Rows, SettingRow, StatusChip } from "./parts";
+import {
+	type DecisionModelState,
+	useDecisionModelHandlers,
+	useDecisionModelState,
+} from "./use-decision-model";
 
 type T = ReturnType<typeof useT>;
 const DM = "settings.v2.modelPicker.decisionModel" as const;
-
-const failToast = (error: unknown) =>
-	pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
-
-function applyProbeResult(
-	prev: DecisionModelSettings,
-	result: DecisionModelConnectionResult,
-): DecisionModelSettings {
-	if (!prev.apiKeySet) return prev;
-	const nextAvailable = result.availableModels?.length ? result.availableModels : prev.availableModels;
-	const nextResolved =
-		result.availableModels?.[0] ?? (!prev.selectedModel && result.model ? result.model : prev.resolvedModel);
-	if (nextResolved === prev.resolvedModel && nextAvailable === prev.availableModels) return prev;
-	return {
-		...prev,
-		...(nextResolved ? { resolvedModel: nextResolved } : {}),
-		...(nextAvailable ? { availableModels: nextAvailable } : {}),
-	};
-}
-
-function useDecisionModelState() {
-	const [settings, setSettings] = useState<DecisionModelSettings>(DEFAULT_DECISION_SETTINGS);
-	const [apiKeyInput, setApiKeyInput] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [testing, setTesting] = useState(false);
-	const [testResult, setTestResult] = useState<DecisionModelConnectionResult | null>(null);
-	const seqRef = useRef(0);
-	const mountedRef = useRef(true);
-	const engineRef = useRef<DecisionModelEngine | undefined>(undefined);
-	engineRef.current = settings.engine;
-	const isCurrent = (seq: number) => mountedRef.current && seq === seqRef.current;
-
-	useEffect(() => {
-		mountedRef.current = true;
-		const seq = ++seqRef.current;
-		let unsub: (() => void) | undefined;
-		void Promise.resolve()
-			.then(() => {
-				const pi = getPi();
-				unsub = pi.onLocalLayaProgress?.((localLaya) => {
-					if (mountedRef.current) setSettings((prev) => ({ ...prev, localLaya }));
-				});
-				return pi.getDecisionModelSettings();
-			})
-			.then((s) => {
-				if (mountedRef.current && seq === seqRef.current) setSettings(s);
-			})
-			.catch((error) => {
-				if (mountedRef.current && seq === seqRef.current) failToast(error);
-			});
-		return () => {
-			mountedRef.current = false;
-			unsub?.();
-		};
-	}, []);
-
-	const runTest = async () => {
-		const seq = ++seqRef.current;
-		setTesting(true);
-		setTestResult(null);
-		try {
-			const result = await getPi().testDecisionModelConnection();
-			if (!isCurrent(seq)) return;
-			setTestResult(result);
-			if (result.ok) {
-				setSettings((prev) => applyProbeResult(prev, result));
-				if (engineRef.current === "laya-local") {
-					const latest = await getPi()
-						.getDecisionModelSettings()
-						.catch(() => null);
-					if (latest?.localLaya && isCurrent(seq)) {
-						setSettings((prev) => ({ ...prev, localLaya: latest.localLaya }));
-					}
-				}
-			}
-		} catch (error) {
-			if (isCurrent(seq)) failToast(error);
-		} finally {
-			if (isCurrent(seq)) setTesting(false);
-		}
-	};
-
-	const runBusy = (task: () => Promise<void>) => {
-		if (busy) return;
-		seqRef.current += 1;
-		setBusy(true);
-		setTesting(false);
-		setTestResult(null);
-		void task()
-			.catch((error) => {
-				if (mountedRef.current) failToast(error);
-			})
-			.finally(() => {
-				if (mountedRef.current) setBusy(false);
-			});
-	};
-
-	return { settings, setSettings, apiKeyInput, setApiKeyInput, busy, testing, testResult, runTest, runBusy };
-}
-
-type State = ReturnType<typeof useDecisionModelState>;
-
-function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
-	const save = (
-		patch: Partial<Parameters<ReturnType<typeof getPi>["saveDecisionModelSettings"]>[0]>,
-		toastKey: Parameters<typeof pushToast>[1],
-		arg?: string,
-	) =>
-		s.runBusy(async () => {
-			s.setSettings(await getPi().saveDecisionModelSettings({ enabled: s.settings.enabled, ...patch }));
-			pushToast("info", toastKey, arg);
-		});
-	const onToggle = (v: "on" | "off") => {
-		const enabled = v === "on";
-		if (enabled !== s.settings.enabled) save({ enabled }, `${DM}.savedToast`);
-	};
-	const onTogglePoint = (key: DecisionPointKey) =>
-		save({ points: { ...s.settings.points, [key]: !s.settings.points[key] } }, `${DM}.savedToast`);
-	const onSaveKey = () => {
-		const key = s.apiKeyInput.trim();
-		if (!key) return;
-		s.runBusy(async () => {
-			s.setSettings(await getPi().setDecisionModelApiKey(key));
-			s.setApiKeyInput("");
-			hideKey();
-			pushToast("info", `${DM}.keySavedToast`);
-			await s.runTest();
-		});
-	};
-	const onClearKey = () => {
-		if (s.busy || s.testing) return;
-		void askConfirm({
-			title: t(`${DM}.clearKeyTitle`),
-			body: t(`${DM}.clearKeyBody`),
-			confirmLabel: t(`${DM}.clearKey`),
-			danger: true,
-		}).then(
-			(ok) =>
-				ok &&
-				s.runBusy(async () => {
-					s.setSettings(await getPi().clearDecisionModelApiKey());
-					hideKey();
-					pushToast("info", `${DM}.keyClearedToast`);
-				}),
-		);
-	};
-	const onSelectModel = (selectedModel: string) => {
-		if (selectedModel !== (s.settings.selectedModel ?? JEV_LATEST_ALIAS)) {
-			save({ selectedModel }, `${DM}.modelSwitchedToast`, selectedModel);
-		}
-	};
-	const onToggleCorpusCapture = (corpusCaptureEnabled: boolean) => {
-		if (corpusCaptureEnabled !== s.settings.corpusCaptureEnabled) {
-			save({ corpusCaptureEnabled }, `${DM}.corpusCaptureSavedToast`);
-		}
-	};
-	const onSelectEngine = (engine: DecisionModelEngine) => {
-		if (engine !== (s.settings.engine ?? "typesafe-cloud")) save({ engine }, `${DM}.engineSwitchedToast`);
-	};
-	const onTest = () => {
-		if (!s.busy && !s.testing) void s.runTest();
-	};
-	return {
-		onToggle,
-		onTogglePoint,
-		onToggleCorpusCapture,
-		onSaveKey,
-		onClearKey,
-		onSelectModel,
-		onSelectEngine,
-		onTest,
-	};
-}
 
 function DecisionModelCompactControl(p: {
 	enabled: boolean;
@@ -231,7 +54,7 @@ function DecisionModelCompactControl(p: {
 }
 
 function CloudEngineFields(p: {
-	s: State;
+	s: DecisionModelState;
 	h: ReturnType<typeof useDecisionModelHandlers>;
 	showKey: boolean;
 	onToggleShow: () => void;
@@ -271,7 +94,7 @@ function CloudEngineFields(p: {
 }
 
 function DecisionModelExpandedPanel(p: {
-	s: State;
+	s: DecisionModelState;
 	h: ReturnType<typeof useDecisionModelHandlers>;
 	showKey: boolean;
 	mobile: boolean;
@@ -289,16 +112,23 @@ function DecisionModelExpandedPanel(p: {
 	const engine: DecisionModelEngine = s.settings.engine ?? "typesafe-cloud";
 	return (
 		<div id="v2-dm-panel" className="v2-dm-panel" data-testid="v2-dm-panel">
-			<DecisionEngineSwitchRow engine={engine} onChange={h.onSelectEngine} t={t} />
+			<DecisionEngineSwitchRow
+				engine={engine}
+				disabled={s.busy || s.installing}
+				onChange={h.onSelectEngine}
+				t={t}
+			/>
 			{engine === "laya-local" ? (
 				<LocalLayaFields
 					status={s.settings.localLaya}
 					resolvedModel={s.settings.resolvedModel}
 					busy={s.busy}
+					installing={s.installing}
 					testing={s.testing}
 					testResult={s.testResult}
 					setSettings={s.setSettings}
 					runBusy={s.runBusy}
+					runInstall={s.runInstall}
 					onTest={h.onTest}
 					t={t}
 				/>

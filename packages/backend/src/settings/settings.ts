@@ -9,7 +9,7 @@ import type {
 	SyncProviderModelsInput,
 	SyncProviderModelsResult,
 } from "@drone/shared";
-import { JsonStore } from "../json-store";
+import { LOCAL_LAYA_PROVIDER } from "../decisions/local-laya-runtime";
 import {
 	builtinProviders,
 	clearAntigravityAcpCredentialsForProvider,
@@ -17,6 +17,7 @@ import {
 	type ModelRuntime,
 } from "../session-engine/sdk";
 import { buildCustomProviderEntry } from "./custom-provider-models";
+import { type JsonObject, jsonStoreFor, readJsonFile } from "./jsonc";
 import {
 	applyModelOverride,
 	customModelMeta,
@@ -38,33 +39,8 @@ const cloudAuthField = (id: string, customIds: ReadonlySet<string>, login: unkno
 /** drone 表单管理的字段（用户输入决定，可被清空删除）；其余顶层字段（pi 手写的 apiKey/headers/compat 等）更新时保留，防编辑丢配置 */
 const MANAGED_PROVIDER_FIELDS = ["name", "baseUrl", "api", "models"] as const;
 
-type JsonObject = Record<string, unknown>;
-
 /** 联网刷新模型目录的整体超时（SDK fetchWithRetry 默认无超时，网络不可达时会一直挂） */
 const NETWORK_REFRESH_TIMEOUT_MS = 15_000;
-
-/** models.json 支持 JSONC 注释；写入时统一输出纯 JSON */
-function stripJsonComments(raw: string): string {
-	return raw.replaceAll(/\/\/[^\n"]*(?=\n)/g, "").replaceAll(/\/\*[\s\S]*?\*\//g, "");
-}
-
-/** auth/models 的 JsonStore：JSONC 读侧 + 损坏时 read 回退 {}（写入拒损坏由 update 保证，默认 0600 防密钥泄露） */
-function jsonStoreFor(path: string, mode = 0o600): JsonStore<JsonObject> {
-	const storageId =
-		path.endsWith("/auth.json") || path.endsWith("\\auth.json") ? "agent-auth" : "agent-models";
-	return new JsonStore<JsonObject>({
-		path,
-		storageId: storageId,
-		defaultValue: () => ({}),
-		mode,
-		parse: (raw) => JSON.parse(stripJsonComments(raw)) as JsonObject,
-	});
-}
-
-/** 纯读（损坏/缺失回退 {}）；写路径一律走 jsonStoreFor(...).update —— 损坏拒写防全量配置丢失 */
-async function readJsonFile(path: string): Promise<JsonObject> {
-	return jsonStoreFor(path).read();
-}
 
 /** Provider / 模型可视化配置服务：写 auth.json 与 models.json 后经 ModelRuntime.refresh() 生效。 */
 export interface SettingsServicePort {
@@ -123,6 +99,7 @@ export class SettingsService implements SettingsServicePort {
 		const usage = await this.usage.collect();
 		return runtime
 			.getProviders()
+			.filter((provider) => provider.id !== LOCAL_LAYA_PROVIDER)
 			.map((provider) => {
 				const status = runtime.getProviderAuthStatus(provider.id);
 				const entry = customs[provider.id];
@@ -285,21 +262,15 @@ export class SettingsService implements SettingsServicePort {
 	}
 
 	async removeCustomProvider(providerId: string): Promise<void> {
-		const data = await readJsonFile(this.modelsJsonPath);
-		const providers = (data.providers as JsonObject | undefined) ?? {};
-		if (providerId in providers) {
-			await jsonStoreFor(this.modelsJsonPath).update((draft) => {
-				const p = (draft.providers as JsonObject | undefined) ?? {};
-				delete p[providerId];
-				draft.providers = p;
-			});
-		}
-		const auth = await readJsonFile(this.authPath);
-		if (providerId in auth) {
-			await jsonStoreFor(this.authPath, 0o600).update((draft) => {
-				delete draft[providerId];
-			});
-		}
+		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
+			const providers = draft.providers as JsonObject | undefined;
+			if (!providers || !(providerId in providers)) return;
+			delete providers[providerId];
+			draft.providers = providers;
+		});
+		await jsonStoreFor(this.authPath, 0o600).update((draft) => {
+			if (providerId in draft) delete draft[providerId];
+		});
 		await this.refreshLocalModels();
 	}
 

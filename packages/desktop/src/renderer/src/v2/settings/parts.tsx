@@ -74,6 +74,7 @@ export function Segmented<V extends string | number>({
 	label,
 	size = "md",
 	fullWidth = false,
+	disabled = false,
 	className,
 }: {
 	value: V;
@@ -82,18 +83,20 @@ export function Segmented<V extends string | number>({
 	label: string;
 	size?: "sm" | "md";
 	fullWidth?: boolean;
+	disabled?: boolean;
 	className?: string;
 }) {
 	const classes = ["v2-set-seg", size === "sm" ? "is-sm" : "", fullWidth ? "is-full" : "", className ?? ""]
 		.filter(Boolean)
 		.join(" ");
 	return (
-		<fieldset className={classes}>
+		<fieldset className={classes} disabled={disabled}>
 			<legend className="sr-only">{label}</legend>
 			{options.map((opt) => (
 				<button
 					key={String(opt.value)}
 					type="button"
+					disabled={disabled}
 					aria-pressed={opt.value === value}
 					className={opt.value === value ? "is-on" : ""}
 					onClick={() => onChange(opt.value)}

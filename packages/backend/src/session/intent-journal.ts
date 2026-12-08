@@ -141,6 +141,7 @@ export class ToolIntentJournal {
 
 	end(toolCallId: string, isError: boolean): void {
 		const lineage = this.lineage(toolCallId, this.lastLineage.get(toolCallId));
+		this.lastLineage.delete(toolCallId);
 		this.append(
 			{
 				v: INTENT_JOURNAL_VERSION,

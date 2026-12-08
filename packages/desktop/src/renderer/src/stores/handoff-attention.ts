@@ -34,7 +34,11 @@ interface HandoffAttentionState {
 	apply: (record: HandoffRecord) => void;
 	/** 标为已处理：宿主写进这份记录（重签），之后按记录里的标记算。 */
 	markHandled: (record: HandoffRecord) => Promise<void>;
+	/** 退订并复位交接提醒订阅（幂等，用于卸载或移动端重配切换 window.pi）。 */
+	reset: () => void;
 }
+
+const handoffSubscription: { unsub: (() => void) | null } = { unsub: null };
 
 export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get) => ({
 	waiting: {},
@@ -47,7 +51,7 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 			const pi = getPi();
 			if (!get().started) {
 				set({ started: true });
-				subscribeHandoffChanged(({ handoff }) => get().apply(handoff));
+				handoffSubscription.unsub = subscribeHandoffChanged(({ handoff }) => get().apply(handoff));
 			}
 			const bots = [...(await pi.listBots({})), ...(cwd ? await pi.listBots({ cwd }) : [])];
 			for (const id of new Set(bots.map((bot) => bot.id))) {
@@ -64,7 +68,8 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 	apply: (record) =>
 		set((state) => {
 			const asks = handoffAsksUser(record);
-			if (asks === record.handoffId in state.waiting) return state;
+			const inWaiting = record.handoffId in state.waiting;
+			if (asks === inWaiting) return state;
 			const waiting = { ...state.waiting };
 			if (asks) waiting[record.handoffId] = record.toBotId;
 			else delete waiting[record.handoffId];
@@ -73,5 +78,12 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 
 	markHandled: async (record) => {
 		get().apply(await getPi().markHandoffHandled(record.handoffId));
+	},
+
+	reset: () => {
+		const unsub = handoffSubscription.unsub;
+		handoffSubscription.unsub = null;
+		unsub?.();
+		set({ waiting: {}, started: false, scanned: [], error: null });
 	},
 }));

@@ -22,6 +22,7 @@ import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
 import type { SessionExtensionDependencies } from "../session-engine/extensions";
+import type { EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { ModelSettingsService } from "../settings/models";
 import type { SettingsService } from "../settings/settings";
@@ -72,6 +73,7 @@ export interface SessionHost {
 	readonly zotero: ZoteroService;
 	readonly sessionTools: Map<string, ToolManifest>;
 	readonly askGates: Map<string, Set<AskGate>>;
+	readonly activeEventBuses: Set<EventBus>;
 	readonly sessionPermissions: SessionPermissionService;
 	projectTrust: ProjectTrustService;
 	readonly traces: SessionTraces;

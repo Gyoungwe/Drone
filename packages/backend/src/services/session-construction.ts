@@ -32,7 +32,7 @@ import { makeUiContext } from "../session/ui-context";
 import { excludedBuiltinTools } from "../session-engine/builtin-tools";
 import { getAgentDir, type ModelRuntime, type SessionEngine } from "../session-engine/engine";
 import { buildSessionCustomTools, type SessionExtensionDependencies } from "../session-engine/extensions";
-import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
+import { createToolSearchExtension, type EventBus, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
@@ -58,6 +58,8 @@ export interface SessionConstructionHost {
 	readonly approvals: ApprovalService;
 	readonly sessionPermissions: SessionPermissionService;
 	readonly sessionTools: Map<string, ToolManifest>;
+	readonly askGates?: Map<string, Set<AskGate>>;
+	readonly activeEventBuses?: Set<EventBus>;
 	readonly traces: SessionTraces;
 	readonly storage: Pick<StorageRegistry, "registerDiscoveredRoot">;
 	readonly projectLoader: ProjectResourceLoader;
@@ -176,13 +178,16 @@ export class SessionConstructionService {
 		const prepared = this.prepare(cwd, readOnly);
 		const agentDir = getAgentDir();
 		let created: AgentSession | undefined;
+		let eventBus: EventBus | undefined;
 		try {
-			const { settingsManager, resourceLoader } = await this.host.projectLoader.load(cwd, {
+			const loaded = await this.host.projectLoader.load(cwd, {
 				...prepared,
 				...(!readOnly && !this.host.options.tools
 					? { extensionsOverride: demoteMainSessionToolsOverride }
 					: {}),
 			});
+			eventBus = loaded.eventBus;
+			const { settingsManager, resourceLoader } = loaded;
 			const packageVersions = capturedPackageVersions(resourceLoader, agentDir);
 			const { session } = await start({
 				settingsManager,
@@ -197,10 +202,10 @@ export class SessionConstructionService {
 			created = session;
 			protectInternalProviderBridgeTools(session);
 			this.host.sessionTools.set(session.sessionId, new ToolManifest(session));
-			await this.register(session, cwd, readOnly, prepared, packageVersions);
+			await this.register(session, cwd, readOnly, prepared, packageVersions, eventBus);
 			return session;
 		} catch (error) {
-			await this.failedConstruction(error, created);
+			await this.failedConstruction(error, created, eventBus, prepared.askGate);
 			throw error;
 		}
 	}
@@ -211,6 +216,7 @@ export class SessionConstructionService {
 		readOnly: boolean,
 		{ gate, askGate, modeRef }: ReturnType<SessionConstructionService["prepare"]>,
 		packageVersions: ReturnType<typeof capturedPackageVersions>,
+		eventBus?: EventBus,
 	): Promise<void> {
 		const { sessionId } = session;
 		gate.bindSession(sessionId);
@@ -226,6 +232,7 @@ export class SessionConstructionService {
 			packageVersions,
 			readOnly: readOnly || undefined,
 			questionGate: askGate,
+			...(eventBus ? { eventBus } : {}),
 			unsubscribe: () => {
 				unsubscribeEvents();
 				diagnostics.dispose();
@@ -333,12 +340,35 @@ export class SessionConstructionService {
 		});
 	}
 
-	private async failedConstruction(error: unknown, session?: AgentSession): Promise<void> {
-		if (!session) return;
-		this.host.registry.delete(session.sessionId);
-		const [disposed] = await Promise.allSettled([this.host.sessionEngine.dispose(session)]);
-		if (disposed?.status === "rejected")
-			throw new AggregateError([error, disposed.reason], "Session creation and cleanup failed");
+	private async failedConstruction(
+		error: unknown,
+		session?: AgentSession,
+		eventBus?: EventBus,
+		askGate?: AskGate,
+	): Promise<void> {
+		if (eventBus) this.host.activeEventBuses?.delete(eventBus);
+		if (!session) {
+			askGate?.dispose();
+			return;
+		}
+		const { sessionId } = session;
+		this.host.registry.delete(sessionId);
+		this.host.sessionTools.delete(sessionId);
+		this.host.approvals.remove(sessionId);
+		for (const gate of this.host.askGates?.get(sessionId) ?? []) gate.dispose();
+		this.host.askGates?.delete(sessionId);
+		askGate?.dispose();
+		this.host.sessionPermissions.remove(sessionId);
+		const [disposed, traceStopped] = await Promise.allSettled([
+			this.host.sessionEngine.dispose(session),
+			this.host.traces.stop(sessionId),
+		]);
+		const cleanupErrors = [
+			...(disposed?.status === "rejected" ? [disposed.reason] : []),
+			...(traceStopped?.status === "rejected" ? [traceStopped.reason] : []),
+		];
+		if (cleanupErrors.length)
+			throw new AggregateError([error, ...cleanupErrors], "Session creation and cleanup failed");
 	}
 }
 

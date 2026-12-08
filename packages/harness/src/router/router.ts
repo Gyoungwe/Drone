@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import type { ExtensionAPI, ModelRegistry, Skill } from "@earendil-works/pi-coding-agent";
-import { createModelLayer, type ModelLayer, modelHints, startBriefFill } from "../models/layer.ts";
+import { collectModelHints, createModelLayer, type ModelLayer, startBriefFill } from "../models/layer.ts";
 import { type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
@@ -36,6 +36,8 @@ export interface RouterState {
 	fingerprint?: string;
 	dirty: boolean;
 	stopPolling?: () => void;
+	/** Project cwd currently watched by `stopPolling`. */
+	watchedCwd?: string;
 	/** Created with the config at session_start. */
 	models?: ModelLayer;
 	/** Last project cwd indexed in this session, used to locate project-scoped capability-directory. */
@@ -87,7 +89,7 @@ async function collectEntries(
 	skills: readonly Skill[],
 	registry: ModelRegistry,
 	settings: ModelSettings,
-): Promise<{ entries: IndexedEntry[]; startBriefs: () => void }> {
+): Promise<{ entries: IndexedEntry[]; startBriefs: () => void; classifierCompleted: boolean }> {
 	const config = requireConfig(state);
 	const own = skills.filter((skill) => skill.name !== DIRECTORY_SKILL);
 	const raw = [
@@ -97,13 +99,19 @@ async function collectEntries(
 	];
 	const models = requireModels(state);
 	models.current = { registry, settings };
-	const hints = await modelHints(models, raw, config.overrides, config.agentDir);
+	const { hints, classifierCompleted } = await collectModelHints(
+		models,
+		raw,
+		config.overrides,
+		config.agentDir,
+	);
 	const markDirty = () => {
 		state.dirty = true;
 	};
 	return {
 		entries: raw.map((entry) => classifyEntry(entry, config.overrides, hints.get(entry.key))),
 		startBriefs: () => startBriefFill(models, raw, hints, markDirty),
+		classifierCompleted,
 	};
 }
 
@@ -128,15 +136,24 @@ export async function refreshIndex(
 	const config = requireConfig(state);
 	const settings = resolveModelSettings(pi, config.models);
 	const jevKey = indexJevKey(settings);
-	if (!state.dirty && !force && jevKey === state.indexedJev) return undefined;
-	const { entries, startBriefs } = await collectEntries(pi, state, skills, registry, settings);
-	state.indexedJev = jevKey;
+	const prevCwd = state.lastCwd;
+	const cwdChanged = Boolean(cwd && cwd !== prevCwd);
+	if (!state.dirty && !force && !cwdChanged && jevKey === state.indexedJev) return undefined;
+	const { entries, startBriefs, classifierCompleted } = await collectEntries(
+		pi,
+		state,
+		skills,
+		registry,
+		settings,
+	);
+	if (classifierCompleted) state.indexedJev = jevKey;
+	else if (state.indexedJev === jevKey) state.indexedJev = undefined;
 	const fingerprint = indexFingerprint(entries);
 	state.entries = entries;
 	if (cwd) state.lastCwd = cwd;
 	state.dirty = false;
 	startBriefs();
-	if (!force && fingerprint === state.fingerprint) return undefined;
+	if (!force && !cwdChanged && fingerprint === state.fingerprint) return undefined;
 	const { change } = await persistIndex(config.indexDir, entries, cwd ? { cwd } : undefined);
 	state.fingerprint = fingerprint;
 	return change;

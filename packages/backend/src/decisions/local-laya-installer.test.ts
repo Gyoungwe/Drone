@@ -114,8 +114,13 @@ function makeFixture(): { manifest: LocalLayaManifest; payloads: Map<string, Buf
 	return { manifest, payloads };
 }
 
-function makeMockResponse(buf: Buffer, url: string, status = 200): Response {
-	const res = new Response(new Uint8Array(buf), { status });
+function makeMockResponse(
+	buf: Buffer,
+	url: string,
+	status = 200,
+	headers?: Record<string, string>,
+): Response {
+	const res = new Response(new Uint8Array(buf), { status, headers });
 	Object.defineProperty(res, "url", { value: url });
 	return res;
 }
@@ -217,7 +222,10 @@ function createMirrorFallbackFetch(
 		if (rangeHeader) {
 			seenRanges.push(rangeHeader);
 			const start = Number.parseInt(rangeHeader.replace("bytes=", "").replace("-", ""), 10);
-			return makeMockResponse(payload.subarray(start), url, 206);
+			const slice = payload.subarray(start);
+			return makeMockResponse(slice, url, 206, {
+				"content-range": `bytes ${start}-${payload.length - 1}/${payload.length}`,
+			});
 		}
 		return makeMockResponse(payload, url, 200);
 	});

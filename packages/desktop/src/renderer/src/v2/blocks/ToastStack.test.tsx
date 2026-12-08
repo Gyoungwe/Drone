@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { pushToast, useToastsStore } from "../../stores/toasts";
 import { ToastStack } from "./ToastStack";
@@ -57,5 +57,49 @@ describe("V2 ToastStack", () => {
 		expect(enToasts[0]?.textContent).toContain("Skill index notice");
 		expect(enToasts[0]?.textContent).toContain("Skipped 2 duplicate skills");
 		expect(enToasts[1]?.textContent).toContain("Credentials not configured");
+	});
+});
+
+describe("V2 ToastStack Top Layer", () => {
+	it("uses popover=manual to promote to Top Layer, re-promote on new toast, and hide when empty", () => {
+		const openSet = new WeakSet<Element>();
+		const calls: string[] = [];
+		const showPopover = vi.fn(function (this: HTMLElement) {
+			calls.push("show");
+			openSet.add(this);
+		});
+		const hidePopover = vi.fn(function (this: HTMLElement) {
+			calls.push("hide");
+			openSet.delete(this);
+		});
+		const origMatches = HTMLElement.prototype.matches;
+		HTMLElement.prototype.showPopover = showPopover;
+		HTMLElement.prototype.hidePopover = hidePopover;
+		HTMLElement.prototype.matches = function (selector: string) {
+			if (selector === ":popover-open") return openSet.has(this);
+			return origMatches.call(this, selector);
+		};
+
+		try {
+			const { container } = render(<ToastStack />);
+			const host = container.querySelector(".v2-toasts");
+			expect(host?.getAttribute("popover")).toBe("manual");
+			expect(showPopover).not.toHaveBeenCalled();
+
+			act(() => pushToast("info", "contextMenu.renamed"));
+			expect(calls).toEqual(["show"]);
+
+			act(() => pushToast("error", "contextMenu.failed", "boom"));
+			expect(calls).toEqual(["show", "hide", "show"]);
+
+			act(() => useToastsStore.setState({ toasts: [] }));
+			expect(calls).toEqual(["show", "hide", "show", "hide"]);
+		} finally {
+			HTMLElement.prototype.matches = origMatches;
+			// @ts-expect-error cleanup test stub
+			delete HTMLElement.prototype.showPopover;
+			// @ts-expect-error cleanup test stub
+			delete HTMLElement.prototype.hidePopover;
+		}
 	});
 });
