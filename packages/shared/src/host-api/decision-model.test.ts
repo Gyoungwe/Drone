@@ -134,7 +134,24 @@ describe("DecisionModelContract corpus & connection results", () => {
 				availableModels: ["jev-1.14.0", "jev-preview"],
 			}),
 		).toBe(true);
+		expect(
+			Check(result, {
+				ok: true,
+				enabled: true,
+				latencyMs: 85,
+				model: "drone-laya-zh-en-v1",
+				availableModels: ["drone-laya-zh-en-v1"],
+			}),
+		).toBe(true);
 		expect(Check(result, { ok: true, enabled: true, latencyMs: 120, availableModels: ["bad"] })).toBe(false);
+		expect(
+			Check(result, {
+				ok: true,
+				enabled: true,
+				latencyMs: 120,
+				availableModels: ["drone-laya-zh; rm -rf /"],
+			}),
+		).toBe(false);
 		expect(Check(result, { ok: false, enabled: false, latencyMs: 1500, reason: "timeout" })).toBe(true);
 		expect(Check(result, { ok: false, enabled: true, latencyMs: 1, reason: "whatever" })).toBe(false);
 		expect(Check(result, { ok: true, latencyMs: 120 })).toBe(false);

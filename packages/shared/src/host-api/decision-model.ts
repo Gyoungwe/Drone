@@ -28,7 +28,13 @@ export const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
 
 /** Safe Jev model identifier (e.g. jev-latest, jev-preview, jev-1.14.0). */
 export const SAFE_JEV_MODEL_RE = /^jev-[a-z0-9][a-z0-9._-]{0,60}$/i;
+/** Safe decision model identifier: hosted Jev (`jev-*`) or local Laya (`drone-laya-*`, `laya-*`). */
+export const SAFE_DECISION_MODEL_RE = /^(?:jev|drone-laya|laya)-[a-z0-9][a-z0-9._-]{0,60}$/i;
 const jevModelId = Type.String({ pattern: "^[jJ][eE][vV]-[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}$" });
+const decisionModelId = Type.String({
+	pattern:
+		"^(?:[jJ][eE][vV]|[dD][rR][oO][nN][eE]-[lL][aA][yY][aA]|[lL][aA][yY][aA])-[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}$",
+});
 
 const decisionModelEngine = Type.Union([Type.Literal("typesafe-cloud"), Type.Literal("laya-local")]);
 
@@ -107,8 +113,8 @@ const settingsView = Type.Object(
 		resolvedModel: Type.Optional(Type.String()),
 		/** User-chosen Jev model id; omitted or jev-latest follows the latest concrete model. */
 		selectedModel: Type.Optional(jevModelId),
-		/** Concrete Jev model ids cached from the last successful /models probe. */
-		availableModels: Type.Optional(Type.Array(jevModelId)),
+		/** Decision model ids cached from the last successful probe (hosted Jev or local Laya). */
+		availableModels: Type.Optional(Type.Array(decisionModelId)),
 	},
 	{ additionalProperties: false },
 );
@@ -130,7 +136,7 @@ const connectionResult = Type.Object(
 		enabled: Type.Boolean(),
 		latencyMs: Type.Integer({ minimum: 0 }),
 		model: Type.Optional(Type.String()),
-		availableModels: Type.Optional(Type.Array(jevModelId)),
+		availableModels: Type.Optional(Type.Array(decisionModelId)),
 		reason: Type.Optional(fallbackReason),
 	},
 	{ additionalProperties: false },
