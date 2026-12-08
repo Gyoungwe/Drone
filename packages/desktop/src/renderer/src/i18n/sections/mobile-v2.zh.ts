@@ -149,6 +149,13 @@ export const zhMobileV2 = {
 		disabledToast: "已关闭任务完成推送",
 		failedToast: "推送设置失败",
 	},
+	decisionEngine: {
+		title: "当前决策引擎",
+		engineLocal: "本地 Laya ONNX（离线）",
+		engineCloud: "TypeSafe 云端",
+		pointsActive: "{active}/{total} 项科研决策点已开启",
+		desktopOnlyHint: "本地模型的安装、导入、卸载与密钥配置仅在桌面端设置中提供，手机端仅展示当前运行状态。",
+	},
 };
 
 export type MobileV2Messages = typeof zhMobileV2;
