@@ -88,7 +88,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/transcript/run-inspector.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/transcript/session-replay.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tscripts/check-local-desktop-artifact.mjs": 1,
-	"complexity/noExcessiveLinesPerFunction\tscripts/check-release-artifacts.mjs": 1,
 	"complexity/noExcessiveLinesPerFunction\tscripts/eval-mainline.mjs": 2,
 	"style/noNonNullAssertion\tpackages/backend/src/session-engine/harness/memory.test.ts": 2,
 	"style/noNonNullAssertion\tpackages/backend/test/ui-context.test.ts": 1,

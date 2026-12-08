@@ -12,7 +12,7 @@ import type { TodoItem } from "../todo";
 import type { ReportedUsage } from "../usage-display";
 
 /** SDK 自动重试（auto_retry_start）即时信息：状态行文案 + 出现/清除时机都来自事件流 */
-export interface AgentStatus {
+interface AgentStatus {
 	text: string;
 	phase?: string;
 	source: "agent" | "host";
@@ -20,7 +20,7 @@ export interface AgentStatus {
 	toolCallId?: string;
 }
 
-export interface ResearchStatusState {
+interface ResearchStatusState {
 	agent: AgentStatus | null;
 	host: AgentStatus | null;
 }

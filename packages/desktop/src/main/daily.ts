@@ -8,7 +8,7 @@ import { join } from "node:path";
  * 建会话自动信任、不弹信任框。dev/预览态与正式版共享此目录（仅工作区，会话列表按
  * PI_CODING_AGENT_DIR 天然隔离，互不污染）。
  */
-export function getDailyDir(): string {
+function getDailyDir(): string {
 	return join(homedir(), ".drone", "daily");
 }
 

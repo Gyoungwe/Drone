@@ -79,7 +79,7 @@ function safeRelativePath(path: string): string | null {
 	return parts.join("/");
 }
 
-export async function scanSkillFiles(root: string, subpath?: string): Promise<SkillFile[]> {
+async function scanSkillFiles(root: string, subpath?: string): Promise<SkillFile[]> {
 	const realRoot = await realpath(root);
 	const base = await realpath(resolve(realRoot, subpath ?? ".")).catch(() => {
 		throw new Error("Skill repository path does not exist");
@@ -120,7 +120,7 @@ export async function scanSkillFiles(root: string, subpath?: string): Promise<Sk
 	return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export function fingerprint(files: readonly SkillFile[]): string {
+function fingerprint(files: readonly SkillFile[]): string {
 	return createHash("sha256")
 		.update(files.map((file) => `${file.path}\0${file.hash}`).join("\n"))
 		.digest("hex");

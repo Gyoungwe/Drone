@@ -4,7 +4,7 @@ import { type IpcMainInvokeEvent, ipcMain } from "electron";
 import { Check } from "typebox/value";
 
 /** Structured errors returned by contract adapters before an implementation runs. */
-export interface HostApiValidationError extends UiError {
+interface HostApiValidationError extends UiError {
 	code: "invalid_arguments" | "invalid_result";
 	severity: "error";
 	source: "app";

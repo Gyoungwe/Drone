@@ -17,7 +17,6 @@
 	"file-lines\tpackages/shared/src/subagent.ts": 484,
 	"file-lines\tpackages/shared/src/transcript/reducer.ts": 947,
 	"file-lines\tpackages/shared/src/workflow-catalog.ts": 513,
-	"file-lines\tscripts/check-release-artifacts.mjs": 434,
 	"legacy-file\tpackages/plugin-api/src/legacy-knowledge.ts": 0,
 	"module-let\tpackages/backend/src/compute/default-executor.test.ts": 2,
 	"module-let\tpackages/backend/src/log.ts": 3,

@@ -8,7 +8,7 @@ import type {
 	MobilePairedDevice,
 } from "@drone/shared";
 
-export interface StoredMobileDevice {
+interface StoredMobileDevice {
 	id: string;
 	name: string;
 	platform: string;
@@ -17,7 +17,7 @@ export interface StoredMobileDevice {
 	lastSeenAt: number;
 }
 
-export interface PersistedGatewayState {
+interface PersistedGatewayState {
 	version: 1;
 	enabled: boolean;
 	port: number;
@@ -47,7 +47,7 @@ export function hashDeviceToken(token: string): string {
 }
 
 /** 恒定时间比较令牌与持久化摘要。 */
-export function verifyDeviceTokenHash(token: string, expectedHex: string): boolean {
+function verifyDeviceTokenHash(token: string, expectedHex: string): boolean {
 	if (!token || expectedHex.length !== 64) return false;
 	const actual = Buffer.from(hashDeviceToken(token), "hex");
 	const expected = Buffer.from(expectedHex, "hex");
@@ -77,7 +77,7 @@ export function generateGatewayOtp(): string {
 }
 
 /** 签发 256-bit 随机设备令牌。 */
-export function generateDeviceToken(): string {
+function generateDeviceToken(): string {
 	return randomBytes(32).toString("base64url");
 }
 

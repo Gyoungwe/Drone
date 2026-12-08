@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
@@ -17,6 +17,7 @@ import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } fr
 import { formalKnowledgeVault } from "../formal-knowledge";
 import { bootstrapBioEnv, defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
+import { isInsideRoot } from "../path-containment";
 import { readKnowledgeVaultConfig, writeKnowledgeVaultConfig } from "../pi-onboarding-settings";
 import {
 	checkResearchSkillUpdates,
@@ -44,11 +45,6 @@ const HOME_AGENT_CONFIG_FILES: Readonly<Record<string, "models.json" | "auth.jso
 	"~/.pi/agent/models.json": "models.json",
 	"~/.pi/agent/auth.json": "auth.json",
 };
-
-function isInsideRoot(root: string, candidate: string): boolean {
-	const rel = relative(root, candidate);
-	return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
 
 function resolveHomeResourcePath(target: string, homeDir: string): string {
 	if (target.includes("\0")) throw new Error("Invalid home resource path");

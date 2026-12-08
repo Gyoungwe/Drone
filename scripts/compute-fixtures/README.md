@@ -7,5 +7,5 @@ deployments never depend on this fixture.
 
 `test-compute-docker.sh` exercises the real `squeue`/`sbatch` commands and the
 runner process inside the container. The offline runner test in
-`scripts/test-compute-runner.sh` covers direct process lifecycle behavior when
+`scripts/test-compute-runner.py` covers direct process lifecycle behavior when
 Docker is unavailable.

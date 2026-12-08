@@ -109,9 +109,9 @@ function recordToolObservation(ctx, commandLine, filePath) {
 
 function buildMissingGuidanceMessage(relPath, receipt) {
 	if (receipt.searches.length > 0) {
-		return `[UI Modern-Web-Guidance Gate] 已检测到 search 记录（${receipt.searches.join(", ")}），但尚未读取具体指南。请先执行：\n  DISABLE_TELEMETRY=1 modern-web-guidance retrieve "<guide-id>"\n阅读方案后再修改 ${relPath}（目标内核 Electron 43 / Chromium 150）。`;
+		return `[UI Modern-Web-Guidance Gate] 已检测到 search 记录（${receipt.searches.join(", ")}），但尚未读取具体指南。请先执行：\n  DISABLE_TELEMETRY=1 modern-web-guidance retrieve "<guide-id>"\n阅读方案后再修改 ${relPath}（目标内核 Electron 45.6 / Chromium 156）。`;
 	}
-	return `[UI Modern-Web-Guidance Gate] 修改前端 UI 文件（${relPath}）前，必须先通过 modern-web-guidance 检索现代 Web 平台原生方案：\n  1) DISABLE_TELEMETRY=1 modern-web-guidance search "<2-5 word English query>"\n  2) DISABLE_TELEMETRY=1 modern-web-guidance retrieve "<guide-id>"\n（目标内核 Electron 43 / Chromium 150，优先使用原生 <dialog> / Popover / Anchor Positioning / @container / CSS.highlights / field-sizing，不写旧浏览器兼容兜底；若仅改纯文案或重命名，执行 node .claude/hooks/modern-web-guidance-hook.mjs --ack-trivial "<原因>" 确认后继续。）`;
+	return `[UI Modern-Web-Guidance Gate] 修改前端 UI 文件（${relPath}）前，必须先通过 modern-web-guidance 检索现代 Web 平台原生方案：\n  1) DISABLE_TELEMETRY=1 modern-web-guidance search "<2-5 word English query>"\n  2) DISABLE_TELEMETRY=1 modern-web-guidance retrieve "<guide-id>"\n（目标内核 Electron 45.6 / Chromium 156，优先使用原生 <dialog> / Popover / Anchor Positioning / @container / CSS.highlights / field-sizing，不写旧浏览器兼容兜底；若仅改纯文案或重命名，执行 node .claude/hooks/modern-web-guidance-hook.mjs --ack-trivial "<原因>" 确认后继续。）`;
 }
 
 function listChangedUiFiles(root) {

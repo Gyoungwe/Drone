@@ -9,22 +9,18 @@
  * optional staged-resource checks into hard failures.
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { createCheckRecorder, exists, getCliArg, hashDirectoryFiles } from "./lib/artifact-check-utils.mjs";
 import { REPO_ROOT as ROOT } from "./lib/script-utils.mjs";
 
 const args = process.argv.slice(2);
-const getArg = (name) => {
-	const index = args.indexOf(name);
-	return index === -1 ? undefined : args[index + 1];
-};
-const repoRoot = resolve(getArg("--root") ?? ROOT);
+const repoRoot = resolve(getCliArg(args, "--root") ?? ROOT);
 const strict = args.includes("--strict");
-const desktopRoot = join(repoRoot, "packages", "desktop");
-const outRoot = join(desktopRoot, "out");
-const defaultReport = join(repoRoot, ".local", "desktop-artifact-acceptance.json");
-const reportPath = resolve(getArg("--out") ?? defaultReport);
+const outRoot = join(repoRoot, "packages", "desktop", "out");
+const reportPath = resolve(
+	getCliArg(args, "--out") ?? join(repoRoot, ".local", "desktop-artifact-acceptance.json"),
+);
 
 const report = {
 	schema: 1,
@@ -39,60 +35,121 @@ const report = {
 	startedAt: new Date().toISOString(),
 };
 
-function addCheck(id, status, detail, evidence = {}) {
-	const normalized = status === "PASS" || status === "NOT_RUN" ? status : "FAIL";
-	const entry = { id, status: normalized, detail, ...evidence };
-	report.checks.push(entry);
-	return entry;
-}
-
-async function exists(path) {
-	try {
-		await stat(path);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-async function readText(path) {
-	return readFile(path, "utf8");
-}
+const addCheck = createCheckRecorder(report.checks);
+const readText = (path) => readFile(path, "utf8");
+const sourcePath = (rel) => join(repoRoot, rel);
 
 async function requireFile(rel, id, detail = rel) {
-	const path = join(repoRoot, rel);
-	const ok = await exists(path);
+	const ok = await exists(join(repoRoot, rel));
 	addCheck(id, ok ? "PASS" : "FAIL", ok ? detail : `missing ${rel}`, { paths: [rel] });
 	return ok;
 }
 
-async function listFiles(root, prefix = "") {
-	if (!(await exists(root))) return [];
-	const entries = await readdir(root, { withFileTypes: true });
-	const files = [];
-	for (const entry of entries) {
-		const rel = join(prefix, entry.name);
-		if (entry.isDirectory()) files.push(...(await listFiles(join(root, entry.name), rel)));
-		else if (entry.isFile()) files.push(rel);
-	}
-	return files;
-}
+const VIEWPORT_SPECS = [
+	{
+		id: "home",
+		width: 1440,
+		height: 900,
+		sources: [
+			"packages/desktop/src/renderer/src/v2/AppV2.tsx",
+			"packages/desktop/src/renderer/src/v2/blocks/HomeBlock.tsx",
+		],
+		markers: ["app-v2", "v2-home"],
+	},
+	{
+		id: "knowledge",
+		width: 1440,
+		height: 900,
+		sources: ["packages/desktop/src/renderer/src/v2/knowledge/KnowledgeMemoryView.tsx"],
+		markers: ["knowledge-memory-view"],
+	},
+	{
+		id: "skills-connections",
+		width: 1280,
+		height: 800,
+		sources: ["packages/desktop/src/renderer/src/v2/skills/SkillsView.tsx"],
+		markers: ["v2-skills", "listConfiguredPackages", "getLoadedResources"],
+	},
+	{
+		id: "hosts",
+		width: 1280,
+		height: 800,
+		sources: [
+			"packages/desktop/src/renderer/src/v2/hosts/HostsView.tsx",
+			"packages/desktop/src/renderer/src/components/workbench/WorkbenchNav.tsx",
+		],
+		markers: ["v2-hosts", "listHosts"],
+	},
+];
 
-async function artifactSnapshot() {
-	const files = (await listFiles(outRoot)).sort();
-	const hash = createHash("sha256");
-	for (const file of files) {
-		const bytes = await readFile(join(outRoot, file));
-		hash.update(file).update("\0").update(bytes);
+async function checkExtensionLockContract(sourceText, compiledText) {
+	const lockRel = "packages/desktop/extension-packages/extensions.lock.json";
+	const extensionNames = [];
+	let lockValid = false;
+	try {
+		const entries = Object.entries(JSON.parse(await readText(sourcePath(lockRel)))?.packages ?? {});
+		lockValid =
+			entries.length > 0 &&
+			entries.every(
+				([name, e]) =>
+					name.startsWith("@gyoungwe/") &&
+					typeof e?.version === "string" &&
+					e.version.length > 0 &&
+					typeof e?.asset === "string" &&
+					e.asset.endsWith(".tgz") &&
+					/^[0-9a-f]{64}$/u.test(String(e?.sha256 ?? "")),
+			);
+		if (lockValid) extensionNames.push(...entries.map(([name]) => name));
+	} catch {
+		lockValid = false;
 	}
-	return { files, sha256: hash.digest("hex") };
+	const extensionSourcePaths = [
+		"packages/harness/package.json",
+		"packages/harness/src/index.ts",
+		"packages/desktop/src/main/ipc/packages.ts",
+	];
+	const extensionSource = (await Promise.all(extensionSourcePaths.map(sourceText))).join("\n");
+	const extensionSourceMarkers = [
+		'"@gyoungwe/drone-harness"',
+		"droneHarness",
+		"registerPackagesIpc",
+		"listConfiguredPackages",
+		"installPackage",
+	];
+	const extensionCompiledMarkers = ["listConfiguredPackages", "installPackage", "searchCatalog"];
+	const stagedOk =
+		!strict ||
+		(
+			await Promise.all(
+				extensionNames.map((name) =>
+					exists(sourcePath(`packages/desktop/extension-packages/node_modules/${name}/package.json`)),
+				),
+			)
+		).every(Boolean);
+	const extensionOk =
+		lockValid &&
+		stagedOk &&
+		extensionSourceMarkers.every((marker) => extensionSource.includes(marker)) &&
+		extensionCompiledMarkers.every((marker) => compiledText.includes(marker));
+	addCheck(
+		"extension-packages-harness-contract",
+		extensionOk ? "PASS" : "FAIL",
+		extensionOk
+			? `validated ${extensionNames.length} locked pure Pi extensions, @gyoungwe/drone-harness and packages IPC`
+			: "extension lock, @gyoungwe/drone-harness or packages IPC contract is incomplete",
+		{
+			lockPath: lockRel,
+			extensionNames,
+			sourcePaths: extensionSourcePaths,
+			markers: extensionSourceMarkers.concat(extensionCompiledMarkers),
+			strictStagedChecked: strict,
+		},
+	);
 }
-
-const sourcePath = (repoRoot, rel) => join(repoRoot, rel);
 
 async function run() {
 	assert(await exists(outRoot), `desktop build output is missing: ${outRoot}`);
-	const snapshot = await artifactSnapshot();
+	const snapshot = await hashDirectoryFiles(outRoot);
 	report.artifact = {
 		root: relative(repoRoot, outRoot),
 		fileCount: snapshot.files.length,
@@ -137,52 +194,15 @@ async function run() {
 	);
 	const sourceTextCache = new Map();
 	const sourceText = async (rel) => {
-		if (!sourceTextCache.has(rel))
-			sourceTextCache.set(rel, await readText(sourcePath(repoRoot, rel)).catch(() => ""));
+		if (!sourceTextCache.has(rel)) sourceTextCache.set(rel, await readText(sourcePath(rel)).catch(() => ""));
 		return sourceTextCache.get(rel);
 	};
 
-	const viewportSpecs = [
-		{
-			id: "home",
-			width: 1440,
-			height: 900,
-			sources: [
-				"packages/desktop/src/renderer/src/v2/AppV2.tsx",
-				"packages/desktop/src/renderer/src/v2/blocks/HomeBlock.tsx",
-			],
-			markers: ["app-v2", "v2-home"],
-		},
-		{
-			id: "knowledge",
-			width: 1440,
-			height: 900,
-			sources: ["packages/desktop/src/renderer/src/v2/knowledge/KnowledgeMemoryView.tsx"],
-			markers: ["knowledge-memory-view"],
-		},
-		{
-			id: "skills-connections",
-			width: 1280,
-			height: 800,
-			sources: ["packages/desktop/src/renderer/src/v2/skills/SkillsView.tsx"],
-			markers: ["v2-skills", "listConfiguredPackages", "getLoadedResources"],
-		},
-		{
-			id: "hosts",
-			width: 1280,
-			height: 800,
-			sources: [
-				"packages/desktop/src/renderer/src/v2/hosts/HostsView.tsx",
-				"packages/desktop/src/renderer/src/components/workbench/WorkbenchNav.tsx",
-			],
-			markers: ["v2-hosts", "listHosts"],
-		},
-	];
-	for (const viewport of viewportSpecs) {
+	for (const viewport of VIEWPORT_SPECS) {
 		const sourceOk = (
 			await Promise.all(
 				viewport.sources.map(
-					async (rel) => (await exists(sourcePath(repoRoot, rel))) && (await sourceText(rel)).length > 0,
+					async (rel) => (await exists(sourcePath(rel))) && (await sourceText(rel)).length > 0,
 				),
 			)
 		).every(Boolean);
@@ -208,82 +228,17 @@ async function run() {
 		);
 	}
 
-	const lockRel = "packages/desktop/extension-packages/extensions.lock.json";
-	const extensionNames = [];
-	let lockValid = false;
-	try {
-		const entries = Object.entries(JSON.parse(await readText(sourcePath(repoRoot, lockRel)))?.packages ?? {});
-		lockValid =
-			entries.length > 0 &&
-			entries.every(
-				([name, e]) =>
-					name.startsWith("@gyoungwe/") &&
-					typeof e?.version === "string" &&
-					e.version.length > 0 &&
-					typeof e?.asset === "string" &&
-					e.asset.endsWith(".tgz") &&
-					/^[0-9a-f]{64}$/u.test(String(e?.sha256 ?? "")),
-			);
-		if (lockValid) extensionNames.push(...entries.map(([name]) => name));
-	} catch {
-		lockValid = false;
-	}
-	const extensionSourcePaths = [
-		"packages/harness/package.json",
-		"packages/harness/src/index.ts",
-		"packages/desktop/src/main/ipc/packages.ts",
-	];
-	const extensionSource = (await Promise.all(extensionSourcePaths.map(sourceText))).join("\n");
-	const extensionSourceMarkers = [
-		'"@gyoungwe/drone-harness"',
-		"droneHarness",
-		"registerPackagesIpc",
-		"listConfiguredPackages",
-		"installPackage",
-	];
-	const extensionCompiledMarkers = ["listConfiguredPackages", "installPackage", "searchCatalog"];
-	const stagedOk =
-		!strict ||
-		(
-			await Promise.all(
-				extensionNames.map((name) =>
-					exists(
-						sourcePath(repoRoot, `packages/desktop/extension-packages/node_modules/${name}/package.json`),
-					),
-				),
-			)
-		).every(Boolean);
-	const extensionOk =
-		lockValid &&
-		stagedOk &&
-		extensionSourceMarkers.every((marker) => extensionSource.includes(marker)) &&
-		extensionCompiledMarkers.every((marker) => compiledText.includes(marker));
-	addCheck(
-		"extension-packages-harness-contract",
-		extensionOk ? "PASS" : "FAIL",
-		extensionOk
-			? `validated ${extensionNames.length} locked pure Pi extensions, @gyoungwe/drone-harness and packages IPC`
-			: "extension lock, @gyoungwe/drone-harness or packages IPC contract is incomplete",
-		{
-			lockPath: lockRel,
-			extensionNames,
-			sourcePaths: extensionSourcePaths,
-			markers: extensionSourceMarkers.concat(extensionCompiledMarkers),
-			strictStagedChecked: strict,
-		},
-	);
+	await checkExtensionLockContract(sourceText, compiledText);
 
-	// Shipped harness agents and resident skills bundled via @gyoungwe/drone-harness.
-	const skillPaths = ["main", "literature", "knowledge", "analysis", "review"]
-		.map((id) => `packages/harness/agents/${id}.md`)
-		.concat(
-			["main-delegate", "main-deliver", "result-review"].map(
-				(id) => `packages/harness/skills/${id}/SKILL.md`,
-			),
-		);
-	const skillExistence = (
-		await Promise.all(skillPaths.map((rel) => exists(sourcePath(repoRoot, rel))))
-	).every(Boolean);
+	const skillPaths = [
+		...["main", "literature", "knowledge", "analysis", "review"].map(
+			(id) => `packages/harness/agents/${id}.md`,
+		),
+		...["main-delegate", "main-deliver", "result-review"].map(
+			(id) => `packages/harness/skills/${id}/SKILL.md`,
+		),
+	];
+	const skillExistence = (await Promise.all(skillPaths.map((rel) => exists(sourcePath(rel))))).every(Boolean);
 	const skillSourcePaths = ["packages/desktop/src/renderer/src/stores/settings.ts"];
 	const skillSource = (await Promise.all(skillSourcePaths.map(sourceText))).join("\n");
 	const skillOk =
@@ -299,86 +254,75 @@ async function run() {
 		{ paths: skillPaths, sourcePaths: skillSourcePaths },
 	);
 
-	const mcpSourcePaths = [
-		"packages/backend/src/session-engine/sdk.ts",
-		"packages/backend/src/mcp/native-extension.ts",
-		"packages/backend/src/mcp/policy-extension.ts",
-		"packages/backend/src/services/session-construction.ts",
+	const sourceContracts = [
+		{
+			id: "mcp-resource-contract",
+			sourcePaths: [
+				"packages/backend/src/session-engine/sdk.ts",
+				"packages/backend/src/mcp/native-extension.ts",
+				"packages/backend/src/mcp/policy-extension.ts",
+				"packages/backend/src/services/session-construction.ts",
+			],
+			sourceMarkers: ["createMcpExtension", "createNativeMcpExtension", "createMcpPolicyExtension"],
+			passDetail: "Pi 1.7 native MCP extension and policy extension are wired into main session construction",
+			failDetail: "native MCP runtime contract is incomplete",
+			extra: { runtime: "pi-native" },
+		},
+		{
+			id: "connector-readonly-contract",
+			sourcePaths: [
+				"packages/backend/src/institutional/status.ts",
+				"packages/backend/src/zotero/service.ts",
+				"packages/shared/src/research-skill-sources.json",
+			],
+			sourceMarkers: ["protocolsio-integration"],
+			requireAllSources: true,
+			passDetail: "Institutional/Zotero/Protocols.io connector sources and declarations are present",
+			failDetail: "connector source declaration is incomplete",
+			extra: { markers: ["protocolsio-integration"] },
+		},
+		{
+			id: "memory-resource-contract",
+			sourcePaths: [
+				"packages/desktop/src/renderer/src/v2/knowledge/use-memory-layer.ts",
+				"packages/backend/src/memory/store.ts",
+				"packages/backend/src/memory/promote.ts",
+				"packages/backend/src/extensions/memory-receipts.ts",
+				"packages/desktop/src/main/ipc/memory.ts",
+			],
+			eitherMarkers: ["registerMemoryIpc", "memoryEntries", "memoryFindBySource"],
+			requireAllSources: true,
+			passDetail: "memory layer, backend store and pi-core memory receipts are represented in the build",
+			failDetail: "memory UI/backend contract is incomplete",
+		},
+		{
+			id: "result-redline-contract",
+			sourcePaths: [
+				"packages/harness/src/deliver-files/review-gate.ts",
+				"packages/shared/src/transcript/run-inspector.ts",
+			],
+			sourceMarkers: ["checkReviewViaPiBots", "publication"],
+			compiledMarkers: ["publication", "evidence"],
+			requireAllSources: true,
+			passDetail: "review-gate and publication/evidence redline source and renderer projection are present",
+			failDetail: "result redline source or compiled projection is incomplete",
+			extra: { markers: ["checkReviewViaPiBots", "publication", "evidence"] },
+		},
 	];
-	const mcpSource = (await Promise.all(mcpSourcePaths.map(sourceText))).join("\n");
-	const mcpContractOk =
-		mcpSource.includes("createMcpExtension") &&
-		mcpSource.includes("createNativeMcpExtension") &&
-		mcpSource.includes("createMcpPolicyExtension");
-	addCheck(
-		"mcp-resource-contract",
-		mcpContractOk ? "PASS" : "FAIL",
-		mcpContractOk
-			? "Pi 1.7 native MCP extension and policy extension are wired into main session construction"
-			: "native MCP runtime contract is incomplete",
-		{ sourcePaths: mcpSourcePaths, runtime: "pi-native" },
-	);
-
-	const connectorSourcePaths = [
-		"packages/backend/src/institutional/status.ts",
-		"packages/backend/src/zotero/service.ts",
-		"packages/shared/src/research-skill-sources.json",
-	];
-	const connectorSource = (await Promise.all(connectorSourcePaths.map(sourceText))).join("\n");
-	const connectorMarkers = ["protocolsio-integration"];
-	const connectorOk =
-		connectorSourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
-		connectorMarkers.every((marker) => connectorSource.includes(marker));
-	addCheck(
-		"connector-readonly-contract",
-		connectorOk ? "PASS" : "FAIL",
-		connectorOk
-			? "Institutional/Zotero/Protocols.io connector sources and declarations are present"
-			: "connector source declaration is incomplete",
-		{ sourcePaths: connectorSourcePaths, markers: connectorMarkers },
-	);
-
-	const memorySourcePaths = [
-		"packages/desktop/src/renderer/src/v2/knowledge/use-memory-layer.ts",
-		"packages/backend/src/memory/store.ts",
-		"packages/backend/src/memory/promote.ts",
-		"packages/backend/src/extensions/memory-receipts.ts",
-		"packages/desktop/src/main/ipc/memory.ts",
-	];
-	const memorySource = (await Promise.all(memorySourcePaths.map(sourceText))).join("\n");
-	const memoryOk =
-		memorySourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
-		["registerMemoryIpc", "memoryEntries", "memoryFindBySource"].every(
-			(marker) => memorySource.includes(marker) || compiledText.includes(marker),
-		);
-	addCheck(
-		"memory-resource-contract",
-		memoryOk ? "PASS" : "FAIL",
-		memoryOk
-			? "memory layer, backend store and pi-core memory receipts are represented in the build"
-			: "memory UI/backend contract is incomplete",
-		{ sourcePaths: memorySourcePaths },
-	);
-
-	const redlineSourcePaths = [
-		"packages/harness/src/deliver-files/review-gate.ts",
-		"packages/shared/src/transcript/run-inspector.ts",
-	];
-	const redlineSource = (await Promise.all(redlineSourcePaths.map(sourceText))).join("\n");
-	const redlineOk =
-		redlineSourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
-		redlineSource.includes("checkReviewViaPiBots") &&
-		redlineSource.includes("publication") &&
-		compiledText.includes("publication") &&
-		compiledText.includes("evidence");
-	addCheck(
-		"result-redline-contract",
-		redlineOk ? "PASS" : "FAIL",
-		redlineOk
-			? "review-gate and publication/evidence redline source and renderer projection are present"
-			: "result redline source or compiled projection is incomplete",
-		{ sourcePaths: redlineSourcePaths, markers: ["checkReviewViaPiBots", "publication", "evidence"] },
-	);
+	for (const spec of sourceContracts) {
+		const text = (await Promise.all(spec.sourcePaths.map(sourceText))).join("\n");
+		const allPresent =
+			!spec.requireAllSources || spec.sourcePaths.every((rel) => (sourceTextCache.get(rel)?.length ?? 0) > 0);
+		const ok =
+			allPresent &&
+			(spec.sourceMarkers ?? []).every((m) => text.includes(m)) &&
+			(spec.compiledMarkers ?? []).every((m) => compiledText.includes(m)) &&
+			(spec.eitherMarkers ?? []).every((m) => text.includes(m) || compiledText.includes(m));
+		addCheck(spec.id, ok ? "PASS" : "FAIL", ok ? spec.passDetail : spec.failDetail, {
+			sourcePaths: spec.sourcePaths,
+			...(spec.extra ?? {}),
+		});
+	}
 
 	const failCount = report.checks.filter((item) => item.status === "FAIL").length;
 	report.status = failCount === 0 ? "PASS" : "FAIL";

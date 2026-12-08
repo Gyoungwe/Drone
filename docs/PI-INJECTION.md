@@ -85,7 +85,12 @@
 - 只依赖 Pi 公开接口和 `pi.events` 契约，不依赖 Electron、backend、desktop。
 - 需要宿主的点一律「发请求，无人认领就降级」。在终端 Pi 里装上就能用：权限闸门走终端对话框，交付不做签名复核。
 
-- 能力路由（T770）：宿主不再选工具或 skill。按轮 hint 和点名展开归 harness；工具可见性靠 Pi 的 `deferred` 和 `tool_search`。宿主只做三件事：在会话自己的总线上应答 `drone:harness/model-settings/v1`（Jev 密钥和摘要模型，只在内存）；保留用户按会话关掉的 skill；路由卡读 `drone-route-hint` 的 `details`。
+- 能力路由（T770）：宿主不再选工具或 skill。按轮 hint 和点名展开归 harness；工具可见性靠 Pi 的 `deferred` 和 `tool_search`。宿主只做三件事：在会话自己的总线上应答 `drone:harness/model-settings/v1`（决策模型配置，支持 `hosted-jev` 与本地 ONNX 引擎 `laya-local`，密钥只在内存）；保留用户按会话关掉的 skill；路由卡读 `drone-route-hint` 的 `details`。
+- 其他已登记的 `pi.events` 版本化通道（无人认领均安全降级）：
+  - `pi-research:render-pdf-pages`（v1）：宿主 `pdf-render-bridge.ts` 用隔离隐藏窗口把 PDF 指定页渲染为 PNG 供 `@gyoungwe/pi-research` 视觉读取；终端/无宿主时回退文本提取。
+  - `drone:harness/decision-corpus/v1`：向宿主查询已索引的记忆/知识库召回语料与决策打分上下文（兼容 `laya-local` 与 `hosted-jev`）。
+  - `drone:harness/recall-candidates/v1` / `drone:harness/recall-outcome/v1`：首轮自动召回候选列表上报与最终召回结果回传，供宿主状态展示与溯源。
+  - `drone:harness/memory-proposal/v1`：harness 产出的候选记忆提议经总线交给宿主存储层审阅与去重。
 
 加载：随 App 内置并锁版本，按 Pi package 语义加载。开发态取工作区里的 `packages/harness`，打包态拷到 `resources/harness-package`。用户层同名副本，以及 settings 顶层 `extensions` 里指向宿主包副本的路径，都会被跳过。用户可选在原生 Pi 里启用同一锁定版本。
 

@@ -1,10 +1,11 @@
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isAbsolute, relative, sep } from "node:path";
+import { isAbsolute } from "node:path";
 import { contentTypeOf } from "@drone/shared";
 import { resolveResourcePath } from "../file-preview";
 import { getHtmlPreviewRoot } from "../html-preview-protocol";
+import { isInsideRoot } from "../path-containment";
 
 export class MobileFileAccessError extends Error {
 	readonly status: number;
@@ -13,11 +14,6 @@ export class MobileFileAccessError extends Error {
 		this.name = "MobileFileAccessError";
 		this.status = status;
 	}
-}
-
-function isInsideRoot(root: string, target: string): boolean {
-	const rel = relative(root, target);
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 const HTML_PREVIEW_TOKEN_RE = /^[0-9a-f]{32}$/;

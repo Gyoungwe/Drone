@@ -2,7 +2,7 @@
  * 追加进每次会话系统提示词的桌面端段落（每次调用都付费，保持精简）。
  * 让 agent 知道自己跑在 Drone 桌面端，以及 MCP 的诚实边界。
  */
-export const UI_PLUGIN_PROMPT: readonly string[] = [
+const UI_PLUGIN_PROMPT: readonly string[] = [
 	"你运行在 Drone 桌面端（Electron 图形界面），用户通过图形聊天界面与你交互，不是 CLI 终端。",
 ];
 

@@ -12,20 +12,20 @@ const PAIR_RATE_LIMIT_WINDOW_MS = 60_000;
 export const MOBILE_TOKEN_COOKIE = "drone_mobile_token";
 const REMEMBER_COOKIE_MAX_AGE_SECONDS = 31_536_000;
 
-export interface AuthenticatedMobileSession {
+interface AuthenticatedMobileSession {
 	deviceId: string;
 	deviceName: string;
 	accessMode: MobileAccessMode;
 }
 
-export interface PairRequestInput {
+interface PairRequestInput {
 	otp: string;
 	deviceName: string;
 	platform: string;
 	now: number;
 }
 
-export interface PairRequestResult {
+interface PairRequestResult {
 	ok: true;
 	deviceId: string;
 	deviceToken: string;
@@ -96,7 +96,7 @@ export function extractSameOriginMobileCookie(req: IncomingMessage): string {
 }
 
 /** 从 HTTP Cookie 请求头中提取移动端长效设备令牌。 */
-export function extractMobileTokenCookie(cookieHeader: string | undefined): string {
+function extractMobileTokenCookie(cookieHeader: string | undefined): string {
 	if (!cookieHeader) return "";
 	for (const part of cookieHeader.split(";")) {
 		const idx = part.indexOf("=");

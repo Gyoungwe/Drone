@@ -1,5 +1,5 @@
 /** Synchronous SHA-256 for portable contracts; no Node imports enter the renderer. */
-export function sha256(text: string): string {
+function sha256(text: string): string {
 	const bytes: number[] = [];
 	for (const character of text) {
 		let point = character.codePointAt(0) ?? 0;

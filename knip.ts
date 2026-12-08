@@ -74,8 +74,8 @@ const config: KnipConfig = {
 			project: ["src/**/*.{ts,tsx,mts,mjs}", "test/**/*.{ts,tsx,mts,mjs}"],
 		},
 	},
-	// Agent-invoked CLIs/libraries with no static import in the repo.
-	ignoreDependencies: ["@ast-grep/cli", "ts-morph"],
+	// Agent-invoked CLIs/libraries and dynamically loaded runtime packages with no static import in the repo.
+	ignoreDependencies: ["@ast-grep/cli", "ts-morph", "@huggingface/tokenizers", "pi-antigravity-acp-provider"],
 	ignore: ["**/out/**", "**/dist/**"],
 };
 
