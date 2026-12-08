@@ -71,6 +71,8 @@ function normalizeStoredPrefs(data: Partial<StoredPrefs>): StoredPrefs {
 /** 用户级模型偏好（<agentDir>/drone/model-prefs.json）：隐藏模型 + 子代理指定模型。 */
 export class ModelPrefsService {
 	private cache: StoredPrefs | null = null;
+	private writeOrder = 0;
+	private appliedOrder = 0;
 
 	constructor(private readonly configPath: string) {}
 
@@ -84,19 +86,24 @@ export class ModelPrefsService {
 
 	private async read(): Promise<StoredPrefs> {
 		if (this.cache) return this.cache;
+		const seqBefore = this.writeOrder;
 		// 损坏/缺失回退空配置（JsonStore 保证）；字段级规整仍在服务层
 		const prefs = normalizeStoredPrefs(await this.store().read());
-		this.cache = prefs;
+		// 若读盘期间有并发 mutate 已落盘，不得用陈旧读盘结果覆写新缓存
+		if (this.cache) return this.cache;
+		if (seqBefore === this.writeOrder) this.cache = prefs;
 		return prefs;
 	}
 
-	/** 在 JsonStore 串行 update 内基于最新落盘态修改，写成功后才刷新内存缓存。 */
+	/** 在 JsonStore 串行 update 内基于最新落盘态修改，写成功后按提交顺序刷新内存缓存。 */
 	private async mutate(mutator: (prefs: StoredPrefs) => void): Promise<StoredPrefs> {
 		let committed: StoredPrefs | undefined;
+		let order = 0;
 		await this.store().update((current) => {
 			const prefs = normalizeStoredPrefs(current);
 			mutator(prefs);
 			committed = prefs;
+			order = ++this.writeOrder;
 			return {
 				...current,
 				...prefs,
@@ -104,7 +111,10 @@ export class ModelPrefsService {
 			};
 		});
 		const next = committed ?? normalizeStoredPrefs({});
-		this.cache = next;
+		if (order >= this.appliedOrder) {
+			this.cache = next;
+			this.appliedOrder = order;
+		}
 		return next;
 	}
 

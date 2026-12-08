@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import process from "node:process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -117,4 +117,38 @@ test("anti-reinvent PreToolUse resolves target worktree for cross-worktree absol
 	assert.equal(out.decision, "deny");
 	assert.match(out.reason, /node-fetch/);
 	assert.ok(!out.reason.includes("../"), `expected repo-relative path without ../, got: ${out.reason}`);
+});
+
+test("PreToolUse blocks cross-worktree relative ../ UI path and symlinked unsaved target path", (t) => {
+	const repoA = makeGitRepo(t, "drone-rel-a-");
+	const repoB = makeGitRepo(t, "drone-rel-b-");
+	const stateDir = makePlainDir(t, "drone-rel-state-");
+	const symlinkParent = makePlainDir(t, "drone-sym-parent-");
+	const repoBSymlink = join(symlinkParent, "repo-b-link");
+	symlinkSync(repoB, repoBSymlink);
+
+	// 1) Relative ../ path from repoA into repoB
+	const relUiPath = relative(repoA, join(repoB, "packages/desktop/src/renderer/src/v2/RelPanel.tsx"));
+	assert.ok(relUiPath.startsWith(".."), `expected relative ../ path, got: ${relUiPath}`);
+	const relRes = spawnSync(process.execPath, [MWG_HOOK, "--engine", "agy", "--event", "PreToolUse"], {
+		input: JSON.stringify({ cwd: repoA, toolCall: { name: "write_file", args: { Path: relUiPath } } }),
+		encoding: "utf8",
+		env: { ...process.env, DRONE_MWG_STATE_DIR: stateDir, DRONE_MWG_SKIP_NETWORK: "1" },
+	});
+	assert.equal(relRes.status, 0);
+	const relOut = JSON.parse(relRes.stdout);
+	assert.equal(relOut.decision, "deny");
+	assert.match(relOut.reason, /packages\/desktop\/src\/renderer\/src\/v2\/RelPanel\.tsx/);
+
+	// 2) Symlinked path to unsaved new UI file inside repoB
+	const symUiPath = join(repoBSymlink, "packages/desktop/src/renderer/src/v2/UnsavedSym.tsx");
+	const symRes = spawnSync(process.execPath, [MWG_HOOK, "--engine", "agy", "--event", "PreToolUse"], {
+		input: JSON.stringify({ cwd: repoA, toolCall: { name: "write_file", args: { Path: symUiPath } } }),
+		encoding: "utf8",
+		env: { ...process.env, DRONE_MWG_STATE_DIR: stateDir, DRONE_MWG_SKIP_NETWORK: "1" },
+	});
+	assert.equal(symRes.status, 0);
+	const symOut = JSON.parse(symRes.stdout);
+	assert.equal(symOut.decision, "deny");
+	assert.match(symOut.reason, /packages\/desktop\/src\/renderer\/src\/v2\/UnsavedSym\.tsx/);
 });

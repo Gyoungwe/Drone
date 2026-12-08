@@ -73,8 +73,8 @@ function saveReceipt(ctx, receipt) {
 function handlePreToolUse(engine, ctx, payload) {
 	const rawPath = extractToolPath(payload);
 	if (!rawPath) return emitDecision(engine, "PreToolUse", { block: false });
-	const targetCtx = resolveWorktreeForToolPath(rawPath, ctx);
-	const baseDir = payload.cwd ? resolve(payload.cwd) : targetCtx.root;
+	const baseDir = payload.cwd ? resolve(payload.cwd) : ctx.root;
+	const targetCtx = resolveWorktreeForToolPath(rawPath, ctx, baseDir);
 	const absPath = canonicalizeNearest(resolve(baseDir, rawPath));
 	const relPath = relative(targetCtx.root, absPath).replaceAll("\\", "/");
 	if (basename(absPath) !== "package.json") {

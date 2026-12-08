@@ -190,3 +190,48 @@ describe("SessionEngine ModelRuntime recovery and laya-local serialization", () 
 		}
 	});
 });
+
+describe("SessionEngine laya-local failure unregister and cold-boot race", () => {
+	it("unregisters half-registered laya-local after refresh failure and avoids stale cold-boot re-registration", async () => {
+		const registered = new Set<string>();
+		let failFirstRefresh = true;
+		let releaseBoot!: () => void;
+		const bootGate = new Promise<void>((resolve) => {
+			releaseBoot = resolve;
+		});
+		const fakeRuntime = {
+			getRegisteredProviderIds: vi.fn(() => [...registered]),
+			registerNativeProvider: vi.fn((p: { id: string }) => registered.add(p.id)),
+			unregisterProvider: vi.fn((id: string) => registered.delete(id)),
+			refresh: vi.fn(async () => {
+				if (failFirstRefresh) {
+					failFirstRefresh = false;
+					throw new Error("refresh failed after register");
+				}
+				return {};
+			}),
+		} as unknown as ModelRuntime;
+		const createSpy = vi.spyOn(ModelRuntime, "create").mockImplementationOnce(async () => {
+			await bootGate;
+			return fakeRuntime;
+		});
+		try {
+			const engine = new SessionEngine();
+			const ep1 = { baseUrl: "http://127.0.0.1:1001", apiKey: "k1", modelId: "laya-1" };
+			// Cold boot: ep1 starts boot, then null cancels before boot finishes
+			const coldStart = engine.syncLocalLayaProvider(ep1);
+			await engine.syncLocalLayaProvider(null);
+			releaseBoot();
+			await coldStart;
+			expect(registered.has("laya-local")).toBe(false);
+
+			// Register succeeds then refresh fails -> half-registered in runtime -> sync(null) must unregister
+			await expect(engine.syncLocalLayaProvider(ep1)).rejects.toThrow("refresh failed after register");
+			expect(registered.has("laya-local")).toBe(true);
+			await engine.syncLocalLayaProvider(null);
+			expect(registered.has("laya-local")).toBe(false);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
+});

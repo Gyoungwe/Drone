@@ -137,8 +137,8 @@ function isToolError(payload) {
 
 function handlePreToolUse(engine, ctx, payload) {
 	const rawPath = extractToolPath(payload);
-	const targetCtx = resolveWorktreeForToolPath(rawPath, ctx);
-	const baseDir = payload.cwd ? resolve(payload.cwd) : targetCtx.root;
+	const baseDir = payload.cwd ? resolve(payload.cwd) : ctx.root;
+	const targetCtx = resolveWorktreeForToolPath(rawPath, ctx, baseDir);
 	const relPath = toRepoRelPath(targetCtx.root, rawPath, baseDir);
 	if (!isUiTargetFile(relPath)) return emitDecision(engine, "PreToolUse", { block: false });
 	const receipt = loadReceipt(targetCtx);

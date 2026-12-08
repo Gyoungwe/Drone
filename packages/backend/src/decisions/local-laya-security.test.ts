@@ -119,6 +119,68 @@ describe("local-laya-download Range integrity", () => {
 	});
 });
 
+describe("local-laya-download IPv6 redirect and truncated 206 fallback", () => {
+	it("blocks IPv4-mapped IPv6 redirect", async () => {
+		const dir = await makeTempDir("laya-ipv6-");
+		const ipv6Fetch: typeof fetch = vi.fn(
+			async () =>
+				new Response(null, { status: 302, headers: { location: "https://[::ffff:127.0.0.1]/secret" } }),
+		);
+		await expect(
+			downloadWithFallback(
+				{ fetch: ipv6Fetch },
+				{
+					stage: "downloading-model",
+					label: "ipv6.bin",
+					urls: ["https://huggingface.co/YoungweGao/drone-laya-zh-en-onnx/resolve/main/ipv6.bin"],
+					destPath: join(dir, "ipv6.bin"),
+					expectedBytes: 16,
+					expectedSha256: "",
+				},
+				new AbortController().signal,
+				vi.fn(),
+			),
+		).rejects.toThrow(/All download mirrors failed/);
+	});
+
+	it("falls back on truncated EOF and truncated 206, then overwrites cleanly on 200 ignoring Range", async () => {
+		const dir = await makeTempDir("laya-trunc-");
+		const fullPayload = Buffer.from("0123456789ABCDEF");
+		const destPath = join(dir, "fallback.bin");
+		const fallbackFetch: typeof fetch = vi.fn(async (input) => {
+			const url = String(input);
+			if (url.includes("huggingface.co")) {
+				return new Response(new Uint8Array(fullPayload.subarray(0, 4)), { status: 200 });
+			}
+			if (url.includes("hf-mirror.com")) {
+				return new Response(new Uint8Array(fullPayload.subarray(4, 8)), {
+					status: 206,
+					headers: { "content-range": "bytes 4-7/16" },
+				});
+			}
+			return new Response(new Uint8Array(fullPayload), { status: 200 });
+		});
+		await downloadWithFallback(
+			{ fetch: fallbackFetch },
+			{
+				stage: "downloading-model",
+				label: "fallback.bin",
+				urls: [
+					"https://huggingface.co/YoungweGao/drone-laya-zh-en-onnx/resolve/main/fallback.bin",
+					"https://hf-mirror.com/YoungweGao/drone-laya-zh-en-onnx/resolve/main/fallback.bin",
+					"https://github.com/Gyoungwe/drone-models/releases/download/v1/fallback.bin",
+				],
+				destPath,
+				expectedBytes: 16,
+				expectedSha256: "",
+			},
+			new AbortController().signal,
+			vi.fn(),
+		);
+		expect(await readFile(destPath, "utf8")).toBe("0123456789ABCDEF");
+	});
+});
+
 function createDirtyRangeFetch(fullPayload: Buffer, seenRanges: Array<string | undefined>): typeof fetch {
 	return vi.fn(async (input, init) => {
 		const url = String(input);

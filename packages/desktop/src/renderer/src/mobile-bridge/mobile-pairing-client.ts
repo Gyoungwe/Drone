@@ -7,10 +7,19 @@ export function defaultGatewayOrigin(): string {
 	return protocol === "http:" || protocol === "https:" ? origin : "";
 }
 
+const FORBIDDEN_SCHEME_RE =
+	/^(?:javascript|data|vbscript|file|blob|about|ftp|ftps|ws|wss|chrome|chrome-extension|drone):/i;
+const EXPLICIT_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 export function normalizeOrigin(raw: string): string {
 	const trimmed = raw.trim().replace(/\/+$/, "");
 	if (!trimmed) return "";
-	return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+	if (/^https?:\/\//i.test(trimmed)) return trimmed;
+	if (FORBIDDEN_SCHEME_RE.test(trimmed) || EXPLICIT_SCHEME_RE.test(trimmed)) return "";
+	// Reject non-http(s) single-colon schemes (e.g. `mailto:a`, `custom:foo`) while keeping bare `host:port`.
+	const colonScheme = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(trimmed);
+	if (colonScheme && !/^\d+(?:[/?#].*)?$/.test(colonScheme[2] ?? "")) return "";
+	return `http://${trimmed}`;
 }
 
 export async function exchangeOtpForCredentials(
@@ -90,6 +99,7 @@ export function parsePairingInput(rawInput: string, rawOtp: string): { origin: s
 	if (/^drone:\/\//i.test(trimmedInput)) {
 		try {
 			const parsed = new URL(trimmedInput);
+			if (parsed.hostname.toLowerCase() !== "pair") return null;
 			const rawOrigin =
 				parsed.searchParams.get("origin") ??
 				parsed.searchParams.get("gateway") ??
@@ -98,7 +108,14 @@ export function parsePairingInput(rawInput: string, rawOtp: string): { origin: s
 			const otp = (parsed.searchParams.get("pair") ?? parsed.searchParams.get("otp") ?? fallbackOtp).trim();
 			const normalized = normalizeOrigin(rawOrigin);
 			const originUrl = normalized ? new URL(normalized) : null;
-			if (!originUrl || (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") || !otp) {
+			if (
+				!originUrl ||
+				(originUrl.protocol !== "http:" && originUrl.protocol !== "https:") ||
+				originUrl.username ||
+				originUrl.password ||
+				!originUrl.hostname ||
+				!otp
+			) {
 				return null;
 			}
 			return { origin: originUrl.origin, otp };
@@ -107,8 +124,17 @@ export function parsePairingInput(rawInput: string, rawOtp: string): { origin: s
 		}
 	}
 	try {
-		const url = new URL(normalizeOrigin(trimmedInput));
-		if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+		const normalized = normalizeOrigin(trimmedInput);
+		if (!normalized) return null;
+		const url = new URL(normalized);
+		if (
+			(url.protocol !== "http:" && url.protocol !== "https:") ||
+			url.username ||
+			url.password ||
+			!url.hostname
+		) {
+			return null;
+		}
 		const urlOtp = (url.searchParams.get("pair") ?? url.searchParams.get("otp") ?? "").trim();
 		const otp = urlOtp || fallbackOtp;
 		if (!otp) return null;

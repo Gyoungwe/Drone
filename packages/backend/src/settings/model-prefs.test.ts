@@ -49,4 +49,17 @@ describe("ModelPrefsService concurrency and cache integrity", () => {
 		expect(await service.getSubagentModel("coder")).toBeUndefined();
 		expect(await service.isModelHidden("openai", "gpt-4o")).toBe(true);
 	});
+
+	it("does not overwrite fresh committed cache when a cold-start read races with a mutation", async () => {
+		const path = tempPrefsPath();
+		writeFileSync(path, JSON.stringify({ subagentModels: { alpha: "old/model" } }), "utf8");
+		const service = new ModelPrefsService(path);
+
+		const [, mutated] = await Promise.all([
+			service.getPrefs(),
+			service.setSubagentModel("alpha", "new/model"),
+		]);
+		expect(mutated.subagentModels.alpha).toBe("new/model");
+		expect(await service.getSubagentModel("alpha")).toBe("new/model");
+	});
 });

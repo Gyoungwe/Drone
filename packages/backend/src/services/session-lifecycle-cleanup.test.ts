@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AskGate } from "../session/ask-gate";
-import { forgetInbox, inboxFor } from "../session/durable-inbox";
+import { DurableInbox, forgetInbox, inboxFor } from "../session/durable-inbox";
 import { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import type { EventBus } from "../session-engine/sdk";
@@ -190,5 +190,22 @@ describe("DurableInbox preflight rollback", () => {
 				.map((i) => i.requestId),
 		).toEqual(["req-1"]);
 		forgetInbox(sessionFile);
+	});
+
+	it("rollback removes only the latest matching entry without deleting earlier queued items of the same text", () => {
+		const dir = tempDir();
+		let clock = 1_000;
+		const inbox = new DurableInbox(join(dir, "multi.inbox.json"), () => clock);
+
+		// First "continue" queued at t=1000
+		expect(inbox.accept("continue", undefined, true)).toBe(true);
+		// Second "continue" after dedup window (>10s) queued at t=15000, then rolled back on preflight error
+		clock = 15_000;
+		expect(inbox.accept("continue", undefined, true)).toBe(true);
+		expect(inbox.pending()).toHaveLength(2);
+
+		inbox.rollback("continue", undefined, true);
+		expect(inbox.pending()).toHaveLength(1);
+		expect(inbox.pending()[0]?.ts).toBe(1_000);
 	});
 });

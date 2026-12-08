@@ -22,7 +22,7 @@ export interface LayaDownloadDeps {
 	readonly validateUrl?: (url: string | URL) => URL;
 }
 
-/** 校验 206 响应的 Content-Range 与已下载偏移及预期总长一致，防止跨镜像拼出脏文件。 */
+/** 校验 206 响应的 Content-Range 与已下载偏移及预期总长一致，防止跨镜像拼出脏文件或截断漏回退。 */
 export function assertValidContentRange(
 	header: string | null | undefined,
 	existing: number,
@@ -34,11 +34,18 @@ export function assertValidContentRange(
 	const start = Number(match[1]);
 	const end = Number(match[2]);
 	const total = match[3] === "*" ? null : Number(match[3]);
-	if (start !== existing || end < start) {
+	if (start !== existing || end < start || (total !== null && end >= total)) {
 		throw new Error(`Content-Range offset mismatch for ${label}: expected start ${existing}, got ${start}`);
 	}
-	if (expectedBytes > 0 && total !== null && total !== expectedBytes) {
-		throw new Error(`Content-Range total mismatch for ${label}: expected ${expectedBytes}, got ${total}`);
+	if (expectedBytes > 0) {
+		if (total !== null && total !== expectedBytes) {
+			throw new Error(`Content-Range total mismatch for ${label}: expected ${expectedBytes}, got ${total}`);
+		}
+		if (end !== expectedBytes - 1) {
+			throw new Error(
+				`Content-Range end mismatch for ${label}: expected end ${expectedBytes - 1}, got ${end}`,
+			);
+		}
 	}
 }
 
@@ -77,7 +84,70 @@ async function streamBodyToFile(
 		await handle.close();
 		if (exceeded) await rm(destPath, { force: true }).catch(() => undefined);
 	}
+	if (expectedBytes > 0 && fileBytes < expectedBytes) {
+		throw new Error(`Downloaded bytes truncated (${fileBytes}/${expectedBytes}) for ${label}`);
+	}
 	await chmod(destPath, 0o600);
+}
+
+async function validateMirrorResponse(
+	res: Awaited<ReturnType<typeof followRedirects>>["response"],
+	startUrl: URL,
+	task: LayaDownloadTask,
+	existing: number,
+	validateUrl: (url: string | URL) => URL,
+	onFileBytes: (bytes: number) => void,
+): Promise<{ body: ReadableStream<Uint8Array>; append: boolean; initialBytes: number } | null> {
+	const resUrl = "url" in res && typeof res.url === "string" ? res.url : "";
+	if (resUrl) {
+		try {
+			validateUrl(resUrl);
+		} catch (err) {
+			await res.body?.cancel().catch(() => undefined);
+			throw err;
+		}
+	}
+	const status = res.status ?? 0;
+	if (status === 416) {
+		await res.body?.cancel().catch(() => undefined);
+		if (task.expectedBytes > 0 && existing === task.expectedBytes) {
+			onFileBytes(existing);
+			return null;
+		}
+		await rm(task.destPath, { force: true });
+		throw new Error(`HTTP 416 range invalid for ${task.label}; cleared partial file`);
+	}
+	if ((status !== 200 && status !== 206) || !res.body) {
+		await res.body?.cancel().catch(() => undefined);
+		throw new Error(`HTTP ${status} from ${startUrl.toString()}`);
+	}
+	const append = status === 206 && existing > 0;
+	if (status === 206) {
+		try {
+			assertValidContentRange(res.headers?.get("content-range"), existing, task.expectedBytes, task.label);
+		} catch (err) {
+			await res.body.cancel().catch(() => undefined);
+			await rm(task.destPath, { force: true });
+			throw err;
+		}
+	}
+	const rawLength = res.headers?.get("content-length");
+	const declaredLength = rawLength !== null && rawLength !== undefined ? Number(rawLength) : 0;
+	const initialBytes = append ? existing : 0;
+	if (
+		rawLength !== null &&
+		rawLength !== undefined &&
+		(!Number.isFinite(declaredLength) ||
+			declaredLength < 0 ||
+			(task.expectedBytes > 0 && initialBytes + declaredLength > task.expectedBytes))
+	) {
+		await res.body.cancel().catch(() => undefined);
+		await rm(task.destPath, { force: true });
+		throw new Error(
+			`Declared Content-Length invalid or exceeds expected limit (${task.expectedBytes}) for ${task.label}`,
+		);
+	}
+	return { body: res.body, append, initialBytes };
 }
 
 async function downloadFromMirror(
@@ -102,51 +172,14 @@ async function downloadFromMirror(
 		maxRedirects: MAX_REDIRECTS,
 		validateRedirect: (location, currentUrl) => validateUrl(new URL(location, currentUrl)),
 	});
-	const resUrl = "url" in res && typeof res.url === "string" ? res.url : "";
-	if (resUrl) validateUrl(resUrl);
-	const status = res.status ?? 0;
-	if (status === 416) {
-		await res.body?.cancel().catch(() => undefined);
-		if (task.expectedBytes > 0 && existing === task.expectedBytes) {
-			onFileBytes(existing);
-			return;
-		}
-		await rm(task.destPath, { force: true });
-		throw new Error(`HTTP 416 range invalid for ${task.label}; cleared partial file`);
-	}
-	if ((status !== 200 && status !== 206) || !res.body) {
-		await res.body?.cancel().catch(() => undefined);
-		throw new Error(`HTTP ${status} from ${startUrl.toString()}`);
-	}
-	const append = status === 206 && existing > 0;
-	if (status === 206) {
-		try {
-			assertValidContentRange(res.headers?.get("content-range"), existing, task.expectedBytes, task.label);
-		} catch (err) {
-			await res.body.cancel().catch(() => undefined);
-			await rm(task.destPath, { force: true });
-			throw err;
-		}
-	}
-	const declaredLength = Number(res.headers?.get("content-length") ?? "0");
-	const initialBytes = append ? existing : 0;
-	if (
-		task.expectedBytes > 0 &&
-		Number.isFinite(declaredLength) &&
-		initialBytes + declaredLength > task.expectedBytes
-	) {
-		await res.body.cancel().catch(() => undefined);
-		await rm(task.destPath, { force: true });
-		throw new Error(
-			`Declared Content-Length exceeds expected limit (${task.expectedBytes}) for ${task.label}`,
-		);
-	}
-	onFileBytes(initialBytes);
+	const validated = await validateMirrorResponse(res, startUrl, task, existing, validateUrl, onFileBytes);
+	if (!validated) return;
+	onFileBytes(validated.initialBytes);
 	await streamBodyToFile(
-		res.body,
+		validated.body,
 		task.destPath,
-		append,
-		initialBytes,
+		validated.append,
+		validated.initialBytes,
 		task.expectedBytes,
 		task.label,
 		signal,

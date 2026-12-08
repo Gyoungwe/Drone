@@ -96,9 +96,10 @@ export class SessionControlService {
 		// 带图片的消息无法完整持久化，不进入持久队列。
 		const sessionFile = entry.session.sessionFile;
 		let inboxAccepted = false;
-		if (sessionFile && !isExtensionCommand && !images?.length && (receipt.kind === "queued" || requestId)) {
+		const acceptedQueued = receipt.kind === "queued";
+		if (sessionFile && !isExtensionCommand && !images?.length && (acceptedQueued || requestId)) {
 			try {
-				if (!inboxFor(sessionFile).accept(text, requestId, receipt.kind === "queued")) {
+				if (!inboxFor(sessionFile).accept(text, requestId, acceptedQueued)) {
 					log.info("duplicate prompt ignored", sessionId, { requestId });
 					return receipt;
 				}
@@ -145,7 +146,7 @@ export class SessionControlService {
 		} catch (error) {
 			if (inboxAccepted && sessionFile) {
 				try {
-					inboxFor(sessionFile).rollback(text, requestId);
+					inboxFor(sessionFile).rollback(text, requestId, acceptedQueued);
 				} catch (rollbackError) {
 					log.info("durable inbox rollback failed", sessionId, { error: String(rollbackError) });
 				}

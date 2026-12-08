@@ -38,6 +38,7 @@ vi.mock("@capacitor/app", () => ({
 
 import { loadMobileCredentials, saveMobileCredentials } from "./device-credentials";
 import { MobilePairingGate } from "./MobilePairingGate";
+import { parsePairingInput } from "./mobile-pairing-client";
 
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
@@ -117,5 +118,33 @@ describe("MobilePairingGate & device-credentials", () => {
 		);
 		expect(mocks.prefs.get("drone.mobile.credentials.v1")).toContain("tok-secret");
 		expect(localStorage.getItem("drone.mobile.credentials.v1")).toBeNull();
+	});
+});
+
+describe("parsePairingInput scheme validation", () => {
+	it("rejects malicious non-http(s) schemes and embedded credentials in parsePairingInput", () => {
+		const malicious = [
+			["javascript:alert(1)", "123456"],
+			["javascript:1234/?pair=123456", ""],
+			["javascript://example.com/%0aalert(1)?pair=123456", ""],
+			["file:///etc/passwd?pair=123456", ""],
+			["ftp://192.168.1.5:21/?pair=123456", ""],
+			["data:text/html,<script>alert(1)</script>", "123456"],
+			["https://user:pass@192.168.1.5:39281/?pair=123456", ""],
+			["drone://evil?origin=http://192.168.1.5:39281&pair=123456", ""],
+			["drone://pair?origin=file:///etc/passwd&pair=123456", ""],
+			["drone://pair?origin=javascript:1234&pair=123456", ""],
+		] as const;
+		for (const [raw, otp] of malicious) {
+			expect(parsePairingInput(raw, otp), `expected reject for ${raw}`).toBeNull();
+		}
+		expect(parsePairingInput("192.168.1.50:39281", "654321")).toEqual({
+			origin: "http://192.168.1.50:39281",
+			otp: "654321",
+		});
+		expect(parsePairingInput("drone://pair?origin=http://192.168.1.50:39281&pair=654321", "")).toEqual({
+			origin: "http://192.168.1.50:39281",
+			otp: "654321",
+		});
 	});
 });

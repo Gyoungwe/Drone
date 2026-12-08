@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
@@ -286,9 +286,9 @@ export function resolveWorktreeContext(startCwd, fallbackRoot) {
 	return { root: base, headSha: "unknown", branch: "" };
 }
 
-export function resolveWorktreeForToolPath(rawPath, baseCtx) {
-	if (typeof rawPath !== "string" || !isAbsolute(rawPath)) return baseCtx;
-	const targetDir = nearestExistingDir(dirname(rawPath));
+export function resolveWorktreeForToolPath(rawPath, baseCtx, baseDir = baseCtx.root) {
+	if (typeof rawPath !== "string" || !rawPath.trim()) return baseCtx;
+	const targetDir = nearestExistingDir(dirname(resolve(baseDir, rawPath)));
 	return tryResolveGitContext(targetDir) ?? baseCtx;
 }
 

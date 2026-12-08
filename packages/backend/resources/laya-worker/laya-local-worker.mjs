@@ -218,7 +218,7 @@ export async function createLocalLayaRunner(options) {
 }
 
 function sendIpc(payload) {
-	if (typeof process.send === "function") process.send(payload);
+	if (typeof process.send === "function" && process.connected) process.send(payload);
 }
 
 async function handleIpcMessage(runner, msg, state) {

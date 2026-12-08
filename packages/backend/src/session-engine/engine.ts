@@ -28,7 +28,7 @@ export class SessionEngine {
 	private modelRuntime: ModelRuntime | undefined;
 	private modelPromise: Promise<ModelRuntime> | undefined;
 	private localLayaEndpoint: LocalLayaEndpoint | null = null;
-	private localLayaRegisteredKey: string | null = null;
+	private localLayaRegisteredKey: string | null | undefined = null;
 	private localLayaSyncChain: Promise<void> = Promise.resolve();
 
 	async getModelRuntime(): Promise<ModelRuntime> {
@@ -52,8 +52,9 @@ export class SessionEngine {
 	/** Synchronizes the built-in `laya-local` classifier provider on Pi's ModelRuntime. */
 	async syncLocalLayaProvider(endpoint: LocalLayaEndpoint | null): Promise<void> {
 		this.localLayaEndpoint = endpoint;
+		const hadRuntime = this.modelRuntime !== undefined;
 		const runtime = this.modelRuntime ?? (endpoint ? await this.getModelRuntime() : undefined);
-		if (runtime) await this.applyLocalLayaProvider(runtime, endpoint);
+		if (runtime) await this.applyLocalLayaProvider(runtime, hadRuntime ? endpoint : this.localLayaEndpoint);
 	}
 
 	private applyLocalLayaProvider(runtime: ModelRuntime, endpoint: LocalLayaEndpoint | null): Promise<void> {
@@ -69,15 +70,19 @@ export class SessionEngine {
 		endpoint: LocalLayaEndpoint | null,
 	): Promise<void> {
 		const nextKey = endpoint ? `${endpoint.baseUrl}\0${endpoint.apiKey}\0${endpoint.modelId}` : null;
-		if (nextKey === this.localLayaRegisteredKey) return;
+		const hasRegistered = runtime.getRegisteredProviderIds().includes(LOCAL_LAYA_PROVIDER);
 		if (!endpoint) {
-			if (runtime.getRegisteredProviderIds().includes(LOCAL_LAYA_PROVIDER)) {
+			if (!hasRegistered && this.localLayaRegisteredKey === null) return;
+			this.localLayaRegisteredKey = undefined;
+			if (hasRegistered) {
 				runtime.unregisterProvider(LOCAL_LAYA_PROVIDER);
 				await runtime.refresh({ providers: [LOCAL_LAYA_PROVIDER], allowNetwork: false });
 			}
 			this.localLayaRegisteredKey = null;
 			return;
 		}
+		if (nextKey === this.localLayaRegisteredKey && hasRegistered) return;
+		this.localLayaRegisteredKey = undefined;
 		runtime.registerNativeProvider(
 			createProvider({
 				id: LOCAL_LAYA_PROVIDER,
