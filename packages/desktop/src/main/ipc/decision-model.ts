@@ -1,5 +1,10 @@
 import type { BackendServices } from "@drone/backend";
-import { type DecisionCorpusExportMode, DecisionModelContract } from "@drone/shared";
+import {
+	channelOf,
+	type DecisionCorpusExportMode,
+	DecisionModelContract,
+	type LocalLayaStatusView,
+} from "@drone/shared";
 import { BrowserWindow, dialog } from "electron";
 import { bindContract } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
@@ -12,7 +17,20 @@ const DECISION_MODEL_MUTATIONS = new Set([
 	"exportDecisionCorpus",
 	"clearDecisionCorpus",
 	"resolveDecisionOutcome",
+	"installLocalLayaModel",
+	"cancelLocalLayaInstall",
+	"uninstallLocalLayaModel",
+	"importLocalLayaModel",
 ]);
+
+export interface LocalLayaIpcPort {
+	getStatus(): Promise<LocalLayaStatusView>;
+	install(): Promise<LocalLayaStatusView>;
+	cancel(): Promise<void>;
+	uninstall(): Promise<LocalLayaStatusView>;
+	importLocalModelDir(dirPath: string): Promise<LocalLayaStatusView>;
+	onProgress(cb: (status: LocalLayaStatusView) => void): () => void;
+}
 
 async function pickCorpusExportPath(mode: DecisionCorpusExportMode): Promise<string | undefined> {
 	const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -26,11 +44,25 @@ async function pickCorpusExportPath(mode: DecisionCorpusExportMode): Promise<str
 	return result.canceled || !result.filePath ? undefined : result.filePath;
 }
 
+async function pickLocalLayaModelDir(): Promise<string | undefined> {
+	const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	const options = { properties: ["openDirectory" as const] };
+	const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+	return result.canceled || result.filePaths.length === 0 ? undefined : result.filePaths[0];
+}
+
+function requireLocalLaya(port: LocalLayaIpcPort | undefined): LocalLayaIpcPort {
+	if (!port) throw new Error("Local Laya installer service is unavailable");
+	return port;
+}
+
 export function registerDecisionModelIpc(
-	services: Pick<BackendServices, "decisionModel"> & Partial<Pick<BackendServices, "decisionFeedback">>,
-): void {
-	const { decisionModel, decisionFeedback } = services;
-	bindContract(
+	services: Pick<BackendServices, "decisionModel"> &
+		Partial<Pick<BackendServices, "decisionFeedback">> & { readonly localLaya?: LocalLayaIpcPort },
+	send?: (channel: string, payload: unknown) => void,
+): () => void {
+	const { decisionModel, decisionFeedback, localLaya } = services;
+	const unbind = bindContract(
 		DecisionModelContract,
 		{
 			getDecisionModelSettings: () => decisionModel.getSettings(),
@@ -54,6 +86,17 @@ export function registerDecisionModelIpc(
 				});
 				return { recorded };
 			},
+			installLocalLayaModel: () => requireLocalLaya(localLaya).install(),
+			cancelLocalLayaInstall: async () => {
+				await localLaya?.cancel();
+			},
+			uninstallLocalLayaModel: () => requireLocalLaya(localLaya).uninstall(),
+			importLocalLayaModel: async (dirPath?: string) => {
+				const port = requireLocalLaya(localLaya);
+				const chosen = dirPath ?? (await pickLocalLayaModelDir());
+				if (!chosen) return port.getStatus();
+				return port.importLocalModelDir(chosen);
+			},
 		},
 		{
 			beforeInvoke: (event, _contract, method) => {
@@ -61,4 +104,12 @@ export function registerDecisionModelIpc(
 			},
 		},
 	);
+	const unsubscribe =
+		localLaya && send
+			? localLaya.onProgress((status) => send(channelOf(DecisionModelContract, "localLayaProgress"), status))
+			: undefined;
+	return () => {
+		unbind();
+		unsubscribe?.();
+	};
 }

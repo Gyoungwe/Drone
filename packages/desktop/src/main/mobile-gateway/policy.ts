@@ -89,6 +89,10 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(DecisionModelContract, "exportDecisionCorpus"),
 	channelOf(DecisionModelContract, "clearDecisionCorpus"),
 	channelOf(DecisionModelContract, "resolveDecisionOutcome"),
+	channelOf(DecisionModelContract, "installLocalLayaModel"),
+	channelOf(DecisionModelContract, "cancelLocalLayaInstall"),
+	channelOf(DecisionModelContract, "uninstallLocalLayaModel"),
+	channelOf(DecisionModelContract, "importLocalLayaModel"),
 	// 2. 扩展与 MCP 安装/变更
 	channelOf(PackagesContract, "installPackage"),
 	channelOf(PackagesContract, "updatePackage"),

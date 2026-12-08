@@ -7,13 +7,16 @@ const mainSender = vi.hoisted(() => ({ mainFrame }));
 const showSaveDialog = vi.hoisted(() =>
 	vi.fn(async () => ({ canceled: false, filePath: "/tmp/jev-export.jsonl" })),
 );
+const showOpenDialog = vi.hoisted(() =>
+	vi.fn(async () => ({ canceled: false, filePaths: ["/tmp/custom-laya"] })),
+);
 vi.mock("electron", () => ({
 	BrowserWindow: {
 		fromWebContents: (sender: unknown) => (sender === mainSender ? {} : null),
 		getFocusedWindow: () => ({}),
 		getAllWindows: () => [{}],
 	},
-	dialog: { showSaveDialog },
+	dialog: { showSaveDialog, showOpenDialog },
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
 		removeHandler: vi.fn(),
@@ -167,4 +170,66 @@ it("fails closed on invalid resolveDecisionOutcome arguments before reaching dec
 		});
 	}
 	expect(decisionFeedback.resolveDecisionOutcome).not.toHaveBeenCalled();
+});
+
+it("dispatches local Laya install, cancel, uninstall, import (with dialog fallback), and progress forwarding", async () => {
+	const decisionModel = {
+		getSettings: vi.fn(),
+		saveSettings: vi.fn(),
+		setApiKey: vi.fn(),
+		clearApiKey: vi.fn(),
+		testConnection: vi.fn(),
+		getCorpusStats: vi.fn(),
+		exportCorpus: vi.fn(),
+		clearCorpus: vi.fn(),
+	};
+	const readyStatus = {
+		installed: true,
+		runtimeReady: true,
+		platformSupported: true,
+		modelId: "drone-laya-zh-en-v1",
+		modelSource: "builtin-hf" as const,
+		modelDir: "/tmp/models/drone-laya-zh-en-v1",
+		diskBytes: 1234,
+		state: "ready-idle" as const,
+	};
+	let progressCb: ((s: typeof readyStatus) => void) | undefined;
+	const localLaya = {
+		getStatus: vi.fn(async () => readyStatus),
+		install: vi.fn(async () => readyStatus),
+		cancel: vi.fn(async () => undefined),
+		uninstall: vi.fn(async () => ({ ...readyStatus, installed: false, state: "not-installed" as const })),
+		importLocalModelDir: vi.fn(async (dir: string) => ({
+			...readyStatus,
+			modelSource: "custom-local" as const,
+			modelDir: dir,
+		})),
+		onProgress: vi.fn((cb: (s: typeof readyStatus) => void) => {
+			progressCb = cb;
+			return vi.fn();
+		}),
+	};
+	const send = vi.fn();
+	const dispose = registerDecisionModelIpc({ decisionModel, localLaya }, send);
+
+	expect(await invoke("decisionModel:installLocalLayaModel")).toStrictEqual(readyStatus);
+	expect(await invoke("decisionModel:cancelLocalLayaInstall")).toBeUndefined();
+	expect(localLaya.cancel).toHaveBeenCalledTimes(1);
+	expect(await invoke("decisionModel:uninstallLocalLayaModel")).toMatchObject({ installed: false });
+
+	expect(await invoke("decisionModel:importLocalLayaModel", "/explicit/model")).toMatchObject({
+		modelSource: "custom-local",
+		modelDir: "/explicit/model",
+	});
+	showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["/picked/model"] });
+	expect(await invoke("decisionModel:importLocalLayaModel")).toMatchObject({
+		modelSource: "custom-local",
+		modelDir: "/picked/model",
+	});
+	showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+	expect(await invoke("decisionModel:importLocalLayaModel")).toStrictEqual(readyStatus);
+
+	progressCb?.(readyStatus);
+	expect(send).toHaveBeenCalledExactlyOnceWith("decisionModel:localLayaProgress", readyStatus);
+	dispose();
 });

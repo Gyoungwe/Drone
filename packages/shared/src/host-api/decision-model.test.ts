@@ -140,3 +140,64 @@ describe("DecisionModelContract corpus & connection results", () => {
 		expect(Check(result, { ok: true, latencyMs: 120 })).toBe(false);
 	});
 });
+
+describe("DecisionModelContract local Laya extensions", () => {
+	const layaStatus = {
+		installed: true,
+		runtimeReady: true,
+		platformSupported: true,
+		modelId: "drone-laya-zh-en-v1",
+		modelSource: "builtin-hf" as const,
+		modelDir: "/Users/test/.pi/agent/drone/local-laya/models/drone-laya-zh-en-v1",
+		diskBytes: 346_481_950,
+		state: "ready-idle" as const,
+	};
+
+	it("accepts engine, localModelDir, and localLaya in settings while remaining backward-compatible", () => {
+		const { args } = DecisionModelContract.methods.saveDecisionModelSettings;
+		expect(Check(args, [{ enabled: true, engine: "laya-local", localModelDir: "/models/custom" }])).toBe(
+			true,
+		);
+		expect(Check(args, [{ enabled: true, engine: "typesafe-cloud", localModelDir: null }])).toBe(true);
+		expect(Check(args, [{ enabled: true, engine: "unknown-engine" }])).toBe(false);
+		expect(Check(args, [{ enabled: true, localModelDir: "" }])).toBe(false);
+
+		const { result } = DecisionModelContract.methods.getDecisionModelSettings;
+		expect(
+			Check(result, {
+				enabled: true,
+				engine: "laya-local",
+				localModelDir: null,
+				localLaya: layaStatus,
+				points,
+				apiKeySet: false,
+				corpusCaptureEnabled: false,
+			}),
+		).toBe(true);
+	});
+
+	it("validates local Laya install/cancel/uninstall/import methods and progress event", () => {
+		expect(Check(DecisionModelContract.methods.installLocalLayaModel.args, [])).toBe(true);
+		expect(Check(DecisionModelContract.methods.installLocalLayaModel.result, layaStatus)).toBe(true);
+		expect(Check(DecisionModelContract.methods.cancelLocalLayaInstall.args, [])).toBe(true);
+		expect(Check(DecisionModelContract.methods.uninstallLocalLayaModel.args, [])).toBe(true);
+		expect(Check(DecisionModelContract.methods.importLocalLayaModel.args, [])).toBe(true);
+		expect(Check(DecisionModelContract.methods.importLocalLayaModel.args, [undefined])).toBe(true);
+		expect(Check(DecisionModelContract.methods.importLocalLayaModel.args, ["/models/custom"])).toBe(true);
+		expect(Check(DecisionModelContract.methods.importLocalLayaModel.args, [""])).toBe(false);
+		expect(channelOf(DecisionModelContract, "localLayaProgress")).toBe("decisionModel:localLayaProgress");
+		expect(
+			Check(DecisionModelContract.events.localLayaProgress, {
+				...layaStatus,
+				installed: false,
+				state: "installing",
+				progress: {
+					stage: "downloading-model",
+					downloadedBytes: 1024,
+					totalBytes: 4096,
+					file: "laya.fp16.onnx",
+				},
+			}),
+		).toBe(true);
+	});
+});

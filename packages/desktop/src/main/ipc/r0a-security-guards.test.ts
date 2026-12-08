@@ -237,6 +237,10 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 				channelOf(DecisionModelContract, "resolveDecisionOutcome"),
 				[{ question: "memory-write-gate.v1", traceId: "trace-1", userAction: "accepted" }],
 			],
+			[channelOf(DecisionModelContract, "installLocalLayaModel"), []],
+			[channelOf(DecisionModelContract, "cancelLocalLayaInstall"), []],
+			[channelOf(DecisionModelContract, "uninstallLocalLayaModel"), []],
+			[channelOf(DecisionModelContract, "importLocalLayaModel"), ["/tmp/model"]],
 		]);
 		for (const fn of [saveZotero, setApiKey, exportCorpus, clearCorpus, resolveDecisionOutcome])
 			expect(fn).not.toHaveBeenCalled();
