@@ -221,17 +221,22 @@ function sendIpc(payload) {
 	if (typeof process.send === "function") process.send(payload);
 }
 
-async function handleIpcMessage(runner, msg, shutdown) {
+async function handleIpcMessage(runner, msg, state) {
 	if (!msg || typeof msg !== "object") return;
 	const { id, type, payload } = msg;
 	if (type === "ping") return sendIpc({ id, ok: true, result: { pid: process.pid, ready: true } });
-	if (type === "shutdown") return shutdown(id);
+	if (type === "shutdown") return state.shutdown(id);
 	if (type !== "predict") return sendIpc({ id, ok: false, error: `Unknown message type: ${String(type)}` });
+	if (state.shuttingDown) return sendIpc({ id, ok: false, error: "Laya worker shutting down" });
+	state.inFlight += 1;
 	try {
 		const result = await runner.predict(payload?.state, payload?.questions);
 		sendIpc({ id, ok: true, result });
 	} catch (error) {
 		sendIpc({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+	} finally {
+		state.inFlight -= 1;
+		if (state.inFlight === 0) state.notifyIdle();
 	}
 }
 
@@ -256,17 +261,34 @@ async function runIpcWorker() {
 		process.exit(1);
 	}
 	sendIpc({ type: "ready", pid: process.pid, loadMs: runner.loadMs });
-	const shutdown = async (id) => {
-		try {
-			await runner.close();
-		} finally {
-			if (id !== undefined) sendIpc({ id, ok: true, result: { closed: true } });
-			process.exit(0);
-		}
+	const idleWaiters = [];
+	const state = {
+		inFlight: 0,
+		shuttingDown: false,
+		notifyIdle: () => {
+			while (idleWaiters.length) idleWaiters.pop()();
+		},
+		shutdown: async (id) => {
+			if (state.shuttingDown) return;
+			state.shuttingDown = true;
+			if (state.inFlight > 0) {
+				await Promise.race([
+					new Promise((resolve) => idleWaiters.push(resolve)),
+					new Promise((resolve) => setTimeout(resolve, 2500)),
+				]);
+			}
+			try {
+				await runner.close();
+			} finally {
+				if (id !== undefined) sendIpc({ id, ok: true, result: { closed: true } });
+				process.exit(0);
+			}
+		},
 	};
-	process.on("SIGTERM", () => void shutdown(undefined));
-	process.on("SIGINT", () => void shutdown(undefined));
-	process.on("message", (msg) => void handleIpcMessage(runner, msg, shutdown));
+	process.on("SIGTERM", () => void state.shutdown(undefined));
+	process.on("SIGINT", () => void state.shutdown(undefined));
+	process.on("disconnect", () => void state.shutdown(undefined));
+	process.on("message", (msg) => void handleIpcMessage(runner, msg, state));
 }
 
 // ESM `import.meta.url` is the realpath; compare against the realpath of argv[1] so a symlinked install

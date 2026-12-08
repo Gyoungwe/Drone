@@ -49,7 +49,9 @@ async function readCache(file: string): Promise<CacheFile> {
 	} catch {
 		// Falls through to quarantine below, like the capability index.
 	}
-	await rename(file, `${file}.corrupt-${Date.now()}`);
+	await rename(file, `${file}.corrupt-${Date.now()}`).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
 	return { v: 1, answers: {} };
 }
 
@@ -58,15 +60,21 @@ function entryCacheKey(jev: JevAccess, entry: CapabilityEntry): string {
 	return fingerprintOf([jev.model, state.kind ?? "", state.name ?? "", state.description ?? ""]);
 }
 
+export interface JevEntryDomainsResult {
+	readonly answers: Map<string, JevAnswer>;
+	/** 本轮存在待分类条目调用分类器失败或返回无效结果，调用方不得把分类器版本锁存为已完成。 */
+	readonly degraded: boolean;
+}
+
 /**
  * D2: asks Jev for entries without a declared or manual domain, reusing cached answers. Returns every answer
- * by entry key; the caller applies the threshold so changing it needs no new questions.
+ * by entry key plus whether any missing entry failed classification.
  */
-export async function jevEntryDomains(
+export async function jevEntryDomainsWithStatus(
 	jev: JevAccess,
 	entries: readonly CapabilityEntry[],
 	agentDir: string,
-): Promise<Map<string, JevAnswer>> {
+): Promise<JevEntryDomainsResult> {
 	const file = jevCacheFile(agentDir);
 	const cache = await readCache(file);
 	const found = new Map<string, JevAnswer>();
@@ -93,5 +101,13 @@ export async function jevEntryDomains(
 		const merged: CacheFile = { v: 1, answers: { ...latest.answers, ...cache.answers } };
 		await writeAtomic(file, `${JSON.stringify(merged, null, "\t")}\n`);
 	}
-	return found;
+	return { answers: found, degraded: missing.length > 0 && fresh.length < missing.length };
+}
+
+export async function jevEntryDomains(
+	jev: JevAccess,
+	entries: readonly CapabilityEntry[],
+	agentDir: string,
+): Promise<Map<string, JevAnswer>> {
+	return (await jevEntryDomainsWithStatus(jev, entries, agentDir)).answers;
 }

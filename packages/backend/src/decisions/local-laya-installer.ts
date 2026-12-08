@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, rm, statfs, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { mkdir, rm, statfs, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import type {
 	LocalLayaInstallProgress,
 	LocalLayaInstallStage,
@@ -8,8 +8,8 @@ import type {
 	LocalLayaStatusView,
 } from "@drone/shared";
 import { droneDir } from "../storage/drone-dir";
+import { downloadWithFallback, type LayaDownloadTask } from "./local-laya-download";
 import {
-	assertAllowedLayaUrl,
 	buildLayaDownloadUrls,
 	LOCAL_LAYA_MANIFEST,
 	type LocalLayaManifest,
@@ -56,15 +56,6 @@ export interface LocalLayaInstallerOptions {
 	readonly isWorkerRunning?: () => boolean;
 }
 
-interface DownloadTask {
-	readonly stage: LocalLayaInstallStage;
-	readonly label: string;
-	readonly urls: readonly string[];
-	readonly destPath: string;
-	readonly expectedBytes: number;
-	readonly expectedSha256: string;
-}
-
 interface InstallerCtx {
 	readonly opts: LocalLayaInstallerOptions;
 	readonly store: DecisionStore;
@@ -79,62 +70,6 @@ interface InstallerCtx {
 		lastEmitAt: number;
 	};
 	readonly emit: (snapshot: LocalLayaStatusView, force?: boolean) => void;
-}
-
-async function downloadWithFallback(
-	ctx: InstallerCtx,
-	task: DownloadTask,
-	signal: AbortSignal,
-	onFileBytes: (bytes: number) => void,
-): Promise<void> {
-	const fetchFn = ctx.opts.fetch ?? globalThis.fetch;
-	const validateUrl = ctx.opts.validateUrl ?? assertAllowedLayaUrl;
-	const errors: string[] = [];
-	const abortErr = () => new Error("Local Laya installation canceled");
-	for (const rawUrl of task.urls) {
-		if (signal.aborted) throw abortErr();
-		try {
-			const safeUrl = validateUrl(rawUrl).toString();
-			const existing = await fileSizeIfExists(task.destPath);
-			const res = await fetchFn(safeUrl, {
-				headers: existing > 0 ? { Range: `bytes=${existing}-` } : {},
-				signal,
-				redirect: "follow",
-			});
-			if (res.url) validateUrl(res.url);
-			if (res.status === 416 && task.expectedBytes > 0 && existing === task.expectedBytes) {
-				onFileBytes(existing);
-				return;
-			}
-			if ((res.status !== 200 && res.status !== 206) || !res.body)
-				throw new Error(`HTTP ${res.status} from ${safeUrl}`);
-			const append = res.status === 206 && existing > 0;
-			let fileBytes = append ? existing : 0;
-			onFileBytes(fileBytes);
-			await mkdir(dirname(task.destPath), { recursive: true, mode: 0o700 });
-			const handle = await open(task.destPath, append ? "a" : "w", 0o600);
-			const reader = res.body.getReader();
-			try {
-				while (true) {
-					if (signal.aborted) throw abortErr();
-					const { done, value } = await reader.read();
-					if (done) break;
-					await handle.write(value);
-					fileBytes += value.byteLength;
-					onFileBytes(fileBytes);
-				}
-			} finally {
-				reader.releaseLock();
-				await handle.close();
-			}
-			await chmod(task.destPath, 0o600);
-			return;
-		} catch (error) {
-			if (signal.aborted) throw abortErr();
-			errors.push(error instanceof Error ? error.message : String(error));
-		}
-	}
-	throw new Error(`All download mirrors failed for ${task.label}: ${errors.join("; ")}`);
 }
 
 async function readInstallerStatus(ctx: InstallerCtx): Promise<LocalLayaStatusView> {
@@ -189,7 +124,7 @@ async function readInstallerStatus(ctx: InstallerCtx): Promise<LocalLayaStatusVi
 
 async function verifyAndExtract(
 	ctx: InstallerCtx,
-	tasks: readonly DownloadTask[],
+	tasks: readonly LayaDownloadTask[],
 	rtArchive: string,
 	stagingDir: string,
 	doneBytes: number,
@@ -228,6 +163,7 @@ async function runInstallFlow(ctx: InstallerCtx, controller: AbortController): P
 	const totalBytes = rt.bytes + ctx.manifest.files.reduce((sum, f) => sum + f.bytes, 0);
 	const push = async (stage: LocalLayaInstallStage, bytes: number, file?: string, force = false) => {
 		ctx.state.progress = { stage, downloadedBytes: bytes, totalBytes, ...(file ? { file } : {}) };
+		if (!force && Date.now() - ctx.state.lastEmitAt < PROGRESS_THROTTLE_MS) return;
 		ctx.emit(await readInstallerStatus(ctx), force);
 	};
 	const stagingDir = join(ctx.rootDir(), `.staging-${randomUUID()}`);
@@ -242,7 +178,7 @@ async function runInstallFlow(ctx: InstallerCtx, controller: AbortController): P
 		await mkdir(stagingDir, { recursive: true, mode: 0o700 });
 		const rtArchive = join(stagingDir, "runtime.tgz");
 		const stagedModelDir = join(stagingDir, "models", ctx.manifest.modelId);
-		const tasks: DownloadTask[] = [
+		const tasks: LayaDownloadTask[] = [
 			{
 				stage: "downloading-runtime",
 				label: rt.githubAssetName,
@@ -263,7 +199,7 @@ async function runInstallFlow(ctx: InstallerCtx, controller: AbortController): P
 		let doneBytes = 0;
 		for (const task of tasks) {
 			await push(task.stage, doneBytes, task.label, true);
-			await downloadWithFallback(ctx, task, controller.signal, (b) => {
+			await downloadWithFallback(ctx.opts, task, controller.signal, (b) => {
 				void push(task.stage, doneBytes + b, task.label);
 			});
 			doneBytes += await fileSizeIfExists(task.destPath);

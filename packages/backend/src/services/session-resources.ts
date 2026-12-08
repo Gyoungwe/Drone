@@ -16,6 +16,7 @@ import { describeMcpStatusChange, type McpService } from "./../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { AgentSession, SessionEngine } from "../session-engine/engine";
+import type { EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import {
 	presentExtensionCommands,
@@ -40,6 +41,7 @@ export interface SessionResourceHost {
 	readonly sessionEngine: SessionEngine;
 	readonly mcp: McpService;
 	readonly projectLoader: ProjectResourceLoader;
+	readonly activeEventBuses?: Set<EventBus>;
 	readonly packageVersions?: SessionPackageVersions;
 	requireSession(id: string): RegisteredSession;
 	log: {
@@ -122,10 +124,14 @@ export class SessionResourceService {
 	 */
 	async listSlashCommandsForCwd(cwd?: string): Promise<SlashCommandInfo[]> {
 		const target = cwd || this.host.options.defaultCwd || process.cwd();
-		const { resourceLoader } = await this.host.projectLoader.load(target, {
+		const { resourceLoader, eventBus } = await this.host.projectLoader.load(target, {
 			askTrust: false,
 		});
-		return slashCommandsForLoader(resourceLoader, this.createSkillMapper(target));
+		try {
+			return slashCommandsForLoader(resourceLoader, this.createSkillMapper(target));
+		} finally {
+			if (eventBus) this.host.activeEventBuses?.delete(eventBus);
+		}
 	}
 
 	/** 项目信任前置决策（添加项目/切换 draft cwd 时由 renderer 调用） */

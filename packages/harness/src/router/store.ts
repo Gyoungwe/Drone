@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, rename } from "node:fs/promises";
+import { readFile, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { atomicWriteFile } from "../fs-json.ts";
 import type { DomainSource, IndexedEntry } from "./classify.ts";
@@ -147,11 +147,15 @@ export async function persistIndex(
 	);
 	const index = await writeIndexBundle(indexDir, merged, existing);
 	const projectEntries = entries.filter((entry) => entry.scope === "project");
-	if (options?.cwd && projectEntries.length > 0) {
+	if (options?.cwd) {
 		const projDir = projectIndexDir(indexDir, options.cwd);
-		const projExisting = await readIndex(projDir);
-		const projMerged = mergeEntries(entries, previous);
-		await writeIndexBundle(projDir, projMerged, projExisting);
+		if (projectEntries.length > 0) {
+			const projExisting = await readIndex(projDir);
+			const projMerged = mergeEntries(entries, projExisting?.entries ?? []);
+			await writeIndexBundle(projDir, projMerged, projExisting);
+		} else {
+			await rm(projDir, { recursive: true, force: true });
+		}
 	}
 	return { index, change: diff(merged, previous) };
 }

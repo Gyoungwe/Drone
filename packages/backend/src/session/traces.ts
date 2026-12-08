@@ -8,9 +8,10 @@ const log = createLogger("backend");
 export class SessionTraces {
 	private readonly recorders = new Map<string, TraceRecorder>();
 
-	/** 为会话建立 trace（与会话同目录）；失败只告警不中断 */
+	/** 为会话建立 trace（与会话同目录）；重入时先停旧 recorder 防泄漏定时器；失败只告警不中断 */
 	async start(sessionId: string, sessionDir: string | undefined): Promise<void> {
 		if (!sessionDir) return;
+		if (this.recorders.has(sessionId)) await this.stop(sessionId);
 		try {
 			const recorder = await TraceRecorder.create(sessionDir, sessionId);
 			this.recorders.set(sessionId, recorder);

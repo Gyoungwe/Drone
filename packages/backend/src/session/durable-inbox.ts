@@ -71,6 +71,18 @@ export class DurableInbox {
 		return true;
 	}
 
+	/** preflight 失败时回滚刚受理的记录，避免重发同 requestId 被误去重或排队项复活。 */
+	rollback(text: string, requestId?: string): void {
+		const id = requestId ?? implicitRequestId(text);
+		const queuedBefore = this.state.queued.length;
+		const deliveredBefore = this.state.delivered.length;
+		this.state.queued = this.state.queued.filter((item) => item.requestId !== id);
+		this.state.delivered = this.state.delivered.filter((item) => item.requestId !== id);
+		if (this.state.queued.length !== queuedBefore || this.state.delivered.length !== deliveredBefore) {
+			this.save();
+		}
+	}
+
 	/** pi 的 queue_update 快照：快照里已不存在的排队消息视为已进入上下文。 */
 	sync(snapshot: readonly string[]): void {
 		// pi 按先进先出投递：从最新的排队项往回匹配快照，未匹配上的（最早的）即已投递。
