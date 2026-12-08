@@ -60,7 +60,9 @@ export function registerPermissionSettingsIpc(
 		}),
 		{
 			beforeInvoke: (event, _contract, method) => {
-				if (PERMISSIONS_MUTATIONS.has(method)) assertMainFrame(event, "Permissions", method);
+				if (PERMISSIONS_MUTATIONS.has(method) || method === "listPendingPrompts") {
+					assertMainFrame(event, "Permissions", method);
+				}
 			},
 		},
 	);

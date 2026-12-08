@@ -142,27 +142,35 @@ export interface CreateWindowPaths {
 const ZOOM_SHORTCUT_KEYS = new Set(["+", "=", "-", "_", "0"]);
 const ZOOM_SHORTCUT_CODES = new Set(["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
 
-/** 判定是否为浏览器级缩放快捷键（Cmd/Ctrl + +/-/=/0），用于锁定工作台 100% 缩放。 */
+/** 判定是否为浏览器级缩放快捷键（Cmd/Ctrl + +/-/=/0），排除 AltGr/Option 组合，用于锁定工作台 100% 缩放。 */
 export function isZoomShortcutInput(input: {
 	type?: string;
 	key?: string;
 	code?: string;
 	control?: boolean;
 	meta?: boolean;
+	alt?: boolean;
 }): boolean {
-	if (input.type !== "keyDown" || (!input.control && !input.meta)) return false;
+	if (input.type !== "keyDown" || input.alt || (!input.control && !input.meta)) return false;
 	return (
 		(typeof input.key === "string" && ZOOM_SHORTCUT_KEYS.has(input.key)) ||
 		(typeof input.code === "string" && ZOOM_SHORTCUT_CODES.has(input.code))
 	);
 }
 
+function enforceZoomLock(wc: BrowserWindow["webContents"]): void {
+	wc.setZoomFactor?.(1);
+	const pending = wc.setVisualZoomLevelLimits?.(1, 1);
+	if (pending && typeof pending.catch === "function") {
+		void pending.catch((error: unknown) => {
+			console.warn("[window] failed to lock visual zoom limits:", error);
+		});
+	}
+}
+
 function lockWindowZoom(win: BrowserWindow): void {
 	const wc = win.webContents;
-	const enforce = () => {
-		wc.setZoomFactor?.(1);
-		void wc.setVisualZoomLevelLimits?.(1, 1);
-	};
+	const enforce = () => enforceZoomLock(wc);
 	enforce();
 	wc.on("dom-ready", enforce);
 	wc.on("did-finish-load", enforce);
@@ -251,13 +259,13 @@ export function createWindow(
 		},
 	});
 	window.on("ready-to-show", () => {
-		window.webContents.setZoomFactor?.(1);
-		void window.webContents.setVisualZoomLevelLimits?.(1, 1);
+		enforceZoomLock(window.webContents);
 		if (restored.maximized) window.maximize?.();
 		if (!hidden) window.show();
 	});
 	lockWindowZoom(window);
-	attachWindowBoundsPersistence(window, savedBounds);
+	const initialNormalBounds = restored.x !== undefined && restored.y !== undefined ? savedBounds : null;
+	attachWindowBoundsPersistence(window, initialNormalBounds);
 	const rendererHtmlPath = join(rendererDir, "index.html");
 	attachNavigationGuards(window, rendererHtmlPath);
 	loadRendererContent(window, rendererHtmlPath, theme);

@@ -55,6 +55,18 @@ function applyPendingSnapshot(
 	}
 }
 
+function watchLocalPermissionRemovals(resolvedPermIds: Set<string>): () => void {
+	return useTranscriptStore.subscribe((state, prevState) => {
+		for (const [sessionId, prevEntry] of Object.entries(prevState.bySession)) {
+			if (prevEntry.pendingPermissions.length === 0) continue;
+			const nextIds = new Set((state.bySession[sessionId]?.pendingPermissions ?? []).map((item) => item.id));
+			for (const perm of prevEntry.pendingPermissions) {
+				if (!nextIds.has(perm.id)) resolvedPermIds.add(perm.id);
+			}
+		}
+	});
+}
+
 function useAskSubscriptionAndHydration(
 	resolvedAskIds: MutableRefObject<Set<string>>,
 	resolvedTrustIds: MutableRefObject<Set<string>>,
@@ -77,31 +89,35 @@ function useAskSubscriptionAndHydration(
 			);
 			askReceivedAt.current.delete(result.requestId);
 		});
-		const stopPermResolved = pi.onPermissionResolved?.((result) => {
-			resolvedPermIds.add(result.requestId);
-		});
-		const listPending = pi.listPendingPrompts;
-		if (typeof listPending === "function") {
-			void listPending()
+		const stopPermResolved = pi.onPermissionResolved?.((result) => resolvedPermIds.add(result.requestId));
+		let stopStoreWatch: (() => void) | undefined;
+		if (typeof pi.listPendingPrompts === "function") {
+			stopStoreWatch = watchLocalPermissionRemovals(resolvedPermIds);
+			void pi
+				.listPendingPrompts()
 				.then((snapshot) => {
-					if (!cancelled && snapshot) {
-						applyPendingSnapshot(
-							snapshot,
-							resolvedPermIds,
-							resolvedAskIds.current,
-							resolvedTrustIds.current,
-							askReceivedAt,
-							setAskRequests,
-							setTrustRequests,
-						);
-					}
+					if (cancelled || !snapshot) return;
+					applyPendingSnapshot(
+						snapshot,
+						resolvedPermIds,
+						resolvedAskIds.current,
+						resolvedTrustIds.current,
+						askReceivedAt,
+						setAskRequests,
+						setTrustRequests,
+					);
 				})
-				.catch((error: unknown) => {
-					console.warn("[confirm-requests] failed to hydrate pending prompts:", error);
+				.catch((error: unknown) =>
+					console.warn("[confirm-requests] failed to hydrate pending prompts:", error),
+				)
+				.finally(() => {
+					stopStoreWatch?.();
+					stopStoreWatch = undefined;
 				});
 		}
 		return () => {
 			cancelled = true;
+			stopStoreWatch?.();
 			stopRequests();
 			stopResolved();
 			stopPermResolved?.();

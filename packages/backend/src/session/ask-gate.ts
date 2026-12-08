@@ -18,7 +18,7 @@ export class AskGate {
 	private sessionId = "";
 	private readonly pending = new Map<
 		string,
-		{ request: AskRequest; resolve: (response: AskResponse) => void; cleanup: () => void; ownerId?: number }
+		{ request: AskRequest; settle: (response: AskResponse) => void; cleanup: () => void; ownerId?: number }
 	>();
 
 	constructor(
@@ -39,20 +39,26 @@ export class AskGate {
 		const id = randomUUID();
 		const route = this.routes.getStore();
 		return new Promise<AskResponse>((resolve) => {
-			const finish = (response: AskResponse) => {
-				const item = this.pending.get(id);
-				if (!item) return;
-				this.pending.delete(id);
-				item.cleanup();
+			let settled = false;
+			const settle = (response: AskResponse) => {
+				if (settled) return;
+				settled = true;
 				resolve(response);
 				const result: AskResolved = { sessionId: this.sessionId, requestId: id };
 				route?.resolved(result);
 				this.onResolved?.(result);
 			};
+			const finish = (response: AskResponse) => {
+				const item = this.pending.get(id);
+				if (!item) return;
+				this.pending.delete(id);
+				item.cleanup();
+				settle(response);
+			};
 			const onAbort = () => finish({ kind: "cancel" });
 			const cleanup = () => signal?.removeEventListener("abort", onAbort);
 			const request: AskRequest = { id, sessionId: this.sessionId, ...input };
-			this.pending.set(id, { request, resolve: finish, cleanup, ownerId: route?.ownerId });
+			this.pending.set(id, { request, settle, cleanup, ownerId: route?.ownerId });
 			if (signal?.aborted) return finish({ kind: "cancel" });
 			signal?.addEventListener("abort", onAbort, { once: true });
 			if (!(route ? route.send(request) : this.send(request))) finish({ kind: "cancel" });
@@ -62,23 +68,29 @@ export class AskGate {
 	respond(requestId: string, response: AskResponse, ownerId?: number): boolean {
 		const pending = this.pending.get(requestId);
 		if (!pending || (pending.ownerId !== undefined && pending.ownerId !== ownerId)) return false;
-		// Defer resolve so the IPC reply can return before the agent continues
-		// (next ui.select / ask must not land while the previous dialog is still sending).
-		setImmediate(() => pending.resolve(response));
+		// Remove synchronously so immediate listPending() or duplicate respond() sees it resolved,
+		// while deferring promise resolution so the IPC reply returns before the agent continues.
+		this.pending.delete(requestId);
+		pending.cleanup();
+		setImmediate(() => pending.settle(response));
 		return true;
 	}
 
 	listPending(ownerId?: number): AskRequest[] {
 		const out: AskRequest[] = [];
 		for (const item of this.pending.values()) {
-			if (ownerId !== undefined && item.ownerId !== undefined && item.ownerId !== ownerId) continue;
+			if (item.ownerId !== undefined && item.ownerId !== ownerId) continue;
 			out.push(item.request);
 		}
 		return out;
 	}
 
 	dispose(): void {
-		for (const pending of [...this.pending.values()]) pending.resolve({ kind: "cancel" });
+		const items = [...this.pending.values()];
 		this.pending.clear();
+		for (const pending of items) {
+			pending.cleanup();
+			pending.settle({ kind: "cancel" });
+		}
 	}
 }

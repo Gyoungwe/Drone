@@ -368,6 +368,13 @@ describe("workbench zoom lock (A4)", () => {
 		expect(isZoomShortcutInput({ type: "keyUp", meta: true, key: "+" })).toBe(false);
 		expect(isZoomShortcutInput({ type: "keyDown", key: "+" })).toBe(false);
 		expect(isZoomShortcutInput({ type: "keyDown", meta: true, key: "k" })).toBe(false);
+		// AltGr on Windows European keyboards sets control+alt (e.g. AltGr+0 -> "}", AltGr+- -> "\\")
+		expect(isZoomShortcutInput({ type: "keyDown", control: true, alt: true, code: "Digit0", key: "}" })).toBe(
+			false,
+		);
+		expect(isZoomShortcutInput({ type: "keyDown", control: true, alt: true, code: "Minus", key: "\\" })).toBe(
+			false,
+		);
 	});
 
 	it("locks zoom factor to 1 and prevents zoom shortcuts on main window", () => {

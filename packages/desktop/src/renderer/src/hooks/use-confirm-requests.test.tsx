@@ -116,4 +116,39 @@ describe("useConfirmRequests — A3 reload hydration & deduplication", () => {
 		act(() => bus.emitAskResolved({ sessionId: "s-1", requestId: "ask-1" }));
 		expect(result.current.inlineAsk).toBeUndefined();
 	});
+
+	it("prevents zombie resurrection when ask, trust, or local permission resolves before late snapshot arrives", async () => {
+		let resolveSnapshot!: (snapshot: PendingPromptsSnapshot) => void;
+		const bus = createMockPi(
+			new Promise<PendingPromptsSnapshot>((resolve) => {
+				resolveSnapshot = resolve;
+			}),
+		);
+		const { result } = renderHook(() => useConfirmRequests("s-1"));
+
+		// Simulate live prompts arriving and getting resolved locally/remotely BEFORE listPendingPrompts settles
+		act(() => {
+			useTranscriptStore.getState().addPermission("s-1", PERM_GONE);
+			useTranscriptStore.getState().resolvePermission("s-1", PERM_GONE.id);
+			bus.emitAsk(ASK_PENDING);
+			bus.emitAskResolved({ sessionId: "s-1", requestId: ASK_PENDING.id });
+			result.current.respondTrust(TRUST_PENDING.id, 0);
+		});
+
+		await act(async () => {
+			resolveSnapshot({
+				permissions: [PERM_PENDING, PERM_GONE],
+				asks: [ASK_PENDING],
+				trusts: [TRUST_PENDING],
+			});
+		});
+
+		await waitFor(() => {
+			expect(useTranscriptStore.getState().bySession["s-1"]?.pendingPermissions.map((p) => p.id)).toEqual([
+				"perm-1",
+			]);
+		});
+		expect(result.current.inlineAsk).toBeUndefined();
+		expect(result.current.trustRequests).toEqual([]);
+	});
 });

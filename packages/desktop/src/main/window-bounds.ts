@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { app, screen } from "electron";
 
@@ -123,12 +123,17 @@ export function loadWindowBoundsSync(filePath?: string): SavedWindowBounds | nul
 export function saveWindowBoundsSync(bounds: SavedWindowBounds, filePath?: string): void {
 	const target = filePath ?? defaultWindowStatePath();
 	if (!target) return;
+	const tmp = `${target}.${process.pid}.tmp`;
 	try {
 		mkdirSync(dirname(target), { recursive: true });
-		const tmp = `${target}.tmp`;
 		writeFileSync(tmp, JSON.stringify(bounds, null, 2), "utf8");
 		renameSync(tmp, target);
 	} catch (error: unknown) {
+		try {
+			rmSync(tmp, { force: true });
+		} catch (cleanupError: unknown) {
+			console.warn("[window-bounds] failed to remove temp state file:", cleanupError);
+		}
 		console.warn("[window-bounds] failed to save window state:", error);
 	}
 }
@@ -138,7 +143,14 @@ export interface WindowBoundsLike {
 	isFullScreen?: () => boolean;
 	isMinimized?: () => boolean;
 	getBounds?: () => { x: number; y: number; width: number; height: number };
+	getNormalBounds?: () => { x: number; y: number; width: number; height: number };
 	on(event: "resize" | "move" | "maximize" | "unmaximize" | "close", listener: () => void): unknown;
+}
+
+function isNormalWindowState(win: WindowBoundsLike): boolean {
+	return (
+		!(win.isMaximized?.() ?? false) && !(win.isFullScreen?.() ?? false) && !(win.isMinimized?.() ?? false)
+	);
 }
 
 export function attachWindowBoundsPersistence(
@@ -149,15 +161,11 @@ export function attachWindowBoundsPersistence(
 	let lastNormal: SavedWindowBounds | null = initialSaved ? { ...initialSaved } : null;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
-	const isNormalState = () =>
-		!(win.isMaximized?.() ?? false) && !(win.isFullScreen?.() ?? false) && !(win.isMinimized?.() ?? false);
-
 	const captureNormal = (maximized: boolean) => {
 		const raw = win.getBounds?.();
 		const parsed = raw ? parseWindowBounds({ ...raw, maximized }) : null;
 		if (parsed) lastNormal = parsed;
 	};
-
 	const flush = () => {
 		if (timer) {
 			clearTimeout(timer);
@@ -165,14 +173,12 @@ export function attachWindowBoundsPersistence(
 		}
 		if (lastNormal) saveWindowBoundsSync(lastNormal, filePath);
 	};
-
 	const scheduleSave = () => {
 		if (timer) clearTimeout(timer);
 		timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
 	};
-
 	const onResizeOrMove = () => {
-		if (!isNormalState()) return;
+		if (!isNormalWindowState(win)) return;
 		captureNormal(false);
 		scheduleSave();
 	};
@@ -180,15 +186,24 @@ export function attachWindowBoundsPersistence(
 	win.on("resize", onResizeOrMove);
 	win.on("move", onResizeOrMove);
 	win.on("maximize", () => {
-		if (lastNormal) lastNormal = { ...lastNormal, maximized: true };
+		if (lastNormal) {
+			lastNormal = { ...lastNormal, maximized: true };
+		} else {
+			const raw = win.getNormalBounds?.() ?? (isNormalWindowState(win) ? win.getBounds?.() : undefined);
+			const parsed = raw ? parseWindowBounds({ ...raw, maximized: true }) : null;
+			if (parsed) lastNormal = parsed;
+		}
 		scheduleSave();
 	});
 	win.on("unmaximize", () => {
-		if (isNormalState()) captureNormal(false);
+		if (isNormalWindowState(win)) captureNormal(false);
 		else if (lastNormal) lastNormal = { ...lastNormal, maximized: false };
 		scheduleSave();
 	});
-	win.on("close", flush);
+	win.on("close", () => {
+		if (!lastNormal && isNormalWindowState(win)) captureNormal(false);
+		flush();
+	});
 
 	return flush;
 }

@@ -146,7 +146,7 @@ it("forwards approvals and askResolved events to the renderer channel", () => {
 	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "permissionResolved"), permRes);
 });
 
-it("listPendingPrompts returns pending prompts for desktop and strips trusts for mobile callers", async () => {
+it("listPendingPrompts enforces main-frame guard, isolates ownerId, and strips trusts for mobile callers", async () => {
 	mocks.handlers.clear();
 	const perm = { id: "p-1", sessionId: "s1", title: "run", message: "run cmd", kind: "command" as const };
 	const ask = { id: "a-1", sessionId: "s1", toolCallId: "tc-1", questions: [] };
@@ -161,10 +161,18 @@ it("listPendingPrompts returns pending prompts for desktop and strips trusts for
 	} as unknown as Parameters<typeof registerPermissionSettingsIpc>[0]);
 
 	const handler = permissionHandler("listPendingPrompts");
-	const desktopRes = await handler({ sender: { id: 7 } });
+	const mainFrame = {};
+	const sender = { id: 7, mainFrame };
+	mocks.windows.add(sender);
+
+	await expect(handler({ sender, senderFrame: {} })).rejects.toThrow(/main frame/);
+
+	const desktopRes = await handler({ sender, senderFrame: mainFrame });
 	expect(desktopRes).toEqual({ permissions: [perm], asks: [ask], trusts: [trust] });
 	expect(listPendingAsks).toHaveBeenCalledWith(7);
 
-	const mobileRes = await handler(createMobileCallerEvent(1));
+	const mobileEvent = createMobileCallerEvent(1);
+	const mobileRes = await handler(mobileEvent);
 	expect(mobileRes).toEqual({ permissions: [perm], asks: [ask], trusts: [] });
+	expect(listPendingAsks).toHaveBeenLastCalledWith(mobileEvent.sender.id);
 });
