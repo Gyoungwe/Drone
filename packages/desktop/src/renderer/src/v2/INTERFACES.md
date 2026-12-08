@@ -469,3 +469,14 @@
   - `ModeBMigrationTab` + `ModeBPreviewTable` 提供只读源库/目标库/子目录试跑表单、Dry-run 总览统计、可编辑中文课题 Slug 响应式表（sticky `thead` + `@container` 窄屏堆叠）、`.canvas` / `dataview` DQL / `dataviewjs` 折叠复核清单、显式勾选确认执行、一键绑定新 Vault 与批次撤销（同步衔接 `VaultHistoryTab`）。
   - 复用模板：`EditorialModal`、`UnderlineTabs`、`InlineBanner`、`Fold`、`V2Button`、`StatusChip`、`MetaTag`、`CountBadge`、`StreamBar`、`pushToast`。
 
+## 本地 Laya ONNX 决策引擎切换与一键安装（T884-L3 / #289）
+
+- **引擎切换与本地模型安装配置区（`v2/settings/{DecisionModelSection.tsx,LocalLayaFields.tsx,local-laya.css}`）**：
+  - `DecisionModelSection` 展开面板顶部新增 `DecisionEngineSwitchRow`（复用 `<Segmented>`），支持 `"laya-local"`（本地引擎）与 `"typesafe-cloud"`（云端引擎）即时切换（调 `getPi().saveDecisionModelSettings({ enabled, engine })`），并挂载 `getPi().onLocalLayaProgress?.(...)` 实时订阅与卸载清理；下方 6 个决策点开关与 `DecisionCorpusCard` 100% 复用不变。
+  - `<LocalLayaFields status resolvedModel? busy testing testResult setSettings runBusy onTest t />` 完整承接未安装 / 平台不支持 / 安装中（原生 `<progress>` + `aria-live="polite"` 阶段与 MB 进度 + 取消）/ 已安装（来源与磁盘 `<MetaTag>` + 本地热身检测 / 导入本地目录 / `askConfirm({ danger: true })` 卸载）/ 错误 5 态；说明 `<InlineBanner>` 仅在未安装、平台不支持或报错时渲染。
+  - 对接桌面独占契约：`installLocalLayaModel`、`cancelLocalLayaInstall`、`importLocalLayaModel`、`uninstallLocalLayaModel`、`testDecisionModelConnection` 与 `onLocalLayaProgress`。
+  - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`V2Button`（`size="sm"`，8px 圆角）、`MetaTag`、`InlineBanner`、`ConnectionBanner`、`askConfirm`、`pushToast`。
+- **移动端决策引擎只读状态卡（`v2/mobile/MobileDecisionCard.tsx`）**：
+  - 在保留 `NeedsYouDecisionCard` 不变的基础上新增 `<MobileDecisionEngineCard settings />`，于移动端设置视图展示当前启用的决策引擎（「本地 Laya ONNX（离线）」或「TypeSafe 云端」）、无框 `StatusChip` 就绪状态与活跃决策点计数；不暴露桌面独占的安装/卸载/本地导入/写操作按钮，折叠展开按钮使用 `<V2Button size="touch">`（`>= 44px` 触控热区）。
+  - 复用模板：`StatusChip`、`MetaTag`、`InlineBanner`、`V2Button`。
+
