@@ -1,6 +1,10 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { extractExecutorErrorFromAssistant } from "./provider-probe-error";
+import {
+	disableThinkingOnPayload,
+	extractExecutorErrorFromAssistant,
+	planProviderProbe,
+} from "./provider-probe-error";
 import { SettingsService } from "./settings";
 
 describe("extractExecutorErrorFromAssistant", () => {
@@ -106,5 +110,77 @@ describe("SettingsService.testProvider executor error detection", () => {
 			ok: true,
 			modelId: "gemini-4-neon",
 		});
+	});
+});
+
+describe("SettingsService.testProvider thinking-off (P0-6)", () => {
+	it("explicitly disables thinking on non-agy connectivity probes (P0-6)", async () => {
+		const strataModel = {
+			id: "qwen4-35b-a3b",
+			provider: "strata",
+			api: "openai-completions",
+			baseUrl: "http://10.126.126.5:8080/v1",
+			reasoning: true,
+		};
+		const completeSimple = vi.fn(async (_model, _ctx, options) => {
+			const patched = options?.onPayload?.({ model: "qwen4-35b-a3b", messages: [] }, strataModel);
+			expect(patched).toEqual({ model: "qwen4-35b-a3b", messages: [], enable_thinking: false });
+			return { stopReason: "stop", content: [{ type: "text", text: "pong" }] };
+		});
+		const runtime = {
+			getProviderAuthStatus: vi.fn(() => ({ configured: true })),
+			getModels: vi.fn(() => [strataModel]),
+			getModel: vi.fn(() => strataModel),
+			completeSimple,
+		} as unknown as ModelRuntime;
+
+		const service = new SettingsService(async () => runtime);
+		const result = await service.testProvider("strata", "qwen4-35b-a3b");
+		expect(result).toEqual({ ok: true, modelId: "qwen4-35b-a3b" });
+		expect(completeSimple).toHaveBeenCalledTimes(1);
+		const callOptions = completeSimple.mock.calls[0]?.[2] as Record<string, unknown>;
+		expect("reasoning" in callOptions).toBe(true);
+		expect(callOptions.reasoning).toBeUndefined();
+		expect(typeof callOptions.onPayload).toBe("function");
+	});
+
+	it("planProviderProbe & disableThinkingOnPayload respect thinkingFormat and leave official OpenAI untouched", () => {
+		const strata = { id: "qwen4-35b-a3b", provider: "strata", api: "openai-completions" };
+		const plan = planProviderProbe("strata", [strata]);
+		expect(plan.reasoning).toBeUndefined();
+		expect(plan.onPayload?.({ model: "qwen4-35b-a3b" }, strata)).toEqual({
+			model: "qwen4-35b-a3b",
+			enable_thinking: false,
+		});
+
+		const qwenTemplate = {
+			id: "qwen4",
+			provider: "local",
+			api: "openai-completions",
+			compat: { thinkingFormat: "qwen-chat-template" },
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4" }, qwenTemplate)).toEqual({
+			model: "qwen4",
+			chat_template_kwargs: { enable_thinking: false },
+		});
+
+		const deepseek = {
+			id: "deepseek-r1",
+			provider: "local",
+			api: "openai-completions",
+			compat: { thinkingFormat: "deepseek" },
+		};
+		expect(disableThinkingOnPayload({ model: "deepseek-r1" }, deepseek)).toEqual({
+			model: "deepseek-r1",
+			thinking: { type: "disabled" },
+		});
+
+		const officialOpenAI = {
+			id: "gpt-5",
+			provider: "openai",
+			api: "openai-completions",
+			baseUrl: "https://api.openai.com/v1",
+		};
+		expect(disableThinkingOnPayload({ model: "gpt-5" }, officialOpenAI)).toBeUndefined();
 	});
 });

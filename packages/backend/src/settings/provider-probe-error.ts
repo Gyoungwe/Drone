@@ -38,11 +38,86 @@ const ANTIGRAVITY_PROBE_TIMEOUT_MS = 60_000;
 const OPENAI_CODEX_PROBE_MODELS = ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"] as const;
 const ANTIGRAVITY_ACP_PROBE_MODELS = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"] as const;
 
+export interface ThinkingModelLike {
+	id?: string;
+	api?: string;
+	provider?: string;
+	baseUrl?: string;
+	reasoning?: boolean;
+	compat?: { thinkingFormat?: string } | Record<string, unknown>;
+}
+
+export interface DisableThinkingStreamOptions {
+	reasoning: undefined;
+	onPayload: (payload: unknown, model?: unknown) => unknown;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function isOfficialOpenAIEndpoint(model: ThinkingModelLike | undefined): boolean {
+	if (!model) return false;
+	if (model.provider === "openai") return true;
+	return typeof model.baseUrl === "string" && model.baseUrl.toLowerCase().includes("api.openai.com");
+}
+
+function hasExplicitThinkingControl(payload: Record<string, unknown>): boolean {
+	if (
+		"enable_thinking" in payload ||
+		"thinking" in payload ||
+		"reasoning" in payload ||
+		"reasoning_effort" in payload
+	) {
+		return true;
+	}
+	return isRecord(payload.chat_template_kwargs) && "enable_thinking" in payload.chat_template_kwargs;
+}
+
+/**
+ * Ensure short-budget OpenAI-compatible requests (Strata / llama.cpp / vLLM / Qwen) explicitly
+ * turn off thinking even when `model.compat.thinkingFormat` or `model.reasoning` was not set.
+ */
+export function disableThinkingOnPayload(payload: unknown, model?: unknown): unknown {
+	if (!isRecord(payload)) return undefined;
+	const target = isRecord(model) ? (model as ThinkingModelLike) : undefined;
+	if (target?.api !== "openai-completions" || isOfficialOpenAIEndpoint(target)) return undefined;
+	if (hasExplicitThinkingControl(payload)) return undefined;
+	const format = isRecord(target.compat) ? target.compat.thinkingFormat : undefined;
+	if (format === "qwen-chat-template") {
+		const existing = isRecord(payload.chat_template_kwargs) ? payload.chat_template_kwargs : {};
+		return { ...payload, chat_template_kwargs: { ...existing, enable_thinking: false } };
+	}
+	if (format === "deepseek" || format === "zai") {
+		return { ...payload, thinking: { type: "disabled" } };
+	}
+	if (format === "together") {
+		return { ...payload, reasoning: { enabled: false } };
+	}
+	if (format === "openrouter") {
+		return { ...payload, reasoning: { effort: "none" } };
+	}
+	return { ...payload, enable_thinking: false };
+}
+
+/**
+ * Build Pi SDK `completeSimple` options that explicitly disable thinking/CoT for short-budget calls
+ * (session summaries, connectivity probes): `reasoning: undefined` disables thinking across Anthropic,
+ * Google, Bedrock, OpenAI Codex, and configured OpenAI-compatible adapters, while `onPayload` guarantees
+ * local OpenAI-compatible servers (Strata/llama.cpp/vLLM) receive an explicit thinking-off parameter.
+ */
+export function disableThinkingOptions(model?: ThinkingModelLike): DisableThinkingStreamOptions {
+	return {
+		reasoning: undefined,
+		onPayload: (payload, target) => disableThinkingOnPayload(payload, target ?? model),
+	};
+}
+
 export interface ProviderProbePlan<TModel> {
 	model: TModel | undefined;
 	timeoutMs: number;
 	timeoutLabel: string;
-	reasoning?: "low";
+	reasoning: "low" | undefined;
+	onPayload?: (payload: unknown, model?: unknown) => unknown;
 }
 
 export function planProviderProbe<TModel extends { id: string }>(
@@ -68,7 +143,9 @@ export function planProviderProbe<TModel extends { id: string }>(
 		model,
 		timeoutMs,
 		timeoutLabel: `连接测试超时（${Math.round(timeoutMs / 1000)} 秒）`,
-		...(isAgy ? { reasoning: "low" as const } : {}),
+		...(isAgy
+			? { reasoning: "low" as const }
+			: disableThinkingOptions(model as ThinkingModelLike | undefined)),
 	};
 }
 

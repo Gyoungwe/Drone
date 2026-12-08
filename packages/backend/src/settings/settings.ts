@@ -16,6 +16,7 @@ import {
 	getAgentDir,
 	type ModelRuntime,
 } from "../session-engine/sdk";
+import { buildCustomProviderEntry } from "./custom-provider-models";
 import {
 	applyModelOverride,
 	customModelMeta,
@@ -186,40 +187,8 @@ export class SettingsService implements SettingsServicePort {
 	}
 
 	/** 校验并构建 models.json 条目（add/update 共用）；id 由调用方单独校验 */
-	private buildCustomEntry(input: CustomProviderInput): JsonObject {
-		if (!input.baseUrl.trim()) throw new Error("baseUrl 不能为空");
-		if (!/^https?:\/\//i.test(input.baseUrl.trim())) {
-			throw new Error("baseUrl 必须以 http(s):// 开头");
-		}
-		if (!input.api.trim()) throw new Error("api 协议不能为空");
-		const models = input.models.filter((m) => m.id.trim());
-		return {
-			...(input.name?.trim() ? { name: input.name.trim() } : {}),
-			baseUrl: input.baseUrl.trim(),
-			api: input.api.trim(),
-			...(models.length > 0
-				? {
-						models: models.map((m) => {
-							for (const [field, value] of [
-								["contextWindow", m.contextWindow],
-								["maxTokens", m.maxTokens],
-							] as const) {
-								if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
-									throw new Error(`模型 ${m.id.trim()} 的 ${field} 必须是正数`);
-								}
-							}
-							return {
-								id: m.id.trim(),
-								...(m.name?.trim() ? { name: m.name.trim() } : {}),
-								...(m.reasoning ? { reasoning: true } : {}),
-								...(m.contextWindow ? { contextWindow: Math.round(m.contextWindow) } : {}),
-								...(m.maxTokens ? { maxTokens: Math.round(m.maxTokens) } : {}),
-								...(m.imageInput ? { input: ["text", "image"] } : {}),
-							};
-						}),
-					}
-				: {}),
-		};
+	private buildCustomEntry(input: CustomProviderInput, existing?: JsonObject): JsonObject {
+		return buildCustomProviderEntry(input, existing);
 	}
 
 	/** 写 models.json 自定义 provider；可选把 key 存进 auth.json */
@@ -235,7 +204,8 @@ export class SettingsService implements SettingsServicePort {
 
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
-			providers[id] = this.buildCustomEntry(input);
+			const existing = providers[id] as JsonObject | undefined;
+			providers[id] = this.buildCustomEntry(input, existing);
 			draft.providers = providers;
 		});
 
@@ -262,10 +232,11 @@ export class SettingsService implements SettingsServicePort {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
 			if (!(id in providers)) throw new Error(`自定义 provider 不存在：${id}`);
 			// 保留 pi TUI 手写的、表单不管理的字段（apiKey/headers/compat/modelOverrides 等）；
-			// 表单管理字段（name/baseUrl/api/models）以表单为准。
-			const preserved = { ...(providers[id] as JsonObject) };
+			// 表单管理字段（name/baseUrl/api/models）以表单为准，同时保留同名模型的 compat 与未覆盖字段。
+			const existing = providers[id] as JsonObject;
+			const preserved = { ...existing };
 			for (const field of MANAGED_PROVIDER_FIELDS) delete preserved[field];
-			providers[id] = { ...preserved, ...this.buildCustomEntry(input) };
+			providers[id] = { ...preserved, ...this.buildCustomEntry(input, existing) };
 			draft.providers = providers;
 		});
 
@@ -374,7 +345,7 @@ export class SettingsService implements SettingsServicePort {
 			modelId ? runtime.getModel(providerId, modelId) : undefined,
 		);
 		if (!plan.model) return { ok: false, error: "该 provider 下没有可用模型" };
-		const { model, timeoutMs, timeoutLabel, reasoning } = plan;
+		const { model, timeoutMs, timeoutLabel, reasoning, onPayload } = plan;
 		const controller = new AbortController();
 		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const deadline = new Promise<never>((_resolve, reject) => {
@@ -388,7 +359,13 @@ export class SettingsService implements SettingsServicePort {
 				runtime.completeSimple(
 					model,
 					{ messages: [{ role: "user", content: "ping", timestamp: Date.now() }] },
-					{ signal: controller.signal, timeoutMs, maxRetries: 0, ...(reasoning ? { reasoning } : {}) },
+					{
+						signal: controller.signal,
+						timeoutMs,
+						maxRetries: 0,
+						reasoning,
+						...(onPayload ? { onPayload } : {}),
+					},
 				),
 				deadline,
 			]);

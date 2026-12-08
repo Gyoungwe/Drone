@@ -242,3 +242,96 @@ describe("syncUpstreamProviderModels redaction and size cap", () => {
 		).rejects.toThrow(/4 MB/);
 	});
 });
+
+describe("parseUpstreamModels & mergeSyncedModels — Strata / llama.cpp / vLLM (P0-5)", () => {
+	it("extracts n_ctx, max_model_len, meta.n_ctx_train, reasoning and vision/mmproj signals", () => {
+		const parsed = parseUpstreamModels({
+			data: [
+				{
+					id: "qwen4-35b-a3b-ud-iq3_xxs",
+					n_ctx: 65_536,
+					mmproj: "mmproj-BF16.gguf",
+				},
+				{
+					id: "local-vllm-model",
+					max_model_len: 131_072,
+					supported_parameters: ["reasoning", "temperature"],
+					modalities: ["text", "image"],
+				},
+				{
+					id: "llama-cpp-server-model",
+					meta: { n_ctx_train: 262_144, multimodal: true, reasoning: true },
+				},
+				{
+					id: "deepseek-r1-distill",
+					context_length: 32_768,
+					multimodal: false,
+				},
+				{
+					id: "qwq-32b",
+					capabilities: { reasoning: true, vision: true },
+				},
+			],
+		});
+
+		expect(parsed).toEqual([
+			{
+				id: "qwen4-35b-a3b-ud-iq3_xxs",
+				contextWindow: 65_536,
+				imageInput: true,
+				reasoning: true,
+			},
+			{
+				id: "local-vllm-model",
+				contextWindow: 131_072,
+				imageInput: true,
+				reasoning: true,
+			},
+			{
+				id: "llama-cpp-server-model",
+				contextWindow: 262_144,
+				imageInput: true,
+				reasoning: true,
+			},
+			{
+				id: "deepseek-r1-distill",
+				contextWindow: 32_768,
+				reasoning: true,
+			},
+			{
+				id: "qwq-32b",
+				imageInput: true,
+				reasoning: true,
+			},
+		]);
+	});
+
+	it("preserves existing compat while backfilling synced reasoning, contextWindow and image input", () => {
+		const merged = mergeSyncedModels(
+			[
+				{
+					id: "qwen4-35b-a3b",
+					compat: { thinkingFormat: "qwen" },
+				},
+			],
+			[
+				{
+					id: "qwen4-35b-a3b",
+					contextWindow: 65_536,
+					imageInput: true,
+					reasoning: true,
+				},
+			],
+		);
+
+		expect(merged).toEqual([
+			{
+				id: "qwen4-35b-a3b",
+				compat: { thinkingFormat: "qwen" },
+				contextWindow: 65_536,
+				input: ["text", "image"],
+				reasoning: true,
+			},
+		]);
+	});
+});

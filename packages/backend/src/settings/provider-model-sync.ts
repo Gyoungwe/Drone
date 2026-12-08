@@ -13,6 +13,7 @@ export interface SyncedUpstreamModel {
 	name?: string;
 	contextWindow?: number;
 	imageInput?: boolean;
+	reasoning?: boolean;
 }
 
 export interface ProviderModelSyncDeps {
@@ -72,9 +73,21 @@ const cleanText = (value: unknown): string | undefined => {
 	return !trimmed || hasControlChars(trimmed) ? undefined : trimmed;
 };
 
-function extractContextWindow(raw: JsonObject): number | undefined {
-	for (const key of ["context_window", "max_input_tokens", "context_length"] as const) {
-		const candidate = raw[key];
+const CONTEXT_WINDOW_KEYS = [
+	"context_window",
+	"max_input_tokens",
+	"context_length",
+	"max_model_len",
+	"n_ctx",
+	"n_ctx_train",
+] as const;
+const META_CONTEXT_WINDOW_KEYS = ["n_ctx", "n_ctx_train", "context_length", "max_model_len"] as const;
+const REASONING_PARAMS = new Set(["reasoning", "include_reasoning", "enable_thinking"]);
+const REASONING_MODEL_ID_RE = /(?:^|[-_/.:])(?:qwen4|qwq|r1|thinking|reasoner)(?:$|[-_/.:])/iu;
+
+function readPositiveContext(obj: JsonObject, keys: readonly string[]): number | undefined {
+	for (const key of keys) {
+		const candidate = obj[key];
 		if (typeof candidate === "number" && Number.isFinite(candidate)) {
 			const rounded = Math.round(candidate);
 			if (rounded >= 1024 && rounded <= 10_000_000) return rounded;
@@ -83,13 +96,51 @@ function extractContextWindow(raw: JsonObject): number | undefined {
 	return undefined;
 }
 
+function extractContextWindow(raw: JsonObject): number | undefined {
+	const direct = readPositiveContext(raw, CONTEXT_WINDOW_KEYS);
+	if (direct !== undefined) return direct;
+	return isObject(raw.meta) ? readPositiveContext(raw.meta, META_CONTEXT_WINDOW_KEYS) : undefined;
+}
+
+function hasMmproj(obj: JsonObject): boolean {
+	return obj.mmproj === true || (typeof obj.mmproj === "string" && obj.mmproj.trim().length > 0);
+}
+
 function detectImageInput(raw: JsonObject): boolean {
 	if (Array.isArray(raw.input) && raw.input.includes("image")) return true;
 	if (Array.isArray(raw.input_modalities) && raw.input_modalities.includes("image")) return true;
+	if (Array.isArray(raw.modalities) && raw.modalities.includes("image")) return true;
 	if (isObject(raw.architecture) && typeof raw.architecture.modality === "string") {
 		if (raw.architecture.modality.toLowerCase().includes("image")) return true;
 	}
-	return (isObject(raw.capabilities) && raw.capabilities.vision === true) || raw.vision === true;
+	if (
+		isObject(raw.capabilities) &&
+		(raw.capabilities.vision === true || raw.capabilities.multimodal === true)
+	) {
+		return true;
+	}
+	if (raw.vision === true || raw.multimodal === true || hasMmproj(raw)) return true;
+	return (
+		isObject(raw.meta) && (raw.meta.vision === true || raw.meta.multimodal === true || hasMmproj(raw.meta))
+	);
+}
+
+function detectReasoning(id: string, raw: JsonObject): boolean {
+	if (raw.reasoning === true) return true;
+	if (
+		isObject(raw.capabilities) &&
+		(raw.capabilities.reasoning === true || raw.capabilities.thinking === true)
+	) {
+		return true;
+	}
+	if (
+		Array.isArray(raw.supported_parameters) &&
+		raw.supported_parameters.some((p) => typeof p === "string" && REASONING_PARAMS.has(p))
+	) {
+		return true;
+	}
+	if (isObject(raw.meta) && (raw.meta.reasoning === true || raw.meta.thinking === true)) return true;
+	return REASONING_MODEL_ID_RE.test(id);
 }
 
 /** 解析上游 /models 响应（兼容 { data }、{ models } 或顶层数组） */
@@ -115,6 +166,7 @@ export function parseUpstreamModels(payload: unknown): SyncedUpstreamModel[] {
 			...(name && name !== id ? { name } : {}),
 			...(contextWindow ? { contextWindow } : {}),
 			...(detectImageInput(rec) ? { imageInput: true } : {}),
+			...(detectReasoning(id, rec) ? { reasoning: true } : {}),
 		});
 		if (result.length >= MAX_SYNCED_MODELS) break;
 	}
@@ -141,6 +193,7 @@ export function mergeSyncedModels(existing: unknown, synced: readonly SyncedUpst
 		if (typeof base.name !== "string" && m.name) base.name = m.name;
 		if (base.contextWindow === undefined && m.contextWindow) base.contextWindow = m.contextWindow;
 		if (base.input === undefined && m.imageInput) base.input = ["text", "image"];
+		if (base.reasoning === undefined && m.reasoning) base.reasoning = true;
 		merged.push(base);
 	}
 	for (const id of existingOrder) {
