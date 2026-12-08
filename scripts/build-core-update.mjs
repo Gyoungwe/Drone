@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { isMainModule } from "./is-main-module.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_MIN_SHELL_VERSION = "0.39.1";
@@ -340,7 +341,7 @@ function parseCliArgs(argv) {
 	return opts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
 	const r = buildCoreUpdate(parseCliArgs(process.argv.slice(2)));
 	const s = { ok: true, version: r.manifest.version, seq: r.manifest.seq, shellAbi: r.manifest.shellAbi };
 	console.log(

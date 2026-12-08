@@ -59,7 +59,7 @@ function VersionRow({ info, autoRestart }: { info: AppInfo | null; autoRestart: 
 			testId="v2-about-version"
 			title={t("settings.v2.about.version")}
 			hint={
-				<span className="v2-set-mono block truncate" title={info ? versionText : undefined}>
+				<span className="v2-set-mono block break-words" title={info ? versionText : undefined}>
 					{versionText}
 				</span>
 			}

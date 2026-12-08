@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, protocol } from "electron";
@@ -143,13 +144,27 @@ async function bootHotSlot(
 	}
 }
 
+function resolveShellVersion(): string {
+	if (app.isPackaged) return app.getVersion();
+	try {
+		const raw = readFileSync(join(import.meta.dirname, "../../package.json"), "utf8");
+		const parsed = JSON.parse(raw) as { version?: unknown };
+		if (typeof parsed.version === "string" && parsed.version.trim()) {
+			return parsed.version.trim();
+		}
+	} catch {
+		// Fall back to Electron's version if package.json cannot be read in dev mode.
+	}
+	return app.getVersion();
+}
+
 async function bootstrapMain(): Promise<void> {
+	const shellVersion = resolveShellVersion();
 	if (process.argv.includes("--version")) {
-		console.log(app.getVersion());
+		console.log(shellVersion);
 		app.exit(0);
 		return;
 	}
-	const shellVersion = app.getVersion();
 	const shellAbi = computeShellAbi();
 	const builtinRoots = builtinExtensionRoots();
 
