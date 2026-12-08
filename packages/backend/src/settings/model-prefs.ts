@@ -50,6 +50,24 @@ function normalizeHiddenModels(value: unknown): Record<string, string[]> {
 	);
 }
 
+function normalizeStoredPrefs(data: Partial<StoredPrefs>): StoredPrefs {
+	const rawThinking = normalizeStringMap(data.subagentThinking);
+	const subagentThinking = Object.fromEntries(
+		Object.entries(rawThinking).filter((entry): entry is [string, SubagentThinkingLevel] =>
+			SUBAGENT_THINKING_LEVELS.includes(entry[1] as SubagentThinkingLevel),
+		),
+	);
+	return {
+		hiddenModels: normalizeHiddenModels(data.hiddenModels),
+		subagentModels: normalizeStringMap(data.subagentModels),
+		subagentThinking,
+		backgroundReviewerModel: data.backgroundReviewerModel === true,
+		...(typeof data.summaryModel === "string" && data.summaryModel.trim()
+			? { summaryModel: data.summaryModel.trim() }
+			: {}),
+	};
+}
+
 /** 用户级模型偏好（<agentDir>/drone/model-prefs.json）：隐藏模型 + 子代理指定模型。 */
 export class ModelPrefsService {
 	private cache: StoredPrefs | null = null;
@@ -67,33 +85,27 @@ export class ModelPrefsService {
 	private async read(): Promise<StoredPrefs> {
 		if (this.cache) return this.cache;
 		// 损坏/缺失回退空配置（JsonStore 保证）；字段级规整仍在服务层
-		const data = await this.store().read();
-		const rawThinking = normalizeStringMap(data.subagentThinking);
-		const subagentThinking = Object.fromEntries(
-			Object.entries(rawThinking).filter((entry): entry is [string, SubagentThinkingLevel] =>
-				SUBAGENT_THINKING_LEVELS.includes(entry[1] as SubagentThinkingLevel),
-			),
-		);
-		const prefs: StoredPrefs = {
-			hiddenModels: normalizeHiddenModels(data.hiddenModels),
-			subagentModels: normalizeStringMap(data.subagentModels),
-			subagentThinking,
-			backgroundReviewerModel: data.backgroundReviewerModel === true,
-			...(typeof data.summaryModel === "string" && data.summaryModel.trim()
-				? { summaryModel: data.summaryModel.trim() }
-				: {}),
-		};
+		const prefs = normalizeStoredPrefs(await this.store().read());
 		this.cache = prefs;
 		return prefs;
 	}
 
-	private async write(prefs: StoredPrefs): Promise<void> {
-		this.cache = prefs;
-		await this.store().update((current) => ({
-			...current,
-			...prefs,
-			...(prefs.summaryModel ? {} : { summaryModel: undefined }),
-		}));
+	/** 在 JsonStore 串行 update 内基于最新落盘态修改，写成功后才刷新内存缓存。 */
+	private async mutate(mutator: (prefs: StoredPrefs) => void): Promise<StoredPrefs> {
+		let committed: StoredPrefs | undefined;
+		await this.store().update((current) => {
+			const prefs = normalizeStoredPrefs(current);
+			mutator(prefs);
+			committed = prefs;
+			return {
+				...current,
+				...prefs,
+				...(prefs.summaryModel ? {} : { summaryModel: undefined }),
+			};
+		});
+		const next = committed ?? normalizeStoredPrefs({});
+		this.cache = next;
+		return next;
 	}
 
 	async getPrefs(): Promise<ModelPrefs> {
@@ -108,13 +120,13 @@ export class ModelPrefsService {
 		const cleanProvider = provider.trim();
 		const cleanModelId = modelId.trim();
 		if (!cleanProvider || !cleanModelId) throw new Error("provider and modelId are required");
-		const prefs = copyPrefs(await this.read());
-		const ids = new Set(prefs.hiddenModels[cleanProvider] ?? []);
-		if (hidden) ids.add(cleanModelId);
-		else ids.delete(cleanModelId);
-		if (ids.size) prefs.hiddenModels[cleanProvider] = [...ids].sort();
-		else delete prefs.hiddenModels[cleanProvider];
-		await this.write(prefs);
+		const prefs = await this.mutate((draft) => {
+			const ids = new Set(draft.hiddenModels[cleanProvider] ?? []);
+			if (hidden) ids.add(cleanModelId);
+			else ids.delete(cleanModelId);
+			if (ids.size) draft.hiddenModels[cleanProvider] = [...ids].sort();
+			else delete draft.hiddenModels[cleanProvider];
+		});
 		return publicPrefs(prefs);
 	}
 
@@ -123,27 +135,27 @@ export class ModelPrefsService {
 		if (!cleanProvider) throw new Error("provider is required");
 		const ids = [...new Set(modelIds.map((id) => id.trim()).filter(Boolean))].sort();
 		if (!ids.length) return publicPrefs(await this.read());
-		const prefs = copyPrefs(await this.read());
-		const set = new Set(prefs.hiddenModels[cleanProvider] ?? []);
-		if (hidden) {
-			for (const id of ids) set.add(id);
-		} else {
-			for (const id of ids) set.delete(id);
-		}
-		if (set.size) prefs.hiddenModels[cleanProvider] = [...set].sort();
-		else delete prefs.hiddenModels[cleanProvider];
-		await this.write(prefs);
+		const prefs = await this.mutate((draft) => {
+			const set = new Set(draft.hiddenModels[cleanProvider] ?? []);
+			if (hidden) {
+				for (const id of ids) set.add(id);
+			} else {
+				for (const id of ids) set.delete(id);
+			}
+			if (set.size) draft.hiddenModels[cleanProvider] = [...set].sort();
+			else delete draft.hiddenModels[cleanProvider];
+		});
 		return publicPrefs(prefs);
 	}
 
 	async setSubagentModel(agent: string, modelRef: string | null): Promise<ModelPrefs> {
 		const cleanAgent = agent.trim();
 		if (!cleanAgent) throw new Error("agent is required");
-		const prefs = copyPrefs(await this.read());
 		const cleanModelRef = modelRef?.trim() ?? "";
-		if (cleanModelRef) prefs.subagentModels[cleanAgent] = cleanModelRef;
-		else delete prefs.subagentModels[cleanAgent];
-		await this.write(prefs);
+		const prefs = await this.mutate((draft) => {
+			if (cleanModelRef) draft.subagentModels[cleanAgent] = cleanModelRef;
+			else delete draft.subagentModels[cleanAgent];
+		});
 		return publicPrefs(prefs);
 	}
 
@@ -156,10 +168,10 @@ export class ModelPrefsService {
 		if (!cleanAgent) throw new Error("agent is required");
 		if (level !== null && !SUBAGENT_THINKING_LEVELS.includes(level))
 			throw new Error("invalid subagent thinking level");
-		const prefs = copyPrefs(await this.read());
-		if (level) prefs.subagentThinking[cleanAgent] = level;
-		else delete prefs.subagentThinking[cleanAgent];
-		await this.write(prefs);
+		const prefs = await this.mutate((draft) => {
+			if (level) draft.subagentThinking[cleanAgent] = level;
+			else delete draft.subagentThinking[cleanAgent];
+		});
 		return publicPrefs(prefs);
 	}
 
@@ -168,9 +180,9 @@ export class ModelPrefsService {
 	}
 
 	async setBackgroundReviewerModel(enabled: boolean): Promise<ModelPrefs> {
-		const prefs = copyPrefs(await this.read());
-		prefs.backgroundReviewerModel = enabled === true;
-		await this.write(prefs);
+		const prefs = await this.mutate((draft) => {
+			draft.backgroundReviewerModel = enabled === true;
+		});
 		return publicPrefs(prefs);
 	}
 
@@ -178,10 +190,10 @@ export class ModelPrefsService {
 	async setSummaryModel(modelRef: string | null): Promise<string | null> {
 		const clean = modelRef?.trim() ?? "";
 		if (clean && !/^[^/\s]+\/\S+$/.test(clean)) throw new Error("summary model must be provider/model");
-		const prefs = copyPrefs(await this.read());
-		if (clean) prefs.summaryModel = clean;
-		else delete prefs.summaryModel;
-		await this.write(prefs);
+		const prefs = await this.mutate((draft) => {
+			if (clean) draft.summaryModel = clean;
+			else delete draft.summaryModel;
+		});
 		return prefs.summaryModel ?? null;
 	}
 

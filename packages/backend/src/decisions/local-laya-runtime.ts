@@ -20,6 +20,8 @@ import {
 	type DecisionStore,
 	JEV_DECISION_TIMEOUT_MS,
 	JEV_MODEL_ALIAS,
+	LOCAL_LAYA_COLD_START_TIMEOUT_MS,
+	LOCAL_LAYA_WARM_TIMEOUT_MS,
 	type StoredDecisionSettings,
 } from "./store";
 
@@ -124,12 +126,15 @@ export async function resolveDecisionTarget(params: {
 	if (params.settings.engine === "laya-local") {
 		const ep = await params.localLaya?.resolveActiveEndpoint();
 		if (!ep) return null;
+		const isWarm = params.localLaya?.getWorkerPid() !== null;
+		const localTimeoutMs =
+			params.timeoutMs ?? (isWarm ? LOCAL_LAYA_WARM_TIMEOUT_MS : LOCAL_LAYA_COLD_START_TIMEOUT_MS);
 		return {
 			endpoint: {
 				baseUrl: ep.baseUrl,
 				model: ep.modelId,
 				apiKey: ep.apiKey,
-				timeoutMs,
+				timeoutMs: localTimeoutMs,
 				fetch: params.fetch,
 			},
 			activeModel: ep.modelId,

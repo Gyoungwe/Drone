@@ -337,14 +337,18 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		liveCache.scannedDirs = undefined;
 		liveCache.projectPiTrusted = undefined;
 		const config = state.config;
-		state.stopPolling ??= startPolling(
-			watchedPaths(config.agentDir, ctx.cwd, config.homeDir),
-			config.pollIntervalMs,
-			config.watcher,
-			() => {
-				state.dirty = true;
-			},
-		);
+		if (!state.stopPolling || state.watchedCwd !== ctx.cwd) {
+			state.stopPolling?.();
+			state.watchedCwd = ctx.cwd;
+			state.stopPolling = startPolling(
+				watchedPaths(config.agentDir, ctx.cwd, config.homeDir),
+				config.pollIntervalMs,
+				config.watcher,
+				() => {
+					state.dirty = true;
+				},
+			);
+		}
 	});
 	pi.on("resources_discover", async (event) => {
 		const root = directorySkillRoot(requireConfig(state).indexDir, event.cwd);
@@ -366,6 +370,7 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		lastTrace.current = undefined;
 		state.stopPolling?.();
 		state.stopPolling = undefined;
+		state.watchedCwd = undefined;
 	});
 	registerLoadTool(pi, state);
 	pi.registerCommand("capability-reindex", {

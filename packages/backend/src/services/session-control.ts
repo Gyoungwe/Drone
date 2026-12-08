@@ -95,12 +95,14 @@ export class SessionControlService {
 		// 持久化队列 + requestId 去重：排队消息崩溃后可恢复；重复提交（双击 / IPC 重试）不再二次投递。
 		// 带图片的消息无法完整持久化，不进入持久队列。
 		const sessionFile = entry.session.sessionFile;
+		let inboxAccepted = false;
 		if (sessionFile && !isExtensionCommand && !images?.length && (receipt.kind === "queued" || requestId)) {
 			try {
 				if (!inboxFor(sessionFile).accept(text, requestId, receipt.kind === "queued")) {
 					log.info("duplicate prompt ignored", sessionId, { requestId });
 					return receipt;
 				}
+				inboxAccepted = true;
 			} catch (error) {
 				log.info("durable inbox unavailable", sessionId, { error: String(error) });
 			}
@@ -110,35 +112,46 @@ export class SessionControlService {
 		// sending 状态被占住，运行中的 followUp 排队发送被防重发守卫静默拦截。
 		// preflight 前抛错（无模型/无 key/compaction 中）照常 reject 传给渲染端；
 		// ack 之后 run 期错误不再回传（走事件流呈现），then 的 reject 在已 resolve 后为 no-op。
-		await new Promise<void>((resolve, reject) => {
-			this.host.sessionEngine
-				.prompt(entry.session, text, {
-					// 运行中发送走 followUp 排队（agent 完成后自动投递；steer 打断暂不支持）
-					// SDK 要求 streaming 时必传 streamingBehavior，否则抛错
-					streamingBehavior: "followUp",
-					images: images?.map((image) => ({
-						type: "image" as const,
-						data: image.data,
-						mimeType: image.mimeType,
-					})),
-					preflightResult: (disposition) => {
-						if (disposition === "handled" && receipt.kind === "queued" && sessionFile) {
-							inboxFor(sessionFile).sync([
-								...entry.session.getSteeringMessages(),
-								...entry.session.getFollowUpMessages(),
-							]);
-						}
-						receipt = {
-							kind: disposition === "handled" ? "command" : disposition === "queued" ? "queued" : "agent",
-						};
-						resolve();
-					},
-				})
-				.then(
-					() => resolve(),
-					(err) => reject(err),
-				);
-		});
+		try {
+			await new Promise<void>((resolve, reject) => {
+				this.host.sessionEngine
+					.prompt(entry.session, text, {
+						// 运行中发送走 followUp 排队（agent 完成后自动投递；steer 打断暂不支持）
+						// SDK 要求 streaming 时必传 streamingBehavior，否则抛错
+						streamingBehavior: "followUp",
+						images: images?.map((image) => ({
+							type: "image" as const,
+							data: image.data,
+							mimeType: image.mimeType,
+						})),
+						preflightResult: (disposition) => {
+							if (disposition === "handled" && receipt.kind === "queued" && sessionFile) {
+								inboxFor(sessionFile).sync([
+									...entry.session.getSteeringMessages(),
+									...entry.session.getFollowUpMessages(),
+								]);
+							}
+							receipt = {
+								kind: disposition === "handled" ? "command" : disposition === "queued" ? "queued" : "agent",
+							};
+							resolve();
+						},
+					})
+					.then(
+						() => resolve(),
+						(err) => reject(err),
+					);
+			});
+		} catch (error) {
+			if (inboxAccepted && sessionFile) {
+				try {
+					inboxFor(sessionFile).rollback(text, requestId);
+				} catch (rollbackError) {
+					log.info("durable inbox rollback failed", sessionId, { error: String(rollbackError) });
+				}
+			}
+			throw error;
+		}
 		return receipt;
 	}
 

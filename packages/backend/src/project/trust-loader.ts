@@ -143,6 +143,7 @@ export class ProjectResourceLoader {
 	): Promise<{
 		settingsManager: SettingsManager;
 		resourceLoader: DefaultResourceLoader;
+		eventBus?: EventBus;
 	}> {
 		const agentDir = getAgentDir();
 		const settingsManager = useUtf8WindowsShell(
@@ -181,7 +182,7 @@ export class ProjectResourceLoader {
 			]),
 		});
 		await this.reloadWithTrust(cwd, settingsManager, resourceLoader, options?.askTrust);
-		return { settingsManager, resourceLoader };
+		return { settingsManager, resourceLoader, ...(eventBus ? { eventBus } : {}) };
 	}
 
 	/** 解析项目信任后重载资源（关闭信任检查时直接视为受信任） */

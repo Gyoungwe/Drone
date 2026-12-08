@@ -29,15 +29,21 @@ export class SessionEngine {
 	private modelPromise: Promise<ModelRuntime> | undefined;
 	private localLayaEndpoint: LocalLayaEndpoint | null = null;
 	private localLayaRegisteredKey: string | null = null;
+	private localLayaSyncChain: Promise<void> = Promise.resolve();
 
 	async getModelRuntime(): Promise<ModelRuntime> {
 		if (this.modelRuntime) return this.modelRuntime;
 		if (!this.modelPromise) {
-			this.modelPromise = ModelRuntime.create().then(async (runtime) => {
-				await registerAntigravityAcpProvider(runtime);
-				await this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
-				return runtime;
-			});
+			this.modelPromise = ModelRuntime.create()
+				.then(async (runtime) => {
+					await registerAntigravityAcpProvider(runtime);
+					await this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
+					return runtime;
+				})
+				.catch((error: unknown) => {
+					this.modelPromise = undefined;
+					throw error;
+				});
 		}
 		this.modelRuntime = await this.modelPromise;
 		return this.modelRuntime;
@@ -50,18 +56,26 @@ export class SessionEngine {
 		if (runtime) await this.applyLocalLayaProvider(runtime, endpoint);
 	}
 
-	private async applyLocalLayaProvider(
+	private applyLocalLayaProvider(runtime: ModelRuntime, endpoint: LocalLayaEndpoint | null): Promise<void> {
+		const run = this.localLayaSyncChain
+			.catch(() => undefined)
+			.then(() => this.doApplyLocalLayaProvider(runtime, endpoint));
+		this.localLayaSyncChain = run.catch(() => undefined);
+		return run;
+	}
+
+	private async doApplyLocalLayaProvider(
 		runtime: ModelRuntime,
 		endpoint: LocalLayaEndpoint | null,
 	): Promise<void> {
 		const nextKey = endpoint ? `${endpoint.baseUrl}\0${endpoint.apiKey}\0${endpoint.modelId}` : null;
 		if (nextKey === this.localLayaRegisteredKey) return;
-		this.localLayaRegisteredKey = nextKey;
 		if (!endpoint) {
 			if (runtime.getRegisteredProviderIds().includes(LOCAL_LAYA_PROVIDER)) {
 				runtime.unregisterProvider(LOCAL_LAYA_PROVIDER);
 				await runtime.refresh({ providers: [LOCAL_LAYA_PROVIDER], allowNetwork: false });
 			}
+			this.localLayaRegisteredKey = null;
 			return;
 		}
 		runtime.registerNativeProvider(
@@ -97,6 +111,7 @@ export class SessionEngine {
 			}),
 		);
 		await runtime.refresh({ providers: [LOCAL_LAYA_PROVIDER], allowNetwork: false });
+		this.localLayaRegisteredKey = nextKey;
 	}
 
 	/** Session lifecycle operations stay behind the SDK boundary. */

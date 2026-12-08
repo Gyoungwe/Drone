@@ -227,7 +227,10 @@ export class LocalLayaBridge {
 		this.resetIdleTimer(false);
 		this.inFlight += 1;
 		try {
-			const alive = this.worker && this.worker.exitCode === null && !this.worker.killed ? this.worker : null;
+			const alive =
+				this.worker && this.worker.exitCode === null && this.worker.signalCode === null && !this.worker.killed
+					? this.worker
+					: null;
 			if (!alive && !this.workerStart) {
 				this.workerStart = this.spawnWorker().finally(() => {
 					this.workerStart = null;
@@ -308,7 +311,10 @@ export class LocalLayaBridge {
 		const ms = this.config.requestTimeoutMs ?? 30_000;
 		const timeout = new Error(`Laya worker request timed out after ${ms}ms`);
 		return new Promise((ok, fail) => {
-			const timer = setTimeout(() => this.rejectPending(timeout, (_, key) => key === id), ms);
+			const timer = setTimeout(() => {
+				this.rejectPending(timeout, (_, key) => key === id);
+				if (this.worker === child) void this.stopWorker();
+			}, ms);
 			this.pending.set(id, { child, resolve: ok, reject: fail, timer });
 			child.send({ id, type, payload }, (err) => err && this.rejectPending(err, (_, key) => key === id));
 		});
@@ -342,7 +348,7 @@ export class LocalLayaBridge {
 		if (!child) return;
 		this.config.onStateChange?.("ready-idle");
 		this.rejectPending(new Error("Laya worker stopped"), (p) => p.child === child);
-		if (child.exitCode !== null) return;
+		if (child.exitCode !== null || child.signalCode !== null) return;
 		await new Promise<void>((done) => {
 			const killTimer = setTimeout(() => done(void child.kill("SIGKILL")), 3_000);
 			child.once("exit", () => done(void clearTimeout(killTimer)));
