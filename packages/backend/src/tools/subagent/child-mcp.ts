@@ -22,7 +22,7 @@ function normalizeNames(values: readonly string[] | undefined): string[] {
 }
 
 /** Extract `mcpServers` string list from a bot Markdown definition file's YAML frontmatter. */
-export function parseBotMcpServers(sourcePath: string | undefined): string[] {
+function parseBotMcpServers(sourcePath: string | undefined): string[] {
 	if (!sourcePath || !existsSync(sourcePath)) return [];
 	try {
 		const { frontmatter } = parseFrontmatter<{ mcpServers?: unknown }>(readFileSync(sourcePath, "utf8"));

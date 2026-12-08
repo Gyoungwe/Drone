@@ -135,7 +135,7 @@ export interface SpawnBotChildDeps {
 }
 
 /** Root directory for persisted subagent sessions (isolated from primary session list). */
-export function subagentSessionsRoot(agentDir: string = getAgentDir()): string {
+function subagentSessionsRoot(agentDir: string = getAgentDir()): string {
 	return join(agentDir, "sessions-subagents");
 }
 

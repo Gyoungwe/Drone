@@ -76,7 +76,7 @@ export function findDanglingToolCalls(branch: EntryLike[]): ToolCallBlock[] {
 	return calls.filter((call) => !answered.has(call.id));
 }
 
-export function classifyInterrupted(
+function classifyInterrupted(
 	calls: ToolCallBlock[],
 	intents: Map<string, StartedTool>,
 	replayPolicy: (toolName: string) => ToolReplayPolicy,
@@ -96,7 +96,7 @@ export function classifyInterrupted(
 	});
 }
 
-export function interruptedResultText(call: InterruptedToolCall): string {
+function interruptedResultText(call: InterruptedToolCall): string {
 	const head = !call.started
 		? `[Drone] 工具 ${call.toolName} 在进程退出前尚未开始执行，没有产生任何效果。\nTool ${call.toolName} was not started before the process exited.`
 		: call.replay === "safe"

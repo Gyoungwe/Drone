@@ -8,11 +8,11 @@ import {
 	runAttemptId,
 } from "@drone/shared";
 
-export function newRunAttemptId(): RunAttemptId {
+function newRunAttemptId(): RunAttemptId {
 	return runAttemptId(`run:${randomUUID()}`);
 }
 
-export function newEventId(): CausalId {
+function newEventId(): CausalId {
 	return causalId(`event:${randomUUID()}`, "Event ID");
 }
 

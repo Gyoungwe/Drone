@@ -3,7 +3,6 @@ import type {
 	ContextSegmentText,
 	ContextUsageInfo,
 	ImageInput,
-	PermissionRequest,
 	PromptReceipt,
 	SessionStats,
 } from "@drone/shared";
@@ -17,7 +16,6 @@ import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
-import type { ApprovalService } from "./approvals";
 
 const log = createLogger("backend");
 
@@ -27,7 +25,6 @@ export interface SessionControlHost {
 	readonly modelWait: ModelWaitMonitor;
 	readonly eventRates: EventRateTracker;
 	readonly registry: SessionRegistry;
-	readonly approvals: ApprovalService;
 	readonly contextInjections: ContextInjections;
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
@@ -250,12 +247,6 @@ export class SessionControlService {
 			streaming: session.isStreaming,
 			compacting: session.isCompacting,
 		}));
-	}
-
-	/** 全部未决权限请求快照（含 requestId）。 */
-	/** @deprecated 通过 BackendServices.approvals.listPending 使用。 */
-	getPendingPermissionRequests(): PermissionRequest[] {
-		return this.host.approvals.listPending();
 	}
 
 	/** 当前模型上下文使用情况；刚压缩后 tokens 未知（null），会话无模型时 percent 为 null */

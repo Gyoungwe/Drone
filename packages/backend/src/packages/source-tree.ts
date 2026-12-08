@@ -9,8 +9,8 @@ import { promisify } from "node:util";
  * source tree with caps and confined symlinks, and hash the copy. Nothing here runs package code.
  */
 const execFile = promisify(execFileCallback);
-export const MAX_SOURCE_FILES = 20_000;
-export const MAX_SOURCE_BYTES = 256 * 1024 * 1024;
+const MAX_SOURCE_FILES = 20_000;
+const MAX_SOURCE_BYTES = 256 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 120_000;
 const SINGLE_FILE_EXTENSIONS = new Set([".ts", ".js", ".mjs", ".mts"]);
 

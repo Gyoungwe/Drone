@@ -1,4 +1,11 @@
 import { gunzipSync } from "node:zlib";
+import {
+	isZeroTarBlock,
+	nextTarBlockOffset,
+	readTarString,
+	TAR_BLOCK_SIZE,
+	verifyTarHeaderChecksum,
+} from "../tar-ustar";
 
 const EXPANDED_LIMIT = 256 * 1024 * 1024;
 const PACKAGE_JSON = "package/package.json";
@@ -7,33 +14,27 @@ const PLUGIN_MANIFEST = "package/plugin.manifest.json";
 /** The two manifests a first-party archive is judged by; each may appear at most once. */
 export type ArchiveManifests = { packageJson?: unknown; pluginManifest?: unknown };
 
-function tarField(header: Buffer, start: number, end: number): string {
-	return header.toString("utf8", start, end).split("\0", 1)[0] ?? "";
-}
-
 /** Read `package.json` and `plugin.manifest.json` from an npm pack archive; malformed archives throw. */
 export function archiveManifests(bytes: Buffer): ArchiveManifests {
 	const tar = gunzipSync(bytes, { maxOutputLength: EXPANDED_LIMIT });
 	const found = new Map<string, unknown>();
-	for (let offset = 0; offset + 512 <= tar.length; ) {
-		const header = tar.subarray(offset, offset + 512);
-		if (header.every((byte) => byte === 0)) break;
-		const checksum = header.reduce((sum, byte, index) => sum + (index < 148 || index >= 156 ? byte : 32), 0);
-		if (checksum !== Number.parseInt(tarField(header, 148, 156).trim(), 8))
-			throw new Error("Invalid release archive header checksum");
-		const sizeField = tarField(header, 124, 136).trim();
+	for (let offset = 0; offset + TAR_BLOCK_SIZE <= tar.length; ) {
+		if (isZeroTarBlock(tar, offset)) break;
+		const header = tar.subarray(offset, offset + TAR_BLOCK_SIZE);
+		if (!verifyTarHeaderChecksum(header)) throw new Error("Invalid release archive header checksum");
+		const sizeField = readTarString(header, 124, 12).trim();
 		if (!/^[0-7]+$/u.test(sizeField)) throw new Error("Invalid release archive header");
 		const size = Number.parseInt(sizeField, 8);
-		const start = offset + 512;
+		const start = offset + TAR_BLOCK_SIZE;
 		const end = start + size;
 		if (end > tar.length) throw new Error("Truncated release archive entry");
-		const name = tarField(header, 0, 100);
-		if ((name === PACKAGE_JSON || name === PLUGIN_MANIFEST) && !tarField(header, 345, 500)) {
+		const name = readTarString(header, 0, 100);
+		if ((name === PACKAGE_JSON || name === PLUGIN_MANIFEST) && !readTarString(header, 345, 155)) {
 			if (found.has(name) || (header[156] !== 0 && header[156] !== 48))
 				throw new Error("Ambiguous release archive manifest");
 			found.set(name, JSON.parse(tar.toString("utf8", start, end)));
 		}
-		offset = start + Math.ceil(size / 512) * 512;
+		offset = nextTarBlockOffset(start, size);
 	}
 	return { packageJson: found.get(PACKAGE_JSON), pluginManifest: found.get(PLUGIN_MANIFEST) };
 }

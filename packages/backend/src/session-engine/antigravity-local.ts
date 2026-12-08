@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -87,7 +86,7 @@ export function readPiSdkVersion(): string {
 	return PI_SDK_VERSION;
 }
 
-export function hasNonEmptyRefreshToken(filePath: string): boolean {
+function hasNonEmptyRefreshToken(filePath: string): boolean {
 	const parsed = readSmallJson(filePath);
 	return typeof parsed?.refresh_token === "string" && parsed.refresh_token.trim().length > 0;
 }
@@ -119,25 +118,6 @@ export function resolveLocalAgyBinary(
 		[env.AGY_BIN?.trim() ?? "", join(homeDir, ".local", "bin", win ? "agy.exe" : "agy")],
 		env,
 	);
-}
-
-export function hasLocalCliLoginSync(
-	options: Pick<AntigravityLocalOptions, "homeDir" | "platform"> = {},
-): boolean {
-	const homeDir = options.homeDir ?? homedir();
-	const geminiDir = join(homeDir, ".gemini");
-	if (!existsSync(geminiDir)) return false;
-	if (hasNonEmptyRefreshToken(join(geminiDir, "oauth_creds.json"))) return true;
-	if ((options.platform ?? process.platform) !== "darwin") return false;
-	try {
-		execFileSync(SECURITY_CLI, ["find-generic-password", "-s", "gemini", "-a", "antigravity"], {
-			timeout: 3_000,
-			stdio: "ignore",
-		});
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 export function ensureAntigravityAcpConfig(

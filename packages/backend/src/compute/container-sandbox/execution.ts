@@ -96,7 +96,7 @@ export async function detectContainerRuntime(
 	return undefined;
 }
 
-export function projectRunsPath(projectRoot: string, runDirectory: string): string {
+function projectRunsPath(projectRoot: string, runDirectory: string): string {
 	if (
 		isAbsolute(runDirectory) ||
 		runDirectory.includes("\u0000") ||
@@ -117,7 +117,7 @@ export function projectRunsPath(projectRoot: string, runDirectory: string): stri
 	return candidate;
 }
 
-export function imageFor(options: ContainerSandboxOptions, language: SandboxLanguage): string {
+function imageFor(options: ContainerSandboxOptions, language: SandboxLanguage): string {
 	const image =
 		language === "python"
 			? (options.pythonImage ?? DEFAULT_IMAGES.python)

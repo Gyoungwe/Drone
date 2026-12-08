@@ -8,20 +8,20 @@ import type { EventBus } from "./host-events";
 export const PDF_RENDER_TOPIC = "pi-research:render-pdf-pages";
 export const PDF_RENDER_BRAND = Symbol.for("@gyoungwe/pi-research/render-pdf-pages@1");
 
-export const PDF_RENDER_MAX_PAGES = 4;
-export const PDF_RENDER_MIN_DPI = 72;
-export const PDF_RENDER_MAX_DPI = 220;
-export const PDF_RENDER_DEFAULT_DPI = 150;
-export const PDF_RENDER_MIN_EDGE_PX = 512;
-export const PDF_RENDER_MAX_EDGE_PX = 2048;
-export const PDF_RENDER_DEFAULT_EDGE_PX = 1568;
-export const PDF_RENDER_MIN_QUALITY = 0.5;
-export const PDF_RENDER_MAX_QUALITY = 0.95;
-export const PDF_RENDER_DEFAULT_QUALITY = 0.85;
+const PDF_RENDER_MAX_PAGES = 4;
+const PDF_RENDER_MIN_DPI = 72;
+const PDF_RENDER_MAX_DPI = 220;
+const PDF_RENDER_DEFAULT_DPI = 150;
+const PDF_RENDER_MIN_EDGE_PX = 512;
+const PDF_RENDER_MAX_EDGE_PX = 2048;
+const PDF_RENDER_DEFAULT_EDGE_PX = 1568;
+const PDF_RENDER_MIN_QUALITY = 0.5;
+const PDF_RENDER_MAX_QUALITY = 0.95;
+const PDF_RENDER_DEFAULT_QUALITY = 0.85;
 export const PDF_RENDER_MAX_PAGE_BYTES = 4 * 1024 * 1024;
-export const PDF_RENDER_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
-export const PDF_RENDER_MAX_INPUT_BYTES = 100 * 1024 * 1024;
-export const PDF_RENDER_TIMEOUT_MS = 25_000;
+const PDF_RENDER_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
+const PDF_RENDER_MAX_INPUT_BYTES = 100 * 1024 * 1024;
+const PDF_RENDER_TIMEOUT_MS = 25_000;
 
 export interface PdfPageRenderRequest {
 	readonly v: 1;

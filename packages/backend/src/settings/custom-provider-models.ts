@@ -1,9 +1,5 @@
 import type { CustomProviderInput, CustomProviderModelInput } from "@drone/shared";
-
-type JsonObject = Record<string, unknown>;
-
-const isObject = (value: unknown): value is JsonObject =>
-	Boolean(value) && typeof value === "object" && !Array.isArray(value);
+import { isPlainObject as isObject, type JsonObject } from "./json-record";
 
 function existingModelsById(entry: JsonObject | undefined): Map<string, JsonObject> {
 	const map = new Map<string, JsonObject>();

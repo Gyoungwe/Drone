@@ -26,8 +26,8 @@ import type { PiBotsDefinition } from "../extensions/pi-bots-store";
 import type { ModelSettingsServicePort } from "../settings/models";
 import { mapBotSummary, mapHandoffRecord, mapRunRecord } from "./bots-mappers";
 
-export const BOT_ID_RESERVED = "bot-id-reserved";
-export const BOT_MAIN_CANNOT_DISABLE = "bot-main-cannot-disable";
+const BOT_ID_RESERVED = "bot-id-reserved";
+const BOT_MAIN_CANNOT_DISABLE = "bot-main-cannot-disable";
 
 export interface HandoffServicePort {
 	get(runId: string): Promise<HandoffRecord | null>;

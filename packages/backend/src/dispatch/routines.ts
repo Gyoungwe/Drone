@@ -69,7 +69,7 @@ export function nextDue(entry: BotScheduleEntry, after: number, timezone?: strin
 }
 
 /** 到点算「准时」的宽限：计时器晚到这么久以内照常起；更晚的算错过。 */
-export const ON_TIME_GRACE_MS = 5 * 60 * 1000;
+const ON_TIME_GRACE_MS = 5 * 60 * 1000;
 
 export interface RoutinePlan {
 	/** 准时的那次（照常起）。 */

@@ -4,6 +4,8 @@
  * provider connectivity probes.
  */
 
+import { isPlainObject as isRecord } from "./json-record";
+
 const EXECUTOR_ERROR_RE = /^⚠\s*(?:agent executor error|error)\s*:(?:\s*([\s\S]*))?$/iu;
 
 export interface AssistantProbeMessageLike {
@@ -51,9 +53,6 @@ export interface DisableThinkingStreamOptions {
 	reasoning: undefined;
 	onPayload: (payload: unknown, model?: unknown) => unknown;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 const LOCAL_OPENAI_PROVIDER_RE = /^(?:strata|ollama|local|lmstudio|vllm|llamacpp)$/i;
 const PRIVATE_HOST_RE =
