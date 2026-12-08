@@ -2,6 +2,7 @@ import { literatureRecoverySummary, summarizeToolArgs } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import type { UIToolCall } from "../../stores/transcript";
 import { ExpandArrowIcon } from "../icons";
+import { observeResize } from "./shared-resize-observer";
 
 /** 折叠态摘要（shared summarizeToolArgs：命令/路径/URL/目标优先，未知工具也不再吐 JSON）；插件 host-api 继续以此名暴露 */
 export const summarizeArgs = summarizeToolArgs;
@@ -42,9 +43,7 @@ export function ToolCallCard({ tool }: { tool: UIToolCall }) {
 		check();
 		const row = rowRef.current;
 		if (!row) return;
-		const ro = new ResizeObserver(check);
-		ro.observe(row);
-		return () => ro.disconnect();
+		return observeResize(row, check);
 	}, [summary]);
 
 	// running 时工具名加高光扫过动画（与 MetaGroup 状态行同款光带渐变）

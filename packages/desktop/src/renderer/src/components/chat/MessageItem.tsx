@@ -4,8 +4,9 @@ import { useT } from "../../i18n";
 import type { UIMessage } from "../../stores/transcript";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
 import { AssistantMessage } from "./AssistantMessage";
+import { DeferredMediaImage } from "./DeferredMediaImage";
 import { ErrorNote } from "./ErrorNote";
-import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
+import { ImagePreviewOverlay } from "./ImagePreview";
 import { CopyButton, ForkButton } from "./message-actions";
 import { SystemMessage } from "./SystemMessage";
 import { UserMessage } from "./UserMessage";
@@ -33,7 +34,7 @@ function ImageGalleryMessage({ images }: { images: Extract<UIMessage, { kind: "i
 						className="overflow-hidden rounded-xl border border-border"
 						onClick={() => setPreviewIndex(index)}
 					>
-						<img src={imageSrc(image)} alt={t("message.image")} className={sizeClass} />
+						<DeferredMediaImage image={image} alt={t("message.image")} className={sizeClass} />
 					</button>
 				))}
 			</div>

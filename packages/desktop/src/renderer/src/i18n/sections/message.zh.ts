@@ -8,6 +8,12 @@ export const zhMessage = {
 	fork: "从此处分叉",
 	skillInvocation: "技能 · {name}",
 	scrollToBottom: "回到底部",
+	loadOlder: "加载更早消息（还有 {count} 条）",
+	minimap: {
+		navLabel: "会话轮次导航",
+		turnLabel: "第 {n} 轮",
+		emptyPrompt: "（无文本提问）",
+	},
 	thinking: "思考过程",
 	assistant: "助手",
 	stepsSummary: "{count} 步",

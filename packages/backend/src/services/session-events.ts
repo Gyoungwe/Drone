@@ -7,6 +7,7 @@ import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
+import { getAgentDir } from "../session-engine/engine";
 import { createEventPipeline, type Stage } from "../session-engine/event-pipeline";
 import { globalToolManifest, type ToolManifest } from "../tools/manifest";
 
@@ -63,7 +64,7 @@ export class SessionEventService {
 					hostActivity: { text: activity.text, phase: activity.phase },
 				};
 		}
-		event = slimBulkyEvent(event);
+		event = slimBulkyEvent(event, getAgentDir());
 		const stages: Stage<SessionEvent, string>[] = [
 			{
 				name: "stream-guard",

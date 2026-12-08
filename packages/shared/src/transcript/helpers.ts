@@ -104,14 +104,25 @@ export function extractExecutionDelta(partialResult: unknown): string | null {
 	return null;
 }
 
-/** show_image 工具结果 → 待发图片（兼容旧单图 details.image；结构不符返回 null） */
+/** show_image 工具结果 → 待发图片（兼容旧单图 details.image 与外置媒体引用 mediaId；结构不符返回 null） */
 export function extractShowImage(result: unknown): { images: ImageInput[]; paths: string[] } | null {
 	const details = (result as { details?: unknown } | null | undefined)?.details;
 	const d = details as { paths?: unknown; images?: unknown; path?: unknown; image?: unknown } | undefined;
 	const toImage = (raw: unknown): ImageInput | null => {
-		const img = raw as { data?: unknown; mimeType?: unknown } | undefined;
-		if (typeof img?.data !== "string" || typeof img?.mimeType !== "string") return null;
-		return { data: img.data, mimeType: img.mimeType };
+		const img = raw as
+			| { data?: unknown; mimeType?: unknown; mediaId?: unknown; width?: unknown; height?: unknown }
+			| undefined;
+		if (typeof img?.mimeType !== "string") return null;
+		const hasData = typeof img.data === "string" && img.data.length > 0;
+		const hasMediaId = typeof img.mediaId === "string" && img.mediaId.length > 0;
+		if (!hasData && !hasMediaId) return null;
+		return {
+			data: typeof img.data === "string" ? img.data : "",
+			mimeType: img.mimeType,
+			...(hasMediaId ? { mediaId: img.mediaId as string } : {}),
+			...(typeof img.width === "number" && img.width > 0 ? { width: img.width } : {}),
+			...(typeof img.height === "number" && img.height > 0 ? { height: img.height } : {}),
+		};
 	};
 	const toPaths = (raw: unknown): string[] =>
 		Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : [];

@@ -47,7 +47,7 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/chat-rows.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/ErrorNote.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/InlineAskCard.tsx": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/MessageList.tsx": 2,
+	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/MessageList.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/MetaGroup.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/SelectionToolbar.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/turn-files.test.ts": 1,

@@ -164,10 +164,22 @@ export interface AvailableModel {
 	imageInput?: boolean;
 }
 
-/** 随消息附带的图片（pi ImageContent；data 为纯 base64，不含 data URL 前缀） */
+/** 外置展示型大图侧车只读协议名（文件存于 `<agentDir>/drone/session-media/`） */
+export const SESSION_MEDIA_PROTOCOL = "drone-media";
+
+/** 外置展示型大图侧车文件名白名单（严格 64 位小写 SHA-256 + 允许图片扩展名） */
+export const SESSION_MEDIA_FILENAME_RE = /^[0-9a-f]{64}\.(?:png|jpe?g|webp|gif)$/;
+
+/** 随消息附带的图片（pi ImageContent；data 为纯 base64，不含 data URL 前缀；展示型大图外置时 data 为空串并携带 mediaId） */
 export interface ImageInput {
 	data: string;
 	mimeType: string;
+	/** 外置媒体侧车文件名（`<sha256>.<ext>`，仅展示型工具输出图使用） */
+	mediaId?: string;
+	/** 可选原始像素宽度（用于离屏等宽高比占位，防止回滚 CLS） */
+	width?: number;
+	/** 可选原始像素高度（用于离屏等宽高比占位，防止回滚 CLS） */
+	height?: number;
 }
 
 /** 斜杠命令来源 */

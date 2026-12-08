@@ -1,14 +1,11 @@
 import {
 	buildChatRows,
-	type ChatRow,
-	DELIVER_TOOL,
 	type DeliveredFile,
 	deriveRunInspectors,
 	deriveTurnTimings,
 	deriveTurnUsage,
 	groupProcessRows,
 	type ProcessSegment,
-	parseDeliveryArgs,
 	type TurnTiming,
 	type UsageDisplayTotal,
 } from "@drone/shared";
@@ -16,13 +13,17 @@ import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } fr
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
+import { V2Button } from "../../v2/primitives";
 import type { ConfirmTrash } from "../ui/file-menu";
-import { MessageItem } from "./MessageItem";
-import { MetaGroup } from "./MetaGroup";
 import { ModelWaitNote } from "./ModelWaitNote";
+import { buildTurnTimingByMessageId, renderChatRow } from "./message-row-renderer";
+import { shouldDeferRowRendering } from "./message-window";
 import { RetryNote } from "./RetryNote";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { SessionMinimap } from "./SessionMinimap";
+import { observeResize } from "./shared-resize-observer";
 import { deriveTurnDisplayMeta } from "./turn-meta";
+import { useMessageWindow } from "./use-message-window";
 
 /** 距底 ≤ 此值视为「在底部」，自动恢复跟随 */
 const BOTTOM_THRESHOLD = 48;
@@ -89,17 +90,20 @@ export function MessageList({
 		}
 	}, []);
 
-	// 尺寸变化（流式追加、图片加载、窗口缩放）→ 跟随中保持贴底
+	// 尺寸变化（流式追加、图片加载、窗口缩放）→ 经单一共享 ResizeObserver 保持贴底
 	useEffect(() => {
 		const scroll = scrollRef.current;
 		const content = contentRef.current;
 		if (!scroll || !content) return;
-		const observer = new ResizeObserver(() => {
+		const onResize = () => {
 			if (followingRef.current) pinToBottom();
-		});
-		observer.observe(content);
-		observer.observe(scroll);
-		return () => observer.disconnect();
+		};
+		const unobserveContent = observeResize(content, onResize);
+		const unobserveScroll = observeResize(scroll, onResize);
+		return () => {
+			unobserveContent();
+			unobserveScroll();
+		};
 	}, [pinToBottom]);
 
 	// Find the latest user even when React batches it with the first assistant update.
@@ -157,21 +161,10 @@ export function MessageList({
 		() => deriveTurnTimings(transcript.messages, transcript.runEndedAt),
 		[transcript.messages, transcript.runEndedAt],
 	);
-	const turnTimingByMessageId = useMemo(() => {
-		const map = new Map<string, (typeof turnTimings)[number]>();
-		let turnIndex = -1;
-		for (const message of transcript.messages) {
-			if (message.kind === "user") {
-				turnIndex += 1;
-				continue;
-			}
-			if (message.kind === "assistant") {
-				const timing = turnTimings[turnIndex];
-				if (timing) map.set(message.id, timing);
-			}
-		}
-		return map;
-	}, [transcript.messages, turnTimings]);
+	const turnTimingByMessageId = useMemo(
+		() => buildTurnTimingByMessageId(transcript.messages, turnTimings),
+		[transcript.messages, turnTimings],
+	);
 	const turnMetaByIndex = useMemo(() => deriveTurnDisplayMeta(transcript.messages), [transcript.messages]);
 	const turnBaselineRef = useRef({ sid: activeSessionId, count: 0 });
 	if (turnBaselineRef.current.sid !== activeSessionId) {
@@ -192,111 +185,81 @@ export function MessageList({
 		[transcript, activeSessionId, turnTimings, enteringTurn],
 	);
 
-	// 行 → JSX：过程行（阶段说明 / 折叠工具组）先由 shared groupProcessRows 折成过程块，
-	// 消息流只留结论；块内子行仍按原规则渲染（MetaGroup 的实时行为不变）。
-	const renderRow = (row: ChatRow): React.ReactNode => {
-		if (row.kind === "turnDiff") {
-			const turnIndex = row.timing?.turnIndex ?? row.changes?.turnIndex ?? -1;
-			return (
-				<div key={row.key}>
-					{renderTurnFooter({
-						turnIndex,
-						timing: row.timing,
-						usage: turnIndex >= 0 ? turnUsages[turnIndex] : undefined,
-						running: row.running,
-						replyText: turnIndex >= 0 ? turnMetaByIndex.replies.get(turnIndex) : undefined,
-					})}
-				</div>
-			);
-		}
-		if (row.kind === "metaGroup") {
-			const delivered = row.items.flatMap((item) =>
-				item.tools
-					.filter((tool) => tool.name === DELIVER_TOOL && tool.state === "done")
-					.flatMap((tool) => parseDeliveryArgs(tool.args)),
-			);
-			if (delivered.length)
-				return (
-					<div key={row.key}>
-						<MetaGroup
-							items={row.items}
-							working={row.working}
-							endImmediately={row.endImmediately}
-							subagentCount={row.subagentCount}
-							statusText={row.statusText}
-						/>
-						{renderDeliveries(delivered, activeSessionId ? String(activeSessionId) : null)}
-					</div>
-				);
-			return (
-				<MetaGroup
-					key={row.key}
-					items={row.items}
-					working={row.working}
-					endImmediately={row.endImmediately}
-					subagentCount={row.subagentCount}
-					statusText={row.statusText}
-				/>
-			);
-		}
-		if (row.kind === "streamingSubagents") {
-			return null;
-		}
-		const custom = renderMessage?.(row.message);
-		if (custom !== undefined) return <div key={row.key}>{custom}</div>;
-		return (
-			<MessageItem
-				key={row.key}
-				message={row.message}
-				metaInGroup={row.metaInGroup}
-				showActions={row.showActions}
-				showCopyAction={showCopyAction}
-				streaming={row.streaming}
-				sessionId={activeSessionId}
-				turnTiming={
-					row.message.kind === "assistant"
-						? row.streaming
-							? turnTimings.at(-1)
-							: turnTimingByMessageId.get(row.message.id)
-						: undefined
-				}
-				turnStepCount={
-					row.message.kind === "assistant"
-						? (() => {
-								const timing = row.streaming ? turnTimings.at(-1) : turnTimingByMessageId.get(row.message.id);
-								const count = timing ? turnInspectors[timing.turnIndex]?.tools.length : 0;
-								return count ? count : undefined;
-							})()
-						: undefined
-				}
-				turnArtifactCount={
-					row.message.kind === "assistant"
-						? (() => {
-								const timing = row.streaming ? turnTimings.at(-1) : turnTimingByMessageId.get(row.message.id);
-								return timing ? (turnMetaByIndex.artifactCounts.get(timing.turnIndex) ?? 0) : 0;
-							})()
-						: undefined
-				}
-			/>
-		);
+	const rowRenderCtx = {
+		activeSessionId,
+		showCopyAction,
+		turnUsages,
+		turnInspectors,
+		turnTimings,
+		turnTimingByMessageId,
+		turnMetaByIndex,
+		renderMessage,
+		renderDeliveries,
+		renderTurnFooter,
 	};
 	const grouped = useMemo(() => groupProcessRows(rows), [rows]);
-	const items: React.ReactNode[] = grouped.map((row) =>
-		row.kind === "process" ? <div key={row.key}>{renderProcess(row)}</div> : renderRow(row),
-	);
+	const syncScrollRefs = useCallback((scrollTop: number, scrollHeight: number) => {
+		lastScrollTopRef.current = scrollTop;
+		lastScrollHeightRef.current = scrollHeight;
+	}, []);
+	const releaseFollow = useCallback(() => updateFollowing(false), [updateFollowing]);
+	const {
+		visibleRows,
+		hiddenCount,
+		turns,
+		turnIndexByRowKey,
+		activeTurnIndex,
+		loadOlder,
+		handleWindowScroll,
+		jumpToTurn,
+	} = useMessageWindow({
+		sessionId: activeSessionId,
+		grouped,
+		scrollRef,
+		onReleaseFollow: releaseFollow,
+		onSyncScrollRefs: syncScrollRefs,
+	});
+
+	const items: React.ReactNode[] = visibleRows.map((row, idx) => {
+		const content = row.kind === "process" ? renderProcess(row) : renderChatRow(row, rowRenderCtx);
+		const turnIndex = turnIndexByRowKey.get(row.key);
+		const defer = shouldDeferRowRendering(idx, visibleRows.length);
+		return (
+			<div
+				key={row.key}
+				data-chat-row-key={row.key}
+				data-chat-turn-index={turnIndex}
+				className={defer ? "chat-row-deferred" : undefined}
+			>
+				{content}
+			</div>
+		);
+	});
+
+	const handleScrollWithWindow = () => {
+		handleScroll();
+		handleWindowScroll();
+	};
 
 	return (
-		<div className="relative h-full">
+		<div className="chat-stream-shell relative h-full">
 			{/* overflow-x-hidden：任何行内容异常超宽都只裁剪，不产生页面级横向滚动条 */}
 			{/* scrollbar-gutter:stable：永久保留滚动条槽位——展开折叠组跨过溢出阈值时滚动条出现/消失
 			    会挤掉布局宽度，导致居中列（mx-auto max-w-760）整体左右横移；悬浮滚动条模式下无副作用 */}
 			<div
 				ref={scrollRef}
-				onScroll={handleScroll}
+				onScroll={handleScrollWithWindow}
 				onClickCapture={handleSummaryToggle}
 				className="chat-scrollbar relative z-10 h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
 			>
 				<div ref={contentRef} className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 pt-5 pb-10">
+					{hiddenCount > 0 && (
+						<div className="flex justify-center pb-1">
+							<V2Button variant="ghost" size="xs" data-testid="load-older-messages" onClick={loadOlder}>
+								{t("message.loadOlder", { count: hiddenCount })}
+							</V2Button>
+						</div>
+					)}
 					{items}
 					{transcript.retrying && <RetryNote info={transcript.retrying} />}
 					{transcript.modelWait && activeSessionId && (
@@ -304,6 +267,7 @@ export function MessageList({
 					)}
 				</div>
 			</div>
+			<SessionMinimap turns={turns} activeTurnIndex={activeTurnIndex} onSelectTurn={jumpToTurn} />
 			{/* 选中文字浮出菜单：定位在滚动容器内以便判断选区归属（fixed 定位不受父级影响） */}
 			<SelectionToolbar containerRef={scrollRef} />
 			{!following && (

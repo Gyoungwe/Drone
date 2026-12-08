@@ -497,4 +497,18 @@
 - **设置页本地 Laya 热身运行态即时刷新（`v2/settings/{DecisionModelSection.tsx,LocalLayaFields.tsx}`、`i18n/sections/settings-provider-models.{zh,en}.ts`）**：
   - `localStatusRunning` 文案升级为「已安装 · 运行中（空闲 5 分钟自动释放）」/ `Installed · Running (auto-exits after 5 min idle)`；`DecisionModelSection` 在本地 Laya 热身测试成功后立即拉取最新 `localLaya` 状态，并与 `onLocalLayaProgress` 实时推送协同刷新。
 
+## 长科研会话性能三件套（T897 Wave B2 / #331）
+
+- **40 行挂载窗口与单一共享 `ResizeObserver`（`components/chat/{message-window.ts,use-message-window.ts,shared-resize-observer.ts,MessageList.tsx,ToolCallCard.tsx,StreamingMarquee.tsx}`）**：
+  - `MessageList` 经 `useMessageWindow` 默认仅挂载最近 `INITIAL_MOUNT_ROWS = 40` 行；向上滚近顶部（`< 240px`）或点击顶部 `<V2Button variant="ghost" size="xs" data-testid="load-older-messages">` 按 `+40` 行增量补载，并通过 `scrollHeight` 增量补偿精确保持滚动锚点不跳动；切换会话自动重置窗口。
+  - 非首屏历史行施加 `.chat-row-deferred`（`content-visibility: auto` + `contain-intrinsic-size: auto none auto 120px`），末尾首屏行（`DEFERRED_TAIL_SKIP_ROWS = 6`）不施加以避免延迟首帧。
+  - `observeResize(element, callback)` 提供模块级唯一惰性 `ResizeObserver`（同帧 `requestAnimationFrame` 合并派发、无监听者自动断开），统一承载 `MessageList`、`ToolCallCard`、`StreamingMarquee` 尺寸测量。
+- **对话区右侧轻量会话 Minimap（`components/chat/{SessionMinimap.tsx,session-minimap.css}`）**：
+  - `<SessionMinimap turns activeTurnIndex onSelectTurn />`：仅当用户提问轮次 `>= 3` 时显示，每轮一条极简细线刻度（遵循 Quiet Monochrome v2 语义 Token）；悬停或聚焦显示轮次序号与纯文本首行摘要，支持点击/拖拽定位（若目标轮次在 40 行窗口外，先调用 `expandWindowToIncludeRow` 拉起历史再对齐定位）与 `Alt+ArrowUp` / `Alt+ArrowDown` 键盘切轮（输入框聚焦时不拦截）；窄桌面窗（`< 960px` / `@container chat-stream (max-width: 820px)`）与移动端自动隐藏。
+- **展示型大图外置媒体侧车与按需解码（`backend/src/session/session-media.ts`、`desktop/src/main/session-media-protocol.ts`、`components/chat/{DeferredMediaImage.tsx,ImagePreview.tsx,MessageItem.tsx}`）**：
+  - `externalizeDisplayImage` 仅将 `>= 64 KiB` 的展示型工具输出大图按内容 SHA-256 原子落盘到 `<agentDir>/drone/session-media/<sha256>.<ext>`（目录 `0o700`、文件 `0o600`，绝不写入 `~/.pi/agent/sessions/`，用户附件与模型视觉输入保持原语义不变），并在 `ImageInput` 附带 `mediaId` 与解析出的 `width`/`height`。
+  - 主进程注册只读 `drone-media://media/<sha256>.<ext>` 协议（严格 SHA-256 文件名白名单 + `lstat`/`realpath` 拒绝 symlink 与路径穿越 + `immutable` 强缓存）；前端 `<DeferredMediaImage image alt className? />` 经共享单实例 `IntersectionObserver`（`rootMargin: 300px`）进视口异步解码、离屏保持等宽高比占位（CLS = 0），点击经 `imageSrc` 打开既有 `ImagePreviewOverlay`。
+  - 复用模板：`V2Button`、`ImagePreviewOverlay`（`EditorialSheet` Top Layer）、语义 Token。
+
+
 

@@ -9,6 +9,12 @@ export const enMessage: typeof zhMessage = {
 	fork: "Fork from here",
 	skillInvocation: "Skill · {name}",
 	scrollToBottom: "Back to bottom",
+	loadOlder: "Load earlier messages ({count} more)",
+	minimap: {
+		navLabel: "Conversation turns",
+		turnLabel: "Turn {n}",
+		emptyPrompt: "(No text prompt)",
+	},
 	thinking: "Thinking",
 	assistant: "Assistant",
 	stepsSummary: "{count} steps",

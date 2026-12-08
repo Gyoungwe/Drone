@@ -172,9 +172,10 @@ function readRawMessagesFromContent(content: string): RawMessage[] {
 export function readSessionMessagesFromContent(
 	content: string,
 	project?: RawMessageProjector,
+	options?: ToSessionMessagesOptions,
 ): SessionMessage[] {
 	const raw = readRawMessagesFromContent(content);
-	return toSessionMessages(project ? project(raw) : raw);
+	return toSessionMessages(project ? project(raw) : raw, options);
 }
 
 export function subagentPanelRawMessages(branch: readonly SessionEntry[]): RawMessage[] {
@@ -183,6 +184,8 @@ export function subagentPanelRawMessages(branch: readonly SessionEntry[]): RawMe
 
 export interface ToSessionMessagesOptions {
 	liveSubagentRunIds?: ReadonlySet<string>;
+	/** 若传入，则将 show_image 等展示型工具输出大图落盘至 `<mediaAgentDir>/drone/session-media/` */
+	mediaAgentDir?: string;
 }
 
 /** pi 消息 → 中立 SessionMessage 列表。 */
@@ -228,7 +231,8 @@ export function toSessionMessages(
 		if (raw.role === "user") appendUserMessage(out, raw);
 		else if (raw.role === "assistant") {
 			appendAssistantMessage(out, raw, `response-${responseIndex++}`, toolById, progressByMessage.get(raw));
-		} else if (raw.role === "toolResult") applyToolResult(out, raw, toolById, pairedStatuses);
+		} else if (raw.role === "toolResult")
+			applyToolResult(out, raw, toolById, pairedStatuses, options.mediaAgentDir);
 	}
 	markAbortedPanelRuns(panelRuns, options.liveSubagentRunIds);
 	return out;

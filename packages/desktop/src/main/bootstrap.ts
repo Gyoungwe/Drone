@@ -17,6 +17,7 @@ interface CoreEntryModule {
 
 const BG_PROTOCOL = "pi-bg";
 const HTML_PREVIEW_PROTOCOL = "drone-html";
+const SESSION_MEDIA_PROTOCOL = "drone-media";
 
 // Keep the user-facing app name stable: Electron otherwise derives the macOS About label from the package name.
 app.setName("Drone");
@@ -29,6 +30,7 @@ if (process.platform === "linux") {
 protocol.registerSchemesAsPrivileged([
 	{ scheme: BG_PROTOCOL, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 	{ scheme: HTML_PREVIEW_PROTOCOL, privileges: { standard: true, secure: true } },
+	{ scheme: SESSION_MEDIA_PROTOCOL, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
 function builtinExtensionRoots(): readonly string[] {
