@@ -24,7 +24,7 @@ const CLOSED_MODEL_PATTERNS: readonly RegExp[] = [
 const CLOSED_PROVIDER_PATTERNS: readonly RegExp[] = [/^(?:anthropic|openai|cohere|xai)\//i];
 
 const OPEN_WEIGHTS_PATTERNS: readonly RegExp[] = [
-	/^(?:ollama|local|lmstudio|vllm|llamacpp)\//i,
+	/^(?:ollama|local|lmstudio|vllm|llamacpp|strata)\//i,
 	/(?:^|[/:\-_.\s])(?:deepseek|qwen|gemma|llama|mistral|mixtral|internlm|baichuan|starcoder|codellama|olmo|falcon|rwkv)(?:[0-9]|$|[/:\-_.\s])/i,
 	/(?:^|[/:\-_.\s])(?:phi|yi|glm)-?[0-9]/i,
 ];

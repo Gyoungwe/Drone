@@ -2,12 +2,16 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AVAILABLE_BOT_ROUTES, botDispatchSuggestion, domainToBotRoute } from "../src/router/bot-dispatch.ts";
 import { classifyEntry, type IndexedEntry, needsModelDomain } from "../src/router/classify.ts";
-import { DOMAINS } from "../src/router/domains.ts";
+import { DOMAIN_IDS, DOMAINS } from "../src/router/domains.ts";
 import type { CapabilityEntry } from "../src/router/entries.ts";
+import { expandDomains } from "../src/router/expand.ts";
 import { namedSkills, ruleHint } from "../src/router/hint.ts";
+import { LOCAL_RECALL_TIMEOUT_MS, RECALL_TIMEOUT_MS, runPreTurnRecall } from "../src/router/recall-hooks.ts";
 import {
 	DOMAIN_TOKEN_BUDGET,
 	directoryDescription,
@@ -211,5 +215,162 @@ describe("index upkeep polling", () => {
 			/\bfs\.watch\(|\bwatch\(\s*[^)]*recursive|chokidar|from "node:fs\/promises".*\bwatch\b/,
 		);
 		expect(source).not.toMatch(/import\s*\{[^}]*\bwatch\b[^}]*\}\s*from\s*"node:fs"/);
+	});
+});
+
+describe("bot dispatch routing (P0-4)", () => {
+	it("routes single-cell-omics to differential-expression and genomics to evidence-flywheel", () => {
+		expect(domainToBotRoute(["single-cell-omics"])).toBe("analysis/differential-expression");
+		expect(domainToBotRoute(["genomics"])).toBe("analysis/evidence-flywheel");
+		expect(domainToBotRoute(["genomics"])).not.toBe("analysis/differential-expression");
+		expect(domainToBotRoute(["literature-web"])).toBe("literature/literature-quick-check");
+		expect(domainToBotRoute(["knowledge-base"])).toBe("knowledge/knowledge-search-check");
+		expect(domainToBotRoute(["writing-review"])).toBe("review/result-review");
+		expect(botDispatchSuggestion(["single-cell-omics"], 0.9)).toContain(
+			"analysis bot with playbook differential-expression",
+		);
+		expect(botDispatchSuggestion(["genomics"], 0.9)).toContain(
+			"analysis bot with playbook evidence-flywheel",
+		);
+	});
+	it("maps every routed playbook to a real harness skill and returns none for unmapped domains", () => {
+		const skillsRoot = join(import.meta.dirname, "..", "skills");
+		for (const route of AVAILABLE_BOT_ROUTES.split(", ")) {
+			const [, playbook] = route.split("/");
+			expect(playbook).toBeTruthy();
+			expect(existsSync(join(skillsRoot, playbook ?? "", "SKILL.md"))).toBe(true);
+		}
+		const mapped = new Set([
+			"literature-web",
+			"knowledge-base",
+			"single-cell-omics",
+			"genomics",
+			"writing-review",
+		]);
+		for (const domainId of DOMAIN_IDS) {
+			if (mapped.has(domainId)) {
+				expect(domainToBotRoute([domainId])).not.toBe("none");
+			} else {
+				expect(domainToBotRoute([domainId])).toBe("none");
+				expect(botDispatchSuggestion([domainId])).toBeUndefined();
+			}
+		}
+	});
+});
+
+describe("capability_load query-only tool activation (P1-12)", () => {
+	it("activates matched domain tools via setActiveTools when domains is omitted and only query is provided", () => {
+		const entries: IndexedEntry[] = [
+			classifyEntry(
+				raw({
+					name: "deseq2-workflow",
+					kind: "skill",
+					description: "Bulk RNA-seq differential expression with DESeq2",
+					declaredDomain: "single-cell-omics",
+				}),
+				{},
+			),
+			classifyEntry(
+				raw({
+					name: "omics-tools",
+					kind: "tool",
+					description: "Single-cell and RNA-seq analysis tools",
+					declaredDomain: "single-cell-omics",
+					tools: ["analysis_run", "omics_fetch"],
+				}),
+				{},
+			),
+			classifyEntry(
+				raw({
+					name: "pubmed-tools",
+					kind: "tool",
+					description: "PubMed literature search",
+					declaredDomain: "literature-web",
+					tools: ["pubmed_search"],
+				}),
+				{},
+			),
+		];
+		const setActiveTools = vi.fn();
+		const appendEntry = vi.fn();
+		const pi = {
+			getActiveTools: () => ["read"],
+			getAllTools: () => [
+				{ name: "read", exposure: "visible" },
+				{ name: "analysis_run", exposure: "deferred" },
+				{ name: "omics_fetch", exposure: "deferred" },
+				{ name: "pubmed_search", exposure: "deferred" },
+			],
+			setActiveTools,
+			appendEntry,
+		} as unknown as ExtensionAPI;
+
+		const record = expandDomains(pi, entries, [], "capability_load", { query: "deseq2" });
+		expect(record.domains).toEqual(["single-cell-omics"]);
+		expect(record.activated).toEqual(["analysis_run", "omics_fetch"]);
+		expect(setActiveTools).toHaveBeenCalledWith(["read", "analysis_run", "omics_fetch"]);
+
+		setActiveTools.mockClear();
+		const toolHit = expandDomains(pi, entries, [], "capability_load", { query: "pubmed" });
+		expect(toolHit.domains).toEqual(["literature-web"]);
+		expect(toolHit.activated).toEqual(["pubmed_search"]);
+		expect(setActiveTools).toHaveBeenCalledWith(["read", "pubmed_search"]);
+
+		setActiveTools.mockClear();
+		const miss = expandDomains(pi, entries, [], "capability_load", { query: "zzzz-unmatched-topic" });
+		expect(miss.domains).toEqual([]);
+		expect(miss.activated).toEqual([]);
+		expect(setActiveTools).not.toHaveBeenCalled();
+	});
+});
+
+describe("P1-9: local Laya recall timeout budget", () => {
+	it("uses wider timeout for laya-local cold start while preserving hosted-jev timeout", async () => {
+		const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+		const pi = {
+			events: { on: () => () => undefined, emit: vi.fn() },
+			appendEntry: vi.fn(),
+		} as unknown as ExtensionAPI;
+		const makeCtx = () =>
+			({
+				cwd: "/tmp/project",
+				modelRegistry: {
+					findOfType: () => ({ id: "drone-laya-zh-en-v1", provider: "laya-local" }),
+					getApiKeyForProvider: async () => "local-token",
+					classify: vi.fn(async () => ({
+						stopReason: "stop",
+						answers: {
+							needVault: { type: "bool", probability: 0.1 },
+							needSessionRecall: { type: "bool", probability: 0.1 },
+							needTemporal: { type: "bool", probability: 0.1 },
+						},
+					})),
+				},
+			}) as unknown as ExtensionContext;
+		try {
+			await runPreTurnRecall(
+				pi,
+				makeCtx(),
+				{ threshold: 0.6, jev: { provider: "laya-local", model: "drone-laya-zh-en-v1" } },
+				"Check vault protocol",
+				[],
+				[],
+			);
+			expect(timeoutSpy).toHaveBeenCalledWith(LOCAL_RECALL_TIMEOUT_MS);
+			expect(LOCAL_RECALL_TIMEOUT_MS).toBeGreaterThan(RECALL_TIMEOUT_MS);
+
+			timeoutSpy.mockClear();
+			await runPreTurnRecall(
+				pi,
+				makeCtx(),
+				{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest" } },
+				"Check vault protocol",
+				[],
+				[],
+			);
+			expect(timeoutSpy).toHaveBeenCalledWith(RECALL_TIMEOUT_MS);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
 	});
 });

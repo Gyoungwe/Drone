@@ -55,7 +55,8 @@ export {
 const RECALL_GATE_THRESHOLD = 0.7;
 const RECALL_RERANK_THRESHOLD = 0.65;
 const MEMORY_WRITE_THRESHOLD = 0.75;
-const RECALL_TIMEOUT_MS = 4_500;
+export const RECALL_TIMEOUT_MS = 4_500;
+export const LOCAL_RECALL_TIMEOUT_MS = 9_000;
 const CANDIDATES_TIMEOUT_MS = 1_500;
 const RERANK_MAX_CANDIDATES = 12;
 const RERANK_ITEM_MAX_CHARS = 200;
@@ -85,11 +86,13 @@ async function createBoolClassifier(
 	const apiKey =
 		ref && model ? (ref.apiKey ?? (await registry.getApiKeyForProvider(ref.provider))) : undefined;
 	if (!model || !apiKey) return undefined;
+	const timeoutMs =
+		resolveDecisionEngine(settings) === "laya-local" ? LOCAL_RECALL_TIMEOUT_MS : RECALL_TIMEOUT_MS;
 	return async (state, questions) => {
 		const res = await registry.classify(
 			model,
 			{ state: { ...state }, questions: { ...questions } },
-			{ apiKey, signal: AbortSignal.timeout(RECALL_TIMEOUT_MS) },
+			{ apiKey, signal: AbortSignal.timeout(timeoutMs) },
 		);
 		if (res.stopReason !== "stop") return undefined;
 		const out: Record<string, { value: boolean; confidence: number }> = {};

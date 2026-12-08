@@ -1,9 +1,8 @@
 import { join } from "node:path";
-import {
-	type DecisionModelConnectionResult,
-	type DecisionModelSettings,
-	type LocalLayaStatusView,
-	SAFE_JEV_MODEL_RE,
+import type {
+	DecisionModelConnectionResult,
+	DecisionModelSettings,
+	LocalLayaStatusView,
 } from "@drone/shared";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
@@ -59,11 +58,13 @@ export interface LocalLayaRuntime extends LocalLayaInstallerPort {
 	dispose(): Promise<void>;
 }
 
+const SAFE_LOCAL_LAYA_MODEL_RE = /^[a-z0-9][a-z0-9._:/-]{0,63}$/i;
+
 /** Strips non-contract fields so results strictly satisfy DecisionModelContract's TypeBox schema. */
 export function sanitizeLocalConnectionResult(
 	result: LocalLayaConnectionResult,
 ): DecisionModelConnectionResult {
-	const safeModels = result.availableModels?.filter((id) => SAFE_JEV_MODEL_RE.test(id));
+	const safeModels = result.availableModels?.filter((id) => SAFE_LOCAL_LAYA_MODEL_RE.test(id));
 	return {
 		ok: result.ok,
 		enabled: result.enabled,
