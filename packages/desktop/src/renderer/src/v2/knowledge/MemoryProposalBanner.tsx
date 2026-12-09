@@ -318,6 +318,30 @@ function ProposalItem({
 	);
 }
 
+/** 轻量读取待确认提案数量（供右栏收起态角标快捷展开使用）。 */
+export function usePendingProposalCount(cwd?: string | null): number {
+	const [count, setCount] = useState(0);
+	useEffect(() => {
+		let live = true;
+		const pi = getPi();
+		if (typeof pi.listPendingMemoryProposals !== "function") return undefined;
+		void pi
+			.listPendingMemoryProposals()
+			.then((items) => {
+				if (!live) return;
+				const visible = cwd ? items.filter((p) => !p.cwd || p.cwd === cwd) : items;
+				setCount(visible.length);
+			})
+			.catch(() => {
+				if (live) setCount(0);
+			});
+		return () => {
+			live = false;
+		};
+	}, [cwd]);
+	return count;
+}
+
 /**
  * Jev 记忆沉淀待确认提案横幅（复用 InlineBanner / V2Button 8px / MetaTag）。
  * 直达「采纳到项目 / 采纳到全局」写入正式文件记忆（kind: "file"）并强制写后回读核验，通过后才回填 accepted 金标。
@@ -326,13 +350,18 @@ export function MemoryProposalBanner({
 	cwd,
 	compact = false,
 	onAccepted,
+	onCountChange,
 }: {
 	cwd?: string | null;
 	compact?: boolean;
 	onAccepted?: () => void | Promise<void>;
+	onCountChange?: (count: number) => void;
 }) {
 	const { visible, busy, resolve } = usePendingMemoryProposals(cwd, onAccepted);
 	const sessions = useSessionsStore((s) => s.sessions);
+	useEffect(() => {
+		onCountChange?.(visible.length);
+	}, [visible.length, onCountChange]);
 	if (visible.length === 0) return null;
 	const nameById = new Map(sessions.map((s) => [s.sessionId, s.name]));
 	return (

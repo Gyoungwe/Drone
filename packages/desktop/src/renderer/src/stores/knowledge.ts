@@ -8,7 +8,7 @@ const KNOWLEDGE_VIEWS: ReadonlySet<string> = new Set(["knowledge", "memory"]);
 interface KnowledgeState {
 	/** 待打开的笔记；页面取走后清空 */
 	note: string | null;
-	/** 记忆层要看的项目目录；null = 跟随当前会话目录 */
+	/** 知识与记忆页当前显式选定的项目目录；null = 全部 / 全局（不静默绑定最近会话目录） */
 	targetCwd: string | null;
 	/** 进页时停在哪一层；null = 按入口默认 */
 	targetLayer: CognitiveLayer | null;

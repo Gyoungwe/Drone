@@ -123,7 +123,7 @@ export function createBriefService(deps: {
 			}
 			return found;
 		},
-		generate: (items) => generateAll(items.slice(0, BRIEF_BATCH), 1),
+		generate: (items) => generateAll(items.slice(0, BRIEF_BATCH), 3),
 		fill: (items) => generateAll(items, FILL_CONCURRENCY),
 		async set(key, zh) {
 			const text = zh.trim();

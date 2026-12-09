@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
+import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
 import { useToastsStore } from "../../stores/toasts";
 import { useConfirmStore } from "../confirm-store";
@@ -150,6 +151,7 @@ describe("KnowledgeMemoryView T794c real memory save & trash delete", () => {
 	beforeEach(() => {
 		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
 		useSessionsStore.setState({ cwd: "/work/liver-hcc" });
+		useKnowledgeStore.setState({ targetCwd: "/work/liver-hcc", targetLayer: null });
 		useI18nStore.setState({ language: "zh" });
 		useToastsStore.setState({ toasts: [] });
 		useConfirmStore.setState({ pending: null });
@@ -211,6 +213,7 @@ describe("KnowledgeMemoryView vault root resolution guards", () => {
 	beforeEach(() => {
 		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
 		useSessionsStore.setState({ cwd: "/work/liver-hcc" });
+		useKnowledgeStore.setState({ targetCwd: "/work/liver-hcc", targetLayer: null });
 		useI18nStore.setState({ language: "zh" });
 		useToastsStore.setState({ toasts: [] });
 		useConfirmStore.setState({ pending: null });

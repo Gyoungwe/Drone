@@ -7,6 +7,9 @@ export const zhKnowledgeV2 = {
 	subtitle: "原始文献与数据沉淀为 Wiki 概念网络，经确认后由蚂蚁提炼为可执行研究记忆",
 	layer: { knowledge: "知识库", wiki: "Wiki 网络", memory: "记忆" },
 	layersLabel: "知识层级",
+	scopeLabel: "项目范围",
+	scopeAll: "全部 / 全局",
+	pendingProposalsBtn: "待确认提案",
 	vault: {
 		ready: "「{label}」· {count} 篇笔记",
 		readyProject: "「{label}」· 项目 {project} · {count} 篇笔记",

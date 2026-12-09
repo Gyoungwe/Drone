@@ -1,6 +1,6 @@
 import { MEMORY_SOURCE_KINDS, type MemorySourceKind } from "@drone/shared";
 import { useI18nStore, useT } from "../../i18n";
-import { Segmented, Select, V2Button } from "../primitives";
+import { CountBadge, Segmented, Select, V2Button } from "../primitives";
 import { ListHint } from "./KnParts";
 
 export type MemoryViewMode = "grouped" | "timeline";
@@ -12,6 +12,9 @@ export interface MemoryLayerBarProps {
 	viewMode: MemoryViewMode;
 	hasSnapshot: boolean;
 	restoring: boolean;
+	pendingProposalsCount?: number;
+	sideOpen?: boolean;
+	onOpenProposals?: () => void;
 	onViewMode: (mode: MemoryViewMode) => void;
 	onConsolidate: () => void;
 	onRestoreSnapshot: () => void;
@@ -41,6 +44,17 @@ export function MemoryLayerBar(props: MemoryLayerBarProps) {
 						onChange={props.onViewMode}
 					/>
 				</div>
+				{!props.sideOpen && (props.pendingProposalsCount ?? 0) > 0 && props.onOpenProposals && (
+					<V2Button
+						size="sm"
+						variant="secondary"
+						onClick={props.onOpenProposals}
+						data-testid="v2-kn-memory-proposals-btn"
+					>
+						<span>{t("memoryPage.v2.pendingProposalsBtn")}</span>
+						<CountBadge count={props.pendingProposalsCount ?? 0} />
+					</V2Button>
+				)}
 				{props.hasSnapshot && (
 					<V2Button
 						size="sm"
