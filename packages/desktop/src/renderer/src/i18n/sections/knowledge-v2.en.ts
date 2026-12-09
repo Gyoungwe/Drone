@@ -151,12 +151,18 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 		editAliasesBtn: "Edit aliases",
 		mergeBtn: "Merge into…",
 		deleteBtn: "Delete",
+		confirmDeleteHint:
+			"Deleting a custom category never removes note files; notes fall back to auto-discovery or built-in rules.",
+		confirmDeleteBtn: "Confirm Delete",
 		saveBtn: "Save",
 		cancelBtn: "Cancel",
 		doneBtn: "Done",
 		mergeTargetLabel: "Target category",
 		rewriteNotesLabel: "Also rewrite frontmatter of {count} existing notes",
+		rewriteNotesWarn:
+			"This directly edits matching notes' frontmatter without an undo snapshot. Verify the target category first.",
 		confirmMergeBtn: "Confirm Merge",
+		confirmMergeRewriteBtn: "Merge & Rewrite",
 		labelInputPlaceholder: "Display label (empty for default)",
 		aliasesInputPlaceholder: "Aliases (comma-separated)",
 		mergedRewritten: "Merged category: rewrote {rewritten} notes ({skipped} skipped)",

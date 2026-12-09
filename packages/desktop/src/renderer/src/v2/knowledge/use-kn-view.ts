@@ -17,6 +17,7 @@ import {
 	switchLayer,
 } from "./kn-actions";
 import { addNode, createLink, radialFocus, toggleLinkMode, togglePhysics, zoomBy } from "./kn-graph-actions";
+import { BUILTIN_WIKI_CATEGORY_SET, classifyWikiNode } from "./knowledge-categories";
 import type { CognitiveLayer, GraphCamera, KbData, KbDocument, WikiNode } from "./types";
 import { type GraphPhysics, useGraphPhysics } from "./use-graph-physics";
 import { type KnDerived, type NavPatch, type NavState, useKnDerived, useKnState } from "./use-kn-state";
@@ -241,6 +242,23 @@ function useMemoryInspection(nav: NavState, patch: (p: NavPatch) => void, memory
 	};
 }
 
+function useValidWikiCatGuard(
+	ready: boolean,
+	wikiCat: string,
+	nodes: readonly WikiNode[],
+	categoriesState: VaultCategoriesResultView | null,
+	patch: (p: NavPatch) => void,
+) {
+	useEffect(() => {
+		if (!ready || wikiCat === "all" || wikiCat === "other" || BUILTIN_WIKI_CATEGORY_SET.has(wikiCat)) return;
+		const inRegistry =
+			(categoriesState?.categories ?? []).some((c) => c.id === wikiCat) ||
+			(categoriesState?.discovered ?? []).some((c) => c.id === wikiCat);
+		const inNodes = nodes.some((n) => (n.category ?? classifyWikiNode(n)) === wikiCat);
+		if (!inRegistry && !inNodes) patch({ wikiCat: "all", wikiExpandAll: false });
+	}, [ready, wikiCat, nodes, categoriesState, patch]);
+}
+
 function usePendingKnowledgeNote(
 	ready: boolean,
 	setData: Dispatch<SetStateAction<KbData>>,
@@ -300,6 +318,7 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 	const memInspect = useMemoryInspection(nav, patch, memory);
 	const ready = source.status.kind === "ready";
 	const pendingBadgeCount = usePendingBadgeCount(ready, memory.cwd, modals.vaultModal !== null);
+	useValidWikiCatGuard(ready, nav.wikiCat, data.nodes, source.categoriesState, patch);
 	usePendingKnowledgeNote(ready, setData, patch, source.readNote);
 	return {
 		data,

@@ -105,7 +105,12 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 					bindingRevision={view.bindingRevision ?? null}
 					cwd={view.memory.cwd}
 					onClose={() => view.setVaultModal(null)}
-					onMutated={() => view.refreshVault()}
+					onMutated={(info) => {
+						if (info?.removedCategoryId && view.nav.wikiCat === info.removedCategoryId) {
+							view.patch({ wikiCat: "all", wikiExpandAll: false });
+						}
+						view.refreshVault();
+					}}
 				/>
 			)}
 		</WorkbenchShell>

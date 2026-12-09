@@ -123,26 +123,51 @@ export function buildClusterPreview(docs: readonly KbDocument[]): TopicClusterPr
 		.slice(0, 6);
 }
 
+const MAX_PROMPT_CUSTOM_CATEGORIES = 24;
+const MAX_PROMPT_ALIASES = 8;
+
+function sanitizePromptToken(raw: string, maxLen: number): string {
+	return raw
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll("`", "'")
+		.trim()
+		.slice(0, maxLen);
+}
+
+function formatCategoryLine(id: string, entry: VaultCategoryView | undefined): string {
+	const safeId = sanitizePromptToken(id, 48);
+	const cleanLabel = entry?.label ? sanitizePromptToken(entry.label, 48) : "";
+	const label = cleanLabel ? ` (${cleanLabel})` : "";
+	const cleanAliases = (entry?.aliases ?? [])
+		.map((a) => sanitizePromptToken(a, 32))
+		.filter(Boolean)
+		.slice(0, MAX_PROMPT_ALIASES);
+	const aliases = cleanAliases.length ? ` [aliases: ${cleanAliases.join(", ")}]` : "";
+	return `- \`${safeId}\`${label}${aliases}`;
+}
+
 function formatCategoriesSection(
 	categories: readonly VaultCategoryView[] | undefined,
 	isEn: boolean,
 ): string {
 	const byId = new Map((categories ?? []).map((c) => [c.id, c]));
-	const builtinLines = KNOWLEDGE_CATEGORIES.map((id) => {
-		const entry = byId.get(id);
-		const label = entry?.label ? ` (${entry.label})` : "";
-		const aliases = entry?.aliases?.length ? ` [aliases: ${entry.aliases.join(", ")}]` : "";
-		return `- \`${id}\`${label}${aliases}`;
-	});
-	const customLines = (categories ?? [])
+	const builtinLines = KNOWLEDGE_CATEGORIES.map((id) => formatCategoryLine(id, byId.get(id)));
+	const allCustom = (categories ?? [])
 		.filter(
 			(c) => !c.builtIn && !KNOWLEDGE_CATEGORIES.includes(c.id as (typeof KNOWLEDGE_CATEGORIES)[number]),
 		)
-		.map((c) => {
-			const label = c.label ? ` (${c.label})` : "";
-			const aliases = c.aliases.length ? ` [aliases: ${c.aliases.join(", ")}]` : "";
-			return `- \`${c.id}\`${label}${aliases}`;
-		});
+		.toSorted((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.id.localeCompare(b.id));
+	const customLines = allCustom
+		.slice(0, MAX_PROMPT_CUSTOM_CATEGORIES)
+		.map((c) => formatCategoryLine(c.id, c));
+	const omittedCustom = Math.max(0, allCustom.length - customLines.length);
+	if (omittedCustom > 0) {
+		customLines.push(
+			isEn
+				? `- ... (${omittedCustom} more custom categories omitted; call \`knowledge_manage_categories(action="list")\` for the full list)`
+				: `- ……（其余 ${omittedCustom} 个低频自定义分类已省略，可调用 \`knowledge_manage_categories(action="list")\` 查看全量）`,
+		);
+	}
 	const heading = isEn ? "## Current Vault Category Taxonomy" : "## 当前知识库分类体系";
 	const rules = isEn
 		? [

@@ -1,5 +1,5 @@
 import type { KnowledgeAction, VaultCategoriesResultView, VaultCategoryView } from "@drone/shared";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { type MessageKey, useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
@@ -8,51 +8,72 @@ import { BUILTIN_WIKI_CATEGORY_SET, resolveCategoryDisplayLabel } from "./knowle
 import { VaultCategoryRow } from "./VaultCategoryRow";
 import "./knowledge-categories-modal.css";
 
+export interface VaultCategoriesMutationInfo {
+	removedCategoryId?: string;
+}
+
 export interface VaultCategoriesModalProps {
 	categoriesState: VaultCategoriesResultView | null;
 	bindingRevision: number | null;
 	cwd: string | null;
 	onClose: () => void;
-	onMutated: () => void;
+	onMutated: (info?: VaultCategoriesMutationInfo) => void;
 }
 
+type InlineState =
+	| { mode: "none" }
+	| { mode: "edit"; id: string; label: string; aliases: string }
+	| { mode: "merge"; id: string; targetId: string; rewrite: boolean }
+	| { mode: "delete"; id: string };
+
+const NONE_INLINE: InlineState = { mode: "none" };
 const parseAliases = (raw: string) =>
 	raw
 		.split(/[,，]/u)
 		.map((part) => part.trim())
 		.filter(Boolean);
-
 const formatError = (err: unknown) => stripIpcErrorPrefix(err instanceof Error ? err.message : String(err));
+
+function mergePropState(
+	prev: VaultCategoriesResultView | null,
+	incoming: VaultCategoriesResultView | null,
+	bindingRevision: number | null,
+): VaultCategoriesResultView | null {
+	if (!incoming) return bindingRevision === null ? null : prev;
+	if (!prev || incoming.bindingRevision !== prev.bindingRevision) return incoming;
+	return incoming.registryRevision >= prev.registryRevision ? incoming : prev;
+}
 
 function useCategoriesModalState(props: VaultCategoriesModalProps) {
 	const t = useT();
 	const [state, setState] = useState<VaultCategoriesResultView | null>(props.categoriesState);
 	const [busy, setBusy] = useState(false);
+	const busyRef = useRef(false);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 	const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 	const [createForm, setCreateForm] = useState({ label: "", aliases: "" });
-	const [edit, setEdit] = useState<{ id: string | null; label: string; aliases: string }>({
-		id: null,
-		label: "",
-		aliases: "",
-	});
-	const [merge, setMerge] = useState<{ id: string | null; targetId: string; rewrite: boolean }>({
-		id: null,
-		targetId: "",
-		rewrite: false,
-	});
-	useEffect(() => setState(props.categoriesState), [props.categoriesState]);
+	const [inline, setInline] = useState<InlineState>(NONE_INLINE);
+	useEffect(
+		() => setState((prev) => mergePropState(prev, props.categoriesState, props.bindingRevision)),
+		[props.categoriesState, props.bindingRevision],
+	);
 
-	const runAction = async (action: KnowledgeAction, payload: Record<string, unknown>) => {
+	const runAction = async (
+		action: KnowledgeAction,
+		payload: Record<string, unknown>,
+		removedCategoryId?: string,
+	) => {
+		if (busyRef.current) return false;
+		busyRef.current = true;
 		setBusy(true);
 		setErrorMsg(null);
 		setNoticeMsg(null);
 		try {
-			const rev = props.bindingRevision ?? state?.bindingRevision;
+			const rev = state?.bindingRevision ?? props.bindingRevision;
 			const res = (await getPi().knowledgeAct({
 				action,
 				input: {
-					...(rev !== undefined ? { revision: rev } : {}),
+					...(typeof rev === "number" ? { revision: rev } : {}),
 					expectedRevision: state?.registryRevision ?? 0,
 					...payload,
 				},
@@ -67,30 +88,18 @@ function useCategoriesModalState(props: VaultCategoriesModalProps) {
 					}),
 				);
 			}
-			setEdit({ id: null, label: "", aliases: "" });
-			setMerge({ id: null, targetId: "", rewrite: false });
-			props.onMutated();
+			setInline(NONE_INLINE);
+			props.onMutated(removedCategoryId ? { removedCategoryId } : undefined);
 			return true;
 		} catch (err) {
 			setErrorMsg(formatError(err));
 			return false;
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
-	return {
-		state,
-		busy,
-		errorMsg,
-		noticeMsg,
-		createForm,
-		setCreateForm,
-		edit,
-		setEdit,
-		merge,
-		setMerge,
-		runAction,
-	};
+	return { state, busy, errorMsg, noticeMsg, createForm, setCreateForm, inline, setInline, runAction };
 }
 
 function CreateCategorySection(props: {
@@ -199,62 +208,79 @@ function CategoriesModalBody(props: {
 	);
 }
 
+function buildRowCallbacks(
+	s: ReturnType<typeof useCategoriesModalState>,
+	entry: VaultCategoryView,
+	kind: "discovered" | "custom" | "builtin",
+	targets: ReadonlyArray<{ value: string; label: string }>,
+) {
+	const editState = s.inline.mode === "edit" && s.inline.id === entry.id ? s.inline : null;
+	const mergeState = s.inline.mode === "merge" && s.inline.id === entry.id ? s.inline : null;
+	return {
+		onStartEdit: () =>
+			s.setInline({ mode: "edit", id: entry.id, label: entry.label, aliases: entry.aliases.join(", ") }),
+		onStartMerge: () =>
+			s.setInline({ mode: "merge", id: entry.id, targetId: targets[0]?.value ?? "", rewrite: false }),
+		onStartDelete: kind === "custom" ? () => s.setInline({ mode: "delete", id: entry.id }) : undefined,
+		onPromote:
+			kind === "discovered"
+				? () => void s.runAction("categoryPromote", { id: entry.id, label: entry.label || entry.id })
+				: undefined,
+		onConfirmDelete:
+			kind === "custom" ? () => void s.runAction("categoryDelete", { id: entry.id }, entry.id) : undefined,
+		onEditLabel: (label: string) => s.setInline((prev) => (prev.mode === "edit" ? { ...prev, label } : prev)),
+		onEditAliases: (aliases: string) =>
+			s.setInline((prev) => (prev.mode === "edit" ? { ...prev, aliases } : prev)),
+		onSaveEdit: () =>
+			editState &&
+			void s.runAction("categoryRename", {
+				id: entry.id,
+				label: editState.label.trim(),
+				aliases: parseAliases(editState.aliases),
+			}),
+		onMergeTarget: (targetId: string) =>
+			s.setInline((prev) => (prev.mode === "merge" ? { ...prev, targetId } : prev)),
+		onMergeRewrite: (rewrite: boolean) =>
+			s.setInline((prev) => (prev.mode === "merge" ? { ...prev, rewrite } : prev)),
+		onConfirmMerge: () =>
+			mergeState &&
+			void s.runAction(
+				"categoryMerge",
+				{ sourceId: entry.id, targetId: mergeState.targetId, rewriteNotes: mergeState.rewrite },
+				entry.id,
+			),
+		onCancelInline: () => s.setInline(NONE_INLINE),
+	};
+}
+
 function buildRowRenderer(s: ReturnType<typeof useCategoriesModalState>, t: (key: MessageKey) => string) {
 	const targetsFor = (sourceId: string) =>
 		(s.state?.categories ?? [])
 			.filter((c) => c.id !== sourceId)
 			.map((c) => ({ value: c.id, label: `${resolveCategoryDisplayLabel(c.id, c, t, "cat")} (${c.id})` }));
-	return (entry: VaultCategoryView, kind: "discovered" | "custom" | "builtin") => (
-		<VaultCategoryRow
-			key={entry.id}
-			entry={entry}
-			kind={kind}
-			busy={s.busy}
-			editing={s.edit.id === entry.id}
-			merging={s.merge.id === entry.id}
-			editLabel={s.edit.label}
-			editAliases={s.edit.aliases}
-			mergeTargetId={s.merge.targetId}
-			mergeRewrite={s.merge.rewrite}
-			mergeTargets={targetsFor(entry.id)}
-			onStartEdit={() => {
-				s.setMerge({ id: null, targetId: "", rewrite: false });
-				s.setEdit({ id: entry.id, label: entry.label, aliases: entry.aliases.join(", ") });
-			}}
-			onStartMerge={() => {
-				s.setEdit({ id: null, label: "", aliases: "" });
-				s.setMerge({ id: entry.id, targetId: targetsFor(entry.id)[0]?.value ?? "", rewrite: false });
-			}}
-			onPromote={
-				kind === "discovered"
-					? () => void s.runAction("categoryPromote", { id: entry.id, label: entry.label || entry.id })
-					: undefined
-			}
-			onDelete={kind === "custom" ? () => void s.runAction("categoryDelete", { id: entry.id }) : undefined}
-			onEditLabel={(label) => s.setEdit((prev) => ({ ...prev, label }))}
-			onEditAliases={(aliases) => s.setEdit((prev) => ({ ...prev, aliases }))}
-			onSaveEdit={() =>
-				void s.runAction("categoryRename", {
-					id: entry.id,
-					label: s.edit.label.trim(),
-					aliases: parseAliases(s.edit.aliases),
-				})
-			}
-			onMergeTarget={(targetId) => s.setMerge((prev) => ({ ...prev, targetId }))}
-			onMergeRewrite={(rewrite) => s.setMerge((prev) => ({ ...prev, rewrite }))}
-			onConfirmMerge={() =>
-				void s.runAction("categoryMerge", {
-					sourceId: entry.id,
-					targetId: s.merge.targetId,
-					rewriteNotes: s.merge.rewrite,
-				})
-			}
-			onCancelInline={() => {
-				s.setEdit({ id: null, label: "", aliases: "" });
-				s.setMerge({ id: null, targetId: "", rewrite: false });
-			}}
-		/>
-	);
+	return (entry: VaultCategoryView, kind: "discovered" | "custom" | "builtin") => {
+		const targets = targetsFor(entry.id);
+		const editing = s.inline.mode === "edit" && s.inline.id === entry.id;
+		const merging = s.inline.mode === "merge" && s.inline.id === entry.id;
+		const confirmingDelete = s.inline.mode === "delete" && s.inline.id === entry.id;
+		return (
+			<VaultCategoryRow
+				key={entry.id}
+				entry={entry}
+				kind={kind}
+				busy={s.busy}
+				editing={editing}
+				merging={merging}
+				confirmingDelete={confirmingDelete}
+				editLabel={editing && s.inline.mode === "edit" ? s.inline.label : ""}
+				editAliases={editing && s.inline.mode === "edit" ? s.inline.aliases : ""}
+				mergeTargetId={merging && s.inline.mode === "merge" ? s.inline.targetId : ""}
+				mergeRewrite={merging && s.inline.mode === "merge" ? s.inline.rewrite : false}
+				mergeTargets={targets}
+				{...buildRowCallbacks(s, entry, kind, targets)}
+			/>
+		);
+	};
 }
 
 /** 知识库动态分类管理弹窗：基于 EditorialModal + V2 原语，所有校验/合并逻辑由 pi-knowledge 独占。 */

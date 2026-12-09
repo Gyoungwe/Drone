@@ -1,6 +1,6 @@
 import type { VaultCategoryView } from "@drone/shared";
 import { useT } from "../../i18n";
-import { CountBadge, MetaTag, Select, V2Button } from "../primitives";
+import { CountBadge, InlineBanner, MetaTag, Select, V2Button } from "../primitives";
 import { resolveCategoryDisplayLabel } from "./knowledge-categories";
 
 export interface CategoryRowProps {
@@ -9,6 +9,7 @@ export interface CategoryRowProps {
 	busy: boolean;
 	editing: boolean;
 	merging: boolean;
+	confirmingDelete: boolean;
 	editLabel: string;
 	editAliases: string;
 	mergeTargetId: string;
@@ -16,8 +17,9 @@ export interface CategoryRowProps {
 	mergeTargets: ReadonlyArray<{ value: string; label: string }>;
 	onStartEdit: () => void;
 	onStartMerge: () => void;
+	onStartDelete?: () => void;
 	onPromote?: () => void;
-	onDelete?: () => void;
+	onConfirmDelete?: () => void;
 	onEditLabel: (v: string) => void;
 	onEditAliases: (v: string) => void;
 	onSaveEdit: () => void;
@@ -45,6 +47,7 @@ function InlineEditPanel(props: {
 					className="v2-kn-cat-input"
 					value={props.label}
 					placeholder={t("memoryPage.v2.categoriesModal.labelInputPlaceholder")}
+					disabled={props.busy}
 					onChange={(e) => props.onLabelChange(e.target.value)}
 					data-testid="v2-kn-cat-edit-label"
 				/>
@@ -53,6 +56,7 @@ function InlineEditPanel(props: {
 					className="v2-kn-cat-input"
 					value={props.aliases}
 					placeholder={t("memoryPage.v2.categoriesModal.aliasesInputPlaceholder")}
+					disabled={props.busy}
 					onChange={(e) => props.onAliasesChange(e.target.value)}
 					data-testid="v2-kn-cat-edit-aliases"
 				/>
@@ -107,15 +111,47 @@ function InlineMergePanel(props: {
 				/>
 				<span>{t("memoryPage.v2.categoriesModal.rewriteNotesLabel", { count: props.sourceCount })}</span>
 			</label>
+			{props.rewriteNotes && (
+				<InlineBanner tone="warn" testId="v2-kn-cat-merge-rewrite-warn">
+					{t("memoryPage.v2.categoriesModal.rewriteNotesWarn")}
+				</InlineBanner>
+			)}
 			<div className="v2-kn-cat-actions">
 				<V2Button
 					size="xs"
-					variant="primary"
+					variant={props.rewriteNotes ? "destructive" : "primary"}
 					disabled={props.busy || !props.targetId}
 					onClick={props.onConfirm}
 					data-testid="v2-kn-cat-merge-confirm"
 				>
-					{t("memoryPage.v2.categoriesModal.confirmMergeBtn")}
+					{t(
+						props.rewriteNotes
+							? "memoryPage.v2.categoriesModal.confirmMergeRewriteBtn"
+							: "memoryPage.v2.categoriesModal.confirmMergeBtn",
+					)}
+				</V2Button>
+				<V2Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onCancel}>
+					{t("memoryPage.v2.categoriesModal.cancelBtn")}
+				</V2Button>
+			</div>
+		</div>
+	);
+}
+
+function InlineDeleteConfirmPanel(props: { busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+	const t = useT();
+	return (
+		<div className="v2-kn-cat-inline" data-testid="v2-kn-cat-delete-panel">
+			<InlineBanner tone="warn">{t("memoryPage.v2.categoriesModal.confirmDeleteHint")}</InlineBanner>
+			<div className="v2-kn-cat-actions">
+				<V2Button
+					size="xs"
+					variant="destructive"
+					disabled={props.busy}
+					onClick={props.onConfirm}
+					data-testid="v2-kn-cat-delete-confirm"
+				>
+					{t("memoryPage.v2.categoriesModal.confirmDeleteBtn")}
 				</V2Button>
 				<V2Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onCancel}>
 					{t("memoryPage.v2.categoriesModal.cancelBtn")}
@@ -133,7 +169,7 @@ function CategoryRowActions(props: {
 	onPromote?: () => void;
 	onStartEdit: () => void;
 	onStartMerge: () => void;
-	onDelete?: () => void;
+	onStartDelete?: () => void;
 }) {
 	const t = useT();
 	return (
@@ -173,12 +209,12 @@ function CategoryRowActions(props: {
 					{t("memoryPage.v2.categoriesModal.mergeBtn")}
 				</V2Button>
 			)}
-			{props.kind === "custom" && props.onDelete && (
+			{props.kind === "custom" && props.onStartDelete && (
 				<V2Button
 					size="xs"
 					variant="destructive"
 					disabled={props.busy}
-					onClick={props.onDelete}
+					onClick={props.onStartDelete}
 					data-testid={`v2-kn-cat-delete-${props.entryId}`}
 				>
 					{t("memoryPage.v2.categoriesModal.deleteBtn")}
@@ -208,7 +244,7 @@ export function VaultCategoryRow(props: CategoryRowProps) {
 					onPromote={props.onPromote}
 					onStartEdit={props.onStartEdit}
 					onStartMerge={props.onStartMerge}
-					onDelete={props.onDelete}
+					onStartDelete={props.onStartDelete}
 				/>
 			</div>
 			{props.editing && (
@@ -232,6 +268,13 @@ export function VaultCategoryRow(props: CategoryRowProps) {
 					onTargetChange={props.onMergeTarget}
 					onRewriteChange={props.onMergeRewrite}
 					onConfirm={props.onConfirmMerge}
+					onCancel={props.onCancelInline}
+				/>
+			)}
+			{props.confirmingDelete && props.onConfirmDelete && (
+				<InlineDeleteConfirmPanel
+					busy={props.busy}
+					onConfirm={props.onConfirmDelete}
 					onCancel={props.onCancelInline}
 				/>
 			)}

@@ -172,6 +172,8 @@ function useVaultLoader(
 			},
 			(error: unknown) => {
 				if (!live) return;
+				revision.current = null;
+				rootRef.current = null;
 				setBindingRevision(null);
 				setCategoriesState(null);
 				setData(EMPTY_DATA);

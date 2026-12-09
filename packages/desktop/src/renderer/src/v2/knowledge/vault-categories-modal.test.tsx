@@ -246,6 +246,9 @@ describe("T910b VaultCategoriesModal promote, rename, and delete", () => {
 		);
 		expect(screen.queryByTestId("v2-kn-cat-delete-paper")).toBeNull();
 		fireEvent.click(screen.getByTestId("v2-kn-cat-delete-clinical-cohort"));
+		expect(knowledgeAct).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId("v2-kn-cat-delete-panel")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("v2-kn-cat-delete-confirm"));
 		await waitFor(() =>
 			expect(knowledgeAct).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -293,6 +296,7 @@ describe("T910b VaultCategoriesModal merge rewriteNotes toggle", () => {
 		);
 		fireEvent.click(screen.getByTestId("v2-kn-cat-merge-clinical-cohort"));
 		fireEvent.click(screen.getByTestId("v2-kn-cat-merge-rewrite"));
+		expect(screen.getByTestId("v2-kn-cat-merge-rewrite-warn")).toBeTruthy();
 		fireEvent.click(screen.getByTestId("v2-kn-cat-merge-confirm"));
 		await waitFor(() =>
 			expect(knowledgeAct).toHaveBeenCalledWith({
