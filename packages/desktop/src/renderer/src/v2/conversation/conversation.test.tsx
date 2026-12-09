@@ -12,10 +12,9 @@ import { useUiStore } from "../../stores/ui";
 import { useHostPromptStore } from "./host-prompt";
 import { ProcessBlock } from "./ProcessBlock";
 import type { ProcessStep, RunModel } from "./process-model";
-import { nextLead, nextMaturity } from "./SessionMeadow";
 import { SidePane } from "./SidePane";
 import { SyncPanel } from "./SyncPanel";
-import { meadowLabels, stepStatusText, stepTitle, streamTicks } from "./step-text";
+import { stepStatusText, stepTitle, streamTicks } from "./step-text";
 import { useWaitingTitle } from "./use-conversation-run";
 
 vi.mock("../../components/diff/ResourceSidebar", () => ({
@@ -38,7 +37,7 @@ vi.mock("../../components/diff/ResourceSidebar", () => ({
 	),
 }));
 const t = ((key: string, vars?: Record<string, unknown>) =>
-	translate("zh", key as never, vars as never)) as Parameters<typeof meadowLabels>[1];
+	translate("zh", key as never, vars as never)) as Parameters<typeof stepTitle>[1];
 
 const step = (id: string, over: Partial<ProcessStep> = {}): ProcessStep => ({
 	id,
@@ -78,26 +77,7 @@ const restorePi = () => {
 	vi.unstubAllGlobals();
 };
 
-describe("SessionMeadow growth", () => {
-	it("grows toward the run's progress, pauses while waiting, regrows on a new turn and blooms when done", () => {
-		expect(nextLead(0.2, 0.6, "running")).toBeGreaterThan(0.2);
-		expect(nextLead(0.2, 0.6, "running")).toBeLessThan(0.6);
-		expect(nextLead(0.4, 0.9, "waiting")).toBe(0.4);
-		expect(nextLead(0.9, 0.1, "running")).toBe(0.1);
-		expect(nextLead(0.5, 1, "done")).toBeGreaterThan(0.5);
-	});
-});
-
 describe("plant maturity", () => {
-	it("starts small while running, holds while waiting, and grows to full size once the turn is done", () => {
-		expect(nextMaturity(0.35, 0, "running")).toBeCloseTo(0.35);
-		expect(nextMaturity(0.35, 0.9, "running")).toBeCloseTo(0.755);
-		expect(nextMaturity(0.6, 0.9, "waiting")).toBe(0.6);
-		const grown = nextMaturity(0.6, 1, "done");
-		expect(grown).toBeGreaterThan(0.6);
-		expect(nextMaturity(0.996, 1, "done")).toBe(1);
-	});
-
 	it("scales plants from half size to full size; the splash (no maturity) stays full size", () => {
 		expect(plantScale({ maturity: 0 })).toBe(0.5);
 		expect(plantScale({ maturity: 1 })).toBe(1);
@@ -120,20 +100,6 @@ describe("step text", () => {
 			{ at: 1 / 3, done: true, warn: false },
 			{ at: 2 / 3, done: false, warn: true },
 		]);
-	});
-
-	it("narrates the meadow with real steps once there are four, defaults before that", () => {
-		expect(meadowLabels(null, t)[0]).toEqual({ pending: "正在检索资料", done: "资料已找齐" });
-		const four = run({ steps: ["a", "b", "c", "d"].map((id) => step(id, { verb: "bash" })) });
-		expect(meadowLabels(four, t)[3]).toEqual({ pending: "正在运行命令", done: "命令已完成" });
-		const failing = run({ steps: ["a", "b", "c", "d"].map((id) => step(id, { status: "error" })) });
-		const halted = run({ state: "stopped", steps: ["a", "b", "c", "d"].map((id) => step(id)) });
-		expect(meadowLabels(halted, t)[2]).toEqual({ pending: "已读取", done: "已读取" });
-		expect(meadowLabels(failing, t)[1]).toEqual({
-			pending: "工具调用失败",
-			done: "工具调用失败",
-			failed: true,
-		});
 	});
 });
 

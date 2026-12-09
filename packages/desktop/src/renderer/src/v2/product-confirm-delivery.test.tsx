@@ -18,7 +18,6 @@ vi.mock("./conversation/SidePane", () => ({
 	PaneToggle: () => null,
 }));
 vi.mock("./blocks/ResearchComposer", () => ({ ResearchComposer: () => null }));
-vi.mock("./conversation/SessionMeadow", () => ({ SessionMeadow: () => null }));
 
 import { useContextMenuStore } from "../components/ui/ContextMenu";
 import { ConversationBlock } from "./blocks/ConversationBlock";

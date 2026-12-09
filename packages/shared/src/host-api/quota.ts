@@ -88,7 +88,10 @@ export const GetSubscriptionQuotaOptionsSchema = Type.Object(
 export const QuotaContract = defineDomain("quota", {
 	methods: {
 		getSubscriptionQuota: {
-			args: Type.Union([Type.Tuple([]), Type.Tuple([GetSubscriptionQuotaOptionsSchema])]),
+			args: Type.Union([
+				Type.Tuple([]),
+				Type.Tuple([Type.Union([GetSubscriptionQuotaOptionsSchema, Type.Undefined()])]),
+			]),
 			result: SubscriptionQuotaSnapshotSchema,
 		},
 	},

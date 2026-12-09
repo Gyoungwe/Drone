@@ -1,4 +1,4 @@
-import { defineDomain } from "@drone/shared";
+import { defineDomain, QuotaContract } from "@drone/shared";
 import { Type } from "typebox";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,4 +78,23 @@ it("uses an independent caller context for overlapping requests", async () => {
 	const b = handler({ sender: { id: 2 } }, "b");
 	release();
 	expect(await Promise.all([a, b])).toEqual(["1:a", "2:b"]);
+});
+
+it("binds QuotaContract and accepts 0 args, undefined, and { force: true }", async () => {
+	const snapshot = { providers: [] };
+	const getSubscriptionQuota = vi.fn(async () => snapshot);
+	bindContract(QuotaContract, { getSubscriptionQuota }, { validateResult: true });
+	const handler = mocks.handlers.get("quota:getSubscriptionQuota");
+	expect(handler).toBeDefined();
+	if (!handler) return;
+
+	expect(await handler({})).toEqual(snapshot);
+	expect(await handler({}, undefined)).toEqual(snapshot);
+	expect(await handler({}, { force: true })).toEqual(snapshot);
+	expect(getSubscriptionQuota).toHaveBeenCalledTimes(3);
+	expect(getSubscriptionQuota).toHaveBeenNthCalledWith(3, { force: true });
+
+	const invalid = await handler({}, { force: "yes" });
+	expect(invalid).toMatchObject({ code: "invalid_arguments", severity: "error" });
+	expect(getSubscriptionQuota).toHaveBeenCalledTimes(3);
 });
