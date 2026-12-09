@@ -120,9 +120,21 @@ describe("localizeRuntimeMessage — extensions & generic errors", () => {
 			["Model gemini-4-neon not found", "未找到请求的模型「gemini-4-neon」或接口地址（404）"],
 			["404 model_not_found", "未找到请求的模型或接口地址（404）"],
 			["HTTP 429 Too Many Requests", "请求过于频繁或额度已达上限（429），请稍后重试或切换模型"],
-			["503 Service Unavailable", "上游模型服务暂时不可用或过载（503），请稍后重试"],
+			["503 Service Unavailable", "模型服务暂时不可用或过载（503），请稍后重试"],
+			["500 Internal Server Error", "模型服务暂时不可用或过载（500），请稍后重试"],
+			["502 Bad Gateway", "无法连接到模型主机或网关转发失败（502），请检查目标主机服务与代理设置"],
+			["504 Gateway Timeout", "网关等待模型主机响应超时（504），请检查目标主机负载或网络连接"],
+			[
+				"Connect Timeout Error (attempted address: 10.126.126.5:8080, elapsed 10s)",
+				"连接模型主机 10.126.126.5:8080 超时，请检查主机服务或内网/代理设置",
+			],
+			[
+				"502 Bad Gateway: dial tcp 10.126.126.5:8080: connection refused",
+				"无法连接到模型主机 10.126.126.5:8080（连接被拒绝）",
+			],
 			["terminated: other side closed (UND_ERR_SOCKET)", "网络连接被远端中断，请点击重试"],
-			["connect ECONNREFUSED 127.0.0.1:4317", "无法连接到目标服务（连接被拒绝）"],
+			["connect ECONNREFUSED 127.0.0.1:4317", "无法连接到模型主机 127.0.0.1:4317（连接被拒绝）"],
+			["ECONNREFUSED", "无法连接到目标服务（连接被拒绝）"],
 			["HeadersTimeoutError: request timed out", "网络连接超时，请检查网络或代理设置后重试"],
 			["getaddrinfo ENOTFOUND api.example.com", "无法解析服务器域名，请检查网络连接"],
 			["TypeError: fetch failed", "网络请求失败，请检查网络连接或服务地址"],
@@ -132,6 +144,32 @@ describe("localizeRuntimeMessage — extensions & generic errors", () => {
 		];
 		for (const [input, expected] of cases) {
 			expect(localizeRuntimeMessage(input, "zh")).toBe(expected);
+		}
+	});
+});
+
+describe("localizeRuntimeMessage — host:port sanitization", () => {
+	it("strips URL userinfo/query secrets and preserves sanitized host:port on timeout, 502, and 504", () => {
+		const cases: ReadonlyArray<readonly [string, string]> = [
+			[
+				"Connect Timeout Error: https://alice.smith:12345secret@10.126.126.5:8080/v1?api_key=sk-secret",
+				"连接模型主机 10.126.126.5:8080 超时，请检查主机服务或内网/代理设置",
+			],
+			[
+				"502 Bad Gateway (https://admin:pass@10.126.126.5:8080/v1?token=abc)",
+				"无法连接到模型主机 10.126.126.5:8080 或网关转发失败（502），请检查目标主机服务与代理设置",
+			],
+			[
+				"504 Gateway Timeout (attempted address: 10.126.126.5:8080)",
+				"网关等待模型主机 10.126.126.5:8080 响应超时（504），请检查目标主机负载或网络连接",
+			],
+		];
+		for (const [input, expected] of cases) {
+			const localized = localizeRuntimeMessage(input, "zh");
+			expect(localized).toBe(expected);
+			expect(localized).not.toContain("secret");
+			expect(localized).not.toContain("pass");
+			expect(localized).not.toContain("token");
 		}
 	});
 });
@@ -180,6 +218,13 @@ describe("localizeRuntimeMessage — zh to en & idempotency", () => {
 			"Preparing Antigravity ACP 1.5.2…",
 			"Downloading Antigravity ACP: 40%",
 			"Antigravity ACP 1.5.2 is ready.",
+			"Connect Timeout Error (attempted address: 10.126.126.5:8080, elapsed 10s)",
+			"Connect Timeout Error: https://alice.smith:12345secret@10.126.126.5:8080/v1?api_key=sk-secret",
+			"502 Bad Gateway: dial tcp 10.126.126.5:8080: connection refused",
+			"502 Bad Gateway (https://admin:pass@10.126.126.5:8080/v1?token=abc)",
+			"504 Gateway Timeout (attempted address: 10.126.126.5:8080)",
+			"504 Gateway Timeout",
+			"503 Service Unavailable",
 		];
 		for (const sample of samples) {
 			for (const lang of ["zh", "en"] as const) {

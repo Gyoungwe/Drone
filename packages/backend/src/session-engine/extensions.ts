@@ -30,6 +30,7 @@ import { createLogger } from "../log";
 import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import type { MemoryStore } from "../memory/store";
 import type { PermissionGate } from "../permissions/gate";
+import { createProjectSpaceContextExtension } from "../project/project-space-prompt";
 import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
@@ -208,6 +209,9 @@ export function buildSessionExtensionFactories(
 	const harness = resolveSessionHarnessUnits(deps);
 	const factories: InlineExtension[] = [
 		createAntigravityAcpExtensionFactory({ getPermissionMode: () => modeRef?.current ?? "default" }),
+		createProjectSpaceContextExtension(cwd, {
+			isTrusted: (root) => deps.projectTrusted?.(root) ?? false,
+		}),
 	];
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false

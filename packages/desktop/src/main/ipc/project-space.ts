@@ -1,9 +1,11 @@
 import {
 	type BackendServices,
 	createProjectAgentsService,
+	createProjectMigrationService,
 	createProjectRoster,
 	createProjectSpaceService,
 	type ProjectAgentsService,
+	type ProjectMigrationService,
 	type ProjectRoster,
 	type ProjectSpaceService,
 } from "@drone/backend";
@@ -13,7 +15,7 @@ import { assertMainFrame } from "./caller-guard";
 
 /** 项目名册（agentDir/drone/drone-projects.json）、课题元数据（项目 .pi/project-space.json）与项目 AGENTS.md：只写已登记、已信任的项目。 */
 export function registerProjectSpaceIpc(
-	services: Pick<BackendServices, "sessions" | "computeAdapter">,
+	services: Pick<BackendServices, "sessions" | "computeAdapter" | "memory">,
 	roster: ProjectRoster = createProjectRoster({
 		listSessionCwds: async () => (await services.sessions.listAllSessions()).map((session) => session.cwd),
 	}),
@@ -28,6 +30,17 @@ export function registerProjectSpaceIpc(
 		isRegistered: (root) => roster.isRegistered(root),
 		storage: services.sessions.getStorageRegistry(),
 	}),
+	migration: ProjectMigrationService = createProjectMigrationService({
+		roster,
+		agents,
+		isTrusted: (root) => services.sessions.getProjectTrust(root).trusted,
+		listAllSessions: () => services.sessions.listAllSessions(),
+		listActiveSessionRuntime: () => services.sessions.listActiveSessionRuntime(),
+		moveSessionToProject: (sessionId, sessionFile, targetCwd) =>
+			services.sessions.moveSessionToProject(sessionId, sessionFile, targetCwd),
+		getObservationCount: (cwd) => services.memory.getStatus(cwd).count,
+		migrateObservations: (sourceCwd, targetCwd) => services.memory.migrateProject(sourceCwd, targetCwd),
+	}),
 ): void {
 	bindContract(
 		ProjectSpaceContract,
@@ -40,6 +53,8 @@ export function registerProjectSpaceIpc(
 			setProjectMeta: (cwd, patch) => space.set(cwd, patch),
 			readProjectAgents: (cwd) => agents.read(cwd),
 			writeProjectAgents: (cwd, text) => agents.write(cwd, text),
+			previewProjectMigration: (sourceCwd, targetCwd) => migration.preview(sourceCwd, targetCwd),
+			migrateProjectDirectory: (input) => migration.migrate(input),
 		},
 		{
 			beforeInvoke: (event, _contract, method) => assertMainFrame(event, "Project space", method),

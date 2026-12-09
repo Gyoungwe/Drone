@@ -296,6 +296,10 @@
 - 课题元数据适配层 `use-project-meta.ts`：`useProjectMeta(cwd)`（按项目读一次 `projectSpace.getProjectMeta` 进缓存，日常空间不读）/ `setProjectMeta(cwd, patch): Promise`（后端写后回读，失败抛出由调用方 `failToast`）；`migrateLocalProjectMeta()`（打开项目空间时把 T742 本机 `drone.v2.projects.meta` 一次性迁到后端，只补后端没有的字段，成功删本机、失败保留）。归档 `useArchivedProjects / setProjectArchived` 仍是本机偏好，不动项目名册。
 - 纯逻辑 `project-model.ts`：`railGroups / withResidentDaily / pickSelected / filterSessions / countLive / projectDeliveries / projectScheduleCount / workspaceRoot / extOf`；动作 `project-space-actions.ts`：`enterSession / fileActionIn / archiveProject / createProject`（名册登记失败提示 `createFailed`；简介 / 默认主机等信任确认后再写）/ `saveProjectAgents(cwd, text, t)`（先确认，取消返回 null）。
 - 如实降级：知识资料与 Wiki 数量 =「待接知识扩展」；交付只含本次已加载会话；AGENTS.md 已信任可在应用内编辑（≤64 KB，保存前确认「会读进每次会话的上下文」），未信任只读（不读正文），超限只给「用默认编辑器打开」；日常空间不存课题元数据；模板「即将支持」；默认主机与常用 Bot 只是课题标注。浏览只做只读查询，不弹信任窗、不写偏好；改信任走「复核信任…」→ `reviewProjectTrust`（TrustDialog）。
+- **项目空间目录迁移（T909，`projects/MigrateProjectModal.tsx`、`projects/migrate-modal-store.ts`）**：
+  - 共享契约（桌面独占，`DESKTOP_ONLY_CHANNELS`）：`projectSpace.previewProjectMigration(sourceCwd, targetCwd) → ProjectMigrationPreview` 与 `projectSpace.migrateProjectDirectory({ sourceCwd, targetCwd, moveFiles? }) → ProjectMigrationResult`。
+  - 双入口：`ProjectConfigTab`「本地工作区目录」行 `<V2Button size="sm">迁移目录…</V2Button>` 与侧栏项目右键菜单 `buildProjectMenu`「迁移项目目录…」（经 `useMigrateModalStore` 触发，零改动 `AppV2.tsx`）。
+  - 复用原语：`EditorialModal`、`V2Button`、`InlineBanner`、`StatusChip`、`MetaTag` 与原生 `<input type="checkbox">`（默认不勾选「同时迁移普通文件」）；未信任目标点击确认前先走 `ensureProjectTrust`；迁移成功后同步迁本机别名/隐藏（`useSidebarPrefs.migrateProjectPath`）与归档/元数据缓存（`migrateProjectLocalState`），刷新 `useProjectsStore.load()` 并选中 `targetRoot`。
 - 文案：`workbench.v2Projects.*`（`i18n/sections/projects-v2.*.ts`）。
 
 
@@ -536,5 +540,29 @@
   - `ProviderModelPicker` 接入 `isModelHidden` 与 `useSettingsStore.setProviderHidden`：无筛选条件点击「全不选 / 全选」进入或退出 Provider 级默认隐藏模式（新同步模型自动隐藏，单模型开关操作 `shownModels` 白名单），并在默认隐藏态展示无框 `StatusChip` 提示。
   - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`pushToast`。
 
+## 桌面底部状态栏与订阅额度（T906 / Item #349）
+
+- **全宽 24px 桌面底部状态栏与 5h / 7d 订阅额度（`v2/shell/{WorkbenchStatusBar.tsx,workbench-status-bar.css,use-subscription-quota.ts,quota-format.ts}`、`v2/AppV2.tsx`）**：
+  - **共享契约**：`@drone/shared` 新增独立 `QuotaContract`（`packages/shared/src/host-api/quota.ts`，`quota:getSubscriptionQuota`），经 `createPiClient` 自动暴露为 `window.pi.getSubscriptionQuota({ force? })`，并登记进 `mobile-gateway/policy.ts` 的 `DESKTOP_ONLY_CHANNELS`（桌面独占）。
+  - **积木与 Props / Hook**：
+    - `<WorkbenchStatusBar initialDelayMs? pollIntervalMs? />` 挂载于 `AppV2.tsx` 桌面端 `!isMobile` 分支的 `.v2-frame` 下方（移动端不渲染），高 `24px`、顶部 `1px solid var(--color-border)` 细线；左侧克制展示当前工作目录名与当前会话模型名，右侧展示各有效订阅 Provider 的紧凑摘要（6px 语义圆点 + `5h / 7d` 已用 % + 重置倒计时）。
+    - `useSubscriptionQuota({ enabled?, initialDelayMs?, pollIntervalMs? })`：启动延迟 2s 首拉，采用防重叠 `setTimeout` 链每 10 分钟静默刷新（仅 `document.visibilityState === "visible"` 时触发），暴露 `{ snapshot, loading, refresh }`。
+    - `quota-format.ts` 纯函数：`formatResetCountdown(resetAtIso, nowMs, lang)`（同日时刻 / 跨日星期 / 即将刷新）、`quotaTone(usedPercent)`（`<50` `idle` / `50–79` `warn` / `>=80` `err`）、`selectSummaryBuckets(provider, currentModelId?)`。
+  - **复用模板与 MWG**：`PopoverCard`（原生 `popover="auto"` + CSS Anchor Positioning `placement="top-end"`）、`V2Button`（`size="xs" variant="ghost"` 手动刷新）、原生 `<progress>`（`appearance: none`、`border: 0 solid`、`overflow: clip`、3px 细线进度条）。
+- **底边栏专属「主机连接状态卡片」（T911 / Item #355，`v2/shell/{StatusBarHostCard.tsx,use-statusbar-hosts.ts,WorkbenchStatusBar.tsx,workbench-status-bar.css}`）**：
+  - **积木与 Hook**：
+    - `useStatusBarHosts({ enabled?, cwd?, initialDelayMs? })`：零新增 IPC，复用 `window.pi.{listHosts,probeHost,listProviders,testProvider}` 与 `useProjectMeta(cwd)`；桌面端延迟 `2.5s` 静默首拉（仅读列表，不主动发起探测）并监听 `window` `focus` 轻量同步，暴露 `{ computeHosts, modelHosts, defaultHostId, probingHostIds, testingProviderIds, probingAll, refreshList, probeComputeHost, testModelHost, probeAll }`。
+    - `<StatusBarHostCard initialDelayMs? state? />`：挂载于 `WorkbenchStatusBar` 右侧 `.v2-sb-right`（紧邻订阅额度左侧，均存在时以 `.v2-sb-sep` 分隔）；无远程算力主机且无私有/自定义模型服务时静默隐藏；点击弹出 `PopoverCard`（`placement="top-end"`），分组展示「算力主机」（默认标记、`endpointLine`、`resourceLine`、`StatusChip`、单台重测）与「主机 / 自定义模型服务」（脱敏 `host:port`、模型数、`StatusChip`、精准本地化诊断与单台测连），底栏支持直达「管理主机」（`useUiStore.setView("hosts")`）、「模型设置」（`useSettingsStore.openWith("models")`）与「全部重测」。
+  - **复用模板与 MWG**：`PopoverCard`、`V2Button`（`size="xs" variant="ghost"`，8px 圆角）、`StatusChip`（无框语义圆点）、`MetaTag`（6px 等宽）。
 
 
+
+
+
+## 项目空间「当前阶段目标与具体事项」（T907 / #350）
+
+- **课题目标与事项区块（`v2/projects/{ProjectGoalsSection.tsx,ProjectGoalItemRow.tsx,project-goals.css}`）**：
+  - 挂载于 `ProjectOverviewTab.tsx` 的 `SessionsSection` 上方（`group.daily` 日常空间不渲染），数据源为 `useProjectMeta(cwd)`（`.pi/project-space.json` 的可选字段 `goal` / `items`，零新增 IPC，复用 `projectSpace.getProjectMeta / setProjectMeta`）。
+  - Props：`{ group: SidebarProjectGroupData }`；目标编辑采用原生 `<textarea>` 配合 `field-sizing: content`（失焦或 `Cmd/Ctrl+Enter` 保存）；事项快捷新增采用 IME-safe `<form>` 回车提交，逐条支持状态循环切换（`todo → in_progress → done → todo`）、行内编辑 `title / doneMeans / notes`、删除与「发起会话」（经 `startSessionFromProjectItem` 切到新草稿并预填 `useDraftStore` 文本 + 派发 `COMPOSER_FOCUS_EVENT`）。
+  - 联动：`ProjectSidePane` 右栏「进行中事项」优先合并展示用户填写的未完成事项（`in_progress` 优先于 `todo`）并以 `MetaTag` 区分来源（课题清单 / 会话事项）；`ProjectsView` 概览 KPI 摘要同步反映未完成事项数。
+  - 复用模板：`CountBadge`、`FilterPillGroup`、`StatusChip`、`MetaTag`、`V2Button`（`size="sm"` / `size="xs"`，8px 圆角）、`pushToast`。

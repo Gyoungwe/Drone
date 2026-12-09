@@ -14,6 +14,7 @@ import {
 	MemoryContract,
 	PermissionsContract,
 	ProjectSpaceContract,
+	QuotaContract,
 	ResourceBriefsContract,
 	SessionsContract,
 	SettingsContract,
@@ -171,10 +172,13 @@ describe("Mobile Gateway exhaustive 21-domain contract policy coverage", () => {
 		}
 	});
 
-	it("blocks active outbound probe channels on mobile in both collaborate and readonly modes", () => {
+	it("blocks active outbound probe, quota, and project migration channels on mobile in both modes", () => {
 		const probes = [
 			channelOf(DecisionModelContract, "testDecisionModelConnection"),
 			channelOf(SettingsContract, "testProvider"),
+			channelOf(QuotaContract, "getSubscriptionQuota"),
+			channelOf(ProjectSpaceContract, "previewProjectMigration"),
+			channelOf(ProjectSpaceContract, "migrateProjectDirectory"),
 		];
 		for (const mode of ["collaborate", "readonly"] as const) {
 			for (const ch of probes) {

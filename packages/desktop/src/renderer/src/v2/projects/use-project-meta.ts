@@ -1,9 +1,16 @@
 import {
 	PROJECT_BOT_IDS_MAX,
 	PROJECT_DESCRIPTION_MAX,
+	PROJECT_GOAL_MAX,
+	PROJECT_ITEM_DONE_MEANS_MAX,
+	PROJECT_ITEM_NOTES_MAX,
+	PROJECT_ITEM_TITLE_MAX,
+	PROJECT_ITEMS_MAX,
 	PROJECT_STAGE_MAX,
+	type ProjectItemStatus,
 	type ProjectMeta,
 	type ProjectMetaPatch,
+	type ProjectSpaceItem,
 } from "@drone/shared";
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -18,10 +25,12 @@ import { readStorageString, removeStorageItem, writeStorageJson } from "../../li
  * 成功一项删一项、失败的留着下次再迁。归档是项目空间自己的本机偏好（只在列表里收起），仍存本机。
  */
 export type { ProjectMeta };
-export { PROJECT_DESCRIPTION_MAX, PROJECT_STAGE_MAX };
+export { PROJECT_DESCRIPTION_MAX, PROJECT_GOAL_MAX, PROJECT_ITEMS_MAX, PROJECT_STAGE_MAX };
 
 const HOST_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
 const BOT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+const ITEM_STATUSES = new Set<ProjectItemStatus>(["todo", "in_progress", "done"]);
 
 interface ProjectSpacePrefs {
 	/** 旧版本机元数据（待迁移） */
@@ -48,6 +57,40 @@ function botIdsOf(v: unknown): string[] {
 	return [...new Set(ids)].slice(0, PROJECT_BOT_IDS_MAX);
 }
 
+function itemsOf(v: unknown): ProjectSpaceItem[] {
+	if (!Array.isArray(v)) return [];
+	const seen = new Set<string>();
+	const out: ProjectSpaceItem[] = [];
+	for (const raw of v) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+		const r = raw as Record<string, unknown>;
+		const id = typeof r.id === "string" && ITEM_ID.test(r.id) ? r.id : undefined;
+		const title = text(r.title, PROJECT_ITEM_TITLE_MAX);
+		const status =
+			typeof r.status === "string" && ITEM_STATUSES.has(r.status as ProjectItemStatus)
+				? (r.status as ProjectItemStatus)
+				: undefined;
+		const updatedAt =
+			typeof r.updatedAt === "number" && Number.isInteger(r.updatedAt) && r.updatedAt >= 0
+				? r.updatedAt
+				: undefined;
+		if (!id || !title || !status || updatedAt === undefined || seen.has(id)) continue;
+		seen.add(id);
+		const doneMeans = text(r.doneMeans, PROJECT_ITEM_DONE_MEANS_MAX);
+		const notes = text(r.notes, PROJECT_ITEM_NOTES_MAX);
+		out.push({
+			id,
+			title,
+			status,
+			...(doneMeans ? { doneMeans } : {}),
+			...(notes ? { notes } : {}),
+			updatedAt,
+		});
+		if (out.length >= PROJECT_ITEMS_MAX) break;
+	}
+	return out;
+}
+
 function parseMeta(value: unknown): ProjectMeta {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return EMPTY_META;
 	const r = value as Record<string, unknown>;
@@ -55,11 +98,15 @@ function parseMeta(value: unknown): ProjectMeta {
 	const stage = text(r.stage, PROJECT_STAGE_MAX, true);
 	const host = typeof r.defaultHost === "string" && HOST_ID.test(r.defaultHost) ? r.defaultHost : undefined;
 	const botIds = botIdsOf(r.botIds);
+	const goal = text(r.goal, PROJECT_GOAL_MAX);
+	const items = itemsOf(r.items);
 	return {
 		...(description ? { description } : {}),
 		...(stage ? { stage } : {}),
 		...(host ? { defaultHost: host } : {}),
 		...(botIds.length ? { botIds } : {}),
+		...(goal ? { goal } : {}),
+		...(items.length ? { items } : {}),
 	};
 }
 
@@ -190,4 +237,21 @@ export function setProjectArchived(cwd: string, archived: boolean): void {
 	else delete next[cwd];
 	useProjectSpaceStore.setState({ archived: next });
 	saveLocal({ meta: loadLocal().meta, archived: next });
+}
+
+/** 项目目录迁移后同步迁移本机归档标记并清理旧/新路径的元数据读缓存，迫使重新回读。 */
+export function migrateProjectLocalState(fromCwd: string, toCwd: string): void {
+	if (!fromCwd || !toCwd || fromCwd === toCwd) return;
+	const state = useProjectSpaceStore.getState();
+	const archived = { ...state.archived };
+	let archivedChanged = false;
+	const fromArchived = archived[fromCwd];
+	if (fromArchived !== undefined) {
+		if (!(toCwd in archived)) archived[toCwd] = fromArchived;
+		delete archived[fromCwd];
+		archivedChanged = true;
+	}
+	const { [fromCwd]: _dropFrom, [toCwd]: _dropTo, ...meta } = state.meta;
+	useProjectSpaceStore.setState({ meta, ...(archivedChanged ? { archived } : {}) });
+	if (archivedChanged) saveLocal({ meta: loadLocal().meta, archived });
 }

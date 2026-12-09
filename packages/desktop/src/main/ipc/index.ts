@@ -35,6 +35,7 @@ import { registerMemoryIpc } from "./memory";
 import { registerPackagesIpc } from "./packages";
 import { registerPermissionSettingsIpc } from "./permissions";
 import { registerProjectSpaceIpc } from "./project-space";
+import { registerQuotaIpc } from "./quota";
 import { registerResourceBriefsIpc } from "./resource-briefs";
 import { registerSessionsIpc } from "./sessions";
 import { registerSettingsIpc } from "./settings";
@@ -78,6 +79,7 @@ export function registerIpc(
 	registerDecisionModelIpc(backendServices, sendToRenderer);
 	registerResourceBriefsIpc(backendServices);
 	registerProjectSpaceIpc(backendServices);
+	registerQuotaIpc();
 	forwardSessionEvents(backendServices.sessions, backendServices.approvals);
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);

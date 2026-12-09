@@ -17,6 +17,7 @@ export interface MemoryServicePort extends MemoryUserPort {
 	remove(cwd: string, id: number): MemoryProjectStatus;
 	promote(cwd: string, id: number): Promise<MemoryProjectStatus>;
 	clearProject(cwd: string, options: { confirm: true }): { cleared: number; revisionId?: number };
+	migrateProject(sourceCwd: string, targetCwd: string): number;
 }
 
 /** 设置列表只带契约里的字段（摘要、内部列不出宿主）。 */
@@ -78,5 +79,7 @@ export function createMemoryServicePort(memory: MemoryStore, piCore: PiCoreSourc
 			);
 			return status(cwd);
 		},
+		migrateProject: (sourceCwd, targetCwd) =>
+			memory.migrateProjectId(canonicalProjectId(sourceCwd), canonicalProjectId(targetCwd)),
 	};
 }

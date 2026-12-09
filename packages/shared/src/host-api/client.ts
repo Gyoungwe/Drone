@@ -17,6 +17,7 @@ import { MobileLinkContract } from "./mobile-link";
 import { PackagesContract } from "./packages";
 import { PermissionsContract } from "./permissions";
 import { ProjectSpaceContract } from "./project-space";
+import { QuotaContract } from "./quota";
 import { ResourceBriefsContract } from "./resource-briefs";
 import { SessionsContract } from "./sessions";
 import { SettingsContract } from "./settings";
@@ -214,6 +215,7 @@ export function createPiClient(ipc: IpcTransportLike, platform: PiApi["platform"
 		...createContractClient(DispatchContract, ipc),
 		...createContractClient(ResourceBriefsContract, ipc),
 		...createContractClient(ProjectSpaceContract, ipc),
+		...createContractClient(QuotaContract, ipc),
 		mobileLink: createContractClient(MobileLinkContract, ipc),
 		getAppInfo,
 		previewFile: filePreview as PiApi["previewFile"],

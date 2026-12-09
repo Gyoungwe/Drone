@@ -97,7 +97,16 @@ describe("V2 sidebar projects", () => {
 		render(<SidebarProjects />);
 		fireEvent.contextMenu(projectRow("alpha"));
 		await waitFor(() =>
-			expect(menuIds()).toEqual(["newTask", "openSpace", "reveal", "rename", "hide", "trust", "delete"]),
+			expect(menuIds()).toEqual([
+				"newTask",
+				"openSpace",
+				"reveal",
+				"rename",
+				"migrate",
+				"hide",
+				"trust",
+				"delete",
+			]),
 		);
 
 		act(() => useContextMenuStore.getState().menu?.groups[2]?.[0]?.onSelect());

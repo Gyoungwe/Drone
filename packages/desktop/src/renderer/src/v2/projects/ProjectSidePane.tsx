@@ -1,9 +1,15 @@
-import { basenameOf, type ComputeHost, type ItemRecord, type VaultOverviewView } from "@drone/shared";
-import { useEffect, useState } from "react";
+import {
+	basenameOf,
+	type ComputeHost,
+	type ItemRecord,
+	type ProjectSpaceItem,
+	type VaultOverviewView,
+} from "@drone/shared";
+import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
-import { type ChipTone, StatusChip } from "../primitives";
+import { type ChipTone, MetaTag, StatusChip } from "../primitives";
 import { ProjectSideToc } from "./ProjectSessionOutline";
 import { fileActionIn } from "./project-space-actions";
 import { useProjectTrustState } from "./use-project-files";
@@ -79,16 +85,55 @@ function trustLabel(trusted: boolean | undefined, daily: boolean, t: ReturnType<
 	return t("workbench.v2Projects.trustUnknown");
 }
 
+interface SideItemEntry {
+	id: string;
+	title: string;
+	status: "todo" | "in_progress" | "waiting" | "needs_you" | "done" | "cancelled";
+	doneMeans?: string;
+	source: "user" | "agent";
+}
+
+function mergeSideItems(
+	projectItems: readonly ProjectSpaceItem[] | undefined,
+	agentItems: readonly ItemRecord[],
+	daily: boolean,
+): SideItemEntry[] {
+	const openUser = daily
+		? []
+		: (projectItems ?? [])
+				.filter((item) => item.status !== "done")
+				.sort((a, b) => (a.status === "in_progress" ? 0 : 1) - (b.status === "in_progress" ? 0 : 1))
+				.map<SideItemEntry>((item) => ({
+					id: `user:${item.id}`,
+					title: item.title,
+					status: item.status,
+					doneMeans: item.doneMeans,
+					source: "user",
+				}));
+	const agentEntries = agentItems.map<SideItemEntry>((item) => ({
+		id: `agent:${item.id}`,
+		title: item.title,
+		status: item.status,
+		doneMeans: item.doneMeans,
+		source: "agent",
+	}));
+	return [...openUser, ...agentEntries];
+}
+
 /**
  * 项目空间宽屏右侧辅助栏：顶置会话目录，其下进行中事项、近期交付产物、默认算力与知识库 Vault 状态。
  */
 export function ProjectSidePane({ group, hosts }: { group: SidebarProjectGroupData; hosts: ComputeHost[] }) {
 	const t = useT();
-	const items = useProjectItems(group);
+	const agentItems = useProjectItems(group);
 	const deliveries = useProjectDeliveries(group.sessions.map((s) => s.sessionId));
 	const meta = useProjectMeta(group.cwd);
 	const trust = useProjectTrustState(group.cwd, group.daily);
 	const vault = useProjectVault(group.cwd);
+	const items = useMemo(
+		() => mergeSideItems(meta.items, agentItems, group.daily),
+		[meta.items, agentItems, group.daily],
+	);
 	const vaultText =
 		vault?.state === "bound" && vault.binding
 			? t("workbench.v2Projects.sideVaultBound", {
@@ -114,6 +159,13 @@ export function ProjectSidePane({ group, hosts }: { group: SidebarProjectGroupDa
 									<span className="v2-side-row-title" title={item.title}>
 										{item.title}
 									</span>
+									<MetaTag>
+										{t(
+											item.source === "user"
+												? "workbench.v2Projects.sideItemSourceUser"
+												: "workbench.v2Projects.sideItemSourceAgent",
+										)}
+									</MetaTag>
 									<StatusChip
 										tone={
 											(item.status === "done"

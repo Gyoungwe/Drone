@@ -1,0 +1,332 @@
+/*
+ * 全宽 24px 桌面底部状态栏与订阅额度 Popover 明细（Quiet Monochrome v2）
+ * 遵循 modern-web-guidance: viewport-aware-dropdowns & progress
+ */
+
+.v2-statusbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	block-size: 24px;
+	padding-inline: var(--space-3);
+	border-block-start: 1px solid var(--color-border);
+	background: var(--color-canvas);
+	color: var(--color-ink-dim);
+	font-size: 11px;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	user-select: none;
+}
+
+.v2-sb-left,
+.v2-sb-right {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+
+.v2-sb-left {
+	flex: 1 1 auto;
+	overflow: hidden;
+}
+
+.v2-sb-right {
+	flex: none;
+}
+
+.v2-sb-meta {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--color-ink-faint);
+}
+
+.v2-sb-sep {
+	color: var(--color-border-strong);
+	flex: none;
+}
+
+.v2-sb-quota-trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	block-size: 20px;
+	padding-inline: 6px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-2);
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color 120ms ease,
+		color 120ms ease;
+}
+
+.v2-sb-quota-trigger:hover,
+.v2-sb-quota-trigger[aria-expanded="true"] {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-sb-quota-trigger:focus-visible {
+	outline: 1.5px solid var(--color-border-strong);
+	outline-offset: -1px;
+}
+
+.v2-sb-dot {
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	flex: none;
+	background: var(--color-ink-faint);
+}
+
+.v2-sb-dot[data-tone="ok"] {
+	background: var(--color-ok);
+}
+
+.v2-sb-dot[data-tone="working"] {
+	background: var(--color-stream-head);
+}
+
+.v2-sb-dot[data-tone="warn"] {
+	background: var(--color-warn);
+}
+
+.v2-sb-dot[data-tone="err"] {
+	background: var(--color-err);
+}
+
+.v2-sb-provider {
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-sb-bucket {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.v2-sb-bucket[data-tone="warn"] .v2-sb-pct {
+	color: var(--color-warn);
+}
+
+.v2-sb-bucket[data-tone="err"] .v2-sb-pct {
+	color: var(--color-err);
+}
+
+.v2-sb-countdown,
+.v2-sb-stale {
+	color: var(--color-ink-faint);
+}
+
+/* ---------- Popover 明细卡片 ---------- */
+.v2-sb-popover {
+	inline-size: min(320px, calc(100vw - 24px));
+	padding: var(--space-3);
+}
+
+.v2-sb-pop-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding-block-end: var(--space-2);
+	border-block-end: 1px solid var(--color-border);
+}
+
+.v2-sb-pop-title {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-sb-pop-sub {
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+
+.v2-sb-groups {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	padding-block: var(--space-3);
+}
+
+.v2-sb-group {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.v2-sb-group-name {
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--color-ink-dim);
+}
+
+.v2-sb-row {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.v2-sb-row-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-2);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-sb-row-label {
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-sb-row-stats {
+	color: var(--color-ink-dim);
+}
+
+.v2-sb-row-reset {
+	font-size: 11px;
+	color: var(--color-ink-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+/* 原生 <progress> 3px 细线进度条（modern-web-guidance: progress） */
+.v2-sb-progress {
+	appearance: none;
+	display: block;
+	inline-size: 100%;
+	block-size: 3px;
+	border: 0 solid;
+	border-radius: 999px;
+	overflow: clip;
+	background: var(--color-border);
+	--sb-fill: var(--color-ink-2);
+}
+
+.v2-sb-progress[data-tone="warn"] {
+	--sb-fill: var(--color-warn);
+}
+
+.v2-sb-progress[data-tone="err"] {
+	--sb-fill: var(--color-err);
+}
+
+.v2-sb-progress::-webkit-progress-bar {
+	background: transparent;
+}
+
+.v2-sb-progress::-webkit-progress-value {
+	background: var(--sb-fill);
+	border-radius: 999px;
+	transition: inline-size 180ms ease;
+}
+
+.v2-sb-progress::-moz-progress-bar {
+	background: var(--sb-fill);
+	border-radius: 999px;
+	transition: inline-size 180ms ease;
+}
+
+.v2-sb-pop-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding-block-start: var(--space-2);
+	border-block-start: 1px solid var(--color-border);
+	font-size: 11px;
+	color: var(--color-ink-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-sb-pop-foot-meta {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ---------- 主机连接状态卡片 Popover ---------- */
+.v2-sb-host-label {
+	font-weight: 500;
+	color: var(--color-ink);
+}
+.v2-sb-host-popover {
+	inline-size: min(368px, calc(100vw - 24px));
+}
+.v2-sb-host-groups {
+	max-block-size: min(360px, 55vh);
+	overflow-y: auto;
+}
+.v2-sb-host-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-block: 6px;
+	border-block-end: 1px solid var(--color-border);
+}
+.v2-sb-host-item:last-child {
+	border-block-end: 0;
+	padding-block-end: 0;
+}
+.v2-sb-host-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+.v2-sb-host-name-wrap,
+.v2-sb-host-sub {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-inline-size: 0;
+}
+.v2-sb-host-name {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.v2-sb-host-actions,
+.v2-sb-host-foot-links {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.v2-sb-host-spec,
+.v2-sb-host-err {
+	font-size: 11px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-inline-size: 0;
+}
+.v2-sb-host-spec {
+	color: var(--color-ink-faint);
+}
+.v2-sb-host-err {
+	color: var(--color-err);
+}
+
+@media (max-width: 767px) {
+	.v2-statusbar {
+		display: none;
+	}
+}

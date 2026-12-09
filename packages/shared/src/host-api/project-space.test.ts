@@ -42,4 +42,22 @@ describe("ProjectSpaceContract", () => {
 		expect(Check(ProjectMetaSchema, { botIds: ["scout", "scout"] })).toBe(false);
 		expect(Check(ProjectMetaSchema, { botIds: [] })).toBe(false);
 	});
+
+	it("binds project migration preview and execute to desktop-only channels", () => {
+		for (const method of ["previewProjectMigration", "migrateProjectDirectory"] as const) {
+			expect(channelOf(ProjectSpaceContract, method)).toBe(`projectSpace:${method}`);
+			expect(ProjectSpaceContract.methods[method].access).toBe("desktop");
+		}
+		expect(Check(ProjectSpaceContract.methods.previewProjectMigration.args, ["/a", "/b"])).toBe(true);
+		expect(
+			Check(ProjectSpaceContract.methods.migrateProjectDirectory.args, [
+				{ sourceCwd: "/a", targetCwd: "/b", moveFiles: false },
+			]),
+		).toBe(true);
+		expect(
+			Check(ProjectSpaceContract.methods.migrateProjectDirectory.args, [
+				{ sourceCwd: "/a", targetCwd: "/b", extra: 1 },
+			]),
+		).toBe(false);
+	});
 });
