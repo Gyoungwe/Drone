@@ -41,7 +41,10 @@ type BotFields = Pick<
 	| "removedSkills"
 	| "removedExtensions"
 	| "removedMcpServers"
->;
+> & {
+	readonly source?: BotSummary["source"];
+	readonly playbooks?: readonly string[];
+};
 type Allowlist = "skills" | "extensions";
 
 const uniq = (names: readonly string[]) => [...new Set(names)];
@@ -55,6 +58,9 @@ const uniq = (names: readonly string[]) => [...new Set(names)];
 function effectiveList(field: Allowlist, bot: BotFields, ctx: AssignContext): readonly string[] {
 	if (bot.main) {
 		if (field === "skills") {
+			if (bot.source === "user" && bot.skills !== undefined && !bot.removedSkills?.length) {
+				return bot.skills;
+			}
 			const removed = new Set(bot.removedSkills ?? []);
 			return ctx.skillNames.filter((name) => !removed.has(name));
 		}
@@ -96,6 +102,7 @@ export function litSource(assign: Assignment, bot: BotFields, ctx: AssignContext
 	if (!lit) return "none";
 	if (bot.main && assign.kind === "skill") return "main-all";
 	if (assign.kind === "skill" && bot.autoSkills?.includes(assign.name)) return "auto";
+	if (assign.kind === "skill" && bot.playbooks?.includes(assign.name)) return "manual";
 	if (bot.hasCapabilityOverrides) return "override";
 	return "manual";
 }

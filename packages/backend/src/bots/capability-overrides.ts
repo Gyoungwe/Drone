@@ -5,8 +5,29 @@ import { dirname, join } from "node:path";
 import type { BotCapabilityPatch } from "@drone/shared";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
+import { BOT_ID_PATTERN } from "./catalog";
 
 const log = createLogger("bot-capability-overrides");
+const FORBIDDEN_BOT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const fileWriteChains = new Map<string, Promise<unknown>>();
+
+function isValidOverrideBotId(raw: string): boolean {
+	return !FORBIDDEN_BOT_KEYS.has(raw) && BOT_ID_PATTERN.test(raw);
+}
+
+function emptyOverridesMap(): Record<string, BotCapabilityOverride> {
+	return Object.create(null) as Record<string, BotCapabilityOverride>;
+}
+
+function withFileWriteLock<T>(filePath: string, work: () => Promise<T>): Promise<T> {
+	const previous = fileWriteChains.get(filePath) ?? Promise.resolve();
+	const next = previous.catch(() => undefined).then(work);
+	const settled = next.finally(() => {
+		if (fileWriteChains.get(filePath) === settled) fileWriteChains.delete(filePath);
+	});
+	fileWriteChains.set(filePath, settled);
+	return next;
+}
 
 export const BOT_CAPABILITY_OVERRIDES_FILENAME = "bot-capability-overrides.json";
 
@@ -100,10 +121,12 @@ function parseDocument(text: string, filePath: string): OverridesDocument {
 		if (rec.v !== 1 || !rec.overrides || typeof rec.overrides !== "object" || Array.isArray(rec.overrides)) {
 			throw new Error("invalid schema version or overrides map");
 		}
-		const overrides: Record<string, BotCapabilityOverride> = {};
+		const overrides = emptyOverridesMap();
 		for (const [botId, entry] of Object.entries(rec.overrides as Record<string, unknown>)) {
+			const trimmed = botId.trim();
+			if (!isValidOverrideBotId(trimmed)) continue;
 			const clean = normalizeOverride(entry);
-			if (botId.trim() && clean) overrides[botId.trim()] = clean;
+			if (clean) overrides[trimmed] = clean;
 		}
 		return { v: 1, overrides };
 	} catch (error) {
@@ -111,28 +134,28 @@ function parseDocument(text: string, filePath: string): OverridesDocument {
 			filePath,
 			error: String(error),
 		});
-		return { v: 1, overrides: {} };
+		return { v: 1, overrides: emptyOverridesMap() };
 	}
 }
 
 export function readBotCapabilityOverridesSync(agentDir: string): Record<string, BotCapabilityOverride> {
 	const filePath = botCapabilityOverridesPath(agentDir);
-	if (!existsSync(filePath)) return {};
+	if (!existsSync(filePath)) return emptyOverridesMap();
 	try {
 		return parseDocument(readFileSync(filePath, "utf8"), filePath).overrides;
 	} catch (error) {
 		log.warn("failed to read bot capability overrides", { filePath, error: String(error) });
-		return {};
+		return emptyOverridesMap();
 	}
 }
 
 async function readDocument(filePath: string): Promise<OverridesDocument> {
-	if (!existsSync(filePath)) return { v: 1, overrides: {} };
+	if (!existsSync(filePath)) return { v: 1, overrides: emptyOverridesMap() };
 	try {
 		return parseDocument(await readFile(filePath, "utf8"), filePath);
 	} catch (error) {
 		log.warn("failed to read bot capability overrides", { filePath, error: String(error) });
-		return { v: 1, overrides: {} };
+		return { v: 1, overrides: emptyOverridesMap() };
 	}
 }
 
@@ -154,7 +177,9 @@ async function writeDocumentWithReadback(
 	}
 	const verifyText = await readFile(filePath, "utf8");
 	const verified = parseDocument(verifyText, filePath);
-	const actual = verified.overrides[expectedBotId];
+	const actual = Object.hasOwn(verified.overrides, expectedBotId)
+		? verified.overrides[expectedBotId]
+		: undefined;
 	if (JSON.stringify(actual ?? null) !== JSON.stringify(expectedEntry ?? null)) {
 		throw new Error(`Bot capability override readback mismatch for "${expectedBotId}"`);
 	}
@@ -206,10 +231,8 @@ export function resolveEffectiveBotCapabilities(
 				(name) => !removedExtSet.has(name),
 			);
 
-	const hasMcpBaseOrOverride = Boolean(
-		input.baseMcpServers?.length || override?.addedMcpServers?.length || removedMcpServers.length,
-	);
-	const mcpServers = hasMcpBaseOrOverride
+	const hasExplicitMcp = Boolean(input.baseMcpServers?.length || override?.addedMcpServers?.length);
+	const mcpServers = hasExplicitMcp
 		? normalizeList([...(input.baseMcpServers ?? []), ...(override?.addedMcpServers ?? [])]).filter(
 				(name) => !removedMcpSet.has(name),
 			)
@@ -237,54 +260,62 @@ export async function applyBotCapabilityPatch(
 		readonly defaultMcpServers?: readonly string[];
 	},
 ): Promise<BotCapabilityOverride | undefined> {
+	const botId = patch.botId.trim();
+	if (!isValidOverrideBotId(botId)) throw new Error(`bot-id-invalid: ${patch.botId}`);
 	const filePath = botCapabilityOverridesPath(agentDir);
-	const doc = await readDocument(filePath);
-	const prev = doc.overrides[patch.botId];
+	return withFileWriteLock(filePath, async () => {
+		const doc = await readDocument(filePath);
+		const prev = Object.hasOwn(doc.overrides, botId) ? doc.overrides[botId] : undefined;
 
-	const skillDelta = updateDeltaLists({
-		defaults: defaults.isMain ? "all" : new Set(defaults.defaultSkills),
-		currentAdded: prev?.addedSkills ?? [],
-		currentRemoved: prev?.removedSkills ?? [],
-		add: normalizeList(patch.addSkills),
-		remove: normalizeList(patch.removeSkills),
-	});
-	const extDelta = updateDeltaLists({
-		defaults: defaults.isMain ? "all" : new Set(defaults.defaultExtensions),
-		currentAdded: prev?.addedExtensions ?? [],
-		currentRemoved: prev?.removedExtensions ?? [],
-		add: normalizeList(patch.addExtensions),
-		remove: normalizeList(patch.removeExtensions),
-	});
-	const mcpDelta = updateDeltaLists({
-		defaults: defaults.defaultMcpServers?.length ? new Set(defaults.defaultMcpServers) : "all",
-		currentAdded: prev?.addedMcpServers ?? [],
-		currentRemoved: prev?.removedMcpServers ?? [],
-		add: normalizeList(patch.addMcpServers),
-		remove: normalizeList(patch.removeMcpServers),
-	});
+		const skillDelta = updateDeltaLists({
+			defaults: defaults.isMain ? "all" : new Set(defaults.defaultSkills),
+			currentAdded: prev?.addedSkills ?? [],
+			currentRemoved: prev?.removedSkills ?? [],
+			add: normalizeList(patch.addSkills),
+			remove: normalizeList(patch.removeSkills),
+		});
+		const extDelta = updateDeltaLists({
+			defaults: defaults.isMain ? "all" : new Set(defaults.defaultExtensions),
+			currentAdded: prev?.addedExtensions ?? [],
+			currentRemoved: prev?.removedExtensions ?? [],
+			add: normalizeList(patch.addExtensions),
+			remove: normalizeList(patch.removeExtensions),
+		});
+		const mcpDelta = updateDeltaLists({
+			defaults: defaults.defaultMcpServers?.length ? new Set(defaults.defaultMcpServers) : "all",
+			currentAdded: prev?.addedMcpServers ?? [],
+			currentRemoved: prev?.removedMcpServers ?? [],
+			add: normalizeList(patch.addMcpServers),
+			remove: normalizeList(patch.removeMcpServers),
+		});
 
-	const next = normalizeOverride({
-		addedSkills: skillDelta.added,
-		removedSkills: skillDelta.removed,
-		addedExtensions: extDelta.added,
-		removedExtensions: extDelta.removed,
-		addedMcpServers: mcpDelta.added,
-		removedMcpServers: mcpDelta.removed,
-		updatedAt: new Date().toISOString(),
+		const next = normalizeOverride({
+			addedSkills: skillDelta.added,
+			removedSkills: skillDelta.removed,
+			addedExtensions: extDelta.added,
+			removedExtensions: extDelta.removed,
+			addedMcpServers: mcpDelta.added,
+			removedMcpServers: mcpDelta.removed,
+			updatedAt: new Date().toISOString(),
+		});
+
+		if (next) doc.overrides[botId] = next;
+		else delete doc.overrides[botId];
+
+		await writeDocumentWithReadback(filePath, doc, botId, next);
+		return next;
 	});
-
-	if (next) doc.overrides[patch.botId] = next;
-	else delete doc.overrides[patch.botId];
-
-	await writeDocumentWithReadback(filePath, doc, patch.botId, next);
-	return next;
 }
 
 export async function resetBotCapabilityOverride(agentDir: string, botId: string): Promise<void> {
+	const trimmed = botId.trim();
+	if (!isValidOverrideBotId(trimmed)) throw new Error(`bot-id-invalid: ${botId}`);
 	const filePath = botCapabilityOverridesPath(agentDir);
-	if (!existsSync(filePath)) return;
-	const doc = await readDocument(filePath);
-	if (!Object.hasOwn(doc.overrides, botId)) return;
-	delete doc.overrides[botId];
-	await writeDocumentWithReadback(filePath, doc, botId, undefined);
+	return withFileWriteLock(filePath, async () => {
+		if (!existsSync(filePath)) return;
+		const doc = await readDocument(filePath);
+		if (!Object.hasOwn(doc.overrides, trimmed)) return;
+		delete doc.overrides[trimmed];
+		await writeDocumentWithReadback(filePath, doc, trimmed, undefined);
+	});
 }

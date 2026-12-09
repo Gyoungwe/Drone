@@ -91,9 +91,21 @@ describe("listWorkspaceDir security & truncation", () => {
 		await symlink(outside, join(root, "escape-dir"));
 		await symlink(join(outside, "secret.txt"), join(root, "escape-file.txt"));
 		await symlink(join(root, "inside", "ok.txt"), join(root, "safe-link.txt"));
+		await symlink(join(root, "does-not-exist"), join(root, "broken-link"));
+		await symlink(root, join(root, "self-loop"));
+		await symlink("..", join(root, "inside", "parent-loop"));
 
 		await expect(listWorkspaceDir({ cwd: root, subPath: "../etc" })).rejects.toThrow(/escapes/i);
+		await expect(listWorkspaceDir({ cwd: root, subPath: "inside/../../outside" })).rejects.toThrow(
+			/escapes/i,
+		);
 		await expect(listWorkspaceDir({ cwd: root, subPath: "/etc" })).rejects.toThrow(/relative path/i);
+		await expect(listWorkspaceDir({ cwd: root, subPath: "C:\\Windows" })).rejects.toThrow(/relative path/i);
+		await expect(listWorkspaceDir({ cwd: root, subPath: "\\\\server\\share" })).rejects.toThrow(
+			/relative path/i,
+		);
+		await expect(listWorkspaceDir({ cwd: root, subPath: "inside\0evil" })).rejects.toThrow(/relative path/i);
+		await expect(listWorkspaceDir({ cwd: `${root}\0evil` })).rejects.toThrow(/absolute path/i);
 		await expect(listWorkspaceDir({ cwd: root, subPath: "escape-dir" })).rejects.toThrow(/outside/i);
 
 		const listing = await listWorkspaceDir({ cwd: root });
@@ -102,6 +114,11 @@ describe("listWorkspaceDir security & truncation", () => {
 		expect(names).toContain("safe-link.txt");
 		expect(names).not.toContain("escape-dir");
 		expect(names).not.toContain("escape-file.txt");
+		expect(names).not.toContain("broken-link");
+		expect(names).not.toContain("self-loop");
+
+		const insideListing = await listWorkspaceDir({ cwd: root, subPath: "inside" });
+		expect(insideListing.entries.map((e) => e.name)).toEqual(["ok.txt"]);
 	});
 
 	it("truncates directories exceeding the 200-entry cap and reports accurate totalCount", async () => {

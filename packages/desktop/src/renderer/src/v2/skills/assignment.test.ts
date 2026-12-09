@@ -109,15 +109,25 @@ describe("T913 main bot full lighting, auto-map tooltip source, and repo bulk ta
 		expect(isLit({ kind: "skill", name: "deseq2-diff" }, mainWithRemoved, skillCtx)).toBe(true);
 	});
 
-	it("reports auto-matched and overridden tooltip sources for specialist bots", () => {
+	it("reports auto-matched, built-in playbook, and overridden tooltip sources accurately and respects user-copied main skills", () => {
 		const analysis = bot("analysis", {
-			skills: ["scanpy-qc", "pubmed-search"],
+			playbooks: ["differential-expression"],
+			skills: ["differential-expression", "scanpy-qc", "pubmed-search"],
 			autoSkills: ["scanpy-qc"],
 			hasCapabilityOverrides: true,
 		});
 		expect(litSource({ kind: "skill", name: "scanpy-qc" }, analysis, skillCtx)).toBe("auto");
+		expect(litSource({ kind: "skill", name: "differential-expression" }, analysis, skillCtx)).toBe("manual");
 		expect(litSource({ kind: "skill", name: "pubmed-search" }, analysis, skillCtx)).toBe("override");
 		expect(litSource({ kind: "skill", name: "deseq2-diff" }, analysis, skillCtx)).toBe("none");
+
+		const userMain = bot("main", {
+			main: true,
+			source: "user",
+			skills: ["scanpy-qc"],
+		});
+		expect(isLit({ kind: "skill", name: "scanpy-qc" }, userMain, skillCtx)).toBe(true);
+		expect(isLit({ kind: "skill", name: "deseq2-diff" }, userMain, skillCtx)).toBe(false);
 	});
 
 	it("computes repoCoverage, single-bot repoBulkTargets, and all-bots repoBulkAllBotsTargets", () => {

@@ -145,12 +145,14 @@ export class BotHostRuntime {
 				autoSkills,
 				baseExtensions: bot.extensions,
 				baseMcpServers: bot.mcpServers,
-				override: capabilityOverrides[bot.id],
+				override: Object.hasOwn(capabilityOverrides, bot.id) ? capabilityOverrides[bot.id] : undefined,
 			});
 			return {
 				...bot,
 				bundledVerified: true,
 				baseSkills: [...bot.skills],
+				baseExtensions: [...bot.extensions],
+				...(bot.mcpServers ? { baseMcpServers: [...bot.mcpServers] } : {}),
 				skills: effective.skills,
 				extensions: effective.extensions,
 				...(effective.mcpServers ? { mcpServers: effective.mcpServers } : {}),

@@ -152,4 +152,26 @@ describe("T913 SkillsView — Bot auto-linkage, repo bulk toggle & reset default
 		await waitFor(() => expect(pi.resetBotCapabilities).toHaveBeenCalledWith({ botId: "analysis" }));
 		await waitFor(() => expect(screen.queryByTestId("v2-skills-reset-defaults")).toBeNull());
 	});
+
+	it("still reloads bots store when a multi-bot repo bulk toggle fails midway", async () => {
+		const pi = createBridge();
+		let calls = 0;
+		const origUpdate = pi.updateBotCapabilities.getMockImplementation();
+		pi.updateBotCapabilities.mockImplementation(async (patch) => {
+			calls += 1;
+			if (calls === 2) throw new Error("IPC write failed");
+			if (!origUpdate) throw new Error("missing mock");
+			return origUpdate(patch);
+		});
+
+		render(<SkillsView />);
+		const menuBtn = await screen.findByTestId("v2-repo-bot-menu-repo:gptomics/bioskills");
+		fireEvent.click(menuBtn);
+		const allBtn = await screen.findByTestId("v2-repo-bot-all-repo:gptomics/bioskills");
+		const listCallsBefore = pi.listBots.mock.calls.length;
+		fireEvent.click(allBtn);
+
+		await waitFor(() => expect(pi.updateBotCapabilities).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(pi.listBots.mock.calls.length).toBeGreaterThan(listCallsBefore));
+	});
 });

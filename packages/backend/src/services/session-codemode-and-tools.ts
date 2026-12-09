@@ -1,3 +1,5 @@
+import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
+import { readBotCapabilityOverridesSync } from "../bots/capability-overrides";
 import { MAIN_BOT_ID } from "../bots/catalog";
 import {
 	type AgentSession,
@@ -228,4 +230,43 @@ export async function applyMainBotInitialTools(
 		...new Set(allNames.filter((name) => allowSet.has(name.toLowerCase()))),
 	]);
 	if (nextActive.length > 0) session.setActiveToolsByName(nextActive);
+}
+
+/**
+ * Resolve a main-session `skillsOverride` honoring the main bot's lightweight `removedSkills`
+ * overrides (T913) so turning off a skill for `main` excludes it at runtime instead of loading all skills.
+ */
+export async function resolveMainBotSkillsOverride(
+	cwd: string,
+	deps: {
+		readonly bots?: {
+			readRoster: (input: {
+				cwd: string;
+				projectTrusted: boolean;
+			}) => Promise<readonly { id: string; removedSkills?: readonly string[] }[]>;
+		};
+		readonly projectTrusted?: (cwd: string) => boolean;
+	},
+	agentDir: string,
+): Promise<((result: LoadSkillsResult) => LoadSkillsResult) | undefined> {
+	let removed: readonly string[] | undefined;
+	if (deps.bots) {
+		try {
+			const roster = await deps.bots.readRoster({ cwd, projectTrusted: deps.projectTrusted?.(cwd) ?? true });
+			const main = roster.find((entry) => entry.id === MAIN_BOT_ID);
+			if (main) removed = main.removedSkills;
+		} catch {
+			// Fall back to direct override file read when roster is unavailable.
+		}
+	}
+	if (removed === undefined) {
+		const overrides = readBotCapabilityOverridesSync(agentDir);
+		removed = Object.hasOwn(overrides, MAIN_BOT_ID) ? overrides[MAIN_BOT_ID]?.removedSkills : undefined;
+	}
+	if (!removed?.length) return undefined;
+	const removedSet = new Set(removed);
+	return (result) => ({
+		...result,
+		skills: result.skills.filter((skill) => !removedSet.has(skill.name)),
+	});
 }

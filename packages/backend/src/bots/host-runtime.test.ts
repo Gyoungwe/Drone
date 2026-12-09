@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PiBotsDefinition, PiBotsStoreLibrary } from "../extensions/pi-bots-store";
+import { resolveMainBotSkillsOverride } from "../services/session-codemode-and-tools";
 import { resolveChildEffectiveCapabilities } from "../tools/subagent/child-mcp";
 import { applyBotCapabilityPatch, resetBotCapabilityOverride } from "./capability-overrides";
 import { bundledDigest } from "./catalog";
@@ -173,5 +174,63 @@ describe("BotHostRuntime overrides & child session resolution", () => {
 		const afterReset = (await runtime.readRoster({ projectTrusted: false })).find((b) => b.id === "analysis");
 		expect(afterReset?.hasCapabilityOverrides).toBeUndefined();
 		expect(afterReset?.skills).toEqual(["differential-expression", "scanpy-single-cell"]);
+	});
+});
+
+describe("Main bot skillsOverride & bundled baseExtensions revert", () => {
+	it("enforces main bot removedSkills in main-session skillsOverride and reverts extension overrides cleanly via baseExtensions", async () => {
+		const { root, agentDir, runtime } = await setupBundledRuntime();
+		await applyBotCapabilityPatch(
+			agentDir,
+			{ botId: "main", removeSkills: ["generic-helper"] },
+			{ isMain: true, defaultSkills: [], defaultExtensions: [] },
+		);
+
+		const mainOverride = await resolveMainBotSkillsOverride(
+			root,
+			{ bots: runtime, projectTrusted: () => false },
+			agentDir,
+		);
+		expect(mainOverride).toBeTypeOf("function");
+		const filtered = mainOverride?.({
+			skills: [{ name: "main-delegate" }, { name: "scanpy-single-cell" }, { name: "generic-helper" }],
+			diagnostics: [],
+		} as unknown as LoadSkillsResult);
+		expect(filtered?.skills.map((s) => s.name)).toEqual(["main-delegate", "scanpy-single-cell"]);
+
+		await resetBotCapabilityOverride(agentDir, "main");
+		expect(
+			await resolveMainBotSkillsOverride(root, { bots: runtime, projectTrusted: () => false }, agentDir),
+		).toBeUndefined();
+
+		// Adding then removing a third-party extension on bundled analysis must use baseExtensions ([]) and clear overrides
+		await applyBotCapabilityPatch(
+			agentDir,
+			{ botId: "analysis", addExtensions: ["pi-plot"] },
+			{
+				isMain: false,
+				defaultSkills: ["differential-expression", "scanpy-single-cell"],
+				defaultExtensions: [],
+			},
+		);
+		const afterAdd = (await runtime.readRoster({ projectTrusted: false })).find((b) => b.id === "analysis");
+		expect(afterAdd?.extensions).toEqual(["pi-plot"]);
+		expect(afterAdd?.baseExtensions).toEqual([]);
+		expect(afterAdd?.hasCapabilityOverrides).toBe(true);
+
+		await applyBotCapabilityPatch(
+			agentDir,
+			{ botId: "analysis", removeExtensions: ["pi-plot"] },
+			{
+				isMain: false,
+				defaultSkills: [...new Set([...(afterAdd?.baseSkills ?? []), ...(afterAdd?.autoSkills ?? [])])],
+				defaultExtensions: [...(afterAdd?.baseExtensions ?? [])],
+			},
+		);
+		const afterRevert = (await runtime.readRoster({ projectTrusted: false })).find(
+			(b) => b.id === "analysis",
+		);
+		expect(afterRevert?.extensions).toEqual([]);
+		expect(afterRevert?.hasCapabilityOverrides).toBeUndefined();
 	});
 });

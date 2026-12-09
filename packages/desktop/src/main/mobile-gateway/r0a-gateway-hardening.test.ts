@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppContract, channelOf, DecisionModelContract } from "@drone/shared";
+import { AppContract, channelOf, DecisionModelContract, WorkspaceFilesContract } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
@@ -205,6 +205,88 @@ describe("Mobile Gateway getDecisionModelSettings path redaction", () => {
 		expect(directDesktop.localModelDir).toBe("/Users/alice/private/custom-laya");
 		expect(directDesktop.localLaya.modelDir).toBe("/Users/alice/private/custom-laya");
 
+		client.ws.close();
+		await client.waitClose();
+	});
+});
+
+async function setupWorkspaceBoundaryFixture() {
+	const root = await mkdtemp(join(tmpdir(), "drone-mobile-wft-"));
+	const trusted = join(root, "proj");
+	const sub = join(trusted, "sub");
+	const prefixSibling = join(root, "proj-secret");
+	const untrusted = join(root, "untrusted");
+	await mkdir(sub, { recursive: true });
+	await mkdir(prefixSibling, { recursive: true });
+	await mkdir(untrusted, { recursive: true });
+	await writeFile(join(sub, "ok.txt"), "ok", "utf8");
+	await symlink(untrusted, join(trusted, "link-dir-escape"));
+
+	const ch = channelOf(WorkspaceFilesContract, "listWorkspaceDir");
+	const handler = vi.fn(async () => ({
+		root: trusted,
+		dir: trusted,
+		entries: [],
+		truncated: false,
+		totalCount: 0,
+	}));
+	const gateway = createMobileGateway({
+		storePath: join(root, "mobile-gateway.json"),
+		preferredPort: 0,
+		getAllowedRoots: async () => [trusted],
+		resolveHandler: (c) => (c === ch ? handler : undefined),
+	});
+	const state = await gateway.start();
+	cleanups.push(async () => {
+		await gateway.dispose();
+		await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+	});
+	const pairRes = await fetch(`http://127.0.0.1:${state.port}/mobile/pair`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ otp: state.pairing.otp, deviceName: "Phone", platform: "ios" }),
+	});
+	const paired = (await pairRes.json()) as { deviceToken: string };
+	const client = await connectWs(`ws://127.0.0.1:${state.port}/mobile/ws`);
+	client.ws.send(JSON.stringify({ type: "hello", token: paired.deviceToken, lastSeq: 0 }));
+	expect(await client.nextMessage()).toMatchObject({ type: "welcome" });
+	const invoke = async (id: number, args: unknown[]) => {
+		client.ws.send(JSON.stringify({ type: "invoke", id, channel: ch, args }));
+		for (;;) {
+			const msg = await client.nextMessage();
+			if (msg.type === "result" && msg.id === id) return msg;
+		}
+	};
+	return { trusted, prefixSibling, untrusted, gateway, handler, client, invoke };
+}
+
+describe("Mobile Gateway listWorkspaceDir path boundary (T908)", () => {
+	it("blocks untrusted/prefix/symlink cwd and escaping subPath in both collaborate and readonly modes", async () => {
+		const { trusted, prefixSibling, untrusted, gateway, handler, client, invoke } =
+			await setupWorkspaceBoundaryFixture();
+		const denied: unknown[][] = [
+			[{ cwd: untrusted, showHidden: true }],
+			[{ cwd: prefixSibling }],
+			[{ cwd: join(trusted, "link-dir-escape") }],
+			[{ cwd: trusted, subPath: "../untrusted" }],
+			[{ cwd: trusted, subPath: "link-dir-escape" }],
+			[{ cwd: trusted, subPath: "/etc" }],
+			[{ cwd: trusted, subPath: "C:\\Windows" }],
+			[{}],
+			[{ cwd: "." }],
+		];
+		for (const mode of ["collaborate", "readonly"] as const) {
+			await gateway.setPrefs({ accessMode: mode });
+			for (const [idx, args] of denied.entries()) {
+				const res = await invoke((mode === "readonly" ? 200 : 100) + idx, args);
+				expect(res.ok, `expected denied in ${mode} for ${JSON.stringify(args)}`).toBe(false);
+			}
+			expect((await invoke(mode === "readonly" ? 290 : 190, [{ cwd: trusted }])).ok).toBe(true);
+			expect((await invoke(mode === "readonly" ? 291 : 191, [{ cwd: trusted, subPath: "sub" }])).ok).toBe(
+				true,
+			);
+		}
+		expect(handler).toHaveBeenCalledTimes(4);
 		client.ws.close();
 		await client.waitClose();
 	});

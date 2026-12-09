@@ -46,6 +46,7 @@ import {
 	MAIN_SESSION_RETIRED_TOOLS,
 	mainSessionCoreExtensions,
 	protectInternalProviderBridgeTools,
+	resolveMainBotSkillsOverride,
 } from "./session-codemode-and-tools";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
 import type { SessionPermissionService } from "./session-permissions";
@@ -148,7 +149,6 @@ export class SessionConstructionService {
 		const modeRef = this.host.sessionPermissions.createMode();
 		const desktop = this.host.options.desktopIntegration;
 		const harness = this.host.harness;
-		const harnessDeps = harness.deps();
 		const bundledHarness =
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
@@ -160,16 +160,10 @@ export class SessionConstructionService {
 						...mainSessionCoreExtensions(),
 						createNativeMcpExtension(),
 						createMcpPolicyExtension(),
-						makeHarnessExtension(harnessDeps, "main"),
+						makeHarnessExtension(harness.deps(), "main"),
 					]),
 		];
-		return {
-			gate,
-			askGate,
-			confirm,
-			modeRef,
-			extensionFactories,
-		};
+		return { gate, askGate, confirm, modeRef, extensionFactories };
 	}
 
 	private async construct(
@@ -182,15 +176,17 @@ export class SessionConstructionService {
 		let created: AgentSession | undefined;
 		let eventBus: EventBus | undefined;
 		try {
+			const deps = this.host.sessionExtensionDependencies();
+			const skillsOverride = readOnly ? undefined : await resolveMainBotSkillsOverride(cwd, deps, agentDir);
 			const loaded = await this.host.projectLoader.load(cwd, {
 				...prepared,
+				...(skillsOverride ? { skillsOverride } : {}),
 				...(!readOnly && !this.host.options.tools
 					? { extensionsOverride: demoteMainSessionToolsOverride }
 					: {}),
 			});
 			eventBus = loaded.eventBus;
 			const { settingsManager, resourceLoader } = loaded;
-			const packageVersions = capturedPackageVersions(resourceLoader, agentDir);
 			const { session } = await start({
 				settingsManager,
 				resourceLoader,
@@ -199,12 +195,13 @@ export class SessionConstructionService {
 					: [...excludedBuiltinTools(), ...MAIN_SESSION_RETIRED_TOOLS],
 				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
 				tools: readOnly ? [`+${TOOL_SEARCH_TOOL_NAME}`] : [...MAIN_SESSION_DEFAULT_TOOL_MODIFIERS],
-				customTools: buildSessionCustomTools(this.host.sessionExtensionDependencies()),
+				customTools: buildSessionCustomTools(deps),
 			});
 			created = session;
 			protectInternalProviderBridgeTools(session);
 			this.host.sessionTools.set(session.sessionId, new ToolManifest(session));
-			await this.register(session, cwd, readOnly, prepared, packageVersions, eventBus);
+			const pkgVer = capturedPackageVersions(resourceLoader, agentDir);
+			await this.register(session, cwd, readOnly, prepared, pkgVer, eventBus);
 			return session;
 		} catch (error) {
 			await this.failedConstruction(error, created, eventBus, prepared.askGate);

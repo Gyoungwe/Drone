@@ -27,7 +27,7 @@ export function Toolbar(props: {
 	const t = useT();
 	const [resetting, setResetting] = useState(false);
 	const bots = props.rows.filter((row) => row.bot.enabled);
-	const overriddenBuiltinIds = bots
+	const overriddenBuiltinIds = props.rows
 		.filter((row) => row.bot.source === "builtin" && row.bot.hasCapabilityOverrides)
 		.map((row) => row.bot.id);
 	const tabLabel = (tab: ViewTab) =>

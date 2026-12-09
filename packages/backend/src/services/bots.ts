@@ -251,8 +251,8 @@ export class BotService implements BotServicePort {
 			await applyBotCapabilityPatch(this.bots.agentDir(), patch, {
 				isMain: entry.id === MAIN_BOT_ID,
 				defaultSkills: [...new Set([...(entry.baseSkills ?? entry.skills), ...(entry.autoSkills ?? [])])],
-				defaultExtensions: [...entry.extensions],
-				...(entry.mcpServers ? { defaultMcpServers: [...entry.mcpServers] } : {}),
+				defaultExtensions: [...(entry.baseExtensions ?? entry.extensions)],
+				...(entry.baseMcpServers?.length ? { defaultMcpServers: [...entry.baseMcpServers] } : {}),
 			});
 			const updated = await this.get({ id: patch.botId, ...(patch.cwd ? { cwd: patch.cwd } : {}) });
 			if (!updated) throw new Error(`Bot capability override readback failed: ${patch.botId}`);

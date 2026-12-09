@@ -210,3 +210,158 @@ describe("WorkspaceFileTree truncation & empty states", () => {
 		expect(await screen.findByText("工作目录暂无文件")).toBeTruthy();
 	});
 });
+
+describe("WorkspaceFileTree races, nested collapse, cycles & Windows paths", () => {
+	beforeEach(resetEnv);
+	afterEach(cleanupEnv);
+
+	it("ignores stale out-of-order responses from earlier refreshes under the same cwd", async () => {
+		const resolvers: Array<(listing: WorkspaceDirListing) => void> = [];
+		stubListWorkspaceDir(
+			() =>
+				new Promise<WorkspaceDirListing>((resolve) => {
+					resolvers.push(resolve);
+				}),
+		);
+
+		render(<Harness cwd="/work/race" />);
+		await waitFor(() => expect(resolvers).toHaveLength(1));
+
+		// Trigger a newer refresh before the initial request resolves
+		fireEvent.click(screen.getByTestId("trigger-refresh"));
+		await waitFor(() => expect(resolvers).toHaveLength(2));
+
+		// Newer request resolves first with fresh.txt
+		await act(async () => {
+			resolvers[1]?.({
+				root: "/work/race",
+				dir: "/work/race",
+				entries: [
+					{ name: "fresh.txt", path: "/work/race/fresh.txt", relativePath: "fresh.txt", kind: "file" },
+				],
+				truncated: false,
+				totalCount: 1,
+			});
+		});
+		expect(await screen.findByText("fresh.txt")).toBeTruthy();
+
+		// Stale request resolves later with stale.txt — must NOT overwrite fresh.txt
+		await act(async () => {
+			resolvers[0]?.({
+				root: "/work/race",
+				dir: "/work/race",
+				entries: [
+					{ name: "stale.txt", path: "/work/race/stale.txt", relativePath: "stale.txt", kind: "file" },
+				],
+				truncated: false,
+				totalCount: 1,
+			});
+		});
+		expect(screen.getByText("fresh.txt")).toBeTruthy();
+		expect(screen.queryByText("stale.txt")).toBeNull();
+	});
+});
+
+describe("WorkspaceFileTree nested collapse & hidden refresh", () => {
+	beforeEach(resetEnv);
+	afterEach(cleanupEnv);
+
+	it("re-pins nested delivered files when ancestor collapses and skips refreshing hidden descendants", async () => {
+		const listMock = stubListWorkspaceDir(async ({ cwd, subPath }) => {
+			if (!subPath) {
+				return {
+					root: cwd,
+					dir: cwd,
+					entries: [{ name: "a", path: `${cwd}/a`, relativePath: "a", kind: "dir" }],
+					truncated: false,
+					totalCount: 1,
+				};
+			}
+			if (subPath === "a") {
+				return {
+					root: cwd,
+					dir: `${cwd}/a`,
+					entries: [{ name: "b", path: `${cwd}/a/b`, relativePath: "a/b", kind: "dir" }],
+					truncated: false,
+					totalCount: 1,
+				};
+			}
+			return {
+				root: cwd,
+				dir: `${cwd}/a/b`,
+				entries: [
+					{
+						name: "plot.png",
+						path: `${cwd}/a/b/plot.png`,
+						relativePath: "a/b/plot.png",
+						kind: "file",
+						isImage: true,
+					},
+				],
+				truncated: false,
+				totalCount: 1,
+			};
+		});
+
+		const delivered: DeliveredFile[] = [{ path: "/work/proj/a/b/plot.png", title: "深层图" }];
+		render(<Harness cwd="/work/proj" deliveredFiles={delivered} />);
+		fireEvent.click(await screen.findByRole("button", { name: "a" }));
+		fireEvent.click(await screen.findByRole("button", { name: "b" }));
+		expect(await screen.findByText("plot.png")).toBeTruthy();
+		expect(screen.queryByTestId("v2-wft-pinned")).toBeNull();
+
+		// Collapse ancestor `a` — plot.png must reappear in pinned delivered list
+		fireEvent.click(screen.getByRole("button", { name: "a" }));
+		expect(screen.getByTestId("v2-wft-pinned").textContent).toContain("深层图");
+
+		listMock.mockClear();
+		fireEvent.click(screen.getByTestId("trigger-refresh"));
+		await waitFor(() => expect(listMock).toHaveBeenCalledTimes(1));
+		expect(listMock).toHaveBeenCalledWith({ cwd: "/work/proj" });
+	});
+});
+
+describe("WorkspaceFileTree cycles & Windows drive normalization", () => {
+	beforeEach(resetEnv);
+	afterEach(cleanupEnv);
+
+	it("prevents stack overflow on cyclic directory listings and normalizes Windows drive case", async () => {
+		stubListWorkspaceDir(async ({ subPath }) => {
+			if (!subPath) {
+				return {
+					root: "C:/work/proj",
+					dir: "C:/work/proj",
+					entries: [
+						{ name: "loop", path: "C:/work/proj/loop", relativePath: "loop", kind: "dir" },
+						{
+							name: "fig.png",
+							path: "C:/work/proj/fig.png",
+							relativePath: "fig.png",
+							kind: "file",
+							isImage: true,
+						},
+					],
+					truncated: false,
+					totalCount: 2,
+				};
+			}
+			return {
+				root: "C:/work/proj",
+				dir: "C:/work/proj",
+				entries: [{ name: "loop", path: "C:/work/proj/loop", relativePath: "loop", kind: "dir" }],
+				truncated: false,
+				totalCount: 1,
+			};
+		});
+
+		const delivered: DeliveredFile[] = [{ path: "c:\\work\\proj\\fig.png", title: "Win 图" }];
+		render(<Harness cwd="c:\\work\\proj" deliveredFiles={delivered} />);
+		expect(await screen.findByText("fig.png")).toBeTruthy();
+		expect(screen.queryByTestId("v2-wft-pinned")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "loop" }));
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "loop" }).getAttribute("aria-expanded")).toBe("true"),
+		);
+	});
+});

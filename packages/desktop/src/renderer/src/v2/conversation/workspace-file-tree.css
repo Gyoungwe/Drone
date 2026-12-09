@@ -152,3 +152,19 @@
 		animation: none;
 	}
 }
+
+@media (max-width: 767px) {
+	.v2-wft-dir-node,
+	.v2-wft-file-row {
+		min-block-size: 44px;
+		height: auto;
+		padding-block: 6px;
+	}
+}
+
+.v2-canvas.is-mobile .v2-wft-dir-node,
+.v2-canvas.is-mobile .v2-wft-file-row {
+	min-block-size: 44px;
+	height: auto;
+	padding-block: 6px;
+}

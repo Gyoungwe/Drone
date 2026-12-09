@@ -89,14 +89,19 @@ export async function toggleRepoForAllBots(
 	const plan = repoBulkAllBotsTargets(repoSkillNames, rows, ctx);
 	if (plan.targets.length === 0) return;
 	const pi = getPi();
-	for (const target of plan.targets) {
-		await pi.updateBotCapabilities({
-			botId: target.row.bot.id,
-			...(target.row.cwd || cwd ? { cwd: target.row.cwd ?? cwd ?? undefined } : {}),
-			...(plan.light ? { addSkills: target.skillNames } : { removeSkills: target.skillNames }),
-		});
+	let succeeded = 0;
+	try {
+		for (const target of plan.targets) {
+			await pi.updateBotCapabilities({
+				botId: target.row.bot.id,
+				...(target.row.cwd || cwd ? { cwd: target.row.cwd ?? cwd ?? undefined } : {}),
+				...(plan.light ? { addSkills: target.skillNames } : { removeSkills: target.skillNames }),
+			});
+			succeeded += 1;
+		}
+	} finally {
+		if (succeeded > 0) await useBotsStore.getState().load(cwd);
 	}
-	await useBotsStore.getState().load(cwd);
 	const key = plan.light
 		? "skillsConnections.v2.repoAssignAllOnDetail"
 		: "skillsConnections.v2.repoAssignAllOffDetail";
@@ -114,10 +119,15 @@ export async function resetBotCapabilityOverrides(
 ): Promise<void> {
 	if (botIds.length === 0) return;
 	const pi = getPi();
-	for (const botId of botIds) {
-		await pi.resetBotCapabilities({ botId, ...(cwd ? { cwd } : {}) });
+	let succeeded = 0;
+	try {
+		for (const botId of botIds) {
+			await pi.resetBotCapabilities({ botId, ...(cwd ? { cwd } : {}) });
+			succeeded += 1;
+		}
+	} finally {
+		if (succeeded > 0) await useBotsStore.getState().load(cwd);
 	}
-	await useBotsStore.getState().load(cwd);
 	pushToast(
 		"info",
 		"skillsConnections.v2.resetDefaultsToast",

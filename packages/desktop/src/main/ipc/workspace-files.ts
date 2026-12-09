@@ -106,7 +106,11 @@ async function classifyDirent(
 			const realEntry = await realpath(entryPath);
 			if (!isInsideRoot(realRoot, realEntry)) return null;
 			const info = await stat(realEntry);
-			if (info.isDirectory()) return { name: dirent.name, entryPath, kind: "dir" };
+			if (info.isDirectory()) {
+				// Prevent self/ancestor symlink cycles inside workspace (e.g. sub/loop -> root).
+				if (isInsideRoot(realEntry, realTarget)) return null;
+				return { name: dirent.name, entryPath, kind: "dir" };
+			}
 			if (info.isFile()) {
 				return { name: dirent.name, entryPath, kind: "file", size: info.size, mtimeMs: info.mtimeMs };
 			}

@@ -13,7 +13,7 @@ import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
 import { MetaTag } from "../primitives";
 import { outputFile } from "./pane-model";
-import type { WorkspaceTreeState } from "./use-workspace-tree";
+import { isDirVisibleInExpanded, type WorkspaceTreeState } from "./use-workspace-tree";
 import "./workspace-file-tree.css";
 
 export interface WorkspaceFileTreeProps {
@@ -28,7 +28,11 @@ interface DeliveredIndex {
 }
 
 function normPath(raw: string): string {
-	return raw.replaceAll("\\", "/").replace(/\/+$/, "");
+	return raw
+		.replaceAll("\\", "/")
+		.replaceAll(/\/+/g, "/")
+		.replace(/^([a-z]):/u, (_, drive: string) => `${drive.toUpperCase()}:`)
+		.replace(/\/+$/, "");
 }
 
 function toRelPath(path: string, roots: readonly string[]): string | null {
@@ -36,7 +40,7 @@ function toRelPath(path: string, roots: readonly string[]): string | null {
 	for (const root of roots) {
 		if (root && norm.startsWith(`${root}/`)) return norm.slice(root.length + 1);
 	}
-	return !norm.startsWith("/") && !/^[a-zA-Z]:/.test(norm) ? norm.replace(/^\.\//, "") : null;
+	return !norm.startsWith("/") && !/^[a-zA-Z]:/.test(norm) ? norm.replace(/^(?:\.\/)+/, "") : null;
 }
 
 function buildDeliveredIndex(files: readonly DeliveredFile[], roots: readonly string[]): DeliveredIndex {
@@ -61,7 +65,9 @@ function collectVisibleSets(tree: WorkspaceTreeState): { abs: Set<string>; rel: 
 		}
 	};
 	scan(tree.rootListing);
-	for (const dirRel of tree.expanded) scan(tree.childrenByPath[dirRel]);
+	for (const dirRel of tree.expanded) {
+		if (isDirVisibleInExpanded(dirRel, tree.expanded)) scan(tree.childrenByPath[dirRel]);
+	}
 	return { abs, rel };
 }
 
@@ -108,19 +114,30 @@ function EntryList({
 	cwd,
 	tree,
 	delivered,
+	ancestors,
 }: {
 	listing: WorkspaceDirListing;
 	cwd: string | null;
 	tree: WorkspaceTreeState;
 	delivered: DeliveredIndex;
+	ancestors: ReadonlySet<string>;
 }) {
 	const t = useT();
+	const currentDir = normPath(listing.dir);
+	const nextAncestors = ancestors.has(currentDir) ? ancestors : new Set([...ancestors, currentDir]);
 	return (
 		<>
 			{listing.entries.map((entry) => {
 				if (entry.kind === "dir") {
 					return (
-						<DirBranch key={entry.relativePath} entry={entry} cwd={cwd} tree={tree} delivered={delivered} />
+						<DirBranch
+							key={entry.relativePath}
+							entry={entry}
+							cwd={cwd}
+							tree={tree}
+							delivered={delivered}
+							ancestors={nextAncestors}
+						/>
 					);
 				}
 				const match = delivered.byRel.get(entry.relativePath) ?? delivered.byAbs.get(normPath(entry.path));
@@ -154,16 +171,22 @@ function DirBranch({
 	cwd,
 	tree,
 	delivered,
+	ancestors,
 }: {
 	entry: WorkspaceDirEntry;
 	cwd: string | null;
 	tree: WorkspaceTreeState;
 	delivered: DeliveredIndex;
+	ancestors: ReadonlySet<string>;
 }) {
 	const t = useT();
 	const isOpen = tree.expanded.has(entry.relativePath);
 	const isLoading = tree.loadingPaths.has(entry.relativePath);
 	const childListing = tree.childrenByPath[entry.relativePath];
+	const isCycle = Boolean(
+		childListing && (ancestors.has(normPath(childListing.dir)) || ancestors.has(entry.relativePath)),
+	);
+	const branchAncestors = new Set([...ancestors, entry.relativePath]);
 	return (
 		<div className="v2-tree-branch">
 			<button
@@ -181,10 +204,16 @@ function DirBranch({
 				<div className="v2-wft-children">
 					{isLoading && !childListing ? (
 						<p className="v2-wft-note">{t("message.v2.panel.dirLoading")}</p>
-					) : childListing && childListing.entries.length === 0 ? (
+					) : isCycle ? null : childListing && childListing.entries.length === 0 ? (
 						<p className="v2-wft-note">{t("message.v2.panel.dirEmpty")}</p>
 					) : childListing ? (
-						<EntryList listing={childListing} cwd={cwd} tree={tree} delivered={delivered} />
+						<EntryList
+							listing={childListing}
+							cwd={cwd}
+							tree={tree}
+							delivered={delivered}
+							ancestors={branchAncestors}
+						/>
 					) : null}
 				</div>
 			)}
@@ -253,7 +282,13 @@ export function WorkspaceFileTree({ cwd, deliveredFiles, tree }: WorkspaceFileTr
 						<FolderIcon size={12} className="v2-wft-dir-icon" />
 						<span className="v2-wft-root-name">{rootName}</span>
 					</div>
-					<EntryList listing={tree.rootListing} cwd={cwd} tree={tree} delivered={delivered} />
+					<EntryList
+						listing={tree.rootListing}
+						cwd={cwd}
+						tree={tree}
+						delivered={delivered}
+						ancestors={new Set<string>()}
+					/>
 				</>
 			) : null}
 		</div>

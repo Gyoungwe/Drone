@@ -131,3 +131,84 @@ describe("bot capability overrides merge & reset", () => {
 		expect(readBotCapabilityOverridesSync(agentDir).main).toBeUndefined();
 	});
 });
+
+describe("bot capability overrides hardening: prototype pollution, concurrency & open MCP", () => {
+	it("ignores prototype-pollution keys and rejects invalid botIds", async () => {
+		const agentDir = await makeTempAgentDir();
+		const filePath = botCapabilityOverridesPath(agentDir);
+		await applyBotCapabilityPatch(
+			agentDir,
+			{ botId: "analysis", addSkills: ["safe-skill"] },
+			{ isMain: false, defaultSkills: [], defaultExtensions: [] },
+		);
+		const crafted = JSON.stringify({
+			v: 1,
+			overrides: {
+				__proto__: { addedSkills: ["evil-proto"], updatedAt: "2026-01-01T00:00:00.000Z" },
+				constructor: { addedSkills: ["evil-ctor"], updatedAt: "2026-01-01T00:00:00.000Z" },
+				prototype: { addedSkills: ["evil-prototype"], updatedAt: "2026-01-01T00:00:00.000Z" },
+				"bad/id": { addedSkills: ["evil-path"], updatedAt: "2026-01-01T00:00:00.000Z" },
+				analysis: { addedSkills: ["safe-skill"], updatedAt: "2026-01-01T00:00:00.000Z" },
+			},
+		});
+		await writeFile(filePath, crafted, "utf8");
+		const parsed = readBotCapabilityOverridesSync(agentDir);
+		expect(Object.getPrototypeOf(parsed)).toBeNull();
+		expect(Object.keys(parsed)).toEqual(["analysis"]);
+		expect(parsed.analysis?.addedSkills).toEqual(["safe-skill"]);
+
+		await expect(
+			applyBotCapabilityPatch(
+				agentDir,
+				{ botId: "__proto__", addSkills: ["x"] },
+				{ isMain: false, defaultSkills: [], defaultExtensions: [] },
+			),
+		).rejects.toThrow(/bot-id-invalid/i);
+		await expect(resetBotCapabilityOverride(agentDir, "constructor")).rejects.toThrow(/bot-id-invalid/i);
+	});
+
+	it("serializes concurrent writes across bots without lost updates or readback mismatch", async () => {
+		const agentDir = await makeTempAgentDir();
+		await Promise.all([
+			applyBotCapabilityPatch(
+				agentDir,
+				{ botId: "analysis", addSkills: ["s-analysis"] },
+				{ isMain: false, defaultSkills: [], defaultExtensions: [] },
+			),
+			applyBotCapabilityPatch(
+				agentDir,
+				{ botId: "literature", addSkills: ["s-lit"] },
+				{ isMain: false, defaultSkills: [], defaultExtensions: [] },
+			),
+			applyBotCapabilityPatch(
+				agentDir,
+				{ botId: "knowledge", addSkills: ["s-know"] },
+				{ isMain: false, defaultSkills: [], defaultExtensions: [] },
+			),
+			applyBotCapabilityPatch(
+				agentDir,
+				{ botId: "main", removeSkills: ["noisy-skill"] },
+				{ isMain: true, defaultSkills: [], defaultExtensions: [] },
+			),
+		]);
+
+		const persisted = readBotCapabilityOverridesSync(agentDir);
+		expect(persisted.analysis?.addedSkills).toEqual(["s-analysis"]);
+		expect(persisted.literature?.addedSkills).toEqual(["s-lit"]);
+		expect(persisted.knowledge?.addedSkills).toEqual(["s-know"]);
+		expect(persisted.main?.removedSkills).toEqual(["noisy-skill"]);
+	});
+
+	it("preserves open mcpServers (undefined) when only removedMcpServers is set", () => {
+		const effective = resolveEffectiveBotCapabilities({
+			isMain: false,
+			baseSkills: [],
+			autoSkills: [],
+			baseExtensions: [],
+			override: { removedMcpServers: ["pubmed"], updatedAt: "2026-01-01T00:00:00.000Z" },
+		});
+		expect(effective.mcpServers).toBeUndefined();
+		expect(effective.removedMcpServers).toEqual(["pubmed"]);
+		expect(effective.hasCapabilityOverrides).toBe(true);
+	});
+});

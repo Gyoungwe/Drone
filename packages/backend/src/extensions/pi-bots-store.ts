@@ -32,6 +32,8 @@ export interface PiBotsDefinition {
 	extensions: string[];
 	/** Host-only metadata attached after bundled verification (T913). */
 	baseSkills?: string[];
+	baseExtensions?: string[];
+	baseMcpServers?: string[];
 	autoSkills?: string[];
 	hasCapabilityOverrides?: boolean;
 	removedSkills?: string[];

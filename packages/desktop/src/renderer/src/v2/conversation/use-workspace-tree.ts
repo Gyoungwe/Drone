@@ -61,6 +61,18 @@ function dropKey<T>(prev: Readonly<Record<string, T>>, key: string): Record<stri
 	return next;
 }
 
+/** True when `dirRel` and every strict parent segment are currently expanded. */
+export function isDirVisibleInExpanded(dirRel: string, expanded: ReadonlySet<string>): boolean {
+	if (!expanded.has(dirRel)) return false;
+	let cursor = dirRel;
+	for (;;) {
+		const slash = cursor.lastIndexOf("/");
+		if (slash <= 0) return true;
+		cursor = cursor.slice(0, slash);
+		if (!expanded.has(cursor)) return false;
+	}
+}
+
 function useTreeAutoRefresh(
 	cwd: string | null,
 	refreshSignal: string | undefined,
@@ -100,11 +112,19 @@ function useTreeAutoRefresh(
 	return clearTimer;
 }
 
-function useDirFetcher(generationRef: MutableRefObject<number>, setData: Dispatch<SetStateAction<TreeData>>) {
+function useDirFetcher(
+	generationRef: MutableRefObject<number>,
+	seqByKeyRef: MutableRefObject<Map<string, number>>,
+	setData: Dispatch<SetStateAction<TreeData>>,
+) {
 	return useCallback(
 		async (targetCwd: string, subPath: string | undefined, gen: number, silent: boolean) => {
 			const pi = getPi();
 			if (typeof pi.listWorkspaceDir !== "function") return;
+			const reqKey = subPath ?? "";
+			const reqSeq = (seqByKeyRef.current.get(reqKey) ?? 0) + 1;
+			seqByKeyRef.current.set(reqKey, reqSeq);
+			const isLatest = () => gen === generationRef.current && seqByKeyRef.current.get(reqKey) === reqSeq;
 			if (!silent) {
 				setData((prev) =>
 					subPath
@@ -114,14 +134,14 @@ function useDirFetcher(generationRef: MutableRefObject<number>, setData: Dispatc
 			}
 			try {
 				const listing = await pi.listWorkspaceDir({ cwd: targetCwd, ...(subPath ? { subPath } : {}) });
-				if (gen !== generationRef.current) return;
+				if (!isLatest()) return;
 				setData((prev) =>
 					subPath
 						? { ...prev, childrenByPath: { ...prev.childrenByPath, [subPath]: listing } }
 						: { ...prev, rootListing: listing, error: null },
 				);
 			} catch (err) {
-				if (gen !== generationRef.current) return;
+				if (!isLatest()) return;
 				const message = err instanceof Error ? err.message : String(err);
 				setData((prev) =>
 					subPath
@@ -133,7 +153,7 @@ function useDirFetcher(generationRef: MutableRefObject<number>, setData: Dispatc
 						: { ...prev, error: message },
 				);
 			} finally {
-				if (gen === generationRef.current && !silent) {
+				if (isLatest() && !silent) {
 					setData((prev) =>
 						subPath
 							? { ...prev, loadingPaths: setToggle(prev.loadingPaths, subPath, false) }
@@ -142,7 +162,7 @@ function useDirFetcher(generationRef: MutableRefObject<number>, setData: Dispatc
 				}
 			}
 		},
-		[generationRef, setData],
+		[generationRef, seqByKeyRef, setData],
 	);
 }
 
@@ -154,16 +174,19 @@ export function useWorkspaceTree(cwd: string | null, refreshSignal?: string): Wo
 	const supported = Boolean(cwd) && hasWorkspaceListApi();
 	const [data, setData] = useState<TreeData>(() => emptyData());
 	const generationRef = useRef(0);
+	const seqByKeyRef = useRef<Map<string, number>>(new Map());
 	const expandedRef = useRef<ReadonlySet<string>>(data.expanded);
 	expandedRef.current = data.expanded;
-	const fetchDir = useDirFetcher(generationRef, setData);
+	const fetchDir = useDirFetcher(generationRef, seqByKeyRef, setData);
 
 	const refreshOpenDirs = useCallback(
 		(silent: boolean) => {
 			if (!cwd || !hasWorkspaceListApi()) return;
 			const gen = generationRef.current;
 			void fetchDir(cwd, undefined, gen, silent);
-			for (const rel of expandedRef.current) void fetchDir(cwd, rel, gen, silent);
+			for (const rel of expandedRef.current) {
+				if (isDirVisibleInExpanded(rel, expandedRef.current)) void fetchDir(cwd, rel, gen, silent);
+			}
 		},
 		[cwd, fetchDir],
 	);
@@ -173,12 +196,14 @@ export function useWorkspaceTree(cwd: string | null, refreshSignal?: string): Wo
 
 	useEffect(() => {
 		generationRef.current += 1;
+		seqByKeyRef.current.clear();
 		const gen = generationRef.current;
 		clearTimer();
 		setData(emptyData());
 		if (cwd && hasWorkspaceListApi()) void fetchDir(cwd, undefined, gen, false);
 		return () => {
 			generationRef.current += 1;
+			seqByKeyRef.current.clear();
 			clearTimer();
 		};
 	}, [cwd, clearTimer, fetchDir]);
@@ -187,8 +212,19 @@ export function useWorkspaceTree(cwd: string | null, refreshSignal?: string): Wo
 		(relativePath: string) => {
 			if (!cwd || !hasWorkspaceListApi()) return;
 			const willExpand = !expandedRef.current.has(relativePath);
+			const nextExpanded = setToggle(expandedRef.current, relativePath, willExpand);
+			expandedRef.current = nextExpanded;
 			setData((prev) => ({ ...prev, expanded: setToggle(prev.expanded, relativePath, willExpand) }));
-			if (willExpand) void fetchDir(cwd, relativePath, generationRef.current, false);
+			if (willExpand) {
+				const gen = generationRef.current;
+				void fetchDir(cwd, relativePath, gen, false);
+				const prefix = `${relativePath}/`;
+				for (const rel of nextExpanded) {
+					if (rel.startsWith(prefix) && isDirVisibleInExpanded(rel, nextExpanded)) {
+						void fetchDir(cwd, rel, gen, true);
+					}
+				}
+			}
 		},
 		[cwd, fetchDir],
 	);
