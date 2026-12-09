@@ -17,7 +17,7 @@ export const enSettingsV2About: typeof zhSettingsV2About = {
 		"After a verified core update is staged, restart automatically only when idle with no active tasks; when off, it applies on next launch",
 	homebrew: "macOS shell upgrade (Homebrew)",
 	homebrewHint:
-		"Only needed when Electron or the native shell upgrades (~5% of releases); click to run Homebrew upgrade directly",
+		"Only needed when Electron or the native shell upgrades (~5% of releases); click to run Homebrew upgrade directly (newer Homebrew requires running brew trust Gyoungwe/drone once for third-party taps)",
 	homebrewUpgrade: "Upgrade now",
 	homebrewUpgrading: "Upgrading…",
 	homebrewRestartNow: "Restart now",
