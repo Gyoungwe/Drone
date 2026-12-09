@@ -19,7 +19,7 @@ import type {
 	LoadExtensionsResult,
 	ProjectTrustStore,
 } from "../session-engine/sdk";
-import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
+import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
 const log = createLogger("backend");
@@ -61,7 +61,7 @@ export function desktopLoaderOptions(
 	bundled: readonly BundledExtensionPackage[] = [],
 ) {
 	if (!integration) return {};
-	const { extensionPackageRoots: _roots, ...rest } = integration;
+	const { extensionPackageRoots: _roots, getAdditionalSkillPaths: _getDynamicSkills, ...rest } = integration;
 	// Bundled pure Pi extensions load every declared entry (full + read-only) like plain Pi packages.
 	// The UI language can change between sessions; read it on every (re)load.
 	return {
@@ -124,6 +124,7 @@ export class ProjectResourceLoader {
 			desktopIntegration?: {
 				appendSystemPrompt: string[];
 				additionalSkillPaths: string[];
+				getAdditionalSkillPaths?: () => string[];
 				additionalExtensionPaths?: string[];
 				extensionPackageRoots?: string[];
 				additionalPromptTemplatePaths?: string[];
@@ -158,20 +159,41 @@ export class ProjectResourceLoader {
 			confirm: options?.confirm,
 			modeRef: options?.modeRef,
 		});
+		const bundledWins = bundledWinsOptions(
+			{ cwd, agentDir, settingsManager },
+			{ skillDirs: bundledSkillPaths(bundled), roots: bundled.map((pkg) => pkg.root) },
+			{
+				...desktop,
+				...(options?.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
+			},
+		);
+		const getDynamicSkillPaths = this.deps.desktopIntegration?.getAdditionalSkillPaths;
+		const skillsOverride = getDynamicSkillPaths
+			? (result: Parameters<typeof bundledWins.skillsOverride>[0]) => {
+					const base = bundledWins.skillsOverride(result);
+					const dynamicPaths = getDynamicSkillPaths().filter(Boolean);
+					if (dynamicPaths.length === 0) return base;
+					const extra = loadSkills({
+						cwd,
+						agentDir,
+						skillPaths: dynamicPaths,
+						includeDefaults: false,
+					});
+					const seen = new Set(base.skills.map((skill) => skill.name));
+					return {
+						skills: [...base.skills, ...extra.skills.filter((skill) => !seen.has(skill.name))],
+						diagnostics: [...base.diagnostics, ...extra.diagnostics],
+					};
+				}
+			: bundledWins.skillsOverride;
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
 			settingsManager,
 			...(eventBus ? { eventBus } : {}),
 			...desktop,
-			...bundledWinsOptions(
-				{ cwd, agentDir, settingsManager },
-				{ skillDirs: bundledSkillPaths(bundled), roots: bundled.map((pkg) => pkg.root) },
-				{
-					...desktop,
-					...(options?.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
-				},
-			),
+			...bundledWins,
+			skillsOverride,
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
 			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],

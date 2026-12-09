@@ -111,7 +111,7 @@ export function MemoryContextModule({
 				cwd={cwd}
 				onToggle={() => setOpen((prev) => !prev)}
 			/>
-			<MemoryProposalBanner cwd={cwd} />
+			<MemoryProposalBanner cwd={cwd} compact />
 			{open && (
 				<div className="v2-ctx-memory-body" data-testid="v2-ctx-memory-body">
 					{segments.length > 0 ? (

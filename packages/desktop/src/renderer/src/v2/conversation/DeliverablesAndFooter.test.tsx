@@ -124,20 +124,35 @@ describe("V2TurnFooter", () => {
 });
 
 describe("V2TurnFooter icon actions", () => {
-	it("renders icon-only context and copy actions with shared tooltips", async () => {
+	it("renders unified Copy + Fork + Context toolbar actions with shared tooltips", async () => {
 		render(
 			<V2TurnFooter
 				running={false}
 				timing={{ turnIndex: 0, startedAt: 1000, endedAt: 3000 }}
 				replyText="图表与表格摘要"
+				forkEntryId="entry-42"
+				forkMatchText="图表与表格摘要"
 				onOpenContext={vi.fn()}
 			/>,
 		);
+
+		const toolbar = screen.getByRole("toolbar", { name: "回合操作" });
+		const buttons = Array.from(toolbar.querySelectorAll("button"));
+		expect(buttons.map((b) => b.dataset.testid)).toEqual([
+			"v2-turn-footer-copy",
+			"v2-turn-footer-fork",
+			"v2-turn-footer-context",
+		]);
 
 		const ctxBtn = await screen.findByRole("button", { name: "上下文 24.2k" });
 		expect(ctxBtn.textContent?.trim()).toBe("");
 		expect(ctxBtn.querySelector("svg")).toBeTruthy();
 		expect(screen.getByRole("tooltip", { name: "上下文 24.2k" })).toBeTruthy();
+
+		const forkBtn = screen.getByTestId("v2-turn-footer-fork");
+		expect(forkBtn.getAttribute("aria-label")).toBe("从此处分叉");
+		expect(forkBtn.querySelector("svg")).toBeTruthy();
+		expect(screen.getByRole("tooltip", { name: "从此处分叉" })).toBeTruthy();
 
 		const copyBtn = screen.getByTestId("v2-turn-footer-copy");
 		expect(copyBtn.getAttribute("aria-label")).toBe("复制正文");

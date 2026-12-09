@@ -196,6 +196,7 @@ export const zhMessage = {
 			openFullInspector: "查看完整联动交互",
 		},
 		footer: {
+			actionsAria: "回合操作",
 			contextShort: "上下文 {used}",
 			contextDefault: "文件与上下文",
 			copyBody: "复制正文",

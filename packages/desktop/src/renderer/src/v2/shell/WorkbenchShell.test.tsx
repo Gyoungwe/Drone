@@ -171,14 +171,15 @@ describe("WorkbenchShell & WorkbenchNav drag resize (T804a)", () => {
 		const aside = screen.getByTestId("v2-shell-aside");
 		expect(aside.style.width).toBe(`${DEFAULT_RIGHT_SIDE_WIDTH}px`);
 
-		// Drag left by 120px -> increases width from 340 to 460
+		// Drag left by 120px -> increases width from default (240) to 360
+		const draggedWidth = DEFAULT_RIGHT_SIDE_WIDTH + 120;
 		fireEvent.pointerDown(resizer, { button: 0, pointerId: 1, clientX: 800 });
 		fireEvent.pointerMove(resizer, { pointerId: 1, clientX: 680 });
 		fireEvent.pointerUp(resizer, { pointerId: 1, clientX: 680 });
-		expect(aside.style.width).toBe("460px");
-		expect(localStorage.getItem(RIGHT_SIDE_WIDTH_KEY)).toBe("460");
+		expect(aside.style.width).toBe(`${draggedWidth}px`);
+		expect(localStorage.getItem(RIGHT_SIDE_WIDTH_KEY)).toBe(String(draggedWidth));
 
-		// Double-click resets to default 340px
+		// Double-click resets to default 240px
 		fireEvent.doubleClick(resizer);
 		expect(aside.style.width).toBe(`${DEFAULT_RIGHT_SIDE_WIDTH}px`);
 		expect(localStorage.getItem(RIGHT_SIDE_WIDTH_KEY)).toBe(String(DEFAULT_RIGHT_SIDE_WIDTH));

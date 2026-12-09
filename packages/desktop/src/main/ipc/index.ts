@@ -69,8 +69,11 @@ export function registerIpc(
 	registerItemsIpc(backendServices, sendToRenderer);
 	registerKnowledgeReadIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
-	registerPackagesIpc(backendServices);
-	registerAppIpc(coreCtx);
+	const reloadSessions = backendServices.sessions.reloadMcpSessions
+		? () => backendServices.sessions.reloadMcpSessions?.() ?? Promise.resolve()
+		: undefined;
+	registerPackagesIpc(backendServices, reloadSessions);
+	registerAppIpc(coreCtx, reloadSessions);
 	registerInstitutionalIpc(backendServices);
 	registerExtensionCredentialsIpc(backendServices);
 	registerMemoryIpc(backendServices);
@@ -82,11 +85,7 @@ export function registerIpc(
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);
 	});
-	setResearchSkillReloadHandler(
-		backendServices.sessions.reloadMcpSessions
-			? () => backendServices.sessions.reloadMcpSessions?.() ?? Promise.resolve()
-			: null,
-	);
+	setResearchSkillReloadHandler(reloadSessions ?? null);
 	onResearchSkillUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "researchSkillUpdateEvent"), state);
 	});

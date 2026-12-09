@@ -72,7 +72,17 @@ export function CopyButton({
 }
 
 /** 分叉按钮：以该 assistant 消息为结尾生成新会话并切换；agent 运行、压缩或分叉中禁用 */
-export function ForkButton({ entryId, matchText }: { entryId?: string; matchText: string }) {
+export function ForkButton({
+	entryId,
+	matchText,
+	className,
+	testId,
+}: {
+	entryId?: string;
+	matchText: string;
+	className?: string;
+	testId?: string;
+}) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const sessionBusy = useSessionBusy(activeSessionId);
@@ -97,7 +107,8 @@ export function ForkButton({ entryId, matchText }: { entryId?: string; matchText
 				onClick={handleFork}
 				disabled={sessionBusy || forking}
 				aria-label={label}
-				className={ICON_BTN_BASE}
+				data-testid={testId}
+				className={className ? `${ICON_BTN_BASE} ${className}` : ICON_BTN_BASE}
 			>
 				<ForkIcon />
 			</button>

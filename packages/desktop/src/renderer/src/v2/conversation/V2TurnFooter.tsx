@@ -1,6 +1,6 @@
 import { deriveAverageOutputRate, type TurnTiming, type UsageDisplayTotal } from "@drone/shared";
 import { useEffect, useState } from "react";
-import { CopyButton } from "../../components/chat/message-actions";
+import { CopyButton, ForkButton } from "../../components/chat/message-actions";
 import { PanelRightIcon } from "../../components/icons";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { useContextUsage } from "../../hooks/use-context-usage";
@@ -125,7 +125,7 @@ function formatFooterTooltip(
 }
 
 /**
- * V2 轮末状态行：左侧「上下文用量（点击打开右栏文件与上下文）」+「复制正文」；
+ * V2 轮末状态行：左侧统一动作组「复制正文 + 从此处分叉 + 上下文用量（点击打开右栏文件与上下文）」；
  * 右侧可点击切换的等宽元信息（耗时·总量·费用 / 入·出·缓存 / 耗时·速率）；
  * 主会话流不显示任何百分比，占比只在右栏 ContextView 查看。
  */
@@ -134,12 +134,16 @@ export function V2TurnFooter({
 	usage,
 	running,
 	replyText,
+	forkEntryId,
+	forkMatchText,
 	onOpenContext,
 }: {
 	timing?: TurnTiming;
 	usage?: UsageDisplayTotal;
 	running: boolean;
 	replyText?: string;
+	forkEntryId?: string;
+	forkMatchText?: string;
 	onOpenContext: () => void;
 }) {
 	const t = useT();
@@ -173,9 +177,29 @@ export function V2TurnFooter({
 
 	if (running && meta.length === 0) return null;
 
+	const forkText = forkMatchText ?? replyText;
+
 	return (
 		<div className="v2-turn-foot" data-testid="v2-turn-footer">
-			<div className="v2-turn-foot-actions">
+			<div className="v2-turn-foot-actions" role="toolbar" aria-label={t("message.v2.footer.actionsAria")}>
+				{replyText && (
+					<CopyButton
+						text={replyText}
+						label={t("message.v2.footer.copyBody")}
+						copiedLabel={t("message.v2.footer.copied")}
+						tooltipSide="top"
+						className="v2-turn-foot-icon-btn"
+						testId="v2-turn-footer-copy"
+					/>
+				)}
+				{!running && forkText && (
+					<ForkButton
+						entryId={forkEntryId}
+						matchText={forkText}
+						className="v2-turn-foot-icon-btn"
+						testId="v2-turn-footer-fork"
+					/>
+				)}
 				<Tooltip side="top" label={contextLabel}>
 					<button
 						type="button"
@@ -187,16 +211,6 @@ export function V2TurnFooter({
 						<PanelRightIcon size={14} />
 					</button>
 				</Tooltip>
-				{replyText && (
-					<CopyButton
-						text={replyText}
-						label={t("message.v2.footer.copyBody")}
-						copiedLabel={t("message.v2.footer.copied")}
-						tooltipSide="top"
-						className="v2-turn-foot-icon-btn"
-						testId="v2-turn-footer-copy"
-					/>
-				)}
 			</div>
 			{meta.length > 0 && (
 				<button

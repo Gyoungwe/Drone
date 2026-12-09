@@ -234,6 +234,7 @@ export function ConversationBlock() {
 						renderTurnFooter={renderTurnFooter}
 						confirmTrash={askTrashConfirm}
 						showCopyAction={false}
+						showForkAction={false}
 					/>
 				</div>
 				<PreparingHint visible={showPreparingHint} />

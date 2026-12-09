@@ -99,6 +99,10 @@ describe("MemoryProposalBanner", () => {
 		expect((await screen.findByTestId("memory-proposal-title-memreal1")).textContent).toBe(
 			"单细胞绘图字体与 DPI 约定",
 		);
+		expect(screen.getByTestId("memory-proposal-title-memreal1").className).toContain("v2-mem-proposal-title");
+		expect(screen.getByTestId("memory-proposal-preview-memreal1").className).toContain(
+			"v2-mem-proposal-preview",
+		);
 		expect(screen.getByTestId("memory-proposal-preview-memreal1").textContent).toContain("Helvetica 7pt");
 
 		fireEvent.click(screen.getByTestId("memory-proposal-accept-memreal1"));
@@ -110,6 +114,33 @@ describe("MemoryProposalBanner", () => {
 					body: "所有 Nature 风格多面板图统一使用 Helvetica 7pt，导出 300 DPI PDF。",
 				}),
 			),
+		);
+	});
+});
+
+describe("MemoryProposalBanner compact & isolated classes", () => {
+	it("renders isolated v2-mem-proposal-* classes and compact layout in narrow right rail", async () => {
+		pi.listPendingMemoryProposals.mockResolvedValue([
+			{
+				sessionId: "sess-narrow",
+				cwd: "/work/rna",
+				traceId: "memcmp01-narrow-card",
+				worthMemory: true,
+				worthVault: false,
+				createdAt: 1_700_000_000_300,
+				suggestedTitle: "右栏窄屏记忆提案",
+				suggestedContent: "- 结论一\n- 结论二",
+			},
+		]);
+		render(<MemoryProposalBanner cwd="/work/rna" compact />);
+
+		const card = await screen.findByTestId("memory-proposal-card-memcmp01");
+		expect(card.className).toContain("v2-mem-proposal-card");
+		expect(card.className).toContain("is-compact");
+		expect(screen.getByTestId("memory-proposal-list").dataset.compact).toBe("true");
+		expect(screen.getByTestId("memory-proposal-title-memcmp01").className).not.toContain("v2-proposal-title");
+		expect(screen.getByTestId("memory-proposal-preview-memcmp01").className).not.toContain(
+			"v2-proposal-preview",
 		);
 	});
 });

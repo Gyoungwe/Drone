@@ -197,6 +197,7 @@ export const enMessage: typeof zhMessage = {
 			openFullInspector: "Inspect full interaction",
 		},
 		footer: {
+			actionsAria: "Turn actions",
 			contextShort: "Context {used}",
 			contextDefault: "Files & context",
 			copyBody: "Copy reply",

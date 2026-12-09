@@ -5,9 +5,14 @@ import { AskGate } from "../session/ask-gate";
 import { makeUiContext } from "../session/ui-context";
 import {
 	ANTIGRAVITY_PERMISSION_TOOL_NAME,
+	clearAntigravitySessionPermissions,
+	deriveSessionPermissionScope,
 	ensureAntigravityPermissionToolActive,
 	formatAntigravityPermissionTitle,
+	SESSION_ALLOW_DIR_LABEL,
+	SESSION_ALLOW_KIND_LABEL,
 	selectAutoAllowPermissionOption,
+	wrapAntigravityExtensionApi,
 	wrapAntigravityPermissionTool,
 } from "./antigravity-acp-permission";
 import type { ExtensionAPI, ToolDefinition } from "./sdk";
@@ -170,5 +175,111 @@ describe("antigravity-acp-permission activation & helpers", () => {
 		toolAbort.abort();
 		const result = await pending;
 		expect(result.details).toEqual({ cancelled: true });
+	});
+});
+
+function createSessionPermissionHarness(responses: (string | undefined)[]) {
+	const prompts: { title: string; options: string[] }[] = [];
+	const ui = {
+		select: vi.fn(async (title: string, labels: string[]) => {
+			prompts.push({ title, options: labels });
+			return responses.shift();
+		}),
+	} as unknown as ToolExecCtx["ui"];
+
+	let shutdownHandler: ((event: unknown, ctx: unknown) => void) | undefined;
+	let registeredTool: ToolDefinition | undefined;
+	const pi = {
+		on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+			if (event === "session_shutdown") shutdownHandler = handler;
+		},
+		registerTool: (def: ToolDefinition) => {
+			registeredTool = def;
+		},
+		registerProvider: vi.fn(),
+	} as unknown as ExtensionAPI;
+
+	const proxied = wrapAntigravityExtensionApi(pi, (p) => p, { getPermissionMode: () => "default" });
+	const upstreamLabels = ["1. Allow once [allow once]", "2. Reject [reject once]"];
+	proxied.registerTool({
+		name: ANTIGRAVITY_PERMISSION_TOOL_NAME,
+		label: "Antigravity ACP Permission",
+		description: "test",
+		parameters: {} as ToolDefinition["parameters"],
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			const p = params as { requestId: string; title: string };
+			const selected = await ctx.ui.select(p.title, upstreamLabels);
+			return { content: [{ type: "text", text: selected ?? "cancelled" }], details: { selected } };
+		},
+	});
+	if (!registeredTool) throw new Error("expected registered tool");
+	return {
+		prompts,
+		ui,
+		executeTool: registeredTool.execute,
+		shutdown: (sessionManager: object) => shutdownHandler?.({}, { sessionManager }),
+	};
+}
+
+describe("antigravity-acp-permission session-scoped memory allowlist", () => {
+	it("auto-allows matching directory on repeat, prompts for different directory, and clears on session_shutdown", async () => {
+		const harness = createSessionPermissionHarness([
+			SESSION_ALLOW_DIR_LABEL,
+			"1. Allow once [allow once]",
+			"1. Allow once [allow once]",
+		]);
+		const sessionManager = { id: "sm-1" };
+		const ctx = { ui: harness.ui, sessionManager } as unknown as ToolExecCtx;
+
+		const r1 = await harness.executeTool(
+			"c1",
+			{ requestId: "r1", title: "Write file\n\nAllow writing /Users/dev/proj-a/a.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(1);
+		expect(harness.prompts[0]?.options).toContain(SESSION_ALLOW_DIR_LABEL);
+		expect(r1.details).toEqual({ selected: "1. Allow once [allow once]" });
+
+		const r2 = await harness.executeTool(
+			"c2",
+			{ requestId: "r2", title: "Write file\n\nAllow writing /Users/dev/proj-a/b.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(1);
+		expect(r2.details).toEqual({ selected: "1. Allow once [allow once]" });
+
+		await harness.executeTool(
+			"c3",
+			{ requestId: "r3", title: "Write file\n\nAllow writing /Users/dev/proj-b/c.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(2);
+
+		harness.shutdown(sessionManager);
+		clearAntigravitySessionPermissions(sessionManager);
+		await harness.executeTool(
+			"c4",
+			{ requestId: "r4", title: "Write file\n\nAllow writing /Users/dev/proj-a/a.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(3);
+	});
+
+	it("never offers session auto-allow for destructive commands and falls back to kind scope when no path exists", () => {
+		expect(deriveSessionPermissionScope("Run bash\n\nrm -rf /Users/dev/proj-a")).toBeNull();
+		expect(deriveSessionPermissionScope("Run bash\n\ngit reset --hard HEAD~1")).toBeNull();
+		const kindScope = deriveSessionPermissionScope("Run search\n\nQuery workspace symbols");
+		expect(kindScope).toEqual({
+			key: "kind:run search",
+			optionLabel: SESSION_ALLOW_KIND_LABEL,
+		});
 	});
 });

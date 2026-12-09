@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type { SummaryCompletion } from "../briefs/service.ts";
 import type { ModelSettings } from "../models/settings.ts";
+import { summarizeMemoryProposal } from "./memory-proposal-summary.ts";
 import {
 	type BoolClassifier,
 	collectCoarseCandidates,
@@ -10,7 +12,6 @@ import {
 import { emitBoolDecisionCorpus, emitTurnOutcomeBackfills } from "./recall-corpus-bridge.ts";
 import {
 	buildGateSummary,
-	extractMemoryProposalDraft,
 	formatBoundedRecallBlock,
 	inspectTurnMessages,
 	resolveDecisionEngine,
@@ -246,6 +247,7 @@ export async function runPostTurnRecallAndMemoryGate(
 	trace: TurnRecallTrace,
 	messages: readonly unknown[],
 	classifierOverride?: BoolClassifier,
+	summaryCompleteOverride?: SummaryCompletion,
 ): Promise<void> {
 	try {
 		const turn = inspectTurnMessages(messages);
@@ -287,7 +289,18 @@ export async function runPostTurnRecallAndMemoryGate(
 		const worthMemory = verdicts.worthMemory?.value === true;
 		const worthVault = verdicts.worthVault?.value === true;
 		if (!worthMemory && !worthVault) return;
-		const draft = extractMemoryProposalDraft(trace.userPrompt, turn.assistantSummary);
+		const draft = await summarizeMemoryProposal(
+			ctx.modelRegistry,
+			settings,
+			{
+				userPrompt: trace.userPrompt,
+				assistantSummary: turn.assistantSummary,
+				toolsUsed: turn.toolsUsed,
+				worthMemory,
+				worthVault,
+			},
+			summaryCompleteOverride ? { complete: summaryCompleteOverride } : undefined,
+		);
 		const proposal: MemoryProposalEvent = {
 			v: 1,
 			traceId: proposalTraceId,

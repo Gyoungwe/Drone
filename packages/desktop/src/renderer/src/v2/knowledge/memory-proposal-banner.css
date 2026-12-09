@@ -1,0 +1,122 @@
+/* Jev 记忆提案横幅独立样式（前缀 .v2-mem-proposal-*，与 BotProposalCard 彻底隔离；使用原生 CSS Container Queries 适配 240px 窄右栏与宽知识库页） */
+
+.v2-mem-proposal-list {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+
+.v2-mem-proposal-card {
+	max-inline-size: 720px;
+	min-inline-size: 0;
+	align-items: flex-start;
+}
+
+.v2-mem-proposal-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+}
+
+.v2-mem-proposal-time {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-dim);
+}
+
+.v2-mem-proposal-draft {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	margin-block: 4px 6px;
+	min-inline-size: 0;
+}
+
+.v2-mem-proposal-title {
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--color-ink);
+	overflow-wrap: anywhere;
+}
+
+.v2-mem-proposal-preview {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--color-ink-2);
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+	display: -webkit-box;
+	-webkit-line-clamp: 5;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.v2-mem-proposal-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	font-size: 11px;
+	line-height: 1.4;
+	color: var(--color-ink-dim);
+}
+
+.v2-mem-proposal-source {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.v2-mem-proposal-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.v2-mem-proposal-card.is-compact {
+	flex-wrap: wrap;
+	gap: 6px 8px;
+	padding: 8px 10px;
+}
+
+.v2-mem-proposal-card.is-compact .v2-banner-main {
+	flex: 1 1 calc(100% - 16px);
+}
+
+.v2-mem-proposal-card.is-compact .v2-banner-actions {
+	flex: 1 0 100%;
+	justify-content: flex-end;
+	margin-top: 2px;
+}
+
+.v2-mem-proposal-card.is-compact .v2-mem-proposal-trace {
+	display: none;
+}
+
+@container (max-width: 340px) {
+	.v2-mem-proposal-card {
+		flex-wrap: wrap;
+		gap: 6px 8px;
+		padding: 8px 10px;
+	}
+
+	.v2-mem-proposal-card .v2-banner-main {
+		flex: 1 1 calc(100% - 16px);
+	}
+
+	.v2-mem-proposal-card .v2-banner-actions {
+		flex: 1 0 100%;
+		justify-content: flex-end;
+		margin-top: 2px;
+	}
+
+	.v2-mem-proposal-trace {
+		display: none;
+	}
+}

@@ -68,6 +68,55 @@ function packDescription(
 		: "Not downloaded · Click Install to write into ~/.pi/agent/skills";
 }
 
+function packInstallSignature(packs: readonly ResearchSkillUpdatePack[] | undefined): string {
+	if (!packs || packs.length === 0) return "";
+	return packs
+		.map((pack) => `${pack.id}:${pack.installedCommit ?? ""}:${pack.skillCount ?? 0}`)
+		.sort()
+		.join("|");
+}
+
+function packToCapItem(
+	pack: ResearchSkillUpdatePack,
+	state: ResearchSkillUpdateState | null,
+	language: Language,
+): CapItem {
+	const isZh = language === "zh";
+	const installed = Boolean(pack.installedCommit);
+	const hasPerPackFlag = state?.packs?.some((p) => typeof p.updateAvailable === "boolean");
+	const updateAvailable = hasPerPackFlag
+		? Boolean(pack.updateAvailable)
+		: Boolean(pack.updateAvailable || state?.phase === "available");
+	const active = isPackActive(pack.id, state);
+	const busyPhase =
+		active && (state?.phase === "checking" || state?.phase === "downloading") ? state.phase : undefined;
+	const percent = active && state?.phase === "downloading" ? state.percent : undefined;
+	const repo =
+		pack.repository ?? RESEARCH_SKILL_SOURCES.find((src) => src.id === pack.id)?.repository ?? pack.id;
+	const repoUrl = `https://github.com/${repo}`;
+	return {
+		id: `builtin-repo:${pack.id}`,
+		category: "skill",
+		name: REPO_DISPLAY_NAMES[pack.id] ?? repo,
+		type: isZh ? "内置源" : "Built-in source",
+		description: packDescription(pack, state, language),
+		assign: null,
+		noStrip: "repo",
+		warn: updateAvailable ? "skillsConnections.v2.repoUpdateAvailable" : undefined,
+		address: repoUrl,
+		repoUrl,
+		scopeLabel: isZh ? "内置上游仓库" : "Built-in upstream repo",
+		builtinPack: {
+			id: pack.id,
+			installed,
+			updateAvailable,
+			busy: active,
+			...(busyPhase ? { busyPhase } : {}),
+			...(percent !== undefined ? { percent } : {}),
+		},
+	};
+}
+
 /** 将真实上游科研技能仓库（Nature Skills、K-Dense 等）转为与普通技能同级的列表项，彻底去掉顶部独立横幅。 */
 export function useBuiltinSkillRepoItems(
 	language: Language,
@@ -75,6 +124,7 @@ export function useBuiltinSkillRepoItems(
 ): { items: CapItem[]; error: string | null } {
 	const state = useResearchSkillUpdateStore((s) => s.state);
 	const prevPhase = useRef<ResearchSkillUpdateState["phase"] | null>(null);
+	const prevPackSig = useRef<string | null>(null);
 	const prevError = useRef<string | null>(null);
 	const onInstalledRef = useRef(onInstalled);
 	onInstalledRef.current = onInstalled;
@@ -87,9 +137,11 @@ export function useBuiltinSkillRepoItems(
 	}, []);
 
 	useEffect(() => {
-		if (state?.phase === "ready" && prevPhase.current !== "ready") {
-			onInstalledRef.current();
-		}
+		const nextPackSig = packInstallSignature(state?.packs);
+		const becameReady = state?.phase === "ready" && prevPhase.current !== "ready";
+		const packsChanged =
+			prevPackSig.current !== null && nextPackSig !== "" && nextPackSig !== prevPackSig.current;
+		if (becameReady || packsChanged) onInstalledRef.current();
 		if (state?.phase === "error" && state.message && prevError.current !== state.message) {
 			reportFailure(state.message);
 			prevError.current = state.message;
@@ -97,48 +149,14 @@ export function useBuiltinSkillRepoItems(
 			prevError.current = null;
 		}
 		prevPhase.current = state?.phase ?? null;
+		if (nextPackSig !== "") prevPackSig.current = nextPackSig;
 	}, [state]);
 
 	const items = useMemo<CapItem[]>(() => {
 		const rawPacks = state?.packs && state.packs.length > 0 ? state.packs : defaultPacks();
-		const isZh = language === "zh";
 		return rawPacks
 			.filter((pack) => !HIDDEN_PACK_IDS.has(pack.id))
-			.map<CapItem>((pack) => {
-				const installed = Boolean(pack.installedCommit);
-				const hasPerPackFlag = state?.packs?.some((p) => typeof p.updateAvailable === "boolean");
-				const updateAvailable = hasPerPackFlag
-					? Boolean(pack.updateAvailable)
-					: Boolean(pack.updateAvailable || state?.phase === "available");
-				const active = isPackActive(pack.id, state);
-				const busyPhase =
-					active && (state?.phase === "checking" || state?.phase === "downloading") ? state.phase : undefined;
-				const percent = active && state?.phase === "downloading" ? state.percent : undefined;
-				const repo =
-					pack.repository ?? RESEARCH_SKILL_SOURCES.find((src) => src.id === pack.id)?.repository ?? pack.id;
-				const repoUrl = `https://github.com/${repo}`;
-				return {
-					id: `builtin-repo:${pack.id}`,
-					category: "skill",
-					name: REPO_DISPLAY_NAMES[pack.id] ?? repo,
-					type: isZh ? "内置源" : "Built-in source",
-					description: packDescription(pack, state, language),
-					assign: null,
-					noStrip: "repo",
-					warn: updateAvailable ? "skillsConnections.v2.repoUpdateAvailable" : undefined,
-					address: repoUrl,
-					repoUrl,
-					scopeLabel: isZh ? "内置上游仓库" : "Built-in upstream repo",
-					builtinPack: {
-						id: pack.id,
-						installed,
-						updateAvailable,
-						busy: active,
-						...(busyPhase ? { busyPhase } : {}),
-						...(percent !== undefined ? { percent } : {}),
-					},
-				};
-			});
+			.map((pack) => packToCapItem(pack, state, language));
 	}, [state, language]);
 
 	const error = state?.phase === "error" ? state.message : null;

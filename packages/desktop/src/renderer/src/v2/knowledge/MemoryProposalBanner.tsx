@@ -6,6 +6,7 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { InlineBanner, MetaTag, V2Button } from "../primitives";
+import "./memory-proposal-banner.css";
 
 function formatTargets(proposal: PendingMemoryProposal, t: ReturnType<typeof useT>): string {
 	return [
@@ -123,6 +124,7 @@ function ProposalItem({
 	sessionName,
 	busy,
 	disabled,
+	compact,
 	onAccept,
 	onReject,
 }: {
@@ -130,6 +132,7 @@ function ProposalItem({
 	sessionName?: string;
 	busy: boolean;
 	disabled: boolean;
+	compact: boolean;
 	onAccept: () => void;
 	onReject: () => void;
 }) {
@@ -140,23 +143,25 @@ function ProposalItem({
 	const timeLabel = proposal.createdAt ? formatRunTime(proposal.createdAt) : null;
 	const suggestedTitle = proposal.suggestedTitle?.trim();
 	const suggestedContent = proposal.suggestedContent?.trim();
+	const btnSize = compact ? "xs" : "sm";
 	return (
 		<InlineBanner
 			tone="info"
+			className={compact ? "v2-mem-proposal-card is-compact" : "v2-mem-proposal-card"}
 			testId={`memory-proposal-card-${shortId}`}
 			title={
-				<span className="flex flex-wrap items-center gap-2">
+				<span className="v2-mem-proposal-head" title={proposal.traceId}>
 					<span>
 						{targets ? t("memoryPage.v2.memory.proposalTitle", { targets }) : t("memoryPage.proposal.title")}
 					</span>
-					{timeLabel && <span className="v2-kn-dim v2-kn-mono">{timeLabel}</span>}
+					{timeLabel && <span className="v2-mem-proposal-time">{timeLabel}</span>}
 				</span>
 			}
 			actions={
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="v2-mem-proposal-actions">
 					<V2Button
 						variant="ghost"
-						size="sm"
+						size={btnSize}
 						disabled={disabled}
 						onClick={onReject}
 						data-testid={`memory-proposal-reject-${shortId}`}
@@ -165,7 +170,7 @@ function ProposalItem({
 					</V2Button>
 					<V2Button
 						variant="primary"
-						size="sm"
+						size={btnSize}
 						disabled={disabled}
 						onClick={onAccept}
 						data-testid={`memory-proposal-accept-${shortId}`}
@@ -176,25 +181,27 @@ function ProposalItem({
 			}
 		>
 			{(suggestedTitle || suggestedContent) && (
-				<div className="v2-proposal-draft">
+				<div className="v2-mem-proposal-draft">
 					{suggestedTitle && (
-						<div className="v2-proposal-title" data-testid={`memory-proposal-title-${shortId}`}>
+						<div className="v2-mem-proposal-title" data-testid={`memory-proposal-title-${shortId}`}>
 							{suggestedTitle}
 						</div>
 					)}
 					{suggestedContent && (
-						<p className="v2-proposal-preview" data-testid={`memory-proposal-preview-${shortId}`}>
+						<p className="v2-mem-proposal-preview" data-testid={`memory-proposal-preview-${shortId}`}>
 							{suggestedContent}
 						</p>
 					)}
 				</div>
 			)}
-			<div className="flex flex-wrap items-center gap-2">
-				<span>
+			<div className="v2-mem-proposal-meta" title={proposal.traceId}>
+				<span className="v2-mem-proposal-source">
 					{sourceLabel ? `${sourceLabel} · ` : ""}
 					{t("memoryPage.proposal.targets", { targets })}
 				</span>
-				<MetaTag title={proposal.traceId}>{t("memoryPage.v2.memory.proposalTrace", { id: shortId })}</MetaTag>
+				<MetaTag className="v2-mem-proposal-trace" title={proposal.traceId}>
+					{t("memoryPage.v2.memory.proposalTrace", { id: shortId })}
+				</MetaTag>
 			</div>
 		</InlineBanner>
 	);
@@ -206,9 +213,11 @@ function ProposalItem({
  */
 export function MemoryProposalBanner({
 	cwd,
+	compact = false,
 	onAccepted,
 }: {
 	cwd?: string | null;
+	compact?: boolean;
 	onAccepted?: () => void | Promise<void>;
 }) {
 	const { visible, busyId, resolve } = usePendingMemoryProposals(cwd, onAccepted);
@@ -216,7 +225,11 @@ export function MemoryProposalBanner({
 	if (visible.length === 0) return null;
 	const nameById = new Map(sessions.map((s) => [s.sessionId, s.name]));
 	return (
-		<div className="flex flex-col gap-2" data-testid="memory-proposal-list">
+		<div
+			className="v2-mem-proposal-list"
+			data-compact={compact ? "true" : undefined}
+			data-testid="memory-proposal-list"
+		>
 			{visible.map((proposal) => (
 				<ProposalItem
 					key={proposal.traceId}
@@ -224,6 +237,7 @@ export function MemoryProposalBanner({
 					sessionName={nameById.get(proposal.sessionId)}
 					busy={busyId === proposal.traceId}
 					disabled={busyId !== null}
+					compact={compact}
 					onAccept={() => void resolve(proposal, "accepted")}
 					onReject={() => void resolve(proposal, "rejected")}
 				/>
