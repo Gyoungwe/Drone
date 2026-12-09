@@ -1,8 +1,59 @@
+import type { DecisionModelSettings } from "@drone/shared";
 import type { KbDocument } from "./types";
 
 export type DeepTidyEngine = "jev-cluster" | "full-read";
 export type DeepTidyScope = "all" | "subdir";
 export type DeepTidyGoalKey = "merge-fragments" | "extract-overview" | "unify-terms";
+export type ActiveDecisionEngineKind = "laya-local" | "jev-cloud" | "none";
+
+export interface DecisionEngineInfo {
+	kind: ActiveDecisionEngineKind;
+	ready: boolean;
+	chipLabel: string;
+	shortName: string;
+	modelId?: string;
+}
+
+/** 根据决策模型设置解析当前实际生效的引擎（本地 Laya / 远程 Jev / 回退当前会话主模型）。 */
+export function resolveDecisionEngineInfo(
+	settings: DecisionModelSettings | null,
+	isEn: boolean,
+): DecisionEngineInfo {
+	if (settings?.enabled && settings.engine === "laya-local") {
+		const laya = settings.localLaya;
+		const ready =
+			!laya ||
+			(laya.installed && laya.runtimeReady) ||
+			laya.state === "ready-idle" ||
+			laya.state === "running";
+		if (ready) {
+			const modelId = laya?.modelId ?? settings.resolvedModel ?? "laya-local";
+			return {
+				kind: "laya-local",
+				ready: true,
+				chipLabel: isEn ? "Local Decision Model (Laya)" : "本地决策模型（Laya）",
+				shortName: isEn ? "Local Laya" : "本地决策模型（Laya）",
+				modelId,
+			};
+		}
+	}
+	if (settings?.enabled && settings.engine !== "laya-local" && settings.apiKeySet) {
+		const modelLabel = settings.resolvedModel ?? settings.selectedModel ?? "jev-latest";
+		return {
+			kind: "jev-cloud",
+			ready: true,
+			chipLabel: `Jev ${modelLabel}`,
+			shortName: "Jev",
+			modelId: modelLabel,
+		};
+	}
+	return {
+		kind: "none",
+		ready: false,
+		chipLabel: isEn ? "Current Session Model" : "当前会话主模型",
+		shortName: isEn ? "Current Session Model" : "当前会话主模型",
+	};
+}
 
 export interface VaultScaleEstimate {
 	docCount: number;
@@ -71,6 +122,38 @@ export function buildClusterPreview(docs: readonly KbDocument[]): TopicClusterPr
 		.slice(0, 6);
 }
 
+function formatClusterPrompt(opts: {
+	scopeText: string;
+	estimate: VaultScaleEstimate;
+	clusterSummary: string;
+	activeGoals: string;
+	engineInfo: DecisionEngineInfo;
+	isEn: boolean;
+}): string {
+	const engineMeta =
+		opts.engineInfo.modelId && !opts.engineInfo.chipLabel.includes(opts.engineInfo.modelId)
+			? `${opts.engineInfo.chipLabel} (${opts.engineInfo.modelId})`
+			: opts.engineInfo.chipLabel;
+	return [
+		opts.isEn
+			? `# Deep Vault Content Consolidation (${opts.engineInfo.shortName} Pre-clustering + Deep Read)`
+			: `# 知识库深度内容整理（${opts.engineInfo.shortName} 先行聚类 + 精读重组）`,
+		`- Scope: ${opts.scopeText}`,
+		`- Scale: ${opts.estimate.docCount} notes (~${opts.estimate.estimatedTokens.toLocaleString()} tokens)`,
+		`- Decision Engine: ${engineMeta}`,
+		"",
+		opts.isEn ? "## Pre-clustered Topics" : "## 预检主题分簇",
+		opts.clusterSummary,
+		"",
+		opts.isEn ? "## Goals" : "## 整理目标",
+		opts.activeGoals,
+		"",
+		opts.isEn
+			? "Step 1: Verify topic clusters and flag near-duplicate notes first. Step 2: Deep-read full note bodies cluster by cluster and produce a reviewable Diff proposal before modifying any original note."
+			: "请按两阶段执行：1）先基于上述分簇核对重复与近似笔记，给出合并映射表；2）按主题簇逐篇精读正文，输出可逐项审核的 Diff 整理草案（修改原文件前必须先呈交审核）。",
+	].join("\n");
+}
+
 /** 生成派发给知识库助手 / 主会话的深度内容整理 SOP 任务书。 */
 export function buildDeepTidyPrompt(opts: {
 	engine: DeepTidyEngine;
@@ -79,6 +162,7 @@ export function buildDeepTidyPrompt(opts: {
 	goals: ReadonlySet<DeepTidyGoalKey>;
 	estimate: VaultScaleEstimate;
 	clusters: readonly TopicClusterPreview[];
+	decisionEngine?: DecisionEngineInfo;
 	jevModel?: string;
 	isEn: boolean;
 }): string {
@@ -108,24 +192,25 @@ export function buildDeepTidyPrompt(opts: {
 			: "- (待扫描)";
 
 	if (opts.engine === "jev-cluster") {
-		return [
-			opts.isEn
-				? "# Deep Vault Content Consolidation (Jev Pre-clustering + Deep Read)"
-				: "# 知识库深度内容整理（Jev 先行聚类 + 精读重组）",
-			`- Scope: ${scopeText}`,
-			`- Scale: ${opts.estimate.docCount} notes (~${opts.estimate.estimatedTokens.toLocaleString()} tokens)`,
-			`- Jev Decision Engine: ${opts.jevModel || "auto"}`,
-			"",
-			opts.isEn ? "## Pre-clustered Topics" : "## 预检主题分簇",
+		const engineInfo =
+			opts.decisionEngine ??
+			(opts.jevModel
+				? {
+						kind: "jev-cloud" as const,
+						ready: true,
+						chipLabel: `Jev ${opts.jevModel}`,
+						shortName: "Jev",
+						modelId: opts.jevModel,
+					}
+				: resolveDecisionEngineInfo(null, opts.isEn));
+		return formatClusterPrompt({
+			scopeText,
+			estimate: opts.estimate,
 			clusterSummary,
-			"",
-			opts.isEn ? "## Goals" : "## 整理目标",
 			activeGoals,
-			"",
-			opts.isEn
-				? "Step 1: Verify topic clusters and flag near-duplicate notes first. Step 2: Deep-read full note bodies cluster by cluster and produce a reviewable Diff proposal before modifying any original note."
-				: "请按两阶段执行：1）先基于上述分簇核对重复与近似笔记，给出合并映射表；2）按主题簇逐篇精读正文，输出可逐项审核的 Diff 整理草案（修改原文件前必须先呈交审核）。",
-		].join("\n");
+			engineInfo,
+			isEn: opts.isEn,
+		});
 	}
 
 	return [

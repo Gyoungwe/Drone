@@ -14,6 +14,7 @@ import {
 	type DeepTidyGoalKey,
 	type DeepTidyScope,
 	estimateVaultScale,
+	resolveDecisionEngineInfo,
 } from "./deep-tidy-helpers";
 import type { KbDocument } from "./types";
 
@@ -114,8 +115,7 @@ function useDeepTidyState(
 	}, [docs, scope, subdir]);
 	const estimate = useMemo(() => estimateVaultScale(scopedDocs), [scopedDocs]);
 	const clusters = useMemo(() => buildClusterPreview(scopedDocs), [scopedDocs]);
-	const jevReady = Boolean(jev?.enabled && jev?.apiKeySet);
-	const jevModelLabel = jev?.resolvedModel ?? jev?.selectedModel ?? "jev-latest";
+	const decisionEngine = useMemo(() => resolveDecisionEngineInfo(jev, isEn), [jev, isEn]);
 	const toggleGoal = (key: DeepTidyGoalKey) =>
 		setGoals((prev) => {
 			const next = new Set(prev);
@@ -133,7 +133,7 @@ function useDeepTidyState(
 				goals,
 				estimate,
 				clusters,
-				jevModel: jevReady ? jevModelLabel : undefined,
+				decisionEngine,
 				isEn,
 			});
 			const sessionId = await startBotSession("knowledge", cwd);
@@ -158,9 +158,8 @@ function useDeepTidyState(
 		toggleGoal,
 		estimate,
 		clusters,
-		jevReady,
-		jevLoading,
-		jevModelLabel,
+		decisionEngine,
+		decisionLoading: jevLoading,
 		showPreview,
 		setShowPreview,
 		busy,
@@ -208,9 +207,8 @@ export function VaultDeepContentTidyModal({ docs, cwd, onClose }: VaultDeepConte
 				toggleGoal={s.toggleGoal}
 				estimate={s.estimate}
 				clusters={s.clusters}
-				jevReady={s.jevReady}
-				jevLoading={s.jevLoading}
-				jevModelLabel={s.jevModelLabel}
+				decisionEngine={s.decisionEngine}
+				decisionLoading={s.decisionLoading}
 				showPreview={s.showPreview}
 			/>
 		</EditorialModal>

@@ -76,7 +76,8 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px;
+	justify-content: flex-end;
+	gap: 4px 6px;
 }
 
 .v2-mem-proposal-card.is-compact {

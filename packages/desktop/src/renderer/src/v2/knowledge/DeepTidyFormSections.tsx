@@ -2,6 +2,7 @@ import { formatTokenCount } from "../../lib/format";
 import { Select, StatusChip } from "../primitives";
 import type {
 	buildClusterPreview,
+	DecisionEngineInfo,
 	DeepTidyEngine,
 	DeepTidyGoalKey,
 	DeepTidyScope,
@@ -22,19 +23,17 @@ export interface DeepTidyFormBodyProps {
 	toggleGoal: (key: DeepTidyGoalKey) => void;
 	estimate: ReturnType<typeof estimateVaultScale>;
 	clusters: ReturnType<typeof buildClusterPreview>;
-	jevReady: boolean;
-	jevLoading: boolean;
-	jevModelLabel: string;
+	decisionEngine: DecisionEngineInfo;
+	decisionLoading: boolean;
 	showPreview: boolean;
 }
 
 function DeepTidyStatsBar({
 	isEn,
 	estimate,
-	jevReady,
-	jevLoading,
-	jevModelLabel,
-}: Pick<DeepTidyFormBodyProps, "isEn" | "estimate" | "jevReady" | "jevLoading" | "jevModelLabel">) {
+	decisionEngine,
+	decisionLoading,
+}: Pick<DeepTidyFormBodyProps, "isEn" | "estimate" | "decisionEngine" | "decisionLoading">) {
 	return (
 		<div className="v2-kn-deep-stats" data-testid="v2-kn-deep-tidy-stats">
 			<span>
@@ -48,16 +47,12 @@ function DeepTidyStatsBar({
 				{isEn ? "Est. tokens" : "估算 Token"}:{" "}
 				<strong className="tabular-nums">~{formatTokens(estimate.estimatedTokens)}</strong>
 			</span>
-			<StatusChip tone={jevLoading ? "working" : jevReady ? "ok" : "idle"}>
-				{jevLoading
+			<StatusChip tone={decisionLoading ? "working" : decisionEngine.ready ? "ok" : "idle"}>
+				{decisionLoading
 					? isEn
-						? "Checking Jev…"
-						: "检测 Jev 中…"
-					: jevReady
-						? `Jev ${jevModelLabel}`
-						: isEn
-							? "Jev not configured"
-							: "Jev 未配置"}
+						? "Checking decision engine…"
+						: "检测决策引擎中…"
+					: decisionEngine.chipLabel}
 			</StatusChip>
 		</div>
 	);
@@ -67,7 +62,14 @@ function DeepTidyEnginePicker({
 	isEn,
 	engine,
 	setEngine,
-}: Pick<DeepTidyFormBodyProps, "isEn" | "engine" | "setEngine">) {
+	decisionEngine,
+}: Pick<DeepTidyFormBodyProps, "isEn" | "engine" | "setEngine" | "decisionEngine">) {
+	const clusterTitle = isEn
+		? `${decisionEngine.shortName} Pre-clustering + Deep Read (Recommended)`
+		: `${decisionEngine.shortName} 先行聚类 + 精读重组（推荐）`;
+	const clusterDesc = isEn
+		? `Uses ${decisionEngine.shortName} to cluster titles/abstracts and flag duplicates first, then dispatches a focused Diff review draft.`
+		: `先用${decisionEngine.shortName}对全库标题/摘要做主题分簇与重名去重建议，再一键派发深度整理任务书生成 Diff 审核稿。`;
 	return (
 		<fieldset className="v2-kn-deep-engines">
 			<legend>{isEn ? "Collaborative Engine" : "协同整理引擎"}</legend>
@@ -80,14 +82,8 @@ function DeepTidyEnginePicker({
 					onChange={() => setEngine("jev-cluster")}
 				/>
 				<div>
-					<strong>
-						{isEn ? "Jev Pre-clustering + Deep Read (Recommended)" : "Jev 先行聚类 + 精读重组（推荐）"}
-					</strong>
-					<p>
-						{isEn
-							? "Uses low-latency Jev to cluster titles/abstracts and flag duplicates first, then dispatches a focused Diff review draft."
-							: "先用低延迟 Jev 决策模型对全库标题/摘要做主题分簇与重名去重建议，再一键派发深度整理任务书生成 Diff 审核稿。"}
-					</p>
+					<strong>{clusterTitle}</strong>
+					<p>{clusterDesc}</p>
 				</div>
 			</label>
 			<label className="v2-kn-deep-card" data-active={engine === "full-read" || undefined}>
@@ -212,11 +208,15 @@ export function DeepTidyFormBody(props: DeepTidyFormBodyProps) {
 			<DeepTidyStatsBar
 				isEn={props.isEn}
 				estimate={props.estimate}
-				jevReady={props.jevReady}
-				jevLoading={props.jevLoading}
-				jevModelLabel={props.jevModelLabel}
+				decisionEngine={props.decisionEngine}
+				decisionLoading={props.decisionLoading}
 			/>
-			<DeepTidyEnginePicker isEn={props.isEn} engine={props.engine} setEngine={props.setEngine} />
+			<DeepTidyEnginePicker
+				isEn={props.isEn}
+				engine={props.engine}
+				setEngine={props.setEngine}
+				decisionEngine={props.decisionEngine}
+			/>
 			<DeepTidyScopeAndGoals
 				isEn={props.isEn}
 				scope={props.scope}

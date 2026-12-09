@@ -97,7 +97,7 @@ export function MemoryContextModule({
 }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
-	const { entries } = useMemoryEntries(cwd);
+	const { entries, reload } = useMemoryEntries(cwd);
 	const segments = category?.segments ?? [];
 	const previewEntries = useMemo(() => pickRecentMemoryEntries(entries), [entries]);
 
@@ -111,7 +111,7 @@ export function MemoryContextModule({
 				cwd={cwd}
 				onToggle={() => setOpen((prev) => !prev)}
 			/>
-			<MemoryProposalBanner cwd={cwd} compact />
+			<MemoryProposalBanner cwd={cwd} compact onAccepted={reload} />
 			{open && (
 				<div className="v2-ctx-memory-body" data-testid="v2-ctx-memory-body">
 					{segments.length > 0 ? (
