@@ -33,11 +33,6 @@ export function chainNodeStatusLabel(node: ChainNode, t: ReturnType<typeof useT>
 	return t("message.subagent.done");
 }
 
-function NodeHandoffBlock({ handoffId, running }: { handoffId: string; running: boolean }) {
-	const handoff = useHandoff(handoffId);
-	return <HandoffCard handoff={handoff} running={running} />;
-}
-
 function SubagentTranscriptSection({ sessionFile }: { sessionFile: string }) {
 	const t = useT();
 	const [messages, setMessages] = useState<UIMessage[] | null>(null);
@@ -184,6 +179,13 @@ function InspectorBody({
 }) {
 	const tone = chainNodeTone(activeNode);
 	const statusLabel = chainNodeStatusLabel(activeNode, t);
+	const handoff = useHandoff(activeNode.handoffId);
+	const handoffTask =
+		activeNode.handoffId && handoff.state === "ready"
+			? handoff.record.task.trim() || handoff.record.brief.goal.trim()
+			: "";
+	const taskText =
+		activeNode.task?.trim() || handoffTask || activeNode.statusText || t("message.v2.panel.chainNoTask");
 	const reportText =
 		activeNode.output || activeNode.summary || (activeNode.status !== "running" ? activeNode.statusText : "");
 	return (
@@ -196,9 +198,7 @@ function InspectorBody({
 					</span>
 					<span className={`v2-chain-verdict ${tone}`}>{statusLabel}</span>
 				</div>
-				<p className="v2-chain-brief-text">
-					{activeNode.task || activeNode.statusText || t("message.v2.panel.chainNoTask")}
-				</p>
+				<p className="v2-chain-brief-text">{taskText}</p>
 			</div>
 			{activeNode.sessionFile && (
 				<section className="v2-chain-modal-sec">
@@ -209,7 +209,7 @@ function InspectorBody({
 			{activeNode.handoffId && (
 				<section className="v2-chain-modal-sec">
 					<h4 className="v2-chain-modal-sec-title">{t("handoffs.card.title")}</h4>
-					<NodeHandoffBlock handoffId={activeNode.handoffId} running={activeNode.status === "running"} />
+					<HandoffCard handoff={handoff} running={activeNode.status === "running"} />
 				</section>
 			)}
 			{reportText && (
@@ -276,6 +276,7 @@ export function BotChainInspectorModal({
 					t={t}
 				/>
 				<InspectorBody
+					key={activeNode.id}
 					activeNode={activeNode}
 					avatarKind={resolveBotAvatar(matchedAvatar, activeNode.to)}
 					t={t}

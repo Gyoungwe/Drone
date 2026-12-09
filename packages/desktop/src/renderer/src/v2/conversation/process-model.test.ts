@@ -271,3 +271,45 @@ describe("antigravity_acp_permission display", () => {
 		expect(stepTitle(first, fakeT, "en")).toBe("Waiting for Antigravity permission");
 	});
 });
+
+describe("deriveRun subagent task backfill", () => {
+	it("backfills ChainNode.task from subagent tool args when tool details omit task", () => {
+		const model = deriveRun(
+			segment([
+				group("g-sub", [
+					{
+						tools: [
+							tool(
+								"subagent",
+								JSON.stringify({
+									bot: "review",
+									brief: "独立复核",
+									task: "逐项核验差异表达结果和全部统计表",
+								}),
+								"done",
+								{
+									output: "复核通过",
+									details: {
+										v: 1,
+										runId: "r-rev-1",
+										rootRunId: "r-rev-1",
+										from: "main",
+										to: "review",
+										depth: 1,
+										round: 1,
+										status: "completed",
+										verdict: "pass",
+										handoffId: "h-rev-1",
+									},
+								},
+							),
+						],
+					},
+				]),
+			]),
+		);
+		expect(model.chain).toHaveLength(1);
+		expect(model.chain?.[0]?.task).toBe("逐项核验差异表达结果和全部统计表");
+		expect(model.chain?.[0]?.handoffId).toBe("h-rev-1");
+	});
+});

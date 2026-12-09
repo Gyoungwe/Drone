@@ -16,6 +16,8 @@ vi.mock("electron", () => ({
 
 import type { BackendServices } from "@drone/backend";
 import { channelOf, type HandoffRecord, HandoffsContract } from "@drone/shared";
+import { mapHandoffRecord } from "../../../../backend/src/services/bots-mappers";
+import { bindContract } from "./bind-contract";
 import { registerHandoffsIpc } from "./handoffs";
 
 const record: HandoffRecord = {
@@ -121,5 +123,55 @@ describe("registerHandoffsIpc", () => {
 		dispose();
 		expect(handoffs.listeners.size).toBe(0);
 		expect(mocks.handlers.has(channelOf(HandoffsContract, "get"))).toBe(false);
+	});
+});
+
+describe("HandoffsContract validateResult with mapHandoffRecord", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+	});
+
+	it("passes bindContract validateResult: true for real PiBotsHandoffRecord mapped via mapHandoffRecord", async () => {
+		const mapped = mapHandoffRecord({
+			v: 1,
+			id: "h-review-1",
+			runId: "run-review-1",
+			rootRunId: "run-review-1",
+			botId: "review",
+			isReview: true,
+			bundledReview: true,
+			verdict: "pass",
+			summary: "复核完成，四项核心文件一致",
+			evidence: [
+				{ path: "results/deg.csv", note: "超长说明".repeat(70), lineStart: 5 },
+				{ path: "results/fig1.pdf", quote: "引用片段".repeat(60) },
+				{ path: "results/metrics.json" },
+				{ path: "results/readme.md", note: "核验通过" },
+			],
+			findings: [],
+			droppedWithoutEvidence: 0,
+			candidates: [],
+			reviewedFiles: [{ path: "results/deg.csv", sha256: "f".repeat(64) }],
+			signed: true,
+			signature: "a".repeat(64),
+			createdAt: "2026-12-09T10:00:00.000Z",
+		});
+		const dispose = bindContract(
+			HandoffsContract,
+			{
+				get: async () => mapped,
+				list: async () => ({ handoffs: [mapped], total: 1, offset: 0 }),
+				markHandled: async () => mapped,
+			},
+			{ validateResult: true },
+		);
+		const event = mainFrameEvent();
+		const got = await call("get", event, "run-review-1");
+		expect(got).toEqual(mapped);
+		expect((got as { code?: string }).code).not.toBe("invalid_result");
+		const listed = await call("list", event, { botId: "review" });
+		expect(listed).toEqual({ handoffs: [mapped], total: 1, offset: 0 });
+		dispose();
 	});
 });

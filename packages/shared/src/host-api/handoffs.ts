@@ -23,15 +23,16 @@ export type HandoffBriefField = (typeof HANDOFF_BRIEF_FIELDS)[number];
 
 const briefText = (description: string) =>
 	Type.String({ minLength: 1, maxLength: HANDOFF_BRIEF_MAX, description });
+const briefSectionText = (description: string) => Type.String({ maxLength: HANDOFF_BRIEF_MAX, description });
 
-/** 落库的任务书：五项必填非空。 */
+/** 落库的任务书：goal 必填非空，其余四项允许空串（兼容无五段式任务书的 pi-bots 记录）。 */
 export const HandoffBriefSchema = Type.Object(
 	{
 		goal: briefText("What the bot must answer"),
-		scope: briefText("What it may use (data, versions, limits)"),
-		acceptance: briefText("What counts as done"),
-		verification: briefText("How the result is checked"),
-		deliverables: briefText("What it must hand back"),
+		scope: briefSectionText("What it may use (data, versions, limits)"),
+		acceptance: briefSectionText("What counts as done"),
+		verification: briefSectionText("How the result is checked"),
+		deliverables: briefSectionText("What it must hand back"),
 	},
 	{ additionalProperties: false },
 );

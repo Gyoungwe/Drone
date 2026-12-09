@@ -371,7 +371,7 @@ export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunMo
 			: state === "running"
 				? (segment.statusText ?? segment.latestStage?.text)
 				: segment.latestStage?.text;
-	const rawChain = extractChainNodesFromRuns(subagentRuns, extractChainNodes(steps));
+	const rawChain = extractChainNodesFromRuns(subagentRuns, extractChainNodes(steps), steps);
 	const subagentOutputs = collectSubagentOutputs(steps, subagentRuns, rawChain);
 	const chain = rawChain.map((node) => {
 		const out = node.output || subagentOutputs[node.runId] || subagentOutputs[node.id];

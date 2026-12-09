@@ -1,6 +1,8 @@
+import { HandoffRecordSchema } from "@drone/shared";
+import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
-import type { PiBotsRunRecord } from "../extensions/pi-bots-store";
-import { mapRunRecord } from "./bots-mappers";
+import type { PiBotsHandoffRecord, PiBotsRunRecord } from "../extensions/pi-bots-store";
+import { mapHandoffRecord, mapRunRecord } from "./bots-mappers";
 
 function makeRun(overrides: Partial<PiBotsRunRecord> = {}): PiBotsRunRecord {
 	return {
@@ -63,5 +65,91 @@ describe("mapRunRecord", () => {
 		expect(mapped.status).toBe("error");
 		expect(mapped.task).toBeUndefined();
 		expect(mapped.summary).toBeUndefined();
+	});
+});
+
+function makePiBotsHandoff(overrides: Partial<PiBotsHandoffRecord> = {}): PiBotsHandoffRecord {
+	return {
+		v: 1,
+		id: "h-real-1",
+		runId: "run-real-1",
+		rootRunId: "run-real-1",
+		botId: "review",
+		isReview: true,
+		bundledReview: true,
+		verdict: "pass",
+		summary: "已复核全部 4 份核心结果文件，统计口径一致。",
+		evidence: [
+			{ path: "results/deg.csv", note: "N".repeat(220), lineStart: 12 },
+			{ path: "results/volcano.png", quote: "Q".repeat(180) },
+			{ path: "results/summary.md" },
+			{ path: "results/qc.tsv", note: "样本量核对通过" },
+			{ path: "   ", note: "空路径应被忽略" },
+		],
+		findings: [
+			{ message: "无有效路径的 finding 应降级进 dropped", evidence: [{ path: "" }] },
+			{
+				message: "M".repeat(2200),
+				evidence: [{ path: "results/deg.csv", note: "超长说明".repeat(60) }],
+			},
+		],
+		droppedWithoutEvidence: 1,
+		candidates: [],
+		reviewedFiles: [
+			{ path: "results/deg.csv", sha256: "a".repeat(64) },
+			{ path: "results/bad.csv", sha256: "not-a-sha" },
+		],
+		signed: true,
+		signature: "b".repeat(64),
+		createdAt: "2026-12-09T12:00:00.000Z",
+		...overrides,
+	};
+}
+
+describe("mapHandoffRecord", () => {
+	it("produces a HandoffRecordSchema-valid record without leaking signature over IPC", () => {
+		const mapped = mapHandoffRecord(makePiBotsHandoff());
+		expect(Check(HandoffRecordSchema, mapped)).toBe(true);
+		expect(mapped.signature).toBeUndefined();
+		expect(mapped.signatureValid).toBe(true);
+		expect(mapped.brief.goal).toBe("已复核全部 4 份核心结果文件，统计口径一致。");
+		expect(mapped.brief.scope).toBe("");
+		expect(mapped.report?.evidence).toHaveLength(4);
+		expect(mapped.report?.evidence[0]?.label.length).toBeLessThanOrEqual(160);
+		expect(mapped.report?.findings).toHaveLength(1);
+		expect(mapped.report?.findings[0]?.summary.length).toBe(2000);
+		expect(mapped.report?.dropped).toHaveLength(1);
+		expect(mapped.report?.droppedFindings).toBe(2);
+		expect(mapped.reviewFiles).toHaveLength(1);
+	});
+
+	it("backfills task, brief sections, and session metadata from associated PiBotsRunRecord", () => {
+		const run = makeRun({
+			runId: "run-real-1",
+			from: "main",
+			to: "review",
+			task: "核对全部差异表达与图表一致性",
+			brief: {
+				goal: "独立复核主图和统计表",
+				scope: "results/ 目录",
+				acceptance: "无数据泄露",
+				verify: "对比原始矩阵哈希",
+				report: "给出 pass/issue 结论",
+			},
+		});
+		const mapped = mapHandoffRecord(makePiBotsHandoff({ findings: [] }), run);
+		expect(Check(HandoffRecordSchema, mapped)).toBe(true);
+		expect(mapped.fromBotId).toBe("main");
+		expect(mapped.parentSessionId).toBe("sess-parent");
+		expect(mapped.childSessionId).toBe("sess-child");
+		expect(mapped.projectDir).toBe("/work/project");
+		expect(mapped.task).toBe("核对全部差异表达与图表一致性");
+		expect(mapped.brief).toEqual({
+			goal: "独立复核主图和统计表",
+			scope: "results/ 目录",
+			acceptance: "无数据泄露",
+			verification: "对比原始矩阵哈希",
+			deliverables: "给出 pass/issue 结论",
+		});
 	});
 });
