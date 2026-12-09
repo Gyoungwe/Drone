@@ -55,25 +55,40 @@ function extractTaskFromRecord(record: Record<string, unknown>): string | undefi
 	return undefined;
 }
 
-/** 从 subagent 工具调用参数 JSON 中提取对应序号的派发任务说明（兼容 task / brief / brief.goal / tasks[i]）。 */
-export function extractTaskFromSubagentArgs(argsRaw: string | undefined, index = 0): string | undefined {
+function parseArgsObject(argsRaw: string | undefined): Record<string, unknown> | undefined {
 	if (!argsRaw?.trim()) return undefined;
-	let parsed: unknown;
 	try {
-		parsed = JSON.parse(argsRaw);
+		const parsed: unknown = JSON.parse(argsRaw);
+		return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
 	} catch {
 		return undefined;
 	}
-	if (!parsed || typeof parsed !== "object") return undefined;
-	const obj = parsed as Record<string, unknown>;
+}
+
+function taskFromArgsObject(obj: Record<string, unknown> | undefined, index: number): string | undefined {
+	if (!obj) return undefined;
 	if (Array.isArray(obj.tasks)) {
 		const entry = obj.tasks[index];
-		if (entry && typeof entry === "object") {
-			const fromItem = extractTaskFromRecord(entry as Record<string, unknown>);
-			if (fromItem) return fromItem;
-		}
+		return entry && typeof entry === "object"
+			? extractTaskFromRecord(entry as Record<string, unknown>)
+			: undefined;
 	}
-	return extractTaskFromRecord(obj);
+	// 单发派发只对应第 0 条结果；同一 details 里的其余条目（嵌套链路）不继承顶层任务，避免串单。
+	return index === 0 ? extractTaskFromRecord(obj) : undefined;
+}
+
+/** 从 subagent 工具调用参数 JSON 中提取对应序号的派发任务说明（兼容 task / brief / brief.goal / tasks[i]）。 */
+export function extractTaskFromSubagentArgs(argsRaw: string | undefined, index = 0): string | undefined {
+	return taskFromArgsObject(parseArgsObject(argsRaw), index);
+}
+
+/** 按 bot 步骤顺序展开每次派发的任务说明（`tasks[]` 并行派发展开为多条），供 runs 列表按位置回填。 */
+function flattenDispatchTasks(botSteps: readonly ProcessStep[]): (string | undefined)[] {
+	return botSteps.flatMap((step) => {
+		const obj = parseArgsObject(step.detail);
+		const count = Array.isArray(obj?.tasks) ? obj.tasks.length : 1;
+		return Array.from({ length: count }, (_, i) => taskFromArgsObject(obj, i));
+	});
 }
 
 function parseDetailItem(
@@ -225,11 +240,21 @@ export function extractChainNodesFromRuns(
 	steps: readonly ProcessStep[] = [],
 ): ChainNode[] {
 	const raw: Omit<ChainNode, "depth">[] = existing.map(({ depth: _depth, ...rest }) => rest);
-	const botSteps = steps.filter((s) => s.kind === "bot");
+	const knownTask = new Map(
+		existing.flatMap((node) => (node.task ? [[node.runId, node.task] as const] : [])),
+	);
+	// 位置回填只在「顶层派发数 = 步骤展开出的任务数」时才可信；否则宁缺勿错（不串单）。
+	const dispatchTasks = flattenDispatchTasks(steps.filter((s) => s.kind === "bot"));
+	const topLevel = runs.filter((run) => !run.parentRunId);
+	const positional = topLevel.length === dispatchTasks.length;
 	runs.forEach((run, index) => {
 		if (!run.runId && !run.from && !run.to && !run.verdict && !run.handoffId && !run.parentRunId) return;
 		const id = run.runId ?? run.key ?? `run:${index}`;
-		const fallbackTask = nonEmptyString(run.task) ?? extractTaskFromSubagentArgs(botSteps[index]?.detail, 0);
+		const topIndex = topLevel.indexOf(run);
+		const fallbackTask =
+			nonEmptyString(run.task) ??
+			knownTask.get(id) ??
+			(positional && topIndex >= 0 ? dispatchTasks[topIndex] : undefined);
 		raw.push({
 			id,
 			runId: id,

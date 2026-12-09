@@ -21,7 +21,7 @@ import {
 	collectFirstAssistantRowKeys,
 	renderChatRow,
 } from "./message-row-renderer";
-import { shouldDeferRowRendering } from "./message-window";
+import { chatScrollerClassName, shouldDeferRowRendering } from "./message-window";
 import { RetryNote } from "./RetryNote";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { SessionMinimap } from "./SessionMinimap";
@@ -195,7 +195,8 @@ export function MessageList({
 				ref={scrollRef}
 				onScroll={handleScrollWithWindow}
 				onClickCapture={handleSummaryToggle}
-				className="chat-scrollbar relative z-10 h-full overflow-x-hidden overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable]"
+				data-following={following ? "true" : "false"}
+				className={chatScrollerClassName(following)}
 			>
 				<div
 					ref={contentRef}

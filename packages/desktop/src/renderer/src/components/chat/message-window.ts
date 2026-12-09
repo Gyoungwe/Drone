@@ -113,3 +113,13 @@ export function extractUserTurns(rows: readonly ChatRowOrProcess[]): MinimapTurn
 	}
 	return turns;
 }
+
+/**
+ * 消息滚动容器类名：`overflow-anchor:none` 只在贴底跟随时生效（防 ProcessBlock 折叠反向锚定）；
+ * 用户上翻阅读历史时交还原生 Scroll Anchoring，避免 content-visibility 离屏行由估高变实高时视口跳动。
+ */
+export function chatScrollerClassName(following: boolean): string {
+	const base =
+		"chat-scrollbar relative z-10 h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]";
+	return following ? `${base} [overflow-anchor:none]` : base;
+}

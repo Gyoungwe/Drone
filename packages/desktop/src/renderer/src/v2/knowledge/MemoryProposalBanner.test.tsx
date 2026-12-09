@@ -269,7 +269,8 @@ describe("MemoryProposalBanner detail modal edit & dismiss", () => {
 		fireEvent.click(await screen.findByTestId("memory-proposal-detail-memrej02"));
 		expect(await screen.findByTestId("memory-proposal-detail-modal-memrej02")).toBeTruthy();
 
-		fireEvent.click(screen.getByRole("button", { name: "memoryPage.proposal.modeEdit" }));
+		// jsdom 不实现 showModal 的 Top Layer 可访问树：用 hidden 查找；文案按当前语言（en/zh）匹配
+		fireEvent.click(screen.getByRole("button", { name: /^(Edit|编辑)$/u, hidden: true }));
 		fireEvent.change(screen.getByTestId("memory-proposal-edit-title"), {
 			target: { value: "修订后的基因注释规范" },
 		});

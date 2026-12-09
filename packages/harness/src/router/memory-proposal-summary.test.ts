@@ -1,6 +1,7 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import {
+	MEMORY_PROPOSAL_MAX_TOKENS,
 	MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS,
 	parseMemoryProposalSummary,
 	summarizeMemoryProposal,
@@ -106,7 +107,9 @@ describe("memory-proposal-summary fallback chain & rich Markdown", () => {
 			{ fallbackModel: { provider: "anthropic", model: "claude-sonnet-4" } },
 		);
 
-		expect(observedMaxTokens).toBe(900);
+		// 1800 字中文正文 + 标题 + JSON 转义不得被 maxTokens 截断（T916 review 回归）
+		expect(observedMaxTokens).toBe(MEMORY_PROPOSAL_MAX_TOKENS);
+		expect(observedMaxTokens).toBeGreaterThanOrEqual(Math.ceil((60 + 1_800) * 1.5));
 		expect(observedUserText).toContain("scripts/deseq2.R");
 		expect(draft.suggestedTitle).toBe("RNA-seq 差异分析统一纳入 batch 协变量与阈值规范");
 		expect(draft.suggestedContent).toContain("### 核心结论");

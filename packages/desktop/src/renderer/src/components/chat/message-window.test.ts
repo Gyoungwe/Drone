@@ -1,6 +1,7 @@
 import type { ChatRowOrProcess } from "@drone/shared";
 import { describe, expect, it } from "vitest";
 import {
+	chatScrollerClassName,
 	computeMountedStartIndex,
 	expandWindowForLoadOlder,
 	expandWindowToIncludeRow,
@@ -102,5 +103,14 @@ describe("message-window", () => {
 		expect(shouldDeferRowRendering(34, 40)).toBe(false);
 		expect(shouldDeferRowRendering(39, 40)).toBe(false);
 		expect(shouldDeferRowRendering(0, 4)).toBe(false);
+	});
+});
+
+describe("chatScrollerClassName (T915 review)", () => {
+	it("disables scroll anchoring only while following the bottom", () => {
+		expect(chatScrollerClassName(true)).toContain("[overflow-anchor:none]");
+		// 上翻阅读历史：交还原生锚定，content-visibility 离屏行首渲不跳视口
+		expect(chatScrollerClassName(false)).not.toContain("overflow-anchor");
+		expect(chatScrollerClassName(false)).toContain("[scrollbar-gutter:stable]");
 	});
 });

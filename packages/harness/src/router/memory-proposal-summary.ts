@@ -5,9 +5,13 @@ import { extractMemoryProposalDraft } from "./recall-telemetry.ts";
 import { doubleScrubRecall } from "./recall-types.ts";
 
 export const MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS = 20_000;
-const MEMORY_PROPOSAL_MAX_TOKENS = 900;
 const MAX_TITLE_CHARS = 60;
 const MAX_CONTENT_CHARS = 1_800;
+/**
+ * 输出 token 预算须覆盖「标题 + 1800 字正文 + JSON 转义」：CJK 约 1–1.5 token/字，
+ * 预算不足时模型以 stopReason=length 截断出残缺 JSON，整段总结被丢弃只剩兜底草稿。
+ */
+export const MEMORY_PROPOSAL_MAX_TOKENS = Math.ceil((MAX_TITLE_CHARS + MAX_CONTENT_CHARS) * 1.5) + 200;
 const MAX_BULLETS = 8;
 const MAX_CONTENT_LINES = 16;
 
