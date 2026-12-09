@@ -1,5 +1,6 @@
 import type { LocalLayaEndpoint } from "../decisions/local-laya-bridge";
 import { LOCAL_LAYA_PROVIDER } from "../decisions/local-laya-runtime";
+import { createLogger } from "../log";
 import { registerAntigravityAcpProvider } from "./antigravity-acp";
 import {
 	type AgentSession,
@@ -15,6 +16,8 @@ import {
 	SessionManager,
 	typesafeSystemOneApi,
 } from "./sdk";
+
+const log = createLogger("session-engine");
 
 /**
  * SDK boundary for session lifecycle operations.
@@ -36,7 +39,12 @@ export class SessionEngine {
 		if (!this.modelPromise) {
 			this.modelPromise = ModelRuntime.create()
 				.then(async (runtime) => {
-					await registerAntigravityAcpProvider(runtime);
+					try {
+						await registerAntigravityAcpProvider(runtime);
+					} catch (error) {
+						log.error("failed to register antigravity-acp provider:", error);
+						console.error("[session-engine] failed to register antigravity-acp provider:", error);
+					}
 					await this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
 					return runtime;
 				})

@@ -343,6 +343,11 @@ export async function bootDroneCore(ctx: CoreBootContext): Promise<void> {
 		isBusy: busyDetector.isBusy,
 	});
 	scheduleAutoUpdateCheck();
+	log.info("core ready", {
+		shellVersion: ctx.shellVersion,
+		coreVersion: ctx.coreVersion,
+		source: ctx.source,
+	});
 
 	const uiState = await loadUiState();
 	nativeTheme.themeSource = uiState?.theme ?? "system";

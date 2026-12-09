@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { atomicWriteFileSync } from "../atomic-write";
 import { hasDroneAgyLogin } from "./antigravity-cli-login";
@@ -45,16 +46,96 @@ export interface AntigravityDetectedStatus {
 	binaryPath: string | null;
 }
 
-const piPkgJsonPath = () =>
-	resolve(dirname(resolveAntigravityPackageDir()), "@earendil-works/pi-coding-agent/package.json");
+const ANTIGRAVITY_JITI_SPECS: readonly (string | readonly [string, string])[] = [
+	"@earendil-works/pi-coding-agent",
+	"@earendil-works/pi-ai",
+	"@earendil-works/pi-ai/compat",
+	"@earendil-works/pi-ai/models",
+	"@earendil-works/pi-ai/oauth",
+	"@earendil-works/pi-ai/providers/all",
+	"typebox",
+	"typebox/compile",
+	"typebox/value",
+	["@sinclair/typebox", "typebox"],
+	["@sinclair/typebox/compile", "typebox/compile"],
+	["@sinclair/typebox/value", "typebox/value"],
+	"@agentclientprotocol/sdk",
+	"@agentclientprotocol/sdk/unstable",
+	"@modelcontextprotocol/sdk/types.js",
+	"@modelcontextprotocol/sdk/server/index.js",
+	"@modelcontextprotocol/sdk/server/streamableHttp.js",
+	"zod",
+	"proper-lockfile",
+	"unzipper",
+];
 
-export function createPiJiti(): { import(id: string): Promise<unknown> } {
-	const piPkgPath = piPkgJsonPath();
-	const jitiRequire = existsSync(piPkgPath) ? createRequire(piPkgPath) : createRequire(import.meta.url);
-	const jitiMod = jitiRequire("jiti") as {
-		createJiti: (id: string, opts?: Record<string, unknown>) => { import(id: string): Promise<unknown> };
+type PiJitiInstance = {
+	import(id: string): Promise<unknown>;
+	esmResolve(id: string, opts?: { try?: boolean }): string | undefined;
+};
+type PiJitiModule = { createJiti: (id: string, opts?: Record<string, unknown>) => PiJitiInstance };
+
+const toFilePath = (resolved: string): string =>
+	resolved.startsWith("file:") ? fileURLToPath(resolved) : resolved;
+
+/** Fall back to `import.meta.resolve` so hot-update slots bridge via `module.registerHooks` to `app.asar`. */
+function resolvePackageFromHere(specifier: string): string {
+	try {
+		return createRequire(import.meta.url).resolve(specifier);
+	} catch (error) {
+		if (typeof import.meta.resolve === "function") return toFilePath(import.meta.resolve(specifier));
+		throw error;
+	}
+}
+
+const tryResolvePackage = (specifier: string): string | null => {
+	try {
+		return resolvePackageFromHere(specifier);
+	} catch {
+		return null;
+	}
+};
+
+const resolveAntigravityAsarPkgJsonPath = (): string =>
+	resolvePackageFromHere("pi-antigravity-acp-provider/package.json");
+
+const piPkgJsonPath = () =>
+	resolve(
+		dirname(dirname(resolveAntigravityAsarPkgJsonPath())),
+		"@earendil-works/pi-coding-agent/package.json",
+	);
+
+function buildAntigravityJitiAliases(
+	resolver: PiJitiInstance,
+	asarPkgJsonPath: string | null,
+): Record<string, string> {
+	const alias: Record<string, string> = {};
+	const add = (key: string, spec: string) => {
+		const hit = resolver.esmResolve(spec, { try: true });
+		if (hit) alias[key] = toFilePath(hit);
 	};
-	return jitiMod.createJiti(import.meta.url, { interopDefault: true, fsCache: true });
+	for (const entry of ANTIGRAVITY_JITI_SPECS) {
+		const [key, spec] = typeof entry === "string" ? [entry, entry] : entry;
+		add(key, spec);
+	}
+	if (asarPkgJsonPath) {
+		const raw = readSmallJson(asarPkgJsonPath);
+		const deps = [
+			...Object.keys((raw?.dependencies as Record<string, unknown> | undefined) ?? {}),
+			...Object.keys((raw?.peerDependencies as Record<string, unknown> | undefined) ?? {}),
+		];
+		for (const dep of deps) if (!(dep in alias)) add(dep, dep);
+	}
+	return alias;
+}
+
+export function createPiJiti(options?: { fsCache?: boolean }): { import(id: string): Promise<unknown> } {
+	const asarPkgJsonPath = tryResolvePackage("pi-antigravity-acp-provider/package.json");
+	const anchor = asarPkgJsonPath ?? tryResolvePackage("jiti/package.json") ?? import.meta.url;
+	const jitiMod = createRequire(anchor)("jiti") as PiJitiModule;
+	const resolver = jitiMod.createJiti(anchor, { interopDefault: true, fsCache: false });
+	const alias = buildAntigravityJitiAliases(resolver, asarPkgJsonPath);
+	return jitiMod.createJiti(anchor, { interopDefault: true, fsCache: options?.fsCache ?? true, alias });
 }
 
 /**
@@ -71,9 +152,7 @@ export function preferUnpackedAsarPath(
 }
 
 export function resolveAntigravityPackageDir(): string {
-	return preferUnpackedAsarPath(
-		dirname(createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json")),
-	);
+	return preferUnpackedAsarPath(dirname(resolveAntigravityAsarPkgJsonPath()));
 }
 
 export function readPiSdkVersion(): string {
