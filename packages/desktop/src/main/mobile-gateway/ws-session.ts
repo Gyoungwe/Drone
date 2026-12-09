@@ -1,15 +1,18 @@
+import { realpath } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import {
 	AppContract,
 	channelOf,
 	type MobileAccessMode,
 	type MobileLinkChannels,
 	SessionsContract,
+	WorkspaceFilesContract,
 } from "@drone/shared";
 import { type RawData, WebSocket } from "ws";
 import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileCallerEvent } from "../ipc/caller-guard";
+import { isInsideRoot } from "../path-containment";
 import { MobileFileAccessError, resolveAuthorizedMobileFile } from "./file-access";
 import { extractSameOriginMobileCookie } from "./http-routes";
 import { isRemoteIpAllowed } from "./network";
@@ -35,6 +38,7 @@ const LIST_PROJECT_FILES_CHANNEL = channelOf(SessionsContract, "listProjectFiles
 const ENSURE_PROJECT_TRUST_CHANNEL = channelOf(SessionsContract, "ensureProjectTrust");
 const CREATE_SESSION_CHANNEL = channelOf(SessionsContract, "createSession");
 const LIST_SLASH_COMMANDS_FOR_CWD_CHANNEL = channelOf(SessionsContract, "listSlashCommandsForCwd");
+const LIST_WORKSPACE_DIR_CHANNEL = channelOf(WorkspaceFilesContract, "listWorkspaceDir");
 
 interface BufferedEvent {
 	seq: number;
@@ -95,6 +99,44 @@ async function assertAuthorizedMobileDirectory(
 	return resolveAuthorizedMobileFile(cwd, undefined, getAllowedRoots);
 }
 
+async function assertAuthorizedMobileWorkspaceDir(
+	input: unknown,
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<void> {
+	if (typeof input !== "object" || input === null) {
+		throw new MobileFileAccessError(400, "Authorized workspace directory input is required");
+	}
+	const { cwd, subPath } = input as { cwd?: unknown; subPath?: unknown };
+	const realCwd = await assertAuthorizedMobileDirectory(cwd, getAllowedRoots);
+	if (subPath === undefined) return;
+	if (typeof subPath !== "string") {
+		throw new MobileFileAccessError(400, "Workspace subPath must be a string");
+	}
+	const trimmedSub = subPath.trim();
+	if (!trimmedSub) return;
+	if (
+		trimmedSub.includes("\0") ||
+		isAbsolute(trimmedSub) ||
+		/^[a-zA-Z]:/.test(trimmedSub) ||
+		trimmedSub.startsWith("\\")
+	) {
+		throw new MobileFileAccessError(403, "Workspace subPath escapes authorized project root");
+	}
+	const candidate = resolve(realCwd, trimmedSub);
+	if (!isInsideRoot(realCwd, candidate)) {
+		throw new MobileFileAccessError(403, "Workspace subPath escapes authorized project root");
+	}
+	let realTarget: string;
+	try {
+		realTarget = await realpath(candidate);
+	} catch {
+		throw new MobileFileAccessError(403, "Workspace subPath is outside authorized project roots");
+	}
+	if (!isInsideRoot(realCwd, realTarget)) {
+		throw new MobileFileAccessError(403, "Workspace subPath resolves outside authorized project root");
+	}
+}
+
 async function guardMobilePathArgs(
 	channel: string,
 	args: readonly unknown[],
@@ -108,6 +150,10 @@ async function guardMobilePathArgs(
 	}
 	if (channel === LIST_PROJECT_FILES_CHANNEL || channel === LIST_SLASH_COMMANDS_FOR_CWD_CHANNEL) {
 		await assertAuthorizedMobileDirectory(args[0], getAllowedRoots);
+		return;
+	}
+	if (channel === LIST_WORKSPACE_DIR_CHANNEL) {
+		await assertAuthorizedMobileWorkspaceDir(args[0], getAllowedRoots);
 		return;
 	}
 	if (channel === CREATE_SESSION_CHANNEL) {

@@ -1,0 +1,187 @@
+/* T913: Repository-level bulk Bot assignment & override reset controls (independent of frozen skills.css) */
+
+.v2-repo-bot-assign {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-inline-end: 6px;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.v2-repo-bot-strip {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 3px;
+	border: 0;
+	padding: 0;
+	margin: 0;
+}
+
+.v2-repo-bot-btn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-ink-faint);
+	opacity: 0.42;
+	cursor: pointer;
+	transition:
+		opacity 0.14s ease,
+		border-color 0.14s ease,
+		background-color 0.14s ease;
+}
+
+.v2-repo-bot-btn:disabled {
+	cursor: not-allowed;
+	opacity: 0.28;
+}
+
+.v2-repo-bot-btn:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
+
+.v2-repo-bot-btn:hover:not(:disabled) {
+	opacity: 0.92;
+	border-color: var(--color-border);
+	background: var(--color-hover);
+}
+
+.v2-repo-bot-btn.is-partial {
+	opacity: 0.78;
+	border-color: var(--color-border);
+}
+
+.v2-repo-bot-btn.is-partial::after {
+	content: "";
+	position: absolute;
+	inset-block-end: 1px;
+	inset-inline-end: 1px;
+	width: 5px;
+	height: 5px;
+	border-radius: 999px;
+	background: var(--color-ink-dim);
+}
+
+.v2-repo-bot-btn.is-all {
+	opacity: 1;
+	border-color: var(--color-border-strong, var(--color-border));
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-repo-bot-popover {
+	min-width: 248px;
+	max-inline-size: calc(100vw - 24px);
+	padding: 10px 12px;
+}
+
+.v2-repo-bot-popover:popover-open,
+.v2-repo-bot-popover[data-popover-open="true"] {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.v2-repo-bot-popover-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-repo-bot-popover-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.v2-repo-bot-popover-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 4px 6px;
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-ink);
+	font-size: 12px;
+	text-align: start;
+	cursor: pointer;
+}
+
+.v2-repo-bot-popover-row:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.v2-repo-bot-popover-row:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
+
+.v2-repo-bot-popover-row:hover:not(:disabled) {
+	border-color: var(--color-border);
+	background: var(--color-hover);
+}
+
+.v2-repo-bot-popover-id {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.v2-repo-bot-popover-foot {
+	display: flex;
+	justify-content: flex-end;
+	padding-top: 6px;
+	border-top: 1px solid var(--color-border);
+}
+
+@media (max-width: 767px) {
+	.v2-repo-bot-assign {
+		margin-inline-end: 0;
+		width: 100%;
+	}
+
+	.v2-repo-bot-btn {
+		width: 44px;
+		height: 44px;
+		min-inline-size: 44px;
+		min-block-size: 44px;
+	}
+
+	.v2-repo-bot-popover-row {
+		min-block-size: 44px;
+	}
+}
+
+.v2-canvas.is-mobile .v2-repo-bot-assign {
+	margin-inline-end: 0;
+	width: 100%;
+}
+
+.v2-canvas.is-mobile .v2-repo-bot-btn {
+	width: 44px;
+	height: 44px;
+	min-inline-size: 44px;
+	min-block-size: 44px;
+}
+
+.v2-canvas.is-mobile .v2-repo-bot-popover-row {
+	min-block-size: 44px;
+}

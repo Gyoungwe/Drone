@@ -1,5 +1,7 @@
 import { type Static, Type } from "typebox";
 import {
+	type BotCapabilityPatch,
+	BotCapabilityPatchSchema,
 	type BotDetail,
 	BotDetailSchema,
 	type BotDraft,
@@ -13,12 +15,23 @@ import {
 import { defineDomain } from "./define";
 
 export {
+	BUILTIN_SPECIALIST_BOT_IDS,
+	type BuiltinSpecialistBotId,
+	computeAutoMatchedSkillsByBot,
+	isBuiltinSpecialistBotId,
+	matchAutoSpecialistBots,
+	type SkillAutoMapInput,
+} from "./bot-skill-auto-map";
+
+export {
 	BOT_INTERVAL_HOURS,
 	BOT_ISSUE_CODES,
 	BOT_PROPOSAL_CUSTOM_TYPE,
 	BOT_WEEKDAYS,
 	type BotApproval,
 	BotApprovalSchema,
+	type BotCapabilityPatch,
+	BotCapabilityPatchSchema,
 	type BotDetail,
 	BotDetailSchema,
 	type BotDraft,
@@ -89,6 +102,15 @@ const CreateFromProposalSchema = Type.Object(
 );
 export type CreateBotFromProposalInput = Static<typeof CreateFromProposalSchema>;
 
+const ResetCapabilitiesSchema = Type.Object(
+	{
+		botId: Type.String({ minLength: 1, maxLength: 64 }),
+		cwd: Type.Optional(Type.String({ minLength: 1 })),
+	},
+	{ additionalProperties: false },
+);
+export type ResetBotCapabilitiesInput = Static<typeof ResetCapabilitiesSchema>;
+
 /**
  * Bot Host API：只从渲染端用户操作经 IPC 到达；模型工具与插件能力都不暴露这些方法。
  */
@@ -102,6 +124,8 @@ export const BotsContract = defineDomain("bots", {
 		approve: { args: Type.Tuple([ApproveSchema]), result: BotSummarySchema },
 		runs: { args: Type.Tuple([RunQuerySchema]), result: BotRunPageSchema },
 		createFromProposal: { args: Type.Tuple([CreateFromProposalSchema]), result: BotDetailSchema },
+		updateCapabilities: { args: Type.Tuple([BotCapabilityPatchSchema]), result: BotDetailSchema },
+		resetCapabilities: { args: Type.Tuple([ResetCapabilitiesSchema]), result: BotDetailSchema },
 	},
 });
 
@@ -126,4 +150,8 @@ export interface BotsApi {
 	listBotRuns(query: BotRunQuery): Promise<BotRunPage>;
 	/** B4：主框架确认后从 `bot_propose` 草稿创建用户级 bot。 */
 	createBotFromProposal(input: CreateBotFromProposalInput): Promise<BotDetail>;
+	/** T913：批量增删 Bot 能力授权（内置 Bot 写入轻量用户覆盖，免复制 `.md`；用户级 Bot 直接更新）。 */
+	updateBotCapabilities(patch: BotCapabilityPatch): Promise<BotDetail>;
+	/** T913：清空指定内置 Bot 的轻量能力覆盖，立即恢复自动领域分配与默认配置。 */
+	resetBotCapabilities(input: ResetBotCapabilitiesInput): Promise<BotDetail>;
 }

@@ -274,6 +274,7 @@ export function SkillsView() {
 						botKey={page.botKey}
 						onBot={page.setBotKey}
 						rows={rows}
+						cwd={data.cwd}
 					/>
 					<CategoryBar value={page.category} counts={countByCategory(pool)} onChange={page.setCategory} />
 					<StreamBar active={data.loading || briefProgress !== null} />

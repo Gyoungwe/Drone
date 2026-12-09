@@ -40,6 +40,7 @@ import { registerResourceBriefsIpc } from "./resource-briefs";
 import { registerSessionsIpc } from "./sessions";
 import { registerSettingsIpc } from "./settings";
 import { registerSubagentsIpc } from "./subagents";
+import { registerWorkspaceFilesIpc } from "./workspace-files";
 
 /** 向 renderer 推事件（backend 事件转发 + 更新状态共用） */
 export function sendToRenderer(channel: string, payload: unknown): void {
@@ -80,6 +81,7 @@ export function registerIpc(
 	registerResourceBriefsIpc(backendServices);
 	registerProjectSpaceIpc(backendServices);
 	registerQuotaIpc();
+	registerWorkspaceFilesIpc();
 	forwardSessionEvents(backendServices.sessions, backendServices.approvals);
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);

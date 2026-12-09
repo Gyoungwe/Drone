@@ -219,9 +219,12 @@ export function HostServerIcon({ size = 16, className }: IconProps) {
 	return <Hi icon={CloudServerIcon} size={size} className={className} />;
 }
 
-/** 文件 / 图片（右侧栏工作目录与上下文里的文件格） */
+/** 文件 / 图片 / 文件夹（右侧栏工作目录与上下文里的文件格） */
 export function FileIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={File01Icon} size={size} className={className} />;
+}
+export function FolderIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={Folder01Icon} size={size} className={className} />;
 }
 export function ImageFileIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Image01Icon} size={size} className={className} />;

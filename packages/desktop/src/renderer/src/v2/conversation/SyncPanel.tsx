@@ -1,6 +1,7 @@
 import type { DeliveredFile } from "@drone/shared";
 import { useMemo } from "react";
 import { getPi } from "../../api";
+import { RefreshIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
@@ -10,10 +11,11 @@ import { ClaimEvidenceInspector, useProvenanceChains } from "./ClaimEvidenceInsp
 import { ContextView } from "./ContextView";
 import { extractChainNodesFromRuns } from "./chain-trajectory";
 import { TodoChecklist } from "./PaneProgress";
-import { Fold, FoldersTree } from "./PaneSections";
-import { outputFolders } from "./pane-model";
+import { Fold } from "./PaneSections";
 import type { RunModel } from "./process-model";
 import { usePaneContext } from "./use-pane-context";
+import { useWorkspaceTree } from "./use-workspace-tree";
+import { WorkspaceFileTree } from "./WorkspaceFileTree";
 import "./sync-panel.css";
 
 export interface SyncPanelProps {
@@ -86,10 +88,69 @@ function TaskSection({
 	);
 }
 
+function FolderFoldTools({
+	deliveredCount,
+	onRevealFirst,
+	supported,
+	loading,
+	onRefresh,
+}: {
+	deliveredCount: number;
+	onRevealFirst: () => void;
+	supported: boolean;
+	loading: boolean;
+	onRefresh: () => void;
+}) {
+	const t = useT();
+	if (deliveredCount === 0 && !supported) return undefined;
+	return (
+		<span className="v2-fold-tools">
+			{deliveredCount > 0 && (
+				<>
+					<CountBadge
+						count={t("message.v2.deliverables.count", { count: deliveredCount })}
+						testId="v2-pane-folders-count"
+					/>
+					<V2Button
+						variant="ghost"
+						size="xs"
+						onClick={(e) => {
+							e.preventDefault();
+							e.stopPropagation();
+							onRevealFirst();
+						}}
+						title={t("message.v2.deliverables.openAll")}
+					>
+						{t("message.v2.deliverables.openAll")}
+					</V2Button>
+				</>
+			)}
+			{supported && (
+				<V2Button
+					variant="ghost"
+					size="xs"
+					iconOnly
+					className={`v2-wft-refresh-btn${loading ? " is-spinning" : ""}`}
+					onClick={(e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						onRefresh();
+					}}
+					aria-label={t("message.v2.panel.refreshFiles")}
+					title={t("message.v2.panel.refreshFiles")}
+					data-testid="v2-pane-folders-refresh"
+				>
+					<RefreshIcon size={12} />
+				</V2Button>
+			)}
+		</span>
+	);
+}
+
 /**
  * 会话右侧统一单栏（无栏目页签）：
  * ① Task 任务清单（+ 聚合子代理联动行）
- * ② 工作目录（本会话全部交付文件按目录归并，去重）
+ * ② 工作目录（真实磁盘文件树 + 本会话交付文件标注）
  * ③ 证据溯源与上下文（Token 用量与记忆/文件分项）
  */
 export function SyncPanel({ run = null }: SyncPanelProps) {
@@ -101,7 +162,8 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 		() => mergeDeliveredFiles(ctx.deliveries, run?.artifacts ?? []),
 		[ctx.deliveries, run?.artifacts],
 	);
-	const folders = useMemo(() => outputFolders(mergedFiles, ctx.cwd), [mergedFiles, ctx.cwd]);
+	const refreshSignal = `${run?.state ?? "idle"}:${run?.doneCount ?? 0}:${ctx.isStreaming ? 1 : 0}:${ctx.messageCount}:${mergedFiles.length}`;
+	const workspaceTree = useWorkspaceTree(ctx.cwd, refreshSignal);
 	const revealFirst = () => {
 		const first = mergedFiles[0];
 		if (!first) return;
@@ -117,30 +179,17 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 			<Fold
 				title={t("message.v2.panel.folders")}
 				tool={
-					mergedFiles.length > 0 ? (
-						<span className="v2-fold-tools">
-							<CountBadge
-								count={t("message.v2.deliverables.count", { count: mergedFiles.length })}
-								testId="v2-pane-folders-count"
-							/>
-							<V2Button
-								variant="ghost"
-								size="xs"
-								onClick={(e) => {
-									e.preventDefault();
-									e.stopPropagation();
-									revealFirst();
-								}}
-								title={t("message.v2.deliverables.openAll")}
-							>
-								{t("message.v2.deliverables.openAll")}
-							</V2Button>
-						</span>
-					) : undefined
+					<FolderFoldTools
+						deliveredCount={mergedFiles.length}
+						onRevealFirst={revealFirst}
+						supported={workspaceTree.supported}
+						loading={workspaceTree.rootLoading}
+						onRefresh={workspaceTree.refresh}
+					/>
 				}
 				testId="v2-pane-folders"
 			>
-				<FoldersTree cwd={ctx.cwd} folders={folders} />
+				<WorkspaceFileTree cwd={ctx.cwd} deliveredFiles={mergedFiles} tree={workspaceTree} />
 			</Fold>
 			<Fold
 				title={t("message.v2.phase4.provenance.title")}

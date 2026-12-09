@@ -30,5 +30,12 @@ export function usePaneContext() {
 		() => extractFilteredSystemEvents(transcript.messages),
 		[transcript.messages],
 	);
-	return { cwd, todos: transcript.todos, deliveries, filteredEvents };
+	return {
+		cwd,
+		todos: transcript.todos,
+		deliveries,
+		filteredEvents,
+		messageCount: transcript.messages.length,
+		isStreaming: transcript.phase === "streaming",
+	};
 }

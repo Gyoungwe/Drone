@@ -3,6 +3,7 @@ import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import { CapabilityRow, type RowEnv } from "./CapabilityRow";
 import type { CapItem } from "./capability-items";
+import { RepoBotAssign } from "./RepoBotAssign";
 import { RepoGroupActions } from "./SkillRepoActions";
 import { buildSkillRepoGroups, type SkillRepoGroup } from "./skill-repo-groups";
 
@@ -84,6 +85,7 @@ function RepoGroupSection({
 					</span>
 				</div>
 				<div className="v2-repo-actions">
+					<RepoBotAssign group={group} env={env} />
 					<RepoGroupActions group={group} env={env} />
 				</div>
 			</div>
