@@ -10,7 +10,7 @@ import type {
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { stripIpcErrorPrefix } from "../../lib/format";
-import { useSessionsStore } from "../../stores/sessions";
+import { useKnowledgeStore } from "../../stores/knowledge";
 import { resolveConfiguredVaultRoot } from "../reader/vault-reader-client";
 import type { CognitiveLayer, KbData } from "./types";
 import { EMPTY_DATA, extractLinkedPdf, noteSections, vaultData } from "./vault-data";
@@ -134,7 +134,7 @@ export function useVaultData(
 	searchQuery = "",
 	layer: CognitiveLayer = "knowledge",
 ): VaultSource {
-	const cwd = useSessionsStore((s) => s.cwd) || null;
+	const cwd = useKnowledgeStore((s) => s.targetCwd) || null;
 	const [status, setStatus] = useState<VaultStatus>({ kind: "loading" });
 	const [generation, setGeneration] = useState(0);
 	const revision = useRef<number | null>(null);

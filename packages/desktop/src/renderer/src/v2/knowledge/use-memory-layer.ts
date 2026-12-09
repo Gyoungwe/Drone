@@ -3,9 +3,8 @@ import { useCallback, useState } from "react";
 import { getPi } from "../../api";
 import { useMemoryPage } from "../../components/memory/use-memory-page";
 import { useKnowledgeStore } from "../../stores/knowledge";
-import { useSessionsStore } from "../../stores/sessions";
 
-/** 记忆层的真实数据：项目空间指定的项目或当前会话目录（与旧记忆页同源）下两层记忆，按页内搜索词过滤。 */
+/** 记忆层的真实数据：默认全部/全局（targetCwd 为 null）；仅当项目空间跳入或手动切换范围时加载指定项目层。 */
 
 export type MemoryPage = ReturnType<typeof useMemoryPage>;
 
@@ -69,10 +68,8 @@ export function useMemorySourceSearch(cwd: string | null) {
 }
 
 export function useMemoryLayer(): MemoryLayerData {
-	const sessionCwd = useSessionsStore((s) => s.cwd);
-	// 项目空间跳进来时看指定项目，否则跟随当前会话目录
-	const target = useKnowledgeStore((s) => s.targetCwd);
-	const cwd = target ?? sessionCwd;
+	// 主导航进入默认 null（全部/全局）；仅当项目空间经 openKnowledgeFor 跳入或页内手动选项目时加载项目层
+	const cwd = useKnowledgeStore((s) => s.targetCwd);
 	const page = useMemoryPage(cwd);
 	const entries = page.entries;
 	const project = cwd && entries?.projectAvailable ? (entries.project ?? []) : null;

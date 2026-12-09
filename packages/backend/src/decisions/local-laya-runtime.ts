@@ -57,6 +57,7 @@ export interface LocalLayaRuntime extends LocalLayaInstallerPort {
 	importLocalModel(dirPath: string): Promise<LocalLayaStatusView>;
 	resolveActiveEndpoint(): Promise<LocalLayaEndpoint | null>;
 	testConnection(enabled?: boolean): Promise<LocalLayaConnectionResult>;
+	warmupIfInstalled(): Promise<boolean>;
 	getWorkerPid(): number | null;
 	dispose(): Promise<void>;
 }
@@ -223,6 +224,82 @@ async function resolveLocalEndpoint(
 	}
 }
 
+async function runSilentWarmup(
+	store: DecisionStore,
+	installer: LocalLayaInstallerPort,
+	bridge: LocalLayaBridge,
+	syncBridge: (status: LocalLayaStatusView) => Promise<boolean>,
+): Promise<boolean> {
+	try {
+		if (bridge.getWorkerPid() !== null) return true;
+		const settings = await store.readSettings();
+		if (!settings.enabled || settings.engine !== "laya-local") return false;
+		const status = await installer.getStatus();
+		if (!(await syncBridge(status))) return false;
+		const warmup = await bridge.testWarmup();
+		if (!warmup.ok) {
+			log.debug("local laya background warmup skipped", { error: warmup.error });
+			return false;
+		}
+		log.debug("local laya background warmup ready", { latencyMs: Math.round(warmup.latencyMs) });
+		return true;
+	} catch (error) {
+		log.debug("local laya background warmup failed", { error: String(error) });
+		return false;
+	}
+}
+
+function buildRuntimePorts(
+	store: DecisionStore,
+	installer: LocalLayaInstallerPort,
+	bridge: LocalLayaBridge,
+	syncBridge: (status: LocalLayaStatusView) => Promise<boolean>,
+	emitProgress: (status: LocalLayaStatusView) => void,
+	listeners: Set<(status: LocalLayaStatusView) => void>,
+	unsubscribeInstaller: () => void,
+): LocalLayaRuntime {
+	const cancel = async () => installer.cancel();
+	const importLocalModelDir = async (dirPath: string): Promise<LocalLayaStatusView> => {
+		const status = await installer.importLocalModelDir(dirPath);
+		await syncBridge(status);
+		emitProgress(status);
+		return status;
+	};
+	return {
+		getStatus: () => installer.getStatus(),
+		install: async () => {
+			await bridge.stopWorker();
+			const status = await installer.install();
+			await syncBridge(status);
+			emitProgress(status);
+			return status;
+		},
+		cancel,
+		cancelInstall: cancel,
+		uninstall: async () => {
+			await bridge.reconfigure({ modelDir: "" });
+			return installer.uninstall();
+		},
+		importLocalModelDir,
+		importLocalModel: importLocalModelDir,
+		onProgress: (cb) => {
+			listeners.add(cb);
+			return () => void listeners.delete(cb);
+		},
+		resolveActiveEndpoint: () => resolveLocalEndpoint(store, installer, bridge, syncBridge),
+		testConnection: (enabled?: boolean) =>
+			runLocalConnectionTest(store, installer, bridge, syncBridge, emitProgress, enabled),
+		warmupIfInstalled: () => runSilentWarmup(store, installer, bridge, syncBridge),
+		getWorkerPid: () => bridge.getWorkerPid(),
+		dispose: async () => {
+			unsubscribeInstaller();
+			listeners.clear();
+			await installer.cancel();
+			await bridge.dispose();
+		},
+	};
+}
+
 /** Creates the unified Local Laya runtime (installer + loopback worker bridge). */
 export function createLocalLayaRuntime(options: LocalLayaRuntimeOptions): LocalLayaRuntime {
 	const store = options.store ?? createDecisionStore(options.agentDir);
@@ -257,43 +334,13 @@ export function createLocalLayaRuntime(options: LocalLayaRuntimeOptions): LocalL
 		await bridge.reconfigure(buildBridgePatch(status, runtimeDir(), options.bridgeOverrides));
 		return true;
 	};
-	const cancel = async () => installer.cancel();
-	const importLocalModelDir = async (dirPath: string): Promise<LocalLayaStatusView> => {
-		const status = await installer.importLocalModelDir(dirPath);
-		await syncBridge(status);
-		emitProgress(status);
-		return status;
-	};
-	return {
-		getStatus: () => installer.getStatus(),
-		install: async () => {
-			await bridge.stopWorker();
-			const status = await installer.install();
-			await syncBridge(status);
-			emitProgress(status);
-			return status;
-		},
-		cancel,
-		cancelInstall: cancel,
-		uninstall: async () => {
-			await bridge.reconfigure({ modelDir: "" });
-			return installer.uninstall();
-		},
-		importLocalModelDir,
-		importLocalModel: importLocalModelDir,
-		onProgress: (cb) => {
-			listeners.add(cb);
-			return () => void listeners.delete(cb);
-		},
-		resolveActiveEndpoint: () => resolveLocalEndpoint(store, installer, bridge, syncBridge),
-		testConnection: (enabled?: boolean) =>
-			runLocalConnectionTest(store, installer, bridge, syncBridge, emitProgress, enabled),
-		getWorkerPid: () => bridge.getWorkerPid(),
-		dispose: async () => {
-			unsubscribeInstaller();
-			listeners.clear();
-			await installer.cancel();
-			await bridge.dispose();
-		},
-	};
+	return buildRuntimePorts(
+		store,
+		installer,
+		bridge,
+		syncBridge,
+		emitProgress,
+		listeners,
+		unsubscribeInstaller,
+	);
 }

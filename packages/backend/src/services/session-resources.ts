@@ -188,12 +188,37 @@ export class SessionResourceService {
 		};
 	}
 
+	/**
+	 * 活跃会话正处于流式/压缩态时会被 reloadMcpSessions 跳过，避免打断运行中的 session；
+	 * 此时技能页读取资源安全地从只读临时 loader 刷磁盘最新技能清单，不干扰原会话。
+	 */
+	private async readLiveSkillsForBusySession(
+		cwd: string,
+		fallback: ReturnType<AgentSession["resourceLoader"]["getSkills"]>,
+	) {
+		try {
+			const { resourceLoader, eventBus } = await this.host.projectLoader.load(cwd, { askTrust: false });
+			try {
+				return resourceLoader.getSkills();
+			} finally {
+				if (eventBus) this.host.activeEventBuses?.delete(eventBus);
+			}
+		} catch (err) {
+			this.host.log.warn("busy session live skill scan failed, falling back to snapshot", cwd, err);
+			return fallback;
+		}
+	}
+
 	/** 读取会话已加载的资源（skills/扩展；设置页展示用） */
 	async getLoadedResources(sessionId: string): Promise<LoadedResources> {
 		const entry = this.host.requireSession(sessionId);
 		const packageVersions = this.host.packageVersions?.forSession(entry);
 		const session = entry.session;
-		const skillResult = session.resourceLoader.getSkills();
+		const snapshotSkills = session.resourceLoader.getSkills();
+		const skillResult =
+			session.isStreaming || session.isCompacting
+				? await this.readLiveSkillsForBusySession(entry.cwd, snapshotSkills)
+				: snapshotSkills;
 		const extResult = session.resourceLoader.getExtensions();
 		const mapSkill = this.createSkillMapper(entry.cwd);
 		return {

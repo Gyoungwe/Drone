@@ -146,6 +146,7 @@ const APP_MUTATIONS = new Set([
  */
 export function registerAppIpc(
 	coreCtx?: Pick<CoreBootContext, "coreVersion" | "shellVersion" | "source" | "shellAbi">,
+	onSkillsChanged?: () => Promise<void> | void,
 ): void {
 	const implementation: ContractImplementation<typeof AppContract> = {
 		getInfo: () => {
@@ -292,10 +293,21 @@ export function registerAppIpc(
 		restartForResearchSkills: () => restartForResearchSkills(),
 		listSkillRepositories: () => listSkillRepositories(),
 		previewSkillUrl: (url) => previewSkillUrl(url),
-		addSkillRepository: (input) => addSkillRepository(input),
+		addSkillRepository: async (input) => {
+			const result = await addSkillRepository(input);
+			await onSkillsChanged?.();
+			return result;
+		},
 		checkSkillRepository: (id) => checkSkillRepository(id),
-		updateSkillRepository: (id) => updateSkillRepository(id),
-		removeSkillRepository: (id) => removeSkillRepository(id),
+		updateSkillRepository: async (id) => {
+			const result = await updateSkillRepository(id);
+			await onSkillsChanged?.();
+			return result;
+		},
+		removeSkillRepository: async (id) => {
+			await removeSkillRepository(id);
+			await onSkillsChanged?.();
+		},
 		saveFileDialog: async (defaultName, content) => {
 			const window = getAppWindows()[0];
 			const options: Electron.SaveDialogOptions = {

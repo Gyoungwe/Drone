@@ -540,6 +540,15 @@
   - `ProviderModelPicker` 接入 `isModelHidden` 与 `useSettingsStore.setProviderHidden`：无筛选条件点击「全不选 / 全选」进入或退出 Provider 级默认隐藏模式（新同步模型自动隐藏，单模型开关操作 `shownModels` 白名单），并在默认隐藏态展示无框 `StatusChip` 提示。
   - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`pushToast`。
 
+## 实机体验打磨六合一（T903 / #346）
+
+- **回合底栏统一收口（`v2/conversation/V2TurnFooter.tsx`、`components/chat/{turn-meta.ts,message-row-renderer.tsx,MessageList.tsx,MessageItem.tsx}`、`v2/blocks/ConversationBlock.tsx`）**：
+  - `V2TurnFooter` 新增 `forkEntryId?` / `forkMatchText?`（由 `deriveTurnDisplayMeta` 派生），左侧 `role="toolbar"` 统一呈现 `CopyButton` + `ForkButton` + `PanelRightIcon`（共享 `Tooltip side="top"`）；`ConversationBlock` 传 `showForkAction={false}` 与 `showCopyAction={false}`，正文下方不再浮出孤立 `ForkButton`，同时去掉 `.v2-process` 上下双横线，回合末尾仅留 1 条底栏上方细线。
+- **右栏默认收窄与记忆提案窄栏适配（`v2/shell/{use-shell-layout.ts,workbench-shell.css}`、`v2/knowledge/{MemoryProposalBanner.tsx,memory-proposal-banner.css}`、`v2/conversation/MemoryContextModule.tsx`）**：
+  - `DEFAULT_RIGHT_SIDE_WIDTH` 由 `340px` 调整为 `240px`；`MemoryProposalBanner` 拆出独立 `memory-proposal-banner.css`（`.v2-mem-proposal-*` 前缀，彻底隔离 `BotProposalCard`），支持 `compact?` 与 `@container (max-width: 340px)` 窄栏折行布局，复用 `InlineBanner`、`V2Button`（`size="xs" | "sm"`）、`MetaTag`。
+- **技能与扩展页全链路热更新（`v2/skills/{capability-urls.ts,skill-repo-groups.ts,builtin-skill-repos.tsx,use-skills-data.ts}`）**：
+  - `/skills/research-packs/<packId>/` 技能自动反查 `RESEARCH_SKILL_SOURCES` 归入对应内置源分组；`useBuiltinSkillRepoItems` 按每包 `id:installedCommit:skillCount` 签名变化即时刷新；`useSkillsData` 等待全部 store 刷新落齐并监听 `focus`/`visibilitychange`（2s 节流）实现外部 CLI 写入自动刷新。
+
 ## 桌面底部状态栏与订阅额度（T906 / Item #349）
 
 - **全宽 24px 桌面底部状态栏与 5h / 7d 订阅额度（`v2/shell/{WorkbenchStatusBar.tsx,workbench-status-bar.css,use-subscription-quota.ts,quota-format.ts}`、`v2/AppV2.tsx`）**：

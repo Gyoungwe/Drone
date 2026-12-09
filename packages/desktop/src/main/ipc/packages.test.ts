@@ -114,10 +114,11 @@ describe("registerPackagesIpc main-frame guard", () => {
 		mocks.windows.clear();
 	});
 
-	it("guards updateInstalledSkill behind the main renderer frame", async () => {
+	it("guards updateInstalledSkill behind the main renderer frame and notifies reload callback", async () => {
 		mocks.updateInstalledSkill.mockClear();
 		const service = packageServiceMock();
-		registerPackagesIpc({ packages: service });
+		const onChanged = vi.fn(async () => undefined);
+		registerPackagesIpc({ packages: service }, onChanged);
 		const handler = packageHandler("updateInstalledSkill");
 		const input = {
 			name: "archify",
@@ -133,6 +134,7 @@ describe("registerPackagesIpc main-frame guard", () => {
 		const webviewEvent = { sender: { mainFrame: webviewMainFrame }, senderFrame: webviewMainFrame };
 		await expect(handler(webviewEvent, input)).rejects.toThrow(/main renderer frame/);
 		expect(mocks.updateInstalledSkill).not.toHaveBeenCalled();
+		expect(onChanged).not.toHaveBeenCalled();
 
 		const mainEvent = { sender: mainSender, senderFrame: mainFrame };
 		await expect(handler(mainEvent, input)).resolves.toEqual({
@@ -141,5 +143,6 @@ describe("registerPackagesIpc main-frame guard", () => {
 			updatedFiles: 2,
 		});
 		expect(mocks.updateInstalledSkill).toHaveBeenCalledExactlyOnceWith(input);
+		expect(onChanged).toHaveBeenCalledTimes(1);
 	});
 });

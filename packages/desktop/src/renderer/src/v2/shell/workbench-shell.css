@@ -1,6 +1,6 @@
 /*
  * V2 统一主页面外壳：中间 14px 圆角细边框主卡片 + 同款右侧边栏卡片（8px 外间距）。
- * 桌面端全尺寸左中右同图层内嵌并排挤压重排（默认 340px，可拖拽调宽）。
+ * 桌面端全尺寸左中右同图层内嵌并排挤压重排（默认 240px，可拖拽调宽）。
  * 颜色全部走语义 Token，4px 网格。
  */
 
@@ -154,10 +154,10 @@
 	background: var(--color-ink);
 }
 
-/* 右侧边栏卡片：桌面端全尺寸同图层内嵌并排（默认 340px，可拖拽调宽） */
+/* 右侧边栏卡片：桌面端全尺寸同图层内嵌并排（默认 240px，可拖拽调宽） */
 .v2-shell-aside {
 	display: flex;
-	inline-size: var(--v2-aside-w, 340px);
+	inline-size: var(--v2-aside-w, 240px);
 	flex: none;
 	min-inline-size: 0;
 	min-block-size: 0;

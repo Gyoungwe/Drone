@@ -52,7 +52,9 @@ export function ProviderAuthCard({
 		<div className="v2-prov-auth-card" data-testid="v2-provider-auth-card">
 			<div className="v2-prov-auth-head">
 				<span className="v2-prov-auth-title">{title}</span>
-				<StatusChip tone={provider.configured ? "ok" : "idle"}>{badgeText}</StatusChip>
+				<span className="min-w-0 max-w-[240px] truncate" title={badgeText}>
+					<StatusChip tone={provider.configured ? "ok" : "idle"}>{badgeText}</StatusChip>
+				</span>
 			</div>
 			<p className="v2-prov-auth-hint">{hint}</p>
 			<div className="v2-prov-auth-actions">

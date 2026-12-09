@@ -2,6 +2,7 @@ import type { BuiltinResearchSkillSource, LoadedSkill, SkillRepositoryRecord } f
 import {
 	BUILTIN_RESEARCH_SKILL_SOURCE_IDS,
 	DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES,
+	RESEARCH_SKILL_SOURCES,
 	researchSkillProfile,
 } from "@drone/shared";
 import type { useT } from "../../i18n";
@@ -53,8 +54,18 @@ export function normalizeWebRepoUrl(raw: string | undefined, allowShorthand = fa
 		: undefined;
 }
 
+const RESEARCH_PACK_REPO_BY_ID = new Map<string, string>(
+	RESEARCH_SKILL_SOURCES.map((src) => [src.id, src.repository]),
+);
+
+export function resolveResearchPackRepoUrl(skillPath: string): string | undefined {
+	const packMatch = skillPath.replaceAll("\\", "/").match(/\/skills\/research-packs\/([^/]+)\//u);
+	const repo = packMatch?.[1] ? RESEARCH_PACK_REPO_BY_ID.get(packMatch[1]) : undefined;
+	return repo ? `https://github.com/${repo}` : undefined;
+}
+
 export function resolveSkillRepoUrl(skill: LoadedSkill): string | undefined {
-	const repo = normalizeWebRepoUrl(skill.repository);
+	const repo = normalizeWebRepoUrl(skill.repository) ?? resolveResearchPackRepoUrl(skill.path);
 	if (!repo || !skill.repositoryPath || !GITHUB_ROOT_RE.test(repo)) return repo;
 	const dir = skill.repositoryPath
 		.replaceAll("\\", "/")

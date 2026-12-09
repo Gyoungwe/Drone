@@ -15,6 +15,8 @@ export interface ModelLayer {
 	current?: { registry: ModelRegistry; settings: ModelSettings };
 	/** Running background brief fill, if any (tests await it). */
 	briefJob?: Promise<void>;
+	/** Running background catalog classification fill, if any. */
+	domainJob?: Promise<void>;
 	/** A fill that failed outright (e.g. a corrupt brief file); the next rebuild rethrows it. */
 	briefFailure?: unknown;
 }
@@ -45,6 +47,8 @@ export interface ModelHintsResult {
 	readonly hints: Map<string, ModelHints>;
 	/** 分类器未启用，或已启用且实际可用且本轮未发生分类降级时为 true。 */
 	readonly classifierCompleted: boolean;
+	/** 在 cacheOnly 模式下等待后台分类补全的条目。 */
+	readonly pendingDomainEntries: readonly CapabilityEntry[];
 }
 
 /** Jev domains at or above the threshold (D2) and fresh briefs (D3), by entry key. */
@@ -53,6 +57,7 @@ export async function collectModelHints(
 	entries: readonly CapabilityEntry[],
 	overrides: Readonly<Record<string, string>>,
 	agentDir: string,
+	options?: { readonly cacheOnlyDomains?: boolean },
 ): Promise<ModelHintsResult> {
 	if (layer.briefFailure !== undefined) {
 		const failure = layer.briefFailure;
@@ -74,8 +79,9 @@ export async function collectModelHints(
 				jev,
 				entries.filter((entry) => needsModelDomain(entry, overrides)),
 				agentDir,
+				options?.cacheOnlyDomains ? { cacheOnly: true } : undefined,
 			)
-		: { answers: new Map(), degraded: false };
+		: { answers: new Map(), degraded: false, missing: [] };
 	const classifierCompleted = !hasConfiguredKey || (Boolean(jev) && !domainResult.degraded);
 	const answers = domainResult.answers;
 	const inputs = entries.flatMap((entry) => briefInput(entry) ?? []);
@@ -92,7 +98,7 @@ export async function collectModelHints(
 			brief: brief?.fresh ? brief.zh : undefined,
 		});
 	}
-	return { hints, classifierCompleted };
+	return { hints, classifierCompleted, pendingDomainEntries: domainResult.missing ?? [] };
 }
 
 export async function modelHints(
@@ -129,5 +135,32 @@ export function startBriefFill(
 		)
 		.finally(() => {
 			layer.briefJob = undefined;
+		});
+}
+
+/**
+ * Classifies uncached catalog entries in the background so `before_agent_start` never blocks on batch ONNX/Jev
+ * inference. Once any fresh classification lands in the cache, `onDomains` marks the index dirty for next turn.
+ */
+export function startDomainFill(
+	layer: ModelLayer,
+	pending: readonly CapabilityEntry[],
+	agentDir: string,
+	onDomains: () => void,
+): void {
+	if (layer.domainJob || pending.length === 0) return;
+	const current = layer.current;
+	const jevRef = current?.settings.jev;
+	if (!current || !jevRef || jevRef.catalogClassify === false) return;
+	const snapshot = [...pending];
+	layer.domainJob = createJev(current.registry, current.settings)
+		.then(async (jev) => {
+			if (!jev) return;
+			const result = await jevEntryDomainsWithStatus(jev, snapshot, agentDir);
+			if (result.answers.size > 0) onDomains();
+		})
+		.catch(() => undefined)
+		.finally(() => {
+			layer.domainJob = undefined;
 		});
 }

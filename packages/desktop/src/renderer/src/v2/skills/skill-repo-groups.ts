@@ -83,6 +83,11 @@ function resolveSkillIdentity(item: CapItem, language: Language): RepoIdentity {
 		const root = extractRepoRoot(item.repoUrl);
 		if (root) return repoIdentityFromSlug(root.slug, root.rootUrl, "github-repo");
 	}
+	const packMatch = item.address?.replaceAll("\\", "/").match(/\/skills\/research-packs\/([^/]+)\//u);
+	if (packMatch?.[1]) {
+		const repo = SOURCE_REPO_BY_ID.get(packMatch[1]);
+		if (repo) return repoIdentityFromSlug(repo, `https://github.com/${repo}`, "builtin-pack");
+	}
 	const profile = researchSkillProfile(item.name);
 	if (profile) {
 		const repo = SOURCE_REPO_BY_ID.get(profile.source);

@@ -10,6 +10,8 @@ import type {
 	SyncProviderModelsResult,
 } from "@drone/shared";
 import { LOCAL_LAYA_PROVIDER } from "../decisions/local-laya-runtime";
+import { ANTIGRAVITY_ACP_PROVIDER_ID } from "../session-engine/antigravity-acp-auth";
+import { detectAntigravityStatus } from "../session-engine/antigravity-local";
 import {
 	builtinProviders,
 	clearAntigravityAcpCredentialsForProvider,
@@ -59,7 +61,11 @@ export interface SettingsServicePort {
 export class SettingsService implements SettingsServicePort {
 	private readonly usage = new ModelUsageIndex(() => join(getAgentDir(), "sessions"));
 
-	constructor(private readonly getRuntime: () => Promise<ModelRuntime>) {}
+	constructor(
+		private readonly getRuntime: () => Promise<ModelRuntime>,
+		private readonly detectAntigravity: () => Promise<{ account: string | null }> = () =>
+			detectAntigravityStatus({ includeVersion: false }),
+	) {}
 
 	private get authPath(): string {
 		return join(getAgentDir(), "auth.json");
@@ -97,13 +103,25 @@ export class SettingsService implements SettingsServicePort {
 		const customs = await this.readCustomProviders();
 		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
 		const usage = await this.usage.collect();
-		return runtime
-			.getProviders()
-			.filter((provider) => provider.id !== LOCAL_LAYA_PROVIDER)
+		const providers = runtime.getProviders().filter((provider) => provider.id !== LOCAL_LAYA_PROVIDER);
+		const hasConfiguredAgy = providers.some(
+			(provider) =>
+				provider.id === ANTIGRAVITY_ACP_PROVIDER_ID && runtime.getProviderAuthStatus(provider.id).configured,
+		);
+		const agyAccount = hasConfiguredAgy
+			? await this.detectAntigravity()
+					.then((detected) => detected.account)
+					.catch(() => null)
+			: null;
+		return providers
 			.map((provider) => {
 				const status = runtime.getProviderAuthStatus(provider.id);
 				const entry = customs[provider.id];
 				const customEntry = customIds.has(provider.id) ? (entry as JsonObject) : undefined;
+				const authLabel =
+					provider.id === ANTIGRAVITY_ACP_PROVIDER_ID && status.configured && agyAccount
+						? `OAuth · ${agyAccount}`
+						: status.label;
 				return {
 					id: provider.id,
 					name: provider.name || provider.id,
@@ -115,7 +133,7 @@ export class SettingsService implements SettingsServicePort {
 						undefined,
 					configured: status.configured,
 					authSource: status.source,
-					authLabel: status.label,
+					authLabel,
 					oauth: provider.auth.oauth
 						? {
 								loginLabel: provider.auth.oauth.loginLabel,

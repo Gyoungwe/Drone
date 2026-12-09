@@ -49,12 +49,12 @@ export function PermissionPicker({ row }: { row?: string } = {}) {
 			onClick={() => setOpen((v) => !v)}
 			data-testid="permission-row"
 		>
-			<span>{row}</span>
+			<span className="shrink-0 whitespace-nowrap">{row}</span>
 			<span
 				className={`flex min-w-0 items-center gap-1 ${mode === "fullAccess" ? "text-warn" : "text-ink-dim"}`}
 			>
 				<span className="truncate">{label}</span>
-				<ChevronRightIcon size={12} />
+				<ChevronRightIcon size={12} className="shrink-0" />
 			</span>
 		</button>
 	) : (

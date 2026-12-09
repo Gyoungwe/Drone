@@ -20,7 +20,7 @@ import type {
 	LoadExtensionsResult,
 	ProjectTrustStore,
 } from "../session-engine/sdk";
-import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
+import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
 const log = createLogger("backend");
@@ -64,7 +64,7 @@ export function desktopLoaderOptions(
 	bundled: readonly BundledExtensionPackage[] = [],
 ) {
 	if (!integration) return {};
-	const { extensionPackageRoots: _roots, ...rest } = integration;
+	const { extensionPackageRoots: _roots, getAdditionalSkillPaths: _getDynamicSkills, ...rest } = integration;
 	// Bundled pure Pi extensions load every declared entry (full + read-only) like plain Pi packages.
 	// The UI language can change between sessions; read it on every (re)load.
 	return {
@@ -127,6 +127,7 @@ export class ProjectResourceLoader {
 			desktopIntegration?: {
 				appendSystemPrompt: string[];
 				additionalSkillPaths: string[];
+				getAdditionalSkillPaths?: () => string[];
 				additionalExtensionPaths?: string[];
 				extensionPackageRoots?: string[];
 				additionalPromptTemplatePaths?: string[];
@@ -169,10 +170,29 @@ export class ProjectResourceLoader {
 				...(options?.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
 			},
 		);
+		const getDynamicSkillPaths = this.deps.desktopIntegration?.getAdditionalSkillPaths;
+		const withDynamicSkills = getDynamicSkillPaths
+			? (result: LoadSkillsResult): LoadSkillsResult => {
+					const base = bundledWins.skillsOverride(result);
+					const dynamicPaths = getDynamicSkillPaths().filter(Boolean);
+					if (dynamicPaths.length === 0) return base;
+					const extra = loadSkills({
+						cwd,
+						agentDir,
+						skillPaths: dynamicPaths,
+						includeDefaults: false,
+					});
+					const seen = new Set(base.skills.map((skill) => skill.name));
+					return {
+						skills: [...base.skills, ...extra.skills.filter((skill) => !seen.has(skill.name))],
+						diagnostics: [...base.diagnostics, ...extra.diagnostics],
+					};
+				}
+			: bundledWins.skillsOverride;
 		const extraSkillsOverride = options?.skillsOverride;
 		const composedSkillsOverride = extraSkillsOverride
-			? (result: LoadSkillsResult) => extraSkillsOverride(bundledWins.skillsOverride(result))
-			: bundledWins.skillsOverride;
+			? (result: LoadSkillsResult) => extraSkillsOverride(withDynamicSkills(result))
+			: withDynamicSkills;
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,

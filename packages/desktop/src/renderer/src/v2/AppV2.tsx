@@ -63,7 +63,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	// 只订阅布尔值，避免流式 delta 让整棵树重渲染
 	const showEmpty = useTranscriptStore((s) => {
 		const entry = activeSessionId ? s.bySession[activeSessionId] : undefined;
-		return !entry || (entry.messages.length === 0 && !entry.streaming);
+		return !entry || (entry.messages.length === 0 && !entry.streaming && !entry.agentActive);
 	});
 	const knowledgeLayer = useKnowledgeStore((s) => s.targetLayer);
 	const route = resolveV2Route(view, showEmpty, knowledgeLayer);

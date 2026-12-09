@@ -7,6 +7,13 @@
 import { isPlainObject as isRecord } from "./json-record";
 
 const EXECUTOR_ERROR_RE = /^⚠\s*(?:agent executor error|error)\s*:(?:\s*([\s\S]*))?$/iu;
+const CONSTRUCT_EXECUTOR_ERROR_RE = /^⚠\s*(failed to construct executor\s*:[\s\S]*)$/iu;
+const EXECUTOR_CONSTRUCTION_MATCH_RE = /failed to construct executor/iu;
+
+/** Detect half-initialized ACP executor errors (e.g. `failed to construct executor: plan model not specified`). */
+export function isExecutorConstructionError(text: string | undefined): boolean {
+	return typeof text === "string" && EXECUTOR_CONSTRUCTION_MATCH_RE.test(text);
+}
 
 export interface AssistantProbeMessageLike {
 	stopReason?: string;
@@ -188,6 +195,10 @@ export function extractExecutorErrorFromAssistant(
 	if (message.content === undefined) return undefined;
 	const { combinedText, hasToolCall } = inspectAssistantContent(message.content);
 	if (!hasToolCall && combinedText.length > 0) {
+		const constructMatched = CONSTRUCT_EXECUTOR_ERROR_RE.exec(combinedText);
+		if (constructMatched?.[1]) {
+			return constructMatched[1].trim();
+		}
 		const matched = EXECUTOR_ERROR_RE.exec(combinedText);
 		if (matched) {
 			const detail = matched[1]?.trim();

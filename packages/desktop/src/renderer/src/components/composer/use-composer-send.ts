@@ -8,6 +8,7 @@ import { confirmTrustBeforeSend, sendTargetCwd } from "../../stores/project-trus
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
+import { useTranscriptStore } from "../../stores/transcript";
 import { useDraftBotStore } from "../../v2/bot-session";
 import { subagentTaskText } from "./at-subagents";
 import { buildQuoteBlock } from "./quote";
@@ -271,15 +272,23 @@ export function useComposerSend(options: UseComposerSendOptions) {
 		options.setImages([]);
 		options.setAttachments([]);
 		options.setQuotes([]);
+		const ids = newPromptIds();
+		const wasActive = useTranscriptStore.getState().bySession[sessionId]?.agentActive === true;
+		const shouldOptimistic = !content.startsWith("/") && !wasActive;
+		if (shouldOptimistic) {
+			useTranscriptStore
+				.getState()
+				.appendOptimisticUserMessage(sessionId, ids.clientMessageId, content, sentImages);
+		}
 		try {
 			// IPC 契约：带 id 时走 [sessionId, text, images, ids] 四元组（images 可为空数组）。
 			// P14 Optimistic：发送前生成 messageId / assistantMessageId，随请求发出，回执须原样带回
-			const ids = newPromptIds();
 			const receipt = await getPi().prompt(sessionId, content, sentImages, ids);
 			if (!receiptMatches(receipt, ids)) console.warn("[prompt] receipt id mismatch", ids, receipt);
-			// SDK events own agent activity. An acknowledgement can arrive after agent_settled,
-			// and UI-only commands need not emit any agent events. sending covers preflight.
 		} catch (err) {
+			if (shouldOptimistic) {
+				useTranscriptStore.getState().rollbackOptimisticUserMessage(sessionId, ids.clientMessageId, true);
+			}
 			setError(err instanceof Error ? err.message : String(err));
 			options.setImages(sentImages);
 			options.setAttachments(sentAttachments);

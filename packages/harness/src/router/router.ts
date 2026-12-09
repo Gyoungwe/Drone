@@ -1,6 +1,12 @@
 import { dirname } from "node:path";
 import type { ExtensionAPI, ModelRegistry, Skill } from "@earendil-works/pi-coding-agent";
-import { collectModelHints, createModelLayer, type ModelLayer, startBriefFill } from "../models/layer.ts";
+import {
+	collectModelHints,
+	createModelLayer,
+	type ModelLayer,
+	startBriefFill,
+	startDomainFill,
+} from "../models/layer.ts";
 import { type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
@@ -89,7 +95,13 @@ async function collectEntries(
 	skills: readonly Skill[],
 	registry: ModelRegistry,
 	settings: ModelSettings,
-): Promise<{ entries: IndexedEntry[]; startBriefs: () => void; classifierCompleted: boolean }> {
+	cacheOnlyDomains: boolean,
+): Promise<{
+	entries: IndexedEntry[];
+	startBriefs: () => void;
+	startDomains: () => void;
+	classifierCompleted: boolean;
+}> {
 	const config = requireConfig(state);
 	const own = skills.filter((skill) => skill.name !== DIRECTORY_SKILL);
 	const raw = [
@@ -99,11 +111,12 @@ async function collectEntries(
 	];
 	const models = requireModels(state);
 	models.current = { registry, settings };
-	const { hints, classifierCompleted } = await collectModelHints(
+	const { hints, classifierCompleted, pendingDomainEntries } = await collectModelHints(
 		models,
 		raw,
 		config.overrides,
 		config.agentDir,
+		{ cacheOnlyDomains },
 	);
 	const markDirty = () => {
 		state.dirty = true;
@@ -111,6 +124,7 @@ async function collectEntries(
 	return {
 		entries: raw.map((entry) => classifyEntry(entry, config.overrides, hints.get(entry.key))),
 		startBriefs: () => startBriefFill(models, raw, hints, markDirty),
+		startDomains: () => startDomainFill(models, pendingDomainEntries, config.agentDir, markDirty),
 		classifierCompleted,
 	};
 }
@@ -139,12 +153,13 @@ export async function refreshIndex(
 	const prevCwd = state.lastCwd;
 	const cwdChanged = Boolean(cwd && cwd !== prevCwd);
 	if (!state.dirty && !force && !cwdChanged && jevKey === state.indexedJev) return undefined;
-	const { entries, startBriefs, classifierCompleted } = await collectEntries(
+	const { entries, startBriefs, startDomains, classifierCompleted } = await collectEntries(
 		pi,
 		state,
 		skills,
 		registry,
 		settings,
+		!force,
 	);
 	if (classifierCompleted) state.indexedJev = jevKey;
 	else if (state.indexedJev === jevKey) state.indexedJev = undefined;
@@ -153,6 +168,7 @@ export async function refreshIndex(
 	if (cwd) state.lastCwd = cwd;
 	state.dirty = false;
 	startBriefs();
+	startDomains();
 	if (!force && !cwdChanged && fingerprint === state.fingerprint) return undefined;
 	const { change } = await persistIndex(config.indexDir, entries, cwd ? { cwd } : undefined);
 	state.fingerprint = fingerprint;

@@ -57,6 +57,8 @@ export interface SessionServiceOptions {
 	desktopIntegration?: {
 		appendSystemPrompt: string[];
 		additionalSkillPaths: string[];
+		/** Dynamic skill directories resolved on every resource load/reload (e.g. custom user skill repos). */
+		getAdditionalSkillPaths?: () => string[];
 		additionalExtensionPaths?: string[];
 		/** `node_modules` roots holding the bundled pure Pi extensions (first root that has them wins). */
 		extensionPackageRoots?: string[];

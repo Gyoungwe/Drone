@@ -1,6 +1,7 @@
 /** Plain-Pi contract tests for the model layer (T768d): Jev with the user's key, the D4 turn fallback. */
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionFactory, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
@@ -69,14 +70,19 @@ it("D4: with the user's key, only the user's sentence goes to Jev when the rule 
 	expect(index).not.toMatch(/"domainSource": "model"/);
 });
 
-it("D2: a confident Jev answer places entries (source model) and the cache spares a forced reindex", async () => {
+it("D2: a confident Jev answer places entries (source model) in background and the cache spares a forced reindex", async () => {
 	const { session, faux, runtime, indexDir } = await setup([jevHost("user-key")]);
 	const calls = stubJev(runtime, 0.9, { choice: "none", confidence: 0.9 });
 	faux.setResponses([fauxAssistantMessage("ok")]);
 	await session.prompt("帮我做单细胞聚类分析");
+	// Background domain fill finishes and writes jev-domains.json; forced reindex reuses cache without extra classify calls.
+	await vi.waitFor(() => expect(existsSync(join(dirname(indexDir), "jev-domains.json"))).toBe(true));
 	const entryCalls = () => calls.filter((call) => !("message" in call.state)).length;
 	const asked = entryCalls();
 	expect(asked).toBeGreaterThan(0);
+	expect(calls.some((call) => "message" in call.state)).toBe(false);
+	await session.prompt("/capability-reindex");
+	expect(entryCalls()).toBe(asked);
 	const index = JSON.parse(await readFile(join(indexDir, "index.json"), "utf8")) as {
 		entries: { key: string; domain: string; domainSource: string }[];
 	};
@@ -87,9 +93,6 @@ it("D2: a confident Jev answer places entries (source model) and the cache spare
 	expect(index.entries.find((entry) => entry.key === "connector:zotero-library")?.domainSource).toBe(
 		"declared",
 	);
-	expect(calls.some((call) => "message" in call.state)).toBe(false);
-	await session.prompt("/capability-reindex");
-	expect(entryCalls()).toBe(asked);
 });
 
 it("without a key nothing leaves: the rule layer decides and a vague turn gets no hint", async () => {
@@ -169,12 +172,18 @@ it("T886: host settings landing after session_start still classify the catalog o
 	};
 	const { session, faux, runtime, indexDir } = await setup([late]);
 	const calls = stubJev(runtime, 0.9, { choice: "none", confidence: 0.9 });
-	faux.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+	faux.setResponses([
+		fauxAssistantMessage("one"),
+		fauxAssistantMessage("two"),
+		fauxAssistantMessage("three"),
+	]);
 	await session.prompt("帮我做单细胞聚类分析");
 	expect(calls.some((call) => !("message" in call.state))).toBe(false);
 	host.ready = true;
 	await session.prompt("继续做单细胞聚类分析");
+	await vi.waitFor(() => expect(existsSync(join(dirname(indexDir), "jev-domains.json"))).toBe(true));
 	expect(calls.some((call) => !("message" in call.state))).toBe(true);
+	await session.prompt("再确认一次单细胞聚类分析");
 	const index = await readFile(join(indexDir, "index.json"), "utf8");
 	expect(index).toMatch(/"domainSource": "model"/);
 });

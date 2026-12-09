@@ -24,7 +24,7 @@ function requireSourceMethod<T extends (...args: never[]) => unknown>(method: T 
 /** 社区包域：pi.dev 目录搜索 + 安装/卸载 + 已配置清单。 */
 export function registerPackagesIpc(
 	services: Pick<BackendServices, "packages">,
-	onPackagesChanged?: (receipt: PackageLifecycleReceipt) => Promise<void> | void,
+	onPackagesChanged?: (receipt?: PackageLifecycleReceipt) => Promise<void> | void,
 ): void {
 	const { packages } = services;
 	const notifyAfterMutation = async (mutate: () => Promise<PackageLifecycleReceipt>) => {
@@ -59,7 +59,11 @@ export function registerPackagesIpc(
 		listPluginSources: () => requireSourceMethod(packages.listPluginSources?.bind(packages))(),
 		latestPackageVersions: (names) => latestPackageVersions(names),
 		pluginPackageMetadata: (names) => registryPluginMetadata(names),
-		updateInstalledSkill: (input) => updateInstalledSkill(input),
+		updateInstalledSkill: async (input) => {
+			const result = await updateInstalledSkill(input);
+			await onPackagesChanged?.();
+			return result;
+		},
 		checkThirdPartyNpmUpdates: (...args) => {
 			const [cwd] = args;
 			return requireSourceMethod(packages.checkThirdPartyNpmUpdates?.bind(packages))(cwd);

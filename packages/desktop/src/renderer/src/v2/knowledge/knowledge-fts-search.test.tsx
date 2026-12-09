@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
+import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
 import { KnowledgeMemoryView } from "./KnowledgeMemoryView";
 
@@ -72,6 +73,7 @@ function setupPiMock(
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	useSessionsStore.setState({ cwd: "/lab/project" });
+	useKnowledgeStore.setState({ targetCwd: "/lab/project", targetLayer: null });
 });
 
 afterEach(() => {
@@ -203,7 +205,10 @@ describe("KnowledgeMemoryView FTS adversarial boundaries", () => {
 				expect.objectContaining({ query: "search", cwd: "/lab/project" }),
 			),
 		);
-		act(() => useSessionsStore.setState({ cwd: "/lab/other" }));
+		act(() => {
+			useSessionsStore.setState({ cwd: "/lab/other" });
+			useKnowledgeStore.setState({ targetCwd: "/lab/other" });
+		});
 		resolveOld(hitResult([{ ...OLD_HIT, path: "Wiki/OldProject.md", title: "旧项目命中" }]));
 		await new Promise((r) => setTimeout(r, 30));
 		expect(screen.queryByText("旧项目命中")).toBeNull();

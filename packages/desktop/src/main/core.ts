@@ -250,11 +250,8 @@ async function initBackendServices(ctx: CoreBootContext, agentDir: string): Prom
 		desktopIntegration: {
 			appendSystemPrompt: desktopSystemPrompt(),
 			extensionPackageRoots: [...ctx.extensionPackageRoots],
-			additionalSkillPaths: [
-				...devCollaborationSkillPaths(),
-				...researchSkillPacks.paths,
-				...installedResearchSkills.additionalSkillPaths,
-			],
+			additionalSkillPaths: [...devCollaborationSkillPaths(), ...researchSkillPacks.paths],
+			getAdditionalSkillPaths: () => readResearchSkillPackInstall(userDataDir).additionalSkillPaths,
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
 		},
 	});

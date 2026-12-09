@@ -17,7 +17,7 @@ function RunConfigMenu({ menuId, openDown }: { menuId: string; openDown: boolean
 		<div
 			id={menuId}
 			role="menu"
-			className={`run-config-menu absolute right-0 z-30 w-64 rounded-xl border border-border bg-surface p-2 shadow-pop ${
+			className={`run-config-menu absolute right-0 z-30 w-72 rounded-xl border border-border bg-surface p-2 shadow-pop ${
 				openDown ? "top-full mt-2 origin-top-right" : "bottom-full mb-2 origin-bottom-right"
 			}`}
 		>

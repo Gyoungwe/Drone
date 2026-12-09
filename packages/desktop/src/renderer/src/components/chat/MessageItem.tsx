@@ -56,6 +56,7 @@ export const MessageItem = memo(function MessageItem({
 	metaInGroup,
 	showActions = true,
 	showCopyAction = true,
+	showForkAction = true,
 	sessionId = null,
 	turnTiming,
 	turnStepCount,
@@ -67,8 +68,10 @@ export const MessageItem = memo(function MessageItem({
 	metaInGroup?: boolean;
 	/** 是否渲染操作行：仅轮次最后一段正文为 true（中间自言自语不挂复制/fork，减少噪音） */
 	showActions?: boolean;
-	/** 是否渲染复制按钮（V2 轮末已提供「复制正文」时置为 false，仅保留分叉按钮） */
+	/** 是否渲染复制按钮（V2 轮末已提供「复制正文」时置为 false） */
 	showCopyAction?: boolean;
+	/** 是否渲染分叉按钮（V2 轮末已承接分叉动作时置为 false） */
+	showForkAction?: boolean;
 	/** 当前会话（错误卡重试/压缩动作需要） */
 	sessionId?: string | null;
 	/** 轮次起止，由 MessageList 从真实 transcript 时间戳派生。 */
@@ -128,11 +131,13 @@ export const MessageItem = memo(function MessageItem({
 				turnStepCount={turnStepCount}
 				turnArtifactCount={turnArtifactCount}
 			/>
-			{/* 操作行（仅轮次最后一段正文）：复制正文（可选） + 从此处分叉；agent 回复结束后出现 */}
-			{!streaming && message.text && showActions && (
+			{/* 操作行（仅轮次最后一段正文）：复制正文（可选） + 从此处分叉（可选）；agent 回复结束后出现 */}
+			{!streaming && message.text && showActions && (showCopyAction || showForkAction) && (
 				<div className="mt-0.5 flex items-center gap-1">
 					{showCopyAction && <CopyButton text={message.text} />}
-					<ForkButton entryId={message.entryId} matchText={message.sourceText ?? message.text} />
+					{showForkAction && (
+						<ForkButton entryId={message.entryId} matchText={message.sourceText ?? message.text} />
+					)}
 				</div>
 			)}
 		</div>

@@ -8,6 +8,11 @@
 	container-type: inline-size;
 }
 
+.v2-convo-main > *,
+.v2-home > * {
+	--v2-convo-max-w: min(clamp(760px, 88cqi, 1040px), 100%);
+}
+
 .v2-convo-list .chat-scrollbar > div {
 	padding-inline: clamp(16px, 4.5cqi, 48px);
 }
@@ -26,7 +31,7 @@
 
 .v2-convo-list .chat-scrollbar > div > *,
 .v2-convo-foot .v2-composer {
-	max-inline-size: min(760px, 100%);
+	max-inline-size: min(var(--v2-convo-max-w, 1040px), 100%);
 }
 
 .v2-convo .markdown-body table {

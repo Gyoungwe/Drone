@@ -29,7 +29,7 @@ import { useMessageWindow } from "./use-message-window";
 const BOTTOM_THRESHOLD = 48;
 
 /**
- * 中央消息流：最大宽度 760px 居中。
+ * 中央消息流：最大宽度随 --v2-convo-max-w（760px–1040px 流体容器自适应）居中。
  * 合并规则：公开阶段说明、正文和模型响应轮次分别界定工具组——
  * 正文出现时组关闭、正文作为独立块渲染（与 working 定义一致：用户消息 → 下一次正文之间）。
  *
@@ -43,6 +43,7 @@ export function MessageList({
 	renderDeliveries,
 	renderTurnFooter,
 	showCopyAction = true,
+	showForkAction = true,
 }: {
 	/** 过程段的外观由外壳决定（V2 传自己的过程块） */
 	renderProcess: (segment: ProcessSegment) => React.ReactNode;
@@ -50,18 +51,22 @@ export function MessageList({
 	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
 	/** 外壳接管本轮交付产物区（V2：卡片/清单切换 + 预览/打开/全部打开） */
 	renderDeliveries: (files: DeliveredFile[], sessionId: string | null) => React.ReactNode;
-	/** 外壳接管轮末底部状态行（V2：上下文按钮 + 复制正文 + 耗时/缓存/费用） */
+	/** 外壳接管轮末底部状态行（V2：复制正文 + 从此处分叉 + 上下文按钮 + 耗时/缓存/费用） */
 	renderTurnFooter: (info: {
 		turnIndex: number;
 		timing?: TurnTiming;
 		usage?: UsageDisplayTotal;
 		running: boolean;
 		replyText?: string;
+		forkEntryId?: string;
+		forkMatchText?: string;
 	}) => React.ReactNode;
 	/** 兼容调用方透传的删除确认回调（实际交付区由 renderDeliveries 渲染） */
 	confirmTrash?: ConfirmTrash;
 	/** 是否在消息操作行渲染复制按钮（V2 轮末自带复制正文时传 false） */
 	showCopyAction?: boolean;
+	/** 是否在消息操作行渲染分叉按钮（V2 轮末自带分叉时传 false） */
+	showForkAction?: boolean;
 }) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -188,6 +193,7 @@ export function MessageList({
 	const rowRenderCtx = {
 		activeSessionId,
 		showCopyAction,
+		showForkAction,
 		turnUsages,
 		turnInspectors,
 		turnTimings,
@@ -252,7 +258,10 @@ export function MessageList({
 				onClickCapture={handleSummaryToggle}
 				className="chat-scrollbar relative z-10 h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
 			>
-				<div ref={contentRef} className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 pt-5 pb-10">
+				<div
+					ref={contentRef}
+					className="mx-auto flex max-w-[var(--v2-convo-max-w,1040px)] flex-col gap-4 px-4 pt-5 pb-10"
+				>
 					{hiddenCount > 0 && (
 						<div className="flex justify-center pb-1">
 							<V2Button variant="ghost" size="xs" data-testid="load-older-messages" onClick={loadOlder}>

@@ -142,6 +142,13 @@ export const zhBotsV2 = {
 		memoryFailed: "记忆操作失败",
 		soulOpen: "SOUL.md 角色指令",
 		memoryDocOpen: "MEMORY.md 长期记忆",
+		openedParentSession: "子会话已归档，已为你打开父会话",
+		runOpenFailed: "打开运行会话失败",
+		runDetailTask: "任务",
+		runDetailSummary: "输出摘要",
+		runDetailError: "错误",
+		runDetailCwd: "工作目录",
+		runDetailNoSession: "该次运行无独立会话记录",
 	},
 	doc: {
 		back: "← 返回",

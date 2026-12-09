@@ -28,9 +28,13 @@ interface BriefState {
 	enqueue(inputs: readonly ResourceBriefInput[]): void;
 	/** 用户改写；空串 = 清掉，交回模型重新生成。 */
 	save(input: ResourceBriefInput, zh: string): Promise<void>;
+	/** 清空会话内尝试记录（仅测试隔离使用）。 */
+	resetAttempts(): void;
 }
 
 const needsBrief = (brief: ResourceBriefView | undefined) => !brief?.fresh;
+const attemptFingerprint = (input: ResourceBriefInput) =>
+	`${resourceBriefKey(input)}\u0000${input.description}`;
 
 /**
  * 资源简介薄层（渲染端）：已有简介 + 逐批调用 generateResourceBriefs 的后台队列。
@@ -75,8 +79,9 @@ export const useBriefStore = create<BriefState>((set, get) => {
 	const enqueue = (inputs: readonly ResourceBriefInput[]) => {
 		const fresh = inputs.filter((input) => {
 			const key = resourceBriefKey(input);
-			if (attempted.has(key) || queue.has(key)) return false;
-			attempted.add(key);
+			const fp = attemptFingerprint(input);
+			if (attempted.has(fp) || queue.has(key)) return false;
+			attempted.add(fp);
 			queue.set(key, input);
 			return true;
 		});
@@ -95,10 +100,8 @@ export const useBriefStore = create<BriefState>((set, get) => {
 	return {
 		briefs: {},
 		progress: null,
-		open: (inputs) => {
-			attempted.clear();
-			return load(inputs);
-		},
+		// 保留按内容指纹记录的 attempted 冷却，切页重挂不再无脑重跑失败项；原文描述变化时自动重试
+		open: (inputs) => load(inputs),
 		load,
 		enqueue,
 		save: async (input, zh) => {
@@ -109,8 +112,13 @@ export const useBriefStore = create<BriefState>((set, get) => {
 			else delete briefs[key];
 			set({ briefs });
 			if (brief) return;
-			attempted.delete(key);
+			for (const fp of attempted) {
+				if (fp.startsWith(`${key}\u0000`)) attempted.delete(fp);
+			}
 			enqueue([input]);
+		},
+		resetAttempts: () => {
+			attempted.clear();
 		},
 	};
 });

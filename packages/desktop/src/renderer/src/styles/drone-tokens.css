@@ -48,6 +48,8 @@
 	/* 独立字号预设（配合 100% 锁定缩放，由 v2-prefs.ts 动态写入根节点） */
 	--v2-ui-font-size: 14px;
 	--v2-code-font-size: 13px;
+	/* 会话与首页中栏内容最大宽度基准（在 .v2-convo-main / .v2-home 容器子元素上按 88cqi 实时自适应） */
+	--v2-convo-max-w: 1040px;
 }
 
 .v2-canvas,

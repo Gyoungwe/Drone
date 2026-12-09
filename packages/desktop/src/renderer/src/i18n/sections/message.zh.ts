@@ -128,6 +128,7 @@ export const zhMessage = {
 		},
 		headline: {
 			running: "正在规划执行路径…",
+			preparing: "正在准备上下文并连接模型…",
 			done: "本轮已完成",
 			waiting: "等你确认后继续",
 		},
@@ -201,6 +202,7 @@ export const zhMessage = {
 			openFullInspector: "查看完整联动交互",
 		},
 		footer: {
+			actionsAria: "回合操作",
 			contextShort: "上下文 {used}",
 			contextDefault: "文件与上下文",
 			copyBody: "复制正文",

@@ -172,11 +172,11 @@ export function ModelPicker({ row }: { row?: string } = {}) {
 			>
 				{row ? (
 					<>
-						<span>{row}</span>
+						<span className="shrink-0 whitespace-nowrap">{row}</span>
 						<span className="flex min-w-0 items-center gap-2 text-ink-dim">
 							{warnDot}
 							<span className="truncate">{label}</span>
-							<ChevronRightIcon size={12} />
+							<ChevronRightIcon size={12} className="shrink-0" />
 						</span>
 					</>
 				) : (

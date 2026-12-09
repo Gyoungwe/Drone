@@ -8,7 +8,7 @@ import { MemoryConsolidateModal } from "./MemoryConsolidateModal";
 import { MemoryEditor, type MemoryEditorMode } from "./MemoryEditor";
 import { MemoryLayerBar, MemorySourceFilterBar, type MemoryViewMode } from "./MemoryLayerBar";
 import { MemoryBody, MemoryNotice, MemorySection } from "./MemoryLayerSections";
-import { MemoryProposalBanner } from "./MemoryProposalBanner";
+import { usePendingProposalCount } from "./MemoryProposalBanner";
 import { MemorySortBar } from "./MemorySortBar";
 import { loadConsolidationSnapshot, saveConsolidationSnapshot } from "./memory-consolidate";
 import { useMemorySort } from "./memory-sort";
@@ -138,11 +138,53 @@ function MemoryLayerModals({
 	);
 }
 
-export function MemoryLayer({ view }: { view: KnView }) {
+function MemoryLayerContent({
+	view,
+	st,
+	selectedKey,
+}: {
+	view: KnView;
+	st: ReturnType<typeof useMemoryLayerState>;
+	selectedKey: string | null;
+}) {
 	const t = useT();
+	const memory = view.memory;
+	if (st.sourceSearch.activeQuery && st.sourceSearch.results !== null) {
+		return (
+			<MemorySection
+				title={t("memoryPage.v2.memory.sourceResultsTitle", {
+					ref: st.sourceSearch.activeQuery.ref,
+					count: st.sourceSearch.results.length,
+				})}
+				items={st.sourceSearch.results}
+				total={st.sourceSearch.results.length}
+				memory={memory}
+				selectedKey={selectedKey}
+				onSelect={view.selectMemory}
+				onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
+				onPickSource={st.pickSource}
+				action={
+					<button type="button" className="v2-kn-link" onClick={st.clearSource}>
+						{t("memoryPage.v2.memory.sourceClear")}
+					</button>
+				}
+			/>
+		);
+	}
+	return (
+		<MemoryBody
+			view={view}
+			onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
+			onPickSource={st.pickSource}
+		/>
+	);
+}
+
+export function MemoryLayer({ view }: { view: KnView }) {
 	const language = useI18nStore((s) => s.language);
 	const memory = view.memory;
 	const st = useMemoryLayerState(memory);
+	const pendingProposalsCount = usePendingProposalCount(memory.cwd);
 	const allEntries = [...(memory.project ?? []), ...memory.global];
 	const selectedKey = view.inspectedMemory ? entryKey(view.inspectedMemory) : null;
 	const { pendingSourcePick, clearPendingSourcePick } = view;
@@ -160,6 +202,9 @@ export function MemoryLayer({ view }: { view: KnView }) {
 				viewMode={st.viewMode}
 				hasSnapshot={st.hasSnapshot}
 				restoring={st.restoring}
+				pendingProposalsCount={pendingProposalsCount}
+				sideOpen={view.sideOpen}
+				onOpenProposals={view.openSide}
 				onViewMode={st.setViewMode}
 				onConsolidate={() => st.setConsolidateOpen(true)}
 				onRestoreSnapshot={() => void st.restoreSnapshot()}
@@ -177,38 +222,12 @@ export function MemoryLayer({ view }: { view: KnView }) {
 				onClear={st.clearSource}
 			/>
 			<MemoryNotice memory={memory} />
-			<MemoryProposalBanner cwd={memory.cwd} onAccepted={() => memory.page.reload()} />
 			{st.sourceSearch.error && (
 				<p className="v2-kn-memory-error" role="alert">
 					{localizeRuntimeMessage(st.sourceSearch.error, language)}
 				</p>
 			)}
-			{st.sourceSearch.activeQuery && st.sourceSearch.results !== null ? (
-				<MemorySection
-					title={t("memoryPage.v2.memory.sourceResultsTitle", {
-						ref: st.sourceSearch.activeQuery.ref,
-						count: st.sourceSearch.results.length,
-					})}
-					items={st.sourceSearch.results}
-					total={st.sourceSearch.results.length}
-					memory={memory}
-					selectedKey={selectedKey}
-					onSelect={view.selectMemory}
-					onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
-					onPickSource={st.pickSource}
-					action={
-						<button type="button" className="v2-kn-link" onClick={st.clearSource}>
-							{t("memoryPage.v2.memory.sourceClear")}
-						</button>
-					}
-				/>
-			) : (
-				<MemoryBody
-					view={view}
-					onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
-					onPickSource={st.pickSource}
-				/>
-			)}
+			<MemoryLayerContent view={view} st={st} selectedKey={selectedKey} />
 			<MemoryLayerModals memory={memory} st={st} allEntries={allEntries} />
 		</>
 	);

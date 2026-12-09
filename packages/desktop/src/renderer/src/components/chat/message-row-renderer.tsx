@@ -15,6 +15,7 @@ import type { TurnDisplayMeta } from "./turn-meta";
 export interface MessageRowRenderContext {
 	activeSessionId: string | null;
 	showCopyAction: boolean;
+	showForkAction: boolean;
 	turnUsages: readonly (UsageDisplayTotal | undefined)[];
 	turnInspectors: readonly (RunInspectorTurn | undefined)[];
 	turnTimings: readonly TurnTiming[];
@@ -28,6 +29,8 @@ export interface MessageRowRenderContext {
 		usage?: UsageDisplayTotal;
 		running: boolean;
 		replyText?: string;
+		forkEntryId?: string;
+		forkMatchText?: string;
 	}) => React.ReactNode;
 }
 
@@ -82,12 +85,15 @@ function renderMetaGroupRow(
 export function renderChatRow(row: ChatRow, ctx: MessageRowRenderContext): React.ReactNode {
 	if (row.kind === "turnDiff") {
 		const turnIndex = row.timing?.turnIndex ?? row.changes?.turnIndex ?? -1;
+		const forkTarget = turnIndex >= 0 ? ctx.turnMetaByIndex.forkTargets.get(turnIndex) : undefined;
 		return ctx.renderTurnFooter({
 			turnIndex,
 			timing: row.timing,
 			usage: turnIndex >= 0 ? ctx.turnUsages[turnIndex] : undefined,
 			running: row.running,
 			replyText: turnIndex >= 0 ? ctx.turnMetaByIndex.replies.get(turnIndex) : undefined,
+			forkEntryId: forkTarget?.entryId,
+			forkMatchText: forkTarget?.matchText,
 		});
 	}
 	if (row.kind === "metaGroup") {
@@ -117,6 +123,7 @@ export function renderChatRow(row: ChatRow, ctx: MessageRowRenderContext): React
 			metaInGroup={row.metaInGroup}
 			showActions={row.showActions}
 			showCopyAction={ctx.showCopyAction}
+			showForkAction={ctx.showForkAction}
 			streaming={row.streaming}
 			sessionId={ctx.activeSessionId}
 			turnTiming={timing}

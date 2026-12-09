@@ -1,6 +1,10 @@
 import { useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
-import { ActionChip, CountBadge, UnderlineTabs, V2Button } from "../primitives";
+import { isDailyCwd } from "../../lib/daily";
+import { basenameOf } from "../../lib/format";
+import { useKnowledgeStore } from "../../stores/knowledge";
+import { useProjectsStore } from "../../stores/projects";
+import { ActionChip, CountBadge, Select, UnderlineTabs, V2Button } from "../primitives";
 import type { CognitiveLayer } from "./types";
 import type { KnView } from "./use-kn-view";
 
@@ -123,14 +127,45 @@ function SearchIcon() {
 	);
 }
 
-/** 三层切换 + 研究项目（示例）+ 搜索，底部 1px 细线。 */
+function ProjectScopeSelect({ view }: { view: KnView }) {
+	const t = useT();
+	const targetCwd = useKnowledgeStore((s) => s.targetCwd);
+	const addedProjects = useProjectsStore((s) => s.addedProjects);
+	const allSessions = useProjectsStore((s) => s.allSessions);
+	const seen = new Set<string>();
+	const options = [{ value: "", label: t("memoryPage.v2.scopeAll") }];
+	const pushProject = (cwd: string) => {
+		const trimmed = cwd.trim();
+		if (!trimmed || isDailyCwd(trimmed) || seen.has(trimmed)) return;
+		seen.add(trimmed);
+		options.push({ value: trimmed, label: basenameOf(trimmed) || trimmed });
+	};
+	for (const cwd of addedProjects) pushProject(cwd);
+	for (const s of allSessions) if (s.cwd) pushProject(s.cwd);
+	if (targetCwd) pushProject(targetCwd);
+	return (
+		<div data-testid="v2-kn-scope-select">
+			<Select
+				size="sm"
+				label={t("memoryPage.v2.scopeLabel")}
+				value={targetCwd ?? ""}
+				options={options}
+				onChange={(next) =>
+					useKnowledgeStore.getState().setTarget({ cwd: next || null, layer: view.nav.layer })
+				}
+			/>
+		</div>
+	);
+}
+
+/** 三层切换 + 显式项目范围选择 + Vault 指示 + 搜索，底部 1px 细线。 */
 export function LayerToolbar({ view }: { view: KnView }) {
 	const t = useT();
 	return (
 		<div className="v2-kn-toolbar">
 			<div className="v2-kn-row">
 				<LayerTabs view={view} />
-				{/* 知识库 / Wiki 的来源：当前绑定的 Vault（记忆层用当前项目，写在各节标题里） */}
+				<ProjectScopeSelect view={view} />
 				{view.nav.layer !== "memory" && <VaultLabel view={view} />}
 			</div>
 			<div className="v2-kn-search">

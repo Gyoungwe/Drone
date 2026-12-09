@@ -4,7 +4,7 @@ import { useUiStore } from "../../stores/ui";
 import { readRailWidth, useHorizontalResize, writeRailWidth } from "../sidebar-prefs";
 
 export const RIGHT_SIDE_WIDTH_KEY = "drone.v2.rightSideWidth";
-export const DEFAULT_RIGHT_SIDE_WIDTH = 340;
+export const DEFAULT_RIGHT_SIDE_WIDTH = 240;
 export const MIN_RIGHT_SIDE_WIDTH = 240;
 export const MAX_RIGHT_SIDE_WIDTH = 720;
 const MIN_MAIN_WIDTH = 340;

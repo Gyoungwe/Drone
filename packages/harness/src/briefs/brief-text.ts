@@ -62,13 +62,53 @@ export function briefFingerprint(item: BriefInput): string {
 }
 
 const WRAPPED = /^["“「『'‘](.*)["”」』'’]$/su;
+const LINE_PREFIX = /^(?:[#>*•\-–—]+|\d+[.)、])\s*/u;
+const TRAILING_FRAGMENT = /[,，、；;:：([（\-—–]+$/u;
 const HAN = /\p{Script=Han}/gu;
+const SINGLE_HAN = /\p{Script=Han}/u;
 
-/** Model output → brief; anything but one short Chinese line (multi-line, too long, list, heading) is null. */
+function cleanCandidateLine(line: string): string {
+	return line
+		.trim()
+		.replace(WRAPPED, "$1")
+		.trim()
+		.replace(LINE_PREFIX, "")
+		.replace(WRAPPED, "$1")
+		.replaceAll(/\s+/g, " ")
+		.trim();
+}
+
+function trimBriefToBudget(text: string): string {
+	let out = "";
+	let hanCount = 0;
+	for (const ch of text) {
+		const nextHan = hanCount + (SINGLE_HAN.test(ch) ? 1 : 0);
+		if (out.length + ch.length > BRIEF_MAX || nextHan > BRIEF_MAX_HAN) break;
+		out += ch;
+		hanCount = nextHan;
+	}
+	if (out.length < text.length) {
+		const punctIdx = Math.max(out.lastIndexOf("。"), out.lastIndexOf("；"), out.lastIndexOf("，"));
+		if (punctIdx >= 8) out = out.slice(0, punctIdx + (out[punctIdx] === "。" ? 1 : 0));
+	}
+	return out.replace(TRAILING_FRAGMENT, "").trim();
+}
+
+/**
+ * Model output → one-line Chinese brief.
+ * Gently cleans quotes, list/heading prefixes, multi-line chatter, and slight over-length
+ * so valid model summaries persist cleanly instead of looping as `brief-rejected`.
+ */
 export function acceptBrief(raw: string): string | null {
-	const text = raw.trim().replace(WRAPPED, "$1").trim();
-	if (!text || /[\r\n]/.test(text) || /^[#>*-]/.test(text)) return null;
-	if (text.length > BRIEF_MAX) return null;
-	const han = text.match(HAN)?.length ?? 0;
-	return han >= 2 && han <= BRIEF_MAX_HAN ? text : null;
+	const lines = raw.split(/\r?\n/u).map(cleanCandidateLine).filter(Boolean);
+	const candidate = lines.find((line) => (line.match(HAN)?.length ?? 0) >= 2);
+	if (!candidate) return null;
+	const fitted =
+		candidate.length > BRIEF_MAX || (candidate.match(HAN)?.length ?? 0) > BRIEF_MAX_HAN
+			? trimBriefToBudget(candidate)
+			: candidate;
+	const han = fitted.match(HAN)?.length ?? 0;
+	return fitted && !/[\r\n]/.test(fitted) && fitted.length <= BRIEF_MAX && han >= 2 && han <= BRIEF_MAX_HAN
+		? fitted
+		: null;
 }

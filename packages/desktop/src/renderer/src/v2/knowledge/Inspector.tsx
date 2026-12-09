@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { cleanBotText } from "../../components/bots/BotText";
 import { useT } from "../../i18n";
 import { V2Button } from "../primitives";
 import { GroupHead, MemoryQuote, pickAll, TrashButton, WikiChip } from "./KnParts";
 import { MemoryInspectorPane } from "./MemoryInspectorPane";
+import { MemoryProposalBanner } from "./MemoryProposalBanner";
 import type { KbDocument, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
 import { entryKey } from "./use-memory-layer";
@@ -213,26 +215,39 @@ export function InspectorHeader({ view }: { view: KnView }) {
 	);
 }
 
-export function InspectorBody({ view }: { view: KnView }) {
+function MemoryInspectorBody({ view }: { view: KnView }) {
 	const t = useT();
-	if (view.nav.layer === "memory") {
-		const entry = view.inspectedMemory;
-		return (
-			<div className="v2-kn-aside-body">
-				{entry ? (
-					<MemoryInspectorPane
-						key={entryKey(entry)}
-						entry={entry}
-						memory={view.memory}
-						onPickSource={view.pickMemorySource}
-					/>
-				) : (
-					<p className="v2-kn-mem-empty" data-testid="v2-kn-mem-empty">
-						{t("memoryPage.v2.inspector.memoryEmpty")}
-					</p>
-				)}
+	const [proposalCount, setProposalCount] = useState(0);
+	const entry = view.inspectedMemory;
+	return (
+		<div className="v2-kn-aside-body">
+			<div className="v2-kn-insp-proposals" data-testid="v2-kn-inspector-proposals">
+				<MemoryProposalBanner
+					cwd={view.memory.cwd}
+					compact
+					onAccepted={() => view.memory.page.reload()}
+					onCountChange={setProposalCount}
+				/>
 			</div>
-		);
+			{entry ? (
+				<MemoryInspectorPane
+					key={entryKey(entry)}
+					entry={entry}
+					memory={view.memory}
+					onPickSource={view.pickMemorySource}
+				/>
+			) : proposalCount === 0 ? (
+				<p className="v2-kn-mem-empty" data-testid="v2-kn-mem-empty">
+					{t("memoryPage.v2.inspector.memoryEmpty")}
+				</p>
+			) : null}
+		</div>
+	);
+}
+
+export function InspectorBody({ view }: { view: KnView }) {
+	if (view.nav.layer === "memory") {
+		return <MemoryInspectorBody view={view} />;
 	}
 	const { inspectedDoc: doc, inspectedWiki: wiki } = view.derived;
 	return (

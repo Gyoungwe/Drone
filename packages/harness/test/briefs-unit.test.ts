@@ -116,7 +116,7 @@ describe("resource briefs: availability, corruption and the index", () => {
 		if (result.status !== "ok") throw new Error("expected ok");
 		expect(result.results).toHaveLength(BRIEF_BATCH);
 		expect(result.results.map((r) => r.error ?? r.brief?.zh)).toEqual([
-			"brief-rejected",
+			"第一行",
 			"brief-rejected",
 			"单细胞数据分析",
 			"provider offline",
@@ -134,10 +134,13 @@ describe("resource briefs: availability, corruption and the index", () => {
 		expect(await readFile(path, "utf8")).toBe("{ not json");
 	});
 
-	it("accepts one plain Chinese sentence only", () => {
+	it("gently cleans quotes, prefixes, multi-line chatter, and over-length output while rejecting non-Chinese", () => {
 		expect(acceptBrief("「检索 PubMed 文献并整理引用」")).toBe("检索 PubMed 文献并整理引用");
-		expect(acceptBrief("长".repeat(41))).toBeNull();
-		expect(acceptBrief("# 标题")).toBeNull();
+		expect(acceptBrief("长".repeat(41))).toBe("长".repeat(40));
+		expect(acceptBrief("# 标题")).toBe("标题");
+		expect(acceptBrief("- 用于单细胞分析\n附加解释")).toBe("用于单细胞分析");
+		expect(acceptBrief("English only summary")).toBeNull();
+		expect(acceptBrief("仅")).toBeNull();
 	});
 
 	it("feeds the index: a stored brief wins over the first sentence; a fill marks the index dirty", async () => {

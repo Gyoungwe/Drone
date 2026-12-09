@@ -144,6 +144,13 @@ export const enBotsV2 = {
 		memoryFailed: "Memory action failed",
 		soulOpen: "SOUL.md instructions",
 		memoryDocOpen: "MEMORY.md durable memory",
+		openedParentSession: "Child session unavailable; opened parent session instead",
+		runOpenFailed: "Failed to open run session",
+		runDetailTask: "Task",
+		runDetailSummary: "Summary",
+		runDetailError: "Error",
+		runDetailCwd: "Directory",
+		runDetailNoSession: "No standalone session recorded for this run",
 	},
 	doc: {
 		back: "← Back",

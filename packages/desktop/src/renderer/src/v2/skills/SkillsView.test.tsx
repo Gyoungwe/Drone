@@ -132,6 +132,7 @@ beforeEach(() => {
 	useSettingsStore.setState({ skills: [skill("alpha"), skill("beta")], refresh: async () => undefined });
 	useCatalogStore.setState({ configuredPackages: [], refreshConfiguredPackages: async () => undefined });
 	useBotsStore.setState(useBotsStore.getInitialState());
+	useBriefStore.getState().resetAttempts();
 	useBriefStore.setState({ briefs: {}, progress: null });
 });
 afterEach(() => {

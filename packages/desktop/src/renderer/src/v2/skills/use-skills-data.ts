@@ -67,34 +67,34 @@ async function readLive(cwd: string | null): Promise<{ next: LiveState; error: s
 	return { next, error };
 }
 
-/**
- * 技能与连接页的数据：技能（设置 store）、技能源、MCP 配置与状态、连接器状态、已装插件（目录 store）与 bot 名册。
- * 都复用现有 store / 宿主调用，不另存一份。
- */
-export function useSkillsData() {
-	const cwd = useSessionsStore((s) => s.cwd);
-	const skills = useSettingsStore((s) => s.skills);
-	const configured = useCatalogStore((s) => s.configuredPackages);
-	const [live, setLive] = useState<LiveState>(EMPTY);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
-	const knownMcpServersRef = useRef<Set<string>>(new Set());
-
+function useFocusAutoRefresh(refresh: () => Promise<void>) {
 	useEffect(() => {
-		knownMcpServersRef.current = new Set((live.mcpConfig?.servers ?? []).map((s) => s.name));
-	}, [live.mcpConfig]);
+		if (typeof window === "undefined") return undefined;
+		let lastAutoRefreshAt = 0;
+		const triggerAutoRefresh = () => {
+			const now = Date.now();
+			if (now - lastAutoRefreshAt < 2_000) return;
+			lastAutoRefreshAt = now;
+			void refresh();
+		};
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "visible") triggerAutoRefresh();
+		};
+		window.addEventListener("focus", triggerAutoRefresh);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			window.removeEventListener("focus", triggerAutoRefresh);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
+	}, [refresh]);
+}
 
-	const refresh = useCallback(async () => {
-		setLoading(true);
-		void useSettingsStore.getState().refresh();
-		void useCatalogStore.getState().refreshConfiguredPackages();
-		void useBotsStore.getState().load(cwd);
-		const { next, error: failure } = await readLive(cwd);
-		setLive(next);
-		setError(failure);
-		setLoading(false);
-	}, [cwd]);
-
+function useMcpLiveSync(
+	cwd: string | null,
+	refresh: () => Promise<void>,
+	knownMcpServersRef: React.RefObject<Set<string>>,
+	setLive: React.Dispatch<React.SetStateAction<LiveState>>,
+) {
 	useEffect(() => {
 		let cancelled = false;
 		let configTimer: ReturnType<typeof setTimeout> | undefined;
@@ -145,7 +145,52 @@ export function useSkillsData() {
 			if (configTimer !== undefined) clearTimeout(configTimer);
 			unsubscribe();
 		};
-	}, [cwd, refresh]);
+	}, [cwd, refresh, knownMcpServersRef, setLive]);
+}
+
+/**
+ * 技能与连接页的数据：技能（设置 store）、技能源、MCP 配置与状态、连接器状态、已装插件（目录 store）与 bot 名册。
+ * 都复用现有 store / 宿主调用，不另存一份。
+ */
+export function useSkillsData() {
+	const cwd = useSessionsStore((s) => s.cwd);
+	const skills = useSettingsStore((s) => s.skills);
+	const configured = useCatalogStore((s) => s.configuredPackages);
+	const [live, setLive] = useState<LiveState>(EMPTY);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState<string | null>(null);
+	const knownMcpServersRef = useRef<Set<string>>(new Set());
+
+	useEffect(() => {
+		knownMcpServersRef.current = new Set((live.mcpConfig?.servers ?? []).map((s) => s.name));
+	}, [live.mcpConfig]);
+
+	const refresh = useCallback(async () => {
+		setLoading(true);
+		const livePromise = readLive(cwd).then((liveResult) => {
+			setLive(liveResult.next);
+			setError(liveResult.error);
+		});
+		await Promise.all([
+			useSettingsStore
+				.getState()
+				.refresh()
+				.catch(() => undefined),
+			useCatalogStore
+				.getState()
+				.refreshConfiguredPackages()
+				.catch(() => undefined),
+			useBotsStore
+				.getState()
+				.load(cwd)
+				.catch(() => undefined),
+			livePromise,
+		]);
+		setLoading(false);
+	}, [cwd]);
+
+	useFocusAutoRefresh(refresh);
+	useMcpLiveSync(cwd, refresh, knownMcpServersRef, setLive);
 
 	const sources = useMemo<CapSources>(() => ({ ...live, skills, configured }), [live, skills, configured]);
 	return { cwd, sources, loading, error, refresh };

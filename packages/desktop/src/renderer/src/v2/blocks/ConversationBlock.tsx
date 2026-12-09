@@ -21,6 +21,7 @@ import { useConversationRun, useWaitingTitle } from "../conversation/use-convers
 import { V2TurnFooter } from "../conversation/V2TurnFooter";
 import { WithheldNote } from "../conversation/WithheldNote";
 import { withheldKind } from "../conversation/withheld";
+import { StatusChip } from "../primitives";
 import { askTrashConfirm } from "../product-confirms";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
@@ -112,6 +113,61 @@ function ConversationHeader({
 	);
 }
 
+function hasCurrentTurnOutput(
+	messages: readonly UIMessage[],
+	streaming: ReturnType<typeof selectTranscript>["streaming"],
+): boolean {
+	if (
+		streaming &&
+		(streaming.text.trim().length > 0 ||
+			streaming.thinking.trim().length > 0 ||
+			streaming.tools.length > 0 ||
+			streaming.subagentRuns.length > 0 ||
+			Boolean(streaming.progress))
+	) {
+		return true;
+	}
+	let startIdx = 0;
+	for (let i = messages.length - 1; i >= 0; i -= 1) {
+		if (messages[i]?.kind === "user") {
+			startIdx = i + 1;
+			break;
+		}
+	}
+	for (let i = startIdx; i < messages.length; i += 1) {
+		const msg = messages[i];
+		if (!msg) continue;
+		if (msg.kind === "subagent") return true;
+		if (
+			msg.kind === "assistant" &&
+			(msg.text.trim().length > 0 ||
+				msg.thinking.trim().length > 0 ||
+				msg.tools.length > 0 ||
+				Boolean(msg.progress) ||
+				Boolean(msg.route) ||
+				Boolean(msg.contextRecall))
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function PreparingHint({ visible }: { visible: boolean }) {
+	const t = useT();
+	if (!visible) return null;
+	return (
+		<div
+			className="mx-auto flex w-full max-w-[var(--v2-convo-max-w,1040px)] items-center px-4 pt-1 pb-2"
+			role="status"
+			aria-live="polite"
+			data-testid="v2-preparing-hint"
+		>
+			<StatusChip tone="working">{t("message.v2.headline.preparing")}</StatusChip>
+		</div>
+	);
+}
+
 /**
  * V2 会话页：挂在统一 WorkbenchShell 下，中央对话区含助手单行头、2px 流光进度与步骤摘要、
  * 出版物排版、交付产物卡片/清单切换与底部状态行；右栏为无标题统一单栏（Task + 文件 + 上下文），
@@ -122,12 +178,19 @@ export function ConversationBlock() {
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const cwd = useSessionsStore((s) => s.cwd);
 	const model = useSessionsStore((s) => s.currentModel);
-	const messages = useTranscriptStore((s) => selectTranscript(s, sessionId).messages);
-	const pendingMessages = useTranscriptStore((s) => selectTranscript(s, sessionId).pendingMessages);
+	const { messages, pendingMessages, agentActive, streaming } = useTranscriptStore((s) =>
+		selectTranscript(s, sessionId),
+	);
 	const { run, segment } = useConversationRun(sessionId);
 	const waitingTitle = useWaitingTitle(sessionId);
 	const panel = useSyncPanelState(sessionId);
-	const state = run?.state ?? "done";
+	const showPreparingHint =
+		agentActive && run?.state !== "running" && !hasCurrentTurnOutput(messages, streaming);
+	const state = showPreparingHint
+		? waitingTitle
+			? "waiting"
+			: "running"
+		: (run?.state ?? (agentActive || streaming !== null ? "running" : "done"));
 	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
 
 	const renderProcess = (row: ProcessSegment) => {
@@ -135,16 +198,26 @@ export function ConversationBlock() {
 		return (
 			<>
 				<ProcessBlock run={derived} onInspect={panel.openPanel} />
-				{derived.artifacts.length > 0 && (
-					<DeliverablesSection
-						files={derived.artifacts}
-						sessionId={sessionId}
-						confirmTrash={askTrashConfirm}
-					/>
-				)}
+				{derived.artifacts.length > 0 && renderDeliveries(derived.artifacts, sessionId)}
 			</>
 		);
 	};
+
+	const renderTurnFooter = (info: Omit<Parameters<typeof V2TurnFooter>[0], "onOpenContext">) => {
+		const biosafetyMatch = !info.running ? detectBiosafetyFallback(messages, info.replyText) : null;
+		return (
+			<>
+				{biosafetyMatch && <BiosafetyFallbackBanner match={biosafetyMatch} />}
+				<V2TurnFooter {...info} onOpenContext={panel.openPanel} />
+			</>
+		);
+	};
+
+	const sideHeader = panel.preview ? (
+		<PreviewPaneHeader target={panel.preview} onBack={panel.clearPreview} />
+	) : (
+		<span className="v2-sync-aside-label">{t("message.v2.panel.title")}</span>
+	);
 
 	return (
 		<WorkbenchShell
@@ -153,13 +226,7 @@ export function ConversationBlock() {
 			header={<ConversationHeader state={state} projectLabel={projectLabel} modelId={model?.modelId} />}
 			sideOpen={panel.open}
 			onSideOpenChange={panel.setOpen}
-			sideHeader={
-				panel.preview ? (
-					<PreviewPaneHeader target={panel.preview} onBack={panel.clearPreview} />
-				) : (
-					<span className="v2-sync-aside-label">{t("message.v2.panel.title")}</span>
-				)
-			}
+			sideHeader={sideHeader}
 			side={<SidePaneContent run={run} />}
 		>
 			<div className="v2-convo-main">
@@ -168,30 +235,18 @@ export function ConversationBlock() {
 						renderProcess={renderProcess}
 						renderMessage={renderWithheld}
 						renderDeliveries={renderDeliveries}
-						renderTurnFooter={(info) => {
-							const biosafetyMatch = !info.running ? detectBiosafetyFallback(messages, info.replyText) : null;
-							return (
-								<>
-									{biosafetyMatch && <BiosafetyFallbackBanner match={biosafetyMatch} />}
-									<V2TurnFooter
-										timing={info.timing}
-										usage={info.usage}
-										running={info.running}
-										replyText={info.replyText}
-										onOpenContext={panel.openPanel}
-									/>
-								</>
-							);
-						}}
+						renderTurnFooter={renderTurnFooter}
 						confirmTrash={askTrashConfirm}
 						showCopyAction={false}
+						showForkAction={false}
 					/>
 				</div>
+				<PreparingHint visible={showPreparingHint} />
 				<div className="v2-convo-foot">
 					<SteeringBubble items={pendingMessages} />
 					<ResearchComposer submitLabel={t("composer.send")} />
 					<SessionMeadow
-						progress={run?.progress ?? 1}
+						progress={showPreparingHint ? 0.15 : (run?.progress ?? (state === "running" ? 0.15 : 1))}
 						state={state}
 						labels={meadowLabels(run, t, useI18nStore.getState().language)}
 					/>

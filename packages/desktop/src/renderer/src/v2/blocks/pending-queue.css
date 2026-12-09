@@ -134,7 +134,7 @@
 /* 运行中 steer 高光「引导中」气泡（位于消息流与输入框之间，不计入新用户轮） */
 .v2-steer-bubble {
 	width: 100%;
-	max-width: 760px;
+	max-width: var(--v2-convo-max-w, 1040px);
 	margin: var(--space-2) auto 0;
 	padding: var(--space-2) var(--space-3);
 	border: 1px solid color-mix(in srgb, var(--color-accent, var(--color-ink)) 35%, var(--color-border-strong));

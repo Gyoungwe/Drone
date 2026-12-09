@@ -9,6 +9,9 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 		"Raw papers and data settle into a Wiki concept network; once confirmed, the ant distills them into actionable research memory",
 	layer: { knowledge: "Knowledge base", wiki: "Wiki network", memory: "Memory" },
 	layersLabel: "Knowledge layers",
+	scopeLabel: "Project scope",
+	scopeAll: "All / Global",
+	pendingProposalsBtn: "Pending proposals",
 	vault: {
 		ready: "“{label}” · {count} notes",
 		readyProject: "“{label}” · project {project} · {count} notes",

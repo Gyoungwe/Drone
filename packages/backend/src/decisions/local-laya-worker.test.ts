@@ -293,7 +293,7 @@ describe("createLocalLayaRunner with mocked ORT session", () => {
 		expect(createdCalls).toHaveLength(1);
 		expect(createdCalls[0]?.path).toBe(join(modelDir, "laya.fp16.onnx"));
 		expect(createdCalls[0]?.opts.executionProviders).toEqual(["cpu"]);
-		expect(createdCalls[0]?.opts.intraOpNumThreads).toBe(8);
+		expect(createdCalls[0]?.opts.intraOpNumThreads).toBe(4);
 		expect(createdCalls[0]?.opts.interOpNumThreads).toBe(1);
 		expect(createdCalls[0]?.opts.enableCpuMemArena).toBe(false);
 		expect(createdCalls[0]?.opts.extra).toEqual({ session: { intra_op: { allow_spinning: "0" } } });

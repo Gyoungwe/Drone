@@ -5,6 +5,13 @@ import type { SessionTraces } from "./traces";
 
 const log = createLogger("backend");
 
+const ABORT_ERROR_RE = /\bAbortError\b|This operation was aborted|\baborted\b/i;
+
+function isAbortExtensionError(error: unknown): boolean {
+	const text = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? "");
+	return ABORT_ERROR_RE.test(text);
+}
+
 /** Observe optional hook failures without changing the SDK's non-fatal event semantics. */
 export function createSessionExtensionDiagnostics(
 	session: AgentSession,
@@ -16,6 +23,10 @@ export function createSessionExtensionDiagnostics(
 			event: failure.event,
 			error: sanitizeProviderError(failure.error),
 		};
+		if (isAbortExtensionError(failure.error)) {
+			log.debug("extension hook aborted", session.sessionId, diagnostic);
+			return;
+		}
 		log.error("extension hook failed", session.sessionId, diagnostic);
 		traces.recordCustom(session.sessionId, "extension_error", diagnostic);
 	};

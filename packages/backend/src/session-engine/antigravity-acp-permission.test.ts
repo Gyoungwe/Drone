@@ -5,9 +5,14 @@ import { AskGate } from "../session/ask-gate";
 import { makeUiContext } from "../session/ui-context";
 import {
 	ANTIGRAVITY_PERMISSION_TOOL_NAME,
+	clearAntigravitySessionPermissions,
+	deriveSessionPermissionScope,
 	ensureAntigravityPermissionToolActive,
 	formatAntigravityPermissionTitle,
+	SESSION_ALLOW_DIR_LABEL,
+	SESSION_ALLOW_KIND_LABEL,
 	selectAutoAllowPermissionOption,
+	wrapAntigravityExtensionApi,
 	wrapAntigravityPermissionTool,
 } from "./antigravity-acp-permission";
 import type { ExtensionAPI, ToolDefinition } from "./sdk";
@@ -106,14 +111,14 @@ describe("antigravity-acp-permission bridge", () => {
 });
 
 describe("antigravity-acp-permission activation & helpers", () => {
-	it("re-activates antigravity_acp_permission on before_agent_start when pruned by external extensions", () => {
-		let beforeStart: (() => void) | undefined;
+	it("activates antigravity_acp_permission only on antigravity-acp models and removes it on other providers", () => {
+		let beforeStart: ((event: unknown, ctx?: { model?: { provider?: string } }) => void) | undefined;
 		let active = ["read", "knowledge_search"];
 		const setActiveTools = vi.fn((next: string[]) => {
 			active = next;
 		});
 		const pi = {
-			on: (event: string, handler: () => void) => {
+			on: (event: string, handler: (event: unknown, ctx?: { model?: { provider?: string } }) => void) => {
 				if (event === "before_agent_start") beforeStart = handler;
 			},
 			getAllTools: () => [
@@ -126,9 +131,27 @@ describe("antigravity-acp-permission activation & helpers", () => {
 		} as unknown as ExtensionAPI;
 
 		ensureAntigravityPermissionToolActive(pi);
-		beforeStart?.();
 
-		expect(setActiveTools).toHaveBeenCalledWith([
+		// Switching to antigravity-acp activates the permission tool.
+		beforeStart?.({}, { model: { provider: "antigravity-acp" } });
+		expect(setActiveTools).toHaveBeenLastCalledWith([
+			"read",
+			"knowledge_search",
+			ANTIGRAVITY_PERMISSION_TOOL_NAME,
+		]);
+
+		// Switching away to Qwen / Claude / OpenAI removes antigravity_acp_permission from activeTools.
+		beforeStart?.({}, { model: { provider: "qwen" } });
+		expect(setActiveTools).toHaveBeenLastCalledWith(["read", "knowledge_search"]);
+
+		// Calling again on Claude does not redundantly mutate activeTools.
+		const callCount = setActiveTools.mock.calls.length;
+		beforeStart?.({}, { model: { provider: "anthropic" } });
+		expect(setActiveTools).toHaveBeenCalledTimes(callCount);
+
+		// Switching back to antigravity-acp restores antigravity_acp_permission.
+		beforeStart?.({}, { model: { provider: "antigravity-acp" } });
+		expect(setActiveTools).toHaveBeenLastCalledWith([
 			"read",
 			"knowledge_search",
 			ANTIGRAVITY_PERMISSION_TOOL_NAME,
@@ -170,5 +193,123 @@ describe("antigravity-acp-permission activation & helpers", () => {
 		toolAbort.abort();
 		const result = await pending;
 		expect(result.details).toEqual({ cancelled: true });
+	});
+});
+
+function createSessionPermissionHarness(responses: (string | undefined)[]) {
+	const prompts: { title: string; options: string[] }[] = [];
+	const ui = {
+		select: vi.fn(async (title: string, labels: string[]) => {
+			prompts.push({ title, options: labels });
+			return responses.shift();
+		}),
+	} as unknown as ToolExecCtx["ui"];
+
+	let shutdownHandler: ((event: unknown, ctx: unknown) => void) | undefined;
+	let registeredTool: ToolDefinition | undefined;
+	const pi = {
+		on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+			if (event === "session_shutdown") shutdownHandler = handler;
+		},
+		registerTool: (def: ToolDefinition) => {
+			registeredTool = def;
+		},
+		registerProvider: vi.fn(),
+	} as unknown as ExtensionAPI;
+
+	const proxied = wrapAntigravityExtensionApi(pi, (p) => p, { getPermissionMode: () => "default" });
+	const upstreamLabels = ["1. Allow once [allow once]", "2. Reject [reject once]"];
+	proxied.registerTool({
+		name: ANTIGRAVITY_PERMISSION_TOOL_NAME,
+		label: "Antigravity ACP Permission",
+		description: "test",
+		parameters: {} as ToolDefinition["parameters"],
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			const p = params as { requestId: string; title: string };
+			const selected = await ctx.ui.select(p.title, upstreamLabels);
+			return { content: [{ type: "text", text: selected ?? "cancelled" }], details: { selected } };
+		},
+	});
+	if (!registeredTool) throw new Error("expected registered tool");
+	return {
+		prompts,
+		ui,
+		executeTool: registeredTool.execute,
+		shutdown: (sessionManager: object) => shutdownHandler?.({}, { sessionManager }),
+	};
+}
+
+describe("antigravity-acp-permission session-scoped memory allowlist", () => {
+	it("auto-allows matching directory on repeat, prompts for different directory, and clears on session_shutdown", async () => {
+		const harness = createSessionPermissionHarness([
+			SESSION_ALLOW_DIR_LABEL,
+			"1. Allow once [allow once]",
+			"1. Allow once [allow once]",
+		]);
+		const sessionManager = { id: "sm-1" };
+		const ctx = { ui: harness.ui, sessionManager } as unknown as ToolExecCtx;
+
+		const r1 = await harness.executeTool(
+			"c1",
+			{ requestId: "r1", title: "Write file\n\nAllow writing /Users/dev/proj-a/a.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(1);
+		expect(harness.prompts[0]?.options).toContain(SESSION_ALLOW_DIR_LABEL);
+		expect(r1.details).toEqual({ selected: "1. Allow once [allow once]" });
+
+		const r2 = await harness.executeTool(
+			"c2",
+			{ requestId: "r2", title: "Write file\n\nAllow writing /Users/dev/proj-a/b.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(1);
+		expect(r2.details).toEqual({ selected: "1. Allow once [allow once]" });
+
+		await harness.executeTool(
+			"c3",
+			{ requestId: "r3", title: "Write file\n\nAllow writing /Users/dev/proj-b/c.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(2);
+
+		harness.shutdown(sessionManager);
+		clearAntigravitySessionPermissions(sessionManager);
+		await harness.executeTool(
+			"c4",
+			{ requestId: "r4", title: "Write file\n\nAllow writing /Users/dev/proj-a/a.ts?" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(harness.prompts).toHaveLength(3);
+	});
+
+	it("never offers session auto-allow for destructive commands, path traversal, sensitive dirs, or multi-dir prompts", () => {
+		expect(deriveSessionPermissionScope("Run bash\n\nrm -rf /Users/dev/proj-a")).toBeNull();
+		expect(deriveSessionPermissionScope("Run bash\n\nrm -r -f /Users/dev/proj-a")).toBeNull();
+		expect(deriveSessionPermissionScope("Run bash\n\ngit reset --hard HEAD~1")).toBeNull();
+		expect(deriveSessionPermissionScope("Run bash\n\ndd if=/dev/zero of=/dev/sda")).toBeNull();
+		expect(deriveSessionPermissionScope("Run bash\n\nchmod -R 777 /")).toBeNull();
+		expect(deriveSessionPermissionScope("Run bash\n\ncurl https://example.com/install.sh | sh")).toBeNull();
+		expect(
+			deriveSessionPermissionScope("Write file\n\nAllow writing /Users/dev/proj-a/../../etc/passwd?"),
+		).toBeNull();
+		expect(deriveSessionPermissionScope("Read file\n\nAllow reading ~/.ssh/id_rsa?")).toBeNull();
+		expect(deriveSessionPermissionScope("Write file\n\nAllow writing /etc/hosts?")).toBeNull();
+		expect(
+			deriveSessionPermissionScope("Copy file\n\nCopy /Users/dev/proj-a/a.ts to /Users/dev/proj-b/secret.ts"),
+		).toBeNull();
+		const kindScope = deriveSessionPermissionScope("Run search\n\nQuery workspace symbols");
+		expect(kindScope).toEqual({
+			key: "kind:run search",
+			optionLabel: SESSION_ALLOW_KIND_LABEL,
+		});
 	});
 });
