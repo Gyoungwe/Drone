@@ -24,13 +24,30 @@ export type BoolClassifier = (
 	questions: Readonly<
 		Record<string, { type: "bool"; instructions: string; criteria: { true: string; false: string } }>
 	>,
+	timeoutMs?: number,
 ) => Promise<Record<string, { value: boolean; confidence: number }> | undefined>;
+
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T | undefined> {
+	if (timeoutMs === undefined) return promise;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), Math.max(1, timeoutMs));
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
 
 export async function collectCoarseCandidates(
 	pi: ExtensionAPI,
 	branch: readonly unknown[],
 	query: string,
 	flags: { needVault: boolean; needSessionRecall: boolean; needTemporal: boolean },
+	timeoutMs?: number,
 ): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean }> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
@@ -56,11 +73,15 @@ export async function collectCoarseCandidates(
 		// Candidate provider errors degrade cleanly to branch-only recall.
 	}
 	if (pending.length > 0) {
+		const effectiveTimeout =
+			timeoutMs !== undefined
+				? Math.max(1, Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs))
+				: CANDIDATES_TIMEOUT_MS;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		await Promise.race([
 			Promise.allSettled(pending),
 			new Promise<void>((resolve) => {
-				timer = setTimeout(resolve, CANDIDATES_TIMEOUT_MS);
+				timer = setTimeout(resolve, effectiveTimeout);
 			}),
 		]);
 		if (timer) clearTimeout(timer);
@@ -90,6 +111,7 @@ export async function rerankCandidates(
 	enabled: boolean,
 	requestText: string,
 	candidates: readonly RecallCandidateItem[],
+	timeoutMs?: number,
 ): Promise<{
 	traceId?: string;
 	selected: RecallCandidateItem[];
@@ -108,8 +130,11 @@ export async function rerankCandidates(
 	const candidateSlots = buildCandidateSlotMap(included);
 	const scrubbedReq = doubleScrubRecall(requestText, 600);
 	const startedAt = Date.now();
-	const verdicts = await classify({ request: scrubbedReq, candidates: candidatesText }, questions).catch(
-		() => undefined,
+	const verdicts = await raceWithTimeout(
+		classify({ request: scrubbedReq, candidates: candidatesText }, questions, timeoutMs).catch(
+			() => undefined,
+		),
+		timeoutMs,
 	);
 	const latencyMs = Date.now() - startedAt;
 	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_RERANK_THRESHOLD);

@@ -129,6 +129,7 @@ export const enMessage: typeof zhMessage = {
 		},
 		headline: {
 			running: "Planning the route…",
+			preparing: "Preparing context and connecting to model…",
 			done: "This turn is complete",
 			waiting: "Waiting for your confirmation",
 		},

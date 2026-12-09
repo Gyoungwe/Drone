@@ -11,7 +11,12 @@ import { DOMAIN_IDS, DOMAINS } from "../src/router/domains.ts";
 import type { CapabilityEntry } from "../src/router/entries.ts";
 import { expandDomains } from "../src/router/expand.ts";
 import { namedSkills, ruleHint } from "../src/router/hint.ts";
-import { LOCAL_RECALL_TIMEOUT_MS, RECALL_TIMEOUT_MS, runPreTurnRecall } from "../src/router/recall-hooks.ts";
+import {
+	LOCAL_RECALL_TIMEOUT_MS,
+	PRE_TURN_RECALL_BUDGET_MS,
+	RECALL_TIMEOUT_MS,
+	runPreTurnRecall,
+} from "../src/router/recall-hooks.ts";
 import {
 	DOMAIN_TOKEN_BUDGET,
 	directoryDescription,
@@ -357,7 +362,8 @@ describe("P1-9: local Laya recall timeout budget", () => {
 				[],
 			);
 			expect(timeoutSpy).toHaveBeenCalledWith(LOCAL_RECALL_TIMEOUT_MS);
-			expect(LOCAL_RECALL_TIMEOUT_MS).toBeGreaterThan(RECALL_TIMEOUT_MS);
+			expect(LOCAL_RECALL_TIMEOUT_MS).toBeLessThanOrEqual(PRE_TURN_RECALL_BUDGET_MS);
+			expect(LOCAL_RECALL_TIMEOUT_MS).toBeLessThan(RECALL_TIMEOUT_MS);
 
 			timeoutSpy.mockClear();
 			await runPreTurnRecall(
@@ -368,7 +374,9 @@ describe("P1-9: local Laya recall timeout budget", () => {
 				[],
 				[],
 			);
-			expect(timeoutSpy).toHaveBeenCalledWith(RECALL_TIMEOUT_MS);
+			const hostedTimeout = timeoutSpy.mock.calls[0]?.[0] ?? 0;
+			expect(hostedTimeout).toBeGreaterThan(0);
+			expect(hostedTimeout).toBeLessThanOrEqual(PRE_TURN_RECALL_BUDGET_MS);
 		} finally {
 			timeoutSpy.mockRestore();
 		}

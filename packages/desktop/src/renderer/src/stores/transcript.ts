@@ -13,116 +13,29 @@ import {
 } from "@drone/shared";
 import { create } from "zustand";
 import { emitTurnSettled } from "../lib/turn-settled";
+import { extractTodosFromEvent, extractTodosFromMessages } from "./transcript-todo-extract";
 
-const TODO_TOOL_NAMES = new Set(["todo", "write_todos", "todo_write", "task_plan"]);
+const OPTIMISTIC_USER_PREFIX = "opt-user-";
 
-function normalizeTodoStatus(raw: unknown, doneFlag?: unknown): TodoItem["status"] {
-	if (typeof raw === "string") {
-		const lower = raw.trim().toLowerCase();
-		if (lower === "completed" || lower === "done" || lower === "finished") return "completed";
-		if (lower === "in_progress" || lower === "active" || lower === "running" || lower === "doing") {
-			return "in_progress";
-		}
-	}
-	if (doneFlag === true) return "completed";
-	return "pending";
-}
-
-function parseTodoItem(raw: unknown): TodoItem | null {
-	if (typeof raw === "string") {
-		const content = raw.trim();
-		return content ? { content, status: "pending" } : null;
-	}
-	if (!raw || typeof raw !== "object") return null;
-	const rec = raw as Record<string, unknown>;
-	const textCandidate = rec.content ?? rec.title ?? rec.text ?? rec.label ?? rec.name;
-	if (typeof textCandidate !== "string" || !textCandidate.trim()) return null;
-	return {
-		content: textCandidate.trim(),
-		status: normalizeTodoStatus(rec.status, rec.done ?? rec.completed),
-	};
-}
-
-function parseTodoArray(list: unknown): TodoItem[] | null {
-	if (!Array.isArray(list)) return null;
-	const items: TodoItem[] = [];
-	for (const entry of list) {
-		const parsed = parseTodoItem(entry);
-		if (parsed) items.push(parsed);
-	}
-	if (list.length > 0 && items.length === 0) return null;
-	return items;
-}
-
-/** 从 todo / write_todos / todo_write / task_plan 的参数或 details 中提取任务列表 */
-function extractTodosFromPayload(payload: unknown): TodoItem[] | null {
-	if (Array.isArray(payload)) return parseTodoArray(payload);
-	if (!payload || typeof payload !== "object") return null;
-	const rec = payload as Record<string, unknown>;
-	for (const key of ["todos", "items", "tasks", "milestones"] as const) {
-		if (Array.isArray(rec[key])) return parseTodoArray(rec[key]);
-	}
-	if (rec.task && typeof rec.task === "object") {
-		const nested = rec.task as Record<string, unknown>;
-		if (Array.isArray(nested.milestones)) return parseTodoArray(nested.milestones);
-		if (Array.isArray(nested.todos)) return parseTodoArray(nested.todos);
-	}
-	return null;
-}
-
-function isTodoToolName(name: unknown): boolean {
-	return typeof name === "string" && TODO_TOOL_NAMES.has(name.trim().toLowerCase());
-}
-
-/** 实时流事件中乐观提取任务列表（含 toolcall_end / tool_execution_start / update / end） */
-function extractTodosFromEvent(event: SessionEvent): TodoItem[] | null {
-	const raw = event as Record<string, unknown>;
-	if (event.type === "message_update") {
-		const ame = raw.assistantMessageEvent as Record<string, unknown> | undefined;
-		if (ame?.type === "toolcall_end") {
-			const tc = ame.toolCall as Record<string, unknown> | undefined;
-			if (isTodoToolName(tc?.name)) return extractTodosFromPayload(tc?.arguments);
-		}
-		return null;
-	}
-	if (
-		event.type !== "tool_execution_start" &&
-		event.type !== "tool_execution_update" &&
-		event.type !== "tool_execution_end"
-	) {
-		return null;
-	}
-	if (!isTodoToolName(raw.toolName)) return null;
-	if (event.type === "tool_execution_end" && raw.isError === true) return null;
-	const result = (raw.result ?? raw.partialResult) as Record<string, unknown> | undefined;
-	return (
-		extractTodosFromPayload(result?.details) ??
-		extractTodosFromPayload(result) ??
-		extractTodosFromPayload(raw.args ?? raw.arguments)
+/** 后端真实 user message_start 到达时，原地替换最早匹配的乐观用户消息，避免重复气泡。 */
+function reconcileOptimisticUser(prev: readonly UIMessage[], next: UIMessage[]): UIMessage[] {
+	if (next.length !== prev.length + 1) return next;
+	const added = next.at(-1);
+	if (added?.kind !== "user") return next;
+	const exactIdx = prev.findIndex(
+		(m) =>
+			m.kind === "user" &&
+			m.id.startsWith(OPTIMISTIC_USER_PREFIX) &&
+			(m.text === added.text || m.text === added.sourceText),
 	);
-}
-
-/** 从历史消息流的最后一次任务工具调用回填 todos（后端 getTodos 返回空时的双保险） */
-function extractTodosFromMessages(messages: readonly UIMessage[]): TodoItem[] | null {
-	for (let i = messages.length - 1; i >= 0; i -= 1) {
-		const msg = messages[i];
-		if (msg?.kind !== "assistant") continue;
-		for (let j = msg.tools.length - 1; j >= 0; j -= 1) {
-			const tool = msg.tools[j];
-			if (!tool || tool.state === "error" || !isTodoToolName(tool.name)) continue;
-			const fromDetails = extractTodosFromPayload(tool.details);
-			if (fromDetails !== null) return fromDetails;
-			if (tool.args) {
-				try {
-					const fromArgs = extractTodosFromPayload(JSON.parse(tool.args));
-					if (fromArgs !== null) return fromArgs;
-				} catch {
-					// 非 JSON 参数摘要跳过
-				}
-			}
-		}
-	}
-	return null;
+	const idx =
+		exactIdx >= 0
+			? exactIdx
+			: prev.findIndex((m) => m.kind === "user" && m.id.startsWith(OPTIMISTIC_USER_PREFIX));
+	if (idx < 0) return next;
+	const merged = [...prev];
+	merged[idx] = added;
+	return merged;
 }
 
 export type { UIMessage, UIToolCall };
@@ -142,6 +55,15 @@ interface TranscriptStore {
 	applyEvent: (sessionId: string, event: SessionEvent, opts?: { isActiveViewing?: boolean }) => void;
 	/** 乐观置 agent 运行状态（发送消息后立即置 true，失败/结束后置 false 修正） */
 	markAgentActive: (sessionId: string, active: boolean) => void;
+	/** 发送普通消息前立即写入乐观用户消息并置 agentActive，消除主画布空窗 */
+	appendOptimisticUserMessage: (
+		sessionId: string,
+		clientMessageId: string,
+		text: string,
+		images: import("@drone/shared").ImageInput[],
+	) => void;
+	/** prompt() 失败或被拒绝时回滚对应乐观用户消息，并按需复位 agentActive */
+	rollbackOptimisticUserMessage: (sessionId: string, clientMessageId: string, revertActive?: boolean) => void;
 	/** 清除完成未读标记（切到该会话/回到 chat 视图时调用） */
 	markCompletionSeen: (sessionId: string) => void;
 	addPermission: (sessionId: string, req: PermissionRequest) => void;
@@ -167,8 +89,12 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 			const current = state.bySession[sessionId];
 			const prev = current ?? emptyTranscript();
 			const reduced = reduceEvent(prev, event);
+			const reconciled =
+				event.type === "message_start"
+					? { ...reduced, messages: reconcileOptimisticUser(prev.messages, reduced.messages) }
+					: reduced;
 			const optimisticTodos = extractTodosFromEvent(event);
-			const next = optimisticTodos !== null ? { ...reduced, todos: optimisticTodos } : reduced;
+			const next = optimisticTodos !== null ? { ...reconciled, todos: optimisticTodos } : reconciled;
 			// 完成未读：agentActive true→false 且当时未被查看 → 置标记；重新开工 → 清除
 			let unseenCompletion = prev.unseenCompletion;
 			if (next.agentActive) unseenCompletion = false;
@@ -197,11 +123,50 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 			return {
 				bySession: {
 					...state.bySession,
-					// 乐观开工同时清未读；失败回滚 false 不算"完成"，不动未读标记
 					[sessionId]: {
 						...base,
 						agentActive: active,
 						unseenCompletion: active ? false : base.unseenCompletion,
+					},
+				},
+			};
+		});
+	},
+	appendOptimisticUserMessage: (sessionId, clientMessageId, text, images) => {
+		set((state) => {
+			const base = state.bySession[sessionId] ?? { ...emptyTranscript(), pendingPermissions: [] };
+			const id = `${OPTIMISTIC_USER_PREFIX}${clientMessageId}`;
+			if (base.messages.some((m) => m.id === id)) return state;
+			const optimistic: UIMessage = { kind: "user", id, text, images: [...images], timestamp: Date.now() };
+			return {
+				bySession: {
+					...state.bySession,
+					[sessionId]: {
+						...base,
+						messages: [...base.messages, optimistic],
+						agentActive: true,
+						unseenCompletion: false,
+						phase: base.phase === "idle" ? "streaming" : base.phase,
+					},
+				},
+			};
+		});
+	},
+	rollbackOptimisticUserMessage: (sessionId, clientMessageId, revertActive = true) => {
+		set((state) => {
+			const current = state.bySession[sessionId];
+			if (!current) return state;
+			const id = `${OPTIMISTIC_USER_PREFIX}${clientMessageId}`;
+			const messages = current.messages.filter((m) => m.id !== id);
+			const shouldRevert = revertActive && !current.streaming;
+			return {
+				bySession: {
+					...state.bySession,
+					[sessionId]: {
+						...current,
+						messages,
+						agentActive: shouldRevert ? false : current.agentActive,
+						phase: shouldRevert ? "idle" : current.phase,
 					},
 				},
 			};

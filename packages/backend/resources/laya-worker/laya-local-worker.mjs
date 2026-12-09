@@ -27,11 +27,16 @@ import {
 } from "./laya-protocol.mjs";
 
 const DEFAULT_ONNX_FILE = "laya.fp16.onnx";
-const MAX_CPU_THREADS = 8;
+const MAX_CPU_THREADS = 4;
 
-function resolveDefaultThreads() {
-	const count = Array.isArray(os.cpus()) ? os.cpus().length : 1;
-	return Math.min(Math.max(1, count), MAX_CPU_THREADS);
+export function resolveDefaultThreads() {
+	const cpus =
+		typeof os.availableParallelism === "function"
+			? os.availableParallelism()
+			: Array.isArray(os.cpus())
+				? os.cpus().length
+				: 1;
+	return Math.min(MAX_CPU_THREADS, Math.max(1, cpus >> 1 || 1));
 }
 
 export function loadOrtModule(runtimeDir) {
@@ -191,7 +196,18 @@ export async function createLocalLayaRunner(options) {
 	const loadMs = Math.round((performance.now() - t0) * 10) / 10;
 	const ctx = { ort, session, cfg, ids, encode };
 
-	const predictBatch = (states, questions) => runBatchInference(ctx, states, questions);
+	let inferenceChain = Promise.resolve();
+	const predictBatch = (states, questions) => {
+		const task = inferenceChain.then(
+			() => runBatchInference(ctx, states, questions),
+			() => runBatchInference(ctx, states, questions),
+		);
+		inferenceChain = task.then(
+			() => undefined,
+			() => undefined,
+		);
+		return task;
+	};
 	const predict = async (state, questions) => {
 		const rerank = detectRecallRerank(state, questions);
 		if (rerank) {
@@ -221,19 +237,28 @@ function sendIpc(payload) {
 	if (typeof process.send === "function" && process.connected) process.send(payload);
 }
 
-async function handleIpcMessage(runner, msg, state) {
+export async function handleIpcMessage(runner, msg, state, reply = sendIpc) {
 	if (!msg || typeof msg !== "object") return;
 	const { id, type, payload } = msg;
-	if (type === "ping") return sendIpc({ id, ok: true, result: { pid: process.pid, ready: true } });
+	if (type === "ping") return reply({ id, ok: true, result: { pid: process.pid, ready: true } });
 	if (type === "shutdown") return state.shutdown(id);
-	if (type !== "predict") return sendIpc({ id, ok: false, error: `Unknown message type: ${String(type)}` });
-	if (state.shuttingDown) return sendIpc({ id, ok: false, error: "Laya worker shutting down" });
+	if (type !== "predict") return reply({ id, ok: false, error: `Unknown message type: ${String(type)}` });
+	if (state.shuttingDown) return reply({ id, ok: false, error: "Laya worker shutting down" });
 	state.inFlight += 1;
+	const prev = state.predictChain ?? Promise.resolve();
+	const run = prev.then(
+		() => runner.predict(payload?.state, payload?.questions),
+		() => runner.predict(payload?.state, payload?.questions),
+	);
+	state.predictChain = run.then(
+		() => undefined,
+		() => undefined,
+	);
 	try {
-		const result = await runner.predict(payload?.state, payload?.questions);
-		sendIpc({ id, ok: true, result });
+		const result = await run;
+		reply({ id, ok: true, result });
 	} catch (error) {
-		sendIpc({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+		reply({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
 	} finally {
 		state.inFlight -= 1;
 		if (state.inFlight === 0) state.notifyIdle();
@@ -265,6 +290,7 @@ async function runIpcWorker() {
 	const state = {
 		inFlight: 0,
 		shuttingDown: false,
+		predictChain: Promise.resolve(),
 		notifyIdle: () => {
 			while (idleWaiters.length) idleWaiters.pop()();
 		},

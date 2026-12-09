@@ -128,6 +128,7 @@ export const zhMessage = {
 		},
 		headline: {
 			running: "正在规划执行路径…",
+			preparing: "正在准备上下文并连接模型…",
 			done: "本轮已完成",
 			waiting: "等你确认后继续",
 		},

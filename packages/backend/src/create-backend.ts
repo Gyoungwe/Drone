@@ -163,6 +163,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		agentDir: () => getAgentDir(),
 		...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
 	});
+	const layaWarmupTimer = setTimeout(() => {
+		void localLaya.warmupIfInstalled().catch(() => undefined);
+	}, 1500);
+	layaWarmupTimer.unref();
 	runtime.registerDisposable?.({ dispose: () => memory.close() });
 	const sessions = new SessionService({
 		...options,
@@ -296,6 +300,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			},
 		}),
 		dispose: async () => {
+			clearTimeout(layaWarmupTimer);
 			disposeWaits();
 			detachInquiryComputeEvents();
 			await sessions.dispose();

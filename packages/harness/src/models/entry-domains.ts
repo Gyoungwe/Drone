@@ -64,6 +64,13 @@ export interface JevEntryDomainsResult {
 	readonly answers: Map<string, JevAnswer>;
 	/** 本轮存在待分类条目调用分类器失败或返回无效结果，调用方不得把分类器版本锁存为已完成。 */
 	readonly degraded: boolean;
+	/** 尚未命中缓存的条目（cacheOnly 模式下由后台异步补全）。 */
+	readonly missing?: readonly CapabilityEntry[];
+}
+
+export interface JevEntryDomainsOptions {
+	/** 仅读取本地缓存，不阻塞等待远程/本地 ONNX 分类；未命中条目通过 `missing` 返回供后台补全。 */
+	readonly cacheOnly?: boolean;
 }
 
 /**
@@ -74,6 +81,7 @@ export async function jevEntryDomainsWithStatus(
 	jev: JevAccess,
 	entries: readonly CapabilityEntry[],
 	agentDir: string,
+	options?: JevEntryDomainsOptions,
 ): Promise<JevEntryDomainsResult> {
 	const file = jevCacheFile(agentDir);
 	const cache = await readCache(file);
@@ -84,6 +92,13 @@ export async function jevEntryDomainsWithStatus(
 		const cached = cache.answers[cacheKey];
 		if (cached) found.set(entry.key, cached);
 		else missing.push({ entry, cacheKey });
+	}
+	if (options?.cacheOnly) {
+		return {
+			answers: found,
+			degraded: missing.length > 0,
+			missing: missing.map((item) => item.entry),
+		};
 	}
 	const asked = await mapPool(missing, JEV_CONCURRENCY, async ({ entry, cacheKey }) => {
 		const answer = await jev.classify(entryState(entry), ENTRY_QUESTION);
