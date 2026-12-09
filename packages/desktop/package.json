@@ -28,7 +28,7 @@
 		"@earendil-works/pi-ai": "1.8.0",
 		"@earendil-works/pi-coding-agent": "1.8.0",
 		"electron-updater": "^6.8.11",
-		"pi-antigravity-acp-provider": "0.1.23",
+		"pi-antigravity-acp-provider": "0.1.26",
 		"ws": "^8.23.1"
 	},
 	"devDependencies": {

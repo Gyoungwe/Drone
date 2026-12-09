@@ -162,6 +162,7 @@ describe("createCoreUpdateClient staging", () => {
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
 			fetchImpl,
+			releaseApiUrl: RELEASE_API,
 			publicKeys: { v1: bundle.publicKeyPem },
 			nowMs: FIXED_NOW_MS,
 			getAutoRestartEnabled: () => true,
@@ -192,6 +193,7 @@ describe("createCoreUpdateClient shell fallback", () => {
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bundle, {
 				tarHandler: () => {
 					tarFetched();
@@ -231,6 +233,7 @@ describe("createCoreUpdateClient security & policy rejections", () => {
 				shellVersion: "0.39.1",
 				coreVersion: "0.39.1",
 				shellAbi: "electron-45-abi-143-ssh2-1.17.0",
+				releaseApiUrl: RELEASE_API,
 				fetchImpl: makeReleaseFetch(bundle, opts),
 				publicKeys: { v1: bundle.publicKeyPem },
 				nowMs: FIXED_NOW_MS,
@@ -258,6 +261,7 @@ describe("createCoreUpdateClient SSRF & size cap", () => {
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bundle, {
 				tarHandler: () =>
 					new Response(null, { status: 302, headers: { location: "https://evil.example.com/pwn.tgz" } }),
@@ -273,6 +277,7 @@ describe("createCoreUpdateClient SSRF & size cap", () => {
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bundle, {
 				tarHandler: () =>
 					new Response(null, { status: 302, headers: { location: "https://github.com:8443/pwn.tgz" } }),
@@ -288,6 +293,7 @@ describe("createCoreUpdateClient SSRF & size cap", () => {
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bundle, {
 				tarHandler: () =>
 					new Response(null, { status: 302, headers: { location: "https://user:pass@github.com/pwn.tgz" } }),
@@ -308,6 +314,7 @@ describe("createCoreUpdateClient SSRF & size cap", () => {
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bigBundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bigBundle),
 			publicKeys: { v1: bigBundle.publicKeyPem },
 			nowMs: FIXED_NOW_MS,
@@ -324,6 +331,7 @@ describe("createCoreUpdateClient fallback & autoRestartCoreUpdate=false", () => 
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: "electron-45-abi-143-ssh2-1.17.0",
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeMockFetch({
 				[RELEASE_API]: () =>
 					new Response(
@@ -342,6 +350,7 @@ describe("createCoreUpdateClient fallback & autoRestartCoreUpdate=false", () => 
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bundle),
 			publicKeys: { v1: bundle.publicKeyPem },
 			nowMs: FIXED_NOW_MS,
@@ -357,6 +366,7 @@ describe("createCoreUpdateClient fallback & autoRestartCoreUpdate=false", () => 
 			shellVersion: "0.39.1",
 			coreVersion: "0.39.1",
 			shellAbi: bundle.manifest.shellAbi,
+			releaseApiUrl: RELEASE_API,
 			fetchImpl: makeReleaseFetch(bundle),
 			publicKeys: { v1: bundle.publicKeyPem },
 			nowMs: FIXED_NOW_MS,

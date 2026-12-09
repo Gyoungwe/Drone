@@ -129,6 +129,33 @@ describe("packaged unpacked antigravity-acp jiti resolution", () => {
 	});
 });
 
+describe("hot-update slot antigravity-acp resolution", () => {
+	it("preserves physical hot-update slot node_modules directory when resolved from a slot", async () => {
+		const slotRoot = await mkdtemp(join(tmpdir(), "drone-slot-acp-"));
+		try {
+			const slotPkgDir = join(
+				slotRoot,
+				"slots",
+				"0.39.4-abcd1234",
+				"node_modules",
+				"pi-antigravity-acp-provider",
+			);
+			await mkdir(slotPkgDir, { recursive: true });
+			await cp(resolveAntigravityPackageDir(), slotPkgDir, {
+				recursive: true,
+				filter: (src) => !src.includes(`${join("pi-antigravity-acp-provider", "node_modules")}`),
+			});
+			const pkgJsonPath = join(slotPkgDir, "package.json");
+			const resolvedDir = resolveAntigravityPackageDir(() => pkgJsonPath);
+			expect(resolvedDir).toBe(slotPkgDir);
+			const pkg = JSON.parse(await readFile(pkgJsonPath, "utf8")) as { version?: string };
+			expect(pkg.version).toBe("0.1.26");
+		} finally {
+			await rm(slotRoot, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("antigravity-acp startup fault isolation", () => {
 	it("logs error to both main log and console and still resolves a usable ModelRuntime when registerAntigravityAcpProvider throws", async () => {
 		const boom = new Error("simulated antigravity-acp registration failure");

@@ -181,7 +181,7 @@ it("creates agy 1.5-safe default config and downgrades yolo to default when loca
 	ensureAntigravityAcpConfig(agentDir, true);
 	expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
 		permissions: "default",
-		runtimeUpdates: "manual",
+		runtimeUpdates: "automatic",
 	});
 
 	await writeFile(
