@@ -8,7 +8,7 @@ export type CognitiveLayer = "knowledge" | "wiki" | "memory";
 export type WikiSubView = "graph" | "index";
 export type KbFileExt = "PDF" | "H5AD" | "CSV" | "MD";
 export type KbCategory = KbFileExt | "all";
-export type WikiCategory =
+export type BuiltinWikiCategory =
 	| "wiki"
 	| "paper"
 	| "method"
@@ -20,6 +20,7 @@ export type WikiCategory =
 	| "journal"
 	| "inbox"
 	| "other";
+export type WikiCategory = string;
 export type WikiFilter = "all" | WikiCategory;
 export type WikiNodeTier = "hub" | "satellite";
 export type WikiNodeTone = "ok" | "accent" | "warn";

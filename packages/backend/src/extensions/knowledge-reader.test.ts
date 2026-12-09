@@ -130,6 +130,52 @@ describe("KnowledgeReader Mode B forwarding", () => {
 	});
 });
 
+describe("KnowledgeReader dynamic categories forwarding", () => {
+	it("forwards categories query and all 5 category* write actions to pi-knowledge:categories", async () => {
+		const { instance, request } = reader((topic, p) => ({
+			v: 1,
+			result: { topic, query: p.query, action: p.action, input: p.input, cwd: p.cwd },
+		}));
+		expect(await instance.query("categories", { revision: 3 }, "/work/p")).toEqual({
+			topic: "pi-knowledge:read",
+			query: "categories",
+			action: undefined,
+			input: { revision: 3 },
+			cwd: resolve("/work/p"),
+		});
+		const cases = [
+			["categoryCreate", "create", { expectedRevision: 0, label: "临床队列", aliases: ["cohort"] }],
+			["categoryRename", "rename", { expectedRevision: 1, id: "cohort", label: "队列" }],
+			[
+				"categoryMerge",
+				"merge",
+				{ expectedRevision: 2, sourceId: "cohort", targetId: "dataset", rewriteNotes: false },
+			],
+			["categoryDelete", "delete", { expectedRevision: 3, id: "cohort" }],
+			["categoryPromote", "promote", { expectedRevision: 4, id: "biobank", label: "生物样本" }],
+		] as const;
+		for (const [action, mapped, input] of cases) {
+			expect(await instance.act(action, input, "/work/p")).toEqual({
+				topic: "pi-knowledge:categories",
+				query: undefined,
+				action: mapped,
+				input,
+				cwd: resolve("/work/p"),
+			});
+		}
+		expect(request).toHaveBeenCalledTimes(6);
+	});
+
+	it("propagates category collision errors from pi-knowledge:categories", async () => {
+		const { instance } = reader(() => {
+			throw new Error('token "论文" matches built-in category "paper"');
+		});
+		await expect(instance.act("categoryCreate", { expectedRevision: 0, label: "论文" })).rejects.toThrow(
+			/matches built-in category "paper"/,
+		);
+	});
+});
+
 describe("KnowledgeReader skeleton & lifecycle", () => {
 	it("previews and Create-Only initializes navigation skeleton without overwriting existing files", async () => {
 		const vaultDir = await mkdtemp(join(tmpdir(), "drone-kb-skel-"));

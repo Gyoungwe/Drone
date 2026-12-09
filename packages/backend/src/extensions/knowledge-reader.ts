@@ -9,6 +9,14 @@ import { initKnowledgeSkeleton } from "./knowledge-skeleton";
 const READ_TOPIC = "pi-knowledge:read";
 const TIDY_TOPIC = "pi-knowledge:tidy";
 const REVIEW_TOPIC = "pi-knowledge:review";
+const CATEGORIES_TOPIC = "pi-knowledge:categories";
+const CATEGORY_ACTION_MAP: Partial<Record<KnowledgeAction, string>> = {
+	categoryCreate: "create",
+	categoryRename: "rename",
+	categoryMerge: "merge",
+	categoryDelete: "delete",
+	categoryPromote: "promote",
+};
 /** Tidy plans are always scoped to a project cwd by knowledge_tidy_plan; align reads/writes when cwd is omitted. */
 const TIDY_READ_QUERIES = new Set<KnowledgeReadQuery>(["tidyPlans", "tidyFiles", "tidyHistory"]);
 
@@ -91,6 +99,10 @@ export class KnowledgeReader {
 		}
 		if (action === "modeBPlan" || action === "modeBApply" || action === "modeBUndo") {
 			return this.requestTopic(host, TIDY_TOPIC, action, input, fallbackCwd);
+		}
+		const categoryAction = CATEGORY_ACTION_MAP[action];
+		if (categoryAction) {
+			return this.requestTopic(host, CATEGORIES_TOPIC, categoryAction, input, normalizedCwd);
 		}
 		const reviewAction = action === "reviewApply" ? "apply" : action === "reviewReject" ? "reject" : "undo";
 		return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, normalizedCwd);

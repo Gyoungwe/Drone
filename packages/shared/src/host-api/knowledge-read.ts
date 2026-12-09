@@ -14,6 +14,7 @@ export const KnowledgeReadQuerySchema = Type.Union([
 	Type.Literal("readNote"),
 	Type.Literal("links"),
 	Type.Literal("graph"),
+	Type.Literal("categories"),
 	Type.Literal("jobs"),
 	Type.Literal("recentByCategory"),
 	Type.Literal("reviews"),
@@ -49,6 +50,11 @@ export const KnowledgeActionSchema = Type.Union([
 	Type.Literal("reviewApply"),
 	Type.Literal("reviewReject"),
 	Type.Literal("reviewUndo"),
+	Type.Literal("categoryCreate"),
+	Type.Literal("categoryRename"),
+	Type.Literal("categoryMerge"),
+	Type.Literal("categoryDelete"),
+	Type.Literal("categoryPromote"),
 	Type.Literal("resetHost"),
 ]);
 export type KnowledgeAction = Static<typeof KnowledgeActionSchema>;
@@ -90,7 +96,7 @@ export interface VaultOverviewView {
 }
 
 export interface VaultGraphView {
-	nodes: Array<{ path: string; title: string; kind: string; degree: number }>;
+	nodes: Array<{ path: string; title: string; kind: string; category?: string; degree: number }>;
 	edges: Array<{ source: string; target: string }>;
 	totalNotes: number;
 }
@@ -379,3 +385,5 @@ export interface KnowledgeReadApi {
 	knowledgeRead(request: KnowledgeReadRequest): Promise<unknown>;
 	knowledgeAct(request: KnowledgeActionRequest): Promise<unknown>;
 }
+
+export type * from "./knowledge-categories";

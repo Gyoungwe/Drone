@@ -1,5 +1,6 @@
 import type {
 	KnowledgeReadRequest,
+	VaultCategoriesResultView,
 	VaultGraphView,
 	VaultNoteReadView,
 	VaultOverviewView,
@@ -25,11 +26,15 @@ export type VaultStatus =
 
 export interface VaultSource {
 	status: VaultStatus;
+	/** Vault 动态分类注册表与自动发现结果（`pi-knowledge:read` `categories`）。 */
+	categoriesState: VaultCategoriesResultView | null;
+	/** 当前绑定的 Vault revision（分类写入操作透传校验用）。 */
+	bindingRevision: number | null;
 	/** 后端 FTS 全文检索命中结果；null 表示未启用搜索或降级到本地筛选。 */
 	searchHits: readonly VaultSearchHitView[] | null;
 	/** 读一篇笔记并挂到对应资料上（阅读器用）。 */
 	readNote: (path: string) => void;
-	/** 刷新 Vault 索引与列表（移入回收站后调用）。 */
+	/** 刷新 Vault 索引与列表（移入回收站或分类变更后调用）。 */
 	refresh: () => void;
 	/** 懒解析 Vault 根目录（供 PDF 预览与移入回收站使用）。 */
 	resolveVaultRoot: () => Promise<string | null>;
@@ -61,18 +66,29 @@ function read<T>(cwd: string | null, query: KnowledgeReadRequest["query"], input
 	}) as Promise<T>;
 }
 
-async function loadVault(
-	cwd: string | null,
-): Promise<{ status: VaultStatus; data: KbData; revision: number | null; vaultRoot: string | null }> {
+async function loadVault(cwd: string | null): Promise<{
+	status: VaultStatus;
+	data: KbData;
+	categoriesState: VaultCategoriesResultView | null;
+	revision: number | null;
+	vaultRoot: string | null;
+}> {
 	const overview = await read<VaultOverviewView>(cwd, "overview");
 	if (!overview.binding)
-		return { status: { kind: "unconfigured" }, data: EMPTY_DATA, revision: null, vaultRoot: null };
+		return {
+			status: { kind: "unconfigured" },
+			data: EMPTY_DATA,
+			categoriesState: null,
+			revision: null,
+			vaultRoot: null,
+		};
 	const revision = overview.binding.revision;
 	const vaultRoot =
 		extractRootPath(overview.binding) ?? extractRootPath(overview) ?? (await resolveConfiguredVaultRoot());
-	const [graph, recent] = await Promise.all([
+	const [graph, recent, categoriesState] = await Promise.all([
 		read<VaultGraphView>(cwd, "graph", { revision, limit: GRAPH_LIMIT }),
 		read<VaultRecentView>(cwd, "recentByCategory", { revision, limit: RECENT_LIMIT }),
+		read<VaultCategoriesResultView>(cwd, "categories", { revision }).catch(() => null),
 	]);
 	const status: VaultStatus = {
 		kind: "ready",
@@ -81,7 +97,7 @@ async function loadVault(
 		noteCount: overview.index?.noteCount ?? graph.totalNotes,
 		vaultRoot,
 	};
-	return { status, data: vaultData(overview, graph, recent), revision, vaultRoot };
+	return { status, data: vaultData(overview, graph, recent), categoriesState, revision, vaultRoot };
 }
 
 function useVaultFtsSearch(
@@ -129,17 +145,16 @@ function useVaultFtsSearch(
 	return searchHits;
 }
 
-export function useVaultData(
+function useVaultLoader(
+	cwd: string | null,
+	generation: number,
 	setData: Dispatch<SetStateAction<KbData>>,
-	searchQuery = "",
-	layer: CognitiveLayer = "knowledge",
-): VaultSource {
-	const cwd = useKnowledgeStore((s) => s.targetCwd) || null;
-	const [status, setStatus] = useState<VaultStatus>({ kind: "loading" });
-	const [generation, setGeneration] = useState(0);
-	const revision = useRef<number | null>(null);
-	const rootRef = useRef<string | null>(null);
-	const searchHits = useVaultFtsSearch(cwd, searchQuery, layer, status.kind === "ready", revision);
+	revision: { current: number | null },
+	rootRef: { current: string | null },
+	setStatus: Dispatch<SetStateAction<VaultStatus>>,
+) {
+	const [categoriesState, setCategoriesState] = useState<VaultCategoriesResultView | null>(null);
+	const [bindingRevision, setBindingRevision] = useState<number | null>(null);
 
 	useEffect(() => {
 		let live = true;
@@ -150,11 +165,17 @@ export function useVaultData(
 				if (!live) return;
 				revision.current = loaded.revision;
 				rootRef.current = loaded.vaultRoot;
+				setBindingRevision(loaded.revision);
+				setCategoriesState(loaded.categoriesState);
 				setData(loaded.data);
 				setStatus(loaded.status);
 			},
 			(error: unknown) => {
 				if (!live) return;
+				revision.current = null;
+				rootRef.current = null;
+				setBindingRevision(null);
+				setCategoriesState(null);
 				setData(EMPTY_DATA);
 				setStatus({ kind: "error", message: message(error) });
 			},
@@ -162,7 +183,30 @@ export function useVaultData(
 		return () => {
 			live = false;
 		};
-	}, [cwd, generation, setData]);
+	}, [cwd, generation, revision, rootRef, setData, setStatus]);
+
+	return { categoriesState, bindingRevision };
+}
+
+export function useVaultData(
+	setData: Dispatch<SetStateAction<KbData>>,
+	searchQuery = "",
+	layer: CognitiveLayer = "knowledge",
+): VaultSource {
+	const cwd = useKnowledgeStore((s) => s.targetCwd) || null;
+	const [status, setStatus] = useState<VaultStatus>({ kind: "loading" });
+	const [generation, setGeneration] = useState(0);
+	const revision = useRef<number | null>(null);
+	const rootRef = useRef<string | null>(null);
+	const { categoriesState, bindingRevision } = useVaultLoader(
+		cwd,
+		generation,
+		setData,
+		revision,
+		rootRef,
+		setStatus,
+	);
+	const searchHits = useVaultFtsSearch(cwd, searchQuery, layer, status.kind === "ready", revision);
 
 	const refresh = useCallback(() => setGeneration((n) => n + 1), []);
 
@@ -212,5 +256,5 @@ export function useVaultData(
 		[cwd, setData],
 	);
 
-	return { status, searchHits, readNote, refresh, resolveVaultRoot };
+	return { status, categoriesState, bindingRevision, searchHits, readNote, refresh, resolveVaultRoot };
 }

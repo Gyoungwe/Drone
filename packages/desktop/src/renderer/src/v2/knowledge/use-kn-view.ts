@@ -1,5 +1,5 @@
-import type { MemoryEntryView, MemorySource } from "@drone/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MemoryEntryView, MemorySource, VaultCategoriesResultView } from "@drone/shared";
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
@@ -17,6 +17,7 @@ import {
 	switchLayer,
 } from "./kn-actions";
 import { addNode, createLink, radialFocus, toggleLinkMode, togglePhysics, zoomBy } from "./kn-graph-actions";
+import { BUILTIN_WIKI_CATEGORY_SET, classifyWikiNode } from "./knowledge-categories";
 import type { CognitiveLayer, GraphCamera, KbData, KbDocument, WikiNode } from "./types";
 import { type GraphPhysics, useGraphPhysics } from "./use-graph-physics";
 import { type KnDerived, type NavPatch, type NavState, useKnDerived, useKnState } from "./use-kn-state";
@@ -46,7 +47,7 @@ export interface KnActions {
 	zoomBy: (factor: number) => void;
 }
 
-export type VaultModalKind = "bind" | "tidy" | "post-bind" | "deep-tidy" | null;
+export type VaultModalKind = "bind" | "tidy" | "post-bind" | "deep-tidy" | "categories" | null;
 
 export interface KnView {
 	data: KbData;
@@ -74,6 +75,10 @@ export interface KnView {
 	clearPendingSourcePick: () => void;
 	/** 知识库 / Wiki 的数据来源状态（pi-knowledge 读话题） */
 	vault: VaultStatus;
+	/** Vault 动态分类注册表与自动发现状态 */
+	categoriesState?: VaultCategoriesResultView | null;
+	/** 当前绑定的 Vault revision */
+	bindingRevision?: number | null;
 	/** 绑定/整理弹窗状态 */
 	vaultModal: VaultModalKind;
 	setVaultModal: (modal: VaultModalKind) => void;
@@ -237,6 +242,41 @@ function useMemoryInspection(nav: NavState, patch: (p: NavPatch) => void, memory
 	};
 }
 
+function useValidWikiCatGuard(
+	ready: boolean,
+	wikiCat: string,
+	nodes: readonly WikiNode[],
+	categoriesState: VaultCategoriesResultView | null,
+	patch: (p: NavPatch) => void,
+) {
+	useEffect(() => {
+		if (!ready || wikiCat === "all" || wikiCat === "other" || BUILTIN_WIKI_CATEGORY_SET.has(wikiCat)) return;
+		const inRegistry =
+			(categoriesState?.categories ?? []).some((c) => c.id === wikiCat) ||
+			(categoriesState?.discovered ?? []).some((c) => c.id === wikiCat);
+		const inNodes = nodes.some((n) => (n.category ?? classifyWikiNode(n)) === wikiCat);
+		if (!inRegistry && !inNodes) patch({ wikiCat: "all", wikiExpandAll: false });
+	}, [ready, wikiCat, nodes, categoriesState, patch]);
+}
+
+function usePendingKnowledgeNote(
+	ready: boolean,
+	setData: Dispatch<SetStateAction<KbData>>,
+	patch: (p: NavPatch) => void,
+	readNote: (path: string) => void,
+) {
+	const pending = useKnowledgeStore((s) => s.note);
+	useEffect(() => {
+		if (!ready || !pending) return;
+		const note = useKnowledgeStore.getState().takeNote();
+		if (!note) return;
+		const stub = docFromNote({ path: note, title: note, kind: "note" }, false);
+		setData((d) => (d.docs.some((doc) => doc.id === note) ? d : { ...d, docs: [stub, ...d.docs] }));
+		patch({ selectedDocId: note, readingDocId: note, layer: "knowledge", linkMode: false });
+		readNote(note);
+	}, [ready, pending, setData, patch, readNote]);
+}
+
 export function useKnView(initialLayer: CognitiveLayer): KnView {
 	const t = useT();
 	const { data, setData, nav, patch } = useKnState(initialLayer);
@@ -276,20 +316,10 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 	};
 	const modals = useVaultModalControls();
 	const memInspect = useMemoryInspection(nav, patch, memory);
-	const pending = useKnowledgeStore((s) => s.note);
 	const ready = source.status.kind === "ready";
-	const { readNote } = source;
 	const pendingBadgeCount = usePendingBadgeCount(ready, memory.cwd, modals.vaultModal !== null);
-	// 对话里点的 knowledge:// 链接：Vault 读好后在阅读器里打开那篇笔记
-	useEffect(() => {
-		if (!ready || !pending) return;
-		const note = useKnowledgeStore.getState().takeNote();
-		if (!note) return;
-		const stub = docFromNote({ path: note, title: note, kind: "note" }, false);
-		setData((d) => (d.docs.some((doc) => doc.id === note) ? d : { ...d, docs: [stub, ...d.docs] }));
-		patch({ selectedDocId: note, readingDocId: note, layer: "knowledge", linkMode: false });
-		readNote(note);
-	}, [ready, pending, setData, patch, readNote]);
+	useValidWikiCatGuard(ready, nav.wikiCat, data.nodes, source.categoriesState, patch);
+	usePendingKnowledgeNote(ready, setData, patch, source.readNote);
 	return {
 		data,
 		nav,
@@ -302,6 +332,8 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		memory,
 		...memInspect,
 		vault: source.status,
+		categoriesState: source.categoriesState,
+		bindingRevision: source.bindingRevision,
 		...modals,
 		pendingBadgeCount,
 		refreshVault: source.refresh,

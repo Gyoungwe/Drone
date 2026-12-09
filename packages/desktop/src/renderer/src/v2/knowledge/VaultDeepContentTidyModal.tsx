@@ -1,4 +1,4 @@
-import type { DecisionModelSettings } from "@drone/shared";
+import type { DecisionModelSettings, VaultCategoryView } from "@drone/shared";
 import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
@@ -20,6 +20,7 @@ import type { KbDocument } from "./types";
 
 export interface VaultDeepContentTidyModalProps {
 	docs: readonly KbDocument[];
+	categories?: readonly VaultCategoryView[];
 	cwd: string | null;
 	onClose: () => void;
 }
@@ -96,6 +97,7 @@ function DeepTidyDialogFooter(props: {
 
 function useDeepTidyState(
 	docs: VaultDeepContentTidyModalProps["docs"],
+	categories: VaultDeepContentTidyModalProps["categories"],
 	cwd: string | null,
 	isEn: boolean,
 	onClose: () => void,
@@ -133,6 +135,7 @@ function useDeepTidyState(
 				goals,
 				estimate,
 				clusters,
+				categories,
 				decisionEngine,
 				isEn,
 			});
@@ -168,9 +171,14 @@ function useDeepTidyState(
 }
 
 /** 深度内容整理弹窗：评估 Token 规模、Jev 聚类预检与 SOP 派发（统一 EditorialModal）。 */
-export function VaultDeepContentTidyModal({ docs, cwd, onClose }: VaultDeepContentTidyModalProps) {
+export function VaultDeepContentTidyModal({
+	docs,
+	categories,
+	cwd,
+	onClose,
+}: VaultDeepContentTidyModalProps) {
 	const isEn = useI18nStore((s) => s.language === "en");
-	const s = useDeepTidyState(docs, cwd, isEn, onClose);
+	const s = useDeepTidyState(docs, categories, cwd, isEn, onClose);
 	return (
 		<EditorialModal
 			open

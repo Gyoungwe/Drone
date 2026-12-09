@@ -1,59 +1,99 @@
+import type { VaultCategoriesResultView } from "@drone/shared";
 import { type ReactNode, useMemo } from "react";
 import { useT } from "../../i18n";
 import { CountBadge, FilterPillGroup, MetaTag, StatusChip, V2Button } from "../primitives";
 import { TrashButton } from "./KnParts";
-import { ALL_WIKI_CATEGORIES, buildWikiFilterOrder, classifyWikiNode } from "./knowledge-categories";
+import {
+	BUILTIN_WIKI_CATEGORY_SET,
+	buildWikiFilterOrder,
+	classifyWikiNode,
+	indexVaultCategories,
+	KNOWLEDGE_CATEGORIES,
+	resolveCategoryDisplayLabel,
+} from "./knowledge-categories";
 import type { WikiCategory, WikiFilter, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
 
 /**
- * Wiki 统一 10 大分类筛选条（对齐 `drone-note/1`：综述与概念 / 文献 / 方法 / 工具 / 数据集 / 灵感 / 课题 / 计算批次 / 日记 / 待整理，
- * 兜底 `other` 仅在计数 > 0 时显示）与原生 `<details>` 可折叠分组目录。
+ * Wiki 动态分类筛选条（`all` → 10 类内置种子 → 已固化自定义类 → 自动发现类 → `other`）
+ * 与原生 `<details>` 可折叠分组目录。
  */
 
 function categoryOf(node: WikiNode): WikiCategory {
 	return node.category ?? classifyWikiNode(node);
 }
 
-function summarizeWikiNodes(nodes: readonly WikiNode[]) {
-	const counts: Record<WikiFilter, number> = {
-		all: nodes.length,
-		wiki: 0,
-		paper: 0,
-		method: 0,
-		software: 0,
-		dataset: 0,
-		idea: 0,
-		project: 0,
-		run: 0,
-		journal: 0,
-		inbox: 0,
-		other: 0,
-	};
+function summarizeWikiNodes(
+	nodes: readonly WikiNode[],
+	categoriesState: VaultCategoriesResultView | null | undefined,
+) {
+	const counts: Record<string, number> = { all: nodes.length, other: 0 };
+	for (const cat of KNOWLEDGE_CATEGORIES) counts[cat] = 0;
 	const tagCounts = new Map<string, number>();
 	for (const node of nodes) {
-		counts[categoryOf(node)] += 1;
+		const cat = categoryOf(node);
+		counts[cat] = (counts[cat] ?? 0) + 1;
 		for (const tag of node.tags ?? [node.kind]) {
 			if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+		}
+	}
+	const entryMap = indexVaultCategories(categoriesState);
+	const custom = (categoriesState?.categories ?? [])
+		.filter((entry) => !entry.builtIn && !BUILTIN_WIKI_CATEGORY_SET.has(entry.id))
+		.map((entry) => ({ id: entry.id, count: counts[entry.id] ?? entry.count }));
+	const discoveredIds = new Set<string>();
+	const discovered: Array<{ id: string; count: number }> = [];
+	for (const entry of categoriesState?.discovered ?? []) {
+		discoveredIds.add(entry.id);
+		discovered.push({ id: entry.id, count: counts[entry.id] ?? entry.count });
+	}
+	for (const [cat, count] of Object.entries(counts)) {
+		if (cat === "all" || cat === "other" || BUILTIN_WIKI_CATEGORY_SET.has(cat)) continue;
+		if (!entryMap.has(cat) && count > 0) {
+			discoveredIds.add(cat);
+			discovered.push({ id: cat, count });
 		}
 	}
 	const tags = [...tagCounts.entries()]
 		.sort((a, b) => b[1] - a[1])
 		.slice(0, 8)
 		.map(([name]) => name);
-	return { counts, tags, filterOrder: buildWikiFilterOrder(counts.other) };
+	return {
+		counts,
+		tags,
+		entryMap,
+		discoveredIds,
+		filterOrder: buildWikiFilterOrder(counts.other ?? 0, { custom, discovered }),
+	};
 }
 
-export function WikiFilterBar({ view, trailing }: { view: KnView; trailing?: ReactNode }) {
+export function WikiFilterBar({
+	view,
+	trailing,
+	onManageCategories,
+}: {
+	view: KnView;
+	trailing?: ReactNode;
+	onManageCategories?: () => void;
+}) {
 	const t = useT();
-	const { counts, tags, filterOrder } = useMemo(() => summarizeWikiNodes(view.data.nodes), [view.data.nodes]);
+	const { counts, tags, entryMap, discoveredIds, filterOrder } = useMemo(
+		() => summarizeWikiNodes(view.data.nodes, view.categoriesState),
+		[view.data.nodes, view.categoriesState],
+	);
 	const items = [
-		...filterOrder.map((cat) => ({
-			id: `cat:${cat}`,
-			label: t(`memoryPage.v2.wiki.cat.${cat}`),
-			count: counts[cat],
-			active: view.nav.wikiCat === cat,
-		})),
+		...filterOrder.map((cat) => {
+			const baseLabel = resolveCategoryDisplayLabel(cat, entryMap.get(cat), t, "cat");
+			const label = discoveredIds.has(cat)
+				? `${baseLabel} · ${t("memoryPage.v2.wiki.discoveredTag")}`
+				: baseLabel;
+			return {
+				id: `cat:${cat}`,
+				label,
+				count: counts[cat] ?? 0,
+				active: view.nav.wikiCat === cat,
+			};
+		}),
 		...(tags.length > 1
 			? tags.map((tag) => ({
 					id: `tag:${tag}`,
@@ -82,7 +122,21 @@ export function WikiFilterBar({ view, trailing }: { view: KnView; trailing?: Rea
 				items={items}
 				onToggle={handleToggle}
 			/>
-			{trailing}
+			{(onManageCategories || trailing) && (
+				<div className="v2-kn-row">
+					{onManageCategories && view.vault.kind === "ready" && (
+						<V2Button
+							size="xs"
+							variant="ghost"
+							onClick={onManageCategories}
+							data-testid="wiki-manage-categories-btn"
+						>
+							{t("memoryPage.v2.wiki.manageCategories")}
+						</V2Button>
+					)}
+					{trailing}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -121,14 +175,29 @@ function WikiDirEntryRow({ node, canDelete, view }: { node: WikiNode; canDelete:
 export function WikiGroupedDirectory({ view }: { view: KnView }) {
 	const t = useT();
 	const canDelete = view.vault.kind === "ready";
+	const entryMap = useMemo(() => indexVaultCategories(view.categoriesState), [view.categoriesState]);
 	const groups = useMemo(() => {
 		const buckets = new Map<WikiCategory, WikiNode[]>();
-		for (const cat of ALL_WIKI_CATEGORIES) buckets.set(cat, []);
-		for (const node of view.derived.filteredNodes) buckets.get(categoryOf(node))?.push(node);
-		return ALL_WIKI_CATEGORIES.map((cat) => ({ cat, items: buckets.get(cat) ?? [] })).filter(
-			(g) => g.items.length > 0,
+		for (const node of view.derived.filteredNodes) {
+			const cat = categoryOf(node);
+			const list = buckets.get(cat) ?? [];
+			list.push(node);
+			buckets.set(cat, list);
+		}
+		const custom = (view.categoriesState?.categories ?? [])
+			.filter((entry) => !entry.builtIn && !BUILTIN_WIKI_CATEGORY_SET.has(entry.id))
+			.map((entry) => ({ id: entry.id, count: buckets.get(entry.id)?.length ?? entry.count }));
+		const discovered = [...buckets.keys()]
+			.filter((cat) => cat !== "other" && !BUILTIN_WIKI_CATEGORY_SET.has(cat))
+			.map((id) => ({ id, count: buckets.get(id)?.length ?? 0 }));
+		const ordered = buildWikiFilterOrder(buckets.get("other")?.length ?? 0, { custom, discovered }).filter(
+			(cat): cat is WikiCategory => cat !== "all",
 		);
-	}, [view.derived.filteredNodes]);
+		for (const cat of buckets.keys()) {
+			if (!ordered.includes(cat)) ordered.push(cat);
+		}
+		return ordered.map((cat) => ({ cat, items: buckets.get(cat) ?? [] })).filter((g) => g.items.length > 0);
+	}, [view.derived.filteredNodes, view.categoriesState]);
 
 	if (groups.length === 0) {
 		const hasFilter = Boolean(view.nav.query.trim() || view.nav.wikiCat !== "all" || view.nav.wikiTag);
@@ -153,7 +222,9 @@ export function WikiGroupedDirectory({ view }: { view: KnView }) {
 			{groups.map(({ cat, items }) => (
 				<details key={cat} className="v2-kn-dir-group" open={cat === "wiki" || groups.length <= 2}>
 					<summary className="v2-kn-dir-summary">
-						<span className="v2-kn-dir-title">{t(`memoryPage.v2.wiki.group.${cat}`)}</span>
+						<span className="v2-kn-dir-title">
+							{resolveCategoryDisplayLabel(cat, entryMap.get(cat), t, "group")}
+						</span>
 						<CountBadge count={items.length} />
 					</summary>
 					<div className="v2-kn-dir-list">

@@ -31,11 +31,11 @@
 			"sha256": "1b0f590f212a911dfef7227b3c7cc2136cb0cc33c340907a48953b7b03be17b2"
 		},
 		"@gyoungwe/pi-knowledge": {
-			"version": "1.2.3",
-			"tag": "pi-knowledge-v1.2.3",
-			"commit": "b0412bb5c896f072421496602b0724c30f45a8fe",
-			"asset": "gyoungwe-pi-knowledge-1.2.3.tgz",
-			"sha256": "f8ed769826b5915e5ed4676d7064ebcdf096cda3939322080999cdb052b23215"
+			"version": "1.3.0",
+			"tag": "pi-knowledge-v1.3.0",
+			"commit": "8532004d6e5f3db2bef0ef2caff6746535cb53fe",
+			"asset": "gyoungwe-pi-knowledge-1.3.0.tgz",
+			"sha256": "ec77e132d04794232d9ddca5bf1b528bc7eb5bb30c4f59e937883ad4fcd0bb12"
 		},
 		"@gyoungwe/pi-research": {
 			"version": "1.1.5",
