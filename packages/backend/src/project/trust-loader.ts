@@ -1,3 +1,4 @@
+import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import {
 	type PermissionConfirm,
 	type PermissionModeRef,
@@ -49,6 +50,8 @@ type TrustLoadOptions = {
 	extensionFactories?: InlineExtension[];
 	/** Optional override applied to loaded extensions before bundled-wins filtering. */
 	extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
+	/** Optional override applied to loaded skills after bundled-wins filtering (e.g. main bot removedSkills). */
+	skillsOverride?: (base: LoadSkillsResult) => LoadSkillsResult;
 	/** Appended after every other system prompt section (main bot role). */
 	appendSystemPrompt?: readonly string[];
 	/** Extra skill files for this session only (the main bot's verified playbooks). */
@@ -168,8 +171,8 @@ export class ProjectResourceLoader {
 			},
 		);
 		const getDynamicSkillPaths = this.deps.desktopIntegration?.getAdditionalSkillPaths;
-		const skillsOverride = getDynamicSkillPaths
-			? (result: Parameters<typeof bundledWins.skillsOverride>[0]) => {
+		const withDynamicSkills = getDynamicSkillPaths
+			? (result: LoadSkillsResult): LoadSkillsResult => {
 					const base = bundledWins.skillsOverride(result);
 					const dynamicPaths = getDynamicSkillPaths().filter(Boolean);
 					if (dynamicPaths.length === 0) return base;
@@ -186,6 +189,10 @@ export class ProjectResourceLoader {
 					};
 				}
 			: bundledWins.skillsOverride;
+		const extraSkillsOverride = options?.skillsOverride;
+		const composedSkillsOverride = extraSkillsOverride
+			? (result: LoadSkillsResult) => extraSkillsOverride(withDynamicSkills(result))
+			: withDynamicSkills;
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
@@ -193,7 +200,7 @@ export class ProjectResourceLoader {
 			...(eventBus ? { eventBus } : {}),
 			...desktop,
 			...bundledWins,
-			skillsOverride,
+			skillsOverride: composedSkillsOverride,
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
 			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],

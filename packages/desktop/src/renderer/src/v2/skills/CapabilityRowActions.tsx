@@ -11,6 +11,8 @@ import {
 	blocksUnlight,
 	canEdit,
 	isLit,
+	type LitSource,
+	litSource,
 	stripBots,
 } from "./assignment";
 import type { CapItem, ConfigTarget } from "./capability-items";
@@ -47,11 +49,21 @@ function useBusyAction() {
 	return { busy, run };
 }
 
-function lightTitle(t: ReturnType<typeof useT>, row: BotRow, lit: boolean, blocked: boolean) {
+function lightTitle(
+	t: ReturnType<typeof useT>,
+	row: BotRow,
+	lit: boolean,
+	source: LitSource,
+	blocked: boolean,
+) {
 	const name = row.bot.name;
 	if (!canEdit(row.bot)) return t("skillsConnections.v2.botReadOnly", { name });
 	if (blocked) return t("skillsConnections.v2.mcpLastServer", { name });
-	return t(lit ? "skillsConnections.v2.botLit" : "skillsConnections.v2.botUnlit", { name });
+	if (!lit) return t("skillsConnections.v2.botUnlit", { name });
+	if (source === "main-all") return t("skillsConnections.v2.botLitMainAll", { name });
+	if (source === "auto") return t("skillsConnections.v2.botLitAuto", { name });
+	if (source === "override") return t("skillsConnections.v2.botLitOverride", { name });
+	return t("skillsConnections.v2.botLit", { name });
 }
 
 function LightButton(p: {
@@ -63,8 +75,9 @@ function LightButton(p: {
 }) {
 	const t = useT();
 	const lit = isLit(p.assign, p.row.bot, p.ctx);
+	const source = litSource(p.assign, p.row.bot, p.ctx);
 	const blocked = lit && blocksUnlight(p.assign, p.row.bot, p.ctx);
-	const title = lightTitle(t, p.row, lit, blocked);
+	const title = lightTitle(t, p.row, lit, source, blocked);
 	return (
 		<button
 			type="button"

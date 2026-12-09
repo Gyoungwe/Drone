@@ -1,10 +1,25 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+	computeAutoMatchedSkillsByBot,
+	isBuiltinSpecialistBotId,
+	type SkillAutoMapInput,
+} from "@drone/shared";
 import type { PiBotsDefinition, PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
+import { createSkillDomainResolver } from "../services/skill-domain-resolver";
+import { createSkillRepositoryResolver } from "../services/skill-repository-url";
 import { getAgentDir } from "../session-engine/engine";
+import { loadSkills } from "../session-engine/sdk";
 import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../storage/host-signing-key";
 import { BotApprovalStore, BotConfirmations } from "./approvals";
-import { type BundledBots, type BundledVerifyResult, userBotsDir, verifyBundledBotDigest } from "./catalog";
+import { readBotCapabilityOverridesSync, resolveEffectiveBotCapabilities } from "./capability-overrides";
+import {
+	type BundledBots,
+	type BundledVerifyResult,
+	MAIN_BOT_ID,
+	userBotsDir,
+	verifyBundledBotDigest,
+} from "./catalog";
 import { HandoffSigning } from "./signature";
 
 const PROTECTED_BUNDLED_BOT_IDS = ["main", "analysis", "knowledge", "literature", "review"];
@@ -36,6 +51,11 @@ export interface BotHostRuntimeOptions {
 	readonly keyProtector?: () => KeyProtector | undefined;
 	readonly keyDir?: () => string | undefined;
 	readonly piBots?: PiBotsStoreSource;
+	/** Optional installed skill provider for domain-based auto-mapping (defaults to Pi native skill scan). */
+	readonly installedSkills?: (options: {
+		cwd?: string;
+		projectTrusted?: boolean;
+	}) => readonly SkillAutoMapInput[] | Promise<readonly SkillAutoMapInput[]>;
 }
 
 /**
@@ -89,10 +109,11 @@ export class BotHostRuntime {
 	async readRoster(options: { cwd?: string; projectTrusted?: boolean } = {}): Promise<PiBotsDefinition[]> {
 		const store = await this.store();
 		const bundled = this.bundled();
+		const agentDir = this.agentDir();
 		const roster = store.readBotRoster({
 			cwd: options.cwd ?? "",
 			projectTrusted: Boolean(options.cwd && options.projectTrusted),
-			agentDir: this.agentDir(),
+			agentDir,
 			...(bundled
 				? {
 						extraBundledDirs: [bundled.dir],
@@ -100,21 +121,86 @@ export class BotHostRuntime {
 					}
 				: {}),
 		});
-		const userOverrides = bundled ? readUserProtectedOverrides(this.agentDir(), store) : undefined;
+		const userOverrides = bundled ? readUserProtectedOverrides(agentDir, store) : undefined;
+		const capabilityOverrides = readBotCapabilityOverridesSync(agentDir);
+		const installed = await this.listInstalledSkills(options);
+		const autoByBot = computeAutoMatchedSkillsByBot(installed);
 		return roster.map((bot) => {
 			if (!bot.bundled) return bot;
 			const userOverride = userOverrides?.get(bot.id);
 			if (userOverride) return userOverride;
 			const result = this.verifyBundled(bot.sourcePath, bot.sha256, bot.id);
-			return result.ok
-				? { ...bot, bundledVerified: true }
-				: {
-						...bot,
-						bundled: false,
-						bundledVerified: false,
-						verificationError: result.error ?? "Bundled bot failed host digest verification",
-					};
+			if (!result.ok) {
+				return {
+					...bot,
+					bundled: false,
+					bundledVerified: false,
+					verificationError: result.error ?? "Bundled bot failed host digest verification",
+				};
+			}
+			const autoSkills = isBuiltinSpecialistBotId(bot.id) ? autoByBot[bot.id] : [];
+			const effective = resolveEffectiveBotCapabilities({
+				isMain: bot.id === MAIN_BOT_ID,
+				baseSkills: bot.skills,
+				autoSkills,
+				baseExtensions: bot.extensions,
+				baseMcpServers: bot.mcpServers,
+				override: Object.hasOwn(capabilityOverrides, bot.id) ? capabilityOverrides[bot.id] : undefined,
+			});
+			return {
+				...bot,
+				bundledVerified: true,
+				baseSkills: [...bot.skills],
+				baseExtensions: [...bot.extensions],
+				...(bot.mcpServers ? { baseMcpServers: [...bot.mcpServers] } : {}),
+				skills: effective.skills,
+				extensions: effective.extensions,
+				...(effective.mcpServers ? { mcpServers: effective.mcpServers } : {}),
+				...(effective.autoSkills.length ? { autoSkills: effective.autoSkills } : {}),
+				...(effective.hasCapabilityOverrides ? { hasCapabilityOverrides: true } : {}),
+				...(effective.removedSkills.length ? { removedSkills: effective.removedSkills } : {}),
+				...(effective.removedExtensions.length ? { removedExtensions: effective.removedExtensions } : {}),
+				...(effective.removedMcpServers.length ? { removedMcpServers: effective.removedMcpServers } : {}),
+			};
 		});
+	}
+
+	private async listInstalledSkills(options: {
+		cwd?: string;
+		projectTrusted?: boolean;
+	}): Promise<readonly SkillAutoMapInput[]> {
+		if (this.options.installedSkills) return this.options.installedSkills(options);
+		const agentDir = this.agentDir();
+		const trustedCwd = options.projectTrusted && options.cwd ? options.cwd : undefined;
+		try {
+			const loaded = loadSkills({
+				cwd: trustedCwd ?? "",
+				agentDir,
+				skillPaths: [],
+				includeDefaults: true,
+			});
+			const resolveDomain = createSkillDomainResolver(trustedCwd, agentDir);
+			const resolveRepo = createSkillRepositoryResolver({ agentDir });
+			return loaded.skills
+				.filter((skill) => Boolean(trustedCwd) || skill.sourceInfo.scope !== "project")
+				.map((skill) => {
+					const domainInfo = resolveDomain({ name: skill.name, filePath: skill.filePath });
+					const repoInfo = resolveRepo({
+						name: skill.name,
+						filePath: skill.filePath,
+						source: skill.sourceInfo.source,
+					});
+					return {
+						name: skill.name,
+						description: skill.description,
+						...(domainInfo?.domain ? { domain: domainInfo.domain } : {}),
+						...(repoInfo?.repository ? { repository: repoInfo.repository } : {}),
+						path: skill.filePath,
+					};
+				});
+		} catch {
+			return [];
+		}
 	}
 
 	isConfirmed(sourcePath: string, sha256: string): boolean {

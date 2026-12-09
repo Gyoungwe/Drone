@@ -55,6 +55,8 @@ describe("BotsContract", () => {
 			"bots:approve",
 			"bots:runs",
 			"bots:createFromProposal",
+			"bots:updateCapabilities",
+			"bots:resetCapabilities",
 		]);
 	});
 

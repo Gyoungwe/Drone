@@ -24,6 +24,7 @@ import { useMobileLinkPrefs } from "./settings/mobile-link-prefs";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { ConfirmHostProvider } from "./shell/WorkbenchShell";
+import { WorkbenchStatusBar } from "./shell/WorkbenchStatusBar";
 import { resolveV2Route } from "./v2-route";
 
 const BotSettingsView = lazy(() =>
@@ -197,6 +198,7 @@ export function AppV2() {
 							</main>
 						</ConfirmHostProvider>
 					</div>
+					<WorkbenchStatusBar />
 				</>
 			)}
 			<SettingsSheet version={import.meta.env.DRONE_VERSION} />

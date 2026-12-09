@@ -18,11 +18,13 @@ import {
 	PackagesContract,
 	PermissionsContract,
 	ProjectSpaceContract,
+	QuotaContract,
 	ResourceBriefsContract,
 	SessionsContract,
 	SettingsContract,
 	SubagentsContract,
 	type UiError,
+	WorkspaceFilesContract,
 } from "@drone/shared";
 
 export type MobilePolicyErrorCode = "mobile_desktop_only" | "mobile_readonly_blocked";
@@ -118,6 +120,8 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(BotsContract, "remove"),
 	channelOf(BotsContract, "approve"),
 	channelOf(BotsContract, "createFromProposal"),
+	channelOf(BotsContract, "updateCapabilities"),
+	channelOf(BotsContract, "resetCapabilities"),
 	// 4. SSH 主机配置与远端终端
 	channelOf(ComputeContract, "saveHost"),
 	channelOf(ComputeContract, "removeHost"),
@@ -133,6 +137,8 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(ProjectSpaceContract, "addProject"),
 	channelOf(ProjectSpaceContract, "removeProject"),
 	channelOf(ProjectSpaceContract, "importLegacyProjects"),
+	channelOf(ProjectSpaceContract, "previewProjectMigration"),
+	channelOf(ProjectSpaceContract, "migrateProjectDirectory"),
 	// 6. 宿主原生弹窗 / 外部打开 / 本地拖拽导入 / 技能仓更新 / MobileLink 全部管理接口
 	channelOf(AppContract, "importDroppedFile"),
 	channelOf(AppContract, "pickPath"),
@@ -164,6 +170,7 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(MobileLinkContract, "revokeDevice"),
 	channelOf(SessionsContract, "archiveSession"),
 	channelOf(SessionsContract, "unarchiveSession"),
+	channelOf(QuotaContract, "getSubscriptionQuota"),
 ]);
 
 /** readonly 模式下仅放行的只读查询白名单。 */
@@ -258,6 +265,7 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(AppContract, "listSkillRepositories"),
 	channelOf(AppContract, "formalKnowledgeVault"),
 	channelOf(AppContract, "getKnowledgeVaultConfig"),
+	channelOf(WorkspaceFilesContract, "listWorkspaceDir"),
 ]);
 
 /** 严禁向移动端 WebSocket 广播或写入 512 重放环的桌面敏感事件（防 OTP、OAuth 登录、信任请求与 SSH 终端输出泄露）。 */

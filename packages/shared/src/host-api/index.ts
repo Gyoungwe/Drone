@@ -15,10 +15,12 @@ import type { MobileLinkApi } from "./mobile-link";
 import type { PackagesApi } from "./packages";
 import type { PermissionsApi } from "./permissions";
 import type { ProjectSpaceApi } from "./project-space";
+import type { QuotaApi } from "./quota";
 import type { ResourceBriefsApi } from "./resource-briefs";
 import type { SessionsApi } from "./sessions";
 import type { SettingsApi } from "./settings";
 import type { SubagentsApi } from "./subagents";
+import type { WorkspaceFilesApi } from "./workspace-files";
 
 export * from "./app";
 export * from "./background-jobs";
@@ -41,11 +43,13 @@ export * from "./mobile-link";
 export * from "./packages";
 export * from "./permissions";
 export * from "./project-space";
+export * from "./quota";
 export * from "./resource-briefs";
 export * from "./sessions";
 export * from "./settings";
 export * from "./signing";
 export * from "./subagents";
+export * from "./workspace-files";
 
 /** 渲染进程经 preload 暴露的 window.pi 类型 */
 export interface PiApi
@@ -66,7 +70,9 @@ export interface PiApi
 		McpApi,
 		PackagesApi,
 		ProjectSpaceApi,
+		QuotaApi,
 		ResourceBriefsApi,
 		SettingsApi,
 		PermissionsApi,
+		WorkspaceFilesApi,
 		AppApi {}

@@ -130,6 +130,42 @@ export function removeAllowedPattern(agentDir: string, projectRoot: string, patt
 	log.info("permission pattern revoked", { projectRoot: resolve(projectRoot), pattern });
 }
 
+/** 只读检查某项目在 workspaces.json 中是否存在额外信任根或权限记忆。 */
+export function hasWorkspaceProjectPrefs(agentDir: string, projectRoot: string): boolean {
+	const entry = loadWorkspaces(agentDir).projects[resolve(projectRoot)];
+	return Boolean(entry && (entry.roots.length > 0 || entry.allowed.length > 0));
+}
+
+/**
+ * 项目目录迁移：把 sourceRoot 的 roots / allowed 合并去重到 targetRoot 并移除 sourceRoot 条目。
+ * 返回是否实际迁移了非空配置。
+ */
+export function migrateWorkspaceProject(agentDir: string, sourceRoot: string, targetRoot: string): boolean {
+	const fromKey = resolve(sourceRoot);
+	const toKey = resolve(targetRoot);
+	if (fromKey === toKey) return false;
+	let migrated = false;
+	const store = workspacesStore(agentDir);
+	store.updateSync((raw) => {
+		const config = parseWorkspaces(raw);
+		const source = config.projects[fromKey];
+		if (!source || (source.roots.length === 0 && source.allowed.length === 0)) return config;
+		const existing = config.projects[toKey] ?? { roots: [], allowed: [] };
+		const roots = [...new Set([...existing.roots, ...source.roots])];
+		const mergedAllowed = [...new Set([...existing.allowed, ...source.allowed])];
+		const allowed =
+			mergedAllowed.length > MAX_ALLOWED_PATTERNS
+				? mergedAllowed.slice(mergedAllowed.length - MAX_ALLOWED_PATTERNS)
+				: mergedAllowed;
+		config.projects[toKey] = { roots, allowed };
+		delete config.projects[fromKey];
+		migrated = true;
+		return config;
+	});
+	if (migrated) log.info("workspace project migrated", { from: fromKey, to: toKey });
+	return migrated;
+}
+
 /** mtime 缓存的配置读取（权限扩展每次 tool_call 前调用，修改即时生效） */
 export function createWorkspacesLoader(agentDir: string): () => WorkspacesConfig {
 	let cached: { mtimeMs: number | null; config: WorkspacesConfig } | undefined;

@@ -8,6 +8,7 @@ import { deriveSessions, useProjectsStore } from "../../stores/projects";
 import { StatusChip, V2Button } from "../primitives";
 import { buildMoveMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
+import { ProjectGoalsSection } from "./ProjectGoalsSection";
 import {
 	bucketCounts,
 	bucketOf,
@@ -203,11 +204,16 @@ function SessionsSection(props: {
 	);
 }
 
-/** 子页签「概览与会话」：专注展示课题研究会话列表（交付产物仅在右侧辅助栏展示） */
+/** 子页签「概览与会话」：顶部课题目标与具体事项清单 + 下方研究会话列表（交付产物仅在右侧辅助栏展示） */
 export function ProjectOverviewTab(props: {
 	group: SidebarProjectGroupData;
 	groups: readonly SidebarProjectGroupData[];
 	liveOf: (id: string) => Live;
 }) {
-	return <SessionsSection group={props.group} groups={props.groups} liveOf={props.liveOf} />;
+	return (
+		<>
+			<ProjectGoalsSection group={props.group} />
+			<SessionsSection group={props.group} groups={props.groups} liveOf={props.liveOf} />
+		</>
+	);
 }

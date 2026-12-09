@@ -35,10 +35,12 @@ import { registerMemoryIpc } from "./memory";
 import { registerPackagesIpc } from "./packages";
 import { registerPermissionSettingsIpc } from "./permissions";
 import { registerProjectSpaceIpc } from "./project-space";
+import { registerQuotaIpc } from "./quota";
 import { registerResourceBriefsIpc } from "./resource-briefs";
 import { registerSessionsIpc } from "./sessions";
 import { registerSettingsIpc } from "./settings";
 import { registerSubagentsIpc } from "./subagents";
+import { registerWorkspaceFilesIpc } from "./workspace-files";
 
 /** 向 renderer 推事件（backend 事件转发 + 更新状态共用） */
 export function sendToRenderer(channel: string, payload: unknown): void {
@@ -81,6 +83,8 @@ export function registerIpc(
 	registerDecisionModelIpc(backendServices, sendToRenderer);
 	registerResourceBriefsIpc(backendServices);
 	registerProjectSpaceIpc(backendServices);
+	registerQuotaIpc();
+	registerWorkspaceFilesIpc();
 	forwardSessionEvents(backendServices.sessions, backendServices.approvals);
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);

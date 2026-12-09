@@ -13,6 +13,8 @@ import "../bots/bots.css";
 import "./projects.css";
 import "./project-sections.css";
 import { CreateProjectModal } from "./CreateProjectModal";
+import { MigrateProjectModal } from "./MigrateProjectModal";
+import { useMigrateModalStore } from "./migrate-modal-store";
 import { ProjectConfigTab } from "./ProjectConfigTab";
 import { ProjectKnowledgeTab } from "./ProjectKnowledgeTab";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
@@ -96,17 +98,23 @@ function buildKpis(
 	d: {
 		group: SidebarProjectGroupData;
 		deliveries: number;
+		openItems: number;
 		memory: number | null;
 		schedules: number;
 		host: string;
 	},
 ): Kpi[] {
+	const deliveriesSub = t("workbench.v2Projects.kpiDeliveries", { count: d.deliveries });
+	const overviewSub =
+		d.openItems > 0
+			? `${t("workbench.v2Projects.kpiOpenItems", { count: d.openItems })} · ${deliveriesSub}`
+			: deliveriesSub;
 	return [
 		{
 			tab: "overview",
 			label: t("workbench.v2Projects.kpiSessions"),
 			value: String(d.group.sessions.length),
-			sub: t("workbench.v2Projects.kpiDeliveries", { count: d.deliveries }),
+			sub: overviewSub,
 		},
 		{
 			tab: "knowledge",
@@ -170,9 +178,11 @@ function ProjectHub(props: {
 		group.cwd,
 		group.daily,
 	);
+	const openItems = group.daily ? 0 : (meta.items ?? []).filter((item) => item.status !== "done").length;
 	const kpis = buildKpis(t, {
 		group,
 		deliveries: deliveries.length,
+		openItems,
 		memory: project && !group.daily ? project.length : null,
 		schedules,
 		host,
@@ -276,6 +286,7 @@ export function ProjectsView() {
 	const view = useProjectsView();
 	const hosts = useComputeStore(selectHosts);
 	const [creating, setCreating] = useState(false);
+	const migrateSource = useMigrateModalStore((s) => s.sourceCwd);
 	const [sideOpen, setSideOpen] = useState(
 		() =>
 			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
@@ -333,6 +344,12 @@ export function ProjectsView() {
 						busy={busy}
 						onClose={() => setCreating(false)}
 						onCreate={(i) => void create(i)}
+					/>
+				)}
+				{migrateSource && (
+					<MigrateProjectModal
+						sourceCwd={migrateSource}
+						onClose={() => useMigrateModalStore.getState().close()}
 					/>
 				)}
 			</div>

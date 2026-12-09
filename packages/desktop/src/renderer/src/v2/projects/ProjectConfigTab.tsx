@@ -7,6 +7,7 @@ import type { BotRow } from "../../stores/bots";
 import { useProjectTrustStore } from "../../stores/project-trust";
 import { V2Button } from "../primitives";
 import { GroupLabel, Rows, Select, SettingRow, StatusChip } from "../settings/parts";
+import { useMigrateModalStore } from "./migrate-modal-store";
 import { ProjectAgentsFile } from "./ProjectAgentsFile";
 import { archiveProject, failToast, fileActionIn } from "./project-space-actions";
 import type { AgentsFileView, TrustView } from "./use-project-files";
@@ -221,9 +222,20 @@ export function ProjectConfigTab(props: {
 					title={t("workbench.v2Projects.dirLabel")}
 					hint={<span className="v2-proj-mono">{group.cwd}</span>}
 					control={
-						<V2Button size="sm" onClick={() => fileActionIn(group.cwd, "reveal")}>
-							{t("workbench.v2Projects.reveal")}
-						</V2Button>
+						<span className="v2-proj-inline">
+							<V2Button size="sm" onClick={() => fileActionIn(group.cwd, "reveal")}>
+								{t("workbench.v2Projects.reveal")}
+							</V2Button>
+							{!group.daily && (
+								<V2Button
+									size="sm"
+									data-testid="v2-proj-migrate-btn"
+									onClick={() => useMigrateModalStore.getState().open(group.cwd)}
+								>
+									{t("workbench.v2Projects.migrateButton")}
+								</V2Button>
+							)}
+						</span>
 					}
 				/>
 				{!group.daily && <TrustRow cwd={group.cwd} trust={props.trust} t={t} />}

@@ -144,24 +144,32 @@ const rowOf = async (id: string) => within(await screen.findByTestId(`v2-cap-${i
 const lastDraft = (pi: ReturnType<typeof setup>) => pi.saveBot.mock.calls.at(-1)?.[0];
 
 describe("V2 skills and connections — bot light-up strip", () => {
-	it("lighting a skill on a child bot writes it into that bot's skills", async () => {
+	it("lighting a skill on a child bot writes lightweight capability override without copying builtin", async () => {
 		const pi = setup();
 		render(<SkillsView />);
 		const row = await rowOf("skill:alpha");
 		fireEvent.click(await row.findByRole("button", { name: "蜻蜓 · 未分配（点击点亮开通）" }));
-		await waitFor(() => expect(pi.saveBot).toHaveBeenCalled());
-		expect(pi.copyBuiltinBot).toHaveBeenCalledWith("literature");
-		expect(lastDraft(pi)).toMatchObject({ id: "literature", skills: ["alpha"] });
+		await waitFor(() => expect(pi.updateBotCapabilities).toHaveBeenCalled());
+		expect(pi.copyBuiltinBot).not.toHaveBeenCalled();
+		expect(pi.updateBotCapabilities).toHaveBeenCalledWith({
+			botId: "literature",
+			addSkills: ["alpha"],
+		});
 		// scout 不拿技能
 		expect(row.queryByRole("button", { name: /侦察/ })).toBeNull();
 	});
 
-	it("unlighting a skill on the main bot writes the full skill list minus that one", async () => {
+	it("unlighting a skill on the main bot records removeSkills in lightweight override", async () => {
 		const pi = setup();
 		render(<SkillsView />);
 		const row = await rowOf("skill:alpha");
-		fireEvent.click(await row.findByRole("button", { name: "蜜蜂 · 已分配（点击取消）" }));
-		await waitFor(() => expect(lastDraft(pi)).toMatchObject({ id: "main", skills: ["beta"] }));
+		fireEvent.click(await row.findByRole("button", { name: "蜜蜂 · 默认全量（主 Bot，点击取消）" }));
+		await waitFor(() =>
+			expect(pi.updateBotCapabilities).toHaveBeenCalledWith({
+				botId: "main",
+				removeSkills: ["alpha"],
+			}),
+		);
 	});
 
 	it("cannot unlight the last MCP server of a bot", async () => {
@@ -202,9 +210,9 @@ describe("V2 skills and connections — bot light-up strip", () => {
 		const row = await rowOf("skill:alpha");
 		await row.findByRole("button", { name: "蜻蜓 · 未分配（点击点亮开通）" });
 		fireEvent.click(row.getByRole("button", { name: "全部" }));
-		await waitFor(() => expect(pi.saveBot).toHaveBeenCalledTimes(2));
-		const saved = pi.saveBot.mock.calls.map(([draft]) => [draft.id, draft.skills]);
-		expect(saved).toEqual([
+		await waitFor(() => expect(pi.updateBotCapabilities).toHaveBeenCalledTimes(2));
+		const patches = pi.updateBotCapabilities.mock.calls.map(([patch]) => [patch.botId, patch.addSkills]);
+		expect(patches).toEqual([
 			["literature", ["alpha"]],
 			["analysis", ["alpha"]],
 		]);
@@ -224,7 +232,12 @@ describe("V2 skills and connections — Pi plugins per bot", () => {
 		const row = await rowOf("plugin:user:npm:pi-plot@2.0.0");
 		expect(row.getByRole("button", { name: "蜜蜂 · 已分配（点击取消）" })).toBeTruthy();
 		fireEvent.click(row.getByRole("button", { name: "蜻蜓 · 未分配（点击点亮开通）" }));
-		await waitFor(() => expect(lastDraft(pi)).toMatchObject({ id: "literature", extensions: ["pi-plot"] }));
+		await waitFor(() =>
+			expect(pi.updateBotCapabilities).toHaveBeenCalledWith({
+				botId: "literature",
+				addExtensions: ["pi-plot"],
+			}),
+		);
 		const official = await rowOf("plugin:user:npm:@gyoungwe/knowledge");
 		expect(official.getByText("内置工具库插件，所有助手可用")).toBeTruthy();
 		expect(official.queryByRole("button", { name: "全部" })).toBeNull();

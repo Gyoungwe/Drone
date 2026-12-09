@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.svg" alt="Drone logo" width="112">
+  <img src="packages/desktop/build/icons/512x512.png" alt="Drone logo" width="112">
 </p>
 <h1 align="center">Drone</h1>
 <p align="center">

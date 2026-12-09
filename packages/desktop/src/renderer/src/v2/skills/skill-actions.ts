@@ -9,7 +9,15 @@ import { useUiStore } from "../../stores/ui";
 import { saveBotPatch } from "../bots/bot-actions";
 import { askConfirm } from "../confirm-store";
 import { askRestartConfirm } from "../product-confirms";
-import { type AssignContext, type Assignment, assignmentPatch, bulkTargets } from "./assignment";
+import {
+	type AssignContext,
+	type Assignment,
+	assignmentPatch,
+	bulkTargets,
+	capabilityDeltaPatch,
+	repoBulkAllBotsTargets,
+	repoBulkTargets,
+} from "./assignment";
 import { enqueueInstalledPlugin } from "./brief-store";
 import type { CapItem, RemoveAction } from "./capability-items";
 import type { RecItem } from "./recommended";
@@ -20,7 +28,10 @@ const tr = (key: MessageKey, params?: Record<string, string | number>) =>
 export const reportFailure = (error: unknown) =>
 	pushToast("error", "skillsConnections.v2.failed", String((error as Error)?.message ?? error));
 
-/** 读最新详情再写：自带 bot 由 saveBotPatch 先复制成用户版；保存后名册已重读。 */
+/**
+ * 写能力分配：skill / extension / mcp 走免复制增量接口 `updateBotCapabilities`（内置 Bot 写轻量覆盖，
+ * 用户级 Bot 直接更新）；tools（连接器）仍走定义保存链路。保存后统一刷新名册。
+ */
 async function writeAssignment(
 	row: BotRow,
 	assign: Assignment,
@@ -28,9 +39,100 @@ async function writeAssignment(
 	ctx: AssignContext,
 	cwd: string | null,
 ) {
-	const detail = await getPi().getBot({ id: row.bot.id, ...(row.cwd ? { cwd: row.cwd } : {}) });
+	const pi = getPi();
+	if (assign.kind !== "tools" && typeof pi.updateBotCapabilities === "function") {
+		await pi.updateBotCapabilities(capabilityDeltaPatch(row.bot.id, assign, light, row.cwd ?? cwd));
+		await useBotsStore.getState().load(cwd);
+		return;
+	}
+	const detail = await pi.getBot({ id: row.bot.id, ...(row.cwd ? { cwd: row.cwd } : {}) });
 	if (!detail) throw new Error(tr("skillsConnections.v2.botMissing", { name: row.bot.name }));
 	await saveBotPatch(detail, assignmentPatch(assign, detail, light, ctx), cwd);
+}
+
+/** 整仓一键开关（单个 Bot）：一次批量 IPC 开启或关闭该仓库下的全部技能。 */
+export async function toggleRepoForBot(
+	repoTitle: string,
+	repoSkillNames: readonly string[],
+	row: BotRow,
+	ctx: AssignContext,
+	cwd: string | null,
+): Promise<void> {
+	if (repoSkillNames.length === 0) return;
+	const plan = repoBulkTargets(repoSkillNames, row.bot, ctx);
+	if (plan.skillNames.length === 0) return;
+	await getPi().updateBotCapabilities({
+		botId: row.bot.id,
+		...(row.cwd || cwd ? { cwd: row.cwd ?? cwd ?? undefined } : {}),
+		...(plan.light ? { addSkills: plan.skillNames } : { removeSkills: plan.skillNames }),
+	});
+	await useBotsStore.getState().load(cwd);
+	const key = plan.light
+		? "skillsConnections.v2.repoAssignOnDetail"
+		: "skillsConnections.v2.repoAssignOffDetail";
+	pushToast(
+		"info",
+		"skillsConnections.v2.assigned",
+		tr(key, { bot: row.bot.name, repo: repoTitle, count: plan.skillNames.length }),
+	);
+}
+
+/** 整仓一键开关（全部可用 Bot）：每个需要变更的 Bot 仅发一次批量 IPC。 */
+export async function toggleRepoForAllBots(
+	repoTitle: string,
+	repoSkillNames: readonly string[],
+	rows: readonly BotRow[],
+	ctx: AssignContext,
+	cwd: string | null,
+): Promise<void> {
+	if (repoSkillNames.length === 0) return;
+	const plan = repoBulkAllBotsTargets(repoSkillNames, rows, ctx);
+	if (plan.targets.length === 0) return;
+	const pi = getPi();
+	let succeeded = 0;
+	try {
+		for (const target of plan.targets) {
+			await pi.updateBotCapabilities({
+				botId: target.row.bot.id,
+				...(target.row.cwd || cwd ? { cwd: target.row.cwd ?? cwd ?? undefined } : {}),
+				...(plan.light ? { addSkills: target.skillNames } : { removeSkills: target.skillNames }),
+			});
+			succeeded += 1;
+		}
+	} finally {
+		if (succeeded > 0) await useBotsStore.getState().load(cwd);
+	}
+	const key = plan.light
+		? "skillsConnections.v2.repoAssignAllOnDetail"
+		: "skillsConnections.v2.repoAssignAllOffDetail";
+	pushToast(
+		"info",
+		"skillsConnections.v2.assigned",
+		tr(key, { repo: repoTitle, bots: plan.targets.length, count: repoSkillNames.length }),
+	);
+}
+
+/** 恢复内置 Bot 的默认能力分配（清空轻量用户覆盖，恢复主 Bot 全亮与专业 Bot 自动领域分配）。 */
+export async function resetBotCapabilityOverrides(
+	botIds: readonly string[],
+	cwd: string | null,
+): Promise<void> {
+	if (botIds.length === 0) return;
+	const pi = getPi();
+	let succeeded = 0;
+	try {
+		for (const botId of botIds) {
+			await pi.resetBotCapabilities({ botId, ...(cwd ? { cwd } : {}) });
+			succeeded += 1;
+		}
+	} finally {
+		if (succeeded > 0) await useBotsStore.getState().load(cwd);
+	}
+	pushToast(
+		"info",
+		"skillsConnections.v2.resetDefaultsToast",
+		tr("skillsConnections.v2.resetDefaultsDetail", { count: botIds.length }),
+	);
 }
 
 export async function toggleAssignment(
