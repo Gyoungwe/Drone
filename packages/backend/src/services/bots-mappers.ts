@@ -152,6 +152,9 @@ export function mapBotSummary(
 		: approval === "pending"
 			? "unapproved"
 			: "ready";
+	const isMain = entry.id === MAIN_BOT_ID;
+	const playbooks = [...(entry.baseSkills ?? entry.skills)];
+	const exposeSkills = isMain && entry.bundled ? false : entry.skills.length > 0;
 	return {
 		id: entry.id,
 		name: entry.name,
@@ -170,13 +173,19 @@ export function mapBotSummary(
 		enabled: entry.enabled,
 		memoryAccess: mapMemoryAccess(entry.memoryAccess),
 		permission: entry.permission,
-		...(entry.skills.length ? { skills: [...entry.skills] } : {}),
+		...(entry.mcpServers?.length ? { mcpServers: [...entry.mcpServers] } : {}),
+		...(exposeSkills ? { skills: [...entry.skills] } : {}),
 		...(entry.extensions.length ? { extensions: [...entry.extensions] } : {}),
 		schedule: entry.schedule as unknown as BotScheduleEntry[],
-		playbooks: [...entry.skills],
+		playbooks,
 		working: false,
-		main: entry.id === MAIN_BOT_ID,
+		main: isMain,
 		overridesBuiltin,
+		...(entry.hasCapabilityOverrides ? { hasCapabilityOverrides: true } : {}),
+		...(entry.autoSkills?.length ? { autoSkills: [...entry.autoSkills] } : {}),
+		...(entry.removedSkills?.length ? { removedSkills: [...entry.removedSkills] } : {}),
+		...(entry.removedExtensions?.length ? { removedExtensions: [...entry.removedExtensions] } : {}),
+		...(entry.removedMcpServers?.length ? { removedMcpServers: [...entry.removedMcpServers] } : {}),
 		digest: entry.sha256,
 		path: entry.sourcePath,
 	};

@@ -1,4 +1,11 @@
-import type { BotDetail, BotRunRecord, BotSummary, ModelPrefs, PiApi } from "@drone/shared";
+import type {
+	BotCapabilityPatch,
+	BotDetail,
+	BotRunRecord,
+	BotSummary,
+	ModelPrefs,
+	PiApi,
+} from "@drone/shared";
 import { vi } from "vitest";
 
 /** 测试用的 bot 摘要（全部字段齐全，按需覆盖）。 */
@@ -35,6 +42,41 @@ const EMPTY_PREFS: ModelPrefs = {
 	subagentThinking: {},
 	backgroundReviewerModel: false,
 };
+
+function applyMockCapabilityPatch(base: BotSummary, patch: BotCapabilityPatch): BotSummary {
+	const next: BotSummary = { ...base, hasCapabilityOverrides: base.source === "builtin" };
+	if (base.main) {
+		const removedSkills = new Set(base.removedSkills ?? []);
+		for (const s of patch.addSkills ?? []) removedSkills.delete(s);
+		for (const s of patch.removeSkills ?? []) removedSkills.add(s);
+		next.removedSkills = removedSkills.size ? [...removedSkills] : undefined;
+		const removedExt = new Set(base.removedExtensions ?? []);
+		for (const e of patch.addExtensions ?? []) removedExt.delete(e);
+		for (const e of patch.removeExtensions ?? []) removedExt.add(e);
+		next.removedExtensions = removedExt.size ? [...removedExt] : undefined;
+		return next;
+	}
+	const skills = new Set(base.skills ?? []);
+	for (const s of patch.addSkills ?? []) skills.add(s);
+	for (const s of patch.removeSkills ?? []) skills.delete(s);
+	next.skills = [...skills];
+	const exts = new Set(base.extensions ?? []);
+	for (const e of patch.addExtensions ?? []) exts.add(e);
+	for (const e of patch.removeExtensions ?? []) exts.delete(e);
+	next.extensions = [...exts];
+	return next;
+}
+
+function resetMockCapabilities(base: BotSummary): BotSummary {
+	return {
+		...base,
+		hasCapabilityOverrides: false,
+		removedSkills: undefined,
+		removedExtensions: undefined,
+		removedMcpServers: undefined,
+		skills: base.main ? undefined : [...new Set([...base.playbooks, ...(base.autoSkills ?? [])])],
+	};
+}
 
 /** 模拟的 window.pi（只放 Bot 页用到的方法）；名册与详情按传入的数组回答。 */
 export function botsBridge(roster: BotSummary[], runs: Record<string, BotRunRecord[]> = {}) {
@@ -85,6 +127,16 @@ export function botsBridge(roster: BotSummary[], runs: Record<string, BotRunReco
 		listBotRuns: vi.fn<PiApi["listBotRuns"]>(async ({ botId, offset = 0, limit = 50 }) => {
 			const all = runs[botId] ?? [];
 			return { runs: all.slice(offset, offset + limit), total: all.length, offset };
+		}),
+		updateBotCapabilities: vi.fn<PiApi["updateBotCapabilities"]>(async (patch) => {
+			const next = applyMockCapabilityPatch(find(patch.botId) ?? bot(patch.botId), patch);
+			state.roster = state.roster.map((entry) => (entry.id === patch.botId ? next : entry));
+			return detailOf(next, state.prompts.get(patch.botId));
+		}),
+		resetBotCapabilities: vi.fn<PiApi["resetBotCapabilities"]>(async ({ botId }) => {
+			const next = resetMockCapabilities(find(botId) ?? bot(botId));
+			state.roster = state.roster.map((entry) => (entry.id === botId ? next : entry));
+			return detailOf(next, state.prompts.get(botId));
 		}),
 		getModelPrefs: vi.fn<PiApi["getModelPrefs"]>(async () => EMPTY_PREFS),
 		setSubagentModel: vi.fn<PiApi["setSubagentModel"]>(async (agent, model) => ({

@@ -187,6 +187,14 @@ export const BotSummarySchema = Type.Object(
 		main: Type.Boolean(),
 		/** 用户级定义覆盖了同 id 的自带定义；删掉自己的就回到自带的。 */
 		overridesBuiltin: Type.Boolean(),
+		/** 内置 Bot 是否存在轻量用户级能力覆盖（免复制，存于 ~/.pi/agent/drone/bot-capability-overrides.json）。 */
+		hasCapabilityOverrides: Type.Optional(Type.Boolean()),
+		/** 内置专业 Bot 按技能领域自动匹配到的技能名列表（只读元信息，用于 UI 提示与对照）。 */
+		autoSkills: Type.Optional(Type.Array(Type.String())),
+		/** 用户在轻量覆盖中显式关闭的技能 / 扩展 / MCP（尤其用于主 Bot 从全量开放中按需扣除）。 */
+		removedSkills: Type.Optional(Type.Array(Type.String())),
+		removedExtensions: Type.Optional(Type.Array(Type.String())),
+		removedMcpServers: Type.Optional(Type.Array(Type.String())),
 		/** 文件内容摘要（sha256）；确认时回传，防止确认到界面没看到的内容。 */
 		digest: Type.Optional(Type.String()),
 		path: Type.Optional(Type.String()),
@@ -194,6 +202,29 @@ export const BotSummarySchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type BotSummary = Static<typeof BotSummarySchema>;
+
+export const BotCapabilityPatchSchema = Type.Object(
+	{
+		botId: Type.String({ minLength: 1, maxLength: 64 }),
+		cwd: Type.Optional(Type.String({ minLength: 1 })),
+		addSkills: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 500 })),
+		removeSkills: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 500 })),
+		addExtensions: Type.Optional(
+			Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 200 }),
+		),
+		removeExtensions: Type.Optional(
+			Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 200 }),
+		),
+		addMcpServers: Type.Optional(
+			Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 }),
+		),
+		removeMcpServers: Type.Optional(
+			Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 }),
+		),
+	},
+	{ additionalProperties: false },
+);
+export type BotCapabilityPatch = Static<typeof BotCapabilityPatchSchema>;
 
 export const BotDetailSchema = Type.Object(
 	{ ...BotSummarySchema.properties, prompt: Type.String() },

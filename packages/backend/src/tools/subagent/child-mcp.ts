@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
+import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { BotHostRuntime } from "../../bots/host-runtime";
+import type { PiBotsDefinition } from "../../extensions/pi-bots-store";
 import { createNativeMcpExtension } from "../../mcp/native-extension";
 import { createMcpPolicyExtension } from "../../mcp/policy-extension";
+import type { MemoryAccessLike } from "../../session-engine/harness/durable-memory-block";
 import {
 	createCodemodeExtension,
 	createToolSearchExtension,
@@ -59,10 +62,82 @@ export async function resolveChildMcpServers(
 	try {
 		const roster = await deps.bots.readRoster({ cwd: req.cwd, projectTrusted: deps.projectTrusted });
 		const entry = roster.find((item) => item.id === req.botId);
-		return parseBotMcpServers(entry?.sourcePath);
+		if (entry?.mcpServers?.length) return normalizeNames(entry.mcpServers);
+		const fromRosterPath = parseBotMcpServers(entry?.sourcePath);
+		const removed = new Set(entry?.removedMcpServers ?? []);
+		return fromRosterPath.filter((name) => !removed.has(name));
 	} catch {
 		return [];
 	}
+}
+
+export interface ChildEffectiveCapabilities {
+	readonly skills: string[];
+	readonly extensions: string[];
+	readonly mcpServers: string[];
+	readonly memoryAccess?: MemoryAccessLike;
+	readonly skillsOverride?: (result: LoadSkillsResult) => LoadSkillsResult;
+}
+
+/**
+ * Resolve effective skills, extensions, MCP servers, and memoryAccess for a spawned child bot
+ * by merging `pi-bots` spawn arguments with the host's verified roster (base + auto-matched
+ * domain skills + lightweight user capability overrides).
+ */
+export async function resolveChildEffectiveCapabilities(
+	req: {
+		readonly botId: string;
+		readonly cwd: string;
+		readonly skills: readonly string[];
+		readonly extensions: readonly string[];
+		readonly mcpServers?: readonly string[];
+		readonly sourcePath?: string;
+		readonly memoryAccess?: MemoryAccessLike;
+	},
+	deps: {
+		readonly bots?: BotHostRuntime;
+		readonly projectTrusted: boolean;
+	},
+): Promise<ChildEffectiveCapabilities> {
+	let entry: PiBotsDefinition | undefined;
+	if (deps.bots) {
+		try {
+			const roster = await deps.bots.readRoster({ cwd: req.cwd, projectTrusted: deps.projectTrusted });
+			entry = roster.find((item) => item.id === req.botId);
+		} catch {
+			// 名册不可读时回退到 spawn 请求自带参数
+		}
+	}
+	const removedSkills = new Set(entry?.removedSkills ?? []);
+	const removedExtensions = new Set(entry?.removedExtensions ?? []);
+	const removedMcp = new Set(entry?.removedMcpServers ?? []);
+	const skills = normalizeNames([...req.skills, ...(entry?.skills ?? [])]).filter(
+		(name) => !removedSkills.has(name),
+	);
+	const extensions = normalizeNames([...req.extensions, ...(entry?.extensions ?? [])]).filter(
+		(name) => !removedExtensions.has(name),
+	);
+	const mcpServers =
+		entry?.mcpServers?.length && !isReviewBot(req.botId)
+			? normalizeNames([...(req.mcpServers ?? []), ...entry.mcpServers]).filter(
+					(name) => !removedMcp.has(name),
+				)
+			: (await resolveChildMcpServers(req, deps)).filter((name) => !removedMcp.has(name));
+	const allowedSkills = new Set(skills);
+	return {
+		skills,
+		extensions,
+		mcpServers,
+		memoryAccess: req.memoryAccess ?? entry?.memoryAccess,
+		...(skills.length > 0
+			? {
+					skillsOverride: (result: LoadSkillsResult): LoadSkillsResult => ({
+						...result,
+						skills: result.skills.filter((skill) => allowedSkills.has(skill.name)),
+					}),
+				}
+			: {}),
+	};
 }
 
 /**

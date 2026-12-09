@@ -107,6 +107,8 @@ function buildWorkflowAliases(ipc: IpcTransportLike) {
 		approveBot: bots.approve,
 		listBotRuns: bots.runs,
 		createBotFromProposal: bots.createFromProposal,
+		updateBotCapabilities: bots.updateCapabilities,
+		resetBotCapabilities: bots.resetCapabilities,
 		listItems: items.listItems,
 		getItem: items.getItem,
 		answerItem: items.answerItem,

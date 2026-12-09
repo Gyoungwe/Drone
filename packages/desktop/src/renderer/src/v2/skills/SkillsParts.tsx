@@ -7,7 +7,7 @@ import { CATEGORIES, type CapItem, type Category } from "./capability-items";
 import type { RecItem } from "./recommended";
 import { SkillRepoGroupList } from "./SkillRepoGroupList";
 import { PageHead } from "./SkillsPageHead";
-import { installRecommended, reportFailure } from "./skill-actions";
+import { installRecommended, reportFailure, resetBotCapabilityOverrides } from "./skill-actions";
 
 export { PageHead };
 export type ViewTab = "installed" | "recommended";
@@ -22,11 +22,23 @@ export function Toolbar(props: {
 	botKey: string;
 	onBot: (key: string) => void;
 	rows: readonly BotRow[];
+	cwd?: string | null;
 }) {
 	const t = useT();
+	const [resetting, setResetting] = useState(false);
 	const bots = props.rows.filter((row) => row.bot.enabled);
+	const overriddenBuiltinIds = bots
+		.filter((row) => row.bot.source === "builtin" && row.bot.hasCapabilityOverrides)
+		.map((row) => row.bot.id);
 	const tabLabel = (tab: ViewTab) =>
 		tab === "recommended" ? t("skillsConnections.v2.recommendedCatalog") : t(`skillsConnections.v2.${tab}`);
+	const handleResetDefaults = () => {
+		if (resetting || overriddenBuiltinIds.length === 0) return;
+		setResetting(true);
+		void resetBotCapabilityOverrides(overriddenBuiltinIds, props.cwd ?? null)
+			.catch(reportFailure)
+			.finally(() => setResetting(false));
+	};
 	return (
 		<div className="v2-cap-toolbar">
 			<UnderlineTabs
@@ -49,16 +61,30 @@ export function Toolbar(props: {
 					onChange={(e) => props.onQuery(e.target.value)}
 				/>
 				{props.tab === "installed" && (
-					<Select
-						size="sm"
-						label={t("skillsConnections.v2.botFilter")}
-						value={props.botKey}
-						options={[
-							{ value: "", label: t("skillsConnections.v2.allBots") },
-							...bots.map((row) => ({ value: row.key, label: row.bot.name })),
-						]}
-						onChange={props.onBot}
-					/>
+					<>
+						<Select
+							size="sm"
+							label={t("skillsConnections.v2.botFilter")}
+							value={props.botKey}
+							options={[
+								{ value: "", label: t("skillsConnections.v2.allBots") },
+								...bots.map((row) => ({ value: row.key, label: row.bot.name })),
+							]}
+							onChange={props.onBot}
+						/>
+						{overriddenBuiltinIds.length > 0 && (
+							<V2Button
+								size="sm"
+								variant="ghost"
+								disabled={resetting}
+								title={t("skillsConnections.v2.resetDefaultsTitle")}
+								data-testid="v2-skills-reset-defaults"
+								onClick={handleResetDefaults}
+							>
+								{t("skillsConnections.v2.resetDefaultsBtn")}
+							</V2Button>
+						)}
+					</>
 				)}
 			</div>
 		</div>

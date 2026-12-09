@@ -555,6 +555,16 @@
     - `<StatusBarHostCard initialDelayMs? state? />`：挂载于 `WorkbenchStatusBar` 右侧 `.v2-sb-right`（紧邻订阅额度左侧，均存在时以 `.v2-sb-sep` 分隔）；无远程算力主机且无私有/自定义模型服务时静默隐藏；点击弹出 `PopoverCard`（`placement="top-end"`），分组展示「算力主机」（默认标记、`endpointLine`、`resourceLine`、`StatusChip`、单台重测）与「主机 / 自定义模型服务」（脱敏 `host:port`、模型数、`StatusChip`、精准本地化诊断与单台测连），底栏支持直达「管理主机」（`useUiStore.setView("hosts")`）、「模型设置」（`useSettingsStore.openWith("models")`）与「全部重测」。
   - **复用模板与 MWG**：`PopoverCard`、`V2Button`（`size="xs" variant="ghost"`，8px 圆角）、`StatusChip`（无框语义圆点）、`MetaTag`（6px 等宽）。
 
+## 技能与连接 × Bot 自动联动（T913 / #359）
+
+- **主 Bot 全亮、按领域自动匹配与免复制轻量覆盖（`shared/host-api/{bot-skill-auto-map.ts,bots.ts,bots-schemas.ts}`、`backend/bots/{capability-overrides.ts,host-runtime.ts}`、`v2/skills/{assignment.ts,skill-actions.ts,CapabilityRowActions.tsx,SkillsParts.tsx}`）**：
+  - 共享纯函数 `matchAutoSpecialistBots` / `computeAutoMatchedSkillsByBot` 按 15 领域 ID + 仓库名 + 关键词将已装技能自动归属到 `analysis` / `literature` / `knowledge` / `review`；`BotHostRuntime.readRoster` 保留 `verifyBundledBotDigest` 原样校验，并合并内置基础 + 自动匹配 + `~/.pi/agent/drone/bot-capability-overrides.json` 轻量覆盖；子会话 `resolveChildEffectiveCapabilities`（`backend/tools/subagent/child-mcp.ts`）与 `DefaultResourceLoader.skillsOverride` 同步生效。
+  - 新增 `BotsContract.{updateCapabilities,resetCapabilities}`（主帧守卫 + 移动端桌面独占拦截）；单技能与整仓开关优先走 `window.pi.updateBotCapabilities`（内置 Bot 免复制 `.md`，支持单次批量更新）；工具栏 `Toolbar` 在任一内置 Bot 存在覆盖时展示 `V2Button size="sm" variant="ghost"`「恢复默认分配」（`data-testid="v2-skills-reset-defaults"`）。
+  - `CapabilityRowActions` 悬停 tooltip 经 `litSource` 区分「默认全量（主 Bot）」/「按领域自动匹配」/「已手动调整」。
+- **仓库分组头整仓一键开关（`v2/skills/{RepoBotAssign.tsx,skill-bot-assign.css,SkillRepoGroupList.tsx}`）**：
+  - `<RepoBotAssign group env />` 挂在 `SkillRepoGroupList` 分组头 `.v2-repo-actions` 内，提供紧凑 Bot 头像覆盖条（全亮 / 半亮部分 / 未分配，点击单次批量 IPC 切换整仓）+ 原生 `PopoverCard` 明细与「全部 Bot 开启/关闭整仓」按钮。
+  - 复用模板：`V2Button`（8px 圆角）、`PopoverCard`（CSS Anchor Positioning + `:popover-open` 隔离）、`StatusChip`、`BotAvatar`、`pushToast`；独立样式表 `skill-bot-assign.css`（不动冻结的 `skills.css`）。
+
 ## 会话右栏真实工作目录文件树（T908 / #352）
 
 - **只读工作目录契约与主进程 IPC（`shared/src/host-api/workspace-files.ts`、`desktop/src/main/ipc/workspace-files.ts`、`mobile-gateway/policy.ts`）**：

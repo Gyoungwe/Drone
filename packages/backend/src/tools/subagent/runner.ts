@@ -31,7 +31,7 @@ import { activateAllowedDeferredTools, childExtensionOptions } from "./child-ext
 import {
 	childMcpExtensions,
 	childToolDiscoveryExtensions,
-	resolveChildMcpServers,
+	resolveChildEffectiveCapabilities,
 	resolveChildSessionTools,
 } from "./child-mcp";
 import { createChildSettingsManager } from "./child-settings";
@@ -268,6 +268,7 @@ export async function spawnBotChildSession(
 		cwd: req.cwd,
 		projectTrusted: deps.projectTrusted,
 	});
+	const effectiveCaps = await resolveChildEffectiveCapabilities(req, deps);
 	const bundled = deps.projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
 	const childExt = childExtensionOptions({
 		cwd: req.cwd,
@@ -275,10 +276,10 @@ export async function spawnBotChildSession(
 		settings: settingsManager,
 		botId: req.botId,
 		tools: req.tools,
-		allow: req.extensions,
+		allow: effectiveCaps.extensions,
 		bundled,
 	});
-	const mcpServers = await resolveChildMcpServers(req, deps);
+	const mcpServers = effectiveCaps.mcpServers;
 	const effectiveMode = resolveChildPermissionMode(req);
 	const botLabel = req.botName ?? req.botId;
 	const gate = deps.gate;
@@ -304,19 +305,10 @@ export async function spawnBotChildSession(
 
 	let appendSegments = [...req.promptSegments];
 	if (deps.extensionHarness?.piCore) {
-		let access = req.memoryAccess;
-		if (!access && deps.bots) {
-			try {
-				const roster = await deps.bots.readRoster({ cwd: req.cwd, projectTrusted: deps.projectTrusted });
-				access = roster.find((entry) => entry.id === req.botId)?.memoryAccess;
-			} catch {
-				// 名册不可读时使用默认权限
-			}
-		}
 		const durable = await loadDurableMemoryBlock({
 			piCore: deps.extensionHarness.piCore,
 			cwd: deps.projectTrusted ? req.cwd : null,
-			allowedLayers: readableLayersFromAccess(access),
+			allowedLayers: readableLayersFromAccess(effectiveCaps.memoryAccess),
 			botId: req.botId,
 		});
 		if (durable.text) appendSegments = [...appendSegments, durable.text];
@@ -328,10 +320,11 @@ export async function spawnBotChildSession(
 		settingsManager,
 		eventBus: deps.eventBus,
 		noExtensions: true,
-		noSkills: req.skills.length === 0,
+		noSkills: effectiveCaps.skills.length === 0,
 		noPromptTemplates: true,
 		extensionFactories: inlineFactories,
 		...childExt,
+		...(effectiveCaps.skillsOverride ? { skillsOverride: effectiveCaps.skillsOverride } : {}),
 		...(appendSegments.length ? { appendSystemPrompt: appendSegments } : {}),
 	});
 	await loader.reload();

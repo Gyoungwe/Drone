@@ -3,6 +3,7 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	type BotApproveInput,
+	type BotCapabilityPatch,
 	type BotDetail,
 	type BotDraft,
 	type BotRunPage,
@@ -16,8 +17,10 @@ import {
 	type HandoffQuery,
 	type HandoffRecord,
 	PROTECTED_KNOWLEDGE_AGENTS,
+	type ResetBotCapabilitiesInput,
 	type SigningStatus,
 } from "@drone/shared";
+import { applyBotCapabilityPatch, resetBotCapabilityOverride } from "../bots/capability-overrides";
 import { BOT_ID_PATTERN, generateBotId, MAIN_BOT_ID, SCOUT_BOT_ID, userBotsDir } from "../bots/catalog";
 import { serializeDefinition, writeDefinitionFile } from "../bots/definition-file";
 import type { BotHostRuntime } from "../bots/host-runtime";
@@ -45,6 +48,8 @@ export interface BotServicePort {
 	approve(input: BotApproveInput): Promise<BotSummary>;
 	runs(query: BotRunQuery): Promise<BotRunPage>;
 	createFromProposal(input: CreateBotFromProposalInput): Promise<BotDetail>;
+	updateCapabilities(patch: BotCapabilityPatch): Promise<BotDetail>;
+	resetCapabilities(input: ResetBotCapabilitiesInput): Promise<BotDetail>;
 	readonly handoffs: HandoffServicePort;
 	readonly dispatch: DispatchServicePort;
 	signingStatus(): Promise<SigningStatus>;
@@ -233,6 +238,66 @@ export class BotService implements BotServicePort {
 			total: all.length,
 			offset,
 		};
+	}
+
+	async updateCapabilities(patch: BotCapabilityPatch): Promise<BotDetail> {
+		const roster = await this.readRoster(patch.cwd);
+		const entry = roster.find((candidate) => candidate.id === patch.botId);
+		if (!entry) throw new Error(`bot-not-found: ${patch.botId}`);
+		if (entry.sourceKind === "project") {
+			throw new Error(`bot-project-readonly: ${patch.botId}`);
+		}
+		if (entry.sourceKind === "bundled") {
+			await applyBotCapabilityPatch(this.bots.agentDir(), patch, {
+				isMain: entry.id === MAIN_BOT_ID,
+				defaultSkills: [...new Set([...(entry.baseSkills ?? entry.skills), ...(entry.autoSkills ?? [])])],
+				defaultExtensions: [...entry.extensions],
+				...(entry.mcpServers ? { defaultMcpServers: [...entry.mcpServers] } : {}),
+			});
+			const updated = await this.get({ id: patch.botId, ...(patch.cwd ? { cwd: patch.cwd } : {}) });
+			if (!updated) throw new Error(`Bot capability override readback failed: ${patch.botId}`);
+			return updated;
+		}
+		const detail = this.detail(entry);
+		const applyDelta = (base: readonly string[], add?: readonly string[], remove?: readonly string[]) => {
+			const next = new Set(base);
+			for (const item of add ?? []) next.add(item);
+			for (const item of remove ?? []) next.delete(item);
+			return [...next];
+		};
+		const skills = applyDelta(detail.skills ?? [], patch.addSkills, patch.removeSkills);
+		const extensions = applyDelta(detail.extensions ?? [], patch.addExtensions, patch.removeExtensions);
+		const hasMcp = Boolean(
+			detail.mcpServers || patch.addMcpServers?.length || patch.removeMcpServers?.length,
+		);
+		const mcpServers = hasMcp
+			? applyDelta(detail.mcpServers ?? [], patch.addMcpServers, patch.removeMcpServers)
+			: undefined;
+		return this.save({
+			id: detail.id,
+			name: detail.name,
+			description: detail.description,
+			prompt: detail.prompt,
+			tools: [...detail.tools],
+			...(detail.model ? { model: detail.model } : {}),
+			...(detail.memory ? { memory: detail.memory } : {}),
+			...(detail.avatar ? { avatar: detail.avatar } : {}),
+			enabled: detail.enabled,
+			memoryAccess: detail.memoryAccess,
+			permission: detail.permission,
+			schedule: detail.schedule,
+			...(detail.playbooks.length ? { playbooks: detail.playbooks } : {}),
+			skills,
+			extensions,
+			...(mcpServers ? { mcpServers } : {}),
+		});
+	}
+
+	async resetCapabilities(input: ResetBotCapabilitiesInput): Promise<BotDetail> {
+		await resetBotCapabilityOverride(this.bots.agentDir(), input.botId);
+		const updated = await this.get({ id: input.botId, ...(input.cwd ? { cwd: input.cwd } : {}) });
+		if (!updated) throw new Error(`bot-not-found: ${input.botId}`);
+		return updated;
 	}
 
 	private async readRoster(cwd?: string): Promise<PiBotsDefinition[]> {

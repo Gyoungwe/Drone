@@ -4,7 +4,16 @@ import { describe, expect, it } from "vitest";
 import { bot } from "../../components/bots/fixtures/bot-fixtures";
 import { type MessageKey, translate } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
-import { assignmentPatch, bulkTargets, isLit, stripBots } from "./assignment";
+import {
+	assignmentPatch,
+	bulkTargets,
+	isLit,
+	litSource,
+	repoBulkAllBotsTargets,
+	repoBulkTargets,
+	repoCoverage,
+	stripBots,
+} from "./assignment";
 import { assignContext, buildInstalled, type CapSources } from "./capability-items";
 
 // Pi plugins on the skills page: which rows get a strip, and how lighting maps to `extensions`.
@@ -72,5 +81,77 @@ describe("plugin lighting mirrors the backend default", () => {
 		const rows = [bot("main", { main: true }), bot("literature"), bot("scout")].map(row);
 		expect(stripBots(rows, plugin).map((r) => r.key)).toEqual(["main", "literature"]);
 		expect(bulkTargets(rows, plugin, ctx)).toMatchObject({ light: true, rows: [{ key: "literature" }] });
+	});
+});
+
+describe("T913 main bot full lighting, auto-map tooltip source, and repo bulk targets", () => {
+	const skillCtx = {
+		skillNames: ["main-delegate", "scanpy-qc", "deseq2-diff", "pubmed-search"],
+		extensionNames: ["pi-plot"],
+		mcpNames: ["pubmed"],
+	};
+
+	it("lights all installed skills on main bot even when playbooks are listed, honoring removedSkills", () => {
+		const mainBot = bot("main", {
+			main: true,
+			skills: ["main-delegate", "main-deliver"],
+			playbooks: ["main-delegate", "main-deliver"],
+		});
+		expect(isLit({ kind: "skill", name: "scanpy-qc" }, mainBot, skillCtx)).toBe(true);
+		expect(litSource({ kind: "skill", name: "scanpy-qc" }, mainBot, skillCtx)).toBe("main-all");
+
+		const mainWithRemoved = bot("main", {
+			main: true,
+			removedSkills: ["scanpy-qc"],
+			hasCapabilityOverrides: true,
+		});
+		expect(isLit({ kind: "skill", name: "scanpy-qc" }, mainWithRemoved, skillCtx)).toBe(false);
+		expect(isLit({ kind: "skill", name: "deseq2-diff" }, mainWithRemoved, skillCtx)).toBe(true);
+	});
+
+	it("reports auto-matched and overridden tooltip sources for specialist bots", () => {
+		const analysis = bot("analysis", {
+			skills: ["scanpy-qc", "pubmed-search"],
+			autoSkills: ["scanpy-qc"],
+			hasCapabilityOverrides: true,
+		});
+		expect(litSource({ kind: "skill", name: "scanpy-qc" }, analysis, skillCtx)).toBe("auto");
+		expect(litSource({ kind: "skill", name: "pubmed-search" }, analysis, skillCtx)).toBe("override");
+		expect(litSource({ kind: "skill", name: "deseq2-diff" }, analysis, skillCtx)).toBe("none");
+	});
+
+	it("computes repoCoverage, single-bot repoBulkTargets, and all-bots repoBulkAllBotsTargets", () => {
+		const repoSkills = ["scanpy-qc", "deseq2-diff"];
+		const mainBot = bot("main", { main: true });
+		const analysisPartial = bot("analysis", { skills: ["scanpy-qc"] });
+		const analysisFull = bot("analysis", { skills: ["scanpy-qc", "deseq2-diff"] });
+		const literatureEmpty = bot("literature", { skills: [] });
+
+		expect(repoCoverage(repoSkills, analysisPartial, skillCtx)).toEqual({
+			litCount: 1,
+			total: 2,
+			state: "partial",
+		});
+		expect(repoBulkTargets(repoSkills, analysisPartial, skillCtx)).toEqual({
+			light: true,
+			skillNames: ["deseq2-diff"],
+		});
+		expect(repoBulkTargets(repoSkills, analysisFull, skillCtx)).toEqual({
+			light: false,
+			skillNames: ["scanpy-qc", "deseq2-diff"],
+		});
+
+		const rows = [mainBot, analysisPartial, literatureEmpty].map(row);
+		const planOn = repoBulkAllBotsTargets(repoSkills, rows, skillCtx);
+		expect(planOn.light).toBe(true);
+		expect(planOn.targets.map((t) => [t.row.bot.id, t.skillNames])).toEqual([
+			["analysis", ["deseq2-diff"]],
+			["literature", ["scanpy-qc", "deseq2-diff"]],
+		]);
+
+		const allFullRows = [mainBot, analysisFull].map(row);
+		const planOff = repoBulkAllBotsTargets(repoSkills, allFullRows, skillCtx);
+		expect(planOff.light).toBe(false);
+		expect(planOff.targets.map((t) => t.row.bot.id)).toEqual(["main", "analysis"]);
 	});
 });

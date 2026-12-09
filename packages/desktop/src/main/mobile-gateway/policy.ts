@@ -120,6 +120,8 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(BotsContract, "remove"),
 	channelOf(BotsContract, "approve"),
 	channelOf(BotsContract, "createFromProposal"),
+	channelOf(BotsContract, "updateCapabilities"),
+	channelOf(BotsContract, "resetCapabilities"),
 	// 4. SSH 主机配置与远端终端
 	channelOf(ComputeContract, "saveHost"),
 	channelOf(ComputeContract, "removeHost"),
