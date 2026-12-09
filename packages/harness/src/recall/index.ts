@@ -156,6 +156,28 @@ export function makeHarnessRecallTool(
 	};
 }
 
+import { makeReadToolOutputTool } from "./tool-output-reread.ts";
+
+export {
+	type BranchToolOutput,
+	collectBranchToolOutputs,
+	DEFAULT_REREAD_LIMIT,
+	MAX_CATALOG_ITEMS,
+	MAX_REREAD_CHARS,
+	MAX_REREAD_LIMIT,
+	makeReadToolOutputTool,
+	QUERY_CONTEXT_LINES,
+	READ_TOOL_OUTPUT_NOTICE,
+	READ_TOOL_OUTPUT_TOOL,
+	type ReadToolOutputCatalogResult,
+	type ReadToolOutputParams,
+	type ReadToolOutputResult,
+	type ReadToolOutputSliceResult,
+	rereadToolOutputFromBranch,
+	type ToolOutputCatalogItem,
+} from "./tool-output-reread.ts";
+
 export function registerRecallTool(pi: ExtensionAPI): void {
 	pi.registerTool(makeHarnessRecallTool(pi));
+	pi.registerTool(makeReadToolOutputTool(pi));
 }

@@ -266,4 +266,13 @@ export const zhSkillsV2 = {
 		savedToast: "知识库配置已生效",
 		gotoKnowledge: "前往知识页整理",
 	},
+	npmUpdate: {
+		check: "检查更新",
+		checking: "检查中…",
+		updateTo: "更新至 v{version}",
+		updating: "更新中…",
+		available: "发现新版本 v{version}",
+		upToDate: "已是最新{version}",
+		updatedToast: "第三方扩展已更新",
+	},
 };

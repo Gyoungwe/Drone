@@ -34,6 +34,10 @@ export class AskGate {
 		return this.sessionId;
 	}
 
+	pendingCount(): number {
+		return this.pending.size;
+	}
+
 	ask(input: Omit<AskRequest, "id" | "sessionId">, signal?: AbortSignal): Promise<AskResponse> {
 		if (!this.sessionId) throw new Error("Ask UI is not bound to a session");
 		const id = randomUUID();

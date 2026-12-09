@@ -44,8 +44,32 @@ export async function renameSidebarSession(session: SessionMeta, name: string): 
 	}
 }
 
+export async function archiveSidebarSession(session: SessionMeta): Promise<void> {
+	await getPi().archiveSession(session.sessionId);
+	const sessionsState = useSessionsStore.getState();
+	if (sessionsState.sessions.some((s) => s.sessionId === session.sessionId)) {
+		await sessionsState.closeSession(session.sessionId);
+	}
+	useProjectsStore.setState((state) => ({
+		allSessions: state.allSessions.map((m) =>
+			m.sessionId === session.sessionId ? { ...m, archived: true } : m,
+		),
+	}));
+	pushToast("info", "contextMenu.session.archivedToast", session.name ?? session.sessionId);
+}
+
+export async function unarchiveSidebarSession(session: SessionMeta): Promise<void> {
+	await getPi().unarchiveSession(session.sessionId);
+	useProjectsStore.setState((state) => ({
+		allSessions: state.allSessions.map((m) =>
+			m.sessionId === session.sessionId ? { ...m, archived: false } : m,
+		),
+	}));
+	pushToast("info", "contextMenu.session.unarchivedToast", session.name ?? session.sessionId);
+}
+
 /**
- * V2 侧栏会话右键菜单：打开 / 重命名 / 移动到项目… / 删除（删除前用 V2 确认弹窗确认，不可撤销）。
+ * V2 侧栏会话右键菜单：打开 / 重命名 / 移动到项目… / 归档会话 / 删除（删除前用 V2 确认弹窗确认，不可撤销）。
  * onMove 打开第二级「移动到」菜单（由侧栏在原右键位置展开）。
  */
 export function buildSidebarSessionMenu(session: SessionMeta, t: T, onMove?: () => void): ContextMenuGroups {
@@ -82,6 +106,15 @@ export function buildSidebarSessionMenu(session: SessionMeta, t: T, onMove?: () 
 				label: t("workbench.v2Sidebar.moveTo"),
 				disabled: !persisted || !onMove,
 				onSelect: () => onMove?.(),
+			},
+			{
+				id: session.archived ? "unarchive" : "archive",
+				label: t(session.archived ? "contextMenu.session.unarchive" : "contextMenu.session.archive"),
+				disabled: !persisted || Boolean(session.readOnly),
+				onSelect: () =>
+					void (session.archived ? unarchiveSidebarSession(session) : archiveSidebarSession(session)).catch(
+						fail,
+					),
 			},
 		],
 		[

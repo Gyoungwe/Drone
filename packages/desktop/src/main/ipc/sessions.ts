@@ -22,6 +22,7 @@ const SESSIONS_READONLY = new Set<string>([
 	"getTodos",
 	"listModels",
 	"listProjectFiles",
+	"listArchivedSessionIds",
 ]);
 
 /** Register every session method through the schema-backed host contract. */

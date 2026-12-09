@@ -16,6 +16,7 @@ export type {
 	ChannelWatchConfigInfo,
 	ContextManagerConfigInfo,
 	ContextManagerMode,
+	FontScale,
 	PermissionAnswer,
 	PermissionConfigInfo,
 	PermissionMode,
@@ -29,6 +30,7 @@ export type {
 	TrustRequest,
 	UiState,
 } from "./session-ui-state";
+export { FONT_SCALES } from "./session-ui-state";
 
 /** 会话元数据（IPC 往返用，独立于 pi 内部类型）与模型引用 */
 export interface SessionModelRef {
@@ -51,6 +53,8 @@ export interface SessionMeta {
 	messageCount: number;
 	createdAt: number;
 	modifiedAt?: number;
+	/** Drone-private archive flag projected from `<agentDir>/drone/archived-sessions.json`. */
+	archived?: boolean;
 }
 
 export interface SessionStats {

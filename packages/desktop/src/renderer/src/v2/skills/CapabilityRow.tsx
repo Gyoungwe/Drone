@@ -14,6 +14,7 @@ import {
 	SkillUpdateButton,
 } from "./CapabilityRowActions";
 import { type CapItem, formatRepoDisplay } from "./capability-items";
+import { NpmUpdateButtons } from "./NpmUpdateButtons";
 import { openBot } from "./skill-actions";
 
 export { BotStrip, DeleteButton, McpToggleButton, RepoUpdateButtons, type RowEnv, SkillUpdateButton };
@@ -161,6 +162,7 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 					)}
 					{item.repoId && <RepoUpdateButtons item={item} env={env} />}
 					{item.builtinPack && <BuiltinPackButtons pack={item.builtinPack} />}
+					<NpmUpdateButtons item={item} env={env} />
 					<SkillUpdateButton item={item} env={env} compact />
 					<McpToggleButton item={item} env={env} />
 					{!item.builtinPack && <DeleteButton item={item} env={env} compact />}

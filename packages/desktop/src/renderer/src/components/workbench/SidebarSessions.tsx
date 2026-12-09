@@ -60,12 +60,13 @@ function buildProjectGroups(
 		}
 	}
 	for (const p of projects) {
+		const groupSessions = sessionsByCwd.get(p.cwd) ?? [];
 		list.push({
 			cwd: p.cwd,
 			label: projectLabels.get(p.cwd) ?? p.name,
 			daily: false,
-			sessions: sessionsByCwd.get(p.cwd) ?? [],
-			count: p.sessionCount,
+			sessions: groupSessions,
+			count: groupSessions.length,
 		});
 	}
 	return list;
@@ -103,7 +104,7 @@ export function useSidebarSessionsData() {
 
 	const { running, sessionsByCwd } = useMemo(() => {
 		const valid = [...allSessions]
-			.filter((m) => m.sessionFile)
+			.filter((m) => m.sessionFile && !m.archived)
 			.sort((a, b) => (b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt));
 		const split = groupRunningFirst(
 			valid,

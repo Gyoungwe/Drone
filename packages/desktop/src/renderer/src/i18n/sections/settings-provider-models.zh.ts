@@ -8,6 +8,7 @@ export const zhSettingsProviderModels = {
 	search: "搜索模型",
 	selectAll: "全选",
 	selectNone: "全不选",
+	defaultHiddenHint: "新模型默认隐藏，可单独放行",
 	syncUpstream: "同步上游模型列表",
 	syncingUpstream: "同步中…",
 	syncedUpstream: "已同步 {count} 个上游模型",

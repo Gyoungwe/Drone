@@ -44,6 +44,7 @@ export interface SettingsProviderActions {
 	syncProviderModels: (input: SyncProviderModelsInput) => Promise<SyncProviderModelsResult>;
 	setModelHidden: (provider: string, modelId: string, hidden: boolean) => Promise<void>;
 	setModelsHidden: (provider: string, modelIds: string[], hidden: boolean) => Promise<void>;
+	setProviderHidden: (provider: string, hidden: boolean) => Promise<void>;
 	setSubagentModel: (agent: string, modelRef: string | null) => Promise<void>;
 	setSubagentThinking: (agent: string, level: SubagentThinkingLevel | null) => Promise<void>;
 }
@@ -61,6 +62,35 @@ async function runWithError(
 	}
 }
 
+function computeNextModelPrefs(
+	base: ModelPrefs,
+	provider: string,
+	modelIds: readonly string[],
+	hidden: boolean,
+): ModelPrefs {
+	if (base.hiddenProviders?.includes(provider)) {
+		const shown = new Set(base.shownModels ?? []);
+		for (const id of modelIds) {
+			const key = `${provider}/${id}`;
+			if (hidden) shown.delete(key);
+			else shown.add(key);
+		}
+		const next: ModelPrefs = { ...base };
+		if (shown.size) next.shownModels = [...shown].sort();
+		else delete next.shownModels;
+		return next;
+	}
+	const hiddenSet = new Set(base.hiddenModels[provider] ?? []);
+	for (const id of modelIds) {
+		if (hidden) hiddenSet.add(id);
+		else hiddenSet.delete(id);
+	}
+	const hiddenModels = { ...base.hiddenModels };
+	if (hiddenSet.size) hiddenModels[provider] = [...hiddenSet];
+	else delete hiddenModels[provider];
+	return { ...base, hiddenModels };
+}
+
 async function updateHiddenModelsOptimistically(
 	set: SetProviderState,
 	get: () => SettingsProviderSliceState,
@@ -71,18 +101,51 @@ async function updateHiddenModelsOptimistically(
 ): Promise<void> {
 	const previous = get().modelPrefs;
 	const base = previous ?? emptyModelPrefs();
-	const hiddenSet = new Set(base.hiddenModels[provider] ?? []);
-	for (const id of modelIds) {
-		if (hidden) hiddenSet.add(id);
-		else hiddenSet.delete(id);
-	}
-	const hiddenModels = { ...base.hiddenModels };
-	if (hiddenSet.size) hiddenModels[provider] = [...hiddenSet];
-	else delete hiddenModels[provider];
+	const nextPrefs = computeNextModelPrefs(base, provider, modelIds, hidden);
 	await optimisticUpdate({
-		apply: () => set({ modelPrefs: { ...base, hiddenModels } }),
+		apply: () => set({ modelPrefs: nextPrefs }),
 		sync: async () => {
 			await syncRemote();
+			await useSessionsStore.getState().loadModels();
+		},
+		revert: async () => {
+			const modelPrefs = await getPi()
+				.getModelPrefs()
+				.catch(() => previous);
+			set({ modelPrefs });
+		},
+		onError: (error) => set({ error: formatErrorMessage(error) }),
+	});
+}
+
+async function updateProviderHiddenOptimistically(
+	set: SetProviderState,
+	get: () => SettingsProviderSliceState,
+	provider: string,
+	hidden: boolean,
+): Promise<void> {
+	const previous = get().modelPrefs;
+	const base = previous ?? emptyModelPrefs();
+	const providers = new Set(base.hiddenProviders ?? []);
+	if (hidden) providers.add(provider);
+	else providers.delete(provider);
+	const hiddenModels = { ...base.hiddenModels };
+	delete hiddenModels[provider];
+	const prefix = `${provider}/`;
+	const remainingShown = (base.shownModels ?? []).filter((key) => !key.startsWith(prefix));
+	const next: ModelPrefs = {
+		...base,
+		hiddenModels,
+		...(providers.size ? { hiddenProviders: [...providers].sort() } : {}),
+		...(remainingShown.length ? { shownModels: remainingShown } : {}),
+	};
+	if (!providers.size) delete next.hiddenProviders;
+	if (!remainingShown.length) delete next.shownModels;
+	await optimisticUpdate({
+		apply: () => set({ modelPrefs: next }),
+		sync: async () => {
+			const saved = await getPi().setProviderHidden(provider, hidden);
+			set({ modelPrefs: saved });
 			await useSessionsStore.getState().loadModels();
 		},
 		revert: async () => {
@@ -165,6 +228,8 @@ function createModelPrefActions(
 			updateHiddenModelsOptimistically(set, get, provider, modelIds, hidden, () =>
 				getPi().setModelsHidden(provider, modelIds, hidden),
 			),
+		setProviderHidden: (provider: string, hidden: boolean) =>
+			updateProviderHiddenOptimistically(set, get, provider, hidden),
 		setSubagentModel: async (agent: string, modelRef: string | null) => {
 			const previous = get().modelPrefs;
 			try {

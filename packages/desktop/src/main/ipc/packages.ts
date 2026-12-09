@@ -13,6 +13,7 @@ const PACKAGES_MUTATIONS = new Set([
 	"previewPluginSource",
 	"installPluginSource",
 	"updateInstalledSkill",
+	"updateThirdPartyNpmPackage",
 ]);
 
 function requireSourceMethod<T extends (...args: never[]) => unknown>(method: T | undefined): T {
@@ -59,6 +60,20 @@ export function registerPackagesIpc(
 		latestPackageVersions: (names) => latestPackageVersions(names),
 		pluginPackageMetadata: (names) => registryPluginMetadata(names),
 		updateInstalledSkill: (input) => updateInstalledSkill(input),
+		checkThirdPartyNpmUpdates: (...args) => {
+			const [cwd] = args;
+			return requireSourceMethod(packages.checkThirdPartyNpmUpdates?.bind(packages))(cwd);
+		},
+		updateThirdPartyNpmPackage: async (...args) => {
+			const [source, scope, cwd] = args;
+			const result = await requireSourceMethod(packages.updateThirdPartyNpmPackage?.bind(packages))(
+				source,
+				scope,
+				cwd,
+			);
+			await onPackagesChanged?.(result.receipt);
+			return result;
+		},
 	});
 	bindContract(PackagesContract, implementation, {
 		beforeInvoke(event, _contract, method) {

@@ -120,9 +120,10 @@
   复用 `Rows / SettingRow / Switch / V2Button / FilterPillGroup / MetaTag / StatusChip / StreamBar / EditorialModal`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection / getDecisionCorpusStats / exportDecisionCorpus / clearDecisionCorpus`；
   仅配置 TypeSafe API 密钥与总开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死，严禁新增独立裁判模型选择器）；展开区展示 6 个独立科研决策点开关（目录归类、提问路由、例行筛选、召回门控、粗召精排 Top-3、回合后记忆/知识沉淀）与底部「本地脱敏语料采集」卡片（默认关，展示 `总条数 / 含裁判 / 含行为回填`、全量/开源行为子集 JSONL 导出与经 `EditorialModal` 二次确认的清空动作）；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。
 - 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
-  （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
-  （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
-  `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
+  （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与四档字号 `useV2Prefs`
+  （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, uiFontScale: FontScale, codeFontScale: FontScale }`，仅含旧 `readerFontSize: 14 | 15 | 16` 时在 `parseV2Prefs` 无感迁移至 `sm | md | lg`），
+  外观页以两行独立四档 `Segmented`（「界面与正文字号」「代码字号」）统一控制，
+  `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`uiFontScale` 同步驱动 `--v2-ui-font-size`（`13–16px`）与 `--v2-reader-font-size`（`14–17px`，默认 `md` 保持 `15px`），`codeFontScale` 驱动 `--v2-code-font-size`（`12–15px`）。
 - 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
   轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）；
   搜索模型 `getPi().getSearchModel / setSearchModel(provider/model | null)`（读写共享 `settings.json` 的 `pi-research.searchModel`，清空回落 `deepseek/deepseek-flash`）。
@@ -520,6 +521,20 @@
 - **高光「引导中」气泡（`v2/blocks/SteeringBubble.tsx`）**：
   - 挂载于 `ConversationBlock.tsx` 的 `.v2-convo-foot` 顶部（消息流与 `ResearchComposer` 之间，不修改 `MessageList.tsx`），展示当前尚未进入模型上下文的 `kind === "steer"` 条目，进入上下文并由后端 `queue_update` 消去后原位消退转正。
   - 复用模板：`StatusChip`（`tone="working"`）、`MetaTag`。
+
+## 科研工作台效率件包（T897 Wave C2 / #331）
+
+- **第三方 npm Pi 扩展原地检查与更新（`v2/skills/{NpmUpdateButtons.tsx,CapabilityRow.tsx,capability-items.ts}`）**：
+  - `<NpmUpdateButtons item env />` 仅针对 `item.npmUpdate`（排除 `@gyoungwe/*` 锁版首方扩展与本地/git 源）渲染「检查更新」与「更新至 vX.Y.Z」`V2Button size="sm"`，并附更新中 `StreamBar` 状态反馈；对接 `PackagesContract.{checkThirdPartyNpmUpdates,updateThirdPartyNpmPackage}`（主帧守卫 + 移动端桌面独占拦截）。
+  - 复用模板：`V2Button`、`StreamBar`、`pushToast`。
+- **全局 `Cmd+K` 会话搜索与安全归档（`v2/blocks/{SessionSearchModal.tsx,session-search-modal.css}`、`v2/session-menu.ts`、`v2/AppV2.tsx`）**：
+  - `<SessionSearchModal open onClose />` 基于 `<EditorialModal>`（原生 `<dialog closedby>` Top Layer），由 `AppV2` 监听全局 `Cmd+K` / `Ctrl+K` 唤醒；支持关键词检索标题/项目/摘要、`↑/↓` 与 `Enter` 键盘直达、`Segmented` 切换「全部 / 活跃 / 已归档」、`<MetaTag>` 归档标记与 `V2Button size="sm"` 一键恢复。
+  - `buildSidebarSessionMenu` 新增「归档会话」入口（`archiveSidebarSession` / `unarchiveSidebarSession`），对接 `SessionsContract.{archiveSession,unarchiveSession,listArchivedSessionIds}`（Fail-Closed 拒绝运行中/排队中/待确认会话，归档元数据仅存 `<agentDir>/drone/archived-sessions.json`）。
+  - 复用模板：`EditorialModal`、`Segmented`、`MetaTag`、`V2Button`、`pushToast`。
+- **外观独立四档字号预设 & Provider「默认隐藏全部模型」持久策略（`v2/settings/{AppearanceTab.tsx,v2-prefs.ts,ProviderModelPicker.tsx}`、`styles/drone-tokens.css`）**：
+  - `AppearanceTab` 新增「界面字号」（13–16px）与「代码字号」（12–15px）两组四档 `Segmented`（小 / 标准 / 大 / 特大），经 `useV2Prefs` 持久化至 `saveUiState` 并由 `useApplyV2Prefs` 写入 `--v2-ui-font-size` / `--v2-code-font-size`。
+  - `ProviderModelPicker` 接入 `isModelHidden` 与 `useSettingsStore.setProviderHidden`：无筛选条件点击「全不选 / 全选」进入或退出 Provider 级默认隐藏模式（新同步模型自动隐藏，单模型开关操作 `shownModels` 白名单），并在默认隐藏态展示无框 `StatusChip` 提示。
+  - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`pushToast`。
 
 
 

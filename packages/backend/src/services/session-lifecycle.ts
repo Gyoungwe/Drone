@@ -41,6 +41,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 		private readonly registry: SessionRegistry,
 		private readonly engine: SessionEngine,
 		private readonly defaultCwd?: string,
+		private readonly isArchived?: (sessionId: string) => boolean,
 	) {}
 
 	async list(cwd?: string): Promise<SessionMeta[]> {
@@ -58,6 +59,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
+				...(this.isArchived?.(info.id) ? { archived: true } : {}),
 			}));
 	}
 
@@ -76,6 +78,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
+				...(this.isArchived?.(info.id) ? { archived: true } : {}),
 			}));
 	}
 
@@ -132,6 +135,7 @@ export async function deleteSessionOnHost(
 	if (entry) await host.closeSession(sessionId);
 	await unlink(file);
 	forgetInbox(file);
+	host.archive?.forgetSession(sessionId);
 	const dir = sessionDir ?? dirname(file);
 	await TraceRecorder.removeAll(dir, sessionId);
 	const sidecar = sessionSidecarDir(dir);

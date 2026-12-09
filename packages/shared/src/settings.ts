@@ -29,12 +29,38 @@ export type SubagentThinkingLevel = (typeof SUBAGENT_THINKING_LEVELS)[number];
 export interface ModelPrefs {
 	/** 隐藏的模型 id（provider → modelId 列表）；隐藏不影响已经选中的会话运行 */
 	hiddenModels: Record<string, string[]>;
+	/** 默认隐藏全部模型的 Provider 列表（新同步/新增模型自动默认隐藏，仅 shownModels 放行） */
+	hiddenProviders?: string[];
+	/** 当所属 Provider 处于 hiddenProviders 时，单独放行的模型白名单（格式 provider/modelId） */
+	shownModels?: string[];
 	/** provider/model；缺省 = 跟随主会话模型。 */
 	subagentModels: Record<string, string>;
 	/** 缺省 = 跟随主会话 thinking；显式值必须被目标模型支持。 */
 	subagentThinking: Record<string, SubagentThinkingLevel>;
 	/** 后台审稿是否允许调用模型；默认关闭，仅执行规则审查。 */
 	backgroundReviewerModel: boolean;
+}
+
+/** 构造模型白名单键 `provider/modelId`。 */
+export function modelPrefKey(provider: string, modelId: string): string {
+	return `${provider}/${modelId}`;
+}
+
+/**
+ * 统一模型可见性纯函数：
+ * - 若 provider 在 hiddenProviders 中：仅 shownModels 显式放行的模型可见（新同步模型默认隐藏）；
+ * - 否则沿用 hiddenModels 黑名单逻辑。
+ */
+export function isModelHidden(
+	prefs: Pick<ModelPrefs, "hiddenModels" | "hiddenProviders" | "shownModels"> | null | undefined,
+	provider: string,
+	modelId: string,
+): boolean {
+	if (!prefs) return false;
+	if (prefs.hiddenProviders?.includes(provider)) {
+		return !(prefs.shownModels ?? []).includes(modelPrefKey(provider, modelId));
+	}
+	return prefs.hiddenModels[provider]?.includes(modelId) ?? false;
 }
 
 /** 设置页可配置的子代理（仅内置与用户级定义，不含项目级）。 */

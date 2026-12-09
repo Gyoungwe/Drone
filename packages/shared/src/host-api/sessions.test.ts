@@ -39,6 +39,9 @@ const methodNames = [
 	"listModels",
 	"listProjectFiles",
 	"ensureProjectTrust",
+	"archiveSession",
+	"unarchiveSession",
+	"listArchivedSessionIds",
 ] as const;
 
 describe("SessionsContract", () => {

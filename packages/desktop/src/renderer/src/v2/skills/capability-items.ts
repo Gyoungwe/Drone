@@ -71,6 +71,7 @@ export interface CapItem {
 	originShort?: string;
 	builtinOrigin?: "drone" | "extensions";
 	skillUpdate?: SkillUpdateTarget;
+	npmUpdate?: { source: string; packageName: string; scope: "user" | "project" };
 	scopeLabel?: string;
 	isSkillDoc?: boolean;
 	nonBioHidden?: boolean;
@@ -248,6 +249,9 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 		const name = pluginName(pkg, record);
 		const host = isHostPlugin(name);
 		const npm = npmPackageName(pkg.source);
+		const isThirdPartyNpm = Boolean(
+			!host && !record && pkg.source.startsWith("npm:") && npm && !npm.startsWith("@gyoungwe/"),
+		);
 		return {
 			id: `plugin:${pkg.scope}:${pkg.source}`,
 			category: "plugin" as const,
@@ -256,6 +260,9 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 			description: origin,
 			assign: host ? null : { kind: "extension" as const, name },
 			...(host ? { noStrip: "builtin" as const } : {}),
+			...(isThirdPartyNpm && npm
+				? { npmUpdate: { source: pkg.source, packageName: npm, scope: pkg.scope } }
+				: {}),
 			address: origin,
 			repoUrl:
 				normalizeWebRepoUrl(record?.source, true) ??

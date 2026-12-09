@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
 import { registerChannelExtension } from "./channel/index.ts";
 import { registerCloudflareAsk } from "./cloudflare/index.ts";
+import { registerCompactionGuard } from "./compaction/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
 import { registerEvapExtension } from "./evaporation/index.ts";
 import {
@@ -27,6 +28,41 @@ export {
 } from "./bots/index.ts";
 export { registerChannelExtension } from "./channel/index.ts";
 export { registerCloudflareAsk } from "./cloudflare/index.ts";
+export {
+	type BoundCompactionOptions,
+	type BoundCompactionResult,
+	type BoundCompactionStats,
+	type BoundedCompactRunner,
+	boundCompactionMessages,
+	boundCompactionText,
+	buildBoundedCompactionInstructions,
+	COMPACTION_GUARD_ENTRY,
+	type CompactionBudget,
+	type CompactionBudgetOptions,
+	type CompactionGuardEntryData,
+	type CompactionGuardOptions,
+	type CompactionGuardState,
+	type CompactionMessage,
+	type CompactionPreparation,
+	type CompactionSkipReason,
+	computePercentageCompactionBudget,
+	createCompactionGuardState,
+	DEFAULT_MAX_ITEM_CHARS,
+	DEFAULT_MAX_RESERVE_TOKENS,
+	DEFAULT_MAX_TOTAL_CHARS,
+	DEFAULT_MIN_MESSAGES,
+	DEFAULT_MIN_REDUCTION_RATIO,
+	DEFAULT_MIN_REDUCTION_TOKENS,
+	DEFAULT_MIN_RESERVE_TOKENS,
+	DEFAULT_MIN_SUMMARY_TOKENS,
+	DEFAULT_RESERVE_RATIO,
+	DEFAULT_TRIGGER_RATIO,
+	estimatePreparationInputTokens,
+	isEffectiveCompaction,
+	MAX_BACKOFF_TURNS,
+	nextBackoffTurns,
+	registerCompactionGuard,
+} from "./compaction/index.ts";
 export {
 	DELIVER_TOOL,
 	DELIVERY_CHECK_CHANNEL,
@@ -98,7 +134,23 @@ export {
 	HARNESS_UNIT_ENTRY,
 	registerPromptExtension,
 } from "./prompt/index.ts";
-export { makeHarnessRecallTool, redactRecall, registerRecallTool } from "./recall/index.ts";
+export {
+	type BranchToolOutput,
+	collectBranchToolOutputs,
+	MAX_REREAD_CHARS,
+	makeHarnessRecallTool,
+	makeReadToolOutputTool,
+	READ_TOOL_OUTPUT_NOTICE,
+	READ_TOOL_OUTPUT_TOOL,
+	type ReadToolOutputCatalogResult,
+	type ReadToolOutputParams,
+	type ReadToolOutputResult,
+	type ReadToolOutputSliceResult,
+	redactRecall,
+	registerRecallTool,
+	rereadToolOutputFromBranch,
+	type ToolOutputCatalogItem,
+} from "./recall/index.ts";
 export {
 	DEFAULT_POLL_INTERVAL_MS,
 	RESIDENT_SKILLS,
@@ -154,6 +206,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.context) {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
 		registerTurnContext(pi);
+		registerCompactionGuard(pi);
 	}
 	if (units.guard) {
 		registerGuardExtension(pi);

@@ -76,22 +76,35 @@ function renderEditWriteStub(text: string): string {
 	return `${tail.join("\n")}\n[以上为尾部输出，完整 ${lines.length} 行 / ${kb(text.length)} 已淘汰，需要时可用相同参数重读文件]`;
 }
 
+function appendRereadHint(rendered: string, toolCallId: string | undefined): string {
+	const id = toolCallId?.trim();
+	if (!id) return rendered;
+	return `${rendered}\n[toolCallId=${id}; use read_tool_output to inspect range]`;
+}
+
 function renderToolResultText(info: EvapPartInfo, level: EvapLevel, config: EvapConfig): string {
 	const text = info.text ?? "";
+	let rendered: string;
 	if (level === "snip") {
-		if (info.cls === "read") return renderReadSnip(text);
-		return renderCmdSnip(text, config, info.cls === "external");
+		rendered =
+			info.cls === "read" ? renderReadSnip(text) : renderCmdSnip(text, config, info.cls === "external");
+	} else {
+		switch (info.cls) {
+			case "read":
+				rendered = renderReadStub(text);
+				break;
+			case "external":
+				rendered = renderExternalStub(text, info.toolName);
+				break;
+			case "editWrite":
+				rendered = renderEditWriteStub(text);
+				break;
+			default:
+				rendered = renderCmdStub(text);
+				break;
+		}
 	}
-	switch (info.cls) {
-		case "read":
-			return renderReadStub(text);
-		case "external":
-			return renderExternalStub(text, info.toolName);
-		case "editWrite":
-			return renderEditWriteStub(text);
-		default:
-			return renderCmdStub(text);
-	}
+	return appendRereadHint(rendered, info.toolCallId);
 }
 
 function renderFold(text: string): string {

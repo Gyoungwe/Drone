@@ -5,7 +5,7 @@ import { useContextMenuStore } from "../components/ui/ContextMenu";
 import { useProjectsStore } from "../stores/projects";
 import { useSessionsStore } from "../stores/sessions";
 import { useConfirmStore } from "./confirm-store";
-import { buildSidebarSessionMenu, renameSidebarSession } from "./session-menu";
+import { archiveSidebarSession, buildSidebarSessionMenu, renameSidebarSession } from "./session-menu";
 
 const t = ((key: string) => key) as Parameters<typeof buildSidebarSessionMenu>[1];
 
@@ -62,7 +62,11 @@ function stubSessions(openOk: boolean) {
 describe("buildSidebarSessionMenu", () => {
 	it("offers open, rename, move and a separated danger delete", () => {
 		const groups = buildSidebarSessionMenu(target, t);
-		expect(groups.map((g) => g.map((i) => i.id))).toEqual([["open", "rename"], ["move"], ["delete"]]);
+		expect(groups.map((g) => g.map((i) => i.id))).toEqual([
+			["open", "rename"],
+			["move", "archive"],
+			["delete"],
+		]);
 		expect(groups[2]?.[0]?.danger).toBe(true);
 	});
 
@@ -117,5 +121,22 @@ describe("renameSidebarSession", () => {
 		await renameSidebarSession(target, "   ");
 		await renameSidebarSession(target, "旧名字");
 		expect(calls).toEqual([]);
+	});
+});
+
+describe("archiveSidebarSession", () => {
+	it("closes the session if it is currently open when archived", async () => {
+		const archiveSession = vi.fn(async () => undefined);
+		const closeSession = vi.fn(async () => undefined);
+		vi.stubGlobal("pi", { setSessionName, archiveSession });
+		useSessionsStore.setState({
+			sessions: [target],
+			activeSessionId: target.sessionId,
+			closeSession,
+		});
+		await archiveSidebarSession(target);
+		expect(archiveSession).toHaveBeenCalledWith(target.sessionId);
+		expect(closeSession).toHaveBeenCalledWith(target.sessionId);
+		expect(useProjectsStore.getState().allSessions[0]?.archived).toBe(true);
 	});
 });

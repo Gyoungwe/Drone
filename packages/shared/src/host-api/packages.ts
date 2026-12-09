@@ -227,6 +227,31 @@ export const UpdateInstalledSkillResultSchema = Type.Object(
 );
 export type UpdateInstalledSkillResult = Static<typeof UpdateInstalledSkillResultSchema>;
 
+export const ThirdPartyNpmUpdateInfoSchema = Type.Object(
+	{
+		source: Type.String({ minLength: 1 }),
+		packageName: Type.String({ minLength: 1 }),
+		scope: Type.Union([Type.Literal("user"), Type.Literal("project")]),
+		currentVersion: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+		latestVersion: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+		updateAvailable: Type.Boolean(),
+		error: Type.Optional(Type.String()),
+	},
+	{ additionalProperties: false },
+);
+export type ThirdPartyNpmUpdateInfo = Static<typeof ThirdPartyNpmUpdateInfoSchema>;
+
+export const ThirdPartyNpmUpdateResultSchema = Type.Object(
+	{
+		receipt: Type.Unsafe<PackageLifecycleReceipt>(PackageLifecycleReceiptSchema),
+		previousVersion: Type.Optional(Type.String({ minLength: 1 })),
+		version: Type.Optional(Type.String({ minLength: 1 })),
+		configured: Type.Array(Type.Unsafe<ConfiguredPackageInfo>(ConfiguredPackageInfoSchema)),
+	},
+	{ additionalProperties: false },
+);
+export type ThirdPartyNpmUpdateResult = Static<typeof ThirdPartyNpmUpdateResultSchema>;
+
 /** Host API contract for pi.dev community package discovery and management. */
 export const PackagesContract = defineDomain("packages", {
 	methods: {
@@ -292,6 +317,29 @@ export const PackagesContract = defineDomain("packages", {
 			args: Type.Tuple([UpdateInstalledSkillInputSchema]),
 			result: UpdateInstalledSkillResultSchema,
 		},
+		/** Check npm registry for updates to installed third-party npm Pi extensions (excludes first-party/local/git). */
+		checkThirdPartyNpmUpdates: {
+			args: Type.Union([
+				Type.Tuple([]),
+				Type.Tuple([Type.Union([Type.String({ minLength: 1 }), Type.Undefined()])]),
+			]),
+			result: Type.Array(ThirdPartyNpmUpdateInfoSchema),
+		},
+		/** In-place update for a third-party npm Pi extension (validates project trust & rejects @gyoungwe/*). */
+		updateThirdPartyNpmPackage: {
+			args: Type.Union([
+				Type.Tuple([
+					Type.String({ minLength: 1 }),
+					Type.Union([Type.Literal("user"), Type.Literal("project")]),
+				]),
+				Type.Tuple([
+					Type.String({ minLength: 1 }),
+					Type.Union([Type.Literal("user"), Type.Literal("project")]),
+					Type.Union([Type.String({ minLength: 1 }), Type.Undefined()]),
+				]),
+			]),
+			result: ThirdPartyNpmUpdateResultSchema,
+		},
 	},
 });
 
@@ -318,6 +366,14 @@ export interface PackagesApi {
 	listPluginSources(): Promise<PackageSourceRecord[]>;
 	/** 从上游 GitHub 仓库更新单个已安装技能目录（仅限用户技能目录，绝不覆写本地源码工作树） */
 	updateInstalledSkill(input: UpdateInstalledSkillInput): Promise<UpdateInstalledSkillResult>;
+	/** 检查已安装的第三方 npm Pi 扩展是否有新版本（排除首方锁版与本地/git 源） */
+	checkThirdPartyNpmUpdates(cwd?: string): Promise<ThirdPartyNpmUpdateInfo[]>;
+	/** 原地升级已安装的第三方 npm Pi 扩展（project 级重校验项目信任与规范路径，拒绝首方包） */
+	updateThirdPartyNpmPackage(
+		source: string,
+		scope: "user" | "project",
+		cwd?: string,
+	): Promise<ThirdPartyNpmUpdateResult>;
 }
 
 /** Schema-derived package types retained for adapters that need explicit signatures. */
