@@ -194,13 +194,15 @@ describe("createSubscriptionQuotaService: dedup and stale fallback", () => {
 
 		const p1 = service.getSubscriptionQuota();
 		const p2 = service.getSubscriptionQuota();
+		const p3 = service.getSubscriptionQuota({ force: true });
 		await vi.waitFor(() => {
 			expect(execFile).toHaveBeenCalledTimes(1);
 		});
 		resolveExec({ stdout: SAMPLE_AGY_JSON, stderr: "" });
-		const [r1, r2] = await Promise.all([p1, p2]);
+		const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
 		expect(execFile).toHaveBeenCalledTimes(1);
 		expect(r1).toEqual(r2);
+		expect(r1).toEqual(r3);
 	});
 
 	it("preserves previous snapshot as stale with sanitized error on timeout or failure", async () => {

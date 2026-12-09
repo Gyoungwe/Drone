@@ -212,12 +212,14 @@ export function ProjectGoalsSection({ group }: { group: SidebarProjectGroupData 
 
 	if (group.daily) return null;
 
-	const persist = async (next: ProjectSpaceItem[]) => {
+	const persist = async (next: ProjectSpaceItem[]): Promise<boolean> => {
 		setBusy(true);
 		try {
 			await setProjectMeta(group.cwd, { items: next });
+			return true;
 		} catch (error) {
 			failToast(error);
+			return false;
 		} finally {
 			setBusy(false);
 		}
@@ -268,9 +270,9 @@ export function ProjectGoalsSection({ group }: { group: SidebarProjectGroupData 
 				onCancelEdit={() => setEditingId(null)}
 				onDelete={(id) => {
 					if (editingId === id) setEditingId(null);
-					void persist(items.filter((it) => it.id !== id)).then(() =>
-						pushToast("info", "workbench.v2Projects.itemDeleted"),
-					);
+					void persist(items.filter((it) => it.id !== id)).then((ok) => {
+						if (ok) pushToast("info", "workbench.v2Projects.itemDeleted");
+					});
 				}}
 			/>
 		</section>

@@ -261,7 +261,7 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 			if (!force && cacheState.snapshot && now() - cacheState.fetchedAt < cacheTtlMs) {
 				return cacheState.snapshot;
 			}
-			if (!force && cacheState.inFlight) {
+			if (cacheState.inFlight) {
 				return cacheState.inFlight;
 			}
 			const pending = runFetch().finally(() => {

@@ -167,6 +167,7 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(MobileLinkContract, "revokeDevice"),
 	channelOf(SessionsContract, "archiveSession"),
 	channelOf(SessionsContract, "unarchiveSession"),
+	channelOf(QuotaContract, "getSubscriptionQuota"),
 ]);
 
 /** readonly 模式下仅放行的只读查询白名单。 */
@@ -228,7 +229,6 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(SettingsContract, "getTranslationModel"),
 	channelOf(SettingsContract, "listSubagents"),
 	channelOf(SettingsContract, "getRuntimeEnvironmentStatus"),
-	channelOf(QuotaContract, "getSubscriptionQuota"),
 	channelOf(ExtensionCredentialsContract, "status"),
 	channelOf(ExtensionCredentialsContract, "zoteroStatus"),
 	channelOf(InstitutionalContract, "getStatus"),

@@ -35,6 +35,14 @@ export function assertMigrationPathsSafe(root: string): void {
 	} catch (error) {
 		if (!isEnoent(error)) throw error;
 	}
+	const indexPath = join(memDir, MEMORY_INDEX);
+	try {
+		const st = lstatSync(indexPath);
+		if (st.isSymbolicLink()) throw new Error(`拒绝经符号链接迁移项目记忆索引：${indexPath}`);
+		if (!st.isFile()) throw new Error(`项目记忆索引不是普通文件：${indexPath}`);
+	} catch (error) {
+		if (!isEnoent(error)) throw error;
+	}
 }
 
 export function readSourceMemoryFiles(sourceRoot: string): Array<{ file: string; text: string }> {
@@ -66,7 +74,8 @@ export function scanMovableEntries(
 		.filter((name) => !IGNORED_TOP_ENTRIES.has(name))
 		.sort();
 	const targetNames = new Set(readdirSync(targetRoot));
-	return { entries, collisions: entries.filter((name) => targetNames.has(name)) };
+	const collisions = entries.filter((name) => targetNames.has(name) || existsSync(join(targetRoot, name)));
+	return { entries, collisions };
 }
 
 export async function migrateMetaFile(
@@ -129,22 +138,41 @@ export function migrateMemoryFiles(sourceRoot: string, targetRoot: string): numb
 	return files.length;
 }
 
-export function assertMovableSymlinksContained(sourceRoot: string, entries: readonly string[]): void {
-	for (const name of entries) {
-		const full = join(sourceRoot, name);
-		const st = lstatSync(full);
-		if (!st.isSymbolicLink()) continue;
+function checkMovablePathContained(sourceRoot: string, full: string, displayPath: string): void {
+	const st = lstatSync(full);
+	if (st.isSymbolicLink()) {
 		let real: string;
 		try {
 			real = realpathSync(full);
 		} catch {
-			throw new Error(`拒绝移动悬空符号链接：${name}`);
+			throw new Error(`拒绝移动悬空符号链接：${displayPath}`);
 		}
 		const rel = relative(sourceRoot, real);
 		if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-			throw new Error(`拒绝移动指向项目目录外的符号链接：${name}`);
+			throw new Error(`拒绝移动指向项目目录外的符号链接：${displayPath}`);
 		}
+		return;
 	}
+	if (!st.isDirectory()) return;
+	for (const child of readdirSync(full)) {
+		checkMovablePathContained(sourceRoot, join(full, child), join(displayPath, child));
+	}
+}
+
+export function assertMovableSymlinksContained(sourceRoot: string, entries: readonly string[]): void {
+	for (const name of entries) {
+		checkMovablePathContained(sourceRoot, join(sourceRoot, name), name);
+	}
+}
+
+async function assertTargetAbsent(dst: string, name: string): Promise<void> {
+	try {
+		await lstat(dst);
+	} catch (error) {
+		if (isEnoent(error)) return;
+		throw error;
+	}
+	throw new Error(`目标目录已存在同名文件，拒绝覆盖：${name}`);
 }
 
 export async function moveTopLevelEntries(
@@ -157,6 +185,7 @@ export async function moveTopLevelEntries(
 	for (const name of entries) {
 		const src = join(sourceRoot, name);
 		const dst = join(targetRoot, name);
+		await assertTargetAbsent(dst, name);
 		try {
 			await rename(src, dst);
 		} catch (error) {

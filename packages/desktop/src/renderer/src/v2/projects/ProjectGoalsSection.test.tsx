@@ -6,6 +6,7 @@ import type { SidebarProjectGroupData } from "../../components/workbench/Sidebar
 import { useI18nStore } from "../../i18n";
 import { COMPOSER_FOCUS_EVENT, NEW_SESSION_DRAFT_KEY, useDraftStore } from "../../stores/drafts";
 import { useSessionsStore } from "../../stores/sessions";
+import { useToastsStore } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { ProjectGoalsSection } from "./ProjectGoalsSection";
 import { useProjectSpaceStore } from "./use-project-meta";
@@ -28,6 +29,7 @@ const testState = {
 function setupProjectGoalsEnv() {
 	useI18nStore.setState({ language: "zh" });
 	useUiStore.setState({ view: "projects" });
+	useToastsStore.setState({ toasts: [] });
 	useDraftStore.setState({ bySession: {} });
 	useSessionsStore.setState({ sessions: [], activeSessionId: null, cwd: "" });
 	testState.storedMeta = {
@@ -162,5 +164,18 @@ describe("ProjectGoalsSection items workflow", () => {
 		});
 
 		window.removeEventListener(COMPOSER_FOCUS_EVENT, focusListener);
+	});
+
+	it("does not emit itemDeleted toast when delete persistence fails", async () => {
+		testState.setProjectMetaMock.mockRejectedValueOnce(new Error("项目未信任"));
+		render(<ProjectGoalsSection group={makeGroup()} />);
+		const rowA = within(screen.getByTestId("v2-proj-item-item-a"));
+		fireEvent.click(rowA.getByRole("button", { name: "删除" }));
+		await waitFor(() => {
+			expect(useToastsStore.getState().toasts.some((toast) => toast.severity === "error")).toBe(true);
+		});
+		expect(
+			useToastsStore.getState().toasts.some((toast) => toast.titleKey === "workbench.v2Projects.itemDeleted"),
+		).toBe(false);
 	});
 });

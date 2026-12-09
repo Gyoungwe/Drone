@@ -72,6 +72,23 @@ export function extractBaseUrlHostPort(baseUrl: string | undefined): string {
 	}
 }
 
+/** 脱敏报错原文中的 URL userinfo/查询串与常见凭据片段，防止 tooltip/文案泄露密钥。 */
+export function sanitizeHostError(raw: string): string {
+	const scrubbedUrls = raw.replaceAll(/https?:\/\/[^\s)\]"'<>]+/gi, (match) => {
+		const trimmed = match.replace(/[.,;:!?]+$/u, "");
+		const suffix = match.slice(trimmed.length);
+		try {
+			const u = new URL(trimmed);
+			return `${u.protocol}//${u.host}${suffix}`;
+		} catch {
+			return "[redacted-url]";
+		}
+	});
+	return scrubbedUrls
+		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+		.replaceAll(/\b(api[_-]?key|token|password|secret)\s*[:=]\s*[^\s&;,"']+/gi, "$1=[redacted]");
+}
+
 /** 识别已配置的私有网络/本机地址或自定义主机模型提供商。 */
 export function isPrivateOrHostProvider(provider: ProviderInfo): boolean {
 	if (!provider.configured) return false;
@@ -88,16 +105,22 @@ export function isPrivateOrHostProvider(provider: ProviderInfo): boolean {
 export function mergeModelHosts(
 	providers: readonly ProviderInfo[],
 	prev: readonly StatusBarModelHost[],
+	testing: ReadonlySet<string> = new Set(),
 ): StatusBarModelHost[] {
 	const prevMap = new Map(prev.map((item) => [item.id, item]));
-	return providers.filter(isPrivateOrHostProvider).map((p) => ({
-		id: p.id,
-		name: p.name || p.id,
-		hostPort: extractBaseUrlHostPort(p.baseUrl),
-		modelCount: p.models.length,
-		status: prevMap.get(p.id)?.status ?? "idle",
-		error: prevMap.get(p.id)?.error,
-	}));
+	return providers.filter(isPrivateOrHostProvider).map((p) => {
+		const hostPort = extractBaseUrlHostPort(p.baseUrl);
+		const old = prevMap.get(p.id);
+		const keepStatus = old && (testing.has(p.id) || old.hostPort === hostPort);
+		return {
+			id: p.id,
+			name: p.name || p.id,
+			hostPort,
+			modelCount: p.models.length,
+			status: keepStatus ? old.status : "idle",
+			error: keepStatus ? old.error : undefined,
+		};
+	});
 }
 
 export function mergeComputeHosts(
@@ -171,6 +194,7 @@ export function buildComputeRowModel(
 	const status = probing ? "checking" : host.health.status;
 	const isProblem = status === "offline" || status === "blocked" || status === "degraded";
 	const raw = isProblem ? host.health.details : resourceLine(host);
+	const safeRaw = raw && isProblem ? sanitizeHostError(raw) : raw;
 	return {
 		testId: `statusbar-host-compute-${host.id}`,
 		name: host.displayName || host.alias,
@@ -184,8 +208,8 @@ export function buildComputeRowModel(
 		actionTestId: `statusbar-host-probe-${host.id}`,
 		busy: probing,
 		meta: endpointLine(host),
-		subText: raw ? (isProblem ? localizeRuntimeMessage(raw, lang) : raw) : undefined,
-		subTitle: raw,
+		subText: safeRaw ? (isProblem ? localizeRuntimeMessage(safeRaw, lang) : safeRaw) : undefined,
+		subTitle: safeRaw,
 		subError: isProblem,
 	};
 }
@@ -198,6 +222,7 @@ export function buildModelRowModel(
 ): HostRowViewModel {
 	const testing = state.testingProviderIds.has(item.id);
 	const chip = MODEL_CHIP[testing ? "checking" : item.status];
+	const safeError = item.error ? sanitizeHostError(item.error) : undefined;
 	return {
 		testId: `statusbar-host-model-${item.id}`,
 		name: item.name,
@@ -208,7 +233,7 @@ export function buildModelRowModel(
 		busy: testing,
 		meta: item.hostPort || undefined,
 		subText: t("workbench.statusBar.hostsModelCount", { count: item.modelCount }),
-		extraError: item.status === "err" && item.error ? localizeRuntimeMessage(item.error, lang) : undefined,
-		extraErrorTitle: item.error,
+		extraError: item.status === "err" && safeError ? localizeRuntimeMessage(safeError, lang) : undefined,
+		extraErrorTitle: safeError,
 	};
 }

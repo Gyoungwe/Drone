@@ -5,11 +5,18 @@ export interface MessageRule {
 
 const plural = (n: string, singular: string, pluralForm: string) => (n === "1" ? singular : pluralForm);
 
+const URL_CANDIDATE_RE = /https?:\/\/[^\s)\]"'<>]+/i;
 const HOST_PORT_RE =
-	/(?:attempted address:\s*|dial tcp\s+|\b(?:ECONNREFUSED|ETIMEDOUT)\s+|https?:\/\/)(\[[0-9a-fA-F:]+\]:\d{1,5}|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+:\d{1,5}|localhost:\d{1,5})(?!@)/i;
+	/(?:attempted address:\s*|dial tcp\s+|\b(?:ECONNREFUSED|ETIMEDOUT)\s+)(\[[0-9a-fA-F:]+\]:\d{1,5}|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+:\d{1,5}|localhost:\d{1,5})(?=$|[\s/:),\]'"?#])/i;
 
 function extractHostPort(input: string | undefined): string | null {
-	return input ? (HOST_PORT_RE.exec(input)?.[1] ?? null) : null;
+	if (!input) return null;
+	const urlMatch = URL_CANDIDATE_RE.exec(input)?.[0]?.replace(/[.,;:!?]+$/u, "");
+	if (urlMatch && URL.canParse(urlMatch)) {
+		const host = new URL(urlMatch).host;
+		if (host) return host;
+	}
+	return HOST_PORT_RE.exec(input)?.[1] ?? null;
 }
 
 /** Antigravity ACP 登录、引导、配额与运行期提示/报错（en -> zh） */
@@ -246,12 +253,18 @@ export const GENERIC_EN_TO_ZH: readonly MessageRule[] = [
 	},
 	{
 		pattern: /\b502\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|Bad Gateway/i,
-		replace: () => "无法连接到模型主机或网关转发失败（502），请检查目标主机服务与代理设置",
+		replace: (m) => {
+			const t = extractHostPort(m.input);
+			return `无法连接到模型主机${t ? ` ${t} ` : ""}或网关转发失败（502），请检查目标主机服务与代理设置`;
+		},
 	},
 	{
 		pattern:
 			/\b504\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|Gateway Timeout/i,
-		replace: () => "网关等待模型主机响应超时（504），请检查目标主机负载或网络连接",
+		replace: (m) => {
+			const t = extractHostPort(m.input);
+			return `网关等待模型主机${t ? ` ${t} ` : ""}响应超时（504），请检查目标主机负载或网络连接`;
+		},
 	},
 	{
 		pattern: /\b(500|503)\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)/i,

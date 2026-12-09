@@ -264,18 +264,80 @@ it("rejects daily space, same dir, nested dirs, untrusted target, busy sessions,
 	mkdirSync(outside);
 	symlinkSync(outside, join(env.source, ".pi"));
 	expect((await migration.preview(env.source, env.target)).blockingReasons.join()).toContain("符号链接");
+	rmSync(join(env.source, ".pi"));
+
+	// 目标已被其他已登记项目占用时双侧强拦截
+	await roster.add(env.target);
+	const dupPreview = await migration.preview(env.source, env.target);
+	expect(dupPreview.canMigrate).toBe(false);
+	expect(dupPreview.blockingReasons.join()).toContain("已登记为其他 Drone 项目");
+	await expect(migration.migrate({ sourceCwd: env.source, targetCwd: env.target })).rejects.toThrow(
+		/已登记为其他 Drone 项目/,
+	);
+	await roster.remove(env.target);
+
+	// 目标 .pi/memory/MEMORY.md 为符号链接时拦截
+	mkdirSync(memoryDir(env.target), { recursive: true });
+	const outsideIndex = join(env.base, "outside-index.md");
+	writeFileSync(outsideIndex, "# evil\n");
+	symlinkSync(outsideIndex, join(memoryDir(env.target), "MEMORY.md"));
+	expect((await migration.preview(env.source, env.target)).blockingReasons.join()).toContain("符号链接");
+});
+
+it("blocks nested escaping symlinks in moveFiles and skips moving files when a session fails", async () => {
+	const { roster } = setupServices();
+	await roster.add(env.source);
+
+	const nestedDir = join(env.source, "analysis");
+	mkdirSync(nestedDir, { recursive: true });
+	const secret = join(env.base, "outside-secret.txt");
+	writeFileSync(secret, "top-secret");
+	symlinkSync(secret, join(nestedDir, "leak.txt"));
+
+	const services = setupServices();
+	await expect(
+		services.migration.migrate({ sourceCwd: env.source, targetCwd: env.target, moveFiles: true }),
+	).rejects.toThrow(/项目目录外的符号链接/);
+	expect(existsSync(join(nestedDir, "leak.txt"))).toBe(true);
+	rmSync(join(nestedDir, "leak.txt"));
+	writeFileSync(join(nestedDir, "ok.txt"), "keep");
+
+	// 会话迁移部分失败时保留源名册且不把普通文件迁走
+	env.sessions = [
+		{
+			sessionId: "s-bad",
+			sessionFile: "",
+			cwd: env.source,
+			active: false,
+			messageCount: 1,
+			createdAt: 1000,
+		},
+	];
+	const partial = await services.migration.migrate({
+		sourceCwd: env.source,
+		targetCwd: env.target,
+		moveFiles: true,
+	});
+	expect(partial.failedSessions).toHaveLength(1);
+	expect(partial.removedSourceFromRoster).toBe(false);
+	expect(partial.movedEntries).toBe(0);
+	expect(existsSync(join(nestedDir, "ok.txt"))).toBe(true);
+	expect(existsSync(join(env.target, "analysis"))).toBe(false);
 });
 
 it("preserves conflicting target meta/AGENTS/memory and enforces zero-collision moveFiles", async () => {
 	const { roster, space, agents, migration } = setupServices();
 	await roster.add(env.source);
-	await roster.add(env.target);
 
-	// 双方都有 project-space.json、AGENTS.md、同名记忆文件
+	// 源项目已登记；目标目录尚未登记进名册，但磁盘已有用户手动拷贝的元数据/AGENTS/记忆文件
 	await space.set(env.source, { goal: "源目标" });
-	await space.set(env.target, { goal: "目标原有目标" });
+	mkdirSync(join(env.target, ".pi"), { recursive: true });
+	writeFileSync(
+		join(env.target, ".pi", PROJECT_SPACE_FILE),
+		`${JSON.stringify({ v: 1, goal: "目标原有目标" }, null, 2)}\n`,
+	);
 	await agents.write(env.source, "# 源口径");
-	await agents.write(env.target, "# 目标原有口径");
+	writeFileSync(join(env.target, PROJECT_AGENTS_FILE), "# 目标原有口径\n");
 	writeMemory(env.source, { name: "共享记忆", description: "源版本", type: "project", body: "源正文" });
 	writeMemory(env.target, { name: "共享记忆", description: "目标版本", type: "project", body: "目标正文" });
 

@@ -17,6 +17,50 @@ export interface UseSubscriptionQuotaResult {
 	readonly refresh: () => Promise<void>;
 }
 
+function startQuotaPolling(opts: {
+	activeRef: { current: boolean };
+	lastFetchedAtRef: { current: number };
+	initialDelayMs: number;
+	pollIntervalMs: number;
+	clearTimer: () => void;
+	setTimer: (t: ReturnType<typeof setTimeout>) => void;
+	fetchQuota: (force: boolean) => Promise<void>;
+}): () => void {
+	const { activeRef, lastFetchedAtRef, initialDelayMs, pollIntervalMs, clearTimer, setTimer, fetchQuota } =
+		opts;
+	const scheduleNext = (delayMs: number) => {
+		clearTimer();
+		setTimer(
+			setTimeout(() => {
+				if (!activeRef.current) return;
+				if (document.visibilityState !== "visible") {
+					scheduleNext(pollIntervalMs);
+					return;
+				}
+				void fetchQuota(false).finally(() => {
+					if (activeRef.current) scheduleNext(pollIntervalMs);
+				});
+			}, delayMs),
+		);
+	};
+	const onVisibilityChange = () => {
+		if (!activeRef.current || document.visibilityState !== "visible") return;
+		if (Date.now() - lastFetchedAtRef.current >= pollIntervalMs) {
+			clearTimer();
+			void fetchQuota(false).finally(() => {
+				if (activeRef.current) scheduleNext(pollIntervalMs);
+			});
+		}
+	};
+	scheduleNext(initialDelayMs);
+	document.addEventListener("visibilitychange", onVisibilityChange);
+	return () => {
+		activeRef.current = false;
+		clearTimer();
+		document.removeEventListener("visibilitychange", onVisibilityChange);
+	};
+}
+
 /**
  * 订阅额度防重叠轮询 Hook：
  * 启动延迟 2s 静默首拉，随后每 10 分钟链式 setTimeout 刷新（仅窗口可见时触发）。
@@ -28,8 +72,9 @@ export function useSubscriptionQuota(options: UseSubscriptionQuotaOptions = {}):
 
 	const [snapshot, setSnapshot] = useState<SubscriptionQuotaSnapshot | null>(null);
 	const [loading, setLoading] = useState(false);
-	const mountedRef = useRef(true);
+	const activeRef = useRef(enabled);
 	const inFlightRef = useRef(false);
+	const reqSeqRef = useRef(0);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const lastFetchedAtRef = useRef(0);
 
@@ -42,62 +87,48 @@ export function useSubscriptionQuota(options: UseSubscriptionQuotaOptions = {}):
 
 	const fetchQuota = useCallback(async (force: boolean): Promise<void> => {
 		const pi = getPi();
-		if (typeof pi?.getSubscriptionQuota !== "function") return;
+		if (typeof pi?.getSubscriptionQuota !== "function" || !activeRef.current) return;
 		if (inFlightRef.current && !force) return;
+		const seq = ++reqSeqRef.current;
 		inFlightRef.current = true;
-		if (mountedRef.current) setLoading(true);
+		setLoading(true);
 		try {
 			const next = await pi.getSubscriptionQuota(force ? { force: true } : undefined);
-			if (mountedRef.current) {
+			if (activeRef.current && seq === reqSeqRef.current) {
 				setSnapshot(next);
 				lastFetchedAtRef.current = Date.now();
 			}
 		} catch {
 			// 静默容错：保留上次快照，不打断桌面状态栏
 		} finally {
-			inFlightRef.current = false;
-			if (mountedRef.current) setLoading(false);
+			if (seq === reqSeqRef.current) {
+				inFlightRef.current = false;
+				if (activeRef.current) setLoading(false);
+			}
 		}
 	}, []);
 
 	useEffect(() => {
-		mountedRef.current = true;
-		if (!enabled)
+		activeRef.current = enabled;
+		if (!enabled) {
+			clearTimer();
+			inFlightRef.current = false;
+			setLoading(false);
 			return () => {
-				mountedRef.current = false;
+				activeRef.current = false;
 			};
-
-		const scheduleNext = (delayMs: number) => {
-			clearTimer();
-			timerRef.current = setTimeout(() => {
-				if (!mountedRef.current) return;
-				if (document.visibilityState !== "visible") {
-					scheduleNext(pollIntervalMs);
-					return;
-				}
-				void fetchQuota(false).finally(() => {
-					if (mountedRef.current) scheduleNext(pollIntervalMs);
-				});
-			}, delayMs);
-		};
-
-		const onVisibilityChange = () => {
-			if (!mountedRef.current || document.visibilityState !== "visible") return;
-			if (Date.now() - lastFetchedAtRef.current >= pollIntervalMs) {
-				clearTimer();
-				void fetchQuota(false).finally(() => {
-					if (mountedRef.current) scheduleNext(pollIntervalMs);
-				});
-			}
-		};
-
-		scheduleNext(initialDelayMs);
-		document.addEventListener("visibilitychange", onVisibilityChange);
-		return () => {
-			mountedRef.current = false;
-			clearTimer();
-			document.removeEventListener("visibilitychange", onVisibilityChange);
-		};
+		}
+		return startQuotaPolling({
+			activeRef,
+			lastFetchedAtRef,
+			initialDelayMs,
+			pollIntervalMs,
+			clearTimer,
+			setTimer: (t) => {
+				timerRef.current = t;
+			},
+			fetchQuota,
+		});
 	}, [enabled, initialDelayMs, pollIntervalMs, clearTimer, fetchQuota]);
 
 	const refresh = useCallback(async () => {

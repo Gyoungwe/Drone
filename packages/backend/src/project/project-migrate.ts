@@ -112,7 +112,8 @@ function validateMigrationRoots(
 	targetRoot: string,
 	home: string,
 	daily: string,
-	isRegistered: boolean,
+	sourceRegistered: boolean,
+	targetRegistered: boolean,
 ): string[] {
 	const reasons: string[] = [];
 	if (sourceRoot === targetRoot) reasons.push("源目录与目标目录相同，无需迁移");
@@ -123,7 +124,8 @@ function validateMigrationRoots(
 	if (sourceRoot !== targetRoot && isNestedDir(sourceRoot, targetRoot)) {
 		reasons.push("源目录与目标目录存在父子嵌套关系，不可迁移");
 	}
-	if (!isRegistered) reasons.push(`源目录尚未登记为 Drone 项目：${basename(sourceRoot)}`);
+	if (!sourceRegistered) reasons.push(`源目录尚未登记为 Drone 项目：${basename(sourceRoot)}`);
+	if (targetRegistered) reasons.push(`目标目录已登记为其他 Drone 项目：${basename(targetRoot)}`);
 	for (const root of [sourceRoot, targetRoot]) {
 		try {
 			assertMigrationPathsSafe(root);
@@ -185,8 +187,18 @@ async function inspectProjectMigration(
 	}
 	const { root: sourceRoot } = srcCheck;
 	const { root: targetRoot } = dstCheck;
-	const registered = await host.roster.isRegistered(sourceRoot);
-	blockingReasons.push(...validateMigrationRoots(sourceRoot, targetRoot, env.home, env.daily, registered));
+	const sourceRegistered = await host.roster.isRegistered(sourceRoot);
+	const targetRegistered = sourceRoot !== targetRoot && (await host.roster.isRegistered(targetRoot));
+	blockingReasons.push(
+		...validateMigrationRoots(
+			sourceRoot,
+			targetRoot,
+			env.home,
+			env.daily,
+			sourceRegistered,
+			targetRegistered,
+		),
+	);
 
 	const sessions = listProjectSessions(await host.listAllSessions(), sourceRoot);
 	const busySessionCount = countBusySessions(sessions, host.listActiveSessionRuntime());
@@ -256,7 +268,10 @@ async function executeProjectMigration(
 		targetRoot,
 		host.moveSessionToProject,
 	);
-	const movedEntries = moveFiles ? await moveTopLevelEntries(sourceRoot, targetRoot, movableEntries) : 0;
+	const movedEntries =
+		moveFiles && failedSessions.length === 0
+			? await moveTopLevelEntries(sourceRoot, targetRoot, movableEntries)
+			: 0;
 	const removedSourceFromRoster = failedSessions.length === 0;
 	if (removedSourceFromRoster) await host.roster.remove(sourceRoot);
 

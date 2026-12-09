@@ -148,6 +148,32 @@ describe("localizeRuntimeMessage — extensions & generic errors", () => {
 	});
 });
 
+describe("localizeRuntimeMessage — host:port sanitization", () => {
+	it("strips URL userinfo/query secrets and preserves sanitized host:port on timeout, 502, and 504", () => {
+		const cases: ReadonlyArray<readonly [string, string]> = [
+			[
+				"Connect Timeout Error: https://alice.smith:12345secret@10.126.126.5:8080/v1?api_key=sk-secret",
+				"连接模型主机 10.126.126.5:8080 超时，请检查主机服务或内网/代理设置",
+			],
+			[
+				"502 Bad Gateway (https://admin:pass@10.126.126.5:8080/v1?token=abc)",
+				"无法连接到模型主机 10.126.126.5:8080 或网关转发失败（502），请检查目标主机服务与代理设置",
+			],
+			[
+				"504 Gateway Timeout (attempted address: 10.126.126.5:8080)",
+				"网关等待模型主机 10.126.126.5:8080 响应超时（504），请检查目标主机负载或网络连接",
+			],
+		];
+		for (const [input, expected] of cases) {
+			const localized = localizeRuntimeMessage(input, "zh");
+			expect(localized).toBe(expected);
+			expect(localized).not.toContain("secret");
+			expect(localized).not.toContain("pass");
+			expect(localized).not.toContain("token");
+		}
+	});
+});
+
 describe("localizeRuntimeMessage — zh to en & idempotency", () => {
 	it("translates hardcoded Chinese backend and skill index messages into English", () => {
 		const cases: ReadonlyArray<readonly [string, string]> = [
@@ -193,7 +219,10 @@ describe("localizeRuntimeMessage — zh to en & idempotency", () => {
 			"Downloading Antigravity ACP: 40%",
 			"Antigravity ACP 1.5.2 is ready.",
 			"Connect Timeout Error (attempted address: 10.126.126.5:8080, elapsed 10s)",
+			"Connect Timeout Error: https://alice.smith:12345secret@10.126.126.5:8080/v1?api_key=sk-secret",
 			"502 Bad Gateway: dial tcp 10.126.126.5:8080: connection refused",
+			"502 Bad Gateway (https://admin:pass@10.126.126.5:8080/v1?token=abc)",
+			"504 Gateway Timeout (attempted address: 10.126.126.5:8080)",
 			"504 Gateway Timeout",
 			"503 Service Unavailable",
 		];

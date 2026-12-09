@@ -195,7 +195,8 @@ describe("StatusBarHostCard interactions", () => {
 		});
 		testProviderMock.mockResolvedValueOnce({
 			ok: false,
-			error: "Connect Timeout Error (attempted address: 10.126.126.5:8080, elapsed 10s)",
+			error:
+				"Connect Timeout Error (attempted address: http://alice.smith:12345secret@10.126.126.5:8080/v1?api_key=sk-leak, elapsed 10s)",
 		});
 
 		render(<StatusBarHostCard initialDelayMs={0} />);
@@ -227,9 +228,10 @@ describe("StatusBarHostCard interactions", () => {
 			expect(testProviderMock).toHaveBeenCalledWith("strata");
 			expect(screen.getByTestId("statusbar-host-model-strata").textContent).toContain("连接失败");
 		});
-		expect(screen.getByTestId("statusbar-host-model-strata").textContent).toContain(
-			"连接模型主机 10.126.126.5:8080 超时",
-		);
+		const strataRow = screen.getByTestId("statusbar-host-model-strata");
+		expect(strataRow.textContent).toContain("连接模型主机 10.126.126.5:8080 超时");
+		expect(strataRow.innerHTML).not.toContain("12345secret");
+		expect(strataRow.innerHTML).not.toContain("sk-leak");
 	});
 
 	it("probes all hosts and navigates to hosts view and model settings", async () => {

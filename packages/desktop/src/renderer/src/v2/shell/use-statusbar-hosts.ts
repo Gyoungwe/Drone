@@ -32,6 +32,7 @@ export interface UseStatusBarHostsResult extends StatusBarHostsSnapshot {
 interface HostCtx {
 	mounted: boolean;
 	listing: boolean;
+	probingAll: boolean;
 	probing: Set<string>;
 	testing: Set<string>;
 	compute: readonly ComputeHost[];
@@ -55,7 +56,7 @@ async function execRefreshList(ctx: HostCtx): Promise<void> {
 		]);
 		if (!ctx.mounted) return;
 		if (hosts) ctx.setHosts((prev) => mergeComputeHosts(hosts, prev, ctx.probing));
-		if (providers) ctx.setModels((prev) => mergeModelHosts(providers, prev));
+		if (providers) ctx.setModels((prev) => mergeModelHosts(providers, prev, ctx.testing));
 	} finally {
 		ctx.listing = false;
 	}
@@ -119,8 +120,9 @@ export function useStatusBarHosts(options: UseStatusBarHostsOptions = {}): UseSt
 	const projectMeta = useProjectMeta(enabled && computeHosts.length > 0 ? (options.cwd ?? null) : null);
 
 	const ctxRef = useRef<HostCtx>({
-		mounted: true,
+		mounted: enabled,
 		listing: false,
+		probingAll: false,
 		probing: new Set(),
 		testing: new Set(),
 		compute: computeHosts,
@@ -137,6 +139,8 @@ export function useStatusBarHosts(options: UseStatusBarHostsOptions = {}): UseSt
 	const probeComputeHost = useCallback((id: string) => execHostProbe(id, ctxRef.current), []);
 	const testModelHost = useCallback((id: string) => execProviderTest(id, ctxRef.current), []);
 	const probeAll = useCallback(async () => {
+		if (ctxRef.current.probingAll || !ctxRef.current.mounted) return;
+		ctxRef.current.probingAll = true;
 		setProbingAll(true);
 		try {
 			await Promise.all([
@@ -144,12 +148,13 @@ export function useStatusBarHosts(options: UseStatusBarHostsOptions = {}): UseSt
 				...ctxRef.current.models.map((m) => testModelHost(m.id)),
 			]);
 		} finally {
+			ctxRef.current.probingAll = false;
 			if (ctxRef.current.mounted) setProbingAll(false);
 		}
 	}, [probeComputeHost, testModelHost]);
 
 	useEffect(() => {
-		ctxRef.current.mounted = true;
+		ctxRef.current.mounted = enabled;
 		if (!enabled)
 			return () => {
 				ctxRef.current.mounted = false;
