@@ -77,7 +77,11 @@ interface ModelActionDeps {
 	selectActive: (state: ModelSelectionState) => SessionMeta | undefined;
 }
 
-async function runLoadModels({ set, get }: Pick<ModelActionDeps, "set" | "get">): Promise<void> {
+async function runLoadModels({
+	set,
+	get,
+	isDraft,
+}: Pick<ModelActionDeps, "set" | "get" | "isDraft">): Promise<void> {
 	try {
 		const models = await getPi().listModels();
 		const saved = await getPi().loadUiState();
@@ -93,7 +97,18 @@ async function runLoadModels({ set, get }: Pick<ModelActionDeps, "set" | "get">)
 		const rawLevel = saved?.thinkingLevel ?? get().thinkingLevel;
 		const thinkingLevel =
 			supported && supported.length > 0 ? clampThinkingLevel(rawLevel, supported) : rawLevel;
-		set({ models, currentModel: nextCurrentModel, thinkingLevel });
+		set((state) => ({
+			models,
+			currentModel: nextCurrentModel,
+			thinkingLevel,
+			sessions: state.sessions.map((session) => {
+				const ref = session.model;
+				if (!isDraft(session.sessionId) || !ref) return session;
+				return models.some((model) => model.provider === ref.provider && model.id === ref.modelId)
+					? session
+					: { ...session, model: nextCurrentModel };
+			}),
+		}));
 		if (migrated && nextCurrentModel) {
 			getPi()
 				.saveUiState({ currentModel: nextCurrentModel })

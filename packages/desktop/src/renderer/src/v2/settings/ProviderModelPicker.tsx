@@ -247,19 +247,37 @@ function applyBulkVisibility(
 	providerId: string,
 	filter: ModelFilter,
 	query: string,
+	enabledIds: readonly string[],
 	shown: readonly ProviderModelInfo[],
 	hide: boolean,
 ): void {
 	const store = useSettingsStore.getState();
-	if (filter === "all" && !query.trim()) {
-		void store.setProviderHidden(providerId, hide);
+	// 全选也写入完整白名单：退出 hiddenProviders 会让后续同步的新模型默认放行。
+	if (hide && filter === "all" && !query.trim()) {
+		void store.setProviderHidden(providerId, true);
 		return;
 	}
-	void store.setModelsHidden(
-		providerId,
-		shown.map((m) => m.id),
-		hide,
-	);
+	const selected = new Set(enabledIds);
+	for (const model of shown) {
+		if (hide) selected.delete(model.id);
+		else selected.add(model.id);
+	}
+	if (selected.size) void store.setModelsHidden(providerId, [...selected], false);
+	else void store.setProviderHidden(providerId, true);
+}
+
+function toggleModelSelection(
+	providerId: string,
+	enabledIds: readonly string[],
+	modelId: string,
+	selected: boolean,
+) {
+	const next = new Set(enabledIds);
+	if (selected) next.add(modelId);
+	else next.delete(modelId);
+	const store = useSettingsStore.getState();
+	if (next.size) void store.setModelsHidden(providerId, [...next], false);
+	else void store.setProviderHidden(providerId, true);
 }
 
 /** 提供商可用模型胶囊选择 + 下方内联单模型测试与属性配置面板（零弹窗） */
@@ -292,7 +310,7 @@ export function ProviderModelPicker({
 				onFilter={s.setFilter}
 				query={s.query}
 				onQuery={s.setQuery}
-				onBulk={(hide) => applyBulkVisibility(provider.id, s.filter, s.query, s.shown, hide)}
+				onBulk={(hide) => applyBulkVisibility(provider.id, s.filter, s.query, s.enabledIds, s.shown, hide)}
 				bulkDisabled={!persisted || s.shown.length === 0}
 				onSync={runSync}
 				syncing={syncing}
@@ -314,9 +332,7 @@ export function ProviderModelPicker({
 				hidden={s.hidden}
 				activeId={activeModel?.id}
 				tests={s.tests}
-				onToggle={(id) =>
-					persisted && void useSettingsStore.getState().setModelHidden(provider.id, id, !s.hidden.has(id))
-				}
+				onToggle={(id) => persisted && toggleModelSelection(provider.id, s.enabledIds, id, s.hidden.has(id))}
 				onSelect={s.setActiveId}
 				t={t}
 			/>

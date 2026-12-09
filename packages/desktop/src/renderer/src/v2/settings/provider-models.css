@@ -148,8 +148,16 @@
 	background: var(--color-canvas);
 }
 
+.v2-pm-item:has(.v2-pm-toggle:focus-visible, .v2-pm-chip:focus-visible) {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 2px;
+}
+
 .v2-pm-toggle:focus-visible,
-.v2-pm-chip:focus-visible,
+.v2-pm-chip:focus-visible {
+	outline: none;
+}
+
 .v2-pm-preset:focus-visible {
 	outline: 2px solid var(--color-ink);
 	outline-offset: 1px;

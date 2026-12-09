@@ -1,23 +1,35 @@
 // @vitest-environment jsdom
+
 import type { ProviderInfo } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useI18nStore } from "../../i18n";
+import { loadLanguage, useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { useTranslationModelStore } from "../literature/translation-model-store";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { ProvidersTab } from "./ProvidersTab";
+
+// The root acceptance invocation does not load the renderer Vitest JSX transform.
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 const testProvider = vi.fn(async (_provider: string, modelId?: string) =>
 	modelId === "claude-opus-5" ? { ok: false, error: "401 unauthorized" } : { ok: true, modelId },
 );
+const loadUiState = vi.fn(
+	async (): Promise<{ currentModel?: { provider: string; modelId: string } }> => ({}),
+);
+const getSummaryModel = vi.fn(async (): Promise<string | null> => null);
+const getSearchModel = vi.fn(async (): Promise<string | null> => null);
+const getTranslationModel = vi.fn(async (): Promise<string | null> => null);
 vi.mock("../../api", () => ({
 	getPi: () => ({
 		testProvider,
-		loadUiState: vi.fn(async () => ({})),
-		getSummaryModel: vi.fn(async () => null),
-		getSearchModel: vi.fn(async () => null),
-		getTranslationModel: vi.fn(async () => null),
+		loadUiState,
+		getSummaryModel,
+		getSearchModel,
+		getTranslationModel,
 	}),
 }));
 
@@ -39,8 +51,13 @@ const setProviderHidden = vi.fn(async () => undefined);
 const setModelOverride = vi.fn(async () => undefined);
 const syncProviderModels = vi.fn(async () => ({ synced: 3, total: 3 }));
 
-beforeEach(() => {
+beforeEach(async () => {
+	await loadLanguage("zh");
 	useI18nStore.setState({ language: "zh" });
+	loadUiState.mockResolvedValue({});
+	getSummaryModel.mockResolvedValue(null);
+	getSearchModel.mockResolvedValue(null);
+	getTranslationModel.mockResolvedValue(null);
 	useSettingsStore.setState({
 		providers: [anthropic],
 		modelPrefs: {
@@ -79,8 +96,16 @@ describe("V2 ProviderModelPicker", () => {
 		expect(screen.getByTestId("v2-model-inline-panel")).toBeTruthy();
 	});
 
-	it("left check toggles one model; filters drive Select all / Select none; sync button calls syncProviderModels with draft", async () => {
+	it("keeps checked models as a strict whitelist; filters drive Select all / Select none and sync keeps the draft", async () => {
 		const onSynced = vi.fn();
+		useSettingsStore.setState({
+			modelPrefs: {
+				hiddenModels: {},
+				subagentModels: {},
+				subagentThinking: {},
+				backgroundReviewerModel: false,
+			},
+		});
 		render(
 			<ProviderModelPicker
 				provider={anthropic}
@@ -88,8 +113,8 @@ describe("V2 ProviderModelPicker", () => {
 				onSynced={onSynced}
 			/>,
 		);
-		fireEvent.click(toggle("claude-opus-5"));
-		expect(setModelHidden).toHaveBeenCalledWith("anthropic", "claude-opus-5", false);
+		fireEvent.click(toggle("claude-opus-5-5"));
+		expect(setModelsHidden).toHaveBeenCalledWith("anthropic", ["claude-opus-5", "claude-sonnet-5-5"], false);
 
 		fireEvent.click(screen.getByTestId("v2-sync-upstream-models"));
 		await waitFor(() =>
@@ -106,13 +131,13 @@ describe("V2 ProviderModelPicker", () => {
 		fireEvent.click(screen.getByRole("button", { name: "仅看用量" }));
 		expect(screen.queryByTestId("v2-model-chip-claude-opus-5")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "全不选" }));
-		expect(setModelsHidden).toHaveBeenCalledWith("anthropic", ["claude-opus-5-5", "claude-sonnet-5-5"], true);
+		expect(setModelsHidden).toHaveBeenLastCalledWith("anthropic", ["claude-opus-5"], false);
 
 		fireEvent.click(screen.getByRole("button", { name: "每系最新" }));
 		fireEvent.click(screen.getByRole("button", { name: "全选" }));
 		expect(setModelsHidden).toHaveBeenLastCalledWith(
 			"anthropic",
-			["claude-opus-5-5", "claude-sonnet-5-5"],
+			expect.arrayContaining(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]),
 			false,
 		);
 
@@ -123,7 +148,7 @@ describe("V2 ProviderModelPicker", () => {
 });
 
 describe("V2 ProviderModelPicker default-hide-all policy", () => {
-	it("uses setProviderHidden when selecting none/all on unfiltered catalog and shows default-hidden hint", () => {
+	it("selects none via setProviderHidden and keeps Select all as a strict whitelist", () => {
 		useSettingsStore.setState({
 			modelPrefs: {
 				hiddenModels: {},
@@ -142,7 +167,13 @@ describe("V2 ProviderModelPicker default-hide-all policy", () => {
 		expect(setProviderHidden).toHaveBeenCalledWith("anthropic", true);
 
 		fireEvent.click(screen.getByRole("button", { name: "全选" }));
-		expect(setProviderHidden).toHaveBeenCalledWith("anthropic", false);
+		// 全选不得退出白名单模式，否则上游新同步的模型会被默认放行
+		expect(setProviderHidden).not.toHaveBeenCalledWith("anthropic", false);
+		expect(setModelsHidden).toHaveBeenLastCalledWith(
+			"anthropic",
+			expect.arrayContaining(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]),
+			false,
+		);
 	});
 });
 
@@ -205,5 +236,35 @@ describe("ProvidersTab empty-model placeholder (UX-017)", () => {
 		const select = (await screen.findByLabelText("主推理模型")) as HTMLSelectElement;
 		expect(select.disabled).toBe(true);
 		expect(Array.from(select.options).map((o) => o.textContent)).toContain("请先配置模型提供商");
+	});
+
+	it("shows saved unchecked models as disabled placeholders, never as choices", async () => {
+		const stale = "anthropic/claude-opus-5";
+		const available = {
+			provider: "anthropic",
+			providerName: "Anthropic",
+			id: "claude-opus-5-5",
+			label: "Claude Opus 5.5",
+			authed: true,
+		};
+		loadUiState.mockResolvedValue({ currentModel: { provider: "anthropic", modelId: "claude-opus-5" } });
+		getSummaryModel.mockResolvedValue(stale);
+		getSearchModel.mockResolvedValue(stale);
+		getTranslationModel.mockResolvedValue(stale);
+		useSessionsStore.setState({ models: [available], currentModel: null });
+		useTranslationModelStore.setState({ modelRef: "", loaded: false });
+		useSettingsStore.setState({ providers: [], refresh: vi.fn(async () => undefined) });
+
+		render(<ProvidersTab />);
+
+		for (const label of ["主推理模型", "轻量摘要模型", "搜索模型", "文献翻译模型"]) {
+			const select = screen.getByLabelText(label) as HTMLSelectElement;
+			await waitFor(() => {
+				expect(select.value).toBe("");
+				expect(select.options[0]?.disabled, label).toBe(true);
+				expect(select.options[0]?.textContent).toContain(`已停用的模型：${stale}`);
+			});
+			expect(Array.from(select.options).map((option) => option.value)).not.toContain(stale);
+		}
 	});
 });

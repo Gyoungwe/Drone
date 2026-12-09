@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import type { ProviderInfo } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoginDialog } from "../../components/settings/providers/LoginDialog";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
-import { useI18nStore } from "../../i18n";
+import { loadLanguage, useI18nStore } from "../../i18n";
 import { useProviderLoginStore } from "../../stores/provider-login";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
@@ -12,6 +13,8 @@ import { useConfirmStore } from "../confirm-store";
 import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { ProvidersTab } from "./ProvidersTab";
+
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 const deepseek: ProviderInfo = {
 	id: "deepseek",
@@ -56,7 +59,8 @@ const vertex: ProviderInfo = {
 	models: [],
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+	await Promise.all([loadLanguage("zh"), loadLanguage("en")]);
 	useI18nStore.setState({ language: "zh" });
 	useSettingsStore.setState({ testResults: {}, providers: [], refresh: vi.fn(async () => undefined) });
 	useSessionsStore.setState({ models: [], currentModel: null });

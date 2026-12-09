@@ -27,6 +27,9 @@ import { sortLoginProviders, supportsInteractiveLogin } from "./provider-editor"
 import "./providers-tab.css";
 
 type T = ReturnType<typeof useT>;
+const SEARCH_DEFAULT = "__search_default__";
+const SUMMARY_FOLLOW = "__summary_follow__";
+const TRANSLATION_AUTO = "__translation_auto__";
 
 const fail = (error: unknown) =>
 	pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
@@ -48,12 +51,11 @@ function SearchModelRow({ t, options }: { t: T; options: Array<{ value: string; 
 	useEffect(() => {
 		void loadSearchModel().then(setSearch).catch(fail);
 	}, []);
-	const searchOptions = useMemo(() => {
-		const base = [{ value: "", label: t("settings.v2.providers.searchDefault") }, ...options];
-		return search && !options.some((opt) => opt.value === search)
-			? [...base, { value: search, label: search }]
-			: base;
-	}, [options, search, t]);
+	const searchUnavailable = Boolean(search && !options.some((option) => option.value === search));
+	const searchOptions = useMemo(
+		() => [{ value: SEARCH_DEFAULT, label: t("settings.v2.providers.searchDefault") }, ...options],
+		[options, t],
+	);
 	return (
 		<SettingRow
 			title={t("settings.v2.providers.search")}
@@ -62,10 +64,13 @@ function SearchModelRow({ t, options }: { t: T; options: Array<{ value: string; 
 				<Select
 					label={t("settings.v2.providers.search")}
 					disabled={options.length === 0 && !search}
-					value={search}
+					value={searchUnavailable ? "" : search || SEARCH_DEFAULT}
+					placeholder={
+						searchUnavailable ? t("settings.v2.providers.modelDisabled", { model: search }) : undefined
+					}
 					options={searchOptions}
 					onChange={(value) =>
-						void setSearchModel(parseRef(value))
+						void setSearchModel(value === SEARCH_DEFAULT ? null : parseRef(value))
 							.then((saved) => {
 								setSearch(saved);
 								pushToast("info", "settings.v2.saved", t("settings.v2.providers.search"));
@@ -84,12 +89,13 @@ function TranslationModelRow({ t, options }: { t: T; options: Array<{ value: str
 	useEffect(() => {
 		if (!loaded) void useTranslationModelStore.getState().load().catch(fail);
 	}, [loaded]);
-	const translationOptions = useMemo(() => {
-		const base = [{ value: "", label: t("settings.v2.providers.translationAuto") }, ...options];
-		return translation && !options.some((opt) => opt.value === translation)
-			? [...base, { value: translation, label: translation }]
-			: base;
-	}, [options, translation, t]);
+	const translationUnavailable = Boolean(
+		translation && !options.some((option) => option.value === translation),
+	);
+	const translationOptions = useMemo(
+		() => [{ value: TRANSLATION_AUTO, label: t("settings.v2.providers.translationAuto") }, ...options],
+		[options, t],
+	);
 	return (
 		<SettingRow
 			title={t("settings.v2.providers.translation")}
@@ -98,12 +104,17 @@ function TranslationModelRow({ t, options }: { t: T; options: Array<{ value: str
 				<Select
 					label={t("settings.v2.providers.translation")}
 					disabled={options.length === 0 && !translation}
-					value={translation}
+					value={translationUnavailable ? "" : translation || TRANSLATION_AUTO}
+					placeholder={
+						translationUnavailable
+							? t("settings.v2.providers.modelDisabled", { model: translation })
+							: undefined
+					}
 					options={translationOptions}
 					onChange={(value) =>
 						void useTranslationModelStore
 							.getState()
-							.set(value || null)
+							.set(value === TRANSLATION_AUTO ? null : value || null)
 							.then(() => pushToast("info", "settings.v2.saved", t("settings.v2.providers.translation")))
 							.catch(fail)
 					}
@@ -116,6 +127,7 @@ function TranslationModelRow({ t, options }: { t: T; options: Array<{ value: str
 function DefaultModelRows({ t }: { t: T }) {
 	const options = useModelOptions();
 	const [summary, setSummary] = useState("");
+	const summaryUnavailable = Boolean(summary && !options.some((option) => option.value === summary));
 	// 没存过默认时，显示会话 store 实际选用的模型（首页输入框上那个）
 	const effective = useSessionsStore((s) => s.currentModel);
 	const [primary, setPrimary] = useState<ModelRef | null>(null);
@@ -124,7 +136,11 @@ function DefaultModelRows({ t }: { t: T }) {
 		void loadSummaryModel().then(setSummary).catch(fail);
 	}, []);
 	const empty = options.length === 0;
-	const primaryValue = refKey(primary ?? effective);
+	const primaryRef = primary ?? effective;
+	const primaryValue = refKey(primaryRef);
+	const primaryUnavailable = Boolean(
+		primaryValue && !options.some((option) => option.value === primaryValue),
+	);
 	return (
 		<Rows>
 			<SettingRow
@@ -135,9 +151,17 @@ function DefaultModelRows({ t }: { t: T }) {
 						className="v2-providers-model-select"
 						label={t("settings.v2.providers.primary")}
 						disabled={empty}
-						value={primaryValue}
-						placeholder={empty ? t("settings.v2.providers.configureFirst") : undefined}
-						options={empty ? [] : primaryValue ? options : [{ value: "", label: "—" }, ...options]}
+						value={primaryUnavailable ? "" : primaryValue}
+						placeholder={
+							primaryUnavailable
+								? t("settings.v2.providers.modelDisabled", { model: primaryValue })
+								: empty
+									? t("settings.v2.providers.configureFirst")
+									: undefined
+						}
+						options={
+							empty || primaryUnavailable || primaryValue ? options : [{ value: "", label: "—" }, ...options]
+						}
 						onChange={(value) => {
 							const ref = parseRef(value);
 							if (!ref) return;
@@ -156,10 +180,13 @@ function DefaultModelRows({ t }: { t: T }) {
 					<Select
 						label={t("settings.v2.providers.summary")}
 						disabled={empty}
-						value={summary}
-						options={[{ value: "", label: t("settings.v2.providers.followSession") }, ...options]}
+						value={summaryUnavailable ? "" : summary || SUMMARY_FOLLOW}
+						placeholder={
+							summaryUnavailable ? t("settings.v2.providers.modelDisabled", { model: summary }) : undefined
+						}
+						options={[{ value: SUMMARY_FOLLOW, label: t("settings.v2.providers.followSession") }, ...options]}
 						onChange={(value) =>
-							void setSummaryModel(parseRef(value))
+							void setSummaryModel(value === SUMMARY_FOLLOW ? null : parseRef(value))
 								.then((saved) => {
 									setSummary(saved);
 									pushToast("info", "settings.v2.saved", t("settings.v2.providers.summary"));
