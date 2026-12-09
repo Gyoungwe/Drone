@@ -13,6 +13,7 @@ import type { MemoryLayer } from "./unified-memory-doc";
 
 type T = ReturnType<typeof useT>;
 type Save = (patch: BotPatch) => void;
+const BOT_DEFAULT_MODEL = "__bot_default_model__";
 
 const fail = (error: unknown) =>
 	pushToast("error", "bots.v2.failed", String((error as Error)?.message ?? error));
@@ -38,8 +39,11 @@ export function BasicsSection({
 	const role = useDraftText(detail.description, (next) => save({ description: next.trim() }));
 	const models = useSessionsStore((s) => s.models);
 	const modelPref = useSettingsStore((s) => s.modelPrefs?.subagentModels[detail.name] ?? "");
+	const modelUnavailable = Boolean(
+		modelPref && !models.some((model) => `${model.provider}/${model.id}` === modelPref),
+	);
 	const options = [
-		{ value: "", label: t("bots.v2.modelDefault") },
+		{ value: modelUnavailable ? BOT_DEFAULT_MODEL : "", label: t("bots.v2.modelDefault") },
 		...models.map((m) => ({ value: `${m.provider}/${m.id}`, label: `${m.providerName} · ${m.label}` })),
 	];
 	return (
@@ -82,12 +86,15 @@ export function BasicsSection({
 					control={
 						<Select
 							label={t("bots.v2.modelTitle")}
-							value={modelPref}
+							value={modelUnavailable ? "" : modelPref}
+							placeholder={
+								modelUnavailable ? t("settings.v2.providers.modelDisabled", { model: modelPref }) : undefined
+							}
 							options={options}
 							onChange={(next) =>
 								void useSettingsStore
 									.getState()
-									.setSubagentModel(detail.name, next || null)
+									.setSubagentModel(detail.name, next === BOT_DEFAULT_MODEL ? null : next || null)
 									.catch(fail)
 							}
 						/>

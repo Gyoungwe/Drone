@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SessionEngine } from "../session-engine/engine";
 import {
 	applyModelOverride,
 	customProviderIds,
@@ -72,6 +73,21 @@ describe("applyModelOverride", () => {
 		expect(() => applyModelOverride({}, { providerId: "openai", modelId: "x", maxTokens: 0.5 })).toThrow(
 			/maxTokens/,
 		);
+	});
+
+	it("keeps context and image overrides scoped to one model under a provider", () => {
+		const providers: Record<string, unknown> = {};
+		applyModelOverride(providers, {
+			providerId: "antigravity-acp",
+			modelId: "gemini-4-neon",
+			contextWindow: 1_500_000,
+			imageInput: false,
+		});
+		expect(providers).toEqual({
+			"antigravity-acp": {
+				modelOverrides: { "gemini-4-neon": { contextWindow: 1_500_000, input: ["text"] } },
+			},
+		});
 	});
 });
 
@@ -204,5 +220,58 @@ describe("SettingsService model overrides", () => {
 		);
 		await svc.setProviderBaseUrl("openai", "");
 		expect(readModels().providers.openai).toEqual({ modelOverrides: { "gpt-5": { contextWindow: 2048 } } });
+	});
+});
+
+describe("Antigravity ACP model override persistence", () => {
+	let dir: string;
+	let prevAgentDir: string | undefined;
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "drone-agy-overrides-"));
+		prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = dir;
+	});
+	afterEach(() => {
+		if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("survives refresh and restart without changing sibling ACP models", async () => {
+		const runtime = await new SessionEngine().getModelRuntime();
+		const carbonBefore = runtime.getModel("antigravity-acp", "gemini-4-carbon");
+		expect(runtime.getModel("antigravity-acp", "gemini-4-neon")).toBeDefined();
+		expect(carbonBefore).toBeDefined();
+		const carbonFields = {
+			contextWindow: carbonBefore?.contextWindow,
+			input: carbonBefore?.input,
+		};
+		const settings = new SettingsService(async () => runtime);
+
+		await settings.setProviderModelOverride({
+			providerId: "antigravity-acp",
+			modelId: "gemini-4-neon",
+			contextWindow: 1_500_000,
+			imageInput: false,
+		});
+
+		const saved = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
+		expect(saved.providers["antigravity-acp"].modelOverrides["gemini-4-neon"]).toEqual({
+			contextWindow: 1_500_000,
+			input: ["text"],
+		});
+		expect(runtime.getModel("antigravity-acp", "gemini-4-neon")).toMatchObject({
+			contextWindow: 1_500_000,
+			input: ["text"],
+		});
+		expect(runtime.getModel("antigravity-acp", "gemini-4-carbon")).toMatchObject(carbonFields);
+
+		const restartedRuntime = await new SessionEngine().getModelRuntime();
+		expect(restartedRuntime.getModel("antigravity-acp", "gemini-4-neon")).toMatchObject({
+			contextWindow: 1_500_000,
+			input: ["text"],
+		});
+		expect(restartedRuntime.getModel("antigravity-acp", "gemini-4-carbon")).toMatchObject(carbonFields);
 	});
 });

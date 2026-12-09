@@ -71,4 +71,27 @@ describe("Provider default-hide-all model policy", () => {
 		expect(isModelHidden(prefs, "anthropic", "claude-legacy")).toBe(true);
 		expect(isModelHidden(prefs, "anthropic", "claude-new")).toBe(false);
 	});
+
+	it("turns an explicit checked-model batch into a strict whitelist for future syncs", async () => {
+		const path = makeConfigPath();
+		writeFileSync(
+			path,
+			JSON.stringify({
+				hiddenModels: { openrouter: ["legacy-hidden"] },
+				subagentModels: {},
+				subagentThinking: {},
+				backgroundReviewerModel: false,
+			}),
+		);
+		const service = new ModelPrefsService(path);
+
+		const prefs = await service.setModelsHidden("openrouter", ["claude-sonnet", "gemini-pro"], false);
+
+		expect(prefs.hiddenProviders).toEqual(["openrouter"]);
+		expect(prefs.shownModels).toEqual(["openrouter/claude-sonnet", "openrouter/gemini-pro"]);
+		expect(prefs.hiddenModels.openrouter).toBeUndefined();
+		expect(isModelHidden(prefs, "openrouter", "claude-sonnet")).toBe(false);
+		expect(isModelHidden(prefs, "openrouter", "legacy-hidden")).toBe(true);
+		expect(isModelHidden(prefs, "openrouter", "new-upstream-model")).toBe(true);
+	});
 });

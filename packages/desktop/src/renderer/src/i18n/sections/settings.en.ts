@@ -74,6 +74,7 @@ export const enSettings: typeof zhSettings = {
 			translationHint:
 				"Used for inline selection translation in Literature and Knowledge readers; unset falls back to the light summary or primary model",
 			translationAuto: "Auto (summary / primary model)",
+			modelDisabled: "Disabled model: {model}",
 			noModels: "No models yet; configure a provider below first",
 			configureFirst: "Configure a model provider first",
 			endpointsGroup: "Add model provider",

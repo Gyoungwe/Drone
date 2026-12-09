@@ -29,7 +29,7 @@ export type SubagentThinkingLevel = (typeof SUBAGENT_THINKING_LEVELS)[number];
 export interface ModelPrefs {
 	/** 隐藏的模型 id（provider → modelId 列表）；隐藏不影响已经选中的会话运行 */
 	hiddenModels: Record<string, string[]>;
-	/** 默认隐藏全部模型的 Provider 列表（新同步/新增模型自动默认隐藏，仅 shownModels 放行） */
+	/** 严格白名单 Provider 列表（仅 shownModels 放行；新同步/新增模型默认隐藏） */
 	hiddenProviders?: string[];
 	/** 当所属 Provider 处于 hiddenProviders 时，单独放行的模型白名单（格式 provider/modelId） */
 	shownModels?: string[];

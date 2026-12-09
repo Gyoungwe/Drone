@@ -68,12 +68,25 @@ function computeNextModelPrefs(
 	modelIds: readonly string[],
 	hidden: boolean,
 ): ModelPrefs {
+	if (!hidden) {
+		const providers = new Set(base.hiddenProviders ?? []);
+		providers.add(provider);
+		const prefix = `${provider}/`;
+		const remainingShown = (base.shownModels ?? []).filter((key) => !key.startsWith(prefix));
+		const hiddenModels = { ...base.hiddenModels };
+		delete hiddenModels[provider];
+		return {
+			...base,
+			hiddenModels,
+			hiddenProviders: [...providers].sort(),
+			shownModels: [...new Set([...remainingShown, ...modelIds.map((id) => `${provider}/${id}`)])].sort(),
+		};
+	}
 	if (base.hiddenProviders?.includes(provider)) {
 		const shown = new Set(base.shownModels ?? []);
 		for (const id of modelIds) {
 			const key = `${provider}/${id}`;
-			if (hidden) shown.delete(key);
-			else shown.add(key);
+			shown.delete(key);
 		}
 		const next: ModelPrefs = { ...base };
 		if (shown.size) next.shownModels = [...shown].sort();
@@ -82,8 +95,7 @@ function computeNextModelPrefs(
 	}
 	const hiddenSet = new Set(base.hiddenModels[provider] ?? []);
 	for (const id of modelIds) {
-		if (hidden) hiddenSet.add(id);
-		else hiddenSet.delete(id);
+		hiddenSet.add(id);
 	}
 	const hiddenModels = { ...base.hiddenModels };
 	if (hiddenSet.size) hiddenModels[provider] = [...hiddenSet];

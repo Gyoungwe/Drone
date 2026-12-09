@@ -557,6 +557,12 @@
     - `useSubscriptionQuota({ enabled?, initialDelayMs?, pollIntervalMs? })`：启动延迟 2s 首拉，采用防重叠 `setTimeout` 链每 10 分钟静默刷新（仅 `document.visibilityState === "visible"` 时触发），暴露 `{ snapshot, loading, refresh }`。
     - `quota-format.ts` 纯函数：`formatResetCountdown(resetAtIso, nowMs, lang)`（同日时刻 / 跨日星期 / 即将刷新）、`quotaTone(usedPercent)`（`<50` `idle` / `50–79` `warn` / `>=80` `err`）、`selectSummaryBuckets(provider, currentModelId?)`。
   - **复用模板与 MWG**：`PopoverCard`（原生 `popover="auto"` + CSS Anchor Positioning `placement="top-end"`）、`V2Button`（`size="xs" variant="ghost"` 手动刷新）、原生 `<progress>`（`appearance: none`、`border: 0 solid`、`overflow: clip`、3px 细线进度条）。
+
+## 模型选择严格白名单（T918 / Item #379）
+
+- `ProviderModelPicker` 的勾选集合是模型可选性的唯一来源：取消单个模型或筛选后批量调整时，经 `setModelsHidden(provider, checkedIds, false)` 保存当前完整勾选集合并切入 `hiddenProviders` + `shownModels`；无筛选「全不选 / 全选」复用 `setProviderHidden(true / false)`，其中全不选会清空该提供商的 `shownModels`。
+- `SessionModelsService.listModels()` 只返回已配置凭证且通过 `isModelHidden` 的模型，`useSessionsStore.loadModels()` 让设置上方、Bot 与会话下拉同步刷新；未勾选的已保存值显示为禁用占位并从选项中排除，空闲草稿模型失效时回落到首个可用模型，真实会话不触发切换。
+- 复用模板：`ProviderModelPicker`（模型勾选与同步）、设置页及 Bot 的 `Select`（禁用值占位）、`StatusChip`（Provider 默认隐藏状态）；焦点态画在完整模型胶囊外沿。
 - **底边栏专属「主机连接状态卡片」（T911 / Item #355，`v2/shell/{StatusBarHostCard.tsx,use-statusbar-hosts.ts,WorkbenchStatusBar.tsx,workbench-status-bar.css}`）**：
   - **积木与 Hook**：
     - `useStatusBarHosts({ enabled?, cwd?, initialDelayMs? })`：零新增 IPC，复用 `window.pi.{listHosts,probeHost,listProviders,testProvider}` 与 `useProjectMeta(cwd)`；桌面端延迟 `2.5s` 静默首拉（仅读列表，不主动发起探测）并监听 `window` `focus` 轻量同步，暴露 `{ computeHosts, modelHosts, defaultHostId, probingHostIds, testingProviderIds, probingAll, refreshList, probeComputeHost, testModelHost, probeAll }`。

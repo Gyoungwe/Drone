@@ -170,29 +170,37 @@ export class ModelPrefsService {
 		return publicPrefs(prefs);
 	}
 
+	/** `hidden=false` stores the full checked model set as a strict provider whitelist. */
 	async setModelsHidden(provider: string, modelIds: string[], hidden: boolean): Promise<ModelPrefs> {
 		const cleanProvider = provider.trim();
 		if (!cleanProvider) throw new Error("provider is required");
 		const ids = [...new Set(modelIds.map((id) => id.trim()).filter(Boolean))].sort();
 		if (!ids.length) return publicPrefs(await this.read());
 		const prefs = await this.mutate((draft) => {
+			if (!hidden) {
+				const providers = new Set(draft.hiddenProviders ?? []);
+				providers.add(cleanProvider);
+				draft.hiddenProviders = [...providers].sort();
+				const prefix = `${cleanProvider}/`;
+				const remainingShown = (draft.shownModels ?? []).filter((key) => !key.startsWith(prefix));
+				draft.shownModels = [
+					...new Set([...remainingShown, ...ids.map((id) => modelPrefKey(cleanProvider, id))]),
+				].sort();
+				delete draft.hiddenModels[cleanProvider];
+				return;
+			}
 			if (draft.hiddenProviders?.includes(cleanProvider)) {
 				const shown = new Set(draft.shownModels ?? []);
 				for (const id of ids) {
 					const key = modelPrefKey(cleanProvider, id);
-					if (hidden) shown.delete(key);
-					else shown.add(key);
+					shown.delete(key);
 				}
 				if (shown.size) draft.shownModels = [...shown].sort();
 				else delete draft.shownModels;
 				return;
 			}
 			const set = new Set(draft.hiddenModels[cleanProvider] ?? []);
-			if (hidden) {
-				for (const id of ids) set.add(id);
-			} else {
-				for (const id of ids) set.delete(id);
-			}
+			for (const id of ids) set.add(id);
 			if (set.size) draft.hiddenModels[cleanProvider] = [...set].sort();
 			else delete draft.hiddenModels[cleanProvider];
 		});
