@@ -124,22 +124,50 @@ function upsertPanelRun(state: SessionTranscriptState, run: SubagentPanelRun): S
 	return { ...state, messages };
 }
 
+function buildFinalAssistantMessages(
+	streaming: NonNullable<SessionTranscriptState["streaming"]>,
+	hasVisibleText: boolean,
+): UIMessage[] {
+	const textIdx = hasVisibleText ? streaming.textBlockIndex : null;
+	const postTools = textIdx == null ? [] : streaming.tools.filter((t) => (t.blockIndex ?? 0) > textIdx);
+	const preTools =
+		textIdx == null ? streaming.tools : streaming.tools.filter((t) => (t.blockIndex ?? 0) < textIdx);
+	const out: UIMessage[] = [];
+	if (hasVisibleText || streaming.thinking || preTools.length > 0 || streaming.usage || streaming.progress) {
+		out.push({
+			kind: "assistant",
+			...(streaming.usage ? { usage: streaming.usage } : {}),
+			...(streaming.progress ? { progress: streaming.progress } : {}),
+			id: streaming.id,
+			cycleId: streaming.id,
+			text: hasVisibleText ? streaming.text : "",
+			thinking: streaming.thinking,
+			...thinkingTimes(streaming),
+			tools: preTools,
+			timestamp: Date.now(),
+		});
+	}
+	if (postTools.length > 0) {
+		out.push({
+			kind: "assistant",
+			id: newMessageId(),
+			cycleId: streaming.id,
+			text: "",
+			thinking: "",
+			tools: postTools,
+			timestamp: Date.now(),
+		});
+	}
+	return out;
+}
+
 function finalizeStreaming(state: SessionTranscriptState): SessionTranscriptState {
 	const { streaming, messages } = state;
 	if (!streaming) return state;
-	// 子代理运行：排在 assistant 消息之后落地（对齐历史回放顺序）
 	const subagents: UIMessage[] =
 		streaming.subagentRuns.length > 0
-			? [
-					{
-						kind: "subagent",
-						id: newMessageId(),
-						runs: streaming.subagentRuns,
-						timestamp: Date.now(),
-					},
-				]
+			? [{ kind: "subagent", id: newMessageId(), runs: streaming.subagentRuns, timestamp: Date.now() }]
 			: [];
-	// show_image 缓冲图片：排在 assistant 消息之后落地（对齐历史回放的 toolResult 顺序）
 	const images: UIMessage[] = streaming.pendingImages.map((img) => ({
 		kind: "image",
 		id: newMessageId(),
@@ -150,8 +178,9 @@ function finalizeStreaming(state: SessionTranscriptState): SessionTranscriptStat
 	const stages = stageMessages(streaming, Date.now());
 	if (stages)
 		return { ...state, messages: [...messages, ...stages, ...subagents, ...images], streaming: null };
+	const hasVisibleText = streaming.text.trim().length > 0;
 	const hasContent =
-		streaming.text.length > 0 ||
+		hasVisibleText ||
 		streaming.thinking.length > 0 ||
 		streaming.tools.length > 0 ||
 		!!streaming.usage ||
@@ -161,40 +190,7 @@ function finalizeStreaming(state: SessionTranscriptState): SessionTranscriptStat
 			? { ...state, messages: [...messages, ...subagents, ...images], streaming: null }
 			: { ...state, streaming: null };
 	}
-	// 正文后到达的工具（同 turn 内 text→toolCall 交错，如“任务完成，清空列表”+todo clear）：
-	// 拆成独立 meta 消息排在正文消息之后——否则渲染时会被倒挂到正文上方并进前一个折叠组（时序反转）。
-	// thinking 恒归正文前组（provider 的 thinking 块总在 text 之前）；与 backend 历史回放的拆分保持一致
-	const textIdx = streaming.textBlockIndex;
-	const postTools = textIdx == null ? [] : streaming.tools.filter((t) => (t.blockIndex ?? 0) > textIdx);
-	const preTools =
-		textIdx == null ? streaming.tools : streaming.tools.filter((t) => (t.blockIndex ?? 0) < textIdx);
-	const assistantMessages: UIMessage[] = [];
-	if (streaming.text || streaming.thinking || preTools.length > 0 || streaming.usage || streaming.progress) {
-		assistantMessages.push({
-			kind: "assistant",
-			...(streaming.usage ? { usage: streaming.usage } : {}),
-			...(streaming.progress ? { progress: streaming.progress } : {}),
-			// 复用流式容器预生成的 id（key 稳定 → 不 remount，见 StreamingState.id 注释）
-			id: streaming.id,
-			cycleId: streaming.id,
-			text: streaming.text,
-			thinking: streaming.thinking,
-			...thinkingTimes(streaming),
-			tools: preTools,
-			timestamp: Date.now(),
-		});
-	}
-	if (postTools.length > 0) {
-		assistantMessages.push({
-			kind: "assistant",
-			id: newMessageId(),
-			cycleId: streaming.id,
-			text: "",
-			thinking: "",
-			tools: postTools,
-			timestamp: Date.now(),
-		});
-	}
+	const assistantMessages = buildFinalAssistantMessages(streaming, hasVisibleText);
 	return {
 		...state,
 		messages: [...messages, ...assistantMessages, ...subagents, ...images],
@@ -268,6 +264,7 @@ function acceptFinalSnapshot(state: SessionTranscriptState, raw: unknown): Sessi
 		.filter((b) => b.type === "text")
 		.map((b) => b.text ?? "")
 		.join("");
+	const hasVisibleText = text.trim().length > 0;
 	return {
 		...state,
 		streaming: {
@@ -281,10 +278,12 @@ function acceptFinalSnapshot(state: SessionTranscriptState, raw: unknown): Sessi
 				.map((b) => b.thinking ?? "")
 				.join(""),
 			tools,
-			textBlockIndex: text
+			textBlockIndex: hasVisibleText
 				? Math.max(
 						0,
-						blocks.findIndex((b) => b.type === "text"),
+						blocks.findIndex(
+							(b) => b.type === "text" && typeof b.text === "string" && b.text.trim().length > 0,
+						),
 					)
 				: null,
 		},
@@ -490,13 +489,14 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			switch (e.type) {
 				case "text_delta": {
 					const text = streaming.text + e.delta;
+					const hasVisibleText = text.trim().length > 0;
 					return {
 						...state,
 						streaming: {
 							...streaming,
 							text,
-							// 首个非空正文块位置 = 正文起点锚
-							textBlockIndex: text ? (streaming.textBlockIndex ?? e.contentIndex) : null,
+							// 首个非空白正文块位置 = 正文起点锚（保留原始缩进换行，但纯空白不劈开工具组）
+							textBlockIndex: hasVisibleText ? (streaming.textBlockIndex ?? e.contentIndex) : null,
 						},
 					};
 				}

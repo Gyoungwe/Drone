@@ -361,11 +361,19 @@ export class SessionService {
 		}
 		return false;
 	}
+	listPendingAsks(ownerId?: number): AskRequest[] {
+		const out: AskRequest[] = [];
+		for (const gates of this.askGates.values()) {
+			for (const gate of gates) out.push(...gate.listPending(ownerId));
+		}
+		return out;
+	}
 	onTrustRequest = (handler: (req: TrustRequest) => void) => {
 		this.trustHandlers.add(handler);
 		return () => this.trustHandlers.delete(handler);
 	};
 	respondTrust = (requestId: string, answer: TrustAnswer) => this.projectTrust.respond(requestId, answer);
+	listPendingTrusts = (): TrustRequest[] => this.projectTrust.listPending();
 	onLoginEvent = (handler: (payload: LoginEventPayload) => void) => {
 		this.loginHandlers.add(handler);
 		return () => this.loginHandlers.delete(handler);

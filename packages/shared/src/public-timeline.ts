@@ -25,7 +25,7 @@ export function publicTimeline<T extends { id: string; blockIndex?: number }>(in
 		events.push({ pos: tool.blockIndex ?? i, order: 1, kind: "tool", tool });
 	const steps = new Map(input.steps.map((step) => [step.id, step]));
 	for (const step of steps.values()) events.push({ pos: step.blockIndex, order: 0, kind: "progress", step });
-	if (input.text)
+	if (input.text.trim().length > 0)
 		events.push({ pos: input.textBlockIndex ?? Number.MAX_SAFE_INTEGER, order: 2, kind: "text" });
 	events.sort((a, b) => a.pos - b.pos || a.order - b.order);
 	const parts: PublicTimelinePart<T>[] = [];

@@ -172,6 +172,7 @@ function buildPermissionAliases(ipc: IpcTransportLike) {
 		getChannelWatchConfig: permissions.channelWatchGetConfig,
 		setChannelWatchEnabled: permissions.channelWatchSetEnabled,
 		respondTrust: permissions.respondTrust,
+		listPendingPrompts: permissions.listPendingPrompts,
 		getProjectTrust: permissions.trustGet,
 		reviewProjectTrust: permissions.trustReview,
 		listProjectAllowed: permissions.allowedList,

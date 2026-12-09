@@ -64,6 +64,10 @@ export type ChatRow =
 			entering: boolean;
 	  };
 
+function hasVisibleText(text: string | undefined): boolean {
+	return typeof text === "string" && text.trim().length > 0;
+}
+
 /**
  * agentWorking：agent 运行中且正文未出现 → 折叠组标题 working；
  * 正文已出但工具/子代理还在跑时不熄灯（执行发生在 message_end 之后、turn_end 之前）。
@@ -74,7 +78,7 @@ export function isAgentWorking(transcript: SessionTranscriptState): boolean {
 		streaming?.tools.some((t) => t.state === "running") ||
 			streaming?.subagentRuns.some((r) => r.status === "running"),
 	);
-	return transcript.agentActive && (!streaming?.text || hasRunningWork);
+	return transcript.agentActive && (!hasVisibleText(streaming?.text) || hasRunningWork);
 }
 
 function isHiddenRouteMessage(message: UIMessage | undefined): boolean {
@@ -177,7 +181,7 @@ export function buildChatRows(
 			lastTextId = null;
 			continue;
 		}
-		if (message.kind === "assistant" && message.text) lastTextId = message.id;
+		if (message.kind === "assistant" && hasVisibleText(message.text)) lastTextId = message.id;
 	}
 	if (!transcript.agentActive && lastTextId) turnFinalTextIds.add(lastTextId);
 
@@ -185,7 +189,7 @@ export function buildChatRows(
 	let groupIndex = 0;
 	const flushMeta = (isLatest = false, forceEmpty = false, subagentCount = 0): void => {
 		if (metaItems.length === 0 && !forceEmpty && subagentCount === 0) return;
-		const endImmediately = Boolean(streaming?.text) || !transcript.agentActive;
+		const endImmediately = hasVisibleText(streaming?.text) || !transcript.agentActive;
 		const statusText = isLatest
 			? (transcript.researchStatus.host?.text ?? transcript.researchStatus.agent?.text)
 			: undefined;
@@ -211,7 +215,7 @@ export function buildChatRows(
 				kind: "message",
 				key: `${message.id}:progress`,
 				message:
-					!message.text && !message.thinking && !message.tools.length
+					!hasVisibleText(message.text) && !message.thinking && !message.tools.length
 						? message
 						: { ...message, text: "", thinking: "", tools: [] },
 				metaInGroup: true,
@@ -220,14 +224,14 @@ export function buildChatRows(
 			});
 		}
 		if (message.thinking || message.tools.length) metaItems.push(committedMetaItem(message));
-		if (message.route || message.contextRecall || message.text || message.hostStatus) {
+		if (message.route || message.contextRecall || hasVisibleText(message.text) || message.hostStatus) {
 			flushMeta();
 			rows.push({
 				kind: "message",
 				key: message.id,
 				message: message.progress ? { ...message, progress: undefined } : message,
 				metaInGroup: true,
-				showActions: !live && turnFinalTextIds.has(message.id) && Boolean(message.text),
+				showActions: !live && turnFinalTextIds.has(message.id) && hasVisibleText(message.text),
 				streaming: live,
 			});
 		}
@@ -297,7 +301,8 @@ export function buildChatRows(
 		if (streaming.cycleId && lastCycle && streaming.cycleId !== lastCycle) flushMeta();
 		// 正文起点锚：同 turn 的工具按 blockIndex 分「正文前/正文后」两组，保住 text→toolCall 交错时序
 		//（与 finalizeStreaming 的拆分一致）；正文出现后 pre 组立即结束，post 组成为最新组接收 working 信号
-		const textIdx = streaming.textBlockIndex;
+		const streamingHasText = hasVisibleText(streaming.text);
+		const textIdx = streamingHasText ? streaming.textBlockIndex : null;
 		const preTools =
 			textIdx == null ? streaming.tools : streaming.tools.filter((t) => (t.blockIndex ?? 0) < textIdx);
 		const postTools = textIdx == null ? [] : streaming.tools.filter((t) => (t.blockIndex ?? 0) > textIdx);
@@ -311,7 +316,7 @@ export function buildChatRows(
 				activity: textIdx == null ? streaming.activity : undefined,
 			});
 		}
-		if (streaming.text) {
+		if (streamingHasText) {
 			flushMeta();
 			rows.push({
 				kind: "message",

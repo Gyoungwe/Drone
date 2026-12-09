@@ -54,6 +54,10 @@ export class ProjectTrustService {
 		this.gate.respond(requestId, answer);
 	}
 
+	listPending(): TrustRequest[] {
+		return this.gate.listPending();
+	}
+
 	dispose(): void {
 		this.gate.dispose();
 	}

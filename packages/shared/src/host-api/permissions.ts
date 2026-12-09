@@ -41,6 +41,14 @@ const PermissionConfigSchema = Type.Unsafe<PermissionConfigInfo>({ type: "object
 const ContextManagerConfigSchema = Type.Unsafe<ContextManagerConfigInfo>({ type: "object" });
 const ChannelWatchConfigSchema = Type.Unsafe<ChannelWatchConfigInfo>({ type: "object" });
 
+/** 渲染器重载/首载回补用的当前挂起交互快照（只读）。 */
+export interface PendingPromptsSnapshot {
+	permissions: PermissionRequest[];
+	asks: AskRequest[];
+	trusts: TrustRequest[];
+}
+const PendingPromptsSnapshotSchema = Type.Unsafe<PendingPromptsSnapshot>({ type: "object" });
+
 /** Permissions settings host API; all methods remain desktop-only. */
 export const PermissionsContract = defineDomain("permissions", {
 	methods: {
@@ -70,6 +78,8 @@ export const PermissionsContract = defineDomain("permissions", {
 		trustGet: { args: Type.Tuple([CwdSchema]), result: ProjectTrustStateSchema },
 		/** 重新弹信任确认（补救入口），按用户的选择落盘；没有直接设值的接口 */
 		trustReview: { args: Type.Tuple([CwdSchema]), result: ProjectTrustStateSchema },
+		/** 只读：当前所有挂起的权限审批、ask_user 问询与项目信任请求（渲染器重载回补） */
+		listPendingPrompts: { args: Type.Tuple([]), result: PendingPromptsSnapshotSchema },
 		/** 只读：「本项目总是允许」记下的条目 */
 		allowedList: { args: Type.Tuple([CwdSchema]), result: Type.Array(Type.String()) },
 		/** 撤销一条「本项目总是允许」（只收紧，不放宽） */
@@ -114,6 +124,8 @@ export interface PermissionsApi {
 	getProjectTrust(cwd: string): Promise<ProjectTrustState>;
 	/** 补救入口：重新弹信任确认，按用户在信任窗里的选择落盘；返回之后的现状 */
 	reviewProjectTrust(cwd: string): Promise<ProjectTrustState>;
+	/** 只读：枚举当前所有仍在等待用户响应的权限审批、问询与项目信任请求（渲染器重载恢复用） */
+	listPendingPrompts(): Promise<PendingPromptsSnapshot>;
 	/** 只读：「本项目总是允许」记下的条目 */
 	listProjectAllowed(cwd: string): Promise<string[]>;
 	/** 撤销一条「本项目总是允许」，返回剩下的条目 */

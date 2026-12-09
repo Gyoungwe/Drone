@@ -182,4 +182,19 @@ describe("TrustGate", () => {
 		gate.ask("/tmp/project-y", buildTrustOptions("/tmp/project-y"));
 		expect(requests).toHaveLength(2);
 	});
+
+	it("listPending 返回当前未决的 TrustRequest 并在 respond/dispose 后清空", async () => {
+		const { gate, requests } = makeGate();
+		const p1 = gate.ask("/tmp/project-a", buildTrustOptions("/tmp/project-a"));
+		const p2 = gate.ask("/tmp/project-b", buildTrustOptions("/tmp/project-b"));
+		expect(gate.listPending().map((r) => r.cwd)).toEqual(["/tmp/project-a", "/tmp/project-b"]);
+
+		gate.respond(requests[0].id, 0);
+		await expect(p1).resolves.toBe(0);
+		expect(gate.listPending().map((r) => r.cwd)).toEqual(["/tmp/project-b"]);
+
+		gate.dispose();
+		await expect(p2).resolves.toBeUndefined();
+		expect(gate.listPending()).toEqual([]);
+	});
 });

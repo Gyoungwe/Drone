@@ -230,6 +230,7 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(PermissionsContract, "contextManagerGetConfig"),
 	channelOf(PermissionsContract, "channelWatchGetConfig"),
 	channelOf(PermissionsContract, "trustGet"),
+	channelOf(PermissionsContract, "listPendingPrompts"),
 	channelOf(PermissionsContract, "allowedList"),
 	channelOf(McpContract, "getStatus"),
 	channelOf(McpContract, "getConfig"),
