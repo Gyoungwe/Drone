@@ -92,33 +92,54 @@ async function readMainLogText(logsDir) {
 	}
 }
 
-async function terminateChild(child, graceMs = 3_000) {
-	if (child.exitCode !== null || child.signalCode !== null) return;
-	await new Promise((resolve) => {
-		let settled = false;
-		const finish = () => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(killTimer);
-			resolve();
-		};
-		child.once("exit", finish);
-		const killTimer = setTimeout(() => {
-			if (child.exitCode === null && child.signalCode === null) {
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Ignore already-exited race.
+function killProcessGroup(pid, signal) {
+	if (typeof pid !== "number" || pid <= 0 || process.platform === "win32") return false;
+	try {
+		process.kill(-pid, signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function terminateChild(child, graceMs = 5_000, forceWaitMs = 2_000) {
+	if (child.exitCode === null && child.signalCode === null) {
+		await new Promise((resolve) => {
+			let settled = false;
+			let forceTimer;
+			const finish = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(killTimer);
+				clearTimeout(forceTimer);
+				resolve();
+			};
+			child.once("close", finish);
+			child.once("exit", finish);
+			const killTimer = setTimeout(() => {
+				if (child.exitCode === null && child.signalCode === null) {
+					if (!killProcessGroup(child.pid, "SIGKILL")) {
+						try {
+							child.kill("SIGKILL");
+						} catch {
+							// Ignore already-exited race.
+						}
+					}
+					forceTimer = setTimeout(finish, forceWaitMs);
+				} else {
+					finish();
 				}
+			}, graceMs);
+			try {
+				child.kill("SIGTERM");
+			} catch {
+				finish();
 			}
-			finish();
-		}, graceMs);
-		try {
-			child.kill("SIGTERM");
-		} catch {
-			finish();
-		}
-	});
+		});
+	}
+	// Reap any lingering Electron helper subprocesses in the detached process group
+	// so DMG unmount (`hdiutil detach`) and subsequent smoke runs never race with orphans.
+	killProcessGroup(child.pid, "SIGKILL");
 }
 
 function appendBounded(current, chunk, limit = 16_384) {
@@ -182,7 +203,7 @@ async function pollBootSmoke(logsDir, state, { binary, timeoutMs, pollIntervalMs
 export async function checkMacAppBootSmoke(
 	appPath,
 	source,
-	{ addCheck, arch, timeoutMs = 25_000, pollIntervalMs = 250 } = {},
+	{ addCheck, arch, timeoutMs = 45_000, pollIntervalMs = 250 } = {},
 ) {
 	const targetArch = arch ?? process.arch;
 	if (process.platform !== "darwin" || targetArch !== process.arch) {
@@ -199,20 +220,24 @@ export async function checkMacAppBootSmoke(
 	const userDataDir = join(smokeRoot, "userData");
 	const homeDir = join(smokeRoot, "home");
 	const piAgentDir = join(smokeRoot, "piAgentDir");
+	const knowledgeDir = join(smokeRoot, "knowledge");
 	await Promise.all([
 		mkdir(userDataDir, { recursive: true }),
 		mkdir(homeDir, { recursive: true }),
 		mkdir(piAgentDir, { recursive: true }),
+		mkdir(knowledgeDir, { recursive: true }),
 	]);
 
 	const binary = join(appPath, "Contents", "MacOS", "Drone");
 	let child;
 	try {
 		child = spawn(binary, [`--user-data-dir=${userDataDir}`, "--hidden"], {
+			detached: process.platform !== "win32",
 			env: {
 				...process.env,
 				HOME: homeDir,
 				PI_CODING_AGENT_DIR: piAgentDir,
+				DRONE_KNOWLEDGE_DIR: knowledgeDir,
 				DRONE_DISABLE_AUTO_UPDATE: "1",
 			},
 			stdio: ["ignore", "pipe", "pipe"],

@@ -26,13 +26,21 @@ test("evaluateBootSmokeOutput fails immediately on fatal bootstrap, missing modu
 		"Error: Cannot find module 'typebox'",
 		"[session-engine] failed to register antigravity-acp provider: Error: broken",
 	]) {
-		const res = evaluateBootSmokeOutput({
+		const resStderr = evaluateBootSmokeOutput({
 			logText: `[INFO] [main] app ready\n[INFO] [main] core ready\n`,
 			stderr: snippet,
 			exited: false,
 		});
-		assert.equal(res.status, "FAIL", `expected FAIL for snippet: ${snippet}`);
-		assert.match(res.reason, /boot smoke detected/);
+		assert.equal(resStderr.status, "FAIL", `expected FAIL for stderr snippet: ${snippet}`);
+		assert.match(resStderr.reason, /boot smoke detected/);
+
+		const resLog = evaluateBootSmokeOutput({
+			logText: `[INFO] [main] app ready\n${snippet}\n[INFO] [main] core ready\n`,
+			stderr: "",
+			exited: false,
+		});
+		assert.equal(resLog.status, "FAIL", `expected FAIL for log snippet: ${snippet}`);
+		assert.match(resLog.reason, /boot smoke detected/);
 	}
 });
 

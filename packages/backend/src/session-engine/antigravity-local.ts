@@ -46,44 +46,58 @@ export interface AntigravityDetectedStatus {
 	binaryPath: string | null;
 }
 
-const ANTIGRAVITY_JITI_SPECS: readonly (readonly [string, string])[] = [
-	["@earendil-works/pi-coding-agent", "@earendil-works/pi-coding-agent"],
-	["@earendil-works/pi-ai", "@earendil-works/pi-ai"],
-	["@earendil-works/pi-ai/compat", "@earendil-works/pi-ai/compat"],
-	["@earendil-works/pi-ai/models", "@earendil-works/pi-ai/models"],
-	["@earendil-works/pi-ai/oauth", "@earendil-works/pi-ai/oauth"],
-	["@earendil-works/pi-ai/providers/all", "@earendil-works/pi-ai/providers/all"],
-	["typebox", "typebox"],
-	["typebox/compile", "typebox/compile"],
-	["typebox/value", "typebox/value"],
+const ANTIGRAVITY_JITI_SPECS: readonly (string | readonly [string, string])[] = [
+	"@earendil-works/pi-coding-agent",
+	"@earendil-works/pi-ai",
+	"@earendil-works/pi-ai/compat",
+	"@earendil-works/pi-ai/models",
+	"@earendil-works/pi-ai/oauth",
+	"@earendil-works/pi-ai/providers/all",
+	"typebox",
+	"typebox/compile",
+	"typebox/value",
 	["@sinclair/typebox", "typebox"],
 	["@sinclair/typebox/compile", "typebox/compile"],
 	["@sinclair/typebox/value", "typebox/value"],
-	["@agentclientprotocol/sdk", "@agentclientprotocol/sdk"],
-	["@agentclientprotocol/sdk/unstable", "@agentclientprotocol/sdk/unstable"],
-	["@modelcontextprotocol/sdk/types.js", "@modelcontextprotocol/sdk/types.js"],
-	["@modelcontextprotocol/sdk/server/index.js", "@modelcontextprotocol/sdk/server/index.js"],
-	[
-		"@modelcontextprotocol/sdk/server/streamableHttp.js",
-		"@modelcontextprotocol/sdk/server/streamableHttp.js",
-	],
-	["zod", "zod"],
-	["proper-lockfile", "proper-lockfile"],
-	["unzipper", "unzipper"],
+	"@agentclientprotocol/sdk",
+	"@agentclientprotocol/sdk/unstable",
+	"@modelcontextprotocol/sdk/types.js",
+	"@modelcontextprotocol/sdk/server/index.js",
+	"@modelcontextprotocol/sdk/server/streamableHttp.js",
+	"zod",
+	"proper-lockfile",
+	"unzipper",
 ];
 
-interface PiJitiInstance {
+type PiJitiInstance = {
 	import(id: string): Promise<unknown>;
 	esmResolve(id: string, opts?: { try?: boolean }): string | undefined;
+};
+type PiJitiModule = { createJiti: (id: string, opts?: Record<string, unknown>) => PiJitiInstance };
+
+const toFilePath = (resolved: string): string =>
+	resolved.startsWith("file:") ? fileURLToPath(resolved) : resolved;
+
+/** Fall back to `import.meta.resolve` so hot-update slots bridge via `module.registerHooks` to `app.asar`. */
+function resolvePackageFromHere(specifier: string): string {
+	try {
+		return createRequire(import.meta.url).resolve(specifier);
+	} catch (error) {
+		if (typeof import.meta.resolve === "function") return toFilePath(import.meta.resolve(specifier));
+		throw error;
+	}
 }
 
-interface PiJitiModule {
-	createJiti: (id: string, opts?: Record<string, unknown>) => PiJitiInstance;
-}
+const tryResolvePackage = (specifier: string): string | null => {
+	try {
+		return resolvePackageFromHere(specifier);
+	} catch {
+		return null;
+	}
+};
 
-function resolveAntigravityAsarPkgJsonPath(): string {
-	return createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json");
-}
+const resolveAntigravityAsarPkgJsonPath = (): string =>
+	resolvePackageFromHere("pi-antigravity-acp-provider/package.json");
 
 const piPkgJsonPath = () =>
 	resolve(
@@ -91,58 +105,37 @@ const piPkgJsonPath = () =>
 		"@earendil-works/pi-coding-agent/package.json",
 	);
 
-function toAliasTarget(resolved: string | undefined): string | undefined {
-	if (!resolved) return undefined;
-	return resolved.startsWith("file:") ? fileURLToPath(resolved) : resolved;
-}
-
-function readPackageDependencyNames(pkgJsonPath: string): string[] {
-	try {
-		const raw = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as {
-			dependencies?: Record<string, unknown>;
-			peerDependencies?: Record<string, unknown>;
-		};
-		return [...Object.keys(raw.dependencies ?? {}), ...Object.keys(raw.peerDependencies ?? {})];
-	} catch {
-		return [];
-	}
-}
-
 function buildAntigravityJitiAliases(
 	resolver: PiJitiInstance,
 	asarPkgJsonPath: string | null,
 ): Record<string, string> {
 	const alias: Record<string, string> = {};
-	for (const [aliasKey, targetSpec] of ANTIGRAVITY_JITI_SPECS) {
-		const resolved = toAliasTarget(resolver.esmResolve(targetSpec, { try: true }));
-		if (resolved) alias[aliasKey] = resolved;
+	const add = (key: string, spec: string) => {
+		const hit = resolver.esmResolve(spec, { try: true });
+		if (hit) alias[key] = toFilePath(hit);
+	};
+	for (const entry of ANTIGRAVITY_JITI_SPECS) {
+		const [key, spec] = typeof entry === "string" ? [entry, entry] : entry;
+		add(key, spec);
 	}
 	if (asarPkgJsonPath) {
-		for (const depName of readPackageDependencyNames(asarPkgJsonPath)) {
-			if (depName in alias) continue;
-			const resolved = toAliasTarget(resolver.esmResolve(depName, { try: true }));
-			if (resolved) alias[depName] = resolved;
-		}
+		const raw = readSmallJson(asarPkgJsonPath);
+		const deps = [
+			...Object.keys((raw?.dependencies as Record<string, unknown> | undefined) ?? {}),
+			...Object.keys((raw?.peerDependencies as Record<string, unknown> | undefined) ?? {}),
+		];
+		for (const dep of deps) if (!(dep in alias)) add(dep, dep);
 	}
 	return alias;
 }
 
 export function createPiJiti(options?: { fsCache?: boolean }): { import(id: string): Promise<unknown> } {
-	let asarPkgJsonPath: string | null = null;
-	try {
-		asarPkgJsonPath = resolveAntigravityAsarPkgJsonPath();
-	} catch {
-		asarPkgJsonPath = null;
-	}
-	const anchor = asarPkgJsonPath ?? import.meta.url;
+	const asarPkgJsonPath = tryResolvePackage("pi-antigravity-acp-provider/package.json");
+	const anchor = asarPkgJsonPath ?? tryResolvePackage("jiti/package.json") ?? import.meta.url;
 	const jitiMod = createRequire(anchor)("jiti") as PiJitiModule;
 	const resolver = jitiMod.createJiti(anchor, { interopDefault: true, fsCache: false });
 	const alias = buildAntigravityJitiAliases(resolver, asarPkgJsonPath);
-	return jitiMod.createJiti(anchor, {
-		interopDefault: true,
-		fsCache: options?.fsCache ?? true,
-		alias,
-	});
+	return jitiMod.createJiti(anchor, { interopDefault: true, fsCache: options?.fsCache ?? true, alias });
 }
 
 /**

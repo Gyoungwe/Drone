@@ -1,11 +1,36 @@
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { initLogging } from "../log";
 
-const { mockRegisterError } = vi.hoisted(() => ({
+const { mockRegisterError, failCjsForAntigravity } = vi.hoisted(() => ({
 	mockRegisterError: { current: null as Error | null },
+	failCjsForAntigravity: { current: false },
 }));
+
+vi.mock("node:module", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:module")>();
+	return {
+		...actual,
+		createRequire(filename: string | URL) {
+			const req = actual.createRequire(filename);
+			if (!failCjsForAntigravity.current) return req;
+			const wrappedResolve = Object.assign(
+				(id: string, options?: { paths?: string[] }) => {
+					if (id === "pi-antigravity-acp-provider/package.json") {
+						const err = new Error(`Cannot find module '${id}'`) as NodeJS.ErrnoException;
+						err.code = "MODULE_NOT_FOUND";
+						throw err;
+					}
+					return req.resolve(id, options);
+				},
+				{ paths: req.resolve.paths.bind(req.resolve) },
+			);
+			return Object.assign((id: string) => req(id), req, { resolve: wrappedResolve });
+		},
+	};
+});
 
 vi.mock("./antigravity-acp", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./antigravity-acp")>();
@@ -24,12 +49,13 @@ import { createPiJiti, resolveAntigravityPackageDir } from "./antigravity-local"
 import { SessionEngine } from "./engine";
 import { createEventBus, type ExtensionAPI } from "./sdk";
 
-describe("packaged unpacked antigravity-acp jiti resolution & startup fault isolation", () => {
-	afterEach(() => {
-		mockRegisterError.current = null;
-		vi.restoreAllMocks();
-	});
+afterEach(() => {
+	mockRegisterError.current = null;
+	failCjsForAntigravity.current = false;
+	vi.restoreAllMocks();
+});
 
+describe("packaged unpacked antigravity-acp jiti resolution", () => {
 	it("loads all 4 pi-antigravity-acp-provider entries from an isolated app.asar.unpacked tree without sibling node_modules", async () => {
 		const isolatedRoot = await mkdtemp(join(tmpdir(), "drone-unpacked-acp-"));
 		try {
@@ -90,19 +116,43 @@ describe("packaged unpacked antigravity-acp jiti resolution & startup fault isol
 		}
 	});
 
-	it("logs error and still resolves a usable ModelRuntime when registerAntigravityAcpProvider throws", async () => {
+	it("falls back to import.meta.resolve when createRequire cannot see shell node_modules (hot-update slot)", async () => {
+		failCjsForAntigravity.current = true;
+		const pkgDir = resolveAntigravityPackageDir();
+		expect(pkgDir).toMatch(/pi-antigravity-acp-provider$/);
+
+		const jiti = createPiJiti({ fsCache: false });
+		const extMod = (await jiti.import(resolve(pkgDir, "extensions/index.ts"))) as {
+			registerAntigravityAcp?: unknown;
+		};
+		expect(typeof extMod.registerAntigravityAcp).toBe("function");
+	});
+});
+
+describe("antigravity-acp startup fault isolation", () => {
+	it("logs error to both main log and console and still resolves a usable ModelRuntime when registerAntigravityAcpProvider throws", async () => {
 		const boom = new Error("simulated antigravity-acp registration failure");
 		mockRegisterError.current = boom;
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const logDir = await mkdtemp(join(tmpdir(), "drone-acp-log-"));
+		try {
+			initLogging(logDir);
+			const engine = new SessionEngine();
+			const runtime = await engine.getModelRuntime();
 
-		const engine = new SessionEngine();
-		const runtime = await engine.getModelRuntime();
-
-		expect(runtime).toBeDefined();
-		expect(typeof runtime.getRegisteredProviderIds).toBe("function");
-		expect(errorSpy).toHaveBeenCalledWith(
-			"[session-engine] failed to register antigravity-acp provider:",
-			boom,
-		);
+			expect(runtime).toBeDefined();
+			expect(typeof runtime.getRegisteredProviderIds).toBe("function");
+			expect(errorSpy).toHaveBeenCalledWith(
+				"[session-engine] failed to register antigravity-acp provider:",
+				boom,
+			);
+			const logFiles = (await readdir(logDir)).filter((name) => /^main-.*\.log$/u.test(name));
+			const firstLog = logFiles[0];
+			expect(firstLog).toBeDefined();
+			const logContent = await readFile(join(logDir, firstLog ?? ""), "utf8");
+			expect(logContent).toContain("[session-engine] failed to register antigravity-acp provider:");
+		} finally {
+			await rm(logDir, { recursive: true, force: true });
+		}
 	});
 });
