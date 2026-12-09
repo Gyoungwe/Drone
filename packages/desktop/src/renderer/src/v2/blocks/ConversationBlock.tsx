@@ -158,7 +158,7 @@ function PreparingHint({ visible }: { visible: boolean }) {
 	if (!visible) return null;
 	return (
 		<div
-			className="mx-auto flex w-full max-w-[760px] items-center px-4 pt-1 pb-2"
+			className="mx-auto flex w-full max-w-[var(--v2-convo-max-w,1040px)] items-center px-4 pt-1 pb-2"
 			role="status"
 			aria-live="polite"
 			data-testid="v2-preparing-hint"

@@ -62,7 +62,7 @@
 
 /* 静止草坪：与启动动画同一片草叶与剪影，输入框下方淡淡收尾，不抢视线 */
 .v2-home-meadow {
-	max-width: 760px;
+	max-width: var(--v2-convo-max-w, 1040px);
 	margin-top: var(--space-1);
 	opacity: 0.55;
 }

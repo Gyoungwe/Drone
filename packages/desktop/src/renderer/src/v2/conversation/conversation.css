@@ -49,7 +49,7 @@
 
 .v2-session-meadow {
 	width: 100%;
-	max-width: 760px;
+	max-width: var(--v2-convo-max-w, 1040px);
 	height: 132px;
 	margin-top: calc(var(--space-2) * -1);
 	opacity: 0.85;

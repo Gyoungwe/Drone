@@ -6,7 +6,7 @@
 .v2-composer {
 	position: relative;
 	width: 100%;
-	max-width: 760px;
+	max-width: var(--v2-convo-max-w, 1040px);
 	font-family: var(--v2-font-ui, inherit);
 }
 

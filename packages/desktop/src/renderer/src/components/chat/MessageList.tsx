@@ -29,7 +29,7 @@ import { useMessageWindow } from "./use-message-window";
 const BOTTOM_THRESHOLD = 48;
 
 /**
- * 中央消息流：最大宽度 760px 居中。
+ * 中央消息流：最大宽度随 --v2-convo-max-w（760px–1040px 流体容器自适应）居中。
  * 合并规则：公开阶段说明、正文和模型响应轮次分别界定工具组——
  * 正文出现时组关闭、正文作为独立块渲染（与 working 定义一致：用户消息 → 下一次正文之间）。
  *
@@ -258,7 +258,10 @@ export function MessageList({
 				onClickCapture={handleSummaryToggle}
 				className="chat-scrollbar relative z-10 h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
 			>
-				<div ref={contentRef} className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 pt-5 pb-10">
+				<div
+					ref={contentRef}
+					className="mx-auto flex max-w-[var(--v2-convo-max-w,1040px)] flex-col gap-4 px-4 pt-5 pb-10"
+				>
 					{hiddenCount > 0 && (
 						<div className="flex justify-center pb-1">
 							<V2Button variant="ghost" size="xs" data-testid="load-older-messages" onClick={loadOlder}>
