@@ -362,6 +362,18 @@ test("buildCoreUpdate prunes pdfjs-dist, bundles closed node_modules, layers, de
 		assert.equal(v2.manifest.delta?.fromSeq, 39004);
 		assert.equal(v2.manifest.delta?.fromAssetSha256, v1.manifest.asset.sha256);
 		assert.ok(v2.deltaTarballBytes < v2.appTarballBytes);
+
+		const sameVer = buildCoreUpdate({
+			...inputs,
+			repoRoot: tmp,
+			outDir: join(tmp, "dist-v2-rerun"),
+			version: "0.39.5",
+			shellAbi: "electron-45-abi-150-ssh2-1.17.0",
+			prevManifestPath: v2.manifestPath,
+			dryRunEphemeralKey: true,
+		});
+		assert.equal(sameVer.deltaTarballPath, null);
+		assert.equal(sameVer.manifest.delta, undefined);
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
 	}

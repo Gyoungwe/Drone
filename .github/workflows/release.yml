@@ -541,18 +541,25 @@ jobs:
       - name: Package and sign core update bundle
         if: steps.keycheck.outputs.enabled == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
           DRONE_CORE_UPDATE_KEY_ID: ${{ secrets.DRONE_CORE_UPDATE_KEY_ID }}
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
           PREV_MANIFEST_ARGS=()
-          if curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/core-manifest.json" -o prev-manifest.json; then
-            echo "Fetched previous core-manifest.json for delta generation."
+          PREV_TAG="$(gh api "repos/${{ github.repository }}/releases?per_page=20" \
+            --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"${RELEASE_TAG}\" and any(.assets[]?; .name == \"core-manifest.json\"))][0].tag_name // \"\"" \
+            2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" \
+            -R "${{ github.repository }}" \
+            --pattern "core-manifest.json" \
+            --output prev-manifest.json; then
+            echo "Fetched previous core-manifest.json from ${PREV_TAG} for delta generation."
             PREV_MANIFEST_ARGS=(--prev-manifest prev-manifest.json)
           else
             rm -f prev-manifest.json
-            echo "No previous core-manifest.json available; skipping delta generation."
+            echo "No previous core-manifest.json available (excluding ${RELEASE_TAG}); skipping delta generation."
           fi
           node scripts/build-core-update.mjs \
             --version "$VERSION" \

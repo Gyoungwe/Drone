@@ -241,20 +241,31 @@ export function computeDepsSha256(files) {
 	return hash.digest("hex");
 }
 
+const SAFE_VERSION_RE = /^[A-Za-z0-9._-]+$/;
+
 /**
  * Computes the subset of `entries` that are new or changed compared to `prevManifest.files`.
- * Returns null if `prevManifest` is invalid or has no usable `files` map.
+ * Returns null if `prevManifest` is invalid, not strictly older, or has an incompatible `shellAbi`.
  */
-export function computeDeltaEntries(entries, files, prevManifest) {
+export function computeDeltaEntries(entries, files, prevManifest, currentMeta = null) {
 	if (!prevManifest || typeof prevManifest !== "object") return null;
 	const prevFiles = prevManifest.files;
 	if (!prevFiles || typeof prevFiles !== "object" || Array.isArray(prevFiles)) return null;
 	if (
 		typeof prevManifest.version !== "string" ||
+		!SAFE_VERSION_RE.test(prevManifest.version) ||
 		typeof prevManifest.seq !== "number" ||
+		!Number.isSafeInteger(prevManifest.seq) ||
+		prevManifest.seq <= 0 ||
 		typeof prevManifest.asset?.sha256 !== "string"
 	) {
 		return null;
+	}
+	if (currentMeta) {
+		if (prevManifest.seq >= currentMeta.seq || prevManifest.version === currentMeta.version) return null;
+		if (typeof prevManifest.shellAbi === "string" && prevManifest.shellAbi !== currentMeta.shellAbi) {
+			return null;
+		}
 	}
 	const deltaEntries = new Map();
 	for (const [relPath, buf] of entries) {
@@ -289,6 +300,15 @@ export function collectResourceEntries(entries, cfg, { walkIntoEntries, collectF
 	}
 }
 
+function readPrevManifestSafe(prevManifestPath) {
+	if (!prevManifestPath || !existsSync(prevManifestPath)) return null;
+	try {
+		return JSON.parse(readFileSync(prevManifestPath, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
 /** Builds optional `layers` (`drone-core-app-*.tgz`) and `delta` (`drone-core-delta-*.tgz`) assets. */
 export function buildOptionalLayersAndDelta(cfg, entries, files, fullSize, { createTarGz, sha256Hex }) {
 	const hasDeps = [...entries.keys()].some((k) => k.startsWith("node_modules/"));
@@ -306,24 +326,22 @@ export function buildOptionalLayersAndDelta(cfg, entries, files, fullSize, { cre
 	}
 	let deltaTarball = null;
 	let delta;
-	if (cfg.prevManifestPath && existsSync(cfg.prevManifestPath)) {
-		const prev = JSON.parse(readFileSync(cfg.prevManifestPath, "utf8"));
-		const info = computeDeltaEntries(entries, files, prev);
-		if (info) {
-			const bytes = createTarGz(info.deltaEntries);
-			const maxAllowed = appTarball ? Math.min(fullSize, appTarball.bytes.byteLength) : fullSize;
-			if (bytes.byteLength < maxAllowed) {
-				const filename = `drone-core-delta-${info.fromVersion}-to-${cfg.version}.tgz`;
-				deltaTarball = { filename, bytes };
-				delta = {
-					fromVersion: info.fromVersion,
-					fromSeq: info.fromSeq,
-					fromAssetSha256: info.fromAssetSha256,
-					filename,
-					size: bytes.byteLength,
-					sha256: sha256Hex(bytes),
-				};
-			}
+	const prev = readPrevManifestSafe(cfg.prevManifestPath);
+	const info = computeDeltaEntries(entries, files, prev, cfg);
+	if (info) {
+		const bytes = createTarGz(info.deltaEntries);
+		const maxAllowed = appTarball ? Math.min(fullSize, appTarball.bytes.byteLength) : fullSize;
+		if (bytes.byteLength < maxAllowed) {
+			const filename = `drone-core-delta-${info.fromVersion}-to-${cfg.version}.tgz`;
+			deltaTarball = { filename, bytes };
+			delta = {
+				fromVersion: info.fromVersion,
+				fromSeq: info.fromSeq,
+				fromAssetSha256: info.fromAssetSha256,
+				filename,
+				size: bytes.byteLength,
+				sha256: sha256Hex(bytes),
+			};
 		}
 	}
 	return { appTarball, layers, deltaTarball, delta };

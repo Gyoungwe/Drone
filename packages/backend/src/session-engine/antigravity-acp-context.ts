@@ -11,6 +11,8 @@ const COMPACTION_SUMMARY_PREFIX =
 const BRANCH_SUMMARY_PREFIX = "The following is a summary of a branch that this conversation came back from:";
 const UPDATED_INSTRUCTIONS_HEADING =
 	"# Updated Pi session instructions (apply for this and subsequent turns)";
+const REPLACED_INSTRUCTIONS_HEADING =
+	"# Updated Pi session instructions (replace previous instructions for this and subsequent turns)";
 
 interface InitializeResponseLike {
 	agentCapabilities?: {
@@ -32,9 +34,14 @@ interface InitializableConnection {
 	initialize?: (signal?: AbortSignal) => Promise<InitializeResponseLike>;
 }
 
+interface AppliedInstructionUpdate {
+	baseInstructions: string;
+	updateBlock: string;
+}
+
 interface SessionInstructionState {
 	lastInstructions: string;
-	appliedUpdates: Map<string, string>;
+	appliedUpdates: Map<string, AppliedInstructionUpdate>;
 }
 
 const sessionInstructionStates = new Map<string, SessionInstructionState>();
@@ -191,22 +198,22 @@ function buildSystemPromptUpdateBlock(previous: string, current: string): string
 	if (!trimmedCurrent) {
 		return `${UPDATED_INSTRUCTIONS_HEADING}\n\n(Previous session instructions were cleared.)`;
 	}
-	const prevBlocks = new Set(
-		previous
-			.split(/\n{2,}/u)
-			.map((part) => part.trim())
-			.filter(Boolean),
-	);
+	const prevBlocks = previous
+		.split(/\n{2,}/u)
+		.map((part) => part.trim())
+		.filter(Boolean);
 	const currentBlocks = trimmedCurrent
 		.split(/\n{2,}/u)
 		.map((part) => part.trim())
 		.filter(Boolean);
-	const changedBlocks = currentBlocks.filter((part) => !prevBlocks.has(part));
-	const body =
-		changedBlocks.length > 0 && changedBlocks.length < currentBlocks.length
-			? changedBlocks.join("\n\n")
-			: trimmedCurrent;
-	return `${UPDATED_INSTRUCTIONS_HEADING}\n\n${body}`;
+	const prevSet = new Set(prevBlocks);
+	const currentSet = new Set(currentBlocks);
+	const removedBlocks = prevBlocks.filter((part) => !currentSet.has(part));
+	const addedBlocks = currentBlocks.filter((part) => !prevSet.has(part));
+	if (removedBlocks.length === 0 && addedBlocks.length > 0 && addedBlocks.length < currentBlocks.length) {
+		return `${UPDATED_INSTRUCTIONS_HEADING}\n\n${addedBlocks.join("\n\n")}`;
+	}
+	return `${REPLACED_INSTRUCTIONS_HEADING}\n\n${trimmedCurrent}`;
 }
 
 function touchSessionState(sessionId: string, state: SessionInstructionState): void {
@@ -219,13 +226,34 @@ function touchSessionState(sessionId: string, state: SessionInstructionState): v
 	}
 }
 
-function recordAppliedUpdate(state: SessionInstructionState, key: string, updateBlock: string): void {
-	state.appliedUpdates.set(key, updateBlock);
+function recordAppliedUpdate(
+	state: SessionInstructionState,
+	key: string,
+	entry: AppliedInstructionUpdate,
+): void {
+	state.appliedUpdates.delete(key);
+	state.appliedUpdates.set(key, entry);
 	while (state.appliedUpdates.size > MAX_APPLIED_UPDATES_PER_SESSION) {
 		const oldest = state.appliedUpdates.keys().next().value;
 		if (oldest === undefined) break;
 		state.appliedUpdates.delete(oldest);
 	}
+}
+
+function replayAppliedUpdates(
+	messages: Message[],
+	appliedUpdates: Map<string, AppliedInstructionUpdate>,
+	limit: number,
+): { messages: Message[]; changed: boolean } {
+	let changed = false;
+	const out = messages.map((message, index) => {
+		if (index >= limit || message.role !== "user") return message;
+		const entry = appliedUpdates.get(userMessageKey(message, index));
+		if (!entry) return message;
+		changed = true;
+		return prependUpdateBlock(message, entry.updateBlock);
+	});
+	return { messages: changed ? out : messages, changed };
 }
 
 /**
@@ -239,28 +267,26 @@ export function prepareAntigravityContext<T extends Context>(context: T, session
 	const normalized = normalizeAdjacentUserMessages(context.messages);
 	let messages = normalized.messages;
 	let changed = normalized.changed;
-
-	if (!sessionId || messages.length === 0) {
-		return changed ? ({ ...context, messages } as T) : context;
-	}
+	if (!sessionId || messages.length === 0) return changed ? ({ ...context, messages } as T) : context;
 
 	const existing = sessionInstructionStates.get(sessionId);
-	if (existing && existing.appliedUpdates.size > 0) {
-		messages = messages.map((message, index) => {
-			if (message.role !== "user") return message;
-			const updateBlock = existing.appliedUpdates.get(userMessageKey(message, index));
-			if (!updateBlock) return message;
-			changed = true;
-			return prependUpdateBlock(message, updateBlock);
-		});
-	}
-
 	const lastIndex = messages.length - 1;
-	const lastMessage = messages[lastIndex];
+	const rawLast = messages[lastIndex];
 	// Never inject or alter trailing context during parked tool/permission continuation.
-	if (lastMessage?.role !== "user") {
+	if (rawLast?.role !== "user") {
+		if (existing && existing.appliedUpdates.size > 0) {
+			const replayed = replayAppliedUpdates(messages, existing.appliedUpdates, messages.length);
+			messages = replayed.messages;
+			changed = changed || replayed.changed;
+		}
 		if (existing) touchSessionState(sessionId, existing);
 		return changed ? ({ ...context, messages } as T) : context;
+	}
+
+	if (existing && existing.appliedUpdates.size > 0) {
+		const replayed = replayAppliedUpdates(messages, existing.appliedUpdates, lastIndex);
+		messages = replayed.messages;
+		changed = changed || replayed.changed;
 	}
 
 	const currentInstructions = resolveSystemInstructions(context);
@@ -270,18 +296,23 @@ export function prepareAntigravityContext<T extends Context>(context: T, session
 	}
 
 	touchSessionState(sessionId, existing);
+	const rawKey = userMessageKey(rawLast, lastIndex);
+	const priorApplied = existing.appliedUpdates.get(rawKey);
 	if (currentInstructions === existing.lastInstructions) {
-		return changed ? ({ ...context, messages } as T) : context;
+		if (!priorApplied) return changed ? ({ ...context, messages } as T) : context;
+		const nextMessages = [...messages];
+		nextMessages[lastIndex] = prependUpdateBlock(rawLast, priorApplied.updateBlock);
+		return { ...context, messages: nextMessages } as T;
 	}
 
-	const key = userMessageKey(lastMessage, lastIndex);
-	const updateBlock =
-		existing.appliedUpdates.get(key) ??
-		buildSystemPromptUpdateBlock(existing.lastInstructions, currentInstructions);
-	if (!existing.appliedUpdates.has(key)) {
-		recordAppliedUpdate(existing, key, updateBlock);
+	const base = priorApplied?.baseInstructions ?? existing.lastInstructions;
+	if (currentInstructions === base) {
+		existing.appliedUpdates.delete(rawKey);
+	} else {
+		const updateBlock = buildSystemPromptUpdateBlock(base, currentInstructions);
+		recordAppliedUpdate(existing, rawKey, { baseInstructions: base, updateBlock });
 		const nextMessages = [...messages];
-		nextMessages[lastIndex] = prependUpdateBlock(lastMessage, updateBlock);
+		nextMessages[lastIndex] = prependUpdateBlock(rawLast, updateBlock);
 		messages = nextMessages;
 		changed = true;
 	}

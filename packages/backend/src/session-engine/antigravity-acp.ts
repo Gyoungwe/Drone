@@ -205,17 +205,13 @@ export function createAntigravityConnectionFactory(
 		const agyBin = resolveLocalAgy();
 		if (agyBin && hasDroneCli()) {
 			const dir = getAgentDir();
-			return trackAcpConnection(
-				enableNativeAgyMcpHttpFallback(
-					new ConnectionCtor({
-						...options,
-						command: agyBin,
-						args: buildDroneAgyArgs(dir, false),
-						env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
-					}),
-					"drone-cli",
-				),
-			);
+			const conn = new ConnectionCtor({
+				...options,
+				command: agyBin,
+				args: buildDroneAgyArgs(dir, false),
+				env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
+			});
+			return trackAcpConnection(enableNativeAgyMcpHttpFallback(conn, "drone-cli"));
 		}
 		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
 			const env = applyBundledNodeEnv(baseEnv, bundledNode);
@@ -228,17 +224,13 @@ export function createAntigravityConnectionFactory(
 				delete baseEnv.GEMINI_HOME;
 				delete baseEnv.AGY_ACP_FORCE_FILE_STORAGE;
 			}
-			return trackAcpConnection(
-				enableNativeAgyMcpHttpFallback(
-					new ConnectionCtor({
-						...options,
-						command: agyBin,
-						args: ["acp"],
-						...(baseEnv ? { env: baseEnv } : {}),
-					}),
-					"local-agy",
-				),
-			);
+			const conn = new ConnectionCtor({
+				...options,
+				command: agyBin,
+				args: ["acp"],
+				...(baseEnv ? { env: baseEnv } : {}),
+			});
+			return trackAcpConnection(enableNativeAgyMcpHttpFallback(conn, "local-agy"));
 		}
 		const env = applyBundledNodeEnv(baseEnv, bundledNode);
 		return trackAcpConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));

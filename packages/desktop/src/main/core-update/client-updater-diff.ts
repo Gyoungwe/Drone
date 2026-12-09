@@ -5,6 +5,9 @@ import { extractTarGzSafe, normalizeSafeRelativePath } from "./tar-extract";
 import {
 	type ActiveCoreState,
 	CORE_SLOTS_DIR_NAME,
+	type CoreUpdateAsset,
+	type CoreUpdateDeltaAsset,
+	type CoreUpdateLayers,
 	type CoreUpdateManifest,
 	MANIFEST_FILENAME,
 	MANIFEST_SIG_FILENAME,
@@ -21,24 +24,10 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const SAFE_NAME_RE = /^[A-Za-z0-9._-]+$/;
 const SLOT_META = new Set<string>([MANIFEST_FILENAME, MANIFEST_SIG_FILENAME]);
 
-interface AssetDigest {
-	readonly filename: string;
-	readonly size: number;
-	readonly sha256: string;
-}
+export type DeltaAssetMeta = CoreUpdateDeltaAsset;
+export type LayersMeta = CoreUpdateLayers;
 
-export interface DeltaAssetMeta extends AssetDigest {
-	readonly fromVersion: string;
-	readonly fromSeq: number;
-	readonly fromAssetSha256: string;
-}
-
-export interface LayersMeta {
-	readonly app: AssetDigest;
-	readonly depsSha256: string;
-}
-
-export interface DiffDownloadPlan extends AssetDigest {
+export interface DiffDownloadPlan extends CoreUpdateAsset {
 	readonly tier: "delta" | "app-layer";
 	readonly prevSlotDir: string;
 }
@@ -67,7 +56,7 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
 const hexEqual = (a: string, b: string): boolean =>
 	SHA256_RE.test(a) && SHA256_RE.test(b) && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
-function parseAssetDigest(raw: unknown): AssetDigest | undefined {
+function parseAssetDigest(raw: unknown): CoreUpdateAsset | undefined {
 	if (!isRec(raw)) return undefined;
 	const { filename, size, sha256 } = raw;
 	return isSafeName(filename) && isPosInt(size) && isSha(sha256) ? { filename, size, sha256 } : undefined;
@@ -125,6 +114,11 @@ function readVerifiedActiveSlot(
 		if (stat.isSymbolicLink() || !stat.isDirectory() || !fs.existsSync(mPath) || !fs.existsSync(sPath)) {
 			return null;
 		}
+		const mStat = fs.lstatSync(mPath);
+		const sStat = fs.lstatSync(sPath);
+		if (mStat.isSymbolicLink() || !mStat.isFile() || sStat.isSymbolicLink() || !sStat.isFile()) {
+			return null;
+		}
 		const verified = verifySignedManifest(fs.readFileSync(mPath), fs.readFileSync(sPath, "utf8"), {
 			...verifyOptions,
 			highWaterSeq: Math.min(activeState.highWaterSeq, cur.seq),
@@ -149,6 +143,7 @@ export function selectDiffDownloadPlan(
 	const { delta, layers } = diffMeta;
 	if (
 		delta &&
+		prev.manifest.version === delta.fromVersion &&
 		prev.manifest.seq === delta.fromSeq &&
 		hexEqual(prev.manifest.asset.sha256, delta.fromAssetSha256)
 	) {
@@ -176,6 +171,7 @@ function copyVerifiedUnchangedFiles(
 	reuseFilter: (relPath: string) => boolean,
 ): void {
 	const srcRoot = resolve(prevSlotDir);
+	const realSrcRoot = fs.realpathSync(srcRoot);
 	const dstRoot = resolve(stagingDir);
 	for (const [rel, expectedHash] of Object.entries(expectedFiles)) {
 		if (!reuseFilter(rel) || normalizeSafeRelativePath(rel) !== rel) continue;
@@ -185,7 +181,9 @@ function copyVerifiedUnchangedFiles(
 		try {
 			const stat = fs.lstatSync(src);
 			if (stat.isSymbolicLink() || !stat.isFile()) continue;
-			const bytes = fs.readFileSync(src);
+			const realSrc = fs.realpathSync(src);
+			if (!realSrc.startsWith(`${realSrcRoot}${sep}`)) continue;
+			const bytes = fs.readFileSync(realSrc);
 			if (!hexEqual(computeSha256Hex(bytes), expectedHash)) continue;
 			fs.mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
 			fs.writeFileSync(dst, bytes, { mode: 0o600 });

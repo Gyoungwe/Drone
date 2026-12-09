@@ -263,7 +263,7 @@ async function fetchManifestStatic(deps: CoreUpdateClientDeps): Promise<FetchedM
 		ok: true,
 		rawManifestBytes,
 		rawSigBytes,
-		resolveAssetUrl: (name, ver) => `${dlBase}/v${ver}/${name}`,
+		resolveAssetUrl: (name, ver) => `${dlBase}/v${ver.replace(/^v/u, "")}/${name}`,
 	};
 }
 

@@ -72,10 +72,7 @@ function hashMap(files: Readonly<Record<string, string>>): Record<string, string
 	return out;
 }
 
-function signManifest(
-	manifestObj: Record<string, unknown>,
-	privateKey: ReturnType<typeof generateKeyPairSync>["privateKey"],
-) {
+function signManifest(manifestObj: object, privateKey: ReturnType<typeof generateKeyPairSync>["privateKey"]) {
 	const rawManifest = Buffer.from(JSON.stringify(manifestObj), "utf8");
 	const sigBase64 = sign(null, rawManifest, privateKey).toString("base64");
 	return { rawManifest, sigBase64 };
@@ -125,10 +122,7 @@ function seedConfirmedSlot(
 		},
 		files: hashMap(files),
 	};
-	const { rawManifest, sigBase64 } = signManifest(
-		manifest as unknown as Record<string, unknown>,
-		keyPair.privateKey,
-	);
+	const { rawManifest, sigBase64 } = signManifest(manifest, keyPair.privateKey);
 	const staged = stageVerifiedCoreTarball({
 		baseDir,
 		rawManifestBytes: rawManifest,
