@@ -120,7 +120,6 @@
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/file-actions.test.ts": 2,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ipc/compute.test.ts": 10,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ipc/compute.ts": 1,
-	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/chat/message-actions.tsx": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/chat/StreamingMarquee.tsx": 2,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/composer/use-at-completion.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/diff/ResourceCode.tsx": 1,

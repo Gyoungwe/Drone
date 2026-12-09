@@ -123,6 +123,34 @@ describe("V2TurnFooter", () => {
 	});
 });
 
+describe("V2TurnFooter icon actions", () => {
+	it("renders icon-only context and copy actions with shared tooltips", async () => {
+		render(
+			<V2TurnFooter
+				running={false}
+				timing={{ turnIndex: 0, startedAt: 1000, endedAt: 3000 }}
+				replyText="图表与表格摘要"
+				onOpenContext={vi.fn()}
+			/>,
+		);
+
+		const ctxBtn = await screen.findByRole("button", { name: "上下文 24.2k" });
+		expect(ctxBtn.textContent?.trim()).toBe("");
+		expect(ctxBtn.querySelector("svg")).toBeTruthy();
+		expect(screen.getByRole("tooltip", { name: "上下文 24.2k" })).toBeTruthy();
+
+		const copyBtn = screen.getByTestId("v2-turn-footer-copy");
+		expect(copyBtn.getAttribute("aria-label")).toBe("复制正文");
+		expect(copyBtn.textContent?.trim()).toBe("");
+		expect(copyBtn.querySelector("svg")).toBeTruthy();
+		expect(screen.getByRole("tooltip", { name: "复制正文" })).toBeTruthy();
+
+		fireEvent.click(copyBtn);
+		await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith("图表与表格摘要"));
+		await waitFor(() => expect(copyBtn.getAttribute("aria-label")).toBe("已复制"));
+	});
+});
+
 describe("V2TurnFooter subscription fallback", () => {
 	it("renders toggleable metrics for $0 subscription models and falls back to total tokens when output rate is unavailable", () => {
 		const sampleUsage = {

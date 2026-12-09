@@ -157,9 +157,9 @@
 - 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（系统授权框标题 > 待批权限「动作 · 对象」> 提问）。
 - 系统授权框（插件任务授权，决定只在系统对话框里做）：主进程 `app:hostPromptEvent { open, title }` → `useHostPromptStore`（`conversation/host-prompt.ts`，`ConfirmLayer` 挂 `useHostPromptBridge()`），开着时本轮显示「等你定」并提示去系统对话框确认。
 - 过程块 `<ProcessBlock run onInspect? />`：一行摘要 + `2px` 进度线（运行中流光动画 `v2-progress-shimmer`，点开展示带 `StepKindChip` 徽标的步骤列表）；等待决定或出错时合并为单条 `<DecisionStrip />` 提示条。
-- 出版物排版（`conversation/conversation-prose.css`）：H2 下划线、学术三线表（数字列右对齐等宽）、代码块常驻语言标题与复制按钮（`ChatCodeBlock`）、引用块左侧竖线。
+- 出版物排版（`conversation/conversation-prose.css`、`components/chat/chat-markdown-cards.css`）：H2 下划线、卡片化 Markdown 表格（`ChatTableBlock`，包裹 `markstream-react` `TableNode` 并附右上角共享 `<CopyButton />` 复制 GFM 表格）、代码块常驻语言标题与右上角共享复制图标按钮（`ChatCodeBlock` + `<CopyButton />`）、引用块左侧竖线。
 - 交付产物 `<DeliverablesSection files sessionId confirmTrash? defaultLayout? />`：支持「卡片 / 清单」切换，提供预览、系统打开与全部打开。
-- 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧上下文用量按钮（点击打开右栏「文件与上下文」）与「复制正文」，右侧等宽耗时 · 缓存命中 · 费用。
+- 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧紧凑无框小图标按钮组——「文件与上下文」（`PanelRightIcon` + 共享 `Tooltip` `side="top"`）与「复制正文」（共享 `CopyButton`：`CopyActionIcon` / `CopyCheckIcon` + `Tooltip`），右侧可点击切换的等宽耗时 · 缓存命中 · 费用。
 - 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneContent ... />` 无标题单栏（T804a，见下文「本批共用积木」的 `SyncPanel`）；点链接时切为预览（`ResourceSidebar` + `PreviewPaneHeader`）。
 - 上下文 `<ContextView />`：`memory` 与其余分项同层显示在 `v2-ctx-list` 中，通过独立语义色 `.tone-memory`（`--color-accent`）与提示词/工具/对话区分（同时作用于行色块与顶部进度条分段），均支持按需取原文与未受信任脱敏提示。
   数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏；单段文字最多 50,000 字符、图片总数据最多 2,000,000 字符且最多 8 张，`truncated` 表示有省略；`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。

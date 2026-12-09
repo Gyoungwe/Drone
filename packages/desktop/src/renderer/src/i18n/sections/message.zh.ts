@@ -3,6 +3,8 @@ import { zhPhase4Workbench } from "./phase4-workbench.zh";
 
 export const zhMessage = {
 	copy: "复制",
+	copyCode: "复制代码",
+	copyTable: "复制表格",
 	copied: "已复制",
 	recall: "撤回并放回输入框",
 	fork: "从此处分叉",

@@ -10,7 +10,8 @@ const doubles = vi.hoisted(() => ({
 	open: vi.fn(),
 	preview: vi.fn(),
 }));
-vi.mock("@drone/shared", () => ({
+vi.mock("@drone/shared", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@drone/shared")>()),
 	knowledgeLinksForDisplay: doubles.rewrite,
 	parseKnowledgeHref: doubles.parse,
 	splitResourceLink: (path: string) => ({ path }),

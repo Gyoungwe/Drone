@@ -4,6 +4,8 @@ import { enPhase4Workbench } from "./phase4-workbench.en";
 
 export const enMessage: typeof zhMessage = {
 	copy: "Copy",
+	copyCode: "Copy code",
+	copyTable: "Copy table",
 	copied: "Copied",
 	recall: "Recall to composer",
 	fork: "Fork from here",

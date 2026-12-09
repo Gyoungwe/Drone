@@ -7,6 +7,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
 import { ChatCodeBlock } from "./ChatCodeBlock";
+import { ChatTableBlock } from "./ChatTableBlock";
 
 /**
  * 平滑输出速率参数（markstream 内置 smooth streaming controller，grapheme 级 pacing）：
@@ -22,7 +23,7 @@ const SMOOTH_OPTIONS: SmoothMarkdownStreamOptions = {
 
 /** 聊天 Markdown 的自定义组件注册表（模块级，只注册一次）。 */
 const CHAT_MARKDOWN_ID = "chat-markdown";
-setCustomComponents(CHAT_MARKDOWN_ID, { code_block: ChatCodeBlock });
+setCustomComponents(CHAT_MARKDOWN_ID, { code_block: ChatCodeBlock, table: ChatTableBlock });
 
 /** 减速动效偏好：关闭 pacing，直接输出 */
 const REDUCED_MOTION =
