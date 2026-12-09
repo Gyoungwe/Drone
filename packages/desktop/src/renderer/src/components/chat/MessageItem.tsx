@@ -3,6 +3,8 @@ import { memo, useState } from "react";
 import { useT } from "../../i18n";
 import type { UIMessage } from "../../stores/transcript";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
+import { extractChainNodesFromRuns } from "../../v2/conversation/chain-trajectory";
+import { SubagentRunsStrip } from "../../v2/conversation/SubagentRunPreview";
 import { AssistantMessage } from "./AssistantMessage";
 import { DeferredMediaImage } from "./DeferredMediaImage";
 import { ErrorNote } from "./ErrorNote";
@@ -49,11 +51,26 @@ function ImageGalleryMessage({ images }: { images: Extract<UIMessage, { kind: "i
 	);
 }
 
+/** 判断 assistant 消息是否会渲染可见的 AssistantMessage（过滤纯 progress/route/contextRecall 空消息） */
+export function isVisibleAssistantMessage(message: Extract<UIMessage, { kind: "assistant" }>): boolean {
+	if (message.progress && !message.text) return false;
+	if (
+		(message.route || message.contextRecall) &&
+		!message.text &&
+		!message.thinking &&
+		!message.tools.length
+	) {
+		return false;
+	}
+	return Boolean(message.text || message.thinking || message.tools.length);
+}
+
 /** 单条消息默认呈现：用户气泡 / 图片 / 子代理 / 错误 / 系统 / 助手正文。 */
 export const MessageItem = memo(function MessageItem({
 	message,
 	streaming,
 	metaInGroup,
+	showHeader = true,
 	showActions = true,
 	showCopyAction = true,
 	showForkAction = true,
@@ -66,6 +83,8 @@ export const MessageItem = memo(function MessageItem({
 	streaming?: boolean;
 	/** 思考/工具已并入上方合并组，不再自行包裹（正文消息由 MessageList 调用） */
 	metaInGroup?: boolean;
+	/** 是否渲染助手头与运行汇总（每轮首个可见助手消息为 true，同轮后续续写为 false） */
+	showHeader?: boolean;
 	/** 是否渲染操作行：仅轮次最后一段正文为 true（中间自言自语不挂复制/fork，减少噪音） */
 	showActions?: boolean;
 	/** 是否渲染复制按钮（V2 轮末已提供「复制正文」时置为 false） */
@@ -90,7 +109,12 @@ export const MessageItem = memo(function MessageItem({
 	}
 
 	if (message.kind === "subagent") {
-		return null;
+		if (message.runs.length === 0) return null;
+		return (
+			<div className="msg-enter">
+				<SubagentRunsStrip runs={message.runs} chain={extractChainNodesFromRuns(message.runs, [])} />
+			</div>
+		);
 	}
 
 	if (message.kind === "botProposal") {
@@ -105,20 +129,9 @@ export const MessageItem = memo(function MessageItem({
 	if (message.kind === "system") {
 		return <SystemMessage message={message} />;
 	}
-	if (message.kind === "assistant" && message.progress && !message.text) {
+	if (!isVisibleAssistantMessage(message)) {
 		return null;
 	}
-	if (
-		message.kind === "assistant" &&
-		(message.route || message.contextRecall) &&
-		!message.text &&
-		!message.thinking &&
-		!message.tools.length
-	) {
-		return null;
-	}
-
-	if (!message.text && !message.thinking && !message.tools.length) return null;
 	return (
 		<div className="group msg-enter">
 			<AssistantMessage
@@ -127,6 +140,7 @@ export const MessageItem = memo(function MessageItem({
 				tools={message.tools}
 				streaming={streaming}
 				metaInGroup={metaInGroup}
+				showHeader={showHeader}
 				turnTiming={turnTiming}
 				turnStepCount={turnStepCount}
 				turnArtifactCount={turnArtifactCount}

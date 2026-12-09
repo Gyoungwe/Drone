@@ -8,7 +8,9 @@ import {
 	type UsageDisplayTotal,
 } from "@drone/shared";
 import type { UIMessage } from "../../stores/transcript";
-import { MessageItem } from "./MessageItem";
+import { extractChainNodesFromRuns } from "../../v2/conversation/chain-trajectory";
+import { SubagentRunsStrip } from "../../v2/conversation/SubagentRunPreview";
+import { isVisibleAssistantMessage, MessageItem } from "./MessageItem";
 import { MetaGroup } from "./MetaGroup";
 import type { TurnDisplayMeta } from "./turn-meta";
 
@@ -21,6 +23,8 @@ export interface MessageRowRenderContext {
 	turnTimings: readonly TurnTiming[];
 	turnTimingByMessageId: ReadonlyMap<string, TurnTiming>;
 	turnMetaByIndex: TurnDisplayMeta;
+	/** 每轮首个可见 assistant 行的 key 集合；缺省时回退为每条都展示助手头 */
+	firstAssistantRowKeys?: ReadonlySet<string>;
 	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
 	renderDeliveries: (files: DeliveredFile[], sessionId: string | null) => React.ReactNode;
 	renderTurnFooter: (info: {
@@ -32,6 +36,34 @@ export interface MessageRowRenderContext {
 		forkEntryId?: string;
 		forkMatchText?: string;
 	}) => React.ReactNode;
+}
+
+/** 收集每个用户轮次的首个可见 assistant 行 key，保证每轮只渲染一次助手头与 Bot 头像 */
+export function collectFirstAssistantRowKeys(
+	rows: readonly ChatRow[],
+	renderMessage?: (message: UIMessage) => React.ReactNode | undefined,
+): Set<string> {
+	const keys = new Set<string>();
+	let seenAssistantInTurn = false;
+	for (const row of rows) {
+		if (row.kind === "turnDiff") {
+			seenAssistantInTurn = false;
+			continue;
+		}
+		if (row.kind !== "message") continue;
+		if (row.message.kind === "user") {
+			seenAssistantInTurn = false;
+			continue;
+		}
+		if (row.message.kind !== "assistant") continue;
+		if (!isVisibleAssistantMessage(row.message)) continue;
+		if (renderMessage?.(row.message) !== undefined) continue;
+		if (!seenAssistantInTurn) {
+			keys.add(row.key);
+			seenAssistantInTurn = true;
+		}
+	}
+	return keys;
 }
 
 /** 按用户轮次归属建立 assistant messageId → TurnTiming 索引 */
@@ -100,10 +132,16 @@ export function renderChatRow(row: ChatRow, ctx: MessageRowRenderContext): React
 		return renderMetaGroupRow(row, ctx);
 	}
 	if (row.kind === "streamingSubagents") {
-		return null;
+		if (row.runs.length === 0) return null;
+		return (
+			<div className="msg-enter">
+				<SubagentRunsStrip runs={row.runs} chain={extractChainNodesFromRuns(row.runs, [])} />
+			</div>
+		);
 	}
 	const custom = ctx.renderMessage?.(row.message);
 	if (custom !== undefined) return custom;
+	const showHeader = ctx.firstAssistantRowKeys ? ctx.firstAssistantRowKeys.has(row.key) : true;
 	const timing =
 		row.message.kind === "assistant"
 			? row.streaming
@@ -121,6 +159,7 @@ export function renderChatRow(row: ChatRow, ctx: MessageRowRenderContext): React
 		<MessageItem
 			message={row.message}
 			metaInGroup={row.metaInGroup}
+			showHeader={showHeader}
 			showActions={row.showActions}
 			showCopyAction={ctx.showCopyAction}
 			showForkAction={ctx.showForkAction}

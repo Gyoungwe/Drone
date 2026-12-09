@@ -29,6 +29,7 @@ export interface UseMessageWindowOptions {
 	sessionId: string | null;
 	grouped: readonly ChatRowOrProcess[];
 	scrollRef: RefObject<HTMLDivElement | null>;
+	isFollowingRef?: RefObject<boolean>;
 	onReleaseFollow: () => void;
 	onSyncScrollRefs: (scrollTop: number, scrollHeight: number) => void;
 }
@@ -46,6 +47,7 @@ interface WindowCompensationParams {
 interface WindowActionsParams extends WindowCompensationParams {
 	hiddenCount: number;
 	turnCount: number;
+	isFollowingRef?: RefObject<boolean>;
 	suppressAutoLoadUntilRef: RefObject<number>;
 	setMountedCount: Dispatch<SetStateAction<number>>;
 	setActiveTurnIndex: Dispatch<SetStateAction<number>>;
@@ -145,12 +147,16 @@ function useWindowActions(p: WindowActionsParams) {
 		if (!el) return;
 		const jumpActive =
 			p.pendingJumpKeyRef.current !== null || Date.now() < p.suppressAutoLoadUntilRef.current;
-		if (!jumpActive && p.hiddenCount > 0 && el.scrollTop < LOAD_OLDER_TOP_THRESHOLD_PX) loadOlder();
+		const followingBottom = p.isFollowingRef?.current === true;
+		if (!jumpActive && !followingBottom && p.hiddenCount > 0 && el.scrollTop < LOAD_OLDER_TOP_THRESHOLD_PX) {
+			loadOlder();
+		}
 		if (p.turnCount >= 3) p.setActiveTurnIndex((prev) => resolveActiveTurnIndex(el, prev));
 	}, [
 		p.scrollRef,
 		p.pendingJumpKeyRef,
 		p.suppressAutoLoadUntilRef,
+		p.isFollowingRef,
 		p.hiddenCount,
 		loadOlder,
 		p.turnCount,
@@ -193,7 +199,7 @@ function useWindowActions(p: WindowActionsParams) {
  * 40 行挂载窗口 + 滚动锚点补偿 + Minimap 轮次追踪与跳轮拉起。
  */
 export function useMessageWindow(options: UseMessageWindowOptions) {
-	const { sessionId, grouped, scrollRef, onReleaseFollow, onSyncScrollRefs } = options;
+	const { sessionId, grouped, scrollRef, isFollowingRef, onReleaseFollow, onSyncScrollRefs } = options;
 	const [trackedSessionId, setTrackedSessionId] = useState(sessionId);
 	const [mountedCount, setMountedCount] = useState(INITIAL_MOUNT_ROWS);
 	const [activeTurnIndex, setActiveTurnIndex] = useState(0);
@@ -243,6 +249,7 @@ export function useMessageWindow(options: UseMessageWindowOptions) {
 		...shared,
 		hiddenCount: slice.hiddenCount,
 		turnCount: turns.length,
+		isFollowingRef,
 		suppressAutoLoadUntilRef,
 		setMountedCount,
 		setActiveTurnIndex,
