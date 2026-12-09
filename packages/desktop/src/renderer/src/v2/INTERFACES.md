@@ -296,6 +296,10 @@
 - 课题元数据适配层 `use-project-meta.ts`：`useProjectMeta(cwd)`（按项目读一次 `projectSpace.getProjectMeta` 进缓存，日常空间不读）/ `setProjectMeta(cwd, patch): Promise`（后端写后回读，失败抛出由调用方 `failToast`）；`migrateLocalProjectMeta()`（打开项目空间时把 T742 本机 `drone.v2.projects.meta` 一次性迁到后端，只补后端没有的字段，成功删本机、失败保留）。归档 `useArchivedProjects / setProjectArchived` 仍是本机偏好，不动项目名册。
 - 纯逻辑 `project-model.ts`：`railGroups / withResidentDaily / pickSelected / filterSessions / countLive / projectDeliveries / projectScheduleCount / workspaceRoot / extOf`；动作 `project-space-actions.ts`：`enterSession / fileActionIn / archiveProject / createProject`（名册登记失败提示 `createFailed`；简介 / 默认主机等信任确认后再写）/ `saveProjectAgents(cwd, text, t)`（先确认，取消返回 null）。
 - 如实降级：知识资料与 Wiki 数量 =「待接知识扩展」；交付只含本次已加载会话；AGENTS.md 已信任可在应用内编辑（≤64 KB，保存前确认「会读进每次会话的上下文」），未信任只读（不读正文），超限只给「用默认编辑器打开」；日常空间不存课题元数据；模板「即将支持」；默认主机与常用 Bot 只是课题标注。浏览只做只读查询，不弹信任窗、不写偏好；改信任走「复核信任…」→ `reviewProjectTrust`（TrustDialog）。
+- **项目空间目录迁移（T909，`projects/MigrateProjectModal.tsx`、`projects/migrate-modal-store.ts`）**：
+  - 共享契约（桌面独占，`DESKTOP_ONLY_CHANNELS`）：`projectSpace.previewProjectMigration(sourceCwd, targetCwd) → ProjectMigrationPreview` 与 `projectSpace.migrateProjectDirectory({ sourceCwd, targetCwd, moveFiles? }) → ProjectMigrationResult`。
+  - 双入口：`ProjectConfigTab`「本地工作区目录」行 `<V2Button size="sm">迁移目录…</V2Button>` 与侧栏项目右键菜单 `buildProjectMenu`「迁移项目目录…」（经 `useMigrateModalStore` 触发，零改动 `AppV2.tsx`）。
+  - 复用原语：`EditorialModal`、`V2Button`、`InlineBanner`、`StatusChip`、`MetaTag` 与原生 `<input type="checkbox">`（默认不勾选「同时迁移普通文件」）；未信任目标点击确认前先走 `ensureProjectTrust`；迁移成功后同步迁本机别名/隐藏（`useSidebarPrefs.migrateProjectPath`）与归档/元数据缓存（`migrateProjectLocalState`），刷新 `useProjectsStore.load()` 并选中 `targetRoot`。
 - 文案：`workbench.v2Projects.*`（`i18n/sections/projects-v2.*.ts`）。
 
 

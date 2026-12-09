@@ -257,6 +257,8 @@ interface SidebarPrefsStore extends SidebarPrefs {
 	/** 空名字 = 恢复文件夹名 */
 	setAlias: (cwd: string, name: string) => void;
 	hide: (cwd: string) => void;
+	/** 项目目录迁移后把别名与隐藏标记迁往新路径。 */
+	migrateProjectPath: (fromCwd: string, toCwd: string) => void;
 }
 
 export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
@@ -275,6 +277,25 @@ export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
 			save({ aliases });
 		},
 		hide: (cwd) => save({ hidden: { ...get().hidden, [cwd]: Date.now() } }),
+		migrateProjectPath: (fromCwd, toCwd) => {
+			if (!fromCwd || !toCwd || fromCwd === toCwd) return;
+			const aliases = { ...get().aliases };
+			const hidden = { ...get().hidden };
+			let changed = false;
+			const fromAlias = aliases[fromCwd];
+			if (fromAlias !== undefined) {
+				if (!(toCwd in aliases)) aliases[toCwd] = fromAlias;
+				delete aliases[fromCwd];
+				changed = true;
+			}
+			const fromHidden = hidden[fromCwd];
+			if (fromHidden !== undefined) {
+				if (!(toCwd in hidden)) hidden[toCwd] = fromHidden;
+				delete hidden[fromCwd];
+				changed = true;
+			}
+			if (changed) save({ aliases, hidden });
+		},
 	};
 });
 

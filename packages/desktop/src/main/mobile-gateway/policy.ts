@@ -134,6 +134,8 @@ export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(ProjectSpaceContract, "addProject"),
 	channelOf(ProjectSpaceContract, "removeProject"),
 	channelOf(ProjectSpaceContract, "importLegacyProjects"),
+	channelOf(ProjectSpaceContract, "previewProjectMigration"),
+	channelOf(ProjectSpaceContract, "migrateProjectDirectory"),
 	// 6. 宿主原生弹窗 / 外部打开 / 本地拖拽导入 / 技能仓更新 / MobileLink 全部管理接口
 	channelOf(AppContract, "importDroppedFile"),
 	channelOf(AppContract, "pickPath"),

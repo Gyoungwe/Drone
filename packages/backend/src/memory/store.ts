@@ -309,6 +309,47 @@ export class MemoryStore {
 		this.loaded.delete(projectId);
 	}
 
+	/**
+	 * 项目目录迁移：在事务中把 mem_observations 与 mem_settings 从旧 projectId 迁至新 projectId。
+	 * 遇 UNIQUE(project_id, session_id, source_key) 冲突时用 OR IGNORE 跳过，并回读确认实际迁移行数。
+	 */
+	migrateProjectId(fromProjectId: string, toProjectId: string): number {
+		if (!fromProjectId || !toProjectId || fromProjectId === toProjectId) return 0;
+		const countOf = (pid: string): number => {
+			const row = this.db
+				.prepare("SELECT COUNT(*) AS n FROM mem_observations WHERE project_id = ?")
+				.get(pid) as { n: number };
+			return Number(row.n);
+		};
+		let migrated = 0;
+		this.db.exec("BEGIN");
+		try {
+			const beforeTarget = countOf(toProjectId);
+			const result = this.db
+				.prepare("UPDATE OR IGNORE mem_observations SET project_id = ? WHERE project_id = ?")
+				.run(toProjectId, fromProjectId);
+			this.db
+				.prepare(
+					"INSERT OR IGNORE INTO mem_settings (project_id, enabled) SELECT ?, enabled FROM mem_settings WHERE project_id = ?",
+				)
+				.run(toProjectId, fromProjectId);
+			this.db.prepare("DELETE FROM mem_settings WHERE project_id = ?").run(fromProjectId);
+			const afterTarget = countOf(toProjectId);
+			migrated = afterTarget - beforeTarget;
+			if (migrated !== Number(result.changes)) {
+				throw new Error(
+					`observation migration count mismatch: expected ${String(result.changes)}, got ${migrated}`,
+				);
+			}
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+		this.loaded.delete(fromProjectId);
+		return migrated;
+	}
+
 	isClosed(): boolean {
 		return this.closed;
 	}

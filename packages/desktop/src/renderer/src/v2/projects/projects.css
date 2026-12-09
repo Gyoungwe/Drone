@@ -278,3 +278,119 @@
 		text-align: center;
 	}
 }
+
+/* ---------- 迁移项目目录弹窗（T909） ---------- */
+.v2-proj-migrate-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+}
+
+.v2-proj-migrate-target {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+
+.v2-proj-migrate-path {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-proj-migrate-path.is-empty {
+	color: var(--color-ink-faint);
+}
+
+.v2-proj-migrate-summary {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-proj-migrate-sec-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+.v2-proj-migrate-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	margin: 0;
+}
+
+.v2-proj-migrate-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: 2px 0;
+	font-size: 12px;
+	color: var(--color-ink-dim);
+}
+
+.v2-proj-migrate-row dd {
+	margin: 0;
+}
+
+.v2-proj-migrate-reasons {
+	margin: 4px 0 0;
+	padding-inline-start: 18px;
+}
+
+.v2-proj-migrate-files {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-proj-migrate-check {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-block-size: 44px;
+	font-size: 12px;
+	color: var(--color-ink);
+	cursor: pointer;
+}
+
+.v2-proj-migrate-checkbox {
+	accent-color: var(--color-ink);
+	inline-size: 1.15em;
+	aspect-ratio: 1;
+	margin: 0;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.v2-proj-migrate-checkbox:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 2px;
+}
+
+.v2-proj-migrate-checkbox:disabled {
+	cursor: not-allowed;
+	opacity: 0.5;
+}
+
+.v2-proj-migrate-tags {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+	margin-top: var(--space-1);
+}

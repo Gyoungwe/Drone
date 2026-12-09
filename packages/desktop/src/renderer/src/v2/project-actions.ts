@@ -10,6 +10,7 @@ import { useSessionsStore } from "../stores/sessions";
 import { pushToast } from "../stores/toasts";
 import { useUiStore } from "../stores/ui";
 import { askConfirm } from "./confirm-store";
+import { useMigrateModalStore } from "./projects/migrate-modal-store";
 import { type ProjectSort, useSidebarPrefs } from "./sidebar-prefs";
 
 type T = ReturnType<typeof useT>;
@@ -142,6 +143,14 @@ export function buildProjectMenu(
 		open,
 		[
 			{ id: "rename", label: t("workbench.v2Sidebar.rename"), onSelect: () => renameProject(group, t) },
+			{
+				id: "migrate",
+				label: t("workbench.v2Projects.migrateAction"),
+				onSelect: () => {
+					openProjectSpace(group.cwd);
+					useMigrateModalStore.getState().open(group.cwd);
+				},
+			},
 			{
 				id: "hide",
 				label: t("workbench.v2Sidebar.hide"),

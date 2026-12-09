@@ -13,6 +13,8 @@ import "../bots/bots.css";
 import "./projects.css";
 import "./project-sections.css";
 import { CreateProjectModal } from "./CreateProjectModal";
+import { MigrateProjectModal } from "./MigrateProjectModal";
+import { useMigrateModalStore } from "./migrate-modal-store";
 import { ProjectConfigTab } from "./ProjectConfigTab";
 import { ProjectKnowledgeTab } from "./ProjectKnowledgeTab";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
@@ -284,6 +286,7 @@ export function ProjectsView() {
 	const view = useProjectsView();
 	const hosts = useComputeStore(selectHosts);
 	const [creating, setCreating] = useState(false);
+	const migrateSource = useMigrateModalStore((s) => s.sourceCwd);
 	const [sideOpen, setSideOpen] = useState(
 		() =>
 			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
@@ -341,6 +344,12 @@ export function ProjectsView() {
 						busy={busy}
 						onClose={() => setCreating(false)}
 						onCreate={(i) => void create(i)}
+					/>
+				)}
+				{migrateSource && (
+					<MigrateProjectModal
+						sourceCwd={migrateSource}
+						onClose={() => useMigrateModalStore.getState().close()}
 					/>
 				)}
 			</div>

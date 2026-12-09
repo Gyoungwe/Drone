@@ -238,3 +238,20 @@ export function setProjectArchived(cwd: string, archived: boolean): void {
 	useProjectSpaceStore.setState({ archived: next });
 	saveLocal({ meta: loadLocal().meta, archived: next });
 }
+
+/** 项目目录迁移后同步迁移本机归档标记并清理旧/新路径的元数据读缓存，迫使重新回读。 */
+export function migrateProjectLocalState(fromCwd: string, toCwd: string): void {
+	if (!fromCwd || !toCwd || fromCwd === toCwd) return;
+	const state = useProjectSpaceStore.getState();
+	const archived = { ...state.archived };
+	let archivedChanged = false;
+	const fromArchived = archived[fromCwd];
+	if (fromArchived !== undefined) {
+		if (!(toCwd in archived)) archived[toCwd] = fromArchived;
+		delete archived[fromCwd];
+		archivedChanged = true;
+	}
+	const { [fromCwd]: _dropFrom, [toCwd]: _dropTo, ...meta } = state.meta;
+	useProjectSpaceStore.setState({ meta, ...(archivedChanged ? { archived } : {}) });
+	if (archivedChanged) saveLocal({ meta: loadLocal().meta, archived });
+}

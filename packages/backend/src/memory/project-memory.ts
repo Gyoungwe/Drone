@@ -111,7 +111,7 @@ export function listMemories(cwd: string): MemoryFile[] {
 	return listMemoryDir(memoryDir(cwd)).map(({ text: _text, ...entry }) => entry);
 }
 
-function rebuildMemoryIndex(dir: string): void {
+export function rebuildMemoryIndex(dir: string): void {
 	atomicWriteFileSync(join(dir, MEMORY_INDEX), renderMemoryIndex(listMemoryDir(dir)), { mkdir: false });
 }
 

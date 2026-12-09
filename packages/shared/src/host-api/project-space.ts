@@ -99,6 +99,69 @@ export const ProjectAgentsFileSchema = Type.Object(
 );
 export type ProjectAgentsFile = Static<typeof ProjectAgentsFileSchema>;
 
+/** 项目空间目录迁移只读预检结果（桌面独占）。 */
+export const ProjectMigrationPreviewSchema = Type.Object(
+	{
+		sourceRoot: Type.String(),
+		targetRoot: Type.String(),
+		canMigrate: Type.Boolean(),
+		blockingReasons: Type.Array(Type.String()),
+		targetTrusted: Type.Boolean(),
+		sessionCount: Type.Integer({ minimum: 0 }),
+		busySessionCount: Type.Integer({ minimum: 0 }),
+		hasProjectMeta: Type.Boolean(),
+		targetHasProjectMeta: Type.Boolean(),
+		hasAgentsFile: Type.Boolean(),
+		targetHasAgentsFile: Type.Boolean(),
+		memoryFileCount: Type.Integer({ minimum: 0 }),
+		observationCount: Type.Integer({ minimum: 0 }),
+		hasWorkspacePrefs: Type.Boolean(),
+		movableEntryCount: Type.Integer({ minimum: 0 }),
+		fileCollisionNames: Type.Array(Type.String(), { maxItems: 20 }),
+		fileCollisionCount: Type.Integer({ minimum: 0 }),
+	},
+	{ additionalProperties: false },
+);
+export type ProjectMigrationPreview = Static<typeof ProjectMigrationPreviewSchema>;
+
+export const ProjectMigrationInputSchema = Type.Object(
+	{
+		sourceCwd: CwdSchema,
+		targetCwd: CwdSchema,
+		moveFiles: Type.Optional(Type.Boolean()),
+	},
+	{ additionalProperties: false },
+);
+export type ProjectMigrationInput = Static<typeof ProjectMigrationInputSchema>;
+
+export const ProjectMigrationResultSchema = Type.Object(
+	{
+		sourceRoot: CwdSchema,
+		targetRoot: CwdSchema,
+		migratedSessions: Type.Integer({ minimum: 0 }),
+		failedSessions: Type.Array(
+			Type.Object(
+				{
+					sessionId: Type.String({ minLength: 1 }),
+					error: Type.String(),
+				},
+				{ additionalProperties: false },
+			),
+		),
+		migratedMeta: Type.Boolean(),
+		skippedMetaConflict: Type.Boolean(),
+		migratedAgents: Type.Boolean(),
+		skippedAgentsConflict: Type.Boolean(),
+		migratedMemoryFiles: Type.Integer({ minimum: 0 }),
+		migratedObservations: Type.Integer({ minimum: 0 }),
+		migratedWorkspacePrefs: Type.Boolean(),
+		movedEntries: Type.Integer({ minimum: 0 }),
+		removedSourceFromRoster: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+export type ProjectMigrationResult = Static<typeof ProjectMigrationResultSchema>;
+
 export const ProjectSpaceContract = defineDomain("projectSpace", {
 	methods: {
 		/** 名册现状；legacyImported=false 表示渲染端旧名册还没导入。 */
@@ -134,6 +197,18 @@ export const ProjectSpaceContract = defineDomain("projectSpace", {
 		writeProjectAgents: {
 			args: Type.Tuple([CwdSchema, Type.String({ maxLength: PROJECT_AGENTS_MAX_BYTES })]),
 			result: ProjectAgentsFileSchema,
+			access: "desktop",
+		},
+		/** 只读预检项目空间目录迁移：校验路径安全、运行中会话、元数据/记忆/文件冲突。 */
+		previewProjectMigration: {
+			args: Type.Tuple([CwdSchema, CwdSchema]),
+			result: ProjectMigrationPreviewSchema,
+			access: "desktop",
+		},
+		/** 执行项目空间目录迁移（桌面独占）：会话、课题元数据、AGENTS.md、记忆、权限记忆与可选普通文件。 */
+		migrateProjectDirectory: {
+			args: Type.Tuple([ProjectMigrationInputSchema]),
+			result: ProjectMigrationResultSchema,
 			access: "desktop",
 		},
 	},
