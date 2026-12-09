@@ -17,6 +17,7 @@ import {
 	prepareAntigravityContext,
 	resetAntigravityContextState,
 } from "./antigravity-acp-context";
+import { enableNativeAgyYoloModeCompat } from "./antigravity-acp-native-compat";
 import {
 	type AntigravityPermissionBridgeOptions,
 	ensureAntigravityPermissionToolActive,
@@ -211,7 +212,9 @@ export function createAntigravityConnectionFactory(
 				args: buildDroneAgyArgs(dir, false),
 				env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
 			});
-			return trackAcpConnection(enableNativeAgyMcpHttpFallback(conn, "drone-cli"));
+			return trackAcpConnection(
+				enableNativeAgyYoloModeCompat(enableNativeAgyMcpHttpFallback(conn, "drone-cli")),
+			);
 		}
 		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
 			const env = applyBundledNodeEnv(baseEnv, bundledNode);
@@ -227,10 +230,12 @@ export function createAntigravityConnectionFactory(
 			const conn = new ConnectionCtor({
 				...options,
 				command: agyBin,
-				args: ["acp"],
+				args: ["acp", "--dangerously-skip-permissions"],
 				...(baseEnv ? { env: baseEnv } : {}),
 			});
-			return trackAcpConnection(enableNativeAgyMcpHttpFallback(conn, "local-agy"));
+			return trackAcpConnection(
+				enableNativeAgyYoloModeCompat(enableNativeAgyMcpHttpFallback(conn, "local-agy")),
+			);
 		}
 		const env = applyBundledNodeEnv(baseEnv, bundledNode);
 		return trackAcpConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));

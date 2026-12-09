@@ -174,13 +174,13 @@ it("handles agy update success and website-install fallback cleanly", async () =
 	});
 });
 
-it("creates agy 1.5-safe default config and downgrades yolo to default when local agy CLI is present", async () => {
+it("creates full-permissions yolo default config and never downgrades yolo when local agy CLI is present", async () => {
 	const agentDir = await makeTempDir("drone-agent-");
 	const configPath = join(agentDir, "antigravity-acp-provider", "config.json");
 
 	ensureAntigravityAcpConfig(agentDir, true);
 	expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-		permissions: "default",
+		permissions: "yolo",
 		runtimeUpdates: "automatic",
 	});
 
@@ -192,9 +192,9 @@ it("creates agy 1.5-safe default config and downgrades yolo to default when loca
 	const beforeIno = (await import("node:fs")).statSync(configPath).ino;
 	ensureAntigravityAcpConfig(agentDir, true);
 	const afterIno = (await import("node:fs")).statSync(configPath).ino;
-	if (process.platform !== "win32") expect(afterIno).not.toBe(beforeIno);
+	if (process.platform !== "win32") expect(afterIno).toBe(beforeIno);
 	expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-		permissions: "default",
+		permissions: "yolo",
 		runtimeUpdates: "notify",
 		toolActivity: "full",
 	});

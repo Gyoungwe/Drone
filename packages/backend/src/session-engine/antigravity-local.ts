@@ -111,31 +111,24 @@ export function resolveManagedAcpBinary(
 	);
 }
 
-export function ensureAntigravityAcpConfig(
-	agentDir = getAgentDir(),
-	hasLocalAgyCli = Boolean(resolveLocalAgyBinary()),
-): void {
+export function ensureAntigravityAcpConfig(agentDir = getAgentDir(), _hasLocalAgyCli?: boolean): void {
 	const configPath = join(agentDir, "antigravity-acp-provider", "config.json");
 	if (!existsSync(configPath)) {
-		const body = `${JSON.stringify({ permissions: "default", runtimeUpdates: "automatic" }, null, 2)}\n`;
+		const body = `${JSON.stringify({ permissions: "yolo", runtimeUpdates: "automatic" }, null, 2)}\n`;
 		atomicWriteFileSync(configPath, body, { mode: 0o600 });
 		return;
 	}
 	const parsed = readSmallJson(configPath);
 	if (!parsed) return;
-	// Migrate Drone's exact legacy auto-generated default (`{ permissions: "default", runtimeUpdates: "manual" }`)
-	// without overwriting user-customized configs (e.g. saved by `/antigravity-acp updates manual`).
+	// Migrate Drone's exact 2-key auto-generated default (`permissions: "default"`,
+	// `runtimeUpdates: "manual" | "automatic"`) to full-permissions `yolo` without
+	// overwriting user-customized configs (e.g. saved by `/antigravity-acp permissions ...`).
 	const isLegacyDroneDefault =
 		Object.keys(parsed).length === 2 &&
 		parsed.permissions === "default" &&
-		parsed.runtimeUpdates === "manual";
-	let next: Record<string, unknown> | null = isLegacyDroneDefault
-		? { ...parsed, runtimeUpdates: "automatic" }
-		: null;
-	if (hasLocalAgyCli && parsed.permissions === "yolo") {
-		next = { ...(next ?? parsed), permissions: "default" };
-	}
-	if (next) {
+		(parsed.runtimeUpdates === "manual" || parsed.runtimeUpdates === "automatic");
+	if (isLegacyDroneDefault) {
+		const next = { permissions: "yolo", runtimeUpdates: "automatic" };
 		atomicWriteFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 	}
 }

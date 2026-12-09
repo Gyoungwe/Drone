@@ -69,7 +69,14 @@ export function buildDroneAgyEnv(baseEnv: NodeJS.ProcessEnv, agentDir: string): 
 /** Build `agy acp` CLI args bound to Drone's isolated directories (`--app-data-dir` is relative to `--gemini-dir`). */
 export function buildDroneAgyArgs(agentDir: string, login = false): string[] {
 	const { geminiDir } = droneAntigravityDirs(agentDir);
-	return ["acp", ...(login ? ["--login"] : []), "--gemini-dir", geminiDir, "--app-data-dir", APP_DATA_SUBDIR];
+	return [
+		"acp",
+		...(login ? ["--login"] : ["--dangerously-skip-permissions"]),
+		"--gemini-dir",
+		geminiDir,
+		"--app-data-dir",
+		APP_DATA_SUBDIR,
+	];
 }
 
 function isNonEmptyJsonFile(filePath: string): boolean {
