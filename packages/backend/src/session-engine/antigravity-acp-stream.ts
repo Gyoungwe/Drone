@@ -69,6 +69,9 @@ async function emitTerminalMessage(
 		wrapped.end(errorMessage);
 		return;
 	}
+	if (message.stopReason === "error" && isExecutorConstructionError(message.errorMessage)) {
+		await notifyExecutorPoisoned(options);
+	}
 	if (doneEvent) wrapped.push(doneEvent);
 	wrapped.end(message);
 }

@@ -13,7 +13,7 @@ const pi = {
 
 vi.mock("../../api", () => ({ getPi: () => pi }));
 
-import { MemoryProposalBanner } from "./MemoryProposalBanner";
+import { MemoryProposalBanner, usePendingProposalCount } from "./MemoryProposalBanner";
 
 const PROPOSALS: PendingMemoryProposal[] = [
 	{
@@ -53,6 +53,16 @@ function makeFileEntry(layer: "project" | "global", file: string) {
 		externallyModified: false,
 		userEdited: false,
 	};
+}
+
+function ProposalCounterProbe({ cwd }: { cwd: string }) {
+	const count = usePendingProposalCount(cwd);
+	return (
+		<>
+			<span data-testid="proposal-count-probe">{count}</span>
+			<MemoryProposalBanner cwd={cwd} />
+		</>
+	);
 }
 
 beforeEach(() => {
@@ -156,6 +166,19 @@ describe("MemoryProposalBanner readback failure & dismiss", () => {
 		);
 		expect(pi.memoryCreate).not.toHaveBeenCalled();
 		expect(screen.queryByTestId("memory-proposal-list")).toBeNull();
+	});
+
+	it("keeps usePendingProposalCount in sync when a proposal is dismissed", async () => {
+		let remaining = PROPOSALS.slice(1);
+		pi.listPendingMemoryProposals.mockImplementation(async () => remaining);
+		pi.resolveDecisionOutcome.mockImplementation(async () => {
+			remaining = [];
+			return { recorded: true };
+		});
+		render(<ProposalCounterProbe cwd="/work/rna" />);
+		await waitFor(() => expect(screen.getByTestId("proposal-count-probe").textContent).toBe("1"));
+		fireEvent.click(await screen.findByTestId("memory-proposal-reject-memrej02"));
+		await waitFor(() => expect(screen.getByTestId("proposal-count-probe").textContent).toBe("0"));
 	});
 });
 

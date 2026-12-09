@@ -79,6 +79,28 @@ describe("parseAcpThinking", () => {
 
 		const pureCode = "```python\nimport os\ndef run():\n    return os.getcwd()\n```";
 		expect(stripOuterThoughtFence(pureCode)).toBe(pureCode);
+
+		const multiLinePython = '```python\ndata = {\n    "a": 1,\n    "b": 2,\n    "c": 3,\n}\n```';
+		expect(stripOuterThoughtFence(multiLinePython)).toBe(multiLinePython);
+
+		const jsonCode = '```json\n{\n  "name": "drone",\n  "version": "1.0.0"\n}\n```';
+		expect(stripOuterThoughtFence(jsonCode)).toBe(jsonCode);
+
+		const tsCode = "```ts\nexport interface Foo {\n  bar: string;\n}\n```";
+		expect(stripOuterThoughtFence(tsCode)).toBe(tsCode);
+	});
+
+	it("updates the exact matching ACP tool entry when multiple tools share the same name", () => {
+		const raw = [
+			"[Antigravity tool: grep_search src/a.ts — running]",
+			"[Antigravity tool: grep_search src/b.ts — running]",
+			"[Antigravity tool update: grep_search src/a.ts — completed]",
+		].join("\n");
+		const segments = parseAcpThinking(raw);
+		expect(segments).toEqual([
+			{ kind: "acpTool", name: "grep_search", title: "grep_search src/a.ts", status: "done", detail: "" },
+			{ kind: "acpTool", name: "grep_search", title: "grep_search src/b.ts", status: "active", detail: "" },
+		]);
 	});
 });
 

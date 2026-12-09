@@ -193,4 +193,34 @@ describe("wrapAntigravityEventStream poisoned executor eviction", () => {
 		expect(res.errorMessage).toBe("failed to construct executor: plan model not specified");
 		expect(close).toHaveBeenCalledTimes(1);
 	});
+
+	it("evicts poisoned ACP connections when upstream ends silently with stopReason=error and ignores prose discussion", async () => {
+		const onExecutorPoisoned = vi.fn(async () => undefined);
+		const silentErrUpstream = createAssistantMessageEventStream();
+		const silentErrWrapped = wrapAntigravityEventStream(silentErrUpstream, { onExecutorPoisoned });
+		silentErrUpstream.end(
+			baseMessage({
+				stopReason: "error",
+				errorMessage: "failed to construct executor: plan model not specified",
+			}),
+		);
+		const errRes = await silentErrWrapped.result();
+		expect(errRes.stopReason).toBe("error");
+		expect(onExecutorPoisoned).toHaveBeenCalledTimes(1);
+
+		// Normal Q&A discussing the error string without the `⚠ failed to construct executor:` prefix must pass through.
+		const proseUpstream = createAssistantMessageEventStream();
+		const proseWrapped = wrapAntigravityEventStream(proseUpstream, { onExecutorPoisoned });
+		const proseText =
+			"报错 `failed to construct executor: plan model not specified` 通常由热连接半初始化引起，重启连接即可恢复。";
+		proseUpstream.push({
+			type: "done",
+			reason: "stop",
+			message: baseMessage({ content: [{ type: "text", text: proseText }] }),
+		});
+		const proseRes = await proseWrapped.result();
+		expect(proseRes.stopReason).toBe("stop");
+		expect(proseRes.content).toEqual([{ type: "text", text: proseText }]);
+		expect(onExecutorPoisoned).toHaveBeenCalledTimes(1);
+	});
 });

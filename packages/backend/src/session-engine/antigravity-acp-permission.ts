@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { posix } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import { ANTIGRAVITY_ACP_PROVIDER_ID } from "./antigravity-acp-auth";
@@ -17,11 +17,14 @@ export interface AntigravityPermissionBridgeOptions {
 const NEGATIVE_PERMISSION_RE = /\[reject\b|\b(?:reject|deny|cancel|never|disallow|refuse|don't|do\s+not)\b/iu;
 const HAS_SESSION_ALLOW_RE = /\[allow\s+(?:always|session)\b|\ballow\s+(?:always|for\s+session)\b|本次会话/iu;
 const DESTRUCTIVE_RE =
-	/\b(?:rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|git\s+reset\s+--hard|git\s+push\s+(?:--force|-f\b)|git\s+clean\s+-[a-z]*f|mkfs\b|dd\s+if=|sudo\b|chmod\s+(?:-R\s+)?777\s+\/)\b/iu;
+	/\b(?:rm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|(?:-r|--recursive)\s+(?:-f|--force)|(?:-f|--force)\s+(?:-r|--recursive))\b|git\s+reset\s+--hard\b|git\s+push\s+(?:--force\b|-f\b)|git\s+clean\s+-[a-z]*f\b|mkfs\b|dd\s+if=|sudo\b|chmod\s+(?:-R\s+)?777\s+\/|(?:curl|wget)\b[^|\n]*\|\s*(?:ba|z|da)?sh\b)/iu;
 const POSIX_PATH_RE =
-	/(?:~\/|\/(?:Users|home|tmp|var|opt|private|Volumes|workspace|srv|mnt)\/)[^\s"'`<>|;,)）?？]+/u;
-const WIN_PATH_RE = /[A-Za-z]:\\[^\s"'`<>|;,)）?？]+/u;
+	/(?:~\/|\/(?:Users|home|tmp|var|opt|private|Volumes|workspace|srv|mnt|etc|System|usr|bin|sbin)\/)[^\s"'`<>|;,)）?？]+/gu;
+const WIN_PATH_RE = /[A-Za-z]:\\[^\s"'`<>|;,)）?？]+/gu;
 const FILE_EXT_RE = /\/[^/]+\.[A-Za-z0-9]{1,10}$/u;
+const PATH_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:$|[\\/])/u;
+const SENSITIVE_DIR_RE =
+	/^(?:~\/\.(?:ssh|aws|gnupg|kube)(?:\/|$)|\/(?:etc|private\/etc|System|usr|bin|sbin)(?:\/|$)|\/(?:Users|home)\/[^/]+\/\.(?:ssh|aws|gnupg|kube)(?:\/|$))/iu;
 
 const sessionAllowByManager = new WeakMap<object, Set<string>>();
 
@@ -71,18 +74,34 @@ function collectParamText(params: unknown): string {
 	return values.join(" ");
 }
 
-function extractDirectoryScope(text: string): string | undefined {
-	const raw = text.match(POSIX_PATH_RE)?.[0] ?? text.match(WIN_PATH_RE)?.[0];
-	if (!raw) return undefined;
+type DirectoryScopeOutcome = { kind: "none" } | { kind: "unsafe" } | { kind: "dir"; dir: string };
+
+function normalizeSingleDirectory(raw: string): string | null {
 	const cleaned = raw.replace(/[.,;:!?)\]}'"`]+$/u, "").replaceAll("\\", "/");
-	const dir = FILE_EXT_RE.test(cleaned) ? dirname(cleaned) : cleaned;
-	const normalized = dir.replace(/\/+$/u, "");
+	if (PATH_TRAVERSAL_RE.test(cleaned)) return null;
+	const dir = FILE_EXT_RE.test(cleaned) ? posix.dirname(cleaned) : cleaned;
+	const normalized = posix.normalize(dir).replace(/\/+$/u, "");
+	if (PATH_TRAVERSAL_RE.test(normalized) || SENSITIVE_DIR_RE.test(normalized)) return null;
 	const segments = normalized.split("/").filter(Boolean);
-	if (segments.length < 2) return undefined;
+	if (segments.length < 2) return null;
 	if (normalized === "/" || normalized === "~" || normalized === "/Users" || normalized === "/home") {
-		return undefined;
+		return null;
 	}
 	return normalized;
+}
+
+function inspectDirectoryScopes(text: string): DirectoryScopeOutcome {
+	const rawPaths = [...(text.match(POSIX_PATH_RE) ?? []), ...(text.match(WIN_PATH_RE) ?? [])];
+	if (rawPaths.length === 0) return { kind: "none" };
+	const dirs = new Set<string>();
+	for (const raw of rawPaths) {
+		const dir = normalizeSingleDirectory(raw);
+		if (!dir) return { kind: "unsafe" };
+		dirs.add(dir);
+		if (dirs.size > 1) return { kind: "unsafe" };
+	}
+	const only = [...dirs][0];
+	return only ? { kind: "dir", dir: only } : { kind: "unsafe" };
 }
 
 export interface SessionPermissionScope {
@@ -92,7 +111,8 @@ export interface SessionPermissionScope {
 
 /**
  * Derive an in-memory session-scoped permission key from an ACP prompt title and params.
- * Returns `null` for destructive or wildcard operations so they are never auto-allowed.
+ * Returns `null` for destructive, path-traversal, sensitive-dir, or multi-directory operations
+ * so they are never auto-allowed.
  */
 export function deriveSessionPermissionScope(
 	rawTitle: string,
@@ -101,20 +121,21 @@ export function deriveSessionPermissionScope(
 	const paramText = collectParamText(params);
 	const combined = `${rawTitle}\n${paramText}`.trim();
 	if (!combined || DESTRUCTIVE_RE.test(combined)) return null;
+	const scopeOutcome = inspectDirectoryScopes(combined);
+	if (scopeOutcome.kind === "unsafe") return null;
 	const firstLine = rawTitle
 		.trim()
 		.replace(/^Antigravity 操作授权[:：]\s*/u, "")
 		.split(/\r?\n/u)[0]
 		?.trim();
 	const opKind = (firstLine || "acp-tool")
-		.replace(POSIX_PATH_RE, "<path>")
-		.replace(WIN_PATH_RE, "<path>")
+		.replaceAll(POSIX_PATH_RE, "<path>")
+		.replaceAll(WIN_PATH_RE, "<path>")
 		.replaceAll(/\s+/g, " ")
 		.toLowerCase()
 		.slice(0, 64);
-	const dir = extractDirectoryScope(combined);
-	if (dir) {
-		return { key: `dir:${opKind}:${dir}`, optionLabel: SESSION_ALLOW_DIR_LABEL };
+	if (scopeOutcome.kind === "dir") {
+		return { key: `dir:${opKind}:${scopeOutcome.dir}`, optionLabel: SESSION_ALLOW_DIR_LABEL };
 	}
 	return { key: `kind:${opKind}`, optionLabel: SESSION_ALLOW_KIND_LABEL };
 }

@@ -1,5 +1,5 @@
 import type { PendingMemoryProposal } from "@drone/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { formatRunTime } from "../../components/bots/bot-format";
 import { useT } from "../../i18n";
@@ -8,6 +8,10 @@ import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { InlineBanner, MetaTag, V2Button } from "../primitives";
 import "./memory-proposal-banner.css";
+
+const PROPOSALS_CHANGED_EVENT = "drone:memory-proposals-changed";
+const notifyProposalsChanged = () =>
+	typeof window !== "undefined" && window.dispatchEvent(new CustomEvent(PROPOSALS_CHANGED_EVENT));
 
 type TargetLayer = "project" | "global";
 
@@ -146,6 +150,7 @@ function usePendingMemoryProposals(cwd?: string | null, onAccepted?: () => void 
 			if (mountedRef.current) {
 				setProposals((prev) => prev.filter((item) => item.traceId !== proposal.traceId));
 			}
+			notifyProposalsChanged();
 			if (action === "accepted" && saved) {
 				pushToast(
 					"info",
@@ -325,18 +330,19 @@ export function usePendingProposalCount(cwd?: string | null): number {
 		let live = true;
 		const pi = getPi();
 		if (typeof pi.listPendingMemoryProposals !== "function") return undefined;
-		void pi
-			.listPendingMemoryProposals()
-			.then((items) => {
-				if (!live) return;
-				const visible = cwd ? items.filter((p) => !p.cwd || p.cwd === cwd) : items;
-				setCount(visible.length);
-			})
-			.catch(() => {
-				if (live) setCount(0);
-			});
+		const refresh = () => {
+			void pi
+				.listPendingMemoryProposals()
+				.then(
+					(items) => live && setCount((cwd ? items.filter((p) => !p.cwd || p.cwd === cwd) : items).length),
+				)
+				.catch(() => live && setCount(0));
+		};
+		refresh();
+		window.addEventListener(PROPOSALS_CHANGED_EVENT, refresh);
 		return () => {
 			live = false;
+			window.removeEventListener(PROPOSALS_CHANGED_EVENT, refresh);
 		};
 	}, [cwd]);
 	return count;
@@ -359,7 +365,7 @@ export function MemoryProposalBanner({
 }) {
 	const { visible, busy, resolve } = usePendingMemoryProposals(cwd, onAccepted);
 	const sessions = useSessionsStore((s) => s.sessions);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		onCountChange?.(visible.length);
 	}, [visible.length, onCountChange]);
 	if (visible.length === 0) return null;

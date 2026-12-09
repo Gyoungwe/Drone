@@ -86,4 +86,33 @@ describe("ConversationBlock T902 running state & pre-first-token hint", () => {
 		expect(screen.getByText("正在执行")).toBeTruthy();
 		expect(screen.queryByTestId("v2-preparing-hint")).toBeNull();
 	});
+
+	it("shows running state and preparing hint on follow-up turns before turn output arrives even when previous turn finished", () => {
+		useTranscriptStore.setState({
+			bySession: {
+				s1: {
+					...emptyTranscript(),
+					pendingPermissions: [],
+					agentActive: true,
+					phase: "streaming",
+					messages: [
+						{ kind: "user", id: "u1", text: "第一轮", images: [], timestamp: 1 },
+						{
+							kind: "assistant",
+							id: "a1",
+							text: "第一轮答复",
+							thinking: "第一轮思考",
+							tools: [],
+							timestamp: 2,
+						},
+						{ kind: "user", id: "opt-user-2", text: "第二轮", images: [], timestamp: 3 },
+					],
+				},
+			},
+		});
+
+		render(<ConversationBlock />);
+		expect(screen.getByText("正在执行")).toBeTruthy();
+		expect(screen.getByTestId("v2-preparing-hint").textContent).toContain("正在准备上下文并连接模型…");
+	});
 });

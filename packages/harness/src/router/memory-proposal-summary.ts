@@ -134,9 +134,11 @@ function buildUserPrompt(input: SummarizeMemoryProposalInput): string {
 
 async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	// Attach rejection handler so a rejection arriving after timeout never triggers unhandledRejection.
+	const safePromise = promise.catch(() => null);
 	try {
 		return await Promise.race([
-			promise,
+			safePromise,
 			new Promise<null>((resolve) => {
 				timer = setTimeout(() => resolve(null), Math.max(1, timeoutMs));
 			}),

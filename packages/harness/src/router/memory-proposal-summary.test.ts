@@ -49,12 +49,18 @@ describe("memory-proposal-summary", () => {
 		const noModel = await summarizeMemoryProposal(undefined, EMPTY_SETTINGS, input);
 		expect(noModel).toEqual(expectedFallback);
 
-		// Timeout
+		// Timeout (including a late rejection after timeout must not cause unhandledRejection)
+		let rejectLate: ((err: Error) => void) | undefined;
+		const lateRejectPromise = new Promise<string>((_resolve, reject) => {
+			rejectLate = reject;
+		});
 		const timedOut = await summarizeMemoryProposal(undefined, EMPTY_SETTINGS, input, {
 			timeoutMs: 15,
-			complete: () => new Promise<string>(() => undefined),
+			complete: () => lateRejectPromise,
 		});
 		expect(timedOut).toEqual(expectedFallback);
+		rejectLate?.(new Error("late failure after timeout"));
+		await new Promise((resolve) => setTimeout(resolve, 10));
 
 		// Error thrown
 		const errored = await summarizeMemoryProposal(undefined, EMPTY_SETTINGS, input, {

@@ -184,9 +184,13 @@ export function ConversationBlock() {
 	const { run, segment } = useConversationRun(sessionId);
 	const waitingTitle = useWaitingTitle(sessionId);
 	const panel = useSyncPanelState(sessionId);
-	const state = run?.state ?? (agentActive || streaming !== null ? "running" : "done");
 	const showPreparingHint =
 		agentActive && run?.state !== "running" && !hasCurrentTurnOutput(messages, streaming);
+	const state = showPreparingHint
+		? waitingTitle
+			? "waiting"
+			: "running"
+		: (run?.state ?? (agentActive || streaming !== null ? "running" : "done"));
 	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
 
 	const renderProcess = (row: ProcessSegment) => {
@@ -242,7 +246,7 @@ export function ConversationBlock() {
 					<SteeringBubble items={pendingMessages} />
 					<ResearchComposer submitLabel={t("composer.send")} />
 					<SessionMeadow
-						progress={run?.progress ?? (state === "running" ? 0.15 : 1)}
+						progress={showPreparingHint ? 0.15 : (run?.progress ?? (state === "running" ? 0.15 : 1))}
 						state={state}
 						labels={meadowLabels(run, t, useI18nStore.getState().language)}
 					/>

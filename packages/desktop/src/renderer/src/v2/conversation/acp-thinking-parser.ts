@@ -18,8 +18,11 @@ const ACP_MARKER_RE = /^\[Antigravity\s+(?:tool|tool update|plan)\b/iu;
 const OUTER_FENCE_RE = /^```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*?)\r?\n```$/u;
 const REQUEST_ID_ONLY_RE = /^\s*\{\s*"requestId"\s*:\s*"[^"]+"\s*\}\s*$/u;
 const PROSE_FENCE_LANGS = new Set(["", "text", "txt", "markdown", "md", "plain", "plaintext"]);
+const PYTHON_FENCE_LANGS = new Set(["python", "py"]);
 const PYTHON_CODE_LINE_RE =
 	/^(?:import\s+\w|from\s+[\w.]+\s+import\b|def\s+\w+\s*\(|async\s+def\s+\w+\s*\(|class\s+\w+|return\b|raise\b|try:|except\b|finally:|with\s+|for\s+\w+\s+in\b|while\s+|if\s+.+:|elif\s+.+:|else:|@\w+|[A-Za-z_]\w*\s*(?:\[[^\]]+\])?\s*[+\-*/]?=\s*\S|[A-Za-z_][\w.]*\([^)]*\)\s*$)/u;
+const PYTHON_STRUCT_LINE_RE =
+	/^(?:[{}[\](),]+:?|["'][^"'\n]+["']\s*:\s*.+,?|[A-Za-z_]\w*\s*(?:=|,|\)\s*:?))$/u;
 const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/u;
 
 const truncateSummary = (raw: string): string => {
@@ -84,17 +87,20 @@ function looksLikePureCode(inner: string, lang: string): boolean {
 	if (PROSE_FENCE_LANGS.has(lang) || ACP_MARKER_RE.test(inner.trim()) || inner.includes("[Antigravity ")) {
 		return false;
 	}
+	if (!PYTHON_FENCE_LANGS.has(lang)) return true;
 	const lines = inner
 		.split(/\r?\n/u)
 		.map((l) => l.trim())
 		.filter((l) => l.length > 0 && !l.startsWith("#"));
 	if (lines.length === 0) return false;
-	let codeLines = 0;
+	let strongCodeLines = 0;
+	let structLines = 0;
 	for (const line of lines) {
 		if (CJK_RE.test(line) && !/["'`]/u.test(line)) return false;
-		if (PYTHON_CODE_LINE_RE.test(line)) codeLines += 1;
+		if (PYTHON_CODE_LINE_RE.test(line)) strongCodeLines += 1;
+		else if (PYTHON_STRUCT_LINE_RE.test(line)) structLines += 1;
 	}
-	return codeLines / lines.length >= 0.5;
+	return strongCodeLines > 0 && (strongCodeLines + structLines) / lines.length >= 0.5;
 }
 
 /** Strip a redundant outer code fence (` ```python ` / ` ```text ` / ` ``` `) wrapping natural-language thinking. */
@@ -169,7 +175,14 @@ function upsertAcpTool(
 	if (isUpdate) {
 		for (let i = out.length - 1; i >= 0; i -= 1) {
 			const prev = out[i];
-			if (prev?.kind === "acpTool" && (prev.title === cleanTitle || prev.name === name)) {
+			if (prev?.kind === "acpTool" && prev.title === cleanTitle) {
+				prev.status = status;
+				return;
+			}
+		}
+		for (let i = out.length - 1; i >= 0; i -= 1) {
+			const prev = out[i];
+			if (prev?.kind === "acpTool" && prev.name === name) {
 				prev.status = status;
 				return;
 			}
