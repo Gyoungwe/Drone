@@ -1,14 +1,18 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { type SummaryCompletion, summaryCompleter } from "../briefs/service.ts";
-import type { ModelSettings } from "../models/settings.ts";
+import type { ModelRef, ModelSettings } from "../models/settings.ts";
 import { extractMemoryProposalDraft } from "./recall-telemetry.ts";
 import { doubleScrubRecall } from "./recall-types.ts";
 
-export const MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS = 8_000;
-const MEMORY_PROPOSAL_MAX_TOKENS = 280;
-const MAX_TITLE_CHARS = 40;
-const MAX_CONTENT_CHARS = 320;
-const MAX_BULLETS = 3;
+export const MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS = 20_000;
+const MEMORY_PROPOSAL_MAX_TOKENS = 900;
+const MAX_TITLE_CHARS = 60;
+const MAX_CONTENT_CHARS = 1_800;
+const MAX_BULLETS = 8;
+const MAX_CONTENT_LINES = 16;
+
+const TINY_OR_CLASSIFIER_PROVIDERS = new Set(["laya-local", "typesafe"]);
+const TINY_OR_CLASSIFIER_MODEL_RE = /(?:^|[-_/.:])(jev|laya|0\.[568]b|1\.?5b|bool|classifier)(?:$|[-_/.:])/iu;
 
 export interface MemoryProposalDraft {
 	readonly suggestedTitle?: string;
@@ -25,17 +29,22 @@ export interface SummarizeMemoryProposalInput {
 
 export interface SummarizeMemoryProposalOptions {
 	readonly complete?: SummaryCompletion;
+	readonly fallbackModel?: ModelRef;
 	readonly timeoutMs?: number;
 }
 
 const SYSTEM_PROMPT = [
-	"You distill a completed agent turn into a concise memory proposal card for the user to approve or reject.",
+	"You distill a completed agent turn into a high-signal, standalone memory/knowledge note that a future session can reuse directly without reading the original conversation.",
 	"Follow the user's primary language (Chinese if the user wrote Chinese, English if English).",
-	'Return strict JSON only: {"suggestedTitle":"...","suggestedContent":"- ...\\n- ..."}',
-	`Rules:`,
-	`- suggestedTitle: one clear conclusion, preference, rule, or pitfall (<= ${MAX_TITLE_CHARS} chars, no quotes/markdown).`,
-	`- suggestedContent: 1 to ${MAX_BULLETS} concise bullet lines starting with "- " stating what was decided/discovered and why it matters next time (<= ${MAX_CONTENT_CHARS} chars total).`,
-	"- Never copy raw chat transcript verbatim, never include secrets, tokens, or file paths with credentials.",
+	'Return strict JSON only: {"suggestedTitle":"...","suggestedContent":"..."}',
+	"Rules:",
+	`- suggestedTitle: one specific, actionable conclusion, preference, rule, or pitfall (<= ${MAX_TITLE_CHARS} chars, no surrounding quotes or markdown headings).`,
+	`- suggestedContent: structured Markdown (up to ${MAX_BULLETS} bullet points using "- ", optionally grouped under short "### " headings, <= ${MAX_CONTENT_CHARS} chars total) covering:`,
+	"  1. Core conclusion, decision, rule, or verified finding;",
+	"  2. Concrete context, exact parameters, thresholds, file paths, commands, or experimental/code evidence;",
+	"  3. Scope, boundary conditions, pitfalls to avoid, or next-time action guidance.",
+	'- Never write vague filler (e.g. "completed the analysis" or "fixed the bug") and never copy raw chat transcript verbatim.',
+	"- Never include secrets, API keys, tokens, passwords, or private credential paths.",
 ].join("\n");
 
 function clampChars(text: string, maxChars: number): string {
@@ -56,19 +65,27 @@ function sanitizeTitle(raw: string): string {
 }
 
 function sanitizeContent(raw: string): string {
-	const lines = raw
-		.split(/\r?\n/u)
-		.map((line) => line.trim())
-		.filter(Boolean)
-		.slice(0, MAX_BULLETS)
-		.map((line) => {
-			const body = line.replace(/^(?:[-*•]|\d+[.)])\s+/u, "").trim();
+	const result: string[] = [];
+	let bulletCount = 0;
+	for (const rawLine of raw.split(/\r?\n/u)) {
+		const trimmed = rawLine.trim();
+		if (!trimmed) continue;
+		const headingMatch = trimmed.match(/^(#{2,4})\s+(.+)$/u);
+		if (headingMatch?.[2]) {
+			const heading = doubleScrubRecall(headingMatch[2].replaceAll(/\s+/g, " "), 120);
+			if (heading) result.push(`### ${heading}`);
+		} else {
+			if (bulletCount >= MAX_BULLETS) continue;
+			const body = trimmed.replace(/^(?:[-*•]|\d+[.)])\s+/u, "").trim();
 			const scrubbed = doubleScrubRecall(body.replaceAll(/\s+/g, " "), MAX_CONTENT_CHARS);
-			return scrubbed ? `- ${scrubbed}` : "";
-		})
-		.filter(Boolean);
-	if (lines.length === 0) return "";
-	return clampChars(lines.join("\n"), MAX_CONTENT_CHARS);
+			if (!scrubbed) continue;
+			result.push(`- ${scrubbed}`);
+			bulletCount += 1;
+		}
+		if (result.length >= MAX_CONTENT_LINES) break;
+	}
+	if (result.length === 0) return "";
+	return clampChars(result.join("\n"), MAX_CONTENT_CHARS);
 }
 
 function parseJsonPayload(raw: string): { title?: string; content?: string } | null {
@@ -121,15 +138,43 @@ function buildUserPrompt(input: SummarizeMemoryProposalInput): string {
 	const targets = [input.worthMemory ? "MEMORY.md" : "", input.worthVault ? "Knowledge Vault" : ""]
 		.filter(Boolean)
 		.join(" + ");
-	const userPart = doubleScrubRecall(input.userPrompt, 600);
-	const assistantPart = doubleScrubRecall(input.assistantSummary, 1_000);
-	const toolsPart = doubleScrubRecall((input.toolsUsed ?? []).join(", "), 200);
+	const userPart = doubleScrubRecall(input.userPrompt, 1_200);
+	const assistantPart = doubleScrubRecall(input.assistantSummary, 4_000);
+	const toolsPart = doubleScrubRecall((input.toolsUsed ?? []).join(", "), 400);
 	return [
 		`Target: ${targets || "MEMORY.md"}`,
 		`User request: ${userPart || "(empty)"}`,
 		`Assistant outcome: ${assistantPart || "(empty)"}`,
 		...(toolsPart ? [`Tools used: ${toolsPart}`] : []),
 	].join("\n");
+}
+
+function isTinyOrClassifierModel(ref: ModelRef): boolean {
+	if (TINY_OR_CLASSIFIER_PROVIDERS.has(ref.provider.toLowerCase())) return true;
+	return TINY_OR_CLASSIFIER_MODEL_RE.test(ref.model);
+}
+
+function resolveCandidateCompleters(
+	registry: ModelRegistry | undefined,
+	settings: ModelSettings,
+	options?: SummarizeMemoryProposalOptions,
+): SummaryCompletion[] {
+	if (options?.complete) return [options.complete];
+	if (!registry || typeof registry.find !== "function") return [];
+	const refs = [settings.summary, options?.fallbackModel].filter((ref): ref is ModelRef =>
+		Boolean(ref?.provider && ref?.model),
+	);
+	const seen = new Set<string>();
+	const completers: SummaryCompletion[] = [];
+	for (const ref of refs) {
+		const key = `${ref.provider}/${ref.model}`;
+		if (seen.has(key) || isTinyOrClassifierModel(ref)) continue;
+		seen.add(key);
+		const foundModel = registry.find(ref.provider, ref.model);
+		if (!foundModel) continue;
+		completers.push(summaryCompleter(registry, ref));
+	}
+	return completers;
 }
 
 async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
@@ -149,8 +194,8 @@ async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promis
 }
 
 /**
- * Uses the configured lightweight summary model (Settings › summary) to distill a memory proposal
- * into a concise title + 1–3 bullet takeaways. Always falls back cleanly to extractMemoryProposalDraft.
+ * Distills a memory proposal into a structured standalone note.
+ * Resolution order: explicit override → Settings › summary → active session model (excluding tiny/boolean classifiers) → extractMemoryProposalDraft.
  */
 export async function summarizeMemoryProposal(
 	registry: ModelRegistry | undefined,
@@ -159,19 +204,21 @@ export async function summarizeMemoryProposal(
 	options?: SummarizeMemoryProposalOptions,
 ): Promise<MemoryProposalDraft> {
 	const fallback = () => extractMemoryProposalDraft(input.userPrompt, input.assistantSummary);
-	const complete =
-		options?.complete ??
-		(registry && settings.summary ? summaryCompleter(registry, settings.summary) : undefined);
-	if (!complete) return fallback();
+	const completers = resolveCandidateCompleters(registry, settings, options);
+	if (completers.length === 0) return fallback();
 	const timeoutMs = options?.timeoutMs ?? MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS;
-	try {
-		const raw = await runWithTimeout(
-			complete(SYSTEM_PROMPT, buildUserPrompt(input), MEMORY_PROPOSAL_MAX_TOKENS),
-			timeoutMs,
-		);
-		if (!raw) return fallback();
-		return parseMemoryProposalSummary(raw) ?? fallback();
-	} catch {
-		return fallback();
+	const userPrompt = buildUserPrompt(input);
+	for (const complete of completers) {
+		try {
+			const raw = await runWithTimeout(
+				complete(SYSTEM_PROMPT, userPrompt, MEMORY_PROPOSAL_MAX_TOKENS),
+				timeoutMs,
+			);
+			const parsed = raw ? parseMemoryProposalSummary(raw) : null;
+			if (parsed) return parsed;
+		} catch {
+			// Try next candidate model or fall back cleanly.
+		}
 	}
+	return fallback();
 }

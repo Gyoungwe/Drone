@@ -179,7 +179,11 @@ export async function runPreTurnRecall(
 	options?: PreTurnRecallOptions,
 ): Promise<PreTurnRecallResult> {
 	const projectTags = buildProjectTags(ctx.cwd, expandedDomains);
-	const emptyTrace: TurnRecallTrace = { injectedCandidates: [], userPrompt: doubleScrub(promptText, 400) };
+	const emptyTrace: TurnRecallTrace = {
+		injectedCandidates: [],
+		userPrompt: doubleScrub(promptText, 400),
+		proposalUserPrompt: doubleScrub(promptText, 1_200),
+	};
 	if (settings.jev?.recallGate === false) return { projectTags, trace: emptyTrace };
 	const now = options?.now ?? Date.now;
 	const deadline = now() + (options?.budgetMs ?? PRE_TURN_RECALL_BUDGET_MS);
@@ -236,6 +240,7 @@ export async function runPreTurnRecall(
 			injectedCandidates: reranked.selected,
 			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
 			userPrompt: emptyTrace.userPrompt,
+			proposalUserPrompt: emptyTrace.proposalUserPrompt,
 		},
 	};
 }
@@ -289,17 +294,24 @@ export async function runPostTurnRecallAndMemoryGate(
 		const worthMemory = verdicts.worthMemory?.value === true;
 		const worthVault = verdicts.worthVault?.value === true;
 		if (!worthMemory && !worthVault) return;
+		const fallbackModel =
+			ctx.model?.provider && ctx.model?.id
+				? { provider: ctx.model.provider, model: ctx.model.id }
+				: undefined;
 		const draft = await summarizeMemoryProposal(
 			ctx.modelRegistry,
 			settings,
 			{
-				userPrompt: trace.userPrompt,
-				assistantSummary: turn.assistantSummary,
+				userPrompt: trace.proposalUserPrompt || trace.userPrompt,
+				assistantSummary: turn.proposalAssistantSummary || turn.assistantSummary,
 				toolsUsed: turn.toolsUsed,
 				worthMemory,
 				worthVault,
 			},
-			summaryCompleteOverride ? { complete: summaryCompleteOverride } : undefined,
+			{
+				...(summaryCompleteOverride ? { complete: summaryCompleteOverride } : {}),
+				...(fallbackModel ? { fallbackModel } : {}),
+			},
 		);
 		const proposal: MemoryProposalEvent = {
 			v: 1,

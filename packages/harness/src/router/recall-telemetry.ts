@@ -86,31 +86,86 @@ export function buildContextRecallEntry(
 	};
 }
 
-function cleanProposalLine(raw: string): string {
+function cleanProposalText(raw: string): string {
 	return raw
 		.replaceAll(/```[\s\S]*?```/g, " ")
 		.replaceAll(/^#{1,6}\s+/gm, "")
-		.replaceAll(/\s+/g, " ")
+		.replaceAll(/\*\*([^*]+)\*\*/g, "$1")
+		.replaceAll(/`([^`]+)`/g, "$1")
 		.trim();
 }
 
-/** Extracts a clean, secret-scrubbed title and content preview for a memory-write-gate proposal. */
+function cleanProposalLine(raw: string): string {
+	return cleanProposalText(raw).replaceAll(/\s+/g, " ").trim();
+}
+
+function extractStructuredBullets(raw: string, maxItems: number): string[] {
+	const cleaned = cleanProposalText(raw);
+	if (!cleaned) return [];
+	const lines = cleaned
+		.split(/\r?\n/u)
+		.map((line) =>
+			line
+				.replace(/^(?:[-*•]|\d+[.)])\s+/u, "")
+				.replaceAll(/\s+/g, " ")
+				.trim(),
+		)
+		.filter((line) => line.length >= 4);
+	const rawUnits =
+		lines.length >= 2
+			? lines
+			: cleaned
+					.replaceAll(/\s+/g, " ")
+					.split(/(?<=[。！？.!?])\s+/u)
+					.map((s) => s.trim())
+					.filter((s) => s.length >= 4);
+	const seen = new Set<string>();
+	const bullets: string[] = [];
+	for (const unit of rawUnits) {
+		const scrubbed = doubleScrubRecall(unit, 320);
+		if (!scrubbed) continue;
+		const key = scrubbed.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		bullets.push(`- ${scrubbed}`);
+		if (bullets.length >= maxItems) break;
+	}
+	return bullets;
+}
+
+/** Extracts a clean, secret-scrubbed title and structured content preview for a memory-write-gate proposal. */
 export function extractMemoryProposalDraft(
 	userPrompt: string,
 	assistantSummary: string,
 ): { readonly suggestedTitle?: string; readonly suggestedContent?: string } {
-	const userClean = doubleScrubRecall(cleanProposalLine(userPrompt), 320);
-	const assistantClean = doubleScrubRecall(cleanProposalLine(assistantSummary), 420);
+	const userClean = doubleScrubRecall(cleanProposalLine(userPrompt), 400);
+	const assistantClean = doubleScrubRecall(cleanProposalLine(assistantSummary), 1_000);
 	const primary = userClean || assistantClean;
 	if (!primary) return {};
 	const firstSentence = primary.match(/^(.+?[。！？.!?\n])(?:\s|$)/)?.[1] ?? primary;
 	const suggestedTitle =
 		firstSentence.length > 80 ? `${firstSentence.slice(0, 79).trimEnd()}…` : firstSentence.trim();
+	const bullets = [
+		...extractStructuredBullets(assistantSummary, 5),
+		...(userClean && userClean !== assistantClean ? extractStructuredBullets(userPrompt, 2) : []),
+	];
+	const deduped: string[] = [];
+	const seen = new Set<string>();
+	for (const bullet of bullets) {
+		const key = bullet.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		deduped.push(bullet);
+		if (deduped.length >= 6) break;
+	}
 	const combined =
-		userClean && assistantClean && assistantClean !== userClean
-			? `${userClean}\n\n${assistantClean}`
-			: primary;
-	const suggestedContent = combined.length > 600 ? `${combined.slice(0, 599).trimEnd()}…` : combined.trim();
+		deduped.length > 0
+			? deduped.join("\n")
+			: userClean && assistantClean && assistantClean !== userClean
+				? `${userClean}\n\n${assistantClean}`
+				: primary;
+	const suggestedContent =
+		combined.length > 1_200 ? `${combined.slice(0, 1_199).trimEnd()}…` : combined.trim();
 	return {
 		...(suggestedTitle ? { suggestedTitle } : {}),
 		...(suggestedContent ? { suggestedContent } : {}),
@@ -170,6 +225,10 @@ export function inspectTurnMessages(messages: readonly unknown[]) {
 	}
 	return {
 		assistantSummary: doubleScrubRecall(assistantText, 600),
+		proposalAssistantSummary: doubleScrubRecall(
+			assistantParts.length > 1 ? assistantParts.join("\n\n") : assistantText,
+			4_000,
+		),
 		assistantSearchLower: assistantParts.join("\n").slice(0, 8_000).toLowerCase(),
 		toolsUsed: [...tools],
 		calledKnowledgeSearch: tools.has("knowledge_search"),

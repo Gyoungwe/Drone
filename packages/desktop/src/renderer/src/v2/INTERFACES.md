@@ -280,8 +280,9 @@
   - `VaultBindModal({ onClose, onBound })` 支持选择已有目录、配置 `profile / reviewMode`、实时预览 Create-Only 导航骨架内容并一键接入；
   - `VaultTidyReviewModal({ onClose, onMutated, onOpenBind })` 用 `EditorialModal` + `Segmented` 提供三页签：`TidyPlanTab`（健康体检 + 生成只读整理方案 + 左栏文件勾选排除 & 建议移动对照 + 右栏 `DiffPreviewPane` 逐行 Unified Diff 高亮预览 + 分批原子写回）、`WikiReviewsTab`（Wiki 候选预览与采纳/驳回）、`VaultHistoryTab`（整理与 Wiki 写入历史聚合及一键撤销）。
 - 用到的模板：`EditorialModal`、`Rows / SettingRow / Segmented / StatusChip`、提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。样式：`knowledge.css` + `knowledge-vault-ui.css`（全语义 Token）。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。
-- Jev 记忆沉淀提案卡与 Bot 派发反馈（Wave U1 / T868b）：
-  - `MemoryProposalBanner({ cwd?, onAccepted? })`（`knowledge/MemoryProposalBanner.tsx`）：复用 `InlineBanner` + `V2Button`（8px）+ `MetaTag`，同时挂载在 `MemoryLayer` 与 `MemoryContextModule`，拉取 `listPendingMemoryProposals()`；点击「采纳」按现有 `memoryCreate` 写盘并回填 `resolveDecisionOutcome({ question: "memory-write-gate.v1", traceId, userAction: "accepted" })`，点击「忽略」仅回填 `rejected` 而不写 Vault/`MEMORY.md`。文案：`memoryPage.proposal.*`。
+- Jev 记忆沉淀提案卡与 Bot 派发反馈（Wave U1 / T868b / T916）：
+  - `MemoryProposalBanner({ cwd?, compact?, onAccepted?, onCountChange? })`（`knowledge/MemoryProposalBanner.tsx`）与 `memory-proposal-actions.ts`（`persistAcceptedProposal`、`usePendingMemoryProposals`、`usePendingProposalCount`）：复用 `InlineBanner` + `V2Button`（8px）+ `MetaTag`，同时挂载在 `MemoryLayer` 与 `MemoryContextModule`，拉取 `listPendingMemoryProposals()`；卡片主体支持点击及键盘 `Enter`/`Space` 打开详情弹窗，操作区提供「查看详情」「忽略」「采纳到全局」「采纳到项目」（阻止冒泡）；采纳按 `memoryCreate` 写盘并做写后回读核验后回填 `accepted`，忽略仅回填 `rejected`。
+  - `ProposalDetailModal({ proposal, projectCwd, sessionName?, busyTarget?, disabled, onClose, onAccept, onReject })`（`knowledge/ProposalDetailModal.tsx`）：复用 `EditorialModal`（`size="lg"`，浏览器 Top Layer 零压盖）、`Segmented`（预览 / 编辑切换）、`StaticMarkdown`（完整正文渲染，可垂直滚动不截断）、`MetaTag`（trace ID）与 `V2Button`（移动端 `>=44px` 触控热区）；编辑态支持微调标题与 Markdown 正文（`field-sizing: content`）并以修订稿落盘。文案：`memoryPage.proposal.*`。
   - `BotProposalCard({ details })`（`conversation/BotProposalCard.tsx`）：新增 `V2Button`「忽略」按钮；创建成功或忽略时若存在 `details.traceId`，静默回填 `resolveDecisionOutcome({ question: "bot-dispatch.v1", traceId, userAction: "accepted" | "rejected" })`；无 `traceId` 时静默跳过。文案：`bots.v2.proposal.{reject,rejected}`。
 
 ## 项目空间（`projects/ProjectsView`）

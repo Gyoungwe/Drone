@@ -75,6 +75,13 @@ export const enMemoryPage: typeof zhMemoryPage = {
 		readbackFailed: "Write verification failed: {file} was not found in the target memory layer.",
 		noteTitle: "Memory proposal {id}",
 		noteBody: "User accepted the memory proposal from session {session} (target: {targets}).",
+		viewDetail: "Details",
+		detailModalTitle: "Memory proposal details",
+		modePreview: "Preview",
+		modeEdit: "Edit",
+		titlePlaceholder: "Enter a memory title…",
+		contentPlaceholder: "Write or refine the note body (Markdown supported)…",
+		emptyContent: "No detailed summary yet. Switch to Edit to add content before saving.",
 	},
 	v2: enKnowledgeV2,
 };
