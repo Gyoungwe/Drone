@@ -252,8 +252,9 @@ function applyBulkVisibility(
 	hide: boolean,
 ): void {
 	const store = useSettingsStore.getState();
-	if (filter === "all" && !query.trim()) {
-		void store.setProviderHidden(providerId, hide);
+	// 全选也写入完整白名单：退出 hiddenProviders 会让后续同步的新模型默认放行。
+	if (hide && filter === "all" && !query.trim()) {
+		void store.setProviderHidden(providerId, true);
 		return;
 	}
 	const selected = new Set(enabledIds);

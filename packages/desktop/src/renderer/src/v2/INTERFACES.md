@@ -560,7 +560,7 @@
 
 ## 模型选择严格白名单（T918 / Item #379）
 
-- `ProviderModelPicker` 的勾选集合是模型可选性的唯一来源：取消单个模型或筛选后批量调整时，经 `setModelsHidden(provider, checkedIds, false)` 保存当前完整勾选集合并切入 `hiddenProviders` + `shownModels`；无筛选「全不选 / 全选」复用 `setProviderHidden(true / false)`，其中全不选会清空该提供商的 `shownModels`。
+- `ProviderModelPicker` 的勾选集合是模型可选性的唯一来源：取消单个模型或筛选后批量调整时，经 `setModelsHidden(provider, checkedIds, false)` 保存当前完整勾选集合并切入 `hiddenProviders` + `shownModels`；无筛选「全不选」走 `setProviderHidden(true)` 并清空该提供商的 `shownModels`；无筛选「全选」同样写入当前全部模型的完整白名单（不退出 `hiddenProviders`），之后上游新同步的模型仍默认不勾选。
 - `SessionModelsService.listModels()` 只返回已配置凭证且通过 `isModelHidden` 的模型，`useSessionsStore.loadModels()` 让设置上方、Bot 与会话下拉同步刷新；未勾选的已保存值显示为禁用占位并从选项中排除，空闲草稿模型失效时回落到首个可用模型，真实会话不触发切换。
 - 复用模板：`ProviderModelPicker`（模型勾选与同步）、设置页及 Bot 的 `Select`（禁用值占位）、`StatusChip`（Provider 默认隐藏状态）；焦点态画在完整模型胶囊外沿。
 - **底边栏专属「主机连接状态卡片」（T911 / Item #355，`v2/shell/{StatusBarHostCard.tsx,use-statusbar-hosts.ts,WorkbenchStatusBar.tsx,workbench-status-bar.css}`）**：

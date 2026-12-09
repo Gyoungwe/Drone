@@ -148,7 +148,7 @@ describe("V2 ProviderModelPicker", () => {
 });
 
 describe("V2 ProviderModelPicker default-hide-all policy", () => {
-	it("uses setProviderHidden when selecting none/all on unfiltered catalog and shows default-hidden hint", () => {
+	it("selects none via setProviderHidden and keeps Select all as a strict whitelist", () => {
 		useSettingsStore.setState({
 			modelPrefs: {
 				hiddenModels: {},
@@ -167,7 +167,13 @@ describe("V2 ProviderModelPicker default-hide-all policy", () => {
 		expect(setProviderHidden).toHaveBeenCalledWith("anthropic", true);
 
 		fireEvent.click(screen.getByRole("button", { name: "全选" }));
-		expect(setProviderHidden).toHaveBeenCalledWith("anthropic", false);
+		// 全选不得退出白名单模式，否则上游新同步的模型会被默认放行
+		expect(setProviderHidden).not.toHaveBeenCalledWith("anthropic", false);
+		expect(setModelsHidden).toHaveBeenLastCalledWith(
+			"anthropic",
+			expect.arrayContaining(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]),
+			false,
+		);
 	});
 });
 
