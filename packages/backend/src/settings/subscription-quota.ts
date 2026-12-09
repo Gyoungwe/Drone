@@ -6,14 +6,16 @@ import type {
 	SubscriptionQuotaProvider,
 	SubscriptionQuotaSnapshot,
 } from "@drone/shared";
+import { createLogger } from "../log";
 import { buildDroneAgyEnv, hasDroneAgyLogin } from "../session-engine/antigravity-cli-login";
 import { type ExecFailureError, sanitizeUpdateError } from "../session-engine/antigravity-exec";
 import { detectAntigravityStatus, resolveLocalAgyBinary } from "../session-engine/antigravity-local";
 import { getAgentDir } from "../session-engine/engine";
 
+const log = createLogger("quota");
 const ANTIGRAVITY_PROVIDER_ID = "antigravity-acp";
 const ANTIGRAVITY_LABEL = "Antigravity";
-const AGY_USAGE_TIMEOUT_MS = 15_000;
+const AGY_USAGE_TIMEOUT_MS = 25_000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const KILL_GRACE_MS = 1_500;
@@ -229,6 +231,7 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 
 	const runFetch = async (): Promise<SubscriptionQuotaSnapshot> => {
 		const providers: SubscriptionQuotaProvider[] = [];
+		let hadUncachedFailure = false;
 		for (const adapter of adapters) {
 			try {
 				const result = await adapter.fetch();
@@ -239,19 +242,25 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 					cacheState.lastValidByProvider.delete(adapter.providerId);
 				}
 			} catch (error) {
+				const sanitized = sanitizeQuotaError(error);
+				log.warn("subscription quota fetch failed", { providerId: adapter.providerId, error: sanitized });
 				const previous = cacheState.lastValidByProvider.get(adapter.providerId);
 				if (previous) {
 					providers.push({
 						...previous,
 						stale: true,
-						error: sanitizeQuotaError(error),
+						error: sanitized,
 					});
+				} else {
+					hadUncachedFailure = true;
 				}
 			}
 		}
 		const snapshot: SubscriptionQuotaSnapshot = { providers };
-		cacheState.snapshot = snapshot;
-		cacheState.fetchedAt = now();
+		if (providers.length > 0 || !hadUncachedFailure) {
+			cacheState.snapshot = snapshot;
+			cacheState.fetchedAt = now();
+		}
 		return snapshot;
 	};
 

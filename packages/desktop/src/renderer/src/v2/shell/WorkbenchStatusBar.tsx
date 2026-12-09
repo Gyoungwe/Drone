@@ -41,12 +41,14 @@ function ProviderQuotaItem({
 	provider,
 	index,
 	currentModelId,
+	currentProviderId,
 	loading,
 	onRefresh,
 }: {
 	provider: SubscriptionQuotaProvider;
 	index: number;
 	currentModelId: string | null;
+	currentProviderId: string | null;
 	loading: boolean;
 	onRefresh: () => void;
 }) {
@@ -55,7 +57,7 @@ function ProviderQuotaItem({
 	const [open, setOpen] = useState(false);
 	const popoverId = useId();
 	const anchorName = `--v2-sb-quota-${index}`;
-	const summary = selectSummaryBuckets(provider, currentModelId);
+	const summary = selectSummaryBuckets(provider, currentModelId, currentProviderId);
 	if (!summary) return null;
 
 	const nowMs = Date.now();
@@ -162,6 +164,7 @@ export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: Workbench
 	const isMobile = useIsMobileLayout();
 	const cwd = useSessionsStore((s) => s.cwd);
 	const currentModelId = useSessionsStore((s) => s.currentModel?.modelId ?? null);
+	const currentProviderId = useSessionsStore((s) => s.currentModel?.provider ?? null);
 	const { snapshot, loading, refresh } = useSubscriptionQuota({
 		enabled: !isMobile,
 		initialDelayMs,
@@ -211,6 +214,7 @@ export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: Workbench
 						provider={provider}
 						index={index}
 						currentModelId={currentModelId}
+						currentProviderId={currentProviderId}
 						loading={loading}
 						onRefresh={() => {
 							void refresh();

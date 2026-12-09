@@ -180,7 +180,7 @@ function onProposalChannel(
 			return;
 		}
 		const suggestedTitle = trimStr(raw.suggestedTitle)?.slice(0, 160);
-		const suggestedContent = trimStr(raw.suggestedContent)?.slice(0, 800);
+		const suggestedContent = trimStr(raw.suggestedContent)?.slice(0, 2_000);
 		deps.onMemoryProposal?.({
 			sessionId,
 			cwd,

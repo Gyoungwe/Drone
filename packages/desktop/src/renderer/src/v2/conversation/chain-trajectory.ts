@@ -39,12 +39,65 @@ function asStatus(value: unknown, fallback: "running" | "done" | "error"): "runn
 	return fallback;
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function extractTaskFromRecord(record: Record<string, unknown>): string | undefined {
+	const direct = nonEmptyString(record.task);
+	if (direct) return direct;
+	const briefStr = nonEmptyString(record.brief);
+	if (briefStr) return briefStr;
+	if (record.brief && typeof record.brief === "object") {
+		const goal = nonEmptyString((record.brief as Record<string, unknown>).goal);
+		if (goal) return goal;
+	}
+	return undefined;
+}
+
+function parseArgsObject(argsRaw: string | undefined): Record<string, unknown> | undefined {
+	if (!argsRaw?.trim()) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(argsRaw);
+		return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function taskFromArgsObject(obj: Record<string, unknown> | undefined, index: number): string | undefined {
+	if (!obj) return undefined;
+	if (Array.isArray(obj.tasks)) {
+		const entry = obj.tasks[index];
+		return entry && typeof entry === "object"
+			? extractTaskFromRecord(entry as Record<string, unknown>)
+			: undefined;
+	}
+	// 单发派发只对应第 0 条结果；同一 details 里的其余条目（嵌套链路）不继承顶层任务，避免串单。
+	return index === 0 ? extractTaskFromRecord(obj) : undefined;
+}
+
+/** 从 subagent 工具调用参数 JSON 中提取对应序号的派发任务说明（兼容 task / brief / brief.goal / tasks[i]）。 */
+export function extractTaskFromSubagentArgs(argsRaw: string | undefined, index = 0): string | undefined {
+	return taskFromArgsObject(parseArgsObject(argsRaw), index);
+}
+
+/** 按 bot 步骤顺序展开每次派发的任务说明（`tasks[]` 并行派发展开为多条），供 runs 列表按位置回填。 */
+function flattenDispatchTasks(botSteps: readonly ProcessStep[]): (string | undefined)[] {
+	return botSteps.flatMap((step) => {
+		const obj = parseArgsObject(step.detail);
+		const count = Array.isArray(obj?.tasks) ? obj.tasks.length : 1;
+		return Array.from({ length: count }, (_, i) => taskFromArgsObject(obj, i));
+	});
+}
+
 function parseDetailItem(
 	raw: Record<string, unknown>,
 	fallbackStatus: "running" | "done" | "error",
 	index: number,
 	stepId?: string,
 	fallbackOutput?: string,
+	stepArgs?: string,
 ): Omit<ChainNode, "depth"> | null {
 	const to =
 		typeof raw.to === "string" && raw.to
@@ -66,6 +119,7 @@ function parseDetailItem(
 	const summary = typeof raw.summary === "string" && raw.summary.trim() ? raw.summary : undefined;
 	const sessionFile =
 		typeof raw.sessionFile === "string" && raw.sessionFile.trim() ? raw.sessionFile : undefined;
+	const task = nonEmptyString(raw.task) ?? extractTaskFromSubagentArgs(stepArgs, index);
 	return {
 		id,
 		runId: id,
@@ -76,7 +130,7 @@ function parseDetailItem(
 		...(asVerdict(raw.verdict) ? { verdict: asVerdict(raw.verdict) } : {}),
 		status: asStatus(raw.status, fallbackStatus),
 		...(typeof raw.handoffId === "string" && raw.handoffId ? { handoffId: raw.handoffId } : {}),
-		...(typeof raw.task === "string" && raw.task ? { task: raw.task } : {}),
+		...(task ? { task } : {}),
 		...(summary ? { summary } : {}),
 		...(output ? { output } : {}),
 		...(sessionFile ? { sessionFile } : {}),
@@ -90,6 +144,7 @@ export function parseSubagentChainDetails(
 	fallbackStatus: "running" | "done" | "error" = "done",
 	stepId?: string,
 	stepOutput?: string,
+	stepArgs?: string,
 ): Omit<ChainNode, "depth">[] {
 	if (!details || typeof details !== "object") return [];
 	const obj = details as Record<string, unknown>;
@@ -108,6 +163,7 @@ export function parseSubagentChainDetails(
 			index,
 			stepId,
 			sharedOutput,
+			stepArgs,
 		);
 		if (parsed) out.push(parsed);
 	});
@@ -172,7 +228,7 @@ export function extractChainNodes(steps: readonly ProcessStep[]): ChainNode[] {
 	for (const step of steps) {
 		if (step.kind !== "bot") continue;
 		const fallbackStatus = step.status === "active" ? "running" : step.status;
-		raw.push(...parseSubagentChainDetails(step.details, fallbackStatus, step.id, step.output));
+		raw.push(...parseSubagentChainDetails(step.details, fallbackStatus, step.id, step.output, step.detail));
 	}
 	return orderChainNodes(raw);
 }
@@ -181,11 +237,24 @@ export function extractChainNodes(steps: readonly ProcessStep[]): ChainNode[] {
 export function extractChainNodesFromRuns(
 	runs: readonly SubagentRunUi[],
 	existing: readonly ChainNode[] = [],
+	steps: readonly ProcessStep[] = [],
 ): ChainNode[] {
 	const raw: Omit<ChainNode, "depth">[] = existing.map(({ depth: _depth, ...rest }) => rest);
+	const knownTask = new Map(
+		existing.flatMap((node) => (node.task ? [[node.runId, node.task] as const] : [])),
+	);
+	// 位置回填只在「顶层派发数 = 步骤展开出的任务数」时才可信；否则宁缺勿错（不串单）。
+	const dispatchTasks = flattenDispatchTasks(steps.filter((s) => s.kind === "bot"));
+	const topLevel = runs.filter((run) => !run.parentRunId);
+	const positional = topLevel.length === dispatchTasks.length;
 	runs.forEach((run, index) => {
 		if (!run.runId && !run.from && !run.to && !run.verdict && !run.handoffId && !run.parentRunId) return;
 		const id = run.runId ?? run.key ?? `run:${index}`;
+		const topIndex = topLevel.indexOf(run);
+		const fallbackTask =
+			nonEmptyString(run.task) ??
+			knownTask.get(id) ??
+			(positional && topIndex >= 0 ? dispatchTasks[topIndex] : undefined);
 		raw.push({
 			id,
 			runId: id,
@@ -196,7 +265,7 @@ export function extractChainNodesFromRuns(
 			...(run.verdict ? { verdict: run.verdict } : {}),
 			status: asStatus(run.status, "done"),
 			...(run.handoffId ? { handoffId: run.handoffId } : {}),
-			...(run.task ? { task: run.task } : {}),
+			...(fallbackTask ? { task: fallbackTask } : {}),
 			...(run.sessionFile ? { sessionFile: run.sessionFile } : {}),
 			...(run.statusText ? { statusText: run.statusText } : {}),
 			...(run.currentAction ? { currentAction: run.currentAction } : {}),

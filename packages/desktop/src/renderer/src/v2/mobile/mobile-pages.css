@@ -50,7 +50,7 @@
 	& :is(.v2-bot-view, .v2-bot-rail, .v2-perm-actions) {
 		display: flex;
 	}
-	& :is(.v2-session-meadow, .v2-set-close-kbd, .v2-set-rail-foot) {
+	& :is(.v2-set-close-kbd, .v2-set-rail-foot) {
 		display: none;
 	}
 	& :is(.v2-bot-rail-sub, .v2-bot-rail-foot, .v2-bot-group-label, .v2-bot-item-role) {

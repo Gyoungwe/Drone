@@ -80,7 +80,8 @@ export class BotService implements BotServicePort {
 					store.readHandoff(idOrRunId, agentDir) ??
 					store.listHandoffs({ runId: idOrRunId, limit: 1 }, agentDir)[0];
 				if (!found) return null;
-				const mapped = mapHandoffRecord(found);
+				const run = found.runId ? store.readRunRecord?.(found.runId, agentDir) : undefined;
+				const mapped = mapHandoffRecord(found, run);
 				const handledAt = this.handledHandoffs.get(mapped.handoffId);
 				return handledAt && mapped.report
 					? { ...mapped, handled: { at: handledAt, submittedAt: mapped.report.submittedAt } }
@@ -93,7 +94,10 @@ export class BotService implements BotServicePort {
 				const all = store.listHandoffs({ ...(botId ? { botId } : {}) }, agentDir);
 				const offset = query.offset ?? 0;
 				const limit = query.limit ?? 50;
-				const items = all.slice(offset, offset + limit).map(mapHandoffRecord);
+				const items = all.slice(offset, offset + limit).map((record) => {
+					const run = record.runId ? store.readRunRecord?.(record.runId, agentDir) : undefined;
+					return mapHandoffRecord(record, run);
+				});
 				return { handoffs: items, total: all.length, offset };
 			},
 			markHandled: async (idOrRunId: string) => {

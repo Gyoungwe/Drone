@@ -8,6 +8,7 @@ describe("QuotaContract", () => {
 		expect(channelOf(QuotaContract, "getSubscriptionQuota")).toBe("quota:getSubscriptionQuota");
 		const args = QuotaContract.methods.getSubscriptionQuota.args;
 		expect(Check(args, [])).toBe(true);
+		expect(Check(args, [undefined])).toBe(true);
 		expect(Check(args, [{}])).toBe(true);
 		expect(Check(args, [{ force: true }])).toBe(true);
 		expect(Check(args, [{ force: "yes" }])).toBe(false);

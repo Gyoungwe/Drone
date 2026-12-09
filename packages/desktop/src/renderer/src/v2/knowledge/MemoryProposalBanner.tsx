@@ -1,193 +1,22 @@
 import type { PendingMemoryProposal } from "@drone/shared";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getPi } from "../../api";
+import { type MouseEvent, useLayoutEffect, useState } from "react";
 import { formatRunTime } from "../../components/bots/bot-format";
 import { useT } from "../../i18n";
-import { isDailyCwd } from "../../lib/daily";
 import { useSessionsStore } from "../../stores/sessions";
-import { pushToast } from "../../stores/toasts";
 import { InlineBanner, MetaTag, V2Button } from "../primitives";
+import {
+	formatTargets,
+	type ProposalOverrides,
+	resolveProjectCwd,
+	resolveProposalSource,
+	type TargetLayer,
+	usePendingMemoryProposals,
+	usePendingProposalCount,
+} from "./memory-proposal-actions";
+import { ProposalDetailModal } from "./ProposalDetailModal";
 import "./memory-proposal-banner.css";
 
-const PROPOSALS_CHANGED_EVENT = "drone:memory-proposals-changed";
-const notifyProposalsChanged = () =>
-	typeof window !== "undefined" && window.dispatchEvent(new CustomEvent(PROPOSALS_CHANGED_EVENT));
-
-type TargetLayer = "project" | "global";
-
-interface PersistedReceipt {
-	readonly layer: TargetLayer;
-	readonly file: string;
-}
-
-function formatTargets(proposal: PendingMemoryProposal, t: ReturnType<typeof useT>): string {
-	return [
-		proposal.worthMemory ? t("memoryPage.proposal.targetMemory") : "",
-		proposal.worthVault ? t("memoryPage.proposal.targetVault") : "",
-	]
-		.filter(Boolean)
-		.join(" / ");
-}
-
-function resolveProjectCwd(proposal: PendingMemoryProposal, cwd: string | null | undefined): string | null {
-	const candidate = proposal.cwd?.trim() || cwd?.trim() || null;
-	if (!candidate || isDailyCwd(candidate)) return null;
-	return candidate;
-}
-
-function buildDescription(title: string, body: string): string {
-	const firstLine = body
-		.split(/\r?\n/u)
-		.map((line) => line.replace(/^(?:[-*•]|\d+[.)])\s+/u, "").trim())
-		.find(Boolean);
-	const raw = (firstLine || title).replaceAll(/\s+/g, " ").trim();
-	return raw.length > 140 ? `${raw.slice(0, 139).trimEnd()}…` : raw;
-}
-
-async function verifyPersistedReadback(
-	targetLayer: TargetLayer,
-	targetCwd: string | null,
-	file: string,
-	t: ReturnType<typeof useT>,
-): Promise<void> {
-	const pi = getPi();
-	if (typeof pi.memoryEntries !== "function") return;
-	const entries = await pi.memoryEntries(targetCwd);
-	const found =
-		targetLayer === "project"
-			? entries.projectAvailable === true &&
-				Boolean(entries.project?.some((entry) => entry.ref.kind === "file" && entry.ref.file === file))
-			: entries.global.some((entry) => entry.ref.kind === "file" && entry.ref.file === file);
-	if (!found) throw new Error(t("memoryPage.proposal.readbackFailed", { file }));
-}
-
-async function persistAcceptedProposal(
-	proposal: PendingMemoryProposal,
-	targetLayer: TargetLayer,
-	projectCwd: string | null,
-	t: ReturnType<typeof useT>,
-): Promise<PersistedReceipt> {
-	const pi = getPi();
-	if (typeof pi.memoryCreate !== "function") {
-		throw new Error(t("memoryPage.proposal.unavailableError"));
-	}
-	const targetCwd = targetLayer === "project" ? projectCwd : null;
-	if (targetLayer === "project" && !targetCwd) {
-		throw new Error(t("memoryPage.errors.project-layer-unavailable"));
-	}
-	const shortId = proposal.traceId.slice(0, 8);
-	const title = proposal.suggestedTitle?.trim() || t("memoryPage.proposal.noteTitle", { id: shortId });
-	const body =
-		proposal.suggestedContent?.trim() ||
-		t("memoryPage.proposal.noteBody", {
-			session: proposal.sessionId || "-",
-			targets: formatTargets(proposal, t),
-		});
-	const created = await pi.memoryCreate(targetCwd, {
-		layer: targetLayer,
-		kind: "file",
-		type: targetLayer === "project" ? "project" : "user",
-		title,
-		description: buildDescription(title, body),
-		body,
-		claim: "judgment",
-		...(proposal.sessionId ? { sources: [{ kind: "note", ref: `session:${proposal.sessionId}` }] } : {}),
-	});
-	if (created.ref.kind !== "file" || created.ref.layer !== targetLayer || !created.ref.file.trim()) {
-		throw new Error(t("memoryPage.proposal.readbackFailed", { file: "-" }));
-	}
-	await verifyPersistedReadback(targetLayer, targetCwd, created.ref.file, t);
-	return { layer: targetLayer, file: created.ref.file };
-}
-
-function usePendingMemoryProposals(cwd?: string | null, onAccepted?: () => void | Promise<void>) {
-	const t = useT();
-	const [proposals, setProposals] = useState<readonly PendingMemoryProposal[]>([]);
-	const [busy, setBusy] = useState<{ traceId: string; target?: TargetLayer } | null>(null);
-	const busyRef = useRef(false);
-	const persistedRef = useRef(new Map<string, PersistedReceipt>());
-	const mountedRef = useRef(true);
-
-	const loadProposals = useCallback(async () => {
-		const pi = getPi();
-		if (typeof pi.listPendingMemoryProposals !== "function") return;
-		const items = await pi.listPendingMemoryProposals().catch(() => []);
-		if (mountedRef.current) setProposals(items);
-	}, []);
-
-	useEffect(() => {
-		mountedRef.current = true;
-		void loadProposals();
-		return () => {
-			mountedRef.current = false;
-		};
-	}, [loadProposals]);
-
-	const resolve = async (
-		proposal: PendingMemoryProposal,
-		action: "accepted" | "rejected",
-		targetLayer?: TargetLayer,
-	) => {
-		if (busyRef.current) return;
-		busyRef.current = true;
-		setBusy({ traceId: proposal.traceId, target: targetLayer });
-		try {
-			const pi = getPi();
-			let saved = persistedRef.current.get(proposal.traceId);
-			if (action === "accepted" && !saved) {
-				const layer = targetLayer ?? "global";
-				saved = await persistAcceptedProposal(proposal, layer, resolveProjectCwd(proposal, cwd), t);
-				persistedRef.current.set(proposal.traceId, saved);
-			}
-			if (typeof pi.resolveDecisionOutcome === "function") {
-				await pi.resolveDecisionOutcome({
-					question: "memory-write-gate.v1",
-					traceId: proposal.traceId,
-					userAction: action,
-				});
-			}
-			persistedRef.current.delete(proposal.traceId);
-			if (mountedRef.current) {
-				setProposals((prev) => prev.filter((item) => item.traceId !== proposal.traceId));
-			}
-			notifyProposalsChanged();
-			if (action === "accepted" && saved) {
-				pushToast(
-					"info",
-					saved.layer === "project"
-						? "memoryPage.proposal.acceptedProjectToast"
-						: "memoryPage.proposal.acceptedGlobalToast",
-					saved.file,
-				);
-				await onAccepted?.();
-			} else {
-				pushToast("info", "memoryPage.proposal.rejectedToast");
-			}
-		} catch (err) {
-			pushToast("error", "memoryPage.errors.unknown", err instanceof Error ? err.message : String(err));
-		} finally {
-			busyRef.current = false;
-			if (mountedRef.current) setBusy(null);
-		}
-	};
-
-	const visible = cwd ? proposals.filter((p) => !p.cwd || p.cwd === cwd) : proposals;
-	return { visible, busy, resolve };
-}
-
-function resolveProposalSource(
-	proposal: PendingMemoryProposal,
-	sessionName: string | undefined,
-	t: ReturnType<typeof useT>,
-): string | null {
-	if (sessionName?.trim()) return t("memoryPage.v2.memory.proposalFromSession", { name: sessionName.trim() });
-	const dirName = proposal.cwd
-		.replace(/[\\/]+$/u, "")
-		.split(/[\\/]/u)
-		.at(-1);
-	if (dirName) return t("memoryPage.v2.memory.proposalFromProject", { name: dirName });
-	return null;
-}
+export { usePendingProposalCount };
 
 function ProposalActions({
 	shortId,
@@ -195,6 +24,7 @@ function ProposalActions({
 	busyTarget,
 	disabled,
 	compact,
+	onOpen,
 	onAccept,
 	onReject,
 }: {
@@ -203,18 +33,32 @@ function ProposalActions({
 	busyTarget?: TargetLayer;
 	disabled: boolean;
 	compact: boolean;
+	onOpen: () => void;
 	onAccept: (layer: TargetLayer) => void;
 	onReject: () => void;
 }) {
 	const t = useT();
 	const btnSize = compact ? "xs" : "sm";
+	const stop = (fn: () => void) => (e: MouseEvent) => {
+		e.stopPropagation();
+		fn();
+	};
 	return (
 		<div className="v2-mem-proposal-actions">
 			<V2Button
 				variant="ghost"
+				size="xs"
+				disabled={disabled}
+				onClick={stop(onOpen)}
+				data-testid={`memory-proposal-detail-${shortId}`}
+			>
+				{t("memoryPage.proposal.viewDetail")}
+			</V2Button>
+			<V2Button
+				variant="ghost"
 				size={btnSize}
 				disabled={disabled}
-				onClick={onReject}
+				onClick={stop(onReject)}
 				data-testid={`memory-proposal-reject-${shortId}`}
 			>
 				{t("memoryPage.proposal.reject")}
@@ -223,7 +67,7 @@ function ProposalActions({
 				variant={hasProject ? "secondary" : "primary"}
 				size={btnSize}
 				disabled={disabled}
-				onClick={() => onAccept("global")}
+				onClick={stop(() => onAccept("global"))}
 				data-testid={`memory-proposal-accept-global-${shortId}`}
 			>
 				{busyTarget === "global" ? t("memoryPage.proposal.accepting") : t("memoryPage.proposal.acceptGlobal")}
@@ -233,7 +77,7 @@ function ProposalActions({
 					variant="primary"
 					size={btnSize}
 					disabled={disabled}
-					onClick={() => onAccept("project")}
+					onClick={stop(() => onAccept("project"))}
 					data-testid={`memory-proposal-accept-project-${shortId}`}
 				>
 					{busyTarget === "project"
@@ -252,6 +96,7 @@ function ProposalItem({
 	busyTarget,
 	disabled,
 	compact,
+	onOpen,
 	onAccept,
 	onReject,
 }: {
@@ -261,6 +106,7 @@ function ProposalItem({
 	busyTarget?: TargetLayer;
 	disabled: boolean;
 	compact: boolean;
+	onOpen: () => void;
 	onAccept: (layer: TargetLayer) => void;
 	onReject: () => void;
 }) {
@@ -291,66 +137,50 @@ function ProposalItem({
 					busyTarget={busyTarget}
 					disabled={disabled}
 					compact={compact}
+					onOpen={onOpen}
 					onAccept={onAccept}
 					onReject={onReject}
 				/>
 			}
 		>
-			{(suggestedTitle || suggestedContent) && (
-				<div className="v2-mem-proposal-draft">
-					{suggestedTitle && (
-						<div className="v2-mem-proposal-title" data-testid={`memory-proposal-title-${shortId}`}>
-							{suggestedTitle}
-						</div>
-					)}
-					{suggestedContent && (
-						<p className="v2-mem-proposal-preview" data-testid={`memory-proposal-preview-${shortId}`}>
-							{suggestedContent}
-						</p>
-					)}
-				</div>
-			)}
-			<div className="v2-mem-proposal-meta" title={proposal.traceId}>
-				<span className="v2-mem-proposal-source">
-					{sourceLabel ? `${sourceLabel} · ` : ""}
-					{t("memoryPage.proposal.targets", { targets })}
+			<button
+				type="button"
+				className="v2-mem-proposal-body-trigger"
+				data-testid={`memory-proposal-open-${shortId}`}
+				aria-label={suggestedTitle || t("memoryPage.proposal.viewDetail")}
+				onClick={onOpen}
+			>
+				{(suggestedTitle || suggestedContent) && (
+					<span className="v2-mem-proposal-draft">
+						{suggestedTitle && (
+							<span className="v2-mem-proposal-title" data-testid={`memory-proposal-title-${shortId}`}>
+								{suggestedTitle}
+							</span>
+						)}
+						{suggestedContent && (
+							<span className="v2-mem-proposal-preview" data-testid={`memory-proposal-preview-${shortId}`}>
+								{suggestedContent}
+							</span>
+						)}
+					</span>
+				)}
+				<span className="v2-mem-proposal-meta" title={proposal.traceId}>
+					<span className="v2-mem-proposal-source">
+						{sourceLabel ? `${sourceLabel} · ` : ""}
+						{t("memoryPage.proposal.targets", { targets })}
+					</span>
+					<MetaTag className="v2-mem-proposal-trace" title={proposal.traceId}>
+						{t("memoryPage.v2.memory.proposalTrace", { id: shortId })}
+					</MetaTag>
 				</span>
-				<MetaTag className="v2-mem-proposal-trace" title={proposal.traceId}>
-					{t("memoryPage.v2.memory.proposalTrace", { id: shortId })}
-				</MetaTag>
-			</div>
+			</button>
 		</InlineBanner>
 	);
 }
 
-/** 轻量读取待确认提案数量（供右栏收起态角标快捷展开使用）。 */
-export function usePendingProposalCount(cwd?: string | null): number {
-	const [count, setCount] = useState(0);
-	useEffect(() => {
-		let live = true;
-		const pi = getPi();
-		if (typeof pi.listPendingMemoryProposals !== "function") return undefined;
-		const refresh = () => {
-			void pi
-				.listPendingMemoryProposals()
-				.then(
-					(items) => live && setCount((cwd ? items.filter((p) => !p.cwd || p.cwd === cwd) : items).length),
-				)
-				.catch(() => live && setCount(0));
-		};
-		refresh();
-		window.addEventListener(PROPOSALS_CHANGED_EVENT, refresh);
-		return () => {
-			live = false;
-			window.removeEventListener(PROPOSALS_CHANGED_EVENT, refresh);
-		};
-	}, [cwd]);
-	return count;
-}
-
 /**
- * Jev 记忆沉淀待确认提案横幅（复用 InlineBanner / V2Button 8px / MetaTag）。
- * 直达「采纳到项目 / 采纳到全局」写入正式文件记忆（kind: "file"）并强制写后回读核验，通过后才回填 accepted 金标。
+ * Jev 记忆沉淀待确认提案横幅（复用 InlineBanner / V2Button 8px / MetaTag / EditorialModal）。
+ * 支持点击展开完整详情与编辑微调，直达「采纳到项目 / 采纳到全局」写入正式文件记忆并强制写后回读核验。
  */
 export function MemoryProposalBanner({
 	cwd,
@@ -365,30 +195,60 @@ export function MemoryProposalBanner({
 }) {
 	const { visible, busy, resolve } = usePendingMemoryProposals(cwd, onAccepted);
 	const sessions = useSessionsStore((s) => s.sessions);
+	const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
 	useLayoutEffect(() => {
 		onCountChange?.(visible.length);
 	}, [visible.length, onCountChange]);
 	if (visible.length === 0) return null;
 	const nameById = new Map(sessions.map((s) => [s.sessionId, s.name]));
+	const selectedProposal = selectedTraceId
+		? (visible.find((item) => item.traceId === selectedTraceId) ?? null)
+		: null;
+
+	const handleModalAccept = async (layer: TargetLayer, overrides: ProposalOverrides) => {
+		if (!selectedProposal) return;
+		const ok = await resolve(selectedProposal, "accepted", layer, overrides);
+		if (ok) setSelectedTraceId(null);
+	};
+
+	const handleModalReject = async () => {
+		if (!selectedProposal) return;
+		const ok = await resolve(selectedProposal, "rejected");
+		if (ok) setSelectedTraceId(null);
+	};
+
 	return (
-		<div
-			className="v2-mem-proposal-list"
-			data-compact={compact ? "true" : undefined}
-			data-testid="memory-proposal-list"
-		>
-			{visible.map((proposal) => (
-				<ProposalItem
-					key={proposal.traceId}
-					proposal={proposal}
-					projectCwd={resolveProjectCwd(proposal, cwd)}
-					sessionName={nameById.get(proposal.sessionId)}
-					busyTarget={busy?.traceId === proposal.traceId ? busy.target : undefined}
-					disabled={busy !== null}
-					compact={compact}
-					onAccept={(layer) => void resolve(proposal, "accepted", layer)}
-					onReject={() => void resolve(proposal, "rejected")}
-				/>
-			))}
-		</div>
+		<>
+			<div
+				className="v2-mem-proposal-list"
+				data-compact={compact ? "true" : undefined}
+				data-testid="memory-proposal-list"
+			>
+				{visible.map((proposal) => (
+					<ProposalItem
+						key={proposal.traceId}
+						proposal={proposal}
+						projectCwd={resolveProjectCwd(proposal, cwd)}
+						sessionName={nameById.get(proposal.sessionId)}
+						busyTarget={busy?.traceId === proposal.traceId ? busy.target : undefined}
+						disabled={busy !== null}
+						compact={compact}
+						onOpen={() => setSelectedTraceId(proposal.traceId)}
+						onAccept={(layer) => void resolve(proposal, "accepted", layer)}
+						onReject={() => void resolve(proposal, "rejected")}
+					/>
+				))}
+			</div>
+			<ProposalDetailModal
+				proposal={selectedProposal}
+				projectCwd={selectedProposal ? resolveProjectCwd(selectedProposal, cwd) : null}
+				sessionName={selectedProposal ? nameById.get(selectedProposal.sessionId) : undefined}
+				busyTarget={selectedProposal && busy?.traceId === selectedProposal.traceId ? busy.target : undefined}
+				disabled={busy !== null}
+				onClose={() => setSelectedTraceId(null)}
+				onAccept={(layer, overrides) => void handleModalAccept(layer, overrides)}
+				onReject={() => void handleModalReject()}
+			/>
+		</>
 	);
 }

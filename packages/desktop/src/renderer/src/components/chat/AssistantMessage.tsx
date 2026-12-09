@@ -20,6 +20,7 @@ export function AssistantMessage({
 	tools,
 	streaming,
 	metaInGroup = false,
+	showHeader = true,
 	turnTiming,
 	turnStepCount,
 	turnArtifactCount = 0,
@@ -30,6 +31,8 @@ export function AssistantMessage({
 	streaming?: boolean;
 	/** 思考/工具已并入上方合并组（MessageList 合并模式），不再自行包裹 */
 	metaInGroup?: boolean;
+	/** 是否渲染助手头（Bot 头像/模型/步数）与运行汇总；同轮后续续写段落传 false 避免重复头像 */
+	showHeader?: boolean;
 	/** Real turn timing derived from transcript boundaries. */
 	turnTiming?: TurnTiming;
 	/** Total tool steps observed in this turn, including tools rendered in a neighbouring meta group. */
@@ -64,31 +67,35 @@ export function AssistantMessage({
 	const studyPlans = extractStudyPlansFromTools(tools);
 	return (
 		<div className="flex flex-col gap-2">
-			<div
-				className="flex items-center justify-between gap-2 text-[12px] text-ink-faint"
-				data-testid="assistant-header"
-			>
-				<div className="flex min-w-0 items-center gap-2">
-					{displayBot ? (
-						<BotAvatar kind={resolveBotAvatar(displayBot.avatar, displayBot.name)} size={24} />
-					) : (
-						<span
-							className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink text-[10px] text-on-ink"
-							aria-hidden="true"
-						>
-							✦
+			{showHeader && (
+				<div
+					className="flex items-center justify-between gap-2 text-[12px] text-ink-faint"
+					data-testid="assistant-header"
+				>
+					<div className="flex min-w-0 items-center gap-2">
+						{displayBot ? (
+							<BotAvatar kind={resolveBotAvatar(displayBot.avatar, displayBot.name)} size={24} />
+						) : (
+							<span
+								className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink text-[10px] text-on-ink"
+								aria-hidden="true"
+							>
+								✦
+							</span>
+						)}
+						<span className="truncate font-semibold text-ink">{botLabel}</span>
+						{modelLabel && (
+							<span className="truncate font-mono text-[11px] text-ink-faint">{modelLabel}</span>
+						)}
+					</div>
+					{(steps > 0 || turnArtifactCount > 0) && (
+						<span className="shrink-0 font-mono text-[11px] text-ink-faint tabular-nums">
+							{t("message.v2.headerMeta", { steps, artifacts: turnArtifactCount })}
 						</span>
 					)}
-					<span className="truncate font-semibold text-ink">{botLabel}</span>
-					{modelLabel && <span className="truncate font-mono text-[11px] text-ink-faint">{modelLabel}</span>}
 				</div>
-				{(steps > 0 || turnArtifactCount > 0) && (
-					<span className="shrink-0 font-mono text-[11px] text-ink-faint tabular-nums">
-						{t("message.v2.headerMeta", { steps, artifacts: turnArtifactCount })}
-					</span>
-				)}
-			</div>
-			{(turnTiming || tools.length > 0 || thinking) && (
+			)}
+			{showHeader && (turnTiming || tools.length > 0 || thinking) && (
 				<div className="assistant-run-summary" data-testid="assistant-run-summary">
 					<span className="tabular-nums">{runSummary}</span>
 				</div>

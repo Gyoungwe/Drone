@@ -2,7 +2,7 @@ import type { DeliveredFile, ProcessSegment, UIMessage } from "@drone/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { MessageList } from "../../components/chat/MessageList";
-import { useI18nStore, useT } from "../../i18n";
+import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { basenameOf as baseName } from "../../lib/format";
 import { useBotsStore } from "../../stores/bots";
@@ -14,9 +14,7 @@ import { BiosafetyFallbackBanner, detectBiosafetyFallback } from "../conversatio
 import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
-import { SessionMeadow } from "../conversation/SessionMeadow";
 import { PreviewPaneHeader, SidePaneContent } from "../conversation/SidePane";
-import { meadowLabels } from "../conversation/step-text";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
 import { V2TurnFooter } from "../conversation/V2TurnFooter";
 import { WithheldNote } from "../conversation/WithheldNote";
@@ -245,11 +243,6 @@ export function ConversationBlock() {
 				<div className="v2-convo-foot">
 					<SteeringBubble items={pendingMessages} />
 					<ResearchComposer submitLabel={t("composer.send")} />
-					<SessionMeadow
-						progress={showPreparingHint ? 0.15 : (run?.progress ?? (state === "running" ? 0.15 : 1))}
-						state={state}
-						labels={meadowLabels(run, t, useI18nStore.getState().language)}
-					/>
 				</div>
 			</div>
 		</WorkbenchShell>

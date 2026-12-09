@@ -143,10 +143,6 @@ dialog.v2-onboarding {
 }
 
 @media (max-height: 720px) {
-	.v2-session-meadow {
-		display: none;
-	}
-
 	.v2-convo-foot {
 		padding-block: var(--space-1) var(--space-2);
 	}

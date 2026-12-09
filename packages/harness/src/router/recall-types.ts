@@ -85,6 +85,8 @@ export interface TurnRecallTrace {
 	readonly injectedCandidates: readonly RecallCandidateItem[];
 	readonly rerankCandidateSlots?: Readonly<Record<string, string>>;
 	readonly userPrompt: string;
+	/** Higher-budget scrubbed user prompt reserved for post-turn memory proposal summarization. */
+	readonly proposalUserPrompt?: string;
 }
 
 export interface PreTurnRecallResult {

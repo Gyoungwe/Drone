@@ -111,15 +111,18 @@ function matchesModelGroup(groupName: string, modelId: string): boolean {
 
 /**
  * 从 Provider 的全部分组中选择用于底边栏紧凑摘要的 5h / 7d 桶：
- * 若当前会话模型命中某分组则优先该组，否则取最紧（已用 % 最高）的分组。
+ * 仅当当前模型归属该 Provider（或未提供 currentProviderId 以兼容旧调用）且命中某分组时优先该组，
+ * 否则取最紧（已用 % 最高）的分组。
  */
 export function selectSummaryBuckets(
 	provider: SubscriptionQuotaProvider,
 	currentModelId?: string | null,
+	currentProviderId?: string | null,
 ): SummaryBuckets | null {
 	if (provider.groups.length === 0) return null;
 	let chosen: SubscriptionQuotaGroup | undefined;
-	if (currentModelId) {
+	const providerMatches = currentProviderId == null || currentProviderId === provider.providerId;
+	if (currentModelId && providerMatches) {
 		chosen = provider.groups.find((group) => matchesModelGroup(group.name, currentModelId));
 	}
 	if (!chosen) {

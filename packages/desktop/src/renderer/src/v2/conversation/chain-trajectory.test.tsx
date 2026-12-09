@@ -1,23 +1,40 @@
 // @vitest-environment jsdom
 import type { HandoffRecord } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+const getHandoffMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 
 vi.mock("../../api", () => ({
 	getPi: () => ({
-		getHandoff: vi.fn().mockResolvedValue(null),
+		getHandoff: getHandoffMock,
 		onHandoffChanged: vi.fn(() => () => undefined),
 		peekSubagentMessages: vi.fn().mockResolvedValue([]),
 	}),
 }));
 
+import { HandoffCard } from "../../components/bots/HandoffCard";
 import { HandoffReportBlock } from "../../components/bots/HandoffReport";
+import { initI18n } from "../../i18n";
+import { BotChainInspectorModal } from "./BotChainInspectorModal";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
-import { extractChainNodes, groupChainNodesByBot, orderChainNodes } from "./chain-trajectory";
+import {
+	extractChainNodes,
+	extractTaskFromSubagentArgs,
+	groupChainNodesByBot,
+	orderChainNodes,
+} from "./chain-trajectory";
 import { type ProcessStep, summarizeSubagentOutput } from "./process-model";
 import { SubagentRunsStrip } from "./SubagentRunPreview";
 
-afterEach(() => cleanup());
+beforeAll(async () => {
+	await initI18n();
+});
+
+afterEach(() => {
+	getHandoffMock.mockResolvedValue(null);
+	cleanup();
+});
 
 const SAMPLE_STEPS: ProcessStep[] = [
 	{
@@ -262,5 +279,100 @@ describe("HandoffReport & cyclic chain ordering", () => {
 		]);
 		expect(ordered.map((n) => n.runId).sort()).toEqual(["a", "b", "orphan"]);
 		expect(ordered.find((n) => n.runId === "orphan")?.depth).toBe(0);
+	});
+});
+
+describe("T917 subagent task backfill & HandoffCard brief skipping", () => {
+	it("backfills ChainNode.task from subagent args (task / brief / brief.goal / tasks[i]) when details omit task", () => {
+		expect(extractTaskFromSubagentArgs('{"bot":"review","task":"核对全部图表与统计表"}')).toBe(
+			"核对全部图表与统计表",
+		);
+		expect(extractTaskFromSubagentArgs('{"bot":"review","brief":"简报字符串任务"}')).toBe("简报字符串任务");
+		expect(extractTaskFromSubagentArgs('{"bot":"review","brief":{"goal":"对象目标任务"}}')).toBe(
+			"对象目标任务",
+		);
+		expect(
+			extractTaskFromSubagentArgs(
+				'{"tasks":[{"agent":"analysis","task":"任务一"},{"agent":"review","brief":{"goal":"任务二"}}]}',
+				1,
+			),
+		).toBe("任务二");
+
+		const nodes = extractChainNodes([
+			{
+				id: "s-review",
+				kind: "bot",
+				verb: "bot",
+				tool: "subagent",
+				target: "review",
+				status: "done",
+				detail: JSON.stringify({
+					bot: "review",
+					brief: "复核简报",
+					task: "请逐项核验结果目录中的 4 份文件是否一致",
+				}),
+				output: "复核通过",
+				details: {
+					v: 1,
+					runId: "r-review-1",
+					rootRunId: "r-review-1",
+					from: "main",
+					to: "review",
+					depth: 1,
+					round: 1,
+					status: "completed",
+					verdict: "pass",
+					handoffId: "h-review-1",
+				},
+			},
+		]);
+		expect(nodes).toHaveLength(1);
+		expect(nodes[0]?.task).toBe("请逐项核验结果目录中的 4 份文件是否一致");
+	});
+});
+
+describe("T917 HandoffCard & BotChainInspectorModal fallbacks", () => {
+	it("skips empty brief sections in HandoffCard when only goal is present", () => {
+		const minimal: HandoffRecord = {
+			...SAMPLE_HANDOFF,
+			brief: {
+				goal: "仅包含核心目标的任务书",
+				scope: "",
+				acceptance: "",
+				verification: "",
+				deliverables: "",
+			},
+		};
+		const { container } = render(
+			<HandoffCard handoff={{ state: "ready", record: minimal }} running={false} />,
+		);
+		expect(container.querySelectorAll("dl > div")).toHaveLength(1);
+		expect(container.textContent).toContain("仅包含核心目标的任务书");
+	});
+
+	it("falls back to handoff task in BotChainInspectorModal when node.task is missing", async () => {
+		getHandoffMock.mockResolvedValueOnce({
+			...SAMPLE_HANDOFF,
+			handoffId: "h-fallback",
+			task: "从交接记录回退的派发任务说明",
+		});
+		const node = {
+			id: "r-fb",
+			runId: "r-fb",
+			from: "main",
+			to: "review",
+			status: "done" as const,
+			verdict: "pass" as const,
+			handoffId: "h-fallback",
+			depth: 0,
+		};
+		render(
+			<BotChainInspectorModal
+				groups={[{ botId: "review", count: 1, latest: node, nodes: [node] }]}
+				initialBotId="review"
+				onClose={() => undefined}
+			/>,
+		);
+		expect(await screen.findByText("从交接记录回退的派发任务说明")).toBeTruthy();
 	});
 });

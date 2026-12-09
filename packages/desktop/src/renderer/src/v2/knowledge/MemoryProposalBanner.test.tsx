@@ -227,3 +227,94 @@ describe("MemoryProposalBanner compact, daily space & isolated classes", () => {
 		);
 	});
 });
+
+describe("MemoryProposalBanner detail modal preview & edit", () => {
+	it("opens detail modal on card click or Enter key and renders full Markdown content", async () => {
+		const fullBody = [
+			"### 核心结论",
+			"- 所有 ATAC-seq 文库要求 FRiP >= 0.25 且 TSS enrichment >= 6。",
+			"- 低于阈值的样本需在 QC 报告中标红并复测。",
+		].join("\n");
+		pi.listPendingMemoryProposals.mockResolvedValue([
+			{
+				sessionId: "sess-1",
+				cwd: "/work/rna",
+				traceId: "memdet01-detail-modal",
+				worthMemory: true,
+				worthVault: true,
+				createdAt: 1_700_000_000_400,
+				suggestedTitle: "ATAC-seq QC 硬性门槛",
+				suggestedContent: fullBody,
+			},
+		]);
+		render(<MemoryProposalBanner cwd="/work/rna" compact />);
+
+		const trigger = await screen.findByTestId("memory-proposal-open-memdet01");
+		expect(trigger.tagName).toBe("BUTTON");
+		fireEvent.click(trigger);
+
+		const modal = await screen.findByTestId("memory-proposal-detail-modal-memdet01");
+		expect(modal).toBeTruthy();
+		expect(screen.getByTestId("memory-proposal-detail-title").textContent).toBe("ATAC-seq QC 硬性门槛");
+		expect(screen.getByTestId("memory-proposal-detail-preview").textContent).toContain("TSS enrichment >= 6");
+	});
+});
+
+describe("MemoryProposalBanner detail modal edit & dismiss", () => {
+	it("allows editing title and body in modal before accepting to project memory with readback", async () => {
+		pi.listPendingMemoryProposals.mockResolvedValue(PROPOSALS.slice(1));
+		const onAccepted = vi.fn();
+		render(<MemoryProposalBanner cwd="/work/rna" onAccepted={onAccepted} />);
+
+		fireEvent.click(await screen.findByTestId("memory-proposal-detail-memrej02"));
+		expect(await screen.findByTestId("memory-proposal-detail-modal-memrej02")).toBeTruthy();
+
+		// jsdom 不实现 showModal 的 Top Layer 可访问树：用 hidden 查找；文案按当前语言（en/zh）匹配
+		fireEvent.click(screen.getByRole("button", { name: /^(Edit|编辑)$/u, hidden: true }));
+		fireEvent.change(screen.getByTestId("memory-proposal-edit-title"), {
+			target: { value: "修订后的基因注释规范" },
+		});
+		fireEvent.change(screen.getByTestId("memory-proposal-edit-content"), {
+			target: { value: "- 优先使用 GENCODE v45 注释\n- 保留外显子级计数用于剪接分析" },
+		});
+		fireEvent.click(screen.getByTestId("memory-proposal-detail-accept-project-memrej02"));
+
+		await waitFor(() =>
+			expect(pi.memoryCreate).toHaveBeenCalledWith(
+				"/work/rna",
+				expect.objectContaining({
+					layer: "project",
+					kind: "file",
+					title: "修订后的基因注释规范",
+					body: "- 优先使用 GENCODE v45 注释\n- 保留外显子级计数用于剪接分析",
+				}),
+			),
+		);
+		expect(pi.memoryEntries).toHaveBeenCalledWith("/work/rna");
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+			question: "memory-write-gate.v1",
+			traceId: "memrej02-proposal-2",
+			userAction: "accepted",
+		});
+		expect(onAccepted).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(screen.queryByTestId("memory-proposal-detail-modal-memrej02")).toBeNull());
+	});
+
+	it("dismisses proposal from detail modal, closes modal, and updates pending count", async () => {
+		let remaining = PROPOSALS.slice(1);
+		pi.listPendingMemoryProposals.mockImplementation(async () => remaining);
+		pi.resolveDecisionOutcome.mockImplementation(async () => {
+			remaining = [];
+			return { recorded: true };
+		});
+		render(<ProposalCounterProbe cwd="/work/rna" />);
+
+		await waitFor(() => expect(screen.getByTestId("proposal-count-probe").textContent).toBe("1"));
+		fireEvent.click(await screen.findByTestId("memory-proposal-open-memrej02"));
+		fireEvent.click(await screen.findByTestId("memory-proposal-detail-reject-memrej02"));
+
+		await waitFor(() => expect(screen.getByTestId("proposal-count-probe").textContent).toBe("0"));
+		expect(screen.queryByTestId("memory-proposal-detail-modal-memrej02")).toBeNull();
+		expect(pi.memoryCreate).not.toHaveBeenCalled();
+	});
+});

@@ -9,24 +9,25 @@ import {
 	type TurnTiming,
 	type UsageDisplayTotal,
 } from "@drone/shared";
-import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { V2Button } from "../../v2/primitives";
 import type { ConfirmTrash } from "../ui/file-menu";
 import { ModelWaitNote } from "./ModelWaitNote";
-import { buildTurnTimingByMessageId, renderChatRow } from "./message-row-renderer";
-import { shouldDeferRowRendering } from "./message-window";
+import {
+	buildTurnTimingByMessageId,
+	collectFirstAssistantRowKeys,
+	renderChatRow,
+} from "./message-row-renderer";
+import { chatScrollerClassName, shouldDeferRowRendering } from "./message-window";
 import { RetryNote } from "./RetryNote";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { SessionMinimap } from "./SessionMinimap";
-import { observeResize } from "./shared-resize-observer";
 import { deriveTurnDisplayMeta } from "./turn-meta";
+import { useMessageFollow } from "./use-message-follow";
 import { useMessageWindow } from "./use-message-window";
-
-/** 距底 ≤ 此值视为「在底部」，自动恢复跟随 */
-const BOTTOM_THRESHOLD = 48;
 
 /**
  * 中央消息流：最大宽度随 --v2-convo-max-w（760px–1040px 流体容器自适应）居中。
@@ -74,88 +75,23 @@ export function MessageList({
 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
-	/** 跟随状态的 ref 镜像：ResizeObserver / scroll 回调里读最新值 */
-	const followingRef = useRef(true);
-	const [following, setFollowing] = useState(true);
-	const lastScrollTopRef = useRef(0);
-	const lastScrollHeightRef = useRef(0);
-
-	const updateFollowing = useCallback((value: boolean) => {
-		followingRef.current = value;
-		setFollowing(value);
-	}, []);
-
-	const pinToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
-		const el = scrollRef.current;
-		if (el) {
-			el.scrollTo({ top: el.scrollHeight, behavior });
-			// Layout clamping/programmatic scrolling is not an upward user gesture.
-			lastScrollTopRef.current = el.scrollTop;
-			lastScrollHeightRef.current = el.scrollHeight;
-		}
-	}, []);
-
-	// 尺寸变化（流式追加、图片加载、窗口缩放）→ 经单一共享 ResizeObserver 保持贴底
-	useEffect(() => {
-		const scroll = scrollRef.current;
-		const content = contentRef.current;
-		if (!scroll || !content) return;
-		const onResize = () => {
-			if (followingRef.current) pinToBottom();
-		};
-		const unobserveContent = observeResize(content, onResize);
-		const unobserveScroll = observeResize(scroll, onResize);
-		return () => {
-			unobserveContent();
-			unobserveScroll();
-		};
-	}, [pinToBottom]);
-
-	// Find the latest user even when React batches it with the first assistant update.
 	const lastUserMessageId = transcript.messages.findLast((message) => message.kind === "user")?.id;
-	useEffect(() => {
-		if (!lastUserMessageId) return;
-		updateFollowing(true);
-		pinToBottom();
-	}, [lastUserMessageId, pinToBottom, updateFollowing]);
-
-	// 切换会话 → 回到底部并恢复跟随
-	// biome-ignore lint/correctness/useExhaustiveDependencies: activeSessionId 是刻意的重跑触发器（切换会话时重新贴底）
-	useEffect(() => {
-		updateFollowing(true);
-		pinToBottom();
-	}, [activeSessionId, pinToBottom, updateFollowing]);
-
-	// Settle after the final answer replaces streaming content. ResizeObserver keeps
-	// following later Markdown/image layout; an intentional scroll-up stays untouched.
-	useEffect(() => {
-		if (transcript.agentActive || !transcript.runEndedAt) return;
-		const frame = requestAnimationFrame(() => {
-			if (followingRef.current) pinToBottom();
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [transcript.agentActive, transcript.runEndedAt, pinToBottom]);
-
-	// 仅「向上滚动」脱离跟随（程序性向下贴底/平滑回底不中断跟随）；到达底部恢复。
-	// 压缩/消息重建会让内容变矮、浏览器把 scrollTop 往下钳——高度收缩导致的 top 下降
-	// 不是用户意图，不释放跟随（否则每次 compaction 后跟随静默死亡）；RO 会随即重新贴底。
-	const handleScroll = () => {
-		const el = scrollRef.current;
-		if (!el) return;
-		const heightShrank = el.scrollHeight < lastScrollHeightRef.current;
-		const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD;
-		if (atBottom) updateFollowing(true);
-		else if (el.scrollTop < lastScrollTopRef.current && !heightShrank) updateFollowing(false);
-		lastScrollTopRef.current = el.scrollTop;
-		lastScrollHeightRef.current = el.scrollHeight;
-	};
-
-	// 展开/折叠任何折叠组（details summary）→ 释放底部跟随：否则贴底 RO 会在高度动画期间
-	// 持续拉回底部，出现「Worked 上移 + 内容下展」两边同动的不稳定感。释放后视口钉在点击处、
-	// 新内容向下展开，与「向上滚动脱离」同一语义（滚回底部即恢复跟随）
-	const handleSummaryToggle = (e: MouseEvent) => {
-		if (e.target instanceof Element && e.target.closest("summary")) updateFollowing(false);
-	};
+	const {
+		following,
+		followingRef,
+		updateFollowing,
+		pinToBottom,
+		syncScrollRefs,
+		handleScroll,
+		handleSummaryToggle,
+	} = useMessageFollow({
+		activeSessionId,
+		lastUserMessageId,
+		agentActive: transcript.agentActive,
+		runEndedAt: transcript.runEndedAt,
+		scrollRef,
+		contentRef,
+	});
 
 	// 轮次数据：文件变更 + 计时。进场动画只给「本会话查看期间新出现的最后一轮」播：基线在切会话/
 	// 历史重建时对齐，不随渲染更新（防 turn_end 紧随的二次渲染摘掉动画类）；行定位/上提规则全部在
@@ -190,6 +126,11 @@ export function MessageList({
 		[transcript, activeSessionId, turnTimings, enteringTurn],
 	);
 
+	const firstAssistantRowKeys = useMemo(
+		() => collectFirstAssistantRowKeys(rows, renderMessage),
+		[rows, renderMessage],
+	);
+
 	const rowRenderCtx = {
 		activeSessionId,
 		showCopyAction,
@@ -199,15 +140,12 @@ export function MessageList({
 		turnTimings,
 		turnTimingByMessageId,
 		turnMetaByIndex,
+		firstAssistantRowKeys,
 		renderMessage,
 		renderDeliveries,
 		renderTurnFooter,
 	};
 	const grouped = useMemo(() => groupProcessRows(rows), [rows]);
-	const syncScrollRefs = useCallback((scrollTop: number, scrollHeight: number) => {
-		lastScrollTopRef.current = scrollTop;
-		lastScrollHeightRef.current = scrollHeight;
-	}, []);
 	const releaseFollow = useCallback(() => updateFollowing(false), [updateFollowing]);
 	const {
 		visibleRows,
@@ -222,6 +160,7 @@ export function MessageList({
 		sessionId: activeSessionId,
 		grouped,
 		scrollRef,
+		isFollowingRef: followingRef,
 		onReleaseFollow: releaseFollow,
 		onSyncScrollRefs: syncScrollRefs,
 	});
@@ -256,7 +195,8 @@ export function MessageList({
 				ref={scrollRef}
 				onScroll={handleScrollWithWindow}
 				onClickCapture={handleSummaryToggle}
-				className="chat-scrollbar relative z-10 h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
+				data-following={following ? "true" : "false"}
+				className={chatScrollerClassName(following)}
 			>
 				<div
 					ref={contentRef}

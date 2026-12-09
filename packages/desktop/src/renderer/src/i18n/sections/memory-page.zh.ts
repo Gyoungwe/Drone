@@ -73,6 +73,13 @@ export const zhMemoryPage = {
 		readbackFailed: "写入后回读校验失败：未在目标记忆层找到 {file}",
 		noteTitle: "记忆沉淀提案 {id}",
 		noteBody: "用户已确认采纳来自会话 {session} 的记忆沉淀提案（目标：{targets}）。",
+		viewDetail: "查看详情",
+		detailModalTitle: "沉淀提案详情",
+		modePreview: "预览",
+		modeEdit: "编辑",
+		titlePlaceholder: "输入记忆标题…",
+		contentPlaceholder: "输入或微调记忆正文（支持 Markdown）…",
+		emptyContent: "暂无详细内容，可切换至「编辑」补充后再采纳。",
 	},
 	v2: zhKnowledgeV2,
 };

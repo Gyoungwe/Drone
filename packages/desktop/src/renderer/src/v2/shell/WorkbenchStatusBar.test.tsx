@@ -131,6 +131,30 @@ describe("quota-format", () => {
 		expect(selectSummaryBuckets(provider, "claude-opus-4")?.groupName).toBe("Claude and GPT models");
 		expect(selectSummaryBuckets(provider, null)?.groupName).toBe("Claude and GPT models");
 	});
+
+	it("does not match Antigravity Claude group when current model belongs to another provider", () => {
+		const antigravityProvider = {
+			providerId: "antigravity-acp",
+			label: "Antigravity",
+			fetchedAt: Date.now(),
+			groups: [
+				{
+					name: "Gemini Models",
+					buckets: [{ id: "gemini-5h", window: "5h", label: "5h", usedPercent: 94, remainingPercent: 6 }],
+				},
+				{
+					name: "Claude and GPT models",
+					buckets: [{ id: "claude-5h", window: "5h", label: "5h", usedPercent: 0, remainingPercent: 100 }],
+				},
+			],
+		};
+		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "reclaude-cli")?.groupName).toBe(
+			"Gemini Models",
+		);
+		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "antigravity-acp")?.groupName).toBe(
+			"Claude and GPT models",
+		);
+	});
 });
 
 describe("WorkbenchStatusBar", () => {
@@ -142,6 +166,7 @@ describe("WorkbenchStatusBar", () => {
 		expect(bar.textContent).toContain("gemini-3-pro");
 
 		const trigger = await screen.findByTestId("statusbar-quota-antigravity-acp");
+		expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
 		expect(trigger.textContent).toContain("Antigravity");
 		expect(trigger.textContent).toContain("5h");
 		expect(trigger.textContent).toContain("6%");
@@ -170,5 +195,18 @@ describe("WorkbenchStatusBar", () => {
 		expect(container.firstChild).toBeNull();
 		expect(screen.queryByTestId("workbench-status-bar")).toBeNull();
 		expect(getSubscriptionQuotaMock).not.toHaveBeenCalled();
+	});
+
+	it("ignores malformed error envelopes and retries once after empty initial response", async () => {
+		getSubscriptionQuotaMock
+			.mockResolvedValueOnce({ code: "invalid_arguments" } as unknown as SubscriptionQuotaSnapshot)
+			.mockResolvedValueOnce(SAMPLE_SNAPSHOT);
+		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={20} />);
+
+		const trigger = await screen.findByTestId("statusbar-quota-antigravity-acp");
+		expect(trigger.textContent).toContain("Antigravity");
+		expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(2);
+		expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
+		expect(getSubscriptionQuotaMock.mock.calls[1]).toEqual([]);
 	});
 });

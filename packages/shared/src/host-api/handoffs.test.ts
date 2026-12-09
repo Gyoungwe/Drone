@@ -123,10 +123,12 @@ describe("handoff shapes", () => {
 		expect(Check(HandoffEvidenceSchema, { kind: "file", label: "x" })).toBe(false);
 	});
 
-	it("needs all five brief fields on a record and a host reason only as an enum", () => {
+	it("needs all five brief fields on a record (non-empty goal, optional blank sections) and a host reason only as an enum", () => {
 		const { goal: _goal, ...partial } = brief;
 		expect(Check(HandoffRecordSchema, { ...record, brief: partial })).toBe(false);
 		expect(Check(HandoffRecordSchema, { ...record, brief: { ...brief, goal: "" } })).toBe(false);
+		const minBrief = { goal: "g", scope: "", acceptance: "", verification: "", deliverables: "" };
+		expect(Check(HandoffRecordSchema, { ...record, brief: minBrief })).toBe(true);
 		const host = { ...record.report, author: "host", hostReason: "no-report", evidence: [], findings: [] };
 		expect(Check(HandoffRecordSchema, { ...record, report: host })).toBe(true);
 		expect(Check(HandoffRecordSchema, { ...record, report: { ...host, hostReason: "other" } })).toBe(false);

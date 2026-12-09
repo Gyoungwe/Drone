@@ -161,7 +161,7 @@ describe("createSubscriptionQuotaService: caching and login", () => {
 				}),
 			}),
 		);
-		expect(execFile.mock.calls[0]?.[2]?.timeout).toBe(15_000);
+		expect(execFile.mock.calls[0]?.[2]?.timeout).toBe(25_000);
 
 		currentTime += 60_000;
 		await service.getSubscriptionQuota();
@@ -234,5 +234,32 @@ describe("createSubscriptionQuotaService: dedup and stale fallback", () => {
 		expect(stale.providers[0]?.error).toBe("Quota request timed out");
 		expect(stale.providers[0]?.error).not.toContain("ya29");
 		expect(stale.providers[0]?.groups).toEqual(fresh.providers[0]?.groups);
+	});
+});
+
+describe("createSubscriptionQuotaService: initial failure recovery", () => {
+	it("does not cache an initial uncached failure for 5 minutes so retries can recover", async () => {
+		let currentTime = 1_000_000;
+		const execFile = vi
+			.fn<QuotaExecFile>()
+			.mockRejectedValueOnce(new Error("cold start timeout"))
+			.mockResolvedValueOnce({ stdout: SAMPLE_AGY_JSON, stderr: "" });
+		const service = createSubscriptionQuotaService({
+			now: () => currentTime,
+			detectAntigravityStatus: vi.fn(async () => LOGGED_IN_STATUS),
+			resolveAgyBinary: () => "/usr/local/bin/agy",
+			hasDroneAgyLogin: () => false,
+			execFile,
+		});
+
+		const first = await service.getSubscriptionQuota();
+		expect(first).toEqual({ providers: [] });
+		expect(execFile).toHaveBeenCalledTimes(1);
+
+		currentTime += 30_000;
+		const recovered = await service.getSubscriptionQuota();
+		expect(execFile).toHaveBeenCalledTimes(2);
+		expect(recovered.providers).toHaveLength(1);
+		expect(recovered.providers[0]?.providerId).toBe("antigravity-acp");
 	});
 });

@@ -21,6 +21,7 @@ function useBotName(id: string | null): string | null {
 function HandoffBody({ record, running }: { record: HandoffRecord; running: boolean }) {
 	const t = useT();
 	const from = useBotName(record.fromBotId);
+	const briefFields = HANDOFF_BRIEF_FIELDS.filter((field) => record.brief[field].trim().length > 0);
 	return (
 		<>
 			<header className="flex flex-wrap items-baseline gap-2">
@@ -34,16 +35,18 @@ function HandoffBody({ record, running }: { record: HandoffRecord; running: bool
 					{t("handoffs.signature.invalid")}
 				</p>
 			)}
-			<dl className="mt-1">
-				{HANDOFF_BRIEF_FIELDS.map((field) => (
-					<div key={field} className="grid grid-cols-[6rem_1fr] gap-2 py-0.5">
-						<dt className="text-ink-faint">{t(`handoffs.brief.${field}`)}</dt>
-						<dd className="min-w-0 text-ink-2">
-							<BotText text={record.brief[field]} />
-						</dd>
-					</div>
-				))}
-			</dl>
+			{briefFields.length > 0 && (
+				<dl className="mt-1">
+					{briefFields.map((field) => (
+						<div key={field} className="grid grid-cols-[6rem_1fr] gap-2 py-0.5">
+							<dt className="text-ink-faint">{t(`handoffs.brief.${field}`)}</dt>
+							<dd className="min-w-0 text-ink-2">
+								<BotText text={record.brief[field]} />
+							</dd>
+						</div>
+					))}
+				</dl>
+			)}
 			<HandoffReportBlock record={record} running={running} />
 		</>
 	);
