@@ -33,6 +33,11 @@
 	color: var(--color-ink);
 }
 
+.v2-pq-card:hover,
+.v2-pq-card:focus-within {
+	z-index: 10;
+}
+
 .v2-pq-card.is-steer {
 	border-color: color-mix(in srgb, var(--color-accent, var(--color-ink)) 38%, var(--color-border-strong));
 	background: color-mix(in srgb, var(--color-accent, var(--color-ink)) 4%, var(--color-surface));
@@ -87,6 +92,14 @@
 	flex: 0 0 auto;
 	align-items: center;
 	gap: 4px;
+}
+
+.v2-pq-steer-btn:hover:not(:disabled) {
+	color: var(--color-accent, var(--color-ink));
+}
+
+.v2-pq-delete-btn:hover:not(:disabled) {
+	color: var(--color-err);
 }
 
 /* 折叠态下层卡片轮廓：仅露底边，绝不绘制正文以防透字 */

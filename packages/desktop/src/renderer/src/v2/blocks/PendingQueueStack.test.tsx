@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import type { PendingQueueItem } from "@drone/shared";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useI18nStore } from "../../i18n";
 import { PendingQueueStack } from "./PendingQueueStack";
 import { SteeringBubble } from "./SteeringBubble";
 
@@ -12,9 +13,20 @@ const makeItem = (overrides: Partial<PendingQueueItem> & { id: string; text: str
 	...overrides,
 });
 
+beforeEach(() => {
+	useI18nStore.setState({ language: "zh" });
+});
+
 afterEach(() => {
 	cleanup();
 });
+
+const expectIconActionWithTooltip = (btn: HTMLElement, tip: string) => {
+	expect(btn.classList.contains("is-icon-only")).toBe(true);
+	expect(btn.getAttribute("aria-label")).toBe(tip);
+	const tooltip = btn.parentElement?.querySelector('[role="tooltip"]');
+	expect(tooltip?.textContent).toBe(tip);
+};
 
 describe("PendingQueueStack", () => {
 	it("renders single item without collapse toggle but preserves alignment slot", () => {
@@ -57,6 +69,37 @@ describe("PendingQueueStack", () => {
 			expect(card.querySelectorAll("button, [tabindex='0']")).toHaveLength(0);
 		}
 	});
+});
+
+describe("PendingQueueStack icon actions and tooltips", () => {
+	it("renders Hugeicons icon-only buttons with tooltips and zero hand-drawn polyline", () => {
+		const items: PendingQueueItem[] = [
+			makeItem({ id: "q-steer", kind: "steer", text: "Urgent steer", pendingOrder: 1 }),
+			makeItem({ id: "q-2", kind: "followUp", text: "Follow-up A", pendingOrder: 0 }),
+			makeItem({ id: "q-3", kind: "followUp", text: "Follow-up B", pendingOrder: 2 }),
+		];
+		const { container } = render(<PendingQueueStack items={items} onAction={vi.fn()} />);
+
+		expect(container.querySelectorAll("polyline")).toHaveLength(0);
+
+		const toggle = screen.getByTestId("pending-queue-toggle");
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(toggle.classList.contains("is-icon-only")).toBe(true);
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getAllByTestId("pending-queue-card")).toHaveLength(3);
+
+		expectIconActionWithTooltip(screen.getByTestId("pending-queue-unsteer"), "撤回引导（退回待发队列）");
+		for (const btn of screen.getAllByTestId("pending-queue-steer")) {
+			expectIconActionWithTooltip(btn, "提前引导（下一步插入）");
+		}
+		for (const btn of screen.getAllByTestId("pending-queue-takeback")) {
+			expectIconActionWithTooltip(btn, "取回输入框编辑");
+		}
+		for (const btn of screen.getAllByTestId("pending-queue-delete")) {
+			expectIconActionWithTooltip(btn, "删除此条待发消息");
+		}
+	});
 
 	it("expands to show all 3 cards and dispatches steer / unsteer / takeBack / delete actions", () => {
 		const onAction = vi.fn();
@@ -67,24 +110,19 @@ describe("PendingQueueStack", () => {
 		];
 		render(<PendingQueueStack items={items} onAction={onAction} />);
 
-		const toggle = screen.getByTestId("pending-queue-toggle");
-		expect(toggle.getAttribute("aria-expanded")).toBe("false");
-		fireEvent.click(toggle);
-		expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
-		const cards = screen.getAllByTestId("pending-queue-card");
-		expect(cards).toHaveLength(3);
-
+		fireEvent.click(screen.getByTestId("pending-queue-toggle"));
 		fireEvent.click(screen.getByTestId("pending-queue-unsteer"));
 		expect(onAction).toHaveBeenCalledWith("q-steer", "unsteer");
 
+		const steerFirst = screen.getAllByTestId("pending-queue-steer")[0];
+		if (steerFirst) fireEvent.click(steerFirst);
+		expect(onAction).toHaveBeenCalledWith("q-2", "steer");
+
 		const takeBackSecond = screen.getAllByTestId("pending-queue-takeback")[1];
-		expect(takeBackSecond).toBeDefined();
 		if (takeBackSecond) fireEvent.click(takeBackSecond);
 		expect(onAction).toHaveBeenCalledWith("q-2", "takeBack");
 
 		const deleteThird = screen.getAllByTestId("pending-queue-delete")[2];
-		expect(deleteThird).toBeDefined();
 		if (deleteThird) fireEvent.click(deleteThird);
 		expect(onAction).toHaveBeenCalledWith("q-3", "delete");
 	});

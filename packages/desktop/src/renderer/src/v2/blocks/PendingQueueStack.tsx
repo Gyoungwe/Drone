@@ -1,5 +1,7 @@
 import type { PendingQueueItem, QueueActionKind } from "@drone/shared";
 import { useEffect, useId, useState } from "react";
+import { ComposeIcon, ExpandArrowIcon, QueueDownIcon, SteerUpIcon, TrashIcon } from "../../components/icons";
+import { Tooltip } from "../../components/ui/Tooltip";
 import { useT } from "../../i18n";
 import { MetaTag, StatusChip, V2Button } from "../primitives";
 import "./pending-queue.css";
@@ -10,25 +12,6 @@ export interface PendingQueueStackProps {
 	onAction: (itemId: string, action: QueueActionKind) => void;
 }
 
-function ChevronGlyph({ open }: { open: boolean }) {
-	return (
-		<svg
-			width="12"
-			height="12"
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="2"
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			aria-hidden="true"
-			className={`v2-pq-chevron${open ? " is-open" : ""}`}
-		>
-			<polyline points="9 6 15 12 9 18" />
-		</svg>
-	);
-}
-
 interface CardRowProps {
 	item: PendingQueueItem;
 	disabled: boolean;
@@ -37,6 +20,68 @@ interface CardRowProps {
 	listId: string;
 	onToggle: () => void;
 	onAction: (itemId: string, action: QueueActionKind) => void;
+}
+
+function PendingQueueActions({
+	itemId,
+	isSteer,
+	disabled,
+	onAction,
+}: {
+	itemId: string;
+	isSteer: boolean;
+	disabled: boolean;
+	onAction: (itemId: string, action: QueueActionKind) => void;
+}) {
+	const t = useT();
+	const steerLabel = isSteer ? t("composer.queueUnsteerTip") : t("composer.queueSteerTip");
+	const restoreLabel = t("composer.queueRestoreTip");
+	const deleteLabel = t("composer.queueDeleteTip");
+	return (
+		<div className="v2-pq-actions">
+			<Tooltip side="top" label={steerLabel}>
+				<V2Button
+					variant="ghost"
+					size="sm"
+					iconOnly
+					disabled={disabled}
+					className={isSteer ? undefined : "v2-pq-steer-btn"}
+					aria-label={steerLabel}
+					data-testid={isSteer ? "pending-queue-unsteer" : "pending-queue-steer"}
+					onClick={() => onAction(itemId, isSteer ? "unsteer" : "steer")}
+				>
+					{isSteer ? <QueueDownIcon size={14} /> : <SteerUpIcon size={14} />}
+				</V2Button>
+			</Tooltip>
+			<Tooltip side="top" label={restoreLabel}>
+				<V2Button
+					variant="ghost"
+					size="sm"
+					iconOnly
+					disabled={disabled}
+					aria-label={restoreLabel}
+					data-testid="pending-queue-takeback"
+					onClick={() => onAction(itemId, "takeBack")}
+				>
+					<ComposeIcon size={14} />
+				</V2Button>
+			</Tooltip>
+			<Tooltip side="top" align="end" label={deleteLabel}>
+				<V2Button
+					variant="ghost"
+					size="sm"
+					iconOnly
+					disabled={disabled}
+					className="v2-pq-delete-btn"
+					aria-label={deleteLabel}
+					data-testid="pending-queue-delete"
+					onClick={() => onAction(itemId, "delete")}
+				>
+					<TrashIcon size={14} />
+				</V2Button>
+			</Tooltip>
+		</div>
+	);
 }
 
 function PendingQueueCard({
@@ -50,6 +95,7 @@ function PendingQueueCard({
 }: CardRowProps) {
 	const t = useT();
 	const isSteer = item.kind === "steer";
+	const toggleLabel = expanded ? t("composer.queueCollapse") : t("composer.queueExpand");
 	return (
 		<div
 			className={`v2-pq-card${isSteer ? " is-steer" : ""}`}
@@ -59,18 +105,20 @@ function PendingQueueCard({
 		>
 			{showToggle ? (
 				<span className="v2-pq-toggle-slot">
-					<V2Button
-						variant="ghost"
-						size="xs"
-						iconOnly
-						aria-expanded={expanded}
-						aria-controls={listId}
-						aria-label={expanded ? t("composer.queueCollapse") : t("composer.queueExpand")}
-						data-testid="pending-queue-toggle"
-						onClick={onToggle}
-					>
-						<ChevronGlyph open={expanded} />
-					</V2Button>
+					<Tooltip side="top" label={toggleLabel}>
+						<V2Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-expanded={expanded}
+							aria-controls={listId}
+							aria-label={toggleLabel}
+							data-testid="pending-queue-toggle"
+							onClick={onToggle}
+						>
+							<ExpandArrowIcon size={12} className={`v2-pq-chevron${expanded ? " is-open" : ""}`} />
+						</V2Button>
+					</Tooltip>
 				</span>
 			) : (
 				<span className="v2-pq-toggle-slot" data-testid="pending-queue-toggle-slot" aria-hidden="true" />
@@ -86,47 +134,7 @@ function PendingQueueCard({
 					</MetaTag>
 				) : null}
 			</div>
-			<div className="v2-pq-actions">
-				{isSteer ? (
-					<V2Button
-						variant="ghost"
-						size="sm"
-						disabled={disabled}
-						data-testid="pending-queue-unsteer"
-						onClick={() => onAction(item.id, "unsteer")}
-					>
-						{t("composer.queueUnsteer")}
-					</V2Button>
-				) : (
-					<V2Button
-						variant="secondary"
-						size="sm"
-						disabled={disabled}
-						data-testid="pending-queue-steer"
-						onClick={() => onAction(item.id, "steer")}
-					>
-						{t("composer.queueSteer")}
-					</V2Button>
-				)}
-				<V2Button
-					variant="ghost"
-					size="sm"
-					disabled={disabled}
-					data-testid="pending-queue-takeback"
-					onClick={() => onAction(item.id, "takeBack")}
-				>
-					{t("composer.queueRestore")}
-				</V2Button>
-				<V2Button
-					variant="ghost"
-					size="sm"
-					disabled={disabled}
-					data-testid="pending-queue-delete"
-					onClick={() => onAction(item.id, "delete")}
-				>
-					{t("composer.queueDelete")}
-				</V2Button>
-			</div>
+			<PendingQueueActions itemId={item.id} isSteer={isSteer} disabled={disabled} onAction={onAction} />
 		</div>
 	);
 }

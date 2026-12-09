@@ -3,7 +3,9 @@ import {
 	Alert02Icon,
 	AlertCircleIcon,
 	ArrowDown01Icon,
+	ArrowDown02Icon,
 	ArrowRight01Icon,
+	ArrowUp02Icon,
 	BookOpen01Icon,
 	Brain02Icon,
 	Calendar03Icon,
@@ -11,6 +13,7 @@ import {
 	CloudServerIcon,
 	Coffee01Icon,
 	Copy01Icon,
+	Delete02Icon,
 	File01Icon,
 	Folder01Icon,
 	GitForkIcon,
@@ -222,6 +225,21 @@ export function FileIcon({ size = 14, className }: IconProps) {
 }
 export function ImageFileIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Image01Icon} size={size} className={className} />;
+}
+
+/** 提前引导 / 下一步插入（待发送队列） */
+export function SteerUpIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={ArrowUp02Icon} size={size} className={className} />;
+}
+
+/** 撤回引导 / 退回待发队列（待发送队列） */
+export function QueueDownIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={ArrowDown02Icon} size={size} className={className} />;
+}
+
+/** 删除（待发送队列移除条目） */
+export function TrashIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={Delete02Icon} size={size} className={className} />;
 }
 
 export { InboxIcon, PhoneIcon } from "./mobile-icons";
