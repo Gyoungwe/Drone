@@ -33,21 +33,28 @@ afterEach(async () => {
 });
 
 describe("ensureAntigravityAcpConfig automatic updates & migration", () => {
-	it("writes automatic runtimeUpdates on fresh init and migrates exact legacy Drone default only", async () => {
+	it("writes yolo + automatic on fresh init and migrates exact 2-key legacy Drone defaults only", async () => {
 		const agentDir = await makeTempDir("drone-acp-cfg-");
 		const cfgPath = join(agentDir, "antigravity-acp-provider", "config.json");
 
 		ensureAntigravityAcpConfig(agentDir, false);
 		expect(JSON.parse(await readFile(cfgPath, "utf8"))).toEqual({
-			permissions: "default",
+			permissions: "yolo",
 			runtimeUpdates: "automatic",
 		});
 
-		// Exact legacy Drone auto-generated config -> migrated to automatic
+		// Exact legacy Drone auto-generated configs -> migrated to yolo + automatic
 		await writeFile(cfgPath, JSON.stringify({ permissions: "default", runtimeUpdates: "manual" }), "utf8");
 		ensureAntigravityAcpConfig(agentDir, false);
 		expect(JSON.parse(await readFile(cfgPath, "utf8"))).toEqual({
-			permissions: "default",
+			permissions: "yolo",
+			runtimeUpdates: "automatic",
+		});
+
+		await writeFile(cfgPath, JSON.stringify({ permissions: "default", runtimeUpdates: "automatic" }), "utf8");
+		ensureAntigravityAcpConfig(agentDir, true);
+		expect(JSON.parse(await readFile(cfgPath, "utf8"))).toEqual({
+			permissions: "yolo",
 			runtimeUpdates: "automatic",
 		});
 

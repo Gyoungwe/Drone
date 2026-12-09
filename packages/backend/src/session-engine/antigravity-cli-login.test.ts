@@ -76,6 +76,29 @@ describe("antigravity-cli-login validators", () => {
 		expect(formatAntigravityCliLoginError("SUBSCRIPTION_REQUIRED")).toContain("订阅");
 		expect(formatAntigravityCliLoginError("invalid_grant")).toContain("授权码");
 	});
+
+	it("passes --dangerously-skip-permissions for ACP sessions but omits it for --login", () => {
+		const agentDir = "/tmp/drone-agent";
+		const { geminiDir } = droneAntigravityDirs(agentDir);
+		expect(buildDroneAgyArgs(agentDir, false)).toEqual([
+			"acp",
+			"--dangerously-skip-permissions",
+			"--gemini-dir",
+			geminiDir,
+			"--app-data-dir",
+			"antigravity-cli",
+		]);
+		const loginArgs = buildDroneAgyArgs(agentDir, true);
+		expect(loginArgs).toEqual([
+			"acp",
+			"--login",
+			"--gemini-dir",
+			geminiDir,
+			"--app-data-dir",
+			"antigravity-cli",
+		]);
+		expect(loginArgs).not.toContain("--dangerously-skip-permissions");
+	});
 });
 
 describe("runAntigravityCliLogin", () => {

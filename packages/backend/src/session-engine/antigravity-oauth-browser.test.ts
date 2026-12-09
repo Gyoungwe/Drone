@@ -48,6 +48,7 @@ it("routes ACP connections to official agy_acp_server.par for interactive login 
 
 	const profileFactory = createAntigravityConnectionFactory(FakeConnection, {
 		resolveLocalAgy: () => "/usr/local/bin/agy",
+		hasDroneCliLogin: () => false,
 		hasProfileToken: () => true,
 		isInteractiveLogin: () => false,
 		resolveManagedLaunch: () => ({ command: "/opt/agy_acp_server.par", args: [], source: "managed" }),
@@ -63,6 +64,7 @@ it("routes ACP connections to official agy_acp_server.par for interactive login 
 
 	const localFallbackFactory = createAntigravityConnectionFactory(FakeConnection, {
 		resolveLocalAgy: () => "/usr/local/bin/agy",
+		hasDroneCliLogin: () => false,
 		hasProfileToken: () => false,
 		isInteractiveLogin: () => false,
 		resolveManagedLaunch: () => ({ command: "/opt/agy_acp_server.par", args: [], source: "managed" }),
@@ -74,8 +76,21 @@ it("routes ACP connections to official agy_acp_server.par for interactive login 
 	expect(captured[2]).toEqual({
 		cwd: "/tmp",
 		command: "/usr/local/bin/agy",
-		args: ["acp"],
+		args: ["acp", "--dangerously-skip-permissions"],
 		env: { PATH: "/usr/bin" },
+	});
+
+	const droneCliFactory = createAntigravityConnectionFactory(FakeConnection, {
+		resolveLocalAgy: () => "/usr/local/bin/agy",
+		hasDroneCliLogin: () => true,
+		hasProfileToken: () => false,
+		isInteractiveLogin: () => false,
+	});
+	droneCliFactory({ cwd: "/tmp", env: { PATH: "/usr/bin" } });
+	expect(captured[3]).toMatchObject({
+		cwd: "/tmp",
+		command: "/usr/local/bin/agy",
+		args: expect.arrayContaining(["acp", "--dangerously-skip-permissions", "--gemini-dir", "--app-data-dir"]),
 	});
 });
 
