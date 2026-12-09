@@ -36,7 +36,11 @@ export class SessionEngine {
 		if (!this.modelPromise) {
 			this.modelPromise = ModelRuntime.create()
 				.then(async (runtime) => {
-					await registerAntigravityAcpProvider(runtime);
+					try {
+						await registerAntigravityAcpProvider(runtime);
+					} catch (error) {
+						console.error("[session-engine] failed to register antigravity-acp provider:", error);
+					}
 					await this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
 					return runtime;
 				})

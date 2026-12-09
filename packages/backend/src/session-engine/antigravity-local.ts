@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { atomicWriteFileSync } from "../atomic-write";
 import { hasDroneAgyLogin } from "./antigravity-cli-login";
@@ -45,16 +46,103 @@ export interface AntigravityDetectedStatus {
 	binaryPath: string | null;
 }
 
-const piPkgJsonPath = () =>
-	resolve(dirname(resolveAntigravityPackageDir()), "@earendil-works/pi-coding-agent/package.json");
+const ANTIGRAVITY_JITI_SPECS: readonly (readonly [string, string])[] = [
+	["@earendil-works/pi-coding-agent", "@earendil-works/pi-coding-agent"],
+	["@earendil-works/pi-ai", "@earendil-works/pi-ai"],
+	["@earendil-works/pi-ai/compat", "@earendil-works/pi-ai/compat"],
+	["@earendil-works/pi-ai/models", "@earendil-works/pi-ai/models"],
+	["@earendil-works/pi-ai/oauth", "@earendil-works/pi-ai/oauth"],
+	["@earendil-works/pi-ai/providers/all", "@earendil-works/pi-ai/providers/all"],
+	["typebox", "typebox"],
+	["typebox/compile", "typebox/compile"],
+	["typebox/value", "typebox/value"],
+	["@sinclair/typebox", "typebox"],
+	["@sinclair/typebox/compile", "typebox/compile"],
+	["@sinclair/typebox/value", "typebox/value"],
+	["@agentclientprotocol/sdk", "@agentclientprotocol/sdk"],
+	["@agentclientprotocol/sdk/unstable", "@agentclientprotocol/sdk/unstable"],
+	["@modelcontextprotocol/sdk/types.js", "@modelcontextprotocol/sdk/types.js"],
+	["@modelcontextprotocol/sdk/server/index.js", "@modelcontextprotocol/sdk/server/index.js"],
+	[
+		"@modelcontextprotocol/sdk/server/streamableHttp.js",
+		"@modelcontextprotocol/sdk/server/streamableHttp.js",
+	],
+	["zod", "zod"],
+	["proper-lockfile", "proper-lockfile"],
+	["unzipper", "unzipper"],
+];
 
-export function createPiJiti(): { import(id: string): Promise<unknown> } {
-	const piPkgPath = piPkgJsonPath();
-	const jitiRequire = existsSync(piPkgPath) ? createRequire(piPkgPath) : createRequire(import.meta.url);
-	const jitiMod = jitiRequire("jiti") as {
-		createJiti: (id: string, opts?: Record<string, unknown>) => { import(id: string): Promise<unknown> };
-	};
-	return jitiMod.createJiti(import.meta.url, { interopDefault: true, fsCache: true });
+interface PiJitiInstance {
+	import(id: string): Promise<unknown>;
+	esmResolve(id: string, opts?: { try?: boolean }): string | undefined;
+}
+
+interface PiJitiModule {
+	createJiti: (id: string, opts?: Record<string, unknown>) => PiJitiInstance;
+}
+
+function resolveAntigravityAsarPkgJsonPath(): string {
+	return createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json");
+}
+
+const piPkgJsonPath = () =>
+	resolve(
+		dirname(dirname(resolveAntigravityAsarPkgJsonPath())),
+		"@earendil-works/pi-coding-agent/package.json",
+	);
+
+function toAliasTarget(resolved: string | undefined): string | undefined {
+	if (!resolved) return undefined;
+	return resolved.startsWith("file:") ? fileURLToPath(resolved) : resolved;
+}
+
+function readPackageDependencyNames(pkgJsonPath: string): string[] {
+	try {
+		const raw = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as {
+			dependencies?: Record<string, unknown>;
+			peerDependencies?: Record<string, unknown>;
+		};
+		return [...Object.keys(raw.dependencies ?? {}), ...Object.keys(raw.peerDependencies ?? {})];
+	} catch {
+		return [];
+	}
+}
+
+function buildAntigravityJitiAliases(
+	resolver: PiJitiInstance,
+	asarPkgJsonPath: string | null,
+): Record<string, string> {
+	const alias: Record<string, string> = {};
+	for (const [aliasKey, targetSpec] of ANTIGRAVITY_JITI_SPECS) {
+		const resolved = toAliasTarget(resolver.esmResolve(targetSpec, { try: true }));
+		if (resolved) alias[aliasKey] = resolved;
+	}
+	if (asarPkgJsonPath) {
+		for (const depName of readPackageDependencyNames(asarPkgJsonPath)) {
+			if (depName in alias) continue;
+			const resolved = toAliasTarget(resolver.esmResolve(depName, { try: true }));
+			if (resolved) alias[depName] = resolved;
+		}
+	}
+	return alias;
+}
+
+export function createPiJiti(options?: { fsCache?: boolean }): { import(id: string): Promise<unknown> } {
+	let asarPkgJsonPath: string | null = null;
+	try {
+		asarPkgJsonPath = resolveAntigravityAsarPkgJsonPath();
+	} catch {
+		asarPkgJsonPath = null;
+	}
+	const anchor = asarPkgJsonPath ?? import.meta.url;
+	const jitiMod = createRequire(anchor)("jiti") as PiJitiModule;
+	const resolver = jitiMod.createJiti(anchor, { interopDefault: true, fsCache: false });
+	const alias = buildAntigravityJitiAliases(resolver, asarPkgJsonPath);
+	return jitiMod.createJiti(anchor, {
+		interopDefault: true,
+		fsCache: options?.fsCache ?? true,
+		alias,
+	});
 }
 
 /**
@@ -71,9 +159,7 @@ export function preferUnpackedAsarPath(
 }
 
 export function resolveAntigravityPackageDir(): string {
-	return preferUnpackedAsarPath(
-		dirname(createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json")),
-	);
+	return preferUnpackedAsarPath(dirname(resolveAntigravityAsarPkgJsonPath()));
 }
 
 export function readPiSdkVersion(): string {

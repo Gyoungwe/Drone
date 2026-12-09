@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { lstat, readlink, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { execFileChecked, exists, findFile } from "./artifact-check-utils.mjs";
-import { checkMacAntigravitySupervisor } from "./check-release-antigravity.mjs";
+import { checkMacAntigravitySupervisor, checkMacAppBootSmoke } from "./check-release-antigravity.mjs";
 import { checkAsarHygiene } from "./check-release-asar.mjs";
 
 /**
@@ -122,6 +122,7 @@ export async function checkMacApp(appPath, source, { addCheck, arch, expectedVer
 				: "Contents/MacOS/Drone --version exited successfully",
 			{ source },
 		);
+		await checkMacAppBootSmoke(appPath, source, { addCheck, arch: targetArch });
 	}
 }
 

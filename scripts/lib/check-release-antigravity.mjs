@@ -1,5 +1,13 @@
-import { stat } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const BOOT_SMOKE_FATAL_MARKERS = [
+	"[bootstrap] fatal startup error",
+	"Cannot find module",
+	"failed to register antigravity-acp provider",
+];
 
 /** Verify `pi-antigravity-acp-provider/src/acp/supervisor.mjs` is unpacked outside `app.asar`. */
 export async function checkMacAntigravitySupervisor(appPath, source, addCheck) {
@@ -31,5 +39,193 @@ export async function checkMacAntigravitySupervisor(appPath, source, addCheck) {
 			"FAIL",
 			`missing unpacked pi-antigravity-acp-provider/src/acp/supervisor.mjs in ${source}`,
 		);
+	}
+}
+
+function summarizeOutput(text, maxChars = 600) {
+	const trimmed = text.trim();
+	if (!trimmed) return "(empty)";
+	return trimmed.length <= maxChars ? trimmed : `...${trimmed.slice(-maxChars)}`;
+}
+
+/**
+ * Evaluate collected boot smoke logs and stdio streams.
+ * Returns `{ status: "PASS" | "FAIL" | "PENDING", reason: string }`.
+ */
+export function evaluateBootSmokeOutput({
+	logText = "",
+	stdout = "",
+	stderr = "",
+	exited = false,
+	exitCode = null,
+	exitSignal = null,
+}) {
+	const combined = [logText, stdout, stderr].filter(Boolean).join("\n");
+	for (const marker of BOOT_SMOKE_FATAL_MARKERS) {
+		if (combined.includes(marker)) {
+			return {
+				status: "FAIL",
+				reason: `boot smoke detected "${marker}": ${summarizeOutput(combined)}`,
+			};
+		}
+	}
+	if (logText.includes("app ready") && logText.includes("core ready")) {
+		return { status: "PASS", reason: "packaged Drone.app logged app ready and core ready without errors" };
+	}
+	if (exited) {
+		return {
+			status: "FAIL",
+			reason: `packaged Drone.app exited before core ready (code=${exitCode ?? "null"}, signal=${exitSignal ?? "none"}): ${summarizeOutput(combined)}`,
+		};
+	}
+	return { status: "PENDING", reason: "waiting for app ready and core ready" };
+}
+
+async function readMainLogText(logsDir) {
+	try {
+		const entries = (await readdir(logsDir)).filter((name) => /^main-.*\.log$/u.test(name)).sort();
+		if (entries.length === 0) return "";
+		const chunks = await Promise.all(entries.map((name) => readFile(join(logsDir, name), "utf8")));
+		return chunks.join("\n");
+	} catch {
+		return "";
+	}
+}
+
+async function terminateChild(child, graceMs = 3_000) {
+	if (child.exitCode !== null || child.signalCode !== null) return;
+	await new Promise((resolve) => {
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(killTimer);
+			resolve();
+		};
+		child.once("exit", finish);
+		const killTimer = setTimeout(() => {
+			if (child.exitCode === null && child.signalCode === null) {
+				try {
+					child.kill("SIGKILL");
+				} catch {
+					// Ignore already-exited race.
+				}
+			}
+			finish();
+		}, graceMs);
+		try {
+			child.kill("SIGTERM");
+		} catch {
+			finish();
+		}
+	});
+}
+
+function appendBounded(current, chunk, limit = 16_384) {
+	const next = current + chunk.toString("utf8");
+	return next.length <= limit ? next : next.slice(-limit);
+}
+
+function createBootProcessState(child) {
+	const state = {
+		stdout: "",
+		stderr: "",
+		exited: false,
+		exitCode: null,
+		exitSignal: null,
+		spawnError: null,
+	};
+	child.stdout?.on("data", (chunk) => {
+		state.stdout = appendBounded(state.stdout, chunk);
+	});
+	child.stderr?.on("data", (chunk) => {
+		state.stderr = appendBounded(state.stderr, chunk);
+	});
+	child.once("error", (error) => {
+		state.spawnError = error;
+		state.exited = true;
+	});
+	child.once("exit", (code, signal) => {
+		state.exited = true;
+		state.exitCode = code;
+		state.exitSignal = signal;
+	});
+	return state;
+}
+
+async function pollBootSmoke(logsDir, state, { binary, timeoutMs, pollIntervalMs }) {
+	const deadline = Date.now() + timeoutMs;
+	let logText = "";
+	while (Date.now() < deadline) {
+		if (state.spawnError) {
+			return { status: "FAIL", reason: `failed to spawn ${binary}: ${state.spawnError.message}` };
+		}
+		logText = await readMainLogText(logsDir);
+		const verdict = evaluateBootSmokeOutput({ logText, ...state });
+		if (verdict.status !== "PENDING") return verdict;
+		await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+	}
+	logText = await readMainLogText(logsDir);
+	const finalVerdict = evaluateBootSmokeOutput({ logText, ...state });
+	if (finalVerdict.status !== "PENDING") return finalVerdict;
+	const combined = [logText, state.stdout, state.stderr].filter(Boolean).join("\n");
+	return {
+		status: "FAIL",
+		reason: `timed out after ${timeoutMs}ms waiting for app ready and core ready: ${summarizeOutput(combined)}`,
+	};
+}
+
+/**
+ * Launch the packaged macOS `Drone.app` in a fully isolated temp environment with `--hidden`
+ * and verify `bootDroneCore()` reaches `app ready` + `core ready` without fatal/ACP errors.
+ */
+export async function checkMacAppBootSmoke(
+	appPath,
+	source,
+	{ addCheck, arch, timeoutMs = 25_000, pollIntervalMs = 250 } = {},
+) {
+	const targetArch = arch ?? process.arch;
+	if (process.platform !== "darwin" || targetArch !== process.arch) {
+		addCheck(
+			"mac-boot-smoke",
+			"NOT_RUN",
+			`skipped boot smoke on ${process.platform}/${process.arch} for target arch ${targetArch}`,
+			{ source, arch: targetArch },
+		);
+		return;
+	}
+
+	const smokeRoot = await mkdtemp(join(tmpdir(), "drone-boot-smoke-"));
+	const userDataDir = join(smokeRoot, "userData");
+	const homeDir = join(smokeRoot, "home");
+	const piAgentDir = join(smokeRoot, "piAgentDir");
+	await Promise.all([
+		mkdir(userDataDir, { recursive: true }),
+		mkdir(homeDir, { recursive: true }),
+		mkdir(piAgentDir, { recursive: true }),
+	]);
+
+	const binary = join(appPath, "Contents", "MacOS", "Drone");
+	let child;
+	try {
+		child = spawn(binary, [`--user-data-dir=${userDataDir}`, "--hidden"], {
+			env: {
+				...process.env,
+				HOME: homeDir,
+				PI_CODING_AGENT_DIR: piAgentDir,
+				DRONE_DISABLE_AUTO_UPDATE: "1",
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		const state = createBootProcessState(child);
+		const verdict = await pollBootSmoke(join(userDataDir, "logs"), state, {
+			binary,
+			timeoutMs,
+			pollIntervalMs,
+		});
+		addCheck("mac-boot-smoke", verdict.status, verdict.reason, { source, arch: targetArch });
+	} finally {
+		if (child) await terminateChild(child);
+		await rm(smokeRoot, { recursive: true, force: true });
 	}
 }
