@@ -255,6 +255,7 @@ export function wrapAntigravityProvider<TApi extends Api>(
 		onCredentialsChanged: () => closeActiveAntigravityConnections(),
 		...options,
 	});
+	const streamWrapOptions = { onExecutorPoisoned: () => closeActiveAntigravityConnections() };
 	const baseStream = provider.stream;
 	const baseStreamSimple = provider.streamSimple;
 	return {
@@ -264,7 +265,7 @@ export function wrapAntigravityProvider<TApi extends Api>(
 			? {
 					stream(model, context, streamOptions) {
 						const prepared = prepareAntigravityContext(context, streamOptions?.sessionId);
-						return wrapAntigravityEventStream(baseStream(model, prepared, streamOptions));
+						return wrapAntigravityEventStream(baseStream(model, prepared, streamOptions), streamWrapOptions);
 					},
 				}
 			: {}),
@@ -272,7 +273,10 @@ export function wrapAntigravityProvider<TApi extends Api>(
 			? {
 					streamSimple(model, context, streamOptions) {
 						const prepared = prepareAntigravityContext(context, streamOptions?.sessionId);
-						return wrapAntigravityEventStream(baseStreamSimple(model, prepared, streamOptions));
+						return wrapAntigravityEventStream(
+							baseStreamSimple(model, prepared, streamOptions),
+							streamWrapOptions,
+						);
 					},
 				}
 			: {}),

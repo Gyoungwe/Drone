@@ -8,6 +8,7 @@ import { RecallStepDetail } from "./RecallStepDetail";
 import { StepKindChip } from "./StepKindChip";
 import { SubagentRunsStrip } from "./SubagentRunPreview";
 import { runHeadline, stepStatusText, stepTitle } from "./step-text";
+import "./acp-thinking.css";
 
 type T = ReturnType<typeof useT>;
 
@@ -18,6 +19,7 @@ export function RunDot({ state }: { state: RunModel["state"] }) {
 
 function StepDetail({ step, t, onInspect }: { step: ProcessStep; t: T; onInspect?: () => void }) {
 	const isJev = step.kind === "jev";
+	const isThinking = step.kind === "thinking";
 	const recallMeta =
 		step.contextMeta?.type === "knowledgeRecall" &&
 		(step.contextMeta.recallGate || step.contextMeta.recallRerank)
@@ -26,7 +28,24 @@ function StepDetail({ step, t, onInspect }: { step: ProcessStep; t: T; onInspect
 	return (
 		<div className="v2-step-detail" data-testid={isJev ? "v2-jev-step-detail" : undefined}>
 			{recallMeta && <RecallStepDetail meta={recallMeta} t={t} />}
-			{step.detail && <pre className={`v2-code-block${isJev ? " is-prose" : ""}`}>{step.detail}</pre>}
+			{step.planEntries && step.planEntries.length > 0 && (
+				<ul className="v2-step-plan" data-testid="v2-step-plan">
+					{step.planEntries.map((entry) => (
+						<li key={`${entry.status}:${entry.content}`} className={`v2-step-plan-item is-${entry.status}`}>
+							<span className="v2-step-plan-dot" aria-hidden="true" />
+							<span className="v2-step-plan-text">{entry.content}</span>
+						</li>
+					))}
+				</ul>
+			)}
+			{step.detail &&
+				(isThinking ? (
+					<div className="v2-step-prose" data-testid="v2-step-prose">
+						{step.detail}
+					</div>
+				) : (
+					<pre className={`v2-code-block${isJev ? " is-prose" : ""}`}>{step.detail}</pre>
+				))}
 			{step.output && (
 				<>
 					<span className="v2-step-detail-label">{t("message.v2.step.output")}</span>

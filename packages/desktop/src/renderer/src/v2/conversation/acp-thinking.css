@@ -1,0 +1,72 @@
+/* Quiet Monochrome v2: 思考散文排版与 ACP 结构化计划条目（独立于冻结的 conversation.css） */
+
+.v2-step-prose {
+	margin: 0;
+	padding: var(--space-1) 0;
+	font-family: var(--v2-font-ui, inherit);
+	font-size: 0.78125rem;
+	line-height: 1.6;
+	color: var(--color-ink-dim);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	text-wrap: pretty;
+	max-height: 240px;
+	overflow-y: auto;
+	user-select: text;
+}
+
+.v2-step-plan {
+	list-style: none;
+	margin: 0;
+	padding: var(--space-1) 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	max-height: 240px;
+	overflow-y: auto;
+}
+
+.v2-step-plan-item {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	font-family: var(--v2-font-ui, inherit);
+	font-size: 0.78125rem;
+	line-height: 1.5;
+	color: var(--color-ink-dim);
+	overflow-wrap: anywhere;
+	text-wrap: pretty;
+}
+
+.v2-step-plan-item.is-completed {
+	color: var(--color-ink-faint);
+}
+
+.v2-step-plan-item.is-failed {
+	color: var(--color-err);
+}
+
+.v2-step-plan-dot {
+	flex: none;
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	background: var(--color-ink-faint);
+	transform: translateY(-1px);
+}
+
+.v2-step-plan-item.is-completed .v2-step-plan-dot {
+	background: var(--color-ok);
+}
+
+.v2-step-plan-item.is-in_progress .v2-step-plan-dot {
+	background: var(--color-warn);
+}
+
+.v2-step-plan-item.is-failed .v2-step-plan-dot {
+	background: var(--color-err);
+}
+
+.v2-step-plan-text {
+	min-inline-size: 0;
+}

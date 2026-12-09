@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Api, Provider } from "@earendil-works/pi-ai";
+import { ANTIGRAVITY_ACP_PROVIDER_ID } from "./antigravity-acp-auth";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "./sdk";
 
 export const ANTIGRAVITY_PERMISSION_TOOL_NAME = "antigravity_acp_permission";
@@ -173,18 +174,24 @@ export function wrapAntigravityPermissionTool(
 }
 
 /**
- * Register a `before_agent_start` safety net ensuring `antigravity_acp_permission` stays active
- * whenever it is registered on the session, and clear in-memory session permissions on shutdown.
+ * Register a `before_agent_start` safety net that keeps `antigravity_acp_permission` active
+ * only while the session's active model belongs to `antigravity-acp`, and removes it when
+ * switching to another provider (Qwen/Claude/OpenAI/etc.). Clears session permissions on shutdown.
  */
 export function ensureAntigravityPermissionToolActive(pi: ExtensionAPI, sessionAllowSet?: Set<string>): void {
-	pi.on("before_agent_start", () => {
+	pi.on("before_agent_start", (_event, ctx) => {
 		if (typeof pi.getAllTools !== "function" || typeof pi.getActiveTools !== "function") return;
 		if (typeof pi.setActiveTools !== "function") return;
 		const registered = pi.getAllTools().some((tool) => tool.name === ANTIGRAVITY_PERMISSION_TOOL_NAME);
 		if (!registered) return;
+		const modelProvider = (ctx as { model?: { provider?: unknown } } | undefined)?.model?.provider;
+		const isAntigravityModel = modelProvider === ANTIGRAVITY_ACP_PROVIDER_ID;
 		const active = pi.getActiveTools();
-		if (!active.includes(ANTIGRAVITY_PERMISSION_TOOL_NAME)) {
-			pi.setActiveTools([...active, ANTIGRAVITY_PERMISSION_TOOL_NAME]);
+		const hasTool = active.includes(ANTIGRAVITY_PERMISSION_TOOL_NAME);
+		if (isAntigravityModel) {
+			if (!hasTool) pi.setActiveTools([...active, ANTIGRAVITY_PERMISSION_TOOL_NAME]);
+		} else if (hasTool) {
+			pi.setActiveTools(active.filter((name) => name !== ANTIGRAVITY_PERMISSION_TOOL_NAME));
 		}
 	});
 	pi.on("session_shutdown", (_event, ctx) => {

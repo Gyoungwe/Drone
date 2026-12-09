@@ -119,7 +119,11 @@ export function ProviderRow({
 						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
 					</span>
 					{provider.configured && authLabel && (
-						<span title={authLabel} data-testid={`v2-provider-auth-${provider.id}`}>
+						<span
+							className="min-w-0 max-w-[220px] truncate"
+							title={authLabel}
+							data-testid={`v2-provider-auth-${provider.id}`}
+						>
 							<StatusChip tone="idle">{authLabel}</StatusChip>
 						</span>
 					)}

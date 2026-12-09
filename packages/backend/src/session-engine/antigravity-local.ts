@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { atomicWriteFileSync } from "../atomic-write";
+import { resolveAntigravityAccountEmail } from "./antigravity-account";
 import { hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
 	defaultExecFile,
@@ -192,8 +193,16 @@ export async function detectAntigravityStatus(
 		binaryPath: preferManaged ? null : agyBin,
 	} as const;
 
-	if (hasDroneLogin || hasProfileToken)
-		return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
+	if (hasDroneLogin || hasProfileToken) {
+		const account = resolveAntigravityAccountEmail({
+			agentDir,
+			homeDir,
+			hasProfileToken,
+			hasDroneLogin,
+			source,
+		});
+		return { ...base, loggedIn: true, account, authMode: "profile-oauth" };
+	}
 	const keychainOk = options.keychainHasEntry
 		? await options.keychainHasEntry("gemini", "antigravity")
 		: await probeKeychain(homeDir, platform, execFn, !options.execFile);

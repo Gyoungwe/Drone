@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	disableThinkingOnPayload,
 	extractExecutorErrorFromAssistant,
+	isExecutorConstructionError,
 	planProviderProbe,
 } from "./provider-probe-error";
 import { SettingsService } from "./settings";
@@ -49,6 +50,16 @@ describe("extractExecutorErrorFromAssistant", () => {
 				content: [{ type: "text", text: "⚠ agent executor error:" }],
 			}),
 		).toBe("⚠ agent executor error:");
+	});
+
+	it("extracts failed to construct executor payloads (e.g. plan model not specified)", () => {
+		const err = extractExecutorErrorFromAssistant({
+			stopReason: "stop",
+			content: [{ type: "text", text: "⚠ failed to construct executor: plan model not specified" }],
+		});
+		expect(err).toBe("failed to construct executor: plan model not specified");
+		expect(isExecutorConstructionError(err)).toBe(true);
+		expect(isExecutorConstructionError("quota exceeded")).toBe(false);
 	});
 
 	it("flags empty replies only when requireNonEmptyReply is enabled", () => {

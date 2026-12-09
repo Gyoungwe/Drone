@@ -9,6 +9,12 @@ import {
 	summarizeToolArgs,
 	type UIToolCall,
 } from "@drone/shared";
+import {
+	type AcpPlanEntry,
+	type AcpThinkingSegment,
+	isRequestIdOnlyArgs,
+	parseAcpThinking,
+} from "./acp-thinking-parser";
 import { type ChainNode, extractChainNodes, extractChainNodesFromRuns } from "./chain-trajectory";
 import {
 	type ContextStepMeta,
@@ -76,6 +82,8 @@ export interface ProcessStep {
 	details?: unknown;
 	/** 预备上下文步骤（Jev 路由 / 首轮自动召回记忆与知识库）的结构化元数据 */
 	contextMeta?: ContextStepMeta;
+	/** ACP 结构化计划条目 */
+	planEntries?: readonly AcpPlanEntry[];
 }
 
 export type RunState = "running" | "waiting" | "done" | "stopped" | "error";
@@ -133,6 +141,7 @@ function toolStep(id: string, tool: UIToolCall): ProcessStep {
 		: kind === "memory" || kind === "knowledge"
 			? (contextToolTarget(kind, tool.args) ?? summarizeToolArgs(tool.args))
 			: summarizeToolArgs(tool.args);
+	const rawOutput = isAcpPermission ? tool.output.trim() : tool.output;
 	return {
 		id,
 		kind,
@@ -142,46 +151,85 @@ function toolStep(id: string, tool: UIToolCall): ProcessStep {
 		status: tool.state === "running" ? "active" : tool.state,
 		startedAt: tool.startedAt,
 		endedAt: tool.endedAt,
-		detail: tool.args,
-		output: tool.output.length > OUTPUT_LIMIT ? `${tool.output.slice(0, OUTPUT_LIMIT)}…` : tool.output,
+		detail: isAcpPermission && isRequestIdOnlyArgs(tool.args) ? "" : tool.args,
+		output: rawOutput.length > OUTPUT_LIMIT ? `${rawOutput.slice(0, OUTPUT_LIMIT)}…` : rawOutput,
 		...(tool.details !== undefined ? { details: tool.details } : {}),
 	};
 }
 
-function thinkingStep(
+function acpSegmentStep(
 	id: string,
-	text: string,
+	seg: AcpThinkingSegment,
 	active: boolean,
 	at?: { start?: number; end?: number },
 ): ProcessStep {
-	const first = text.trim().split("\n", 1)[0] ?? "";
+	if (seg.kind === "thought") {
+		return {
+			id,
+			kind: "thinking",
+			verb: "thinking",
+			tool: "",
+			target: seg.summary,
+			status: active ? "active" : "done",
+			startedAt: at?.start,
+			endedAt: at?.end,
+			detail: seg.text,
+			output: "",
+		};
+	}
+	if (seg.kind === "acpTool") {
+		const kind = stepKindOf(seg.name);
+		return {
+			id,
+			kind,
+			verb: verbOf(kind, seg.name),
+			tool: seg.name,
+			target: seg.title,
+			status: active ? seg.status : seg.status === "active" ? "done" : seg.status,
+			startedAt: at?.start,
+			endedAt: at?.end,
+			detail: seg.detail,
+			output: "",
+		};
+	}
+	const status: StepStatus = seg.entries.some((e) => e.status === "failed")
+		? "error"
+		: seg.entries.every((e) => e.status === "completed")
+			? "done"
+			: active
+				? "active"
+				: "done";
 	return {
 		id,
 		kind: "thinking",
 		verb: "thinking",
 		tool: "",
-		target: first.length > 80 ? `${first.slice(0, 79)}…` : first,
-		status: active ? "active" : "done",
+		target: seg.summary,
+		status,
 		startedAt: at?.start,
 		endedAt: at?.end,
-		detail: text.trim(),
+		detail: "",
 		output: "",
+		planEntries: seg.entries,
 	};
 }
 
-/** 折叠组 → 步骤：每段思考一步、每次工具调用一步；正在进行的组里，最后一段没有工具跟随的思考算进行中 */
+/** 折叠组 → 步骤：每段思考（含解析出的 ACP 工具/计划）与每次工具调用按序展开；正在进行的组里，最后一段没有工具跟随的思考算进行中 */
 function stepsFromGroup(row: Extract<ChatRow, { kind: "metaGroup" }>): ProcessStep[] {
 	const steps: ProcessStep[] = [];
 	row.items.forEach((item, i) => {
 		const last = i === row.items.length - 1;
 		if (item.thinking.trim()) {
 			const active = row.working && last && item.tools.length === 0;
-			steps.push(
-				thinkingStep(`${row.key}:t${i}`, item.thinking, active, {
-					start: item.thinkingStartedAt,
-					end: item.thinkingEndedAt,
-				}),
+			const at = { start: item.thinkingStartedAt, end: item.thinkingEndedAt };
+			const segments = parseAcpThinking(
+				item.thinking,
+				item.tools.map((t) => t.name),
 			);
+			segments.forEach((seg, k) => {
+				const stepId = k === 0 ? `${row.key}:t${i}` : `${row.key}:t${i}:${k}`;
+				steps.push(acpSegmentStep(stepId, seg, active && k === segments.length - 1, at));
+			});
 		}
 		item.tools.forEach((tool, j) => {
 			steps.push(toolStep(`${row.key}:${i}:${tool.key || j}`, tool));

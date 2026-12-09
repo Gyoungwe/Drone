@@ -111,14 +111,14 @@ describe("antigravity-acp-permission bridge", () => {
 });
 
 describe("antigravity-acp-permission activation & helpers", () => {
-	it("re-activates antigravity_acp_permission on before_agent_start when pruned by external extensions", () => {
-		let beforeStart: (() => void) | undefined;
+	it("activates antigravity_acp_permission only on antigravity-acp models and removes it on other providers", () => {
+		let beforeStart: ((event: unknown, ctx?: { model?: { provider?: string } }) => void) | undefined;
 		let active = ["read", "knowledge_search"];
 		const setActiveTools = vi.fn((next: string[]) => {
 			active = next;
 		});
 		const pi = {
-			on: (event: string, handler: () => void) => {
+			on: (event: string, handler: (event: unknown, ctx?: { model?: { provider?: string } }) => void) => {
 				if (event === "before_agent_start") beforeStart = handler;
 			},
 			getAllTools: () => [
@@ -131,13 +131,23 @@ describe("antigravity-acp-permission activation & helpers", () => {
 		} as unknown as ExtensionAPI;
 
 		ensureAntigravityPermissionToolActive(pi);
-		beforeStart?.();
 
-		expect(setActiveTools).toHaveBeenCalledWith([
+		// Switching to antigravity-acp activates the permission tool.
+		beforeStart?.({}, { model: { provider: "antigravity-acp" } });
+		expect(setActiveTools).toHaveBeenLastCalledWith([
 			"read",
 			"knowledge_search",
 			ANTIGRAVITY_PERMISSION_TOOL_NAME,
 		]);
+
+		// Switching away to Qwen / Claude / OpenAI removes antigravity_acp_permission from activeTools.
+		beforeStart?.({}, { model: { provider: "qwen" } });
+		expect(setActiveTools).toHaveBeenLastCalledWith(["read", "knowledge_search"]);
+
+		// Calling again on Claude does not redundantly mutate activeTools.
+		const callCount = setActiveTools.mock.calls.length;
+		beforeStart?.({}, { model: { provider: "anthropic" } });
+		expect(setActiveTools).toHaveBeenCalledTimes(callCount);
 	});
 
 	it("formats permission titles and selects allow options safely without matching negative labels", () => {
