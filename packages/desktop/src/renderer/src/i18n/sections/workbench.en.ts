@@ -112,4 +112,15 @@ export const enWorkbench: typeof zhWorkbench = {
 			ant: "Ant",
 		},
 	},
+	statusBar: {
+		region: "Workbench status bar",
+		quotaTitle: "Subscription quota",
+		quotaAria: "View {provider} subscription quota details",
+		usedRemaining: "Used {used}% · Left {remaining}%",
+		soon: "Soon",
+		updatedAt: "Updated {time}",
+		staleHint: "Cached",
+		refresh: "Refresh",
+		refreshing: "Refreshing…",
+	},
 };

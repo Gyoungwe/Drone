@@ -109,4 +109,15 @@ export const zhWorkbench = {
 			ant: "蚂蚁",
 		},
 	},
+	statusBar: {
+		region: "工作台状态栏",
+		quotaTitle: "订阅额度",
+		quotaAria: "查看 {provider} 订阅额度明细",
+		usedRemaining: "已用 {used}% · 剩余 {remaining}%",
+		soon: "即将刷新",
+		updatedAt: "上次更新 {time}",
+		staleHint: "离线缓存",
+		refresh: "刷新",
+		refreshing: "刷新中…",
+	},
 };

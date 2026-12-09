@@ -60,6 +60,15 @@ export {
 	getRuntimeEnvironmentStatus,
 	updateAntigravityRuntime,
 } from "./session-engine/antigravity-local";
+export {
+	createSubscriptionQuotaService,
+	getSubscriptionQuota,
+	parseAgyUsageOutput,
+	type QuotaExecFile,
+	type SubscriptionQuotaAdapter,
+	type SubscriptionQuotaDeps,
+	type SubscriptionQuotaService,
+} from "./settings/subscription-quota";
 export { type KeyProtector, localFileKeyProtector } from "./storage/host-signing-key";
 export type { StorageRegistry } from "./storage/registry";
 export { ZoteroService, type ZoteroServicePort } from "./zotero/service";

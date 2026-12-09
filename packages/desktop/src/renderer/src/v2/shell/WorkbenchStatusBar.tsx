@@ -1,0 +1,209 @@
+import type { SubscriptionQuotaBucket, SubscriptionQuotaProvider } from "@drone/shared";
+import { type CSSProperties, useId, useState } from "react";
+import { type Language, useI18nStore, useT } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
+import { useIsMobileLayout } from "../mobile/use-mobile-layout";
+import { PopoverCard, V2Button } from "../primitives";
+import { formatClockTime, formatResetCountdown, quotaTone, selectSummaryBuckets } from "./quota-format";
+import { useSubscriptionQuota } from "./use-subscription-quota";
+import "./workbench-status-bar.css";
+
+function basename(pathValue: string | null): string {
+	if (!pathValue) return "";
+	const trimmed = pathValue.replace(/[\\/]+$/u, "");
+	const parts = trimmed.split(/[\\/]/u);
+	return parts.at(-1) ?? trimmed;
+}
+
+function CompactBucket({
+	bucket,
+	nowMs,
+	lang,
+}: {
+	bucket: SubscriptionQuotaBucket;
+	nowMs: number;
+	lang: Language;
+}) {
+	const tone = quotaTone(bucket.usedPercent);
+	const countdown = formatResetCountdown(bucket.resetAt, nowMs, lang);
+	return (
+		<span className="v2-sb-bucket" data-tone={tone}>
+			<span>{bucket.label}</span>
+			<span className="v2-sb-pct">{bucket.usedPercent}%</span>
+			{countdown.compact && <span className="v2-sb-countdown">· {countdown.compact}</span>}
+		</span>
+	);
+}
+
+function ProviderQuotaItem({
+	provider,
+	index,
+	currentModelId,
+	loading,
+	onRefresh,
+}: {
+	provider: SubscriptionQuotaProvider;
+	index: number;
+	currentModelId: string | null;
+	loading: boolean;
+	onRefresh: () => void;
+}) {
+	const t = useT();
+	const lang = useI18nStore((s) => s.language);
+	const [open, setOpen] = useState(false);
+	const popoverId = useId();
+	const anchorName = `--v2-sb-quota-${index}`;
+	const summary = selectSummaryBuckets(provider, currentModelId);
+	if (!summary) return null;
+
+	const nowMs = Date.now();
+	const tone = quotaTone(summary.worstUsedPercent);
+	const triggerStyle = { anchorName } as CSSProperties;
+
+	return (
+		<>
+			<button
+				type="button"
+				className="v2-sb-quota-trigger"
+				style={triggerStyle}
+				aria-expanded={open}
+				aria-controls={popoverId}
+				aria-label={t("workbench.statusBar.quotaAria", { provider: provider.label })}
+				data-testid={`statusbar-quota-${provider.providerId}`}
+				onClick={() => setOpen((prev) => !prev)}
+			>
+				<span className="v2-sb-dot" data-tone={tone} aria-hidden="true" />
+				<span className="v2-sb-provider">{provider.label}</span>
+				{summary.fiveHour && <CompactBucket bucket={summary.fiveHour} nowMs={nowMs} lang={lang} />}
+				{summary.fiveHour && summary.weekly && (
+					<span className="v2-sb-sep" aria-hidden="true">
+						·
+					</span>
+				)}
+				{summary.weekly && <CompactBucket bucket={summary.weekly} nowMs={nowMs} lang={lang} />}
+				{provider.stale && <span className="v2-sb-stale">{t("workbench.statusBar.staleHint")}</span>}
+			</button>
+
+			<PopoverCard
+				id={popoverId}
+				anchorName={anchorName}
+				placement="top-end"
+				open={open}
+				onOpenChange={setOpen}
+				ariaLabel={`${provider.label} ${t("workbench.statusBar.quotaTitle")}`}
+				className="v2-sb-popover"
+				testId={`statusbar-quota-popover-${provider.providerId}`}
+			>
+				<div className="v2-sb-pop-head">
+					<span className="v2-sb-pop-title">{provider.label}</span>
+					<span className="v2-sb-pop-sub">{t("workbench.statusBar.quotaTitle")}</span>
+				</div>
+				<div className="v2-sb-groups">
+					{provider.groups.map((group) => (
+						<div key={group.name} className="v2-sb-group">
+							<div className="v2-sb-group-name">{group.name}</div>
+							{group.buckets.map((bucket) => {
+								const bTone = quotaTone(bucket.usedPercent);
+								const reset = formatResetCountdown(bucket.resetAt, nowMs, lang);
+								const stats = t("workbench.statusBar.usedRemaining", {
+									used: bucket.usedPercent,
+									remaining: bucket.remainingPercent,
+								});
+								return (
+									<div key={bucket.id} className="v2-sb-row">
+										<div className="v2-sb-row-head">
+											<span className="v2-sb-row-label">{bucket.label}</span>
+											<span className="v2-sb-row-stats">{stats}</span>
+										</div>
+										<progress
+											className="v2-sb-progress"
+											data-tone={bTone}
+											max={100}
+											value={bucket.usedPercent}
+											aria-label={`${group.name} ${bucket.label}: ${stats}`}
+										/>
+										{reset.detail && <div className="v2-sb-row-reset">{reset.detail}</div>}
+									</div>
+								);
+							})}
+						</div>
+					))}
+				</div>
+				<div className="v2-sb-pop-foot">
+					<span className="v2-sb-pop-foot-meta" title={provider.error}>
+						{t("workbench.statusBar.updatedAt", { time: formatClockTime(provider.fetchedAt) })}
+						{provider.stale ? ` · ${t("workbench.statusBar.staleHint")}` : ""}
+					</span>
+					<V2Button
+						size="xs"
+						variant="ghost"
+						disabled={loading}
+						data-testid="statusbar-quota-refresh"
+						onClick={onRefresh}
+					>
+						{loading ? t("workbench.statusBar.refreshing") : t("workbench.statusBar.refresh")}
+					</V2Button>
+				</div>
+			</PopoverCard>
+		</>
+	);
+}
+
+export interface WorkbenchStatusBarProps {
+	readonly initialDelayMs?: number;
+	readonly pollIntervalMs?: number;
+}
+
+/** 全宽 24px 桌面底部状态栏（仅桌面端渲染，移动端不挂载）。 */
+export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: WorkbenchStatusBarProps = {}) {
+	const t = useT();
+	const isMobile = useIsMobileLayout();
+	const cwd = useSessionsStore((s) => s.cwd);
+	const currentModelId = useSessionsStore((s) => s.currentModel?.modelId ?? null);
+	const { snapshot, loading, refresh } = useSubscriptionQuota({
+		enabled: !isMobile,
+		initialDelayMs,
+		pollIntervalMs,
+	});
+
+	if (isMobile) return null;
+
+	const projectLabel = basename(cwd);
+	const providers = snapshot?.providers ?? [];
+
+	return (
+		<section
+			className="v2-statusbar"
+			aria-label={t("workbench.statusBar.region")}
+			data-testid="workbench-status-bar"
+		>
+			<div className="v2-sb-left">
+				{projectLabel && (
+					<span className="v2-sb-meta" title={cwd ?? undefined}>
+						{projectLabel}
+					</span>
+				)}
+				{projectLabel && currentModelId && (
+					<span className="v2-sb-sep" aria-hidden="true">
+						·
+					</span>
+				)}
+				{currentModelId && <span className="v2-sb-meta">{currentModelId}</span>}
+			</div>
+			<div className="v2-sb-right">
+				{providers.map((provider, index) => (
+					<ProviderQuotaItem
+						key={provider.providerId}
+						provider={provider}
+						index={index}
+						currentModelId={currentModelId}
+						loading={loading}
+						onRefresh={() => {
+							void refresh();
+						}}
+					/>
+				))}
+			</div>
+		</section>
+	);
+}

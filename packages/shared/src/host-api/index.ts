@@ -15,6 +15,7 @@ import type { MobileLinkApi } from "./mobile-link";
 import type { PackagesApi } from "./packages";
 import type { PermissionsApi } from "./permissions";
 import type { ProjectSpaceApi } from "./project-space";
+import type { QuotaApi } from "./quota";
 import type { ResourceBriefsApi } from "./resource-briefs";
 import type { SessionsApi } from "./sessions";
 import type { SettingsApi } from "./settings";
@@ -41,6 +42,7 @@ export * from "./mobile-link";
 export * from "./packages";
 export * from "./permissions";
 export * from "./project-space";
+export * from "./quota";
 export * from "./resource-briefs";
 export * from "./sessions";
 export * from "./settings";
@@ -66,6 +68,7 @@ export interface PiApi
 		McpApi,
 		PackagesApi,
 		ProjectSpaceApi,
+		QuotaApi,
 		ResourceBriefsApi,
 		SettingsApi,
 		PermissionsApi,

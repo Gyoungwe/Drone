@@ -536,5 +536,16 @@
   - `ProviderModelPicker` 接入 `isModelHidden` 与 `useSettingsStore.setProviderHidden`：无筛选条件点击「全不选 / 全选」进入或退出 Provider 级默认隐藏模式（新同步模型自动隐藏，单模型开关操作 `shownModels` 白名单），并在默认隐藏态展示无框 `StatusChip` 提示。
   - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`pushToast`。
 
+## 桌面底部状态栏与订阅额度（T906 / Item #349）
+
+- **全宽 24px 桌面底部状态栏与 5h / 7d 订阅额度（`v2/shell/{WorkbenchStatusBar.tsx,workbench-status-bar.css,use-subscription-quota.ts,quota-format.ts}`、`v2/AppV2.tsx`）**：
+  - **共享契约**：`@drone/shared` 新增独立 `QuotaContract`（`packages/shared/src/host-api/quota.ts`，`quota:getSubscriptionQuota`），经 `createPiClient` 自动暴露为 `window.pi.getSubscriptionQuota({ force? })`，并登记进 `mobile-gateway/policy.ts` 的 `READONLY_ALLOWED_CHANNELS`。
+  - **积木与 Props / Hook**：
+    - `<WorkbenchStatusBar initialDelayMs? pollIntervalMs? />` 挂载于 `AppV2.tsx` 桌面端 `!isMobile` 分支的 `.v2-frame` 下方（移动端不渲染），高 `24px`、顶部 `1px solid var(--color-border)` 细线；左侧克制展示当前工作目录名与当前会话模型名，右侧展示各有效订阅 Provider 的紧凑摘要（6px 语义圆点 + `5h / 7d` 已用 % + 重置倒计时）。
+    - `useSubscriptionQuota({ enabled?, initialDelayMs?, pollIntervalMs? })`：启动延迟 2s 首拉，采用防重叠 `setTimeout` 链每 10 分钟静默刷新（仅 `document.visibilityState === "visible"` 时触发），暴露 `{ snapshot, loading, refresh }`。
+    - `quota-format.ts` 纯函数：`formatResetCountdown(resetAtIso, nowMs, lang)`（同日时刻 / 跨日星期 / 即将刷新）、`quotaTone(usedPercent)`（`<50` `idle` / `50–79` `warn` / `>=80` `err`）、`selectSummaryBuckets(provider, currentModelId?)`。
+  - **复用模板与 MWG**：`PopoverCard`（原生 `popover="auto"` + CSS Anchor Positioning `placement="top-end"`）、`V2Button`（`size="xs" variant="ghost"` 手动刷新）、原生 `<progress>`（`appearance: none`、`border: 0 solid`、`overflow: clip`、3px 细线进度条）。
+
+
 
 
