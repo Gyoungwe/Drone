@@ -180,7 +180,7 @@ const pendingMemoryProposal = Type.Object(
 		worthVault: Type.Boolean(),
 		createdAt: Type.Integer({ minimum: 0 }),
 		suggestedTitle: Type.Optional(Type.String({ maxLength: 160 })),
-		suggestedContent: Type.Optional(Type.String({ maxLength: 800 })),
+		suggestedContent: Type.Optional(Type.String({ maxLength: 2_000 })),
 	},
 	{ additionalProperties: false },
 );
