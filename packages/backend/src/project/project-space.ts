@@ -3,7 +3,12 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, parse, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type ProjectMeta, type ProjectMetaPatch, ProjectMetaSchema } from "@drone/shared";
+import {
+	type ProjectMeta,
+	type ProjectMetaPatch,
+	ProjectMetaSchema,
+	type ProjectSpaceItem,
+} from "@drone/shared";
 import { Check } from "typebox/value";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { dailyWorkspaceDir } from "../memory/placement";
@@ -13,7 +18,7 @@ import { canonical } from "./project-roster";
 /** `<项目>/.pi/project-space.json`：Pi 1.7 在项目 .pi/ 下只用 settings.json、skills/prompts/themes/extensions、npm/git、SYSTEM.md 等名字。 */
 export const PROJECT_SPACE_FILE = "project-space.json";
 const VERSION = 1;
-const KNOWN = ["description", "stage", "defaultHost", "botIds"] as const;
+const KNOWN = ["description", "stage", "defaultHost", "botIds", "goal", "items"] as const;
 
 type SpaceFile = Record<string, unknown>;
 
@@ -85,7 +90,7 @@ export function projectRoot(cwd: string): string {
 }
 
 /** `.pi` 与元数据文件都不许是符号链接，`.pi` 的真实路径也须仍在项目根下（上层目录被换成链接同样拒绝）。 */
-function assertContained(root: string): void {
+export function assertProjectSpaceContained(root: string): void {
 	const dir = join(root, ".pi");
 	for (const path of [dir, join(dir, PROJECT_SPACE_FILE)]) {
 		try {
@@ -108,7 +113,7 @@ function pickMeta(file: SpaceFile): ProjectMeta {
 }
 
 /** 损坏、版本不认识或已知字段不合规都报错，免得用新值整份覆盖掉别人的文件。 */
-function parseFile(path: string, raw: string): SpaceFile {
+export function parseProjectSpaceFile(path: string, raw: string): SpaceFile {
 	const value: unknown = JSON.parse(raw);
 	if (!value || typeof value !== "object" || Array.isArray(value))
 		throw new JsonStoreCorruptedError(path, new Error("project-space.json is not an object"));
@@ -119,6 +124,10 @@ function parseFile(path: string, raw: string): SpaceFile {
 	return file;
 }
 
+export function pickProjectSpaceMeta(file: SpaceFile): ProjectMeta {
+	return pickMeta(file);
+}
+
 function storeFor(root: string, storage: ProjectSpaceHost["storage"]): JsonStore<SpaceFile> {
 	const path = join(root, ".pi", PROJECT_SPACE_FILE);
 	const registered = storage.registerDiscoveredRoot("project-space", path, "project/project-space", "config");
@@ -126,14 +135,35 @@ function storeFor(root: string, storage: ProjectSpaceHost["storage"]): JsonStore
 		path,
 		storageId: registered.id,
 		defaultValue: () => ({ v: VERSION }),
-		parse: (raw) => parseFile(path, raw),
+		parse: (raw) => parseProjectSpaceFile(path, raw),
 	});
+}
+
+function normalizeItems(items: readonly ProjectSpaceItem[]): ProjectSpaceItem[] {
+	const seen = new Set<string>();
+	const out: ProjectSpaceItem[] = [];
+	for (const item of items) {
+		if (seen.has(item.id)) continue;
+		seen.add(item.id);
+		const title = item.title.trim();
+		const doneMeans = item.doneMeans?.trim();
+		const notes = item.notes?.trim();
+		out.push({
+			id: item.id,
+			title,
+			status: item.status,
+			...(doneMeans ? { doneMeans } : {}),
+			...(notes ? { notes } : {}),
+			updatedAt: item.updatedAt,
+		});
+	}
+	return out;
 }
 
 /** 把补丁合到文件上：缺省不动，空串 / 空数组清掉；已知字段合并后整体按契约校验。 */
 function applyPatch(file: SpaceFile, patch: ProjectMetaPatch): SpaceFile {
 	const next: SpaceFile = { ...file, v: VERSION };
-	const assign = (key: (typeof KNOWN)[number], value: string | string[] | undefined) => {
+	const assign = (key: (typeof KNOWN)[number], value: string | string[] | ProjectSpaceItem[] | undefined) => {
 		if (value === undefined) return;
 		if (value.length === 0) delete next[key];
 		else next[key] = value;
@@ -142,6 +172,8 @@ function applyPatch(file: SpaceFile, patch: ProjectMetaPatch): SpaceFile {
 	assign("stage", patch.stage?.trim());
 	assign("defaultHost", patch.defaultHost);
 	assign("botIds", patch.botIds && [...new Set(patch.botIds)]);
+	assign("goal", patch.goal?.trim());
+	assign("items", patch.items && normalizeItems(patch.items));
 	const meta = pickMeta(next);
 	if (!Check(ProjectMetaSchema, meta)) throw new Error("课题元数据超出长度或取值限制");
 	return next;
@@ -153,7 +185,7 @@ export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceS
 	/** 读之前与 rename 之前（都在写队列内）重验：路径没被换、没有符号链接、项目仍受信任。 */
 	const guard = (cwd: string, root: string) => {
 		if (projectRoot(cwd) !== root) throw new Error(`项目路径在写入过程中变了：${cwd}`);
-		assertContained(root);
+		assertProjectSpaceContained(root);
 		if (!host.isTrusted(root)) throw new Error(`项目未信任，不能写课题元数据：${root}`);
 	};
 	/** 只有已登记、且不是家目录 / 系统目录 / 日常空间的项目才算课题；返回不算的原因。 */
@@ -164,7 +196,7 @@ export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceS
 	async function get(cwd: string): Promise<ProjectMeta> {
 		const root = projectRoot(cwd);
 		if (!host.isTrusted(root) || (await unregisteredReason(root))) return {};
-		assertContained(root);
+		assertProjectSpaceContained(root);
 		return pickMeta(storeFor(root, host.storage).readStrictSync());
 	}
 
@@ -179,7 +211,7 @@ export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceS
 		return storeFor(root, host.storage).updateChecked((file) => applyPatch(file, patch), {
 			check: async () => guard(cwd, root),
 			readBack: async (written) => {
-				if (!isDeepStrictEqual(parseFile(path, await readFile(path, "utf8")), written))
+				if (!isDeepStrictEqual(parseProjectSpaceFile(path, await readFile(path, "utf8")), written))
 					throw new Error(`课题元数据回读与写入不一致：${path}`);
 				return pickMeta(written);
 			},

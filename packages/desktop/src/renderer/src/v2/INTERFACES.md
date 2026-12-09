@@ -554,3 +554,11 @@
 
 
 
+
+## 项目空间「当前阶段目标与具体事项」（T907 / #350）
+
+- **课题目标与事项区块（`v2/projects/{ProjectGoalsSection.tsx,ProjectGoalItemRow.tsx,project-goals.css}`）**：
+  - 挂载于 `ProjectOverviewTab.tsx` 的 `SessionsSection` 上方（`group.daily` 日常空间不渲染），数据源为 `useProjectMeta(cwd)`（`.pi/project-space.json` 的可选字段 `goal` / `items`，零新增 IPC，复用 `projectSpace.getProjectMeta / setProjectMeta`）。
+  - Props：`{ group: SidebarProjectGroupData }`；目标编辑采用原生 `<textarea>` 配合 `field-sizing: content`（失焦或 `Cmd/Ctrl+Enter` 保存）；事项快捷新增采用 IME-safe `<form>` 回车提交，逐条支持状态循环切换（`todo → in_progress → done → todo`）、行内编辑 `title / doneMeans / notes`、删除与「发起会话」（经 `startSessionFromProjectItem` 切到新草稿并预填 `useDraftStore` 文本 + 派发 `COMPOSER_FOCUS_EVENT`）。
+  - 联动：`ProjectSidePane` 右栏「进行中事项」优先合并展示用户填写的未完成事项（`in_progress` 优先于 `todo`）并以 `MetaTag` 区分来源（课题清单 / 会话事项）；`ProjectsView` 概览 KPI 摘要同步反映未完成事项数。
+  - 复用模板：`CountBadge`、`FilterPillGroup`、`StatusChip`、`MetaTag`、`V2Button`（`size="sm"` / `size="xs"`，8px 圆角）、`pushToast`。

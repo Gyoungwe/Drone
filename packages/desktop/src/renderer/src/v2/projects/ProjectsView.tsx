@@ -96,17 +96,23 @@ function buildKpis(
 	d: {
 		group: SidebarProjectGroupData;
 		deliveries: number;
+		openItems: number;
 		memory: number | null;
 		schedules: number;
 		host: string;
 	},
 ): Kpi[] {
+	const deliveriesSub = t("workbench.v2Projects.kpiDeliveries", { count: d.deliveries });
+	const overviewSub =
+		d.openItems > 0
+			? `${t("workbench.v2Projects.kpiOpenItems", { count: d.openItems })} · ${deliveriesSub}`
+			: deliveriesSub;
 	return [
 		{
 			tab: "overview",
 			label: t("workbench.v2Projects.kpiSessions"),
 			value: String(d.group.sessions.length),
-			sub: t("workbench.v2Projects.kpiDeliveries", { count: d.deliveries }),
+			sub: overviewSub,
 		},
 		{
 			tab: "knowledge",
@@ -170,9 +176,11 @@ function ProjectHub(props: {
 		group.cwd,
 		group.daily,
 	);
+	const openItems = group.daily ? 0 : (meta.items ?? []).filter((item) => item.status !== "done").length;
 	const kpis = buildKpis(t, {
 		group,
 		deliveries: deliveries.length,
+		openItems,
 		memory: project && !group.daily ? project.length : null,
 		schedules,
 		host,

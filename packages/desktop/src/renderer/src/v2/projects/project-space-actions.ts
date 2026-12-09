@@ -1,12 +1,15 @@
-import type { ProjectAgentsFile, SessionMeta } from "@drone/shared";
+import type { ProjectAgentsFile, ProjectSpaceItem, SessionMeta } from "@drone/shared";
 import { getPi } from "../../api";
 import type { useT } from "../../i18n";
 import { formatErrorMessage as errorText } from "../../lib/format";
+import { COMPOSER_FOCUS_EVENT, NEW_SESSION_DRAFT_KEY, useDraftStore } from "../../stores/drafts";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
+import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { askConfirm } from "../confirm-store";
+import { startTaskIn } from "../project-actions";
 import { useSidebarPrefs } from "../sidebar-prefs";
 import { setProjectArchived, setProjectMeta } from "./use-project-meta";
 
@@ -25,6 +28,26 @@ export function enterSession(session: SessionMeta): void {
 		.openSession(session)
 		.then(() => useUiStore.getState().setView("chat"))
 		.catch(failToast);
+}
+
+/** 从项目事项发起新会话：切到聊天新草稿，并将事项标题与完成标准预填进输入框 */
+export function startSessionFromProjectItem(
+	cwd: string,
+	item: Pick<ProjectSpaceItem, "title" | "doneMeans">,
+	doneMeansPrefix: string,
+): void {
+	const title = item.title.trim();
+	const doneMeans = item.doneMeans?.trim();
+	const prefill = doneMeans ? `${title}\n${doneMeansPrefix}${doneMeans}` : title;
+	startTaskIn(cwd);
+	const draftKey = useSessionsStore.getState().activeSessionId ?? NEW_SESSION_DRAFT_KEY;
+	useDraftStore.getState().updateDraft(draftKey, (entry) => ({
+		...entry,
+		text: prefill,
+	}));
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(new Event(COMPOSER_FOCUS_EVENT));
+	}
 }
 
 /** 「在访达中打开」/「用默认编辑器打开」：宿主文件动作，限定在项目目录内解析 */
