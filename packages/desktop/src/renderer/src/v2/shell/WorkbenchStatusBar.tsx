@@ -5,6 +5,8 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useIsMobileLayout } from "../mobile/use-mobile-layout";
 import { PopoverCard, V2Button } from "../primitives";
 import { formatClockTime, formatResetCountdown, quotaTone, selectSummaryBuckets } from "./quota-format";
+import { StatusBarHostCard } from "./StatusBarHostCard";
+import { useStatusBarHosts } from "./use-statusbar-hosts";
 import { useSubscriptionQuota } from "./use-subscription-quota";
 import "./workbench-status-bar.css";
 
@@ -165,11 +167,17 @@ export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: Workbench
 		initialDelayMs,
 		pollIntervalMs,
 	});
+	const hostState = useStatusBarHosts({
+		enabled: !isMobile,
+		cwd,
+		initialDelayMs: initialDelayMs !== undefined ? initialDelayMs : undefined,
+	});
 
 	if (isMobile) return null;
 
 	const projectLabel = basename(cwd);
 	const providers = snapshot?.providers ?? [];
+	const hasHosts = hostState.computeHosts.length > 0 || hostState.modelHosts.length > 0;
 
 	return (
 		<section
@@ -191,6 +199,12 @@ export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: Workbench
 				{currentModelId && <span className="v2-sb-meta">{currentModelId}</span>}
 			</div>
 			<div className="v2-sb-right">
+				{hasHosts && <StatusBarHostCard state={hostState} />}
+				{hasHosts && providers.length > 0 && (
+					<span className="v2-sb-sep" aria-hidden="true">
+						·
+					</span>
+				)}
 				{providers.map((provider, index) => (
 					<ProviderQuotaItem
 						key={provider.providerId}

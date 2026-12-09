@@ -87,6 +87,14 @@
 	background: var(--color-ink-faint);
 }
 
+.v2-sb-dot[data-tone="ok"] {
+	background: var(--color-ok);
+}
+
+.v2-sb-dot[data-tone="working"] {
+	background: var(--color-stream-head);
+}
+
 .v2-sb-dot[data-tone="warn"] {
 	background: var(--color-warn);
 }
@@ -248,6 +256,73 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* ---------- 主机连接状态卡片 Popover ---------- */
+.v2-sb-host-label {
+	font-weight: 500;
+	color: var(--color-ink);
+}
+.v2-sb-host-popover {
+	inline-size: min(368px, calc(100vw - 24px));
+}
+.v2-sb-host-groups {
+	max-block-size: min(360px, 55vh);
+	overflow-y: auto;
+}
+.v2-sb-host-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-block: 6px;
+	border-block-end: 1px solid var(--color-border);
+}
+.v2-sb-host-item:last-child {
+	border-block-end: 0;
+	padding-block-end: 0;
+}
+.v2-sb-host-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+.v2-sb-host-name-wrap,
+.v2-sb-host-sub {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-inline-size: 0;
+}
+.v2-sb-host-name {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.v2-sb-host-actions,
+.v2-sb-host-foot-links {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.v2-sb-host-spec,
+.v2-sb-host-err {
+	font-size: 11px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-inline-size: 0;
+}
+.v2-sb-host-spec {
+	color: var(--color-ink-faint);
+}
+.v2-sb-host-err {
+	color: var(--color-err);
 }
 
 @media (max-width: 767px) {

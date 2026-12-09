@@ -545,6 +545,11 @@
     - `useSubscriptionQuota({ enabled?, initialDelayMs?, pollIntervalMs? })`：启动延迟 2s 首拉，采用防重叠 `setTimeout` 链每 10 分钟静默刷新（仅 `document.visibilityState === "visible"` 时触发），暴露 `{ snapshot, loading, refresh }`。
     - `quota-format.ts` 纯函数：`formatResetCountdown(resetAtIso, nowMs, lang)`（同日时刻 / 跨日星期 / 即将刷新）、`quotaTone(usedPercent)`（`<50` `idle` / `50–79` `warn` / `>=80` `err`）、`selectSummaryBuckets(provider, currentModelId?)`。
   - **复用模板与 MWG**：`PopoverCard`（原生 `popover="auto"` + CSS Anchor Positioning `placement="top-end"`）、`V2Button`（`size="xs" variant="ghost"` 手动刷新）、原生 `<progress>`（`appearance: none`、`border: 0 solid`、`overflow: clip`、3px 细线进度条）。
+- **底边栏专属「主机连接状态卡片」（T911 / Item #355，`v2/shell/{StatusBarHostCard.tsx,use-statusbar-hosts.ts,WorkbenchStatusBar.tsx,workbench-status-bar.css}`）**：
+  - **积木与 Hook**：
+    - `useStatusBarHosts({ enabled?, cwd?, initialDelayMs? })`：零新增 IPC，复用 `window.pi.{listHosts,probeHost,listProviders,testProvider}` 与 `useProjectMeta(cwd)`；桌面端延迟 `2.5s` 静默首拉（仅读列表，不主动发起探测）并监听 `window` `focus` 轻量同步，暴露 `{ computeHosts, modelHosts, defaultHostId, probingHostIds, testingProviderIds, probingAll, refreshList, probeComputeHost, testModelHost, probeAll }`。
+    - `<StatusBarHostCard initialDelayMs? state? />`：挂载于 `WorkbenchStatusBar` 右侧 `.v2-sb-right`（紧邻订阅额度左侧，均存在时以 `.v2-sb-sep` 分隔）；无远程算力主机且无私有/自定义模型服务时静默隐藏；点击弹出 `PopoverCard`（`placement="top-end"`），分组展示「算力主机」（默认标记、`endpointLine`、`resourceLine`、`StatusChip`、单台重测）与「主机 / 自定义模型服务」（脱敏 `host:port`、模型数、`StatusChip`、精准本地化诊断与单台测连），底栏支持直达「管理主机」（`useUiStore.setView("hosts")`）、「模型设置」（`useSettingsStore.openWith("models")`）与「全部重测」。
+  - **复用模板与 MWG**：`PopoverCard`、`V2Button`（`size="xs" variant="ghost"`，8px 圆角）、`StatusChip`（无框语义圆点）、`MetaTag`（6px 等宽）。
 
 
 

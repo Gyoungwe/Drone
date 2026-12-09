@@ -5,6 +5,13 @@ export interface MessageRule {
 
 const plural = (n: string, singular: string, pluralForm: string) => (n === "1" ? singular : pluralForm);
 
+const HOST_PORT_RE =
+	/(?:attempted address:\s*|dial tcp\s+|\b(?:ECONNREFUSED|ETIMEDOUT)\s+|https?:\/\/)(\[[0-9a-fA-F:]+\]:\d{1,5}|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+:\d{1,5}|localhost:\d{1,5})(?!@)/i;
+
+function extractHostPort(input: string | undefined): string | null {
+	return input ? (HOST_PORT_RE.exec(input)?.[1] ?? null) : null;
+}
+
 /** Antigravity ACP 登录、引导、配额与运行期提示/报错（en -> zh） */
 export const ANTIGRAVITY_EN_TO_ZH: readonly MessageRule[] = [
 	{
@@ -217,28 +224,46 @@ export const GENERIC_EN_TO_ZH: readonly MessageRule[] = [
 		replace: () => "请求过于频繁或额度已达上限（429），请稍后重试或切换模型",
 	},
 	{
-		pattern: /\b(500|502|503|504)\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)/i,
-		replace: (m) => `上游模型服务暂时不可用或过载（${m[1] ?? "5xx"}），请稍后重试`,
+		pattern: /\bECONNREFUSED\b|connection refused/i,
+		replace: (m) => {
+			const target = extractHostPort(m.input);
+			return target ? `无法连接到模型主机 ${target}（连接被拒绝）` : "无法连接到目标服务（连接被拒绝）";
+		},
 	},
 	{
-		pattern: /\boverloaded\b|Bad Gateway|Service Unavailable/i,
-		replace: () => "上游模型服务暂时不可用或过载，请稍后重试",
-	},
-	{
-		pattern: /terminated:\s*other side closed|UND_ERR_SOCKET|socket hang up|\bECONNRESET\b/i,
-		replace: () => "网络连接被远端中断，请点击重试",
-	},
-	{
-		pattern: /\bECONNREFUSED\b/i,
-		replace: () => "无法连接到目标服务（连接被拒绝）",
-	},
-	{
-		pattern: /\bETIMEDOUT\b|HeadersTimeoutError|ConnectTimeoutError|\btimed out\b/i,
-		replace: () => "网络连接超时，请检查网络或代理设置后重试",
+		pattern:
+			/\bETIMEDOUT\b|HeadersTimeoutError|ConnectTimeoutError|Connect Timeout|UND_ERR_CONNECT_TIMEOUT|\btimed out\b/i,
+		replace: (m) => {
+			const target = extractHostPort(m.input);
+			return target
+				? `连接模型主机 ${target} 超时，请检查主机服务或内网/代理设置`
+				: "网络连接超时，请检查网络或代理设置后重试";
+		},
 	},
 	{
 		pattern: /\bENOTFOUND\b|\bEAI_AGAIN\b/i,
 		replace: () => "无法解析服务器域名，请检查网络连接",
+	},
+	{
+		pattern: /\b502\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|Bad Gateway/i,
+		replace: () => "无法连接到模型主机或网关转发失败（502），请检查目标主机服务与代理设置",
+	},
+	{
+		pattern:
+			/\b504\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|Gateway Timeout/i,
+		replace: () => "网关等待模型主机响应超时（504），请检查目标主机负载或网络连接",
+	},
+	{
+		pattern: /\b(500|503)\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)/i,
+		replace: (m) => `模型服务暂时不可用或过载（${m[1] ?? "503"}），请稍后重试`,
+	},
+	{
+		pattern: /\boverloaded\b|Service Unavailable/i,
+		replace: () => "模型服务暂时不可用或过载，请稍后重试",
+	},
+	{
+		pattern: /terminated:\s*other side closed|UND_ERR_SOCKET|socket hang up|\bECONNRESET\b/i,
+		replace: () => "网络连接被远端中断，请点击重试",
 	},
 	{
 		pattern: /\bfetch failed\b/i,
