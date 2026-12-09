@@ -238,36 +238,27 @@ export class SessionService {
 		for (const handler of this.askHandlers) handler(req);
 		return true;
 	};
-	dispatchAskResolved = (result: AskResolved) => {
-		const set = this.pendingAsks.get(result.sessionId);
-		set?.delete(result.requestId);
-		if (set && set.size === 0) this.pendingAsks.delete(result.sessionId);
-		for (const handler of this.askResolvedHandlers) {
+	private notify<T>(handlers: Set<(value: T) => void>, value: T): void {
+		for (const handler of handlers) {
 			try {
-				handler(result);
-			} catch {
-				/* isolate observer failures */
-			}
-		}
-	};
-	dispatchTrustRequest = (req: TrustRequest) => {
-		for (const handler of this.trustHandlers) {
-			try {
-				handler(req);
-			} catch {
-				/* isolate observer failures */
-			}
-		}
-	};
-	private dispatchLoginEvent(payload: LoginEventPayload): void {
-		for (const handler of this.loginHandlers) {
-			try {
-				handler(payload);
+				handler(value);
 			} catch {
 				/* isolate observer failures */
 			}
 		}
 	}
+	private subscribe<T>(handlers: Set<(value: T) => void>, handler: (value: T) => void): () => boolean {
+		handlers.add(handler);
+		return () => handlers.delete(handler);
+	}
+	dispatchAskResolved = (result: AskResolved) => {
+		const set = this.pendingAsks.get(result.sessionId);
+		set?.delete(result.requestId);
+		if (set && set.size === 0) this.pendingAsks.delete(result.sessionId);
+		this.notify(this.askResolvedHandlers, result);
+	};
+	dispatchTrustRequest = (req: TrustRequest) => this.notify(this.trustHandlers, req);
+	private dispatchLoginEvent = (payload: LoginEventPayload) => this.notify(this.loginHandlers, payload);
 	persistPermissionDecision = (decision: ApprovalDecision) => persistPermissionDecisionOnHost(this, decision);
 
 	getDiagnostics = (options: DiagnosticsOptions = {}) =>
@@ -369,14 +360,9 @@ export class SessionService {
 	getChannelWatchConfig = () => getChannelWatchConfigOnHost();
 	setChannelWatchEnabled = (enabled: boolean) => setChannelWatchEnabledOnHost(enabled);
 	onEvent = (handler: (sessionId: string, event: SessionEvent) => void) => this.eventService.onEvent(handler);
-	onAskRequest = (handler: (req: AskRequest) => void) => {
-		this.askHandlers.add(handler);
-		return () => this.askHandlers.delete(handler);
-	};
-	onAskResolved = (handler: (result: AskResolved) => void) => {
-		this.askResolvedHandlers.add(handler);
-		return () => this.askResolvedHandlers.delete(handler);
-	};
+	onAskRequest = (handler: (req: AskRequest) => void) => this.subscribe(this.askHandlers, handler);
+	onAskResolved = (handler: (result: AskResolved) => void) =>
+		this.subscribe(this.askResolvedHandlers, handler);
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean {
 		for (const gates of this.askGates.values()) {
 			for (const gate of gates) {
@@ -392,16 +378,11 @@ export class SessionService {
 		}
 		return out;
 	}
-	onTrustRequest = (handler: (req: TrustRequest) => void) => {
-		this.trustHandlers.add(handler);
-		return () => this.trustHandlers.delete(handler);
-	};
+	onTrustRequest = (handler: (req: TrustRequest) => void) => this.subscribe(this.trustHandlers, handler);
 	respondTrust = (requestId: string, answer: TrustAnswer) => this.projectTrust.respond(requestId, answer);
 	listPendingTrusts = (): TrustRequest[] => this.projectTrust.listPending();
-	onLoginEvent = (handler: (payload: LoginEventPayload) => void) => {
-		this.loginHandlers.add(handler);
-		return () => this.loginHandlers.delete(handler);
-	};
+	onLoginEvent = (handler: (payload: LoginEventPayload) => void) =>
+		this.subscribe(this.loginHandlers, handler);
 	onMcpStatus = (handler: (cwd: string, status: McpStatus) => void) => this.resources.onMcpStatus(handler);
 	setMcpStatus = (cwd: string, status: McpStatus) => this.resources.setMcpStatus(cwd, status);
 	reloadMcpSessions = (cwd?: string) => this.resources.reloadMcpSessions(cwd);
