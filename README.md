@@ -100,7 +100,7 @@ Download prebuilt macOS installers from [GitHub Releases](https://github.com/Gyo
 | macOS 13+ (Intel) | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
 
 > **System requirements**: **macOS 13+** (Ventura or later; Electron 44+ drops macOS 12 support).
-> **macOS Homebrew Cask**: Install or upgrade with `brew tap Gyoungwe/drone && brew install --cask drone` (`brew upgrade --cask drone`).
+> **macOS Homebrew Cask**: Install or upgrade with `brew tap Gyoungwe/drone && brew trust Gyoungwe/drone && brew install --cask drone` (`brew upgrade --cask drone`; `brew trust` is only needed once on newer Homebrew).
 > **macOS first launch**: Releases are currently ad-hoc signed (not notarized). If Gatekeeper blocks launch, run `xattr -cr /Applications/Drone.app` (or allow in **System Settings → Privacy & Security**). In-app update checks notify you of new releases.
 > **Mobile Companion (iPhone PWA & Android APK)**: Pair via **Settings → Mobile Link**. On iPhone (iOS 16.4+), open over HTTPS (e.g. Tailscale `*.ts.net`) and tap **Share → Add to Home Screen** to enable native Web Push notifications. On Android, download `drone-android.apk` from [GitHub Releases](https://github.com/Gyoungwe/Drone/releases) (or track updates automatically with [Obtainium](https://obtainium.imranr.dev/)).
 > **Windows & Code Signing**: Windows installers can be built locally from source and are pre-wired for free open-source Authenticode signing via SignPath Foundation (see [`docs/code-signing-policy.md`](docs/code-signing-policy.md)).

@@ -12,7 +12,8 @@ export const zhSettingsV2About = {
 	autoRestartCoreUpdateHint:
 		"验签预置新核心后，仅在无运行中任务且系统空闲时自动后台重启；关闭后将在下次退出重开时生效",
 	homebrew: "macOS 壳体升级（Homebrew）",
-	homebrewHint: "仅 Electron 或原生壳体升级时（约 5%）需更新壳体；点击直接运行 Homebrew 升级",
+	homebrewHint:
+		"仅 Electron 或原生壳体升级时（约 5%）需更新壳体；点击直接运行 Homebrew 升级（新版 Homebrew 首次使用第三方 Tap 需先执行 brew trust Gyoungwe/drone）",
 	homebrewUpgrade: "一键升级",
 	homebrewUpgrading: "升级中…",
 	homebrewRestartNow: "立即重启",

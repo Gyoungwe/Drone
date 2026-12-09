@@ -21,7 +21,8 @@ test("renderHomebrewCask produces valid Ruby cask stanza with dual-arch SHA-256 
 	assert.match(rb, /version "0\.39\.0"/);
 	assert.match(rb, new RegExp(`sha256 arm:\\s+"${SAMPLE_ARM}"`));
 	assert.match(rb, new RegExp(`intel:\\s+"${SAMPLE_X64}"`));
-	assert.match(rb, /depends_on macos: ">= :ventura"/);
+	assert.match(rb, /depends_on macos: :ventura/);
+	assert.doesNotMatch(rb, /">= :ventura"/);
 	assert.match(rb, /xattr -cr \/Applications\/Drone\.app/);
 });
 
@@ -66,6 +67,11 @@ test("CLI computes SHA-256 from --dist-dir and writes valid Casks/drone.rb", asy
 		const expectedX64 = createHash("sha256").update(x64Bytes).digest("hex");
 		assert.ok(rendered.includes(expectedArm));
 		assert.ok(rendered.includes(expectedX64));
+		assert.match(rendered, /depends_on macos: :ventura/);
+		assert.doesNotMatch(rendered, /">= :ventura"/);
+		if (process.platform !== "win32") {
+			execFileSync("ruby", ["-c", outPath], { stdio: "pipe" });
+		}
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

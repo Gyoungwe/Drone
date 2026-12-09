@@ -82,7 +82,7 @@ export function renderHomebrewCask({ version, arm64Sha256, x64Sha256 }) {
     strategy :github_latest
   end
 
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Drone.app"
 
