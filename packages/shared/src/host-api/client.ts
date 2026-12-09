@@ -22,6 +22,7 @@ import { ResourceBriefsContract } from "./resource-briefs";
 import { SessionsContract } from "./sessions";
 import { SettingsContract } from "./settings";
 import { SubagentsContract } from "./subagents";
+import { WorkspaceFilesContract } from "./workspace-files";
 
 export interface IpcTransportLike {
 	invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
@@ -216,6 +217,7 @@ export function createPiClient(ipc: IpcTransportLike, platform: PiApi["platform"
 		...createContractClient(ResourceBriefsContract, ipc),
 		...createContractClient(ProjectSpaceContract, ipc),
 		...createContractClient(QuotaContract, ipc),
+		...createContractClient(WorkspaceFilesContract, ipc),
 		mobileLink: createContractClient(MobileLinkContract, ipc),
 		getAppInfo,
 		previewFile: filePreview as PiApi["previewFile"],

@@ -24,6 +24,7 @@ import {
 	SettingsContract,
 	SubagentsContract,
 	type UiError,
+	WorkspaceFilesContract,
 } from "@drone/shared";
 
 export type MobilePolicyErrorCode = "mobile_desktop_only" | "mobile_readonly_blocked";
@@ -262,6 +263,7 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(AppContract, "listSkillRepositories"),
 	channelOf(AppContract, "formalKnowledgeVault"),
 	channelOf(AppContract, "getKnowledgeVaultConfig"),
+	channelOf(WorkspaceFilesContract, "listWorkspaceDir"),
 ]);
 
 /** 严禁向移动端 WebSocket 广播或写入 512 重放环的桌面敏感事件（防 OTP、OAuth 登录、信任请求与 SSH 终端输出泄露）。 */

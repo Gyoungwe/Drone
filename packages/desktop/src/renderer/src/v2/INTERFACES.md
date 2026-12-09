@@ -555,6 +555,15 @@
     - `<StatusBarHostCard initialDelayMs? state? />`：挂载于 `WorkbenchStatusBar` 右侧 `.v2-sb-right`（紧邻订阅额度左侧，均存在时以 `.v2-sb-sep` 分隔）；无远程算力主机且无私有/自定义模型服务时静默隐藏；点击弹出 `PopoverCard`（`placement="top-end"`），分组展示「算力主机」（默认标记、`endpointLine`、`resourceLine`、`StatusChip`、单台重测）与「主机 / 自定义模型服务」（脱敏 `host:port`、模型数、`StatusChip`、精准本地化诊断与单台测连），底栏支持直达「管理主机」（`useUiStore.setView("hosts")`）、「模型设置」（`useSettingsStore.openWith("models")`）与「全部重测」。
   - **复用模板与 MWG**：`PopoverCard`、`V2Button`（`size="xs" variant="ghost"`，8px 圆角）、`StatusChip`（无框语义圆点）、`MetaTag`（6px 等宽）。
 
+## 会话右栏真实工作目录文件树（T908 / #352）
+
+- **只读工作目录契约与主进程 IPC（`shared/src/host-api/workspace-files.ts`、`desktop/src/main/ipc/workspace-files.ts`、`mobile-gateway/policy.ts`）**：
+  - 新增 `WorkspaceFilesContract`（`listWorkspaceDir({ cwd, subPath?, showHidden? }) → WorkspaceDirListing`），通过 `realpath` + `isInsideRoot` 拦截 `..` 路径穿越、绝对 `subPath` 与逃逸工作区的符号链接；仅列单层目录（上限 200 项，设 `truncated` / `totalCount`），默认过滤 `node_modules` / `.git` / `__pycache__` / `.venv` / 隐藏项，不使用 `fs.watch({ recursive: true })`；已登记至 `READONLY_ALLOWED_CHANNELS` 并启用 `assertMainFrame`。
+- **懒加载文件树与写盘静默刷新（`v2/conversation/{use-workspace-tree.ts,WorkspaceFileTree.tsx,workspace-file-tree.css,SyncPanel.tsx}`）**：
+  - `useWorkspaceTree(cwd, refreshSignal?)` 按需懒加载根目录与展开子目录，切 `cwd` 自动重置并用 generation 防竞态；监听会话运行态/步骤/交付变化与窗口 `focus` 做 300ms 防抖静默刷新且保留已展开目录。
+  - `<WorkspaceFileTree cwd deliveredFiles tree />` 展示真实磁盘文件树，对本会话交付文件叠加 `<MetaTag tone="accent">`「已交付」微标（未展开子目录内的交付文件在顶部紧凑置顶、展开后自动去重）；点击文件打开 `openResourcePreview`，右键复用 `buildFileMenu`；`SyncPanel` 顶栏工具区增加手动刷新 `<V2Button variant="ghost" size="xs" iconOnly />`。
+  - 复用模板：`Fold`、`MetaTag`、`CountBadge`、`V2Button`、`buildFileMenu`、`styles/drone-tokens.css` 语义 Token。
+
 
 
 

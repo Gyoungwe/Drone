@@ -1,0 +1,154 @@
+/*
+ * V2 右栏工作目录真实文件树样式（独立文件，不增加 sync-panel.css 净行数）。
+ * 全走语义 Token，4px 网格；单行溢出保留全文在 DOM（single-line-overflow）。
+ */
+
+.v2-wft,
+.v2-wft-pinned,
+.v2-wft-children {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+}
+
+.v2-wft-pinned {
+	padding-bottom: var(--space-1);
+	margin-bottom: var(--space-1);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-wft-children {
+	padding: 2px 0 2px var(--space-3);
+	margin-left: 10px;
+	border-left: 1px solid var(--color-border);
+}
+
+.v2-wft-root-label {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 2px var(--space-2) 4px;
+	min-inline-size: 0;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 16px;
+	color: var(--color-ink-faint);
+}
+
+.v2-wft-root-name,
+.v2-wft-dir-name,
+.v2-wft-file-name {
+	min-inline-size: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.v2-wft-root-name,
+.v2-wft-dir-name {
+	flex: 1;
+}
+
+.v2-wft-dir-node,
+.v2-wft-file-row {
+	display: flex;
+	width: 100%;
+	min-inline-size: 0;
+	align-items: center;
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	font-size: 13px;
+	color: var(--color-ink-2);
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-wft-dir-node {
+	height: 30px;
+	gap: 6px;
+}
+
+.v2-wft-file-row {
+	height: 32px;
+	gap: var(--space-2);
+}
+
+.v2-wft-dir-node:hover,
+.v2-wft-file-row:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-wft-dir-node:focus-visible,
+.v2-wft-file-row:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
+
+.v2-wft-dir-chevron,
+.v2-wft-dir-icon,
+.v2-wft-delivered-tag {
+	flex: none;
+}
+
+.v2-wft-dir-chevron,
+.v2-wft-dir-icon {
+	color: var(--color-ink-faint);
+	transition: transform 160ms var(--ease-editorial, ease);
+}
+
+.v2-wft-file-name {
+	flex: 0 1 auto;
+}
+
+.v2-wft-file-row.is-delivered .v2-wft-file-name {
+	color: var(--color-ink);
+	font-weight: 500;
+}
+
+.v2-wft-file-icon {
+	display: grid;
+	width: 20px;
+	height: 20px;
+	flex: none;
+	place-items: center;
+	border-radius: var(--radius-sm);
+	background: var(--color-hover);
+	color: var(--color-ink-dim);
+}
+
+.v2-wft-file-main {
+	display: flex;
+	align-items: baseline;
+	gap: 4px;
+	min-inline-size: 0;
+	flex: 1;
+	overflow: hidden;
+}
+
+.v2-wft-note {
+	margin: 0;
+	padding: 2px var(--space-2);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-faint);
+}
+
+.v2-wft-refresh-btn.is-spinning svg {
+	animation: v2-wft-spin 0.8s linear infinite;
+}
+
+@keyframes v2-wft-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.v2-wft-refresh-btn.is-spinning svg {
+		animation: none;
+	}
+}
