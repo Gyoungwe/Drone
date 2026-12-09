@@ -33,6 +33,7 @@ export interface LocalLayaBridgeConfig {
 	readonly startupTimeoutMs?: number;
 	readonly threads?: number;
 	readonly workerScriptPath?: string;
+	readonly slotDir?: string;
 	readonly nodeBinary?: string;
 	readonly resourcesPath?: string;
 	readonly isPackaged?: boolean;
@@ -59,9 +60,13 @@ const workerKey = (c: LocalLayaBridgeConfig) =>
 
 export function resolveLayaWorkerScriptPath(opts?: {
 	readonly workerScriptPath?: string;
+	readonly slotDir?: string;
 	readonly resourcesPath?: string;
 }): string {
 	if (opts?.workerScriptPath) return resolve(opts.workerScriptPath);
+	const slotDir = opts?.slotDir ?? process.env.DRONE_CORE_SLOT_DIR?.trim();
+	const slotScript = slotDir ? resolve(slotDir, "laya-worker", "laya-local-worker.mjs") : "";
+	if (slotScript && existsSync(slotScript)) return slotScript;
 	const res = opts?.resourcesPath ?? procResources();
 	const packaged = res ? resolve(res, "laya-worker", "laya-local-worker.mjs") : "";
 	if (packaged && existsSync(packaged)) return packaged;

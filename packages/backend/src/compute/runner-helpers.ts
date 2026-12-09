@@ -41,6 +41,8 @@ export interface DefaultComputeExecutorOptions {
 	readonly agentDir?: string;
 	/** Local runner.py. A production desktop supplies the packaged resource path. */
 	readonly runnerPath?: string;
+	/** Optional hot-update slot directory checked before packaged `resourcesPath`. */
+	readonly slotDir?: string;
 	readonly pythonPath?: string;
 	readonly credentials?: ComputeCredentialProvider;
 	readonly onUnknownHostKey?: (prompt: UnknownHostKeyPrompt) => Promise<boolean>;
@@ -113,6 +115,11 @@ export function captureOutput(
 
 export function runnerScriptPath(options: DefaultComputeExecutorOptions): string {
 	if (options.runnerPath) return resolve(options.runnerPath);
+	const slotDir = options.slotDir ?? process.env.DRONE_CORE_SLOT_DIR?.trim();
+	if (slotDir) {
+		const fromSlot = resolve(slotDir, "compute-runner", "runner.py");
+		if (existsSync(fromSlot)) return fromSlot;
+	}
 	const resourcesPath = (process as NodeJS.Process & { readonly resourcesPath?: string }).resourcesPath;
 	if (resourcesPath) {
 		const packaged = resolve(resourcesPath, "compute-runner", "runner.py");
