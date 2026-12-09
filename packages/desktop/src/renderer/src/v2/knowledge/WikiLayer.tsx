@@ -47,6 +47,7 @@ export function WikiLayer({ view }: { view: KnView }) {
 		<div className="v2-kn-wiki">
 			<WikiFilterBar
 				view={view}
+				onManageCategories={() => view.setVaultModal("categories")}
 				trailing={view.nav.subView === "index" ? <WikiViewSwitch view={view} /> : null}
 			/>
 			{view.nav.subView === "graph" ? (

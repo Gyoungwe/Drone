@@ -1,4 +1,5 @@
-import type { DecisionModelSettings } from "@drone/shared";
+import type { DecisionModelSettings, VaultCategoryView } from "@drone/shared";
+import { KNOWLEDGE_CATEGORIES } from "./knowledge-categories";
 import type { KbDocument } from "./types";
 
 export type DeepTidyEngine = "jev-cluster" | "full-read";
@@ -122,11 +123,55 @@ export function buildClusterPreview(docs: readonly KbDocument[]): TopicClusterPr
 		.slice(0, 6);
 }
 
+function formatCategoriesSection(
+	categories: readonly VaultCategoryView[] | undefined,
+	isEn: boolean,
+): string {
+	const byId = new Map((categories ?? []).map((c) => [c.id, c]));
+	const builtinLines = KNOWLEDGE_CATEGORIES.map((id) => {
+		const entry = byId.get(id);
+		const label = entry?.label ? ` (${entry.label})` : "";
+		const aliases = entry?.aliases?.length ? ` [aliases: ${entry.aliases.join(", ")}]` : "";
+		return `- \`${id}\`${label}${aliases}`;
+	});
+	const customLines = (categories ?? [])
+		.filter(
+			(c) => !c.builtIn && !KNOWLEDGE_CATEGORIES.includes(c.id as (typeof KNOWLEDGE_CATEGORIES)[number]),
+		)
+		.map((c) => {
+			const label = c.label ? ` (${c.label})` : "";
+			const aliases = c.aliases.length ? ` [aliases: ${c.aliases.join(", ")}]` : "";
+			return `- \`${c.id}\`${label}${aliases}`;
+		});
+	const heading = isEn ? "## Current Vault Category Taxonomy" : "## 当前知识库分类体系";
+	const rules = isEn
+		? [
+				"Category rules:",
+				"1. Prefer assigning notes to the existing categories above via frontmatter `category:`.",
+				'2. Only when >= 2 notes form an independent domain that fits no existing category or alias, call `knowledge_manage_categories(action="create")` first before staging the Diff.',
+				"3. Never create a new category for a single note.",
+			]
+		: [
+				"分类规则：",
+				"1）优先将笔记归入上述已有分类（写入 frontmatter `category:`）；",
+				'2）仅当至少 2 篇以上笔记构成独立领域且无法归入任何已有类/别名时，先调用 `knowledge_manage_categories(action="create")` 注册新类，再纳入 Diff 审核草案；',
+				"3）严禁为单篇笔记随意创建新分类。",
+			];
+	return [
+		heading,
+		isEn ? "Built-in seeds (10):" : "核心 10 类内置种子：",
+		...builtinLines,
+		...(customLines.length > 0 ? [isEn ? "Custom categories:" : "当前自定义分类：", ...customLines] : []),
+		...rules,
+	].join("\n");
+}
+
 function formatClusterPrompt(opts: {
 	scopeText: string;
 	estimate: VaultScaleEstimate;
 	clusterSummary: string;
 	activeGoals: string;
+	categoriesSection: string;
 	engineInfo: DecisionEngineInfo;
 	isEn: boolean;
 }): string {
@@ -145,6 +190,8 @@ function formatClusterPrompt(opts: {
 		opts.isEn ? "## Pre-clustered Topics" : "## 预检主题分簇",
 		opts.clusterSummary,
 		"",
+		opts.categoriesSection,
+		"",
 		opts.isEn ? "## Goals" : "## 整理目标",
 		opts.activeGoals,
 		"",
@@ -162,6 +209,7 @@ export function buildDeepTidyPrompt(opts: {
 	goals: ReadonlySet<DeepTidyGoalKey>;
 	estimate: VaultScaleEstimate;
 	clusters: readonly TopicClusterPreview[];
+	categories?: readonly VaultCategoryView[];
 	decisionEngine?: DecisionEngineInfo;
 	jevModel?: string;
 	isEn: boolean;
@@ -190,6 +238,7 @@ export function buildDeepTidyPrompt(opts: {
 		opts.clusters.length > 0
 			? opts.clusters.map((c) => `- [${c.topic}] (${c.docs.length} 篇)`).join("\n")
 			: "- (待扫描)";
+	const categoriesSection = formatCategoriesSection(opts.categories, opts.isEn);
 
 	if (opts.engine === "jev-cluster") {
 		const engineInfo =
@@ -208,6 +257,7 @@ export function buildDeepTidyPrompt(opts: {
 			estimate: opts.estimate,
 			clusterSummary,
 			activeGoals,
+			categoriesSection,
 			engineInfo,
 			isEn: opts.isEn,
 		});
@@ -217,6 +267,8 @@ export function buildDeepTidyPrompt(opts: {
 		opts.isEn ? "# Full-Vault Deep Content Consolidation" : "# 知识库全库精读深度重组",
 		`- Scope: ${scopeText}`,
 		`- Scale: ${opts.estimate.docCount} notes (~${opts.estimate.estimatedTokens.toLocaleString()} tokens)`,
+		"",
+		categoriesSection,
 		"",
 		opts.isEn ? "## Goals" : "## 整理目标",
 		activeGoals,

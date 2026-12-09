@@ -10,6 +10,7 @@ import { LayerToolbar, PageHead } from "./PageHead";
 import type { CognitiveLayer } from "./types";
 import { type KnView, useKnView } from "./use-kn-view";
 import { VaultBindModal } from "./VaultBindModal";
+import { VaultCategoriesModal } from "./VaultCategoriesModal";
 import { VaultDeepContentTidyModal } from "./VaultDeepContentTidyModal";
 import { VaultPostBindModal } from "./VaultPostBindModal";
 import { VaultTidyReviewModal } from "./VaultTidyReviewModal";
@@ -93,8 +94,18 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 			{view.vaultModal === "deep-tidy" && (
 				<VaultDeepContentTidyModal
 					docs={view.data.docs}
+					categories={view.categoriesState?.categories}
 					cwd={view.memory.cwd}
 					onClose={() => view.setVaultModal(null)}
+				/>
+			)}
+			{view.vaultModal === "categories" && (
+				<VaultCategoriesModal
+					categoriesState={view.categoriesState ?? null}
+					bindingRevision={view.bindingRevision ?? null}
+					cwd={view.memory.cwd}
+					onClose={() => view.setVaultModal(null)}
+					onMutated={() => view.refreshVault()}
 				/>
 			)}
 		</WorkbenchShell>

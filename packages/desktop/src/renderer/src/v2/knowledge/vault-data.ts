@@ -109,7 +109,7 @@ function nodesFromGraph(graph: VaultGraphView, docIds: ReadonlySet<string>): Wik
 		const hub = node.degree > 0 && node.degree >= hubCut;
 		const angle = (index / Math.max(sorted.length, 1)) * Math.PI * 2;
 		const radius = hub ? 90 : 170;
-		const category = classifyWikiNode(node);
+		const category = node.category?.trim() || classifyWikiNode(node);
 		return {
 			id: node.path,
 			slug: node.title || node.path,

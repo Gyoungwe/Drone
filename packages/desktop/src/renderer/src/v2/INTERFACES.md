@@ -583,6 +583,19 @@
   - `<WorkspaceFileTree cwd deliveredFiles tree />` 展示真实磁盘文件树，对本会话交付文件叠加 `<MetaTag tone="accent">`「已交付」微标（未展开子目录内的交付文件在顶部紧凑置顶、展开后自动去重）；点击文件打开 `openResourcePreview`，右键复用 `buildFileMenu`；`SyncPanel` 顶栏工具区增加手动刷新 `<V2Button variant="ghost" size="xs" iconOnly />`。
   - 复用模板：`Fold`、`MetaTag`、`CountBadge`、`V2Button`、`buildFileMenu`、`styles/drone-tokens.css` 语义 Token。
 
+## 知识库动态分类与管理弹窗（T910b / #354）
+
+- **动态分类筛选条与分组目录（`v2/knowledge/{types.ts,knowledge-categories.ts,vault-data.ts,use-vault-data.ts,use-kn-view.ts,WikiCategorySidebar.tsx,WikiLayer.tsx}`）**：
+  - `WikiCategory` 放宽为 `string`（保留 `BuiltinWikiCategory`）；`useVaultData` 并行拉取 `query: "categories"` 并向 `KnView` 暴露 `categoriesState` 与 `bindingRevision`；`vault-data.ts` 优先采用 `pi-knowledge@1.3.0` 返回的 `graph.nodes[].category`，缺省时回退 `classifyWikiNode`。
+  - `buildWikiFilterOrder` 按 `all → 10 类内置种子 → 已固化自定义类（按计数降序）→ 自动发现类（前 12 个，附轻量发现标记）→ other（>0 显示）` 排序，`resolveCategoryDisplayLabel` 优先展示注册表自定义 `label`；`WikiFilterBar` 尾部挂 `V2Button`（`size="xs" variant="ghost"`，8px 圆角）「管理分类」入口。
+  - 复用模板：`FilterPillGroup`、`CountBadge`、`MetaTag`、`StatusChip`、`V2Button`。
+- **知识库分类管理弹窗（`v2/knowledge/{VaultCategoriesModal.tsx,VaultCategoryRow.tsx,knowledge-categories-modal.css,KnowledgeMemoryView.tsx}`）**：
+  - Props：`{ categoriesState: VaultCategoriesResultView | null; bindingRevision: number | null; cwd: string | null; onClose: () => void; onMutated: () => void }`；对接 `window.pi.knowledgeAct` 转发 `categoryCreate / categoryRename / categoryMerge / categoryDelete / categoryPromote`（所有归一、碰撞检测、合并与落盘由 `@gyoungwe/pi-knowledge@1.3.0` 独占）。
+  - 支持新建分类（名称 + 可选别名）、自动发现类「固化为分类 / 合并到…」、自定义类「重命名 / 合并到…（默认仅前向别名路由，`rewriteNotes` 复选框默认不勾选）/ 删除」、10 类核心内置分类只编辑显示名/别名不可删除；`@container (max-width: 520px)` 移动端自动折行堆叠且按钮满足 `min-block-size: 44px`。
+  - 复用模板：`EditorialModal`（`size="md"` Top Layer）、`InlineBanner`、`V2Button`、`MetaTag`、`CountBadge`、`Select`。
+- **深度内容整理 SOP 分类体系注入（`v2/knowledge/{deep-tidy-helpers.ts,VaultDeepContentTidyModal.tsx}`）**：
+  - `VaultDeepContentTidyModal` 透传 `categories?: readonly VaultCategoryView[]` 至 `buildDeepTidyPrompt()`，自动注入 `## 当前知识库分类体系`（10 类种子 + 当前自定义类 `id`/`label`/`aliases`）与防碎裂规则（`≥2` 篇独立领域才可先调用 `knowledge_manage_categories(action="create")`，严禁单篇造新类）。
+
 
 
 
