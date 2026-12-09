@@ -4,6 +4,8 @@ import type { OrbState } from "thinking-orbs";
 import { ThinkingOrb } from "thinking-orbs";
 import { useI18nStore, useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
+import { parseAcpThinking } from "../../v2/conversation/acp-thinking-parser";
+import "../../v2/conversation/acp-thinking.css";
 import { ExpandArrowIcon } from "../icons";
 import { summaryLabel } from "./meta-summary-label";
 import { type LivePreviewItem, PreviewTicker } from "./PreviewTicker";
@@ -25,6 +27,66 @@ function useThinkingTimer(startedAt?: number, endedAt?: number): string | null {
 		return () => clearInterval(id);
 	}, [live]);
 	return startedAt != null ? thinkingLabel(startedAt, endedAt ?? null, now, zh) : null;
+}
+
+function makeUniqueKey(counts: Map<string, number>, base: string): string {
+	const next = (counts.get(base) ?? 0) + 1;
+	counts.set(base, next);
+	return next === 1 ? base : `${base}#${next}`;
+}
+
+function ThinkingBody({ thinking }: { thinking: string }) {
+	const segments = useMemo(() => parseAcpThinking(thinking), [thinking]);
+	const hasAcpStructured = segments.some((seg) => seg.kind === "acpPlan" || seg.kind === "acpTool");
+	if (!hasAcpStructured) {
+		const proseText = segments.length === 1 && segments[0]?.kind === "thought" ? segments[0].text : thinking;
+		return (
+			<div className="py-1 pl-4 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-dim select-text">
+				{proseText}
+			</div>
+		);
+	}
+	const segKeys = new Map<string, number>();
+	return (
+		<div className="v2-acp-thinking-stack" data-testid="thinking-acp-body">
+			{segments.map((seg) => {
+				if (seg.kind === "thought") {
+					const key = makeUniqueKey(segKeys, `thought:${seg.summary}`);
+					return (
+						<div key={key} className="v2-step-prose" data-testid="v2-step-prose">
+							{seg.text}
+						</div>
+					);
+				}
+				if (seg.kind === "acpTool") {
+					const key = makeUniqueKey(segKeys, `tool:${seg.title}:${seg.status}`);
+					return (
+						<div key={key} className={`v2-acp-tool-row is-${seg.status}`} data-testid="thinking-acp-tool">
+							<span className="v2-acp-tool-dot" aria-hidden="true" />
+							<span className="v2-acp-tool-title" title={seg.title}>
+								{seg.title}
+							</span>
+						</div>
+					);
+				}
+				const planKey = makeUniqueKey(segKeys, `plan:${seg.summary}`);
+				const entryKeys = new Map<string, number>();
+				return (
+					<ul key={planKey} className="v2-step-plan" data-testid="thinking-acp-plan">
+						{seg.entries.map((entry) => {
+							const itemKey = makeUniqueKey(entryKeys, `${entry.status}:${entry.content}`);
+							return (
+								<li key={itemKey} className={`v2-step-plan-item is-${entry.status}`}>
+									<span className="v2-step-plan-dot" aria-hidden="true" />
+									<span className="v2-step-plan-text">{entry.content}</span>
+								</li>
+							);
+						})}
+					</ul>
+				);
+			})}
+		</div>
+	);
 }
 
 /** 思考过程行（内层折叠，与 tool call 行同风格） */
@@ -52,9 +114,7 @@ function ThinkingRow({
 				</span>
 				<ExpandArrowIcon className="shrink-0 text-ink-faint opacity-0 transition-[opacity,transform,color] group-hover/row:opacity-100 group-hover/row:text-ink-2 group-open/dets:rotate-90" />
 			</summary>
-			<div className="py-1 pl-4 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-dim select-text">
-				{thinking}
-			</div>
+			<ThinkingBody thinking={thinking} />
 		</details>
 	);
 }

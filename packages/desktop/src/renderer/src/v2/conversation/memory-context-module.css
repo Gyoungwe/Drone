@@ -1,0 +1,168 @@
+/* 独立剥离的「记忆模块」卡片（T828 / Batch 2C 240px 窄栏双行排版适配） */
+
+.v2-ctx-memory-card {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	margin: 0 var(--space-1);
+	border: 1px solid var(--color-border);
+	border-left: 3px solid var(--color-accent);
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface));
+}
+
+.v2-ctx-memory-head {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px var(--space-2);
+}
+
+.v2-ctx-memory-top {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.v2-ctx-memory-toggle {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 2px 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-ctx-memory-dot {
+	width: 7px;
+	height: 7px;
+	flex: none;
+	border-radius: 50%;
+	background: var(--color-accent);
+}
+
+.v2-ctx-memory-title {
+	flex: 0 0 auto;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--color-ink);
+	white-space: nowrap;
+}
+
+.v2-ctx-memory-metrics {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	margin-left: auto;
+	flex: none;
+}
+
+.v2-ctx-memory-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-1);
+	padding-left: calc(7px + var(--space-2));
+	min-width: 0;
+}
+
+.v2-ctx-memory-sub {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-dim);
+}
+
+.v2-ctx-memory-manage {
+	flex: none;
+	padding: 2px 7px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--color-ink-2);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.v2-ctx-memory-manage:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-ctx-memory-chevron {
+	display: grid;
+	width: 22px;
+	height: 22px;
+	flex: none;
+	place-items: center;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-faint);
+	cursor: pointer;
+}
+
+.v2-ctx-memory-chevron:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-ctx-memory-chevron svg {
+	transition: transform 160ms var(--ease-editorial, ease);
+}
+
+.v2-ctx-memory-toggle:focus-visible,
+.v2-ctx-memory-manage:focus-visible,
+.v2-ctx-memory-chevron:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 1px;
+}
+
+.v2-ctx-memory-body {
+	padding: var(--space-1) var(--space-2) var(--space-2);
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-ctx-memory-body .v2-ctx-segs {
+	margin: 2px 0 0 4px;
+}
+
+.v2-ctx-memory-preview {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 4px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.v2-ctx-memory-preview-item {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 3px var(--space-2);
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+
+.v2-ctx-memory-empty {
+	line-height: 1.5;
+}
+
+@container (max-width: 220px) {
+	.v2-ctx-memory-meta {
+		flex-wrap: wrap;
+		padding-left: 0;
+	}
+}

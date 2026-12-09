@@ -98,8 +98,8 @@
 	flex: 0 1 auto;
 }
 
-/* 输入框很窄：芯片只留图标（悬停 title 仍给全名） */
-@container (max-width: 520px) {
+/* 输入框偏窄（如 960px 窗口右栏展开）：芯片只留图标（悬停 title 仍给全名），严防芯片与模型选择器挤压重叠 */
+@container (max-width: 600px) {
 	.v2-chip-btn .v2-chip-text,
 	.v2-chip-btn > svg:last-child:not(:first-child) {
 		display: none;
@@ -112,6 +112,7 @@
 	flex: 0 1 auto;
 	height: 28px;
 	max-width: 200px;
+	overflow: hidden;
 	align-items: center;
 	gap: var(--space-1);
 	padding: 0 var(--space-2);
@@ -124,6 +125,11 @@
 	transition:
 		background 120ms ease,
 		color 120ms ease;
+}
+
+.v2-chip-btn > svg,
+.v2-chip-btn > :first-child {
+	flex-shrink: 0;
 }
 
 .v2-chip-btn:hover:not(:disabled) {
@@ -152,6 +158,7 @@
 }
 
 .v2-chip-text {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

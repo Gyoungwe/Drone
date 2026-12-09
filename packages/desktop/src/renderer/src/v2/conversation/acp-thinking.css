@@ -70,3 +70,61 @@
 .v2-step-plan-text {
 	min-inline-size: 0;
 }
+
+.v2-acp-thinking-stack {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	padding: var(--space-1) 0 var(--space-1) var(--space-4);
+}
+
+.v2-acp-thinking-stack .v2-step-prose,
+.v2-acp-thinking-stack .v2-step-plan {
+	max-height: none;
+	overflow-y: visible;
+}
+
+.v2-acp-tool-row {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 2px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	font-family: var(--v2-font-ui, inherit);
+	font-size: 0.75rem;
+	line-height: 1.4;
+	color: var(--color-ink-2);
+}
+
+.v2-acp-tool-dot {
+	flex: none;
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	background: var(--color-ink-faint);
+}
+
+.v2-acp-tool-row.is-done .v2-acp-tool-dot {
+	background: var(--color-ok);
+}
+
+.v2-acp-tool-row.is-active .v2-acp-tool-dot {
+	background: var(--color-warn);
+}
+
+.v2-acp-tool-row.is-error .v2-acp-tool-dot {
+	background: var(--color-err);
+}
+
+.v2-acp-tool-title {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 0.72rem;
+}
