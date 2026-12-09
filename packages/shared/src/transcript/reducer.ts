@@ -6,6 +6,7 @@ import {
 	sanitizeProviderError,
 	type UiError,
 } from "../errors";
+import { projectQueueUpdate } from "../pending-queue";
 import { progressDisplay } from "../progress-display";
 import { routeHintDisplay } from "../route-hint";
 import { isStoppedTurn } from "../run-state";
@@ -873,8 +874,7 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			return final.pendingLlmError ? commitLlmErrorCard(final, final.pendingLlmError) : final;
 		}
 		case "queue_update":
-			// SDK 整组下发（steering 桌面端不用）；投递/清空都由 SDK 侧触发后推新数组
-			return { ...state, followUpQueue: [...event.followUp] };
+			return { ...state, ...projectQueueUpdate(event) };
 		case "compaction_start": {
 			const pending: UIMessage = {
 				kind: "system",

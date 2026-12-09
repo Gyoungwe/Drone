@@ -1,0 +1,127 @@
+/*
+ * 会话内代码块卡片与表格卡片的右上角复制图标按钮与防遮挡留白样式。
+ * 严禁修改 globals.css；此处仅使用宿主语义 Token，并保证卡片外框 overflow: visible 以免裁切 Tooltip。
+ */
+
+/* ---------- 代码块卡片右上角复制图标 ---------- */
+.markdown-body .chat-code-block {
+	position: relative;
+	contain: none;
+	overflow: visible;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+}
+
+.markdown-body .chat-code-block .code-block-header {
+	z-index: 3;
+	opacity: 0.78;
+}
+
+.markdown-body .chat-code-block:hover .code-block-header,
+.markdown-body .chat-code-block:focus-within .code-block-header {
+	opacity: 1;
+}
+
+.markdown-body .chat-code-block .chat-code-copy {
+	pointer-events: auto;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-surface) 84%, transparent);
+	backdrop-filter: blur(8px);
+	color: var(--color-ink-2);
+}
+
+.markdown-body .chat-code-block .chat-code-copy:hover {
+	opacity: 1;
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.markdown-body .chat-code-block .chat-code-plain,
+.markdown-body .chat-code-block .chat-code-highlighted,
+.markdown-body .chat-code-block .chat-code-diff {
+	padding-right: 3rem;
+	overflow-x: auto;
+}
+
+/* ---------- 表格卡片与右上角复制图标 ---------- */
+.markdown-body .chat-table-card {
+	position: relative;
+	overflow: visible;
+	margin: var(--space-3, 12px) 0;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	background: var(--color-surface);
+}
+
+.markdown-body .chat-table-scroll {
+	overflow-x: auto;
+	border-radius: inherit;
+}
+
+.v2-convo .markdown-body .chat-table-card table,
+.markdown-body .chat-table-card table {
+	width: 100%;
+	margin: 0;
+	border-top: 0;
+	border-bottom: 0;
+}
+
+.markdown-body .chat-table-card thead tr {
+	background: color-mix(in srgb, var(--color-canvas) 65%, var(--color-surface));
+}
+
+.markdown-body .chat-table-card th:last-child {
+	padding-right: 2.75rem;
+}
+
+.markdown-body .chat-card-corner-actions {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	z-index: 3;
+	display: inline-flex;
+	align-items: center;
+}
+
+.markdown-body .chat-card-copy-btn {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+	backdrop-filter: blur(8px);
+	color: var(--color-ink-2);
+	opacity: 0.78;
+}
+
+.markdown-body .chat-card-copy-btn:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+	opacity: 1;
+}
+
+.markdown-body .chat-card-copy-btn[data-copied="true"],
+.markdown-body .chat-table-card:hover .chat-card-copy-btn,
+.markdown-body .chat-table-card:focus-within .chat-card-copy-btn {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.markdown-body .chat-code-block .code-block-header,
+	.markdown-body .chat-card-copy-btn {
+		opacity: 1;
+	}
+}
+
+/* 防止 markstream-react 样式影响暗色下共享 Tooltip 的背景对比度 */
+.markdown-body .drone-tooltip {
+	background: var(--color-surface);
+	color: var(--color-ink);
+}

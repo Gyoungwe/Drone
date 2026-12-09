@@ -12,6 +12,7 @@ import type {
 	PermissionMode,
 	PromptIds,
 	PromptReceipt,
+	QueueActionInput,
 	SessionEvent,
 	TrustAnswer,
 	TrustRequest,
@@ -66,13 +67,14 @@ import type { SubagentService } from "./services/subagents";
 import type { AskGate } from "./session/ask-gate";
 import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
+import type { PendingQueueCoordinator } from "./session/pending-queue";
 import { EventRateTracker } from "./session/rates";
 import { SessionRecovery } from "./session/recovery";
 import { SessionRegistry } from "./session/registry";
 import { StreamGuard } from "./session/stream-guard";
 import { SessionTraces } from "./session/traces";
 import { getAgentDir, type ModelRuntime, SessionEngine } from "./session-engine/engine";
-import type { EventBus } from "./session-engine/sdk";
+import type { AgentSession, EventBus } from "./session-engine/sdk";
 import type { SessionServiceOptions } from "./session-service-options";
 import { LoginService } from "./settings/login";
 import { ModelSettingsService } from "./settings/models";
@@ -135,6 +137,7 @@ export class SessionService {
 		(sessionId) => this.abort(sessionId),
 	);
 	readonly eventRates = new EventRateTracker();
+	pendingQueue!: PendingQueueCoordinator<AgentSession>;
 	private eventService!: {
 		emit: (sessionId: string, event: SessionEvent) => void;
 		onEvent: (handler: (sessionId: string, event: SessionEvent) => void) => () => void;
@@ -294,6 +297,8 @@ export class SessionService {
 	checkSessionWritable = (sessionId: string) => this.control.checkSessionWritable(sessionId);
 	clearQueue = (sessionId: string) => this.control.clearQueue(sessionId);
 	getFollowUpMessages = (sessionId: string) => this.control.getFollowUpMessages(sessionId);
+	getPendingQueue = (sessionId: string) => this.control.getPendingQueue(sessionId);
+	queueAction = (input: QueueActionInput) => this.control.queueAction(input);
 	setModel = (sessionId: string, provider: string, modelId: string) =>
 		this.control.setModel(sessionId, provider, modelId);
 	setThinkingLevel = (sessionId: string, level: string) => this.control.setThinkingLevel(sessionId, level);

@@ -36,6 +36,7 @@ import {
 	MobileGatewayPolicyError,
 	READONLY_ALLOWED_CHANNELS,
 	redactMobileBroadcastPayload,
+	redactMobileInvokeResult,
 } from "./policy";
 import { createMobileGateway } from "./server";
 
@@ -85,6 +86,7 @@ const COLLABORATE_ALLOWED_CHANNELS = new Set<string>([
 	channelOf(SessionsContract, "setThinkingLevel"),
 	channelOf(SessionsContract, "compact"),
 	channelOf(SessionsContract, "clearQueue"),
+	channelOf(SessionsContract, "queueAction"),
 	channelOf(SessionsContract, "setSessionName"),
 	channelOf(SessionsContract, "exportSession"),
 	channelOf(SessionsContract, "forkSession"),
@@ -266,5 +268,73 @@ describe("Mobile Gateway IP channel boundary", () => {
 		expect(
 			isRemoteIpAllowed("::ffff:192.168.1.5", { lan: true, tailscale: false, cloudflareTunnel: false }),
 		).toBe(true);
+	});
+});
+
+describe("Mobile Gateway pending queue redaction", () => {
+	it("replaces absolute local attachment paths with placeholders on invoke and queue_update broadcast", () => {
+		const rawItem = {
+			id: "pq-1",
+			kind: "steer",
+			pendingOrder: 0,
+			text: "@/Users/alice/secret/table.csv inspect this",
+			attachmentCount: 2,
+			createdAt: 1000,
+			extraSecret: "should-be-dropped",
+		};
+		const invoked = redactMobileInvokeResult(channelOf(SessionsContract, "getPendingQueue"), [rawItem]);
+		expect(invoked).toEqual([
+			{
+				id: "pq-1",
+				kind: "steer",
+				pendingOrder: 0,
+				text: "[attachment] inspect this",
+				attachmentCount: 2,
+				createdAt: 1000,
+			},
+		]);
+
+		const broadcast = redactMobileBroadcastPayload(channelOf(SessionsContract, "event"), {
+			sessionId: "s-1",
+			event: {
+				type: "queue_update",
+				steering: ["@/Users/alice/secret/table.csv inspect this"],
+				followUp: [],
+				pendingMessages: [rawItem],
+			},
+		});
+		expect(broadcast).toEqual({
+			sessionId: "s-1",
+			event: {
+				type: "queue_update",
+				steering: ["[attachment] inspect this"],
+				followUp: [],
+				pendingMessages: [
+					{
+						id: "pq-1",
+						kind: "steer",
+						pendingOrder: 0,
+						text: "[attachment] inspect this",
+						attachmentCount: 2,
+						createdAt: 1000,
+					},
+				],
+			},
+		});
+
+		expect(
+			redactMobileInvokeResult(channelOf(SessionsContract, "clearQueue"), {
+				steering: ["@C:/Users/alice/data.tsv check"],
+				followUp: ["@/Users/alice/secret/table.csv next"],
+			}),
+		).toEqual({
+			steering: ["[attachment] check"],
+			followUp: ["[attachment] next"],
+		});
+		expect(
+			redactMobileInvokeResult(channelOf(SessionsContract, "getFollowUpMessages"), [
+				"@/Users/alice/secret/table.csv next",
+			]),
+		).toEqual(["[attachment] next"]);
 	});
 });

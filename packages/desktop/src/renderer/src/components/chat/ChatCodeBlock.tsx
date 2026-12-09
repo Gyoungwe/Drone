@@ -9,10 +9,12 @@
  * - 复制按钮悬浮／聚焦时浮现（CSS 负责显隐），只有复制一个动作。
  */
 import type { CodeBlockNodeProps } from "markstream-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import { CHAT_THEME, highlightCode, normalizeLanguage } from "../../lib/shiki-highlighter";
 import { useThemeStore } from "../../stores/theme";
+import { CopyButton } from "./message-actions";
+import "./chat-markdown-cards.css";
 
 /** 库自己的 code_block 节点类型（CodeBlockNodeProps["node"]）。 */
 export type ChatCodeNode = CodeBlockNodeProps["node"];
@@ -24,34 +26,6 @@ export interface ChatCodeBlockProps {
 
 /** 单块代码的高亮上限：超出部分跳过高亮／diff 着色，直接回退展示完整纯文本（不截断）。 */
 const MAX_HIGHLIGHT_CHARS = 200_000;
-
-function useCopyState() {
-	const t = useT();
-	const [copied, setCopied] = useState(false);
-	const [failed, setFailed] = useState(false);
-	const timer = useRef<number | undefined>(undefined);
-
-	useEffect(() => () => window.clearTimeout(timer.current), []);
-
-	const copy = useCallback((text: string) => {
-		void navigator.clipboard
-			.writeText(text)
-			.then(() => {
-				setCopied(true);
-				setFailed(false);
-			})
-			.catch(() => {
-				setCopied(false);
-				setFailed(true);
-			})
-			.finally(() => {
-				window.clearTimeout(timer.current);
-				timer.current = window.setTimeout(() => setCopied(false), 1800);
-			});
-	}, []);
-
-	return { copied, failed, copy, label: t("message.copy"), copiedLabel: t("message.copied") };
-}
 
 /**
  * 流式期间的高亮去抖窗口（ms）。
@@ -245,17 +219,13 @@ export function ChatCodeBlock({ node }: ChatCodeBlockProps) {
 	const dark = useThemeStore((s) => s.resolved === "dark");
 	const language = useMemo(() => normalizeLanguage(node.language), [node.language]);
 	const isDiff = node.diff === true;
-	const { copied, failed, copy, label, copiedLabel } = useCopyState();
+	const [failed, setFailed] = useState(false);
 	const { source, diffSource, diffLines, diffLineKeys, lines, lineKeys, tokenKeys } = useCodeBlockContent(
 		node,
 		language,
 		dark,
 	);
-
-	const handleCopy = useCallback(
-		() => copy(isDiff ? diffSource : source),
-		[copy, diffSource, isDiff, source],
-	);
+	const handleCopyResult = useCallback((ok: boolean) => setFailed(!ok), []);
 
 	return (
 		<div
@@ -263,20 +233,21 @@ export function ChatCodeBlock({ node }: ChatCodeBlockProps) {
 			data-testid="chat-code-block"
 			data-language={language}
 		>
-			{/* header DOM 必须保留：复制按钮在这里（CSS 把 header 悬浮化，常态隐身）。
-			    按钮必须是 header 的直接子元素——globals.css 用
-			    `.code-block-header > div:first-child { display:none }` 藏掉库的语言胶囊，
-			    若再包一层 div，复制按钮会被这条规则一起藏掉。 */}
+			{/* header DOM 必须保留：复制图标按钮在这里。
+			    Tooltip 渲染的是 span 而非 div，不会命中 globals.css 的
+			    `.code-block-header > div:first-child { display:none }` 规则。 */}
 			<div className="code-block-header">
 				<span className="chat-code-title">{isDiff ? "diff" : language}</span>
-				<button
-					type="button"
+				<CopyButton
+					text={isDiff ? diffSource : source}
+					label={t("message.copyCode")}
+					copiedLabel={t("message.copied")}
+					tooltipSide="top"
+					tooltipAlign="end"
 					className="code-action-btn chat-code-copy"
-					aria-label={copied ? copiedLabel : label}
-					onClick={handleCopy}
-				>
-					{copied ? copiedLabel : label}
-				</button>
+					testId="chat-code-copy"
+					onCopyResult={handleCopyResult}
+				/>
 			</div>
 			{failed && (
 				<p className="chat-code-notice" role="status">

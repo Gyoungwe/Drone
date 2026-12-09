@@ -239,6 +239,7 @@ function useComposerRun(model: ReturnType<typeof useComposerModel>, draft: Draft
 		...draft,
 		activeSessionId: model.activeSessionId,
 		followUpQueue: transcript.followUpQueue,
+		pendingMessages: transcript.pendingMessages,
 		compacting: transcript.compacting,
 		imagesSupported: model.imagesSupported,
 	});

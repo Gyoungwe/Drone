@@ -1,4 +1,9 @@
-import type { SessionEvent, PermissionRequest as SharedPermissionRequest, TodoItem } from "@drone/shared";
+import type {
+	PendingQueueItem,
+	SessionEvent,
+	PermissionRequest as SharedPermissionRequest,
+	TodoItem,
+} from "@drone/shared";
 import {
 	emptyTranscript,
 	reduceEvent,
@@ -148,6 +153,8 @@ interface TranscriptStore {
 	loadHistory: (sessionId: string, messages: UIMessage[]) => void;
 	/** 直接设置排队中的 followUp（打开/切换会话时从 backend 拉初始值；运行中由 queue_update 事件驱动） */
 	setFollowUpQueue: (sessionId: string, queue: string[]) => void;
+	/** 直接设置结构化待发送队列（打开/切换会话时从 backend 拉初始值；运行中由 queue_update 事件驱动） */
+	setPendingMessages: (sessionId: string, items: PendingQueueItem[]) => void;
 	/** 打开会话时从 backend 恢复任务列表（compaction 后 UI 面板数据源；仅写 todos，不动消息） */
 	loadTodos: (sessionId: string, todos: TodoItem[]) => void;
 }
@@ -289,6 +296,7 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 						unseenCompletion: false,
 						compacting: false,
 						followUpQueue: current?.followUpQueue ?? [],
+						pendingMessages: current?.pendingMessages ?? [],
 						// loadHistory 只换消息流（compaction 后对齐 pi 裁剪），todo 列表保留或从历史工具调用回填
 						todos: backfilledTodos,
 						// 错误卡派生自消息流本身，pending 状态不穿越回放
@@ -312,6 +320,21 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 					[sessionId]: {
 						...(current ?? { ...EMPTY_ENTRY }),
 						followUpQueue: queue,
+					},
+				},
+			};
+		});
+	},
+	setPendingMessages: (sessionId, items) => {
+		set((state) => {
+			const current = state.bySession[sessionId];
+			return {
+				bySession: {
+					...state.bySession,
+					[sessionId]: {
+						...(current ?? { ...EMPTY_ENTRY }),
+						pendingMessages: [...items],
+						followUpQueue: items.filter((i) => i.kind === "followUp").map((i) => i.text),
 					},
 				},
 			};

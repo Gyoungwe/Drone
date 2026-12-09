@@ -1,0 +1,143 @@
+/*
+ * 长科研会话性能三件套样式（Quiet Monochrome v2 细线美学）：
+ * 1) 离屏历史行 content-visibility: auto 延迟渲染（严格保留首屏行不施加）；
+ * 2) 右侧极简细线会话 Minimap（轮次 >= 3 显示；窄窗 < 960px 与移动端自动隐藏）。
+ */
+
+.chat-stream-shell {
+	container-name: chat-stream;
+	container-type: inline-size;
+}
+
+.chat-row-deferred {
+	content-visibility: auto;
+	contain-intrinsic-size: auto none auto 120px;
+}
+
+.session-minimap {
+	position: absolute;
+	top: 50%;
+	right: 10px;
+	z-index: 20;
+	transform: translateY(-50%);
+	display: flex;
+	align-items: center;
+	pointer-events: auto;
+	user-select: none;
+}
+
+.session-minimap-track {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 3px;
+	padding: 6px 4px;
+	max-height: min(64vh, 420px);
+	overflow-x: hidden;
+	overflow-y: auto;
+	scrollbar-width: none;
+	touch-action: none;
+	cursor: pointer;
+}
+
+.session-minimap-track::-webkit-scrollbar {
+	display: none;
+}
+
+.session-minimap-tick {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	width: 24px;
+	min-height: 8px;
+	padding: 3px 0;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
+.session-minimap-tick:focus-visible {
+	outline: 1px solid var(--color-ink);
+	outline-offset: 1px;
+	border-radius: var(--radius-xs, 4px);
+}
+
+.session-minimap-bar {
+	display: block;
+	width: 10px;
+	height: 2px;
+	border-radius: 999px;
+	background: var(--color-border);
+	transition:
+		width 140ms var(--ease-editorial, ease-out),
+		background-color 140ms var(--ease-editorial, ease-out);
+}
+
+.session-minimap-tick:hover .session-minimap-bar,
+.session-minimap-tick.is-hovered .session-minimap-bar,
+.session-minimap-tick:focus-visible .session-minimap-bar {
+	width: 16px;
+	background: var(--color-ink-2);
+}
+
+.session-minimap-tick.is-active .session-minimap-bar {
+	width: 18px;
+	height: 2px;
+	background: var(--color-ink);
+}
+
+.session-minimap-preview {
+	position: absolute;
+	right: calc(100% + 10px);
+	transform: translateY(-50%);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 220px;
+	max-width: 240px;
+	padding: 8px 10px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg, 10px);
+	background: var(--color-surface);
+	box-shadow: var(--shadow-pop);
+	pointer-events: none;
+}
+
+.session-minimap-preview-index {
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--color-ink-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.session-minimap-preview-text {
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--color-ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 窄桌面窗（< 960px）与窄对话容器、移动端自动隐藏，绝不遮挡正文 */
+@media (max-width: 959px) {
+	.session-minimap {
+		display: none;
+	}
+}
+
+@container chat-stream (max-width: 820px) {
+	.session-minimap {
+		display: none;
+	}
+}
+
+.v2-canvas.is-mobile .session-minimap {
+	display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.session-minimap-bar {
+		transition: none;
+	}
+}

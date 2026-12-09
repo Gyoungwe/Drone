@@ -32,6 +32,7 @@ import { createElectronPdfPageRenderer, type ElectronPdfPageRendererHandle } fro
 import { bundledPresetDir, installBundledPresetOnFirstRun } from "./preset-installer";
 import { researchSkillPackPaths } from "./research-skill-packs";
 import { configureResearchSkillUpdater, readResearchSkillPackInstall } from "./research-skill-updater";
+import { handleSessionMediaRequest, SESSION_MEDIA_PROTOCOL } from "./session-media-protocol";
 import { configureSkillRepositoryManager } from "./skill-repositories";
 import { readSshConfigHosts } from "./ssh-config";
 import { systemFetch } from "./system-fetch";
@@ -89,6 +90,7 @@ function registerProtocols(): void {
 		return net.fetch(pathToFileURL(join(backgroundsDir(), name)).toString());
 	});
 	protocol.handle(HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest);
+	protocol.handle(SESSION_MEDIA_PROTOCOL, handleSessionMediaRequest);
 }
 
 function handleRendererCrashLoop(contents: Electron.WebContents): void {

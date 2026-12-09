@@ -157,9 +157,9 @@
 - 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（系统授权框标题 > 待批权限「动作 · 对象」> 提问）。
 - 系统授权框（插件任务授权，决定只在系统对话框里做）：主进程 `app:hostPromptEvent { open, title }` → `useHostPromptStore`（`conversation/host-prompt.ts`，`ConfirmLayer` 挂 `useHostPromptBridge()`），开着时本轮显示「等你定」并提示去系统对话框确认。
 - 过程块 `<ProcessBlock run onInspect? />`：一行摘要 + `2px` 进度线（运行中流光动画 `v2-progress-shimmer`，点开展示带 `StepKindChip` 徽标的步骤列表）；等待决定或出错时合并为单条 `<DecisionStrip />` 提示条。
-- 出版物排版（`conversation/conversation-prose.css`）：H2 下划线、学术三线表（数字列右对齐等宽）、代码块常驻语言标题与复制按钮（`ChatCodeBlock`）、引用块左侧竖线。
+- 出版物排版（`conversation/conversation-prose.css`、`components/chat/chat-markdown-cards.css`）：H2 下划线、卡片化 Markdown 表格（`ChatTableBlock`，包裹 `markstream-react` `TableNode` 并附右上角共享 `<CopyButton />` 复制 GFM 表格）、代码块常驻语言标题与右上角共享复制图标按钮（`ChatCodeBlock` + `<CopyButton />`）、引用块左侧竖线。
 - 交付产物 `<DeliverablesSection files sessionId confirmTrash? defaultLayout? />`：支持「卡片 / 清单」切换，提供预览、系统打开与全部打开。
-- 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧上下文用量按钮（点击打开右栏「文件与上下文」）与「复制正文」，右侧等宽耗时 · 缓存命中 · 费用。
+- 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧紧凑无框小图标按钮组——「文件与上下文」（`PanelRightIcon` + 共享 `Tooltip` `side="top"`）与「复制正文」（共享 `CopyButton`：`CopyActionIcon` / `CopyCheckIcon` + `Tooltip`），右侧可点击切换的等宽耗时 · 缓存命中 · 费用。
 - 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneContent ... />` 无标题单栏（T804a，见下文「本批共用积木」的 `SyncPanel`）；点链接时切为预览（`ResourceSidebar` + `PreviewPaneHeader`）。
 - 上下文 `<ContextView />`：`memory` 与其余分项同层显示在 `v2-ctx-list` 中，通过独立语义色 `.tone-memory`（`--color-accent`）与提示词/工具/对话区分（同时作用于行色块与顶部进度条分段），均支持按需取原文与未受信任脱敏提示。
   数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏；单段文字最多 50,000 字符、图片总数据最多 2,000,000 字符且最多 8 张，`truncated` 表示有省略；`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。
@@ -496,5 +496,30 @@
   - `ProposalItem` 展示 `suggestedTitle` 与 2 行 `line-clamp` 截断的 `suggestedContent` 预览；`persistAcceptedProposal` 优先写入真实标题与正文，仅在缺省时回退默认模板。
 - **设置页本地 Laya 热身运行态即时刷新（`v2/settings/{DecisionModelSection.tsx,LocalLayaFields.tsx}`、`i18n/sections/settings-provider-models.{zh,en}.ts`）**：
   - `localStatusRunning` 文案升级为「已安装 · 运行中（空闲 5 分钟自动释放）」/ `Installed · Running (auto-exits after 5 min idle)`；`DecisionModelSection` 在本地 Laya 热身测试成功后立即拉取最新 `localLaya` 状态，并与 `onLocalLayaProgress` 实时推送协同刷新。
+
+## 长科研会话性能三件套（T897 Wave B2 / #331）
+
+- **40 行挂载窗口与单一共享 `ResizeObserver`（`components/chat/{message-window.ts,use-message-window.ts,shared-resize-observer.ts,MessageList.tsx,ToolCallCard.tsx,StreamingMarquee.tsx}`）**：
+  - `MessageList` 经 `useMessageWindow` 默认仅挂载最近 `INITIAL_MOUNT_ROWS = 40` 行；向上滚近顶部（`< 240px`）或点击顶部 `<V2Button variant="ghost" size="xs" data-testid="load-older-messages">` 按 `+40` 行增量补载，并通过 `scrollHeight` 增量补偿精确保持滚动锚点不跳动；切换会话自动重置窗口。
+  - 非首屏历史行施加 `.chat-row-deferred`（`content-visibility: auto` + `contain-intrinsic-size: auto none auto 120px`），末尾首屏行（`DEFERRED_TAIL_SKIP_ROWS = 6`）不施加以避免延迟首帧。
+  - `observeResize(element, callback)` 提供模块级唯一惰性 `ResizeObserver`（同帧 `requestAnimationFrame` 合并派发、无监听者自动断开），统一承载 `MessageList`、`ToolCallCard`、`StreamingMarquee` 尺寸测量。
+- **对话区右侧轻量会话 Minimap（`components/chat/{SessionMinimap.tsx,session-minimap.css}`）**：
+  - `<SessionMinimap turns activeTurnIndex onSelectTurn />`：仅当用户提问轮次 `>= 3` 时显示，每轮一条极简细线刻度（遵循 Quiet Monochrome v2 语义 Token）；悬停或聚焦显示轮次序号与纯文本首行摘要，支持点击/拖拽定位（若目标轮次在 40 行窗口外，先调用 `expandWindowToIncludeRow` 拉起历史再对齐定位）与 `Alt+ArrowUp` / `Alt+ArrowDown` 键盘切轮（输入框聚焦时不拦截）；窄桌面窗（`< 960px` / `@container chat-stream (max-width: 820px)`）与移动端自动隐藏。
+- **展示型大图外置媒体侧车与按需解码（`backend/src/session/session-media.ts`、`desktop/src/main/session-media-protocol.ts`、`components/chat/{DeferredMediaImage.tsx,ImagePreview.tsx,MessageItem.tsx}`）**：
+  - `externalizeDisplayImage` 仅将 `>= 64 KiB` 的展示型工具输出大图按内容 SHA-256 原子落盘到 `<agentDir>/drone/session-media/<sha256>.<ext>`（目录 `0o700`、文件 `0o600`，绝不写入 `~/.pi/agent/sessions/`，用户附件与模型视觉输入保持原语义不变），并在 `ImageInput` 附带 `mediaId` 与解析出的 `width`/`height`。
+  - 主进程注册只读 `drone-media://media/<sha256>.<ext>` 协议（严格 SHA-256 文件名白名单 + `lstat`/`realpath` 拒绝 symlink 与路径穿越 + `immutable` 强缓存）；前端 `<DeferredMediaImage image alt className? />` 经共享单实例 `IntersectionObserver`（`rootMargin: 300px`）进视口异步解码、离屏保持等宽高比占位（CLS = 0），点击经 `imageSrc` 打开既有 `ImagePreviewOverlay`。
+  - 复用模板：`V2Button`、`ImagePreviewOverlay`（`EditorialSheet` Top Layer）、语义 Token。
+
+## 待发送消息「3 条卡片堆 + 运行中 steer 提前引导」（T897 Wave B1 / #331）
+
+- **3 条待发送卡片堆（`v2/blocks/PendingQueueStack.tsx` + `pending-queue.css`）**：
+  - 挂载于 `ResearchComposer.tsx` 输入框正上方（`ComposerNotices` 传 `hideQueueBar` 避免与旧 `QueueBar` 重复渲染），数据源为 `transcript.pendingMessages`（严格由后端 `queue_update` 广播与打开会话时的 `getPendingQueue` 驱动，客户端不本地抢写队列顺序或状态）。
+  - Props：`{ items: readonly PendingQueueItem[]; disabled?: boolean; onAction: (itemId: string, action: QueueActionKind) => void }`；逐条动作经 `useComposerSend.handleQueueAction` 调用 `getPi().queueAction({ sessionId, itemId, action })`（`takeBack` / `delete` / `steer` / `unsteer`）；停止（`handleStop`）经 `clearQueue` 整组取回 `steering + followUp` 并合并回填草稿，不丢已输入文本。
+  - 交互与无障碍：单条隐藏折叠箭头但保留 24px 对齐槽位防按钮跳动；多条折叠态下层仅露底边轮廓且 `aria-hidden="true"`、不画正文防透字、无聚焦子项；展开态逐条提供 `提前引导` / `撤回排队` / `取回编辑` / `删除`。
+  - 复用模板：`V2Button`（`size="sm"` / `size="xs" iconOnly`，8px 圆角）、`StatusChip`（`tone="working"` 无框「引导中」）、`MetaTag`（6px 附件计数占位）。
+- **高光「引导中」气泡（`v2/blocks/SteeringBubble.tsx`）**：
+  - 挂载于 `ConversationBlock.tsx` 的 `.v2-convo-foot` 顶部（消息流与 `ResearchComposer` 之间，不修改 `MessageList.tsx`），展示当前尚未进入模型上下文的 `kind === "steer"` 条目，进入上下文并由后端 `queue_update` 消去后原位消退转正。
+  - 复用模板：`StatusChip`（`tone="working"`）、`MetaTag`。
+
 
 

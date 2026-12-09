@@ -13,6 +13,7 @@ const SESSIONS_READONLY = new Set<string>([
 	"getContextBreakdown",
 	"getContextSegment",
 	"getFollowUpMessages",
+	"getPendingQueue",
 	"listSlashCommands",
 	"listSlashCommandsForCwd",
 	"getLoadedResources",

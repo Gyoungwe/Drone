@@ -109,6 +109,7 @@ export async function closeSessionOnHost(host: SessionHost, sessionId: string): 
 			if (eventBus) host.activeEventBuses.delete(eventBus);
 			host.streamGuard.cleanup(id);
 			host.eventRates.delete(id);
+			host.pendingQueue?.forget(id);
 		},
 		afterDispose: async (id: string) => {
 			await host.traces.stop(id);

@@ -1,5 +1,6 @@
 import { tailOffsetForWidths } from "@drone/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { observeResize } from "./shared-resize-observer";
 
 /**
  * 流式预览的 tail-follow：文本每次增长后立即右对齐，保持最新 token 在视口末端。
@@ -36,11 +37,11 @@ export function StreamingMarquee({ text }: { text: string }) {
 		};
 		measureRef.current = measure;
 		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(viewport);
-		observer.observe(primary);
+		const unobserveViewport = observeResize(viewport, measure);
+		const unobservePrimary = observeResize(primary, measure);
 		return () => {
-			observer.disconnect();
+			unobserveViewport();
+			unobservePrimary();
 			measureRef.current = () => {};
 		};
 	}, []);

@@ -1,5 +1,13 @@
 import { Type } from "typebox";
 import type { LoadedResources } from "../loaded-resources";
+import {
+	type PendingQueueItem,
+	PendingQueueItemSchema,
+	type QueueActionInput,
+	QueueActionInputSchema,
+	type QueueActionResult,
+	QueueActionResultSchema,
+} from "../pending-queue";
 import type { PromptIds } from "../run-state";
 import type {
 	AvailableModel,
@@ -220,6 +228,14 @@ export const SessionsContract = defineDomain("sessions", {
 		getContextSegment: { args: Type.Tuple([Id, Id]), result: ObjectResult<ContextSegmentText>() },
 		clearQueue: { args: Type.Tuple([Id]), result: QueuedMessagesSchema },
 		getFollowUpMessages: { args: Type.Tuple([Id]), result: Type.Array(Type.String()) },
+		getPendingQueue: {
+			args: Type.Tuple([Id]),
+			result: Type.Array(Type.Unsafe<PendingQueueItem>(PendingQueueItemSchema)),
+		},
+		queueAction: {
+			args: Type.Tuple([QueueActionInputSchema]),
+			result: Type.Unsafe<QueueActionResult>(QueueActionResultSchema),
+		},
 		listSlashCommands: {
 			args: Type.Tuple([Id]),
 			result: Type.Array(Type.Unsafe<SlashCommandInfo>(SlashCommandInfoSchema)),
@@ -326,6 +342,8 @@ export type SessionsSchemaTypes = {
 	getContextSegment: [sessionId: string, segmentId: string];
 	clearQueue: [sessionId: string];
 	getFollowUpMessages: [sessionId: string];
+	getPendingQueue: [sessionId: string];
+	queueAction: [input: QueueActionInput];
 	listSlashCommands: [sessionId: string];
 	listSlashCommandsForCwd: [] | [cwd: string];
 	setSessionName: [sessionId: string, name: string];

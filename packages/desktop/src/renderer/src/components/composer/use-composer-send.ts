@@ -1,5 +1,5 @@
-import type { ImageInput, UiError } from "@drone/shared";
-import { newPromptIds, receiptMatches } from "@drone/shared";
+import type { ImageInput, PendingQueueItem, QueueActionKind, UiError } from "@drone/shared";
+import { MAX_PENDING_QUEUE_SIZE, newPromptIds, receiptMatches } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
@@ -8,7 +8,6 @@ import { confirmTrustBeforeSend, sendTargetCwd } from "../../stores/project-trus
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
-import { useTranscriptStore } from "../../stores/transcript";
 import { useDraftBotStore } from "../../v2/bot-session";
 import { subagentTaskText } from "./at-subagents";
 import { buildQuoteBlock } from "./quote";
@@ -24,6 +23,7 @@ export interface UseComposerSendOptions {
 	/** @ 子智能体胶囊：存在时 Enter 走直接派发（正文 = 任务），不发给主模型 */
 	subagent: string | null;
 	followUpQueue: string[];
+	pendingMessages?: PendingQueueItem[];
 	/** 压缩进行中（禁发：SDK 拒绝压缩中的 prompt） */
 	compacting: boolean;
 	/** 当前模型是否支持图片输入（fail-open：未知按支持）；false 且草稿有图时拦截发送 */
@@ -250,8 +250,9 @@ export function useComposerSend(options: UseComposerSendOptions) {
 			pushToast("warning", "composer.imageUnsupported");
 			return;
 		}
-		// 单条排队上限：已有一条且本次是普通文本则挡住（斜杠命令 streaming 中也可立即执行，不受限）
-		if (followUpQueue.length >= 1 && !content.startsWith("/")) {
+		// 3 条排队上限（斜杠命令 streaming 中也可立即执行，不占这 3 条名额）
+		const pendingCount = (options.pendingMessages ?? followUpQueue).length;
+		if (pendingCount >= MAX_PENDING_QUEUE_SIZE && !content.startsWith("/")) {
 			showFeedback(t("composer.queueFull"), "warn");
 			return;
 		}
@@ -290,28 +291,60 @@ export function useComposerSend(options: UseComposerSendOptions) {
 		}
 	};
 
-	/** 停止：先清排队（避免 abort 后 SDK 把排队消息投递出去）并还原为草稿，再中止 */
+	/** 停止：先清排队（steer + followUp 整组回填草稿，不丢已打的字；队列状态由后端广播对齐），再中止 */
 	const handleStop = async () => {
 		const { activeSessionId, setText } = options;
 		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
-		useTranscriptStore.getState().setFollowUpQueue(activeSessionId, []); // 乐观清面板
-		const cleared = await getPi().clearQueue(activeSessionId);
-		if (cleared.followUp.length > 0) {
-			const restored = cleared.followUp.join("\n");
-			setText((prev) => (prev ? `${prev}\n${restored}` : restored));
+		try {
+			const cleared = await getPi().clearQueue(activeSessionId);
+			const combined = [...cleared.steering, ...cleared.followUp];
+			if (combined.length > 0) {
+				const restored = combined.join("\n");
+				setText((prev) => (prev ? `${prev}\n${restored}` : restored));
+			}
+		} catch (err) {
+			showFeedback(
+				t("composer.queueActionFailed", { reason: err instanceof Error ? err.message : String(err) }),
+				"warn",
+			);
 		}
 		await getPi().abort(activeSessionId);
 	};
 
-	/** 取回排队消息：清队列（SDK 侧 queue_update 随后对齐），内容放回输入框继续编辑 */
+	/** 取回排队消息：清队列（SDK 侧 queue_update 随后对齐），整组内容放回输入框继续编辑 */
 	const handleRestoreQueue = async (focus: () => void) => {
 		const { activeSessionId, setText } = options;
 		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
-		useTranscriptStore.getState().setFollowUpQueue(activeSessionId, []); // 乐观清面板
 		const cleared = await getPi().clearQueue(activeSessionId);
-		const restored = cleared.followUp[0];
-		if (restored) setText((prev) => (prev ? `${prev}\n${restored}` : restored));
+		const combined = [...cleared.steering, ...cleared.followUp];
+		if (combined.length > 0) {
+			const restored = combined.join("\n");
+			setText((prev) => (prev ? `${prev}\n${restored}` : restored));
+		}
 		requestAnimationFrame(focus);
+	};
+
+	/** 逐条队列操作（严格由后端广播对齐，客户端不本地抢写队列顺序或状态） */
+	const handleQueueAction = async (itemId: string, action: QueueActionKind, focus?: () => void) => {
+		const { activeSessionId, setText } = options;
+		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
+		try {
+			const res = await getPi().queueAction({ sessionId: activeSessionId, itemId, action });
+			if (!res.ok) {
+				showFeedback(t("composer.queueActionFailed", { reason: res.reason ?? "" }), "warn");
+				return;
+			}
+			if (action === "takeBack" && res.takenBackText) {
+				const taken = res.takenBackText;
+				setText((prev) => (prev ? `${prev}\n${taken}` : taken));
+				if (focus) requestAnimationFrame(focus);
+			}
+		} catch (err) {
+			showFeedback(
+				t("composer.queueActionFailed", { reason: err instanceof Error ? err.message : String(err) }),
+				"warn",
+			);
+		}
 	};
 
 	// 卸载时清反馈计时器，防 setState on unmounted
@@ -332,5 +365,6 @@ export function useComposerSend(options: UseComposerSendOptions) {
 		handleSend,
 		handleStop,
 		handleRestoreQueue,
+		handleQueueAction,
 	};
 }

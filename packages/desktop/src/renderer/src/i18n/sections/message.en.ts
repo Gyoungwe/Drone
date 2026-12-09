@@ -4,11 +4,19 @@ import { enPhase4Workbench } from "./phase4-workbench.en";
 
 export const enMessage: typeof zhMessage = {
 	copy: "Copy",
+	copyCode: "Copy code",
+	copyTable: "Copy table",
 	copied: "Copied",
 	recall: "Recall to composer",
 	fork: "Fork from here",
 	skillInvocation: "Skill · {name}",
 	scrollToBottom: "Back to bottom",
+	loadOlder: "Load earlier messages ({count} more)",
+	minimap: {
+		navLabel: "Conversation turns",
+		turnLabel: "Turn {n}",
+		emptyPrompt: "(No text prompt)",
+	},
 	thinking: "Thinking",
 	assistant: "Assistant",
 	stepsSummary: "{count} steps",

@@ -1,4 +1,5 @@
-import type { SessionEvent } from "@drone/shared";
+import type { ImageInput, SessionEvent } from "@drone/shared";
+import { externalizeDisplayImage } from "./session-media";
 
 /**
  * message_update 瘦身：SDK 的每条 delta 事件都携带**两份全量累积快照**
@@ -62,10 +63,18 @@ const IMAGE_DATA_STRIP_AT = 512;
  * - details 一律不动（todos / subagent / edit patch / show_image 均在 details，UI 数据源）
  * - assistant / user 消息终态不动（UI 固化与历史回放的权威数据源）
  */
-export function slimBulkyEvent(event: SessionEvent): SessionEvent {
+export function slimBulkyEvent(event: SessionEvent, mediaAgentDir?: string): SessionEvent {
 	switch (event.type) {
-		case "tool_execution_end":
-			return replace(event, "result", slimToolResult((event as { result?: unknown }).result));
+		case "tool_execution_end": {
+			const rawResult = (event as { result?: unknown }).result;
+			const toolName = (event as { toolName?: unknown }).toolName;
+			const isError = (event as { isError?: unknown }).isError === true;
+			let nextResult = slimToolResult(rawResult);
+			if (mediaAgentDir && toolName === "show_image" && !isError) {
+				nextResult = externalizeShowImageResult(nextResult, mediaAgentDir);
+			}
+			return replace(event, "result", nextResult);
+		}
 		case "message_start":
 		case "message_end": {
 			const message = (event as { message?: unknown }).message;
@@ -115,4 +124,39 @@ function slimToolResult(r: unknown): unknown {
 		return b;
 	});
 	return changed ? ({ ...r, content: next } as object) : r;
+}
+
+function externalizeImageField(raw: unknown, agentDir: string): unknown {
+	const img = raw as Partial<ImageInput> | null | undefined;
+	if (!img || typeof img.data !== "string" || typeof img.mimeType !== "string") return raw;
+	try {
+		return externalizeDisplayImage(img as ImageInput, { agentDir });
+	} catch {
+		return raw;
+	}
+}
+
+/** 实时 show_image 工具结果：将大图外置到 `<agentDir>/drone/session-media/`，避免 IPC 灌入数 MB base64 */
+function externalizeShowImageResult(r: unknown, agentDir: string): unknown {
+	if (!r || typeof r !== "object") return r;
+	const details = (r as { details?: unknown }).details;
+	if (!details || typeof details !== "object") return r;
+	const d = details as { images?: unknown; image?: unknown };
+	let changed = false;
+	const nextDetails: Record<string, unknown> = { ...(details as Record<string, unknown>) };
+	if (Array.isArray(d.images)) {
+		const nextImages = d.images.map((item) => {
+			const next = externalizeImageField(item, agentDir);
+			if (next !== item) changed = true;
+			return next;
+		});
+		if (changed) nextDetails.images = nextImages;
+	} else if (d.image) {
+		const nextImage = externalizeImageField(d.image, agentDir);
+		if (nextImage !== d.image) {
+			changed = true;
+			nextDetails.image = nextImage;
+		}
+	}
+	return changed ? ({ ...r, details: nextDetails } as object) : r;
 }

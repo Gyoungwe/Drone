@@ -1,9 +1,12 @@
-import type { ImageInput } from "@drone/shared";
+import { type ImageInput, SESSION_MEDIA_FILENAME_RE, SESSION_MEDIA_PROTOCOL } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { EditorialSheet } from "../ui/EditorialSheet";
 
 export function imageSrc(image: ImageInput): string {
+	if (image.mediaId && SESSION_MEDIA_FILENAME_RE.test(image.mediaId)) {
+		return `${SESSION_MEDIA_PROTOCOL}://media/${image.mediaId}`;
+	}
 	return `data:${image.mimeType};base64,${image.data}`;
 }
 

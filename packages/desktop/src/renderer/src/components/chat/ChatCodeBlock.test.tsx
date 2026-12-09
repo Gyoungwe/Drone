@@ -88,20 +88,24 @@ describe("chat code block rendering", () => {
 });
 
 describe("chat code block copy action", () => {
-	it("copies the code and confirms it", async () => {
+	it("copies the code with shared icon button + tooltip and confirms it", async () => {
 		renderMarkdown("```ts\nconst a = 1;\n```");
 		await waitFor(() => expect(screen.getByTestId("chat-code-block")).toBeDefined());
-		const button = screen.getByRole("button");
+		const button = screen.getByTestId("chat-code-copy");
+		expect(button.getAttribute("aria-label")).toBe("Copy code");
+		expect(button.querySelector("svg")).not.toBeNull();
+		expect(screen.getByRole("tooltip").textContent).toBe("Copy code");
 		fireEvent.click(button);
 		await waitFor(() => expect(clipboard.writeText).toHaveBeenCalledWith("const a = 1;\n"));
-		await waitFor(() => expect(button.textContent).toBe("Copied"));
+		await waitFor(() => expect(button.getAttribute("aria-label")).toBe("Copied"));
+		expect(screen.getByRole("tooltip").textContent).toBe("Copied");
 	});
 
 	it("reports a clipboard failure instead of claiming success", async () => {
 		clipboard.writeText.mockRejectedValueOnce(new Error("denied"));
 		renderMarkdown("```ts\nconst a = 1;\n```");
 		await waitFor(() => expect(screen.getByTestId("chat-code-block")).toBeDefined());
-		fireEvent.click(screen.getByRole("button"));
+		fireEvent.click(screen.getByTestId("chat-code-copy"));
 		await waitFor(() => expect(screen.getByRole("status")).not.toBeNull());
 		expect(screen.getByRole("status").textContent).toContain("Copy failed");
 	});

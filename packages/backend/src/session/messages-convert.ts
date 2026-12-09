@@ -14,19 +14,31 @@ import {
 	subagentRunDataFromPanelRun,
 } from "@drone/shared";
 import { blockImages, blockText, blockThinking, blockToolCalls, type RawMessage } from "./messages";
+import { externalizeDisplayImage } from "./session-media";
 
 export interface PanelRunSlot {
 	runs: SubagentRunData[];
 	index: number;
 }
 
-/** show_image toolResult.details → { images, paths }（兼容旧单图 { path, image } 形状；不符返回 null） */
+/** show_image toolResult.details → { images, paths }（兼容旧单图 { path, image } 与外置 mediaId 形状；不符返回 null） */
 function showImageFromDetails(details: unknown): { images: ImageInput[]; paths: string[] } | null {
 	const d = details as { paths?: unknown; images?: unknown; path?: unknown; image?: unknown } | undefined;
 	const toImage = (raw: unknown): ImageInput | null => {
-		const img = raw as { data?: unknown; mimeType?: unknown } | undefined;
-		if (typeof img?.data !== "string" || typeof img?.mimeType !== "string") return null;
-		return { data: img.data, mimeType: img.mimeType };
+		const img = raw as
+			| { data?: unknown; mimeType?: unknown; mediaId?: unknown; width?: unknown; height?: unknown }
+			| undefined;
+		if (typeof img?.mimeType !== "string") return null;
+		const hasData = typeof img.data === "string" && img.data.length > 0;
+		const hasMediaId = typeof img.mediaId === "string" && img.mediaId.length > 0;
+		if (!hasData && !hasMediaId) return null;
+		return {
+			data: typeof img.data === "string" ? img.data : "",
+			mimeType: img.mimeType,
+			...(hasMediaId ? { mediaId: img.mediaId as string } : {}),
+			...(typeof img.width === "number" && img.width > 0 ? { width: img.width } : {}),
+			...(typeof img.height === "number" && img.height > 0 ? { height: img.height } : {}),
+		};
 	};
 	if (Array.isArray(d?.images)) {
 		const images = d.images.map(toImage).filter((img): img is ImageInput => img !== null);
@@ -251,6 +263,7 @@ export function applyToolResult(
 	raw: RawMessage,
 	toolById: Map<string, SessionToolCall>,
 	pairedStatuses: ReadonlySet<RawMessage>,
+	mediaAgentDir?: string,
 ): void {
 	if (raw.toolName === "set_status" && !raw.isError && !pairedStatuses.has(raw)) {
 		const progress = progressDisplay(raw.details);
@@ -278,9 +291,18 @@ export function applyToolResult(
 	if (tool.name === "show_image" && !tool.isError) {
 		const shown = showImageFromDetails(raw.details);
 		if (shown) {
+			const images = mediaAgentDir
+				? shown.images.map((image) => {
+						try {
+							return externalizeDisplayImage(image, { agentDir: mediaAgentDir });
+						} catch {
+							return image;
+						}
+					})
+				: shown.images;
 			out.push({
 				role: "image",
-				images: shown.images,
+				images,
 				paths: shown.paths,
 				timestamp: raw.timestamp ?? Date.now(),
 			});

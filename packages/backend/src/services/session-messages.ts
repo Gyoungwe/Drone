@@ -21,6 +21,7 @@ import {
 	subagentPanelRawMessages,
 	toSessionMessages,
 } from "../session/messages";
+import { getAgentDir } from "../session-engine/engine";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
 
 export interface SessionMessageHost {
@@ -64,7 +65,7 @@ export class SessionMessageService {
 		const panelRecords = subagentPanelRawMessages(branch);
 		const live = entry.session.messages as RawMessage[];
 		const merged = panelRecords.length > 0 ? mergeRawByTimestamp(live, panelRecords) : live;
-		const messages = toSessionMessages(merged);
+		const messages = toSessionMessages(merged, { mediaAgentDir: getAgentDir() });
 		assignEntryIds(messages, branch);
 		assignToolStartTimes(messages, branch);
 		return messages;
@@ -87,7 +88,7 @@ export class SessionMessageService {
 	}
 
 	private projectPersistedMessages(content: string): SessionMessage[] {
-		return readSessionMessagesFromContent(content);
+		return readSessionMessagesFromContent(content, undefined, { mediaAgentDir: getAgentDir() });
 	}
 
 	async getTodos(sessionId: string): Promise<TodoItem[]> {

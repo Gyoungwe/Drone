@@ -1,11 +1,13 @@
 import { deriveAverageOutputRate, type TurnTiming, type UsageDisplayTotal } from "@drone/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { CopyButton } from "../../components/chat/message-actions";
+import { PanelRightIcon } from "../../components/icons";
+import { Tooltip } from "../../components/ui/Tooltip";
 import { useContextUsage } from "../../hooks/use-context-usage";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
 import { readStorageString, writeStorageString } from "../../lib/storage";
 import { useSessionsStore } from "../../stores/sessions";
-import { V2Button } from "../primitives";
 import { formatTokens } from "./context-model";
 import "./phase4-workbench.css";
 
@@ -143,11 +145,8 @@ export function V2TurnFooter({
 	const t = useT();
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const context = useContextUsage(sessionId);
-	const [copied, setCopied] = useState(false);
 	const [metricMode, setMetricMode] = useState<TurnFooterMetricMode>(readMetricMode);
-	const timerRef = useRef<number | undefined>(undefined);
 
-	useEffect(() => () => window.clearTimeout(timerRef.current), []);
 	useEffect(() => {
 		const onSync = (event: Event) => {
 			const next = (event as CustomEvent<unknown>).detail;
@@ -172,30 +171,31 @@ export function V2TurnFooter({
 		writeMetricMode(next);
 	};
 
-	const copyBody = () => {
-		if (!replyText) return;
-		void navigator.clipboard
-			.writeText(replyText)
-			.then(() => {
-				setCopied(true);
-				window.clearTimeout(timerRef.current);
-				timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-			})
-			.catch(() => setCopied(false));
-	};
-
 	if (running && meta.length === 0) return null;
 
 	return (
 		<div className="v2-turn-foot" data-testid="v2-turn-footer">
 			<div className="v2-turn-foot-actions">
-				<V2Button variant="ghost" size="xs" className="v2-foot-btn" onClick={onOpenContext}>
-					{contextLabel}
-				</V2Button>
+				<Tooltip side="top" label={contextLabel}>
+					<button
+						type="button"
+						className="v2-turn-foot-icon-btn flex h-6 w-6 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-border/70 hover:text-ink-2"
+						data-testid="v2-turn-footer-context"
+						aria-label={contextLabel}
+						onClick={onOpenContext}
+					>
+						<PanelRightIcon size={14} />
+					</button>
+				</Tooltip>
 				{replyText && (
-					<V2Button variant="ghost" size="xs" className="v2-foot-btn" onClick={copyBody}>
-						{copied ? t("message.v2.footer.copied") : t("message.v2.footer.copyBody")}
-					</V2Button>
+					<CopyButton
+						text={replyText}
+						label={t("message.v2.footer.copyBody")}
+						copiedLabel={t("message.v2.footer.copied")}
+						tooltipSide="top"
+						className="v2-turn-foot-icon-btn"
+						testId="v2-turn-footer-copy"
+					/>
 				)}
 			</div>
 			{meta.length > 0 && (
