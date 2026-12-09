@@ -92,6 +92,17 @@ extraResources:
       - "!**/tests/**"
       - "!**/docs/**"
       - "!**/examples/**"
+      - "!pdfjs-dist/build/**"
+      - "!pdfjs-dist/web/**"
+      - "!pdfjs-dist/types/**"
+      - "!pdfjs-dist/image_decoders/**"
+      - "!pdfjs-dist/webpack.mjs"
+      - "!pdfjs-dist/legacy/web/**"
+      - "!pdfjs-dist/legacy/image_decoders/**"
+      - "!pdfjs-dist/legacy/webpack.mjs"
+      - "!pdfjs-dist/legacy/build/*.min.mjs"
+      - "!pdfjs-dist/legacy/build/pdf.renderer*"
+      - "!pdfjs-dist/legacy/build/pdf.sandbox*"
   # The drone-harness Pi package is built in this repo (packages/harness): its manifest and TS sources ship
   # as-is; Pi's loader aliases its only dependencies (pi-coding-agent, typebox).
   - from: "../harness"

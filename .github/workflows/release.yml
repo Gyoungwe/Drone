@@ -541,15 +541,31 @@ jobs:
       - name: Package and sign core update bundle
         if: steps.keycheck.outputs.enabled == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
           DRONE_CORE_UPDATE_KEY_ID: ${{ secrets.DRONE_CORE_UPDATE_KEY_ID }}
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
+          PREV_MANIFEST_ARGS=()
+          PREV_TAG="$(gh api "repos/${{ github.repository }}/releases?per_page=20" \
+            --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"${RELEASE_TAG}\" and any(.assets[]?; .name == \"core-manifest.json\"))][0].tag_name // \"\"" \
+            2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" \
+            -R "${{ github.repository }}" \
+            --pattern "core-manifest.json" \
+            --output prev-manifest.json; then
+            echo "Fetched previous core-manifest.json from ${PREV_TAG} for delta generation."
+            PREV_MANIFEST_ARGS=(--prev-manifest prev-manifest.json)
+          else
+            rm -f prev-manifest.json
+            echo "No previous core-manifest.json available (excluding ${RELEASE_TAG}); skipping delta generation."
+          fi
           node scripts/build-core-update.mjs \
             --version "$VERSION" \
             --key-id "${DRONE_CORE_UPDATE_KEY_ID:-v1}" \
-            --out-dir core-update-assets
+            --out-dir core-update-assets \
+            "${PREV_MANIFEST_ARGS[@]}"
           ls -lh core-update-assets
       - name: Upload signed core update assets to GitHub Release
         if: steps.keycheck.outputs.enabled == 'true'
@@ -558,10 +574,20 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
+          ASSETS=(
+            "core-update-assets/drone-core-${VERSION}.tgz"
+            "core-update-assets/core-manifest.json"
+            "core-update-assets/core-manifest.sig"
+          )
+          if [ -f "core-update-assets/drone-core-app-${VERSION}.tgz" ]; then
+            ASSETS+=("core-update-assets/drone-core-app-${VERSION}.tgz")
+          fi
+          shopt -s nullglob
+          for DELTA in core-update-assets/drone-core-delta-*.tgz; do
+            ASSETS+=("$DELTA")
+          done
           gh release upload "$RELEASE_TAG" \
-            "core-update-assets/drone-core-${VERSION}.tgz" \
-            "core-update-assets/core-manifest.json" \
-            "core-update-assets/core-manifest.sig" \
+            "${ASSETS[@]}" \
             -R "${{ github.repository }}" \
             --clobber
 

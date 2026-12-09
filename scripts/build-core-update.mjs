@@ -14,9 +14,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { isMainModule } from "./is-main-module.mjs";
+import {
+	buildOptionalLayersAndDelta,
+	collectResourceEntries,
+	collectSlotNodeModules,
+	isPrunedPdfjsPath,
+} from "./lib/core-update-deps.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_MIN_SHELL_VERSION = "0.39.1";
+const DEFAULT_MIN_SHELL_VERSION = "0.39.3";
 const TAR_BLOCK = 512;
 const FORBIDDEN_EXTS = ".node .dylib .so .dll .exe .framework .app .ps1 .bat .cmd .com .msi .pkg .dmg".split(
 	" ",
@@ -84,35 +90,12 @@ function walkIntoEntries(entries, srcDir, targetPrefix, opts = {}) {
 		const rel = targetPrefix ? `${targetPrefix}/${name}` : name;
 		const st = lstatSync(abs);
 		assertSafeInput(rel, st);
-		if (opts.skipDir?.(name, st.isDirectory())) continue;
+		if (opts.skipDir?.(name, st.isDirectory(), rel)) continue;
 		if (st.isDirectory()) walkIntoEntries(entries, abs, rel, opts);
 		else if (st.isFile()) {
-			if (!opts.skipFile?.(name)) collectFileEntry(entries, rel, abs);
+			if (!opts.skipFile?.(name, rel)) collectFileEntry(entries, rel, abs);
 		} else throw new Error(`Non-regular file forbidden in core update input: ${rel}`);
 	}
-}
-
-function countForbiddenFiles(dir) {
-	let count = 0;
-	for (const name of readdirSync(dir)) {
-		const abs = join(dir, name);
-		const st = lstatSync(abs);
-		if (!st.isSymbolicLink())
-			count += hasForbiddenExt(name) ? 1 : st.isDirectory() ? countForbiddenFiles(abs) : 0;
-	}
-	return count;
-}
-
-function detectPiSdkNativeDeps(repoRoot) {
-	const piPkgPath = join(repoRoot, "node_modules/@earendil-works/pi-coding-agent/package.json");
-	if (!existsSync(piPkgPath)) return [];
-	const pkg = JSON.parse(readFileSync(piPkgPath, "utf8"));
-	return Object.keys(pkg.dependencies ?? {})
-		.map((dep) => {
-			const depDir = join(repoRoot, "node_modules", dep);
-			return existsSync(depDir) ? { dep, forbiddenCount: countForbiddenFiles(depDir) } : null;
-		})
-		.filter((item) => item && item.forbiddenCount > 0);
 }
 
 function createTarHeader(name, size, typeflag, prefix = "") {
@@ -215,9 +198,16 @@ function collectCoreEntries(cfg) {
 	walkIntoEntries(entries, join(cfg.desktopOutDir, "renderer"), "renderer", {
 		skipFile: (n) => n.endsWith(".map"),
 	});
+	const extPrefix = "extension-packages/node_modules/";
 	walkIntoEntries(entries, cfg.extensionPackagesDir, "extension-packages/node_modules", {
-		skipDir: (n, isDir) => (isDir && SKIP_EXT_DIRS.has(n)) || n === ".package-lock.json",
-		skipFile: (n) => n === ".package-lock.json" || SKIP_EXT_SUFFIXES.some((s) => n.endsWith(s)),
+		skipDir: (n, isDir, rel) =>
+			(isDir && SKIP_EXT_DIRS.has(n)) ||
+			n === ".package-lock.json" ||
+			isPrunedPdfjsPath(rel.slice(extPrefix.length)),
+		skipFile: (n, rel) =>
+			n === ".package-lock.json" ||
+			SKIP_EXT_SUFFIXES.some((s) => n.endsWith(s)) ||
+			isPrunedPdfjsPath(rel.slice(extPrefix.length)),
 	});
 	for (const top of HARNESS_TOPS) {
 		walkIntoEntries(
@@ -227,21 +217,26 @@ function collectCoreEntries(cfg) {
 			{ skipFile: (n) => n.endsWith(".map") },
 		);
 	}
+	collectResourceEntries(entries, cfg, { walkIntoEntries, collectFileEntry });
 	let piSdkMode = "excluded";
-	let piSdkNativeDeps = [];
 	if (cfg.includePiSdk && existsSync(cfg.piPackageSourceDir)) {
 		for (const sub of PI_SUBPATHS) {
 			walkIntoEntries(entries, join(cfg.piPackageSourceDir, sub), `pi-package/${sub}`, {
 				skipFile: (n) => n.endsWith(".map"),
 			});
 		}
-		piSdkNativeDeps = detectPiSdkNativeDeps(cfg.repoRoot);
 		piSdkMode = "resources-only";
+	}
+	let nodeModulesPackageCount = 0;
+	if (cfg.includeNodeModules) {
+		nodeModulesPackageCount = collectSlotNodeModules(entries, cfg.repoRoot, {
+			assertSafeInput,
+		}).packageCount;
 	}
 	for (const reqFile of REQUIRED_FILES) {
 		if (!entries.has(reqFile)) throw new Error(`Missing required core update file: ${reqFile}`);
 	}
-	return { entries, piSdkMode, piSdkNativeDeps };
+	return { entries, piSdkMode, nodeModulesPackageCount };
 }
 
 function resolveBuildConfig(rawOpts) {
@@ -268,17 +263,49 @@ function resolveBuildConfig(rawOpts) {
 		extensionPackagesDir: p(rawOpts.extensionPackagesDir, "packages/desktop/extension-packages/node_modules"),
 		harnessDir: p(rawOpts.harnessDir, "packages/harness"),
 		piPackageSourceDir: p(rawOpts.piPackageSourceDir, "node_modules/@earendil-works/pi-coding-agent"),
+		computeRunnerDir: p(rawOpts.computeRunnerDir, "packages/backend/resources/compute-runner"),
+		layaWorkerDir: p(rawOpts.layaWorkerDir, "packages/backend/resources/laya-worker"),
+		tokenizersDir: p(rawOpts.tokenizersDir, "node_modules/@huggingface/tokenizers"),
 		includePiSdk: rawOpts.includePiSdk ?? true,
+		includeNodeModules: rawOpts.includeNodeModules ?? true,
+		prevManifestPath: rawOpts.prevManifestPath ? resolve(rawOpts.prevManifestPath) : null,
 	};
+}
+
+function writeCoreUpdateOutputs(
+	cfg,
+	{ tarballFilename, tarballBytes, appTarball, deltaTarball, manifestBytes, sigBase64 },
+) {
+	mkdirSync(cfg.outDir, { recursive: true });
+	const [tarballPath, manifestPath, sigPath] = [
+		tarballFilename,
+		"core-manifest.json",
+		"core-manifest.sig",
+	].map((name) => join(cfg.outDir, name));
+	const appTarballPath = appTarball ? join(cfg.outDir, appTarball.filename) : null;
+	const deltaTarballPath = deltaTarball ? join(cfg.outDir, deltaTarball.filename) : null;
+	writeFileSync(tarballPath, tarballBytes);
+	if (appTarballPath && appTarball) writeFileSync(appTarballPath, appTarball.bytes);
+	if (deltaTarballPath && deltaTarball) writeFileSync(deltaTarballPath, deltaTarball.bytes);
+	writeFileSync(manifestPath, manifestBytes);
+	writeFileSync(sigPath, `${sigBase64}\n`, "utf8");
+	return { tarballPath, appTarballPath, deltaTarballPath, manifestPath, sigPath };
 }
 
 export function buildCoreUpdate(rawOpts = {}) {
 	const cfg = resolveBuildConfig(rawOpts);
-	const { entries, piSdkMode, piSdkNativeDeps } = collectCoreEntries(cfg);
+	const { entries, piSdkMode, nodeModulesPackageCount } = collectCoreEntries(cfg);
 	const tarballBytes = createDeterministicTarGz(entries);
 	const tarballFilename = `drone-core-${cfg.version}.tgz`;
 	const sortedKeys = [...entries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 	const files = Object.fromEntries(sortedKeys.map((k) => [k, sha256Hex(entries.get(k))]));
+	const { appTarball, layers, deltaTarball, delta } = buildOptionalLayersAndDelta(
+		cfg,
+		entries,
+		files,
+		tarballBytes.byteLength,
+		{ createTarGz: createDeterministicTarGz, sha256Hex },
+	);
 	const issuedDate = new Date(rawOpts.nowMs ?? Date.now());
 	const expiresDate = new Date(issuedDate.getTime() + cfg.ttlDays * 86_400_000);
 	const manifest = {
@@ -291,6 +318,8 @@ export function buildCoreUpdate(rawOpts = {}) {
 		shellAbi: cfg.shellAbi,
 		minShellVersion: cfg.minShellVersion,
 		asset: { filename: tarballFilename, size: tarballBytes.byteLength, sha256: sha256Hex(tarballBytes) },
+		...(layers ? { layers } : {}),
+		...(delta ? { delta } : {}),
 		files,
 	};
 	const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
@@ -299,32 +328,33 @@ export function buildCoreUpdate(rawOpts = {}) {
 	if (!verify(null, manifestBytes, keyInfo.publicKeyPem, Buffer.from(sigBase64, "base64"))) {
 		throw new Error("Self-verification of generated Ed25519 signature failed");
 	}
-	mkdirSync(cfg.outDir, { recursive: true });
-	const tarballPath = join(cfg.outDir, tarballFilename);
-	const manifestPath = join(cfg.outDir, "core-manifest.json");
-	const sigPath = join(cfg.outDir, "core-manifest.sig");
-	writeFileSync(tarballPath, tarballBytes);
-	writeFileSync(manifestPath, manifestBytes);
-	writeFileSync(sigPath, `${sigBase64}\n`, "utf8");
+	const paths = writeCoreUpdateOutputs(cfg, {
+		tarballFilename,
+		tarballBytes,
+		appTarball,
+		deltaTarball,
+		manifestBytes,
+		sigBase64,
+	});
 	return {
-		tarballPath,
-		manifestPath,
-		sigPath,
+		...paths,
 		tarballBytes: tarballBytes.byteLength,
+		appTarballBytes: appTarball?.bytes.byteLength ?? null,
+		deltaTarballBytes: deltaTarball?.bytes.byteLength ?? null,
 		fileCount: entries.size,
+		nodeModulesPackageCount,
 		manifest,
 		sigBase64,
 		publicKeyPem: keyInfo.publicKeyPem,
 		ephemeralKey: keyInfo.ephemeral,
 		piSdkMode,
-		piSdkNativeDeps,
 	};
 }
 
 function parseCliArgs(argv) {
 	const opts = {};
 	const strFlags = new Map(
-		"--out-dir:outDir --version:version --key-id:keyId --shell-abi:shellAbi --min-shell-version:minShellVersion --private-key-file:privateKeyFile --desktop-out-dir:desktopOutDir --extension-packages-dir:extensionPackagesDir --harness-dir:harnessDir --pi-package-dir:piPackageSourceDir"
+		"--out-dir:outDir --version:version --key-id:keyId --shell-abi:shellAbi --min-shell-version:minShellVersion --private-key-file:privateKeyFile --desktop-out-dir:desktopOutDir --extension-packages-dir:extensionPackagesDir --harness-dir:harnessDir --pi-package-dir:piPackageSourceDir --prev-manifest:prevManifestPath"
 			.split(" ")
 			.map((pair) => pair.split(":")),
 	);
@@ -335,6 +365,8 @@ function parseCliArgs(argv) {
 		else if (arg === "--ttl-days") opts.ttlDays = Number(argv[++i]);
 		else if (arg === "--include-pi-sdk") opts.includePiSdk = true;
 		else if (arg === "--no-include-pi-sdk") opts.includePiSdk = false;
+		else if (arg === "--include-node-modules") opts.includeNodeModules = true;
+		else if (arg === "--no-include-node-modules") opts.includeNodeModules = false;
 		else if (arg === "--dry-run-ephemeral-key") opts.dryRunEphemeralKey = true;
 		else throw new Error(`Unknown CLI option: ${arg}`);
 	}
@@ -345,6 +377,14 @@ if (isMainModule(import.meta.url)) {
 	const r = buildCoreUpdate(parseCliArgs(process.argv.slice(2)));
 	const s = { ok: true, version: r.manifest.version, seq: r.manifest.seq, shellAbi: r.manifest.shellAbi };
 	console.log(
-		JSON.stringify({ ...s, tarballBytes: r.tarballBytes, fileCount: r.fileCount, piSdkMode: r.piSdkMode }),
+		JSON.stringify({
+			...s,
+			tarballBytes: r.tarballBytes,
+			appTarballBytes: r.appTarballBytes,
+			deltaTarballBytes: r.deltaTarballBytes,
+			fileCount: r.fileCount,
+			nodeModulesPackageCount: r.nodeModulesPackageCount,
+			piSdkMode: r.piSdkMode,
+		}),
 	);
 }

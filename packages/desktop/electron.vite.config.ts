@@ -45,7 +45,15 @@ const config: UserConfig = {
 		plugins: [isolateThinShellBundlePlugin()],
 		build: {
 			minify: true,
-			externalizeDeps: { exclude: ["@drone/backend", "@drone/shared", "@gyoungwe/drone-harness"] },
+			externalizeDeps: {
+				exclude: [
+					"@drone/backend",
+					"@drone/shared",
+					"@gyoungwe/drone-harness",
+					"ws",
+					"@block65/webcrypto-web-push",
+				],
+			},
 			rolldownOptions: {
 				input: {
 					index: BOOTSTRAP_ENTRY,

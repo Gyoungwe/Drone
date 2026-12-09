@@ -2,7 +2,7 @@ import "./pi-package-dir";
 import "./dev-agent-dir";
 import "./fix-path";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	type BackendServices,
@@ -184,6 +184,11 @@ function startHeartbeatTimers(
 }
 
 async function prepareRuntimeEnvironment(ctx: CoreBootContext): Promise<string> {
+	if (ctx.source === "hot-slot") {
+		process.env.DRONE_CORE_SLOT_DIR = dirname(ctx.preloadDir);
+	} else {
+		delete process.env.DRONE_CORE_SLOT_DIR;
+	}
 	if (ctx.piPackageDir && existsSync(ctx.piPackageDir)) {
 		process.env.PI_PACKAGE_DIR = ctx.piPackageDir;
 	}

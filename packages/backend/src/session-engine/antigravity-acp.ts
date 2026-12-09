@@ -13,6 +13,11 @@ import {
 	wrapAntigravityAuthAndRefresh,
 } from "./antigravity-acp-auth";
 import {
+	enableNativeAgyMcpHttpFallback,
+	prepareAntigravityContext,
+	resetAntigravityContextState,
+} from "./antigravity-acp-context";
+import {
 	type AntigravityPermissionBridgeOptions,
 	ensureAntigravityPermissionToolActive,
 	wrapAntigravityExtensionApi,
@@ -26,7 +31,7 @@ import {
 } from "./antigravity-cli-login";
 import {
 	applyBundledNodeEnv,
-	closeActiveAntigravityConnections,
+	closeActiveAntigravityConnections as closeTrackedAntigravityConnections,
 	resolveBundledNodeBinary,
 	trackAcpConnection,
 } from "./antigravity-exec";
@@ -51,11 +56,15 @@ import {
 export {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
 	applyBundledNodeEnv,
-	closeActiveAntigravityConnections,
 	LEGACY_LOCAL_AGY_LOGIN_MARKER,
 	LOCAL_AGY_LOGIN_MARKER,
 	resolveBundledNodeBinary,
 };
+
+export async function closeActiveAntigravityConnections(): Promise<void> {
+	resetAntigravityContextState();
+	await closeTrackedAntigravityConnections();
+}
 
 const DEFAULT_EXTENSION_ENTRY = "./extensions/index.ts";
 
@@ -196,14 +205,13 @@ export function createAntigravityConnectionFactory(
 		const agyBin = resolveLocalAgy();
 		if (agyBin && hasDroneCli()) {
 			const dir = getAgentDir();
-			return trackAcpConnection(
-				new ConnectionCtor({
-					...options,
-					command: agyBin,
-					args: buildDroneAgyArgs(dir, false),
-					env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
-				}),
-			);
+			const conn = new ConnectionCtor({
+				...options,
+				command: agyBin,
+				args: buildDroneAgyArgs(dir, false),
+				env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
+			});
+			return trackAcpConnection(enableNativeAgyMcpHttpFallback(conn, "drone-cli"));
 		}
 		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
 			const env = applyBundledNodeEnv(baseEnv, bundledNode);
@@ -216,14 +224,13 @@ export function createAntigravityConnectionFactory(
 				delete baseEnv.GEMINI_HOME;
 				delete baseEnv.AGY_ACP_FORCE_FILE_STORAGE;
 			}
-			return trackAcpConnection(
-				new ConnectionCtor({
-					...options,
-					command: agyBin,
-					args: ["acp"],
-					...(baseEnv ? { env: baseEnv } : {}),
-				}),
-			);
+			const conn = new ConnectionCtor({
+				...options,
+				command: agyBin,
+				args: ["acp"],
+				...(baseEnv ? { env: baseEnv } : {}),
+			});
+			return trackAcpConnection(enableNativeAgyMcpHttpFallback(conn, "local-agy"));
 		}
 		const env = applyBundledNodeEnv(baseEnv, bundledNode);
 		return trackAcpConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
@@ -255,15 +262,17 @@ export function wrapAntigravityProvider<TApi extends Api>(
 		...authAndRefresh,
 		...(baseStream
 			? {
-					stream(model, context, options) {
-						return wrapAntigravityEventStream(baseStream(model, context, options));
+					stream(model, context, streamOptions) {
+						const prepared = prepareAntigravityContext(context, streamOptions?.sessionId);
+						return wrapAntigravityEventStream(baseStream(model, prepared, streamOptions));
 					},
 				}
 			: {}),
 		...(baseStreamSimple
 			? {
-					streamSimple(model, context, options) {
-						return wrapAntigravityEventStream(baseStreamSimple(model, context, options));
+					streamSimple(model, context, streamOptions) {
+						const prepared = prepareAntigravityContext(context, streamOptions?.sessionId);
+						return wrapAntigravityEventStream(baseStreamSimple(model, prepared, streamOptions));
 					},
 				}
 			: {}),

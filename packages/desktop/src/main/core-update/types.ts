@@ -45,6 +45,17 @@ export interface CoreUpdateAsset {
 	readonly sha256: string;
 }
 
+export interface CoreUpdateDeltaAsset extends CoreUpdateAsset {
+	readonly fromVersion: string;
+	readonly fromSeq: number;
+	readonly fromAssetSha256: string;
+}
+
+export interface CoreUpdateLayers {
+	readonly app: CoreUpdateAsset;
+	readonly depsSha256: string;
+}
+
 export interface CoreUpdateManifest {
 	readonly schemaVersion: 1;
 	readonly version: string;
@@ -56,6 +67,8 @@ export interface CoreUpdateManifest {
 	readonly shellAbi: string;
 	readonly minShellVersion: string;
 	readonly asset: CoreUpdateAsset;
+	readonly layers?: CoreUpdateLayers;
+	readonly delta?: CoreUpdateDeltaAsset;
 	readonly files: Readonly<Record<string, string>>;
 }
 

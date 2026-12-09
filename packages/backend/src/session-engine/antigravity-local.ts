@@ -1,8 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { atomicWriteFileSync } from "../atomic-write";
 import { hasDroneAgyLogin } from "./antigravity-cli-login";
@@ -15,9 +13,16 @@ import {
 	readSmallJson,
 	sanitizeUpdateError,
 } from "./antigravity-exec";
-import { getAgentDir, PI_SDK_VERSION } from "./sdk";
+import {
+	createPiJiti,
+	preferUnpackedAsarPath,
+	readPiSdkVersion,
+	resolveAntigravityPackageDir,
+} from "./antigravity-jiti";
+import { getAgentDir } from "./sdk";
 
 export type { ExecFileLike } from "./antigravity-exec";
+export { createPiJiti, preferUnpackedAsarPath, readPiSdkVersion, resolveAntigravityPackageDir };
 
 export const ANTIGRAVITY_DOWNLOAD_URL = "https://antigravity.google/download";
 const SECURITY_CLI = "/usr/bin/security";
@@ -44,125 +49,6 @@ export interface AntigravityDetectedStatus {
 	account: string | null;
 	authMode: "profile-oauth" | "local-cli" | "api-key" | "none";
 	binaryPath: string | null;
-}
-
-const ANTIGRAVITY_JITI_SPECS: readonly (string | readonly [string, string])[] = [
-	"@earendil-works/pi-coding-agent",
-	"@earendil-works/pi-ai",
-	"@earendil-works/pi-ai/compat",
-	"@earendil-works/pi-ai/models",
-	"@earendil-works/pi-ai/oauth",
-	"@earendil-works/pi-ai/providers/all",
-	"typebox",
-	"typebox/compile",
-	"typebox/value",
-	["@sinclair/typebox", "typebox"],
-	["@sinclair/typebox/compile", "typebox/compile"],
-	["@sinclair/typebox/value", "typebox/value"],
-	"@agentclientprotocol/sdk",
-	"@agentclientprotocol/sdk/unstable",
-	"@modelcontextprotocol/sdk/types.js",
-	"@modelcontextprotocol/sdk/server/index.js",
-	"@modelcontextprotocol/sdk/server/streamableHttp.js",
-	"zod",
-	"proper-lockfile",
-	"unzipper",
-];
-
-type PiJitiInstance = {
-	import(id: string): Promise<unknown>;
-	esmResolve(id: string, opts?: { try?: boolean }): string | undefined;
-};
-type PiJitiModule = { createJiti: (id: string, opts?: Record<string, unknown>) => PiJitiInstance };
-
-const toFilePath = (resolved: string): string =>
-	resolved.startsWith("file:") ? fileURLToPath(resolved) : resolved;
-
-/** Fall back to `import.meta.resolve` so hot-update slots bridge via `module.registerHooks` to `app.asar`. */
-function resolvePackageFromHere(specifier: string): string {
-	try {
-		return createRequire(import.meta.url).resolve(specifier);
-	} catch (error) {
-		if (typeof import.meta.resolve === "function") return toFilePath(import.meta.resolve(specifier));
-		throw error;
-	}
-}
-
-const tryResolvePackage = (specifier: string): string | null => {
-	try {
-		return resolvePackageFromHere(specifier);
-	} catch {
-		return null;
-	}
-};
-
-const resolveAntigravityAsarPkgJsonPath = (): string =>
-	resolvePackageFromHere("pi-antigravity-acp-provider/package.json");
-
-const piPkgJsonPath = () =>
-	resolve(
-		dirname(dirname(resolveAntigravityAsarPkgJsonPath())),
-		"@earendil-works/pi-coding-agent/package.json",
-	);
-
-function buildAntigravityJitiAliases(
-	resolver: PiJitiInstance,
-	asarPkgJsonPath: string | null,
-): Record<string, string> {
-	const alias: Record<string, string> = {};
-	const add = (key: string, spec: string) => {
-		const hit = resolver.esmResolve(spec, { try: true });
-		if (hit) alias[key] = toFilePath(hit);
-	};
-	for (const entry of ANTIGRAVITY_JITI_SPECS) {
-		const [key, spec] = typeof entry === "string" ? [entry, entry] : entry;
-		add(key, spec);
-	}
-	if (asarPkgJsonPath) {
-		const raw = readSmallJson(asarPkgJsonPath);
-		const deps = [
-			...Object.keys((raw?.dependencies as Record<string, unknown> | undefined) ?? {}),
-			...Object.keys((raw?.peerDependencies as Record<string, unknown> | undefined) ?? {}),
-		];
-		for (const dep of deps) if (!(dep in alias)) add(dep, dep);
-	}
-	return alias;
-}
-
-export function createPiJiti(options?: { fsCache?: boolean }): { import(id: string): Promise<unknown> } {
-	const asarPkgJsonPath = tryResolvePackage("pi-antigravity-acp-provider/package.json");
-	const anchor = asarPkgJsonPath ?? tryResolvePackage("jiti/package.json") ?? import.meta.url;
-	const jitiMod = createRequire(anchor)("jiti") as PiJitiModule;
-	const resolver = jitiMod.createJiti(anchor, { interopDefault: true, fsCache: false });
-	const alias = buildAntigravityJitiAliases(resolver, asarPkgJsonPath);
-	return jitiMod.createJiti(anchor, { interopDefault: true, fsCache: options?.fsCache ?? true, alias });
-}
-
-/**
- * Rewrite an Electron `app.asar` path to its physical `app.asar.unpacked` counterpart when present on disk.
- * Required for `pi-antigravity-acp-provider` so its internal `import.meta.url` points outside `app.asar`
- * when spawning `supervisor.mjs` via external Node.js.
- */
-export function preferUnpackedAsarPath(
-	filePath: string,
-	exists: (candidate: string) => boolean = existsSync,
-): string {
-	const unpacked = filePath.replace(/([/\\])app\.asar([/\\])/u, "$1app.asar.unpacked$2");
-	return unpacked !== filePath && exists(unpacked) ? unpacked : filePath;
-}
-
-export function resolveAntigravityPackageDir(): string {
-	return preferUnpackedAsarPath(dirname(resolveAntigravityAsarPkgJsonPath()));
-}
-
-export function readPiSdkVersion(): string {
-	try {
-		const pkg = JSON.parse(readFileSync(piPkgJsonPath(), "utf8")) as { version?: unknown };
-		if (typeof pkg.version === "string" && pkg.version.trim()) return pkg.version.trim();
-	} catch {
-		// Fall back to imported SDK constant.
-	}
-	return PI_SDK_VERSION;
 }
 
 function hasNonEmptyRefreshToken(filePath: string): boolean {
@@ -199,22 +85,57 @@ export function resolveLocalAgyBinary(
 	);
 }
 
+function expandHomePath(raw: string, homeDir: string): string {
+	return raw === "~" || raw.startsWith("~/") ? join(homeDir, raw.slice(1)) : raw;
+}
+
+export function resolveManagedAcpBinary(
+	options: Pick<AntigravityLocalOptions, "homeDir" | "env" | "platform"> = {},
+): string | null {
+	const env = options.env ?? process.env;
+	const homeDir = options.homeDir ?? homedir();
+	const win = (options.platform ?? process.platform) === "win32";
+	const envBin = env.AGY_ACP_BIN?.trim() ?? "";
+	const managedDir = join(homeDir, ".local", "opt", "agy-acp", "current");
+	const preferred = [
+		envBin ? expandHomePath(envBin, homeDir) : "",
+		join(managedDir, "agy_acp_server.par"),
+		join(managedDir, "agy_acp_server.exe"),
+		join(homeDir, ".local", "bin", "agy_acp_server.par"),
+	];
+	return findExecutable(
+		win ? ["agy_acp_server.par", "agy_acp_server.exe"] : ["agy_acp_server.par"],
+		preferred,
+		env,
+	);
+}
+
 export function ensureAntigravityAcpConfig(
 	agentDir = getAgentDir(),
 	hasLocalAgyCli = Boolean(resolveLocalAgyBinary()),
 ): void {
 	const configPath = join(agentDir, "antigravity-acp-provider", "config.json");
 	if (!existsSync(configPath)) {
-		const body = `${JSON.stringify({ permissions: "default", runtimeUpdates: "manual" }, null, 2)}\n`;
+		const body = `${JSON.stringify({ permissions: "default", runtimeUpdates: "automatic" }, null, 2)}\n`;
 		atomicWriteFileSync(configPath, body, { mode: 0o600 });
 		return;
 	}
-	if (!hasLocalAgyCli) return;
 	const parsed = readSmallJson(configPath);
-	if (parsed?.permissions === "yolo") {
-		atomicWriteFileSync(configPath, `${JSON.stringify({ ...parsed, permissions: "default" }, null, 2)}\n`, {
-			mode: 0o600,
-		});
+	if (!parsed) return;
+	// Migrate Drone's exact legacy auto-generated default (`{ permissions: "default", runtimeUpdates: "manual" }`)
+	// without overwriting user-customized configs (e.g. saved by `/antigravity-acp updates manual`).
+	const isLegacyDroneDefault =
+		Object.keys(parsed).length === 2 &&
+		parsed.permissions === "default" &&
+		parsed.runtimeUpdates === "manual";
+	let next: Record<string, unknown> | null = isLegacyDroneDefault
+		? { ...parsed, runtimeUpdates: "automatic" }
+		: null;
+	if (hasLocalAgyCli && parsed.permissions === "yolo") {
+		next = { ...(next ?? parsed), permissions: "default" };
+	}
+	if (next) {
+		atomicWriteFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 	}
 }
 
@@ -255,9 +176,11 @@ export async function detectAntigravityStatus(
 	const agyBin = resolveLocalAgyBinary({ homeDir, env, platform });
 	const hasDroneLogin = hasDroneAgyLogin(agentDir);
 	const hasProfileToken = hasProfileOAuthToken(agentDir);
-	const managedVersion = hasProfileToken || !agyBin ? readManagedAcpVersion(homeDir) : null;
-	const preferManaged = !hasDroneLogin && hasProfileToken && managedVersion !== null;
-	const source = preferManaged ? "managed-acp" : agyBin ? "agy-cli" : managedVersion ? "managed-acp" : "none";
+	const managedVersion = readManagedAcpVersion(homeDir);
+	const managedBinary = resolveManagedAcpBinary({ homeDir, env, platform });
+	const hasManagedAcp = managedVersion !== null || managedBinary !== null;
+	const preferManaged = !hasDroneLogin && hasProfileToken && hasManagedAcp;
+	const source = preferManaged ? "managed-acp" : agyBin ? "agy-cli" : hasManagedAcp ? "managed-acp" : "none";
 	const version =
 		!preferManaged && agyBin && options.includeVersion !== false
 			? await detectCommandVersion(agyBin, execFn, 4_000)
@@ -345,6 +268,21 @@ async function updateLocalAgyCli(
 	}
 }
 
+function formatManagedUpdateError(error: unknown): string {
+	const raw = error instanceof Error ? error.message : String(error);
+	if (/externally managed/iu.test(raw)) {
+		return "当前 Antigravity ACP 运行时由外部管理（如 AGY_ACP_BIN），请通过原渠道手动更新";
+	}
+	if (
+		/ACP registry|fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|TimeoutError|AbortError|UND_ERR/iu.test(
+			raw,
+		)
+	) {
+		return `无法连接官方 ACP 注册表（${sanitizeUpdateError(error)}），请检查网络或代理后重试`;
+	}
+	return `更新失败：${sanitizeUpdateError(error)}`;
+}
+
 async function runAntigravityRuntimeUpdate(
 	options: AntigravityLocalOptions,
 ): Promise<AntigravityUpdateResult> {
@@ -371,7 +309,7 @@ async function runAntigravityRuntimeUpdate(
 			ok: false,
 			updated: false,
 			version: current.version,
-			message: `更新失败：${sanitizeUpdateError(error)}`,
+			message: formatManagedUpdateError(error),
 		};
 	}
 }
