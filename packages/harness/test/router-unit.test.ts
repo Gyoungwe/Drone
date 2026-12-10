@@ -180,8 +180,12 @@ describe("index store", () => {
 
 describe("per-turn rules and named skills", () => {
 	it("gives a confident hint for a specific topic and a weak one for broad words", () => {
-		expect(ruleHint("帮我做单细胞聚类")).toEqual({ domains: ["single-cell-omics"], confidence: 0.9 });
-		expect(ruleHint("画一个图表")?.confidence).toBe(0.5);
+		expect(ruleHint("帮我做单细胞聚类")).toMatchObject({
+			domains: ["single-cell-omics"],
+			confidence: 0.9,
+			strength: "strong",
+		});
+		expect(ruleHint("画一个图表")).toMatchObject({ confidence: 0.5, strength: "weak" });
 		expect(ruleHint("你好")).toBeUndefined();
 	});
 	it("finds /skill:x, Pi's expanded skill block and written-out names, not text inside the skill body", () => {
