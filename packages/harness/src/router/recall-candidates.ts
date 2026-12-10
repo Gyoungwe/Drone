@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { recallFromBranch } from "../recall/index.ts";
 import { buildCandidateSlotMap, emitBoolDecisionCorpus } from "./recall-corpus-bridge.ts";
+import { classifyRecallError } from "./recall-errors.ts";
 import { buildRerankSummary, packRerankCandidates } from "./recall-telemetry.ts";
 import {
 	doubleScrubRecall,
@@ -9,6 +10,8 @@ import {
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
 	type RecallDecisionEngine,
+	type RecallErrorKind,
+	type RecallMemoryStats,
 	type RecallRerankSummary,
 } from "./recall-types.ts";
 
@@ -18,6 +21,47 @@ const CANDIDATES_TIMEOUT_MS = 1_500;
 const RERANK_MAX_CANDIDATES = 12;
 const RERANK_ITEM_MAX_CHARS = 200;
 const RERANK_TOTAL_MAX_CHARS = 2_800;
+
+function normalizedMemoryStats(value: unknown): RecallMemoryStats | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const durableCount = "durableCount" in value ? value.durableCount : undefined;
+	const observationCount = "observationCount" in value ? value.observationCount : undefined;
+	const knowledgeCount = "knowledgeCount" in value ? value.knowledgeCount : undefined;
+	const valid = (count: unknown) =>
+		count === undefined || (typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
+	if (![durableCount, observationCount, knowledgeCount].some((count) => count !== undefined))
+		return undefined;
+	if (![durableCount, observationCount, knowledgeCount].every(valid)) return undefined;
+	return {
+		...(typeof durableCount === "number" ? { durableCount } : {}),
+		...(typeof observationCount === "number" ? { observationCount } : {}),
+		...(typeof knowledgeCount === "number" ? { knowledgeCount } : {}),
+	};
+}
+
+async function waitForCandidateProviders(
+	pi: ExtensionAPI,
+	request: RecallCandidatesRequest,
+	pending: readonly Promise<unknown>[],
+	timeoutMs: number | undefined,
+): Promise<void> {
+	try {
+		pi.events.emit(RECALL_CANDIDATES_CHANNEL, request);
+	} catch {
+		// Candidate provider errors degrade cleanly to branch-only recall.
+	}
+	if (pending.length === 0) return;
+	const effectiveTimeout =
+		timeoutMs !== undefined ? Math.max(1, Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs)) : CANDIDATES_TIMEOUT_MS;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	await Promise.race([
+		Promise.allSettled(pending),
+		new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, effectiveTimeout);
+		}),
+	]);
+	if (timer) clearTimeout(timer);
+}
 
 export type BoolClassifier = (
 	state: Readonly<Record<string, string>>,
@@ -48,13 +92,20 @@ export async function collectCoarseCandidates(
 	query: string,
 	flags: { needVault: boolean; needSessionRecall: boolean; needTemporal: boolean },
 	timeoutMs?: number,
-): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean }> {
+	requestContext?: { sessionId?: string; projectTrusted?: boolean },
+): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; memoryStats?: RecallMemoryStats }> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
 	let hasVault = false;
+	let memoryStats: RecallMemoryStats | undefined;
 	const req: RecallCandidatesRequest = {
 		v: 1,
 		query: doubleScrubRecall(query, 240),
+		memoryQuery: doubleScrubRecall(query, 4_000),
+		...(requestContext?.sessionId ? { sessionId: requestContext.sessionId } : {}),
+		...(requestContext?.projectTrusted !== undefined
+			? { projectTrusted: requestContext.projectTrusted }
+			: {}),
 		...flags,
 		limit: RERANK_MAX_CANDIDATES,
 		add: (items) => {
@@ -63,29 +114,14 @@ export async function collectCoarseCandidates(
 		setHasVault: (value) => {
 			hasVault = value;
 		},
+		setMemoryStats: (value) => {
+			memoryStats = normalizedMemoryStats(value);
+		},
 		waitUntil: (promise) => {
 			pending.push(Promise.resolve(promise).catch(() => undefined));
 		},
 	};
-	try {
-		pi.events.emit(RECALL_CANDIDATES_CHANNEL, req);
-	} catch {
-		// Candidate provider errors degrade cleanly to branch-only recall.
-	}
-	if (pending.length > 0) {
-		const effectiveTimeout =
-			timeoutMs !== undefined
-				? Math.max(1, Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs))
-				: CANDIDATES_TIMEOUT_MS;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		await Promise.race([
-			Promise.allSettled(pending),
-			new Promise<void>((resolve) => {
-				timer = setTimeout(resolve, effectiveTimeout);
-			}),
-		]);
-		if (timer) clearTimeout(timer);
-	}
+	await waitForCandidateProviders(pi, req, pending, timeoutMs);
 	if ((flags.needSessionRecall || flags.needTemporal) && candidates.length < RERANK_MAX_CANDIDATES) {
 		for (const [idx, hit] of recallFromBranch(
 			branch,
@@ -100,7 +136,54 @@ export async function collectCoarseCandidates(
 			});
 		}
 	}
-	return { candidates: candidates.slice(0, RERANK_MAX_CANDIDATES), hasVault };
+	return {
+		candidates: candidates.slice(0, RERANK_MAX_CANDIDATES),
+		hasVault,
+		...(memoryStats ? { memoryStats } : {}),
+	};
+}
+
+function emitRerankCorpus(
+	pi: ExtensionAPI,
+	params: {
+		traceId: string;
+		modelLabel: string;
+		engine: RecallDecisionEngine;
+		latencyMs: number;
+		request: string;
+		candidates: string;
+		verdicts: Awaited<ReturnType<BoolClassifier>>;
+		lowConf: boolean;
+		errorKind?: RecallErrorKind;
+		fallbackValues: Readonly<Record<string, boolean>>;
+		candidateSlots: Readonly<Record<string, string>>;
+	},
+): void {
+	emitBoolDecisionCorpus(pi, {
+		traceId: params.traceId,
+		question: "recall-rerank.v1",
+		modelLabel: params.modelLabel,
+		engine: params.engine,
+		latencyMs: params.latencyMs,
+		input: { request: params.request, candidates: params.candidates },
+		verdicts: params.verdicts,
+		lowConf: params.lowConf,
+		errorKind: params.errorKind,
+		fallbackValues: params.fallbackValues,
+		candidateSlots: params.candidateSlots,
+	});
+}
+
+function rankRerankCandidates(
+	included: readonly RecallCandidateItem[],
+	verdicts: Awaited<ReturnType<BoolClassifier>>,
+): { selected: RecallCandidateItem[]; topScore?: number } {
+	const ranked = included
+		.map((item, idx) => ({ item, v: verdicts?.[`c${idx}`], idx }))
+		.filter((row) => row.v?.value === true)
+		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx)
+		.slice(0, RERANK_TOP_K);
+	return { selected: ranked.map((row) => row.item), topScore: ranked[0]?.v?.confidence };
 }
 
 export async function rerankCandidates(
@@ -130,47 +213,52 @@ export async function rerankCandidates(
 	const candidateSlots = buildCandidateSlotMap(included);
 	const scrubbedReq = doubleScrubRecall(requestText, 600);
 	const startedAt = Date.now();
-	const verdicts = await raceWithTimeout(
-		classify({ request: scrubbedReq, candidates: candidatesText }, questions, timeoutMs).catch(
-			() => undefined,
+	const outcome = await raceWithTimeout(
+		classify({ request: scrubbedReq, candidates: candidatesText }, questions, timeoutMs).then(
+			(value) => ({ value }),
+			(error: unknown) => ({ errorKind: classifyRecallError(error) }),
 		),
 		timeoutMs,
 	);
+	const verdicts = outcome && "value" in outcome ? outcome.value : undefined;
+	const errorKind = !outcome
+		? "timeout"
+		: "errorKind" in outcome
+			? outcome.errorKind
+			: verdicts
+				? undefined
+				: "parse_error";
 	const latencyMs = Date.now() - startedAt;
 	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_RERANK_THRESHOLD);
-	if (verdicts) {
-		emitBoolDecisionCorpus(pi, {
-			traceId,
-			question: "recall-rerank.v1",
-			modelLabel,
-			engine,
-			latencyMs,
-			input: { request: scrubbedReq, candidates: candidatesText },
-			verdicts,
-			lowConf,
-			fallbackValues: Object.fromEntries(lines.map((_, i) => [`c${i}`, false])),
-			candidateSlots,
-		});
-	}
+	emitRerankCorpus(pi, {
+		traceId,
+		modelLabel,
+		engine,
+		latencyMs,
+		request: scrubbedReq,
+		candidates: candidatesText,
+		verdicts,
+		lowConf,
+		errorKind,
+		fallbackValues: Object.fromEntries(lines.map((_, i) => [`c${i}`, false])),
+		candidateSlots,
+	});
 	if (lowConf) {
 		const fallbackSelected = capped.slice(0, RERANK_TOP_K);
 		const summary = buildRerankSummary({
 			totalCandidates: included.length,
 			keptTitles: fallbackSelected.map((item) => item.title || item.path || item.id),
-			fallbackReason: verdicts ? "low-confidence" : "error",
+			fallbackReason: errorKind ?? "low-confidence",
+			...(errorKind ? { errorKind } : {}),
+			latencyMs,
 		});
 		return { traceId, selected: fallbackSelected, candidateSlots, summary };
 	}
-	const ranked = included
-		.map((item, idx) => ({ item, v: verdicts[`c${idx}`], idx }))
-		.filter((row) => row.v?.value === true)
-		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx)
-		.slice(0, RERANK_TOP_K);
-	const selected = ranked.map((row) => row.item);
+	const { selected, topScore } = rankRerankCandidates(included, verdicts);
 	const summary = buildRerankSummary({
 		totalCandidates: included.length,
 		keptTitles: selected.map((item) => item.title || item.path || item.id),
-		topScore: ranked[0]?.v?.confidence,
+		topScore,
 	});
 	return { traceId, selected, candidateSlots, summary };
 }

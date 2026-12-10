@@ -9,7 +9,9 @@ import {
 	RERANK_TOP_K,
 	rerankCandidates,
 } from "./recall-candidates.ts";
+import { recallRequestContext } from "./recall-context.ts";
 import { emitBoolDecisionCorpus, emitTurnOutcomeBackfills } from "./recall-corpus-bridge.ts";
+import { classifyRecallError, raceWithBudget } from "./recall-errors.ts";
 import {
 	buildGateSummary,
 	formatBoundedRecallBlock,
@@ -26,6 +28,7 @@ import {
 	type MemoryProposalEvent,
 	type PreTurnRecallResult,
 	type RecallDecisionEngine,
+	type RecallErrorKind,
 	type TurnRecallTrace,
 } from "./recall-types.ts";
 
@@ -35,6 +38,8 @@ export type {
 	PreTurnRecallResult,
 	RecallCandidateItem,
 	RecallCandidatesRequest,
+	RecallErrorKind,
+	RecallMemoryStats,
 	RecallOutcomeEvent,
 	TurnRecallTrace,
 } from "./recall-types.ts";
@@ -81,11 +86,11 @@ async function createBoolClassifier(
 			{ state: { ...state }, questions: { ...questions } },
 			{ apiKey, signal: AbortSignal.timeout(Math.max(1, effectiveTimeoutMs)) },
 		);
-		if (res.stopReason !== "stop") return undefined;
+		if (res.stopReason !== "stop") throw new SyntaxError("Invalid classifier response");
 		const out: Record<string, { value: boolean; confidence: number }> = {};
 		for (const key of Object.keys(questions)) {
 			const ans = res.answers[key];
-			if (ans?.type !== "bool") return undefined;
+			if (ans?.type !== "bool") throw new SyntaxError("Invalid classifier response");
 			const value = ans.probability >= 0.5;
 			out[key] = { value, confidence: value ? ans.probability : 1 - ans.probability };
 		}
@@ -93,23 +98,28 @@ async function createBoolClassifier(
 	};
 }
 
-async function raceWithBudget<T>(promise: Promise<T>, remainingMs: number): Promise<T | undefined> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			promise,
-			new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => resolve(undefined), Math.max(1, remainingMs));
-			}),
-		]);
-	} finally {
-		if (timer) clearTimeout(timer);
-	}
+async function classifyGate(
+	classify: BoolClassifier | undefined,
+	state: Readonly<Record<string, string>>,
+	budgetMs: number,
+): Promise<{ verdicts?: Awaited<ReturnType<BoolClassifier>>; errorKind?: RecallErrorKind }> {
+	if (!classify) return { errorKind: "model_unavailable" };
+	if (budgetMs < PRE_TURN_RECALL_MIN_STEP_MS) return { errorKind: "budget_exhausted" };
+	const result = await raceWithBudget(
+		classify(state, GATE_QUESTIONS, budgetMs).then(
+			(value) => ({ value }),
+			(error: unknown) => ({ errorKind: classifyRecallError(error) }),
+		),
+		budgetMs,
+	);
+	if (!result) return { errorKind: "timeout" };
+	if ("errorKind" in result) return { errorKind: result.errorKind };
+	return result.value ? { verdicts: result.value } : { errorKind: "parse_error" };
 }
 
 async function runGateCheck(
 	pi: ExtensionAPI,
-	classify: BoolClassifier,
+	classify: BoolClassifier | undefined,
 	params: {
 		readonly gateTraceId: string;
 		readonly modelLabel: string;
@@ -117,8 +127,10 @@ async function runGateCheck(
 		readonly promptText: string;
 		readonly projectTags: string;
 		readonly remainingMs: () => number;
+		readonly requestContext?: { sessionId?: string; projectTrusted?: boolean };
 	},
 ) {
+	const startedAt = Date.now();
 	const probe = await collectCoarseCandidates(
 		pi,
 		[],
@@ -129,42 +141,116 @@ async function runGateCheck(
 			needTemporal: false,
 		},
 		params.remainingMs(),
+		params.requestContext,
 	);
 	const scrubbedReq = doubleScrub(params.promptText, 1000);
-	const startedAt = Date.now();
 	const gateBudget = params.remainingMs();
-	const verdicts =
-		gateBudget < PRE_TURN_RECALL_MIN_STEP_MS
-			? undefined
-			: await raceWithBudget(
-					classify(
-						{ request: scrubbedReq, projectTags: params.projectTags, hasVault: String(probe.hasVault) },
-						GATE_QUESTIONS,
-						gateBudget,
-					).catch(() => undefined),
-					gateBudget,
-				);
+	const result = await classifyGate(
+		classify,
+		{ request: scrubbedReq, projectTags: params.projectTags, hasVault: String(probe.hasVault) },
+		gateBudget,
+	);
+	const { verdicts, errorKind } = result;
 	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_GATE_THRESHOLD);
-	const recallGate = buildGateSummary(verdicts, lowConf);
-	if (verdicts) {
-		emitBoolDecisionCorpus(pi, {
-			traceId: params.gateTraceId,
-			question: "recall-gate.v1",
-			modelLabel: params.modelLabel,
-			engine: params.engine,
-			latencyMs: Date.now() - startedAt,
-			input: { request: scrubbedReq, projectTags: params.projectTags, hasVault: probe.hasVault },
-			verdicts,
-			lowConf,
-			fallbackValues: { needVault: false, needSessionRecall: false, needTemporal: false },
-		});
-	}
-	return { verdicts, lowConf, recallGate };
+	const latencyMs = Date.now() - startedAt;
+	const recallGate = buildGateSummary(verdicts, lowConf, errorKind, latencyMs);
+	emitBoolDecisionCorpus(pi, {
+		traceId: params.gateTraceId,
+		question: "recall-gate.v1",
+		modelLabel: params.modelLabel,
+		engine: params.engine,
+		latencyMs,
+		input: { request: scrubbedReq, projectTags: params.projectTags, hasVault: probe.hasVault },
+		verdicts,
+		lowConf,
+		errorKind,
+		fallbackValues: { needVault: false, needSessionRecall: false, needTemporal: false },
+	});
+	return { verdicts, lowConf, recallGate, memoryStats: probe.memoryStats };
 }
 
 export interface PreTurnRecallOptions {
 	readonly budgetMs?: number;
 	readonly now?: () => number;
+}
+
+async function collectPreTurnCandidates(
+	pi: ExtensionAPI,
+	params: {
+		readonly ctx: ExtensionContext;
+		readonly settings: ModelSettings;
+		readonly branch: readonly unknown[];
+		readonly promptText: string;
+		readonly projectTags: string;
+		readonly emptyTrace: TurnRecallTrace;
+		readonly gateTraceId: string;
+		readonly modelLabel: string;
+		readonly engine: RecallDecisionEngine;
+		readonly recallGate: NonNullable<PreTurnRecallResult["recallGate"]>;
+		readonly classify: BoolClassifier | undefined;
+		readonly verdicts: Awaited<ReturnType<BoolClassifier>>;
+		readonly memoryStats?: PreTurnRecallResult["memoryStats"];
+		readonly remainingMs: () => number;
+	},
+): Promise<PreTurnRecallResult> {
+	const memoryResult = params.memoryStats ? { memoryStats: params.memoryStats } : {};
+	const emptyResult = () => ({
+		projectTags: params.projectTags,
+		engine: params.engine,
+		recallGate: params.recallGate,
+		...memoryResult,
+		trace: { ...params.emptyTrace, gateTraceId: params.gateTraceId },
+	});
+	const verdicts = params.verdicts;
+	if (!verdicts || Object.values(verdicts).some((item) => item.confidence < RECALL_GATE_THRESHOLD)) {
+		return emptyResult();
+	}
+	const flags = {
+		needVault: verdicts.needVault?.value === true,
+		needSessionRecall: verdicts.needSessionRecall?.value === true,
+		needTemporal: verdicts.needTemporal?.value === true,
+	};
+	if (!flags.needVault && !flags.needSessionRecall && !flags.needTemporal) return emptyResult();
+	const candidatesBudget = params.remainingMs();
+	if (candidatesBudget < PRE_TURN_RECALL_MIN_STEP_MS) return emptyResult();
+	const candidates = await collectCoarseCandidates(
+		pi,
+		params.branch,
+		params.promptText,
+		flags,
+		candidatesBudget,
+		recallRequestContext(params.ctx),
+	);
+	const rerankBudget = params.remainingMs();
+	const canRerank =
+		params.settings.jev?.recallRerank !== false && rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
+	const reranked = await rerankCandidates(
+		pi,
+		params.modelLabel,
+		params.engine,
+		params.classify,
+		canRerank,
+		params.promptText,
+		candidates.candidates,
+		canRerank ? rerankBudget : undefined,
+	);
+	return {
+		projectTags: params.projectTags,
+		engine: params.engine,
+		recallGate: params.recallGate,
+		...memoryResult,
+		...(candidates.memoryStats ? { memoryStats: candidates.memoryStats } : {}),
+		...(reranked.summary ? { recallRerank: reranked.summary } : {}),
+		contextBlock: formatBoundedRecallBlock(reranked.selected, RERANK_TOP_K),
+		trace: {
+			gateTraceId: params.gateTraceId,
+			rerankTraceId: reranked.traceId,
+			injectedCandidates: reranked.selected,
+			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
+			userPrompt: params.emptyTrace.userPrompt,
+			proposalUserPrompt: params.emptyTrace.proposalUserPrompt,
+		},
+	};
 }
 
 /** Pre-turn recall-gate + recall-rerank pipeline (designed to run in parallel with turn routing via Promise.all). */
@@ -190,59 +276,34 @@ export async function runPreTurnRecall(
 	const remainingMs = () => deadline - now();
 	const classify =
 		classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
-	if (!classify) return { projectTags, trace: emptyTrace };
 	const modelLabel = resolveModelLabel(settings);
 	const engine = resolveDecisionEngine(settings);
 	const gateTraceId = randomUUID();
-	const { verdicts, lowConf, recallGate } = await runGateCheck(pi, classify, {
+	const { verdicts, lowConf, recallGate, memoryStats } = await runGateCheck(pi, classify, {
 		gateTraceId,
 		modelLabel,
 		engine,
 		promptText,
 		projectTags,
 		remainingMs,
+		requestContext: recallRequestContext(ctx),
 	});
-	if (lowConf || !verdicts) return { projectTags, engine, recallGate, trace: { ...emptyTrace, gateTraceId } };
-	const flags = {
-		needVault: verdicts.needVault?.value === true,
-		needSessionRecall: verdicts.needSessionRecall?.value === true,
-		needTemporal: verdicts.needTemporal?.value === true,
-	};
-	if (!flags.needVault && !flags.needSessionRecall && !flags.needTemporal) {
-		return { projectTags, engine, recallGate, trace: { ...emptyTrace, gateTraceId } };
-	}
-	const candidatesBudget = remainingMs();
-	if (candidatesBudget < PRE_TURN_RECALL_MIN_STEP_MS) {
-		return { projectTags, engine, recallGate, trace: { ...emptyTrace, gateTraceId } };
-	}
-	const { candidates } = await collectCoarseCandidates(pi, branch, promptText, flags, candidatesBudget);
-	const rerankBudget = remainingMs();
-	const canRerank = settings.jev?.recallRerank !== false && rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
-	const reranked = await rerankCandidates(
-		pi,
+	return collectPreTurnCandidates(pi, {
+		ctx,
+		settings,
+		branch,
+		promptText,
+		projectTags,
+		emptyTrace,
+		gateTraceId,
 		modelLabel,
 		engine,
-		classify,
-		canRerank,
-		promptText,
-		candidates,
-		canRerank ? rerankBudget : undefined,
-	);
-	return {
-		projectTags,
-		engine,
 		recallGate,
-		...(reranked.summary ? { recallRerank: reranked.summary } : {}),
-		contextBlock: formatBoundedRecallBlock(reranked.selected, RERANK_TOP_K),
-		trace: {
-			gateTraceId,
-			rerankTraceId: reranked.traceId,
-			injectedCandidates: reranked.selected,
-			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
-			userPrompt: emptyTrace.userPrompt,
-			proposalUserPrompt: emptyTrace.proposalUserPrompt,
-		},
-	};
+		classify,
+		verdicts: lowConf ? undefined : verdicts,
+		memoryStats,
+		remainingMs,
+	});
 }
 
 export async function runPostTurnRecallAndMemoryGate(

@@ -173,6 +173,8 @@ export {
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
+	type RecallErrorKind,
+	type RecallMemoryStats,
 	type RecallOutcomeEvent,
 	runPostTurnRecallAndMemoryGate,
 	runPreTurnRecall,

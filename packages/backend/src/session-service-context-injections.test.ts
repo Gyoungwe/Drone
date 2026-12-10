@@ -47,6 +47,7 @@ describe("SessionService.sessionExtensionDependencies contextInjections", () => 
 
 			const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
 			const pi = {
+				events: { on: () => () => undefined },
 				on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => {
 					handlers[name] = fn;
 				},

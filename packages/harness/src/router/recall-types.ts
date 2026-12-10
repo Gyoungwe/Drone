@@ -9,6 +9,20 @@ export const MEMORY_PROPOSAL_ENTRY = "drone-memory-proposal-v1";
 export const RECALL_MESSAGE_TYPE = "drone-recall-context";
 export const RECALL_INJECT_MAX_CHARS = 1_200;
 
+export type RecallErrorKind =
+	| "timeout"
+	| "budget_exhausted"
+	| "parse_error"
+	| "model_unavailable"
+	| "aborted"
+	| "unknown";
+
+export interface RecallMemoryStats {
+	readonly durableCount?: number;
+	readonly observationCount?: number;
+	readonly knowledgeCount?: number;
+}
+
 export interface RecallCandidateItem {
 	readonly id: string;
 	readonly title?: string;
@@ -20,12 +34,16 @@ export interface RecallCandidateItem {
 export interface RecallCandidatesRequest {
 	readonly v: 1;
 	readonly query: string;
+	readonly memoryQuery?: string;
+	readonly sessionId?: string;
+	readonly projectTrusted?: boolean;
 	readonly needVault: boolean;
 	readonly needSessionRecall: boolean;
 	readonly needTemporal: boolean;
 	readonly limit: number;
 	add(items: readonly RecallCandidateItem[]): void;
 	setHasVault?(hasVault: boolean): void;
+	setMemoryStats?(stats: RecallMemoryStats): void;
 	/** Optional async provider registration; host listeners may pass a promise resolved within timeout. */
 	waitUntil?(promise: Promise<unknown>): void;
 }
@@ -67,6 +85,8 @@ export interface RecallGateSummary {
 		readonly needTemporal?: number;
 	};
 	readonly fallbackReason?: string;
+	readonly errorKind?: RecallErrorKind;
+	readonly latencyMs?: number;
 }
 
 export interface RecallRerankSummary {
@@ -75,6 +95,8 @@ export interface RecallRerankSummary {
 	readonly topScore?: number;
 	readonly titles?: readonly string[];
 	readonly fallbackReason?: string;
+	readonly errorKind?: RecallErrorKind;
+	readonly latencyMs?: number;
 }
 
 export interface TurnRecallTrace {
@@ -95,6 +117,7 @@ export interface PreTurnRecallResult {
 	readonly engine?: RecallDecisionEngine;
 	readonly recallGate?: RecallGateSummary;
 	readonly recallRerank?: RecallRerankSummary;
+	readonly memoryStats?: RecallMemoryStats;
 	readonly trace: TurnRecallTrace;
 }
 

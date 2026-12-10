@@ -33,6 +33,7 @@ function session(
 	const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
 	const tools: Record<string, Tool> = {};
 	const pi = {
+		events: { on: () => () => undefined },
 		on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
 		registerTool: (tool: Tool) => (tools[tool.name] = tool),
 	};
@@ -322,6 +323,7 @@ describe("memory extension", () => {
 		const injections = new ContextInjections();
 		const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
 		const pi = {
+			events: { on: () => () => undefined },
 			on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
 			registerTool: () => undefined,
 		};

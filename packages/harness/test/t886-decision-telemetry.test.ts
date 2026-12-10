@@ -88,12 +88,12 @@ describe("T886 recall telemetry and memory proposal draft", () => {
 		});
 		expect(entry).toMatchObject({
 			knowledgeCount: 1,
-			observationCount: 0,
 			engine: "laya-local",
 			knowledgeItems: [{ path: "notes/lin2026-atac-qc.md", title: "Lin2026 ATAC QC" }],
 			recallGate: { needVault: true },
 			recallRerank: { totalCandidates: 3, keptCount: 1, topScore: 0.96 },
 		});
+		expect(entry).not.toHaveProperty("observationCount");
 	});
 
 	it("extracts scrubbed suggestedTitle and suggestedContent for memory-write-gate proposals", () => {

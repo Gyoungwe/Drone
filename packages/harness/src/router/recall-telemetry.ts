@@ -9,7 +9,9 @@ import {
 	RECALL_INJECT_MAX_CHARS,
 	type RecallCandidateItem,
 	type RecallDecisionEngine,
+	type RecallErrorKind,
 	type RecallGateSummary,
+	type RecallMemoryStats,
 	type RecallRerankSummary,
 } from "./recall-types.ts";
 
@@ -23,6 +25,8 @@ export function resolveDecisionEngine(settings: ModelSettings): RecallDecisionEn
 export function buildGateSummary(
 	verdicts: Readonly<Record<string, { value: boolean; confidence: number }>> | undefined,
 	lowConf: boolean,
+	errorKind?: RecallErrorKind,
+	latencyMs?: number,
 ): RecallGateSummary {
 	const confidences = verdicts
 		? {
@@ -32,7 +36,13 @@ export function buildGateSummary(
 			}
 		: undefined;
 	if (!verdicts) {
-		return { needVault: false, needSessionRecall: false, needTemporal: false, fallbackReason: "error" };
+		return {
+			needVault: false,
+			needSessionRecall: false,
+			needTemporal: false,
+			...(errorKind ? { errorKind, fallbackReason: errorKind } : {}),
+			...(latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(latencyMs)) } : {}),
+		};
 	}
 	return {
 		needVault: lowConf ? false : verdicts.needVault?.value === true,
@@ -40,6 +50,7 @@ export function buildGateSummary(
 		needTemporal: lowConf ? false : verdicts.needTemporal?.value === true,
 		...(confidences && Object.keys(confidences).length > 0 ? { confidences } : {}),
 		...(lowConf ? { fallbackReason: "low-confidence" } : {}),
+		...(latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(latencyMs)) } : {}),
 	};
 }
 
@@ -48,6 +59,8 @@ export function buildRerankSummary(params: {
 	readonly keptTitles: readonly string[];
 	readonly topScore?: number;
 	readonly fallbackReason?: string;
+	readonly errorKind?: RecallErrorKind;
+	readonly latencyMs?: number;
 }): RecallRerankSummary {
 	return {
 		totalCandidates: params.totalCandidates,
@@ -55,6 +68,8 @@ export function buildRerankSummary(params: {
 		...(params.topScore !== undefined ? { topScore: params.topScore } : {}),
 		...(params.keptTitles.length > 0 ? { titles: params.keptTitles } : {}),
 		...(params.fallbackReason ? { fallbackReason: params.fallbackReason } : {}),
+		...(params.errorKind ? { errorKind: params.errorKind } : {}),
+		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
 	};
 }
 
@@ -70,14 +85,28 @@ export function buildContextRecallEntry(
 			path: doubleScrubRecall(item.path ?? item.id, 240),
 			title: doubleScrubRecall(item.title ?? item.path ?? item.id, 160),
 		}));
-	const memoryItems = injected.filter((item) => item.source !== "vault");
+	const memoryItems = injected.filter(
+		(item) => item.source === "memory" || item.source === "session" || item.source === "temporal",
+	);
 	const memoryTitles = memoryItems
 		.map((item) => doubleScrubRecall(item.title ?? item.summary, 160))
 		.filter(Boolean);
+	const stats: RecallMemoryStats = recall.memoryStats ?? {};
+	const observationCount =
+		stats.observationCount ??
+		(memoryItems.some((item) => item.source === "memory")
+			? memoryItems.filter((item) => item.source === "memory").length
+			: undefined);
+	const knowledgeCount =
+		stats.knowledgeCount !== undefined
+			? stats.knowledgeCount + vaultItems.length
+			: vaultItems.length > 0
+				? vaultItems.length
+				: undefined;
 	return {
-		durableCount: 0,
-		observationCount: memoryItems.length,
-		knowledgeCount: vaultItems.length,
+		...(stats.durableCount !== undefined ? { durableCount: stats.durableCount } : {}),
+		...(observationCount !== undefined ? { observationCount } : {}),
+		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 		memoryTitles,
 		knowledgeItems: vaultItems,
 		...(recall.engine ? { engine: recall.engine } : {}),

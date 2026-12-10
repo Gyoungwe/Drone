@@ -1,4 +1,5 @@
 import { CONTEXT_RECALL_CUSTOM_TYPE } from "@drone/shared";
+import { RECALL_CANDIDATES_CHANNEL, type RecallCandidatesRequest } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "../../memory/store";
 import { makeMemoryExtension } from "./memory";
@@ -12,14 +13,71 @@ const mockCtx = {
 function bindMemoryExtension(opts: Parameters<typeof makeMemoryExtension>[0]) {
 	const entries: Array<{ customType: string; data: unknown }> = [];
 	const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
+	const eventHandlers = new Map<string, Array<(event: unknown) => void>>();
 	const pi = {
+		events: {
+			on: (name: string, handler: (event: unknown) => void) => {
+				const listeners = eventHandlers.get(name) ?? [];
+				listeners.push(handler);
+				eventHandlers.set(name, listeners);
+				return () => undefined;
+			},
+			emit: (name: string, event: unknown) => {
+				for (const handler of eventHandlers.get(name) ?? []) handler(event);
+			},
+		},
 		on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
 		registerTool: () => undefined,
 		appendEntry: (customType: string, data: unknown) => entries.push({ customType, data }),
 	};
 	(makeMemoryExtension(opts) as { factory: (pi: never) => void }).factory(pi as never);
-	return { entries, handlers };
+	return { entries, handlers, events: pi.events };
 }
+
+describe("memory extension recall telemetry", () => {
+	it("passes first-turn backend counts through the recall candidate channel", async () => {
+		const store = new MemoryStore(":memory:");
+		try {
+			store.add({
+				projectId: "p1",
+				sessionId: "s1",
+				sourceKey: "c1",
+				kind: "change",
+				title: "继续分析 plot.R",
+				body: "",
+			});
+			const { events } = bindMemoryExtension({
+				store,
+				projectId: "p1",
+				durableMemory: async () => ({ text: "# 长期记忆\n- **绘图口径** [fact]：Arial", count: 1 }),
+				relatedKnowledge: async () => [],
+			});
+			let stats: unknown;
+			const pending: Promise<unknown>[] = [];
+			const request: RecallCandidatesRequest = {
+				v: 1,
+				query: "继续分析",
+				memoryQuery: "继续分析",
+				sessionId: "s2",
+				projectTrusted: true,
+				needVault: false,
+				needSessionRecall: false,
+				needTemporal: false,
+				limit: 12,
+				add: () => undefined,
+				setMemoryStats: (value) => {
+					stats = value;
+				},
+				waitUntil: (work) => pending.push(work),
+			};
+			events.emit(RECALL_CANDIDATES_CHANNEL, request);
+			await Promise.all(pending);
+			expect(stats).toEqual({ durableCount: 1, observationCount: 1, knowledgeCount: 0 });
+		} finally {
+			store.close();
+		}
+	});
+});
 
 describe("memory extension context-recall entry", () => {
 	it("emits drone-context-recall entry when memory or knowledge hits", async () => {
