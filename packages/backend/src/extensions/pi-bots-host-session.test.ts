@@ -264,6 +264,7 @@ it.each([
 	["missing", undefined],
 	["NaN", Number.NaN],
 	["zero", 0],
+	["fractional", 1.5],
 ])("fails closed for a %s main-session spawn depth", async (_name, depth) => {
 	const fixture = makeSpawnFixture();
 	const { session } = await fixture.spawn({

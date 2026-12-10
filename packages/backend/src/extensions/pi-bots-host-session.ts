@@ -35,10 +35,9 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	};
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
 	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
+	const rawDepth = runContext.depth;
 	const depth =
-		typeof runContext.depth === "number" && Number.isFinite(runContext.depth) && runContext.depth >= 1
-			? Math.floor(runContext.depth)
-			: 2;
+		typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 1 ? rawDepth : 2;
 	const isBackground = raw.background === true || runContext.background === true;
 	const mcpServers = strList(raw.mcpServers ?? runContext.bot?.mcpServers);
 	const promptSegments = strList(raw.promptSegments);
