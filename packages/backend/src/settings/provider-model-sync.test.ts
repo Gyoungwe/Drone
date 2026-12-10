@@ -11,7 +11,14 @@ function makeDeps(overrides?: Partial<ProviderModelSyncDeps>) {
 	const authDoc: Record<string, unknown> = {};
 	const refreshLocalModels = vi.fn(async () => undefined);
 	const deps: ProviderModelSyncDeps = {
-		builtinIds: new Set(["openai", "anthropic", "deepseek", "antigravity-acp", "openai-codex"]),
+		builtinIds: new Set([
+			"openai",
+			"anthropic",
+			"deepseek",
+			"antigravity-acp",
+			"google-ai-ultra",
+			"openai-codex",
+		]),
 		readAuth: async () => authDoc,
 		readModels: async () => modelsDoc,
 		updateModels: async (mutator) => mutator(modelsDoc),
@@ -150,6 +157,24 @@ describe("syncUpstreamProviderModels", () => {
 		await expect(
 			syncUpstreamProviderModels(deps, { providerId: "__proto__", baseUrl: "https://relay.example/v1" }),
 		).rejects.toThrow(/Provider ID/);
+	});
+});
+
+describe("Google AI Ultra model sync", () => {
+	it("keeps its built-in catalog without requesting /models", async () => {
+		const fetchImpl = vi.fn<typeof fetch>();
+		const { deps, refreshLocalModels } = makeDeps({
+			fetchImpl,
+			getModelCount: async (providerId) => (providerId === "google-ai-ultra" ? 4 : 0),
+		});
+		const result = await syncUpstreamProviderModels(deps, {
+			providerId: "google-ai-ultra",
+			baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+			api: "google-interactions",
+		});
+		expect(result).toEqual({ synced: 4, total: 4 });
+		expect(refreshLocalModels).toHaveBeenCalledOnce();
+		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 });
 

@@ -1,5 +1,6 @@
 import type { CausalEnvelope } from "./causality";
 import { contractContentHash } from "./contract-hash";
+import type { SessionRequestSource } from "./session-ui-state";
 
 export type AskQuestionType = "single" | "multi" | "preview" | "text";
 export type AskRequestKind = "clarification" | "authorization";
@@ -63,6 +64,8 @@ export interface AskRequest {
 	toolCallId: string;
 	title?: string;
 	kind?: AskRequestKind;
+	/** Structured child-bot origin, also included in the visible title for older renderers. */
+	source?: SessionRequestSource;
 	questions: AskQuestion[];
 	proposal?: AskDecisionProposal;
 }

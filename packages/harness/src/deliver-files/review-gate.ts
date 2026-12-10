@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { open, realpath } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 
 export const PI_BOTS_HANDOFF_QUERY_CHANNEL = "pi-bots:handoff.query/v1" as const;
@@ -23,6 +23,57 @@ interface PiBotsHandoffQueryReply {
 	filesUnchanged?: boolean;
 	changedFiles?: string[];
 	note?: string;
+}
+
+interface ReviewFileIdentity {
+	requestedPath: string;
+	canonicalPath: string;
+}
+
+function sameAbsolutePath(left: string, right: string): boolean {
+	const normalizedLeft = resolve(left);
+	const normalizedRight = resolve(right);
+	return process.platform === "win32"
+		? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
+		: normalizedLeft === normalizedRight;
+}
+
+async function matchesReviewedPath(entryPath: string, identity: ReviewFileIdentity): Promise<boolean> {
+	if (!isAbsolute(entryPath)) return false;
+	const resolvedEntryPath = resolve(entryPath);
+	if (
+		sameAbsolutePath(resolvedEntryPath, identity.requestedPath) ||
+		sameAbsolutePath(resolvedEntryPath, identity.canonicalPath)
+	) {
+		return true;
+	}
+	try {
+		return sameAbsolutePath(await realpath(resolvedEntryPath), identity.canonicalPath);
+	} catch {
+		return false;
+	}
+}
+
+async function matchesSignedFileDigest(
+	identity: ReviewFileIdentity,
+	reviewedFiles: Array<{ path?: string; sha256?: string }> | undefined,
+): Promise<boolean> {
+	const file = await open(identity.canonicalPath, "r");
+	let diskDigest: string;
+	try {
+		if (!(await file.stat()).isFile()) return false;
+		diskDigest = createHash("sha256")
+			.update(await file.readFile())
+			.digest("hex");
+	} finally {
+		await file.close();
+	}
+	for (const entry of reviewedFiles ?? []) {
+		if (entry.sha256 === diskDigest && typeof entry.path === "string") {
+			if (await matchesReviewedPath(entry.path, identity)) return true;
+		}
+	}
+	return false;
 }
 
 function isAnalysisResultPath(filePath: string): boolean {
@@ -81,9 +132,9 @@ async function callHostHandoffVerifier(
 async function verifySignedReviewHandoff(
 	events: Pick<EventBus, "emit"> | undefined,
 	filePath: string,
+	identity: ReviewFileIdentity,
 	handoff: NonNullable<PiBotsHandoffQueryReply["handoff"]>,
 ): Promise<{ ok: boolean; error?: string }> {
-	const target = resolve(filePath);
 	const hasEnvelope =
 		typeof handoff.id === "string" &&
 		typeof handoff.runId === "string" &&
@@ -110,13 +161,7 @@ async function verifySignedReviewHandoff(
 			error: `deliver_files refused: review handoff signature for ${filePath} is invalid (${verify.reason ?? "verification failed"}).`,
 		};
 	}
-	const diskDigest = createHash("sha256")
-		.update(await readFile(target))
-		.digest("hex");
-	const matched = handoff.reviewedFiles?.some(
-		(entry) =>
-			typeof entry.path === "string" && resolve(entry.path) === target && entry.sha256 === diskDigest,
-	);
+	const matched = await matchesSignedFileDigest(identity, handoff.reviewedFiles);
 	if (!matched) {
 		return {
 			ok: false,
@@ -129,6 +174,7 @@ async function verifySignedReviewHandoff(
 async function validateQueryReply(
 	events: Pick<EventBus, "emit"> | undefined,
 	filePath: string,
+	identity: ReviewFileIdentity,
 	res: PiBotsHandoffQueryReply | undefined,
 	getHostVerifierPresent: () => Promise<boolean>,
 ): Promise<{ ok: boolean; error?: string; independent?: boolean; unsigned?: boolean }> {
@@ -163,7 +209,7 @@ async function validateQueryReply(
 				error: `deliver_files refused: review handoff signature for ${filePath} is invalid (${res.note ?? "verification failed"}).`,
 			};
 		}
-		const hostCheck = await verifySignedReviewHandoff(events, filePath, res.handoff);
+		const hostCheck = await verifySignedReviewHandoff(events, filePath, identity, res.handoff);
 		return hostCheck.ok ? { ok: true, independent: true } : hostCheck;
 	}
 	if (await getHostVerifierPresent()) {
@@ -196,10 +242,18 @@ export async function checkReviewViaPiBots(
 		return hostVerifierPresent;
 	};
 	for (const filePath of analysisPaths) {
-		const query = await queryPiBotsReview(events, filePath);
-		if (!query.claimed) return { ok: true };
-		for (const res of query.values) {
-			const checked = await validateQueryReply(events, filePath, res, getHostVerifierPresent);
+		const requestedPath = resolve(filePath);
+		const canonicalFilePath = await realpath(requestedPath);
+		const identity = { requestedPath, canonicalPath: canonicalFilePath };
+		const queryPaths = sameAbsolutePath(requestedPath, canonicalFilePath)
+			? [requestedPath]
+			: [requestedPath, canonicalFilePath];
+		const queries = await Promise.all(queryPaths.map((path) => queryPiBotsReview(events, path)));
+		if (!queries.some((query) => query.claimed)) return { ok: true };
+		const replies = queries.flatMap((query) => query.values);
+		const relevantReplies = replies.filter((reply) => reply?.found !== false);
+		for (const res of relevantReplies.length > 0 ? relevantReplies : replies.slice(0, 1)) {
+			const checked = await validateQueryReply(events, filePath, identity, res, getHostVerifierPresent);
 			if (!checked.ok) return checked;
 			if (checked.unsigned) unsignedReview = true;
 			reviewed[filePath] = { independent: checked.independent === true };

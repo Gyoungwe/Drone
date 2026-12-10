@@ -1,0 +1,208 @@
+import { BOT_ID_PATTERN } from "../bots/catalog";
+import { createLogger } from "../log";
+import type { EventBus } from "../session-engine/sdk";
+import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
+import {
+	createChildPermissionModeResolver,
+	summarizeChildTask,
+} from "../tools/subagent/child-permission-context";
+import { type ChildProjectTrust, resolveChildProjectTrust } from "../tools/subagent/child-settings";
+import { spawnBotChildSession } from "../tools/subagent/runner";
+import { getChildEventCaller } from "./child-event-bus";
+import { PI_BOTS_EVENTS } from "./pi-bots-events";
+import type { PiBotsHostDeps } from "./pi-bots-host";
+
+const log = createLogger("pi-bots-host-session");
+type BusPayload = Record<string, unknown>;
+const isV1 = (raw: unknown): raw is BusPayload & { reply?: (value: unknown) => void } =>
+	Boolean(raw) && typeof raw === "object" && (raw as BusPayload).v === 1;
+const strList = (value: unknown) =>
+	Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+
+function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
+	const runContext = (raw.runContext ?? {}) as {
+		depth?: unknown;
+		parentHasUser?: unknown;
+		background?: unknown;
+		task?: unknown;
+		taskSummary?: unknown;
+		bot?: {
+			name?: unknown;
+			sourcePath?: unknown;
+			mcpServers?: unknown;
+			memoryAccess?: { project?: unknown; global?: unknown };
+		};
+	};
+	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
+	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
+	const rawDepth = runContext.depth;
+	const depth =
+		typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 1 ? rawDepth : 2;
+	const isBackground = raw.background === true || runContext.background === true;
+	const mcpServers = strList(raw.mcpServers ?? runContext.bot?.mcpServers);
+	const promptSegments = strList(raw.promptSegments);
+	const taskSummary = summarizeChildTask(
+		raw.taskSummary ??
+			runContext.taskSummary ??
+			raw.task ??
+			runContext.task ??
+			raw.prompt ??
+			promptSegments.at(-1),
+	);
+	return {
+		botId,
+		botName: botId,
+		cwd: typeof raw.cwd === "string" ? raw.cwd : deps.cwd,
+		tools: strList(raw.tools),
+		extensions: strList(raw.extensions),
+		skills: strList(raw.skills),
+		...(mcpServers.length ? { mcpServers } : {}),
+		...(typeof runContext.bot?.sourcePath === "string" ? { sourcePath: runContext.bot.sourcePath } : {}),
+		promptSegments,
+		...(taskSummary ? { taskSummary } : {}),
+		model: typeof raw.model === "string" ? raw.model : undefined,
+		memoryAccess: runContext.bot?.memoryAccess,
+		parentSessionId: typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined,
+		depth,
+		parentHasUser: runContext.parentHasUser === true && !isBackground && Boolean(deps.gate),
+		permission: (raw.permission === "full" ? "full" : "ask") as "ask" | "full",
+	};
+}
+
+export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
+	return bus.on(PI_BOTS_EVENTS.sessionSpawn, (raw) => {
+		if (!isV1(raw) || typeof raw.reply !== "function") return;
+		const parsed = parseSessionSpawnReq(raw, deps);
+		const { req: boundReq, parentSessionId } = bindSpawnParent(parsed, deps, getChildEventCaller(raw));
+		const projectTrust = childProjectTrust(deps, boundReq.cwd);
+		const req = { ...boundReq, cwd: projectTrust.cwd };
+		raw.reply(
+			spawnBotChildSession(
+				{
+					eventBus: bus,
+					bots: deps.bots,
+					extensionHarness: deps.extensionHarness,
+					getModelRuntime: deps.getModelRuntime,
+					getSubagentModel: deps.getSubagentModel,
+					gate: deps.gate,
+					askGate: deps.askGate,
+					traces: deps.traces,
+					parentMode: deps.parentMode,
+					parentModel: deps.parentModel,
+					projectTrust,
+					agentDir: deps.bots.agentDir(),
+				},
+				req,
+			)
+				.then((session) =>
+					attachChildContext(session, req, parentSessionId, deps.childContexts, deps.parentMode),
+				)
+				.catch((error: unknown) => {
+					log.error("pi-bots session spawn failed", { botId: req.botId, error: String(error) });
+					throw error;
+				}),
+		);
+	});
+}
+
+function bindSpawnParent(
+	parsed: ReturnType<typeof parseSessionSpawnReq>,
+	deps: PiBotsHostDeps,
+	callerSessionId?: string,
+): {
+	parentSessionId: string | undefined;
+	req: ReturnType<typeof parseSessionSpawnReq> & { parentSessionId?: string };
+} {
+	const boundSessionId = deps.askGate?.boundSessionId?.() || undefined;
+	const requestedParentId = parsed.parentSessionId;
+	const childCaller = typeof callerSessionId === "string";
+	const parentId = childCaller ? callerSessionId : requestedParentId;
+	const parentIsBound = !childCaller && Boolean(parentId && parentId === boundSessionId);
+	const parentContext = parentIsBound ? undefined : deps.childContexts?.get(parentId);
+	const parentIsRegistered = Boolean(parentContext);
+	const parentIsTrusted = parentIsBound || parentIsRegistered;
+	const parentSessionId = parentIsTrusted ? parentId : boundSessionId;
+	const effectiveDepth = parentContext
+		? Math.max(parentContext.depth + 1, parsed.depth || 0)
+		: childCaller
+			? Math.max(2, parsed.depth || 0)
+			: Math.max(1, parsed.depth);
+	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
+	return {
+		parentSessionId,
+		req: {
+			...parsed,
+			parentSessionId,
+			depth: effectiveDepth,
+			parentHasUser: effectiveParentHasUser,
+			permission: parentIsTrusted ? parsed.permission : "ask",
+		},
+	};
+}
+
+function childProjectTrust(deps: PiBotsHostDeps, childCwd: string): ChildProjectTrust {
+	return resolveChildProjectTrust({
+		parentCwd: deps.cwd,
+		childCwd,
+		isProjectTrusted: deps.projectTrusted,
+	});
+}
+
+function attachChildContext(
+	session: Awaited<ReturnType<typeof spawnBotChildSession>>,
+	req: ReturnType<typeof parseSessionSpawnReq> & { parentSessionId?: string },
+	parentSessionId: string | undefined,
+	childContexts: ChildPermissionContextRegistry | undefined,
+	parentMode: PiBotsHostDeps["parentMode"],
+) {
+	const getEffectiveMode = createChildPermissionModeResolver(req, parentMode);
+	const register = () => {
+		if (parentSessionId && childContexts)
+			return childContexts.register(session.sessionId, {
+				parentSessionId,
+				depth: req.depth,
+				botName: req.botName ?? req.botId,
+				effectiveMode: session.effectiveMode,
+				getEffectiveMode,
+				...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
+			});
+		return undefined;
+	};
+	let unregister = register();
+	const clear = (expected: (() => void) | undefined) => {
+		if (unregister !== expected) return;
+		unregister?.();
+		unregister = undefined;
+	};
+	const ensureRegistered = () => {
+		unregister ??= register();
+		return unregister;
+	};
+	return {
+		session: {
+			...session,
+			prompt: async (text: string) => {
+				const registration = ensureRegistered();
+				try {
+					await session.prompt(text);
+				} finally {
+					clear(registration);
+				}
+			},
+			abort: async () => {
+				try {
+					await session.abort();
+				} finally {
+					clear(unregister);
+				}
+			},
+			dispose: async () => {
+				try {
+					await session.dispose();
+				} finally {
+					clear(unregister);
+				}
+			},
+		},
+	};
+}

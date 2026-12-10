@@ -36,6 +36,10 @@ import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
 import { disableThinkingOptions } from "../settings/provider-probe-error";
+import {
+	ChildPermissionContextRegistry,
+	childPermissionMode,
+} from "../tools/subagent/child-permission-context";
 import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
@@ -125,6 +129,15 @@ export function createHostEventBus(
 	bridge?: HostEventBusBridge,
 ): EventBus {
 	const bus = createEventBus();
+	const childContexts = new ChildPermissionContextRegistry();
+	const parentMode = (sessionId: string): PermissionMode => {
+		const child = childContexts.get(sessionId);
+		if (child) return childPermissionMode(child);
+		const boundSessionId = bridge?.askGate?.boundSessionId?.();
+		if (!boundSessionId || sessionId !== boundSessionId) return "default";
+		return bridge?.modeRef?.current ?? deps.parentMode?.(boundSessionId) ?? "default";
+	};
+	const childContext = (sessionId: string | undefined) => childContexts.get(sessionId);
 	const forwardMcpStatus = (payload: unknown) => {
 		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
 	};
@@ -140,9 +153,10 @@ export function createHostEventBus(
 			askGate: bridge?.askGate,
 			confirm: bridge?.confirm,
 			traces: deps.traces,
-			parentMode: deps.parentMode,
+			parentMode,
 			parentModel: deps.parentModel,
-			projectTrusted: () => deps.projectTrusted?.(cwd) ?? true,
+			projectTrusted: (targetCwd) => deps.projectTrusted?.(targetCwd) ?? false,
+			childContexts,
 			onWaitChanged: deps.onWaitChanged,
 			onWaitTriggered: deps.onWaitTriggered,
 			onItemAnswered: deps.onItemAnswered,
@@ -150,7 +164,12 @@ export function createHostEventBus(
 	}
 	if (deps.harnessModelSettings)
 		answerHarnessModelSettings(bus, deps.harnessModelSettings, deps.harnessSettingsLatest);
-	if (bridge?.askGate) answerPiCoreAsk(bus, { askGate: bridge.askGate, allowChildSession: true });
+	if (bridge?.askGate)
+		answerPiCoreAsk(bus, {
+			askGate: bridge.askGate,
+			allowChildSession: true,
+			childContext,
+		});
 	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
 	if (deps.onSshActivity) {
 		bus.on("pi-lab-tools:ssh-activity/v1", (ev) => {
@@ -159,13 +178,11 @@ export function createHostEventBus(
 	}
 	answerLabToolsRemotePolicy(bus, {
 		agentDir: getAgentDir(),
-		mode: (sessionId) => {
-			const bound = bridge?.askGate?.boundSessionId?.();
-			return bound && sessionId === bound ? (bridge?.modeRef?.current ?? "default") : "default";
-		},
+		mode: (sessionId) => parentMode(sessionId ?? ""),
 		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
 		allowChildSession: true,
 		confirm: bridge?.confirm,
+		childContext,
 	});
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;

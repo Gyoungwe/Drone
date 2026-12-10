@@ -1,9 +1,57 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { makeDeliverFilesTool, PI_BOTS_HANDOFF_QUERY_CHANNEL } from "./index.ts";
+import {
+	makeDeliverFilesTool,
+	PI_BOTS_HANDOFF_QUERY_CHANNEL,
+	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
+} from "./index.ts";
+import { checkReviewViaPiBots } from "./review-gate.ts";
+
+async function makeSymlinkReviewFixture(content: string, prefix: string) {
+	const root = await mkdtemp(join(tmpdir(), prefix));
+	const realCwd = join(root, "real-project");
+	const aliasCwd = join(root, "project-link");
+	const analysisDir = join(realCwd, "analysis-results", "run-1");
+	await mkdir(analysisDir, { recursive: true });
+	await symlink(realCwd, aliasCwd, "dir");
+	const aliasReport = join(aliasCwd, "analysis-results", "run-1", "summary.md");
+	await writeFile(join(analysisDir, "summary.md"), content);
+	return { root, aliasReport, canonicalReport: await realpath(aliasReport) };
+}
+
+function registerSignedReview(
+	bus: ReturnType<typeof createEventBus>,
+	reviewedPath: () => string,
+	sha256: string,
+	queriedPaths?: string[],
+): void {
+	bus.on(PI_BOTS_HANDOFF_QUERY_CHANNEL, (raw) => {
+		const request = raw as { filePath?: string; reply?: (value: unknown) => void };
+		if (request.filePath) queriedPaths?.push(request.filePath);
+		request.reply?.({
+			found: true,
+			filesUnchanged: true,
+			signed: true,
+			signatureValid: true,
+			handoff: {
+				id: "handoff-test",
+				runId: "run-1",
+				botId: "review",
+				bundledReview: true,
+				verdict: "pass",
+				signature: "signature",
+				reviewedFiles: [{ path: reviewedPath(), sha256 }],
+			},
+		});
+	});
+	bus.on(PI_BOTS_HANDOFF_VERIFY_CHANNEL, (raw) => {
+		(raw as { reply?: (value: unknown) => void }).reply?.({ valid: true });
+	});
+}
 
 describe("makeDeliverFilesTool annotations", () => {
 	it("marks deliver_files as read-only and idempotent for pi-core auto-approval", () => {
@@ -41,6 +89,44 @@ describe("makeDeliverFilesTool annotations", () => {
 			).rejects.toThrow("no completed review handoff found");
 		} finally {
 			await rm(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("review gate canonical paths", () => {
+	it("matches signed review handoffs through a symlink alias of the project cwd", async () => {
+		const fixture = await makeSymlinkReviewFixture("# reviewed report\n", "deliver-canonical-review-");
+		try {
+			const sha256 = createHash("sha256").update("# reviewed report\n").digest("hex");
+			const bus = createEventBus();
+			const queriedPaths: string[] = [];
+			let reviewedPath = fixture.canonicalReport;
+			registerSignedReview(bus, () => reviewedPath, sha256, queriedPaths);
+
+			expect(await checkReviewViaPiBots(bus, [fixture.aliasReport])).toMatchObject({ ok: true });
+			expect(new Set(queriedPaths)).toEqual(new Set([resolve(fixture.aliasReport), fixture.canonicalReport]));
+			queriedPaths.length = 0;
+			reviewedPath = fixture.aliasReport;
+			expect(await checkReviewViaPiBots(bus, [fixture.aliasReport])).toMatchObject({ ok: true });
+			expect(new Set(queriedPaths)).toEqual(new Set([resolve(fixture.aliasReport), fixture.canonicalReport]));
+		} finally {
+			await rm(fixture.root, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps digest verification strict when the signed path uses a symlink alias", async () => {
+		const fixture = await makeSymlinkReviewFixture("# changed after review\n", "deliver-alias-digest-");
+		try {
+			const sha256 = createHash("sha256").update("# reviewed report\n").digest("hex");
+			const bus = createEventBus();
+			registerSignedReview(bus, () => fixture.aliasReport, sha256);
+
+			expect(await checkReviewViaPiBots(bus, [fixture.aliasReport])).toMatchObject({
+				ok: false,
+				error: expect.stringContaining("does not match signed review digest"),
+			});
+		} finally {
+			await rm(fixture.root, { recursive: true, force: true });
 		}
 	});
 });

@@ -165,6 +165,7 @@ it("gives a bot child session no tool_search, even when its allowlist names it",
 	const env = await folders("drone-tool-search-bot-");
 	const { createEventBus } = await import("@earendil-works/pi-coding-agent");
 	const { spawnBotChildSession } = await import("../src/tools/subagent/runner");
+	const canonicalCwd = await realpath(env.cwd);
 	env.steps([search("paper metadata DOI"), fauxAssistantMessage("done")]);
 	const handle = await spawnBotChildSession(
 		{
@@ -172,7 +173,7 @@ it("gives a bot child session no tool_search, even when its allowlist names it",
 			getModelRuntime: async () => env.runtime,
 			getSubagentModel: async () => `${env.faux.provider.id}/${env.faux.getModel().id}`,
 			traces: new SessionTraces(),
-			projectTrusted: true,
+			projectTrust: { cwd: canonicalCwd, trusted: true },
 			agentDir: env.agentDir,
 		},
 		{

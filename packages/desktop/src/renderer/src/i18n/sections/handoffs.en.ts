@@ -19,6 +19,8 @@ export const enHandoffs: typeof zhHandoffs = {
 	},
 	verdict: {
 		pass: "Passed",
+		revise: "Needs changes",
+		fail: "Failed",
 		issue: "Has doubts",
 		blocked: "Stuck",
 	},

@@ -346,13 +346,14 @@ function collectSubagentOutputs(
 			out[node.id] = node.output;
 		}
 	}
-	const botSteps = steps.filter((s) => s.kind === "bot" && s.output.trim().length > 0);
-	botSteps.forEach((step, idx) => {
-		const run = runs[idx];
-		if (!run) return;
-		if (run.runId && !out[run.runId]) out[run.runId] = step.output;
-		if (!out[run.key]) out[run.key] = step.output;
-	});
+	const botSteps = steps.filter((step) => step.kind === "bot" && step.output.trim().length > 0);
+	if (runs.length === 1 && botSteps.length === 1) {
+		const [run] = runs;
+		const [step] = botSteps;
+		if (run && step && !run.summary && !out[run.runId ?? run.key]) {
+			out[run.runId ?? run.key] = step.output;
+		}
+	}
 	return out;
 }
 

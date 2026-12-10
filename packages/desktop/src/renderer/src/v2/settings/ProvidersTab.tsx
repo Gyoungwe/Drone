@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { LoginDialog } from "../../components/settings/providers/LoginDialog";
 import { useT } from "../../i18n";
+import { providerDisplayName } from "../../i18n/provider-labels";
 import { useSessionsStore } from "../../stores/sessions";
 import { checkProvider, useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
@@ -247,7 +248,7 @@ function ProviderList({ t }: { t: T }) {
 						<optgroup label={t("settings.v2.providers.optgroupOAuth")}>
 							{restLogin.map((p) => (
 								<option key={p.id} value={p.id}>
-									{p.name}
+									{providerDisplayName(p.id, p.name, t)}
 								</option>
 							))}
 						</optgroup>

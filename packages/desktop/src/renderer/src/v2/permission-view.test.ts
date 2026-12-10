@@ -16,10 +16,45 @@ describe("toPermissionView", () => {
 		expect(toPermissionView(req({}))).toEqual({
 			action: "bash",
 			agent: undefined,
+			taskSummary: undefined,
 			subject: "npm test",
 			rule: undefined,
 			notes: "",
 		});
+	});
+
+	it("prefers structured bot origin and task context while preserving unverified brackets", () => {
+		const structured = toPermissionView(
+			req({
+				title: "ssh: user@hpc:22 routine",
+				source: { botName: "analysis", taskSummary: "Inspect remote job output" },
+			}),
+		);
+		expect(structured).toMatchObject({
+			agent: "analysis",
+			taskSummary: "Inspect remote job output",
+		});
+		expect(toPermissionView(req({ title: "[review] bash: git status*" }))).toMatchObject({
+			agent: undefined,
+			heading: "[review] bash: git status*",
+		});
+	});
+
+	it("does not strip a bracketed title that disagrees with structured bot origin", () => {
+		const view = toPermissionView(
+			req({
+				title: "[review] bash: git status*",
+				source: { botName: "analysis", taskSummary: "Inspect repository state" },
+			}),
+		);
+		expect(view).toMatchObject({
+			agent: "analysis",
+			heading: "[review] bash: git status*",
+			taskSummary: "Inspect repository state",
+		});
+		expect(toPermissionView(req({ title: "[file name] bash: git status*" })).heading).toBe(
+			"[file name] bash: git status*",
+		);
 	});
 
 	it("shows the remembered rule only when it differs from the actual command", () => {
@@ -28,11 +63,12 @@ describe("toPermissionView", () => {
 		expect(view.rule).toBe("bash: cd*");
 	});
 
-	it("moves irreversible paragraphs into notes and strips the agent prefix", () => {
+	it("moves irreversible paragraphs into notes and strips the verified source prefix", () => {
 		const view = toPermissionView(
 			req({
 				title: "[reviewer] bash: rm -rf*",
 				message: "**不可逆操作**：无法恢复。\n\nrm -rf dist",
+				source: { botName: "reviewer" },
 			}),
 		);
 		expect(view).toMatchObject({ agent: "reviewer", subject: "rm -rf dist" });

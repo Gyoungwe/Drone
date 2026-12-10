@@ -20,6 +20,19 @@ afterEach(() => {
 	}
 });
 
+describe("Google AI Ultra default-hide-all model policy", () => {
+	it("whitelists an exact subscription model under the T918 provider policy", async () => {
+		const service = new ModelPrefsService(makeConfigPath());
+		await service.setProviderHidden("google-ai-ultra", true);
+
+		const prefs = await service.setModelHidden("google-ai-ultra", "gemini-4-neon", false);
+
+		expect(isModelHidden(prefs, "google-ai-ultra", "gemini-4-neon")).toBe(false);
+		expect(isModelHidden(prefs, "google-ai-ultra", "gemini-4-carbon")).toBe(true);
+		expect(prefs.shownModels).toEqual(["google-ai-ultra/gemini-4-neon"]);
+	});
+});
+
 describe("Provider default-hide-all model policy", () => {
 	it("auto-hides newly synced models after setProviderHidden(true), allows individual whitelist, and exits cleanly", async () => {
 		const path = makeConfigPath();

@@ -7,6 +7,8 @@ export interface PermissionView {
 	action: PermissionAction;
 	/** 子智能体派发时标题带的 `[名字] ` 前缀 */
 	agent?: string;
+	/** Child task summary supplied as structured request metadata. */
+	taskSummary?: string;
 	/** 非「工具: 规则」格式的请求（插件 / Bot / 交接）：标题本身就是一句话，直接作卡片标题 */
 	heading?: string;
 	/** 要确认的对象：完整命令 / 路径；非工具请求为空 */
@@ -31,9 +33,10 @@ const ACTIONS: Record<string, PermissionAction> = {
  */
 export function toPermissionView(request: PermissionRequest): PermissionView {
 	let title = request.title.trim();
-	const agentMatch = /^\[([^\]]+)\]\s+/.exec(title);
-	if (agentMatch) title = title.slice(agentMatch[0].length);
-	const agent = agentMatch?.[1];
+	const sourceBotName = request.source?.botName;
+	const sourcePrefix = sourceBotName ? `[${sourceBotName}] ` : undefined;
+	const hasSourcePrefix = sourcePrefix ? title.startsWith(sourcePrefix) : false;
+	if (hasSourcePrefix && sourcePrefix) title = title.slice(sourcePrefix.length);
 
 	const toolMatch = /^([A-Za-z_][\w.-]*):\s*([\s\S]+)$/.exec(title);
 	const paragraphs = request.message
@@ -43,7 +46,8 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 	if (!toolMatch) {
 		return {
 			action: request.kind === "path" ? "path" : "other",
-			agent,
+			agent: request.source?.botName,
+			taskSummary: request.source?.taskSummary,
 			heading: title,
 			subject: "",
 			notes: paragraphs.join("\n\n"),
@@ -56,7 +60,8 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 	const notes = paragraphs.slice(0, -1).join("\n\n");
 	return {
 		action,
-		agent,
+		agent: request.source?.botName,
+		taskSummary: request.source?.taskSummary,
 		subject,
 		rule: subject === pattern ? undefined : `${tool}: ${pattern}`,
 		notes,

@@ -155,7 +155,7 @@ describe("BotHostRuntime overrides & child session resolution", () => {
 		expect(analysisAfter?.skills).toEqual(["differential-expression", "generic-helper"]);
 
 		const childCaps = await resolveChildEffectiveCapabilities(
-			{ botId: "analysis", cwd: root, skills: ["differential-expression"], extensions: [] },
+			{ botId: "analysis", canonicalCwd: root, skills: ["differential-expression"], extensions: [] },
 			{ bots: runtime, projectTrusted: false },
 		);
 		expect(childCaps.skills).toEqual(["differential-expression", "generic-helper"]);

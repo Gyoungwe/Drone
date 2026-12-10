@@ -75,7 +75,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/host-api/packages.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/resource-preview-format.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/resource-preview-format.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/subagent.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/task-workbench.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/transcript/chat-rows.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/transcript/mapping.ts": 1,

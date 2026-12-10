@@ -9,7 +9,7 @@ import { CountBadge, V2Button } from "../primitives";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
 import { ClaimEvidenceInspector, useProvenanceChains } from "./ClaimEvidenceInspector";
 import { ContextView } from "./ContextView";
-import { extractChainNodesFromRuns } from "./chain-trajectory";
+import { extractChainNodesFromRuns, mergeSubagentRunsByRunId } from "./chain-trajectory";
 import { TodoChecklist } from "./PaneProgress";
 import { Fold } from "./PaneSections";
 import type { RunModel } from "./process-model";
@@ -40,7 +40,7 @@ function useSessionChainNodes(run: RunModel | null) {
 	return useMemo(() => {
 		const msgRuns = transcript.messages.flatMap((m) => (m.kind === "subagent" ? m.runs : []));
 		const streamRuns = transcript.streaming?.subagentRuns ?? [];
-		return extractChainNodesFromRuns([...msgRuns, ...streamRuns], run?.chain ?? []);
+		return extractChainNodesFromRuns(mergeSubagentRunsByRunId([...msgRuns, ...streamRuns]), run?.chain ?? []);
 	}, [transcript.messages, transcript.streaming, run?.chain]);
 }
 
