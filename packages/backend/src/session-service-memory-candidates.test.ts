@@ -61,6 +61,7 @@ describe("SessionService memory candidate provider", () => {
 			const ctx = { sessionManager, isProjectTrusted: () => true, model: { id: "test-model" } };
 			const event = { messageType: "user", prompt: "DESeq2 script", systemPrompt: "base prompt" };
 			await handlers.get("before_agent_start")?.(event, ctx);
+			handlers.get("session_start")?.({}, ctx);
 
 			const candidates: RecallCandidateItem[] = [];
 			const waits: Promise<unknown>[] = [];

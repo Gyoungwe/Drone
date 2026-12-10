@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { expect, it } from "vitest";
 import { registerRouter } from "../src/index.ts";
 import { EXPANDED_ENTRY } from "../src/router/expand.ts";
+import { SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "../src/router/skill-policy.ts";
 import { setup, skillNames, writeSkill } from "./sdk-session.ts";
 
 function statusContext(statuses: Array<{ key: string; text: string | undefined }>): ExtensionUIContext {
@@ -104,4 +105,26 @@ it("returns ACP deferred tools with a tool_search instruction and no activation"
 	expect(JSON.stringify(result)).toContain("pi_tool_search");
 	expect(result).toMatchObject({ details: { activated: [] } });
 	expect(JSON.stringify(session.messages)).toContain("pi_capability_load");
+});
+
+it("does not index or auto-unlock a skill excluded by the session policy", async () => {
+	const routeExtension: ExtensionFactory = (pi) => {
+		pi.events.on(SKILL_POLICY_CHANNEL, (raw) => {
+			(raw as SkillPolicyRequest).excludedSkills.push("restricted-analysis");
+		});
+		registerRouter(pi);
+	};
+	const { session, agentDir } = await setup([routeExtension]);
+	await writeSkill(
+		agentDir,
+		"restricted-analysis",
+		"Genome assembly and annotation analysis.",
+		"domain: genomics\n",
+	);
+	await session.reload();
+	await session.prompt("帮我进行基因组组装分析");
+
+	const expanded = expansionData(session).at(-1) as { skills?: string[] } | undefined;
+	expect(expanded?.skills).toEqual([]);
+	expect(skillNames(session)).not.toContain("restricted-analysis");
 });

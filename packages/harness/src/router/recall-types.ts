@@ -33,6 +33,9 @@ export interface RecallCandidateItem {
 	/** Set only by a provider that has already verified the candidate's current-project ownership. */
 	readonly projectScoped?: boolean;
 	readonly scope?: "project" | "shared";
+	readonly matchedScope?: "project" | "shared" | "other-project";
+	readonly projectId?: string;
+	readonly lexicalScore?: number;
 	readonly projectTag?: string;
 	readonly projectPath?: string;
 }

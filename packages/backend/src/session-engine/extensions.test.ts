@@ -128,6 +128,9 @@ describe("session summary disables thinking (P0-6)", () => {
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 		if (memoryExt) {
 			memoryExt.factory({
+				events: {
+					on: () => () => undefined,
+				},
 				on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
 					handlers.set(event, fn);
 				},

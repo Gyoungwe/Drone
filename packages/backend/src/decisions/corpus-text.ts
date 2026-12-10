@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import type { CorpusOutcome, CorpusTeacherJudgment } from "./corpus-schema";
 import type { DecisionValue } from "./questions";
@@ -12,6 +13,11 @@ export function doubleScrubText(text: string, limit: number): string {
 	return final.slice(0, Math.max(0, limit));
 }
 
+/** Persist only a stable digest for free text; redaction runs before hashing to avoid credential retention. */
+export function hashCorpusText(text: string, limit = 4_000): string {
+	return createHash("sha256").update(doubleScrubText(text, limit)).digest("hex");
+}
+
 const scrubValue = (value: DecisionValue): DecisionValue =>
 	typeof value === "string" ? doubleScrubText(value, 120) : value;
 
@@ -24,7 +30,7 @@ export function sanitizeTeacher(teacher: CorpusTeacherJudgment | null): CorpusTe
 		expected: Object.fromEntries(
 			Object.entries(teacher.expected).map(([key, value]) => [key, scrubValue(value)]),
 		),
-		rationale: doubleScrubText(teacher.rationale, TEACHER_RATIONALE_MAX_CHARS),
+		rationale: hashCorpusText(teacher.rationale, TEACHER_RATIONALE_MAX_CHARS),
 	};
 }
 
@@ -46,19 +52,22 @@ export function sanitizeOutcome(outcome: CorpusOutcome | null): CorpusOutcome | 
 		...(calledHarnessRecall !== undefined ? { calledHarnessRecall } : {}),
 		...(calledTemporalRecall !== undefined ? { calledTemporalRecall } : {}),
 		...(citedCandidates
-			? { citedCandidates: citedCandidates.slice(0, 12).map((item) => doubleScrubText(item, 160)) }
+			? { citedCandidates: citedCandidates.slice(0, 12).map((item) => hashCorpusText(item, 160)) }
 			: {}),
 		...(candidateSlots
 			? {
 					candidateSlots: Object.fromEntries(
 						Object.entries(candidateSlots)
 							.slice(0, 12)
-							.map(([key, value]) => [doubleScrubText(key, 16), doubleScrubText(value, 160)]),
+							.map(([key, value]) => [
+								/^c\d{1,2}$/u.test(key) ? key : hashCorpusText(key, 80),
+								hashCorpusText(value, 160),
+							]),
 					),
 				}
 			: {}),
 		...(userAction !== undefined ? { userAction } : {}),
-		...(targetRoute !== undefined ? { targetRoute: doubleScrubText(targetRoute, 120) } : {}),
+		...(targetRoute !== undefined ? { targetRoute: hashCorpusText(targetRoute, 120) } : {}),
 		...(expected
 			? {
 					expected: Object.fromEntries(

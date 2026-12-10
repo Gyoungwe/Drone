@@ -13,7 +13,7 @@ import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, resolveRouterConfig } from "./config.ts";
 import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
-import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
+import type { LiveSkillsCache } from "./live-skills.ts";
 import { domainsOf, registerLoadTool } from "./load-tool.ts";
 import { emitBotDispatchCorpus, mergeTurnRecallTrace } from "./recall-corpus-bridge.ts";
 import {
@@ -39,6 +39,7 @@ import {
 	requireConfig,
 	visibleSkillsForTurn,
 } from "./router.ts";
+import { allowedLiveSkills } from "./skill-policy.ts";
 import { directorySkillRoot } from "./store.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
@@ -283,12 +284,14 @@ async function beforeAgentStart(
 ): Promise<BeforeAgentStartEventResult | undefined> {
 	ctx.ui?.setStatus?.("drone-capability", undefined);
 	const options = event.systemPromptOptions;
-	const loaded = resolveLiveSkills(
+	const loaded = allowedLiveSkills(
+		pi,
+		state,
+		liveCache,
 		options.skills ?? [],
-		requireConfig(state),
 		ctx.cwd,
 		state.dirty,
-		liveCache,
+		ctx.sessionManager.getSessionId(),
 	);
 	await refreshIndex(pi, state, loaded, ctx.modelRegistry, false, ctx.cwd);
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
@@ -378,12 +381,14 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 	pi.registerCommand("capability-reindex", {
 		description: "Rebuild the capability index and report what changed",
 		handler: async (_args, ctx) => {
-			const liveSkills = resolveLiveSkills(
+			const liveSkills = allowedLiveSkills(
+				pi,
+				state,
+				liveCache,
 				ctx.getSystemPromptOptions().skills ?? [],
-				requireConfig(state),
 				ctx.cwd,
 				true,
-				liveCache,
+				ctx.sessionManager.getSessionId(),
 			);
 			const change = await refreshIndex(pi, state, liveSkills, ctx.modelRegistry, true, ctx.cwd);
 			ctx.ui.notify(formatChange(change), "info");

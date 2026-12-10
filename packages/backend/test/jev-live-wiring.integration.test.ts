@@ -53,9 +53,10 @@ function makeEventBusAndPi() {
 	return { bus, pi, entries };
 }
 
-function makeCtx(cwd = "/work/rna-seq-study"): ExtensionContext {
+function makeCtx(cwd: string): ExtensionContext {
 	return {
 		cwd,
+		isProjectTrusted: () => true,
 		modelRegistry: {
 			findOfType: () => undefined,
 			getApiKeyForProvider: async () => undefined,
@@ -96,7 +97,7 @@ function makeClosedApiTeacherRunner() {
 	});
 }
 
-function makeMockKnowledge() {
+function makeMockKnowledge(projectRoot: string) {
 	return {
 		query: vi.fn(async (query: string) => {
 			if (query === "binding") return { state: "bound", vaultRoot: "/vault/bio" };
@@ -106,12 +107,16 @@ function makeMockKnowledge() {
 						{
 							id: "v-deseq2",
 							path: "protocols/deseq2.md",
+							projectPath: projectRoot,
+							scope: "project",
 							title: "DESeq2 Protocol",
 							snippet: `Use padj < 0.05 and lfc > 1. ${"X".repeat(300)}`,
 						},
 						{
 							id: "v-batch",
 							path: "protocols/batch.md",
+							projectPath: projectRoot,
+							scope: "project",
 							title: "Batch Correction",
 							snippet: "Apply ComBat-seq for batch effects.",
 						},
@@ -171,10 +176,7 @@ async function runLiveTurnAndRecordOutcomes(
 		classifier,
 	);
 	expect(seenGateStates[0]?.hasVault).toBe("true");
-	expect(pre.trace.injectedCandidates.map((c) => c.path)).toEqual([
-		"protocols/deseq2.md",
-		"protocols/batch.md",
-	]);
+	expect(pre.trace.injectedCandidates.map((c) => c.path)).toEqual(["protocols/deseq2.md"]);
 	expect(pre.trace.injectedCandidates[0]?.summary.length ?? 0).toBeLessThanOrEqual(200);
 	expect(pre.trace.rerankCandidateSlots).toEqual({ c0: "protocols/deseq2.md", c1: "protocols/batch.md" });
 
@@ -205,6 +207,11 @@ async function runLiveTurnAndRecordOutcomes(
 			{ role: "assistant", content: "According to protocols/deseq2.md, use padj < 0.05." },
 		],
 		classifier,
+		async () =>
+			JSON.stringify({
+				suggestedTitle: "Use padj below 0.05",
+				suggestedContent: "- Apply the validated DESeq2 threshold when reviewing differential expression.",
+			}),
 	);
 	await flushAsync(100);
 	const pending = proposalQueue.list();
@@ -245,19 +252,11 @@ async function assertPersistedCorpusAndCalibration(agentDir: string, point: Deci
 	});
 	const gateRows = parseCorpusJsonl(readFileSync(join(corpusDir, "recall-gate.v1.jsonl"), "utf8"));
 	expect(gateRows[0]?.teacher).toMatchObject({ trigger: "shadow-10pct", licenseTier: "closed-api" });
-
 	const cleanPath = join(agentDir, "clean-open.jsonl");
 	expect((await point.exportCorpus("clean-open", cleanPath)).count).toBe(4);
 	const cleanRaw = readFileSync(cleanPath, "utf8");
 	expect(parseCorpusJsonl(cleanRaw).some((e) => e.teacher !== null)).toBe(false);
-
-	const calSamples = parseCalibrationFile(cleanRaw);
-	expect(calSamples).toHaveLength(4);
-	const byQ = Object.fromEntries(calSamples.map((s) => [s.question, s.expected]));
-	expect(byQ["recall-gate.v1"]).toEqual({ needVault: true, needSessionRecall: false, needTemporal: false });
-	expect(byQ["recall-rerank.v1"]).toEqual({ c0: true, c1: false });
-	expect(byQ["memory-write-gate.v1"]).toEqual({ worthMemory: true, worthVault: false });
-	expect(byQ["bot-dispatch.v1"]).toEqual({ route: "literature/literature-quick-check" });
+	expect(parseCalibrationFile(cleanRaw)).toEqual([]);
 }
 
 function outcomeRow(
@@ -321,28 +320,29 @@ const OUTCOME_ONLY_ROWS = [
 ];
 
 describe("T864: end-to-end live wiring", () => {
-	it("wires Vault coarse recall, 4 decision points, async teacher runner, outcomes, and clean-open calibration", async () => {
-		const agentDir = makeAgentDir();
+	it("wires Vault coarse recall, 4 decision points, async teacher runner, outcomes, and private clean-open export", async () => {
+		const projectRoot = makeAgentDir();
 		const { bus, pi } = makeEventBusAndPi();
 		const proposalQueue = new MemoryProposalQueue();
 		const notices: string[] = [];
 		const point = createDecisionPoint({
-			agentDir: () => agentDir,
+			agentDir: () => projectRoot,
 			teacherRunner: makeClosedApiTeacherRunner(),
 			teacherRng: () => 0.02,
 		});
 		await point.saveSettings({ enabled: true, corpusCaptureEnabled: true });
 
-		const detach = attachHarnessDecisionBridge(bus, "sess-1", "/work/rna-seq-study", {
+		const detach = attachHarnessDecisionBridge(bus, "sess-1", projectRoot, {
 			decisionModel: point,
-			knowledge: makeMockKnowledge(),
+			knowledge: makeMockKnowledge(projectRoot),
+			projectTrusted: true,
 			onMemoryProposal: (p) => proposalQueue.add(p),
 			notifyProposal: (msg) => notices.push(msg),
 			vaultTimeoutMs: 1_500,
 		});
 		try {
-			await runLiveTurnAndRecordOutcomes(bus, pi, makeCtx(), point, proposalQueue, notices);
-			await assertPersistedCorpusAndCalibration(agentDir, point);
+			await runLiveTurnAndRecordOutcomes(bus, pi, makeCtx(projectRoot), point, proposalQueue, notices);
+			await assertPersistedCorpusAndCalibration(projectRoot, point);
 		} finally {
 			detach();
 		}

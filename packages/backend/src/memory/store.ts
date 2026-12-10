@@ -207,6 +207,7 @@ export class MemoryStore {
 		options: {
 			excludeSession?: string;
 			includeSessionBefore?: number;
+			onlySessionBefore?: { sessionId: string; timestamp: number };
 			limit?: number;
 			projectOnly?: boolean;
 		} = {},
@@ -216,16 +217,20 @@ export class MemoryStore {
 		const scope = options.projectOnly
 			? "(o.project_id = ? AND o.layer = 'project')"
 			: "(o.project_id = ? OR o.layer = 'global')";
-		const sessionScope = options.excludeSession
-			? options.includeSessionBefore !== undefined
-				? "(o.session_id != ? OR o.created_at < ?)"
-				: "o.session_id != ?"
-			: "1=1";
-		const sessionArgs = options.excludeSession
-			? options.includeSessionBefore !== undefined
-				? [options.excludeSession, options.includeSessionBefore]
-				: [options.excludeSession]
-			: [];
+		const sessionScope = options.onlySessionBefore
+			? "(o.session_id = ? AND o.created_at < ?)"
+			: options.excludeSession
+				? options.includeSessionBefore !== undefined
+					? "(o.session_id != ? OR o.created_at < ?)"
+					: "o.session_id != ?"
+				: "1=1";
+		const sessionArgs = options.onlySessionBefore
+			? [options.onlySessionBefore.sessionId, options.onlySessionBefore.timestamp]
+			: options.excludeSession
+				? options.includeSessionBefore !== undefined
+					? [options.excludeSession, options.includeSessionBefore]
+					: [options.excludeSession]
+				: [];
 		const terms = searchGrams(query).map((g) => `"${g.replaceAll('"', '""')}"`);
 		const matched = terms.length
 			? (this.db

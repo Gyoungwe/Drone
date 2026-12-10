@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { carryDomains, prepareRoutePrompt, stripCapabilityInstructions } from "../src/router/route-carry.ts";
 
 const user = (text: string) => ({ type: "message", message: { role: "user", content: text } });
-const hint = (domains: string[]) => ({
+const hint = (domains: string[], source = "rule") => ({
 	type: "custom_message",
 	customType: "drone-route-hint",
-	details: { v: 1, domains, source: "rule" },
+	details: { v: 1, domains, source },
 });
 const expanded = (domains: string[], action = "load") => ({
 	type: "custom",
@@ -30,6 +30,7 @@ describe("L0 route carry", () => {
 		});
 		expect(prepareRoutePrompt("都补上", []).domains).toEqual([]);
 		expect(prepareRoutePrompt("按这个做", []).continuation).toBe(true);
+		expect(prepareRoutePrompt("好", branch).continuation).toBe(true);
 	});
 
 	it("removes capability meta instructions before routing and keeps the structured signal", () => {
@@ -50,25 +51,34 @@ describe("L0 route carry", () => {
 		});
 	});
 
-	it("uses only the last two user turns", () => {
+	it("clears older route carry when a new topic receives an independent route", () => {
 		const branch = [
 			user("旧的文献检索"),
 			hint(["literature-web"]),
 			user("最近的数据清洗"),
 			hint(["data-compute"]),
 			user("图表排版"),
+			hint(["figures-presentation"]),
 			expanded(["figures-presentation"]),
 		];
-		expect(carryDomains(branch)).toEqual(["figures-presentation", "data-compute"]);
+		expect(carryDomains(branch)).toEqual(["figures-presentation"]);
 		expect(
 			carryDomains([
 				...branch,
 				user("新任务一"),
-				hint(["writing-review"]),
+				hint(["writing-review"], "jev"),
 				user("新任务二"),
-				hint(["stats-ml"]),
+				hint(["stats-ml"], "rule"),
 			]),
-		).toEqual(["stats-ml", "writing-review"]);
+		).toEqual(["stats-ml"]);
+		expect(
+			carryDomains([
+				user("先做文献检索"),
+				hint(["literature-web"]),
+				user("继续"),
+				hint(["literature-web"], "carry"),
+			]),
+		).toEqual(["literature-web"]);
 		const expandedOnly = [user("加载计算能力"), expanded(["data-compute"]), user("继续")];
 		expect(carryDomains([...expandedOnly, expanded(["data-compute"], "unload")])).toEqual([]);
 		expect(carryDomains([...expandedOnly, expanded([], "reset")])).toEqual([]);

@@ -1,3 +1,4 @@
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness";
 import type { DecisionPoint } from "../decisions/decision-point";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
@@ -41,6 +42,8 @@ export interface HarnessDeps {
 	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
 	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
 	readonly pdfRender?: PdfRenderBridgeOptions;
+	/** Main bot skills removed by its runtime capability policy; queried by the router over pi.events. */
+	readonly excludedSkillNames?: readonly string[];
 }
 
 type Payload = Record<string, unknown>;
@@ -105,6 +108,26 @@ function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): ((
 	];
 }
 
+function skillPolicyListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
+	const excluded = [...new Set(deps.excludedSkillNames ?? [])]
+		.filter((name) => name.length > 0)
+		.slice(0, 256);
+	if (session.kind !== "main" || !excluded.length) return [];
+	return [
+		bus.on(SKILL_POLICY_CHANNEL, (raw) => {
+			if (!isPayload(raw) || raw.sessionId !== session.id || !Array.isArray(raw.excludedSkills)) return;
+			const target = raw.excludedSkills;
+			if (
+				Object.isFrozen(target) ||
+				!Object.isExtensible(target) ||
+				!target.every((name) => typeof name === "string")
+			)
+				return;
+			for (const name of excluded) if (!target.includes(name)) target.push(name);
+		}),
+	];
+}
+
 /**
  * The harness side of the pure Pi extension contracts (HOST-CUTOVER-PLAN §1), one per session.
  * Identity, cwd and authorization come from the host's own session context, never from payloads;
@@ -136,6 +159,7 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				auditedEntries = ctx.sessionManager.getBranch().length;
 				detach = [
 					...credentialListeners(bus, deps),
+					...skillPolicyListeners(bus, deps, session),
 					...memoryListeners(bus, deps, session),
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 					...(kind === "main"

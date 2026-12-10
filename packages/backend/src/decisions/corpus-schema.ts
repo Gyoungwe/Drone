@@ -12,6 +12,7 @@ import {
 } from "./corpus-metadata";
 import {
 	doubleScrubText,
+	hashCorpusText,
 	sanitizeOutcome,
 	sanitizeTeacher,
 	TEACHER_RATIONALE_MAX_CHARS,
@@ -88,9 +89,35 @@ function sanitizeCorpusInput(
 		const limit = Object.hasOwn(spec.egress, field) ? spec.egress[field] : undefined;
 		if (limit === undefined) continue;
 		if (typeof value === "boolean") clean[field] = value;
-		else if (typeof value === "string") clean[field] = doubleScrubText(value, limit);
+		else if (typeof value === "string") {
+			clean[field] =
+				field === "hasVault" && /^(?:true|false)$/u.test(value) ? value : hashCorpusText(value, limit);
+		}
 	}
 	return clean;
+}
+
+function isDecisionEnum(question: DecisionQuestionId, key: string, value: string): boolean {
+	const criteria = DECISION_QUESTIONS[question].questions[key]?.criteria;
+	if (Array.isArray(criteria)) return criteria.includes(value);
+	return Boolean(criteria && typeof criteria === "object" && Object.hasOwn(criteria, value));
+}
+
+function sanitizeDecisionValues(
+	question: DecisionQuestionId,
+	values: Readonly<Record<string, DecisionValue>>,
+): Record<string, DecisionValue> {
+	const known = DECISION_QUESTIONS[question].questions;
+	return Object.fromEntries(
+		Object.entries(values)
+			.filter(([key]) => Object.hasOwn(known, key))
+			.map(([key, value]) => [
+				key,
+				typeof value === "string" && !isDecisionEnum(question, key, value)
+					? hashCorpusText(value, 120)
+					: value,
+			]),
+	);
 }
 
 export function sanitizeCorpusEntry(entry: CorpusEntry): CorpusEntryV2 {
@@ -100,15 +127,22 @@ export function sanitizeCorpusEntry(entry: CorpusEntry): CorpusEntryV2 {
 	const domain = safeDomain(entry.domain);
 	const errorKind = safeErrorKind(entry.errorKind);
 	const reason = safeReason(entry.jev.reason);
+	const knownVerdicts = DECISION_QUESTIONS[entry.question].questions;
 	const verdicts = Object.fromEntries(
-		Object.entries(entry.jev.verdicts).map(([key, [value, confidence]]) => [
-			key,
-			[
-				typeof value === "string" ? doubleScrubText(value, 120) : value,
-				safeConfidence(confidence) ?? null,
-			] as const,
-		]),
+		Object.entries(entry.jev.verdicts)
+			.filter(([key]) => Object.hasOwn(knownVerdicts, key))
+			.map(([key, [value, confidence]]) => [
+				key,
+				[
+					typeof value === "string" && !isDecisionEnum(entry.question, key, value)
+						? hashCorpusText(value, 120)
+						: value,
+					safeConfidence(confidence) ?? null,
+				] as const,
+			]),
 	);
+	const teacher = sanitizeTeacher(entry.teacher);
+	const outcome = sanitizeOutcome(entry.outcome);
 	return {
 		v: 2,
 		traceId: doubleScrubText(entry.traceId, 80),
@@ -127,8 +161,15 @@ export function sanitizeCorpusEntry(entry: CorpusEntry): CorpusEntryV2 {
 		...(latencyMs !== undefined ? { latencyMs } : {}),
 		...(errorKind ? { errorKind } : {}),
 		...(domain ? { domain } : {}),
-		teacher: sanitizeTeacher(entry.teacher),
-		outcome: sanitizeOutcome(entry.outcome),
+		teacher: teacher
+			? { ...teacher, expected: sanitizeDecisionValues(entry.question, teacher.expected) }
+			: null,
+		outcome: outcome
+			? {
+					...outcome,
+					...(outcome.expected ? { expected: sanitizeDecisionValues(entry.question, outcome.expected) } : {}),
+				}
+			: null,
 	};
 }
 

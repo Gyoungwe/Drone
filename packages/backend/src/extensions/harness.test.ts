@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it } from "vitest";
 import { localFileKeyProtector } from "../storage/host-signing-key";
 import { HostCredentialVault, normalizeWebdavOrigin } from "./credential-vault";
@@ -129,6 +130,22 @@ describe("credential and identity answers", () => {
 		};
 		const main = session(deps, "main", cwd, "m1");
 		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([]);
+	});
+
+	it("answers main bot skill exclusions only for the owning session", () => {
+		const cwd = project();
+		const main = session(
+			{ hostEvents: new HostEventHub(), excludedSkillNames: ["disabled-skill"] },
+			"main",
+			cwd,
+			"owner",
+		);
+		const otherSession = { v: 1, sessionId: "other", excludedSkills: [] as string[] };
+		main.events.emit(SKILL_POLICY_CHANNEL, otherSession);
+		expect(otherSession.excludedSkills).toEqual([]);
+		const ownerSession = { v: 1, sessionId: "owner", excludedSkills: [] as string[] };
+		main.events.emit(SKILL_POLICY_CHANNEL, ownerSession);
+		expect(ownerSession.excludedSkills).toEqual(["disabled-skill"]);
 	});
 });
 

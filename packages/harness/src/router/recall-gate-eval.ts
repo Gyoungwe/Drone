@@ -99,7 +99,7 @@ export async function runRecallGateEvaluation(
 		{ needVault: false, needSessionRecall: false, needTemporal: false },
 		Math.min(MAX_COARSE_PROVIDER_WAIT_MS, params.remainingMs()),
 		params.requestContext,
-		{ activeSessionBefore: params.activeSessionBefore },
+		{ includeLocal: false, includeMemory: false, activeSessionBefore: params.activeSessionBefore },
 	);
 	const scrubbedReq = doubleScrubRecall(params.promptText, 1_000);
 	const gateBudget = Math.min(MAX_GATE_STEP_MS, params.remainingMs());

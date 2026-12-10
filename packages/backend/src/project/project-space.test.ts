@@ -103,8 +103,8 @@ describe("project space metadata", () => {
 		const options = {
 			isTrusted: (root: string) => trusted.has(root),
 			isRegistered: (root: string) => registered.has(root),
-			home: dirs.base + "/home",
-			dailyDir: dirs.base + "/daily",
+			home: `${dirs.base}/home`,
+			dailyDir: `${dirs.base}/daily`,
 		};
 		expect(await loadProjectSpaceAliases(dirs.project, options)).toEqual([realpathSync(alias)]);
 		trusted.clear();

@@ -86,3 +86,40 @@ it("omits invalid metadata enums when reading persisted rows", () => {
 	expect(row?.errorKind).toBeUndefined();
 	expect(row).toMatchObject({ domain: ["external-apps"] });
 });
+
+it("persists hashes instead of user prompts, Vault content, or candidate paths", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "drone-corpus-private-text-"));
+	roots.push(agentDir);
+	const store = createDecisionCorpusStore(() => agentDir);
+	const file = store.filePathFor("recall-rerank.v1");
+	const prompt = "Private prompt from /Users/alice/Studies/cohort-A";
+	const vaultText = "Vault excerpt: treatment response was 27 percent";
+	const secretPath = "/Users/alice/Studies/cohort-A/notes/private.md";
+	await store.append({
+		v: 1,
+		traceId: "private-trace",
+		t: "2026-12-10T00:00:00.000Z",
+		question: "recall-rerank.v1",
+		input: { request: prompt, candidates: vaultText },
+		jev: { model: "test/model", source: "model", verdicts: { c0: [true, 0.9] } },
+		teacher: {
+			model: "test/teacher",
+			trigger: "gray-zone",
+			licenseTier: "open-weights",
+			expected: { c0: true },
+			rationale: `Candidate is from ${secretPath}`,
+		},
+		outcome: {
+			licenseTier: "user-outcome",
+			citedCandidates: [secretPath],
+			candidateSlots: { c0: secretPath },
+		},
+	});
+	const raw = readFileSync(file, "utf8");
+	expect(raw).not.toContain(prompt);
+	expect(raw).not.toContain(vaultText);
+	expect(raw).not.toContain(secretPath);
+	expect(parseCorpusJsonl(raw)[0]).toMatchObject({
+		input: { request: expect.stringMatching(/^[a-f0-9]{64}$/u) },
+	});
+});

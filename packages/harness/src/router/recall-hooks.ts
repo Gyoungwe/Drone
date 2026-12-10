@@ -117,17 +117,18 @@ async function collectPreTurnCandidates(
 		readonly remainingMs: () => number;
 	},
 ): Promise<PreTurnRecallResult> {
-	let candidates =
-		params.gate.decisions.needSessionRecall || params.gate.decisions.needTemporal
-			? params.gate.candidates
-			: [];
+	let candidates: Awaited<ReturnType<typeof collectCoarseCandidates>>["candidates"] = [];
 	let memoryStats = params.gate.memoryStats;
-	if (params.gate.decisions.needVault && params.remainingMs() >= PRE_TURN_RECALL_MIN_STEP_MS) {
-		const vault = await collectCoarseCandidates(
+	const { needVault, needSessionRecall, needTemporal } = params.gate.decisions;
+	if (
+		(needVault || needSessionRecall || needTemporal) &&
+		params.remainingMs() >= PRE_TURN_RECALL_MIN_STEP_MS
+	) {
+		const retrieved = await collectCoarseCandidates(
 			pi,
 			params.branch,
 			params.promptText,
-			{ ...params.gate.decisions, needVault: true },
+			params.gate.decisions,
 			Math.min(700, params.remainingMs()),
 			{
 				...recallRequestContext(params.ctx),
@@ -136,10 +137,10 @@ async function collectPreTurnCandidates(
 					.map((tag) => tag.trim())
 					.filter(Boolean),
 			},
-			{ includeLocal: false, includeMemory: false },
+			{ includeLocal: needTemporal, includeMemory: true },
 		);
-		candidates = rankCoarseCandidates(params.promptText, [...candidates, ...vault.candidates]);
-		memoryStats = { ...memoryStats, ...vault.memoryStats };
+		candidates = rankCoarseCandidates(params.promptText, retrieved.candidates);
+		memoryStats = { ...memoryStats, ...retrieved.memoryStats };
 	}
 	const rerankBudget = params.remainingMs();
 	const canRerank =

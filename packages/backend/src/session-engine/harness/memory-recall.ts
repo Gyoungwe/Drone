@@ -2,7 +2,7 @@ import type { RecallCandidateItem, RecallMemoryStats } from "@gyoungwe/drone-har
 import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import { createLogger } from "../../log";
 import type { MemoryLayer } from "../../memory/author";
-import type { MemoryStore } from "../../memory/store";
+import type { MemoryHit, MemoryStore } from "../../memory/store";
 
 const log = createLogger("memory-recall");
 const CANDIDATE_LIMIT = 12;
@@ -54,40 +54,61 @@ function durableCandidates(text: string): RecallCandidateItem[] {
 	return candidates;
 }
 
+function observationCandidates(
+	hits: readonly MemoryHit[],
+	source: "memory" | "temporal",
+): RecallCandidateItem[] {
+	return hits.map((hit) => ({
+		id: `observation:${hit.id}`,
+		title: cleanMemoryText(hit.title, 120),
+		summary: cleanMemoryText(`${hit.title}${hit.body ? `：${hit.body}` : ""}`, 360),
+		source,
+		projectScoped: true,
+	}));
+}
+
 /** Builds bounded current-project candidates; the harness owns selection, injection, and telemetry. */
 export async function resolveMemoryRecallSnapshot(
 	query: string,
 	sessionId: string,
 	activeSessionBefore: number | undefined,
+	flags: { needSessionRecall: boolean; needTemporal: boolean },
 	deps: MemoryRecallDependencies,
 ): Promise<MemoryRecallSnapshot | undefined> {
 	try {
 		const enabled = deps.store.isEnabled(deps.projectId);
-		const allowedLayers = enabled
-			? await (deps.layers?.() ?? Promise.resolve(["project", "global"] as const))
-			: [];
+		const allowedLayers =
+			enabled && (flags.needSessionRecall || flags.needTemporal)
+				? await (deps.layers?.() ?? Promise.resolve(["project", "global"] as const))
+				: [];
 		const durable =
-			enabled && deps.durableMemory ? await deps.durableMemory(allowedLayers) : { text: "", count: 0 };
-		const observations =
-			enabled && allowedLayers.includes("project")
+			enabled && flags.needSessionRecall && allowedLayers.length > 0 && deps.durableMemory
+				? await deps.durableMemory(allowedLayers)
+				: { text: "", count: 0 };
+		const sessionObservations =
+			enabled && flags.needSessionRecall && allowedLayers.includes("project")
 				? deps.store.search(deps.projectId, query, {
 						excludeSession: sessionId,
-						...(activeSessionBefore !== undefined ? { includeSessionBefore: activeSessionBefore } : {}),
+						limit: CANDIDATE_LIMIT,
+						projectOnly: true,
+					})
+				: [];
+		const temporalObservations =
+			enabled && flags.needTemporal && allowedLayers.includes("project") && activeSessionBefore !== undefined
+				? deps.store.search(deps.projectId, query, {
+						onlySessionBefore: { sessionId, timestamp: activeSessionBefore },
 						limit: CANDIDATE_LIMIT,
 						projectOnly: true,
 					})
 				: [];
 		const durableItems = durableCandidates(durable.text);
-		const observationItems = observations.map((hit) => ({
-			id: `observation:${hit.id}`,
-			title: cleanMemoryText(hit.title, 120),
-			summary: cleanMemoryText(`${hit.title}${hit.body ? `：${hit.body}` : ""}`, 360),
-			source: "memory" as const,
-			projectScoped: true,
-		}));
+		const observations = [
+			...observationCandidates(sessionObservations, "memory"),
+			...observationCandidates(temporalObservations, "temporal"),
+		];
 		const candidates = [
 			...durableItems,
-			...observationItems.slice(0, Math.max(0, CANDIDATE_LIMIT - durableItems.length)),
+			...observations.slice(0, Math.max(0, CANDIDATE_LIMIT - durableItems.length)),
 		];
 		deps.store.markLoaded(deps.projectId, durable.count + observations.length);
 		return {

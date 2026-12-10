@@ -77,6 +77,15 @@ export function normalizeVaultCandidates(raw: unknown, limit: number): RecallCan
 		const path = trimStr(hit.path);
 		const title = trimStr(hit.title);
 		const scope = hit.scope === "project" || hit.scope === "shared" ? hit.scope : undefined;
+		const matchedScope =
+			hit.matchedScope === "project" || hit.matchedScope === "shared" || hit.matchedScope === "other-project"
+				? hit.matchedScope
+				: undefined;
+		const projectId = trimStr(hit.projectId);
+		const lexicalScore =
+			typeof hit.lexicalScore === "number" && Number.isFinite(hit.lexicalScore)
+				? hit.lexicalScore
+				: undefined;
 		const projectTag = trimStr(hit.projectTag);
 		const projectPath = trimStr(hit.projectPath) || trimStr(hit.projectRoot) || trimStr(hit.cwd);
 		const id = trimStr(hit.id) || path || title;
@@ -93,6 +102,9 @@ export function normalizeVaultCandidates(raw: unknown, limit: number): RecallCan
 			...(title ? { title: doubleScrubText(title, 120) } : {}),
 			...(path ? { path: doubleScrubText(path, 160) } : {}),
 			...(scope ? { scope } : {}),
+			...(matchedScope ? { matchedScope } : {}),
+			...(projectId ? { projectId: doubleScrubText(projectId, 120) } : {}),
+			...(lexicalScore !== undefined ? { lexicalScore } : {}),
 			...(projectTag ? { projectTag: doubleScrubText(projectTag, 240) } : {}),
 			...(projectPath ? { projectPath: doubleScrubText(projectPath, 500) } : {}),
 			summary: doubleScrubText(rawSnippet, MAX_SNIPPET_CHARS),

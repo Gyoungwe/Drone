@@ -21,33 +21,43 @@ function safeDirectory(path: string | undefined): string | undefined {
 }
 
 function isWithin(root: string, path: string): boolean {
-	const rel = relative(root, resolve(path));
-	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
+	try {
+		const rel = relative(root, realpathSync(resolve(path)));
+		return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+	} catch {
+		return false;
+	}
 }
 
-function belongsToProject(
-	item: RecallCandidateItem,
-	roots: readonly string[],
-	projectTags: readonly string[],
-): boolean {
-	if (item.scope === "shared") return false;
-	const absolutePaths = [item.projectPath, item.path].filter(
+const VAULT_PROJECT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function isVaultProjectRelativePath(path: string | undefined, projectId: string): boolean {
+	if (!path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) return false;
+	return path.startsWith(`Projects/${projectId}/`);
+}
+
+function belongsToProject(item: RecallCandidateItem, roots: readonly string[]): boolean {
+	if (item.scope !== "project") return false;
+	if (item.matchedScope !== undefined && item.matchedScope !== "project") return false;
+	const { projectPath, path } = item;
+	if (
+		projectPath !== undefined &&
+		(!isAbsolute(projectPath) || !roots.some((r) => isWithin(r, projectPath)))
+	) {
+		return false;
+	}
+	if (item.matchedScope === "project" && item.projectId && VAULT_PROJECT_SLUG.test(item.projectId)) {
+		if (path === undefined) return true;
+		return isAbsolute(path)
+			? roots.some((root) => isWithin(root, path))
+			: isVaultProjectRelativePath(path, item.projectId);
+	}
+	const absolutePaths = [projectPath, path].filter(
 		(value): value is string => typeof value === "string" && isAbsolute(value),
 	);
-	if (absolutePaths.some((path) => !roots.some((root) => isWithin(root, path)))) return false;
-	if (item.projectTag && projectTags.includes(item.projectTag)) return true;
-	const labels = [item.projectTag, item.projectPath, item.path].filter((value): value is string =>
-		Boolean(value),
+	return (
+		absolutePaths.length > 0 && absolutePaths.every((entry) => roots.some((root) => isWithin(root, entry)))
 	);
-	if (
-		labels.some((label) => {
-			if (isAbsolute(label)) return roots.some((root) => isWithin(root, label));
-			return roots.includes(label) || roots.some((root) => label === "project:" + root);
-		})
-	) {
-		return true;
-	}
-	return false;
 }
 
 function projectCandidate(item: RecallCandidateItem): RecallCandidateItem {
@@ -92,7 +102,6 @@ async function searchProjectRoot(
 	limit: number,
 	root: string,
 	projectRoots: readonly string[],
-	projectTags: readonly string[],
 	isExpired: () => boolean,
 ): Promise<{ bound: boolean; items: RecallCandidateItem[] }> {
 	const binding = await knowledge.query("binding", {}, root);
@@ -104,13 +113,12 @@ async function searchProjectRoot(
 			query,
 			limit,
 			scopeMode: "project-only",
-			projectPaths: [...projectRoots],
 			...(revision !== undefined ? { revision } : {}),
 		},
 		root,
 	);
 	const items = normalizeVaultCandidates(result, limit)
-		.filter((item) => belongsToProject(item, projectRoots, projectTags))
+		.filter((item) => belongsToProject(item, projectRoots))
 		.map(projectCandidate);
 	return { bound: true, items };
 }
@@ -139,7 +147,7 @@ export async function collectProjectVaultCandidates(
 	const searches = await Promise.all(
 		roots.map((root) =>
 			request.needVault && query
-				? searchProjectRoot(knowledge, query, limit, root, roots, request.projectTags ?? [], isExpired)
+				? searchProjectRoot(knowledge, query, limit, root, roots, isExpired)
 				: knowledge.query("binding", {}, root).then((binding) => ({
 						bound: hasBoundVault(binding),
 						items: [],
@@ -159,13 +167,16 @@ export async function collectProjectVaultCandidates(
 	const revision = extractBindingRevision(binding);
 	const sharedResult = await knowledge.query(
 		"search",
-		{ query, limit, scopeMode: "shared", ...(revision !== undefined ? { revision } : {}) },
+		{ query, limit, scopeMode: "project-first", ...(revision !== undefined ? { revision } : {}) },
 		currentRoot,
 	);
 	if (isExpired()) return;
 	const sharedItems = dedupe(
 		normalizeVaultCandidates(sharedResult, limit)
-			.filter((item) => item.scope === "shared")
+			.filter(
+				(item) =>
+					item.scope === "shared" && (item.matchedScope === undefined || item.matchedScope === "shared"),
+			)
 			.map(sharedCandidate),
 	).slice(0, limit);
 	request.setMemoryStats?.({ knowledgeCount: sharedItems.length });
