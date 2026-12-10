@@ -681,10 +681,7 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			}
 			const streaming = next.streaming;
 			if (!streaming) return next;
-			const subagent =
-				event.toolName === "subagent"
-					? finishSubagentDispatch(streaming, event.toolCallId, event.result, event.isError)
-					: null;
+			const subagent = finishSubagentDispatch(streaming, event.toolCallId, event.result, event.isError);
 			if (subagent) return { ...next, streaming: subagent };
 			const editPatch = event.toolName === "edit" && !event.isError ? extractEditPatch(event.result) : null;
 			const toolProposal = extractToolProposal(event.toolName, event.isError, event.result);

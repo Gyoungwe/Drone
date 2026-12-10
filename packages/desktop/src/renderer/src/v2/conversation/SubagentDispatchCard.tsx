@@ -154,7 +154,8 @@ function SummaryRow({
 		presentation.elapsed == null ? undefined : formatSubagentDuration(presentation.elapsed),
 	]
 		.filter(Boolean)
-		.join(" · ");
+		.join(" · ")
+		.slice(0, 240);
 	return (
 		<button
 			type="button"

@@ -143,3 +143,16 @@ it("omits an inactive pill and renders duplicate run ids as one card", () => {
 	rerender(<SubagentRunsStrip runs={[run, { ...run, key: "duplicate" }]} />);
 	expect(screen.getAllByTestId("subagent-dispatch-card")).toHaveLength(1);
 });
+
+it("keeps run details out of unbounded accessible names", () => {
+	const run = {
+		key: "long-action",
+		runId: "long-action",
+		agent: "analysis",
+		to: "analysis",
+		status: "running" as const,
+		currentAction: `token=private ${"x".repeat(4000)}`,
+	};
+	render(<SubagentRunsStrip runs={[run]} />);
+	expect(screen.getByTestId("subagent-run-row").getAttribute("aria-label")?.length).toBeLessThanOrEqual(240);
+});

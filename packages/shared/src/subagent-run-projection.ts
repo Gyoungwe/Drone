@@ -1,6 +1,7 @@
 import type { SubagentRunData, SubagentRunVerdict } from "./subagent";
 import {
 	asRecord,
+	boundedText,
 	briefProjection,
 	mergeActivities,
 	nonEmpty,
@@ -14,6 +15,8 @@ function statusOf(raw: RecordValue, error?: string): SubagentRunData["status"] {
 	if (
 		raw.status === "failed" ||
 		raw.status === "error" ||
+		raw.status === "aborted" ||
+		raw.success === false ||
 		error ||
 		(typeof raw.exitCode === "number" && raw.exitCode !== 0)
 	)
@@ -34,14 +37,16 @@ function verdictOf(value: unknown): SubagentRunVerdict | undefined {
 function supervisorRequestOf(value: unknown): SubagentRunData["supervisorRequest"] {
 	if (value === null) return null;
 	const raw = asRecord(value);
-	if (!raw || typeof raw.id !== "string" || typeof raw.message !== "string") return undefined;
+	const id = boundedText(raw?.id, 120);
+	const message = boundedText(raw?.message, 2000);
+	if (!raw || !id || !message) return undefined;
 	if (
 		raw.reason !== "need_decision" &&
 		raw.reason !== "interview_request" &&
 		raw.reason !== "progress_update"
 	)
 		return undefined;
-	return { id: raw.id, reason: raw.reason, message: raw.message, expectsReply: raw.expectsReply === true };
+	return { id, reason: raw.reason, message, expectsReply: raw.expectsReply === true };
 }
 
 function agentOf(raw: RecordValue, fallback?: string): string | undefined {
@@ -64,13 +69,24 @@ function activityFields(raw: RecordValue): Partial<SubagentRunData> {
 	};
 }
 
+function latestMessage(
+	recentActivities: NonNullable<SubagentRunData["recentActivities"]>,
+): string | undefined {
+	for (let index = recentActivities.length - 1; index >= 0; index -= 1) {
+		const event = recentActivities[index];
+		if (event?.kind === "message") return event.text;
+	}
+	return undefined;
+}
+
 function taskFields(
 	raw: RecordValue,
 	root: RecordValue,
 	brief: RecordValue | undefined,
 ): Partial<SubagentRunData> {
 	const projectedBrief = briefProjection(raw.brief ?? root.brief);
-	const task = nonEmpty(raw.task) ?? nonEmpty(projectedBrief?.goal) ?? nonEmpty(raw.playbook);
+	const task =
+		boundedText(raw.task, 1200) ?? boundedText(projectedBrief?.goal, 1200) ?? boundedText(raw.playbook, 1200);
 	const files = reviewFiles(
 		raw.reviewFiles ??
 			raw.review_files ??
@@ -117,23 +133,24 @@ function usageTokens(raw: RecordValue): number | undefined {
 
 function runtimeFields(raw: RecordValue, error?: string): Partial<SubagentRunData> {
 	const tokenCount = usageTokens(raw);
+	const currentAction = boundedText(raw.currentAction, 400);
+	const currentTool = boundedText(raw.currentTool, 120);
+	const statusPhase = boundedText(raw.statusPhase, 120);
+	const statusText = error ?? boundedText(raw.statusText, 800);
+	const model = boundedText(raw.model, 120);
 	return {
 		...(typeof raw.startedAt === "string" || typeof raw.startedAt === "number"
 			? { startedAt: raw.startedAt }
 			: {}),
 		...(typeof raw.durationMs === "number" ? { durationMs: raw.durationMs } : {}),
 		...(typeof raw.stepCount === "number" ? { stepCount: raw.stepCount } : {}),
-		...(nonEmpty(raw.currentAction) ? { currentAction: nonEmpty(raw.currentAction) } : {}),
-		...(nonEmpty(raw.currentTool) ? { currentTool: nonEmpty(raw.currentTool) } : {}),
+		...(currentAction ? { currentAction } : {}),
+		...(currentTool ? { currentTool } : {}),
 		...(typeof raw.lastSteerAt === "number" ? { lastSteerAt: raw.lastSteerAt } : {}),
 		...(typeof raw.exitCode === "number" ? { exitCode: raw.exitCode } : {}),
-		...(nonEmpty(raw.statusPhase) ? { statusPhase: nonEmpty(raw.statusPhase) } : {}),
-		...(error
-			? { statusText: error }
-			: nonEmpty(raw.statusText)
-				? { statusText: nonEmpty(raw.statusText) }
-				: {}),
-		...(nonEmpty(raw.model) ? { model: nonEmpty(raw.model) } : {}),
+		...(statusPhase ? { statusPhase } : {}),
+		...(statusText ? { statusText } : {}),
+		...(model ? { model } : {}),
 		...(typeof raw.tokens === "number"
 			? { tokens: raw.tokens }
 			: tokenCount !== undefined
@@ -145,7 +162,11 @@ function runtimeFields(raw: RecordValue, error?: string): Partial<SubagentRunDat
 	};
 }
 
-function resultFields(raw: RecordValue, root: RecordValue): Partial<SubagentRunData> {
+function resultFields(
+	raw: RecordValue,
+	root: RecordValue,
+	recentActivities: NonNullable<SubagentRunData["recentActivities"]>,
+): Partial<SubagentRunData> {
 	const handoff = asRecord(raw.handoff) ?? asRecord(root.handoff);
 	const report = asRecord(raw.report) ?? asRecord(asRecord(handoff?.report));
 	const pathData = asRecord(raw.artifactPaths ?? root.artifactPaths);
@@ -158,12 +179,13 @@ function resultFields(raw: RecordValue, root: RecordValue): Partial<SubagentRunD
 					.slice(0, 20)
 			: undefined;
 	const summary =
-		nonEmpty(raw.summary) ??
-		nonEmpty(raw.output) ??
-		nonEmpty(raw.result) ??
-		nonEmpty(report?.summary) ??
-		nonEmpty(handoff?.summary) ??
-		nonEmpty(raw.text);
+		boundedText(raw.summary, 4000) ??
+		boundedText(raw.output, 4000) ??
+		boundedText(raw.result, 4000) ??
+		boundedText(report?.summary, 4000) ??
+		boundedText(handoff?.summary, 4000) ??
+		boundedText(raw.text, 4000) ??
+		latestMessage(recentActivities);
 	const verdict = verdictOf(raw.verdict ?? report?.verdict ?? handoff?.verdict);
 	const blockingCount = raw.blockingCount ?? report?.blockingCount ?? handoff?.blockingCount;
 	const handoffId = nonEmpty(raw.handoffId) ?? nonEmpty(handoff?.id) ?? nonEmpty(root.handoffId);
@@ -207,16 +229,17 @@ export function projectSubagentRun(
 	if (!raw) return undefined;
 	const agent = agentOf(raw, fallbackAgent) ?? (hasRunPayload(raw) ? "subagent" : undefined);
 	if (!agent) return undefined;
-	const error = nonEmpty(raw.error);
+	const error = boundedText(raw.error, 800);
 	const brief = asRecord(raw.handoff) ?? asRecord(root.handoff);
+	const activity = activityFields(raw);
 	return {
 		agent,
 		status: statusOf(raw, error),
 		...runtimeFields(raw, error),
 		...locationFields(raw),
 		...taskFields(raw, root, brief),
-		...activityFields(raw),
-		...resultFields(raw, root),
+		...activity,
+		...resultFields(raw, root, activity.recentActivities ?? []),
 	};
 }
 

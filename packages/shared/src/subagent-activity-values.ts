@@ -34,6 +34,11 @@ export function redactText(value: string): string {
 		.replaceAll(/https?:\/\/[^/\s:@]+:[^@/\s]+@/giu, "https://[redacted]@");
 }
 
+export function boundedText(value: unknown, maxLength: number): string | undefined {
+	const text = nonEmpty(value);
+	return text ? redactText(text).slice(0, maxLength) : undefined;
+}
+
 export function briefProjection(value: unknown): Record<string, unknown> | undefined {
 	const source = asRecord(value);
 	if (!source) return undefined;
@@ -82,8 +87,8 @@ export function safeActivity(value: unknown): SubagentActivityEvent | undefined 
 		kind: raw.kind,
 		status: raw.status,
 		occurredAt: raw.occurredAt,
-		...(nonEmpty(raw.toolCallId) ? { toolCallId: nonEmpty(raw.toolCallId) } : {}),
-		...(nonEmpty(raw.toolName) ? { toolName: nonEmpty(raw.toolName) } : {}),
+		...(boundedText(raw.toolCallId, 120) ? { toolCallId: boundedText(raw.toolCallId, 120) } : {}),
+		...(boundedText(raw.toolName, 80) ? { toolName: boundedText(raw.toolName, 80) } : {}),
 		...(typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs)
 			? { durationMs: Math.max(0, raw.durationMs) }
 			: {}),

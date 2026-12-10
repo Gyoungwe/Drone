@@ -63,8 +63,9 @@ function targetIndex(
 	runs: readonly SubagentRunUi[],
 	start: number,
 	count: number,
-	update: Pick<SubagentRunUi, "runId" | "to" | "agent">,
+	update: Pick<SubagentRunUi, "runId" | "to" | "agent" | "task">,
 	updateIndex: number,
+	claimed: ReadonlySet<number>,
 ): number {
 	const end = start + count;
 	if (update.runId) {
@@ -72,10 +73,35 @@ function targetIndex(
 		if (exact >= 0) return exact;
 	}
 	const name = update.to ?? update.agent;
+	if (update.task) {
+		const exactTask = runs.findIndex(
+			(run, index) =>
+				index >= start &&
+				index < end &&
+				!claimed.has(index) &&
+				run.task === update.task &&
+				(!name || (run.to ?? run.agent) === name) &&
+				(!update.runId || !run.runId || run.runId === update.runId),
+		);
+		if (exactTask >= 0) return exactTask;
+	}
 	const candidates = runs.flatMap((run, index) =>
-		index >= start && index < end && (run.to ?? run.agent) === name ? [index] : [],
+		index >= start &&
+		index < end &&
+		!claimed.has(index) &&
+		(run.to ?? run.agent) === name &&
+		(!update.runId || !run.runId || run.runId === update.runId)
+			? [index]
+			: [],
 	);
-	return candidates[updateIndex] ?? (start + updateIndex < end ? start + updateIndex : -1);
+	const positional = start + updateIndex;
+	if (candidates[updateIndex] != null) return candidates[updateIndex];
+	if (candidates[0] != null) return candidates[0];
+	return positional < end &&
+		!claimed.has(positional) &&
+		(!update.runId || !runs[positional]?.runId || runs[positional]?.runId === update.runId)
+		? positional
+		: -1;
 }
 
 export function mergeSubagentDispatchUpdate(
@@ -89,10 +115,12 @@ export function mergeSubagentDispatchUpdate(
 	const progress = extractSubagentRuns(details);
 	if (!progress) return null;
 	const next = [...streaming.subagentRuns];
+	const claimed = new Set<number>();
 	progress.forEach((update, updateIndex) => {
-		const index = targetIndex(next, placement.start, placement.count, update, updateIndex);
+		const index = targetIndex(next, placement.start, placement.count, update, updateIndex, claimed);
 		const current = next[index];
 		if (!current) return;
+		claimed.add(index);
 		const recentActivities = activityMerge(current, update);
 		const latest = recentActivities?.at(-1);
 		next[index] = {
@@ -105,12 +133,23 @@ export function mergeSubagentDispatchUpdate(
 			...(update.reviewFiles ? { reviewFiles: update.reviewFiles } : {}),
 			...(update.stepCount != null ? { stepCount: update.stepCount } : {}),
 			...(update.currentAction !== undefined ? { currentAction: update.currentAction } : {}),
+			...(update.currentTool ? { currentTool: update.currentTool } : {}),
 			...(update.activity ? { activity: update.activity } : {}),
 			...(update.startedAt != null ? { startedAt: update.startedAt } : {}),
+			...(update.lastSteerAt != null ? { lastSteerAt: update.lastSteerAt } : {}),
 			...(update.durationMs != null ? { durationMs: update.durationMs } : {}),
 			...(update.statusText ? { statusText: update.statusText } : {}),
 			...(update.statusPhase ? { statusPhase: update.statusPhase } : {}),
-			...(update.currentTool ? { currentTool: update.currentTool } : {}),
+			...(update.verdict ? { verdict: update.verdict } : {}),
+			...(update.blockingCount != null ? { blockingCount: update.blockingCount } : {}),
+			...(update.handoffId ? { handoffId: update.handoffId } : {}),
+			...(update.summary ? { summary: update.summary } : {}),
+			...(update.artifactPaths ? { artifactPaths: update.artifactPaths } : {}),
+			...(update.artifactRefs ? { artifactRefs: update.artifactRefs } : {}),
+			...(update.evidenceRefs ? { evidenceRefs: update.evidenceRefs } : {}),
+			...(update.supervisorRequest !== undefined
+				? { supervisorRequest: update.supervisorRequest ?? undefined }
+				: {}),
 			...(recentActivities?.length ? { recentActivities } : {}),
 			...((latest?.occurredAt ?? update.lastActivityAt)
 				? { lastActivityAt: latest?.occurredAt ?? update.lastActivityAt }
@@ -173,7 +212,7 @@ export function finishSubagentDispatch(
 					: placeholders[index]?.agent === data.agent
 						? placeholders[index]
 						: placeholders.find((run) => run.agent === data.agent);
-				return mergeTerminalRun(placeholder, resultRun, isError);
+				return mergeTerminalRun(placeholder, resultRun, isError && !data.runId);
 			})
 		: placeholders.map((placeholder) => ({ ...placeholder, status: finalStatus }));
 	return {

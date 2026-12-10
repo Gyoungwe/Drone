@@ -1,10 +1,10 @@
 import type { SubagentRunData } from "./subagent";
 import {
 	asRecord,
+	boundedText,
 	briefProjection,
 	nonEmpty,
 	type RecordValue,
-	redactText,
 	reviewFiles,
 	stringArray,
 } from "./subagent-activity-values";
@@ -35,40 +35,60 @@ export function normalizeSubagentLaunchInputs(args: unknown): SubagentLaunchInpu
 	const raw = asRecord(args);
 	if (!raw || raw.action != null) return [];
 	const candidates: SubagentLaunchInput[] = [];
-	const append = (value: unknown) => {
+	const append = (value: unknown, inheritRoot = false) => {
 		const item = asRecord(value);
 		if (!item) return;
 		const agent = agentOf(item);
 		if (!agent) return;
-		const brief = briefProjection(item.brief ?? raw.brief);
+		const brief = briefProjection(item.brief ?? (inheritRoot ? raw.brief : undefined));
 		const task =
-			nonEmpty(item.task) ??
-			nonEmpty(asRecord(item.brief)?.goal) ??
-			nonEmpty(item.playbook) ??
-			nonEmpty(raw.task);
-		const requiredTools = stringArray(item.required_tools ?? raw.required_tools);
+			boundedText(item.task, 1200) ??
+			boundedText(asRecord(item.brief)?.goal, 1200) ??
+			boundedText(item.playbook, 1200) ??
+			(inheritRoot ? boundedText(raw.task, 1200) : undefined);
+		const requiredTools = stringArray(item.required_tools ?? (inheritRoot ? raw.required_tools : undefined));
+		const files = reviewFiles(
+			item.review_files ??
+				item.reviewFiles ??
+				(inheritRoot ? (raw.review_files ?? raw.reviewFiles) : undefined),
+		);
 		candidates.push({
 			agent,
 			...(task ? { task } : {}),
 			...(brief ? { brief } : {}),
-			...(reviewFiles(item.review_files ?? item.reviewFiles ?? raw.review_files)
-				? { reviewFiles: reviewFiles(item.review_files ?? item.reviewFiles ?? raw.review_files) }
+			...(files ? { reviewFiles: files } : {}),
+			...(boundedText(item.playbook, 1200) ? { playbook: boundedText(item.playbook, 1200) } : {}),
+			...(nonEmpty(item.cwd ?? (inheritRoot ? raw.cwd : undefined))
+				? { cwd: nonEmpty(item.cwd ?? raw.cwd) }
 				: {}),
-			...(nonEmpty(item.playbook) ? { playbook: nonEmpty(item.playbook) } : {}),
-			...(nonEmpty(item.cwd ?? raw.cwd) ? { cwd: nonEmpty(item.cwd ?? raw.cwd) } : {}),
 			...(requiredTools ? { required_tools: requiredTools } : {}),
 		});
 	};
+	if (raw.mode === "single") {
+		append(raw);
+		return candidates;
+	}
+	if (raw.mode === "parallel" || raw.mode === "chain") {
+		const tasks = raw.mode === "chain" && Array.isArray(raw.chain) ? raw.chain : raw.tasks;
+		if (Array.isArray(tasks))
+			tasks.forEach((item) => {
+				append(item);
+			});
+		return candidates;
+	}
 	if (agentOf(raw)) append(raw);
 	for (const entry of [raw.tasks, raw.chain]) {
-		if (Array.isArray(entry)) entry.forEach(append);
+		if (Array.isArray(entry))
+			entry.forEach((item) => {
+				append(item, true);
+			});
 	}
 	return candidates;
 }
 
 function resultText(value: RecordValue): string | undefined {
-	const direct = nonEmpty(value.text);
-	if (direct) return redactText(direct);
+	const direct = boundedText(value.text, 4000);
+	if (direct) return direct;
 	if (!Array.isArray(value.content)) return undefined;
 	const text = value.content
 		.flatMap((item) => {
@@ -76,7 +96,7 @@ function resultText(value: RecordValue): string | undefined {
 			return block?.type === "text" && typeof block.text === "string" ? [block.text] : [];
 		})
 		.join("\n");
-	return nonEmpty(redactText(text));
+	return boundedText(text, 4000);
 }
 
 function summaryForRun(text: string, run: SubagentRunData): string | undefined {
