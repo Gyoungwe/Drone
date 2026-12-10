@@ -8,7 +8,7 @@ import {
 } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useI18nStore } from "../../i18n";
+import { loadLanguage, useI18nStore } from "../../i18n";
 import { useDesktopPrefsStore } from "../../stores/desktop-prefs";
 import { useUpdateStore } from "../../stores/update";
 import { AboutTab } from "./AboutTab";
@@ -43,7 +43,7 @@ const sampleAppInfo: AppInfo = {
 };
 
 const sampleEnv: RuntimeEnvironmentStatus = {
-	piSdkVersion: "1.8.0",
+	piSdkVersion: "1.9.0",
 	piCliVersion: "1.8.0",
 	antigravity: {
 		installed: true,
@@ -55,7 +55,8 @@ const sampleEnv: RuntimeEnvironmentStatus = {
 	},
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+	await Promise.all([loadLanguage("zh"), loadLanguage("en")]);
 	useI18nStore.setState({ language: "zh" });
 	useUpdateStore.setState({ state: null });
 	useDesktopPrefsStore.setState({ prefs: DEFAULT_DESKTOP_PREFS });
@@ -74,15 +75,15 @@ afterEach(() => {
 });
 
 describe("V2 AboutTab", () => {
-	it("shows Pi SDK 1.8.0 + local CLI and local agy 1.5.23 with signed-in Google account", async () => {
+	it("shows Pi SDK 1.9.0 + local CLI and local agy 1.5.23 with signed-in Google account", async () => {
 		render(<AboutTab />);
 
 		await waitFor(() => {
-			expect(screen.getByTestId("v2-about-pi-kernel").textContent).toContain("Pi SDK 1.8.0");
+			expect(screen.getByTestId("v2-about-pi-kernel").textContent).toContain("Pi SDK 1.9.0");
 		});
 		const piRow = screen.getByTestId("v2-about-pi-kernel");
 		expect(piRow.textContent).toContain("本机 CLI 1.8.0");
-		expect(piRow.textContent).toContain("SDK v1.8.0");
+		expect(piRow.textContent).toContain("SDK v1.9.0");
 
 		const agyRow = screen.getByTestId("v2-about-antigravity");
 		expect(agyRow.textContent).toContain("agy 1.5.23");

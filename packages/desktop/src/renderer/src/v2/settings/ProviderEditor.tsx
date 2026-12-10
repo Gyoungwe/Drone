@@ -4,6 +4,7 @@ import { modelsToRows } from "../../components/settings/providers/model-rows";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { EditorialModal, type EditorialModalAction } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
+import { providerDisplayName } from "../../i18n/provider-labels";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
@@ -40,7 +41,7 @@ async function removeProvider(provider: ProviderInfo, t: T): Promise<boolean> {
 	const custom = provider.custom;
 	const ok = await askConfirm({
 		title: t(custom ? "settings.v2.providers.deleteTitle" : "settings.v2.providers.removeKeyTitle", {
-			name: provider.name,
+			name: providerDisplayName(provider.id, provider.name, t),
 		}),
 		body: t(custom ? "settings.v2.providers.deleteBody" : "settings.v2.providers.removeKeyBody"),
 		confirmLabel: t(custom ? "settings.v2.providers.delete" : "settings.v2.providers.removeKey"),
@@ -98,7 +99,7 @@ function buildEditorActions({
 function editorModalCopy(provider: ProviderInfo | null, mode: ReturnType<typeof editorMode>, t: T) {
 	return {
 		title: provider
-			? t("settings.v2.providers.editTitle", { name: provider.name })
+			? t("settings.v2.providers.editTitle", { name: providerDisplayName(provider.id, provider.name, t) })
 			: t("settings.v2.providers.newTitle"),
 		subtitle:
 			mode === "builtin"

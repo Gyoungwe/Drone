@@ -1,6 +1,6 @@
 # Pi 注入约定
 
-> 仓库要求的一部分（T767，负责人 2026-12-03 定）。设计理念见 [AGENTS.md](../AGENTS.md)「设计理念」：除了前端，其他都是扩展包。基线 Pi SDK `1.8.0`。下文「出处」里的 `.md` 都在 `node_modules/@earendil-works/pi-coding-agent/docs/`；`types.d.ts` 指 `dist/core/extensions/types.d.ts`。扩展侧的配置、话题和条目格式见扩展仓 [纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。
+> 仓库要求的一部分（T767，负责人 2026-12-03 定）。设计理念见 [AGENTS.md](../AGENTS.md)「设计理念」：除了前端，其他都是扩展包。基线 Pi SDK `1.9.0`。下文「出处」里的 `.md` 都在 `node_modules/@earendil-works/pi-coding-agent/docs/`；`types.d.ts` 指 `dist/core/extensions/types.d.ts`。扩展侧的配置、话题和条目格式见扩展仓 [纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。
 
 ## 1. 能力地图：扩展、包和 skill 能注入什么
 

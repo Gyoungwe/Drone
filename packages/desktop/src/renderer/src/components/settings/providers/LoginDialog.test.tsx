@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useI18nStore } from "../../../i18n";
+import { loadLanguage, useI18nStore } from "../../../i18n";
 import { useProviderLoginStore } from "../../../stores/provider-login";
 import { LoginDialog } from "./LoginDialog";
 
-beforeEach(() => {
+beforeEach(async () => {
+	await Promise.all([loadLanguage("zh"), loadLanguage("en")]);
 	Object.defineProperty(window, "pi", {
 		configurable: true,
 		value: {

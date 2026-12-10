@@ -27,7 +27,8 @@ const SYNC_TIMEOUT_MS = 12_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 8 * 1024;
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-_]*$/i;
-const LOCAL_CATALOG_ONLY = new Set(["antigravity-acp", "openai-codex", "github-copilot"]);
+const LOCAL_CATALOG_ONLY = new Set(["google-ai-ultra"]);
+const LOCAL_CATALOG_WITHOUT_OVERRIDE = new Set(["antigravity-acp", "openai-codex", "github-copilot"]);
 const DEFAULT_BASE_URLS: Readonly<Record<string, string>> = {
 	openai: "https://api.openai.com/v1",
 	anthropic: "https://api.anthropic.com/v1",
@@ -186,7 +187,10 @@ export async function syncUpstreamProviderModels(
 	const isBuiltin = deps.builtinIds.has(providerId);
 	const defaultBase = Object.hasOwn(DEFAULT_BASE_URLS, providerId) ? DEFAULT_BASE_URLS[providerId] : "";
 	const baseUrl = draftBase || storedBase || defaultBase || "";
-	if (!draftBase && !storedBase && (LOCAL_CATALOG_ONLY.has(providerId) || (isBuiltin && !baseUrl))) {
+	if (
+		LOCAL_CATALOG_ONLY.has(providerId) ||
+		(!draftBase && !storedBase && (LOCAL_CATALOG_WITHOUT_OVERRIDE.has(providerId) || (isBuiltin && !baseUrl)))
+	) {
 		await deps.refreshLocalModels();
 		const total = await deps.getModelCount(providerId);
 		return { synced: total, total };
