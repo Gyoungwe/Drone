@@ -7,7 +7,7 @@ import type { PublicProgressStep } from "../public-timeline";
 import type { RouteHint } from "../route-hint";
 import type { ImageInput, ModelWaitEvent } from "../session";
 import type { SkillInvocationDisplay } from "../skill-invocation";
-import type { SubagentPanelRun } from "../subagent";
+import type { SubagentActivityEvent, SubagentPanelRun, SubagentRunVerdict } from "../subagent";
 import type { TaskView } from "../task-workbench";
 import type { TodoItem } from "../todo";
 import type { ReportedUsage } from "../usage-display";
@@ -56,7 +56,7 @@ export interface SubagentRunUi {
 	/** Observable child activity (not hidden reasoning). */
 	currentAction?: string;
 	currentTool?: string;
-	startedAt?: number;
+	startedAt?: number | string;
 	lastSteerAt?: number;
 	supervisorRequest?: {
 		id: string;
@@ -71,8 +71,18 @@ export interface SubagentRunUi {
 	from?: string;
 	to?: string;
 	round?: number;
-	verdict?: "pass" | "issue" | "blocked";
+	verdict?: SubagentRunVerdict;
+	blockingCount?: number;
 	handoffId?: string;
+	brief?: Record<string, unknown>;
+	reviewFiles?: string[];
+	stepCount?: number;
+	lastActivityAt?: string;
+	durationMs?: number;
+	activity?: SubagentActivityEvent;
+	recentActivities?: SubagentActivityEvent[];
+	summary?: string;
+	artifactPaths?: string[];
 }
 
 /** 单条 UI 消息 */

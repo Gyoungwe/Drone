@@ -10,6 +10,7 @@ import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
+import { ActiveSubagentsPill } from "../conversation/ActiveSubagentsPill";
 import { BiosafetyFallbackBanner, detectBiosafetyFallback } from "../conversation/BiosafetyFallbackBanner";
 import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
@@ -242,6 +243,7 @@ export function ConversationBlock() {
 				<PreparingHint visible={showPreparingHint} />
 				<div className="v2-convo-foot">
 					<SteeringBubble items={pendingMessages} />
+					<ActiveSubagentsPill runs={streaming?.subagentRuns ?? []} />
 					<ResearchComposer submitLabel={t("composer.send")} />
 				</div>
 			</div>
