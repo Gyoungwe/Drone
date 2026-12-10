@@ -9,7 +9,7 @@ import {
 } from "../models/layer.ts";
 import { type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
-import type { RouterConfig } from "./config.ts";
+import { type RouterConfig, residentSkillNames } from "./config.ts";
 import { connectorEntries, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
 import {
 	DIRECTORY_SKILL,
@@ -176,14 +176,14 @@ export async function refreshIndex(
 }
 
 /** The level-0 directory, injected as a skill so it sits in `<available_skills>` with a stable description. */
-function directorySkill(state: RouterState): Skill {
+function directorySkill(state: RouterState, provider?: string): Skill {
 	const indexDir = requireConfig(state).indexDir;
 	const hasProjectEntries = Boolean(state.lastCwd) && state.entries.some((e) => e.scope === "project");
 	const dir = hasProjectEntries && state.lastCwd ? projectIndexDir(indexDir, state.lastCwd) : indexDir;
 	const filePath = directorySkillFile(dir);
 	return {
 		name: DIRECTORY_SKILL,
-		description: directoryDescription(state.entries),
+		description: directoryDescription(state.entries, provider),
 		filePath,
 		baseDir: dirname(filePath),
 		sourceInfo: { path: filePath, source: "drone-harness", scope: "temporary", origin: "top-level" },
@@ -223,6 +223,7 @@ export function visibleSkills(
 		domains?: ReadonlySet<string>;
 		named: ReadonlySet<string>;
 	},
+	provider?: string,
 ): Skill[] {
 	const unlocked = keep.unlocked ?? new Set<string>();
 	const prioritized: Skill[] = [];
@@ -235,7 +236,7 @@ export function visibleSkills(
 			secondary.push(compactSkill(skill));
 		}
 	}
-	const dir = directorySkill(state);
+	const dir = directorySkill(state, provider);
 	const result: Skill[] = [dir];
 	let usedTokens = estimateTokens(`${dir.name}: ${dir.description}`);
 	for (const skill of [...prioritized, ...secondary]) {
@@ -245,6 +246,19 @@ export function visibleSkills(
 		usedTokens += cost;
 	}
 	return result;
+}
+
+export function visibleSkillsForTurn(
+	skills: readonly Skill[],
+	state: RouterState,
+	keep: { unlocked: ReadonlySet<string>; domains: ReadonlySet<string>; named: ReadonlySet<string> },
+	provider?: string,
+): Skill[] {
+	const resident = new Set([
+		...residentSkillNames(skills.map((skill) => skill.name)),
+		...pinnedSkillNames(state),
+	]);
+	return visibleSkills(skills, state, { ...keep, resident }, provider);
 }
 
 export function formatChange(change: IndexChange | undefined): string {

@@ -267,8 +267,8 @@ describe("bot dispatch routing (P0-4)", () => {
 	});
 });
 
-describe("capability_load query-only tool activation (P1-12)", () => {
-	it("activates matched domain tools via setActiveTools when domains is omitted and only query is provided", () => {
+describe("capability_load query-only skill unlock (T925c)", () => {
+	it("keeps matched domain tools deferred and never calls setActiveTools", () => {
 		const entries: IndexedEntry[] = [
 			classifyEntry(
 				raw({
@@ -316,14 +316,14 @@ describe("capability_load query-only tool activation (P1-12)", () => {
 
 		const record = expandDomains(pi, entries, [], "capability_load", { query: "deseq2" });
 		expect(record.domains).toEqual(["single-cell-omics"]);
-		expect(record.activated).toEqual(["analysis_run", "omics_fetch"]);
-		expect(setActiveTools).toHaveBeenCalledWith(["read", "analysis_run", "omics_fetch"]);
+		expect(record.activated).toEqual([]);
+		expect(setActiveTools).not.toHaveBeenCalled();
 
 		setActiveTools.mockClear();
 		const toolHit = expandDomains(pi, entries, [], "capability_load", { query: "pubmed" });
 		expect(toolHit.domains).toEqual(["literature-web"]);
-		expect(toolHit.activated).toEqual(["pubmed_search"]);
-		expect(setActiveTools).toHaveBeenCalledWith(["read", "pubmed_search"]);
+		expect(toolHit.activated).toEqual([]);
+		expect(setActiveTools).not.toHaveBeenCalled();
 
 		setActiveTools.mockClear();
 		const miss = expandDomains(pi, entries, [], "capability_load", { query: "zzzz-unmatched-topic" });

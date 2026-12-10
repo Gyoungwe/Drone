@@ -7,9 +7,10 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
+import { autoUnlockRoute } from "./auto-unlock.ts";
 import { AVAILABLE_BOT_ROUTES, botDispatchSuggestion, domainToBotRoute } from "./bot-dispatch.ts";
 import { diagnosticLines } from "./classify.ts";
-import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
+import { type RouterOptions, resolveRouterConfig } from "./config.ts";
 import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
@@ -33,11 +34,10 @@ import {
 	createRouterState,
 	formatChange,
 	newDiagnostics,
-	pinnedSkillNames,
 	type RouterState,
 	refreshIndex,
 	requireConfig,
-	visibleSkills,
+	visibleSkillsForTurn,
 } from "./router.ts";
 import { directorySkillRoot } from "./store.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
@@ -243,11 +243,12 @@ async function routeTurn(
 function buildPreTurnMessage(
 	turn: TurnRoute,
 	recall: Awaited<ReturnType<typeof runPreTurnRecall>> | undefined,
+	provider?: string,
 ): BeforeAgentStartEventResult | undefined {
 	if (!turn.hint && !recall?.contextBlock) return undefined;
 	const parts: string[] = [];
 	if (turn.hint) {
-		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
+		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded, provider);
 		const confidence =
 			typeof turn.hint.details.confidence === "number" ? turn.hint.details.confidence : undefined;
 		const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence);
@@ -279,6 +280,7 @@ async function beforeAgentStart(
 	event: BeforeAgentStartEvent,
 	ctx: ExtensionContext,
 ): Promise<BeforeAgentStartEventResult | undefined> {
+	ctx.ui?.setStatus?.("drone-capability", undefined);
 	const options = event.systemPromptOptions;
 	const loaded = resolveLiveSkills(
 		options.skills ?? [],
@@ -301,17 +303,27 @@ async function beforeAgentStart(
 					),
 				])
 			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
+	if (event.messageType === "user") {
+		autoUnlockRoute(
+			pi,
+			ctx,
+			state.entries,
+			ctx.sessionManager.getBranch(),
+			turn.hint,
+			prepareRoutePrompt(splitPrompt(event.prompt).text, branch).text,
+		);
+	}
 	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
 	const recallEntry = buildContextRecallEntry(recall);
 	if (recallEntry) pi.appendEntry(CONTEXT_RECALL_ENTRY_TYPE, recallEntry);
 	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
-	options.skills = visibleSkills(loaded, state, {
-		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
-		unlocked,
-		domains: expanded,
-		named: turn.namedNames,
-	});
-	return buildPreTurnMessage(turn, recall);
+	options.skills = visibleSkillsForTurn(
+		loaded,
+		state,
+		{ unlocked, domains: expanded, named: turn.namedNames },
+		ctx.model?.provider,
+	);
+	return buildPreTurnMessage(turn, recall, ctx.model?.provider);
 }
 
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */
