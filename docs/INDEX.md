@@ -7,7 +7,7 @@
 ## 1. 当前版本与架构基线
 
 - **版本**：`v0.39.0`（历史发版说明见 `docs/releases/`）
-- **Pi SDK 基线**：`@earendil-works/pi-coding-agent` `1.8.0`（原生 `tool_search`、Pi-native MCP）
+- **Pi SDK 基线**：`@earendil-works/pi-coding-agent` `1.9.0`（原生 `tool_search`、Pi-native MCP）
 - **不隔离原生 Pi**：与 Pi CLI 共用 `~/.pi/agent`；Drone 私有状态只放 `~/.pi/agent/drone/`；开发态数据隔离到 `~/.pi/agent-dev/`（见 `packages/desktop/src/main/dev-agent-dir.ts`）
 - **核心理念**：**除了前端，其他都是扩展包。** 领域能力以纯 Pi extension 形式发布于 `Gyoungwe/drone-pi-extensions`，经 `packages/desktop/extension-packages/extensions.lock.json` 锁版并随 App 内置、同进程运行；科研编排与路由由 `packages/harness`（`@gyoungwe/drone-harness`）承担；宿主只保留界面、跨会话进程管理、装载控制、项目信任、系统凭据保管（`safeStorage`）与桌面壳能力。完整约定见 [PI-INJECTION.md](PI-INJECTION.md)。
 
@@ -61,7 +61,7 @@ V1 界面与托管 UI 插件已彻底退役，当前统一使用 **Quiet Monochr
 ## 5. 核心文档导航
 
 ### 架构、红线与协作
-- [PI-INJECTION.md](PI-INJECTION.md) — Pi 1.8.0 注入约定与四条原生通道（`details`、`appendEntry`、`ctx.ui`、`pi.events`）
+- [PI-INJECTION.md](PI-INJECTION.md) — Pi 1.9.0 注入约定与四条原生通道（`details`、`appendEntry`、`ctx.ui`、`pi.events`）
 - [PITFALLS.md](PITFALLS.md) — 当前高频坑点与索引（历史分卷见 `docs/pitfalls/`）
 - [glue-retirement-plan.md](glue-retirement-plan.md) — 旧胶水代码退役计划（已归档）
 - [extension-hooks.md](extension-hooks.md) — 扩展生命周期 hook 与宿主事件约定

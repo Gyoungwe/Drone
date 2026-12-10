@@ -1,6 +1,7 @@
 import type { ProviderInfo } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { useT } from "../../i18n";
+import { providerDisplayName, providerLoginLabel } from "../../i18n/provider-labels";
 import { useProviderLoginStore } from "../../stores/provider-login";
 import { checkProvider, useSettingsStore } from "../../stores/settings";
 import { FilterPillGroup, StatusChip, V2Button } from "../primitives";
@@ -36,10 +37,15 @@ export function ProviderAuthCard({
 	const title = isOAuth
 		? t("settings.v2.providers.oauthSectionTitle")
 		: t("settings.v2.providers.cloudAuthSectionTitle");
-	const hint =
-		provider.oauth?.loginLabel ??
-		(isOAuth ? t("settings.v2.providers.oauthHint") : t("settings.v2.providers.cloudAuthHint"));
+	const hint = provider.oauth
+		? providerLoginLabel(provider.id, provider.oauth.loginLabel, t)
+		: t("settings.v2.providers.cloudAuthHint");
+	const ultraConnectedLabel =
+		provider.id === "google-ai-ultra" && provider.configured
+			? t("settings.v2.providers.googleAiUltraConnected")
+			: undefined;
 	const badgeText =
+		ultraConnectedLabel ??
 		provider.authLabel ??
 		(provider.configured ? t("settings.v2.providers.signedIn") : t("settings.v2.providers.notSignedIn"));
 	const actionLabel = provider.configured
@@ -84,23 +90,26 @@ export function OAuthQuickBar({
 				mode="multi"
 				className="v2-prov-quick-list"
 				ariaLabel={t("settings.v2.providers.quickOAuthLabel")}
-				items={providers.map((provider) => ({
-					id: provider.id,
-					active: false,
-					title: t("settings.v2.providers.quickLoginAria", { name: provider.name }),
-					label: (
-						<span className="inline-flex items-center gap-1" data-testid={`v2-oauth-quick-${provider.id}`}>
-							<span className="v2-prov-quick-icon" aria-hidden="true">
-								<ProviderVendorIcon
-									providerId={provider.id}
-									name={provider.name}
-									baseUrl={provider.baseUrl}
-								/>
+				items={providers.map((provider) => {
+					const name = providerDisplayName(provider.id, provider.name, t);
+					return {
+						id: provider.id,
+						active: false,
+						title: t("settings.v2.providers.quickLoginAria", { name }),
+						label: (
+							<span className="inline-flex items-center gap-1" data-testid={`v2-oauth-quick-${provider.id}`}>
+								<span className="v2-prov-quick-icon" aria-hidden="true">
+									<ProviderVendorIcon
+										providerId={provider.id}
+										name={provider.name}
+										baseUrl={provider.baseUrl}
+									/>
+								</span>
+								<span>{name}</span>
 							</span>
-							<span>{provider.name}</span>
-						</span>
-					),
-				}))}
+						),
+					};
+				})}
 				onToggle={(id) => {
 					const found = providers.find((p) => p.id === id);
 					if (found) onLogin(found);

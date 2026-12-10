@@ -1,8 +1,8 @@
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js
-index f3f5bc6..47ade8a 100644
+index d4099b8..600177c 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js
-@@ -1624,19 +1624,20 @@ export class DefaultPackageManager {
+@@ -1628,19 +1628,20 @@ export class DefaultPackageManager {
      getGitDependencyInstallArgs() {
          switch (this.getPackageManagerName()) {
              case "bun":
@@ -26,7 +26,7 @@ index f3f5bc6..47ade8a 100644
          }
      }
      runNpmCommandSync(args) {
-@@ -1652,7 +1653,7 @@ export class DefaultPackageManager {
+@@ -1656,7 +1657,7 @@ export class DefaultPackageManager {
          // equivalent bun/pnpm settings) so package managers do not install or solve host-provided
          // @earendil-works/pi-* peers. Stale auto-installed pi peers can otherwise block updates.
          if (packageManagerName === "bun") {
@@ -35,7 +35,7 @@ index f3f5bc6..47ade8a 100644
          }
          if (packageManagerName === "pnpm") {
              return [
-@@ -1660,13 +1661,14 @@ export class DefaultPackageManager {
+@@ -1664,13 +1665,14 @@ export class DefaultPackageManager {
                  ...specs,
                  "--prefix",
                  installRoot,
@@ -51,7 +51,7 @@ index f3f5bc6..47ade8a 100644
      }
      async installNpm(source, scope, temporary) {
          const installRoot = this.getNpmInstallRoot(scope, temporary);
-@@ -1682,10 +1684,10 @@ export class DefaultPackageManager {
+@@ -1686,10 +1688,10 @@ export class DefaultPackageManager {
          const installRoot = realpathSync(root);
          const packageManagerName = this.getPackageManagerName();
          if (packageManagerName === "bun") {
@@ -65,7 +65,7 @@ index f3f5bc6..47ade8a 100644
              args.push("--legacy-peer-deps", "--no-audit", "--no-fund");
          }
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts
-index a8230b4..8cfe111 100644
+index a8230b4..8d5912f 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts
 @@ -92,6 +92,8 @@ export interface DefaultResourceLoaderOptions {
@@ -78,7 +78,7 @@ index a8230b4..8cfe111 100644
      skillsOverride?: (base: {
          skills: Skill[];
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
-index 379db9e..15f9709 100644
+index 379db9e..468a5d3 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
 @@ -228,6 +228,7 @@ export class DefaultResourceLoader {
@@ -106,7 +106,7 @@ index 379db9e..15f9709 100644
          mergeExtensionWarnings(extensionsResult, [...installWarnings, ...packageWarnings]);
          if (!options.includeInlineFactories) {
              return extensionsResult;
-@@ -548,7 +550,32 @@ export class DefaultResourceLoader {
+@@ -548,7 +550,34 @@ export class DefaultResourceLoader {
      /** Load extension paths: files from disk and `builtin:<name>` paths from the built-in extensions. */
      async loadExtensionPaths(paths, runtime) {
          const isBuiltinPath = (path) => path.startsWith(BUILTIN_PATH_PREFIX);
@@ -119,7 +119,8 @@ index 379db9e..15f9709 100644
 +                const selected = await this.extensionFactoryForPath?.(path);
 +                if (typeof selected === "function") proxies.push({ path, factory: selected });
 +                else nativePaths.set(selected ?? path, path);
-+            } catch (error) {
++            }
++            catch (error) {
 +                errors.push({ path, error: error instanceof Error ? error.message : String(error) });
 +            }
 +        }
@@ -130,10 +131,11 @@ index 379db9e..15f9709 100644
 +        }
 +        for (const error of result.errors) error.path = nativePaths.get(error.path) ?? error.path;
 +        result.errors.push(...errors);
-+        for (const {path, factory} of proxies) {
++        for (const { path, factory } of proxies) {
 +            try {
 +                result.extensions.push(await loadExtensionFromFactory(factory, this.cwd, this.eventBus, result.runtime, path));
-+            } catch (error) {
++            }
++            catch (error) {
 +                result.errors.push({ path, error: error instanceof Error ? error.message : String(error) });
 +            }
 +        }
