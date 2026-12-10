@@ -14,7 +14,7 @@ export interface ExpandedRecord {
 	action?: ExpandAction;
 	domains: string[];
 	skills?: string[];
-	via: "capability_load" | "named";
+	via: "auto" | "capability_load" | "named";
 	activated: string[];
 }
 
@@ -66,7 +66,7 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
  * Rank candidate skills by BM25-weighted term relevance over name, description/brief and domain,
  * returning at most `clampMaxSkills(maxSkills)` (hard cap 3) skills.
  */
-function rankSkills(
+export function rankSkills(
 	entries: readonly IndexedEntry[],
 	options: { domains?: readonly string[]; query?: string; maxSkills?: number },
 ): IndexedEntry[] {
@@ -224,10 +224,7 @@ function inferQueryDomains(
 	return [...inferred];
 }
 
-/**
- * Activates the domains' tools and unlocks at most Top 2-3 matching skills (hard cap 3) on the branch.
- * Permission checks stay in `tool_call`; activation only makes a tool visible.
- */
+/** Unlocks at most Top 2-3 matching skills (hard cap 3) on the branch; tools stay deferred. */
 export function expandDomains(
 	pi: ExtensionAPI,
 	entries: readonly IndexedEntry[],
@@ -248,20 +245,6 @@ export function expandDomains(
 			wanted.add(domain);
 		}
 	}
-	const active = pi.getActiveTools();
-	const tools = wanted.size
-		? entries
-				.filter((entry) => wanted.has(entry.domain) && entry.kind !== "skill")
-				.flatMap((entry) => entry.tools)
-		: [];
-	const known = new Set(
-		pi
-			.getAllTools()
-			.filter((tool) => tool.exposure !== "hidden")
-			.map((tool) => tool.name),
-	);
-	const activated = [...new Set(tools)].filter((name) => known.has(name) && !active.includes(name));
-	if (activated.length) pi.setActiveTools([...active, ...activated]);
 	const selectedSkills = options.explicitSkills?.length
 		? [...new Set(options.explicitSkills)]
 		: rankedSkills.map((entry) => entry.name);
@@ -271,7 +254,7 @@ export function expandDomains(
 		domains: [...wanted],
 		skills: selectedSkills,
 		via,
-		activated,
+		activated: [],
 	};
 	pi.appendEntry(EXPANDED_ENTRY, record);
 	return record;

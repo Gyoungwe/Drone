@@ -73,12 +73,12 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"data-compute": {
 		strong:
-			/\bnextflow\b|nf-core|snakemake|计算资源|\bgpu\b|\bslurm\b|集群作业|hpc|数据探索|探索性.{0,4}分析|exploratory data|数据清洗|data cleaning|polars|dask/i,
+			/\bnextflow\b|nf-core|snakemake|计算资源|\bgpu\b|\bslurm\b|集群作业|hpc|\bssh\b|远程主机|远程计算|远程运行|服务器|集群|\bdell\b|数据探索|探索性.{0,4}分析|exploratory data|数据清洗|data cleaning|polars|dask/i,
 		weak: /管线|pipeline|workflow|数据整理|dataframe|pandas|csv|表格|spreadsheet|算力|compute/i,
 	},
 	"figures-presentation": {
 		strong:
-			/科研绘图|论文配图|多面板图|火山图|volcano plot|示意图|流程图|schematic|flow.?chart|graphical abstract|图形摘要|幻灯片|\bppt\b|powerpoint|slides?\b|海报|poster|publication.ready (?:plot|figure)/i,
+			/科研绘图|论文配图|多面板图|火山图|volcano plot|示意图|流程图|schematic|flow.?chart|graphical abstract|图形摘要|图(?:有点|太)?(?:丑|难看|乱|挤)|配色|字体|排版|重绘图|美化|改好看|出图|改图|幻灯片|\bppt\b|powerpoint|slides?\b|海报|poster|publication.ready (?:plot|figure)/i,
 		weak: /画图|绘图|图表|plot|chart|figure|可视化|visuali[sz]|热图|heatmap|matplotlib|ggplot|seaborn/i,
 	},
 	"literature-web": {
@@ -113,7 +113,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	"external-apps": {
 		strong:
 			/\bmcp\b|连接器|connector|浏览器|\bbrowser\b|playwright|puppeteer|selenium|github|gitlab|slack|notion|google drive|飞书|钉钉/i,
-		weak: /插件|plugin|外部应用|外部服务|integration|\bssh\b|远程主机|服务器/i,
+		weak: /插件|plugin|外部应用|外部服务|integration/i,
 	},
 };
 
@@ -127,6 +127,17 @@ export const DOMAINS: readonly DomainDefinition[] = DOMAIN_TABLE.map((domain) =>
 export const OTHER_DOMAIN: DomainDefinition = { id: "other", name: "其他", strong: /$^/ };
 
 export const DOMAIN_IDS: ReadonlySet<string> = new Set([...DOMAINS, OTHER_DOMAIN].map((domain) => domain.id));
+
+const META_CONVERSATION_PATTERNS = [
+	/^(?:我们的?(?:研究)?(?:目的|目标|任务目标)是什么|(?:下一步|接下来)(?:应该)?做什么|你总结一下|总结一下|忘记更新\s*(?:task|任务)(?:了)?(?:是么|是吗|了吗))[？?。！!]?$/iu,
+	/^.{1,32}?(?:是什么|是什麼|是什么意思|是什麼意思|什么意思|啥意思|是啥)[？?。]?$/iu,
+];
+
+/** Process meta dialogue and generic definition questions should not open an unrelated research domain. */
+export function isMetaConversation(text: string): boolean {
+	const prompt = text.trim();
+	return META_CONVERSATION_PATTERNS.some((pattern) => pattern.test(prompt));
+}
 
 export function domainById(id: string): DomainDefinition | undefined {
 	return id === OTHER_DOMAIN.id ? OTHER_DOMAIN : DOMAINS.find((domain) => domain.id === id);

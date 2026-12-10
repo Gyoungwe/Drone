@@ -7,9 +7,10 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
+import { autoUnlockRoute } from "./auto-unlock.ts";
 import { AVAILABLE_BOT_ROUTES, botDispatchSuggestion, domainToBotRoute } from "./bot-dispatch.ts";
 import { diagnosticLines } from "./classify.ts";
-import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
+import { type RouterOptions, resolveRouterConfig } from "./config.ts";
 import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
@@ -28,26 +29,37 @@ import {
 	resolveDecisionEngine,
 } from "./recall-telemetry.ts";
 import { hintText } from "./render.ts";
+import { isClearlyUnrelatedText, prepareRoutePrompt } from "./route-carry.ts";
 import {
 	createRouterState,
 	formatChange,
 	newDiagnostics,
-	pinnedSkillNames,
 	type RouterState,
 	refreshIndex,
 	requireConfig,
-	visibleSkills,
+	visibleSkillsForTurn,
 } from "./router.ts";
 import { directorySkillRoot } from "./store.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
 export const HINT_MESSAGE = "drone-route-hint";
-/** E1 default: rule hints at or above the threshold are injected; below it Jev is asked (with the user's key). */
+/** Default Jev confidence floor; strong rules route directly and weak rules participate in Jev fusion. */
 export const HINT_THRESHOLD = DEFAULT_JEV_THRESHOLD;
 
 interface TurnRoute {
 	namedNames: Set<string>;
 	hint?: { domains: string[]; expanded: boolean; details: Record<string, unknown> };
+	dispatchTraceId?: string;
+	suggestedBot?: string;
+}
+
+interface RoutingHint {
+	domains: string[];
+	source: "rule" | "jev" | "carry" | "named";
+	confidence?: number;
+	engine?: string;
+	category?: string;
+	carried?: boolean;
 	dispatchTraceId?: string;
 	suggestedBot?: string;
 }
@@ -87,14 +99,119 @@ async function jevHint(
 		confidence: answer.confidence,
 		belowThreshold: answer.belowThreshold,
 	});
-	if (answer.belowThreshold) return undefined;
 	return {
 		domains,
 		confidence: answer.confidence,
+		belowThreshold: answer.belowThreshold,
 		engine,
 		dispatchTraceId,
 		suggestedBot: route !== "none" ? route : undefined,
 	};
+}
+
+function ruleRoute(rule: NonNullable<ReturnType<typeof ruleHint>>): RoutingHint {
+	return {
+		domains: rule.domains,
+		source: "rule",
+		confidence: rule.confidence,
+		...(rule.category ? { category: rule.category } : {}),
+	};
+}
+
+function weakRuleRoute(
+	rule: NonNullable<ReturnType<typeof ruleHint>>,
+	jev: Awaited<ReturnType<typeof jevHint>>,
+): RoutingHint | undefined {
+	if (!jev) return rule.domains.length === 1 ? ruleRoute(rule) : undefined;
+	const domain = jev.domains[0];
+	if (domain && rule.domains.includes(domain) && jev.confidence >= 0.45) return { ...jev, source: "jev" };
+	if ((!domain || !rule.domains.includes(domain)) && jev.confidence >= 0.7) return { ...jev, source: "jev" };
+	return rule.domains.length === 1 ? ruleRoute(rule) : undefined;
+}
+
+function carryRoute(domains: readonly string[]): RoutingHint {
+	return { domains: [...domains], source: "carry", carried: true };
+}
+
+function routeDetails(
+	hint: RoutingHint,
+	explicitCapabilityRequest: boolean,
+	namedNames: readonly string[] = [],
+): Record<string, unknown> {
+	return {
+		v: 1,
+		domains: hint.domains,
+		source: hint.source,
+		...(hint.engine ? { engine: hint.engine } : {}),
+		...(hint.confidence !== undefined ? { confidence: hint.confidence } : {}),
+		...(hint.category ? { category: hint.category } : {}),
+		...(hint.carried ? { carried: true } : {}),
+		named: [...namedNames],
+		...(explicitCapabilityRequest ? { explicitCapabilityRequest: true } : {}),
+	};
+}
+
+function hintTurn(
+	turnNamedNames: Set<string>,
+	hint: RoutingHint,
+	explicitCapabilityRequest: boolean,
+	expanded = false,
+	skillNames: readonly string[] = [],
+): TurnRoute {
+	return {
+		namedNames: turnNamedNames,
+		hint: {
+			domains: hint.domains,
+			expanded,
+			details: routeDetails(hint, explicitCapabilityRequest, skillNames),
+		},
+		...(hint.dispatchTraceId ? { dispatchTraceId: hint.dispatchTraceId } : {}),
+		...(hint.suggestedBot ? { suggestedBot: hint.suggestedBot } : {}),
+	};
+}
+
+function namedSkillRoute(
+	pi: ExtensionAPI,
+	state: RouterState,
+	expanded: Set<string>,
+	namedNames: Set<string>,
+	named: readonly ReturnType<typeof namedSkills>[number][],
+	explicitCapabilityRequest: boolean,
+): TurnRoute {
+	const domains = [...new Set(named.map((entry) => entry.domain))];
+	const fresh = domains.filter((id) => !expanded.has(id));
+	if (fresh.length) expandDomains(pi, state.entries, fresh, "named", { explicitSkills: [...namedNames] });
+	for (const id of fresh) expanded.add(id);
+	return hintTurn(
+		namedNames,
+		{
+			domains,
+			source: "named",
+			confidence: 1,
+		},
+		explicitCapabilityRequest,
+		true,
+		[...namedNames],
+	);
+}
+
+function resolveRoutingHint(
+	rule: ReturnType<typeof ruleHint>,
+	jev: Awaited<ReturnType<typeof jevHint>>,
+	prepared: ReturnType<typeof prepareRoutePrompt>,
+	text: string,
+): RoutingHint | undefined {
+	const chosen =
+		rule?.strength === "weak"
+			? weakRuleRoute(rule, jev)
+			: jev && !jev.belowThreshold
+				? { ...jev, source: "jev" as const }
+				: undefined;
+	return (
+		chosen ??
+		(prepared.domains.length && !isClearlyUnrelatedText(text) ? carryRoute(prepared.domains) : undefined) ??
+		(prepared.explicitCapabilityRequest ? { domains: [], source: "carry", carried: false } : undefined)
+	);
 }
 
 /** D4 rule hint (with the Jev fallback) and D7 named-skill expansion for one user turn. */
@@ -106,56 +223,32 @@ async function routeTurn(
 	expanded: Set<string>,
 	branch: readonly unknown[],
 ): Promise<TurnRoute> {
+	const prepared = prepareRoutePrompt(splitPrompt(prompt).text, branch);
 	const named = namedSkills(prompt, state.entries);
 	const namedNames = new Set(named.map((entry) => entry.name));
-	if (named.length) {
-		const domains = [...new Set(named.map((entry) => entry.domain))];
-		const fresh = domains.filter((id) => !expanded.has(id));
-		if (fresh.length) expandDomains(pi, state.entries, fresh, "named", { explicitSkills: [...namedNames] });
-		for (const id of fresh) expanded.add(id);
-		const details = { v: 1, domains, source: "named", confidence: 1, named: [...namedNames] };
-		return { namedNames, hint: { domains, expanded: true, details } };
-	}
-	const text = splitPrompt(prompt).text;
+	if (named.length)
+		return namedSkillRoute(pi, state, expanded, namedNames, named, prepared.explicitCapabilityRequest);
+	const text = prepared.text;
+	if (prepared.continuation || !text)
+		return hintTurn(namedNames, carryRoute(prepared.domains), prepared.explicitCapabilityRequest);
 	const rule = ruleHint(text);
+	if (rule?.strength === "strong" || rule?.strength === "meta")
+		return hintTurn(namedNames, ruleRoute(rule), prepared.explicitCapabilityRequest);
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
-	const hint =
-		rule && rule.confidence >= settings.threshold
-			? {
-					...rule,
-					source: "rule" as const,
-					engine: undefined,
-					dispatchTraceId: undefined,
-					suggestedBot: undefined,
-				}
-			: await jevHint(pi, ctx, settings, text, previousUserIntent(branch)).then((jev) =>
-					jev ? { ...jev, source: "jev" as const } : undefined,
-				);
-	if (!hint) return { namedNames };
-	const details = {
-		v: 1,
-		domains: hint.domains,
-		source: hint.source,
-		...(hint.engine ? { engine: hint.engine } : {}),
-		confidence: hint.confidence,
-		named: [],
-	};
-	return {
-		namedNames,
-		hint: { domains: hint.domains, expanded: false, details },
-		...(hint.dispatchTraceId ? { dispatchTraceId: hint.dispatchTraceId } : {}),
-		...(hint.suggestedBot ? { suggestedBot: hint.suggestedBot } : {}),
-	};
+	const jev = await jevHint(pi, ctx, settings, text, previousUserIntent(branch));
+	const hint = resolveRoutingHint(rule, jev, prepared, text);
+	return hint ? hintTurn(namedNames, hint, prepared.explicitCapabilityRequest) : { namedNames };
 }
 
 function buildPreTurnMessage(
 	turn: TurnRoute,
 	recall: Awaited<ReturnType<typeof runPreTurnRecall>> | undefined,
+	provider?: string,
 ): BeforeAgentStartEventResult | undefined {
 	if (!turn.hint && !recall?.contextBlock) return undefined;
 	const parts: string[] = [];
 	if (turn.hint) {
-		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
+		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded, provider);
 		const confidence =
 			typeof turn.hint.details.confidence === "number" ? turn.hint.details.confidence : undefined;
 		const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence);
@@ -187,6 +280,7 @@ async function beforeAgentStart(
 	event: BeforeAgentStartEvent,
 	ctx: ExtensionContext,
 ): Promise<BeforeAgentStartEventResult | undefined> {
+	ctx.ui?.setStatus?.("drone-capability", undefined);
 	const options = event.systemPromptOptions;
 	const loaded = resolveLiveSkills(
 		options.skills ?? [],
@@ -209,17 +303,27 @@ async function beforeAgentStart(
 					),
 				])
 			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
+	if (event.messageType === "user") {
+		autoUnlockRoute(
+			pi,
+			ctx,
+			state.entries,
+			ctx.sessionManager.getBranch(),
+			turn.hint,
+			prepareRoutePrompt(splitPrompt(event.prompt).text, branch).text,
+		);
+	}
 	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
 	const recallEntry = buildContextRecallEntry(recall);
 	if (recallEntry) pi.appendEntry(CONTEXT_RECALL_ENTRY_TYPE, recallEntry);
 	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
-	options.skills = visibleSkills(loaded, state, {
-		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
-		unlocked,
-		domains: expanded,
-		named: turn.namedNames,
-	});
-	return buildPreTurnMessage(turn, recall);
+	options.skills = visibleSkillsForTurn(
+		loaded,
+		state,
+		{ unlocked, domains: expanded, named: turn.namedNames },
+		ctx.model?.provider,
+	);
+	return buildPreTurnMessage(turn, recall, ctx.model?.provider);
 }
 
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */
