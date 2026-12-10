@@ -1111,6 +1111,9 @@
 	.v2-subrun-route {
 		max-inline-size: 94px;
 	}
+	.v2-subrun-summary {
+		flex-basis: 0;
+	}
 	.v2-subrun-row {
 		gap: 5px;
 		flex-wrap: wrap;
