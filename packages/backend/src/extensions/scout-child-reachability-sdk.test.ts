@@ -80,7 +80,7 @@ async function openAssembledChildSession(opts: {
 	const bundled = readBundledExtensions([EXT_MODULES, WORKSPACE_MODULES]);
 	const declaredTools = readAgentTools(opts.botFile);
 	const mcpServers = await resolveChildMcpServers(
-		{ botId: opts.botId, cwd, mcpServers: opts.requestedMcpServers },
+		{ botId: opts.botId, canonicalCwd: cwd, mcpServers: opts.requestedMcpServers },
 		{ projectTrusted: true },
 	);
 	const sessionTools = resolveChildSessionTools({

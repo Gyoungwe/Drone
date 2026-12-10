@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 
@@ -196,10 +196,11 @@ export async function checkReviewViaPiBots(
 		return hostVerifierPresent;
 	};
 	for (const filePath of analysisPaths) {
-		const query = await queryPiBotsReview(events, filePath);
+		const canonicalFilePath = await realpath(filePath);
+		const query = await queryPiBotsReview(events, canonicalFilePath);
 		if (!query.claimed) return { ok: true };
 		for (const res of query.values) {
-			const checked = await validateQueryReply(events, filePath, res, getHostVerifierPresent);
+			const checked = await validateQueryReply(events, canonicalFilePath, res, getHostVerifierPresent);
 			if (!checked.ok) return checked;
 			if (checked.unsigned) unsignedReview = true;
 			reviewed[filePath] = { independent: checked.independent === true };

@@ -82,10 +82,13 @@ function parsePiCoreAskPayload(raw: unknown): ValidPiCoreAskPayload | undefined 
 }
 
 function isAskSessionAllowed(payload: ValidPiCoreAskPayload, options: AnswerPiCoreAskOptions): boolean {
+	const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
+	const bound = options.askGate.boundSessionId?.() || undefined;
+	if (options.allowChildSession === true) {
+		return Boolean(sessionId && (sessionId === bound || options.childContext?.(sessionId)));
+	}
 	if (!options.askGate.boundSessionId) return true;
-	const bound = options.askGate.boundSessionId();
-	if (!bound) return false;
-	return options.allowChildSession === true || payload.sessionId === bound;
+	return Boolean(bound && sessionId === bound);
 }
 
 function createAskReply(payload: ValidPiCoreAskPayload) {
@@ -210,11 +213,11 @@ function remotePolicySessionMatches(
 	options: AnswerLabToolsRemotePolicyOptions,
 ): boolean {
 	const expected = options.expectedSessionId?.();
-	return (
-		options.allowChildSession === true ||
-		!expected ||
-		(typeof payload.sessionId === "string" && payload.sessionId === expected)
-	);
+	const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
+	if (options.allowChildSession === true) {
+		return Boolean(sessionId && (sessionId === expected || options.childContext?.(sessionId)));
+	}
+	return !expected || sessionId === expected;
 }
 
 function isValidRemotePolicyRequest(payload: ValidRemotePolicyPayload): boolean {

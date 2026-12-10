@@ -35,7 +35,7 @@ import {
 	resolveChildSessionTools,
 } from "./child-mcp";
 import { createChildPermissionModeResolver, summarizeChildTask } from "./child-permission-context";
-import { createChildSettingsManager } from "./child-settings";
+import { type ChildProjectTrust, createChildSettingsManager } from "./child-settings";
 
 export interface SubagentUsage {
 	input: number;
@@ -133,7 +133,7 @@ export interface SpawnBotChildDeps {
 	readonly traces?: SessionTraces;
 	readonly parentMode?: (parentSessionId: string) => PermissionMode;
 	readonly parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
-	readonly projectTrusted: boolean;
+	readonly projectTrust: ChildProjectTrust;
 	readonly agentDir?: string;
 }
 
@@ -242,23 +242,28 @@ export async function spawnBotChildSession(
 	req: SpawnBotChildRequest,
 ): Promise<BotChildSessionHandle> {
 	const agentDir = deps.agentDir ?? getAgentDir();
+	const canonicalCwd = deps.projectTrust.cwd;
+	const projectTrusted = deps.projectTrust.trusted;
 	const runtime = await deps.getModelRuntime();
 	const overrideModel = await deps.getSubagentModel(req.botName ?? req.botId);
 	const requestedModel = overrideModel?.trim() || req.model?.trim() || undefined;
 	const fallbackModel = req.parentSessionId ? deps.parentModel?.(req.parentSessionId) : undefined;
 	const model = await resolveModel(runtime, requestedModel, fallbackModel);
-	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(req.cwd));
+	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(canonicalCwd));
 	await mkdir(childDir, { recursive: true });
 
 	const settingsManager = createChildSettingsManager({
 		agentDir,
-		cwd: req.cwd,
-		projectTrusted: deps.projectTrusted,
+		canonicalCwd,
+		projectTrusted,
 	});
-	const effectiveCaps = await resolveChildEffectiveCapabilities(req, deps);
-	const bundled = deps.projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
+	const effectiveCaps = await resolveChildEffectiveCapabilities(
+		{ ...req, canonicalCwd },
+		{ ...(deps.bots ? { bots: deps.bots } : {}), projectTrusted },
+	);
+	const bundled = projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
 	const childExt = childExtensionOptions({
-		cwd: req.cwd,
+		cwd: canonicalCwd,
 		agentDir,
 		settings: settingsManager,
 		botId: req.botId,
@@ -282,7 +287,7 @@ export async function spawnBotChildSession(
 		: undefined;
 	const childPermissionMode = getEffectiveMode;
 	const permission = makePermissionGateExtensions(agentDir, {
-		projectRoot: req.cwd,
+		projectRoot: canonicalCwd,
 		confirm,
 		getMode: getEffectiveMode,
 		irreversibleMode: childPermissionMode,
@@ -300,7 +305,7 @@ export async function spawnBotChildSession(
 	if (deps.extensionHarness?.piCore) {
 		const durable = await loadDurableMemoryBlock({
 			piCore: deps.extensionHarness.piCore,
-			cwd: deps.projectTrusted ? req.cwd : null,
+			cwd: projectTrusted ? canonicalCwd : null,
 			allowedLayers: readableLayersFromAccess(effectiveCaps.memoryAccess),
 			botId: req.botId,
 		});
@@ -308,7 +313,7 @@ export async function spawnBotChildSession(
 	}
 
 	const loader = new DefaultResourceLoader({
-		cwd: req.cwd,
+		cwd: canonicalCwd,
 		agentDir,
 		settingsManager,
 		eventBus: deps.eventBus,
@@ -323,9 +328,9 @@ export async function spawnBotChildSession(
 	await loader.reload();
 
 	const sessionTools = resolveChildSessionTools({ botId: req.botId, tools: req.tools, mcpServers });
-	const sessionManager = SessionManager.create(req.cwd, childDir);
+	const sessionManager = SessionManager.create(canonicalCwd, childDir);
 	const { session } = await createAgentSession({
-		cwd: req.cwd,
+		cwd: canonicalCwd,
 		agentDir,
 		model,
 		modelRuntime: runtime,

@@ -132,7 +132,10 @@ export function createHostEventBus(
 	const childContexts = new ChildPermissionContextRegistry();
 	const parentMode = (sessionId: string): PermissionMode => {
 		const child = childContexts.get(sessionId);
-		return child ? childPermissionMode(child) : (deps.parentMode?.(sessionId) ?? "default");
+		if (child) return childPermissionMode(child);
+		const boundSessionId = bridge?.askGate?.boundSessionId?.();
+		if (!boundSessionId || sessionId !== boundSessionId) return "default";
+		return bridge?.modeRef?.current ?? deps.parentMode?.(boundSessionId) ?? "default";
 	};
 	const childContext = (sessionId: string | undefined) => childContexts.get(sessionId);
 	const forwardMcpStatus = (payload: unknown) => {
@@ -175,11 +178,7 @@ export function createHostEventBus(
 	}
 	answerLabToolsRemotePolicy(bus, {
 		agentDir: getAgentDir(),
-		mode: (sessionId) => {
-			const bound = bridge?.askGate?.boundSessionId?.();
-			if (bound && sessionId === bound) return bridge?.modeRef?.current ?? "default";
-			return parentMode(sessionId ?? "");
-		},
+		mode: (sessionId) => parentMode(sessionId ?? ""),
 		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
 		allowChildSession: true,
 		confirm: bridge?.confirm,

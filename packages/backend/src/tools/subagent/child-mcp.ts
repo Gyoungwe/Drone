@@ -44,7 +44,7 @@ function parseBotMcpServers(sourcePath: string | undefined): string[] {
 export async function resolveChildMcpServers(
 	req: {
 		readonly botId: string;
-		readonly cwd: string;
+		readonly canonicalCwd: string;
 		readonly mcpServers?: readonly string[];
 		readonly sourcePath?: string;
 	},
@@ -60,7 +60,7 @@ export async function resolveChildMcpServers(
 	if (fromPath.length) return fromPath;
 	if (!deps.bots) return [];
 	try {
-		const roster = await deps.bots.readRoster({ cwd: req.cwd, projectTrusted: deps.projectTrusted });
+		const roster = await deps.bots.readRoster({ cwd: req.canonicalCwd, projectTrusted: deps.projectTrusted });
 		const entry = roster.find((item) => item.id === req.botId);
 		if (entry?.mcpServers?.length) return normalizeNames(entry.mcpServers);
 		const fromRosterPath = parseBotMcpServers(entry?.sourcePath);
@@ -87,7 +87,7 @@ export interface ChildEffectiveCapabilities {
 export async function resolveChildEffectiveCapabilities(
 	req: {
 		readonly botId: string;
-		readonly cwd: string;
+		readonly canonicalCwd: string;
 		readonly skills: readonly string[];
 		readonly extensions: readonly string[];
 		readonly mcpServers?: readonly string[];
@@ -102,7 +102,10 @@ export async function resolveChildEffectiveCapabilities(
 	let entry: PiBotsDefinition | undefined;
 	if (deps.bots) {
 		try {
-			const roster = await deps.bots.readRoster({ cwd: req.cwd, projectTrusted: deps.projectTrusted });
+			const roster = await deps.bots.readRoster({
+				cwd: req.canonicalCwd,
+				projectTrusted: deps.projectTrusted,
+			});
 			entry = roster.find((item) => item.id === req.botId);
 		} catch {
 			// 名册不可读时回退到 spawn 请求自带参数

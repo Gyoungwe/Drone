@@ -136,6 +136,7 @@ function attachRemotePolicyGate(agentDir: string, contexts: ChildPermissionConte
 			const context = contexts.get(sessionId);
 			return context ? childPermissionMode(context) : "default";
 		},
+		expectedSessionId: () => gate.getSessionId(),
 		allowChildSession: true,
 		childContext: (sessionId) => contexts.get(sessionId),
 		confirm: (title, message, meta) => gate.confirm(title, message, meta),

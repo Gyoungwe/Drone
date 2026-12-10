@@ -1,3 +1,4 @@
+import { BOT_ID_PATTERN } from "../bots/catalog";
 import { createLogger } from "../log";
 import type { EventBus } from "../session-engine/sdk";
 import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
@@ -5,7 +6,7 @@ import {
 	createChildPermissionModeResolver,
 	summarizeChildTask,
 } from "../tools/subagent/child-permission-context";
-import { resolveChildProjectTrust } from "../tools/subagent/child-settings";
+import { type ChildProjectTrust, resolveChildProjectTrust } from "../tools/subagent/child-settings";
 import { spawnBotChildSession } from "../tools/subagent/runner";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 import type { PiBotsHostDeps } from "./pi-bots-host";
@@ -31,7 +32,8 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			memoryAccess?: { project?: unknown; global?: unknown };
 		};
 	};
-	const botId = typeof raw.botId === "string" ? raw.botId : "bot";
+	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
+	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
 	const depth =
 		typeof runContext.depth === "number" && Number.isInteger(runContext.depth) && runContext.depth >= 1
 			? runContext.depth
@@ -49,7 +51,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	);
 	return {
 		botId,
-		botName: typeof runContext.bot?.name === "string" ? runContext.bot.name : botId,
+		botName: botId,
 		cwd: typeof raw.cwd === "string" ? raw.cwd : deps.cwd,
 		tools: strList(raw.tools),
 		extensions: strList(raw.extensions),
@@ -71,8 +73,9 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 	return bus.on(PI_BOTS_EVENTS.sessionSpawn, (raw) => {
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
 		const parsed = parseSessionSpawnReq(raw, deps);
-		const parentSessionId = parsed.parentSessionId ?? deps.askGate?.boundSessionId?.();
-		const req = { ...parsed, ...(parentSessionId ? { parentSessionId } : {}) };
+		const { req: boundReq, parentSessionId } = bindSpawnParent(parsed, deps);
+		const projectTrust = childProjectTrust(deps, boundReq.cwd);
+		const req = { ...boundReq, cwd: projectTrust.cwd };
 		raw.reply(
 			spawnBotChildSession(
 				{
@@ -86,7 +89,7 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 					traces: deps.traces,
 					parentMode: deps.parentMode,
 					parentModel: deps.parentModel,
-					projectTrusted: childProjectTrust(deps, req.cwd),
+					projectTrust,
 					agentDir: deps.bots.agentDir(),
 				},
 				req,
@@ -102,18 +105,36 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 	});
 }
 
-function childProjectTrust(deps: PiBotsHostDeps, childCwd: string): boolean {
-	try {
-		return resolveChildProjectTrust({
-			parentCwd: deps.cwd,
-			childCwd,
-			parentTrusted: deps.projectTrusted(deps.cwd),
-			isProjectTrusted: deps.projectTrusted,
-		});
-	} catch {
-		// An unavailable parent trust resolver also fails closed for the child session.
-		return false;
-	}
+function bindSpawnParent(
+	parsed: ReturnType<typeof parseSessionSpawnReq>,
+	deps: PiBotsHostDeps,
+): {
+	parentSessionId: string | undefined;
+	req: ReturnType<typeof parseSessionSpawnReq> & { parentSessionId?: string };
+} {
+	const boundSessionId = deps.askGate?.boundSessionId?.() || undefined;
+	const requestedParentId = parsed.parentSessionId;
+	const parentIsRegistered = Boolean(requestedParentId && deps.childContexts?.get(requestedParentId));
+	const parentIsBound = Boolean(requestedParentId && requestedParentId === boundSessionId);
+	const parentIsTrusted = parentIsBound || parentIsRegistered;
+	const parentSessionId = parentIsTrusted ? requestedParentId : boundSessionId;
+	return {
+		parentSessionId,
+		req: {
+			...parsed,
+			parentSessionId,
+			permission: parentIsTrusted ? parsed.permission : "ask",
+			parentHasUser: parentIsTrusted && parsed.parentHasUser,
+		},
+	};
+}
+
+function childProjectTrust(deps: PiBotsHostDeps, childCwd: string): ChildProjectTrust {
+	return resolveChildProjectTrust({
+		parentCwd: deps.cwd,
+		childCwd,
+		isProjectTrusted: deps.projectTrusted,
+	});
 }
 
 function attachChildContext(

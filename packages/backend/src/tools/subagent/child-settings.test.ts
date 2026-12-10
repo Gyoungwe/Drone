@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PermissionMode } from "@drone/shared";
@@ -74,7 +82,7 @@ function spawnForTest(
 			})) as never,
 			getSubagentModel: vi.fn(async () => undefined),
 			...(parentMode ? { parentMode } : {}),
-			projectTrusted: false,
+			projectTrust: { cwd, trusted: false },
 			agentDir,
 		},
 		{
@@ -107,14 +115,10 @@ describe("child project trust", () => {
 		const childCwd = makeTempDir("drone-child-trust-");
 		const isProjectTrusted = vi.fn(() => false);
 
-		expect(
-			resolveChildProjectTrust({
-				parentCwd,
-				childCwd,
-				parentTrusted: true,
-				isProjectTrusted,
-			}),
-		).toBe(false);
+		expect(resolveChildProjectTrust({ parentCwd, childCwd, isProjectTrusted })).toEqual({
+			cwd: realpathSync(childCwd),
+			trusted: false,
+		});
 		expect(isProjectTrusted).toHaveBeenCalledWith(realpathSync(childCwd));
 	});
 
@@ -124,9 +128,8 @@ describe("child project trust", () => {
 			resolveChildProjectTrust({
 				parentCwd: missingCwd,
 				childCwd: missingCwd,
-				parentTrusted: true,
 				isProjectTrusted: () => true,
-			}),
+			}).trusted,
 		).toBe(false);
 
 		const parentCwd = makeTempDir("drone-parent-trust-throw-");
@@ -135,21 +138,54 @@ describe("child project trust", () => {
 			resolveChildProjectTrust({
 				parentCwd,
 				childCwd,
-				parentTrusted: true,
 				isProjectTrusted: () => {
 					throw new Error("trust lookup unavailable");
 				},
-			}),
+			}).trusted,
 		).toBe(false);
 
 		expect(
 			resolveChildProjectTrust({
 				parentCwd: "relative-parent",
 				childCwd: "../outside",
-				parentTrusted: true,
 				isProjectTrusted: () => true,
-			}),
+			}).trusted,
 		).toBe(false);
+	});
+
+	it("keeps project settings on the checked real path after the cwd symlink is retargeted", () => {
+		const trustedDir = makeTempDir("drone-child-trusted-");
+		const untrustedDir = makeTempDir("drone-child-untrusted-");
+		const linkParent = makeTempDir("drone-child-link-");
+		const linkCwd = join(linkParent, "linkCwd");
+		const agentDir = makeTempDir("drone-child-settings-agent-");
+		const writeProjectSetting = (cwd: string, dir: string) => {
+			mkdirSync(join(cwd, ".pi"), { recursive: true });
+			writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ "pi-knowledge": { dir } }));
+		};
+		writeProjectSetting(trustedDir, "/trusted/vault");
+		writeProjectSetting(untrustedDir, "/untrusted/vault");
+		symlinkSync(trustedDir, linkCwd, "dir");
+
+		const trust = resolveChildProjectTrust({
+			parentCwd: trustedDir,
+			childCwd: linkCwd,
+			isProjectTrusted: (cwd) => cwd === realpathSync(trustedDir),
+		});
+		expect(trust).toEqual({ cwd: realpathSync(trustedDir), trusted: true });
+
+		unlinkSync(linkCwd);
+		symlinkSync(untrustedDir, linkCwd, "dir");
+		expect(
+			readChildExtensionSettings({ agentDir, canonicalCwd: linkCwd, projectTrusted: true })["pi-knowledge"],
+		).toEqual({
+			dir: "/untrusted/vault",
+		});
+		expect(
+			readChildExtensionSettings({ agentDir, canonicalCwd: trust.cwd, projectTrusted: trust.trusted })[
+				"pi-knowledge"
+			],
+		).toEqual({ dir: "/trusted/vault" });
 	});
 });
 
@@ -169,7 +205,7 @@ describe("child extension settings", () => {
 			}),
 		);
 
-		const sm = createChildSettingsManager({ agentDir, cwd, projectTrusted: false });
+		const sm = createChildSettingsManager({ agentDir, canonicalCwd: cwd, projectTrusted: false });
 		const effective = sm.getSettings() as Record<string, unknown>;
 		expect(effective["pi-knowledge"]).toEqual({ enabled: true, dir: "/isolated/vault" });
 		expect(effective["pi-research"]).toEqual({ contactEmail: "lab@example.edu" });
@@ -199,10 +235,10 @@ describe("child extension settings", () => {
 			}),
 		);
 
-		const untrusted = readChildExtensionSettings({ agentDir, cwd, projectTrusted: false });
+		const untrusted = readChildExtensionSettings({ agentDir, canonicalCwd: cwd, projectTrusted: false });
 		expect(untrusted["pi-knowledge"]).toEqual({ enabled: true, dir: "/global/vault" });
 
-		const trusted = readChildExtensionSettings({ agentDir, cwd, projectTrusted: true });
+		const trusted = readChildExtensionSettings({ agentDir, canonicalCwd: cwd, projectTrusted: true });
 		expect(trusted["pi-knowledge"]).toEqual({ enabled: true, dir: "/project/vault" });
 		expect(trusted["pi-research"]).toEqual({ contactEmail: "global@example.edu" });
 		expect(trusted.packages).toBeUndefined();
@@ -213,7 +249,7 @@ describe("child extension settings", () => {
 		const agentDir = makeTempDir("drone-child-corrupt-");
 		const cwd = makeTempDir("drone-child-cwd-");
 		writeFileSync(join(agentDir, "settings.json"), "{not-valid-json");
-		expect(readChildExtensionSettings({ agentDir, cwd, projectTrusted: true })).toEqual({});
+		expect(readChildExtensionSettings({ agentDir, canonicalCwd: cwd, projectTrusted: true })).toEqual({});
 	});
 });
 

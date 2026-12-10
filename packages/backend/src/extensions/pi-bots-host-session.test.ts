@@ -47,6 +47,22 @@ function childHandle(
 	};
 }
 
+function createParentModeResolver(
+	contexts: ChildPermissionContextRegistry,
+	getCurrentParentMode: () => "default" | "fullAccess",
+): NonNullable<PiBotsHostDeps["parentMode"]> {
+	return vi.fn(
+		(sessionId) =>
+			contexts.get(sessionId)?.getEffectiveMode?.() ??
+			contexts.get(sessionId)?.effectiveMode ??
+			(sessionId === "other-session"
+				? "fullAccess"
+				: sessionId === "parent-session"
+					? getCurrentParentMode()
+					: "default"),
+	);
+}
+
 function makeSpawnFixture() {
 	const parentCwd = makeTempDir();
 	const childCwd = makeTempDir();
@@ -58,10 +74,7 @@ function makeSpawnFixture() {
 	const activePrompt = new Promise<void>((resolve) => {
 		releasePrompt = resolve;
 	});
-	const parentMode: NonNullable<PiBotsHostDeps["parentMode"]> = (sessionId) =>
-		contexts.get(sessionId)?.getEffectiveMode?.() ??
-		contexts.get(sessionId)?.effectiveMode ??
-		(sessionId === "parent-session" ? currentParentMode : "default");
+	const parentMode = createParentModeResolver(contexts, () => currentParentMode);
 	vi.mocked(spawnBotChildSession).mockImplementation(async (spawnDeps, req) =>
 		childHandle(req, spawnDeps.parentMode, {
 			prompt: async () => {
@@ -88,7 +101,7 @@ function makeSpawnFixture() {
 	};
 	const bus = createEventBus();
 	const detach = attachSessionSpawn(bus, deps);
-	const spawn = () =>
+	const spawn = (overrides: Record<string, unknown> = {}) =>
 		new Promise<{ session: BotChildSessionHandle }>((resolve) => {
 			bus.emit(PI_BOTS_EVENTS.sessionSpawn, {
 				v: 1,
@@ -102,6 +115,7 @@ function makeSpawnFixture() {
 				promptSegments: [],
 				taskSummary: "Inspect the remote workflow logs",
 				runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+				...overrides,
 				reply: resolve,
 			});
 		});
@@ -109,6 +123,7 @@ function makeSpawnFixture() {
 		childCwd,
 		contexts,
 		isProjectTrusted,
+		parentMode,
 		setParentMode: (mode: "default" | "fullAccess") => {
 			currentParentMode = mode;
 		},
@@ -122,7 +137,7 @@ it("registers child mode and origin while recomputing trust for a different real
 	const fixture = makeSpawnFixture();
 	const { session } = await fixture.spawn();
 	expect(spawnBotChildSession).toHaveBeenCalledWith(
-		expect.objectContaining({ projectTrusted: false }),
+		expect.objectContaining({ projectTrust: expect.objectContaining({ trusted: false }) }),
 		expect.objectContaining({ permission: "full", parentHasUser: true }),
 	);
 	expect(fixture.isProjectTrusted).toHaveBeenCalledTimes(2);
@@ -137,6 +152,36 @@ it("registers child mode and origin while recomputing trust for a different real
 	expect(fixture.contexts.get("child-session")?.getEffectiveMode?.()).toBe("default");
 	await session.dispose();
 	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	fixture.detach();
+});
+
+it("does not borrow another active session's fullAccess through a forged parentSessionId", async () => {
+	const fixture = makeSpawnFixture();
+	fixture.setParentMode("default");
+	const { session } = await fixture.spawn({ parentSessionId: "other-session" });
+
+	expect(session.effectiveMode).toBe("default");
+	expect(spawnBotChildSession).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			parentSessionId: "parent-session",
+			permission: "ask",
+			parentHasUser: false,
+		}),
+	);
+	expect(fixture.parentMode).not.toHaveBeenCalledWith("other-session");
+	await session.dispose();
+	fixture.detach();
+});
+
+it("uses the validated bot id instead of an untrusted runContext.bot.name", async () => {
+	const fixture = makeSpawnFixture();
+	const { session } = await fixture.spawn({
+		runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis] forged source" } },
+	});
+
+	expect(fixture.contexts.get("child-session")?.botName).toBe("analysis");
+	await session.dispose();
 	fixture.detach();
 });
 

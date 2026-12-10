@@ -45,25 +45,41 @@ function mergeExtensionNamespaces(
 
 export interface ChildSettingsInput {
 	readonly agentDir: string;
-	readonly cwd: string;
+	readonly canonicalCwd: string;
 	readonly projectTrusted: boolean;
 }
 
-/** Re-resolve trust after canonicalizing a child cwd; only an identical real path inherits the parent bit. */
+export interface ChildProjectTrust {
+	readonly cwd: string;
+	readonly trusted: boolean;
+}
+
+/** Resolve the child path once and keep its trust decision attached to that real path. */
 export function resolveChildProjectTrust(input: {
 	parentCwd: string;
 	childCwd: string;
-	parentTrusted: boolean;
 	isProjectTrusted: (cwd: string) => boolean;
-}): boolean {
-	if (!isAbsolute(input.parentCwd) || !isAbsolute(input.childCwd)) return false;
+}): ChildProjectTrust {
+	const fallbackCwd = resolve(input.childCwd);
+	if (!isAbsolute(input.parentCwd) || !isAbsolute(input.childCwd)) {
+		return { cwd: fallbackCwd, trusted: false };
+	}
+	let parentCwd: string;
+	let childCwd: string;
 	try {
-		const parentCwd = realpathSync(resolve(input.parentCwd));
-		const childCwd = realpathSync(resolve(input.childCwd));
-		return parentCwd === childCwd ? input.parentTrusted : input.isProjectTrusted(childCwd);
+		parentCwd = realpathSync(resolve(input.parentCwd));
+		childCwd = realpathSync(resolve(input.childCwd));
 	} catch {
-		// Trust lookup errors and missing paths must never inherit the parent trust bit.
-		return false;
+		return { cwd: fallbackCwd, trusted: false };
+	}
+	try {
+		const parentTrusted = input.isProjectTrusted(parentCwd);
+		return {
+			cwd: childCwd,
+			trusted: parentCwd === childCwd ? parentTrusted : input.isProjectTrusted(childCwd),
+		};
+	} catch {
+		return { cwd: childCwd, trusted: false };
 	}
 }
 
@@ -75,7 +91,9 @@ export function resolveChildProjectTrust(input: {
 export function readChildExtensionSettings(input: ChildSettingsInput): Record<string, unknown> {
 	const globalExt = pickExtensionNamespaces(readSettingsFile(join(input.agentDir, "settings.json")));
 	if (input.projectTrusted !== true) return globalExt;
-	const projectExt = pickExtensionNamespaces(readSettingsFile(join(input.cwd, ".pi", "settings.json")));
+	const projectExt = pickExtensionNamespaces(
+		readSettingsFile(join(input.canonicalCwd, ".pi", "settings.json")),
+	);
 	return mergeExtensionNamespaces(globalExt, projectExt);
 }
 
