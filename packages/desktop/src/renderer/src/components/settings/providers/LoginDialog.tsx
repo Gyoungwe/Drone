@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { getPi } from "../../../api";
 import { useI18nStore, useT } from "../../../i18n";
 import { localizeRuntimeMessage } from "../../../i18n/localize-runtime-message";
+import { providerDisplayName } from "../../../i18n/provider-labels";
 import { isSafeHttpUrl, useProviderLoginStore } from "../../../stores/provider-login";
 import { V2Button } from "../../../v2/primitives";
 import { EditorialModal } from "../../ui/EditorialModal";
@@ -81,7 +82,7 @@ export function LoginDialog() {
 		<EditorialModal
 			open
 			title={t(login.loginKind === "apiKey" ? "settings.login.apiKeyTitle" : "settings.login.title", {
-				name: login.providerName,
+				name: providerDisplayName(login.providerId, login.providerName, t),
 			})}
 			tone={login.error ? "err" : "working"}
 			showTopAccentBar={Boolean(login.error)}

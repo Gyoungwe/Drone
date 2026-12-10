@@ -169,6 +169,10 @@ export const en: Messages = {
 		allowSession: "Allow for this session",
 		allowSessionHint:
 			"The same kind of action no longer asks in this session; ends when the session closes and writes no long-term rule",
+		allowSessionSshHost: "Allow routine commands on this host for this session",
+		allowSessionSshHostHint:
+			"Routine SSH commands to this host are allowed for this session; irreversible commands still need individual approval",
+		botTask: "From {agent} · task: {task}",
 		viewRun: "View this run",
 	},
 	trust: {

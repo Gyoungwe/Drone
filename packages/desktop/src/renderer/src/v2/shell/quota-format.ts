@@ -120,9 +120,9 @@ export function selectSummaryBuckets(
 	currentProviderId?: string | null,
 ): SummaryBuckets | null {
 	if (provider.groups.length === 0) return null;
+	if (currentProviderId != null && currentProviderId !== provider.providerId) return null;
 	let chosen: SubscriptionQuotaGroup | undefined;
-	const providerMatches = currentProviderId == null || currentProviderId === provider.providerId;
-	if (currentModelId && providerMatches) {
+	if (currentModelId) {
 		chosen = provider.groups.find((group) => matchesModelGroup(group.name, currentModelId));
 	}
 	if (!chosen) {

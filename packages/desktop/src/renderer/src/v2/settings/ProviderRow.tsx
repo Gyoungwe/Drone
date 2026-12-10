@@ -2,6 +2,7 @@ import type { ProviderInfo, ProviderTestResult } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { type Language, type MessageKey, useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
+import { providerDisplayName } from "../../i18n/provider-labels";
 import { checkPhase, checkProvider, useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { type ChipTone, StatusChip, V2Button } from "../primitives";
@@ -17,6 +18,8 @@ export function providerStatus(provider: ProviderInfo, test: TestState): { tone:
 	if (test === "testing") return { tone: "working", key: "settings.v2.providers.testing" };
 	if (test?.ok) return { tone: "ok", key: "settings.v2.providers.connected" };
 	if (test && !test.ok) return { tone: "err", key: "settings.v2.providers.failed" };
+	if (provider.id === "google-ai-ultra" && provider.configured)
+		return { tone: "ok", key: "settings.v2.providers.googleAiUltraConnected" };
 	return provider.configured
 		? { tone: "ok", key: "settings.v2.providers.configured" }
 		: { tone: "idle", key: "settings.v2.providers.off" };
@@ -24,6 +27,7 @@ export function providerStatus(provider: ProviderInfo, test: TestState): { tone:
 
 function hintFor(provider: ProviderInfo, t: T, language: Language): string {
 	if (provider.custom) return `${t("settings.v2.providers.customHint")} · ${provider.baseUrl ?? ""}`;
+	if (provider.id === "google-ai-ultra") return t("settings.v2.providers.googleAiUltraLoginLabel");
 	if (provider.oauth) {
 		return provider.oauth.loginLabel
 			? localizeRuntimeMessage(provider.oauth.loginLabel, language)
@@ -98,7 +102,13 @@ export function ProviderRow({
 	const test = useSettingsStore((s) => s.testResults[provider.id]);
 	const status = providerStatus(provider, test);
 	const phase = checkPhase(test);
-	const authLabel = provider.authLabel ? localizeRuntimeMessage(provider.authLabel, language) : undefined;
+	const authLabel =
+		provider.id === "google-ai-ultra"
+			? undefined
+			: provider.authLabel
+				? localizeRuntimeMessage(provider.authLabel, language)
+				: undefined;
+	const name = providerDisplayName(provider.id, provider.name, t);
 	const fail = (error: unknown) =>
 		pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
 	const canLogin = supportsInteractiveLogin(provider);
@@ -114,7 +124,7 @@ export function ProviderRow({
 			</span>
 			<div className="v2-set-row-main">
 				<div className="v2-set-row-title">
-					<span className="min-w-0 truncate">{provider.name}</span>
+					<span className="min-w-0 truncate">{name}</span>
 					<span key={status.key} className={`v2-prov-chip is-${status.tone}`}>
 						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
 					</span>

@@ -33,12 +33,24 @@ export interface UiState {
 /** 权限确认请求类别（由 backend 的 uiContext.confirm 桥接产生） */
 export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
 
+/** Compact origin shown beside a permission or ask request raised by a child bot. */
+export interface SessionRequestSource {
+	botName: string;
+	taskSummary?: string;
+}
+
+export type PermissionSessionScope = "ssh-host-routine";
+
 export interface PermissionRequest {
 	id: string;
 	sessionId: string;
 	title: string;
 	message: string;
 	kind: PermissionRequestKind;
+	/** Structured child-bot origin; legacy `[bot]` title prefixes remain supported. */
+	source?: SessionRequestSource;
+	/** Changes the allow-session label when the remembered key grants a host-wide SSH scope. */
+	sessionScope?: PermissionSessionScope;
 	/** 最多记到本会话（不可逆命令、下载后执行、切不开的链式命令）：界面不给「本项目总是」 */
 	sessionOnly?: boolean;
 	/** 显式确认（bot 首派、候选采纳、扩展 ctx.ui.confirm）：一次一答，界面只给「拒绝 / 允许」 */

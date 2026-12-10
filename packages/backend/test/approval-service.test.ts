@@ -34,6 +34,7 @@ describe("ApprovalService", () => {
 	it("this-session answer releases queued same-title requests only, never persists, and ends with the session", async () => {
 		const decisions = vi.fn();
 		const service = new ApprovalService({ onDecision: decisions });
+		service.onRequest(() => undefined);
 		const resolved: string[] = [];
 		service.onResolved((result) => resolved.push(result.requestId));
 		const gate = service.createGate();
@@ -76,6 +77,7 @@ describe("ApprovalService", () => {
 it("cancels only its signaled approval, clears the real UI receipt, and never upgrades a canceled decision", async () => {
 	const decisions = vi.fn();
 	const service = new ApprovalService({ onDecision: decisions });
+	service.onRequest(() => undefined);
 	const gate = service.createGate();
 	gate.bindSession("cancel-session");
 	service.register("cancel-session", gate);

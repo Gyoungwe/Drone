@@ -73,7 +73,7 @@
 
 ## 架构与安全
 
-- **R1–R3：** Pi SDK 运行时值限 backend `session-engine/**` 及登记迁移白名单；其他地方仅用类型。领域包不依赖 Electron/Pi SDK/backend/desktop；renderer 经 CJS preload 的 `window.pi` 通信。当前 Pi SDK 基线 `1.8.0`。
+- **R1–R3：** Pi SDK 运行时值限 backend `session-engine/**` 及登记迁移白名单；其他地方仅用类型。领域包不依赖 Electron/Pi SDK/backend/desktop；renderer 经 CJS preload 的 `window.pi` 通信。当前 Pi SDK 基线 `1.9.0`。
 - **R4–R7：** 不新增 `Symbol.for("drone.*")` 或跨包相对路径读取 `.pi/`；tasks → knowledge、research → knowledge 单向；`@drone/compute` 仅依赖 `@drone/shared` 和 Node，IO 由组合根注入。
 - IPC 同步 shared、preload、main、backend 和事件转发；中英文案同时改；Zustand selector 返回稳定引用；插件 renderer API 同步类型、shim 和资源声明。
 - 授权、Vault/工作区路径隔离、写后回读、JsonStore 原子持久化与损坏处理不可省。不提交凭据、Vault 正文、会话正文、`results/` 或本地私有状态。不碰 B8 等暂缓项，不发布 npm、不打 tag。

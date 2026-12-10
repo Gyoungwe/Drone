@@ -134,6 +134,9 @@
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
   自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`（模型配置已由三轮 T806c `ProviderModelPicker` + `ModelInlinePanel` 替代旧 `ModelRowsEditor`）；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载；`LoginDialog` 统一复用 `EditorialModal.actions` 标准底部动作并默认聚焦主按钮，且 `error` / `statusLine` / `authUrl.instructions` / `prompt` / `infoLinks` 全部走 `localizeRuntimeMessage` 双语映射）。
+- Google AI Ultra（Pi SDK `1.9.0` 原生 `google-ai-ultra`）沿用同一组提供商积木：`ProvidersTab` 传递 `ProviderInfo` 给 `OAuthQuickBar({ providers, onLogin })`、`ProviderRow({ provider, onEdit })` 与 `ProviderEditor({ provider, onClose, onSaved })`；登录动作走 `startProviderLoginAndCheck(provider)` → `useProviderLoginStore.startProviderLogin` → 原生 Pi OAuth / 凭据，不新增邮箱字段。
+- `provider-editor.ts` 的 `isPureOAuthProvider` 将 Google AI Ultra 作为纯 OAuth；`ProviderAuthCard` 与 `ProviderRow` 复用 `ProviderVendorIcon`、`StatusChip`、`V2Button` 和双语 provider label，已连接态不显示 `authLabel`。登录弹窗仍由页面级 `LoginDialog` 使用 `EditorialModal`，模板和 props 与其它 Pi OAuth 提供商一致。
+- `provider-model-sync.ts` 将 `google-ai-ultra` 作为本地目录提供商跳过上游 `/models` 请求，模型白名单仍由 `useSettingsStore.modelPrefs` 管理；订阅额度选择只接受当前 provider ID 匹配的分组，不把 Google AI Ultra 映射为 Antigravity 5h / 7d 额度。
 - 关于：`WordmarkLockup size="compact"` + `AboutHorizonVignette` 静态地平线小景，下分三组 `<GroupLabel>` + `<Rows>`：
   1. **应用更新**（`groupUpdates`）：当前桌面端双版本展示（运行核心版本与来源 `内置 / 热更新` + 不可变壳体 `shellVersion` + Electron/平台架构）+ `updateAction(state, appInfo, t)` 按钮；「核心更新空闲自动重启」开关（复用 `v2/primitives` `Switch`，读写 `UiState.desktop.autoRestartCoreUpdate`，默认开）；仅 macOS（`info?.platform === "darwin"`）显示 `HomebrewUpgradeRow`（`settings/HomebrewUpgradeRow.tsx`：调用 `getPi().upgradeHomebrewShell()` 一键升级壳体，升级中禁用并显示 `StreamBar`，`needsRestart` 时切换为「立即重启」走 `installUpdateWithGuard(askRestartConfirm)`，未装 Homebrew 或失败时附带白名单 `https://github.com/Gyoungwe/Drone/...`「前往下载」按钮）。
   2. **运行环境**（`groupRuntime`）：`PiKernelRow`（`MetaTag` 展示 SDK 版本）+ `AntigravityRow`（本机运行时识别与手动更新）。
@@ -612,6 +615,13 @@
   - Props：`{ group: SidebarProjectGroupData }`；目标编辑采用原生 `<textarea>` 配合 `field-sizing: content`（失焦或 `Cmd/Ctrl+Enter` 保存）；事项快捷新增采用 IME-safe `<form>` 回车提交，逐条支持状态循环切换（`todo → in_progress → done → todo`）、行内编辑 `title / doneMeans / notes`、删除与「发起会话」（经 `startSessionFromProjectItem` 切到新草稿并预填 `useDraftStore` 文本 + 派发 `COMPOSER_FOCUS_EVENT`）。
   - 联动：`ProjectSidePane` 右栏「进行中事项」优先合并展示用户填写的未完成事项（`in_progress` 优先于 `todo`）并以 `MetaTag` 区分来源（课题清单 / 会话事项）；`ProjectsView` 概览 KPI 摘要同步反映未完成事项数。
   - 复用模板：`CountBadge`、`FilterPillGroup`、`StatusChip`、`MetaTag`、`V2Button`（`size="sm"` / `size="xs"`，8px 圆角）、`pushToast`。
+
+## 子 Bot 权限来源与 SSH 主机授权（T922b / #387）
+
+- **权限确认卡与 ask 卡（`v2/permission-view.ts`、`v2/blocks/PermissionCard.tsx`、`components/chat/InlineAskCard.tsx`）**：请求可带 `source: { botName, taskSummary? }`；旧 `[bot]` 标题前缀仍可识别。权限卡头部显示 Bot，正文显示短任务摘要；ask 卡标题保留来源名并在题目前显示结构化任务摘要。
+- **会话授权动作**：`PermissionRequest.sessionScope === "ssh-host-routine"` 时沿用同一 `PermissionCard` 动作行，显示“本会话允许（此主机常规命令）”；此类请求为 `sessionOnly`，不提供项目长期记忆。不可逆命令使用显式逐次确认，只显示拒绝 / 允许。
+- **对接契约**：`PermissionRequest` / `AskRequest` 由 shared 的 `SessionRequestSource` 传递来源；来源登记、有效权限和 SSH 主机授权键由 backend 按 child session ID 管理。没有新增页面或弹层。
+- **复用模板**：沿用既有 `PermissionCard`、`InlineAskCard`、`StatusChip`、`V2Button` 与当前权限确认动作行，不另造确认面板。
 
 ## 子 Bot 实时单行卡与活跃悬浮胶囊（T920b / #384）
 

@@ -148,12 +148,20 @@ describe("quota-format", () => {
 				},
 			],
 		};
-		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "reclaude-cli")?.groupName).toBe(
-			"Gemini Models",
-		);
+		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "reclaude-cli")).toBeNull();
 		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "antigravity-acp")?.groupName).toBe(
 			"Claude and GPT models",
 		);
+	});
+
+	it("does not show Antigravity 5h/7d quota for a selected Google AI Ultra model", async () => {
+		useSessionsStore.setState({ currentModel: { provider: "google-ai-ultra", modelId: "gemini-4-neon" } });
+		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
+
+		await waitFor(() => expect(getSubscriptionQuotaMock).toHaveBeenCalledOnce());
+		expect(screen.getByTestId("workbench-status-bar").textContent).toContain("gemini-4-neon");
+		expect(screen.queryByTestId("statusbar-quota-antigravity-acp")).toBeNull();
+		expect(screen.queryByText(/5h|7d/u)).toBeNull();
 	});
 });
 

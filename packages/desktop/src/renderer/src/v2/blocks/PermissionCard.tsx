@@ -23,6 +23,14 @@ function PermissionActions({
 	onViewRun?: () => void;
 	t: T;
 }) {
+	const sessionLabel =
+		request.sessionScope === "ssh-host-routine"
+			? t("permission.allowSessionSshHost")
+			: t("permission.allowSession");
+	const sessionHint =
+		request.sessionScope === "ssh-host-routine"
+			? t("permission.allowSessionSshHostHint")
+			: t("permission.allowSessionHint");
 	if (botConfirm)
 		return (
 			<div className="v2-perm-actions">
@@ -68,10 +76,10 @@ function PermissionActions({
 			<V2Button
 				size="sm"
 				variant="secondary"
-				title={`${t("permission.allowSessionHint")} · S`}
+				title={`${sessionHint} · S`}
 				onClick={() => onRespond("allowSession")}
 			>
-				{t("permission.allowSession")}
+				{sessionLabel}
 			</V2Button>
 			<V2Button size="sm" variant="primary" title="Enter" onClick={() => onRespond("allow")}>
 				{t("permission.allowOnce")}
@@ -119,6 +127,11 @@ export function PermissionCard({ sessionId }: { sessionId: string | null }) {
 			>
 				<PermissionHead agent={agent} queueCount={queueCount} t={t} />
 				<h3 className="v2-perm-title">{view.heading ?? t(`workbench.v2Popup.action.${view.action}`)}</h3>
+				{view.taskSummary && (
+					<p className="v2-perm-notes">
+						{t("permission.botTask", { agent: agent ?? "", task: view.taskSummary })}
+					</p>
+				)}
 				{view.notes && <PopupText text={view.notes} className="v2-perm-notes" />}
 				{view.subject && <pre className="v2-code-block v2-perm-subject">{view.subject}</pre>}
 				{view.rule && (

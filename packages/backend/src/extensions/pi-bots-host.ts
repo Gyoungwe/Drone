@@ -2,29 +2,18 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { BotHostRuntime } from "../bots/host-runtime";
-import { createLogger } from "../log";
 import type { PermissionGate, PermissionRequestMeta } from "../permissions/gate";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionTraces } from "../session/traces";
 import type { EventBus, ModelRuntime } from "../session-engine/sdk";
-import { spawnBotChildSession } from "../tools/subagent/runner";
+import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
+import { PI_BOTS_EVENTS } from "./pi-bots-events";
+import { attachSessionSpawn } from "./pi-bots-host-session";
+
+export { PI_BOTS_EVENTS } from "./pi-bots-events";
+
 import { acquireNativeSubagentSlot, runAsBackground } from "../tools/subagent/slots";
 import type { HarnessHost } from "./harness-host";
-
-const log = createLogger("pi-bots-host");
-
-export const PI_BOTS_EVENTS = Object.freeze({
-	bundledVerify: "pi-bots:bundled.verify/v1",
-	approvalConfirm: "pi-bots:approval.confirm/v1",
-	slot: "pi-bots:slot/v1",
-	sessionSpawn: "pi-bots:session.spawn/v1",
-	handoffSign: "pi-bots:handoff.sign/v1",
-	handoffVerify: "pi-bots:handoff.verify/v1",
-	itemAnswered: "pi-bots:item.answered/v1",
-	waitChanged: "pi-bots:wait.changed/v1",
-	waitTriggered: "pi-bots:wait.triggered/v1",
-	eventEmit: "pi-bots:event.emit/v1",
-});
 
 export interface PiBotsHostDeps {
 	readonly bots: BotHostRuntime;
@@ -38,7 +27,8 @@ export interface PiBotsHostDeps {
 	readonly traces?: SessionTraces;
 	readonly parentMode?: (parentSessionId: string) => PermissionMode;
 	readonly parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
-	readonly projectTrusted: () => boolean;
+	readonly projectTrusted: (cwd: string) => boolean;
+	readonly childContexts?: ChildPermissionContextRegistry;
 	readonly onWaitChanged?: (payload: Record<string, unknown>) => void;
 	readonly onWaitTriggered?: (payload: Record<string, unknown>) => void;
 	readonly onItemAnswered?: (payload: Record<string, unknown>) => void;
@@ -258,77 +248,6 @@ function attachHandoffSigning(bus: EventBus, bots: BotHostRuntime): (() => void)
 			);
 		}),
 	];
-}
-
-const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-
-function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
-	const runContext = (raw.runContext ?? {}) as {
-		depth?: unknown;
-		parentHasUser?: unknown;
-		background?: unknown;
-		bot?: {
-			name?: unknown;
-			sourcePath?: unknown;
-			mcpServers?: unknown;
-			memoryAccess?: { project?: unknown; global?: unknown };
-		};
-	};
-	const botId = typeof raw.botId === "string" ? raw.botId : "bot";
-	const depth =
-		typeof runContext.depth === "number" && Number.isInteger(runContext.depth) && runContext.depth >= 1
-			? runContext.depth
-			: 2;
-	const isBackground = raw.background === true || runContext.background === true;
-	const mcpServers = strList(raw.mcpServers ?? runContext.bot?.mcpServers);
-	return {
-		botId,
-		botName: typeof runContext.bot?.name === "string" ? runContext.bot.name : botId,
-		cwd: typeof raw.cwd === "string" ? raw.cwd : deps.cwd,
-		tools: strList(raw.tools),
-		extensions: strList(raw.extensions),
-		skills: strList(raw.skills),
-		...(mcpServers.length ? { mcpServers } : {}),
-		...(typeof runContext.bot?.sourcePath === "string" ? { sourcePath: runContext.bot.sourcePath } : {}),
-		promptSegments: strList(raw.promptSegments),
-		model: typeof raw.model === "string" ? raw.model : undefined,
-		memoryAccess: runContext.bot?.memoryAccess,
-		parentSessionId: typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined,
-		depth,
-		parentHasUser: runContext.parentHasUser === true && !isBackground && Boolean(deps.gate),
-		permission: (raw.permission === "full" ? "full" : "ask") as "ask" | "full",
-	};
-}
-
-function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
-	return bus.on(PI_BOTS_EVENTS.sessionSpawn, (raw) => {
-		if (!isV1(raw) || typeof raw.reply !== "function") return;
-		const req = parseSessionSpawnReq(raw, deps);
-		raw.reply(
-			spawnBotChildSession(
-				{
-					eventBus: bus,
-					bots: deps.bots,
-					extensionHarness: deps.extensionHarness,
-					getModelRuntime: deps.getModelRuntime,
-					getSubagentModel: deps.getSubagentModel,
-					gate: deps.gate,
-					askGate: deps.askGate,
-					traces: deps.traces,
-					parentMode: deps.parentMode,
-					parentModel: deps.parentModel,
-					projectTrusted: deps.projectTrusted(),
-					agentDir: deps.bots.agentDir(),
-				},
-				req,
-			)
-				.then((session) => ({ session }))
-				.catch((error: unknown) => {
-					log.error("pi-bots session spawn failed", { botId: req.botId, error: String(error) });
-					throw error;
-				}),
-		);
-	});
 }
 
 /**

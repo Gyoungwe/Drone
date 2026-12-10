@@ -281,6 +281,14 @@ export function InlineAskCard({
 			}
 		>
 			<div className="space-y-2">
+				{request.source?.taskSummary && (
+					<p className="text-xs text-ink-dim">
+						{t("ask.inline.botTask", {
+							agent: request.source.botName,
+							task: request.source.taskSummary,
+						})}
+					</p>
+				)}
 				<div className="inline-ask-prompt text-[13px] font-medium text-ink">
 					{question.prompt || question.label}
 					{question.required && <span className="inline-ask-required">*</span>}
