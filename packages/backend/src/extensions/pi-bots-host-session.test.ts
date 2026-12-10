@@ -32,9 +32,10 @@ function childHandle(
 	req: Parameters<typeof resolveChildPermissionMode>[0],
 	parentMode: PiBotsHostDeps["parentMode"],
 	lifecycle: Partial<Pick<BotChildSessionHandle, "prompt" | "abort">> = {},
+	sessionId = "child-session",
 ): BotChildSessionHandle {
 	return {
-		sessionId: "child-session",
+		sessionId,
 		effectiveMode: resolveChildPermissionMode(req, parentMode),
 		prompt: lifecycle.prompt ?? (async () => undefined),
 		subscribe: () => () => undefined,
@@ -63,29 +64,41 @@ function createParentModeResolver(
 	);
 }
 
+function mockSpawnedChildren() {
+	let shouldFailPrompt = true;
+	let releasePrompt: () => void = () => undefined;
+	const activePrompt = new Promise<void>((resolve) => {
+		releasePrompt = resolve;
+	});
+	let childSessionCount = 0;
+	vi.mocked(spawnBotChildSession).mockImplementation(async (spawnDeps, req) => {
+		childSessionCount += 1;
+		return childHandle(
+			req,
+			spawnDeps.parentMode,
+			{
+				prompt: async () => {
+					if (shouldFailPrompt) {
+						shouldFailPrompt = false;
+						throw new Error("prompt failed");
+					}
+					await activePrompt;
+				},
+			},
+			childSessionCount === 1 ? "child-session" : `child-session-${childSessionCount}`,
+		);
+	});
+	return { releasePrompt };
+}
+
 function makeSpawnFixture() {
 	const parentCwd = makeTempDir();
 	const childCwd = makeTempDir();
 	const contexts = new ChildPermissionContextRegistry();
 	const isProjectTrusted = vi.fn((cwd: string) => cwd === parentCwd);
 	let currentParentMode: "default" | "fullAccess" = "fullAccess";
-	let shouldFailPrompt = true;
-	let releasePrompt: () => void = () => undefined;
-	const activePrompt = new Promise<void>((resolve) => {
-		releasePrompt = resolve;
-	});
 	const parentMode = createParentModeResolver(contexts, () => currentParentMode);
-	vi.mocked(spawnBotChildSession).mockImplementation(async (spawnDeps, req) =>
-		childHandle(req, spawnDeps.parentMode, {
-			prompt: async () => {
-				if (shouldFailPrompt) {
-					shouldFailPrompt = false;
-					throw new Error("prompt failed");
-				}
-				await activePrompt;
-			},
-		}),
-	);
+	const { releasePrompt } = mockSpawnedChildren();
 	const deps: PiBotsHostDeps = {
 		bots: new BotHostRuntime({ agentDir: () => parentCwd }),
 		cwd: parentCwd,
@@ -171,6 +184,41 @@ it("does not borrow another active session's fullAccess through a forged parentS
 	);
 	expect(fixture.parentMode).not.toHaveBeenCalledWith("other-session");
 	await session.dispose();
+	fixture.detach();
+});
+
+it("keeps nested spawn depth authoritative and denies child interaction inheritance", async () => {
+	const fixture = makeSpawnFixture();
+	const { session: first } = await fixture.spawn();
+	expect(first.effectiveMode).toBe("fullAccess");
+
+	const { session: second } = await fixture.spawn({
+		parentSessionId: first.sessionId,
+		runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+	});
+	expect(spawnBotChildSession).toHaveBeenNthCalledWith(
+		2,
+		expect.anything(),
+		expect.objectContaining({ depth: 2, parentHasUser: false, permission: "full" }),
+	);
+	expect(fixture.contexts.get(second.sessionId)).toMatchObject({ depth: 2 });
+	expect(second.effectiveMode).toBe("default");
+
+	const { session: third } = await fixture.spawn({
+		parentSessionId: second.sessionId,
+		runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+	});
+	expect(spawnBotChildSession).toHaveBeenNthCalledWith(
+		3,
+		expect.anything(),
+		expect.objectContaining({ depth: 3, parentHasUser: false, permission: "full" }),
+	);
+	expect(fixture.contexts.get(third.sessionId)).toMatchObject({ depth: 3 });
+	expect(third.effectiveMode).toBe("default");
+
+	await first.dispose();
+	await second.dispose();
+	await third.dispose();
 	fixture.detach();
 });
 

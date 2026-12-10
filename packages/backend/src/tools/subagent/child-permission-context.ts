@@ -2,6 +2,7 @@ import type { PermissionMode } from "@drone/shared";
 
 export interface ChildPermissionContext {
 	readonly parentSessionId: string;
+	readonly depth: number;
 	readonly botName: string;
 	readonly effectiveMode: PermissionMode;
 	readonly getEffectiveMode?: () => PermissionMode;
@@ -22,9 +23,13 @@ export class ChildPermissionContextRegistry {
 	private readonly entries = new Map<string, ChildPermissionContext>();
 
 	register(childSessionId: string, context: ChildPermissionContext): () => void {
-		this.entries.set(childSessionId, context);
+		const registeredContext = {
+			...context,
+			depth: Number.isFinite(context.depth) ? Math.max(1, Math.floor(context.depth)) : 1,
+		};
+		this.entries.set(childSessionId, registeredContext);
 		return () => {
-			if (this.entries.get(childSessionId) === context) this.entries.delete(childSessionId);
+			if (this.entries.get(childSessionId) === registeredContext) this.entries.delete(childSessionId);
 		};
 	}
 

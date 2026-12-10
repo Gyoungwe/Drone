@@ -154,11 +154,13 @@ describe("SSH child permission context", () => {
 		const contexts = new ChildPermissionContextRegistry();
 		contexts.register("child-full", {
 			parentSessionId: "main",
+			depth: 1,
 			botName: "analysis",
 			effectiveMode: "fullAccess",
 		});
 		contexts.register("child-default", {
 			parentSessionId: "main",
+			depth: 1,
 			botName: "review",
 			effectiveMode: "default",
 			taskSummary: "Review the workflow report",
@@ -202,6 +204,7 @@ describe("live child permission mode", () => {
 		const contexts = new ChildPermissionContextRegistry();
 		contexts.register("child-full", {
 			parentSessionId: "main",
+			depth: 1,
 			botName: "analysis",
 			effectiveMode: "fullAccess",
 			getEffectiveMode: () => parentMode,
@@ -287,6 +290,7 @@ describe("SSH host remembered session grants", () => {
 		const contexts = new ChildPermissionContextRegistry();
 		contexts.register("child-default", {
 			parentSessionId: "main",
+			depth: 1,
 			botName: "review",
 			effectiveMode: "default",
 		});

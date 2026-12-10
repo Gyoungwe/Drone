@@ -35,9 +35,9 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
 	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
 	const depth =
-		typeof runContext.depth === "number" && Number.isInteger(runContext.depth) && runContext.depth >= 1
-			? runContext.depth
-			: 2;
+		typeof runContext.depth === "number" && Number.isFinite(runContext.depth)
+			? Math.floor(runContext.depth)
+			: 1;
 	const isBackground = raw.background === true || runContext.background === true;
 	const mcpServers = strList(raw.mcpServers ?? runContext.bot?.mcpServers);
 	const promptSegments = strList(raw.promptSegments);
@@ -114,17 +114,23 @@ function bindSpawnParent(
 } {
 	const boundSessionId = deps.askGate?.boundSessionId?.() || undefined;
 	const requestedParentId = parsed.parentSessionId;
-	const parentIsRegistered = Boolean(requestedParentId && deps.childContexts?.get(requestedParentId));
 	const parentIsBound = Boolean(requestedParentId && requestedParentId === boundSessionId);
+	const parentContext = parentIsBound ? undefined : deps.childContexts?.get(requestedParentId);
+	const parentIsRegistered = Boolean(parentContext);
 	const parentIsTrusted = parentIsBound || parentIsRegistered;
 	const parentSessionId = parentIsTrusted ? requestedParentId : boundSessionId;
+	const effectiveDepth = parentContext
+		? Math.max(parentContext.depth + 1, parsed.depth || 0)
+		: Math.max(1, parsed.depth);
+	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
 	return {
 		parentSessionId,
 		req: {
 			...parsed,
 			parentSessionId,
+			depth: effectiveDepth,
+			parentHasUser: effectiveParentHasUser,
 			permission: parentIsTrusted ? parsed.permission : "ask",
-			parentHasUser: parentIsTrusted && parsed.parentHasUser,
 		},
 	};
 }
@@ -149,6 +155,7 @@ function attachChildContext(
 		if (parentSessionId && childContexts)
 			return childContexts.register(session.sessionId, {
 				parentSessionId,
+				depth: req.depth,
 				botName: req.botName ?? req.botId,
 				effectiveMode: session.effectiveMode,
 				getEffectiveMode,

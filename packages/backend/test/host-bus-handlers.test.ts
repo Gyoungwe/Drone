@@ -151,6 +151,7 @@ describe("child bot ask origin", () => {
 		const contexts = new ChildPermissionContextRegistry();
 		contexts.register("child-1", {
 			parentSessionId: "sess-1",
+			depth: 1,
 			botName: "analysis",
 			effectiveMode: "default",
 			taskSummary: "Inspect the remote workflow logs",
