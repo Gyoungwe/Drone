@@ -31,13 +31,14 @@ function makeTempDir(): string {
 function childHandle(
 	req: Parameters<typeof resolveChildPermissionMode>[0],
 	parentMode: PiBotsHostDeps["parentMode"],
+	lifecycle: Partial<Pick<BotChildSessionHandle, "prompt" | "abort">> = {},
 ): BotChildSessionHandle {
 	return {
 		sessionId: "child-session",
 		effectiveMode: resolveChildPermissionMode(req, parentMode),
-		prompt: async () => undefined,
+		prompt: lifecycle.prompt ?? (async () => undefined),
 		subscribe: () => () => undefined,
-		abort: async () => undefined,
+		abort: lifecycle.abort ?? (async () => undefined),
 		dispose: async () => undefined,
 		getLastAssistantText: () => undefined,
 		getLastStopReason: () => undefined,
@@ -46,15 +47,31 @@ function childHandle(
 	};
 }
 
-it("registers child mode and origin while recomputing trust for a different real cwd", async () => {
+function makeSpawnFixture() {
 	const parentCwd = makeTempDir();
 	const childCwd = makeTempDir();
 	const contexts = new ChildPermissionContextRegistry();
 	const isProjectTrusted = vi.fn((cwd: string) => cwd === parentCwd);
+	let currentParentMode: "default" | "fullAccess" = "fullAccess";
+	let shouldFailPrompt = true;
+	let releasePrompt: () => void = () => undefined;
+	const activePrompt = new Promise<void>((resolve) => {
+		releasePrompt = resolve;
+	});
 	const parentMode: NonNullable<PiBotsHostDeps["parentMode"]> = (sessionId) =>
-		contexts.get(sessionId)?.effectiveMode ?? (sessionId === "parent-session" ? "fullAccess" : "default");
+		contexts.get(sessionId)?.getEffectiveMode?.() ??
+		contexts.get(sessionId)?.effectiveMode ??
+		(sessionId === "parent-session" ? currentParentMode : "default");
 	vi.mocked(spawnBotChildSession).mockImplementation(async (spawnDeps, req) =>
-		childHandle(req, spawnDeps.parentMode),
+		childHandle(req, spawnDeps.parentMode, {
+			prompt: async () => {
+				if (shouldFailPrompt) {
+					shouldFailPrompt = false;
+					throw new Error("prompt failed");
+				}
+				await activePrompt;
+			},
+		}),
 	);
 	const deps: PiBotsHostDeps = {
 		bots: new BotHostRuntime({ agentDir: () => parentCwd }),
@@ -71,37 +88,72 @@ it("registers child mode and origin while recomputing trust for a different real
 	};
 	const bus = createEventBus();
 	const detach = attachSessionSpawn(bus, deps);
-	const resultPromise = new Promise<{ session: BotChildSessionHandle }>((resolve) => {
-		bus.emit(PI_BOTS_EVENTS.sessionSpawn, {
-			v: 1,
-			botId: "analysis",
-			cwd: childCwd,
-			permission: "full",
-			parentSessionId: "parent-session",
-			tools: [],
-			extensions: [],
-			skills: [],
-			promptSegments: [],
-			taskSummary: "Inspect the remote workflow logs",
-			runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
-			reply: resolve,
+	const spawn = () =>
+		new Promise<{ session: BotChildSessionHandle }>((resolve) => {
+			bus.emit(PI_BOTS_EVENTS.sessionSpawn, {
+				v: 1,
+				botId: "analysis",
+				cwd: childCwd,
+				permission: "full",
+				parentSessionId: "parent-session",
+				tools: [],
+				extensions: [],
+				skills: [],
+				promptSegments: [],
+				taskSummary: "Inspect the remote workflow logs",
+				runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+				reply: resolve,
+			});
 		});
-	});
-	const { session } = await resultPromise;
+	return {
+		childCwd,
+		contexts,
+		isProjectTrusted,
+		setParentMode: (mode: "default" | "fullAccess") => {
+			currentParentMode = mode;
+		},
+		releasePrompt,
+		spawn,
+		detach,
+	};
+}
 
+it("registers child mode and origin while recomputing trust for a different real cwd", async () => {
+	const fixture = makeSpawnFixture();
+	const { session } = await fixture.spawn();
 	expect(spawnBotChildSession).toHaveBeenCalledWith(
 		expect.objectContaining({ projectTrusted: false }),
 		expect.objectContaining({ permission: "full", parentHasUser: true }),
 	);
-	expect(isProjectTrusted).toHaveBeenCalledTimes(2);
+	expect(fixture.isProjectTrusted).toHaveBeenCalledTimes(2);
 	expect(session.effectiveMode).toBe("fullAccess");
-	expect(contexts.get("child-session")).toMatchObject({
+	expect(fixture.contexts.get("child-session")).toMatchObject({
 		parentSessionId: "parent-session",
 		botName: "analysis",
 		effectiveMode: "fullAccess",
 		taskSummary: "Inspect the remote workflow logs",
 	});
+	fixture.setParentMode("default");
+	expect(fixture.contexts.get("child-session")?.getEffectiveMode?.()).toBe("default");
 	await session.dispose();
-	expect(contexts.get("child-session")).toBeUndefined();
-	detach();
+	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	fixture.detach();
+});
+
+it("clears child contexts after prompt errors, completion, abort, and dispose", async () => {
+	const fixture = makeSpawnFixture();
+	const { session } = await fixture.spawn();
+	await expect(session.prompt("fail once")).rejects.toThrow("prompt failed");
+	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	const active = session.prompt("active");
+	expect(fixture.contexts.get("child-session")).toBeDefined();
+	await session.abort();
+	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	fixture.releasePrompt();
+	await active;
+	await session.prompt("normal completion");
+	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	await session.dispose();
+	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	fixture.detach();
 });

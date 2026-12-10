@@ -36,7 +36,10 @@ import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
 import { disableThinkingOptions } from "../settings/provider-probe-error";
-import { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
+import {
+	ChildPermissionContextRegistry,
+	childPermissionMode,
+} from "../tools/subagent/child-permission-context";
 import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
@@ -127,8 +130,10 @@ export function createHostEventBus(
 ): EventBus {
 	const bus = createEventBus();
 	const childContexts = new ChildPermissionContextRegistry();
-	const parentMode = (sessionId: string): PermissionMode =>
-		childContexts.get(sessionId)?.effectiveMode ?? deps.parentMode?.(sessionId) ?? "default";
+	const parentMode = (sessionId: string): PermissionMode => {
+		const child = childContexts.get(sessionId);
+		return child ? childPermissionMode(child) : (deps.parentMode?.(sessionId) ?? "default");
+	};
 	const childContext = (sessionId: string | undefined) => childContexts.get(sessionId);
 	const forwardMcpStatus = (payload: unknown) => {
 		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);

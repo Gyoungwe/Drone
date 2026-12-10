@@ -1,7 +1,10 @@
 import { createLogger } from "../log";
 import type { EventBus } from "../session-engine/sdk";
 import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
-import { summarizeChildTask } from "../tools/subagent/child-permission-context";
+import {
+	createChildPermissionModeResolver,
+	summarizeChildTask,
+} from "../tools/subagent/child-permission-context";
 import { resolveChildProjectTrust } from "../tools/subagent/child-settings";
 import { spawnBotChildSession } from "../tools/subagent/runner";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
@@ -88,7 +91,9 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 				},
 				req,
 			)
-				.then((session) => attachChildContext(session, req, parentSessionId, deps.childContexts))
+				.then((session) =>
+					attachChildContext(session, req, parentSessionId, deps.childContexts, deps.parentMode),
+				)
 				.catch((error: unknown) => {
 					log.error("pi-bots session spawn failed", { botId: req.botId, error: String(error) });
 					throw error;
@@ -98,12 +103,17 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 }
 
 function childProjectTrust(deps: PiBotsHostDeps, childCwd: string): boolean {
-	return resolveChildProjectTrust({
-		parentCwd: deps.cwd,
-		childCwd,
-		parentTrusted: deps.projectTrusted(deps.cwd),
-		isProjectTrusted: deps.projectTrusted,
-	});
+	try {
+		return resolveChildProjectTrust({
+			parentCwd: deps.cwd,
+			childCwd,
+			parentTrusted: deps.projectTrusted(deps.cwd),
+			isProjectTrusted: deps.projectTrusted,
+		});
+	} catch {
+		// An unavailable parent trust resolver also fails closed for the child session.
+		return false;
+	}
 }
 
 function attachChildContext(
@@ -111,24 +121,53 @@ function attachChildContext(
 	req: ReturnType<typeof parseSessionSpawnReq> & { parentSessionId?: string },
 	parentSessionId: string | undefined,
 	childContexts: ChildPermissionContextRegistry | undefined,
+	parentMode: PiBotsHostDeps["parentMode"],
 ) {
-	const unregister =
-		parentSessionId && childContexts
-			? childContexts.register(session.sessionId, {
-					parentSessionId,
-					botName: req.botName ?? req.botId,
-					effectiveMode: session.effectiveMode,
-					...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
-				})
-			: undefined;
+	const getEffectiveMode = createChildPermissionModeResolver(req, parentMode);
+	const register = () => {
+		if (parentSessionId && childContexts)
+			return childContexts.register(session.sessionId, {
+				parentSessionId,
+				botName: req.botName ?? req.botId,
+				effectiveMode: session.effectiveMode,
+				getEffectiveMode,
+				...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
+			});
+		return undefined;
+	};
+	let unregister = register();
+	const clear = (expected: (() => void) | undefined) => {
+		if (unregister !== expected) return;
+		unregister?.();
+		unregister = undefined;
+	};
+	const ensureRegistered = () => {
+		unregister ??= register();
+		return unregister;
+	};
 	return {
 		session: {
 			...session,
+			prompt: async (text: string) => {
+				const registration = ensureRegistered();
+				try {
+					await session.prompt(text);
+				} finally {
+					clear(registration);
+				}
+			},
+			abort: async () => {
+				try {
+					await session.abort();
+				} finally {
+					clear(unregister);
+				}
+			},
 			dispose: async () => {
 				try {
 					await session.dispose();
 				} finally {
-					unregister?.();
+					clear(unregister);
 				}
 			},
 		},

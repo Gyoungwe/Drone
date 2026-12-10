@@ -60,10 +60,10 @@ export class PermissionGate {
 		signal?: AbortSignal,
 	): Promise<boolean> {
 		if (signal?.aborted) return Promise.resolve(false);
-		if (this.canAsk && !this.canAsk()) return Promise.resolve(false);
 		if (!meta?.explicit && this.sessionAllowed.has(title)) {
 			return Promise.resolve(true);
 		}
+		if (this.canAsk && !this.canAsk()) return Promise.resolve(false);
 		const id = `perm-${this.sessionId}-${nextId++}`;
 		return new Promise<boolean>((resolve) => {
 			const cancel = () => {

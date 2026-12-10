@@ -33,9 +33,10 @@ const ACTIONS: Record<string, PermissionAction> = {
  */
 export function toPermissionView(request: PermissionRequest): PermissionView {
 	let title = request.title.trim();
-	const agentMatch = /^\[([^\]]+)\]\s+/.exec(title);
-	if (agentMatch) title = title.slice(agentMatch[0].length);
-	const agent = agentMatch?.[1];
+	const sourceBotName = request.source?.botName;
+	const sourcePrefix = sourceBotName ? `[${sourceBotName}] ` : undefined;
+	const hasSourcePrefix = sourcePrefix ? title.startsWith(sourcePrefix) : false;
+	if (hasSourcePrefix && sourcePrefix) title = title.slice(sourcePrefix.length);
 
 	const toolMatch = /^([A-Za-z_][\w.-]*):\s*([\s\S]+)$/.exec(title);
 	const paragraphs = request.message
@@ -45,7 +46,7 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 	if (!toolMatch) {
 		return {
 			action: request.kind === "path" ? "path" : "other",
-			agent: request.source?.botName ?? agent,
+			agent: request.source?.botName,
 			taskSummary: request.source?.taskSummary,
 			heading: title,
 			subject: "",
@@ -59,7 +60,7 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 	const notes = paragraphs.slice(0, -1).join("\n\n");
 	return {
 		action,
-		agent: request.source?.botName ?? agent,
+		agent: request.source?.botName,
 		taskSummary: request.source?.taskSummary,
 		subject,
 		rule: subject === pattern ? undefined : `${tool}: ${pattern}`,

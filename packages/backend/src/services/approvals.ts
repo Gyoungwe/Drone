@@ -14,11 +14,11 @@ export interface ApprovalDecision {
 	meta?: PermissionRequestMeta;
 }
 
-function normalizeMemoryTitle(title: string): string {
-	return title
-		.trim()
-		.replace(/^\[[^\]]+\]\s+/u, "")
-		.trim();
+function normalizeMemoryTitle(title: string, botName: string | undefined): string {
+	const normalized = title.trim();
+	if (!botName) return normalized;
+	const prefix = `[${botName}] `;
+	return normalized.startsWith(prefix) ? normalized.slice(prefix.length).trim() : normalized;
 }
 
 /**
@@ -29,7 +29,7 @@ function normalizeMemoryTitle(title: string): string {
 export function projectMemoryPattern(decision: ApprovalDecision): string | undefined {
 	const { answer, meta, title } = decision;
 	return answer === "allowAlways" && meta && !meta.sessionOnly && !meta.explicit && title
-		? normalizeMemoryTitle(title)
+		? normalizeMemoryTitle(title, meta.source?.botName)
 		: undefined;
 }
 

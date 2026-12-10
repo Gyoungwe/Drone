@@ -34,7 +34,7 @@ import {
 	resolveChildEffectiveCapabilities,
 	resolveChildSessionTools,
 } from "./child-mcp";
-import { resolveChildPermissionMode, summarizeChildTask } from "./child-permission-context";
+import { createChildPermissionModeResolver, summarizeChildTask } from "./child-permission-context";
 import { createChildSettingsManager } from "./child-settings";
 
 export interface SubagentUsage {
@@ -267,7 +267,8 @@ export async function spawnBotChildSession(
 		bundled,
 	});
 	const mcpServers = effectiveCaps.mcpServers;
-	const effectiveMode = resolveChildPermissionMode(req, deps.parentMode);
+	const getEffectiveMode = createChildPermissionModeResolver(req, deps.parentMode);
+	const effectiveMode = getEffectiveMode();
 	const botLabel = req.botName ?? req.botId;
 	const taskSummary = summarizeChildTask(req.taskSummary);
 	const gate = deps.gate;
@@ -279,11 +280,11 @@ export async function spawnBotChildSession(
 					source: { botName: botLabel, ...(taskSummary ? { taskSummary } : {}) },
 				})
 		: undefined;
-	const childPermissionMode = () => effectiveMode;
+	const childPermissionMode = getEffectiveMode;
 	const permission = makePermissionGateExtensions(agentDir, {
 		projectRoot: req.cwd,
 		confirm,
-		getMode: () => effectiveMode,
+		getMode: getEffectiveMode,
 		irreversibleMode: childPermissionMode,
 	});
 	const inlineFactories = placeFinalPermissionCheckLast([

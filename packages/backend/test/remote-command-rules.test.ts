@@ -11,10 +11,13 @@ import {
 } from "../src/extensions/host-bus-handlers";
 import { PermissionGate } from "../src/permissions/gate";
 import { makeRemoteCommandPolicy } from "../src/permissions/remote-command-policy";
-import { normalizeSshHostTarget, sshRoutineSessionKey } from "../src/permissions/ssh-host-scope";
+import { sshRoutineSessionKey } from "../src/permissions/ssh-host-scope";
 import { addAllowedPattern, loadWorkspaces } from "../src/project/workspace-store";
 import { projectMemoryPattern } from "../src/services/approvals";
-import { ChildPermissionContextRegistry } from "../src/tools/subagent/child-permission-context";
+import {
+	ChildPermissionContextRegistry,
+	childPermissionMode,
+} from "../src/tools/subagent/child-permission-context";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -34,7 +37,7 @@ async function setup(mode: PermissionMode = "default") {
 
 async function queryPolicy(
 	bus: ReturnType<typeof createEventBus>,
-	req: { tool: string; command: string; host: string; cwd?: string; sessionId?: string },
+	req: { tool: string; command: string; host?: string; cwd?: string; sessionId?: string },
 ) {
 	let claimed = false;
 	let resolveReply!: (value: unknown) => void;
@@ -57,7 +60,7 @@ describe("remote command policy & pi-lab-tools:remote-policy/v1 (T690 / T766)", 
 	it("allows safe read-only commands without asking", async () => {
 		const { agentDir, project } = await setup();
 		const bus = createEventBus();
-		const confirm = vi.fn(async () => false);
+		const confirm = vi.fn(async (..._args: unknown[]) => false);
 		answerLabToolsRemotePolicy(bus, { agentDir, mode: () => "default", confirm });
 		const verdict = await queryPolicy(bus, {
 			tool: "ssh",
@@ -107,6 +110,7 @@ describe("remote command policy & pi-lab-tools:remote-policy/v1 (T690 / T766)", 
 			JSON.stringify({ enabled: true, rules: { bash: { "*": "ask", "custom-deny *": "deny" } } }),
 		);
 		expect(judge("custom-deny foo")).toMatchObject({ action: "deny" });
+		expect(judge("custom-deny rm /data/old.bam")).toMatchObject({ action: "deny" });
 		addAllowedPattern(agentDir, project, "ssh: my-probe *");
 		expect(judge("my-probe --fast")).toMatchObject({
 			action: "ask",
@@ -128,23 +132,16 @@ function attachRemotePolicyGate(agentDir: string, contexts: ChildPermissionConte
 	const bus = createEventBus();
 	answerLabToolsRemotePolicy(bus, {
 		agentDir,
-		mode: (sessionId) => contexts.get(sessionId)?.effectiveMode ?? "default",
+		mode: (sessionId) => {
+			const context = contexts.get(sessionId);
+			return context ? childPermissionMode(context) : "default";
+		},
 		allowChildSession: true,
 		childContext: (sessionId) => contexts.get(sessionId),
 		confirm: (title, message, meta) => gate.confirm(title, message, meta),
 	});
 	return { pending, gate, bus };
 }
-
-describe("SSH host target normalization", () => {
-	it("normalizes aliases, usernames, ports, and Host metadata", () => {
-		expect(normalizeSshHostTarget("Host: USER@HPC\nPort: 22")).toBe("USER@hpc:22");
-		expect(normalizeSshHostTarget({ host: "[2001:db8::1]:2200", username: "lab" })).toBe(
-			"lab@2001:db8::1:2200",
-		);
-		expect(normalizeSshHostTarget("hpc:99999")).toBeUndefined();
-	});
-});
 
 describe("SSH child permission context", () => {
 	it("uses effective child mode and carries the requesting bot origin", async () => {
@@ -193,7 +190,93 @@ describe("SSH child permission context", () => {
 	});
 });
 
+describe("live child permission mode", () => {
+	it("downgrades a running child's SSH policy when its parent leaves fullAccess", async () => {
+		const { agentDir, project } = await setup();
+		await writeFile(
+			permissionConfigPath(agentDir),
+			JSON.stringify({ enabled: true, rules: { bash: { "needs-approval *": "ask" } } }),
+		);
+		let parentMode: PermissionMode = "fullAccess";
+		const contexts = new ChildPermissionContextRegistry();
+		contexts.register("child-full", {
+			parentSessionId: "main",
+			botName: "analysis",
+			effectiveMode: "fullAccess",
+			getEffectiveMode: () => parentMode,
+		});
+		const { pending, gate, bus } = attachRemotePolicyGate(agentDir, contexts);
+		expect(
+			await queryPolicy(bus, {
+				tool: "ssh",
+				command: "needs-approval before",
+				host: "hpc",
+				cwd: project,
+				sessionId: "child-full",
+			}),
+		).toEqual({ action: "allow" });
+
+		parentMode = "default";
+		const afterDowngrade = queryPolicy(bus, {
+			tool: "ssh",
+			command: "needs-approval after",
+			host: "hpc",
+			cwd: project,
+			sessionId: "child-full",
+		});
+		expect(pending[0]).toMatchObject({ source: { botName: "analysis" } });
+		gate.respond(pending[0]?.id ?? "", "deny");
+		await expect(afterDowngrade).resolves.toMatchObject({ action: "deny" });
+		gate.dispose();
+	});
+});
+
 describe("SSH host session approval", () => {
+	it("keeps approval in one parent gate and asks again after allow-once", async () => {
+		const { agentDir, project } = await setup();
+		await writeFile(
+			permissionConfigPath(agentDir),
+			JSON.stringify({ enabled: true, rules: { bash: { "needs-approval *": "ask" } } }),
+		);
+		const firstSession = attachRemotePolicyGate(agentDir, new ChildPermissionContextRegistry());
+		const first = queryPolicy(firstSession.bus, {
+			tool: "ssh",
+			command: "needs-approval first",
+			host: "hpc",
+			cwd: project,
+			sessionId: "main",
+		});
+		firstSession.gate.respond(firstSession.pending[0]?.id ?? "", "allow");
+		await expect(first).resolves.toEqual({ action: "allow" });
+
+		const repeated = queryPolicy(firstSession.bus, {
+			tool: "ssh",
+			command: "needs-approval repeated",
+			host: "hpc:22",
+			cwd: project,
+			sessionId: "main",
+		});
+		expect(firstSession.pending).toHaveLength(2);
+		firstSession.gate.respond(firstSession.pending[1]?.id ?? "", "deny");
+		await expect(repeated).resolves.toMatchObject({ action: "deny" });
+
+		const secondSession = attachRemotePolicyGate(agentDir, new ChildPermissionContextRegistry());
+		const crossSession = queryPolicy(secondSession.bus, {
+			tool: "ssh",
+			command: "needs-approval cross-session",
+			host: "hpc",
+			cwd: project,
+			sessionId: "main",
+		});
+		expect(secondSession.pending).toHaveLength(1);
+		secondSession.gate.respond(secondSession.pending[0]?.id ?? "", "deny");
+		await expect(crossSession).resolves.toMatchObject({ action: "deny" });
+		firstSession.gate.dispose();
+		secondSession.gate.dispose();
+	});
+});
+
+describe("SSH host remembered session grants", () => {
 	it("reuses one host approval and asks for another host or irreversible commands", async () => {
 		const { agentDir, project } = await setup();
 		await writeFile(
@@ -263,5 +346,36 @@ describe("child allowAlways memory", () => {
 		addAllowedPattern(agentDir, project, pattern);
 		const replay = loadWorkspaces(agentDir).projects[project]?.allowed ?? [];
 		expect(memoryVerdict("bash", "git status --short", replay, () => false).remembered).toBe(true);
+	});
+
+	it("strips only the structured bot prefix from project memory titles", () => {
+		const decision = {
+			sessionId: "main",
+			requestId: "approval-2",
+			answer: "allowAlways" as const,
+			title: "[analysis] bash: git status*",
+			meta: { kind: "command" as const, source: { botName: "analysis" } },
+		};
+		expect(projectMemoryPattern(decision)).toBe("bash: git status*");
+		expect(projectMemoryPattern({ ...decision, title: "[report] bash: git status*" })).toBe(
+			"[report] bash: git status*",
+		);
+		expect(
+			projectMemoryPattern({ ...decision, title: "[report] bash: git status*", meta: { kind: "command" } }),
+		).toBe("[report] bash: git status*");
+		expect(
+			projectMemoryPattern({
+				...decision,
+				title: "ssh:user@hpc:22:routine",
+				meta: { kind: "command", sessionOnly: true, sessionScope: "ssh-host-routine" },
+			}),
+		).toBeUndefined();
+		expect(
+			projectMemoryPattern({
+				...decision,
+				title: "ssh: rm /data/file",
+				meta: { kind: "command", explicit: true, sessionOnly: true },
+			}),
+		).toBeUndefined();
 	});
 });

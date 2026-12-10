@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { SettingsManager } from "../../session-engine/sdk";
 
 /**
@@ -56,9 +56,15 @@ export function resolveChildProjectTrust(input: {
 	parentTrusted: boolean;
 	isProjectTrusted: (cwd: string) => boolean;
 }): boolean {
-	const parentCwd = realpathSync(resolve(input.parentCwd));
-	const childCwd = realpathSync(resolve(input.childCwd));
-	return parentCwd === childCwd ? input.parentTrusted : input.isProjectTrusted(childCwd);
+	if (!isAbsolute(input.parentCwd) || !isAbsolute(input.childCwd)) return false;
+	try {
+		const parentCwd = realpathSync(resolve(input.parentCwd));
+		const childCwd = realpathSync(resolve(input.childCwd));
+		return parentCwd === childCwd ? input.parentTrusted : input.isProjectTrusted(childCwd);
+	} catch {
+		// Trust lookup errors and missing paths must never inherit the parent trust bit.
+		return false;
+	}
 }
 
 /**

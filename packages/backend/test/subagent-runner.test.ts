@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildChildUsageRecord, resolveChildAntigravityPermissionMode } from "../src/tools/subagent/runner";
+import { resolveChildPermissionMode as resolveChildAntigravityPermissionMode } from "../src/tools/subagent/child-permission-context";
+import { buildChildUsageRecord } from "../src/tools/subagent/runner";
 
 describe("subagent runner UsageRecord helper", () => {
 	it("builds a Pi 1.8 UsageRecord when child session has tokens and an active model", () => {

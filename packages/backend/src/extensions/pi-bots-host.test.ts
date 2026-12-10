@@ -36,6 +36,11 @@ it("caps ordinary and ACP child permission at the parent's effective mode", () =
 	expect(resolveChildPermissionMode(request, () => "fullAccess")).toBe("fullAccess");
 	expect(resolveChildPermissionMode({ ...request, permission: "ask" }, () => "fullAccess")).toBe("default");
 	expect(resolveChildPermissionMode({ ...request, depth: 2 }, () => "fullAccess")).toBe("default");
+	expect(
+		resolveChildPermissionMode(request, () => {
+			throw new Error("parent session disappeared");
+		}),
+	).toBe("default");
 	// The child runner feeds this one effective result to both the ordinary permission extension and ACP.
 	const effectiveMode = resolveChildPermissionMode(request, () => "fullAccess");
 	expect({ ordinary: effectiveMode, acp: effectiveMode }).toEqual({

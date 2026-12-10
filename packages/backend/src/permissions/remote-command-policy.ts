@@ -47,10 +47,8 @@ export function makeRemoteCommandPolicy(options: {
 	const audit = new PermissionAuditLog(permissionAuditPath(options.agentDir));
 	return (command, context) => {
 		const config = loadPermissionConfig(options.agentDir);
-		if (!config.enabled) return { action: "allow" };
-		const fullAccess = options.mode(context.sessionId) === "fullAccess";
 		const evaluated = evaluateBashCommand(config.rules, command, "ask");
-		if (evaluated.action === "deny")
+		if (config.enabled && evaluated.action === "deny")
 			return { action: "deny", reason: "Blocked by permission rule (bash rules apply to remote commands)." };
 		const irreversible = remoteIrreversible(command);
 		if (irreversible)
@@ -61,6 +59,19 @@ export function makeRemoteCommandPolicy(options: {
 				sessionOnly: true,
 				explicit: true,
 			};
+		const target = context.host
+			? normalizeSshHostTarget({ host: context.host, username: context.username, port: context.port })
+			: undefined;
+		if (!target)
+			return {
+				action: "ask",
+				title: `ssh: ${command}`,
+				reason: "The SSH target cannot be identified, so this request can only be approved once.",
+				sessionOnly: true,
+				explicit: true,
+			};
+		if (!config.enabled) return { action: "allow" };
+		const fullAccess = options.mode(context.sessionId) === "fullAccess";
 		if (evaluated.action === "allow") return { action: "allow" };
 		if (fullAccess) {
 			audit.record({
@@ -73,11 +84,6 @@ export function makeRemoteCommandPolicy(options: {
 			});
 			return { action: "allow" };
 		}
-		const target = context.host
-			? normalizeSshHostTarget({ host: context.host, username: context.username, port: context.port })
-			: undefined;
-		if (!target)
-			return { action: "deny", reason: "Cannot authorize routine SSH commands without a valid target host." };
 		return {
 			action: "ask",
 			title: sshRoutineSessionKey(target),

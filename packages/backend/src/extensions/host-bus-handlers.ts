@@ -9,6 +9,7 @@ import type { EventBus } from "@earendil-works/pi-coding-agent";
 import type { SshHostEntry } from "../compute/ssh-host-config";
 import type { PermissionRequestMeta } from "../permissions/gate";
 import { makeRemoteCommandPolicy } from "../permissions/remote-command-policy";
+import { normalizeSshHostTarget } from "../permissions/ssh-host-scope";
 import type { AskGate } from "../session/ask-gate";
 import type { ChildPermissionContext } from "../tools/subagent/child-permission-context";
 
@@ -222,8 +223,9 @@ function isValidRemotePolicyRequest(payload: ValidRemotePolicyPayload): boolean 
 		ALLOWED_LAB_REMOTE_TOOLS.has(payload.tool) &&
 		typeof payload.command === "string" &&
 		Boolean(payload.command.trim()) &&
-		typeof payload.host === "string" &&
-		Boolean(payload.host.trim())
+		(payload.host === undefined || typeof payload.host === "string") &&
+		(payload.username === undefined || typeof payload.username === "string") &&
+		(payload.port === undefined || typeof payload.port === "number")
 	);
 }
 
@@ -257,7 +259,14 @@ function remotePermissionMessage(
 	payload: ValidRemotePolicyPayload,
 	verdict: Extract<ReturnType<ReturnType<typeof makeRemoteCommandPolicy>>, { action: "ask" }>,
 ): string {
-	return [verdict.reason, `Host: ${payload.host}`, `Tool: ${payload.tool}`, `Command: ${payload.command}`]
+	const target =
+		typeof payload.host === "string" ? normalizeSshHostTarget(remotePolicyContext(payload)) : undefined;
+	return [
+		verdict.reason,
+		`Host: ${target ?? "unresolved target (one-time approval only)"}`,
+		`Tool: ${payload.tool}`,
+		`Command: ${payload.command}`,
+	]
 		.filter(Boolean)
 		.join("\n\n");
 }

@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { PermissionMode } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createChildPermissionModeResolver } from "./child-permission-context";
 import {
 	createChildSettingsManager,
 	readChildExtensionSettings,
@@ -57,7 +59,12 @@ function makeFakeSession(sessionId: string, emit: (event: unknown) => Promise<vo
 	};
 }
 
-function spawnForTest(agentDir: string, cwd: string) {
+function spawnForTest(
+	agentDir: string,
+	cwd: string,
+	parentMode?: (sessionId: string) => PermissionMode,
+	permission: "ask" | "full" = "ask",
+) {
 	return spawnBotChildSession(
 		{
 			eventBus: { on: vi.fn(() => () => undefined), emit: vi.fn() },
@@ -66,6 +73,7 @@ function spawnForTest(agentDir: string, cwd: string) {
 				getAvailable: vi.fn(async () => []),
 			})) as never,
 			getSubagentModel: vi.fn(async () => undefined),
+			...(parentMode ? { parentMode } : {}),
 			projectTrusted: false,
 			agentDir,
 		},
@@ -78,7 +86,8 @@ function spawnForTest(agentDir: string, cwd: string) {
 			promptSegments: [],
 			depth: 1,
 			parentHasUser: true,
-			permission: "ask",
+			...(parentMode ? { parentSessionId: "parent-session" } : {}),
+			permission,
 		},
 	);
 }
@@ -107,6 +116,40 @@ describe("child project trust", () => {
 			}),
 		).toBe(false);
 		expect(isProjectTrusted).toHaveBeenCalledWith(realpathSync(childCwd));
+	});
+
+	it("fails closed when canonicalization or the child trust resolver throws", () => {
+		const missingCwd = join(makeTempDir("drone-parent-trust-error-"), "missing");
+		expect(
+			resolveChildProjectTrust({
+				parentCwd: missingCwd,
+				childCwd: missingCwd,
+				parentTrusted: true,
+				isProjectTrusted: () => true,
+			}),
+		).toBe(false);
+
+		const parentCwd = makeTempDir("drone-parent-trust-throw-");
+		const childCwd = makeTempDir("drone-child-trust-throw-");
+		expect(
+			resolveChildProjectTrust({
+				parentCwd,
+				childCwd,
+				parentTrusted: true,
+				isProjectTrusted: () => {
+					throw new Error("trust lookup unavailable");
+				},
+			}),
+		).toBe(false);
+
+		expect(
+			resolveChildProjectTrust({
+				parentCwd: "relative-parent",
+				childCwd: "../outside",
+				parentTrusted: true,
+				isProjectTrusted: () => true,
+			}),
+		).toBe(false);
 	});
 });
 
@@ -175,6 +218,39 @@ describe("child extension settings", () => {
 });
 
 describe("spawnBotChildSession dispose lifecycle", () => {
+	it("rechecks the live parent permission mode for a running child", async () => {
+		sdkMock.createAgentSession.mockResolvedValue(
+			makeFakeSession(
+				"child-live-mode",
+				async () => undefined,
+				() => undefined,
+			),
+		);
+		let parentMode: PermissionMode = "fullAccess";
+		const getEffectiveMode = createChildPermissionModeResolver(
+			{
+				permission: "full",
+				depth: 1,
+				parentHasUser: true,
+				parentSessionId: "parent-session",
+			},
+			() => parentMode,
+		);
+		const handle = await spawnForTest(
+			makeTempDir("drone-child-live-mode-"),
+			makeTempDir("drone-child-live-cwd-"),
+			() => parentMode,
+			"full",
+		);
+
+		expect(handle.effectiveMode).toBe("fullAccess");
+		expect(getEffectiveMode()).toBe("fullAccess");
+		parentMode = "default";
+		expect(handle.effectiveMode).toBe("fullAccess");
+		expect(getEffectiveMode()).toBe("default");
+		await handle.dispose();
+	});
+
 	it("emits session_shutdown before calling session.dispose()", async () => {
 		const order: string[] = [];
 		sdkMock.createAgentSession.mockResolvedValue(
