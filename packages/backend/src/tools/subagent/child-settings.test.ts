@@ -1,8 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createChildSettingsManager, readChildExtensionSettings } from "./child-settings";
+import {
+	createChildSettingsManager,
+	readChildExtensionSettings,
+	resolveChildProjectTrust,
+} from "./child-settings";
 
 const sdkMock = vi.hoisted(() => ({
 	createAgentSession: vi.fn(),
@@ -88,7 +92,25 @@ afterEach(() => {
 	}
 });
 
-describe("child-settings", () => {
+describe("child project trust", () => {
+	it("rechecks a different canonical child cwd instead of reusing parent trust", () => {
+		const parentCwd = makeTempDir("drone-parent-trust-");
+		const childCwd = makeTempDir("drone-child-trust-");
+		const isProjectTrusted = vi.fn(() => false);
+
+		expect(
+			resolveChildProjectTrust({
+				parentCwd,
+				childCwd,
+				parentTrusted: true,
+				isProjectTrusted,
+			}),
+		).toBe(false);
+		expect(isProjectTrusted).toHaveBeenCalledWith(realpathSync(childCwd));
+	});
+});
+
+describe("child extension settings", () => {
 	it("inherits pi-knowledge and pi-research from isolated agentDir/settings.json", () => {
 		const agentDir = makeTempDir("drone-child-agent-");
 		const cwd = makeTempDir("drone-child-cwd-");

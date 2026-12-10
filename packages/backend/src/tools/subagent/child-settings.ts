@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { SettingsManager } from "../../session-engine/sdk";
 
 /**
@@ -47,6 +47,18 @@ export interface ChildSettingsInput {
 	readonly agentDir: string;
 	readonly cwd: string;
 	readonly projectTrusted: boolean;
+}
+
+/** Re-resolve trust after canonicalizing a child cwd; only an identical real path inherits the parent bit. */
+export function resolveChildProjectTrust(input: {
+	parentCwd: string;
+	childCwd: string;
+	parentTrusted: boolean;
+	isProjectTrusted: (cwd: string) => boolean;
+}): boolean {
+	const parentCwd = realpathSync(resolve(input.parentCwd));
+	const childCwd = realpathSync(resolve(input.childCwd));
+	return parentCwd === childCwd ? input.parentTrusted : input.isProjectTrusted(childCwd);
 }
 
 /**

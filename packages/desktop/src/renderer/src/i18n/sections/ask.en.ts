@@ -4,6 +4,7 @@ export const enAsk: typeof zhAsk = {
 	inline: {
 		title: "Needs your input",
 		waiting: "Waiting {seconds}s",
+		botTask: "From {agent} · task: {task}",
 		recommended: "Recommended",
 		customPlaceholder: "Or type your own…",
 		answerPlaceholder: "Type your answer…",

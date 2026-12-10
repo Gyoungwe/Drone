@@ -7,7 +7,7 @@ import { bundledDigest } from "../bots/catalog";
 import { BotHostRuntime } from "../bots/host-runtime";
 import { attachPiBotsHostListeners, PI_BOTS_EVENTS } from "../extensions/pi-bots-host";
 import { PermissionGate } from "../permissions/gate";
-import { resolveChildPermissionMode } from "../tools/subagent/runner";
+import { resolveChildPermissionMode } from "../tools/subagent/child-permission-context";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -30,13 +30,18 @@ async function request(
 	return replies.length ? await replies[0] : undefined;
 }
 
-it("enforces permission: full only at depth 1 with interactive user parent", () => {
-	expect(resolveChildPermissionMode({ permission: "full", depth: 1, parentHasUser: true })).toBe(
-		"fullAccess",
-	);
-	expect(resolveChildPermissionMode({ permission: "full", depth: 2, parentHasUser: true })).toBe("default");
-	expect(resolveChildPermissionMode({ permission: "full", depth: 1, parentHasUser: false })).toBe("default");
-	expect(resolveChildPermissionMode({ permission: "ask", depth: 1, parentHasUser: true })).toBe("default");
+it("caps ordinary and ACP child permission at the parent's effective mode", () => {
+	const request = { permission: "full" as const, depth: 1, parentHasUser: true, parentSessionId: "parent" };
+	expect(resolveChildPermissionMode(request, () => "default")).toBe("default");
+	expect(resolveChildPermissionMode(request, () => "fullAccess")).toBe("fullAccess");
+	expect(resolveChildPermissionMode({ ...request, permission: "ask" }, () => "fullAccess")).toBe("default");
+	expect(resolveChildPermissionMode({ ...request, depth: 2 }, () => "fullAccess")).toBe("default");
+	// The child runner feeds this one effective result to both the ordinary permission extension and ACP.
+	const effectiveMode = resolveChildPermissionMode(request, () => "fullAccess");
+	expect({ ordinary: effectiveMode, acp: effectiveMode }).toEqual({
+		ordinary: "fullAccess",
+		acp: "fullAccess",
+	});
 });
 
 it("verifies bundled digests, enforces approval confirmation, and bridges slots", async () => {

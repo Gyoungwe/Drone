@@ -2,6 +2,7 @@ export const zhAsk = {
 	inline: {
 		title: "需要你确认",
 		waiting: "已等待 {seconds}s",
+		botTask: "来自 {agent} · 任务：{task}",
 		recommended: "推荐",
 		customPlaceholder: "或者自行输入…",
 		answerPlaceholder: "输入你的回答…",

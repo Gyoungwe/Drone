@@ -612,3 +612,10 @@
   - Props：`{ group: SidebarProjectGroupData }`；目标编辑采用原生 `<textarea>` 配合 `field-sizing: content`（失焦或 `Cmd/Ctrl+Enter` 保存）；事项快捷新增采用 IME-safe `<form>` 回车提交，逐条支持状态循环切换（`todo → in_progress → done → todo`）、行内编辑 `title / doneMeans / notes`、删除与「发起会话」（经 `startSessionFromProjectItem` 切到新草稿并预填 `useDraftStore` 文本 + 派发 `COMPOSER_FOCUS_EVENT`）。
   - 联动：`ProjectSidePane` 右栏「进行中事项」优先合并展示用户填写的未完成事项（`in_progress` 优先于 `todo`）并以 `MetaTag` 区分来源（课题清单 / 会话事项）；`ProjectsView` 概览 KPI 摘要同步反映未完成事项数。
   - 复用模板：`CountBadge`、`FilterPillGroup`、`StatusChip`、`MetaTag`、`V2Button`（`size="sm"` / `size="xs"`，8px 圆角）、`pushToast`。
+
+## 子 Bot 权限来源与 SSH 主机授权（T922b / #387）
+
+- **权限确认卡与 ask 卡（`v2/permission-view.ts`、`v2/blocks/PermissionCard.tsx`、`components/chat/InlineAskCard.tsx`）**：请求可带 `source: { botName, taskSummary? }`；旧 `[bot]` 标题前缀仍可识别。权限卡头部显示 Bot，正文显示短任务摘要；ask 卡标题保留来源名并在题目前显示结构化任务摘要。
+- **会话授权动作**：`PermissionRequest.sessionScope === "ssh-host-routine"` 时沿用同一 `PermissionCard` 动作行，显示“本会话允许（此主机常规命令）”；此类请求为 `sessionOnly`，不提供项目长期记忆。不可逆命令使用显式逐次确认，只显示拒绝 / 允许。
+- **对接契约**：`PermissionRequest` / `AskRequest` 由 shared 的 `SessionRequestSource` 传递来源；来源登记、有效权限和 SSH 主机授权键由 backend 按 child session ID 管理。没有新增页面或弹层。
+- **复用模板**：沿用既有 `PermissionCard`、`InlineAskCard`、`StatusChip`、`V2Button` 与当前权限确认动作行，不另造确认面板。

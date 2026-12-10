@@ -1,16 +1,20 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PermissionMode } from "@drone/shared";
+import type { PermissionMode, PermissionRequest } from "@drone/shared";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
-import { permissionConfigPath } from "@gyoungwe/drone-harness";
+import { memoryVerdict, permissionConfigPath } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	answerLabToolsRemotePolicy,
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
 } from "../src/extensions/host-bus-handlers";
+import { PermissionGate } from "../src/permissions/gate";
 import { makeRemoteCommandPolicy } from "../src/permissions/remote-command-policy";
-import { addAllowedPattern } from "../src/project/workspace-store";
+import { normalizeSshHostTarget, sshRoutineSessionKey } from "../src/permissions/ssh-host-scope";
+import { addAllowedPattern, loadWorkspaces } from "../src/project/workspace-store";
+import { projectMemoryPattern } from "../src/services/approvals";
+import { ChildPermissionContextRegistry } from "../src/tools/subagent/child-permission-context";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -23,7 +27,8 @@ async function setup(mode: PermissionMode = "default") {
 	await mkdir(join(agentDir, "drone"));
 	const project = join(agentDir, "project");
 	const policy = makeRemoteCommandPolicy({ agentDir, mode: () => mode });
-	const judge = (command: string) => policy(command, { projectRoot: project, sessionId: "s1" });
+	const judge = (command: string) =>
+		policy(command, { projectRoot: project, sessionId: "s1", host: "user@hpc:22" });
 	return { agentDir, project, policy, judge };
 }
 
@@ -68,7 +73,12 @@ describe("remote command policy & pi-lab-tools:remote-policy/v1 (T690 / T766)", 
 	it("marks irreversible remote commands as sessionOnly ask and gates via host confirm", async () => {
 		const { agentDir, project, judge } = await setup();
 		const remoteDelete = judge("rm /data/old.bam");
-		expect(remoteDelete).toMatchObject({ action: "ask", title: "ssh: rm /data/old.bam", sessionOnly: true });
+		expect(remoteDelete).toMatchObject({
+			action: "ask",
+			title: "ssh: rm /data/old.bam",
+			sessionOnly: true,
+			explicit: true,
+		});
 		expect(judge("sbatch job.sh")).toMatchObject({ action: "ask", sessionOnly: true });
 		expect(judge("scancel 1234")).toMatchObject({ action: "ask", sessionOnly: true });
 
@@ -86,22 +96,172 @@ describe("remote command policy & pi-lab-tools:remote-policy/v1 (T690 / T766)", 
 		expect(confirm).toHaveBeenCalledWith("ssh: rm /data/old.bam", expect.stringContaining("Host: hpc"), {
 			kind: "command",
 			sessionOnly: true,
+			explicit: true,
 		});
 	});
 
-	it("honors explicit deny rules and remembered ssh patterns", async () => {
+	it("honors explicit deny rules and ignores old project-wide SSH memories", async () => {
 		const { agentDir, project, judge } = await setup();
 		await writeFile(
 			permissionConfigPath(agentDir),
-			JSON.stringify({ enabled: true, rules: { bash: { "custom-deny *": "deny" } } }),
+			JSON.stringify({ enabled: true, rules: { bash: { "*": "ask", "custom-deny *": "deny" } } }),
 		);
 		expect(judge("custom-deny foo")).toMatchObject({ action: "deny" });
 		addAllowedPattern(agentDir, project, "ssh: my-probe *");
-		expect(judge("my-probe --fast")).toEqual({ action: "allow" });
+		expect(judge("my-probe --fast")).toMatchObject({
+			action: "ask",
+			title: sshRoutineSessionKey("user@hpc:22"),
+		});
 	});
 
 	it("allows under fullAccess mode", async () => {
 		const { judge } = await setup("fullAccess");
-		expect(judge("rm /data/old.bam")).toEqual({ action: "allow" });
+		expect(judge("needs-approval item")).toEqual({ action: "allow" });
+		expect(judge("rm /data/old.bam")).toMatchObject({ action: "ask", explicit: true, sessionOnly: true });
+	});
+});
+
+function attachRemotePolicyGate(agentDir: string, contexts: ChildPermissionContextRegistry) {
+	const pending: PermissionRequest[] = [];
+	const gate = new PermissionGate((request) => pending.push(request));
+	gate.bindSession("main");
+	const bus = createEventBus();
+	answerLabToolsRemotePolicy(bus, {
+		agentDir,
+		mode: (sessionId) => contexts.get(sessionId)?.effectiveMode ?? "default",
+		allowChildSession: true,
+		childContext: (sessionId) => contexts.get(sessionId),
+		confirm: (title, message, meta) => gate.confirm(title, message, meta),
+	});
+	return { pending, gate, bus };
+}
+
+describe("SSH host target normalization", () => {
+	it("normalizes aliases, usernames, ports, and Host metadata", () => {
+		expect(normalizeSshHostTarget("Host: USER@HPC\nPort: 22")).toBe("USER@hpc:22");
+		expect(normalizeSshHostTarget({ host: "[2001:db8::1]:2200", username: "lab" })).toBe(
+			"lab@2001:db8::1:2200",
+		);
+		expect(normalizeSshHostTarget("hpc:99999")).toBeUndefined();
+	});
+});
+
+describe("SSH child permission context", () => {
+	it("uses effective child mode and carries the requesting bot origin", async () => {
+		const { agentDir, project } = await setup();
+		await writeFile(
+			permissionConfigPath(agentDir),
+			JSON.stringify({ enabled: true, rules: { bash: { "needs-approval *": "ask" } } }),
+		);
+		const contexts = new ChildPermissionContextRegistry();
+		contexts.register("child-full", {
+			parentSessionId: "main",
+			botName: "analysis",
+			effectiveMode: "fullAccess",
+		});
+		contexts.register("child-default", {
+			parentSessionId: "main",
+			botName: "review",
+			effectiveMode: "default",
+			taskSummary: "Review the workflow report",
+		});
+		const { pending, gate, bus } = attachRemotePolicyGate(agentDir, contexts);
+		expect(
+			await queryPolicy(bus, {
+				tool: "ssh",
+				command: "needs-approval alpha",
+				host: "USER@hpc",
+				cwd: project,
+				sessionId: "child-full",
+			}),
+		).toEqual({ action: "allow" });
+		const first = queryPolicy(bus, {
+			tool: "ssh",
+			command: "needs-approval alpha",
+			host: "USER@HPC:22",
+			cwd: project,
+			sessionId: "child-default",
+		});
+		expect(pending[0]).toMatchObject({
+			title: sshRoutineSessionKey("USER@hpc:22"),
+			sessionScope: "ssh-host-routine",
+			source: { botName: "review", taskSummary: "Review the workflow report" },
+		});
+		gate.respond(pending[0]?.id ?? "", "allowSession");
+		expect(await first).toEqual({ action: "allow" });
+		gate.dispose();
+	});
+});
+
+describe("SSH host session approval", () => {
+	it("reuses one host approval and asks for another host or irreversible commands", async () => {
+		const { agentDir, project } = await setup();
+		await writeFile(
+			permissionConfigPath(agentDir),
+			JSON.stringify({ enabled: true, rules: { bash: { "needs-approval *": "ask" } } }),
+		);
+		const contexts = new ChildPermissionContextRegistry();
+		contexts.register("child-default", {
+			parentSessionId: "main",
+			botName: "review",
+			effectiveMode: "default",
+		});
+		const { pending, gate, bus } = attachRemotePolicyGate(agentDir, contexts);
+		const first = queryPolicy(bus, {
+			tool: "ssh",
+			command: "needs-approval alpha",
+			host: "USER@HPC:22",
+			cwd: project,
+			sessionId: "child-default",
+		});
+		gate.respond(pending[0]?.id ?? "", "allowSession");
+		expect(await first).toEqual({ action: "allow" });
+		expect(
+			await queryPolicy(bus, {
+				tool: "ssh",
+				command: "needs-approval beta",
+				host: "USER@hpc",
+				cwd: project,
+				sessionId: "main",
+			}),
+		).toEqual({ action: "allow" });
+		const otherHost = queryPolicy(bus, {
+			tool: "ssh",
+			command: "needs-approval gamma",
+			host: "USER@other-hpc",
+			cwd: project,
+			sessionId: "main",
+		});
+		gate.respond(pending[1]?.id ?? "", "deny");
+		await expect(otherHost).resolves.toMatchObject({ action: "deny" });
+		const irreversible = queryPolicy(bus, {
+			tool: "ssh",
+			command: "rm /data/old.bam",
+			host: "hpc",
+			cwd: project,
+			sessionId: "main",
+		});
+		expect(pending[2]).toMatchObject({ explicit: true, sessionOnly: true });
+		gate.respond(pending[2]?.id ?? "", "allow");
+		await expect(irreversible).resolves.toEqual({ action: "allow" });
+		gate.dispose();
+	});
+});
+
+describe("child allowAlways memory", () => {
+	it("replays a normalized pattern on a later dispatch", async () => {
+		const { agentDir, project } = await setup();
+		const pattern = projectMemoryPattern({
+			sessionId: "main",
+			requestId: "approval-1",
+			answer: "allowAlways",
+			title: "[analysis] bash: git status*",
+			meta: { kind: "command", source: { botName: "analysis" } },
+		});
+		expect(pattern).toBe("bash: git status*");
+		if (!pattern) throw new Error("Expected a durable pattern");
+		addAllowedPattern(agentDir, project, pattern);
+		const replay = loadWorkspaces(agentDir).projects[project]?.allowed ?? [];
+		expect(memoryVerdict("bash", "git status --short", replay, () => false).remembered).toBe(true);
 	});
 });

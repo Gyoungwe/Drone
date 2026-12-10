@@ -34,6 +34,7 @@ import {
 	resolveChildEffectiveCapabilities,
 	resolveChildSessionTools,
 } from "./child-mcp";
+import { resolveChildPermissionMode, summarizeChildTask } from "./child-permission-context";
 import { createChildSettingsManager } from "./child-settings";
 
 export interface SubagentUsage {
@@ -67,6 +68,7 @@ export interface BotChildUsageRecord {
 /** Host handle returned to `@gyoungwe/pi-bots` via `pi-bots:session.spawn/v1`. */
 export interface BotChildSessionHandle {
 	readonly sessionId: string;
+	readonly effectiveMode: PermissionMode;
 	prompt(text: string): Promise<void>;
 	subscribe(listener: (event: unknown) => void): () => void;
 	abort(): Promise<void>;
@@ -112,6 +114,7 @@ export interface SpawnBotChildRequest {
 	readonly sourcePath?: string;
 	readonly model?: string;
 	readonly promptSegments: readonly string[];
+	readonly taskSummary?: string;
 	readonly memoryAccess?: MemoryAccessLike;
 	readonly parentSessionId?: string;
 	readonly depth: number;
@@ -161,22 +164,6 @@ export async function resolveModel(
 	if (slash > 0) return runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1)) ?? fallback;
 	const matches = (await runtime.getAvailable()).filter((model) => model.id === spec);
 	return matches.length === 1 ? matches[0] : fallback;
-}
-
-/** `permission: "full"` requires `depth === 1` and interactive `parentHasUser === true`; otherwise `"default"`. */
-export function resolveChildPermissionMode(
-	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser">,
-): PermissionMode {
-	return req.permission === "full" && req.depth === 1 && req.parentHasUser ? "fullAccess" : "default";
-}
-
-/** Inherited `fullAccess` requires both `resolveChildPermissionMode` and an interactive `fullAccess` parent. */
-export function resolveChildAntigravityPermissionMode(
-	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser" | "parentSessionId">,
-	parentMode?: (parentSessionId: string) => PermissionMode,
-): PermissionMode {
-	if (resolveChildPermissionMode(req) !== "fullAccess") return "default";
-	return req.parentSessionId && parentMode?.(req.parentSessionId) === "fullAccess" ? "fullAccess" : "default";
 }
 
 function createDegradedChildUi(
@@ -280,14 +267,19 @@ export async function spawnBotChildSession(
 		bundled,
 	});
 	const mcpServers = effectiveCaps.mcpServers;
-	const effectiveMode = resolveChildPermissionMode(req);
+	const effectiveMode = resolveChildPermissionMode(req, deps.parentMode);
 	const botLabel = req.botName ?? req.botId;
+	const taskSummary = summarizeChildTask(req.taskSummary);
 	const gate = deps.gate;
 	const confirm = gate
 		? (title: string, message: string, meta?: PermissionRequestMeta) =>
-				gate.confirm(`[${botLabel}] ${title}`, message, meta)
+				gate.confirm(`[${botLabel}] ${title}`, message, {
+					...meta,
+					kind: meta?.kind ?? "other",
+					source: { botName: botLabel, ...(taskSummary ? { taskSummary } : {}) },
+				})
 		: undefined;
-	const childPermissionMode = () => resolveChildAntigravityPermissionMode(req, deps.parentMode);
+	const childPermissionMode = () => effectiveMode;
 	const permission = makePermissionGateExtensions(agentDir, {
 		projectRoot: req.cwd,
 		confirm,
@@ -361,6 +353,7 @@ export async function spawnBotChildSession(
 
 	return {
 		sessionId: session.sessionId,
+		effectiveMode,
 		prompt: async (text: string) => {
 			await ensureBound();
 			tracker.resetTurn();

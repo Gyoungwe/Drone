@@ -158,6 +158,23 @@ describe("explicit confirmation (candidate adoption, extension confirm)", () => 
 	});
 });
 
+describe("SSH host scope and child source", () => {
+	it("shows the child task and scopes the session approval label to routine commands on this host", () => {
+		stubPi();
+		render(<PermissionCard sessionId="s1" />);
+		show({
+			...toolRequest,
+			title: "ssh:user@hpc:22:routine",
+			sessionOnly: true,
+			sessionScope: "ssh-host-routine",
+			source: { botName: "analysis", taskSummary: "Check the remote workflow logs" },
+		});
+		expect(screen.getByText("来自 analysis · 任务：Check the remote workflow logs")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "本会话允许（此主机常规命令）" })).toBeTruthy();
+		expect(screen.queryByText("本项目总是允许")).toBeNull();
+	});
+});
+
 describe("bot confirmation: kind field, keys and hostile text", () => {
 	it("keeps the protection when the host rewords or translates the text (kind decides)", async () => {
 		const bridge = stubPi();

@@ -130,6 +130,9 @@ export const zh = {
 		allowOnce: "只这一次",
 		allowSession: "本会话允许",
 		allowSessionHint: "本会话内同一类操作不再询问；关闭会话后失效，不写入长期规则",
+		allowSessionSshHost: "本会话允许（此主机常规命令）",
+		allowSessionSshHostHint: "本会话内发往此主机的常规 SSH 命令自动放行；不可逆命令仍逐次确认",
+		botTask: "来自 {agent} · 任务：{task}",
 		viewRun: "查看该运行",
 	},
 	trust: {

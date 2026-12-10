@@ -16,10 +16,25 @@ describe("toPermissionView", () => {
 		expect(toPermissionView(req({}))).toEqual({
 			action: "bash",
 			agent: undefined,
+			taskSummary: undefined,
 			subject: "npm test",
 			rule: undefined,
 			notes: "",
 		});
+	});
+
+	it("prefers structured bot origin and task context while preserving legacy title prefixes", () => {
+		const structured = toPermissionView(
+			req({
+				title: "ssh: user@hpc:22 routine",
+				source: { botName: "analysis", taskSummary: "Inspect remote job output" },
+			}),
+		);
+		expect(structured).toMatchObject({
+			agent: "analysis",
+			taskSummary: "Inspect remote job output",
+		});
+		expect(toPermissionView(req({ title: "[review] bash: git status*" })).agent).toBe("review");
 	});
 
 	it("shows the remembered rule only when it differs from the actual command", () => {
