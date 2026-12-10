@@ -2,6 +2,8 @@ import type { EventBus } from "../session-engine/sdk";
 
 const CHILD_ORIGIN_CHANNELS = new Set([
 	"pi-bots:session.spawn/v1",
+	"pi-bots:run.state/v1",
+	"pi-bots:run.settled/v1",
 	"pi-core:ask.request/v1",
 	"pi-core:ask/v1",
 	"pi-lab-tools:remote-policy/v1",

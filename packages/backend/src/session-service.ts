@@ -14,6 +14,7 @@ import type {
 	PromptReceipt,
 	QueueActionInput,
 	SessionEvent,
+	SessionsSchemaTypes,
 	TrustAnswer,
 	TrustRequest,
 } from "@drone/shared";
@@ -63,6 +64,7 @@ import type { SessionModelsService } from "./services/session-models";
 import { moveSessionToProject } from "./services/session-move";
 import { SessionPermissionService } from "./services/session-permissions";
 import type { SessionResourceService } from "./services/session-resources";
+import { listSubagentSessionsOnHost, openSubagentSessionOnHost } from "./services/subagent-sessions";
 import type { SubagentService } from "./services/subagents";
 import type { AskGate } from "./session/ask-gate";
 import { ContextInjections } from "./session/context-injections";
@@ -273,6 +275,11 @@ export class SessionService {
 	openSession = (filePath: string) => this.construction.openSession(filePath);
 	listSessions = (cwd?: string) => this.lifecycle.list(cwd);
 	listAllSessions = () => this.lifecycle.listAll();
+	listSubagentSessions = (parentSessionId?: string) => listSubagentSessionsOnHost(this, parentSessionId);
+	openSubagentSession = (sessionId: string) => openSubagentSessionOnHost(this, sessionId);
+	sendSubagentMessage = (...args: SessionsSchemaTypes["sendSubagentMessage"]) =>
+		this.control.sendChildMessage(...args, "user");
+	stopSubagentSession = (...args: SessionsSchemaTypes["stopSubagentSession"]) => this.control.abort(...args);
 	archiveSession = async (sessionId: string) => {
 		this.archive.archiveSession(sessionId);
 	};
@@ -327,6 +334,7 @@ export class SessionService {
 		replySubagentSupervisorOnHost(this, sessionId, requestId, message);
 	async setSessionName(sessionId: string, name: string): Promise<void> {
 		const entry = this.requireSession(sessionId);
+		if (entry.sessionKind === "subagent") throw new Error("Cannot rename a subagent session");
 		if (entry.readOnly) throw new Error("Cannot rename a read-only subagent transcript");
 		this.sessionEngine.setSessionName(entry.session, name);
 	}

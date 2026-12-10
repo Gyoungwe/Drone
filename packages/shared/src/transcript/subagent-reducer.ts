@@ -1,3 +1,4 @@
+import type { SubagentLifecycleEvent } from "../session";
 import { extractSubagentRuns, normalizeSubagentLaunchInputs } from "../subagent";
 import type { SessionTranscriptState, SubagentRunUi } from "./types";
 
@@ -120,6 +121,8 @@ export function mergeSubagentDispatchUpdate(
 		const index = targetIndex(next, placement.start, placement.count, update, updateIndex, claimed);
 		const current = next[index];
 		if (!current) return;
+		if (update.revision !== undefined && current.revision !== undefined && update.revision < current.revision)
+			return;
 		claimed.add(index);
 		const recentActivities = activityMerge(current, update);
 		const latest = recentActivities?.at(-1);
@@ -127,6 +130,17 @@ export function mergeSubagentDispatchUpdate(
 			...current,
 			...(update.runId ? { runId: update.runId } : {}),
 			...(update.sessionId ? { sessionId: update.sessionId } : {}),
+			...(update.childSessionId ? { childSessionId: update.childSessionId } : {}),
+			...(update.parentSessionId ? { parentSessionId: update.parentSessionId } : {}),
+			...(update.botName ? { botName: update.botName } : {}),
+			...(update.lifecycleState ? { lifecycleState: update.lifecycleState } : {}),
+			...(update.outcome ? { outcome: update.outcome } : {}),
+			...(update.revision !== undefined ? { revision: update.revision } : {}),
+			...(update.resumable !== undefined ? { resumable: update.resumable } : {}),
+			...(update.needsInputReason ? { needsInputReason: update.needsInputReason } : {}),
+			...(update.artifacts ? { artifacts: update.artifacts } : {}),
+			...(update.checksRun ? { checksRun: update.checksRun } : {}),
+			...(update.reportPath ? { reportPath: update.reportPath } : {}),
 			...(update.sessionFile ? { sessionFile: update.sessionFile } : {}),
 			...(update.task ? { task: update.task } : {}),
 			...(update.brief ? { brief: update.brief } : {}),
@@ -157,6 +171,46 @@ export function mergeSubagentDispatchUpdate(
 		};
 	});
 	return next;
+}
+
+/** Merge the versioned pi-bots lifecycle snapshot idempotently by runId and revision. */
+export function mergeSubagentLifecycleUpdate(
+	runs: SubagentRunUi[],
+	update: SubagentLifecycleEvent,
+): SubagentRunUi[] {
+	const index = runs.findIndex((run) => run.runId === update.runId);
+	const current = index >= 0 ? runs[index] : undefined;
+	if (current?.revision !== undefined && current.revision >= update.revision) return runs;
+	const status: SubagentRunUi["status"] =
+		update.lifecycleState === "running" || update.lifecycleState === "blocked"
+			? "running"
+			: update.lifecycleState === "completed"
+				? "done"
+				: "error";
+	const next: SubagentRunUi = {
+		...(current ?? { key: `lifecycle:${update.runId}`, agent: update.botName }),
+		agent: update.botName || current?.agent || "subagent",
+		to: update.botName,
+		runId: update.runId,
+		dispatchId: update.dispatchId,
+		sessionId: update.childSessionId,
+		childSessionId: update.childSessionId,
+		parentSessionId: update.parentSessionId,
+		botName: update.botName,
+		lifecycleState: update.lifecycleState,
+		...(update.outcome ? { outcome: update.outcome } : {}),
+		revision: update.revision,
+		resumable: update.resumable,
+		status,
+		...(update.sessionFile ? { sessionFile: update.sessionFile } : {}),
+		...(update.handoffId ? { handoffId: update.handoffId } : {}),
+		...(update.artifacts ? { artifacts: update.artifacts } : {}),
+		...(update.checksRun ? { checksRun: update.checksRun } : {}),
+		...(update.reportPath ? { reportPath: update.reportPath } : {}),
+		...(update.needsInputReason ? { needsInputReason: update.needsInputReason } : {}),
+		...(update.summary ? { summary: update.summary } : {}),
+	};
+	return index < 0 ? [...runs, next] : runs.map((run, itemIndex) => (itemIndex === index ? next : run));
 }
 
 function mergeTerminalRun(

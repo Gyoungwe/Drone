@@ -1,0 +1,59 @@
+interface ParentWakeup {
+	key: string;
+	text: string;
+}
+
+/** Serializes every writer of a live child session and retains bounded parent wakeups. */
+export class SessionControlCoordination {
+	private readonly writers = new Map<string, Promise<void>>();
+	private readonly wakeups = new Map<string, ParentWakeup[]>();
+	private readonly wakeupKeys = new Set<string>();
+	private readonly wakeupOrder: string[] = [];
+
+	async writeChild<T>(sessionId: string, write: () => Promise<T>): Promise<T> {
+		const previous = this.writers.get(sessionId) ?? Promise.resolve();
+		let release: (() => void) | undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const tail = previous.then(() => gate);
+		this.writers.set(sessionId, tail);
+		await previous;
+		try {
+			return await write();
+		} finally {
+			release?.();
+			if (this.writers.get(sessionId) === tail) this.writers.delete(sessionId);
+		}
+	}
+
+	queueWakeup(sessionId: string, key: string, text: string): boolean {
+		if (this.wakeupKeys.has(key)) return false;
+		this.wakeupKeys.add(key);
+		this.wakeupOrder.push(key);
+		if (this.wakeupOrder.length > 2048) {
+			const expired = this.wakeupOrder.shift();
+			if (expired) this.wakeupKeys.delete(expired);
+		}
+		const queue = this.wakeups.get(sessionId) ?? [];
+		queue.push({ key, text });
+		this.wakeups.set(sessionId, queue);
+		return true;
+	}
+
+	peekWakeup(sessionId: string): ParentWakeup | undefined {
+		return this.wakeups.get(sessionId)?.[0];
+	}
+
+	removeWakeup(sessionId: string, key: string): void {
+		const queue = this.wakeups.get(sessionId);
+		if (!queue) return;
+		const next = queue.filter((item) => item.key !== key);
+		if (next.length) this.wakeups.set(sessionId, next);
+		else this.wakeups.delete(sessionId);
+	}
+
+	forget(sessionId: string): void {
+		this.wakeups.delete(sessionId);
+	}
+}

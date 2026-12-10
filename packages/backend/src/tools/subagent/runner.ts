@@ -37,6 +37,7 @@ import {
 } from "./child-mcp";
 import { createChildPermissionModeResolver, summarizeChildTask } from "./child-permission-context";
 import { type ChildProjectTrust, createChildSettingsManager } from "./child-settings";
+import { createLiveChildSessionControls, type LiveChildSessionHostDependencies } from "./live-child-session";
 
 export interface SubagentUsage {
 	input: number;
@@ -71,6 +72,8 @@ export interface BotChildSessionHandle {
 	readonly sessionId: string;
 	readonly effectiveMode: PermissionMode;
 	prompt(text: string): Promise<void>;
+	steer(text: string): Promise<void>;
+	followUp(text: string): Promise<void>;
 	subscribe(listener: (event: unknown) => void): () => void;
 	abort(): Promise<void>;
 	dispose(): Promise<void> | void;
@@ -106,6 +109,7 @@ export function buildChildUsageRecord(
 
 export interface SpawnBotChildRequest {
 	readonly botId: string;
+	readonly runId?: string;
 	readonly botName?: string;
 	readonly cwd: string;
 	readonly tools: readonly string[];
@@ -123,7 +127,7 @@ export interface SpawnBotChildRequest {
 	readonly permission: "ask" | "full";
 }
 
-export interface SpawnBotChildDeps {
+export interface SpawnBotChildDeps extends LiveChildSessionHostDependencies {
 	readonly eventBus: EventBus;
 	readonly bots?: BotHostRuntime;
 	readonly extensionHarness?: HarnessHost;
@@ -358,18 +362,17 @@ export async function spawnBotChildSession(
 
 	const tracker = createChildMessageTracker();
 	const unsub = session.subscribe((event) => tracker.onEvent(event));
-
+	const controls = await createLiveChildSessionControls(deps, req, session, ensureBound, tracker.resetTurn);
 	return {
 		sessionId: session.sessionId,
 		effectiveMode,
-		prompt: async (text: string) => {
-			await ensureBound();
-			tracker.resetTurn();
-			await session.prompt(text);
-		},
+		prompt: controls.prompt,
+		steer: controls.steer,
+		followUp: controls.followUp,
 		subscribe: (listener) => session.subscribe(listener as never),
-		abort: () => session.abort(),
+		abort: controls.abort,
 		dispose: async () => {
+			controls.unregister();
 			unsub();
 			diagnostics?.dispose();
 			try {

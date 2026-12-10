@@ -1,4 +1,11 @@
-import type { SubagentRunData, SubagentRunVerdict } from "./subagent";
+import type {
+	SubagentArtifact,
+	SubagentCheck,
+	SubagentLifecycleState,
+	SubagentOutcome,
+	SubagentRunData,
+	SubagentRunVerdict,
+} from "./subagent";
 import {
 	asRecord,
 	boundedText,
@@ -11,6 +18,14 @@ import {
 } from "./subagent-activity-values";
 
 function statusOf(raw: RecordValue, error?: string): SubagentRunData["status"] {
+	if (raw.lifecycleState === "running" || raw.lifecycleState === "blocked") return "running";
+	if (
+		raw.lifecycleState === "failed" ||
+		raw.lifecycleState === "cancelled" ||
+		raw.lifecycleState === "stopped_without_report"
+	)
+		return "error";
+	if (raw.lifecycleState === "completed") return "done";
 	if (raw.status === "running" || raw.status === "active") return "running";
 	if (
 		raw.status === "failed" ||
@@ -109,9 +124,76 @@ function locationFields(raw: RecordValue): Partial<SubagentRunData> {
 		...(nonEmpty(raw.to) ? { to: nonEmpty(raw.to) } : {}),
 		...(nonEmpty(raw.sessionId) ? { sessionId: nonEmpty(raw.sessionId) } : {}),
 		...(typeof raw.parentSessionId === "string" ? { parentSessionId: raw.parentSessionId } : {}),
+		...(typeof raw.childSessionId === "string" ? { childSessionId: raw.childSessionId } : {}),
+		...(typeof raw.botName === "string" ? { botName: boundedText(raw.botName, 120) } : {}),
+		...(Number.isSafeInteger(raw.revision) && (raw.revision as number) >= 0
+			? { revision: raw.revision as number }
+			: {}),
 		...(typeof raw.parentRunId === "string" ? { parentRunId: raw.parentRunId } : {}),
 		...(typeof raw.round === "number" ? { round: raw.round } : {}),
 		...(typeof raw.attempt === "number" ? { attempt: raw.attempt } : {}),
+	};
+}
+
+function receiptFields(raw: RecordValue): Partial<SubagentRunData> {
+	const lifecycleState: SubagentLifecycleState | undefined =
+		raw.lifecycleState === "running" ||
+		raw.lifecycleState === "blocked" ||
+		raw.lifecycleState === "completed" ||
+		raw.lifecycleState === "stopped_without_report" ||
+		raw.lifecycleState === "failed" ||
+		raw.lifecycleState === "cancelled"
+			? raw.lifecycleState
+			: undefined;
+	const outcome: SubagentOutcome | undefined =
+		raw.outcome === "succeeded" ||
+		raw.outcome === "blocked" ||
+		raw.outcome === "failed" ||
+		raw.outcome === "cancelled" ||
+		raw.outcome === "stopped_without_report"
+			? raw.outcome
+			: undefined;
+	const artifacts = Array.isArray(raw.artifacts)
+		? raw.artifacts.flatMap((value): SubagentArtifact[] => {
+				const item = asRecord(value);
+				const path = boundedText(item?.path, 1024);
+				return path
+					? [
+							{
+								path,
+								...(boundedText(item?.kind, 80) ? { kind: boundedText(item?.kind, 80) } : {}),
+								...(boundedText(item?.summary, 800) ? { summary: boundedText(item?.summary, 800) } : {}),
+							},
+						]
+					: [];
+			})
+		: undefined;
+	const checksRun = Array.isArray(raw.checksRun)
+		? raw.checksRun.flatMap((value): SubagentCheck[] => {
+				const item = asRecord(value);
+				const name = boundedText(item?.name, 160);
+				const status = item?.status;
+				return name && (status === "passed" || status === "failed" || status === "skipped")
+					? [
+							{
+								name,
+								status,
+								...(boundedText(item?.summary, 800) ? { summary: boundedText(item?.summary, 800) } : {}),
+							},
+						]
+					: [];
+			})
+		: undefined;
+	return {
+		...(lifecycleState ? { lifecycleState } : {}),
+		...(outcome ? { outcome } : {}),
+		...(typeof raw.resumable === "boolean" ? { resumable: raw.resumable } : {}),
+		...(boundedText(raw.needsInputReason ?? raw.blockingReason, 1200)
+			? { needsInputReason: boundedText(raw.needsInputReason ?? raw.blockingReason, 1200) }
+			: {}),
+		...(artifacts?.length ? { artifacts } : {}),
+		...(checksRun?.length ? { checksRun } : {}),
+		...(boundedText(raw.reportPath, 1024) ? { reportPath: boundedText(raw.reportPath, 1024) } : {}),
 	};
 }
 
@@ -237,6 +319,7 @@ export function projectSubagentRun(
 		status: statusOf(raw, error),
 		...runtimeFields(raw, error),
 		...locationFields(raw),
+		...receiptFields(raw),
 		...taskFields(raw, root, brief),
 		...activity,
 		...resultFields(raw, root, activity.recentActivities ?? []),

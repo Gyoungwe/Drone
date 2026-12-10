@@ -59,6 +59,10 @@ const SessionMetaSchema = Type.Object(
 		),
 		thinkingLevel: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 		readOnly: Type.Optional(Type.Boolean()),
+		sessionKind: Type.Optional(Type.Union([Type.Literal("main"), Type.Literal("subagent")])),
+		parentSessionId: Type.Optional(Type.String()),
+		botName: Type.Optional(Type.String()),
+		runId: Type.Optional(Type.String()),
 		botId: Type.Optional(Type.String()),
 		modifiedAt: Type.Optional(Type.Number()),
 		archived: Type.Optional(Type.Boolean()),
@@ -180,6 +184,24 @@ export const SessionsContract = defineDomain("sessions", {
 			args: Type.Tuple([]),
 			result: Type.Array(Type.Unsafe<SessionMeta>(SessionMetaSchema)),
 		},
+		listSubagentSessions: {
+			args: Type.Union([Type.Tuple([]), Type.Tuple([Id])]),
+			result: Type.Array(Type.Unsafe<SessionMeta>(SessionMetaSchema)),
+		},
+		openSubagentSession: {
+			args: Type.Tuple([Id]),
+			result: Type.Unsafe<SessionMeta>(SessionMetaSchema),
+		},
+		sendSubagentMessage: {
+			args: Type.Tuple([
+				Id,
+				Id,
+				Type.String(),
+				Type.Union([Type.Literal("steer"), Type.Literal("followUp")]),
+			]),
+			result: Type.Unsafe<PromptReceipt>(PromptReceiptSchema),
+		},
+		stopSubagentSession: { args: Type.Tuple([Id, Id]), result: Type.Void() },
 		openSession: {
 			args: Type.Tuple([Type.String({ minLength: 1 })]),
 			result: Type.Unsafe<SessionMeta>(SessionMetaSchema),
@@ -292,6 +314,7 @@ type SessionMethod = keyof typeof SessionsContract.methods;
 type SessionResult<K extends SessionMethod> = Awaited<ReturnType<SessionClient[K]>>;
 type OptionalSessionClient = {
 	listSessions(cwd?: string): Promise<SessionResult<"listSessions">>;
+	listSubagentSessions(parentSessionId?: string): Promise<SessionResult<"listSubagentSessions">>;
 	deleteSession(sessionId: string, sessionFile?: string): Promise<SessionResult<"deleteSession">>;
 	prompt(
 		sessionId: string,
@@ -325,6 +348,10 @@ export type SessionsSchemaTypes = {
 	createSession: [options: CreateSessionOptions];
 	listSessions: [] | [cwd: string];
 	listAllSessions: [];
+	listSubagentSessions: Parameters<SessionClient["listSubagentSessions"]>;
+	openSubagentSession: Parameters<SessionClient["openSubagentSession"]>;
+	sendSubagentMessage: Parameters<SessionClient["sendSubagentMessage"]>;
+	stopSubagentSession: Parameters<SessionClient["stopSubagentSession"]>;
 	openSession: [filePath: string];
 	closeSession: [sessionId: string];
 	deleteSession: [sessionId: string] | [sessionId: string, sessionFile: string];

@@ -39,6 +39,8 @@ function childHandle(
 		sessionId,
 		effectiveMode: resolveChildPermissionMode(req, parentMode),
 		prompt: lifecycle.prompt ?? (async () => undefined),
+		steer: async () => undefined,
+		followUp: async () => undefined,
 		subscribe: () => () => undefined,
 		abort: lifecycle.abort ?? (async () => undefined),
 		dispose: async () => undefined,

@@ -9,4 +9,6 @@ export const PI_BOTS_EVENTS = Object.freeze({
 	waitChanged: "pi-bots:wait.changed/v1",
 	waitTriggered: "pi-bots:wait.triggered/v1",
 	eventEmit: "pi-bots:event.emit/v1",
+	runState: "pi-bots:run.state/v1",
+	runSettled: "pi-bots:run.settled/v1",
 });
