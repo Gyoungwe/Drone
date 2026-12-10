@@ -4,6 +4,7 @@ import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "@gyoungwe/drone-harness";
 import type { BotHostRuntime } from "../../bots/host-runtime";
+import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
@@ -251,6 +252,8 @@ export async function spawnBotChildSession(
 	const model = await resolveModel(runtime, requestedModel, fallbackModel);
 	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(canonicalCwd));
 	await mkdir(childDir, { recursive: true });
+	const sessionManager = SessionManager.create(canonicalCwd, childDir);
+	const eventBus = createChildEventBus(deps.eventBus, sessionManager.getSessionId());
 
 	const settingsManager = createChildSettingsManager({
 		agentDir,
@@ -316,7 +319,7 @@ export async function spawnBotChildSession(
 		cwd: canonicalCwd,
 		agentDir,
 		settingsManager,
-		eventBus: deps.eventBus,
+		eventBus,
 		noExtensions: true,
 		noSkills: effectiveCaps.skills.length === 0,
 		noPromptTemplates: true,
@@ -328,7 +331,6 @@ export async function spawnBotChildSession(
 	await loader.reload();
 
 	const sessionTools = resolveChildSessionTools({ botId: req.botId, tools: req.tools, mcpServers });
-	const sessionManager = SessionManager.create(canonicalCwd, childDir);
 	const { session } = await createAgentSession({
 		cwd: canonicalCwd,
 		agentDir,

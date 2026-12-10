@@ -1,5 +1,6 @@
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import { createChildEventBus } from "../src/extensions/child-event-bus";
 import {
 	answerLabToolsRemotePolicy,
 	answerLabToolsSshHosts,
@@ -166,6 +167,7 @@ describe("child bot ask origin", () => {
 			return true;
 		});
 		gate.bindSession("sess-1");
+		const childBus = createChildEventBus(bus, "child-1");
 		answerPiCoreAsk(bus, {
 			askGate: gate,
 			allowChildSession: true,
@@ -173,9 +175,9 @@ describe("child bot ask origin", () => {
 		});
 
 		const reply = new Promise<unknown>((resolve) => {
-			bus.emit(PI_CORE_ASK_TOPIC, {
+			childBus.emit(PI_CORE_ASK_TOPIC, {
 				v: 1,
-				sessionId: "child-1",
+				sessionId: "sess-1",
 				toolCallId: "tc-child",
 				title: "Need a choice",
 				questions: SAMPLE_QUESTIONS,

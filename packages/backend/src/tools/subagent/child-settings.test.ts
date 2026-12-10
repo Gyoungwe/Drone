@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getChildEventCaller } from "../../extensions/child-event-bus";
+import { createEventBus, type EventBus } from "../../session-engine/sdk";
 import { createChildPermissionModeResolver } from "./child-permission-context";
 import {
 	createChildSettingsManager,
@@ -21,6 +23,7 @@ import {
 const sdkMock = vi.hoisted(() => ({
 	createAgentSession: vi.fn(),
 	reload: vi.fn(async () => undefined),
+	resourceLoaderEventBus: undefined as unknown,
 }));
 
 vi.mock("../../session-engine/sdk", async (importOriginal) => {
@@ -29,6 +32,10 @@ vi.mock("../../session-engine/sdk", async (importOriginal) => {
 		...actual,
 		createAgentSession: sdkMock.createAgentSession,
 		DefaultResourceLoader: class {
+			constructor(options?: { eventBus?: unknown }) {
+				sdkMock.resourceLoaderEventBus = options?.eventBus;
+			}
+
 			async reload() {
 				await sdkMock.reload();
 			}
@@ -72,10 +79,11 @@ function spawnForTest(
 	cwd: string,
 	parentMode?: (sessionId: string) => PermissionMode,
 	permission: "ask" | "full" = "ask",
+	eventBus?: EventBus,
 ) {
 	return spawnBotChildSession(
 		{
-			eventBus: { on: vi.fn(() => () => undefined), emit: vi.fn() },
+			eventBus: eventBus ?? { on: vi.fn(() => () => undefined), emit: vi.fn() },
 			getModelRuntime: vi.fn(async () => ({
 				getModel: vi.fn(),
 				getAvailable: vi.fn(async () => []),
@@ -103,6 +111,7 @@ function spawnForTest(
 afterEach(() => {
 	sdkMock.createAgentSession.mockReset();
 	sdkMock.reload.mockClear();
+	sdkMock.resourceLoaderEventBus = undefined;
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop();
 		if (dir) rmSync(dir, { recursive: true, force: true });
@@ -250,6 +259,59 @@ describe("child extension settings", () => {
 		const cwd = makeTempDir("drone-child-cwd-");
 		writeFileSync(join(agentDir, "settings.json"), "{not-valid-json");
 		expect(readChildExtensionSettings({ agentDir, canonicalCwd: cwd, projectTrusted: true })).toEqual({});
+	});
+});
+
+describe("spawnBotChildSession EventBus", () => {
+	it("binds the child EventBus to its session and forwards unrelated events unchanged", async () => {
+		const rootBus = createEventBus();
+		const receivedSpawns: unknown[] = [];
+		let receivedHandoff: unknown;
+		const rootListener = vi.fn();
+		rootBus.on("pi-bots:session.spawn/v1", (payload) => receivedSpawns.push(payload));
+		rootBus.on("handoff.completed", (payload) => {
+			receivedHandoff = payload;
+		});
+		sdkMock.createAgentSession.mockImplementation(
+			async (options: { sessionManager?: { getSessionId: () => string } }) => {
+				const sessionId = options.sessionManager?.getSessionId();
+				if (!sessionId) throw new Error("SessionManager did not issue a child session id");
+				return makeFakeSession(
+					sessionId,
+					async () => undefined,
+					() => undefined,
+				);
+			},
+		);
+		const handle = await spawnForTest(
+			makeTempDir("drone-child-bus-agent-"),
+			makeTempDir("drone-child-bus-cwd-"),
+			undefined,
+			"ask",
+			rootBus,
+		);
+		const childBus = sdkMock.resourceLoaderEventBus as EventBus;
+		const mutableSpawn = { v: 1, parentSessionId: "forged" };
+		const frozenSpawn = Object.freeze({ v: 1, parentSessionId: "forged" });
+		childBus.emit("pi-bots:session.spawn/v1", mutableSpawn);
+		childBus.emit("pi-bots:session.spawn/v1", frozenSpawn);
+		childBus.emit("pi-bots:session.spawn/v1", undefined);
+		const handoffEvent = { status: "completed" };
+		childBus.emit("handoff.completed", handoffEvent);
+		childBus.on("root.notice", rootListener);
+		rootBus.emit("root.notice", { ready: true });
+
+		expect(receivedSpawns[0]).toBe(mutableSpawn);
+		expect(getChildEventCaller(receivedSpawns[0])).toBe(handle.sessionId);
+		expect(receivedSpawns[1]).not.toBe(frozenSpawn);
+		expect(receivedSpawns[1]).toEqual(frozenSpawn);
+		expect(getChildEventCaller(receivedSpawns[1])).toBe(handle.sessionId);
+		expect(receivedSpawns[2]).toEqual({});
+		expect(getChildEventCaller(receivedSpawns[2])).toBe(handle.sessionId);
+		expect(receivedHandoff).toBe(handoffEvent);
+		expect(getChildEventCaller(receivedHandoff)).toBeUndefined();
+		expect(rootListener).toHaveBeenCalledWith({ ready: true });
+		await handle.dispose();
 	});
 });
 

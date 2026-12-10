@@ -11,6 +11,7 @@ import {
 } from "../tools/subagent/child-permission-context";
 import type { BotChildSessionHandle } from "../tools/subagent/runner";
 import { spawnBotChildSession } from "../tools/subagent/runner";
+import { createChildEventBus } from "./child-event-bus";
 import { PI_BOTS_EVENTS, type PiBotsHostDeps } from "./pi-bots-host";
 import { attachSessionSpawn } from "./pi-bots-host-session";
 
@@ -133,6 +134,7 @@ function makeSpawnFixture() {
 			});
 		});
 	return {
+		bus,
 		childCwd,
 		contexts,
 		isProjectTrusted,
@@ -219,6 +221,60 @@ it("keeps nested spawn depth authoritative and denies child interaction inherita
 	await first.dispose();
 	await second.dispose();
 	await third.dispose();
+	fixture.detach();
+});
+
+it("binds nested spawn identity to the child EventBus sender, not a forged main session id", async () => {
+	const fixture = makeSpawnFixture();
+	const { session: first } = await fixture.spawn();
+	const childEventBus = createChildEventBus(fixture.bus, first.sessionId);
+	const { session: second } = await new Promise<{ session: BotChildSessionHandle }>((resolve) => {
+		childEventBus.emit(PI_BOTS_EVENTS.sessionSpawn, {
+			v: 1,
+			botId: "analysis",
+			cwd: fixture.childCwd,
+			permission: "full",
+			parentSessionId: "parent-session",
+			tools: [],
+			extensions: [],
+			skills: [],
+			promptSegments: [],
+			runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+			reply: resolve,
+		});
+	});
+
+	expect(spawnBotChildSession).toHaveBeenNthCalledWith(
+		2,
+		expect.anything(),
+		expect.objectContaining({
+			parentSessionId: first.sessionId,
+			depth: 2,
+			parentHasUser: false,
+			permission: "full",
+		}),
+	);
+	expect(second.effectiveMode).toBe("default");
+	await first.dispose();
+	await second.dispose();
+	fixture.detach();
+});
+
+it.each([
+	["missing", undefined],
+	["NaN", Number.NaN],
+	["zero", 0],
+])("fails closed for a %s main-session spawn depth", async (_name, depth) => {
+	const fixture = makeSpawnFixture();
+	const { session } = await fixture.spawn({
+		runContext: { depth, parentHasUser: true, bot: { name: "analysis" } },
+	});
+	expect(spawnBotChildSession).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({ depth: 2, parentHasUser: true, permission: "full" }),
+	);
+	expect(session.effectiveMode).toBe("default");
+	await session.dispose();
 	fixture.detach();
 });
 

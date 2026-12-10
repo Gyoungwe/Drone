@@ -8,6 +8,7 @@ import {
 } from "../tools/subagent/child-permission-context";
 import { type ChildProjectTrust, resolveChildProjectTrust } from "../tools/subagent/child-settings";
 import { spawnBotChildSession } from "../tools/subagent/runner";
+import { getChildEventCaller } from "./child-event-bus";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 import type { PiBotsHostDeps } from "./pi-bots-host";
 
@@ -35,9 +36,9 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
 	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
 	const depth =
-		typeof runContext.depth === "number" && Number.isFinite(runContext.depth)
+		typeof runContext.depth === "number" && Number.isFinite(runContext.depth) && runContext.depth >= 1
 			? Math.floor(runContext.depth)
-			: 1;
+			: 2;
 	const isBackground = raw.background === true || runContext.background === true;
 	const mcpServers = strList(raw.mcpServers ?? runContext.bot?.mcpServers);
 	const promptSegments = strList(raw.promptSegments);
@@ -73,7 +74,7 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 	return bus.on(PI_BOTS_EVENTS.sessionSpawn, (raw) => {
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
 		const parsed = parseSessionSpawnReq(raw, deps);
-		const { req: boundReq, parentSessionId } = bindSpawnParent(parsed, deps);
+		const { req: boundReq, parentSessionId } = bindSpawnParent(parsed, deps, getChildEventCaller(raw));
 		const projectTrust = childProjectTrust(deps, boundReq.cwd);
 		const req = { ...boundReq, cwd: projectTrust.cwd };
 		raw.reply(
@@ -108,20 +109,25 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 function bindSpawnParent(
 	parsed: ReturnType<typeof parseSessionSpawnReq>,
 	deps: PiBotsHostDeps,
+	callerSessionId?: string,
 ): {
 	parentSessionId: string | undefined;
 	req: ReturnType<typeof parseSessionSpawnReq> & { parentSessionId?: string };
 } {
 	const boundSessionId = deps.askGate?.boundSessionId?.() || undefined;
 	const requestedParentId = parsed.parentSessionId;
-	const parentIsBound = Boolean(requestedParentId && requestedParentId === boundSessionId);
-	const parentContext = parentIsBound ? undefined : deps.childContexts?.get(requestedParentId);
+	const childCaller = typeof callerSessionId === "string";
+	const parentId = childCaller ? callerSessionId : requestedParentId;
+	const parentIsBound = !childCaller && Boolean(parentId && parentId === boundSessionId);
+	const parentContext = parentIsBound ? undefined : deps.childContexts?.get(parentId);
 	const parentIsRegistered = Boolean(parentContext);
 	const parentIsTrusted = parentIsBound || parentIsRegistered;
-	const parentSessionId = parentIsTrusted ? requestedParentId : boundSessionId;
+	const parentSessionId = parentIsTrusted ? parentId : boundSessionId;
 	const effectiveDepth = parentContext
 		? Math.max(parentContext.depth + 1, parsed.depth || 0)
-		: Math.max(1, parsed.depth);
+		: childCaller
+			? Math.max(2, parsed.depth || 0)
+			: Math.max(1, parsed.depth);
 	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
 	return {
 		parentSessionId,

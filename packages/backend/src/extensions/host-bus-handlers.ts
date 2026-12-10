@@ -12,6 +12,7 @@ import { makeRemoteCommandPolicy } from "../permissions/remote-command-policy";
 import { normalizeSshHostTarget } from "../permissions/ssh-host-scope";
 import type { AskGate } from "../session/ask-gate";
 import type { ChildPermissionContext } from "../tools/subagent/child-permission-context";
+import { getChildEventCaller } from "./child-event-bus";
 
 export const PI_CORE_ASK_TOPIC = "pi-core:ask/v1";
 export const LAB_TOOLS_SSH_HOSTS_TOPIC = "pi-lab-tools:ssh-hosts/v1";
@@ -135,7 +136,12 @@ function buildAskRequest(
 }
 
 function handlePiCoreAsk(raw: unknown, options: AnswerPiCoreAskOptions): void {
-	const payload = parsePiCoreAskPayload(raw);
+	const callerSessionId = getChildEventCaller(raw);
+	const parsedPayload = parsePiCoreAskPayload(raw);
+	if (!parsedPayload) return;
+	if (callerSessionId && (options.allowChildSession !== true || !options.childContext?.(callerSessionId)))
+		return;
+	const payload = callerSessionId ? { ...parsedPayload, sessionId: callerSessionId } : parsedPayload;
 	if (!payload || !isAskSessionAllowed(payload, options)) return;
 	const responder = createAskReply(payload);
 	if (!responder) return;
@@ -300,7 +306,12 @@ function handleRemotePolicyRequest(
 	options: AnswerLabToolsRemotePolicyOptions,
 	evaluate: ReturnType<typeof makeRemoteCommandPolicy>,
 ): void {
-	const payload = parseRemotePolicyPayload(raw);
+	const callerSessionId = getChildEventCaller(raw);
+	const parsedPayload = parseRemotePolicyPayload(raw);
+	if (!parsedPayload) return;
+	if (callerSessionId && (options.allowChildSession !== true || !options.childContext?.(callerSessionId)))
+		return;
+	const payload = callerSessionId ? { ...parsedPayload, sessionId: callerSessionId } : parsedPayload;
 	if (!payload || !remotePolicySessionMatches(payload, options)) return;
 	if (!isValidRemotePolicyRequest(payload)) {
 		payload.claim();
