@@ -1113,7 +1113,20 @@
 	}
 	.v2-subrun-row {
 		gap: 5px;
+		flex-wrap: wrap;
 		padding-inline: 2px;
+	}
+	.v2-subrun-row > * {
+		order: 1;
+	}
+	.v2-subrun-row .v2-subrun-status-label {
+		flex: 1 1 100%;
+		order: 2;
+		max-inline-size: 100%;
+		overflow: visible;
+		overflow-wrap: anywhere;
+		text-overflow: clip;
+		white-space: normal;
 	}
 	.v2-subrun-expanded {
 		margin-inline-start: 20px;
