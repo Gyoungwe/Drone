@@ -79,7 +79,12 @@ export class LiveChildSessionControl {
 		return true;
 	}
 
-	async flushWakeups(sessionId: string): Promise<void> {
+	/** Overlapping flushes (new wakeup + parent agent_settled) drain one at a time so none repeats. */
+	flushWakeups(sessionId: string): Promise<void> {
+		return this.coordination.writeChild(`wakeup:${sessionId}`, () => this.drainWakeups(sessionId));
+	}
+
+	private async drainWakeups(sessionId: string): Promise<void> {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry || entry.wakeupSuppressed) {
 			this.coordination.forget(sessionId);

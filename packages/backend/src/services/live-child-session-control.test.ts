@@ -201,3 +201,24 @@ function makeSessionControlFixture(isStreaming: boolean) {
 function failMissingSession(): never {
 	throw new Error("missing");
 }
+
+it("delivers each parent wakeup once when wakeups and settled flushes overlap", async () => {
+	const registry = new SessionRegistry();
+	registry.add({ session: makeSession("parent-1", false), cwd: "/project", unsubscribe: () => undefined });
+	const started: Array<{ text: string; resolve: (receipt: PromptReceipt) => void }> = [];
+	const control = new LiveChildSessionControl(
+		{ registry, requireSession: (sessionId) => registry.get(sessionId) ?? failMissingSession() },
+		(_sessionId, text) => new Promise((resolve) => started.push({ text, resolve })),
+	);
+	const first = control.enqueueWakeup("parent-1", "run-a:1", "A settled");
+	await vi.waitFor(() => expect(started).toHaveLength(1));
+	const second = control.enqueueWakeup("parent-1", "run-b:1", "B settled");
+	const settledFlush = control.flushWakeups("parent-1");
+	await Promise.resolve();
+	expect(started.map(({ text }) => text)).toEqual(["A settled"]);
+	started[0]?.resolve({ kind: "agent" });
+	await vi.waitFor(() => expect(started).toHaveLength(2));
+	started[1]?.resolve({ kind: "queued" });
+	await Promise.all([first, second, settledFlush]);
+	expect(started.map(({ text }) => text)).toEqual(["A settled", "B settled"]);
+});

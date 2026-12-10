@@ -40,13 +40,21 @@ export async function createLiveChildSessionControls(
 ): Promise<LiveChildSessionControls> {
 	let unregister: (() => void) | undefined;
 	if (req.runId && req.parentSessionId && deps.registerLiveSubagentSession) {
-		const release = await deps.registerLiveSubagentSession({
+		const input = {
 			session,
 			cwd: req.cwd,
 			parentSessionId: req.parentSessionId,
 			botName: req.botName ?? req.botId,
 			runId: req.runId,
-		});
+		};
+		let release: Awaited<ReturnType<typeof deps.registerLiveSubagentSession>>;
+		try {
+			release = await deps.registerLiveSubagentSession(input);
+		} catch (error) {
+			// Another owner holds this child id: never leave a second SDK session on the same file.
+			session.dispose();
+			throw error;
+		}
 		if (typeof release === "function") unregister = release;
 	}
 	const send = async (text: string, mode: "steer" | "followUp") => {
@@ -63,9 +71,12 @@ export async function createLiveChildSessionControls(
 		prompt: async (text) => {
 			await ensureBound();
 			resetTurn();
-			if (deps.startLiveSubagentSession && req.parentSessionId)
+			if (deps.startLiveSubagentSession && req.parentSessionId) {
+				// The host queue resolves at preflight; pi-bots' completion gate needs native
+				// prompt semantics (resolve after the run), or it settles a still-working child.
 				await deps.startLiveSubagentSession(session.sessionId, req.parentSessionId, text);
-			else await session.prompt(text);
+				await session.waitForIdle();
+			} else await session.prompt(text);
 		},
 		steer: (text) => send(text, "steer"),
 		followUp: (text) => send(text, "followUp"),

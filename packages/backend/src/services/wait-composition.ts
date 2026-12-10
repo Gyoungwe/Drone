@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { WaitRelayService } from "../dispatch/wait-relay";
 import { dailyWorkspaceDir } from "../memory/placement";
+import type { RegisteredSession } from "../session/registry";
 import type { SessionService } from "../session-service";
 import type { ComputeService } from "./compute";
 import { attachComputeJobWakeup } from "./compute-job-wakeup";
@@ -17,6 +18,11 @@ export function resolveWaitCwd(projectDir: string | undefined, fallback: string)
 		}
 	}
 	return fallback;
+}
+
+/** Wait/answer commands go to a writable main session; live pi-bots children reject direct prompts. */
+export function isCommandTarget(entry: RegisteredSession | undefined): entry is RegisteredSession {
+	return Boolean(entry && !entry.readOnly && entry.sessionKind !== "subagent");
 }
 
 async function runWithTempSession(
@@ -49,9 +55,7 @@ export function composeItemsAndWaits(deps: WaitCompositionDeps): {
 	const items = new ItemsService({
 		bots: sessions.bots,
 		sendAnswerCommand: async (item, command) => {
-			const existing = item.linkedSessions
-				.map((id) => sessions.registry.get(id))
-				.find((entry) => entry && !entry.readOnly);
+			const existing = item.linkedSessions.map((id) => sessions.registry.get(id)).find(isCommandTarget);
 			if (existing) {
 				await sessions.prompt(existing.session.sessionId, command);
 				return;
@@ -59,7 +63,7 @@ export function composeItemsAndWaits(deps: WaitCompositionDeps): {
 			await runWithTempSession(sessions, fallbackCwd(), (id) => sessions.prompt(id, command));
 		},
 		sendWaitCommand: async (wait, command) => {
-			const existing = sessions.registry.list().find((entry) => !entry.readOnly);
+			const existing = sessions.registry.list().find(isCommandTarget);
 			if (existing) {
 				await sessions.prompt(existing.session.sessionId, command);
 				return;
