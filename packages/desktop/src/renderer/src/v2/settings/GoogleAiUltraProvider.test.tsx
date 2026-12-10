@@ -81,6 +81,7 @@ describe("Google AI Ultra provider settings", () => {
 		);
 		expect(ids).toEqual(["v2-oauth-quick-antigravity-acp", "v2-oauth-quick-google-ai-ultra"]);
 		expect(screen.getByTestId("v2-oauth-quick-google-ai-ultra").textContent).toBe("Google AI Ultra");
+		expect(screen.getByRole("option", { name: "Google AI Ultra" })).toBeTruthy();
 		expect(sortLoginProviders(providers).map((provider) => provider.id)).toEqual([
 			"antigravity-acp",
 			"google-ai-ultra",
