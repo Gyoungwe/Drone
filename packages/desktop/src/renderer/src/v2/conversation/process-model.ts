@@ -90,6 +90,7 @@ export type RunState = "running" | "waiting" | "done" | "stopped" | "error";
 
 export interface ProcessArtifact extends DeliveredFile {
 	stepId: string;
+	endedAt?: number;
 }
 
 export interface RunModel {
@@ -299,7 +300,13 @@ export function estimateProgress(
 function artifactsOf(steps: ProcessStep[]): ProcessArtifact[] {
 	return steps
 		.filter((s) => s.tool === DELIVER_TOOL && s.status === "done")
-		.flatMap((s) => parseDeliveryArgs(s.detail).map((file) => ({ ...file, stepId: s.id })));
+		.flatMap((s) =>
+			parseDeliveryArgs(s.detail).map((file) => ({
+				...file,
+				stepId: s.id,
+				...(s.endedAt === undefined ? {} : { endedAt: s.endedAt }),
+			})),
+		);
 }
 
 function cleanPreviewLine(line: string): string {

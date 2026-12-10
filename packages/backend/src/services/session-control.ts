@@ -7,6 +7,7 @@ import type {
 	PromptReceipt,
 	QueueActionInput,
 	QueueActionResult,
+	SessionEvent,
 	SessionStats,
 } from "@drone/shared";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
@@ -34,6 +35,7 @@ export interface SessionControlHost {
 	readonly pendingQueue?: PendingQueueCoordinator<AgentSession>;
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
+	emitEvent(sessionId: string, event: SessionEvent): void;
 	log: { info: (message: string, ...args: unknown[]) => void };
 }
 
@@ -276,7 +278,15 @@ export class SessionControlService {
 		const runtime = await this.host.getModelRuntime();
 		const model = runtime.getModel(provider, modelId);
 		if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
+		const previous = entry.session.model;
 		await this.host.sessionEngine.setModel(entry.session, model);
+		if (previous?.provider !== model.provider || previous.id !== model.id) {
+			this.host.emitEvent(sessionId, {
+				type: "model_select",
+				model: { id: model.id, provider: model.provider },
+				source: "set",
+			});
+		}
 	}
 
 	async setThinkingLevel(sessionId: string, level: string): Promise<void> {

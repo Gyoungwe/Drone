@@ -28,6 +28,31 @@ interface VersionInfo {
 	versionLabel?: string;
 }
 
+type TimestampedDeliveredFile = DeliveredFile & { endedAt?: number };
+
+function canonicalArtifactPath(path: string): string | null {
+	const trimmed = path.trim().replaceAll("\\", "/");
+	if (!trimmed || hasControlCharacter(trimmed) || trimmed.startsWith("//")) return null;
+	const windowsDrive = /^[a-z]:\//iu.exec(trimmed)?.[0];
+	if (/^[a-z][a-z\d+.-]*:/iu.test(trimmed) && !windowsDrive) return null;
+	const prefix = windowsDrive ?? (trimmed.startsWith("/") ? "/" : "");
+	const remainder = prefix ? trimmed.slice(prefix.length) : trimmed;
+	const parts = remainder.split("/").filter((part) => part && part !== ".");
+	if (parts.length === 0 || parts.includes("..")) return null;
+	return `${prefix}${parts.join("/")}`;
+}
+
+function hasControlCharacter(value: string): boolean {
+	return [...value].some((character) => {
+		const code = character.charCodeAt(0);
+		return code < 32 || code === 127;
+	});
+}
+
+function artifactPathKey(path: string): string {
+	return /^[a-z]:\//iu.test(path) ? path.toLocaleLowerCase() : path;
+}
+
 function parseVersion(name: string): VersionInfo {
 	const match = /^(.*?)(?:\s*[·_-]?\s*(v(?:ersion)?|rev(?:ision)?|修订版?|版本)\s*(\d+))(\.[^.]+)?$/iu.exec(
 		name,
@@ -57,26 +82,31 @@ function runTimestamp(run: SubagentRunUi, fallback: number): number {
 
 function addItem(
 	byPath: Map<string, DeliverableItem>,
-	file: DeliveredFile,
+	file: TimestampedDeliveredFile,
 	source: DeliverableItem["source"],
 	timestamp: number,
 ): void {
-	const version = versionFor(file);
+	const path = canonicalArtifactPath(file.path);
+	if (!path) return;
+	const normalizedFile = { path, title: file.title || basenameOf(path) };
+	const normalizedTimestamp = Number.isFinite(timestamp) ? timestamp : 0;
+	const version = versionFor(normalizedFile);
 	const next: DeliverableItem = {
-		file: { ...file, title: file.title || basenameOf(file.path) },
+		file: normalizedFile,
 		source,
-		timestamp,
+		timestamp: normalizedTimestamp,
 		...(version.version !== undefined ? { version: version.version } : {}),
 		...(version.versionLabel ? { versionLabel: version.versionLabel } : {}),
 	};
-	const previous = byPath.get(file.path);
+	const key = artifactPathKey(path);
+	const previous = byPath.get(key);
 	if (
 		!previous ||
 		(source === "delivered" && previous.source !== "delivered") ||
 		(source === "subagent" && previous.source === "process") ||
-		(source === previous.source && timestamp > previous.timestamp)
+		(source === previous.source && normalizedTimestamp > previous.timestamp)
 	) {
-		byPath.set(file.path, next);
+		byPath.set(key, next);
 	}
 }
 
@@ -96,10 +126,10 @@ function addCompletedSubagentArtifacts(
 export function collectDeliverableItems(
 	messages: readonly UIMessage[],
 	streamingRuns: readonly SubagentRunUi[] = [],
-	processArtifacts: readonly DeliveredFile[] = [],
+	processArtifacts: readonly TimestampedDeliveredFile[] = [],
 ): DeliverableItem[] {
 	const byPath = new Map<string, DeliverableItem>();
-	for (const file of processArtifacts) addItem(byPath, file, "process", Date.now());
+	for (const file of processArtifacts) addItem(byPath, file, "process", file.endedAt ?? 0);
 	for (const message of messages) {
 		if (message.kind === "assistant") {
 			for (const tool of message.tools) {
@@ -111,7 +141,7 @@ export function collectDeliverableItems(
 			addCompletedSubagentArtifacts(byPath, message.runs, message.timestamp);
 		}
 	}
-	addCompletedSubagentArtifacts(byPath, streamingRuns, Date.now());
+	addCompletedSubagentArtifacts(byPath, streamingRuns, 0);
 	return [...byPath.values()].sort((a, b) => b.timestamp - a.timestamp);
 }
 
@@ -119,13 +149,17 @@ function uniqueByPath(items: readonly DeliverableItem[]): DeliverableItem[] {
 	const sourcePriority = { process: 0, subagent: 1, delivered: 2 } as const;
 	const byPath = new Map<string, DeliverableItem>();
 	for (const item of items) {
-		const previous = byPath.get(item.file.path);
+		const path = canonicalArtifactPath(item.file.path);
+		if (!path) continue;
+		const key = artifactPathKey(path);
+		const normalized = { ...item, file: { ...item.file, path } };
+		const previous = byPath.get(key);
 		if (
 			!previous ||
 			sourcePriority[item.source] > sourcePriority[previous.source] ||
 			(item.source === previous.source && item.timestamp > previous.timestamp)
 		) {
-			byPath.set(item.file.path, item);
+			byPath.set(key, normalized);
 		}
 	}
 	return [...byPath.values()];

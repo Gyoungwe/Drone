@@ -52,3 +52,46 @@ describe("deliverables model", () => {
 		expect(groups[0]?.latest.source).toBe("subagent");
 	});
 });
+
+describe("deliverables safety and ordering", () => {
+	it("rejects empty and traversing subagent artifact paths and normalizes duplicates", () => {
+		const messages: UIMessage[] = [
+			{
+				kind: "subagent",
+				id: "subagent",
+				timestamp: 200,
+				runs: [
+					{
+						key: "run",
+						agent: "reviewer",
+						status: "done",
+						artifactPaths: [
+							"",
+							"   ",
+							"../outside.md",
+							"/work/../outside.md",
+							"/work/result.md",
+							"/work/./result.md",
+						],
+					},
+				],
+			},
+		];
+
+		const groups = groupDeliverables(collectDeliverableItems(messages));
+		expect(groups).toHaveLength(1);
+		expect(groups[0]?.latest.file.path).toBe("/work/result.md");
+	});
+
+	it("sorts process artifacts by their stable completion timestamps", () => {
+		const items = collectDeliverableItems(
+			[],
+			[],
+			[
+				{ path: "/work/older.md", title: "older.md", endedAt: 100 },
+				{ path: "/work/newer.md", title: "newer.md", endedAt: 200 },
+			],
+		);
+		expect(items.map((item) => item.file.path)).toEqual(["/work/newer.md", "/work/older.md"]);
+	});
+});

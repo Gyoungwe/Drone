@@ -140,6 +140,34 @@ describe("session cleanup & preflight rollback", () => {
 	});
 });
 
+describe("SessionControlService model selection", () => {
+	it("emits a live transcript model-selection event only after a successful change", async () => {
+		const previousModel = { provider: "anthropic", id: "claude-sonnet" };
+		const nextModel = { provider: "openai", id: "gpt-4o" } as never;
+		const session = { model: previousModel } as unknown as AgentSession;
+		const controlHost: SessionControlHost = {
+			sessionEngine: { setModel: vi.fn(async () => undefined) } as never,
+			recovery: { isRecovering: () => false } as never,
+			modelWait: { cleanup: vi.fn() } as never,
+			eventRates: { prune: vi.fn(), snapshot: vi.fn(() => new Map()) } as never,
+			registry: new SessionRegistry(),
+			contextInjections: {} as never,
+			getModelRuntime: vi.fn(async () => ({ getModel: () => nextModel }) as never),
+			requireSession: () => ({ session, readOnly: false }) as never,
+			emitEvent: vi.fn(),
+			log: { info: vi.fn() },
+		};
+		const control = new SessionControlService(controlHost);
+
+		await control.setModel("sess-model", "openai", "gpt-4o");
+		expect(controlHost.emitEvent).toHaveBeenCalledWith("sess-model", {
+			type: "model_select",
+			model: { id: "gpt-4o", provider: "openai" },
+			source: "set",
+		});
+	});
+});
+
 describe("DurableInbox preflight rollback", () => {
 	it("rolls back DurableInbox when sessionEngine.prompt fails during preflight", async () => {
 		const dir = tempDir();
@@ -171,6 +199,7 @@ describe("DurableInbox preflight rollback", () => {
 			contextInjections: {} as never,
 			getModelRuntime: vi.fn() as never,
 			requireSession: () => ({ session, cwd: dir, unsubscribe: vi.fn() }),
+			emitEvent: vi.fn(),
 			log: { info: vi.fn() },
 		};
 		const control = new SessionControlService(controlHost);

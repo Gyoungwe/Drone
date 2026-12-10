@@ -124,6 +124,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		pendingQueue: service.pendingQueue,
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
+		emitEvent: (sessionId, event) => service.emitEvent(sessionId, event),
 		log,
 	});
 	service.modelsService = new SessionModelsService({

@@ -136,7 +136,7 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 	const ctx = usePaneContext();
 	const chainNodes = useSessionChainNodes(run);
 	const processArtifacts = useMemo(
-		() => run?.artifacts.map(({ path, title }) => ({ path, title })) ?? [],
+		() => run?.artifacts.map(({ path, title, endedAt }) => ({ path, title, endedAt })) ?? [],
 		[run?.artifacts],
 	);
 	const deliverableGroups = useDeliverableGroups(processArtifacts);
