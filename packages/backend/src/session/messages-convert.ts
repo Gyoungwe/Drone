@@ -238,6 +238,7 @@ export function appendAssistantMessage(
 	}
 	const message: SessionMessage = {
 		role: "assistant",
+		...(raw.hostStatus ? { hostStatus: true } : {}),
 		...(usage ? { usage } : {}),
 		cycleId,
 		text,
@@ -252,6 +253,7 @@ export function appendAssistantMessage(
 		message.thinking ||
 		message.tools.length > 0 ||
 		message.stopReason === "error" ||
+		message.stopReason === "session_event" ||
 		message.usage
 	) {
 		out.push(message);

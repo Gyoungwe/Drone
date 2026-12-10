@@ -110,6 +110,11 @@
 	font-variant-numeric: tabular-nums;
 }
 
+.session-minimap-preview time {
+	font-weight: 400;
+	color: var(--color-ink-faint);
+}
+
 .session-minimap-preview-text {
 	font-size: 12px;
 	line-height: 1.4;

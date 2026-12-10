@@ -2,12 +2,14 @@ import { type ReactNode, useState } from "react";
 import { useT } from "../../i18n";
 import { formatTokenCount } from "../../lib/format";
 import type { UIMessage } from "../../stores/transcript";
+import { SessionEventDivider } from "./SessionEventDivider";
 
 /** 上下文压缩分割线：──── 状态文字 ────（codex/opencode 式）；done 态摘要可点击展开 */
 export function SystemMessage({ message }: { message: Extract<UIMessage, { kind: "system" }> }) {
 	const t = useT();
 	const [expanded, setExpanded] = useState(false);
 	const compact = message.compact;
+	if (message.sessionEvent) return <SessionEventDivider event={message.sessionEvent} />;
 	if (!compact) {
 		if (message.askReceipt)
 			return (

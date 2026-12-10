@@ -55,6 +55,12 @@ function makeFileEntry(layer: "project" | "global", file: string) {
 	};
 }
 
+function firstProposal() {
+	const proposal = PROPOSALS.at(0);
+	if (!proposal) throw new Error("Expected a memory proposal fixture");
+	return proposal;
+}
+
 function ProposalCounterProbe({ cwd }: { cwd: string }) {
 	const count = usePendingProposalCount(cwd);
 	return (
@@ -225,6 +231,21 @@ describe("MemoryProposalBanner compact, daily space & isolated classes", () => {
 		expect(screen.getByTestId("memory-proposal-preview-memcmp01").className).not.toContain(
 			"v2-proposal-preview",
 		);
+	});
+
+	it("keeps 10+ compact proposals capped until the user expands the list", async () => {
+		pi.listPendingMemoryProposals.mockResolvedValue(
+			Array.from({ length: 11 }, (_, index) => ({
+				...firstProposal(),
+				traceId: `memlong${String(index).padStart(2, "0")}-proposal`,
+			})),
+		);
+		render(<MemoryProposalBanner cwd="/work/rna" compact />);
+		await screen.findByTestId("memory-proposal-list");
+		expect(screen.getAllByTestId(/^memory-proposal-card-/u)).toHaveLength(3);
+		fireEvent.click(screen.getByTestId("memory-proposal-toggle-all"));
+		expect(screen.getAllByTestId(/^memory-proposal-card-/u)).toHaveLength(11);
+		expect(screen.getByTestId("memory-proposal-list").dataset.expanded).toBe("true");
 	});
 });
 

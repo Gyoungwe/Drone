@@ -45,6 +45,42 @@ export interface RawMessage {
 	customType?: string;
 	stopReason?: string;
 	errorMessage?: string;
+	hostStatus?: true;
+}
+
+type SessionEventPayload = {
+	type: "compaction" | "model_change" | "context_edit";
+	model?: string;
+	provider?: string;
+	summary?: string;
+	tokensBefore?: number;
+	removed?: boolean;
+};
+
+function sessionEventMessage(entry: SessionEntry): RawMessage | null {
+	const timestamp = Date.parse(entry.timestamp);
+	const base = { role: "assistant", hostStatus: true as const, timestamp };
+	if (entry.type === "compaction") {
+		const event: SessionEventPayload = {
+			type: "compaction",
+			summary: entry.summary,
+			tokensBefore: entry.tokensBefore,
+		};
+		return { ...base, stopReason: "session_event", errorMessage: JSON.stringify(event) };
+	}
+	if (entry.type === "model_change") {
+		const event: SessionEventPayload = {
+			type: "model_change",
+			provider: entry.provider,
+			model: entry.modelId,
+		};
+		return { ...base, stopReason: "session_event", errorMessage: JSON.stringify(event) };
+	}
+	if (entry.type === "context_edit") {
+		const event: SessionEventPayload = { type: "context_edit", removed: entry.replacement === null };
+		return { ...base, stopReason: "session_event", errorMessage: JSON.stringify(event) };
+	}
+	return null;
 }
 
 export function blockText(content: string | ContentBlock[] | undefined): string {
@@ -160,9 +196,12 @@ function readRawMessagesFromContent(content: string): RawMessage[] {
 		cursor = cursor.parentId ? (byId.get(cursor.parentId) ?? null) : null;
 	}
 	const raw = branch.flatMap((entry): unknown[] => {
+		if (entry.type === "session") return [];
 		if (entry.type === "message") return [entry.message];
 		if (entry.type === "custom_message")
 			return [{ ...entry, role: "custom", timestamp: new Date(entry.timestamp).getTime() }];
+		const sessionEvent = sessionEventMessage(entry);
+		if (sessionEvent) return [sessionEvent];
 		const panel = customEntryRawMessage(entry);
 		return panel ? [panel] : [];
 	});

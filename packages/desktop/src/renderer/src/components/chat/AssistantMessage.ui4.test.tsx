@@ -14,8 +14,16 @@ vi.mock("../../i18n", () => ({
 }));
 vi.mock("../../stores/sessions", () => ({
 	selectActiveSession: () => undefined,
-	useSessionsStore: (selector: (state: { currentModel: { modelId: string } }) => unknown) =>
-		selector({ currentModel: { modelId: "gpt-research" } }),
+	useSessionsStore: (
+		selector: (state: {
+			currentModel: { provider: string; modelId: string };
+			models: { provider: string; id: string; label: string }[];
+		}) => unknown,
+	) =>
+		selector({
+			currentModel: { provider: "openai", modelId: "gpt-research" },
+			models: [{ provider: "openai", id: "gpt-research", label: "GPT Research" }],
+		}),
 }));
 vi.mock("./Markdown", () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }));
 vi.mock("./MetaGroup", () => ({ MetaGroup: () => null }));
@@ -32,6 +40,7 @@ it("renders the real model and completed turn summary beside a long answer", () 
 		/>,
 	);
 	expect(html).toContain("gpt-research");
+	expect(html).toContain("GPT Research");
 	expect(html).toContain("Ran 5s · 0 steps");
 	expect(html).toContain(longText.slice(0, 30));
 });

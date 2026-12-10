@@ -252,8 +252,10 @@ describe("mapping — 历史回放产卡（连续 error 合并）", () => {
 		expect(cards).toHaveLength(2);
 	});
 
-	it("aborted / 正常完成不产卡；无 errorMessage 的错误不产卡", () => {
-		expect(messagesToUIMessages([asst("aborted", undefined, "被中止")])).toHaveLength(1);
+	it("aborted / 正常完成不产错误卡；中止补一条会话事件", () => {
+		const aborted = messagesToUIMessages([asst("aborted", undefined, "被中止")]);
+		expect(aborted).toHaveLength(2);
+		expect(aborted[1]).toMatchObject({ kind: "system", sessionEvent: { type: "aborted" } });
 		const noMsg = messagesToUIMessages([asst("error")]); // backend 不会产出此类消息（无内容且无错误信息），防御不产卡
 		expect(noMsg.filter((m) => m.kind === "error")).toHaveLength(0);
 		expect(messagesToUIMessages([asst("stop", undefined, "ok")])).toHaveLength(1);

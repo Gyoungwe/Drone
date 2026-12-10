@@ -123,7 +123,9 @@ export function streamTicks(run: RunModel): StreamTick[] {
 	}));
 }
 
-export function runHeadline(run: RunModel, t: T, lang = "zh"): string {
+export function runHeadline(run: RunModel, t: T, lang = "zh", turnActive = false): string {
+	if (run.state === "done" && turnActive)
+		return t("message.v2.headline.completedSteps", { count: run.doneCount });
 	if (run.headline) return run.headline;
 	const active = run.steps.findLast((s) => s.status === "active");
 	if (run.state === "running") return active ? stepTitle(active, t, lang) : t("message.v2.headline.running");

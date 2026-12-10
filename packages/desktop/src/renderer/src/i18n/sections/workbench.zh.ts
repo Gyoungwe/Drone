@@ -114,6 +114,8 @@ export const zhWorkbench = {
 		quotaTitle: "订阅额度",
 		quotaAria: "查看 {provider} 订阅额度明细",
 		usedRemaining: "已用 {used}% · 剩余 {remaining}%",
+		usedPercent: "已用 {used}%",
+		otherProviders: "其他订阅",
 		soon: "即将刷新",
 		updatedAt: "上次更新 {time}",
 		staleHint: "离线缓存",

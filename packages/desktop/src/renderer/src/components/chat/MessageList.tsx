@@ -145,7 +145,10 @@ export function MessageList({
 		renderDeliveries,
 		renderTurnFooter,
 	};
-	const grouped = useMemo(() => groupProcessRows(rows), [rows]);
+	const streaming = transcript.streaming;
+	const hasRunningSubagent = streaming?.subagentRuns.some((run) => run.status === "running") ?? false;
+	const activeTurn = transcript.agentActive || streaming !== null || hasRunningSubagent;
+	const grouped = useMemo(() => groupProcessRows(rows, activeTurn), [rows, activeTurn]);
 	const releaseFollow = useCallback(() => updateFollowing(false), [updateFollowing]);
 	const {
 		visibleRows,
@@ -220,13 +223,15 @@ export function MessageList({
 			{/* 选中文字浮出菜单：定位在滚动容器内以便判断选区归属（fixed 定位不受父级影响） */}
 			<SelectionToolbar containerRef={scrollRef} />
 			{!following && (
-				<button
+				<V2Button
 					type="button"
+					variant="secondary"
+					size="sm"
+					className="chat-scroll-bottom"
 					onClick={() => {
 						updateFollowing(true);
 						pinToBottom(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
 					}}
-					className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-2 text-xs text-ink-2 shadow-pop backdrop-blur transition-colors hover:bg-hover"
 					aria-label={t("message.scrollToBottom")}
 				>
 					<svg
@@ -244,7 +249,7 @@ export function MessageList({
 						<path d="m19 12-7 7-7-7" />
 					</svg>
 					{t("message.scrollToBottom")}
-				</button>
+				</V2Button>
 			)}
 		</div>
 	);

@@ -1,5 +1,5 @@
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
 import type { MinimapTurn } from "./message-window";
 import "./session-minimap.css";
 
@@ -30,6 +30,13 @@ function clampTurnIndex(index: number, total: number): number {
 	return Math.max(0, Math.min(total - 1, index));
 }
 
+function formatTurnTime(timestamp: number, language: string): string {
+	return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en-US", {
+		hour: "2-digit",
+		minute: "2-digit",
+	}).format(new Date(timestamp));
+}
+
 function useMinimapKeyboard(
 	visible: boolean,
 	safeActive: number,
@@ -56,7 +63,10 @@ function useMinimapKeyboard(
 
 function MinimapPreview({ turn, index, total }: { turn: MinimapTurn; index: number; total: number }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const previewPercent = total > 1 ? (index / (total - 1)) * 100 : 50;
+	const date = new Date(turn.timestamp);
+	const time = formatTurnTime(turn.timestamp, language);
 	return (
 		<div
 			role="tooltip"
@@ -66,6 +76,8 @@ function MinimapPreview({ turn, index, total }: { turn: MinimapTurn; index: numb
 		>
 			<span className="session-minimap-preview-index">
 				{t("message.minimap.turnLabel", { n: index + 1 })}
+				{" · "}
+				<time dateTime={date.toISOString()}>{time}</time>
 			</span>
 			<span className="session-minimap-preview-text">{turn.preview || t("message.minimap.emptyPrompt")}</span>
 		</div>
@@ -135,6 +147,7 @@ function useMinimapPointerDrag(
 export function SessionMinimap({ turns, activeTurnIndex, onSelectTurn }: SessionMinimapProps) {
 	const t = useT();
 	const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+	const language = useI18nStore((s) => s.language);
 	const total = turns.length;
 	const visible = total >= MINIMAP_MIN_TURNS;
 	const safeActive = clampTurnIndex(activeTurnIndex, total);
@@ -178,7 +191,7 @@ export function SessionMinimap({ turns, activeTurnIndex, onSelectTurn }: Session
 							key={turn.rowKey}
 							type="button"
 							data-testid={`minimap-tick-${idx}`}
-							aria-label={turn.preview ? `${turnLabel}: ${turn.preview}` : turnLabel}
+							aria-label={`${turnLabel}, ${formatTurnTime(turn.timestamp, language)}${turn.preview ? `: ${turn.preview}` : ""}`}
 							aria-current={isActive ? "true" : undefined}
 							className={`session-minimap-tick${isActive ? " is-active" : ""}${idx === hoveredIndex ? " is-hovered" : ""}`}
 							onMouseEnter={() => setHoveredIndex(idx)}

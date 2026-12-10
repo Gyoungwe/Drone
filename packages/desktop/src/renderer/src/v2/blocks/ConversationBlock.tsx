@@ -10,6 +10,7 @@ import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
+import { resolveModelDisplay } from "../composer-menus";
 import { ActiveSubagentsPill } from "../conversation/ActiveSubagentsPill";
 import { BiosafetyFallbackBanner, detectBiosafetyFallback } from "../conversation/BiosafetyFallbackBanner";
 import { DeliverablesSection } from "../conversation/DeliverablesSection";
@@ -27,6 +28,7 @@ import { ResearchComposer } from "./ResearchComposer";
 import { SteeringBubble } from "./SteeringBubble";
 import "../conversation/conversation.css";
 import "../conversation/conversation-prose.css";
+import "../conversation/convo-polish.css";
 
 const AUTO_OPEN_TODO_MIN_WIDTH = 1260;
 
@@ -81,10 +83,12 @@ function ConversationHeader({
 	state,
 	projectLabel,
 	modelId,
+	modelLabel,
 }: {
 	state: "running" | "waiting" | "done" | "stopped" | "error";
 	projectLabel: string;
 	modelId?: string;
+	modelLabel?: string;
 }) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
@@ -107,7 +111,9 @@ function ConversationHeader({
 					<span>{sessionBot.name}</span>
 				</span>
 			)}
-			<span className="v2-convo-meta">{modelId ? `${projectLabel} · ${modelId}` : projectLabel}</span>
+			<span className="v2-convo-meta" title={modelId}>
+				{modelLabel ? `${projectLabel} · ${modelLabel}` : projectLabel}
+			</span>
 		</>
 	);
 }
@@ -177,6 +183,7 @@ export function ConversationBlock() {
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const cwd = useSessionsStore((s) => s.cwd);
 	const model = useSessionsStore((s) => s.currentModel);
+	const models = useSessionsStore((s) => s.models);
 	const { messages, pendingMessages, agentActive, streaming } = useTranscriptStore((s) =>
 		selectTranscript(s, sessionId),
 	);
@@ -185,18 +192,19 @@ export function ConversationBlock() {
 	const panel = useSyncPanelState(sessionId);
 	const showPreparingHint =
 		agentActive && run?.state !== "running" && !hasCurrentTurnOutput(messages, streaming);
-	const state = showPreparingHint
-		? waitingTitle
-			? "waiting"
-			: "running"
-		: (run?.state ?? (agentActive || streaming !== null ? "running" : "done"));
+	const activeSubagentCount = [...(streaming?.subagentRuns ?? []), ...(run?.subagentRuns ?? [])].filter(
+		(item) => item.status === "running",
+	).length;
+	const turnActive = agentActive || streaming !== null || activeSubagentCount > 0;
+	const state = turnActive ? (waitingTitle ? "waiting" : "running") : (run?.state ?? "done");
 	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
+	const modelLabel = model ? resolveModelDisplay(model, models, t).label : undefined;
 
 	const renderProcess = (row: ProcessSegment) => {
 		const derived = deriveRun(row, row.key === segment?.key ? waitingTitle : undefined);
 		return (
 			<>
-				<ProcessBlock run={derived} onInspect={panel.openPanel} />
+				<ProcessBlock run={derived} onInspect={panel.openPanel} turnActive={row.turnActive} />
 				{derived.artifacts.length > 0 && renderDeliveries(derived.artifacts, sessionId)}
 			</>
 		);
@@ -222,7 +230,14 @@ export function ConversationBlock() {
 		<WorkbenchShell
 			testId="v2-conversation"
 			className="v2-convo"
-			header={<ConversationHeader state={state} projectLabel={projectLabel} modelId={model?.modelId} />}
+			header={
+				<ConversationHeader
+					state={state}
+					projectLabel={projectLabel}
+					modelId={model?.modelId}
+					modelLabel={modelLabel}
+				/>
+			}
 			sideOpen={panel.open}
 			onSideOpenChange={panel.setOpen}
 			sideHeader={sideHeader}

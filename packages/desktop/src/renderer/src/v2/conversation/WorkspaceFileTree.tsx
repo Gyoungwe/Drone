@@ -11,9 +11,7 @@ import { buildFileMenu } from "../../components/ui/file-menu";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
-import { MetaTag } from "../primitives";
-import { outputFile } from "./pane-model";
-import { isDirVisibleInExpanded, type WorkspaceTreeState } from "./use-workspace-tree";
+import type { WorkspaceTreeState } from "./use-workspace-tree";
 import "./workspace-file-tree.css";
 
 export interface WorkspaceFileTreeProps {
@@ -54,23 +52,6 @@ function buildDeliveredIndex(files: readonly DeliveredFile[], roots: readonly st
 	return { byAbs, byRel };
 }
 
-function collectVisibleSets(tree: WorkspaceTreeState): { abs: Set<string>; rel: Set<string> } {
-	const abs = new Set<string>();
-	const rel = new Set<string>();
-	const scan = (listing: WorkspaceDirListing | undefined | null) => {
-		for (const entry of listing?.entries ?? []) {
-			if (entry.kind !== "file") continue;
-			abs.add(normPath(entry.path));
-			rel.add(entry.relativePath);
-		}
-	};
-	scan(tree.rootListing);
-	for (const dirRel of tree.expanded) {
-		if (isDirVisibleInExpanded(dirRel, tree.expanded)) scan(tree.childrenByPath[dirRel]);
-	}
-	return { abs, rel };
-}
-
 function FileRowButton(props: {
 	path: string;
 	cwd: string | null;
@@ -101,9 +82,11 @@ function FileRowButton(props: {
 				<span className="v2-wft-file-name">{props.name}</span>
 			</span>
 			{props.delivered && (
-				<MetaTag tone="accent" className="v2-wft-delivered-tag">
-					{t("message.v2.deliverables.ready")}
-				</MetaTag>
+				<span
+					className="v2-wft-delivered-dot"
+					title={t("message.v2.deliverables.ready")}
+					aria-hidden="true"
+				/>
 			)}
 		</button>
 	);
@@ -221,7 +204,7 @@ function DirBranch({
 	);
 }
 
-/** 真实磁盘工作目录文件树：单层懒加载 + 交付微标 + 未展开交付快捷项 + 点击预览与右键菜单。 */
+/** 真实磁盘工作目录文件树：单层懒加载 + 轻量交付点标 + 点击预览与右键菜单。 */
 export function WorkspaceFileTree({ cwd, deliveredFiles, tree }: WorkspaceFileTreeProps) {
 	const t = useT();
 	const roots = [
@@ -229,53 +212,17 @@ export function WorkspaceFileTree({ cwd, deliveredFiles, tree }: WorkspaceFileTr
 		tree.rootListing?.root ? normPath(tree.rootListing.root) : "",
 	].filter(Boolean);
 	const delivered = buildDeliveredIndex(deliveredFiles, roots);
-	const visible = collectVisibleSets(tree);
-	const pinnedDelivered = deliveredFiles.filter((file) => {
-		if (visible.abs.has(normPath(file.path))) return false;
-		const rel = toRelPath(file.path, roots);
-		return !rel || !visible.rel.has(rel);
-	});
-	const renderPinned = (file: DeliveredFile) => {
-		const label = file.title || basenameOf(file.path);
-		return (
-			<FileRowButton
-				key={file.path}
-				path={file.path}
-				cwd={cwd}
-				name={label}
-				previewLabel={label}
-				tooltip={label === file.path ? file.path : `${label} — ${file.path}`}
-				isImage={outputFile(file).image}
-				delivered
-			/>
-		);
-	};
-
-	if (!tree.supported) {
-		if (pinnedDelivered.length === 0) return <p className="v2-sync-empty">{t("message.v2.panel.noFiles")}</p>;
-		return (
-			<div className="v2-wft" data-testid="v2-workspace-file-tree">
-				{pinnedDelivered.map(renderPinned)}
-			</div>
-		);
-	}
+	if (!tree.supported) return <p className="v2-sync-empty">{t("message.v2.panel.noFiles")}</p>;
 
 	const rootName = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : basenameOf(cwd);
 	return (
 		<div className="v2-wft" data-testid="v2-workspace-file-tree">
-			{pinnedDelivered.length > 0 && (
-				<div className="v2-wft-pinned" data-testid="v2-wft-pinned">
-					{pinnedDelivered.map(renderPinned)}
-				</div>
-			)}
 			{tree.rootLoading && !tree.rootListing ? (
 				<p className="v2-wft-note">{t("message.v2.panel.dirLoading")}</p>
 			) : tree.error && !tree.rootListing ? (
 				<p className="v2-wft-note">{t("message.v2.panel.dirLoadError")}</p>
 			) : tree.rootListing && tree.rootListing.entries.length === 0 ? (
-				pinnedDelivered.length === 0 ? (
-					<p className="v2-sync-empty">{t("message.v2.panel.emptyDir")}</p>
-				) : null
+				<p className="v2-sync-empty">{t("message.v2.panel.emptyDir")}</p>
 			) : tree.rootListing ? (
 				<>
 					<div className="v2-wft-root-label" title={cwd ?? undefined}>

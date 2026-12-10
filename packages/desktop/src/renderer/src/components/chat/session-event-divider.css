@@ -1,0 +1,16 @@
+.session-event-divider {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	padding-block: var(--space-1);
+	color: var(--color-ink-faint);
+	font-size: 11px;
+	user-select: none;
+}
+
+.session-event-divider > span:first-child,
+.session-event-divider > span:last-child {
+	flex: 1;
+	block-size: 1px;
+	background: var(--color-border);
+}

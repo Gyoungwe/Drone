@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
 import { InlineBanner, StatusChip, V2Button } from "../primitives";
 import { openSettingsToJev } from "../settings/jev-focus-store";
 import { useHostPromptStore } from "./host-prompt";
+import "./convo-polish.css";
 import type { ProcessStep, RunModel } from "./process-model";
 import { RecallStepDetail } from "./RecallStepDetail";
 import { StepKindChip } from "./StepKindChip";
@@ -192,15 +193,32 @@ function DecisionStrip({
  * 消息流里的过程块：一行摘要（无百分比数字）+ 仅运行中显示的 2px 流光细线 + 可展开的带徽标步骤列表；
  * 等待决定或出错时合并成一条提示条。运行结束自动收起步骤列表（用户手动切换后不再自动变）。
  */
-export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (stepId: string) => void }) {
+export function ProcessBlock({
+	run,
+	onInspect,
+	turnActive = false,
+}: {
+	run: RunModel;
+	onInspect?: (stepId: string) => void;
+	turnActive?: boolean;
+}) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
 	const live = run.state === "running" || run.state === "waiting";
 	const [collapsed, setCollapsed] = useState<boolean | null>(null);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+	const [visible, setVisible] = useState(false);
+	const blockRef = useRef<HTMLElement>(null);
 	const hostPrompt = useHostPromptStore((s) => s.open);
 	const folded = collapsed ?? !live;
 	const pct = Math.round(run.progress * 100);
+	useEffect(() => {
+		const block = blockRef.current;
+		if (!block || typeof IntersectionObserver === "undefined") return;
+		const observer = new IntersectionObserver(([entry]) => setVisible(Boolean(entry?.isIntersecting)));
+		observer.observe(block);
+		return () => observer.disconnect();
+	}, []);
 	const toggleStep = (id: string) =>
 		setExpanded((prev) => {
 			const next = new Set(prev);
@@ -210,6 +228,7 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 		});
 	return (
 		<section
+			ref={blockRef}
 			className={`v2-process is-${run.state}`}
 			data-testid="v2-process-block"
 			aria-label={t("message.v2.panel.trail")}
@@ -221,17 +240,17 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 				onClick={() => setCollapsed(!folded)}
 			>
 				<span className="v2-process-headline">
-					<RunDot state={run.state} />
-					<span className="v2-process-title">{runHeadline(run, t, language)}</span>
-				</span>
-				<span className="v2-process-caret" aria-hidden="true">
-					{folded ? "▸" : "▾"}
+					<span className="v2-process-caret" aria-hidden="true">
+						{folded ? "▸" : "▾"}
+					</span>
+					<RunDot state={turnActive && run.state === "done" ? "stopped" : run.state} />
+					<span className="v2-process-title">{runHeadline(run, t, language, turnActive)}</span>
 				</span>
 			</button>
 			{run.state === "running" && (
 				<div className="v2-progress-rail" data-testid="v2-horizon-stream" aria-hidden="true">
 					<div className="v2-progress-fill is-running" style={{ width: `${pct}%` }}>
-						<div className="v2-progress-shimmer" />
+						<div className={`v2-progress-shimmer${visible ? " is-visible" : ""}`} />
 					</div>
 				</div>
 			)}

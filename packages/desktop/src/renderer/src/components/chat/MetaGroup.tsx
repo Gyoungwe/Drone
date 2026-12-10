@@ -1,5 +1,5 @@
 import { type MetaItem, summarizeCategories, thinkingLabel } from "@drone/shared";
-import { Fragment, memo, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { OrbState } from "thinking-orbs";
 import { ThinkingOrb } from "thinking-orbs";
 import { useI18nStore, useT } from "../../i18n";
@@ -41,7 +41,7 @@ function ThinkingBody({ thinking }: { thinking: string }) {
 	if (!hasAcpStructured) {
 		const proseText = segments.length === 1 && segments[0]?.kind === "thought" ? segments[0].text : thinking;
 		return (
-			<div className="py-1 pl-4 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-dim select-text">
+			<div className="v2-acp-thinking-plain py-1 pl-4 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-dim select-text">
 				{proseText}
 			</div>
 		);
@@ -94,15 +94,31 @@ function ThinkingRow({
 	thinking,
 	startedAt,
 	endedAt,
+	autoCollapse,
 }: {
 	thinking: string;
 	startedAt?: number;
 	endedAt?: number;
+	autoCollapse: boolean;
 }) {
 	const t = useT();
 	const label = useThinkingTimer(startedAt, endedAt) ?? t("message.thinking");
+	const detailsRef = useRef<HTMLDetailsElement>(null);
+	const manuallyReopenedRef = useRef(false);
+	useEffect(() => {
+		if (autoCollapse && !manuallyReopenedRef.current && detailsRef.current?.open) {
+			detailsRef.current.open = false;
+		}
+	}, [autoCollapse]);
 	return (
-		<details className="group/dets drawer-details">
+		<details
+			ref={detailsRef}
+			className="group/dets drawer-details"
+			data-testid="thinking-details"
+			onToggle={() => {
+				if (autoCollapse && detailsRef.current?.open) manuallyReopenedRef.current = true;
+			}}
+		>
 			<summary
 				className="meta-step-row group/row flex cursor-pointer items-center gap-2 py-0.5 select-none [&::-webkit-details-marker]:hidden"
 				data-state={startedAt != null && endedAt == null ? "running" : "done"}
@@ -186,6 +202,8 @@ export const MetaGroup = memo(function MetaGroup({
 	// 与 CenterOrb 中央动画共用同一 hook，两处显隐节奏一致
 	const shownWorking = useShownWorking(working, endImmediately);
 	// 状态行小 orb 恒显示：中央动画开关（centerOrbEnabled）与本行解耦，互不让位
+	const autoCollapseThinking =
+		subagentCount > 0 || items.some((item) => item.tools.some((tool) => tool.state === "running"));
 
 	const rows = items.flatMap((item, i) => [
 		item.thinking ? (
@@ -195,6 +213,7 @@ export const MetaGroup = memo(function MetaGroup({
 				thinking={item.thinking}
 				startedAt={item.thinkingStartedAt}
 				endedAt={item.thinkingEndedAt}
+				autoCollapse={autoCollapseThinking}
 			/>
 		) : null,
 		...item.tools.map((tool) => <ToolCallCard key={tool.key} tool={tool} />),
