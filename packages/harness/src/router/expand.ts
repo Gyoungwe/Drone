@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { IndexedEntry } from "./classify.ts";
 import { DOMAIN_IDS } from "./domains.ts";
+import { tokenize } from "./lexical.ts";
 
 /** Custom entry recording expanded domains and unlocked skills on the session branch (`pi.appendEntry`, never in context). */
 export const EXPANDED_ENTRY = "drone-capability-expanded";
@@ -34,26 +35,6 @@ function isExpandedRecord(value: unknown): value is ExpandedRecord {
 function clampMaxSkills(maxSkills: number | undefined): number {
 	if (typeof maxSkills !== "number" || !Number.isFinite(maxSkills)) return MAX_UNLOCKED_SKILLS_PER_LOAD;
 	return Math.min(MAX_UNLOCKED_SKILLS_PER_LOAD, Math.max(1, Math.floor(maxSkills)));
-}
-
-function tokenize(text: string): string[] {
-	const lower = text.toLowerCase();
-	const tokens: string[] = [];
-	for (const match of lower.matchAll(/[a-z0-9][a-z0-9_-]*/gu)) {
-		const word = match[0];
-		tokens.push(word);
-		if (word.includes("-") || word.includes("_")) {
-			for (const part of word.split(/[-_]+/u)) if (part.length >= 2) tokens.push(part);
-		}
-	}
-	const cjk = lower.match(/[\u4e00-\u9fff]+/gu) ?? [];
-	for (const seq of cjk) {
-		for (let i = 0; i < seq.length; i += 1) {
-			tokens.push(seq[i] ?? "");
-			if (i + 1 < seq.length) tokens.push(seq.slice(i, i + 2));
-		}
-	}
-	return tokens.filter(Boolean);
 }
 
 function termCounts(tokens: readonly string[]): Map<string, number> {

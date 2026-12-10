@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { recallFromBranch } from "../recall/index.ts";
+import { bm25Scores, lexicalCoverage } from "./lexical.ts";
 import { buildCandidateSlotMap, emitBoolDecisionCorpus } from "./recall-corpus-bridge.ts";
 import { classifyRecallError } from "./recall-errors.ts";
 import { buildRerankSummary, packRerankCandidates } from "./recall-telemetry.ts";
@@ -21,6 +22,30 @@ const CANDIDATES_TIMEOUT_MS = 1_500;
 const RERANK_MAX_CANDIDATES = 12;
 const RERANK_ITEM_MAX_CHARS = 200;
 const RERANK_TOTAL_MAX_CHARS = 2_800;
+
+export function rankCoarseCandidates(
+	query: string,
+	candidates: readonly RecallCandidateItem[],
+	limit = RERANK_MAX_CANDIDATES,
+): RecallCandidateItem[] {
+	const unique = candidates.filter(
+		(item, index) => candidates.findIndex((candidate) => candidate.id === item.id) === index,
+	);
+	const scores = bm25Scores(
+		query,
+		unique.map((item) => item.summary),
+	);
+	return unique
+		.map((item, index) => ({
+			item,
+			score: scores[index] ?? 0,
+			coverage: lexicalCoverage(query, item.summary),
+			index,
+		}))
+		.sort((a, b) => b.score - a.score || b.coverage - a.coverage || a.index - b.index)
+		.slice(0, Math.max(1, Math.min(RERANK_MAX_CANDIDATES, limit)))
+		.map(({ item }) => item);
+}
 
 function normalizedMemoryStats(value: unknown): RecallMemoryStats | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -71,6 +96,21 @@ export type BoolClassifier = (
 	timeoutMs?: number,
 ) => Promise<Record<string, { value: boolean; confidence: number }> | undefined>;
 
+function latestCompactionTimestamp(branch: readonly unknown[]): number | undefined {
+	for (let index = branch.length - 1; index >= 0; index -= 1) {
+		const entry = branch[index] as { type?: unknown; timestamp?: unknown } | null;
+		if (entry?.type !== "compaction") continue;
+		const timestamp =
+			typeof entry.timestamp === "number"
+				? entry.timestamp
+				: typeof entry.timestamp === "string"
+					? Date.parse(entry.timestamp)
+					: Number.NaN;
+		return Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : undefined;
+	}
+	return undefined;
+}
+
 async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T | undefined> {
 	if (timeoutMs === undefined) return promise;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -92,7 +132,8 @@ export async function collectCoarseCandidates(
 	query: string,
 	flags: { needVault: boolean; needSessionRecall: boolean; needTemporal: boolean },
 	timeoutMs?: number,
-	requestContext?: { sessionId?: string; projectTrusted?: boolean },
+	requestContext?: { sessionId?: string; projectTrusted?: boolean; projectTags?: readonly string[] },
+	options: { includeLocal?: boolean; includeMemory?: boolean; activeSessionBefore?: number } = {},
 ): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; memoryStats?: RecallMemoryStats }> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
@@ -106,38 +147,45 @@ export async function collectCoarseCandidates(
 		...(requestContext?.projectTrusted !== undefined
 			? { projectTrusted: requestContext.projectTrusted }
 			: {}),
+		...(requestContext?.projectTags ? { projectTags: requestContext.projectTags } : {}),
+		...((options.activeSessionBefore ?? latestCompactionTimestamp(branch)) !== undefined
+			? { activeSessionBefore: options.activeSessionBefore ?? latestCompactionTimestamp(branch) }
+			: {}),
+		...(options.includeMemory !== undefined ? { includeMemory: options.includeMemory } : {}),
 		...flags,
 		limit: RERANK_MAX_CANDIDATES,
 		add: (items) => {
-			for (const item of items) if (candidates.length < RERANK_MAX_CANDIDATES) candidates.push(item);
+			for (const item of items) {
+				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
+				if (!candidates.some((candidate) => candidate.id === item.id)) candidates.push(item);
+			}
 		},
 		setHasVault: (value) => {
 			hasVault = value;
 		},
 		setMemoryStats: (value) => {
-			memoryStats = normalizedMemoryStats(value);
+			memoryStats = { ...memoryStats, ...normalizedMemoryStats(value) };
 		},
 		waitUntil: (promise) => {
 			pending.push(Promise.resolve(promise).catch(() => undefined));
 		},
 	};
 	await waitForCandidateProviders(pi, req, pending, timeoutMs);
-	if ((flags.needSessionRecall || flags.needTemporal) && candidates.length < RERANK_MAX_CANDIDATES) {
-		for (const [idx, hit] of recallFromBranch(
-			branch,
-			query,
-			Math.min(6, RERANK_MAX_CANDIDATES - candidates.length),
-		).entries()) {
+	if (options.includeLocal !== false) {
+		for (const [idx, hit] of recallFromBranch(branch, query, 6).entries()) {
+			const id = hit.sourceId || `session-${idx}`;
+			if (candidates.some((candidate) => candidate.id === id)) continue;
 			candidates.push({
-				id: hit.sourceId || `session-${idx}`,
+				id,
 				path: hit.path,
 				summary: doubleScrubRecall(hit.excerpt, RERANK_ITEM_MAX_CHARS),
 				source: flags.needTemporal ? "temporal" : "session",
+				projectScoped: true,
 			});
 		}
 	}
 	return {
-		candidates: candidates.slice(0, RERANK_MAX_CANDIDATES),
+		candidates: rankCoarseCandidates(query, candidates),
 		hasVault,
 		...(memoryStats ? { memoryStats } : {}),
 	};
@@ -177,13 +225,39 @@ function emitRerankCorpus(
 function rankRerankCandidates(
 	included: readonly RecallCandidateItem[],
 	verdicts: Awaited<ReturnType<BoolClassifier>>,
-): { selected: RecallCandidateItem[]; topScore?: number } {
-	const ranked = included
+	requestText: string,
+): { selected: RecallCandidateItem[]; modelConfidence?: number } {
+	const relevant = included
 		.map((item, idx) => ({ item, v: verdicts?.[`c${idx}`], idx }))
-		.filter((row) => row.v?.value === true)
-		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx)
+		.filter((row) => row.v?.value === true && row.v.confidence >= RECALL_RERANK_THRESHOLD)
+		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx);
+	const selected = relevant
+		.filter((row) => {
+			if (row.item.projectScoped === true) return true;
+			const lexicalText = [row.item.title, row.item.path, row.item.summary].filter(Boolean).join(" ");
+			return (
+				lexicalCoverage(requestText, lexicalText) >= 0.18 ||
+				(bm25Scores(requestText, [lexicalText])[0] ?? 0) >= 0.16
+			);
+		})
 		.slice(0, RERANK_TOP_K);
-	return { selected: ranked.map((row) => row.item), topScore: ranked[0]?.v?.confidence };
+	return {
+		selected: selected.map((row) => row.item),
+		modelConfidence: relevant[0]?.v?.confidence,
+	};
+}
+
+function unrankedResult(
+	candidateCount: number,
+	reason: string,
+): {
+	selected: RecallCandidateItem[];
+	summary: RecallRerankSummary;
+} {
+	return {
+		selected: [],
+		summary: buildRerankSummary({ totalCandidates: candidateCount, keptTitles: [], fallbackReason: reason }),
+	};
 }
 
 export async function rerankCandidates(
@@ -202,7 +276,9 @@ export async function rerankCandidates(
 	summary?: RecallRerankSummary;
 }> {
 	if (candidates.length === 0) return { selected: [] };
-	if (!classify || !enabled) return { selected: candidates.slice(0, RERANK_TOP_K) };
+	if (!classify || !enabled) {
+		return unrankedResult(candidates.length, !enabled ? "disabled" : "classifier-unavailable");
+	}
 	const capped = candidates.slice(0, RERANK_MAX_CANDIDATES);
 	const { lines, included, questions, candidatesText } = packRerankCandidates(
 		capped,
@@ -229,7 +305,7 @@ export async function rerankCandidates(
 				? undefined
 				: "parse_error";
 	const latencyMs = Date.now() - startedAt;
-	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_RERANK_THRESHOLD);
+	const lowConf = !verdicts || !Object.values(verdicts).some((v) => v.confidence >= RECALL_RERANK_THRESHOLD);
 	emitRerankCorpus(pi, {
 		traceId,
 		modelLabel,
@@ -243,22 +319,23 @@ export async function rerankCandidates(
 		fallbackValues: Object.fromEntries(lines.map((_, i) => [`c${i}`, false])),
 		candidateSlots,
 	});
-	if (lowConf) {
-		const fallbackSelected = capped.slice(0, RERANK_TOP_K);
+	if (!verdicts) {
 		const summary = buildRerankSummary({
 			totalCandidates: included.length,
-			keptTitles: fallbackSelected.map((item) => item.title || item.path || item.id),
+			keptTitles: [],
 			fallbackReason: errorKind ?? "low-confidence",
 			...(errorKind ? { errorKind } : {}),
 			latencyMs,
 		});
-		return { traceId, selected: fallbackSelected, candidateSlots, summary };
+		return { traceId, selected: [], candidateSlots, summary };
 	}
-	const { selected, topScore } = rankRerankCandidates(included, verdicts);
+	const { selected, modelConfidence } = rankRerankCandidates(included, verdicts, scrubbedReq);
 	const summary = buildRerankSummary({
 		totalCandidates: included.length,
 		keptTitles: selected.map((item) => item.title || item.path || item.id),
-		topScore,
+		...(modelConfidence !== undefined ? { modelConfidence } : {}),
+		...(selected.length === 0 ? { fallbackReason: lowConf ? "low-confidence" : "no-dual-signal" } : {}),
+		latencyMs,
 	});
 	return { traceId, selected, candidateSlots, summary };
 }

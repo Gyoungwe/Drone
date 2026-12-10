@@ -1,15 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { RECALL_CANDIDATES_CHANNEL } from "@gyoungwe/drone-harness";
+import { afterEach, describe, expect, it } from "vitest";
 import { MemoryStore } from "../../memory/store";
-import { ContextInjections } from "../../session/context-injections";
-import {
-	cleanMemoryText,
-	estimateTokens,
-	MEMORY_PROMPT_SECTION,
-	makeMemoryExtension,
-	observeToolResult,
-	renderMemoryBlock,
-	turnTranscript,
-} from "./memory";
+import { makeMemoryExtension, observeToolResult, turnTranscript } from "./memory";
+import { cleanMemoryText } from "./memory-recall";
 
 let store: MemoryStore | undefined;
 afterEach(() => {
@@ -17,384 +10,174 @@ afterEach(() => {
 	store = undefined;
 });
 
-type Tool = {
-	name: string;
-	annotations?: { readOnlyHint?: boolean };
-	execute: (...args: unknown[]) => Promise<{ details: Record<string, unknown> }>;
-};
-
-function session(
-	id: string,
-	isTrusted = true,
-	summarize?: (t: string, m: unknown) => Promise<string>,
-	related?: (q: string) => Promise<Array<{ path: string; title: string; text: string }>>,
-	injections?: ContextInjections,
+function memorySession(
+	sessionId: string,
+	projectTrusted = true,
+	durableMemory?: () => Promise<{ text: string; count: number }>,
 ) {
-	const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
-	const tools: Record<string, Tool> = {};
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	const eventHandlers = new Map<string, (event: unknown) => unknown>();
 	const pi = {
-		events: { on: () => () => undefined },
-		on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
-		registerTool: (tool: Tool) => (tools[tool.name] = tool),
+		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
+		events: { on: (name: string, handler: (event: unknown) => unknown) => eventHandlers.set(name, handler) },
 	};
-	(
-		makeMemoryExtension({
-			store: store as MemoryStore,
-			projectId: "p1",
-			...(summarize ? { summarize } : {}),
-			...(related ? { relatedKnowledge: related } : {}),
-			...(injections ? { injections } : {}),
-		}) as {
-			factory: (pi: never) => void;
-		}
-	).factory(pi as never);
-	const ctx = {
-		sessionManager: { getSessionId: () => id },
-		isProjectTrusted: () => isTrusted,
-		model: { id: "m" },
-	};
+	const extension = makeMemoryExtension({
+		store: store as MemoryStore,
+		projectId: "p1",
+		...(durableMemory ? { durableMemory } : {}),
+	});
+	(extension as { factory: (api: never) => void }).factory(pi as never);
+	const ctx = { sessionManager: { getSessionId: () => sessionId }, isProjectTrusted: () => projectTrusted };
 	return {
-		tools,
-		manager: ctx.sessionManager,
-		prompt: async (prompt: string, systemPrompt = "base", includeSections = true) => {
-			const sections: Record<string, string> = {};
-			const result = await handlers.before_agent_start?.(
-				includeSections
-					? { messageType: "user", prompt, systemPrompt, systemPromptOptions: { sections } }
-					: { messageType: "user", prompt, systemPrompt },
-				ctx,
-			);
-			return { result, sections };
-		},
-		end: (messages: unknown[]) => handlers.agent_end?.({ messages }, ctx),
-		tool: (event: Record<string, unknown>) =>
-			handlers.tool_result?.({ input: {}, content: [], isError: false, ...event }, ctx),
+		beforeStart: (event: unknown) => handlers.get("before_agent_start")?.(event, ctx),
+		toolResult: (event: unknown) => handlers.get("tool_result")?.(event, ctx),
+		request: (event: unknown) => eventHandlers.get(RECALL_CANDIDATES_CHANNEL)?.(event),
 	};
 }
 
-describe("memory capture rules", () => {
-	it("strips <private> and redacts secrets before storage", async () => {
-		const text = cleanMemoryText("用 key sk-abcdefghijklmnop123 <private>病人姓名 张三</private> 跑", 200);
-		expect(text).not.toContain("张三");
-		expect(text).not.toContain("sk-abcdefghijklmnop123");
+it("captures only redacted observations in trusted projects", () => {
+	store = new MemoryStore(":memory:");
+	const trusted = memorySession("s1");
+	trusted.beforeStart({ messageType: "user", prompt: "运行分析 key sk-abcdefghijklmnop123" });
+	trusted.toolResult({
+		toolCallId: "call-1",
+		toolName: "write",
+		input: { path: "analysis.R" },
+		content: [],
 	});
-
-	it("records changed files, commands and failures but not other tools", async () => {
-		const base = { toolCallId: "c1", input: {}, content: [] };
-		expect(observeToolResult({ ...base, toolName: "write", input: { path: "a.R" } })?.title).toBe("修改 a.R");
-		expect(
-			observeToolResult({
-				...base,
-				toolName: "bash",
-				input: { command: "Rscript a.R" },
-				content: [{ type: "text", text: "ok\ndone" }],
-			}),
-		).toMatchObject({ kind: "command", title: "Rscript a.R", body: "ok done" });
-		expect(
-			observeToolResult({
-				...base,
-				toolName: "read",
-				isError: true,
-				content: [{ type: "text", text: "ENOENT" }],
-			}),
-		).toMatchObject({ kind: "error", body: "ENOENT" });
-		expect(observeToolResult({ ...base, toolName: "read", input: { path: "a.R" } })).toBeNull();
+	memorySession("s2", false).toolResult({
+		toolCallId: "call-2",
+		toolName: "write",
+		input: { path: "untrusted.R" },
+		content: [],
 	});
-
-	it("keeps the injected block within the token budget", async () => {
-		const hits = Array.from({ length: 50 }, (_, i) => ({
-			id: i,
-			kind: "change" as const,
-			title: `修改了一个很长的分析脚本文件名称第${i}号`,
-			body: "",
-			createdAt: 0,
-		}));
-		const block = renderMemoryBlock(hits);
-		expect(block.count).toBeGreaterThan(0);
-		expect(block.count).toBeLessThan(50);
-		expect(estimateTokens(block.text)).toBeLessThanOrEqual(600);
-		expect(renderMemoryBlock([])).toMatchObject({ text: "", count: 0, knowledgeCount: 0 });
-	});
+	expect(store.list("p1").map((item) => item.title)).toEqual(
+		expect.arrayContaining(["运行分析 key [redacted token]", "修改 analysis.R"]),
+	);
+	expect(cleanMemoryText("保留 <private>病人姓名</private>", 100)).toBe("保留");
 });
 
-describe("memory extension", () => {
-	it("captures in one session and injects into sections without overriding systemPrompt, stable across turns", async () => {
-		store = new MemoryStore(":memory:");
-		const first = session("s1");
-		const firstTurn = await first.prompt("做差异表达分析");
-		expect(firstTurn.result).toBeUndefined();
-		expect(firstTurn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
-		first.tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
-
-		const next = session("s2");
-		const turn1 = await next.prompt("继续差异表达");
-		expect(turn1.result).toBeUndefined();
-		expect(turn1.sections[MEMORY_PROMPT_SECTION]).toContain("修改 deseq2.R");
-		expect(turn1.sections[MEMORY_PROMPT_SECTION]?.startsWith("# 相关记忆")).toBe(true);
-		expect(store.status("p1").lastLoaded).toBeGreaterThan(0);
-		const turn2 = await next.prompt("下一步", "base");
-		expect(turn2.result).toBeUndefined();
-		expect(turn2.sections[MEMORY_PROMPT_SECTION]).toBe(turn1.sections[MEMORY_PROMPT_SECTION]);
+it("returns durable candidates and pre-compaction observations from the same session", async () => {
+	store = new MemoryStore(":memory:");
+	store.add(
+		{
+			projectId: "p1",
+			sessionId: "s1",
+			sourceKey: "old",
+			kind: "change",
+			title: "新辅助治疗肺肠轴靶标基因分析数据",
+			body: "差异分析记录",
+		},
+		100,
+	);
+	store.add(
+		{
+			projectId: "p1",
+			sessionId: "s1",
+			sourceKey: "recent",
+			kind: "change",
+			title: "compaction 后的新观察",
+			body: "差异分析",
+		},
+		300,
+	);
+	expect(
+		store
+			.search("p1", "肺肠轴靶标基因分析数据", {
+				excludeSession: "s1",
+				includeSessionBefore: 200,
+				projectOnly: true,
+			})
+			.map((hit) => hit.title),
+	).toContain("新辅助治疗肺肠轴靶标基因分析数据");
+	const extension = memorySession("s1", true, async () => ({
+		text: "## 本项目记忆\n- **分析口径** [fact]：使用项目内对照组\n## 全局记忆\n- **全局规则** [fact]：默认绘图字体为 Arial",
+		count: 7,
+	}));
+	const candidates: Array<{ id: string; title?: string; projectScoped?: boolean }> = [];
+	const waits: Promise<unknown>[] = [];
+	let stats: unknown;
+	extension.request({
+		v: 1,
+		query: "之前的分析用的哪些数据",
+		memoryQuery: "肺肠轴靶标基因分析数据",
+		sessionId: "s1",
+		projectTrusted: true,
+		activeSessionBefore: 200,
+		includeMemory: true,
+		needVault: false,
+		needSessionRecall: false,
+		needTemporal: false,
+		limit: 12,
+		add: (items: readonly { id: string; title?: string; projectScoped?: boolean }[]) =>
+			candidates.push(...items),
+		setMemoryStats: (value: unknown) => (stats = value),
+		waitUntil: (promise: Promise<unknown>) => waits.push(promise),
 	});
+	await Promise.all(waits);
+	expect(candidates).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ title: "分析口径", projectScoped: true }),
+			expect.objectContaining({ title: "新辅助治疗肺肠轴靶标基因分析数据", projectScoped: true }),
+		]),
+	);
+	expect(candidates.find((item) => item.title === "全局规则")).not.toHaveProperty("projectScoped");
+	expect(candidates.some((item) => item.title === "compaction 后的新观察")).toBe(false);
+	expect(stats).toEqual({ durableCount: 7, observationCount: 1 });
+});
 
-	it("records the injected block for the context breakdown (T734)", async () => {
-		store = new MemoryStore(":memory:");
-		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
-		const injections = new ContextInjections();
-		const noSections = session("s2-nosec", true, undefined, undefined, injections);
-		await noSections.prompt("继续差异表达", "base", false);
-		expect(injections.memoryBlock(noSections.manager)).toBeUndefined();
-		const next = session("s2", true, undefined, undefined, injections);
-		const turn = await next.prompt("继续差异表达");
-		expect(turn.result).toBeUndefined();
-		expect(injections.memoryBlock(next.manager)).toBe(turn.sections[MEMORY_PROMPT_SECTION]);
+it("does not provide candidates to an untrusted project", async () => {
+	store = new MemoryStore(":memory:");
+	store.add({
+		projectId: "p1",
+		sessionId: "s1",
+		sourceKey: "call",
+		kind: "change",
+		title: "analysis.R",
+		body: "",
 	});
-
-	it("injects nothing and captures nothing when the project is off", async () => {
-		store = new MemoryStore(":memory:");
-		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } });
-		store.setEnabled("p1", false);
-		const s2 = session("s2");
-		const turn = await s2.prompt("a.R");
-		expect(turn.result).toBeUndefined();
-		expect(turn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
-		s2.tool({ toolCallId: "c2", toolName: "write", input: { path: "b.R" } });
-		expect(store.status("p1")).toMatchObject({ count: 1, lastLoaded: 0 });
+	const extension = memorySession("s1", false);
+	extension.beforeStart({ messageType: "user", prompt: "analysis" });
+	const waits: Promise<unknown>[] = [];
+	extension.request({
+		v: 1,
+		query: "analysis",
+		memoryQuery: "analysis",
+		sessionId: "s1",
+		projectTrusted: false,
+		needVault: false,
+		needSessionRecall: false,
+		needTemporal: false,
+		limit: 12,
+		add: () => expect.fail("untrusted project returned candidates"),
+		waitUntil: (promise: Promise<unknown>) => waits.push(promise),
 	});
+	await Promise.all(waits);
+	expect(waits).toHaveLength(0);
+});
 
-	it("never breaks the session when storage fails", async () => {
-		store = new MemoryStore(":memory:");
-		const s = session("s1");
-		store.close();
-		expect(() => s.tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } })).not.toThrow();
-		const turn = await s.prompt("hi");
-		expect(turn.result).toBeUndefined();
-		expect(turn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
-		store = new MemoryStore(":memory:");
-	});
-
-	it("captures and injects nothing in an untrusted project", async () => {
-		store = new MemoryStore(":memory:");
-		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } });
-		const s2 = session("s2", false);
-		const turn = await s2.prompt("a.R");
-		expect(turn.result).toBeUndefined();
-		expect(turn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
-		s2.tool({ toolCallId: "c2", toolName: "write", input: { path: "b.R" } });
-		expect(store.status("p1").count).toBe(1);
-	});
-
-	it("recalls in the background only: no tools for the model, no ids in the block (T756)", async () => {
-		store = new MemoryStore(":memory:");
-		session("s1").tool({
-			toolCallId: "c1",
-			toolName: "bash",
-			input: { command: "Rscript deseq2.R" },
-			content: [{ type: "text", text: "Error: 样本数不足" }],
-		});
-		const s2 = session("s2");
-		const turn = await s2.prompt("差异分析");
-		expect(turn.result).toBeUndefined();
-		const block = turn.sections[MEMORY_PROMPT_SECTION]!;
-		expect(block).toContain("Rscript deseq2.R");
-		expect(block).not.toMatch(/m:\d|\[m:|memory_get|memory_search/);
-		expect(Object.keys(s2.tools)).toEqual([]);
-	});
-
-	it("injects project memory first, then related knowledge, under one shared budget", async () => {
-		store = new MemoryStore(":memory:");
-		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
-		const many = Array.from({ length: 40 }, (_, i) => ({
-			path: `Library/Papers/p${i}.md`,
-			title: `差异表达方法论文第${i}篇`,
-			text: "比较 DESeq2 与 edgeR 的收缩估计".repeat(3),
-		}));
-		const s2 = session("s2", true, undefined, async () => many);
-		const turn = await s2.prompt("差异表达");
-		expect(turn.result).toBeUndefined();
-		const out = turn.sections[MEMORY_PROMPT_SECTION]!;
-		expect(out.indexOf("修改 deseq2.R")).toBeLessThan(out.indexOf("[[Library/Papers/p0.md]]"));
-		expect(estimateTokens(out)).toBeLessThanOrEqual(600);
-		expect(out).not.toContain("p39.md");
-		const failing = session("s3", true, undefined, async () => {
-			throw new Error("kb down");
-		});
-		const fallback = await failing.prompt("差异表达");
-		expect(fallback.result).toBeUndefined();
-		expect(fallback.sections[MEMORY_PROMPT_SECTION]).toContain("修改 deseq2.R");
-	});
-
-	it("renderMemoryBlock reports memory and knowledge counts without ids", () => {
-		store = new MemoryStore(":memory:");
-		const r = renderMemoryBlock([{ id: 3, kind: "change", title: "修改 a.R", body: "", createdAt: 0 }], 600, [
-			{ path: "Library/x.md", title: "X", text: "" },
-		]);
-		expect(r).toEqual({
-			text: expect.stringContaining("- 1970-01-01 change：修改 a.R"),
-			count: 1,
-			knowledgeCount: 1,
-		});
-	});
-
-	it("writes one redacted turn-end summary per session, trust-gated", async () => {
-		store = new MemoryStore(":memory:");
-		const seen: string[] = [];
-		const summarize = async (t: string) => {
-			seen.push(t);
-			return "DESeq2 差异分析\n完成计数，下一步画火山图";
-		};
-		const msgs = [
-			{ role: "user", content: "跑 DESeq2 <private>病人 张三</private> key sk-abcdefghijklmnop123" },
-			{
-				role: "assistant",
-				content: [
-					{ type: "thinking", thinking: "秘密思考" },
-					{ type: "text", text: "好的" },
-				],
-			},
-			{ role: "toolResult", content: [{ type: "text", text: "原始输出" }] },
-		];
-		const s1 = session("s1", true, summarize);
-		s1.end(msgs);
-		s1.end(msgs);
-		await new Promise((r) => setTimeout(r, 0));
-		expect(seen[0]).not.toContain("张三");
-		expect(seen[0]).not.toContain("sk-abcdefghijklmnop123");
-		expect(seen[0]).not.toContain("秘密思考");
-		expect(seen[0]).not.toContain("原始输出");
-		const sums = store.list("p1").filter((h) => h.kind === "summary");
-		expect(sums).toHaveLength(1);
-		expect(sums[0]).toMatchObject({ title: "DESeq2 差异分析" });
-		session("s2", false, summarize).end(msgs);
-		store.setEnabled("p1", false);
-		session("s3", true, summarize).end(msgs);
-		await new Promise((r) => setTimeout(r, 0));
-		expect(seen).toHaveLength(2);
-	});
-
-	it("summary failure never throws and skips turns without a normal assistant reply", async () => {
-		store = new MemoryStore(":memory:");
-		const called: string[] = [];
-		const s = session("s1", true, async (t) => {
-			called.push(t);
-			throw new Error("boom");
-		});
-		expect(() => s.end([{ role: "user", content: "hi" }])).not.toThrow();
-		expect(() =>
-			s.end([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", stopReason: "error", content: [{ type: "text", text: "API 500" }] },
-			]),
-		).not.toThrow();
-		expect(() =>
-			s.end([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "中断" }] },
-			]),
-		).not.toThrow();
-		await new Promise((r) => setTimeout(r, 0));
-		expect(called).toEqual([]);
-		expect(turnTranscript([{ role: "user", content: "hi" }])).toBe("");
+describe("memory capture helpers", () => {
+	it("captures only supported tool observations and builds safe transcripts", () => {
+		expect(
+			observeToolResult({
+				toolCallId: "call",
+				toolName: "bash",
+				input: { command: "npm test" },
+				content: [{ type: "text", text: "ok\ndone" }],
+			}),
+		).toMatchObject({ kind: "command", title: "npm test", body: "ok done" });
+		expect(observeToolResult({ toolCallId: "read", toolName: "read", input: {}, content: [] })).toBeNull();
 		expect(
 			turnTranscript([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", stopReason: "error", content: "failed" },
+				{ role: "user", content: "本轮分析 key sk-abcdefghijklmnop123" },
+				{ role: "assistant", stopReason: "error", content: "不记录" },
 			]),
 		).toBe("");
 		expect(
 			turnTranscript([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", content: "收到" },
+				{ role: "user", content: "安全摘要" },
+				{ role: "assistant", content: "已完成分析" },
 			]),
-		).toBe("用户：hi\n助手：收到");
-		expect(() =>
-			s.end([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", content: "收到" },
-			]),
-		).not.toThrow();
-		await new Promise((r) => setTimeout(r, 0));
-		expect(called).toEqual(["用户：hi\n助手：收到"]);
-	});
-
-	it("injects full durable memory block alongside recalled observations in one section", async () => {
-		store = new MemoryStore(":memory:");
-		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "plot.R" } });
-		const injections = new ContextInjections();
-		const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
-		const pi = {
-			events: { on: () => () => undefined },
-			on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
-			registerTool: () => undefined,
-		};
-		(
-			makeMemoryExtension({
-				store,
-				projectId: "p1",
-				injections,
-				durableMemory: async (allowed) => ({
-					text: `# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）\n## 全局记忆\n- **绘图口径** [fact]：使用 Arial 字体（${allowed.join(",")}）`,
-					count: 1,
-				}),
-			}) as { factory: (pi: never) => void }
-		).factory(pi as never);
-		const ctx = {
-			sessionManager: { getSessionId: () => "s2" },
-			isProjectTrusted: () => true,
-			model: { id: "m" },
-		};
-		const sections: Record<string, string> = {};
-		await handlers.before_agent_start?.(
-			{ messageType: "user", prompt: "画图", systemPrompt: "base", systemPromptOptions: { sections } },
-			ctx,
-		);
-		const out = sections[MEMORY_PROMPT_SECTION] ?? "";
-		expect(out).toContain("# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）");
-		expect(out).toContain("绘图口径");
-		expect(out).toContain("修改 plot.R");
-		expect(injections.memoryBlock(ctx.sessionManager)).toBe(out);
-		expect(store.status("p1").lastLoaded).toBe(2);
-	});
-
-	it("skips writing and does not warn when store closes before async summarize resolves (T894)", async () => {
-		store = new MemoryStore(":memory:");
-		const logs: string[] = [];
-		const turn = [
-			{ role: "user", content: "hi" },
-			{ role: "assistant", content: "hello" },
-		];
-		const flush = () => new Promise((r) => setTimeout(r, 0));
-		const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-			logs.push(String(chunk));
-			return true;
-		});
-		try {
-			let resolveSummary: ((value: string) => void) | undefined;
-			const pending = new Promise<string>((resolve) => {
-				resolveSummary = resolve;
-			});
-			session("s-dispose", true, () => pending).end(turn);
-			store.close();
-			expect(store.isClosed()).toBe(true);
-			resolveSummary?.("会话标题\n会话摘要正文");
-			await flush();
-			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
-			store = new MemoryStore(":memory:");
-			session("s-fail", true, async () => {
-				throw new Error("remote proxy: database is not open");
-			}).end(turn);
-			await flush();
-			expect(logs.some((line) => line.includes("warn") && line.includes("memory summary failed"))).toBe(true);
-			logs.length = 0;
-			store = new MemoryStore(":memory:");
-			vi.spyOn(store, "upsertSummary").mockImplementationOnce(() => {
-				throw new Error("database is not open");
-			});
-			session("s-boundary", true, async () => "标题\n正文").end(turn);
-			await flush();
-			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
-		} finally {
-			writeSpy.mockRestore();
-		}
+		).toBe("用户：安全摘要\n助手：已完成分析");
 	});
 });

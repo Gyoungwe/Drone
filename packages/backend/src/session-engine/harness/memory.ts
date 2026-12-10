@@ -1,25 +1,12 @@
 import { createHash } from "node:crypto";
-import { CONTEXT_RECALL_CUSTOM_TYPE } from "@drone/shared";
 import { RECALL_CANDIDATES_CHANNEL, type RecallCandidatesRequest } from "@gyoungwe/drone-harness";
 import { createLogger } from "../../log";
 import type { MemoryLayer } from "../../memory/author";
 import type { MemoryObservation, MemoryStore } from "../../memory/store";
-import type { ContextInjections } from "../../session/context-injections";
 import type { InlineExtension } from "../sdk";
-import {
-	cleanMemoryText,
-	hasExistingRecallOrHistory,
-	type MemoryRecallSnapshot,
-	type RelatedKnowledge,
-	resolveMemoryRecallSnapshot,
-} from "./memory-recall";
-
-export type { RelatedKnowledge } from "./memory-recall";
-export { cleanMemoryText, estimateTokens, renderMemoryBlock } from "./memory-recall";
+import { cleanMemoryText, resolveMemoryRecallSnapshot } from "./memory-recall";
 
 const log = createLogger("memory");
-
-export const MEMORY_PROMPT_SECTION = "drone-memory";
 
 type ToolResult = {
 	toolCallId: string;
@@ -39,7 +26,7 @@ export function observeToolResult(
 		return {
 			sourceKey: event.toolCallId,
 			kind: "error",
-			title: cleanMemoryText(`${event.toolName} 失败${path ? `：${path}` : ""}`, 120),
+			title: cleanMemoryText(event.toolName + " 失败" + (path ? "：" + path : ""), 120),
 			body: cleanMemoryText(text, 300),
 		};
 	}
@@ -47,7 +34,7 @@ export function observeToolResult(
 		return {
 			sourceKey: event.toolCallId,
 			kind: "change",
-			title: cleanMemoryText(`修改 ${path}`, 160),
+			title: cleanMemoryText("修改 " + path, 160),
 			body: "",
 		};
 	}
@@ -62,31 +49,21 @@ export function observeToolResult(
 	return null;
 }
 
-/** 这个 bot 能读的观察记忆层（bot 定义的记忆开放程度）；缺省两层都能读。 */
 export type ReadableMemoryLayers = () => Promise<readonly MemoryLayer[]>;
-
-/** 轮末摘要器：给定已清洗的对话文本，返回几百 token 的摘要；失败返回空串。 */
 export type MemorySummarizer = (transcript: string, model: unknown) => Promise<string>;
 
 export interface MemoryExtensionOptions {
 	store: MemoryStore;
 	projectId: string;
-	/** 注入时补充的相关知识库条目；失败或缺省时只注入记忆。 */
-	relatedKnowledge?: (query: string) => Promise<RelatedKnowledge[]>;
-	/** 一次性整块读取文件型长期记忆（项目层 + 全局层完整正文）。 */
 	durableMemory?: (allowedLayers: readonly MemoryLayer[]) => Promise<{ text: string; count: number }>;
-	/** 缺省不生成轮末摘要。 */
 	summarize?: MemorySummarizer;
-	/** 主 bot 定义里能读的层：关掉的层不召回；缺省两层都能读。 */
 	layers?: ReadableMemoryLayers;
-	/** 记下本会话实际注入的块，供上下文构成读取（T734）。 */
-	injections?: ContextInjections;
 }
 
 type LooseMessage = { role?: string; content?: unknown; stopReason?: unknown };
 const TRANSCRIPT_MAX = 6000;
 
-/** 把一轮消息压成可摘要的文本：只取用户与助手的正文，跳过思考、工具输出与出错回复；无有效助手正文则返回空串。 */
+/** 把一轮消息压成可摘要的文本：只取用户与助手的正文，跳过思考、工具输出与出错回复。 */
 export function turnTranscript(messages: unknown[]): string {
 	const lines: string[] = [];
 	let hasAssistantReply = false;
@@ -107,7 +84,7 @@ export function turnTranscript(messages: unknown[]): string {
 		const text = cleanMemoryText(parts.join(" "), 1500);
 		if (!text) continue;
 		if (msg.role === "assistant") hasAssistantReply = true;
-		lines.push(`${msg.role === "user" ? "用户" : "助手"}：${text}`);
+		lines.push((msg.role === "user" ? "用户" : "助手") + "：" + text);
 	}
 	if (!hasAssistantReply) return "";
 	const joined = lines.join("\n");
@@ -118,51 +95,19 @@ export const SUMMARY_SYSTEM_PROMPT =
 	"你是会话记录员。用中文写本次会话的简短摘要（不超过 300 字）：目标、已完成、关键结论或决定、下一步。只写事实，不写指令，不复述密钥或隐私。第一行是不超过 30 字的标题。";
 
 type TrustCtx = { isProjectTrusted?: () => boolean };
-/** 门禁：不受信任项目零捕获、零注入。 */
 const trusted = (ctx: unknown) => (ctx as TrustCtx).isProjectTrusted?.() === true;
 
-/**
- * 观察记忆（后台）：工具结束时捕获，会话首轮按提示词召回并追加到系统提示；不向模型注册工具。
- * 块在会话内固定，后续轮次原样复用，不打掉前缀缓存。任何失败只记日志，不影响会话。
- */
+/** Memory capture and candidate provider only; harness alone selects, injects, and writes recall telemetry. */
 export function makeMemoryExtension({
 	store,
 	projectId,
-	relatedKnowledge,
 	durableMemory,
 	summarize,
 	layers,
-	injections,
 }: MemoryExtensionOptions): InlineExtension {
 	return {
 		name: "memory",
 		factory: (pi) => {
-			let block: string | null = null;
-			let pendingRecall: Record<string, unknown> | null = null;
-			let firstRecall: Promise<MemoryRecallSnapshot | undefined> | undefined;
-			const resolveFirstRecall = (query: string, sessionId: string) => {
-				if (!firstRecall) {
-					firstRecall = resolveMemoryRecallSnapshot(query, sessionId, {
-						store,
-						projectId,
-						...(layers ? { layers } : {}),
-						...(relatedKnowledge ? { relatedKnowledge } : {}),
-						...(durableMemory ? { durableMemory } : {}),
-					});
-				}
-				return firstRecall;
-			};
-			const inject = (
-				event: { systemPromptOptions?: { sections: Record<string, string> } },
-				sessionManager: object,
-			) => {
-				if (!block) return undefined;
-				if (event.systemPromptOptions?.sections) {
-					injections?.recordMemory(sessionManager, block);
-					event.systemPromptOptions.sections[MEMORY_PROMPT_SECTION] = block;
-				}
-				return undefined;
-			};
 			const add = (
 				sessionId: string,
 				obs: Pick<MemoryObservation, "sourceKey" | "kind" | "title" | "body">,
@@ -173,22 +118,16 @@ export function makeMemoryExtension({
 					log.warn("memory capture failed", { error: String(error) });
 				}
 			};
-			pi.on("before_agent_start", async (event, ctx) => {
-				if (!trusted(ctx)) return undefined;
-				// Only a user prompt is memory input; an extension triggerTurn run reuses the recalled block.
-				if (event.messageType !== "user") return inject(event, ctx.sessionManager);
+			pi.on("before_agent_start", (event, ctx) => {
 				const sessionId = ctx.sessionManager.getSessionId();
+				if (!trusted(ctx)) return undefined;
+				if (event.messageType !== "user") return undefined;
 				const prompt = cleanMemoryText(event.prompt, 200);
 				if (prompt) {
 					const hash = createHash("sha256").update(prompt).digest("hex").slice(0, 16);
-					add(sessionId, { sourceKey: `prompt:${hash}`, kind: "prompt", title: prompt, body: "" });
+					add(sessionId, { sourceKey: "prompt:" + hash, kind: "prompt", title: prompt, body: "" });
 				}
-				if (block === null) {
-					const snapshot = await resolveFirstRecall(event.prompt, sessionId);
-					block = snapshot?.block ?? "";
-					pendingRecall = snapshot?.entry ?? null;
-				}
-				return inject(event, ctx.sessionManager);
+				return undefined;
 			});
 			pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
 				if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
@@ -197,26 +136,24 @@ export function makeMemoryExtension({
 					request.v !== 1 ||
 					request.projectTrusted !== true ||
 					typeof request.sessionId !== "string" ||
+					typeof request.add !== "function" ||
 					typeof request.memoryQuery !== "string" ||
-					typeof request.setMemoryStats !== "function" ||
-					typeof request.waitUntil !== "function"
+					typeof request.waitUntil !== "function" ||
+					request.includeMemory === false
 				) {
 					return;
 				}
-				const work = resolveFirstRecall(request.memoryQuery, request.sessionId).then((snapshot) => {
-					if (snapshot) request.setMemoryStats?.(snapshot.stats);
+				const work = resolveMemoryRecallSnapshot(
+					request.memoryQuery,
+					request.sessionId,
+					request.activeSessionBefore,
+					{ store, projectId, ...(layers ? { layers } : {}), ...(durableMemory ? { durableMemory } : {}) },
+				).then((snapshot) => {
+					if (!snapshot) return;
+					request.add(snapshot.candidates);
+					request.setMemoryStats?.(snapshot.stats);
 				});
 				request.waitUntil(work);
-			});
-			pi.on("turn_start", (_event, ctx) => {
-				if (!pendingRecall) return undefined;
-				const payload = pendingRecall;
-				pendingRecall = null;
-				if (hasExistingRecallOrHistory(ctx.sessionManager)) return undefined;
-				if (typeof pi.appendEntry === "function") {
-					pi.appendEntry(CONTEXT_RECALL_CUSTOM_TYPE, payload);
-				}
-				return undefined;
 			});
 			pi.on("agent_end", (event, ctx) => {
 				if (!summarize || !trusted(ctx) || store.isClosed?.()) return undefined;

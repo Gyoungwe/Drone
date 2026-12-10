@@ -36,6 +36,7 @@ export interface HarnessDeps {
 		Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>;
 	/** Read-only Vault query port for bounded recall coarse candidate retrieval. */
 	readonly knowledge?: Pick<KnowledgeReader, "query">;
+	readonly projectAliases?: (cwd: string, projectTrusted: boolean) => Promise<readonly string[]>;
 	/** Non-mutating sink for memory/vault write proposals emitted at agent_end. */
 	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
 	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
@@ -52,6 +53,7 @@ interface Session {
 	readonly id: string;
 	readonly cwd: string;
 	readonly kind: "main" | "bot";
+	readonly projectTrusted: boolean;
 }
 
 function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
@@ -124,7 +126,12 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 			};
 			pi.on("session_start", (_event, ctx: ExtensionContext) => {
 				stop();
-				const session: Session = { id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, kind };
+				const session: Session = {
+					id: ctx.sessionManager.getSessionId(),
+					cwd: ctx.cwd,
+					kind,
+					projectTrusted: ctx.isProjectTrusted?.() === true,
+				};
 				const bus = pi.events as EventBus;
 				auditedEntries = ctx.sessionManager.getBranch().length;
 				detach = [
@@ -137,6 +144,8 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 								attachHarnessDecisionBridge(bus, session.id, session.cwd, {
 									decisionModel: deps.decisionModel,
 									knowledge: deps.knowledge,
+									projectTrusted: session.projectTrusted,
+									projectAliases: deps.projectAliases,
 									onMemoryProposal: deps.onMemoryProposal,
 									...(ctx.hasUI ? { notifyProposal: (msg) => ctx.ui.notify(msg, "info") } : {}),
 								}),

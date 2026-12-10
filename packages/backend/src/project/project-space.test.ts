@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorageRegistry } from "../storage/registry";
+import { canonical } from "./project-roster";
 import { createProjectSpaceService, PROJECT_SPACE_FILE } from "./project-space";
+import { loadProjectSpaceAliases } from "./project-space-prompt";
 
 const failRename = vi.hoisted(() => ({ on: false, beforeWrite: undefined as (() => void) | undefined }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -83,6 +85,30 @@ describe("project space metadata", () => {
 			defaultHost: "hpc-1",
 		});
 		expect(await service.get(dirs.project)).toEqual({ description: "单细胞图谱", defaultHost: "hpc-1" });
+	});
+
+	it("persists only explicitly registered alias directories", async () => {
+		const alias = join(dirs.base, "shared-topic");
+		mkdirSync(alias);
+		expect(await service.set(dirs.project, { aliases: [alias] })).toEqual({ aliases: [canonical(alias)] });
+		expect(await service.get(dirs.project)).toEqual({ aliases: [canonical(alias)] });
+		expect(readJson().aliases).toEqual([canonical(alias)]);
+	});
+
+	it("loads aliases only from trusted and registered project metadata", async () => {
+		const alias = join(dirs.base, "shared-topic");
+		const missing = join(dirs.base, "not-created");
+		mkdirSync(alias);
+		await service.set(dirs.project, { aliases: [alias, missing] });
+		const options = {
+			isTrusted: (root: string) => trusted.has(root),
+			isRegistered: (root: string) => registered.has(root),
+			home: dirs.base + "/home",
+			dailyDir: dirs.base + "/daily",
+		};
+		expect(await loadProjectSpaceAliases(dirs.project, options)).toEqual([realpathSync(alias)]);
+		trusted.clear();
+		expect(await loadProjectSpaceAliases(dirs.project, options)).toEqual([]);
 	});
 
 	it("keeps unknown fields untouched", async () => {

@@ -76,6 +76,9 @@ export function normalizeVaultCandidates(raw: unknown, limit: number): RecallCan
 		if (!isObj(hit)) continue;
 		const path = trimStr(hit.path);
 		const title = trimStr(hit.title);
+		const scope = hit.scope === "project" || hit.scope === "shared" ? hit.scope : undefined;
+		const projectTag = trimStr(hit.projectTag);
+		const projectPath = trimStr(hit.projectPath) || trimStr(hit.projectRoot) || trimStr(hit.cwd);
 		const id = trimStr(hit.id) || path || title;
 		if (!id) continue;
 		const rawSnippet =
@@ -89,6 +92,9 @@ export function normalizeVaultCandidates(raw: unknown, limit: number): RecallCan
 			id: doubleScrubText(id, 120),
 			...(title ? { title: doubleScrubText(title, 120) } : {}),
 			...(path ? { path: doubleScrubText(path, 160) } : {}),
+			...(scope ? { scope } : {}),
+			...(projectTag ? { projectTag: doubleScrubText(projectTag, 240) } : {}),
+			...(projectPath ? { projectPath: doubleScrubText(projectPath, 500) } : {}),
 			summary: doubleScrubText(rawSnippet, MAX_SNIPPET_CHARS),
 			source: "vault",
 		});

@@ -72,7 +72,7 @@ describe("T886 recall telemetry and memory proposal draft", () => {
 				needTemporal: false,
 				confidences: { needVault: 0.94, needSessionRecall: 0.88, needTemporal: 0.91 },
 			},
-			recallRerank: { totalCandidates: 3, keptCount: 1, topScore: 0.96, titles: ["Lin2026 ATAC QC"] },
+			recallRerank: { totalCandidates: 3, keptCount: 1, modelConfidence: 0.96, titles: ["Lin2026 ATAC QC"] },
 			trace: {
 				injectedCandidates: [
 					{
@@ -91,7 +91,7 @@ describe("T886 recall telemetry and memory proposal draft", () => {
 			engine: "laya-local",
 			knowledgeItems: [{ path: "notes/lin2026-atac-qc.md", title: "Lin2026 ATAC QC" }],
 			recallGate: { needVault: true },
-			recallRerank: { totalCandidates: 3, keptCount: 1, topScore: 0.96 },
+			recallRerank: { totalCandidates: 3, keptCount: 1, modelConfidence: 0.96 },
 		});
 		expect(entry).not.toHaveProperty("observationCount");
 	});
@@ -101,7 +101,9 @@ describe("T886 recall telemetry and memory proposal draft", () => {
 			"From now on, require FRiP >= 0.25 for all ATAC-seq QC runs. Never use sk-1234567890abcdefghijklmnop in logs.",
 			"Understood: enforcing FRiP >= 0.25 as the team ATAC-seq QC threshold.",
 		);
-		expect(draft.suggestedTitle).toBe("From now on, require FRiP >= 0.25 for all ATAC-seq QC runs.");
+		expect(draft.suggestedTitle).toBe(
+			"Understood: enforcing FRiP >= 0.25 as the team ATAC-seq QC threshold.",
+		);
 		expect(draft.suggestedContent).toContain("FRiP >= 0.25");
 		expect(draft.suggestedContent).not.toContain("sk-1234567890abcdefghijklmnop");
 	});

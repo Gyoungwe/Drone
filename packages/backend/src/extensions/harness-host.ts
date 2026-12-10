@@ -3,6 +3,8 @@ import type { CorpusOutcome } from "../decisions/corpus-store";
 import type { DecisionPoint } from "../decisions/decision-point";
 import type { DecisionQuestionId } from "../decisions/questions";
 import { createLogger } from "../log";
+import { canonical } from "../project/project-roster";
+import { loadProjectSpaceAliases } from "../project/project-space-prompt";
 import type { ToolDefinition } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
@@ -106,6 +108,11 @@ export class HarnessHost {
 			hostEvents: this.hostEvents,
 			tools: this.tools,
 			knowledge: this.knowledge,
+			projectAliases: (cwd, projectTrusted) =>
+				loadProjectSpaceAliases(cwd, {
+					isTrusted: (root) => projectTrusted && canonical(cwd) === root,
+					agentDir: this.options.agentDir(),
+				}),
 			...(this.decisionModel ? { decisionModel: this.decisionModel } : {}),
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			onMemoryProposal: (proposal) => {

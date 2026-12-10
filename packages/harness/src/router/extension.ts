@@ -98,6 +98,7 @@ async function jevHint(
 		route,
 		confidence: answer.confidence,
 		belowThreshold: answer.belowThreshold,
+		domain: domains,
 	});
 	return {
 		domains,

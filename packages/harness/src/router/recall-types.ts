@@ -6,6 +6,7 @@ export const RECALL_CANDIDATES_CHANNEL = "drone:harness/recall-candidates/v1";
 export const RECALL_OUTCOME_CHANNEL = "drone:harness/recall-outcome/v1";
 export const MEMORY_PROPOSAL_CHANNEL = "drone:harness/memory-proposal/v1";
 export const MEMORY_PROPOSAL_ENTRY = "drone-memory-proposal-v1";
+export const MEMORY_PROPOSAL_SKIP_ENTRY = "drone-memory-proposal-skip-v1";
 export const RECALL_MESSAGE_TYPE = "drone-recall-context";
 export const RECALL_INJECT_MAX_CHARS = 1_200;
 
@@ -29,6 +30,11 @@ export interface RecallCandidateItem {
 	readonly path?: string;
 	readonly summary: string;
 	readonly source: "vault" | "session" | "memory" | "temporal";
+	/** Set only by a provider that has already verified the candidate's current-project ownership. */
+	readonly projectScoped?: boolean;
+	readonly scope?: "project" | "shared";
+	readonly projectTag?: string;
+	readonly projectPath?: string;
 }
 
 export interface RecallCandidatesRequest {
@@ -37,6 +43,9 @@ export interface RecallCandidatesRequest {
 	readonly memoryQuery?: string;
 	readonly sessionId?: string;
 	readonly projectTrusted?: boolean;
+	readonly projectTags?: readonly string[];
+	readonly activeSessionBefore?: number;
+	readonly includeMemory?: boolean;
 	readonly needVault: boolean;
 	readonly needSessionRecall: boolean;
 	readonly needTemporal: boolean;
@@ -74,6 +83,7 @@ export interface MemoryProposalEvent {
 }
 
 export type RecallDecisionEngine = "laya-local" | "hosted-jev";
+export type MemoryProposalSkipReason = "low-information" | "cooldown" | "summary-unavailable";
 
 export interface RecallGateSummary {
 	readonly needVault: boolean;
@@ -92,7 +102,7 @@ export interface RecallGateSummary {
 export interface RecallRerankSummary {
 	readonly totalCandidates: number;
 	readonly keptCount: number;
-	readonly topScore?: number;
+	readonly modelConfidence?: number;
 	readonly titles?: readonly string[];
 	readonly fallbackReason?: string;
 	readonly errorKind?: RecallErrorKind;

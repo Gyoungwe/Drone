@@ -204,25 +204,41 @@ export class MemoryStore {
 	search(
 		projectId: string,
 		query: string,
-		options: { excludeSession?: string; limit?: number } = {},
+		options: {
+			excludeSession?: string;
+			includeSessionBefore?: number;
+			limit?: number;
+			projectOnly?: boolean;
+		} = {},
 	): MemoryHit[] {
 		const limit = options.limit ?? 8;
-		const exclude = options.excludeSession ?? "";
 		const select = `SELECT ${COLUMNS} FROM mem_observations o`;
-		const scope = "(o.project_id = ? OR o.layer = 'global')";
+		const scope = options.projectOnly
+			? "(o.project_id = ? AND o.layer = 'project')"
+			: "(o.project_id = ? OR o.layer = 'global')";
+		const sessionScope = options.excludeSession
+			? options.includeSessionBefore !== undefined
+				? "(o.session_id != ? OR o.created_at < ?)"
+				: "o.session_id != ?"
+			: "1=1";
+		const sessionArgs = options.excludeSession
+			? options.includeSessionBefore !== undefined
+				? [options.excludeSession, options.includeSessionBefore]
+				: [options.excludeSession]
+			: [];
 		const terms = searchGrams(query).map((g) => `"${g.replaceAll('"', '""')}"`);
 		const matched = terms.length
 			? (this.db
 					.prepare(
-						`${select} JOIN mem_fts f ON f.rowid = o.id WHERE mem_fts MATCH ? AND ${scope} AND o.session_id != ? AND o.promoted_to IS NULL ORDER BY bm25(mem_fts), o.created_at DESC LIMIT ?`,
+						`${select} JOIN mem_fts f ON f.rowid = o.id WHERE mem_fts MATCH ? AND ${scope} AND ${sessionScope} AND o.promoted_to IS NULL ORDER BY bm25(mem_fts), o.created_at DESC LIMIT ?`,
 					)
-					.all(terms.join(" OR "), projectId, exclude, limit) as unknown as Row[])
+					.all(terms.join(" OR "), projectId, ...sessionArgs, limit) as unknown as Row[])
 			: [];
 		const recent = this.db
 			.prepare(
-				`${select} WHERE ${scope} AND o.session_id != ? AND o.promoted_to IS NULL ORDER BY o.created_at DESC, o.id DESC LIMIT ?`,
+				`${select} WHERE ${scope} AND ${sessionScope} AND o.promoted_to IS NULL ORDER BY o.created_at DESC, o.id DESC LIMIT ?`,
 			)
-			.all(projectId, exclude, limit) as unknown as Row[];
+			.all(projectId, ...sessionArgs, limit) as unknown as Row[];
 		const seen = new Set(matched.map((hit) => hit.id));
 		return [...matched, ...recent.filter((hit) => !seen.has(hit.id))].slice(0, limit).map(toHit);
 	}

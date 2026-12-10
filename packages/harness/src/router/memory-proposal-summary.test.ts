@@ -61,9 +61,9 @@ describe("memory-proposal-summary", () => {
 
 		expect(MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS).toBe(20_000);
 		expect(complete).toHaveBeenCalledOnce();
-		expect(draft.suggestedTitle).toBe("固定 R 绘图的字体与导出 DPI");
-		expect(draft.suggestedContent).toContain("- 所有多面板图统一使用 Helvetica 7pt");
-		expect(draft.suggestedContent).not.toContain("sk-proj-abcdef1234567890abcdef1234567890");
+		expect(draft).toMatchObject({ suggestedTitle: "固定 R 绘图的字体与导出 DPI" });
+		expect(draft?.suggestedContent).toContain("- 所有多面板图统一使用 Helvetica 7pt");
+		expect(draft?.suggestedContent).not.toContain("sk-proj-abcdef1234567890abcdef1234567890");
 	});
 });
 
@@ -111,15 +111,15 @@ describe("memory-proposal-summary fallback chain & rich Markdown", () => {
 		expect(observedMaxTokens).toBe(MEMORY_PROPOSAL_MAX_TOKENS);
 		expect(observedMaxTokens).toBeGreaterThanOrEqual(Math.ceil((60 + 1_800) * 1.5));
 		expect(observedUserText).toContain("scripts/deseq2.R");
-		expect(draft.suggestedTitle).toBe("RNA-seq 差异分析统一纳入 batch 协变量与阈值规范");
-		expect(draft.suggestedContent).toContain("### 核心结论");
-		expect(draft.suggestedContent).toContain("### 适用边界");
-		expect((draft.suggestedContent ?? "").length).toBeGreaterThan(220);
+		expect(draft).toMatchObject({ suggestedTitle: "RNA-seq 差异分析统一纳入 batch 协变量与阈值规范" });
+		expect(draft?.suggestedContent).toContain("### 核心结论");
+		expect(draft?.suggestedContent).toContain("### 适用边界");
+		expect((draft?.suggestedContent ?? "").length).toBeGreaterThan(220);
 	});
 });
 
 describe("memory-proposal-summary fallback guards", () => {
-	it("skips tiny/local boolean classifier models as summary fallback and falls back to structured draft", async () => {
+	it("skips tiny/local boolean classifier models and refuses a raw-text draft", async () => {
 		const responder = vi.fn(async () => '{"suggestedTitle":"should not run","suggestedContent":"- nope"}');
 		const registry = makeFakeRegistry(
 			{
@@ -142,7 +142,7 @@ describe("memory-proposal-summary fallback guards", () => {
 			{ provider: "ollama", model: "qwen3-0.6b" },
 		]) {
 			const draft = await summarizeMemoryProposal(registry, EMPTY_SETTINGS, input, { fallbackModel });
-			expect(draft).toEqual(extractMemoryProposalDraft(input.userPrompt, input.assistantSummary));
+			expect(draft).toBeUndefined();
 		}
 		expect(responder).not.toHaveBeenCalled();
 	});
@@ -177,23 +177,21 @@ describe("memory-proposal-summary fallback guards", () => {
 		);
 
 		expect(called).toEqual(["openai/gpt-4o-mini", "anthropic/claude-sonnet-4"]);
-		expect(draft.suggestedTitle).toBe("构建前先跑 typecheck 与 arch 检查");
+		expect(draft).toMatchObject({ suggestedTitle: "构建前先跑 typecheck 与 arch 检查" });
 	});
 });
 
 describe("memory-proposal-summary resilience & parsing", () => {
-	it("falls back safely to extractMemoryProposalDraft when summary model is unconfigured, times out, or returns invalid output", async () => {
+	it("skips the proposal when summary model is unconfigured, times out, or returns invalid output", async () => {
 		const input = {
 			userPrompt: "Prefer vitest over jest in this repo.",
 			assistantSummary: "Switched test scripts to vitest.",
 			worthMemory: true,
 			worthVault: false,
 		};
-		const expectedFallback = extractMemoryProposalDraft(input.userPrompt, input.assistantSummary);
-
 		// Unconfigured summary model
 		const noModel = await summarizeMemoryProposal(undefined, EMPTY_SETTINGS, input);
-		expect(noModel).toEqual(expectedFallback);
+		expect(noModel).toBeUndefined();
 
 		// Timeout (including a late rejection after timeout must not cause unhandledRejection)
 		let rejectLate: ((err: Error) => void) | undefined;
@@ -204,7 +202,7 @@ describe("memory-proposal-summary resilience & parsing", () => {
 			timeoutMs: 15,
 			complete: () => lateRejectPromise,
 		});
-		expect(timedOut).toEqual(expectedFallback);
+		expect(timedOut).toBeUndefined();
 		rejectLate?.(new Error("late failure after timeout"));
 		await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -214,13 +212,20 @@ describe("memory-proposal-summary resilience & parsing", () => {
 				throw new Error("network down");
 			},
 		});
-		expect(errored).toEqual(expectedFallback);
+		expect(errored).toBeUndefined();
 
 		// Malformed output
 		const malformed = await summarizeMemoryProposal(undefined, EMPTY_SETTINGS, input, {
 			complete: async () => "not json and no structured sections",
 		});
-		expect(malformed).toEqual(expectedFallback);
+		expect(malformed).toBeUndefined();
+	});
+
+	it("never uses the user's raw prompt as a fallback title", () => {
+		expect(extractMemoryProposalDraft("张泽民", "")).toEqual({});
+		expect(extractMemoryProposalDraft("继续", "已确认分析采用 DESeq2。").suggestedTitle).toBe(
+			"已确认分析采用 DESeq2。",
+		);
 	});
 
 	it("parses fenced JSON and two-section fallback format while clamping lengths", () => {
