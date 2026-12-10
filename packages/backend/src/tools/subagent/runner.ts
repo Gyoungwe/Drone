@@ -4,6 +4,7 @@ import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "@gyoungwe/drone-harness";
 import type { BotHostRuntime } from "../../bots/host-runtime";
+import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
@@ -34,7 +35,8 @@ import {
 	resolveChildEffectiveCapabilities,
 	resolveChildSessionTools,
 } from "./child-mcp";
-import { createChildSettingsManager } from "./child-settings";
+import { createChildPermissionModeResolver, summarizeChildTask } from "./child-permission-context";
+import { type ChildProjectTrust, createChildSettingsManager } from "./child-settings";
 
 export interface SubagentUsage {
 	input: number;
@@ -67,6 +69,7 @@ export interface BotChildUsageRecord {
 /** Host handle returned to `@gyoungwe/pi-bots` via `pi-bots:session.spawn/v1`. */
 export interface BotChildSessionHandle {
 	readonly sessionId: string;
+	readonly effectiveMode: PermissionMode;
 	prompt(text: string): Promise<void>;
 	subscribe(listener: (event: unknown) => void): () => void;
 	abort(): Promise<void>;
@@ -112,6 +115,7 @@ export interface SpawnBotChildRequest {
 	readonly sourcePath?: string;
 	readonly model?: string;
 	readonly promptSegments: readonly string[];
+	readonly taskSummary?: string;
 	readonly memoryAccess?: MemoryAccessLike;
 	readonly parentSessionId?: string;
 	readonly depth: number;
@@ -130,7 +134,7 @@ export interface SpawnBotChildDeps {
 	readonly traces?: SessionTraces;
 	readonly parentMode?: (parentSessionId: string) => PermissionMode;
 	readonly parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
-	readonly projectTrusted: boolean;
+	readonly projectTrust: ChildProjectTrust;
 	readonly agentDir?: string;
 }
 
@@ -161,22 +165,6 @@ export async function resolveModel(
 	if (slash > 0) return runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1)) ?? fallback;
 	const matches = (await runtime.getAvailable()).filter((model) => model.id === spec);
 	return matches.length === 1 ? matches[0] : fallback;
-}
-
-/** `permission: "full"` requires `depth === 1` and interactive `parentHasUser === true`; otherwise `"default"`. */
-export function resolveChildPermissionMode(
-	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser">,
-): PermissionMode {
-	return req.permission === "full" && req.depth === 1 && req.parentHasUser ? "fullAccess" : "default";
-}
-
-/** Inherited `fullAccess` requires both `resolveChildPermissionMode` and an interactive `fullAccess` parent. */
-export function resolveChildAntigravityPermissionMode(
-	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser" | "parentSessionId">,
-	parentMode?: (parentSessionId: string) => PermissionMode,
-): PermissionMode {
-	if (resolveChildPermissionMode(req) !== "fullAccess") return "default";
-	return req.parentSessionId && parentMode?.(req.parentSessionId) === "fullAccess" ? "fullAccess" : "default";
 }
 
 function createDegradedChildUi(
@@ -255,23 +243,30 @@ export async function spawnBotChildSession(
 	req: SpawnBotChildRequest,
 ): Promise<BotChildSessionHandle> {
 	const agentDir = deps.agentDir ?? getAgentDir();
+	const canonicalCwd = deps.projectTrust.cwd;
+	const projectTrusted = deps.projectTrust.trusted;
 	const runtime = await deps.getModelRuntime();
 	const overrideModel = await deps.getSubagentModel(req.botName ?? req.botId);
 	const requestedModel = overrideModel?.trim() || req.model?.trim() || undefined;
 	const fallbackModel = req.parentSessionId ? deps.parentModel?.(req.parentSessionId) : undefined;
 	const model = await resolveModel(runtime, requestedModel, fallbackModel);
-	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(req.cwd));
+	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(canonicalCwd));
 	await mkdir(childDir, { recursive: true });
+	const sessionManager = SessionManager.create(canonicalCwd, childDir);
+	const eventBus = createChildEventBus(deps.eventBus, sessionManager.getSessionId());
 
 	const settingsManager = createChildSettingsManager({
 		agentDir,
-		cwd: req.cwd,
-		projectTrusted: deps.projectTrusted,
+		canonicalCwd,
+		projectTrusted,
 	});
-	const effectiveCaps = await resolveChildEffectiveCapabilities(req, deps);
-	const bundled = deps.projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
+	const effectiveCaps = await resolveChildEffectiveCapabilities(
+		{ ...req, canonicalCwd },
+		{ ...(deps.bots ? { bots: deps.bots } : {}), projectTrusted },
+	);
+	const bundled = projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
 	const childExt = childExtensionOptions({
-		cwd: req.cwd,
+		cwd: canonicalCwd,
 		agentDir,
 		settings: settingsManager,
 		botId: req.botId,
@@ -280,18 +275,24 @@ export async function spawnBotChildSession(
 		bundled,
 	});
 	const mcpServers = effectiveCaps.mcpServers;
-	const effectiveMode = resolveChildPermissionMode(req);
+	const getEffectiveMode = createChildPermissionModeResolver(req, deps.parentMode);
+	const effectiveMode = getEffectiveMode();
 	const botLabel = req.botName ?? req.botId;
+	const taskSummary = summarizeChildTask(req.taskSummary);
 	const gate = deps.gate;
 	const confirm = gate
 		? (title: string, message: string, meta?: PermissionRequestMeta) =>
-				gate.confirm(`[${botLabel}] ${title}`, message, meta)
+				gate.confirm(`[${botLabel}] ${title}`, message, {
+					...meta,
+					kind: meta?.kind ?? "other",
+					source: { botName: botLabel, ...(taskSummary ? { taskSummary } : {}) },
+				})
 		: undefined;
-	const childPermissionMode = () => resolveChildAntigravityPermissionMode(req, deps.parentMode);
+	const childPermissionMode = getEffectiveMode;
 	const permission = makePermissionGateExtensions(agentDir, {
-		projectRoot: req.cwd,
+		projectRoot: canonicalCwd,
 		confirm,
-		getMode: () => effectiveMode,
+		getMode: getEffectiveMode,
 		irreversibleMode: childPermissionMode,
 	});
 	const inlineFactories = placeFinalPermissionCheckLast([
@@ -307,7 +308,7 @@ export async function spawnBotChildSession(
 	if (deps.extensionHarness?.piCore) {
 		const durable = await loadDurableMemoryBlock({
 			piCore: deps.extensionHarness.piCore,
-			cwd: deps.projectTrusted ? req.cwd : null,
+			cwd: projectTrusted ? canonicalCwd : null,
 			allowedLayers: readableLayersFromAccess(effectiveCaps.memoryAccess),
 			botId: req.botId,
 		});
@@ -315,10 +316,10 @@ export async function spawnBotChildSession(
 	}
 
 	const loader = new DefaultResourceLoader({
-		cwd: req.cwd,
+		cwd: canonicalCwd,
 		agentDir,
 		settingsManager,
-		eventBus: deps.eventBus,
+		eventBus,
 		noExtensions: true,
 		noSkills: effectiveCaps.skills.length === 0,
 		noPromptTemplates: true,
@@ -330,9 +331,8 @@ export async function spawnBotChildSession(
 	await loader.reload();
 
 	const sessionTools = resolveChildSessionTools({ botId: req.botId, tools: req.tools, mcpServers });
-	const sessionManager = SessionManager.create(req.cwd, childDir);
 	const { session } = await createAgentSession({
-		cwd: req.cwd,
+		cwd: canonicalCwd,
 		agentDir,
 		model,
 		modelRuntime: runtime,
@@ -361,6 +361,7 @@ export async function spawnBotChildSession(
 
 	return {
 		sessionId: session.sessionId,
+		effectiveMode,
 		prompt: async (text: string) => {
 			await ensureBound();
 			tracker.resetTurn();

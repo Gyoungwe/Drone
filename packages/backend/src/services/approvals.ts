@@ -14,6 +14,13 @@ export interface ApprovalDecision {
 	meta?: PermissionRequestMeta;
 }
 
+function normalizeMemoryTitle(title: string, botName: string | undefined): string {
+	const normalized = title.trim();
+	if (!botName) return normalized;
+	const prefix = `[${botName}] `;
+	return normalized.startsWith(prefix) ? normalized.slice(prefix.length).trim() : normalized;
+}
+
 /**
  * The pattern a project-always answer writes to workspaces.json, or undefined when it stays in this
  * session: session-only requests (irreversible commands, download-and-run, unsplittable chains),
@@ -21,7 +28,9 @@ export interface ApprovalDecision {
  */
 export function projectMemoryPattern(decision: ApprovalDecision): string | undefined {
 	const { answer, meta, title } = decision;
-	return answer === "allowAlways" && meta && !meta.sessionOnly && !meta.explicit && title ? title : undefined;
+	return answer === "allowAlways" && meta && !meta.sessionOnly && !meta.explicit && title
+		? normalizeMemoryTitle(title, meta.source?.botName)
+		: undefined;
 }
 
 export interface ApprovalServiceOptions {

@@ -97,3 +97,21 @@ describe("InlineAskCard — A3 height cap, overflow tooltip, and Enter focus saf
 		await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1));
 	});
 });
+
+describe("InlineAskCard child bot origin", () => {
+	afterEach(() => cleanup());
+
+	it("shows structured child bot and task context on the ask card", () => {
+		render(
+			<InlineAskCard
+				request={makeRequest({
+					title: "[analysis] Choose approach",
+					source: { botName: "analysis", taskSummary: "Inspect the remote workflow logs" },
+				})}
+				receivedAt={Date.now()}
+				onRespond={vi.fn(async () => undefined)}
+			/>,
+		);
+		expect(screen.getByText("From analysis · task: Inspect the remote workflow logs")).toBeTruthy();
+	});
+});

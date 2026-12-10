@@ -1,5 +1,6 @@
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import { createChildEventBus } from "../src/extensions/child-event-bus";
 import {
 	answerLabToolsRemotePolicy,
 	answerLabToolsSshHosts,
@@ -10,6 +11,7 @@ import {
 } from "../src/extensions/host-bus-handlers";
 import { AskGate } from "../src/session/ask-gate";
 import { activateAllowedDeferredTools } from "../src/tools/subagent/child-extensions";
+import { ChildPermissionContextRegistry } from "../src/tools/subagent/child-permission-context";
 
 const SAMPLE_QUESTIONS = [
 	{ id: "q1", label: "Q1", prompt: "Pick", type: "single", options: [{ value: "a", label: "A" }] },
@@ -141,6 +143,55 @@ describe("answerPiCoreAsk edge boundaries", () => {
 			},
 		});
 		expect(syncReplies).toEqual([{ kind: "cancel" }]);
+	});
+});
+
+describe("child bot ask origin", () => {
+	it("carries the registered bot and task summary into the parent AskGate request", async () => {
+		const bus = createEventBus();
+		const contexts = new ChildPermissionContextRegistry();
+		contexts.register("child-1", {
+			parentSessionId: "sess-1",
+			depth: 1,
+			botName: "analysis",
+			effectiveMode: "default",
+			taskSummary: "Inspect the remote workflow logs",
+		});
+		const requests: Array<{
+			id: string;
+			title?: string;
+			source?: { botName: string; taskSummary?: string };
+		}> = [];
+		const gate = new AskGate((request) => {
+			requests.push(request);
+			return true;
+		});
+		gate.bindSession("sess-1");
+		const childBus = createChildEventBus(bus, "child-1");
+		answerPiCoreAsk(bus, {
+			askGate: gate,
+			allowChildSession: true,
+			childContext: (sessionId) => contexts.get(sessionId),
+		});
+
+		const reply = new Promise<unknown>((resolve) => {
+			childBus.emit(PI_CORE_ASK_TOPIC, {
+				v: 1,
+				sessionId: "sess-1",
+				toolCallId: "tc-child",
+				title: "Need a choice",
+				questions: SAMPLE_QUESTIONS,
+				claim: () => true,
+				reply: resolve,
+			});
+		});
+		expect(requests[0]).toMatchObject({
+			sessionId: "sess-1",
+			title: "[analysis] Need a choice",
+			source: { botName: "analysis", taskSummary: "Inspect the remote workflow logs" },
+		});
+		gate.respond(requests[0]?.id ?? "", { kind: "cancel" });
+		expect(await reply).toEqual({ kind: "cancel" });
 	});
 });
 

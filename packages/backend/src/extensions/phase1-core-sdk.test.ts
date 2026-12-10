@@ -289,18 +289,21 @@ it("child-mcp mounts only bot-declared mcpServers (default deferred) and mounts 
 		`---\nid: custom-lit\nname: custom-lit\nmcpServers: ["biomcp"]\ntools: [read]\n---\nLit bot.\n`,
 	);
 	const resolved = await resolveChildMcpServers(
-		{ botId: "custom-lit", cwd, sourcePath: botMd },
+		{ botId: "custom-lit", canonicalCwd: cwd, sourcePath: botMd },
 		{ projectTrusted: true },
 	);
 	expect(resolved).toEqual(["biomcp"]);
 	expect(childMcpExtensions(resolved, agentDir).length).toBe(2);
 
-	const unassigned = await resolveChildMcpServers({ botId: "plain", cwd }, { projectTrusted: true });
+	const unassigned = await resolveChildMcpServers(
+		{ botId: "plain", canonicalCwd: cwd },
+		{ projectTrusted: true },
+	);
 	expect(unassigned).toEqual([]);
 	expect(childMcpExtensions(unassigned, agentDir)).toEqual([]);
 
 	const reviewDenied = await resolveChildMcpServers(
-		{ botId: "review", cwd, mcpServers: ["biomcp"], sourcePath: botMd },
+		{ botId: "review", canonicalCwd: cwd, mcpServers: ["biomcp"], sourcePath: botMd },
 		{ projectTrusted: true },
 	);
 	expect(reviewDenied).toEqual([]);
@@ -316,6 +319,9 @@ it("child-mcp mounts only bot-declared mcpServers (default deferred) and mounts 
 		roots: () => [EXT_MODULES, WORKSPACE_MODULES],
 	});
 	expect(harness.bundled().length).toBeGreaterThan(0);
-	const none = await resolveChildMcpServers({ botId: "nonexistent", cwd }, { bots, projectTrusted: false });
+	const none = await resolveChildMcpServers(
+		{ botId: "nonexistent", canonicalCwd: cwd },
+		{ bots, projectTrusted: false },
+	);
 	expect(none).toEqual([]);
 });

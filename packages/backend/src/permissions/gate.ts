@@ -3,6 +3,8 @@ import type {
 	PermissionRequest,
 	PermissionRequestKind,
 	PermissionResolved,
+	PermissionSessionScope,
+	SessionRequestSource,
 } from "@drone/shared";
 
 export type PermissionResponder = (req: PermissionRequest) => void;
@@ -11,12 +13,14 @@ export type PermissionResponder = (req: PermissionRequest) => void;
 export interface PermissionRequestMeta {
 	kind: PermissionRequestKind;
 	/**
-	 * 必须让用户当场看到并回答（bot 定义确认）：不走任何「记住」捷径，也不被同标题的记忆连带放行；
+	 * 必须让用户当场看到并回答：不走任何「记住」捷径，也不被同标题的记忆连带放行；
 	 * 没有可弹窗的界面时直接拒绝。
 	 */
 	explicit?: boolean;
 	/** 最多记到本会话：「本项目总是」也只在本会话内放行这一条完整命令，不写进项目记忆（T674 固定清单；T677 待确认段对应多个键或切不开的链式命令）。 */
 	sessionOnly?: boolean;
+	sessionScope?: PermissionSessionScope;
+	source?: SessionRequestSource;
 }
 
 let nextId = 0;
@@ -56,10 +60,10 @@ export class PermissionGate {
 		signal?: AbortSignal,
 	): Promise<boolean> {
 		if (signal?.aborted) return Promise.resolve(false);
-		if (meta?.explicit && this.canAsk && !this.canAsk()) return Promise.resolve(false);
 		if (!meta?.explicit && this.sessionAllowed.has(title)) {
 			return Promise.resolve(true);
 		}
+		if (this.canAsk && !this.canAsk()) return Promise.resolve(false);
 		const id = `perm-${this.sessionId}-${nextId++}`;
 		return new Promise<boolean>((resolve) => {
 			const cancel = () => {
@@ -80,6 +84,8 @@ export class PermissionGate {
 				title,
 				message,
 				kind: meta?.kind ?? "other",
+				...(meta?.source ? { source: meta.source } : {}),
+				...(meta?.sessionScope ? { sessionScope: meta.sessionScope } : {}),
 				...(meta?.sessionOnly ? { sessionOnly: true } : {}),
 				...(meta?.explicit ? { explicit: true } : {}),
 			});
@@ -100,6 +106,8 @@ export class PermissionGate {
 			title: this.titles.get(id) ?? "",
 			message: entry.message,
 			kind: entry.meta?.kind ?? "other",
+			...(entry.meta?.source ? { source: entry.meta.source } : {}),
+			...(entry.meta?.sessionScope ? { sessionScope: entry.meta.sessionScope } : {}),
 			...(entry.meta?.sessionOnly ? { sessionOnly: true } : {}),
 			...(entry.meta?.explicit ? { explicit: true } : {}),
 		}));

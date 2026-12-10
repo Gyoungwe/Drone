@@ -187,7 +187,10 @@ it("keeps untrusted project with .pi/extensions and explicitly denied directorie
 				bots: service.bots,
 				getModelRuntime: async () => runtime,
 				getSubagentModel: async () => `${faux.provider.id}/${faux.getModel().id}`,
-				projectTrusted: extDeps.projectTrusted?.(untrustedCwd) ?? false,
+				projectTrust: {
+					cwd: realpathSync(untrustedCwd),
+					trusted: extDeps.projectTrusted?.(untrustedCwd) ?? false,
+				},
 				agentDir,
 			},
 			{

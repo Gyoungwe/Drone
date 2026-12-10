@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { SettingsManager } from "../../session-engine/sdk";
 
 /**
@@ -45,8 +45,42 @@ function mergeExtensionNamespaces(
 
 export interface ChildSettingsInput {
 	readonly agentDir: string;
-	readonly cwd: string;
+	readonly canonicalCwd: string;
 	readonly projectTrusted: boolean;
+}
+
+export interface ChildProjectTrust {
+	readonly cwd: string;
+	readonly trusted: boolean;
+}
+
+/** Resolve the child path once and keep its trust decision attached to that real path. */
+export function resolveChildProjectTrust(input: {
+	parentCwd: string;
+	childCwd: string;
+	isProjectTrusted: (cwd: string) => boolean;
+}): ChildProjectTrust {
+	const fallbackCwd = resolve(input.childCwd);
+	if (!isAbsolute(input.parentCwd) || !isAbsolute(input.childCwd)) {
+		return { cwd: fallbackCwd, trusted: false };
+	}
+	let parentCwd: string;
+	let childCwd: string;
+	try {
+		parentCwd = realpathSync(resolve(input.parentCwd));
+		childCwd = realpathSync(resolve(input.childCwd));
+	} catch {
+		return { cwd: fallbackCwd, trusted: false };
+	}
+	try {
+		const parentTrusted = input.isProjectTrusted(parentCwd);
+		return {
+			cwd: childCwd,
+			trusted: parentCwd === childCwd ? parentTrusted : input.isProjectTrusted(childCwd),
+		};
+	} catch {
+		return { cwd: childCwd, trusted: false };
+	}
 }
 
 /**
@@ -57,7 +91,9 @@ export interface ChildSettingsInput {
 export function readChildExtensionSettings(input: ChildSettingsInput): Record<string, unknown> {
 	const globalExt = pickExtensionNamespaces(readSettingsFile(join(input.agentDir, "settings.json")));
 	if (input.projectTrusted !== true) return globalExt;
-	const projectExt = pickExtensionNamespaces(readSettingsFile(join(input.cwd, ".pi", "settings.json")));
+	const projectExt = pickExtensionNamespaces(
+		readSettingsFile(join(input.canonicalCwd, ".pi", "settings.json")),
+	);
 	return mergeExtensionNamespaces(globalExt, projectExt);
 }
 
