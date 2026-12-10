@@ -846,6 +846,14 @@
 	white-space: nowrap;
 	color: var(--color-ink-dim);
 }
+.v2-subrun-status-label {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .v2-subrun-caret {
 	flex: none;
 	font-size: 18px;
@@ -928,11 +936,13 @@
 .v2-subrun-activity-list {
 	display: grid;
 	gap: 4px;
-	max-block-size: 150px;
-	overflow: auto;
 	margin: 0;
 	padding: 0;
 	list-style: none;
+}
+.v2-subrun-activity-list.is-scrollable {
+	max-block-size: 150px;
+	overflow: auto;
 }
 .v2-subrun-activity-row {
 	display: grid;

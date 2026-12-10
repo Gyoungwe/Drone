@@ -59,6 +59,62 @@ function subagentRunsOf(row: SubagentRow): readonly SubagentRunUi[] {
 	return row.kind === "streamingSubagents" ? row.runs : row.message.runs;
 }
 
+function mergeRunUpdates(previous: SubagentRunUi, next: SubagentRunUi): SubagentRunUi {
+	const activities = new Map<string, NonNullable<SubagentRunUi["recentActivities"]>[number]>();
+	for (const event of [...(previous.recentActivities ?? []), ...(next.recentActivities ?? [])]) {
+		const key = event.toolCallId ? `call:${event.toolCallId}` : `seq:${event.seq}`;
+		const current = activities.get(key);
+		if (!current || event.seq >= current.seq) activities.set(key, event);
+	}
+	const recentActivities = [...activities.values()].sort((a, b) => a.seq - b.seq).slice(-12);
+	return {
+		...previous,
+		...next,
+		key: previous.key,
+		startedAt: previous.startedAt ?? next.startedAt,
+		activity: next.activity ?? previous.activity,
+		...(recentActivities.length ? { recentActivities } : {}),
+	};
+}
+
+function uniqueSubagentRows(rows: ChatRow[]): ChatRow[] {
+	const runsByRow = new Map<number, SubagentRunUi[]>();
+	const firstOccurrence = new Map<string, { rowIndex: number; runIndex: number }>();
+	rows.forEach((row, rowIndex) => {
+		if (!isSubagentRow(row)) return;
+		const unique: SubagentRunUi[] = [];
+		runsByRow.set(rowIndex, unique);
+		for (const run of subagentRunsOf(row)) {
+			if (!run.runId) {
+				unique.push(run);
+				continue;
+			}
+			const first = firstOccurrence.get(run.runId);
+			if (!first) {
+				firstOccurrence.set(run.runId, { rowIndex, runIndex: unique.length });
+				unique.push(run);
+				continue;
+			}
+			const firstRuns = runsByRow.get(first.rowIndex);
+			const previous = firstRuns?.[first.runIndex];
+			if (previous && firstRuns) firstRuns[first.runIndex] = mergeRunUpdates(previous, run);
+		}
+	});
+	const result: ChatRow[] = [];
+	rows.forEach((row, rowIndex) => {
+		if (!isSubagentRow(row)) {
+			result.push(row);
+			return;
+		}
+		const runs = runsByRow.get(rowIndex) ?? [];
+		if (runs.length === 0) return;
+		result.push(
+			row.kind === "streamingSubagents" ? { ...row, runs } : { ...row, message: { ...row.message, runs } },
+		);
+	});
+	return result;
+}
+
 function isJevRouteRow(row: ChatRow): boolean {
 	return (
 		row.kind === "message" &&
@@ -156,7 +212,7 @@ export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
 		}
 		pending = [];
 	};
-	for (const row of rows) {
+	for (const row of uniqueSubagentRows(rows)) {
 		if (isProcessRow(row)) {
 			pending.push(row);
 			continue;

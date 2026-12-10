@@ -179,7 +179,12 @@ function SummaryRow({
 			{presentation.elapsed != null && (
 				<span className="v2-subrun-duration">{formatSubagentDuration(presentation.elapsed)}</span>
 			)}
-			<span className={`v2-chain-verdict is-${presentation.tone}`}>{presentation.status}</span>
+			<span
+				className={`v2-chain-verdict v2-subrun-status-label is-${presentation.tone}`}
+				data-testid="subagent-run-status"
+			>
+				{presentation.status}
+			</span>
 			{presentation.verdict && (
 				<span className={`v2-chain-verdict is-${presentation.tone}`}>{presentation.verdict}</span>
 			)}

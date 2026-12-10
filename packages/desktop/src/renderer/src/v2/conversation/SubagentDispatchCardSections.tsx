@@ -116,7 +116,10 @@ export function ActivitySection({
 				<strong>{t("subagentActivity.activityTitle")}</strong>
 			</div>
 			{activities.length ? (
-				<ol className="v2-subrun-activity-list" aria-label={t("subagentActivity.activityTitle")}>
+				<ol
+					className={`v2-subrun-activity-list${showAll ? " is-scrollable" : ""}`}
+					aria-label={t("subagentActivity.activityTitle")}
+				>
 					{visible.map((event) => (
 						<ActivityRow key={`${event.toolCallId ?? event.seq}:${event.seq}`} event={event} t={t} />
 					))}

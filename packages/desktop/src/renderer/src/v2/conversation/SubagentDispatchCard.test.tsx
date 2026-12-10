@@ -10,6 +10,7 @@ import {
 } from "./chain-trajectory";
 import { summarizeSubagentOutput } from "./process-model";
 import { SubagentRunsStrip } from "./SubagentRunPreview";
+import "./conversation.css";
 
 beforeAll(async () => {
 	await initI18n();
@@ -155,4 +156,51 @@ it("keeps run details out of unbounded accessible names", () => {
 	};
 	render(<SubagentRunsStrip runs={[run]} />);
 	expect(screen.getByTestId("subagent-run-row").getAttribute("aria-label")?.length).toBeLessThanOrEqual(240);
+});
+
+it("lets the four default activity rows render fully and scrolls only after expanding all", () => {
+	const recentActivities = Array.from({ length: 6 }, (_, index) => ({
+		seq: index + 1,
+		kind: "tool" as const,
+		toolCallId: `call-${index + 1}`,
+		toolName: "read",
+		argsSummary: `file-${index + 1}.md`,
+		status: "done" as const,
+		occurredAt: new Date(Date.now() + index).toISOString(),
+	}));
+	render(
+		<SubagentRunsStrip
+			runs={[
+				{ key: "activity-run", runId: "activity-run", agent: "analysis", status: "done", recentActivities },
+			]}
+		/>,
+	);
+	fireEvent.click(screen.getByTestId("subagent-run-row"));
+	const list = screen.getByRole("list", { name: "Live activity" });
+	expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+	expect(list.className).not.toContain("is-scrollable");
+	fireEvent.click(screen.getByRole("button", { name: "Show all 6 updates" }));
+	expect(within(list).getAllByRole("listitem")).toHaveLength(6);
+	expect(list.className).toContain("is-scrollable");
+});
+
+it("keeps long stalled status text shrinkable within the dispatch row", () => {
+	render(
+		<SubagentRunsStrip
+			runs={[
+				{
+					key: "stalled-review",
+					runId: "stalled-review",
+					agent: "review",
+					status: "running",
+					startedAt: Date.now() - 8 * 60_000,
+					lastActivityAt: new Date(Date.now() - 8 * 60_000).toISOString(),
+				},
+			]}
+		/>,
+	);
+	const status = screen.getByTestId("subagent-run-status");
+	expect(status.textContent).toContain("Possibly stalled");
+	expect(status.className).toContain("v2-subrun-status-label");
+	expect(status.closest(".v2-subrun-row")?.getAttribute("aria-label")).toContain(status.textContent);
 });
