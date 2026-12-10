@@ -12,24 +12,24 @@ import { UnderlineTabs } from "../primitives";
 import type { BotChainGroup, ChainNode } from "./chain-trajectory";
 
 export function chainNodeTone(node: ChainNode): string {
-	if (node.verdict === "pass") return "is-pass";
-	if (node.verdict === "issue") return "is-issue";
-	if (node.verdict === "blocked" || node.status === "error") return "is-blocked";
 	if (node.status === "running") return "is-running";
+	if (node.verdict === "pass") return "is-pass";
+	if (node.verdict === "issue" || node.verdict === "revise") return "is-issue";
+	if (node.verdict === "blocked" || node.verdict === "fail" || node.status === "error") return "is-blocked";
 	return "is-done";
 }
 
 export function chainNodeRing(node: ChainNode): BotRing {
 	if (node.status === "running") return "working";
-	if (node.status === "error" || node.verdict === "blocked") return "failed";
-	if (node.verdict === "issue") return "waiting";
+	if (node.status === "error" || node.verdict === "blocked" || node.verdict === "fail") return "failed";
+	if (node.verdict === "issue" || node.verdict === "revise") return "waiting";
 	return "none";
 }
 
 export function chainNodeStatusLabel(node: ChainNode, t: ReturnType<typeof useT>): string {
-	if (node.verdict) return t(`handoffs.verdict.${node.verdict}`);
 	if (node.status === "running") return t("message.subagent.running");
 	if (node.status === "error") return t("message.subagent.failed");
+	if (node.verdict) return t(`handoffs.verdict.${node.verdict}`);
 	return t("message.subagent.done");
 }
 

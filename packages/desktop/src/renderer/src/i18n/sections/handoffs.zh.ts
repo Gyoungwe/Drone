@@ -18,6 +18,8 @@ export const zhHandoffs = {
 	},
 	verdict: {
 		pass: "通过",
+		revise: "需修改",
+		fail: "失败",
 		issue: "有疑点",
 		blocked: "卡住了",
 	},

@@ -622,3 +622,14 @@
 - **会话授权动作**：`PermissionRequest.sessionScope === "ssh-host-routine"` 时沿用同一 `PermissionCard` 动作行，显示“本会话允许（此主机常规命令）”；此类请求为 `sessionOnly`，不提供项目长期记忆。不可逆命令使用显式逐次确认，只显示拒绝 / 允许。
 - **对接契约**：`PermissionRequest` / `AskRequest` 由 shared 的 `SessionRequestSource` 传递来源；来源登记、有效权限和 SSH 主机授权键由 backend 按 child session ID 管理。没有新增页面或弹层。
 - **复用模板**：沿用既有 `PermissionCard`、`InlineAskCard`、`StatusChip`、`V2Button` 与当前权限确认动作行，不另造确认面板。
+
+## 子 Bot 实时单行卡与活跃悬浮胶囊（T920b / #384）
+
+- **主流折叠卡（`conversation/SubagentRunPreview.tsx`、`SubagentDispatchCard.tsx`）**：
+  - `<SubagentRunsStrip runs outputs? chain? />` 在过程块与独立历史消息中共用；每个 `<SubagentDispatchCard run output? onInspect />` 以 `runId` 标记定位，默认显示单行状态、更新数/步数、`main → bot`、动作或结果摘要与耗时。
+  - 展开区分交办任务书（brief / task / reviewFiles）、最多 12 条脱敏实时活动（默认最近 4 条）与结果/产物；私有 thinking 不进入共享活动投影或 DOM；`onInspect` 打开现有 `BotChainInspectorModal`。
+- **输入框上方活跃胶囊（`conversation/ActiveSubagentsPill.tsx`、`blocks/ConversationBlock.tsx`）**：
+  - Props：`{ runs: readonly SubagentRunUi[] }`，数据来自当前会话 `transcript.streaming.subagentRuns`；没有运行中子 Bot 时返回 `null`，不占布局。
+  - `ActionChip` 居中挂在 `.v2-convo-foot`、`ResearchComposer` 上方；`PopoverCard` 原生 Popover + CSS Anchor Positioning 在上方列出运行项。点条目按 `runId` 定位并高亮 `data-subagent-run-id` 卡片，查看按钮复用签名交接 Inspector。
+- **共享接口与动作**：`SubagentRunUi` 承载 `runId/status/brief/reviewFiles/stepCount/currentAction/recentActivities/lastActivityAt/verdict/blockingCount/artifactPaths`；数据由 shared transcript reducer 按 `runId` 合并。卡片计时器仅在运行态建立，卸载或终态后清除。
+- **复用模板**：`ActionChip`（药丸触发器）、`PopoverCard`、`StatusChip`、`MetaTag`、`V2Button`；活动行和卡片使用 `drone-tokens.css` 语义色与细线样式。

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { HandoffRecord } from "@drone/shared";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const getHandoffMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
@@ -24,8 +24,7 @@ import {
 	groupChainNodesByBot,
 	orderChainNodes,
 } from "./chain-trajectory";
-import { type ProcessStep, summarizeSubagentOutput } from "./process-model";
-import { SubagentRunsStrip } from "./SubagentRunPreview";
+import type { ProcessStep } from "./process-model";
 
 beforeAll(async () => {
 	await initI18n();
@@ -173,86 +172,6 @@ describe("B2b chain-trajectory & HandoffReport.steps", () => {
 
 		fireEvent.click(roundTabs[0] as HTMLElement);
 		expect(screen.getByTestId("v2-chain-inspector-modal").textContent).toContain("完成差异表达分析");
-	});
-});
-
-describe("SubagentRunsStrip hover and click preview", () => {
-	it("summarizes subagent output and shows hover preview + click expanded report in main chat", () => {
-		vi.useFakeTimers();
-		try {
-			const output = "# 复核报告\n\n- 已核验 3 个主图与统计表一致。\n- 未发现数据泄露或公式偏差。";
-			expect(summarizeSubagentOutput(output)).toBe("复核报告");
-
-			render(
-				<SubagentRunsStrip
-					runs={[
-						{
-							key: "run-1",
-							runId: "run-1",
-							agent: "review",
-							from: "main",
-							to: "review",
-							task: "复核主图和统计表",
-							status: "done",
-							verdict: "pass",
-						},
-					]}
-					outputs={{ "run-1": output }}
-				/>,
-			);
-			const row = screen.getByTestId("subagent-run-row");
-			expect(row.textContent).toContain("main → review");
-			expect(row.textContent).toContain("复核报告");
-
-			fireEvent.mouseEnter(row);
-			act(() => {
-				vi.advanceTimersByTime(200);
-			});
-			const hoverCard = screen.getByTestId("subagent-hover-preview");
-			expect(hoverCard.textContent).toContain("复核主图和统计表");
-			expect(hoverCard.textContent).toContain("已核验 3 个主图与统计表一致");
-
-			fireEvent.keyDown(window, { key: "Escape" });
-			expect(screen.queryByTestId("subagent-hover-preview")).toBeNull();
-
-			fireEvent.click(row);
-			const expanded = screen.getByTestId("subagent-expanded-report");
-			expect(expanded.querySelector("h1")?.textContent).toBe("复核报告");
-			expect(expanded.textContent).not.toContain("# 复核报告");
-			expect(expanded.textContent).toContain("未发现数据泄露或公式偏差");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("clears pending hover delay timers cleanly on unmount", () => {
-		vi.useFakeTimers();
-		try {
-			const { unmount } = render(
-				<SubagentRunsStrip
-					runs={[
-						{
-							key: "run-unmount",
-							runId: "run-unmount",
-							agent: "analysis",
-							from: "main",
-							to: "analysis",
-							status: "done",
-						},
-					]}
-					outputs={{ "run-unmount": "结果摘要" }}
-				/>,
-			);
-			fireEvent.mouseEnter(screen.getByTestId("subagent-run-row"));
-			unmount();
-			expect(() => {
-				act(() => {
-					vi.advanceTimersByTime(500);
-				});
-			}).not.toThrow();
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 });
 

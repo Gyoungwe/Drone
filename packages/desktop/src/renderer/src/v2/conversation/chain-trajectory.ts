@@ -1,4 +1,4 @@
-import type { HandoffVerdict, SubagentRunUi } from "@drone/shared";
+import type { HandoffVerdict, SubagentRunUi, SubagentRunVerdict } from "@drone/shared";
 import type { ProcessStep } from "./process-model";
 
 export interface ChainNode {
@@ -8,7 +8,7 @@ export interface ChainNode {
 	from: string;
 	to: string;
 	round?: number;
-	verdict?: HandoffVerdict;
+	verdict?: HandoffVerdict | SubagentRunVerdict;
 	status: "running" | "done" | "error";
 	handoffId?: string;
 	task?: string;
@@ -17,6 +17,10 @@ export interface ChainNode {
 	sessionFile?: string;
 	statusText?: string;
 	currentAction?: string;
+	stepCount?: number;
+	startedAt?: number | string;
+	lastActivityAt?: string;
+	durationMs?: number;
 	depth: number;
 	stepId?: string;
 }
@@ -28,8 +32,46 @@ export interface BotChainGroup {
 	nodes: ChainNode[];
 }
 
-function asVerdict(value: unknown): HandoffVerdict | undefined {
-	return value === "pass" || value === "issue" || value === "blocked" ? value : undefined;
+export function mergeSubagentRunsByRunId(runs: readonly SubagentRunUi[]): SubagentRunUi[] {
+	const merged: SubagentRunUi[] = [];
+	for (const run of runs) {
+		const index = merged.findIndex((item) =>
+			run.runId ? item.runId === run.runId || item.key === run.key : item.key === run.key,
+		);
+		if (index < 0) {
+			merged.push(run);
+			continue;
+		}
+		const previous = merged[index];
+		if (!previous) continue;
+		const activities = new Map(
+			[...(previous.recentActivities ?? []), ...(run.recentActivities ?? [])].map((event) => [
+				event.toolCallId ? `call:${event.toolCallId}` : `seq:${event.seq}`,
+				event,
+			]),
+		);
+		merged[index] = {
+			...previous,
+			...run,
+			key: previous.key,
+			...(previous.task && !run.task ? { task: previous.task } : {}),
+			...(previous.brief && !run.brief ? { brief: previous.brief } : {}),
+			...(activities.size
+				? { recentActivities: [...activities.values()].sort((a, b) => a.seq - b.seq).slice(-12) }
+				: {}),
+		};
+	}
+	return merged;
+}
+
+function asVerdict(value: unknown): ChainNode["verdict"] {
+	return value === "pass" ||
+		value === "issue" ||
+		value === "blocked" ||
+		value === "revise" ||
+		value === "fail"
+		? value
+		: undefined;
 }
 
 function asStatus(value: unknown, fallback: "running" | "done" | "error"): "running" | "done" | "error" {
@@ -41,6 +83,12 @@ function asStatus(value: unknown, fallback: "running" | "done" | "error"): "runn
 
 function nonEmptyString(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function timestampOf(value: number | string | undefined): number {
+	if (typeof value === "number" && Number.isFinite(value)) return value;
+	if (typeof value === "string") return Date.parse(value);
+	return Number.NaN;
 }
 
 function extractTaskFromRecord(record: Record<string, unknown>): string | undefined {
@@ -117,6 +165,8 @@ function parseDetailItem(
 				? raw.result
 				: fallbackOutput;
 	const summary = typeof raw.summary === "string" && raw.summary.trim() ? raw.summary : undefined;
+	const handoff =
+		raw.handoff && typeof raw.handoff === "object" ? (raw.handoff as Record<string, unknown>) : undefined;
 	const sessionFile =
 		typeof raw.sessionFile === "string" && raw.sessionFile.trim() ? raw.sessionFile : undefined;
 	const task = nonEmptyString(raw.task) ?? extractTaskFromSubagentArgs(stepArgs, index);
@@ -127,13 +177,22 @@ function parseDetailItem(
 		from: typeof raw.from === "string" && raw.from ? raw.from : "main",
 		to: to ?? "subagent",
 		...(typeof raw.round === "number" && raw.round > 0 ? { round: raw.round } : {}),
-		...(asVerdict(raw.verdict) ? { verdict: asVerdict(raw.verdict) } : {}),
+		...(asVerdict(raw.verdict ?? handoff?.verdict)
+			? { verdict: asVerdict(raw.verdict ?? handoff?.verdict) }
+			: {}),
 		status: asStatus(raw.status, fallbackStatus),
 		...(typeof raw.handoffId === "string" && raw.handoffId ? { handoffId: raw.handoffId } : {}),
 		...(task ? { task } : {}),
 		...(summary ? { summary } : {}),
 		...(output ? { output } : {}),
 		...(sessionFile ? { sessionFile } : {}),
+		...(typeof raw.currentAction === "string" ? { currentAction: raw.currentAction } : {}),
+		...(typeof raw.stepCount === "number" ? { stepCount: raw.stepCount } : {}),
+		...(typeof raw.startedAt === "number" || typeof raw.startedAt === "string"
+			? { startedAt: raw.startedAt }
+			: {}),
+		...(typeof raw.lastActivityAt === "string" ? { lastActivityAt: raw.lastActivityAt } : {}),
+		...(typeof raw.durationMs === "number" ? { durationMs: raw.durationMs } : {}),
 		...(stepId ? { stepId } : {}),
 	};
 }
@@ -188,6 +247,10 @@ function mergeRawNode(
 		sessionFile: next.sessionFile ?? prev.sessionFile,
 		statusText: next.statusText ?? prev.statusText,
 		currentAction: next.currentAction ?? prev.currentAction,
+		stepCount: next.stepCount ?? prev.stepCount,
+		startedAt: next.startedAt ?? prev.startedAt,
+		lastActivityAt: next.lastActivityAt ?? prev.lastActivityAt,
+		durationMs: next.durationMs ?? prev.durationMs,
 		stepId: next.stepId ?? prev.stepId,
 	};
 }
@@ -248,7 +311,16 @@ export function extractChainNodesFromRuns(
 	const topLevel = runs.filter((run) => !run.parentRunId);
 	const positional = topLevel.length === dispatchTasks.length;
 	runs.forEach((run, index) => {
-		if (!run.runId && !run.from && !run.to && !run.verdict && !run.handoffId && !run.parentRunId) return;
+		if (
+			!run.runId &&
+			!run.from &&
+			!run.to &&
+			!run.verdict &&
+			!run.handoffId &&
+			!run.parentRunId &&
+			!run.agent
+		)
+			return;
 		const id = run.runId ?? run.key ?? `run:${index}`;
 		const topIndex = topLevel.indexOf(run);
 		const fallbackTask =
@@ -269,6 +341,11 @@ export function extractChainNodesFromRuns(
 			...(run.sessionFile ? { sessionFile: run.sessionFile } : {}),
 			...(run.statusText ? { statusText: run.statusText } : {}),
 			...(run.currentAction ? { currentAction: run.currentAction } : {}),
+			...(run.summary ? { summary: run.summary } : {}),
+			...(run.stepCount != null ? { stepCount: run.stepCount } : {}),
+			...(run.startedAt != null ? { startedAt: run.startedAt } : {}),
+			...(run.lastActivityAt ? { lastActivityAt: run.lastActivityAt } : {}),
+			...(run.durationMs != null ? { durationMs: run.durationMs } : {}),
 		});
 	});
 	return orderChainNodes(raw);
@@ -277,13 +354,27 @@ export function extractChainNodesFromRuns(
 /** 按目标 Bot（`node.to`）聚合历次联动记录，保留调用次数、最新状态与按时间排列的每次运行记录。 */
 export function groupChainNodesByBot(nodes: readonly ChainNode[]): BotChainGroup[] {
 	const map = new Map<string, ChainNode[]>();
-	for (const node of nodes) {
+	const unique = new Map<string, ChainNode>();
+	for (const [index, node] of nodes.entries()) {
+		const key = node.runId || node.id || `run:${index}`;
+		unique.set(key, { ...mergeRawNode(unique.get(key), node), depth: node.depth });
+	}
+	for (const node of unique.values()) {
 		const list = map.get(node.to);
 		if (list) list.push(node);
 		else map.set(node.to, [node]);
 	}
 	return [...map.entries()].flatMap(([botId, list]) => {
-		const latest = list.findLast((item) => item.status === "running") ?? list.at(-1);
+		const active = list.filter((item) => item.status === "running");
+		const candidates = active.length ? active : list;
+		const first = candidates[0] ?? list.at(-1);
+		if (!first) return [];
+		const latest = candidates.slice(1).reduce((current, candidate) => {
+			const currentTime = timestampOf(current.lastActivityAt ?? current.startedAt);
+			const candidateTime = timestampOf(candidate.lastActivityAt ?? candidate.startedAt);
+			if (!Number.isFinite(candidateTime)) return Number.isFinite(currentTime) ? current : candidate;
+			return !Number.isFinite(currentTime) || candidateTime >= currentTime ? candidate : current;
+		}, first);
 		return latest ? [{ botId, count: list.length, latest, nodes: list }] : [];
 	});
 }

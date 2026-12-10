@@ -313,3 +313,73 @@ describe("deriveRun subagent task backfill", () => {
 		expect(model.chain?.[0]?.handoffId).toBe("h-rev-1");
 	});
 });
+
+describe("deriveRun chain result output", () => {
+	it("does not assign the final chain output to the first child run", () => {
+		const details = {
+			mode: "chain",
+			runs: [
+				{ runId: "analysis-1", bot: "analysis", task: "Analyze", status: "completed" },
+				{ runId: "review-1", bot: "review", task: "Review", status: "completed" },
+			],
+		};
+		const childResults: ChatRow = {
+			kind: "message",
+			key: "chain-results",
+			message: {
+				kind: "subagent",
+				id: "chain-results",
+				timestamp: 2,
+				runs: [
+					{
+						key: "analysis-1",
+						runId: "analysis-1",
+						agent: "analysis",
+						to: "analysis",
+						task: "Analyze",
+						status: "done",
+						summary: "Analysis completed.",
+					},
+					{
+						key: "review-1",
+						runId: "review-1",
+						agent: "review",
+						to: "review",
+						task: "Review",
+						status: "done",
+						summary: "Review passed.",
+					},
+				],
+			},
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		};
+		const model = deriveRun(
+			segment([
+				group("chain-call", [
+					{
+						tools: [
+							tool(
+								"subagent",
+								JSON.stringify({ mode: "chain", tasks: [{ task: "Analyze" }, { task: "Review" }] }),
+								"done",
+								{
+									output: "Review passed.",
+									details,
+								},
+							),
+						],
+					},
+				]),
+				childResults,
+			]),
+		);
+
+		expect(model.subagentOutputs).toBeUndefined();
+		expect(model.subagentRuns?.map(({ summary }) => summary)).toEqual([
+			"Analysis completed.",
+			"Review passed.",
+		]);
+	});
+});

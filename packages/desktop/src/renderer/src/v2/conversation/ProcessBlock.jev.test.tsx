@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import {
 	buildChatRows,
+	type ChatRow,
 	emptyTranscript,
 	groupProcessRows,
 	type ProcessSegment,
 	type RouteHint,
+	type SubagentRunUi,
 } from "@drone/shared";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,6 +75,108 @@ describe("ProcessBlock — Jev route integration", () => {
 		expect(openWithSpy).toHaveBeenCalledWith("models");
 		openWithSpy.mockRestore();
 	});
+});
+
+const duplicateHistoryRun: SubagentRunUi = {
+	key: "failed-review",
+	runId: "t920b-review-history-failure",
+	agent: "review",
+	from: "main",
+	to: "review",
+	status: "error",
+	statusText: "Historical review failed",
+};
+const projectionRuns: SubagentRunUi[] = [
+	duplicateHistoryRun,
+	{
+		key: "active-analysis",
+		runId: "parallel-analysis-active",
+		agent: "analysis",
+		from: "main",
+		to: "analysis",
+		status: "running",
+		stepCount: 2,
+		startedAt: Date.now() - 20_000,
+		lastActivityAt: new Date().toISOString(),
+	},
+	{
+		key: "active-review",
+		runId: "parallel-review-active",
+		agent: "review",
+		from: "main",
+		to: "review",
+		status: "running",
+		stepCount: 1,
+		startedAt: Date.now() - 400_000,
+		lastActivityAt: new Date(Date.now() - 360_000).toISOString(),
+	},
+	{
+		key: "done-analysis",
+		runId: "analysis-done",
+		agent: "analysis",
+		from: "main",
+		to: "analysis",
+		status: "done",
+		stepCount: 4,
+		summary: "Analysis complete",
+	},
+	{
+		key: "done-review",
+		runId: "review-done",
+		agent: "review",
+		from: "main",
+		to: "review",
+		status: "done",
+		verdict: "pass",
+		summary: "Review passed",
+	},
+];
+
+function duplicateSubagentRows(): ChatRow[] {
+	return [
+		{
+			kind: "metaGroup",
+			key: "process-meta",
+			items: [],
+			working: true,
+			endImmediately: false,
+			subagentCount: projectionRuns.length,
+		},
+		{ kind: "streamingSubagents", key: "process-runs", runs: projectionRuns },
+		{
+			kind: "turnDiff",
+			key: "process-boundary",
+			running: false,
+			afterMetaGroup: true,
+			entering: false,
+		},
+		{
+			kind: "message",
+			key: "historical-failure-message",
+			message: { kind: "subagent", id: "history-failure", timestamp: 1, runs: [duplicateHistoryRun] },
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		},
+	];
+}
+
+it("renders one dispatch card per unique run id across process and historical message rows", () => {
+	const grouped = groupProcessRows(duplicateSubagentRows());
+	render(
+		grouped.map((row) =>
+			row.kind === "process" ? (
+				<ProcessBlock key={row.key} run={deriveRun(row)} />
+			) : row.kind === "message" ? (
+				<MessageItem key={row.key} message={row.message} />
+			) : null,
+		),
+	);
+	const cards = screen.getAllByTestId("subagent-dispatch-card");
+	const runIds = cards.map((card) => card.getAttribute("data-subagent-run-id"));
+	expect(cards).toHaveLength(5);
+	expect(new Set(runIds).size).toBe(5);
+	expect(runIds).toContain("t920b-review-history-failure");
 });
 
 describe("ProcessBlock — first-turn recall & live agent steps", () => {

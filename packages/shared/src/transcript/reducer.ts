@@ -13,8 +13,6 @@ import { isStoppedTurn } from "../run-state";
 import type { ImageInput, SessionEvent } from "../session";
 import { parseExpandedSkillInvocation } from "../skill-invocation";
 import {
-	extractSubagentRuns,
-	normalizeSubagentLaunchInputs,
 	SUBAGENT_RESULT_CUSTOM_TYPE,
 	type SubagentPanelRun,
 	subagentResultRecordFromUnknown,
@@ -42,6 +40,11 @@ import {
 	updateToolActivity,
 } from "./helpers";
 import { stageMessages } from "./stage-messages";
+import {
+	beginSubagentDispatch,
+	finishSubagentDispatch,
+	mergeSubagentDispatchUpdate,
+} from "./subagent-reducer";
 import type {
 	CompactionUiState,
 	SessionTranscriptState,
@@ -615,34 +618,9 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 				};
 			}
 			// subagent：单代理或 parallel tasks 移出折叠区建独立工作中行
-			const runInputs = event.toolName === "subagent" ? normalizeSubagentLaunchInputs(event.args) : [];
-			if (runInputs.length > 0) {
-				const start = streaming.subagentRuns.length;
-				const runs: SubagentRunUi[] = runInputs.map((input, index) => ({
-					key: `${event.toolCallId}:${index}`,
-					agent: typeof input.agent === "string" && input.agent.length > 0 ? input.agent : "subagent",
-					task: typeof input.task === "string" && input.task.length > 0 ? input.task : undefined,
-					status: "running",
-				}));
-				const removedTool = streaming.tools.find((t) => t.id === event.toolCallId);
-				const activity =
-					removedTool?.blockIndex != null
-						? streaming.activity.filter((a) => a.id !== `c${removedTool.blockIndex}`)
-						: streaming.activity;
-				return {
-					...state,
-					streaming: {
-						...streaming,
-						tools: streaming.tools.filter((t) => t.id !== event.toolCallId),
-						activity,
-						subagentRuns: [...streaming.subagentRuns, ...runs],
-						subagentByToolCallId: {
-							...streaming.subagentByToolCallId,
-							[event.toolCallId]: { start, count: runs.length },
-						},
-					},
-				};
-			}
+			const dispatch =
+				event.toolName === "subagent" ? beginSubagentDispatch(streaming, event.toolCallId, event.args) : null;
+			if (dispatch) return { ...state, streaming: dispatch };
 			const tools = streaming.tools.map((t) =>
 				t.id === event.toolCallId ? { ...t, state: "running" as const } : t,
 			);
@@ -652,58 +630,9 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			const streaming = state.streaming;
 			if (!streaming) return state;
 			const delta = extractExecutionDelta(event.partialResult);
-			const placement = streaming.subagentByToolCallId[event.toolCallId];
-			const progress = placement
-				? extractSubagentRuns((event.partialResult as { details?: unknown } | null | undefined)?.details)
-				: null;
-			let subagentRuns = streaming.subagentRuns;
-			if (placement && progress) {
-				// 子会话在 runner 创建后立即通过 partialResult 上报 sessionFile；只回填路径，
-				// 保住 running 状态（其 exitCode=-1，不能被 extract 的 error 判定覆盖）。
-				const next = [...subagentRuns];
-				for (const update of progress) {
-					if (
-						!update.sessionId &&
-						!update.sessionFile &&
-						!update.statusText &&
-						!update.statusPhase &&
-						!update.currentAction &&
-						!update.currentTool &&
-						update.startedAt == null &&
-						update.lastSteerAt == null &&
-						update.supervisorRequest === undefined
-					)
-						continue;
-					const index = next.findIndex(
-						(run, i) =>
-							i >= placement.start &&
-							i < placement.start + placement.count &&
-							run.agent === update.agent &&
-							(update.task != null
-								? run.task === update.task
-								: update.sessionFile != null
-									? run.sessionFile === update.sessionFile
-									: false),
-					);
-					const current = index >= 0 ? next[index] : undefined;
-					if (current)
-						next[index] = {
-							...current,
-							...(update.sessionId ? { sessionId: update.sessionId } : {}),
-							...(update.sessionFile ? { sessionFile: update.sessionFile } : {}),
-							...(update.statusText ? { statusText: update.statusText } : {}),
-							...(update.statusPhase ? { statusPhase: update.statusPhase } : {}),
-							...(update.currentAction !== undefined ? { currentAction: update.currentAction } : {}),
-							...(update.currentTool !== undefined ? { currentTool: update.currentTool } : {}),
-							...(update.startedAt != null ? { startedAt: update.startedAt } : {}),
-							...(update.lastSteerAt != null ? { lastSteerAt: update.lastSteerAt } : {}),
-							...(update.supervisorRequest !== undefined
-								? { supervisorRequest: update.supervisorRequest ?? undefined }
-								: {}),
-						};
-				}
-				subagentRuns = next;
-			}
+			const subagentRuns =
+				mergeSubagentDispatchUpdate(streaming, event.toolCallId, event.partialResult) ??
+				streaming.subagentRuns;
 			if (!delta && subagentRuns === streaming.subagentRuns) return state;
 			const rawToolOutputs = delta
 				? {
@@ -752,40 +681,8 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			}
 			const streaming = next.streaming;
 			if (!streaming) return next;
-			const extracted = extractSubagentRuns(
-				(event.result as { details?: unknown } | null | undefined)?.details,
-			);
-			const placement = streaming.subagentByToolCallId[event.toolCallId];
-			if (placement !== undefined || (extracted && extracted.length > 0)) {
-				const start = placement?.start ?? streaming.subagentRuns.length;
-				const count = placement?.count ?? 0;
-				const before = streaming.subagentRuns.slice(0, start);
-				const after = placement ? streaming.subagentRuns.slice(start + count) : [];
-				const placeholders = placement ? streaming.subagentRuns.slice(start, start + count) : [];
-				const runs: SubagentRunUi[] =
-					extracted && extracted.length > 0
-						? extracted.map((run, index) => ({ ...run, key: `${event.toolCallId}:${index}` }))
-						: placeholders.map((placeholder) => ({
-								key: placeholder.key,
-								agent: placeholder.agent,
-								task: placeholder.task,
-								status: event.isError ? ("error" as const) : ("done" as const),
-							}));
-				const endedTool = streaming.tools.find((t) => t.id === event.toolCallId);
-				const activity =
-					endedTool?.blockIndex != null
-						? streaming.activity.filter((a) => a.id !== `c${endedTool.blockIndex}`)
-						: streaming.activity;
-				return {
-					...next,
-					streaming: {
-						...streaming,
-						tools: streaming.tools.filter((t) => t.id !== event.toolCallId),
-						activity,
-						subagentRuns: [...before, ...runs, ...after],
-					},
-				};
-			}
+			const subagent = finishSubagentDispatch(streaming, event.toolCallId, event.result, event.isError);
+			if (subagent) return { ...next, streaming: subagent };
 			const editPatch = event.toolName === "edit" && !event.isError ? extractEditPatch(event.result) : null;
 			const toolProposal = extractToolProposal(event.toolName, event.isError, event.result);
 			const tools = streaming.tools.map((t) =>
