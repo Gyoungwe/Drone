@@ -1,0 +1,233 @@
+import type { SessionEvent } from "@drone/shared";
+import type { BotHostRuntime } from "../bots/host-runtime";
+import { createLogger } from "../log";
+import type { SessionRegistry } from "../session/registry";
+import type { EventBus } from "../session-engine/sdk";
+import { getChildEventCaller } from "./child-event-bus";
+import { PI_BOTS_EVENTS } from "./pi-bots-events";
+import type { PiBotsHandoffRecord, PiBotsRunRecord } from "./pi-bots-store";
+
+type RunEvent = {
+	v: 1;
+	runId: string;
+	dispatchId: string;
+	sessionId: string;
+	sessionFile?: string;
+	state: PiBotsRunRecord["state"];
+	outcome?: PiBotsRunRecord["outcome"];
+	revision: number;
+	handoffId?: string;
+	[key: string]: unknown;
+};
+
+type LifecycleDeps = {
+	bots: BotHostRuntime;
+	registry?: SessionRegistry;
+	boundSessionId?: () => string | undefined;
+	emitSessionEvent?: (sessionId: string, event: SessionEvent) => void;
+	wakeParentSession?: (sessionId: string, key: string, summary: string) => Promise<boolean>;
+};
+
+const log = createLogger("pi-bots-wakeup");
+const RUN_STATES = new Set(["queued", "running", "needs_input", "paused", "finished", "cancelled"]);
+
+function parseRunEvent(value: unknown): RunEvent | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = value as Record<string, unknown>;
+	if (
+		raw.v !== 1 ||
+		typeof raw.runId !== "string" ||
+		typeof raw.dispatchId !== "string" ||
+		typeof raw.sessionId !== "string" ||
+		typeof raw.revision !== "number" ||
+		!Number.isSafeInteger(raw.revision) ||
+		typeof raw.state !== "string" ||
+		!RUN_STATES.has(raw.state)
+	)
+		return undefined;
+	return raw as RunEvent;
+}
+
+function safeText(value: unknown, max = 1200): string | undefined {
+	if (typeof value !== "string" || !value.trim()) return undefined;
+	return value
+		.trim()
+		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/giu, "Bearer [redacted]")
+		.replaceAll(
+			/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})/giu,
+			"[redacted]",
+		)
+		.replaceAll(
+			/(token|secret|pass(?:word|wd)|api[_-]?key|auth(?:orization)?|cookie|credential|private[_-]?key)\s*[:=]\s*\S+/giu,
+			"$1=[redacted]",
+		)
+		.replaceAll(/https?:\/\/[^/\s:@]+:[^@/\s]+@/giu, "https://[redacted]@")
+		.slice(0, max);
+}
+
+function lifecycleState(
+	run: PiBotsRunRecord,
+): "running" | "blocked" | "completed" | "stopped_without_report" | "failed" | "cancelled" {
+	if (run.outcome === "cancelled" || run.state === "cancelled") return "cancelled";
+	if (run.outcome === "failed") return "failed";
+	if (run.outcome === "stopped_without_report") return "stopped_without_report";
+	if (run.outcome === "blocked" || run.state === "needs_input" || run.state === "paused") return "blocked";
+	if (run.state === "finished") return run.outcome === "succeeded" ? "completed" : "stopped_without_report";
+	return "running";
+}
+
+function signaturePayload(record: PiBotsHandoffRecord): Record<string, unknown> {
+	if (record.signatureVersion === 1) {
+		return {
+			id: record.id,
+			runId: record.runId,
+			botId: record.botId,
+			verdict: record.verdict,
+			reviewedFiles: record.reviewedFiles,
+		};
+	}
+	const { signed: _signed, signature: _signature, signatureKeyId: _keyId, ...payload } = record;
+	return payload;
+}
+
+async function readVerifiedReceipt(
+	bots: BotHostRuntime,
+	store: Awaited<ReturnType<BotHostRuntime["store"]>>,
+	run: PiBotsRunRecord,
+): Promise<PiBotsHandoffRecord | undefined> {
+	if (!run.handoffId) return undefined;
+	const handoff = store.readHandoff(run.handoffId, bots.agentDir());
+	if (!handoff || handoff.runId !== run.runId) return undefined;
+	if (!handoff.signed) return handoff;
+	if (!(await bots.signing.ready())) return undefined;
+	return bots.signing.verifyPayload(signaturePayload(handoff), handoff.signature) ? handoff : undefined;
+}
+
+function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord): SessionEvent {
+	const state = lifecycleState(run);
+	const active = state === "running" || state === "blocked";
+	const summary = safeText(handoff?.summary ?? run.summary);
+	const blockingReason = safeText(handoff?.blockingReason);
+	return {
+		type: "subagent_lifecycle",
+		runId: run.runId,
+		dispatchId: run.dispatchId ?? "",
+		parentSessionId: run.parentSessionId ?? "",
+		childSessionId: run.sessionId,
+		botName: run.to,
+		lifecycleState: state,
+		...(run.outcome ? { outcome: run.outcome } : {}),
+		revision: run.revision,
+		resumable: active,
+		...(run.sessionFile ? { sessionFile: run.sessionFile } : {}),
+		...(run.handoffId ? { handoffId: run.handoffId } : {}),
+		...(handoff?.artifacts
+			? {
+					artifacts: handoff.artifacts.slice(0, 20).map((item) => ({
+						path: safeText(item.path, 500) ?? "",
+						...(safeText(item.kind, 80) ? { kind: safeText(item.kind, 80) } : {}),
+						...(safeText(item.summary, 240) ? { summary: safeText(item.summary, 240) } : {}),
+					})),
+				}
+			: {}),
+		...(handoff?.checksRun
+			? {
+					checksRun: handoff.checksRun.slice(0, 30).map((item) => ({
+						name: safeText(item.name, 120) ?? "check",
+						status: item.status,
+						...(safeText(item.summary, 240) ? { summary: safeText(item.summary, 240) } : {}),
+					})),
+				}
+			: {}),
+		...(safeText(handoff?.reportPath, 500) ? { reportPath: safeText(handoff?.reportPath, 500) } : {}),
+		...(blockingReason ? { needsInputReason: blockingReason } : {}),
+		...(summary ? { summary } : {}),
+	};
+}
+
+function wakeupSummary(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord): string {
+	const outcome = run.outcome ?? "stopped_without_report";
+	const summary = safeText(handoff?.summary ?? run.summary) ?? "No structured summary was recorded.";
+	const lines = [`Child run ${run.runId} settled with outcome ${outcome}.`, summary];
+	const reportPath = safeText(handoff?.reportPath, 500);
+	if (reportPath) lines.push(`Report: ${reportPath}`);
+	for (const check of handoff?.checksRun?.slice(0, 12) ?? []) {
+		lines.push(
+			`Check ${safeText(check.name, 100) ?? "check"}: ${check.status}${check.summary ? ` — ${safeText(check.summary, 180)}` : ""}`,
+		);
+	}
+	for (const artifact of handoff?.artifacts?.slice(0, 12) ?? []) {
+		lines.push(
+			`Artifact: ${safeText(artifact.path, 400) ?? "[redacted path]"}${artifact.summary ? ` — ${safeText(artifact.summary, 180)}` : ""}`,
+		);
+	}
+	return lines.join("\n").slice(0, 4000);
+}
+
+async function handleRunEvent(
+	deps: LifecycleDeps,
+	raw: unknown,
+	settled: boolean,
+	seenState: Map<string, number>,
+	seenSettled: Set<string>,
+): Promise<void> {
+	const event = parseRunEvent(raw);
+	if (!event || !deps.emitSessionEvent || !deps.registry) return;
+	const store = await deps.bots.store();
+	const run = store.readRunRecord(event.runId, deps.bots.agentDir());
+	if (
+		!run ||
+		run.runId !== event.runId ||
+		run.dispatchId !== event.dispatchId ||
+		run.sessionId !== event.sessionId ||
+		run.revision !== event.revision ||
+		run.state !== event.state ||
+		(event.sessionFile !== undefined && run.sessionFile !== event.sessionFile) ||
+		(settled &&
+			run.state !== "needs_input" &&
+			run.state !== "paused" &&
+			run.state !== "finished" &&
+			run.state !== "cancelled")
+	)
+		return;
+	const caller = getChildEventCaller(raw);
+	const parentId = run.parentSessionId;
+	if (!parentId || (caller ? caller !== parentId : deps.boundSessionId?.() !== parentId)) return;
+	const live = deps.registry.get(run.sessionId);
+	if (
+		live &&
+		(live.sessionKind !== "subagent" || live.runId !== run.runId || live.parentSessionId !== parentId)
+	)
+		return;
+	const latest = seenState.get(run.runId) ?? -1;
+	if (run.revision > latest) {
+		seenState.set(run.runId, run.revision);
+		const receipt = await readVerifiedReceipt(deps.bots, store, run);
+		deps.emitSessionEvent(parentId, makeLifecycleEvent(run, receipt));
+	}
+	if (!settled) return;
+	const key = `${run.runId}:${run.revision}`;
+	if (seenSettled.has(key)) return;
+	seenSettled.add(key);
+	const receipt = await readVerifiedReceipt(deps.bots, store, run);
+	await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, receipt));
+}
+
+/** Verify pi-bots event claims against the authoritative run store, then project and wake once. */
+export function attachPiBotsRunLifecycle(bus: EventBus, deps: LifecycleDeps): () => void {
+	const seenState = new Map<string, number>();
+	const seenSettled = new Set<string>();
+	let attached = true;
+	const handle = (raw: unknown, settled: boolean) => {
+		void handleRunEvent(deps, raw, settled, seenState, seenSettled).catch((error: unknown) => {
+			if (attached) log.error("pi-bots lifecycle event rejected", error);
+		});
+	};
+	const offState = bus.on(PI_BOTS_EVENTS.runState, (raw) => handle(raw, false));
+	const offSettled = bus.on(PI_BOTS_EVENTS.runSettled, (raw) => handle(raw, true));
+	return () => {
+		attached = false;
+		offState();
+		offSettled();
+	};
+}

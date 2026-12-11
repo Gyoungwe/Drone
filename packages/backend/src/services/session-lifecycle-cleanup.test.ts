@@ -120,6 +120,7 @@ describe("session cleanup & preflight rollback", () => {
 			sessionTools: new Map(),
 			streamGuard: { cleanup: vi.fn() },
 			eventRates: { delete: vi.fn() },
+			control: { forgetSession: vi.fn() },
 			traces: { stop: vi.fn(async () => undefined) },
 		} as unknown as SessionHost;
 

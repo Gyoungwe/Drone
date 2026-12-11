@@ -1,0 +1,183 @@
+import { expect, it, vi } from "vitest";
+import { BotHostRuntime } from "../bots/host-runtime";
+import type { RegisteredSession } from "../session/registry";
+import { SessionRegistry } from "../session/registry";
+import { createEventBus } from "../session-engine/sdk";
+import { createChildEventBus } from "./child-event-bus";
+import { PI_BOTS_EVENTS } from "./pi-bots-events";
+import type { PiBotsHandoffRecord, PiBotsRunRecord, PiBotsStoreLibrary } from "./pi-bots-store";
+import { attachPiBotsRunLifecycle } from "./pi-bots-wakeup";
+
+function makeRun(overrides: Partial<PiBotsRunRecord> = {}): PiBotsRunRecord {
+	return {
+		v: 1,
+		runId: "run-1",
+		rootRunId: "run-1",
+		dispatchId: "dispatch-1",
+		sessionId: "child-1",
+		parentSessionId: "parent-1",
+		state: "finished",
+		revision: 4,
+		from: "main",
+		to: "analysis",
+		depth: 1,
+		round: 1,
+		status: "completed",
+		outcome: "succeeded",
+		handoffId: "handoff-1",
+		cwd: "/project",
+		task: "Inspect files",
+		summary: "Finished with token=should-not-appear",
+		tokenUsage: 20,
+		startedAt: "2026-12-10T00:00:00.000Z",
+		...overrides,
+	};
+}
+
+function makeHandoff(): PiBotsHandoffRecord {
+	return {
+		v: 2,
+		id: "handoff-1",
+		runId: "run-1",
+		rootRunId: "run-1",
+		botId: "analysis",
+		isReview: false,
+		bundledReview: false,
+		verdict: "pass",
+		outcome: "succeeded",
+		summary: "Finished safely; api_key=hidden",
+		artifacts: [{ path: "results/report.md", kind: "report" }],
+		checksRun: [{ name: "typecheck", status: "passed" }],
+		evidence: [],
+		findings: [],
+		droppedWithoutEvidence: 0,
+		candidates: [],
+		reviewedFiles: [],
+		signed: false,
+		createdAt: "2026-12-10T00:00:00.000Z",
+	};
+}
+
+function registryWithChild(): SessionRegistry {
+	const registry = new SessionRegistry();
+	const session = { sessionId: "child-1" } as RegisteredSession["session"];
+	registry.addLiveSubagent({
+		session,
+		unsubscribe: () => undefined,
+		cwd: "/project",
+		sessionKind: "subagent",
+		parentSessionId: "parent-1",
+		botName: "analysis",
+		runId: "run-1",
+	});
+	return registry;
+}
+
+function fixture(overrides: Partial<PiBotsRunRecord> = {}) {
+	const run = makeRun(overrides);
+	const handoff = makeHandoff();
+	const store = {
+		readRunRecord: vi.fn(() => run),
+		readHandoff: vi.fn(() => handoff),
+	} as unknown as PiBotsStoreLibrary;
+	const bots = new BotHostRuntime({ agentDir: () => "/agent", piBots: { store: async () => store } });
+	const bus = createEventBus();
+	const emitSessionEvent = vi.fn();
+	const wakeTexts: string[] = [];
+	const wakeParentSession = vi.fn(async (_sessionId: string, _key: string, summary: string) => {
+		wakeTexts.push(summary);
+		return true;
+	});
+	const detach = attachPiBotsRunLifecycle(bus, {
+		bots,
+		registry: registryWithChild(),
+		boundSessionId: () => "parent-1",
+		emitSessionEvent,
+		wakeParentSession,
+	});
+	return { bus, run, emitSessionEvent, wakeParentSession, wakeTexts, detach };
+}
+
+it("projects settled v2 receipts and wakes the owning parent once per revision", async () => {
+	const { bus, run, emitSessionEvent, wakeParentSession, wakeTexts, detach } = fixture();
+	const parentBus = createChildEventBus(bus, "parent-1");
+	const event = {
+		v: 1,
+		runId: run.runId,
+		dispatchId: run.dispatchId,
+		sessionId: run.sessionId,
+		state: run.state,
+		revision: run.revision,
+		handoffId: run.handoffId,
+	};
+	parentBus.emit(PI_BOTS_EVENTS.runState, event);
+	parentBus.emit(PI_BOTS_EVENTS.runSettled, event);
+	parentBus.emit(PI_BOTS_EVENTS.runSettled, event);
+	await vi.waitFor(() => expect(wakeParentSession).toHaveBeenCalledOnce());
+	expect(emitSessionEvent).toHaveBeenCalledOnce();
+	expect(emitSessionEvent).toHaveBeenCalledWith(
+		"parent-1",
+		expect.objectContaining({
+			type: "subagent_lifecycle",
+			lifecycleState: "completed",
+			revision: 4,
+			resumable: false,
+			artifacts: [{ path: "results/report.md", kind: "report" }],
+			checksRun: [{ name: "typecheck", status: "passed" }],
+		}),
+	);
+	const wakeText = wakeTexts[0] ?? "";
+	expect(wakeText).toContain("outcome succeeded");
+	expect(wakeText).not.toContain("hidden");
+	expect(wakeText).not.toContain("should-not-appear");
+	detach();
+});
+
+it("rejects a run event whose host-private sender identity is not its recorded parent", async () => {
+	const { bus, run, emitSessionEvent, wakeParentSession, detach } = fixture();
+	createChildEventBus(bus, "attacker-session").emit(PI_BOTS_EVENTS.runSettled, {
+		v: 1,
+		runId: run.runId,
+		dispatchId: run.dispatchId,
+		sessionId: run.sessionId,
+		state: run.state,
+		revision: run.revision,
+	});
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	expect(emitSessionEvent).not.toHaveBeenCalled();
+	expect(wakeParentSession).not.toHaveBeenCalled();
+	detach();
+});
+
+it.each([
+	{ state: "needs_input", outcome: "blocked", lifecycleState: "blocked", resumable: true },
+	{
+		state: "finished",
+		outcome: "stopped_without_report",
+		lifecycleState: "stopped_without_report",
+		resumable: false,
+	},
+] as const)("projects $lifecycleState as a settled, resumable-aware child state", async (expected) => {
+	const { bus, run, emitSessionEvent, wakeParentSession, detach } = fixture({
+		state: expected.state,
+		outcome: expected.outcome,
+	});
+	createChildEventBus(bus, "parent-1").emit(PI_BOTS_EVENTS.runSettled, {
+		v: 1,
+		runId: run.runId,
+		dispatchId: run.dispatchId,
+		sessionId: run.sessionId,
+		state: run.state,
+		revision: run.revision,
+	});
+	await vi.waitFor(() => expect(wakeParentSession).toHaveBeenCalledOnce());
+	expect(emitSessionEvent).toHaveBeenCalledWith(
+		"parent-1",
+		expect.objectContaining({
+			type: "subagent_lifecycle",
+			lifecycleState: expected.lifecycleState,
+			resumable: expected.resumable,
+		}),
+	);
+	detach();
+});

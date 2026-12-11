@@ -21,6 +21,7 @@ import type { AgentSession, EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import { createDefaultStorageRegistry } from "../storage/registry";
 import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "./approvals";
+import { registerLiveSubagentSession } from "./live-subagent-registration";
 import { PermissionSettingsService } from "./permissions";
 import { ProjectTrustService } from "./project-trust";
 import { readProjectTrustState } from "./project-trust-remedy";
@@ -191,6 +192,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		emitEvent: (id, event) => service.emitEvent(id, event),
 		toMetaOrThrow: (id) => service.toMetaOrThrow(id),
 		resumeInterrupted: (session, calls) => service.recovery.resumeInterrupted(session, calls),
+		flushParentWakeups: (sessionId) => service.control.flushParentWakeups(sessionId),
 	});
 	service.resources = new SessionResourceService({
 		options: service.options,
@@ -272,6 +274,23 @@ export function buildSessionExtensionDeps(
 		getModelRuntime: () => host.getModelRuntime(),
 		bots: host.bots,
 		getSubagentModel: (agentName) => host.models.getSubagentModel(agentName),
+		registerLiveSubagentSession: (input) =>
+			registerLiveSubagentSession(
+				{
+					registry: host.registry,
+					sessionTools: host.sessionTools,
+					pendingQueue: host.pendingQueue,
+					emitEvent: host.emitEvent,
+				},
+				input,
+			),
+		sendLiveSubagentMessage: (sessionId, parentSessionId, text, mode, source) =>
+			host.control.sendChildMessage(sessionId, parentSessionId, text, mode, source),
+		startLiveSubagentSession: (sessionId, parentSessionId, text) =>
+			host.control.startChildSession(sessionId, parentSessionId, text),
+		stopLiveSubagentSession: (sessionId, parentSessionId) => host.control.abort(sessionId, parentSessionId),
+		wakeParentSession: (sessionId, key, summary) => host.control.enqueueParentWakeup(sessionId, key, summary),
+		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
 		getSummaryModel: () => host.models.getSummaryModel(),
 		harnessModelSettings: () =>
@@ -326,6 +345,9 @@ export async function steerSubagentOnHost(
 	if (!control) throw new Error("Subagent is no longer running");
 	const text = message.trim();
 	if (!text) throw new Error("Steer message cannot be empty");
+	if (host.registry.get(sessionId)?.sessionKind === "subagent") {
+		throw new Error("Use sendSubagentMessage with the parent session id to control a pi-bots child");
+	}
 	await control.steer(text, mode);
 }
 

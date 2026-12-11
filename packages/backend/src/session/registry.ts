@@ -13,6 +13,12 @@ export interface RegisteredSession {
 	cwd: string;
 	/** 只读会话（subagent 产物检视）：prompt/fork/recall/setModel 等写操作全部拒绝 */
 	readOnly?: boolean;
+	sessionKind?: "main" | "subagent";
+	parentSessionId?: string;
+	botName?: string;
+	runId?: string;
+	/** Set after an explicit abort so a child completion cannot revive this session. */
+	wakeupSuppressed?: boolean;
 }
 
 /** 维护 sessionId → AgentSession 实例 */
@@ -25,6 +31,23 @@ export class SessionRegistry {
 		if (previous && previous !== entry) this.revoke(entry.session.sessionId);
 		if (!this.lifetimes.has(entry)) this.lifetimes.set(entry, new AbortController());
 		this.sessions.set(entry.session.sessionId, entry);
+	}
+
+	addLiveSubagent(entry: RegisteredSession): void {
+		if (entry.sessionKind !== "subagent" || !entry.parentSessionId || !entry.runId)
+			throw new Error("Live child sessions require subagent, parent, and run metadata");
+		const previous = this.sessions.get(entry.session.sessionId);
+		if (previous) {
+			if (
+				previous.session !== entry.session ||
+				previous.sessionKind !== "subagent" ||
+				previous.parentSessionId !== entry.parentSessionId ||
+				previous.runId !== entry.runId
+			)
+				throw new Error(`A different live session already owns child id ${entry.session.sessionId}`);
+			return;
+		}
+		this.add(entry);
 	}
 
 	get(sessionId: string): RegisteredSession | undefined {
@@ -63,6 +86,14 @@ export class SessionRegistry {
 		return [...this.sessions.values()];
 	}
 
+	listSubagents(parentSessionId?: string): RegisteredSession[] {
+		return this.list().filter(
+			(entry) =>
+				entry.sessionKind === "subagent" &&
+				(parentSessionId === undefined || entry.parentSessionId === parentSessionId),
+		);
+	}
+
 	toMeta(entry: RegisteredSession): SessionMeta {
 		const { session, cwd } = entry;
 		// createdAt 用会话文件创建时刻（fork = fork 时刻，语义真实）；SDK 无活跃会话 created 访问器
@@ -88,6 +119,10 @@ export class SessionRegistry {
 		}
 		return {
 			sessionId: session.sessionId,
+			sessionKind: entry.sessionKind ?? "main",
+			...(entry.parentSessionId ? { parentSessionId: entry.parentSessionId } : {}),
+			...(entry.botName ? { botName: entry.botName } : {}),
+			...(entry.runId ? { runId: entry.runId } : {}),
 			sessionFile: session.sessionFile,
 			cwd,
 			name: session.sessionName,

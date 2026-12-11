@@ -219,3 +219,110 @@ it("keeps untrusted project with .pi/extensions and explicitly denied directorie
 		await service.dispose();
 	}
 });
+
+async function createLiveChildControlFixture() {
+	const agentDir = makeTempDir("t924b-agent-");
+	const cwd = makeTempDir("t924b-project-");
+	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+	const faux = fauxProvider({ provider: "t924b-faux", tokensPerSecond: 0 });
+	const service = createProductionDefaultService(cwd);
+	const runtime = await service.getModelRuntime();
+	runtime.registerNativeProvider(faux.provider);
+	vi.spyOn(runtime, "hasConfiguredAuth").mockReturnValue(true);
+	const unregister = vi.fn();
+	const registerLiveSubagentSession = vi.fn(async () => unregister);
+	const startLiveSubagentSession = vi.fn(async () => undefined);
+	const sendLiveSubagentMessage = vi.fn(async () => ({ kind: "queued" as const }));
+	const stopLiveSubagentSession = vi.fn(async () => undefined);
+	try {
+		const handle = await spawnBotChildSession(
+			{
+				eventBus: createEventBus(),
+				extensionHarness: service.harness,
+				bots: service.bots,
+				getModelRuntime: async () => runtime,
+				getSubagentModel: async () => `${faux.provider.id}/${faux.getModel().id}`,
+				projectTrust: { cwd: realpathSync(cwd), trusted: true },
+				agentDir,
+				registerLiveSubagentSession,
+				startLiveSubagentSession,
+				sendLiveSubagentMessage,
+				stopLiveSubagentSession,
+			},
+			{
+				botId: "analysis",
+				botName: "analysis",
+				runId: "run-1",
+				parentSessionId: "parent-1",
+				cwd,
+				tools: ["read"],
+				extensions: [],
+				skills: [],
+				promptSegments: ["Reply briefly."],
+				depth: 1,
+				parentHasUser: false,
+				permission: "ask",
+			},
+		);
+		return {
+			service,
+			handle,
+			unregister,
+			registerLiveSubagentSession,
+			startLiveSubagentSession,
+			sendLiveSubagentMessage,
+			stopLiveSubagentSession,
+		};
+	} catch (error) {
+		await service.dispose();
+		throw error;
+	}
+}
+
+it("routes SDK child messages and stop through the host's shared live-child controls", async () => {
+	const fixture = await createLiveChildControlFixture();
+	const {
+		handle,
+		service,
+		unregister,
+		registerLiveSubagentSession,
+		startLiveSubagentSession,
+		sendLiveSubagentMessage,
+		stopLiveSubagentSession,
+	} = fixture;
+	try {
+		await handle.prompt("initial task");
+		await handle.followUp("parent update");
+		await handle.steer("parent steering");
+		await handle.abort();
+		expect(registerLiveSubagentSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				session: expect.objectContaining({ sessionId: handle.sessionId }),
+				parentSessionId: "parent-1",
+				runId: "run-1",
+			}),
+		);
+		expect(startLiveSubagentSession).toHaveBeenCalledWith(handle.sessionId, "parent-1", "initial task");
+		expect(sendLiveSubagentMessage).toHaveBeenNthCalledWith(
+			1,
+			handle.sessionId,
+			"parent-1",
+			"parent update",
+			"followUp",
+			"parent",
+		);
+		expect(sendLiveSubagentMessage).toHaveBeenNthCalledWith(
+			2,
+			handle.sessionId,
+			"parent-1",
+			"parent steering",
+			"steer",
+			"parent",
+		);
+		expect(stopLiveSubagentSession).toHaveBeenCalledWith(handle.sessionId, "parent-1");
+	} finally {
+		await handle.dispose();
+		await service.dispose();
+	}
+	expect(unregister).toHaveBeenCalledOnce();
+});

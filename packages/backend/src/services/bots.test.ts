@@ -23,6 +23,8 @@ function makeRun(overrides: Partial<PiBotsRunRecord> = {}): PiBotsRunRecord {
 		startedAt: "2026-12-06T10:00:00.000Z",
 		finishedAt: "2026-12-06T10:05:00.000Z",
 		...overrides,
+		state: overrides.state ?? "finished",
+		revision: overrides.revision ?? 1,
 	};
 }
 

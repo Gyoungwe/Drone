@@ -7,7 +7,15 @@ import type { PublicProgressStep } from "../public-timeline";
 import type { RouteHint } from "../route-hint";
 import type { ImageInput, ModelWaitEvent } from "../session";
 import type { SkillInvocationDisplay } from "../skill-invocation";
-import type { SubagentActivityEvent, SubagentPanelRun, SubagentRunVerdict } from "../subagent";
+import type {
+	SubagentActivityEvent,
+	SubagentArtifact,
+	SubagentCheck,
+	SubagentLifecycleState,
+	SubagentOutcome,
+	SubagentPanelRun,
+	SubagentRunVerdict,
+} from "../subagent";
 import type { TaskView } from "../task-workbench";
 import type { TodoItem } from "../todo";
 import type { ReportedUsage } from "../usage-display";
@@ -42,6 +50,17 @@ export interface SubagentRunUi {
 	agent: string;
 	/** 子会话 id：内联展开绑定实时 transcript */
 	sessionId?: string;
+	childSessionId?: string;
+	parentSessionId?: string;
+	botName?: string;
+	lifecycleState?: SubagentLifecycleState;
+	outcome?: SubagentOutcome;
+	revision?: number;
+	resumable?: boolean;
+	needsInputReason?: string;
+	artifacts?: SubagentArtifact[];
+	checksRun?: SubagentCheck[];
+	reportPath?: string;
 	task?: string;
 	status: "running" | "done" | "error";
 	model?: string;
@@ -67,6 +86,7 @@ export interface SubagentRunUi {
 	/** 面板派发运行的全量记录（排队 / 中止 / 上下文状态 / 审批归因；模型调用的运行没有） */
 	panel?: SubagentPanelRun;
 	runId?: string;
+	dispatchId?: string;
 	parentRunId?: string;
 	from?: string;
 	to?: string;

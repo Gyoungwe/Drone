@@ -178,6 +178,8 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	// Sessions 只读
 	channelOf(SessionsContract, "listSessions"),
 	channelOf(SessionsContract, "listAllSessions"),
+	channelOf(SessionsContract, "listSubagentSessions"),
+	channelOf(SessionsContract, "openSubagentSession"),
 	channelOf(SessionsContract, "openSession"),
 	channelOf(SessionsContract, "getContextUsage"),
 	channelOf(SessionsContract, "getContextBreakdown"),
