@@ -61,7 +61,7 @@ function makeRecallClassifier() {
 			}
 			if (questions.c0) {
 				return {
-					c0: { value: false, confidence: 0.9 },
+					c0: { value: true, confidence: 0.96 },
 					c1: { value: true, confidence: 0.95 },
 					c2: { value: true, confidence: 0.84 },
 					c3: { value: true, confidence: 0.72 },
@@ -86,14 +86,14 @@ function registerSampleVaultCandidates(pi: ExtensionAPI): void {
 				id: "v1",
 				title: "DESeq2 Protocol",
 				path: "notes/deseq2.md",
-				summary: "Use padj < 0.05",
+				summary: "Normalize DESeq2 counts with batch effects and use padj < 0.05",
 				source: "vault",
 			},
 			{
 				id: "v2",
 				title: "Batch Correction",
 				path: "notes/batch.md",
-				summary: "Apply ComBat-seq",
+				summary: "Correct batch effects before DESeq2 normalization with ComBat-seq",
 				source: "vault",
 			},
 			{ id: "v3", title: "QC Checklist", path: "notes/qc.md", summary: "Check RIN > 8", source: "vault" },
@@ -128,7 +128,7 @@ describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn async mem
 		expect(pre.projectTags).toContain("domain:genomics");
 		expect(pre.contextBlock?.length ?? 0).toBeGreaterThan(0);
 		expect(pre.contextBlock?.length ?? 0).toBeLessThanOrEqual(RECALL_INJECT_MAX_CHARS);
-		expect(pre.trace.injectedCandidates.map((c) => c.id)).toEqual(["v1", "v2", "v3"]);
+		expect(pre.trace.injectedCandidates.map((c) => c.id)).toEqual(["v1", "v2"]);
 
 		await runPostTurnRecallAndMemoryGate(
 			pi,
@@ -140,6 +140,11 @@ describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn async mem
 				{ role: "assistant", content: "Based on notes/deseq2.md and ComBat-seq, use padj < 0.05." },
 			],
 			classifier,
+			async () =>
+				JSON.stringify({
+					suggestedTitle: "Use ComBat-seq before DESeq2",
+					suggestedContent: "- Normalize with batch effects included.",
+				}),
 		);
 		expect(outcomes).toHaveLength(2);
 		expect(outcomes[0]).toMatchObject({ question: "recall-gate.v1", calledKnowledgeSearch: true });
@@ -184,8 +189,8 @@ function registerLargeVaultCandidates(pi: ExtensionAPI): void {
 	});
 }
 
-describe("T860: harness recall-hooks bounds, fallback & long-reply citations", () => {
-	it("caps >12 candidates, falls back to original Top-3 on low confidence, and detects long-reply citations", async () => {
+describe("T860: harness recall-hooks bounds, dual-signal filtering & long-reply citations", () => {
+	it("caps >12 candidates, rejects low-confidence and unrelated candidates, and skips unavailable citations", async () => {
 		const { pi } = makeFakePi();
 		const ctx = makeFakeCtx();
 		const outcomes: RecallOutcomeEvent[] = [];
@@ -227,7 +232,7 @@ describe("T860: harness recall-hooks bounds, fallback & long-reply citations", (
 		expect(observedQuestionCount).toBeLessThanOrEqual(12);
 		expect(observedCandidatesPayload.length).toBeLessThanOrEqual(2_800);
 		for (const line of observedCandidatesPayload.split("\n")) expect(line.length).toBeLessThanOrEqual(200);
-		expect(pre.trace.injectedCandidates.map((c) => c.id)).toEqual(["cand-0", "cand-1", "cand-2"]);
+		expect(pre.trace.injectedCandidates).toEqual([]);
 
 		await runPostTurnRecallAndMemoryGate(
 			pi,
@@ -239,9 +244,7 @@ describe("T860: harness recall-hooks bounds, fallback & long-reply citations", (
 				throw new Error("classifier down");
 			},
 		);
-		expect(outcomes.find((o) => o.question === "recall-rerank.v1")?.citedCandidates).toEqual([
-			"notes/cand-1.md",
-		]);
+		expect(outcomes.find((o) => o.question === "recall-rerank.v1")?.citedCandidates).toBeUndefined();
 	});
 });
 

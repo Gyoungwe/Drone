@@ -5,6 +5,7 @@ import { type ExtensionAPI, parseSessionEntries, type ToolDefinition } from "@ea
 import { Type } from "typebox";
 import { boundedText, contentText, record } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY, type HarnessSourceKind } from "../prompt/contract.ts";
+import { bm25Scores, lexicalCoverage } from "../router/lexical.ts";
 import { redactRecallText } from "../scrub-secrets.ts";
 
 export interface HarnessRecallHit {
@@ -36,9 +37,9 @@ export function recallFromBranch(
 	limit = 4,
 	sessionId?: string,
 ): HarnessRecallHit[] {
-	const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean).slice(0, 12);
-	const hits: HarnessRecallHit[] = [];
-	for (const value of [...branch].slice(-2_000).reverse()) {
+	const values = [...branch].slice(-2_000).reverse();
+	const candidates: Array<{ hit: HarnessRecallHit; score: number; coverage: number; order: number }> = [];
+	for (const [order, value] of values.entries()) {
 		const entry = record(value);
 		if (!entry) continue;
 		let kind: HarnessSourceKind = "message";
@@ -63,18 +64,33 @@ export function recallFromBranch(
 		}
 		if (!body) continue;
 		const redacted = redactRecall(body);
-		if (terms.length && !terms.every((term) => redacted.toLowerCase().includes(term))) continue;
 		const excerpt = boundedText(redacted, 900) ?? "";
-		hits.push({
+		const hit = {
 			sourceKind: kind,
 			sourceId: [sessionId, boundedText(entry.id, 120)].filter(Boolean).join("/"),
 			excerpt,
 			hash: createHash("sha256").update(excerpt).digest("hex"),
 			timestamp: boundedText(entry.timestamp, 80),
-		});
-		if (hits.length >= Math.max(1, Math.min(6, limit))) break;
+		};
+		candidates.push({ hit, score: 0, coverage: 0, order });
 	}
-	return hits;
+	const trimmedQuery = query.trim();
+	if (trimmedQuery) {
+		const scores = bm25Scores(
+			trimmedQuery,
+			candidates.map(({ hit }) => hit.excerpt),
+		);
+		for (const [index, candidate] of candidates.entries()) {
+			candidate.score = scores[index] ?? 0;
+			candidate.coverage = lexicalCoverage(trimmedQuery, candidate.hit.excerpt);
+		}
+		return candidates
+			.filter((candidate) => candidate.score >= 0.08 || candidate.coverage >= 0.16)
+			.sort((a, b) => b.score - a.score || b.coverage - a.coverage || a.order - b.order)
+			.slice(0, Math.max(1, Math.min(6, limit)))
+			.map(({ hit }) => hit);
+	}
+	return candidates.slice(0, Math.max(1, Math.min(6, limit))).map(({ hit }) => hit);
 }
 
 const recallParams = Type.Object(

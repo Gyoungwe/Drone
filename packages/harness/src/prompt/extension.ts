@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	boundedText,
@@ -139,24 +140,52 @@ function resetPromptState(state: PromptState, ctx: ExtensionContext): void {
 		: "auto";
 }
 
-function computeContract(
-	pi: ExtensionAPI,
-	ctx: ExtensionContext,
+interface ContractTool {
+	readonly name: string;
+	readonly description?: string;
+	readonly parameters?: unknown;
+	readonly exposure?: unknown;
+}
+
+interface ContractToolsApi {
+	getAllTools?: () => readonly ContractTool[];
+	getActiveTools?: () => readonly string[];
+	getCommands?: () => readonly { name: string }[];
+}
+
+interface ContractContext {
+	readonly model?: { readonly provider?: string; readonly id?: string };
+}
+
+export function computeContract(
+	pi: ContractToolsApi,
+	ctx: ContractContext,
 	combinedPrompt: string,
 	skills: readonly string[],
 ): HarnessContractFingerprint {
 	const empty = { version: 1 as const, provider: "", model: "", tools: [], capabilities: [], skills: [] };
+	const allTools = pi.getAllTools?.() ?? [];
+	const activeSnapshot = pi.getActiveTools?.();
+	const activeToolNames = activeSnapshot === undefined ? undefined : [...new Set(activeSnapshot)].sort();
 	const contract: HarnessContractFingerprint = {
 		version: 1,
 		provider: ctx.model?.provider ?? "unknown",
 		model: ctx.model?.id ?? "unknown",
 		system: contractFingerprint({ ...empty, system: combinedPrompt }),
-		tools: (pi.getAllTools?.() ?? [])
+		tools: allTools
 			.map(
 				(tool) =>
 					`${tool.name}:${contractFingerprint({ ...empty, system: JSON.stringify({ description: tool.description, parameters: tool.parameters, exposure: tool.exposure }) })}`,
 			)
 			.sort(),
+		...(activeToolNames !== undefined
+			? {
+					activeToolCount: activeToolNames.length,
+					activeToolsHash: createHash("sha256").update(activeToolNames.join("\n")).digest("hex").slice(0, 16),
+					activeToolNames,
+					deferredToolCount: Math.max(0, allTools.length - activeToolNames.length),
+				}
+			: {}),
 		capabilities: (pi.getCommands?.() ?? []).map((command) => command.name).sort(),
 		skills: [...skills].sort(),
 		fingerprint: "",

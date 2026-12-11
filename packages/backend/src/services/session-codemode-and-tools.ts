@@ -248,7 +248,13 @@ export async function resolveMainBotSkillsOverride(
 		readonly projectTrusted?: (cwd: string) => boolean;
 	},
 	agentDir: string,
-): Promise<((result: LoadSkillsResult) => LoadSkillsResult) | undefined> {
+): Promise<
+	| {
+			readonly excludedSkillNames: readonly string[];
+			readonly apply: (result: LoadSkillsResult) => LoadSkillsResult;
+	  }
+	| undefined
+> {
 	let removed: readonly string[] | undefined;
 	if (deps.bots) {
 		try {
@@ -264,9 +270,13 @@ export async function resolveMainBotSkillsOverride(
 		removed = Object.hasOwn(overrides, MAIN_BOT_ID) ? overrides[MAIN_BOT_ID]?.removedSkills : undefined;
 	}
 	if (!removed?.length) return undefined;
-	const removedSet = new Set(removed);
-	return (result) => ({
-		...result,
-		skills: result.skills.filter((skill) => !removedSet.has(skill.name)),
-	});
+	const excludedSkillNames = [...new Set(removed)];
+	const removedSet = new Set(excludedSkillNames);
+	return {
+		excludedSkillNames,
+		apply: (result) => ({
+			...result,
+			skills: result.skills.filter((skill) => !removedSet.has(skill.name)),
+		}),
+	};
 }

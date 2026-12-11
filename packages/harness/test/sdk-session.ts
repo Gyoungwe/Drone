@@ -12,6 +12,7 @@ import {
 	createAgentSession,
 	DefaultResourceLoader,
 	type ExtensionFactory,
+	type ExtensionUIContext,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
@@ -22,6 +23,11 @@ import { CONTRIBUTE_CHANNEL, type ContributeRequest } from "../src/index.ts";
 const HARNESS_DIR = join(import.meta.dirname, "..");
 export const roots: string[] = [];
 const sessions: AgentSession[] = [];
+
+interface TestSessionOptions {
+	provider?: string;
+	uiContext?: ExtensionUIContext;
+}
 afterEach(async () => {
 	for (const session of sessions.splice(0)) session.dispose();
 	vi.restoreAllMocks();
@@ -64,7 +70,11 @@ function fakeHost(late: { error?: unknown }): ExtensionFactory {
 }
 
 /** `installed`: load the package from settings like `pi install`; otherwise `extra` must register the router. */
-export async function setup(extra: ExtensionFactory[] = [], installed = true) {
+export async function setup(
+	extra: ExtensionFactory[] = [],
+	installed = true,
+	options: TestSessionOptions = {},
+) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-harness-sdk-")));
 	roots.push(root);
 	const agentDir = join(root, "agent");
@@ -92,7 +102,7 @@ export async function setup(extra: ExtensionFactory[] = [], installed = true) {
 		allowModelNetwork: false,
 		refreshOnCreate: false,
 	});
-	const faux = fauxProvider({ provider: "harness-faux", tokensPerSecond: 0 });
+	const faux = fauxProvider({ provider: options.provider ?? "harness-faux", tokensPerSecond: 0 });
 	runtime.registerNativeProvider(faux.provider);
 	vi.spyOn(runtime, "hasConfiguredAuth").mockReturnValue(true);
 	const late: { error?: unknown } = {};
@@ -114,7 +124,7 @@ export async function setup(extra: ExtensionFactory[] = [], installed = true) {
 		sessionManager: SessionManager.inMemory(cwd),
 	});
 	sessions.push(session);
-	await session.bindExtensions({});
+	await session.bindExtensions(options.uiContext ? { uiContext: options.uiContext } : {});
 	const indexDir = join(agentDir, "drone", "capability-index");
 	return { root, agentDir, indexDir, session, faux, scanpy, late, runtime };
 }

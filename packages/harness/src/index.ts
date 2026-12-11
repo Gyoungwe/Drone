@@ -173,12 +173,15 @@ export {
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
+	type RecallErrorKind,
+	type RecallMemoryStats,
 	type RecallOutcomeEvent,
 	runPostTurnRecallAndMemoryGate,
 	runPreTurnRecall,
 	type TurnRecallTrace,
 } from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
+export { excludedSkillNames, SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "./router/skill-policy.ts";
 export { indexFile, projectIndexDir } from "./router/store.ts";
 export {
 	REDACTED,

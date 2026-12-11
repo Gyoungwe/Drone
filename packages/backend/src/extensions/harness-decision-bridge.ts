@@ -8,16 +8,13 @@ import {
 import type { DecisionPoint } from "../decisions/decision-point";
 import type { EventBus } from "../session-engine/sdk";
 import {
-	extractBindingRevision,
 	formatProposalNotice,
-	hasBoundVault,
 	isObj,
-	MAX_VAULT_CANDIDATES,
-	normalizeVaultCandidates,
 	parseCorpusEvent,
 	parseOutcomeEvent,
 	trimStr,
 } from "./harness-decision-parser";
+import { collectProjectVaultCandidates } from "./harness-vault-recall";
 import type { KnowledgeReader } from "./knowledge-reader";
 
 const DEFAULT_VAULT_TIMEOUT_MS = 1_500;
@@ -38,6 +35,8 @@ export interface PendingMemoryProposal {
 export interface HarnessDecisionBridgeDeps {
 	readonly decisionModel?: Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>;
 	readonly knowledge?: Pick<KnowledgeReader, "query">;
+	readonly projectTrusted?: boolean;
+	readonly projectAliases?: (cwd: string, projectTrusted: boolean) => Promise<readonly string[]>;
 	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
 	readonly notifyProposal?: (message: string) => void;
 	readonly vaultTimeoutMs?: number;
@@ -137,26 +136,10 @@ function onCandidatesChannel(
 		if (!isObj(raw) || raw.v !== 1 || typeof raw.add !== "function" || !deps.knowledge) return;
 		const req = raw as unknown as RecallCandidatesRequest;
 		const knowledge = deps.knowledge;
-		const work = withTimeout(async (isExpired) => {
-			const binding = await knowledge.query("binding", {}, cwd);
-			if (isExpired()) return;
-			const bound = hasBoundVault(binding);
-			req.setHasVault?.(bound);
-			const query = typeof req.query === "string" ? req.query.trim() : "";
-			if (!bound || !req.needVault || !query) return;
-			const rawLimit =
-				typeof req.limit === "number" && Number.isFinite(req.limit) ? req.limit : MAX_VAULT_CANDIDATES;
-			const limit = Math.min(MAX_VAULT_CANDIDATES, Math.max(1, Math.floor(rawLimit)));
-			const revision = extractBindingRevision(binding);
-			const found = await knowledge.query(
-				"search",
-				{ query, limit, ...(revision !== undefined ? { revision } : {}) },
-				cwd,
-			);
-			if (isExpired()) return;
-			const items = normalizeVaultCandidates(found, limit);
-			if (items.length > 0) req.add(items);
-		}, timeoutMs);
+		const work = withTimeout(
+			(isExpired) => collectProjectVaultCandidates(knowledge, cwd, req, deps, isExpired),
+			timeoutMs,
+		);
 		if (typeof req.waitUntil === "function") req.waitUntil(work);
 		else void work;
 	});

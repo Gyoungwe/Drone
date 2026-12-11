@@ -3,6 +3,7 @@ import {
 	doubleScrubRecall,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
+	type RecallErrorKind,
 	type RecallOutcomeEvent,
 	type TurnRecallTrace,
 } from "./recall-types.ts";
@@ -30,7 +31,7 @@ export interface DecisionCorpusEvent {
 	readonly input: Readonly<Record<string, string | boolean>>;
 	readonly jev: {
 		readonly model: string;
-		readonly engine?: "laya-local" | "hosted-jev";
+		readonly engine?: "laya-local" | "hosted-jev" | "rule";
 		readonly source: "model" | "fallback";
 		readonly reason?: CorpusFallbackReason;
 		readonly verdicts: Readonly<Record<string, readonly [boolean | string | number, number | null]>>;
@@ -39,6 +40,8 @@ export interface DecisionCorpusEvent {
 	readonly rawMinConfidence?: number;
 	readonly rawConfidences?: Readonly<Record<string, number>>;
 	readonly candidateSlots?: Readonly<Record<string, string>>;
+	readonly errorKind?: RecallErrorKind;
+	readonly domain?: readonly string[];
 }
 
 function emitDecisionCorpus(pi: ExtensionAPI, event: DecisionCorpusEvent): void {
@@ -78,19 +81,19 @@ export function emitBoolDecisionCorpus(
 		readonly traceId: string;
 		readonly question: Exclude<CorpusDecisionQuestion, "bot-dispatch.v1">;
 		readonly modelLabel: string;
-		readonly engine?: "laya-local" | "hosted-jev";
+		readonly engine?: "laya-local" | "hosted-jev" | "rule";
 		readonly latencyMs?: number;
 		readonly input: Readonly<Record<string, string | boolean>>;
-		readonly verdicts: Readonly<Record<string, { value: boolean; confidence: number }>>;
+		readonly verdicts?: Readonly<Record<string, { value: boolean; confidence: number }>>;
 		readonly lowConf: boolean;
+		readonly errorKind?: RecallErrorKind;
 		readonly fallbackValues: Readonly<Record<string, boolean>>;
 		readonly candidateSlots?: Readonly<Record<string, string>>;
 	},
 ): void {
-	const compact = toCompactBoolVerdicts(params.verdicts, params.lowConf ? params.fallbackValues : undefined);
-	const rawConfidences = params.lowConf
-		? Object.fromEntries(Object.entries(params.verdicts).map(([k, v]) => [k, v.confidence]))
-		: undefined;
+	const verdicts = params.verdicts ?? {};
+	const compact = toCompactBoolVerdicts(verdicts, params.lowConf ? params.fallbackValues : undefined);
+	const rawConfidences = Object.fromEntries(Object.entries(verdicts).map(([k, v]) => [k, v.confidence]));
 	emitDecisionCorpus(pi, {
 		v: 1,
 		traceId: params.traceId,
@@ -100,13 +103,14 @@ export function emitBoolDecisionCorpus(
 			model: params.modelLabel,
 			...(params.engine ? { engine: params.engine } : {}),
 			source: params.lowConf ? "fallback" : "model",
-			...(params.lowConf ? { reason: "low-confidence" } : {}),
+			...(params.lowConf && !params.errorKind ? { reason: "low-confidence" } : {}),
 			verdicts: compact.verdicts,
 		},
 		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
-		rawMinConfidence: compact.rawMinConfidence,
-		...(rawConfidences ? { rawConfidences } : {}),
+		...(compact.rawMinConfidence !== undefined ? { rawMinConfidence: compact.rawMinConfidence } : {}),
+		...(Object.keys(rawConfidences).length > 0 ? { rawConfidences } : {}),
 		...(params.candidateSlots ? { candidateSlots: params.candidateSlots } : {}),
+		...(params.errorKind ? { errorKind: params.errorKind } : {}),
 	});
 }
 
@@ -115,13 +119,14 @@ export function emitBotDispatchCorpus(
 	params: {
 		readonly traceId: string;
 		readonly modelLabel: string;
-		readonly engine?: "laya-local" | "hosted-jev";
+		readonly engine?: "laya-local" | "hosted-jev" | "rule";
 		readonly latencyMs?: number;
 		readonly request: string;
 		readonly candidates: string;
 		readonly route: string;
 		readonly confidence: number;
 		readonly belowThreshold: boolean;
+		readonly domain?: readonly string[];
 	},
 ): void {
 	emitDecisionCorpus(pi, {
@@ -143,7 +148,8 @@ export function emitBotDispatchCorpus(
 		},
 		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
 		rawMinConfidence: params.confidence,
-		...(params.belowThreshold ? { rawConfidences: { route: params.confidence } } : {}),
+		rawConfidences: { route: params.confidence },
+		...(params.domain ? { domain: params.domain } : {}),
 	});
 }
 

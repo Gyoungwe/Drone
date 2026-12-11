@@ -55,6 +55,7 @@ function makeBus() {
 const makeCtx = () =>
 	({
 		cwd: "/work/bio",
+		isProjectTrusted: () => true,
 		modelRegistry: {
 			findOfType: () => undefined,
 			getApiKeyForProvider: async () => undefined,
@@ -71,6 +72,7 @@ async function emitVaultQuery(bus: EventBus, query: string) {
 	bus.emit(RECALL_CANDIDATES_CHANNEL, {
 		v: 1,
 		query,
+		projectTrusted: true,
 		needVault: true,
 		needSessionRecall: false,
 		needTemporal: false,
@@ -104,7 +106,7 @@ function corpusRow(
 	});
 }
 
-function makeStrictPiKnowledgeMock() {
+function makeStrictPiKnowledgeMock(projectRoot: string) {
 	return {
 		query: vi.fn(async (query: string, input: unknown) => {
 			if (query === "binding") return { vaultId: "v-1", revision: 7, vault: "/vault/lab" };
@@ -113,6 +115,8 @@ function makeStrictPiKnowledgeMock() {
 				hits: [
 					{
 						path: "notes/deseq2.md",
+						projectPath: projectRoot,
+						scope: "project",
 						title: "DESeq2",
 						text: `Use padj < 0.05 with sk-live-secret12345678901234567890 ${"Z".repeat(300)}`,
 					},
@@ -121,7 +125,6 @@ function makeStrictPiKnowledgeMock() {
 		}),
 	};
 }
-
 const CALIBRATION_EDGE_JSONL = [
 	corpusRow(
 		"mem-neg-accept",
@@ -243,9 +246,11 @@ async function verifyOneShotTimerAndAbort() {
 
 describe("T864 audit: Vault pi-knowledge contract & timeout", () => {
 	it("passes binding.revision to search and extracts scrubbed hit.text <=200 chars", async () => {
+		const projectRoot = makeAgentDir();
 		const { bus } = makeBus();
-		const detach = attachHarnessDecisionBridge(bus, "s1", "/work/bio", {
-			knowledge: makeStrictPiKnowledgeMock(),
+		const detach = attachHarnessDecisionBridge(bus, "s1", projectRoot, {
+			knowledge: makeStrictPiKnowledgeMock(projectRoot),
+			projectTrusted: true,
 			vaultTimeoutMs: 500,
 		});
 		try {
@@ -261,6 +266,7 @@ describe("T864 audit: Vault pi-knowledge contract & timeout", () => {
 	});
 
 	it("degrades silently on timeout and blocks stale post-timeout search calls", async () => {
+		const projectRoot = makeAgentDir();
 		let resolveLateBinding: ((v: unknown) => void) | undefined;
 		const slowKnowledge = {
 			query: vi.fn((query: string) =>
@@ -270,8 +276,9 @@ describe("T864 audit: Vault pi-knowledge contract & timeout", () => {
 			),
 		};
 		const { bus } = makeBus();
-		const detach = attachHarnessDecisionBridge(bus, "s2", "/work/bio", {
+		const detach = attachHarnessDecisionBridge(bus, "s2", projectRoot, {
 			knowledge: slowKnowledge,
+			projectTrusted: true,
 			vaultTimeoutMs: 25,
 		});
 		try {
