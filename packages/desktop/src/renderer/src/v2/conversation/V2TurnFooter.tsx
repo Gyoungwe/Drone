@@ -124,6 +124,25 @@ function formatFooterTooltip(
 	return summary.length > 0 ? `${summary.join(" · ")}\n${hint}` : hint;
 }
 
+function useTurnFooterMetricMode() {
+	const [metricMode, setMetricMode] = useState<TurnFooterMetricMode>(readMetricMode);
+	useEffect(() => {
+		const onSync = (event: Event) => {
+			const next = (event as CustomEvent<unknown>).detail;
+			if (isMetricMode(next)) setMetricMode(next);
+		};
+		window.addEventListener(METRIC_MODE_SYNC_EVENT, onSync);
+		return () => window.removeEventListener(METRIC_MODE_SYNC_EVENT, onSync);
+	}, []);
+	const cycleMetricMode = () => {
+		const idx = METRIC_MODES.indexOf(metricMode);
+		const next = METRIC_MODES[(idx + 1) % METRIC_MODES.length] ?? "summary";
+		setMetricMode(next);
+		writeMetricMode(next);
+	};
+	return { metricMode, cycleMetricMode };
+}
+
 /**
  * V2 轮末状态行：左侧统一动作组「复制正文 + 从此处分叉 + 上下文用量（点击打开右栏文件与上下文）」；
  * 右侧可点击切换的等宽元信息（耗时·总量·费用 / 入·出·缓存 / 耗时·速率）；
@@ -137,6 +156,8 @@ export function V2TurnFooter({
 	forkEntryId,
 	forkMatchText,
 	onOpenContext,
+	showFork = true,
+	sessionId: explicitSessionId,
 }: {
 	timing?: TurnTiming;
 	usage?: UsageDisplayTotal;
@@ -144,21 +165,15 @@ export function V2TurnFooter({
 	replyText?: string;
 	forkEntryId?: string;
 	forkMatchText?: string;
-	onOpenContext: () => void;
+	onOpenContext?: () => void;
+	showFork?: boolean;
+	sessionId?: string | null;
 }) {
 	const t = useT();
-	const sessionId = useSessionsStore((s) => s.activeSessionId);
-	const context = useContextUsage(sessionId);
-	const [metricMode, setMetricMode] = useState<TurnFooterMetricMode>(readMetricMode);
-
-	useEffect(() => {
-		const onSync = (event: Event) => {
-			const next = (event as CustomEvent<unknown>).detail;
-			if (isMetricMode(next)) setMetricMode(next);
-		};
-		window.addEventListener(METRIC_MODE_SYNC_EVENT, onSync);
-		return () => window.removeEventListener(METRIC_MODE_SYNC_EVENT, onSync);
-	}, []);
+	const storeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const sessionId = explicitSessionId !== undefined ? explicitSessionId : storeSessionId;
+	const context = useContextUsage(onOpenContext ? sessionId : null);
+	const { metricMode, cycleMetricMode } = useTurnFooterMetricMode();
 
 	const contextLabel =
 		context?.tokens != null
@@ -167,16 +182,7 @@ export function V2TurnFooter({
 
 	const meta = formatFooterMeta(timing, usage, running, metricMode, t);
 	const metaTitle = formatFooterTooltip(timing, usage, t);
-
-	const cycleMetricMode = () => {
-		const idx = METRIC_MODES.indexOf(metricMode);
-		const next = METRIC_MODES[(idx + 1) % METRIC_MODES.length] ?? "summary";
-		setMetricMode(next);
-		writeMetricMode(next);
-	};
-
 	if (running && meta.length === 0) return null;
-
 	const forkText = forkMatchText ?? replyText;
 
 	return (
@@ -192,7 +198,7 @@ export function V2TurnFooter({
 						testId="v2-turn-footer-copy"
 					/>
 				)}
-				{!running && forkText && (
+				{showFork && !running && forkText && (
 					<ForkButton
 						entryId={forkEntryId}
 						matchText={forkText}
@@ -200,17 +206,19 @@ export function V2TurnFooter({
 						testId="v2-turn-footer-fork"
 					/>
 				)}
-				<Tooltip side="top" label={contextLabel}>
-					<button
-						type="button"
-						className="v2-turn-foot-icon-btn flex h-6 w-6 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-border/70 hover:text-ink-2"
-						data-testid="v2-turn-footer-context"
-						aria-label={contextLabel}
-						onClick={onOpenContext}
-					>
-						<PanelRightIcon size={14} />
-					</button>
-				</Tooltip>
+				{onOpenContext && (
+					<Tooltip side="top" label={contextLabel}>
+						<button
+							type="button"
+							className="v2-turn-foot-icon-btn flex h-6 w-6 items-center justify-center rounded-md text-ink-faint transition-colors duration-150 hover:bg-border/70 hover:text-ink-2"
+							data-testid="v2-turn-footer-context"
+							aria-label={contextLabel}
+							onClick={onOpenContext}
+						>
+							<PanelRightIcon size={14} />
+						</button>
+					</Tooltip>
+				)}
 			</div>
 			{meta.length > 0 && (
 				<button

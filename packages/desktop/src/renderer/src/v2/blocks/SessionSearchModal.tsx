@@ -103,7 +103,7 @@ function filterSearchSessions(
 	untitled: string,
 ): SearchRowItem[] {
 	const sorted = [...allSessions]
-		.filter((s) => Boolean(s.sessionFile))
+		.filter((s) => Boolean(s.sessionFile) && s.sessionKind !== "subagent")
 		.sort((a, b) => (b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt));
 	const scoped = sorted.filter((s) => {
 		if (scope === "active") return !s.archived;

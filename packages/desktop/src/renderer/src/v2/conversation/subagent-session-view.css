@@ -1,0 +1,306 @@
+/* T924c: Inline readable/editable subagent child session view & Handoff v2 styles.
+ * Isolated from frozen conversation.css; uses drone-tokens.css semantic variables only. */
+
+.v2-subsession {
+	container-type: inline-size;
+}
+
+.v2-subsession-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-inline-size: 0;
+	flex: 1;
+	flex-wrap: nowrap;
+}
+
+.v2-subsession-back {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.v2-subsession-crumb {
+	min-inline-size: 0;
+	max-inline-size: 160px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--color-ink-faint);
+	font-size: var(--text-xs);
+}
+
+.v2-subsession-sep {
+	color: var(--color-ink-faint);
+	font-size: var(--text-xs);
+	flex-shrink: 0;
+}
+
+.v2-subsession-identity {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-inline-size: 0;
+}
+
+.v2-subsession-name {
+	color: var(--color-ink);
+	font-size: var(--text-sm);
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-inline-size: 180px;
+}
+
+.v2-subsession-metrics {
+	margin-inline-start: auto;
+	color: var(--color-ink-faint);
+	font-size: var(--text-xs);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.v2-subsession-stop {
+	flex-shrink: 0;
+}
+
+.v2-subsession-main {
+	min-block-size: 0;
+	overflow: hidden;
+}
+
+.v2-subsession-banner-wrap,
+.v2-subsession-loading,
+.v2-subsession-handoff-wrap {
+	inline-size: 100%;
+	max-inline-size: var(--v2-convo-max-w, 1040px);
+	margin-inline: auto;
+	padding-inline: var(--space-4);
+	padding-block-start: var(--space-2);
+}
+
+.v2-subsession-handoff-wrap {
+	flex-shrink: 0;
+	max-block-size: min(34%, 260px);
+	overflow-y: auto;
+}
+
+.v2-subsession-list {
+	min-block-size: 0;
+	flex: 1;
+}
+
+.v2-subsession-foot {
+	inline-size: 100%;
+	max-inline-size: var(--v2-convo-max-w, 1040px);
+	margin-inline: auto;
+	padding-inline: var(--space-4);
+	padding-block: var(--space-2) var(--space-3);
+}
+
+.v2-subsession-composer {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+}
+
+.v2-subsession-composer-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+}
+
+.v2-subsession-queue-meta {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--color-ink-dim);
+	font-size: var(--text-xs);
+}
+
+.v2-subsession-composer-row {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+
+.v2-subsession-input {
+	flex: 1;
+	min-inline-size: 0;
+	width: 100%;
+	height: auto;
+	field-sizing: content;
+	min-block-size: 2lh;
+	max-block-size: 8lh;
+	padding: 6px 8px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-bg);
+	color: var(--color-ink);
+	font: inherit;
+	font-size: var(--text-sm);
+	line-height: 1.5;
+	resize: none;
+	overflow-y: auto;
+}
+
+.v2-subsession-input:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 1px;
+}
+
+.v2-subsession-send-btn {
+	flex-shrink: 0;
+}
+
+.v2-subsession-readonly {
+	inline-size: 100%;
+}
+
+/* Handoff v2 receipt card */
+.v2-subhandoff-card {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+}
+
+.v2-subhandoff-card.is-compact {
+	padding: var(--space-2);
+	background: transparent;
+}
+
+.v2-subhandoff-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-ink);
+}
+
+.v2-subhandoff-summary {
+	margin: 0;
+	font-size: var(--text-xs);
+	color: var(--color-ink-2);
+	line-height: 1.5;
+}
+
+.v2-subhandoff-section {
+	display: grid;
+	gap: 4px;
+}
+
+.v2-subhandoff-label {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--color-ink-dim);
+}
+
+.v2-subhandoff-checks,
+.v2-subhandoff-artifacts {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 4px;
+}
+
+.v2-subhandoff-check-row,
+.v2-subhandoff-artifact-item {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	font-size: var(--text-xs);
+	color: var(--color-ink-2);
+}
+
+.v2-subhandoff-check-dot {
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	flex-shrink: 0;
+	background: var(--color-ink-faint);
+}
+
+.v2-subhandoff-check-dot.is-passed {
+	background: var(--color-ok);
+}
+
+.v2-subhandoff-check-dot.is-failed {
+	background: var(--color-err);
+}
+
+.v2-subhandoff-check-name {
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-subhandoff-check-summary,
+.v2-subhandoff-artifact-kind,
+.v2-subhandoff-artifact-summary {
+	color: var(--color-ink-dim);
+	font-size: 11px;
+}
+
+.v2-subhandoff-artifact-btn {
+	padding: 0;
+}
+
+/* Dispatch card additions (kept outside frozen conversation.css) */
+.v2-subrun-card.is-blocked {
+	border-color: var(--color-warn);
+}
+
+.v2-subrun-report-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+	margin-block-start: var(--space-1);
+}
+
+.v2-active-subagents-pill.is-blocked {
+	border-color: var(--color-warn);
+}
+
+/* Container-responsive adaptation for narrow desktop (960px w/ panels) & mobile (390px) */
+@container (max-width: 720px) {
+	.v2-subsession-crumb,
+	.v2-subsession-sep {
+		display: none;
+	}
+	.v2-subsession-head {
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.v2-subsession-metrics {
+		margin-inline-start: 0;
+	}
+}
+
+@container (max-width: 480px) {
+	.v2-subsession-banner-wrap,
+	.v2-subsession-handoff-wrap,
+	.v2-subsession-foot {
+		padding-inline: var(--space-2);
+	}
+	.v2-subsession-composer-row {
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.v2-subsession-send-btn,
+	.v2-subsession-back {
+		min-block-size: 44px;
+	}
+}
