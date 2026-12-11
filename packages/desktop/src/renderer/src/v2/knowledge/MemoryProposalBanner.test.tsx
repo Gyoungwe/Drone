@@ -243,7 +243,9 @@ describe("MemoryProposalBanner compact, daily space & isolated classes", () => {
 		render(<MemoryProposalBanner cwd="/work/rna" compact />);
 		await screen.findByTestId("memory-proposal-list");
 		expect(screen.getAllByTestId(/^memory-proposal-card-/u)).toHaveLength(3);
-		fireEvent.click(screen.getByTestId("memory-proposal-toggle-all"));
+		const toggleButton = screen.getByTestId("memory-proposal-toggle-all");
+		expect(toggleButton.textContent).toContain("8");
+		fireEvent.click(toggleButton);
 		expect(screen.getAllByTestId(/^memory-proposal-card-/u)).toHaveLength(11);
 		expect(screen.getByTestId("memory-proposal-list").dataset.expanded).toBe("true");
 	});

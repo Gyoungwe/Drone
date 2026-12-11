@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { SubscriptionQuotaSnapshot } from "@drone/shared";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLanguage, useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -220,15 +220,29 @@ describe("WorkbenchStatusBar", () => {
 	});
 
 	it("ignores malformed error envelopes and retries once after empty initial response", async () => {
-		getSubscriptionQuotaMock
-			.mockResolvedValueOnce({ code: "invalid_arguments" } as unknown as SubscriptionQuotaSnapshot)
-			.mockResolvedValueOnce(SAMPLE_SNAPSHOT);
-		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={20} />);
+		vi.useFakeTimers();
+		try {
+			getSubscriptionQuotaMock
+				.mockResolvedValueOnce({ code: "invalid_arguments" } as unknown as SubscriptionQuotaSnapshot)
+				.mockResolvedValueOnce(SAMPLE_SNAPSHOT);
+			render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
 
-		const trigger = await screen.findByTestId("statusbar-quota-antigravity-acp");
-		expect(trigger.textContent).toContain("Antigravity");
-		expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(2);
-		expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
-		expect(getSubscriptionQuotaMock.mock.calls[1]).toEqual([]);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0);
+			});
+			expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(1);
+			expect(screen.queryByTestId("statusbar-quota-antigravity-acp")).toBeNull();
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(30_000);
+			});
+			const trigger = screen.getByTestId("statusbar-quota-antigravity-acp");
+			expect(trigger.textContent).toContain("Antigravity");
+			expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(2);
+			expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
+			expect(getSubscriptionQuotaMock.mock.calls[1]).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

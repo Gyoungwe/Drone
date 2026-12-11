@@ -254,7 +254,7 @@ export function MemoryProposalBanner({
 				>
 					{showAllProposals
 						? t("message.v2.panel.proposalHide")
-						: t("message.v2.panel.proposalShowAll", { count: visible.length })}
+						: t("message.v2.panel.proposalShowAll", { count: visible.length - DEFAULT_COMPACT_PROPOSALS })}
 				</V2Button>
 			)}
 			<ProposalDetailModal
