@@ -74,6 +74,8 @@ export const MessageItem = memo(function MessageItem({
 	showActions = true,
 	showCopyAction = true,
 	showForkAction = true,
+	showRecallAction = true,
+	disableErrorRecovery = false,
 	sessionId = null,
 	turnTiming,
 	turnStepCount,
@@ -91,6 +93,10 @@ export const MessageItem = memo(function MessageItem({
 	showCopyAction?: boolean;
 	/** 是否渲染分叉按钮（V2 轮末已承接分叉动作时置为 false） */
 	showForkAction?: boolean;
+	/** 是否渲染用户消息撤回按钮（附属子会话主视图置为 false） */
+	showRecallAction?: boolean;
+	/** 禁用主会话专属恢复动作（retry/continue/compact） */
+	disableErrorRecovery?: boolean;
 	/** 当前会话（错误卡重试/压缩动作需要） */
 	sessionId?: string | null;
 	/** 轮次起止，由 MessageList 从真实 transcript 时间戳派生。 */
@@ -101,7 +107,7 @@ export const MessageItem = memo(function MessageItem({
 	turnArtifactCount?: number;
 }) {
 	if (message.kind === "user") {
-		return <UserMessage message={message} />;
+		return <UserMessage message={message} showRecallAction={showRecallAction} />;
 	}
 
 	if (message.kind === "image") {
@@ -112,7 +118,11 @@ export const MessageItem = memo(function MessageItem({
 		if (message.runs.length === 0) return null;
 		return (
 			<div className="msg-enter">
-				<SubagentRunsStrip runs={message.runs} chain={extractChainNodesFromRuns(message.runs, [])} />
+				<SubagentRunsStrip
+					runs={message.runs}
+					chain={extractChainNodesFromRuns(message.runs, [])}
+					parentSessionId={sessionId}
+				/>
 			</div>
 		);
 	}
@@ -123,7 +133,14 @@ export const MessageItem = memo(function MessageItem({
 
 	if (message.kind === "error") {
 		// 统一报错卡（v2 无边框悬浮卡片；旧大红底纯文本分支已被替换）
-		return <ErrorNote sessionId={sessionId} cardId={message.id} error={message.error} />;
+		return (
+			<ErrorNote
+				sessionId={sessionId}
+				cardId={message.id}
+				error={message.error}
+				disableRecovery={disableErrorRecovery}
+			/>
+		);
 	}
 
 	if (message.kind === "system") {

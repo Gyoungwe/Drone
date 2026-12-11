@@ -641,3 +641,15 @@
 - **会话事件与长会话导航**（`shared/src/{session.ts,transcript/{mapping.ts,process-rows.ts,types.ts,reducer.ts}}`、`backend/src/{session/messages.ts,services/session-control.ts}`、`components/chat/{SessionEventDivider.tsx,session-event-divider.css,SessionMinimap.tsx,session-minimap.css,MessageList.tsx}`）：Pi 的 `compaction` / `model_change` / `context_edit` 历史条目映射为 `UIMessage.system.sessionEvent`；成功的 live `setModel` 由 `SessionControlService` 经会话事件通道追加同型分割线，恢复会话时不投影初始模型选择；中止轮在回放与 live 行规约后统一插入分割线。连续错误轮成功恢复时合并为单条事件，工具结果精简提示按同一用户轮次聚合。`SessionMinimap` 每条用户轮次显示序号、时间、首句预览，点击未挂载轮次时先扩窗；「回到底部」用 `V2Button` 锚定消息流右下安全边缘。
 - **模型显示与额度摘要**（`components/chat/AssistantMessage.tsx`、`v2/blocks/ConversationBlock.tsx`、`v2/shell/{WorkbenchStatusBar.tsx,workbench-status-bar.css}`）：顶栏与助手头复用 `resolveModelDisplay(effective, models, t)`，原始模型 ID 放 `title`；底边栏去除项目/模型重复项。额度摘要按当前 Provider 与模型优先挑选，百分比使用「已用」，其他订阅折叠到 `PopoverCard`。
 - **复用模板**：`V2Button`（动作与回底按钮，8px）、`StatusChip`、`MetaTag`（子 Bot 产物来源）、`CountBadge`、`Fold`、`PopoverCard`；新增样式仅在独立样式表，所有颜色从 `drone-tokens.css` 语义 Token 读取。
+
+## 附属可读可编辑子会话主视图与 Handoff v2 回执（T924c / #388）
+
+- **实时生命周期投影（`stores/subagent-sessions.ts`、`hooks/use-session-event-bridge.ts`）**：
+  - 消费宿主 `sessions:event` 中的 `subagent_lifecycle` 增量，经 `@drone/shared` 的 `mergeSubagentLifecycleUpdate` 按 `runId + revision` 单调投影到 `useSubagentSessionsStore.lifecycleByParent[parentSessionId]`。
+  - `mergeRunsWithLifecycle(runs, lifecycleRuns)` 同步更新 `SubagentRunsStrip` 与 `ActiveSubagentsPill`，实时高亮 `blocked`（待介入）与 `stopped_without_report`（未交回执）。
+- **附属子会话主视图（`conversation/SubagentSessionView.tsx`、`SubagentSessionComposer.tsx`、`SubagentHandoffCard.tsx`、`subagent-session-view.css`）**：
+  - 挂载点：`ConversationBlock.tsx` 在 `activeSubagent.parentSessionId === sessionId` 时同平面切换为 `<SubagentSessionView active parentTitle />`（零弹窗遮罩、不污染左侧普通项目会话列表；`SidebarSessions` 与 `projects.ts` 过滤 `sessionKind === "subagent"`）。
+  - 顶栏含「← 返回父会话」（支持 IME-safe `Escape` 返回）、父会话面包屑、`SubagentAvatar` + Bot 名 + `MetaTag`、`StatusChip` 生命周期态、耗时/步数与「停止子 Bot」动作。
+  - 消息流复用 `<MessageList sessionId={active.childSessionId} />` 直连宿主 live `AgentSession`；底栏 `<SubagentSessionComposer />` 在 `resumable` 态提供 `Segmented`（`steer` / `followUp`）、3 条队列上限计数与 `field-sizing: content` + IME-safe 回车提交，只读历史归档展示 `InlineBanner`。
+  - `<SubagentHandoffCard run cwd? compact? />` 展示 Handoff v2 结构化回执（`outcome`、`needsInputReason`、`artifacts`、`checksRun`、`reportPath`、`summary`），点击产物/报告经 `useUiStore.openResourcePreview` 预览。
+- **复用模板**：`WorkbenchShell`、`MessageList`、`SteeringBubble`、`V2Button`、`Segmented`、`StatusChip`、`MetaTag`、`CountBadge`、`InlineBanner`、`drone-tokens.css` 语义 Token。

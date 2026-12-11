@@ -198,16 +198,19 @@ export function mergeSubagentLifecycleUpdate(
 		parentSessionId: update.parentSessionId,
 		botName: update.botName,
 		lifecycleState: update.lifecycleState,
-		...(update.outcome ? { outcome: update.outcome } : {}),
+		outcome: update.lifecycleState === "running" ? undefined : (update.outcome ?? current?.outcome),
 		revision: update.revision,
 		resumable: update.resumable,
 		status,
+		needsInputReason:
+			update.lifecycleState === "blocked"
+				? (update.needsInputReason ?? current?.needsInputReason)
+				: undefined,
 		...(update.sessionFile ? { sessionFile: update.sessionFile } : {}),
 		...(update.handoffId ? { handoffId: update.handoffId } : {}),
 		...(update.artifacts ? { artifacts: update.artifacts } : {}),
 		...(update.checksRun ? { checksRun: update.checksRun } : {}),
 		...(update.reportPath ? { reportPath: update.reportPath } : {}),
-		...(update.needsInputReason ? { needsInputReason: update.needsInputReason } : {}),
 		...(update.summary ? { summary: update.summary } : {}),
 	};
 	return index < 0 ? [...runs, next] : runs.map((run, itemIndex) => (itemIndex === index ? next : run));

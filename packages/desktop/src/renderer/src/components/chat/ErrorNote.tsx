@@ -23,10 +23,12 @@ export function ErrorNote({
 	sessionId,
 	cardId,
 	error,
+	disableRecovery = false,
 }: {
 	sessionId: string | null;
 	cardId: string;
 	error: UiError;
+	disableRecovery?: boolean;
 }) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
@@ -121,6 +123,7 @@ export function ErrorNote({
 		const list = [];
 		const baseActions = spec.turnLevel ? errorCardActions(error) : error.actions;
 		for (const action of baseActions) {
+			if (disableRecovery && (action === "continue" || action === "retry" || action === "compact")) continue;
 			if (action === "continue") {
 				list.push({ action, label: t("error.action.continue") });
 				continue;
@@ -134,7 +137,7 @@ export function ErrorNote({
 			list.push({ action: "copyDetail", label: t("error.action.copyDetail") });
 		}
 		return list;
-	}, [effectiveDetail, error, spec.turnLevel, t]);
+	}, [disableRecovery, effectiveDetail, error, spec.turnLevel, t]);
 
 	if (spec.turnLevel) {
 		const others = actions.filter((a) => a.action !== "continue");

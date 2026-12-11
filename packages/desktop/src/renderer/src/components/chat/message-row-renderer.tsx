@@ -18,6 +18,8 @@ export interface MessageRowRenderContext {
 	activeSessionId: string | null;
 	showCopyAction: boolean;
 	showForkAction: boolean;
+	showRecallAction?: boolean;
+	disableErrorRecovery?: boolean;
 	turnUsages: readonly (UsageDisplayTotal | undefined)[];
 	turnInspectors: readonly (RunInspectorTurn | undefined)[];
 	turnTimings: readonly TurnTiming[];
@@ -135,7 +137,11 @@ export function renderChatRow(row: ChatRow, ctx: MessageRowRenderContext): React
 		if (row.runs.length === 0) return null;
 		return (
 			<div className="msg-enter">
-				<SubagentRunsStrip runs={row.runs} chain={extractChainNodesFromRuns(row.runs, [])} />
+				<SubagentRunsStrip
+					runs={row.runs}
+					chain={extractChainNodesFromRuns(row.runs, [])}
+					parentSessionId={ctx.activeSessionId}
+				/>
 			</div>
 		);
 	}
@@ -163,6 +169,8 @@ export function renderChatRow(row: ChatRow, ctx: MessageRowRenderContext): React
 			showActions={row.showActions}
 			showCopyAction={ctx.showCopyAction}
 			showForkAction={ctx.showForkAction}
+			showRecallAction={ctx.showRecallAction}
+			disableErrorRecovery={ctx.disableErrorRecovery}
 			streaming={row.streaming}
 			sessionId={ctx.activeSessionId}
 			turnTiming={timing}

@@ -39,13 +39,18 @@ import { useMessageWindow } from "./use-message-window";
  * 用户发出新消息与切换会话时强制回底。脱离跟随时显示浮动回底按钮。
  */
 export function MessageList({
+	sessionId,
 	renderProcess,
 	renderMessage,
 	renderDeliveries,
 	renderTurnFooter,
 	showCopyAction = true,
 	showForkAction = true,
+	showRecallAction,
+	showSelectionToolbar,
 }: {
+	/** 显式指定要渲染的会话 id（缺省读全局 activeSessionId；附属子会话主视图传入 childSessionId） */
+	sessionId?: string | null;
 	/** 过程段的外观由外壳决定（V2 传自己的过程块） */
 	renderProcess: (segment: ProcessSegment) => React.ReactNode;
 	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
@@ -68,9 +73,17 @@ export function MessageList({
 	showCopyAction?: boolean;
 	/** 是否在消息操作行渲染分叉按钮（V2 轮末自带分叉时传 false） */
 	showForkAction?: boolean;
+	/** 是否允许用户消息撤回动作（附属子会话主视图默认关闭，防止误撤回父会话） */
+	showRecallAction?: boolean;
+	/** 是否启用选中文本浮出工具条（附属子会话主视图默认关闭，防止误写父会话草稿/分叉父会话） */
+	showSelectionToolbar?: boolean;
 }) {
 	const t = useT();
-	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const storeActiveSessionId = useSessionsStore((s) => s.activeSessionId);
+	const activeSessionId = sessionId !== undefined ? sessionId : storeActiveSessionId;
+	const isForeignSession = sessionId !== undefined && sessionId !== storeActiveSessionId;
+	const allowRecall = showRecallAction ?? !isForeignSession;
+	const allowSelectionToolbar = showSelectionToolbar ?? !isForeignSession;
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
 
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -135,6 +148,8 @@ export function MessageList({
 		activeSessionId,
 		showCopyAction,
 		showForkAction,
+		showRecallAction: allowRecall,
+		disableErrorRecovery: isForeignSession,
 		turnUsages,
 		turnInspectors,
 		turnTimings,
@@ -221,7 +236,7 @@ export function MessageList({
 			</div>
 			<SessionMinimap turns={turns} activeTurnIndex={activeTurnIndex} onSelectTurn={jumpToTurn} />
 			{/* 选中文字浮出菜单：定位在滚动容器内以便判断选区归属（fixed 定位不受父级影响） */}
-			<SelectionToolbar containerRef={scrollRef} />
+			{allowSelectionToolbar && <SelectionToolbar containerRef={scrollRef} />}
 			{!following && (
 				<V2Button
 					type="button"

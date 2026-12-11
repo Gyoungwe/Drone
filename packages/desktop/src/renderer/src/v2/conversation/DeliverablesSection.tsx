@@ -113,21 +113,24 @@ function ArtifactListRow({
 export function DeliverablesSection({
 	files,
 	sessionId,
+	cwd: explicitCwd,
 	confirmTrash,
 	defaultLayout = "grid",
 }: {
 	files: DeliveredFile[];
 	sessionId: string | null;
+	cwd?: string | null;
 	confirmTrash?: ConfirmTrash;
 	defaultLayout?: ArtifactLayoutMode;
 }) {
 	const t = useT();
 	const [layout, setLayout] = useState<ArtifactLayoutMode>(defaultLayout);
-	const cwd = useSessionsStore(
+	const storeCwd = useSessionsStore(
 		(s) =>
 			s.sessions.find((session) => session.sessionId === sessionId)?.cwd ??
 			(s.activeSessionId === sessionId ? s.cwd : undefined),
 	);
+	const cwd = explicitCwd ?? storeCwd;
 	const openPreview = useUiStore((s) => s.openResourcePreview);
 	if (!files.length) return null;
 
