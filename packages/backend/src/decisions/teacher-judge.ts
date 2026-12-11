@@ -1,5 +1,7 @@
 import type { DecisionFallbackReason } from "@drone/shared";
 import {
+	type CorpusEngine,
+	type CorpusErrorKind,
 	type CorpusLicenseTier,
 	type CorpusOutcome,
 	type CorpusTeacherJudgment,
@@ -194,7 +196,7 @@ export interface ExternalDecisionRecord {
 	readonly input: Readonly<Record<string, unknown>>;
 	readonly jev: {
 		readonly model: string;
-		readonly engine?: "laya-local" | "hosted-jev";
+		readonly engine?: CorpusEngine;
 		readonly source: "model" | "fallback";
 		readonly reason?: DecisionFallbackReason;
 		readonly verdicts: Readonly<Record<string, readonly [DecisionValue, number | null]>>;
@@ -202,6 +204,8 @@ export interface ExternalDecisionRecord {
 	readonly latencyMs?: number;
 	readonly rawMinConfidence?: number;
 	readonly rawConfidences?: Readonly<Record<string, number>>;
+	readonly errorKind?: CorpusErrorKind;
+	readonly domain?: readonly string[];
 	readonly startedIso?: string;
 }
 
@@ -225,8 +229,7 @@ export async function recordExternalCorpusEntry(params: {
 				typeof record.latencyMs === "number" && Number.isFinite(record.latencyMs) && record.latencyMs >= 0
 					? Math.round(record.latencyMs)
 					: 0;
-			const engine =
-				record.jev.engine ?? (record.jev.model.startsWith("laya-local/") ? "laya-local" : "hosted-jev");
+			const engine = record.jev.engine === "laya-local" ? "laya-local" : "hosted-jev";
 			await params.store.append({
 				t: startedIso,
 				question: record.question,
@@ -265,6 +268,11 @@ export async function recordExternalCorpusEntry(params: {
 			modelLabel: record.jev.model,
 			verdicts: record.jev.verdicts,
 			rawMinConfidence: record.rawMinConfidence,
+			rawConfidences: record.rawConfidences,
+			latencyMs: record.latencyMs,
+			engine: record.jev.engine,
+			errorKind: record.errorKind,
+			domain: record.domain,
 			teacherRunner: params.teacherRunner,
 			teacherRng: params.teacherRng,
 		});
@@ -283,6 +291,11 @@ export async function captureCorpusAndScheduleTeacher(params: {
 	readonly modelLabel: string;
 	readonly verdicts: Readonly<Record<string, readonly [DecisionValue, number | null]>>;
 	readonly rawMinConfidence?: number;
+	readonly rawConfidences?: Readonly<Record<string, number>>;
+	readonly latencyMs?: number;
+	readonly engine?: CorpusEngine;
+	readonly errorKind?: CorpusErrorKind;
+	readonly domain?: readonly string[];
 	readonly teacherRunner?: TeacherModelRunner;
 	readonly teacherRng?: () => number;
 }): Promise<void> {
@@ -295,10 +308,16 @@ export async function captureCorpusAndScheduleTeacher(params: {
 			input: params.input as Record<string, string | boolean>,
 			jev: {
 				model: params.modelLabel,
+				...(params.engine ? { engine: params.engine } : {}),
 				source: params.decision.source,
 				...(params.decision.reason ? { reason: params.decision.reason } : {}),
 				verdicts: params.verdicts,
 			},
+			...(params.rawMinConfidence !== undefined ? { rawMinConfidence: params.rawMinConfidence } : {}),
+			...(params.rawConfidences ? { rawConfidences: params.rawConfidences } : {}),
+			...(params.latencyMs !== undefined ? { latencyMs: params.latencyMs } : {}),
+			...(params.errorKind ? { errorKind: params.errorKind } : {}),
+			...(params.domain ? { domain: params.domain } : {}),
 			teacher: null,
 			outcome: null,
 		});

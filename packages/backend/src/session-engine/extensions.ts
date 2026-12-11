@@ -292,7 +292,6 @@ export function buildSessionExtensionFactories(
 			makeMemoryExtension({
 				store: deps.memory,
 				projectId: canonicalProjectId(cwd),
-				injections: deps.contextInjections,
 				...(mainLayers ? { layers: mainLayers } : {}),
 				...(piCore
 					? {

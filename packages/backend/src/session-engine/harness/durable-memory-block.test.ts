@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { PiCoreEntry, PiCoreLibrary, PiCoreSource } from "../../extensions/pi-core-library";
 import {
+	estimateTokens,
 	loadDurableMemoryBlock,
 	readableLayersFromAccess,
 	renderDurableMemoryBlock,
 } from "./durable-memory-block";
-import { estimateTokens } from "./memory";
 
 const SAMPLE_ENTRIES: { project: PiCoreEntry[]; global: PiCoreEntry[] } = {
 	project: [

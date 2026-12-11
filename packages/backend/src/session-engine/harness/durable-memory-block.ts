@@ -12,7 +12,7 @@ const DURABLE_MEMORY_BUDGET = 2400;
 const HEADER = "# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）";
 
 /** 粗估 token：中日韩一字约 1 token，其余约 4 字符 1 token；宁多估不少估。 */
-function estimateTokens(text: string): number {
+export function estimateTokens(text: string): number {
 	const cjk =
 		text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0;
 	return cjk + Math.ceil((text.length - cjk) / 4);

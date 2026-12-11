@@ -1,4 +1,5 @@
 import type { RecallCandidateItem, RecallOutcomeEvent } from "@gyoungwe/drone-harness";
+import type { CorpusEngine, CorpusErrorKind } from "../decisions/corpus-schema";
 import { doubleScrubText } from "../decisions/corpus-store";
 import { type DecisionQuestionId, isDecisionQuestionId } from "../decisions/questions";
 import type { ExternalDecisionRecord } from "../decisions/teacher-judge";
@@ -16,11 +17,32 @@ const VALID_REASONS = new Set([
 	"http-error",
 	"low-confidence",
 ]);
-
 export const isObj = (v: unknown): v is Record<string, unknown> =>
 	v !== null && typeof v === "object" && !Array.isArray(v);
 export const trimStr = (v: unknown): string | undefined =>
 	typeof v === "string" && v.trim() ? v.trim() : undefined;
+
+function parseErrorKind(value: unknown): CorpusErrorKind | undefined {
+	switch (value) {
+		case "timeout":
+		case "budget_exhausted":
+		case "parse_error":
+		case "model_unavailable":
+		case "aborted":
+		case "unknown":
+			return value;
+		default:
+			return undefined;
+	}
+}
+
+function parseDomains(value: unknown): string[] | undefined {
+	const values = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+	const domains = [...new Set(values.filter((item): item is string => typeof item === "string"))]
+		.filter((item) => /^[a-z0-9][a-z0-9-]{0,63}$/i.test(item))
+		.slice(0, 16);
+	return domains.length > 0 ? domains : undefined;
+}
 
 export function hasBoundVault(binding: unknown): boolean {
 	if (!isObj(binding) || binding.state === "unconfigured" || binding.bound === false) return false;
@@ -54,6 +76,18 @@ export function normalizeVaultCandidates(raw: unknown, limit: number): RecallCan
 		if (!isObj(hit)) continue;
 		const path = trimStr(hit.path);
 		const title = trimStr(hit.title);
+		const scope = hit.scope === "project" || hit.scope === "shared" ? hit.scope : undefined;
+		const matchedScope =
+			hit.matchedScope === "project" || hit.matchedScope === "shared" || hit.matchedScope === "other-project"
+				? hit.matchedScope
+				: undefined;
+		const projectId = trimStr(hit.projectId);
+		const lexicalScore =
+			typeof hit.lexicalScore === "number" && Number.isFinite(hit.lexicalScore)
+				? hit.lexicalScore
+				: undefined;
+		const projectTag = trimStr(hit.projectTag);
+		const projectPath = trimStr(hit.projectPath) || trimStr(hit.projectRoot) || trimStr(hit.cwd);
 		const id = trimStr(hit.id) || path || title;
 		if (!id) continue;
 		const rawSnippet =
@@ -67,6 +101,12 @@ export function normalizeVaultCandidates(raw: unknown, limit: number): RecallCan
 			id: doubleScrubText(id, 120),
 			...(title ? { title: doubleScrubText(title, 120) } : {}),
 			...(path ? { path: doubleScrubText(path, 160) } : {}),
+			...(scope ? { scope } : {}),
+			...(matchedScope ? { matchedScope } : {}),
+			...(projectId ? { projectId: doubleScrubText(projectId, 120) } : {}),
+			...(lexicalScore !== undefined ? { lexicalScore } : {}),
+			...(projectTag ? { projectTag: doubleScrubText(projectTag, 240) } : {}),
+			...(projectPath ? { projectPath: doubleScrubText(projectPath, 500) } : {}),
 			summary: doubleScrubText(rawSnippet, MAX_SNIPPET_CHARS),
 			source: "vault",
 		});
@@ -117,8 +157,8 @@ export function parseCorpusEvent(raw: unknown): ExternalDecisionRecord | undefin
 		typeof raw.latencyMs === "number" && Number.isFinite(raw.latencyMs) && raw.latencyMs >= 0
 			? Math.round(raw.latencyMs)
 			: undefined;
-	const engine =
-		raw.jev.engine === "laya-local" || raw.jev.engine === "hosted-jev"
+	const engine: CorpusEngine =
+		raw.jev.engine === "laya-local" || raw.jev.engine === "hosted-jev" || raw.jev.engine === "rule"
 			? raw.jev.engine
 			: model.startsWith("laya-local/")
 				? "laya-local"
@@ -130,6 +170,8 @@ export function parseCorpusEvent(raw: unknown): ExternalDecisionRecord | undefin
 				),
 			)
 		: undefined;
+	const errorKind = parseErrorKind(raw.errorKind);
+	const domain = parseDomains(raw.domain);
 	return {
 		traceId,
 		question: raw.question,
@@ -144,6 +186,8 @@ export function parseCorpusEvent(raw: unknown): ExternalDecisionRecord | undefin
 		...(latencyMs !== undefined ? { latencyMs } : {}),
 		...(rawMinConfidence !== undefined ? { rawMinConfidence } : {}),
 		...(rawConfidences && Object.keys(rawConfidences).length > 0 ? { rawConfidences } : {}),
+		...(errorKind ? { errorKind } : {}),
+		...(domain && domain.length > 0 ? { domain } : {}),
 	};
 }
 

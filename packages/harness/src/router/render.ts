@@ -11,6 +11,10 @@ export const SKILL_CATALOG_TOKEN_BUDGET = 1200;
 export const SKILL_BRIEF_CHAR_LIMIT = 350;
 const SKILL_DESCRIPTION_LIMIT = 1024;
 
+export function toolNameForProvider(name: string, provider?: string): string {
+	return /(?:^|[-_])acp(?:$|[-_])/iu.test(provider ?? "") ? `pi_${name}` : name;
+}
+
 /**
  * Conservative token estimate: one token per CJK character, four characters per token otherwise.
  * Pi's own chars/4 estimate undercounts Chinese text, which most of these sections are.
@@ -36,12 +40,14 @@ function countByDomain(entries: readonly IndexedEntry[]): Map<string, number> {
 }
 
 /** Level 0: the directory skill's description, which Pi lists in `<available_skills>` every turn. */
-export function directoryDescription(entries: readonly IndexedEntry[]): string {
+export function directoryDescription(entries: readonly IndexedEntry[], provider?: string): string {
 	const counts = countByDomain(entries);
 	const domains = listedDomains(entries)
 		.map((domain) => `${domain.id} ${domain.name}(${counts.get(domain.id) ?? 0})`)
 		.join("; ");
-	const text = `Capability directory by domain; call capability_load({domains:[id]}) to list a domain's skills, tools and MCP. Domains: ${domains}`;
+	const loadTool = toolNameForProvider("capability_load", provider);
+	const searchTool = toolNameForProvider("tool_search", provider);
+	const text = `Capability directory by domain; call ${loadTool}({domains:[id]}) to unlock skills and list deferred tools, then use ${searchTool} to load a tool schema. Domains: ${domains}`;
 	return text.length > SKILL_DESCRIPTION_LIMIT ? text.slice(0, SKILL_DESCRIPTION_LIMIT) : text;
 }
 
@@ -60,8 +66,8 @@ export function directoryBody(entries: readonly IndexedEntry[], indexDir: string
 		"# Capability directory",
 		"",
 		"Skills, tools and MCP servers are grouped into domains. Expand a domain with",
-		'`capability_load({domains: ["<id>"]})`: it lists the domain\'s skills with exact paths and',
-		"activates the domain's tools. Without that tool, read the domain file below directly.",
+		'`capability_load` (ACP: `pi_capability_load`) with `{domains: ["<id>"]}` lists the domain\'s skills with exact paths and deferred tools.',
+		"Use `tool_search` (ACP: `pi_tool_search`) to load a deferred tool schema. Without `capability_load`, read the domain file below directly.",
 		"",
 		"| id | domain | entries | file |",
 		"|---|---|---:|---|",
@@ -121,12 +127,14 @@ function renderLimited(
 	return `${lines.join("\n")}\n`;
 }
 
-export function hintText(domains: readonly DomainDefinition[], expanded: boolean): string {
+export function hintText(domains: readonly DomainDefinition[], expanded: boolean, provider?: string): string {
 	if (domains.length === 0) return "通用问答 · 无需展开专科生信工具域。";
 	const names = domains.map((domain) => `【${domain.name}】(${domain.id})`).join("、");
+	const loadTool = toolNameForProvider("capability_load", provider);
+	const searchTool = toolNameForProvider("tool_search", provider);
 	return expanded
-		? `已展开${names}领域，相关 skill 已列出、工具已启用。`
-		: `这个问题可能属于${names}领域，可用 capability_load 展开。`;
+		? `已解锁${names}领域的相关 skill。切换领域可用 ${loadTool}，工具 schema 保持延迟加载，需要时用 ${searchTool} 按需搜索。`
+		: `这个问题可能属于${names}领域，可用 ${loadTool} 解锁相关 skill 并查看延迟工具，再用 ${searchTool} 按需加载工具 schema。`;
 }
 
 /**
@@ -136,30 +144,38 @@ export function hintText(domains: readonly DomainDefinition[], expanded: boolean
 export function renderUnlockedSelection(
 	selectedSkills: readonly IndexedEntry[],
 	domains: readonly DomainDefinition[],
-	allEntries: readonly IndexedEntry[],
+	deferredTools: readonly { name: string; description: string }[],
+	provider?: string,
 ): string {
-	const domainIds = new Set(domains.map((domain) => domain.id));
-	const domainTools = allEntries.filter(
-		(entry) =>
-			domainIds.has(entry.domain) &&
-			(entry.kind === "tool" || entry.kind === "mcp" || entry.kind === "connector"),
-	);
 	const title = domains.length
 		? domains.map((domain) => `${domain.name} (${domain.id})`).join(", ")
 		: "Matched skills";
+	const searchTool = toolNameForProvider("tool_search", provider);
 	const header = [
 		`# ${title}`,
 		"",
 		"Unlocked top matching skills (exact SKILL.md paths; read directly, do not search):",
+		`Tool schemas remain deferred; use ${searchTool} to load a listed tool when needed.`,
 	];
-	const groups: Array<[string, IndexedEntry[]]> = [
-		["Skills", [...selectedSkills]],
-		["Tools", domainTools.filter((entry) => entry.kind === "tool")],
-		["MCP and connectors", domainTools.filter((entry) => entry.kind === "mcp" || entry.kind === "connector")],
-	];
-	const total = selectedSkills.length + domainTools.length;
-	for (let keep = total; keep >= 0; keep -= 1) {
-		const text = renderLimited(header, groups, keep, total);
+	const skillLines = selectedSkills.map((entry) => `- ${entry.name} — ${entry.brief} — ${entry.path ?? ""}`);
+	const toolLines = deferredTools.map((entry) => {
+		const description = entry.description.replaceAll(/\s+/gu, " ").trim();
+		const brief = description.length > 200 ? `${description.slice(0, 199)}…` : description;
+		return `- ${toolNameForProvider(entry.name, provider)} — ${brief}`;
+	});
+	for (let keep = toolLines.length; keep >= 0; keep -= 1) {
+		const omitted = toolLines.length - keep;
+		const lines = [
+			...header,
+			"",
+			"## Skills",
+			...(skillLines.length ? skillLines : ["- No matching skills found."]),
+			"",
+			"## Deferred tools",
+			...(keep ? toolLines.slice(0, keep) : ["- No deferred tools found for this domain."]),
+			...(omitted ? [`(${omitted} deferred tools omitted; use ${searchTool} to find them.)`] : []),
+		];
+		const text = `${lines.join("\n")}\n`;
 		if (estimateTokens(text) <= DOMAIN_TOKEN_BUDGET) return text;
 	}
 	return `${header.join("\n")}\n`;

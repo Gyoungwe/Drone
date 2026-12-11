@@ -5,161 +5,37 @@ import type {
 	DecisionCorpusExportMode,
 	DecisionCorpusExportResult,
 	DecisionCorpusStats,
-	DecisionFallbackReason,
 } from "@drone/shared";
-import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import { atomicWriteFile } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
 import {
-	DECISION_QUESTIONS,
-	type DecisionQuestionId,
-	type DecisionValue,
-	isDecisionQuestionId,
-} from "./questions";
-import { scrubCommand } from "./scrub";
+	type CorpusEntry,
+	type CorpusEntryV1,
+	type CorpusEntryV2,
+	type CorpusOutcome,
+	type CorpusTeacherJudgment,
+	parseCorpusJsonl,
+	sanitizeCorpusEntry,
+} from "./corpus-schema";
+import { type DecisionQuestionId, isDecisionQuestionId } from "./questions";
+
+export type {
+	CorpusEngine,
+	CorpusEntry,
+	CorpusEntryV1,
+	CorpusEntryV2,
+	CorpusErrorKind,
+	CorpusLicenseTier,
+	CorpusOutcome,
+	CorpusTeacherJudgment,
+	TeacherTrigger,
+} from "./corpus-schema";
+export { doubleScrubText, parseCorpusJsonl, TEACHER_RATIONALE_MAX_CHARS } from "./corpus-schema";
 
 export const CORPUS_DIR_NAME = "decision-corpus";
 const CORPUS_MAX_LINES_PER_QUESTION = 5_000;
-export const TEACHER_RATIONALE_MAX_CHARS = 40;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
-
-export type CorpusLicenseTier = "user-outcome" | "open-weights" | "closed-api";
-export type TeacherTrigger = "gray-zone" | "shadow-10pct";
-
-export interface CorpusTeacherJudgment {
-	readonly model: string;
-	readonly trigger: TeacherTrigger;
-	readonly licenseTier: CorpusLicenseTier;
-	readonly expected: Readonly<Record<string, DecisionValue>>;
-	readonly rationale: string;
-}
-
-export interface CorpusOutcome {
-	readonly licenseTier: "user-outcome";
-	readonly calledKnowledgeSearch?: boolean;
-	readonly calledHarnessRecall?: boolean;
-	readonly calledTemporalRecall?: boolean;
-	readonly citedCandidates?: readonly string[];
-	readonly candidateSlots?: Readonly<Record<string, string>>;
-	readonly userAction?: "accepted" | "edited" | "rejected" | "overridden" | "ignored" | "dismissed" | null;
-	readonly targetRoute?: string;
-	readonly expected?: Readonly<Record<string, DecisionValue>>;
-}
-
-export interface CorpusEntryV1 {
-	readonly v: 1;
-	readonly traceId: string;
-	readonly t: string;
-	readonly question: DecisionQuestionId;
-	readonly input: Readonly<Record<string, string | boolean>>;
-	readonly jev: {
-		readonly model: string;
-		readonly source: "model" | "fallback";
-		readonly reason?: DecisionFallbackReason;
-		readonly verdicts: Readonly<Record<string, readonly [DecisionValue, number | null]>>;
-	};
-	readonly teacher: CorpusTeacherJudgment | null;
-	readonly outcome: CorpusOutcome | null;
-}
-
-/** Double sanitization: passes text through both `decisions/scrub` and `redactRecall`, then cuts to `limit`. */
-export function doubleScrubText(text: string, limit: number): string {
-	const first = redactRecall(text);
-	const second = scrubCommand(first).text;
-	const final = redactRecall(second);
-	return final.slice(0, Math.max(0, limit));
-}
-
-/** Sanitizes input strictly to the question's declared egress whitelist and character limits. */
-function sanitizeCorpusInput(
-	question: DecisionQuestionId,
-	input: Readonly<Record<string, unknown>>,
-): Record<string, string | boolean> {
-	const spec = DECISION_QUESTIONS[question];
-	const clean: Record<string, string | boolean> = {};
-	for (const [field, value] of Object.entries(input)) {
-		const limit = Object.hasOwn(spec.egress, field) ? spec.egress[field] : undefined;
-		if (limit === undefined) continue;
-		if (typeof value === "boolean") {
-			clean[field] = value;
-		} else if (typeof value === "string") {
-			clean[field] = doubleScrubText(value, limit);
-		}
-	}
-	return clean;
-}
-
-const scrubValue = (v: DecisionValue): DecisionValue => (typeof v === "string" ? doubleScrubText(v, 120) : v);
-
-function sanitizeTeacher(teacher: CorpusTeacherJudgment | null): CorpusTeacherJudgment | null {
-	if (!teacher) return null;
-	return {
-		model: doubleScrubText(teacher.model, 120),
-		trigger: teacher.trigger,
-		licenseTier: teacher.licenseTier,
-		expected: Object.fromEntries(Object.entries(teacher.expected).map(([k, v]) => [k, scrubValue(v)])),
-		rationale: doubleScrubText(teacher.rationale, TEACHER_RATIONALE_MAX_CHARS),
-	};
-}
-
-function sanitizeOutcome(outcome: CorpusOutcome | null): CorpusOutcome | null {
-	if (!outcome) return null;
-	const {
-		calledKnowledgeSearch,
-		calledHarnessRecall,
-		calledTemporalRecall,
-		citedCandidates,
-		candidateSlots,
-		userAction,
-		targetRoute,
-		expected,
-	} = outcome;
-	return {
-		licenseTier: "user-outcome",
-		...(calledKnowledgeSearch !== undefined ? { calledKnowledgeSearch } : {}),
-		...(calledHarnessRecall !== undefined ? { calledHarnessRecall } : {}),
-		...(calledTemporalRecall !== undefined ? { calledTemporalRecall } : {}),
-		...(citedCandidates
-			? { citedCandidates: citedCandidates.slice(0, 12).map((item) => doubleScrubText(item, 160)) }
-			: {}),
-		...(candidateSlots
-			? {
-					candidateSlots: Object.fromEntries(
-						Object.entries(candidateSlots)
-							.slice(0, 12)
-							.map(([k, v]) => [doubleScrubText(k, 16), doubleScrubText(v, 160)]),
-					),
-				}
-			: {}),
-		...(userAction !== undefined ? { userAction } : {}),
-		...(targetRoute !== undefined ? { targetRoute: doubleScrubText(targetRoute, 120) } : {}),
-		...(expected
-			? { expected: Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, scrubValue(v)])) }
-			: {}),
-	};
-}
-
-function sanitizeEntry(entry: CorpusEntryV1): CorpusEntryV1 {
-	const verdicts = Object.fromEntries(
-		Object.entries(entry.jev.verdicts).map(([k, [v, conf]]) => [k, [scrubValue(v), conf] as const]),
-	);
-	return {
-		v: 1,
-		traceId: doubleScrubText(entry.traceId, 80),
-		t: doubleScrubText(entry.t, 40),
-		question: entry.question,
-		input: sanitizeCorpusInput(entry.question, entry.input),
-		jev: {
-			model: doubleScrubText(entry.jev.model, 120),
-			source: entry.jev.source,
-			...(entry.jev.reason ? { reason: entry.jev.reason } : {}),
-			verdicts,
-		},
-		teacher: sanitizeTeacher(entry.teacher),
-		outcome: sanitizeOutcome(entry.outcome),
-	};
-}
 
 function assertQuestionId(question: string): DecisionQuestionId {
 	if (!isDecisionQuestionId(question)) throw new Error(`Invalid decision question id: ${question}`);
@@ -176,23 +52,6 @@ async function writeSecureFile(filePath: string, content: string, secureDir: boo
 	await atomicWriteFile(filePath, content, { mode: FILE_MODE, mkdir: !secureDir });
 }
 
-export function parseCorpusJsonl(raw: string): CorpusEntryV1[] {
-	const entries: CorpusEntryV1[] = [];
-	for (const line of raw.split("\n")) {
-		const trimmed = line.trim();
-		if (!trimmed) continue;
-		try {
-			const parsed = JSON.parse(trimmed) as Partial<CorpusEntryV1>;
-			if (parsed.v === 1 && typeof parsed.question === "string" && isDecisionQuestionId(parsed.question)) {
-				entries.push(parsed as CorpusEntryV1);
-			}
-		} catch {
-			// Skip malformed trailing/corrupt line rather than losing the whole corpus file.
-		}
-	}
-	return entries;
-}
-
 async function readQuestionRaw(filePath: string): Promise<string> {
 	try {
 		return await readFile(filePath, "utf8");
@@ -202,24 +61,24 @@ async function readQuestionRaw(filePath: string): Promise<string> {
 	}
 }
 
-async function readQuestionEntries(filePath: string): Promise<CorpusEntryV1[]> {
+async function readQuestionEntries(filePath: string): Promise<CorpusEntry[]> {
 	return parseCorpusJsonl(await readQuestionRaw(filePath));
 }
 
 async function writeQuestionEntries(
 	filePath: string,
-	entries: readonly CorpusEntryV1[],
+	entries: readonly CorpusEntry[],
 	maxLines = CORPUS_MAX_LINES_PER_QUESTION,
 ): Promise<void> {
-	const bounded = entries.slice(-maxLines);
+	const bounded = entries.slice(-maxLines).map(sanitizeCorpusEntry);
 	const body = bounded.length > 0 ? `${bounded.map((e) => JSON.stringify(e)).join("\n")}\n` : "";
 	await writeSecureFile(filePath, body, true);
 }
 
-const hasUntrustedTeacher = (entry: CorpusEntryV1): boolean =>
+const hasUntrustedTeacher = (entry: CorpusEntry): boolean =>
 	entry.teacher !== null && entry.teacher.licenseTier !== "open-weights";
 
-function filterCleanOpenEntries(entries: readonly CorpusEntryV1[]): CorpusEntryV1[] {
+function filterCleanOpenEntries(entries: readonly CorpusEntry[]): CorpusEntry[] {
 	return entries
 		.filter((entry) => !hasUntrustedTeacher(entry) || entry.outcome !== null)
 		.map((entry) => (hasUntrustedTeacher(entry) ? { ...entry, teacher: null } : entry));
@@ -228,19 +87,19 @@ function filterCleanOpenEntries(entries: readonly CorpusEntryV1[]): CorpusEntryV
 export interface DecisionCorpusStore {
 	corpusDir(): string;
 	filePathFor(question: DecisionQuestionId): string;
-	append(entry: CorpusEntryV1): Promise<CorpusEntryV1>;
+	append(entry: CorpusEntryV1): Promise<CorpusEntryV2>;
 	patchByTraceId(
 		question: DecisionQuestionId,
 		traceId: string,
 		patch: { teacher?: CorpusTeacherJudgment; outcome?: CorpusOutcome },
 	): Promise<boolean>;
-	readQuestion(question: DecisionQuestionId): Promise<CorpusEntryV1[]>;
+	readQuestion(question: DecisionQuestionId): Promise<CorpusEntry[]>;
 	getStats(): Promise<DecisionCorpusStats>;
 	exportToFile(mode: DecisionCorpusExportMode, destPath: string): Promise<DecisionCorpusExportResult>;
 	clear(): Promise<DecisionCorpusClearResult>;
 }
 
-async function readAllCorpusEntries(dir: string): Promise<{ entries: CorpusEntryV1[]; files: string[] }> {
+async function readAllCorpusEntries(dir: string): Promise<{ entries: CorpusEntry[]; files: string[] }> {
 	let names: string[];
 	try {
 		names = (await readdir(dir))
@@ -250,7 +109,7 @@ async function readAllCorpusEntries(dir: string): Promise<{ entries: CorpusEntry
 		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { entries: [], files: [] };
 		throw error;
 	}
-	const entries: CorpusEntryV1[] = [];
+	const entries: CorpusEntry[] = [];
 	const files: string[] = [];
 	for (const name of names) {
 		const full = join(dir, name);
@@ -260,7 +119,7 @@ async function readAllCorpusEntries(dir: string): Promise<{ entries: CorpusEntry
 	return { entries, files };
 }
 
-function summarizeCorpusStats(entries: readonly CorpusEntryV1[]): DecisionCorpusStats {
+function summarizeCorpusStats(entries: readonly CorpusEntry[]): DecisionCorpusStats {
 	const byQuestion: Record<string, number> = {};
 	let withTeacher = 0;
 	let withOutcome = 0;
@@ -277,10 +136,10 @@ async function appendEntryToFile(
 	entry: CorpusEntryV1,
 	maxLines: number,
 	lineCounts: Map<string, number>,
-): Promise<CorpusEntryV1> {
-	const clean = sanitizeEntry(entry);
+): Promise<CorpusEntryV2> {
+	const clean = sanitizeCorpusEntry(entry);
 	const cached = lineCounts.get(file);
-	let existing: CorpusEntryV1[] | undefined;
+	let existing: CorpusEntry[] | undefined;
 	let needsLeadingNewline = false;
 	let current = cached;
 	if (current === undefined) {
@@ -317,13 +176,15 @@ async function patchEntryInFile(
 	if (!target) return false;
 	const mergedOutcome =
 		patch.outcome !== undefined
-			? sanitizeOutcome(target.outcome ? { ...target.outcome, ...patch.outcome } : patch.outcome)
+			? target.outcome
+				? { ...target.outcome, ...patch.outcome }
+				: patch.outcome
 			: target.outcome;
-	existing[idx] = {
+	existing[idx] = sanitizeCorpusEntry({
 		...target,
-		...(patch.teacher !== undefined ? { teacher: sanitizeTeacher(patch.teacher) } : {}),
+		...(patch.teacher !== undefined ? { teacher: patch.teacher } : {}),
 		outcome: mergedOutcome,
-	};
+	});
 	await writeQuestionEntries(file, existing, maxLines);
 	lineCounts.set(file, Math.min(existing.length, maxLines));
 	return true;
@@ -383,7 +244,10 @@ export function createDecisionCorpusStore(
 			lock.onAll(async () => {
 				const { entries } = await readAllCorpusEntries(corpusDir());
 				const selected = mode === "clean-open" ? filterCleanOpenEntries(entries) : entries;
-				const body = selected.length > 0 ? `${selected.map((e) => JSON.stringify(e)).join("\n")}\n` : "";
+				const body =
+					selected.length > 0
+						? `${selected.map((entry) => JSON.stringify(sanitizeCorpusEntry(entry))).join("\n")}\n`
+						: "";
 				await writeSecureFile(destPath, body, false);
 				return { canceled: false, path: destPath, count: selected.length, mode };
 			}),

@@ -11,6 +11,7 @@ export const PROJECT_STAGE_MAX = 32;
 export const PROJECT_BOT_IDS_MAX = 20;
 export const PROJECT_GOAL_MAX = 600;
 export const PROJECT_ITEMS_MAX = 50;
+export const PROJECT_ALIASES_MAX = 10;
 export const PROJECT_ITEM_TITLE_MAX = 160;
 export const PROJECT_ITEM_DONE_MEANS_MAX = 300;
 export const PROJECT_ITEM_NOTES_MAX = 500;
@@ -57,6 +58,9 @@ export const ProjectMetaSchema = Type.Object(
 			Type.Array(BotIdSchema, { minItems: 1, maxItems: PROJECT_BOT_IDS_MAX, uniqueItems: true }),
 		),
 		goal: Type.Optional(GoalSchema),
+		aliases: Type.Optional(
+			Type.Array(CwdSchema, { minItems: 1, maxItems: PROJECT_ALIASES_MAX, uniqueItems: true }),
+		),
 		items: Type.Optional(Type.Array(ProjectSpaceItemSchema, { minItems: 1, maxItems: PROJECT_ITEMS_MAX })),
 	},
 	{ additionalProperties: false },
@@ -71,6 +75,7 @@ export const ProjectMetaPatchSchema = Type.Object(
 		defaultHost: Type.Optional(Type.Union([Type.Literal(""), HostIdSchema])),
 		botIds: Type.Optional(Type.Array(BotIdSchema, { maxItems: PROJECT_BOT_IDS_MAX })),
 		goal: Type.Optional(Type.String({ maxLength: PROJECT_GOAL_MAX })),
+		aliases: Type.Optional(Type.Array(CwdSchema, { maxItems: PROJECT_ALIASES_MAX })),
 		items: Type.Optional(Type.Array(ProjectSpaceItemSchema, { maxItems: PROJECT_ITEMS_MAX })),
 	},
 	{ additionalProperties: false },
