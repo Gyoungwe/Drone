@@ -198,7 +198,7 @@ describe("T860: licenseTier, teacher triggers, outcome backfill & clean-open exp
 });
 
 describe("T860: async teacher judge, outcome backfill & clean-open export", () => {
-	it("runs async teacher judge, backfills outcomes by traceId, exports clean-open, and calibrates JSONL", async () => {
+	it("runs async teacher judge, backfills outcomes by traceId, and excludes hashed private inputs from calibration", async () => {
 		let callIdx = 0;
 		const service = await startFakeDecisionService(() => {
 			callIdx += 1;
@@ -269,9 +269,11 @@ describe("T860: async teacher judge, outcome backfill & clean-open export", () =
 		expect(cleanEntries.map((e) => e.traceId)).toEqual([d1.traceId, d3.traceId]);
 		expect(cleanEntries.some((e) => e.teacher?.licenseTier === "closed-api")).toBe(false);
 
-		const calReport = await runCalibration(point, parseCalibrationFile(readFileSync(cleanOut, "utf8")), 1.0);
-		expect(calReport).toMatchObject({ passed: true, correct: 2 });
-		expect((await point.clearCorpus()).cleared).toBe(5);
+		const calibrationSamples = parseCalibrationFile(readFileSync(cleanOut, "utf8"));
+		expect(calibrationSamples).toEqual([]);
+		const calReport = await runCalibration(point, calibrationSamples, 1.0);
+		expect(calReport).toMatchObject({ passed: false, total: 0, correct: 0 });
+		expect((await point.clearCorpus()).cleared).toBe(3);
 		expect((await point.getCorpusStats()).total).toBe(0);
 	});
 });

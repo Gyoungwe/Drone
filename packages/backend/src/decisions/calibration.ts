@@ -1,4 +1,4 @@
-import type { CorpusEntryV1 } from "./corpus-store";
+import type { CorpusEntryV1, CorpusEntryV2 } from "./corpus-store";
 import type { DecisionPoint } from "./decision-point";
 import {
 	type DecisionQuestionId,
@@ -64,7 +64,9 @@ function parseRerankCandidateIds(candidatesText: unknown): Record<string, string
 	return map;
 }
 
-function deriveRecallGateExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
+function deriveRecallGateExpected(
+	entry: CorpusEntryV1 | CorpusEntryV2,
+): Record<string, DecisionValue> | undefined {
 	if (!entry.outcome) return undefined;
 	const derived: Record<string, DecisionValue> = {};
 	if (typeof entry.outcome.calledKnowledgeSearch === "boolean") {
@@ -86,7 +88,9 @@ function isValidRerankSlot(slot: string): boolean {
 	return Number.isInteger(idx) && idx >= 0 && idx < RECALL_RERANK_MAX_CANDIDATES;
 }
 
-function deriveRecallRerankExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
+function deriveRecallRerankExpected(
+	entry: CorpusEntryV1 | CorpusEntryV2,
+): Record<string, DecisionValue> | undefined {
 	if (!entry.outcome || !Array.isArray(entry.outcome.citedCandidates)) return undefined;
 	const parsedIds = parseRerankCandidateIds(entry.input.candidates);
 	const slotMap = entry.outcome.candidateSlots ?? {};
@@ -107,7 +111,9 @@ function deriveRecallRerankExpected(entry: CorpusEntryV1): Record<string, Decisi
 	return Object.keys(derived).length > 0 ? derived : undefined;
 }
 
-function deriveMemoryWriteExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
+function deriveMemoryWriteExpected(
+	entry: CorpusEntryV1 | CorpusEntryV2,
+): Record<string, DecisionValue> | undefined {
 	const action = entry.outcome?.userAction;
 	if (!action) return undefined;
 	const wm = entry.jev?.verdicts?.worthMemory?.[0];
@@ -138,7 +144,9 @@ function isValidDispatchRoute(route: unknown): route is string {
 	return typeof route === "string" && (route === NO_DISPATCH || Object.hasOwn(DISPATCH_ROUTES, route));
 }
 
-function deriveBotDispatchExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
+function deriveBotDispatchExpected(
+	entry: CorpusEntryV1 | CorpusEntryV2,
+): Record<string, DecisionValue> | undefined {
 	const action = entry.outcome?.userAction;
 	if (!action) return undefined;
 	const rawRoute = entry.jev?.verdicts?.route?.[0];
@@ -158,7 +166,9 @@ function deriveBotDispatchExpected(entry: CorpusEntryV1): Record<string, Decisio
 	return undefined;
 }
 
-function deriveExpectedFromCorpus(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
+function deriveExpectedFromCorpus(
+	entry: CorpusEntryV1 | CorpusEntryV2,
+): Record<string, DecisionValue> | undefined {
 	if (entry.outcome?.expected && Object.keys(entry.outcome.expected).length > 0) {
 		return { ...entry.outcome.expected };
 	}
@@ -179,6 +189,10 @@ function deriveExpectedFromCorpus(entry: CorpusEntryV1): Record<string, Decision
 	}
 }
 
+function hasHashedInput(input: Readonly<Record<string, unknown>>): boolean {
+	return Object.values(input).some((value) => typeof value === "string" && /^[a-f\d]{64}$/iu.test(value));
+}
+
 /**
  * Parses either a JSON array of `CalibrationSample` or a `v: 1` decision corpus JSONL file.
  * Unlabeled corpus lines (without teacher or outcome labels) are skipped; unknown questions throw.
@@ -195,14 +209,15 @@ export function parseCalibrationFile(rawText: string): CalibrationSample[] {
 		const text = line.trim();
 		if (!text) continue;
 		const parsed = JSON.parse(text) as Record<string, unknown>;
-		if (parsed.v === 1) {
+		if (parsed.v === 1 || parsed.v === 2) {
 			if (typeof parsed.question !== "string" || !isDecisionQuestionId(parsed.question)) {
 				throw new Error(`Corpus line ${index} has an unknown question`);
 			}
 			if (typeof parsed.input !== "object" || parsed.input === null) {
 				throw new Error(`Corpus line ${index} has no input`);
 			}
-			const expected = deriveExpectedFromCorpus(parsed as unknown as CorpusEntryV1);
+			if (parsed.v === 2 && hasHashedInput(parsed.input as Record<string, unknown>)) continue;
+			const expected = deriveExpectedFromCorpus(parsed as unknown as CorpusEntryV1 | CorpusEntryV2);
 			if (!expected) continue;
 			samples.push({
 				question: parsed.question,

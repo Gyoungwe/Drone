@@ -1,7 +1,6 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { type SummaryCompletion, summaryCompleter } from "../briefs/service.ts";
 import type { ModelRef, ModelSettings } from "../models/settings.ts";
-import { extractMemoryProposalDraft } from "./recall-telemetry.ts";
 import { doubleScrubRecall } from "./recall-types.ts";
 
 export const MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS = 20_000;
@@ -199,17 +198,16 @@ async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promis
 
 /**
  * Distills a memory proposal into a structured standalone note.
- * Resolution order: explicit override → Settings › summary → active session model (excluding tiny/boolean classifiers) → extractMemoryProposalDraft.
+ * Resolution order: explicit override → Settings › summary → active session model (excluding tiny/boolean classifiers).
  */
 export async function summarizeMemoryProposal(
 	registry: ModelRegistry | undefined,
 	settings: ModelSettings,
 	input: SummarizeMemoryProposalInput,
 	options?: SummarizeMemoryProposalOptions,
-): Promise<MemoryProposalDraft> {
-	const fallback = () => extractMemoryProposalDraft(input.userPrompt, input.assistantSummary);
+): Promise<MemoryProposalDraft | undefined> {
 	const completers = resolveCandidateCompleters(registry, settings, options);
-	if (completers.length === 0) return fallback();
+	if (completers.length === 0) return undefined;
 	const timeoutMs = options?.timeoutMs ?? MEMORY_PROPOSAL_SUMMARY_TIMEOUT_MS;
 	const userPrompt = buildUserPrompt(input);
 	for (const complete of completers) {
@@ -221,8 +219,8 @@ export async function summarizeMemoryProposal(
 			const parsed = raw ? parseMemoryProposalSummary(raw) : null;
 			if (parsed) return parsed;
 		} catch {
-			// Try next candidate model or fall back cleanly.
+			// Try the next eligible summary model; no raw-text draft is generated on failure.
 		}
 	}
-	return fallback();
+	return undefined;
 }

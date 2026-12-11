@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { IndexedEntry } from "./classify.ts";
 import { DOMAIN_IDS } from "./domains.ts";
+import { tokenize } from "./lexical.ts";
 
 /** Custom entry recording expanded domains and unlocked skills on the session branch (`pi.appendEntry`, never in context). */
 export const EXPANDED_ENTRY = "drone-capability-expanded";
@@ -14,7 +15,7 @@ export interface ExpandedRecord {
 	action?: ExpandAction;
 	domains: string[];
 	skills?: string[];
-	via: "capability_load" | "named";
+	via: "auto" | "capability_load" | "named";
 	activated: string[];
 }
 
@@ -36,26 +37,6 @@ function clampMaxSkills(maxSkills: number | undefined): number {
 	return Math.min(MAX_UNLOCKED_SKILLS_PER_LOAD, Math.max(1, Math.floor(maxSkills)));
 }
 
-function tokenize(text: string): string[] {
-	const lower = text.toLowerCase();
-	const tokens: string[] = [];
-	for (const match of lower.matchAll(/[a-z0-9][a-z0-9_-]*/gu)) {
-		const word = match[0];
-		tokens.push(word);
-		if (word.includes("-") || word.includes("_")) {
-			for (const part of word.split(/[-_]+/u)) if (part.length >= 2) tokens.push(part);
-		}
-	}
-	const cjk = lower.match(/[\u4e00-\u9fff]+/gu) ?? [];
-	for (const seq of cjk) {
-		for (let i = 0; i < seq.length; i += 1) {
-			tokens.push(seq[i] ?? "");
-			if (i + 1 < seq.length) tokens.push(seq.slice(i, i + 2));
-		}
-	}
-	return tokens.filter(Boolean);
-}
-
 function termCounts(tokens: readonly string[]): Map<string, number> {
 	const counts = new Map<string, number>();
 	for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
@@ -66,7 +47,7 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
  * Rank candidate skills by BM25-weighted term relevance over name, description/brief and domain,
  * returning at most `clampMaxSkills(maxSkills)` (hard cap 3) skills.
  */
-function rankSkills(
+export function rankSkills(
 	entries: readonly IndexedEntry[],
 	options: { domains?: readonly string[]; query?: string; maxSkills?: number },
 ): IndexedEntry[] {
@@ -224,10 +205,7 @@ function inferQueryDomains(
 	return [...inferred];
 }
 
-/**
- * Activates the domains' tools and unlocks at most Top 2-3 matching skills (hard cap 3) on the branch.
- * Permission checks stay in `tool_call`; activation only makes a tool visible.
- */
+/** Unlocks at most Top 2-3 matching skills (hard cap 3) on the branch; tools stay deferred. */
 export function expandDomains(
 	pi: ExtensionAPI,
 	entries: readonly IndexedEntry[],
@@ -248,20 +226,6 @@ export function expandDomains(
 			wanted.add(domain);
 		}
 	}
-	const active = pi.getActiveTools();
-	const tools = wanted.size
-		? entries
-				.filter((entry) => wanted.has(entry.domain) && entry.kind !== "skill")
-				.flatMap((entry) => entry.tools)
-		: [];
-	const known = new Set(
-		pi
-			.getAllTools()
-			.filter((tool) => tool.exposure !== "hidden")
-			.map((tool) => tool.name),
-	);
-	const activated = [...new Set(tools)].filter((name) => known.has(name) && !active.includes(name));
-	if (activated.length) pi.setActiveTools([...active, ...activated]);
 	const selectedSkills = options.explicitSkills?.length
 		? [...new Set(options.explicitSkills)]
 		: rankedSkills.map((entry) => entry.name);
@@ -271,7 +235,7 @@ export function expandDomains(
 		domains: [...wanted],
 		skills: selectedSkills,
 		via,
-		activated,
+		activated: [],
 	};
 	pi.appendEntry(EXPANDED_ENTRY, record);
 	return record;

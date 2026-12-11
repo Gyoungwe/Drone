@@ -191,8 +191,8 @@ describe("Main bot skillsOverride & bundled baseExtensions revert", () => {
 			{ bots: runtime, projectTrusted: () => false },
 			agentDir,
 		);
-		expect(mainOverride).toBeTypeOf("function");
-		const filtered = mainOverride?.({
+		expect(mainOverride?.excludedSkillNames).toEqual(["generic-helper"]);
+		const filtered = mainOverride?.apply({
 			skills: [{ name: "main-delegate" }, { name: "scanpy-single-cell" }, { name: "generic-helper" }],
 			diagnostics: [],
 		} as unknown as LoadSkillsResult);

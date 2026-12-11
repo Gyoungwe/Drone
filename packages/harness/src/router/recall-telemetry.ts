@@ -5,16 +5,27 @@ import { isTemporalRecallTool } from "./recall-corpus-bridge.ts";
 import {
 	boolQuestion,
 	doubleScrubRecall,
+	MEMORY_PROPOSAL_SKIP_ENTRY,
+	type MemoryProposalSkipReason,
 	type PreTurnRecallResult,
 	RECALL_INJECT_MAX_CHARS,
 	type RecallCandidateItem,
 	type RecallDecisionEngine,
+	type RecallErrorKind,
 	type RecallGateSummary,
+	type RecallMemoryStats,
 	type RecallRerankSummary,
 } from "./recall-types.ts";
 
 /** Custom entry type consumed by host `harness-entry-bridge` and renderer `ProcessBlock`. */
 export const CONTEXT_RECALL_ENTRY_TYPE = "drone-context-recall";
+
+export function appendMemoryProposalSkip(
+	pi: { appendEntry(type: string, data: Record<string, unknown>): void },
+	reason: MemoryProposalSkipReason,
+): void {
+	pi.appendEntry(MEMORY_PROPOSAL_SKIP_ENTRY, { v: 1, reason });
+}
 
 export function resolveDecisionEngine(settings: ModelSettings): RecallDecisionEngine {
 	return settings.jev?.provider === "laya-local" ? "laya-local" : "hosted-jev";
@@ -22,7 +33,14 @@ export function resolveDecisionEngine(settings: ModelSettings): RecallDecisionEn
 
 export function buildGateSummary(
 	verdicts: Readonly<Record<string, { value: boolean; confidence: number }>> | undefined,
-	lowConf: boolean,
+	decisions: {
+		needVault: boolean;
+		needSessionRecall: boolean;
+		needTemporal: boolean;
+		uncertain: readonly string[];
+	},
+	errorKind?: RecallErrorKind,
+	latencyMs?: number,
 ): RecallGateSummary {
 	const confidences = verdicts
 		? {
@@ -31,30 +49,33 @@ export function buildGateSummary(
 				...(verdicts.needTemporal ? { needTemporal: verdicts.needTemporal.confidence } : {}),
 			}
 		: undefined;
-	if (!verdicts) {
-		return { needVault: false, needSessionRecall: false, needTemporal: false, fallbackReason: "error" };
-	}
 	return {
-		needVault: lowConf ? false : verdicts.needVault?.value === true,
-		needSessionRecall: lowConf ? false : verdicts.needSessionRecall?.value === true,
-		needTemporal: lowConf ? false : verdicts.needTemporal?.value === true,
+		needVault: decisions.needVault,
+		needSessionRecall: decisions.needSessionRecall,
+		needTemporal: decisions.needTemporal,
 		...(confidences && Object.keys(confidences).length > 0 ? { confidences } : {}),
-		...(lowConf ? { fallbackReason: "low-confidence" } : {}),
+		...(decisions.uncertain.length > 0 ? { fallbackReason: decisions.uncertain.join(",") } : {}),
+		...(errorKind ? { errorKind } : {}),
+		...(latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(latencyMs)) } : {}),
 	};
 }
 
 export function buildRerankSummary(params: {
 	readonly totalCandidates: number;
 	readonly keptTitles: readonly string[];
-	readonly topScore?: number;
+	readonly modelConfidence?: number;
 	readonly fallbackReason?: string;
+	readonly errorKind?: RecallErrorKind;
+	readonly latencyMs?: number;
 }): RecallRerankSummary {
 	return {
 		totalCandidates: params.totalCandidates,
 		keptCount: params.keptTitles.length,
-		...(params.topScore !== undefined ? { topScore: params.topScore } : {}),
+		...(params.modelConfidence !== undefined ? { modelConfidence: params.modelConfidence } : {}),
 		...(params.keptTitles.length > 0 ? { titles: params.keptTitles } : {}),
 		...(params.fallbackReason ? { fallbackReason: params.fallbackReason } : {}),
+		...(params.errorKind ? { errorKind: params.errorKind } : {}),
+		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
 	};
 }
 
@@ -70,14 +91,28 @@ export function buildContextRecallEntry(
 			path: doubleScrubRecall(item.path ?? item.id, 240),
 			title: doubleScrubRecall(item.title ?? item.path ?? item.id, 160),
 		}));
-	const memoryItems = injected.filter((item) => item.source !== "vault");
+	const memoryItems = injected.filter(
+		(item) => item.source === "memory" || item.source === "session" || item.source === "temporal",
+	);
 	const memoryTitles = memoryItems
 		.map((item) => doubleScrubRecall(item.title ?? item.summary, 160))
 		.filter(Boolean);
+	const stats: RecallMemoryStats = recall.memoryStats ?? {};
+	const observationCount =
+		stats.observationCount ??
+		(memoryItems.some((item) => item.source === "memory")
+			? memoryItems.filter((item) => item.source === "memory").length
+			: undefined);
+	const knowledgeCount =
+		stats.knowledgeCount !== undefined
+			? stats.knowledgeCount
+			: vaultItems.length > 0
+				? vaultItems.length
+				: undefined;
 	return {
-		durableCount: 0,
-		observationCount: memoryItems.length,
-		knowledgeCount: vaultItems.length,
+		...(stats.durableCount !== undefined ? { durableCount: stats.durableCount } : {}),
+		...(observationCount !== undefined ? { observationCount } : {}),
+		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 		memoryTitles,
 		knowledgeItems: vaultItems,
 		...(recall.engine ? { engine: recall.engine } : {}),
@@ -135,20 +170,15 @@ function extractStructuredBullets(raw: string, maxItems: number): string[] {
 
 /** Extracts a clean, secret-scrubbed title and structured content preview for a memory-write-gate proposal. */
 export function extractMemoryProposalDraft(
-	userPrompt: string,
+	_userPrompt: string,
 	assistantSummary: string,
 ): { readonly suggestedTitle?: string; readonly suggestedContent?: string } {
-	const userClean = doubleScrubRecall(cleanProposalLine(userPrompt), 400);
 	const assistantClean = doubleScrubRecall(cleanProposalLine(assistantSummary), 1_000);
-	const primary = userClean || assistantClean;
-	if (!primary) return {};
-	const firstSentence = primary.match(/^(.+?[。！？.!?\n])(?:\s|$)/)?.[1] ?? primary;
+	if (!assistantClean) return {};
+	const firstSentence = assistantClean.match(/^(.+?[。！？.!?\n])(?:\s|$)/)?.[1] ?? assistantClean;
 	const suggestedTitle =
 		firstSentence.length > 80 ? `${firstSentence.slice(0, 79).trimEnd()}…` : firstSentence.trim();
-	const bullets = [
-		...extractStructuredBullets(assistantSummary, 5),
-		...(userClean && userClean !== assistantClean ? extractStructuredBullets(userPrompt, 2) : []),
-	];
+	const bullets = extractStructuredBullets(assistantSummary, 5);
 	const deduped: string[] = [];
 	const seen = new Set<string>();
 	for (const bullet of bullets) {
@@ -158,12 +188,7 @@ export function extractMemoryProposalDraft(
 		deduped.push(bullet);
 		if (deduped.length >= 6) break;
 	}
-	const combined =
-		deduped.length > 0
-			? deduped.join("\n")
-			: userClean && assistantClean && assistantClean !== userClean
-				? `${userClean}\n\n${assistantClean}`
-				: primary;
+	const combined = deduped.length > 0 ? deduped.join("\n") : assistantClean;
 	const suggestedContent =
 		combined.length > 1_200 ? `${combined.slice(0, 1_199).trimEnd()}…` : combined.trim();
 	return {

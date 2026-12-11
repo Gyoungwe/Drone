@@ -1,10 +1,12 @@
 import type { IndexedEntry } from "./classify.ts";
-import { DOMAINS } from "./domains.ts";
+import { DOMAINS, isMetaConversation } from "./domains.ts";
 
 export interface RuleHint {
 	domains: string[];
 	/** 0.9 for a strong topic or a named skill, 0.5 for broad context words only. */
 	confidence: number;
+	strength: "strong" | "weak" | "meta";
+	category?: "meta-conversation";
 }
 
 const MAX_HINT_DOMAINS = 2;
@@ -16,9 +18,14 @@ const MIN_BARE_NAME = 5;
 /** D4 rule layer: strong topic hits first, then broad words; at most two domains. */
 export function ruleHint(prompt: string): RuleHint | undefined {
 	const strong = DOMAINS.filter((domain) => domain.strong.test(prompt)).map((domain) => domain.id);
-	if (strong.length) return { domains: strong.slice(0, MAX_HINT_DOMAINS), confidence: STRONG };
+	if (strong.length)
+		return { domains: strong.slice(0, MAX_HINT_DOMAINS), confidence: STRONG, strength: "strong" };
+	if (isMetaConversation(prompt))
+		return { domains: [], confidence: 0.95, strength: "meta", category: "meta-conversation" };
 	const weak = DOMAINS.filter((domain) => domain.weak?.test(prompt)).map((domain) => domain.id);
-	return weak.length ? { domains: weak.slice(0, MAX_HINT_DOMAINS), confidence: WEAK } : undefined;
+	return weak.length
+		? { domains: weak.slice(0, MAX_HINT_DOMAINS), confidence: WEAK, strength: "weak" }
+		: undefined;
 }
 
 function escapeRegExp(text: string): string {

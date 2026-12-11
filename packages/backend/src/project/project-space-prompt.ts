@@ -1,6 +1,7 @@
+import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { ProjectMeta, ProjectSpaceItem } from "@drone/shared";
 import { dailyWorkspaceDir } from "../memory/placement";
 import { getAgentDir, type InlineExtension } from "../session-engine/sdk";
@@ -96,28 +97,59 @@ export interface LoadProjectSpaceContextOptions {
 	agentDir?: string;
 }
 
+async function loadRegisteredProjectMeta(
+	cwd: string,
+	options: LoadProjectSpaceContextOptions = {},
+): Promise<ProjectMeta | undefined> {
+	const root = projectRoot(cwd);
+	const home = canonical(options.home ?? homedir());
+	const daily = canonical(options.dailyDir ?? dailyWorkspaceDir());
+	if (protectedRootReason(root, home, daily)) return undefined;
+	if (!(options.isTrusted?.(root) ?? false)) return undefined;
+	const registered = options.isRegistered
+		? await options.isRegistered(root)
+		: await isInRosterFile(root, options.agentDir ?? getAgentDir());
+	if (!registered) return undefined;
+	assertProjectSpaceContained(root);
+	const path = join(root, ".pi", PROJECT_SPACE_FILE);
+	return pickProjectSpaceMeta(parseProjectSpaceFile(path, await readFile(path, "utf8")));
+}
+
 /** 仅对已信任且已登记的项目根读取 `.pi/project-space.json`；日常空间/未信任/异常静默返回 undefined。 */
 export async function loadProjectSpaceContext(
 	cwd: string,
 	options: LoadProjectSpaceContextOptions = {},
 ): Promise<string | undefined> {
 	try {
-		const root = projectRoot(cwd);
-		const home = canonical(options.home ?? homedir());
-		const daily = canonical(options.dailyDir ?? dailyWorkspaceDir());
-		if (protectedRootReason(root, home, daily)) return undefined;
-		if (!(options.isTrusted?.(root) ?? false)) return undefined;
-		const registered = options.isRegistered
-			? await options.isRegistered(root)
-			: await isInRosterFile(root, options.agentDir ?? getAgentDir());
-		if (!registered) return undefined;
-		assertProjectSpaceContained(root);
-		const path = join(root, ".pi", PROJECT_SPACE_FILE);
-		const raw = await readFile(path, "utf8");
-		const meta = pickProjectSpaceMeta(parseProjectSpaceFile(path, raw));
-		return formatProjectSpaceContext(meta);
+		const meta = await loadRegisteredProjectMeta(cwd, options);
+		return meta ? formatProjectSpaceContext(meta) : undefined;
 	} catch {
 		return undefined;
+	}
+}
+
+/** Returns only explicitly registered, existing alias directories for a trusted project. */
+export async function loadProjectSpaceAliases(
+	cwd: string,
+	options: LoadProjectSpaceContextOptions = {},
+): Promise<string[]> {
+	try {
+		const root = projectRoot(cwd);
+		const meta = await loadRegisteredProjectMeta(root, options);
+		if (!meta) return [];
+		const aliases = new Set<string>();
+		for (const alias of meta.aliases ?? []) {
+			if (!isAbsolute(alias) || alias.split(/[\\/]/u).includes("..")) continue;
+			try {
+				const resolved = realpathSync(alias);
+				if (statSync(resolved).isDirectory() && resolved !== root) aliases.add(resolved);
+			} catch {
+				// Missing or unreadable aliases stay opt-in but are not searchable until they exist.
+			}
+		}
+		return [...aliases];
+	} catch {
+		return [];
 	}
 }
 

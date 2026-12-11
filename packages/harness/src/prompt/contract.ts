@@ -51,6 +51,10 @@ export interface HarnessContractFingerprint {
 	model: string;
 	system: string;
 	tools: string[];
+	activeToolCount?: number;
+	activeToolsHash?: string;
+	activeToolNames?: string[];
+	deferredToolCount?: number;
 	capabilities: string[];
 	skills: string[];
 	fingerprint: string;
@@ -254,6 +258,7 @@ export function contractFingerprint(input: Omit<HarnessContractFingerprint, "fin
 		model: input.model,
 		system: input.system,
 		tools: [...input.tools].sort(),
+		...(input.activeToolsHash ? { activeToolsHash: input.activeToolsHash } : {}),
 		capabilities: [...input.capabilities].sort(),
 		skills: [...input.skills].sort(),
 	});

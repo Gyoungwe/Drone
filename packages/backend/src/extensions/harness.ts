@@ -1,3 +1,4 @@
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness";
 import type { DecisionPoint } from "../decisions/decision-point";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
@@ -36,10 +37,13 @@ export interface HarnessDeps {
 		Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>;
 	/** Read-only Vault query port for bounded recall coarse candidate retrieval. */
 	readonly knowledge?: Pick<KnowledgeReader, "query">;
+	readonly projectAliases?: (cwd: string, projectTrusted: boolean) => Promise<readonly string[]>;
 	/** Non-mutating sink for memory/vault write proposals emitted at agent_end. */
 	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
 	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
 	readonly pdfRender?: PdfRenderBridgeOptions;
+	/** Main bot skills removed by its runtime capability policy; queried by the router over pi.events. */
+	readonly excludedSkillNames?: readonly string[];
 }
 
 type Payload = Record<string, unknown>;
@@ -52,6 +56,7 @@ interface Session {
 	readonly id: string;
 	readonly cwd: string;
 	readonly kind: "main" | "bot";
+	readonly projectTrusted: boolean;
 }
 
 function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
@@ -103,6 +108,26 @@ function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): ((
 	];
 }
 
+function skillPolicyListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
+	const excluded = [...new Set(deps.excludedSkillNames ?? [])]
+		.filter((name) => name.length > 0)
+		.slice(0, 256);
+	if (session.kind !== "main" || !excluded.length) return [];
+	return [
+		bus.on(SKILL_POLICY_CHANNEL, (raw) => {
+			if (!isPayload(raw) || raw.sessionId !== session.id || !Array.isArray(raw.excludedSkills)) return;
+			const target = raw.excludedSkills;
+			if (
+				Object.isFrozen(target) ||
+				!Object.isExtensible(target) ||
+				!target.every((name) => typeof name === "string")
+			)
+				return;
+			for (const name of excluded) if (!target.includes(name)) target.push(name);
+		}),
+	];
+}
+
 /**
  * The harness side of the pure Pi extension contracts (HOST-CUTOVER-PLAN §1), one per session.
  * Identity, cwd and authorization come from the host's own session context, never from payloads;
@@ -124,11 +149,17 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 			};
 			pi.on("session_start", (_event, ctx: ExtensionContext) => {
 				stop();
-				const session: Session = { id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, kind };
+				const session: Session = {
+					id: ctx.sessionManager.getSessionId(),
+					cwd: ctx.cwd,
+					kind,
+					projectTrusted: ctx.isProjectTrusted?.() === true,
+				};
 				const bus = pi.events as EventBus;
 				auditedEntries = ctx.sessionManager.getBranch().length;
 				detach = [
 					...credentialListeners(bus, deps),
+					...skillPolicyListeners(bus, deps, session),
 					...memoryListeners(bus, deps, session),
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 					...(kind === "main"
@@ -137,6 +168,8 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 								attachHarnessDecisionBridge(bus, session.id, session.cwd, {
 									decisionModel: deps.decisionModel,
 									knowledge: deps.knowledge,
+									projectTrusted: session.projectTrusted,
+									projectAliases: deps.projectAliases,
 									onMemoryProposal: deps.onMemoryProposal,
 									...(ctx.hasUI ? { notifyProposal: (msg) => ctx.ui.notify(msg, "info") } : {}),
 								}),

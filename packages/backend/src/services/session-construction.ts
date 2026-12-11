@@ -134,7 +134,7 @@ export class SessionConstructionService {
 		});
 	}
 
-	private prepare(cwd: string, readOnly: boolean) {
+	private prepare(cwd: string, readOnly: boolean, excludedSkillNames: readonly string[] = []) {
 		this.host.storage.registerDiscoveredRoot(
 			"project-work",
 			agentWorkRoot(cwd),
@@ -161,7 +161,7 @@ export class SessionConstructionService {
 						...mainSessionCoreExtensions(),
 						createNativeMcpExtension(),
 						createMcpPolicyExtension(),
-						makeHarnessExtension(harness.deps(), "main"),
+						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
 					]),
 		];
 		return { gate, askGate, confirm, modeRef, extensionFactories };
@@ -172,16 +172,16 @@ export class SessionConstructionService {
 		readOnly: boolean,
 		start: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>,
 	): Promise<AgentSession> {
-		const prepared = this.prepare(cwd, readOnly);
 		const agentDir = getAgentDir();
+		const deps = this.host.sessionExtensionDependencies();
+		const skillsPolicy = readOnly ? undefined : await resolveMainBotSkillsOverride(cwd, deps, agentDir);
+		const prepared = this.prepare(cwd, readOnly, skillsPolicy?.excludedSkillNames);
 		let created: AgentSession | undefined;
 		let eventBus: EventBus | undefined;
 		try {
-			const deps = this.host.sessionExtensionDependencies();
-			const skillsOverride = readOnly ? undefined : await resolveMainBotSkillsOverride(cwd, deps, agentDir);
 			const loaded = await this.host.projectLoader.load(cwd, {
 				...prepared,
-				...(skillsOverride ? { skillsOverride } : {}),
+				...(skillsPolicy ? { skillsOverride: skillsPolicy.apply } : {}),
 				...(!readOnly && !this.host.options.tools
 					? { extensionsOverride: demoteMainSessionToolsOverride }
 					: {}),

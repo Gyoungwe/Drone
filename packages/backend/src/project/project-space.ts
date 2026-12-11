@@ -18,7 +18,7 @@ import { canonical } from "./project-roster";
 /** `<项目>/.pi/project-space.json`：Pi 1.7 在项目 .pi/ 下只用 settings.json、skills/prompts/themes/extensions、npm/git、SYSTEM.md 等名字。 */
 export const PROJECT_SPACE_FILE = "project-space.json";
 const VERSION = 1;
-const KNOWN = ["description", "stage", "defaultHost", "botIds", "goal", "items"] as const;
+const KNOWN = ["description", "stage", "defaultHost", "botIds", "goal", "aliases", "items"] as const;
 
 type SpaceFile = Record<string, unknown>;
 
@@ -173,6 +173,7 @@ function applyPatch(file: SpaceFile, patch: ProjectMetaPatch): SpaceFile {
 	assign("defaultHost", patch.defaultHost);
 	assign("botIds", patch.botIds && [...new Set(patch.botIds)]);
 	assign("goal", patch.goal?.trim());
+	assign("aliases", patch.aliases && [...new Set(patch.aliases.map(canonical))]);
 	assign("items", patch.items && normalizeItems(patch.items));
 	const meta = pickMeta(next);
 	if (!Check(ProjectMetaSchema, meta)) throw new Error("课题元数据超出长度或取值限制");
