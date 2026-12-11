@@ -378,4 +378,16 @@ describe("ProcessBlock — recallGate/recallRerank fallback localization", () =>
 		expect(detail.textContent).toContain("Vault · Default off / raw 62%");
 		expect(detail.textContent).not.toContain("Vault · Off 62%");
 	});
+
+	it("keeps a completed stage neutral inside an active turn and makes its full title row a toggle", () => {
+		const run = { steps: [], state: "done" as const, progress: 1, doneCount: 3, artifacts: [] };
+		render(<ProcessBlock run={run} turnActive />);
+		const toggle = screen.getByRole("button", { name: /已完成步骤/u });
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getByText("已完成步骤 · 3 步")).toBeTruthy();
+		expect(document.querySelector(".v2-run-dot")?.className).toContain("is-stopped");
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(toggle.querySelector(".v2-process-caret")?.textContent).toBe("▾");
+	});
 });

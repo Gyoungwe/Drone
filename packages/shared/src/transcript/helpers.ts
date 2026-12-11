@@ -1,6 +1,6 @@
 import type { ContextRecall } from "../context-recall";
 import type { RouteHint } from "../route-hint";
-import type { ImageInput } from "../session";
+import type { ImageInput, SessionEvent } from "../session";
 import type { ActivityEntry, SessionTranscriptState, StreamingState, UIMessage } from "./types";
 
 /** reducer 内部共用工具：本地 id 生成、事件载荷解析、流式容器构造 */
@@ -8,6 +8,36 @@ import type { ActivityEntry, SessionTranscriptState, StreamingState, UIMessage }
 let nextMessageId = 0;
 export function newMessageId(): string {
 	return `m${nextMessageId++}`;
+}
+
+export function cleanStatusText(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const text = value.replaceAll(/\s+/g, " ").trim();
+	return text ? [...text].slice(0, 30).join("") : null;
+}
+
+export function appendModelSelection(
+	state: SessionTranscriptState,
+	event: Extract<SessionEvent, { type: "model_select" }>,
+): SessionTranscriptState {
+	if (event.source === "restore") return state;
+	return {
+		...state,
+		messages: [
+			...state.messages,
+			{
+				kind: "system",
+				id: newMessageId(),
+				text: "",
+				timestamp: Date.now(),
+				sessionEvent: {
+					type: "model_change",
+					provider: event.model.provider,
+					model: event.model.id,
+				},
+			},
+		],
+	};
 }
 
 let nextToolKey = 0;

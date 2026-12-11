@@ -1,6 +1,5 @@
 import type { DeliveredFile } from "@drone/shared";
 import { useMemo } from "react";
-import { getPi } from "../../api";
 import { RefreshIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -10,6 +9,8 @@ import { ChainTrajectorySection } from "./ChainTrajectorySection";
 import { ClaimEvidenceInspector, useProvenanceChains } from "./ClaimEvidenceInspector";
 import { ContextView } from "./ContextView";
 import { extractChainNodesFromRuns, mergeSubagentRunsByRunId } from "./chain-trajectory";
+import { DeliverablesPanel } from "./DeliverablesPanel";
+import { collectDeliverableItems, groupDeliverables } from "./deliverables-model";
 import { TodoChecklist } from "./PaneProgress";
 import { Fold } from "./PaneSections";
 import type { RunModel } from "./process-model";
@@ -22,26 +23,27 @@ export interface SyncPanelProps {
 	run?: RunModel | null;
 }
 
-function mergeDeliveredFiles(
-	deliveries: readonly DeliveredFile[],
-	artifacts: readonly DeliveredFile[],
-): DeliveredFile[] {
-	const byPath = new Map<string, DeliveredFile>();
-	for (const file of deliveries) byPath.set(file.path, file);
-	for (const file of artifacts) {
-		if (!byPath.has(file.path)) byPath.set(file.path, file);
-	}
-	return [...byPath.values()];
-}
-
 function useSessionChainNodes(run: RunModel | null) {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
+	const streamingRuns = transcript.streaming?.subagentRuns;
 	return useMemo(() => {
 		const msgRuns = transcript.messages.flatMap((m) => (m.kind === "subagent" ? m.runs : []));
-		const streamRuns = transcript.streaming?.subagentRuns ?? [];
+		const streamRuns = streamingRuns ?? [];
 		return extractChainNodesFromRuns(mergeSubagentRunsByRunId([...msgRuns, ...streamRuns]), run?.chain ?? []);
-	}, [transcript.messages, transcript.streaming, run?.chain]);
+	}, [transcript.messages, streamingRuns, run?.chain]);
+}
+
+function useDeliverableGroups(processArtifacts: readonly DeliveredFile[]) {
+	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
+	const sessionItems = useMemo(
+		() => collectDeliverableItems(transcript.messages, transcript.streaming?.subagentRuns),
+		[transcript.messages, transcript.streaming?.subagentRuns],
+	);
+	const runItems = useMemo(() => collectDeliverableItems([], [], processArtifacts), [processArtifacts]);
+	const items = useMemo(() => [...sessionItems, ...runItems], [sessionItems, runItems]);
+	return useMemo(() => groupDeliverables(items), [items]);
 }
 
 function TaskSection({
@@ -89,42 +91,18 @@ function TaskSection({
 }
 
 function FolderFoldTools({
-	deliveredCount,
-	onRevealFirst,
 	supported,
 	loading,
 	onRefresh,
 }: {
-	deliveredCount: number;
-	onRevealFirst: () => void;
 	supported: boolean;
 	loading: boolean;
 	onRefresh: () => void;
 }) {
 	const t = useT();
-	if (deliveredCount === 0 && !supported) return undefined;
+	if (!supported) return undefined;
 	return (
 		<span className="v2-fold-tools">
-			{deliveredCount > 0 && (
-				<>
-					<CountBadge
-						count={t("message.v2.deliverables.count", { count: deliveredCount })}
-						testId="v2-pane-folders-count"
-					/>
-					<V2Button
-						variant="ghost"
-						size="xs"
-						onClick={(e) => {
-							e.preventDefault();
-							e.stopPropagation();
-							onRevealFirst();
-						}}
-						title={t("message.v2.deliverables.openAll")}
-					>
-						{t("message.v2.deliverables.openAll")}
-					</V2Button>
-				</>
-			)}
 			{supported && (
 				<V2Button
 					variant="ghost"
@@ -157,39 +135,44 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 	const t = useT();
 	const ctx = usePaneContext();
 	const chainNodes = useSessionChainNodes(run);
-	const provenanceChains = useProvenanceChains();
-	const mergedFiles = useMemo(
-		() => mergeDeliveredFiles(ctx.deliveries, run?.artifacts ?? []),
-		[ctx.deliveries, run?.artifacts],
+	const processArtifacts = useMemo(
+		() => run?.artifacts.map(({ path, title, endedAt }) => ({ path, title, endedAt })) ?? [],
+		[run?.artifacts],
 	);
-	const refreshSignal = `${run?.state ?? "idle"}:${run?.doneCount ?? 0}:${ctx.isStreaming ? 1 : 0}:${ctx.messageCount}:${mergedFiles.length}`;
+	const deliverableGroups = useDeliverableGroups(processArtifacts);
+	const provenanceChains = useProvenanceChains();
+	const deliverableFiles = useMemo(
+		() => deliverableGroups.flatMap((group) => [group.latest, ...group.history].map((item) => item.file)),
+		[deliverableGroups],
+	);
+	const refreshSignal = `${run?.state ?? "idle"}:${run?.doneCount ?? 0}:${ctx.isStreaming ? 1 : 0}:${ctx.messageCount}:${deliverableFiles.length}`;
 	const workspaceTree = useWorkspaceTree(ctx.cwd, refreshSignal);
-	const revealFirst = () => {
-		const first = mergedFiles[0];
-		if (!first) return;
-		const pi = getPi();
-		if (typeof pi.fileAction === "function") {
-			void pi.fileAction("reveal", first.path, ctx.cwd ?? null, null);
-		}
-	};
 
 	return (
 		<section className="v2-sync" data-testid="v2-sync-panel" aria-label={t("message.v2.panel.title")}>
 			<TaskSection ctx={ctx} chainNodes={chainNodes} />
+			{deliverableGroups.length > 0 && (
+				<Fold
+					title={t("message.v2.panel.deliverablesTitle")}
+					tool={<CountBadge count={deliverableGroups.length} />}
+					testId="v2-pane-deliverables"
+				>
+					<DeliverablesPanel groups={deliverableGroups} />
+				</Fold>
+			)}
 			<Fold
 				title={t("message.v2.panel.folders")}
 				tool={
 					<FolderFoldTools
-						deliveredCount={mergedFiles.length}
-						onRevealFirst={revealFirst}
 						supported={workspaceTree.supported}
 						loading={workspaceTree.rootLoading}
 						onRefresh={workspaceTree.refresh}
 					/>
 				}
 				testId="v2-pane-folders"
+				defaultOpen={deliverableGroups.length === 0}
 			>
-				<WorkspaceFileTree cwd={ctx.cwd} deliveredFiles={mergedFiles} tree={workspaceTree} />
+				<WorkspaceFileTree cwd={ctx.cwd} deliveredFiles={deliverableFiles} tree={workspaceTree} />
 			</Fold>
 			<Fold
 				title={t("message.v2.phase4.provenance.title")}

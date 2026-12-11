@@ -4,6 +4,34 @@ import type { SessionMessage } from "../session";
 import { newSubagentKey, newToolKey } from "./helpers";
 import type { UIMessage, UIToolCall } from "./types";
 
+type SessionEvent = NonNullable<Extract<UIMessage, { kind: "system" }>["sessionEvent"]>;
+
+function parseSessionEvent(raw: string | undefined): SessionEvent | null {
+	try {
+		const value: unknown = JSON.parse(raw ?? "");
+		if (!value || typeof value !== "object") return null;
+		const event = value as Record<string, unknown>;
+		if (event.type === "compaction" && typeof event.tokensBefore === "number") {
+			return typeof event.summary === "string"
+				? { type: "compaction", summary: event.summary, tokensBefore: event.tokensBefore }
+				: null;
+		}
+		if (
+			event.type === "model_change" &&
+			typeof event.provider === "string" &&
+			typeof event.model === "string"
+		) {
+			return { type: "model_change", provider: event.provider, model: event.model };
+		}
+		if (event.type === "context_edit" && typeof event.removed === "boolean") {
+			return { type: "context_edit", removed: event.removed };
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
 /** 历史消息 → UI 消息（打开历史会话时回放；backend 已按 entryId 配对、正文/工具拆分） */
 export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 	const ui: UIMessage[] = [];
@@ -11,21 +39,43 @@ export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 	// 条 assistant(error)）只留最后一张卡；遇到任何非 error 消息或流结束先落卡（与 live 的
 	// agent_end willRetry 判定语义一致，决策 D1）。
 	let pendingError: UiError | null = null;
-	const flushError = () => {
+	let pendingErrorCount = 0;
+	const flushError = (recovered = false) => {
 		if (!pendingError) return;
-		ui.push({
-			kind: "error" as const,
-			id: `e${ui.length}`,
-			text: "",
-			timestamp: pendingError.timestamp,
-			error: pendingError,
-		});
+		if (recovered && pendingErrorCount > 1) {
+			ui.push({
+				kind: "system",
+				id: `retry-${ui.length}`,
+				text: "",
+				timestamp: pendingError.timestamp,
+				sessionEvent: {
+					type: "service_retry",
+					count: pendingErrorCount,
+					summary: pendingError.detail,
+				},
+			});
+		} else {
+			ui.push({
+				kind: "error" as const,
+				id: `e${ui.length}`,
+				text: "",
+				timestamp: pendingError.timestamp,
+				error: pendingError,
+			});
+		}
 		pendingError = null;
+		pendingErrorCount = 0;
 	};
 	for (let i = 0; i < messages.length; i++) {
 		const m = messages[i];
 		if (!m) continue;
 		const id = `h${i}`;
+		if (m.role === "assistant" && m.hostStatus && m.stopReason === "session_event") {
+			flushError();
+			const event = parseSessionEvent(m.errorMessage);
+			if (event) ui.push({ kind: "system", id, text: "", timestamp: m.timestamp, sessionEvent: event });
+			continue;
+		}
 		if (m.role === "image") {
 			flushError();
 			ui.push({ kind: "image", id, images: m.images, paths: m.paths, timestamp: m.timestamp });
@@ -106,12 +156,22 @@ export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 			!isUserAbortError(m.errorMessage)
 		) {
 			pendingError = buildLlmUiError(m.errorMessage, m.timestamp);
+			pendingErrorCount += 1;
 			if (text.trim().length > 0 || m.thinking.length > 0 || tools.length > 0 || m.usage || m.progress)
 				ui.push(assistant);
 			continue;
 		}
-		flushError();
+		flushError(true);
 		ui.push(assistant);
+		if (isStoppedTurn(m.stopReason, m.errorMessage)) {
+			ui.push({
+				kind: "system",
+				id: `${id}:aborted`,
+				text: "",
+				timestamp: m.timestamp,
+				sessionEvent: { type: "aborted" },
+			});
+		}
 	}
 	flushError();
 	return ui;

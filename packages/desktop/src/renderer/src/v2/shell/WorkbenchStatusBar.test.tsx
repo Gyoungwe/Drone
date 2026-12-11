@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { SubscriptionQuotaSnapshot } from "@drone/shared";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLanguage, useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -159,27 +159,27 @@ describe("quota-format", () => {
 		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
 
 		await waitFor(() => expect(getSubscriptionQuotaMock).toHaveBeenCalledOnce());
-		expect(screen.getByTestId("workbench-status-bar").textContent).toContain("gemini-4-neon");
+		expect(screen.getByTestId("workbench-status-bar").textContent).not.toContain("gemini-4-neon");
 		expect(screen.queryByTestId("statusbar-quota-antigravity-acp")).toBeNull();
 		expect(screen.queryByText(/5h|7d/u)).toBeNull();
 	});
 });
 
 describe("WorkbenchStatusBar", () => {
-	it("renders full-width 24px status bar with project, model, 5h/7d used %, opens popover details and refreshes", async () => {
+	it("renders compact 24px status bar with current-provider 5h/7d used %, opens details and refreshes", async () => {
 		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
 
 		const bar = screen.getByTestId("workbench-status-bar");
-		expect(bar.textContent).toContain("alpha-project");
-		expect(bar.textContent).toContain("gemini-3-pro");
+		expect(bar.textContent).not.toContain("alpha-project");
+		expect(bar.textContent).not.toContain("gemini-3-pro");
 
 		const trigger = await screen.findByTestId("statusbar-quota-antigravity-acp");
 		expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
 		expect(trigger.textContent).toContain("Antigravity");
 		expect(trigger.textContent).toContain("5h");
-		expect(trigger.textContent).toContain("6%");
+		expect(trigger.textContent).toContain("已用 6%");
 		expect(trigger.textContent).toContain("7d");
-		expect(trigger.textContent).toContain("69%");
+		expect(trigger.textContent).toContain("已用 69%");
 
 		fireEvent.click(trigger);
 		const popover = screen.getByTestId("statusbar-quota-popover-antigravity-acp");
@@ -197,6 +197,20 @@ describe("WorkbenchStatusBar", () => {
 		});
 	});
 
+	it("keeps the active provider visible and folds remaining subscriptions into one control", async () => {
+		const current = SAMPLE_SNAPSHOT.providers[0];
+		if (!current) throw new Error("quota fixture missing current provider");
+		getSubscriptionQuotaMock.mockResolvedValue({
+			providers: [current, { ...current, providerId: "other-provider", label: "Other Provider" }],
+		});
+		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
+		const active = await screen.findByTestId("statusbar-quota-antigravity-acp");
+		expect(active.textContent).toContain("Antigravity");
+		expect(screen.queryByTestId("statusbar-quota-other-provider")).toBeNull();
+		fireEvent.click(screen.getByText("其他订阅"));
+		expect(await screen.findByText("Other Provider")).toBeTruthy();
+	});
+
 	it("does not render on mobile layout and skips quota polling", () => {
 		isMobileMock.mockReturnValue(true);
 		const { container } = render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
@@ -206,15 +220,29 @@ describe("WorkbenchStatusBar", () => {
 	});
 
 	it("ignores malformed error envelopes and retries once after empty initial response", async () => {
-		getSubscriptionQuotaMock
-			.mockResolvedValueOnce({ code: "invalid_arguments" } as unknown as SubscriptionQuotaSnapshot)
-			.mockResolvedValueOnce(SAMPLE_SNAPSHOT);
-		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={20} />);
+		vi.useFakeTimers();
+		try {
+			getSubscriptionQuotaMock
+				.mockResolvedValueOnce({ code: "invalid_arguments" } as unknown as SubscriptionQuotaSnapshot)
+				.mockResolvedValueOnce(SAMPLE_SNAPSHOT);
+			render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
 
-		const trigger = await screen.findByTestId("statusbar-quota-antigravity-acp");
-		expect(trigger.textContent).toContain("Antigravity");
-		expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(2);
-		expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
-		expect(getSubscriptionQuotaMock.mock.calls[1]).toEqual([]);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0);
+			});
+			expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(1);
+			expect(screen.queryByTestId("statusbar-quota-antigravity-acp")).toBeNull();
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(30_000);
+			});
+			const trigger = screen.getByTestId("statusbar-quota-antigravity-acp");
+			expect(trigger.textContent).toContain("Antigravity");
+			expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(2);
+			expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
+			expect(getSubscriptionQuotaMock.mock.calls[1]).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

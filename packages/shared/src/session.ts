@@ -282,6 +282,13 @@ export interface ExtensionStatusEvent {
 	text: string | null;
 }
 
+/** Successful live model selection projected by the host into the transcript stream. */
+export interface ModelSelectEvent {
+	type: "model_select";
+	model: { id: string; provider: string };
+	source: "set" | "cycle" | "restore";
+}
+
 export interface ModelWaitEvent {
 	type: "model_wait";
 	status: "waiting" | "resumed" | "stopping" | "stop-failed" | "timed-out";
@@ -341,6 +348,7 @@ export type SessionEvent =
 	| ContextRecallEvent
 	| StreamGuardTrippedEvent
 	| ModelWaitEvent
+	| ModelSelectEvent
 	| ExtensionNotificationEvent
 	| ExtensionStatusEvent
 	| SubagentRunEvent

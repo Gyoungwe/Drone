@@ -3,19 +3,12 @@ import { type CSSProperties, useId, useState } from "react";
 import { type Language, useI18nStore, useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useIsMobileLayout } from "../mobile/use-mobile-layout";
-import { PopoverCard, V2Button } from "../primitives";
+import { CountBadge, PopoverCard, V2Button } from "../primitives";
 import { formatClockTime, formatResetCountdown, quotaTone, selectSummaryBuckets } from "./quota-format";
 import { StatusBarHostCard } from "./StatusBarHostCard";
 import { useStatusBarHosts } from "./use-statusbar-hosts";
 import { useSubscriptionQuota } from "./use-subscription-quota";
 import "./workbench-status-bar.css";
-
-function basename(pathValue: string | null): string {
-	if (!pathValue) return "";
-	const trimmed = pathValue.replace(/[\\/]+$/u, "");
-	const parts = trimmed.split(/[\\/]/u);
-	return parts.at(-1) ?? trimmed;
-}
 
 function CompactBucket({
 	bucket,
@@ -26,14 +19,67 @@ function CompactBucket({
 	nowMs: number;
 	lang: Language;
 }) {
+	const t = useT();
 	const tone = quotaTone(bucket.usedPercent);
 	const countdown = formatResetCountdown(bucket.resetAt, nowMs, lang);
 	return (
 		<span className="v2-sb-bucket" data-tone={tone}>
 			<span>{bucket.label}</span>
-			<span className="v2-sb-pct">{bucket.usedPercent}%</span>
+			<span className="v2-sb-pct">{t("workbench.statusBar.usedPercent", { used: bucket.usedPercent })}</span>
 			{countdown.compact && <span className="v2-sb-countdown">· {countdown.compact}</span>}
 		</span>
+	);
+}
+
+function OtherProvidersQuota({ providers }: { providers: readonly SubscriptionQuotaProvider[] }) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const id = useId();
+	const anchorName = `--v2-sb-other-${id.replaceAll(":", "")}`;
+	if (providers.length === 0) return null;
+	return (
+		<>
+			<V2Button
+				variant="ghost"
+				size="xs"
+				className="v2-sb-other-trigger"
+				style={{ anchorName } as CSSProperties}
+				aria-expanded={open}
+				aria-controls={id}
+				onClick={() => setOpen((current) => !current)}
+			>
+				<CountBadge count={providers.length} />
+				{t("workbench.statusBar.otherProviders")}
+			</V2Button>
+			{open && (
+				<PopoverCard
+					id={id}
+					anchorName={anchorName}
+					placement="top-end"
+					open={open}
+					onOpenChange={setOpen}
+					ariaLabel={t("workbench.statusBar.otherProviders")}
+					className="v2-sb-popover"
+				>
+					<div className="v2-sb-other-list">
+						{providers.map((provider) => {
+							const summary = selectSummaryBuckets(provider, null, null);
+							return (
+								<div key={provider.providerId} className="v2-sb-other-row">
+									<strong>{provider.label}</strong>
+									{summary?.fiveHour && (
+										<span>
+											{summary.fiveHour.label} ·{" "}
+											{t("workbench.statusBar.usedPercent", { used: summary.fiveHour.usedPercent })}
+										</span>
+									)}
+								</div>
+							);
+						})}
+					</div>
+				</PopoverCard>
+			)}
+		</>
 	);
 }
 
@@ -178,9 +224,19 @@ export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: Workbench
 
 	if (isMobile) return null;
 
-	const projectLabel = basename(cwd);
 	const providers = snapshot?.providers ?? [];
 	const hasHosts = hostState.computeHosts.length > 0 || hostState.modelHosts.length > 0;
+	const matchingProviderIndex = providers.findIndex((provider) => provider.providerId === currentProviderId);
+	const activeProviderIndex =
+		matchingProviderIndex >= 0
+			? matchingProviderIndex
+			: currentProviderId
+				? -1
+				: providers.length > 0
+					? 0
+					: -1;
+	const activeProvider = activeProviderIndex >= 0 ? providers[activeProviderIndex] : undefined;
+	const otherProviders = providers.filter((provider) => provider !== activeProvider);
 
 	return (
 		<section
@@ -188,39 +244,29 @@ export function WorkbenchStatusBar({ initialDelayMs, pollIntervalMs }: Workbench
 			aria-label={t("workbench.statusBar.region")}
 			data-testid="workbench-status-bar"
 		>
-			<div className="v2-sb-left">
-				{projectLabel && (
-					<span className="v2-sb-meta" title={cwd ?? undefined}>
-						{projectLabel}
-					</span>
-				)}
-				{projectLabel && currentModelId && (
-					<span className="v2-sb-sep" aria-hidden="true">
-						·
-					</span>
-				)}
-				{currentModelId && <span className="v2-sb-meta">{currentModelId}</span>}
-			</div>
+			<div className="v2-sb-left" aria-hidden="true" />
 			<div className="v2-sb-right">
 				{hasHosts && <StatusBarHostCard state={hostState} />}
-				{hasHosts && providers.length > 0 && (
+				{hasHosts && activeProvider && (
 					<span className="v2-sb-sep" aria-hidden="true">
 						·
 					</span>
 				)}
-				{providers.map((provider, index) => (
+				{activeProvider && (
 					<ProviderQuotaItem
-						key={provider.providerId}
-						provider={provider}
-						index={index}
+						provider={activeProvider}
+						index={activeProviderIndex}
 						currentModelId={currentModelId}
-						currentProviderId={currentProviderId}
+						currentProviderId={
+							activeProviderIndex === matchingProviderIndex
+								? currentProviderId
+								: (activeProvider?.providerId ?? currentProviderId)
+						}
 						loading={loading}
-						onRefresh={() => {
-							void refresh();
-						}}
+						onRefresh={() => void refresh()}
 					/>
-				))}
+				)}
+				<OtherProvidersQuota providers={otherProviders} />
 			</div>
 		</section>
 	);

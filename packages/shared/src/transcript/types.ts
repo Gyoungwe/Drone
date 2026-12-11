@@ -165,6 +165,16 @@ export type UIMessage =
 			askReceipt?: { summary: string; waitedMs: number };
 			/** H4：上下文蒸发精简了 N 条旧工具结果（连续批次合并为一行） */
 			evaporated?: { count: number };
+			/** Persisted Pi session boundary event, projected from its append-only session entry. */
+			sessionEvent?: {
+				type: "compaction" | "model_change" | "context_edit" | "aborted" | "service_retry";
+				model?: string;
+				provider?: string;
+				tokensBefore?: number;
+				summary?: string;
+				removed?: boolean;
+				count?: number;
+			};
 	  }
 	| {
 			/** show_image 工具发给用户看的图片（assistant 侧独立消息，tool_execution_end 时立即落 messages） */

@@ -1,0 +1,71 @@
+.v2-deliverables-list {
+	min-inline-size: 0;
+}
+
+.v2-deliverables-list > ul,
+.v2-deliverable-history > ul {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.v2-deliverable-group {
+	min-inline-size: 0;
+}
+
+.v2-deliverable-row {
+	display: flex;
+	width: 100%;
+	min-inline-size: 0;
+	justify-content: flex-start;
+	gap: var(--space-2);
+	padding-inline: var(--space-2);
+	text-align: left;
+}
+
+.v2-deliverable-name {
+	min-inline-size: 0;
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-deliverable-latest {
+	flex: none;
+	font-size: 10px;
+	color: var(--color-ink-faint);
+}
+
+.v2-deliverable-history {
+	margin-inline-start: var(--space-3);
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+
+.v2-deliverable-history > summary {
+	width: fit-content;
+	padding: 2px var(--space-2);
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.v2-deliverable-history > summary:hover {
+	background: var(--color-hover);
+	color: var(--color-ink-2);
+}
+
+.v2-deliverables-list.is-expanded {
+	max-block-size: 360px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-gutter: stable;
+}
+
+.v2-deliverables-toggle {
+	margin-block-start: var(--space-1);
+}

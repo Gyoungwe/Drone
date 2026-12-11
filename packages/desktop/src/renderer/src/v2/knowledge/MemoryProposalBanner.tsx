@@ -18,6 +18,8 @@ import "./memory-proposal-banner.css";
 
 export { usePendingProposalCount };
 
+const DEFAULT_COMPACT_PROPOSALS = 3;
+
 function ProposalActions({
 	shortId,
 	hasProject,
@@ -193,9 +195,11 @@ export function MemoryProposalBanner({
 	onAccepted?: () => void | Promise<void>;
 	onCountChange?: (count: number) => void;
 }) {
+	const t = useT();
 	const { visible, busy, resolve } = usePendingMemoryProposals(cwd, onAccepted);
 	const sessions = useSessionsStore((s) => s.sessions);
 	const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+	const [showAllProposals, setShowAllProposals] = useState(false);
 	useLayoutEffect(() => {
 		onCountChange?.(visible.length);
 	}, [visible.length, onCountChange]);
@@ -204,6 +208,7 @@ export function MemoryProposalBanner({
 	const selectedProposal = selectedTraceId
 		? (visible.find((item) => item.traceId === selectedTraceId) ?? null)
 		: null;
+	const shownProposals = showAllProposals ? visible : visible.slice(0, DEFAULT_COMPACT_PROPOSALS);
 
 	const handleModalAccept = async (layer: TargetLayer, overrides: ProposalOverrides) => {
 		if (!selectedProposal) return;
@@ -213,8 +218,7 @@ export function MemoryProposalBanner({
 
 	const handleModalReject = async () => {
 		if (!selectedProposal) return;
-		const ok = await resolve(selectedProposal, "rejected");
-		if (ok) setSelectedTraceId(null);
+		if (await resolve(selectedProposal, "rejected")) setSelectedTraceId(null);
 	};
 
 	return (
@@ -222,9 +226,10 @@ export function MemoryProposalBanner({
 			<div
 				className="v2-mem-proposal-list"
 				data-compact={compact ? "true" : undefined}
+				data-expanded={showAllProposals ? "true" : undefined}
 				data-testid="memory-proposal-list"
 			>
-				{visible.map((proposal) => (
+				{shownProposals.map((proposal) => (
 					<ProposalItem
 						key={proposal.traceId}
 						proposal={proposal}
@@ -239,6 +244,19 @@ export function MemoryProposalBanner({
 					/>
 				))}
 			</div>
+			{visible.length > DEFAULT_COMPACT_PROPOSALS && (
+				<V2Button
+					variant="ghost"
+					size="xs"
+					aria-expanded={showAllProposals}
+					data-testid="memory-proposal-toggle-all"
+					onClick={() => setShowAllProposals((current) => !current)}
+				>
+					{showAllProposals
+						? t("message.v2.panel.proposalHide")
+						: t("message.v2.panel.proposalShowAll", { count: visible.length - DEFAULT_COMPACT_PROPOSALS })}
+				</V2Button>
+			)}
 			<ProposalDetailModal
 				proposal={selectedProposal}
 				projectCwd={selectedProposal ? resolveProjectCwd(selectedProposal, cwd) : null}

@@ -30,6 +30,13 @@ const text = (id: string): ChatRow => ({
 	streaming: false,
 });
 
+const stoppedTextForDivider = (id: string): ChatRow => {
+	const row = text(id);
+	if (row.kind === "message" && row.message.kind === "assistant")
+		row.message = { ...row.message, stopped: true };
+	return row;
+};
+
 const progress = (id: string, status: string): ChatRow => {
 	const message: UIMessage = {
 		kind: "assistant",
@@ -80,6 +87,50 @@ describe("groupProcessRows", () => {
 		expect(seg.working).toBe(false);
 		expect(seg.latestStage?.text).toBe("开始修改");
 		expect(seg.categories.map((c) => `${c.category}:${c.count}`)).toEqual(["read:2", "edit:1", "bash:1"]);
+	});
+
+	it("marks finished process sections in the active user turn for neutral headings", () => {
+		const rows = [user("u1"), progress("a1", "检索文献"), meta("g1", [tool("read", "t1")]), text("a1")];
+		const out = groupProcessRows(rows, true);
+		const seg = out.find((row) => row.kind === "process");
+		expect(seg?.kind === "process" && seg.turnActive).toBe(true);
+
+		const previousTurn = groupProcessRows(
+			[user("u1"), meta("g1", [tool("read", "t1")]), text("a1"), user("u2")],
+			true,
+		);
+		const previous = previousTurn.find((row) => row.kind === "process");
+		expect(previous?.kind === "process" && previous.turnActive).toBe(false);
+	});
+
+	it("aggregates context evaporation notices across a turn", () => {
+		const system = (key: string, count: number): ChatRow => ({
+			kind: "message",
+			key,
+			message: { kind: "system", id: key, text: "", timestamp: 1, evaporated: { count } },
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		});
+		const out = groupProcessRows([user("u1"), system("e1", 3), text("a1"), system("e2", 4), user("u2")]);
+		const events = out.filter((row) => row.kind === "message" && row.message.kind === "system");
+		expect(events).toHaveLength(1);
+		expect(
+			events[0]?.kind === "message" &&
+				events[0].message.kind === "system" &&
+				events[0].message.evaporated?.count,
+		).toBe(7);
+	});
+
+	it("adds one session event divider after a live stopped assistant row", () => {
+		const out = groupProcessRows([user("u1"), stoppedTextForDivider("a1")]);
+		const events = out.filter((row) => row.kind === "message" && row.message.kind === "system");
+		expect(events).toHaveLength(1);
+		expect(
+			events[0]?.kind === "message" &&
+				events[0].message.kind === "system" &&
+				events[0].message.sessionEvent?.type,
+		).toBe("aborted");
 	});
 
 	it("keeps a lone tool group as a plain row and carries live status when working", () => {

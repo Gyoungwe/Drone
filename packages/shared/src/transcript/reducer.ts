@@ -25,7 +25,9 @@ import { appendBotProposal, extractBotProposalMessage, extractToolProposal } fro
 import {
 	appendContextEvaporated,
 	appendContextRecall,
+	appendModelSelection,
 	appendRouteHint,
+	cleanStatusText,
 	emptyStreaming,
 	extractEditPatch,
 	extractExecutionDelta,
@@ -54,12 +56,6 @@ import type {
 } from "./types";
 
 const STATUS_TOOL_NAME = "set_status";
-
-function cleanStatusText(value: unknown): string | null {
-	if (typeof value !== "string") return null;
-	const text = value.replaceAll(/\s+/g, " ").trim();
-	return text ? [...text].slice(0, 30).join("") : null;
-}
 
 function removeControlTool(streaming: NonNullable<SessionTranscriptState["streaming"]>, toolCallId: string) {
 	const target = streaming.tools.find((tool) => tool.id === toolCallId);
@@ -319,6 +315,8 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			else return { ...state, extensionStatuses: { ...extensionStatuses, [event.key]: event.text } };
 			return { ...state, extensionStatuses };
 		}
+		case "model_select":
+			return appendModelSelection(state, event);
 		case "model_wait": {
 			if (event.status !== "timed-out")
 				return { ...state, modelWait: event.status === "resumed" ? null : event };

@@ -47,6 +47,47 @@ export interface RawMessage {
 	errorMessage?: string;
 }
 
+const HOST_SESSION_EVENTS = new WeakSet<RawMessage>();
+
+type SessionEventPayload = {
+	type: "compaction" | "model_change" | "context_edit";
+	model?: string;
+	provider?: string;
+	summary?: string;
+	tokensBefore?: number;
+	removed?: boolean;
+};
+
+function sessionEventMessage(entry: SessionEntry): RawMessage | null {
+	const timestamp = Date.parse(entry.timestamp);
+	let event: SessionEventPayload | null = null;
+	if (entry.type === "compaction") {
+		event = {
+			type: "compaction",
+			summary: entry.summary,
+			tokensBefore: entry.tokensBefore,
+		};
+	} else if (entry.type === "model_change") {
+		event = {
+			type: "model_change",
+			provider: entry.provider,
+			model: entry.modelId,
+		};
+	} else if (entry.type === "context_edit") {
+		event = { type: "context_edit", removed: entry.replacement === null };
+	}
+	if (!event) return null;
+	const raw: RawMessage = {
+		role: "custom",
+		customType: "drone-session-event",
+		timestamp,
+		stopReason: "session_event",
+		errorMessage: JSON.stringify(event),
+	};
+	HOST_SESSION_EVENTS.add(raw);
+	return raw;
+}
+
 export function blockText(content: string | ContentBlock[] | undefined): string {
 	if (typeof content === "string") return content;
 	return (content ?? [])
@@ -160,9 +201,12 @@ function readRawMessagesFromContent(content: string): RawMessage[] {
 		cursor = cursor.parentId ? (byId.get(cursor.parentId) ?? null) : null;
 	}
 	const raw = branch.flatMap((entry): unknown[] => {
+		if (entry.type === "session") return [];
 		if (entry.type === "message") return [entry.message];
 		if (entry.type === "custom_message")
 			return [{ ...entry, role: "custom", timestamp: new Date(entry.timestamp).getTime() }];
+		const sessionEvent = sessionEventMessage(entry);
+		if (sessionEvent) return [sessionEvent];
 		const panel = customEntryRawMessage(entry);
 		return panel ? [panel] : [];
 	});
@@ -221,6 +265,23 @@ export function toSessionMessages(
 		const botProposal = extractBotProposalMessage(raw);
 		if (botProposal) {
 			out.push({ role: "botProposal", ...botProposal });
+			continue;
+		}
+		if (HOST_SESSION_EVENTS.has(raw)) {
+			out.push({
+				role: "assistant",
+				hostStatus: true,
+				cycleId: `response-${responseIndex++}`,
+				text: "",
+				thinking: "",
+				tools: [],
+				images: [],
+				timestamp: raw.timestamp ?? Date.now(),
+				stopReason: "session_event",
+				...(typeof raw.errorMessage === "string" && raw.errorMessage.length > 0
+					? { errorMessage: raw.errorMessage }
+					: {}),
+			});
 			continue;
 		}
 		const customAssistant = customAssistantMessage(raw);

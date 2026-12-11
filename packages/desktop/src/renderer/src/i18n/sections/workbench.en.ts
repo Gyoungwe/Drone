@@ -117,6 +117,8 @@ export const enWorkbench: typeof zhWorkbench = {
 		quotaTitle: "Subscription quota",
 		quotaAria: "View {provider} subscription quota details",
 		usedRemaining: "Used {used}% · Left {remaining}%",
+		usedPercent: "Used {used}%",
+		otherProviders: "Other subscriptions",
 		soon: "Soon",
 		updatedAt: "Updated {time}",
 		staleHint: "Cached",

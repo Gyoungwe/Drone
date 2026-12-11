@@ -16,6 +16,8 @@ import type { SubagentRunUi, UIMessage } from "./types";
 export interface ProcessSegment {
 	kind: "process";
 	key: string;
+	/** 当前活动用户回合内的过程段；结束阶段仍显示中性标题，避免误报「本轮完成」。 */
+	turnActive?: boolean;
 	/** 段内原始行（渲染层按原规则逐行渲染，保住 MetaGroup 的实时 working 行为） */
 	rows: ChatRow[];
 	/** 段内是否有仍在工作的折叠组（决定自动展开） */
@@ -115,6 +117,69 @@ function uniqueSubagentRows(rows: ChatRow[]): ChatRow[] {
 	return result;
 }
 
+function aggregateEvaporatedRows(rows: ChatRow[]): ChatRow[] {
+	const output: ChatRow[] = [];
+	let aggregateIndex: number | null = null;
+	for (const row of rows) {
+		if (row.kind === "message" && row.message.kind === "user") aggregateIndex = null;
+		if (row.kind === "message" && row.message.kind === "system" && row.message.evaporated) {
+			const previous = aggregateIndex === null ? undefined : output[aggregateIndex];
+			if (
+				aggregateIndex !== null &&
+				previous?.kind === "message" &&
+				previous.message.kind === "system" &&
+				previous.message.evaporated
+			) {
+				output[aggregateIndex] = {
+					...previous,
+					message: {
+						...previous.message,
+						evaporated: { count: previous.message.evaporated.count + row.message.evaporated.count },
+					},
+				};
+			} else {
+				aggregateIndex = output.length;
+				output.push(row);
+			}
+			continue;
+		}
+		output.push(row);
+	}
+	return output;
+}
+
+function appendMissingAbortedEvents(rows: ChatRow[]): ChatRow[] {
+	const output: ChatRow[] = [];
+	for (let index = 0; index < rows.length; index++) {
+		const row = rows[index];
+		if (!row) continue;
+		output.push(row);
+		if (row.kind !== "message" || row.message.kind !== "assistant" || !row.message.stopped) continue;
+		const next = rows[index + 1];
+		if (
+			next?.kind === "message" &&
+			next.message.kind === "system" &&
+			next.message.sessionEvent?.type === "aborted"
+		)
+			continue;
+		output.push({
+			kind: "message",
+			key: `${row.message.id}:aborted`,
+			message: {
+				kind: "system",
+				id: `${row.message.id}:aborted`,
+				text: "",
+				timestamp: row.message.timestamp,
+				sessionEvent: { type: "aborted" },
+			},
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		});
+	}
+	return output;
+}
+
 function isJevRouteRow(row: ChatRow): boolean {
 	return (
 		row.kind === "message" &&
@@ -164,7 +229,7 @@ function isStoppedRow(row: ChatRow | undefined): boolean {
 	return row?.kind === "message" && row.message.kind === "assistant" && row.message.stopped === true;
 }
 
-function buildSegment(rows: ChatRow[], stoppedAfter = false): ProcessSegment {
+function buildSegment(rows: ChatRow[], stoppedAfter = false, turnActive = false): ProcessSegment {
 	const metaRows = rows.filter((r): r is Extract<ChatRow, { kind: "metaGroup" }> => r.kind === "metaGroup");
 	const subagentRuns = rows.filter(isSubagentRow).flatMap(subagentRunsOf);
 	const items = metaRows.flatMap((r) => r.items);
@@ -180,6 +245,7 @@ function buildSegment(rows: ChatRow[], stoppedAfter = false): ProcessSegment {
 	return {
 		kind: "process",
 		key: `process-${rows[0]?.key ?? "empty"}`,
+		...(turnActive ? { turnActive: true } : {}),
 		rows,
 		working,
 		stages: stageRows.length,
@@ -196,9 +262,14 @@ function buildSegment(rows: ChatRow[], stoppedAfter = false): ProcessSegment {
  * 把 buildChatRows 的行序列折成「结论行 + 过程段」。
  * 只有一条 metaGroup 且没有阶段说明的段保持原行（避免一行套一行）；纯子代理行（无工具/阶段）亦保持原行。
  */
-export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
+export function groupProcessRows(rows: ChatRow[], activeTurn = false): ChatRowOrProcess[] {
 	const out: ChatRowOrProcess[] = [];
 	let pending: ChatRow[] = [];
+	let pendingTurnActive = false;
+	const normalizedRows = appendMissingAbortedEvents(uniqueSubagentRows(aggregateEvaporatedRows(rows)));
+	const lastUserIndex = activeTurn
+		? normalizedRows.findLastIndex((row) => row.kind === "message" && row.message.kind === "user")
+		: -1;
 	const flush = (next?: ChatRow) => {
 		if (pending.length === 0) return;
 		const stoppedAfter = isStoppedRow(next);
@@ -208,12 +279,16 @@ export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
 		} else if (visible.length === 1 && visible[0]?.kind === "metaGroup" && !stoppedAfter) {
 			out.push(...pending);
 		} else {
-			out.push(buildSegment(pending, stoppedAfter));
+			out.push(buildSegment(pending, stoppedAfter, pendingTurnActive));
 		}
 		pending = [];
+		pendingTurnActive = false;
 	};
-	for (const row of uniqueSubagentRows(rows)) {
+	for (let index = 0; index < normalizedRows.length; index++) {
+		const row = normalizedRows[index];
+		if (!row) continue;
 		if (isProcessRow(row)) {
+			if (pending.length === 0) pendingTurnActive = activeTurn && index > lastUserIndex;
 			pending.push(row);
 			continue;
 		}

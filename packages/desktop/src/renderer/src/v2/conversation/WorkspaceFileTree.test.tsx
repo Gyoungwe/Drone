@@ -99,8 +99,7 @@ describe("WorkspaceFileTree lazy loading & delivery badges", () => {
 		expect(await screen.findByText("README.md")).toBeTruthy();
 		expect(listMock).toHaveBeenCalledTimes(1);
 		expect(listMock).toHaveBeenCalledWith({ cwd: "/work/proj" });
-		expect(screen.getByTestId("v2-wft-pinned").textContent).toContain("主图 1");
-		expect(screen.getByTestId("v2-wft-pinned").textContent).toContain("已交付");
+		expect(screen.queryByTestId("v2-wft-pinned")).toBeNull();
 
 		fireEvent.click(screen.getByRole("button", { name: "results" }));
 		expect(await screen.findByText("figure1.png")).toBeTruthy();
@@ -108,7 +107,7 @@ describe("WorkspaceFileTree lazy loading & delivery badges", () => {
 		expect(screen.queryByTestId("v2-wft-pinned")).toBeNull();
 
 		const figBtn = screen.getByRole("button", { name: /figure1\.png/ });
-		expect(figBtn.textContent).toContain("已交付");
+		expect(figBtn.querySelector(".v2-wft-delivered-dot")).toBeTruthy();
 		fireEvent.click(figBtn);
 		expect(useUiStore.getState().resourcePreview).toMatchObject({ cwd: "/work/proj", label: "主图 1" });
 	});
@@ -266,7 +265,7 @@ describe("WorkspaceFileTree nested collapse & hidden refresh", () => {
 	beforeEach(resetEnv);
 	afterEach(cleanupEnv);
 
-	it("re-pins nested delivered files when ancestor collapses and skips refreshing hidden descendants", async () => {
+	it("keeps hidden nested deliverables out of the tree list and skips refreshing hidden descendants", async () => {
 		const listMock = stubListWorkspaceDir(async ({ cwd, subPath }) => {
 			if (!subPath) {
 				return {
@@ -310,9 +309,10 @@ describe("WorkspaceFileTree nested collapse & hidden refresh", () => {
 		expect(await screen.findByText("plot.png")).toBeTruthy();
 		expect(screen.queryByTestId("v2-wft-pinned")).toBeNull();
 
-		// Collapse ancestor `a` — plot.png must reappear in pinned delivered list
+		// Collapse ancestor `a` — the deliverable remains in the compact deliverables section.
 		fireEvent.click(screen.getByRole("button", { name: "a" }));
-		expect(screen.getByTestId("v2-wft-pinned").textContent).toContain("深层图");
+		expect(screen.queryByText("plot.png")).toBeNull();
+		expect(screen.queryByTestId("v2-wft-pinned")).toBeNull();
 
 		listMock.mockClear();
 		fireEvent.click(screen.getByTestId("trigger-refresh"));

@@ -200,10 +200,10 @@ describe("V2 SyncPanel (unified single column: Task + Files + Context)", () => {
 		expect(screen.queryByTestId("v2-pane-progress")).toBeNull();
 		expect(screen.queryByTestId("v2-sync-step")).toBeNull();
 		expect(screen.queryByTestId("v2-pane-filtered")).toBeNull();
-		// Deliverables are merged into working folders without a duplicate artifacts fold
+		// Deliverables have one dedicated compact fold and the folder tree stays distinct.
 		expect(screen.queryByTestId("v2-pane-artifacts")).toBeNull();
-		expect(screen.getByTestId("v2-pane-folders").textContent).toContain("分析摘要");
-		expect(screen.getByTestId("v2-pane-folders-count").textContent).toContain("1");
+		expect(screen.getByTestId("v2-pane-deliverables").textContent).toContain("分析摘要");
+		expect(screen.getByTestId("v2-pane-folders").textContent).not.toContain("分析摘要");
 		const context = within(screen.getByTestId("v2-pane-context"));
 		expect(await context.findByText("说明文件")).toBeTruthy();
 		expect(context.getByText("记忆模块")).toBeTruthy();

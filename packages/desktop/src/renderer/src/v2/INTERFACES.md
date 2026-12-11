@@ -634,6 +634,14 @@
 - **共享接口与动作**：`SubagentRunUi` 承载 `runId/status/brief/reviewFiles/stepCount/currentAction/recentActivities/lastActivityAt/verdict/blockingCount/artifactPaths`；数据由 shared transcript reducer 按 `runId` 合并。卡片计时器仅在运行态建立，卸载或终态后清除。
 - **复用模板**：`ActionChip`（药丸触发器）、`PopoverCard`、`StatusChip`、`MetaTag`、`V2Button`；活动行和卡片使用 `drone-tokens.css` 语义色与细线样式。
 
+## 会话整体 UI 自检与长会话打磨（T923 / Item #385 阶段 3）
+
+- **运行态、过程块与长思考**（`v2/blocks/ConversationBlock.tsx`、`v2/conversation/{ProcessBlock.tsx,step-text.ts,convo-polish.css}`、`components/chat/MetaGroup.tsx`、`v2/conversation/acp-thinking.css`）：`agentActive || streaming || activeSubagentCount > 0` 是本轮运行态；当前轮内已结束阶段仍用中性「已完成步骤 · N 步」，结束态才显示完成。过程块用整行原语按钮和 `aria-expanded` 折叠；可见且运行中的进度轨才启动流光，`prefers-reduced-motion` 停止动画。ACP 思考正文、计划与结构化思考总区均限高 240px 并由总区统一滚动；工具或子 Bot 开始时自动收起长思考；用户在运行期手动重开后保留其展开态。
+- **任务清单与交付区块**（`v2/conversation/{PaneProgress.tsx,SyncPanel.tsx,WorkspaceFileTree.tsx,deliverables-model.ts,DeliverablesPanel.tsx,deliverables-panel.css}`）：`TodoChecklist({ todos })` 默认显示 4 条，短标题带完整 `title`，完成状态用对勾而非删除线；`collectDeliverableItems(messages, streamingRuns, processArtifacts)` 去重主会话交付、旧过程产物与完成子 Bot `artifactPaths`，`groupDeliverables(items)` 按主干归组版本并按最近项排序；`DeliverablesPanel({ groups })` 首屏显示 4 组，版本历史用原生 `details`。树内只保留语义色点标。`SyncPanel` 复用 `Fold`、`CountBadge`、`V2Button`，文件预览复用 `localResourceHref` / `openResourcePreview`。
+- **会话事件与长会话导航**（`shared/src/{session.ts,transcript/{mapping.ts,process-rows.ts,types.ts,reducer.ts}}`、`backend/src/{session/messages.ts,services/session-control.ts}`、`components/chat/{SessionEventDivider.tsx,session-event-divider.css,SessionMinimap.tsx,session-minimap.css,MessageList.tsx}`）：Pi 的 `compaction` / `model_change` / `context_edit` 历史条目映射为 `UIMessage.system.sessionEvent`；成功的 live `setModel` 由 `SessionControlService` 经会话事件通道追加同型分割线，恢复会话时不投影初始模型选择；中止轮在回放与 live 行规约后统一插入分割线。连续错误轮成功恢复时合并为单条事件，工具结果精简提示按同一用户轮次聚合。`SessionMinimap` 每条用户轮次显示序号、时间、首句预览，点击未挂载轮次时先扩窗；「回到底部」用 `V2Button` 锚定消息流右下安全边缘。
+- **模型显示与额度摘要**（`components/chat/AssistantMessage.tsx`、`v2/blocks/ConversationBlock.tsx`、`v2/shell/{WorkbenchStatusBar.tsx,workbench-status-bar.css}`）：顶栏与助手头复用 `resolveModelDisplay(effective, models, t)`，原始模型 ID 放 `title`；底边栏去除项目/模型重复项。额度摘要按当前 Provider 与模型优先挑选，百分比使用「已用」，其他订阅折叠到 `PopoverCard`。
+- **复用模板**：`V2Button`（动作与回底按钮，8px）、`StatusChip`、`MetaTag`（子 Bot 产物来源）、`CountBadge`、`Fold`、`PopoverCard`；新增样式仅在独立样式表，所有颜色从 `drone-tokens.css` 语义 Token 读取。
+
 ## 附属可读可编辑子会话主视图与 Handoff v2 回执（T924c / #388）
 
 - **实时生命周期投影（`stores/subagent-sessions.ts`、`hooks/use-session-event-bridge.ts`）**：

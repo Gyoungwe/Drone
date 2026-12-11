@@ -5,6 +5,7 @@ import { type BotRow, useBotsStore } from "../../stores/bots";
 import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import type { UIToolCall } from "../../stores/transcript";
 import { resolveSessionBot } from "../../v2/bot-session";
+import { resolveModelDisplay } from "../../v2/composer-menus";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
 import { extractStudyPlansFromTools, StudyPlanGateCard } from "../../v2/conversation/StudyPlanGateCard";
 import { BotAvatar, resolveBotAvatar } from "../bots/BotAvatar";
@@ -42,6 +43,7 @@ export function AssistantMessage({
 }) {
 	const t = useT();
 	const model = useSessionsStore((s) => s.currentModel);
+	const models = useSessionsStore((s) => s.models);
 	const sessionBotId = useSessionsStore((s) => selectActiveSession(s)?.botId);
 	const botRows = useBotsStore((s) => s.rows ?? EMPTY_BOT_ROWS);
 	const mainBot = botRows.find((row) => row.bot.main)?.bot;
@@ -58,7 +60,7 @@ export function AssistantMessage({
 				})
 			: t("message.stepsSummary", { count: steps });
 	const botLabel = displayBot?.name ?? t("message.assistant");
-	const modelLabel = model?.modelId;
+	const modelLabel = model ? resolveModelDisplay(model, models, t).label : undefined;
 
 	const proposals = tools
 		.filter((tool) => tool.name === "bot_propose")
@@ -85,7 +87,9 @@ export function AssistantMessage({
 						)}
 						<span className="truncate font-semibold text-ink">{botLabel}</span>
 						{modelLabel && (
-							<span className="truncate font-mono text-[11px] text-ink-faint">{modelLabel}</span>
+							<span className="truncate text-[11px] text-ink-faint" title={model?.modelId}>
+								{modelLabel}
+							</span>
 						)}
 					</div>
 					{(steps > 0 || turnArtifactCount > 0) && (

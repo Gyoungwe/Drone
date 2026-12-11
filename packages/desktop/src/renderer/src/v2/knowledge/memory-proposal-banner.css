@@ -8,6 +8,12 @@
 	min-inline-size: 0;
 }
 
+.v2-mem-proposal-list[data-compact="true"][data-expanded="true"] {
+	max-block-size: 320px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
 .v2-mem-proposal-card {
 	max-inline-size: 720px;
 	min-inline-size: 0;

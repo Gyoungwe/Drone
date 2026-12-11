@@ -78,3 +78,39 @@ describe("MetaGroup ThinkingRow ACP formatting", () => {
 		expect(container.textContent).toContain("第二行内容。");
 	});
 });
+
+describe("MetaGroup long ACP thinking", () => {
+	it("keeps a 26k thought collapsed during tool work but allows a manual reopen", () => {
+		const thinking = "思考".repeat(13_001);
+		const baseItems: MetaItem[] = [{ thinking, tools: [] }];
+		const { rerender } = render(<MetaGroup items={baseItems} working={false} />);
+
+		let thoughtDetails = screen.getByTestId("thinking-details") as HTMLDetailsElement;
+		fireEvent.click(thoughtDetails.querySelector("summary") as HTMLElement);
+		expect(thoughtDetails.open).toBe(true);
+		expect(thoughtDetails.textContent?.length).toBeGreaterThan(26_000);
+
+		const activeItems: MetaItem[] = [
+			{
+				thinking,
+				tools: [{ key: "tool", id: "tool", name: "read", args: "{}", output: "", state: "running" }],
+			},
+		];
+		rerender(<MetaGroup items={activeItems} working />);
+		thoughtDetails = screen.getByTestId("thinking-details") as HTMLDetailsElement;
+		expect(thoughtDetails.open).toBe(false);
+
+		fireEvent.click(thoughtDetails.querySelector("summary") as HTMLElement);
+		const updatedItems: MetaItem[] = [
+			{
+				thinking,
+				tools: [
+					{ key: "tool", id: "tool", name: "read", args: '{"path":"a"}', output: "", state: "running" },
+				],
+			},
+		];
+		rerender(<MetaGroup items={updatedItems} working />);
+		thoughtDetails = screen.getByTestId("thinking-details") as HTMLDetailsElement;
+		expect(thoughtDetails.open).toBe(true);
+	});
+});

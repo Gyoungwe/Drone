@@ -4,18 +4,11 @@
  */
 
 .v2-wft,
-.v2-wft-pinned,
 .v2-wft-children {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
 	min-inline-size: 0;
-}
-
-.v2-wft-pinned {
-	padding-bottom: var(--space-1);
-	margin-bottom: var(--space-1);
-	border-bottom: 1px solid var(--color-border);
 }
 
 .v2-wft-children {
@@ -89,8 +82,7 @@
 }
 
 .v2-wft-dir-chevron,
-.v2-wft-dir-icon,
-.v2-wft-delivered-tag {
+.v2-wft-dir-icon {
 	flex: none;
 }
 
@@ -107,6 +99,14 @@
 .v2-wft-file-row.is-delivered .v2-wft-file-name {
 	color: var(--color-ink);
 	font-weight: 500;
+}
+
+.v2-wft-delivered-dot {
+	width: 6px;
+	height: 6px;
+	flex: none;
+	border-radius: 999px;
+	background: var(--color-ink-faint);
 }
 
 .v2-wft-file-icon {

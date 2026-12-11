@@ -43,6 +43,8 @@ describe("SessionMinimap", () => {
 		fireEvent.mouseEnter(screen.getByTestId("minimap-tick-1"));
 		const preview = screen.getByTestId("session-minimap-preview");
 		expect(preview.textContent).toContain("Research prompt 2");
+		expect(preview.querySelector("time")?.dateTime).toBe(new Date(turns[1]?.timestamp ?? 0).toISOString());
+		expect(screen.getByTestId("minimap-tick-1").getAttribute("aria-label")).toContain("Turn 2");
 
 		fireEvent.mouseLeave(screen.getByTestId("session-minimap"));
 		expect(screen.queryByTestId("session-minimap-preview")).toBeNull();
