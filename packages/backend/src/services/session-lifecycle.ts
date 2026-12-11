@@ -50,6 +50,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 		const activeIds = new Set(this.registry.list().map((entry) => entry.session.sessionId));
 		return infos
 			.filter((info) => !activeIds.has(info.id))
+			.filter((info) => !isSubagentSessionPath(info.path))
 			.map((info) => ({
 				sessionId: info.id,
 				sessionFile: info.path,
@@ -75,6 +76,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 				name: info.name,
 				active: activeIds.has(info.id),
 				readOnly: isSubagentSessionPath(info.path) || undefined,
+				sessionKind: isSubagentSessionPath(info.path) ? "subagent" : "main",
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
@@ -96,6 +98,8 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 
 export async function closeSessionOnHost(host: SessionHost, sessionId: string): Promise<void> {
 	const entry = host.registry.get(sessionId);
+	if (entry?.sessionKind === "subagent" && !entry.readOnly)
+		throw new Error("Use stopSubagentSession to stop a live subagent session");
 	const sessionFile = entry?.session.sessionFile;
 	const eventBus = entry?.eventBus;
 	host.registry.revoke(sessionId);
@@ -113,6 +117,7 @@ export async function closeSessionOnHost(host: SessionHost, sessionId: string): 
 			host.streamGuard.cleanup(id);
 			host.eventRates.delete(id);
 			host.pendingQueue?.forget(id);
+			host.control.forgetSession(id);
 		},
 		afterDispose: async (id: string) => {
 			await host.traces.stop(id);

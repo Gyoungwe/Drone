@@ -9,6 +9,8 @@ type SessionContractMethod = keyof typeof SessionsContract.methods & string;
 const SESSIONS_READONLY = new Set<string>([
 	"listSessions",
 	"listAllSessions",
+	"listSubagentSessions",
+	"openSubagentSession",
 	"getContextUsage",
 	"getContextBreakdown",
 	"getContextSegment",

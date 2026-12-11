@@ -1,0 +1,130 @@
+import type { ImageInput, PromptReceipt } from "@drone/shared";
+import { createLogger } from "../log";
+import { QUEUE_FULL_MESSAGE } from "../session/pending-queue";
+import type { SessionControlHost } from "./session-control";
+import { SessionControlCoordination } from "./session-control-coordination";
+
+const log = createLogger("backend");
+
+type Prompt = (
+	sessionId: string,
+	text: string,
+	mode: "steer" | "followUp",
+	images?: ImageInput[],
+	requestId?: string,
+) => Promise<PromptReceipt>;
+
+/** One write queue shared by the parent extension and user controls for each live child. */
+export class LiveChildSessionControl {
+	private readonly coordination = new SessionControlCoordination();
+
+	constructor(
+		private readonly host: Pick<SessionControlHost, "registry" | "requireSession">,
+		private readonly prompt: Prompt,
+	) {}
+
+	async send(
+		sessionId: string,
+		parentSessionId: string,
+		message: string,
+		mode: "steer" | "followUp",
+		source: "user" | "parent",
+		images?: ImageInput[],
+		requestId?: string,
+	): Promise<PromptReceipt> {
+		const text = message.trim();
+		if (!text) throw new Error("Child session message cannot be empty");
+		const prefix = text.startsWith(`[${source}]`) ? "" : `[${source} ${mode}] `;
+		const owner = this.requireChild(sessionId, parentSessionId);
+		return this.coordination.writeChild(sessionId, async () => {
+			const current = this.requireChild(sessionId, parentSessionId);
+			if (current !== owner) throw new Error("Child session changed before the message was sent");
+			return this.prompt(sessionId, `${prefix}${text}`, mode, images, requestId);
+		});
+	}
+
+	operate<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+		const owner = this.requireLiveChild(sessionId);
+		return this.coordination.writeChild(sessionId, async () => {
+			if (this.requireLiveChild(sessionId) !== owner)
+				throw new Error("Child session changed before the operation was applied");
+			return operation();
+		});
+	}
+
+	async stop(sessionId: string, parentSessionId: string, abort: () => Promise<void>): Promise<void> {
+		const owner = this.requireChild(sessionId, parentSessionId);
+		await this.coordination.writeChild(sessionId, async () => {
+			const current = this.requireChild(sessionId, parentSessionId);
+			if (current !== owner) throw new Error("Child session changed before it was stopped");
+			current.wakeupSuppressed = true;
+			await abort();
+		});
+	}
+
+	start(sessionId: string, parentSessionId: string, start: () => Promise<void>): Promise<void> {
+		const owner = this.requireChild(sessionId, parentSessionId);
+		return this.coordination.writeChild(sessionId, async () => {
+			if (this.requireChild(sessionId, parentSessionId) !== owner)
+				throw new Error("Child session changed before it started");
+			await start();
+		});
+	}
+
+	async enqueueWakeup(sessionId: string, key: string, text: string): Promise<boolean> {
+		const entry = this.host.registry.get(sessionId);
+		if (!entry || entry.wakeupSuppressed || !text.trim()) return false;
+		this.coordination.queueWakeup(sessionId, key, text);
+		await this.flushWakeups(sessionId);
+		return true;
+	}
+
+	/** Overlapping flushes (new wakeup + parent agent_settled) drain one at a time so none repeats. */
+	flushWakeups(sessionId: string): Promise<void> {
+		return this.coordination.writeChild(`wakeup:${sessionId}`, () => this.drainWakeups(sessionId));
+	}
+
+	private async drainWakeups(sessionId: string): Promise<void> {
+		const entry = this.host.registry.get(sessionId);
+		if (!entry || entry.wakeupSuppressed) {
+			this.coordination.forget(sessionId);
+			return;
+		}
+		for (
+			let pending = this.coordination.peekWakeup(sessionId);
+			pending;
+			pending = this.coordination.peekWakeup(sessionId)
+		) {
+			try {
+				if (entry.sessionKind === "subagent")
+					await this.send(sessionId, entry.parentSessionId ?? "", pending.text, "followUp", "parent");
+				else await this.prompt(sessionId, pending.text, "followUp");
+			} catch (error) {
+				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE)))
+					log.info("child completion wakeup deferred", sessionId, { error: String(error) });
+				return;
+			}
+			this.coordination.removeWakeup(sessionId, pending.key);
+		}
+	}
+
+	forget(sessionId: string): void {
+		this.coordination.forget(sessionId);
+	}
+
+	private requireChild(sessionId: string, parentSessionId: string) {
+		const entry = this.requireLiveChild(sessionId);
+		if (entry.parentSessionId !== parentSessionId)
+			throw new Error("Parent session does not own this child session");
+		return entry;
+	}
+
+	private requireLiveChild(sessionId: string) {
+		const entry = this.host.requireSession(sessionId);
+		if (entry.sessionKind !== "subagent" || !entry.parentSessionId || !entry.runId)
+			throw new Error("Session is not an active pi-bots child session");
+		if (entry.wakeupSuppressed) throw new Error("Child session is stopped");
+		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
+		return entry;
+	}
+}

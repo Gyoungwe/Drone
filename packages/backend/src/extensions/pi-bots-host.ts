@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import type { PermissionMode } from "@drone/shared";
+import type { PermissionMode, SessionEvent } from "@drone/shared";
 import type { BotHostRuntime } from "../bots/host-runtime";
+import { canonicalJson } from "../bots/signature";
 import type { PermissionGate, PermissionRequestMeta } from "../permissions/gate";
 import type { AskGate } from "../session/ask-gate";
+import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
-import type { EventBus, ModelRuntime } from "../session-engine/sdk";
+import type { AgentSession, EventBus, ModelRuntime } from "../session-engine/sdk";
 import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 import { attachSessionSpawn } from "./pi-bots-host-session";
+import { attachPiBotsRunLifecycle } from "./pi-bots-wakeup";
 
 export { PI_BOTS_EVENTS } from "./pi-bots-events";
 
@@ -32,6 +35,30 @@ export interface PiBotsHostDeps {
 	readonly onWaitChanged?: (payload: Record<string, unknown>) => void;
 	readonly onWaitTriggered?: (payload: Record<string, unknown>) => void;
 	readonly onItemAnswered?: (payload: Record<string, unknown>) => void;
+	readonly registerLiveSubagentSession?: (input: {
+		session: AgentSession;
+		cwd: string;
+		parentSessionId: string;
+		botName: string;
+		runId: string;
+	}) => void | (() => void) | Promise<undefined | (() => void)>;
+	readonly sendLiveSubagentMessage?: (
+		sessionId: string,
+		parentSessionId: string,
+		text: string,
+		mode: "steer" | "followUp",
+		source: "user" | "parent",
+	) => Promise<unknown>;
+	readonly startLiveSubagentSession?: (
+		sessionId: string,
+		parentSessionId: string,
+		text: string,
+	) => Promise<void>;
+	readonly stopLiveSubagentSession?: (sessionId: string, parentSessionId: string) => Promise<void>;
+	readonly wakeParentSession?: (sessionId: string, key: string, summary: string) => Promise<boolean>;
+	readonly registry?: SessionRegistry;
+	readonly emitSessionEvent?: (sessionId: string, event: SessionEvent) => void;
+	readonly boundSessionId?: () => string | undefined;
 }
 
 type BusPayload = Record<string, unknown>;
@@ -221,6 +248,55 @@ function handoffSignPayload(raw: BusPayload): unknown {
 	};
 }
 
+function legacyHandoffPayload(record: {
+	id: string;
+	runId: string;
+	botId: string;
+	verdict: string;
+	reviewedFiles: unknown;
+}) {
+	return {
+		id: record.id,
+		runId: record.runId,
+		botId: record.botId,
+		verdict: record.verdict,
+		reviewedFiles: record.reviewedFiles,
+	};
+}
+
+async function verifyHandoffPayload(bots: BotHostRuntime, raw: BusPayload, signature: string | undefined) {
+	const payload = raw.payload;
+	if (bots.signing.verifyPayload(payload, signature)) return true;
+	if (
+		!payload ||
+		typeof payload !== "object" ||
+		Array.isArray(payload) ||
+		typeof raw.handoffId !== "string" ||
+		typeof raw.runId !== "string" ||
+		!signature
+	)
+		return false;
+	const store = await bots.store();
+	const record = store.readHandoff(raw.handoffId, bots.agentDir());
+	if (
+		!record?.signed ||
+		record.id !== raw.handoffId ||
+		record.runId !== raw.runId ||
+		record.signature !== signature ||
+		canonicalJson(legacyHandoffPayload(record)) !== canonicalJson(payload)
+	)
+		return false;
+	const signedPayload =
+		record.v === 1 || record.signatureVersion === 1
+			? legacyHandoffPayload(record)
+			: Object.fromEntries(
+					Object.entries(record).filter(
+						([key]) => key !== "signed" && key !== "signature" && key !== "signatureKeyId",
+					),
+				);
+	return bots.signing.verifyPayload(signedPayload, signature);
+}
+
 function attachHandoffSigning(bus: EventBus, bots: BotHostRuntime): (() => void)[] {
 	return [
 		bus.on(PI_BOTS_EVENTS.handoffSign, (raw) => {
@@ -240,9 +316,9 @@ function attachHandoffSigning(bus: EventBus, bots: BotHostRuntime): (() => void)
 			if (!isV1(raw) || typeof raw.reply !== "function") return;
 			const signature = typeof raw.signature === "string" ? raw.signature : undefined;
 			raw.reply(
-				bots.signing.ready().then((available) => {
+				bots.signing.ready().then(async (available) => {
 					if (!available) return { valid: false, reason: "signing-unavailable" };
-					const valid = bots.signing.verifyPayload(raw.payload, signature);
+					const valid = await verifyHandoffPayload(bots, raw, signature);
 					return valid ? { valid: true } : { valid: false, reason: "signature-mismatch" };
 				}),
 			);
@@ -260,6 +336,7 @@ export function attachPiBotsHostListeners(bus: EventBus, deps: PiBotsHostDeps): 
 		attachSlotBridge(bus, deps.cwd),
 		...attachHandoffSigning(bus, deps.bots),
 		attachSessionSpawn(bus, deps),
+		attachPiBotsRunLifecycle(bus, deps),
 	];
 	if (deps.onWaitChanged) {
 		offs.push(

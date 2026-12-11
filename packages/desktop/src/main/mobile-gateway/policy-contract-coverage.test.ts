@@ -93,6 +93,8 @@ const COLLABORATE_ALLOWED_CHANNELS = new Set<string>([
 	channelOf(SessionsContract, "forkSession"),
 	channelOf(SessionsContract, "recallMessage"),
 	channelOf(SessionsContract, "steerSubagent"),
+	channelOf(SessionsContract, "sendSubagentMessage"),
+	channelOf(SessionsContract, "stopSubagentSession"),
 	channelOf(SessionsContract, "replySubagentSupervisor"),
 	channelOf(SessionsContract, "ensureProjectTrust"),
 	channelOf(SettingsContract, "translateLiteratureSelection"),

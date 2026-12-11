@@ -42,6 +42,11 @@ export interface SessionModelRef {
 
 export interface SessionMeta {
 	sessionId: string;
+	/** Optional live-session ownership metadata; older session records omit it. */
+	sessionKind?: "main" | "subagent";
+	parentSessionId?: string;
+	botName?: string;
+	runId?: string;
 	/** 会话文件路径（持久化会话）；内存会话为 undefined */
 	sessionFile?: string;
 	cwd: string;
@@ -294,6 +299,27 @@ export interface SubagentRunEvent {
 	run: SubagentPanelRun;
 }
 
+/** Versioned pi-bots lifecycle projection for a resumable child session. */
+export interface SubagentLifecycleEvent {
+	type: "subagent_lifecycle";
+	runId: string;
+	dispatchId: string;
+	parentSessionId: string;
+	childSessionId: string;
+	botName: string;
+	lifecycleState: "running" | "blocked" | "completed" | "stopped_without_report" | "failed" | "cancelled";
+	outcome?: "succeeded" | "blocked" | "failed" | "cancelled" | "stopped_without_report";
+	revision: number;
+	resumable: boolean;
+	sessionFile?: string;
+	handoffId?: string;
+	artifacts?: { path: string; kind?: string; summary?: string }[];
+	checksRun?: { name: string; status: "passed" | "failed" | "skipped"; summary?: string }[];
+	reportPath?: string;
+	needsInputReason?: string;
+	summary?: string;
+}
+
 /** 宿主状态条文案：后端在 tool_execution_start 上按工具清单（drone.activity，挂钩 1）盖章，渲染层不再按工具名猜测。 */
 export interface HostActivityStamp {
 	text: string;
@@ -317,7 +343,8 @@ export type SessionEvent =
 	| ModelWaitEvent
 	| ExtensionNotificationEvent
 	| ExtensionStatusEvent
-	| SubagentRunEvent;
+	| SubagentRunEvent
+	| SubagentLifecycleEvent;
 
 /** 渲染进程收到的统一事件包络 */
 export interface SessionEventEnvelope {

@@ -65,6 +65,7 @@ interface PiBotsHandoffBrief {
 }
 
 type PiBotsHandoffVerdict = "pass" | "issue" | "blocked";
+type PiBotsHandoffOutcome = "succeeded" | "blocked" | "failed" | "cancelled" | "stopped_without_report";
 
 interface PiBotsEvidencePointer {
 	path: string;
@@ -117,7 +118,7 @@ interface PiBotsHandoffStepsSummary {
 }
 
 export interface PiBotsHandoffRecord {
-	v: 1;
+	v: 1 | 2;
 	id: string;
 	runId: string;
 	rootRunId: string;
@@ -127,6 +128,20 @@ export interface PiBotsHandoffRecord {
 	isReview: boolean;
 	bundledReview: boolean;
 	verdict: PiBotsHandoffVerdict;
+	outcome?: PiBotsHandoffOutcome;
+	reportSource?: "child" | "system";
+	artifacts?: { path: string; kind?: string; summary?: string }[];
+	checksRun?: { name: string; status: "passed" | "failed" | "skipped"; summary?: string }[];
+	reportPath?: string;
+	openQuestions?: string[];
+	blockingReason?: string;
+	nextAction?: string;
+	tokenUsage?: number;
+	elapsedMs?: number;
+	stepCount?: number;
+	sessionId?: string;
+	dispatchId?: string;
+	lastOutput?: string;
 	summary: string;
 	evidence: PiBotsEvidencePointer[];
 	findings: PiBotsHandoffFinding[];
@@ -138,10 +153,12 @@ export interface PiBotsHandoffRecord {
 	signed: boolean;
 	signature?: string;
 	signatureKeyId?: string;
+	signatureVersion?: 1;
 	createdAt: string;
 }
 
 type PiBotsRunStatus = "running" | "completed" | "failed" | "aborted";
+type PiBotsRunState = "queued" | "running" | "needs_input" | "paused" | "finished" | "cancelled";
 
 export interface PiBotsRunRecord {
 	v: 1;
@@ -150,6 +167,16 @@ export interface PiBotsRunRecord {
 	parentRunId?: string;
 	sessionId: string;
 	parentSessionId?: string;
+	state: PiBotsRunState;
+	revision: number;
+	dispatchId?: string;
+	sessionFile?: string;
+	outcome?: PiBotsHandoffOutcome;
+	lastActivityAt?: string;
+	activeToolCall?: { toolCallId: string; toolName: string; startedAt: string };
+	stalledSince?: string;
+	nudgeCount?: number;
+	stepCount?: number;
 	from: string;
 	to: string;
 	depth: number;

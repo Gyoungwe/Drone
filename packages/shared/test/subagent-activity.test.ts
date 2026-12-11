@@ -5,6 +5,7 @@ import {
 	beginSubagentDispatch,
 	finishSubagentDispatch,
 	mergeSubagentDispatchUpdate,
+	mergeSubagentLifecycleUpdate,
 } from "../src/transcript/subagent-reducer";
 
 const expandedRuns = {
@@ -129,6 +130,46 @@ it("expands terminal runs, keeps explicit review verdicts, and filters private a
 	expect(runs?.[0]?.recentActivities?.[0]?.seq).toBe(3);
 	expect(runs?.[0]?.recentActivities?.[0]?.argsSummary).toContain("[redacted]");
 	expect(runs?.[1]?.status).toBe("running");
+});
+
+it("merges pi-bots lifecycle events by run id and monotonic revision", () => {
+	const first = mergeSubagentLifecycleUpdate([], {
+		type: "subagent_lifecycle",
+		runId: "run-1",
+		dispatchId: "dispatch-1",
+		parentSessionId: "parent-1",
+		childSessionId: "child-1",
+		botName: "analysis",
+		lifecycleState: "blocked",
+		outcome: "blocked",
+		revision: 3,
+		resumable: true,
+		needsInputReason: "Need a decision",
+		handoffId: "handoff-1",
+		artifacts: [{ path: "results/report.md", kind: "report" }],
+		checksRun: [{ name: "typecheck", status: "passed" }],
+		reportPath: "results/report.md",
+	});
+	expect(first[0]).toMatchObject({
+		runId: "run-1",
+		lifecycleState: "blocked",
+		resumable: true,
+		dispatchId: "dispatch-1",
+		childSessionId: "child-1",
+		handoffId: "handoff-1",
+	});
+	const stale = mergeSubagentLifecycleUpdate(first, {
+		type: "subagent_lifecycle",
+		runId: "run-1",
+		dispatchId: "dispatch-1",
+		parentSessionId: "parent-1",
+		childSessionId: "child-1",
+		botName: "analysis",
+		lifecycleState: "running",
+		revision: 2,
+		resumable: true,
+	});
+	expect(stale).toBe(first);
 });
 
 it("keeps identical parallel tasks and projects wrapped result summary and verdict", () => {

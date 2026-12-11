@@ -34,6 +34,7 @@ import { createProjectSpaceContextExtension } from "../project/project-space-pro
 import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
+import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { disableThinkingOptions } from "../settings/provider-probe-error";
 import {
@@ -86,6 +87,24 @@ export interface SessionExtensionDependencies {
 	extensionHarness?: HarnessHost;
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
+	registerLiveSubagentSession?: (input: {
+		session: import("./sdk").AgentSession;
+		cwd: string;
+		parentSessionId: string;
+		botName: string;
+		runId: string;
+	}) => void | (() => void) | Promise<undefined | (() => void)>;
+	sendLiveSubagentMessage?: (
+		sessionId: string,
+		parentSessionId: string,
+		text: string,
+		mode: "steer" | "followUp",
+		source: "user" | "parent",
+	) => Promise<unknown>;
+	startLiveSubagentSession?: (sessionId: string, parentSessionId: string, text: string) => Promise<void>;
+	stopLiveSubagentSession?: (sessionId: string, parentSessionId: string) => Promise<void>;
+	wakeParentSession?: (sessionId: string, key: string, summary: string) => Promise<boolean>;
+	registry?: SessionRegistry;
 	bots?: BotHostRuntime;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
 	getSummaryModel?: () => Promise<string | undefined>;
@@ -160,6 +179,14 @@ export function createHostEventBus(
 			onWaitChanged: deps.onWaitChanged,
 			onWaitTriggered: deps.onWaitTriggered,
 			onItemAnswered: deps.onItemAnswered,
+			registerLiveSubagentSession: deps.registerLiveSubagentSession,
+			sendLiveSubagentMessage: deps.sendLiveSubagentMessage,
+			startLiveSubagentSession: deps.startLiveSubagentSession,
+			stopLiveSubagentSession: deps.stopLiveSubagentSession,
+			wakeParentSession: deps.wakeParentSession,
+			registry: deps.registry,
+			emitSessionEvent: deps.onEvent,
+			boundSessionId: () => bridge?.askGate?.boundSessionId?.(),
 		});
 	}
 	if (deps.harnessModelSettings)

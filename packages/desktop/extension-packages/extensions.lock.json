@@ -10,11 +10,11 @@
 			"sha256": "11e06f2c26eb2a7c1f05ad15bf996d7448d59f029fe0f0cfec2b15aa1132b624"
 		},
 		"@gyoungwe/pi-bots": {
-			"version": "0.1.7",
-			"tag": "pi-bots-v0.1.7",
-			"commit": "7bd9003432f5fb95248e86dd07b68ea92d54c2ea",
-			"asset": "gyoungwe-pi-bots-0.1.7.tgz",
-			"sha256": "ee6a3001e3e3e4e734de078797c177b32584c2db8820980f22ac8bdf63c09027"
+			"version": "0.2.0",
+			"tag": "pi-bots-v0.2.0",
+			"commit": "41dd3ef1347caac9c0cafbb8f666389fca116d83",
+			"asset": "gyoungwe-pi-bots-0.2.0.tgz",
+			"sha256": "9ac8d74234bf509340012d895e8db704d547ed3e43af365df2a57ea016c07c37"
 		},
 		"@gyoungwe/pi-lab-tools": {
 			"version": "0.3.3",
