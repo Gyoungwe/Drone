@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { getPi } from "../api";
 import { formatErrorMessage } from "../lib/format";
 import { useTranscriptStore } from "./transcript";
+import { useUiStore } from "./ui";
 
 export interface ActiveSubagentView {
 	parentSessionId: string;
@@ -24,25 +25,35 @@ interface SubagentSessionsState {
 	loadingChildId: string | null;
 	/** Last open/load error for the active child view */
 	loadError: string | null;
+	/** Monotonic sequence guarding async open/hydration against A->B->A and close races */
+	openSeq: number;
 
 	applyLifecycle: (event: SubagentLifecycleEvent) => void;
 	openChildView: (target: ActiveSubagentView) => Promise<void>;
 	closeChildView: () => void;
-	sendMessage: (text: string, mode: "steer" | "followUp") => Promise<PromptReceipt>;
-	stopChild: () => Promise<void>;
+	sendMessage: (
+		text: string,
+		mode: "steer" | "followUp",
+		target?: { childSessionId: string; parentSessionId: string },
+	) => Promise<PromptReceipt>;
+	stopChild: (target?: { childSessionId: string; parentSessionId: string }) => Promise<void>;
 	clearParent: (parentSessionId: string) => void;
 }
 
 const EMPTY_RUNS: SubagentRunUi[] = [];
 
-function mergeOneRun(base: SubagentRunUi, live: SubagentRunUi): SubagentRunUi {
+export function mergeOneRun(base: SubagentRunUi, live: SubagentRunUi): SubagentRunUi {
 	if (base.revision !== undefined && live.revision !== undefined && base.revision > live.revision) {
 		return base;
 	}
+	const nextLifecycle = live.lifecycleState ?? base.lifecycleState;
 	return {
 		...base,
 		...live,
 		key: base.key,
+		outcome: nextLifecycle === "running" ? undefined : (live.outcome ?? base.outcome),
+		needsInputReason:
+			nextLifecycle === "blocked" ? (live.needsInputReason ?? base.needsInputReason) : undefined,
 		...(base.task && !live.task ? { task: base.task } : {}),
 		...(base.brief && !live.brief ? { brief: base.brief } : {}),
 		...(base.reviewFiles && !live.reviewFiles ? { reviewFiles: base.reviewFiles } : {}),
@@ -80,13 +91,21 @@ export function mergeRunsWithLifecycle(
 	return merged;
 }
 
-async function hydrateChildTranscript(childSessionId: string, meta: SessionMeta): Promise<void> {
-	const pi = getPi();
-	const transcript = useTranscriptStore.getState();
-	const existing = transcript.bySession[childSessionId];
-	const alreadyLive = Boolean(
+function isTranscriptLive(childSessionId: string): boolean {
+	const existing = useTranscriptStore.getState().bySession[childSessionId];
+	return Boolean(
 		existing && (existing.streaming !== null || (existing.agentActive && existing.messages.length > 0)),
 	);
+}
+
+async function hydrateChildTranscript(
+	childSessionId: string,
+	meta: SessionMeta,
+	shouldMarkRunning: boolean,
+	isCurrent: () => boolean,
+): Promise<void> {
+	const pi = getPi();
+	const alreadyLive = isTranscriptLive(childSessionId);
 	const [history, pendingQueue, followUpQueue] = await Promise.all([
 		alreadyLive ? Promise.resolve(null) : pi.getSessionMessages(childSessionId),
 		typeof pi.getPendingQueue === "function"
@@ -96,10 +115,12 @@ async function hydrateChildTranscript(childSessionId: string, meta: SessionMeta)
 			? pi.getFollowUpMessages(childSessionId).catch(() => null)
 			: Promise.resolve(null),
 	]);
+	if (!isCurrent()) return;
 	const store = useTranscriptStore.getState();
-	if (history) {
+	// Guard against wiping live streaming deltas that arrived while getSessionMessages was in flight.
+	if (history && !isTranscriptLive(childSessionId)) {
 		store.loadHistory(childSessionId, messagesToUIMessages(history));
-		if (meta.active && !meta.readOnly) store.markAgentActive(childSessionId, true);
+		if (meta.active && !meta.readOnly && shouldMarkRunning) store.markAgentActive(childSessionId, true);
 	}
 	if (Array.isArray(pendingQueue)) store.setPendingMessages(childSessionId, pendingQueue);
 	else if (Array.isArray(followUpQueue)) store.setFollowUpQueue(childSessionId, followUpQueue);
@@ -118,11 +139,17 @@ function applyLifecycleToState(
 		(activeView.childSessionId === event.childSessionId ||
 			(activeView.runId && activeView.runId === event.runId));
 	const updatedRun = nextList.find((r) => r.runId === event.runId);
+	const existingMeta = state.sessionMetaById[event.childSessionId];
+	const nextMeta =
+		existingMeta && !event.resumable && !existingMeta.readOnly
+			? { ...state.sessionMetaById, [event.childSessionId]: { ...existingMeta, readOnly: true } }
+			: state.sessionMetaById;
 	return {
 		lifecycleByParent: {
 			...state.lifecycleByParent,
 			[event.parentSessionId]: nextList,
 		},
+		sessionMetaById: nextMeta,
 		...(matchesActive && updatedRun
 			? {
 					activeView: {
@@ -142,13 +169,40 @@ function clearParentFromState(
 ): Partial<SubagentSessionsState> | SubagentSessionsState {
 	const hasLifecycle = parentSessionId in state.lifecycleByParent;
 	const closeActive = state.activeView?.parentSessionId === parentSessionId;
-	if (!hasLifecycle && !closeActive) return state;
+	const hasMeta = Object.values(state.sessionMetaById).some((m) => m.parentSessionId === parentSessionId);
+	if (!hasLifecycle && !closeActive && !hasMeta) return state;
 	const nextLifecycle = { ...state.lifecycleByParent };
 	delete nextLifecycle[parentSessionId];
+	const nextMeta = hasMeta
+		? Object.fromEntries(
+				Object.entries(state.sessionMetaById).filter(([, m]) => m.parentSessionId !== parentSessionId),
+			)
+		: state.sessionMetaById;
 	return {
 		lifecycleByParent: nextLifecycle,
-		...(closeActive ? { activeView: null, loadingChildId: null, loadError: null } : {}),
+		sessionMetaById: nextMeta,
+		...(closeActive
+			? { activeView: null, loadingChildId: null, loadError: null, openSeq: state.openSeq + 1 }
+			: {}),
 	};
+}
+
+function markChildStoppedInState(
+	state: SubagentSessionsState,
+	childSessionId: string,
+): Partial<SubagentSessionsState> {
+	const existingMeta = state.sessionMetaById[childSessionId];
+	const sessionMetaById = existingMeta
+		? { ...state.sessionMetaById, [childSessionId]: { ...existingMeta, readOnly: true } }
+		: state.sessionMetaById;
+	const activeView =
+		state.activeView?.childSessionId === childSessionId
+			? {
+					...state.activeView,
+					run: state.activeView.run ? { ...state.activeView.run, resumable: false } : state.activeView.run,
+				}
+			: state.activeView;
+	return { sessionMetaById, activeView };
 }
 
 export const useSubagentSessionsStore = create<SubagentSessionsState>((set, get) => ({
@@ -157,38 +211,55 @@ export const useSubagentSessionsStore = create<SubagentSessionsState>((set, get)
 	sessionMetaById: {},
 	loadingChildId: null,
 	loadError: null,
+	openSeq: 0,
 
 	applyLifecycle: (event) => set((state) => applyLifecycleToState(state, event)),
 
 	openChildView: async (target) => {
-		set({ activeView: target, loadingChildId: target.childSessionId, loadError: null });
+		const seq = get().openSeq + 1;
+		useUiStore.getState().clearResourcePreview();
+		set({ activeView: target, loadingChildId: target.childSessionId, loadError: null, openSeq: seq });
+		const isCurrent = () =>
+			get().openSeq === seq && get().activeView?.childSessionId === target.childSessionId;
 		try {
 			const meta = await getPi().openSubagentSession(target.childSessionId);
-			if (get().activeView?.childSessionId !== target.childSessionId) return;
+			if (!isCurrent()) return;
 			set((state) => ({ sessionMetaById: { ...state.sessionMetaById, [meta.sessionId]: meta } }));
-			await hydrateChildTranscript(meta.sessionId, meta);
-			if (get().activeView?.childSessionId !== target.childSessionId) return;
+			const shouldMarkRunning = target.run?.lifecycleState
+				? target.run.lifecycleState === "running"
+				: !target.run?.outcome && target.run?.status === "running";
+			await hydrateChildTranscript(meta.sessionId, meta, shouldMarkRunning, isCurrent);
+			if (!isCurrent()) return;
 			set({ loadingChildId: null, loadError: null });
 		} catch (error) {
-			if (get().activeView?.childSessionId !== target.childSessionId) return;
+			if (!isCurrent()) return;
 			set({ loadingChildId: null, loadError: formatErrorMessage(error) });
 		}
 	},
 
-	closeChildView: () => set({ activeView: null, loadingChildId: null, loadError: null }),
+	closeChildView: () => {
+		if (get().activeView) useUiStore.getState().clearResourcePreview();
+		set((state) => ({
+			activeView: null,
+			loadingChildId: null,
+			loadError: null,
+			openSeq: state.openSeq + 1,
+		}));
+	},
 
-	sendMessage: async (text, mode) => {
-		const view = get().activeView;
+	sendMessage: async (text, mode, target) => {
+		const view = target ?? get().activeView;
 		if (!view) throw new Error("No active subagent session");
 		const trimmed = text.trim();
 		if (!trimmed) throw new Error("Message cannot be empty");
 		return getPi().sendSubagentMessage(view.childSessionId, view.parentSessionId, trimmed, mode);
 	},
 
-	stopChild: async () => {
-		const view = get().activeView;
+	stopChild: async (target) => {
+		const view = target ?? get().activeView;
 		if (!view) return;
 		await getPi().stopSubagentSession(view.childSessionId, view.parentSessionId);
+		set((state) => markChildStoppedInState(state, view.childSessionId));
 	},
 
 	clearParent: (parentSessionId) => set((state) => clearParentFromState(state, parentSessionId)),

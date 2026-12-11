@@ -1,5 +1,6 @@
 import type { SubagentRunUi } from "@drone/shared";
 import { useT } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
 import { InlineBanner, MetaTag, StatusChip, V2Button } from "../primitives";
 import {
@@ -10,10 +11,11 @@ import {
 } from "./subagent-lifecycle-view";
 
 function openArtifactPreview(path: string, cwd: string | null | undefined): void {
+	const resolvedCwd = cwd ?? useSessionsStore.getState().cwd;
 	useUiStore.getState().openResourcePreview({
 		href: path,
 		label: path.split(/[\\/]/u).pop() ?? path,
-		...(cwd ? { cwd } : {}),
+		...(resolvedCwd ? { cwd: resolvedCwd } : {}),
 		confineToCwd: true,
 	});
 }
@@ -26,7 +28,10 @@ function ChecksList({ checks }: { checks: NonNullable<SubagentRunUi["checksRun"]
 			<span className="v2-subhandoff-label">{t("subagentActivity.checksRun")}</span>
 			<ul className="v2-subhandoff-checks" aria-label={t("subagentActivity.checksRun")}>
 				{checks.map((check) => (
-					<li key={`${check.name}:${check.status}`} className="v2-subhandoff-check-row">
+					<li
+						key={`${check.name}:${check.status}:${check.summary ?? ""}`}
+						className="v2-subhandoff-check-row"
+					>
 						<span className={`v2-subhandoff-check-dot is-${check.status}`} aria-hidden="true" />
 						<span className="v2-subhandoff-check-name">{check.name}</span>
 						{check.summary && <span className="v2-subhandoff-check-summary">{check.summary}</span>}
@@ -47,7 +52,11 @@ function ArtifactsList({
 	cwd?: string | null;
 }) {
 	const t = useT();
-	if (artifacts.length === 0 && !reportPath) return null;
+	const visibleArtifacts = artifacts.filter(
+		(artifact, pos, list) =>
+			artifact.path !== reportPath && list.findIndex((item) => item.path === artifact.path) === pos,
+	);
+	if (visibleArtifacts.length === 0 && !reportPath) return null;
 	return (
 		<div className="v2-subhandoff-section">
 			<span className="v2-subhandoff-label">{t("subagentActivity.artifacts")}</span>
@@ -65,7 +74,7 @@ function ArtifactsList({
 						<span className="v2-subhandoff-artifact-kind">{t("subagentActivity.reportPathLabel")}</span>
 					</li>
 				)}
-				{artifacts.map((artifact) => (
+				{visibleArtifacts.map((artifact) => (
 					<li key={artifact.path} className="v2-subhandoff-artifact-item">
 						<V2Button
 							variant="link"
@@ -89,10 +98,12 @@ export function SubagentHandoffCard({
 	run,
 	cwd,
 	compact = false,
+	hideSummary = false,
 }: {
 	run: SubagentRunUi | undefined;
 	cwd?: string | null;
 	compact?: boolean;
+	hideSummary?: boolean;
 }) {
 	const t = useT();
 	if (!run || !hasHandoffV2Details(run)) return null;
@@ -125,7 +136,7 @@ export function SubagentHandoffCard({
 					{t("subagentActivity.stoppedWithoutReportHint")}
 				</InlineBanner>
 			)}
-			{run.summary && <p className="v2-subhandoff-summary">{run.summary}</p>}
+			{!hideSummary && run.summary && <p className="v2-subhandoff-summary">{run.summary}</p>}
 			<ChecksList checks={checksRun} />
 			<ArtifactsList artifacts={artifacts} reportPath={run.reportPath} cwd={cwd} />
 		</section>

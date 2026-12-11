@@ -21,13 +21,17 @@ export function SubagentRunsStrip({
 	runs,
 	outputs,
 	chain,
+	parentSessionId: explicitParentSessionId,
 }: {
 	runs: readonly SubagentRunUi[];
 	outputs?: Record<string, string>;
 	chain?: readonly ChainNode[];
+	parentSessionId?: string | null;
 }) {
 	const [inspectTarget, setInspectTarget] = useState<{ botId: string; runId?: string } | null>(null);
-	const parentSessionId = useSessionsStore((s) => s.activeSessionId);
+	const storeParentSessionId = useSessionsStore((s) => s.activeSessionId);
+	const parentSessionId =
+		explicitParentSessionId !== undefined ? explicitParentSessionId : storeParentSessionId;
 	const lifecycleRuns = useSubagentSessionsStore((s) => selectParentLifecycleRuns(s, parentSessionId));
 	const uniqueRuns = useMemo(
 		() => mergeRunsWithLifecycle(mergeSubagentRunsByRunId(runs), lifecycleRuns),

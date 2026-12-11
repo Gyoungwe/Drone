@@ -183,7 +183,13 @@ export function ConversationBlock() {
 	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
 
 	if (activeSubagent && activeSubagent.parentSessionId === sessionId) {
-		return <SubagentSessionView active={activeSubagent} parentTitle={activeSessionName || projectLabel} />;
+		return (
+			<SubagentSessionView
+				key={activeSubagent.childSessionId}
+				active={activeSubagent}
+				parentTitle={activeSessionName || projectLabel}
+			/>
+		);
 	}
 	return <ParentConversationView sessionId={sessionId} projectLabel={projectLabel} />;
 }

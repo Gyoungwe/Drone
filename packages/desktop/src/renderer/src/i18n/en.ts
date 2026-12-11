@@ -89,8 +89,9 @@ export const en: Messages = {
 		modeSteer: "Steer now",
 		modeFollowUp: "Queue follow-up",
 		queueLabel: "Queue",
+		queueActionFailed: "Queue action failed",
 		queueFullHint:
-			"Follow-up queue is full ({max} items). Switch to Steer now or wait for the child to finish a step.",
+			"Pending queue is full ({max} items). Take back or remove a queued message above, or wait for the child to finish a step.",
 		composerLabel: "Message to {bot}",
 		placeholderSteer: "Steer {bot} immediately (Enter to send, Shift+Enter for newline)…",
 		placeholderFollowUp: "Queue a follow-up for {bot} (Enter to send, Shift+Enter for newline)…",

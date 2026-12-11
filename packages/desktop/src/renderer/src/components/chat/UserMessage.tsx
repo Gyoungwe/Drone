@@ -6,7 +6,13 @@ import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
 import { CopyButton, RecallButton } from "./message-actions";
 
 /** 用户消息气泡：缩略图 + skill 调用气泡 + 文本气泡 + 操作行（复制/撤回）+ 全屏预览 */
-export function UserMessage({ message }: { message: Extract<UIMessage, { kind: "user" }> }) {
+export function UserMessage({
+	message,
+	showRecallAction = true,
+}: {
+	message: Extract<UIMessage, { kind: "user" }>;
+	showRecallAction?: boolean;
+}) {
 	const t = useT();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 
@@ -57,11 +63,13 @@ export function UserMessage({ message }: { message: Extract<UIMessage, { kind: "
 						{(message.skill || message.text) && (
 							<CopyButton text={message.skill ? formatSkillCommand(message.skill) : message.text} />
 						)}
-						<RecallButton
-							entryId={message.entryId}
-							matchText={message.sourceText ?? message.text}
-							timestamp={message.timestamp}
-						/>
+						{showRecallAction && (
+							<RecallButton
+								entryId={message.entryId}
+								matchText={message.sourceText ?? message.text}
+								timestamp={message.timestamp}
+							/>
+						)}
 					</div>
 				)}
 			</div>

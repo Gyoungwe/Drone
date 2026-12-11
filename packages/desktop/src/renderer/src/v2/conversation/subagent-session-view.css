@@ -80,6 +80,12 @@
 	padding-block-start: var(--space-2);
 }
 
+.v2-subsession-handoff-wrap {
+	flex-shrink: 0;
+	max-block-size: min(34%, 260px);
+	overflow-y: auto;
+}
+
 .v2-subsession-list {
 	min-block-size: 0;
 	flex: 1;

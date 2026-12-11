@@ -27,12 +27,15 @@ export function useSessionEventBridge({
 		const pi = getPi();
 		const conflator = new EventConflator({
 			apply: (sessionId, event) => {
+				const activeSessionId = useSessionsStore.getState().activeSessionId;
+				const activeChildView = useSubagentSessionsStore.getState().activeView;
+				const viewingChild =
+					activeChildView?.childSessionId === sessionId &&
+					activeChildView.parentSessionId === activeSessionId;
 				useTranscriptStore.getState().applyEvent(sessionId, event, {
 					// 正被查看（活跃 tab 或当前打开的附属子会话，且在 chat 视图）的会话完成时不打未读标记
 					isActiveViewing:
-						(useSessionsStore.getState().activeSessionId === sessionId ||
-							useSubagentSessionsStore.getState().activeView?.childSessionId === sessionId) &&
-						useUiStore.getState().view === "chat",
+						(activeSessionId === sessionId || viewingChild) && useUiStore.getState().view === "chat",
 				});
 			},
 		});
@@ -52,7 +55,10 @@ export function useSessionEventBridge({
 				if (event.type === "subagent_run") useSubagentsStore.getState().applyRun(sessionId, event.run);
 				// T924c：pi-bots 活体子会话生命周期投影（runId + revision 单调合并）
 				if (event.type === "subagent_lifecycle") {
-					useSubagentSessionsStore.getState().applyLifecycle(event);
+					useSubagentSessionsStore.getState().applyLifecycle({
+						...event,
+						parentSessionId: event.parentSessionId || sessionId,
+					});
 					return;
 				}
 				conflator.push(sessionId, event);

@@ -1,5 +1,13 @@
 import type { SubagentLifecycleState } from "@drone/shared";
-import { type FormEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
+import {
+	type FormEvent,
+	type KeyboardEvent,
+	type RefObject,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { useT } from "../../i18n";
 import { formatErrorMessage } from "../../lib/format";
 import { CountBadge, InlineBanner, Segmented, V2Button } from "../primitives";
@@ -138,14 +146,18 @@ export function SubagentSessionComposer({
 	botName,
 	resumable,
 	lifecycleState,
-	pendingFollowUpCount,
+	pendingQueueCount,
+	disabled = false,
+	restoredDraft,
 	onSend,
 	onBack,
 }: {
 	botName: string;
 	resumable: boolean;
 	lifecycleState: SubagentLifecycleState;
-	pendingFollowUpCount: number;
+	pendingQueueCount: number;
+	disabled?: boolean;
+	restoredDraft?: { seq: number; text: string } | null;
 	onSend: (text: string, mode: SubagentSendMode) => Promise<void>;
 	onBack: () => void;
 }) {
@@ -157,16 +169,26 @@ export function SubagentSessionComposer({
 	const [text, setText] = useState("");
 	const [sending, setSending] = useState(false);
 	const [sendError, setSendError] = useState<string | null>(null);
+	const lastRestoredSeq = useRef(0);
+
+	useEffect(() => {
+		if (!restoredDraft || restoredDraft.seq === lastRestoredSeq.current) return;
+		lastRestoredSeq.current = restoredDraft.seq;
+		setText((prev) => (prev.trim() ? `${restoredDraft.text}\n${prev}` : restoredDraft.text));
+		setSendError(null);
+		inputRef.current?.focus();
+	}, [restoredDraft]);
 
 	if (!resumable) return <ReadonlySubagentBanner lifecycleState={lifecycleState} onBack={onBack} />;
 
-	const queueFull = mode === "followUp" && pendingFollowUpCount >= SUBAGENT_FOLLOWUP_QUEUE_LIMIT;
-	const canSubmit = !sending && !queueFull && text.trim().length > 0;
+	const queueFull = pendingQueueCount >= SUBAGENT_FOLLOWUP_QUEUE_LIMIT;
+	const locked = disabled || sending;
+	const canSubmit = !locked && !queueFull && text.trim().length > 0;
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const trimmed = text.trim();
-		if (!trimmed || sending || queueFull) return;
+		if (!trimmed || locked || queueFull) return;
 		setSending(true);
 		setSendError(null);
 		try {
@@ -187,7 +209,7 @@ export function SubagentSessionComposer({
 			data-testid="subagent-session-composer"
 			onSubmit={(e) => void handleSubmit(e)}
 		>
-			<ComposerTopBar mode={mode} pendingFollowUpCount={pendingFollowUpCount} onModeChange={setMode} />
+			<ComposerTopBar mode={mode} pendingFollowUpCount={pendingQueueCount} onModeChange={setMode} />
 			{queueFull && (
 				<InlineBanner tone="warn" testId="subagent-queue-full-banner">
 					{t("subagentActivity.queueFullHint", { max: SUBAGENT_FOLLOWUP_QUEUE_LIMIT })}
@@ -204,7 +226,7 @@ export function SubagentSessionComposer({
 				botName={botName}
 				mode={mode}
 				text={text}
-				sending={sending}
+				sending={locked}
 				canSubmit={canSubmit}
 				onTextChange={(next) => {
 					setText(next);

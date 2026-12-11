@@ -166,7 +166,11 @@ export function ReportSection({
 				<StatusChip tone={tone}>{status}</StatusChip>
 				{verdict && <span className={`v2-chain-verdict is-${tone}`}>{verdict}</span>}
 			</div>
-			<SubagentHandoffCard run={run} compact />
+			<SubagentHandoffCard
+				run={run}
+				compact
+				hideSummary={Boolean(result?.trim() && run.summary?.trim() && result.trim() === run.summary.trim())}
+			/>
 			{result?.trim() ? (
 				<div className="v2-subrun-result markdown-body select-text">
 					<StaticMarkdown content={result} />

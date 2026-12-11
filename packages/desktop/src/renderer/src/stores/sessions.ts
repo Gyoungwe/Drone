@@ -101,7 +101,10 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 					: state.permissionModes,
 			}));
 			useTranscriptStore.getState().resetSession(enriched.sessionId);
-			if (activate) useUiStore.getState().clearResourcePreview();
+			if (activate) {
+				useUiStore.getState().clearResourcePreview();
+				useSubagentSessionsStore.getState().closeChildView();
+			}
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
 			return enriched.sessionId;
@@ -138,6 +141,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 			cwd: targetCwd,
 		}));
 		useUiStore.getState().clearResourcePreview();
+		useSubagentSessionsStore.getState().closeChildView();
 	},
 
 	setDraftCwd: (cwd) => {
@@ -166,10 +170,8 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 			const session = state.sessions.find((s) => s.sessionId === sessionId);
 			return { activeSessionId: sessionId, cwd: session?.cwd ?? state.cwd };
 		});
-		if (changed) {
-			useUiStore.getState().clearResourcePreview();
-			useSubagentSessionsStore.getState().closeChildView();
-		}
+		if (changed) useUiStore.getState().clearResourcePreview();
+		useSubagentSessionsStore.getState().closeChildView();
 		if (!isDraftSessionId(sessionId)) persistTabs(get());
 	},
 
@@ -207,7 +209,10 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		useSubagentsStore.getState().clearSession(sessionId);
 		useSubagentSessionsStore.getState().clearParent(sessionId);
 		useDraftStore.getState().clearSession(sessionId);
-		if (wasActive) useUiStore.getState().clearResourcePreview();
+		if (wasActive) {
+			useUiStore.getState().clearResourcePreview();
+			useSubagentSessionsStore.getState().closeChildView();
+		}
 		set((state) => {
 			const sessions = state.sessions.filter((s) => s.sessionId !== sessionId);
 			const activeSessionId =
@@ -231,6 +236,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				cwd: meta.cwd,
 			}));
 			useUiStore.getState().clearResourcePreview();
+			useSubagentSessionsStore.getState().closeChildView();
 			await loadSessionBundle(meta.sessionId, applyBackendPermissionMode, { skipHistoryIfLive: true });
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
@@ -250,6 +256,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				activeSessionId: meta.sessionId,
 			}));
 			useUiStore.getState().clearResourcePreview();
+			useSubagentSessionsStore.getState().closeChildView();
 			await loadSessionBundle(meta.sessionId, applyBackendPermissionMode);
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());

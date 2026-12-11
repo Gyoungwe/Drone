@@ -1,19 +1,16 @@
-import type { DeliveredFile, ProcessSegment, UIMessage } from "@drone/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type { DeliveredFile, ProcessSegment, QueueActionKind, UIMessage } from "@drone/shared";
+import { useCallback, useEffect, useState } from "react";
+import { getPi } from "../../api";
 import { MessageList } from "../../components/chat/MessageList";
 import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
 import { avatarStateForRunUi } from "../../components/chat/subagent-avatar";
 import { useT } from "../../i18n";
 import { formatErrorMessage } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
-import {
-	type ActiveSubagentView,
-	selectParentLifecycleRuns,
-	useSubagentSessionsStore,
-} from "../../stores/subagent-sessions";
+import { type ActiveSubagentView, useSubagentSessionsStore } from "../../stores/subagent-sessions";
 import { pushToast } from "../../stores/toasts";
-import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
+import { PendingQueueStack } from "../blocks/PendingQueueStack";
 import { SteeringBubble } from "../blocks/SteeringBubble";
 import { InlineBanner, MetaTag, StatusChip, V2Button } from "../primitives";
 import { askTrashConfirm } from "../product-confirms";
@@ -26,12 +23,10 @@ import { formatSubagentDuration } from "./SubagentDispatchCardSections";
 import { SubagentHandoffCard } from "./SubagentHandoffCard";
 import { type SubagentSendMode, SubagentSessionComposer } from "./SubagentSessionComposer";
 import {
-	asSubagentTimestamp,
-	isSubagentActive,
-	isSubagentResumable,
-	resolveSubagentLifecycleState,
 	subagentLifecycleLabel,
 	subagentLifecycleTone,
+	useEscapeBack,
+	useSubagentSessionModel,
 } from "./subagent-lifecycle-view";
 import { V2TurnFooter } from "./V2TurnFooter";
 import { WithheldNote } from "./WithheldNote";
@@ -41,10 +36,6 @@ import "./subagent-session-view.css";
 function renderWithheld(message: UIMessage) {
 	const kind = withheldKind(message);
 	return kind ? <WithheldNote kind={kind} /> : undefined;
-}
-
-function renderDeliveries(files: DeliveredFile[], sid: string | null) {
-	return <DeliverablesSection files={files} sessionId={sid} confirmTrash={askTrashConfirm} />;
 }
 
 function SubagentElapsedMetrics({
@@ -143,76 +134,30 @@ function SubagentSessionHeader({
 
 const noopInspect = () => undefined;
 
-function useSubagentSessionModel(active: ActiveSubagentView) {
-	const lifecycleRuns = useSubagentSessionsStore((s) => selectParentLifecycleRuns(s, active.parentSessionId));
-	const sessionMeta = useSubagentSessionsStore((s) => s.sessionMetaById[active.childSessionId]);
-	const loading = useSubagentSessionsStore((s) => s.loadingChildId === active.childSessionId);
-	const loadError = useSubagentSessionsStore((s) => s.loadError);
-	const childTranscript = useTranscriptStore((s) => selectTranscript(s, active.childSessionId));
-
-	const resolvedRun = useMemo(() => {
-		const live = lifecycleRuns.find(
-			(item) =>
-				(active.runId && item.runId === active.runId) ||
-				item.childSessionId === active.childSessionId ||
-				item.sessionId === active.childSessionId,
-		);
-		if (!live) return active.run;
-		return active.run ? { ...active.run, ...live } : live;
-	}, [lifecycleRuns, active.runId, active.childSessionId, active.run]);
-
-	const lifecycleState = resolvedRun
-		? resolveSubagentLifecycleState(resolvedRun)
-		: childTranscript.agentActive
-			? "running"
-			: sessionMeta?.readOnly
-				? "completed"
-				: "running";
-	const resumable = isSubagentResumable(resolvedRun, sessionMeta, childTranscript.agentActive);
-	const runningNow =
-		(resolvedRun ? isSubagentActive(resolvedRun) : childTranscript.agentActive) && !sessionMeta?.readOnly;
-	const startedAt = asSubagentTimestamp(resolvedRun?.startedAt ?? sessionMeta?.createdAt);
-	return {
-		resolvedRun,
-		lifecycleState,
-		resumable,
-		runningNow,
-		loading,
-		loadError,
-		childTranscript,
-		startedAt,
-		durationMs: resolvedRun?.durationMs,
-		botName: resolvedRun?.botName ?? resolvedRun?.to ?? active.botName,
-	};
-}
-
-function useEscapeBack(onBack: () => void): void {
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-			if (document.querySelector("dialog[open], [popover]:popover-open")) return;
-			event.preventDefault();
-			onBack();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [onBack]);
-}
-
 function SubagentSessionBody({
 	childSessionId,
 	cwd,
 	model,
+	restoredDraft,
 	onSend,
+	onQueueAction,
 	onBack,
 }: {
 	childSessionId: string;
 	cwd: string | null;
 	model: ReturnType<typeof useSubagentSessionModel>;
+	restoredDraft: { seq: number; text: string } | null;
 	onSend: (text: string, mode: SubagentSendMode) => Promise<void>;
+	onQueueAction: (itemId: string, action: QueueActionKind) => void;
 	onBack: () => void;
 }) {
 	const t = useT();
+	const renderDeliveries = useCallback(
+		(files: DeliveredFile[], sid: string | null) => (
+			<DeliverablesSection files={files} sessionId={sid} cwd={cwd} confirmTrash={askTrashConfirm} />
+		),
+		[cwd],
+	);
 	const renderProcess = useCallback(
 		(row: ProcessSegment) => {
 			const derived = deriveRun(row);
@@ -223,17 +168,15 @@ function SubagentSessionBody({
 				</>
 			);
 		},
-		[childSessionId],
+		[childSessionId, renderDeliveries],
 	);
 	const renderTurnFooter = useCallback(
 		(info: Omit<Parameters<typeof V2TurnFooter>[0], "onOpenContext">) => (
-			<V2TurnFooter {...info} onOpenContext={noopInspect} />
+			<V2TurnFooter {...info} showFork={false} sessionId={childSessionId} />
 		),
-		[],
+		[childSessionId],
 	);
-	const pendingFollowUpCount = model.childTranscript.pendingMessages.filter(
-		(item) => item.kind === "followUp",
-	).length;
+	const pendingItems = model.childTranscript.pendingMessages;
 	return (
 		<div className="v2-convo-main v2-subsession-main">
 			{model.loadError && (
@@ -258,6 +201,8 @@ function SubagentSessionBody({
 					confirmTrash={askTrashConfirm}
 					showCopyAction={false}
 					showForkAction={false}
+					showRecallAction={false}
+					showSelectionToolbar={false}
 				/>
 			</div>
 			{model.resolvedRun && (
@@ -266,12 +211,20 @@ function SubagentSessionBody({
 				</div>
 			)}
 			<div className="v2-convo-foot v2-subsession-foot">
-				<SteeringBubble items={model.childTranscript.pendingMessages} />
+				<SteeringBubble items={pendingItems} />
+				<PendingQueueStack
+					items={pendingItems}
+					disabled={!model.resumable || model.loading}
+					onAction={onQueueAction}
+				/>
 				<SubagentSessionComposer
+					key={childSessionId}
 					botName={model.botName}
 					resumable={model.resumable}
 					lifecycleState={model.lifecycleState}
-					pendingFollowUpCount={pendingFollowUpCount}
+					pendingQueueCount={pendingItems.length}
+					disabled={model.loading || Boolean(model.loadError)}
+					restoredDraft={restoredDraft}
 					onSend={onSend}
 					onBack={onBack}
 				/>
@@ -280,9 +233,28 @@ function SubagentSessionBody({
 	);
 }
 
-/**
- * 附属可读可编辑子会话主视图（同平面切换，零遮罩、不污染左侧普通项目列表）。
- */
+function runChildQueueAction(
+	childSessionId: string,
+	itemId: string,
+	action: QueueActionKind,
+	onTakeBack: (text: string) => void,
+): void {
+	const pi = getPi();
+	if (typeof pi.queueAction !== "function") return;
+	void pi
+		.queueAction({ sessionId: childSessionId, itemId, action })
+		.then((result) => {
+			if (result.takenBackText) onTakeBack(result.takenBackText);
+			else if (!result.ok && result.reason) {
+				pushToast("warning", "subagentActivity.queueActionFailed", result.reason);
+			}
+		})
+		.catch((error: unknown) => {
+			pushToast("warning", "subagentActivity.queueActionFailed", formatErrorMessage(error));
+		});
+}
+
+/** 附属可读可编辑子会话主视图（同平面切换，零遮罩、不污染左侧普通项目列表）。 */
 export function SubagentSessionView({
 	active,
 	parentTitle,
@@ -290,32 +262,43 @@ export function SubagentSessionView({
 	active: ActiveSubagentView;
 	parentTitle: string;
 }) {
-	const cwd = useSessionsStore((s) => s.cwd);
+	const storeCwd = useSessionsStore((s) => s.cwd);
 	const preview = useUiStore((s) => s.resourcePreview);
 	const clearPreview = useUiStore((s) => s.clearResourcePreview);
 	const model = useSubagentSessionModel(active);
+	const cwd = model.metaCwd ?? storeCwd;
 	const [stopping, setStopping] = useState(false);
+	const [restoredDraft, setRestoredDraft] = useState<{ seq: number; text: string } | null>(null);
+	const { childSessionId, parentSessionId } = active;
 
-	const handleBack = useCallback(() => {
-		useUiStore.getState().clearResourcePreview();
-		useSubagentSessionsStore.getState().closeChildView();
-	}, []);
+	const handleBack = useCallback(() => useSubagentSessionsStore.getState().closeChildView(), []);
 	useEscapeBack(handleBack);
 
-	const handleSend = useCallback(async (text: string, mode: SubagentSendMode) => {
-		await useSubagentSessionsStore.getState().sendMessage(text, mode);
-	}, []);
-
+	const handleSend = useCallback(
+		(text: string, mode: SubagentSendMode) =>
+			useSubagentSessionsStore
+				.getState()
+				.sendMessage(text, mode, { childSessionId, parentSessionId })
+				.then(() => undefined),
+		[childSessionId, parentSessionId],
+	);
+	const handleQueueAction = useCallback(
+		(itemId: string, action: QueueActionKind) =>
+			runChildQueueAction(childSessionId, itemId, action, (text) =>
+				setRestoredDraft((prev) => ({ seq: (prev?.seq ?? 0) + 1, text })),
+			),
+		[childSessionId],
+	);
 	const handleStop = useCallback(async () => {
 		setStopping(true);
 		try {
-			await useSubagentSessionsStore.getState().stopChild();
+			await useSubagentSessionsStore.getState().stopChild({ childSessionId, parentSessionId });
 		} catch (error) {
 			pushToast("warning", "subagentActivity.stopFailed", formatErrorMessage(error));
 		} finally {
 			setStopping(false);
 		}
-	}, []);
+	}, [childSessionId, parentSessionId]);
 
 	return (
 		<WorkbenchShell
@@ -338,10 +321,12 @@ export function SubagentSessionView({
 			}
 		>
 			<SubagentSessionBody
-				childSessionId={active.childSessionId}
+				childSessionId={childSessionId}
 				cwd={cwd}
 				model={model}
+				restoredDraft={restoredDraft}
 				onSend={handleSend}
+				onQueueAction={handleQueueAction}
 				onBack={handleBack}
 			/>
 		</WorkbenchShell>
