@@ -45,8 +45,9 @@ export interface RawMessage {
 	customType?: string;
 	stopReason?: string;
 	errorMessage?: string;
-	hostStatus?: true;
 }
+
+const HOST_SESSION_EVENTS = new WeakSet<RawMessage>();
 
 type SessionEventPayload = {
 	type: "compaction" | "model_change" | "context_edit";
@@ -59,28 +60,32 @@ type SessionEventPayload = {
 
 function sessionEventMessage(entry: SessionEntry): RawMessage | null {
 	const timestamp = Date.parse(entry.timestamp);
-	const base = { role: "assistant", hostStatus: true as const, timestamp };
+	let event: SessionEventPayload | null = null;
 	if (entry.type === "compaction") {
-		const event: SessionEventPayload = {
+		event = {
 			type: "compaction",
 			summary: entry.summary,
 			tokensBefore: entry.tokensBefore,
 		};
-		return { ...base, stopReason: "session_event", errorMessage: JSON.stringify(event) };
-	}
-	if (entry.type === "model_change") {
-		const event: SessionEventPayload = {
+	} else if (entry.type === "model_change") {
+		event = {
 			type: "model_change",
 			provider: entry.provider,
 			model: entry.modelId,
 		};
-		return { ...base, stopReason: "session_event", errorMessage: JSON.stringify(event) };
+	} else if (entry.type === "context_edit") {
+		event = { type: "context_edit", removed: entry.replacement === null };
 	}
-	if (entry.type === "context_edit") {
-		const event: SessionEventPayload = { type: "context_edit", removed: entry.replacement === null };
-		return { ...base, stopReason: "session_event", errorMessage: JSON.stringify(event) };
-	}
-	return null;
+	if (!event) return null;
+	const raw: RawMessage = {
+		role: "custom",
+		customType: "drone-session-event",
+		timestamp,
+		stopReason: "session_event",
+		errorMessage: JSON.stringify(event),
+	};
+	HOST_SESSION_EVENTS.add(raw);
+	return raw;
 }
 
 export function blockText(content: string | ContentBlock[] | undefined): string {
@@ -260,6 +265,23 @@ export function toSessionMessages(
 		const botProposal = extractBotProposalMessage(raw);
 		if (botProposal) {
 			out.push({ role: "botProposal", ...botProposal });
+			continue;
+		}
+		if (HOST_SESSION_EVENTS.has(raw)) {
+			out.push({
+				role: "assistant",
+				hostStatus: true,
+				cycleId: `response-${responseIndex++}`,
+				text: "",
+				thinking: "",
+				tools: [],
+				images: [],
+				timestamp: raw.timestamp ?? Date.now(),
+				stopReason: "session_event",
+				...(typeof raw.errorMessage === "string" && raw.errorMessage.length > 0
+					? { errorMessage: raw.errorMessage }
+					: {}),
+			});
 			continue;
 		}
 		const customAssistant = customAssistantMessage(raw);
