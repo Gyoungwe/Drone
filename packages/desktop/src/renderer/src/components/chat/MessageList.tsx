@@ -39,6 +39,7 @@ import { useMessageWindow } from "./use-message-window";
  * 用户发出新消息与切换会话时强制回底。脱离跟随时显示浮动回底按钮。
  */
 export function MessageList({
+	sessionId,
 	renderProcess,
 	renderMessage,
 	renderDeliveries,
@@ -46,6 +47,8 @@ export function MessageList({
 	showCopyAction = true,
 	showForkAction = true,
 }: {
+	/** 显式指定要渲染的会话 id（缺省读全局 activeSessionId；附属子会话主视图传入 childSessionId） */
+	sessionId?: string | null;
 	/** 过程段的外观由外壳决定（V2 传自己的过程块） */
 	renderProcess: (segment: ProcessSegment) => React.ReactNode;
 	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
@@ -70,7 +73,8 @@ export function MessageList({
 	showForkAction?: boolean;
 }) {
 	const t = useT();
-	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const storeActiveSessionId = useSessionsStore((s) => s.activeSessionId);
+	const activeSessionId = sessionId !== undefined ? sessionId : storeActiveSessionId;
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
 
 	const scrollRef = useRef<HTMLDivElement>(null);

@@ -2,6 +2,7 @@ import type { SubagentActivityEvent, SubagentRunUi } from "@drone/shared";
 import { StaticMarkdown } from "../../components/StaticMarkdown";
 import type { useT } from "../../i18n";
 import { MetaTag, StatusChip, V2Button } from "../primitives";
+import { SubagentHandoffCard } from "./SubagentHandoffCard";
 
 type Translate = ReturnType<typeof useT>;
 export type SubagentCardTone = "ok" | "warn" | "err" | "working" | "idle";
@@ -146,6 +147,7 @@ export function ReportSection({
 	verdict,
 	t,
 	onInspect,
+	onOpenSession,
 }: {
 	run: SubagentRunUi;
 	output?: string;
@@ -154,6 +156,7 @@ export function ReportSection({
 	verdict?: string;
 	t: Translate;
 	onInspect: () => void;
+	onOpenSession?: () => void;
 }) {
 	const result = output ?? run.summary;
 	return (
@@ -163,6 +166,7 @@ export function ReportSection({
 				<StatusChip tone={tone}>{status}</StatusChip>
 				{verdict && <span className={`v2-chain-verdict is-${tone}`}>{verdict}</span>}
 			</div>
+			<SubagentHandoffCard run={run} compact />
 			{result?.trim() ? (
 				<div className="v2-subrun-result markdown-body select-text">
 					<StaticMarkdown content={result} />
@@ -179,9 +183,16 @@ export function ReportSection({
 					))}
 				</ul>
 			) : null}
-			<V2Button variant="link" size="xs" onClick={onInspect}>
-				{t("subagentActivity.openFullInspector")}
-			</V2Button>
+			<div className="v2-subrun-report-actions">
+				{onOpenSession && (
+					<V2Button variant="primary" size="xs" data-testid="subagent-enter-session" onClick={onOpenSession}>
+						{t("subagentActivity.enterChildSession")}
+					</V2Button>
+				)}
+				<V2Button variant="link" size="xs" onClick={onInspect}>
+					{t("subagentActivity.openFullInspector")}
+				</V2Button>
+			</div>
 		</section>
 	);
 }

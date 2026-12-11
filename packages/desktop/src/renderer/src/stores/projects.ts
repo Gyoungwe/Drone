@@ -182,7 +182,7 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "addedProjects">): ProjectEntry[] {
 	const byCwd = new Map<string, ProjectEntry>();
 	for (const session of state.allSessions) {
-		if (!session.cwd || isDailyCwd(session.cwd)) continue;
+		if (!session.cwd || isDailyCwd(session.cwd) || session.sessionKind === "subagent") continue;
 		const name = basenameOf(session.cwd);
 		const modified = session.modifiedAt ?? session.createdAt;
 		const existing = byCwd.get(session.cwd);
@@ -235,7 +235,7 @@ export function deriveSessions(
 	if (!state.selectedCwd) return [];
 	const query = state.search.trim().toLowerCase();
 	return state.allSessions
-		.filter((s) => s.cwd === state.selectedCwd)
+		.filter((s) => s.cwd === state.selectedCwd && s.sessionKind !== "subagent")
 		.filter((s) => matchesSessionQuery(s, query))
 		.sort((a, b) => (b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt));
 }

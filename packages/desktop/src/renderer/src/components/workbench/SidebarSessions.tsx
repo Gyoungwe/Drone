@@ -104,7 +104,7 @@ export function useSidebarSessionsData() {
 
 	const { running, sessionsByCwd } = useMemo(() => {
 		const valid = [...allSessions]
-			.filter((m) => m.sessionFile && !m.archived)
+			.filter((m) => m.sessionFile && !m.archived && m.sessionKind !== "subagent")
 			.sort((a, b) => (b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt));
 		const split = groupRunningFirst(
 			valid,

@@ -10,6 +10,7 @@ import {
 	restoreSavedTabs,
 	selectActiveSession,
 } from "./sessions-tabs-persistence";
+import { useSubagentSessionsStore } from "./subagent-sessions";
 import { useSubagentsStore } from "./subagents";
 import { pushToast } from "./toasts";
 import { useTranscriptStore } from "./transcript";
@@ -165,7 +166,10 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 			const session = state.sessions.find((s) => s.sessionId === sessionId);
 			return { activeSessionId: sessionId, cwd: session?.cwd ?? state.cwd };
 		});
-		if (changed) useUiStore.getState().clearResourcePreview();
+		if (changed) {
+			useUiStore.getState().clearResourcePreview();
+			useSubagentSessionsStore.getState().closeChildView();
+		}
 		if (!isDraftSessionId(sessionId)) persistTabs(get());
 	},
 
@@ -201,6 +205,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		const wasActive = get().activeSessionId === sessionId;
 		useTranscriptStore.getState().resetSession(sessionId);
 		useSubagentsStore.getState().clearSession(sessionId);
+		useSubagentSessionsStore.getState().clearParent(sessionId);
 		useDraftStore.getState().clearSession(sessionId);
 		if (wasActive) useUiStore.getState().clearResourcePreview();
 		set((state) => {

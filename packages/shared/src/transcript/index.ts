@@ -27,6 +27,7 @@ export {
 export { type PatchHunk, type PatchLine, parsePatch, patchStat } from "./parse-patch";
 export { type ChatRowOrProcess, groupProcessRows, type ProcessSegment } from "./process-rows";
 export { reduceEvent } from "./reducer";
+export { mergeSubagentLifecycleUpdate } from "./subagent-reducer";
 export { summarizeToolArgs } from "./tool-summary";
 export {
 	type DiffSection,

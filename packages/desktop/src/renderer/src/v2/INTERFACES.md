@@ -633,3 +633,15 @@
   - `ActionChip` 居中挂在 `.v2-convo-foot`、`ResearchComposer` 上方；`PopoverCard` 原生 Popover + CSS Anchor Positioning 在上方列出运行项。点条目按 `runId` 定位并高亮 `data-subagent-run-id` 卡片，查看按钮复用签名交接 Inspector。
 - **共享接口与动作**：`SubagentRunUi` 承载 `runId/status/brief/reviewFiles/stepCount/currentAction/recentActivities/lastActivityAt/verdict/blockingCount/artifactPaths`；数据由 shared transcript reducer 按 `runId` 合并。卡片计时器仅在运行态建立，卸载或终态后清除。
 - **复用模板**：`ActionChip`（药丸触发器）、`PopoverCard`、`StatusChip`、`MetaTag`、`V2Button`；活动行和卡片使用 `drone-tokens.css` 语义色与细线样式。
+
+## 附属可读可编辑子会话主视图与 Handoff v2 回执（T924c / #388）
+
+- **实时生命周期投影（`stores/subagent-sessions.ts`、`hooks/use-session-event-bridge.ts`）**：
+  - 消费宿主 `sessions:event` 中的 `subagent_lifecycle` 增量，经 `@drone/shared` 的 `mergeSubagentLifecycleUpdate` 按 `runId + revision` 单调投影到 `useSubagentSessionsStore.lifecycleByParent[parentSessionId]`。
+  - `mergeRunsWithLifecycle(runs, lifecycleRuns)` 同步更新 `SubagentRunsStrip` 与 `ActiveSubagentsPill`，实时高亮 `blocked`（待介入）与 `stopped_without_report`（未交回执）。
+- **附属子会话主视图（`conversation/SubagentSessionView.tsx`、`SubagentSessionComposer.tsx`、`SubagentHandoffCard.tsx`、`subagent-session-view.css`）**：
+  - 挂载点：`ConversationBlock.tsx` 在 `activeSubagent.parentSessionId === sessionId` 时同平面切换为 `<SubagentSessionView active parentTitle />`（零弹窗遮罩、不污染左侧普通项目会话列表；`SidebarSessions` 与 `projects.ts` 过滤 `sessionKind === "subagent"`）。
+  - 顶栏含「← 返回父会话」（支持 IME-safe `Escape` 返回）、父会话面包屑、`SubagentAvatar` + Bot 名 + `MetaTag`、`StatusChip` 生命周期态、耗时/步数与「停止子 Bot」动作。
+  - 消息流复用 `<MessageList sessionId={active.childSessionId} />` 直连宿主 live `AgentSession`；底栏 `<SubagentSessionComposer />` 在 `resumable` 态提供 `Segmented`（`steer` / `followUp`）、3 条队列上限计数与 `field-sizing: content` + IME-safe 回车提交，只读历史归档展示 `InlineBanner`。
+  - `<SubagentHandoffCard run cwd? compact? />` 展示 Handoff v2 结构化回执（`outcome`、`needsInputReason`、`artifacts`、`checksRun`、`reportPath`、`summary`），点击产物/报告经 `useUiStore.openResourcePreview` 预览。
+- **复用模板**：`WorkbenchShell`、`MessageList`、`SteeringBubble`、`V2Button`、`Segmented`、`StatusChip`、`MetaTag`、`CountBadge`、`InlineBanner`、`drone-tokens.css` 语义 Token。

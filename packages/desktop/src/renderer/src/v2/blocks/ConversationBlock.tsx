@@ -7,6 +7,7 @@ import { isDailyCwd } from "../../lib/daily";
 import { basenameOf as baseName } from "../../lib/format";
 import { useBotsStore } from "../../stores/bots";
 import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
+import { useSubagentSessionsStore } from "../../stores/subagent-sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
@@ -16,6 +17,7 @@ import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
 import { PreviewPaneHeader, SidePaneContent } from "../conversation/SidePane";
+import { SubagentSessionView } from "../conversation/SubagentSessionView";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
 import { V2TurnFooter } from "../conversation/V2TurnFooter";
 import { WithheldNote } from "../conversation/WithheldNote";
@@ -175,7 +177,25 @@ function PreparingHint({ visible }: { visible: boolean }) {
 export function ConversationBlock() {
 	const t = useT();
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
+	const activeSessionName = useSessionsStore((s) => selectActiveSession(s)?.name);
+	const activeSubagent = useSubagentSessionsStore((s) => s.activeView);
 	const cwd = useSessionsStore((s) => s.cwd);
+	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
+
+	if (activeSubagent && activeSubagent.parentSessionId === sessionId) {
+		return <SubagentSessionView active={activeSubagent} parentTitle={activeSessionName || projectLabel} />;
+	}
+	return <ParentConversationView sessionId={sessionId} projectLabel={projectLabel} />;
+}
+
+function ParentConversationView({
+	sessionId,
+	projectLabel,
+}: {
+	sessionId: string | null;
+	projectLabel: string;
+}) {
+	const t = useT();
 	const model = useSessionsStore((s) => s.currentModel);
 	const { messages, pendingMessages, agentActive, streaming } = useTranscriptStore((s) =>
 		selectTranscript(s, sessionId),
@@ -190,7 +210,6 @@ export function ConversationBlock() {
 			? "waiting"
 			: "running"
 		: (run?.state ?? (agentActive || streaming !== null ? "running" : "done"));
-	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
 
 	const renderProcess = (row: ProcessSegment) => {
 		const derived = deriveRun(row, row.key === segment?.key ? waitingTitle : undefined);

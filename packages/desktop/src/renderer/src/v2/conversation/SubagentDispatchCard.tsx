@@ -10,6 +10,13 @@ import {
 	formatSubagentDuration,
 	ReportSection,
 } from "./SubagentDispatchCardSections";
+import {
+	isSubagentActive,
+	resolveSubagentLifecycleState,
+	subagentLifecycleLabel,
+	subagentLifecycleTone,
+} from "./subagent-lifecycle-view";
+import "./subagent-session-view.css";
 
 const STALE_AFTER_MS = 5 * 60_000;
 type Translate = ReturnType<typeof useT>;
@@ -24,6 +31,7 @@ interface CardPresentation {
 	verdict?: string;
 	updatesLabel: string;
 	isStalled: boolean;
+	isBlocked: boolean;
 }
 
 function timestamp(value: number | string | undefined): number | undefined {
@@ -45,6 +53,8 @@ function activityRows(run: SubagentRunUi): SubagentActivityEvent[] {
 }
 
 function runTone(run: SubagentRunUi): CardPresentation["tone"] {
+	const state = resolveSubagentLifecycleState(run);
+	if (run.lifecycleState || run.outcome) return subagentLifecycleTone(state);
 	if (run.status === "error") return "err";
 	if (run.status === "running") return "working";
 	if (run.verdict === "fail" || run.verdict === "blocked") return "err";
@@ -53,6 +63,9 @@ function runTone(run: SubagentRunUi): CardPresentation["tone"] {
 }
 
 function statusText(run: SubagentRunUi, t: Translate): string {
+	if (run.lifecycleState || run.outcome) {
+		return subagentLifecycleLabel(resolveSubagentLifecycleState(run), t);
+	}
 	if (
 		run.status === "error" ||
 		(run.status === "done" && (run.verdict === "fail" || run.verdict === "blocked"))
@@ -98,39 +111,46 @@ function presentRun(
 	now: number,
 	t: Translate,
 ): CardPresentation {
+	const lifecycleState = resolveSubagentLifecycleState(run);
+	const isBlocked = lifecycleState === "blocked";
+	const running = isSubagentActive(run);
 	const activities = activityRows(run);
 	const started = timestamp(run.startedAt);
 	const last = timestamp(run.lastActivityAt ?? run.startedAt);
-	const staleFor = run.status === "running" && last != null ? now - last : 0;
+	const staleFor = lifecycleState === "running" && last != null ? now - last : 0;
 	const isStalled = staleFor >= STALE_AFTER_MS;
-	const elapsed = run.status === "running" && started != null ? now - started : run.durationMs;
+	const elapsed = running && started != null ? now - started : run.durationMs;
 	const status = isStalled
 		? t("subagentActivity.stalled", { time: formatSubagentDuration(staleFor) })
 		: statusText(run, t);
 	const stepCount = run.stepCount != null && run.stepCount > 0 ? run.stepCount : undefined;
 	const updatesLabel = stepCount
-		? t(run.status === "running" ? "subagentActivity.step" : "subagentActivity.steps", { count: stepCount })
+		? t(running ? "subagentActivity.step" : "subagentActivity.steps", { count: stepCount })
 		: activities.length
 			? t("subagentActivity.updates", { count: activities.length })
-			: run.status === "running"
+			: running
 				? t("subagentActivity.dispatched")
 				: status;
 	return {
 		activities,
 		elapsed,
 		route: `${run.from ?? "main"} → ${run.to ?? run.agent}`,
-		action:
-			run.status === "running"
+		action: isBlocked
+			? run.needsInputReason || t("subagentActivity.needsInputAction")
+			: lifecycleState === "running"
 				? run.currentAction ||
 					(stepCount ? t("subagentActivity.step", { count: stepCount }) : t("subagentActivity.dispatched"))
-				: run.status === "error"
-					? run.statusText
-					: summarizeSubagentOutput(output ?? run.summary),
+				: lifecycleState === "stopped_without_report"
+					? summarizeSubagentOutput(output ?? run.summary) || t("subagentActivity.stoppedWithoutReportHint")
+					: run.status === "error"
+						? run.statusText || summarizeSubagentOutput(output ?? run.summary)
+						: summarizeSubagentOutput(output ?? run.summary),
 		tone: isStalled ? "warn" : runTone(run),
 		status,
 		verdict: verdictText(run, t),
 		updatesLabel,
 		isStalled,
+		isBlocked,
 	};
 }
 
@@ -199,10 +219,12 @@ export function SubagentDispatchCard({
 	run,
 	output,
 	onInspect,
+	onOpenSession,
 }: {
 	run: SubagentRunUi;
 	output?: string;
 	onInspect: () => void;
+	onOpenSession?: () => void;
 }) {
 	const t = useT();
 	const [expanded, setExpanded] = useState(false);
@@ -211,14 +233,15 @@ export function SubagentDispatchCard({
 	const [now, setNow] = useState(Date.now());
 	const presentation = presentRun(run, output, now, t);
 	const fields = briefFields(run, t);
+	const active = isSubagentActive(run);
 	useEffect(() => {
-		if (run.status !== "running") return;
+		if (!active) return;
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
-	}, [run.status]);
+	}, [active]);
 	return (
 		<article
-			className={`v2-subrun-card${expanded ? " is-expanded" : ""}${presentation.isStalled ? " is-stalled" : ""}`}
+			className={`v2-subrun-card${expanded ? " is-expanded" : ""}${presentation.isStalled ? " is-stalled" : ""}${presentation.isBlocked ? " is-blocked" : ""}`}
 			data-subagent-run-id={run.runId ?? run.key}
 			data-testid="subagent-dispatch-card"
 		>
@@ -253,6 +276,7 @@ export function SubagentDispatchCard({
 						verdict={presentation.verdict}
 						t={t}
 						onInspect={onInspect}
+						onOpenSession={onOpenSession}
 					/>
 				</div>
 			)}
