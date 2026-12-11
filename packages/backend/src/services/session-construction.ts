@@ -76,6 +76,7 @@ export interface SessionConstructionHost {
 	emitEvent(sessionId: string, event: SessionEvent): void;
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	resumeInterrupted?(session: AgentSession, calls: InterruptedToolCall[]): Promise<unknown>;
+	flushParentWakeups?(sessionId: string): Promise<void>;
 }
 
 export class SessionConstructionService {
@@ -293,7 +294,10 @@ export class SessionConstructionService {
 				return;
 			}
 			observeInbox(session.sessionFile, event);
-			if (event.type === "agent_settled") this.host.pendingQueue?.reconcileSettled(session);
+			if (event.type === "agent_settled") {
+				this.host.pendingQueue?.reconcileSettled(session);
+				void this.host.flushParentWakeups?.(session.sessionId);
+			}
 			this.host.emitEvent(session.sessionId, event);
 		});
 	}

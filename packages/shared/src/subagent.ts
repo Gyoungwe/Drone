@@ -4,12 +4,40 @@ export type { SubagentActivityEvent, SubagentLaunchInput } from "./subagent-acti
 export { extractSubagentRuns, normalizeSubagentLaunchInputs } from "./subagent-activity";
 
 export type SubagentRunVerdict = "pass" | "revise" | "fail" | "issue" | "blocked";
+export type SubagentLifecycleState =
+	| "running"
+	| "blocked"
+	| "completed"
+	| "stopped_without_report"
+	| "failed"
+	| "cancelled";
+export type SubagentOutcome = "succeeded" | "blocked" | "failed" | "cancelled" | "stopped_without_report";
+export interface SubagentArtifact {
+	path: string;
+	kind?: string;
+	summary?: string;
+}
+export interface SubagentCheck {
+	name: string;
+	status: "passed" | "failed" | "skipped";
+	summary?: string;
+}
 
 /** 子代理运行结果（扩展 subagent 工具 details 提取，独立消息展示用） */
 export interface SubagentRunData {
 	agent: string;
 	sessionId?: string;
 	parentSessionId?: string;
+	childSessionId?: string;
+	botName?: string;
+	lifecycleState?: SubagentLifecycleState;
+	outcome?: SubagentOutcome;
+	revision?: number;
+	resumable?: boolean;
+	needsInputReason?: string;
+	artifacts?: SubagentArtifact[];
+	checksRun?: SubagentCheck[];
+	reportPath?: string;
 	attempt?: number;
 	artifactRefs?: string[];
 	evidenceRefs?: string[];

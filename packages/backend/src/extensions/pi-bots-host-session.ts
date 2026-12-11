@@ -26,6 +26,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		background?: unknown;
 		task?: unknown;
 		taskSummary?: unknown;
+		runId?: unknown;
 		bot?: {
 			name?: unknown;
 			sourcePath?: unknown;
@@ -35,6 +36,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	};
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
 	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
+	const runId = typeof runContext.runId === "string" ? runContext.runId : "";
 	const rawDepth = runContext.depth;
 	const depth =
 		typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 1 ? rawDepth : 2;
@@ -52,6 +54,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	return {
 		botId,
 		botName: botId,
+		runId,
 		cwd: typeof raw.cwd === "string" ? raw.cwd : deps.cwd,
 		tools: strList(raw.tools),
 		extensions: strList(raw.extensions),
@@ -91,6 +94,10 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 					parentModel: deps.parentModel,
 					projectTrust,
 					agentDir: deps.bots.agentDir(),
+					registerLiveSubagentSession: deps.registerLiveSubagentSession,
+					sendLiveSubagentMessage: deps.sendLiveSubagentMessage,
+					startLiveSubagentSession: deps.startLiveSubagentSession,
+					stopLiveSubagentSession: deps.stopLiveSubagentSession,
 				},
 				req,
 			)

@@ -6,6 +6,10 @@ const methodNames = [
 	"createSession",
 	"listSessions",
 	"listAllSessions",
+	"listSubagentSessions",
+	"openSubagentSession",
+	"sendSubagentMessage",
+	"stopSubagentSession",
 	"openSession",
 	"closeSession",
 	"deleteSession",
@@ -55,6 +59,15 @@ describe("SessionsContract", () => {
 		expect(Check(SessionsContract.methods.listSessions.args, [])).toBe(true);
 		expect(Check(SessionsContract.methods.listSessions.args, ["/tmp/project"])).toBe(true);
 		expect(Check(SessionsContract.methods.listSessions.args, ["/tmp/project", "extra"])).toBe(false);
+		expect(Check(SessionsContract.methods.listSubagentSessions.args, [])).toBe(true);
+		expect(Check(SessionsContract.methods.listSubagentSessions.args, ["parent-1"])).toBe(true);
+		expect(
+			Check(SessionsContract.methods.sendSubagentMessage.args, ["child-1", "parent-1", "continue", "steer"]),
+		).toBe(true);
+		expect(
+			Check(SessionsContract.methods.sendSubagentMessage.args, ["child-1", "other", "continue", "invalid"]),
+		).toBe(false);
+		expect(Check(SessionsContract.methods.stopSubagentSession.args, ["child-1", "parent-1"])).toBe(true);
 		expect(Check(SessionsContract.methods.deleteSession.args, ["session-1"])).toBe(true);
 		expect(Check(SessionsContract.methods.deleteSession.args, ["session-1", "/tmp/session.jsonl"])).toBe(
 			true,
@@ -84,25 +97,28 @@ describe("SessionsContract", () => {
 		expect(Check(SessionsContract.methods.prompt.args, ["session-1", "hello"])).toBe(true);
 		expect(Check(SessionsContract.methods.prompt.args, ["session-1", "hello", []])).toBe(true);
 		expect(Check(SessionsContract.methods.prompt.args, ["session-1", "hello", undefined])).toBe(false);
-		// P14 Optimistic：客户端 id 第四参
-		const ids = { clientMessageId: "u-1", assistantMessageId: "a-1" };
-		expect(Check(SessionsContract.methods.prompt.args, ["session-1", "hello", [], ids])).toBe(true);
-		expect(
-			Check(SessionsContract.methods.prompt.args, ["session-1", "hello", [], { clientMessageId: "" }]),
-		).toBe(false);
-		expect(Check(SessionsContract.methods.prompt.result, { kind: "agent", ...ids })).toBe(true);
-		expect(Check(SessionsContract.methods.getPendingQueue.args, ["session-1"])).toBe(true);
-		expect(
-			Check(SessionsContract.methods.queueAction.args, [
-				{ sessionId: "session-1", itemId: "q-1", action: "steer" },
-			]),
-		).toBe(true);
-		expect(
-			Check(SessionsContract.methods.queueAction.args, [
-				{ sessionId: "session-1", itemId: "q-1", action: "invalid" },
-			]),
-		).toBe(false);
 	});
+});
+
+it("validates optimistic prompt receipts and queue actions", () => {
+	// P14 Optimistic：客户端 id 第四参
+	const ids = { clientMessageId: "u-1", assistantMessageId: "a-1" };
+	expect(Check(SessionsContract.methods.prompt.args, ["session-1", "hello", [], ids])).toBe(true);
+	expect(
+		Check(SessionsContract.methods.prompt.args, ["session-1", "hello", [], { clientMessageId: "" }]),
+	).toBe(false);
+	expect(Check(SessionsContract.methods.prompt.result, { kind: "agent", ...ids })).toBe(true);
+	expect(Check(SessionsContract.methods.getPendingQueue.args, ["session-1"])).toBe(true);
+	expect(
+		Check(SessionsContract.methods.queueAction.args, [
+			{ sessionId: "session-1", itemId: "q-1", action: "steer" },
+		]),
+	).toBe(true);
+	expect(
+		Check(SessionsContract.methods.queueAction.args, [
+			{ sessionId: "session-1", itemId: "q-1", action: "invalid" },
+		]),
+	).toBe(false);
 });
 
 it("validates explicit command names separately from model prompt text", () => {

@@ -22,6 +22,8 @@ import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
 import type { AgentSession } from "../session-engine/sdk";
+import { LiveChildSessionControl } from "./live-child-session-control";
+import { abortRegisteredSession } from "./session-control-abort";
 
 const log = createLogger("backend");
 
@@ -41,13 +43,18 @@ export interface SessionControlHost {
 
 export class SessionControlService {
 	private readonly breakdowns: ContextBreakdownReader;
+	private readonly liveChildren: LiveChildSessionControl;
 	constructor(private readonly host: SessionControlHost) {
 		this.breakdowns = new ContextBreakdownReader(host.contextInjections);
+		this.liveChildren = new LiveChildSessionControl(host, (sessionId, text, mode, images, requestId) =>
+			this.prompt(sessionId, text, images, requestId, true, mode),
+		);
 	}
 	private readonly commands = new Map<string, Set<AbortController>>();
 
 	async command(sessionId: string, name: string, args = ""): Promise<PromptReceipt> {
 		const entry = this.host.requireSession(sessionId);
+		this.assertMainSession(entry);
 		const controller = new AbortController();
 		const signal = AbortSignal.any([this.host.registry.signalFor(entry), controller.signal]);
 		const assertCurrent = () => {
@@ -78,8 +85,13 @@ export class SessionControlService {
 		text: string,
 		images?: ImageInput[],
 		requestId?: string,
+		childWrite = false,
+		childMode: "steer" | "followUp" = "followUp",
 	): Promise<PromptReceipt> {
 		const entry = this.host.requireSession(sessionId);
+		if (entry.sessionKind === "subagent" && !childWrite)
+			throw new Error("Use sendSubagentMessage with the parent session id to control a pi-bots child");
+		if (!childWrite) entry.wakeupSuppressed = false;
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
 		if (this.host.recovery.isRecovering(sessionId))
 			throw new Error("Wait for answer recovery to finish or stop it before sending a new task");
@@ -119,7 +131,15 @@ export class SessionControlService {
 			return receipt;
 		}
 		try {
-			receipt = await this.dispatchPromptPreflight(entry, sessionId, text, images, receipt, queuedItem);
+			receipt = await this.dispatchPromptPreflight(
+				entry,
+				sessionId,
+				text,
+				images,
+				receipt,
+				queuedItem,
+				childMode,
+			);
 		} catch (error) {
 			if (queuedItem) this.host.pendingQueue?.rollback(sessionId, queuedItem.id);
 			if (inboxState === "accepted" && sessionFile) {
@@ -133,6 +153,17 @@ export class SessionControlService {
 		}
 		return receipt;
 	}
+
+	sendChildMessage = (...args: Parameters<LiveChildSessionControl["send"]>) =>
+		this.liveChildren.send(...args);
+	startChildSession = (sessionId: string, parentSessionId: string, text: string) =>
+		this.liveChildren.start(sessionId, parentSessionId, async () => {
+			await this.prompt(sessionId, text, undefined, undefined, true, "followUp");
+		});
+	enqueueParentWakeup = (...args: Parameters<LiveChildSessionControl["enqueueWakeup"]>) =>
+		this.liveChildren.enqueueWakeup(...args);
+	flushParentWakeups = (...args: Parameters<LiveChildSessionControl["flushWakeups"]>) =>
+		this.liveChildren.flushWakeups(...args);
 
 	private acceptInboxIfNeeded(
 		sessionId: string,
@@ -163,13 +194,14 @@ export class SessionControlService {
 		images: ImageInput[] | undefined,
 		initialReceipt: PromptReceipt,
 		queuedItem: PendingQueueItem | undefined,
+		streamingBehavior: "steer" | "followUp",
 	): Promise<PromptReceipt> {
 		let receipt = initialReceipt;
 		const sessionFile = entry.session.sessionFile;
 		await new Promise<void>((resolve, reject) => {
 			this.host.sessionEngine
 				.prompt(entry.session, text, {
-					streamingBehavior: "followUp",
+					streamingBehavior,
 					images: images?.map((image) => ({
 						type: "image" as const,
 						data: image.data,
@@ -201,29 +233,23 @@ export class SessionControlService {
 
 	async retry(sessionId: string, requestId: string, expectedUserTimestamp?: number): Promise<PromptReceipt> {
 		const entry = this.host.requireSession(sessionId);
+		this.assertMainSession(entry);
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
 		return this.host.recovery.retry(entry.session, requestId, expectedUserTimestamp);
 	}
 
-	async abort(sessionId: string): Promise<void> {
-		for (const command of this.commands.get(sessionId) ?? [])
-			command.abort(new Error("Session command cancelled"));
-		this.host.modelWait.cleanup(sessionId);
+	async abort(sessionId: string, parentSessionId?: string): Promise<void> {
 		const entry = this.host.registry.get(sessionId);
-		if (!entry) return;
-		log.info("abort", sessionId);
-		if (
-			this.host.pendingQueue &&
-			(this.host.pendingQueue.count(sessionId) > 0 ||
-				(typeof entry.session.getSteeringMessages === "function" &&
-					entry.session.getSteeringMessages().length > 0) ||
-				(typeof entry.session.getFollowUpMessages === "function" &&
-					entry.session.getFollowUpMessages().length > 0))
-		) {
-			this.host.pendingQueue.clear(entry.session);
+		if (entry?.sessionKind === "subagent") {
+			return this.liveChildren.stop(sessionId, parentSessionId ?? "", () =>
+				abortRegisteredSession(this.host, this.commands, sessionId),
+			);
 		}
-		await this.host.sessionEngine.abort(entry.session);
+		return abortRegisteredSession(this.host, this.commands, sessionId);
 	}
+
+	forgetSession = (...args: Parameters<LiveChildSessionControl["forget"]>) =>
+		this.liveChildren.forget(...args);
 
 	/** Check that a session is writable (registry 直查，无磁盘 IO). */
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only" {
@@ -237,9 +263,12 @@ export class SessionControlService {
 	async clearQueue(sessionId: string): Promise<{ steering: string[]; followUp: string[] }> {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry) return { steering: [], followUp: [] };
-		log.info("clearQueue", sessionId);
-		if (this.host.pendingQueue) return this.host.pendingQueue.clear(entry.session);
-		return this.host.sessionEngine.clearQueue(entry.session);
+		const clear = async () => {
+			log.info("clearQueue", sessionId);
+			if (this.host.pendingQueue) return this.host.pendingQueue.clear(entry.session);
+			return this.host.sessionEngine.clearQueue(entry.session);
+		};
+		return entry.sessionKind === "subagent" ? this.liveChildren.operate(sessionId, clear) : clear();
 	}
 
 	/** 当前排队的 followUp 消息文本；无会话返回空 */
@@ -269,11 +298,14 @@ export class SessionControlService {
 		}
 		if (!this.host.pendingQueue) return { ok: false, reason: "Pending queue unavailable", pending: [] };
 		log.info("queueAction", input.sessionId, { itemId: input.itemId, action: input.action });
-		return this.host.pendingQueue.applyAction(entry.session, input);
+		const queue = this.host.pendingQueue;
+		const apply = () => queue.applyAction(entry.session, input);
+		return entry.sessionKind === "subagent" ? this.liveChildren.operate(input.sessionId, apply) : apply();
 	}
 
 	async setModel(sessionId: string, provider: string, modelId: string): Promise<void> {
 		const entry = this.host.requireSession(sessionId);
+		this.assertMainSession(entry);
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
 		const runtime = await this.host.getModelRuntime();
 		const model = runtime.getModel(provider, modelId);
@@ -291,15 +323,22 @@ export class SessionControlService {
 
 	async setThinkingLevel(sessionId: string, level: string): Promise<void> {
 		const entry = this.host.requireSession(sessionId);
+		this.assertMainSession(entry);
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
 		this.host.sessionEngine.setThinkingLevel(entry.session, level as ThinkingLevel);
 	}
 
 	async compact(sessionId: string, customInstructions?: string): Promise<void> {
 		const entry = this.host.requireSession(sessionId);
+		this.assertMainSession(entry);
 		if (entry.readOnly) throw new Error("Cannot compact a read-only subagent transcript");
 		log.info("compact", sessionId);
 		await this.host.sessionEngine.compact(entry.session, customInstructions);
+	}
+
+	private assertMainSession(entry: RegisteredSession): void {
+		if (entry.sessionKind === "subagent")
+			throw new Error("Use the subagent session controls for this child session");
 	}
 
 	async getStats(sessionId: string): Promise<SessionStats> {
