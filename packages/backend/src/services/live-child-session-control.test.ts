@@ -193,6 +193,7 @@ function makeSessionControlFixture(isStreaming: boolean) {
 		pendingQueue,
 		getModelRuntime: vi.fn() as never,
 		requireSession: (sessionId) => registry.get(sessionId) ?? failMissingSession(),
+		emitEvent: vi.fn(),
 		log: { info: vi.fn() },
 	};
 	return { registry, pendingQueue, service: new SessionControlService(host), streamingBehaviors };
