@@ -124,10 +124,6 @@ export function parseProjectSpaceFile(path: string, raw: string): SpaceFile {
 	return file;
 }
 
-export function pickProjectSpaceMeta(file: SpaceFile): ProjectMeta {
-	return pickMeta(file);
-}
-
 function storeFor(root: string, storage: ProjectSpaceHost["storage"]): JsonStore<SpaceFile> {
 	const path = join(root, ".pi", PROJECT_SPACE_FILE);
 	const registered = storage.registerDiscoveredRoot("project-space", path, "project/project-space", "config");
@@ -220,4 +216,42 @@ export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceS
 	}
 
 	return { get, set };
+}
+
+type AliasOptions = Pick<ProjectSpaceHost, "isTrusted" | "isRegistered" | "home" | "dailyDir">;
+
+async function loadRegisteredProjectMeta(
+	root: string,
+	options: AliasOptions,
+): Promise<ProjectMeta | undefined> {
+	const home = canonical(options.home ?? homedir());
+	const daily = canonical(options.dailyDir ?? dailyWorkspaceDir());
+	if (protectedRootReason(root, home, daily)) return undefined;
+	if (!options.isTrusted(root)) return undefined;
+	if (!(await options.isRegistered(root))) return undefined;
+	assertProjectSpaceContained(root);
+	const path = join(root, ".pi", PROJECT_SPACE_FILE);
+	return pickMeta(parseProjectSpaceFile(path, await readFile(path, "utf8")));
+}
+
+/** Returns only explicitly registered, existing alias directories for a trusted project. */
+export async function loadProjectSpaceAliases(cwd: string, options: AliasOptions): Promise<string[]> {
+	try {
+		const root = projectRoot(cwd);
+		const meta = await loadRegisteredProjectMeta(root, options);
+		if (!meta) return [];
+		const aliases = new Set<string>();
+		for (const alias of meta.aliases ?? []) {
+			if (!isAbsolute(alias) || alias.split(/[\\/]/u).includes("..")) continue;
+			try {
+				const resolved = realpathSync(alias);
+				if (statSync(resolved).isDirectory() && resolved !== root) aliases.add(resolved);
+			} catch {
+				// Missing or unreadable aliases stay opt-in but are not searchable until they exist.
+			}
+		}
+		return [...aliases];
+	} catch {
+		return [];
+	}
 }

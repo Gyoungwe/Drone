@@ -31,7 +31,7 @@
 
 | 扩展包 | 锁定版本 | 职责定位 |
 |---|---|---|
-| `@gyoungwe/pi-core` | `1.2.1` | 核心项目记忆、状态与基础工具 |
+| `@gyoungwe/pi-core` | `1.2.2` | 项目记忆、状态与基础工具。项目目标注入由新版完整入口读取受信任目录的 `.pi/project-space.json`，需在扩展发布后同步锁版 |
 | `@gyoungwe/pi-bots` | `0.1.5` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
 | `@gyoungwe/pi-lab-tools` | `0.3.2` | 实验与通用科研辅助工具 |
 | `@gyoungwe/pi-studio` | `0.2.2` | 能力发现、安全导入、技能沉淀与产物确定性校验（`studio_check`/`studio_verify`/`studio_import`/`studio_distill_skill`） |
