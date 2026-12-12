@@ -166,6 +166,85 @@ it("keeps a proposal pending when its saved body differs", async () => {
 	);
 	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
 });
+it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
+	const { ctx, cwd } = await workspace();
+	const stored = new Map<string, { ref: { kind: "file"; layer: "project" | "global"; file: string }; layer: "project" | "global"; title: string; body: string }>();
+	let seq = 0;
+	let corruptNextProject = true;
+	let corruptGlobal = true;
+	const resolveDecisionOutcome = vi.fn();
+	const deleteSpy = vi.fn(async (_cwd: string, ref: { layer: string; file: string }) => {
+		stored.delete(`${ref.layer}:${ref.file}`);
+		return { removed: true };
+	});
+	const backend = Object.assign({}, ctx.backend, {
+		memory: {
+			create: async (_cwd: string, input: { layer: "project" | "global"; title: string; body: string }) => {
+				seq += 1;
+				const ref = { kind: "file" as const, layer: input.layer, file: `note-${seq}.md` };
+				const body =
+					input.layer === "project" && corruptNextProject
+						? "partial"
+						: input.layer === "global" && corruptGlobal
+							? "stale-global"
+							: input.body.replaceAll(/\r\n?/g, "\n").trim().normalize("NFC");
+				if (input.layer === "project") corruptNextProject = false;
+				stored.set(`${input.layer}:${ref.file}`, {
+					ref,
+					layer: input.layer,
+					title: input.title.replaceAll(/\s+/g, " ").trim().normalize("NFC"),
+					body,
+				});
+				return { ref };
+			},
+			delete: deleteSpy,
+			entries: async () => ({
+				project: [...stored.values()].filter((e) => e.layer === "project"),
+				global: [...stored.values()].filter((e) => e.layer === "global"),
+			}),
+		},
+		decisionFeedback: {
+			listPendingMemoryProposals: () => [
+				{
+					traceId: "p1",
+					cwd,
+					suggestedTitle: "Cafe\u0301  Note",
+					suggestedContent: "  line 1\r\nline 2\n  ",
+				},
+			],
+			resolveDecisionOutcome,
+		},
+	});
+	const router = createNshRouter({ ...ctx, backend });
+
+	// Invalid action never defaults to global
+	await expect(router.invoke("memory.resolveProposal", ["p1", "accept"])).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+
+	// Global scope also verifies and rolls back on mismatch
+	await expect(router.invoke("memory.resolveProposal", ["p1", "accept_global"])).rejects.toThrow(
+		"Memory write verification failed",
+	);
+	expect(deleteSpy).toHaveBeenCalledTimes(1);
+	expect(stored.size).toBe(0);
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+
+	// Project partial write fails, rolls back, and retry succeeds without duplicate despite CRLF/trim/Unicode normalization
+	await expect(router.invoke("memory.resolveProposal", ["p1", "accept_project"])).rejects.toThrow(
+		"Memory write verification failed",
+	);
+	expect(deleteSpy).toHaveBeenCalledTimes(2);
+	expect(stored.size).toBe(0);
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+
+	const saved = await router.invoke("memory.resolveProposal", ["p1", "accept_project"]);
+	expect(saved).toMatchObject({ scope: "project", title: "Caf\u00e9 Note", content: "line 1\nline 2" });
+	expect(stored.size).toBe(1);
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "p1", {
+		userAction: "accepted",
+	});
+});
 it("whitelists all contract names and aliases", async () => {
 	const { router } = await workspace();
 	const names = Object.entries(methods).flatMap(([domain, entries]) =>

@@ -93,6 +93,14 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 	};
 }
 
+function normalizeTitle(value: string): string {
+	return value.replaceAll(/\s+/g, " ").trim().normalize("NFC");
+}
+
+function normalizeContent(value: string): string {
+	return value.replaceAll(/\r\n?/g, "\n").trim().normalize("NFC");
+}
+
 async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem> {
 	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & { id?: string };
 	const scope = input.scope === "global" ? "global" : "project";
@@ -109,10 +117,19 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 	const ref =
 		existingRef ??
 		(await mem.create(cwd, { layer: scope, kind: "note", claim: "judgment", title, body: content })).ref;
-	const saved = (await listFromPort(ctx, scope, cwd)).find((item) => item.id === encodeRefId(ref));
-	if (!saved || saved.title !== title || saved.content !== content)
-		throw new Error("Memory write verification failed");
-	return saved;
+	try {
+		const saved = (await listFromPort(ctx, scope, cwd)).find((item) => item.id === encodeRefId(ref));
+		if (
+			!saved ||
+			normalizeTitle(saved.title) !== normalizeTitle(title) ||
+			normalizeContent(saved.content) !== normalizeContent(content)
+		)
+			throw new Error("Memory write verification failed");
+		return saved;
+	} catch (error) {
+		if (!existingRef) await mem.delete?.(cwd, ref)?.catch(() => undefined);
+		throw error;
+	}
 }
 async function listFromPort(
 	ctx: NshHostContext,
