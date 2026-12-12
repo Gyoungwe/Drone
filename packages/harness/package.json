@@ -12,7 +12,6 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./bio-eval": "./src/bio-eval/index.ts",
 		"./bots": "./src/bots/index.ts",
 		"./briefs": "./src/briefs/index.ts",
 		"./channel": "./src/channel/index.ts",

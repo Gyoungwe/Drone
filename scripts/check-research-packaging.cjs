@@ -1,9 +1,32 @@
 // Verify desktop packaging does not bundle third-party research skill packs and keeps
 // the harness package + beforePack release gate intact.
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { parse } = require("yaml");
+
+function checkBioEvalExcluded(harness, builder) {
+	const [pack] = JSON.parse(
+		execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
+			cwd: harness,
+			encoding: "utf8",
+			shell: process.platform === "win32",
+		}),
+	);
+	const files = pack.files.map((file) => file.path);
+	// Desktop and core updates copy these directories directly, bypassing npm's file list.
+	for (const dir of ["src", "agents", "skills"]) {
+		files.push(...fs.readdirSync(path.join(harness, dir), { recursive: true }));
+	}
+	assert.deepEqual(
+		files.filter((name) => name.includes("bio-eval")),
+		[],
+		"bio-eval must stay dev-only",
+	);
+	assert.doesNotMatch(fs.readFileSync(path.join(harness, "package.json"), "utf8"), /bio-eval/);
+	assert.doesNotMatch(JSON.stringify(builder.extraResources), /bio-eval/);
+}
 
 function main() {
 	const root = path.resolve(__dirname, "..");
@@ -24,6 +47,7 @@ function main() {
 		(entry) => entry.to === "harness-package/node_modules/@gyoungwe/drone-harness",
 	);
 	assert.ok(harnessEntry, "electron-builder.yml must bundle @gyoungwe/drone-harness");
+	checkBioEvalExcluded(path.resolve(desktop, harnessEntry.from), builder);
 	const shared = builder.extraResources.find(
 		(entry) => entry.to === "harness-package/node_modules/@drone/shared",
 	);

@@ -7,7 +7,7 @@ import {
 	measureFirstTurnPromptBudget,
 	runClosedLoopVerification,
 	summarizeBioEvalResults,
-} from "../src/bio-eval/index.ts";
+} from "./index.ts";
 
 describe("Drone Bio-Eval 40-question suite & grader", () => {
 	it("contains exactly 40 unique cases with 8/8/10/8/6 category split and 18 smoke cases", () => {

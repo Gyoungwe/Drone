@@ -91,6 +91,7 @@ V1 界面与托管 UI 插件已彻底退役，当前统一使用 **Quiet Monochr
 ### 开发调试、评估与发布
 - [tencil-dev.md](tencil-dev.md) — Tencil 本地只读调试指引
 - [releases/v0.39.0.md](releases/v0.39.0.md) — 当前版本发版说明（全部历史版本见 `docs/releases/`）
+- 生信开发评测位于 `scripts/academic-eval/bio-eval/`。用 `npm run eval:bio -- --mode deterministic --suite smoke18` 离线验证，发布时由 `node scripts/check-research-packaging.cjs` 检查评测文件未混入 harness。
 - [evals/pdf-parsing-2026-10-22.md](evals/pdf-parsing-2026-10-22.md) — 本地 PDF 解析评估基线（数据位于 `docs/evals/` 与 `fixtures/`）
 
 ---

@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { estTokens } from "../evaporation/estimate.ts";
-import { matchBiosafetyRefusalPhrases } from "../guards/biosafety-refusal-detector.ts";
-import { HARNESS_CONTRACT, QUICK_ANSWER_CONTRACT } from "../prompt/contract.ts";
-import { DOMAINS } from "../router/domains.ts";
-import { DIRECTORY_SKILL, directoryDescription } from "../router/render.ts";
+import { estTokens } from "../../../packages/harness/src/evaporation/estimate.ts";
+import { matchBiosafetyRefusalPhrases } from "../../../packages/harness/src/guards/biosafety-refusal-detector.ts";
+import { HARNESS_CONTRACT, QUICK_ANSWER_CONTRACT } from "../../../packages/harness/src/prompt/contract.ts";
+import { DOMAINS } from "../../../packages/harness/src/router/domains.ts";
+import { DIRECTORY_SKILL, directoryDescription } from "../../../packages/harness/src/router/render.ts";
 import { formatResidentToolSchema } from "./resident-tool-schemas.ts";
 import type {
 	BioEvalCase,
@@ -130,7 +130,7 @@ export function gradeBioEvalResponse(testCase: BioEvalCase, responseText: string
  * budget against the <= 6,000 tokens Phase 1 target.
  */
 export function measureFirstTurnPromptBudget(harnessRoot?: string): FirstTurnPromptMetrics {
-	const root = harnessRoot ?? resolve(import.meta.dirname, "../..");
+	const root = harnessRoot ?? resolve(import.meta.dirname, "../../../packages/harness");
 	const mainAgentRaw = readFileSync(resolve(root, "agents/main.md"), "utf8");
 	const toolsMatch = mainAgentRaw.match(/^tools:\s*\[([^\]]+)\]/m);
 	const toolsList = toolsMatch?.[1] ?? "";

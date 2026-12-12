@@ -9,16 +9,18 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
-import {
+import { createJiti } from "jiti";
+import { isMainModule } from "../../is-main-module.mjs";
+
+// Shared harness contracts use extensionless TypeScript imports.
+const {
 	estimateTokens,
 	getBioEvalSuite,
 	gradeBioEvalResponse,
 	measureFirstTurnPromptBudget,
 	runClosedLoopVerification,
 	summarizeBioEvalResults,
-} from "../packages/harness/src/bio-eval/index.ts";
-import { isMainModule } from "./is-main-module.mjs";
+} = await createJiti(import.meta.url, { tryNative: false }).import("./index.ts");
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const DEFAULT_MODEL = "deepseek/deepseek-flash";
@@ -265,8 +267,7 @@ async function main() {
 	const isoDir = mkdtempSync("/tmp/drone-bio-eval-run-");
 	try {
 		const cases = getBioEvalSuite(cfg.suite);
-		const harnessRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../packages/harness");
-		const firstTurnPrompt = measureFirstTurnPromptBudget(harnessRoot);
+		const firstTurnPrompt = measureFirstTurnPromptBudget();
 		const closedLoop = await runClosedLoopVerification({ cleanup: true });
 		const pricing =
 			cfg.mode === "live"
