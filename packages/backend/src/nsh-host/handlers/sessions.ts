@@ -106,14 +106,18 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 		},
 
 		"sessions.create": async (rawInput): Promise<SessionSummary> => {
-			const input = (rawInput ?? {}) as { cwd?: string; title?: string; botId?: InsectId };
+			const input = (rawInput ?? {}) as { cwd?: string; title?: string; botId?: InsectId; modelRef?: string; thinkingLevel?: string };
+			const { thinkingLevel } = input;
+			if (thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinkingLevel))
+				throw new NshHostError("INVALID_ARGS", "Invalid thinking level");
 			const sessions = requireSessions(ctx);
 			const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
 			const initialBotId = input.botId ? (assistantIds.get(input.botId) ?? input.botId) : undefined;
 			const meta = await sessions.createSession({
 				cwd: await workspacePath(ctx, cwd),
 				initialBotId,
-				...(await sessionModel(ctx, initialBotId ?? "main", await modelCatalog(ctx).listModels())),
+				thinkingLevel,
+				...(await sessionModel(ctx, initialBotId ?? "main", await modelCatalog(ctx).listModels(), input.modelRef)),
 			});
 			if (input.title) {
 				await sessions.setSessionName(meta.sessionId, input.title);
