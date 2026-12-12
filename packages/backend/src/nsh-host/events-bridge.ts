@@ -126,7 +126,8 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		return child ? trace([], child) : null;
 	}
 	if (event.type === "message_end") {
-		if (routeHintDisplay(event.message)) return trace([routing]);
+		const hint = routeHintDisplay(event.message);
+		if (hint) return trace([routing(hint.route)]);
 		if (event.message.role === "assistant" && event.message.stopReason === "error")
 			return trace([modelError]);
 	}

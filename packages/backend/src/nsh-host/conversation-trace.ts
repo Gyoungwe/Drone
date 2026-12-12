@@ -1,4 +1,4 @@
-import type { ContextRecall, SessionMessage, SubagentPanelRun } from "@drone/shared";
+import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { sanitizeErrorMessage } from "./hardening";
 
@@ -33,6 +33,15 @@ export function recallSteps(recall: ContextRecall): Step[] {
 		});
 	return steps;
 }
+const actions = new Map([
+	["tool_search", "查找工具"],
+	["capability_load", "展开能力"],
+	["codemode", "执行代码"],
+	["memory_save", "保存记忆"],
+	["ask_user", "询问用户"],
+	["bot_roster", "查看助手"],
+	["subagent_status", "查看子任务"],
+]);
 export function toolStep(id: string, name: string, status: Step["status"]): Step {
 	const kind = /memory|recall/.test(name)
 		? "memory"
@@ -60,7 +69,7 @@ export function toolStep(id: string, name: string, status: Step["status"]): Step
 	return {
 		id,
 		kind,
-		label,
+		label: actions.get(name) ?? label,
 		status,
 		...(status === "error" ? { detail: `${label}失败，请检查输入和访问权限。` } : {}),
 	};
@@ -97,7 +106,9 @@ export const modelError: Step = {
 	status: "error",
 	detail: "模型未能完成回复，请检查模型连接和可用额度。",
 };
-export const routing: Step = { id: "route", kind: "jev", label: "任务分配", status: "done" };
+export function routing(route: RouteHint): Step {
+	return { id: "route", kind: "jev", label: "任务分配", status: "done", domains: route.domains };
+}
 
 // Replay only display-safe metadata. Never forward reasoning, arguments, tool
 // output, private session files, raw error messages or supervisor requests.
@@ -145,7 +156,7 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 			continue;
 		}
 		if (m.role !== "assistant") continue;
-		if (m.route) pending.push(routing);
+		if (m.route) pending.push(routing(m.route));
 		if (m.contextRecall) pending.push(...recallSteps(m.contextRecall));
 		if (m.thinking) pending.push({ id: `${id}-thinking`, kind: "thinking", label: "思考", status: "done" });
 		for (const tool of m.tools ?? [])

@@ -2,8 +2,15 @@ import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { mapSessionMessages, recallSteps, toolStep } from "./conversation-trace";
+import { mapSessionMessages, recallSteps, routing, toolStep } from "./conversation-trace";
 import { conversationFiles, requireDirectory } from "./handlers/conversation-files";
+
+it("exposes route domains separately from capability calls without forwarding prompt text", () => {
+	const step = routing({ domains: ["literature-web"], source: "rule", named: [], confidence: 1, text: "private" });
+	expect(step.domains).toEqual(["literature-web"]);
+	expect(JSON.stringify(step)).not.toContain("private");
+	expect(toolStep("load", "capability_load", "running").label).toBe("展开能力");
+});
 
 it("rechecks a selected file when dispatching and accepts only the original folder", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "s34-"));
