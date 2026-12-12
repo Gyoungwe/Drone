@@ -301,38 +301,6 @@ describe("drone-harness session-scoped host permission proof", () => {
 		query();
 		expect(answer).not.toHaveBeenCalled();
 	});
-
-	it("blocks a stalled evaluation after 120 seconds and ignores late approval", async () => {
-		const { agentDir, project } = makeSandbox();
-		const fake = createFakePi();
-		const ctx = makeCtx(project);
-		const started = Promise.withResolvers<void>();
-		const decision = Promise.withResolvers<boolean>();
-		const { gate } = makePermissionGateExtensions(agentDir, {
-			projectRoot: project,
-			confirm: () => {
-				started.resolve();
-				return decision.promise;
-			},
-		});
-		await gate.factory(fake.pi);
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		try {
-			const result = fake.callTool("write", { path: "/private/sensitive", content: "private" }, ctx);
-			await started.promise;
-			await vi.advanceTimersByTimeAsync(120_000);
-			decision.resolve(true);
-			await expect(result).resolves.toMatchObject({ block: true, reason: expect.stringContaining("120000") });
-			expect(warn.mock.calls).toEqual([
-				["permission_gate_timeout", { topic: "pi-harness:evaluate-permission/v1", timeoutMs: 120000 }],
-			]);
-		} finally {
-			decision.resolve(false);
-			warn.mockRestore();
-			vi.useRealTimers();
-		}
-	});
 	it("binds ownership to the exact start context even when sessions share a bus", async () => {
 		const { agentDir, project } = makeSandbox();
 		const sharedBus = createBus();
@@ -364,6 +332,38 @@ describe("drone-harness session-scoped host permission proof", () => {
 			block: true,
 		});
 	});
+});
+
+it("blocks a stalled evaluation after 120 seconds and ignores late approval", async () => {
+	const { agentDir, project } = makeSandbox();
+	const fake = createFakePi();
+	const ctx = makeCtx(project);
+	const started = Promise.withResolvers<void>();
+	const decision = Promise.withResolvers<boolean>();
+	const { gate } = makePermissionGateExtensions(agentDir, {
+		projectRoot: project,
+		confirm: () => {
+			started.resolve();
+			return decision.promise;
+		},
+	});
+	await gate.factory(fake.pi);
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	try {
+		const result = fake.callTool("write", { path: "/private/sensitive", content: "private" }, ctx);
+		await started.promise;
+		await vi.advanceTimersByTimeAsync(120_000);
+		decision.resolve(true);
+		await expect(result).resolves.toMatchObject({ block: true, reason: expect.stringContaining("120000") });
+		expect(warn.mock.calls).toEqual([
+			["permission_gate_timeout", { topic: "pi-harness:evaluate-permission/v1", timeoutMs: 120000 }],
+		]);
+	} finally {
+		decision.resolve(false);
+		warn.mockRestore();
+		vi.useRealTimers();
+	}
 });
 
 it("blocks when the selected harness cannot provide private permission evaluation", async () => {

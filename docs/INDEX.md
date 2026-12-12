@@ -32,9 +32,9 @@
 
 | 扩展包 | 锁定版本 | 职责定位 |
 |---|---|---|
-| `@gyoungwe/pi-core` | `1.2.2` | 项目及全局记忆、状态与基础工具。新版完整入口负责项目目标、记忆观测与提案，发布后须同步锁版。旧库导入见 [Pi 注入约定](PI-INJECTION.md) |
+| `@gyoungwe/pi-core` | `1.3.0` | 项目及全局记忆、状态与基础工具。完整入口负责项目目标、记忆观测与提案。旧库导入见 [Pi 注入约定](PI-INJECTION.md) |
 | `@gyoungwe/pi-bots` | `0.2.0` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
-| `@gyoungwe/pi-lab-tools` | `0.3.3` | 实验与通用科研辅助工具。下一次重锁需包含 Antigravity 的 `agy.provider.mjs`，由 `session-engine/provider-entries.ts` 在首次会话前统一装载 |
+| `@gyoungwe/pi-lab-tools` | `0.4.0` | 实验与通用科研辅助工具。内含 Antigravity 的 `agy.provider.mjs`，由 `session-engine/provider-entries.ts` 在首次会话前统一装载 |
 | `@gyoungwe/pi-studio` | `0.2.3` | 能力发现、安全导入、技能沉淀与产物确定性校验（`studio_check`/`studio_verify`/`studio_import`/`studio_distill_skill`） |
 | `@gyoungwe/pi-knowledge` | `1.3.1` | 本地知识库、Vault 读写与 WebDAV 同步 |
 | `@gyoungwe/pi-research` | `1.1.5` | 文献检索、Zotero 写入与对账 |
