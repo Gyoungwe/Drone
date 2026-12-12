@@ -24,8 +24,9 @@ afterAll(async () => {
 });
 
 const methods = {
-	sessions: "list get create send abort respondAsk archive contextUsage getChild sendToChild",
-	workspace: "listFiles readFile writeFile diff",
+	sessions:
+		"list get create send abort respondAsk archive contextUsage getChild sendToChild reselectWorkspace",
+	workspace: "listFiles readFile writeFile diff pickAttachment validateAttachments",
 	knowledge: "tree read search applyPatch createNote listVaults bindVault runTidy",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:

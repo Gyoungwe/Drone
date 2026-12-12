@@ -1,0 +1,163 @@
+import type { ContextRecall, SessionMessage, SubagentPanelRun } from "@drone/shared";
+import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
+import { sanitizeErrorMessage } from "./hardening";
+
+const clean = (text: string) =>
+	sanitizeErrorMessage(text)
+		.replace(/[\r\n\0]/g, " ")
+		.replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp)\/)[^\s]+/gi, "[本地路径]")
+		.slice(0, 160);
+export function recallSteps(recall: ContextRecall): Step[] {
+	const steps: Step[] = [];
+	const count = recall.durableCount + recall.observationCount;
+	if (count)
+		steps.push({
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: count,
+			sources: recall.memoryTitles.map((title) => ({ title: clean(title) })),
+		});
+	if (recall.knowledgeCount)
+		steps.push({
+			id: "knowledge",
+			kind: "knowledge",
+			label: "读取知识库",
+			status: "done",
+			sourceCount: recall.knowledgeCount,
+			sources: recall.knowledgeItems.map(({ title, path }) => ({
+				title: clean(title),
+				...(!/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) && clean(path) === path ? { path } : {}),
+			})),
+		});
+	return steps;
+}
+export function toolStep(id: string, name: string, status: Step["status"]): Step {
+	const kind = /memory|recall/.test(name)
+		? "memory"
+		: /knowledge|vault/.test(name)
+			? "knowledge"
+			: /subagent|delegate/.test(name)
+				? "jev"
+				: "tool";
+	const label =
+		kind === "memory"
+			? "查询记忆"
+			: kind === "knowledge"
+				? "查询知识库"
+				: kind === "jev"
+					? "任务分配"
+					: /read/.test(name)
+						? "读取文件"
+						: /search|grep|find/.test(name)
+							? "检索资料"
+							: /write|edit/.test(name)
+								? "更新文件"
+								: /bash|exec/.test(name)
+									? "执行分析"
+									: "调用研究工具";
+	return {
+		id,
+		kind,
+		label,
+		status,
+		...(status === "error" ? { detail: `${label}失败，请检查输入和访问权限。` } : {}),
+	};
+}
+export function childSnapshot(id: string, bot: string, state: string, summary = ""): Child {
+	const status = ["failed", "error", "cancelled", "aborted", "stopped_without_report"].includes(state)
+		? "failed"
+		: ["blocked", "needs_reply", "waiting_approval"].includes(state)
+			? "blocked"
+			: ["completed", "done"].includes(state)
+				? "completed"
+				: "running";
+	return {
+		childSessionId: id,
+		botId: bot,
+		title: "子助手",
+		status,
+		summary: clean(summary),
+		stepCount: 0,
+		childMessages: [],
+	};
+}
+export function panelSnapshot(run: SubagentPanelRun) {
+	if (run.childSessionId)
+		return childSnapshot(run.childSessionId, run.agent, run.status, run.content || run.task);
+}
+export const modelError: Step = {
+	id: "reply",
+	kind: "tool",
+	label: "回复失败",
+	status: "error",
+	detail: "模型未能完成回复，请检查模型连接和可用额度。",
+};
+export const routing: Step = { id: "route", kind: "jev", label: "任务分配", status: "done" };
+
+// Replay only display-safe metadata. Never forward reasoning, arguments, tool
+// output, private session files, raw error messages or supervisor requests.
+export function mapSessionMessages(raw: SessionMessage[]) {
+	const rows: ChatMessage[] = [];
+	let pending: Step[] = [];
+	for (const [index, m] of raw.entries()) {
+		const createdAt = m.timestamp ?? 0;
+		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
+		if (m.role === "user") {
+			rows.push({ id, role: "user", content: m.text, createdAt });
+			continue;
+		}
+		if (m.role === "subagent") {
+			for (const run of m.runs) {
+				const child = run.childSessionId || run.panel?.childSessionId || run.sessionId;
+				if (!child) continue;
+				const snapshot = childSnapshot(
+					child,
+					run.botName || run.agent,
+					run.lifecycleState || run.status,
+					run.panel?.content || run.task,
+				);
+				const last = rows.find((row) => row.subagentHandoff?.childSessionId === child);
+				if (last) last.subagentHandoff = snapshot;
+				else
+					rows.push({
+						id: `${id}-${child}`,
+						role: "assistant",
+						content: "",
+						createdAt,
+						subagentHandoff: snapshot,
+					});
+			}
+			continue;
+		}
+		if (m.role !== "assistant") continue;
+		if (m.route) pending.push(routing);
+		if (m.contextRecall) pending.push(...recallSteps(m.contextRecall));
+		if (m.thinking) pending.push({ id: `${id}-thinking`, kind: "thinking", label: "思考", status: "done" });
+		for (const tool of m.tools ?? [])
+			pending.push({
+				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done"),
+				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
+			});
+		if (m.stopReason === "error") pending.push(modelError);
+		if (!m.text.trim() && !pending.some((s) => s.status === "error")) continue;
+		rows.push({
+			id,
+			role: "assistant",
+			content: m.text,
+			createdAt,
+			...(pending.length ? { processSteps: pending } : {}),
+		});
+		pending = [];
+	}
+	if (pending.length && rows.length)
+		rows.push({
+			id: `pending-${rows.length}`,
+			role: "assistant",
+			createdAt: raw.at(-1)?.timestamp ?? 0,
+			content: "",
+			processSteps: pending,
+		});
+	return rows;
+}

@@ -1,8 +1,8 @@
-import type { ContextUsageInfo, SessionMessage, SessionMeta } from "@drone/shared";
+import type { ContextUsageInfo, SessionMeta } from "@drone/shared";
 import { newPromptIds } from "@drone/shared";
+import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
 import {
-	type ChatMessage,
 	type ContextUsageSnapshot,
 	type InsectId,
 	type NshHostContext,
@@ -13,8 +13,8 @@ import {
 	type SubagentHandoffSnapshot,
 } from "../types";
 import { sessionModel } from "./bot-models";
+import { conversationFiles, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
-
 import { workspacePath } from "./workspace";
 
 // UI2 composers send insect IDs. The Pi roster and /bot use role IDs.
@@ -26,16 +26,6 @@ const assistantIds = new Map([
 	["ant", "knowledge"],
 ]);
 
-function mapSessionMessage(message: SessionMessage, index: number): ChatMessage {
-	const role = message.role === "user" || message.role === "assistant" ? message.role : "system";
-	return {
-		id: "entryId" in message && message.entryId ? message.entryId : `msg_${index}_${message.timestamp ?? 0}`,
-		role,
-		content: "text" in message ? message.text : "",
-		createdAt: typeof message.timestamp === "number" ? message.timestamp : Date.now(),
-	};
-}
-
 function mapSessionMeta(
 	meta: SessionMeta,
 	runningIds: ReadonlySet<string>,
@@ -45,7 +35,7 @@ function mapSessionMeta(
 	const updatedAt = meta.modifiedAt ?? meta.createdAt;
 	return {
 		id: meta.sessionId,
-		title: meta.name || "Untitled session",
+		title: meta.name?.trim() && meta.name !== "Untitled session" ? meta.name : "新会话",
 		cwd: meta.cwd,
 		botId,
 		updatedAt,
@@ -108,7 +98,7 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 			const usage = found.active ? await sessions.getContextUsage(sessionId) : null;
 			return {
 				meta: mapSessionMeta(found, runningIds, archivedIds),
-				messages: rawMessages.map(mapSessionMessage),
+				messages: mapSessionMessages(rawMessages),
 				context: mapContextUsage(usage),
 				pendingAsk: ask ? mapAskRequest(ask) : undefined,
 				pendingPermission: permission ? mapPermissionRequest(permission) : undefined,
@@ -141,26 +131,50 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 		...childActions(ctx),
 	};
 }
+function rethrowSessionError(error: unknown): never {
+	if (error instanceof Error && /model|provider|api key|credential/i.test(error.message))
+		throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
+	throw error;
+}
 function sessionActions(
 	ctx: NshHostContext,
 	listMetas: () => Promise<SessionMeta[]>,
 ): Record<string, RpcHandler> {
+	const files = conversationFiles(ctx);
 	return {
-		"sessions.send": async (rawSessionId, rawText) => {
+		"workspace.pickAttachment": files.pick,
+		"workspace.validateAttachments": files.validate,
+		"sessions.reselectWorkspace": async (id) => {
+			const meta = (await listMetas()).find((m) => m.sessionId === id);
+			if (!meta) throw new NshHostError("NOT_FOUND", "Session missing");
+			return files.authorize(meta.cwd);
+		},
+		"sessions.send": async (rawSessionId, rawText, attachments) => {
+			if (attachments !== undefined) await files.validate(attachments);
 			const sessionId = String(rawSessionId ?? "");
 			const text = String(rawText ?? "");
 			const sessions = requireSessions(ctx);
-			if (!sessions.listActiveSessionRuntime().some((s) => s.sessionId === sessionId)) {
-				const old = (await listMetas()).find((m) => m.sessionId === sessionId);
-				if (!old?.sessionFile || old.readOnly) throw new NshHostError("NOT_FOUND", "No writable session");
-				await workspacePath(ctx, old.cwd);
-				await sessions.openSession(old.sessionFile);
+			const old = (await listMetas()).find((m) => m.sessionId === sessionId);
+			if (!old) throw new NshHostError("NOT_FOUND", "Session missing");
+			const live = sessions.listActiveSessionRuntime().some((s) => s.sessionId === sessionId);
+			if (old.readOnly || (!live && !old.sessionFile))
+				throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
+			await requireDirectory(ctx, old.cwd);
+			if (ctx.backend.models && ctx.backend.settings) {
+				const models = (await modelCatalog(ctx).listModels()).filter((m) => m.enabled);
+				const current = old.model;
+				if (
+					!models.length ||
+					(current && !models.some((m) => m.provider === current.provider && m.id === current.modelId))
+				)
+					throw new NshHostError("MODEL_UNAVAILABLE", "Session model unavailable");
 			}
+			if (!live && old.sessionFile) await sessions.openSession(old.sessionFile).catch(rethrowSessionError);
 			const ids = newPromptIds();
 			if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
 			const receipt = await sessions.prompt(sessionId, text, undefined, ids).catch((error) => {
 				if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
-				throw error;
+				return rethrowSessionError(error);
 			});
 			const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
 			return { messageId };
@@ -210,16 +224,16 @@ function childActions(ctx: NshHostContext): Record<string, RpcHandler> {
 			const rawMessages = found.sessionFile
 				? await sessions.peekSubagentMessages(found.sessionFile)
 				: await sessions.getSessionMessages(childId);
-			const childMessages = rawMessages.map(mapSessionMessage);
+			const childMessages = mapSessionMessages(rawMessages);
 			return {
 				childSessionId: found.sessionId,
 				botId: found.botId ?? "ant",
-				title: found.name || childId,
+				title: found.name || "子助手",
 				status: sessions.listActiveSessionRuntime().some((r) => r.sessionId === childId && r.streaming)
 					? "running"
 					: "completed",
 				summary: childMessages.at(-1)?.content.slice(0, 240) ?? "",
-				stepCount: childMessages.length,
+				stepCount: childMessages.reduce((n, m) => n + (m.processSteps?.length || 1), 0),
 				childMessages,
 			};
 		},

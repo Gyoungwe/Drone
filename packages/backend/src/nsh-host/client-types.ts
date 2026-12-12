@@ -16,6 +16,9 @@ export interface SessionSummary {
 }
 
 export interface ProcessTraceStep {
+	readonly id?: string;
+	readonly sourceCount?: number;
+	readonly sources?: readonly { title: string; path?: string }[];
 	readonly kind: "jev" | "thinking" | "tool" | "memory" | "knowledge";
 	readonly label: string;
 	readonly detail?: string;
