@@ -9,7 +9,7 @@ import { StorageRegistry } from "../../storage/registry";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type ProjectSpace, type RpcHandler } from "../types";
 import { pick, requireDirectory, windowsPicker } from "./conversation-files";
-import { publicPath, workspacePath } from "./workspace";
+import { publicPath, resolveCanonicalPath, workspacePath } from "./workspace";
 
 function projectSources(ctx: NshHostContext) {
 	const sessions = ctx.backend.sessions;
@@ -51,13 +51,19 @@ function projectSources(ctx: NshHostContext) {
 	}
 	return { trusted, roster, metadata, space, list };
 }
+
+function checkProtectedRoot(root: string) {
+	const home = realpathSync.native(homedir());
+	if (protectedRootReason(root, home, dailyWorkspaceDir(home)))
+		throw new NshHostError("INVALID_PATH", "Protected project root");
+}
+
 export function createProjectOps(ctx: NshHostContext, choose = pick): Record<string, RpcHandler> {
 	const { trusted, roster, metadata, space, list } = projectSources(ctx);
 	let selected: string | undefined;
 	async function checkFolder(path: string) {
-		const root = await publicPath(ctx, realpathSync(path), true);
-		if (protectedRootReason(root, realpathSync(homedir()), dailyWorkspaceDir()))
-			throw new NshHostError("INVALID_PATH", "Protected project root");
+		const root = await publicPath(ctx, await resolveCanonicalPath(path), true);
+		checkProtectedRoot(root);
 		return requireDirectory({ ...ctx, workspaceRoots: new Set([root]) }, root);
 	}
 	async function save(raw: unknown, existing?: ProjectSpace) {
@@ -68,8 +74,7 @@ export function createProjectOps(ctx: NshHostContext, choose = pick): Record<str
 		const picked = selected === requested;
 		const cwd = picked ? await checkFolder(requested) : await workspacePath(ctx, requested);
 		if (picked && cwd !== requested) throw new NshHostError("INVALID_PATH", "Folder changed");
-		if (protectedRootReason(cwd, realpathSync(homedir()), dailyWorkspaceDir()))
-			throw new NshHostError("INVALID_PATH", "Protected project root");
+		checkProtectedRoot(cwd);
 		const duplicate = (await list()).find((p) => p.cwd === cwd && p.id !== existing?.id);
 		if (duplicate) throw new NshHostError("CONFLICT", "Project already registered");
 		if (input.background !== undefined && !trusted(cwd))

@@ -54,6 +54,13 @@ async function workspace() {
 	onTestFinished(() => rm(cwd, { recursive: true, force: true }));
 	return { ctx, cwd, router: createNshRouter(ctx) };
 }
+it("rejects a missing private project folder before checking directory availability", async () => {
+	const { ctx } = await workspace();
+	const missing = join(ctx.agentDir, "not-created");
+	const pickFolder = createProjectOps(ctx, async () => missing)["workspace.pickProjectFolder"];
+	if (!pickFolder) throw Error("Missing project picker");
+	await expect(pickFolder()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+});
 it("accepts only a chosen public project folder and grants access after saving", async () => {
 	const { ctx, cwd } = await workspace();
 	const path = join(await realpath(cwd), "study");
