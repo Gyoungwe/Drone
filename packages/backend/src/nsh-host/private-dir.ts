@@ -105,6 +105,7 @@ export async function verifyWindowsStage(
 		directory: SingleAce;
 		files: SingleAce[];
 	};
+	if (process.env.GITHUB_ACTIONS && files.length) console.error(JSON.stringify({ user, directory, files }));
 	// ACCESS_ALLOWED_ACE, FILE_ALL_ACCESS. The directory must propagate to
 	// children (OI|CI). A file must grant the same SID access directly,
 	// whether Windows marked that single grant as inherited or explicit.
