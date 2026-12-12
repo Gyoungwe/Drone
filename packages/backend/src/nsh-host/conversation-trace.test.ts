@@ -12,6 +12,23 @@ it("exposes route domains separately from capability calls without forwarding pr
 	expect(toolStep("load", "capability_load", "running").label).toBe("展开能力");
 });
 
+it("maps tool receipts to bounded references without bodies or unsafe paths", () => {
+	const memory = { action: "read", layer: "project", entry: { name: "约定", body: "private" } };
+	const step = toolStep("m", "memory_save", "done", memory);
+	expect(step.sources).toEqual([{ title: "约定", scope: "project" }]);
+	expect(JSON.stringify(step)).not.toContain("private");
+	expect(toolStep("m", "memory_save", "error", memory).sources).toBeUndefined();
+	const replay = mapSessionMessages([{
+		role: "assistant", text: "完成", thinking: "", images: [], timestamp: 1,
+		tools: [{ id: "m", name: "memory_save", args: "", output: JSON.stringify(memory), isError: false }],
+	}]);
+	expect(replay[0]?.processSteps?.[0]?.sources).toEqual(step.sources);
+	expect(JSON.stringify(replay)).not.toContain("private");
+	const note = (path: string) => toolStep("k", "research_read_knowledge", "done", { path, hash: "v1" });
+	expect(note("notes/example.md").sources).toEqual([{ title: "example", path: "notes/example.md" }]);
+	expect(note("../example.md").sources).toBeUndefined();
+});
+
 it("rechecks a selected file when dispatching and accepts only the original folder", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "s34-"));
 	const path = join(dir, "agenda.txt");

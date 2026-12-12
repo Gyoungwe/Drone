@@ -42,7 +42,40 @@ const actions = new Map([
 	["bot_roster", "查看助手"],
 	["subagent_status", "查看子任务"],
 ]);
-export function toolStep(id: string, name: string, status: Step["status"]): Step {
+function sourceStep(id: string, name: string, value: unknown): Step | undefined {
+	if (!value || typeof value !== "object") return;
+	const data = value as Record<string, unknown>;
+	if (name === "memory_save") {
+		const entry = data.entry as { name?: unknown } | undefined;
+		const scope = data.layer;
+		if (data.action === "read" && typeof entry?.name === "string" && (scope === "global" || scope === "project"))
+			return {
+				id, kind: "memory", status: "done", label: "召回记忆", sourceCount: 1,
+				sources: [{ title: clean(entry.name), scope }],
+			};
+		if (data.action === "save" && typeof data.name === "string" && data.file)
+			return { id, kind: "memory", status: "done", label: `已记住：${clean(data.name)}` };
+	}
+	const path = data.path;
+	if (name === "research_read_knowledge" && data.hash && !data.missing && typeof path === "string" &&
+		/\.md$/iu.test(path) && !/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) && clean(path) === path) {
+		const title = (typeof data.title === "string" && clean(data.title)) || path.split("/").pop()?.slice(0, -3) || "笔记";
+		return { id, kind: "knowledge", status: "done", label: "读取知识库", sourceCount: 1, sources: [{ title, path }] };
+	}
+}
+function replayDetails(tool: { name: string; details?: unknown; output: string }) {
+	if (tool.details !== undefined) return tool.details;
+	if (!["memory_save", "research_read_knowledge"].includes(tool.name) || tool.output.length > 65536) return;
+	try {
+		return JSON.parse(tool.output) as unknown;
+	} catch {
+		return undefined;
+	}
+}
+
+export function toolStep(id: string, name: string, status: Step["status"], details?: unknown): Step {
+	const source = status === "done" && sourceStep(id, name, details);
+	if (source) return source;
 	const kind = /memory|recall/.test(name)
 		? "memory"
 		: /knowledge|vault/.test(name)
@@ -161,7 +194,7 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 		if (m.thinking) pending.push({ id: `${id}-thinking`, kind: "thinking", label: "思考", status: "done" });
 		for (const tool of m.tools ?? [])
 			pending.push({
-				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done"),
+				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done", replayDetails(tool)),
 				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
 			});
 		if (m.stopReason === "error") pending.push(modelError);

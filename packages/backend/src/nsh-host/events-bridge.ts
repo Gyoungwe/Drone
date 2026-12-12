@@ -149,8 +149,10 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		return { type: "stream_delta", sessionId, messageId, delta: "", done: true };
 	if (event.type === "tool_execution_start")
 		return trace([toolStep(event.toolCallId, event.toolName, "running")]);
-	if (event.type === "tool_execution_end")
-		return trace([toolStep(event.toolCallId, event.toolName, event.isError ? "error" : "done")]);
+	if (event.type === "tool_execution_end") {
+		const details = (event.result as { details?: unknown })?.details;
+		return trace([toolStep(event.toolCallId, event.toolName, event.isError ? "error" : "done", details)]);
+	}
 	return null;
 }
 

@@ -80,6 +80,10 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 			messageIds,
 		};
 		const routes = createNshRouter(ctx);
+		if (ctx.activateVault) {
+			const { restoreVault } = await import("./handlers/knowledge");
+			await restoreVault(ctx).catch(() => undefined);
+		}
 		detach = bridgeBackendEvents(backend, emitEvent, messageIds);
 		return routes;
 	}
