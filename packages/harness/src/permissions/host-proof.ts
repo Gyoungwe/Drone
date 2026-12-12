@@ -1,14 +1,9 @@
-import { timingSafeEqual } from "node:crypto";
-import { HOST_GATE_SECRET_KEY, signHostGateChallenge } from "@gyoungwe/drone-contracts/permissions";
-export function verifyHostGateProof(
-	challenge: string,
-	sessionId: string | undefined,
-	proof: unknown,
-): boolean {
-	if (typeof proof !== "string" || proof.length === 0) return false;
-	const secret = (globalThis as Record<PropertyKey, unknown>)[Symbol.for(HOST_GATE_SECRET_KEY)];
-	if (!Buffer.isBuffer(secret)) return false;
-	const expected = Buffer.from(signHostGateChallenge(secret, challenge, sessionId), "utf8");
-	const actual = Buffer.from(proof, "utf8");
-	return expected.length === actual.length && timingSafeEqual(expected, actual);
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { HOST_GATE_SECRET_KEY } from "@gyoungwe/drone-contracts/permissions";
+
+// Only the exact session_start context registered by the host can yield ownership.
+export function isHostedStart(start: ExtensionContext | undefined): boolean {
+	if (!start) return false;
+	const ownsStart = Object.getOwnPropertyDescriptor(globalThis, Symbol.for(HOST_GATE_SECRET_KEY))?.value;
+	return typeof ownsStart === "function" && ownsStart(start) === true;
 }

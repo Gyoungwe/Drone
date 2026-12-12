@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -11,11 +10,10 @@ import {
 import { PermissionAuditLog } from "./audit.ts";
 import { createPermissionConfigLoader } from "./config.ts";
 import { evaluatePermissionCall } from "./evaluate.ts";
-import { verifyHostGateProof } from "./host-proof.ts";
+import { isHostedStart } from "./host-proof.ts";
 import {
 	activeSessionModeState,
 	claimSessionOwner,
-	queryPermissionState,
 	registerModeCommand,
 	releaseSessionOwner,
 	restoreModeFromBranch,
@@ -51,21 +49,14 @@ const registeredPermissionPis = new WeakMap<object, RegisterPermissionsHandle>()
 function activateSessionGate(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
-	sessionId: string | undefined,
 	getSessionId: () => string | undefined,
 	modeState: PermissionModeState,
 	detach: (() => void)[],
-): boolean {
+): void {
 	const events = pi.events as PermissionEventBus | undefined;
-	const challenge = randomBytes(16).toString("hex");
-	const hostState = queryPermissionState(events, sessionId, challenge, (nonce, proof) =>
-		verifyHostGateProof(nonce, sessionId, proof),
-	);
-	const managedByHost = hostState?.managedByHost === true;
 	applyRestoredMode(modeState, ctx);
-	if (!events) return managedByHost;
+	if (!events) return;
 	detach.push(subscribePermissionMode(events, getSessionId, (patch) => Object.assign(modeState, patch)));
-	return managedByHost;
 }
 
 export function createGateEvalOptions(
@@ -93,7 +84,7 @@ export function createGateEvalOptions(
  * Deduped per `ExtensionAPI` and per `(pi.events, sessionId)` so loading both main and readonly
  * entries in one session activates once without blocking sibling sessions that share an event bus.
  * Yields to a host-owned inline `permission-gate` ONLY when `makePermissionGateExtensions`
- * registered itself on this exact `pi.events` instance (never via untrusted bus replies).
+ * registered the same session_start context (never via untrusted bus replies).
  */
 export function registerPermissions(
 	pi: ExtensionAPI,
@@ -107,7 +98,7 @@ export function registerPermissions(
 	const agentDir = options?.agentDir ?? defaultAgentDir();
 	const modeState: PermissionModeState = { mode: "default", manualProjectEdits: false };
 	const evalOptions = createGateEvalOptions(agentDir, () => projectRoot, modeState, options?.confirm);
-	let managedByHost = false;
+	let start: ExtensionContext | undefined;
 	let shadowedByPeer = false;
 	let sessionId: string | undefined;
 	let projectRoot: string | null = options?.projectRoot ? resolve(options.projectRoot) : null;
@@ -126,19 +117,20 @@ export function registerPermissions(
 		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner, modeState);
 		if (shadowedByPeer) return;
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
-		managedByHost = activateSessionGate(pi, ctx, sessionId, () => sessionId, modeState, detach);
+		start = ctx;
+		activateSessionGate(pi, ctx, () => sessionId, modeState, detach);
 	});
 	pi.on("session_tree", (_event, ctx) => {
 		if (!shadowedByPeer) applyRestoredMode(modeState, ctx);
 	});
 	pi.on("tool_call", async (event, ctx) => {
-		if (managedByHost || shadowedByPeer) return;
+		if (shadowedByPeer || isHostedStart(start)) return;
 		return evaluatePermissionCall(event, ctx, evalOptions);
 	});
 	pi.on("session_shutdown", () => {
 		stopListeners();
 		releaseSessionOwner(bus, sessionId, owner);
-		managedByHost = false;
+		start = undefined;
 		shadowedByPeer = false;
 		evalOptions.sessionAllowed.clear();
 		sessionId = undefined;

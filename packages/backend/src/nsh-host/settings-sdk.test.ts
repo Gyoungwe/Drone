@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it, vi } from "vitest";
 import { bundledDigest } from "../bots/catalog";
 import { createBackend } from "../create-backend";
+import { routineIds } from "../dispatch/routines";
 import { readBundledExtensions } from "../extensions/bundled";
 import { mcpSettings } from "../session-engine/mcp-settings";
 import { extensionFilter } from "./extension-state";
@@ -331,6 +332,43 @@ it("refuses schedule and soul edits that would approve an unreviewed bot", async
 			code: "BOT_UNAPPROVED",
 		});
 		expect((await backend.bots.get({ id: "unreviewed" }))?.approval).toBe("pending");
+	} finally {
+		await backend.dispose();
+	}
+});
+
+it("isolates equal-named schedules by bot and rejects all pending schedule actions", async () => {
+	const backend = await modelBackend();
+	try {
+		await backend.sessions.init();
+		const { invoke } = createNshRouter({ ...ctx, backend });
+		const schedule = [{ name: "x", task: "T", frequency: "daily" as const, time: "09:00", enabled: true }];
+		const bot = { prompt: "Test", tools: [], schedule, playbooks: [] };
+		for (const id of ["reviewed", "unverified"]) {
+			await backend.bots.save({ ...bot, id, name: id, description: id });
+		}
+		await appendFile(join(agentDir, "agents", "unverified.md"), "\nChanged");
+		const [pending] = routineIds("unverified", schedule);
+		const [approved] = routineIds("reviewed", schedule);
+		const check = async (expected: typeof schedule) => {
+			expect(await backend.bots.get({ id: "unverified" })).toMatchObject({ approval: "pending", schedule });
+			expect(await backend.bots.get({ id: "reviewed" })).toMatchObject({
+				approval: "approved",
+				schedule: expected,
+			});
+		};
+		await check(schedule);
+		const patch = { botId: "unverified", enabled: false };
+		for (const op of ["updateSchedule", "deleteSchedule", "triggerScheduleNow"]) {
+			await expect(
+				invoke(`ops.${op}`, op === "updateSchedule" ? [pending, patch] : [pending]),
+			).rejects.toMatchObject({ code: "BOT_UNAPPROVED" });
+			await check(schedule);
+		}
+		await invoke("ops.updateSchedule", [approved, patch]);
+		await check(schedule.map((entry) => ({ ...entry, enabled: false })));
+		await invoke("ops.deleteSchedule", [approved]);
+		await check([]);
 	} finally {
 		await backend.dispose();
 	}

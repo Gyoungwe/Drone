@@ -12,7 +12,7 @@ import {
 
 import type { BundledExtensionPackage } from "../extensions/bundled";
 import { harnessRequests, respond } from "../session-engine/harness-requests";
-import { attachHostPermissionStateResponder, createFinalCheckExtension } from "./host-proof";
+import { createFinalCheckExtension, registerHostedStart } from "./host-proof";
 
 export { placeFinalPermissionCheckLast } from "./host-proof";
 export interface PermissionGateOptions {
@@ -47,17 +47,10 @@ export function makePermissionGateExtensions(
 	const gate: InlineExtension = {
 		name: "permission-gate",
 		factory: (pi) => {
-			let boundSessionId: string | undefined;
-			const detachHostState = attachHostPermissionStateResponder(
-				pi.events,
-				() => boundSessionId,
-				(id) => {
-					boundSessionId = id;
-				},
-			);
+			let detachHostState: (() => void) | undefined;
 			pi.on("session_start", (_event, ctx) => {
-				const id = ctx.sessionManager?.getSessionId();
-				if (id) boundSessionId = id;
+				detachHostState?.();
+				detachHostState = registerHostedStart(ctx);
 			});
 			const { check, dispose } = createCheck(agentDir, options);
 			evaluate = check;
@@ -71,10 +64,9 @@ export function makePermissionGateExtensions(
 				return result;
 			});
 			pi.on("session_shutdown", () => {
-				boundSessionId = undefined;
+				detachHostState?.();
 				approvals.clear();
 				dispose();
-				detachHostState();
 			});
 		},
 	};
@@ -104,10 +96,28 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 			irreversibleMode: options?.irreversibleMode?.() ?? mode,
 			interactive: Boolean(options?.confirm),
 		};
-		return request<PermissionResult>(EVALUATE_PERMISSION, data).catch((error: unknown) => ({
+		return withDeadline(request<PermissionResult>(EVALUATE_PERMISSION, data)).catch((error: unknown) => ({
 			block: true,
 			reason: `Permission check failed: ${String(error)}`,
 		}));
 	};
 	return { check, dispose: request.dispose };
+}
+
+// Includes loading the isolated service and any interactive confirmation.
+// Only log the fixed event topic and deadline. Never include tool arguments.
+const timeoutMs = 120_000;
+async function withDeadline(evaluation: Promise<PermissionResult>): Promise<PermissionResult> {
+	let timer: NodeJS.Timeout | undefined;
+	const deadline = new Promise<PermissionResult>((resolve) => {
+		timer = setTimeout(() => {
+			resolve({ block: true, reason: `Permission check timed out after ${timeoutMs} ms` });
+			console.warn("permission_gate_timeout", { topic: EVALUATE_PERMISSION, timeoutMs });
+		}, timeoutMs);
+	});
+	try {
+		return await Promise.race([evaluation, deadline]);
+	} finally {
+		clearTimeout(timer);
+	}
 }

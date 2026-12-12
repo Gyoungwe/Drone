@@ -15,7 +15,7 @@ import {
 	type PermissionStateRequest,
 	registerPermissions,
 } from "@gyoungwe/drone-harness";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "../src/permissions/host-gate";
 
 const TMP_BASE = "/tmp/T779b";
@@ -283,7 +283,57 @@ describe("drone-harness managedByHost trust boundary", () => {
 });
 
 describe("drone-harness session-scoped host permission proof", () => {
-	it("binds host permission state proofs to sessionId and never disables another session on a shared bus", async () => {
+	it("never answers caller-selected challenges before or after binding", async () => {
+		const { agentDir, project } = makeSandbox();
+		const fake = createFakePi();
+		const { gate } = makePermissionGateExtensions(agentDir);
+		await gate.factory(fake.pi);
+		const answer = vi.fn();
+		const query = () =>
+			fake.events.emit(PERMISSION_STATE_CHANNEL, {
+				v: 1,
+				sessionId: "sess-1",
+				challenge: "a".repeat(32),
+				answer,
+			});
+		query();
+		await fake.emitSessionStart(makeCtx(project));
+		query();
+		expect(answer).not.toHaveBeenCalled();
+	});
+
+	it("blocks a stalled evaluation after 120 seconds and ignores late approval", async () => {
+		const { agentDir, project } = makeSandbox();
+		const fake = createFakePi();
+		const ctx = makeCtx(project);
+		const started = Promise.withResolvers<void>();
+		const decision = Promise.withResolvers<boolean>();
+		const { gate } = makePermissionGateExtensions(agentDir, {
+			projectRoot: project,
+			confirm: () => {
+				started.resolve();
+				return decision.promise;
+			},
+		});
+		await gate.factory(fake.pi);
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		try {
+			const result = fake.callTool("write", { path: "/private/sensitive", content: "private" }, ctx);
+			await started.promise;
+			await vi.advanceTimersByTimeAsync(120_000);
+			decision.resolve(true);
+			await expect(result).resolves.toMatchObject({ block: true, reason: expect.stringContaining("120000") });
+			expect(warn.mock.calls).toEqual([
+				["permission_gate_timeout", { topic: "pi-harness:evaluate-permission/v1", timeoutMs: 120000 }],
+			]);
+		} finally {
+			decision.resolve(false);
+			warn.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+	it("binds ownership to the exact start context even when sessions share a bus", async () => {
 		const { agentDir, project } = makeSandbox();
 		const sharedBus = createBus();
 		const hosted = createFakePi(sharedBus);
@@ -303,12 +353,12 @@ describe("drone-harness session-scoped host permission proof", () => {
 		registerPermissions(unhosted.pi, { agentDir, projectRoot: project });
 		await unhosted.emitSessionStart(ctxB);
 
-		// Session B must NOT be marked managedByHost by Session A's gate responder.
+		// Session B must NOT be marked managedByHost by Session A's gate.
 		await expect(unhosted.callTool("bash", { command: "git push origin main" }, ctxB)).resolves.toMatchObject(
 			{ block: true },
 		);
 
-		// Shutdown resets managedByHost so post-shutdown tool calls fail closed instead of bypassing permissions.
+		// Shutdown clears ownership so post-shutdown tool calls fail closed instead of bypassing permissions.
 		await hosted.emitSessionShutdown(ctxA);
 		await expect(hosted.callTool("bash", { command: "git push origin main" }, ctxA)).resolves.toMatchObject({
 			block: true,

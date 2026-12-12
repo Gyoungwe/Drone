@@ -1,51 +1,23 @@
-import { randomBytes } from "node:crypto";
 import type { ExtensionContext, InlineExtension, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 
-import {
-	evaluatedText,
-	HOST_GATE_SECRET_KEY,
-	PERMISSION_STATE_CHANNEL,
-	type PermissionEventBus,
-	type PermissionStateRequest,
-	signHostGateChallenge,
-} from "@gyoungwe/drone-contracts/permissions";
+import { evaluatedText, HOST_GATE_SECRET_KEY } from "@gyoungwe/drone-contracts/permissions";
 
 const finalChecks = new WeakSet<InlineExtension>();
-function hostGateSecret(): Buffer {
-	const holder = globalThis as Record<PropertyKey, unknown>;
-	const existing = holder[Symbol.for(HOST_GATE_SECRET_KEY)];
-	if (Buffer.isBuffer(existing)) return existing;
-	const secret = randomBytes(32);
-	Object.defineProperty(holder, Symbol.for(HOST_GATE_SECRET_KEY), {
-		value: secret,
-		writable: false,
-		configurable: false,
-		enumerable: false,
-	});
-	return secret;
-}
+// Pi shares one context across the handlers of a single session_start. The
+// independently loaded harness can check identity, but cannot add contexts.
+const hostedStarts = new WeakSet<ExtensionContext>();
+// Reserve the existing slot before any session listeners run. A conflicting
+// non-configurable value must fail startup rather than act as a verifier.
+Object.defineProperty(globalThis, Symbol.for(HOST_GATE_SECRET_KEY), {
+	value: hostedStarts.has.bind(hostedStarts),
+	writable: false,
+	configurable: false,
+	enumerable: false,
+});
 
-export function attachHostPermissionStateResponder(
-	events: PermissionEventBus | undefined,
-	getBoundSessionId: () => string | undefined,
-	bindSessionId: (id: string) => void,
-): () => void {
-	if (!events) return () => undefined;
-	return events.on(PERMISSION_STATE_CHANNEL, (raw) => {
-		const req = raw as Partial<PermissionStateRequest> | null;
-		if (req?.v !== 1 || typeof req.answer !== "function" || typeof req.challenge !== "string") return;
-		if (req.challenge.length < 16) return;
-		const boundSessionId = getBoundSessionId();
-		if (boundSessionId !== undefined) {
-			if (req.sessionId !== boundSessionId) return;
-		} else if (typeof req.sessionId === "string" && req.sessionId.length > 0) {
-			bindSessionId(req.sessionId);
-		}
-		req.answer({
-			managedByHost: true,
-			hostProof: signHostGateChallenge(hostGateSecret(), req.challenge, req.sessionId),
-		});
-	});
+export function registerHostedStart(ctx: ExtensionContext) {
+	hostedStarts.add(ctx);
+	return () => hostedStarts.delete(ctx);
 }
 
 /**

@@ -139,6 +139,8 @@ export function createBotOps(ctx: NshHostContext): Record<string, RpcHandler> {
 		},
 		"ops.triggerScheduleNow": async (id) => {
 			const { bot, index, row } = await find(id);
+			if (bot.approval === "pending")
+				throw new NshHostError("BOT_UNAPPROVED", "Review the bot before triggering its schedule");
 			const dispatch = bots().dispatch;
 			if (!dispatch) throw new NshHostError("SERVICE_UNAVAILABLE", "No dispatcher");
 			await dispatch.runRoutineNow({ botId: bot.id, index });
