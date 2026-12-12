@@ -1,0 +1,174 @@
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { normalizeLegacyPiServers } from "../mcp/config-format";
+import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
+
+// Pi 1.9 exports the extension, but not its config editors or a defaultTools setter.
+// Resolve the installed SDK's own managers, keeping this version dependency in session-engine.
+const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
+const {
+	loadMcpConfig,
+	addMcpServerConfig,
+	getMcpToolExposure,
+}: {
+	loadMcpConfig(options: { agentDir: string; cwd: string; projectTrusted: boolean }): LoadedMcpConfig;
+	addMcpServerConfig(path: string, name: string, config: Record<string, unknown>): boolean;
+	getMcpToolExposure(config: Record<string, unknown>, name: string): string;
+} = requirePi("./extensions/mcp/config.js");
+const {
+	FileSettingsStorage,
+}: {
+	FileSettingsStorage: new (
+		cwd: string,
+		agentDir: string,
+	) => { withLock(scope: "global", edit: (text?: string) => string | undefined): void };
+} = requirePi("./core/settings-manager.js");
+
+function object(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function parse(text: string) {
+	const value: unknown = JSON.parse(text.replace(/^\uFEFF/u, ""));
+	if (!object(value)) throw new Error("Expected a Pi config object");
+	return value;
+}
+function enableSearch(agentDir: string, dir: string) {
+	const storage = new FileSettingsStorage(agentDir, agentDir);
+	let expected: string | undefined;
+	storage.withLock("global", (text) => {
+		const settings = parse(text ?? "{}");
+		const tools = settings.defaultTools;
+		if (tools !== undefined && (!Array.isArray(tools) || tools.some((t) => typeof t !== "string")))
+			throw new Error("Invalid defaultTools");
+		if (tools?.some((t) => ["tool_search", "+tool_search", "-tool_search"].includes(t))) return;
+		if (text !== undefined) backup(dir, "settings.json", text);
+		const search = tools && !tools.some((t) => /^[+-]/u.test(t)) ? "tool_search" : "+tool_search";
+		expected = `${JSON.stringify({ ...settings, defaultTools: [...(tools ?? []), search] }, null, 2)}\n`;
+		return expected;
+	});
+	if (expected && readFileSync(join(agentDir, "settings.json"), "utf8") !== expected)
+		throw new Error("Pi defaultTools migration readback failed");
+}
+function backup(dir: string, name: string, raw: string) {
+	const path = join(dir, `${createHash("sha256").update(raw).digest("hex")}-${name}`);
+	if (!existsSync(path)) writeFileSync(path, raw, { flag: "wx", mode: 0o600 });
+	if (readFileSync(path, "utf8") !== raw) throw new Error("MCP backup mismatch");
+	return path;
+}
+
+function migrateServer(server: Record<string, unknown>, global?: LoadedMcpConfig["servers"][number]) {
+	const single = { server };
+	normalizeLegacyPiServers(single);
+	const next = { ...single.server };
+	if ((next.command !== undefined || next.url !== undefined) && next.exposure === undefined)
+		next.exposure = "deferred";
+	const hidden: Record<string, string> = Object.create(null);
+	// Native exposure cannot express a per-call managed-block restriction. Fail closed.
+	if (next.vaultWritePolicy) {
+		next.enabled = false;
+		next.exposure = "hidden";
+		hidden["*"] = "hidden";
+		delete next.vaultWritePolicy;
+	}
+	for (const key of ["blockedTools", "excludeTools"]) {
+		const entries = next[key];
+		if (!Array.isArray(entries)) continue;
+		for (const item of entries) if (typeof item === "string" && item.trim()) hidden[item.trim()] = "hidden";
+		delete next[key];
+	}
+	// Pi replaces the whole toolExposure map for project overrides.
+	if (
+		global &&
+		!("command" in next || "url" in next || "type" in next) &&
+		(object(next.toolExposure) || Object.keys(hidden).length)
+	) {
+		for (const [name, exposure] of Object.entries(global.config.toolExposure ?? {}))
+			if (exposure === "hidden") hidden[name] = exposure;
+	}
+	if (Object.keys(hidden).length) {
+		const existing = object(next.toolExposure) ? next.toolExposure : {};
+		for (const name of Object.keys(existing)) {
+			if (getMcpToolExposure({ toolExposure: hidden }, name) === "hidden") existing[name] = "hidden";
+		}
+		next.toolExposure = { ...hidden, ...existing };
+	}
+	return next;
+}
+
+function rewrite(path: string, raw: string, servers: Record<string, unknown>, globals?: LoadedMcpConfig) {
+	const staging = mkdtempSync(join(dirname(path), ".pi-mcp-"));
+	try {
+		const tmp = join(staging, "mcp.json");
+		writeFileSync(tmp, raw, { mode: 0o600 });
+		for (const [name, server] of Object.entries(servers)) {
+			if (!object(server)) continue;
+			const next = migrateServer(
+				structuredClone(server),
+				globals?.servers.find((entry) => entry.name === name),
+			);
+			if (JSON.stringify(server) !== JSON.stringify(next)) addMcpServerConfig(tmp, name, next);
+		}
+		const updated = readFileSync(tmp, "utf8");
+		if (readFileSync(path, "utf8") !== raw) throw new Error("MCP configuration changed during migration");
+		if (updated !== raw) renameSync(tmp, path);
+		if (readFileSync(path, "utf8") !== updated) throw new Error("MCP migration readback failed");
+	} finally {
+		rmSync(staging, { recursive: true, force: true });
+	}
+}
+
+/** Pi removes exposure when the user selects codemode. Never reapply the old default. */
+export function migrateMcpConfig(agentDir: string, cwd?: string): string | undefined {
+	const path = join(cwd ? join(cwd, ".pi") : agentDir, "mcp.json");
+	if (!existsSync(path)) return;
+	const dir = join(agentDir, "drone", "mcp-migration", createHash("sha256").update(path).digest("hex"));
+	const marker = join(dir, "completed");
+	if (existsSync(marker)) return;
+	if (!lstatSync(path).isFile()) throw new Error("MCP migration requires a regular file");
+	const raw = readFileSync(path, "utf8");
+	const servers = parse(raw).mcpServers;
+	if (!object(servers) || !Object.keys(servers).length) return;
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const original = backup(dir, "mcp.json", raw);
+	enableSearch(agentDir, dir);
+	rewrite(path, raw, servers, cwd ? loadMcpConfig({ agentDir, cwd, projectTrusted: false }) : undefined);
+	writeFileSync(marker, "1", { mode: 0o600 });
+	return original;
+}
+
+export function readSessionMcpConfig(
+	agentDir: string,
+	cwd: string,
+	projectTrusted: boolean,
+	allow?: readonly string[],
+) {
+	migrateMcpConfig(agentDir);
+	if (projectTrusted) migrateMcpConfig(agentDir, cwd);
+	const config = loadMcpConfig({ agentDir, cwd, projectTrusted });
+	if (allow) config.servers = config.servers.filter((server) => allow.includes(server.name));
+	return config;
+}
+
+export const builtinMcp = {
+	name: "mcp",
+	builtin: true,
+	factory: createMcpExtension({
+		loadConfig(ctx) {
+			const config = readSessionMcpConfig(getAgentDir(), ctx.cwd, ctx.isProjectTrusted());
+			const enabled = config.servers.filter((s) => s.config.enabled !== false).length;
+			ctx.ui.setStatus("mcp", config.servers.length ? `MCP ${enabled}/${config.servers.length}` : undefined);
+			return config;
+		},
+	}),
+};

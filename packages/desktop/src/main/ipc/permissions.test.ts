@@ -112,7 +112,6 @@ it("forwards approvals and askResolved events to the renderer channel", () => {
 			},
 			onTrustRequest: noopOff,
 			onLoginEvent: noopOff,
-			onMcpStatus: noopOff,
 		},
 		{
 			onRequest: (cb) => {

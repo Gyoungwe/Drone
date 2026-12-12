@@ -170,7 +170,6 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 	host.trustHandlers.clear();
 	host.askResolvedHandlers.clear();
 	host.loginHandlers.clear();
-	host.mcpHandlers.clear();
 	host.activeEventBuses.clear();
 	host.projectTrust.dispose();
 	host.traces.disposeAll();

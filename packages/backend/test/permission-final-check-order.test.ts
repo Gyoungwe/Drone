@@ -26,7 +26,6 @@ it("ends the session extension list with the re-check of its own gate", () => {
 			getModelRuntime: async () => ({}),
 			getSubagentModel: async () => undefined,
 			onEvent: () => undefined,
-			setMcpStatus: () => undefined,
 		} as never,
 		"/tmp/drone",
 		undefined,

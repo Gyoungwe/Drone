@@ -4,7 +4,6 @@ import type {
 	DroneRuntime,
 	ImageInput,
 	LoginEventPayload,
-	McpStatus,
 	PromptReceipt,
 	SessionEvent,
 	SessionMeta,
@@ -64,7 +63,6 @@ export interface SessionHost {
 	readonly askResolvedHandlers: Set<(result: AskResolved) => void>;
 	readonly trustHandlers: Set<(req: TrustRequest) => void>;
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;
-	readonly mcpHandlers: Set<(cwd: string, status: McpStatus) => void>;
 	readonly liveSubagents: Map<string, LiveSubagentControl>;
 	/** Bot host runtime (bundled verification, confirmations, signing, pi-bots/store). */
 	readonly bots: import("../bots/host-runtime").BotHostRuntime;
@@ -119,5 +117,4 @@ export interface SessionHost {
 	dispatchAskResolved(result: AskResolved): void;
 	dispatchTrustRequest(request: TrustRequest): void;
 	persistPermissionDecision(decision: ApprovalDecision): void;
-	setMcpStatus(cwd: string, status: McpStatus): void;
 }

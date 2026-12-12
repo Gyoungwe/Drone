@@ -235,7 +235,6 @@ describe("parent model inheritance & ssh-activity event bus wiring", () => {
 				getSubagentModel: async () => undefined,
 				traces: {} as never,
 				onEvent: () => undefined,
-				setMcpStatus: () => undefined,
 				onSshActivity: (ev) => seen.push(ev),
 			},
 			"/tmp/project",

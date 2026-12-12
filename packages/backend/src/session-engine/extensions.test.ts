@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import type { MemoryStore } from "../memory/store";
 import { createDroneRuntime } from "../runtime";
 import { SessionTraces } from "../session/traces";
@@ -23,7 +22,6 @@ function dependencies(): SessionExtensionDependencies {
 		getSubagentModel: async () => undefined,
 		traces: new SessionTraces(),
 		onEvent: () => undefined,
-		setMcpStatus: () => undefined,
 	};
 }
 
@@ -56,11 +54,9 @@ describe("host event bus (T762)", () => {
 	it("is the loader's pi.events: extensions reach the host during init without an inline forwarder", async () => {
 		const root = mkdtempSync(join(tmpdir(), "drone-host-bus-"));
 		const received: Array<{ cwd: string; status: unknown }> = [];
-		const deps = {
-			...dependencies(),
-			setMcpStatus: (cwd: string, status: unknown) => received.push({ cwd, status }),
-		};
+		const deps = dependencies();
 		const bus = createHostEventBus(deps, root);
+		bus.on("test:init", (status) => received.push({ cwd: root, status }));
 		const status = { servers: [] };
 		const loader = new DefaultResourceLoader({
 			cwd: root,
@@ -71,7 +67,7 @@ describe("host event bus (T762)", () => {
 			noSkills: true,
 			extensionFactories: [
 				(pi) => {
-					pi.events.emit(MCP_STATUS_EVENT, status);
+					pi.events.emit("test:init", status);
 				},
 			],
 		});

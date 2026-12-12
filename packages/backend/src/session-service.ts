@@ -8,7 +8,6 @@ import type {
 	DroneRuntime,
 	ImageInput,
 	LoginEventPayload,
-	McpStatus,
 	PermissionMode,
 	PromptIds,
 	PromptReceipt,
@@ -100,7 +99,6 @@ export class SessionService {
 	readonly askResolvedHandlers = new Set<(result: AskResolved) => void>();
 	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
-	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
 	readonly decisionModel: DecisionPoint;
 	readonly activeEventBuses = new Set<EventBus>();
 	readonly harnessSettingsLatest: HarnessSettingsLatest = { value: {} };
@@ -391,8 +389,6 @@ export class SessionService {
 	listPendingTrusts = (): TrustRequest[] => this.projectTrust.listPending();
 	onLoginEvent = (handler: (payload: LoginEventPayload) => void) =>
 		this.subscribe(this.loginHandlers, handler);
-	onMcpStatus = (handler: (cwd: string, status: McpStatus) => void) => this.resources.onMcpStatus(handler);
-	setMcpStatus = (cwd: string, status: McpStatus) => this.resources.setMcpStatus(cwd, status);
 	reloadMcpSessions = (cwd?: string) => this.resources.reloadMcpSessions(cwd);
 	dispose = () => disposeSessionHost(this);
 }
