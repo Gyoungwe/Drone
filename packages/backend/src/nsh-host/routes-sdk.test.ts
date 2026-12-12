@@ -95,6 +95,28 @@ it("routes a child follow-up only to a writable child of the requested parent", 
 	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
 	expect(sendSubagentMessage).toHaveBeenCalledTimes(1);
 });
+it("keeps a proposal pending when its saved body differs", async () => {
+	const { ctx, cwd } = await workspace();
+	const ref = { kind: "file", layer: "project", file: "note.md" };
+	const resolveDecisionOutcome = vi.fn();
+	const backend = Object.assign({}, ctx.backend, {
+		memory: {
+			create: async () => ({ ref }),
+			entries: async () => ({ project: [{ ref, layer: "project", title: "Note", body: "stale" }] }),
+		},
+		decisionFeedback: {
+			listPendingMemoryProposals: () => [
+				{ traceId: "note", cwd, suggestedTitle: "Note", suggestedContent: "expected" },
+			],
+			resolveDecisionOutcome,
+		},
+	});
+	const router = createNshRouter({ ...ctx, backend });
+	await expect(router.invoke("memory.resolveProposal", ["note", "accept_project"])).rejects.toThrow(
+		"Memory write verification failed",
+	);
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+});
 it("whitelists all contract names and aliases", async () => {
 	const { router } = await workspace();
 	const names = Object.entries(methods).flatMap(([domain, entries]) =>

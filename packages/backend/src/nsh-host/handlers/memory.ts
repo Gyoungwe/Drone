@@ -110,7 +110,8 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 		existingRef ??
 		(await mem.create(cwd, { layer: scope, kind: "note", claim: "judgment", title, body: content })).ref;
 	const saved = (await listFromPort(ctx, scope, cwd)).find((item) => item.id === encodeRefId(ref));
-	if (!saved) throw new Error("Memory write verification failed");
+	if (!saved || saved.title !== title || saved.content !== content)
+		throw new Error("Memory write verification failed");
 	return saved;
 }
 async function listFromPort(
