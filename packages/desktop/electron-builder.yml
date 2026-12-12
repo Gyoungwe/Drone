@@ -104,7 +104,10 @@ extraResources:
       - "!pdfjs-dist/legacy/build/pdf.renderer*"
       - "!pdfjs-dist/legacy/build/pdf.sandbox*"
   # The drone-harness Pi package is built in this repo (packages/harness): its manifest and TS sources ship
-  # as-is; Pi's loader aliases its only dependencies (pi-coding-agent, typebox).
+  # as-is; Pi aliases pi-coding-agent and typebox. Ship both shared runtime subpaths alongside it.
+  - from: "../shared"
+    to: "harness-package/node_modules/@drone/shared"
+    filter: ["package.json", "src/harness-contracts/**/*"]
   - from: "../harness"
     to: "harness-package/node_modules/@gyoungwe/drone-harness"
     filter: ["package.json", "src/**/*", "agents/**/*", "skills/**/*"]

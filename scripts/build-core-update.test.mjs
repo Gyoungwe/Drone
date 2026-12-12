@@ -104,15 +104,12 @@ test("buildCoreUpdate signs manifest, skips noise, and produces deterministic ta
 		assert.equal(r1.manifest.seq, 39002);
 		assert.equal(r1.manifest.asset.filename, "drone-core-0.39.2.tgz");
 		assert.equal(r1.manifest.files["renderer/assets/app.js.map"], undefined);
-		assert.equal(
-			r1.manifest.files["extension-packages/node_modules/@gyoungwe/demo-ext/dist/index.d.ts"],
-			undefined,
-		);
-		assert.equal(
-			r1.manifest.files["extension-packages/node_modules/@gyoungwe/demo-ext/tests/ignored.test.js"],
-			undefined,
-		);
+		const demo = "extension-packages/node_modules/@gyoungwe/demo-ext";
+		for (const file of ["dist/index.d.ts", "tests/ignored.test.js"])
+			assert.equal(r1.manifest.files[`${demo}/${file}`], undefined);
 		assert.ok(r1.manifest.files["main/core.js"]);
+		for (const file of ["package.json", "src/harness-contracts/index.ts", "src/harness-contracts/node.ts"])
+			assert.ok(r1.manifest.files[`harness-package/node_modules/@drone/shared/${file}`], file);
 		assert.ok(r1.manifest.files["pi-package/docs/guide.md"]);
 
 		const rawManifest = readFileSync(r1.manifestPath);
@@ -243,19 +240,10 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 });
 
 function setupLayersFixture(tmp, inputs) {
-	for (const d of [
-		"packages/desktop",
-		"packages/backend/resources/compute-runner/__pycache__",
-		"packages/backend/resources/laya-worker",
-		"node_modules/@huggingface/tokenizers/dist",
-		"node_modules/@earendil-works/pi-tui/native/darwin",
-		"node_modules/quickjs-wasi/extensions/url",
-		"node_modules/dep-a",
-		"node_modules/dep-b",
-	]) {
-		mkdirSync(join(tmp, d), { recursive: true });
-	}
 	const files = {
+		"packages/shared/package.json": '{"name":"@drone/shared"}\n',
+		"packages/shared/src/harness-contracts/index.ts": "export {};\n",
+		"packages/shared/src/harness-contracts/node.ts": "export {};\n",
 		"packages/desktop/package.json": '{"name":"@drone/desktop","version":"0.39.4"}\n',
 		"packages/backend/resources/compute-runner/runner.py": "# runner\n",
 		"packages/backend/resources/compute-runner/__pycache__/runner.pyc": "bin",
@@ -290,7 +278,10 @@ function setupLayersFixture(tmp, inputs) {
 			},
 		}),
 	};
-	for (const [rel, content] of Object.entries(files)) writeFileSync(join(tmp, rel), content);
+	for (const [rel, content] of Object.entries(files)) {
+		mkdirSync(join(tmp, rel, ".."), { recursive: true });
+		writeFileSync(join(tmp, rel), content);
+	}
 	for (const p of [
 		"pdfjs-dist/package.json",
 		"pdfjs-dist/LICENSE",

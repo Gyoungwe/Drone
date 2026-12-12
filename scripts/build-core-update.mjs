@@ -217,6 +217,13 @@ function collectCoreEntries(cfg) {
 			{ skipFile: (n) => n.endsWith(".map") },
 		);
 	}
+	const shared = join(cfg.repoRoot, "packages/shared");
+	const dest = "harness-package/node_modules/@drone/shared";
+	collectFileEntry(entries, `${dest}/package.json`, join(shared, "package.json"));
+	walkIntoEntries(entries, join(shared, "src/harness-contracts"), `${dest}/src/harness-contracts`);
+	for (const entry of ["index", "node"])
+		if (!entries.has(`${dest}/src/harness-contracts/${entry}.ts`))
+			throw new Error(`Missing harness contract: ${entry}`);
 	collectResourceEntries(entries, cfg, { walkIntoEntries, collectFileEntry });
 	let piSdkMode = "excluded";
 	if (cfg.includePiSdk && existsSync(cfg.piPackageSourceDir)) {
