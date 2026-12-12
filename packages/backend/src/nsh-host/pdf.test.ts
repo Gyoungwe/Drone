@@ -65,7 +65,7 @@ it.each([
 		expect(args).toEqual([{ ...request, outputDir: expect.any(String) }]);
 		dir = (args[0] as { outputDir: string }).outputDir;
 		expect(isAbsolute(dir)).toBe(true);
-		expect((await stat(dir)).mode & 0o777).toBe(0o700);
+		if (process.platform !== "win32") expect((await stat(dir)).mode & 0o777).toBe(0o700);
 		if (mode === "timeout") throw Error("timeout");
 		const pages = [];
 		for (const page of request.pages) {
@@ -86,7 +86,10 @@ it.each([
 		}
 		return { totalPages: 2, pages: mode === "missing" ? [] : pages };
 	});
-	if (mode === "valid")
+	// The native renderer requires a private POSIX directory. Keep Windows fail-closed.
+	if (mode === "valid" && process.platform === "win32")
+		await expect(render(request)).rejects.toThrow("Invalid PDF output directory");
+	else if (mode === "valid")
 		expect((await render(request)).pages.map((p) => p.data)).toEqual([
 			png.toString("base64"),
 			png.toString("base64"),

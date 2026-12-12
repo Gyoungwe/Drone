@@ -23,14 +23,16 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 	const nodeOptions = env.NODE_OPTIONS?.trim();
 	delete env.NODE_OPTIONS;
 	delete env.NODE_DEBUG;
-	const preload = fileURLToPath(
-		new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url),
-	);
-	const expected = ["--disable-sigusr1", "--import", preload];
+	const preload = new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url);
+	// The existing POSIX launcher passes an absolute path. Drive letters are URL schemes in --import.
+	const validPreload =
+		flags[2] === preload.href || (process.platform !== "win32" && flags[2] === fileURLToPath(preload));
 	if (
 		nodeOptions ||
-		flags.length !== expected.length ||
-		expected.some((flag, i) => flags[i] !== flag) ||
+		flags.length !== 3 ||
+		flags[0] !== "--disable-sigusr1" ||
+		flags[1] !== "--import" ||
+		!validPreload ||
 		entry !== fileURLToPath(new URL("./cli.ts", import.meta.url))
 	) {
 		throw new NshHostError("INSECURE_RUNTIME", "Unexpected Node runtime or entry");

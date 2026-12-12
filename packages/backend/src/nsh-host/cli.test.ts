@@ -13,7 +13,7 @@ it("speaks private NDJSON outside the installation directory and exits on EOF", 
 		[
 			"--disable-sigusr1",
 			"--import",
-			fileURLToPath(new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url)),
+			new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url).href,
 			fileURLToPath(new URL("./cli.ts", import.meta.url)),
 		],
 		{
@@ -36,7 +36,7 @@ it("speaks private NDJSON outside the installation directory and exits on EOF", 
 			`${JSON.stringify({ type: "hello", protocolVersion: 1, lastSeq: 0, clientInfo: { name: "native" } })}\n`,
 		);
 		const first = await frames.next();
-		expect(JSON.parse(first.value ?? "null")).toMatchObject({
+		expect(JSON.parse(first.value ?? "null"), logs).toMatchObject({
 			type: "welcome",
 			protocolVersion: 1,
 			hostPid: child.pid,

@@ -93,9 +93,7 @@ export async function runNshHostCli(argv: readonly string[] = process.argv.slice
 	return daemon;
 }
 
-const isMain =
-	typeof process.argv[1] === "string" &&
-	(process.argv[1].endsWith("/nsh-host/cli.ts") || process.argv[1].endsWith("/nsh-host/cli.js"));
+const isMain = process.argv[1] === fileURLToPath(import.meta.url);
 
 if (isMain) {
 	void runNshHostCli().catch((error: unknown) => {

@@ -165,7 +165,9 @@ it("stores host-entered keys privately and caches only real Chinese summaries", 
 			{ provider: "fixture", label: "Fixture", authKind: "api-key", connected: false },
 			async () => randomUUID(),
 		);
-		expect((await stat(join(agentDir, "auth.json"))).mode & 0o777).toBe(0o600);
+		const auth = await stat(join(agentDir, "auth.json"));
+		expect(auth.isFile()).toBe(true);
+		if (process.platform !== "win32") expect(auth.mode & 0o777).toBe(0o600);
 		const skill = {
 			name: "demo",
 			description: "Find papers",

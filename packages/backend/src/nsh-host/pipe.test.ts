@@ -32,15 +32,16 @@ function pair(host: NshPipeServer) {
 	return { input, next: async () => JSON.parse((await lines.next()).value ?? "") };
 }
 it("allows only the installed preload and entry", () => {
-	const execArgv = [
-		"--disable-sigusr1",
-		"--import",
-		fileURLToPath(new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url)),
-	];
+	const preload = new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url);
+	const execArgv = ["--disable-sigusr1", "--import", preload.href];
 	const entry = fileURLToPath(new URL("./cli.ts", import.meta.url));
 	const check = (args: string[], env: NodeJS.ProcessEnv = {}, main = entry) =>
 		assertSecureNodeRuntime({ env, execArgv: args, entry: main });
 	check(execArgv);
+	const native = [...execArgv.slice(0, 2), fileURLToPath(preload)];
+	if (process.platform === "win32") expect(() => check(native)).toThrow();
+	else check(native);
+	expect(() => check([...execArgv.slice(0, 2), `${preload.href}?other`])).toThrow();
 	expect(() => check(execArgv, { NODE_OPTIONS: "--require foo" })).toThrow();
 	expect(() => check(execArgv, {}, entry + ".other")).toThrow();
 	for (const flag of [
