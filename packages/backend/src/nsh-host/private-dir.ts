@@ -30,7 +30,8 @@ export function windowsPowerShell(
 // Windows PowerShell 5.1 uses .NET Framework. Supply the protected DACL at
 // creation so there is no interval with inherited access to an empty directory.
 const inspect = `
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$user = $identity.User
 $dir = [IO.DirectoryInfo]::new($env:DRONE_STAGE)
 if ($env:DRONE_CREATE -eq '1') {
     if ($dir.Exists) { throw 'Stage already exists' }
@@ -62,7 +63,7 @@ function ReadSecurity($item) {
 $files = @(foreach ($name in ($env:DRONE_FILES -split ',')) {
     if ($name) { ReadSecurity ([IO.FileInfo]::new([IO.Path]::Combine($dir.FullName, $name))) }
 })
-@{user = $user.Value; directory = (ReadSecurity $dir); files = $files} | ConvertTo-Json -Compress -Depth 4
+@{user = $user.Value; defaultOwner = $identity.Owner.Value; directory = (ReadSecurity $dir); files = $files} | ConvertTo-Json -Compress -Depth 4
 `;
 
 async function windowsAcl(dir: string, create: boolean, files: string[]): Promise<unknown> {
@@ -100,8 +101,9 @@ export async function verifyWindowsStage(
 	readAcl = windowsAcl,
 ) {
 	const names = stageNames(pages);
-	const { user, directory, files } = (await readAcl(dir, create, names)) as {
+	const { user, defaultOwner, directory, files } = (await readAcl(dir, create, names)) as {
 		user: string;
+		defaultOwner?: string;
 		directory: SingleAce;
 		files: SingleAce[];
 	};
@@ -110,7 +112,8 @@ export async function verifyWindowsStage(
 	// whether Windows marked that single grant as inherited or explicit.
 	const privateAcl = (ace: SingleAce, folder: boolean) =>
 		ace.count === 1 &&
-		ace.owner === user &&
+		(ace.owner === user ||
+			(!folder && ace.flags === 16 && defaultOwner === "S-1-5-32-544" && ace.owner === defaultOwner)) &&
 		ace.sid === user &&
 		ace.type === 0 &&
 		ace.mask === 0x1f01ff &&
