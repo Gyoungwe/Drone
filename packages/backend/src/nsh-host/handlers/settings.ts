@@ -229,7 +229,7 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		},
 		"settings.patch": async (rawPatch): Promise<DroneSettingsSnapshot> => {
 			const patch = (rawPatch ?? {}) as Partial<DroneSettingsSnapshot>;
-			const allowed = [
+			const allowed = new Set([
 				"language",
 				"defaultModel",
 				"autoCompact",
@@ -240,8 +240,8 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				"translationModel",
 				"webdavUrl",
 				"webdavEnabled",
-			];
-			if (Object.keys(patch).some((key) => !allowed.includes(key)))
+			]);
+			if (Object.keys(patch).some((key) => !allowed.has(key)))
 				throw new NshHostError("INVALID_ARGS", "Unknown preference");
 			if (patch.translationModel !== undefined) {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);

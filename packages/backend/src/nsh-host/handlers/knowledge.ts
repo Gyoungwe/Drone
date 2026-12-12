@@ -37,7 +37,7 @@ function parseTags(content: string): string[] {
 	if (!tagLine?.[1]) return [];
 	return tagLine[1]
 		.split(",")
-		.map((t) => t.trim().replace(/^["']|["']$/g, ""))
+		.map((t) => t.trim().replaceAll(/^["']|["']$/g, ""))
 		.filter(Boolean);
 }
 
@@ -211,7 +211,7 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 				content?: string;
 				tags?: readonly string[];
 			};
-			const relInput = input.path?.trim() || `${(input.title || "note").replace(/\s+/g, "-")}.md`;
+			const relInput = input.path?.trim() || `${(input.title || "note").replaceAll(/\s+/g, "-")}.md`;
 			const { absPath, relPath } = await resolveNotePath(relInput);
 			const tags = input.tags ?? [];
 			const frontmatter = tags.length > 0 ? `---\ntags: [${tags.join(", ")}]\n---\n\n` : "";
