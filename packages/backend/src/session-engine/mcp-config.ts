@@ -11,8 +11,11 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
+
+const log = createLogger("mcp-migration");
 
 // Pi 1.9 exports the extension, but not its config editors or a defaultTools setter.
 // Resolve the installed SDK's own managers, keeping this version dependency in session-engine.
@@ -74,13 +77,7 @@ function migrateServer(server: Record<string, unknown>, global?: LoadedMcpConfig
 	if ((next.command !== undefined || next.url !== undefined) && next.exposure === undefined)
 		next.exposure = "deferred";
 	const hidden: Record<string, string> = Object.create(null);
-	// Native exposure cannot express a per-call managed-block restriction. Fail closed.
-	if (next.vaultWritePolicy) {
-		next.enabled = false;
-		next.exposure = "hidden";
-		hidden["*"] = "hidden";
-		delete next.vaultWritePolicy;
-	}
+	delete next.vaultWritePolicy;
 	for (const key of ["blockedTools", "excludeTools"]) {
 		const entries = next[key];
 		if (!Array.isArray(entries)) continue;
@@ -144,6 +141,13 @@ export function migrateMcpConfig(agentDir: string, cwd?: string): string | undef
 	enableSearch(agentDir, dir);
 	rewrite(path, raw, servers, cwd ? loadMcpConfig({ agentDir, cwd, projectTrusted: false }) : undefined);
 	writeFileSync(marker, "1", { mode: 0o600 });
+	for (const [name, server] of Object.entries(servers)) {
+		if (object(server) && Object.hasOwn(server, "vaultWritePolicy"))
+			log.info("已移除 vaultWritePolicy，现在已不限制写入", {
+				name,
+				previousPolicy: server.vaultWritePolicy,
+			});
+	}
 	return original;
 }
 

@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { initLogging } from "../log";
 import { migrateMcpConfig, readSessionMcpConfig } from "../session-engine/mcp-config";
 import { McpService } from "./service";
 
@@ -109,7 +110,6 @@ it("respects trust before reading or migrating project servers and filters child
 		mcpServers: {
 			local: { command: "node", disabled: true },
 			other: { command: "node", exposure: "direct" },
-			vault: { command: "node", vaultWritePolicy: "managed-block-only" },
 		},
 	});
 	writeFileSync(path, raw);
@@ -118,7 +118,28 @@ it("respects trust before reading or migrating project servers and filters child
 	expect(readSessionMcpConfig(agentDir, cwd, true, ["local"]).servers).toMatchObject([
 		{ name: "local", config: { enabled: false, exposure: "deferred" } },
 	]);
-	expect(
-		readSessionMcpConfig(agentDir, cwd, true).servers.find((s) => s.name === "vault")?.config.enabled,
-	).toBe(false);
+});
+it("drops vaultWritePolicy without disabling the server or hiding write tools and logs once", () => {
+	const { agentDir, cwd } = setup();
+	const logs = join(root, "logs");
+	initLogging(logs, "info");
+	const path = join(cwd, ".pi/mcp.json");
+	const name = "research-obsidian";
+	const server = { command: "node", exposure: "deferred", toolExposure: { write_note: "direct" } };
+	writeFileSync(
+		path,
+		JSON.stringify({ mcpServers: { [name]: { ...server, vaultWritePolicy: "managed-block-only" } } }),
+	);
+	const config = readSessionMcpConfig(agentDir, cwd, true);
+	expect(config.servers).toMatchObject([{ name, config: server }]);
+	expect(config.servers[0]?.config.enabled).not.toBe(false);
+	expect(JSON.parse(readFileSync(path, "utf8")).mcpServers[name]).toEqual(server);
+	expect(migrateMcpConfig(agentDir, cwd)).toBeUndefined();
+	const lines = readdirSync(logs)
+		.flatMap((file) => readFileSync(join(logs, file), "utf8").split("\n"))
+		.filter((line) => line.includes("vaultWritePolicy"));
+	expect(lines).toHaveLength(1);
+	expect(lines[0]).toContain(name);
+	expect(lines[0]).toContain("managed-block-only");
+	expect(lines[0]).toContain("已不限制写入");
 });
