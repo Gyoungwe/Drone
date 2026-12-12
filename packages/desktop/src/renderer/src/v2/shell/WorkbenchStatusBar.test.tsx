@@ -23,7 +23,7 @@ vi.mock("../mobile/use-mobile-layout", () => ({
 const SAMPLE_SNAPSHOT: SubscriptionQuotaSnapshot = {
 	providers: [
 		{
-			providerId: "antigravity-acp",
+			providerId: "antigravity",
 			label: "Antigravity",
 			fetchedAt: new Date(2026, 11, 9, 18, 5, 0).getTime(),
 			groups: [
@@ -72,7 +72,7 @@ beforeEach(async () => {
 	useI18nStore.setState({ language: "zh" });
 	useSessionsStore.setState({
 		cwd: "/Users/test/research/alpha-project",
-		currentModel: { provider: "antigravity-acp", modelId: "gemini-3-pro" },
+		currentModel: { provider: "antigravity", modelId: "gemini-3-pro" },
 	});
 	isMobileMock.mockReset().mockReturnValue(false);
 	getSubscriptionQuotaMock.mockReset().mockResolvedValue(SAMPLE_SNAPSHOT);
@@ -134,7 +134,7 @@ describe("quota-format", () => {
 
 	it("does not match Antigravity Claude group when current model belongs to another provider", () => {
 		const antigravityProvider = {
-			providerId: "antigravity-acp",
+			providerId: "antigravity",
 			label: "Antigravity",
 			fetchedAt: Date.now(),
 			groups: [
@@ -149,7 +149,7 @@ describe("quota-format", () => {
 			],
 		};
 		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "reclaude-cli")).toBeNull();
-		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "antigravity-acp")?.groupName).toBe(
+		expect(selectSummaryBuckets(antigravityProvider, "claude-opus-5-5", "antigravity")?.groupName).toBe(
 			"Claude and GPT models",
 		);
 	});
@@ -160,7 +160,7 @@ describe("quota-format", () => {
 
 		await waitFor(() => expect(getSubscriptionQuotaMock).toHaveBeenCalledOnce());
 		expect(screen.getByTestId("workbench-status-bar").textContent).not.toContain("gemini-4-neon");
-		expect(screen.queryByTestId("statusbar-quota-antigravity-acp")).toBeNull();
+		expect(screen.queryByTestId("statusbar-quota-antigravity")).toBeNull();
 		expect(screen.queryByText(/5h|7d/u)).toBeNull();
 	});
 });
@@ -173,7 +173,7 @@ describe("WorkbenchStatusBar", () => {
 		expect(bar.textContent).not.toContain("alpha-project");
 		expect(bar.textContent).not.toContain("gemini-3-pro");
 
-		const trigger = await screen.findByTestId("statusbar-quota-antigravity-acp");
+		const trigger = await screen.findByTestId("statusbar-quota-antigravity");
 		expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);
 		expect(trigger.textContent).toContain("Antigravity");
 		expect(trigger.textContent).toContain("5h");
@@ -182,7 +182,7 @@ describe("WorkbenchStatusBar", () => {
 		expect(trigger.textContent).toContain("已用 69%");
 
 		fireEvent.click(trigger);
-		const popover = screen.getByTestId("statusbar-quota-popover-antigravity-acp");
+		const popover = screen.getByTestId("statusbar-quota-popover-antigravity");
 		expect(popover.getAttribute("data-popover-open")).toBe("true");
 		expect(popover.textContent).toContain("Gemini Models");
 		expect(popover.textContent).toContain("Claude and GPT models");
@@ -204,7 +204,7 @@ describe("WorkbenchStatusBar", () => {
 			providers: [current, { ...current, providerId: "other-provider", label: "Other Provider" }],
 		});
 		render(<WorkbenchStatusBar initialDelayMs={0} pollIntervalMs={60_000} />);
-		const active = await screen.findByTestId("statusbar-quota-antigravity-acp");
+		const active = await screen.findByTestId("statusbar-quota-antigravity");
 		expect(active.textContent).toContain("Antigravity");
 		expect(screen.queryByTestId("statusbar-quota-other-provider")).toBeNull();
 		fireEvent.click(screen.getByText("其他订阅"));
@@ -231,12 +231,12 @@ describe("WorkbenchStatusBar", () => {
 				await vi.advanceTimersByTimeAsync(0);
 			});
 			expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(1);
-			expect(screen.queryByTestId("statusbar-quota-antigravity-acp")).toBeNull();
+			expect(screen.queryByTestId("statusbar-quota-antigravity")).toBeNull();
 
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(30_000);
 			});
-			const trigger = screen.getByTestId("statusbar-quota-antigravity-acp");
+			const trigger = screen.getByTestId("statusbar-quota-antigravity");
 			expect(trigger.textContent).toContain("Antigravity");
 			expect(getSubscriptionQuotaMock).toHaveBeenCalledTimes(2);
 			expect(getSubscriptionQuotaMock.mock.calls[0]).toEqual([]);

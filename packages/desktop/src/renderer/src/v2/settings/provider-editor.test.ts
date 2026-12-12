@@ -96,7 +96,7 @@ describe("provider auth classification", () => {
 			models: [],
 		};
 		const antigravity: ProviderInfo = {
-			id: "antigravity-acp",
+			id: "antigravity",
 			name: "Antigravity",
 			custom: false,
 			configured: false,
@@ -119,7 +119,7 @@ describe("provider auth classification", () => {
 		expect(isPureOAuthProvider(antigravity)).toBe(true);
 		expect(isPureOAuthProvider(vertex)).toBe(false);
 		expect(sortLoginProviders([vertex, oauthProv, antigravity]).map((p) => p.id)).toEqual([
-			"antigravity-acp",
+			"antigravity",
 			"openai-codex",
 			"google-vertex",
 		]);

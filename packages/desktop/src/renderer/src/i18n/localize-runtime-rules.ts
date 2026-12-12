@@ -27,7 +27,7 @@ export const ANTIGRAVITY_EN_TO_ZH: readonly MessageRule[] = [
 	},
 	{
 		pattern:
-			/(?:No saved Google login for this Pi profile\.?\s*Run \/login antigravity-acp\.?|Sign in with \/login antigravity-acp[^\n]*)/i,
+			/(?:No saved Google login for this Pi profile\.?\s*Run \/login antigravity\.?|Sign in with \/login antigravity[^\n]*)/i,
 		replace: () => "尚未登录 Google Antigravity，请在「系统设置 → 模型与提供商」中点击登录",
 	},
 	{

@@ -10,14 +10,9 @@ import type {
 	SyncProviderModelsResult,
 } from "@drone/shared";
 import { LOCAL_LAYA_PROVIDER } from "../decisions/local-laya-runtime";
-import { ANTIGRAVITY_ACP_PROVIDER_ID } from "../session-engine/antigravity-acp-auth";
+import { ANTIGRAVITY_PROVIDER_ID, clearDroneAgyLogin } from "../session-engine/antigravity-cli-login";
 import { detectAntigravityStatus } from "../session-engine/antigravity-local";
-import {
-	builtinProviders,
-	clearAntigravityAcpCredentialsForProvider,
-	getAgentDir,
-	type ModelRuntime,
-} from "../session-engine/sdk";
+import { builtinProviders, getAgentDir, type ModelRuntime } from "../session-engine/sdk";
 import { buildCustomProviderEntry } from "./custom-provider-models";
 import { type JsonObject, jsonStoreFor, readJsonFile } from "./jsonc";
 import {
@@ -106,7 +101,7 @@ export class SettingsService implements SettingsServicePort {
 		const providers = runtime.getProviders().filter((provider) => provider.id !== LOCAL_LAYA_PROVIDER);
 		const hasConfiguredAgy = providers.some(
 			(provider) =>
-				provider.id === ANTIGRAVITY_ACP_PROVIDER_ID && runtime.getProviderAuthStatus(provider.id).configured,
+				provider.id === ANTIGRAVITY_PROVIDER_ID && runtime.getProviderAuthStatus(provider.id).configured,
 		);
 		const agyAccount = hasConfiguredAgy
 			? await this.detectAntigravity()
@@ -119,7 +114,7 @@ export class SettingsService implements SettingsServicePort {
 				const entry = customs[provider.id];
 				const customEntry = customIds.has(provider.id) ? (entry as JsonObject) : undefined;
 				const authLabel =
-					provider.id === ANTIGRAVITY_ACP_PROVIDER_ID && status.configured && agyAccount
+					provider.id === ANTIGRAVITY_PROVIDER_ID && status.configured && agyAccount
 						? `OAuth · ${agyAccount}`
 						: status.label;
 				return {
@@ -169,7 +164,7 @@ export class SettingsService implements SettingsServicePort {
 	/** 移除凭证：走 SDK logout（同步清理运行时内存态与 auth.json；直接删文件会让内存视图残留） */
 	async removeCredential(providerId: string): Promise<void> {
 		await (await this.getRuntime()).logout(providerId);
-		await clearAntigravityAcpCredentialsForProvider(providerId);
+		if (providerId === ANTIGRAVITY_PROVIDER_ID) await clearDroneAgyLogin(getAgentDir());
 		await this.refreshLocalModels();
 	}
 
@@ -363,7 +358,7 @@ export class SettingsService implements SettingsServicePort {
 			if (response.stopReason === "error") {
 				return { ok: false, modelId: model.id, error: response.errorMessage || "模型请求失败" };
 			}
-			// 拦截 agy acp 将执行器报错塞入正常文本或空回复导致的假绿灯
+			// 拦截 agy 将执行器报错塞入正常文本或空回复导致的假绿灯
 			const executorError = extractExecutorErrorFromAssistant(response, { requireNonEmptyReply: true });
 			if (executorError) return { ok: false, modelId: model.id, error: executorError };
 			return { ok: true, modelId: model.id };

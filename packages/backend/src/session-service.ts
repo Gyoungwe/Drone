@@ -22,6 +22,7 @@ import { BotHostRuntime } from "./bots/host-runtime";
 import { createDecisionPoint, type DecisionPoint } from "./decisions/decision-point";
 import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
+import { isProviderEntry } from "./extensions/bundled";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
@@ -151,7 +152,9 @@ export class SessionService {
 	resources!: SessionResourceService;
 	construction!: SessionConstructionService;
 	projectLoader!: ProjectResourceLoader;
-	readonly sessionEngine = new SessionEngine();
+	readonly sessionEngine = new SessionEngine(() =>
+		this.harness.bundled().flatMap((pkg) => pkg.entries.filter(isProviderEntry)),
+	);
 	readonly lifecycle!: SessionLifecycleService;
 	/** @deprecated pass a runtime through the session-engine composition root. */
 	modelRuntime?: ModelRuntime;

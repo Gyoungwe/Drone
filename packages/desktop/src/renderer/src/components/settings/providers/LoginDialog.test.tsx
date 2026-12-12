@@ -28,7 +28,7 @@ describe("LoginDialog", () => {
 		useProviderLoginStore.setState({
 			login: {
 				loginId: "login-1",
-				providerId: "antigravity-acp",
+				providerId: "antigravity",
 				providerName: "Google Antigravity (ACP)",
 				loginKind: "oauth",
 				error: "Antigravity did not save a Google login for this Pi profile",
@@ -54,7 +54,7 @@ describe("LoginDialog", () => {
 		useProviderLoginStore.setState({
 			login: {
 				loginId: "login-2",
-				providerId: "antigravity-acp",
+				providerId: "antigravity",
 				providerName: "Google Antigravity (ACP)",
 				loginKind: "oauth",
 				statusLine: "Starting Antigravity Google login…",

@@ -22,7 +22,7 @@ describe("QuotaContract", () => {
 			Check(result, {
 				providers: [
 					{
-						providerId: "antigravity-acp",
+						providerId: "antigravity",
 						label: "Antigravity",
 						fetchedAt: 1733740000000,
 						stale: false,
@@ -49,7 +49,7 @@ describe("QuotaContract", () => {
 			Check(result, {
 				providers: [
 					{
-						providerId: "antigravity-acp",
+						providerId: "antigravity",
 						label: "Antigravity",
 						fetchedAt: 1733740000000,
 						groups: [

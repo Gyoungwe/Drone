@@ -1,12 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicWriteFile } from "../atomic-write";
 
-/** Must stay prefixed with upstream `MANAGED_AUTH_MARKER` (`pi-antigravity-acp:managed-by-antigravity:`). */
-export const DRONE_AGY_CLI_LOGIN_MARKER = "pi-antigravity-acp:managed-by-antigravity:drone-agy-cli";
-
+export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
+export const DRONE_AGY_CLI_LOGIN_MARKER = "agy-local";
 const OAUTH_CALLBACK_URL = "https://antigravity.google/oauth-callback";
 const ALLOWED_AUTH_PATHS = new Set(["/o/oauth2/auth", "/o/oauth2/v2/auth"]);
 const MAX_URL_LEN = 16_384;
@@ -43,7 +42,7 @@ export interface AntigravityCliLoginOptions {
 /** Isolated Drone-owned Antigravity storage under `<agentDir>/drone/antigravity` (never touches `~/.gemini/antigravity-cli`). */
 export function droneAntigravityDirs(agentDir: string): DroneAntigravityDirs {
 	const root = join(agentDir, "drone", "antigravity");
-	const geminiDir = join(root, "gemini");
+	const geminiDir = join(root, ".gemini");
 	return {
 		root,
 		geminiDir,
@@ -51,7 +50,7 @@ export function droneAntigravityDirs(agentDir: string): DroneAntigravityDirs {
 	};
 }
 
-/** Build isolated env for `agy acp` / `agy acp --login` using file storage only (zero macOS Keychain access). */
+/** Build isolated env for `agy login --no-browser` using file storage only (zero macOS Keychain access). */
 export function buildDroneAgyEnv(baseEnv: NodeJS.ProcessEnv, agentDir: string): NodeJS.ProcessEnv {
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	const legacyAppDataDir = join(root, "app-data");
@@ -59,24 +58,13 @@ export function buildDroneAgyEnv(baseEnv: NodeJS.ProcessEnv, agentDir: string): 
 		!hasTokensInDir(appDataDir) && hasTokensInDir(legacyAppDataDir) ? legacyAppDataDir : appDataDir;
 	return {
 		...baseEnv,
+		HOME: root,
+		USERPROFILE: root,
 		GEMINI_HOME: geminiDir,
 		ANTIGRAVITY_APP_DATA_DIR: effectiveAppDataDir,
-		AGY_ACP_FORCE_FILE_STORAGE: "1",
+		AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
 		AGY_CLI_DISABLE_AUTO_UPDATE: "1",
 	};
-}
-
-/** Build `agy acp` CLI args bound to Drone's isolated directories (`--app-data-dir` is relative to `--gemini-dir`). */
-export function buildDroneAgyArgs(agentDir: string, login = false): string[] {
-	const { geminiDir } = droneAntigravityDirs(agentDir);
-	return [
-		"acp",
-		...(login ? ["--login"] : ["--dangerously-skip-permissions"]),
-		"--gemini-dir",
-		geminiDir,
-		"--app-data-dir",
-		APP_DATA_SUBDIR,
-	];
 }
 
 function isNonEmptyJsonFile(filePath: string): boolean {
@@ -108,7 +96,7 @@ export function hasDroneAgyLogin(agentDir: string): boolean {
 	);
 }
 
-/** Extract and validate the Google OAuth URL printed by `agy acp --login` (Orca protocol). */
+/** Extract and validate the Google OAuth URL printed by `agy login --no-browser` (Orca protocol). */
 export function extractAntigravityLoginUrl(line: string): string | null {
 	const trimmed = line.trim();
 	if (!trimmed || trimmed.length > MAX_URL_LEN || /\s/u.test(trimmed)) return null;
@@ -151,7 +139,7 @@ export function validateAntigravityCallbackInput(raw: string): string | null {
 		: null;
 }
 
-/** Map `agy acp --login` stderr/stdout diagnostics to clear user-facing errors. */
+/** Map `agy login --no-browser` stderr/stdout diagnostics to clear user-facing errors. */
 export function formatAntigravityCliLoginError(output: string): string {
 	if (output.includes("SUBSCRIPTION_REQUIRED")) {
 		return "当前 Google 账号未开通可用的 Antigravity 订阅，请更换账号重试。";
@@ -168,14 +156,22 @@ export function formatAntigravityCliLoginError(output: string): string {
 	return "Google Antigravity 登录未完成，请重新点击登录并粘贴完整授权码或回调链接。";
 }
 
-async function stashDroneTokens(agentDir: string): Promise<() => Promise<void>> {
+function credentialPaths(agentDir: string) {
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	const legacyAppDataDir = join(root, "app-data");
-	const targets = [
+	return [
 		...TOKEN_FILES.map((name) => join(appDataDir, name)),
 		...TOKEN_FILES.map((name) => join(legacyAppDataDir, name)),
 		join(geminiDir, "oauth_creds.json"),
 	];
+}
+export async function clearDroneAgyLogin(agentDir: string) {
+	await Promise.all(credentialPaths(agentDir).map((file) => rm(file, { force: true })));
+	if (hasDroneAgyLogin(agentDir)) throw Error("Antigravity 凭据清理失败");
+}
+
+async function stashDroneTokens(agentDir: string): Promise<() => Promise<void>> {
+	const targets = credentialPaths(agentDir);
 	const backups: Array<{ path: string; data: Buffer }> = [];
 	for (const target of targets) {
 		if (!existsSync(target)) continue;
@@ -245,13 +241,15 @@ function attachLoginOutputReader(
 }
 
 /**
- * Orca-aligned interactive Google OAuth login via `agy acp --login` in Drone's isolated storage directory.
+ * Orca-aligned interactive Google OAuth login via `agy login --no-browser` in Drone's isolated storage directory.
  * Avoids broken loopback `BROWSER` interception and never touches macOS Keychain or `~/.gemini/antigravity-cli`.
  */
 export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions) {
 	const { agyBin, agentDir, interaction, timeoutMs = LOGIN_TIMEOUT_MS } = options;
 	if (interaction.signal?.aborted) throw new Error("Login cancelled");
-	const { geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	chmodSync(root, 0o700);
 	mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
 	mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
 	const restore = await stashDroneTokens(agentDir);
@@ -260,7 +258,7 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 	interaction.signal?.addEventListener("abort", onExternalAbort, { once: true });
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	const env = { ...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir), BROWSER: "/usr/bin/true" };
-	const child = (options.spawnFn ?? spawn)(agyBin, buildDroneAgyArgs(agentDir, true), {
+	const child = (options.spawnFn ?? spawn)(agyBin, ["login", "--no-browser"], {
 		env,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
@@ -285,6 +283,13 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 		if (interaction.signal?.aborted) throw new Error("Login cancelled");
 		if (controller.signal.aborted) throw new Error("Antigravity 登录超时，请重试。");
 		if (exitCode !== 0) throw new Error(formatAntigravityCliLoginError(reader.getOutput()));
+		for (const file of [
+			join(geminiDir, "oauth_creds.json"),
+			...TOKEN_FILES.map((name) => join(appDataDir, name)),
+		]) {
+			if (existsSync(file)) chmodSync(file, 0o600);
+		}
+		if (!hasDroneAgyLogin(agentDir)) throw Error("agy 未保存登录凭据，请重新登录。");
 		return {
 			type: "oauth" as const,
 			access: DRONE_AGY_CLI_LOGIN_MARKER,

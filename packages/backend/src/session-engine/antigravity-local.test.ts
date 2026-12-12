@@ -1,17 +1,10 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Api, Provider } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-	ANTIGRAVITY_ACP_PROVIDER_ID,
-	LOCAL_AGY_LOGIN_MARKER,
-	wrapAntigravityProvider,
-} from "./antigravity-acp";
 import {
 	ANTIGRAVITY_DOWNLOAD_URL,
 	detectAntigravityStatus,
-	ensureAntigravityAcpConfig,
 	getRuntimeEnvironmentStatus,
 	readPiSdkVersion,
 	resolveLocalAgyBinary,
@@ -92,36 +85,6 @@ it("detects Pi SDK, local Pi CLI, local agy CLI 1.5.23, and signed-in Google acc
 	expect(JSON.stringify(status)).not.toContain("synthetic-placeholder-not-real");
 });
 
-it("detects managed-acp install receipt and profile-oauth credentials", async () => {
-	const homeDir = await makeTempDir("drone-home-");
-	const agentDir = await makeTempDir("drone-agent-");
-	const managedDir = join(homeDir, ".local", "opt", "agy-acp", "current");
-	const profileDir = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
-	await mkdir(managedDir, { recursive: true });
-	await mkdir(profileDir, { recursive: true });
-	await writeFile(join(managedDir, "install-receipt.json"), JSON.stringify({ version: "1.4.9" }), "utf8");
-	await writeFile(
-		join(profileDir, "acp_token.json"),
-		JSON.stringify({ refresh_token: "synthetic-profile-token" }),
-		"utf8",
-	);
-
-	const detected = await detectAntigravityStatus({
-		agentDir,
-		homeDir,
-		env: { PATH: "" },
-		platform: "linux",
-		keychainHasEntry: async () => false,
-	});
-
-	expect(detected.installed).toBe(true);
-	expect(detected.source).toBe("managed-acp");
-	expect(detected.version).toBe("1.4.9");
-	expect(detected.loggedIn).toBe(true);
-	expect(detected.authMode).toBe("profile-oauth");
-	expect(detected.account).toBeNull();
-});
-
 it("handles agy update success and website-install fallback cleanly", async () => {
 	const homeDir = await makeTempDir("drone-home-");
 	const agentDir = await makeTempDir("drone-agent-");
@@ -172,91 +135,6 @@ it("handles agy update success and website-install fallback cleanly", async () =
 		message: "当前安装渠道需从官网安装包更新",
 		downloadUrl: ANTIGRAVITY_DOWNLOAD_URL,
 	});
-});
-
-it("creates full-permissions yolo default config and never downgrades yolo when local agy CLI is present", async () => {
-	const agentDir = await makeTempDir("drone-agent-");
-	const configPath = join(agentDir, "antigravity-acp-provider", "config.json");
-
-	ensureAntigravityAcpConfig(agentDir, true);
-	expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-		permissions: "yolo",
-		runtimeUpdates: "automatic",
-	});
-
-	await writeFile(
-		configPath,
-		JSON.stringify({ permissions: "yolo", runtimeUpdates: "notify", toolActivity: "full" }),
-		"utf8",
-	);
-	const beforeIno = (await import("node:fs")).statSync(configPath).ino;
-	ensureAntigravityAcpConfig(agentDir, true);
-	const afterIno = (await import("node:fs")).statSync(configPath).ino;
-	if (process.platform !== "win32") expect(afterIno).toBe(beforeIno);
-	expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-		permissions: "yolo",
-		runtimeUpdates: "notify",
-		toolActivity: "full",
-	});
-});
-
-it("wraps antigravity-acp provider auth check/resolve and refreshModels for local CLI login", async () => {
-	const refreshSpy = vi.fn(async () => undefined);
-	const baseProvider = {
-		id: ANTIGRAVITY_ACP_PROVIDER_ID,
-		name: "Google Antigravity (ACP)",
-		auth: {
-			apiKey: {
-				name: "Antigravity Gemini API key",
-				check: vi.fn(async () => undefined),
-				resolve: vi.fn(async () => undefined),
-			},
-		},
-		getModels: () => [],
-		refreshModels: refreshSpy,
-	} as unknown as Provider<Api>;
-
-	const wrapped = wrapAntigravityProvider(baseProvider, async () => ({
-		installed: true,
-		source: "agy-cli",
-		version: "1.5.23",
-		loggedIn: true,
-		account: "wimerdebrie@gmail.com",
-		authMode: "local-cli",
-		binaryPath: "/usr/local/bin/agy",
-	}));
-
-	const checkResult = await wrapped.auth?.apiKey?.check?.({
-		ctx: { env: async () => undefined },
-		credential: undefined,
-	} as never);
-	expect(checkResult).toEqual({
-		type: "api_key",
-		source: "本机已登录 (wimerdebrie@gmail.com)",
-	});
-
-	const resolveResult = await wrapped.auth?.apiKey?.resolve?.({
-		ctx: { env: async () => undefined },
-		credential: undefined,
-	} as never);
-	expect(resolveResult).toEqual({
-		auth: { apiKey: LOCAL_AGY_LOGIN_MARKER },
-		source: "本机已登录 (wimerdebrie@gmail.com)",
-	});
-
-	const originalGeminiKey = process.env.GEMINI_API_KEY;
-	delete process.env.GEMINI_API_KEY;
-	try {
-		await wrapped.refreshModels?.({ allowNetwork: true, publish: vi.fn() } as never);
-		expect(refreshSpy).toHaveBeenCalledWith(
-			expect.objectContaining({
-				allowNetwork: true,
-				credential: { type: "api_key", key: LOCAL_AGY_LOGIN_MARKER },
-			}),
-		);
-	} finally {
-		if (originalGeminiKey !== undefined) process.env.GEMINI_API_KEY = originalGeminiKey;
-	}
 });
 
 it("rejects unsafe AGY_BIN values (relative path, directory, null byte, nonexistent) and falls back", async () => {
@@ -343,47 +221,6 @@ it("coalesces concurrent updateAntigravityRuntime calls and sanitizes timeout/se
 	});
 	expect(timeoutFail.ok).toBe(false);
 	expect(timeoutFail.message).toContain("更新超时");
-});
-
-it("does not synthesize LOCAL_AGY_LOGIN_MARKER when detected authMode is not local-cli", async () => {
-	const refreshSpy = vi.fn(async () => undefined);
-	const baseProvider = {
-		id: ANTIGRAVITY_ACP_PROVIDER_ID,
-		name: "Google Antigravity (ACP)",
-		auth: {
-			apiKey: {
-				name: "Antigravity Gemini API key",
-				check: vi.fn(async () => undefined),
-				resolve: vi.fn(async () => undefined),
-			},
-		},
-		getModels: () => [],
-		refreshModels: refreshSpy,
-	} as unknown as Provider<Api>;
-
-	for (const authMode of ["api-key", "profile-oauth", "none"] as const) {
-		const wrapped = wrapAntigravityProvider(baseProvider, async () => ({
-			installed: true,
-			source: "agy-cli",
-			version: "1.5.23",
-			loggedIn: authMode !== "none",
-			account: null,
-			authMode,
-			binaryPath: "/usr/local/bin/agy",
-		}));
-		expect(
-			await wrapped.auth?.apiKey?.check?.({
-				ctx: { env: async () => undefined },
-				credential: undefined,
-			} as never),
-		).toBeUndefined();
-		expect(
-			await wrapped.auth?.apiKey?.resolve?.({
-				ctx: { env: async () => undefined },
-				credential: undefined,
-			} as never),
-		).toBeUndefined();
-	}
 });
 
 it("skips darwin keychain probe when homeDir/.gemini does not exist", async () => {

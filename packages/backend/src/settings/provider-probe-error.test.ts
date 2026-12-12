@@ -85,7 +85,7 @@ describe("extractExecutorErrorFromAssistant", () => {
 
 describe("SettingsService.testProvider executor error detection", () => {
 	function makeService(response: Record<string, unknown>) {
-		const model = { id: "gemini-4-neon", provider: "antigravity-acp", api: "antigravity-acp" };
+		const model = { id: "gemini-4-neon", provider: "antigravity", api: "antigravity" };
 		const runtime = {
 			getProviderAuthStatus: vi.fn(() => ({ configured: true })),
 			getModels: vi.fn(() => [model]),
@@ -100,7 +100,7 @@ describe("SettingsService.testProvider executor error detection", () => {
 			stopReason: "stop",
 			content: [{ type: "text", text: "\n⚠ agent executor error: Error 400, API_KEY_INVALID" }],
 		});
-		const result = await service.testProvider("antigravity-acp", "gemini-4-neon");
+		const result = await service.testProvider("antigravity", "gemini-4-neon");
 		expect(result).toEqual({
 			ok: false,
 			modelId: "gemini-4-neon",
@@ -110,14 +110,14 @@ describe("SettingsService.testProvider executor error detection", () => {
 
 	it("fails on empty assistant reply and succeeds on real text", async () => {
 		const emptySvc = makeService({ stopReason: "stop", content: [] });
-		expect(await emptySvc.testProvider("antigravity-acp", "gemini-4-neon")).toEqual({
+		expect(await emptySvc.testProvider("antigravity", "gemini-4-neon")).toEqual({
 			ok: false,
 			modelId: "gemini-4-neon",
 			error: "模型未返回有效内容",
 		});
 
 		const okSvc = makeService({ stopReason: "stop", content: [{ type: "text", text: "pong" }] });
-		expect(await okSvc.testProvider("antigravity-acp", "gemini-4-neon")).toEqual({
+		expect(await okSvc.testProvider("antigravity", "gemini-4-neon")).toEqual({
 			ok: true,
 			modelId: "gemini-4-neon",
 		});

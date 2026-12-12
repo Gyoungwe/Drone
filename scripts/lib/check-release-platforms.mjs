@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { lstat, readlink, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { execFileChecked, exists, findFile } from "./artifact-check-utils.mjs";
-import { checkMacAntigravitySupervisor, checkMacAppBootSmoke } from "./check-release-antigravity.mjs";
+import { checkMacAppBootSmoke } from "./check-release-antigravity.mjs";
 import { checkAsarHygiene } from "./check-release-asar.mjs";
 
 /**
@@ -94,7 +94,7 @@ export async function checkMacApp(appPath, source, { addCheck, arch, expectedVer
 		bytes: (await stat(asarPath)).size,
 	});
 	await checkAsarHygiene(asarPath, source, addCheck, "mac");
-	await checkMacAntigravitySupervisor(appPath, source, addCheck);
+
 	await checkMacFramework(appPath, source, addCheck);
 	if (allowUnsigned) {
 		addCheck(

@@ -39,7 +39,6 @@ import {
 	ChildPermissionContextRegistry,
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
-import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import {
@@ -245,7 +244,6 @@ export function buildSessionExtensionFactories(
 ): InlineExtension[] {
 	const harness = resolveSessionHarnessUnits(deps);
 	const factories: InlineExtension[] = [
-		createAntigravityAcpExtensionFactory({ getPermissionMode: () => modeRef?.current ?? "default" }),
 		createProjectSpaceContextExtension(cwd, {
 			isTrusted: (root) => deps.projectTrusted?.(root) ?? false,
 		}),

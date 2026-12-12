@@ -45,7 +45,7 @@ it("auto-unlocks Top 2 skills, handles L0 requests idempotently, and reports sta
 	const statuses: Array<{ key: string; text: string | undefined }> = [];
 	const activeToolChanges: string[][] = [];
 	const { session, faux, agentDir } = await setup([routeWithToolChangeCapture(activeToolChanges)], false, {
-		provider: "antigravity-acp",
+		provider: "antigravity",
 		uiContext: statusContext(statuses),
 	});
 	await addVelocitySkills(agentDir, () => session.reload());
@@ -65,8 +65,9 @@ it("auto-unlocks Top 2 skills, handles L0 requests idempotently, and reports sta
 	expect(skillNames(session)).toEqual(expect.arrayContaining(skills));
 	expect(activeToolChanges).toEqual([]);
 	const routeHint = session.messages.find((message) => message.role === "custom");
-	expect(JSON.stringify(routeHint)).toContain("pi_capability_load");
-	expect(JSON.stringify(routeHint)).toContain("pi_tool_search");
+	expect(JSON.stringify(routeHint)).not.toContain("pi_capability_load");
+	expect(JSON.stringify(routeHint)).toContain("capability_load");
+	expect(JSON.stringify(routeHint)).toContain("tool_search");
 	expect(statuses.at(-1)?.text).toContain("已加载能力：single-cell-omics");
 
 	await session.prompt("记得加载能力");
@@ -78,7 +79,7 @@ it("auto-unlocks Top 2 skills, handles L0 requests idempotently, and reports sta
 	expect(statuses.at(-1)?.text).toContain("已加载能力：single-cell-omics");
 });
 
-it("returns ACP deferred tools with a tool_search instruction and no activation", async () => {
+it("returns native Pi deferred tools with a tool_search instruction and no activation", async () => {
 	const routeExtension: ExtensionFactory = (pi) => {
 		registerRouter(pi);
 		pi.registerTool({
@@ -91,7 +92,7 @@ it("returns ACP deferred tools with a tool_search instruction and no activation"
 			execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
 		});
 	};
-	const { session, faux } = await setup([routeExtension], false, { provider: "antigravity-acp" });
+	const { session, faux } = await setup([routeExtension], false, { provider: "antigravity" });
 	faux.setResponses([
 		fauxAssistantMessage(fauxToolCall("capability_load", { domain: "single-cell-omics" }), {
 			stopReason: "toolUse",
@@ -101,10 +102,11 @@ it("returns ACP deferred tools with a tool_search instruction and no activation"
 
 	await session.prompt("show this domain");
 	const result = session.messages.find((message) => message.role === "toolResult");
-	expect(JSON.stringify(result)).toContain("pi_analysis_run");
-	expect(JSON.stringify(result)).toContain("pi_tool_search");
+	expect(JSON.stringify(result)).not.toContain("pi_analysis_run");
+	expect(JSON.stringify(result)).toContain("analysis_run");
+	expect(JSON.stringify(result)).toContain("tool_search");
 	expect(result).toMatchObject({ details: { activated: [] } });
-	expect(JSON.stringify(session.messages)).toContain("pi_capability_load");
+	expect(JSON.stringify(session.messages)).toContain("capability_load");
 });
 
 it("does not index or auto-unlock a skill excluded by the session policy", async () => {

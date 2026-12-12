@@ -8,7 +8,6 @@ import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
-import { protectInternalProviderBridgeTools } from "../../services/session-codemode-and-tools";
 import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
@@ -20,7 +19,6 @@ import {
 } from "../../session-engine/harness/durable-memory-block";
 import {
 	createAgentSession,
-	createAntigravityAcpExtensionFactory,
 	DefaultResourceLoader,
 	type EventBus,
 	type ExtensionUIContext,
@@ -300,7 +298,6 @@ export async function spawnBotChildSession(
 		irreversibleMode: childPermissionMode,
 	});
 	const inlineFactories = placeFinalPermissionCheckLast([
-		createAntigravityAcpExtensionFactory({ getPermissionMode: childPermissionMode }),
 		permission.gate,
 		...childMcpExtensions(mcpServers, agentDir),
 		...childToolDiscoveryExtensions({ botId: req.botId, mcpServers, tools: req.tools }),
@@ -345,7 +342,6 @@ export async function spawnBotChildSession(
 		settingsManager,
 		sessionManager,
 	});
-	protectInternalProviderBridgeTools(session);
 
 	const uiContext = createDegradedChildUi(botLabel, deps.gate, deps.askGate);
 	const diagnostics = deps.traces ? createSessionExtensionDiagnostics(session, deps.traces) : undefined;
