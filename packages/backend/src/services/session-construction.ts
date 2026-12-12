@@ -1,13 +1,13 @@
 import type { AskRequest, AskResolved, CreateSessionOptions, SessionEvent, SessionMeta } from "@drone/shared";
-import { agentWorkRoot } from "@drone/shared/harness-contracts/node";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type {
 	AgentSession,
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
-import type { PermissionConfirm } from "@gyoungwe/drone-harness";
-import droneHarness from "@gyoungwe/drone-harness";
+import { agentWorkRoot } from "@gyoungwe/drone-harness/contracts";
+import droneHarness from "@gyoungwe/drone-harness/extension";
+import type { PermissionConfirm } from "@gyoungwe/drone-harness/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";

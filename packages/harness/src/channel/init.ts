@@ -2,10 +2,10 @@ import { execFile } from "node:child_process";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { AGENT_WORK_REL, GITIGNORE_LINE } from "@drone/shared/harness-contracts";
-import { agentWorkRoot } from "@drone/shared/harness-contracts/node";
+import { agentWorkRoot } from "./agent-work.ts";
+import { AGENT_WORK_REL, GITIGNORE_LINE } from "./topic.ts";
 
-export { AGENT_WORK_REL, GITIGNORE_LINE, validateTopic } from "@drone/shared/harness-contracts";
+export { AGENT_WORK_REL, GITIGNORE_LINE, validateTopic } from "./topic.ts";
 export { agentWorkRoot };
 
 const execFileAsync = promisify(execFile);

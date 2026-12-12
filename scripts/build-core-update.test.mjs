@@ -108,8 +108,10 @@ test("buildCoreUpdate signs manifest, skips noise, and produces deterministic ta
 		for (const file of ["dist/index.d.ts", "tests/ignored.test.js"])
 			assert.equal(r1.manifest.files[`${demo}/${file}`], undefined);
 		assert.ok(r1.manifest.files["main/core.js"]);
-		for (const file of ["package.json", "src/harness-contracts/index.ts", "src/harness-contracts/node.ts"])
-			assert.ok(r1.manifest.files[`harness-package/node_modules/@drone/shared/${file}`], file);
+		assert.ok(r1.manifest.files["harness-package/node_modules/@gyoungwe/drone-harness/src/index.ts"]);
+		assert.ok(
+			!Object.keys(r1.manifest.files).some((file) => file.startsWith("harness-package/node_modules/@drone/")),
+		);
 		assert.ok(r1.manifest.files["pi-package/docs/guide.md"]);
 
 		const rawManifest = readFileSync(r1.manifestPath);
@@ -241,9 +243,6 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 
 function setupLayersFixture(tmp, inputs) {
 	const files = {
-		"packages/shared/package.json": '{"name":"@drone/shared"}\n',
-		"packages/shared/src/harness-contracts/index.ts": "export {};\n",
-		"packages/shared/src/harness-contracts/node.ts": "export {};\n",
 		"packages/desktop/package.json": '{"name":"@drone/desktop","version":"0.39.4"}\n',
 		"packages/backend/resources/compute-runner/runner.py": "# runner\n",
 		"packages/backend/resources/compute-runner/__pycache__/runner.pyc": "bin",

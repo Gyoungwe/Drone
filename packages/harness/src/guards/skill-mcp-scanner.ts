@@ -1,10 +1,6 @@
 import { readFileSync } from "node:fs";
-import {
-	type SecurityScanResult,
-	scanMcpToolDefinitions,
-	scanSkillMarkdown,
-} from "@drone/shared/harness-contracts";
 import type { ExtensionAPI, ExtensionContext, Skill, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { type SecurityScanResult, scanMcpToolDefinitions, scanSkillMarkdown } from "./skill-scanner.ts";
 
 export const SKILL_MCP_SCAN_ENTRY = "drone-skill-mcp-scan-v1" as const;
 
@@ -15,7 +11,7 @@ export {
 	type SecurityScanSeverity,
 	scanMcpToolDefinitions,
 	scanSkillMarkdown,
-} from "@drone/shared/harness-contracts";
+} from "./skill-scanner.ts";
 export interface SkillMcpScannerOptions {
 	readonly readSkillFile?: (filePath: string) => string | undefined;
 	readonly isExternalSkill?: (skill: Pick<Skill, "filePath" | "sourceInfo">) => boolean;

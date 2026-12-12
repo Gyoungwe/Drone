@@ -1,5 +1,5 @@
-import { redactRecall } from "@drone/shared/harness-contracts";
 import type { RecallCandidateItem, RecallMemoryStats } from "@gyoungwe/drone-harness";
+import { redactRecall } from "@gyoungwe/drone-harness/contracts";
 import { createLogger } from "../../log";
 import type { MemoryLayer } from "../../memory/author";
 import type { MemoryHit, MemoryStore } from "../../memory/store";

@@ -2,7 +2,10 @@
 import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
-import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "@gyoungwe/drone-harness";
+import {
+	makePermissionGateExtensions,
+	placeFinalPermissionCheckLast,
+} from "@gyoungwe/drone-harness/permissions";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";

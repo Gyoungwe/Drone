@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { open, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { redactRecall } from "@drone/shared/harness-contracts";
 import { type ExtensionAPI, parseSessionEntries, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { boundedText, contentText, record } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY, type HarnessSourceKind } from "../prompt/contract.ts";
 import { bm25Scores, lexicalCoverage } from "../router/lexical.ts";
+import { redactRecall } from "../scrub-secrets.ts";
 
 export interface HarnessRecallHit {
 	sourceKind: HarnessSourceKind;

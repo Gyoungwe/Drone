@@ -112,18 +112,17 @@ function bridgeSource(name) {
 	return `export const bridge = Symbol.for("drone.${name}");\n`;
 }
 
-test("drone-harness may import Pi and the two shared contract entries only (R1/R10)", async (t) => {
+test("drone-harness may import Pi but no shared contract entries (R1/R10)", async (t) => {
 	const { run, put } = await fixtureRepo(t, [], {});
 	await put(
 		"packages/harness/src/ok.ts",
 		`import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { redactRecall } from "@drone/shared/harness-contracts";
-export { briefsFile } from "@drone/shared/harness-contracts/node";`,
+import { redactRecall } from "./scrub-secrets.ts";`,
 	);
 	assert.equal((await run()).code, 0);
 	await put(
 		"packages/harness/src/bad.ts",
-		'import { x } from "@drone/shared";\nimport "@earendil-works/pi-ai";\nimport { x } from "@drone/shared/harness-contracts/private";\n',
+		'import { x } from "@drone/shared";\nimport "@earendil-works/pi-ai";\nimport { x } from "@drone/shared/harness-contracts";\n',
 	);
 	const result = await run();
 	assert.equal(result.code, 1);
@@ -264,7 +263,10 @@ test("static CI reports Knip findings without failing on them", async () => {
 test("backend harness imports allow only existing root consumers", async () => {
 	const { harnessViolations } = await import("./check-host-domain-dependencies.mjs");
 	const root = "@gyoungwe/drone-harness";
-	const existing = "extensions/harness.ts";
+	const existing = "extensions/harness-decision-bridge.ts";
+	assert.equal(harnessViolations("project/trust-loader.ts", `import "${root}"`).length, 1);
+	assert.deepEqual(harnessViolations("project/trust-loader.ts", `import "${root}/permissions"`), []);
+	assert.equal(harnessViolations(existing, `import "${root}/permissions/internal"`).length, 1);
 	assert.deepEqual(harnessViolations(existing, `import { x } from "${root}"`), []);
 	assert.deepEqual(harnessViolations("new.ts", `const name = "${root}"`), []);
 	assert.deepEqual(harnessViolations("new.test.ts", `import "${root}/guards"`), []);

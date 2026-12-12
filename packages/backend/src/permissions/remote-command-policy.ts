@@ -6,7 +6,7 @@ import {
 	loadPermissionConfig,
 	PermissionAuditLog,
 	permissionAuditPath,
-} from "@gyoungwe/drone-harness";
+} from "@gyoungwe/drone-harness/permissions";
 import { normalizeSshHostTarget, sshRoutineSessionKey } from "./ssh-host-scope";
 
 /** Remote commands reuse local bash rules and irreversible-command classification. */

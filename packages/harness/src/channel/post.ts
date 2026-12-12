@@ -1,7 +1,7 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { MESSAGES_FILE } from "@drone/shared/harness-contracts";
+import { MESSAGES_FILE } from "./topic.ts";
 
 export { MESSAGES_FILE };
 

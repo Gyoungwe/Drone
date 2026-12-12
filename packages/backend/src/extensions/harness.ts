@@ -1,4 +1,4 @@
-import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness";
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness/extension";
 import type { DecisionPoint } from "../decisions/decision-point";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";

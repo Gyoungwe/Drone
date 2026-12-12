@@ -11,7 +11,7 @@ import {
 	makePermissionGateExtensions,
 	type PermissionConfirm,
 	type PermissionModeRef,
-} from "@gyoungwe/drone-harness";
+} from "@gyoungwe/drone-harness/permissions";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
 import type { HarnessHost } from "../extensions/harness-host";

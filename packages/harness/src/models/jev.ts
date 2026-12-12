@@ -4,7 +4,7 @@ import { stripCapabilityInstructions } from "../router/route-carry.ts";
 import { scrub } from "./scrub.ts";
 import type { ModelSettings } from "./settings.ts";
 
-export { mapPool } from "@drone/shared/harness-contracts/node";
+export { mapPool } from "./map-pool.ts";
 
 /** One choice question over already-scrubbed state; undefined when the service fails, times out or is offline. */
 export type Classifier = (

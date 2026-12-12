@@ -35,7 +35,7 @@ export {
 	suggestPattern,
 	temporaryRoots,
 	validateConfig,
-} from "@gyoungwe/drone-harness";
+} from "@gyoungwe/drone-harness/permissions";
 export {
 	probePermission,
 	readPermissionAuditTail,

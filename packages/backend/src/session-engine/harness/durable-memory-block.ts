@@ -1,4 +1,4 @@
-import { redactRecall } from "@drone/shared/harness-contracts";
+import { redactRecall } from "@gyoungwe/drone-harness/contracts";
 import type { PiCoreEntry, PiCoreLocation, PiCoreSource } from "../../extensions/pi-core-library";
 import { createLogger } from "../../log";
 import { type MemoryLayer, USER_AUTHOR } from "../../memory/author";
