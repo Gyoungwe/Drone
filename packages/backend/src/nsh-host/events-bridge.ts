@@ -202,7 +202,7 @@ export function bridgeBackendEvents(
 	messageIds = new Map<string, string>(),
 ): () => void {
 	const unsubs: Array<() => void> = [];
-	subscribeSessionEvents(backend, emit, messageIds);
+	subscribeSessionEvents(backend, emit, messageIds, unsubs);
 	if (backend.sessions?.onTrustRequest)
 		unsubs.push(
 			backend.sessions.onTrustRequest((req) =>
