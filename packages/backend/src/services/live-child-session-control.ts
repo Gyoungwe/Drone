@@ -116,6 +116,8 @@ export class LiveChildSessionControl {
 		const entry = this.requireLiveChild(sessionId);
 		if (entry.parentSessionId !== parentSessionId)
 			throw new Error("Parent session does not own this child session");
+		if (this.host.registry.get(parentSessionId)?.readOnly)
+			throw new Error("Parent session is read-only");
 		return entry;
 	}
 

@@ -103,6 +103,35 @@ it("serializes child stop with writes and rejects writes queued behind the stop"
 	expect(started).toHaveLength(1);
 });
 
+it("rejects queued child writes if the registered parent becomes read-only", async () => {
+	const registry = new SessionRegistry();
+	const parentEntry: RegisteredSession = {
+		session: { sessionId: "parent-1" } as RegisteredSession["session"],
+		unsubscribe: () => undefined,
+		cwd: "/project",
+		sessionKind: "main",
+	};
+	registry.add(parentEntry);
+	registry.addLiveSubagent(makeEntry());
+	const started: Array<{ resolve: (receipt: PromptReceipt) => void }> = [];
+	const control = new LiveChildSessionControl(
+		{
+			registry,
+			requireSession: (sessionId) => registry.get(sessionId) ?? failMissingSession(),
+		},
+		async () => new Promise((resolve) => started.push({ resolve })),
+	);
+	const first = control.send("child-1", "parent-1", "before readonly", "followUp", "user");
+	await vi.waitFor(() => expect(started).toHaveLength(1));
+	const second = control.send("child-1", "parent-1", "after readonly", "followUp", "user");
+	const rejected = expect(second).rejects.toThrow("Parent session is read-only");
+	parentEntry.readOnly = true;
+	started[0]?.resolve({ kind: "agent" });
+	await first;
+	await rejected;
+	expect(started).toHaveLength(1);
+});
+
 it("enforces the three-message queue for child controls and uses followUp for parent wakeups", async () => {
 	const fixture = makeSessionControlFixture(true);
 	const sent = await Promise.all(

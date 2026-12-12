@@ -264,6 +264,28 @@ function childActions(
 	ctx: NshHostContext,
 	listMetas: () => Promise<SessionMeta[]>,
 ): Record<string, RpcHandler> {
+	async function verifyChildTarget(parent: string, childId: string) {
+		const sessions = requireSessions(ctx);
+		const [subs, metas, archivedIds] = await Promise.all([
+			sessions.listSubagentSessions(parent),
+			listMetas(),
+			sessions.listArchivedSessionIds?.() ?? [],
+		]);
+		const child = subs.find((item) => item.sessionId === childId && item.parentSessionId === parent);
+		const owner = metas.find((meta) => meta.sessionId === parent);
+		if (
+			!parent ||
+			!owner ||
+			owner.readOnly ||
+			owner.archived ||
+			archivedIds.includes(parent) ||
+			!child ||
+			child.readOnly
+		)
+			throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
+		return { owner, child };
+	}
+
 	return {
 		"sessions.getChild": async (rawChildId): Promise<SubagentHandoffSnapshot | null> => {
 			const childId = String(rawChildId ?? "");
@@ -294,14 +316,12 @@ function childActions(
 			const text = String(rawText ?? "");
 			const parent = String(rawParent ?? "");
 			const sessions = requireSessions(ctx);
-			const child = (await sessions.listSubagentSessions(parent)).find(
-				(item) => item.sessionId === childId && item.parentSessionId === parent,
-			);
-			const owner = (await listMetas()).find((meta) => meta.sessionId === parent);
-			if (!parent || !owner || owner.readOnly || !child || child.readOnly)
-				throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
-			await requireDirectory(ctx, owner.cwd);
-			await requireDirectory(ctx, child.cwd);
+			const before = await verifyChildTarget(parent, childId);
+			await requireDirectory(ctx, before.owner.cwd);
+			await requireDirectory(ctx, before.child.cwd);
+			const after = await verifyChildTarget(parent, childId);
+			if (after.owner.cwd !== before.owner.cwd) await requireDirectory(ctx, after.owner.cwd);
+			if (after.child.cwd !== before.child.cwd) await requireDirectory(ctx, after.child.cwd);
 			const streaming = sessions
 				.listActiveSessionRuntime()
 				.some((item) => item.sessionId === childId && item.streaming);

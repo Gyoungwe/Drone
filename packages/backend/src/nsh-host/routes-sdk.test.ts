@@ -95,6 +95,55 @@ it("routes a child follow-up only to a writable child of the requested parent", 
 	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
 	expect(sendSubagentMessage).toHaveBeenCalledTimes(1);
 });
+it("blocks child follow-ups when parent is archived, turns read-only mid-flight, or child workspace is unauthorized", async () => {
+	const { ctx, cwd } = await workspace();
+	const outside = await mkdtemp(join(tmpdir(), "rpc-outside-"));
+	onTestFinished(() => rm(outside, { recursive: true, force: true }));
+	const child = { sessionId: "child", parentSessionId: "parent", cwd, readOnly: false };
+	const owner: { sessionId: string; cwd: string; readOnly: boolean; archived?: boolean } = {
+		sessionId: "parent",
+		cwd,
+		readOnly: false,
+	};
+	let archivedIds: string[] = [];
+	let listCalls = 0;
+	let flipParentReadOnlyOnSecondList = false;
+	const sendSubagentMessage = vi.fn(async () => ({ assistantMessageId: "reply" }));
+	const sessions = {
+		listSubagentSessions: async () => [child],
+		listAllSessions: async () => {
+			listCalls += 1;
+			if (flipParentReadOnlyOnSecondList && listCalls >= 2) {
+				return [{ ...owner, readOnly: true }];
+			}
+			return [{ ...owner }];
+		},
+		listArchivedSessionIds: async () => archivedIds,
+		listActiveSessionRuntime: () => [],
+		sendSubagentMessage,
+	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
+	const router = createNshRouter({ ...ctx, backend: { sessions } });
+	const send = () => router.invoke("sessions.sendToChild", ["child", "核验", "parent"]);
+
+	// 1. Parent marked archived via meta or archive list
+	owner.archived = true;
+	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	owner.archived = false;
+	archivedIds = ["parent"];
+	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	archivedIds = [];
+
+	// 2. Unauthorized cross-workspace child
+	child.cwd = outside;
+	await expect(send()).rejects.toMatchObject({ code: "WORKSPACE_UNAVAILABLE" });
+	child.cwd = cwd;
+
+	// 3. TOCTOU race: parent becomes read-only after initial check
+	listCalls = 0;
+	flipParentReadOnlyOnSecondList = true;
+	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	expect(sendSubagentMessage).not.toHaveBeenCalled();
+});
 it("keeps a proposal pending when its saved body differs", async () => {
 	const { ctx, cwd } = await workspace();
 	const ref = { kind: "file", layer: "project", file: "note.md" };
