@@ -121,6 +121,7 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 				event.summary || event.needsInputReason,
 			),
 			revision: event.revision,
+			verdict: event.verdict,
 			readOnly: !event.resumable && event.lifecycleState !== "running",
 			artifactCount: event.artifacts?.length,
 			checkCount: event.checksRun?.length,

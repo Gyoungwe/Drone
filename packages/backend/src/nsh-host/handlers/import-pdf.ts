@@ -87,14 +87,24 @@ export async function previewPage(ctx: NshHostContext, record: LiteratureRecord,
 			const left = (100 * matrix[4]) / viewport.width;
 			const top = (100 * (matrix[5] - height * 0.85)) / viewport.height;
 			const text = item.str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-			return [`<span style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${text}</span>`];
+			const width = item.width / size.width;
+			return [`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${text}</span>`];
 		});
 		const html = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>
 body{position:relative;margin:0;overflow-x:hidden}img{width:100%;display:block;user-select:none;-webkit-user-select:none}
-span{position:absolute;color:transparent;white-space:pre;line-height:1}span::selection{background:#a9caff80}
+span{position:absolute;color:transparent;white-space:pre;line-height:1;transform-origin:left top}span::selection{background:#a9caff80}
 </style><img src="${image}">${spans.join("")}
-<script>document.onmouseup=()=>{const text=String(getSelection()).trim();if(text)window.nsh.postMessage(text.slice(0,4000))}</script>`;
+<script>
+function align(){
+const width=document.body.clientWidth;
+const spans=Array.from(document.querySelectorAll("span"));
+const scales=spans.map(span=>width*Number(span.dataset.width)/span.offsetWidth);
+spans.forEach((span,index)=>{if(Number.isFinite(scales[index])&&scales[index]>0)span.style.transform="scaleX("+scales[index]+")"});
+}
+window.onresize=align;align();
+document.onmouseup=()=>{const text=String(getSelection()).trim();if(text)window.nsh.postMessage(text.slice(0,4000))}
+</script>`;
 		if (Buffer.byteLength(html) > 5000000) invalid();
 		return { html, pages: doc.numPages };
 	} finally {
