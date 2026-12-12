@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import ts from "typescript";
 import { isMainModule } from "./is-main-module.mjs";
 
 /** Empty after P6 PR-A; the runtime dependency allowlist must only shrink. */
@@ -37,11 +38,77 @@ export function inspectHostDependencies(packageJson, tracked = trackedRuntimeDep
 	};
 }
 
+// Only existing root consumers may remain. Remove each path when its last import goes away.
+const harnessRoot = "@gyoungwe/drone-harness";
+const rootConsumers = new Set([
+	"extensions/harness-decision-bridge.ts",
+	"extensions/harness-decision-parser.ts",
+	"extensions/harness-model-settings.ts",
+	"extensions/harness-vault-recall.ts",
+	"extensions/harness.ts",
+	"permissions/index.ts",
+	"permissions/remote-command-policy.ts",
+	"permissions/settings.ts",
+	"project/trust-loader.ts",
+	"services/session-construction.ts",
+	"services/session-permissions.ts",
+	"services/skill-domain-resolver.ts",
+	"session-engine/extensions.ts",
+	"session-engine/harness/memory-recall.ts",
+	"session-engine/harness/memory.ts",
+	"session/harness-entry-bridge.ts",
+	"tools/subagent/runner.ts",
+]);
+
+function moduleSource(node) {
+	if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+	if (ts.isExternalModuleReference(node)) return node.expression;
+	if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) return node.argument.literal;
+	if (
+		ts.isCallExpression(node) &&
+		(node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+			(ts.isIdentifier(node.expression) && node.expression.text === "require"))
+	)
+		return node.arguments[0];
+}
+
+export function harnessViolations(file, source, remaining = new Set()) {
+	if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) return [];
+	const violations = [];
+	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+	function visit(node) {
+		const spec = moduleSource(node);
+		if (spec && (ts.isStringLiteralLike(spec) || ts.isTemplateExpression(spec))) {
+			const name = ts.isTemplateExpression(spec) ? spec.head.text : spec.text;
+			if (name === harnessRoot && rootConsumers.has(file)) remaining.delete(file);
+			else if (name === harnessRoot || name.startsWith(`${harnessRoot}/`))
+				violations.push(`${file} imports ${name}`);
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(tree);
+	return violations;
+}
+
+async function checkHarnessImports(dir) {
+	const remaining = new Set(rootConsumers);
+	const violations = [];
+	for (const file of await readdir(dir, { recursive: true })) {
+		if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+		const source = await readFile(new URL(file, dir), "utf8");
+		violations.push(...harnessViolations(file.replaceAll("\\", "/"), source, remaining));
+	}
+	for (const path of remaining) violations.push(`remove stale harness allowance: ${path}`);
+	return violations;
+}
+
 if (isMainModule(import.meta.url)) {
 	const root = new URL("../", import.meta.url);
 	const packageJson = JSON.parse(await readFile(new URL("packages/backend/package.json", root), "utf8"));
 	const result = inspectHostDependencies(packageJson);
-	if (!result.ok) {
+	const violations = await checkHarnessImports(new URL("packages/backend/src/", root));
+	if (!result.ok || violations.length) {
+		for (const message of violations) console.error(message);
 		console.error("Host domain dependency policy failed:");
 		for (const name of result.staleTrackedDependencies) console.error(`- stale tracked dependency: ${name}`);
 		for (const name of result.unexpectedRuntimeDomainDependencies)
@@ -55,7 +122,7 @@ if (isMainModule(import.meta.url)) {
 			{
 				status: "PARTIAL",
 				trackedRuntimeDependencies: result.runtimeDomainDependencies,
-				message: "This check covers only backend runtime dependencies.",
+				message: "This check covers backend runtime dependencies and harness imports.",
 			},
 			null,
 			2,

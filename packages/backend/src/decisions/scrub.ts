@@ -4,7 +4,7 @@
  * Secrets go before bodies are cut, so a kept head never holds part of a secret.
  */
 
-import { REDACTED, redactSecrets, type SecretKind, type TokenKind } from "@gyoungwe/drone-harness";
+import { REDACTED, redactSecrets, type SecretKind, type TokenKind } from "@drone/shared/harness-contracts";
 
 type BodyKind = "control" | "heredoc" | "hereString" | "longLiteral" | "longArguments";
 export type ScrubKind = BodyKind | SecretKind | TokenKind;

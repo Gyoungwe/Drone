@@ -1,6 +1,6 @@
 import type { ResourceBriefGeneration, ResourceBriefInput, ResourceBriefView } from "@drone/shared";
+import { briefsFile, createBriefService, createBriefStore } from "@drone/shared/harness-contracts/node";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { briefsFile, createBriefService, createBriefStore } from "@gyoungwe/drone-harness/briefs";
 import { getAgentDir } from "../session-engine/sdk";
 import { summaryCompleter } from "../session-engine/summary-model";
 

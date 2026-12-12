@@ -7,8 +7,7 @@ import {
 	type ContextSegmentText,
 	type ImageInput,
 } from "@drone/shared";
-import { IMAGE_FULL_TOKENS } from "@gyoungwe/drone-harness/evaporation";
-import { redactRecall } from "@gyoungwe/drone-harness/recall";
+import { IMAGE_FULL_TOKENS, redactRecall } from "@drone/shared/harness-contracts";
 import type { ContextInjections } from "./context-injections";
 import {
 	conversationSegments,

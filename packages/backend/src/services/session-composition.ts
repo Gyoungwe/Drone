@@ -1,8 +1,12 @@
 import { join } from "node:path";
 import type { ContextManagerMode, PermissionMode } from "@drone/shared";
+import {
+	readChannelWatchEnabled,
+	readContextManagerMode,
+	writeChannelWatchEnabled,
+	writeContextManagerMode,
+} from "@drone/shared/harness-contracts/node";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { readChannelWatchEnabled, writeChannelWatchEnabled } from "@gyoungwe/drone-harness/channel";
-import { readContextManagerMode, writeContextManagerMode } from "@gyoungwe/drone-harness/evaporation";
 import { type HarnessSettingsLatest, readHarnessModelSettings } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";

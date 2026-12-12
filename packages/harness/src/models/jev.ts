@@ -4,6 +4,8 @@ import { stripCapabilityInstructions } from "../router/route-carry.ts";
 import { scrub } from "./scrub.ts";
 import type { ModelSettings } from "./settings.ts";
 
+export { mapPool } from "@drone/shared/harness-contracts/node";
+
 /** One choice question over already-scrubbed state; undefined when the service fails, times out or is offline. */
 export type Classifier = (
 	state: Readonly<Record<string, string>>,
@@ -156,22 +158,4 @@ export async function classifyTurn(
 	const detail = await classifyTurnDetailed(jev, text, threshold, previousUserText);
 	if (!detail || detail.belowThreshold) return undefined;
 	return { domain: detail.domain, confidence: detail.confidence };
-}
-
-/** Runs `work` over `items` with at most `limit` in flight. */
-export async function mapPool<T, R>(
-	items: readonly T[],
-	limit: number,
-	work: (item: T) => Promise<R>,
-): Promise<R[]> {
-	const results: R[] = new Array(items.length);
-	const next = { index: 0 };
-	const lane = async () => {
-		while (next.index < items.length) {
-			const index = next.index++;
-			results[index] = await work(items[index] as T);
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
-	return results;
 }

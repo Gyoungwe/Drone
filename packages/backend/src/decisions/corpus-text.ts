@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { redactRecall } from "@gyoungwe/drone-harness/recall";
+import { redactRecall } from "@drone/shared/harness-contracts";
 import type { CorpusOutcome, CorpusTeacherJudgment } from "./corpus-schema";
 import type { DecisionValue } from "./questions";
 import { scrubCommand } from "./scrub";

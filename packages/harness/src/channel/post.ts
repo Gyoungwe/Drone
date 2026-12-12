@@ -1,7 +1,9 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-export const MESSAGES_FILE = "MESSAGES.md";
+import { MESSAGES_FILE } from "@drone/shared/harness-contracts";
+
+export { MESSAGES_FILE };
 
 export interface PostInput {
 	topic: string;
