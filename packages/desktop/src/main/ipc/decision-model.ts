@@ -62,22 +62,26 @@ export function registerDecisionModelIpc(
 		Partial<Pick<BackendServices, "decisionFeedback">> & { readonly localLaya?: LocalLayaIpcPort },
 	send?: (channel: string, payload: unknown) => void,
 ): () => void {
-	const { decisionModel, decisionFeedback, localLaya } = services;
+	const { decisionFeedback, localLaya } = services;
+	const model = () => {
+		if (!services.decisionModel) throw new Error("Install @gyoungwe/pi-fastbrain to enable task assistance");
+		return services.decisionModel;
+	};
 	const unbind = bindContract(
 		DecisionModelContract,
 		{
-			getDecisionModelSettings: () => decisionModel.getSettings(),
-			saveDecisionModelSettings: (input) => decisionModel.saveSettings(input),
-			setDecisionModelApiKey: (key) => decisionModel.setApiKey(key),
-			clearDecisionModelApiKey: () => decisionModel.clearApiKey(),
-			testDecisionModelConnection: () => decisionModel.testConnection(),
-			getDecisionCorpusStats: () => decisionModel.getCorpusStats(),
+			getDecisionModelSettings: () => model().getSettings(),
+			saveDecisionModelSettings: (input) => model().saveSettings(input),
+			setDecisionModelApiKey: (key) => model().setApiKey(key),
+			clearDecisionModelApiKey: () => model().clearApiKey(),
+			testDecisionModelConnection: () => model().testConnection(),
+			getDecisionCorpusStats: () => model().getCorpusStats(),
 			exportDecisionCorpus: async (mode) => {
 				const targetPath = await pickCorpusExportPath(mode);
 				if (!targetPath) return { canceled: true, count: 0, mode };
-				return decisionModel.exportCorpus(mode, targetPath);
+				return model().exportCorpus(mode, targetPath);
 			},
-			clearDecisionCorpus: () => decisionModel.clearCorpus(),
+			clearDecisionCorpus: () => model().clearCorpus(),
 			listPendingMemoryProposals: () => [...(decisionFeedback?.listPendingMemoryProposals() ?? [])],
 			resolveDecisionOutcome: async (input) => {
 				if (!decisionFeedback) return { recorded: false };

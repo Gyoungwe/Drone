@@ -1,5 +1,5 @@
+import { DOMAINS, isMetaConversation } from "@gyoungwe/drone-contracts";
 import type { IndexedEntry } from "./classify.ts";
-import { DOMAINS, isMetaConversation } from "./domains.ts";
 
 export interface RuleHint {
 	domains: string[];

@@ -16,7 +16,7 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/intent-journal.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/login.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/mcp-adapter-bundle-sdk.test.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/mcp-enabled-adapter-sdk.test.ts": 2,
+	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/mcp-enabled-adapter-sdk.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/mcp-service.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/model-wait-event.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/backend/test/packages-lifecycle.test.ts": 1,

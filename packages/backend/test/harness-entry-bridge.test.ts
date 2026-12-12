@@ -86,7 +86,6 @@ describe("harness host event bus channels", () => {
 	it("degrades drone:delivery-check/v1 cleanly when deps.bots is absent", () => {
 		const deps = {
 			runtime: { knowledge: {} },
-			setMcpStatus: vi.fn(),
 			traces: { recordCustom: vi.fn() },
 			onEvent: vi.fn(),
 			getModelRuntime: vi.fn(),

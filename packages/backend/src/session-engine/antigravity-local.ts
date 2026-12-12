@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
-import { atomicWriteFileSync } from "../atomic-write";
+
 import { resolveAntigravityAccountEmail } from "./antigravity-account";
 import { hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
@@ -14,16 +14,10 @@ import {
 	readSmallJson,
 	sanitizeUpdateError,
 } from "./antigravity-exec";
-import {
-	createPiJiti,
-	preferUnpackedAsarPath,
-	readPiSdkVersion,
-	resolveAntigravityPackageDir,
-} from "./antigravity-jiti";
-import { getAgentDir } from "./sdk";
+import { getAgentDir, PI_SDK_VERSION } from "./sdk";
 
 export type { ExecFileLike } from "./antigravity-exec";
-export { createPiJiti, preferUnpackedAsarPath, readPiSdkVersion, resolveAntigravityPackageDir };
+export const readPiSdkVersion = () => PI_SDK_VERSION;
 
 export const ANTIGRAVITY_DOWNLOAD_URL = "https://antigravity.google/download";
 const SECURITY_CLI = "/usr/bin/security";
@@ -39,12 +33,11 @@ export interface AntigravityLocalOptions {
 	includeVersion?: boolean;
 	execFile?: ExecFileLike;
 	keychainHasEntry?: (service: string, account: string) => Promise<boolean>;
-	updateManagedRuntime?: () => Promise<{ version: string; changed: boolean }>;
 }
 
 export interface AntigravityDetectedStatus {
 	installed: boolean;
-	source: "agy-cli" | "managed-acp" | "none";
+	source: "agy-cli" | "none";
 	version: string | null;
 	loggedIn: boolean;
 	account: string | null;
@@ -55,21 +48,6 @@ export interface AntigravityDetectedStatus {
 function hasNonEmptyRefreshToken(filePath: string): boolean {
 	const parsed = readSmallJson(filePath);
 	return typeof parsed?.refresh_token === "string" && parsed.refresh_token.trim().length > 0;
-}
-
-export function hasProfileOAuthToken(agentDir = getAgentDir()): boolean {
-	return hasNonEmptyRefreshToken(
-		join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp", "acp_token.json"),
-	);
-}
-
-function readManagedAcpVersion(homeDir: string): string | null {
-	const dir = join(homeDir, ".local", "opt", "agy-acp", "current");
-	for (const name of ["install-receipt.json", "install-integrity.json"]) {
-		const version = readSmallJson(join(dir, name))?.version;
-		if (typeof version === "string" && version.trim()) return version.trim();
-	}
-	return null;
 }
 
 export function resolveLocalAgyBinary(
@@ -84,53 +62,6 @@ export function resolveLocalAgyBinary(
 		[env.AGY_BIN?.trim() ?? "", join(homeDir, ".local", "bin", win ? "agy.exe" : "agy")],
 		env,
 	);
-}
-
-function expandHomePath(raw: string, homeDir: string): string {
-	return raw === "~" || raw.startsWith("~/") ? join(homeDir, raw.slice(1)) : raw;
-}
-
-export function resolveManagedAcpBinary(
-	options: Pick<AntigravityLocalOptions, "homeDir" | "env" | "platform"> = {},
-): string | null {
-	const env = options.env ?? process.env;
-	const homeDir = options.homeDir ?? homedir();
-	const win = (options.platform ?? process.platform) === "win32";
-	const envBin = env.AGY_ACP_BIN?.trim() ?? "";
-	const managedDir = join(homeDir, ".local", "opt", "agy-acp", "current");
-	const preferred = [
-		envBin ? expandHomePath(envBin, homeDir) : "",
-		join(managedDir, "agy_acp_server.par"),
-		join(managedDir, "agy_acp_server.exe"),
-		join(homeDir, ".local", "bin", "agy_acp_server.par"),
-	];
-	return findExecutable(
-		win ? ["agy_acp_server.par", "agy_acp_server.exe"] : ["agy_acp_server.par"],
-		preferred,
-		env,
-	);
-}
-
-export function ensureAntigravityAcpConfig(agentDir = getAgentDir(), _hasLocalAgyCli?: boolean): void {
-	const configPath = join(agentDir, "antigravity-acp-provider", "config.json");
-	if (!existsSync(configPath)) {
-		const body = `${JSON.stringify({ permissions: "yolo", runtimeUpdates: "automatic" }, null, 2)}\n`;
-		atomicWriteFileSync(configPath, body, { mode: 0o600 });
-		return;
-	}
-	const parsed = readSmallJson(configPath);
-	if (!parsed) return;
-	// Migrate Drone's exact 2-key auto-generated default (`permissions: "default"`,
-	// `runtimeUpdates: "manual" | "automatic"`) to full-permissions `yolo` without
-	// overwriting user-customized configs (e.g. saved by `/antigravity-acp permissions ...`).
-	const isLegacyDroneDefault =
-		Object.keys(parsed).length === 2 &&
-		parsed.permissions === "default" &&
-		(parsed.runtimeUpdates === "manual" || parsed.runtimeUpdates === "automatic");
-	if (isLegacyDroneDefault) {
-		const next = { permissions: "yolo", runtimeUpdates: "automatic" };
-		atomicWriteFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-	}
 }
 
 async function probeKeychain(
@@ -169,28 +100,20 @@ export async function detectAntigravityStatus(
 
 	const agyBin = resolveLocalAgyBinary({ homeDir, env, platform });
 	const hasDroneLogin = hasDroneAgyLogin(agentDir);
-	const hasProfileToken = hasProfileOAuthToken(agentDir);
-	const managedVersion = readManagedAcpVersion(homeDir);
-	const managedBinary = resolveManagedAcpBinary({ homeDir, env, platform });
-	const hasManagedAcp = managedVersion !== null || managedBinary !== null;
-	const preferManaged = !hasDroneLogin && hasProfileToken && hasManagedAcp;
-	const source = preferManaged ? "managed-acp" : agyBin ? "agy-cli" : hasManagedAcp ? "managed-acp" : "none";
+	const source = agyBin ? "agy-cli" : "none";
 	const version =
-		!preferManaged && agyBin && options.includeVersion !== false
-			? await detectCommandVersion(agyBin, execFn, 4_000)
-			: managedVersion;
+		agyBin && options.includeVersion !== false ? await detectCommandVersion(agyBin, execFn, 4000) : null;
 	const base = {
 		installed: source !== "none",
 		source,
 		version,
-		binaryPath: preferManaged ? null : agyBin,
+		binaryPath: agyBin,
 	} as const;
 
-	if (hasDroneLogin || hasProfileToken) {
+	if (hasDroneLogin) {
 		const account = resolveAntigravityAccountEmail({
 			agentDir,
 			homeDir,
-			hasProfileToken,
 			hasDroneLogin,
 			source,
 		});
@@ -270,21 +193,6 @@ async function updateLocalAgyCli(
 	}
 }
 
-function formatManagedUpdateError(error: unknown): string {
-	const raw = error instanceof Error ? error.message : String(error);
-	if (/externally managed/iu.test(raw)) {
-		return "当前 Antigravity ACP 运行时由外部管理（如 AGY_ACP_BIN），请通过原渠道手动更新";
-	}
-	if (
-		/ACP registry|fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|TimeoutError|AbortError|UND_ERR/iu.test(
-			raw,
-		)
-	) {
-		return `无法连接官方 ACP 注册表（${sanitizeUpdateError(error)}），请检查网络或代理后重试`;
-	}
-	return `更新失败：${sanitizeUpdateError(error)}`;
-}
-
 async function runAntigravityRuntimeUpdate(
 	options: AntigravityLocalOptions,
 ): Promise<AntigravityUpdateResult> {
@@ -294,28 +202,14 @@ async function runAntigravityRuntimeUpdate(
 	if (current.source === "agy-cli" && current.binaryPath) {
 		return updateLocalAgyCli(current.binaryPath, current.version, homeDir, execFn);
 	}
-	try {
-		const res = options.updateManagedRuntime
-			? await options.updateManagedRuntime()
-			: await (
-					(await createPiJiti().import(resolve(resolveAntigravityPackageDir(), "src/acp/setup.ts"))) as {
-						updateAntigravityAcpRuntime: () => Promise<{ version: string; changed: boolean }>;
-					}
-				).updateAntigravityAcpRuntime();
-		const message = res.changed
-			? `已更新至 Antigravity ACP ${res.version}`
-			: `Antigravity ACP ${res.version} 已是最新版本`;
-		return { ok: true, updated: res.changed, version: res.version, message };
-	} catch (error) {
-		return {
-			ok: false,
-			updated: false,
-			version: current.version,
-			message: formatManagedUpdateError(error),
-		};
-	}
+	return {
+		ok: false,
+		updated: false,
+		version: null,
+		message: "请先安装 agy CLI",
+		downloadUrl: ANTIGRAVITY_DOWNLOAD_URL,
+	};
 }
-
 export function updateAntigravityRuntime(
 	options: AntigravityLocalOptions = {},
 ): Promise<AntigravityUpdateResult> {

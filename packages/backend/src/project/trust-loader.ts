@@ -1,16 +1,15 @@
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
-import {
-	type PermissionConfirm,
-	type PermissionModeRef,
-	placeFinalPermissionCheckLast,
-} from "@gyoungwe/drone-harness";
+import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
 	bundledSkillPaths,
+	harnessPackage,
+	isReadonlyEntry,
 } from "../extensions/bundled";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
+import { placeFinalPermissionCheckLast } from "../permissions/host-gate";
 import { replyLanguagePrompt } from "../reply-language";
 import type { AskGate } from "../session/ask-gate";
 import { bundledWinsOptions } from "../session-engine/package-allowlist";
@@ -42,6 +41,7 @@ type DesktopIntegration = NonNullable<
 >;
 /** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案等）。 */
 type TrustLoadOptions = {
+	loadHarness?: boolean;
 	askTrust?: boolean;
 	gate?: PermissionGate;
 	askGate?: AskGate;
@@ -154,8 +154,15 @@ export class ProjectResourceLoader {
 			SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
 		);
 		const bundled = this.deps.bundledExtensions?.() ?? [];
-		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
-		const appSkillPaths = (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [];
+		const desktop: { additionalExtensionPaths?: string[]; additionalSkillPaths?: string[] } =
+			desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
+		const extra = options?.loadHarness ? harnessPackage(bundled) : undefined;
+		if (extra)
+			desktop.additionalExtensionPaths = [
+				...(desktop.additionalExtensionPaths ?? []),
+				...extra.entries.filter((entry) => !isReadonlyEntry(entry)),
+			];
+		const appSkillPaths = desktop.additionalSkillPaths ?? [];
 		const eventBus = this.deps.createEventBus?.(cwd, {
 			gate: options?.gate,
 			askGate: options?.askGate,
@@ -164,35 +171,15 @@ export class ProjectResourceLoader {
 		});
 		const bundledWins = bundledWinsOptions(
 			{ cwd, agentDir, settingsManager },
-			{ skillDirs: bundledSkillPaths(bundled), roots: bundled.map((pkg) => pkg.root) },
+			{
+				skillDirs: bundledSkillPaths(bundled),
+				roots: [...bundled.map((pkg) => pkg.root), ...(extra ? [extra.root] : [])],
+			},
 			{
 				...desktop,
 				...(options?.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
 			},
 		);
-		const getDynamicSkillPaths = this.deps.desktopIntegration?.getAdditionalSkillPaths;
-		const withDynamicSkills = getDynamicSkillPaths
-			? (result: LoadSkillsResult): LoadSkillsResult => {
-					const base = bundledWins.skillsOverride(result);
-					const dynamicPaths = getDynamicSkillPaths().filter(Boolean);
-					if (dynamicPaths.length === 0) return base;
-					const extra = loadSkills({
-						cwd,
-						agentDir,
-						skillPaths: dynamicPaths,
-						includeDefaults: false,
-					});
-					const seen = new Set(base.skills.map((skill) => skill.name));
-					return {
-						skills: [...base.skills, ...extra.skills.filter((skill) => !seen.has(skill.name))],
-						diagnostics: [...base.diagnostics, ...extra.diagnostics],
-					};
-				}
-			: bundledWins.skillsOverride;
-		const extraSkillsOverride = options?.skillsOverride;
-		const composedSkillsOverride = extraSkillsOverride
-			? (result: LoadSkillsResult) => extraSkillsOverride(withDynamicSkills(result))
-			: withDynamicSkills;
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
@@ -200,7 +187,7 @@ export class ProjectResourceLoader {
 			...(eventBus ? { eventBus } : {}),
 			...desktop,
 			...bundledWins,
-			skillsOverride: composedSkillsOverride,
+			skillsOverride: this.composeSkills(cwd, agentDir, bundledWins.skillsOverride, options?.skillsOverride),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
 			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],
@@ -214,6 +201,26 @@ export class ProjectResourceLoader {
 		return { settingsManager, resourceLoader, ...(eventBus ? { eventBus } : {}) };
 	}
 
+	private composeSkills(
+		cwd: string,
+		agentDir: string,
+		applyBundled: (result: LoadSkillsResult) => LoadSkillsResult,
+		applyExtra: TrustLoadOptions["skillsOverride"],
+	) {
+		const getPaths = this.deps.desktopIntegration?.getAdditionalSkillPaths;
+		return (result: LoadSkillsResult) => {
+			const base = applyBundled(result);
+			const skillPaths = getPaths?.().filter(Boolean) ?? [];
+			if (!skillPaths.length) return applyExtra ? applyExtra(base) : base;
+			const extra = loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false });
+			const seen = new Set(base.skills.map((skill) => skill.name));
+			const merged = {
+				skills: [...base.skills, ...extra.skills.filter((skill) => !seen.has(skill.name))],
+				diagnostics: [...base.diagnostics, ...extra.diagnostics],
+			};
+			return applyExtra ? applyExtra(merged) : merged;
+		};
+	}
 	/** 解析项目信任后重载资源（关闭信任检查时直接视为受信任） */
 	private async reloadWithTrust(
 		cwd: string,

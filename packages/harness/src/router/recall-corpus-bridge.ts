@@ -8,7 +8,7 @@ import {
 	type TurnRecallTrace,
 } from "./recall-types.ts";
 
-export const DECISION_CORPUS_CHANNEL = "drone:harness/decision-corpus/v1";
+export const DECISION_CORPUS_CHANNEL = "pi-fastbrain:corpus/v1";
 
 export type CorpusDecisionQuestion =
 	| "recall-gate.v1"

@@ -1,4 +1,3 @@
-import type { McpStatus } from "@drone/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { LAB_TOOLS_SSH_HOSTS_TOPIC } from "../src/extensions/host-bus-handlers";
 import type { SessionRegistry } from "../src/session/registry";
@@ -22,37 +21,6 @@ function make(options: ConstructorParameters<typeof SessionService>[0] = {}) {
 }
 
 describe("MCP host wiring", () => {
-	it("publishes runtime status to onMcpStatus subscribers, normalized for the IPC schema", () => {
-		const backend = make();
-		const seen: Array<{ cwd: string; status: McpStatus }> = [];
-		backend.onMcpStatus((cwd, status) => seen.push({ cwd, status }));
-		// Raw pi-mcp-adapter payload: extra fields and a "blocked" project server.
-		backend.setMcpStatus("/projects/a", {
-			version: 1,
-			servers: [
-				{
-					name: "pw",
-					status: "connected",
-					listenState: "idle",
-					toolCount: 21,
-					directToolCount: 0,
-					disabled: false,
-				},
-				{ name: "repo", status: "blocked", toolCount: 0, disabled: false, blockedReason: "project server" },
-			],
-			totalTools: 21,
-			totalResources: 0,
-			connectedCount: 1,
-			disabledCount: 0,
-			extra: true,
-		} as unknown as McpStatus);
-		expect(seen).toHaveLength(1);
-		expect(seen[0]?.status.runtime).toBe("running");
-		expect(seen[0]?.status.servers.map((server) => server.status)).toEqual(["connected", "blocked"]);
-		expect(backend.mcp.getStatus("/projects/a").totalTools).toBe(21);
-		expect("extra" in (seen[0]?.status ?? {})).toBe(false);
-	});
-
 	it("reloads every idle session after a user-level MCP change", async () => {
 		const backend = make();
 		const internal = backend as unknown as {

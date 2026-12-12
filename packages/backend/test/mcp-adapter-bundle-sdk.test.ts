@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { MCP_RUNTIME_KIND, McpContract, type McpStatus, normalizeMcpStatus } from "@drone/shared";
+import { MCP_RUNTIME_KIND } from "@drone/shared";
 import {
 	createAgentSession,
 	createToolSearchExtension,
@@ -9,13 +9,12 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { Check } from "typebox/value";
 import { expect, it, vi } from "vitest";
-import { createNativeMcpExtension, MCP_STATUS_EVENT } from "../src/mcp/native-extension";
+import { builtinMcp } from "../src/session-engine/mcp-config";
 
 const FIXTURE = resolve(__dirname, "fixtures/mcp/echo-server.mjs");
 
-it("Pi 1.7 native MCP loads in an SDK session, connects a stdio server and reports status", async () => {
+it("Pi 1.9 native MCP loads in an SDK session, connects a stdio server and reports status", async () => {
 	expect(MCP_RUNTIME_KIND).toBe("pi-native");
 	await mkdir("/tmp/T778", { recursive: true });
 	const root = await realpath(await mkdtemp(join("/tmp/T778", "drone-mcp-native-sdk-")));
@@ -37,21 +36,19 @@ it("Pi 1.7 native MCP loads in an SDK session, connects a stdio server and repor
 				mcpServers: { echo: { command: process.execPath, args: [FIXTURE], exposure: "direct" } },
 			}),
 		);
-		const statuses: McpStatus[] = [];
-		const settingsManager = SettingsManager.create(cwd, agentDir);
+		await mkdir(join(cwd, ".pi"), { recursive: true });
+		await writeFile(
+			join(cwd, ".pi", "mcp.json"),
+			JSON.stringify({
+				mcpServers: { untrusted: { command: process.execPath, args: [FIXTURE] } },
+			}),
+		);
+		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
 			settingsManager,
-			extensionFactories: [
-				createToolSearchExtension(),
-				createNativeMcpExtension({ agentDir }),
-				(pi) => {
-					pi.events.on(MCP_STATUS_EVENT, (payload: unknown) => {
-						statuses.push(payload as McpStatus);
-					});
-				},
-			],
+			extensionFactories: [createToolSearchExtension(), builtinMcp],
 		});
 		await resourceLoader.reload();
 		expect(resourceLoader.getExtensions().errors).toEqual([]);
@@ -70,18 +67,14 @@ it("Pi 1.7 native MCP loads in an SDK session, connects a stdio server and repor
 			modelRuntime: runtime,
 			sessionManager: SessionManager.inMemory(cwd),
 		}));
-		await session.bindExtensions({});
-		const deadline = Date.now() + 20_000;
-		while (Date.now() < deadline && !statuses.some((s) => s.totalTools > 0)) {
-			await new Promise((r) => setTimeout(r, 100));
-		}
-		const seen = statuses.find((s) => s.servers.some((x) => x.name === "echo" && x.toolCount === 1));
-		expect(seen?.servers.find((x) => x.name === "echo")?.status, JSON.stringify(statuses.at(-1))).toBe(
-			"connected",
-		);
-		const normalized = normalizeMcpStatus(statuses.at(-1));
-		expect(Check(McpContract.methods.getStatus.result, normalized)).toBe(true);
-		expect(normalized?.runtime).toBe("running");
+		const notify = vi.fn();
+		const setStatus = vi.fn();
+		await session.bindExtensions({ mode: "rpc", uiContext: { notify, setStatus } });
+		await session.prompt("/mcp");
+		expect(setStatus).toHaveBeenCalledWith("mcp", "MCP 1/1");
+		expect(session.getAllTools().some((tool) => tool.name.startsWith("mcp__untrusted__"))).toBe(false);
+		expect(notify).toHaveBeenCalledWith(expect.stringContaining("connected"), "info");
+		expect(resourceLoader.getExtensions().extensions.some((ext) => ext.path === "builtin:mcp")).toBe(true);
 		const tool = session.agent.state.tools.find((candidate) => candidate.name === "mcp__echo__echo");
 		const result = await tool?.execute("call-1", { text: "hi" });
 		expect(JSON.stringify(result?.content)).toContain("echo:hi");

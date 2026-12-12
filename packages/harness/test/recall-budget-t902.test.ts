@@ -8,9 +8,9 @@ import {
 	LOCAL_RECALL_TIMEOUT_MS,
 	PRE_TURN_RECALL_BUDGET_MS,
 	PRE_TURN_RECALL_MIN_STEP_MS,
-	RECALL_CANDIDATES_CHANNEL,
 	type RecallCandidatesRequest,
 	runPreTurnRecall,
+	VAULT_CANDIDATES_CHANNEL,
 } from "../src/router/recall-hooks.ts";
 import { createRouterState, refreshIndex } from "../src/router/router.ts";
 
@@ -48,7 +48,7 @@ it("enforces LOCAL_RECALL_TIMEOUT_MS = 2500 and skips rerank when remaining budg
 	expect(PRE_TURN_RECALL_MIN_STEP_MS).toBe(400);
 
 	const pi = makeFakePi();
-	pi.events.on(RECALL_CANDIDATES_CHANNEL, (payload) => {
+	pi.events.on(VAULT_CANDIDATES_CHANNEL, (payload) => {
 		const req = payload as RecallCandidatesRequest;
 		req.setHasVault?.(true);
 		if (req.needVault) {

@@ -7,9 +7,7 @@ import {
 	type ContextSegmentText,
 	type ImageInput,
 } from "@drone/shared";
-import { IMAGE_FULL_TOKENS } from "@gyoungwe/drone-harness/evaporation";
-import { redactRecall } from "@gyoungwe/drone-harness/recall";
-import type { ContextInjections } from "./context-injections";
+import { IMAGE_FULL_TOKENS, redactRecall } from "@gyoungwe/drone-contracts";
 import {
 	conversationSegments,
 	estimateSegmentTokens,
@@ -118,8 +116,6 @@ export class ContextBreakdownReader {
 	private readonly fixed = new WeakMap<object, MeasuredSegment[]>();
 	private readonly measured = new WeakMap<object, Measure>();
 
-	constructor(private readonly injections: ContextInjections) {}
-
 	breakdown(session: BreakdownSession): ContextBreakdown {
 		const trusted = session.settingsManager.isProjectTrusted();
 		let fixed = this.fixed.get(session);
@@ -154,7 +150,6 @@ export class ContextBreakdownReader {
 			messages: session.messages,
 			systemPrompt: session.systemPrompt,
 			tools: session.getAllTools().filter((tool) => active.has(tool.name)),
-			memory: this.injections.memoryBlock(session.sessionManager),
 		};
 	}
 

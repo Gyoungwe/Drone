@@ -1,4 +1,4 @@
-import { DOMAIN_IDS, OTHER_DOMAIN } from "./domains.ts";
+import { DOMAIN_IDS, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
 
 const ROUTE_HINT = "drone-route-hint";
 const EXPANDED_ENTRY = "drone-capability-expanded";

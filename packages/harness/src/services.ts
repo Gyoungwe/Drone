@@ -1,0 +1,57 @@
+import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import {
+	BRIEFS,
+	type BriefQuery,
+	type ServiceRequest,
+	SUMMARIZE,
+	singleReply,
+} from "@gyoungwe/drone-contracts";
+import {
+	CONFIRM_PERMISSION,
+	EVALUATE_PERMISSION,
+	type EvaluatePermission,
+} from "@gyoungwe/drone-contracts/permissions";
+import { type BriefInput, briefsFile, createBriefService, createBriefStore } from "./briefs/index.ts";
+import { evaluatePermissionCall } from "./permissions/evaluate.ts";
+import { createGateEvalOptions } from "./permissions/extension.ts";
+
+/** Explicit entry on an isolated Pi bus, never registered on a normal session bus. */
+export default function services(pi: ExtensionAPI) {
+	const bus = pi.events;
+	async function ask<T>(topic: string, data: unknown) {
+		const replies: Promise<unknown>[] = [];
+		bus.emit(topic, { data, reply: (result: Promise<unknown>) => replies.push(result) });
+		return singleReply<T>(topic, replies);
+	}
+	function respond<T>(topic: string, handle: (q: T) => unknown) {
+		bus.on(topic, (raw) => {
+			const { reply, data } = raw as ServiceRequest<T>;
+			reply(Promise.resolve().then(() => handle(data)));
+		});
+	}
+	let briefs: ReturnType<typeof createBriefService> | undefined;
+	respond(BRIEFS, (q: BriefQuery<BriefInput>) => {
+		briefs ??= createBriefService({
+			store: createBriefStore(briefsFile(q.agentDir)),
+			complete: (...args) => ask<string | null>(SUMMARIZE, args),
+		});
+		return q.op === "set" ? briefs.set(q.key, q.zh) : briefs[q.op](q.items);
+	});
+	let gate: ReturnType<typeof createGateEvalOptions> | undefined;
+	respond(EVALUATE_PERMISSION, (q: EvaluatePermission<ToolCallEvent, ExtensionContext>) => {
+		const { projectRoot, mode, manualProjectEdits, irreversibleMode } = q;
+
+		gate ??= createGateEvalOptions(
+			q.agentDir,
+			() => projectRoot,
+			{ mode, manualProjectEdits, irreversibleMode },
+			q.interactive ? (...args) => ask<boolean>(CONFIRM_PERMISSION, args) : undefined,
+		);
+		return evaluatePermissionCall(q.event, q.ctx, {
+			...gate,
+			getMode: () => mode,
+			manualProjectEdits: () => manualProjectEdits,
+			irreversibleMode: () => irreversibleMode,
+		});
+	});
+}

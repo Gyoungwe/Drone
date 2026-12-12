@@ -49,7 +49,7 @@ const config: UserConfig = {
 				exclude: [
 					"@drone/backend",
 					"@drone/shared",
-					"@gyoungwe/drone-harness",
+					"@gyoungwe/drone-contracts",
 					"ws",
 					"@block65/webcrypto-web-push",
 				],
@@ -71,10 +71,6 @@ const config: UserConfig = {
 				"@drone/shared/causality": resolve(__dirname, "../shared/src/causality.ts"),
 				"@drone/shared/stable-json": resolve(__dirname, "../shared/src/stable-json.ts"),
 				"@drone/shared": resolve(__dirname, "../shared/src/index.ts"),
-				"@gyoungwe/drone-harness/research-skills": resolve(
-					__dirname,
-					"../harness/src/research-skills/index.ts",
-				),
 			},
 		},
 	},

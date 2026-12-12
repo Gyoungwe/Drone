@@ -1,17 +1,12 @@
 import {
 	type DroneRuntime,
 	type HarnessUnit,
-	type McpStatus,
 	type PermissionMode,
 	resolveHarnessUnits,
 	type SessionEvent,
 } from "@drone/shared";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import {
-	makePermissionGateExtensions,
-	type PermissionConfirm,
-	type PermissionModeRef,
-} from "@gyoungwe/drone-harness";
+import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
 import type { HarnessHost } from "../extensions/harness-host";
@@ -27,23 +22,15 @@ import {
 } from "../extensions/host-bus-handlers";
 import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
-import { MCP_STATUS_EVENT } from "../mcp/native-extension";
-import type { MemoryStore } from "../memory/store";
 import type { PermissionGate } from "../permissions/gate";
-import { createProjectSpaceContextExtension } from "../project/project-space-prompt";
-import { canonicalProjectId } from "../project-id";
+import { makePermissionGateExtensions } from "../permissions/host-gate";
 import type { AskGate } from "../session/ask-gate";
-import type { ContextInjections } from "../session/context-injections";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
-import { disableThinkingOptions } from "../settings/provider-probe-error";
 import {
 	ChildPermissionContextRegistry,
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
-import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
-import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
-import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import {
 	createEventBus,
 	type EventBus,
@@ -52,7 +39,6 @@ import {
 	type ModelRuntime,
 	type ToolDefinition,
 } from "./sdk";
-import { summaryModel } from "./summary-model";
 
 const log = createLogger("session-harness");
 const warnedHarnessUnits = new Set<string>();
@@ -64,7 +50,6 @@ function resolveSessionHarnessUnits(deps: SessionExtensionDependencies) {
 		for (const name of unknown) warnedHarnessUnits.add(name);
 		log.warn("ignored unknown harness units", { units: unknown });
 	}
-	return resolved.units;
 }
 
 type LiveChildControl = {
@@ -107,16 +92,12 @@ export interface SessionExtensionDependencies {
 	registry?: SessionRegistry;
 	bots?: BotHostRuntime;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
-	getSummaryModel?: () => Promise<string | undefined>;
 	harnessModelSettings?: () => Promise<HostModelSettings>;
 	harnessSettingsLatest?: HarnessSettingsLatest;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
-	setMcpStatus: (cwd: string, status: McpStatus) => void;
 	listSshHosts?: () => Promise<SshHostEntry[]>;
-	memory?: MemoryStore;
-	contextInjections?: ContextInjections;
 	parentMode?: (parentSessionId: string) => PermissionMode;
 	parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
 	projectTrusted?: (cwd: string) => boolean;
@@ -157,10 +138,6 @@ export function createHostEventBus(
 		return bridge?.modeRef?.current ?? deps.parentMode?.(boundSessionId) ?? "default";
 	};
 	const childContext = (sessionId: string | undefined) => childContexts.get(sessionId);
-	const forwardMcpStatus = (payload: unknown) => {
-		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
-	};
-	bus.on(MCP_STATUS_EVENT, forwardMcpStatus);
 	if (deps.bots) {
 		attachPiBotsHostListeners(bus, {
 			bots: deps.bots,
@@ -215,34 +192,6 @@ export function createHostEventBus(
 	return bus;
 }
 
-function createMemorySummarizer(
-	deps: SessionExtensionDependencies,
-	preferencesLoaded: Promise<string | undefined> | undefined,
-) {
-	return async (transcript: string, model: unknown): Promise<string> => {
-		if (!model) return "";
-		await preferencesLoaded;
-		const runtime = await deps.getModelRuntime();
-		const targetModel =
-			(await summaryModel(runtime, deps.getSummaryModel)) ??
-			(model as Parameters<ModelRuntime["completeSimple"]>[0]);
-		const response = await runtime.completeSimple(
-			targetModel,
-			{
-				systemPrompt: SUMMARY_SYSTEM_PROMPT,
-				messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
-			},
-			{ maxTokens: 500, maxRetries: 1, ...disableThinkingOptions(targetModel) },
-		);
-		if (response.stopReason === "error" || response.stopReason === "aborted") return "";
-		return (response.content as Array<{ type: string; text?: string }>)
-			.filter((part) => part.type === "text")
-			.map((part) => part.text ?? "")
-			.join("\n")
-			.trim();
-	};
-}
-
 /** Build the inline extensions attached to a project session. */
 export function buildSessionExtensionFactories(
 	deps: SessionExtensionDependencies,
@@ -250,59 +199,19 @@ export function buildSessionExtensionFactories(
 	confirm: PermissionConfirm | undefined,
 	modeRef?: PermissionModeRef,
 ): InlineExtension[] {
-	const harness = resolveSessionHarnessUnits(deps);
-	const factories: InlineExtension[] = [
-		createAntigravityAcpExtensionFactory({ getPermissionMode: () => modeRef?.current ?? "default" }),
-		createProjectSpaceContextExtension(cwd, {
-			isTrusted: (root) => deps.projectTrusted?.(root) ?? false,
-		}),
-	];
+	resolveSessionHarnessUnits(deps);
+	const factories: InlineExtension[] = [];
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {
 					projectRoot: cwd,
+					bundled: deps.extensionHarness?.bundled(),
 					confirm,
 					getMode: () => modeRef?.current ?? "default",
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);
-	if (harness.recall && deps.memory) {
-		const preferencesLoaded = deps.getSummaryModel?.();
-		const piCore = deps.extensionHarness?.piCore;
-		const mainLayers = deps.bots
-			? async (): Promise<readonly ("project" | "global")[]> => {
-					try {
-						const roster = await deps.bots?.readRoster({
-							cwd,
-							projectTrusted: deps.projectTrusted?.(cwd) ?? true,
-						});
-						const main = roster?.find((entry) => entry.id === "main");
-						if (!main?.memoryAccess) return ["project", "global"];
-						const allowed: Array<"project" | "global"> = [];
-						if (main.memoryAccess.project !== "off") allowed.push("project");
-						if (main.memoryAccess.global !== "off") allowed.push("global");
-						return allowed;
-					} catch {
-						return ["project", "global"];
-					}
-				}
-			: undefined;
-		factories.push(
-			makeMemoryExtension({
-				store: deps.memory,
-				projectId: canonicalProjectId(cwd),
-				...(mainLayers ? { layers: mainLayers } : {}),
-				...(piCore
-					? {
-							durableMemory: (allowedLayers) =>
-								loadDurableMemoryBlock({ piCore, cwd, allowedLayers, botId: "main" }),
-						}
-					: {}),
-				summarize: createMemorySummarizer(deps, preferencesLoaded),
-			}),
-		);
-	}
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }

@@ -6,7 +6,7 @@
  * - tool names: a backticked call (`name(` …) or a backticked snake_case word whose first segment is the family
  *   of a known tool (`research_…`, `knowledge_…`) must name a registered tool;
  * - domain ids: frontmatter `domain:`, ids inside `capability_load(…)` and the first column of a `domains.md`
- *   table must be ids from the harness domain table (packages/harness/src/router/domains.ts);
+ *   table must be ids from the harness domain table (packages/contracts/src/router/domains.ts);
  * - relative links: `[text](path)` must resolve to an existing file.
  * Frontmatter `pin:` must be `true` or `false`.
  *
@@ -27,7 +27,7 @@ import process from "node:process";
 import { isMainModule } from "./is-main-module.mjs";
 import { REPO_ROOT as ROOT } from "./lib/script-utils.mjs";
 
-export const DOMAINS_FILE = join(ROOT, "packages/harness/src/router/domains.ts");
+export const DOMAINS_FILE = join(ROOT, "packages/contracts/src/router/domains.ts");
 /** Host-owned skills. Vendored extension skills are release copies: the extension repository checks them. */
 const DEFAULT_SKILL_ROOTS = ["packages/desktop/resources/skills", "packages/harness/skills"];
 const DEFAULT_TOOL_ROOTS = ["packages", "packages/desktop/extension-packages/node_modules/@gyoungwe"];

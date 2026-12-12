@@ -1,0 +1,201 @@
+import type { BackendServices } from "../create-backend";
+import type { ProjectSpaceService } from "../project/project-space";
+
+import type {
+	AskRequest,
+	ConnectionState,
+	InsectId,
+	MobileAccessMode,
+	PermissionDecision,
+	PermissionRequest,
+} from "./client-types";
+
+export * from "./client-types";
+export interface StatusBarItem {
+	readonly id: string;
+	readonly align: "left" | "right";
+	readonly label: string;
+	readonly detail?: string;
+	readonly tone?: "neutral" | "ok" | "working" | "warn" | "err";
+}
+
+export interface AccountQuotaSnapshot {
+	accountName: string;
+	fiveHourRemainingPct: number;
+	sevenDayRemainingPct: number;
+}
+
+export interface MemoryItem {
+	id: string;
+	scope: "project" | "global";
+	title: string;
+	content: string;
+	projectCwd?: string;
+	updatedAt: number;
+}
+
+export interface MemoryProposal {
+	id: string;
+	sourcePath: string;
+	sourceSessionTitle?: string;
+	title: string;
+	summary: string;
+	suggestedScope: "project" | "global";
+	status: "pending" | "accepted" | "dismissed";
+}
+
+export interface ResolveProposalOptions {
+	readonly projectCwd?: string;
+	readonly editedTitle?: string;
+	readonly editedContent?: string;
+}
+
+export interface BuiltinExtensionInfo {
+	source: string;
+	id: string;
+	name: string;
+	version: string;
+	description: string;
+	enabled: boolean;
+}
+
+export interface LocalExtensionEntry {
+	source: string;
+	id: string;
+	path: string;
+	label: string;
+	enabled: boolean;
+	loadedAt: number;
+}
+
+export interface ComputeHost {
+	id: string;
+	label: string;
+	address: string;
+	scheduler: "slurm" | "ssh";
+	online: boolean;
+	cpuUsage: number;
+	memUsage: number;
+}
+
+export interface ComputeJob {
+	id: string;
+	hostId: string;
+	name: string;
+	state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+	progress: number;
+	elapsed: string;
+	command?: string;
+	logSnippet?: string;
+}
+
+export interface ScheduleEntry {
+	id: string;
+	botId: InsectId;
+	title: string;
+	rhythm: string;
+	enabled: boolean;
+	nextRunAt: string;
+	lastOutcome?: "pass" | "issue" | "blocked";
+}
+
+export interface ModelInfo {
+	providerName: string;
+	provider: string;
+	id: string;
+	label: string;
+	contextWindow: number;
+	enabled?: boolean;
+	supportsVision?: boolean;
+}
+
+export interface ProviderAuthInfo {
+	readonly provider: string;
+	readonly label: string;
+	readonly authKind: "oauth" | "api-key";
+	readonly connected: boolean;
+	readonly accountHint?: string;
+}
+
+export interface SkillCatalogEntry {
+	readonly id: string;
+	readonly repo: string;
+	readonly name: string;
+	readonly version: string;
+	readonly summarySource: "original" | "generated" | "zh";
+	readonly summaryZh: string;
+	readonly summaryEn: string;
+	readonly detailMarkdown: string;
+	readonly updatable?: boolean;
+}
+
+export interface IntegrationToggleEntry {
+	readonly id: string;
+	readonly kind: "mcp" | "acp";
+	readonly name: string;
+	readonly detail: string;
+	readonly enabled: boolean;
+}
+
+export interface DroneSettingsSnapshot {
+	language: "zh" | "en";
+	defaultModel: string;
+	autoCompact: boolean;
+	permissionMode: "default" | "full";
+	fastBrainEnabled?: boolean;
+	fastBrainModel?: string;
+	fastBrainLatencyMs?: number;
+	translationModel?: string;
+	webdavUrl?: string;
+	webdavEnabled?: boolean;
+}
+
+export interface MobileLinkStatus {
+	enabled: boolean;
+	connectedDevices: number;
+	accessMode: MobileAccessMode;
+	gatewayOrigin?: string;
+}
+
+export type DroneEvent =
+	| { type: "stream_delta"; sessionId: string; messageId: string; delta: string; done?: boolean }
+	| {
+			type: "tool_stage";
+			sessionId: string;
+			stage: string;
+			phase: "running" | "done" | "error";
+			progress?: number;
+	  }
+	| { type: "ask_request"; request: AskRequest }
+	| { type: "permission_request"; request: PermissionRequest }
+	| { type: "permission_resolved"; requestId: string; decision: PermissionDecision }
+	| { type: "job_updated"; job: ComputeJob }
+	| { type: "connection_state"; state: ConnectionState; detail?: string }
+	| { type: "access_mode"; mode: MobileAccessMode };
+
+export class NshHostError extends Error {
+	constructor(
+		readonly code: string,
+		message: string,
+	) {
+		super(message);
+		this.name = "NshHostError";
+	}
+}
+
+export type HostCallInvoker = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;
+
+export type RpcHandler = (...args: unknown[]) => Promise<unknown> | unknown;
+
+export interface NshHostContext {
+	readonly backend: Partial<BackendServices>;
+	readonly extensionRoots?: readonly string[];
+	readonly projectSpace?: ProjectSpaceService;
+	readonly activateVault?: (path: string) => Promise<void>;
+	readonly agentDir: string;
+	readonly defaultCwd: string;
+	readonly messageIds?: Map<string, string>;
+	readonly workspaceRoots: Set<string>;
+	readonly emitEvent: (event: DroneEvent) => void;
+	readonly callHost?: HostCallInvoker;
+}

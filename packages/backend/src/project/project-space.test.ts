@@ -14,8 +14,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorageRegistry } from "../storage/registry";
 import { canonical } from "./project-roster";
-import { createProjectSpaceService, PROJECT_SPACE_FILE } from "./project-space";
-import { loadProjectSpaceAliases } from "./project-space-prompt";
+import { createProjectSpaceService, loadProjectSpaceAliases, PROJECT_SPACE_FILE } from "./project-space";
 
 const failRename = vi.hoisted(() => ({ on: false, beforeWrite: undefined as (() => void) | undefined }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -102,11 +101,14 @@ describe("project space metadata", () => {
 		await service.set(dirs.project, { aliases: [alias, missing] });
 		const options = {
 			isTrusted: (root: string) => trusted.has(root),
-			isRegistered: (root: string) => registered.has(root),
+			isRegistered: async (root: string) => registered.has(root),
 			home: `${dirs.base}/home`,
 			dailyDir: `${dirs.base}/daily`,
 		};
 		expect(await loadProjectSpaceAliases(dirs.project, options)).toEqual([realpathSync(alias)]);
+		expect(
+			await loadProjectSpaceAliases(dirs.project, { ...options, isRegistered: async () => false }),
+		).toEqual([]);
 		trusted.clear();
 		expect(await loadProjectSpaceAliases(dirs.project, options)).toEqual([]);
 	});

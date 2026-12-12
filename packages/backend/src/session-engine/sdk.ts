@@ -7,15 +7,7 @@
  * dependency boundary.
  */
 
-export type {
-	ClassifierContext,
-	ClassifierModel,
-	ClassifierQuestion,
-	ClassifierResult,
-} from "@earendil-works/pi-ai";
 export { createProvider, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-export { classify as classifySystemOne } from "@earendil-works/pi-ai/api/typesafe-system-one";
-export { typesafeSystemOneApi } from "@earendil-works/pi-ai/api/typesafe-system-one.lazy";
 export { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 export type {
 	AgentSession,
@@ -61,8 +53,3 @@ export {
 } from "@earendil-works/pi-coding-agent";
 /** Pi's built-in `tool_search`: loads `deferred`/`codemode` tools the session already registered. */
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
-export {
-	ANTIGRAVITY_ACP_PROVIDER_ID,
-	clearAntigravityAcpCredentialsForProvider,
-	createAntigravityAcpExtensionFactory,
-} from "./antigravity-acp";

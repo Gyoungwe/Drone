@@ -1,9 +1,7 @@
 import { join } from "node:path";
 import type { ContextManagerMode, PermissionMode } from "@drone/shared";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { readChannelWatchEnabled, writeChannelWatchEnabled } from "@gyoungwe/drone-harness/channel";
-import { readContextManagerMode, writeContextManagerMode } from "@gyoungwe/drone-harness/evaporation";
-import { type HarnessSettingsLatest, readHarnessModelSettings } from "../extensions/harness-model-settings";
+import type { HarnessSettingsLatest } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
 import { PackageAdmin } from "../packages/admin";
@@ -19,6 +17,12 @@ import {
 } from "../session-engine/extensions";
 import type { AgentSession, EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
+import {
+	readChannelWatchEnabled,
+	readContextManagerMode,
+	writeChannelWatchEnabled,
+	writeContextManagerMode,
+} from "../settings/harness";
 import { createDefaultStorageRegistry } from "../storage/registry";
 import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "./approvals";
 import { registerLiveSubagentSession } from "./live-subagent-registration";
@@ -76,14 +80,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 	service.mcp = new McpService({
 		onServerEnabled: (cwd) => service.reloadMcpSessions(cwd),
 	});
-	// Pi native MCP honours `enabled: false` (ignoring legacy `disabled: true`); rewrite legacy flags
-	// once at startup so servers the user turned off (or /zotero-setup registered off) really stay off.
-	void service.mcp
-		.normalizeLegacyUserConfig()
-		.then((changed) => {
-			if (changed) log.info("normalized legacy MCP disabled flags", { file: "mcp.json" });
-		})
-		.catch((error: unknown) => log.warn("MCP config normalization skipped", { error: String(error) }));
 	service.approvals = new ApprovalService({
 		onDecision: (decision) => service.persistPermissionDecision(decision),
 	});
@@ -121,7 +117,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		modelWait: service.modelWait,
 		eventRates: service.eventRates,
 		registry: service.registry,
-		contextInjections: service.contextInjections,
 		pendingQueue: service.pendingQueue,
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
@@ -199,7 +194,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		options: service.options,
 		registry: service.registry,
 		sessionEngine: service.sessionEngine,
-		mcp: service.mcp,
 		projectLoader: service.projectLoader,
 		activeEventBuses: service.activeEventBuses,
 		packageVersions,
@@ -213,12 +207,7 @@ export function getContextManagerConfigOnHost(): { mode: ContextManagerMode } {
 }
 
 export function setContextManagerModeOnHost(mode: ContextManagerMode): void {
-	try {
-		writeContextManagerMode(getAgentDir(), mode);
-	} catch (err) {
-		log.error("settings.json 写入失败（contextManager mode 未保存）", err);
-		throw err;
-	}
+	writeContextManagerMode(getAgentDir(), mode);
 	log.info("context manager mode", mode);
 }
 
@@ -227,12 +216,7 @@ export function getChannelWatchConfigOnHost(): { enabled: boolean } {
 }
 
 export function setChannelWatchEnabledOnHost(enabled: boolean): void {
-	try {
-		writeChannelWatchEnabled(getAgentDir(), enabled);
-	} catch (err) {
-		log.error("settings.json 写入失败（channel-watch 开关未保存）", err);
-		throw err;
-	}
+	writeChannelWatchEnabled(getAgentDir(), enabled);
 	log.info("channel watch enabled", enabled);
 }
 
@@ -293,15 +277,9 @@ export function buildSessionExtensionDeps(
 		wakeParentSession: (sessionId, key, summary) => host.control.enqueueParentWakeup(sessionId, key, summary),
 		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
-		getSummaryModel: () => host.models.getSummaryModel(),
-		harnessModelSettings: () =>
-			readHarnessModelSettings(getAgentDir, () => host.models.getSummaryModel(), {
-				localLaya: host.options.localLaya,
-				syncLocalLayaProvider: (endpoint) => host.sessionEngine.syncLocalLayaProvider(endpoint),
-			}),
+		harnessModelSettings: async () => ({ summaryModel: await host.models.getSummaryModel() }),
 		...(host.harnessSettingsLatest ? { harnessSettingsLatest: host.harnessSettingsLatest } : {}),
 		traces: host.traces,
-		contextInjections: host.contextInjections,
 		onEvent: (sessionId, event) => host.emitEvent(sessionId, event),
 		registerLiveChild: (sessionId, control) => {
 			host.liveSubagents.set(sessionId, control);
@@ -309,9 +287,7 @@ export function buildSessionExtensionDeps(
 				if (host.liveSubagents.get(sessionId) === control) host.liveSubagents.delete(sessionId);
 			};
 		},
-		setMcpStatus: (cwd, status) => host.setMcpStatus(cwd, status),
 		...(host.options.listSshHosts ? { listSshHosts: host.options.listSshHosts } : {}),
-		...(host.options.memory ? { memory: host.options.memory } : {}),
 		parentMode,
 		parentModel,
 		projectTrusted: (cwd) => host.options.projectTrust === false || host.projectTrust.read(cwd).trusted,

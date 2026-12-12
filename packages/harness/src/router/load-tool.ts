@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { domainById } from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
-import { domainById } from "./domains.ts";
 import {
 	assertDomainIds,
 	expandDomains,

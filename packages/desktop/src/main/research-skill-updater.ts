@@ -4,13 +4,13 @@ import type {
 	ResearchSkillSource,
 	ResearchSkillUpdateState,
 } from "@drone/shared";
+import { OFFICIAL_RESEARCH_SKILL_SOURCES } from "@gyoungwe/drone-contracts";
+import { app } from "electron";
 import {
 	createResearchSkillUpdater,
-	OFFICIAL_RESEARCH_SKILL_SOURCES,
 	type ResearchSkillUpdater,
 	type ResearchSkillUpdaterEvent,
-} from "@gyoungwe/drone-harness/research-skills";
-import { app } from "electron";
+} from "./research-skills";
 import { readSkillRepositoryInstall } from "./skill-repositories";
 import { systemFetch } from "./system-fetch";
 

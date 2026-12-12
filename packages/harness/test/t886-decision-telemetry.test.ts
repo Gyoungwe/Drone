@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { classifyEntry } from "../src/router/classify.ts";
-import { buildContextRecallEntry, extractMemoryProposalDraft } from "../src/router/recall-telemetry.ts";
+import { buildContextRecallEntry } from "../src/router/recall-telemetry.ts";
 import {
 	directorySkillFile,
 	directorySkillRoot,
@@ -94,17 +94,5 @@ describe("T886 recall telemetry and memory proposal draft", () => {
 			recallRerank: { totalCandidates: 3, keptCount: 1, modelConfidence: 0.96 },
 		});
 		expect(entry).not.toHaveProperty("observationCount");
-	});
-
-	it("extracts scrubbed suggestedTitle and suggestedContent for memory-write-gate proposals", () => {
-		const draft = extractMemoryProposalDraft(
-			"From now on, require FRiP >= 0.25 for all ATAC-seq QC runs. Never use sk-1234567890abcdefghijklmnop in logs.",
-			"Understood: enforcing FRiP >= 0.25 as the team ATAC-seq QC threshold.",
-		);
-		expect(draft.suggestedTitle).toBe(
-			"Understood: enforcing FRiP >= 0.25 as the team ATAC-seq QC threshold.",
-		);
-		expect(draft.suggestedContent).toContain("FRiP >= 0.25");
-		expect(draft.suggestedContent).not.toContain("sk-1234567890abcdefghijklmnop");
 	});
 });

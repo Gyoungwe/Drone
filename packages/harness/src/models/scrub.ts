@@ -1,1 +1,1 @@
-export { REDACTED, scrubText as scrub } from "../scrub-secrets.ts";
+export { REDACTED, scrubText as scrub } from "@gyoungwe/drone-contracts";

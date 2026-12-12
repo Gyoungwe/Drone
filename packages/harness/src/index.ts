@@ -1,23 +1,11 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
-import { registerChannelExtension } from "./channel/index.ts";
-import { registerCloudflareAsk } from "./cloudflare/index.ts";
-import { registerCompactionGuard } from "./compaction/index.ts";
-import { registerDeliverFiles } from "./deliver-files/index.ts";
-import { registerEvapExtension } from "./evaporation/index.ts";
-import {
-	registerBiosafetyRefusalDetector,
-	registerCostCircuitBreaker,
-	registerGuardExtension,
-	registerSkillMcpScanner,
-} from "./guards/index.ts";
-import { registerPermissions } from "./permissions/extension.ts";
-import { registerPromptExtension } from "./prompt/index.ts";
-import { registerRecallTool } from "./recall/index.ts";
-import { registerRouter } from "./router/extension.ts";
-import { registerTurnContext } from "./turn-context/index.ts";
-import { resolvePackageHarnessUnits } from "./units.ts";
-
+export {
+	domainById,
+	REDACTED,
+	redactSecrets,
+	type SecretKind,
+	scrubText,
+	type TokenKind,
+} from "@gyoungwe/drone-contracts";
 export {
 	AGENTS_DIRS_EVENT,
 	CANDIDATE_ADOPT_EVENT,
@@ -28,41 +16,7 @@ export {
 } from "./bots/index.ts";
 export { registerChannelExtension } from "./channel/index.ts";
 export { registerCloudflareAsk } from "./cloudflare/index.ts";
-export {
-	type BoundCompactionOptions,
-	type BoundCompactionResult,
-	type BoundCompactionStats,
-	type BoundedCompactRunner,
-	boundCompactionMessages,
-	boundCompactionText,
-	buildBoundedCompactionInstructions,
-	COMPACTION_GUARD_ENTRY,
-	type CompactionBudget,
-	type CompactionBudgetOptions,
-	type CompactionGuardEntryData,
-	type CompactionGuardOptions,
-	type CompactionGuardState,
-	type CompactionMessage,
-	type CompactionPreparation,
-	type CompactionSkipReason,
-	computePercentageCompactionBudget,
-	createCompactionGuardState,
-	DEFAULT_MAX_ITEM_CHARS,
-	DEFAULT_MAX_RESERVE_TOKENS,
-	DEFAULT_MAX_TOTAL_CHARS,
-	DEFAULT_MIN_MESSAGES,
-	DEFAULT_MIN_REDUCTION_RATIO,
-	DEFAULT_MIN_REDUCTION_TOKENS,
-	DEFAULT_MIN_RESERVE_TOKENS,
-	DEFAULT_MIN_SUMMARY_TOKENS,
-	DEFAULT_RESERVE_RATIO,
-	DEFAULT_TRIGGER_RATIO,
-	estimatePreparationInputTokens,
-	isEffectiveCompaction,
-	MAX_BACKOFF_TURNS,
-	nextBackoffTurns,
-	registerCompactionGuard,
-} from "./compaction/index.ts";
+export * from "./compaction/index.ts";
 export {
 	DELIVER_TOOL,
 	DELIVERY_CHECK_CHANNEL,
@@ -79,6 +33,7 @@ export {
 	RESEARCH_CONTEXT_EVICTED_EVENT,
 	registerEvapExtension,
 } from "./evaporation/index.ts";
+export { default } from "./extension.ts";
 export {
 	BIOSAFETY_REFUSAL_ENTRY,
 	type BiosafetyRefusalDetectorOptions,
@@ -157,39 +112,27 @@ export {
 	RETRIEVAL_ENTRY_CANDIDATES,
 	type RouterOptions,
 } from "./router/config.ts";
-export { domainById } from "./router/domains.ts";
 export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
 export {
 	buildProjectTags,
 	DECISION_CORPUS_CHANNEL,
 	type DecisionCorpusEvent,
-	MEMORY_PROPOSAL_CHANNEL,
-	MEMORY_PROPOSAL_ENTRY,
-	type MemoryProposalEvent,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
 	RECALL_MESSAGE_TYPE,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
 	type RecallErrorKind,
-	type RecallMemoryStats,
 	type RecallOutcomeEvent,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
 	type TurnRecallTrace,
+	VAULT_CANDIDATES_CHANNEL,
 } from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export { excludedSkillNames, SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "./router/skill-policy.ts";
 export { indexFile, projectIndexDir } from "./router/store.ts";
-export {
-	REDACTED,
-	redactSecrets,
-	type SecretKind,
-	scrubText,
-	type TokenKind,
-} from "./scrub-secrets.ts";
 export {
 	registerTurnContext,
 	TURN_CONTEXT_CUSTOM_TYPE,
@@ -201,29 +144,3 @@ export {
 	type HarnessPackageUnitState,
 	resolvePackageHarnessUnits,
 } from "./units.ts";
-
-/** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
-export default function droneHarness(pi: ExtensionAPI): void {
-	const { units } = resolvePackageHarnessUnits();
-	if (units.router) registerRouter(pi);
-	if (units.context) {
-		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
-		registerTurnContext(pi);
-		registerCompactionGuard(pi);
-	}
-	if (units.guard) {
-		registerGuardExtension(pi);
-		registerCostCircuitBreaker(pi);
-		registerBiosafetyRefusalDetector(pi);
-		registerSkillMcpScanner(pi);
-	}
-	if (units.deliverFiles) registerDeliverFiles(pi);
-	if (units.recall) registerRecallTool(pi);
-	if (units.cloudflare) registerCloudflareAsk(pi);
-	if (units.channel) registerChannelExtension(pi);
-	if (units.evap) registerEvapExtension(pi);
-	registerHarnessAgentsDir(pi);
-	registerCandidateAdopt(pi);
-	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
-	registerPermissions(pi);
-}

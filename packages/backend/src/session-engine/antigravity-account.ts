@@ -8,9 +8,9 @@ const MAX_EMAIL_LEN = 254;
 export interface AntigravityAccountResolveOptions {
 	agentDir: string;
 	homeDir: string;
-	hasProfileToken: boolean;
+
 	hasDroneLogin: boolean;
-	source: "agy-cli" | "managed-acp" | "none";
+	source: "agy-cli" | "none";
 }
 
 function normalizeEmail(raw: unknown): string | null {
@@ -43,14 +43,6 @@ function readIdTokenEmail(filePath: string): string | null {
 	return extractEmailFromIdToken(readSmallJson(filePath)?.id_token);
 }
 
-function resolveProfileAccountEmail(agentDir: string): string | null {
-	const base = join(agentDir, "antigravity-acp-provider", "gemini");
-	return (
-		readActiveAccountEmail(join(base, "google_accounts.json")) ??
-		readIdTokenEmail(join(base, "antigravity-acp", "acp_token.json"))
-	);
-}
-
 function resolveDroneLoginAccountEmail(
 	agentDir: string,
 	homeDir: string,
@@ -74,18 +66,6 @@ function resolveDroneLoginAccountEmail(
  * Returns `null` safely if no non-sensitive account metadata or valid `id_token` email exists.
  */
 export function resolveAntigravityAccountEmail(opts: AntigravityAccountResolveOptions): string | null {
-	if (opts.hasProfileToken && !opts.hasDroneLogin) {
-		return resolveProfileAccountEmail(opts.agentDir);
-	}
-	if (opts.hasDroneLogin && !opts.hasProfileToken) {
-		return resolveDroneLoginAccountEmail(opts.agentDir, opts.homeDir, opts.source);
-	}
-	if (opts.hasDroneLogin && opts.hasProfileToken) {
-		return opts.source === "managed-acp"
-			? (resolveProfileAccountEmail(opts.agentDir) ??
-					resolveDroneLoginAccountEmail(opts.agentDir, opts.homeDir, opts.source))
-			: (resolveDroneLoginAccountEmail(opts.agentDir, opts.homeDir, opts.source) ??
-					resolveProfileAccountEmail(opts.agentDir));
-	}
+	if (opts.hasDroneLogin) return resolveDroneLoginAccountEmail(opts.agentDir, opts.homeDir, opts.source);
 	return null;
 }

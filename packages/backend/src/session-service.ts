@@ -8,7 +8,6 @@ import type {
 	DroneRuntime,
 	ImageInput,
 	LoginEventPayload,
-	McpStatus,
 	PermissionMode,
 	PromptIds,
 	PromptReceipt,
@@ -20,9 +19,9 @@ import type {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
-import { createDecisionPoint, type DecisionPoint } from "./decisions/decision-point";
-import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
+import { isProviderEntry } from "./extensions/bundled";
+import { loadFastbrain } from "./extensions/fastbrain";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
@@ -67,7 +66,6 @@ import type { SessionResourceService } from "./services/session-resources";
 import { listSubagentSessionsOnHost, openSubagentSessionOnHost } from "./services/subagent-sessions";
 import type { SubagentService } from "./services/subagents";
 import type { AskGate } from "./session/ask-gate";
-import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
 import type { PendingQueueCoordinator } from "./session/pending-queue";
 import { EventRateTracker } from "./session/rates";
@@ -100,8 +98,6 @@ export class SessionService {
 	readonly askResolvedHandlers = new Set<(result: AskResolved) => void>();
 	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
-	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
-	readonly decisionModel: DecisionPoint;
 	readonly activeEventBuses = new Set<EventBus>();
 	readonly harnessSettingsLatest: HarnessSettingsLatest = { value: {} };
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
@@ -115,6 +111,7 @@ export class SessionService {
 			reply: (requestId: string, message: string) => boolean;
 		}
 	>();
+	readonly fastbrain = loadFastbrain(getAgentDir);
 	readonly harness: HarnessHost;
 	readonly bots: BotHostRuntime;
 	readonly mcp!: McpService;
@@ -133,7 +130,6 @@ export class SessionService {
 	private readonly pendingAsks = new Map<string, Set<string>>();
 	archive!: import("./services/session-archive").SessionArchiveService;
 	readonly traces = new SessionTraces();
-	readonly contextInjections = new ContextInjections();
 	readonly streamGuard = new StreamGuard();
 	readonly recovery = new SessionRecovery();
 	readonly modelWait = new ModelWaitMonitor(
@@ -153,7 +149,9 @@ export class SessionService {
 	resources!: SessionResourceService;
 	construction!: SessionConstructionService;
 	projectLoader!: ProjectResourceLoader;
-	readonly sessionEngine = new SessionEngine();
+	readonly sessionEngine = new SessionEngine(() =>
+		this.harness.bundled().flatMap((pkg) => pkg.entries.filter(isProviderEntry)),
+	);
 	readonly lifecycle!: SessionLifecycleService;
 	/** @deprecated pass a runtime through the session-engine composition root. */
 	modelRuntime?: ModelRuntime;
@@ -169,20 +167,12 @@ export class SessionService {
 	readonly packages!: PackageService;
 
 	constructor(readonly options: SessionServiceOptions = {}) {
-		this.decisionModel = createDecisionPoint({
-			agentDir: () => getAgentDir(),
-			localLaya: options.localLaya,
-			teacherRunner: createTeacherRunner({
-				getActiveModel: () => this.registry.list().find((entry) => entry.session.model)?.session.model,
-				getModelRuntime: () => this.getModelRuntime(),
-			}),
-		});
 		this.harness = new HarnessHost({
 			roots: () => this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
 			agentDir: () => getAgentDir(),
 			keyProtector: () => this.options.hostKeyProtector,
 		});
-		this.harness.setDecisionModel(this.decisionModel);
+		this.harness.feedback = this.fastbrain?.decisionModel;
 		this.bots = new BotHostRuntime({
 			bundled: () => this.options.bundledBots,
 			keyProtector: () => this.options.hostKeyProtector,
@@ -391,8 +381,6 @@ export class SessionService {
 	listPendingTrusts = (): TrustRequest[] => this.projectTrust.listPending();
 	onLoginEvent = (handler: (payload: LoginEventPayload) => void) =>
 		this.subscribe(this.loginHandlers, handler);
-	onMcpStatus = (handler: (cwd: string, status: McpStatus) => void) => this.resources.onMcpStatus(handler);
-	setMcpStatus = (cwd: string, status: McpStatus) => this.resources.setMcpStatus(cwd, status);
 	reloadMcpSessions = (cwd?: string) => this.resources.reloadMcpSessions(cwd);
 	dispose = () => disposeSessionHost(this);
 }

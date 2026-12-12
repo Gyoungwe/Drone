@@ -51,16 +51,7 @@ export function createEvapState(): EvapState {
 	return { decisions: new Map() };
 }
 
-export interface EvapBatchInfo {
-	tier: number;
-	usagePct: number;
-	wireEstTokens: number;
-	snipped: number;
-	pruned: number;
-	savedEstTokens: number;
-	cacheHits: number;
-	mapSize: number;
-}
+export type { EvapBatchInfo } from "@gyoungwe/drone-contracts";
 
 export interface EvapTextBlock {
 	type: "text";

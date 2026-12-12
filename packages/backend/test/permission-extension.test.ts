@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import type { PermissionMode } from "@drone/shared";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -9,17 +8,17 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
+import type { PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import type { PermissionAuditEntry, PermissionConfirm } from "@gyoungwe/drone-harness";
 import * as tmpZone from "@gyoungwe/drone-harness";
 import { describe, expect, it, vi } from "vitest";
 import { PermissionGate } from "../src/permissions/gate";
+import { makePermissionGateExtensions } from "../src/permissions/host-gate";
 import { workspaceConfigPath } from "../src/project/workspace-store";
 
-const { makePermissionGateExtensions, permissionAuditPath, permissionConfigPath } = tmpZone;
+const { permissionAuditPath, permissionConfigPath } = tmpZone;
 
 type ToolCallHandler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
-
-type PermissionModeRef = { current: PermissionMode };
 
 /** 读取审计文件行（无文件 → 空数组） */
 function readAudit(agentDir: string): PermissionAuditEntry[] {

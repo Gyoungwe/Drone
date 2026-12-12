@@ -5,8 +5,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsService } from "../settings/settings";
 import { extractEmailFromIdToken, resolveAntigravityAccountEmail } from "./antigravity-account";
-import { ANTIGRAVITY_ACP_PROVIDER_ID } from "./antigravity-acp-auth";
-import { droneAntigravityDirs } from "./antigravity-cli-login";
+import { ANTIGRAVITY_PROVIDER_ID, droneAntigravityDirs } from "./antigravity-cli-login";
 import { detectAntigravityStatus } from "./antigravity-local";
 
 const tempDirs: string[] = [];
@@ -39,47 +38,6 @@ describe("antigravity-account email resolution", () => {
 		expect(extractEmailFromIdToken("a.!!!invalid-json!!!.c")).toBeNull();
 		expect(extractEmailFromIdToken(undefined)).toBeNull();
 	});
-
-	it("resolves profile-oauth email from google_accounts.json first, then acp_token.json id_token", async () => {
-		const agentDir = await makeTempDir("drone-agent-");
-		const homeDir = await makeTempDir("drone-home-");
-		const profileGemini = join(agentDir, "antigravity-acp-provider", "gemini");
-		const profileTokenDir = join(profileGemini, "antigravity-acp");
-		await mkdir(profileTokenDir, { recursive: true });
-		await writeFile(
-			join(profileTokenDir, "acp_token.json"),
-			JSON.stringify({
-				refresh_token: "synthetic-refresh",
-				id_token: makeFakeJwt({ email: "from-jwt@example.com" }),
-			}),
-			"utf8",
-		);
-
-		expect(
-			resolveAntigravityAccountEmail({
-				agentDir,
-				homeDir,
-				hasProfileToken: true,
-				hasDroneLogin: false,
-				source: "managed-acp",
-			}),
-		).toBe("from-jwt@example.com");
-
-		await writeFile(
-			join(profileGemini, "google_accounts.json"),
-			JSON.stringify({ active: "from-accounts@example.com" }),
-			"utf8",
-		);
-		expect(
-			resolveAntigravityAccountEmail({
-				agentDir,
-				homeDir,
-				hasProfileToken: true,
-				hasDroneLogin: false,
-				source: "managed-acp",
-			}),
-		).toBe("from-accounts@example.com");
-	});
 });
 
 describe("antigravity-account drone-login & settings integration", () => {
@@ -99,7 +57,7 @@ describe("antigravity-account drone-login & settings integration", () => {
 			resolveAntigravityAccountEmail({
 				agentDir,
 				homeDir,
-				hasProfileToken: false,
+
 				hasDroneLogin: true,
 				source: "agy-cli",
 			}),
@@ -114,7 +72,7 @@ describe("antigravity-account drone-login & settings integration", () => {
 			resolveAntigravityAccountEmail({
 				agentDir,
 				homeDir,
-				hasProfileToken: false,
+
 				hasDroneLogin: true,
 				source: "agy-cli",
 			}),
@@ -124,7 +82,7 @@ describe("antigravity-account drone-login & settings integration", () => {
 	it("surfaces resolved account in detectAntigravityStatus instead of hardcoding null", async () => {
 		const agentDir = await makeTempDir("drone-agent-");
 		const homeDir = await makeTempDir("drone-home-");
-		const profileTokenDir = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
+		const profileTokenDir = droneAntigravityDirs(agentDir).appDataDir;
 		await mkdir(profileTokenDir, { recursive: true });
 		await writeFile(
 			join(profileTokenDir, "acp_token.json"),
@@ -158,13 +116,13 @@ describe("SettingsService.listProviders Antigravity account label", () => {
 			getProviders: vi.fn(() => [
 				{ id: "openai", name: "OpenAI", auth: {} },
 				{
-					id: ANTIGRAVITY_ACP_PROVIDER_ID,
+					id: ANTIGRAVITY_PROVIDER_ID,
 					name: "Antigravity",
 					auth: { oauth: { loginLabel: "Google", isSubscription: true } },
 				},
 			]),
 			getProviderAuthStatus: vi.fn((id: string) =>
-				id === ANTIGRAVITY_ACP_PROVIDER_ID
+				id === ANTIGRAVITY_PROVIDER_ID
 					? { configured: true, source: "oauth", label: "OAuth" }
 					: { configured: false, source: "none", label: "" },
 			),
@@ -174,7 +132,7 @@ describe("SettingsService.listProviders Antigravity account label", () => {
 		const service = new SettingsService(async () => runtime, detectSpy);
 		const list = await service.listProviders();
 		expect(detectSpy).toHaveBeenCalledTimes(1);
-		const agy = list.find((p) => p.id === ANTIGRAVITY_ACP_PROVIDER_ID);
+		const agy = list.find((p) => p.id === ANTIGRAVITY_PROVIDER_ID);
 		expect(agy?.authLabel).toBe("OAuth · lab.user@example.edu");
 	});
 });

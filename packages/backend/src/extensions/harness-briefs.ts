@@ -1,6 +1,7 @@
 import type { ResourceBriefGeneration, ResourceBriefInput, ResourceBriefView } from "@drone/shared";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { briefsFile, createBriefService, createBriefStore } from "@gyoungwe/drone-harness/briefs";
+import { BRIEFS, type BriefQuery, SUMMARIZE } from "@gyoungwe/drone-contracts";
+import { harnessRequests, respond } from "../session-engine/harness-requests";
 import { getAgentDir } from "../session-engine/sdk";
 import { summaryCompleter } from "../session-engine/summary-model";
 
@@ -12,7 +13,7 @@ export interface ResourceBriefServicePort {
 }
 
 export interface ResourceBriefHost {
-	/** The model runtime memory summaries use. */
+	bundled?: () => readonly import("./bundled").BundledExtensionPackage[];
 	getModelRuntime(): Promise<ModelRuntime>;
 	/** Settings › Model providers › summary model (`provider/model`); unset = no briefs are generated. */
 	getSummaryModel(): Promise<string | undefined>;
@@ -26,16 +27,18 @@ export function createHostResourceBriefs(
 	host: ResourceBriefHost,
 	agentDir: string = getAgentDir(),
 ): ResourceBriefServicePort {
-	const service = createBriefService({
-		store: createBriefStore(briefsFile(agentDir)),
-		complete: summaryCompleter(
-			() => host.getModelRuntime(),
-			() => host.getSummaryModel(),
-		),
-	});
+	const complete = summaryCompleter(
+		() => host.getModelRuntime(),
+		() => host.getSummaryModel(),
+	);
+	const request = harnessRequests(host.bundled, (bus) =>
+		respond(bus, SUMMARIZE, (args: Parameters<typeof complete>) => complete(...args)),
+	);
 	return {
-		get: async (items) => service.get(items),
-		generate: (items) => service.generate(items),
-		set: (key, zh) => service.set(key, zh),
+		get: (items) => request(BRIEFS, { agentDir, op: "get", items } satisfies BriefQuery<ResourceBriefInput>),
+		generate: (items) =>
+			request(BRIEFS, { agentDir, op: "generate", items } satisfies BriefQuery<ResourceBriefInput>),
+		set: (key, zh) =>
+			request(BRIEFS, { agentDir, op: "set", key, zh } satisfies BriefQuery<ResourceBriefInput>),
 	};
 }

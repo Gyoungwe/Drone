@@ -1,5 +1,5 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
-import { mapPool } from "../models/jev.ts";
+import { mapPool } from "../models/map-pool.ts";
 import type { ModelRef } from "../models/settings.ts";
 import {
 	acceptBrief,
@@ -32,26 +32,6 @@ export const BRIEF_BATCH = 6;
 const MAX_TOKENS = 200;
 const FILL_CONCURRENCY = 4;
 
-/** Settings › summary model through Pi's registry. A set but unknown model is an error, not a silent switch. */
-export function summaryCompleter(registry: ModelRegistry, ref: ModelRef | undefined): SummaryCompletion {
-	return async (systemPrompt, text, maxTokens) => {
-		if (!ref) return null;
-		const model = registry.find(ref.provider, ref.model);
-		if (!model) throw new Error(`Summary model ${ref.provider}/${ref.model} is not available`);
-		const response = await registry.complete(
-			model,
-			{ systemPrompt, messages: [{ role: "user", content: text, timestamp: Date.now() }] },
-			{ maxTokens, maxRetries: 0 },
-		);
-		if (response.stopReason === "error" || response.stopReason === "aborted")
-			throw new Error(String(response.errorMessage || `summary model ${response.stopReason}`).slice(0, 300));
-		return response.content
-			.flatMap((part) => (part.type === "text" ? [part.text] : []))
-			.join("\n")
-			.trim();
-	};
-}
-
 function view(entry: BriefEntry, fingerprint: string): BriefView {
 	const fresh = entry.source === "user" || entry.fingerprint === fingerprint;
 	return { zh: entry.zh, source: entry.source, fresh, updatedAt: entry.updatedAt };
@@ -70,15 +50,16 @@ export interface BriefService {
 	set(key: string, zh: string): Promise<BriefView | null>;
 }
 
-export function createBriefService(deps: {
+interface BriefDependencies {
 	store: BriefStore;
 	complete: SummaryCompletion;
 	now?: () => number;
-}): BriefService {
+}
+
+export function createBriefService(deps: BriefDependencies): BriefService {
 	const now = deps.now ?? Date.now;
 	/** Two callers asking for the same item share one model call. */
 	const inFlight = new Map<string, Promise<Outcome>>();
-
 	async function produce(item: BriefInput, key: string, fingerprint: string): Promise<Outcome> {
 		const raw = await deps.complete(BRIEF_SYSTEM_PROMPT, briefPrompt(item), MAX_TOKENS);
 		if (raw === null) return "unavailable";
@@ -89,7 +70,6 @@ export function createBriefService(deps: {
 		const stored = await deps.store.change(key, (current) => (current?.source === "user" ? current : entry));
 		return stored ? { key, brief: view(stored, fingerprint) } : { key, error: "brief-not-saved" };
 	}
-
 	function generateOne(item: BriefInput): Promise<Outcome> {
 		const key = briefKey(item);
 		const fingerprint = briefFingerprint(item);
@@ -133,5 +113,25 @@ export function createBriefService(deps: {
 			const stored = await deps.store.change(key, () => entry);
 			return stored ? view(stored, "") : null;
 		},
+	};
+}
+
+/** Settings › summary model through Pi's registry. A set but unknown model is an error, not a silent switch. */
+export function summaryCompleter(registry: ModelRegistry, ref: ModelRef | undefined): SummaryCompletion {
+	return async (systemPrompt, text, maxTokens) => {
+		if (!ref) return null;
+		const model = registry.find(ref.provider, ref.model);
+		if (!model) throw new Error(`Summary model ${ref.provider}/${ref.model} is not available`);
+		const response = await registry.complete(
+			model,
+			{ systemPrompt, messages: [{ role: "user", content: text, timestamp: Date.now() }] },
+			{ maxTokens, maxRetries: 0 },
+		);
+		if (response.stopReason === "error" || response.stopReason === "aborted")
+			throw new Error(String(response.errorMessage || `summary model ${response.stopReason}`).slice(0, 300));
+		return response.content
+			.flatMap((part) => (part.type === "text" ? [part.text] : []))
+			.join("\n")
+			.trim();
 	};
 }

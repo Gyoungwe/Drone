@@ -1,6 +1,6 @@
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
-import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "@gyoungwe/drone-harness";
 import { expect, it } from "vitest";
+import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "../src/permissions/host-gate";
 import { buildSessionExtensionFactories } from "../src/session-engine/extensions";
 
 const named = (name: string) => ({ name, factory: () => undefined }) as InlineExtension;
@@ -26,7 +26,6 @@ it("ends the session extension list with the re-check of its own gate", () => {
 			getModelRuntime: async () => ({}),
 			getSubagentModel: async () => undefined,
 			onEvent: () => undefined,
-			setMcpStatus: () => undefined,
 		} as never,
 		"/tmp/drone",
 		undefined,

@@ -4,7 +4,6 @@ import type {
 	DroneRuntime,
 	ImageInput,
 	LoginEventPayload,
-	McpStatus,
 	PromptReceipt,
 	SessionEvent,
 	SessionMeta,
@@ -13,7 +12,6 @@ import type {
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
-import type { ContextInjections } from "../session/context-injections";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { PendingQueueCoordinator } from "../session/pending-queue";
 import type { EventRateTracker } from "../session/rates";
@@ -64,7 +62,6 @@ export interface SessionHost {
 	readonly askResolvedHandlers: Set<(result: AskResolved) => void>;
 	readonly trustHandlers: Set<(req: TrustRequest) => void>;
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;
-	readonly mcpHandlers: Set<(cwd: string, status: McpStatus) => void>;
 	readonly liveSubagents: Map<string, LiveSubagentControl>;
 	/** Bot host runtime (bundled verification, confirmations, signing, pi-bots/store). */
 	readonly bots: import("../bots/host-runtime").BotHostRuntime;
@@ -78,7 +75,6 @@ export interface SessionHost {
 	readonly sessionPermissions: SessionPermissionService;
 	projectTrust: ProjectTrustService;
 	readonly traces: SessionTraces;
-	readonly contextInjections: ContextInjections;
 	storage: StorageRegistry;
 	readonly streamGuard: StreamGuard;
 	readonly recovery: SessionRecovery;
@@ -119,5 +115,4 @@ export interface SessionHost {
 	dispatchAskResolved(result: AskResolved): void;
 	dispatchTrustRequest(request: TrustRequest): void;
 	persistPermissionDecision(decision: ApprovalDecision): void;
-	setMcpStatus(cwd: string, status: McpStatus): void;
 }

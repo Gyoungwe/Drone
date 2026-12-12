@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { createPermissionConfigLoader } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
 import {
-	createPermissionConfigLoader,
 	DEFAULT_PERMISSION_CONFIG,
 	evaluateBashCommand,
 	evaluateRules,

@@ -33,13 +33,13 @@ export function registerProjectSpaceIpc(
 	migration: ProjectMigrationService = createProjectMigrationService({
 		roster,
 		agents,
+		projectMemoryCount: (cwd) => services.memory.projectMemoryCount(cwd),
+		copyProjectMemories: (from, to) => services.memory.copyProjectMemories(from, to),
 		isTrusted: (root) => services.sessions.getProjectTrust(root).trusted,
 		listAllSessions: () => services.sessions.listAllSessions(),
 		listActiveSessionRuntime: () => services.sessions.listActiveSessionRuntime(),
 		moveSessionToProject: (sessionId, sessionFile, targetCwd) =>
 			services.sessions.moveSessionToProject(sessionId, sessionFile, targetCwd),
-		getObservationCount: (cwd) => services.memory.getStatus(cwd).count,
-		migrateObservations: (sourceCwd, targetCwd) => services.memory.migrateProject(sourceCwd, targetCwd),
 	}),
 ): void {
 	bindContract(

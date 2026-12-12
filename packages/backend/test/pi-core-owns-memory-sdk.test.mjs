@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
-import { memoryDir, writeMemoryEntry } from "../src/memory/project-memory";
-import { MemoryStore } from "../src/memory/store";
+
 import { SessionService } from "../src/session-service";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
 
@@ -68,7 +67,11 @@ async function bundledPiCore(root) {
 	return modules;
 }
 
-const legacyEntry = (name) => ({ name, description: `${name} old index`, type: "user", body: "old" });
+const memoryDir = (cwd) => join(cwd, ".pi", "memory");
+async function legacyIndex(dir, name) {
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, "MEMORY.md"), name);
+}
 
 async function host(bundled = true) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-pi-core-memory-")));
@@ -91,13 +94,11 @@ async function host(bundled = true) {
 	const faux = fauxProvider({ provider: "pi-core-memory-offline", tokensPerSecond: 0 });
 	modelRuntime.registerNativeProvider(faux.provider);
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
-	const memory = new MemoryStore(join(agentDir, "memory", "memory.db"));
 	// Old host-format entries in both layers (pi-core copies them once, then owns its own copy).
-	writeMemoryEntry(memoryDir(cwd), legacyEntry("Legacy project"));
-	writeMemoryEntry(join(agentDir, "memory", "global"), legacyEntry("Legacy global"));
+	await legacyIndex(memoryDir(cwd), "Legacy project");
+	await legacyIndex(join(agentDir, "memory", "global"), "Legacy global");
 	const backend = new SessionService({
 		projectTrust: false,
-		memory,
 		...(bundled ? { bundledBots: SHIPPED_BOTS } : {}),
 		desktopIntegration: {
 			appendSystemPrompt: [],
@@ -110,7 +111,6 @@ async function host(bundled = true) {
 	cleanups.push(async () => {
 		for (const entry of backend.registry.list()) await backend.closeSession(entry.session.sessionId);
 		backend.dispose();
-		memory.close();
 		await rm(root, { recursive: true, force: true });
 	});
 	const meta = await backend.createSession({ cwd, provider: faux.provider.id, modelId: faux.getModel().id });

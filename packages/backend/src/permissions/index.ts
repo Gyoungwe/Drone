@@ -1,42 +1,10 @@
+import { homedir } from "node:os";
+import { suggestPatternForHome } from "@gyoungwe/drone-contracts/permissions";
+export const suggestPattern = (tool: string, input: Record<string, unknown>) =>
+	suggestPatternForHome(tool, input, homedir());
+export * from "@gyoungwe/drone-contracts/permissions";
 export {
-	bashAskTitle,
-	collectBashCandidates,
-	collectBashSegments,
-	createPermissionConfigLoader,
-	DEFAULT_PERMISSION_CONFIG,
-	evaluateBashCommand,
-	evaluateBashSegment,
-	evaluateRules,
-	evaluateSegment,
-	extractShellExecArg,
-	extractSubstitutions,
-	isRmSegment,
-	isTemporaryPath,
 	loadPermissionConfig,
-	matchPattern,
-	matchTextFor,
-	memoryVerdict,
-	mergeWithDefaults,
-	type PermissionAction,
-	type PermissionAuditEntry,
-	PermissionAuditLog,
-	type PermissionConfig,
-	type PermissionOutside,
-	type PermissionRule,
-	type PermissionRules,
-	parseConfig,
-	patternMatchesToolCall,
-	permissionAuditPath,
-	permissionConfigPath,
-	rmSegmentExempt,
-	type SerializedPermissionConfig,
-	serializeConfig,
-	splitShellSegments,
-	suggestPattern,
-	temporaryRoots,
-	validateConfig,
-} from "@gyoungwe/drone-harness";
-export {
 	probePermission,
 	readPermissionAuditTail,
 	readPermissionSettings,

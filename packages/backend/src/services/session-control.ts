@@ -13,7 +13,6 @@ import type {
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { createLogger } from "../log";
 import { ContextBreakdownReader } from "../session/context-breakdown";
-import type { ContextInjections } from "../session/context-injections";
 import { inboxFor } from "../session/durable-inbox";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import { isLocalSlashCommand, type PendingQueueCoordinator } from "../session/pending-queue";
@@ -33,7 +32,6 @@ export interface SessionControlHost {
 	readonly modelWait: ModelWaitMonitor;
 	readonly eventRates: EventRateTracker;
 	readonly registry: SessionRegistry;
-	readonly contextInjections: ContextInjections;
 	readonly pendingQueue?: PendingQueueCoordinator<AgentSession>;
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
@@ -45,7 +43,7 @@ export class SessionControlService {
 	private readonly breakdowns: ContextBreakdownReader;
 	private readonly liveChildren: LiveChildSessionControl;
 	constructor(private readonly host: SessionControlHost) {
-		this.breakdowns = new ContextBreakdownReader(host.contextInjections);
+		this.breakdowns = new ContextBreakdownReader();
 		this.liveChildren = new LiveChildSessionControl(host, (sessionId, text, mode, images, requestId) =>
 			this.prompt(sessionId, text, images, requestId, true, mode),
 		);

@@ -1,7 +1,7 @@
 import { join } from "node:path";
+import { DOMAINS, type DomainDefinition, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
 import { estTokens } from "../evaporation/estimate.ts";
 import type { IndexedEntry } from "./classify.ts";
-import { DOMAINS, type DomainDefinition, OTHER_DOMAIN } from "./domains.ts";
 
 export const DIRECTORY_SKILL = "capability-directory";
 /** Token budgets the contract tests hold the router to (T768c / T810ab). */

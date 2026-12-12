@@ -1,0 +1,184 @@
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import { createBackend } from "../create-backend";
+import { startNshHostDaemon } from "./daemon";
+import { createNshRouter } from "./router";
+import type { NshHostContext } from "./types";
+
+const sandbox = await vi.hoisted(async () => {
+	const { mkdtemp } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const home = await mkdtemp(`${tmpdir()}/nsh-home-`);
+	vi.stubEnv("HOME", home);
+	vi.stubEnv("USERPROFILE", home);
+	vi.stubEnv("PI_CODING_AGENT_DIR", `${home}/agent`);
+	return home;
+});
+afterAll(async () => {
+	vi.unstubAllEnvs();
+	await rm(sandbox, { recursive: true, force: true });
+});
+
+const methods = {
+	sessions: "list get create send abort respondAsk archive contextUsage getChild sendToChild",
+	workspace: "listFiles readFile writeFile diff",
+	knowledge: "tree read search applyPatch createNote listVaults bindVault runTidy",
+	memory: "list upsert remove listProposals resolveProposal",
+	literature:
+		"search list inspect previewUrl importPaths importRecord translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
+	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost testHost listJobs cancelJob getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
+	settings:
+		"get patch getFastBrain setFastBrainMode setFastBrainKey listModels listProviders authorizeProvider configureModel setExtensionEnabled addMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus listExtensions addLocalExtension removeLocalExtension updateBuiltinExtension listSkills updateSkill listIntegrations toggleIntegration accountQuota",
+	extensions: "listBuiltin listLocal addLocal removeLocal",
+	statusBar: "listItems quota",
+};
+
+async function workspace() {
+	const cwd = await mkdtemp(join(tmpdir(), "rpc-"));
+	const agentDir = join(cwd, "agent");
+	await mkdir(agentDir);
+	const ctx: NshHostContext = {
+		backend: {},
+		agentDir,
+		defaultCwd: cwd,
+		workspaceRoots: new Set([cwd]),
+		emitEvent: () => undefined,
+	};
+	onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+	return { ctx, cwd, router: createNshRouter(ctx) };
+}
+it("whitelists all contract names and aliases", async () => {
+	const { router } = await workspace();
+	const names = Object.entries(methods).flatMap(([domain, entries]) =>
+		entries.split(" ").map((name) => `${domain}.${name}`),
+	);
+	expect(router.listMethods()).toEqual(names.sort());
+	for (const name of ["sessions.dispose", "constructor", "__proto__", "settings.saveApiKey"])
+		await expect(router.invoke(name, [])).rejects.toMatchObject({ code: "METHOD_NOT_FOUND" });
+});
+it("persists settings, projects and Vault selection and validates note paths", async () => {
+	const { cwd, ctx, router } = await workspace();
+	const vault = join(cwd, "vault");
+	await mkdir(vault);
+	await router.invoke("knowledge.bindVault", [{ name: "Notes", path: vault }]);
+	await router.invoke("knowledge.createNote", [{ path: "a.md", title: "Test", content: "body" }]);
+	await router.invoke("settings.patch", [{ language: "en" }]);
+	await router.invoke("ops.createProject", [{ name: "My project", cwd }]);
+	const reopened = createNshRouter(ctx);
+	expect(await reopened.invoke("settings.get", [])).toMatchObject({ language: "en" });
+	expect(await reopened.invoke("ops.listProjects", [])).toMatchObject([{ name: "My project" }]);
+	expect(await reopened.invoke("knowledge.read", ["a.md"])).toMatchObject({ title: "Test" });
+	await symlink(tmpdir(), join(vault, "link"));
+	await expect(router.invoke("knowledge.applyPatch", ["link/x.md", "x"])).rejects.toThrow();
+	await expect(router.invoke("knowledge.bindVault", [{ name: "bad", path: tmpdir() }])).rejects.toThrow();
+	await expect(
+		router.invoke("ops.createProject", [{ name: "bad", cwd: tmpdir(), trusted: true }]),
+	).rejects.toThrow();
+});
+it("keeps agent files private even inside a broader workspace", async () => {
+	const { ctx, cwd, router } = await workspace();
+	const path = join(ctx.agentDir, "auth.json");
+	await symlink(ctx.agentDir, join(cwd, "alias"));
+	for (const [method, args] of [
+		["workspace.writeFile", [path, "fixture"]],
+		["workspace.diff", [join(cwd, "alias", "auth.json"), "fixture"]],
+		["workspace.listFiles", [cwd, "alias"]],
+		["knowledge.bindVault", [{ path: cwd }]],
+	] as const)
+		await expect(router.invoke(method, [...args])).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+});
+it.runIf(process.platform === "darwin" || process.platform === "win32")(
+	"keeps a not-yet-created agent directory private on case-insensitive volumes",
+	async () => {
+		const { ctx, cwd } = await workspace();
+		const agentDir = join(cwd, "pi", "agent");
+		const router = createNshRouter({ ...ctx, agentDir });
+		for (const path of [join(cwd, "PI", "Agent", "auth.json"), join(cwd, "pi", "AGENT", "models.json")])
+			await expect(router.invoke("workspace.writeFile", [path, "{}"])).rejects.toMatchObject({
+				code: "PRIVATE_PATH",
+			});
+	},
+);
+it("rejects unregistered local sources before touching the installer", async () => {
+	const { router } = await workspace();
+	for (const method of ["extensions.addLocal", "settings.addLocalExtension"])
+		await expect(router.invoke(method, [tmpdir()])).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+});
+it("checks the resolved note extension", async () => {
+	const { cwd, router } = await workspace();
+	const path = join(cwd, "notes");
+	await router.invoke("knowledge.bindVault", [{ path }]);
+	await router.invoke("workspace.writeFile", [join(path, "data.json"), "{}"]);
+	await symlink("data.json", join(path, "alias.md"));
+	await expect(router.invoke("knowledge.read", ["alias.md"])).rejects.toMatchObject({ code: "INVALID_PATH" });
+});
+it("dispatches to a real isolated backend, including unsaved sessions", async () => {
+	const { cwd, ctx } = await workspace();
+	const roots = [fileURLToPath(new URL("../../../desktop/extension-packages/node_modules", import.meta.url))];
+	expect(process.env.PI_CODING_AGENT_DIR).toBe(`${sandbox}/agent`);
+	const backend = createBackend({
+		dailyDiscovery: false,
+		defaultCwd: cwd,
+		desktopIntegration: { extensionPackageRoots: roots, appendSystemPrompt: [], additionalSkillPaths: [] },
+	});
+	try {
+		await backend.sessions.init();
+		const routes = createNshRouter({ ...ctx, backend, extensionRoots: roots });
+		const probe = vi.spyOn(backend.settings, "testProvider").mockResolvedValueOnce({
+			ok: false,
+			error: "api_key=private-fixture",
+		});
+		const result = await routes.invoke("settings.testProvider", ["fixture"]);
+		probe.mockRestore();
+		expect(result).toMatchObject({ ok: false });
+		expect(JSON.stringify(result)).not.toContain("private-fixture");
+		const session = (await routes.invoke("sessions.create", [{ cwd, title: "NSH" }])) as { id: string };
+		expect(await routes.invoke("sessions.list", [])).toContainEqual(
+			expect.objectContaining({ id: session.id, title: "NSH" }),
+		);
+		expect(await routes.invoke("sessions.get", [session.id])).toMatchObject({ messages: [] });
+		expect(
+			await routes.invoke("ops.createProject", [{ name: "Study", cwd, background: "Background" }]),
+		).toMatchObject({ background: "Background" });
+		const item = (await routes.invoke("memory.upsert", [
+			{ scope: "global", title: "Example", content: "Note" },
+		])) as { id: string };
+		expect(await routes.invoke("memory.list", ["global"])).toContainEqual(
+			expect.objectContaining({ id: item.id }),
+		);
+		await routes.invoke("memory.remove", [item.id]);
+		expect(await routes.invoke("memory.list", [])).toBeInstanceOf(Array);
+		expect(await routes.invoke("ops.listHosts", [])).toBeInstanceOf(Array);
+		expect(await routes.invoke("extensions.listBuiltin", [])).toContainEqual(
+			expect.objectContaining({ id: "pi-core" }),
+		);
+		expect(await routes.invoke("literature.list", [])).toEqual([]);
+		expect(await routes.invoke("settings.get", [])).toMatchObject({ permissionMode: "default" });
+		expect(await routes.invoke("workspace.listFiles", [cwd])).toBeInstanceOf(Array);
+	} finally {
+		await backend.dispose();
+	}
+});
+it("disposes only once on parent EOF and concurrent shutdown", async () => {
+	const { cwd, ctx } = await workspace();
+	const input = new PassThrough();
+	let disposed = 0;
+	const daemon = await startNshHostDaemon({
+		...ctx,
+		workspaceRoots: [cwd],
+		backend: {
+			dispose: async () => {
+				disposed++;
+			},
+		},
+		stdio: { input, output: new PassThrough() },
+	});
+	input.end();
+	await new Promise((resolve) => input.once("end", resolve));
+	await Promise.all([daemon.shutdown(), daemon.shutdown()]);
+	expect(disposed).toBe(1);
+});

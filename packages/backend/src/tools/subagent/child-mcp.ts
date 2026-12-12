@@ -2,11 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import type { PiBotsDefinition } from "../../extensions/pi-bots-store";
-import { createNativeMcpExtension } from "../../mcp/native-extension";
-import { createMcpPolicyExtension } from "../../mcp/policy-extension";
-import type { MemoryAccessLike } from "../../session-engine/harness/durable-memory-block";
+
+import { readSessionMcpConfig } from "../../session-engine/mcp-config";
 import {
 	createCodemodeExtension,
+	createMcpExtension,
 	createToolSearchExtension,
 	type InlineExtension,
 	parseFrontmatter,
@@ -75,7 +75,7 @@ export interface ChildEffectiveCapabilities {
 	readonly skills: string[];
 	readonly extensions: string[];
 	readonly mcpServers: string[];
-	readonly memoryAccess?: MemoryAccessLike;
+	readonly memoryAccess?: PiBotsDefinition["memoryAccess"];
 	readonly skillsOverride?: (result: LoadSkillsResult) => LoadSkillsResult;
 }
 
@@ -92,7 +92,7 @@ export async function resolveChildEffectiveCapabilities(
 		readonly extensions: readonly string[];
 		readonly mcpServers?: readonly string[];
 		readonly sourcePath?: string;
-		readonly memoryAccess?: MemoryAccessLike;
+		readonly memoryAccess?: PiBotsDefinition["memoryAccess"];
 	},
 	deps: {
 		readonly bots?: BotHostRuntime;
@@ -143,19 +143,13 @@ export async function resolveChildEffectiveCapabilities(
 	};
 }
 
-/**
- * Mount native MCP + policy extensions for a child bot only when it explicitly declares non-empty `mcpServers`.
- * Uses `exposure: "deferred"` by default and strictly filters the global MCP registry to the bot's allowlist.
- */
+/** Children use noExtensions, so explicitly mount Pi's factory with only assigned servers. */
 export function childMcpExtensions(mcpServers: readonly string[], agentDir: string): InlineExtension[] {
 	if (!mcpServers.length) return [];
 	return [
-		createNativeMcpExtension({
-			agentDir,
-			defaultExposure: "deferred",
-			allowServers: mcpServers,
+		createMcpExtension({
+			loadConfig: (ctx) => readSessionMcpConfig(agentDir, ctx.cwd, ctx.isProjectTrusted(), mcpServers),
 		}),
-		createMcpPolicyExtension(),
 	];
 }
 

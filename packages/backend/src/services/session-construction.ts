@@ -5,15 +5,12 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
-import type { PermissionConfirm } from "@gyoungwe/drone-harness";
-import droneHarness from "@gyoungwe/drone-harness";
-import { agentWorkRoot } from "@gyoungwe/drone-harness/channel";
+import { agentWorkRoot } from "@gyoungwe/drone-contracts";
+import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
-import { createNativeMcpExtension } from "../mcp/native-extension";
-import { createMcpPolicyExtension } from "../mcp/policy-extension";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
 import { inboxFor, observeInbox } from "../session/durable-inbox";
@@ -33,6 +30,7 @@ import { makeUiContext } from "../session/ui-context";
 import { excludedBuiltinTools } from "../session-engine/builtin-tools";
 import { getAgentDir, type ModelRuntime, type SessionEngine } from "../session-engine/engine";
 import { buildSessionCustomTools, type SessionExtensionDependencies } from "../session-engine/extensions";
+import { builtinMcp } from "../session-engine/mcp-config";
 import { createToolSearchExtension, type EventBus, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
@@ -45,7 +43,6 @@ import {
 	MAIN_SESSION_DEFAULT_TOOL_MODIFIERS,
 	MAIN_SESSION_RETIRED_TOOLS,
 	mainSessionCoreExtensions,
-	protectInternalProviderBridgeTools,
 	resolveMainBotSkillsOverride,
 } from "./session-codemode-and-tools";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
@@ -153,18 +150,16 @@ export class SessionConstructionService {
 		const bundledHarness =
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
-			...(readOnly || bundledHarness ? [] : [{ name: "drone-harness-package", factory: droneHarness }]),
 			createToolSearchExtension(),
 			...(readOnly
 				? []
 				: [
 						...mainSessionCoreExtensions(),
-						createNativeMcpExtension(),
-						createMcpPolicyExtension(),
+						builtinMcp,
 						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
 					]),
 		];
-		return { gate, askGate, confirm, modeRef, extensionFactories };
+		return { gate, askGate, confirm, modeRef, extensionFactories, loadHarness: !readOnly && !bundledHarness };
 	}
 
 	private async construct(
@@ -199,7 +194,6 @@ export class SessionConstructionService {
 				customTools: buildSessionCustomTools(deps),
 			});
 			created = session;
-			protectInternalProviderBridgeTools(session);
 			this.host.sessionTools.set(session.sessionId, new ToolManifest(session));
 			const pkgVer = capturedPackageVersions(resourceLoader, agentDir);
 			await this.register(session, cwd, readOnly, prepared, pkgVer, eventBus);

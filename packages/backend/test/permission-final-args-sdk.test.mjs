@@ -65,7 +65,6 @@ async function run(label, { rewrite, script, extraTools = [], rules = {} }) {
 					getModelRuntime: async () => ({}),
 					getSubagentModel: async () => undefined,
 					onEvent: () => undefined,
-					setMcpStatus: () => undefined,
 				},
 				dir,
 				gateConfirm,

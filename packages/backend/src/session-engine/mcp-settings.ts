@@ -1,0 +1,174 @@
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { readSessionMcpConfig } from "./mcp-config";
+import type { McpServerEntry } from "./sdk";
+
+// Same installed Pi 1.9 managers as builtin:mcp. No session/cwd trust is implied by Settings.
+const pi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
+type Entry = McpServerEntry;
+interface Connection {
+	oauthUrl?: string;
+	oauthSettings(): unknown;
+	getClient(): Promise<unknown>;
+	tools: { name: string }[];
+	close(): Promise<void>;
+}
+interface Credentials {
+	tokens(name: string, url: string): unknown;
+	forServer(name: string, url: string): unknown;
+}
+const config: {
+	addMcpServerConfig(path: string, name: string, config: Entry["config"]): boolean;
+	removeMcpServerConfig(path: string, name: string): boolean;
+	updateMcpServerConfig(path: string, name: string, patch: { enabled: boolean }): void;
+	getMcpToolExposure(config: Entry["config"], name: string): string;
+} = pi("./extensions/mcp/config.js");
+const runtime: {
+	McpServerConnection: new (options: {
+		entry: Entry;
+		cwd: string;
+		createTransport: unknown;
+		credentials: Credentials;
+		onTools: () => void;
+	}) => Connection;
+	McpOAuthCredentialStore: new () => Credentials;
+	createDefaultTransport: unknown;
+	signInMcpServer(options: {
+		serverUrl: string;
+		settings: unknown;
+		store: unknown;
+		signal: AbortSignal;
+		prompt: {
+			showAuthorizationUrl(url: URL): void;
+			promptForRedirectUrl(signal: AbortSignal): Promise<string | undefined>;
+		};
+	}): Promise<void>;
+} = pi("./extensions/mcp/runtime.js");
+
+function mcpCatalog(agentDir: string) {
+	const path = join(agentDir, "mcp.json");
+	const list = () => readSessionMcpConfig(agentDir, agentDir, false).servers;
+	const find = (id: unknown) => {
+		const entry = list().find((s) => s.name === id);
+		if (!entry) throw Error("Unknown MCP server");
+		return entry;
+	};
+	const connect = (entry: Entry, credentials = new runtime.McpOAuthCredentialStore()) =>
+		new runtime.McpServerConnection({
+			entry,
+			cwd: agentDir,
+			credentials,
+			createTransport: runtime.createDefaultTransport,
+			onTools: () => undefined,
+		});
+	return {
+		list,
+		add(name: string, url: string) {
+			if (
+				!/^[a-zA-Z0-9_-]{1,64}$/.test(name) ||
+				Object.hasOwn(Object.prototype, name) ||
+				list().some((s) => s.name === name)
+			)
+				throw Error("Invalid or duplicate server");
+			const endpoint = new URL(url);
+			if (
+				endpoint.protocol !== "https:" ||
+				endpoint.username ||
+				endpoint.password ||
+				endpoint.search ||
+				endpoint.hash
+			)
+				throw Error("Expected HTTPS endpoint without credentials");
+			config.addMcpServerConfig(path, name, { url: endpoint.href, exposure: "deferred" });
+			return find(name);
+		},
+		remove(id: unknown) {
+			const { name } = find(id);
+			config.removeMcpServerConfig(path, name);
+			if (list().some((s) => s.name === name)) throw Error("Server removal failed");
+		},
+		toggle(id: unknown, enabled: boolean) {
+			const { name } = find(id);
+			config.updateMcpServerConfig(path, name, { enabled });
+			const entry = find(name);
+			if ((entry.config.enabled !== false) !== enabled) throw Error("Server update failed");
+			return entry;
+		},
+		find,
+		connect,
+	};
+}
+export function mcpSettings(agentDir: string) {
+	const { list, add, remove, toggle, connect, find } = mcpCatalog(agentDir);
+	return {
+		list,
+		add,
+		remove,
+		toggle,
+		async tools(id: unknown) {
+			const entry = find(id);
+			if (entry.config.enabled === false) throw Error("Disabled MCP server");
+			const client = connect(entry);
+			try {
+				await client.getClient();
+				return client.tools.map(({ name }) => ({
+					name,
+					exposure: config.getMcpToolExposure(entry.config, name),
+				}));
+			} finally {
+				await client.close();
+			}
+		},
+		async connectors() {
+			const credentials = new runtime.McpOAuthCredentialStore();
+			return Promise.all(
+				list().map(async (entry) => {
+					const client = connect(entry, credentials);
+					try {
+						const url = client.oauthUrl;
+						return url
+							? [
+									{
+										id: entry.name,
+										name: entry.name,
+										connected: Boolean(credentials.tokens(entry.name, url)),
+									},
+								]
+							: [];
+					} finally {
+						await client.close();
+					}
+				}),
+			).then((rows) => rows.flat());
+		},
+		async authorize(
+			id: unknown,
+			open: (url: string) => Promise<void>,
+			prompt: (signal: AbortSignal) => Promise<string | undefined>,
+		) {
+			const entry = find(id);
+			const credentials = new runtime.McpOAuthCredentialStore();
+			const client = connect(entry, credentials);
+			const ctrl = new AbortController();
+			try {
+				const serverUrl = client.oauthUrl;
+				if (!serverUrl) throw Error("No connector OAuth");
+				await runtime.signInMcpServer({
+					serverUrl,
+					store: credentials.forServer(entry.name, serverUrl),
+					settings: client.oauthSettings(),
+					signal: ctrl.signal,
+					prompt: {
+						showAuthorizationUrl(url) {
+							void open(url.href).catch(() => ctrl.abort());
+						},
+						promptForRedirectUrl: prompt,
+					},
+				});
+				if (!credentials.tokens(entry.name, serverUrl)) throw Error("Login not confirmed");
+			} finally {
+				await client.close();
+			}
+		},
+	};
+}

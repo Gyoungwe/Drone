@@ -9,7 +9,6 @@ import {
 	type RecallDecisionEngine,
 	type RecallErrorKind,
 	type RecallGateSummary,
-	type RecallMemoryStats,
 } from "./recall-types.ts";
 
 const RECALL_GATE_THRESHOLD = 0.7;
@@ -68,7 +67,7 @@ export interface RecallGateEvaluation {
 	readonly verdicts?: Awaited<ReturnType<BoolClassifier>>;
 	readonly decisions: RecallGateDecision;
 	readonly recallGate: RecallGateSummary;
-	readonly memoryStats?: RecallMemoryStats;
+	readonly knowledgeCount?: number;
 }
 
 /** Fetches cheap project/session candidates first, then evaluates each recall dimension independently. */
@@ -88,7 +87,6 @@ export async function runRecallGateEvaluation(
 			projectTrusted?: boolean;
 			projectTags?: readonly string[];
 		};
-		readonly activeSessionBefore?: number;
 	},
 ): Promise<RecallGateEvaluation> {
 	const startedAt = Date.now();
@@ -99,7 +97,7 @@ export async function runRecallGateEvaluation(
 		{ needVault: false, needSessionRecall: false, needTemporal: false },
 		Math.min(MAX_COARSE_PROVIDER_WAIT_MS, params.remainingMs()),
 		params.requestContext,
-		{ includeLocal: false, includeMemory: false, activeSessionBefore: params.activeSessionBefore },
+		{ includeLocal: false },
 	);
 	const scrubbedReq = doubleScrubRecall(params.promptText, 1_000);
 	const gateBudget = Math.min(MAX_GATE_STEP_MS, params.remainingMs());
@@ -132,6 +130,6 @@ export async function runRecallGateEvaluation(
 		...(result.verdicts ? { verdicts: result.verdicts } : {}),
 		decisions,
 		recallGate,
-		...(probe.memoryStats ? { memoryStats: probe.memoryStats } : {}),
+		...(probe.knowledgeCount !== undefined ? { knowledgeCount: probe.knowledgeCount } : {}),
 	};
 }

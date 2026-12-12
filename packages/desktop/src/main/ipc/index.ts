@@ -9,7 +9,6 @@ import type {
 import {
 	AppContract,
 	channelOf,
-	McpContract,
 	PermissionsContract,
 	SessionsContract,
 	SettingsContract,
@@ -98,7 +97,7 @@ export function registerIpc(
 export function forwardSessionEvents(
 	sessions: Pick<
 		BackendServices["sessions"],
-		"onEvent" | "onAskRequest" | "onAskResolved" | "onTrustRequest" | "onLoginEvent" | "onMcpStatus"
+		"onEvent" | "onAskRequest" | "onAskResolved" | "onTrustRequest" | "onLoginEvent"
 	>,
 	approvals: Pick<BackendServices["approvals"], "onRequest" | "onResolved">,
 	emit: (channel: string, payload: unknown) => void = sendToRenderer,
@@ -124,8 +123,5 @@ export function forwardSessionEvents(
 	});
 	sessions.onLoginEvent((payload) => {
 		emit(channelOf(SettingsContract, "loginEvent"), payload);
-	});
-	sessions.onMcpStatus((cwd, status) => {
-		emit(channelOf(McpContract, "event"), { cwd, status });
 	});
 }

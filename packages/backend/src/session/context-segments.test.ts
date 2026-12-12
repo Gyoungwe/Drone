@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { type BreakdownSession, ContextBreakdownReader } from "./context-breakdown";
-import { ContextInjections } from "./context-injections";
 import { type ContextSource, estimateSegmentTokens, fixedSegments } from "./context-segments";
 
 describe("context-segments: drone-memory deduplication (P1-11)", () => {
@@ -23,7 +22,6 @@ describe("context-segments: drone-memory deduplication (P1-11)", () => {
 			],
 			systemPrompt: "",
 			tools: [],
-			memory: memoryBlock,
 		};
 
 		const segments = fixedSegments(source);
@@ -48,7 +46,6 @@ describe("context-segments: drone-memory deduplication (P1-11)", () => {
 			messages: [],
 			systemPrompt: rendered,
 			tools: [],
-			memory: memoryBlock,
 		};
 
 		const segments = fixedSegments(source);
@@ -60,7 +57,7 @@ describe("context-segments: drone-memory deduplication (P1-11)", () => {
 		expect(segments.filter((s) => s.category === "memory")).toHaveLength(3);
 	});
 
-	it("classifies drone-memory under memory (not system) even when source.memory is undefined", () => {
+	it("classifies drone-memory under memory (not system) from session sections", () => {
 		const source: ContextSource = {
 			messages: [
 				{
@@ -74,7 +71,6 @@ describe("context-segments: drone-memory deduplication (P1-11)", () => {
 			],
 			systemPrompt: "",
 			tools: [],
-			memory: undefined,
 		};
 
 		const segments = fixedSegments(source);
@@ -124,7 +120,7 @@ describe("estimateSegmentTokens: CJK & mixed text estimation (P1-11)", () => {
 			getActiveToolNames: () => [],
 			getAllTools: () => [],
 		};
-		const breakdown = new ContextBreakdownReader(new ContextInjections()).breakdown(session);
+		const breakdown = new ContextBreakdownReader().breakdown(session);
 		const userTokens = breakdown.categories.find((c) => c.id === "user")?.tokens ?? 0;
 		expect(userTokens).toBeGreaterThanOrEqual(han);
 		expect(userTokens).toBeLessThan(Math.ceil(zh.length * 1.4));

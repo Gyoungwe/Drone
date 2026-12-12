@@ -37,9 +37,11 @@ export interface BundledExtensionPackage {
 	readonly entries: readonly string[];
 	/** Absolute skill directories from `pi.skills`. */
 	readonly skills: readonly string[];
+	readonly services?: string;
 }
 
 interface PiManifest {
+	exports?: Record<string, string>;
 	version?: unknown;
 	pi?: { extensions?: unknown; skills?: unknown };
 }
@@ -64,7 +66,16 @@ function describe(
 	const skills = relativeList(manifest.pi?.skills)
 		.map((pattern) => join(real, pattern.replace(/\/\*$/u, "")))
 		.filter((path) => existsSync(path));
-	return { name: spec.name, key: spec.key, version: manifest.version, root: real, entries, skills };
+	const services = spec.key === "drone-harness" ? manifest.exports?.["./services"] : undefined;
+	return {
+		...(services ? { services: join(real, services) } : {}),
+		name: spec.name,
+		key: spec.key,
+		version: manifest.version,
+		root: real,
+		entries,
+		skills,
+	};
 }
 
 /**
@@ -88,8 +99,11 @@ const BOT_ALWAYS_READONLY_PACKAGES = new Set<BundledExtensionName>([
 	"@gyoungwe/pi-bots",
 ]);
 
+/** Shared ModelRuntime registers provider-only entries before session creation. */
+export const isProviderEntry = (entry: string) => entry.endsWith(".provider.mjs");
+
 /**
- * Main sessions load every declared entry; read-only bot child sessions load only `*.readonly.*` entries;
+ * Main sessions load every other declared entry; read-only bot child sessions load only `*.readonly.*` entries;
  * execution-capable child bots (`bot-exec`, e.g. `analysis`) load full domain entries plus complementary
  * `.readonly` entries while keeping `drone-harness` excluded and `pi-core`/`pi-bots` on their read-only entries.
  */
@@ -97,11 +111,10 @@ export function bundledExtensionPaths(
 	packages: readonly BundledExtensionPackage[],
 	kind: "main" | "bot" | "bot-exec",
 ): string[] {
-	if (kind === "main") return packages.flatMap((pkg) => pkg.entries);
-	if (kind === "bot") return packages.flatMap((pkg) => pkg.entries.filter(isReadonlyEntry));
-	return packages.flatMap((pkg) =>
-		BOT_ALWAYS_READONLY_PACKAGES.has(pkg.name) ? pkg.entries.filter(isReadonlyEntry) : pkg.entries,
-	);
+	return packages.flatMap((pkg) => {
+		const readonly = kind === "bot" || (kind === "bot-exec" && BOT_ALWAYS_READONLY_PACKAGES.has(pkg.name));
+		return pkg.entries.filter((entry) => (readonly ? isReadonlyEntry(entry) : !isProviderEntry(entry)));
+	});
 }
 
 export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) =>
@@ -126,4 +139,13 @@ export function isBundledPath(packages: readonly BundledExtensionPackage[], path
 		const prefix = root.endsWith("/") ? root : `${root}/`;
 		return normalized === root || normalized.startsWith(prefix);
 	});
+}
+
+/** Headless sessions load the same workspace Pi package when no desktop bundle was selected. */
+export function harnessPackage(bundled: readonly BundledExtensionPackage[] = []) {
+	const pkg =
+		bundled.find((item) => item.key === "drone-harness") ??
+		describe(join(import.meta.dirname, "../../../../node_modules"), BUNDLED_EXTENSIONS[0]);
+	if (!pkg) throw new Error("Missing bundled research harness");
+	return pkg;
 }

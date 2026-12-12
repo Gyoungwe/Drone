@@ -7,13 +7,12 @@ import { classifyRecallError } from "./recall-errors.ts";
 import { buildRerankSummary, packRerankCandidates } from "./recall-telemetry.ts";
 import {
 	doubleScrubRecall,
-	RECALL_CANDIDATES_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
 	type RecallDecisionEngine,
 	type RecallErrorKind,
-	type RecallMemoryStats,
 	type RecallRerankSummary,
+	VAULT_CANDIDATES_CHANNEL,
 } from "./recall-types.ts";
 
 export const RERANK_TOP_K = 3;
@@ -47,23 +46,6 @@ export function rankCoarseCandidates(
 		.map(({ item }) => item);
 }
 
-function normalizedMemoryStats(value: unknown): RecallMemoryStats | undefined {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const durableCount = "durableCount" in value ? value.durableCount : undefined;
-	const observationCount = "observationCount" in value ? value.observationCount : undefined;
-	const knowledgeCount = "knowledgeCount" in value ? value.knowledgeCount : undefined;
-	const valid = (count: unknown) =>
-		count === undefined || (typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
-	if (![durableCount, observationCount, knowledgeCount].some((count) => count !== undefined))
-		return undefined;
-	if (![durableCount, observationCount, knowledgeCount].every(valid)) return undefined;
-	return {
-		...(typeof durableCount === "number" ? { durableCount } : {}),
-		...(typeof observationCount === "number" ? { observationCount } : {}),
-		...(typeof knowledgeCount === "number" ? { knowledgeCount } : {}),
-	};
-}
-
 async function waitForCandidateProviders(
 	pi: ExtensionAPI,
 	request: RecallCandidatesRequest,
@@ -71,7 +53,7 @@ async function waitForCandidateProviders(
 	timeoutMs: number | undefined,
 ): Promise<void> {
 	try {
-		pi.events.emit(RECALL_CANDIDATES_CHANNEL, request);
+		pi.events.emit(VAULT_CANDIDATES_CHANNEL, request);
 	} catch {
 		// Candidate provider errors degrade cleanly to branch-only recall.
 	}
@@ -96,21 +78,6 @@ export type BoolClassifier = (
 	timeoutMs?: number,
 ) => Promise<Record<string, { value: boolean; confidence: number }> | undefined>;
 
-function latestCompactionTimestamp(branch: readonly unknown[]): number | undefined {
-	for (let index = branch.length - 1; index >= 0; index -= 1) {
-		const entry = branch[index] as { type?: unknown; timestamp?: unknown } | null;
-		if (entry?.type !== "compaction") continue;
-		const timestamp =
-			typeof entry.timestamp === "number"
-				? entry.timestamp
-				: typeof entry.timestamp === "string"
-					? Date.parse(entry.timestamp)
-					: Number.NaN;
-		return Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : undefined;
-	}
-	return undefined;
-}
-
 async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T | undefined> {
 	if (timeoutMs === undefined) return promise;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -133,29 +100,25 @@ export async function collectCoarseCandidates(
 	flags: { needVault: boolean; needSessionRecall: boolean; needTemporal: boolean },
 	timeoutMs?: number,
 	requestContext?: { sessionId?: string; projectTrusted?: boolean; projectTags?: readonly string[] },
-	options: { includeLocal?: boolean; includeMemory?: boolean; activeSessionBefore?: number } = {},
-): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; memoryStats?: RecallMemoryStats }> {
+	options: { includeLocal?: boolean } = {},
+): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; knowledgeCount?: number }> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
 	let hasVault = false;
-	let memoryStats: RecallMemoryStats | undefined;
+	let knowledgeCount: number | undefined;
 	const req: RecallCandidatesRequest = {
 		v: 1,
 		query: doubleScrubRecall(query, 240),
-		memoryQuery: doubleScrubRecall(query, 4_000),
 		...(requestContext?.sessionId ? { sessionId: requestContext.sessionId } : {}),
 		...(requestContext?.projectTrusted !== undefined
 			? { projectTrusted: requestContext.projectTrusted }
 			: {}),
 		...(requestContext?.projectTags ? { projectTags: requestContext.projectTags } : {}),
-		...((options.activeSessionBefore ?? latestCompactionTimestamp(branch)) !== undefined
-			? { activeSessionBefore: options.activeSessionBefore ?? latestCompactionTimestamp(branch) }
-			: {}),
-		...(options.includeMemory !== undefined ? { includeMemory: options.includeMemory } : {}),
 		...flags,
 		limit: RERANK_MAX_CANDIDATES,
 		add: (items) => {
 			for (const item of items) {
+				if (item.source !== "vault") continue;
 				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
 				if (!candidates.some((candidate) => candidate.id === item.id)) candidates.push(item);
 			}
@@ -163,8 +126,8 @@ export async function collectCoarseCandidates(
 		setHasVault: (value) => {
 			hasVault = value;
 		},
-		setMemoryStats: (value) => {
-			memoryStats = { ...memoryStats, ...normalizedMemoryStats(value) };
+		setKnowledgeCount: (value) => {
+			if (Number.isSafeInteger(value) && value >= 0) knowledgeCount = value;
 		},
 		waitUntil: (promise) => {
 			pending.push(Promise.resolve(promise).catch(() => undefined));
@@ -187,7 +150,7 @@ export async function collectCoarseCandidates(
 	return {
 		candidates: rankCoarseCandidates(query, candidates),
 		hasVault,
-		...(memoryStats ? { memoryStats } : {}),
+		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 	};
 }
 

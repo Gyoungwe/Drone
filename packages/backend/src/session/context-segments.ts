@@ -21,8 +21,6 @@ export interface ContextSource {
 	systemPrompt: string;
 	/** 已向模型声明的工具 */
 	tools: readonly ToolSource[];
-	/** 本会话注入的记忆块 */
-	memory: string | undefined;
 }
 
 export interface RawSegment {
@@ -205,8 +203,7 @@ function memorySegments(block: string | undefined): RawSegment[] {
 /** 系统提示词、工具声明、记忆：会话空闲时才重算的部分。 */
 export function fixedSegments(source: ContextSource): RawSegment[] {
 	const { segments, memorySection } = promptSegments(source);
-	const memoryBlock = source.memory || memorySection;
-	return [...segments, ...toolSegments(source.tools), ...memorySegments(memoryBlock)];
+	return [...segments, ...toolSegments(source.tools), ...memorySegments(memorySection)];
 }
 
 function userSegment(id: string, m: Loose, kind: "user" | "custom"): RawSegment {

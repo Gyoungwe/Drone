@@ -5,27 +5,17 @@ import { isTemporalRecallTool } from "./recall-corpus-bridge.ts";
 import {
 	boolQuestion,
 	doubleScrubRecall,
-	MEMORY_PROPOSAL_SKIP_ENTRY,
-	type MemoryProposalSkipReason,
 	type PreTurnRecallResult,
 	RECALL_INJECT_MAX_CHARS,
 	type RecallCandidateItem,
 	type RecallDecisionEngine,
 	type RecallErrorKind,
 	type RecallGateSummary,
-	type RecallMemoryStats,
 	type RecallRerankSummary,
 } from "./recall-types.ts";
 
 /** Custom entry type consumed by host `harness-entry-bridge` and renderer `ProcessBlock`. */
 export const CONTEXT_RECALL_ENTRY_TYPE = "drone-context-recall";
-
-export function appendMemoryProposalSkip(
-	pi: { appendEntry(type: string, data: Record<string, unknown>): void },
-	reason: MemoryProposalSkipReason,
-): void {
-	pi.appendEntry(MEMORY_PROPOSAL_SKIP_ENTRY, { v: 1, reason });
-}
 
 export function resolveDecisionEngine(settings: ModelSettings): RecallDecisionEngine {
 	return settings.jev?.provider === "laya-local" ? "laya-local" : "hosted-jev";
@@ -91,109 +81,18 @@ export function buildContextRecallEntry(
 			path: doubleScrubRecall(item.path ?? item.id, 240),
 			title: doubleScrubRecall(item.title ?? item.path ?? item.id, 160),
 		}));
-	const memoryItems = injected.filter(
-		(item) => item.source === "memory" || item.source === "session" || item.source === "temporal",
-	);
+	const memoryItems = injected.filter((item) => item.source === "session" || item.source === "temporal");
 	const memoryTitles = memoryItems
 		.map((item) => doubleScrubRecall(item.title ?? item.summary, 160))
 		.filter(Boolean);
-	const stats: RecallMemoryStats = recall.memoryStats ?? {};
-	const observationCount =
-		stats.observationCount ??
-		(memoryItems.some((item) => item.source === "memory")
-			? memoryItems.filter((item) => item.source === "memory").length
-			: undefined);
-	const knowledgeCount =
-		stats.knowledgeCount !== undefined
-			? stats.knowledgeCount
-			: vaultItems.length > 0
-				? vaultItems.length
-				: undefined;
+	const knowledgeCount = recall.knowledgeCount ?? (vaultItems.length || undefined);
 	return {
-		...(stats.durableCount !== undefined ? { durableCount: stats.durableCount } : {}),
-		...(observationCount !== undefined ? { observationCount } : {}),
 		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 		memoryTitles,
 		knowledgeItems: vaultItems,
 		...(recall.engine ? { engine: recall.engine } : {}),
 		...(recall.recallGate ? { recallGate: recall.recallGate } : {}),
 		...(recall.recallRerank ? { recallRerank: recall.recallRerank } : {}),
-	};
-}
-
-function cleanProposalText(raw: string): string {
-	return raw
-		.replaceAll(/```[\s\S]*?```/g, " ")
-		.replaceAll(/^#{1,6}\s+/gm, "")
-		.replaceAll(/\*\*([^*]+)\*\*/g, "$1")
-		.replaceAll(/`([^`]+)`/g, "$1")
-		.trim();
-}
-
-function cleanProposalLine(raw: string): string {
-	return cleanProposalText(raw).replaceAll(/\s+/g, " ").trim();
-}
-
-function extractStructuredBullets(raw: string, maxItems: number): string[] {
-	const cleaned = cleanProposalText(raw);
-	if (!cleaned) return [];
-	const lines = cleaned
-		.split(/\r?\n/u)
-		.map((line) =>
-			line
-				.replace(/^(?:[-*•]|\d+[.)])\s+/u, "")
-				.replaceAll(/\s+/g, " ")
-				.trim(),
-		)
-		.filter((line) => line.length >= 4);
-	const rawUnits =
-		lines.length >= 2
-			? lines
-			: cleaned
-					.replaceAll(/\s+/g, " ")
-					.split(/(?<=[。！？.!?])\s+/u)
-					.map((s) => s.trim())
-					.filter((s) => s.length >= 4);
-	const seen = new Set<string>();
-	const bullets: string[] = [];
-	for (const unit of rawUnits) {
-		const scrubbed = doubleScrubRecall(unit, 320);
-		if (!scrubbed) continue;
-		const key = scrubbed.toLowerCase();
-		if (seen.has(key)) continue;
-		seen.add(key);
-		bullets.push(`- ${scrubbed}`);
-		if (bullets.length >= maxItems) break;
-	}
-	return bullets;
-}
-
-/** Extracts a clean, secret-scrubbed title and structured content preview for a memory-write-gate proposal. */
-export function extractMemoryProposalDraft(
-	_userPrompt: string,
-	assistantSummary: string,
-): { readonly suggestedTitle?: string; readonly suggestedContent?: string } {
-	const assistantClean = doubleScrubRecall(cleanProposalLine(assistantSummary), 1_000);
-	if (!assistantClean) return {};
-	const firstSentence = assistantClean.match(/^(.+?[。！？.!?\n])(?:\s|$)/)?.[1] ?? assistantClean;
-	const suggestedTitle =
-		firstSentence.length > 80 ? `${firstSentence.slice(0, 79).trimEnd()}…` : firstSentence.trim();
-	const bullets = extractStructuredBullets(assistantSummary, 5);
-	const deduped: string[] = [];
-	const seen = new Set<string>();
-	for (const bullet of bullets) {
-		const key = bullet.toLowerCase();
-		if (seen.has(key)) continue;
-		seen.add(key);
-		deduped.push(bullet);
-		if (deduped.length >= 6) break;
-	}
-	const combined = deduped.length > 0 ? deduped.join("\n") : assistantClean;
-	const suggestedContent =
-		combined.length > 1_200 ? `${combined.slice(0, 1_199).trimEnd()}…` : combined.trim();
-	return {
-		...(suggestedTitle ? { suggestedTitle } : {}),
-		...(suggestedContent ? { suggestedContent } : {}),
 	};
 }
 
@@ -250,10 +149,6 @@ export function inspectTurnMessages(messages: readonly unknown[]) {
 	}
 	return {
 		assistantSummary: doubleScrubRecall(assistantText, 600),
-		proposalAssistantSummary: doubleScrubRecall(
-			assistantParts.length > 1 ? assistantParts.join("\n\n") : assistantText,
-			4_000,
-		),
 		assistantSearchLower: assistantParts.join("\n").slice(0, 8_000).toLowerCase(),
 		toolsUsed: [...tools],
 		calledKnowledgeSearch: tools.has("knowledge_search"),

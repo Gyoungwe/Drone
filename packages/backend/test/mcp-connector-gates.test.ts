@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { McpStatus } from "@drone/shared";
 import {
 	createAgentSession,
+	createMcpExtension,
 	createToolSearchExtension,
 	DefaultResourceLoader,
 	ModelRuntime,
@@ -10,24 +10,12 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { createNativeMcpExtension, MCP_STATUS_EVENT } from "../src/mcp/native-extension";
 import { McpService } from "../src/mcp/service";
 
 const FIXTURE = resolve(__dirname, "fixtures/mcp/echo-server.mjs");
 const MCP_MARKER = "DRONE-MCP-001";
 
-async function waitFor(
-	statuses: readonly McpStatus[],
-	predicate: (status: McpStatus) => boolean,
-	timeoutMs = 20_000,
-): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline && !statuses.some(predicate))
-		await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
-}
-
-async function openMcpSession(input: { cwd: string; agentDir: string; statuses: McpStatus[] }) {
-	const { cwd, agentDir, statuses } = input;
+async function openMcpSession(cwd: string, agentDir: string) {
 	const settingsManager = SettingsManager.create(cwd, agentDir);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
@@ -35,12 +23,7 @@ async function openMcpSession(input: { cwd: string; agentDir: string; statuses: 
 		settingsManager,
 		extensionFactories: [
 			createToolSearchExtension(),
-			createNativeMcpExtension({ agentDir }),
-			(pi) => {
-				pi.events.on(MCP_STATUS_EVENT, (payload: unknown) => {
-					statuses.push(payload as McpStatus);
-				});
-			},
+			{ name: "mcp", builtin: true, factory: createMcpExtension() },
 		],
 	});
 	await resourceLoader.reload();
@@ -59,7 +42,10 @@ async function openMcpSession(input: { cwd: string; agentDir: string; statuses: 
 		modelRuntime: runtime,
 		sessionManager: SessionManager.inMemory(cwd),
 	});
-	await session.bindExtensions({});
+	const notify = vi.fn();
+	await session.bindExtensions({ mode: "rpc", uiContext: { notify } });
+	await session.prompt("/mcp");
+	expect(notify).toHaveBeenCalledWith(expect.stringContaining("echo_marker"), "info");
 	return session;
 }
 
@@ -87,15 +73,7 @@ describe("remaining pluginization gates", () => {
 				}),
 			);
 
-			const enabledStatuses: McpStatus[] = [];
-			firstSession = await openMcpSession({ cwd, agentDir, statuses: enabledStatuses });
-			await waitFor(enabledStatuses, (status) =>
-				status.servers.some((server) => server.name === "echo_marker" && server.toolCount === 1),
-			);
-			const connected = enabledStatuses
-				.flatMap((status) => status.servers)
-				.find((server) => server.name === "echo_marker" && server.toolCount === 1);
-			expect(connected?.status, JSON.stringify(enabledStatuses)).toBe("connected");
+			firstSession = await openMcpSession(cwd, agentDir);
 			const enabledTool = firstSession.agent.state.tools.find(
 				(tool) => tool.name === "mcp__echo_marker__echo",
 			);
@@ -107,16 +85,7 @@ describe("remaining pluginization gates", () => {
 			const disabledConfig = JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8"));
 			expect(disabledConfig.mcpServers.echo_marker.enabled).toBe(false);
 
-			const disabledStatuses: McpStatus[] = [];
-			secondSession = await openMcpSession({ cwd, agentDir, statuses: disabledStatuses });
-			await waitFor(disabledStatuses, (status) =>
-				status.servers.some((server) => server.name === "echo_marker" && server.status === "disabled"),
-			);
-			const disabled = disabledStatuses
-				.flatMap((status) => status.servers)
-				.find((server) => server.name === "echo_marker");
-			expect(disabled?.status, JSON.stringify(disabledStatuses)).toBe("disabled");
-			expect(disabled?.toolCount).toBe(0);
+			secondSession = await openMcpSession(cwd, agentDir);
 			expect(secondSession.getAllTools().some((tool) => tool.name === "mcp__echo_marker__echo")).toBe(false);
 		} finally {
 			firstSession?.dispose?.();

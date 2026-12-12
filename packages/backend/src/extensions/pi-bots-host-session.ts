@@ -11,6 +11,7 @@ import { spawnBotChildSession } from "../tools/subagent/runner";
 import { getChildEventCaller } from "./child-event-bus";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 import type { PiBotsHostDeps } from "./pi-bots-host";
+import type { PiBotsDefinition } from "./pi-bots-store";
 
 const log = createLogger("pi-bots-host-session");
 type BusPayload = Record<string, unknown>;
@@ -31,7 +32,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			name?: unknown;
 			sourcePath?: unknown;
 			mcpServers?: unknown;
-			memoryAccess?: { project?: unknown; global?: unknown };
+			memoryAccess?: PiBotsDefinition["memoryAccess"];
 		};
 	};
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";

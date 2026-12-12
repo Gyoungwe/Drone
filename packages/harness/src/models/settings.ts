@@ -1,16 +1,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-/**
- * Drone answers this request synchronously during the emit with the user's model settings; with no answer
- * (plain Pi) the harness uses `router.json` and Pi's own credentials. A late answer throws.
- */
-export const MODEL_SETTINGS_CHANNEL = "drone:harness/model-settings/v1";
+/** Optional classifier metadata from pi-fastbrain. No credential is needed on this bus. */
+export const MODEL_SETTINGS_CHANNEL = "pi-fastbrain:classifier/v1";
 
-/** What the host answers. The Jev key is the user's own; without it Jev stays off. */
+/** A registered provider resolves its own credentials. */
 export interface HostModelSettings {
 	jev?: {
 		model?: string;
-		apiKey: string;
+		provider?: string;
+		apiKey?: string;
 		resolvedModel?: string;
 		catalogClassify?: boolean;
 		turnRouting?: boolean;
@@ -74,7 +72,9 @@ function isHostSettings(value: unknown): value is HostModelSettings {
 		(jev === undefined ||
 			(typeof jev === "object" &&
 				jev !== null &&
-				typeof jev.apiKey === "string" &&
+				(typeof jev.apiKey === "string" ||
+					jev.provider === "laya-local" ||
+					jev.provider === "pi-fastbrain") &&
 				(jev.model === undefined || typeof jev.model === "string") &&
 				(jev.resolvedModel === undefined || typeof jev.resolvedModel === "string") &&
 				(jev.catalogClassify === undefined || typeof jev.catalogClassify === "boolean") &&
@@ -106,16 +106,29 @@ function requestHostSettings(pi: ExtensionAPI): HostModelSettings | undefined {
 
 /** A host answer wins entirely (Drone keys never come from Pi's auth); otherwise `router.json` plus Pi auth. */
 export function resolveModelSettings(pi: ExtensionAPI, file: FileModelSettings): ModelSettings {
-	const host = requestHostSettings(pi);
+	let summaryModel: string | undefined;
+	pi.events.emit("pi-harness:summary-model/v1", {
+		v: 1,
+		answer: (settings: HostModelSettings) => {
+			summaryModel = settings.summaryModel;
+		},
+	});
+	const host = requestHostSettings(pi) ?? (summaryModel ? { summaryModel } : undefined);
 	if (host) {
-		const jevRef = host.jev?.apiKey ? parseModelRef(host.jev.model ?? DEFAULT_JEV_MODEL) : undefined;
-		const summary = host.summaryModel ? parseModelRef(host.summaryModel) : undefined;
+		const jevRef =
+			host.jev?.provider && host.jev.model
+				? { provider: host.jev.provider, model: host.jev.model }
+				: host.jev?.apiKey
+					? parseModelRef(host.jev.model ?? DEFAULT_JEV_MODEL)
+					: undefined;
+		const chosen = host.summaryModel ?? summaryModel ?? file.summaryModel;
+		const summary = chosen ? parseModelRef(chosen) : undefined;
 		return {
 			jev:
 				jevRef && host.jev
 					? {
 							...jevRef,
-							apiKey: host.jev.apiKey,
+							...(host.jev.apiKey ? { apiKey: host.jev.apiKey } : {}),
 							...(host.jev.resolvedModel ? { resolvedModel: host.jev.resolvedModel } : {}),
 							...(host.jev.catalogClassify !== undefined
 								? { catalogClassify: host.jev.catalogClassify }

@@ -3,29 +3,13 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { describeMcpStatusChange, McpService } from "../src/mcp/service";
+import { McpService } from "../src/mcp/service";
 
 const agentDir = await mkdtemp(join(tmpdir(), "drone-mcp-service-"));
 process.env.PI_CODING_AGENT_DIR = agentDir;
 const homeDir = await mkdtemp(join(tmpdir(), "drone-mcp-home-"));
 
 describe("McpService", () => {
-	it("keeps runtime status isolated by project", () => {
-		const service = new McpService({ agentDir, homeDir });
-		const first = {
-			version: 1 as const,
-			servers: [{ name: "first", status: "connected" as const, toolCount: 2, disabled: false }],
-			totalTools: 2,
-			totalResources: 0,
-			connectedCount: 1,
-			disabledCount: 0,
-		};
-		service.setStatus(first, "/projects/first");
-
-		expect(service.getStatus("/projects/first")).toEqual({ ...first, runtime: "running" });
-		expect(service.getStatus("/projects/second").servers).toEqual([]);
-	});
-
 	it("reads configured servers without exposing secrets", async () => {
 		await writeFile(
 			join(agentDir, "mcp.json"),
@@ -282,29 +266,6 @@ describe("McpService", () => {
 		expect(result.servers.find((server) => server.name === "docs")?.disabled).toBe(false);
 	});
 
-	it("normalizes legacy disabled and transport fields in the user-level Pi config once", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "drone-mcp-agent-"));
-		const path = join(dir, "mcp.json");
-		await writeFile(
-			path,
-			JSON.stringify({
-				mcpServers: {
-					zotero: { command: "zotero-mcp", disabled: true, env: { A: "1" }, transport: "stdio" },
-					ok: { command: "x" },
-				},
-			}),
-		);
-		const service = new McpService({ agentDir: dir, homeDir });
-		expect(await service.normalizeLegacyUserConfig()).toBe(true);
-		expect(JSON.parse(await readFile(path, "utf8")).mcpServers).toEqual({
-			zotero: { command: "zotero-mcp", env: { A: "1" }, enabled: false },
-			ok: { command: "x" },
-		});
-		expect(await service.normalizeLegacyUserConfig()).toBe(false);
-		const empty = new McpService({ agentDir: await mkdtemp(join(tmpdir(), "drone-mcp-agent-")), homeDir });
-		expect(await empty.normalizeLegacyUserConfig()).toBe(false);
-	});
-
 	it("parses mcp.json files written with a UTF-8 BOM (Windows PowerShell 5)", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "drone-mcp-agent-"));
 		await writeFile(
@@ -319,47 +280,9 @@ describe("McpService", () => {
 		expect(JSON.parse(text).mcpServers.zotero).toEqual({ command: "z", enabled: false });
 	});
 
-	it("defaults runtime to starting for native Pi MCP and transitions to running on status report", () => {
-		const off = new McpService({ agentDir, homeDir, runtimeBundled: false });
-		expect(off.getStatus("/projects/x").runtime).toBe("missing");
-		const native = new McpService({ agentDir, homeDir });
-		expect(native.getStatus("/projects/x").runtime).toBe("starting");
-		native.setStatus(
-			{ version: 1, servers: [], totalTools: 0, totalResources: 0, connectedCount: 0, disabledCount: 0 },
-			"/projects/x",
-		);
-		expect(native.getStatus("/projects/x").runtime).toBe("running");
-		expect(native.getStatus("/projects/y").runtime).toBe("starting");
-	});
-});
-
-describe("MCP status log lines", () => {
-	const base = { version: 1 as const, totalResources: 0, disabledCount: 0 };
-	it("logs ready, failed and tool counts once per transition", () => {
-		const first = {
-			...base,
-			servers: [
-				{ name: "playwright", status: "connected" as const, toolCount: 21, disabled: false },
-				{ name: "zotero", status: "failed" as const, toolCount: 0, disabled: false },
-			],
-			totalTools: 21,
-			connectedCount: 1,
-		};
-		const lines = describeMcpStatusChange(undefined, first);
-		expect(lines).toEqual([
-			{
-				level: "info",
-				message: "MCP server ready",
-				data: { server: "playwright", status: "connected", tools: 21 },
-			},
-			{ level: "warn", message: "MCP server failed", data: { server: "zotero", status: "failed", tools: 0 } },
-			{
-				level: "info",
-				message: "MCP runtime status",
-				data: { servers: 2, connected: 1, disabled: 0, tools: 21 },
-			},
-		]);
-		expect(describeMcpStatusChange(first, first)).toEqual([]);
+	it("identifies the built-in runtime without private snapshots", () => {
+		expect(new McpService({ agentDir, homeDir, runtimeBundled: false }).getStatus().runtime).toBe("missing");
+		expect(new McpService({ agentDir, homeDir }).getStatus().runtime).toBe("running");
 	});
 });
 

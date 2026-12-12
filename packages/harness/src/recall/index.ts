@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { open, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type ExtensionAPI, parseSessionEntries, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { redactRecall } from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
 import { boundedText, contentText, record } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY, type HarnessSourceKind } from "../prompt/contract.ts";
 import { bm25Scores, lexicalCoverage } from "../router/lexical.ts";
-import { redactRecallText } from "../scrub-secrets.ts";
 
 export interface HarnessRecallHit {
 	sourceKind: HarnessSourceKind;
@@ -26,10 +26,7 @@ const KNOWN_CUSTOM = new Map<string, HarnessSourceKind>([
 	["drone-harness-redirect-v1", "status"],
 ]);
 
-/** Text only. Thinking blocks, arbitrary extension state, and raw tool logs never enter recall. */
-export function redactRecall(text: string): string {
-	return redactRecallText(text);
-}
+export { redactRecall };
 
 export function recallFromBranch(
 	branch: readonly unknown[],
@@ -174,24 +171,7 @@ export function makeHarnessRecallTool(
 
 import { makeReadToolOutputTool } from "./tool-output-reread.ts";
 
-export {
-	type BranchToolOutput,
-	collectBranchToolOutputs,
-	DEFAULT_REREAD_LIMIT,
-	MAX_CATALOG_ITEMS,
-	MAX_REREAD_CHARS,
-	MAX_REREAD_LIMIT,
-	makeReadToolOutputTool,
-	QUERY_CONTEXT_LINES,
-	READ_TOOL_OUTPUT_NOTICE,
-	READ_TOOL_OUTPUT_TOOL,
-	type ReadToolOutputCatalogResult,
-	type ReadToolOutputParams,
-	type ReadToolOutputResult,
-	type ReadToolOutputSliceResult,
-	rereadToolOutputFromBranch,
-	type ToolOutputCatalogItem,
-} from "./tool-output-reread.ts";
+export * from "./tool-output-reread.ts";
 
 export function registerRecallTool(pi: ExtensionAPI): void {
 	pi.registerTool(makeHarnessRecallTool(pi));

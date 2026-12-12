@@ -1,5 +1,5 @@
 /**
- * Detect executor-level errors masquerading as normal assistant replies (e.g. `agy acp` emitting
+ * Detect executor-level errors masquerading as normal assistant replies (e.g. `agy` emitting
  * `⚠ agent executor error: ...` with `stopReason: "stop"`), and optionally empty replies during
  * provider connectivity probes.
  */
@@ -10,7 +10,7 @@ const EXECUTOR_ERROR_RE = /^⚠\s*(?:agent executor error|error)\s*:(?:\s*([\s\S
 const CONSTRUCT_EXECUTOR_ERROR_RE = /^⚠\s*(failed to construct executor\s*:[\s\S]*)$/iu;
 const EXECUTOR_CONSTRUCTION_MATCH_RE = /failed to construct executor/iu;
 
-/** Detect half-initialized ACP executor errors (e.g. `failed to construct executor: plan model not specified`). */
+/** Detect half-initialized executor errors (e.g. `failed to construct executor: plan model not specified`). */
 export function isExecutorConstructionError(text: string | undefined): boolean {
 	return typeof text === "string" && EXECUTOR_CONSTRUCTION_MATCH_RE.test(text);
 }
@@ -45,7 +45,6 @@ function inspectAssistantContent(content: unknown): { combinedText: string; hasT
 const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
 const ANTIGRAVITY_PROBE_TIMEOUT_MS = 60_000;
 const OPENAI_CODEX_PROBE_MODELS = ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"] as const;
-const ANTIGRAVITY_ACP_PROBE_MODELS = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"] as const;
 
 export interface ThinkingModelLike {
 	id?: string;
@@ -160,19 +159,14 @@ export function planProviderProbe<TModel extends { id: string }>(
 	models: readonly TModel[],
 	explicitModel?: TModel,
 ): ProviderProbePlan<TModel> {
-	const preferred =
-		providerId === "openai-codex"
-			? OPENAI_CODEX_PROBE_MODELS
-			: providerId === "antigravity-acp"
-				? ANTIGRAVITY_ACP_PROBE_MODELS
-				: undefined;
+	const preferred = providerId === "openai-codex" ? OPENAI_CODEX_PROBE_MODELS : undefined;
 	const model =
 		explicitModel ??
 		(preferred
 			? preferred.map((id) => models.find((candidate) => candidate.id === id)).find(Boolean)
 			: undefined) ??
 		models[0];
-	const isAgy = providerId === "antigravity-acp";
+	const isAgy = providerId === "antigravity";
 	const timeoutMs = isAgy ? ANTIGRAVITY_PROBE_TIMEOUT_MS : DEFAULT_PROBE_TIMEOUT_MS;
 	return {
 		model,

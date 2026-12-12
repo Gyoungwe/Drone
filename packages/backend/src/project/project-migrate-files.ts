@@ -1,11 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, lstat, readFile, rename, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { PROJECT_AGENTS_MAX_BYTES } from "@drone/shared";
 import { atomicWriteFileSync } from "../atomic-write";
-import { writeMemoryFileSafely } from "../memory/file-safety";
-import { memoryDir, parseMemory, rebuildMemoryIndex } from "../memory/project-memory";
 import { PROJECT_AGENTS_FILE, type ProjectAgentsService } from "./project-agents";
 import { assertProjectSpaceContained, PROJECT_SPACE_FILE, parseProjectSpaceFile } from "./project-space";
 
@@ -26,7 +24,14 @@ export function assertMigrationPathsSafe(root: string): void {
 	} catch (error) {
 		if (!isEnoent(error)) throw error;
 	}
-	const memDir = memoryDir(root);
+	for (const memDir of [
+		join(root, ".pi", "memory"),
+		join(root, ".pi", "pi-core"),
+		join(root, ".pi", "pi-core", "memory"),
+	])
+		assertMemoryPath(memDir);
+}
+function assertMemoryPath(memDir: string) {
 	try {
 		const st = lstatSync(memDir);
 		if (st.isSymbolicLink()) throw new Error(`拒绝经符号链接迁移项目记忆目录：${memDir}`);
@@ -43,27 +48,6 @@ export function assertMigrationPathsSafe(root: string): void {
 	} catch (error) {
 		if (!isEnoent(error)) throw error;
 	}
-}
-
-export function readSourceMemoryFiles(sourceRoot: string): Array<{ file: string; text: string }> {
-	const dir = memoryDir(sourceRoot);
-	let entries: string[];
-	try {
-		entries = readdirSync(dir);
-	} catch (error) {
-		if (isEnoent(error)) return [];
-		throw error;
-	}
-	const out: Array<{ file: string; text: string }> = [];
-	for (const file of entries.sort()) {
-		if (!/^[^\\/]+\.md$/.test(file) || file === MEMORY_INDEX) continue;
-		const full = join(dir, file);
-		const st = lstatSync(full);
-		if (st.isSymbolicLink() || !st.isFile()) continue;
-		const text = readFileSync(full, "utf8");
-		if (parseMemory(text)) out.push({ file, text });
-	}
-	return out;
 }
 
 export function scanMovableEntries(
@@ -112,30 +96,6 @@ export async function migrateAgentsFile(
 		throw new Error(`源 AGENTS.md 超过 ${PROJECT_AGENTS_MAX_BYTES / 1024} KB 上限`);
 	await agents.write(targetRoot, text);
 	return { migratedAgents: true, skippedAgentsConflict: false };
-}
-
-function pickNonCollidingMemoryName(targetMemDir: string, file: string): string {
-	if (!existsSync(join(targetMemDir, file))) return file;
-	const stem = file.replace(/\.md$/u, "");
-	for (let n = 2; ; n++) {
-		const candidate = `${stem}-migrated-${n}.md`;
-		if (!existsSync(join(targetMemDir, candidate))) return candidate;
-	}
-}
-
-export function migrateMemoryFiles(sourceRoot: string, targetRoot: string): number {
-	const files = readSourceMemoryFiles(sourceRoot);
-	if (files.length === 0) return 0;
-	const targetMemDir = memoryDir(targetRoot);
-	mkdirSync(targetMemDir, { recursive: true });
-	for (const item of files) {
-		const targetFile = pickNonCollidingMemoryName(targetMemDir, item.file);
-		writeMemoryFileSafely(targetMemDir, targetFile, item.text);
-	}
-	rebuildMemoryIndex(targetMemDir);
-	const indexPath = join(targetMemDir, MEMORY_INDEX);
-	if (!existsSync(indexPath)) throw new Error(`项目记忆索引回读失败：${indexPath}`);
-	return files.length;
 }
 
 function checkMovablePathContained(sourceRoot: string, full: string, displayPath: string): void {

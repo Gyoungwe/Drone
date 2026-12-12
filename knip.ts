@@ -4,10 +4,12 @@ const config: KnipConfig = {
 	workspaces: {
 		".": {
 			entry: [
+				"scripts/academic-eval/bio-eval/bio-eval.test.ts",
+				"scripts/academic-eval/bio-eval/index.ts",
+				"scripts/academic-eval/bio-eval/run-bio-eval.mjs",
 				"scripts/academic-eval/score.mjs",
 				"scripts/academic-eval/score.test.mjs",
 				"scripts/b3-pipeline/rnaseq-smoke.test.mjs",
-				"scripts/calibrate-decision-model.ts",
 				"scripts/check-architecture.mjs",
 				"scripts/check-architecture.test.mjs",
 				"scripts/check-bloat.mjs",
@@ -47,7 +49,6 @@ const config: KnipConfig = {
 				"scripts/lib/check-release-asar.mjs",
 				"scripts/lib/check-release-asar.test.mjs",
 				"scripts/replay-trace.mts",
-				"scripts/run-bio-eval.mjs",
 				"scripts/stage-extension-packages.mjs",
 				"scripts/stage-extension-packages.test.mjs",
 				"scripts/stage-pi-packages.mjs",
@@ -76,7 +77,7 @@ const config: KnipConfig = {
 		},
 	},
 	// Agent-invoked CLIs/libraries and dynamically loaded runtime packages with no static import in the repo.
-	ignoreDependencies: ["@ast-grep/cli", "ts-morph", "@huggingface/tokenizers", "pi-antigravity-acp-provider"],
+	ignoreDependencies: ["@ast-grep/cli", "ts-morph", "@huggingface/tokenizers"],
 	ignore: ["**/out/**", "**/dist/**"],
 };
 

@@ -9,11 +9,11 @@ describe("subagent runner UsageRecord helper", () => {
 				tokens: { input: 120, output: 45, cacheRead: 30, cacheWrite: 10, total: 205 },
 				cost: 0.0042,
 			},
-			{ provider: "antigravity-acp", id: "gemini-4-neon" },
+			{ provider: "antigravity", id: "gemini-4-neon" },
 		);
 
 		expect(record).toEqual({
-			provider: "antigravity-acp",
+			provider: "antigravity",
 			model: "gemini-4-neon",
 			usage: {
 				input: 120,

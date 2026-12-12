@@ -1,0 +1,49 @@
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
+
+export * from "./channel/agent-work.ts";
+export * from "./channel/topic.ts";
+export * from "./guards/skill-scanner.ts";
+export * from "./router/domains.ts";
+export * from "./scrub-secrets.ts";
+export const SKILL_POLICY_CHANNEL = "drone:harness/skill-policy/v1";
+export const HARNESS_GUARD_CUSTOM_TYPE = "drone-harness-guard-v1" as const;
+export const TURN_META_ENTRY = "drone-turn-meta" as const;
+export const HARNESS_CONTRACT_ENTRY = "drone-harness-contract" as const;
+export const HARNESS_CHECKPOINT_ENTRY = "drone-harness-checkpoint" as const;
+export const HARNESS_UNIT_ENTRY = "drone-harness-unit" as const;
+export const IMAGE_FULL_TOKENS = 1000;
+export const EVAP_BATCH_ENTRY = "drone-evap-batch" as const;
+export interface EvapBatchInfo {
+	tier: number;
+	usagePct: number;
+	wireEstTokens: number;
+	snipped: number;
+	pruned: number;
+	savedEstTokens: number;
+	cacheHits: number;
+	mapSize: number;
+}
+export function indexFile(indexDir: string): string {
+	return join(indexDir, "index.json");
+}
+
+/** Isolated per-project capability index dir so project skills never leak across projects. */
+export function projectIndexDir(indexDir: string, cwd: string): string {
+	const hash = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
+	return join(indexDir, "projects", hash);
+}
+
+export const BRIEFS = "pi-harness:briefs/v1";
+export const SUMMARIZE = "pi-harness:summarize/v1";
+export type ServiceRequest<T> = { data: T; reply: (result: Promise<unknown>) => void };
+export function singleReply<T>(topic: string, replies: readonly Promise<unknown>[]): Promise<T> {
+	if (replies.length !== 1) throw new Error(`${topic}: expected one responder`);
+	return replies[0] as Promise<T>;
+}
+export * from "./research-sources.ts";
+export * from "./settings.ts";
+export type BriefQuery<T> = { agentDir: string } & (
+	| { op: "get" | "generate"; items: readonly T[] }
+	| { op: "set"; key: string; zh: string }
+);

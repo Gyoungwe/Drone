@@ -98,6 +98,7 @@ async function buildVersionedReleases(tmp: string) {
 	const common = {
 		...fixture,
 		repoRoot: tmp,
+		contractsDir: join(REPO_ROOT, "packages/contracts"),
 		minShellVersion: "0.39.3",
 		shellAbi: SHELL_ABI,
 		keyId: "v1",

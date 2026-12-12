@@ -1,0 +1,45 @@
+import { createKnowledgeHandlers } from "./handlers/knowledge";
+import { createLiteratureHandlers } from "./handlers/literature";
+import { createMemoryHandlers } from "./handlers/memory";
+import { createOpsHandlers } from "./handlers/ops";
+import { createSessionHandlers } from "./handlers/sessions";
+import { createSettingsHandlers } from "./handlers/settings";
+import { createWorkspaceHandlers } from "./handlers/workspace";
+import { type NshHostContext, NshHostError, type RpcHandler } from "./types";
+
+export interface NshRouter {
+	invoke(method: string, args: unknown[]): Promise<unknown>;
+	listMethods(): string[];
+}
+
+/**
+ * Builds the strict method-whitelist RPC router covering all `DroneClient` namespaces:
+ * `sessions.*`, `workspace.*`, `knowledge.*`, `memory.*`, `literature.*`, `ops.*`,
+ * `settings.*`, `extensions.*`, and `statusBar.*`.
+ */
+export function createNshRouter(ctx: NshHostContext): NshRouter {
+	const handlers = new Map<string, RpcHandler>(
+		Object.entries({
+			...createSessionHandlers(ctx),
+			...createWorkspaceHandlers(ctx),
+			...createKnowledgeHandlers(ctx),
+			...createMemoryHandlers(ctx),
+			...createLiteratureHandlers(ctx),
+			...createOpsHandlers(ctx),
+			...createSettingsHandlers(ctx),
+		}),
+	);
+
+	return {
+		async invoke(method: string, args: unknown[]): Promise<unknown> {
+			const handler = handlers.get(method);
+			if (!handler) {
+				throw new NshHostError("METHOD_NOT_FOUND", "Unknown RPC method");
+			}
+			return handler(...args);
+		},
+		listMethods(): string[] {
+			return [...handlers.keys()].sort();
+		},
+	};
+}

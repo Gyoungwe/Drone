@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
-import { writeAtomic } from "../router/store.ts";
+import { atomicWriteFile as writeAtomic } from "../fs-json.ts";
 import { BRIEF_MAX } from "./brief-text.ts";
 
 const EntrySchema = Type.Object(

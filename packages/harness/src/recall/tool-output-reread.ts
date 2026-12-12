@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { redactRecallText } from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
 import { boundedText } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY } from "../prompt/contract.ts";
-import { redactRecallText } from "../scrub-secrets.ts";
 
 export const READ_TOOL_OUTPUT_TOOL = "read_tool_output" as const;
 export const MAX_REREAD_CHARS = 16_000;

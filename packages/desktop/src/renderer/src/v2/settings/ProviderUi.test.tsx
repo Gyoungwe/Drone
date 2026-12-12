@@ -35,7 +35,7 @@ const custom: ProviderInfo = {
 };
 
 const antigravity: ProviderInfo = {
-	id: "antigravity-acp",
+	id: "antigravity",
 	name: "Antigravity",
 	custom: false,
 	configured: false,
@@ -119,8 +119,8 @@ describe("V2 ProviderRow", () => {
 			authLabel: "本机已登录 (u@b.c)",
 		};
 		render(<ProviderRow provider={agy} onEdit={vi.fn()} />);
-		const el = () => screen.getByTestId("v2-provider-antigravity-acp").textContent;
-		const badge = () => screen.getByTestId("v2-provider-auth-antigravity-acp").textContent;
+		const el = () => screen.getByTestId("v2-provider-antigravity").textContent;
+		const badge = () => screen.getByTestId("v2-provider-auth-antigravity").textContent;
 		expect(el()).toContain("使用 Google 账号登录");
 		expect(badge()).toBe("本机已登录 (u@b.c)");
 		act(() => useI18nStore.setState({ language: "en" }));
@@ -172,7 +172,7 @@ describe("V2 ProviderEditor", () => {
 });
 
 describe("V2 ProviderEditor OAuth & Cloud Auth", () => {
-	it("treats antigravity-acp as key-less OAuth: login card + model picker, no endpoint/key fields", () => {
+	it("treats antigravity as key-less OAuth: login card + model picker, no endpoint/key fields", () => {
 		const onStartLogin = vi.fn();
 		render(
 			<ProviderEditor
@@ -227,13 +227,13 @@ describe("V2 OAuth Quick Bar & Expired Re-Login", () => {
 		useProviderLoginStore.setState({ startProviderLogin });
 		render(<ProviderRow provider={expiredOAuth} onEdit={vi.fn()} />);
 
-		expect(screen.getByTestId("v2-provider-auth-antigravity-acp").textContent).toBe("OAuth");
+		expect(screen.getByTestId("v2-provider-auth-antigravity").textContent).toBe("OAuth");
 		const reloginBtn = screen.getByRole("button", { name: "重新登录" });
 		expect(reloginBtn.className).not.toContain("v2-btn--primary");
 
 		act(() =>
 			useSettingsStore.setState({
-				testResults: { "antigravity-acp": { ok: false, error: "401 OAuth refresh failed" } },
+				testResults: { antigravity: { ok: false, error: "401 OAuth refresh failed" } },
 			}),
 		);
 		expect(screen.getByRole("button", { name: "重新登录" }).className).toContain("v2-btn--primary");
@@ -297,7 +297,7 @@ describe("V2 OAuth Quick Bar", () => {
 		render(<ProvidersTab />);
 		expect(screen.getByTestId("v2-oauth-quick-bar")).toBeTruthy();
 		for (const id of [
-			"antigravity-acp",
+			"antigravity",
 			"openai-codex",
 			"github-copilot",
 			"kimi-coding",
@@ -310,9 +310,9 @@ describe("V2 OAuth Quick Bar", () => {
 			expect(screen.getByTestId(`v2-oauth-quick-${id}`)).toBeTruthy();
 		}
 
-		fireEvent.click(screen.getByTestId("v2-oauth-quick-antigravity-acp"));
+		fireEvent.click(screen.getByTestId("v2-oauth-quick-antigravity"));
 		await waitFor(() => expect(startProviderLogin).toHaveBeenCalledWith(antigravity));
-		await waitFor(() => expect(test).toHaveBeenCalledWith("antigravity-acp"));
+		await waitFor(() => expect(test).toHaveBeenCalledWith("antigravity"));
 	});
 });
 
@@ -326,7 +326,7 @@ describe("LoginDialog & ProviderVendorIcon", () => {
 			cancelProviderLogin: vi.fn(),
 			login: {
 				loginId: "l-1",
-				providerId: "antigravity-acp",
+				providerId: "antigravity",
 				providerName: "Antigravity",
 				loginKind: "oauth",
 				deviceCode: { userCode: "ABCD-1234", verificationUri: "https://example.com/device" },
@@ -345,7 +345,7 @@ describe("LoginDialog & ProviderVendorIcon", () => {
 
 	it("renders dedicated non-muted vendor icons for all official OAuth and cloud providers", () => {
 		const vendors = [
-			"antigravity-acp",
+			"antigravity",
 			"openai-codex",
 			"github-copilot",
 			"openrouter",
@@ -375,7 +375,7 @@ describe("LoginDialog URL protocol guard", () => {
 				cancelProviderLogin: vi.fn(),
 				login: {
 					loginId: "l-sec",
-					providerId: "antigravity-acp",
+					providerId: "antigravity",
 					providerName: "Antigravity",
 					loginKind: "oauth",
 					authUrl: { url: "javascript:alert(1)" },

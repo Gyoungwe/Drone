@@ -19,6 +19,10 @@ import { isPrunedPdfjsPath, verifySlotDependencyClosure } from "./lib/core-updat
 function createFixtureInputs(root) {
 	const desktopOutDir = join(root, "out");
 	const extensionPackagesDir = join(root, "ext/node_modules");
+	const contractsDir = join(root, "contracts");
+	mkdirSync(join(contractsDir, "src"), { recursive: true });
+	writeFileSync(join(contractsDir, "package.json"), JSON.stringify({ name: "@gyoungwe/drone-contracts" }));
+	writeFileSync(join(contractsDir, "src/index.ts"), "export {};");
 	const harnessDir = join(root, "harness");
 	const piPackageDir = join(root, "pi-sdk");
 	mkdirSync(join(desktopOutDir, "main"), { recursive: true });
@@ -53,7 +57,7 @@ function createFixtureInputs(root) {
 	writeFileSync(join(piPackageDir, "package.json"), '{"name":"@earendil-works/pi-coding-agent"}\n');
 	writeFileSync(join(piPackageDir, "docs/guide.md"), "# guide\n");
 
-	return { desktopOutDir, extensionPackagesDir, harnessDir, piPackageSourceDir: piPackageDir };
+	return { desktopOutDir, extensionPackagesDir, harnessDir, contractsDir, piPackageSourceDir: piPackageDir };
 }
 
 test("deriveSeqFromSemver produces strictly monotonic integers", () => {
@@ -104,15 +108,15 @@ test("buildCoreUpdate signs manifest, skips noise, and produces deterministic ta
 		assert.equal(r1.manifest.seq, 39002);
 		assert.equal(r1.manifest.asset.filename, "drone-core-0.39.2.tgz");
 		assert.equal(r1.manifest.files["renderer/assets/app.js.map"], undefined);
-		assert.equal(
-			r1.manifest.files["extension-packages/node_modules/@gyoungwe/demo-ext/dist/index.d.ts"],
-			undefined,
-		);
-		assert.equal(
-			r1.manifest.files["extension-packages/node_modules/@gyoungwe/demo-ext/tests/ignored.test.js"],
-			undefined,
-		);
+		const demo = "extension-packages/node_modules/@gyoungwe/demo-ext";
+		for (const file of ["dist/index.d.ts", "tests/ignored.test.js"])
+			assert.equal(r1.manifest.files[`${demo}/${file}`], undefined);
 		assert.ok(r1.manifest.files["main/core.js"]);
+		assert.ok(r1.manifest.files["harness-package/node_modules/@gyoungwe/drone-harness/src/index.ts"]);
+		assert.ok(r1.manifest.files["harness-package/node_modules/@gyoungwe/drone-contracts/src/index.ts"]);
+		assert.ok(
+			!Object.keys(r1.manifest.files).some((file) => file.startsWith("harness-package/node_modules/@drone/")),
+		);
 		assert.ok(r1.manifest.files["pi-package/docs/guide.md"]);
 
 		const rawManifest = readFileSync(r1.manifestPath);
@@ -171,6 +175,16 @@ test("buildCoreUpdate fails closed when input contains a symlink", () => {
 	}
 });
 
+function inputFlags(inputs) {
+	return Object.entries({
+		"--desktop-out-dir": inputs.desktopOutDir,
+		"--extension-packages-dir": inputs.extensionPackagesDir,
+		"--contracts-dir": inputs.contractsDir,
+		"--harness-dir": inputs.harnessDir,
+		"--pi-package-dir": inputs.piPackageSourceDir,
+	}).flat();
+}
+
 test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing key", () => {
 	const tmp = mkdtempSync(join(tmpdir(), "drone-t896b-cli-"));
 	try {
@@ -180,14 +194,7 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 			process.execPath,
 			[
 				"scripts/build-core-update.mjs",
-				"--desktop-out-dir",
-				inputs.desktopOutDir,
-				"--extension-packages-dir",
-				inputs.extensionPackagesDir,
-				"--harness-dir",
-				inputs.harnessDir,
-				"--pi-package-dir",
-				inputs.piPackageSourceDir,
+				...inputFlags(inputs),
 				"--no-include-node-modules",
 				"--out-dir",
 				outDir,
@@ -243,18 +250,6 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 });
 
 function setupLayersFixture(tmp, inputs) {
-	for (const d of [
-		"packages/desktop",
-		"packages/backend/resources/compute-runner/__pycache__",
-		"packages/backend/resources/laya-worker",
-		"node_modules/@huggingface/tokenizers/dist",
-		"node_modules/@earendil-works/pi-tui/native/darwin",
-		"node_modules/quickjs-wasi/extensions/url",
-		"node_modules/dep-a",
-		"node_modules/dep-b",
-	]) {
-		mkdirSync(join(tmp, d), { recursive: true });
-	}
 	const files = {
 		"packages/desktop/package.json": '{"name":"@drone/desktop","version":"0.39.4"}\n',
 		"packages/backend/resources/compute-runner/runner.py": "# runner\n",
@@ -290,7 +285,10 @@ function setupLayersFixture(tmp, inputs) {
 			},
 		}),
 	};
-	for (const [rel, content] of Object.entries(files)) writeFileSync(join(tmp, rel), content);
+	for (const [rel, content] of Object.entries(files)) {
+		mkdirSync(join(tmp, rel, ".."), { recursive: true });
+		writeFileSync(join(tmp, rel), content);
+	}
 	for (const p of [
 		"pdfjs-dist/package.json",
 		"pdfjs-dist/LICENSE",
@@ -336,8 +334,8 @@ test("buildCoreUpdate prunes pdfjs-dist, bundles closed node_modules, layers, de
 		assert.ok(v1.manifest.files["extension-packages/node_modules/pdfjs-dist/cmaps/Adobe-GB1-UCS2.bcmap"]);
 		assert.ok(v1.manifest.files["compute-runner/runner.py"]);
 		assert.equal(v1.manifest.files["compute-runner/__pycache__/runner.pyc"], undefined);
-		assert.ok(v1.manifest.files["laya-worker/laya-local-worker.mjs"]);
-		assert.ok(v1.manifest.files["laya-worker/node_modules/@huggingface/tokenizers/dist/tokenizers.mjs"]);
+		assert.ok(!v1.manifest.files["laya-worker/laya-local-worker.mjs"]);
+		assert.ok(!v1.manifest.files["laya-worker/node_modules/@huggingface/tokenizers/dist/tokenizers.mjs"]);
 		assert.ok(v1.manifest.files["node_modules/dep-a/index.js"]);
 		assert.ok(v1.manifest.files["node_modules/dep-b/index.js"]);
 		assert.equal(v1.manifest.files["node_modules/ssh2/package.json"], undefined);

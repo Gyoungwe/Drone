@@ -6,6 +6,7 @@ import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
 	isBundledPath,
+	isProviderEntry,
 	readBundledExtensions,
 } from "./bundled";
 
@@ -78,4 +79,19 @@ it("isBundledPath normalizes Windows separators, drive case, trailing slashes an
 	expect(
 		isBundledPath(winPkgs, "D:\\a\\Drone\\extension-packages\\@gyoungwe\\pi-core\\..\\evil\\index.mjs"),
 	).toBe(false);
+});
+
+it("keeps provider registration out of both main and child session loaders", () => {
+	const pkg: BundledExtensionPackage = {
+		name: "@gyoungwe/pi-lab-tools",
+		key: "pi-lab-tools",
+		version: "1",
+		root: "/lab",
+		skills: [],
+		entries: ["tools.mjs", "agy.provider.mjs", "tools.readonly.mjs"],
+	};
+	expect(pkg.entries.filter(isProviderEntry)).toEqual(["agy.provider.mjs"]);
+	for (const kind of ["main", "bot-exec"] as const)
+		expect(bundledExtensionPaths([pkg], kind)).toEqual(["tools.mjs", "tools.readonly.mjs"]);
+	expect(bundledExtensionPaths([pkg], "bot")).toEqual(["tools.readonly.mjs"]);
 });

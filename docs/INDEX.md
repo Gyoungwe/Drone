@@ -13,14 +13,15 @@
 
 ---
 
-## 2. Workspace 结构（5 个包）
+## 2. Workspace 结构（6 个包）
 
 | Workspace | 包名 | 职责与核心目录 |
 |---|---|---|
 | `packages/shared` | `@drone/shared` | 跨进程契约、TypeBox schema、IPC 域定义与共享纯逻辑：`packages/shared/src/host-api/`（所有新 IPC 域，如 `app.ts`、`bots.ts`、`compute.ts`、`handoffs.ts`、`items.ts`、`mcp.ts`、`memory.ts`、`packages.ts`、`permissions.ts`、`sessions.ts`、`settings.ts`）、`packages/shared/src/transcript/run-inspector.ts`、`packages/shared/src/research-skill-sources.json` |
-| `packages/backend` | `@drone/backend` | 宿主后端服务与 Pi 会话引擎：`packages/backend/src/session-engine/sdk.ts`（唯一允许直接持有 Pi SDK 运行时值的边界）、`packages/backend/src/services/session-construction.ts`、`packages/backend/src/decisions/`（决策模型网关与 `laya-local` 本地推理桥）、`packages/backend/src/extensions/pdf-render-bridge.ts`（`pi-research:render-pdf-pages` 宿主 PDF 页面渲染桥）、`packages/backend/src/mcp/native-extension.ts`、`packages/backend/src/mcp/policy-extension.ts`、`packages/backend/src/bots/`、`packages/backend/src/handoffs/`、`packages/backend/src/memory/`、`packages/backend/src/institutional/status.ts`、`packages/backend/src/zotero/service.ts`、`packages/backend/src/packages/` |
+| `packages/backend` | `@drone/backend` | 宿主后端服务与 Pi 会话引擎：`packages/backend/src/session-engine/sdk.ts`（唯一允许直接持有 Pi SDK 运行时值的边界）、`packages/backend/src/services/session-construction.ts`、`packages/backend/src/extensions/pdf-render-bridge.ts`（`pi-research:render-pdf-pages` 宿主 PDF 页面渲染桥）、`packages/backend/src/session-engine/mcp-config.ts`、`packages/backend/src/bots/`、`packages/backend/src/handoffs/`、`packages/backend/src/services/memory-user-port.ts`（pi-core 文件记忆）、`packages/backend/src/nsh-host/handlers/task-assistance.ts`（可选 pi-fastbrain 的模式和凭据状态）、`packages/backend/src/institutional/status.ts`、`packages/backend/src/zotero/service.ts`、`packages/backend/src/packages/` |
 | `packages/compute` | `@drone/compute` | 远程/容器计算抽象层（仅依赖 `@drone/shared` 与 Node，IO 由组合根注入）；文档见 [compute.md](compute.md) 与 [compute-b3.md](compute-b3.md) |
-| `packages/harness` | `@gyoungwe/drone-harness` | 随 App 内置的科研 harness Pi 包：`packages/harness/src/index.ts`、`packages/harness/src/router/domains.ts`（15 领域能力路由）、`packages/harness/src/deliver-files/review-gate.ts`（交付前独立 Review 验签门禁）、`packages/harness/src/permissions/`、`packages/harness/agents/`（5 个内置 Bot：`main.md`、`literature.md`、`knowledge.md`、`analysis.md`、`review.md`）、`packages/harness/skills/`（16 个常驻/工作流 skill） |
+| `packages/contracts` | `@gyoungwe/drone-contracts` | 宿主和科研 harness 共用的公开协议。根入口含事件、领域目录和技能校验，`/permissions` 提供权限规则与类型。无运行时依赖，不注册 Pi 扩展。 |
+| `packages/harness` | `@gyoungwe/drone-harness` | 可独立安装的科研 Pi 包。宿主通过 Pi 加载，资源简介和权限求值经独立事件总线请求。`packages/harness/src/index.ts`、`packages/contracts/src/router/domains.ts`（15 领域能力路由）、`packages/harness/src/deliver-files/review-gate.ts`（交付前独立 Review 验签门禁）、`packages/harness/src/permissions/`、`packages/harness/agents/`（5 个内置 Bot：`main.md`、`literature.md`、`knowledge.md`、`analysis.md`、`review.md`）、`packages/harness/skills/`（16 个常驻/工作流 skill） |
 | `packages/desktop` | `@drone/desktop` | Electron 主进程、CJS preload 与统一 V2 Workbench 渲染层：`packages/desktop/src/main/ipc/`、`packages/desktop/src/renderer/src/v2/AppV2.tsx`、`packages/desktop/src/renderer/src/v2/INTERFACES.md`、`packages/desktop/electron-builder.yml` |
 
 ---
@@ -31,18 +32,20 @@
 
 | 扩展包 | 锁定版本 | 职责定位 |
 |---|---|---|
-| `@gyoungwe/pi-core` | `1.2.1` | 核心项目记忆、状态与基础工具 |
-| `@gyoungwe/pi-bots` | `0.1.5` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
-| `@gyoungwe/pi-lab-tools` | `0.3.2` | 实验与通用科研辅助工具 |
-| `@gyoungwe/pi-studio` | `0.2.2` | 能力发现、安全导入、技能沉淀与产物确定性校验（`studio_check`/`studio_verify`/`studio_import`/`studio_distill_skill`） |
-| `@gyoungwe/pi-knowledge` | `1.2.2` | 本地知识库、Vault 读写与 WebDAV 同步 |
-| `@gyoungwe/pi-research` | `1.1.4` | 文献检索、Zotero 写入与对账 |
-| `@gyoungwe/pi-inquiry` | `1.1.3` | 研究问题拆解与证据综合 |
-| `@gyoungwe/pi-discovery` | `1.1.1` | 文献雷达与发现流 |
-| `@gyoungwe/pi-analysis` | `1.1.2` | 数据分析编排与实验复现 |
-| `@gyoungwe/pi-evidence` | `1.2.1` | 证据卡与审稿可追溯链路 |
+| `@gyoungwe/pi-core` | `1.3.0` | 项目及全局记忆、状态与基础工具。完整入口负责项目目标、记忆观测与提案。旧库导入见 [Pi 注入约定](PI-INJECTION.md) |
+| `@gyoungwe/pi-bots` | `0.2.0` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
+| `@gyoungwe/pi-lab-tools` | `0.4.0` | 实验与通用科研辅助工具。内含 Antigravity 的 `agy.provider.mjs`，由 `session-engine/provider-entries.ts` 在首次会话前统一装载 |
+| `@gyoungwe/pi-studio` | `0.2.3` | 能力发现、安全导入、技能沉淀与产物确定性校验（`studio_check`/`studio_verify`/`studio_import`/`studio_distill_skill`） |
+| `@gyoungwe/pi-knowledge` | `1.3.1` | 本地知识库、Vault 读写与 WebDAV 同步 |
+| `@gyoungwe/pi-research` | `1.1.5` | 文献检索、Zotero 写入与对账 |
+| `@gyoungwe/pi-inquiry` | `1.1.4` | 研究问题拆解与证据综合 |
+| `@gyoungwe/pi-discovery` | `1.1.2` | 文献雷达与发现流 |
+| `@gyoungwe/pi-analysis` | `1.1.3` | 数据分析编排与实验复现 |
+| `@gyoungwe/pi-evidence` | `1.2.2` | 证据卡与审稿可追溯链路 |
 
 ---
+
+可选扩展 `@gyoungwe/pi-fastbrain` 提供本地 Laya 与 Jev 任务辅助。默认关闭，使用包的 `/config` 读写模式和密钥状态，模型及 ORT 不随桌面包分发。
 
 ## 4. V2 Workbench 界面与设计规范
 
@@ -91,6 +94,7 @@ V1 界面与托管 UI 插件已彻底退役，当前统一使用 **Quiet Monochr
 ### 开发调试、评估与发布
 - [tencil-dev.md](tencil-dev.md) — Tencil 本地只读调试指引
 - [releases/v0.39.0.md](releases/v0.39.0.md) — 当前版本发版说明（全部历史版本见 `docs/releases/`）
+- 生信开发评测位于 `scripts/academic-eval/bio-eval/`。用 `npm run eval:bio -- --mode deterministic --suite smoke18` 离线验证，发布时由 `node scripts/check-research-packaging.cjs` 检查评测文件未混入 harness。
 - [evals/pdf-parsing-2026-10-22.md](evals/pdf-parsing-2026-10-22.md) — 本地 PDF 解析评估基线（数据位于 `docs/evals/` 与 `fixtures/`）
 
 ---
@@ -111,6 +115,7 @@ npm run check:desktop-artifact
 npm run lint
 npm run typecheck
 npm run check:arch
+node scripts/smoke-harness-install.mjs  # 工作区外同装 contracts 和 harness，原生 Pi 加载扩展与服务入口
 npm run test:arch
 npm test
 node scripts/check-bloat.mjs

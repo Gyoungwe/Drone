@@ -1,18 +1,12 @@
 import { resolve } from "node:path";
-import {
-	type HostPluginPackage,
-	type LoadedResources,
-	type LoadedSkill,
-	type McpStatus,
-	type McpStatus as McpStatusType,
-	normalizeMcpStatus,
-	type ResourceDiagnosticInfo,
-	type SlashCommandInfo,
+import type {
+	HostPluginPackage,
+	LoadedResources,
+	LoadedSkill,
+	ResourceDiagnosticInfo,
+	SlashCommandInfo,
 } from "@drone/shared";
 
-type McpHandler = (cwd: string, status: McpStatusType) => void;
-
-import { describeMcpStatusChange, type McpService } from "./../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { AgentSession, SessionEngine } from "../session-engine/engine";
@@ -39,7 +33,6 @@ export interface SessionResourceHost {
 	readonly options: SessionServiceOptions;
 	readonly registry: SessionRegistry;
 	readonly sessionEngine: SessionEngine;
-	readonly mcp: McpService;
 	readonly projectLoader: ProjectResourceLoader;
 	readonly activeEventBuses?: Set<EventBus>;
 	readonly packageVersions?: SessionPackageVersions;
@@ -51,7 +44,6 @@ export interface SessionResourceHost {
 }
 
 export class SessionResourceService {
-	private readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
 	constructor(private readonly host: SessionResourceHost) {}
 
 	private createSkillMapper(cwd?: string): SlashSkillResolver {
@@ -259,23 +251,5 @@ export class SessionResourceService {
 				this.host.log.warn("MCP session reload failed", entry.session.sessionId, err);
 			}
 		}
-	}
-
-	onMcpStatus(handler: McpHandler): () => void {
-		this.mcpHandlers.add(handler);
-		return () => this.mcpHandlers.delete(handler);
-	}
-
-	setMcpStatus(cwd: string, payload: McpStatus): void {
-		const status = normalizeMcpStatus(payload);
-		if (!status) {
-			this.host.log.warn("ignored malformed MCP runtime status", { cwd });
-			return;
-		}
-		for (const line of describeMcpStatusChange(this.host.mcp.peekStatus(cwd), status))
-			this.host.log[line.level](line.message, { cwd, ...line.data });
-		this.host.mcp.setStatus(status, cwd);
-		const published = this.host.mcp.getStatus(cwd);
-		for (const handler of this.mcpHandlers) handler(cwd, published);
 	}
 }

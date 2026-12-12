@@ -80,6 +80,11 @@ function assertBootSelection(
 	expect(existsSync(join(selection.preloadDir, "index.cjs"))).toBe(true);
 	expect(existsSync(join(selection.rendererDir, "index.html"))).toBe(true);
 	expect(selection.extensionPackageRoots.length).toBe(2);
+	expect(
+		existsSync(
+			join(selection.slotDir, "harness-package/node_modules/@gyoungwe/drone-contracts/src/index.ts"),
+		),
+	).toBe(true);
 	expect(selection.piPackageDir).toBe(join(selection.slotDir, "pi-package"));
 	expect(
 		existsSync(
@@ -228,6 +233,7 @@ async function runLayersAndDeltaCompatCheck(tmp: string): Promise<void> {
 	const baseOpts = {
 		...fixture,
 		repoRoot: tmp,
+		contractsDir: join(REPO_ROOT, "packages/contracts"),
 		minShellVersion: "0.39.3",
 		shellAbi,
 		keyId: "v1",

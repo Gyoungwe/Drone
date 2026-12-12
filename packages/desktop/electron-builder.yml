@@ -38,8 +38,6 @@ files:
   - "!**/examples/**"
 asarUnpack:
   - "**/*.node"
-  # pi-antigravity-acp-provider spawns supervisor.mjs with system Node, which cannot read inside asar.
-  - "**/node_modules/pi-antigravity-acp-provider/**"
 # pi SDK 包资源镜像：docs/examples/README 不进 asar，agent 的 read/bash 工具都能直接访问。
 # main 进程经 PI_PACKAGE_DIR 指到这里（export-html/themes/package.json 同根解析，必须一起带）。
 extraResources:
@@ -47,13 +45,6 @@ extraResources:
   - from: "../backend/resources/compute-runner"
     to: "compute-runner"
     filter: ["**/*", "!__pycache__/**"]
-  - from: "../backend/resources/laya-worker"
-    to: "laya-worker"
-  # The worker runs under plugin-runtime Node outside app.asar; the ORT tarball only ships onnxruntime-*,
-  # so its only other import (pure-JS, zero-dependency tokenizers) must sit next to it.
-  - from: "../../node_modules/@huggingface/tokenizers"
-    to: "laya-worker/node_modules/@huggingface/tokenizers"
-    filter: ["package.json", "LICENSE", "dist/tokenizers.cjs", "dist/tokenizers.mjs"]
   - from: "../../node_modules/@earendil-works/pi-coding-agent/docs"
     to: "pi-package/docs"
   - from: "../../node_modules/@earendil-works/pi-coding-agent/examples"
@@ -104,7 +95,10 @@ extraResources:
       - "!pdfjs-dist/legacy/build/pdf.renderer*"
       - "!pdfjs-dist/legacy/build/pdf.sandbox*"
   # The drone-harness Pi package is built in this repo (packages/harness): its manifest and TS sources ship
-  # as-is; Pi's loader aliases its only dependencies (pi-coding-agent, typebox).
+  # as-is; Pi aliases pi-coding-agent and typebox.
+  - from: "../contracts"
+    to: "harness-package/node_modules/@gyoungwe/drone-contracts"
+    filter: ["package.json", "src/**/*"]
   - from: "../harness"
     to: "harness-package/node_modules/@gyoungwe/drone-harness"
     filter: ["package.json", "src/**/*", "agents/**/*", "skills/**/*"]

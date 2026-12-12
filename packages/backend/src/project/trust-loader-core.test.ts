@@ -1,8 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { writeMemory } from "../memory/project-memory";
 import { desktopLoaderOptions } from "./trust-loader";
 
 const integration = {
@@ -30,23 +29,15 @@ describe("trust loader project memory", () => {
 
 	it("never injects the old host memory index, with or without a core plugin (T756)", () => {
 		const cwd = project();
-		writeMemory(cwd, {
-			name: "Cluster",
-			description: "SLURM on hpc01",
-			type: "reference",
-			body: "ssh hpc01",
-		});
+		mkdirSync(join(cwd, ".pi", "memory"), { recursive: true });
+		writeFileSync(join(cwd, ".pi", "memory", "MEMORY.md"), "Cluster");
 		expect(prompt(cwd)).toEqual(["desktop"]);
 	});
 
 	it("leaves the file-memory index to a bundled pi-core (its read-only entry injects its own)", () => {
 		const cwd = project();
-		writeMemory(cwd, {
-			name: "Cluster",
-			description: "SLURM on hpc01",
-			type: "reference",
-			body: "ssh hpc01",
-		});
+		mkdirSync(join(cwd, ".pi", "memory"), { recursive: true });
+		writeFileSync(join(cwd, ".pi", "memory", "MEMORY.md"), "Cluster");
 		const core = {
 			name: "@gyoungwe/pi-core" as const,
 			key: "pi-core",

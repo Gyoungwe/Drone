@@ -11,21 +11,13 @@ import type {
 	PiCoreRevision,
 	PiCoreSource,
 } from "../src/extensions/pi-core-library";
-import { GLOBAL_PROJECT_ID, USER_AUTHOR } from "../src/memory/author";
-import { MemoryLedger } from "../src/memory/ledger";
-import { memoryDir } from "../src/memory/project-memory";
-import { MemoryStore } from "../src/memory/store";
-import { clearProjectMemory } from "../src/memory/undo";
-import { canonicalProjectId } from "../src/project-id";
+import { USER_AUTHOR } from "../src/memory/author";
 import { createMemoryUserPort } from "../src/services/memory-user-port";
 
 // The memory bar: file entries go through pi-core's library (a fake here, keyed per layer),
-// observations stay in the host store with its revision records.
 
 const roots: string[] = [];
-const stores: MemoryStore[] = [];
 afterEach(() => {
-	for (const store of stores.splice(0)) store.close();
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 	vi.restoreAllMocks();
 });
@@ -58,6 +50,9 @@ function fakePiCore(): { loader: PiCoreSource; calls: string[] } {
 		return { revisionId: next, file, hash: null };
 	};
 	const lib: PiCoreLibrary = {
+		projectMemoryCount: () => 0,
+		copyProjectMemories: () => 0,
+		findMemoriesBySource: (loc) => ({ v: 1, layer: loc.layer, matches: [] }),
 		listMemories: (location) => ({ entries: [...at(location).entries.values()] }),
 		saveMemoryAsUser: (location, input) => {
 			calls.push(`save:${location.layer}`);
@@ -92,30 +87,23 @@ function world() {
 	roots.push(root);
 	const project = join(root, "project");
 	mkdirSync(project);
-	const store = new MemoryStore(join(root, "agent", "memory", "memory.db"));
-	stores.push(store);
-	const ledger = new MemoryLedger(store);
 	const piCore = fakePiCore();
-	return { project, store, ledger, calls: piCore.calls, port: createMemoryUserPort(ledger, piCore.loader) };
+	return { project, calls: piCore.calls, port: createMemoryUserPort(piCore.loader) };
 }
-
-/** 改动记录分页：本项目与全局层，新的在前（测试读宿主观察记录用）。 */
-const revisionPage = (ledger: MemoryLedger, project: string) =>
-	ledger.revisions.page([GLOBAL_PROJECT_ID, canonicalProjectId(project)], 0, 50);
 
 const result = (method: keyof typeof MemoryContract.methods) => MemoryContract.methods[method].result;
 const fileInput = (title: string) =>
 	({ layer: "project", kind: "file", title, body: "b", claim: "fact" }) as const;
 
 describe("memory bar port", () => {
-	it("writes file entries through pi-core and notes through the host store", async () => {
+	it("writes file entries through pi-core and notes through pi-core", async () => {
 		const { project, port, calls } = world();
 		const file = await port.create(project, fileInput("批次效应"));
 		const note = await port.create(project, { ...fileInput("S5 剔除"), kind: "note" });
-		expect(calls).toEqual(["save:project"]);
+		expect(calls).toEqual(["save:project", "save:project"]);
 		expect(file.ref).toMatchObject({ kind: "file", layer: "project" });
-		expect(note.ref).toMatchObject({ kind: "observation" });
-		expect(existsSync(memoryDir(project))).toBe(false);
+		expect(note.ref).toMatchObject({ kind: "file" });
+		expect(existsSync(join(project, ".pi", "memory"))).toBe(false);
 		const entries = await port.entries(project);
 		expect(Check(result("entries"), entries)).toBe(true);
 		expect(entries.project?.map((entry) => entry.title).sort()).toEqual(["S5 剔除", "批次效应"]);
@@ -141,9 +129,7 @@ describe("memory bar port", () => {
 		await port.undo(project, { kind: "file", layer: "project", revisionId: removedFile.revisionId ?? 0 });
 		expect(calls.at(-1)).toBe(`undo:project:${removedFile.revisionId}`);
 		const removedNote = await port.delete(project, note.ref);
-		const undone = await port.undo(project, { kind: "observation", revisionId: removedNote.revisionId ?? 0 });
-		expect(Check(result("undo"), undone)).toBe(true);
-		expect((await port.entries(project)).project?.map((entry) => entry.title)).toEqual(["S5 剔除"]);
+		await port.undo(project, { kind: "file", layer: "project", revisionId: removedNote.revisionId ?? 0 });
 		expect(await port.delete(project, { layer: "project", kind: "file", file: "feedback_none.md" })).toEqual({
 			removed: false,
 		});
@@ -154,27 +140,6 @@ describe("memory bar port", () => {
 		const entries = await port.entries(null);
 		expect(entries).toMatchObject({ projectAvailable: false, project: null, global: [] });
 		await expect(port.create(null, fileInput("x"))).rejects.toThrow(/no project memory layer/);
-	});
-});
-
-describe("host observation revisions carry a title snapshot", () => {
-	it("records create, delete and clear with titles; clear has none", () => {
-		const { project, ledger } = world();
-		const id = ledger.addObservation(USER_AUTHOR, "project", project, {
-			title: "一条随手记录",
-			body: "b",
-			sessionId: "s",
-		});
-		ledger.deleteObservation(USER_AUTHOR, "project", project, id ?? 0);
-		ledger.addObservation(USER_AUTHOR, "project", project, { title: "再记一条", body: "b", sessionId: "s" });
-		clearProjectMemory(ledger, USER_AUTHOR, project, true);
-		const page = revisionPage(ledger, project);
-		expect(page.items.map((item) => [item.action, item.title])).toEqual([
-			["clear", null],
-			["create", "再记一条"],
-			["delete", "一条随手记录"],
-			["create", "一条随手记录"],
-		]);
 	});
 });
 
@@ -191,15 +156,5 @@ describe("memory error codes are shared constants with unchanged texts", () => {
 			projectLayerUnavailable: "project-layer-unavailable",
 			globalLayerUnavailable: "global-layer-unavailable",
 		});
-		const { project, port, ledger } = world();
-		await expect(port.undo(project, { kind: "observation", revisionId: 999 })).rejects.toThrow(
-			"memory-revision-not-found: 999",
-		);
-		expect(() => clearProjectMemory(ledger, USER_AUTHOR, project, undefined)).toThrow(
-			"memory-clear-needs-confirm: pass confirm: true to clear.",
-		);
-		expect(() => ledger.projectIdFor("project", null)).toThrow(
-			"project-layer-unavailable: no project is open.",
-		);
 	});
 });

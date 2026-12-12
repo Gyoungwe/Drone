@@ -10,8 +10,8 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { makePermissionGateExtensions } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makePermissionGateExtensions } from "../src/permissions/host-gate";
 
 // T661 acceptance 6 / T727: write/edit into any project's .pi/memory or the program-data memory folder is blocked
 // without asking, in every permission mode (fullAccess and a disabled permission config included), whatever the

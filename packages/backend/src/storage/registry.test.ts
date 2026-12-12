@@ -28,6 +28,7 @@ describe("StorageRegistry", () => {
 				.map((entry) => entry.id),
 		);
 		const sites: string[] = [];
+		const nshSites: string[] = [];
 		for (const file of files) {
 			const normalizedFile = file.replaceAll("\\", "/");
 			const lines = (await readFile(file, "utf8")).split(/\r?\n/);
@@ -35,6 +36,14 @@ describe("StorageRegistry", () => {
 				if (!/\bnew JsonStore(?:<|\s*\()/.test(lines[index] ?? "")) continue;
 				const block = lines.slice(Math.max(0, index - 2), index + 32).join("\n");
 				expect(block, `${file}:${index + 1} must declare storageId`).toMatch(/storageId\s*:/);
+				if (file === join(backendSrc, "nsh-host/state.ts")) {
+					expect(block).toContain(
+						'const { id } = registry.registerDiscoveredRoot("nsh", root, "nsh-host", "private")',
+					);
+					expect(lines[index]).toContain("storageId: id,");
+					nshSites.push(file);
+					continue;
+				}
 				if (normalizedFile.endsWith("/project/project-space.ts")) {
 					expect(block).toContain("storageId: registered.id");
 					expect(lines.join("\n")).toMatch(/storage\.registerDiscoveredRoot\("project-space"/);
@@ -56,7 +65,8 @@ describe("StorageRegistry", () => {
 				sites.push(file);
 			}
 		}
-		expect(sites).toHaveLength(28);
+		expect(sites).toHaveLength(26);
+		expect(nshSites).toHaveLength(1);
 	});
 
 	it("does not register optional discovery storage in the base host", () => {

@@ -1,19 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { PermissionRequestMeta } from "@gyoungwe/drone-contracts/permissions";
 import { rememberProjectPattern } from "./workspaces.ts";
-
-export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
-
-export interface PermissionRequestMeta {
-	kind: PermissionRequestKind;
-	explicit?: boolean;
-	sessionOnly?: boolean;
-}
-
-export type PermissionConfirm = (
-	title: string,
-	message: string,
-	meta?: PermissionRequestMeta,
-) => Promise<boolean>;
 
 export const PERMISSION_OPTION_ONCE = "Allow once";
 export const PERMISSION_OPTION_SESSION = "Allow for this session";

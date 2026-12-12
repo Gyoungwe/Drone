@@ -1,22 +1,28 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
-import type { PermissionAuditEntry, PermissionAuditLog } from "./audit.ts";
-import { guardBotToolCall } from "./bot-guard.ts";
-import type { PermissionConfig, PermissionMode } from "./config.ts";
-import { confirmViaUi, type PermissionConfirm, type PermissionRequestMeta } from "./confirm.ts";
-import { irreversibleCommand, irreversibleMessage } from "./irreversible.ts";
+import type {
+	PermissionAuditEntry,
+	PermissionConfig,
+	PermissionConfirm,
+	PermissionMode,
+	PermissionRequestMeta,
+} from "@gyoungwe/drone-contracts/permissions";
 import {
 	bashAskTitle,
 	evaluateBashCommand,
 	evaluateBashSegment,
 	evaluateRules,
+	irreversibleCommand,
+	irreversibleMessage,
 	matchTextFor,
 	memoryVerdict,
 	type PermissionAction,
-	suggestPattern,
-	toolTargetPath,
-} from "./pattern.ts";
+} from "@gyoungwe/drone-contracts/permissions";
+import type { PermissionAuditLog } from "./audit.ts";
+import { guardBotToolCall } from "./bot-guard.ts";
+import { confirmViaUi } from "./confirm.ts";
+import { suggestPattern, toolTargetPath } from "./paths.ts";
 import { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone.ts";
 import type { WorkspacesConfig } from "./workspaces.ts";
@@ -36,11 +42,6 @@ export interface PermissionEvalDeps {
 	readonly manualProjectEdits: () => boolean;
 	readonly irreversibleMode: () => PermissionMode;
 	readonly confirm?: PermissionConfirm;
-}
-
-/** 门控求值所依据的文本：有匹配文本的工具只看它；没有的（自定义工具）用户看到的是整份输入 */
-export function evaluatedText(toolName: string, input: Record<string, unknown>): string {
-	return matchTextFor(toolName, input) ?? JSON.stringify(input);
 }
 
 interface PathBoundaryResult {

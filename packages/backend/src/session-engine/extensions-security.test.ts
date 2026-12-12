@@ -28,7 +28,6 @@ it("ignores ask and SSH policy events from an unregistered session without query
 		parentMode: getGlobalMode,
 		traces: new SessionTraces(),
 		onEvent: () => undefined,
-		setMcpStatus: () => undefined,
 	};
 	const bus = createHostEventBus(deps, cwd, {
 		askGate: { boundSessionId: () => "session-A", ask },

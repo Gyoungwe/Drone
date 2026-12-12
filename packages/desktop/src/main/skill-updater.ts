@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { hasAsciiControlChars, type ParsedGitHubRepo, parseGitHubSkillRepoUrl } from "@drone/backend";
 import type { UpdateInstalledSkillInput, UpdateInstalledSkillResult } from "@drone/shared";
-import { extractSafeTarGz } from "@gyoungwe/drone-harness/research-skills";
+import { extractSafeTarGz } from "./research-skills";
 import { isWithin } from "./skill-repository-sources";
 import { systemFetch } from "./system-fetch";
 
