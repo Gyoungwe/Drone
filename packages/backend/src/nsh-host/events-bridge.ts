@@ -47,6 +47,8 @@ export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRe
 		subject: req.title,
 		risk: req.kind === "command" ? "high" : "medium",
 		sessionOnly: req.sessionOnly,
+		explicit: req.explicit,
+		sessionScope: req.sessionScope,
 		notes: details,
 	};
 }
@@ -203,6 +205,13 @@ export function bridgeBackendEvents(
 		unsubs.push(
 			backend.sessions.onAskRequest((req) => {
 				emit({ type: "ask_request", request: mapAskRequest(req) });
+			}),
+		);
+	}
+	if (backend.sessions?.onAskResolved) {
+		unsubs.push(
+			backend.sessions.onAskResolved(({ sessionId, requestId }) => {
+				emit({ type: "ask_resolved", sessionId, requestId });
 			}),
 		);
 	}

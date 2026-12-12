@@ -99,6 +99,8 @@ export interface PermissionRequest {
 	subject: string;
 	risk: "low" | "medium" | "high";
 	sessionOnly?: boolean;
+	explicit?: boolean;
+	sessionScope?: "ssh-host-routine";
 	notes?: string;
 }
 
@@ -107,6 +109,8 @@ export interface SessionDetail {
 	messages: readonly ChatMessage[];
 	context: ContextUsageSnapshot;
 	pendingAsk?: AskRequest;
+	pendingAsks?: AskRequest[];
+	pendingPermissions?: PermissionRequest[];
 	pendingPermission?: PermissionRequest;
 }
 

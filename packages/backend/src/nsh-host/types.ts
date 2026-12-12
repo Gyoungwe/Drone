@@ -167,6 +167,7 @@ export type DroneEvent =
 			progress?: number;
 	  }
 	| { type: "ask_request"; request: AskRequest }
+	| { type: "ask_resolved"; sessionId: string; requestId: string }
 	| { type: "permission_request"; request: PermissionRequest }
 	| { type: "permission_resolved"; requestId: string; decision: PermissionDecision }
 	| { type: "job_updated"; job: ComputeJob }

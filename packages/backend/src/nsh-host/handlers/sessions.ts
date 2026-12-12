@@ -103,15 +103,22 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 			const archivedIds = new Set(await sessions.listArchivedSessionIds());
 			const rawMessages =
 				(await sessions.peekSessionMessages?.(sessionId)) ?? (await sessions.getSessionMessages(sessionId));
-			const ask = sessions.listPendingAsks().find((r) => r.sessionId === sessionId);
-			const permission = ctx.backend.approvals?.listPending().find((r) => r.sessionId === sessionId);
+			const pendingAsks = sessions
+				.listPendingAsks()
+				.filter((r) => r.sessionId === sessionId)
+				.map(mapAskRequest);
+			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
+				.filter((r) => r.sessionId === sessionId)
+				.map(mapPermissionRequest);
 			const usage = found.active ? await sessions.getContextUsage(sessionId) : null;
 			return {
 				meta: mapSessionMeta(found, runningIds, archivedIds),
 				messages: mapSessionMessages(rawMessages),
 				context: mapContextUsage(usage),
-				pendingAsk: ask ? mapAskRequest(ask) : undefined,
-				pendingPermission: permission ? mapPermissionRequest(permission) : undefined,
+				pendingAsks,
+				pendingPermissions,
+				pendingAsk: pendingAsks[0],
+				pendingPermission: pendingPermissions[0],
 			};
 		},
 
