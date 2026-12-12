@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -7,6 +7,7 @@ import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { createBackend } from "../create-backend";
 import { startNshHostDaemon } from "./daemon";
 import { createNshRouter } from "./router";
+import { createProjectOps } from "./handlers/projects";
 import type { NshHostContext } from "./types";
 
 const sandbox = await vi.hoisted(async () => {
@@ -26,7 +27,8 @@ afterAll(async () => {
 const methods = {
 	sessions:
 		"list get create send abort respondAsk archive contextUsage getChild sendToChild reselectWorkspace",
-	workspace: "listFiles readFile writeFile diff pickAttachment validateAttachments",
+	workspace:
+		"listFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	knowledge: "tree read search applyPatch createNote listVaults bindVault runTidy",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
@@ -52,6 +54,24 @@ async function workspace() {
 	onTestFinished(() => rm(cwd, { recursive: true, force: true }));
 	return { ctx, cwd, router: createNshRouter(ctx) };
 }
+it("accepts only a chosen public project folder and grants access after saving", async () => {
+	const { ctx, cwd } = await workspace();
+	const path = join(await realpath(cwd), "study");
+	await mkdir(path);
+	ctx.workspaceRoots.clear();
+	let choice: string | null = null;
+	const routes = createProjectOps(ctx, async () => choice);
+	const pickFolder = routes["workspace.pickProjectFolder"];
+	if (!pickFolder || !routes["ops.createProject"]) throw Error("Missing project handlers");
+	expect(await pickFolder()).toBeNull();
+	choice = ctx.agentDir;
+	await expect(pickFolder()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	choice = path;
+	expect(await pickFolder()).toBe(path);
+	expect(ctx.workspaceRoots.size).toBe(0);
+	await routes["ops.createProject"]({ name: "Study", cwd: path });
+	expect(ctx.workspaceRoots.has(path)).toBe(true);
+});
 it("whitelists all contract names and aliases", async () => {
 	const { router } = await workspace();
 	const names = Object.entries(methods).flatMap(([domain, entries]) =>

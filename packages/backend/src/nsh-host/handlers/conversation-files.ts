@@ -8,10 +8,13 @@ import { publicPath, workspacePath } from "./workspace";
 
 // The UI byte picker does not expose a path. Local research tools need the
 // original path, and we must re-check it when a queued message is dispatched.
-async function pick(folder: boolean, cwd: string) {
+export async function pick(folder: boolean, cwd: string, project = false) {
+	if (process.platform === "win32") return (await windowsPicker(folder, false))[0] ?? null;
 	const mac = process.platform === "darwin";
 	const prompt = folder
-		? 'choose folder with prompt "请选择此会话原来的工作区"'
+		? project
+			? 'choose folder with prompt "选择项目工作目录"'
+			: 'choose folder with prompt "请选择此会话原来的工作区"'
 		: 'choose file with prompt "选择研究附件"';
 	const args = mac
 		? [
@@ -30,6 +33,29 @@ async function pick(folder: boolean, cwd: string) {
 		if (mac ? stderr?.includes("(-128)") : code === 1) return null;
 		throw new NshHostError("PICK_FAILED", "Picker unavailable");
 	}
+}
+
+export async function windowsPicker(folder: boolean, literature: boolean): Promise<string[]> {
+	if (process.platform !== "win32") throw new NshHostError("PICK_FAILED", "Picker unavailable");
+	const dialog = folder
+		? "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog"
+		: "$dialog = New-Object System.Windows.Forms.OpenFileDialog";
+	const options = literature && !folder ? "$dialog.Multiselect=$true; $dialog.Filter='PDF|*.pdf'" : "";
+	const result = folder ? "$dialog.SelectedPath" : "$dialog.FileNames";
+	const script = [
+		"$ErrorActionPreference='Stop'",
+		"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)",
+		"Add-Type -AssemblyName System.Windows.Forms",
+		dialog,
+		options,
+		`if ($dialog.ShowDialog() -eq 'OK') { ConvertTo-Json -InputObject @(${result}) -Compress }`,
+	].join("\n");
+	const { stdout } = await promisify(execFile)(
+		"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+		["-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+		{ timeout: 120000, windowsHide: true },
+	);
+	return stdout.trim() ? JSON.parse(stdout) : [];
 }
 
 export async function requireDirectory(ctx: NshHostContext, cwd: string) {

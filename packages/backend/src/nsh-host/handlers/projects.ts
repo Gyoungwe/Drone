@@ -8,7 +8,8 @@ import { createProjectSpaceService, protectedRootReason } from "../../project/pr
 import { StorageRegistry } from "../../storage/registry";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type ProjectSpace, type RpcHandler } from "../types";
-import { workspacePath } from "./workspace";
+import { pick, requireDirectory, windowsPicker } from "./conversation-files";
+import { publicPath, workspacePath } from "./workspace";
 
 function projectSources(ctx: NshHostContext) {
 	const sessions = ctx.backend.sessions;
@@ -50,13 +51,23 @@ function projectSources(ctx: NshHostContext) {
 	}
 	return { trusted, roster, metadata, space, list };
 }
-export function createProjectOps(ctx: NshHostContext): Record<string, RpcHandler> {
+export function createProjectOps(ctx: NshHostContext, choose = pick): Record<string, RpcHandler> {
 	const { trusted, roster, metadata, space, list } = projectSources(ctx);
+	let selected: string | undefined;
+	async function checkFolder(path: string) {
+		const root = await publicPath(ctx, realpathSync(path), true);
+		if (protectedRootReason(root, realpathSync(homedir()), dailyWorkspaceDir()))
+			throw new NshHostError("INVALID_PATH", "Protected project root");
+		return requireDirectory({ ...ctx, workspaceRoots: new Set([root]) }, root);
+	}
 	async function save(raw: unknown, existing?: ProjectSpace) {
 		const input = raw as Partial<ProjectSpace>;
 		const name = (input.name ?? existing?.name)?.trim();
 		if (!name) throw new NshHostError("INVALID_ARGS", "Missing project name");
-		const cwd = await workspacePath(ctx, input.cwd ?? existing?.cwd ?? "");
+		const requested = input.cwd ?? existing?.cwd ?? "";
+		const picked = selected === requested;
+		const cwd = picked ? await checkFolder(requested) : await workspacePath(ctx, requested);
+		if (picked && cwd !== requested) throw new NshHostError("INVALID_PATH", "Folder changed");
 		if (protectedRootReason(cwd, realpathSync(homedir()), dailyWorkspaceDir()))
 			throw new NshHostError("INVALID_PATH", "Protected project root");
 		const duplicate = (await list()).find((p) => p.cwd === cwd && p.id !== existing?.id);
@@ -76,7 +87,12 @@ export function createProjectOps(ctx: NshHostContext): Record<string, RpcHandler
 		if (input.background !== undefined) await space.set(cwd, { description: input.background });
 		await metadata.update((rows) => [...rows.filter((r) => r.id !== row.id), row]);
 		if (existing && existing.cwd !== cwd) await roster.remove(existing.cwd);
-		return find(row.id);
+		const saved = await find(row.id);
+		if (picked) {
+			ctx.workspaceRoots.add(cwd);
+			if (selected === cwd) selected = undefined;
+		}
+		return saved;
 	}
 	async function find(id: unknown) {
 		const row = (await list()).find((p) => p.id === id);
@@ -84,6 +100,13 @@ export function createProjectOps(ctx: NshHostContext): Record<string, RpcHandler
 		return row;
 	}
 	return {
+		"workspace.pickProjectFolder": async () => {
+			const path = await choose(true, ctx.defaultCwd, true);
+			if (!path) return null;
+			selected = await checkFolder(path);
+			return selected;
+		},
+		"workspace.pickLiterature": (folder) => windowsPicker(folder === true, true),
 		"ops.listProjects": list,
 		"ops.createProject": (raw) => save(raw),
 		"ops.updateProject": async (id, patch) => save(patch, await find(id)),
