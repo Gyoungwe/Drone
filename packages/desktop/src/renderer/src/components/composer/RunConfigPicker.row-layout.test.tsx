@@ -13,7 +13,7 @@ beforeEach(() => {
 		activeSessionId: "sess-1",
 		models: [
 			{
-				provider: "antigravity-acp",
+				provider: "antigravity",
 				providerName: "Antigravity ACP",
 				id: "gemini-4-neon-ultra-long-enterprise-preview-20261209",
 				label: "Gemini 4 Neon Ultra Long Enterprise Preview Model Name",
@@ -21,7 +21,7 @@ beforeEach(() => {
 			} as never,
 		],
 		currentModel: {
-			provider: "antigravity-acp",
+			provider: "antigravity",
 			modelId: "gemini-4-neon-ultra-long-enterprise-preview-20261209",
 		},
 		thinkingLevel: "medium",

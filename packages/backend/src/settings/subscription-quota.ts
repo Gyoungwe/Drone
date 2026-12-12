@@ -13,7 +13,7 @@ import { detectAntigravityStatus, resolveLocalAgyBinary } from "../session-engin
 import { getAgentDir } from "../session-engine/engine";
 
 const log = createLogger("quota");
-const ANTIGRAVITY_PROVIDER_ID = "antigravity-acp";
+const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 const ANTIGRAVITY_LABEL = "Antigravity";
 const AGY_USAGE_TIMEOUT_MS = 25_000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;

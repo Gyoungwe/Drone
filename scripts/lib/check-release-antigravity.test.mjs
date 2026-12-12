@@ -24,7 +24,7 @@ test("evaluateBootSmokeOutput fails immediately on fatal bootstrap, missing modu
 	for (const snippet of [
 		"[bootstrap] fatal startup error: Error: boom",
 		"Error: Cannot find module 'typebox'",
-		"[session-engine] failed to register antigravity-acp provider: Error: broken",
+		"[session-engine] Bundled provider extension could not load: Error: broken",
 	]) {
 		const resStderr = evaluateBootSmokeOutput({
 			logText: `[INFO] [main] app ready\n[INFO] [main] core ready\n`,

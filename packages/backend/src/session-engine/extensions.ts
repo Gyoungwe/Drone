@@ -34,7 +34,6 @@ import {
 	ChildPermissionContextRegistry,
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
-import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import {
 	createEventBus,
 	type EventBus,
@@ -205,7 +204,6 @@ export function buildSessionExtensionFactories(
 ): InlineExtension[] {
 	resolveSessionHarnessUnits(deps);
 	const factories: InlineExtension[] = [
-		createAntigravityAcpExtensionFactory({ getPermissionMode: () => modeRef?.current ?? "default" }),
 	];
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false

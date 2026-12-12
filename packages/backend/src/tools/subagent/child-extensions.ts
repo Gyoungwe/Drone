@@ -6,7 +6,6 @@ import {
 	isBundledPath,
 	isReadonlyEntry,
 } from "../../extensions/bundled";
-import { withInternalProviderBridgeTools } from "../../services/session-codemode-and-tools";
 import { insidePath, listedPackageRoots, thirdPartyPackages } from "../../session-engine/package-allowlist";
 import type { AgentSession, LoadExtensionsResult, SettingsManager } from "../../session-engine/sdk";
 
@@ -176,7 +175,7 @@ export function activateAllowedDeferredTools(
 				preferred.push(name);
 			}
 		}
-		session.setActiveToolsByName(withInternalProviderBridgeTools(registered, preferred));
+		session.setActiveToolsByName(preferred);
 		return [];
 	}
 	const activeSet = new Set(active);
@@ -189,7 +188,7 @@ export function activateAllowedDeferredTools(
 			added.push(name);
 		}
 	}
-	const nextActive = withInternalProviderBridgeTools(registered, [...active, ...added]);
+	const nextActive = [...active, ...added];
 	if (added.length > 0 || nextActive.length !== active.length) session.setActiveToolsByName(nextActive);
 	return added;
 }

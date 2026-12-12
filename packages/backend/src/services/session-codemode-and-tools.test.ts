@@ -1,11 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activateAllowedDeferredTools } from "../tools/subagent/child-extensions";
-import {
-	applyMainBotInitialTools,
-	INTERNAL_PROVIDER_BRIDGE_TOOLS,
-	MAIN_CORE_HARNESS_TOOLS,
-	protectInternalProviderBridgeTools,
-} from "./session-codemode-and-tools";
+import { applyMainBotInitialTools, MAIN_CORE_HARNESS_TOOLS } from "./session-codemode-and-tools";
 
 function makeFakeSession(allToolNames: string[]) {
 	let active = [...allToolNames];
@@ -114,41 +108,5 @@ describe("applyMainBotInitialTools", () => {
 		expect(active).not.toContain("nonexistent_ghost_tool");
 		expect(active).not.toContain("codemode");
 		expect(active).not.toContain("analysis_run");
-	});
-});
-
-describe("internal provider bridge tools", () => {
-	it("always retains antigravity_acp_permission when applying main.md or switching to knowledge bot", async () => {
-		const { session, getActive } = makeFakeSession([
-			"read",
-			"knowledge_search",
-			"antigravity_acp_permission",
-			"analysis_run",
-		]);
-		protectInternalProviderBridgeTools(session);
-		const bots = makeFakeBots(["read"]);
-
-		await applyMainBotInitialTools(session, "/tmp/research-project", bots, true);
-		expect(getActive()).toContain("antigravity_acp_permission");
-		expect(getActive()).not.toContain("analysis_run");
-
-		// Simulate @gyoungwe/pi-bots /bot use knowledge pruning activeTools to knowledge allowlist only.
-		session.setActiveToolsByName(["read", "knowledge_search"]);
-		expect(getActive()).toEqual(["read", "knowledge_search", "antigravity_acp_permission"]);
-		expect(INTERNAL_PROVIDER_BRIDGE_TOOLS.has("antigravity_acp_permission")).toBe(true);
-	});
-
-	it("retains antigravity_acp_permission when activateAllowedDeferredTools caps child bot tools", () => {
-		const { session, getActive } = makeFakeSession([
-			"read",
-			"grep",
-			"find",
-			"knowledge_search",
-			"antigravity_acp_permission",
-		]);
-
-		activateAllowedDeferredTools(session, ["read", "knowledge_search"], 2);
-
-		expect(getActive()).toContain("antigravity_acp_permission");
 	});
 });

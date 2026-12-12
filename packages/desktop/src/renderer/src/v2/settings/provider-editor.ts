@@ -104,7 +104,7 @@ export function supportsInteractiveLogin(provider: ProviderInfo | null | undefin
 const PURE_OAUTH_PROVIDER_IDS: ReadonlySet<string> = new Set([
 	"openai-codex",
 	"github-copilot",
-	"antigravity-acp",
+	"antigravity",
 	"google-ai-ultra",
 ]);
 
@@ -115,7 +115,7 @@ export function isPureOAuthProvider(provider: ProviderInfo | null | undefined): 
 
 /** 快捷登录栏与下拉分组排序权重：常用官方 OAuth 与云认证置顶 */
 const QUICK_OAUTH_ORDER: Readonly<Record<string, number>> = {
-	"antigravity-acp": 0,
+	antigravity: 0,
 	"google-ai-ultra": 1,
 	anthropic: 2,
 	openai: 3,

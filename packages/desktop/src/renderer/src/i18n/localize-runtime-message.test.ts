@@ -15,7 +15,7 @@ describe("localizeRuntimeMessage — Antigravity & prefixes", () => {
 				"未在此配置下检测到已保存的 Google 登录凭证，请完成浏览器授权后重试",
 			],
 			[
-				"No saved Google login for this Pi profile. Run /login antigravity-acp.",
+				"No saved Google login for this Pi profile. Run /login antigravity.",
 				"尚未登录 Google Antigravity，请在「系统设置 → 模型与提供商」中点击登录",
 			],
 			["Antigravity ACP did not advertise Google login", "当前 Antigravity ACP 服务未开放 Google 登录方式"],

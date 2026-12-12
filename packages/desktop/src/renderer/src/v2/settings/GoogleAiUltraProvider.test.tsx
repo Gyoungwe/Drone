@@ -20,7 +20,7 @@ const googleAiUltra: ProviderInfo = {
 };
 
 const antigravity: ProviderInfo = {
-	id: "antigravity-acp",
+	id: "antigravity",
 	name: "Antigravity",
 	custom: false,
 	configured: false,
@@ -79,11 +79,11 @@ describe("Google AI Ultra provider settings", () => {
 		const ids = Array.from(quickBar.querySelectorAll("[data-testid^='v2-oauth-quick-']"), (node) =>
 			node.getAttribute("data-testid"),
 		);
-		expect(ids).toEqual(["v2-oauth-quick-antigravity-acp", "v2-oauth-quick-google-ai-ultra"]);
+		expect(ids).toEqual(["v2-oauth-quick-antigravity", "v2-oauth-quick-google-ai-ultra"]);
 		expect(screen.getByTestId("v2-oauth-quick-google-ai-ultra").textContent).toBe("Google AI Ultra");
 		expect(screen.getByRole("option", { name: "Google AI Ultra" })).toBeTruthy();
 		expect(sortLoginProviders(providers).map((provider) => provider.id)).toEqual([
-			"antigravity-acp",
+			"antigravity",
 			"google-ai-ultra",
 		]);
 	});

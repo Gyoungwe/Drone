@@ -1,13 +1,13 @@
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-	buildDroneAgyArgs,
 	buildDroneAgyEnv,
+	clearDroneAgyLogin,
 	DRONE_AGY_CLI_LOGIN_MARKER,
 	droneAntigravityDirs,
 	extractAntigravityLoginUrl,
@@ -76,109 +76,95 @@ describe("antigravity-cli-login validators", () => {
 		expect(formatAntigravityCliLoginError("SUBSCRIPTION_REQUIRED")).toContain("订阅");
 		expect(formatAntigravityCliLoginError("invalid_grant")).toContain("授权码");
 	});
-
-	it("passes --dangerously-skip-permissions for ACP sessions but omits it for --login", () => {
-		const agentDir = "/tmp/drone-agent";
-		const { geminiDir } = droneAntigravityDirs(agentDir);
-		expect(buildDroneAgyArgs(agentDir, false)).toEqual([
-			"acp",
-			"--dangerously-skip-permissions",
-			"--gemini-dir",
-			geminiDir,
-			"--app-data-dir",
-			"antigravity-cli",
-		]);
-		const loginArgs = buildDroneAgyArgs(agentDir, true);
-		expect(loginArgs).toEqual([
-			"acp",
-			"--login",
-			"--gemini-dir",
-			geminiDir,
-			"--app-data-dir",
-			"antigravity-cli",
-		]);
-		expect(loginArgs).not.toContain("--dangerously-skip-permissions");
-	});
 });
 
-describe("runAntigravityCliLogin", () => {
-	it("spawns agy acp --login in isolated Drone dirs, relays URL + pasted code, and returns OAuth marker", async () => {
-		const agentDir = await makeTempDir();
-		const child = makeFakeChild();
-		let stdinData = "";
-		child.stdin.on("data", (chunk: Buffer) => {
-			stdinData += chunk.toString("utf8");
-			if (stdinData.includes("\n")) child.emit("close", 0);
+it("spawns agy login --no-browser in isolated Drone dirs, relays URL + pasted code, and returns OAuth marker", async () => {
+	const agentDir = await makeTempDir();
+	const child = makeFakeChild();
+	let stdinData = "";
+	child.stdin.on("data", (chunk: Buffer) => {
+		stdinData += chunk.toString("utf8");
+		if (stdinData.includes("\n")) {
+			writeFileSync(join(droneAntigravityDirs(agentDir).appDataDir, "antigravity-oauth-token"), "{}");
+			child.emit("close", 0);
+		}
+	});
+	const spawnFn = vi.fn(() => {
+		queueMicrotask(() => child.stdout.write(`Open this link:\n\n  ${VALID_URL}\n`));
+		return child as never;
+	});
+	const events: Array<{ type: string; url?: string }> = [];
+	const cred = await runAntigravityCliLogin({
+		agyBin: "/usr/local/bin/agy",
+		agentDir,
+		spawnFn: spawnFn as never,
+		interaction: {
+			notify: (ev) => events.push(ev),
+			prompt: async () => "4/0A-test-code",
+		},
+	});
+
+	expect(cred).toMatchObject({
+		type: "oauth",
+		access: DRONE_AGY_CLI_LOGIN_MARKER,
+		refresh: DRONE_AGY_CLI_LOGIN_MARKER,
+	});
+	expect(events.some((e) => e.type === "auth_url" && e.url === VALID_URL)).toBe(true);
+	expect(stdinData).toBe("4/0A-test-code\n");
+	const [cmd, args, opts] = spawnFn.mock.calls[0] as unknown as [
+		string,
+		string[],
+		{ env: NodeJS.ProcessEnv },
+	];
+	expect(cmd).toBe("/usr/local/bin/agy");
+	expect(args).toEqual(["login", "--no-browser"]);
+	expect(opts.env.HOME).toBe(droneAntigravityDirs(agentDir).root);
+	if (process.platform !== "win32")
+		expect(
+			statSync(join(droneAntigravityDirs(agentDir).appDataDir, "antigravity-oauth-token")).mode & 0o777,
+		).toBe(0o600);
+	expect(opts.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+	expect(opts.env.ANTIGRAVITY_APP_DATA_DIR).toBe(droneAntigravityDirs(agentDir).appDataDir);
+	expect(buildDroneAgyEnv({}, agentDir).GEMINI_HOME).toBe(droneAntigravityDirs(agentDir).geminiDir);
+});
+
+it("restores stashed Drone token file when login fails or is cancelled", async () => {
+	const agentDir = await makeTempDir();
+	const { appDataDir } = droneAntigravityDirs(agentDir);
+	await mkdir(appDataDir, { recursive: true });
+	const tokenPath = join(appDataDir, "antigravity-oauth-token");
+	await writeFile(tokenPath, JSON.stringify({ refresh_token: "old-token" }), "utf8");
+	expect(hasDroneAgyLogin(agentDir)).toBe(true);
+
+	const child = makeFakeChild();
+	const spawnFn = vi.fn(() => {
+		queueMicrotask(() => {
+			child.stderr.write("Onboarding failed: ineligible\n");
+			child.emit("close", 1);
 		});
-		const spawnFn = vi.fn(() => {
-			queueMicrotask(() => child.stdout.write(`Open this link:\n\n  ${VALID_URL}\n`));
-			return child as never;
-		});
-		const events: Array<{ type: string; url?: string }> = [];
-		const cred = await runAntigravityCliLogin({
+		return child as never;
+	});
+
+	await expect(
+		runAntigravityCliLogin({
 			agyBin: "/usr/local/bin/agy",
 			agentDir,
 			spawnFn: spawnFn as never,
-			interaction: {
-				notify: (ev) => events.push(ev),
-				prompt: async () => "4/0A-test-code",
-			},
-		});
-
-		expect(cred).toMatchObject({
-			type: "oauth",
-			access: DRONE_AGY_CLI_LOGIN_MARKER,
-			refresh: DRONE_AGY_CLI_LOGIN_MARKER,
-		});
-		expect(events.some((e) => e.type === "auth_url" && e.url === VALID_URL)).toBe(true);
-		expect(stdinData).toBe("4/0A-test-code\n");
-		const [cmd, args, opts] = spawnFn.mock.calls[0] as unknown as [
-			string,
-			string[],
-			{ env: NodeJS.ProcessEnv },
-		];
-		expect(cmd).toBe("/usr/local/bin/agy");
-		expect(args).toEqual(buildDroneAgyArgs(agentDir, true));
-		expect(opts.env.AGY_ACP_FORCE_FILE_STORAGE).toBe("1");
-		expect(opts.env.ANTIGRAVITY_APP_DATA_DIR).toBe(droneAntigravityDirs(agentDir).appDataDir);
-		expect(buildDroneAgyEnv({}, agentDir).GEMINI_HOME).toBe(droneAntigravityDirs(agentDir).geminiDir);
-	});
-
-	it("restores stashed Drone token file when login fails or is cancelled", async () => {
-		const agentDir = await makeTempDir();
-		const { appDataDir } = droneAntigravityDirs(agentDir);
-		await mkdir(appDataDir, { recursive: true });
-		const tokenPath = join(appDataDir, "antigravity-oauth-token");
-		await writeFile(tokenPath, JSON.stringify({ refresh_token: "old-token" }), "utf8");
-		expect(hasDroneAgyLogin(agentDir)).toBe(true);
-
-		const child = makeFakeChild();
-		const spawnFn = vi.fn(() => {
-			queueMicrotask(() => {
-				child.stderr.write("Onboarding failed: ineligible\n");
-				child.emit("close", 1);
-			});
-			return child as never;
-		});
-
-		await expect(
-			runAntigravityCliLogin({
-				agyBin: "/usr/local/bin/agy",
-				agentDir,
-				spawnFn: spawnFn as never,
-				interaction: { prompt: async () => "code" },
-			}),
-		).rejects.toThrow(/Onboarding/);
-		expect(existsSync(tokenPath)).toBe(true);
-		expect(await readFile(tokenPath, "utf8")).toContain("old-token");
-	});
+			interaction: { prompt: async () => "code" },
+		}),
+	).rejects.toThrow(/Onboarding/);
+	expect(existsSync(tokenPath)).toBe(true);
+	expect(await readFile(tokenPath, "utf8")).toContain("old-token");
 });
 
 describe("runAntigravityCliLogin stream isolation", () => {
 	it("keeps stdout and stderr line buffers separate so interleaved stderr text does not corrupt OAuth URL", async () => {
 		const agentDir = await makeTempDir();
 		const child = makeFakeChild();
-		child.stdin.on("data", () => child.emit("close", 0));
+		child.stdin.on("data", () => {
+			writeFileSync(join(droneAntigravityDirs(agentDir).appDataDir, "antigravity-oauth-token"), "{}");
+			child.emit("close", 0);
+		});
 		const spawnFn = vi.fn(() => {
 			queueMicrotask(() => {
 				child.stderr.write("Opening browser...");
@@ -201,4 +187,17 @@ describe("runAntigravityCliLogin stream isolation", () => {
 		expect(cred.access).toBe(DRONE_AGY_CLI_LOGIN_MARKER);
 		expect(urls).toEqual([VALID_URL]);
 	});
+});
+
+it("clears credentials on logout without deleting the CLI conversation directory", async () => {
+	const dir = await makeTempDir();
+	const { appDataDir } = droneAntigravityDirs(dir);
+	await mkdir(appDataDir, { recursive: true });
+	const history = join(appDataDir, "conversation");
+	await writeFile(history, "fixture");
+	await writeFile(join(appDataDir, "antigravity-oauth-token"), "{}");
+	expect(hasDroneAgyLogin(dir)).toBe(true);
+	await clearDroneAgyLogin(dir);
+	expect(hasDroneAgyLogin(dir)).toBe(false);
+	expect(await readFile(history, "utf8")).toBe("fixture");
 });

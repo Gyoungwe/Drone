@@ -44,7 +44,6 @@ import {
 	MAIN_SESSION_DEFAULT_TOOL_MODIFIERS,
 	MAIN_SESSION_RETIRED_TOOLS,
 	mainSessionCoreExtensions,
-	protectInternalProviderBridgeTools,
 	resolveMainBotSkillsOverride,
 } from "./session-codemode-and-tools";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
@@ -197,7 +196,6 @@ export class SessionConstructionService {
 				customTools: buildSessionCustomTools(deps),
 			});
 			created = session;
-			protectInternalProviderBridgeTools(session);
 			this.host.sessionTools.set(session.sessionId, new ToolManifest(session));
 			const pkgVer = capturedPackageVersions(resourceLoader, agentDir);
 			await this.register(session, cwd, readOnly, prepared, pkgVer, eventBus);

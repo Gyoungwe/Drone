@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const KILL_GRACE_MS = 1_500;
@@ -168,46 +168,4 @@ export function resolveBundledNodeBinary(
 	if (!resourcesPath) return null;
 	const candidate = join(resourcesPath, "plugin-runtime", platform === "win32" ? "node.exe" : "node");
 	return isExecutableFile(candidate) ? candidate : null;
-}
-
-export function applyBundledNodeEnv(
-	env: NodeJS.ProcessEnv | undefined,
-	bundledNode: string | null,
-): NodeJS.ProcessEnv | undefined {
-	if (!bundledNode) return env;
-	const next: NodeJS.ProcessEnv = { ...(env ?? process.env) };
-	if (!next.NODE) next.NODE = bundledNode;
-	const nodeDir = dirname(bundledNode);
-	const currentPath = next.PATH ?? next.Path ?? "";
-	const entries = currentPath.split(delimiter).filter(Boolean);
-	if (!entries.includes(nodeDir)) {
-		next.PATH = currentPath ? `${currentPath}${delimiter}${nodeDir}` : nodeDir;
-	}
-	return next;
-}
-
-interface ClosableAcpConnection {
-	close?: () => Promise<void> | void;
-}
-
-const activeAcpConnections = new Set<ClosableAcpConnection>();
-
-export function trackAcpConnection<T>(conn: T): T {
-	const closable = conn as ClosableAcpConnection;
-	activeAcpConnections.add(closable);
-	if (typeof closable.close === "function") {
-		const originalClose = closable.close.bind(closable);
-		closable.close = () => {
-			activeAcpConnections.delete(closable);
-			return originalClose();
-		};
-	}
-	return conn;
-}
-
-/** Close all live Antigravity ACP connections after relogin or credential removal so the next turn reconnects cleanly. */
-export async function closeActiveAntigravityConnections(): Promise<void> {
-	const snapshot = [...activeAcpConnections];
-	activeAcpConnections.clear();
-	await Promise.allSettled(snapshot.map((conn) => Promise.resolve(conn.close?.())));
 }

@@ -68,7 +68,7 @@ describe("parseAgyUsageOutput", () => {
 	it("parses standard agy usage --json output into used/remaining percentages and resetAt", () => {
 		const parsed = parseAgyUsageOutput(SAMPLE_AGY_JSON, 1733740000000);
 		expect(parsed).not.toBeNull();
-		expect(parsed?.providerId).toBe("antigravity-acp");
+		expect(parsed?.providerId).toBe("antigravity");
 		expect(parsed?.label).toBe("Antigravity");
 		expect(parsed?.groups).toHaveLength(2);
 		const gemini = parsed?.groups[0];
@@ -260,6 +260,6 @@ describe("createSubscriptionQuotaService: initial failure recovery", () => {
 		const recovered = await service.getSubscriptionQuota();
 		expect(execFile).toHaveBeenCalledTimes(2);
 		expect(recovered.providers).toHaveLength(1);
-		expect(recovered.providers[0]?.providerId).toBe("antigravity-acp");
+		expect(recovered.providers[0]?.providerId).toBe("antigravity");
 	});
 });

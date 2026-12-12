@@ -88,8 +88,11 @@ const BOT_ALWAYS_READONLY_PACKAGES = new Set<BundledExtensionName>([
 	"@gyoungwe/pi-bots",
 ]);
 
+/** Shared ModelRuntime registers provider-only entries before session creation. */
+export const isProviderEntry = (entry: string) => entry.endsWith(".provider.mjs");
+
 /**
- * Main sessions load every declared entry; read-only bot child sessions load only `*.readonly.*` entries;
+ * Main sessions load every other declared entry; read-only bot child sessions load only `*.readonly.*` entries;
  * execution-capable child bots (`bot-exec`, e.g. `analysis`) load full domain entries plus complementary
  * `.readonly` entries while keeping `drone-harness` excluded and `pi-core`/`pi-bots` on their read-only entries.
  */
@@ -97,11 +100,10 @@ export function bundledExtensionPaths(
 	packages: readonly BundledExtensionPackage[],
 	kind: "main" | "bot" | "bot-exec",
 ): string[] {
-	if (kind === "main") return packages.flatMap((pkg) => pkg.entries);
-	if (kind === "bot") return packages.flatMap((pkg) => pkg.entries.filter(isReadonlyEntry));
-	return packages.flatMap((pkg) =>
-		BOT_ALWAYS_READONLY_PACKAGES.has(pkg.name) ? pkg.entries.filter(isReadonlyEntry) : pkg.entries,
-	);
+	return packages.flatMap((pkg) => {
+		const readonly = kind === "bot" || (kind === "bot-exec" && BOT_ALWAYS_READONLY_PACKAGES.has(pkg.name));
+		return pkg.entries.filter((entry) => (readonly ? isReadonlyEntry(entry) : !isProviderEntry(entry)));
+	});
 }
 
 export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) =>

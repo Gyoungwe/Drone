@@ -78,13 +78,13 @@ describe("applyModelOverride", () => {
 	it("keeps context and image overrides scoped to one model under a provider", () => {
 		const providers: Record<string, unknown> = {};
 		applyModelOverride(providers, {
-			providerId: "antigravity-acp",
+			providerId: "antigravity",
 			modelId: "gemini-4-neon",
 			contextWindow: 1_500_000,
 			imageInput: false,
 		});
 		expect(providers).toEqual({
-			"antigravity-acp": {
+			antigravity: {
 				modelOverrides: { "gemini-4-neon": { contextWindow: 1_500_000, input: ["text"] } },
 			},
 		});
@@ -223,7 +223,7 @@ describe("SettingsService model overrides", () => {
 	});
 });
 
-describe("Antigravity ACP model override persistence", () => {
+describe("Antigravity CLI model override persistence", () => {
 	let dir: string;
 	let prevAgentDir: string | undefined;
 
@@ -238,10 +238,18 @@ describe("Antigravity ACP model override persistence", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("survives refresh and restart without changing sibling ACP models", async () => {
-		const runtime = await new SessionEngine().getModelRuntime();
-		const carbonBefore = runtime.getModel("antigravity-acp", "gemini-4-carbon");
-		expect(runtime.getModel("antigravity-acp", "gemini-4-neon")).toBeDefined();
+	it("survives refresh and restart without changing sibling CLI models", async () => {
+		const entry = join(dir, "catalog.provider.mjs");
+		writeFileSync(
+			entry,
+			`export default pi=>pi.registerProvider("antigravity",{
+api:"openai-completions",baseUrl:"https://example.invalid",apiKey:"fixture",
+models:["gemini-4-carbon","gemini-4-neon"].map(id=>({id,name:id,input:["text"],reasoning:true,contextWindow:128000,maxTokens:8000,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}))
+})`,
+		);
+		const runtime = await new SessionEngine(() => [entry]).getModelRuntime();
+		const carbonBefore = runtime.getModel("antigravity", "gemini-4-carbon");
+		expect(runtime.getModel("antigravity", "gemini-4-neon")).toBeDefined();
 		expect(carbonBefore).toBeDefined();
 		const carbonFields = {
 			contextWindow: carbonBefore?.contextWindow,
@@ -250,28 +258,28 @@ describe("Antigravity ACP model override persistence", () => {
 		const settings = new SettingsService(async () => runtime);
 
 		await settings.setProviderModelOverride({
-			providerId: "antigravity-acp",
+			providerId: "antigravity",
 			modelId: "gemini-4-neon",
 			contextWindow: 1_500_000,
 			imageInput: false,
 		});
 
 		const saved = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
-		expect(saved.providers["antigravity-acp"].modelOverrides["gemini-4-neon"]).toEqual({
+		expect(saved.providers.antigravity.modelOverrides["gemini-4-neon"]).toEqual({
 			contextWindow: 1_500_000,
 			input: ["text"],
 		});
-		expect(runtime.getModel("antigravity-acp", "gemini-4-neon")).toMatchObject({
+		expect(runtime.getModel("antigravity", "gemini-4-neon")).toMatchObject({
 			contextWindow: 1_500_000,
 			input: ["text"],
 		});
-		expect(runtime.getModel("antigravity-acp", "gemini-4-carbon")).toMatchObject(carbonFields);
+		expect(runtime.getModel("antigravity", "gemini-4-carbon")).toMatchObject(carbonFields);
 
-		const restartedRuntime = await new SessionEngine().getModelRuntime();
-		expect(restartedRuntime.getModel("antigravity-acp", "gemini-4-neon")).toMatchObject({
+		const restartedRuntime = await new SessionEngine(() => [entry]).getModelRuntime();
+		expect(restartedRuntime.getModel("antigravity", "gemini-4-neon")).toMatchObject({
 			contextWindow: 1_500_000,
 			input: ["text"],
 		});
-		expect(restartedRuntime.getModel("antigravity-acp", "gemini-4-carbon")).toMatchObject(carbonFields);
+		expect(restartedRuntime.getModel("antigravity", "gemini-4-carbon")).toMatchObject(carbonFields);
 	});
 });

@@ -18,7 +18,6 @@ export interface SkillMcpScannerOptions {
 }
 
 const BUILTIN_SKILL_SOURCES = new Set(["drone-harness", "builtin", "sdk"]);
-const INTERNAL_PROVIDER_BRIDGE_TOOLS = new Set(["antigravity_acp_permission"]);
 export function isExternalSkill(skill: Pick<Skill, "filePath" | "sourceInfo">): boolean {
 	const source = skill.sourceInfo?.source;
 	return !(source && BUILTIN_SKILL_SOURCES.has(source));
@@ -117,9 +116,7 @@ function scanAndBlockMcpTools(
 		typeof pi.getActiveTools === "function" &&
 		typeof pi.setActiveTools === "function"
 	) {
-		const filtered = pi
-			.getActiveTools()
-			.filter((name) => INTERNAL_PROVIDER_BRIDGE_TOOLS.has(name) || !blockedTools.has(name));
+		const filtered = pi.getActiveTools().filter((name) => !blockedTools.has(name));
 		pi.setActiveTools(filtered);
 	}
 }

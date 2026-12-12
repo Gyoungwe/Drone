@@ -15,7 +15,7 @@ function makeDeps(overrides?: Partial<ProviderModelSyncDeps>) {
 			"openai",
 			"anthropic",
 			"deepseek",
-			"antigravity-acp",
+			"antigravity",
 			"google-ai-ultra",
 			"openai-codex",
 		]),
@@ -136,7 +136,7 @@ describe("syncUpstreamProviderModels", () => {
 			fetchImpl: fetchImpl as unknown as typeof fetch,
 			getModelCount: async () => 5,
 		});
-		const result = await syncUpstreamProviderModels(deps, { providerId: "antigravity-acp" });
+		const result = await syncUpstreamProviderModels(deps, { providerId: "antigravity" });
 		expect(result).toEqual({ synced: 5, total: 5 });
 		expect(refreshLocalModels).toHaveBeenCalledTimes(1);
 		expect(fetchImpl).not.toHaveBeenCalled();
