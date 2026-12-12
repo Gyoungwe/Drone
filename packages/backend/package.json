@@ -10,7 +10,7 @@
 		"./nsh-host": "./src/nsh-host/index.ts"
 	},
 	"scripts": {
-		"nsh-host": "node --import jiti/register ./src/nsh-host/cli.ts",
+		"nsh-host": "node -e \"const {pathToFileURL}=require('node:url');const child=require('node:child_process').spawnSync(process.execPath,['--disable-sigusr1','--import',pathToFileURL('../../node_modules/jiti/lib/jiti-register.mjs').href,'./src/nsh-host/cli.ts',...process.argv.slice(1)],{stdio:'inherit'});process.exitCode=child.status??1\" --",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
 		"test:unit": "vitest run --project unit",
