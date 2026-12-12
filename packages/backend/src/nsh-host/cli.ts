@@ -2,7 +2,7 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import type { NshHostDaemon } from "./daemon";
-import { assertSecureNodeRuntime, sanitizeErrorMessage } from "./hardening";
+import { assertHostIntegrity, assertSecureNodeRuntime, sanitizeErrorMessage } from "./hardening";
 import { type HostCallInvoker, NshHostError } from "./types";
 
 // Pin the five harness definitions independently of the files loaded at runtime.
@@ -23,6 +23,7 @@ export function parseCliArgs(argv: readonly string[]): "stdio" {
 export async function runNshHostCli(argv: readonly string[] = process.argv.slice(2)): Promise<NshHostDaemon> {
 	parseCliArgs(argv);
 	assertSecureNodeRuntime();
+	assertHostIntegrity();
 	const write = process.stdout.write.bind(process.stdout);
 	const output = new Writable({
 		write(chunk, _encoding, done) {

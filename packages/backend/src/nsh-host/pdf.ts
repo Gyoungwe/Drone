@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import { lstat, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { type BigIntStats, constants } from "node:fs";
+import { mkdtemp, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -11,6 +10,7 @@ import {
 	type PdfPageRenderParams,
 	type RenderedPdfPageImage,
 } from "../extensions/pdf-render-bridge";
+import { privatePdfStage, windowsPowerShell } from "./private-dir";
 import type { HostCallInvoker } from "./types";
 
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
@@ -19,17 +19,23 @@ function positive(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-async function readPrivateFile(path: string, expected?: number) {
-	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+async function readPrivateFile(path: string, expected?: number, before?: BigIntStats) {
+	const win = process.platform === "win32";
+	if (win && !before) throw new Error("Invalid staged PDF file");
+	const file = await open(path, win ? "r" : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
+		if (before) {
+			const actual = await file.stat({ bigint: true });
+			if (actual.ino !== before.ino || actual.dev !== before.dev) throw new Error("Staged PDF changed");
+		}
 		const info = await file.stat();
 		if (
 			!info.isFile() ||
 			info.nlink !== 1 ||
-			info.uid !== process.getuid?.() ||
+			(!win && info.uid !== process.getuid?.()) ||
 			info.size < 1 ||
 			info.size > PDF_RENDER_MAX_PAGE_BYTES ||
-			(expected !== undefined && (info.size !== expected || (info.mode & 0o777) !== 0o600))
+			(expected !== undefined && (info.size !== expected || (!win && (info.mode & 0o777) !== 0o600)))
 		)
 			throw new Error("Invalid staged PDF file");
 		const data = Buffer.alloc(info.size + 1);
@@ -42,6 +48,32 @@ async function readPrivateFile(path: string, expected?: number) {
 }
 
 async function toJpeg(png: Buffer, quality: number, dir: string, page: number, timeout: number) {
+	if (process.platform === "win32") {
+		// Pass only the verified bytes to Windows Imaging Component.
+		const conversion = windowsPowerShell(
+			`
+Add-Type -AssemblyName PresentationCore
+$inputStream = [Console]::OpenStandardInput()
+$buffer = [IO.MemoryStream]::new()
+$inputStream.CopyTo($buffer)
+$buffer.Position = 0
+$decoder = [Windows.Media.Imaging.PngBitmapDecoder]::new($buffer, 'PreservePixelFormat', 'OnLoad')
+$encoder = [Windows.Media.Imaging.JpegBitmapEncoder]::new()
+$encoder.QualityLevel = [int]$env:DRONE_QUALITY
+$encoder.Frames.Add($decoder.Frames[0])
+$outputStream = [IO.MemoryStream]::new()
+$encoder.Save($outputStream)
+$outputStream.WriteTo([Console]::OpenStandardOutput())
+`,
+			{ DRONE_QUALITY: String(Math.round(quality * 100)) },
+			timeout,
+			PDF_RENDER_MAX_PAGE_BYTES,
+		);
+		conversion.child.stdin?.on("error", () => conversion.child.kill()).end(png);
+		const { stdout } = await conversion;
+		if (stdout.readUInt16BE(0) !== 0xffd8) throw new Error("Invalid converted JPEG");
+		return stdout;
+	}
 	const conversion = await mkdtemp(join(dir, `jpeg-${page}-`));
 	const source = join(conversion, "verified.png");
 	const target = join(conversion, "converted.jpg");
@@ -72,6 +104,7 @@ async function readPage(
 	dir: string,
 	params: PdfPageRenderParams,
 	budget: number,
+	identity?: BigIntStats,
 ) {
 	const path = join(dir, `page-${page}.png`);
 	if (!raw || typeof raw !== "object") throw new Error("Missing staged PDF page");
@@ -88,7 +121,7 @@ async function readPage(
 		Math.max(width, height) > params.maxEdgePx
 	)
 		throw new Error("Invalid staged PDF metadata");
-	const png = await readPrivateFile(path, bytes);
+	const png = await readPrivateFile(path, bytes, identity);
 	if (
 		!png.subarray(0, 8).equals(pngSignature) ||
 		png.toString("ascii", 12, 16) !== "IHDR" ||
@@ -110,36 +143,32 @@ export async function renderStagedPdf(
 	callHost: HostCallInvoker,
 	params: PdfPageRenderParams,
 ): Promise<PdfPageRenderOutput> {
-	const outputDir = await mkdtemp(join(await realpath(tmpdir()), "drone-pdf-"));
+	const stage = await privatePdfStage();
+	const outputDir = stage.dir;
 	try {
-		const original = await lstat(outputDir);
 		const result = await callHost(
 			"os.renderPdfPages",
 			[{ ...params, outputDir, format: "png" }],
 			params.timeoutMs,
 		);
-		const current = await lstat(outputDir);
-		if (
-			!current.isDirectory() ||
-			current.ino !== original.ino ||
-			current.dev !== original.dev ||
-			(current.mode & 0o777) !== 0o700
-		)
-			throw new Error("Invalid PDF output directory");
+		const identities = await stage.verify(params.pages);
 		if (!result || typeof result !== "object") throw new Error("Missing native PDF result");
 		const { totalPages, pages } = result as Record<string, unknown>;
 		if (!positive(totalPages) || !Array.isArray(pages) || pages.length !== params.pages.length)
 			throw new Error("Invalid native PDF result");
 		let budget = PDF_RENDER_MAX_TOTAL_BYTES;
+		let outputBudget = PDF_RENDER_MAX_TOTAL_BYTES;
 		const images: RenderedPdfPageImage[] = [];
 		for (const [i, page] of params.pages.entries()) {
 			if (page > totalPages) throw new Error("Invalid PDF page number");
-			const { image, bytes } = await readPage(pages[i], page, outputDir, params, budget);
+			const { image, bytes } = await readPage(pages[i], page, outputDir, params, budget, identities[i]);
 			budget -= bytes;
+			outputBudget -= image.bytes;
+			if (outputBudget < 0) throw new Error("PDF output too large");
 			images.push(image);
 		}
 		return { totalPages, pages: images };
 	} finally {
-		await rm(outputDir, { recursive: true, force: true });
+		await stage.remove();
 	}
 }

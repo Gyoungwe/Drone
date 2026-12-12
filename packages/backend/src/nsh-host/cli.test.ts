@@ -1,10 +1,40 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { parseCliArgs } from "./cli";
+import { assertHostIntegrity, assertSecureNodeRuntime } from "./hardening";
+
+it.each(["cli.ts", "jiti-register.mjs"])("rejects altered %s before attaching stdio", (name) => {
+	expect(() =>
+		assertHostIntegrity((url) => (url.pathname.endsWith(name) ? Buffer.from("altered") : readFileSync(url))),
+	).toThrow("SHA-256 mismatch");
+});
+
+it("discards inherited overrides and rejects extra flags and script arguments", () => {
+	const env: NodeJS.ProcessEnv = {
+		HOME: "/home",
+		PATH: "other",
+		NODE_PATH: "other",
+		LC_INSPECT: "x",
+		EXTRA: "x",
+	};
+	const entry = fileURLToPath(new URL("./cli.ts", import.meta.url));
+	const execArgv = [
+		"--disable-sigusr1",
+		"--import",
+		new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url).href,
+	];
+	assertSecureNodeRuntime({ env, entry, execArgv });
+	expect(env).toEqual({ HOME: "/home", PATH: expect.any(String) });
+	expect(env.PATH).not.toBe("other");
+	expect(() => assertSecureNodeRuntime({ env, entry, execArgv: [...execArgv, "extra"] })).toThrow();
+	expect(() => parseCliArgs(["extra"])).toThrow();
+});
 
 it("speaks private NDJSON outside the installation directory and exits on EOF", async () => {
 	const home = await mkdtemp(`${tmpdir()}/nsh-cli-`);

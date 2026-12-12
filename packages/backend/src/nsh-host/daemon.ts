@@ -4,6 +4,7 @@ import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import type { ProjectSpaceService } from "../project/project-space";
 
 import { bridgeBackendEvents } from "./events-bridge";
+import { assertHostIntegrity } from "./hardening";
 import type { NshRouter } from "./router";
 import { NshPipeServer } from "./transport";
 import type { DroneEvent, HostCallInvoker, NshHostContext } from "./types";
@@ -51,6 +52,8 @@ export function createHostPdfRenderer(getCallHost: () => HostCallInvoker | null)
  * and all ~40 coarse-grained `DroneClient` RPC methods.
  */
 export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise<NshHostDaemon> {
+	// Embedded callers with their own streams do not launch the stdio CLI.
+	if (!options.stdio || options.stdio.input === process.stdin) assertHostIntegrity();
 	const emitEvent = (event: DroneEvent) => server.emitEvent(event);
 	const callHost: HostCallInvoker = (method, args, timeout) => server.callHost(method, args, timeout);
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
