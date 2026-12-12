@@ -10,7 +10,7 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
-import { importPdfs } from "./import-pdf";
+import { importPdfs, previewPage } from "./import-pdf";
 
 function paper(hit: unknown): LiteratureRecord {
 	if (!hit || typeof hit !== "object") throw Error("Invalid literature result");
@@ -94,7 +94,10 @@ export function createLiteratureHandlers(ctx: NshHostContext): Record<string, Rp
 		"literature.list": records.read,
 		"literature.search": search,
 		"literature.inspect": find,
-		"literature.previewUrl": async (id) => (await find(id)).previewPath,
+		"literature.previewUrl": async (id, page) => {
+			const record = await find(id);
+			return page === undefined ? record.previewPath : previewPage(ctx, record, page);
+		},
 		"literature.importPaths": async (raw) => {
 			const imported = await importPdfs(ctx, raw, (doi) => lookup(ctx, doi));
 			const ids = new Set(imported.map((e) => e.id));
