@@ -4,6 +4,9 @@ const config: KnipConfig = {
 	workspaces: {
 		".": {
 			entry: [
+				"scripts/academic-eval/bio-eval/bio-eval.test.ts",
+				"scripts/academic-eval/bio-eval/index.ts",
+				"scripts/academic-eval/bio-eval/run-bio-eval.mjs",
 				"scripts/academic-eval/score.mjs",
 				"scripts/academic-eval/score.test.mjs",
 				"scripts/b3-pipeline/rnaseq-smoke.test.mjs",
@@ -46,7 +49,6 @@ const config: KnipConfig = {
 				"scripts/lib/check-release-asar.mjs",
 				"scripts/lib/check-release-asar.test.mjs",
 				"scripts/replay-trace.mts",
-				"scripts/run-bio-eval.mjs",
 				"scripts/stage-extension-packages.mjs",
 				"scripts/stage-extension-packages.test.mjs",
 				"scripts/stage-pi-packages.mjs",

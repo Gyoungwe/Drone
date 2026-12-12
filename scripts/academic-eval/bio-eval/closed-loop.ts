@@ -7,7 +7,7 @@ import {
 	makeDeliverFilesTool,
 	PI_BOTS_HANDOFF_QUERY_CHANNEL,
 	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
-} from "../deliver-files/index.ts";
+} from "../../../packages/harness/src/deliver-files/index.ts";
 import {
 	buildSmallRnaSeqCounts,
 	computeDifferentialExpression,
