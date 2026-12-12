@@ -47,7 +47,7 @@ describe("dual-signal recall reranking", () => {
 		const scoped: RecallCandidateItem = {
 			id: "project",
 			summary: "当前项目明确归属的分析记录。",
-			source: "memory",
+			source: "vault",
 			projectScoped: true,
 		};
 		const notRelevant = await rerankCandidates(

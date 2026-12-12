@@ -189,7 +189,6 @@ function makeSessionControlFixture(isStreaming: boolean) {
 		modelWait: { cleanup: vi.fn() } as never,
 		eventRates: { prune: vi.fn(), snapshot: vi.fn(() => new Map()) } as never,
 		registry,
-		contextInjections: {} as never,
 		pendingQueue,
 		getModelRuntime: vi.fn() as never,
 		requireSession: (sessionId) => registry.get(sessionId) ?? failMissingSession(),

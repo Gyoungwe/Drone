@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import {
 	DECISION_CORPUS_CHANNEL,
 	type DecisionCorpusEvent,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
 } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ import { parseCalibrationFile } from "../src/decisions/calibration";
 import { CORPUS_DIR_NAME, parseCorpusJsonl } from "../src/decisions/corpus-store";
 import { createDecisionPoint, type DecisionPoint } from "../src/decisions/decision-point";
 import { createTeacherRunner } from "../src/decisions/teacher-runner-factory";
-import { attachHarnessDecisionBridge, MemoryProposalQueue } from "../src/extensions/harness-decision-bridge";
+import { attachHarnessDecisionBridge } from "../src/extensions/harness-decision-bridge";
 import type { EventBus, ModelRuntime } from "../src/session-engine/sdk";
 
 const dirs: string[] = [];
@@ -65,7 +65,6 @@ function makeCtx(cwd: string): ExtensionContext {
 	} as unknown as ExtensionContext;
 }
 
-const flushAsync = (ms = 80): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const MOCK_TEACHER_JSON = JSON.stringify({
 	expected: {
 		needVault: true,
@@ -158,8 +157,6 @@ async function runLiveTurnAndRecordOutcomes(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	point: DecisionPoint,
-	proposalQueue: MemoryProposalQueue,
-	notices: string[],
 ): Promise<void> {
 	const seenGateStates: Array<Record<string, string>> = [];
 	const classifier = makeTurnClassifier(seenGateStates);
@@ -197,53 +194,32 @@ async function runLiveTurnAndRecordOutcomes(
 		rawMinConfidence: 0.91,
 	} satisfies DecisionCorpusEvent);
 
-	await runPostTurnRecallAndMemoryGate(
-		pi,
-		ctx,
-		{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: true } },
-		pre.trace,
-		[
-			{ role: "toolResult", toolName: "knowledge_search", content: "ok" },
-			{ role: "assistant", content: "According to protocols/deseq2.md, use padj < 0.05." },
-		],
-		classifier,
-		async () =>
-			JSON.stringify({
-				suggestedTitle: "Use padj below 0.05",
-				suggestedContent: "- Apply the validated DESeq2 threshold when reviewing differential expression.",
-			}),
-	);
-	await flushAsync(100);
-	const pending = proposalQueue.list();
-	expect(pending).toHaveLength(1);
-	expect(notices).toHaveLength(1);
-	expect(
-		await point.recordOutcome("memory-write-gate.v1", pending[0]?.traceId ?? "", { userAction: "accepted" }),
-	).toBe(true);
+	await runPostTurnRecall(pi, pre.trace, [
+		{ role: "toolResult", toolName: "knowledge_search", content: "ok" },
+		{ role: "assistant", content: "According to protocols/deseq2.md, use padj < 0.05." },
+	]);
+	await vi.waitFor(async () => expect(await point.getCorpusStats()).toMatchObject({ total: 3 }));
 	expect(
 		await point.recordOutcome("bot-dispatch.v1", dispatchTraceId, {
 			userAction: "overridden",
 			targetRoute: "literature/literature-quick-check",
 		}),
 	).toBe(true);
-	await flushAsync(60);
+	await vi.waitFor(async () =>
+		expect(await point.getCorpusStats()).toMatchObject({ withTeacher: 3, withOutcome: 3 }),
+	);
 }
 
 async function assertPersistedCorpusAndCalibration(agentDir: string, point: DecisionPoint): Promise<void> {
 	const corpusDir = join(agentDir, "drone", CORPUS_DIR_NAME);
-	const questions = [
-		"recall-gate.v1",
-		"recall-rerank.v1",
-		"memory-write-gate.v1",
-		"bot-dispatch.v1",
-	] as const;
+	const questions = ["recall-gate.v1", "recall-rerank.v1", "bot-dispatch.v1"] as const;
 	if (process.platform !== "win32") expect(statSync(corpusDir).mode & 0o777).toBe(0o700);
 	for (const q of questions) {
 		const file = join(corpusDir, `${q}.jsonl`);
 		if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
 		expect(parseCorpusJsonl(readFileSync(file, "utf8")).length).toBeGreaterThan(0);
 	}
-	expect(await point.getCorpusStats()).toMatchObject({ total: 4, withTeacher: 4, withOutcome: 4 });
+	expect(await point.getCorpusStats()).toMatchObject({ total: 3, withTeacher: 3, withOutcome: 3 });
 	const rerankRows = parseCorpusJsonl(readFileSync(join(corpusDir, "recall-rerank.v1.jsonl"), "utf8"));
 	expect(rerankRows[0]?.teacher).toMatchObject({
 		trigger: "gray-zone",
@@ -253,7 +229,7 @@ async function assertPersistedCorpusAndCalibration(agentDir: string, point: Deci
 	const gateRows = parseCorpusJsonl(readFileSync(join(corpusDir, "recall-gate.v1.jsonl"), "utf8"));
 	expect(gateRows[0]?.teacher).toMatchObject({ trigger: "shadow-10pct", licenseTier: "closed-api" });
 	const cleanPath = join(agentDir, "clean-open.jsonl");
-	expect((await point.exportCorpus("clean-open", cleanPath)).count).toBe(4);
+	expect((await point.exportCorpus("clean-open", cleanPath)).count).toBe(3);
 	const cleanRaw = readFileSync(cleanPath, "utf8");
 	expect(parseCorpusJsonl(cleanRaw).some((e) => e.teacher !== null)).toBe(false);
 	expect(parseCalibrationFile(cleanRaw)).toEqual([]);
@@ -320,11 +296,9 @@ const OUTCOME_ONLY_ROWS = [
 ];
 
 describe("T864: end-to-end live wiring", () => {
-	it("wires Vault coarse recall, 4 decision points, async teacher runner, outcomes, and private clean-open export", async () => {
+	it("wires Vault coarse recall, 3 decision points, async teacher runner, outcomes, and private clean-open export", async () => {
 		const projectRoot = makeAgentDir();
 		const { bus, pi } = makeEventBusAndPi();
-		const proposalQueue = new MemoryProposalQueue();
-		const notices: string[] = [];
 		const point = createDecisionPoint({
 			agentDir: () => projectRoot,
 			teacherRunner: makeClosedApiTeacherRunner(),
@@ -336,12 +310,10 @@ describe("T864: end-to-end live wiring", () => {
 			decisionModel: point,
 			knowledge: makeMockKnowledge(projectRoot),
 			projectTrusted: true,
-			onMemoryProposal: (p) => proposalQueue.add(p),
-			notifyProposal: (msg) => notices.push(msg),
 			vaultTimeoutMs: 1_500,
 		});
 		try {
-			await runLiveTurnAndRecordOutcomes(bus, pi, makeCtx(projectRoot), point, proposalQueue, notices);
+			await runLiveTurnAndRecordOutcomes(bus, pi, makeCtx(projectRoot), point);
 			await assertPersistedCorpusAndCalibration(projectRoot, point);
 		} finally {
 			detach();

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RecallCandidatesRequest } from "@gyoungwe/drone-harness";
+import type { RecallCandidatesRequest } from "@gyoungwe/drone-harness/extension";
 import { expect, it, vi } from "vitest";
 import { collectProjectVaultCandidates } from "./harness-vault-recall";
 
@@ -13,7 +13,6 @@ function request(
 	return {
 		v: 1,
 		query,
-		memoryQuery: query,
 		projectTrusted: true,
 		projectTags,
 		needVault: true,

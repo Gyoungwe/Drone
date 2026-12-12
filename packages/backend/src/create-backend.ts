@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type {
 	ComputeHost,
 	ComputeSshConfigHost,
@@ -14,7 +13,6 @@ import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
-import { MemoryStore } from "./memory/store";
 import { canonicalProjectId } from "./project-id";
 import { createDroneRuntime } from "./runtime";
 import type { ApprovalService } from "./services/approvals";
@@ -47,7 +45,7 @@ import type { SessionServicePort } from "./session-service-port";
 import type { LoginServicePort } from "./settings/login";
 import type { ModelSettingsServicePort } from "./settings/models";
 import type { SettingsServicePort } from "./settings/settings";
-import { droneDir, migrateDronePrivateFiles } from "./storage/drone-dir";
+import { migrateDronePrivateFiles } from "./storage/drone-dir";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
 import type { ZoteroServicePort } from "./zotero/service";
 
@@ -104,7 +102,7 @@ export interface BackendServices {
 	backgroundJobs: BackgroundJobsServicePort;
 	decisionModel: DecisionModelServicePort;
 	localLaya: LocalLayaRuntime;
-	/** Pending Jev memory proposals & user-outcome feedback bridge (HarnessHost). */
+	/** Pending pi-core proposals & user-outcome feedback bridge (HarnessHost). */
 	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
 	/** Renderer-facing projection over the durable B1 compute service. */
 	computeAdapter: ComputeHostAdapter;
@@ -157,7 +155,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	// The compute host registry is created after sessions; ssh tools read it lazily at execute time.
 	let listComputeHosts: (() => Promise<ComputeHost[]>) | null = null;
 	migrateDronePrivateFiles(getAgentDir());
-	const memory = new MemoryStore(join(droneDir(getAgentDir()), "memory", "memory.db"));
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
 	const localLaya = createLocalLayaRuntime({
 		agentDir: () => getAgentDir(),
@@ -167,11 +164,9 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		void localLaya.warmupIfInstalled().catch(() => undefined);
 	}, 1500);
 	layaWarmupTimer.unref();
-	runtime.registerDisposable?.({ dispose: () => memory.close() });
 	const sessions = new SessionService({
 		...options,
 		localLaya,
-		memory,
 		runtime,
 		permissions,
 		inquiryDir: options.inquiryDir,
@@ -288,7 +283,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		decisionModel: sessions.decisionModel,
 		localLaya,
 		decisionFeedback: sessions.harness,
-		memory: createMemoryServicePort(memory, sessions.harness.piCore),
+		memory: createMemoryServicePort(sessions.harness.piCore),
 		computeAdapter,
 		translateLiteratureSelection: createLiteratureTranslator({
 			getRuntime: () => sessions.getModelRuntime(),

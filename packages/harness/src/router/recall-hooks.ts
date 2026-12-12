@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
-import type { SummaryCompletion } from "../briefs/service.ts";
 import type { ModelSettings } from "../models/settings.ts";
 import {
 	type BoolClassifier,
@@ -12,21 +11,11 @@ import {
 import { recallRequestContext } from "./recall-context.ts";
 import { emitTurnOutcomeBackfills } from "./recall-corpus-bridge.ts";
 import { runRecallGateEvaluation } from "./recall-gate-eval.ts";
-import {
-	createMemoryProposal,
-	memoryProposalSkipReason,
-	proposalHistoryState,
-} from "./recall-proposal-gate.ts";
-import {
-	appendMemoryProposalSkip,
-	formatBoundedRecallBlock,
-	inspectTurnMessages,
-	resolveDecisionEngine,
-} from "./recall-telemetry.ts";
+
+import { formatBoundedRecallBlock, inspectTurnMessages, resolveDecisionEngine } from "./recall-telemetry.ts";
 import {
 	buildProjectTags,
 	doubleScrubRecall,
-	type MemoryProposalSkipReason,
 	type PreTurnRecallResult,
 	type RecallDecisionEngine,
 	type TurnRecallTrace,
@@ -34,23 +23,19 @@ import {
 
 export { DECISION_CORPUS_CHANNEL, type DecisionCorpusEvent } from "./recall-corpus-bridge.ts";
 export type {
-	MemoryProposalEvent,
 	PreTurnRecallResult,
 	RecallCandidateItem,
 	RecallCandidatesRequest,
 	RecallErrorKind,
-	RecallMemoryStats,
 	RecallOutcomeEvent,
 	TurnRecallTrace,
 } from "./recall-types.ts";
 export {
 	buildProjectTags,
-	MEMORY_PROPOSAL_CHANNEL,
-	MEMORY_PROPOSAL_ENTRY,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
 	RECALL_MESSAGE_TYPE,
 	RECALL_OUTCOME_CHANNEL,
+	VAULT_CANDIDATES_CHANNEL,
 } from "./recall-types.ts";
 
 export const RECALL_TIMEOUT_MS = 4_500;
@@ -118,7 +103,7 @@ async function collectPreTurnCandidates(
 	},
 ): Promise<PreTurnRecallResult> {
 	let candidates: Awaited<ReturnType<typeof collectCoarseCandidates>>["candidates"] = [];
-	let memoryStats = params.gate.memoryStats;
+	let knowledgeCount = params.gate.knowledgeCount;
 	const { needVault, needSessionRecall, needTemporal } = params.gate.decisions;
 	if (
 		(needVault || needSessionRecall || needTemporal) &&
@@ -137,10 +122,10 @@ async function collectPreTurnCandidates(
 					.map((tag) => tag.trim())
 					.filter(Boolean),
 			},
-			{ includeLocal: needTemporal, includeMemory: true },
+			{ includeLocal: needTemporal || needSessionRecall },
 		);
 		candidates = rankCoarseCandidates(params.promptText, retrieved.candidates);
-		memoryStats = { ...memoryStats, ...retrieved.memoryStats };
+		knowledgeCount = retrieved.knowledgeCount ?? knowledgeCount;
 	}
 	const rerankBudget = params.remainingMs();
 	const canRerank =
@@ -159,7 +144,7 @@ async function collectPreTurnCandidates(
 		projectTags: params.projectTags,
 		engine: params.engine,
 		recallGate: params.gate.recallGate,
-		...(memoryStats ? { memoryStats } : {}),
+		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 		...(reranked.summary ? { recallRerank: reranked.summary } : {}),
 		...(reranked.selected.length
 			? { contextBlock: formatBoundedRecallBlock(reranked.selected, RERANK_TOP_K) }
@@ -170,7 +155,6 @@ async function collectPreTurnCandidates(
 			injectedCandidates: reranked.selected,
 			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
 			userPrompt: params.emptyTrace.userPrompt,
-			proposalUserPrompt: params.emptyTrace.proposalUserPrompt,
 		},
 	};
 }
@@ -190,7 +174,6 @@ export async function runPreTurnRecall(
 	const emptyTrace: TurnRecallTrace = {
 		injectedCandidates: [],
 		userPrompt: doubleScrub(promptText, 400),
-		proposalUserPrompt: doubleScrub(promptText, 1_200),
 	};
 	if (settings.jev?.recallGate === false) return { projectTags, trace: emptyTrace };
 	const now = options?.now ?? Date.now;
@@ -233,56 +216,10 @@ export async function runPreTurnRecall(
 	});
 }
 
-function emitProposalSkip(pi: ExtensionAPI, reason: MemoryProposalSkipReason): void {
-	appendMemoryProposalSkip(pi, reason);
-}
-
-export async function runPostTurnRecallAndMemoryGate(
+export async function runPostTurnRecall(
 	pi: ExtensionAPI,
-	ctx: ExtensionContext,
-	settings: ModelSettings,
 	trace: TurnRecallTrace,
 	messages: readonly unknown[],
-	classifierOverride?: BoolClassifier,
-	summaryCompleteOverride?: SummaryCompletion,
 ): Promise<void> {
-	try {
-		const turn = inspectTurnMessages(messages);
-		try {
-			emitTurnOutcomeBackfills(pi, trace, turn);
-		} catch {
-			// Listener errors on outcome backfill must never prevent memory gate or throw.
-		}
-		if (settings.jev?.memoryWriteGate === false) return;
-		const proposalPrompt = trace.proposalUserPrompt || trace.userPrompt;
-		const proposalSummary = turn.proposalAssistantSummary || turn.assistantSummary;
-		const history = proposalHistoryState(ctx.sessionManager?.getBranch?.() ?? []);
-		const skipReason = memoryProposalSkipReason({
-			userPrompt: proposalPrompt,
-			assistantSummary: proposalSummary,
-			toolsUsed: turn.toolsUsed,
-			roundsSinceLastProposal: history.roundsSinceLastProposal,
-			compactionMilestone: history.compactionMilestone,
-		});
-		if (skipReason) {
-			emitProposalSkip(pi, skipReason);
-			return;
-		}
-		const classify =
-			classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
-		if (!classify) return;
-		await createMemoryProposal(
-			pi,
-			ctx,
-			settings,
-			trace,
-			turn,
-			proposalPrompt,
-			proposalSummary,
-			classify,
-			summaryCompleteOverride,
-		);
-	} catch {
-		// Post-turn background work must never produce an unhandled rejection.
-	}
+	emitTurnOutcomeBackfills(pi, trace, inspectTurnMessages(messages));
 }

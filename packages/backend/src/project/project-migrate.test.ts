@@ -11,10 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionMeta } from "@drone/shared";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { memoryDir, writeMemory } from "../memory/project-memory";
-import { MemoryStore } from "../memory/store";
-import { canonicalProjectId } from "../project-id";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
 import { StorageRegistry } from "../storage/registry";
 import { createProjectAgentsService, PROJECT_AGENTS_FILE } from "./project-agents";
 import { createProjectMigrationService } from "./project-migrate";
@@ -22,6 +20,8 @@ import { createProjectRoster } from "./project-roster";
 import { createProjectSpaceService, PROJECT_SPACE_FILE } from "./project-space";
 import { addAllowedPattern, addWorkspaceRoot, loadWorkspaces } from "./workspace-store";
 
+const memoryDir = (root: string) => join(root, ".pi", "pi-core", "memory");
+const copyProjectMemories = vi.fn(async (_from: string, _to: string) => 1);
 interface TestEnv {
 	base: string;
 	source: string;
@@ -29,7 +29,6 @@ interface TestEnv {
 	daily: string;
 	home: string;
 	agentDir: string;
-	memory: MemoryStore;
 	trusted: Set<string>;
 	sessions: SessionMeta[];
 	activeRuntime: Array<{ sessionId: string; streaming: boolean; compacting: boolean }>;
@@ -43,7 +42,6 @@ const env: TestEnv = {
 	daily: "",
 	home: "",
 	agentDir: "",
-	memory: new MemoryStore(":memory:"),
 	trusted: new Set<string>(),
 	sessions: [],
 	activeRuntime: [],
@@ -73,6 +71,8 @@ function setupServices() {
 		dailyDir: env.daily,
 	});
 	const migration = createProjectMigrationService({
+		projectMemoryCount: async () => 1,
+		copyProjectMemories,
 		roster,
 		agents,
 		isTrusted: (root) => env.trusted.has(root),
@@ -87,9 +87,6 @@ function setupServices() {
 			);
 			return { sessionFile: `${targetCwd}/${sessionId}.jsonl` };
 		},
-		getObservationCount: (cwd) => env.memory.status(canonicalProjectId(cwd)).count,
-		migrateObservations: (from, to) =>
-			env.memory.migrateProjectId(canonicalProjectId(from), canonicalProjectId(to)),
 		agentDir: env.agentDir,
 		home: env.home,
 		dailyDir: env.daily,
@@ -105,8 +102,6 @@ beforeEach(async () => {
 	const source = join(base, "study-old");
 	const target = join(base, "study-new");
 	for (const dir of [home, daily, agentDir, source, target]) mkdirSync(dir, { recursive: true });
-	const memory = new MemoryStore(join(agentDir, "drone", "memory", "memory.db"));
-	env.memory.close();
 	Object.assign(env, {
 		base,
 		source,
@@ -114,7 +109,6 @@ beforeEach(async () => {
 		daily,
 		home,
 		agentDir,
-		memory,
 		trusted: new Set([source, target]),
 		sessions: [],
 		activeRuntime: [],
@@ -123,7 +117,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-	env.memory.close();
 	rmSync(env.base, { recursive: true, force: true });
 });
 
@@ -144,20 +137,7 @@ async function seedFullProject(services: ReturnType<typeof setupServices>) {
 		],
 	});
 	await services.agents.write(env.source, "# 课题研究口径\n统一使用 GRCh38");
-	writeMemory(env.source, {
-		name: "参考基因组",
-		description: "使用 GRCh38",
-		type: "project",
-		body: "所有样本统一比对至 GRCh38。",
-	});
-	env.memory.add({
-		projectId: canonicalProjectId(env.source),
-		sessionId: "s-1",
-		sourceKey: "k-1",
-		kind: "note",
-		title: "批次结论",
-		body: "Harmony theta=2 效果最佳",
-	});
+
 	addWorkspaceRoot(env.agentDir, env.source, join(env.base, "shared-data"));
 	addAllowedPattern(env.agentDir, env.source, "bash: git status*");
 	env.sessions = [
@@ -173,7 +153,7 @@ async function seedFullProject(services: ReturnType<typeof setupServices>) {
 	];
 }
 
-it("migrates sessions, metadata (goal & items), AGENTS.md, file & SQLite memory, workspace prefs, and roster", async () => {
+it("migrates sessions, metadata (goal & items), AGENTS.md, file memory, workspace prefs, and roster", async () => {
 	const services = setupServices();
 	await seedFullProject(services);
 
@@ -187,7 +167,7 @@ it("migrates sessions, metadata (goal & items), AGENTS.md, file & SQLite memory,
 		hasProjectMeta: true,
 		hasAgentsFile: true,
 		memoryFileCount: 1,
-		observationCount: 1,
+		observationCount: 0,
 		hasWorkspacePrefs: true,
 	});
 
@@ -202,7 +182,7 @@ it("migrates sessions, metadata (goal & items), AGENTS.md, file & SQLite memory,
 		migratedAgents: true,
 		skippedAgentsConflict: false,
 		migratedMemoryFiles: 1,
-		migratedObservations: 1,
+		migratedObservations: 0,
 		migratedWorkspacePrefs: true,
 		movedEntries: 0,
 		removedSourceFromRoster: true,
@@ -214,9 +194,7 @@ it("migrates sessions, metadata (goal & items), AGENTS.md, file & SQLite memory,
 	expect(readFileSync(join(env.target, PROJECT_AGENTS_FILE), "utf8")).toBe(
 		"# 课题研究口径\n统一使用 GRCh38\n",
 	);
-	expect(readFileSync(join(memoryDir(env.target), "MEMORY.md"), "utf8")).toContain("参考基因组");
-	expect(env.memory.status(canonicalProjectId(env.source)).count).toBe(0);
-	expect(env.memory.status(canonicalProjectId(env.target)).count).toBe(1);
+	expect(copyProjectMemories).toHaveBeenCalledWith(env.source, env.target);
 	const ws = loadWorkspaces(env.agentDir);
 	expect(ws.projects[env.source]).toBeUndefined();
 	expect(ws.projects[env.target]).toEqual({
@@ -276,7 +254,7 @@ it("rejects daily space, same dir, nested dirs, untrusted target, busy sessions,
 	);
 	await roster.remove(env.target);
 
-	// 目标 .pi/memory/MEMORY.md 为符号链接时拦截
+	// 目标 .pi/pi-core/memory/MEMORY.md 为符号链接时拦截
 	mkdirSync(memoryDir(env.target), { recursive: true });
 	const outsideIndex = join(env.base, "outside-index.md");
 	writeFileSync(outsideIndex, "# evil\n");
@@ -338,8 +316,6 @@ it("preserves conflicting target meta/AGENTS/memory and enforces zero-collision 
 	);
 	await agents.write(env.source, "# 源口径");
 	writeFileSync(join(env.target, PROJECT_AGENTS_FILE), "# 目标原有口径\n");
-	writeMemory(env.source, { name: "共享记忆", description: "源版本", type: "project", body: "源正文" });
-	writeMemory(env.target, { name: "共享记忆", description: "目标版本", type: "project", body: "目标正文" });
 
 	// 准备顶层普通文件与冲突文件
 	writeFileSync(join(env.source, "README.md"), "source readme");
@@ -376,13 +352,7 @@ it("preserves conflicting target meta/AGENTS/memory and enforces zero-collision 
 	);
 	expect(readFileSync(join(env.target, PROJECT_AGENTS_FILE), "utf8")).toBe("# 目标原有口径\n");
 
-	// 重名记忆文件被自动重命名为 -migrated-2.md 保留，两份都在
-	const targetMem = memoryDir(env.target);
-	expect(existsSync(join(targetMem, "project_共享记忆.md"))).toBe(true);
-	expect(existsSync(join(targetMem, "project_共享记忆-migrated-2.md"))).toBe(true);
-	expect(readFileSync(join(targetMem, "project_共享记忆.md"), "utf8")).toContain("目标正文");
-	expect(readFileSync(join(targetMem, "project_共享记忆-migrated-2.md"), "utf8")).toContain("源正文");
-
+	expect(copyProjectMemories).toHaveBeenCalledWith(env.source, env.target);
 	// 普通文件已迁走，但源目录本身保留
 	expect(existsSync(join(env.target, "README.md"))).toBe(true);
 	expect(existsSync(join(env.target, "data.csv"))).toBe(true);

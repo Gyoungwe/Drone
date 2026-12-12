@@ -6,7 +6,6 @@ export interface SessionServiceOptions {
 	/** 已登记的远程主机目录（由组合根接到计算主机登记表），供 ssh / ssh_hosts 工具使用 */
 	listSshHosts?: () => Promise<import("./compute/ssh-host-config").SshHostEntry[]>;
 	/** 观察记忆库；缺省不捕获、不注入。 */
-	memory?: import("./memory/store").MemoryStore;
 	/** 默认工作目录（createSession 未指定时使用） */
 	defaultCwd?: string;
 	/** 每会话工具白名单；缺省用 pi 默认（read/bash/edit/write） */

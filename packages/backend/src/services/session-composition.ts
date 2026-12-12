@@ -125,7 +125,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		modelWait: service.modelWait,
 		eventRates: service.eventRates,
 		registry: service.registry,
-		contextInjections: service.contextInjections,
 		pendingQueue: service.pendingQueue,
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
@@ -297,7 +296,6 @@ export function buildSessionExtensionDeps(
 		wakeParentSession: (sessionId, key, summary) => host.control.enqueueParentWakeup(sessionId, key, summary),
 		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
-		getSummaryModel: () => host.models.getSummaryModel(),
 		harnessModelSettings: () =>
 			readHarnessModelSettings(getAgentDir, () => host.models.getSummaryModel(), {
 				localLaya: host.options.localLaya,
@@ -305,7 +303,6 @@ export function buildSessionExtensionDeps(
 			}),
 		...(host.harnessSettingsLatest ? { harnessSettingsLatest: host.harnessSettingsLatest } : {}),
 		traces: host.traces,
-		contextInjections: host.contextInjections,
 		onEvent: (sessionId, event) => host.emitEvent(sessionId, event),
 		registerLiveChild: (sessionId, control) => {
 			host.liveSubagents.set(sessionId, control);
@@ -315,7 +312,6 @@ export function buildSessionExtensionDeps(
 		},
 		setMcpStatus: (cwd, status) => host.setMcpStatus(cwd, status),
 		...(host.options.listSshHosts ? { listSshHosts: host.options.listSshHosts } : {}),
-		...(host.options.memory ? { memory: host.options.memory } : {}),
 		parentMode,
 		parentModel,
 		projectTrusted: (cwd) => host.options.projectTrust === false || host.projectTrust.read(cwd).trusted,

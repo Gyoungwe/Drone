@@ -67,6 +67,8 @@ interface PiCoreUserInput {
 }
 
 export interface PiCoreLibrary {
+	projectMemoryCount(projectPath: string): number;
+	copyProjectMemories(source: string, target: string): number;
 	listMemories(location: PiCoreLocation): { entries: PiCoreEntry[] };
 	saveMemoryAsUser(location: PiCoreLocation, input: PiCoreUserInput): PiCoreChange;
 	forgetMemoryAsUser(location: PiCoreLocation, file: string): PiCoreChange | null;

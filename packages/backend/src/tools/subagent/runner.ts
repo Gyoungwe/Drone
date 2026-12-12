@@ -16,11 +16,7 @@ import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
-import {
-	loadDurableMemoryBlock,
-	type MemoryAccessLike,
-	readableLayersFromAccess,
-} from "../../session-engine/harness/durable-memory-block";
+import type { MemoryAccessLike } from "../../session-engine/harness/durable-memory-block";
 import {
 	createAgentSession,
 	createAntigravityAcpExtensionFactory,
@@ -311,17 +307,7 @@ export async function spawnBotChildSession(
 		permission.finalCheck,
 	]);
 
-	let appendSegments = [...req.promptSegments];
-	if (deps.extensionHarness?.piCore) {
-		const durable = await loadDurableMemoryBlock({
-			piCore: deps.extensionHarness.piCore,
-			cwd: projectTrusted ? canonicalCwd : null,
-			allowedLayers: readableLayersFromAccess(effectiveCaps.memoryAccess),
-			botId: req.botId,
-		});
-		if (durable.text) appendSegments = [...appendSegments, durable.text];
-	}
-
+	const appendSegments = [...req.promptSegments];
 	const loader = new DefaultResourceLoader({
 		cwd: canonicalCwd,
 		agentDir,

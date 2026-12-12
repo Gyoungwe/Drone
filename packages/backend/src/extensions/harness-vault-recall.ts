@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { RecallCandidateItem, RecallCandidatesRequest } from "@gyoungwe/drone-harness";
+import type { RecallCandidateItem, RecallCandidatesRequest } from "@gyoungwe/drone-harness/extension";
 import type { HarnessDecisionBridgeDeps } from "./harness-decision-bridge";
 import {
 	extractBindingRevision,
@@ -158,7 +158,7 @@ export async function collectProjectVaultCandidates(
 	const hasVault = searches.some((search) => search.bound);
 	request.setHasVault?.(hasVault);
 	const projectItems = dedupe(searches.flatMap((search) => search.items)).slice(0, limit);
-	request.setMemoryStats?.({ knowledgeCount: projectItems.length });
+	request.setKnowledgeCount?.(projectItems.length);
 	if (projectItems.length || !hasVault || !request.needVault || !query || !requestsSharedKnowledge(query)) {
 		if (projectItems.length) request.add(projectItems);
 		return;
@@ -179,6 +179,6 @@ export async function collectProjectVaultCandidates(
 			)
 			.map(sharedCandidate),
 	).slice(0, limit);
-	request.setMemoryStats?.({ knowledgeCount: sharedItems.length });
+	request.setKnowledgeCount?.(sharedItems.length);
 	if (sharedItems.length) request.add(sharedItems);
 }

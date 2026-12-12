@@ -1,4 +1,4 @@
-import type { RecallCandidateItem, RecallOutcomeEvent } from "@gyoungwe/drone-harness";
+import type { RecallCandidateItem, RecallOutcomeEvent } from "@gyoungwe/drone-harness/extension";
 import type { CorpusEngine, CorpusErrorKind } from "../decisions/corpus-schema";
 import { doubleScrubText } from "../decisions/corpus-store";
 import { type DecisionQuestionId, isDecisionQuestionId } from "../decisions/questions";
@@ -19,7 +19,7 @@ const VALID_REASONS = new Set([
 ]);
 export const isObj = (v: unknown): v is Record<string, unknown> =>
 	v !== null && typeof v === "object" && !Array.isArray(v);
-export const trimStr = (v: unknown): string | undefined =>
+const trimStr = (v: unknown): string | undefined =>
 	typeof v === "string" && v.trim() ? v.trim() : undefined;
 
 function parseErrorKind(value: unknown): CorpusErrorKind | undefined {
@@ -217,9 +217,4 @@ export function parseOutcomeEvent(raw: unknown): ParsedOutcome | undefined {
 	return Object.keys(outcome).length > 0
 		? { question: raw.question, traceId, outcome: outcome as ParsedOutcome["outcome"] }
 		: undefined;
-}
-
-export function formatProposalNotice(traceId: string, worthMemory: boolean, worthVault: boolean): string {
-	const targets = [worthMemory ? "MEMORY.md" : "", worthVault ? "知识库候选卡片" : ""].filter(Boolean);
-	return `本轮对话产生可沉淀建议（${targets.join(" / ")}，提案 ID: ${traceId.slice(0, 8)}），需您确认后才会写入。`;
 }

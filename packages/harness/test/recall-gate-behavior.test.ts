@@ -1,9 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import {
-	RECALL_CANDIDATES_CHANNEL,
 	type RecallCandidatesRequest,
 	runPreTurnRecall,
+	VAULT_CANDIDATES_CHANNEL,
 } from "../src/router/recall-hooks.ts";
 
 function fakePi(): ExtensionAPI {
@@ -23,9 +23,9 @@ function fakePi(): ExtensionAPI {
 
 it("does not rerank probe candidates when every recall dimension confidently declines", async () => {
 	const pi = fakePi();
-	pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
+	pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		const request = raw as RecallCandidatesRequest;
-		request.add([{ id: "project-memory", summary: "项目观察记录", source: "memory", projectScoped: true }]);
+		request.add([{ id: "project-memory", summary: "项目观察记录", source: "vault", projectScoped: true }]);
 		request.waitUntil?.(Promise.resolve());
 	});
 	const classifier = vi.fn(

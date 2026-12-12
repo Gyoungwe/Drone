@@ -49,3 +49,12 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
 	registerPermissions(pi);
 }
+
+export {
+	DECISION_CORPUS_CHANNEL,
+	RECALL_OUTCOME_CHANNEL,
+	type RecallCandidateItem,
+	type RecallCandidatesRequest,
+	type RecallOutcomeEvent,
+	VAULT_CANDIDATES_CHANNEL,
+} from "./router/recall-hooks.ts";

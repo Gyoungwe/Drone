@@ -67,7 +67,6 @@ import type { SessionResourceService } from "./services/session-resources";
 import { listSubagentSessionsOnHost, openSubagentSessionOnHost } from "./services/subagent-sessions";
 import type { SubagentService } from "./services/subagents";
 import type { AskGate } from "./session/ask-gate";
-import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
 import type { PendingQueueCoordinator } from "./session/pending-queue";
 import { EventRateTracker } from "./session/rates";
@@ -133,7 +132,6 @@ export class SessionService {
 	private readonly pendingAsks = new Map<string, Set<string>>();
 	archive!: import("./services/session-archive").SessionArchiveService;
 	readonly traces = new SessionTraces();
-	readonly contextInjections = new ContextInjections();
 	readonly streamGuard = new StreamGuard();
 	readonly recovery = new SessionRecovery();
 	readonly modelWait = new ModelWaitMonitor(

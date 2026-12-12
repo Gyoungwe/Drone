@@ -2,9 +2,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { expect, it, vi } from "vitest";
 import type { BoolClassifier } from "../src/router/recall-candidates.ts";
 import {
-	RECALL_CANDIDATES_CHANNEL,
 	type RecallCandidatesRequest,
 	runPreTurnRecall,
+	VAULT_CANDIDATES_CHANNEL,
 } from "../src/router/recall-hooks.ts";
 
 function makePi(): ExtensionAPI {
@@ -39,11 +39,11 @@ function makeContext(): ExtensionContext {
 it("does not retrieve or rerank probe candidates when every recall dimension is rejected", async () => {
 	const pi = makePi();
 	const requests: RecallCandidatesRequest[] = [];
-	pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
+	pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		const request = raw as RecallCandidatesRequest;
 		requests.push(request);
 		request.setHasVault?.(true);
-		request.add([{ id: "probe-only", summary: "must not rerank", source: "memory", projectScoped: true }]);
+		request.add([{ id: "probe-only", summary: "must not rerank", source: "vault", projectScoped: true }]);
 	});
 	const classifier: BoolClassifier = vi.fn(
 		async (
@@ -81,6 +81,5 @@ it("does not retrieve or rerank probe candidates when every recall dimension is 
 		needVault: false,
 		needSessionRecall: false,
 		needTemporal: false,
-		includeMemory: false,
 	});
 });

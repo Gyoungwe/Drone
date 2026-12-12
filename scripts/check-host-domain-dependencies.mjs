@@ -71,14 +71,7 @@ const harnessRoot = "@gyoungwe/drone-harness";
 const publicEntries = new Set(
 	["contracts", "permissions", "extension"].map((entry) => `${harnessRoot}/${entry}`),
 );
-const rootConsumers = new Set([
-	"extensions/harness-decision-bridge.ts",
-	"extensions/harness-decision-parser.ts",
-	"extensions/harness-model-settings.ts",
-	"extensions/harness-vault-recall.ts",
-	"session-engine/harness/memory-recall.ts",
-	"session-engine/harness/memory.ts",
-]);
+const rootConsumers = new Set(["extensions/harness-model-settings.ts"]);
 
 function moduleSource(node) {
 	if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;

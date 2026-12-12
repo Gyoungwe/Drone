@@ -4,13 +4,12 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	DECISION_CORPUS_CHANNEL,
-	MEMORY_PROPOSAL_CHANNEL,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
+	VAULT_CANDIDATES_CHANNEL,
 } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCalibrationFile } from "../src/decisions/calibration";
@@ -18,7 +17,7 @@ import { CORPUS_DIR_NAME, parseCorpusJsonl } from "../src/decisions/corpus-store
 import { createDecisionPoint } from "../src/decisions/decision-point";
 import { classifyLicenseTier } from "../src/decisions/teacher-judge";
 import { createTeacherRunner } from "../src/decisions/teacher-runner-factory";
-import { attachHarnessDecisionBridge, MemoryProposalQueue } from "../src/extensions/harness-decision-bridge";
+import { attachHarnessDecisionBridge } from "../src/extensions/harness-decision-bridge";
 import { runOneShotText } from "../src/session-engine/one-shot-text";
 import type { EventBus, ModelRuntime } from "../src/session-engine/sdk";
 
@@ -69,7 +68,7 @@ async function emitVaultQuery(bus: EventBus, query: string) {
 	const added: RecallCandidateItem[] = [];
 	const waits: Promise<unknown>[] = [];
 	let hasVault = false;
-	bus.emit(RECALL_CANDIDATES_CHANNEL, {
+	bus.emit(VAULT_CANDIDATES_CHANNEL, {
 		v: 1,
 		query,
 		projectTrusted: true,
@@ -314,27 +313,7 @@ describe("T864 audit: bridge payload hardening & proposal cap", () => {
 			detach();
 		}
 	});
-
-	it("ignores blank/empty proposals and caps MemoryProposalQueue at 50 FIFO", () => {
-		const { bus } = makeBus();
-		const queue = new MemoryProposalQueue();
-		const detach = attachHarnessDecisionBridge(bus, "s4", "/work/bio", {
-			onMemoryProposal: (p) => queue.add(p),
-		});
-		try {
-			bus.emit(MEMORY_PROPOSAL_CHANNEL, { v: 1, traceId: "  ", worthMemory: true, worthVault: false });
-			bus.emit(MEMORY_PROPOSAL_CHANNEL, { v: 1, traceId: "empty", worthMemory: false, worthVault: false });
-			for (let i = 0; i < 60; i += 1) {
-				bus.emit(MEMORY_PROPOSAL_CHANNEL, { v: 1, traceId: `p-${i}`, worthMemory: true, worthVault: false });
-			}
-			expect(queue.list()).toHaveLength(50);
-			expect(queue.list()[0]?.traceId).toBe("p-10");
-		} finally {
-			detach();
-		}
-	});
 });
-
 describe("T864 audit: one-shot timer/abort & calibration", () => {
 	it("clears timer on completion, aborts on timeout, and guards invalid models", async () => {
 		await verifyOneShotTimerAndAbort();
@@ -352,10 +331,8 @@ describe("T864 audit: one-shot timer/abort & calibration", () => {
 		const { bus, pi } = makeBus();
 		const outcomes: unknown[] = [];
 		bus.on(RECALL_OUTCOME_CHANNEL, (p) => outcomes.push(p));
-		await runPostTurnRecallAndMemoryGate(
+		await runPostTurnRecall(
 			pi,
-			makeCtx(),
-			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
 			{
 				rerankTraceId: "rr-1",
 				injectedCandidates: [
@@ -393,8 +370,6 @@ describe("T864 audit: standalone native Pi mode", () => {
 		const pre = await runPreTurnRecall(pi, makeCtx(), cfg, "Quick question", [], [], classifier);
 		expect(seen[0]?.hasVault).toBe("false");
 		const msgs = [{ role: "assistant", content: "Done." }];
-		await expect(
-			runPostTurnRecallAndMemoryGate(pi, makeCtx(), cfg, pre.trace, msgs, classifier),
-		).resolves.toBeUndefined();
+		await expect(runPostTurnRecall(pi, pre.trace, msgs)).resolves.toBeUndefined();
 	});
 });

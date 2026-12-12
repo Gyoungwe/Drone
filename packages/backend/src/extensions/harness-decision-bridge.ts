@@ -1,24 +1,16 @@
 import {
 	DECISION_CORPUS_CHANNEL,
-	MEMORY_PROPOSAL_CHANNEL,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidatesRequest,
-} from "@gyoungwe/drone-harness";
+	VAULT_CANDIDATES_CHANNEL,
+} from "@gyoungwe/drone-harness/extension";
 import type { DecisionPoint } from "../decisions/decision-point";
 import type { EventBus } from "../session-engine/sdk";
-import {
-	formatProposalNotice,
-	isObj,
-	parseCorpusEvent,
-	parseOutcomeEvent,
-	trimStr,
-} from "./harness-decision-parser";
+import { isObj, parseCorpusEvent, parseOutcomeEvent } from "./harness-decision-parser";
 import { collectProjectVaultCandidates } from "./harness-vault-recall";
 import type { KnowledgeReader } from "./knowledge-reader";
 
 const DEFAULT_VAULT_TIMEOUT_MS = 1_500;
-const MAX_PENDING_PROPOSALS = 50;
 const MAX_PENDING_CAPTURES = 256;
 
 export interface PendingMemoryProposal {
@@ -28,6 +20,7 @@ export interface PendingMemoryProposal {
 	readonly worthMemory: boolean;
 	readonly worthVault: boolean;
 	readonly createdAt: number;
+	readonly resolve?: () => void;
 	readonly suggestedTitle?: string;
 	readonly suggestedContent?: string;
 }
@@ -37,8 +30,6 @@ export interface HarnessDecisionBridgeDeps {
 	readonly knowledge?: Pick<KnowledgeReader, "query">;
 	readonly projectTrusted?: boolean;
 	readonly projectAliases?: (cwd: string, projectTrusted: boolean) => Promise<readonly string[]>;
-	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
-	readonly notifyProposal?: (message: string) => void;
 	readonly vaultTimeoutMs?: number;
 }
 
@@ -57,30 +48,6 @@ function withTimeout<T>(work: (isExpired: () => boolean) => Promise<T>, ms: numb
 	return Promise.race([run, deadline]).finally(() => {
 		if (timer) clearTimeout(timer);
 	});
-}
-
-/** Bounded in-memory queue for pending memory/vault write proposals; never mutates Vault or MEMORY.md. */
-export class MemoryProposalQueue {
-	private readonly items: PendingMemoryProposal[] = [];
-
-	add(proposal: PendingMemoryProposal): void {
-		const idx = this.items.findIndex((p) => p.traceId === proposal.traceId);
-		if (idx >= 0) this.items.splice(idx, 1);
-		this.items.push(proposal);
-		if (this.items.length > MAX_PENDING_PROPOSALS)
-			this.items.splice(0, this.items.length - MAX_PENDING_PROPOSALS);
-	}
-
-	remove(traceId: string): boolean {
-		const idx = this.items.findIndex((p) => p.traceId === traceId);
-		if (idx < 0) return false;
-		this.items.splice(idx, 1);
-		return true;
-	}
-
-	list(): readonly PendingMemoryProposal[] {
-		return [...this.items];
-	}
 }
 
 function onCorpusChannel(
@@ -132,7 +99,7 @@ function onCandidatesChannel(
 	deps: HarnessDecisionBridgeDeps,
 	timeoutMs: number,
 ): () => void {
-	return bus.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
+	return bus.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		if (!isObj(raw) || raw.v !== 1 || typeof raw.add !== "function" || !deps.knowledge) return;
 		const req = raw as unknown as RecallCandidatesRequest;
 		const knowledge = deps.knowledge;
@@ -145,43 +112,9 @@ function onCandidatesChannel(
 	});
 }
 
-function onProposalChannel(
-	bus: EventBus,
-	sessionId: string,
-	cwd: string,
-	deps: HarnessDecisionBridgeDeps,
-): () => void {
-	return bus.on(MEMORY_PROPOSAL_CHANNEL, (raw) => {
-		const traceId = isObj(raw) && raw.v === 1 ? trimStr(raw.traceId) : undefined;
-		if (!isObj(raw) || !traceId) return;
-		const { worthMemory, worthVault } = raw;
-		if (
-			typeof worthMemory !== "boolean" ||
-			typeof worthVault !== "boolean" ||
-			(!worthMemory && !worthVault)
-		) {
-			return;
-		}
-		const suggestedTitle = trimStr(raw.suggestedTitle)?.slice(0, 160);
-		const suggestedContent = trimStr(raw.suggestedContent)?.slice(0, 2_000);
-		deps.onMemoryProposal?.({
-			sessionId,
-			cwd,
-			traceId,
-			worthMemory,
-			worthVault,
-			createdAt: Date.now(),
-			...(suggestedTitle ? { suggestedTitle } : {}),
-			...(suggestedContent ? { suggestedContent } : {}),
-		});
-		deps.notifyProposal?.(formatProposalNotice(traceId, worthMemory, worthVault));
-	});
-}
-
-/** Attaches host listeners for decision-corpus, recall-outcome, recall-candidates, and memory-proposal channels. */
 export function attachHarnessDecisionBridge(
 	bus: EventBus,
-	sessionId: string,
+	_sessionId: string,
 	cwd: string,
 	deps: HarnessDecisionBridgeDeps,
 ): () => void {
@@ -191,7 +124,6 @@ export function attachHarnessDecisionBridge(
 		onCorpusChannel(bus, deps, pendingCaptures),
 		onOutcomeChannel(bus, deps, pendingCaptures),
 		onCandidatesChannel(bus, cwd, deps, timeoutMs),
-		onProposalChannel(bus, sessionId, cwd, deps),
 	];
 	return () => {
 		for (const off of offs) off();

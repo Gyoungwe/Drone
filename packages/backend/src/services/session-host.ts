@@ -13,7 +13,6 @@ import type {
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
-import type { ContextInjections } from "../session/context-injections";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { PendingQueueCoordinator } from "../session/pending-queue";
 import type { EventRateTracker } from "../session/rates";
@@ -78,7 +77,6 @@ export interface SessionHost {
 	readonly sessionPermissions: SessionPermissionService;
 	projectTrust: ProjectTrustService;
 	readonly traces: SessionTraces;
-	readonly contextInjections: ContextInjections;
 	storage: StorageRegistry;
 	readonly streamGuard: StreamGuard;
 	readonly recovery: SessionRecovery;

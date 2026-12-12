@@ -2,15 +2,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { describe, expect, it, vi } from "vitest";
 import { isTemporalRecallTool } from "../src/router/recall-corpus-bridge.ts";
 import {
-	MEMORY_PROPOSAL_CHANNEL,
-	MEMORY_PROPOSAL_ENTRY,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidatesRequest,
 	type RecallOutcomeEvent,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
+	VAULT_CANDIDATES_CHANNEL,
 } from "../src/router/recall-hooks.ts";
 
 function makeFakePi() {
@@ -76,7 +74,7 @@ function makeRecallClassifier() {
 }
 
 function registerSampleVaultCandidates(pi: ExtensionAPI): void {
-	pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
+	pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		const req = raw as RecallCandidatesRequest;
 		req.setHasVault?.(true);
 		if (!req.needVault) return;
@@ -101,15 +99,13 @@ function registerSampleVaultCandidates(pi: ExtensionAPI): void {
 	});
 }
 
-describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn async memory-write-gate)", () => {
+describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn outcomes)", () => {
 	it("runs recall-gate + recall-rerank, injects bounded Top-3 context, and backfills outcomes on agent_end", async () => {
 		const { pi, entries } = makeFakePi();
 		const ctx = makeFakeCtx();
 		const outcomes: RecallOutcomeEvent[] = [];
-		const proposals: unknown[] = [];
 		registerSampleVaultCandidates(pi);
 		pi.events.on(RECALL_OUTCOME_CHANNEL, (raw) => outcomes.push(raw as RecallOutcomeEvent));
-		pi.events.on(MEMORY_PROPOSAL_CHANNEL, (raw) => proposals.push(raw));
 		const classifier = makeRecallClassifier();
 
 		const pre = await runPreTurnRecall(
@@ -130,27 +126,14 @@ describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn async mem
 		expect(pre.contextBlock?.length ?? 0).toBeLessThanOrEqual(RECALL_INJECT_MAX_CHARS);
 		expect(pre.trace.injectedCandidates.map((c) => c.id)).toEqual(["v1", "v2"]);
 
-		await runPostTurnRecallAndMemoryGate(
-			pi,
-			ctx,
-			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: true } },
-			pre.trace,
-			[
-				{ role: "toolResult", toolName: "knowledge_search", content: "ok" },
-				{ role: "assistant", content: "Based on notes/deseq2.md and ComBat-seq, use padj < 0.05." },
-			],
-			classifier,
-			async () =>
-				JSON.stringify({
-					suggestedTitle: "Use ComBat-seq before DESeq2",
-					suggestedContent: "- Normalize with batch effects included.",
-				}),
-		);
+		await runPostTurnRecall(pi, pre.trace, [
+			{ role: "toolResult", toolName: "knowledge_search", content: "ok" },
+			{ role: "assistant", content: "Based on notes/deseq2.md and ComBat-seq, use padj < 0.05." },
+		]);
+		expect(entries).toHaveLength(0);
 		expect(outcomes).toHaveLength(2);
 		expect(outcomes[0]).toMatchObject({ question: "recall-gate.v1", calledKnowledgeSearch: true });
 		expect(outcomes[1]).toMatchObject({ question: "recall-rerank.v1", citedCandidates: ["notes/deseq2.md"] });
-		expect(proposals).toHaveLength(1);
-		expect(entries[0]?.type).toBe(MEMORY_PROPOSAL_ENTRY);
 	});
 
 	it("respects point-level disable switches with zero classifier calls", async () => {
@@ -173,7 +156,7 @@ describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn async mem
 });
 
 function registerLargeVaultCandidates(pi: ExtensionAPI): void {
-	pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
+	pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		const req = raw as RecallCandidatesRequest;
 		req.setHasVault?.(true);
 		if (!req.needVault) return;
@@ -234,16 +217,9 @@ describe("T860: harness recall-hooks bounds, dual-signal filtering & long-reply 
 		for (const line of observedCandidatesPayload.split("\n")) expect(line.length).toBeLessThanOrEqual(200);
 		expect(pre.trace.injectedCandidates).toEqual([]);
 
-		await runPostTurnRecallAndMemoryGate(
-			pi,
-			ctx,
-			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: true } },
-			pre.trace,
-			[{ role: "assistant", content: `${"Intro text. ".repeat(80)} See notes/cand-1.md for details.` }],
-			async () => {
-				throw new Error("classifier down");
-			},
-		);
+		await runPostTurnRecall(pi, pre.trace, [
+			{ role: "assistant", content: `${"Intro text. ".repeat(80)} See notes/cand-1.md for details.` },
+		]);
 		expect(outcomes.find((o) => o.question === "recall-rerank.v1")?.citedCandidates).toBeUndefined();
 	});
 });
@@ -270,15 +246,7 @@ describe("T860: harness recall-hooks fault isolation", () => {
 			[],
 		);
 		expect(badPre.contextBlock).toBeUndefined();
-		await expect(
-			runPostTurnRecallAndMemoryGate(
-				pi,
-				badCtx,
-				{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: true } },
-				badPre.trace,
-				[],
-			),
-		).resolves.toBeUndefined();
+		await expect(runPostTurnRecall(pi, badPre.trace, [])).resolves.toBeUndefined();
 	});
 });
 
@@ -287,11 +255,9 @@ describe("Wave U1: decoupled calledTemporalRecall signal", () => {
 		const { pi } = makeFakePi();
 		const outcomes: Array<Record<string, unknown>> = [];
 		pi.events.on(RECALL_OUTCOME_CHANNEL, (p) => outcomes.push(p as Record<string, unknown>));
-		const ctx = { cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext;
-		await runPostTurnRecallAndMemoryGate(
+		const _ctx = { cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext;
+		await runPostTurnRecall(
 			pi,
-			ctx,
-			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
 			{ gateTraceId: "gate-plain", injectedCandidates: [], userPrompt: "Check earlier result" },
 			[
 				{
@@ -312,11 +278,9 @@ describe("Wave U1: decoupled calledTemporalRecall signal", () => {
 		const { pi } = makeFakePi();
 		const outcomes: Array<Record<string, unknown>> = [];
 		pi.events.on(RECALL_OUTCOME_CHANNEL, (p) => outcomes.push(p as Record<string, unknown>));
-		const ctx = { cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext;
-		await runPostTurnRecallAndMemoryGate(
+		const _ctx = { cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext;
+		await runPostTurnRecall(
 			pi,
-			ctx,
-			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
 			{ gateTraceId: "gate-temporal-arg", injectedCandidates: [], userPrompt: "What changed since Monday?" },
 			[
 				{
@@ -336,10 +300,8 @@ describe("Wave U1: decoupled calledTemporalRecall signal", () => {
 			calledTemporalRecall: true,
 		});
 
-		await runPostTurnRecallAndMemoryGate(
+		await runPostTurnRecall(
 			pi,
-			ctx,
-			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
 			{ gateTraceId: "gate-temporal-tool", injectedCandidates: [], userPrompt: "Timeline check" },
 			[{ role: "toolResult", toolName: "harness_temporal_recall", content: "ok" }],
 		);

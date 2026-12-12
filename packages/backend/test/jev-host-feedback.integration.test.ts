@@ -1,11 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	DECISION_CORPUS_CHANNEL,
-	type DecisionCorpusEvent,
-	MEMORY_PROPOSAL_CHANNEL,
-} from "@gyoungwe/drone-harness";
+import { DECISION_CORPUS_CHANNEL, type DecisionCorpusEvent } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it } from "vitest";
 import { CORPUS_DIR_NAME, parseCorpusJsonl } from "../src/decisions/corpus-store";
 import { createDecisionPoint } from "../src/decisions/decision-point";
@@ -49,12 +45,7 @@ function emitFeedbackCorpusEvents(bus: EventBus): void {
 		jev: { model: "typesafe/jev-latest", source: "model", verdicts: { worthMemory: [true, 0.91] } },
 		rawMinConfidence: 0.91,
 	} satisfies DecisionCorpusEvent);
-	bus.emit(MEMORY_PROPOSAL_CHANNEL, {
-		v: 1,
-		traceId: "host-mem-1",
-		worthMemory: true,
-		worthVault: false,
-	});
+
 	bus.emit(DECISION_CORPUS_CHANNEL, {
 		v: 1,
 		traceId: "host-bot-1",
@@ -84,7 +75,7 @@ describe("Wave U1: HarnessHost decision feedback wiring", () => {
 			emitFeedbackCorpusEvents(bus);
 			await new Promise((r) => setTimeout(r, 80));
 
-			expect(host.listPendingMemoryProposals().map((p) => p.traceId)).toEqual(["host-mem-1"]);
+			expect(host.listPendingMemoryProposals()).toEqual([]);
 			expect(
 				await host.resolveDecisionOutcome("memory-write-gate.v1", "host-mem-1", { userAction: "accepted" }),
 			).toBe(true);

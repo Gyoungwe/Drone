@@ -145,21 +145,17 @@ export {
 	buildProjectTags,
 	DECISION_CORPUS_CHANNEL,
 	type DecisionCorpusEvent,
-	MEMORY_PROPOSAL_CHANNEL,
-	MEMORY_PROPOSAL_ENTRY,
-	type MemoryProposalEvent,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
 	RECALL_MESSAGE_TYPE,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
 	type RecallErrorKind,
-	type RecallMemoryStats,
 	type RecallOutcomeEvent,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
 	type TurnRecallTrace,
+	VAULT_CANDIDATES_CHANNEL,
 } from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export { excludedSkillNames, SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "./router/skill-policy.ts";

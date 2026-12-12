@@ -2,9 +2,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { describe, expect, it, vi } from "vitest";
 import {
 	DECISION_CORPUS_CHANNEL,
-	RECALL_CANDIDATES_CHANNEL,
 	type RecallCandidatesRequest,
 	runPreTurnRecall,
+	VAULT_CANDIDATES_CHANNEL,
 } from "../src/router/recall-hooks.ts";
 import { buildContextRecallEntry } from "../src/router/recall-telemetry.ts";
 
@@ -45,9 +45,9 @@ const enabledSettings = {
 describe("recall telemetry", () => {
 	it("passes backend first-turn counts into the harness recall result", async () => {
 		const pi = makePi();
-		const stats = { durableCount: 2, observationCount: 3, knowledgeCount: 1 };
-		pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
-			(raw as RecallCandidatesRequest).setMemoryStats?.(stats);
+		const stats = { knowledgeCount: 1 };
+		pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
+			(raw as RecallCandidatesRequest).setKnowledgeCount?.(stats.knowledgeCount);
 		});
 		const pre = await runPreTurnRecall(
 			pi,
@@ -63,7 +63,7 @@ describe("recall telemetry", () => {
 			}),
 		);
 
-		expect(pre.memoryStats).toEqual(stats);
+		expect(pre.knowledgeCount).toEqual(stats.knowledgeCount);
 		expect(buildContextRecallEntry(pre)).toMatchObject(stats);
 	});
 
