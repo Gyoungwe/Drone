@@ -46,6 +46,22 @@ function credentials(agentDir: string) {
 	return events;
 }
 
+// Some CLI providers fetch their catalog even on a cache-only settings read.
+function localCatalog(config: ProviderConfig): ProviderConfig {
+	const refresh = config.refreshModels;
+	if (!refresh || !config.models) return config;
+	let models = config.models;
+	return {
+		...config,
+		async refreshModels(context) {
+			if (!context.allowNetwork) return models;
+			const updated = await refresh.call(config, context);
+			if (!context.signal.aborted) models = updated;
+			return updated;
+		},
+	};
+}
+
 // Settings and child sessions need the same catalog before the first chat exists.
 export async function registerProviderEntries(runtime: ModelRuntime, entries: string[]) {
 	if (!entries.length) return;
@@ -66,7 +82,7 @@ export async function registerProviderEntries(runtime: ModelRuntime, entries: st
 	const result = loader.getExtensions();
 	if (result.errors.length) throw Error("Bundled provider extension could not load");
 	for (const { name, config } of result.runtime.pendingProviderRegistrations)
-		runtime.registerProvider(name, config);
+		runtime.registerProvider(name, localCatalog(config));
 	for (const { provider } of result.runtime.pendingNativeProviderRegistrations)
 		runtime.registerNativeProvider(provider);
 }

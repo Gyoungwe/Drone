@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import {
 	PDF_RENDER_MAX_PAGE_BYTES,
 	PDF_RENDER_MAX_TOTAL_BYTES,
-	type PdfPageRenderParams,
 	type PdfPageRenderOutput,
+	type PdfPageRenderParams,
 	type RenderedPdfPageImage,
 } from "../extensions/pdf-render-bridge";
 import type { HostCallInvoker } from "./types";

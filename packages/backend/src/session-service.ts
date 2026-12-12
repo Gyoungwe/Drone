@@ -20,8 +20,8 @@ import type {
 import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
-import { loadFastbrain } from "./extensions/fastbrain";
 import { isProviderEntry } from "./extensions/bundled";
+import { loadFastbrain } from "./extensions/fastbrain";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";

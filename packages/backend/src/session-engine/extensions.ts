@@ -203,8 +203,7 @@ export function buildSessionExtensionFactories(
 	modeRef?: PermissionModeRef,
 ): InlineExtension[] {
 	resolveSessionHarnessUnits(deps);
-	const factories: InlineExtension[] = [
-	];
+	const factories: InlineExtension[] = [];
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {

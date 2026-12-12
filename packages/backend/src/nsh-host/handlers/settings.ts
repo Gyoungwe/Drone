@@ -19,6 +19,7 @@ import {
 import { modelHandlers } from "./models";
 import { nativePrompt } from "./native-auth";
 import { skillSettings } from "./skills";
+import { taskAssistance } from "./task-assistance";
 import { workspacePath } from "./workspace";
 
 function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
@@ -220,32 +221,40 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 }
 function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const state = preferences(ctx);
-	const snapshot = ({ fallbackBotIds: _ids, ...visible }: Awaited<ReturnType<typeof state.read>>) => visible;
+	const brain = taskAssistance(ctx.agentDir);
+	const snapshot = async ({ fallbackBotIds: _ids, ...visible }: Awaited<ReturnType<typeof state.read>>) => ({
+		...visible,
+		fastBrainEnabled: (await brain.read()).mode !== null,
+	});
 
 	return {
+		"settings.getFastBrain": brain.read,
+		"settings.setFastBrainMode": brain.setMode,
+		"settings.setFastBrainKey": brain.setKey,
 		"settings.get": async (): Promise<DroneSettingsSnapshot> => {
 			const translationModel = await ctx.backend.models?.getTranslationModel();
 			return {
-				...snapshot(await state.read()),
+				...(await snapshot(await state.read())),
 				...(translationModel ? { translationModel } : {}),
 			};
 		},
 		"settings.patch": async (rawPatch): Promise<DroneSettingsSnapshot> => {
-			const patch = (rawPatch ?? {}) as Partial<DroneSettingsSnapshot>;
+			const { fastBrainEnabled, ...patch } = (rawPatch ?? {}) as Partial<DroneSettingsSnapshot>;
 			const allowed = new Set([
 				"language",
 				"defaultModel",
 				"autoCompact",
 				"permissionMode",
-				"fastBrainEnabled",
-				"fastBrainModel",
-				"fastBrainLatencyMs",
 				"translationModel",
 				"webdavUrl",
 				"webdavEnabled",
 			]);
 			if (Object.keys(patch).some((key) => !allowed.has(key)))
 				throw new NshHostError("INVALID_ARGS", "Unknown preference");
+			if (fastBrainEnabled !== undefined) {
+				if (typeof fastBrainEnabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
+				await brain.setMode(fastBrainEnabled ? "local" : null);
+			}
 			if (patch.translationModel !== undefined) {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
 			}

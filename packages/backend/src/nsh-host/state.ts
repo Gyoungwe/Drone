@@ -50,6 +50,5 @@ export function preferences(ctx: NshHostContext) {
 		defaultModel: "",
 		autoCompact: true,
 		permissionMode: "default",
-		fastBrainEnabled: false,
 	}));
 }

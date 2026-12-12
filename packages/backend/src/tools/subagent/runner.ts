@@ -10,12 +10,13 @@ import type { BotHostRuntime } from "../../bots/host-runtime";
 import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
+import type { PiBotsDefinition } from "../../extensions/pi-bots-store";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
 import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
-import type { MemoryAccessLike } from "../../session-engine/harness/durable-memory-block";
+
 import {
 	createAgentSession,
 	DefaultResourceLoader,
@@ -117,7 +118,7 @@ export interface SpawnBotChildRequest {
 	readonly model?: string;
 	readonly promptSegments: readonly string[];
 	readonly taskSummary?: string;
-	readonly memoryAccess?: MemoryAccessLike;
+	readonly memoryAccess?: PiBotsDefinition["memoryAccess"];
 	readonly parentSessionId?: string;
 	readonly depth: number;
 	readonly parentHasUser: boolean;

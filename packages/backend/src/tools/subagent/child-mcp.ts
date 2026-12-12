@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import type { PiBotsDefinition } from "../../extensions/pi-bots-store";
-import type { MemoryAccessLike } from "../../session-engine/harness/durable-memory-block";
+
 import { readSessionMcpConfig } from "../../session-engine/mcp-config";
 import {
 	createCodemodeExtension,
@@ -75,7 +75,7 @@ export interface ChildEffectiveCapabilities {
 	readonly skills: string[];
 	readonly extensions: string[];
 	readonly mcpServers: string[];
-	readonly memoryAccess?: MemoryAccessLike;
+	readonly memoryAccess?: PiBotsDefinition["memoryAccess"];
 	readonly skillsOverride?: (result: LoadSkillsResult) => LoadSkillsResult;
 }
 
@@ -92,7 +92,7 @@ export async function resolveChildEffectiveCapabilities(
 		readonly extensions: readonly string[];
 		readonly mcpServers?: readonly string[];
 		readonly sourcePath?: string;
-		readonly memoryAccess?: MemoryAccessLike;
+		readonly memoryAccess?: PiBotsDefinition["memoryAccess"];
 	},
 	deps: {
 		readonly bots?: BotHostRuntime;

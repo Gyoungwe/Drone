@@ -41,8 +41,7 @@ type Service = {
 	screen: RoutineScreen;
 };
 /** Sessionless desktop actions may only open a user-installed, enabled npm extension. */
-export function loadFastbrain(agentDir: () => string): Service | undefined {
-	const dir = agentDir();
+function enabledPackage(dir: string) {
 	const root = join(dir, "npm", "node_modules", "@gyoungwe", "pi-fastbrain");
 	if (!existsSync(join(root, "package.json"))) return;
 	const configured = SettingsManager.create(dir, dir).getGlobalSettings().packages ?? [];
@@ -52,8 +51,27 @@ export function loadFastbrain(agentDir: () => string): Service | undefined {
 		)
 	)
 		return;
+	return createRequire(join(root, "package.json"));
+}
+
+type Mode = "local" | "jev" | null;
+type Status = { mode: Mode; keySet: boolean };
+interface Config {
+	read(): Promise<Status>;
+	setMode(mode: Mode): Promise<Status>;
+	setKey(key: string | null): Promise<Status>;
+}
+
+export function fastbrainConfig(dir: string): Config | undefined {
+	const load = enabledPackage(dir);
+	return load?.("@gyoungwe/pi-fastbrain/config").openConfig(() => dir);
+}
+
+export function loadFastbrain(agentDir: () => string): Service | undefined {
+	const load = enabledPackage(agentDir());
+	if (!load) return;
 	try {
-		const library = createRequire(join(root, "package.json"))("@gyoungwe/pi-fastbrain/service");
+		const library = load("@gyoungwe/pi-fastbrain/service");
 		return library.openService(agentDir);
 	} catch {
 		console.warn("Optional pi-fastbrain service unavailable");

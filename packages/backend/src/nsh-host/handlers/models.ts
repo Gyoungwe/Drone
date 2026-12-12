@@ -1,4 +1,5 @@
 import { isModelHidden } from "@drone/shared";
+import { ANTIGRAVITY_PROVIDER_ID } from "../../session-engine/antigravity-cli-login";
 import {
 	type ModelInfo,
 	type NshHostContext,
@@ -10,7 +11,7 @@ import { modelRef, unbindModel } from "./bot-models";
 import { authorize } from "./native-auth";
 
 function displayName(id: string, name: string) {
-	if (id === "antigravity-acp") return "Google Antigravity";
+	if (id === ANTIGRAVITY_PROVIDER_ID) return "Google Antigravity";
 	if (id === "openai-codex") return "OpenAI Codex";
 	return name && name !== id
 		? name
