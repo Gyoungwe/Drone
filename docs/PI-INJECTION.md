@@ -88,15 +88,18 @@
 - 能力路由（T770）：宿主不再选工具或 skill。按轮 hint 和点名展开归 harness；工具可见性靠 Pi 的 `deferred` 和 `tool_search`。宿主只做三件事：在会话自己的总线上应答 `drone:harness/model-settings/v1`（决策模型配置，支持 `hosted-jev` 与本地 ONNX 引擎 `laya-local`，密钥只在内存）；保留用户按会话关掉的 skill；路由卡读 `drone-route-hint` 的 `details`。
 - 其他已登记的 `pi.events` 版本化通道（无人认领均安全降级）：
   - `pi-research:render-pdf-pages`（v1）：宿主 `pdf-render-bridge.ts` 用隔离隐藏窗口把 PDF 指定页渲染为 PNG 供 `@gyoungwe/pi-research` 视觉读取；终端/无宿主时回退文本提取。
-  - `drone:harness/decision-corpus/v1`：向宿主查询已索引的记忆/知识库召回语料与决策打分上下文（兼容 `laya-local` 与 `hosted-jev`）。
-  - `drone:harness/recall-candidates/v1` / `drone:harness/recall-outcome/v1`：首轮自动召回候选列表上报与最终召回结果回传，供宿主状态展示与溯源。
-  - `drone:harness/memory-proposal/v1`：harness 产出的候选记忆提议经总线交给宿主存储层审阅与去重。
+  - `drone:harness/decision-corpus/v1` 与 `drone:harness/recall-outcome/v1` 记录决策语料和结果。
+  - `drone:harness/vault-candidates/v1` 仅接收知识库候选。会话历史由 harness 就地召回。
+
+**记忆**由 pi-core 整块注入许可范围内的项目和全局正文。完整入口通过 `pi.appendEntry` 记录工具观测、摘要提案和处理结果。终端配置 `pi-core.summaryModel` 为 `provider/model` 后，用 `/memory-review` 审阅并选层。宿主读取活动分支条目，NSH 和记忆页共用 `PiCoreLibraryLoader`，写入回执取自工具结果。
+
+**迁入旧观测**前退出旧版，先核实目标项目可信。用 `node scripts/import-memory-observations.mjs <旧库路径> <映射.json> <新版pi-core/dist/lib.mjs>`。映射键为库内原 project_id，值为目标项目绝对目录，全局记录用 `"@global": true`。指定目标 `PI_CODING_AGENT_DIR`。未映射即中止，旧库只读保留。核对 exported 与 verified 相等，重复运行 inserted 为 0。离线回归用 `node scripts/test-import-memory-observations.mjs <新版pi-core/dist/lib.mjs>`。
 
 加载：随 App 内置并锁版本，按 Pi package 语义加载。开发态取工作区里的 `packages/harness`，打包态拷到 `resources/harness-package`。用户层同名副本，以及 settings 顶层 `extensions` 里指向宿主包副本的路径，都会被跳过。用户可选在原生 Pi 里启用同一锁定版本。
 
 ## 5. 共用 `~/.pi/agent` 的规则（不隔离）
 
-1. **私有文件收进 `~/.pi/agent/drone/`。** 审计、项目花名册、计算、频道、观察记忆等都放这里。Pi 原生文件（settings、auth、models、mcp、trust、sessions）和扩展自己的目录原地不动。迁移由宿主首启做一次，写后回读。
+1. **私有文件收进 `~/.pi/agent/drone/`。** 审计、项目花名册、计算、频道等都放这里。Pi 原生文件（settings、auth、models、mcp、trust、sessions）和扩展自己的目录原地不动。迁移由宿主首启做一次，写后回读。
 2. **共享文件只经 Pi 的 manager 写，写前重读。** 用 SettingsManager、AuthStorage 等。`settings.json` 不写 Drone 私有键。
 3. **包身份。** 同名就是同一个包，随 App 的版本胜出，只跳过用户层同名副本。第三方包、`~/.pi/agent/extensions/*.ts` 照常加载。要裁剪就在 `pi config` 里关，两边同时生效。
 4. **Drone 专属提示和事件只出现在 `drone-host`。** 共享包里不写「你运行在 Drone」。

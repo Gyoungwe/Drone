@@ -14,10 +14,8 @@ import {
 	assertMigrationPathsSafe,
 	assertMovableSymlinksContained,
 	migrateAgentsFile,
-	migrateMemoryFiles,
 	migrateMetaFile,
 	moveTopLevelEntries,
-	readSourceMemoryFiles,
 	scanMovableEntries,
 } from "./project-migrate-files";
 import { canonical, type ProjectRoster } from "./project-roster";
@@ -37,8 +35,8 @@ export interface ProjectMigrationHost {
 		sessionFile: string,
 		targetCwd: string,
 	): Promise<{ sessionFile: string }>;
-	getObservationCount(cwd: string): number;
-	migrateObservations(sourceCwd: string, targetCwd: string): number;
+	projectMemoryCount(cwd: string): Promise<number>;
+	copyProjectMemories(source: string, target: string): Promise<number>;
 	agentDir?: string;
 	home?: string;
 	dailyDir?: string;
@@ -220,8 +218,8 @@ async function inspectProjectMigration(
 			targetHasProjectMeta: existsSync(join(targetRoot, ".pi", PROJECT_SPACE_FILE)),
 			hasAgentsFile: existsSync(join(sourceRoot, PROJECT_AGENTS_FILE)),
 			targetHasAgentsFile: existsSync(join(targetRoot, PROJECT_AGENTS_FILE)),
-			memoryFileCount: blockingReasons.length === 0 ? readSourceMemoryFiles(sourceRoot).length : 0,
-			observationCount: host.getObservationCount(sourceRoot),
+			memoryFileCount: blockingReasons.length === 0 ? await host.projectMemoryCount(sourceRoot) : 0,
+			observationCount: 0,
 			hasWorkspacePrefs: hasWorkspaceProjectPrefs(env.agentDir, sourceRoot),
 			movableEntryCount: entries.length,
 			fileCollisionNames: collisions.slice(0, MAX_COLLISION_NAMES),
@@ -260,8 +258,7 @@ async function executeProjectMigration(
 		targetRoot,
 		host.agents,
 	);
-	const migratedMemoryFiles = migrateMemoryFiles(sourceRoot, targetRoot);
-	const migratedObservations = host.migrateObservations(sourceRoot, targetRoot);
+	const migratedMemoryFiles = await host.copyProjectMemories(sourceRoot, targetRoot);
 	const migratedWorkspacePrefs = migrateWorkspaceProject(env.agentDir, sourceRoot, targetRoot);
 	const { migratedSessions, failedSessions } = await migrateProjectSessions(
 		sessions,
@@ -285,7 +282,7 @@ async function executeProjectMigration(
 		migratedAgents,
 		skippedAgentsConflict,
 		migratedMemoryFiles,
-		migratedObservations,
+		migratedObservations: 0,
 		migratedWorkspacePrefs,
 		movedEntries,
 		removedSourceFromRoster,

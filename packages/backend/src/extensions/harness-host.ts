@@ -1,19 +1,12 @@
 import { join } from "node:path";
-import type { CorpusOutcome } from "../decisions/corpus-store";
-import type { DecisionPoint } from "../decisions/decision-point";
-import type { DecisionQuestionId } from "../decisions/questions";
 import { createLogger } from "../log";
-import { canonical } from "../project/project-roster";
-import { loadProjectSpaceAliases } from "../project/project-space-prompt";
 import type { ToolDefinition } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import { HostCredentialVault } from "./credential-vault";
-import type { HarnessDeps } from "./harness";
-import { MemoryProposalQueue, type PendingMemoryProposal } from "./harness-decision-bridge";
+import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
-import type { JevHostDecisionModel } from "./jev-host-awareness";
 import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
 import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
@@ -48,11 +41,12 @@ export class HarnessHost {
 	/** pi-bots read-only store subpath (roster, handoffs, runs, items, waits). */
 	readonly piBots = new PiBotsStoreLoader(() => this.bundled().find((pkg) => pkg.key === "pi-bots"));
 	private readonly receipts: MemoryReceiptLedger;
-	private readonly memoryProposals = new MemoryProposalQueue();
+	private readonly proposalSources = new Set<() => PendingMemoryProposal[]>();
 	private tools: readonly ToolDefinition[] = [];
-	private decisionModel:
-		| (JevHostDecisionModel & Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>)
-		| undefined;
+	feedback?: Pick<
+		NonNullable<ReturnType<typeof import("./fastbrain").loadFastbrain>>["decisionModel"],
+		"recordOutcome"
+	>;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
 
@@ -77,29 +71,27 @@ export class HarnessHost {
 		this.tools = tools;
 	}
 
-	setDecisionModel(
-		decisionModel: JevHostDecisionModel &
-			Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>,
-	): void {
-		this.decisionModel = decisionModel;
-	}
-
 	setPdfRender(pdfRender: PdfRenderBridgeOptions | undefined): void {
 		this.pdfRender = pdfRender;
 	}
 
 	listPendingMemoryProposals(): readonly PendingMemoryProposal[] {
-		return this.memoryProposals.list();
+		return [...this.proposalSources]
+			.flatMap((read) => read())
+			.sort((a, b) => a.createdAt - b.createdAt)
+			.slice(-50);
 	}
 
 	async resolveDecisionOutcome(
-		question: DecisionQuestionId,
+		question: import("@drone/shared").DecisionOutcomeQuestion,
 		traceId: string,
-		outcome: Omit<CorpusOutcome, "licenseTier">,
+		outcome: Omit<import("@drone/shared").ResolveDecisionOutcomeInput, "question" | "traceId">,
 	): Promise<boolean> {
-		if (question === "memory-write-gate.v1") this.memoryProposals.remove(traceId);
-		if (!this.decisionModel?.recordOutcome) return false;
-		return this.decisionModel.recordOutcome(question, traceId, outcome);
+		if (question === "memory-write-gate.v1")
+			this.listPendingMemoryProposals()
+				.find((p) => p.traceId === traceId)
+				?.resolve?.();
+		return this.feedback?.recordOutcome(question, traceId, outcome) ?? false;
 	}
 
 	deps(): HarnessDeps {
@@ -107,16 +99,10 @@ export class HarnessHost {
 			credentials: this.credentials,
 			hostEvents: this.hostEvents,
 			tools: this.tools,
-			knowledge: this.knowledge,
-			projectAliases: (cwd, projectTrusted) =>
-				loadProjectSpaceAliases(cwd, {
-					isTrusted: (root) => projectTrusted && canonical(cwd) === root,
-					agentDir: this.options.agentDir(),
-				}),
-			...(this.decisionModel ? { decisionModel: this.decisionModel } : {}),
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
-			onMemoryProposal: (proposal) => {
-				this.memoryProposals.add(proposal);
+			watchProposals: (read) => {
+				this.proposalSources.add(read);
+				return () => this.proposalSources.delete(read);
 			},
 			onMemoryChanged: (sessionId, cwd, change) => {
 				void this.receipts

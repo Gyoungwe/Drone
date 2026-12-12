@@ -18,7 +18,7 @@ import { domainsOf, registerLoadTool } from "./load-tool.ts";
 import { emitBotDispatchCorpus, mergeTurnRecallTrace } from "./recall-corpus-bridge.ts";
 import {
 	RECALL_MESSAGE_TYPE,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
 	type TurnRecallTrace,
 } from "./recall-hooks.ts";
@@ -360,16 +360,10 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		return root ? { skillPaths: [root] } : undefined;
 	});
 	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, liveCache, lastTrace, event, ctx));
-	pi.on("agent_end", (event, ctx) => {
+	pi.on("agent_end", (event) => {
 		const trace = lastTrace.current;
 		lastTrace.current = undefined;
-		if (!trace || !state.config) return;
-		try {
-			const settings = resolveModelSettings(pi, state.config.models);
-			void runPostTurnRecallAndMemoryGate(pi, ctx, settings, trace, event.messages).catch(() => undefined);
-		} catch {
-			// Never block or throw at agent_end.
-		}
+		if (trace) void runPostTurnRecall(pi, trace, event.messages).catch(() => undefined);
 	});
 	pi.on("session_shutdown", async () => {
 		lastTrace.current = undefined;

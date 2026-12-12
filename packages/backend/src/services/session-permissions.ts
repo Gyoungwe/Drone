@@ -1,5 +1,5 @@
 import type { PermissionMode } from "@drone/shared";
-import type { PermissionModeRef } from "@gyoungwe/drone-harness";
+import type { PermissionModeRef } from "@gyoungwe/drone-harness/permissions";
 
 /**
  * Owns the in-memory permission mode attached to each live session.

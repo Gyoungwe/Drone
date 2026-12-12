@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectHostDependencies, trackedRuntimeDependencies } from "./check-host-domain-dependencies.mjs";
+import {
+	inspectHostDependencies,
+	privateHarnessDependencies,
+	trackedRuntimeDependencies,
+} from "./check-host-domain-dependencies.mjs";
+
+test("harness rejects private workspace runtime dependencies including aliases and peers", () => {
+	const workspaces = [{ name: "@drone/shared", private: true }, { name: "published" }];
+	const deps = { "@drone/shared": "*" };
+	for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+		assert.deepEqual(privateHarnessDependencies({ [field]: deps }, workspaces), ["@drone/shared"]);
+	}
+	assert.deepEqual(privateHarnessDependencies({ dependencies: { a: "npm:@drone/shared@1" } }, workspaces), [
+		"@drone/shared",
+	]);
+	assert.deepEqual(
+		privateHarnessDependencies({ devDependencies: deps, dependencies: { published: "*" } }, workspaces),
+		[],
+	);
+});
 
 test("rejects tracked entries absent from runtime dependencies", () => {
 	const tracked = new Set(["@drone/tasks"]);

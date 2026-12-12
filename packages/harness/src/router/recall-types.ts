@@ -2,11 +2,8 @@ import { basename } from "node:path";
 import { redactRecall } from "../recall/index.ts";
 import { scrubText } from "../scrub-secrets.ts";
 
-export const RECALL_CANDIDATES_CHANNEL = "drone:harness/recall-candidates/v1";
-export const RECALL_OUTCOME_CHANNEL = "drone:harness/recall-outcome/v1";
-export const MEMORY_PROPOSAL_CHANNEL = "drone:harness/memory-proposal/v1";
-export const MEMORY_PROPOSAL_ENTRY = "drone-memory-proposal-v1";
-export const MEMORY_PROPOSAL_SKIP_ENTRY = "drone-memory-proposal-skip-v1";
+export const VAULT_CANDIDATES_CHANNEL = "pi-knowledge:recall-candidates/v1";
+export const RECALL_OUTCOME_CHANNEL = "pi-fastbrain:outcome/v1";
 export const RECALL_MESSAGE_TYPE = "drone-recall-context";
 export const RECALL_INJECT_MAX_CHARS = 1_200;
 
@@ -18,18 +15,12 @@ export type RecallErrorKind =
 	| "aborted"
 	| "unknown";
 
-export interface RecallMemoryStats {
-	readonly durableCount?: number;
-	readonly observationCount?: number;
-	readonly knowledgeCount?: number;
-}
-
 export interface RecallCandidateItem {
 	readonly id: string;
 	readonly title?: string;
 	readonly path?: string;
 	readonly summary: string;
-	readonly source: "vault" | "session" | "memory" | "temporal";
+	readonly source: "vault" | "session" | "temporal";
 	/** Set only by a provider that has already verified the candidate's current-project ownership. */
 	readonly projectScoped?: boolean;
 	readonly scope?: "project" | "shared";
@@ -43,19 +34,16 @@ export interface RecallCandidateItem {
 export interface RecallCandidatesRequest {
 	readonly v: 1;
 	readonly query: string;
-	readonly memoryQuery?: string;
 	readonly sessionId?: string;
 	readonly projectTrusted?: boolean;
 	readonly projectTags?: readonly string[];
-	readonly activeSessionBefore?: number;
-	readonly includeMemory?: boolean;
 	readonly needVault: boolean;
 	readonly needSessionRecall: boolean;
 	readonly needTemporal: boolean;
 	readonly limit: number;
 	add(items: readonly RecallCandidateItem[]): void;
 	setHasVault?(hasVault: boolean): void;
-	setMemoryStats?(stats: RecallMemoryStats): void;
+	setKnowledgeCount?(count: number): void;
 	/** Optional async provider registration; host listeners may pass a promise resolved within timeout. */
 	waitUntil?(promise: Promise<unknown>): void;
 }
@@ -76,17 +64,7 @@ export interface RecallOutcomeEvent {
 	readonly targetRoute?: string;
 }
 
-export interface MemoryProposalEvent {
-	readonly v: 1;
-	readonly traceId: string;
-	readonly worthMemory: boolean;
-	readonly worthVault: boolean;
-	readonly suggestedTitle?: string;
-	readonly suggestedContent?: string;
-}
-
 export type RecallDecisionEngine = "laya-local" | "hosted-jev";
-export type MemoryProposalSkipReason = "low-information" | "cooldown" | "summary-unavailable";
 
 export interface RecallGateSummary {
 	readonly needVault: boolean;
@@ -120,8 +98,6 @@ export interface TurnRecallTrace {
 	readonly injectedCandidates: readonly RecallCandidateItem[];
 	readonly rerankCandidateSlots?: Readonly<Record<string, string>>;
 	readonly userPrompt: string;
-	/** Higher-budget scrubbed user prompt reserved for post-turn memory proposal summarization. */
-	readonly proposalUserPrompt?: string;
 }
 
 export interface PreTurnRecallResult {
@@ -130,7 +106,7 @@ export interface PreTurnRecallResult {
 	readonly engine?: RecallDecisionEngine;
 	readonly recallGate?: RecallGateSummary;
 	readonly recallRerank?: RecallRerankSummary;
-	readonly memoryStats?: RecallMemoryStats;
+	readonly knowledgeCount?: number;
 	readonly trace: TurnRecallTrace;
 }
 

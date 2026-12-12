@@ -60,8 +60,6 @@ export const DRONE_PRIVATE_ENTRIES = [
 	"drone-resource-briefs.json",
 	"drone-memory-receipts.jsonl",
 	"model-prefs.json",
-	"decision-model.json",
-	"decision-trail.json",
 	"institutional.json",
 	"p5-background-settings.json",
 	"p5-spend-ledger.json",

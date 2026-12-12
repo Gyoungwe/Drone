@@ -1,12 +1,8 @@
-import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness";
-import type { DecisionPoint } from "../decisions/decision-point";
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness/extension";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
-import { attachHarnessDecisionBridge, type PendingMemoryProposal } from "./harness-decision-bridge";
 import type { EventBus, HostEventHub } from "./host-events";
-import { attachJevHostAwareness, type JevHostDecisionModel } from "./jev-host-awareness";
-import type { KnowledgeReader } from "./knowledge-reader";
 import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
 
 const log = createLogger("harness");
@@ -25,6 +21,7 @@ export interface MemoryChange {
 	readonly projectPath?: string;
 }
 
+export type PendingMemoryProposal = import("@drone/shared").PendingMemoryProposal & { resolve?: () => void };
 export interface HarnessDeps {
 	readonly credentials?: Pick<HostCredentialVault, "webdav" | "zotero">;
 	readonly hostEvents: HostEventHub;
@@ -32,14 +29,7 @@ export interface HarnessDeps {
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
 	/** Host tools offered to extensions (`compute_rerun`, `compute_sandbox_run`); main sessions only. */
 	readonly tools?: readonly ToolDefinition[];
-	/** Read-only Jev settings & probe port plus optional corpus/outcome capture for main sessions. */
-	readonly decisionModel?: JevHostDecisionModel &
-		Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>;
-	/** Read-only Vault query port for bounded recall coarse candidate retrieval. */
-	readonly knowledge?: Pick<KnowledgeReader, "query">;
-	readonly projectAliases?: (cwd: string, projectTrusted: boolean) => Promise<readonly string[]>;
-	/** Non-mutating sink for memory/vault write proposals emitted at agent_end. */
-	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
+	readonly watchProposals?: (read: () => PendingMemoryProposal[]) => () => void;
 	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
 	readonly pdfRender?: PdfRenderBridgeOptions;
 	/** Main bot skills removed by its runtime capability policy; queried by the router over pi.events. */
@@ -95,17 +85,35 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 	];
 }
 
-function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
-	return [
-		bus.on("pi-core:memory.changed", (raw) => {
-			if (!isPayload(raw) || raw.sessionId !== session.id) return;
-			const { action, layer, file, revisionId, hash } = raw;
-			if ([action, layer, file].some((value) => typeof value !== "string") || typeof revisionId !== "number")
-				return;
-			if (hash !== null && typeof hash !== "string") return;
-			deps.onMemoryChanged?.(session.id, session.cwd, raw as unknown as MemoryChange);
-		}),
-	];
+function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryProposal[] {
+	if (!ctx.isProjectTrusted()) return [];
+	const items = new Map<string, PendingMemoryProposal>();
+	for (const entry of ctx.sessionManager.getBranch()) {
+		if (entry.type !== "custom" || !isPayload(entry.data)) continue;
+		const { traceId, suggestedTitle, suggestedContent } = entry.data;
+		if (typeof traceId !== "string" || !traceId.trim()) continue;
+		if (entry.customType === "pi-core.memory-resolution.v1") items.delete(traceId);
+		if (
+			entry.customType !== "pi-core.memory-proposal.v1" ||
+			typeof suggestedTitle !== "string" ||
+			typeof suggestedContent !== "string" ||
+			!suggestedTitle.trim() ||
+			!suggestedContent.trim()
+		)
+			continue;
+		items.set(traceId, {
+			sessionId: ctx.sessionManager.getSessionId(),
+			cwd: ctx.cwd,
+			traceId,
+			worthMemory: true,
+			worthVault: false,
+			createdAt: Date.parse(entry.timestamp),
+			suggestedTitle,
+			suggestedContent,
+			resolve: () => pi.appendEntry("pi-core.memory-resolution.v1", { v: 1, traceId }),
+		});
+	}
+	return [...items.values()];
 }
 
 function skillPolicyListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
@@ -139,7 +147,6 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 		factory: (pi: ExtensionAPI) => {
 			if (kind === "main") {
 				for (const tool of deps.tools ?? []) pi.registerTool(tool);
-				if (deps.decisionModel) attachJevHostAwareness(pi, deps.decisionModel);
 			}
 			let detach: (() => void)[] = [];
 			let auditedEntries = 0;
@@ -160,21 +167,9 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				detach = [
 					...credentialListeners(bus, deps),
 					...skillPolicyListeners(bus, deps, session),
-					...memoryListeners(bus, deps, session),
+					...(kind === "main" && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
-					...(kind === "main"
-						? [
-								deps.hostEvents.attach(session.id, session.cwd, bus),
-								attachHarnessDecisionBridge(bus, session.id, session.cwd, {
-									decisionModel: deps.decisionModel,
-									knowledge: deps.knowledge,
-									projectTrusted: session.projectTrusted,
-									projectAliases: deps.projectAliases,
-									onMemoryProposal: deps.onMemoryProposal,
-									...(ctx.hasUI ? { notifyProposal: (msg) => ctx.ui.notify(msg, "info") } : {}),
-								}),
-							]
-						: []),
+					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
 				];
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {
@@ -189,6 +184,20 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 							"warning",
 						);
 				}
+			});
+			pi.on("tool_result", (event, ctx) => {
+				if (event.toolName !== "memory_save" || event.isError || !isPayload(event.details)) return;
+				const { action, layer, file, revisionId, hash } = event.details;
+				if (
+					typeof action !== "string" ||
+					(layer !== "project" && layer !== "global") ||
+					typeof file !== "string" ||
+					typeof revisionId !== "number" ||
+					(hash !== null && typeof hash !== "string")
+				)
+					return;
+				const sessionId = ctx.sessionManager.getSessionId();
+				deps.onMemoryChanged?.(sessionId, ctx.cwd, { action, layer, file, revisionId, hash, sessionId });
 			});
 			pi.on("session_shutdown", stop);
 		},

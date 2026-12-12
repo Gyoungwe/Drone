@@ -2,7 +2,10 @@
 import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
-import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "@gyoungwe/drone-harness";
+import {
+	makePermissionGateExtensions,
+	placeFinalPermissionCheckLast,
+} from "@gyoungwe/drone-harness/permissions";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
@@ -13,11 +16,7 @@ import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
-import {
-	loadDurableMemoryBlock,
-	type MemoryAccessLike,
-	readableLayersFromAccess,
-} from "../../session-engine/harness/durable-memory-block";
+import type { MemoryAccessLike } from "../../session-engine/harness/durable-memory-block";
 import {
 	createAgentSession,
 	createAntigravityAcpExtensionFactory,
@@ -308,17 +307,7 @@ export async function spawnBotChildSession(
 		permission.finalCheck,
 	]);
 
-	let appendSegments = [...req.promptSegments];
-	if (deps.extensionHarness?.piCore) {
-		const durable = await loadDurableMemoryBlock({
-			piCore: deps.extensionHarness.piCore,
-			cwd: projectTrusted ? canonicalCwd : null,
-			allowedLayers: readableLayersFromAccess(effectiveCaps.memoryAccess),
-			botId: req.botId,
-		});
-		if (durable.text) appendSegments = [...appendSegments, durable.text];
-	}
-
+	const appendSegments = [...req.promptSegments];
 	const loader = new DefaultResourceLoader({
 		cwd: canonicalCwd,
 		agentDir,

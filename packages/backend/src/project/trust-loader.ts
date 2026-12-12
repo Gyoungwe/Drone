@@ -3,7 +3,7 @@ import {
 	type PermissionConfirm,
 	type PermissionModeRef,
 	placeFinalPermissionCheckLast,
-} from "@gyoungwe/drone-harness";
+} from "@gyoungwe/drone-harness/permissions";
 import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,

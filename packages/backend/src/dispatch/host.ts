@@ -1,7 +1,6 @@
 import { realpathSync } from "node:fs";
 import type { BotScheduleEntry, DroneRuntime } from "@drone/shared";
 import type { BotHostRuntime } from "../bots/host-runtime";
-import { createRoutineScreen, type RoutineScreen } from "../decisions/routine-screening";
 import type { PiBotsDefinition } from "../extensions/pi-bots-store";
 import { createLogger } from "../log";
 import { dailyWorkspaceDir } from "../memory/placement";
@@ -10,7 +9,13 @@ import type { HandoffServicePort } from "../services/bots";
 import { createBackgroundJobsGate } from "../services/p5-background-jobs-service";
 import { getAgentDir, hasTrustRequiringProjectResources } from "../session-engine/sdk";
 import type { SessionService } from "../session-service";
-import type { DispatchBotDescriptor, DispatchHost, DispatchRunInput, DispatchRunResult } from "./dispatcher";
+import type {
+	DispatchBotDescriptor,
+	DispatchHost,
+	DispatchRunInput,
+	DispatchRunResult,
+	RoutineScreen,
+} from "./dispatcher";
 import type { RoutineBot } from "./intake";
 import { DispatchService } from "./service";
 
@@ -114,7 +119,7 @@ export function startHostDispatch(
 		agentDir,
 		bots: sessions.bots,
 		trustDecision: (dir) => sessions.projectTrust.store.get(dir),
-		screen: createRoutineScreen(sessions.decisionModel),
+		screen: sessions.fastbrain?.screen,
 		runBotCommand: async (input) => {
 			const meta = await sessions.createSession({ cwd: input.cwd });
 			try {

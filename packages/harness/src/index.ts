@@ -1,23 +1,3 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
-import { registerChannelExtension } from "./channel/index.ts";
-import { registerCloudflareAsk } from "./cloudflare/index.ts";
-import { registerCompactionGuard } from "./compaction/index.ts";
-import { registerDeliverFiles } from "./deliver-files/index.ts";
-import { registerEvapExtension } from "./evaporation/index.ts";
-import {
-	registerBiosafetyRefusalDetector,
-	registerCostCircuitBreaker,
-	registerGuardExtension,
-	registerSkillMcpScanner,
-} from "./guards/index.ts";
-import { registerPermissions } from "./permissions/extension.ts";
-import { registerPromptExtension } from "./prompt/index.ts";
-import { registerRecallTool } from "./recall/index.ts";
-import { registerRouter } from "./router/extension.ts";
-import { registerTurnContext } from "./turn-context/index.ts";
-import { resolvePackageHarnessUnits } from "./units.ts";
-
 export {
 	AGENTS_DIRS_EVENT,
 	CANDIDATE_ADOPT_EVENT,
@@ -79,6 +59,7 @@ export {
 	RESEARCH_CONTEXT_EVICTED_EVENT,
 	registerEvapExtension,
 } from "./evaporation/index.ts";
+export { default } from "./extension.ts";
 export {
 	BIOSAFETY_REFUSAL_ENTRY,
 	type BiosafetyRefusalDetectorOptions,
@@ -164,21 +145,17 @@ export {
 	buildProjectTags,
 	DECISION_CORPUS_CHANNEL,
 	type DecisionCorpusEvent,
-	MEMORY_PROPOSAL_CHANNEL,
-	MEMORY_PROPOSAL_ENTRY,
-	type MemoryProposalEvent,
-	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
 	RECALL_MESSAGE_TYPE,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
 	type RecallErrorKind,
-	type RecallMemoryStats,
 	type RecallOutcomeEvent,
-	runPostTurnRecallAndMemoryGate,
+	runPostTurnRecall,
 	runPreTurnRecall,
 	type TurnRecallTrace,
+	VAULT_CANDIDATES_CHANNEL,
 } from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export { excludedSkillNames, SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "./router/skill-policy.ts";
@@ -201,29 +178,3 @@ export {
 	type HarnessPackageUnitState,
 	resolvePackageHarnessUnits,
 } from "./units.ts";
-
-/** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
-export default function droneHarness(pi: ExtensionAPI): void {
-	const { units } = resolvePackageHarnessUnits();
-	if (units.router) registerRouter(pi);
-	if (units.context) {
-		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
-		registerTurnContext(pi);
-		registerCompactionGuard(pi);
-	}
-	if (units.guard) {
-		registerGuardExtension(pi);
-		registerCostCircuitBreaker(pi);
-		registerBiosafetyRefusalDetector(pi);
-		registerSkillMcpScanner(pi);
-	}
-	if (units.deliverFiles) registerDeliverFiles(pi);
-	if (units.recall) registerRecallTool(pi);
-	if (units.cloudflare) registerCloudflareAsk(pi);
-	if (units.channel) registerChannelExtension(pi);
-	if (units.evap) registerEvapExtension(pi);
-	registerHarnessAgentsDir(pi);
-	registerCandidateAdopt(pi);
-	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
-	registerPermissions(pi);
-}

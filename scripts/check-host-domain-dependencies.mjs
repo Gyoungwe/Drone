@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { globSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import ts from "typescript";
 import { isMainModule } from "./is-main-module.mjs";
@@ -38,27 +39,38 @@ export function inspectHostDependencies(packageJson, tracked = trackedRuntimeDep
 	};
 }
 
+export function privateHarnessDependencies(manifest, workspaces) {
+	const names = new Set();
+	for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+		for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
+			names.add(name);
+			const alias = /^npm:((?:@[^/]+\/)?[^@]+)/.exec(spec);
+			if (alias) names.add(alias[1]);
+		}
+	}
+	return workspaces.filter((pkg) => pkg.private && names.has(pkg.name)).map((pkg) => pkg.name);
+}
+
+async function checkHarnessDependencies(root) {
+	const read = async (file) => JSON.parse(await readFile(new URL(file, root), "utf8"));
+	const { workspaces } = await read("package.json");
+	const paths = globSync(
+		workspaces.map((dir) => `${dir}/package.json`),
+		{ cwd: root },
+	);
+	const packages = await Promise.all(paths.map(read));
+	const harness = packages.find((pkg) => pkg.name === harnessRoot);
+	if (!harness) throw new Error("Missing drone-harness workspace");
+	return privateHarnessDependencies(harness, packages).map(
+		(name) => `harness depends on private workspace ${name}`,
+	);
+}
+
 // Only existing root consumers may remain. Remove each path when its last import goes away.
 const harnessRoot = "@gyoungwe/drone-harness";
-const rootConsumers = new Set([
-	"extensions/harness-decision-bridge.ts",
-	"extensions/harness-decision-parser.ts",
-	"extensions/harness-model-settings.ts",
-	"extensions/harness-vault-recall.ts",
-	"extensions/harness.ts",
-	"permissions/index.ts",
-	"permissions/remote-command-policy.ts",
-	"permissions/settings.ts",
-	"project/trust-loader.ts",
-	"services/session-construction.ts",
-	"services/session-permissions.ts",
-	"services/skill-domain-resolver.ts",
-	"session-engine/extensions.ts",
-	"session-engine/harness/memory-recall.ts",
-	"session-engine/harness/memory.ts",
-	"session/harness-entry-bridge.ts",
-	"tools/subagent/runner.ts",
-]);
+const publicEntries = new Set(
+	["contracts", "permissions", "extension"].map((entry) => `${harnessRoot}/${entry}`),
+);
 
 function moduleSource(node) {
 	if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
@@ -93,7 +105,7 @@ function modulePrefix(node, constants, seen = new Set()) {
 	return "";
 }
 
-export function harnessViolations(file, source, remaining = new Set()) {
+export function harnessViolations(file, source) {
 	if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) return [];
 	const violations = [];
 	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -104,8 +116,7 @@ export function harnessViolations(file, source, remaining = new Set()) {
 		const spec = moduleSource(node);
 		if (spec) {
 			const name = modulePrefix(spec, constants);
-			if (name === harnessRoot && rootConsumers.has(file)) remaining.delete(file);
-			else if (name === harnessRoot || name.startsWith(`${harnessRoot}/`))
+			if (name === harnessRoot || (name.startsWith(`${harnessRoot}/`) && !publicEntries.has(name)))
 				violations.push(`${file} imports ${name}`);
 		}
 		ts.forEachChild(node, visit);
@@ -115,14 +126,12 @@ export function harnessViolations(file, source, remaining = new Set()) {
 }
 
 async function checkHarnessImports(dir) {
-	const remaining = new Set(rootConsumers);
 	const violations = [];
 	for (const file of await readdir(dir, { recursive: true })) {
 		if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
 		const source = await readFile(new URL(file, dir), "utf8");
-		violations.push(...harnessViolations(file.replaceAll("\\", "/"), source, remaining));
+		violations.push(...harnessViolations(file.replaceAll("\\", "/"), source));
 	}
-	for (const path of remaining) violations.push(`remove stale harness allowance: ${path}`);
 	return violations;
 }
 
@@ -131,6 +140,7 @@ if (isMainModule(import.meta.url)) {
 	const packageJson = JSON.parse(await readFile(new URL("packages/backend/package.json", root), "utf8"));
 	const result = inspectHostDependencies(packageJson);
 	const violations = await checkHarnessImports(new URL("packages/backend/src/", root));
+	violations.push(...(await checkHarnessDependencies(root)));
 	if (!result.ok || violations.length) {
 		for (const message of violations) console.error(message);
 		console.error("Host domain dependency policy failed:");
@@ -146,7 +156,8 @@ if (isMainModule(import.meta.url)) {
 			{
 				status: "PARTIAL",
 				trackedRuntimeDependencies: result.runtimeDomainDependencies,
-				message: "This check covers backend runtime dependencies and harness imports.",
+				message:
+					"Checks backend dependencies, harness imports and private workspace dependencies of the harness.",
 			},
 			null,
 			2,

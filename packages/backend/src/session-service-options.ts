@@ -6,7 +6,6 @@ export interface SessionServiceOptions {
 	/** 已登记的远程主机目录（由组合根接到计算主机登记表），供 ssh / ssh_hosts 工具使用 */
 	listSshHosts?: () => Promise<import("./compute/ssh-host-config").SshHostEntry[]>;
 	/** 观察记忆库；缺省不捕获、不注入。 */
-	memory?: import("./memory/store").MemoryStore;
 	/** 默认工作目录（createSession 未指定时使用） */
 	defaultCwd?: string;
 	/** 每会话工具白名单；缺省用 pi 默认（read/bash/edit/write） */
@@ -47,8 +46,6 @@ export interface SessionServiceOptions {
 	hostKeyProtector?: import("./storage/host-signing-key").KeyProtector;
 	/** Custom fetch implementation injected by the host (e.g. Electron net.fetch for system proxy). */
 	fetchImpl?: typeof fetch;
-	/** Unified built-in Local Laya ONNX runtime (installer + loopback worker bridge). */
-	localLaya?: import("./decisions/local-laya-runtime").LocalLayaRuntime;
 	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
 	 * appendSystemPrompt = 追加进每次会话系统提示词的段落；

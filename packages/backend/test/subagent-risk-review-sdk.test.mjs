@@ -49,13 +49,12 @@ async function host({ enabled, mode }) {
 		bundledBots: SHIPPED_BOTS,
 	});
 	backend.modelRuntime = modelRuntime;
-	await backend.decisionModel.saveSettings({
-		enabled,
-		baseUrl: service.baseUrl,
-		model: "jev-test",
-		timeoutMs: 1500,
-	});
-	await backend.decisionModel.setApiKey("sk-test-child-risk");
+	// Legacy settings and keys cannot activate a classifier without the optional extension.
+	await writeFile(
+		join(agentDir, "decision-model.json"),
+		JSON.stringify({ enabled, baseUrl: service.baseUrl }),
+	);
+	expect(backend.fastbrain).toBeUndefined();
 	const requests = [];
 	backend.approvals.onRequest((request) => {
 		requests.push(request);

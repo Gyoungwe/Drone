@@ -11,8 +11,6 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./harness-contracts": "./src/harness-contracts/index.ts",
-		"./harness-contracts/node": "./src/harness-contracts/node.ts",
 		"./causality": "./src/causality.ts",
 		"./stable-json": "./src/stable-json.ts"
 	},

@@ -1,6 +1,6 @@
 import { closeSync, openSync, readSync } from "node:fs";
-import { fingerprintOf } from "@drone/shared/harness-contracts/node";
 import type { Skill, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { fingerprintOf } from "./fingerprint.ts";
 
 type EntryKind = "skill" | "tool" | "mcp" | "connector";
 type EntryScope = "user" | "project" | "temporary";

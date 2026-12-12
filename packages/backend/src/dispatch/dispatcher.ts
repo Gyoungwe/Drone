@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { DispatchEvent, HandoffRecord, HandoffTrigger } from "@drone/shared";
 import { MAIN_BOT_ID } from "../bots/catalog";
-import type { RoutineScreen, RoutineScreening } from "../decisions/routine-screening";
+
 import { createLogger } from "../log";
 import type { SubagentUsage } from "../tools/subagent/runner";
 import {
@@ -13,6 +13,11 @@ import {
 	runAsBackground,
 } from "../tools/subagent/slots";
 import { type DispatchStore, type DispatchTask, type DispatchTxn, eventOf } from "./store";
+
+type RoutineScreening = Pick<DispatchEvent, "decision" | "screening"> & { run: boolean; reason?: string };
+export type RoutineScreen = (
+	task: Pick<DispatchTask, "goal" | "botName" | "routineName">,
+) => Promise<RoutineScreening>;
 
 const log = createLogger("dispatch");
 

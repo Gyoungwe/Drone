@@ -1,7 +1,11 @@
 {
 	"name": "@gyoungwe/drone-harness",
 	"version": "0.1.0",
-	"private": true,
+	"files": [
+		"src",
+		"agents",
+		"skills"
+	],
 	"description": "Drone research harness as a Pi package: capability index and domain routing for native Pi",
 	"keywords": [
 		"pi-package"
@@ -18,9 +22,12 @@
 		"./channel": "./src/channel/index.ts",
 		"./cloudflare": "./src/cloudflare/index.ts",
 		"./compaction": "./src/compaction/index.ts",
+		"./contracts": "./src/contracts.ts",
 		"./deliver-files": "./src/deliver-files/index.ts",
 		"./evaporation": "./src/evaporation/index.ts",
+		"./extension": "./src/extension.ts",
 		"./guards": "./src/guards/index.ts",
+		"./permissions": "./src/permissions/index.ts",
 		"./prompt": "./src/prompt/index.ts",
 		"./readonly": "./src/index.readonly.ts",
 		"./recall": "./src/recall/index.ts",
@@ -39,9 +46,6 @@
 	"scripts": {
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run"
-	},
-	"dependencies": {
-		"@drone/shared": "0.1.0"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

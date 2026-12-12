@@ -24,11 +24,10 @@ function main() {
 		(entry) => entry.to === "harness-package/node_modules/@gyoungwe/drone-harness",
 	);
 	assert.ok(harnessEntry, "electron-builder.yml must bundle @gyoungwe/drone-harness");
-	const shared = builder.extraResources.find(
-		(entry) => entry.to === "harness-package/node_modules/@drone/shared",
+	assert.ok(harnessEntry.filter.includes("src/**/*"));
+	assert.ok(
+		!builder.extraResources.some((entry) => entry.to?.startsWith("harness-package/node_modules/@drone/")),
 	);
-	assert.equal(shared?.from, "../shared");
-	assert.ok(shared.filter.includes("package.json") && shared.filter.includes("src/harness-contracts/**/*"));
 
 	const desktopPkg = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8"));
 	const distScript = String(desktopPkg.scripts?.dist ?? "");

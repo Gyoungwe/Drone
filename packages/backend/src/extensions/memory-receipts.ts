@@ -6,7 +6,7 @@ import type { PiCoreLocation, PiCoreSource } from "./pi-core-library";
 const log = createLogger("memory-receipts");
 
 /**
- * Host ledger of pi-core memory changes. A `pi-core:memory.changed` payload is only a claim: it is
+ * Host ledger of pi-core memory changes. A `memory_save` tool result is only a claim: it is
  * recorded once pi-core's own `.history.jsonl` (read through its library) holds the same revision
  * and hash, then read back. The entry text never enters the ledger.
  */

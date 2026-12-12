@@ -16,7 +16,7 @@ import {
 	type RoutineTarget,
 	USER_CHANNEL_TOPIC,
 } from "@drone/shared";
-import { MESSAGES_FILE, validateTopic } from "@drone/shared/harness-contracts";
+import { MESSAGES_FILE, validateTopic } from "@gyoungwe/drone-harness/contracts";
 import { BOT_ID_PATTERN } from "../bots/catalog";
 import { createLogger } from "../log";
 import type { HandoffServicePort } from "../services/bots";

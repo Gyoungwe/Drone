@@ -281,23 +281,11 @@ export function computeDeltaEntries(entries, files, prevManifest, currentMeta = 
 	};
 }
 
-const TOKENIZER_FILES = ["package.json", "LICENSE", "dist/tokenizers.cjs", "dist/tokenizers.mjs"];
-
-/** Collects `compute-runner/` and `laya-worker/` (with pure-JS tokenizers) into `entries`. */
-export function collectResourceEntries(entries, cfg, { walkIntoEntries, collectFileEntry }) {
+export function collectResourceEntries(entries, cfg, { walkIntoEntries }) {
 	walkIntoEntries(entries, cfg.computeRunnerDir, "compute-runner", {
 		skipDir: (n, isDir) => isDir && n === "__pycache__",
 		skipFile: (n) => n.endsWith(".pyc"),
 	});
-	walkIntoEntries(entries, cfg.layaWorkerDir, "laya-worker");
-	if (existsSync(cfg.layaWorkerDir) && existsSync(cfg.tokenizersDir)) {
-		for (const rel of TOKENIZER_FILES) {
-			const src = join(cfg.tokenizersDir, rel);
-			if (existsSync(src)) {
-				collectFileEntry(entries, `laya-worker/node_modules/@huggingface/tokenizers/${rel}`, src);
-			}
-		}
-	}
 }
 
 function readPrevManifestSafe(prevManifestPath) {

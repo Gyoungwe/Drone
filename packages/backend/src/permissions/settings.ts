@@ -26,7 +26,7 @@ import {
 	permissionConfigPath,
 	serializeConfig,
 	validateConfig,
-} from "@gyoungwe/drone-harness";
+} from "@gyoungwe/drone-harness/permissions";
 import { atomicWriteFileSync } from "../atomic-write";
 import { createLogger } from "../log";
 

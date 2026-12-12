@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import type { ContextManagerMode, PermissionMode } from "@drone/shared";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import {
 	readChannelWatchEnabled,
 	readContextManagerMode,
 	writeChannelWatchEnabled,
 	writeContextManagerMode,
-} from "@drone/shared/harness-contracts/node";
-import type { Api, Model } from "@earendil-works/pi-ai";
-import { type HarnessSettingsLatest, readHarnessModelSettings } from "../extensions/harness-model-settings";
+} from "@gyoungwe/drone-harness/contracts";
+import type { HarnessSettingsLatest } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
 import { PackageAdmin } from "../packages/admin";
@@ -117,7 +117,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		modelWait: service.modelWait,
 		eventRates: service.eventRates,
 		registry: service.registry,
-		contextInjections: service.contextInjections,
 		pendingQueue: service.pendingQueue,
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
@@ -288,15 +287,9 @@ export function buildSessionExtensionDeps(
 		wakeParentSession: (sessionId, key, summary) => host.control.enqueueParentWakeup(sessionId, key, summary),
 		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
-		getSummaryModel: () => host.models.getSummaryModel(),
-		harnessModelSettings: () =>
-			readHarnessModelSettings(getAgentDir, () => host.models.getSummaryModel(), {
-				localLaya: host.options.localLaya,
-				syncLocalLayaProvider: (endpoint) => host.sessionEngine.syncLocalLayaProvider(endpoint),
-			}),
+		harnessModelSettings: async () => ({ summaryModel: await host.models.getSummaryModel() }),
 		...(host.harnessSettingsLatest ? { harnessSettingsLatest: host.harnessSettingsLatest } : {}),
 		traces: host.traces,
-		contextInjections: host.contextInjections,
 		onEvent: (sessionId, event) => host.emitEvent(sessionId, event),
 		registerLiveChild: (sessionId, control) => {
 			host.liveSubagents.set(sessionId, control);
@@ -305,7 +298,6 @@ export function buildSessionExtensionDeps(
 			};
 		},
 		...(host.options.listSshHosts ? { listSshHosts: host.options.listSshHosts } : {}),
-		...(host.options.memory ? { memory: host.options.memory } : {}),
 		parentMode,
 		parentModel,
 		projectTrusted: (cwd) => host.options.projectTrust === false || host.projectTrust.read(cwd).trusted,
