@@ -81,8 +81,12 @@ export async function assertPathWithinRoots(
 
 /** A broad workspace such as HOME must never grant file access to Pi's credential store. */
 export async function publicPath(ctx: NshHostContext, path: string, recursive = false) {
-	const agent = await resolveCanonicalPath(ctx.agentDir);
-	if (isWithinRoot(path, agent) || (recursive && isWithinRoot(agent, path)))
+	// realpath only canonicalizes existing segments; fold the rest on case-insensitive volumes.
+	const fold = (p: string) =>
+		process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+	const agent = fold(await resolveCanonicalPath(ctx.agentDir));
+	const target = fold(path);
+	if (isWithinRoot(target, agent) || (recursive && isWithinRoot(agent, target)))
 		throw new NshHostError("PRIVATE_PATH", "Pi agent storage is private");
 	return path;
 }

@@ -92,6 +92,18 @@ it("keeps agent files private even inside a broader workspace", async () => {
 	] as const)
 		await expect(router.invoke(method, [...args])).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 });
+it.runIf(process.platform === "darwin" || process.platform === "win32")(
+	"keeps a not-yet-created agent directory private on case-insensitive volumes",
+	async () => {
+		const { ctx, cwd } = await workspace();
+		const agentDir = join(cwd, "pi", "agent");
+		const router = createNshRouter({ ...ctx, agentDir });
+		for (const path of [join(cwd, "PI", "Agent", "auth.json"), join(cwd, "pi", "AGENT", "models.json")])
+			await expect(router.invoke("workspace.writeFile", [path, "{}"])).rejects.toMatchObject({
+				code: "PRIVATE_PATH",
+			});
+	},
+);
 it("rejects unregistered local sources before touching the installer", async () => {
 	const { router } = await workspace();
 	for (const method of ["extensions.addLocal", "settings.addLocalExtension"])
