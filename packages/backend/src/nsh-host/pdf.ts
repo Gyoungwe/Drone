@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import { lstat, mkdtemp, open, writeFile } from "node:fs/promises";
+import { type BigIntStats, constants } from "node:fs";
+import { mkdtemp, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -19,10 +19,9 @@ function positive(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-async function readPrivateFile(path: string, expected?: number) {
+async function readPrivateFile(path: string, expected?: number, before?: BigIntStats) {
 	const win = process.platform === "win32";
-	const before = win ? await lstat(path, { bigint: true }) : undefined;
-	if (before && !before.isFile()) throw new Error("Invalid staged PDF file");
+	if (win && !before) throw new Error("Invalid staged PDF file");
 	const file = await open(path, win ? "r" : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
 		if (before) {
@@ -105,6 +104,7 @@ async function readPage(
 	dir: string,
 	params: PdfPageRenderParams,
 	budget: number,
+	identity?: BigIntStats,
 ) {
 	const path = join(dir, `page-${page}.png`);
 	if (!raw || typeof raw !== "object") throw new Error("Missing staged PDF page");
@@ -121,7 +121,7 @@ async function readPage(
 		Math.max(width, height) > params.maxEdgePx
 	)
 		throw new Error("Invalid staged PDF metadata");
-	const png = await readPrivateFile(path, bytes);
+	const png = await readPrivateFile(path, bytes, identity);
 	if (
 		!png.subarray(0, 8).equals(pngSignature) ||
 		png.toString("ascii", 12, 16) !== "IHDR" ||
@@ -151,17 +151,20 @@ export async function renderStagedPdf(
 			[{ ...params, outputDir, format: "png" }],
 			params.timeoutMs,
 		);
-		await stage.verify(params.pages);
+		const identities = await stage.verify(params.pages);
 		if (!result || typeof result !== "object") throw new Error("Missing native PDF result");
 		const { totalPages, pages } = result as Record<string, unknown>;
 		if (!positive(totalPages) || !Array.isArray(pages) || pages.length !== params.pages.length)
 			throw new Error("Invalid native PDF result");
 		let budget = PDF_RENDER_MAX_TOTAL_BYTES;
+		let outputBudget = PDF_RENDER_MAX_TOTAL_BYTES;
 		const images: RenderedPdfPageImage[] = [];
 		for (const [i, page] of params.pages.entries()) {
 			if (page > totalPages) throw new Error("Invalid PDF page number");
-			const { image, bytes } = await readPage(pages[i], page, outputDir, params, budget);
+			const { image, bytes } = await readPage(pages[i], page, outputDir, params, budget, identities[i]);
 			budget -= bytes;
+			outputBudget -= image.bytes;
+			if (outputBudget < 0) throw new Error("PDF output too large");
 			images.push(image);
 		}
 		return { totalPages, pages: images };

@@ -2,8 +2,13 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdtemp, realpath, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
+
+export function windowsShellPath(root: string | undefined) {
+	if (root?.toLowerCase() !== "c:\\windows") throw new Error("Unexpected Windows system root");
+	return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+}
 
 export function windowsPowerShell(
 	script: string,
@@ -11,9 +16,7 @@ export function windowsPowerShell(
 	timeout: number,
 	maxBuffer = 65536,
 ) {
-	const root = process.env.SystemRoot;
-	if (!root || !isAbsolute(root)) throw new Error("Missing Windows system root");
-	const exe = join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+	const exe = windowsShellPath(process.env.SystemRoot);
 	const command = Buffer.from(`$ErrorActionPreference = 'Stop'\n${script}`, "utf16le").toString("base64");
 	return promisify(execFile)(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command], {
 		env: { ...process.env, ...env },
@@ -85,14 +88,18 @@ type SingleAce = {
 	mask: number;
 };
 
+function stageNames(pages: readonly number[]) {
+	if (!pages.every((n) => Number.isSafeInteger(n) && n > 0)) throw new Error("Invalid PDF page");
+	return pages.map((n) => `page-${n}.png`);
+}
+
 export async function verifyWindowsStage(
 	dir: string,
 	create: boolean,
 	pages: readonly number[],
 	readAcl = windowsAcl,
 ) {
-	if (!pages.every((n) => Number.isSafeInteger(n) && n > 0)) throw new Error("Invalid PDF page");
-	const names = pages.map((n) => `page-${n}.png`);
+	const names = stageNames(pages);
 	const { user, directory, files } = (await readAcl(dir, create, names)) as {
 		user: string;
 		directory: SingleAce;
@@ -127,7 +134,8 @@ export async function privatePdfStage() {
 	const invalid = new Error("Invalid PDF output directory");
 	const inspectDir = async () => {
 		const info = await lstat(dir, { bigint: true });
-		if (!info.isDirectory() || (!windows && (info.mode & 0o777n) !== 0o700n)) throw invalid;
+		if (!info.isDirectory() || (windows && info.ino === 0n) || (!windows && (info.mode & 0o777n) !== 0o700n))
+			throw invalid;
 		return info;
 	};
 	try {
@@ -141,7 +149,14 @@ export async function privatePdfStage() {
 			dir,
 			async verify(pages: readonly number[]) {
 				await checkIdentity();
-				if (windows) await verifyWindowsStage(dir, false, pages);
+				if (!windows) return [];
+				const files = await Promise.all(
+					stageNames(pages).map((name) => lstat(join(dir, name), { bigint: true })),
+				);
+				if (files.some((info) => !info.isFile() || info.ino === 0n)) throw invalid;
+				await verifyWindowsStage(dir, false, pages);
+				await checkIdentity();
+				return files;
 			},
 			async remove() {
 				if (windows) await checkIdentity();

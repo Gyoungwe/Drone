@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { attachPdfRenderBridge, PDF_RENDER_TOPIC } from "../extensions/pdf-render-bridge";
 import { createHostPdfRenderer } from "./daemon";
-import { verifyWindowsStage } from "./private-dir";
+import { verifyWindowsStage, windowsShellPath } from "./private-dir";
 
 const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -101,6 +101,13 @@ it.each([
 	20000,
 );
 
+it("rejects redirected Windows system paths before spawning", () => {
+	for (const root of [undefined, "relative", "D:\\alternate", "\\\\server\\share"]) {
+		expect(() => windowsShellPath(root)).toThrow();
+	}
+	expect(windowsShellPath("C:\\WINDOWS")).toMatch(/^C:\\Windows\\System32\\/);
+});
+
 const user = "S-1-5-21-1-2-3-1001";
 const directory = { count: 1, owner: user, sid: user, protected: true, type: 0, flags: 3, mask: 0x1f01ff };
 const file = { ...directory, protected: false, flags: 16 };
@@ -127,6 +134,8 @@ it("allows an explicit file grant restricted to the same user", async () => {
 });
 
 it.each([
+	{ directory: null },
+	{ directory: { ...directory, count: 0 } },
 	{ directory: { ...directory, count: 2 } },
 	{ directory: { ...directory, protected: false } },
 	{ directory: { ...directory, flags: 19 } },
@@ -142,6 +151,12 @@ it.each([
 	await expect(
 		verifyWindowsStage("stage", false, [1], async () => ({ ...snapshot, ...invalid })),
 	).rejects.toThrow();
+});
+
+it("validates page names before inspecting the staged files", async () => {
+	const read = vi.fn();
+	await expect(verifyWindowsStage("stage", false, [1.5], read)).rejects.toThrow("Invalid PDF page");
+	expect(read).not.toHaveBeenCalled();
 });
 
 it("does not proceed on ACL readback failure", async () => {
