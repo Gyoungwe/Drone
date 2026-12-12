@@ -71,59 +71,6 @@ export function normalizeLegacyPiServers(servers: Record<string, unknown>): bool
 	return changed;
 }
 
-export interface McpStatusLogLine {
-	level: "info" | "warn";
-	message: string;
-	data: Record<string, unknown>;
-}
-
-/** Describe server state transitions between two runtime snapshots for main.log. */
-export function describeMcpStatusChange(
-	previous: McpStatus | undefined,
-	next: McpStatus,
-): McpStatusLogLine[] {
-	const lines: McpStatusLogLine[] = [];
-	const before = new Map((previous?.servers ?? []).map((server) => [server.name, server]));
-	for (const server of next.servers) {
-		const prior = before.get(server.name);
-		if (prior && prior.status === server.status && prior.toolCount === server.toolCount) continue;
-		const data: Record<string, unknown> = {
-			server: server.name,
-			status: server.status,
-			tools: server.toolCount,
-		};
-		if (server.blockedReason) data.reason = server.blockedReason;
-		if (server.status === "failed" || server.status === "needs-auth" || server.status === "blocked") {
-			lines.push({ level: "warn", message: `MCP server ${server.status}`, data });
-		} else if (server.status === "connected" || server.status === "cached") {
-			lines.push({ level: "info", message: "MCP server ready", data });
-		} else {
-			lines.push({ level: "info", message: `MCP server ${server.status}`, data });
-		}
-	}
-	for (const name of before.keys()) {
-		if (!next.servers.some((server) => server.name === name))
-			lines.push({ level: "info", message: "MCP server removed", data: { server: name } });
-	}
-	if (
-		!previous ||
-		previous.totalTools !== next.totalTools ||
-		previous.connectedCount !== next.connectedCount
-	) {
-		lines.push({
-			level: "info",
-			message: "MCP runtime status",
-			data: {
-				servers: next.servers.length,
-				connected: next.connectedCount,
-				disabled: next.disabledCount,
-				tools: next.totalTools,
-			},
-		});
-	}
-	return lines;
-}
-
 export function mergeServer(base: RawServer | undefined, next: RawServer): RawServer {
 	const merged = { ...base, ...next };
 	if (typeof next.command === "string") {

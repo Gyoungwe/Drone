@@ -29,8 +29,6 @@ import {
 	transportOf,
 } from "./remove-server";
 
-export { describeMcpStatusChange, type McpStatusLogLine } from "./config-format";
-
 type McpScope = McpConfigServer["scope"];
 
 interface ConfigSource {
@@ -74,8 +72,6 @@ export class McpService implements McpServicePort {
 	private readonly homeDir: string;
 	private readonly onServerEnabled?: (cwd?: string) => Promise<void>;
 	private readonly runtimeBundled: boolean;
-	private lastStatus: McpStatus | undefined;
-	private readonly statusByCwd = new Map<string, McpStatus>();
 
 	constructor(options: McpServiceOptions = {}) {
 		this.agentDir = options.agentDir ?? getAgentDir();
@@ -116,22 +112,8 @@ export class McpService implements McpServicePort {
 		return result;
 	}
 
-	setStatus(status: McpStatus, cwd?: string): void {
-		const next = { ...structuredClone(status), runtime: "running" as const };
-		this.lastStatus = next;
-		if (cwd) this.statusByCwd.set(resolve(cwd), structuredClone(next));
-	}
-
-	/** Last runtime snapshot for a project (undefined until the runtime reports). */
-	peekStatus(cwd: string): McpStatus | undefined {
-		const status = this.statusByCwd.get(resolve(cwd));
-		return status ? structuredClone(status) : undefined;
-	}
-
-	getStatus(cwd?: string): McpStatus {
-		const fallback = emptyStatus(this.runtimeBundled ? "starting" : "missing");
-		if (!cwd) return structuredClone(this.lastStatus ?? fallback);
-		return structuredClone(this.statusByCwd.get(resolve(cwd)) ?? fallback);
+	getStatus(): McpStatus {
+		return emptyStatus(this.runtimeBundled ? "running" : "missing");
 	}
 
 	async getConfig(cwd?: string): Promise<McpConfigSnapshot> {
@@ -247,24 +229,6 @@ export class McpService implements McpServicePort {
 		const projectScoped = [...mutations.keys()].some((item) => item.source.scope === "project");
 		await this.onServerEnabled?.(projectScoped && cwd ? cwd : undefined);
 		return this.getConfig(cwd);
-	}
-
-	/**
-	 * One-shot startup migration of `<agentDir>/mcp.json` legacy flags (`disabled` / `transport`); project files untouched.
-	 */
-	async normalizeLegacyUserConfig(): Promise<boolean> {
-		const path = join(this.agentDir, "mcp.json");
-		const store = mcpConfigStore(path);
-		const value = await store.readStrict();
-		if (!normalizeLegacyPiServers({ ...serverMap(value) })) return false;
-		let changed = false;
-		await store.update((latest) => {
-			const servers = { ...serverMap(latest) };
-			if (!normalizeLegacyPiServers(servers)) return latest;
-			changed = true;
-			latest[serverMapKey(latest)] = servers;
-		});
-		return changed;
 	}
 
 	/**

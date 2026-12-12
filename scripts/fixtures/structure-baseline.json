@@ -4,7 +4,6 @@
 	"class-extends\tpackages/desktop/src/renderer/src/components/AppErrorBoundary.tsx": 2,
 	"file-lines\tpackages/backend/src/services/compute-adapter.ts": 866,
 	"file-lines\tpackages/backend/src/services/compute.ts": 687,
-	"file-lines\tpackages/backend/test/mcp-service.test.ts": 412,
 	"file-lines\tpackages/backend/test/permission-extension.test.ts": 533,
 	"file-lines\tpackages/compute/src/dataset.ts": 1017,
 	"file-lines\tpackages/compute/src/types.ts": 675,

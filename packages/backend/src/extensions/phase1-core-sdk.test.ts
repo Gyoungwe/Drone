@@ -293,7 +293,7 @@ it("child-mcp mounts only bot-declared mcpServers (default deferred) and mounts 
 		{ projectTrusted: true },
 	);
 	expect(resolved).toEqual(["biomcp"]);
-	expect(childMcpExtensions(resolved, agentDir).length).toBe(2);
+	expect(childMcpExtensions(resolved, agentDir).length).toBe(1);
 
 	const unassigned = await resolveChildMcpServers(
 		{ botId: "plain", canonicalCwd: cwd },

@@ -8,7 +8,6 @@ const baseDeps = {
 	getModelRuntime: async () => ({}),
 	getSubagentModel: async () => undefined,
 	onEvent: () => undefined,
-	setMcpStatus: () => undefined,
 };
 
 function toolNames(harness?: Record<string, boolean>) {

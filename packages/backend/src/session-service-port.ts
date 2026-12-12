@@ -4,7 +4,6 @@ import type {
 	AskResponse,
 	ContextManagerMode,
 	LoginEventPayload,
-	McpStatus,
 	PermissionMode,
 	ProjectTrustState,
 	SessionEvent,
@@ -38,7 +37,6 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	onAskResolved?(handler: (result: AskResolved) => void): () => void;
 	onTrustRequest(handler: (request: TrustRequest) => void): () => void;
 	onLoginEvent(handler: (payload: LoginEventPayload) => void): () => void;
-	onMcpStatus(handler: (cwd: string, status: McpStatus) => void): () => void;
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean;
 	listPendingAsks(ownerId?: number): AskRequest[];
 	respondTrust(requestId: string, answer: TrustAnswer): void;

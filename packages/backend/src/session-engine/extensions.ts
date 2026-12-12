@@ -1,7 +1,6 @@
 import {
 	type DroneRuntime,
 	type HarnessUnit,
-	type McpStatus,
 	type PermissionMode,
 	resolveHarnessUnits,
 	type SessionEvent,
@@ -27,7 +26,6 @@ import {
 } from "../extensions/host-bus-handlers";
 import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
-import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import type { MemoryStore } from "../memory/store";
 import type { PermissionGate } from "../permissions/gate";
 import { createProjectSpaceContextExtension } from "../project/project-space-prompt";
@@ -113,7 +111,6 @@ export interface SessionExtensionDependencies {
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
-	setMcpStatus: (cwd: string, status: McpStatus) => void;
 	listSshHosts?: () => Promise<SshHostEntry[]>;
 	memory?: MemoryStore;
 	contextInjections?: ContextInjections;
@@ -157,10 +154,6 @@ export function createHostEventBus(
 		return bridge?.modeRef?.current ?? deps.parentMode?.(boundSessionId) ?? "default";
 	};
 	const childContext = (sessionId: string | undefined) => childContexts.get(sessionId);
-	const forwardMcpStatus = (payload: unknown) => {
-		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
-	};
-	bus.on(MCP_STATUS_EVENT, forwardMcpStatus);
 	if (deps.bots) {
 		attachPiBotsHostListeners(bus, {
 			bots: deps.bots,

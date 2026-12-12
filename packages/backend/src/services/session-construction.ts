@@ -12,8 +12,6 @@ import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
-import { createNativeMcpExtension } from "../mcp/native-extension";
-import { createMcpPolicyExtension } from "../mcp/policy-extension";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
 import { inboxFor, observeInbox } from "../session/durable-inbox";
@@ -33,6 +31,7 @@ import { makeUiContext } from "../session/ui-context";
 import { excludedBuiltinTools } from "../session-engine/builtin-tools";
 import { getAgentDir, type ModelRuntime, type SessionEngine } from "../session-engine/engine";
 import { buildSessionCustomTools, type SessionExtensionDependencies } from "../session-engine/extensions";
+import { builtinMcp } from "../session-engine/mcp-config";
 import { createToolSearchExtension, type EventBus, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
@@ -159,8 +158,7 @@ export class SessionConstructionService {
 				? []
 				: [
 						...mainSessionCoreExtensions(),
-						createNativeMcpExtension(),
-						createMcpPolicyExtension(),
+						builtinMcp,
 						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
 					]),
 		];
