@@ -159,7 +159,7 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 		},
 
 		...sessionActions(ctx, listMetas),
-		...childActions(ctx),
+		...childActions(ctx, listMetas),
 	};
 }
 function rethrowSessionError(error: unknown): never {
@@ -260,7 +260,10 @@ function sessionActions(
 		},
 	};
 }
-function childActions(ctx: NshHostContext): Record<string, RpcHandler> {
+function childActions(
+	ctx: NshHostContext,
+	listMetas: () => Promise<SessionMeta[]>,
+): Record<string, RpcHandler> {
 	return {
 		"sessions.getChild": async (rawChildId): Promise<SubagentHandoffSnapshot | null> => {
 			const childId = String(rawChildId ?? "");
@@ -294,8 +297,10 @@ function childActions(ctx: NshHostContext): Record<string, RpcHandler> {
 			const child = (await sessions.listSubagentSessions(parent)).find(
 				(item) => item.sessionId === childId && item.parentSessionId === parent,
 			);
-			if (!parent || !child || child.readOnly)
+			const owner = (await listMetas()).find((meta) => meta.sessionId === parent);
+			if (!parent || !owner || owner.readOnly || !child || child.readOnly)
 				throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
+			await requireDirectory(ctx, owner.cwd);
 			await requireDirectory(ctx, child.cwd);
 			const streaming = sessions
 				.listActiveSessionRuntime()

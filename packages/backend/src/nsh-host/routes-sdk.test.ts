@@ -75,9 +75,11 @@ it("accepts only a chosen public project folder and grants access after saving",
 it("routes a child follow-up only to a writable child of the requested parent", async () => {
 	const { ctx, cwd } = await workspace();
 	const child = { sessionId: "child", parentSessionId: "parent", cwd, readOnly: false };
+	const owner = { sessionId: "parent", cwd, readOnly: false };
 	const sendSubagentMessage = vi.fn(async () => ({ assistantMessageId: "reply" }));
 	const sessions = {
 		listSubagentSessions: async () => [child],
+		listAllSessions: async () => [owner],
 		listActiveSessionRuntime: () => [],
 		sendSubagentMessage,
 	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
@@ -86,6 +88,9 @@ it("routes a child follow-up only to a writable child of the requested parent", 
 	await expect(send("other")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
 	await send("parent");
 	expect(sendSubagentMessage).toHaveBeenCalledWith("child", "parent", "核验", "followUp");
+	owner.readOnly = true;
+	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	owner.readOnly = false;
 	child.readOnly = true;
 	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
 	expect(sendSubagentMessage).toHaveBeenCalledTimes(1);
