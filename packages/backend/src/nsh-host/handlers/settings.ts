@@ -3,7 +3,7 @@ import { readBundledExtensions } from "../../extensions/bundled";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { getSubscriptionQuota } from "../../settings/subscription-quota";
 import { disabledExtensions } from "../extension-state";
-import { privateState } from "../state";
+import { preferences } from "../state";
 import {
 	type AccountQuotaSnapshot,
 	type BuiltinExtensionInfo,
@@ -219,19 +219,14 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 	};
 }
 function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const state = privateState<DroneSettingsSnapshot>(ctx, "settings", () => ({
-		language: "zh",
-		defaultModel: "",
-		autoCompact: true,
-		permissionMode: "default",
-		fastBrainEnabled: false,
-	}));
+	const state = preferences(ctx);
+	const snapshot = ({ fallbackBotIds: _ids, ...visible }: Awaited<ReturnType<typeof state.read>>) => visible;
 
 	return {
 		"settings.get": async (): Promise<DroneSettingsSnapshot> => {
 			const translationModel = await ctx.backend.models?.getTranslationModel();
 			return {
-				...(await state.read()),
+				...snapshot(await state.read()),
 				...(translationModel ? { translationModel } : {}),
 			};
 		},
@@ -254,7 +249,7 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			if (patch.translationModel !== undefined) {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
 			}
-			return state.update((old) => ({ ...old, ...patch }));
+			return snapshot(await state.update((old) => ({ ...old, ...patch })));
 		},
 	};
 }

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it, vi } from "vitest";
+import { bundledDigest } from "../bots/catalog";
 import { createBackend } from "../create-backend";
 import { readBundledExtensions } from "../extensions/bundled";
 import { mcpSettings } from "../session-engine/mcp-settings";
@@ -102,7 +103,7 @@ it("uses native MCP config, never returns credentials and routes OAuth only to k
 		prompt.mockRestore();
 	}
 });
-it("migrates hidden models once and persists explicit choices and runtime overrides", async () => {
+async function modelBackend() {
 	await writeFile(
 		join(agentDir, "models.json"),
 		JSON.stringify({
@@ -120,7 +121,20 @@ it("migrates hidden models once and persists explicit choices and runtime overri
 		}),
 		{ mode: 0o600 },
 	);
-	const backend = createBackend({ dailyDiscovery: false, defaultCwd: home });
+
+	const dir = join(home, "bundled");
+	await mkdir(dir, { recursive: true });
+	const file = "---\nid: analysis\nname: analysis\ndescription: Analysis\ntools: []\n---\nTest";
+	await writeFile(join(dir, "analysis.md"), file);
+	return createBackend({
+		bundledBots: { dir, digests: { "analysis.md": bundledDigest(file) } },
+		dailyDiscovery: false,
+		defaultCwd: home,
+		desktopIntegration: { extensionPackageRoots: roots, additionalSkillPaths: [], appendSystemPrompt: [] },
+	});
+}
+it("migrates hidden models once and persists explicit choices and runtime overrides", async () => {
+	const backend = await modelBackend();
 	try {
 		await backend.sessions.init();
 		const { invoke } = createNshRouter({ ...ctx, backend });
@@ -210,4 +224,115 @@ it("discovers live Pi MCP tools with per-tool and server exposure", async () => 
 		{ name: "count", exposure: "direct" },
 		{ name: "read", exposure: "deferred" },
 	]);
+});
+
+it("uses only checked models for bot sessions and persists fallback across router restarts", async () => {
+	const backend = await modelBackend();
+
+	try {
+		await backend.sessions.init();
+		await backend.bots.save({
+			id: "main",
+			name: "main",
+			description: "Main",
+			prompt: "Test",
+			tools: [],
+			schedule: [],
+			playbooks: [],
+		});
+		const routes = () => createNshRouter({ ...ctx, backend });
+		const { invoke } = routes();
+		const main = (model: string | null, modelFallback = false) =>
+			expect.objectContaining({ id: "main", model, modelFallback });
+		await invoke("settings.toggleModelEnabled", ["fixture/b", false]);
+		expect(await invoke("ops.listBots", [])).toContainEqual(main(null));
+		await expect(invoke("ops.setBotModel", ["main", "fixture/b"])).rejects.toMatchObject({
+			code: "MODEL_NOT_ENABLED",
+		});
+		await invoke("settings.toggleModelEnabled", ["fixture/a", true]);
+		await invoke("settings.patch", [{ defaultModel: "fixture/a" }]);
+		await invoke("settings.toggleModelEnabled", ["fixture/b", true]);
+		await invoke("ops.setBotModel", ["main", "fixture/b"]);
+		expect((await backend.bots.get({ id: "main" }))?.model).toBe("fixture/b");
+		expect(await routes().invoke("ops.listBots", [])).toContainEqual(main("fixture/b"));
+		const start = vi.spyOn(backend.sessions, "createSession");
+		await invoke("sessions.create", [{ cwd: home, botId: "bee" }]);
+		expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ initialBotId: "main" }));
+		expect((await start.mock.results.at(-1)?.value)?.model).toMatchObject({
+			provider: "fixture",
+			modelId: "b",
+		});
+		await invoke("settings.toggleModelEnabled", ["fixture/b", false]);
+		expect(await routes().invoke("ops.listBots", [])).toContainEqual(main(null, true));
+		expect((await backend.bots.get({ id: "main" }))?.model).toBeUndefined();
+		await invoke("sessions.create", [{ cwd: home }]);
+		expect((await start.mock.results.at(-1)?.value)?.model).toMatchObject({
+			provider: "fixture",
+			modelId: "a",
+		});
+		await invoke("settings.toggleModelEnabled", ["fixture/b", true]);
+		expect(await invoke("ops.listBots", [])).toContainEqual(main(null, true));
+		await invoke("ops.setBotModel", ["main", null]);
+		expect(await invoke("ops.listBots", [])).toContainEqual(main(null));
+	} finally {
+		await backend.dispose();
+	}
+});
+
+it("uses a persisted override for a shipped bot without replacing its signed definition", async () => {
+	const backend = await modelBackend();
+	try {
+		await backend.sessions.init();
+		const { invoke } = createNshRouter({ ...ctx, backend });
+		await invoke("settings.toggleModelEnabled", ["fixture/a", true]);
+		await invoke("settings.toggleModelEnabled", ["fixture/b", true]);
+		await invoke("settings.patch", [{ defaultModel: "fixture/a" }]);
+		await invoke("ops.setBotModel", ["analysis", "fixture/b"]);
+		expect(await backend.models.getSubagentModel("analysis")).toBe("fixture/b");
+		expect(await backend.bots.get({ id: "analysis" })).toMatchObject({ source: "builtin" });
+		const start = vi.spyOn(backend.sessions, "createSession");
+		await invoke("sessions.create", [{ cwd: home, botId: "beetle" }]);
+		expect(start).toHaveBeenLastCalledWith(
+			expect.objectContaining({ initialBotId: "analysis", provider: "fixture", modelId: "b" }),
+		);
+		expect((await start.mock.results.at(-1)?.value)?.model).toMatchObject({
+			provider: "fixture",
+			modelId: "b",
+		});
+		await invoke("settings.toggleModelEnabled", ["fixture/b", false]);
+		expect(await backend.models.getSubagentModel("analysis")).toBeUndefined();
+		expect(await invoke("ops.listBots", [])).toContainEqual(
+			expect.objectContaining({ id: "analysis", model: null, modelFallback: true }),
+		);
+		await invoke("sessions.create", [{ cwd: home, botId: "analysis" }]);
+		expect((await start.mock.results.at(-1)?.value)?.model).toMatchObject({
+			provider: "fixture",
+			modelId: "a",
+		});
+	} finally {
+		await backend.dispose();
+	}
+});
+
+it("does not approve an unreviewed bot while setting its model", async () => {
+	const backend = await modelBackend();
+	try {
+		await backend.sessions.init();
+		const dir = join(agentDir, "agents");
+		await mkdir(dir, { recursive: true });
+		await writeFile(
+			join(dir, "pending.md"),
+			"---\nid: pending\nname: pending\ndescription: Pending\ntools: []\n---\nTest",
+		);
+		const { invoke } = createNshRouter({ ...ctx, backend });
+		expect((await backend.bots.get({ id: "pending" }))?.approval).toBe("pending");
+		await invoke("settings.toggleModelEnabled", ["fixture/a", true]);
+		await invoke("ops.setBotModel", ["pending", "fixture/a"]);
+		expect((await backend.bots.get({ id: "pending" }))?.approval).toBe("pending");
+		expect(await invoke("ops.listBots", [])).toContainEqual(
+			expect.objectContaining({ id: "pending", model: "fixture/a" }),
+		);
+	} finally {
+		await backend.dispose();
+	}
 });

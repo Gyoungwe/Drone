@@ -30,7 +30,7 @@ const methods = {
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
 		"search list inspect previewUrl importPaths importRecord translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
-	ops: "listBots updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost testHost listJobs cancelJob getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
+	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost testHost listJobs cancelJob getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
 	settings:
 		"get patch listModels listProviders authorizeProvider configureModel setExtensionEnabled addMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus listExtensions addLocalExtension removeLocalExtension updateBuiltinExtension listSkills updateSkill listIntegrations toggleIntegration accountQuota",
 	extensions: "listBuiltin listLocal addLocal removeLocal",

@@ -6,6 +6,7 @@ import {
 	type ProviderAuthInfo,
 	type RpcHandler,
 } from "../types";
+import { modelRef, unbindModel } from "./bot-models";
 import { authorize } from "./native-auth";
 
 function displayName(id: string, name: string) {
@@ -19,7 +20,7 @@ function displayName(id: string, name: string) {
 				.join(" ");
 }
 
-function modelCatalog({ backend }: NshHostContext) {
+export function modelCatalog({ backend }: NshHostContext) {
 	const { settings, models } = backend;
 	const listProviders = async (): Promise<ProviderAuthInfo[]> =>
 		((await settings?.listProviders()) ?? []).map((p) => ({
@@ -97,6 +98,7 @@ export function modelHandlers(ctx: NshHostContext) {
 		"settings.toggleModelEnabled": async (ref, enabled) => {
 			const m = await resolve(ref);
 			if (!models || typeof enabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
+			if (!enabled && m.enabled) await unbindModel(ctx, modelRef(m));
 			if (!(await models.getPrefs()).hiddenProviders?.includes(m.provider)) {
 				if (enabled) await models.setModelsHidden(m.provider, [m.id], false);
 			} else await models.setModelHidden(m.provider, m.id, !enabled);

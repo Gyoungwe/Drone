@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { JsonStore } from "../json-store";
 import { droneDir } from "../storage/drone-dir";
 import { StorageRegistry } from "../storage/registry";
-import type { NshHostContext } from "./types";
+import type { DroneSettingsSnapshot, NshHostContext } from "./types";
 
 /** NSH-only presentation data, kept out of Pi settings and session history. */
 export function privateState<T>(
@@ -41,4 +41,15 @@ export function privateState<T>(
 			});
 		},
 	};
+}
+
+/** Only the fallback notice belongs to the UI. Bindings stay in the existing bot services. */
+export function preferences(ctx: NshHostContext) {
+	return privateState<DroneSettingsSnapshot & { fallbackBotIds?: string[] }>(ctx, "settings", () => ({
+		language: "zh",
+		defaultModel: "",
+		autoCompact: true,
+		permissionMode: "default",
+		fastBrainEnabled: false,
+	}));
 }

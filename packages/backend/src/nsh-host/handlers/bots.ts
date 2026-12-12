@@ -8,6 +8,8 @@ import {
 	type RpcHandler,
 	type ScheduleEntry,
 } from "../types";
+import { botBindings, botSelection, modelRef, saveBot, storeBotModel } from "./bot-models";
+import { modelCatalog } from "./models";
 
 const days: BotWeekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const labels = "日一二三四五六";
@@ -48,40 +50,29 @@ function botOperations(ctx: NshHostContext) {
 		return ctx.backend.bots;
 	};
 	const notes = privateState<Record<string, string>>(ctx, "bot-notes", () => ({}));
-	const member = (bot: BotSummary, memoryContent?: string): BotSquadronMember => ({
-		id: bot.id,
-		nameZh: bot.name,
-		nameEn: bot.name,
-		role: bot.description,
-		status: "idle",
-		progressText: "",
-		memoryContent,
-	});
+	async function members() {
+		const [memory, models, bindings] = await Promise.all([
+			notes.read(),
+			modelCatalog(ctx).listModels(),
+			botBindings(ctx),
+		]);
+		return (bot: BotSummary): BotSquadronMember => ({
+			...botSelection(bot, bindings, models),
+			id: bot.id,
+			nameZh: bot.name,
+			nameEn: bot.name,
+			role: bot.description,
+			status: "idle",
+			progressText: "",
+			memoryContent: memory[bot.id],
+		});
+	}
 	async function detail(id: unknown) {
 		const bot = await bots().get({ id: String(id) });
 		if (!bot) throw new NshHostError("NOT_FOUND", "Unknown bot");
 		return bot;
 	}
-	async function save(b: BotDetail) {
-		return bots().save({
-			id: b.id,
-			name: b.name,
-			description: b.description,
-			prompt: b.prompt,
-			tools: b.tools,
-			model: b.model,
-			avatar: b.avatar,
-			memory: b.memory,
-			enabled: b.enabled,
-			memoryAccess: b.memoryAccess,
-			permission: b.permission,
-			schedule: b.schedule,
-			playbooks: b.playbooks,
-			skills: b.skills,
-			extensions: b.extensions,
-			mcpServers: b.mcpServers,
-		});
-	}
+	const save = (b: BotDetail) => saveBot(ctx, b);
 	const list = async () => (await bots().list({})).flatMap(schedules);
 	async function find(id: unknown) {
 		const found = (await list()).find((s) => s.row.id === id);
@@ -90,15 +81,24 @@ function botOperations(ctx: NshHostContext) {
 		if (schedules(bot)[found.index]?.row.id !== id) throw new NshHostError("CONFLICT", "Routine changed");
 		return { ...found, bot };
 	}
-	return { bots, notes, member, detail, save, list, find };
+	return { bots, notes, members, detail, save, list, find };
 }
 export function createBotOps(ctx: NshHostContext): Record<string, RpcHandler> {
-	const { bots, notes, member, detail, save, list, find } = botOperations(ctx);
+	const { bots, notes, members, detail, save, list, find } = botOperations(ctx);
 
 	return {
 		"ops.listBots": async () => {
-			const memory = await notes.read();
-			return (await bots().list({})).map((b) => member(b, memory[b.id]));
+			return (await bots().list({})).map(await members());
+		},
+		"ops.setBotModel": async (id, ref) => {
+			const bot = await detail(id);
+			if (
+				ref !== null &&
+				(typeof ref !== "string" ||
+					!(await modelCatalog(ctx).listModels()).some((m) => m.enabled && modelRef(m) === ref))
+			)
+				throw new NshHostError("MODEL_NOT_ENABLED", "Select an enabled provider/model in Model Settings");
+			await storeBotModel(ctx, bot, ref);
 		},
 		"ops.updateBotDoc": async (id, kind, text) => {
 			const b = await detail(id);
@@ -107,7 +107,7 @@ export function createBotOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			if (kind === "memory") await notes.update((rows) => ({ ...rows, [b.id]: text }));
 			else await save({ ...b, prompt: text });
 			const updated = await detail(id);
-			return { ...member(updated, (await notes.read())[b.id]), soulContent: updated.prompt };
+			return { ...(await members())(updated), soulContent: updated.prompt };
 		},
 		"ops.listSchedules": async () => (await list()).map((s) => s.row),
 		"ops.createSchedule": async (raw) => {

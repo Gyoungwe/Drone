@@ -184,6 +184,8 @@ export interface BotHandoffRecord {
 }
 
 export interface BotSquadronMember {
+	model: string | null;
+	modelFallback: boolean;
 	id: InsectId;
 	nameZh: string;
 	nameEn: string;

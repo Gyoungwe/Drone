@@ -12,8 +12,19 @@ import {
 	type SessionSummary,
 	type SubagentHandoffSnapshot,
 } from "../types";
+import { sessionModel } from "./bot-models";
+import { modelCatalog } from "./models";
 
 import { workspacePath } from "./workspace";
+
+// UI2 composers send insect IDs. The Pi roster and /bot use role IDs.
+const assistantIds = new Map([
+	["bee", "main"],
+	["dragonfly", "literature"],
+	["beetle", "analysis"],
+	["mantis", "review"],
+	["ant", "knowledge"],
+]);
 
 function mapSessionMessage(message: SessionMessage, index: number): ChatMessage {
 	const role = message.role === "user" || message.role === "assistant" ? message.role : "system";
@@ -108,9 +119,11 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 			const input = (rawInput ?? {}) as { cwd?: string; title?: string; botId?: InsectId };
 			const sessions = requireSessions(ctx);
 			const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
+			const initialBotId = input.botId ? (assistantIds.get(input.botId) ?? input.botId) : undefined;
 			const meta = await sessions.createSession({
 				cwd: await workspacePath(ctx, cwd),
-				initialBotId: input.botId,
+				initialBotId,
+				...(await sessionModel(ctx, initialBotId ?? "main", await modelCatalog(ctx).listModels())),
 			});
 			if (input.title) {
 				await sessions.setSessionName(meta.sessionId, input.title);
