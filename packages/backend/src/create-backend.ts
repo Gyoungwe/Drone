@@ -42,6 +42,7 @@ import { composeItemsAndWaits } from "./services/wait-composition";
 import type { SessionEngine } from "./session-engine/engine";
 import { getAgentDir } from "./session-engine/engine";
 import { createLiteratureTranslator } from "./session-engine/literature-translate";
+import { type SummaryCompletion, summaryCompleter } from "./session-engine/summary-model";
 import { SessionService, type SessionServiceOptions } from "./session-service";
 import type { SessionServicePort } from "./session-service-port";
 import type { LoginServicePort } from "./settings/login";
@@ -108,6 +109,7 @@ export interface BackendServices {
 	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
 	/** Renderer-facing projection over the durable B1 compute service. */
 	computeAdapter: ComputeHostAdapter;
+	completeSummary?: SummaryCompletion;
 	/** Lightweight academic selection translation / explanation using 3-tier model fallback. */
 	translateLiteratureSelection(input: LiteratureTranslateInput): Promise<LiteratureTranslateResult>;
 	dispose(): Promise<void>;
@@ -290,6 +292,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		decisionFeedback: sessions.harness,
 		memory: createMemoryServicePort(memory, sessions.harness.piCore),
 		computeAdapter,
+		completeSummary: summaryCompleter(
+			() => sessions.getModelRuntime(),
+			() => sessions.models.getSummaryModel(),
+		),
 		translateLiteratureSelection: createLiteratureTranslator({
 			getRuntime: () => sessions.getModelRuntime(),
 			getTranslationModelRef: () => sessions.models.getTranslationModel(),

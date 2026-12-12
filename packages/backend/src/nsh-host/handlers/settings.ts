@@ -1,6 +1,8 @@
 import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
+import { mcpSettings } from "../../session-engine/mcp-settings";
 import { getSubscriptionQuota } from "../../settings/subscription-quota";
+import { disabledExtensions } from "../extension-state";
 import { privateState } from "../state";
 import {
 	type AccountQuotaSnapshot,
@@ -9,68 +11,25 @@ import {
 	type IntegrationToggleEntry,
 	type LocalExtensionEntry,
 	type MobileLinkStatus,
-	type ModelInfo,
 	type NshHostContext,
 	NshHostError,
-	type ProviderAuthInfo,
 	type RpcHandler,
-	type SkillCatalogEntry,
 	type StatusBarItem,
 } from "../types";
+import { modelHandlers } from "./models";
+import { nativePrompt } from "./native-auth";
+import { skillSettings } from "./skills";
 import { workspacePath } from "./workspace";
 
 function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const listModels = async (): Promise<ModelInfo[]> => {
-		const raw = (await ctx.backend.sessions?.listModels()) ?? [];
-		const prefs = await ctx.backend.models?.getPrefs();
-		const hidden = prefs?.hiddenModels ?? {};
-		return raw.map((m) => ({
-			provider: m.provider,
-			id: m.id,
-			label: m.label || m.id,
-			contextWindow: 0,
-			enabled: !hidden[m.provider]?.includes(m.id),
-			supportsVision: m.imageInput ?? true,
-		}));
-	};
-
+	const modelApi = modelHandlers(ctx);
 	return {
-		"settings.listModels": listModels,
-		"settings.listProviders": async (): Promise<ProviderAuthInfo[]> => {
-			const providers = (await ctx.backend.settings?.listProviders()) ?? [];
-			return providers.map((p) => ({
-				provider: p.id,
-				label: p.name || p.id,
-				authKind: p.oauth ? "oauth" : "api-key",
-				connected: Boolean(p.configured),
-				...(typeof p.authLabel === "string" && p.authLabel ? { accountHint: p.authLabel } : {}),
-			}));
-		},
-		"settings.toggleModelEnabled": async (rawModelId, rawEnabled): Promise<ModelInfo[]> => {
-			const modelRef = String(rawModelId ?? "");
-			const enabled = Boolean(rawEnabled);
-			const slash = modelRef.indexOf("/");
-			if (slash < 1) {
-				const matches = (await listModels()).filter((m) => m.id === modelRef);
-				const [match] = matches;
-				if (matches.length !== 1 || !match)
-					throw new NshHostError("INVALID_ARGS", "Provide provider/model id");
-				await ctx.backend.models?.setModelHidden(match.provider, match.id, !enabled);
-			}
-			if (slash > 0 && ctx.backend.models) {
-				await ctx.backend.models.setModelHidden(
-					modelRef.slice(0, slash),
-					modelRef.slice(slash + 1),
-					!enabled,
-				);
-			}
-			return listModels();
-		},
+		...modelApi,
 		"settings.syncUpstreamModels": async (rawProvider) => {
 			const provider = String(rawProvider ?? "");
 			if (!ctx.backend.settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
 			const result = await ctx.backend.settings.syncProviderModels({ providerId: provider });
-			const models = await listModels();
+			const models = await modelApi["settings.listModels"]();
 			return { added: result.synced, total: result.total, models };
 		},
 		"settings.testProvider": async (rawProvider) => {
@@ -90,29 +49,40 @@ function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	};
 }
 
-function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler> {
+function extensionCatalog(ctx: NshHostContext) {
+	const disabled = disabledExtensions(ctx);
 	const builtinList: BuiltinExtensionInfo[] = readBundledExtensions(ctx.extensionRoots ?? []).map((ext) => ({
 		id: ext.key,
+		source: "builtin",
 		name: ext.name,
 		version: ext.version,
 		description: `Bundled Pi extension ${ext.name}`,
 		enabled: true,
 	}));
 
-	const listBuiltin = async (): Promise<BuiltinExtensionInfo[]> => [...builtinList];
+	const listBuiltin = async (): Promise<BuiltinExtensionInfo[]> => {
+		const off = await disabled.read();
+		return builtinList.map((e) => ({ ...e, enabled: !off.includes(e.id) }));
+	};
 	const packages = ctx.backend.packages;
 	const listLocal = async (): Promise<LocalExtensionEntry[]> => {
+		const off = await disabled.read();
 		const sources = (await packages?.listPluginSources?.()) ?? [];
 		return sources
 			.filter((r) => r.kind === "local")
 			.map((r) => ({
 				id: r.installPath,
 				path: r.source,
+				source: r.source,
 				label: r.packageName,
-				enabled: true,
+				enabled: !off.includes(r.installPath),
 				loadedAt: Date.parse(r.installedAt),
 			}));
 	};
+	return { disabled, listBuiltin, listLocal, packages };
+}
+function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler> {
+	const { disabled, listBuiltin, listLocal, packages } = extensionCatalog(ctx);
 	const addLocal = async (path: unknown) => {
 		if (typeof path !== "string" || !isAbsolute(path))
 			throw new NshHostError("INVALID_PATH", "Absolute local path required");
@@ -134,15 +104,25 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 		const receipt = await packages.removePackage(found.id, "user");
 		if (receipt.status !== "succeeded" || (await listLocal()).some((item) => item.id === id))
 			throw new Error("Extension removal failed");
+		await disabled.update((ids) => ids.filter((i) => i !== found.id));
 		await ctx.backend.sessions?.reloadMcpSessions?.();
 	};
 	return {
+		"settings.setExtensionEnabled": async (id, enabled) => {
+			const entry = [...(await listBuiltin()), ...(await listLocal())].find((e) => e.id === id);
+			if (!entry || typeof enabled !== "boolean" || entry.id === "drone-harness")
+				throw new NshHostError("INVALID_ARGS", "Unknown or protected extension");
+			await disabled.update((ids) =>
+				enabled ? ids.filter((i) => i !== id) : [...new Set([...ids, entry.id])],
+			);
+			await ctx.backend.sessions?.reloadMcpSessions?.();
+		},
 		"settings.listExtensions": async () => ({ builtin: await listBuiltin(), local: await listLocal() }),
 		"settings.addLocalExtension": addLocal,
 		"settings.removeLocalExtension": removeLocal,
 		"settings.updateBuiltinExtension": async (rawName): Promise<BuiltinExtensionInfo> => {
 			const name = String(rawName ?? "");
-			const found = builtinList.find((e) => e.name === name || e.id === name);
+			const found = (await listBuiltin()).find((e) => e.name === name || e.id === name);
 			if (!found) throw new NshHostError("NOT_FOUND", `Builtin extension not found: ${name}`);
 			if ((await packages?.updatePackage(found.name))?.status !== "succeeded")
 				throw new NshHostError("UPDATE_FAILED", "Bundled extension is pinned");
@@ -155,19 +135,57 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 	};
 }
 
-function createIntegrationAndQuotaSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const listIntegrations = async (): Promise<IntegrationToggleEntry[]> => {
-		const snapshot = await ctx.backend.mcp?.getConfig(ctx.defaultCwd);
-		if (!snapshot) return [];
-		return snapshot.servers.map((srv) => ({
-			id: srv.name,
-			kind: "mcp" as const,
-			name: srv.name,
-			detail: srv.transport ?? "stdio",
-			enabled: !srv.disabled,
-		}));
+function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
+	const api = mcpSettings(ctx.agentDir);
+	const item = (entry: ReturnType<typeof api.list>[number]): IntegrationToggleEntry => ({
+		name: entry.name,
+		id: entry.name,
+		kind: "mcp",
+		detail: `${"url" in entry.config ? "HTTP" : "stdio"} · ${entry.config.exposure ?? "codemode"}`,
+		enabled: entry.config.enabled !== false,
+	});
+	const reload = () => ctx.backend.sessions?.reloadMcpSessions?.();
+	return {
+		"settings.listIntegrations": () => api.list().map(item),
+		"settings.addMcpServer": async () => {
+			const name = await nativePrompt({ message: "MCP · 服务器名称", visible: true });
+			const url = await nativePrompt({ message: "MCP · HTTPS URL", visible: true });
+			const entry = api.add(name, url);
+			await reload();
+			return item(entry);
+		},
+		"settings.removeMcpServer": async (id) => {
+			api.remove(id);
+			await reload();
+		},
+		"settings.toggleIntegration": async (id, enabled) => {
+			if (typeof enabled !== "boolean") throw Error("Expected boolean");
+			const entry = api.toggle(id, enabled);
+			await reload();
+			return item(entry);
+		},
+		"settings.listMcpTools": (id) =>
+			api.tools(id).catch(() => {
+				throw new NshHostError("MCP_UNAVAILABLE", "Tool inventory unavailable. Check /mcp");
+			}),
+		"settings.listConnectors": api.connectors,
+		"settings.authorizeConnector": async (id) => {
+			try {
+				await api.authorize(
+					id,
+					async (url) => {
+						await nativePrompt({ url });
+					},
+					(signal) => nativePrompt({ message: "OAuth · 回调地址" }, signal),
+				);
+				await reload();
+			} catch {
+				throw new NshHostError("AUTH_FAILED", "Connector authorization incomplete");
+			}
+		},
 	};
-
+}
+function quotaSettings(): Record<string, RpcHandler> {
 	const readQuota = async (): Promise<AccountQuotaSnapshot> => {
 		const provider = (await getSubscriptionQuota()).providers.find((p) => p.groups.length);
 		const buckets = provider?.groups.flatMap((g) => g.buckets);
@@ -182,17 +200,6 @@ function createIntegrationAndQuotaSettings(ctx: NshHostContext): Record<string, 
 		};
 	};
 	return {
-		"settings.listIntegrations": listIntegrations,
-		"settings.toggleIntegration": async (rawId, rawEnabled): Promise<IntegrationToggleEntry> => {
-			const id = String(rawId ?? "");
-			const enabled = Boolean(rawEnabled);
-			if (ctx.backend.mcp) {
-				await ctx.backend.mcp.setServerEnabled(id, enabled, ctx.defaultCwd);
-			}
-			const found = (await listIntegrations()).find((i) => i.id === id);
-			if (!found || found.enabled !== enabled) throw new Error("Integration not updated");
-			return found;
-		},
 		"settings.accountQuota": readQuota,
 		"statusBar.quota": readQuota,
 		"statusBar.listItems": async (): Promise<StatusBarItem[]> => [
@@ -207,7 +214,8 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 		...skillSettings(ctx),
 		...createModelSettings(ctx),
 		...createExtensionSettings(ctx),
-		...createIntegrationAndQuotaSettings(ctx),
+		...integrationSettings(ctx),
+		...quotaSettings(),
 	};
 }
 function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
@@ -247,43 +255,6 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
 			}
 			return state.update((old) => ({ ...old, ...patch }));
-		},
-	};
-}
-function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const skills = async (): Promise<SkillCatalogEntry[]> => {
-		const commands = (await ctx.backend.sessions?.listSlashCommandsForCwd(ctx.defaultCwd)) ?? [];
-		return commands.flatMap(({ skill }) =>
-			skill
-				? [
-						{
-							id: skill.name,
-							repo: skill.repository ?? skill.source,
-							name: skill.name,
-							version: skill.repositoryCommit ?? "",
-							summaryZh: skill.description,
-							summaryEn: skill.description,
-							detailMarkdown: skill.description,
-							updatable: skill.source.startsWith("npm:"),
-						},
-					]
-				: [],
-		);
-	};
-
-	return {
-		"settings.listSkills": skills,
-		"settings.updateSkill": async (id) => {
-			const entry = (await skills()).find((s) => s.id === id);
-			if (!entry?.repo.startsWith("npm:"))
-				throw new NshHostError("UPDATE_UNAVAILABLE", "Skill has no updatable package");
-			const receipt = await ctx.backend.packages?.updatePackage(entry.repo.slice(4));
-			if (receipt?.status !== "succeeded")
-				throw new NshHostError("UPDATE_FAILED", "Skill package update failed");
-			await ctx.backend.sessions?.reloadMcpSessions?.();
-			const updated = (await skills()).find((s) => s.id === id);
-			if (!updated) throw new Error("Updated skill missing");
-			return updated;
 		},
 	};
 }

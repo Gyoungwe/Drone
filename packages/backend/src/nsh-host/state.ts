@@ -6,7 +6,11 @@ import { StorageRegistry } from "../storage/registry";
 import type { NshHostContext } from "./types";
 
 /** NSH-only presentation data, kept out of Pi settings and session history. */
-export function privateState<T>(ctx: NshHostContext, name: string, initial: () => T) {
+export function privateState<T>(
+	ctx: Pick<NshHostContext, "backend" | "agentDir">,
+	name: string,
+	initial: () => T,
+) {
 	const root = join(droneDir(ctx.agentDir), "nsh");
 	const path = join(root, `${name}.json`);
 	const registry = ctx.backend.sessions?.getStorageRegistry?.() ?? new StorageRegistry();

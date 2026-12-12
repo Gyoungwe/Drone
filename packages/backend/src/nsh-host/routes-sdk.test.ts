@@ -29,10 +29,10 @@ const methods = {
 	knowledge: "tree read search applyPatch createNote listVaults bindVault runTidy",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
-		"search list inspect previewUrl importRecord translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
+		"search list inspect previewUrl importPaths importRecord translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
 	ops: "listBots updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost testHost listJobs cancelJob getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
 	settings:
-		"get patch listModels listProviders toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus listExtensions addLocalExtension removeLocalExtension updateBuiltinExtension listSkills updateSkill listIntegrations toggleIntegration accountQuota",
+		"get patch listModels listProviders authorizeProvider configureModel setExtensionEnabled addMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus listExtensions addLocalExtension removeLocalExtension updateBuiltinExtension listSkills updateSkill listIntegrations toggleIntegration accountQuota",
 	extensions: "listBuiltin listLocal addLocal removeLocal",
 	statusBar: "listItems quota",
 };

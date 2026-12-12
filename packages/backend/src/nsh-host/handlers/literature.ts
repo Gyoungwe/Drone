@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isReadonlyEntry, readBundledExtensions } from "../../extensions/bundled";
 import { openExtensionReadHost } from "../../session-engine/extension-read-host";
+import { disabledExtensions } from "../extension-state";
 import { privateState } from "../state";
 import {
 	type InstitutionLoginStatus,
@@ -9,6 +10,7 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
+import { importPdfs } from "./import-pdf";
 
 function paper(hit: unknown): LiteratureRecord {
 	if (!hit || typeof hit !== "object") throw Error("Invalid literature result");
@@ -33,6 +35,8 @@ function paper(hit: unknown): LiteratureRecord {
 	};
 }
 async function lookup(ctx: NshHostContext, query: string) {
+	if ((await disabledExtensions(ctx).read()).includes("pi-research"))
+		throw new NshHostError("SERVICE_UNAVAILABLE", "Research extension disabled");
 	const pkg = readBundledExtensions(ctx.extensionRoots ?? []).find((p) => p.key === "pi-research");
 	const entries = pkg?.entries.filter(isReadonlyEntry);
 	if (!entries?.length) throw new NshHostError("SERVICE_UNAVAILABLE", "pi-research is not installed");
@@ -91,6 +95,12 @@ export function createLiteratureHandlers(ctx: NshHostContext): Record<string, Rp
 		"literature.search": search,
 		"literature.inspect": find,
 		"literature.previewUrl": async (id) => (await find(id)).previewPath,
+		"literature.importPaths": async (raw) => {
+			const imported = await importPdfs(ctx, raw, (doi) => lookup(ctx, doi));
+			const ids = new Set(imported.map((e) => e.id));
+			await records.update((rows) => [...imported, ...rows.filter((r) => !ids.has(r.id))]);
+			return imported;
+		},
 		"literature.importRecord": async (raw) => {
 			const { queryOrDoi, category } = raw as { queryOrDoi: string; category?: string };
 			const query = queryOrDoi.trim();

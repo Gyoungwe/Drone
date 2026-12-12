@@ -51,6 +51,7 @@ export interface ResolveProposalOptions {
 }
 
 export interface BuiltinExtensionInfo {
+	source: string;
 	id: string;
 	name: string;
 	version: string;
@@ -59,6 +60,7 @@ export interface BuiltinExtensionInfo {
 }
 
 export interface LocalExtensionEntry {
+	source: string;
 	id: string;
 	path: string;
 	label: string;
@@ -98,6 +100,7 @@ export interface ScheduleEntry {
 }
 
 export interface ModelInfo {
+	providerName: string;
 	provider: string;
 	id: string;
 	label: string;
@@ -119,6 +122,7 @@ export interface SkillCatalogEntry {
 	readonly repo: string;
 	readonly name: string;
 	readonly version: string;
+	readonly summarySource: "original" | "generated" | "zh";
 	readonly summaryZh: string;
 	readonly summaryEn: string;
 	readonly detailMarkdown: string;

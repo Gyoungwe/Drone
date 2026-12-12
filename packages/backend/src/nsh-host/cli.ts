@@ -40,6 +40,14 @@ export async function runNshHostCli(argv: readonly string[] = process.argv.slice
 	async function load(callHost: HostCallInvoker) {
 		const { createBackend } = await import("../create-backend");
 		const { localFileKeyProtector } = await import("../storage/host-signing-key");
+		const { extensionFilter } = await import("./extension-state");
+		const { getAgentDir } = await import("../session-engine/engine");
+		const desktopIntegration = {
+			extensionPackageRoots: extensionRoots,
+			appendSystemPrompt: [],
+			additionalSkillPaths: [],
+			extensionFactoryForPath: extensionFilter(getAgentDir(), extensionRoots),
+		};
 		const backend = createBackend({
 			dailyDiscovery: false,
 			hostKeyProtector: localFileKeyProtector,
@@ -47,11 +55,7 @@ export async function runNshHostCli(argv: readonly string[] = process.argv.slice
 				dir: fileURLToPath(new URL("../../../harness/agents", import.meta.url)),
 				digests: botDigests,
 			},
-			desktopIntegration: {
-				extensionPackageRoots: extensionRoots,
-				appendSystemPrompt: [],
-				additionalSkillPaths: [],
-			},
+			desktopIntegration,
 			renderPdfPages: createHostPdfRenderer(() => callHost),
 		});
 
