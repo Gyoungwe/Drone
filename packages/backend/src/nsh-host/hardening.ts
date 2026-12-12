@@ -5,7 +5,7 @@ import { NshHostError } from "./types";
 export const NSH_PIPE_TOKEN_ENV = "DRONE_NSH_PIPE_TOKEN";
 
 export function assertTokenFormat(token: string) {
-	if (!/^(?:[a-f0-9]{64}|[a-z0-9+/_-]{43}=?|[!-~]{32})$/i.test(token)) {
+	if (!/^[a-f0-9]{64}$/i.test(token)) {
 		throw new NshHostError("MISSING_PIPE_TOKEN", "DRONE_NSH_PIPE_TOKEN requires a 32-byte random token");
 	}
 }
@@ -18,6 +18,9 @@ const FORBIDDEN_EXEC_FLAGS = [
 	"--debug",
 	"--debug-brk",
 	"--debug-port",
+	"--require",
+	"--loader",
+	"--experimental-loader",
 ] as const;
 
 const SECRET_PATTERNS: readonly RegExp[] = [
@@ -36,15 +39,17 @@ export interface HardeningCheckOptions {
 }
 
 function isForbiddenExecArg(arg: string): boolean {
+	if (arg.startsWith("-r")) return true;
+	const normalized = arg.replaceAll("_", "-");
 	for (const flag of FORBIDDEN_EXEC_FLAGS) {
-		if (arg === flag || arg.startsWith(`${flag}=`)) return true;
+		if (normalized === flag || normalized.startsWith(`${flag}=`)) return true;
 	}
 	return false;
 }
 
 /**
- * Pure-Node equivalent of Electron Fuses: rejects debugger/inspector injection
- * and `NODE_OPTIONS` preload tampering before any host runtime initializes.
+ * The launcher must scrub NODE_OPTIONS before exec. Node has already loaded
+ * preloads by the time this second check can refuse backend initialization.
  */
 export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): void {
 	const env = options.env ?? process.env;
@@ -59,9 +64,14 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 				"Refusing to start NSH host with NODE_OPTIONS set in environment",
 			);
 		}
-		for (const arg of execArgv) {
+		for (const [index, arg] of execArgv.entries()) {
+			if (arg === "--import" || arg.startsWith("--import=")) {
+				const loader = arg === "--import" ? execArgv[index + 1] : arg.slice("--import=".length);
+				if (loader !== "tsx" && loader !== "jiti/register")
+					throw new NshHostError("INSECURE_RUNTIME", "Unexpected Node preload");
+			}
 			if (isForbiddenExecArg(arg)) {
-				throw new NshHostError("INSECURE_RUNTIME", `Refusing to start NSH host with inspector enabled`);
+				throw new NshHostError("INSECURE_RUNTIME", "Unexpected Node runtime flag");
 			}
 		}
 	}

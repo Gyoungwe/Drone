@@ -8,7 +8,7 @@ import { createProjectSpaceService, protectedRootReason } from "../../project/pr
 import { StorageRegistry } from "../../storage/registry";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type ProjectSpace, type RpcHandler } from "../types";
-import { assertPathWithinRoots } from "./workspace";
+import { workspacePath } from "./workspace";
 
 function projectSources(ctx: NshHostContext) {
 	const sessions = ctx.backend.sessions;
@@ -56,7 +56,7 @@ export function createProjectOps(ctx: NshHostContext): Record<string, RpcHandler
 		const input = raw as Partial<ProjectSpace>;
 		const name = (input.name ?? existing?.name)?.trim();
 		if (!name) throw new NshHostError("INVALID_ARGS", "Missing project name");
-		const cwd = await assertPathWithinRoots(input.cwd ?? existing?.cwd ?? "", ctx.workspaceRoots);
+		const cwd = await workspacePath(ctx, input.cwd ?? existing?.cwd ?? "");
 		if (protectedRootReason(cwd, realpathSync(homedir()), dailyWorkspaceDir()))
 			throw new NshHostError("INVALID_PATH", "Protected project root");
 		const duplicate = (await list()).find((p) => p.cwd === cwd && p.id !== existing?.id);

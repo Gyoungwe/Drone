@@ -149,7 +149,7 @@ export function parseClientFrame(rawLine: string): ClientToHostFrame {
 		if (typeof parsed.error !== "string") throw new NshHostError("BAD_FRAME", "Missing host error");
 		return { type: "host_call_result", id: parsed.id, ok: false, error: parsed.error };
 	}
-	throw new NshHostError("BAD_FRAME", `Unsupported client frame type: ${parsed.type}`);
+	throw new NshHostError("BAD_FRAME", "Unsupported client frame type");
 }
 
 /**
@@ -157,7 +157,8 @@ export function parseClientFrame(rawLine: string): ClientToHostFrame {
  * to prevent OOM from unbounded lines without a newline terminator.
  */
 export class NdjsonFrameDecoder {
-	private chunks: Buffer[] = [];
+	private pending = Buffer.alloc(0);
+	private readonly utf8 = new TextDecoder("utf-8", { fatal: true });
 	private bufferedBytes = 0;
 
 	constructor(private readonly maxBytes = MAX_FRAME_BYTES) {}
@@ -172,12 +173,18 @@ export class NdjsonFrameDecoder {
 			const nlIndex = buf.indexOf(0x0a, offset);
 			if (nlIndex === -1) {
 				const tail = buf.subarray(offset);
-				this.bufferedBytes += tail.length;
-				if (this.bufferedBytes >= this.maxBytes) {
+				const size = this.bufferedBytes + tail.length;
+				if (size >= this.maxBytes) {
 					this.reset();
 					throw new NshHostError("FRAME_TOO_LARGE", `Inbound frame exceeds ${this.maxBytes} byte limit`);
 				}
-				this.chunks.push(tail);
+				if (size > this.pending.length) {
+					const next = Buffer.alloc(Math.min(this.maxBytes, Math.max(size, this.pending.length * 2)));
+					this.pending.copy(next, 0, 0, this.bufferedBytes);
+					this.pending = next;
+				}
+				tail.copy(this.pending, this.bufferedBytes);
+				this.bufferedBytes = size;
 				break;
 			}
 
@@ -187,10 +194,11 @@ export class NdjsonFrameDecoder {
 				this.reset();
 				throw new NshHostError("FRAME_TOO_LARGE", `Inbound frame exceeds ${this.maxBytes} byte limit`);
 			}
-			const fullBuf = this.chunks.length > 0 ? Buffer.concat([...this.chunks, part], lineBytes) : part;
-			this.chunks = [];
-			this.bufferedBytes = 0;
-			const trimmed = fullBuf.toString("utf8").replace(/\r$/, "").trim();
+			const fullBuf = this.bufferedBytes
+				? Buffer.concat([this.pending.subarray(0, this.bufferedBytes), part], lineBytes)
+				: part;
+			this.reset();
+			const trimmed = this.utf8.decode(fullBuf).trim();
 			if (trimmed.length > 0) lines.push(trimmed);
 			offset = nlIndex + 1;
 		}
@@ -198,7 +206,7 @@ export class NdjsonFrameDecoder {
 	}
 
 	reset(): void {
-		this.chunks = [];
+		this.pending = Buffer.alloc(0);
 		this.bufferedBytes = 0;
 	}
 }
@@ -214,9 +222,10 @@ export class EventRingBuffer {
 		this.slots = new Array<EventFrame | undefined>(capacity);
 	}
 
-	push(event: DroneEvent): EventFrame {
-		this.seq += 1;
-		const frame: EventFrame = { type: "event", seq: this.seq, event };
+	push(event: DroneEvent, maxBytes = MAX_FRAME_BYTES): EventFrame {
+		const frame: EventFrame = { type: "event", seq: this.seq + 1, event };
+		encodeFrame(frame, maxBytes);
+		this.seq = frame.seq;
 		const writeIdx = (this.head + this.count) % this.capacity;
 		this.slots[writeIdx] = frame;
 		if (this.count < this.capacity) {

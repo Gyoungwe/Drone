@@ -64,7 +64,7 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			const start = Date.now();
 			const probed = await adapter().probeHost(id);
 			const ok = probed.health.status === "healthy";
-			return { ok, latencyMs: Date.now() - start, message: probed.health.details ?? probed.health.status };
+			return { ok, latencyMs: Date.now() - start, message: probed.health.status };
 		},
 		"ops.listJobs": async (): Promise<ComputeJob[]> => {
 			const jobs = await adapter().listJobs();

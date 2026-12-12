@@ -17,6 +17,7 @@ import {
 	type SkillCatalogEntry,
 	type StatusBarItem,
 } from "../types";
+import { workspacePath } from "./workspace";
 
 function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const listModels = async (): Promise<ModelInfo[]> => {
@@ -79,7 +80,7 @@ function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				return { ok: false, latencyMs: 0, message: "Settings service unavailable" };
 			}
 			const res = await ctx.backend.settings.testProvider(provider);
-			return { ok: res.ok, latencyMs: Date.now() - start, message: res.error ?? "OK" };
+			return { ok: res.ok, latencyMs: Date.now() - start, message: res.ok ? "OK" : "Provider probe failed" };
 		},
 		"settings.mobileLinkStatus": async (): Promise<MobileLinkStatus> => ({
 			enabled: false,
@@ -115,9 +116,10 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 	const addLocal = async (path: unknown) => {
 		if (typeof path !== "string" || !isAbsolute(path))
 			throw new NshHostError("INVALID_PATH", "Absolute local path required");
+		const source = await workspacePath(ctx, path, true);
 		if (!packages?.previewPluginSource || !packages.installPluginSource)
 			throw new NshHostError("SERVICE_UNAVAILABLE", "Package service unavailable");
-		const request = { kind: "local", path } as const;
+		const request = { kind: "local", path: source } as const;
 		const preview = await packages.previewPluginSource(request);
 		const result = await packages.installPluginSource(request, preview.integrity);
 		if (!result.record) throw new NshHostError("INSTALL_FAILED", "Local extension installation failed");

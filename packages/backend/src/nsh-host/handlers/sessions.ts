@@ -13,7 +13,7 @@ import {
 	type SubagentHandoffSnapshot,
 } from "../types";
 
-import { assertPathWithinRoots } from "./workspace";
+import { workspacePath } from "./workspace";
 
 function mapSessionMessage(message: SessionMessage, index: number): ChatMessage {
 	const role = message.role === "user" || message.role === "assistant" ? message.role : "system";
@@ -108,8 +108,10 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 			const input = (rawInput ?? {}) as { cwd?: string; title?: string; botId?: InsectId };
 			const sessions = requireSessions(ctx);
 			const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
-			await assertPathWithinRoots(cwd, ctx.workspaceRoots);
-			const meta = await sessions.createSession({ cwd, initialBotId: input.botId });
+			const meta = await sessions.createSession({
+				cwd: await workspacePath(ctx, cwd),
+				initialBotId: input.botId,
+			});
 			if (input.title) {
 				await sessions.setSessionName(meta.sessionId, input.title);
 			}
@@ -138,7 +140,7 @@ function sessionActions(
 			if (!sessions.listActiveSessionRuntime().some((s) => s.sessionId === sessionId)) {
 				const old = (await listMetas()).find((m) => m.sessionId === sessionId);
 				if (!old?.sessionFile || old.readOnly) throw new NshHostError("NOT_FOUND", "No writable session");
-				await assertPathWithinRoots(old.cwd, ctx.workspaceRoots);
+				await workspacePath(ctx, old.cwd);
 				await sessions.openSession(old.sessionFile);
 			}
 			const ids = newPromptIds();

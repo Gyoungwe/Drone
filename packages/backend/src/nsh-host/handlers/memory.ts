@@ -7,7 +7,7 @@ import {
 	type ResolveProposalOptions,
 	type RpcHandler,
 } from "../types";
-import { assertPathWithinRoots } from "./workspace";
+import { workspacePath } from "./workspace";
 
 function encodeRefId(ref: MemoryEntryRef): string {
 	if (ref.kind === "file") return `file:${ref.layer}:${ref.file}`;
@@ -96,8 +96,7 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem> {
 	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & { id?: string };
 	const scope = input.scope === "global" ? "global" : "project";
-	const cwd = input.projectCwd ?? ctx.defaultCwd;
-	await assertPathWithinRoots(cwd, ctx.workspaceRoots);
+	const cwd = await workspacePath(ctx, input.projectCwd ?? ctx.defaultCwd);
 	const title = String(input.title ?? "").trim();
 	const content = String(input.content ?? "");
 	if (!title) throw new NshHostError("INVALID_ARGS", "Memory title is required");
@@ -121,8 +120,7 @@ async function listFromPort(
 ): Promise<MemoryItem[]> {
 	const mem = ctx.backend.memory;
 	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
-	const cwd = projectCwd ?? ctx.defaultCwd;
-	await assertPathWithinRoots(cwd, ctx.workspaceRoots);
+	const cwd = await workspacePath(ctx, projectCwd ?? ctx.defaultCwd);
 	const entries = await mem.entries(cwd);
 	const all = [...(entries.project ?? []), ...(entries.global ?? [])].map(
 		(entry): MemoryItem => ({

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
@@ -51,6 +52,7 @@ export class NshPipeServer {
 	private readonly peers = new Set<ActivePeer>();
 	private readonly pendingHostCalls = new Map<string, PendingHostCall>();
 	private unixServer: Server | null = null;
+	private opening?: Promise<void>;
 
 	private closed = false;
 
@@ -65,40 +67,37 @@ export class NshPipeServer {
 
 	/** Mode A: attaches the NDJSON pipe protocol directly to a stdio stream pair. */
 	attachStdio(input: Readable, output: Writable, onDisconnect?: () => void): () => void {
-		const detach = this.attachStreams(input, output, () => {
-			onDisconnect?.();
-		});
-		return detach;
+		if (this.closed) throw new NshHostError("HOST_CLOSED", "NSH host shut down");
+		return this.attachStreams(input, output, onDisconnect);
 	}
 
 	/** Mode B: opens a strict `0600` Unix Domain Socket (never binds any TCP port). */
 	async listenUnixSocket(socketPath: string): Promise<void> {
-		if (this.closed || this.unixServer) {
+		if (this.closed || this.unixServer || this.opening) {
 			throw new NshHostError("ALREADY_LISTENING", "Unix socket server is already listening");
 		}
-		if (!socketPath.startsWith("/") || Buffer.byteLength(socketPath) > 103)
+		if (!socketPath.startsWith("/") || socketPath.includes("\0") || Buffer.byteLength(socketPath) > 103)
 			throw new NshHostError("INVALID_PATH", "Expected absolute Unix socket path up to 103 bytes");
+		this.opening = this.bindSocket(socketPath);
+		try {
+			await this.opening;
+		} finally {
+			this.opening = undefined;
+		}
+	}
+
+	private async bindSocket(socketPath: string) {
 		const server = createServer((socket: Socket) => {
-			this.attachStreams(socket, socket);
+			if (this.closed || server !== this.unixServer) socket.destroy();
+			else this.attachStreams(socket, socket);
 		});
-		await new Promise<void>((resolveListen, rejectListen) => {
-			const onError = (error: Error) => {
-				server.off("listening", onListening);
-				rejectListen(error);
-			};
-			const onListening = () => {
-				server.off("error", onError);
-				resolveListen();
-			};
-			server.once("error", onError);
-			server.once("listening", onListening);
-			const mask = process.umask(0o177);
-			try {
-				server.listen({ path: socketPath });
-			} finally {
-				process.umask(mask);
-			}
-		});
+		const mask = process.umask(0o177);
+		try {
+			server.listen({ path: socketPath });
+		} finally {
+			process.umask(mask);
+		}
+		await once(server, "listening");
 		try {
 			await chmod(socketPath, 0o600);
 		} catch (error) {
@@ -110,9 +109,7 @@ export class NshPipeServer {
 
 	/** Pushes an event into the 512-item ring buffer and broadcasts to all authenticated peers. */
 	emitEvent(event: DroneEvent): void {
-		if (event.type === "stream_delta" && Buffer.byteLength(event.delta) > this.maxFrameBytes)
-			throw new NshHostError("FRAME_TOO_LARGE", "Event exceeds frame limit");
-		const frame = this.eventBuffer.push(event);
+		const frame = this.eventBuffer.push(event, this.maxFrameBytes);
 		for (const peer of this.peers) {
 			if (peer.authenticated && !peer.closed) peer.send(frame);
 		}
@@ -149,6 +146,7 @@ export class NshPipeServer {
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
+		if (this.opening) await Promise.allSettled([this.opening]);
 		for (const [id, pending] of this.pendingHostCalls) {
 			clearTimeout(pending.timer);
 			pending.reject(new NshHostError("HOST_CLOSED", "NSH host shut down"));
@@ -181,7 +179,7 @@ export class NshPipeServer {
 			closed: false,
 			send: (frame) => {
 				if (peer.closed) return;
-				if (output.writableLength > MAX_FRAME_BYTES) {
+				if (output.writableLength > this.maxFrameBytes) {
 					output.destroy();
 					peer.close();
 					return;

@@ -13,7 +13,15 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
-import { assertPathWithinRoots, buildUnifiedDiff, readBounded, writeChecked } from "./workspace";
+import {
+	assertPathWithinRoots,
+	buildUnifiedDiff,
+	publicPath,
+	readBounded,
+	resolveCanonicalPath,
+	workspacePath,
+	writeChecked,
+} from "./workspace";
 
 interface VaultEntry {
 	id: string;
@@ -94,7 +102,11 @@ function vaultAccess(ctx: NshHostContext) {
 	async function listVaults() {
 		const rows = await vaults.read();
 		if (rows.length) {
-			for (const row of rows) await assertPathWithinRoots(row.path, ctx.workspaceRoots);
+			for (const row of rows) {
+				const canonical = await assertPathWithinRoots(row.path, ctx.workspaceRoots);
+				if (canonical !== row.path) throw new NshHostError("INVALID_PATH", "Vault path changed");
+				await publicPath(ctx, canonical, true);
+			}
 			const current = rows.find((row) => row.active);
 			if (current) await ctx.activateVault?.(current.path);
 			return rows;
@@ -102,7 +114,8 @@ function vaultAccess(ctx: NshHostContext) {
 		const binding = await ctx.backend.knowledgeRead?.query("binding", {}, ctx.defaultCwd);
 		if (!binding || typeof binding !== "object" || !("vault" in binding) || typeof binding.vault !== "string")
 			return [];
-		const path = binding.vault;
+		if (!isAbsolute(binding.vault)) throw new NshHostError("INVALID_PATH", "Expected absolute Vault path");
+		const path = await publicPath(ctx, await resolveCanonicalPath(binding.vault), true);
 		return [{ id: "pi-knowledge", name: basename(path), path, active: true }];
 	}
 	async function activeVault() {
@@ -118,6 +131,7 @@ function vaultAccess(ctx: NshHostContext) {
 		if (!rawPath.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown note");
 		const target = isAbsolute(rawPath) ? rawPath : resolve(vaultRoot, rawPath);
 		const absPath = await assertPathWithinRoots(target, [vaultRoot]);
+		if (!absPath.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown target");
 		return { vaultRoot, absPath, relPath: relative(vaultRoot, absPath) };
 	};
 
@@ -242,7 +256,7 @@ function vaultActions(ctx: NshHostContext, { listVaults, vaults }: Access): Reco
 			if (!vaultPath || !isAbsolute(vaultPath)) {
 				throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
 			}
-			const path = await assertPathWithinRoots(vaultPath, ctx.workspaceRoots);
+			const path = await workspacePath(ctx, vaultPath, true);
 			await mkdir(path, { recursive: true });
 			const name = input.name?.trim() || basename(path);
 			const bound = { id: path, name, path, active: true };

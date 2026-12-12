@@ -36,10 +36,28 @@ it("consumes secrets and rejects injected runtime flags", () => {
 	expect(consumePipeToken(env)).toBe(token);
 	expect(env.DRONE_NSH_PIPE_TOKEN).toBeUndefined();
 	expect(() => assertSecureNodeRuntime({ env: { NODE_OPTIONS: "--require foo" } })).toThrow();
-	for (const flag of ["--inspect", "--inspect-brk=9000"])
+	for (const flag of ["--inspect", "--inspect-brk=9000", "--inspect_brk=9000", "-r", "--require=fixture"])
 		expect(() => assertSecureNodeRuntime({ env, execArgv: [flag] })).toThrow();
+	expect(() => consumePipeToken({ DRONE_NSH_PIPE_TOKEN: "a".repeat(32) })).toThrow();
+});
+it("rejects malformed UTF-8 and keeps oversized events out of replay", () => {
+	expect(() => new NdjsonFrameDecoder().push(Buffer.from([0xff, 10]))).toThrow();
+	const host = new NshPipeServer({ token, maxFrameBytes: 100, onInvoke: async () => null });
+	expect(() =>
+		host.emitEvent({
+			type: "stream_delta",
+			sessionId: "s",
+			messageId: "m",
+			done: false,
+			delta: "x".repeat(90),
+		}),
+	).toThrow();
+	expect(host.currentSeq()).toBe(0);
 });
 it("bounds fragmented frames before parsing", () => {
+	const line = Buffer.from("汉字\r\n");
+	const decoder = new NdjsonFrameDecoder(line.length);
+	expect([...line].flatMap((byte) => decoder.push(Buffer.from([byte])))).toEqual(["汉字"]);
 	const d = new NdjsonFrameDecoder(8);
 	d.push("12345");
 	expect(() => d.push("6789")).toThrow();
@@ -106,11 +124,19 @@ describe("private paths", () => {
 			await host.close();
 		}
 	});
+	it("releases a socket even when shutdown races startup", async () => {
+		const host = server(),
+			path = join(root, "starting");
+		await Promise.all([host.listenUnixSocket(path), host.close()]);
+		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+	});
 	it("exchanges frames on a private socket and releases it", async () => {
 		const host = server(),
 			path = join(root, "pipe");
-		await host.listenUnixSocket(path);
+		const starting = host.listenUnixSocket(path);
 		try {
+			await expect(host.listenUnixSocket(path)).rejects.toMatchObject({ code: "ALREADY_LISTENING" });
+			await starting;
 			await expect(server().listenUnixSocket(path)).rejects.toMatchObject({ code: "EADDRINUSE" });
 			expect((await stat(path)).mode & 0o777).toBe(0o600);
 			const client = connect(path);
@@ -126,16 +152,18 @@ describe("private paths", () => {
 			client.end();
 			await once(client, "close");
 		} finally {
+			await starting;
 			await host.close();
 		}
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(() => pair(host)).toThrow();
 	});
 	it("rejects traversal, dangling links and unregistered methods", async () => {
 		const router = createNshRouter({
 			backend: {},
 			defaultCwd: root,
 			workspaceRoots: new Set([root]),
-			agentDir: root,
+			agentDir: join(root, "agent"),
 			emitEvent: () => undefined,
 		});
 		await expect(router.invoke("constructor", [])).rejects.toMatchObject({ code: "METHOD_NOT_FOUND" });

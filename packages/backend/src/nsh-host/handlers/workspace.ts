@@ -79,6 +79,18 @@ export async function assertPathWithinRoots(
 	throw new NshHostError("PATH_OUTSIDE_WORKSPACE", `Path is outside allowed workspace roots: ${targetPath}`);
 }
 
+/** A broad workspace such as HOME must never grant file access to Pi's credential store. */
+export async function publicPath(ctx: NshHostContext, path: string, recursive = false) {
+	const agent = await resolveCanonicalPath(ctx.agentDir);
+	if (isWithinRoot(path, agent) || (recursive && isWithinRoot(agent, path)))
+		throw new NshHostError("PRIVATE_PATH", "Pi agent storage is private");
+	return path;
+}
+
+export async function workspacePath(ctx: NshHostContext, path: string, recursive = false) {
+	return publicPath(ctx, await assertPathWithinRoots(path, ctx.workspaceRoots), recursive);
+}
+
 export function buildUnifiedDiff(path: string, before: string, after: string): string {
 	if (before === after) return "";
 	const beforeLines = before.split("\n");
@@ -103,11 +115,10 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 	return {
 		"workspace.listFiles": async (rawCwd, rawSubPath) => {
 			const cwd = typeof rawCwd === "string" && rawCwd.trim() ? rawCwd : ctx.defaultCwd;
-			const roots = ctx.workspaceRoots;
-			const baseRoot = await assertPathWithinRoots(cwd, roots);
+			const baseRoot = await workspacePath(ctx, cwd);
 			const target =
 				typeof rawSubPath === "string" && rawSubPath.trim() ? resolve(baseRoot, rawSubPath) : baseRoot;
-			const safeDir = await assertPathWithinRoots(target, [baseRoot]);
+			const safeDir = await publicPath(ctx, await assertPathWithinRoots(target, [baseRoot]));
 			const dirents = await readdir(safeDir, { withFileTypes: true });
 			const entries: WorkspaceEntry[] = [];
 			for (const entry of dirents) {
@@ -132,7 +143,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 		},
 
 		"workspace.readFile": async (rawPath) => {
-			const safePath = await assertPathWithinRoots(String(rawPath ?? ""), ctx.workspaceRoots);
+			const safePath = await workspacePath(ctx, String(rawPath ?? ""));
 			return readBounded(safePath);
 		},
 
@@ -140,7 +151,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 			if (typeof rawContent !== "string") {
 				throw new NshHostError("INVALID_ARGS", "workspace.writeFile requires string content");
 			}
-			const safePath = await assertPathWithinRoots(String(rawPath ?? ""), ctx.workspaceRoots);
+			const safePath = await workspacePath(ctx, String(rawPath ?? ""));
 			await mkdir(dirname(safePath), { recursive: true });
 			await writeChecked(safePath, rawContent, ctx.workspaceRoots);
 		},
@@ -149,7 +160,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 			if (typeof rawNextContent !== "string") {
 				throw new NshHostError("INVALID_ARGS", "workspace.diff requires string nextContent");
 			}
-			const safePath = await assertPathWithinRoots(String(rawPath ?? ""), ctx.workspaceRoots);
+			const safePath = await workspacePath(ctx, String(rawPath ?? ""));
 			const before = existsSync(safePath) ? await readBounded(safePath) : "";
 			return {
 				path: safePath,

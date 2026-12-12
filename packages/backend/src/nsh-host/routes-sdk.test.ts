@@ -80,6 +80,31 @@ it("persists settings, projects and Vault selection and validates note paths", a
 		router.invoke("ops.createProject", [{ name: "bad", cwd: tmpdir(), trusted: true }]),
 	).rejects.toThrow();
 });
+it("keeps agent files private even inside a broader workspace", async () => {
+	const { ctx, cwd, router } = await workspace();
+	const path = join(ctx.agentDir, "auth.json");
+	await symlink(ctx.agentDir, join(cwd, "alias"));
+	for (const [method, args] of [
+		["workspace.writeFile", [path, "fixture"]],
+		["workspace.diff", [join(cwd, "alias", "auth.json"), "fixture"]],
+		["workspace.listFiles", [cwd, "alias"]],
+		["knowledge.bindVault", [{ path: cwd }]],
+	] as const)
+		await expect(router.invoke(method, [...args])).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+});
+it("rejects unregistered local sources before touching the installer", async () => {
+	const { router } = await workspace();
+	for (const method of ["extensions.addLocal", "settings.addLocalExtension"])
+		await expect(router.invoke(method, [tmpdir()])).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+});
+it("checks the resolved note extension", async () => {
+	const { cwd, router } = await workspace();
+	const path = join(cwd, "notes");
+	await router.invoke("knowledge.bindVault", [{ path }]);
+	await router.invoke("workspace.writeFile", [join(path, "data.json"), "{}"]);
+	await symlink("data.json", join(path, "alias.md"));
+	await expect(router.invoke("knowledge.read", ["alias.md"])).rejects.toMatchObject({ code: "INVALID_PATH" });
+});
 it("dispatches to a real isolated backend, including unsaved sessions", async () => {
 	const { cwd, ctx } = await workspace();
 	const roots = [fileURLToPath(new URL("../../../desktop/extension-packages/node_modules", import.meta.url))];
@@ -92,6 +117,14 @@ it("dispatches to a real isolated backend, including unsaved sessions", async ()
 	try {
 		await backend.sessions.init();
 		const routes = createNshRouter({ ...ctx, backend, extensionRoots: roots });
+		const probe = vi.spyOn(backend.settings, "testProvider").mockResolvedValueOnce({
+			ok: false,
+			error: "api_key=private-fixture",
+		});
+		const result = await routes.invoke("settings.testProvider", ["fixture"]);
+		probe.mockRestore();
+		expect(result).toMatchObject({ ok: false });
+		expect(JSON.stringify(result)).not.toContain("private-fixture");
 		const session = (await routes.invoke("sessions.create", [{ cwd, title: "NSH" }])) as { id: string };
 		expect(await routes.invoke("sessions.list", [])).toContainEqual(
 			expect.objectContaining({ id: session.id, title: "NSH" }),
