@@ -133,7 +133,23 @@ it("allows an explicit file grant restricted to the same user", async () => {
 	}));
 });
 
+const administrators = "S-1-5-32-544";
+const adminFile = { ...file, owner: administrators };
+
+it("accepts inherited user-only access with the elevated token's default file owner", async () => {
+	await verifyWindowsStage("stage", false, [1], async () => ({
+		...snapshot,
+		defaultOwner: administrators,
+		files: [adminFile],
+	}));
+});
+
 it.each([
+	{ files: [adminFile] },
+	{ defaultOwner: administrators, directory: { ...directory, owner: administrators } },
+	{ defaultOwner: administrators, files: [{ ...adminFile, flags: 0 }] },
+	{ defaultOwner: administrators, files: [{ ...adminFile, sid: administrators }] },
+	{ defaultOwner: administrators, files: [{ ...adminFile, count: 2 }] },
 	{ directory: null },
 	{ directory: { ...directory, count: 0 } },
 	{ directory: { ...directory, count: 2 } },
