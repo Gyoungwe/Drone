@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
+import { trackSkills } from "./capabilities.ts";
 import type { IndexedEntry } from "./classify.ts";
 import { tokenize } from "./lexical.ts";
 
@@ -237,7 +238,7 @@ export function expandDomains(
 		via,
 		activated: [],
 	};
-	pi.appendEntry(EXPANDED_ENTRY, record);
+	trackSkills(pi, entries, selectedSkills, () => pi.appendEntry(EXPANDED_ENTRY, record));
 	return record;
 }
 

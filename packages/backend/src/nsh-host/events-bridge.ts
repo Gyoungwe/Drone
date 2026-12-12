@@ -7,6 +7,7 @@ import type {
 import { routeHintDisplay } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import {
+	capabilityStep,
 	childSnapshot,
 	modelError,
 	panelSnapshot,
@@ -103,6 +104,10 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 			steps[0]?.status ??
 			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
 	});
+	if (event.type === "entry_appended") {
+		const step = capabilityStep(event.entry);
+		return step ? trace([step]) : null;
+	}
 	if (event.type === "context_recall") {
 		const steps = recallSteps(event.recall);
 		return steps.length ? trace(steps) : null;

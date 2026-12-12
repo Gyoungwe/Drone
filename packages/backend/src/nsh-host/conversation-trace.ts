@@ -73,6 +73,21 @@ function replayDetails(tool: { name: string; details?: unknown; output: string }
 	}
 }
 
+export function capabilityStep(entry: unknown): Step | undefined {
+	if (!entry || typeof entry !== "object" || !("customType" in entry) ||
+		entry.customType !== "drone:capability/loaded/v1" || !("data" in entry) ||
+		!entry.data || typeof entry.data !== "object") return;
+	const { v, turnId, kind, name, source, count, status } = entry.data as Record<string, unknown>;
+	const valid = (value: unknown): value is string => typeof value === "string" &&
+		/^[\p{L}\p{N}_.@-]{1,80}$/u.test(value) && clean(value) === value;
+	if (v !== 1 || !valid(turnId) || !valid(name) || !valid(source) || !valid(kind) ||
+		!["skill", "connector", "extension-tool", "mcp"].includes(kind) ||
+		typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 ||
+		(status !== "running" && status !== "done" && status !== "error")) return;
+	return { id: ["cap", turnId, kind, source, name].join(":"), kind: "tool", label: name, status,
+		capability: { kind, name, source, count } };
+}
+
 export function toolStep(id: string, name: string, status: Step["status"], details?: unknown): Step {
 	const source = status === "done" && sourceStep(id, name, details);
 	if (source) return source;

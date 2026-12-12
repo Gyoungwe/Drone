@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -51,6 +51,33 @@ async function load(
 		.filter((path) => !path.startsWith("<inline:"));
 	return { errors: loader.getExtensions().errors, paths };
 }
+
+describe("optional user classifier", () => {
+	const name = "@gyoungwe/pi-fastbrain";
+	it.each(["user", "project", "manual", "redirected", "bundled", "other", "misnamed"])("%s", async (mode) => {
+		const fixture = world();
+		const pkg = mode === "other" ? "@gyoungwe/pi-core" : name;
+		const base = mode === "project" ? "project/.pi" : "agent";
+		const folder = join(base, "npm/node_modules", pkg);
+		const root = join(fixture.root, folder);
+		if (mode === "redirected") {
+			mkdirSync(join(root, ".."), { recursive: true });
+			symlinkSync(fixture.pkg("outside", name), root);
+		} else fixture.pkg(folder, mode === "misnamed" ? "@gyoungwe/pi-core" : pkg);
+		const settings = mode === "manual" ? { extensions: [root] } : { packages: ["npm:" + pkg] };
+		writeFileSync(join(fixture.root, base, "settings.json"), JSON.stringify(settings));
+		const settingsManager = SettingsManager.create(fixture.project, fixture.agentDir, {
+			projectTrusted: true,
+		});
+		const options = bundledWinsOptions(
+			{ cwd: fixture.project, agentDir: fixture.agentDir, settingsManager },
+			{ skillDirs: [], roots: mode === "bundled" ? [fixture.pkg("builtin", name)] : [] },
+			{},
+		);
+		const factory = await options.extensionFactoryForPath(join(root, "src/index.ts"));
+		expect(typeof factory).toBe(mode === "user" ? "undefined" : "function");
+	});
+});
 
 describe("settings.json top-level extensions cannot bring back a host package copy", () => {
 	it("skips a copy named by folder (user settings) and by entry file (project settings, relative path)", async () => {

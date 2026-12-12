@@ -9,6 +9,7 @@ import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { autoUnlockRoute } from "./auto-unlock.ts";
 import { AVAILABLE_BOT_ROUTES, botDispatchSuggestion, domainToBotRoute } from "./bot-dispatch.ts";
+import { watchCapabilities } from "./capabilities.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, resolveRouterConfig } from "./config.ts";
 import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
@@ -44,7 +45,6 @@ import { directorySkillRoot } from "./store.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
 export const HINT_MESSAGE = "drone-route-hint";
-/** Default Jev confidence floor; strong rules route directly and weak rules participate in Jev fusion. */
 export const HINT_THRESHOLD = DEFAULT_JEV_THRESHOLD;
 
 interface TurnRoute {
@@ -65,11 +65,6 @@ interface RoutingHint {
 	suggestedBot?: string;
 }
 
-/**
- * D4 fallback: the rule layer could not tell, so only the user's own sentence (and a bounded prior user
- * intent excerpt for short follow-ups) goes to Jev — and only when the user supplied a key. The sentence
- * is never logged or written to the index; `details` carry no text.
- */
 async function jevHint(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
@@ -216,7 +211,6 @@ function resolveRoutingHint(
 	);
 }
 
-/** D4 rule hint (with the Jev fallback) and D7 named-skill expansion for one user turn. */
 async function routeTurn(
 	pi: ExtensionAPI,
 	state: RouterState,
@@ -234,11 +228,16 @@ async function routeTurn(
 	if (prepared.continuation || !text)
 		return hintTurn(namedNames, carryRoute(prepared.domains), prepared.explicitCapabilityRequest);
 	const rule = ruleHint(text);
-	if (rule?.strength === "strong" || rule?.strength === "meta")
-		return hintTurn(namedNames, ruleRoute(rule), prepared.explicitCapabilityRequest);
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
-	const jev = await jevHint(pi, ctx, settings, text, previousUserIntent(branch));
-	const hint = resolveRoutingHint(rule, jev, prepared, text);
+	const local = settings.jev?.provider === "laya-local";
+	if (rule?.strength === "meta" || (!local && rule?.strength === "strong"))
+		return hintTurn(namedNames, ruleRoute(rule), prepared.explicitCapabilityRequest);
+	const jev = await jevHint(pi, ctx, settings, text, previousUserIntent(branch)).catch(() => undefined);
+	if (local && jev && !jev.belowThreshold)
+		return hintTurn(namedNames, { ...jev, source: "jev" }, prepared.explicitCapabilityRequest);
+	if (rule?.strength === "strong")
+		return hintTurn(namedNames, ruleRoute(rule), prepared.explicitCapabilityRequest);
+	const hint = resolveRoutingHint(rule, local ? undefined : jev, prepared, text);
 	return hint ? hintTurn(namedNames, hint, prepared.explicitCapabilityRequest) : { namedNames };
 }
 
@@ -333,6 +332,7 @@ async function beforeAgentStart(
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */
 export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): void {
 	const state = createRouterState();
+	watchCapabilities(pi, state);
 	const liveCache: LiveSkillsCache = {};
 	const lastTrace: { current?: TurnRecallTrace } = {};
 	pi.on("session_start", async (_event, ctx) => {

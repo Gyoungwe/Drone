@@ -2,8 +2,17 @@ import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { mapSessionMessages, recallSteps, routing, toolStep } from "./conversation-trace";
+import { capabilityStep, mapSessionMessages, recallSteps, routing, toolStep } from "./conversation-trace";
 import { conversationFiles, requireDirectory } from "./handlers/conversation-files";
+
+it("accepts only bounded capability metadata from custom entries", () => {
+	const customType = "drone:capability/loaded/v1";
+	const data = { v:1, turnId:"example", kind:"skill", name:"review", source:"research", status:"done", count:2, args:"private" };
+	const step = capabilityStep({ customType, data });
+	expect(step?.capability).toEqual({ kind:"skill", name:"review", source:"research", count:2 });
+	expect(capabilityStep({customType, data:{...data, name:"/private/data"}})).toBeUndefined();
+	expect(capabilityStep({customType, data:{...data, v:2}})).toBeUndefined();
+});
 
 it("exposes route domains separately from capability calls without forwarding prompt text", () => {
 	const step = routing({ domains: ["literature-web"], source: "rule", named: [], confidence: 1, text: "private" });
