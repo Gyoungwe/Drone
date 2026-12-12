@@ -162,16 +162,12 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 	return null;
 }
 
-/**
- * Bridges `BackendServices` event streams into the unified `DroneEvent` union.
- * Returns a single idempotent cleanup callback that detaches every listener.
- */
-export function bridgeBackendEvents(
+function subscribeSessionEvents(
 	backend: Partial<BackendServices>,
 	emit: (event: DroneEvent) => void,
-	messageIds = new Map<string, string>(),
-): () => void {
-	const unsubs: Array<() => void> = [];
+	messageIds: Map<string, string>,
+	unsubs: Array<() => void>,
+) {
 	const blocks = new Map<string, number>();
 
 	if (backend.sessions?.onEvent) {
@@ -194,6 +190,19 @@ export function bridgeBackendEvents(
 			}),
 		);
 	}
+}
+
+/**
+ * Bridges `BackendServices` event streams into the unified `DroneEvent` union.
+ * Returns a single idempotent cleanup callback that detaches every listener.
+ */
+export function bridgeBackendEvents(
+	backend: Partial<BackendServices>,
+	emit: (event: DroneEvent) => void,
+	messageIds = new Map<string, string>(),
+): () => void {
+	const unsubs: Array<() => void> = [];
+	subscribeSessionEvents(backend, emit, messageIds);
 	if (backend.sessions?.onTrustRequest)
 		unsubs.push(
 			backend.sessions.onTrustRequest((req) =>

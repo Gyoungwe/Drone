@@ -88,7 +88,9 @@ export async function previewPage(ctx: NshHostContext, record: LiteratureRecord,
 			const top = (100 * (matrix[5] - height * 0.85)) / viewport.height;
 			const text = item.str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 			const width = item.width / size.width;
-			return [`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${text}</span>`];
+			return [
+				`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${text}</span>`,
+			];
 		});
 		const html = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>

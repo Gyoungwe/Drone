@@ -7,15 +7,30 @@ import { conversationFiles, requireDirectory } from "./handlers/conversation-fil
 
 it("accepts only bounded capability metadata from custom entries", () => {
 	const customType = "drone:capability/loaded/v1";
-	const data = { v:1, turnId:"example", kind:"skill", name:"review", source:"research", status:"done", count:2, args:"private" };
+	const data = {
+		v: 1,
+		turnId: "example",
+		kind: "skill",
+		name: "review",
+		source: "research",
+		status: "done",
+		count: 2,
+		args: "private",
+	};
 	const step = capabilityStep({ customType, data });
-	expect(step?.capability).toEqual({ kind:"skill", name:"review", source:"research", count:2 });
-	expect(capabilityStep({customType, data:{...data, name:"/private/data"}})).toBeUndefined();
-	expect(capabilityStep({customType, data:{...data, v:2}})).toBeUndefined();
+	expect(step?.capability).toEqual({ kind: "skill", name: "review", source: "research", count: 2 });
+	expect(capabilityStep({ customType, data: { ...data, name: "/private/data" } })).toBeUndefined();
+	expect(capabilityStep({ customType, data: { ...data, v: 2 } })).toBeUndefined();
 });
 
 it("exposes route domains separately from capability calls without forwarding prompt text", () => {
-	const step = routing({ domains: ["literature-web"], source: "rule", named: [], confidence: 1, text: "private" });
+	const step = routing({
+		domains: ["literature-web"],
+		source: "rule",
+		named: [],
+		confidence: 1,
+		text: "private",
+	});
 	expect(step.domains).toEqual(["literature-web"]);
 	expect(JSON.stringify(step)).not.toContain("private");
 	expect(toolStep("load", "capability_load", "running").label).toBe("展开能力");
@@ -27,10 +42,16 @@ it("maps tool receipts to bounded references without bodies or unsafe paths", ()
 	expect(step.sources).toEqual([{ title: "约定", scope: "project" }]);
 	expect(JSON.stringify(step)).not.toContain("private");
 	expect(toolStep("m", "memory_save", "error", memory).sources).toBeUndefined();
-	const replay = mapSessionMessages([{
-		role: "assistant", text: "完成", thinking: "", images: [], timestamp: 1,
-		tools: [{ id: "m", name: "memory_save", args: "", output: JSON.stringify(memory), isError: false }],
-	}]);
+	const replay = mapSessionMessages([
+		{
+			role: "assistant",
+			text: "完成",
+			thinking: "",
+			images: [],
+			timestamp: 1,
+			tools: [{ id: "m", name: "memory_save", args: "", output: JSON.stringify(memory), isError: false }],
+		},
+	]);
 	expect(replay[0]?.processSteps?.[0]?.sources).toEqual(step.sources);
 	expect(JSON.stringify(replay)).not.toContain("private");
 	const note = (path: string) => toolStep("k", "research_read_knowledge", "done", { path, hash: "v1" });

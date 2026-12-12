@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { createBackend } from "../create-backend";
 import { startNshHostDaemon } from "./daemon";
-import { createNshRouter } from "./router";
 import { createProjectOps } from "./handlers/projects";
+import { createNshRouter } from "./router";
 import type { NshHostContext } from "./types";
 
 const sandbox = await vi.hoisted(async () => {
@@ -166,12 +166,20 @@ it("keeps a proposal pending when its saved body differs", async () => {
 	);
 	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
 });
-it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
+async function memoryVerificationFixture() {
 	const { ctx, cwd } = await workspace();
-	const stored = new Map<string, { ref: { kind: "file"; layer: "project" | "global"; file: string }; layer: "project" | "global"; title: string; body: string }>();
+	const stored = new Map<
+		string,
+		{
+			ref: { kind: "file"; layer: "project" | "global"; file: string };
+			layer: "project" | "global";
+			title: string;
+			body: string;
+		}
+	>();
 	let seq = 0;
 	let corruptNextProject = true;
-	let corruptGlobal = true;
+	const corruptGlobal = true;
 	const resolveDecisionOutcome = vi.fn();
 	const deleteSpy = vi.fn(async (_cwd: string, ref: { layer: string; file: string }) => {
 		stored.delete(`${ref.layer}:${ref.file}`);
@@ -216,6 +224,11 @@ it("normalizes memory verification, rolls back failed creates before retry, and 
 		},
 	});
 	const router = createNshRouter({ ...ctx, backend });
+	return { router, stored, deleteSpy, resolveDecisionOutcome };
+}
+
+it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
+	const { router, stored, deleteSpy, resolveDecisionOutcome } = await memoryVerificationFixture();
 
 	// Invalid action never defaults to global
 	await expect(router.invoke("memory.resolveProposal", ["p1", "accept"])).rejects.toMatchObject({

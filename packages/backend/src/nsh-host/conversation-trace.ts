@@ -48,19 +48,42 @@ function sourceStep(id: string, name: string, value: unknown): Step | undefined 
 	if (name === "memory_save") {
 		const entry = data.entry as { name?: unknown } | undefined;
 		const scope = data.layer;
-		if (data.action === "read" && typeof entry?.name === "string" && (scope === "global" || scope === "project"))
+		if (
+			data.action === "read" &&
+			typeof entry?.name === "string" &&
+			(scope === "global" || scope === "project")
+		)
 			return {
-				id, kind: "memory", status: "done", label: "召回记忆", sourceCount: 1,
+				id,
+				kind: "memory",
+				status: "done",
+				label: "召回记忆",
+				sourceCount: 1,
 				sources: [{ title: clean(entry.name), scope }],
 			};
 		if (data.action === "save" && typeof data.name === "string" && data.file)
 			return { id, kind: "memory", status: "done", label: `已记住：${clean(data.name)}` };
 	}
 	const path = data.path;
-	if (name === "research_read_knowledge" && data.hash && !data.missing && typeof path === "string" &&
-		/\.md$/iu.test(path) && !/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) && clean(path) === path) {
-		const title = (typeof data.title === "string" && clean(data.title)) || path.split("/").pop()?.slice(0, -3) || "笔记";
-		return { id, kind: "knowledge", status: "done", label: "读取知识库", sourceCount: 1, sources: [{ title, path }] };
+	if (
+		name === "research_read_knowledge" &&
+		data.hash &&
+		!data.missing &&
+		typeof path === "string" &&
+		/\.md$/iu.test(path) &&
+		!/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) &&
+		clean(path) === path
+	) {
+		const title =
+			(typeof data.title === "string" && clean(data.title)) || path.split("/").pop()?.slice(0, -3) || "笔记";
+		return {
+			id,
+			kind: "knowledge",
+			status: "done",
+			label: "读取知识库",
+			sourceCount: 1,
+			sources: [{ title, path }],
+		};
 	}
 }
 function replayDetails(tool: { name: string; details?: unknown; output: string }) {
@@ -74,18 +97,39 @@ function replayDetails(tool: { name: string; details?: unknown; output: string }
 }
 
 export function capabilityStep(entry: unknown): Step | undefined {
-	if (!entry || typeof entry !== "object" || !("customType" in entry) ||
-		entry.customType !== "drone:capability/loaded/v1" || !("data" in entry) ||
-		!entry.data || typeof entry.data !== "object") return;
+	if (
+		!entry ||
+		typeof entry !== "object" ||
+		!("customType" in entry) ||
+		entry.customType !== "drone:capability/loaded/v1" ||
+		!("data" in entry) ||
+		!entry.data ||
+		typeof entry.data !== "object"
+	)
+		return;
 	const { v, turnId, kind, name, source, count, status } = entry.data as Record<string, unknown>;
-	const valid = (value: unknown): value is string => typeof value === "string" &&
-		/^[\p{L}\p{N}_.@-]{1,80}$/u.test(value) && clean(value) === value;
-	if (v !== 1 || !valid(turnId) || !valid(name) || !valid(source) || !valid(kind) ||
+	const valid = (value: unknown): value is string =>
+		typeof value === "string" && /^[\p{L}\p{N}_.@-]{1,80}$/u.test(value) && clean(value) === value;
+	if (
+		v !== 1 ||
+		!valid(turnId) ||
+		!valid(name) ||
+		!valid(source) ||
+		!valid(kind) ||
 		!["skill", "connector", "extension-tool", "mcp"].includes(kind) ||
-		typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 ||
-		(status !== "running" && status !== "done" && status !== "error")) return;
-	return { id: ["cap", turnId, kind, source, name].join(":"), kind: "tool", label: name, status,
-		capability: { kind, name, source, count } };
+		typeof count !== "number" ||
+		!Number.isSafeInteger(count) ||
+		count < 1 ||
+		(status !== "running" && status !== "done" && status !== "error")
+	)
+		return;
+	return {
+		id: ["cap", turnId, kind, source, name].join(":"),
+		kind: "tool",
+		label: name,
+		status,
+		capability: { kind, name, source, count },
+	};
 }
 
 export function toolStep(id: string, name: string, status: Step["status"], details?: unknown): Step {
@@ -160,6 +204,44 @@ export function routing(route: RouteHint): Step {
 
 // Replay only display-safe metadata. Never forward reasoning, arguments, tool
 // output, private session files, raw error messages or supervisor requests.
+function appendHandoffs(
+	rows: ChatMessage[],
+	message: Extract<SessionMessage, { role: "subagent" }>,
+	id: string,
+	createdAt: number,
+) {
+	for (const run of message.runs) {
+		const child = run.childSessionId || run.panel?.childSessionId || run.sessionId;
+		if (!child) continue;
+		const snapshot = {
+			...childSnapshot(
+				child,
+				run.botName || run.agent,
+				run.lifecycleState || run.status,
+				run.summary || run.panel?.content,
+			),
+			stepCount: run.stepCount ?? 0,
+			durationMs: run.durationMs,
+		};
+		snapshot.task = clean(run.task ?? "");
+		snapshot.verdict = run.verdict;
+		snapshot.revision = run.revision;
+		snapshot.artifactCount = run.artifacts?.length ?? run.artifactPaths?.length;
+		snapshot.checkCount = run.checksRun?.length;
+		snapshot.failedChecks = run.checksRun?.filter((check) => check.status === "failed").length;
+		const last = rows.find((row) => row.subagentHandoff?.childSessionId === child);
+		if (last) last.subagentHandoff = snapshot;
+		else
+			rows.push({
+				id: `${id}-${child}`,
+				role: "assistant",
+				content: "",
+				createdAt,
+				subagentHandoff: snapshot,
+			});
+	}
+}
+
 export function mapSessionMessages(raw: SessionMessage[]) {
 	const rows: ChatMessage[] = [];
 	let pending: Step[] = [];
@@ -171,36 +253,7 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 			continue;
 		}
 		if (m.role === "subagent") {
-			for (const run of m.runs) {
-				const child = run.childSessionId || run.panel?.childSessionId || run.sessionId;
-				if (!child) continue;
-				const snapshot = {
-					...childSnapshot(
-						child,
-						run.botName || run.agent,
-						run.lifecycleState || run.status,
-						run.summary || run.panel?.content,
-					),
-					stepCount: run.stepCount ?? 0,
-					durationMs: run.durationMs,
-				};
-				snapshot.task = clean(run.task ?? "");
-				snapshot.verdict = run.verdict;
-				snapshot.revision = run.revision;
-				snapshot.artifactCount = run.artifacts?.length ?? run.artifactPaths?.length;
-				snapshot.checkCount = run.checksRun?.length;
-				snapshot.failedChecks = run.checksRun?.filter((check) => check.status === "failed").length;
-				const last = rows.find((row) => row.subagentHandoff?.childSessionId === child);
-				if (last) last.subagentHandoff = snapshot;
-				else
-					rows.push({
-						id: `${id}-${child}`,
-						role: "assistant",
-						content: "",
-						createdAt,
-						subagentHandoff: snapshot,
-					});
-			}
+			appendHandoffs(rows, m, id, createdAt);
 			continue;
 		}
 		if (m.role !== "assistant") continue;
