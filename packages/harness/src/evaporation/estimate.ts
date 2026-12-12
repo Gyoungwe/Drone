@@ -3,7 +3,7 @@
  * CJK×1.7 + 非 CJK/4，逐字符区段判断。
  */
 
-export const IMAGE_FULL_TOKENS = 1000;
+export { IMAGE_FULL_TOKENS } from "@gyoungwe/drone-contracts";
 export const IMAGE_STUB_TOKENS = 25;
 
 export function isCJKCode(cp: number): boolean {

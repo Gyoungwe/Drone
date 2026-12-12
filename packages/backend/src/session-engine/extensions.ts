@@ -6,11 +6,7 @@ import {
 	type SessionEvent,
 } from "@drone/shared";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import {
-	makePermissionGateExtensions,
-	type PermissionConfirm,
-	type PermissionModeRef,
-} from "@gyoungwe/drone-harness/permissions";
+import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
 import type { HarnessHost } from "../extensions/harness-host";
@@ -27,6 +23,7 @@ import {
 import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
+import { makePermissionGateExtensions } from "../permissions/host-gate";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
@@ -208,6 +205,7 @@ export function buildSessionExtensionFactories(
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {
 					projectRoot: cwd,
+					bundled: deps.extensionHarness?.bundled(),
 					confirm,
 					getMode: () => modeRef?.current ?? "default",
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,

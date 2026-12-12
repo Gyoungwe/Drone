@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
 import type { IndexedEntry } from "./classify.ts";
-import { DOMAIN_IDS } from "./domains.ts";
 import { tokenize } from "./lexical.ts";
 
 /** Custom entry recording expanded domains and unlocked skills on the session branch (`pi.appendEntry`, never in context). */

@@ -18,12 +18,6 @@ import { registerRouter } from "./router/extension.ts";
 import { registerTurnContext } from "./turn-context/index.ts";
 import { resolvePackageHarnessUnits } from "./units.ts";
 
-export { EVAP_BATCH_ENTRY, type EvapBatchInfo } from "./evaporation/index.ts";
-export { HARNESS_GUARD_CUSTOM_TYPE } from "./guards/index.ts";
-export { HARNESS_CHECKPOINT_ENTRY, HARNESS_CONTRACT_ENTRY, HARNESS_UNIT_ENTRY } from "./prompt/index.ts";
-export { SKILL_POLICY_CHANNEL } from "./router/skill-policy.ts";
-export { TURN_META_ENTRY } from "./turn-context/index.ts";
-
 /** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
 export default function droneHarness(pi: ExtensionAPI): void {
 	const { units } = resolvePackageHarnessUnits();
@@ -49,12 +43,3 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
 	registerPermissions(pi);
 }
-
-export {
-	DECISION_CORPUS_CHANNEL,
-	RECALL_OUTCOME_CHANNEL,
-	type RecallCandidateItem,
-	type RecallCandidatesRequest,
-	type RecallOutcomeEvent,
-	VAULT_CANDIDATES_CHANNEL,
-} from "./router/recall-hooks.ts";

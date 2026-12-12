@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SkillDomainSource } from "@drone/shared";
-import { domainById, indexFile, projectIndexDir } from "@gyoungwe/drone-harness/contracts";
+import { domainById, indexFile, projectIndexDir } from "@gyoungwe/drone-contracts";
 import { getAgentDir } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
 

@@ -4,9 +4,11 @@
  */
 
 export const HARNESS_CHECKPOINT_CUSTOM_TYPE = "drone-harness-checkpoint-v1" as const;
-export const HARNESS_CONTRACT_ENTRY = "drone-harness-contract" as const;
-export const HARNESS_CHECKPOINT_ENTRY = "drone-harness-checkpoint" as const;
-export const HARNESS_UNIT_ENTRY = "drone-harness-unit" as const;
+export {
+	HARNESS_CHECKPOINT_ENTRY,
+	HARNESS_CONTRACT_ENTRY,
+	HARNESS_UNIT_ENTRY,
+} from "@gyoungwe/drone-contracts";
 export const ANSWER_MODE_CUSTOM_TYPE = "drone-answer-mode-v1" as const;
 
 export type AnswerMode = "auto" | "quick" | "academic";

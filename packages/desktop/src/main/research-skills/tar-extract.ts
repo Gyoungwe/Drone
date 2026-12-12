@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
-import { scanSkillMarkdown } from "../guards/skill-mcp-scanner.ts";
 import {
 	frontmatterField,
 	isPermissiveLicense,
 	type OfficialResearchSkillSource,
 	resolveSkillLicense,
-} from "./sources.ts";
+	scanSkillMarkdown,
+} from "@gyoungwe/drone-contracts";
 import {
 	archiveRelativePath,
 	fallbackSkillName,

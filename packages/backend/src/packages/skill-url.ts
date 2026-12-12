@@ -1,4 +1,4 @@
-import { scanSkillMarkdown } from "@gyoungwe/drone-harness/contracts";
+import { scanSkillMarkdown } from "@gyoungwe/drone-contracts";
 import { decodeUtf8Text, downloadHttps, type HttpsDownloadFetcher, parseHttpsUrl } from "../https-download";
 import { parseFrontmatter } from "../session-engine/sdk";
 

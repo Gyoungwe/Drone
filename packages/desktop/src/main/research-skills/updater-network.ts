@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { createWriteStream, promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
-import { getOfficialResearchSkillSource, type OfficialResearchSkillSourceId } from "./sources.ts";
+import {
+	getOfficialResearchSkillSource,
+	type OfficialResearchSkillSourceId,
+} from "@gyoungwe/drone-contracts";
 import { COMMIT_RE } from "./store.ts";
 
 export const MAX_ARCHIVE_BYTES = 350 * 1024 * 1024;

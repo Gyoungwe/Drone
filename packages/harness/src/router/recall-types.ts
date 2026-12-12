@@ -1,6 +1,6 @@
 import { basename } from "node:path";
+import { scrubText } from "@gyoungwe/drone-contracts";
 import { redactRecall } from "../recall/index.ts";
-import { scrubText } from "../scrub-secrets.ts";
 
 export const VAULT_CANDIDATES_CHANNEL = "pi-knowledge:recall-candidates/v1";
 export const RECALL_OUTCOME_CHANNEL = "pi-fastbrain:outcome/v1";

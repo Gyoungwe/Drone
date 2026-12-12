@@ -7,7 +7,7 @@ import {
 	HARNESS_GUARD_CUSTOM_TYPE,
 	HARNESS_UNIT_ENTRY,
 	TURN_META_ENTRY,
-} from "@gyoungwe/drone-harness/extension";
+} from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import type { SessionTraces } from "./traces";
 

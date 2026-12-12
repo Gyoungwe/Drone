@@ -1,12 +1,18 @@
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import {
+	AUDIT_MAX_BYTES,
+	auditTail,
 	evaluateBashCommand,
 	irreversibleCommand,
 	irreversibleMessage,
-	loadPermissionConfig,
-	PermissionAuditLog,
+	type PermissionAuditEntry,
 	permissionAuditPath,
-} from "@gyoungwe/drone-harness/permissions";
+} from "@gyoungwe/drone-contracts/permissions";
+import { atomicWriteFileSync } from "../atomic-write";
+import { createLogger } from "../log";
+import { loadPermissionConfig } from "./settings";
 import { normalizeSshHostTarget, sshRoutineSessionKey } from "./ssh-host-scope";
 
 /** Remote commands reuse local bash rules and irreversible-command classification. */
@@ -44,7 +50,7 @@ export function makeRemoteCommandPolicy(options: {
 	agentDir: string;
 	mode: (sessionId: string | undefined) => PermissionMode;
 }): RemoteCommandPolicy {
-	const audit = new PermissionAuditLog(permissionAuditPath(options.agentDir));
+	const audit = permissionAuditPath(options.agentDir);
 	return (command, context) => {
 		const config = loadPermissionConfig(options.agentDir);
 		const evaluated = evaluateBashCommand(config.rules, command, "ask");
@@ -74,7 +80,7 @@ export function makeRemoteCommandPolicy(options: {
 		const fullAccess = options.mode(context.sessionId) === "fullAccess";
 		if (evaluated.action === "allow") return { action: "allow" };
 		if (fullAccess) {
-			audit.record({
+			auditRemote(audit, {
 				t: new Date().toISOString(),
 				sessionId: context.sessionId,
 				tool: "ssh",
@@ -92,4 +98,16 @@ export function makeRemoteCommandPolicy(options: {
 			sessionScope: "ssh-host-routine",
 		};
 	};
+}
+
+function auditRemote(path: string, entry: PermissionAuditEntry) {
+	try {
+		mkdirSync(dirname(path), { recursive: true });
+		appendFileSync(path, `${JSON.stringify(entry)}\n`);
+		if (statSync(path).size > AUDIT_MAX_BYTES) {
+			atomicWriteFileSync(path, auditTail(readFileSync(path, "utf8")));
+		}
+	} catch (error) {
+		createLogger("remote-permission").warn("SSH audit failed", error);
+	}
 }

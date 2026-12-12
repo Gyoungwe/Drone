@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { open, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type ExtensionAPI, parseSessionEntries, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { redactRecall } from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
 import { boundedText, contentText, record } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY, type HarnessSourceKind } from "../prompt/contract.ts";
 import { bm25Scores, lexicalCoverage } from "../router/lexical.ts";
-import { redactRecall } from "../scrub-secrets.ts";
 
 export interface HarnessRecallHit {
 	sourceKind: HarnessSourceKind;
@@ -171,24 +171,7 @@ export function makeHarnessRecallTool(
 
 import { makeReadToolOutputTool } from "./tool-output-reread.ts";
 
-export {
-	type BranchToolOutput,
-	collectBranchToolOutputs,
-	DEFAULT_REREAD_LIMIT,
-	MAX_CATALOG_ITEMS,
-	MAX_REREAD_CHARS,
-	MAX_REREAD_LIMIT,
-	makeReadToolOutputTool,
-	QUERY_CONTEXT_LINES,
-	READ_TOOL_OUTPUT_NOTICE,
-	READ_TOOL_OUTPUT_TOOL,
-	type ReadToolOutputCatalogResult,
-	type ReadToolOutputParams,
-	type ReadToolOutputResult,
-	type ReadToolOutputSliceResult,
-	rereadToolOutputFromBranch,
-	type ToolOutputCatalogItem,
-} from "./tool-output-reread.ts";
+export * from "./tool-output-reread.ts";
 
 export function registerRecallTool(pi: ExtensionAPI): void {
 	pi.registerTool(makeHarnessRecallTool(pi));

@@ -209,6 +209,14 @@ function collectCoreEntries(cfg) {
 			SKIP_EXT_SUFFIXES.some((s) => n.endsWith(s)) ||
 			isPrunedPdfjsPath(rel.slice(extPrefix.length)),
 	});
+	for (const top of ["package.json", "src"]) {
+		if (!existsSync(join(cfg.contractsDir, top))) throw new Error(`Missing contracts package input: ${top}`);
+		walkIntoEntries(
+			entries,
+			join(cfg.contractsDir, top),
+			`harness-package/node_modules/@gyoungwe/drone-contracts/${top}`,
+		);
+	}
 	for (const top of HARNESS_TOPS) {
 		walkIntoEntries(
 			entries,
@@ -261,6 +269,7 @@ function resolveBuildConfig(rawOpts) {
 		outDir: p(rawOpts.outDir, "packages/desktop/dist/core-update"),
 		desktopOutDir: p(rawOpts.desktopOutDir, "packages/desktop/out"),
 		extensionPackagesDir: p(rawOpts.extensionPackagesDir, "packages/desktop/extension-packages/node_modules"),
+		contractsDir: p(rawOpts.contractsDir, "packages/contracts"),
 		harnessDir: p(rawOpts.harnessDir, "packages/harness"),
 		piPackageSourceDir: p(rawOpts.piPackageSourceDir, "node_modules/@earendil-works/pi-coding-agent"),
 		computeRunnerDir: p(rawOpts.computeRunnerDir, "packages/backend/resources/compute-runner"),
@@ -352,7 +361,7 @@ export function buildCoreUpdate(rawOpts = {}) {
 function parseCliArgs(argv) {
 	const opts = {};
 	const strFlags = new Map(
-		"--out-dir:outDir --version:version --key-id:keyId --shell-abi:shellAbi --min-shell-version:minShellVersion --private-key-file:privateKeyFile --desktop-out-dir:desktopOutDir --extension-packages-dir:extensionPackagesDir --harness-dir:harnessDir --pi-package-dir:piPackageSourceDir --prev-manifest:prevManifestPath"
+		"--out-dir:outDir --version:version --key-id:keyId --shell-abi:shellAbi --min-shell-version:minShellVersion --private-key-file:privateKeyFile --desktop-out-dir:desktopOutDir --extension-packages-dir:extensionPackagesDir --harness-dir:harnessDir --contracts-dir:contractsDir --pi-package-dir:piPackageSourceDir --prev-manifest:prevManifestPath"
 			.split(" ")
 			.map((pair) => pair.split(":")),
 	);

@@ -2,16 +2,13 @@
 import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
-import {
-	makePermissionGateExtensions,
-	placeFinalPermissionCheckLast,
-} from "@gyoungwe/drone-harness/permissions";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import type { PiBotsDefinition } from "../../extensions/pi-bots-store";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
+import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "../../permissions/host-gate";
 import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
@@ -292,6 +289,7 @@ export async function spawnBotChildSession(
 		: undefined;
 	const childPermissionMode = getEffectiveMode;
 	const permission = makePermissionGateExtensions(agentDir, {
+		bundled: deps.extensionHarness?.bundled(),
 		projectRoot: canonicalCwd,
 		confirm,
 		getMode: getEffectiveMode,

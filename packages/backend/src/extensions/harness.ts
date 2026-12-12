@@ -1,4 +1,4 @@
-import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness/extension";
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";

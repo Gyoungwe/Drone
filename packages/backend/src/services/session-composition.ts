@@ -1,12 +1,6 @@
 import { join } from "node:path";
 import type { ContextManagerMode, PermissionMode } from "@drone/shared";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import {
-	readChannelWatchEnabled,
-	readContextManagerMode,
-	writeChannelWatchEnabled,
-	writeContextManagerMode,
-} from "@gyoungwe/drone-harness/contracts";
 import type { HarnessSettingsLatest } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
@@ -23,6 +17,12 @@ import {
 } from "../session-engine/extensions";
 import type { AgentSession, EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
+import {
+	readChannelWatchEnabled,
+	readContextManagerMode,
+	writeChannelWatchEnabled,
+	writeContextManagerMode,
+} from "../settings/harness";
 import { createDefaultStorageRegistry } from "../storage/registry";
 import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "./approvals";
 import { registerLiveSubagentSession } from "./live-subagent-registration";
@@ -207,12 +207,7 @@ export function getContextManagerConfigOnHost(): { mode: ContextManagerMode } {
 }
 
 export function setContextManagerModeOnHost(mode: ContextManagerMode): void {
-	try {
-		writeContextManagerMode(getAgentDir(), mode);
-	} catch (err) {
-		log.error("settings.json 写入失败（contextManager mode 未保存）", err);
-		throw err;
-	}
+	writeContextManagerMode(getAgentDir(), mode);
 	log.info("context manager mode", mode);
 }
 
@@ -221,12 +216,7 @@ export function getChannelWatchConfigOnHost(): { enabled: boolean } {
 }
 
 export function setChannelWatchEnabledOnHost(enabled: boolean): void {
-	try {
-		writeChannelWatchEnabled(getAgentDir(), enabled);
-	} catch (err) {
-		log.error("settings.json 写入失败（channel-watch 开关未保存）", err);
-		throw err;
-	}
+	writeChannelWatchEnabled(getAgentDir(), enabled);
 	log.info("channel watch enabled", enabled);
 }
 

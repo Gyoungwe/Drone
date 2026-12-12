@@ -1,45 +1,14 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { PermissionMode } from "./config.ts";
-
-export interface PermissionEventBus {
-	on(channel: string, handler: (data: unknown) => void): () => void;
-	emit(channel: string, data: unknown): void;
-}
-
-/** Host pushes live mode changes to the permission gate on this topic. */
-export const PERMISSION_MODE_CHANNEL = "drone:permission.mode/v1";
-/** Permission gate queries initial mode / host-managed ownership synchronously on session start. */
-export const PERMISSION_STATE_CHANNEL = "drone:permission.state/v1";
-/** Session entry type used by `/mode` in standalone Pi. */
-export const PERMISSION_MODE_ENTRY = "drone-permission-mode-v1";
-
-export type PermissionModeInput = PermissionMode | "auto" | "strict";
-
-export interface PermissionModeState {
-	mode: PermissionMode;
-	manualProjectEdits: boolean;
-	irreversibleMode?: PermissionMode;
-	/** True when the Drone host owns the inline permission gate for this session. */
-	managedByHost?: boolean;
-	/** Host HMAC proof bound to `PermissionStateRequest.challenge` (never forgeable over `pi.events`). */
-	hostProof?: string;
-}
-
-export interface PermissionStateRequest {
-	v: 1;
-	sessionId?: string;
-	/** Per-query random nonce that the real host permission gate signs to prove ownership. */
-	challenge?: string;
-	answer(state: Partial<PermissionModeState>): void;
-}
-
-export interface PermissionModeEvent {
-	v: 1;
-	sessionId?: string;
-	mode?: PermissionModeInput;
-	manualProjectEdits?: boolean;
-	irreversibleMode?: PermissionMode;
-}
+import type { PermissionMode } from "@gyoungwe/drone-contracts/permissions";
+import {
+	PERMISSION_MODE_CHANNEL,
+	PERMISSION_MODE_ENTRY,
+	PERMISSION_STATE_CHANNEL,
+	type PermissionEventBus,
+	type PermissionModeEvent,
+	type PermissionModeState,
+	type PermissionStateRequest,
+} from "@gyoungwe/drone-contracts/permissions";
 
 const VALID_MODES = new Set<string>(["default", "auto", "fullAccess", "strict"]);
 

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { DOMAINS } from "@gyoungwe/drone-contracts";
 import { estTokens } from "../../../packages/harness/src/evaporation/estimate.ts";
 import { matchBiosafetyRefusalPhrases } from "../../../packages/harness/src/guards/biosafety-refusal-detector.ts";
 import { HARNESS_CONTRACT, QUICK_ANSWER_CONTRACT } from "../../../packages/harness/src/prompt/contract.ts";
-import { DOMAINS } from "../../../packages/harness/src/router/domains.ts";
 import { DIRECTORY_SKILL, directoryDescription } from "../../../packages/harness/src/router/render.ts";
 import { formatResidentToolSchema } from "./resident-tool-schemas.ts";
 import type {

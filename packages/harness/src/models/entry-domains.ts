@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { DOMAIN_IDS } from "../router/domains.ts";
+import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
 import { type CapabilityEntry, fingerprintOf } from "../router/entries.ts";
 import { writeAtomic } from "../router/store.ts";
 import { ENTRY_QUESTION, entryState, type JevAccess, mapPool } from "./jev.ts";

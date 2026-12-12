@@ -1,7 +1,7 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { MESSAGES_FILE } from "./topic.ts";
+import { MESSAGES_FILE } from "@gyoungwe/drone-contracts";
 
 export { MESSAGES_FILE };
 

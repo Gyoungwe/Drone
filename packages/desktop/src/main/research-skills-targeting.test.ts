@@ -7,7 +7,7 @@ import {
 	createResearchSkillUpdater,
 	type FetchLike,
 	readInstalledResearchSkills,
-} from "../src/research-skills/index.ts";
+} from "./research-skills/index";
 
 const roots: string[] = [];
 afterEach(() => {

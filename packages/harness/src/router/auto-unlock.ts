@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
 import type { IndexedEntry } from "./classify.ts";
-import { DOMAIN_IDS } from "./domains.ts";
 import { expandDomains, expandedDomains, rankSkills, unlockedSkills } from "./expand.ts";
 
 interface RoutedHint {

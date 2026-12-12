@@ -1,8 +1,9 @@
 import type { ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
+import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
 import { type RouterState, requireConfig } from "./router.ts";
 
-export const SKILL_POLICY_CHANNEL = "drone:harness/skill-policy/v1";
+export { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 
 export interface SkillPolicyRequest {
 	v: 1;

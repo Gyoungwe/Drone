@@ -13,14 +13,15 @@
 
 ---
 
-## 2. Workspace 结构（5 个包）
+## 2. Workspace 结构（6 个包）
 
 | Workspace | 包名 | 职责与核心目录 |
 |---|---|---|
 | `packages/shared` | `@drone/shared` | 跨进程契约、TypeBox schema、IPC 域定义与共享纯逻辑：`packages/shared/src/host-api/`（所有新 IPC 域，如 `app.ts`、`bots.ts`、`compute.ts`、`handoffs.ts`、`items.ts`、`mcp.ts`、`memory.ts`、`packages.ts`、`permissions.ts`、`sessions.ts`、`settings.ts`）、`packages/shared/src/transcript/run-inspector.ts`、`packages/shared/src/research-skill-sources.json` |
 | `packages/backend` | `@drone/backend` | 宿主后端服务与 Pi 会话引擎：`packages/backend/src/session-engine/sdk.ts`（唯一允许直接持有 Pi SDK 运行时值的边界）、`packages/backend/src/services/session-construction.ts`、`packages/backend/src/extensions/pdf-render-bridge.ts`（`pi-research:render-pdf-pages` 宿主 PDF 页面渲染桥）、`packages/backend/src/session-engine/mcp-config.ts`、`packages/backend/src/bots/`、`packages/backend/src/handoffs/`、`packages/backend/src/services/memory-user-port.ts`（pi-core 文件记忆）、`packages/backend/src/nsh-host/handlers/task-assistance.ts`（可选 pi-fastbrain 的模式和凭据状态）、`packages/backend/src/institutional/status.ts`、`packages/backend/src/zotero/service.ts`、`packages/backend/src/packages/` |
 | `packages/compute` | `@drone/compute` | 远程/容器计算抽象层（仅依赖 `@drone/shared` 与 Node，IO 由组合根注入）；文档见 [compute.md](compute.md) 与 [compute-b3.md](compute-b3.md) |
-| `packages/harness` | `@gyoungwe/drone-harness` | 可独立安装的科研 Pi 包。宿主通过公开入口 `/contracts`、`/permissions` 和 `/extension` 使用共享逻辑、权限和扩展事件。`packages/harness/src/index.ts`、`packages/harness/src/router/domains.ts`（15 领域能力路由）、`packages/harness/src/deliver-files/review-gate.ts`（交付前独立 Review 验签门禁）、`packages/harness/src/permissions/`、`packages/harness/agents/`（5 个内置 Bot：`main.md`、`literature.md`、`knowledge.md`、`analysis.md`、`review.md`）、`packages/harness/skills/`（16 个常驻/工作流 skill） |
+| `packages/contracts` | `@gyoungwe/drone-contracts` | 宿主和科研 harness 共用的公开协议。根入口含事件、领域目录和技能校验，`/permissions` 提供权限规则与类型。无运行时依赖，不注册 Pi 扩展。 |
+| `packages/harness` | `@gyoungwe/drone-harness` | 可独立安装的科研 Pi 包。宿主通过 Pi 加载，资源简介和权限求值经独立事件总线请求。`packages/harness/src/index.ts`、`packages/contracts/src/router/domains.ts`（15 领域能力路由）、`packages/harness/src/deliver-files/review-gate.ts`（交付前独立 Review 验签门禁）、`packages/harness/src/permissions/`、`packages/harness/agents/`（5 个内置 Bot：`main.md`、`literature.md`、`knowledge.md`、`analysis.md`、`review.md`）、`packages/harness/skills/`（16 个常驻/工作流 skill） |
 | `packages/desktop` | `@drone/desktop` | Electron 主进程、CJS preload 与统一 V2 Workbench 渲染层：`packages/desktop/src/main/ipc/`、`packages/desktop/src/renderer/src/v2/AppV2.tsx`、`packages/desktop/src/renderer/src/v2/INTERFACES.md`、`packages/desktop/electron-builder.yml` |
 
 ---
@@ -114,7 +115,7 @@ npm run check:desktop-artifact
 npm run lint
 npm run typecheck
 npm run check:arch
-node scripts/smoke-harness-install.mjs  # 在工作区外安装并用原生 Pi 加载 harness
+node scripts/smoke-harness-install.mjs  # 工作区外同装 contracts 和 harness，原生 Pi 加载扩展与服务入口
 npm run test:arch
 npm test
 node scripts/check-bloat.mjs

@@ -9,8 +9,9 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { makePermissionGateExtensions, toolTargetPath } from "@gyoungwe/drone-harness";
+import { toolTargetPath } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makePermissionGateExtensions } from "../src/permissions/host-gate";
 
 // T727 review: Pi's write/edit expand `~` (HOME), strip a leading `@` and accept file:// URLs before touching disk.
 // The project boundary must judge where the write lands, not the literal spelling; otherwise `~/x` or `@../x`

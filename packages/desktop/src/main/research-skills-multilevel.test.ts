@@ -7,7 +7,7 @@ import {
 	extractAllowedPack,
 	getOfficialResearchSkillSource,
 	scanArchiveSkills,
-} from "../src/research-skills/index.ts";
+} from "./research-skills/index";
 
 const roots: string[] = [];
 afterEach(() => {

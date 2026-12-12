@@ -1,4 +1,4 @@
-import { DOMAIN_IDS, DOMAINS, OTHER_DOMAIN } from "./domains.ts";
+import { DOMAIN_IDS, DOMAINS, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
 import type { CapabilityEntry } from "./entries.ts";
 
 /**

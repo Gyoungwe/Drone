@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
 
 export interface TurnMeta {
 	mode?: string;
@@ -10,7 +11,7 @@ export interface TurnMeta {
 }
 
 export const TURN_CONTEXT_CUSTOM_TYPE = "drone:turn-context" as const;
-export const TURN_META_ENTRY = "drone-turn-meta" as const;
+export { TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
 
 export interface TurnContextOptions {
 	now?: () => Date;

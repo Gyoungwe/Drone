@@ -1,5 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { matchTextFor, toolTargetPath } from "./pattern.ts";
+import { matchTextFor } from "@gyoungwe/drone-contracts/permissions";
+import { toolTargetPath } from "./paths.ts";
 import { canonicalTarget } from "./task-consent.ts";
 
 export const BOT_APPROVALS_FILE = "bot-approvals.json";

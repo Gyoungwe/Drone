@@ -1,9 +1,10 @@
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { EVAP_BATCH_ENTRY } from "@gyoungwe/drone-contracts";
 import { readContextManagerMode, readEvapConfig } from "./config.ts";
 import { evaporateWire } from "./evaporate.ts";
 import { createEvapState, type EvapConfig, type EvapState, type EvapWireMessage } from "./types.ts";
 
-export const EVAP_BATCH_ENTRY = "drone-evap-batch" as const;
+export { EVAP_BATCH_ENTRY } from "@gyoungwe/drone-contracts";
 export const CONTEXT_EVICTED_EVENT = "pi-core:host.context-evicted" as const;
 export const RESEARCH_CONTEXT_EVICTED_EVENT = "pi-research:host.context-evicted" as const;
 export const KNOWLEDGE_CONTEXT_EVICTED_EVENT = "pi-knowledge:host.context-evicted" as const;

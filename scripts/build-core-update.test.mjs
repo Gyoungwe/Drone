@@ -19,6 +19,10 @@ import { isPrunedPdfjsPath, verifySlotDependencyClosure } from "./lib/core-updat
 function createFixtureInputs(root) {
 	const desktopOutDir = join(root, "out");
 	const extensionPackagesDir = join(root, "ext/node_modules");
+	const contractsDir = join(root, "contracts");
+	mkdirSync(join(contractsDir, "src"), { recursive: true });
+	writeFileSync(join(contractsDir, "package.json"), JSON.stringify({ name: "@gyoungwe/drone-contracts" }));
+	writeFileSync(join(contractsDir, "src/index.ts"), "export {};");
 	const harnessDir = join(root, "harness");
 	const piPackageDir = join(root, "pi-sdk");
 	mkdirSync(join(desktopOutDir, "main"), { recursive: true });
@@ -53,7 +57,7 @@ function createFixtureInputs(root) {
 	writeFileSync(join(piPackageDir, "package.json"), '{"name":"@earendil-works/pi-coding-agent"}\n');
 	writeFileSync(join(piPackageDir, "docs/guide.md"), "# guide\n");
 
-	return { desktopOutDir, extensionPackagesDir, harnessDir, piPackageSourceDir: piPackageDir };
+	return { desktopOutDir, extensionPackagesDir, harnessDir, contractsDir, piPackageSourceDir: piPackageDir };
 }
 
 test("deriveSeqFromSemver produces strictly monotonic integers", () => {
@@ -109,6 +113,7 @@ test("buildCoreUpdate signs manifest, skips noise, and produces deterministic ta
 			assert.equal(r1.manifest.files[`${demo}/${file}`], undefined);
 		assert.ok(r1.manifest.files["main/core.js"]);
 		assert.ok(r1.manifest.files["harness-package/node_modules/@gyoungwe/drone-harness/src/index.ts"]);
+		assert.ok(r1.manifest.files["harness-package/node_modules/@gyoungwe/drone-contracts/src/index.ts"]);
 		assert.ok(
 			!Object.keys(r1.manifest.files).some((file) => file.startsWith("harness-package/node_modules/@drone/")),
 		);
@@ -170,6 +175,16 @@ test("buildCoreUpdate fails closed when input contains a symlink", () => {
 	}
 });
 
+function inputFlags(inputs) {
+	return Object.entries({
+		"--desktop-out-dir": inputs.desktopOutDir,
+		"--extension-packages-dir": inputs.extensionPackagesDir,
+		"--contracts-dir": inputs.contractsDir,
+		"--harness-dir": inputs.harnessDir,
+		"--pi-package-dir": inputs.piPackageSourceDir,
+	}).flat();
+}
+
 test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing key", () => {
 	const tmp = mkdtempSync(join(tmpdir(), "drone-t896b-cli-"));
 	try {
@@ -179,14 +194,7 @@ test("buildCoreUpdate CLI works with --dry-run-ephemeral-key and rejects missing
 			process.execPath,
 			[
 				"scripts/build-core-update.mjs",
-				"--desktop-out-dir",
-				inputs.desktopOutDir,
-				"--extension-packages-dir",
-				inputs.extensionPackagesDir,
-				"--harness-dir",
-				inputs.harnessDir,
-				"--pi-package-dir",
-				inputs.piPackageSourceDir,
+				...inputFlags(inputs),
 				"--no-include-node-modules",
 				"--out-dir",
 				outDir,

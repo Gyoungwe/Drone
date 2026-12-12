@@ -11,7 +11,7 @@ import {
 	PERMISSIVE_LICENSES,
 	readInstalledResearchSkills,
 	researchSkillActiveDir,
-} from "../src/research-skills/index.ts";
+} from "./research-skills/index";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -240,7 +240,7 @@ describe("createResearchSkillUpdater safety and rollback", () => {
 
 async function extractSciTestArchive(buf: Buffer) {
 	const { extractAllowedPack, getOfficialResearchSkillSource, scanArchiveSkills } = await import(
-		"../src/research-skills/index.ts"
+		"./research-skills/index"
 	);
 	const sci = getOfficialResearchSkillSource("scientific");
 	const dir = makeTempDir("tar-sec-");
@@ -300,7 +300,7 @@ describe("tar-extract traversal, link, and duplicate counterexamples", () => {
 describe("tar-extract hidden-path, malformed-header, and license counterexamples", () => {
 	it("rejects hidden dot-paths, malformed headers, and multiline/empty licenses", async () => {
 		const { resolveSkillLicense, scanArchiveSkills, getOfficialResearchSkillSource } = await import(
-			"../src/research-skills/index.ts"
+			"./research-skills/index"
 		);
 		expect(resolveSkillLicense("---\nname: x\nlicense: |\n  Proprietary\n---\n", "MIT")).toBe("");
 		expect(resolveSkillLicense('---\nname: x\nlicense: ""\n---\n', "MIT")).toBe("");

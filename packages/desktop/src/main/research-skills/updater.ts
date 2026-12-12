@@ -6,7 +6,7 @@ import {
 	OFFICIAL_RESEARCH_SKILL_SOURCES,
 	type OfficialResearchSkillSource,
 	type OfficialResearchSkillSourceId,
-} from "./sources.ts";
+} from "@gyoungwe/drone-contracts";
 import {
 	type ActivePackSwap,
 	cleanupActivePackBackups,

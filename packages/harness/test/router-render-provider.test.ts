@@ -1,5 +1,5 @@
+import { DOMAINS } from "@gyoungwe/drone-contracts";
 import { expect, it } from "vitest";
-import { DOMAINS } from "../src/router/domains.ts";
 import {
 	directoryDescription,
 	hintText,

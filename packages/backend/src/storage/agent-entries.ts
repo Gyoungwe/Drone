@@ -52,6 +52,8 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-bot-runs", "drone/bot-runs.json", "bots/run-index", "private"],
 	["agent-bot-handoffs", "drone/bot-handoffs", "handoffs/store", "private"],
 	["agent-bot-dispatch", "drone/bot-dispatch.json", "dispatch/store", "private"],
+	["agent-channel", "drone/channel.json", "dispatch/channel", "config"],
+	["agent-evaporation", "drone/evaporation.json", "extension:@gyoungwe/drone-harness", "config"],
 	["agent-global-channel", "drone/channel", "dispatch/channel", "private"],
 	["agent-permissions", "drone/permissions.json", "permissions/settings", "config"],
 	["agent-permission-audit", "drone/permission-audit.jsonl", "permissions/audit", "private"],

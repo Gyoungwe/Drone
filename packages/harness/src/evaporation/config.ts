@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { evapConfigFile } from "@gyoungwe/drone-contracts";
 import { readJsonObjectSync, updateJsonObjectAtomicSync } from "../fs-json.ts";
 import { type ContextManagerMode, DEFAULT_EVAP_CONFIG, type EvapConfig } from "./types.ts";
 
@@ -11,9 +12,7 @@ const CACHE_TTL_MS = 2000;
 const evapCache = new Map<string, { value: EvapConfig; expires: number }>();
 const modeCache = new Map<string, { value: ContextManagerMode; expires: number }>();
 
-export function evapConfigFile(agentDir: string): string {
-	return join(agentDir, "drone", "evaporation.json");
-}
+export { evapConfigFile } from "@gyoungwe/drone-contracts";
 
 function readEvapSource(agentDir: string): Record<string, unknown> {
 	const primary = readJsonObjectSync(evapConfigFile(agentDir));

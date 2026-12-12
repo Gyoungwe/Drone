@@ -66,12 +66,7 @@ async function checkHarnessDependencies(root) {
 	);
 }
 
-// Only existing root consumers may remain. Remove each path when its last import goes away.
 const harnessRoot = "@gyoungwe/drone-harness";
-const publicEntries = new Set(
-	["contracts", "permissions", "extension"].map((entry) => `${harnessRoot}/${entry}`),
-);
-
 function moduleSource(node) {
 	if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
 	if (ts.isExternalModuleReference(node)) return node.expression;
@@ -116,7 +111,7 @@ export function harnessViolations(file, source) {
 		const spec = moduleSource(node);
 		if (spec) {
 			const name = modulePrefix(spec, constants);
-			if (name === harnessRoot || (name.startsWith(`${harnessRoot}/`) && !publicEntries.has(name)))
+			if (name === harnessRoot || name.startsWith(`${harnessRoot}/`))
 				violations.push(`${file} imports ${name}`);
 		}
 		ts.forEachChild(node, visit);
@@ -139,7 +134,10 @@ if (isMainModule(import.meta.url)) {
 	const root = new URL("../", import.meta.url);
 	const packageJson = JSON.parse(await readFile(new URL("packages/backend/package.json", root), "utf8"));
 	const result = inspectHostDependencies(packageJson);
-	const violations = await checkHarnessImports(new URL("packages/backend/src/", root));
+	const violations = [
+		...(await checkHarnessImports(new URL("packages/backend/src/", root))),
+		...(await checkHarnessImports(new URL("packages/desktop/src/", root))),
+	];
 	violations.push(...(await checkHarnessDependencies(root)));
 	if (!result.ok || violations.length) {
 		for (const message of violations) console.error(message);
@@ -157,7 +155,7 @@ if (isMainModule(import.meta.url)) {
 				status: "PARTIAL",
 				trackedRuntimeDependencies: result.runtimeDomainDependencies,
 				message:
-					"Checks backend dependencies, harness imports and private workspace dependencies of the harness.",
+					"Checks backend dependencies, backend/desktop harness imports and private workspace dependencies of the harness.",
 			},
 			null,
 			2,

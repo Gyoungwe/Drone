@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type {
 	PermissionAuditTailEntry,
 	PermissionProbeInput,
@@ -26,7 +26,7 @@ import {
 	permissionConfigPath,
 	serializeConfig,
 	validateConfig,
-} from "@gyoungwe/drone-harness/permissions";
+} from "@gyoungwe/drone-contracts/permissions";
 import { atomicWriteFileSync } from "../atomic-write";
 import { createLogger } from "../log";
 
@@ -56,6 +56,12 @@ function readDisk(path: string): DiskState {
 	}
 }
 
+export function loadPermissionConfig(agentDir: string): PermissionConfig {
+	const current = permissionConfigPath(agentDir);
+	return mergeWithDefaults(
+		readDisk(existsSync(current) ? current : join(agentDir, "permissions.json")).parsed,
+	);
+}
 function clone(config: PermissionConfig): PermissionSettings {
 	return structuredClone(config) as PermissionSettings;
 }

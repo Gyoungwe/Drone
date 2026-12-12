@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fs, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { atomicWriteFile } from "../fs-json.ts";
-import { OFFICIAL_RESEARCH_SKILL_SOURCES, type OfficialResearchSkillSourceId } from "./sources.ts";
+import { atomicWriteFile } from "@drone/backend";
+import {
+	OFFICIAL_RESEARCH_SKILL_SOURCES,
+	type OfficialResearchSkillSourceId,
+} from "@gyoungwe/drone-contracts";
 
 export const COMMIT_RE = /^[0-9a-f]{40}$/u;
 export const HASH_RE = /^[0-9a-f]{64}$/u;
@@ -166,7 +169,7 @@ export async function cleanupActivePackBackups(swaps: readonly ActivePackSwap[])
 	}
 }
 
-/** Atomically write manifest.json with Windows-safe backup/restore replacement. */
+/** Atomically write manifest.json with the host’s Windows rename handling. */
 export async function writeResearchSkillManifest(
 	agentDir: string,
 	packs: Partial<Record<OfficialResearchSkillSourceId, ResearchSkillPackPin>>,

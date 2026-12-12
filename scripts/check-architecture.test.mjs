@@ -112,12 +112,13 @@ function bridgeSource(name) {
 	return `export const bridge = Symbol.for("drone.${name}");\n`;
 }
 
-test("drone-harness may import Pi but no shared contract entries (R1/R10)", async (t) => {
+test("drone-harness may import Pi and public contracts but no private shared entries (R1/R10)", async (t) => {
 	const { run, put } = await fixtureRepo(t, [], {});
 	await put(
 		"packages/harness/src/ok.ts",
 		`import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { redactRecall } from "./scrub-secrets.ts";`,
+import { redactRecall } from "@gyoungwe/drone-contracts";
+import { matchPattern } from "@gyoungwe/drone-contracts/permissions";`,
 	);
 	assert.equal((await run()).code, 0);
 	await put(
@@ -260,12 +261,16 @@ test("static CI reports Knip findings without failing on them", async () => {
 	assert.equal(scripts.knip, "knip --no-exit-code");
 });
 
-test("backend harness imports reject all root consumers", async () => {
+test("backend and desktop reject harness root and all subpaths", async () => {
 	const { harnessViolations } = await import("./check-host-domain-dependencies.mjs");
 	const root = "@gyoungwe/drone-harness";
 	const existing = "extensions/harness-model-settings.ts";
 	assert.equal(harnessViolations("project/trust-loader.ts", `import "${root}"`).length, 1);
-	assert.deepEqual(harnessViolations("project/trust-loader.ts", `import "${root}/permissions"`), []);
+	for (const file of ["packages/backend/src/project/trust-loader.ts", "packages/desktop/src/main/main.ts"]) {
+		for (const path of ["permissions", "extension", "contracts", "research-skills"]) {
+			assert.equal(harnessViolations(file, `import type { X } from "${root}/${path}"`).length, 1);
+		}
+	}
 	assert.equal(harnessViolations(existing, `import "${root}/permissions/internal"`).length, 1);
 	assert.equal(harnessViolations(existing, `import { x } from "${root}"`).length, 1);
 	assert.deepEqual(harnessViolations("new.ts", `const name = "${root}"`), []);

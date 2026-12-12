@@ -9,6 +9,7 @@ import { createDefaultComputeExecutor } from "./compute/default-executor";
 import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
+import { createHostResourceBriefs, type ResourceBriefServicePort } from "./extensions/harness-briefs";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
 import { canonicalProjectId } from "./project-id";
@@ -71,6 +72,7 @@ export interface BackendServices {
 	settings: SettingsServicePort;
 	/** User-level model visibility and subagent preferences. */
 	models: ModelSettingsServicePort;
+	resourceBriefs: ResourceBriefServicePort;
 	/** Interactive provider login service. */
 	login: LoginServicePort;
 	/** MCP configuration and status service. */
@@ -257,6 +259,11 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		packages: sessions.packages,
 		settings: sessions.settings,
 		models: sessions.models,
+		resourceBriefs: createHostResourceBriefs({
+			bundled: () => sessions.harness.bundled(),
+			getModelRuntime: () => sessions.getModelRuntime(),
+			getSummaryModel: () => sessions.models.getSummaryModel(),
+		}),
 		login: sessions.login,
 		mcp: sessions.mcp,
 		permissions,

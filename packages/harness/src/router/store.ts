@@ -1,7 +1,10 @@
-import { createHash } from "node:crypto";
+import { indexFile, projectIndexDir } from "@gyoungwe/drone-contracts";
+
+export { indexFile, projectIndexDir } from "@gyoungwe/drone-contracts";
+
 import { existsSync } from "node:fs";
 import { readFile, rename, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { atomicWriteFile } from "../fs-json.ts";
 import type { DomainSource, IndexedEntry } from "./classify.ts";
 import { fingerprintOf } from "./entries.ts";
@@ -21,18 +24,8 @@ export interface IndexChange {
 	sources: Partial<Record<DomainSource, number>>;
 }
 
-export function indexFile(indexDir: string): string {
-	return join(indexDir, "index.json");
-}
-
 export function directorySkillFile(indexDir: string): string {
 	return join(indexDir, "skill", DIRECTORY_SKILL, "SKILL.md");
-}
-
-/** Isolated per-project capability index dir so project skills never leak across projects. */
-export function projectIndexDir(indexDir: string, cwd: string): string {
-	const hash = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
-	return join(indexDir, "projects", hash);
 }
 
 /** Skill root for resource discovery: the project-isolated directory once written, else the global one. */

@@ -37,9 +37,11 @@ export interface BundledExtensionPackage {
 	readonly entries: readonly string[];
 	/** Absolute skill directories from `pi.skills`. */
 	readonly skills: readonly string[];
+	readonly services?: string;
 }
 
 interface PiManifest {
+	exports?: Record<string, string>;
 	version?: unknown;
 	pi?: { extensions?: unknown; skills?: unknown };
 }
@@ -64,7 +66,16 @@ function describe(
 	const skills = relativeList(manifest.pi?.skills)
 		.map((pattern) => join(real, pattern.replace(/\/\*$/u, "")))
 		.filter((path) => existsSync(path));
-	return { name: spec.name, key: spec.key, version: manifest.version, root: real, entries, skills };
+	const services = spec.key === "drone-harness" ? manifest.exports?.["./services"] : undefined;
+	return {
+		...(services ? { services: join(real, services) } : {}),
+		name: spec.name,
+		key: spec.key,
+		version: manifest.version,
+		root: real,
+		entries,
+		skills,
+	};
 }
 
 /**
@@ -128,4 +139,13 @@ export function isBundledPath(packages: readonly BundledExtensionPackage[], path
 		const prefix = root.endsWith("/") ? root : `${root}/`;
 		return normalized === root || normalized.startsWith(prefix);
 	});
+}
+
+/** Headless sessions load the same workspace Pi package when no desktop bundle was selected. */
+export function harnessPackage(bundled: readonly BundledExtensionPackage[] = []) {
+	const pkg =
+		bundled.find((item) => item.key === "drone-harness") ??
+		describe(join(import.meta.dirname, "../../../../node_modules"), BUNDLED_EXTENSIONS[0]);
+	if (!pkg) throw new Error("Missing bundled research harness");
+	return pkg;
 }

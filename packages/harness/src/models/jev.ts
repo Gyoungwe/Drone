@@ -1,5 +1,5 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
-import { DOMAINS, isMetaConversation } from "../router/domains.ts";
+import { DOMAINS, isMetaConversation } from "@gyoungwe/drone-contracts";
 import { stripCapabilityInstructions } from "../router/route-carry.ts";
 import { scrub } from "./scrub.ts";
 import type { ModelSettings } from "./settings.ts";

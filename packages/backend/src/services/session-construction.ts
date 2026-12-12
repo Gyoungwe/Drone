@@ -5,9 +5,8 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
-import { agentWorkRoot } from "@gyoungwe/drone-harness/contracts";
-import droneHarness from "@gyoungwe/drone-harness/extension";
-import type { PermissionConfirm } from "@gyoungwe/drone-harness/permissions";
+import { agentWorkRoot } from "@gyoungwe/drone-contracts";
+import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
@@ -151,7 +150,6 @@ export class SessionConstructionService {
 		const bundledHarness =
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
-			...(readOnly || bundledHarness ? [] : [{ name: "drone-harness-package", factory: droneHarness }]),
 			createToolSearchExtension(),
 			...(readOnly
 				? []
@@ -161,7 +159,7 @@ export class SessionConstructionService {
 						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
 					]),
 		];
-		return { gate, askGate, confirm, modeRef, extensionFactories };
+		return { gate, askGate, confirm, modeRef, extensionFactories, loadHarness: !readOnly && !bundledHarness };
 	}
 
 	private async construct(

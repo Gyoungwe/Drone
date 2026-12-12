@@ -21,16 +21,13 @@
 		"./channel": "./src/channel/index.ts",
 		"./cloudflare": "./src/cloudflare/index.ts",
 		"./compaction": "./src/compaction/index.ts",
-		"./contracts": "./src/contracts.ts",
 		"./deliver-files": "./src/deliver-files/index.ts",
 		"./evaporation": "./src/evaporation/index.ts",
-		"./extension": "./src/extension.ts",
 		"./guards": "./src/guards/index.ts",
-		"./permissions": "./src/permissions/index.ts",
 		"./prompt": "./src/prompt/index.ts",
 		"./readonly": "./src/index.readonly.ts",
 		"./recall": "./src/recall/index.ts",
-		"./research-skills": "./src/research-skills/index.ts",
+		"./services": "./src/services.ts",
 		"./turn-context": "./src/turn-context/index.ts"
 	},
 	"pi": {
@@ -49,6 +46,9 @@
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",
 		"typebox": "*"
+	},
+	"dependencies": {
+		"@gyoungwe/drone-contracts": "0.1.0"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-coding-agent": "1.9.0",

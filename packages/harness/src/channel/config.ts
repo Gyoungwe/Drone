@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { channelConfigFile } from "@gyoungwe/drone-contracts";
 import { readJsonObjectSync, updateJsonObjectAtomicSync } from "../fs-json.ts";
 
 /**
@@ -10,9 +11,7 @@ const CACHE_TTL_MS = 2000;
 const cache = new Map<string, { value: boolean; expires: number }>();
 const DEFAULT_ENABLED = true;
 
-export function channelConfigFile(agentDir: string): string {
-	return join(agentDir, "drone", "channel.json");
-}
+export { channelConfigFile } from "@gyoungwe/drone-contracts";
 
 /** 读取 channel-watch 开关（带 2s TTL 缓存） */
 export function readChannelWatchEnabled(agentDir: string): boolean {

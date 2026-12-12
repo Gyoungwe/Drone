@@ -1,3 +1,4 @@
+export { atomicWriteFile } from "./atomic-write";
 export { readSshConfigHosts } from "./compute/ssh-host-config";
 export {
 	type BackendOptions,

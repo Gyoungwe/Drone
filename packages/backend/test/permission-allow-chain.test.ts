@@ -8,7 +8,7 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { makePermissionGateExtensions, type PermissionConfirm } from "@gyoungwe/drone-harness";
+import type { PermissionConfirm } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
 import {
 	bashAskTitle,
@@ -18,6 +18,7 @@ import {
 	type PermissionRule,
 } from "../src/permissions";
 import { PermissionGate, type PermissionRequestMeta } from "../src/permissions/gate";
+import { makePermissionGateExtensions } from "../src/permissions/host-gate";
 import { addAllowedPattern } from "../src/project/workspace-store";
 
 // T677: a remembered "always allow" pattern must cover every segment of a chained command, not just one.

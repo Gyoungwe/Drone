@@ -1,4 +1,4 @@
-import { DOMAIN_TABLE } from "../router/domains.ts";
+import { DOMAIN_TABLE } from "./router/domains.ts";
 
 export type OfficialResearchSkillSourceId =
 	| "nature"

@@ -2,10 +2,9 @@ import { execFile } from "node:child_process";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { agentWorkRoot } from "./agent-work.ts";
-import { AGENT_WORK_REL, GITIGNORE_LINE } from "./topic.ts";
+import { AGENT_WORK_REL, agentWorkRoot, GITIGNORE_LINE } from "@gyoungwe/drone-contracts";
 
-export { AGENT_WORK_REL, GITIGNORE_LINE, validateTopic } from "./topic.ts";
+export { AGENT_WORK_REL, GITIGNORE_LINE, validateTopic } from "@gyoungwe/drone-contracts";
 export { agentWorkRoot };
 
 const execFileAsync = promisify(execFile);

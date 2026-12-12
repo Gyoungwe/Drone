@@ -47,6 +47,18 @@ function main() {
 		(entry) => entry.to === "harness-package/node_modules/@gyoungwe/drone-harness",
 	);
 	assert.ok(harnessEntry, "electron-builder.yml must bundle @gyoungwe/drone-harness");
+	const contracts = builder.extraResources.find(
+		(entry) => entry.to === "harness-package/node_modules/@gyoungwe/drone-contracts",
+	);
+	assert.ok(
+		contracts?.filter.includes("src/**/*") && contracts.filter.includes("package.json"),
+		"ship the contracts package beside harness",
+	);
+	const manifest = JSON.parse(fs.readFileSync(path.resolve(desktop, contracts.from, "package.json"), "utf8"));
+	const harness = JSON.parse(
+		fs.readFileSync(path.resolve(desktop, harnessEntry.from, "package.json"), "utf8"),
+	);
+	assert.equal(harness.dependencies[manifest.name], manifest.version);
 	checkBioEvalExcluded(path.resolve(desktop, harnessEntry.from), builder);
 	assert.ok(harnessEntry.filter.includes("src/**/*"));
 	assert.ok(

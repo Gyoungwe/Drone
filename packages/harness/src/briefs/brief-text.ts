@@ -1,5 +1,5 @@
+import { scrubText as scrub } from "@gyoungwe/drone-contracts";
 import { fingerprintOf } from "../router/fingerprint.ts";
-import { scrubText as scrub } from "../scrub-secrets.ts";
 
 /**
  * D3 one-line Chinese briefs, moved from the host's `backend/src/resource-briefs/brief-text.ts` (same prompt,

@@ -1,4 +1,4 @@
-import type { OfficialResearchSkillSource } from "./sources.ts";
+import type { OfficialResearchSkillSource } from "@gyoungwe/drone-contracts";
 
 const IGNORED_VCS_DOTFILES = new Set([".gitattributes", ".gitignore", ".DS_Store", ".editorconfig"]);
 

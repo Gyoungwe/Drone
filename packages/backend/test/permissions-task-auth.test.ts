@@ -7,17 +7,16 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
 import {
-	makePermissionGateExtensions,
 	PERMISSION_MODE_CHANNEL,
 	PERMISSION_MODE_ENTRY,
 	PERMISSION_STATE_CHANNEL,
 	type PermissionEventBus,
 	type PermissionStateRequest,
-	placeFinalPermissionCheckLast,
 	registerPermissions,
-} from "../src/index.ts";
+} from "@gyoungwe/drone-harness";
+import { afterEach, describe, expect, it } from "vitest";
+import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "../src/permissions/host-gate";
 
 const TMP_BASE = "/tmp/T779b";
 const createdDirs: string[] = [];
@@ -314,5 +313,28 @@ describe("drone-harness session-scoped host permission proof", () => {
 		await expect(hosted.callTool("bash", { command: "git push origin main" }, ctxA)).resolves.toMatchObject({
 			block: true,
 		});
+	});
+});
+
+it("blocks when the selected harness cannot provide private permission evaluation", async () => {
+	const { agentDir, project } = makeSandbox();
+	const fake = createFakePi();
+	const { gate } = makePermissionGateExtensions(agentDir, {
+		bundled: [
+			{
+				name: "@gyoungwe/drone-harness",
+				key: "drone-harness",
+				root: project,
+				entries: [],
+				skills: [],
+				version: "0.0.0",
+			},
+		],
+	});
+	if (typeof gate === "function") throw new Error("Expected named gate");
+	await gate.factory(fake.pi);
+	expect(await fake.callTool("read", { path: "notes.md" }, makeCtx(project))).toMatchObject({
+		block: true,
+		reason: expect.stringContaining("Missing Pi service entry"),
 	});
 });

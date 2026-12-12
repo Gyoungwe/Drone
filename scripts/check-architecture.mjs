@@ -178,12 +178,14 @@ function scanDomainRules(file, text, rel, domain, findings) {
 	}
 
 	// R10: drone-harness is a standalone Pi package (T768c). It may use Pi's public
-	// API, typebox and Node only.
+	// API, typebox, the public protocol and Node only.
 	if (rel.startsWith("packages/harness/")) {
 		const forbidden =
 			/(?:from\s*["']|import\s*(?:\(\s*)?["']|require\s*\(\s*["'])(@drone\/[^"']+|@gyoungwe\/[^"']+|electron)(?=["'/])/g;
 		for (const match of text.matchAll(forbidden)) {
 			const offset = match.index ?? 0;
+			if (match[1] === "@gyoungwe/drone-contracts" || match[1] === "@gyoungwe/drone-contracts/permissions")
+				continue;
 			addFinding(findings, "R10", file, lineNumber(text, offset), `harness import ${match[1]}`);
 		}
 	}

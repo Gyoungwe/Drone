@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 export const SHELL_ONLY_PACKAGES = new Set(["ssh2", "cpu-features", "electron"]);
 export const INLINED_WORKSPACE_PACKAGES = new Set(
-	"@drone/backend @drone/shared @drone/compute @gyoungwe/drone-harness".split(" "),
+	"@drone/backend @drone/shared @drone/compute @gyoungwe/drone-contracts".split(" "),
 );
 export const INLINED_DESKTOP_LEAF_PACKAGES = new Set(["@block65/webcrypto-web-push", "ws"]);
 const SKIP_DEP_DIRS = new Set("test tests docs examples .bin .github .vscode dist-types".split(" "));
