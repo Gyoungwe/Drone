@@ -47,13 +47,6 @@ extraResources:
   - from: "../backend/resources/compute-runner"
     to: "compute-runner"
     filter: ["**/*", "!__pycache__/**"]
-  - from: "../backend/resources/laya-worker"
-    to: "laya-worker"
-  # The worker runs under plugin-runtime Node outside app.asar; the ORT tarball only ships onnxruntime-*,
-  # so its only other import (pure-JS, zero-dependency tokenizers) must sit next to it.
-  - from: "../../node_modules/@huggingface/tokenizers"
-    to: "laya-worker/node_modules/@huggingface/tokenizers"
-    filter: ["package.json", "LICENSE", "dist/tokenizers.cjs", "dist/tokenizers.mjs"]
   - from: "../../node_modules/@earendil-works/pi-coding-agent/docs"
     to: "pi-package/docs"
   - from: "../../node_modules/@earendil-works/pi-coding-agent/examples"

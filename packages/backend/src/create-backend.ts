@@ -7,8 +7,6 @@ import type {
 } from "@drone/shared";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
 import type { SshHostEntry } from "./compute/ssh-host-config";
-import type { DecisionModelServicePort } from "./decisions/decision-point";
-import { createLocalLayaRuntime, type LocalLayaRuntime } from "./decisions/local-laya-runtime";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
@@ -100,8 +98,8 @@ export interface BackendServices {
 	memory: MemoryServicePort;
 	/** Per-workspace background jobs settings and daily usage. */
 	backgroundJobs: BackgroundJobsServicePort;
-	decisionModel: DecisionModelServicePort;
-	localLaya: LocalLayaRuntime;
+	decisionModel?: Omit<NonNullable<SessionService["fastbrain"]>["decisionModel"], "recordOutcome">;
+	localLaya?: NonNullable<SessionService["fastbrain"]>["localLaya"];
 	/** Pending pi-core proposals & user-outcome feedback bridge (HarnessHost). */
 	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
 	/** Renderer-facing projection over the durable B1 compute service. */
@@ -156,17 +154,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	let listComputeHosts: (() => Promise<ComputeHost[]>) | null = null;
 	migrateDronePrivateFiles(getAgentDir());
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
-	const localLaya = createLocalLayaRuntime({
-		agentDir: () => getAgentDir(),
-		...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
-	});
-	const layaWarmupTimer = setTimeout(() => {
-		void localLaya.warmupIfInstalled().catch(() => undefined);
-	}, 1500);
-	layaWarmupTimer.unref();
 	const sessions = new SessionService({
 		...options,
-		localLaya,
 		runtime,
 		permissions,
 		inquiryDir: options.inquiryDir,
@@ -181,7 +170,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 					status: host.health.status,
 				})),
 	});
-	sessions.harness.setDecisionModel(sessions.decisionModel);
 	if (options.renderPdfPages)
 		sessions.harness.setPdfRender({
 			renderPdfPages: options.renderPdfPages,
@@ -280,8 +268,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		projectTrust: sessions.projectTrust,
 		compute,
 		backgroundJobs,
-		decisionModel: sessions.decisionModel,
-		localLaya,
+		decisionModel: sessions.fastbrain?.decisionModel,
+		localLaya: sessions.fastbrain?.localLaya,
 		decisionFeedback: sessions.harness,
 		memory: createMemoryServicePort(sessions.harness.piCore),
 		computeAdapter,
@@ -295,11 +283,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			},
 		}),
 		dispose: async () => {
-			clearTimeout(layaWarmupTimer);
 			disposeWaits();
 			detachInquiryComputeEvents();
 			await sessions.dispose();
-			await localLaya.dispose();
+			await sessions.fastbrain?.localLaya.dispose();
 			await compute.dispose();
 			await computeAdapter.dispose?.();
 			await runtime.dispose();

@@ -22,7 +22,6 @@
 		"@earendil-works/pi-ai": "1.9.0",
 		"@earendil-works/pi-coding-agent": "1.9.0",
 		"@gyoungwe/drone-harness": "*",
-		"@huggingface/tokenizers": "^0.2.0",
 		"croner": "^11.0.1",
 		"pi-antigravity-acp-provider": "0.1.26",
 		"ssh2": "^1.17.0",

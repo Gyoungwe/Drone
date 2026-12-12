@@ -46,8 +46,6 @@ export interface SessionServiceOptions {
 	hostKeyProtector?: import("./storage/host-signing-key").KeyProtector;
 	/** Custom fetch implementation injected by the host (e.g. Electron net.fetch for system proxy). */
 	fetchImpl?: typeof fetch;
-	/** Unified built-in Local Laya ONNX runtime (installer + loopback worker bridge). */
-	localLaya?: import("./decisions/local-laya-runtime").LocalLayaRuntime;
 	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
 	 * appendSystemPrompt = 追加进每次会话系统提示词的段落；

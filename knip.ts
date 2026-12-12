@@ -7,7 +7,6 @@ const config: KnipConfig = {
 				"scripts/academic-eval/score.mjs",
 				"scripts/academic-eval/score.test.mjs",
 				"scripts/b3-pipeline/rnaseq-smoke.test.mjs",
-				"scripts/calibrate-decision-model.ts",
 				"scripts/check-architecture.mjs",
 				"scripts/check-architecture.test.mjs",
 				"scripts/check-bloat.mjs",

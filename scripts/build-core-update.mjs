@@ -264,8 +264,6 @@ function resolveBuildConfig(rawOpts) {
 		harnessDir: p(rawOpts.harnessDir, "packages/harness"),
 		piPackageSourceDir: p(rawOpts.piPackageSourceDir, "node_modules/@earendil-works/pi-coding-agent"),
 		computeRunnerDir: p(rawOpts.computeRunnerDir, "packages/backend/resources/compute-runner"),
-		layaWorkerDir: p(rawOpts.layaWorkerDir, "packages/backend/resources/laya-worker"),
-		tokenizersDir: p(rawOpts.tokenizersDir, "node_modules/@huggingface/tokenizers"),
 		includePiSdk: rawOpts.includePiSdk ?? true,
 		includeNodeModules: rawOpts.includeNodeModules ?? true,
 		prevManifestPath: rawOpts.prevManifestPath ? resolve(rawOpts.prevManifestPath) : null,

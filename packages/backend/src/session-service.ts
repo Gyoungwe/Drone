@@ -20,9 +20,8 @@ import type {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
-import { createDecisionPoint, type DecisionPoint } from "./decisions/decision-point";
-import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
+import { loadFastbrain } from "./extensions/fastbrain";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
@@ -100,7 +99,6 @@ export class SessionService {
 	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
 	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
-	readonly decisionModel: DecisionPoint;
 	readonly activeEventBuses = new Set<EventBus>();
 	readonly harnessSettingsLatest: HarnessSettingsLatest = { value: {} };
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
@@ -114,6 +112,7 @@ export class SessionService {
 			reply: (requestId: string, message: string) => boolean;
 		}
 	>();
+	readonly fastbrain = loadFastbrain(getAgentDir);
 	readonly harness: HarnessHost;
 	readonly bots: BotHostRuntime;
 	readonly mcp!: McpService;
@@ -167,20 +166,12 @@ export class SessionService {
 	readonly packages!: PackageService;
 
 	constructor(readonly options: SessionServiceOptions = {}) {
-		this.decisionModel = createDecisionPoint({
-			agentDir: () => getAgentDir(),
-			localLaya: options.localLaya,
-			teacherRunner: createTeacherRunner({
-				getActiveModel: () => this.registry.list().find((entry) => entry.session.model)?.session.model,
-				getModelRuntime: () => this.getModelRuntime(),
-			}),
-		});
 		this.harness = new HarnessHost({
 			roots: () => this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
 			agentDir: () => getAgentDir(),
 			keyProtector: () => this.options.hostKeyProtector,
 		});
-		this.harness.setDecisionModel(this.decisionModel);
+		this.harness.feedback = this.fastbrain?.decisionModel;
 		this.bots = new BotHostRuntime({
 			bundled: () => this.options.bundledBots,
 			keyProtector: () => this.options.hostKeyProtector,

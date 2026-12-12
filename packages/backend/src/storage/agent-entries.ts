@@ -50,8 +50,6 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-model-prefs", "drone/model-prefs.json", "settings/model-prefs", "config"],
 	["agent-bot-approvals", "drone/bot-approvals.json", "bots/approvals", "private"],
 	["agent-bot-runs", "drone/bot-runs.json", "bots/run-index", "private"],
-	["agent-decision-model", "drone/decision-model.json", "decisions/store", "config"],
-	["agent-decision-trail", "drone/decision-trail.json", "decisions/store", "private"],
 	["agent-bot-handoffs", "drone/bot-handoffs", "handoffs/store", "private"],
 	["agent-bot-dispatch", "drone/bot-dispatch.json", "dispatch/store", "private"],
 	["agent-global-channel", "drone/channel", "dispatch/channel", "private"],

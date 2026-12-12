@@ -7,7 +7,7 @@ import {
 	writeChannelWatchEnabled,
 	writeContextManagerMode,
 } from "@gyoungwe/drone-harness/contracts";
-import { type HarnessSettingsLatest, readHarnessModelSettings } from "../extensions/harness-model-settings";
+import type { HarnessSettingsLatest } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
 import { PackageAdmin } from "../packages/admin";
@@ -296,11 +296,7 @@ export function buildSessionExtensionDeps(
 		wakeParentSession: (sessionId, key, summary) => host.control.enqueueParentWakeup(sessionId, key, summary),
 		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
-		harnessModelSettings: () =>
-			readHarnessModelSettings(getAgentDir, () => host.models.getSummaryModel(), {
-				localLaya: host.options.localLaya,
-				syncLocalLayaProvider: (endpoint) => host.sessionEngine.syncLocalLayaProvider(endpoint),
-			}),
+		harnessModelSettings: async () => ({ summaryModel: await host.models.getSummaryModel() }),
 		...(host.harnessSettingsLatest ? { harnessSettingsLatest: host.harnessSettingsLatest } : {}),
 		traces: host.traces,
 		onEvent: (sessionId, event) => host.emitEvent(sessionId, event),

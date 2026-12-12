@@ -1,12 +1,8 @@
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-harness/extension";
-import type { DecisionPoint } from "../decisions/decision-point";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
-import { attachHarnessDecisionBridge, type PendingMemoryProposal } from "./harness-decision-bridge";
 import type { EventBus, HostEventHub } from "./host-events";
-import { attachJevHostAwareness, type JevHostDecisionModel } from "./jev-host-awareness";
-import type { KnowledgeReader } from "./knowledge-reader";
 import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
 
 const log = createLogger("harness");
@@ -25,6 +21,7 @@ export interface MemoryChange {
 	readonly projectPath?: string;
 }
 
+export type PendingMemoryProposal = import("@drone/shared").PendingMemoryProposal & { resolve?: () => void };
 export interface HarnessDeps {
 	readonly credentials?: Pick<HostCredentialVault, "webdav" | "zotero">;
 	readonly hostEvents: HostEventHub;
@@ -32,12 +29,6 @@ export interface HarnessDeps {
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
 	/** Host tools offered to extensions (`compute_rerun`, `compute_sandbox_run`); main sessions only. */
 	readonly tools?: readonly ToolDefinition[];
-	/** Read-only Jev settings & probe port plus optional corpus/outcome capture for main sessions. */
-	readonly decisionModel?: JevHostDecisionModel &
-		Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>;
-	/** Read-only Vault query port for bounded recall coarse candidate retrieval. */
-	readonly knowledge?: Pick<KnowledgeReader, "query">;
-	readonly projectAliases?: (cwd: string, projectTrusted: boolean) => Promise<readonly string[]>;
 	readonly watchProposals?: (read: () => PendingMemoryProposal[]) => () => void;
 	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
 	readonly pdfRender?: PdfRenderBridgeOptions;
@@ -156,7 +147,6 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 		factory: (pi: ExtensionAPI) => {
 			if (kind === "main") {
 				for (const tool of deps.tools ?? []) pi.registerTool(tool);
-				if (deps.decisionModel) attachJevHostAwareness(pi, deps.decisionModel);
 			}
 			let detach: (() => void)[] = [];
 			let auditedEntries = 0;
@@ -179,17 +169,7 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					...skillPolicyListeners(bus, deps, session),
 					...(kind === "main" && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
-					...(kind === "main"
-						? [
-								deps.hostEvents.attach(session.id, session.cwd, bus),
-								attachHarnessDecisionBridge(bus, session.id, session.cwd, {
-									decisionModel: deps.decisionModel,
-									knowledge: deps.knowledge,
-									projectTrusted: session.projectTrusted,
-									projectAliases: deps.projectAliases,
-								}),
-							]
-						: []),
+					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
 				];
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {

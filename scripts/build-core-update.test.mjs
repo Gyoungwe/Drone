@@ -326,8 +326,8 @@ test("buildCoreUpdate prunes pdfjs-dist, bundles closed node_modules, layers, de
 		assert.ok(v1.manifest.files["extension-packages/node_modules/pdfjs-dist/cmaps/Adobe-GB1-UCS2.bcmap"]);
 		assert.ok(v1.manifest.files["compute-runner/runner.py"]);
 		assert.equal(v1.manifest.files["compute-runner/__pycache__/runner.pyc"], undefined);
-		assert.ok(v1.manifest.files["laya-worker/laya-local-worker.mjs"]);
-		assert.ok(v1.manifest.files["laya-worker/node_modules/@huggingface/tokenizers/dist/tokenizers.mjs"]);
+		assert.ok(!v1.manifest.files["laya-worker/laya-local-worker.mjs"]);
+		assert.ok(!v1.manifest.files["laya-worker/node_modules/@huggingface/tokenizers/dist/tokenizers.mjs"]);
 		assert.ok(v1.manifest.files["node_modules/dep-a/index.js"]);
 		assert.ok(v1.manifest.files["node_modules/dep-b/index.js"]);
 		assert.equal(v1.manifest.files["node_modules/ssh2/package.json"], undefined);

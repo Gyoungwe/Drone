@@ -2,8 +2,8 @@ import { basename } from "node:path";
 import { redactRecall } from "../recall/index.ts";
 import { scrubText } from "../scrub-secrets.ts";
 
-export const VAULT_CANDIDATES_CHANNEL = "drone:harness/vault-candidates/v1";
-export const RECALL_OUTCOME_CHANNEL = "drone:harness/recall-outcome/v1";
+export const VAULT_CANDIDATES_CHANNEL = "pi-knowledge:recall-candidates/v1";
+export const RECALL_OUTCOME_CHANNEL = "pi-fastbrain:outcome/v1";
 export const RECALL_MESSAGE_TYPE = "drone-recall-context";
 export const RECALL_INJECT_MAX_CHARS = 1_200;
 

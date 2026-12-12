@@ -9,7 +9,6 @@ import type {
 	SyncProviderModelsInput,
 	SyncProviderModelsResult,
 } from "@drone/shared";
-import { LOCAL_LAYA_PROVIDER } from "../decisions/local-laya-runtime";
 import { ANTIGRAVITY_ACP_PROVIDER_ID } from "../session-engine/antigravity-acp-auth";
 import { detectAntigravityStatus } from "../session-engine/antigravity-local";
 import {
@@ -103,7 +102,7 @@ export class SettingsService implements SettingsServicePort {
 		const customs = await this.readCustomProviders();
 		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
 		const usage = await this.usage.collect();
-		const providers = runtime.getProviders().filter((provider) => provider.id !== LOCAL_LAYA_PROVIDER);
+		const providers = runtime.getProviders();
 		const hasConfiguredAgy = providers.some(
 			(provider) =>
 				provider.id === ANTIGRAVITY_ACP_PROVIDER_ID && runtime.getProviderAuthStatus(provider.id).configured,

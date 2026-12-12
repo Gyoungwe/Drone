@@ -1,9 +1,5 @@
-import { mkdtempSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createDecisionPoint } from "../src/decisions/decision-point";
 
 /** A request the fake System One service received. */
 export interface FakeRequest {
@@ -77,27 +73,3 @@ export async function startFakeDecisionService(reply: (request: FakeRequest) => 
 }
 
 /** fetch that refuses anything but the loopback interface, so no test can reach a real service. */
-export const loopbackOnlyFetch: typeof fetch = (input, init) => {
-	const url = new URL(input instanceof Request ? input.url : String(input));
-	if (url.hostname !== "127.0.0.1") throw new Error(`test fetch refused non-loopback URL ${url.host}`);
-	return fetch(input, init);
-};
-
-export const TEST_KEY = "sk-test-decision-key-DO-NOT-LEAK";
-
-/** A decision point over a fresh agent directory, enabled against `baseUrl` with a test key. */
-export async function enabledDecisionPoint(
-	baseUrl: string,
-	options: { timeoutMs?: number; key?: boolean } = {},
-) {
-	const agentDir = mkdtempSync(join(tmpdir(), "drone-decisions-"));
-	const point = createDecisionPoint({
-		agentDir: () => agentDir,
-		baseUrl,
-		...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-		fetch: loopbackOnlyFetch,
-	});
-	await point.saveSettings({ enabled: true });
-	if (options.key !== false) await point.setApiKey(TEST_KEY);
-	return { agentDir, point };
-}

@@ -71,7 +71,6 @@ const harnessRoot = "@gyoungwe/drone-harness";
 const publicEntries = new Set(
 	["contracts", "permissions", "extension"].map((entry) => `${harnessRoot}/${entry}`),
 );
-const rootConsumers = new Set(["extensions/harness-model-settings.ts"]);
 
 function moduleSource(node) {
 	if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
@@ -106,7 +105,7 @@ function modulePrefix(node, constants, seen = new Set()) {
 	return "";
 }
 
-export function harnessViolations(file, source, remaining = new Set()) {
+export function harnessViolations(file, source) {
 	if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) return [];
 	const violations = [];
 	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -117,8 +116,7 @@ export function harnessViolations(file, source, remaining = new Set()) {
 		const spec = moduleSource(node);
 		if (spec) {
 			const name = modulePrefix(spec, constants);
-			if (name === harnessRoot && rootConsumers.has(file)) remaining.delete(file);
-			else if (name === harnessRoot || (name.startsWith(`${harnessRoot}/`) && !publicEntries.has(name)))
+			if (name === harnessRoot || (name.startsWith(`${harnessRoot}/`) && !publicEntries.has(name)))
 				violations.push(`${file} imports ${name}`);
 		}
 		ts.forEachChild(node, visit);
@@ -128,14 +126,12 @@ export function harnessViolations(file, source, remaining = new Set()) {
 }
 
 async function checkHarnessImports(dir) {
-	const remaining = new Set(rootConsumers);
 	const violations = [];
 	for (const file of await readdir(dir, { recursive: true })) {
 		if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
 		const source = await readFile(new URL(file, dir), "utf8");
-		violations.push(...harnessViolations(file.replaceAll("\\", "/"), source, remaining));
+		violations.push(...harnessViolations(file.replaceAll("\\", "/"), source));
 	}
-	for (const path of remaining) violations.push(`remove stale harness allowance: ${path}`);
 	return violations;
 }
 

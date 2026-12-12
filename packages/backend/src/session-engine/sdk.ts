@@ -7,15 +7,7 @@
  * dependency boundary.
  */
 
-export type {
-	ClassifierContext,
-	ClassifierModel,
-	ClassifierQuestion,
-	ClassifierResult,
-} from "@earendil-works/pi-ai";
 export { createProvider, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-export { classify as classifySystemOne } from "@earendil-works/pi-ai/api/typesafe-system-one";
-export { typesafeSystemOneApi } from "@earendil-works/pi-ai/api/typesafe-system-one.lazy";
 export { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 export type {
 	AgentSession,

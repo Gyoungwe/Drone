@@ -260,14 +260,14 @@ test("static CI reports Knip findings without failing on them", async () => {
 	assert.equal(scripts.knip, "knip --no-exit-code");
 });
 
-test("backend harness imports allow only existing root consumers", async () => {
+test("backend harness imports reject all root consumers", async () => {
 	const { harnessViolations } = await import("./check-host-domain-dependencies.mjs");
 	const root = "@gyoungwe/drone-harness";
 	const existing = "extensions/harness-model-settings.ts";
 	assert.equal(harnessViolations("project/trust-loader.ts", `import "${root}"`).length, 1);
 	assert.deepEqual(harnessViolations("project/trust-loader.ts", `import "${root}/permissions"`), []);
 	assert.equal(harnessViolations(existing, `import "${root}/permissions/internal"`).length, 1);
-	assert.deepEqual(harnessViolations(existing, `import { x } from "${root}"`), []);
+	assert.equal(harnessViolations(existing, `import { x } from "${root}"`).length, 1);
 	assert.deepEqual(harnessViolations("new.ts", `const name = "${root}"`), []);
 	assert.deepEqual(harnessViolations("new.test.ts", `import "${root}/guards"`), []);
 	assert.equal(harnessViolations("new.ts", `import type { X } from "${root}"`).length, 1);
