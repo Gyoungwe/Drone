@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
+import { fingerprintOf } from "@drone/shared/harness-contracts/node";
 import type { Skill, ToolInfo } from "@earendil-works/pi-coding-agent";
 
 type EntryKind = "skill" | "tool" | "mcp" | "connector";
@@ -40,9 +40,7 @@ const MCP_TOOL = /^mcp__([^_].*?)__(.+)$/;
 const DOMAIN_NAMESPACE = /^domain\.([a-z0-9-]+)$/;
 const FRONTMATTER_PREFIX_BYTES = 4096;
 
-export function fingerprintOf(parts: readonly string[]): string {
-	return createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 16);
-}
+export { fingerprintOf };
 
 function entry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): CapabilityEntry {
 	const fingerprint = fingerprintOf([
