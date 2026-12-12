@@ -67,19 +67,43 @@ function moduleSource(node) {
 	if (
 		ts.isCallExpression(node) &&
 		(node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-			(ts.isIdentifier(node.expression) && node.expression.text === "require"))
+			(ts.isIdentifier(node.expression) && node.expression.text === "require") ||
+			(ts.isPropertyAccessExpression(node.expression) &&
+				["require.resolve", "module.require", "import.meta.resolve"].includes(node.expression.getText())))
 	)
 		return node.arguments[0];
+}
+
+function modulePrefix(node, constants, seen = new Set()) {
+	if (!node || seen.has(node)) return "";
+	if (ts.isStringLiteralLike(node)) return node.text;
+	if (ts.isIdentifier(node)) {
+		seen.add(node);
+		return modulePrefix(constants.get(node.text), constants, seen);
+	}
+	if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node))
+		return modulePrefix(node.expression, constants, seen);
+	if (ts.isTemplateExpression(node))
+		return (
+			node.head.text +
+			node.templateSpans.map((s) => modulePrefix(s.expression, constants, seen) + s.literal.text).join("")
+		);
+	if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
+		return modulePrefix(node.left, constants, seen) + modulePrefix(node.right, constants, seen);
+	return "";
 }
 
 export function harnessViolations(file, source, remaining = new Set()) {
 	if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) return [];
 	const violations = [];
-	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+	const constants = new Map();
 	function visit(node) {
+		if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
+			constants.set(node.name.text, node.initializer);
 		const spec = moduleSource(node);
-		if (spec && (ts.isStringLiteralLike(spec) || ts.isTemplateExpression(spec))) {
-			const name = ts.isTemplateExpression(spec) ? spec.head.text : spec.text;
+		if (spec) {
+			const name = modulePrefix(spec, constants);
 			if (name === harnessRoot && rootConsumers.has(file)) remaining.delete(file);
 			else if (name === harnessRoot || name.startsWith(`${harnessRoot}/`))
 				violations.push(`${file} imports ${name}`);

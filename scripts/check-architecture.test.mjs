@@ -275,6 +275,10 @@ test("backend harness imports allow only existing root consumers", async () => {
 		'require("PATH")',
 		"import(\x60PATH\x60)",
 		'type X = import("PATH").X',
+		'import(("PATH"))',
+		'require.resolve("PATH")',
+		'import("PATH" + "/other")',
+		'const entry = "PATH"; import(entry)',
 	]) {
 		assert.equal(harnessViolations(existing, code.replace("PATH", `${root}/guards`)).length, 1, code);
 	}
