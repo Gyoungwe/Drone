@@ -4,8 +4,25 @@ import type {
 	ComputeJob as SharedComputeJob,
 	PermissionRequest as SharedPermissionRequest,
 } from "@drone/shared";
+import { routeHintDisplay } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
-import type { AskRequest, ComputeJob, DroneEvent, PermissionDecision, PermissionRequest } from "./types";
+import {
+	childSnapshot,
+	modelError,
+	panelSnapshot,
+	recallSteps,
+	routing,
+	toolStep,
+} from "./conversation-trace";
+import type {
+	AskRequest,
+	ComputeJob,
+	DroneEvent,
+	PermissionDecision,
+	PermissionRequest,
+	ProcessTraceStep,
+	SubagentHandoffSnapshot,
+} from "./types";
 
 export function mapAskRequest(req: SharedAskRequest): AskRequest {
 	return {
@@ -67,16 +84,58 @@ export function mapSharedComputeJob(job: SharedComputeJob): ComputeJob {
 	};
 }
 
-function mapSessionEvent(sessionId: string, event: SessionEvent): DroneEvent | null {
-	const messageId = `msg_${sessionId}`;
+type TraceEvent = DroneEvent & {
+	messageId?: string;
+	steps?: ProcessTraceStep[];
+	handoff?: SubagentHandoffSnapshot;
+};
+function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: string): TraceEvent | null {
+	const trace = (steps: ProcessTraceStep[], handoff?: SubagentHandoffSnapshot): TraceEvent => ({
+		type: "tool_stage",
+		sessionId,
+		messageId,
+		steps,
+		handoff,
+		stage: steps[0]?.label ?? "子助手",
+		phase:
+			steps[0]?.status ??
+			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
+	});
+	if (event.type === "context_recall") {
+		const steps = recallSteps(event.recall);
+		return steps.length ? trace(steps) : null;
+	}
+	if (event.type === "subagent_lifecycle")
+		return trace([], childSnapshot(event.childSessionId, event.botName, event.lifecycleState, event.summary));
+	if (event.type === "subagent_run") {
+		const child = panelSnapshot(event.run);
+		return child ? trace([], child) : null;
+	}
+	if (event.type === "message_end") {
+		if (routeHintDisplay(event.message)) return trace([routing]);
+		if (event.message.role === "assistant" && event.message.stopReason === "error")
+			return trace([modelError]);
+	}
+	if (event.type === "message_update") {
+		const delta = event.assistantMessageEvent;
+		if (delta.type === "thinking_start" || delta.type === "thinking_end")
+			return trace([
+				{
+					id: `think-${messageId}-${delta.contentIndex}`,
+					kind: "thinking",
+					label: "思考",
+					status: delta.type === "thinking_start" ? "running" : "done",
+				},
+			]);
+	}
 	if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta")
 		return { type: "stream_delta", sessionId, messageId, delta: event.assistantMessageEvent.delta };
 	if (event.type === "agent_end")
 		return { type: "stream_delta", sessionId, messageId, delta: "", done: true };
 	if (event.type === "tool_execution_start")
-		return { type: "tool_stage", sessionId, stage: event.toolName, phase: "running" };
+		return trace([toolStep(event.toolCallId, event.toolName, "running")]);
 	if (event.type === "tool_execution_end")
-		return { type: "tool_stage", sessionId, stage: event.toolName, phase: event.isError ? "error" : "done" };
+		return trace([toolStep(event.toolCallId, event.toolName, event.isError ? "error" : "done")]);
 	return null;
 }
 
@@ -90,11 +149,20 @@ export function bridgeBackendEvents(
 	messageIds = new Map<string, string>(),
 ): () => void {
 	const unsubs: Array<() => void> = [];
+	const blocks = new Map<string, number>();
 
 	if (backend.sessions?.onEvent) {
 		unsubs.push(
 			backend.sessions.onEvent((sessionId, event) => {
-				const mapped = mapSessionEvent(sessionId, event);
+				if (event.type === "message_start" && event.message.role === "assistant")
+					blocks.set(sessionId, event.message.timestamp);
+				const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
+				const mapped = mapSessionEvent(sessionId, event, id);
+				if (mapped?.type === "tool_stage" && mapped.steps)
+					mapped.steps = mapped.steps.map((step) =>
+						step.kind === "thinking" ? { ...step, id: `${step.id}-${blocks.get(sessionId) ?? 0}` } : step,
+					);
+				if (event.type === "agent_end") blocks.delete(sessionId);
 				if (mapped?.type === "stream_delta") {
 					mapped.messageId = messageIds.get(sessionId) ?? mapped.messageId;
 					if (mapped.done) messageIds.delete(sessionId);
