@@ -85,7 +85,10 @@ export function childSnapshot(id: string, bot: string, state: string, summary = 
 }
 export function panelSnapshot(run: SubagentPanelRun) {
 	if (run.childSessionId)
-		return childSnapshot(run.childSessionId, run.agent, run.status, run.content || run.task);
+		return {
+			...childSnapshot(run.childSessionId, run.agent, run.status, run.content),
+			task: clean(run.task),
+		};
 }
 export const modelError: Step = {
 	id: "reply",
@@ -112,12 +115,22 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 			for (const run of m.runs) {
 				const child = run.childSessionId || run.panel?.childSessionId || run.sessionId;
 				if (!child) continue;
-				const snapshot = childSnapshot(
-					child,
-					run.botName || run.agent,
-					run.lifecycleState || run.status,
-					run.panel?.content || run.task,
-				);
+				const snapshot = {
+					...childSnapshot(
+						child,
+						run.botName || run.agent,
+						run.lifecycleState || run.status,
+						run.summary || run.panel?.content,
+					),
+					stepCount: run.stepCount ?? 0,
+					durationMs: run.durationMs,
+				};
+				snapshot.task = clean(run.task ?? "");
+				snapshot.verdict = run.verdict;
+				snapshot.revision = run.revision;
+				snapshot.artifactCount = run.artifacts?.length ?? run.artifactPaths?.length;
+				snapshot.checkCount = run.checksRun?.length;
+				snapshot.failedChecks = run.checksRun?.filter((check) => check.status === "failed").length;
 				const last = rows.find((row) => row.subagentHandoff?.childSessionId === child);
 				if (last) last.subagentHandoff = snapshot;
 				else

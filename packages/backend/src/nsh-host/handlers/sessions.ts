@@ -26,6 +26,15 @@ const assistantIds = new Map([
 	["ant", "knowledge"],
 ]);
 
+function validateLevel(level: unknown): asserts level is string | undefined {
+	if (
+		level !== undefined &&
+		(typeof level !== "string" ||
+			!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(level))
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid thinking level");
+}
+
 function mapSessionMeta(
 	meta: SessionMeta,
 	runningIds: ReadonlySet<string>,
@@ -35,6 +44,7 @@ function mapSessionMeta(
 	const updatedAt = meta.modifiedAt ?? meta.createdAt;
 	return {
 		id: meta.sessionId,
+		thinkingLevel: meta.thinkingLevel ?? undefined,
 		title: meta.name?.trim() && meta.name !== "Untitled session" ? meta.name : "新会话",
 		cwd: meta.cwd,
 		botId,
@@ -106,10 +116,15 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 		},
 
 		"sessions.create": async (rawInput): Promise<SessionSummary> => {
-			const input = (rawInput ?? {}) as { cwd?: string; title?: string; botId?: InsectId; modelRef?: string; thinkingLevel?: string };
+			const input = (rawInput ?? {}) as {
+				cwd?: string;
+				title?: string;
+				botId?: InsectId;
+				modelRef?: string;
+				thinkingLevel?: string;
+			};
 			const { thinkingLevel } = input;
-			if (thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinkingLevel))
-				throw new NshHostError("INVALID_ARGS", "Invalid thinking level");
+			validateLevel(thinkingLevel);
 			const sessions = requireSessions(ctx);
 			const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
 			const initialBotId = input.botId ? (assistantIds.get(input.botId) ?? input.botId) : undefined;
@@ -117,7 +132,12 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 				cwd: await workspacePath(ctx, cwd),
 				initialBotId,
 				thinkingLevel,
-				...(await sessionModel(ctx, initialBotId ?? "main", await modelCatalog(ctx).listModels(), input.modelRef)),
+				...(await sessionModel(
+					ctx,
+					initialBotId ?? "main",
+					await modelCatalog(ctx).listModels(),
+					input.modelRef,
+				)),
 			});
 			if (input.title) {
 				await sessions.setSessionName(meta.sessionId, input.title);
@@ -153,7 +173,9 @@ function sessionActions(
 			if (!meta) throw new NshHostError("NOT_FOUND", "Session missing");
 			return files.authorize(meta.cwd);
 		},
-		"sessions.send": async (rawSessionId, rawText, attachments) => {
+		"sessions.send": async (rawSessionId, rawText, attachments, rawConfig) => {
+			const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string };
+			validateLevel(config.thinkingLevel);
 			if (attachments !== undefined) await files.validate(attachments);
 			const sessionId = String(rawSessionId ?? "");
 			const text = String(rawText ?? "");
@@ -169,11 +191,25 @@ function sessionActions(
 				const current = old.model;
 				if (
 					!models.length ||
-					(current && !models.some((m) => m.provider === current.provider && m.id === current.modelId))
+					(!config.modelRef &&
+						current &&
+						!models.some((m) => m.provider === current.provider && m.id === current.modelId))
 				)
 					throw new NshHostError("MODEL_UNAVAILABLE", "Session model unavailable");
 			}
 			if (!live && old.sessionFile) await sessions.openSession(old.sessionFile).catch(rethrowSessionError);
+			if (config.modelRef) {
+				const model = await sessionModel(
+					ctx,
+					old.botId ?? "main",
+					await modelCatalog(ctx).listModels(),
+					config.modelRef,
+				);
+				if (!model.provider || !model.modelId)
+					throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
+				await sessions.setModel(sessionId, model.provider, model.modelId);
+			}
+			if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
 			const ids = newPromptIds();
 			if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
 			const receipt = await sessions.prompt(sessionId, text, undefined, ids).catch((error) => {
@@ -231,7 +267,8 @@ function childActions(ctx: NshHostContext): Record<string, RpcHandler> {
 			const childMessages = mapSessionMessages(rawMessages);
 			return {
 				childSessionId: found.sessionId,
-				botId: found.botId ?? "ant",
+				botId: found.botId ?? found.botName ?? "ant",
+				readOnly: found.readOnly,
 				title: found.name || "子助手",
 				status: sessions.listActiveSessionRuntime().some((r) => r.sessionId === childId && r.streaming)
 					? "running"
@@ -242,11 +279,27 @@ function childActions(ctx: NshHostContext): Record<string, RpcHandler> {
 			};
 		},
 
-		"sessions.sendToChild": async (rawChildId, rawText) => {
+		"sessions.sendToChild": async (rawChildId, rawText, rawParent) => {
 			const childId = String(rawChildId ?? "");
 			const text = String(rawText ?? "");
-			await requireSessions(ctx).steerSubagent(childId, text, "steer");
-			return { messageId: `child_${Date.now()}` };
+			const parent = String(rawParent ?? "");
+			const sessions = requireSessions(ctx);
+			const child = (await sessions.listSubagentSessions(parent)).find(
+				(item) => item.sessionId === childId && item.parentSessionId === parent,
+			);
+			if (!parent || !child || child.readOnly)
+				throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
+			await requireDirectory(ctx, child.cwd);
+			const streaming = sessions
+				.listActiveSessionRuntime()
+				.some((item) => item.sessionId === childId && item.streaming);
+			const receipt = await sessions.sendSubagentMessage(
+				childId,
+				parent,
+				text,
+				streaming ? "steer" : "followUp",
+			);
+			return { messageId: receipt.assistantMessageId };
 		},
 	};
 }

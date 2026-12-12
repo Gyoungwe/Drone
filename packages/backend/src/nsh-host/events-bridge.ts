@@ -106,7 +106,19 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		return steps.length ? trace(steps) : null;
 	}
 	if (event.type === "subagent_lifecycle")
-		return trace([], childSnapshot(event.childSessionId, event.botName, event.lifecycleState, event.summary));
+		return trace([], {
+			...childSnapshot(
+				event.childSessionId,
+				event.botName,
+				event.lifecycleState,
+				event.summary || event.needsInputReason,
+			),
+			revision: event.revision,
+			readOnly: !event.resumable && event.lifecycleState !== "running",
+			artifactCount: event.artifacts?.length,
+			checkCount: event.checksRun?.length,
+			failedChecks: event.checksRun?.filter((check) => check.status === "failed").length,
+		});
 	if (event.type === "subagent_run") {
 		const child = panelSnapshot(event.run);
 		return child ? trace([], child) : null;

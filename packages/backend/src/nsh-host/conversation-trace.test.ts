@@ -52,13 +52,30 @@ it("retains citations and handoffs without private reasoning, raw tool data or b
 		{
 			role: "subagent",
 			timestamp: 5,
-			runs: [{ agent: "analysis", childSessionId: "child", status: "done", sessionFile: "private" }],
+			runs: [
+				{
+					agent: "analysis",
+					childSessionId: "child",
+					status: "done",
+					task: "核对资料",
+					verdict: "pass",
+					checksRun: [{ name: "private", status: "passed" }],
+					artifacts: [{ path: "private" }],
+					sessionFile: "private",
+				},
+			],
 		},
 	]);
 	expect(rows).toHaveLength(2);
 	expect(rows[0]?.processSteps?.slice(0, 2)).toEqual(recallSteps(recall));
 	expect(rows[0]?.processSteps?.at(-1)).toMatchObject({ id: "t", status: "error" });
-	expect(rows[1]?.subagentHandoff?.childSessionId).toBe("child");
+	expect(rows[1]?.subagentHandoff).toMatchObject({
+		childSessionId: "child",
+		task: "核对资料",
+		verdict: "pass",
+		checkCount: 1,
+		artifactCount: 1,
+	});
 	expect(JSON.stringify(rows)).not.toContain("private");
 });
 it("updates one tool id across lifecycle states", () => {

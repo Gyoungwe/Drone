@@ -72,6 +72,24 @@ it("accepts only a chosen public project folder and grants access after saving",
 	await routes["ops.createProject"]({ name: "Study", cwd: path });
 	expect(ctx.workspaceRoots.has(path)).toBe(true);
 });
+it("routes a child follow-up only to a writable child of the requested parent", async () => {
+	const { ctx, cwd } = await workspace();
+	const child = { sessionId: "child", parentSessionId: "parent", cwd, readOnly: false };
+	const sendSubagentMessage = vi.fn(async () => ({ assistantMessageId: "reply" }));
+	const sessions = {
+		listSubagentSessions: async () => [child],
+		listActiveSessionRuntime: () => [],
+		sendSubagentMessage,
+	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
+	const router = createNshRouter({ ...ctx, backend: { sessions } });
+	const send = (parent: string) => router.invoke("sessions.sendToChild", ["child", "核验", parent]);
+	await expect(send("other")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	await send("parent");
+	expect(sendSubagentMessage).toHaveBeenCalledWith("child", "parent", "核验", "followUp");
+	child.readOnly = true;
+	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	expect(sendSubagentMessage).toHaveBeenCalledTimes(1);
+});
 it("whitelists all contract names and aliases", async () => {
 	const { router } = await workspace();
 	const names = Object.entries(methods).flatMap(([domain, entries]) =>

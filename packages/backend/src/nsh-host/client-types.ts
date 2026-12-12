@@ -5,6 +5,7 @@ export type MobileAccessMode = "readonly" | "collaborate";
 export type PermissionDecision = "deny" | "once" | "session" | "always";
 
 export interface SessionSummary {
+	thinkingLevel?: string;
 	id: string;
 	title: string;
 	cwd: string;
@@ -27,6 +28,13 @@ export interface ProcessTraceStep {
 }
 
 export interface SubagentHandoffSnapshot {
+	task?: string;
+	verdict?: string;
+	revision?: number;
+	readOnly?: boolean;
+	artifactCount?: number;
+	checkCount?: number;
+	failedChecks?: number;
 	readonly childSessionId: string;
 	readonly botId: InsectId;
 	readonly title: string;
