@@ -1,10 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 import type { BackendServices } from "../create-backend";
-import type {
-	PdfPageRenderer,
-	PdfPageRenderOutput,
-	PdfPageRenderParams,
-} from "../extensions/pdf-render-bridge";
+import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import type { ProjectSpaceService } from "../project/project-space";
 
 import { bridgeBackendEvents } from "./events-bridge";
@@ -13,7 +9,6 @@ import { NshPipeServer } from "./transport";
 import type { DroneEvent, HostCallInvoker, NshHostContext } from "./types";
 
 export interface NshHostDaemonOptions {
-	readonly token: string;
 	readonly backend: Partial<BackendServices> | ((callHost: HostCallInvoker) => Promise<BackendServices>);
 	readonly extensionRoots?: readonly string[];
 	readonly projectSpace?: ProjectSpaceService;
@@ -21,7 +16,6 @@ export interface NshHostDaemonOptions {
 	readonly agentDir?: string;
 	readonly defaultCwd?: string;
 	readonly workspaceRoots?: readonly string[];
-	readonly socketPath?: string;
 	readonly stdio?: { readonly input: Readable; readonly output: Writable };
 	readonly helloTimeoutMs?: number;
 	readonly maxFrameBytes?: number;
@@ -42,19 +36,18 @@ export interface NshHostDaemon {
  * and fails closed when no shell client is connected.
  */
 export function createHostPdfRenderer(getCallHost: () => HostCallInvoker | null): PdfPageRenderer {
-	return async (params: PdfPageRenderParams): Promise<PdfPageRenderOutput> => {
+	return async (params) => {
 		const callHost = getCallHost();
 		if (!callHost) {
 			throw new Error("Native PDF renderer unavailable: no NSH host shell attached");
 		}
-		const result = await callHost("os.renderPdfPages", [params], params.timeoutMs);
-		return result as PdfPageRenderOutput;
+		const { renderStagedPdf } = await import("./pdf");
+		return renderStagedPdf(callHost, params);
 	};
 }
 
 /**
- * Starts the pure-Node NSH host daemon over either Mode A (parent/child stdio)
- * or Mode B (strict `0600` Unix Domain Socket), wiring `BackendServices` events
+ * Starts the pure-Node NSH host daemon over parent/child stdio, wiring `BackendServices` events
  * and all ~40 coarse-grained `DroneClient` RPC methods.
  */
 export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise<NshHostDaemon> {
@@ -105,15 +98,9 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	const shutdown = () => (shutdownPromise ??= Promise.resolve().then(close));
 	try {
 		if (backend) await router();
-		if (options.socketPath) await server.listenUnixSocket(options.socketPath);
-		else
-			server.attachStdio(
-				options.stdio?.input ?? process.stdin,
-				options.stdio?.output ?? process.stdout,
-				() => {
-					void shutdown();
-				},
-			);
+		server.attachStdio(options.stdio?.input ?? process.stdin, options.stdio?.output ?? process.stdout, () => {
+			void shutdown();
+		});
 	} catch (error) {
 		await shutdown();
 		throw error;

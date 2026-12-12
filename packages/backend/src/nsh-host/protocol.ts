@@ -1,7 +1,7 @@
 import { type DroneEvent, NshHostError } from "./types";
 
 export const PROTOCOL_VERSION = 1 as const;
-export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_HELLO_TIMEOUT_MS = 5_000;
 export const EVENT_BUFFER_CAPACITY = 512;
 
@@ -12,7 +12,7 @@ export interface ClientInfo {
 
 export interface HelloFrame {
 	readonly type: "hello";
-	readonly token: string;
+	readonly protocolVersion: typeof PROTOCOL_VERSION;
 	readonly lastSeq?: number;
 	readonly clientInfo?: ClientInfo;
 }
@@ -76,11 +76,12 @@ export type HostToClientFrame = WelcomeFrame | ResultFrame | EventFrame | ErrorF
 
 export type WireFrame = ClientToHostFrame | HostToClientFrame;
 
-/** Encodes a frame as a single NDJSON line, enforcing the 16 MiB frame ceiling. */
+/** Encodes a frame as a single NDJSON line, enforcing the 8 MiB frame ceiling. */
 export function encodeFrame(frame: WireFrame, maxBytes = MAX_FRAME_BYTES): string {
 	const serialized = `${JSON.stringify(frame)}\n`;
-	if (Buffer.byteLength(serialized, "utf8") > maxBytes) {
-		throw new NshHostError("FRAME_TOO_LARGE", `Outbound frame exceeds ${maxBytes} byte limit`);
+	const limit = Math.min(MAX_FRAME_BYTES, maxBytes);
+	if (Buffer.byteLength(serialized, "utf8") > limit) {
+		throw new NshHostError("FRAME_TOO_LARGE", `Outbound frame exceeds ${limit} byte limit`);
 	}
 	return serialized;
 }
@@ -101,8 +102,8 @@ export function parseClientFrame(rawLine: string): ClientToHostFrame {
 		throw new NshHostError("BAD_FRAME", "Frame must be an object with a string type");
 	}
 	if (parsed.type === "hello") {
-		if (typeof parsed.token !== "string") {
-			throw new NshHostError("BAD_FRAME", "hello frame requires string token");
+		if (parsed.protocolVersion !== PROTOCOL_VERSION) {
+			throw new NshHostError("BAD_FRAME", "Unsupported hello protocol version");
 		}
 		if (
 			parsed.lastSeq !== undefined &&
@@ -118,7 +119,12 @@ export function parseClientFrame(rawLine: string): ClientToHostFrame {
 				(info.version !== undefined && typeof info.version !== "string"))
 		)
 			throw new NshHostError("BAD_FRAME", "Invalid clientInfo");
-		return { type: "hello", token: parsed.token, lastSeq: parsed.lastSeq, clientInfo: info };
+		return {
+			type: "hello",
+			protocolVersion: parsed.protocolVersion,
+			lastSeq: parsed.lastSeq,
+			clientInfo: info,
+		};
 	}
 	if (parsed.type === "invoke") {
 		if (

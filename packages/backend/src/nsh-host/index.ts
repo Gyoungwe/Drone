@@ -8,11 +8,8 @@ export {
 export { bridgeBackendEvents, mapSharedComputeJob } from "./events-bridge";
 export {
 	assertSecureNodeRuntime,
-	consumePipeToken,
 	type HardeningCheckOptions,
-	NSH_PIPE_TOKEN_ENV,
 	sanitizeErrorMessage,
-	verifyPipeToken,
 } from "./hardening";
 export {
 	type ClientToHostFrame,

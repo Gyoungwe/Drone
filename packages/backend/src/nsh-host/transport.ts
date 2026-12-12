@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { chmod } from "node:fs/promises";
-import { createServer, type Server, type Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
-import { assertTokenFormat, sanitizeErrorMessage, verifyPipeToken } from "./hardening";
+import { sanitizeErrorMessage } from "./hardening";
 import {
 	type ClientToHostFrame,
 	DEFAULT_HELLO_TIMEOUT_MS,
@@ -21,7 +18,6 @@ import {
 import { type DroneEvent, NshHostError } from "./types";
 
 export interface NshPipeServerOptions {
-	readonly token: string;
 	readonly onInvoke: (method: string, args: unknown[]) => Promise<unknown>;
 	readonly helloTimeoutMs?: number;
 	readonly maxFrameBytes?: number;
@@ -36,14 +32,13 @@ interface PendingHostCall {
 }
 
 interface ActivePeer {
-	authenticated: boolean;
+	ready: boolean;
 	closed: boolean;
 	send(frame: HostToClientFrame): void;
 	close(): void;
 }
 
 export class NshPipeServer {
-	private readonly token: string;
 	private readonly onInvoke: (method: string, args: unknown[]) => Promise<unknown>;
 	private readonly helloTimeoutMs: number;
 	private readonly maxFrameBytes: number;
@@ -51,67 +46,27 @@ export class NshPipeServer {
 	private inFlight = 0;
 	private readonly peers = new Set<ActivePeer>();
 	private readonly pendingHostCalls = new Map<string, PendingHostCall>();
-	private unixServer: Server | null = null;
-	private opening?: Promise<void>;
 
 	private closed = false;
 
 	constructor(options: NshPipeServerOptions) {
-		assertTokenFormat(options.token);
-		this.token = options.token;
 		this.onInvoke = options.onInvoke;
 		this.helloTimeoutMs = options.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS;
 		this.maxFrameBytes = Math.min(MAX_FRAME_BYTES, options.maxFrameBytes ?? MAX_FRAME_BYTES);
 		this.eventBuffer = new EventRingBuffer(options.eventBufferCapacity ?? EVENT_BUFFER_CAPACITY);
 	}
 
-	/** Mode A: attaches the NDJSON pipe protocol directly to a stdio stream pair. */
+	/** Attaches the NDJSON pipe protocol directly to a stdio stream pair. */
 	attachStdio(input: Readable, output: Writable, onDisconnect?: () => void): () => void {
 		if (this.closed) throw new NshHostError("HOST_CLOSED", "NSH host shut down");
 		return this.attachStreams(input, output, onDisconnect);
 	}
 
-	/** Mode B: opens a strict `0600` Unix Domain Socket (never binds any TCP port). */
-	async listenUnixSocket(socketPath: string): Promise<void> {
-		if (this.closed || this.unixServer || this.opening) {
-			throw new NshHostError("ALREADY_LISTENING", "Unix socket server is already listening");
-		}
-		if (!socketPath.startsWith("/") || socketPath.includes("\0") || Buffer.byteLength(socketPath) > 103)
-			throw new NshHostError("INVALID_PATH", "Expected absolute Unix socket path up to 103 bytes");
-		this.opening = this.bindSocket(socketPath);
-		try {
-			await this.opening;
-		} finally {
-			this.opening = undefined;
-		}
-	}
-
-	private async bindSocket(socketPath: string) {
-		const server = createServer((socket: Socket) => {
-			if (this.closed || server !== this.unixServer) socket.destroy();
-			else this.attachStreams(socket, socket);
-		});
-		const mask = process.umask(0o177);
-		try {
-			server.listen({ path: socketPath });
-		} finally {
-			process.umask(mask);
-		}
-		await once(server, "listening");
-		try {
-			await chmod(socketPath, 0o600);
-		} catch (error) {
-			server.close();
-			throw error;
-		}
-		this.unixServer = server;
-	}
-
-	/** Pushes an event into the 512-item ring buffer and broadcasts to all authenticated peers. */
+	/** Pushes an event into the 512-item ring buffer and broadcasts to all ready peers. */
 	emitEvent(event: DroneEvent): void {
 		const frame = this.eventBuffer.push(event, this.maxFrameBytes);
 		for (const peer of this.peers) {
-			if (peer.authenticated && !peer.closed) peer.send(frame);
+			if (peer.ready && !peer.closed) peer.send(frame);
 		}
 	}
 
@@ -121,13 +76,13 @@ export class NshPipeServer {
 
 	/**
 	 * Reverse OS capability hook (`host_call`) for Rust `nshm` shell (e.g. `os.renderPdfPages`,
-	 * `os.resolveProxy`). Fails closed when no authenticated shell peer is connected.
+	 * `os.resolveProxy`). Fails closed when no ready shell peer is connected.
 	 */
 	callHost(method: string, args: unknown[] = [], timeoutMs = 15_000): Promise<unknown> {
-		const peer = this.findAuthenticatedPeer();
+		const peer = this.findReadyPeer();
 		if (!peer) {
 			return Promise.reject(
-				new NshHostError("HOST_UNAVAILABLE", `No authenticated host shell available for ${method}`),
+				new NshHostError("HOST_UNAVAILABLE", `No ready host shell available for ${method}`),
 			);
 		}
 		const id = `hc_${randomUUID()}`;
@@ -142,11 +97,10 @@ export class NshPipeServer {
 		});
 	}
 
-	/** Idempotently closes all peers, rejects pending host calls, and unlinks the Unix socket. */
+	/** Idempotently closes all peers and rejects pending host calls. */
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
-		if (this.opening) await Promise.allSettled([this.opening]);
 		for (const [id, pending] of this.pendingHostCalls) {
 			clearTimeout(pending.timer);
 			pending.reject(new NshHostError("HOST_CLOSED", "NSH host shut down"));
@@ -156,18 +110,11 @@ export class NshPipeServer {
 			peer.close();
 		}
 		this.peers.clear();
-		const server = this.unixServer;
-
-		this.unixServer = null;
-
-		if (server) {
-			await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-		}
 	}
 
-	private findAuthenticatedPeer(): ActivePeer | undefined {
+	private findReadyPeer(): ActivePeer | undefined {
 		for (const peer of this.peers) {
-			if (peer.authenticated && !peer.closed) return peer;
+			if (peer.ready && !peer.closed) return peer;
 		}
 		return undefined;
 	}
@@ -175,7 +122,7 @@ export class NshPipeServer {
 	private attachStreams(input: Readable, output: Writable, onClosed?: () => void): () => void {
 		const decoder = new NdjsonFrameDecoder(this.maxFrameBytes);
 		const peer: ActivePeer = {
-			authenticated: false,
+			ready: false,
 			closed: false,
 			send: (frame) => {
 				if (peer.closed) return;
@@ -209,7 +156,7 @@ export class NshPipeServer {
 		this.peers.add(peer);
 
 		const helloTimer = setTimeout(() => {
-			if (!peer.authenticated && !peer.closed) {
+			if (!peer.ready && !peer.closed) {
 				peer.send({ type: "error", code: "HELLO_TIMEOUT", error: "Handshake timed out" });
 				peer.close();
 			}
@@ -226,7 +173,7 @@ export class NshPipeServer {
 				}
 			} catch (error) {
 				const code = error instanceof NshHostError ? error.code : "PROTOCOL_ERROR";
-				peer.send({ type: "error", code, error: sanitizeErrorMessage(error, [this.token]) });
+				peer.send({ type: "error", code, error: sanitizeErrorMessage(error) });
 				peer.close();
 			}
 		};
@@ -245,11 +192,11 @@ export class NshPipeServer {
 			frame = parseClientFrame(line);
 		} catch (error) {
 			const code = error instanceof NshHostError ? error.code : "BAD_FRAME";
-			peer.send({ type: "error", code, error: sanitizeErrorMessage(error, [this.token]) });
-			if (!peer.authenticated) peer.close();
+			peer.send({ type: "error", code, error: sanitizeErrorMessage(error) });
+			if (!peer.ready) peer.close();
 			return;
 		}
-		if (!peer.authenticated) {
+		if (!peer.ready) {
 			this.handleHandshake(peer, frame, helloTimer);
 			return;
 		}
@@ -282,13 +229,13 @@ export class NshPipeServer {
 		frame: ClientToHostFrame,
 		helloTimer: ReturnType<typeof setTimeout>,
 	): void {
-		if (frame.type !== "hello" || !verifyPipeToken(this.token, frame.token)) {
-			peer.send({ type: "error", code: "UNAUTHORIZED", error: "Invalid pipe token" });
+		if (frame.type !== "hello") {
+			peer.send({ type: "error", code: "BAD_FRAME", error: "Expected hello first" });
 			peer.close();
 			return;
 		}
 		clearTimeout(helloTimer);
-		peer.authenticated = true;
+		peer.ready = true;
 		peer.send({
 			type: "welcome",
 			protocolVersion: PROTOCOL_VERSION,
@@ -309,9 +256,7 @@ export class NshPipeServer {
 		} catch (error) {
 			const code = error instanceof NshHostError ? error.code : "INTERNAL_ERROR";
 			const message =
-				error instanceof NshHostError
-					? sanitizeErrorMessage(error, [this.token])
-					: "Backend operation failed";
+				error instanceof NshHostError ? sanitizeErrorMessage(error) : "Backend operation failed";
 			peer.send({ type: "result", id: frame.id, ok: false, error: message, code });
 		}
 	}

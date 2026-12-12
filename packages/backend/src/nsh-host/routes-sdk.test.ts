@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -171,7 +170,6 @@ it("disposes only once on parent EOF and concurrent shutdown", async () => {
 	const daemon = await startNshHostDaemon({
 		...ctx,
 		workspaceRoots: [cwd],
-		token: randomBytes(32).toString("hex"),
 		backend: {
 			dispose: async () => {
 				disposed++;

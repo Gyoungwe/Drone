@@ -19,8 +19,8 @@ const PDF_RENDER_MIN_QUALITY = 0.5;
 const PDF_RENDER_MAX_QUALITY = 0.95;
 const PDF_RENDER_DEFAULT_QUALITY = 0.85;
 export const PDF_RENDER_MAX_PAGE_BYTES = 4 * 1024 * 1024;
-const PDF_RENDER_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
-const PDF_RENDER_MAX_INPUT_BYTES = 100 * 1024 * 1024;
+export const PDF_RENDER_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
+const PDF_RENDER_MAX_INPUT_BYTES = 64 * 1024 * 1024;
 const PDF_RENDER_TIMEOUT_MS = 25_000;
 
 export interface PdfPageRenderRequest {
@@ -159,7 +159,7 @@ async function validatePdfPath(
 		if (!info.isFile()) return { ok: false, error: "PDF path must refer to a regular file" };
 		if (info.size <= 0) return { ok: false, error: "PDF file is empty" };
 		if (info.size > PDF_RENDER_MAX_INPUT_BYTES) {
-			return { ok: false, error: "PDF file exceeds 100 MiB size limit" };
+			return { ok: false, error: "PDF file exceeds 64 MiB size limit" };
 		}
 	} catch {
 		return { ok: false, error: "Unable to stat PDF file" };

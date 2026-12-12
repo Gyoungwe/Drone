@@ -1,25 +1,25 @@
 import { randomBytes } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseCliArgs } from "./cli";
 import { mapAskRequest, mapPermissionRequest } from "./events-bridge";
-import { assertSecureNodeRuntime, consumePipeToken, sanitizeErrorMessage } from "./hardening";
+import { assertSecureNodeRuntime, sanitizeErrorMessage } from "./hardening";
 import { encodeFrame, NdjsonFrameDecoder, parseClientFrame } from "./protocol";
 import { createNshRouter } from "./router";
 import { NshPipeServer } from "./transport";
+import { NshHostError } from "./types";
 
 const token = randomBytes(32).toString("hex");
-const hello = encodeFrame({ type: "hello", token });
+const hello = encodeFrame({ type: "hello", protocolVersion: 1 });
 function server() {
 	return new NshPipeServer({
-		token,
 		onInvoke: async (method, args) => {
-			if (method === "fail") throw Error(`${token} api_key=private`);
+			if (method === "fail") throw new NshHostError("REJECTED", `token=${token} api_key=private`);
 			return args;
 		},
 	});
@@ -31,18 +31,43 @@ function pair(host: NshPipeServer) {
 	host.attachStdio(input, output);
 	return { input, next: async () => JSON.parse((await lines.next()).value ?? "") };
 }
-it("consumes secrets and rejects injected runtime flags", () => {
-	const env: NodeJS.ProcessEnv = { DRONE_NSH_PIPE_TOKEN: token };
-	expect(consumePipeToken(env)).toBe(token);
-	expect(env.DRONE_NSH_PIPE_TOKEN).toBeUndefined();
-	expect(() => assertSecureNodeRuntime({ env: { NODE_OPTIONS: "--require foo" } })).toThrow();
-	for (const flag of ["--inspect", "--inspect-brk=9000", "--inspect_brk=9000", "-r", "--require=fixture"])
-		expect(() => assertSecureNodeRuntime({ env, execArgv: [flag] })).toThrow();
-	expect(() => consumePipeToken({ DRONE_NSH_PIPE_TOKEN: "a".repeat(32) })).toThrow();
+it("allows only the installed preload and entry", () => {
+	const execArgv = [
+		"--disable-sigusr1",
+		"--import",
+		fileURLToPath(new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url)),
+	];
+	const entry = fileURLToPath(new URL("./cli.ts", import.meta.url));
+	const check = (args: string[], env: NodeJS.ProcessEnv = {}, main = entry) =>
+		assertSecureNodeRuntime({ env, execArgv: args, entry: main });
+	check(execArgv);
+	expect(() => check(execArgv, { NODE_OPTIONS: "--require foo" })).toThrow();
+	expect(() => check(execArgv, {}, entry + ".other")).toThrow();
+	for (const flag of [
+		"--inspect",
+		"--inspect_brk=9000",
+		"-r",
+		"--require=fixture",
+		"--env-file",
+		"--env_file=x",
+		"--env-file-if-exists=x",
+		"--env_file_if_exists",
+		"--trace-warnings",
+	])
+		expect(() => check([...execArgv, flag])).toThrow();
+	for (const args of [[], execArgv.slice(1), [...execArgv.slice(0, 2), "jiti/register"]])
+		expect(() => check(args)).toThrow();
+	expect(() => parseCliArgs(["--socket", "/tmp/example"])).toThrow();
+});
+it("counts the newline and UTF-8 bytes against 8 MiB", () => {
+	const frame = { type: "error" as const, code: "E", error: "汉" };
+	frame.error += "x".repeat(8 * 1024 * 1024 - Buffer.byteLength(encodeFrame(frame)));
+	expect(Buffer.byteLength(encodeFrame(frame))).toBe(8 * 1024 * 1024);
+	expect(() => encodeFrame({ ...frame, error: frame.error + "x" })).toThrow();
 });
 it("rejects malformed UTF-8 and keeps oversized events out of replay", () => {
 	expect(() => new NdjsonFrameDecoder().push(Buffer.from([0xff, 10]))).toThrow();
-	const host = new NshPipeServer({ token, maxFrameBytes: 100, onInvoke: async () => null });
+	const host = new NshPipeServer({ maxFrameBytes: 100, onInvoke: async () => null });
 	expect(() =>
 		host.emitEvent({
 			type: "stream_delta",
@@ -61,13 +86,21 @@ it("bounds fragmented frames before parsing", () => {
 	const d = new NdjsonFrameDecoder(8);
 	d.push("12345");
 	expect(() => d.push("6789")).toThrow();
-	expect(() => encodeFrame({ type: "hello", token }, 8)).toThrow();
+	expect(() => encodeFrame({ type: "hello", protocolVersion: 1 }, 8)).toThrow();
 });
-it("rejects bad tokens, redacts failures and binds reverse calls to one peer", async () => {
+it("closes the stream if a request precedes hello", async () => {
+	const host = server();
+	const p = pair(host);
+	p.input.write(encodeFrame({ type: "invoke", method: "settings.get", id: "x", args: [] }) + hello);
+	expect(await p.next()).toMatchObject({ code: "BAD_FRAME" });
+	await expect(host.callHost("os.resolveProxy")).rejects.toMatchObject({ code: "HOST_UNAVAILABLE" });
+	await host.close();
+});
+it("rejects bad versions, redacts failures and binds reverse calls to one peer", async () => {
 	const host = server();
 	const bad = pair(host);
-	bad.input.write(encodeFrame({ type: "hello", token: "x" }));
-	expect(await bad.next()).toEqual({ type: "error", code: "UNAUTHORIZED", error: "Invalid pipe token" });
+	bad.input.write(JSON.stringify({ type: "hello", protocolVersion: 2 }) + "\n");
+	expect(await bad.next()).toMatchObject({ type: "error", code: "BAD_FRAME" });
 	await expect(host.callHost("os.resolveProxy")).rejects.toMatchObject({ code: "HOST_UNAVAILABLE" });
 	const a = pair(host),
 		b = pair(host);
@@ -75,8 +108,11 @@ it("rejects bad tokens, redacts failures and binds reverse calls to one peer", a
 		p.input.write(hello);
 		expect(await p.next()).toMatchObject({ type: "welcome", protocolVersion: 1 });
 	}
+	a.input.write(hello);
+	expect(await a.next()).toMatchObject({ code: "BAD_FRAME" });
 	a.input.write(encodeFrame({ type: "invoke", id: "1", method: "fail", args: [] }));
 	const error = await a.next();
+	expect(error.error).toContain("[REDACTED]");
 	expect(error.error).not.toContain(token);
 	expect(error.error).not.toContain("private");
 	const pending = host.callHost("os.resolveProxy");
@@ -100,7 +136,7 @@ it("replays only the retained window after reconnect", async () => {
 	first.input.end();
 	for (let i = 0; i < 513; i++) host.emitEvent({ type: "connection_state", state: "connected" });
 	const second = pair(host);
-	second.input.write(encodeFrame({ type: "hello", token, lastSeq: 1 }));
+	second.input.write(encodeFrame({ type: "hello", protocolVersion: 1, lastSeq: 1 }));
 	expect((await second.next()).currentSeq).toBe(514);
 	for (let seq = 3; seq <= 514; seq++) expect((await second.next()).seq).toBe(seq);
 	await host.close();
@@ -112,51 +148,6 @@ describe("private paths", () => {
 	});
 	afterEach(async () => {
 		await rm(root, { recursive: true, force: true });
-	});
-	it("does not unlink a pre-existing file", async () => {
-		const host = server(),
-			path = join(root, "busy");
-		await writeFile(path, "safe");
-		try {
-			await expect(host.listenUnixSocket(path)).rejects.toThrow();
-			expect(await readFile(path, "utf8")).toBe("safe");
-		} finally {
-			await host.close();
-		}
-	});
-	it("releases a socket even when shutdown races startup", async () => {
-		const host = server(),
-			path = join(root, "starting");
-		await Promise.all([host.listenUnixSocket(path), host.close()]);
-		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
-	});
-	it("exchanges frames on a private socket and releases it", async () => {
-		const host = server(),
-			path = join(root, "pipe");
-		const starting = host.listenUnixSocket(path);
-		try {
-			await expect(host.listenUnixSocket(path)).rejects.toMatchObject({ code: "ALREADY_LISTENING" });
-			await starting;
-			await expect(server().listenUnixSocket(path)).rejects.toMatchObject({ code: "EADDRINUSE" });
-			expect((await stat(path)).mode & 0o777).toBe(0o600);
-			const client = connect(path);
-			const lines = createInterface({ input: client })[Symbol.asyncIterator]();
-			client.write(hello + encodeFrame({ type: "invoke", method: "echo", args: ["汉字"], id: "x" }));
-			expect(JSON.parse((await lines.next()).value ?? "").type).toBe("welcome");
-			expect(JSON.parse((await lines.next()).value ?? "")).toEqual({
-				type: "result",
-				id: "x",
-				ok: true,
-				data: ["汉字"],
-			});
-			client.end();
-			await once(client, "close");
-		} finally {
-			await starting;
-			await host.close();
-		}
-		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
-		expect(() => pair(host)).toThrow();
 	});
 	it("rejects traversal, dangling links and unregistered methods", async () => {
 		const router = createNshRouter({
@@ -178,7 +169,7 @@ describe("private paths", () => {
 	});
 });
 it("closes idle handshakes and unanswered shell calls", async () => {
-	const host = new NshPipeServer({ token, onInvoke: async () => null, helloTimeoutMs: 15 });
+	const host = new NshPipeServer({ onInvoke: async () => null, helloTimeoutMs: 15 });
 	const idle = pair(host);
 	expect(await idle.next()).toMatchObject({ code: "HELLO_TIMEOUT" });
 	const client = pair(host);
@@ -191,7 +182,7 @@ it("replays strictly after lastSeq and rejects malformed calls", async () => {
 	const host = server();
 	for (let i = 0; i < 5; i++) host.emitEvent({ type: "access_mode", mode: "readonly" });
 	const client = pair(host);
-	client.input.write(encodeFrame({ type: "hello", token, lastSeq: 4 }));
+	client.input.write(encodeFrame({ type: "hello", protocolVersion: 1, lastSeq: 4 }));
 	expect((await client.next()).currentSeq).toBe(5);
 	expect((await client.next()).seq).toBe(5);
 	client.input.write('{"type":"invoke"}\n');
@@ -199,11 +190,10 @@ it("replays strictly after lastSeq and rejects malformed calls", async () => {
 	await host.close();
 });
 it("rejects malformed handshake metadata and excessive arguments", () => {
-	expect(() => parseClientFrame('{"type":"hello","token":"x","clientInfo":{"name":1}}')).toThrow();
+	expect(() => parseClientFrame('{"type":"hello","protocolVersion":1,"clientInfo":{"name":1}}')).toThrow();
 	expect(() =>
 		parseClientFrame(JSON.stringify({ type: "invoke", id: "a", method: "x", args: Array(17).fill(0) })),
 	).toThrow();
-	expect(() => consumePipeToken({ DRONE_NSH_PIPE_TOKEN: "weak" })).toThrow();
 	expect(sanitizeErrorMessage('{"apiKey":"private"} Authorization: Bearer private')).not.toContain("private");
 });
 it("maps the native ask and command approval fields", () => {

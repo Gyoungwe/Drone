@@ -1,9 +1,8 @@
-import { resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import type { NshHostDaemon } from "./daemon";
-import { assertSecureNodeRuntime, consumePipeToken, sanitizeErrorMessage } from "./hardening";
+import { assertSecureNodeRuntime, sanitizeErrorMessage } from "./hardening";
 import { type HostCallInvoker, NshHostError } from "./types";
 
 // Pin the five harness definitions independently of the files loaded at runtime.
@@ -15,42 +14,22 @@ const botDigests = {
 	"main.md": "a7fe96356b58e35b390c9344752f92307ebcfeaea08d54004525835d67583de8",
 	"review.md": "0b46c7f08f32620dc9c0f040793d050d64e8eb1969c6a026ee0b8f3a725842ca",
 };
-export interface ParsedCliArgs {
-	readonly socketPath?: string;
-	readonly cwd?: string;
-}
 
-export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-	let socketPath: string | undefined;
-	let cwd: string | undefined;
-
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i];
-		if (arg === "--socket" && argv[i + 1]) {
-			socketPath = argv[i + 1];
-			i += 1;
-		} else if (arg === "--cwd" && argv[i + 1]) {
-			cwd = resolve(argv[i + 1] ?? "");
-			i += 1;
-		} else throw new NshHostError("INVALID_ARGS", "Unknown or incomplete CLI argument");
-	}
-	return {
-		...(socketPath ? { socketPath } : {}),
-		...(cwd ? { cwd } : {}),
-	};
+export function parseCliArgs(argv: readonly string[]): "stdio" {
+	if (argv.length) throw new NshHostError("INVALID_ARGS", "Expected stdio without arguments");
+	return "stdio";
 }
 
 export async function runNshHostCli(argv: readonly string[] = process.argv.slice(2)): Promise<NshHostDaemon> {
+	parseCliArgs(argv);
 	assertSecureNodeRuntime();
-	const token = consumePipeToken();
-	const parsed = parseCliArgs(argv);
 	const write = process.stdout.write.bind(process.stdout);
 	const output = new Writable({
 		write(chunk, _encoding, done) {
 			write(chunk, done);
 		},
 	});
-	if (isMain && !parsed.socketPath) process.stdout.write = process.stderr.write.bind(process.stderr);
+	if (isMain) process.stdout.write = process.stderr.write.bind(process.stderr);
 
 	const { createHostPdfRenderer, startNshHostDaemon } = await import("./daemon");
 
@@ -73,7 +52,6 @@ export async function runNshHostCli(argv: readonly string[] = process.argv.slice
 				appendSystemPrompt: [],
 				additionalSkillPaths: [],
 			},
-			...(parsed.cwd ? { defaultCwd: parsed.cwd } : {}),
 			renderPdfPages: createHostPdfRenderer(() => callHost),
 		});
 
@@ -89,16 +67,12 @@ export async function runNshHostCli(argv: readonly string[] = process.argv.slice
 	const daemon = await startNshHostDaemon({
 		extensionRoots,
 		stdio: { input: process.stdin, output },
-		token,
 		backend: load,
 		async activateVault(path) {
 			if (process.env.PI_KNOWLEDGE_DIR === path) return;
 			process.env.PI_KNOWLEDGE_DIR = path;
 			await resetKnowledge?.();
 		},
-		...(parsed.socketPath ? { socketPath: parsed.socketPath } : {}),
-		...(parsed.cwd ? { defaultCwd: parsed.cwd } : {}),
-
 		onShutdown: () => {
 			process.stdin.pause();
 			process.exitCode = 0;
