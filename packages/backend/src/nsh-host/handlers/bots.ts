@@ -72,7 +72,12 @@ function botOperations(ctx: NshHostContext) {
 		if (!bot) throw new NshHostError("NOT_FOUND", "Unknown bot");
 		return bot;
 	}
-	const save = (b: BotDetail) => saveBot(ctx, b);
+	// saveBot confirms the whole definition; only reviewed bots may be edited here.
+	const save = (b: BotDetail) => {
+		if (b.approval === "pending")
+			throw new NshHostError("BOT_UNAPPROVED", "Review the bot before editing it");
+		return saveBot(ctx, b);
+	};
 	const list = async () => (await bots().list({})).flatMap(schedules);
 	async function find(id: unknown) {
 		const found = (await list()).find((s) => s.row.id === id);

@@ -314,6 +314,28 @@ it("uses a persisted override for a shipped bot without replacing its signed def
 	}
 });
 
+it("refuses schedule and soul edits that would approve an unreviewed bot", async () => {
+	const backend = await modelBackend();
+	try {
+		await backend.sessions.init();
+		const dir = join(agentDir, "agents");
+		await mkdir(dir, { recursive: true });
+		await writeFile(
+			join(dir, "unreviewed.md"),
+			"---\nid: unreviewed\nname: unreviewed\ndescription: Pending\ntools: [bash]\n---\nTest",
+		);
+		const { invoke } = createNshRouter({ ...ctx, backend });
+		const schedule = { botId: "unreviewed", title: "nightly", rhythm: "每天 09:00" };
+		await expect(invoke("ops.createSchedule", [schedule])).rejects.toMatchObject({ code: "BOT_UNAPPROVED" });
+		await expect(invoke("ops.updateBotDoc", ["unreviewed", "soul", "x"])).rejects.toMatchObject({
+			code: "BOT_UNAPPROVED",
+		});
+		expect((await backend.bots.get({ id: "unreviewed" }))?.approval).toBe("pending");
+	} finally {
+		await backend.dispose();
+	}
+});
+
 it("does not approve an unreviewed bot while setting its model", async () => {
 	const backend = await modelBackend();
 	try {
