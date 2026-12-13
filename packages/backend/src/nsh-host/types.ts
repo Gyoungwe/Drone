@@ -243,6 +243,8 @@ export interface SkillCatalogEntry {
 	readonly summaryEn: string;
 	readonly detailMarkdown: string;
 	readonly updatable?: boolean;
+	readonly source?: string;
+	readonly removable?: boolean;
 	readonly usageCount?: number;
 	readonly lastUsedAt?: string | null;
 }

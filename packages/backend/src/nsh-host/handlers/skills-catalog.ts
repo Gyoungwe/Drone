@@ -20,16 +20,19 @@ import {
 import {
 	assertSafeHttpsUrl,
 	fetchSafeHttpsBuffer,
+	isSafeGitRef,
 	MAX_REMOTE_API_BYTES,
 	type SafeFetchOptions,
+	safeJsonParse,
 } from "./skills-fetch";
 import { assertSafeBundleRelativePath, isExecutableScriptPath, isValidSkillSlug } from "./skills-security";
 
 export { PRESET_SKILL_CATALOG_SOURCES } from "./skills-catalog-data";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const FALLBACK_WARNING = "GitHub API 暂不可用或触发限流，已展示离线精选推荐";
+const TRUNCATED_WARNING =
+	"仓库目录树过大触发 GitHub 截断（truncated），当前仅展示部分技能，可通过自定义仓库精确安装";
 
 interface CacheEntry {
 	readonly items: readonly RawCatalogItem[];
@@ -91,13 +94,22 @@ function resolveMarketplaceSource(rawSource: unknown, fallbackRepo: string) {
 		if (typeof s.url === "string") {
 			const u = assertSafeHttpsUrl(s.url);
 			const m = /^\/([^/]+)\/([^/]+)/u.exec(u.pathname);
-			if (u.hostname.toLowerCase() === "github.com" && m?.[1] && m[2]) {
-				repo = `${m[1]}/${m[2].replace(/\.git$/u, "")}`;
+			const candidate = m?.[1] && m[2] ? `${m[1]}/${m[2].replace(/\.git$/u, "")}` : "";
+			if (
+				u.hostname.toLowerCase() === "github.com" &&
+				SAFE_GITHUB_REPO_RE.test(candidate) &&
+				!candidate.includes("..")
+			) {
+				repo = candidate;
 			}
-		} else if (typeof s.repo === "string" && SAFE_GITHUB_REPO_RE.test(s.repo)) {
+		} else if (typeof s.repo === "string" && SAFE_GITHUB_REPO_RE.test(s.repo) && !s.repo.includes("..")) {
 			repo = s.repo;
 		}
-		if (typeof s.ref === "string" && s.ref.trim()) ref = s.ref.trim();
+		if (typeof s.ref === "string" && s.ref.trim()) {
+			if (!isSafeGitRef(s.ref.trim()))
+				throw new NshHostError("INVALID_MANIFEST", "Unsafe git ref in marketplace");
+			ref = s.ref.trim();
+		}
 		if (typeof s.sha === "string" && /^[0-9a-f]{7,40}$/iu.test(s.sha)) commitSha = s.sha.toLowerCase();
 		if (typeof s.path === "string" && s.path.trim()) baseSubdir = cleanRel(s.path);
 	}
@@ -105,7 +117,7 @@ function resolveMarketplaceSource(rawSource: unknown, fallbackRepo: string) {
 }
 
 function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo): RawCatalogItem[] {
-	const parsed = JSON.parse(rawText, (k, v) => (UNSAFE_JSON_KEYS.has(k) ? undefined : v)) as unknown;
+	const parsed = safeJsonParse<unknown>(rawText);
 	if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { plugins?: unknown }).plugins)) {
 		throw new NshHostError("INVALID_MANIFEST", "Invalid .claude-plugin/marketplace.json");
 	}
@@ -119,7 +131,12 @@ function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo):
 		const license =
 			typeof rec.license === "string" && rec.license.trim() ? rec.license.trim() : source.license;
 		const category = typeof rec.category === "string" && rec.category.trim() ? [rec.category.trim()] : [];
-		const src = resolveMarketplaceSource(rec.source, source.repo);
+		let src: ReturnType<typeof resolveMarketplaceSource>;
+		try {
+			src = resolveMarketplaceSource(rec.source, source.repo);
+		} catch {
+			continue;
+		}
 		const rawSkills = Array.isArray(rec.skills)
 			? rec.skills
 			: typeof rec.skills === "string"
@@ -127,8 +144,13 @@ function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo):
 				: [];
 		for (const rawSkill of rawSkills) {
 			if (typeof rawSkill !== "string") continue;
-			const cleaned = rawSkill.trim().replace(/^\.\//u, "").replace(/\/+$/u, "");
-			const rel = cleaned && cleaned !== "." ? assertSafeBundleRelativePath(cleaned) : "";
+			let rel: string;
+			try {
+				const cleaned = rawSkill.trim().replace(/^\.\//u, "").replace(/\/+$/u, "");
+				rel = cleaned && cleaned !== "." ? assertSafeBundleRelativePath(cleaned) : "";
+			} catch {
+				continue;
+			}
 			const subdirPath = [src.baseSubdir, rel].filter(Boolean).join("/") || ".";
 			const rawSlug = (rel.split("/").at(-1) || pluginName).toLowerCase().replaceAll(/[^a-z0-9._-]+/gu, "-");
 			const slug = isValidSkillSlug(rawSlug) ? rawSlug : "skill";
@@ -155,7 +177,7 @@ function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo):
 async function fetchSourceItems(
 	source: SkillCatalogSourceInfo,
 	fetchOpts: SafeFetchOptions,
-): Promise<RawCatalogItem[]> {
+): Promise<{ items: RawCatalogItem[]; warning: string | null }> {
 	if (source.kind === "agentskills") {
 		const url = `https://api.github.com/repos/${source.repo}/git/trees/HEAD?recursive=1`;
 		const { buffer } = await fetchSafeHttpsBuffer(url, {
@@ -163,18 +185,22 @@ async function fetchSourceItems(
 			maxBytes: MAX_REMOTE_API_BYTES,
 			accept: "application/vnd.github+json",
 		});
-		const payload = JSON.parse(buffer.toString("utf8")) as {
+		const payload = safeJsonParse<{
 			sha?: string;
+			truncated?: boolean;
 			tree?: Array<{ path?: string; type?: string; mode?: string }>;
-		};
+		}>(buffer.toString("utf8"));
 		if (!Array.isArray(payload.tree))
 			throw new NshHostError("INVALID_RESPONSE", "Invalid GitHub tree response");
-		return parseGitHubTreeItems(payload.tree, source, typeof payload.sha === "string" ? payload.sha : null);
+		return {
+			items: parseGitHubTreeItems(payload.tree, source, typeof payload.sha === "string" ? payload.sha : null),
+			warning: payload.truncated === true ? TRUNCATED_WARNING : null,
+		};
 	}
 	if (source.kind === "claude-marketplace") {
 		const url = `https://raw.githubusercontent.com/${source.repo}/main/.claude-plugin/marketplace.json`;
 		const { buffer } = await fetchSafeHttpsBuffer(url, { ...fetchOpts, maxBytes: MAX_REMOTE_API_BYTES });
-		return parseMarketplaceItems(buffer.toString("utf8"), source);
+		return { items: parseMarketplaceItems(buffer.toString("utf8"), source), warning: null };
 	}
 	const url = "https://registry.npmjs.org/-/v1/search?text=keywords:pi-package&size=30";
 	const { buffer } = await fetchSafeHttpsBuffer(url, { ...fetchOpts, maxBytes: MAX_REMOTE_API_BYTES });
@@ -184,34 +210,45 @@ async function fetchSourceItems(
 		links?: { homepage?: string; npm?: string };
 		keywords?: string[];
 	};
-	const payload = JSON.parse(buffer.toString("utf8")) as { objects?: Array<{ package?: NpmPkg }> };
-	return (payload.objects ?? []).flatMap(({ package: pkg }) => {
-		if (!pkg?.name) return [];
-		const slug = pkg.name
-			.replace(/^@[^/]+\//u, "")
-			.toLowerCase()
-			.replaceAll(/[^a-z0-9._-]+/gu, "-");
-		if (!isValidSkillSlug(slug)) return [];
-		const base = makeCatalogItem({
-			sourceId: "pi-packages",
-			sourceRepo: "pi.dev/packages",
-			slug,
-			name: pkg.name,
-			description: pkg.description ?? "",
-			subdirPath: pkg.name,
-			license: "公开索引",
-			tags: (pkg.keywords ?? []).slice(0, 6),
-			hasScripts: false,
-			ref: "latest",
-		});
-		return [
-			{
-				...base,
-				homepageUrl: pkg.links?.homepage || pkg.links?.npm || "https://pi.dev/packages",
-				installSpec: `npm:${pkg.name}`,
-			},
-		];
-	});
+	const payload = safeJsonParse<{ objects?: Array<{ package?: NpmPkg }> }>(buffer.toString("utf8"));
+	const safeLink = (raw?: string): string | null => {
+		if (!raw) return null;
+		try {
+			return assertSafeHttpsUrl(raw).href;
+		} catch {
+			return null;
+		}
+	};
+	return {
+		warning: null,
+		items: (payload.objects ?? []).flatMap(({ package: pkg }) => {
+			if (!pkg?.name) return [];
+			const slug = pkg.name
+				.replace(/^@[^/]+\//u, "")
+				.toLowerCase()
+				.replaceAll(/[^a-z0-9._-]+/gu, "-");
+			if (!isValidSkillSlug(slug)) return [];
+			const base = makeCatalogItem({
+				sourceId: "pi-packages",
+				sourceRepo: "pi.dev/packages",
+				slug,
+				name: pkg.name,
+				description: pkg.description ?? "",
+				subdirPath: pkg.name,
+				license: "公开索引",
+				tags: (pkg.keywords ?? []).slice(0, 6),
+				hasScripts: false,
+				ref: "latest",
+			});
+			return [
+				{
+					...base,
+					homepageUrl: safeLink(pkg.links?.homepage) || safeLink(pkg.links?.npm) || "https://pi.dev/packages",
+					installSpec: `npm:${pkg.name}`,
+				},
+			];
+		}),
+	};
 }
 
 async function scanInstalledScopes(ctx: NshHostContext): Promise<Map<string, "global" | "project">> {
@@ -222,7 +259,7 @@ async function scanInstalledScopes(ctx: NshHostContext): Promise<Map<string, "gl
 		[globalSkillsDir, "global"],
 		[projectSkillsDir, "project"],
 	] as const) {
-		if (!existsSync(dir)) continue;
+		if (!existsSync(dir) || lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
 		const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
 		for (const entry of entries) {
 			if (!entry.isDirectory()) continue;
@@ -283,7 +320,7 @@ export function createSkillCatalogBrowser(ctx: NshHostContext, fetchOpts: SafeFe
 		} else {
 			try {
 				const fetched = await fetchSourceItems(source, fetchOpts);
-				cachedEntry = { items: fetched, warning: null, expiresAt: now + CACHE_TTL_MS };
+				cachedEntry = { items: fetched.items, warning: fetched.warning, expiresAt: now + CACHE_TTL_MS };
 				cache.set(cacheKey, cachedEntry);
 			} catch {
 				cachedEntry = {

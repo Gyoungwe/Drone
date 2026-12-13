@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { extname } from "node:path";
+import { basename, extname } from "node:path";
 import {
 	type DroneSourceLockV1,
 	type InstallSkillFinding,
@@ -29,6 +29,7 @@ const ALLOWED_TOP_DIRS = new Set(["references", "assets", "scripts"]);
 const EXECUTABLE_EXTENSIONS = new Set(
 	".sh,.bash,.zsh,.fish,.ksh,.py,.js,.mjs,.cjs,.ts,.mts,.cts,.rb,.pl,.ps1,.bat,.cmd,.r".split(","),
 );
+const STRICT_TEXT_EXTENSIONS = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".toml"]);
 
 const PROMPT_INJECTION_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 	[
@@ -50,7 +51,7 @@ const PROMPT_INJECTION_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 	],
 	[/<\s*\/?\s*system\s*>/iu, "Prompt injection: embedded <system> role delimiter."],
 	[
-		/\b(?:curl|wget)\b[^\n|]{1,200}\|\s*(?:\r?\n\s*)?(?:sh|bash|zsh|python3?)\b/iu,
+		/\b(?:curl|wget)\b(?:[^\n|]|\\\r?\n){1,200}\|\s*(?:\r?\n\s*)?(?:sh|bash|zsh|python3?)\b/iu,
 		"Suspicious remote pipe-to-shell command detected.",
 	],
 ];
@@ -60,7 +61,7 @@ export const sha256Hex = (data: string | Buffer): string => createHash("sha256")
 export function hasControlChars(value: string): boolean {
 	for (const ch of value) {
 		const cp = ch.codePointAt(0) ?? 0;
-		if (cp <= 0x1f || cp === 0x7f) return true;
+		if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true;
 	}
 	return false;
 }
@@ -115,7 +116,7 @@ export function assertUniqueBundlePaths(relativePaths: readonly string[]): void 
 	const dirs = new Set<string>();
 	for (const rawPath of relativePaths) {
 		const clean = assertSafeBundleRelativePath(rawPath);
-		const lower = clean.toLowerCase();
+		const lower = clean.normalize("NFC").toLowerCase();
 		const prev = seenLower.get(lower);
 		if (prev !== undefined) {
 			throw new NshHostError("INVALID_PATH", `Colliding bundle path: "${clean}" conflicts with "${prev}".`);
@@ -150,8 +151,31 @@ export function isExecutableScriptPath(relativePath: string): boolean {
 }
 
 export function hasShebangHeader(buf: Buffer): boolean {
+	if (buf.byteLength >= 6 && buf[0] === 0xff && buf[1] === 0xfe) {
+		return buf[2] === 0x23 && buf[3] === 0x00 && buf[4] === 0x21 && buf[5] === 0x00;
+	}
+	if (buf.byteLength >= 6 && buf[0] === 0xfe && buf[1] === 0xff) {
+		return buf[2] === 0x00 && buf[3] === 0x23 && buf[4] === 0x00 && buf[5] === 0x21;
+	}
 	const off = buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? 3 : 0;
 	return buf.byteLength >= off + 2 && buf[off] === 0x23 && buf[off + 1] === 0x21;
+}
+
+function decodeUtf16Bom(buf: Buffer): string | null {
+	if (buf.byteLength >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+		return buf.subarray(2).toString("utf16le");
+	}
+	if (buf.byteLength >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+		const swapped = Buffer.from(buf.subarray(2));
+		const evenLen = swapped.byteLength & ~1;
+		for (let i = 0; i < evenLen; i += 2) {
+			const hi = swapped[i] ?? 0;
+			swapped[i] = swapped[i + 1] ?? 0;
+			swapped[i + 1] = hi;
+		}
+		return swapped.subarray(0, evenLen).toString("utf16le");
+	}
+	return null;
 }
 
 function classifyInvisibleCodePoint(cp: number, index: number): { code: string; label: string } | null {
@@ -219,7 +243,7 @@ export function scanTextSecurity(file: string, text: string): InstallSkillFindin
 export function scanBundleSecurity(files: readonly ScannableBundleFile[]): InstallSkillFinding[] {
 	const findings: InstallSkillFinding[] = [];
 	for (const file of files) {
-		if (file.relativePath.toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
+		if (basename(file.relativePath.replaceAll("\\", "/")).toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
 			findings.push({
 				severity: "block",
 				code: "forged_source_lock",
@@ -239,7 +263,45 @@ export function scanBundleSecurity(files: readonly ScannableBundleFile[]): Insta
 			});
 			continue;
 		}
-		if (file.isText) findings.push(...scanTextSecurity(file.relativePath, file.content.toString("utf8")));
+		const mustBeText = STRICT_TEXT_EXTENSIONS.has(extname(file.relativePath).toLowerCase());
+		const hasNul = !file.isText || file.content.includes(0);
+		if (mustBeText && hasNul) {
+			findings.push({
+				severity: "block",
+				code: "binary_skill_doc",
+				file: file.relativePath,
+				message: "Text/Markdown file contains NUL bytes (possible polymorphic bypass).",
+			});
+		}
+		if (
+			file.isText ||
+			mustBeText ||
+			isExecutableScriptPath(file.relativePath) ||
+			hasShebangHeader(file.content)
+		) {
+			const candidates: string[] = [];
+			const utf16Text = decodeUtf16Bom(file.content);
+			if (utf16Text !== null) {
+				candidates.push(utf16Text);
+			} else {
+				const decoded = file.content.toString("utf8");
+				if (hasNul) {
+					candidates.push(decoded.replaceAll("\0", " "), decoded.replaceAll("\0", ""));
+				} else {
+					candidates.push(decoded);
+				}
+			}
+			const dedup = new Set<string>();
+			for (const text of candidates) {
+				for (const f of scanTextSecurity(file.relativePath, text)) {
+					const key = `${f.code}:${f.file}:${f.message}`;
+					if (!dedup.has(key)) {
+						dedup.add(key);
+						findings.push(f);
+					}
+				}
+			}
+		}
 	}
 	return findings;
 }

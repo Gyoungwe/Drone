@@ -1,4 +1,5 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { basename } from "node:path";
 import { NshHostError } from "../types";
 import { isBlockedMcpHost, sanitizeSecretText } from "./settings-guards";
 import {
@@ -36,14 +37,19 @@ export interface FetchedSkillBundle {
 	readonly skippedUnsupported: string[];
 }
 
-const GITHUB_AUTH_HOSTS = new Set(["api.github.com", "raw.githubusercontent.com", "github.com"]);
+const GITHUB_API_HOST = "api.github.com";
+const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_REPO_SEG_RE = /^[A-Za-z0-9_.-]+$/u;
 const SHORTHAND_RE = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/u;
 const HEX_SHA_RE = /^[0-9a-f]{40}$/iu;
 
+export function safeJsonParse<T = unknown>(raw: string): T {
+	return JSON.parse(raw, (k, v) => (UNSAFE_JSON_KEYS.has(k) ? undefined : v)) as T;
+}
+
 const isSafeRepoSeg = (s: string) => SAFE_REPO_SEG_RE.test(s) && s !== "." && s !== ".." && !s.includes("..");
 
-function isSafeGitRef(ref: string): boolean {
+export function isSafeGitRef(ref: string): boolean {
 	return Boolean(
 		ref &&
 			ref.length <= 128 &&
@@ -76,8 +82,8 @@ export function assertSafeHttpsUrl(rawUrl: string): URL {
 	) {
 		throw new NshHostError("SSRF_BLOCKED", `Blocked unsafe remote URL host: ${parsed.hostname || trimmed}`);
 	}
-	const rawPath = trimmed.slice(parsed.origin.length).split(/[?#]/u)[0] ?? "";
-	if (/(?:^|\/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|$)|%5c|\\/iu.test(rawPath)) {
+	const rawPath = trimmed.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/u, "").split(/[?#]/u)[0] ?? "";
+	if (/(?:^|\/|%2f)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|%2f|$)|%5c|\\/iu.test(rawPath)) {
 		throw new NshHostError("INVALID_URL", "Unsafe path traversal segment in URL");
 	}
 	return parsed;
@@ -85,9 +91,17 @@ export function assertSafeHttpsUrl(rawUrl: string): URL {
 
 async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promise<void> {
 	if (isBlockedMcpHost(hostname)) throw new NshHostError("SSRF_BLOCKED", `Blocked host: ${hostname}`);
-	const addresses = lookupImpl
-		? await lookupImpl(hostname)
-		: (await dnsLookup(hostname, { all: true })).map((e) => e.address);
+	let addresses: readonly string[];
+	try {
+		addresses = lookupImpl
+			? await lookupImpl(hostname)
+			: (await dnsLookup(hostname, { all: true })).map((e) => e.address);
+	} catch (err) {
+		throw new NshHostError(
+			"NETWORK_ERROR",
+			sanitizeSecretText(err instanceof Error ? err.message : String(err), "DNS lookup failed"),
+		);
+	}
 	if (addresses.length === 0) throw new NshHostError("NETWORK_ERROR", `Empty DNS lookup for ${hostname}`);
 	for (const addr of addresses) {
 		if (isBlockedMcpHost(addr))
@@ -134,33 +148,48 @@ export async function fetchSafeHttpsBuffer(
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const ghToken = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || "";
 	let current = assertSafeHttpsUrl(rawUrl);
+	const initialOrigin = current.origin;
 	for (let hop = 0; hop <= 5; hop += 1) {
 		await assertSafeDns(current.hostname, options.lookupImpl);
 		const headers: Record<string, string> = { "User-Agent": "Drone-NSH" };
 		if (options.accept) headers.Accept = options.accept;
-		if (ghToken && GITHUB_AUTH_HOSTS.has(current.hostname.toLowerCase()))
+		if (
+			ghToken &&
+			current.origin === initialOrigin &&
+			current.hostname.toLowerCase() === GITHUB_API_HOST &&
+			(!current.port || current.port === "443")
+		) {
 			headers.Authorization = `Bearer ${ghToken}`;
+		}
 		const ctrl = new AbortController();
 		const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? 15_000);
-		let res: Response;
 		try {
-			res = await fetchImpl(current.href, { headers, redirect: "manual", signal: ctrl.signal });
-		} catch (err) {
-			const msg = sanitizeSecretText(err instanceof Error ? err.message : String(err), "Fetch failed", [
-				ghToken,
-			]);
-			throw new NshHostError("NETWORK_ERROR", msg);
+			let res: Response;
+			try {
+				res = await fetchImpl(current.href, { headers, redirect: "manual", signal: ctrl.signal });
+			} catch (err) {
+				const msg = sanitizeSecretText(err instanceof Error ? err.message : String(err), "Fetch failed", [
+					ghToken,
+				]);
+				throw new NshHostError("NETWORK_ERROR", msg);
+			}
+			if (res.status >= 300 && res.status < 400) {
+				const loc = res.headers.get("location");
+				if (!loc || hop === 5) throw new NshHostError("NETWORK_ERROR", "Too many redirects");
+				let nextHref: string;
+				try {
+					nextHref = new URL(loc, current).href;
+				} catch {
+					throw new NshHostError("INVALID_URL", "Malformed redirect URL");
+				}
+				current = assertSafeHttpsUrl(nextHref);
+				continue;
+			}
+			if (!res.ok) throw new NshHostError("HTTP_ERROR", `HTTP ${res.status} from ${current.hostname}`);
+			return { buffer: await readBoundedResponse(res, maxBytes), url: current.href };
 		} finally {
 			clearTimeout(timer);
 		}
-		if (res.status >= 300 && res.status < 400) {
-			const loc = res.headers.get("location");
-			if (!loc || hop === 5) throw new NshHostError("NETWORK_ERROR", "Too many redirects");
-			current = assertSafeHttpsUrl(new URL(loc, current).href);
-			continue;
-		}
-		if (!res.ok) throw new NshHostError("HTTP_ERROR", `HTTP ${res.status} from ${current.hostname}`);
-		return { buffer: await readBoundedResponse(res, maxBytes), url: current.href };
 	}
 	throw new NshHostError("NETWORK_ERROR", "Too many redirects");
 }
@@ -184,6 +213,12 @@ function parseGitHubSpec(source: string): GitHubSpec | undefined {
 		const cleanSkill = assertSafeBundleRelativePath(rawSkill);
 		const candidates = cleanSkill.startsWith("skills/") ? [cleanSkill] : [`skills/${cleanSkill}`, cleanSkill];
 		return { owner, repo, ref: "HEAD", subdirCandidates: candidates };
+	}
+	if (/^npm:/iu.test(trimmed)) {
+		throw new NshHostError(
+			"INVALID_ARGS",
+			"Pi npm packages cannot be installed via skill bundle installer; use Pi package management.",
+		);
 	}
 	if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(trimmed)) return undefined;
 	const parsed = assertSafeHttpsUrl(trimmed);
@@ -219,7 +254,7 @@ async function resolveCommitSha(spec: GitHubSpec, opts: SafeFetchOptions): Promi
 			maxBytes: 512 * 1024,
 			accept: "application/vnd.github+json",
 		});
-		const parsed = JSON.parse(buffer.toString("utf8")) as { sha?: unknown };
+		const parsed = safeJsonParse<{ sha?: unknown }>(buffer.toString("utf8"));
 		return typeof parsed.sha === "string" && HEX_SHA_RE.test(parsed.sha)
 			? parsed.sha.toLowerCase()
 			: undefined;
@@ -242,7 +277,7 @@ function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
 			throw new NshHostError("INVALID_PATH", `Refused symlink in remote bundle: ${relPath}`);
 		}
 		if (entry.type !== "blob") continue;
-		if (relPath.toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
+		if (basename(relPath.replaceAll("\\", "/")).toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
 			throw new NshHostError("INVALID_PATH", "Refused forged .drone-source.json inside remote skill bundle");
 		}
 		assertSafeBundleRelativePath(relPath);
@@ -270,6 +305,19 @@ function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
 	}
 	assertUniqueBundlePaths(selected.map((s) => s.relPath));
 	return { selected, skippedUnsupported };
+}
+
+function parseGitHubTreeJson(buf: Buffer): TreeEntry[] {
+	let treePayload: { tree?: TreeEntry[]; truncated?: boolean };
+	try {
+		treePayload = safeJsonParse<{ tree?: TreeEntry[]; truncated?: boolean }>(buf.toString("utf8"));
+	} catch {
+		throw new NshHostError("INVALID_RESPONSE", "Malformed GitHub tree JSON response");
+	}
+	if (!Array.isArray(treePayload.tree) || treePayload.truncated === true) {
+		throw new NshHostError("INVALID_RESPONSE", "Invalid or truncated GitHub tree response");
+	}
+	return treePayload.tree;
 }
 
 export async function fetchRemoteSkillBundle(
@@ -300,26 +348,24 @@ export async function fetchRemoteSkillBundle(
 	}
 	const commitSha = await resolveCommitSha(spec, opts);
 	const pinnedRef = commitSha ?? spec.ref;
-	const treeUrl = `https://api.github.com/repos/${spec.owner}/${spec.repo}/git/trees/${encodeURIComponent(pinnedRef)}?recursive=1`;
+	const encodedRef = pinnedRef.split("/").map(encodeURIComponent).join("/");
+	const treeUrl = `https://api.github.com/repos/${spec.owner}/${spec.repo}/git/trees/${encodedRef}?recursive=1`;
 	const { buffer: treeBuf } = await fetchSafeHttpsBuffer(treeUrl, {
 		...opts,
-		maxBytes: 4 * 1024 * 1024,
+		maxBytes: MAX_REMOTE_API_BYTES,
 		accept: "application/vnd.github+json",
 	});
-	const treePayload = JSON.parse(treeBuf.toString("utf8")) as { tree?: TreeEntry[]; truncated?: boolean };
-	if (!Array.isArray(treePayload.tree) || treePayload.truncated === true) {
-		throw new NshHostError("INVALID_RESPONSE", "Invalid or truncated GitHub tree response");
-	}
+	const tree = parseGitHubTreeJson(treeBuf);
 	const subdir = spec.subdirCandidates.find((c) =>
-		treePayload.tree?.some((e) => e.type === "blob" && e.path === `${c}/SKILL.md`),
+		tree.some((e) => e.type === "blob" && e.path === `${c}/SKILL.md`),
 	);
 	if (!subdir) throw new NshHostError("NOT_FOUND", `Skill directory not found in ${spec.owner}/${spec.repo}`);
-	const { selected, skippedUnsupported } = selectTreeEntries(treePayload.tree, subdir);
+	const { selected, skippedUnsupported } = selectTreeEntries(tree, subdir);
 	const files: ScannableBundleFile[] = [];
 	let actualTotal = 0;
 	for (const item of selected) {
 		const encodedPath = item.fullPath.split("/").map(encodeURIComponent).join("/");
-		const rawUrl = `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodeURIComponent(pinnedRef)}/${encodedPath}`;
+		const rawUrl = `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodedRef}/${encodedPath}`;
 		const limit = Math.min(MAX_BUNDLE_FILE_BYTES, MAX_BUNDLE_TOTAL_BYTES - actualTotal);
 		const { buffer } = await fetchSafeHttpsBuffer(rawUrl, { ...opts, maxBytes: limit });
 		actualTotal += buffer.byteLength;
@@ -339,7 +385,7 @@ export async function fetchRemoteSkillBundle(
 	}
 	const encodedSubdir = subdir.split("/").map(encodeURIComponent).join("/");
 	return {
-		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodeURIComponent(pinnedRef)}/${encodedSubdir}/SKILL.md`,
+		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodedRef}/${encodedSubdir}/SKILL.md`,
 		sourceRepo: `${spec.owner}/${spec.repo}`,
 		subdirPath: subdir,
 		ref: spec.ref,

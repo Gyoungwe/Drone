@@ -120,6 +120,7 @@ it("parses anthropic-life-sciences marketplace.json read-only and blocks prototy
 		subdirPath: "plugins/clinical/skills/protocol-review",
 		commitSha: "b".repeat(40),
 		license: "Apache-2.0",
+		installSpec: `https://github.com/anthropics/life-sciences/tree/${"b".repeat(40)}/plugins/clinical/skills/protocol-review`,
 	});
 	expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });
@@ -143,9 +144,14 @@ it("enforces SSRF protection, DNS rebinding checks, and 2 MiB response limits", 
 		"https://169.254.169.254/latest/meta-data",
 		"https://10.0.0.1/SKILL.md",
 		"https://[::1]/SKILL.md",
+		"https://[64:ff9b::127.0.0.1]/SKILL.md",
+		"https://metadata.goog/computeMetadata/v1",
+		"https://instance-data/latest/meta-data",
 		"https://localhost/SKILL.md",
 		"https://user:pass@github.com/a/b",
 		"https://github.com/a/b/../../etc/passwd",
+		"https://github.com/a/b/..%2f..%2fetc/passwd",
+		"https://github.com:443/a/b/..%2fetc/passwd",
 	]) {
 		expect(() => assertSafeHttpsUrl(bad)).toThrow();
 	}
@@ -166,4 +172,77 @@ it("enforces SSRF protection, DNS rebinding checks, and 2 MiB response limits", 
 			fetchImpl: vi.fn(async () => new Response(bigPayload, { status: 200 })) as unknown as typeof fetch,
 		}),
 	).rejects.toMatchObject({ code: "RESPONSE_TOO_LARGE" });
+});
+
+it("sends GITHUB_TOKEN strictly to api.github.com:443 without leaking across redirects or errors", async () => {
+	const prevToken = process.env.GITHUB_TOKEN;
+	process.env.GITHUB_TOKEN = "ghp_secretToken1234567890";
+	try {
+		const seenHeaders: Array<{ url: string; auth?: string }> = [];
+		const portFetch = vi.fn(async (u: string | URL | Request, init?: RequestInit) => {
+			seenHeaders.push({ url: String(u), auth: (init?.headers as Record<string, string>)?.Authorization });
+			throw new Error("boom ghp_secretToken1234567890");
+		}) as unknown as typeof fetch;
+		await expect(
+			fetchSafeHttpsBuffer("https://api.github.com:8443/repos/a/b", {
+				lookupImpl: publicDns,
+				fetchImpl: portFetch,
+			}),
+		).rejects.toSatisfy((err: Error) => !err.message.includes("ghp_secretToken1234567890"));
+		expect(seenHeaders[0]?.auth).toBeUndefined();
+
+		const authAudit: Array<{ url: string; auth?: string }> = [];
+		const multiFetch = vi.fn(async (u: string | URL | Request, init?: RequestInit) => {
+			const href = String(u);
+			authAudit.push({ url: href, auth: (init?.headers as Record<string, string>)?.Authorization });
+			if (href.startsWith("https://api.github.com/redirect")) {
+				return new Response(null, { status: 302, headers: { location: "https://evil.example/leak" } });
+			}
+			if (href.startsWith("https://evil.example/bounce")) {
+				return new Response(null, { status: 302, headers: { location: "https://api.github.com/repos/a/b" } });
+			}
+			return new Response("ok", { status: 200 });
+		}) as unknown as typeof fetch;
+		await fetchSafeHttpsBuffer("https://raw.githubusercontent.com/a/b/main/SKILL.md", {
+			lookupImpl: publicDns,
+			fetchImpl: multiFetch,
+		});
+		await fetchSafeHttpsBuffer("https://api.github.com/redirect", {
+			lookupImpl: publicDns,
+			fetchImpl: multiFetch,
+		});
+		await fetchSafeHttpsBuffer("https://evil.example/bounce", {
+			lookupImpl: publicDns,
+			fetchImpl: multiFetch,
+		});
+		expect(authAudit).toEqual([
+			{ url: "https://raw.githubusercontent.com/a/b/main/SKILL.md", auth: undefined },
+			{ url: "https://api.github.com/redirect", auth: "Bearer ghp_secretToken1234567890" },
+			{ url: "https://evil.example/leak", auth: undefined },
+			{ url: "https://evil.example/bounce", auth: undefined },
+			{ url: "https://api.github.com/repos/a/b", auth: undefined },
+		]);
+	} finally {
+		if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+		else process.env.GITHUB_TOKEN = prevToken;
+	}
+});
+
+it("surfaces truncation warning on GitHub tree truncated=true", async ({ onTestFinished }) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const fetchImpl = vi.fn(
+		async () =>
+			new Response(
+				JSON.stringify({
+					sha: "c".repeat(40),
+					truncated: true,
+					tree: [{ path: "skills/partial-skill/SKILL.md", type: "blob", mode: "100644" }],
+				}),
+				{ status: 200 },
+			),
+	) as unknown as typeof fetch;
+	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
+	const res = await browse({ source: "k-dense-scientific" });
+	expect(res.items.map((i) => i.slug)).toEqual(["partial-skill"]);
+	expect(res.warning).toContain("truncated");
 });

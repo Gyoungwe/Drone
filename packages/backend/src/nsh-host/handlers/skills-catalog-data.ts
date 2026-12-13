@@ -67,9 +67,18 @@ export function makeCatalogItem(params: {
 }): RawCatalogItem {
 	const ref = params.ref ?? "main";
 	const isGitHub = SAFE_GITHUB_REPO_RE.test(params.sourceRepo);
+	const encodedSubdir = params.subdirPath.split("/").map(encodeURIComponent).join("/");
 	const homepageUrl = isGitHub
-		? `https://github.com/${params.sourceRepo}/tree/${encodeURIComponent(ref)}/${params.subdirPath}`
+		? `https://github.com/${params.sourceRepo}/tree/${encodeURIComponent(ref)}/${encodedSubdir}`
 		: `https://${params.sourceRepo}`;
+	const isStandardSkillSubdir =
+		params.subdirPath === params.slug || params.subdirPath === `skills/${params.slug}`;
+	const pinnedRef = params.commitSha || ref;
+	const installSpec = !isGitHub
+		? `npm:${params.slug}`
+		: isStandardSkillSubdir && ref === "main"
+			? `${params.sourceRepo}@${params.slug}`
+			: `https://github.com/${params.sourceRepo}/tree/${pinnedRef.split("/").map(encodeURIComponent).join("/")}/${encodedSubdir}`;
 	return {
 		id: `${params.sourceId}:${params.slug}`,
 		slug: params.slug,
@@ -84,7 +93,7 @@ export function makeCatalogItem(params: {
 		tags: params.tags,
 		hasScripts: params.hasScripts,
 		homepageUrl,
-		installSpec: isGitHub ? `${params.sourceRepo}@${params.slug}` : `npm:${params.slug}`,
+		installSpec,
 	};
 }
 
@@ -214,6 +223,7 @@ export function buildInstalledSkillEntry(
 	meta: { name: string; description: string },
 	bundle: { sourceRepo?: string; sourceUrl: string; commitSha?: string },
 	skillText: string,
+	scope: "global" | "project" = "global",
 ): SkillCatalogEntry {
 	return {
 		id: slug,
@@ -225,5 +235,7 @@ export function buildInstalledSkillEntry(
 		summaryEn: meta.description || slug,
 		detailMarkdown: skillText || meta.description,
 		updatable: false,
+		source: scope === "project" ? "project" : "user",
+		removable: true,
 	};
 }

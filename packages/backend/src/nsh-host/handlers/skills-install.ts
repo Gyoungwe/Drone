@@ -9,8 +9,8 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { mkdir, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import {
 	type DroneSourceLockV1,
@@ -46,7 +46,8 @@ import { assertPathWithinRoots, isProtectedRoot, publicPath } from "./workspace"
 const BUNDLED_KEYS: ReadonlySet<string> = new Set(BUNDLED_EXTENSIONS.map((b) => b.key));
 const NOFOLLOW_FLAG = constants.O_NOFOLLOW ?? 0;
 const NONBLOCK_FLAG = constants.O_NONBLOCK ?? 0;
-const EXCL_WRITE_FLAGS = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW_FLAG;
+const EXCL_WRITE_FLAGS =
+	constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG;
 const SAFE_READ_FLAGS = constants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG;
 
 function assertNoSymlinkChain(baseRoot: string, targetPath: string): void {
@@ -104,6 +105,10 @@ async function resolveInstallRoots(
 	}
 	await assertNoSymlinkAncestors(projectCwd);
 	const realCwd = await assertPathWithinRoots(projectCwd, ctx.workspaceRoots);
+	const cwdInfo = lstatSync(realCwd, { throwIfNoEntry: false });
+	if (!cwdInfo || cwdInfo.isSymbolicLink() || !cwdInfo.isDirectory()) {
+		throw new NshHostError("INVALID_PATH", "projectCwd must be an existing directory");
+	}
 	assertNotProtectedDir(realCwd);
 	if (isProtectedRoot(realCwd)) {
 		throw new NshHostError("INVALID_PATH", "Protected directory is not allowed for project skills");
@@ -150,8 +155,9 @@ async function installBundleAtomically(opts: {
 	await mkdir(opts.skillsRoot, { recursive: true });
 	assertNoSymlinkChain(opts.baseRoot, targetDir);
 	const existing = lstatSync(targetDir, { throwIfNoEntry: false });
-	if (existing?.isSymbolicLink())
-		throw new NshHostError("INVALID_PATH", "Refused symlink at target skill path");
+	if (existing?.isSymbolicLink() || (existing && !existing.isDirectory())) {
+		throw new NshHostError("INVALID_PATH", "Refused symlink or non-directory at target skill path");
+	}
 	if (existing && !opts.overwrite) {
 		throw new NshHostError(
 			"ALREADY_EXISTS",
@@ -167,7 +173,7 @@ async function installBundleAtomically(opts: {
 		await mkdir(stagingDir, { recursive: true, mode: 0o755 });
 		for (const file of opts.files) {
 			const cleanRel = assertSafeBundleRelativePath(file.relativePath);
-			if (cleanRel.toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
+			if (basename(cleanRel).toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
 				throw new NshHostError("INVALID_PATH", "Refused forged .drone-source.json");
 			}
 			const dest = resolve(stagingDir, cleanRel);
@@ -178,10 +184,12 @@ async function installBundleAtomically(opts: {
 		}
 		const lockBuf = Buffer.from(`${JSON.stringify(opts.lock, null, "\t")}\n`, "utf8");
 		writeAndVerifyNoFollow(join(stagingDir, DRONE_SOURCE_LOCK_FILENAME), lockBuf, sha256Hex(lockBuf));
+		await assertNoSymlinkAncestors(targetDir);
 		assertNoSymlinkChain(opts.baseRoot, targetDir);
 		const targetNow = lstatSync(targetDir, { throwIfNoEntry: false });
-		if (targetNow?.isSymbolicLink())
-			throw new NshHostError("INVALID_PATH", "Refused symlink at target skill path");
+		if (targetNow?.isSymbolicLink() || (targetNow && !targetNow.isDirectory())) {
+			throw new NshHostError("INVALID_PATH", "Refused symlink or non-directory at target skill path");
+		}
 		if (targetNow) {
 			if (!opts.overwrite) throw new NshHostError("ALREADY_EXISTS", `Skill "${opts.slug}" already exists`);
 			await rename(targetDir, backupDir);
@@ -280,7 +288,7 @@ async function runInstallSkill(
 		overwrite: args.overwrite,
 	});
 	await ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
-	const entry = buildInstalledSkillEntry(slug, meta, bundle, skillText);
+	const entry = buildInstalledSkillEntry(slug, meta, bundle, skillText, args.scope);
 	return {
 		...baseResult,
 		ok: true,
@@ -298,7 +306,11 @@ async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): Promise<
 	if (!id || !isValidSkillSlug(id)) throw new NshHostError("INVALID_ARGS", "Invalid skill id");
 	const loaded = (await ctx.backend.sessions?.listSlashCommandsForCwd(ctx.defaultCwd).catch(() => [])) ?? [];
 	const matched = loaded.find((c) => c.skill?.name === id)?.skill;
-	const extRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
+	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
+	const realExtRoots = (await Promise.all(rawExtRoots.map((r) => realpath(r).catch(() => null)))).filter(
+		(r): r is string => Boolean(r),
+	);
+	const extRoots = [...new Set([...rawExtRoots, ...realExtRoots])];
 	if (
 		BUNDLED_KEYS.has(id) ||
 		matched?.source === "builtin" ||
@@ -311,11 +323,18 @@ async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): Promise<
 	const roots = [resolve(ctx.agentDir, "skills")];
 	if (
 		!isProtectedRoot(ctx.defaultCwd) &&
+		!isProtectedPath(ctx.defaultCwd) &&
 		(!ctx.backend.projectTrust || ctx.backend.projectTrust.read(ctx.defaultCwd).trusted)
 	) {
 		roots.push(resolve(ctx.defaultCwd, ".pi", "skills"));
 	}
 	for (const root of roots) {
+		const rootSt = lstatSync(root, { throwIfNoEntry: false });
+		if (!rootSt) continue;
+		await assertNoSymlinkAncestors(root);
+		if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
+			throw new NshHostError("INVALID_PATH", "Refused traversing symlinked or non-directory skills root");
+		}
 		const candidate = resolve(root, id);
 		if (!isWithinDirectory(candidate, root) || candidate === root || isProtectedPath(candidate)) continue;
 		const st = lstatSync(candidate, { throwIfNoEntry: false });
@@ -323,6 +342,14 @@ async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): Promise<
 		await assertNoSymlinkAncestors(candidate);
 		if (st.isSymbolicLink() || !st.isDirectory()) {
 			throw new NshHostError("INVALID_PATH", "Refused removing symlink or non-directory skill path");
+		}
+		const skillMdSt = lstatSync(join(candidate, "SKILL.md"), { throwIfNoEntry: false });
+		const lockSt = lstatSync(join(candidate, DRONE_SOURCE_LOCK_FILENAME), { throwIfNoEntry: false });
+		const hasManagedMarker =
+			Boolean(skillMdSt && !skillMdSt.isSymbolicLink() && skillMdSt.isFile()) ||
+			Boolean(lockSt && !lockSt.isSymbolicLink() && lockSt.isFile());
+		if (!hasManagedMarker) {
+			throw new NshHostError("INVALID_PATH", "Refused removing unmanaged directory without SKILL.md");
 		}
 		await rm(candidate, { recursive: true, force: false });
 		await ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
