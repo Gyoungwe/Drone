@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NshHostContext, RpcHandler } from "../types";
 import { createKnowledgeHandlers } from "./knowledge";
-import { parseFrontmatter } from "./knowledge-helpers";
+import { parseFrontmatter, toPosixRel } from "./knowledge-helpers";
 
 function invoke(handlers: Record<string, RpcHandler>, name: string, ...args: unknown[]) {
 	const fn = handlers[name];
@@ -29,6 +29,11 @@ async function createFixture() {
 	};
 	return { root, agentDir, defaultCwd, vaultDir, ctx };
 }
+
+it("normalizes backslash relative paths to POSIX forward slashes", () => {
+	expect(toPosixRel("/vault", "/vault/sub\\nested\\renamed.md")).toBe("sub/nested/renamed.md");
+	expect(toPosixRel("/vault", "/vault/sub/renamed.md")).toBe("sub/renamed.md");
+});
 
 it("parses multiline YAML tags, inline tags, CRLF, and metadata fields", () => {
 	const crlfNote =

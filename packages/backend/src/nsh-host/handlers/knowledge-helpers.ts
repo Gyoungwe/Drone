@@ -122,6 +122,10 @@ export function composeNoteContent(title: string | undefined, body: string, tags
 	return `${frontmatter}${heading}${body}`;
 }
 
+export function toPosixRel(vaultRoot: string, absPath: string): string {
+	return relative(vaultRoot, absPath).replaceAll("\\", "/");
+}
+
 export async function scanTree(root: string, dir: string, includeHidden = false): Promise<KnowledgeNode[]> {
 	if (!existsSync(dir)) return [];
 	const entries = await readdir(dir, { withFileTypes: true });
@@ -129,7 +133,7 @@ export async function scanTree(root: string, dir: string, includeHidden = false)
 	for (const entry of entries) {
 		if (entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
 		const full = join(dir, entry.name);
-		const rel = relative(root, full);
+		const rel = toPosixRel(root, full);
 		if (entry.isDirectory()) {
 			if (!includeHidden && isHiddenFolderName(entry.name)) continue;
 			const children = await scanTree(root, full, includeHidden);
@@ -178,9 +182,10 @@ export async function computeNoteRelations(
 	targetRelPath: string,
 	targetContent: string,
 ): Promise<KnowledgeRelations> {
-	const targetTitle = parseTitle(targetRelPath, targetContent).trim().toLowerCase();
-	const targetBase = basename(targetRelPath, extname(targetRelPath)).trim().toLowerCase();
-	const targetRelKey = targetRelPath.replaceAll("\\", "/").replace(/\.md$/i, "").toLowerCase();
+	const normalizedTargetRel = targetRelPath.replaceAll("\\", "/");
+	const targetTitle = parseTitle(normalizedTargetRel, targetContent).trim().toLowerCase();
+	const targetBase = basename(normalizedTargetRel, extname(normalizedTargetRel)).trim().toLowerCase();
+	const targetRelKey = normalizedTargetRel.replace(/\.md$/i, "").toLowerCase();
 	const targetKeys = new Set([targetTitle, targetBase, targetRelKey].filter(Boolean));
 	const targetTagMap = new Map(parseTags(targetContent).map((t) => [t.toLowerCase(), t]));
 
@@ -189,8 +194,8 @@ export async function computeNoteRelations(
 	const related: KnowledgeRelationItem[] = [];
 
 	for (const file of files) {
-		const rel = relative(vaultRoot, file);
-		if (rel === targetRelPath) continue;
+		const rel = toPosixRel(vaultRoot, file);
+		if (rel === normalizedTargetRel) continue;
 		const raw = await readBounded(file);
 		if (isHiddenNote(basename(file), raw)) continue;
 		const title = parseTitle(file, raw);
@@ -213,7 +218,7 @@ export async function computeNoteRelations(
 	related.sort(
 		(a, b) => (b.sharedTags?.length ?? 0) - (a.sharedTags?.length ?? 0) || a.title.localeCompare(b.title),
 	);
-	return { path: targetRelPath, backlinks, related };
+	return { path: normalizedTargetRel, backlinks, related };
 }
 
 export function isTimestampMismatch(expectedUpdatedAt: unknown, actualMs: number): boolean {
@@ -274,7 +279,7 @@ export async function searchVaultNotes(root: string, query: string): Promise<Kno
 	for (const file of files) {
 		const content = await readBounded(file);
 		const index = content.toLowerCase().indexOf(query);
-		const path = relative(root, file);
+		const path = toPosixRel(root, file);
 		if (index < 0 && !path.toLowerCase().includes(query)) continue;
 		const start = Math.max(0, index - 128);
 		const hit: KnowledgeDocument = {
@@ -350,7 +355,7 @@ export async function resolveRenameTarget(source: { vaultRoot: string; absPath: 
 	if (existing && (existing.dev !== sourceInfo.dev || existing.ino !== sourceInfo.ino))
 		throw new NshHostError(
 			"CONFLICT",
-			`Target note already exists: ${relative(source.vaultRoot, finalTarget)}`,
+			`Target note already exists: ${toPosixRel(source.vaultRoot, finalTarget)}`,
 		);
 	return { realParent, finalTarget };
 }

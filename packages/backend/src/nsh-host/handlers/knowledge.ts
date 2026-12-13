@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { dailyWorkspaceDir } from "../../memory/placement";
 import { protectedRootReason } from "../../project/project-space";
 import { MAX_FRAME_BYTES } from "../protocol";
@@ -34,6 +34,7 @@ import {
 	resolveRenameTarget,
 	scanTree,
 	searchVaultNotes,
+	toPosixRel,
 } from "./knowledge-helpers";
 import {
 	assertPathWithinRoots,
@@ -114,7 +115,7 @@ function vaultAccess(ctx: NshHostContext) {
 		const target = isAbsolute(rawPath) ? rawPath : resolve(vaultRoot, rawPath);
 		const absPath = await assertPathWithinRoots(target, [vaultRoot]);
 		if (!absPath.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown target");
-		return { vaultRoot, absPath, relPath: relative(vaultRoot, absPath) };
+		return { vaultRoot, absPath, relPath: toPosixRel(vaultRoot, absPath) };
 	};
 
 	return { vaults, activeVault, listVaults, resolveNotePath };
@@ -242,7 +243,7 @@ function manageNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 					throw new NshHostError("INVALID_PATH", "Target path changed");
 				await rename(source.absPath, finalTarget);
 			}
-			const finalRel = relative(source.vaultRoot, finalTarget);
+			const finalRel = toPosixRel(source.vaultRoot, finalTarget);
 			const content = await readBounded(finalTarget);
 			const title = parseTitle(finalTarget, content);
 			return { id: finalRel, path: finalRel, title, kind: "note", tags: parseTags(content) };
