@@ -43,6 +43,9 @@ it("generates a 53-week (371-day) ascending heatmap ending today and prunes dail
 	expect(heatmap[HEATMAP_DAYS - 1]).toEqual({
 		date: today,
 		...dayOf({ total: 7, skills: 1, mcp: 2, connectors: 1, plugins: 1, tools: 1, ui: 1 }),
+		tokens: 0,
+		requests: 0,
+		costUsd: 0,
 	});
 
 	resetDailyCategory(daily, "mcp");
@@ -64,7 +67,16 @@ it("backfills Wave E2 items into heatmap only for dates missing from daily", () 
 	expect(report.heatmap.find((p) => p.date === d1)).toEqual({
 		date: d1,
 		...dayOf({ total: 4, skills: 4 }),
+		tokens: 0,
+		requests: 0,
+		costUsd: 0,
 	});
 	// Today is present in daily, so backfill does not double-count it
-	expect(report.heatmap[HEATMAP_DAYS - 1]).toEqual({ date: today, ...dayOf({ total: 1, ui: 1 }) });
+	expect(report.heatmap[HEATMAP_DAYS - 1]).toEqual({
+		date: today,
+		...dayOf({ total: 1, ui: 1 }),
+		tokens: 0,
+		requests: 0,
+		costUsd: 0,
+	});
 });

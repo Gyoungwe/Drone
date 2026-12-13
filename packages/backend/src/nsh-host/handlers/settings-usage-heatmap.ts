@@ -1,4 +1,9 @@
 import type * as T from "../types";
+import {
+	type DailyTokenStats,
+	emptyTokenTotals,
+	type SessionTokenUsageSummary,
+} from "./settings-usage-tokens";
 
 export const USAGE_CATEGORIES = [
 	"skills",
@@ -134,19 +139,20 @@ export function resetDailyCategory(daily: Record<string, UsageDailyBucket>, cate
 	}
 }
 
-export function buildUsageHeatmap(snap: UsageStatsSnapshot, now: Date = new Date()): T.UsageDailyPoint[] {
+export function buildUsageHeatmap(
+	snap: UsageStatsSnapshot,
+	now: Date = new Date(),
+	tokenDaily: Readonly<Record<string, DailyTokenStats>> = {},
+): T.UsageDailyPoint[] {
 	const backfill: Record<string, UsageDailyBucket> = {};
 	for (const cat of USAGE_CATEGORIES) {
 		for (const item of Object.values(snap[cat])) {
 			const day = item.lastUsedAt.slice(0, 10);
 			if (!isValidDateKey(day) || Object.hasOwn(snap.daily, day)) continue;
-			let bucket = Object.hasOwn(backfill, day) ? backfill[day] : undefined;
-			if (!bucket) {
-				bucket = emptyDailyBucket();
-				backfill[day] = bucket;
-			}
+			const bucket = (Object.hasOwn(backfill, day) ? backfill[day] : undefined) ?? emptyDailyBucket();
 			bucket[cat] += item.count;
 			bucket.total += item.count;
+			backfill[day] = bucket;
 		}
 	}
 	const points: T.UsageDailyPoint[] = [];
@@ -157,6 +163,7 @@ export function buildUsageHeatmap(snap: UsageStatsSnapshot, now: Date = new Date
 			: Object.hasOwn(backfill, date)
 				? backfill[date]
 				: undefined;
+		const tok = Object.hasOwn(tokenDaily, date) ? tokenDaily[date] : undefined;
 		points.push({
 			date,
 			total: src?.total ?? 0,
@@ -166,6 +173,9 @@ export function buildUsageHeatmap(snap: UsageStatsSnapshot, now: Date = new Date
 			plugins: src?.plugins ?? 0,
 			tools: src?.tools ?? 0,
 			ui: src?.ui ?? 0,
+			tokens: tok?.tokens ?? 0,
+			requests: tok?.requests ?? 0,
+			costUsd: tok?.costUsd ?? 0,
 		});
 	}
 	return points;
@@ -213,6 +223,7 @@ export function buildUsageReport(
 	snap: UsageStatsSnapshot,
 	installed: readonly string[] | InstalledUsageCatalog = {},
 	now: Date = new Date(),
+	tokenSummary?: SessionTokenUsageSummary,
 ): T.UsageStatsReport {
 	const catalog: InstalledUsageCatalog = Array.isArray(installed)
 		? { skills: installed }
@@ -235,13 +246,17 @@ export function buildUsageReport(
 		ui: sum("ui"),
 	};
 	const totals = { all: USAGE_CATEGORIES.reduce((a, c) => a + byCat[c], 0), ...byCat };
-	const allItems = USAGE_CATEGORIES.flatMap((cat) => sorted[cat]);
-	const updatedAt = allItems.reduce<string | null>(
-		(latest, item) => (!latest || item.lastUsedAt > latest ? item.lastUsedAt : latest),
+	const models = tokenSummary?.models ?? [];
+	const allTimes = [
+		...USAGE_CATEGORIES.flatMap((c) => sorted[c].map((i) => i.lastUsedAt)),
+		...models.map((m) => m.lastUsedAt),
+	];
+	const updatedAt = allTimes.reduce<string | null>(
+		(latest, ts) => (!latest || ts > latest ? ts : latest),
 		null,
 	);
-	const sampleCount = totals.all - totals.ui;
-	const recommendations = buildRecommendations(sorted, snap, sampleCount, catalog);
-	const heatmap = buildUsageHeatmap(snap, now);
-	return { version: 1, updatedAt, totals, heatmap, ...sorted, recommendations };
+	const recommendations = buildRecommendations(sorted, snap, totals.all - totals.ui, catalog);
+	const heatmap = buildUsageHeatmap(snap, now, tokenSummary?.daily);
+	const tokenTotals = tokenSummary?.totals ?? emptyTokenTotals();
+	return { version: 1, updatedAt, totals, tokenTotals, heatmap, ...sorted, models, recommendations };
 }

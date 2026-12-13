@@ -36,8 +36,10 @@ export type {
 	UsageCategory,
 	UsageCounterItem,
 	UsageDailyPoint,
+	UsageModelItem,
 	UsageRecommendation,
 	UsageStatsReport,
+	UsageTokenTotals,
 } from "./types-usage";
 
 export interface StatusBarItem {

@@ -16,6 +16,7 @@ import {
 	type UsageCounter,
 	type UsageStatsSnapshot,
 } from "./settings-usage-heatmap";
+import { readSessionTokenUsage } from "./settings-usage-tokens";
 
 export {
 	buildUsageHeatmap,
@@ -286,9 +287,21 @@ async function readInstalledCatalog(ctx: T.NshHostContext): Promise<InstalledUsa
 
 export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandler> {
 	const filePath = usageStatsPath(ctx.agentDir);
+	const readTokensSafe = () => {
+		try {
+			return readSessionTokenUsage(ctx.agentDir);
+		} catch {
+			return undefined;
+		}
+	};
 	return {
 		"settings.getUsageStats": async () =>
-			buildUsageReport(readUsageStats(filePath), await readInstalledCatalog(ctx)),
+			buildUsageReport(
+				readUsageStats(filePath),
+				await readInstalledCatalog(ctx),
+				new Date(),
+				readTokensSafe(),
+			),
 		"settings.recordUsageEvent": async (raw): Promise<T.RecordUsageEventResult> => {
 			if (!raw || typeof raw !== "object" || Array.isArray(raw))
 				throw new NshHostError("INVALID_ARGS", "Expected { category, key }");
@@ -315,7 +328,7 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 					resetDailyCategory(snap.daily, target);
 				}
 			});
-			return buildUsageReport(snapshot, await readInstalledCatalog(ctx));
+			return buildUsageReport(snapshot, await readInstalledCatalog(ctx), new Date(), readTokensSafe());
 		},
 	};
 }

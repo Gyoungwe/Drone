@@ -345,11 +345,16 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	const skillsApi = skillSettings(ctx);
 	const rawListSkills = skillsApi["settings.listSkills"];
+	const rawUpdateSkill = skillsApi["settings.updateSkill"];
 	return {
 		...coreSettings(ctx),
 		...skillsApi,
 		"settings.listSkills": async (...args) =>
 			hydrateSkillsWithUsage(ctx.agentDir, (await rawListSkills?.(...args)) as SkillCatalogEntry[]),
+		"settings.updateSkill": async (...args) => {
+			const updated = (await rawUpdateSkill?.(...args)) as SkillCatalogEntry;
+			return hydrateSkillsWithUsage(ctx.agentDir, [updated])[0] ?? updated;
+		},
 		...usageSettings(ctx),
 		...createModelSettings(ctx),
 		...createExtensionSettings(ctx),

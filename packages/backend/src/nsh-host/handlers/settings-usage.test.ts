@@ -16,6 +16,13 @@ type Backend = NshHostContext["backend"];
 const z = { skills: 0, mcp: 0, connectors: 0, plugins: 0, tools: 0, ui: 0 };
 const totalsOf = (o: Partial<typeof z & { all: number }> = {}) => ({ all: 0, ...z, ...o });
 const dayOf = (o: Partial<typeof z & { total: number }> = {}) => ({ total: 0, ...z, ...o });
+const pointOf = (date: string, o: Partial<typeof z & { total: number }> = {}) => ({
+	date,
+	...dayOf(o),
+	tokens: 0,
+	requests: 0,
+	costUsd: 0,
+});
 const emptySnap = {
 	version: 1,
 	skills: {},
@@ -103,14 +110,8 @@ it("stays compatible with Wave E2 usage-stats.json and backfills missing daily h
 	const report = (await router.invoke("settings.getUsageStats", [])) as UsageStatsReport;
 	expect(report.heatmap).toHaveLength(HEATMAP_DAYS);
 	expect(report.heatmap[HEATMAP_DAYS - 1]?.date).toBe(toUtcDateKey(now));
-	expect(report.heatmap.find((d) => d.date === d2)).toEqual({
-		date: d2,
-		...dayOf({ total: 6, skills: 2, ui: 4 }),
-	});
-	expect(report.heatmap.find((d) => d.date === d1)).toEqual({
-		date: d1,
-		...dayOf({ total: 11, skills: 2, tools: 9 }),
-	});
+	expect(report.heatmap.find((d) => d.date === d2)).toEqual(pointOf(d2, { total: 6, skills: 2, ui: 4 }));
+	expect(report.heatmap.find((d) => d.date === d1)).toEqual(pointOf(d1, { total: 11, skills: 2, tools: 9 }));
 });
 
 it("sorts reports, enforces 0o600 permissions, and resets single or all categories", async ({
@@ -128,7 +129,7 @@ it("sorts reports, enforces 0o600 permissions, and resets single or all categori
 	expect(report.version).toBe(1);
 	expect(report.totals).toEqual(totalsOf({ all: 18, skills: 4, tools: 9, ui: 5 }));
 	expect(report.skills.map((s) => s.key)).toEqual(["beta-skill", "alpha-skill"]);
-	expect(report.heatmap[HEATMAP_DAYS - 1]).toEqual({ date: today, ...dayOf({ total: 1, ui: 1 }) });
+	expect(report.heatmap[HEATMAP_DAYS - 1]).toEqual(pointOf(today, { total: 1, ui: 1 }));
 	if (process.platform !== "win32") expect((await stat(statsFile)).mode & 0o777).toBe(0o600);
 
 	const afterUi = (await router.invoke("settings.resetUsageStats", [{ category: "ui" }])) as UsageStatsReport;
