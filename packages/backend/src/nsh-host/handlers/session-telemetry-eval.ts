@@ -227,7 +227,7 @@ export function recordSkillHit(s: MutableTelemetryState, slug: string): void {
 	} else {
 		s.skills.set(safeSlug, {
 			reads: 1,
-			firstTurnIndex: s.activeTurn?.turnIndex ?? s.turns.length + 1,
+			firstTurnIndex: s.activeTurn?.turnIndex ?? (s.turns.at(-1)?.turnIndex ?? 0) + 1,
 			lastReadAt: nowIso,
 		});
 	}
@@ -253,9 +253,12 @@ export function applyMessageEnd(s: MutableTelemetryState, msg: Record<string, un
 			typeof d.latencyMs === "number" && Number.isFinite(d.latencyMs) && d.latencyMs >= 0
 				? Math.round(d.latencyMs)
 				: null;
+		const tsMs = Number.isFinite(hint.timestamp) && hint.timestamp > 0 ? hint.timestamp : Date.now();
+		const tsDate = new Date(tsMs);
+		const timestamp = Number.isFinite(tsDate.getTime()) ? tsDate.toISOString() : new Date().toISOString();
 		s.activeTurn = {
-			turnIndex: s.turns.length + 1,
-			timestamp: new Date(hint.timestamp || Date.now()).toISOString(),
+			turnIndex: (s.turns.at(-1)?.turnIndex ?? 0) + 1,
+			timestamp,
 			engine,
 			predictedDomains: [...hint.route.domains],
 			...(typeof actionRaw === "string" && actionRaw.trim()
@@ -315,7 +318,7 @@ export function applyToolEnd(
 		s.memory.recallTriggers += 1;
 		s.memory.recalledItems += 1;
 	} else if (name === "memory_save" && details?.action === "propose") s.memory.proposalTriggers += 1;
-	else if (/^(?:research_read_knowledge|knowledge_(?:read|search)|vault_search)$/.test(name)) {
+	else if (/^(?:research_(?:read|search)_knowledge|knowledge_(?:read|search)|vault_search)$/.test(name)) {
 		s.knowledge.recallTriggers += 1;
 		s.knowledge.recalledNotes += nonNegInt(details?.count ?? details?.hitCount) || 1;
 	} else if (/^(?:research_propose_wiki|knowledge_propose_)/.test(name))
@@ -337,14 +340,24 @@ export const summarizeTelemetry = (r: T.SessionAcceptanceTelemetry): T.SessionTe
 	costUsd: r.usage.costUsd,
 });
 
+function sanitizeMarkdownCell(raw: unknown): string {
+	return (typeof raw === "string" ? raw : "")
+		.replaceAll(/[\p{Cc}\u2028\u2029]/gu, " ")
+		.replaceAll("\\", "\\\\")
+		.replaceAll("|", "\\|")
+		.replaceAll("`", "\\`")
+		.trim();
+}
+
 export function formatTelemetryMarkdown(sessions: readonly T.SessionAcceptanceTelemetry[]): string {
-	const pct = (v: number | null) => (v === null ? "N/A" : `${(v * 100).toFixed(1)}%`);
+	const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? "N/A" : `${(v * 100).toFixed(1)}%`);
+	const usd = (v: number) => (Number.isFinite(v) ? v.toFixed(4) : "0.0000");
 	return [
 		"| Session | Title | Laya Accuracy | Turns | Tools (Fail) | Skills | Memory (R/P) | Knowledge (R/P) | Prompts | Cache Hit | Cost ($) |",
 		"| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
 		...sessions.map(
 			(s) =>
-				`| \`${s.sessionId}\` | ${s.title.replaceAll("|", "\\|").replaceAll(/[\r\n]/g, " ")} | ${pct(s.routing.accuracy)} (${s.routing.hits}/${s.routing.evaluatedTurns}) | ${s.routing.totalTurns} | ${s.tools.totalCalls} (${s.tools.failedCalls}) | ${s.skills.totalReads}/${s.skills.uniqueCount} | ${s.memory.recallTriggers}/${s.memory.proposalTriggers} | ${s.knowledge.recallTriggers}/${s.knowledge.wikiProposalTriggers} | ${s.confirmations.totalPrompts} | ${pct(s.usage.cacheHitRate)} | ${s.usage.costUsd.toFixed(4)} |`,
+				`| \`${s.sessionId}\` | ${sanitizeMarkdownCell(s.title)} | ${pct(s.routing.accuracy)} (${s.routing.hits}/${s.routing.evaluatedTurns}) | ${s.routing.totalTurns} | ${s.tools.totalCalls} (${s.tools.failedCalls}) | ${s.skills.totalReads}/${s.skills.uniqueCount} | ${s.memory.recallTriggers}/${s.memory.proposalTriggers} | ${s.knowledge.recallTriggers}/${s.knowledge.wikiProposalTriggers} | ${s.confirmations.totalPrompts} | ${pct(s.usage.cacheHitRate)} | ${usd(s.usage.costUsd)} |`,
 		),
 	].join("\n");
 }

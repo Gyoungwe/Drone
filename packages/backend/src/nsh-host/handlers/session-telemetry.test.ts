@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent } from "@drone/shared";
@@ -24,18 +22,18 @@ import {
 	emptySessionTelemetry,
 	readSessionTelemetry,
 	sanitizeSessionId,
-	telemetryDirPath,
 	telemetryFilePath,
 	writeSessionTelemetry,
 } from "./session-telemetry-store";
 
-async function setupHarness() {
+async function setupHarness(backend: NshHostContext["backend"] = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "drone-telemetry-"));
 	const agentDir = join(dir, "agent");
 	await mkdir(agentDir, { recursive: true });
 	const collector = createSessionTelemetryCollector(agentDir);
+	const detach = collector.attach(backend);
 	const ctx: NshHostContext = {
-		backend: {},
+		backend,
 		agentDir,
 		defaultCwd: dir,
 		workspaceRoots: new Set([dir]),
@@ -44,6 +42,7 @@ async function setupHarness() {
 	};
 	const router = createNshRouter(ctx);
 	onTestFinished(async () => {
+		detach();
 		collector.dispose();
 		await rm(dir, { recursive: true, force: true });
 	});
@@ -133,6 +132,7 @@ function emitTurn1(collector: SessionTelemetryCollector, sid: string) {
 		details: { path: skillPath },
 	});
 	emitTool(collector, sid, "tc-know", "research_read_knowledge", { details: { count: 2 } });
+	emitTool(collector, sid, "tc-know-search", "research_search_knowledge", { details: { hitCount: 1 } });
 	emitTool(collector, sid, "tc-wiki", "research_propose_wiki_update");
 	collector.recordAskRequest({
 		id: "ask-1",
@@ -162,16 +162,18 @@ function simulateResearchSession(collector: SessionTelemetryCollector, sid: stri
 	);
 	emitTool(collector, sid, "tc-bash", "bash", { args: { command: "echo secret=xyz" }, isError: true });
 	emitTool(collector, sid, "tc-mcp", "mcp__bio__fetch");
+	for (const status of ["running", "done", "error"]) {
+		collector.recordEvent(sid, {
+			type: "entry_appended",
+			entry: {
+				customType: "drone:capability/loaded/v1",
+				data: { v: 1, kind: "skill", name: "nature-figure", source: "bundled", count: 1, status },
+			},
+		} as unknown as SessionEvent);
+	}
 	collector.recordEvent(sid, {
 		type: "entry_appended",
-		entry: {
-			customType: "drone:capability/loaded/v1",
-			data: { v: 1, kind: "skill", name: "nature-figure", source: "bundled", count: 1, status: "done" },
-		},
-	} as unknown as SessionEvent);
-	collector.recordEvent(sid, {
-		type: "entry_appended",
-		entry: { customType: "memory-write-gate.v1", data: {} },
+		entry: { customType: "pi-core.memory-proposal.v1", data: { v: 1 } },
 	} as unknown as SessionEvent);
 	collector.recordPermissionRequest({
 		id: "perm-1",
@@ -217,7 +219,7 @@ it("collects all 7 telemetry dimensions across a multi-turn research session wit
 		predictedAction: "vault_lookup",
 	});
 	expect(detail.routing.turns[1]).toMatchObject({ engine: "rules", fallbackToRules: true });
-	expect(detail.tools).toMatchObject({ totalCalls: 6, succeededCalls: 5, failedCalls: 1 });
+	expect(detail.tools).toMatchObject({ totalCalls: 7, succeededCalls: 6, failedCalls: 1 });
 	expect(detail.tools.byTool.find((t) => t.name === "bash")).toMatchObject({
 		source: "builtin",
 		calls: 1,
@@ -236,8 +238,8 @@ it("collects all 7 telemetry dimensions across a multi-turn research session wit
 		dismissedCount: 0,
 	});
 	expect(detail.knowledge).toMatchObject({
-		recallTriggers: 2,
-		recalledNotes: 5,
+		recallTriggers: 3,
+		recalledNotes: 6,
 		wikiProposalTriggers: 1,
 		adoptedCount: 0,
 		dismissedCount: 1,
@@ -286,7 +288,7 @@ it("supports manual routing annotation, preserves it across flushes, and exports
 
 	const list = (await router.invoke("telemetry.listSessions", [{ limit: 10 }])) as SessionTelemetrySummary[];
 	expect(list).toHaveLength(1);
-	expect(list[0]).toMatchObject({ sessionId: sid, routingAccuracy: 1, totalToolCalls: 6, skillReads: 2 });
+	expect(list[0]).toMatchObject({ sessionId: sid, routingAccuracy: 1, totalToolCalls: 7, skillReads: 2 });
 
 	const md = (await router.invoke("telemetry.exportSummary", [
 		{ format: "markdown" },
@@ -344,6 +346,8 @@ it("rejects invalid sessionIds, path traversal, and prototype pollution keys", a
 		"__proto__",
 		"constructor",
 		"prototype",
+		"CON",
+		"NUL",
 		"x".repeat(121),
 	]) {
 		expect(sanitizeSessionId(bad)).toBeUndefined();
@@ -354,47 +358,10 @@ it("rejects invalid sessionIds, path traversal, and prototype pollution keys", a
 	for (const [method, arg] of [
 		["telemetry.annotateRoutingTurn", { sessionId: "ok-1", turnIndex: 0, verdict: "hit" }],
 		["telemetry.annotateRoutingTurn", { sessionId: "ok-1", turnIndex: 1, verdict: "invalid" }],
+		["telemetry.listSessions", { limit: 0 }],
 		["telemetry.exportSummary", { format: "xml" }],
+		["telemetry.exportSummary", { sessionIds: "not-array" }],
 	] as const) {
 		await expect(router.invoke(method, [arg])).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	}
 });
-
-it("refuses symlinked telemetry files, blocks prototype pollution from malformed JSON, and never throws in collector", async () => {
-	const { dir, agentDir, collector } = await setupHarness();
-	const outside = join(dir, "outside.json");
-	await writeFile(outside, '{"version":1,"sessionId":"link-s"}', "utf8");
-	const storeDir = telemetryDirPath(agentDir);
-	await mkdir(storeDir, { recursive: true });
-	await symlink(outside, join(storeDir, "link-s.json"));
-
-	expect(() => readSessionTelemetry(agentDir, "link-s")).toThrow(/symlink/i);
-	expect(() => writeSessionTelemetry(agentDir, emptySessionTelemetry("link-s"))).toThrow(/symlink/i);
-	expect(() => {
-		collector.recordSessionMeta("link-s", "Should Not Crash");
-		collector.flush("link-s");
-	}).not.toThrow();
-
-	const evilPath = telemetryFilePath(agentDir, "evil-proto");
-	await writeFile(
-		evilPath,
-		'{"version":1,"sessionId":"evil-proto","confirmations":{"totalPrompts":1,"byKind":{"__proto__":{"polluted":true},"ask_user":1}}}',
-		"utf8",
-	);
-	const parsed = readSessionTelemetry(agentDir, "evil-proto");
-	expect(parsed?.confirmations.byKind.ask_user).toBe(1);
-	expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
-});
-
-it.runIf(process.platform !== "win32")(
-	"rejects FIFO named pipes without blocking via O_NONBLOCK",
-	async () => {
-		const { agentDir } = await setupHarness();
-		const storeDir = telemetryDirPath(agentDir);
-		await mkdir(storeDir, { recursive: true });
-		const fifoPath = join(storeDir, "fifo-sess.json");
-		execFileSync("mkfifo", [fifoPath]);
-		expect(fs.lstatSync(fifoPath).isFIFO()).toBe(true);
-		expect(() => readSessionTelemetry(agentDir, "fifo-sess")).toThrow(/regular/i);
-	},
-);

@@ -2,20 +2,26 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
 import type * as T from "../types-telemetry";
+import {
+	asObj,
+	CONFIRM_KINDS,
+	isPlainObj,
+	pickInts,
+	safeInt,
+	safeIso,
+	safeNum,
+	sanitizeSkills,
+	sanitizeTools,
+	sanitizeTurns,
+	TELEMETRY_MAX_TURNS,
+} from "./session-telemetry-normalize";
 
+export { TELEMETRY_MAX_TURNS };
 export const TELEMETRY_MAX_SESSIONS = 200;
-export const TELEMETRY_MAX_TURNS = 200;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SAFE_ID_RE = /^[a-zA-Z0-9._-]{1,120}$/;
+const WIN_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const RESERVED = new Set([".", "..", "__proto__", "constructor", "prototype"]);
-const CONFIRM_KINDS: readonly T.ConfirmationKind[] = [
-	"ask_user",
-	"permission",
-	"script_approval",
-	"plan_freeze",
-	"proposal_review",
-	"other",
-];
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const READ_FLAGS = fs.constants.O_RDONLY | NOFOLLOW | NONBLOCK;
@@ -28,7 +34,9 @@ export const telemetryDirPath = (agentDir: string): string => join(agentDir, "dr
 export function sanitizeSessionId(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const s = raw.trim();
-	return s && !s.includes("..") && !RESERVED.has(s) && SAFE_ID_RE.test(s) ? s : undefined;
+	return s && !s.includes("..") && !RESERVED.has(s) && !WIN_DEVICE_RE.test(s) && SAFE_ID_RE.test(s)
+		? s
+		: undefined;
 }
 
 export function telemetryFilePath(agentDir: string, sessionId: string): string {
@@ -126,6 +134,24 @@ export function emptySessionTelemetry(
 	};
 }
 
+const MEM_KEYS = [
+	"recallTriggers",
+	"recalledItems",
+	"proposalTriggers",
+	"adoptedCount",
+	"dismissedCount",
+] as const;
+const KNOW_KEYS = [
+	"recallTriggers",
+	"recalledNotes",
+	"wikiProposalTriggers",
+	"adoptedCount",
+	"dismissedCount",
+] as const;
+const TOOL_KEYS = ["totalCalls", "succeededCalls", "failedCalls"] as const;
+const CONF_KEYS = ["totalPrompts", "approvedCount", "rejectedCount"] as const;
+const USE_KEYS = ["requests", "totalTokens", "inputTokens", "outputTokens", "cacheReadTokens"] as const;
+
 export function recomputeTelemetry(record: T.SessionAcceptanceTelemetry): T.SessionAcceptanceTelemetry {
 	const turns = record.routing.turns.slice(-TELEMETRY_MAX_TURNS);
 	let [hits, misses, unverified, fallbackCount] = [0, 0, 0, 0];
@@ -137,7 +163,18 @@ export function recomputeTelemetry(record: T.SessionAcceptanceTelemetry): T.Sess
 		else unverified += 1;
 	}
 	const evaluatedTurns = hits + misses;
-	const denom = record.usage.inputTokens + record.usage.cacheReadTokens;
+	const [inputTokens, outputTokens, cacheReadTokens, requests] = [
+		safeInt(record.usage.inputTokens),
+		safeInt(record.usage.outputTokens),
+		safeInt(record.usage.cacheReadTokens),
+		safeInt(record.usage.requests),
+	];
+	const totalTokens = Math.max(
+		safeInt(record.usage.totalTokens),
+		inputTokens + outputTokens + cacheReadTokens,
+	);
+	const denom = inputTokens + cacheReadTokens;
+	const rawRate = denom > 0 ? cacheReadTokens / denom : Number.NaN;
 	return {
 		...record,
 		routing: {
@@ -152,9 +189,13 @@ export function recomputeTelemetry(record: T.SessionAcceptanceTelemetry): T.Sess
 		},
 		skills: { ...record.skills, uniqueCount: record.skills.bySkill.length },
 		usage: {
-			...record.usage,
-			cacheHitRate: denom > 0 ? roundRate(record.usage.cacheReadTokens / denom) : null,
-			costUsd: roundUsd(record.usage.costUsd),
+			requests,
+			totalTokens,
+			inputTokens,
+			outputTokens,
+			cacheReadTokens,
+			cacheHitRate: Number.isFinite(rawRate) ? roundRate(Math.min(1, Math.max(0, rawRate))) : null,
+			costUsd: roundUsd(safeNum(record.usage.costUsd)),
 		},
 	};
 }
@@ -188,61 +229,60 @@ export function readSessionTelemetry(
 	const safeId = sanitizeSessionId(sessionId);
 	if (!safeId) throw new Error("Invalid sessionId");
 	const parsed = readJsonSafe(telemetryFilePath(agentDir, safeId));
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-	const rec = parsed as Partial<T.SessionAcceptanceTelemetry>;
-	if (rec.version !== 1 || sanitizeSessionId(rec.sessionId) !== safeId) return null;
-	const base = emptySessionTelemetry(safeId, typeof rec.title === "string" ? rec.title : "新会话");
-	const byKind = emptyByKind();
-	const raw = rec.confirmations?.byKind as Record<string, unknown> | undefined;
-	if (raw && typeof raw === "object") {
-		for (const k of CONFIRM_KINDS) {
-			const v = Object.hasOwn(raw, k) ? raw[k] : 0;
-			byKind[k] = typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
-		}
-	}
+	if (!isPlainObj(parsed) || parsed.version !== 1 || sanitizeSessionId(parsed.sessionId) !== safeId)
+		return null;
+	const base = emptySessionTelemetry(safeId, typeof parsed.title === "string" ? parsed.title : "新会话");
+	const createdAt = safeIso(parsed.createdAt, base.createdAt);
+	const updatedAt = safeIso(parsed.updatedAt, createdAt);
+	const [conf, tools, skills, use, rout] = [
+		asObj(parsed.confirmations),
+		asObj(parsed.tools),
+		asObj(parsed.skills),
+		asObj(parsed.usage),
+		asObj(parsed.routing),
+	];
+	const byKind = pickInts(asObj(conf?.byKind), CONFIRM_KINDS);
+	const byTool = sanitizeTools(tools?.byTool);
+	const bySkill = sanitizeSkills(skills?.bySkill, updatedAt, sanitizeSessionId);
 	return recomputeTelemetry({
 		...base,
-		...rec,
-		version: 1,
-		sessionId: safeId,
-		confirmations: { ...base.confirmations, ...rec.confirmations, byKind },
-		routing: {
-			...base.routing,
-			...rec.routing,
-			turns: Array.isArray(rec.routing?.turns) ? rec.routing.turns : [],
-		},
-		tools: { ...base.tools, ...rec.tools, byTool: Array.isArray(rec.tools?.byTool) ? rec.tools.byTool : [] },
-		skills: {
-			...base.skills,
-			...rec.skills,
-			bySkill: Array.isArray(rec.skills?.bySkill) ? rec.skills.bySkill : [],
-		},
-		memory: { ...base.memory, ...rec.memory },
-		knowledge: { ...base.knowledge, ...rec.knowledge },
-		usage: { ...base.usage, ...rec.usage },
+		createdAt,
+		updatedAt,
+		routing: { ...base.routing, turns: sanitizeTurns(rout?.turns, updatedAt) },
+		tools: { ...pickInts(tools, TOOL_KEYS), byTool },
+		skills: { totalReads: safeInt(skills?.totalReads), uniqueCount: bySkill.length, bySkill },
+		memory: pickInts(asObj(parsed.memory), MEM_KEYS),
+		knowledge: pickInts(asObj(parsed.knowledge), KNOW_KEYS),
+		confirmations: { ...pickInts(conf, CONF_KEYS), byKind },
+		usage: { ...pickInts(use, USE_KEYS), cacheHitRate: null, costUsd: safeNum(use?.costUsd) },
 	});
 }
 
 function pruneTelemetryDir(dir: string, maxSessions = TELEMETRY_MAX_SESSIONS): void {
+	const cap =
+		typeof maxSessions === "number" && Number.isFinite(maxSessions) && maxSessions >= 1
+			? Math.floor(maxSessions)
+			: TELEMETRY_MAX_SESSIONS;
 	const files: Array<{ path: string; sortKey: string }> = [];
 	for (const name of fs.readdirSync(dir)) {
-		if (!name.endsWith(".json")) continue;
+		if (!name.endsWith(".json") || !sanitizeSessionId(name.slice(0, -5))) continue;
 		const full = join(dir, name);
 		const st = safeLstat(full);
 		if (st && !st.isSymbolicLink() && st.isFile())
 			files.push({ path: full, sortKey: new Date(st.mtimeMs).toISOString() });
 	}
-	if (files.length <= maxSessions) return;
+	if (files.length <= cap) return;
 	for (const item of files) {
 		try {
 			const p = readJsonSafe(item.path) as { updatedAt?: unknown } | undefined;
-			if (typeof p?.updatedAt === "string" && p.updatedAt) item.sortKey = p.updatedAt;
+			if (typeof p?.updatedAt === "string" && Number.isFinite(Date.parse(p.updatedAt)))
+				item.sortKey = p.updatedAt;
 		} catch {
 			// Keep mtime fallback.
 		}
 	}
 	files.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.path.localeCompare(b.path));
-	for (const item of files.slice(0, files.length - maxSessions)) tryUnlink(item.path);
+	for (const item of files.slice(0, files.length - cap)) tryUnlink(item.path);
 }
 
 export function writeSessionTelemetry(

@@ -317,8 +317,14 @@ function createApprovalOps(ctx: NshHostContext): Record<string, RpcHandler> {
 				ctx.emitEvent({ type: "permission_resolved", requestId, decision });
 				return;
 			}
-			if (!ctx.backend.approvals?.respond(requestId, answer))
-				throw new NshHostError("NOT_FOUND", "Approval expired");
+			ctx.telemetry?.notePermissionDecision?.(requestId, decision !== "deny");
+			let resolved: string | undefined;
+			try {
+				resolved = ctx.backend.approvals?.respond(requestId, answer);
+			} finally {
+				ctx.telemetry?.clearPermissionDecision?.(requestId);
+			}
+			if (!resolved) throw new NshHostError("NOT_FOUND", "Approval expired");
 			ctx.emitEvent({ type: "permission_resolved", requestId, decision });
 		},
 	};

@@ -19,6 +19,7 @@ import {
 	emptySessionTelemetry,
 	readSessionTelemetry,
 	sanitizeSessionId,
+	TELEMETRY_MAX_SESSIONS,
 	writeSessionTelemetry,
 } from "./session-telemetry-store";
 
@@ -30,6 +31,7 @@ export {
 export { createTelemetryHandlers } from "./session-telemetry-rpc";
 
 const FLUSH_DEBOUNCE_MS = 400;
+const MAX_PENDING_ENTRIES = 1000;
 
 export interface SessionTelemetryCollector {
 	attach(backend: Partial<BackendServices>): () => void;
@@ -38,6 +40,8 @@ export interface SessionTelemetryCollector {
 	recordAskRequest(req: AskRequest): void;
 	recordAskResolved(sessionId: string, requestId: string, rejected?: boolean): void;
 	recordPermissionRequest(req: PermissionRequest): void;
+	notePermissionDecision?(requestId: string, approved: boolean): void;
+	clearPermissionDecision?(requestId: string): void;
 	recordPermissionResolved(sessionId: string, requestId: string, approved: boolean): void;
 	recordProposalOutcome(
 		sessionId: string,
@@ -62,8 +66,25 @@ interface CollectorStore {
 	readonly sessions: Map<string, MutableTelemetryState>;
 	readonly pendingTools: Map<string, { startedAt: number; skillRecorded: boolean }>;
 	readonly pendingPrompts: Map<string, string>;
+	readonly pendingDecisions: Map<string, boolean>;
 	readonly flushTimers: Map<string, ReturnType<typeof setTimeout>>;
 	readonly unsubs: Array<() => void>;
+}
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_PENDING_ENTRIES): void {
+	if (!map.has(key) && map.size >= max) {
+		const oldest = map.keys().next().value;
+		if (oldest !== undefined) map.delete(oldest);
+	}
+	map.set(key, value);
+}
+
+function pruneSessionCache(store: CollectorStore): void {
+	if (store.sessions.size <= TELEMETRY_MAX_SESSIONS) return;
+	for (const [id, state] of store.sessions) {
+		if (store.sessions.size <= TELEMETRY_MAX_SESSIONS) break;
+		if (!state.dirty && !state.activeTurn && !store.flushTimers.has(id)) store.sessions.delete(id);
+	}
 }
 
 function getOrLoadState(
@@ -83,8 +104,10 @@ function getOrLoadState(
 		}
 		s = toMutableState(loaded ?? emptySessionTelemetry(sid, title));
 		store.sessions.set(sid, s);
+		pruneSessionCache(store);
 	}
-	if (title?.trim()) s.title = title.trim().slice(0, 120);
+	const cleanTitle = title?.trim();
+	if (cleanTitle && cleanTitle !== "Untitled session") s.title = cleanTitle.slice(0, 120);
 	return s;
 }
 
@@ -145,11 +168,13 @@ function dispatchSessionEvent(store: CollectorStore, sid: string, event: Session
 		if (
 			event.entry.customType === "drone:capability/loaded/v1" &&
 			data?.kind === "skill" &&
+			data.status === "done" &&
 			typeof data.name === "string"
 		) {
 			recordSkillHit(s, data.name);
 			markSessionDirty(store, s.sessionId);
 		} else if (
+			event.entry.customType === "pi-core.memory-proposal.v1" ||
 			event.entry.customType === "memory-write-gate.v1" ||
 			event.entry.customType === "drone:memory/proposal/v1"
 		) {
@@ -163,7 +188,7 @@ function dispatchSessionEvent(store: CollectorStore, sid: string, event: Session
 			event.toolName === "read" && isRecordObj(event.args)
 				? extractSkillSlugFromPath(event.args.path ?? event.args.file_path ?? event.args.filePath)
 				: undefined;
-		store.pendingTools.set(event.toolCallId, { startedAt: Date.now(), skillRecorded: Boolean(slug) });
+		setBounded(store.pendingTools, event.toolCallId, { startedAt: Date.now(), skillRecorded: Boolean(slug) });
 		if (slug) {
 			recordSkillHit(s, slug);
 			markSessionDirty(store, s.sessionId);
@@ -202,9 +227,11 @@ function attachBackendListeners(
 	push(backend.sessions?.onAskResolved?.((r) => collector.recordAskResolved(r.sessionId, r.requestId)));
 	push(backend.approvals?.onRequest?.((req) => collector.recordPermissionRequest(req)));
 	push(
-		backend.approvals?.onResolved?.((r) =>
-			collector.recordPermissionResolved(r.sessionId, r.requestId, r.answered),
-		),
+		backend.approvals?.onResolved?.((r) => {
+			const decided = store.pendingDecisions.get(r.requestId);
+			store.pendingDecisions.delete(r.requestId);
+			collector.recordPermissionResolved(r.sessionId, r.requestId, decided ?? r.answered);
+		}),
 	);
 	store.unsubs.push(...local);
 	return () => {
@@ -222,7 +249,7 @@ function updatePrompt(
 		if ("kind" in action) {
 			const s = getOrLoadState(store, sid);
 			if (!s) return;
-			store.pendingPrompts.set(reqId, s.sessionId);
+			setBounded(store.pendingPrompts, reqId, s.sessionId);
 			s.confirmations.totalPrompts += 1;
 			s.confirmations.byKind[action.kind] += 1;
 			markSessionDirty(store, s.sessionId);
@@ -244,6 +271,7 @@ export function createSessionTelemetryCollector(agentDir: string): SessionTeleme
 		sessions: new Map(),
 		pendingTools: new Map(),
 		pendingPrompts: new Map(),
+		pendingDecisions: new Map(),
 		flushTimers: new Map(),
 		unsubs: [],
 	};
@@ -259,6 +287,9 @@ export function createSessionTelemetryCollector(agentDir: string): SessionTeleme
 			updatePrompt(store, sid, reqId, { approved: !rejected }),
 		recordPermissionRequest: (req) =>
 			updatePrompt(store, req.sessionId, req.id, { kind: classifyPermissionKind(req) }),
+		notePermissionDecision: (reqId, approved) =>
+			safeRun(() => setBounded(store.pendingDecisions, reqId, approved)),
+		clearPermissionDecision: (reqId) => safeRun(() => store.pendingDecisions.delete(reqId)),
 		recordPermissionResolved: (sid, reqId, approved) => updatePrompt(store, sid, reqId, { approved }),
 		recordProposalOutcome: (sid, domain, outcome) =>
 			safeRun(() => {
@@ -272,7 +303,11 @@ export function createSessionTelemetryCollector(agentDir: string): SessionTeleme
 		syncFromStore: (sid, record) =>
 			safeRun(() => {
 				const id = sanitizeSessionId(sid);
-				if (id) store.sessions.set(id, toMutableState(record));
+				if (!id) return;
+				const prev = store.sessions.get(id);
+				const next = toMutableState(record);
+				if (prev?.activeTurn) next.activeTurn = prev.activeTurn;
+				store.sessions.set(id, next);
 			}),
 		flush: (sid) => {
 			if (sid) {
@@ -285,6 +320,12 @@ export function createSessionTelemetryCollector(agentDir: string): SessionTeleme
 		attach: (backend) => attachBackendListeners(store, collector, backend),
 		dispose: () => {
 			for (const fn of store.unsubs.splice(0)) safeRun(fn);
+			for (const s of store.sessions.values()) {
+				if (s.activeTurn) {
+					finalizeActiveTurn(s);
+					s.dirty = true;
+				}
+			}
 			collector.flush();
 			for (const timer of store.flushTimers.values()) clearTimeout(timer);
 			store.flushTimers.clear();

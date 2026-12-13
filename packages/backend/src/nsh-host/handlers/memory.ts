@@ -206,6 +206,7 @@ async function resolveMemoryProposal(
 		await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
 			userAction: "dismissed",
 		});
+		if (found.sessionId) ctx.telemetry?.recordProposalOutcome(found.sessionId, "memory", "dismissed");
 		return null;
 	}
 
@@ -223,6 +224,7 @@ async function resolveMemoryProposal(
 	await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
 		userAction: "accepted",
 	});
+	if (found.sessionId) ctx.telemetry?.recordProposalOutcome(found.sessionId, "memory", "adopted");
 	return saved;
 }
 
