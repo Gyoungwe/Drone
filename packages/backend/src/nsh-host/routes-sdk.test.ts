@@ -30,7 +30,7 @@ const methods = {
 	workspace:
 		"listFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	knowledge:
-		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy",
+		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
 		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",

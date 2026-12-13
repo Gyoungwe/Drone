@@ -36,6 +36,7 @@ import {
 	searchVaultNotes,
 	toPosixRel,
 } from "./knowledge-helpers";
+import { createKnowledgeProposalHandlers } from "./knowledge-proposals";
 import {
 	assertPathWithinRoots,
 	buildUnifiedDiff,
@@ -134,6 +135,7 @@ export function createKnowledgeHandlers(ctx: NshHostContext, choose = pick): Rec
 		...manageNotes(access),
 		...vaultActions(ctx, access, choose),
 		...tidy(ctx, access),
+		...createKnowledgeProposalHandlers(ctx),
 	};
 }
 

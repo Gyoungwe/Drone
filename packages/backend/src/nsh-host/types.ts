@@ -141,6 +141,45 @@ export interface KnowledgeRelations {
 	readonly related: readonly KnowledgeRelationItem[];
 }
 
+export interface KnowledgeProposal {
+	id: string;
+	proposalHash: string;
+	title: string;
+	targetPath: string;
+	summary: string;
+	kind: "create" | "update";
+	sourceProjectCwd?: string;
+	sourceProjectName?: string;
+	sourceSessionTitle?: string;
+	modelReviewSummary?: string;
+	diffPreview?: string;
+	createdAt: string;
+	status: "pending" | "applied" | "rejected";
+}
+
+export interface KnowledgeProposalPreview {
+	id: string;
+	proposalHash: string;
+	title: string;
+	targetPath: string;
+	diffPreview: string;
+	proposedMarkdown: string;
+	currentMarkdown?: string;
+	modelReviewSummary?: string;
+	warnings?: string[];
+}
+
+export interface ResolveKnowledgeProposalOptions {
+	readonly proposalHash?: string;
+	readonly projectCwd?: string;
+}
+
+export interface KnowledgeProposalResolution {
+	id: string;
+	status: "applied" | "rejected";
+	targetPath?: string;
+}
+
 export interface BuiltinExtensionInfo {
 	source: string;
 	id: string;
