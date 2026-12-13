@@ -89,7 +89,7 @@ it("uses Windows PowerShell STA + stdin JSON pipe on win32 and osascript on darw
 	expect(winCmd.file).toContain("powershell.exe");
 	expect(winCmd.args).toContain("-STA");
 	expect(winCmd.windowsHide).toBe(true);
-	const psScript = winCmd.args[winCmd.args.length - 1] ?? "";
+	const psScript = winCmd.args.at(-1) ?? "";
 	expect(psScript).not.toContain("$input");
 	expect(psScript).toContain("$payload");
 
