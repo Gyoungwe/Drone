@@ -26,15 +26,32 @@ type Rec = Record<string, unknown>;
 const asRec = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null);
 const asStr = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const rawStr = (v: unknown) => (typeof v === "string" ? v : "");
-const fold = (p: string) =>
-	process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+const WIN_PROTECTED_RE =
+	/^[a-z]:\\(?:$|windows(?:\\|$)|program files(?: \(x86\))?(?:\\|$)|programdata(?:\\|$)|users$)/i;
+const POSIX_SYSTEM_DIRS = new Set(
+	"/applications /library /system /users /volumes /bin /boot /dev /etc /home /lib /opt /private /private/etc /private/tmp /private/var /proc /root /sbin /sys /tmp /usr /var".split(
+		" ",
+	),
+);
+const fold = (p: string, platform: NodeJS.Platform = process.platform) =>
+	platform === "darwin" || platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+const safeRealpath = (p: string) => {
+	try {
+		return realpathSync.native(p);
+	} catch {
+		return p;
+	}
+};
 
-export const normalizePosixTargetPath = (raw: unknown) =>
-	asStr(raw)
-		.replaceAll("\\", "/")
-		.replaceAll(/\/+/g, "/")
-		.replaceAll(/\/(?:\.\/)+/g, "/")
-		.replace(/^(?:\.\/|\/)+/, "");
+export const normalizePosixTargetPath = (raw: unknown) => {
+	const out: string[] = [];
+	for (const seg of asStr(raw).replaceAll("\\", "/").split("/")) {
+		if (!seg || seg === ".") continue;
+		if (seg === "..") out.pop();
+		else out.push(seg);
+	}
+	return out.join("/");
+};
 
 function assertId(raw: unknown): string {
 	if (typeof raw !== "string" || !UUID_RE.test(raw))
@@ -42,18 +59,31 @@ function assertId(raw: unknown): string {
 	return raw;
 }
 
-function isProtectedPath(p: string): boolean {
-	const home = realpathSync.native(homedir());
-	const daily = dailyWorkspaceDir(home);
-	const [fp, fh, fd, ft] = [fold(p), fold(home), fold(daily), fold(realpathSync.native(tmpdir()))];
-	const fpPrefix = fp.endsWith(sep) ? fp : `${fp}${sep}`;
+export function isProtectedPath(
+	p: string,
+	env?: { platform?: NodeJS.Platform; home?: string; daily?: string; tmp?: string },
+): boolean {
+	const platform = env?.platform ?? process.platform;
+	const pSep = platform === "win32" ? "\\" : sep;
+	const home = env?.home ?? safeRealpath(homedir());
+	const daily = env?.daily ?? safeRealpath(dailyWorkspaceDir(home));
+	const tmp = env?.tmp ?? safeRealpath(tmpdir());
+	const [fp, fh, fd, ft] = [p, home, daily, tmp].map((v) => fold(v, platform)) as [
+		string,
+		string,
+		string,
+		string,
+	];
+	const fpPrefix = fp.endsWith(pSep) ? fp : `${fp}${pSep}`;
+	const sysProtected = platform === "win32" ? WIN_PROTECTED_RE.test(fp) : POSIX_SYSTEM_DIRS.has(fp);
 	return Boolean(
-		protectedRootReason(p, home, daily) ||
+		(!env && protectedRootReason(p, home, daily)) ||
+			sysProtected ||
 			fp === fh ||
 			fh.startsWith(fpPrefix) ||
 			fp === ft ||
 			fp === fd ||
-			fp.startsWith(`${fd}${sep}`),
+			fp.startsWith(`${fd}${pSep}`),
 	);
 }
 
@@ -89,7 +119,12 @@ async function resolveCwd(ctx: NshHostContext, raw: unknown): Promise<string | u
 	const expanded = expandHomePath(raw);
 	if (!expanded || !isAbsolute(expanded))
 		throw new NshHostError("INVALID_PATH", "Project path must be absolute");
-	const canonical = await resolveCanonicalPath(expanded);
+	let canonical: string;
+	try {
+		canonical = await resolveCanonicalPath(expanded);
+	} catch {
+		throw new NshHostError("INVALID_PATH", "Project path must be an existing directory");
+	}
 	await publicPath(ctx, canonical);
 	if (isProtectedPath(canonical)) throw new NshHostError("INVALID_PATH", "Protected project path");
 	const safe = await assertPathWithinRoots(expanded, await candidateRoots(ctx));
@@ -305,6 +340,8 @@ async function resolveProposal(
 	if (rawOpts != null && (typeof rawOpts !== "object" || Array.isArray(rawOpts)))
 		throw new NshHostError("INVALID_ARGS", "Invalid proposal resolve options");
 	const opts = (rawOpts ?? {}) as ResolveKnowledgeProposalOptions;
+	if (rawDecision === "accept" && opts.proposalHash === undefined)
+		throw new NshHostError("INVALID_ARGS", "proposalHash is required when accepting a Wiki proposal");
 	if (
 		opts.proposalHash !== undefined &&
 		(typeof opts.proposalHash !== "string" || !opts.proposalHash.trim() || /[\s\0]/.test(opts.proposalHash))

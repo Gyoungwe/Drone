@@ -4,11 +4,14 @@ import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { KnowledgeProposal, KnowledgeProposalPreview, NshHostContext, RpcHandler } from "../types";
 import { createKnowledgeHandlers } from "./knowledge";
-import { normalizePosixTargetPath } from "./knowledge-proposals";
+import { isProtectedPath, normalizePosixTargetPath } from "./knowledge-proposals";
 
 const UUID_A = "550e8400-e29b-41d4-a716-446655440001";
 const UUID_B = "550e8400-e29b-41d4-a716-446655440002";
 const UUID_MISSING = "550e8400-e29b-41d4-a716-446655440099";
+
+type KbRead = NonNullable<NshHostContext["backend"]["knowledgeRead"]>;
+const mockKb = (query: unknown, act: unknown = vi.fn()) => ({ query, act }) as unknown as KbRead;
 
 function invoke(handlers: Record<string, RpcHandler>, name: string, ...args: unknown[]) {
 	const fn = handlers[name];
@@ -20,16 +23,10 @@ const expectErr = (p: unknown, code: string) => expect(p).rejects.toMatchObject(
 
 async function createFixture() {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "kb-prop-")));
-	const agentDir = join(root, "agent");
-	const projA = join(root, "proj-a");
-	const projB = join(root, "proj-b");
-	const outside = join(root, "outside");
-	await Promise.all([
-		mkdir(agentDir, { recursive: true }),
-		mkdir(projA, { recursive: true }),
-		mkdir(projB, { recursive: true }),
-		mkdir(outside, { recursive: true }),
-	]);
+	const [agentDir, projA, projB, outside] = ["agent", "proj-a", "proj-b", "outside"].map((d) =>
+		join(root, d),
+	) as [string, string, string, string];
+	await Promise.all([agentDir, projA, projB, outside].map((d) => mkdir(d, { recursive: true })));
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	const ctx: NshHostContext = {
 		backend: {},
@@ -42,34 +39,24 @@ async function createFixture() {
 }
 
 function createAggregateQuery(projA: string, projB: string, longRationale: string) {
+	const itemA = {
+		id: UUID_A,
+		path: "Wiki\\Biology\\CellAtlas.md",
+		title: "Cell Atlas",
+		proposalHash: "hash-a-1",
+		status: "pending",
+	};
 	return vi.fn(async (q: string, input: Record<string, unknown>, cwd?: string) => {
 		if (q === "binding") return { vault: "/vault", revision: 7 };
-		if (q === "reviews" && cwd === projA) {
+		if (q === "reviews" && cwd === projA)
 			return {
-				items: [
-					{
-						id: UUID_A,
-						path: "Wiki\\Biology\\CellAtlas.md",
-						title: "Cell Atlas",
-						proposalHash: "hash-a-1",
-						status: "pending",
-						expiresAt: Date.parse("2026-12-12T10:00:00.000Z") + 24 * 60 * 60 * 1000,
-					},
-				],
+				items: [{ ...itemA, expiresAt: Date.parse("2026-12-12T10:00:00.000Z") + 86_400_000 }],
 				nextOffset: null,
 			};
-		}
-		if (q === "reviews" && cwd === projB) {
+		if (q === "reviews" && cwd === projB)
 			return {
 				items: [
-					{
-						id: UUID_A,
-						path: "Wiki\\Biology\\CellAtlas.md",
-						title: "Cell Atlas Duplicate",
-						proposalHash: "hash-a-1",
-						status: "pending",
-						createdAt: "2026-12-12T10:00:00.000Z",
-					},
+					{ ...itemA, title: "Cell Atlas Duplicate", createdAt: "2026-12-12T10:00:00.000Z" },
 					{
 						id: UUID_B,
 						path: "Projects\\proj-b\\Wiki\\Protocol.md",
@@ -84,38 +71,36 @@ function createAggregateQuery(projA: string, projB: string, longRationale: strin
 				],
 				nextOffset: null,
 			};
-		}
-		if (q === "previewReview" && input.id === UUID_A) {
+		if (q === "previewReview" && input.id === UUID_A)
 			return {
-				id: UUID_A,
-				path: "Wiki\\Biology\\CellAtlas.md",
-				title: "Cell Atlas",
-				proposalHash: "hash-a-1",
+				...itemA,
 				rationale: "新增细胞图谱综述条目",
 				before: "",
 				after: "# Cell Atlas\n\nContent",
 				modelReview: { verdict: "approve", summary: "证据充分" },
 			};
-		}
 		return null;
 	});
 }
 
-it("normalizes Windows backslash and redundant prefixes to POSIX relative paths", () => {
-	expect(normalizePosixTargetPath("Wiki\\Methods\\scRNA.md")).toBe("Wiki/Methods/scRNA.md");
-	expect(normalizePosixTargetPath("./Wiki//Methods\\nested.md")).toBe("Wiki/Methods/nested.md");
-	expect(normalizePosixTargetPath("/Wiki/Topic.md")).toBe("Wiki/Topic.md");
+it("normalizes Windows backslash, /./, and .. segments to safe POSIX relative paths", () => {
+	for (const [raw, want] of [
+		["Wiki\\Methods\\scRNA.md", "Wiki/Methods/scRNA.md"],
+		["./Wiki//Methods\\nested.md", "Wiki/Methods/nested.md"],
+		["/Wiki/Topic.md", "Wiki/Topic.md"],
+		["Wiki/Biology/../Protocol.md", "Wiki/Protocol.md"],
+		["Wiki\\..\\..\\secret.md", "secret.md"],
+		["../../etc/passwd", "etc/passwd"],
+		["Wiki/./.", "Wiki"],
+	])
+		expect(normalizePosixTargetPath(raw)).toBe(want);
 });
 
 it("returns [] gracefully when knowledgeRead is missing or unbound", async () => {
 	const { ctx } = await createFixture();
 	const handlers = createKnowledgeHandlers(ctx);
 	expect(await invoke(handlers, "knowledge.listProposals")).toEqual([]);
-
-	ctx.backend.knowledgeRead = {
-		query: vi.fn(async () => null),
-		act: vi.fn(),
-	} as unknown as NonNullable<NshHostContext["backend"]["knowledgeRead"]>;
+	ctx.backend.knowledgeRead = mockKb(vi.fn(async () => null));
 	expect(await invoke(handlers, "knowledge.listProposals")).toEqual([]);
 });
 
@@ -124,10 +109,7 @@ it("aggregates, deduplicates, and sorts proposals descending across active proje
 	const longRationale = `${"这是一段非常长的科研知识沉淀说明，包含阈值 p < 0.01 与队列样本量 n = 128。".repeat(5)}\n第二行补充细节。`;
 	const completeSummary = vi.fn(async () => "精简中文摘要：记录了队列样本量 n=128 及 p<0.01 阈值结论。");
 	ctx.backend.completeSummary = completeSummary;
-	ctx.backend.knowledgeRead = {
-		query: createAggregateQuery(projA, projB, longRationale),
-		act: vi.fn(),
-	} as unknown as NonNullable<NshHostContext["backend"]["knowledgeRead"]>;
+	ctx.backend.knowledgeRead = mockKb(createAggregateQuery(projA, projB, longRationale));
 
 	const handlers = createKnowledgeHandlers(ctx);
 	const first = (await invoke(handlers, "knowledge.listProposals")) as KnowledgeProposal[];
@@ -197,9 +179,7 @@ it("previews a proposal with normalized POSIX path, unified diff, and warnings",
 		}
 		return null;
 	});
-	ctx.backend.knowledgeRead = { query, act: vi.fn() } as unknown as NonNullable<
-		NshHostContext["backend"]["knowledgeRead"]
-	>;
+	ctx.backend.knowledgeRead = mockKb(query);
 
 	const handlers = createKnowledgeHandlers(ctx);
 	const preview = (await invoke(handlers, "knowledge.previewProposal", UUID_B)) as KnowledgeProposalPreview;
@@ -211,14 +191,13 @@ it("previews a proposal with normalized POSIX path, unified diff, and warnings",
 		currentMarkdown: "# Topic\nold line",
 		proposedMarkdown: "# Topic\nnew line",
 		modelReviewSummary: "warn: 需要人工确认来源变更",
+		warnings: [
+			"Proposal has expired",
+			"Target note changed since proposal was created",
+			"Source note changed: Library/Papers/p1.md",
+		],
 	});
-	expect(preview.diffPreview).toContain("-old line");
-	expect(preview.diffPreview).toContain("+new line");
-	expect(preview.warnings).toEqual([
-		"Proposal has expired",
-		"Target note changed since proposal was created",
-		"Source note changed: Library/Papers/p1.md",
-	]);
+	expect(preview.diffPreview).toContain("-old line\n+new line");
 	await expectErr(invoke(handlers, "knowledge.previewProposal", UUID_MISSING), "NOT_FOUND");
 });
 
@@ -226,7 +205,7 @@ it("resolves proposals via reviewApply / reviewReject and enforces proposalHash 
 	const { ctx, projA } = await createFixture();
 	const query = vi.fn(async (q: string) => {
 		if (q === "binding") return { vault: "/vault", revision: 9 };
-		if (q === "reviews") {
+		if (q === "reviews")
 			return {
 				items: [
 					{
@@ -238,7 +217,6 @@ it("resolves proposals via reviewApply / reviewReject and enforces proposalHash 
 					},
 				],
 			};
-		}
 		return null;
 	});
 	const act = vi.fn(async (action: string) => ({
@@ -246,30 +224,26 @@ it("resolves proposals via reviewApply / reviewReject and enforces proposalHash 
 		status: action === "reviewApply" ? "applied" : "rejected",
 		path: "Wiki\\Notes\\A.md",
 	}));
-	ctx.backend.knowledgeRead = { query, act } as unknown as NonNullable<
-		NshHostContext["backend"]["knowledgeRead"]
-	>;
+	ctx.backend.knowledgeRead = mockKb(query, act);
 	const handlers = createKnowledgeHandlers(ctx);
 
-	await expectErr(
-		invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept", { proposalHash: "hash-stale" }),
-		"CONFLICT",
-	);
+	const resolve = (...a: unknown[]) => invoke(handlers, "knowledge.resolveProposal", ...a);
+	for (const opts of [undefined, {}, { proposalHash: "" }])
+		await expectErr(resolve(UUID_A, "accept", opts), "INVALID_ARGS");
+	await expectErr(resolve(UUID_A, "accept", { proposalHash: "hash-stale" }), "CONFLICT");
 	expect(act).not.toHaveBeenCalled();
 
-	expect(
-		await invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept", {
-			proposalHash: "hash-live",
-			projectCwd: projA,
-		}),
-	).toEqual({ id: UUID_A, status: "applied", targetPath: "Wiki/Notes/A.md" });
+	expect(await resolve(UUID_A, "accept", { proposalHash: "hash-live", projectCwd: projA })).toEqual({
+		id: UUID_A,
+		status: "applied",
+		targetPath: "Wiki/Notes/A.md",
+	});
 	expect(act).toHaveBeenCalledWith(
 		"reviewApply",
 		{ revision: 9, id: UUID_A, expectedProposalHash: "hash-live" },
 		projA,
 	);
-
-	expect(await invoke(handlers, "knowledge.resolveProposal", UUID_A, "reject")).toEqual({
+	expect(await resolve(UUID_A, "reject")).toEqual({
 		id: UUID_A,
 		status: "rejected",
 		targetPath: "Wiki/Notes/A.md",
@@ -279,89 +253,110 @@ it("resolves proposals via reviewApply / reviewReject and enforces proposalHash 
 		{ revision: 9, id: UUID_A, expectedProposalHash: "hash-live" },
 		projA,
 	);
-
 	act.mockRejectedValueOnce(new Error("The reviewed candidate changed; preview it again"));
-	await expectErr(invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept"), "CONFLICT");
+	await expectErr(resolve(UUID_A, "accept", { proposalHash: "hash-live" }), "CONFLICT");
 });
 
-it("blocks UUID path injection, invalid decisions/options, private agentDir, symlinks, and protected roots", async () => {
+it("blocks UUID path injection, invalid decisions/options, private agentDir, and symlink escapes", async () => {
 	const { ctx, agentDir, projA, outside } = await createFixture();
-	const linkToOutside = join(projA, "link-outside");
-	const linkToAgent = join(projA, "link-agent");
-	await symlink(outside, linkToOutside);
-	await symlink(agentDir, linkToAgent);
-
-	ctx.backend.knowledgeRead = { query: vi.fn(), act: vi.fn() } as unknown as NonNullable<
-		NshHostContext["backend"]["knowledgeRead"]
-	>;
+	const [linkToOutside, linkToAgent, danglingLink] = [
+		join(projA, "link-outside"),
+		join(projA, "link-agent"),
+		join(projA, "dangling-link"),
+	];
+	await Promise.all([
+		mkdir(join(outside, "sub"), { recursive: true }),
+		symlink(outside, linkToOutside),
+		symlink(agentDir, linkToAgent),
+		symlink(join(outside, "missing-target"), danglingLink),
+	]);
+	ctx.backend.knowledgeRead = mockKb(vi.fn());
 	const handlers = createKnowledgeHandlers(ctx);
 
 	for (const badId of ["", "../etc/passwd", "a/b", "not-a-uuid", `${UUID_A}\n`, 123]) {
 		await expectErr(invoke(handlers, "knowledge.previewProposal", badId), "INVALID_ARGS");
 		await expectErr(invoke(handlers, "knowledge.resolveProposal", badId, "accept"), "INVALID_ARGS");
 	}
-	await expectErr(invoke(handlers, "knowledge.resolveProposal", UUID_A, "approve"), "INVALID_ARGS");
-	await expectErr(
-		invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept", "bad-opts"),
-		"INVALID_ARGS",
-	);
-	await expectErr(
-		invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept", { proposalHash: "has space" }),
-		"INVALID_ARGS",
-	);
+	for (const args of [
+		[UUID_A, "approve"],
+		[UUID_A, "accept", "bad-opts"],
+		[UUID_A, "accept", { proposalHash: "has space" }],
+	])
+		await expectErr(invoke(handlers, "knowledge.resolveProposal", ...args), "INVALID_ARGS");
 
+	const cases: [string, string][] = [
+		["", "INVALID_PATH"],
+		["relative/proj", "INVALID_PATH"],
+		[`${projA}\0bad`, "INVALID_PATH"],
+		[danglingLink, "INVALID_PATH"],
+		[agentDir, "PRIVATE_PATH"],
+		[join(agentDir, "sub"), "PRIVATE_PATH"],
+		[linkToAgent, "PRIVATE_PATH"],
+		[join(linkToAgent, "sub"), "PRIVATE_PATH"],
+		[outside, "PATH_OUTSIDE_WORKSPACE"],
+		[linkToOutside, "PATH_OUTSIDE_WORKSPACE"],
+		[join(linkToOutside, "sub"), "PATH_OUTSIDE_WORKSPACE"],
+	];
 	for (const method of [
 		"knowledge.listProposals",
 		"knowledge.previewProposal",
 		"knowledge.resolveProposal",
 	]) {
-		const callWithCwd = (cwd: string) =>
-			method === "knowledge.listProposals"
-				? invoke(handlers, method, cwd)
-				: method === "knowledge.previewProposal"
-					? invoke(handlers, method, UUID_A, cwd)
-					: invoke(handlers, method, UUID_A, "accept", { projectCwd: cwd });
-
-		await expectErr(callWithCwd("relative/proj"), "INVALID_PATH");
-		await expectErr(callWithCwd(`${projA}\0bad`), "INVALID_PATH");
-		await expectErr(callWithCwd(agentDir), "PRIVATE_PATH");
-		await expectErr(callWithCwd(join(agentDir, "sub")), "PRIVATE_PATH");
-		await expectErr(callWithCwd(linkToAgent), "PRIVATE_PATH");
-		await expectErr(callWithCwd(outside), "PATH_OUTSIDE_WORKSPACE");
-		await expectErr(callWithCwd(linkToOutside), "PATH_OUTSIDE_WORKSPACE");
+		for (const [cwd, code] of cases) {
+			const call =
+				method === "knowledge.listProposals"
+					? invoke(handlers, method, cwd)
+					: method === "knowledge.previewProposal"
+						? invoke(handlers, method, UUID_A, cwd)
+						: invoke(handlers, method, UUID_A, "accept", { proposalHash: "h", projectCwd: cwd });
+			await expectErr(call, code);
+		}
 	}
+});
 
-	const homeReal = await realpath(homedir());
-	const tmpReal = await realpath(tmpdir());
-	const broadHandlers = createKnowledgeHandlers({
-		...ctx,
-		workspaceRoots: new Set([projA, homeReal, tmpReal]),
-	});
-	await expectErr(invoke(broadHandlers, "knowledge.listProposals", "~"), "INVALID_PATH");
-	await expectErr(invoke(broadHandlers, "knowledge.listProposals", tmpdir()), "INVALID_PATH");
-	await expectErr(
-		invoke(broadHandlers, "knowledge.listProposals", join(homeReal, ".drone", "daily")),
-		"INVALID_PATH",
-	);
+it("blocks protected system, home, daily, and Windows drive-letter case-folded roots", async () => {
+	const { ctx, projA } = await createFixture();
+	const [homeReal, tmpReal] = [await realpath(homedir()), await realpath(tmpdir())];
+	const broad = createKnowledgeHandlers({ ...ctx, workspaceRoots: new Set([projA, homeReal, tmpReal]) });
+	for (const p of ["~", homeReal.toUpperCase(), tmpdir(), join(homeReal, ".drone", "daily")])
+		await expectErr(invoke(broad, "knowledge.listProposals", p), "INVALID_PATH");
+	const win = {
+		platform: "win32",
+		home: "C:\\Users\\Alice",
+		daily: "C:\\Users\\Alice\\.drone\\daily",
+		tmp: "C:\\Temp",
+	} as const;
+	for (const p of "c:\\|c:\\users\\alice|C:\\USERS|c:\\windows|c:\\Windows\\System32|c:\\temp".split("|"))
+		expect(isProtectedPath(p, win)).toBe(true);
+	expect(isProtectedPath("c:\\Users\\Alice\\Projects\\Lab", win)).toBe(false);
+	const mac = {
+		platform: "darwin",
+		home: "/Users/alice",
+		daily: "/Users/alice/.drone/daily",
+		tmp: "/tmp",
+	} as const;
+	expect(isProtectedPath("/SYSTEM", mac)).toBe(true);
 });
 
 it("enforces projectTrust boundaries, rejects file/missing projectCwd, and maps preview/disappeared conflicts", async () => {
 	const { ctx, projA, projB } = await createFixture();
-	const regularFile = join(projA, "note.md");
+	const [regularFile, missingDir] = [join(projA, "note.md"), join(projA, "does-not-exist")];
 	await writeFile(regularFile, "# not a dir\n");
-	const missingDir = join(projA, "does-not-exist");
 	const query = vi.fn(async (q: string, _input: Record<string, unknown>, cwd?: string) => {
 		if (q === "binding") return { vault: "/vault", revision: 5 };
 		if (q === "reviews") {
 			const isA = cwd === projA;
-			const item = {
-				id: isA ? UUID_A : UUID_B,
-				path: isA ? "Wiki\\./A.md" : "Wiki\\B.md",
-				title: isA ? "Trusted Note" : "Untrusted Note",
-				proposalHash: isA ? "hash-a" : "hash-b",
-				status: "pending",
+			return {
+				items: [
+					{
+						id: isA ? UUID_A : UUID_B,
+						path: isA ? "Wiki\\./A.md" : "Wiki\\B.md",
+						title: isA ? "Trusted Note" : "Untrusted Note",
+						proposalHash: isA ? "hash-a" : "hash-b",
+						status: "pending",
+					},
+				],
 			};
-			return { items: [item] };
 		}
 		if (q === "previewReview") throw new Error("Wiki proposal changed; refresh before previewing");
 		return null;
@@ -374,20 +369,24 @@ it("enforces projectTrust boundaries, rejects file/missing projectCwd, and maps 
 		decision: dir === projA,
 		protectedResources: false,
 	});
-	ctx.backend.knowledgeRead = { query, act } as unknown as NshHostContext["backend"]["knowledgeRead"];
+	ctx.backend.knowledgeRead = mockKb(query, act);
 	ctx.backend.projectTrust = { read } as unknown as NshHostContext["backend"]["projectTrust"];
 	const handlers = createKnowledgeHandlers(ctx);
 	const listed = (await invoke(handlers, "knowledge.listProposals")) as KnowledgeProposal[];
 	expect(listed).toHaveLength(1);
 	expect(listed[0]).toMatchObject({ id: UUID_A, targetPath: "Wiki/A.md" });
-	for (const call of [
-		() => invoke(handlers, "knowledge.listProposals", projB),
-		() => invoke(handlers, "knowledge.previewProposal", UUID_B, projB),
-		() => invoke(handlers, "knowledge.resolveProposal", UUID_B, "accept", { projectCwd: projB }),
+	expect(query).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), projB);
+	for (const p of [
+		invoke(handlers, "knowledge.listProposals", projB),
+		invoke(handlers, "knowledge.previewProposal", UUID_B, projB),
+		invoke(handlers, "knowledge.resolveProposal", UUID_B, "accept", {
+			proposalHash: "hash-b",
+			projectCwd: projB,
+		}),
 	])
-		await expectErr(call(), "UNTRUSTED");
-	await expectErr(invoke(handlers, "knowledge.listProposals", regularFile), "INVALID_PATH");
-	await expectErr(invoke(handlers, "knowledge.listProposals", missingDir), "INVALID_PATH");
+		await expectErr(p, "UNTRUSTED");
+	for (const p of [regularFile, missingDir])
+		await expectErr(invoke(handlers, "knowledge.listProposals", p), "INVALID_PATH");
 	await expectErr(invoke(handlers, "knowledge.previewProposal", UUID_A, projA), "CONFLICT");
 	await expectErr(
 		invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept", {
