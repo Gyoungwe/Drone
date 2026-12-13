@@ -16,11 +16,11 @@ import { type HostCallInvoker, NshHostError } from "./types";
 // Pin the five harness definitions independently of the files loaded at runtime.
 // The pure Node host cannot import the desktop build's generated main-process module.
 const botDigests: Readonly<Record<string, string>> = {
-	"analysis.md": "de0f0d23ec6b39a68176e5186b729b408826abc3ca1f4354d039cdc19a5a0c97",
-	"knowledge.md": "04c8ffd69476cc9a33ae889db5fda476d861e99acbd513c213162ade142c44de",
-	"literature.md": "8ac3ea3b0c4ec5facaee523407a1dd0c5c7c9ba7a9dfbd6f1a74160132dfba5c",
+	"analysis.md": "dc58be1c994e80c257e69bb729885a8218efc18f150025c76936abb1e1c8a40c",
+	"knowledge.md": "c1316f95f96af2201088e58d7f993dbc5ea167e6f51ace4023a0384c52387876",
+	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
 	"main.md": "a7fe96356b58e35b390c9344752f92307ebcfeaea08d54004525835d67583de8",
-	"review.md": "0b46c7f08f32620dc9c0f040793d050d64e8eb1969c6a026ee0b8f3a725842ca",
+	"review.md": "cd6bfab78d3160af4d5b4d4b79aaa7a7a064db881c936327f211f46a720d2395",
 };
 
 export type CliMode = "stdio" | "self-check";
