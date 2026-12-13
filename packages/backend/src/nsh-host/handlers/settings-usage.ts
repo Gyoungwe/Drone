@@ -41,6 +41,8 @@ const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype", "."]);
 const LOCK_STALE_MS = 5_000;
 const LOCK_ATTEMPTS = 80;
 const NOFOLLOW_FLAG = fs.constants.O_NOFOLLOW ?? 0;
+const NONBLOCK_FLAG = fs.constants.O_NONBLOCK ?? 0;
+const READ_SAFE_FLAGS = fs.constants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG;
 const EXCL_WRITE = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | NOFOLLOW_FLAG;
 
 const normalizeCap = (v?: number) =>
@@ -121,7 +123,7 @@ export function readUsageStats(
 	assertSafeTargetPath(filePath);
 	let fd: number;
 	try {
-		fd = fs.openSync(filePath, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
+		fd = fs.openSync(filePath, READ_SAFE_FLAGS);
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code === "ENOENT") return emptyUsageSnapshot();
@@ -287,21 +289,23 @@ async function readInstalledCatalog(ctx: T.NshHostContext): Promise<InstalledUsa
 
 export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandler> {
 	const filePath = usageStatsPath(ctx.agentDir);
-	const readTokensSafe = () => {
+	const readTokensSafe = (now: Date) => {
 		try {
-			return readSessionTokenUsage(ctx.agentDir);
+			return readSessionTokenUsage(ctx.agentDir, now);
 		} catch {
 			return undefined;
 		}
 	};
 	return {
-		"settings.getUsageStats": async () =>
-			buildUsageReport(
-				readUsageStats(filePath),
+		"settings.getUsageStats": async () => {
+			const now = new Date();
+			return buildUsageReport(
+				readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now),
 				await readInstalledCatalog(ctx),
-				new Date(),
-				readTokensSafe(),
-			),
+				now,
+				readTokensSafe(now),
+			);
+		},
 		"settings.recordUsageEvent": async (raw): Promise<T.RecordUsageEventResult> => {
 			if (!raw || typeof raw !== "object" || Array.isArray(raw))
 				throw new NshHostError("INVALID_ARGS", "Expected { category, key }");
@@ -321,14 +325,15 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 			if (cat !== undefined && cat !== "all" && !isUsageCategory(cat))
 				throw new NshHostError("INVALID_ARGS", "Invalid reset usage category");
 			const target = (cat as T.UsageCategory | "all" | undefined) ?? "all";
-			const snapshot = mutateUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, new Date(), (snap) => {
+			const now = new Date();
+			const snapshot = mutateUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now, (snap) => {
 				if (target === "all") Object.assign(snap, emptyUsageSnapshot());
 				else {
 					snap[target] = {};
 					resetDailyCategory(snap.daily, target);
 				}
 			});
-			return buildUsageReport(snapshot, await readInstalledCatalog(ctx), new Date(), readTokensSafe());
+			return buildUsageReport(snapshot, await readInstalledCatalog(ctx), now, readTokensSafe(now));
 		},
 	};
 }

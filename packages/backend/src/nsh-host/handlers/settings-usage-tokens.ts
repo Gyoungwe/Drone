@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import type * as T from "../types";
 
 export interface DailyTokenStats {
@@ -17,8 +17,8 @@ export interface SessionTokenUsageSummary {
 type MutableCounts = { -readonly [K in keyof T.UsageTokenTotals]: T.UsageTokenTotals[K] };
 type MutableModel = MutableCounts & { lastUsedAt: string };
 interface ParsedFileUsage {
-	daily: Record<string, DailyTokenStats>;
-	models: Record<string, MutableModel>;
+	daily: Map<string, DailyTokenStats>;
+	models: Map<string, MutableModel>;
 	totals: MutableCounts;
 }
 interface FileMeta {
@@ -34,6 +34,8 @@ const MAX_MODELS = 30;
 const HEATMAP_DAYS = 371;
 const DAY_MS = 86_400_000;
 const NOFOLLOW_FLAG = fs.constants.O_NOFOLLOW ?? 0;
+const NONBLOCK_FLAG = fs.constants.O_NONBLOCK ?? 0;
+const READ_SAFE_FLAGS = fs.constants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG;
 
 const fileCache = new Map<string, { mtimeMs: number; size: number; parsed: ParsedFileUsage }>();
 
@@ -62,7 +64,8 @@ function parseTimestamp(raw: unknown): Date | undefined {
 	if ((typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) && (typeof raw !== "string" || !raw))
 		return undefined;
 	const d = new Date(raw);
-	return Number.isNaN(d.getTime()) ? undefined : d;
+	const year = d.getUTCFullYear();
+	return Number.isNaN(d.getTime()) || year < 1970 || year > 9999 ? undefined : d;
 }
 
 function addCounts(dst: MutableCounts, src: Readonly<MutableCounts>): void {
@@ -102,11 +105,12 @@ function parseSessionLine(line: string, fallbackMs: number) {
 	const costUsd =
 		typeof u.cost === "number" ? nonNegNum(u.cost) : isObj(u.cost) ? nonNegNum(u.cost.total) : 0;
 	if (totalTokens === 0 && costUsd === 0) return undefined;
-	const iso = (
+	const dt =
 		parseTimestamp(parsed.timestamp) ??
 		parseTimestamp(msg.timestamp) ??
-		new Date(fallbackMs)
-	).toISOString();
+		parseTimestamp(fallbackMs) ??
+		new Date(0);
+	const iso = dt.toISOString();
 	return {
 		iso,
 		day: iso.slice(0, 10),
@@ -116,28 +120,24 @@ function parseSessionLine(line: string, fallbackMs: number) {
 }
 
 function parseSessionJsonl(content: string, fallbackMs: number): ParsedFileUsage {
-	const daily: Record<string, DailyTokenStats> = {};
-	const models: Record<string, MutableModel> = {};
+	const daily = new Map<string, DailyTokenStats>();
+	const models = new Map<string, MutableModel>();
 	const totals = emptyTokenTotals();
 	for (const rawLine of content.split("\n")) {
 		const hit = parseSessionLine(rawLine.trim(), fallbackMs);
 		if (!hit) continue;
-		const dayBucket = (Object.hasOwn(daily, hit.day) ? daily[hit.day] : undefined) ?? {
-			tokens: 0,
-			requests: 0,
-			costUsd: 0,
-		};
+		const dayBucket = daily.get(hit.day) ?? { tokens: 0, requests: 0, costUsd: 0 };
 		dayBucket.tokens += hit.counts.totalTokens;
 		dayBucket.requests += 1;
 		dayBucket.costUsd += hit.counts.costUsd;
-		daily[hit.day] = dayBucket;
+		daily.set(hit.day, dayBucket);
 
-		const existing = Object.hasOwn(models, hit.modelKey) ? models[hit.modelKey] : undefined;
+		const existing = models.get(hit.modelKey);
 		if (existing) {
 			addCounts(existing, hit.counts);
 			if (hit.iso > existing.lastUsedAt) existing.lastUsedAt = hit.iso;
 		} else {
-			models[hit.modelKey] = { ...hit.counts, lastUsedAt: hit.iso };
+			models.set(hit.modelKey, { ...hit.counts, lastUsedAt: hit.iso });
 		}
 		addCounts(totals, hit.counts);
 	}
@@ -152,8 +152,22 @@ function safeLstat(target: string): fs.Stats | undefined {
 	}
 }
 
+function hasSymlinkAncestor(targetDir: string): boolean {
+	const resolved = resolve(targetDir);
+	const root = parse(resolved).root;
+	for (let cur = resolved; cur !== root && dirname(cur) !== root; ) {
+		const st = safeLstat(cur);
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) return true;
+		const next = dirname(cur);
+		if (next === cur) break;
+		cur = next;
+	}
+	return false;
+}
+
 function scanJsonlFiles(dir: string, depth: number, out: FileMeta[]): void {
 	if (depth > MAX_SCAN_DEPTH) return;
+	if (depth === 0 && hasSymlinkAncestor(dir)) return;
 	const dirSt = safeLstat(dir);
 	if (!dirSt || dirSt.isSymbolicLink() || !dirSt.isDirectory()) return;
 	let names: string[];
@@ -178,13 +192,14 @@ function readCachedFile(file: FileMeta): ParsedFileUsage | undefined {
 	if (hit && hit.mtimeMs === file.mtimeMs && hit.size === file.size) return hit.parsed;
 	let fd: number;
 	try {
-		fd = fs.openSync(file.path, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
+		fd = fs.openSync(file.path, READ_SAFE_FLAGS);
 	} catch {
 		return undefined;
 	}
 	let content: string;
+	let st: fs.Stats;
 	try {
-		const st = fs.fstatSync(fd);
+		st = fs.fstatSync(fd);
 		if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) return undefined;
 		content = fs.readFileSync(fd, "utf8");
 	} catch {
@@ -192,12 +207,12 @@ function readCachedFile(file: FileMeta): ParsedFileUsage | undefined {
 	} finally {
 		fs.closeSync(fd);
 	}
-	const parsed = parseSessionJsonl(content, file.mtimeMs);
+	const parsed = parseSessionJsonl(content, st.mtimeMs);
 	if (!fileCache.has(file.path) && fileCache.size >= MAX_CACHE_ENTRIES) {
 		const oldest = fileCache.keys().next().value;
 		if (oldest !== undefined) fileCache.delete(oldest);
 	}
-	fileCache.set(file.path, { mtimeMs: file.mtimeMs, size: file.size, parsed });
+	fileCache.set(file.path, { mtimeMs: st.mtimeMs, size: st.size, parsed });
 	return parsed;
 }
 
@@ -208,37 +223,34 @@ export function readSessionTokenUsage(agentDir: string, now: Date = new Date()):
 	const windowStart = new Date(endMs - (HEATMAP_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
 	const windowEnd = new Date(endMs).toISOString().slice(0, 10);
 
-	const daily: Record<string, DailyTokenStats> = {};
-	const models: Record<string, MutableModel> = {};
+	const dailyMap = new Map<string, DailyTokenStats>();
+	const modelsMap = new Map<string, MutableModel>();
 	const totals = emptyTokenTotals();
 	for (const file of files) {
 		const parsed = readCachedFile(file);
 		if (!parsed) continue;
-		for (const [day, d] of Object.entries(parsed.daily)) {
+		for (const [day, d] of parsed.daily) {
 			if (day < windowStart || day > windowEnd) continue;
-			const agg = (Object.hasOwn(daily, day) ? daily[day] : undefined) ?? {
-				tokens: 0,
-				requests: 0,
-				costUsd: 0,
-			};
+			const agg = dailyMap.get(day) ?? { tokens: 0, requests: 0, costUsd: 0 };
 			agg.tokens += d.tokens;
 			agg.requests += d.requests;
 			agg.costUsd += d.costUsd;
-			daily[day] = agg;
+			dailyMap.set(day, agg);
 		}
-		for (const [key, m] of Object.entries(parsed.models)) {
-			const agg = Object.hasOwn(models, key) ? models[key] : undefined;
+		for (const [key, m] of parsed.models) {
+			const agg = modelsMap.get(key);
 			if (agg) {
 				addCounts(agg, m);
 				if (m.lastUsedAt > agg.lastUsedAt) agg.lastUsedAt = m.lastUsedAt;
 			} else {
-				models[key] = { ...m };
+				modelsMap.set(key, { ...m });
 			}
 		}
 		addCounts(totals, parsed.totals);
 	}
-	for (const d of Object.values(daily)) d.costUsd = roundUsd(d.costUsd);
-	const modelList: T.UsageModelItem[] = Object.entries(models)
+	const daily: Record<string, DailyTokenStats> = {};
+	for (const [day, d] of dailyMap) daily[day] = { ...d, costUsd: roundUsd(d.costUsd) };
+	const modelList: T.UsageModelItem[] = Array.from(modelsMap.entries())
 		.map(([key, m]) => ({ key, ...m, costUsd: roundUsd(m.costUsd) }))
 		.sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests || a.key.localeCompare(b.key))
 		.slice(0, MAX_MODELS);

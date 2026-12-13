@@ -229,26 +229,36 @@ it("blocks prototype pollution, invalid categories/keys/daily dates, and recover
 	expect(readUsageStats(statsFile)).toEqual(emptySnap);
 });
 
+async function tryFileLink(target: string, linkPath: string): Promise<boolean> {
+	try {
+		await symlink(target, linkPath);
+		return true;
+	} catch (e) {
+		if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw e;
+	}
+}
+
 it("blocks direct, parent, deep ancestor, and lockfile symlinks", async ({ onTestFinished }) => {
 	const { root, agentDir, router } = await makeCtx(onTestFinished);
 	const outside = join(root, "outside.json");
 	await writeFile(outside, "{}");
 	await mkdir(join(agentDir, "drone"), { recursive: true });
-
 	const statsFile = usageStatsPath(agentDir);
-	await symlink(outside, statsFile);
-	await expect(router.invoke("settings.getUsageStats", [])).rejects.toThrow(/symlink/i);
-	await expect(router.invoke("settings.recordUsageEvent", [{ category: "ui", key: "nav" }])).rejects.toThrow(
-		/symlink/i,
-	);
-	await rm(statsFile);
-
+	if (await tryFileLink(outside, statsFile)) {
+		await expect(router.invoke("settings.getUsageStats", [])).rejects.toThrow(/symlink/i);
+		await expect(
+			router.invoke("settings.recordUsageEvent", [{ category: "ui", key: "nav" }]),
+		).rejects.toThrow(/symlink/i);
+		await rm(statsFile);
+	}
 	const lockFile = `${statsFile}.lock`;
-	await symlink(outside, lockFile);
-	await expect(router.invoke("settings.recordUsageEvent", [{ category: "ui", key: "nav" }])).rejects.toThrow(
-		/symlink/i,
-	);
-	await rm(lockFile);
+	if (await tryFileLink(outside, lockFile)) {
+		await expect(
+			router.invoke("settings.recordUsageEvent", [{ category: "ui", key: "nav" }]),
+		).rejects.toThrow(/symlink/i);
+		await rm(lockFile);
+	}
 
 	const realParent = join(root, "real-parent");
 	await mkdir(join(realParent, "nested", "drone"), { recursive: true });
@@ -328,7 +338,7 @@ it("hydrates settings.listSkills with usageCount/lastUsedAt and degrades gracefu
 	const outside = join(root, "escape.json");
 	await writeFile(outside, "{}");
 	await rm(statsFile);
-	await symlink(outside, statsFile);
+	if (!(await tryFileLink(outside, statsFile))) await mkdir(statsFile);
 	const degraded = (await router.invoke("settings.listSkills", [])) as SkillCatalogEntry[];
 	expect(degraded.find((s) => s.id === "used-skill")).toMatchObject({ usageCount: 0, lastUsedAt: null });
 	if (process.platform !== "win32") await chmod(outside, 0o600);
@@ -338,18 +348,7 @@ it("generates promote across all 6 categories and retire_candidate for unused sk
 	onTestFinished,
 }) => {
 	const { agentDir, router } = await makeCtx(onTestFinished, {
-		skillNames: [
-			"hot-1",
-			"hot-2",
-			"hot-3",
-			"hot-4",
-			"idle-1",
-			"idle-2",
-			"idle-3",
-			"idle-4",
-			"idle-5",
-			"idle-6",
-		],
+		skillNames: [...[1, 2, 3, 4].map((i) => `hot-${i}`), ...[1, 2, 3, 4, 5, 6].map((i) => `idle-${i}`)],
 		mcpNames: ["biomcp", "unused-mcp"],
 		pluginNames: ["@gyoungwe/pi-research", "@gyoungwe/pi-unused"],
 	});

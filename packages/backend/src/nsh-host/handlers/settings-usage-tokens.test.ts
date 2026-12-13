@@ -180,7 +180,11 @@ it("uses mtime+size cache for fast repeat reads, skips symlinks safely, and caps
 		});
 
 	await writeFile(outside, `${lineFor("leaked-model", 999999)}\n`);
-	await symlink(outside, join(sessionsDir, "escape.jsonl"));
+	try {
+		await symlink(outside, join(sessionsDir, "escape.jsonl"));
+	} catch (error) {
+		if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+	}
 	const manyLines = Array.from({ length: 35 }, (_, i) => lineFor(`model-${i + 1}`, (i + 1) * 10)).join("\n");
 	const mainFile = join(sessionsDir, "many.jsonl");
 	await writeFile(mainFile, `${manyLines}\n`);
@@ -245,4 +249,70 @@ it("hydrates settings.updateSkill with usageCount/lastUsedAt and preserves count
 	const snap = readUsageStats(statsFile, 500, new Date(ts));
 	expect(snap.mcp.biomcp?.count).toBe(22);
 	expect(snap.daily["2026-12-13"]?.mcp).toBe(22);
+});
+
+it("handles __proto__ model keys, extreme timestamps, depth>4, symlinked dirs/ancestors, and FIFOs without hanging", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir } = await makeCtx(onTestFinished);
+	const now = new Date("2026-12-13T12:00:00.000Z");
+	const today = toUtcDateKey(now);
+	const sessionsDir = join(agentDir, "sessions");
+
+	// Depth 4 is scanned; depth 5 is ignored
+	const d4 = join(sessionsDir, "a", "b", "c", "d");
+	const d5 = join(d4, "e");
+	await mkdir(d5, { recursive: true });
+	const mkLine = (model: string, tokens: number, ts: unknown = now.toISOString()) =>
+		JSON.stringify({
+			type: "message",
+			timestamp: ts,
+			message: {
+				role: "assistant",
+				model,
+				usage: { input: tokens, output: 0, totalTokens: tokens, cost: { total: 0.05 } },
+			},
+		});
+	await writeFile(
+		join(d4, "ok.jsonl"),
+		[
+			mkLine("__proto__", 100),
+			mkLine("__proto__", 50),
+			mkLine("constructor", 200, "+010000-01-01T00:00:00.000Z"),
+			JSON.stringify({
+				type: "message",
+				timestamp: now.toISOString(),
+				message: { role: "assistant", model: "neg-model", usage: { input: -5, output: 0, cost: -1 } },
+			}),
+		].join("\n"),
+	);
+	await writeFile(join(d5, "too-deep.jsonl"), `${mkLine("deep-model", 9999)}\n`);
+
+	// Symlinked subdir inside sessions/ must be skipped
+	const extDir = join(root, "ext-sessions");
+	await mkdir(extDir, { recursive: true });
+	await writeFile(join(extDir, "secret.jsonl"), `${mkLine("escaped-dir-model", 8888)}\n`);
+	await symlink(
+		extDir,
+		join(sessionsDir, "linked-dir"),
+		process.platform === "win32" ? "junction" : undefined,
+	);
+
+	// FIFO inside sessions/ must never block
+	if (process.platform !== "win32") {
+		const { execFileSync } = await import("node:child_process");
+		execFileSync("mkfifo", [join(sessionsDir, "pipe.jsonl")]);
+	}
+
+	const res = readSessionTokenUsage(agentDir, now);
+	expect(res.models.find((m) => m.key === "__proto__")).toMatchObject({ totalTokens: 150, requests: 2 });
+	expect(res.models.find((m) => m.key === "constructor")).toMatchObject({ totalTokens: 200, requests: 1 });
+	expect(res.models.some((m) => m.key === "deep-model" || m.key === "escaped-dir-model")).toBe(false);
+	expect(res.models.some((m) => m.key === "neg-model")).toBe(false);
+	expect(res.daily[today]?.tokens).toBe(350);
+
+	// Symlinked ancestor above agentDir must be skipped
+	const linkedAgent = join(root, "linked-agent");
+	await symlink(agentDir, linkedAgent, process.platform === "win32" ? "junction" : undefined);
+	expect(readSessionTokenUsage(linkedAgent, now).totals.totalTokens).toBe(0);
 });
