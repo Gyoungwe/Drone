@@ -597,8 +597,9 @@ jobs:
     needs: [resolve, publish]
     if: needs.resolve.outputs.release == 'true' && needs.resolve.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
+    # GitHub Releases API requires contents: write to view/download draft releases.
     permissions:
-      contents: read
+      contents: write
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
       REPO: ${{ github.repository }}

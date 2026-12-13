@@ -196,3 +196,17 @@ test("release.yml build-windows resolves single NODE_BIN via node -p process.exe
 		'build-windows must resolve $NODE_BIN via (node -p "process.execPath").Trim()',
 	);
 });
+
+test("release.yml grants post-upload-verify contents: write for draft release downloads while keeping top-level contents: read", () => {
+	const { parsed } = readWorkflow("release.yml");
+	assert.equal(
+		parsed.permissions?.contents,
+		"read",
+		"release.yml top-level permissions.contents must remain read",
+	);
+	assert.equal(
+		parsed.jobs?.["post-upload-verify"]?.permissions?.contents,
+		"write",
+		"post-upload-verify must grant contents: write to download assets from a draft release",
+	);
+});
