@@ -137,7 +137,18 @@ export async function classifyTurnDetailed(
 ): Promise<TurnClassificationDetail | undefined> {
 	const message = buildTurnRoutingMessage(text, previousUserText);
 	if (!message) return undefined;
-	const answer = await jev.classify({ message }, TURN_QUESTION);
+	const question = jev.model.startsWith("laya-local/")
+		? {
+				...TURN_QUESTION,
+				criteria: {
+					...TURN_QUESTION.criteria,
+					"data-compute":
+						"Write Python or R code, run local software, execute bioinformatics tools such as Biopython, calculate sequence properties. 编写代码、运行软件、执行脚本或生信计算。",
+					"literature-web": "文献发现、联网搜索、检索综述与 DOI 引用核验。",
+				},
+			}
+		: TURN_QUESTION;
+	const answer = await jev.classify({ message }, question);
 	if (!answer) return undefined;
 	const belowThreshold = answer.confidence < threshold;
 	if (answer.choice === NO_DOMAIN) {

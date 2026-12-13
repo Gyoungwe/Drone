@@ -116,6 +116,7 @@ function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord)
 		childSessionId: run.sessionId,
 		botName: run.to,
 		lifecycleState: state,
+		...(handoff?.verdict ? { verdict: handoff.verdict } : {}),
 		...(run.outcome ? { outcome: run.outcome } : {}),
 		revision: run.revision,
 		resumable: active,

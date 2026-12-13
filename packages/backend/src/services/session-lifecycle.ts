@@ -75,7 +75,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 				cwd: canonical(info.cwd || ""),
 				name: info.name,
 				active: activeIds.has(info.id),
-				readOnly: isSubagentSessionPath(info.path) || undefined,
+				readOnly: this.registry.get(info.id)?.readOnly || isSubagentSessionPath(info.path) || undefined,
 				sessionKind: isSubagentSessionPath(info.path) ? "subagent" : "main",
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),

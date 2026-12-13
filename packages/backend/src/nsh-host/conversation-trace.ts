@@ -1,0 +1,288 @@
+import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
+import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
+import { sanitizeErrorMessage } from "./hardening";
+
+const clean = (text: string) =>
+	sanitizeErrorMessage(text)
+		.replace(/[\r\n\0]/g, " ")
+		.replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp)\/)[^\s]+/gi, "[本地路径]")
+		.slice(0, 160);
+export function recallSteps(recall: ContextRecall): Step[] {
+	const steps: Step[] = [];
+	const count = recall.durableCount + recall.observationCount;
+	if (count)
+		steps.push({
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: count,
+			sources: recall.memoryTitles.map((title) => ({ title: clean(title) })),
+		});
+	if (recall.knowledgeCount)
+		steps.push({
+			id: "knowledge",
+			kind: "knowledge",
+			label: "读取知识库",
+			status: "done",
+			sourceCount: recall.knowledgeCount,
+			sources: recall.knowledgeItems.map(({ title, path }) => ({
+				title: clean(title),
+				...(!/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) && clean(path) === path ? { path } : {}),
+			})),
+		});
+	return steps;
+}
+const actions = new Map([
+	["tool_search", "查找工具"],
+	["capability_load", "展开能力"],
+	["codemode", "执行代码"],
+	["memory_save", "保存记忆"],
+	["ask_user", "询问用户"],
+	["bot_roster", "查看助手"],
+	["subagent_status", "查看子任务"],
+]);
+function sourceStep(id: string, name: string, value: unknown): Step | undefined {
+	if (!value || typeof value !== "object") return;
+	const data = value as Record<string, unknown>;
+	if (name === "memory_save") {
+		const entry = data.entry as { name?: unknown } | undefined;
+		const scope = data.layer;
+		if (
+			data.action === "read" &&
+			typeof entry?.name === "string" &&
+			(scope === "global" || scope === "project")
+		)
+			return {
+				id,
+				kind: "memory",
+				status: "done",
+				label: "召回记忆",
+				sourceCount: 1,
+				sources: [{ title: clean(entry.name), scope }],
+			};
+		if (data.action === "save" && typeof data.name === "string" && data.file)
+			return { id, kind: "memory", status: "done", label: `已记住：${clean(data.name)}` };
+	}
+	const path = data.path;
+	if (
+		name === "research_read_knowledge" &&
+		data.hash &&
+		!data.missing &&
+		typeof path === "string" &&
+		/\.md$/iu.test(path) &&
+		!/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) &&
+		clean(path) === path
+	) {
+		const title =
+			(typeof data.title === "string" && clean(data.title)) || path.split("/").pop()?.slice(0, -3) || "笔记";
+		return {
+			id,
+			kind: "knowledge",
+			status: "done",
+			label: "读取知识库",
+			sourceCount: 1,
+			sources: [{ title, path }],
+		};
+	}
+}
+function replayDetails(tool: { name: string; details?: unknown; output: string }) {
+	if (tool.details !== undefined) return tool.details;
+	if (!["memory_save", "research_read_knowledge"].includes(tool.name) || tool.output.length > 65536) return;
+	try {
+		return JSON.parse(tool.output) as unknown;
+	} catch {
+		return undefined;
+	}
+}
+
+export function capabilityStep(entry: unknown): Step | undefined {
+	if (
+		!entry ||
+		typeof entry !== "object" ||
+		!("customType" in entry) ||
+		entry.customType !== "drone:capability/loaded/v1" ||
+		!("data" in entry) ||
+		!entry.data ||
+		typeof entry.data !== "object"
+	)
+		return;
+	const { v, turnId, kind, name, source, count, status } = entry.data as Record<string, unknown>;
+	const valid = (value: unknown): value is string =>
+		typeof value === "string" && /^[\p{L}\p{N}_.@-]{1,80}$/u.test(value) && clean(value) === value;
+	if (
+		v !== 1 ||
+		!valid(turnId) ||
+		!valid(name) ||
+		!valid(source) ||
+		!valid(kind) ||
+		!["skill", "connector", "extension-tool", "mcp"].includes(kind) ||
+		typeof count !== "number" ||
+		!Number.isSafeInteger(count) ||
+		count < 1 ||
+		(status !== "running" && status !== "done" && status !== "error")
+	)
+		return;
+	return {
+		id: ["cap", turnId, kind, source, name].join(":"),
+		kind: "tool",
+		label: name,
+		status,
+		capability: { kind, name, source, count },
+	};
+}
+
+export function toolStep(id: string, name: string, status: Step["status"], details?: unknown): Step {
+	const source = status === "done" && sourceStep(id, name, details);
+	if (source) return source;
+	const kind = /memory|recall/.test(name)
+		? "memory"
+		: /knowledge|vault/.test(name)
+			? "knowledge"
+			: /subagent|delegate/.test(name)
+				? "jev"
+				: "tool";
+	const label =
+		kind === "memory"
+			? "查询记忆"
+			: kind === "knowledge"
+				? "查询知识库"
+				: kind === "jev"
+					? "任务分配"
+					: /read/.test(name)
+						? "读取文件"
+						: /search|grep|find/.test(name)
+							? "检索资料"
+							: /write|edit/.test(name)
+								? "更新文件"
+								: /bash|exec/.test(name)
+									? "执行分析"
+									: "调用研究工具";
+	return {
+		id,
+		kind,
+		label: actions.get(name) ?? label,
+		status,
+		...(status === "error" ? { detail: `${label}失败，请检查输入和访问权限。` } : {}),
+	};
+}
+export function childSnapshot(id: string, bot: string, state: string, summary = ""): Child {
+	const status = ["failed", "error", "cancelled", "aborted", "stopped_without_report"].includes(state)
+		? "failed"
+		: ["blocked", "needs_reply", "waiting_approval"].includes(state)
+			? "blocked"
+			: ["completed", "done"].includes(state)
+				? "completed"
+				: "running";
+	return {
+		childSessionId: id,
+		botId: bot,
+		title: "子助手",
+		status,
+		summary: clean(summary),
+		stepCount: 0,
+		childMessages: [],
+	};
+}
+export function panelSnapshot(run: SubagentPanelRun) {
+	if (run.childSessionId)
+		return {
+			...childSnapshot(run.childSessionId, run.agent, run.status, run.content),
+			task: clean(run.task),
+		};
+}
+export const modelError: Step = {
+	id: "reply",
+	kind: "tool",
+	label: "回复失败",
+	status: "error",
+	detail: "模型未能完成回复，请检查模型连接和可用额度。",
+};
+export function routing(route: RouteHint): Step {
+	return { id: "route", kind: "jev", label: "任务分配", status: "done", domains: route.domains };
+}
+
+// Replay only display-safe metadata. Never forward reasoning, arguments, tool
+// output, private session files, raw error messages or supervisor requests.
+function appendHandoffs(
+	rows: ChatMessage[],
+	message: Extract<SessionMessage, { role: "subagent" }>,
+	id: string,
+	createdAt: number,
+) {
+	for (const run of message.runs) {
+		const child = run.childSessionId || run.panel?.childSessionId || run.sessionId;
+		if (!child) continue;
+		const snapshot = {
+			...childSnapshot(
+				child,
+				run.botName || run.agent,
+				run.lifecycleState || run.status,
+				run.summary || run.panel?.content,
+			),
+			stepCount: run.stepCount ?? 0,
+			durationMs: run.durationMs,
+		};
+		snapshot.task = clean(run.task ?? "");
+		snapshot.verdict = run.verdict;
+		snapshot.revision = run.revision;
+		snapshot.artifactCount = run.artifacts?.length ?? run.artifactPaths?.length;
+		snapshot.checkCount = run.checksRun?.length;
+		snapshot.failedChecks = run.checksRun?.filter((check) => check.status === "failed").length;
+		const last = rows.find((row) => row.subagentHandoff?.childSessionId === child);
+		if (last) last.subagentHandoff = snapshot;
+		else
+			rows.push({
+				id: `${id}-${child}`,
+				role: "assistant",
+				content: "",
+				createdAt,
+				subagentHandoff: snapshot,
+			});
+	}
+}
+
+export function mapSessionMessages(raw: SessionMessage[]) {
+	const rows: ChatMessage[] = [];
+	let pending: Step[] = [];
+	for (const [index, m] of raw.entries()) {
+		const createdAt = m.timestamp ?? 0;
+		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
+		if (m.role === "user") {
+			rows.push({ id, role: "user", content: m.text, createdAt });
+			continue;
+		}
+		if (m.role === "subagent") {
+			appendHandoffs(rows, m, id, createdAt);
+			continue;
+		}
+		if (m.role !== "assistant") continue;
+		if (m.route) pending.push(routing(m.route));
+		if (m.contextRecall) pending.push(...recallSteps(m.contextRecall));
+		if (m.thinking) pending.push({ id: `${id}-thinking`, kind: "thinking", label: "思考", status: "done" });
+		for (const tool of m.tools ?? [])
+			pending.push({
+				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done", replayDetails(tool)),
+				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
+			});
+		if (m.stopReason === "error") pending.push(modelError);
+		if (!m.text.trim() && !pending.some((s) => s.status === "error")) continue;
+		rows.push({
+			id,
+			role: "assistant",
+			content: m.text,
+			createdAt,
+			...(pending.length ? { processSteps: pending } : {}),
+		});
+		pending = [];
+	}
+	if (pending.length && rows.length)
+		rows.push({
+			id: `pending-${rows.length}`,
+			role: "assistant",
+			createdAt: raw.at(-1)?.timestamp ?? 0,
+			content: "",
+			processSteps: pending,
+		});
+	return rows;
+}

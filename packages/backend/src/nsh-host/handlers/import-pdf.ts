@@ -60,6 +60,60 @@ async function readPdf(path: string, consumed: number) {
 	}
 }
 
+export async function previewPage(ctx: NshHostContext, record: LiteratureRecord, number: unknown) {
+	if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1) invalid();
+	const path = record.previewPath;
+	if (record.previewKind !== "pdf" || !isAbsolute(path) || (await realpath(path)) !== path) invalid();
+	const data = await readPdf(await publicPath(ctx, path), 0);
+	if (createHash("sha256").update(data).digest("hex") !== record.id) invalid();
+	const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const task = pdf.getDocument({ data: new Uint8Array(data), verbosity: 0, useSystemFonts: false });
+	try {
+		const doc = await task.promise;
+		if (number > doc.numPages) invalid();
+		const page = await doc.getPage(number);
+		const size = page.getViewport({ scale: 1 });
+		const viewport = page.getViewport({ scale: 2000 / Math.max(size.width, size.height) });
+		const factory = doc.canvasFactory as {
+			create(width: number, height: number): { canvas: { toDataURL(type: string, quality: number): string } };
+		};
+		const { canvas } = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+		await page.render({ canvas, viewport }).promise;
+		const image = canvas.toDataURL("image/jpeg", 0.9);
+		const spans = (await page.getTextContent()).items.flatMap((item) => {
+			if (!("str" in item) || !item.str.trim()) return [];
+			const matrix = pdf.Util.transform(viewport.transform, item.transform);
+			const height = Math.hypot(matrix[2], matrix[3]);
+			const left = (100 * matrix[4]) / viewport.width;
+			const top = (100 * (matrix[5] - height * 0.85)) / viewport.height;
+			const text = item.str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+			const width = item.width / size.width;
+			return [
+				`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${text}</span>`,
+			];
+		});
+		const html = `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>
+body{position:relative;margin:0;overflow-x:hidden}img{width:100%;display:block;user-select:none;-webkit-user-select:none}
+span{position:absolute;color:transparent;white-space:pre;line-height:1;transform-origin:left top}span::selection{background:#a9caff80}
+</style><img src="${image}">${spans.join("")}
+<script>
+function align(){
+const width=document.body.clientWidth;
+const spans=Array.from(document.querySelectorAll("span"));
+const scales=spans.map(span=>width*Number(span.dataset.width)/span.offsetWidth);
+spans.forEach((span,index)=>{if(Number.isFinite(scales[index])&&scales[index]>0)span.style.transform="scaleX("+scales[index]+")"});
+}
+window.onresize=align;align();
+document.onmouseup=()=>{const text=String(getSelection()).trim();if(text)window.nsh.postMessage(text.slice(0,4000))}
+</script>`;
+		if (Buffer.byteLength(html) > 5000000) invalid();
+		return { html, pages: doc.numPages };
+	} finally {
+		await task.destroy();
+	}
+}
+
 async function parse(path: string, data: Buffer, id: string): Promise<LiteratureRecord> {
 	const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
 	const task = pdf.getDocument({ data: new Uint8Array(data), verbosity: 0, useSystemFonts: false });

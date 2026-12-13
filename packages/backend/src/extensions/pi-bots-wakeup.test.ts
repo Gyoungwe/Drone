@@ -120,6 +120,7 @@ it("projects settled v2 receipts and wakes the owning parent once per revision",
 		expect.objectContaining({
 			type: "subagent_lifecycle",
 			lifecycleState: "completed",
+			verdict: "pass",
 			revision: 4,
 			resumable: false,
 			artifacts: [{ path: "results/report.md", kind: "report" }],

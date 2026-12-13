@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { createBackend } from "../create-backend";
 import { startNshHostDaemon } from "./daemon";
+import { createProjectOps } from "./handlers/projects";
 import { createNshRouter } from "./router";
 import type { NshHostContext } from "./types";
 
@@ -24,8 +25,10 @@ afterAll(async () => {
 });
 
 const methods = {
-	sessions: "list get create send abort respondAsk archive contextUsage getChild sendToChild",
-	workspace: "listFiles readFile writeFile diff",
+	sessions:
+		"list get create send abort respondAsk archive contextUsage getChild sendToChild reselectWorkspace",
+	workspace:
+		"listFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	knowledge: "tree read search applyPatch createNote listVaults bindVault runTidy",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
@@ -51,6 +54,217 @@ async function workspace() {
 	onTestFinished(() => rm(cwd, { recursive: true, force: true }));
 	return { ctx, cwd, router: createNshRouter(ctx) };
 }
+it("rejects a missing private project folder before checking directory availability", async () => {
+	const { ctx } = await workspace();
+	const missing = join(ctx.agentDir, "not-created");
+	const pickFolder = createProjectOps(ctx, async () => missing)["workspace.pickProjectFolder"];
+	if (!pickFolder) throw Error("Missing project picker");
+	await expect(pickFolder()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+});
+it("accepts only a chosen public project folder and grants access after saving", async () => {
+	const { ctx, cwd } = await workspace();
+	const path = join(await realpath(cwd), "study");
+	await mkdir(path);
+	ctx.workspaceRoots.clear();
+	let choice: string | null = null;
+	const routes = createProjectOps(ctx, async () => choice);
+	const pickFolder = routes["workspace.pickProjectFolder"];
+	if (!pickFolder || !routes["ops.createProject"]) throw Error("Missing project handlers");
+	expect(await pickFolder()).toBeNull();
+	choice = ctx.agentDir;
+	await expect(pickFolder()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	choice = path;
+	expect(await pickFolder()).toBe(path);
+	expect(ctx.workspaceRoots.size).toBe(0);
+	await routes["ops.createProject"]({ name: "Study", cwd: path });
+	expect(ctx.workspaceRoots.has(path)).toBe(true);
+});
+it("routes a child follow-up only to a writable child of the requested parent", async () => {
+	const { ctx, cwd } = await workspace();
+	const child = { sessionId: "child", parentSessionId: "parent", cwd, readOnly: false };
+	const owner = { sessionId: "parent", cwd, readOnly: false };
+	const sendSubagentMessage = vi.fn(async () => ({ assistantMessageId: "reply" }));
+	const sessions = {
+		listSubagentSessions: async () => [child],
+		listAllSessions: async () => [owner],
+		listActiveSessionRuntime: () => [],
+		sendSubagentMessage,
+	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
+	const router = createNshRouter({ ...ctx, backend: { sessions } });
+	const send = (parent: string) => router.invoke("sessions.sendToChild", ["child", "核验", parent]);
+	await expect(send("other")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	await send("parent");
+	expect(sendSubagentMessage).toHaveBeenCalledWith("child", "parent", "核验", "followUp");
+	owner.readOnly = true;
+	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	owner.readOnly = false;
+	child.readOnly = true;
+	await expect(send("parent")).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	expect(sendSubagentMessage).toHaveBeenCalledTimes(1);
+});
+it("blocks child follow-ups when parent is archived, turns read-only mid-flight, or child workspace is unauthorized", async () => {
+	const { ctx, cwd } = await workspace();
+	const outside = await mkdtemp(join(tmpdir(), "rpc-outside-"));
+	onTestFinished(() => rm(outside, { recursive: true, force: true }));
+	const child = { sessionId: "child", parentSessionId: "parent", cwd, readOnly: false };
+	const owner: { sessionId: string; cwd: string; readOnly: boolean; archived?: boolean } = {
+		sessionId: "parent",
+		cwd,
+		readOnly: false,
+	};
+	let archivedIds: string[] = [];
+	let listCalls = 0;
+	let flipParentReadOnlyOnSecondList = false;
+	const sendSubagentMessage = vi.fn(async () => ({ assistantMessageId: "reply" }));
+	const sessions = {
+		listSubagentSessions: async () => [child],
+		listAllSessions: async () => {
+			listCalls += 1;
+			if (flipParentReadOnlyOnSecondList && listCalls >= 2) {
+				return [{ ...owner, readOnly: true }];
+			}
+			return [{ ...owner }];
+		},
+		listArchivedSessionIds: async () => archivedIds,
+		listActiveSessionRuntime: () => [],
+		sendSubagentMessage,
+	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
+	const router = createNshRouter({ ...ctx, backend: { sessions } });
+	const send = () => router.invoke("sessions.sendToChild", ["child", "核验", "parent"]);
+
+	// 1. Parent marked archived via meta or archive list
+	owner.archived = true;
+	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	owner.archived = false;
+	archivedIds = ["parent"];
+	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	archivedIds = [];
+
+	// 2. Unauthorized cross-workspace child
+	child.cwd = outside;
+	await expect(send()).rejects.toMatchObject({ code: "WORKSPACE_UNAVAILABLE" });
+	child.cwd = cwd;
+
+	// 3. TOCTOU race: parent becomes read-only after initial check
+	listCalls = 0;
+	flipParentReadOnlyOnSecondList = true;
+	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
+	expect(sendSubagentMessage).not.toHaveBeenCalled();
+});
+it("keeps a proposal pending when its saved body differs", async () => {
+	const { ctx, cwd } = await workspace();
+	const ref = { kind: "file", layer: "project", file: "note.md" };
+	const resolveDecisionOutcome = vi.fn();
+	const backend = Object.assign({}, ctx.backend, {
+		memory: {
+			create: async () => ({ ref }),
+			entries: async () => ({ project: [{ ref, layer: "project", title: "Note", body: "stale" }] }),
+		},
+		decisionFeedback: {
+			listPendingMemoryProposals: () => [
+				{ traceId: "note", cwd, suggestedTitle: "Note", suggestedContent: "expected" },
+			],
+			resolveDecisionOutcome,
+		},
+	});
+	const router = createNshRouter({ ...ctx, backend });
+	await expect(router.invoke("memory.resolveProposal", ["note", "accept_project"])).rejects.toThrow(
+		"Memory write verification failed",
+	);
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+});
+async function memoryVerificationFixture() {
+	const { ctx, cwd } = await workspace();
+	const stored = new Map<
+		string,
+		{
+			ref: { kind: "file"; layer: "project" | "global"; file: string };
+			layer: "project" | "global";
+			title: string;
+			body: string;
+		}
+	>();
+	let seq = 0;
+	let corruptNextProject = true;
+	const corruptGlobal = true;
+	const resolveDecisionOutcome = vi.fn();
+	const deleteSpy = vi.fn(async (_cwd: string, ref: { layer: string; file: string }) => {
+		stored.delete(`${ref.layer}:${ref.file}`);
+		return { removed: true };
+	});
+	const backend = Object.assign({}, ctx.backend, {
+		memory: {
+			create: async (_cwd: string, input: { layer: "project" | "global"; title: string; body: string }) => {
+				seq += 1;
+				const ref = { kind: "file" as const, layer: input.layer, file: `note-${seq}.md` };
+				const body =
+					input.layer === "project" && corruptNextProject
+						? "partial"
+						: input.layer === "global" && corruptGlobal
+							? "stale-global"
+							: input.body.replaceAll(/\r\n?/g, "\n").trim().normalize("NFC");
+				if (input.layer === "project") corruptNextProject = false;
+				stored.set(`${input.layer}:${ref.file}`, {
+					ref,
+					layer: input.layer,
+					title: input.title.replaceAll(/\s+/g, " ").trim().normalize("NFC"),
+					body,
+				});
+				return { ref };
+			},
+			delete: deleteSpy,
+			entries: async () => ({
+				project: [...stored.values()].filter((e) => e.layer === "project"),
+				global: [...stored.values()].filter((e) => e.layer === "global"),
+			}),
+		},
+		decisionFeedback: {
+			listPendingMemoryProposals: () => [
+				{
+					traceId: "p1",
+					cwd,
+					suggestedTitle: "Cafe\u0301  Note",
+					suggestedContent: "  line 1\r\nline 2\n  ",
+				},
+			],
+			resolveDecisionOutcome,
+		},
+	});
+	const router = createNshRouter({ ...ctx, backend });
+	return { router, stored, deleteSpy, resolveDecisionOutcome };
+}
+
+it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
+	const { router, stored, deleteSpy, resolveDecisionOutcome } = await memoryVerificationFixture();
+
+	// Invalid action never defaults to global
+	await expect(router.invoke("memory.resolveProposal", ["p1", "accept"])).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+
+	// Global scope also verifies and rolls back on mismatch
+	await expect(router.invoke("memory.resolveProposal", ["p1", "accept_global"])).rejects.toThrow(
+		"Memory write verification failed",
+	);
+	expect(deleteSpy).toHaveBeenCalledTimes(1);
+	expect(stored.size).toBe(0);
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+
+	// Project partial write fails, rolls back, and retry succeeds without duplicate despite CRLF/trim/Unicode normalization
+	await expect(router.invoke("memory.resolveProposal", ["p1", "accept_project"])).rejects.toThrow(
+		"Memory write verification failed",
+	);
+	expect(deleteSpy).toHaveBeenCalledTimes(2);
+	expect(stored.size).toBe(0);
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+
+	const saved = await router.invoke("memory.resolveProposal", ["p1", "accept_project"]);
+	expect(saved).toMatchObject({ scope: "project", title: "Caf\u00e9 Note", content: "line 1\nline 2" });
+	expect(stored.size).toBe(1);
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "p1", {
+		userAction: "accepted",
+	});
+});
 it("whitelists all contract names and aliases", async () => {
 	const { router } = await workspace();
 	const names = Object.entries(methods).flatMap(([domain, entries]) =>

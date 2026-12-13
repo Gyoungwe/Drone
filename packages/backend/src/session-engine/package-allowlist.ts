@@ -167,13 +167,27 @@ function discoveredHostPackageRoots(cwd: string, agentDir: string): string[] {
  * User or project copies of host packages (`@gyoungwe/*`, built-in names), configured in settings or
  * dropped into an auto-discovered `extensions/` folder: the App's bundled version wins.
  */
-function shadowedHostPackageRoots(cwd: string, agentDir: string, settings: SettingsManager): string[] {
+function shadowedHostPackageRoots(
+	cwd: string,
+	agentDir: string,
+	settings: SettingsManager,
+	optionalRoot?: string,
+): string[] {
 	const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings });
 	const configured = manager.listConfiguredPackages().flatMap((pkg) => {
 		const root = pkg.installedPath ?? manager.getInstalledPath(pkg.source, pkg.scope);
 		if (!root) return [];
 		const manifest = manifestOf(root);
 		const name = typeof manifest?.name === "string" ? manifest.name : npmPackageName(pkg.source);
+		if (
+			optionalRoot &&
+			root === optionalRoot &&
+			pkg.scope === "user" &&
+			pkg.source === "npm:@gyoungwe/pi-fastbrain" &&
+			manifest?.name === "@gyoungwe/pi-fastbrain" &&
+			realpathSync(root) === join(realpathSync(agentDir), "npm/node_modules/@gyoungwe/pi-fastbrain")
+		)
+			return [];
 		return isHostPackage(root, name, manifest) ? [root] : [];
 	});
 	return [...configured, ...discoveredHostPackageRoots(cwd, agentDir)];
@@ -191,7 +205,19 @@ export function bundledWinsOptions(
 ): Required<PackageLoaderBase> & { skillsOverride: SkillsOverride } {
 	const { cwd, agentDir, settingsManager } = scope;
 	const bundledSkillDirs = bundled.skillDirs;
-	const shadowed = () => shadowedHostPackageRoots(cwd, agentDir, settingsManager);
+	const classifier = join(agentDir, "npm/node_modules/@gyoungwe/pi-fastbrain");
+	const hasBundled = bundled.roots.some((root) => manifestOf(root)?.name === "@gyoungwe/pi-fastbrain");
+	const shadowed = (path?: string) => {
+		const optionalRoot =
+			path &&
+			!hasBundled &&
+			insidePath(classifier, path) &&
+			existsSync(path) &&
+			insidePath(realOrSelf(classifier), realpathSync(path))
+				? classifier
+				: undefined;
+		return shadowedHostPackageRoots(cwd, agentDir, settingsManager, optionalRoot);
+	};
 	const inside = (roots: readonly string[], path: string | undefined) =>
 		path !== undefined && roots.some((root) => insidePath(root, path));
 	const autoDirs = autoExtensionDirs(cwd, agentDir);
@@ -202,11 +228,13 @@ export function bundledWinsOptions(
 	const { extensionFactoryForPath: factory, extensionsOverride: override } = base;
 	return {
 		extensionFactoryForPath: async (path) =>
-			blocked(shadowed(), path) ? BLOCKED_EXTENSION : factory?.(path),
+			blocked(shadowed(path), path) ? BLOCKED_EXTENSION : factory?.(path),
 		extensionsOverride: (result) => {
 			const next = override ? override(result) : result;
-			const roots = shadowed();
-			return { ...next, extensions: next.extensions.filter((extension) => !blocked(roots, extension.path)) };
+			return {
+				...next,
+				extensions: next.extensions.filter((extension) => !blocked(shadowed(extension.path), extension.path)),
+			};
 		},
 		skillsOverride: (result) => {
 			const roots = shadowed();

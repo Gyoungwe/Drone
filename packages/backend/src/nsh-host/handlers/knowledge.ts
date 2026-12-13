@@ -99,7 +99,7 @@ function vaultAccess(ctx: NshHostContext) {
 		`vaults-${createHash("sha256").update(ctx.defaultCwd).digest("hex")}`,
 		() => [],
 	);
-	async function listVaults() {
+	async function listVaults(savedOnly = false) {
 		const rows = await vaults.read();
 		if (rows.length) {
 			for (const row of rows) {
@@ -111,6 +111,7 @@ function vaultAccess(ctx: NshHostContext) {
 			if (current) await ctx.activateVault?.(current.path);
 			return rows;
 		}
+		if (savedOnly) return [];
 		const binding = await ctx.backend.knowledgeRead?.query("binding", {}, ctx.defaultCwd);
 		if (!binding || typeof binding !== "object" || !("vault" in binding) || typeof binding.vault !== "string")
 			return [];
@@ -138,6 +139,10 @@ function vaultAccess(ctx: NshHostContext) {
 	return { vaults, activeVault, listVaults, resolveNotePath };
 }
 type Access = ReturnType<typeof vaultAccess>;
+export async function restoreVault(ctx: NshHostContext) {
+	await vaultAccess(ctx).listVaults(true);
+}
+
 export function createKnowledgeHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	const access = vaultAccess(ctx);
 	return { ...readNotes(access), ...writeNotes(access), ...vaultActions(ctx, access), ...tidy(ctx, access) };

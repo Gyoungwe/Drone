@@ -50,20 +50,21 @@ it("projects pi-core entries through NSH, verifies both layers and closes accept
 			workspaceRoots: [cwd],
 		});
 		for (const layer of ["project", "global"]) {
-			const content = `Read back ${layer}`;
+			const content = `  Read back ${layer}\r\nsecond line  \n`;
 			appendEntry("pi-core.memory-proposal.v1", {
 				v: 1,
 				traceId: layer,
-				suggestedTitle: "Format",
+				suggestedTitle: "Format  Note",
 				suggestedContent: content,
 			});
 			expect(await rpc["memory.listProposals"]()).toHaveLength(1);
 			const saved = await rpc["memory.resolveProposal"](layer, `accept_${layer}`);
-			expect(saved.content).toBe(content);
+			expect(saved.title).toBe("Format Note");
+			expect(saved.content).toBe(`Read back ${layer}\nsecond line`);
 			expect(await rpc["memory.listProposals"]()).toEqual([]);
 			const file = saved.id.split(":")[2];
 			const dir = layer === "project" ? join(cwd, ".pi") : agentDir;
-			expect(readFileSync(join(dir, "pi-core", "memory", file), "utf8")).toContain(content);
+			expect(readFileSync(join(dir, "pi-core", "memory", file), "utf8")).toContain(content.trim());
 			await rpc["memory.upsert"]({ ...saved, content: "Edited" });
 			expect((await rpc["memory.list"](layer))[0].content).toBe("Edited");
 			await rpc["memory.remove"](saved.id);

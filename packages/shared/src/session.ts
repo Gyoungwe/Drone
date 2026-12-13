@@ -6,7 +6,7 @@ import type { PendingQueueItem } from "./pending-queue";
 import type { ProgressDisplay } from "./progress-display";
 import type { RouteHint } from "./route-hint";
 import type { SkillInvocationDisplay } from "./skill-invocation";
-import type { SubagentPanelRun, SubagentRunData } from "./subagent";
+import type { SubagentPanelRun, SubagentRunData, SubagentRunVerdict } from "./subagent";
 import type { TaskView } from "./task-workbench";
 import type { ReportedUsage } from "./usage-display";
 
@@ -309,6 +309,7 @@ export interface SubagentRunEvent {
 /** Versioned pi-bots lifecycle projection for a resumable child session. */
 export interface SubagentLifecycleEvent {
 	type: "subagent_lifecycle";
+	verdict?: SubagentRunVerdict;
 	runId: string;
 	dispatchId: string;
 	parentSessionId: string;

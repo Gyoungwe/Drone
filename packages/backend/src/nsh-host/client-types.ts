@@ -5,6 +5,7 @@ export type MobileAccessMode = "readonly" | "collaborate";
 export type PermissionDecision = "deny" | "once" | "session" | "always";
 
 export interface SessionSummary {
+	thinkingLevel?: string;
 	id: string;
 	title: string;
 	cwd: string;
@@ -16,6 +17,11 @@ export interface SessionSummary {
 }
 
 export interface ProcessTraceStep {
+	readonly capability?: { kind: string; name: string; source: string; count: number };
+	readonly domains?: readonly string[];
+	readonly id?: string;
+	readonly sourceCount?: number;
+	readonly sources?: readonly { title: string; path?: string; scope?: "project" | "global" }[];
 	readonly kind: "jev" | "thinking" | "tool" | "memory" | "knowledge";
 	readonly label: string;
 	readonly detail?: string;
@@ -24,6 +30,13 @@ export interface ProcessTraceStep {
 }
 
 export interface SubagentHandoffSnapshot {
+	task?: string;
+	verdict?: string;
+	revision?: number;
+	readOnly?: boolean;
+	artifactCount?: number;
+	checkCount?: number;
+	failedChecks?: number;
 	readonly childSessionId: string;
 	readonly botId: InsectId;
 	readonly title: string;
@@ -88,6 +101,8 @@ export interface PermissionRequest {
 	subject: string;
 	risk: "low" | "medium" | "high";
 	sessionOnly?: boolean;
+	explicit?: boolean;
+	sessionScope?: "ssh-host-routine";
 	notes?: string;
 }
 
@@ -96,6 +111,8 @@ export interface SessionDetail {
 	messages: readonly ChatMessage[];
 	context: ContextUsageSnapshot;
 	pendingAsk?: AskRequest;
+	pendingAsks?: AskRequest[];
+	pendingPermissions?: PermissionRequest[];
 	pendingPermission?: PermissionRequest;
 }
 

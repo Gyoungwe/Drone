@@ -11,6 +11,7 @@ import { readBundledExtensions } from "../extensions/bundled";
 import { mcpSettings } from "../session-engine/mcp-settings";
 import { extensionFilter } from "./extension-state";
 import * as native from "./handlers/native-auth";
+import { pdf } from "./pdf-fixture";
 import { createNshRouter } from "./router";
 
 const home = await vi.hoisted(async () => {
@@ -36,20 +37,6 @@ afterAll(async () => {
 	await rm(home, { recursive: true, force: true });
 });
 
-function pdf() {
-	let data = "%PDF-1.4\n";
-	const offsets = [];
-	for (const obj of [
-		"<</Type/Catalog/Pages 2 0 R>>",
-		"<</Type/Pages/Kids [3 0 R]/Count 1>>",
-		"<</Type/Page/Parent 2 0 R/MediaBox [0 0 400 600]/Resources <<>>>>",
-		"<</Title (Sample Research Article)/Author (Sample Author)>>",
-	]) {
-		offsets.push(data.length);
-		data += `${offsets.length} 0 obj\n${obj}\nendobj\n`;
-	}
-	return `${data}xref\n0 5\n0000000000 65535 f \n${offsets.map((x) => `${String(x).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<</Size 5/Root 1 0 R/Info 4 0 R>>\nstartxref\n${data.length}\n%%EOF\n`;
-}
 it("imports PDF metadata once by content and rejects aliases and private files", async () => {
 	const { invoke } = createNshRouter({ ...ctx, backend: {} });
 	const folder = await mkdtemp(join(home, "Downloads-"));
@@ -58,6 +45,12 @@ it("imports PDF metadata once by content and rejects aliases and private files",
 	await writeFile(join(folder, "copy.pdf"), pdf());
 	await symlink(file, join(folder, "alias.pdf"));
 	const rows = await invoke("literature.importPaths", [{ paths: [folder, file], category: "sample" }]);
+	const [record] = rows as { id: string }[];
+	if (!record) throw Error("Missing imported PDF");
+	const { id } = record;
+	const page = await invoke("literature.previewUrl", [id, 1]);
+	expect(page).toMatchObject({ pages: 1, html: expect.stringContaining("data:image/jpeg;base64,") });
+	await expect(invoke("literature.previewUrl", [id, 2])).rejects.toThrow();
 	expect(rows).toMatchObject([
 		{
 			title: "Sample Research Article",
@@ -68,6 +61,9 @@ it("imports PDF metadata once by content and rejects aliases and private files",
 	]);
 	await invoke("literature.importPaths", [{ paths: [file] }]);
 	expect(await invoke("literature.list", [])).toHaveLength(1);
+	expect(page).toMatchObject({ html: expect.stringContaining("default-src 'none'") });
+	for (const path of [file, join(folder, "copy.pdf")]) await writeFile(path, pdf() + "\n%changed");
+	await expect(invoke("literature.previewUrl", [id, 1])).rejects.toThrow();
 	for (const path of ["x.pdf", agentDir, join(folder, "alias.pdf")])
 		await expect(invoke("literature.importPaths", [{ paths: [path] }])).rejects.toThrow();
 });

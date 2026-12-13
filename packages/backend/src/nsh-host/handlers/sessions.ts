@@ -1,8 +1,8 @@
-import type { ContextUsageInfo, SessionMessage, SessionMeta } from "@drone/shared";
+import type { ContextUsageInfo, SessionMeta } from "@drone/shared";
 import { newPromptIds } from "@drone/shared";
+import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
 import {
-	type ChatMessage,
 	type ContextUsageSnapshot,
 	type InsectId,
 	type NshHostContext,
@@ -13,8 +13,8 @@ import {
 	type SubagentHandoffSnapshot,
 } from "../types";
 import { sessionModel } from "./bot-models";
+import { conversationFiles, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
-
 import { workspacePath } from "./workspace";
 
 // UI2 composers send insect IDs. The Pi roster and /bot use role IDs.
@@ -26,14 +26,13 @@ const assistantIds = new Map([
 	["ant", "knowledge"],
 ]);
 
-function mapSessionMessage(message: SessionMessage, index: number): ChatMessage {
-	const role = message.role === "user" || message.role === "assistant" ? message.role : "system";
-	return {
-		id: "entryId" in message && message.entryId ? message.entryId : `msg_${index}_${message.timestamp ?? 0}`,
-		role,
-		content: "text" in message ? message.text : "",
-		createdAt: typeof message.timestamp === "number" ? message.timestamp : Date.now(),
-	};
+function validateLevel(level: unknown): asserts level is string | undefined {
+	if (
+		level !== undefined &&
+		(typeof level !== "string" ||
+			!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(level))
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid thinking level");
 }
 
 function mapSessionMeta(
@@ -45,7 +44,8 @@ function mapSessionMeta(
 	const updatedAt = meta.modifiedAt ?? meta.createdAt;
 	return {
 		id: meta.sessionId,
-		title: meta.name || "Untitled session",
+		thinkingLevel: meta.thinkingLevel ?? undefined,
+		title: meta.name?.trim() && meta.name !== "Untitled session" ? meta.name : "新会话",
 		cwd: meta.cwd,
 		botId,
 		updatedAt,
@@ -103,68 +103,140 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 			const archivedIds = new Set(await sessions.listArchivedSessionIds());
 			const rawMessages =
 				(await sessions.peekSessionMessages?.(sessionId)) ?? (await sessions.getSessionMessages(sessionId));
-			const ask = sessions.listPendingAsks().find((r) => r.sessionId === sessionId);
-			const permission = ctx.backend.approvals?.listPending().find((r) => r.sessionId === sessionId);
+			const pendingAsks = sessions
+				.listPendingAsks()
+				.filter((r) => r.sessionId === sessionId)
+				.map(mapAskRequest);
+			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
+				.filter((r) => r.sessionId === sessionId)
+				.map(mapPermissionRequest);
 			const usage = found.active ? await sessions.getContextUsage(sessionId) : null;
 			return {
 				meta: mapSessionMeta(found, runningIds, archivedIds),
-				messages: rawMessages.map(mapSessionMessage),
+				messages: mapSessionMessages(rawMessages),
 				context: mapContextUsage(usage),
-				pendingAsk: ask ? mapAskRequest(ask) : undefined,
-				pendingPermission: permission ? mapPermissionRequest(permission) : undefined,
+				pendingAsks,
+				pendingPermissions,
+				pendingAsk: pendingAsks[0],
+				pendingPermission: pendingPermissions[0],
 			};
 		},
 
-		"sessions.create": async (rawInput): Promise<SessionSummary> => {
-			const input = (rawInput ?? {}) as { cwd?: string; title?: string; botId?: InsectId };
-			const sessions = requireSessions(ctx);
-			const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
-			const initialBotId = input.botId ? (assistantIds.get(input.botId) ?? input.botId) : undefined;
-			const meta = await sessions.createSession({
-				cwd: await workspacePath(ctx, cwd),
-				initialBotId,
-				...(await sessionModel(ctx, initialBotId ?? "main", await modelCatalog(ctx).listModels())),
-			});
-			if (input.title) {
-				await sessions.setSessionName(meta.sessionId, input.title);
-			}
-			fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
-			const summary = mapSessionMeta(meta, new Set(), new Set());
-			return {
-				...summary,
-				...(input.title ? { title: input.title } : {}),
-				...(input.botId ? { botId: input.botId } : {}),
-			};
-		},
+		"sessions.create": createSessionHandler(ctx, fresh),
 
 		...sessionActions(ctx, listMetas),
-		...childActions(ctx),
+		...childActions(ctx, listMetas),
 	};
 }
+function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMeta>): RpcHandler {
+	return async (rawInput): Promise<SessionSummary> => {
+		const input = (rawInput ?? {}) as {
+			cwd?: string;
+			title?: string;
+			botId?: InsectId;
+			modelRef?: string;
+			thinkingLevel?: string;
+		};
+		const { thinkingLevel } = input;
+		validateLevel(thinkingLevel);
+		const sessions = requireSessions(ctx);
+		const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
+		const initialBotId = input.botId ? (assistantIds.get(input.botId) ?? input.botId) : undefined;
+		const meta = await sessions.createSession({
+			cwd: await workspacePath(ctx, cwd),
+			initialBotId,
+			thinkingLevel,
+			...(await sessionModel(
+				ctx,
+				initialBotId ?? "main",
+				await modelCatalog(ctx).listModels(),
+				input.modelRef,
+			)),
+		});
+		if (input.title) {
+			await sessions.setSessionName(meta.sessionId, input.title);
+		}
+		fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
+		const summary = mapSessionMeta(meta, new Set(), new Set());
+		return {
+			...summary,
+			...(input.title ? { title: input.title } : {}),
+			...(input.botId ? { botId: input.botId } : {}),
+		};
+	};
+}
+
+function rethrowSessionError(error: unknown): never {
+	if (error instanceof Error && /model|provider|api key|credential/i.test(error.message))
+		throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
+	throw error;
+}
+function sendSessionHandler(
+	ctx: NshHostContext,
+	listMetas: () => Promise<SessionMeta[]>,
+	files: ReturnType<typeof conversationFiles>,
+): RpcHandler {
+	return async (rawSessionId, rawText, attachments, rawConfig) => {
+		const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string };
+		validateLevel(config.thinkingLevel);
+		if (attachments !== undefined) await files.validate(attachments);
+		const sessionId = String(rawSessionId ?? "");
+		const text = String(rawText ?? "");
+		const sessions = requireSessions(ctx);
+		const old = (await listMetas()).find((m) => m.sessionId === sessionId);
+		if (!old) throw new NshHostError("NOT_FOUND", "Session missing");
+		const live = sessions.listActiveSessionRuntime().some((s) => s.sessionId === sessionId);
+		if (old.readOnly || (!live && !old.sessionFile))
+			throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
+		await requireDirectory(ctx, old.cwd);
+		if (ctx.backend.models && ctx.backend.settings) {
+			const models = (await modelCatalog(ctx).listModels()).filter((m) => m.enabled);
+			const current = old.model;
+			if (
+				!models.length ||
+				(!config.modelRef &&
+					current &&
+					!models.some((m) => m.provider === current.provider && m.id === current.modelId))
+			)
+				throw new NshHostError("MODEL_UNAVAILABLE", "Session model unavailable");
+		}
+		if (!live && old.sessionFile) await sessions.openSession(old.sessionFile).catch(rethrowSessionError);
+		if (config.modelRef) {
+			const model = await sessionModel(
+				ctx,
+				old.botId ?? "main",
+				await modelCatalog(ctx).listModels(),
+				config.modelRef,
+			);
+			if (!model.provider || !model.modelId) throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
+			await sessions.setModel(sessionId, model.provider, model.modelId);
+		}
+		if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
+		const ids = newPromptIds();
+		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
+		const receipt = await sessions.prompt(sessionId, text, undefined, ids).catch((error) => {
+			if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
+			return rethrowSessionError(error);
+		});
+		const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
+		return { messageId };
+	};
+}
+
 function sessionActions(
 	ctx: NshHostContext,
 	listMetas: () => Promise<SessionMeta[]>,
 ): Record<string, RpcHandler> {
+	const files = conversationFiles(ctx);
 	return {
-		"sessions.send": async (rawSessionId, rawText) => {
-			const sessionId = String(rawSessionId ?? "");
-			const text = String(rawText ?? "");
-			const sessions = requireSessions(ctx);
-			if (!sessions.listActiveSessionRuntime().some((s) => s.sessionId === sessionId)) {
-				const old = (await listMetas()).find((m) => m.sessionId === sessionId);
-				if (!old?.sessionFile || old.readOnly) throw new NshHostError("NOT_FOUND", "No writable session");
-				await workspacePath(ctx, old.cwd);
-				await sessions.openSession(old.sessionFile);
-			}
-			const ids = newPromptIds();
-			if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
-			const receipt = await sessions.prompt(sessionId, text, undefined, ids).catch((error) => {
-				if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
-				throw error;
-			});
-			const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
-			return { messageId };
+		"workspace.pickAttachment": files.pick,
+		"workspace.validateAttachments": files.validate,
+		"sessions.reselectWorkspace": async (id) => {
+			const meta = (await listMetas()).find((m) => m.sessionId === id);
+			if (!meta) throw new NshHostError("NOT_FOUND", "Session missing");
+			return files.authorize(meta.cwd);
 		},
+		"sessions.send": sendSessionHandler(ctx, listMetas, files),
 
 		"sessions.abort": async (rawSessionId) => {
 			await requireSessions(ctx).abort(String(rawSessionId ?? ""));
@@ -199,36 +271,82 @@ function sessionActions(
 		},
 	};
 }
-function childActions(ctx: NshHostContext): Record<string, RpcHandler> {
-	return {
-		"sessions.getChild": async (rawChildId): Promise<SubagentHandoffSnapshot | null> => {
-			const childId = String(rawChildId ?? "");
-			const sessions = requireSessions(ctx);
-			const subs = await sessions.listSubagentSessions();
-			const found = subs.find((s) => s.sessionId === childId);
-			if (!found) return null;
-			const rawMessages = found.sessionFile
-				? await sessions.peekSubagentMessages(found.sessionFile)
-				: await sessions.getSessionMessages(childId);
-			const childMessages = rawMessages.map(mapSessionMessage);
-			return {
-				childSessionId: found.sessionId,
-				botId: found.botId ?? "ant",
-				title: found.name || childId,
-				status: sessions.listActiveSessionRuntime().some((r) => r.sessionId === childId && r.streaming)
-					? "running"
-					: "completed",
-				summary: childMessages.at(-1)?.content.slice(0, 240) ?? "",
-				stepCount: childMessages.length,
-				childMessages,
-			};
-		},
+function getChildHandler(ctx: NshHostContext): RpcHandler {
+	return async (rawChildId): Promise<SubagentHandoffSnapshot | null> => {
+		const childId = String(rawChildId ?? "");
+		const sessions = requireSessions(ctx);
+		const subs = await sessions.listSubagentSessions();
+		const found = subs.find((s) => s.sessionId === childId);
+		if (!found) return null;
+		const rawMessages = found.sessionFile
+			? await sessions.peekSubagentMessages(found.sessionFile)
+			: await sessions.getSessionMessages(childId);
+		const childMessages = mapSessionMessages(rawMessages);
+		return {
+			childSessionId: found.sessionId,
+			botId: found.botId ?? found.botName ?? "ant",
+			readOnly: found.readOnly,
+			title: found.name || "子助手",
+			status: sessions.listActiveSessionRuntime().some((r) => r.sessionId === childId && r.streaming)
+				? "running"
+				: "completed",
+			summary: childMessages.at(-1)?.content.slice(0, 240) ?? "",
+			stepCount: childMessages.reduce((n, m) => n + (m.processSteps?.length || 1), 0),
+			childMessages,
+		};
+	};
+}
 
-		"sessions.sendToChild": async (rawChildId, rawText) => {
+function childActions(
+	ctx: NshHostContext,
+	listMetas: () => Promise<SessionMeta[]>,
+): Record<string, RpcHandler> {
+	async function verifyChildTarget(parent: string, childId: string) {
+		const sessions = requireSessions(ctx);
+		const [subs, metas, archivedIds] = await Promise.all([
+			sessions.listSubagentSessions(parent),
+			listMetas(),
+			sessions.listArchivedSessionIds?.() ?? [],
+		]);
+		const child = subs.find((item) => item.sessionId === childId && item.parentSessionId === parent);
+		const owner = metas.find((meta) => meta.sessionId === parent);
+		if (
+			!parent ||
+			!owner ||
+			owner.readOnly ||
+			owner.archived ||
+			archivedIds.includes(parent) ||
+			!child ||
+			child.readOnly
+		)
+			throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
+		return { owner, child };
+	}
+
+	return {
+		"sessions.getChild": getChildHandler(ctx),
+
+		"sessions.sendToChild": async (rawChildId, rawText, rawParent) => {
 			const childId = String(rawChildId ?? "");
 			const text = String(rawText ?? "");
-			await requireSessions(ctx).steerSubagent(childId, text, "steer");
-			return { messageId: `child_${Date.now()}` };
+			const parent = String(rawParent ?? "");
+			const sessions = requireSessions(ctx);
+			const before = await verifyChildTarget(parent, childId);
+			await requireDirectory(ctx, before.owner.cwd);
+			await requireDirectory(ctx, before.child.cwd);
+			const after = await verifyChildTarget(parent, childId);
+			if (after.owner.cwd !== before.owner.cwd) await requireDirectory(ctx, after.owner.cwd);
+			if (after.child.cwd !== before.child.cwd) await requireDirectory(ctx, after.child.cwd);
+			const streaming = sessions
+				.listActiveSessionRuntime()
+				.some((item) => item.sessionId === childId && item.streaming);
+			const receipt = await sessions.sendSubagentMessage(
+				childId,
+				parent,
+				text,
+				streaming ? "steer" : "followUp",
+			);
+			return { messageId: receipt.assistantMessageId };
 		},
 	};
 }

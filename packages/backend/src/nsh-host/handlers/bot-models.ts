@@ -90,8 +90,13 @@ export async function unbindModel(ctx: NshHostContext, ref: string) {
 	}
 }
 
-export async function sessionModel(ctx: NshHostContext, id: string, models: ModelInfo[]) {
+export async function sessionModel(ctx: NshHostContext, id: string, models: ModelInfo[], override?: string) {
 	const enabled = models.filter((m) => m.enabled);
+	if (override) {
+		const chosen = enabled.find((model) => modelRef(model) === override);
+		if (!chosen) throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
+		return { provider: chosen.provider, modelId: chosen.id };
+	}
 	if (!enabled.length) return {};
 	const bot = await ctx.backend.bots?.get({ id });
 	const selected = bot ? botSelection(bot, await botBindings(ctx), enabled).model : null;
