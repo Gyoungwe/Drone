@@ -2,6 +2,7 @@ import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
 import { createMemoryHandlers } from "./handlers/memory";
 import { createOpsHandlers } from "./handlers/ops";
+import { createTelemetryHandlers } from "./handlers/session-telemetry";
 import { createSessionHandlers } from "./handlers/sessions";
 import { createSettingsHandlers } from "./handlers/settings";
 import { createWorkspaceHandlers } from "./handlers/workspace";
@@ -27,6 +28,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createLiteratureHandlers(ctx),
 			...createOpsHandlers(ctx),
 			...createSettingsHandlers(ctx),
+			...createTelemetryHandlers(ctx),
 		}),
 	);
 

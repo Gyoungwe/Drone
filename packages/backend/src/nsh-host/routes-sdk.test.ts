@@ -39,6 +39,7 @@ const methods = {
 		"get patch getFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir listModels listProviders authorizeProvider logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills updateSkill getUsageStats recordUsageEvent resetUsageStats listIntegrations toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
 	extensions: "listBuiltin listLocal addLocal removeLocal",
 	statusBar: "listItems quota",
+	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
 };
 
 async function workspace() {
