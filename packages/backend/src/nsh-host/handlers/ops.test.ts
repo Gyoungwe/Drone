@@ -45,3 +45,130 @@ describe("ops.getJobPage validation and redaction", () => {
 		}
 	});
 });
+
+function hostFixture(agentDir: string) {
+	const hosts = new Map<
+		string,
+		{ id: string; alias: string; displayName: string; kind: "ssh" | "scheduler"; health: { status: string } }
+	>([
+		[
+			"hpc-01",
+			{
+				id: "hpc-01",
+				alias: "hpc-01",
+				displayName: "BioHPC",
+				kind: "scheduler",
+				health: { status: "healthy" },
+			},
+		],
+		[
+			"lab-ssh",
+			{ id: "lab-ssh", alias: "lab-ssh", displayName: "Lab Box", kind: "ssh", health: { status: "online" } },
+		],
+	]);
+	let adapterJobs: Array<{ id: string; hostId: string; state: string }> = [];
+	const computeAdapter = {
+		listHosts: vi.fn(async () => [...hosts.values()]),
+		getHost: vi.fn(async (id: string) => hosts.get(id) ?? null),
+		saveHost: vi.fn(async (input: { alias: string; displayName: string; kind: "ssh" | "scheduler" }) => {
+			const saved = {
+				id: input.alias,
+				alias: input.alias,
+				displayName: input.displayName,
+				kind: input.kind,
+				health: { status: "healthy" },
+			};
+			hosts.set(saved.id, saved);
+			return saved;
+		}),
+		removeHost: vi.fn(async (id: string) => {
+			if (!hosts.delete(id)) throw new Error(`Compute host not found: ${id}`);
+		}),
+		listJobs: vi.fn(async (filter?: { hostId?: string }) =>
+			adapterJobs.filter((j) => !filter?.hostId || j.hostId === filter.hostId),
+		),
+	} as unknown as ComputeHostAdapter;
+	const handlers = createOpsHandlers({
+		agentDir,
+		defaultCwd: agentDir,
+		workspaceRoots: new Set([agentDir]),
+		backend: { computeAdapter },
+		emitEvent: vi.fn(),
+	});
+	return {
+		handlers,
+		hosts,
+		setJobs: (next: typeof adapterJobs) => {
+			adapterJobs = next;
+		},
+	};
+}
+
+describe("ops.updateHost and ops.deleteHost", () => {
+	it("updates host label, scheduler, and address with strict validation", async () => {
+		const agentDir = await mkdtemp(join(tmpdir(), "ops-host-upd-"));
+		const { handlers, hosts } = hostFixture(agentDir);
+		const updateHost = handlers["ops.updateHost"];
+		if (!updateHost) throw new Error("Missing ops.updateHost");
+		try {
+			await expect(updateHost("../bad", { label: "x" })).rejects.toMatchObject({ code: "INVALID_ARGS" });
+			await expect(updateHost("-oProxyCommand=x", { label: "x" })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+			await expect(updateHost("missing", { label: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+			await expect(updateHost("hpc-01", { label: "  " })).rejects.toMatchObject({ code: "INVALID_ARGS" });
+			await expect(updateHost("hpc-01", { address: "bad host;id" })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+			await expect(updateHost("hpc-01", { address: "-flag" })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+			await expect(updateHost("hpc-01", { scheduler: "pbs" })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+			await expect(updateHost("hpc-01", { address: "lab-ssh" })).rejects.toMatchObject({ code: "CONFLICT" });
+			const updated = await updateHost("hpc-01", { label: "BioHPC GPU", scheduler: "ssh" });
+			expect(updated).toMatchObject({
+				id: "hpc-01",
+				label: "BioHPC GPU",
+				address: "hpc-01",
+				scheduler: "ssh",
+			});
+			const renamed = await updateHost("hpc-01", {
+				address: "hpc-02",
+				label: "BioHPC v2",
+				scheduler: "slurm",
+			});
+			expect(renamed).toMatchObject({
+				id: "hpc-02",
+				label: "BioHPC v2",
+				address: "hpc-02",
+				scheduler: "slurm",
+			});
+			expect(hosts.has("hpc-01")).toBe(false);
+			expect(hosts.has("hpc-02")).toBe(true);
+		} finally {
+			await rm(agentDir, { recursive: true, force: true });
+		}
+	});
+
+	it("deletes idle host and blocks local, missing, invalid, or busy hosts", async () => {
+		const agentDir = await mkdtemp(join(tmpdir(), "ops-host-del-"));
+		const { handlers, hosts, setJobs } = hostFixture(agentDir);
+		const deleteHost = handlers["ops.deleteHost"];
+		if (!deleteHost) throw new Error("Missing ops.deleteHost");
+		try {
+			await expect(deleteHost("local")).rejects.toMatchObject({ code: "INVALID_ARGS" });
+			await expect(deleteHost("bad/host")).rejects.toMatchObject({ code: "INVALID_ARGS" });
+			await expect(deleteHost("missing")).rejects.toMatchObject({ code: "NOT_FOUND" });
+			setJobs([{ id: "job-1", hostId: "hpc-01", state: "running" }]);
+			await expect(deleteHost("hpc-01")).rejects.toMatchObject({ code: "CONFLICT" });
+			expect(hosts.has("hpc-01")).toBe(true);
+			setJobs([{ id: "job-1", hostId: "hpc-01", state: "succeeded" }]);
+			await expect(deleteHost("hpc-01")).resolves.toEqual({ deleted: true });
+			expect(hosts.has("hpc-01")).toBe(false);
+		} finally {
+			await rm(agentDir, { recursive: true, force: true });
+		}
+	});
+});

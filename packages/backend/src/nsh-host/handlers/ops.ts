@@ -66,6 +66,39 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 	};
 }
 
+const HOST_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+const HOST_ADDRESS_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+
+function validateHostId(raw: unknown): string {
+	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid host id");
+	const id = raw.trim();
+	if (!id || id === "." || id === ".." || id.startsWith("-") || !HOST_ID_RE.test(id))
+		throw new NshHostError("INVALID_ARGS", "Invalid host id");
+	return id;
+}
+
+function validateHostLabel(raw: unknown): string {
+	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid host label");
+	const label = raw.trim();
+	if (!label || label.length > 120 || /[\0\r\n]/u.test(label))
+		throw new NshHostError("INVALID_ARGS", "Invalid host label");
+	return label;
+}
+
+function validateHostAddress(raw: unknown): string {
+	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid host address");
+	const address = raw.trim();
+	if (
+		!address ||
+		address === "." ||
+		address === ".." ||
+		address.startsWith("-") ||
+		!HOST_ADDRESS_RE.test(address)
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid host address");
+	return address;
+}
+
 function validateJobPageArgs(rawId: unknown, cursor: unknown): { id: string; offset?: string } {
 	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || /[\0\r\n]/u.test(rawId))
 		throw new NshHostError("INVALID_ARGS", "Invalid job id");
@@ -78,6 +111,81 @@ function validateJobPageArgs(rawId: unknown, cursor: unknown): { id: string; off
 	return { id: rawId, offset: typeof cursor === "string" ? cursor : undefined };
 }
 
+function mapComputeHost(h: {
+	id: string;
+	displayName: string;
+	alias: string;
+	kind: string;
+	health: { status: string };
+}): ComputeHost {
+	return {
+		id: h.id,
+		label: h.displayName || h.alias,
+		address: h.alias,
+		scheduler: h.kind === "scheduler" ? "slurm" : "ssh",
+		online: h.health.status === "healthy" || h.health.status === "online",
+		cpuUsage: 0,
+		memUsage: 0,
+	};
+}
+
+function hostCrudOps(
+	adapter: () => NonNullable<NshHostContext["backend"]["computeAdapter"]>,
+	jobs: DirectJobs,
+): Record<string, RpcHandler> {
+	const findHost = async (id: string) =>
+		(await adapter().getHost?.(id)) ?? (await adapter().listHosts()).find((h) => h.id === id);
+	return {
+		"ops.listHosts": async (): Promise<ComputeHost[]> => (await adapter().listHosts()).map(mapComputeHost),
+		"ops.addHost": async (rawInput): Promise<ComputeHost> => {
+			const input = (rawInput ?? {}) as { label?: unknown; address?: unknown; scheduler?: unknown };
+			const saved = await adapter().saveHost({
+				alias: validateHostAddress(input.address),
+				displayName: validateHostLabel(input.label),
+				kind: input.scheduler === "slurm" ? "scheduler" : "ssh",
+			});
+			return mapComputeHost(saved);
+		},
+		"ops.updateHost": async (rawId, rawPatch): Promise<ComputeHost> => {
+			const id = validateHostId(rawId);
+			if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch))
+				throw new NshHostError("INVALID_ARGS", "Host update payload is required");
+			const patch = rawPatch as { label?: unknown; address?: unknown; scheduler?: unknown };
+			const existing = await findHost(id);
+			if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
+			const label =
+				patch.label !== undefined ? validateHostLabel(patch.label) : existing.displayName || existing.alias;
+			const address = patch.address !== undefined ? validateHostAddress(patch.address) : existing.alias;
+			let scheduler: "slurm" | "ssh" = existing.kind === "scheduler" ? "slurm" : "ssh";
+			if (patch.scheduler !== undefined) {
+				if (patch.scheduler !== "slurm" && patch.scheduler !== "ssh")
+					throw new NshHostError("INVALID_ARGS", "Invalid host scheduler");
+				scheduler = patch.scheduler;
+			}
+			if (address !== existing.alias && (await adapter().getHost?.(address)))
+				throw new NshHostError("CONFLICT", "Host address already exists");
+			const saved = await adapter().saveHost({
+				alias: address,
+				displayName: label,
+				kind: scheduler === "slurm" ? "scheduler" : "ssh",
+			});
+			if (address !== existing.alias) await adapter().removeHost(existing.id);
+			return mapComputeHost(saved);
+		},
+		"ops.deleteHost": async (rawId): Promise<{ deleted: true }> => {
+			const id = validateHostId(rawId);
+			if (id === "local") throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
+			if (!(await findHost(id))) throw new NshHostError("NOT_FOUND", "Compute host not found");
+			const busy =
+				(await jobs.list()).some((j) => j.hostId === id && j.state === "running") ||
+				(await adapter().listJobs({ hostId: id })).some((j) => j.state === "running" || j.state === "queued");
+			if (busy) throw new NshHostError("CONFLICT", "Cannot delete host with active jobs");
+			await adapter().removeHost(id);
+			return { deleted: true };
+		},
+	};
+}
+
 function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 	const jobs = ctx.backend.directJobs ?? new DirectJobs(ctx.agentDir, () => undefined);
 	jobs.onUpdate = (job) => ctx.emitEvent({ type: "job_updated", job });
@@ -86,41 +194,8 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 		if (!ctx.backend.computeAdapter) throw new NshHostError("SERVICE_UNAVAILABLE", "Compute unavailable");
 		return ctx.backend.computeAdapter;
 	};
-	const mapHost = (h: {
-		id: string;
-		displayName: string;
-		alias: string;
-		kind: string;
-		health: { status: string };
-	}): ComputeHost => ({
-		id: h.id,
-		label: h.displayName || h.alias,
-		address: h.alias,
-		scheduler: h.kind === "scheduler" ? "slurm" : "ssh",
-		online: h.health.status === "healthy" || h.health.status === "online",
-		cpuUsage: 0,
-		memUsage: 0,
-	});
-
 	return {
-		"ops.listHosts": async (): Promise<ComputeHost[]> => {
-			const hosts = await adapter().listHosts();
-			return hosts.map(mapHost);
-		},
-		"ops.addHost": async (rawInput): Promise<ComputeHost> => {
-			const input = (rawInput ?? {}) as { label?: string; address?: string; scheduler?: "slurm" | "ssh" };
-			const label = String(input.label ?? "").trim();
-			const address = String(input.address ?? "").trim();
-			const scheduler = input.scheduler === "slurm" ? "slurm" : "ssh";
-			if (!label || !/^[a-zA-Z0-9._-]{1,64}$/.test(address))
-				throw new NshHostError("INVALID_ARGS", "Host label and address are required");
-			const saved = await adapter().saveHost({
-				alias: address,
-				displayName: label,
-				kind: scheduler === "slurm" ? "scheduler" : "ssh",
-			});
-			return mapHost(saved);
-		},
+		...hostCrudOps(adapter, jobs),
 		...directOps(ctx, jobs),
 		"ops.listJobs": async (): Promise<ComputeJob[]> => {
 			return [...(await jobs.list()), ...(await adapter().listJobs()).map(mapSharedComputeJob)];

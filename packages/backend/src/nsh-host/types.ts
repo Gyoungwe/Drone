@@ -107,14 +107,66 @@ export interface ComputeJob {
 	logSnippet?: string;
 }
 
+export interface BotRunRecord {
+	readonly id: string;
+	readonly title: string;
+	readonly taskTitle?: string;
+	readonly status: "running" | "done" | "failed" | "queued";
+	readonly startedAt?: string;
+	readonly finishedAt?: string;
+	readonly durationMs?: number;
+	readonly durationText?: string;
+	readonly summary?: string;
+}
+
+export interface BotHandoffRecord {
+	readonly id: string;
+	readonly peerBotId?: string;
+	readonly peerName: string;
+	readonly direction: "in" | "out";
+	readonly title: string;
+	readonly status: string;
+	readonly summary?: string;
+	readonly updatedAt?: string;
+	readonly toBotId?: InsectId;
+	readonly at?: string;
+}
+
+export interface BotSquadronMember {
+	model: string | null;
+	modelFallback: boolean;
+	id: InsectId;
+	nameZh: string;
+	nameEn: string;
+	role: string;
+	status: "idle" | "running" | "blocked";
+	progressText: string;
+	handoffSummary?: string;
+	soulContent?: string;
+	memoryContent?: string;
+	recentRuns?: readonly BotRunRecord[];
+	handoffs?: readonly BotHandoffRecord[];
+}
+
+export interface ScheduleRunRecord {
+	readonly id: string;
+	readonly startedAt: string;
+	readonly finishedAt?: string;
+	readonly outcome: "passed" | "failed" | "running";
+	readonly summary?: string;
+}
+
 export interface ScheduleEntry {
 	id: string;
 	botId: InsectId;
 	title: string;
+	task?: string;
 	rhythm: string;
 	enabled: boolean;
 	nextRunAt: string;
-	lastOutcome?: "pass" | "issue" | "blocked";
+	lastRunAt?: string;
+	lastOutcome?: "passed" | "failed" | "running" | "idle";
+	recentRuns?: readonly ScheduleRunRecord[];
 }
 
 export interface ModelInfo {
