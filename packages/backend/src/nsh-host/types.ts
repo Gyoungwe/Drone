@@ -32,6 +32,22 @@ export type {
 } from "./types-knowledge";
 
 export type {
+	DroneSourceLockFileEntry,
+	DroneSourceLockV1,
+	InstallSkillFinding,
+	InstallSkillInput,
+	InstallSkillResult,
+	InstallSkillScriptFile,
+	RemoteSkillCatalogItem,
+	RemoveSkillInput,
+	RemoveSkillResult,
+	SkillCatalogBrowseParams,
+	SkillCatalogBrowseResult,
+	SkillCatalogSourceId,
+	SkillCatalogSourceInfo,
+} from "./types-skills";
+
+export type {
 	RecordUsageEventResult,
 	UsageCategory,
 	UsageCounterItem,
@@ -227,6 +243,8 @@ export interface SkillCatalogEntry {
 	readonly summaryEn: string;
 	readonly detailMarkdown: string;
 	readonly updatable?: boolean;
+	readonly source?: string;
+	readonly removable?: boolean;
 	readonly usageCount?: number;
 	readonly lastUsedAt?: string | null;
 }
