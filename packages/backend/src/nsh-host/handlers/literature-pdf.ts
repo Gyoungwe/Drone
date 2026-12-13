@@ -82,7 +82,8 @@ export async function storeManagedPdf(
 
 export function toPdfFactoryDirUrl(dir: string): string {
 	const posix = dir.replaceAll("\\", "/");
-	return posix.endsWith("/") ? posix : `${posix}/`;
+	if (posix === "/") return "/";
+	return `${posix.replace(/\/+$/, "")}/`;
 }
 
 export async function removeManagedFiles(
@@ -101,8 +102,21 @@ export async function removeManagedFiles(
 		cacheTarget,
 	]);
 	if (!existsSync(dir)) return;
+	const realDir = await realpath(dir);
 	const safePdf = await assertPathWithinRoots(pdfTarget, [dir]);
 	const safeCache = await assertPathWithinRoots(cacheTarget, [dir]);
+	if (dirname(safePdf) !== realDir || dirname(safeCache) !== realDir) {
+		throw new NshHostError("INVALID_PATH", "Managed file path escapes managed directory");
+	}
+	for (const target of [safePdf, safeCache]) {
+		const info = await lstat(target).catch((err: NodeJS.ErrnoException) => {
+			if (err.code !== "ENOENT") throw err;
+			return null;
+		});
+		if (info && (info.isSymbolicLink() || !info.isFile())) {
+			throw new NshHostError("INVALID_PATH", "Expected regular managed file");
+		}
+	}
 	await Promise.all([rm(safePdf, { force: true }), rm(safeCache, { force: true })]);
 }
 
@@ -204,8 +218,13 @@ export async function readRecordPdf(ctx: NshHostContext, record: LiteratureRecor
 	const managedCandidate = record.managedPath || (expectedSha ? managedPdfPath(ctx, expectedSha) : undefined);
 	if (managedCandidate && existsSync(managedCandidate)) {
 		await verifySourceUntampered(record.sourcePath, expectedSha);
+		await assertNoSymlinks([
+			droneDir(ctx.agentDir),
+			join(droneDir(ctx.agentDir), "nsh"),
+			filesDir,
+			managedCandidate,
+		]);
 		const safeManaged = await assertPathWithinRoots(managedCandidate, [filesDir]);
-		await assertNoSymlinks([safeManaged]);
 		const data = await readPdfBytes(safeManaged);
 		if (expectedSha && createHash("sha256").update(data).digest("hex") !== expectedSha)
 			throw new NshHostError("INVALID_PATH", "Managed PDF content has changed");

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { type LiteratureRecord, type NshHostContext, NshHostError } from "../types";
 import {
 	MAX_PDF_FILE_BYTES,
@@ -23,6 +23,41 @@ function invalid(): never {
 	throw new NshHostError("INVALID_PATH", "Select regular PDF files or folders");
 }
 
+const PROTECTED_POSIX_ROOTS = [
+	"/etc",
+	"/private/etc",
+	"/proc",
+	"/sys",
+	"/dev",
+	"/bin",
+	"/sbin",
+	"/usr/bin",
+	"/usr/sbin",
+	"/System",
+	"/Library",
+	"/private/var/db",
+	"/private/var/root",
+] as const;
+const PROTECTED_WIN_RE = /^[a-z]:\/(?:windows|program files(?: \(x86\))?|programdata)(?:\/|$)/i;
+
+export function assertNotProtectedSystemPath(targetPath: string): void {
+	if (targetPath.startsWith("\\\\?\\") || targetPath.startsWith("\\\\.\\")) {
+		throw new NshHostError("PRIVATE_PATH", "System paths are not allowed");
+	}
+	const posix = targetPath.replaceAll("\\", "/");
+	if (PROTECTED_WIN_RE.test(posix)) {
+		throw new NshHostError("PRIVATE_PATH", "System paths are not allowed");
+	}
+	const folded = process.platform === "darwin" || process.platform === "win32" ? posix.toLowerCase() : posix;
+	for (const root of PROTECTED_POSIX_ROOTS) {
+		const normRoot =
+			process.platform === "darwin" || process.platform === "win32" ? root.toLowerCase() : root;
+		if (folded === normRoot || folded.startsWith(`${normRoot}/`)) {
+			throw new NshHostError("PRIVATE_PATH", "System paths are not allowed");
+		}
+	}
+}
+
 export function expandHomePath(raw: string): string {
 	const home = process.env.HOME || process.env.USERPROFILE || homedir();
 	if (raw === "~") return home;
@@ -35,20 +70,33 @@ async function scan(ctx: NshHostContext, paths: string[]): Promise<Set<string>> 
 	const files = new Set<string>();
 	const seen = new Set<string>();
 	async function visit(rawInput: string, depth: number): Promise<void> {
-		const raw = expandHomePath(rawInput.trim());
+		const trimmed = rawInput.trim();
+		if (/^file:/i.test(trimmed)) invalid();
+		const raw = expandHomePath(trimmed);
 		if (depth > 32 || seen.size > 10000 || raw.includes("\0") || !isAbsolute(raw)) invalid();
-		const canonicalBeforeStat = await resolveCanonicalPath(raw).catch((err) =>
-			mapFsError(err, "Unable to resolve path"),
-		);
-		await publicPath(ctx, canonicalBeforeStat);
+		assertNotProtectedSystemPath(raw);
+		const parent = dirname(raw);
+		if (parent !== raw) {
+			const canonicalParent = await resolveCanonicalPath(parent).catch(() => null);
+			if (canonicalParent) {
+				await publicPath(ctx, canonicalParent);
+				assertNotProtectedSystemPath(canonicalParent);
+			}
+		}
 		let rawStat: Awaited<ReturnType<typeof lstat>>;
 		try {
 			rawStat = await lstat(raw);
 		} catch (err) {
+			const canonicalMissing = await resolveCanonicalPath(raw).catch(() => null);
+			if (canonicalMissing) {
+				await publicPath(ctx, canonicalMissing);
+				assertNotProtectedSystemPath(canonicalMissing);
+			}
 			mapFsError(err, "Unable to access selected path");
 		}
 		if (rawStat.isSymbolicLink()) invalid();
 		const real = await realpath(raw).catch((err) => mapFsError(err, "Unable to resolve path"));
+		assertNotProtectedSystemPath(real);
 		const path = await publicPath(ctx, real);
 		if (seen.has(path)) return;
 		seen.add(path);

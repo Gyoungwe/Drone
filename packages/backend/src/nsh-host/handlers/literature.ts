@@ -182,13 +182,21 @@ function mutateHandlers(ctx: NshHostContext, lib: Library): Record<string, RpcHa
 		},
 		"literature.remove": async (id) => {
 			const targetId = String(id);
-			const existing = (await lib.records.read()).find((r) => r.id === targetId);
-			if (!existing) throw new NshHostError("NOT_FOUND", "Unknown literature record");
-			const remaining = await lib.records.update((rows) => rows.filter((r) => r.id !== targetId));
+			let existing: LiteratureRecord | undefined;
+			const remaining = await lib.records.update((rows) => {
+				existing = rows.find((r) => r.id === targetId);
+				if (!existing) throw new NshHostError("NOT_FOUND", "Unknown literature record");
+				return rows.filter((r) => r.id !== targetId);
+			});
 			lib.results.delete(targetId);
-			const sha = resolveRecordSha(existing);
+			const sha = existing ? resolveRecordSha(existing) : null;
 			const stillReferenced = sha ? remaining.some((r) => resolveRecordSha(r) === sha) : false;
-			if (!stillReferenced && sha) await removeManagedFiles(ctx, sha);
+			if (!stillReferenced && sha) {
+				const latest = await lib.records.read();
+				if (!latest.some((r) => resolveRecordSha(r) === sha)) {
+					await removeManagedFiles(ctx, sha);
+				}
+			}
 			return { removed: true, id: targetId };
 		},
 	};

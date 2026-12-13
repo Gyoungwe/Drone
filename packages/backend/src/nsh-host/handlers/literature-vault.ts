@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { lstat, mkdir } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { atomicWriteFile } from "../../atomic-write";
 import { privateState } from "../state";
 import {
 	type LiteratureExcerptPayload,
@@ -9,13 +10,7 @@ import {
 	type NshHostContext,
 	NshHostError,
 } from "../types";
-import {
-	assertPathWithinRoots,
-	publicPath,
-	readBounded,
-	resolveCanonicalPath,
-	writeChecked,
-} from "./workspace";
+import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./workspace";
 
 interface VaultEntry {
 	id: string;
@@ -47,18 +42,26 @@ async function resolveBoundVaultRoot(ctx: NshHostContext): Promise<string> {
 	return publicPath(ctx, await resolveCanonicalPath(binding.vault), true);
 }
 
-const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\s*\..*)?$/i;
+const MAX_NOTE_BYTES = 8 * 1024 * 1024;
+
+function foldPath(p: string): string {
+	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+}
 
 export function sanitizeFileSlug(raw: string): string {
-	const stripped = Array.from(raw, (ch) => (ch.charCodeAt(0) < 0x20 ? " " : ch)).join("");
+	const stripped = Array.from(raw, (ch) => {
+		const code = ch.charCodeAt(0);
+		return code < 0x20 || code === 0x7f ? " " : ch;
+	}).join("");
 	const cleaned = stripped
 		.replaceAll(/[<>:"/\\|?*]/g, " ")
 		.replaceAll(/\.{2,}/g, " ")
 		.replaceAll(/\s+/g, " ")
 		.trim()
-		.replace(/^[.\s]+|[.\s]+$/g, "")
+		.replaceAll(/^[.\s]+|[.\s]+$/g, "")
 		.slice(0, 80)
-		.replace(/[.\s]+$/g, "");
+		.replaceAll(/[.\s]+$/g, "");
 	if (!cleaned) return "literature-note";
 	return WINDOWS_RESERVED_RE.test(cleaned) ? `note-${cleaned}` : cleaned;
 }
@@ -67,20 +70,27 @@ export function toPosixPath(p: string): string {
 	return p.replaceAll("\\", "/");
 }
 
+function cleanSingleLine(value: string): string {
+	return value.replaceAll(/[\r\n\u2028\u2029]+/g, " ").trim();
+}
+
 function yamlString(value: string): string {
-	return JSON.stringify(value.replaceAll(/\r?\n/g, " ").trim());
+	return JSON.stringify(cleanSingleLine(value));
 }
 
 function buildExcerptSection(payload: LiteratureExcerptPayload): string {
 	const lines: string[] = [];
-	const pageLabel = typeof payload.page === "number" && payload.page >= 1 ? ` (p.${payload.page})` : "";
+	const pageLabel =
+		typeof payload.page === "number" && Number.isSafeInteger(payload.page) && payload.page >= 1
+			? ` (p.${payload.page})`
+			: "";
 	if (payload.quote?.trim()) {
 		lines.push(
 			`## Excerpt${pageLabel}`,
 			"",
 			...payload.quote
 				.trim()
-				.split(/\r?\n/)
+				.split(/\r\n|\r|\n/)
 				.map((l) => `> ${l}`),
 			"",
 		);
@@ -99,11 +109,13 @@ function buildNewNoteMarkdown(
 	noteTitle: string,
 	payload: LiteratureExcerptPayload,
 ): string {
-	const tags = [
-		"literature",
-		...(record.category ? [record.category] : []),
-		...(payload.tags ?? []).map((t) => String(t).trim()).filter(Boolean),
-	];
+	const extraTags = Array.isArray(payload.tags)
+		? payload.tags
+				.filter((t): t is string => typeof t === "string")
+				.map((t) => cleanSingleLine(t).slice(0, 64))
+				.filter(Boolean)
+		: [];
+	const tags = ["literature", ...(record.category ? [cleanSingleLine(record.category)] : []), ...extraTags];
 	const uniqueTags = [...new Set(tags)].slice(0, 16);
 	const frontmatter = [
 		"---",
@@ -119,17 +131,72 @@ function buildNewNoteMarkdown(
 }
 
 async function assertNoSymlinkPath(vaultRoot: string, absPath: string): Promise<void> {
+	const rootInfo = await lstat(vaultRoot).catch((err: NodeJS.ErrnoException) => {
+		if (err.code !== "ENOENT") throw err;
+		return null;
+	});
+	if (rootInfo?.isSymbolicLink() || (rootInfo && !rootInfo.isDirectory())) {
+		throw new NshHostError("INVALID_PATH", "Symbolic links are not allowed in Vault");
+	}
 	const rel = relative(vaultRoot, absPath);
+	if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
+		throw new NshHostError("PATH_OUTSIDE_WORKSPACE", "Target path escapes Vault root");
+	}
+	const segments = rel.split(/[\\/]+/).filter(Boolean);
 	let current = vaultRoot;
-	for (const segment of rel.split(/[\\/]+/).filter(Boolean)) {
-		current = join(current, segment);
+	for (let i = 0; i < segments.length; i += 1) {
+		current = join(current, segments[i] ?? "");
 		const info = await lstat(current).catch((err: NodeJS.ErrnoException) => {
 			if (err.code !== "ENOENT") throw err;
 			return null;
 		});
-		if (info?.isSymbolicLink())
+		if (!info) continue;
+		if (info.isSymbolicLink()) {
 			throw new NshHostError("INVALID_PATH", "Symbolic links are not allowed in Vault");
+		}
+		const isLeaf = i === segments.length - 1;
+		if (!isLeaf && !info.isDirectory()) {
+			throw new NshHostError("INVALID_PATH", "Expected directory along Vault path");
+		}
+		if (isLeaf && !info.isFile()) {
+			throw new NshHostError("INVALID_PATH", "Expected regular Markdown file in Vault");
+		}
 	}
+}
+
+async function readNoteNoFollow(absPath: string): Promise<string | null> {
+	const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(absPath, flags);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT") return null;
+		if (code === "ELOOP") throw new NshHostError("INVALID_PATH", "Symbolic links are not allowed in Vault");
+		throw err;
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile()) throw new NshHostError("INVALID_PATH", "Expected regular Markdown file in Vault");
+		if (info.size > MAX_NOTE_BYTES) {
+			throw new NshHostError("INVALID_FILE", "Only regular files up to 8 MiB are supported");
+		}
+		return await handle.readFile("utf8");
+	} finally {
+		await handle.close();
+	}
+}
+
+function parseExcerptPayload(rawPayload: unknown): LiteratureExcerptPayload {
+	const src = (rawPayload && typeof rawPayload === "object" ? rawPayload : {}) as Record<string, unknown>;
+	return {
+		...(typeof src.title === "string" ? { title: src.title } : {}),
+		...(typeof src.quote === "string" ? { quote: src.quote } : {}),
+		...(typeof src.translation === "string" ? { translation: src.translation } : {}),
+		...(typeof src.qaSummary === "string" ? { qaSummary: src.qaSummary } : {}),
+		...(typeof src.page === "number" ? { page: src.page } : {}),
+		...(Array.isArray(src.tags) ? { tags: src.tags.filter((t): t is string => typeof t === "string") } : {}),
+	};
 }
 
 export async function saveExcerptToVault(
@@ -137,9 +204,7 @@ export async function saveExcerptToVault(
 	record: LiteratureRecord,
 	rawPayload: unknown,
 ): Promise<{ path: string; title: string }> {
-	const payload = (
-		rawPayload && typeof rawPayload === "object" ? rawPayload : {}
-	) as LiteratureExcerptPayload;
+	const payload = parseExcerptPayload(rawPayload);
 	const hasContent = Boolean(
 		payload.quote?.trim() || payload.translation?.trim() || payload.qaSummary?.trim(),
 	);
@@ -147,24 +212,41 @@ export async function saveExcerptToVault(
 	const vaultRoot = await resolveBoundVaultRoot(ctx);
 	await mkdir(vaultRoot, { recursive: true });
 	const rawTitle = payload.title?.trim() || record.title || "Literature Note";
-	const noteTitle = rawTitle.replaceAll(/[\r\n]+/g, " ").trim() || "Literature Note";
-	const relCandidate = join("Literature", `${sanitizeFileSlug(noteTitle)}.md`);
-	const target = resolve(vaultRoot, relCandidate);
-	const absPath = await assertPathWithinRoots(target, [vaultRoot]);
+	const noteTitle = cleanSingleLine(rawTitle) || "Literature Note";
+	const target = resolve(vaultRoot, join("Literature", `${sanitizeFileSlug(noteTitle)}.md`));
+	let absPath: string;
+	try {
+		absPath = await assertPathWithinRoots(target, [vaultRoot]);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			await assertNoSymlinkPath(vaultRoot, target);
+		}
+		throw err;
+	}
 	if (!absPath.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown target");
 	await assertNoSymlinkPath(vaultRoot, target);
-	if (absPath !== target) throw new NshHostError("INVALID_PATH", "Symbolic links are not allowed in Vault");
+	if (foldPath(absPath) !== foldPath(target)) {
+		throw new NshHostError("INVALID_PATH", "Symbolic links are not allowed in Vault");
+	}
 	await publicPath(ctx, absPath, true);
 	await mkdir(dirname(absPath), { recursive: true });
-	if (existsSync(absPath)) {
-		const targetInfo = await lstat(absPath);
-		if (targetInfo.isSymbolicLink() || !targetInfo.isFile()) {
-			throw new NshHostError("INVALID_PATH", "Expected regular Markdown file in Vault");
-		}
+	const existing = await readNoteNoFollow(absPath);
+	const nextContent =
+		existing !== null
+			? `${existing.trimEnd()}\n\n---\n\n${buildExcerptSection(payload)}\n`
+			: buildNewNoteMarkdown(record, noteTitle, payload);
+	await atomicWriteFile(absPath, nextContent, {
+		mode: 0o600,
+		beforeCommit: async () => {
+			await assertNoSymlinkPath(vaultRoot, target);
+			if ((await assertPathWithinRoots(absPath, [vaultRoot])) !== absPath) {
+				throw new NshHostError("INVALID_PATH", "Path changed before write");
+			}
+		},
+	});
+	if ((await readNoteNoFollow(absPath)) !== nextContent) {
+		throw new Error("Write verification failed");
 	}
-	const nextContent = existsSync(absPath)
-		? `${(await readBounded(absPath)).trimEnd()}\n\n---\n\n${buildExcerptSection(payload)}\n`
-		: buildNewNoteMarkdown(record, noteTitle, payload);
-	await writeChecked(absPath, nextContent, [vaultRoot]);
 	return { path: toPosixPath(relative(vaultRoot, absPath)), title: noteTitle };
 }

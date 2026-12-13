@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
@@ -46,12 +46,18 @@ export async function extractPdfPages(
 		if (existsSync(cacheFile)) {
 			try {
 				await assertNoSymlinks([...managedAncestors, cacheFile]);
-				const statInfo = await lstat(cacheFile);
-				if (statInfo.isFile() && statInfo.size <= MAX_CACHE_FILE_BYTES) {
-					const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { pages?: unknown };
-					if (Array.isArray(cached.pages) && cached.pages.every((p) => typeof p === "string")) {
-						return { pageCount: cached.pages.length, pages: cached.pages };
+				const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+				const handle = await open(cacheFile, flags);
+				try {
+					const statInfo = await handle.stat();
+					if (statInfo.isFile() && statInfo.size <= MAX_CACHE_FILE_BYTES) {
+						const cached = JSON.parse(await handle.readFile("utf8")) as { pages?: unknown };
+						if (Array.isArray(cached.pages) && cached.pages.every((p) => typeof p === "string")) {
+							return { pageCount: cached.pages.length, pages: cached.pages };
+						}
 					}
+				} finally {
+					await handle.close();
 				}
 			} catch {
 				// Rebuild cache if unreadable
@@ -87,11 +93,15 @@ export async function extractPdfPages(
 		}
 		if (sha) {
 			const cacheFile = pageCachePath(ctx, sha);
-			await assertNoSymlinks([...managedAncestors, cacheFile]).catch(() => undefined);
-			await mkdir(filesDir, { recursive: true }).catch(() => undefined);
-			await atomicWriteFile(cacheFile, JSON.stringify({ pageCount: pages.length, pages }), {
-				mode: 0o600,
-			}).catch(() => undefined);
+			try {
+				await assertNoSymlinks([...managedAncestors, cacheFile]);
+				await mkdir(filesDir, { recursive: true });
+				await atomicWriteFile(cacheFile, JSON.stringify({ pageCount: pages.length, pages }), {
+					mode: 0o600,
+				});
+			} catch {
+				// Skip cache write if managed path is unsafe or unwritable
+			}
 		}
 		return { pageCount: pages.length, pages };
 	} finally {
