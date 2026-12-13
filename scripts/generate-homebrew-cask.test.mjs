@@ -76,3 +76,39 @@ test("CLI computes SHA-256 from --dist-dir and writes valid Casks/drone.rb", asy
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("renderHomebrewCask supports arm64-only single-architecture mode and auto-detection", async () => {
+	const rb = renderHomebrewCask({
+		version: "0.39.5",
+		arm64Sha256: SAMPLE_ARM,
+		arm64Only: true,
+	});
+	assert.match(rb, /version "0\.39\.5"/);
+	assert.match(rb, new RegExp(`sha256 "${SAMPLE_ARM}"`));
+	assert.match(rb, /drone-mac-arm64\.dmg/);
+	assert.match(rb, /depends_on arch: :arm64/);
+	assert.doesNotMatch(rb, /intel:/);
+	assert.match(rb, /xattr -cr \/Applications\/Drone\.app/);
+
+	const dir = await mkdtemp(join(tmpdir(), "drone-cask-arm64-only-"));
+	try {
+		const armBytes = Buffer.from("arm64-only-dmg-payload");
+		await writeFile(join(dir, "drone-mac-arm64.dmg"), armBytes);
+		const outPath = join(dir, "Casks", "drone.rb");
+		execFileSync(
+			process.execPath,
+			["scripts/generate-homebrew-cask.mjs", "--version", "0.39.5", "--dist-dir", dir, "--out", outPath],
+			{ stdio: "pipe" },
+		);
+		const rendered = await readFile(outPath, "utf8");
+		const expectedArm = createHash("sha256").update(armBytes).digest("hex");
+		assert.ok(rendered.includes(expectedArm));
+		assert.match(rendered, /depends_on arch: :arm64/);
+		assert.doesNotMatch(rendered, /intel:/);
+		if (process.platform !== "win32") {
+			execFileSync("ruby", ["-c", outPath], { stdio: "pipe" });
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

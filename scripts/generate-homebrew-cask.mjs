@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
 
@@ -15,6 +15,7 @@ export function parseArgs(argv) {
 		x64Sha256: "",
 		distDir: "",
 		out: "",
+		arm64Only: false,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
@@ -34,6 +35,8 @@ export function parseArgs(argv) {
 		} else if (arg === "--out") {
 			opts.out = next;
 			i += 1;
+		} else if (arg === "--arm64-only") {
+			opts.arm64Only = true;
 		}
 	}
 	return opts;
@@ -49,7 +52,16 @@ export async function sha256File(filePath) {
 	});
 }
 
-export function renderHomebrewCask({ version, arm64Sha256, x64Sha256 }) {
+export function parseSha256Sums(content) {
+	const map = new Map();
+	for (const line of String(content ?? "").split(/\r?\n/)) {
+		const match = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim());
+		if (match) map.set(match[2].trim(), match[1].toLowerCase());
+	}
+	return map;
+}
+
+export function renderHomebrewCask({ version, arm64Sha256, x64Sha256, arm64Only = false }) {
 	const cleanVersion = String(version ?? "")
 		.trim()
 		.replace(/^v/, "");
@@ -59,20 +71,39 @@ export function renderHomebrewCask({ version, arm64Sha256, x64Sha256 }) {
 	const arm = String(arm64Sha256 ?? "")
 		.trim()
 		.toLowerCase();
+	if (!SHA256_RE.test(arm)) throw new Error(`Invalid arm64 SHA-256: "${arm64Sha256}"`);
+
 	const intel = String(x64Sha256 ?? "")
 		.trim()
 		.toLowerCase();
-	if (!SHA256_RE.test(arm)) throw new Error(`Invalid arm64 SHA-256: "${arm64Sha256}"`);
-	if (!SHA256_RE.test(intel)) throw new Error(`Invalid x64 SHA-256: "${x64Sha256}"`);
+	const singleArm64 = Boolean(arm64Only) || !intel;
+	if (!singleArm64 && !SHA256_RE.test(intel)) {
+		throw new Error(`Invalid x64 SHA-256: "${x64Sha256}"`);
+	}
+
+	const headerLines = singleArm64
+		? [
+				`  version "${cleanVersion}"`,
+				`  sha256 "${arm}"`,
+				"",
+				'  url "https://github.com/Gyoungwe/Drone/releases/download/v#{version}/drone-mac-arm64.dmg"',
+			]
+		: [
+				'  arch arm: "arm64", intel: "x64"',
+				"",
+				`  version "${cleanVersion}"`,
+				`  sha256 arm:   "${arm}",`,
+				`         intel: "${intel}"`,
+				"",
+				'  url "https://github.com/Gyoungwe/Drone/releases/download/v#{version}/drone-mac-#{arch}.dmg"',
+			];
+
+	const dependsLines = singleArm64
+		? ["  depends_on macos: :ventura", "  depends_on arch: :arm64"]
+		: ["  depends_on macos: :ventura"];
 
 	return `cask "drone" do
-  arch arm: "arm64", intel: "x64"
-
-  version "${cleanVersion}"
-  sha256 arm:   "${arm}",
-         intel: "${intel}"
-
-  url "https://github.com/Gyoungwe/Drone/releases/download/v#{version}/drone-mac-#{arch}.dmg"
+${headerLines.join("\n")}
   name "Drone"
   desc "Local-first scientific research workbench built on the Pi coding agent"
   homepage "https://github.com/Gyoungwe/Drone"
@@ -82,7 +113,7 @@ export function renderHomebrewCask({ version, arm64Sha256, x64Sha256 }) {
     strategy :github_latest
   end
 
-  depends_on macos: :ventura
+${dependsLines.join("\n")}
 
   app "Drone.app"
 
@@ -102,19 +133,37 @@ end
 `;
 }
 
+async function resolveHashesFromDistDir(distDir, opts) {
+	const dir = resolve(distDir);
+	let arm64Sha256 = opts.arm64Sha256;
+	let x64Sha256 = opts.arm64Only ? "" : opts.x64Sha256;
+	const sumsPath = join(dir, "SHA256SUMS");
+	const sums = existsSync(sumsPath) ? parseSha256Sums(await readFile(sumsPath, "utf8")) : new Map();
+
+	const armPath = join(dir, "drone-mac-arm64.dmg");
+	if (!arm64Sha256) {
+		if (existsSync(armPath)) arm64Sha256 = await sha256File(armPath);
+		else if (sums.has("drone-mac-arm64.dmg")) arm64Sha256 = sums.get("drone-mac-arm64.dmg");
+	}
+	if (!opts.arm64Only && !x64Sha256) {
+		const x64Path = join(dir, "drone-mac-x64.dmg");
+		if (existsSync(x64Path)) x64Sha256 = await sha256File(x64Path);
+		else if (sums.has("drone-mac-x64.dmg")) x64Sha256 = sums.get("drone-mac-x64.dmg");
+	}
+	return { arm64Sha256, x64Sha256 };
+}
+
 async function main() {
 	const opts = parseArgs(process.argv.slice(2));
-	let arm64Sha256 = opts.arm64Sha256;
-	let x64Sha256 = opts.x64Sha256;
-	if (opts.distDir) {
-		const dir = resolve(opts.distDir);
-		if (!arm64Sha256) arm64Sha256 = await sha256File(join(dir, "drone-mac-arm64.dmg"));
-		if (!x64Sha256) x64Sha256 = await sha256File(join(dir, "drone-mac-x64.dmg"));
-	}
+	const { arm64Sha256, x64Sha256 } = opts.distDir
+		? await resolveHashesFromDistDir(opts.distDir, opts)
+		: { arm64Sha256: opts.arm64Sha256, x64Sha256: opts.arm64Only ? "" : opts.x64Sha256 };
+
 	const ruby = renderHomebrewCask({
 		version: opts.version,
 		arm64Sha256,
 		x64Sha256,
+		arm64Only: opts.arm64Only || !x64Sha256,
 	});
 	if (opts.out) {
 		const outPath = resolve(opts.out);

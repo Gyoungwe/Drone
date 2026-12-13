@@ -1,4 +1,4 @@
-export { parseCliArgs, runNshHostCli } from "./cli";
+export { parseCliArgs, runNshHostCli, runSelfCheck, type SelfCheckResult } from "./cli";
 export {
 	createHostPdfRenderer,
 	type NshHostDaemon,
@@ -7,10 +7,32 @@ export {
 } from "./daemon";
 export { bridgeBackendEvents, mapSharedComputeJob } from "./events-bridge";
 export {
+	assertHostIntegrity,
 	assertSecureNodeRuntime,
 	type HardeningCheckOptions,
+	type HostIntegrityOptions,
+	type HostIntegrityResult,
+	type HostLayout,
+	type HostManifest,
+	type HostRuntimeMode,
+	readHostManifest,
+	resolveHostLayout,
 	sanitizeErrorMessage,
 } from "./hardening";
+export {
+	ALLOWED_UPDATE_HOSTS,
+	assertAllowedUpdateUrl,
+	checkForNshUpdate,
+	compareSemver,
+	DEFAULT_LATEST_RELEASE_URL,
+	expectedAssetNameForTarget,
+	fetchAllowlistedText,
+	type NshUpdateCheckOptions,
+	type NshUpdateInfo,
+	parseSha256Sums,
+	type Sha256VerificationResult,
+	verifyArtifactSha256,
+} from "./nsh-updater";
 export {
 	type ClientToHostFrame,
 	DEFAULT_HELLO_TIMEOUT_MS,
