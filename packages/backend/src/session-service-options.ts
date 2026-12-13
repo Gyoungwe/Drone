@@ -3,6 +3,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { PermissionSettingsService } from "./services/permissions";
 
 export interface SessionServiceOptions {
+	onDirectJob?: (gate: import("./permissions/gate").PermissionGate, event: unknown) => void;
 	/** 已登记的远程主机目录（由组合根接到计算主机登记表），供 ssh / ssh_hosts 工具使用 */
 	listSshHosts?: () => Promise<import("./compute/ssh-host-config").SshHostEntry[]>;
 	/** 观察记忆库；缺省不捕获、不注入。 */

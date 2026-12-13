@@ -6,6 +6,8 @@ import type {
 	LiteratureTranslateResult,
 } from "@drone/shared";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
+import { DirectJobs } from "./compute/direct-job";
+import { answerDirectJob } from "./compute/direct-request";
 import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
@@ -53,6 +55,7 @@ export { resolveWaitCwd } from "./services/wait-composition";
 export type { SessionServicePort } from "./session-service-port";
 
 export interface BackendServices {
+	directJobs?: DirectJobs;
 	/** Harness side of the bundled extensions: keychain logins (never returned) and `pi-knowledge:read`. */
 	extensionCredentials: SessionService["harness"]["credentials"];
 	knowledgeRead: SessionService["harness"]["knowledge"];
@@ -160,6 +163,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
 	const sessions = new SessionService({
 		...options,
+		onDirectJob: (gate, event) => answerDirectJob(gate, event, compute, directJobs),
 		runtime,
 		permissions,
 		inquiryDir: options.inquiryDir,
@@ -228,11 +232,26 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		runtime.compute = { service: compute, adapter: computeAdapter };
 	}
 	void computeAdapter.init?.();
-	const { items, dispose: disposeWaits } = composeItemsAndWaits({
+	const {
+		items,
+		waitRelay,
+		dispose: disposeWaits,
+	} = composeItemsAndWaits({
 		sessions,
 		compute,
 		defaultCwd: options.defaultCwd,
 		dailyDiscovery: options.dailyDiscovery,
+	});
+	const directJobs = new DirectJobs(options.computeAgentDir ?? getAgentDir(), (job) => {
+		if (job.state !== "running")
+			void waitRelay.emitInternalEvent("compute.job_finished", {
+				jobId: job.id,
+				hostId: job.hostId,
+				status: job.state,
+				exitCode: job.exitCode,
+				scheduler: "direct",
+				finishedAt: Date.now(),
+			});
 	});
 	let botService!: BotService;
 	const dispatch = startHostDispatch(sessions, runtime, {
@@ -274,6 +293,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		subagents: sessions.subagents,
 		bots: botService,
 		items,
+		directJobs,
 		projectTrust: sessions.projectTrust,
 		compute,
 		backgroundJobs,
@@ -297,6 +317,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		}),
 		dispose: async () => {
 			disposeWaits();
+			directJobs.close();
 			detachInquiryComputeEvents();
 			await sessions.dispose();
 			await sessions.fastbrain?.localLaya.dispose();

@@ -75,6 +75,10 @@ export function mapSharedComputeJob(job: SharedComputeJob): ComputeJob {
 	return {
 		id: job.id,
 		hostId: job.hostId,
+		sessionId: job.sessionId,
+		started: job.startedAt ? Date.parse(job.startedAt) : undefined,
+		finished: job.finishedAt ? Date.parse(job.finishedAt) : undefined,
+		exitCode: job.exitCode,
 		name: job.label ?? job.id,
 		state: mapJobState(String(job.state)),
 		progress: progress?.totalTasks

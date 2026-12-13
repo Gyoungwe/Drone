@@ -7,12 +7,16 @@ import type { ComputeExecutor } from "./compute";
 import { ComputeService } from "./compute";
 import { createComputeServiceAdapter } from "./compute-adapter";
 import {
-	buildOpenSshProbeArgs,
 	formatSshProbeDetails,
 	parseSshActivityEvent,
 	parseSshProbeOutput,
+	buildOpenSshProbeArgs as probeArgs,
 	type SshProbeRunner,
 } from "./compute-ssh-probe";
+
+function buildOpenSshProbeArgs(profile: Parameters<typeof probeArgs>[0]) {
+	return probeArgs(profile, "/agent data/known_hosts");
+}
 
 const SAMPLE_PROBE_STDOUT = [
 	"UNAME=Linux x86_64",
@@ -21,6 +25,15 @@ const SAMPLE_PROBE_STDOUT = [
 	"MEMKB=65884160",
 	"DISK=419430400 42%",
 ].join("\n");
+
+it("enforces strict SSH verification even with a permissive user config", () => {
+	const args = buildOpenSshProbeArgs({ alias: "lab", host: "lab.invalid" });
+	expect(args).toContain("StrictHostKeyChecking=yes");
+	expect(args).toContain("UpdateHostKeys=no");
+	const files = args.find((arg) => arg.startsWith("UserKnownHostsFile="));
+	expect(files).toBe('UserKnownHostsFile="/agent data/known_hosts"');
+	expect(args).toContain("GlobalKnownHostsFile=none");
+});
 
 describe("compute-ssh-probe", () => {
 	it("builds safe non-interactive OpenSSH args and parses POSIX probe output", () => {

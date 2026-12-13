@@ -46,6 +46,7 @@ export interface WaitCompositionDeps {
 }
 
 export function composeItemsAndWaits(deps: WaitCompositionDeps): {
+	waitRelay: WaitRelayService;
 	items: ItemsService;
 	dispose: () => void;
 } {
@@ -117,6 +118,7 @@ export function composeItemsAndWaits(deps: WaitCompositionDeps): {
 	const detachComputeWaits = attachComputeJobWakeup({ compute, waitRelay });
 	if (deps.dailyDiscovery !== false) void waitRelay.refresh();
 	return {
+		waitRelay,
 		items,
 		dispose: () => {
 			waitRelay.stop();

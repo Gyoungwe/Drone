@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import type { HostProfile } from "@drone/compute";
 import type { ComputeHost } from "@drone/shared";
-import { appendOpenSshHostArgs, isSafeSshToken } from "../compute/ssh-host-config";
+import { appendOpenSshHostArgs, isSafeSshToken, strictSshOptions } from "../compute/ssh-host-config";
 import { asRecord, isoTime, nonNegInt, own, positiveInt } from "./compute-host-projection";
 
 export interface SshProbeExecResult {
@@ -68,11 +69,12 @@ function defaultOpenSshRunner(args: readonly string[], timeoutMs: number): Promi
 	});
 }
 
-export function buildOpenSshProbeArgs(profile: HostProfile): string[] {
+export function buildOpenSshProbeArgs(profile: HostProfile, knownHosts: string): string[] {
 	const target = (profile.host || profile.alias).trim();
 	if (!isSafeSshToken(target)) throw new Error(`Invalid SSH probe target: ${profile.alias}`);
 	const args = [
 		"-n",
+		...strictSshOptions(knownHosts),
 		"-o",
 		"BatchMode=yes",
 		"-o",
@@ -134,10 +136,12 @@ export function formatSshProbeDetails(summary: Omit<SshProbeSummary, "checkedAt"
 
 export async function probeHostViaOpenSsh(
 	profile: HostProfile,
+	computeRoot: string,
 	runner: SshProbeRunner = defaultOpenSshRunner,
 ): Promise<SshProbeSummary> {
 	const started = Date.now();
-	const res = await runner(buildOpenSshProbeArgs(profile), SSH_PROBE_TIMEOUT_MS);
+	const args = buildOpenSshProbeArgs(profile, join(computeRoot, "known_hosts"));
+	const res = await runner(args, SSH_PROBE_TIMEOUT_MS);
 	const latencyMs = Math.max(0, Date.now() - started);
 	if (res.exitCode !== 0) {
 		throw new Error((res.stderr || res.stdout || "SSH connection failed").trim().slice(0, 400));

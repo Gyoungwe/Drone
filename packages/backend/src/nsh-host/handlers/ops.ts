@@ -1,4 +1,6 @@
 import type { PermissionAnswer } from "@drone/shared";
+import { DirectJobs, redactDirectOutput } from "../../compute/direct-job";
+import { runRemote } from "../../compute/direct-remote";
 import { mapSharedComputeJob } from "../events-bridge";
 import {
 	type ComputeHost,
@@ -19,7 +21,67 @@ function mapPermissionDecision(decision: PermissionDecision): PermissionAnswer {
 	throw new NshHostError("INVALID_ARGS", "Invalid permission decision");
 }
 
+const DIRECT_UI_SCOPE = "ops-ui";
+
+function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHandler> {
+	const profile = async (id: unknown) => {
+		const host = await ctx.backend.compute?.getHost(String(id));
+		if (!host || host.host === "local") throw new NshHostError("INVALID_ARGS", "Remote host required");
+		return host;
+	};
+	return {
+		"ops.prepareDirect": async (id, input) => {
+			if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Invalid input");
+			return jobs.prepare(await profile(id), input as Record<string, unknown>, DIRECT_UI_SCOPE);
+		},
+		"ops.reviewDirect": async (id, approve) =>
+			approve === true
+				? jobs.approve(String(id), DIRECT_UI_SCOPE)
+				: jobs.discard(String(id), DIRECT_UI_SCOPE),
+		"ops.getJobResult": async (id) => (await jobs.action(String(id), "result")).text,
+		"ops.testHost": async (rawId, accepted) => {
+			const id = String(rawId ?? "");
+			const start = Date.now();
+			if (id !== "local" && ctx.backend.compute) {
+				const host = await profile(id);
+				const reply = await runRemote(
+					host,
+					"probe",
+					{},
+					ctx.agentDir,
+					typeof accepted === "string" ? accepted : undefined,
+				);
+				return {
+					...reply,
+					address: host.host,
+					ok: !("fingerprint" in reply) && !("changed" in reply),
+					latencyMs: Date.now() - start,
+					message: "",
+				};
+			}
+			const probed = await ctx.backend.computeAdapter?.probeHost(id);
+			const ok = probed?.health.status === "healthy";
+			return { ok, latencyMs: Date.now() - start, message: probed?.health.status };
+		},
+	};
+}
+
+function validateJobPageArgs(rawId: unknown, cursor: unknown): { id: string; offset?: string } {
+	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || /[\0\r\n]/u.test(rawId))
+		throw new NshHostError("INVALID_ARGS", "Invalid job id");
+	if (
+		cursor !== undefined &&
+		cursor !== null &&
+		(typeof cursor !== "string" || cursor.length > 256 || /[\0\r\n]/u.test(cursor))
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid cursor");
+	return { id: rawId, offset: typeof cursor === "string" ? cursor : undefined };
+}
+
 function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
+	const jobs = ctx.backend.directJobs ?? new DirectJobs(ctx.agentDir, () => undefined);
+	jobs.onUpdate = (job) => ctx.emitEvent({ type: "job_updated", job });
+	ctx.onClose?.(() => jobs.close());
 	const adapter = () => {
 		if (!ctx.backend.computeAdapter) throw new NshHostError("SERVICE_UNAVAILABLE", "Compute unavailable");
 		return ctx.backend.computeAdapter;
@@ -59,19 +121,13 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			});
 			return mapHost(saved);
 		},
-		"ops.testHost": async (rawId) => {
-			const id = String(rawId ?? "");
-			const start = Date.now();
-			const probed = await adapter().probeHost(id);
-			const ok = probed.health.status === "healthy";
-			return { ok, latencyMs: Date.now() - start, message: probed.health.status };
-		},
+		...directOps(ctx, jobs),
 		"ops.listJobs": async (): Promise<ComputeJob[]> => {
-			const jobs = await adapter().listJobs();
-			return jobs.map(mapSharedComputeJob);
+			return [...(await jobs.list()), ...(await adapter().listJobs()).map(mapSharedComputeJob)];
 		},
 		"ops.cancelJob": async (rawId): Promise<ComputeJob> => {
 			const id = String(rawId ?? "");
+			if (id.startsWith("direct-")) return (await jobs.action(id, "cancel")).job;
 			if (!ctx.backend.computeAdapter)
 				throw new NshHostError("SERVICE_UNAVAILABLE", "Compute adapter unavailable");
 			await adapter().cancelJob(id);
@@ -79,11 +135,21 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			if (updated) return mapSharedComputeJob(updated);
 			throw new NshHostError("NOT_FOUND", "Job missing after cancellation");
 		},
+		"ops.getJobPage": async (rawId, cursor) => {
+			const { id, offset } = validateJobPageArgs(rawId, cursor);
+			if (id.startsWith("direct-")) return jobs.page(id, offset);
+			const chunk = await adapter().getLogs(id, offset);
+			return {
+				text: redactDirectOutput(chunk.text ?? "", 262144),
+				cursor: chunk.cursor !== offset ? chunk.cursor : undefined,
+			};
+		},
 		"ops.getJobLog": async (rawId): Promise<string> => {
 			const id = String(rawId ?? "");
+			if (id.startsWith("direct-")) return (await jobs.action(id, "log")).text;
 
 			const chunk = await adapter().getLogs(id);
-			return chunk.text ?? "";
+			return redactDirectOutput(chunk.text ?? "", 8192);
 		},
 	};
 }

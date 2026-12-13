@@ -1,6 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type {
 	HostProfile,
@@ -19,6 +18,7 @@ import {
 	DEFAULT_MAX_UPLOAD_BYTES,
 	DEFAULT_TIMEOUT_MS,
 	type DefaultComputeExecutorOptions,
+	expandHome,
 	readUpload,
 	safeRemoteAbsolutePath,
 	shellQuote,
@@ -26,7 +26,13 @@ import {
 	withTimeout,
 	writable,
 } from "./runner-helpers";
-import { appendOpenSshHostArgs, HostKeyPolicy, sshLines } from "./ssh-host-config";
+import {
+	appendOpenSshHostArgs,
+	HostKeyPolicy,
+	isSafeSshToken,
+	sshLines,
+	strictSshOptions,
+} from "./ssh-host-config";
 
 function processShell(child: ChildProcessWithoutNullStreams): ShellChannel {
 	return {
@@ -190,18 +196,16 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 	}
 
 	private sshArgs(): string[] {
+		if (!isSafeSshToken(this.host.host)) throw new Error(`Invalid SSH host: ${this.host.alias}`);
+		if (this.host.username !== undefined && !isSafeSshToken(this.host.username))
+			throw new Error(`Invalid SSH username for ${this.host.alias}`);
 		const userHost = `${this.host.username ? `${this.host.username}@` : ""}${this.host.host}`;
-		const userKnownHosts = join(homedir(), ".ssh", "known_hosts");
-		const droneKnownHosts =
-			this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts");
-		const args = [
-			"BatchMode=yes",
-			"StrictHostKeyChecking=yes",
-			`UserKnownHostsFile=${userKnownHosts},${droneKnownHosts}`,
-			"ForwardAgent=no",
-		].flatMap((option) => ["-o", option]);
+		const droneKnownHosts = expandHome(
+			this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts"),
+		);
+		const args = [...strictSshOptions(droneKnownHosts), "-o", "BatchMode=yes", "-o", "ForwardAgent=no"];
 		appendOpenSshHostArgs(args, this.host);
-		args.push(userHost);
+		args.push("--", userHost);
 		return args;
 	}
 
@@ -225,7 +229,18 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 
 	private async ensureHostKey(): Promise<void> {
 		if (this.checkedHostKey) return;
-		const args = ["-p", String(this.host.port ?? 22), "-T", "5", this.host.host];
+		if (!isSafeSshToken(this.host.host)) throw new Error(`Invalid SSH host: ${this.host.alias}`);
+		if (!this.host.hostKeyFingerprint && (await this.policy.pinned(this.host))) return;
+		const args = [
+			"-p",
+			String(this.host.port ?? 22),
+			"-T",
+			"5",
+			"-t",
+			"ed25519,ecdsa,rsa",
+			"--",
+			this.host.host,
+		];
 		const scan = spawn("ssh-keyscan", args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
 		const output = captureOutput(scan.stdout, scan.stderr);
 		const code = await withTimeout(
@@ -239,7 +254,8 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 		const { stdout, stderr } = output();
 		if (code !== 0 || stdout.length === 0)
 			throw new ComputeTransportError("host-key-scan", stderr.toString("utf8") || "ssh-keyscan failed", true);
-		const fields = sshLines(stdout.toString("utf8"))[0]?.split(/\s+/u);
+		const lines = sshLines(stdout.toString("utf8"));
+		const fields = (lines.find((line) => line.includes(" ssh-ed25519 ")) ?? lines[0])?.split(/\s+/u);
 		if (!fields || fields.length < 3)
 			throw new ComputeTransportError("host-key-scan", "ssh-keyscan returned no host key");
 		const encodedKey = fields[2];
