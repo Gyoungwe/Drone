@@ -30,7 +30,9 @@ type Draft = {
 	resources: string;
 	result: string;
 };
-type RecordEntry = Omit<Draft, "command" | "scope" | "createdAt"> & {
+type RecordEntry = Omit<Draft, "scope" | "createdAt"> & {
+	sessionId?: string;
+	finished?: number;
 	started: number;
 	state: DirectReply["state"];
 	exitCode?: number;
@@ -39,7 +41,12 @@ function summary(entry: RecordEntry) {
 	return {
 		id: entry.id,
 		hostId: entry.host.alias,
-		name: entry.result || entry.cwd,
+		name: redactDirectOutput(entry.result || entry.cwd, 32768),
+		sessionId: entry.sessionId,
+		started: entry.started,
+		finished: entry.finished,
+		cwd: redactDirectOutput(entry.cwd, 32768),
+		command: entry.command && redactDirectOutput(entry.command, 65536),
 		state: entry.state,
 		progress: entry.state === "running" ? 0 : 1,
 		elapsed: entry.exitCode === undefined ? "…" : `exit ${entry.exitCode}`,
@@ -156,7 +163,7 @@ export class DirectJobs {
 		const draft = this.drafts.get(id);
 		if (draft && draft.scope === scope) this.drafts.delete(id);
 	}
-	async approve(id: string, scope = "default") {
+	async approve(id: string, scope = "default", sessionId?: string) {
 		const draft = this.drafts.get(id);
 		if (!draft) throw Error("Approval expired");
 		if (Date.now() - draft.createdAt > DRAFT_TTL_MS) {
@@ -166,7 +173,13 @@ export class DirectJobs {
 		if (draft.scope !== scope) throw Error("Approval scope mismatch");
 		this.drafts.delete(id);
 		const { command, scope: _scope, createdAt: _createdAt, ...details } = draft;
-		const entry: RecordEntry = { ...details, state: "running", started: Date.now() };
+		const entry: RecordEntry = {
+			...details,
+			command: redactDirectOutput(command, 65536),
+			sessionId,
+			state: "running",
+			started: Date.now(),
+		};
 		const response = await this.remote(
 			entry.host,
 			"start",
@@ -196,6 +209,21 @@ export class DirectJobs {
 		for (const entry of entries) this.watch(entry);
 		return entries.map(summary);
 	}
+	async page(id: string, cursor?: string) {
+		const entry = await this.get(id);
+		if (cursor !== undefined && !/^\d{1,16}$/u.test(cursor)) throw Error("Invalid cursor");
+		const reply = await this.remote(
+			entry.host,
+			"log",
+			{ ...this.payload(entry), page: true, cursor },
+			this.agentDir,
+		);
+		if (!("state" in reply)) throw Error("Host not trusted");
+		return {
+			text: redactDirectOutput(redactDiagnosticText(reply.text ?? ""), 262144),
+			cursor: reply.cursor,
+		};
+	}
 	async action(id: string, op: "status" | "log" | "cancel" | "result") {
 		const entry = await this.get(id);
 		if (op === "cancel" && entry.state !== "running") throw Error("Job already finished");
@@ -210,9 +238,12 @@ export class DirectJobs {
 					transitioned = true;
 					current.state = reply.state;
 					current.exitCode = reply.exitCode;
+					current.finished = Date.now();
 				}
 			});
 			if (transitioned) this.emit(summary(await this.get(id)));
+		} else if (op === "cancel" && entry.state === "running") {
+			this.watch(entry, 400);
 		}
 		const text = typeof reply.text === "string" ? reply.text : "";
 		return {
@@ -225,9 +256,14 @@ export class DirectJobs {
 						: "",
 		};
 	}
-	private watch(entry: RecordEntry) {
-		if (this.closed || entry.state !== "running" || this.watching.has(entry.id)) return;
+	private watch(entry: RecordEntry, delayMs = 3000) {
+		if (this.closed || entry.state !== "running") return;
 		const id = entry.id;
+		if (this.watching.has(id)) {
+			if (delayMs >= 3000) return;
+			clearTimeout(this.watching.get(id));
+			this.watching.delete(id);
+		}
 		const timer = setTimeout(async () => {
 			let next: RecordEntry | undefined;
 			try {
@@ -245,7 +281,7 @@ export class DirectJobs {
 				this.watching.delete(id);
 				if (next) this.watch(next);
 			}
-		}, 3000);
+		}, delayMs);
 		this.watching.set(id, timer.unref());
 	}
 	close() {

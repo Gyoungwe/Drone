@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import type { HostProfile } from "@drone/compute";
 import { OpenSshRunnerTransport } from "./process-runner-transports";
 import { isSafeSshToken } from "./ssh-host-config";
@@ -28,7 +29,7 @@ if op in ("probe","start"):
     scheduler=next((name for name in ("sbatch","qsub","bsub") if shutil.which(name)),None)
     if op=="probe":
         reply(direct=not scheduler)
-    if scheduler:
+    if scheduler and not req.get("local"):
         sys.exit(2)
 os.umask(0o077)
 job_id=req.get("id","")
@@ -116,7 +117,24 @@ if op in ("log","result"):
         path=inside(folder,log)
     if not stat.S_ISREG(path.stat().st_mode):
         sys.exit(4)
-    values["text"]=tail(path)
+    if op=="log" and req.get("page"):
+        with path.open("rb") as stream:
+            size=os.fstat(stream.fileno()).st_size
+            end=min(size,int(req.get("cursor",size)))
+            start=max(0,end-32768)
+            stream.seek(start)
+            data=stream.read(end-start)
+            if start:
+                cut=data.find(b"\\n",0,8192)+1
+                while cut<len(data) and data[cut]&192==128:
+                    cut+=1
+                if cut<len(data):
+                    start+=cut
+                    data=data[cut:]
+                values["cursor"]=str(start)
+            values["text"]=data.decode("utf8","replace")
+    else:
+        values["text"]=tail(path)
 reply(**values)
 `;
 
@@ -124,9 +142,23 @@ export type DirectReply = {
 	state: "running" | "cancelled" | "failed" | "succeeded";
 	exitCode?: number;
 	text?: string;
+	cursor?: string;
 	direct?: boolean;
 };
 
+function localJob(op: string, data: object) {
+	return new Promise<DirectReply>((resolve, reject) => {
+		const child = execFile("python3", ["-I", "-c", directProgram], { timeout: 15000 }, (error, stdout) => {
+			if (error) return reject(Error("Local job unavailable"));
+			try {
+				resolve(JSON.parse(stdout));
+			} catch (reason) {
+				reject(reason);
+			}
+		});
+		child.stdin?.on("error", reject).end(JSON.stringify({ ...data, op, local: true }));
+	});
+}
 export async function runRemote(
 	host: HostProfile,
 	op: string,
@@ -134,6 +166,7 @@ export async function runRemote(
 	agentDir: string,
 	accepted?: string,
 ) {
+	if (host.host === "local" && host.alias === "local") return localJob(op, data);
 	if (!isSafeSshToken(host.host) || (host.username && !isSafeSshToken(host.username)))
 		throw Error("Invalid host");
 	const prompt: { fingerprint?: string } = {};

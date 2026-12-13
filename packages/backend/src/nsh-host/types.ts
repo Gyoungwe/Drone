@@ -79,6 +79,11 @@ export interface ComputeHost {
 }
 
 export interface ComputeJob {
+	sessionId?: string;
+	started?: number;
+	finished?: number;
+	exitCode?: number;
+	cwd?: string;
 	id: string;
 	hostId: string;
 	name: string;

@@ -86,9 +86,11 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 	);
 	const check = (event: ToolCallEvent, ctx: ExtensionContext) => {
 		const mode = options?.getMode?.() ?? "default";
+		const local =
+			event.toolName === "direct_job" && event.input.host === "local" && event.input.action === "submit";
 		const data: EvaluatePermission<ToolCallEvent, ExtensionContext> = {
 			agentDir,
-			event,
+			event: local ? { ...event, toolName: "bash", input: { command: String(event.input.command) } } : event,
 			ctx,
 			projectRoot,
 			mode,

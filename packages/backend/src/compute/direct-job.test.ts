@@ -16,9 +16,21 @@ it("emits a single terminal transition when logs and status finish concurrently"
 	try {
 		const draft = jobs.prepare(
 			{ host: "host.invalid", alias: "host" },
-			{ root: "/work", cwd: "/work", command: "true", resources: "", result: "" },
+			{
+				root: "/work",
+				cwd: "/work",
+				command: "printf text; token=private-fixture",
+				resources: "",
+				result: "",
+			},
 		);
-		const job = await jobs.approve(draft.id);
+		const job = await jobs.approve(draft.id, "default", "session-a");
+		expect(job).toMatchObject({
+			sessionId: "session-a",
+			cwd: "/work",
+			command: "printf text; token=[REDACTED]",
+		});
+		expect((await jobs.list())[0]?.command).toBe(job.command);
 		const [, log] = await Promise.all([jobs.action(job.id, "status"), jobs.action(job.id, "log")]);
 		expect(log.text).not.toContain("private-fixture");
 		expect(publish).toHaveBeenCalledTimes(2);
@@ -130,6 +142,47 @@ it("redacts secrets in both log and result previews and bounds result preview to
 		const log = await jobs.action(job.id, "log");
 		expect(log.text).not.toContain("secret-aws-fixture");
 		expect(log.text).not.toContain("b3BlbnNzaC1rZXktdjE=");
+	} finally {
+		jobs.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it("runs local background commands in isolated process groups and pages redacted output", async () => {
+	if (process.platform === "win32") return;
+	const root = await mkdtemp(join(tmpdir(), "direct-local-"));
+	const host = { alias: "local", host: "local" };
+	const jobs = new DirectJobs(root, vi.fn());
+	try {
+		const d1 = jobs.prepare(host, {
+			command: "printf 'job1-start\\n'; sleep 30",
+			root,
+			cwd: root,
+			resources: "",
+			result: "",
+		});
+		const d2 = jobs.prepare(host, {
+			command: "sleep 1; printf 'job2-done token=local-secret-fixture\\n'",
+			root,
+			cwd: root,
+			resources: "",
+			result: "",
+		});
+		const job1 = await jobs.approve(d1.id, "default", "sess-local");
+		const job2 = await jobs.approve(d2.id, "default", "sess-local");
+		await jobs.action(job1.id, "cancel");
+		let state1 = "running";
+		let state2 = "running";
+		for (let i = 0; i < 20 && (state1 === "running" || state2 === "running"); i++) {
+			await new Promise((r) => setTimeout(r, 250));
+			state1 = (await jobs.action(job1.id, "status")).job.state;
+			state2 = (await jobs.action(job2.id, "status")).job.state;
+		}
+		expect(state1).toBe("cancelled");
+		expect(state2).toBe("succeeded");
+		const page = await jobs.page(job2.id);
+		expect(page.text).toContain("job2-done");
+		expect(page.text).not.toContain("local-secret-fixture");
 	} finally {
 		jobs.close();
 		await rm(root, { recursive: true, force: true });

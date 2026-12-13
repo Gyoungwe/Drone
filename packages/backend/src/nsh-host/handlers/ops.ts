@@ -1,5 +1,5 @@
 import type { PermissionAnswer } from "@drone/shared";
-import { DirectJobs } from "../../compute/direct-job";
+import { DirectJobs, redactDirectOutput } from "../../compute/direct-job";
 import { runRemote } from "../../compute/direct-remote";
 import { mapSharedComputeJob } from "../events-bridge";
 import {
@@ -123,12 +123,22 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			if (updated) return mapSharedComputeJob(updated);
 			throw new NshHostError("NOT_FOUND", "Job missing after cancellation");
 		},
+		"ops.getJobPage": async (rawId, cursor) => {
+			const id = String(rawId);
+			const offset = typeof cursor === "string" ? cursor : undefined;
+			if (id.startsWith("direct-")) return jobs.page(id, offset);
+			const chunk = await adapter().getLogs(id, offset);
+			return {
+				text: redactDirectOutput(chunk.text ?? "", 262144),
+				cursor: chunk.cursor !== offset ? chunk.cursor : undefined,
+			};
+		},
 		"ops.getJobLog": async (rawId): Promise<string> => {
 			const id = String(rawId ?? "");
 			if (id.startsWith("direct-")) return (await jobs.action(id, "log")).text;
 
 			const chunk = await adapter().getLogs(id);
-			return chunk.text ?? "";
+			return redactDirectOutput(chunk.text ?? "", 8192);
 		},
 	};
 }
