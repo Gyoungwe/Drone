@@ -128,6 +128,19 @@ export interface ResolveProposalOptions {
 	readonly editedContent?: string;
 }
 
+export interface KnowledgeRelationItem {
+	readonly path: string;
+	readonly title: string;
+	readonly tags: readonly string[];
+	readonly sharedTags?: readonly string[];
+}
+
+export interface KnowledgeRelations {
+	readonly path: string;
+	readonly backlinks: readonly KnowledgeRelationItem[];
+	readonly related: readonly KnowledgeRelationItem[];
+}
+
 export interface BuiltinExtensionInfo {
 	source: string;
 	id: string;

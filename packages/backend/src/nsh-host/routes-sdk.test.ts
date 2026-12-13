@@ -29,7 +29,8 @@ const methods = {
 		"list get create send abort respondAsk archive contextUsage getChild sendToChild reselectWorkspace",
 	workspace:
 		"listFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
-	knowledge: "tree read search applyPatch createNote listVaults bindVault runTidy",
+	knowledge:
+		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
 		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
