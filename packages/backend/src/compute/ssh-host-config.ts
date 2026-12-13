@@ -1,9 +1,10 @@
 import { createHash, createHmac } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { HostProfile } from "@drone/compute";
 import type { ComputeSshConfigHost } from "@drone/shared";
+import { JsonStore } from "../json-store";
 import { hasAsciiControlChars as hasControlChar } from "../services/skill-url-parse";
 import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError } from "./compute-operation-lifetime";
@@ -114,11 +115,14 @@ export function isSafeSshToken(value: string, allowAt = false): boolean {
 
 /** Append validated `-p`, `-l`, `-i`, `-J` flags from a `HostProfile` onto an OpenSSH argument vector. */
 export function strictSshOptions(droneKnownHosts: string): string[] {
-	const files = [join(homedir(), ".ssh", "known_hosts"), droneKnownHosts];
 	return [
 		"StrictHostKeyChecking=yes",
 		"UpdateHostKeys=no",
-		`UserKnownHostsFile=${files.map((file) => JSON.stringify(file)).join(" ")}`,
+		"GlobalKnownHostsFile=none",
+		"KnownHostsCommand=none",
+		"VerifyHostKeyDNS=no",
+		"ControlPath=none",
+		`UserKnownHostsFile=${JSON.stringify(droneKnownHosts)}`,
 	].flatMap((option) => ["-o", option]);
 }
 
@@ -254,7 +258,6 @@ function knownHostMatches(token: string, host: string, port: number): boolean {
 }
 
 export class HostKeyPolicy {
-	private writeLock: Promise<void> = Promise.resolve();
 	constructor(
 		private readonly options: DefaultComputeExecutorOptions,
 		private readonly agentDir: string,
@@ -262,6 +265,12 @@ export class HostKeyPolicy {
 
 	private get dronePath(): string {
 		return expandHome(this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts"));
+	}
+
+	async pinned(host: HostProfile) {
+		const marker = (host.port ?? 22) === 22 ? host.host : `[${host.host}]:${host.port}`;
+		const records = await readKnownHosts(this.dronePath);
+		return records.some((record) => !record.marker && record.hosts.includes(marker));
 	}
 
 	async verify(host: HostProfile, key: Buffer): Promise<boolean> {
@@ -277,10 +286,7 @@ export class HostKeyPolicy {
 			throw new ComputeTransportError("host-key-changed", `Host key fingerprint changed for ${host.alias}`);
 		const port = host.port ?? 22;
 		const names = [host.host, host.alias];
-		const records = [
-			...(await readKnownHosts(join(homedir(), ".ssh", "known_hosts"))),
-			...(await readKnownHosts(this.dronePath)),
-		];
+		const records = await readKnownHosts(this.dronePath);
 		const matches = records.filter((record) =>
 			record.hosts.some((token) => names.some((name) => knownHostMatches(token, name, port))),
 		);
@@ -311,25 +317,22 @@ export class HostKeyPolicy {
 	}
 
 	private async persist(host: HostProfile, port: number, algorithm: string, encoded: string): Promise<void> {
-		this.writeLock = this.writeLock.then(async () => {
-			const path = this.dronePath;
-			await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-			let existing = "";
-			try {
-				existing = await readFile(path, "utf8");
-			} catch {
-				/* first pin */
-			}
-			const marker = port === 22 ? host.host : `[${host.host}]:${port}`;
-			if (
-				!existing.split(/\r?\n/u).some((line) => line.split(/\s+/u)[0] === marker && line.includes(encoded))
-			)
-				await writeFile(
-					path,
-					`${existing}${existing && !existing.endsWith("\n") ? "\n" : ""}${marker} ${algorithm} ${encoded}\n`,
-					{ mode: 0o600 },
-				);
+		const store = new JsonStore<string>({
+			path: this.dronePath,
+			storageId: "agent-compute-root",
+			mode: 0o600,
+			parse: (value) => value,
+			serialize: (value) => value,
+			defaultValue: () => "",
 		});
-		await this.writeLock;
+		const marker = port === 22 ? host.host : `[${host.host}]:${port}`;
+		const row = `${marker} ${algorithm} ${encoded}`;
+		await store.update((existing) => {
+			const previous = sshLines(existing).find((line) => line.split(/\s+/u)[0] === marker);
+			if (previous && previous !== row)
+				throw new ComputeTransportError("host-key-changed", "Host key changed");
+			return previous ? existing.trimEnd() : [existing.trimEnd(), row].filter(Boolean).join("\n");
+		});
+		if (!sshLines(await store.readStrict()).includes(row)) throw Error("Host key not saved");
 	}
 }

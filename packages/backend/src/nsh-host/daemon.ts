@@ -58,6 +58,7 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	const callHost: HostCallInvoker = (method, args, timeout) => server.callHost(method, args, timeout);
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
 	let detach: (() => void) | undefined;
+	const cleanup = new Set<() => void>();
 	let loading: Promise<NshRouter> | undefined;
 	let shutdownPromise: Promise<void> | undefined;
 	async function initialize() {
@@ -68,6 +69,7 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 		const workspaceRoots = new Set([defaultCwd, ...(options.workspaceRoots ?? [])]);
 		const messageIds = new Map<string, string>();
 		const ctx: NshHostContext = {
+			onClose: (callback) => cleanup.add(callback),
 			backend,
 			extensionRoots: options.extensionRoots,
 			activateVault: options.activateVault,
@@ -93,6 +95,7 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 		onInvoke: async (method, args) => (await router()).invoke(method, args),
 	});
 	async function close() {
+		for (const callback of cleanup) callback();
 		await server.close();
 		try {
 			await loading;

@@ -98,6 +98,7 @@ export interface SessionExtensionDependencies {
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
 	listSshHosts?: () => Promise<SshHostEntry[]>;
+	onDirectJob?: (gate: PermissionGate, event: unknown) => void;
 	parentMode?: (parentSessionId: string) => PermissionMode;
 	parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
 	projectTrusted?: (cwd: string) => boolean;
@@ -175,6 +176,8 @@ export function createHostEventBus(
 			childContext,
 		});
 	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
+	const gate = bridge?.gate;
+	if (gate) bus.on("pi-lab-tools:direct-job/v1", (event) => deps.onDirectJob?.(gate, event));
 	if (deps.onSshActivity) {
 		bus.on("pi-lab-tools:ssh-activity/v1", (ev) => {
 			deps.onSshActivity?.(ev);

@@ -189,6 +189,7 @@ export type HostCallInvoker = (method: string, args: unknown[], timeoutMs?: numb
 export type RpcHandler = (...args: unknown[]) => Promise<unknown> | unknown;
 
 export interface NshHostContext {
+	readonly onClose?: (callback: () => void) => void;
 	readonly backend: Partial<BackendServices>;
 	readonly extensionRoots?: readonly string[];
 	readonly projectSpace?: ProjectSpaceService;

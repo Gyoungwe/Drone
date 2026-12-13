@@ -288,6 +288,7 @@ export function buildSessionExtensionDeps(
 			};
 		},
 		...(host.options.listSshHosts ? { listSshHosts: host.options.listSshHosts } : {}),
+		onDirectJob: host.options.onDirectJob,
 		parentMode,
 		parentModel,
 		projectTrusted: (cwd) => host.options.projectTrust === false || host.projectTrust.read(cwd).trusted,

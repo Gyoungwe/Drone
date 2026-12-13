@@ -218,7 +218,8 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 
 	private async ensureHostKey(): Promise<void> {
 		if (this.checkedHostKey) return;
-		const args = ["-p", String(this.host.port ?? 22), "-T", "5", this.host.host];
+		if (!this.host.hostKeyFingerprint && (await this.policy.pinned(this.host))) return;
+		const args = ["-p", String(this.host.port ?? 22), "-T", "5", "-t", "ed25519,ecdsa,rsa", this.host.host];
 		const scan = spawn("ssh-keyscan", args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
 		const output = captureOutput(scan.stdout, scan.stderr);
 		const code = await withTimeout(
@@ -232,7 +233,8 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 		const { stdout, stderr } = output();
 		if (code !== 0 || stdout.length === 0)
 			throw new ComputeTransportError("host-key-scan", stderr.toString("utf8") || "ssh-keyscan failed", true);
-		const fields = sshLines(stdout.toString("utf8"))[0]?.split(/\s+/u);
+		const lines = sshLines(stdout.toString("utf8"));
+		const fields = (lines.find((line) => line.includes(" ssh-ed25519 ")) ?? lines[0])?.split(/\s+/u);
 		if (!fields || fields.length < 3)
 			throw new ComputeTransportError("host-key-scan", "ssh-keyscan returned no host key");
 		const encodedKey = fields[2];

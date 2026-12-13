@@ -31,7 +31,8 @@ it("enforces strict SSH verification even with a permissive user config", () => 
 	expect(args).toContain("StrictHostKeyChecking=yes");
 	expect(args).toContain("UpdateHostKeys=no");
 	const files = args.find((arg) => arg.startsWith("UserKnownHostsFile="));
-	expect(files).toMatch(/^UserKnownHostsFile=".*known_hosts" ".*known_hosts"$/u);
+	expect(files).toBe('UserKnownHostsFile="/agent data/known_hosts"');
+	expect(args).toContain("GlobalKnownHostsFile=none");
 });
 
 describe("compute-ssh-probe", () => {
