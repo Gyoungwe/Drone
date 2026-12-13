@@ -27,31 +27,31 @@ const winDialog = [
 	"[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)",
 	"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)",
 	"$raw=[Console]::In.ReadToEnd()",
-	"$input=$raw | ConvertFrom-Json",
-	"if ($input.url) { Start-Process -FilePath $input.url }",
-	"if (-not $input.message) { exit 0 }",
+	"$payload=$raw | ConvertFrom-Json",
+	"if ($payload.url) { Start-Process -FilePath ([string]$payload.url) }",
+	"if (-not $payload.message) { exit 0 }",
 	"Add-Type -AssemblyName System.Windows.Forms",
 	"Add-Type -AssemblyName System.Drawing",
-	"if ($input.notice) { [void][System.Windows.Forms.MessageBox]::Show([string]$input.message,'Drone','OK'); exit 0 }",
+	"if ($payload.notice) { [void][System.Windows.Forms.MessageBox]::Show([string]$payload.message,'Drone','OK'); exit 0 }",
 	"$form=New-Object System.Windows.Forms.Form",
 	"$form.Text='Drone'; $form.Width=480; $form.Height=210; $form.StartPosition='CenterScreen'; $form.TopMost=$true",
-	"$label=New-Object System.Windows.Forms.Label; $label.Text=[string]$input.message; $label.Left=16; $label.Top=16; $label.Width=432; $label.Height=48",
+	"$label=New-Object System.Windows.Forms.Label; $label.Text=[string]$payload.message; $label.Left=16; $label.Top=16; $label.Width=432; $label.Height=48",
 	"$form.Controls.Add($label)",
-	"if ($input.options) {",
+	"if ($payload.options) {",
 	"  $ctrl=New-Object System.Windows.Forms.ListBox; $ctrl.Left=16; $ctrl.Top=68; $ctrl.Width=432; $ctrl.Height=64",
-	"  foreach ($opt in $input.options) { [void]$ctrl.Items.Add([string]$opt) }",
+	"  foreach ($opt in $payload.options) { [void]$ctrl.Items.Add([string]$opt) }",
 	"  if ($ctrl.Items.Count -gt 0) { $ctrl.SelectedIndex=0 }",
 	"  $form.Controls.Add($ctrl)",
 	"} else {",
 	"  $ctrl=New-Object System.Windows.Forms.TextBox; $ctrl.Left=16; $ctrl.Top=76; $ctrl.Width=432",
-	"  $ctrl.UseSystemPasswordChar=(-not [bool]$input.visible)",
+	"  $ctrl.UseSystemPasswordChar=(-not [bool]$payload.visible)",
 	"  $form.Controls.Add($ctrl)",
 	"}",
 	"$ok=New-Object System.Windows.Forms.Button; $ok.Text='OK'; $ok.Left=286; $ok.Top=140; $ok.DialogResult=[System.Windows.Forms.DialogResult]::OK",
 	"$cancel=New-Object System.Windows.Forms.Button; $cancel.Text='Cancel'; $cancel.Left=372; $cancel.Top=140; $cancel.DialogResult=[System.Windows.Forms.DialogResult]::Cancel",
 	"$form.AcceptButton=$ok; $form.CancelButton=$cancel; $form.Controls.AddRange(@($ok,$cancel))",
 	"if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 1 }",
-	"if ($input.options) { if ($ctrl.SelectedIndex -ge 0) { [Console]::Out.Write([string]$ctrl.SelectedIndex) } } else { [Console]::Out.Write($ctrl.Text) }",
+	"if ($payload.options) { if ($ctrl.SelectedIndex -ge 0) { [Console]::Out.Write([string]$ctrl.SelectedIndex) } } else { [Console]::Out.Write($ctrl.Text) }",
 ].join("\n");
 
 export type NativePromptInput = {
@@ -62,9 +62,29 @@ export type NativePromptInput = {
 	notice?: boolean;
 };
 
+const MAX_AUTH_URL_LEN = 16_384;
+
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
 export function validateAuthorizationUrl(rawUrl: string): string {
-	if (/[\0\r\n]/.test(rawUrl)) throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
-	const url = new URL(rawUrl);
+	if (!rawUrl || rawUrl.length > MAX_AUTH_URL_LEN || hasControlChar(rawUrl)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	}
+	let url: URL;
+	try {
+		url = new URL(rawUrl);
+	} catch {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	}
+	if (url.username || url.password) {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	}
 	const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 	if (!local && url.protocol !== "https:") {
 		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");

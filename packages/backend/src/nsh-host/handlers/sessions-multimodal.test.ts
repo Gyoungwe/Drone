@@ -5,6 +5,7 @@ import type { ImageInput } from "@drone/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NshHostContext } from "../types";
 import {
+	assertAllowedAttachmentLocation,
 	detectImageMime,
 	loadValidatedImageAttachments,
 	MAX_IMAGE_BYTES,
@@ -196,7 +197,17 @@ it("blocks image sending when config.modelRef switches to a text-only model", as
 	expect(promptSpy).not.toHaveBeenCalled();
 });
 
-it("rejects spoofed image extension, symlinked image, sensitive hidden dir, oversized single/total images, and >8 images", async () => {
+async function tryFileSymlink(target: string, linkPath: string): Promise<boolean> {
+	try {
+		await symlink(target, linkPath);
+		return true;
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw err;
+	}
+}
+
+it("rejects spoofed image extension, symlinked image, ancestor junction/symlink, sensitive hidden dir, Windows SystemRoot, oversized images, and >8 images", async () => {
 	const { root, cwd, ctx } = await makeFixture({ supportsVision: true });
 
 	// 1. Spoofed .png with plain text content
@@ -206,16 +217,29 @@ it("rejects spoofed image extension, symlinked image, sensitive hidden dir, over
 		code: "INVALID_ARGS",
 	});
 
-	// 2. Symlink pointing to real PNG
+	// 2a. Leaf symlink pointing to real PNG (Windows-EPERM safe)
 	const realPng = join(cwd, "real.png");
 	await writeFile(realPng, PNG_BYTES);
 	const linkPng = join(cwd, "alias.png");
-	await symlink(realPng, linkPng);
-	await expect(loadValidatedImageAttachments(ctx, [linkPng])).rejects.toMatchObject({
-		code: "ATTACHMENT_UNREADABLE",
-	});
+	if (await tryFileSymlink(realPng, linkPng)) {
+		await expect(loadValidatedImageAttachments(ctx, [linkPng])).rejects.toMatchObject({
+			code: "ATTACHMENT_UNREADABLE",
+		});
+	}
 
-	// 3. Sensitive hidden directory (.ssh)
+	// 2b. Ancestor directory symlink / Windows NTFS junction escape (always runs cross-platform)
+	const outsideDir = join(root, "outside-dir");
+	await mkdir(outsideDir, { recursive: true });
+	await writeFile(join(outsideDir, "escaped.png"), PNG_BYTES);
+	const ancestorLink = join(cwd, "linked-dir");
+	await symlink(outsideDir, ancestorLink, process.platform === "win32" ? "junction" : undefined);
+	await expect(loadValidatedImageAttachments(ctx, [join(ancestorLink, "escaped.png")])).rejects.toMatchObject(
+		{
+			code: "ATTACHMENT_UNREADABLE",
+		},
+	);
+
+	// 3. Sensitive hidden directory (.ssh) & Windows SystemRoot / drive-case / trailing slash normalization
 	const sshDir = join(root, ".ssh");
 	await mkdir(sshDir, { recursive: true });
 	const secretPng = join(sshDir, "key.png");
@@ -223,6 +247,20 @@ it("rejects spoofed image extension, symlinked image, sensitive hidden dir, over
 	await expect(loadValidatedImageAttachments(ctx, [secretPng])).rejects.toMatchObject({
 		code: "ATTACHMENT_UNREADABLE",
 	});
+	expect(() =>
+		assertAllowedAttachmentLocation("c:\\WINDOWS\\System32\\drivers\\etc\\hosts", "win32", {
+			SystemRoot: "C:\\Windows\\",
+		}),
+	).toThrow();
+	expect(() => assertAllowedAttachmentLocation("\\\\?\\C:\\Windows\\win.ini", "win32", {})).toThrow();
+	expect(() =>
+		assertAllowedAttachmentLocation("C:\\Users\\Alice\\.AWS\\credentials.png", "win32", {}),
+	).toThrow();
+	expect(() =>
+		assertAllowedAttachmentLocation("C:\\Users\\Alice\\Desktop\\plot.png", "win32", {
+			SystemRoot: "C:\\Windows\\",
+		}),
+	).not.toThrow();
 
 	// 4. Single image > 10 MiB
 	const hugePng = join(cwd, "huge.png");

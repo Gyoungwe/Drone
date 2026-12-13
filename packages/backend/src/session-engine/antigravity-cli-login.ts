@@ -243,6 +243,23 @@ function attachLoginOutputReader(
 	return { getOutput: () => output };
 }
 
+function buildLoginSpawnSpec(agyBin: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv) {
+	const isWinCmd = platform === "win32" && /\.(?:cmd|bat)$/iu.test(agyBin);
+	if (isWinCmd && (agyBin.includes("\0") || /[&|<>^%\r\n"]/.test(agyBin))) {
+		throw new Error("Unsafe Windows command wrapper path");
+	}
+	return {
+		cmd: isWinCmd ? env.ComSpec?.trim() || "C:\\Windows\\System32\\cmd.exe" : agyBin,
+		args: isWinCmd ? ["/d", "/s", "/c", `"${agyBin}" login --no-browser`] : ["login", "--no-browser"],
+		options: {
+			env,
+			stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+			...(platform === "win32" ? { windowsHide: true } : {}),
+			...(isWinCmd ? { windowsVerbatimArguments: true } : {}),
+		},
+	};
+}
+
 /**
  * Orca-aligned interactive Google OAuth login via `agy login --no-browser` in Drone's isolated storage directory.
  * Avoids broken loopback `BROWSER` interception and never touches macOS Keychain or `~/.gemini/antigravity-cli`.
@@ -250,6 +267,12 @@ function attachLoginOutputReader(
 export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions) {
 	const { agyBin, agentDir, interaction, timeoutMs = LOGIN_TIMEOUT_MS } = options;
 	if (interaction.signal?.aborted) throw new Error("Login cancelled");
+	const platform = options.platform ?? process.platform;
+	const env = {
+		...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir),
+		BROWSER: platform === "win32" ? "" : "/usr/bin/true",
+	};
+	const spec = buildLoginSpawnSpec(agyBin, platform, env);
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	chmodSync(root, 0o700);
@@ -260,15 +283,7 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 	const onExternalAbort = () => controller.abort();
 	interaction.signal?.addEventListener("abort", onExternalAbort, { once: true });
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const platform = options.platform ?? process.platform;
-	const env = {
-		...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir),
-		BROWSER: platform === "win32" ? "" : "/usr/bin/true",
-	};
-	const child = (options.spawnFn ?? spawn)(agyBin, ["login", "--no-browser"], {
-		env,
-		stdio: ["pipe", "pipe", "pipe"],
-	});
+	const child = (options.spawnFn ?? spawn)(spec.cmd, spec.args, spec.options);
 	child.stdin?.on("error", () => undefined);
 	const killChild = () => {
 		if (!child.killed) child.kill("SIGTERM");

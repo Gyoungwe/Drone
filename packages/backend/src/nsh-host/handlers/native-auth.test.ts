@@ -89,6 +89,9 @@ it("uses Windows PowerShell STA + stdin JSON pipe on win32 and osascript on darw
 	expect(winCmd.file).toContain("powershell.exe");
 	expect(winCmd.args).toContain("-STA");
 	expect(winCmd.windowsHide).toBe(true);
+	const psScript = winCmd.args[winCmd.args.length - 1] ?? "";
+	expect(psScript).not.toContain("$input");
+	expect(psScript).toContain("$payload");
 
 	const macCmd = buildNativePromptCommand("darwin");
 	expect(macCmd.file).toBe("/usr/bin/osascript");
@@ -133,6 +136,8 @@ it("validates authorization URLs and rejects unsafe schemes or control character
 		"file:///etc/passwd",
 		"javascript:alert(1)",
 		"https://accounts.google.com/\r\ncalc.exe",
+		"https://accounts.google.com/\tfoo",
+		"https://user:pass@accounts.google.com/o/oauth2/auth",
 	]) {
 		expect(() => validateAuthorizationUrl(bad)).toThrow();
 	}

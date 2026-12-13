@@ -108,6 +108,13 @@ it("preserves existing enabled models when re-authorizing a provider", async () 
 		const handlers = modelHandlers(ctx);
 		await handlers["settings.authorizeProvider"]("antigravity", "oauth");
 		expect(setModelsHidden).not.toHaveBeenCalled();
+
+		// Omitting optional kind matches the provider's own authKind; mismatched kind is still rejected
+		const omittedKindRes = await handlers["settings.authorizeProvider"]("antigravity");
+		expect(omittedKindRes).toMatchObject({ provider: "antigravity", connected: true });
+		await expect(handlers["settings.authorizeProvider"]("antigravity", "api-key")).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
 	} finally {
 		authSpy.mockRestore();
 	}

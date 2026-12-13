@@ -71,8 +71,10 @@ export function modelHandlers(ctx: NshHostContext) {
 	return {
 		"settings.listModels": listModels,
 		"settings.listProviders": listProviders,
-		"settings.authorizeProvider": async (provider, kind) => {
-			const p = (await listProviders()).find((p) => p.provider === provider && p.authKind === kind);
+		"settings.authorizeProvider": async (provider, kind?) => {
+			const p = (await listProviders()).find(
+				(item) => item.provider === provider && (kind === undefined || item.authKind === kind),
+			);
 			if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
 			await authorize(backend, p);
 			const result = (await listProviders()).find((q) => q.provider === provider);

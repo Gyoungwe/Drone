@@ -1,7 +1,16 @@
 import { execFile } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-import { access, open, realpath, stat } from "node:fs/promises";
-import { basename, extname, sep } from "node:path";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	openSync,
+	readSync,
+	realpathSync,
+	type Stats,
+} from "node:fs";
+import { access, realpath, stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import { promisify } from "node:util";
 import type { ImageInput } from "@drone/shared";
 import { type NshHostContext, NshHostError } from "../types";
@@ -38,10 +47,12 @@ const SENSITIVE_HIDDEN_SEGMENTS = new Set([
 	".git-credentials",
 ]);
 
-function foldPath(filePath: string): string {
-	return process.platform === "darwin" || process.platform === "win32"
-		? filePath.normalize("NFC").toLowerCase()
-		: filePath;
+const ATTACHMENT_OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+function normalizeAttachmentPath(filePath: string, platform: NodeJS.Platform = process.platform): string {
+	const stripped = platform === "win32" ? filePath.replace(/^\\\\\?\\/, "") : filePath;
+	const unified = stripped.replaceAll("\\", "/").replace(/\/+$/, "") || "/";
+	return platform === "darwin" || platform === "win32" ? unified.normalize("NFC").toLowerCase() : unified;
 }
 
 export function isImageExtension(filePath: string): boolean {
@@ -92,23 +103,32 @@ export function detectImageMime(header: Buffer): string | null {
 	return null;
 }
 
-function assertAllowedAttachmentLocation(canonical: string): void {
-	const folded = foldPath(canonical);
+export function assertAllowedAttachmentLocation(
+	canonical: string,
+	platform: NodeJS.Platform = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
+): void {
+	const folded = normalizeAttachmentPath(canonical, platform);
 	for (const prefix of PROTECTED_ATTACHMENT_PREFIXES) {
 		if (folded === prefix || folded.startsWith(`${prefix}/`)) {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Protected system path is not allowed");
 		}
 	}
-	if (process.platform === "win32") {
-		const winRoot = process.env.SystemRoot?.trim();
-		if (winRoot) {
-			const foldedWin = foldPath(winRoot);
-			if (folded === foldedWin || folded.startsWith(`${foldedWin}${sep}`)) {
+	if (platform === "win32") {
+		const winRoots = [env.SystemRoot?.trim(), env.WINDIR?.trim(), "C:\\Windows"].filter((v): v is string =>
+			Boolean(v),
+		);
+		for (const winRoot of winRoots) {
+			const foldedWin = normalizeAttachmentPath(winRoot, platform);
+			if (folded === foldedWin || folded.startsWith(`${foldedWin}/`)) {
 				throw new NshHostError("ATTACHMENT_UNREADABLE", "Protected system path is not allowed");
 			}
 		}
 	}
-	const segments = folded.split(/[\\/]+/);
+	if (folded.includes("/library/keychains/") || folded.endsWith("/library/keychains")) {
+		throw new NshHostError("ATTACHMENT_UNREADABLE", "Protected system path is not allowed");
+	}
+	const segments = folded.split("/");
 	for (const segment of segments) {
 		if (SENSITIVE_HIDDEN_SEGMENTS.has(segment)) {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Sensitive hidden directory is not allowed");
@@ -116,7 +136,7 @@ function assertAllowedAttachmentLocation(canonical: string): void {
 	}
 }
 
-function readBoundedFd(fd: number, maxBytes: number): Buffer {
+function readBoundedFd(fd: number, maxBytes: number, overflowMessage: string): Buffer {
 	const chunks: Buffer[] = [];
 	let total = 0;
 	const buf = Buffer.allocUnsafe(64 * 1024);
@@ -125,19 +145,14 @@ function readBoundedFd(fd: number, maxBytes: number): Buffer {
 		if (bytesRead <= 0) break;
 		total += bytesRead;
 		if (total > maxBytes) {
-			throw new NshHostError("INVALID_ARGS", "单张图片大小不能超过 10 MiB");
+			throw new NshHostError("INVALID_ARGS", overflowMessage);
 		}
 		chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
 	}
 	return Buffer.concat(chunks, total);
 }
 
-function readSingleAttachment(
-	canonical: string,
-	openFlags: number,
-	currentCount: number,
-	totalBytes: number,
-): { image?: ImageInput; byteLength: number } {
+function openVerifiedRegularFile(canonical: string, linfo: Stats, openFlags: number) {
 	let fd: number;
 	try {
 		fd = openSync(canonical, openFlags);
@@ -149,6 +164,28 @@ function readSingleAttachment(
 		if (!finfo.isFile()) {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment must be a regular file");
 		}
+		if (linfo.ino !== 0 && finfo.ino !== 0 && (finfo.ino !== linfo.ino || finfo.dev !== linfo.dev)) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment changed during read");
+		}
+		if (realpathSync(canonical) !== canonical) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment path must be canonical");
+		}
+		return { fd, finfo };
+	} catch (error) {
+		closeSync(fd);
+		throw error;
+	}
+}
+
+function readSingleAttachment(
+	canonical: string,
+	linfo: Stats,
+	openFlags: number,
+	currentCount: number,
+	totalBytes: number,
+): { image?: ImageInput; byteLength: number } {
+	const { fd, finfo } = openVerifiedRegularFile(canonical, linfo, openFlags);
+	try {
 		const header = Buffer.alloc(16);
 		const headerLen = readSync(fd, header, 0, header.length, 0);
 		const mimeType = detectImageMime(header.subarray(0, headerLen));
@@ -167,13 +204,14 @@ function readSingleAttachment(
 		if (finfo.size > MAX_IMAGE_BYTES) {
 			throw new NshHostError("INVALID_ARGS", "单张图片大小不能超过 10 MiB");
 		}
-		if (totalBytes + finfo.size > MAX_TOTAL_IMAGE_BYTES) {
+		const remainingTotal = MAX_TOTAL_IMAGE_BYTES - totalBytes;
+		if (finfo.size > remainingTotal) {
 			throw new NshHostError("INVALID_ARGS", "单次消息图片总大小不能超过 12 MiB");
 		}
-		const data = readBoundedFd(fd, MAX_IMAGE_BYTES);
-		if (totalBytes + data.length > MAX_TOTAL_IMAGE_BYTES) {
-			throw new NshHostError("INVALID_ARGS", "单次消息图片总大小不能超过 12 MiB");
-		}
+		const singleTighter = MAX_IMAGE_BYTES <= remainingTotal;
+		const limit = singleTighter ? MAX_IMAGE_BYTES : remainingTotal;
+		const msg = singleTighter ? "单张图片大小不能超过 10 MiB" : "单次消息图片总大小不能超过 12 MiB";
+		const data = readBoundedFd(fd, limit, msg);
 		return { image: { data: data.toString("base64"), mimeType }, byteLength: data.length };
 	} finally {
 		closeSync(fd);
@@ -187,13 +225,12 @@ export async function loadValidatedImageAttachments(
 	const images: ImageInput[] = [];
 	const nonImagePaths: string[] = [];
 	let totalBytes = 0;
-	const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 	for (const filePath of paths) {
 		if (typeof filePath !== "string" || !filePath.trim() || /[\0\r\n]/.test(filePath)) {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Invalid attachment path");
 		}
-		let linfo: ReturnType<typeof lstatSync>;
+		let linfo: Stats;
 		try {
 			linfo = lstatSync(filePath);
 		} catch {
@@ -208,7 +245,7 @@ export async function loadValidatedImageAttachments(
 		}
 		await publicPath(ctx, canonical);
 		assertAllowedAttachmentLocation(canonical);
-		const read = readSingleAttachment(canonical, openFlags, images.length, totalBytes);
+		const read = readSingleAttachment(canonical, linfo, ATTACHMENT_OPEN_FLAGS, images.length, totalBytes);
 		if (read.image) {
 			images.push(read.image);
 			totalBytes += read.byteLength;
@@ -303,8 +340,8 @@ export function conversationFiles(ctx: NshHostContext, choose = pick) {
 			const safe = await publicPath(ctx, await realpath(path));
 			if (safe !== path || /[\r\n]/.test(safe)) throw Error();
 			assertAllowedAttachmentLocation(safe);
-			const file = await open(safe, "r");
-			await file.close();
+			const { fd } = openVerifiedRegularFile(safe, linfo, ATTACHMENT_OPEN_FLAGS);
+			closeSync(fd);
 		} catch {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
 		}

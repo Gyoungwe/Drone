@@ -230,3 +230,37 @@ it("sets empty BROWSER env on win32 instead of /usr/bin/true", async () => {
 	const [, , opts] = spawnFn.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
 	expect(opts.env.BROWSER).toBe("");
 });
+
+it("wraps Windows .cmd wrappers via cmd.exe /d /s /c and rejects metacharacters", async () => {
+	const agentDir = await makeTempDir();
+	const child = makeFakeChild();
+	child.stdin.on("data", () => {
+		writeFileSync(join(droneAntigravityDirs(agentDir).appDataDir, "antigravity-oauth-token"), "{}");
+		child.emit("close", 0);
+	});
+	const spawnFn = vi.fn(() => {
+		queueMicrotask(() => child.stdout.write(`${VALID_URL}\n`));
+		return child as never;
+	});
+	await runAntigravityCliLogin({
+		agyBin: "C:\\Users\\demo\\AppData\\Roaming\\npm\\agy.cmd",
+		agentDir,
+		platform: "win32",
+		spawnFn: spawnFn as never,
+		interaction: { prompt: async () => "4/0A-win-code" },
+	});
+	const [cmd, args] = spawnFn.mock.calls[0] as unknown as [string, string[]];
+	expect(cmd.toLowerCase()).toContain("cmd.exe");
+	expect(args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+	expect(args[3]).toContain("agy.cmd");
+
+	await expect(
+		runAntigravityCliLogin({
+			agyBin: "C:\\Users\\demo\\a&calc.cmd",
+			agentDir,
+			platform: "win32",
+			spawnFn: spawnFn as never,
+			interaction: { prompt: async () => "4/0A-win-code" },
+		}),
+	).rejects.toThrow("Unsafe Windows command wrapper path");
+});
