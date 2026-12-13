@@ -47,6 +47,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name || github.ref }}
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v6
@@ -136,7 +137,12 @@ jobs:
       - name: Attach drone-android.apk to GitHub Release (Obtainium-compatible stable asset name)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+          TARGET_TAG: ${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release upload "$TARGET_TAG" drone-android.apk -R "${{ github.repository }}" --clobber
+          if [[ ! "$TARGET_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid target release tag (expected v<semver>): $TARGET_TAG" >&2
+            exit 1
+          fi
+          gh release upload "$TARGET_TAG" drone-android.apk -R "$REPO" --clobber
