@@ -30,6 +30,7 @@ import {
 	parseTidyApplyResult,
 	parseTidyPlanSummary,
 	parseTitle,
+	resolveRenameTarget,
 	scanTree,
 	searchVaultNotes,
 } from "./knowledge-helpers";
@@ -170,19 +171,25 @@ function readNotes({ activeVault, resolveNotePath }: Access): Record<string, Rpc
 function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 	return {
 		"knowledge.applyPatch": async (rawPath, rawNextContent, rawOptions): Promise<FileDiffPreview> => {
-			if (typeof rawNextContent !== "string") {
+			if (typeof rawNextContent !== "string")
 				throw new NshHostError("INVALID_ARGS", "knowledge.applyPatch requires string nextContent");
-			}
-			const { absPath, relPath, vaultRoot } = await resolveNotePath(String(rawPath ?? ""));
+			const rawInput = String(rawPath ?? "");
+			const { absPath, relPath, vaultRoot } = await resolveNotePath(rawInput);
+			const rawTarget = isAbsolute(rawInput) ? resolve(rawInput) : resolve(vaultRoot, rawInput);
+			if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink())
+				throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+			const existingInfo = lstatSync(absPath, { throwIfNoEntry: false });
+			if (existingInfo && (existingInfo.isSymbolicLink() || !existingInfo.isFile()))
+				throw new NshHostError("INVALID_PATH", "Only regular Markdown notes are supported");
 			const opts = (rawOptions ?? {}) as { expectedUpdatedAt?: unknown };
-			const exists = existsSync(absPath);
-			if (exists && opts.expectedUpdatedAt !== undefined) {
-				const actualMs = Math.floor((await stat(absPath)).mtimeMs);
-				if (isTimestampMismatch(opts.expectedUpdatedAt, actualMs)) {
+			if (opts.expectedUpdatedAt !== undefined && opts.expectedUpdatedAt !== null) {
+				if (
+					!existingInfo ||
+					isTimestampMismatch(opts.expectedUpdatedAt, Math.floor((await stat(absPath)).mtimeMs))
+				)
 					throw new NshHostError("CONFLICT", "Note modified externally");
-				}
 			}
-			const before = exists ? await readBounded(absPath) : "";
+			const before = existingInfo ? await readBounded(absPath) : "";
 			await mkdir(dirname(absPath), { recursive: true });
 			await writeChecked(absPath, rawNextContent, [vaultRoot]);
 			return {
@@ -202,8 +209,7 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 			};
 			const relInput = input.path?.trim() || `${(input.title || "note").replaceAll(/\s+/g, "-")}.md`;
 			const { absPath, relPath } = await resolveNotePath(relInput);
-			const tags = input.tags ?? [];
-			const fullContent = composeNoteContent(input.title, input.content ?? "", tags);
+			const fullContent = composeNoteContent(input.title, input.content ?? "", input.tags ?? []);
 			await mkdir(dirname(absPath), { recursive: true });
 			await writeFile(absPath, fullContent, { flag: "wx", mode: 0o600 });
 			if ((await readBounded(absPath)) !== fullContent) throw new Error("Write verification failed");
@@ -223,29 +229,21 @@ function manageNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 	return {
 		"knowledge.renameNote": async (rawOldPath, rawNewPath): Promise<KnowledgeNode> => {
 			const oldInput = String(rawOldPath ?? "");
-			const newInput = String(rawNewPath ?? "");
 			const source = await resolveNotePath(oldInput);
-			const target = await resolveNotePath(newInput);
 			await assertRegularNote(oldInput, source.vaultRoot, source.absPath, source.relPath);
-			const rawNewTarget = isAbsolute(newInput) ? resolve(newInput) : resolve(target.vaultRoot, newInput);
-			if (lstatSync(rawNewTarget, { throwIfNoEntry: false })?.isSymbolicLink()) {
-				throw new NshHostError("INVALID_PATH", "Symlink target is not supported");
-			}
-			if (source.absPath !== target.absPath) {
-				if (lstatSync(target.absPath, { throwIfNoEntry: false })) {
-					throw new NshHostError("CONFLICT", `Target note already exists: ${target.relPath}`);
-				}
-				await mkdir(dirname(target.absPath), { recursive: true });
-				if ((await assertPathWithinRoots(target.absPath, [target.vaultRoot])) !== target.absPath) {
+			const { realParent, finalTarget } = await resolveRenameTarget(source, String(rawNewPath ?? ""));
+			if (source.absPath !== finalTarget) {
+				await mkdir(realParent, { recursive: true });
+				if ((await assertPathWithinRoots(realParent, [source.vaultRoot])) !== realParent)
 					throw new NshHostError("INVALID_PATH", "Target path changed");
-				}
-				await rename(source.absPath, target.absPath);
+				await rename(source.absPath, finalTarget);
 			}
-			const content = await readBounded(target.absPath);
+			const finalRel = relative(source.vaultRoot, finalTarget);
+			const content = await readBounded(finalTarget);
 			return {
-				id: target.relPath,
-				path: target.relPath,
-				title: parseTitle(target.absPath, content),
+				id: finalRel,
+				path: finalRel,
+				title: parseTitle(finalTarget, content),
 				kind: "note",
 				tags: parseTags(content),
 			};
@@ -261,68 +259,77 @@ function manageNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 	};
 }
 
+async function checkVaultFolder(ctx: NshHostContext, rawPath: string): Promise<string> {
+	const root = await publicPath(ctx, await resolveCanonicalPath(rawPath), true);
+	checkProtectedVaultRoot(root);
+	return requireDirectory({ ...ctx, workspaceRoots: new Set([root]) }, root);
+}
+
+async function resolveBindPath(
+	ctx: NshHostContext,
+	expanded: string,
+	selection: { current: string | undefined },
+): Promise<{ path: string; picked: boolean }> {
+	const pending = selection.current;
+	const canonical = pending ? await resolveCanonicalPath(expanded).catch(() => expanded) : "";
+	const picked = Boolean(
+		pending && selection.current === pending && (expanded === pending || canonical === pending),
+	);
+	if (picked) selection.current = undefined;
+	if (picked && pending && lstatSync(pending, { throwIfNoEntry: false })?.isSymbolicLink())
+		throw new NshHostError("INVALID_PATH", "Vault folder changed");
+	const path = picked ? await checkVaultFolder(ctx, expanded) : await workspacePath(ctx, expanded, true);
+	if (picked && path !== pending) throw new NshHostError("INVALID_PATH", "Vault folder changed");
+	checkProtectedVaultRoot(path);
+	const existing = lstatSync(path, { throwIfNoEntry: false });
+	if (existing && !existing.isDirectory())
+		throw new NshHostError("INVALID_PATH", "Vault path is not a directory");
+	return { path, picked };
+}
+
 function vaultActions(
 	ctx: NshHostContext,
 	{ listVaults, vaults }: Access,
 	choose: typeof pick,
 ): Record<string, RpcHandler> {
-	let selectedVault: string | undefined;
-	async function checkVaultFolder(rawPath: string): Promise<string> {
-		const root = await publicPath(ctx, await resolveCanonicalPath(rawPath), true);
-		checkProtectedVaultRoot(root);
-		return requireDirectory({ ...ctx, workspaceRoots: new Set([root]) }, root);
-	}
+	const selection: { current: string | undefined } = { current: undefined };
 	return {
 		"knowledge.listVaults": async (): Promise<KnowledgeVaultInfo[]> => {
 			const results: KnowledgeVaultInfo[] = [];
-			for (const vault of await listVaults()) {
-				const files = await collectMarkdownFiles(vault.path);
-				results.push({
-					id: vault.id,
-					name: vault.name,
-					path: vault.path,
-					noteCount: files.length,
-					active: vault.active,
-				});
-			}
+			for (const v of await listVaults())
+				results.push({ ...v, noteCount: (await collectMarkdownFiles(v.path)).length });
 			return results;
 		},
 
 		"knowledge.pickVaultFolder": async (): Promise<string | null> => {
+			selection.current = undefined;
 			const chosen = await choose(true, ctx.defaultCwd, true);
 			if (!chosen) return null;
-			selectedVault = await checkVaultFolder(chosen);
-			return selectedVault;
+			selection.current = await checkVaultFolder(ctx, chosen);
+			return selection.current;
 		},
 
 		"knowledge.bindVault": async (rawInput): Promise<KnowledgeVaultInfo> => {
 			const input = (rawInput ?? {}) as { name?: string; path?: string };
 			const expanded = expandHomePath(String(input.path ?? ""));
-			if (!expanded || !isAbsolute(expanded)) {
+			if (!expanded || !isAbsolute(expanded))
 				throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
-			}
-			const canonicalCandidate = await resolveCanonicalPath(expanded).catch(() => expanded);
-			const picked = Boolean(
-				selectedVault && (expanded === selectedVault || canonicalCandidate === selectedVault),
-			);
-			const path = picked ? await checkVaultFolder(expanded) : await workspacePath(ctx, expanded, true);
-			if (picked && path !== selectedVault) {
-				throw new NshHostError("INVALID_PATH", "Vault folder changed");
-			}
+			const { path, picked } = await resolveBindPath(ctx, expanded, selection);
 			await mkdir(path, { recursive: true });
-			const name = input.name?.trim() || basename(path);
-			const bound = { id: path, name, path, active: true };
+			const bound = { id: path, name: input.name?.trim() || basename(path), path, active: true };
+			const addedRoot = picked && !ctx.workspaceRoots.has(path);
 			await ctx.activateVault?.(path);
-			await vaults.update((old) => [
-				bound,
-				...old.filter((v) => v.path !== path).map((v) => ({ ...v, active: false })),
-			]);
-			if (picked) {
-				ctx.workspaceRoots.add(path);
-				selectedVault = undefined;
+			if (addedRoot) ctx.workspaceRoots.add(path);
+			try {
+				await vaults.update((old) => [
+					bound,
+					...old.filter((v) => v.path !== path).map((v) => ({ ...v, active: false })),
+				]);
+			} catch (error) {
+				if (addedRoot) ctx.workspaceRoots.delete(path);
+				throw error;
 			}
-			const files = await collectMarkdownFiles(bound.path);
-			return { id: bound.id, name: bound.name, path: bound.path, noteCount: files.length, active: true };
+			return { ...bound, noteCount: (await collectMarkdownFiles(bound.path)).length };
 		},
 	};
 }
@@ -333,18 +340,30 @@ function tidy(ctx: NshHostContext, { activeVault }: Access): Record<string, RpcH
 			const vaultArg = typeof rawVaultPath === "string" ? rawVaultPath.trim() : "";
 			const opts = (
 				typeof rawVaultPath === "object" && rawVaultPath !== null ? rawVaultPath : (rawOptions ?? {})
-			) as { mode?: unknown };
+			) as {
+				mode?: unknown;
+			};
+			if (opts.mode !== undefined && opts.mode !== "auto-fix" && opts.mode !== "check-only")
+				throw new NshHostError("INVALID_ARGS", "Invalid tidy mode");
 			const mode: "auto-fix" | "check-only" = opts.mode === "check-only" ? "check-only" : "auto-fix";
 			const activePath = (await activeVault()).path;
-			const targetRoot = vaultArg ? expandHomePath(vaultArg) : activePath;
-			if (targetRoot !== activePath) throw new NshHostError("INVALID_PATH", "Vault is not active");
+			const targetRoot = vaultArg
+				? await resolveCanonicalPath(expandHomePath(vaultArg)).catch(() => "")
+				: activePath;
+			if (!targetRoot || targetRoot !== activePath)
+				throw new NshHostError("INVALID_PATH", "Vault is not active");
 			const service = ctx.backend.knowledgeRead;
 			if (!service) throw new NshHostError("SERVICE_UNAVAILABLE", "Knowledge service unavailable");
 			const binding = await service.query("binding", {}, ctx.defaultCwd);
-			if (!binding || typeof binding !== "object" || !("vault" in binding) || binding.vault !== targetRoot)
+			const boundVault =
+				binding && typeof binding === "object" && "vault" in binding && typeof binding.vault === "string"
+					? await resolveCanonicalPath(binding.vault).catch(() => "")
+					: "";
+			if (!boundVault || boundVault !== targetRoot)
 				throw new NshHostError("VAULT_MISMATCH", "pi-knowledge must be bound to this Vault");
-			const plan = await service.act("createTidyPlan", {}, ctx.defaultCwd);
-			const { issuesFound, planId, revision } = parseTidyPlanSummary(plan);
+			const { issuesFound, planId, revision } = parseTidyPlanSummary(
+				await service.act("createTidyPlan", {}, ctx.defaultCwd),
+			);
 			const checkedFiles = (await collectMarkdownFiles(targetRoot)).length;
 			if (mode === "check-only" || issuesFound === 0) {
 				const summary =
@@ -358,8 +377,9 @@ function tidy(ctx: NshHostContext, { activeVault }: Access): Record<string, RpcH
 				...(revision !== undefined ? { revision } : {}),
 				exclude: [],
 			};
-			const applied = await service.act("tidyApply", applyInput, ctx.defaultCwd);
-			const { fixedCount, batchId } = parseTidyApplyResult(applied);
+			const { fixedCount, batchId } = parseTidyApplyResult(
+				await service.act("tidyApply", applyInput, ctx.defaultCwd),
+			);
 			return {
 				checkedFiles,
 				issuesFound,

@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	type KnowledgeDocument,
 	type KnowledgeNode,
@@ -9,7 +9,7 @@ import {
 	type KnowledgeRelations,
 	NshHostError,
 } from "../types";
-import { readBounded } from "./workspace";
+import { assertPathWithinRoots, readBounded } from "./workspace";
 
 const HIDDEN_FOLDERS = new Set(
 	"indexes templates attachments _templates _index _system _meta system meta assets images 00-system 00-templates 99-templates".split(
@@ -32,26 +32,14 @@ export interface ParsedFrontmatter {
 }
 
 function unquote(raw: string): string {
-	const trimmed = raw.trim();
-	if (
-		(trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-		(trimmed.startsWith("'") && trimmed.endsWith("'"))
-	) {
-		return trimmed.slice(1, -1).trim();
-	}
-	return trimmed;
+	const t = raw.trim();
+	const quoted = (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"));
+	return quoted ? t.slice(1, -1).trim() : t;
 }
 
-function parseInlineTags(raw: string): string[] {
-	return raw
-		.split(",")
-		.map((item) => unquote(item))
-		.filter(Boolean);
-}
-
-function parseBlockTags(lines: readonly string[], startIndex: number): string[] {
+function parseBlockTags(lines: readonly string[], start: number): string[] {
 	const tags: string[] = [];
-	for (let i = startIndex; i < lines.length; i += 1) {
+	for (let i = start; i < lines.length; i += 1) {
 		const line = lines[i] ?? "";
 		if (!line.trim()) continue;
 		const item = line.match(/^\s*-\s+(.+)$/);
@@ -64,46 +52,28 @@ function parseBlockTags(lines: readonly string[], startIndex: number): string[] 
 
 /** Parses YAML frontmatter with CRLF normalization, inline arrays, and multiline tag lists. */
 export function parseFrontmatter(content: string): ParsedFrontmatter {
-	const normalized = content.replaceAll(/\r\n?/g, "\n");
-	const match = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+	const match = content.replaceAll(/\r\n?/g, "\n").match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
 	if (!match?.[1]) return { tags: [] };
-
 	const lines = match[1].split("\n");
 	const tags: string[] = [];
-	let cls: string | undefined;
-	let type: string | undefined;
-	let status: string | undefined;
-
+	const meta: { class?: string; type?: string; status?: string } = {};
 	for (let i = 0; i < lines.length; i += 1) {
-		const line = lines[i] ?? "";
-		const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+		const kv = (lines[i] ?? "").match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
 		if (!kv?.[1]) continue;
 		const key = kv[1].toLowerCase();
 		const rest = (kv[2] ?? "").trim();
 		if (key === "tags") {
-			if (rest.startsWith("[") && rest.endsWith("]")) {
-				tags.push(...parseInlineTags(rest.slice(1, -1)));
-			} else if (rest) {
+			if (rest.startsWith("[") && rest.endsWith("]"))
+				tags.push(...rest.slice(1, -1).split(",").map(unquote).filter(Boolean));
+			else if (rest) {
 				const single = unquote(rest);
 				if (single) tags.push(single);
-			} else {
-				tags.push(...parseBlockTags(lines, i + 1));
-			}
-		} else if (key === "class" && rest) {
-			cls = unquote(rest).toLowerCase();
-		} else if (key === "type" && rest) {
-			type = unquote(rest).toLowerCase();
-		} else if (key === "status" && rest) {
-			status = unquote(rest).toLowerCase();
+			} else tags.push(...parseBlockTags(lines, i + 1));
+		} else if ((key === "class" || key === "type" || key === "status") && rest) {
+			meta[key] = unquote(rest).toLowerCase();
 		}
 	}
-
-	return {
-		tags,
-		...(cls ? { class: cls } : {}),
-		...(type ? { type } : {}),
-		...(status ? { status } : {}),
-	};
+	return { tags, ...meta };
 }
 
 export function parseTags(content: string): string[] {
@@ -256,13 +226,13 @@ export function isTimestampMismatch(expectedUpdatedAt: unknown, actualMs: number
 	}
 	if (typeof expectedUpdatedAt === "string") {
 		const trimmed = expectedUpdatedAt.trim();
-		if (!trimmed) return false;
+		if (!trimmed) return true;
 		if (/^\d+(?:\.\d+)?$/.test(trimmed)) return Math.floor(Number(trimmed)) !== actualMs;
 		const parsed = Date.parse(trimmed);
 		if (Number.isFinite(parsed)) return Math.floor(parsed) !== actualMs;
 		return new Date(actualMs).toISOString() !== trimmed;
 	}
-	return false;
+	return true;
 }
 
 export function parseTidyPlanSummary(plan: unknown): {
@@ -342,4 +312,24 @@ export async function assertRegularNote(
 	if (info.isSymbolicLink() || !info.isFile()) {
 		throw new NshHostError("INVALID_PATH", "Only regular Markdown notes are supported");
 	}
+}
+
+export async function resolveRenameTarget(source: { vaultRoot: string; absPath: string }, newInput: string) {
+	if (!newInput.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown note");
+	const rawNewTarget = isAbsolute(newInput) ? resolve(newInput) : resolve(source.vaultRoot, newInput);
+	if (lstatSync(rawNewTarget, { throwIfNoEntry: false })?.isSymbolicLink())
+		throw new NshHostError("INVALID_PATH", "Symlink target is not supported");
+	const realParent = await assertPathWithinRoots(dirname(rawNewTarget), [source.vaultRoot]);
+	const finalTarget = join(realParent, basename(rawNewTarget));
+	if (!(await assertPathWithinRoots(finalTarget, [source.vaultRoot])).endsWith(".md"))
+		throw new NshHostError("INVALID_PATH", "Expected Markdown target");
+	const sourceInfo = lstatSync(source.absPath);
+	const existing = lstatSync(finalTarget, { throwIfNoEntry: false });
+	if (existing?.isSymbolicLink()) throw new NshHostError("INVALID_PATH", "Symlink target is not supported");
+	if (existing && (existing.dev !== sourceInfo.dev || existing.ino !== sourceInfo.ino))
+		throw new NshHostError(
+			"CONFLICT",
+			`Target note already exists: ${relative(source.vaultRoot, finalTarget)}`,
+		);
+	return { realParent, finalTarget };
 }

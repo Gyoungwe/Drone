@@ -14,6 +14,7 @@ import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./works
 
 const SUMMARY_TIMEOUT_MS = 2_500;
 const SUMMARY_MIN_LENGTH = 140;
+const MAX_SUMMARY_CACHE_ENTRIES = 256;
 const GLOBAL_SCOPE_HINT =
 	/\b(global|all projects|cross-project|user preference|always use|default style)\b|跨项目|全局|通用偏好|默认规则|默认使用/i;
 
@@ -68,7 +69,12 @@ async function allowedMemoryRoots(ctx: NshHostContext): Promise<string[]> {
 
 async function resolveMemoryCwd(ctx: NshHostContext, rawPath: string): Promise<string> {
 	const expanded = expandHomePath(rawPath);
+	if (!expanded || expanded.includes("\0")) {
+		throw new NshHostError("INVALID_PATH", "Invalid memory project path");
+	}
 	const roots = await allowedMemoryRoots(ctx);
+	const canonicalTarget = await resolveCanonicalPath(expanded).catch(() => null);
+	if (canonicalTarget) await publicPath(ctx, canonicalTarget);
 	const safe = await assertPathWithinRoots(expanded, roots);
 	return publicPath(ctx, safe);
 }
@@ -110,21 +116,32 @@ async function polishProposalSummary(
 	rawContent: string,
 ): Promise<string> {
 	const trimmed = rawContent.trim();
-	if (!trimmed || !ctx.backend.completeSummary) return rawContent;
+	const summarize = ctx.backend.completeSummary;
+	if (!trimmed || !summarize) return rawContent;
 	if (trimmed.length <= SUMMARY_MIN_LENGTH && !trimmed.includes("\n")) return rawContent;
 	const cacheKey = `${traceId}:${createHash("sha256").update(trimmed).digest("hex")}`;
 	const cached = cache.get(cacheKey);
-	if (cached) return cached;
+	if (cached) {
+		cache.delete(cacheKey);
+		cache.set(cacheKey, cached);
+		return cached;
+	}
 	const polished = await withTimeout(
-		ctx.backend.completeSummary(
-			"将以下待沉淀记忆内容整理为简洁、保留关键事实与参数的 1-3 句摘要，不遗漏阈值、路径或决策结论，仅输出整理后的正文。",
-			trimmed.slice(0, 2000),
-			320,
+		Promise.resolve().then(() =>
+			summarize(
+				"将以下待沉淀记忆内容整理为简洁、保留关键事实与参数的 1-3 句摘要，不遗漏阈值、路径或决策结论，仅输出整理后的正文。",
+				trimmed.slice(0, 2000),
+				320,
+			),
 		),
 		SUMMARY_TIMEOUT_MS,
 	);
 	const text = typeof polished === "string" ? polished.trim() : "";
 	if (!text) return rawContent;
+	if (cache.size >= MAX_SUMMARY_CACHE_ENTRIES) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
 	cache.set(cacheKey, text);
 	return text;
 }
@@ -193,7 +210,12 @@ async function resolveMemoryProposal(
 	const scope = action === "accept_global" ? "global" : "project";
 	const title = opts.editedTitle ?? found.suggestedTitle ?? "Accepted memory";
 	const content = opts.editedContent ?? found.suggestedContent ?? "";
-	const cwd = opts.projectCwd !== undefined ? opts.projectCwd : found.cwd;
+	const cwd =
+		scope === "global"
+			? opts.projectCwd?.trim() || found.cwd?.trim() || ctx.defaultCwd
+			: opts.projectCwd !== undefined
+				? opts.projectCwd
+				: (found.cwd ?? "");
 
 	const saved = await upsert(ctx, { scope, title, content, projectCwd: cwd });
 	await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
@@ -208,10 +230,13 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 		"memory.upsert": (raw) => upsert(ctx, raw),
 		"memory.list": async (rawScope, rawProjectCwd): Promise<MemoryItem[]> => {
 			const scope = rawScope === "project" || rawScope === "global" ? rawScope : undefined;
-			const rawCwd = typeof rawProjectCwd === "string" ? rawProjectCwd.trim() : "";
-			if (rawCwd && rawCwd !== "*") {
-				const cwd = await resolveMemoryCwd(ctx, rawCwd);
-				return listFromSingleCwd(ctx, cwd, scope);
+			if (rawProjectCwd !== undefined && rawProjectCwd !== null) {
+				const rawCwd = String(rawProjectCwd).trim();
+				if (!rawCwd) throw new NshHostError("INVALID_PATH", "Invalid memory project path");
+				if (rawCwd !== "*") {
+					const cwd = await resolveMemoryCwd(ctx, rawCwd);
+					return listFromSingleCwd(ctx, cwd, scope);
+				}
 			}
 			return listAcrossProjects(ctx, scope);
 		},
@@ -243,7 +268,9 @@ function normalizeContent(value: string): string {
 async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem> {
 	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & { id?: string };
 	const scope = input.scope === "global" ? "global" : "project";
-	const cwd = await resolveMemoryCwd(ctx, input.projectCwd ?? ctx.defaultCwd);
+	const rawCwd =
+		scope === "global" ? input.projectCwd?.trim() || ctx.defaultCwd : (input.projectCwd ?? ctx.defaultCwd);
+	const cwd = await resolveMemoryCwd(ctx, rawCwd);
 	const title = String(input.title ?? "").trim();
 	const content = String(input.content ?? "");
 	if (!title) throw new NshHostError("INVALID_ARGS", "Memory title is required");
@@ -307,7 +334,8 @@ async function listAcrossProjects(ctx: NshHostContext, scope?: "project" | "glob
 	const seenGlobal = new Set<string>();
 
 	for (const root of targets) {
-		const entries = await mem.entries(root);
+		const entries = await mem.entries(root).catch(() => null);
+		if (!entries) continue;
 		for (const entry of entries.project ?? []) {
 			const id = encodeRefId(entry.ref);
 			const key = `${root}::${id}`;

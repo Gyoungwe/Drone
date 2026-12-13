@@ -220,3 +220,132 @@ it("enriches proposals with session title, dynamic scope, cached summary polishi
 		userAction: "accepted",
 	});
 });
+
+it("accepts a global proposal even when its source cwd is empty", async () => {
+	const { ctx } = await createMemoryFixture();
+	const resolveDecisionOutcome = vi.fn(async () => true);
+	ctx.backend.decisionFeedback = {
+		listPendingMemoryProposals: () => [
+			{
+				traceId: "tr-global-empty",
+				sessionId: "sess-g",
+				cwd: "",
+				worthMemory: true,
+				worthVault: false,
+				createdAt: 1,
+				suggestedTitle: "全局统计报告偏好",
+				suggestedContent: "Always include exact p-values and effect sizes.",
+			},
+		],
+		resolveDecisionOutcome,
+	};
+	const handlers = createMemoryHandlers(ctx);
+	const acceptedGlobal = (await invoke(
+		handlers,
+		"memory.resolveProposal",
+		"tr-global-empty",
+		"accept_global",
+	)) as MemoryItem;
+	expect(acceptedGlobal).toMatchObject({ scope: "global", title: "全局统计报告偏好" });
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "tr-global-empty", {
+		userAction: "accepted",
+	});
+});
+
+it("blocks empty and PRIVATE_PATH projectCwd across memory RPCs", async () => {
+	const { ctx, projectA, outsider } = await createMemoryFixture();
+	const handlers = createMemoryHandlers(ctx);
+
+	await expect(invoke(handlers, "memory.list", "project", "")).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(invoke(handlers, "memory.list", "project", ctx.agentDir)).rejects.toMatchObject({
+		code: "PRIVATE_PATH",
+	});
+	await expect(
+		invoke(handlers, "memory.upsert", { scope: "project", projectCwd: "", title: "T", content: "C" }),
+	).rejects.toMatchObject({ code: "INVALID_PATH" });
+	await expect(
+		invoke(handlers, "memory.upsert", {
+			scope: "project",
+			projectCwd: ctx.agentDir,
+			title: "T",
+			content: "C",
+		}),
+	).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	await expect(invoke(handlers, "memory.remove", "file:project:m-1.md", "")).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(invoke(handlers, "memory.remove", "file:project:m-1.md", ctx.agentDir)).rejects.toMatchObject({
+		code: "PRIVATE_PATH",
+	});
+
+	ctx.backend.decisionFeedback = {
+		listPendingMemoryProposals: () => [
+			{
+				traceId: "tr-priv",
+				sessionId: "sess-x",
+				cwd: projectA,
+				worthMemory: true,
+				worthVault: false,
+				createdAt: 1,
+				suggestedTitle: "Guard",
+				suggestedContent: "Body",
+			},
+		],
+		resolveDecisionOutcome: vi.fn(async () => true),
+	};
+	await expect(
+		invoke(handlers, "memory.resolveProposal", "tr-priv", "accept_global", { projectCwd: outsider }),
+	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+});
+
+it("safely degrades completeSummary throws without secret leaks and bounds summaryCache size", async () => {
+	const { ctx, projectA } = await createMemoryFixture();
+	const handlers = createMemoryHandlers(ctx);
+	const rawBody = "Line 1: keep raw content intact.\nLine 2: do not leak upstream API exception strings.";
+	const baseProposal = {
+		traceId: "tr-sync-err",
+		sessionId: "sess-x",
+		cwd: projectA,
+		worthMemory: true,
+		worthVault: false,
+		createdAt: 1,
+		suggestedTitle: "Sync err",
+		suggestedContent: rawBody,
+	};
+	let currentProposal = baseProposal;
+	ctx.backend.decisionFeedback = {
+		listPendingMemoryProposals: () => [currentProposal],
+		resolveDecisionOutcome: vi.fn(async () => true),
+	};
+	ctx.backend.completeSummary = () => {
+		throw new Error("upstream secret=sk-sensitive-token-999");
+	};
+	const degraded = (await invoke(handlers, "memory.listProposals")) as MemoryProposal[];
+	expect(degraded).toHaveLength(1);
+	expect(degraded[0]?.summary).toBe(rawBody);
+	expect(JSON.stringify(degraded)).not.toContain("sk-sensitive-token-999");
+
+	let summaryCalls = 0;
+	ctx.backend.completeSummary = async (_prompt, text) => {
+		summaryCalls += 1;
+		return `summary-${summaryCalls}:${text.slice(0, 12)}`;
+	};
+	for (let i = 0; i < 260; i += 1) {
+		currentProposal = {
+			...baseProposal,
+			traceId: `tr-cap-${i}`,
+			suggestedContent: `Line 1: proposal ${i}\nLine 2: details for bounded cache eviction check`,
+		};
+		await invoke(handlers, "memory.listProposals");
+	}
+	expect(summaryCalls).toBe(260);
+	currentProposal = {
+		...baseProposal,
+		traceId: "tr-cap-0",
+		suggestedContent: "Line 1: proposal 0\nLine 2: details for bounded cache eviction check",
+	};
+	await invoke(handlers, "memory.listProposals");
+	expect(summaryCalls).toBe(261);
+});

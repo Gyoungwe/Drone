@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NshHostContext, RpcHandler } from "../types";
@@ -225,4 +225,146 @@ it("detects patch conflicts, supports safe rename/delete, and indexes relations 
 	await expect(invoke(handlers, "knowledge.deleteNote", "sub/renamed.md")).rejects.toMatchObject({
 		code: "NOT_FOUND",
 	});
+});
+
+it("guards pickVaultFolder/bindVault against stale selection, symlink swap TOCTOU, concurrent reuse, and protected roots", async () => {
+	const { ctx, defaultCwd } = await createFixture();
+	const extA = await realpath(await mkdtemp(join(tmpdir(), "kb-ext-a-")));
+	const extB = await realpath(await mkdtemp(join(tmpdir(), "kb-ext-b-")));
+	onTestFinished(() => rm(extA, { recursive: true, force: true }));
+	onTestFinished(() => rm(extB, { recursive: true, force: true }));
+
+	let chosen: string | null = extA;
+	const handlers = createKnowledgeHandlers(ctx, async () => chosen);
+
+	// Picking and then cancelling must clear armed selectedVault
+	expect(await invoke(handlers, "knowledge.pickVaultFolder")).toBe(extA);
+	chosen = null;
+	expect(await invoke(handlers, "knowledge.pickVaultFolder")).toBeNull();
+	await expect(invoke(handlers, "knowledge.bindVault", { name: "Stale", path: extA })).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
+
+	// Swapping the picked directory to a symlink pointing elsewhere must fail closed
+	chosen = extA;
+	expect(await invoke(handlers, "knowledge.pickVaultFolder")).toBe(extA);
+	await rm(extA, { recursive: true, force: true });
+	await symlink(extB, extA);
+	await expect(
+		invoke(handlers, "knowledge.bindVault", { name: "Swapped", path: extA }),
+	).rejects.toMatchObject({ code: "INVALID_PATH" });
+
+	// Concurrent bindVault calls cannot double-consume one pickVaultFolder token
+	let releaseActivate!: () => void;
+	let markActivateEntered!: () => void;
+	const activateEntered = new Promise<void>((resolve) => {
+		markActivateEntered = resolve;
+	});
+	const slowCtx: NshHostContext = {
+		...ctx,
+		workspaceRoots: new Set([defaultCwd]),
+		activateVault: () => {
+			markActivateEntered();
+			return new Promise<void>((resolve) => {
+				releaseActivate = resolve;
+			});
+		},
+	};
+	chosen = extB;
+	const slowHandlers = createKnowledgeHandlers(slowCtx, async () => chosen);
+	expect(await invoke(slowHandlers, "knowledge.pickVaultFolder")).toBe(extB);
+	const firstBind = invoke(slowHandlers, "knowledge.bindVault", { name: "First", path: extB });
+	const secondBind = invoke(slowHandlers, "knowledge.bindVault", { name: "Second", path: extB });
+	await expect(secondBind).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+	await activateEntered;
+	releaseActivate();
+	await expect(firstBind).resolves.toMatchObject({ path: extB, active: true });
+
+	// Protected root (~) must be rejected even if homedir is in workspaceRoots; regular files rejected cleanly
+	const homeReal = await realpath(homedir());
+	const broadCtx: NshHostContext = {
+		...ctx,
+		workspaceRoots: new Set([defaultCwd, homeReal]),
+	};
+	const broadHandlers = createKnowledgeHandlers(broadCtx);
+	await expect(
+		invoke(broadHandlers, "knowledge.bindVault", { name: "Home", path: "~" }),
+	).rejects.toMatchObject({ code: "INVALID_PATH" });
+
+	const regularFile = join(defaultCwd, "not-a-dir.txt");
+	await writeFile(regularFile, "plain");
+	await expect(
+		invoke(broadHandlers, "knowledge.bindVault", { name: "File", path: regularFile }),
+	).rejects.toMatchObject({ code: "INVALID_PATH" });
+});
+
+it("enforces fail-closed checks on applyPatch symlinks/deleted conflict, renameNote traversal/case-rename, and runTidy mode", async () => {
+	const { ctx, vaultDir, root } = await createFixture();
+	const act = vi.fn(async () => ({ id: "p-1", revision: 1, counts: { links: 1 } }));
+	const query = vi.fn(async (q: string) => (q === "binding" ? { vault: vaultDir } : null));
+	ctx.backend.knowledgeRead = { query, act } as unknown as NonNullable<
+		NshHostContext["backend"]["knowledgeRead"]
+	>;
+
+	const handlers = createKnowledgeHandlers(ctx);
+	await invoke(handlers, "knowledge.bindVault", { name: "Vault", path: vaultDir });
+
+	const created = (await invoke(handlers, "knowledge.createNote", {
+		path: "alpha.md",
+		title: "Alpha",
+		content: "# Alpha\n\nBody",
+	})) as { updatedAt: number };
+	await writeFile(join(vaultDir, "beta.md"), "# Beta\n");
+	await symlink(join(vaultDir, "alpha.md"), join(vaultDir, "sym.md"));
+
+	// applyPatch rejects internal symlink and invalid/deleted expectedUpdatedAt fail-closed
+	await expect(invoke(handlers, "knowledge.applyPatch", "sym.md", "# Hacked")).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(
+		invoke(handlers, "knowledge.applyPatch", "alpha.md", "# Updated", { expectedUpdatedAt: "" }),
+	).rejects.toMatchObject({ code: "CONFLICT" });
+	await expect(
+		invoke(handlers, "knowledge.applyPatch", "alpha.md", "# Updated", {
+			expectedUpdatedAt: { bogus: true },
+		}),
+	).rejects.toMatchObject({ code: "CONFLICT" });
+	await rm(join(vaultDir, "alpha.md"));
+	await expect(
+		invoke(handlers, "knowledge.applyPatch", "alpha.md", "# Recreated", {
+			expectedUpdatedAt: String(created.updatedAt),
+		}),
+	).rejects.toMatchObject({ code: "CONFLICT" });
+
+	// renameNote rejects traversal, non-.md, symlink target, and cross-file collision
+	await writeFile(join(vaultDir, "alpha.md"), "# Alpha\n");
+	await expect(invoke(handlers, "knowledge.renameNote", "alpha.md", "../outside.md")).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
+	await expect(
+		invoke(handlers, "knowledge.renameNote", "alpha.md", join(root, "outside.md")),
+	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+	await expect(invoke(handlers, "knowledge.renameNote", "alpha.md", "alpha.txt")).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(invoke(handlers, "knowledge.renameNote", "alpha.md", "sym.md")).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+
+	if (process.platform === "darwin" || process.platform === "win32") {
+		await expect(invoke(handlers, "knowledge.renameNote", "beta.md", "ALPHA.md")).rejects.toMatchObject({
+			code: "CONFLICT",
+		});
+		const caseRenamed = (await invoke(handlers, "knowledge.renameNote", "alpha.md", "Alpha.md")) as {
+			path: string;
+		};
+		expect(caseRenamed.path).toBe("Alpha.md");
+		expect(await readdir(vaultDir)).toContain("Alpha.md");
+	}
+
+	// runTidy rejects unknown mode fail-closed without calling tidyApply
+	await expect(invoke(handlers, "knowledge.runTidy", vaultDir, { mode: "dry-run" })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	expect(act).not.toHaveBeenCalled();
 });
