@@ -1,36 +1,239 @@
+import { lstat, realpath, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { type LocalLayaStatusView, SAFE_DECISION_MODEL_RE } from "@drone/shared";
 import { fastbrainConfig } from "../../extensions/fastbrain";
-import { NshHostError } from "../types";
+import { privateState } from "../state";
+import { type FastBrainStatus, type NshHostContext, NshHostError, type RpcHandler } from "../types";
+import { pick } from "./conversation-files";
+import { assertNoSymlinkAncestors, assertNotProtectedDir, sanitizeSecretText } from "./settings-guards";
+import { publicPath } from "./workspace";
 
-export function taskAssistance(dir: string) {
-	function installed() {
-		const config = fastbrainConfig(dir);
-		if (!config) throw new NshHostError("NOT_INSTALLED", "Task assistance is unavailable");
-		return config;
+const NOT_INSTALLED_LAYA: LocalLayaStatusView = {
+	installed: false,
+	runtimeReady: false,
+	platformSupported:
+		process.platform === "darwin" || process.platform === "linux" || process.platform === "win32",
+	modelId: null,
+	modelSource: null,
+	modelDir: null,
+	diskBytes: 0,
+	state: "not-installed",
+};
+
+interface CachedFastBrainMeta {
+	selectedModel?: string;
+	availableModels?: string[];
+	latencyMs?: number;
+}
+
+type FastBrainMetaStore = ReturnType<typeof privateState<CachedFastBrainMeta>>;
+
+async function validateModelDir(ctx: NshHostContext, rawDir: string): Promise<string> {
+	const trimmed = rawDir.trim();
+	if (!trimmed || trimmed.includes("\0") || !isAbsolute(trimmed)) {
+		throw new NshHostError("INVALID_PATH", "Absolute local model directory required");
 	}
-	async function read(config = fastbrainConfig(dir)) {
-		if (!config) return { installed: false, mode: null, keySet: false };
-		const { mode, keySet } = await config.read();
-		return { installed: true, mode, keySet };
+	const linkInfo = await lstat(trimmed).catch(() => null);
+	if (!linkInfo) throw new NshHostError("INVALID_PATH", "Model directory does not exist");
+	if (linkInfo.isSymbolicLink()) {
+		throw new NshHostError("INVALID_PATH", "Symlink model directory is not allowed");
 	}
+	await assertNoSymlinkAncestors(trimmed);
+	const canonical = await realpath(trimmed);
+	const info = await stat(canonical);
+	if (!info.isDirectory()) throw new NshHostError("INVALID_PATH", "Model path must be a directory");
+	assertNotProtectedDir(canonical);
+	await publicPath(ctx, canonical, true);
+	return canonical;
+}
+
+async function readFastBrainStatus(
+	ctx: NshHostContext,
+	metaStore: FastBrainMetaStore,
+	lastLatencyMs: number | undefined,
+	config = fastbrainConfig(ctx.agentDir),
+): Promise<FastBrainStatus> {
+	const { decisionModel: dm, localLaya: laya } = ctx.backend;
+	if (!config && !dm && !laya) return { installed: false, mode: null, keySet: false };
+	let mode: "local" | "jev" | null = null;
+	let keySet = false;
+	let model: string | undefined;
+	let availableModels: string[] | undefined;
+	let localLaya: LocalLayaStatusView | undefined;
+	if (config) ({ mode, keySet } = await config.read());
+	if (dm) {
+		const view = await dm.getSettings();
+		if (!config) {
+			mode = !view.enabled ? null : view.engine === "laya-local" ? "local" : "jev";
+			keySet = view.apiKeySet;
+		}
+		model = view.selectedModel ?? view.resolvedModel;
+		if (view.availableModels?.length) availableModels = [...view.availableModels];
+		if (view.localLaya) localLaya = view.localLaya;
+	}
+	if (laya && !localLaya) localLaya = await laya.getStatus();
+	const saved = await metaStore.read().catch(() => ({}) as CachedFastBrainMeta);
+	const resolvedModel = model ?? saved.selectedModel;
+	const resolvedModels =
+		availableModels ?? (saved.availableModels?.length ? [...saved.availableModels] : undefined);
+	const latencyMs = lastLatencyMs ?? saved.latencyMs;
 	return {
-		read: () => read(),
-		async setMode(mode: unknown) {
-			if (mode !== null && mode !== "local" && mode !== "jev")
-				throw new NshHostError("INVALID_ARGS", "Invalid task assistance mode");
-			const config = installed();
-			await config.setMode(mode);
-			return read(config);
-		},
-		async setKey(key: unknown) {
-			if (key !== null && (typeof key !== "string" || !key.trim()))
-				throw new NshHostError("INVALID_ARGS", "Invalid credential");
-			const config = installed();
+		installed: true,
+		mode,
+		keySet,
+		...(resolvedModel ? { model: resolvedModel } : {}),
+		...(resolvedModels ? { availableModels: resolvedModels } : {}),
+		...(latencyMs !== undefined ? { latencyMs } : {}),
+		...(localLaya ? { localLaya } : {}),
+	};
+}
+
+function createLayaHandlers(ctx: NshHostContext, chooseDir: typeof pick): Record<string, RpcHandler> {
+	const requireLaya = () => {
+		if (!ctx.backend.localLaya) {
+			throw new NshHostError("SERVICE_UNAVAILABLE", "Local Laya service is unavailable");
+		}
+		return ctx.backend.localLaya;
+	};
+	return {
+		"settings.getLocalLayaStatus": async () =>
+			ctx.backend.localLaya ? ctx.backend.localLaya.getStatus() : { ...NOT_INSTALLED_LAYA },
+		"settings.installLocalLaya": async () => {
+			const laya = requireLaya();
+			const unsub = laya.onProgress((status) => ctx.emitEvent({ type: "local_laya_progress", status }));
 			try {
-				await config.setKey(key);
-				return await read(config);
-			} catch {
-				throw new NshHostError("WRITE_FAILED", "Could not update credential");
+				return await laya.install();
+			} finally {
+				unsub();
 			}
 		},
+		"settings.cancelLocalLayaInstall": async () => {
+			const laya = requireLaya();
+			await laya.cancel();
+			return laya.getStatus();
+		},
+		"settings.uninstallLocalLaya": () => requireLaya().uninstall(),
+		"settings.importLocalLayaDir": async (rawDir?: unknown) => {
+			const laya = requireLaya();
+			let targetDir: string;
+			if (rawDir === undefined || rawDir === null || rawDir === "") {
+				const picked = await chooseDir(true, ctx.defaultCwd, false);
+				if (!picked) throw new NshHostError("CANCELLED", "Model folder selection cancelled");
+				targetDir = picked;
+			} else if (typeof rawDir === "string") {
+				targetDir = rawDir;
+			} else {
+				throw new NshHostError("INVALID_ARGS", "Expected directory path string");
+			}
+			return laya.importLocalModelDir(await validateModelDir(ctx, targetDir));
+		},
 	};
+}
+
+function requireReadyConfig(ctx: NshHostContext) {
+	const config = fastbrainConfig(ctx.agentDir);
+	if (!config && !ctx.backend.decisionModel) {
+		throw new NshHostError("NOT_INSTALLED", "Task assistance is unavailable");
+	}
+	return config;
+}
+
+async function applyFastBrainMode(ctx: NshHostContext, mode: unknown) {
+	if (mode !== null && mode !== "local" && mode !== "jev") {
+		throw new NshHostError("INVALID_ARGS", "Invalid task assistance mode");
+	}
+	const config = requireReadyConfig(ctx);
+	if (config) await config.setMode(mode);
+	if (ctx.backend.decisionModel) {
+		const cur = await ctx.backend.decisionModel.getSettings();
+		await ctx.backend.decisionModel.saveSettings({
+			enabled: mode !== null,
+			engine: mode === "local" ? "laya-local" : mode === "jev" ? "typesafe-cloud" : cur.engine,
+			points: cur.points,
+			...(cur.selectedModel ? { selectedModel: cur.selectedModel } : {}),
+			...(cur.localModelDir !== undefined ? { localModelDir: cur.localModelDir } : {}),
+		});
+	}
+	return config;
+}
+
+async function applyFastBrainKey(ctx: NshHostContext, key: unknown) {
+	if (key !== null && (typeof key !== "string" || !key.trim())) {
+		throw new NshHostError("INVALID_ARGS", "Invalid credential");
+	}
+	const config = requireReadyConfig(ctx);
+	try {
+		if (config) await config.setKey(key);
+		if (ctx.backend.decisionModel) {
+			if (key === null) await ctx.backend.decisionModel.clearApiKey();
+			else await ctx.backend.decisionModel.setApiKey(key.trim());
+		}
+		return config;
+	} catch (error) {
+		if (error instanceof NshHostError) throw error;
+		throw new NshHostError("WRITE_FAILED", "Could not update credential");
+	}
+}
+
+async function applyFastBrainModel(ctx: NshHostContext, metaStore: FastBrainMetaStore, rawModel: unknown) {
+	if (typeof rawModel !== "string" || !SAFE_DECISION_MODEL_RE.test(rawModel.trim())) {
+		throw new NshHostError("INVALID_ARGS", "Invalid decision model identifier");
+	}
+	const model = rawModel.trim();
+	const config = requireReadyConfig(ctx);
+	if (ctx.backend.decisionModel) {
+		const cur = await ctx.backend.decisionModel.getSettings();
+		await ctx.backend.decisionModel.saveSettings({
+			enabled: cur.enabled,
+			...(cur.engine ? { engine: cur.engine } : {}),
+			points: cur.points,
+			...(cur.localModelDir !== undefined ? { localModelDir: cur.localModelDir } : {}),
+			selectedModel: model,
+		});
+	}
+	await metaStore.update((old) => ({ ...old, selectedModel: model }));
+	return config;
+}
+
+export function taskAssistance(ctx: NshHostContext, chooseDir = pick) {
+	const metaStore = privateState<CachedFastBrainMeta>(ctx, "fastbrain-meta", () => ({}));
+	let lastLatencyMs: number | undefined;
+	const read = (config = fastbrainConfig(ctx.agentDir)) =>
+		readFastBrainStatus(ctx, metaStore, lastLatencyMs, config);
+	const setMode = async (mode: unknown) => read(await applyFastBrainMode(ctx, mode));
+	const setKey = async (key: unknown) => read(await applyFastBrainKey(ctx, key));
+	const setModel = async (rawModel: unknown) => read(await applyFastBrainModel(ctx, metaStore, rawModel));
+	const testFastBrain = async () => {
+		const dm = ctx.backend.decisionModel;
+		if (!dm) {
+			const msg = "Decision model service unavailable";
+			return { ok: false, latencyMs: 0, message: msg, detail: msg };
+		}
+		const res = await dm.testConnection();
+		lastLatencyMs = res.latencyMs;
+		await metaStore
+			.update((old) => ({
+				...old,
+				latencyMs: res.latencyMs,
+				...(res.availableModels?.length ? { availableModels: [...res.availableModels] } : {}),
+			}))
+			.catch(() => undefined);
+		const message = res.ok ? (res.model ?? "OK") : sanitizeSecretText(res.reason, "Connection probe failed");
+		return {
+			ok: res.ok,
+			latencyMs: res.latencyMs,
+			message,
+			detail: message,
+			...(res.model ? { model: res.model } : {}),
+		};
+	};
+	const handlers: Record<string, RpcHandler> = {
+		"settings.getFastBrain": () => read(),
+		"settings.setFastBrainMode": setMode,
+		"settings.setFastBrainKey": setKey,
+		"settings.setFastBrainModel": setModel,
+		"settings.testFastBrain": testFastBrain,
+		...createLayaHandlers(ctx, chooseDir),
+	};
+	return { read: () => read(), setMode, setKey, setModel, testFastBrain, handlers };
 }

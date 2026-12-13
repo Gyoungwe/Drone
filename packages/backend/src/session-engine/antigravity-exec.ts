@@ -35,6 +35,7 @@ function capture(stream: NodeJS.ReadableStream) {
 export const defaultExecFile: ExecFileLike = (file, args, options) =>
 	new Promise((resolveExec, rejectExec) => {
 		const child = spawn(file, [...args], {
+			shell: false,
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 			env: options.env,

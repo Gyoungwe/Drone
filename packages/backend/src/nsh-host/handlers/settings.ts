@@ -1,26 +1,42 @@
 import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { mcpSettings } from "../../session-engine/mcp-settings";
+import { SettingsManager } from "../../session-engine/sdk";
 import { getSubscriptionQuota } from "../../settings/subscription-quota";
 import { disabledExtensions } from "../extension-state";
 import { preferences } from "../state";
 import {
+	type AccountQuotaProviderItem,
 	type AccountQuotaSnapshot,
 	type BuiltinExtensionInfo,
 	type DroneSettingsSnapshot,
-	type IntegrationToggleEntry,
 	type LocalExtensionEntry,
-	type MobileLinkStatus,
 	type NshHostContext,
 	NshHostError,
 	type RpcHandler,
 	type StatusBarItem,
 } from "../types";
+import {
+	addMcpServerStructured,
+	detectAcpIntegrations,
+	formatMcpEntry,
+	type McpServerInput,
+	toggleAcpIntegration,
+	updateMcpServerStructured,
+} from "./acp-detect";
+import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensions-update";
+import { mobileLinkHandlers } from "./mobile-link-handler";
 import { modelHandlers } from "./models";
 import { nativePrompt } from "./native-auth";
+import { sanitizeSecretText } from "./settings-guards";
 import { skillSettings } from "./skills";
 import { taskAssistance } from "./task-assistance";
+import { isWebdavPasswordSet, normalizeWebdavEndpoint, webdavHandlers } from "./webdav-handler";
 import { workspacePath } from "./workspace";
+
+function sanitizeProbeError(raw?: string): string {
+	return sanitizeSecretText(raw, "Provider probe failed");
+}
 
 function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const modelApi = modelHandlers(ctx);
@@ -40,13 +56,12 @@ function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				return { ok: false, latencyMs: 0, message: "Settings service unavailable" };
 			}
 			const res = await ctx.backend.settings.testProvider(provider);
-			return { ok: res.ok, latencyMs: Date.now() - start, message: res.ok ? "OK" : "Provider probe failed" };
+			return {
+				ok: res.ok,
+				latencyMs: Date.now() - start,
+				message: res.ok ? "OK" : sanitizeProbeError(res.error),
+			};
 		},
-		"settings.mobileLinkStatus": async (): Promise<MobileLinkStatus> => ({
-			enabled: false,
-			connectedDevices: 0,
-			accessMode: "readonly",
-		}),
 	};
 }
 
@@ -82,6 +97,7 @@ function extensionCatalog(ctx: NshHostContext) {
 	};
 	return { disabled, listBuiltin, listLocal, packages };
 }
+
 function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const { disabled, listBuiltin, listLocal, packages } = extensionCatalog(ctx);
 	const addLocal = async (path: unknown) => {
@@ -121,13 +137,12 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 		"settings.listExtensions": async () => ({ builtin: await listBuiltin(), local: await listLocal() }),
 		"settings.addLocalExtension": addLocal,
 		"settings.removeLocalExtension": removeLocal,
+		"settings.pickExtensionFolder": () => pickExtensionFolderPath(ctx),
 		"settings.updateBuiltinExtension": async (rawName): Promise<BuiltinExtensionInfo> => {
 			const name = String(rawName ?? "");
 			const found = (await listBuiltin()).find((e) => e.name === name || e.id === name);
 			if (!found) throw new NshHostError("NOT_FOUND", `Builtin extension not found: ${name}`);
-			if ((await packages?.updatePackage(found.name))?.status !== "succeeded")
-				throw new NshHostError("UPDATE_FAILED", "Bundled extension is pinned");
-			return { ...found };
+			return updateBuiltinExtensionEntry(ctx, packages, found);
 		},
 		"extensions.listBuiltin": listBuiltin,
 		"extensions.listLocal": listLocal,
@@ -138,32 +153,41 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 
 function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const api = mcpSettings(ctx.agentDir);
-	const item = (entry: ReturnType<typeof api.list>[number]): IntegrationToggleEntry => ({
-		name: entry.name,
-		id: entry.name,
-		kind: "mcp",
-		detail: `${"url" in entry.config ? "HTTP" : "stdio"} · ${entry.config.exposure ?? "codemode"}`,
-		enabled: entry.config.enabled !== false,
-	});
 	const reload = () => ctx.backend.sessions?.reloadMcpSessions?.();
 	return {
-		"settings.listIntegrations": () => api.list().map(item),
-		"settings.addMcpServer": async () => {
+		"settings.listIntegrations": async () => [
+			...(await detectAcpIntegrations(ctx)),
+			...api.list().map(formatMcpEntry),
+		],
+		"settings.addMcpServer": async (rawInput) => {
+			if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+				const created = await addMcpServerStructured(ctx.agentDir, rawInput as McpServerInput);
+				await reload();
+				return created;
+			}
 			const name = await nativePrompt({ message: "MCP · 服务器名称", visible: true });
 			const url = await nativePrompt({ message: "MCP · HTTPS URL", visible: true });
-			const entry = api.add(name, url);
+			const created = await addMcpServerStructured(ctx.agentDir, { name, transport: "https", url });
 			await reload();
-			return item(entry);
+			return created;
+		},
+		"settings.updateMcpServer": async (rawName, rawPatch) => {
+			const updated = await updateMcpServerStructured(ctx.agentDir, rawName, rawPatch);
+			await reload();
+			return updated;
 		},
 		"settings.removeMcpServer": async (id) => {
 			api.remove(id);
 			await reload();
 		},
 		"settings.toggleIntegration": async (id, enabled) => {
-			if (typeof enabled !== "boolean") throw Error("Expected boolean");
+			if (typeof enabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
+			if (typeof id === "string" && id.startsWith("acp:")) {
+				return toggleAcpIntegration(ctx, id, enabled);
+			}
 			const entry = api.toggle(id, enabled);
 			await reload();
-			return item(entry);
+			return formatMcpEntry(entry);
 		},
 		"settings.listMcpTools": (id) =>
 			api.tools(id).catch(() => {
@@ -186,18 +210,32 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		},
 	};
 }
+
 function quotaSettings(): Record<string, RpcHandler> {
 	const readQuota = async (): Promise<AccountQuotaSnapshot> => {
-		const provider = (await getSubscriptionQuota()).providers.find((p) => p.groups.length);
-		const buckets = provider?.groups.flatMap((g) => g.buckets);
-		const short = buckets?.find((b) => b.window === "5h");
-		const weekly = buckets?.find((b) => b.window === "weekly");
-		if (!provider || !short || !weekly)
-			throw new NshHostError("QUOTA_UNAVAILABLE", "Subscription quota unavailable");
+		const rawProviders = (await getSubscriptionQuota()).providers;
+		const providers: AccountQuotaProviderItem[] = [];
+		for (const p of rawProviders) {
+			if (!p.groups.length) continue;
+			const buckets = p.groups.flatMap((g) => g.buckets);
+			const short = buckets.find((b) => b.window === "5h");
+			const weekly = buckets.find((b) => b.window === "weekly");
+			if (!short || !weekly) continue;
+			providers.push({
+				provider: p.providerId,
+				accountName: p.label,
+				fiveHourRemainingPct: short.remainingPercent,
+				sevenDayRemainingPct: weekly.remainingPercent,
+			});
+		}
+		const first = providers[0];
+		if (!first) throw new NshHostError("QUOTA_UNAVAILABLE", "Subscription quota unavailable");
 		return {
-			accountName: provider.label,
-			fiveHourRemainingPct: short.remainingPercent,
-			sevenDayRemainingPct: weekly.remainingPercent,
+			accountName: first.accountName,
+			fiveHourRemainingPct: first.fiveHourRemainingPct,
+			sevenDayRemainingPct: first.sevenDayRemainingPct,
+			...(first.provider ? { provider: first.provider } : {}),
+			...(providers.length > 1 ? { providers } : {}),
 		};
 	};
 	return {
@@ -209,28 +247,50 @@ function quotaSettings(): Record<string, RpcHandler> {
 	};
 }
 
-export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
-	return {
-		...coreSettings(ctx),
-		...skillSettings(ctx),
-		...createModelSettings(ctx),
-		...createExtensionSettings(ctx),
-		...integrationSettings(ctx),
-		...quotaSettings(),
-	};
+function syncRuntimePermissionMode(ctx: NshHostContext, mode: "default" | "full"): void {
+	const perms = ctx.backend.sessionPermissions;
+	const active = ctx.backend.sessions?.listActiveSessionRuntime?.() ?? [];
+	if (!perms || !active.length) return;
+	const mapped = mode === "full" ? "fullAccess" : "default";
+	for (const rt of active) {
+		try {
+			perms.setMode(rt.sessionId, mapped);
+		} catch {
+			// Ignore sessions not yet bound to SessionPermissionService.
+		}
+	}
 }
+
+function readPiAutoCompact(ctx: NshHostContext, fallback: boolean): boolean {
+	try {
+		return SettingsManager.create(ctx.defaultCwd, ctx.agentDir).getCompactionEnabled();
+	} catch {
+		return fallback;
+	}
+}
+
+function writePiAutoCompact(ctx: NshHostContext, enabled: boolean): void {
+	SettingsManager.create(ctx.defaultCwd, ctx.agentDir).setCompactionEnabled(enabled);
+}
+
 function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const state = preferences(ctx);
-	const brain = taskAssistance(ctx.agentDir);
-	const snapshot = async ({ fallbackBotIds: _ids, ...visible }: Awaited<ReturnType<typeof state.read>>) => ({
-		...visible,
-		fastBrainEnabled: (await brain.read()).mode !== null,
-	});
+	const brain = taskAssistance(ctx);
+	const snapshot = async ({ fallbackBotIds: _ids, ...visible }: Awaited<ReturnType<typeof state.read>>) => {
+		const fb = await brain.read();
+		const webdavPasswordSet = await isWebdavPasswordSet(ctx, visible.webdavUrl);
+		return {
+			...visible,
+			autoCompact: readPiAutoCompact(ctx, visible.autoCompact),
+			fastBrainEnabled: fb.mode !== null,
+			...(fb.model ? { fastBrainModel: fb.model } : {}),
+			...(fb.latencyMs !== undefined ? { fastBrainLatencyMs: fb.latencyMs } : {}),
+			...(webdavPasswordSet ? { webdavPasswordSet: true } : {}),
+		};
+	};
 
 	return {
-		"settings.getFastBrain": brain.read,
-		"settings.setFastBrainMode": brain.setMode,
-		"settings.setFastBrainKey": brain.setKey,
+		...brain.handlers,
 		"settings.get": async (): Promise<DroneSettingsSnapshot> => {
 			const translationModel = await ctx.backend.models?.getTranslationModel();
 			return {
@@ -251,6 +311,16 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			]);
 			if (Object.keys(patch).some((key) => !allowed.has(key)))
 				throw new NshHostError("INVALID_ARGS", "Unknown preference");
+			if (patch.autoCompact !== undefined) {
+				if (typeof patch.autoCompact !== "boolean")
+					throw new NshHostError("INVALID_ARGS", "Expected boolean autoCompact");
+				writePiAutoCompact(ctx, patch.autoCompact);
+			}
+			if (patch.permissionMode !== undefined) {
+				if (patch.permissionMode !== "default" && patch.permissionMode !== "full")
+					throw new NshHostError("INVALID_ARGS", "Invalid permission mode");
+				syncRuntimePermissionMode(ctx, patch.permissionMode);
+			}
 			if (fastBrainEnabled !== undefined) {
 				if (typeof fastBrainEnabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
 				await brain.setMode(fastBrainEnabled ? "local" : null);
@@ -258,7 +328,27 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			if (patch.translationModel !== undefined) {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
 			}
+			if (patch.webdavUrl !== undefined) {
+				if (typeof patch.webdavUrl !== "string") {
+					throw new NshHostError("INVALID_ARGS", "Expected string webdavUrl");
+				}
+				const trimmed = patch.webdavUrl.trim();
+				patch.webdavUrl = trimmed ? normalizeWebdavEndpoint(trimmed).endpoint : "";
+			}
 			return snapshot(await state.update((old) => ({ ...old, ...patch })));
 		},
+	};
+}
+
+export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
+	return {
+		...coreSettings(ctx),
+		...skillSettings(ctx),
+		...createModelSettings(ctx),
+		...createExtensionSettings(ctx),
+		...integrationSettings(ctx),
+		...webdavHandlers(ctx),
+		...mobileLinkHandlers(ctx),
+		...quotaSettings(),
 	};
 }

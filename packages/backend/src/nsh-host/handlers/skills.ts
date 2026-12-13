@@ -1,9 +1,19 @@
 import { createHash } from "node:crypto";
+import { constants, existsSync } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { type LoadedSkill, npmPackageName } from "@drone/shared";
+import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
+import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
+
+const MAX_SKILL_MARKDOWN_BYTES = 64 * 1024;
+const OWN_SKILLS_REPO = "Gyoungwe/drone-plugins";
+const BUNDLED_KEYS: ReadonlySet<string> = new Set(BUNDLED_EXTENSIONS.map((b) => b.key));
 
 const chinese = (s: string) => /\p{Script=Han}{2}/u.test(s);
+
 function parseSummaries(result: string): unknown[] {
 	try {
 		const rows: unknown = JSON.parse(result);
@@ -13,6 +23,107 @@ function parseSummaries(result: string): unknown[] {
 	}
 	return [];
 }
+
+function normalizeSkillRepo(s: LoadedSkill): string {
+	const rawRepo = s.repository?.trim();
+	if (rawRepo && (/^https?:\/\//i.test(rawRepo) || /^[^/\s]+\/[^/\s]+$/.test(rawRepo))) {
+		return rawRepo;
+	}
+	const src = s.source ?? "";
+	if (
+		src.startsWith("npm:@gyoungwe/") ||
+		src.includes("@gyoungwe/") ||
+		src === "builtin" ||
+		BUNDLED_KEYS.has(src) ||
+		(typeof s.path === "string" &&
+			(s.path.includes("@gyoungwe") || [...BUNDLED_KEYS].some((k) => s.path.includes(k))))
+	) {
+		return OWN_SKILLS_REPO;
+	}
+	return rawRepo || src;
+}
+
+async function allowedSkillRoots(ctx: NshHostContext): Promise<{
+	roots: string[];
+	agentReal: string | null;
+	allowedAgentSubdirs: string[];
+}> {
+	const agentNpm = join(ctx.agentDir, "npm");
+	const agentSkills = join(ctx.agentDir, "skills");
+	const candidates = [
+		...(ctx.extensionRoots ?? []),
+		agentNpm,
+		agentSkills,
+		ctx.defaultCwd,
+		...ctx.workspaceRoots,
+	];
+	const roots: string[] = [];
+	for (const candidate of candidates) {
+		if (!candidate || !existsSync(candidate)) continue;
+		const real = await realpath(candidate).catch(() => null);
+		if (real) roots.push(real);
+	}
+	const agentReal = existsSync(ctx.agentDir) ? await realpath(ctx.agentDir).catch(() => null) : null;
+	const allowedAgentSubdirs: string[] = [];
+	for (const sub of [agentNpm, agentSkills]) {
+		if (!existsSync(sub)) continue;
+		const real = await realpath(sub).catch(() => null);
+		if (real) allowedAgentSubdirs.push(real);
+	}
+	return { roots, agentReal, allowedAgentSubdirs };
+}
+
+async function readSkillMarkdown(
+	s: LoadedSkill,
+	bounds: { roots: readonly string[]; agentReal: string | null; allowedAgentSubdirs: readonly string[] },
+): Promise<string> {
+	const fallback = s.description;
+	const rawPath = s.path;
+	if (typeof rawPath !== "string" || !rawPath.trim() || !isAbsolute(rawPath) || rawPath.includes("\0")) {
+		return fallback;
+	}
+	const fileName = basename(rawPath).toLowerCase();
+	if (!fileName.endsWith(".md")) return fallback;
+	const noLink = await assertNoSymlinkAncestors(rawPath).then(
+		() => true,
+		() => false,
+	);
+	if (!noLink) return fallback;
+	const real = await realpath(rawPath).catch(() => null);
+	if (!real) return fallback;
+	if (!bounds.roots.some((root) => isWithinDirectory(real, root))) return fallback;
+	if (isProtectedPath(dirname(real))) return fallback;
+	// Even if defaultCwd is an ancestor of agentDir (e.g. HOME), never read private files inside agentDir.
+	if (
+		bounds.agentReal &&
+		isWithinDirectory(real, bounds.agentReal) &&
+		!bounds.allowedAgentSubdirs.some((sub) => isWithinDirectory(real, sub))
+	) {
+		return fallback;
+	}
+	const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+	const fh = await open(real, flags).catch(() => null);
+	if (!fh) return fallback;
+	try {
+		const info = await fh.stat();
+		if (!info.isFile() || info.size === 0 || info.size > MAX_SKILL_MARKDOWN_BYTES) return fallback;
+		const buf = Buffer.allocUnsafe(MAX_SKILL_MARKDOWN_BYTES + 1);
+		let total = 0;
+		while (total <= MAX_SKILL_MARKDOWN_BYTES) {
+			const { bytesRead } = await fh.read(buf, total, buf.length - total, total);
+			if (bytesRead === 0) break;
+			total += bytesRead;
+		}
+		if (total === 0 || total > MAX_SKILL_MARKDOWN_BYTES) return fallback;
+		const text = buf.subarray(0, total).toString("utf8");
+		return text.trim() ? text : fallback;
+	} catch {
+		return fallback;
+	} finally {
+		await fh.close().catch(() => undefined);
+	}
+}
+
 export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const cache = privateState<Record<string, string>>(ctx, "skill-summaries", () => ({}));
 	const catalog = async () =>
@@ -20,8 +131,7 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			c.skill ? [c.skill] : [],
 		);
 	async function skills(): Promise<SkillCatalogEntry[]> {
-		const rows = await catalog();
-		const saved = await cache.read();
+		const [rows, saved, bounds] = await Promise.all([catalog(), cache.read(), allowedSkillRoots(ctx)]);
 		const key = (s: LoadedSkill) =>
 			createHash("sha256")
 				.update(JSON.stringify([s.name, s.description]))
@@ -48,21 +158,24 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				}
 			}
 		}
-		return rows.map((s) => {
-			const translated = saved[key(s)];
-			const zh = chinese(s.description);
-			return {
-				id: s.name,
-				name: s.name,
-				repo: s.repository ?? s.source,
-				version: s.repositoryCommit ?? "",
-				summarySource: zh ? "zh" : translated ? "generated" : "original",
-				summaryZh: zh ? s.description : (translated ?? `原文 · ${s.description}`),
-				summaryEn: s.description,
-				detailMarkdown: s.description,
-				updatable: Boolean(s.source.startsWith("npm:") && npmPackageName(s.source)),
-			};
-		});
+		return Promise.all(
+			rows.map(async (s) => {
+				const translated = saved[key(s)];
+				const zh = chinese(s.description);
+				const detailMarkdown = await readSkillMarkdown(s, bounds);
+				return {
+					id: s.name,
+					name: s.name,
+					repo: normalizeSkillRepo(s),
+					version: s.repositoryCommit ?? "",
+					summarySource: zh ? "zh" : translated ? "generated" : "original",
+					summaryZh: zh ? s.description : (translated ?? `原文 · ${s.description}`),
+					summaryEn: s.description,
+					detailMarkdown,
+					updatable: Boolean(s.source.startsWith("npm:") && npmPackageName(s.source)),
+				};
+			}),
+		);
 	}
 	return {
 		"settings.listSkills": skills,
