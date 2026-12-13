@@ -30,7 +30,9 @@ export { parseBioContextRegistryPayload, parseOfficialRegistryPayload } from "./
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 64;
-const UNRESOLVED_URL_TEMPLATE_RE = /\{[^}]+\}|<[^>]+>|%7b[^%]+%7d|YOUR_/i;
+const UNRESOLVED_URL_TEMPLATE_RE = /\{[^}]+\}|<[^>]+>|%7b[^%]+%7d|%3c[^%]+%3e|YOUR_/i;
+const BIOCONTEXT_HOST = "raw.githubusercontent.com";
+const OFFICIAL_HOST = "registry.modelcontextprotocol.io";
 const BIOCONTEXT_URL = "https://raw.githubusercontent.com/biocontext-ai/registry/main/registry.json";
 const OFFICIAL_URL = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const WARN_BIOCONTEXT = "BioContextAI 注册表暂不可用或触发限流，已展示离线生信代表项";
@@ -110,6 +112,7 @@ async function fetchRemoteRegistry(
 		const { buffer } = await fetchSafeHttpsBuffer(url, {
 			maxBytes: MAX_REMOTE_API_BYTES,
 			accept: "application/json",
+			allowedHosts: [source === "biocontext-registry" ? BIOCONTEXT_HOST : OFFICIAL_HOST],
 			...fetchOpts,
 		});
 		const text = buffer.toString("utf8");

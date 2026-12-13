@@ -5,7 +5,7 @@ import type {
 	ConnectorCategory,
 } from "../types";
 import type { RawConnectorCatalogItem } from "./connectors-catalog-data";
-import { isBlockedMcpHost } from "./settings-guards";
+import { isBlockedEnvKey, isBlockedMcpHost, isPrototypeKey } from "./settings-guards";
 import { safeJsonParse } from "./skills-fetch";
 import { hasControlChars } from "./skills-security";
 
@@ -13,24 +13,52 @@ const UNSAFE_CMD_RE = /[;|&$`<>'"!?*]/;
 const CMD_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 const SAFE_NPM_PKG_RE = /^(?:@[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\/)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_PYPI_PKG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-const BLOCKED_HINT_ENV_KEYS = new Set([
-	"LD_PRELOAD",
-	"LD_LIBRARY_PATH",
-	"LD_AUDIT",
-	"DYLD_INSERT_LIBRARIES",
-	"DYLD_LIBRARY_PATH",
-	"DYLD_FRAMEWORK_PATH",
-	"DYLD_FALLBACK_LIBRARY_PATH",
-	"NODE_OPTIONS",
-	"ELECTRON_RUN_AS_NODE",
-	"BASH_ENV",
-	"ENV",
-	"IFS",
-	"ZDOTDIR",
-	"PYTHONSTARTUP",
-	"PERL5OPT",
-	"RUBYOPT",
+const ALLOWED_REGISTRY_STDIO_COMMANDS = new Set([
+	"uvx",
+	"npx",
+	"bunx",
+	"deno",
+	"node",
+	"python",
+	"python3",
+	"docker",
 ]);
+const BLOCKED_REGISTRY_FLAGS = new Set([
+	"-e",
+	"--eval",
+	"-p",
+	"--print",
+	"-r",
+	"--require",
+	"--import",
+	"--loader",
+	"--experimental-loader",
+	"-c",
+	"--call",
+	"--command",
+	"--shell",
+	"--exec",
+	"--index-url",
+	"--extra-index-url",
+	"--default-index",
+	"--registry",
+	"--privileged",
+	"-v",
+	"--volume",
+	"--mount",
+	"--net",
+	"--network",
+]);
+const UNSAFE_ARG_SPEC_RE = /^(?:file:|git\+|https?:\/\/|ssh:\/\/|ftp:\/\/|data:|javascript:)/i;
+
+function isUnsafeRegistryArg(arg: unknown): boolean {
+	if (typeof arg !== "string" || !arg || hasControlChars(arg) || arg.length > 512) return true;
+	const trimmed = arg.trim();
+	if (trimmed !== arg || UNSAFE_CMD_RE.test(arg) || CMD_TRAVERSAL_RE.test(arg)) return true;
+	if (UNSAFE_ARG_SPEC_RE.test(arg)) return true;
+	const flagName = (arg.split("=")[0] ?? "").toLowerCase();
+	return BLOCKED_REGISTRY_FLAGS.has(flagName);
+}
 
 interface ItemBase {
 	readonly id: string;
@@ -67,7 +95,7 @@ function slugify(raw: string, fallback: string): string {
 		.replaceAll(/[^a-z0-9_-]+/g, "-")
 		.replaceAll(/^-+|-+$/g, "")
 		.slice(0, 64);
-	return cleaned && !Object.hasOwn(Object.prototype, cleaned) ? cleaned : fallback;
+	return cleaned && !isPrototypeKey(cleaned) ? cleaned : fallback;
 }
 
 function extractEnvHints(raw: unknown): string[] | undefined {
@@ -75,12 +103,7 @@ function extractEnvHints(raw: unknown): string[] | undefined {
 	const keys = raw
 		.slice(0, 16)
 		.map((e) => (typeof e === "string" ? e.trim() : trimmedString(asRecord(e)?.name)))
-		.filter(
-			(n) =>
-				/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(n) &&
-				!Object.hasOwn(Object.prototype, n) &&
-				!BLOCKED_HINT_ENV_KEYS.has(n.toUpperCase()),
-		);
+		.filter((n) => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(n) && !isBlockedEnvKey(n));
 	return keys.length ? [...new Set(keys)] : undefined;
 }
 
@@ -142,8 +165,9 @@ function parseBioContextItem(raw: unknown, idx: number): RawConnectorCatalogItem
 		hasControlChars(cmd) ||
 		UNSAFE_CMD_RE.test(cmd) ||
 		CMD_TRAVERSAL_RE.test(cmd) ||
+		!ALLOWED_REGISTRY_STDIO_COMMANDS.has(cmd.toLowerCase()) ||
 		args.length > 64 ||
-		args.some((a) => typeof a !== "string" || hasControlChars(a) || a.length > 512)
+		args.some(isUnsafeRegistryArg)
 	) {
 		return null;
 	}

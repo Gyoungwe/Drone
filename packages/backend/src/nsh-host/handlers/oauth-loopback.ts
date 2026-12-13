@@ -5,6 +5,11 @@ import { NshHostError } from "../types";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
+const MAX_URL_LENGTH = 4096;
+const MAX_HEADER_SIZE = 8192;
+const MAX_CONNECTIONS = 16;
+const SOCKET_IDLE_TIMEOUT_MS = 5_000;
+const RAW_PATH_UNSAFE_RE = /\\|%2f|%5c|(?:^|\/)\.\.(?:\/|$)/i;
 const SECURITY_HEADERS: Record<string, string> = {
 	"Content-Type": "text/html; charset=utf-8",
 	"Content-Security-Policy": "default-src 'none'",
@@ -91,15 +96,17 @@ function sendHtml(res: ServerResponse, status: number, html: string, onFlushed?:
 	res.end(html, notify);
 }
 
-function parseLoopbackUrl(req: IncomingMessage, boundPort: number): URL | null {
+function parseLoopbackUrl(req: IncomingMessage, boundPort: number): { url: URL; rawPath: string } | null {
 	const expectedOrigin = `http://127.0.0.1:${boundPort}`;
 	const expectedHost = `127.0.0.1:${boundPort}`;
-	if (req.headers.host && req.headers.host.toLowerCase() !== expectedHost) return null;
-	const rawUrl = req.url ?? "/";
-	if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) return null;
+	if (typeof req.headers.host !== "string" || req.headers.host !== expectedHost) return null;
+	const rawUrl = req.url ?? "";
+	if (!rawUrl.startsWith("/") || rawUrl.startsWith("//") || rawUrl.length > MAX_URL_LENGTH) return null;
+	const rawPath = rawUrl.split("?")[0] ?? "";
+	if (!rawPath || rawPath.includes("#") || RAW_PATH_UNSAFE_RE.test(rawPath)) return null;
 	try {
-		const parsed = new URL(rawUrl, expectedOrigin);
-		return parsed.origin === expectedOrigin ? parsed : null;
+		const url = new URL(rawUrl, expectedOrigin);
+		return url.origin === expectedOrigin ? { url, rawPath } : null;
 	} catch {
 		return null;
 	}
@@ -110,12 +117,13 @@ function handleLoopbackRequest(state: LoopbackState, req: IncomingMessage, res: 
 		sendHtml(res, 405, HTML_405);
 		return;
 	}
-	const parsed = parseLoopbackUrl(req, state.boundPort);
-	if (!parsed) {
+	const parsedReq = parseLoopbackUrl(req, state.boundPort);
+	if (!parsedReq) {
 		sendHtml(res, 400, HTML_BAD);
 		return;
 	}
-	if (!safeEqual(parsed.pathname, state.callbackPath)) {
+	const { url: parsed, rawPath } = parsedReq;
+	if (!safeEqual(rawPath, state.callbackPath) || !safeEqual(parsed.pathname, state.callbackPath)) {
 		sendHtml(res, 404, HTML_404);
 		return;
 	}
@@ -218,12 +226,16 @@ export async function startOAuthLoopbackServer(
 	});
 	callbackPromise.catch(() => undefined);
 
-	const server = createServer((req, res) => handleLoopbackRequest(state, req, res));
+	const server = createServer({ maxHeaderSize: MAX_HEADER_SIZE }, (req, res) =>
+		handleLoopbackRequest(state, req, res),
+	);
+	server.maxConnections = MAX_CONNECTIONS;
 	server.requestTimeout = 10_000;
 	server.headersTimeout = 5_000;
 	server.keepAliveTimeout = 1_000;
 	server.on("connection", (socket: Socket) => {
 		sockets.add(socket);
+		socket.setTimeout(SOCKET_IDLE_TIMEOUT_MS, () => socket.destroy());
 		socket.once("close", () => sockets.delete(socket));
 	});
 	const timer = setTimeout(() => {

@@ -88,6 +88,7 @@ function mcpCatalog(agentDir: string) {
 		add(name: string, url: string) {
 			if (
 				!/^[a-zA-Z0-9_-]{1,64}$/.test(name) ||
+				name === "prototype" ||
 				Object.hasOwn(Object.prototype, name) ||
 				list().some((s) => s.name === name)
 			)
@@ -120,6 +121,30 @@ function mcpCatalog(agentDir: string) {
 		connect,
 	};
 }
+function sanitizeOAuthError(err: unknown): Error {
+	const raw = err instanceof Error ? err.message : String(err);
+	const redacted = raw
+		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
+		.replaceAll(
+			/\b(code|state|access_token|refresh_token|id_token|client_secret|token)=([^&\s"']+)/giu,
+			"$1=[REDACTED]",
+		)
+		.trim();
+	return Error(redacted ? redacted.slice(0, 240) : "OAuth authorization failed");
+}
+
+function assertSafeAuthorizationUrl(rawUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw Error("Invalid authorization URL");
+	}
+	const local = parsed.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+	if (!local && parsed.protocol !== "https:") throw Error("Invalid authorization URL");
+	return parsed.href;
+}
+
 async function runMcpSignIn(params: {
 	serverUrl: string;
 	store: unknown;
@@ -160,7 +185,7 @@ async function runMcpSignIn(params: {
 	const signIn = { serverUrl, store, settings, redirectUrl, signal, clientName: piConfig.APP_NAME ?? "pi" };
 	const authorization = await oauth.startMcpSignIn(signIn);
 	if (authorization.kind !== "redirect") return;
-	await open(authorization.authorizationUrl);
+	await open(assertSafeAuthorizationUrl(authorization.authorizationUrl));
 	const rawRedirect = await prompt(signal);
 	if (!rawRedirect?.trim()) throw Error("Authorization cancelled");
 	const response = oauth.responseFromRedirectUrl(rawRedirect, authorization);
@@ -234,7 +259,10 @@ export function mcpSettings(agentDir: string) {
 					options,
 				});
 				if (!credentials.tokens(entry.name, serverUrl)) throw Error("Login not confirmed");
+			} catch (err) {
+				throw sanitizeOAuthError(err);
 			} finally {
+				ctrl.abort();
 				await client.close();
 			}
 		},

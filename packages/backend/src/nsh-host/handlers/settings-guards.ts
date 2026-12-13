@@ -43,6 +43,66 @@ const WIN_PROTECTED_PREFIXES = [
 ];
 
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "instance-data"]);
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const BLOCKED_ENV_EXACT = new Set([
+	"PATH",
+	"PATHEXT",
+	"COMSPEC",
+	"SYSTEMROOT",
+	"WINDIR",
+	"HOME",
+	"USERPROFILE",
+	"NODE_OPTIONS",
+	"NODE_EXTRA_CA_CERTS",
+	"NODE_PATH",
+	"NODE_TLS_REJECT_UNAUTHORIZED",
+	"ELECTRON_RUN_AS_NODE",
+	"BASH_ENV",
+	"ENV",
+	"IFS",
+	"ZDOTDIR",
+	"SHELL",
+	"SHELLOPTS",
+	"PS4",
+	"CDPATH",
+	"FPATH",
+	"PERL5OPT",
+	"PERL5LIB",
+	"RUBYOPT",
+	"RUBYLIB",
+	"JAVA_TOOL_OPTIONS",
+	"_JAVA_OPTIONS",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"REQUESTS_CA_BUNDLE",
+	"CURL_CA_BUNDLE",
+]);
+const BLOCKED_ENV_PREFIXES = [
+	"LD_",
+	"DYLD_",
+	"PYTHON",
+	"UV_",
+	"PIP_",
+	"NPM_CONFIG_",
+	"YARN_",
+	"PNPM_",
+	"GIT_",
+];
+
+export function isPrototypeKey(key: string): boolean {
+	return PROTOTYPE_KEYS.has(key) || Object.hasOwn(Object.prototype, key);
+}
+
+/** Case-insensitive blocklist for env var keys that can hijack execution, TLS, proxies, or prototypes. */
+export function isBlockedEnvKey(key: string): boolean {
+	if (isPrototypeKey(key) || PROTOTYPE_KEYS.has(key.toLowerCase())) return true;
+	const upper = key.toUpperCase();
+	return (
+		BLOCKED_ENV_EXACT.has(upper) ||
+		upper.endsWith("_PROXY") ||
+		BLOCKED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+	);
+}
 
 function foldPath(p: string): string {
 	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;

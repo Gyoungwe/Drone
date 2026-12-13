@@ -72,16 +72,21 @@ it("binds strictly to 127.0.0.1, rejects invalid requests, captures callback wit
 it("auto-closes and releases the loopback port on timeout and on OAuth provider error", async () => {
 	const timedOut = await startOAuthLoopbackServer({ timeoutMs: 80 });
 	await expect(timedOut.waitForCallback()).rejects.toMatchObject({ code: "AUTH_TIMEOUT" });
+	await timedOut.close();
 	await expect(fetch(timedOut.redirectUri)).rejects.toThrow();
 
 	const errored = await startOAuthLoopbackServer({ expectedState: "st-err", timeoutMs: 5_000 });
 	const waitErr = errored.waitForCallback();
+	const xssPayload = encodeURIComponent('<script>alert("xss")</script><img src=x onerror=alert(1)>');
 	const errRes = await fetch(
-		`${errored.redirectUri}?error=access_denied&error_description=leaked_token_value&state=st-err`,
+		`${errored.redirectUri}?error=access_denied&error_description=${xssPayload}&state=st-err`,
 	);
 	expect(errRes.status).toBe(400);
+	expect(errRes.headers.get("content-security-policy")).toBe("default-src 'none'");
 	const errBody = await errRes.text();
-	expect(errBody).not.toContain("leaked_token_value");
+	expect(errBody).not.toContain("<script>");
+	expect(errBody).not.toContain("onerror");
+	expect(errBody).not.toContain("access_denied");
 	expect(errBody).not.toContain("st-err");
 	await expect(waitErr).rejects.toMatchObject({ code: "AUTH_FAILED" });
 	await errored.close();
@@ -157,8 +162,9 @@ it("captures loopback callback automatically in authorizeConnectorWithLoopback a
 	expect(manualPrompt).toHaveBeenCalledTimes(1);
 });
 
-it("rejects DNS-rebinding Host header and protocol-relative request target on loopback server", async () => {
+it("rejects DNS-rebinding Host headers, missing Host, path confusion, and oversized URLs", async () => {
 	const { request } = await import("node:http");
+	const { createConnection } = await import("node:net");
 	const server = await startOAuthLoopbackServer({ expectedState: "st-host", timeoutMs: 10_000 });
 	try {
 		const rawReq = (path: string, host: string) =>
@@ -173,11 +179,79 @@ it("rejects DNS-rebinding Host header and protocol-relative request target on lo
 				req.once("error", reject);
 				req.end();
 			});
-		expect(await rawReq(`${server.path}?code=abc&state=st-host`, "evil.example:9999")).toBe(400);
-		expect(
-			await rawReq(`//evil.example${server.path}?code=abc&state=st-host`, `127.0.0.1:${server.port}`),
-		).toBe(400);
+		const validPath = `${server.path}?code=abc&state=st-host`;
+		for (const badHost of [
+			"evil.example:9999",
+			`127.0.0.1.:${server.port}`,
+			"127.0.0.1",
+			`127.0.0.1.evil.com:${server.port}`,
+			`[::1]:${server.port}`,
+			`localhost:${server.port}`,
+		]) {
+			expect(await rawReq(validPath, badHost)).toBe(400);
+		}
+		const validHost = `127.0.0.1:${server.port}`;
+		for (const badPath of [
+			`//evil.example${validPath}`,
+			`/oauth%2fcallback/abc?code=abc&state=st-host`,
+			`/oauth\\callback/abc?code=abc&state=st-host`,
+			`/oauth/callback/..${server.path}?code=abc&state=st-host`,
+			`${server.path}?code=${"a".repeat(4200)}&state=st-host`,
+		]) {
+			expect(await rawReq(badPath, validHost)).toBe(400);
+		}
+		// HTTP/1.0 without Host header -> 400
+		const http10Status = await new Promise<number>((resolve, reject) => {
+			const sock = createConnection({ host: "127.0.0.1", port: server.port }, () => {
+				sock.write(`GET ${validPath} HTTP/1.0\r\n\r\n`);
+			});
+			let raw = "";
+			sock.on("data", (chunk) => {
+				raw += chunk.toString("utf8");
+			});
+			sock.once("end", () => {
+				const code = Number(raw.split(" ")[1] ?? 0);
+				resolve(code);
+			});
+			sock.once("error", reject);
+		});
+		expect(http10Status).toBe(400);
 	} finally {
 		await server.close();
 	}
+});
+
+it("closes loopback port on authorize error and skips listen completely in remoteHeadless mode", async () => {
+	let leakedUri = "";
+	await expect(
+		authorizeConnectorWithLoopback({
+			id: "benchling",
+			startLoopback: async (opts) => {
+				const handle = await startOAuthLoopbackServer(opts);
+				leakedUri = handle.redirectUri;
+				return handle;
+			},
+			openBrowser: vi.fn(async () => undefined),
+			manualPrompt: vi.fn(async () => undefined),
+			authorize: async () => {
+				throw new Error("startMcpSignIn failed");
+			},
+		}),
+	).rejects.toThrow("startMcpSignIn failed");
+	expect(leakedUri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback\/[0-9a-f]{32}$/);
+	await expect(fetch(leakedUri)).rejects.toThrow();
+
+	const startLoopback = vi.fn(startOAuthLoopbackServer);
+	await authorizeConnectorWithLoopback({
+		id: "benchling",
+		remoteHeadless: true,
+		startLoopback,
+		openBrowser: vi.fn(async () => undefined),
+		manualPrompt: vi.fn(async () => "https://manual.example/cb?code=ok"),
+		authorize: async (_id, _open, prompt, opts) => {
+			expect(opts?.manualOnly).toBe(true);
+			await prompt(new AbortController().signal);
+		},
+	});
+	expect(startLoopback).not.toHaveBeenCalled();
 });

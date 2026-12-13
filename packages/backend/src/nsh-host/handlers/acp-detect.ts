@@ -12,7 +12,7 @@ import {
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { privateState } from "../state";
 import { type IntegrationToggleEntry, type NshHostContext, NshHostError } from "../types";
-import { isBlockedMcpHost } from "./settings-guards";
+import { isBlockedEnvKey, isBlockedMcpHost, isPrototypeKey } from "./settings-guards";
 
 const ACP_PROBE_TIMEOUT_MS = 2_000;
 const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -26,24 +26,6 @@ function hasControlChar(value: string): boolean {
 	return false;
 }
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const BLOCKED_ENV_KEYS = new Set([
-	"LD_PRELOAD",
-	"LD_LIBRARY_PATH",
-	"LD_AUDIT",
-	"DYLD_INSERT_LIBRARIES",
-	"DYLD_LIBRARY_PATH",
-	"DYLD_FRAMEWORK_PATH",
-	"DYLD_FALLBACK_LIBRARY_PATH",
-	"NODE_OPTIONS",
-	"ELECTRON_RUN_AS_NODE",
-	"BASH_ENV",
-	"ENV",
-	"IFS",
-	"ZDOTDIR",
-	"PYTHONSTARTUP",
-	"PERL5OPT",
-	"RUBYOPT",
-]);
 const ALLOWED_EXPOSURES = new Set(["deferred", "codemode", "direct"]);
 
 export interface AcpProbeSpec {
@@ -171,7 +153,7 @@ export interface McpServerInput {
 
 function validateMcpName(rawName: unknown): string {
 	const name = typeof rawName === "string" ? rawName.trim() : "";
-	if (!MCP_NAME_RE.test(name) || Object.hasOwn(Object.prototype, name)) {
+	if (!MCP_NAME_RE.test(name) || isPrototypeKey(name)) {
 		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
 	}
 	return name;
@@ -220,7 +202,7 @@ function validateStdioConfig(input: McpServerInput): {
 		if (
 			!Array.isArray(input.args) ||
 			input.args.length > 64 ||
-			input.args.some((a) => typeof a !== "string" || a.length > 4096 || a.includes("\0"))
+			input.args.some((a) => typeof a !== "string" || a.length > 4096 || hasControlChar(a))
 		) {
 			throw new NshHostError("INVALID_ARGS", "Invalid stdio args");
 		}
@@ -239,8 +221,7 @@ function validateStdioConfig(input: McpServerInput): {
 		for (const [k, v] of entries) {
 			if (
 				!ENV_KEY_RE.test(k) ||
-				Object.hasOwn(Object.prototype, k) ||
-				BLOCKED_ENV_KEYS.has(k.toUpperCase()) ||
+				isBlockedEnvKey(k) ||
 				typeof v !== "string" ||
 				v.length > 4096 ||
 				v.includes("\0")
