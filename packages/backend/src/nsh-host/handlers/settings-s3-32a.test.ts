@@ -298,8 +298,13 @@ it("reads SKILL.md markdown safely and blocks symlinks, oversized files, and pri
 	const privateAgentMd = join(ctx.agentDir, "PRIVATE.md");
 	await writeFile(privateAgentMd, "# Private Agent Secret");
 
+	const managedDir = join(ctx.agentDir, "skills", "user-demo");
+	await mkdir(managedDir, { recursive: true });
+	const managedPath = join(managedDir, "SKILL.md");
+	await writeFile(managedPath, "# User Demo\n");
 	const rows = [
 		makeSkillRow("own", "Short", "npm:@gyoungwe/pi-core", skillPath),
+		makeSkillRow("user-demo", "Managed", "user", managedPath),
 		...(createdFileSymlink ? [makeSkillRow("esc", "Fallback", "local", escapeLink)] : []),
 		makeSkillRow("dir-esc", "DirFallback", "local", join(parentEscapeLink, "SKILL.md")),
 		makeSkillRow("huge", "HugeFallback", "local", hugeSkillPath),
@@ -318,10 +323,18 @@ it("reads SKILL.md markdown safely and blocks symlinks, oversized files, and pri
 		id: string;
 		repo: string;
 		detailMarkdown: string;
+		source?: string;
+		removable?: boolean;
 	}>;
 	expect(skills.find((s) => s.id === "own")).toMatchObject({
 		repo: "Gyoungwe/drone-plugins",
 		detailMarkdown: "# Real Skill\n\nDetailed instructions.\n",
+		source: "builtin",
+		removable: false,
+	});
+	expect(skills.find((s) => s.id === "user-demo")).toMatchObject({
+		source: "user",
+		removable: true,
 	});
 	if (createdFileSymlink) {
 		expect(skills.find((s) => s.id === "esc")).toMatchObject({ detailMarkdown: "Fallback" });
