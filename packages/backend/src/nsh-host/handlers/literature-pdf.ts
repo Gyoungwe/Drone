@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
 import {
@@ -80,21 +80,37 @@ export async function storeManagedPdf(
 	return target;
 }
 
+export function toPdfFactoryDirUrl(dir: string): string {
+	const posix = dir.replaceAll("\\", "/");
+	return posix.endsWith("/") ? posix : `${posix}/`;
+}
+
 export async function removeManagedFiles(
 	ctx: Pick<NshHostContext, "agentDir">,
 	sha256: string,
 ): Promise<void> {
 	if (!SHA256_RE.test(sha256)) return;
-	await Promise.all([
-		rm(managedPdfPath(ctx, sha256), { force: true }),
-		rm(pageCachePath(ctx, sha256), { force: true }),
+	const dir = literatureFilesDir(ctx);
+	const pdfTarget = managedPdfPath(ctx, sha256);
+	const cacheTarget = pageCachePath(ctx, sha256);
+	await assertNoSymlinks([
+		droneDir(ctx.agentDir),
+		join(droneDir(ctx.agentDir), "nsh"),
+		dir,
+		pdfTarget,
+		cacheTarget,
 	]);
+	if (!existsSync(dir)) return;
+	const safePdf = await assertPathWithinRoots(pdfTarget, [dir]);
+	const safeCache = await assertPathWithinRoots(cacheTarget, [dir]);
+	await Promise.all([rm(safePdf, { force: true }), rm(safeCache, { force: true })]);
 }
 
 export async function readPdfBytes(path: string, maxBytes = MAX_PDF_FILE_BYTES): Promise<Buffer> {
 	let handle: Awaited<ReturnType<typeof open>>;
 	try {
-		handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+		handle = await open(path, flags);
 	} catch (err) {
 		mapFsError(err, "Unable to open PDF file");
 	}
@@ -131,8 +147,8 @@ export function resolvePdfJsAssets(): PdfJsAssets {
 		const cmaps = join(root, "cmaps");
 		const fonts = join(root, "standard_fonts");
 		const resolved: PdfJsAssets = {
-			...(existsSync(cmaps) ? { cMapUrl: `${cmaps}${sep}`, cMapPacked: true } : {}),
-			...(existsSync(fonts) ? { standardFontDataUrl: `${fonts}${sep}` } : {}),
+			...(existsSync(cmaps) ? { cMapUrl: toPdfFactoryDirUrl(cmaps), cMapPacked: true } : {}),
+			...(existsSync(fonts) ? { standardFontDataUrl: toPdfFactoryDirUrl(fonts) } : {}),
 		};
 		pdfAssetsCache.set("default", resolved);
 		return resolved;
@@ -243,33 +259,43 @@ export async function previewPage(
 		const doc = await task.promise;
 		if (number > doc.numPages) throw new NshHostError("INVALID_ARGS", "Page number out of range");
 		const page = await doc.getPage(number);
-		const size = page.getViewport({ scale: 1 });
-		const viewport = page.getViewport({ scale: 2000 / Math.max(size.width, size.height) });
-		const factory = doc.canvasFactory as {
-			create(width: number, height: number): { canvas: { toDataURL(type: string, quality: number): string } };
-		};
-		const { canvas } = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
-		await page.render({ canvas, viewport }).promise;
-		const image = canvas.toDataURL("image/jpeg", 0.9);
-		const content = await page.getTextContent();
-		const textParts: string[] = [];
-		const spans = content.items.flatMap((item) => {
-			if (!("str" in item) || !item.str.trim()) return [];
-			textParts.push(item.str);
-			const matrix = pdf.Util.transform(viewport.transform, item.transform);
-			const height = Math.hypot(matrix[2], matrix[3]);
-			const left = (100 * matrix[4]) / viewport.width;
-			const top = (100 * (matrix[5] - height * 0.85)) / viewport.height;
-			const width = item.width / size.width;
-			return [
-				`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${escapeHtml(item.str)}</span>`,
-			];
-		});
-		const html = buildPreviewHtml(image, spans);
-		if (Buffer.byteLength(html) > 5_000_000)
-			throw new NshHostError("INVALID_FILE", "Rendered page exceeds response limit");
-		return { html, pages: doc.numPages, pageCount: doc.numPages, text: textParts.join(" ") };
+		try {
+			const size = page.getViewport({ scale: 1 });
+			const viewport = page.getViewport({ scale: 2000 / Math.max(size.width, size.height) });
+			const factory = doc.canvasFactory as {
+				create(
+					width: number,
+					height: number,
+				): { canvas: { toDataURL(type: string, quality: number): string } };
+			};
+			const { canvas } = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+			await page.render({ canvas, viewport }).promise;
+			const image = canvas.toDataURL("image/jpeg", 0.9);
+			const content = await page.getTextContent();
+			const textParts: string[] = [];
+			const spans = content.items.flatMap((item) => {
+				if (!("str" in item) || !item.str.trim()) return [];
+				textParts.push(item.str);
+				const matrix = pdf.Util.transform(viewport.transform, item.transform);
+				const height = Math.hypot(matrix[2], matrix[3]);
+				const left = (100 * matrix[4]) / viewport.width;
+				const top = (100 * (matrix[5] - height * 0.85)) / viewport.height;
+				const width = item.width / size.width;
+				return [
+					`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${escapeHtml(item.str)}</span>`,
+				];
+			});
+			const html = buildPreviewHtml(image, spans);
+			if (Buffer.byteLength(html) > 5_000_000)
+				throw new NshHostError("INVALID_FILE", "Rendered page exceeds response limit");
+			return { html, pages: doc.numPages, pageCount: doc.numPages, text: textParts.join(" ") };
+		} finally {
+			page.cleanup();
+		}
+	} catch (err) {
+		if (err instanceof NshHostError) throw err;
+		throw new NshHostError("PDF_PARSE_FAILED", "Failed to render PDF page");
 	} finally {
-		await task.destroy();
+		await task.destroy().catch(() => undefined);
 	}
 }

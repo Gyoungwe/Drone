@@ -10,7 +10,7 @@ import {
 	readPdfBytes,
 	storeManagedPdf,
 } from "./literature-pdf";
-import { publicPath } from "./workspace";
+import { publicPath, resolveCanonicalPath } from "./workspace";
 
 const MAX_BATCH_BYTES = 256 * 1024 * 1024;
 const LOOKUP_TIMEOUT_MS = 5_000;
@@ -24,7 +24,7 @@ function invalid(): never {
 }
 
 export function expandHomePath(raw: string): string {
-	const home = process.env.HOME || homedir();
+	const home = process.env.HOME || process.env.USERPROFILE || homedir();
 	if (raw === "~") return home;
 	if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(home, raw.slice(2));
 	return raw;
@@ -36,7 +36,11 @@ async function scan(ctx: NshHostContext, paths: string[]): Promise<Set<string>> 
 	const seen = new Set<string>();
 	async function visit(rawInput: string, depth: number): Promise<void> {
 		const raw = expandHomePath(rawInput.trim());
-		if (depth > 32 || seen.size > 10000 || !isAbsolute(raw)) invalid();
+		if (depth > 32 || seen.size > 10000 || raw.includes("\0") || !isAbsolute(raw)) invalid();
+		const canonicalBeforeStat = await resolveCanonicalPath(raw).catch((err) =>
+			mapFsError(err, "Unable to resolve path"),
+		);
+		await publicPath(ctx, canonicalBeforeStat);
 		let rawStat: Awaited<ReturnType<typeof lstat>>;
 		try {
 			rawStat = await lstat(raw);
@@ -112,7 +116,12 @@ async function parsePdfMetadata(
 				? Object.values(info.Custom as Record<string, unknown>)
 				: [];
 		const page = await doc.getPage(1);
-		const text = (await page.getTextContent()).items.flatMap((i) => ("str" in i ? [i.str] : [])).join(" ");
+		let text = "";
+		try {
+			text = (await page.getTextContent()).items.flatMap((i) => ("str" in i ? [i.str] : [])).join(" ");
+		} finally {
+			page.cleanup();
+		}
 		const doi =
 			`${[info.Subject, ...custom].filter((s) => typeof s === "string").join(" ")} ${text}`
 				.match(/\b10\.\d{4,9}\/[-._;()/:a-z0-9]+/i)?.[0]

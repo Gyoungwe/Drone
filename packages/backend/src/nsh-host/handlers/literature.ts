@@ -14,7 +14,7 @@ import {
 	type RpcHandler,
 } from "../types";
 import { applyVerificationHit, importPdfs, previewPage, withTimeout } from "./import-pdf";
-import { removeManagedFiles } from "./literature-pdf";
+import { removeManagedFiles, resolveRecordSha } from "./literature-pdf";
 import {
 	buildAskContext,
 	extractCitations,
@@ -186,8 +186,8 @@ function mutateHandlers(ctx: NshHostContext, lib: Library): Record<string, RpcHa
 			if (!existing) throw new NshHostError("NOT_FOUND", "Unknown literature record");
 			const remaining = await lib.records.update((rows) => rows.filter((r) => r.id !== targetId));
 			lib.results.delete(targetId);
-			const sha = existing.sha256 ?? existing.id;
-			const stillReferenced = remaining.some((r) => (r.sha256 ?? r.id) === sha);
+			const sha = resolveRecordSha(existing);
+			const stillReferenced = sha ? remaining.some((r) => resolveRecordSha(r) === sha) : false;
 			if (!stillReferenced && sha) await removeManagedFiles(ctx, sha);
 			return { removed: true, id: targetId };
 		},
@@ -230,8 +230,13 @@ function verifyAndSummaryHandlers(ctx: NshHostContext, lib: Library): Record<str
 			if (!translator) throw new NshHostError("SERVICE_UNAVAILABLE", "No summary provider");
 			let sourceText = [target.abstractEn, target.abstractZh].filter(Boolean).join("\n");
 			if (!sourceText && target.previewKind === "pdf") {
-				const { pages } = await extractPdfPages(ctx, target);
-				sourceText = pages.slice(0, 3).join("\n\n").slice(0, 3200);
+				try {
+					const { pages } = await extractPdfPages(ctx, target);
+					sourceText = pages.slice(0, 3).join("\n\n").slice(0, 3200);
+				} catch (err) {
+					if (err instanceof NshHostError) throw err;
+					throw new NshHostError("PDF_PARSE_FAILED", "Unable to extract text from PDF");
+				}
 			}
 			if (!sourceText.trim()) throw new NshHostError("INVALID_ARGS", "No paper text available to summarize");
 			const [enRes, zhRes] = await Promise.all([

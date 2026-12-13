@@ -6,7 +6,9 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { createNshRouter } from "../router";
 import type { LiteratureRecord, NshHostContext } from "../types";
 import { applyVerificationHit, withTimeout } from "./import-pdf";
-import { managedPdfPath, pageCachePath, resolvePdfJsAssets } from "./literature-pdf";
+import { managedPdfPath, pageCachePath, resolvePdfJsAssets, toPdfFactoryDirUrl } from "./literature-pdf";
+import { buildAskContext } from "./literature-text";
+import { sanitizeFileSlug, toPosixPath } from "./literature-vault";
 
 function escapePdfText(text: string): string {
 	return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
@@ -22,14 +24,13 @@ function serializePdfObjects(objects: readonly string[], infoId: number | null):
 		chunks.push(block);
 		pos += Buffer.byteLength(block, "utf8");
 	}
-	const xrefPos = pos;
-	const xrefLines = [`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`];
-	for (let i = 1; i <= objects.length; i += 1) {
-		xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
-	}
-	const infoTrailer = infoId ? ` /Info ${infoId} 0 R` : "";
-	const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${infoTrailer} >>\nstartxref\n${xrefPos}\n%%EOF\n`;
-	return Buffer.from([...chunks, ...xrefLines, trailer].join(""), "utf8");
+	const xref = [
+		`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`,
+		...offsets.slice(1).map((off) => `${String(off).padStart(10, "0")} 00000 n \n`),
+	];
+	const infoRef = infoId ? ` /Info ${infoId} 0 R` : "";
+	const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${infoRef} >>\nstartxref\n${pos}\n%%EOF\n`;
+	return Buffer.from([...chunks, ...xref, trailer].join(""), "utf8");
 }
 
 function buildTestPdf(options: {
@@ -39,31 +40,21 @@ function buildTestPdf(options: {
 	includeInfo?: boolean;
 	outline?: Array<{ title: string; pageIndex: number }>;
 }): Buffer {
-	const objects: string[] = [];
-	const pageIds: number[] = [];
-	const contentIds: number[] = [];
-	let nextId = 4;
-	for (let i = 0; i < options.pages.length; i += 1) {
-		pageIds.push(nextId++);
-		contentIds.push(nextId++);
-	}
+	const pageIds = options.pages.map((_, i) => 4 + i * 2);
+	const contentIds = options.pages.map((_, i) => 5 + i * 2);
+	let nextId = 4 + options.pages.length * 2;
 	const infoId = options.includeInfo !== false && (options.title || options.author) ? nextId++ : null;
 	const outlineRootId = options.outline?.length ? nextId++ : null;
 	const outlineIds = options.outline?.length ? options.outline.map(() => nextId++) : [];
-
-	const catalogExtra = outlineRootId ? ` /Outlines ${outlineRootId} 0 R` : "";
-	objects.push(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R${catalogExtra} >>\nendobj`);
-	objects.push(
+	const objects: string[] = [
+		`1 0 obj\n<< /Type /Catalog /Pages 2 0 R${outlineRootId ? ` /Outlines ${outlineRootId} 0 R` : ""} >>\nendobj`,
 		`2 0 obj\n<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>\nendobj`,
-	);
-	objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj");
-
+		"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj",
+	];
 	for (let i = 0; i < options.pages.length; i += 1) {
 		const stream = `BT /F1 12 Tf 72 720 Td (${escapePdfText(options.pages[i] ?? "")}) Tj ET`;
 		objects.push(
 			`${pageIds[i]} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentIds[i]} 0 R >>\nendobj`,
-		);
-		objects.push(
 			`${contentIds[i]} 0 obj\n<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}\nendstream\nendobj`,
 		);
 	}
@@ -77,15 +68,14 @@ function buildTestPdf(options: {
 	}
 	if (outlineRootId && options.outline?.length) {
 		objects.push(
-			`${outlineRootId} 0 obj\n<< /Type /Outlines /First ${outlineIds[0]} 0 R /Last ${outlineIds[outlineIds.length - 1]} 0 R /Count ${outlineIds.length} >>\nendobj`,
+			`${outlineRootId} 0 obj\n<< /Type /Outlines /First ${outlineIds[0]} 0 R /Last ${outlineIds.at(-1)} 0 R /Count ${outlineIds.length} >>\nendobj`,
 		);
 		for (let i = 0; i < options.outline.length; i += 1) {
 			const item = options.outline[i];
 			const prev = i > 0 ? ` /Prev ${outlineIds[i - 1]} 0 R` : "";
 			const next = i < outlineIds.length - 1 ? ` /Next ${outlineIds[i + 1]} 0 R` : "";
-			const targetPageId = pageIds[item?.pageIndex ?? 0] ?? pageIds[0];
 			objects.push(
-				`${outlineIds[i]} 0 obj\n<< /Title (${escapePdfText(item?.title ?? "")}) /Parent ${outlineRootId} 0 R${prev}${next} /Dest [${targetPageId} 0 R /Fit] >>\nendobj`,
+				`${outlineIds[i]} 0 obj\n<< /Title (${escapePdfText(item?.title ?? "")}) /Parent ${outlineRootId} 0 R${prev}${next} /Dest [${pageIds[item?.pageIndex ?? 0] ?? pageIds[0]} 0 R /Fit] >>\nendobj`,
 			);
 		}
 	}
@@ -144,13 +134,14 @@ async function importSamplePaper(
 	return rec;
 }
 
-it("resolves pdfjs-dist CJK cmaps and standard fonts assets", () => {
+it("resolves pdfjs-dist CJK cmaps and standard fonts assets with POSIX trailing slashes", () => {
 	const assets = resolvePdfJsAssets();
-	expect(assets.cMapUrl).toBeTruthy();
-	expect(assets.cMapPacked).toBe(true);
-	expect(assets.standardFontDataUrl).toBeTruthy();
-	expect(existsSync(assets.cMapUrl ?? "")).toBe(true);
-	expect(existsSync(assets.standardFontDataUrl ?? "")).toBe(true);
+	expect(assets).toMatchObject({ cMapPacked: true });
+	expect(assets.cMapUrl?.endsWith("/")).toBe(true);
+	expect(assets.standardFontDataUrl?.endsWith("/")).toBe(true);
+	expect(existsSync(assets.cMapUrl ?? "") && existsSync(assets.standardFontDataUrl ?? "")).toBe(true);
+	expect(toPdfFactoryDirUrl("C:\\repo\\pdfjs-dist\\cmaps")).toBe("C:/repo/pdfjs-dist/cmaps/");
+	expect(toPdfFactoryDirUrl("C:\\repo\\standard_fonts\\")).toBe("C:/repo/standard_fonts/");
 });
 
 it("imports local PDF with spaces/CJK filename, ~/ expansion, hardlink, managed copy, and survives source deletion", async () => {
@@ -174,7 +165,6 @@ it("imports local PDF with spaces/CJK filename, ~/ expansion, hardlink, managed 
 	await writeFile(sourceFile, pdfBytes);
 	const hardlinked = join(docsDir, "synced-copy.pdf");
 	await link(sourceFile, hardlinked);
-
 	vi.stubEnv("HOME", root);
 	onTestFinished(() => {
 		vi.unstubAllEnvs();
@@ -188,21 +178,12 @@ it("imports local PDF with spaces/CJK filename, ~/ expansion, hardlink, managed 
 		pageCount: 3,
 		managedPath: managedPdfPath(ctx, rec?.sha256 ?? ""),
 	});
-
-	await rm(sourceFile);
-	await rm(hardlinked);
-
-	const outline = (await router.invoke("literature.outline", [rec?.id])) as Array<{
-		title: string;
-		page: number;
-		level: number;
-	}>;
-	expect(outline).toEqual([
+	await Promise.all([rm(sourceFile), rm(hardlinked)]);
+	expect(await router.invoke("literature.outline", [rec?.id])).toEqual([
 		{ title: "Abstract", page: 1, level: 1 },
 		{ title: "Methods", page: 2, level: 1 },
 		{ title: "Results", page: 3, level: 1 },
 	]);
-
 	const hits = (await router.invoke("literature.searchInPaper", [rec?.id, "pseudo-bulk"])) as Array<{
 		page: number;
 		snippet: string;
@@ -216,39 +197,38 @@ it("imports local PDF with spaces/CJK filename, ~/ expansion, hardlink, managed 
 
 it("handles missing info dict, malformed PDF fallback, distinct error codes, and security boundaries", async () => {
 	const { agentDir, docsDir, router } = await createFixture();
+	const invokeImport = (p: string) => router.invoke("literature.importPaths", [{ paths: [p] }]);
 	const noInfoPdf = join(docsDir, "NoMeta Paper.pdf");
 	await writeFile(noInfoPdf, buildTestPdf({ pages: ["Hello world content"], includeInfo: false }));
-	const imported = (await router.invoke("literature.importPaths", [
-		{ paths: [noInfoPdf] },
-	])) as LiteratureRecord[];
-	expect(imported[0]?.title).toBe("NoMeta Paper");
+	expect(((await invokeImport(noInfoPdf)) as LiteratureRecord[])[0]?.title).toBe("NoMeta Paper");
 
 	const brokenPdf = join(docsDir, "Broken_Scan.pdf");
 	await writeFile(brokenPdf, Buffer.from("%PDF-1.4\n%%%broken-body%%%\n"));
-	const degraded = (await router.invoke("literature.importPaths", [
-		{ paths: [brokenPdf] },
-	])) as LiteratureRecord[];
+	const degraded = (await invokeImport(brokenPdf)) as LiteratureRecord[];
 	expect(degraded[0]).toMatchObject({ title: "Broken_Scan", verification: "pending" });
 
 	const fakePdf = join(docsDir, "not-a-pdf.pdf");
 	await writeFile(fakePdf, "plain text content");
-	await expect(router.invoke("literature.importPaths", [{ paths: [fakePdf] }])).rejects.toMatchObject({
-		code: "PDF_PARSE_FAILED",
-	});
-	await expect(
-		router.invoke("literature.importPaths", [{ paths: [join(docsDir, "missing.pdf")] }]),
-	).rejects.toMatchObject({ code: "FILE_NOT_FOUND" });
+	await expect(invokeImport(fakePdf)).rejects.toMatchObject({ code: "PDF_PARSE_FAILED" });
+	await expect(invokeImport(join(docsDir, "missing.pdf"))).rejects.toMatchObject({ code: "FILE_NOT_FOUND" });
 
 	const linkPath = join(docsDir, "sym.pdf");
 	await symlink(noInfoPdf, linkPath);
-	await expect(router.invoke("literature.importPaths", [{ paths: [linkPath] }])).rejects.toMatchObject({
-		code: "INVALID_PATH",
-	});
+	await expect(invokeImport(linkPath)).rejects.toMatchObject({ code: "INVALID_PATH" });
 
 	const secretPdf = join(agentDir, "secret.pdf");
 	await writeFile(secretPdf, buildTestPdf({ pages: ["secret"] }));
-	await expect(router.invoke("literature.importPaths", [{ paths: [secretPdf] }])).rejects.toMatchObject({
+	await expect(invokeImport(secretPdf)).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	await expect(invokeImport(join(agentDir, "does-not-exist.pdf"))).rejects.toMatchObject({
 		code: "PRIVATE_PATH",
+	});
+
+	expect(await router.invoke("literature.outline", [degraded[0]?.id])).toEqual([]);
+	expect(await router.invoke("literature.searchInPaper", [degraded[0]?.id, "Broken_Scan"])).toMatchObject([
+		{ page: 1, matchCount: 1 },
+	]);
+	await expect(router.invoke("literature.previewUrl", [degraded[0]?.id, 1])).rejects.toMatchObject({
+		code: "PDF_PARSE_FAILED",
 	});
 
 	if (process.getuid?.() !== 0) {
@@ -256,35 +236,26 @@ it("handles missing info dict, malformed PDF fallback, distinct error codes, and
 		await writeFile(locked, buildTestPdf({ pages: ["locked"] }));
 		await chmod(locked, 0o000);
 		onTestFinished(() => chmod(locked, 0o600).catch(() => undefined));
-		await expect(router.invoke("literature.importPaths", [{ paths: [locked] }])).rejects.toMatchObject({
-			code: "PERMISSION_DENIED",
-		});
+		await expect(invokeImport(locked)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
 	}
-
-	const fallback = await withTimeout(
+	const timedOut = await withTimeout(
 		new Promise<string[]>((resolve) => setTimeout(() => resolve(["late"]), 200)),
 		10,
 		[],
 	);
-	expect(fallback).toEqual([]);
+	expect(timedOut).toEqual([]);
 });
 
 it("powers full-text askAboutPaper with multi-turn history & page citations, plus translateSelection terms", async () => {
 	const { docsDir, translateMock, router } = await createFixture();
 	const rec = await importSamplePaper(docsDir, router);
 
-	const translated = (await router.invoke("literature.translateSelection", ["pseudo-bulk DESeq2", "zh"])) as {
-		translatedText: string;
-		terms: Array<{ term: string; meaning: string }>;
-		model: string;
-	};
-	expect(translated).toEqual({
+	expect(await router.invoke("literature.translateSelection", ["pseudo-bulk DESeq2", "zh"])).toEqual({
 		translated: "单细胞 RNA 测序伪批量分析",
 		translatedText: "单细胞 RNA 测序伪批量分析",
 		terms: [{ term: "pseudo-bulk", meaning: "伪批量聚合分析" }],
 		model: "mock/translator-1",
 	});
-
 	const asked = (await router.invoke("literature.askAboutPaper", [
 		rec.id,
 		"使用了什么差异表达方法？",
@@ -296,11 +267,11 @@ it("powers full-text askAboutPaper with multi-turn history & page citations, plu
 				{ role: "assistant", text: "主要研究原代神经元。" },
 			],
 		},
-	])) as { answer: string; citations: Array<{ page?: number; label: string; snippet?: string }> };
-	const askCall = translateMock.mock.calls.at(-1)?.[0];
-	expect(askCall?.text).toContain("[p.2]");
-	expect(askCall?.text).toContain("DESeq2");
-	expect(askCall?.text).toContain("主要研究原代神经元");
+	])) as { citations: Array<{ page?: number; label: string; snippet?: string }> };
+	const askText = translateMock.mock.calls.at(-1)?.[0]?.text ?? "";
+	expect(askText).toContain("[p.2]");
+	expect(askText).toContain("DESeq2");
+	expect(askText).toContain("主要研究原代神经元");
 	expect(asked.citations[0]).toMatchObject({ page: 2, label: "p.2" });
 	expect(asked.citations[0]?.snippet).toContain("DESeq2");
 });
@@ -308,21 +279,13 @@ it("powers full-text askAboutPaper with multi-turn history & page citations, plu
 it("supports update, reverify applySuggested, generateSummary, and remove with managed file cleanup", async () => {
 	const { agentDir, docsDir, ctx, router } = await createFixture();
 	const rec = await importSamplePaper(docsDir, router);
-
 	const summarized = (await router.invoke("literature.generateSummary", [rec.id])) as LiteratureRecord;
 	expect(summarized.abstractEn).toContain("English bilingual summary");
 	expect(summarized.abstractZh).toContain("信噪比");
 
-	const updated = (await router.invoke("literature.update", [
-		rec.id,
-		{ category: "Neuroscience", lastPage: 2, verification: "verified", year: 2025 },
-	])) as LiteratureRecord;
-	expect(updated).toMatchObject({
-		category: "Neuroscience",
-		lastPage: 2,
-		verification: "verified",
-		year: 2025,
-	});
+	const patch = { category: "Neuroscience", lastPage: 2, verification: "verified", year: 2025 } as const;
+	const updated = (await router.invoke("literature.update", [rec.id, patch])) as LiteratureRecord;
+	expect(updated).toMatchObject(patch);
 
 	const conflicted = applyVerificationHit(
 		updated,
@@ -331,55 +294,49 @@ it("supports update, reverify applySuggested, generateSummary, and remove with m
 	);
 	expect(conflicted.verification).toBe("conflict");
 	await writeFile(join(agentDir, "drone", "nsh", "literature.json"), JSON.stringify([conflicted], null, 2));
-	const resolved = (await router.invoke("literature.reverify", [
-		rec.id,
-		{ applySuggested: true },
-	])) as LiteratureRecord;
-	expect(resolved).toMatchObject({
+	expect(await router.invoke("literature.reverify", [rec.id, { applySuggested: true }])).toMatchObject({
 		verification: "verified",
 		title: "CRISPR Neuron Atlas (Verified)",
 		journal: "Nature Neuroscience",
 	});
 
 	const cache = pageCachePath(ctx, rec.sha256 ?? "");
-	expect(existsSync(rec.managedPath ?? "")).toBe(true);
-	expect(existsSync(cache)).toBe(true);
+	expect(existsSync(rec.managedPath ?? "") && existsSync(cache)).toBe(true);
 	expect(await router.invoke("literature.remove", [rec.id])).toEqual({ removed: true, id: rec.id });
-	expect(existsSync(rec.managedPath ?? "")).toBe(false);
-	expect(existsSync(cache)).toBe(false);
+	expect(existsSync(rec.managedPath ?? "") || existsSync(cache)).toBe(false);
 });
 
 it("saves and appends excerpts to bound Vault while rejecting unbound vaults and symlink escapes", async () => {
 	const { root, docsDir, router } = await createFixture();
 	const rec = await importSamplePaper(docsDir, router);
+	const save = (payload: Record<string, unknown>) =>
+		router.invoke("literature.saveExcerptToVault", [rec.id, payload]);
 
-	await expect(
-		router.invoke("literature.saveExcerptToVault", [rec.id, { quote: "DESeq2 with 3 replicates", page: 2 }]),
-	).rejects.toMatchObject({ code: "VAULT_NOT_BOUND" });
-
+	await expect(save({ quote: "DESeq2 with 3 replicates", page: 2 })).rejects.toMatchObject({
+		code: "VAULT_NOT_BOUND",
+	});
 	const vaultDir = join(root, "vault");
 	await mkdir(vaultDir, { recursive: true });
 	await router.invoke("knowledge.bindVault", [{ name: "Lab Notes", path: vaultDir }]);
-	const saved = (await router.invoke("literature.saveExcerptToVault", [
-		rec.id,
-		{
-			quote: "DESeq2 with 3 replicates",
-			translation: "使用 3 次重复的 DESeq2 差异表达分析",
-			qaSummary: "方法稳健。",
-			page: 2,
-			tags: ["crispr"],
-		},
-	])) as { path: string; title: string };
+	const saved = (await save({
+		quote: "DESeq2 with 3 replicates",
+		translation: "使用 3 次重复的 DESeq2 差异表达分析",
+		qaSummary: "方法稳健。",
+		page: 2,
+		tags: ["crispr"],
+	})) as { path: string; title: string };
 	expect(saved.path).toBe("Literature/CRISPR Neuron Atlas.md");
 	const md1 = await readFile(join(vaultDir, saved.path), "utf8");
-	expect(md1).toContain('title: "CRISPR Neuron Atlas"');
-	expect(md1).toContain("## Excerpt (p.2)");
-	expect(md1).toContain("## Translation");
-	expect(md1).toContain("## Q&A Summary");
+	for (const snippet of [
+		'title: "CRISPR Neuron Atlas"',
+		"## Excerpt (p.2)",
+		"## Translation",
+		"## Q&A Summary",
+	])
+		expect(md1).toContain(snippet);
 
-	await router.invoke("literature.saveExcerptToVault", [rec.id, { quote: "CRISPR screening", page: 1 }]);
-	const md2 = await readFile(join(vaultDir, saved.path), "utf8");
-	expect(md2).toContain("## Excerpt (p.1)");
+	await save({ quote: "CRISPR screening", page: 1 });
+	expect(await readFile(join(vaultDir, saved.path), "utf8")).toContain("## Excerpt (p.1)");
 
 	const outsideDir = await mkdtemp(join(tmpdir(), "lit-outside-"));
 	onTestFinished(() => rm(outsideDir, { recursive: true, force: true }));
@@ -387,7 +344,48 @@ it("saves and appends excerpts to bound Vault while rejecting unbound vaults and
 	await mkdir(symVault, { recursive: true });
 	await symlink(outsideDir, join(symVault, "Literature"));
 	await router.invoke("knowledge.bindVault", [{ name: "Sym", path: symVault }]);
-	await expect(
-		router.invoke("literature.saveExcerptToVault", [rec.id, { quote: "escape", page: 1 }]),
-	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+	await expect(save({ quote: "escape", page: 1 })).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+
+	const internalVault = join(root, "internal-sym-vault");
+	await mkdir(join(internalVault, "Literature"), { recursive: true });
+	const protectedNote = join(internalVault, "Important.md");
+	await writeFile(protectedNote, "# Protected\n", "utf8");
+	await symlink(protectedNote, join(internalVault, "Literature", "CRISPR Neuron Atlas.md"));
+	await router.invoke("knowledge.bindVault", [{ name: "InternalSym", path: internalVault }]);
+	await expect(save({ quote: "overwrite", page: 1 })).rejects.toMatchObject({ code: "INVALID_PATH" });
+	expect(await readFile(protectedNote, "utf8")).toBe("# Protected\n");
+
+	expect(sanitizeFileSlug("CON")).toBe("note-CON");
+	expect(sanitizeFileSlug("..paper..")).toBe("paper");
+	expect(toPosixPath("Literature\\CRISPR Neuron Atlas.md")).toBe("Literature/CRISPR Neuron Atlas.md");
+	await router.invoke("knowledge.bindVault", [{ name: "Lab Notes", path: vaultDir }]);
+	expect(await save({ title: "Clean Heading\n## Injected", quote: "Safe quote", page: 1 })).toEqual({
+		title: "Clean Heading ## Injected",
+		path: "Literature/Clean Heading ## Injected.md",
+	});
+});
+
+it("preserves user question in long multi-turn ask contexts and guards ref-counted managed cleanup", async () => {
+	const { agentDir, docsDir, ctx, router } = await createFixture();
+	const rec = await importSamplePaper(docsDir, router);
+	const longHistory = Array.from({ length: 12 }, (_, idx) => ({
+		role: (idx % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+		text: `Turn ${idx}: ${"x".repeat(220)}`,
+	}));
+	const question = "What exact sample size and FDR threshold were reported?";
+	const built = await buildAskContext(ctx, { ...rec, abstractEn: "A".repeat(700) }, question, {
+		page: 2,
+		passage: "P".repeat(600),
+		history: longHistory,
+	});
+	expect(built.prompt.length).toBeLessThanOrEqual(3950);
+	expect(built.prompt).toContain(`Question: ${question}`);
+
+	const listPath = join(agentDir, "drone", "nsh", "literature.json");
+	const dup: LiteratureRecord = { ...rec, id: "dup-id", sha256: (rec.sha256 ?? "").toUpperCase() };
+	await writeFile(listPath, JSON.stringify([rec, dup], null, 2));
+	await router.invoke("literature.remove", [dup.id]);
+	expect(existsSync(rec.managedPath ?? "")).toBe(true);
+	await router.invoke("literature.remove", [rec.id]);
+	expect(existsSync(rec.managedPath ?? "")).toBe(false);
 });

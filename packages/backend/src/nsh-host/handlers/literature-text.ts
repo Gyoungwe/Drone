@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
+import { droneDir } from "../../storage/drone-dir";
 import type {
 	LiteratureAskOptions,
 	LiteratureCitation,
@@ -20,6 +22,11 @@ import {
 
 const HEADING_RE =
 	/^(?:(?:\d+(?:\.\d+)*\.?\s+)[A-Z\u4e00-\u9fff].{2,70}|(?:Abstract|Introduction|Background|Methods?|Materials and Methods|Results?|Discussion|Conclusions?|References?|Acknowledgements?|摘要|引言|背景|方法|材料与方法|结果|讨论|结论|参考文献))$/i;
+const MAX_EXTRACTED_PAGES = 500;
+const MAX_CHARS_PER_PAGE = 16_000;
+const MAX_TOTAL_CACHE_CHARS = 2_000_000;
+const MAX_CACHE_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_ASK_PROMPT_CHARS = 3950;
 
 interface RawOutlineNode {
 	title?: string;
@@ -32,14 +39,19 @@ export async function extractPdfPages(
 	record: LiteratureRecord,
 ): Promise<{ pageCount: number; pages: string[] }> {
 	const sha = resolveRecordSha(record);
+	const filesDir = literatureFilesDir(ctx);
+	const managedAncestors = [droneDir(ctx.agentDir), join(droneDir(ctx.agentDir), "nsh"), filesDir];
 	if (sha) {
 		const cacheFile = pageCachePath(ctx, sha);
 		if (existsSync(cacheFile)) {
 			try {
-				await assertNoSymlinks([cacheFile]);
-				const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { pages?: unknown };
-				if (Array.isArray(cached.pages) && cached.pages.every((p) => typeof p === "string")) {
-					return { pageCount: cached.pages.length, pages: cached.pages };
+				await assertNoSymlinks([...managedAncestors, cacheFile]);
+				const statInfo = await lstat(cacheFile);
+				if (statInfo.isFile() && statInfo.size <= MAX_CACHE_FILE_BYTES) {
+					const cached = JSON.parse(await readFile(cacheFile, "utf8")) as { pages?: unknown };
+					if (Array.isArray(cached.pages) && cached.pages.every((p) => typeof p === "string")) {
+						return { pageCount: cached.pages.length, pages: cached.pages };
+					}
 				}
 			} catch {
 				// Rebuild cache if unreadable
@@ -51,25 +63,39 @@ export async function extractPdfPages(
 	try {
 		const doc = await task.promise;
 		const pages: string[] = [];
-		for (let i = 1; i <= doc.numPages; i += 1) {
+		const maxPages = Math.min(doc.numPages, MAX_EXTRACTED_PAGES);
+		let totalChars = 0;
+		for (let i = 1; i <= maxPages; i += 1) {
 			const page = await doc.getPage(i);
-			const content = await page.getTextContent();
-			const text = content.items
-				.flatMap((item) => ("str" in item ? [item.str] : []))
-				.join(" ")
-				.replaceAll(/\s+/g, " ")
-				.trim();
-			pages.push(text);
+			try {
+				const content = await page.getTextContent();
+				const remaining = Math.max(0, MAX_TOTAL_CACHE_CHARS - totalChars);
+				const text =
+					remaining > 0
+						? content.items
+								.flatMap((item) => ("str" in item ? [item.str] : []))
+								.join(" ")
+								.replaceAll(/\s+/g, " ")
+								.trim()
+								.slice(0, Math.min(MAX_CHARS_PER_PAGE, remaining))
+						: "";
+				totalChars += text.length;
+				pages.push(text);
+			} finally {
+				page.cleanup();
+			}
 		}
 		if (sha) {
-			await mkdir(literatureFilesDir(ctx), { recursive: true }).catch(() => undefined);
-			await atomicWriteFile(pageCachePath(ctx, sha), JSON.stringify({ pageCount: pages.length, pages }), {
+			const cacheFile = pageCachePath(ctx, sha);
+			await assertNoSymlinks([...managedAncestors, cacheFile]).catch(() => undefined);
+			await mkdir(filesDir, { recursive: true }).catch(() => undefined);
+			await atomicWriteFile(cacheFile, JSON.stringify({ pageCount: pages.length, pages }), {
 				mode: 0o600,
 			}).catch(() => undefined);
 		}
 		return { pageCount: pages.length, pages };
 	} finally {
-		await task.destroy();
+		await task.destroy().catch(() => undefined);
 	}
 }
 
@@ -93,10 +119,12 @@ export async function extractOutline(
 	record: LiteratureRecord,
 ): Promise<LiteratureOutlineItem[]> {
 	if (record.previewKind !== "pdf") return [];
-	const data = await readRecordPdf(ctx, record);
-	const { task } = await openPdfDocument(data);
+	const data = await readRecordPdf(ctx, record).catch(() => null);
+	if (!data) return [];
+	let task: Awaited<ReturnType<typeof openPdfDocument>>["task"] | null = null;
 	const items: LiteratureOutlineItem[] = [];
 	try {
+		({ task } = await openPdfDocument(data));
 		const doc = await task.promise;
 		const outline = (await doc.getOutline().catch(() => null)) as RawOutlineNode[] | null;
 		const resolvePage = async (dest: unknown): Promise<number> => {
@@ -123,10 +151,13 @@ export async function extractOutline(
 			await walk(outline, 1);
 			if (items.length) return items;
 		}
+	} catch {
+		return [];
 	} finally {
-		await task.destroy();
+		if (task) await task.destroy().catch(() => undefined);
 	}
-	return heuristicOutline((await extractPdfPages(ctx, record)).pages);
+	const extracted = await extractPdfPages(ctx, record).catch(() => null);
+	return extracted ? heuristicOutline(extracted.pages) : [];
 }
 
 export async function searchInPaper(
@@ -137,10 +168,10 @@ export async function searchInPaper(
 	const query = typeof rawQuery === "string" ? rawQuery.trim() : "";
 	if (!query) return [];
 	const needle = query.toLowerCase();
-	const pages =
-		record.previewKind === "pdf"
-			? (await extractPdfPages(ctx, record)).pages
-			: [[record.title, record.abstractEn, record.abstractZh].filter(Boolean).join("\n")];
+	const fallbackPages = [[record.title, record.abstractEn, record.abstractZh].filter(Boolean).join("\n")];
+	const extracted =
+		record.previewKind === "pdf" ? await extractPdfPages(ctx, record).catch(() => null) : null;
+	const pages = extracted?.pages.length ? extracted.pages : fallbackPages;
 	const hits: LiteratureSearchHit[] = [];
 	for (let i = 0; i < pages.length; i += 1) {
 		const text = pages[i] ?? "";
@@ -194,6 +225,20 @@ function pickRelevantPages(
 	return [...picked.entries()].sort((a, b) => a[0] - b[0]).map(([page, text]) => ({ page, text }));
 }
 
+function normalizeAskHistory(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	const lines: string[] = [];
+	for (const item of raw.slice(-12)) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as { role?: unknown; text?: unknown };
+		if (typeof rec.text === "string" && rec.text.trim()) {
+			const label = rec.role === "assistant" ? "Assistant" : "User";
+			lines.push(`${label}: ${rec.text.trim().slice(0, 220)}`);
+		}
+	}
+	return lines;
+}
+
 export async function buildAskContext(
 	ctx: NshHostContext,
 	record: LiteratureRecord,
@@ -201,35 +246,49 @@ export async function buildAskContext(
 	options?: LiteratureAskOptions,
 ): Promise<{ prompt: string; selectedPages: Array<{ page: number; snippet: string }> }> {
 	const selectedPages: Array<{ page: number; snippet: string }> = [];
-	const sections: string[] = [];
-	const abstract = [record.abstractEn, record.abstractZh].filter(Boolean).join("\n");
-	if (abstract) sections.push(`Abstract:\n${abstract.slice(0, 700)}`);
+	const passage = typeof options?.passage === "string" ? options.passage.trim() : "";
+	const pageNum =
+		typeof options?.page === "number" && Number.isSafeInteger(options.page) && options.page >= 1
+			? options.page
+			: undefined;
+	const questionBlock = `Question: ${question.trim().slice(0, 600)}\nPlease answer based on the paper content and cite relevant pages using [p.N].`;
+	const candidates: string[] = [];
 	if (record.previewKind === "pdf") {
 		const extracted = await extractPdfPages(ctx, record).catch(() => null);
 		if (extracted?.pages.length) {
 			const excerpts: string[] = [];
-			for (const { page, text } of pickRelevantPages(extracted.pages, question, options)) {
+			for (const { page, text } of pickRelevantPages(extracted.pages, question, {
+				...(passage ? { passage } : {}),
+				...(pageNum ? { page: pageNum } : {}),
+			})) {
 				const clipped = text.slice(0, 520);
 				if (!clipped) continue;
 				excerpts.push(`[p.${page}] ${clipped}`);
 				selectedPages.push({ page, snippet: clipped.slice(0, 140) });
 			}
 			if (excerpts.length)
-				sections.push(`Paper excerpts (cite page numbers as [p.N]):\n${excerpts.join("\n")}`);
+				candidates.push(`Paper excerpts (cite page numbers as [p.N]):\n${excerpts.join("\n")}`);
 		}
 	}
-	if (options?.passage?.trim()) sections.push(`Selected passage:\n${options.passage.trim().slice(0, 600)}`);
-	const history = (options?.history ?? []).slice(-12);
-	if (history.length) {
-		const lines = history.map(
-			(turn) => `${turn.role === "user" ? "User" : "Assistant"}: ${turn.text.slice(0, 220)}`,
-		);
-		sections.push(`Recent conversation:\n${lines.join("\n")}`);
+	if (passage) candidates.push(`Selected passage:\n${passage.slice(0, 600)}`);
+	const abstract = [record.abstractEn, record.abstractZh].filter(Boolean).join("\n");
+	if (abstract) candidates.push(`Abstract:\n${abstract.slice(0, 600)}`);
+	const historyLines = normalizeAskHistory(options?.history);
+	if (historyLines.length) candidates.push(`Recent conversation:\n${historyLines.join("\n")}`);
+
+	const budgetForContext = Math.max(0, MAX_ASK_PROMPT_CHARS - questionBlock.length - 2);
+	const fitted: string[] = [];
+	let used = 0;
+	for (const block of candidates) {
+		const sepLen = fitted.length > 0 ? 2 : 0;
+		const remain = budgetForContext - used - sepLen;
+		if (remain <= 24) break;
+		const clipped = block.length <= remain ? block : block.slice(0, remain);
+		fitted.push(clipped);
+		used += sepLen + clipped.length;
 	}
-	sections.push(
-		`Question: ${question.trim()}\nPlease answer based on the paper content and cite relevant pages using [p.N].`,
-	);
-	return { prompt: sections.join("\n\n").slice(0, 3950), selectedPages };
+	fitted.push(questionBlock);
+	return { prompt: fitted.join("\n\n"), selectedPages };
 }
 
 export function extractCitations(

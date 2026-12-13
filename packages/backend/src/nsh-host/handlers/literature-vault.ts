@@ -47,15 +47,24 @@ async function resolveBoundVaultRoot(ctx: NshHostContext): Promise<string> {
 	return publicPath(ctx, await resolveCanonicalPath(binding.vault), true);
 }
 
-function sanitizeFileSlug(raw: string): string {
+const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+export function sanitizeFileSlug(raw: string): string {
 	const stripped = Array.from(raw, (ch) => (ch.charCodeAt(0) < 0x20 ? " " : ch)).join("");
 	const cleaned = stripped
 		.replaceAll(/[<>:"/\\|?*]/g, " ")
 		.replaceAll(/\.{2,}/g, " ")
 		.replaceAll(/\s+/g, " ")
 		.trim()
-		.slice(0, 80);
-	return cleaned || "literature-note";
+		.replace(/^[.\s]+|[.\s]+$/g, "")
+		.slice(0, 80)
+		.replace(/[.\s]+$/g, "");
+	if (!cleaned) return "literature-note";
+	return WINDOWS_RESERVED_RE.test(cleaned) ? `note-${cleaned}` : cleaned;
+}
+
+export function toPosixPath(p: string): string {
+	return p.replaceAll("\\", "/");
 }
 
 function yamlString(value: string): string {
@@ -137,17 +146,25 @@ export async function saveExcerptToVault(
 	if (!hasContent) throw new NshHostError("INVALID_ARGS", "Provide quote, translation, or qaSummary to save");
 	const vaultRoot = await resolveBoundVaultRoot(ctx);
 	await mkdir(vaultRoot, { recursive: true });
-	const noteTitle = payload.title?.trim() || record.title || "Literature Note";
+	const rawTitle = payload.title?.trim() || record.title || "Literature Note";
+	const noteTitle = rawTitle.replaceAll(/[\r\n]+/g, " ").trim() || "Literature Note";
 	const relCandidate = join("Literature", `${sanitizeFileSlug(noteTitle)}.md`);
 	const target = resolve(vaultRoot, relCandidate);
 	const absPath = await assertPathWithinRoots(target, [vaultRoot]);
 	if (!absPath.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown target");
+	await assertNoSymlinkPath(vaultRoot, target);
+	if (absPath !== target) throw new NshHostError("INVALID_PATH", "Symbolic links are not allowed in Vault");
 	await publicPath(ctx, absPath, true);
-	await assertNoSymlinkPath(vaultRoot, absPath);
 	await mkdir(dirname(absPath), { recursive: true });
+	if (existsSync(absPath)) {
+		const targetInfo = await lstat(absPath);
+		if (targetInfo.isSymbolicLink() || !targetInfo.isFile()) {
+			throw new NshHostError("INVALID_PATH", "Expected regular Markdown file in Vault");
+		}
+	}
 	const nextContent = existsSync(absPath)
 		? `${(await readBounded(absPath)).trimEnd()}\n\n---\n\n${buildExcerptSection(payload)}\n`
 		: buildNewNoteMarkdown(record, noteTitle, payload);
 	await writeChecked(absPath, nextContent, [vaultRoot]);
-	return { path: relative(vaultRoot, absPath), title: noteTitle };
+	return { path: toPosixPath(relative(vaultRoot, absPath)), title: noteTitle };
 }
