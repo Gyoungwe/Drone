@@ -1,0 +1,114 @@
+import { expect, it, vi } from "vitest";
+import type { NshHostContext } from "../types";
+import { modelHandlers } from "./models";
+import * as nativeAuth from "./native-auth";
+
+it("auto-enables top vision-capable models when a provider has no enabled models after authorization", async () => {
+	let connected = false;
+	const prefs = {
+		hiddenProviders: [] as string[],
+		hiddenModels: {} as Record<string, string[]>,
+		shownModels: [] as string[],
+		subagentModels: {} as Record<string, string>,
+	};
+	const setModelsHidden = vi.fn(async (provider: string, ids: string[], hidden: boolean) => {
+		if (!hidden) {
+			if (!prefs.hiddenProviders.includes(provider)) prefs.hiddenProviders.push(provider);
+			prefs.shownModels = ids.map((id) => `${provider}/${id}`);
+		}
+		return prefs;
+	});
+
+	const authSpy = vi.spyOn(nativeAuth, "authorize").mockImplementation(async () => {
+		connected = true;
+	});
+	try {
+		const ctx: NshHostContext = {
+			backend: {
+				settings: {
+					listProviders: async () => [
+						{
+							id: "antigravity",
+							name: "Google Antigravity",
+							oauth: true,
+							configured: connected,
+							models: [
+								{ id: "text-fast", name: "Text Fast", contextWindow: 128000, imageInput: false },
+								{ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", contextWindow: 1000000, imageInput: true },
+								{ id: "claude-sonnet-4", name: "Claude Sonnet 4", contextWindow: 200000, imageInput: true },
+								{
+									id: "gemini-2.5-flash",
+									name: "Gemini 2.5 Flash",
+									contextWindow: 1000000,
+									imageInput: true,
+								},
+							],
+						},
+					],
+				} as unknown as NonNullable<NshHostContext["backend"]["settings"]>,
+				models: {
+					getPrefs: async () => prefs,
+					setModelsHidden,
+				} as unknown as NonNullable<NshHostContext["backend"]["models"]>,
+			},
+			agentDir: "/tmp/agent",
+			defaultCwd: "/tmp",
+			workspaceRoots: new Set(["/tmp"]),
+			emitEvent: () => undefined,
+		};
+
+		const handlers = modelHandlers(ctx);
+		const result = await handlers["settings.authorizeProvider"]("antigravity", "oauth");
+		expect(result).toMatchObject({ provider: "antigravity", connected: true });
+		expect(setModelsHidden).toHaveBeenCalledWith("antigravity", ["gemini-2.5-pro", "claude-sonnet-4"], false);
+
+		const listed = await handlers["settings.listModels"]();
+		expect(listed.filter((m) => m.enabled).map((m) => m.id)).toEqual(["gemini-2.5-pro", "claude-sonnet-4"]);
+	} finally {
+		authSpy.mockRestore();
+	}
+});
+
+it("preserves existing enabled models when re-authorizing a provider", async () => {
+	const setModelsHidden = vi.fn();
+	const authSpy = vi.spyOn(nativeAuth, "authorize").mockResolvedValue(undefined);
+	try {
+		const ctx: NshHostContext = {
+			backend: {
+				settings: {
+					listProviders: async () => [
+						{
+							id: "antigravity",
+							name: "Google Antigravity",
+							oauth: true,
+							configured: true,
+							models: [
+								{ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", contextWindow: 1000000, imageInput: true },
+								{ id: "claude-sonnet-4", name: "Claude Sonnet 4", contextWindow: 200000, imageInput: true },
+							],
+						},
+					],
+				} as unknown as NonNullable<NshHostContext["backend"]["settings"]>,
+				models: {
+					getPrefs: async () => ({
+						hiddenProviders: ["antigravity"],
+						hiddenModels: {},
+						shownModels: ["antigravity/claude-sonnet-4"],
+						subagentModels: {},
+					}),
+					setModelsHidden,
+				} as unknown as NonNullable<NshHostContext["backend"]["models"]>,
+			},
+			agentDir: "/tmp/agent",
+			defaultCwd: "/tmp",
+			workspaceRoots: new Set(["/tmp"]),
+			emitEvent: () => undefined,
+		};
+
+		const handlers = modelHandlers(ctx);
+		await handlers["settings.authorizeProvider"]("antigravity", "oauth");
+		expect(setModelsHidden).not.toHaveBeenCalled();
+	} finally {
+		authSpy.mockRestore();
+	}
+});

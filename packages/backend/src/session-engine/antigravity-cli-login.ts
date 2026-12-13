@@ -37,6 +37,7 @@ export interface AntigravityCliLoginOptions {
 	agentDir: string;
 	interaction: AntigravityCliLoginInteraction;
 	baseEnv?: NodeJS.ProcessEnv;
+	platform?: NodeJS.Platform;
 	spawnFn?: typeof spawn;
 	timeoutMs?: number;
 }
@@ -259,7 +260,11 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 	const onExternalAbort = () => controller.abort();
 	interaction.signal?.addEventListener("abort", onExternalAbort, { once: true });
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const env = { ...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir), BROWSER: "/usr/bin/true" };
+	const platform = options.platform ?? process.platform;
+	const env = {
+		...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir),
+		BROWSER: platform === "win32" ? "" : "/usr/bin/true",
+	};
 	const child = (options.spawnFn ?? spawn)(agyBin, ["login", "--no-browser"], {
 		env,
 		stdio: ["pipe", "pipe", "pipe"],

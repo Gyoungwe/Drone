@@ -208,3 +208,25 @@ it.each([
 	expect(hasDroneAgyLogin(dir)).toBe(false);
 	expect(await readFile(history, "utf8")).toBe("fixture");
 });
+
+it("sets empty BROWSER env on win32 instead of /usr/bin/true", async () => {
+	const agentDir = await makeTempDir();
+	const child = makeFakeChild();
+	child.stdin.on("data", () => {
+		writeFileSync(join(droneAntigravityDirs(agentDir).appDataDir, "antigravity-oauth-token"), "{}");
+		child.emit("close", 0);
+	});
+	const spawnFn = vi.fn(() => {
+		queueMicrotask(() => child.stdout.write(`${VALID_URL}\n`));
+		return child as never;
+	});
+	await runAntigravityCliLogin({
+		agyBin: "C:\\Users\\demo\\.local\\bin\\agy.exe",
+		agentDir,
+		platform: "win32",
+		spawnFn: spawnFn as never,
+		interaction: { prompt: async () => "4/0A-win-code" },
+	});
+	const [, , opts] = spawnFn.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+	expect(opts.env.BROWSER).toBe("");
+});

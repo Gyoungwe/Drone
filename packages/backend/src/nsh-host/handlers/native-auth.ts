@@ -4,7 +4,7 @@ import type { LoginEventPayload } from "@drone/shared";
 import { type NshHostContext, NshHostError, type ProviderAuthInfo } from "../types";
 
 // All dynamic data (including device codes and authorization URLs) travels by anonymous pipe.
-const dialog = `
+const macDialog = `
 ObjC.import("AppKit")
 const app = Application.currentApplication()
 app.includeStandardAdditions = true
@@ -22,22 +22,93 @@ function run() {
  return app.displayDialog(input.message,{defaultAnswer:"",hiddenAnswer:!input.visible,withTitle:"Drone"}).textReturned
 }`;
 
-type Input = { visible?: boolean; message?: string; url?: string; options?: string[]; notice?: boolean };
-export function nativePrompt(input: Input, signal?: AbortSignal): Promise<string> {
+const winDialog = [
+	"$ErrorActionPreference='Stop'",
+	"[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)",
+	"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)",
+	"$raw=[Console]::In.ReadToEnd()",
+	"$input=$raw | ConvertFrom-Json",
+	"if ($input.url) { Start-Process -FilePath $input.url }",
+	"if (-not $input.message) { exit 0 }",
+	"Add-Type -AssemblyName System.Windows.Forms",
+	"Add-Type -AssemblyName System.Drawing",
+	"if ($input.notice) { [void][System.Windows.Forms.MessageBox]::Show([string]$input.message,'Drone','OK'); exit 0 }",
+	"$form=New-Object System.Windows.Forms.Form",
+	"$form.Text='Drone'; $form.Width=480; $form.Height=210; $form.StartPosition='CenterScreen'; $form.TopMost=$true",
+	"$label=New-Object System.Windows.Forms.Label; $label.Text=[string]$input.message; $label.Left=16; $label.Top=16; $label.Width=432; $label.Height=48",
+	"$form.Controls.Add($label)",
+	"if ($input.options) {",
+	"  $ctrl=New-Object System.Windows.Forms.ListBox; $ctrl.Left=16; $ctrl.Top=68; $ctrl.Width=432; $ctrl.Height=64",
+	"  foreach ($opt in $input.options) { [void]$ctrl.Items.Add([string]$opt) }",
+	"  if ($ctrl.Items.Count -gt 0) { $ctrl.SelectedIndex=0 }",
+	"  $form.Controls.Add($ctrl)",
+	"} else {",
+	"  $ctrl=New-Object System.Windows.Forms.TextBox; $ctrl.Left=16; $ctrl.Top=76; $ctrl.Width=432",
+	"  $ctrl.UseSystemPasswordChar=(-not [bool]$input.visible)",
+	"  $form.Controls.Add($ctrl)",
+	"}",
+	"$ok=New-Object System.Windows.Forms.Button; $ok.Text='OK'; $ok.Left=286; $ok.Top=140; $ok.DialogResult=[System.Windows.Forms.DialogResult]::OK",
+	"$cancel=New-Object System.Windows.Forms.Button; $cancel.Text='Cancel'; $cancel.Left=372; $cancel.Top=140; $cancel.DialogResult=[System.Windows.Forms.DialogResult]::Cancel",
+	"$form.AcceptButton=$ok; $form.CancelButton=$cancel; $form.Controls.AddRange(@($ok,$cancel))",
+	"if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 1 }",
+	"if ($input.options) { if ($ctrl.SelectedIndex -ge 0) { [Console]::Out.Write([string]$ctrl.SelectedIndex) } } else { [Console]::Out.Write($ctrl.Text) }",
+].join("\n");
+
+export type NativePromptInput = {
+	visible?: boolean;
+	message?: string;
+	url?: string;
+	options?: string[];
+	notice?: boolean;
+};
+
+export function validateAuthorizationUrl(rawUrl: string): string {
+	if (/[\0\r\n]/.test(rawUrl)) throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	const url = new URL(rawUrl);
+	const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+	if (!local && url.protocol !== "https:") {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	}
+	return url.toString();
+}
+
+export function buildNativePromptCommand(platform: NodeJS.Platform = process.platform): {
+	file: string;
+	args: string[];
+	windowsHide?: boolean;
+} {
+	if (platform === "win32") {
+		return {
+			file: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+			args: ["-NoProfile", "-NonInteractive", "-STA", "-Command", winDialog],
+			windowsHide: true,
+		};
+	}
+	return {
+		file: "/usr/bin/osascript",
+		args: ["-l", "JavaScript", "-e", macDialog],
+	};
+}
+
+export function nativePrompt(
+	input: NativePromptInput,
+	signal?: AbortSignal,
+	platform: NodeJS.Platform = process.platform,
+	execFn: typeof execFile = execFile,
+): Promise<string> {
 	return new Promise((resolve, reject) => {
-		if (input.url) {
-			const url = new URL(input.url);
-			const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-			if (!local && url.protocol !== "https:") throw Error("Invalid authorization URL");
-		}
+		const payload: NativePromptInput = input.url
+			? { ...input, url: validateAuthorizationUrl(input.url) }
+			: input;
+		const cmd = buildNativePromptCommand(platform);
 		const fail = () => reject(new NshHostError("CANCELLED", "Native authorization cancelled"));
-		const child = execFile(
-			"/usr/bin/osascript",
-			["-l", "JavaScript", "-e", dialog],
-			{ signal, timeout: 180000 },
-			(err, out) => (err ? fail() : resolve(out.trim())),
+		const child = execFn(
+			cmd.file,
+			cmd.args,
+			{ signal, timeout: 180000, ...(cmd.windowsHide ? { windowsHide: true } : {}) },
+			(err, out) => (err ? fail() : resolve(String(out).trim())),
 		);
-		child.stdin?.on("error", fail).end(JSON.stringify(input));
+		child.stdin?.on("error", fail).end(JSON.stringify(payload));
 	});
 }
 
@@ -48,7 +119,7 @@ export async function authorize(
 ) {
 	const { settings, login, sessions } = backend;
 	if (p.authKind === "api-key" && settings) {
-		const key = await promptUser({ message: `${p.label} · API Key` });
+		const key = await promptUser({ message: `${p.label} · API Key`, visible: false });
 		if (!key) throw Error("Empty API key");
 		await settings.saveApiKey(p.provider, key);
 		return;
@@ -74,8 +145,9 @@ export async function authorize(
 			const ctrl = new AbortController();
 			prompts.set(promptId, ctrl);
 			const options = prompt.type === "select" ? prompt.options : undefined;
+			const visible = prompt.type !== "secret" && String(prompt.type) !== "password";
 			const result = await promptUser(
-				{ message: `${p.label} · ${prompt.message}`, options: options?.map((o) => o.label) },
+				{ message: `${p.label} · ${prompt.message}`, options: options?.map((o) => o.label), visible },
 				ctrl.signal,
 			).catch((error) => {
 				if (!ctrl.signal.aborted) throw error;

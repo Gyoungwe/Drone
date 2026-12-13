@@ -234,3 +234,16 @@ it("skips darwin keychain probe when homeDir/.gemini does not exist", async () =
 	expect((await detectAntigravityStatus({ ...base, execFile })).authMode).toBe("local-cli");
 	expect(execFile).toHaveBeenCalledTimes(1);
 });
+
+it("resolves agy.exe in common Windows LOCALAPPDATA install locations", async () => {
+	const homeDir = await makeTempDir("drone-win-home-");
+	const localAppData = await makeTempDir("drone-win-localappdata-");
+	const winAgy = await createFakeBin(join(localAppData, "Programs", "Antigravity"), "agy.exe");
+	expect(
+		resolveLocalAgyBinary({
+			homeDir,
+			env: { PATH: "", LOCALAPPDATA: localAppData },
+			platform: "win32",
+		}),
+	).toBe(winAgy);
+});
