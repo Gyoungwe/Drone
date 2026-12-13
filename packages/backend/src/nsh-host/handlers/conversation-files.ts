@@ -1,10 +1,171 @@
 import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import { access, open, realpath, stat } from "node:fs/promises";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	openSync,
+	readSync,
+	realpathSync,
+	type Stats,
+} from "node:fs";
+import { access, realpath, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import type { ImageInput } from "@drone/shared";
 import { type NshHostContext, NshHostError } from "../types";
+import {
+	assertAllowedAttachmentLocation,
+	detectImageMime,
+	isImageExtension,
+	MAX_IMAGE_BYTES,
+	MAX_IMAGE_COUNT,
+	MAX_TOTAL_IMAGE_BYTES,
+} from "./conversation-file-guards";
 import { publicPath, workspacePath } from "./workspace";
+
+export {
+	assertAllowedAttachmentLocation,
+	detectImageMime,
+	isImageExtension,
+	MAX_IMAGE_BYTES,
+	MAX_IMAGE_COUNT,
+	MAX_TOTAL_IMAGE_BYTES,
+};
+
+const ATTACHMENT_OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+function readBoundedFd(fd: number, maxBytes: number, overflowMessage: string): Buffer {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	const buf = Buffer.allocUnsafe(64 * 1024);
+	while (true) {
+		const bytesRead = readSync(fd, buf, 0, buf.length, total);
+		if (bytesRead <= 0) break;
+		total += bytesRead;
+		if (total > maxBytes) {
+			throw new NshHostError("INVALID_ARGS", overflowMessage);
+		}
+		chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+	}
+	return Buffer.concat(chunks, total);
+}
+
+function openVerifiedRegularFile(canonical: string, linfo: Stats, openFlags: number) {
+	let fd: number;
+	try {
+		fd = openSync(canonical, openFlags);
+	} catch {
+		throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot open attachment safely");
+	}
+	try {
+		const finfo = fstatSync(fd);
+		if (!finfo.isFile()) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment must be a regular file");
+		}
+		if (linfo.ino !== 0 && finfo.ino !== 0 && (finfo.ino !== linfo.ino || finfo.dev !== linfo.dev)) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment changed during read");
+		}
+		if (realpathSync(canonical) !== canonical) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment path must be canonical");
+		}
+		return { fd, finfo };
+	} catch (error) {
+		closeSync(fd);
+		throw error;
+	}
+}
+
+function readSingleAttachment(
+	canonical: string,
+	linfo: Stats,
+	openFlags: number,
+	currentCount: number,
+	totalBytes: number,
+): { image?: ImageInput; byteLength: number } {
+	const { fd, finfo } = openVerifiedRegularFile(canonical, linfo, openFlags);
+	try {
+		const header = Buffer.alloc(16);
+		const headerLen = readSync(fd, header, 0, header.length, 0);
+		const mimeType = detectImageMime(header.subarray(0, headerLen));
+		if (!mimeType) {
+			if (isImageExtension(canonical)) {
+				throw new NshHostError(
+					"INVALID_ARGS",
+					`图片文件「${basename(canonical)}」格式无效或与支持的 PNG/JPEG/WebP/GIF 魔数不匹配`,
+				);
+			}
+			return { byteLength: 0 };
+		}
+		if (currentCount >= MAX_IMAGE_COUNT) {
+			throw new NshHostError("INVALID_ARGS", `单次消息最多附加 ${MAX_IMAGE_COUNT} 张图片`);
+		}
+		if (finfo.size > MAX_IMAGE_BYTES) {
+			throw new NshHostError("INVALID_ARGS", "单张图片大小不能超过 10 MiB");
+		}
+		const remainingTotal = MAX_TOTAL_IMAGE_BYTES - totalBytes;
+		if (finfo.size > remainingTotal) {
+			throw new NshHostError("INVALID_ARGS", "单次消息图片总大小不能超过 12 MiB");
+		}
+		const singleTighter = MAX_IMAGE_BYTES <= remainingTotal;
+		const limit = singleTighter ? MAX_IMAGE_BYTES : remainingTotal;
+		const msg = singleTighter ? "单张图片大小不能超过 10 MiB" : "单次消息图片总大小不能超过 12 MiB";
+		const data = readBoundedFd(fd, limit, msg);
+		return { image: { data: data.toString("base64"), mimeType }, byteLength: data.length };
+	} finally {
+		closeSync(fd);
+	}
+}
+
+export async function loadValidatedImageAttachments(
+	ctx: NshHostContext,
+	paths: readonly string[],
+): Promise<{ images: ImageInput[]; nonImagePaths: string[] }> {
+	const images: ImageInput[] = [];
+	const nonImagePaths: string[] = [];
+	let totalBytes = 0;
+
+	for (const filePath of paths) {
+		if (typeof filePath !== "string" || !filePath.trim() || /[\0\r\n]/.test(filePath)) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Invalid attachment path");
+		}
+		let linfo: Stats;
+		try {
+			linfo = lstatSync(filePath);
+		} catch {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
+		}
+		if (linfo.isSymbolicLink() || !linfo.isFile()) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment must be a regular non-symlink file");
+		}
+		const canonical = await realpath(filePath).catch(() => "");
+		if (!canonical || canonical !== filePath) {
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment path must be canonical");
+		}
+		await publicPath(ctx, canonical);
+		assertAllowedAttachmentLocation(canonical);
+		const read = readSingleAttachment(canonical, linfo, ATTACHMENT_OPEN_FLAGS, images.length, totalBytes);
+		if (read.image) {
+			images.push(read.image);
+			totalBytes += read.byteLength;
+		} else {
+			nonImagePaths.push(canonical);
+		}
+	}
+	return { images, nonImagePaths };
+}
+
+export function formatPromptWithAttachments(
+	rawText: string,
+	imageCount: number,
+	nonImagePaths: readonly string[],
+): string {
+	const base = rawText.trim().length > 0 ? rawText : imageCount > 0 ? "请分析所附图片。" : rawText;
+	if (!nonImagePaths.length) return base;
+	const missing = nonImagePaths.filter((p) => !base.includes(p));
+	if (!missing.length) return base;
+	return `${base}${base ? "\n\n" : ""}[Attachments: ${missing.join(", ")}]`;
+}
 
 // The UI byte picker does not expose a path. Local research tools need the
 // original path, and we must re-check it when a queued message is dispatched.
@@ -73,10 +234,13 @@ export function conversationFiles(ctx: NshHostContext, choose = pick) {
 	const selected = new Set<string>();
 	async function readable(path: string) {
 		try {
+			const linfo = lstatSync(path);
+			if (linfo.isSymbolicLink() || !linfo.isFile()) throw Error();
 			const safe = await publicPath(ctx, await realpath(path));
-			if (safe !== path || !(await stat(safe)).isFile() || /[\r\n]/.test(safe)) throw Error();
-			const file = await open(safe, "r");
-			await file.close();
+			if (safe !== path || /[\r\n]/.test(safe)) throw Error();
+			assertAllowedAttachmentLocation(safe);
+			const { fd } = openVerifiedRegularFile(safe, linfo, ATTACHMENT_OPEN_FLAGS);
+			closeSync(fd);
 		} catch {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
 		}
@@ -94,10 +258,19 @@ export function conversationFiles(ctx: NshHostContext, choose = pick) {
 		async pick() {
 			const path = await choose(false, ctx.defaultCwd);
 			if (!path) return null;
+			const leaf = lstatSync(path, { throwIfNoEntry: false });
+			if (!leaf || leaf.isSymbolicLink() || !leaf.isFile()) {
+				throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
+			}
 			const canonical = await realpath(path).catch(() => "");
 			await readable(canonical);
 			selected.add(canonical);
-			return { path: canonical, name: basename(canonical), id: canonical, kind: "file" };
+			return {
+				path: canonical,
+				name: basename(canonical),
+				id: canonical,
+				kind: isImageExtension(canonical) ? ("image" as const) : ("file" as const),
+			};
 		},
 		async validate(raw: unknown) {
 			if (!Array.isArray(raw)) throw new NshHostError("INVALID_ARGS", "Expected attachments");
@@ -105,6 +278,14 @@ export function conversationFiles(ctx: NshHostContext, choose = pick) {
 				if (!selected.has(path)) throw new NshHostError("ATTACHMENT_UNREADABLE", "Select the file again");
 				await readable(path);
 			}
+		},
+		async load(raw: unknown) {
+			if (!Array.isArray(raw)) throw new NshHostError("INVALID_ARGS", "Expected attachments");
+			for (const path of raw) {
+				if (!selected.has(path)) throw new NshHostError("ATTACHMENT_UNREADABLE", "Select the file again");
+				await readable(path);
+			}
+			return loadValidatedImageAttachments(ctx, raw as string[]);
 		},
 	};
 }

@@ -56,12 +56,19 @@ export function resolveLocalAgyBinary(
 	const env = options.env ?? process.env;
 	const homeDir = options.homeDir ?? homedir();
 	const win = (options.platform ?? process.platform) === "win32";
-	const names = win ? ["agy.exe", "agy"] : ["agy"];
-	return findExecutable(
-		names,
-		[env.AGY_BIN?.trim() ?? "", join(homeDir, ".local", "bin", win ? "agy.exe" : "agy")],
-		env,
-	);
+	const names = win ? ["agy.exe", "agy.cmd", "agy"] : ["agy"];
+	const preferred = win
+		? [
+				env.AGY_BIN?.trim() ?? "",
+				join(homeDir, ".local", "bin", "agy.exe"),
+				join(homeDir, ".local", "bin", "agy.cmd"),
+				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Programs", "Antigravity", "agy.exe") : "",
+				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Antigravity", "bin", "agy.exe") : "",
+				env.APPDATA ? join(env.APPDATA, "npm", "agy.cmd") : "",
+				join(homeDir, "AppData", "Local", "Programs", "Antigravity", "agy.exe"),
+			]
+		: [env.AGY_BIN?.trim() ?? "", join(homeDir, ".local", "bin", "agy")];
+	return findExecutable(names, preferred, env);
 }
 
 async function probeKeychain(
