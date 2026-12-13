@@ -245,13 +245,15 @@ export function assertSafeZipArchive(zipPath) {
 
 export function verifyWindowsZipArtifact(zipPath, options = {}) {
 	const runExec = options.execFileSync ?? execFileSync;
-	const platform = options.platform ?? process.platform;
+	const isHostOs =
+		options.platform === "win32" || options.platform === "darwin" || options.platform === "linux";
+	const hostPlatform = options.hostPlatform ?? (isHostOs ? options.platform : process.platform);
 	assertRegularFile(zipPath, "Windows release zip");
 	assertSafeZipArchive(zipPath);
 	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-win-check-"));
 	try {
 		const winTar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
-		if (platform === "win32") runExec(winTar, ["-xf", zipPath, "-C", workDir], { stdio: "pipe" });
+		if (hostPlatform === "win32") runExec(winTar, ["-xf", zipPath, "-C", workDir], { stdio: "pipe" });
 		else runExec("unzip", ["-q", zipPath, "-d", workDir], { stdio: "pipe" });
 		const exePath = findFileRecursive(workDir, "drone.exe");
 		if (!exePath) throw new Error(`Drone.exe not found inside ${zipPath}`);
