@@ -31,9 +31,9 @@ function decodeRefId(id: string): MemoryEntryRef | null {
 	const value = rest.join(":");
 	if (kind === "file" && value && !/[/\\\0]/.test(value) && value !== ".." && value !== ".")
 		return { kind: "file", layer, file: value };
-	if (kind === "obs") {
+	if (kind === "obs" && /^\d+$/.test(value)) {
 		const num = Number(value);
-		if (Number.isInteger(num)) return { kind: "observation", layer, id: num };
+		if (Number.isSafeInteger(num)) return { kind: "observation", layer, id: num };
 	}
 	return null;
 }
@@ -138,7 +138,9 @@ async function polishProposalSummary(
 	);
 	const text = typeof polished === "string" ? polished.trim() : "";
 	if (!text) return rawContent;
-	if (cache.size >= MAX_SUMMARY_CACHE_ENTRIES) {
+	if (cache.has(cacheKey)) {
+		cache.delete(cacheKey);
+	} else if (cache.size >= MAX_SUMMARY_CACHE_ENTRIES) {
 		const oldest = cache.keys().next().value;
 		if (oldest !== undefined) cache.delete(oldest);
 	}

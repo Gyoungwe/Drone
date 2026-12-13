@@ -279,6 +279,12 @@ it("blocks empty and PRIVATE_PATH projectCwd across memory RPCs", async () => {
 	await expect(invoke(handlers, "memory.remove", "file:project:m-1.md", ctx.agentDir)).rejects.toMatchObject({
 		code: "PRIVATE_PATH",
 	});
+	await expect(invoke(handlers, "memory.remove", "obs:project:", projectA)).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	await expect(invoke(handlers, "memory.remove", "obs:project:-1", projectA)).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
 
 	ctx.backend.decisionFeedback = {
 		listPendingMemoryProposals: () => [
@@ -298,6 +304,9 @@ it("blocks empty and PRIVATE_PATH projectCwd across memory RPCs", async () => {
 	await expect(
 		invoke(handlers, "memory.resolveProposal", "tr-priv", "accept_global", { projectCwd: outsider }),
 	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+	await expect(
+		invoke(handlers, "memory.resolveProposal", "tr-priv", "accept_global", { projectCwd: ctx.agentDir }),
+	).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 });
 
 it("safely degrades completeSummary throws without secret leaks and bounds summaryCache size", async () => {

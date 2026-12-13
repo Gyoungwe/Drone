@@ -1,4 +1,4 @@
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
@@ -110,10 +110,7 @@ export function isHiddenNote(fileName: string, content: string): boolean {
 export function expandHomePath(rawPath: string): string {
 	const trimmed = rawPath.trim();
 	if (trimmed === "~") return homedir();
-	if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-		return join(homedir(), trimmed.slice(2));
-	}
-	return trimmed;
+	return trimmed.startsWith("~/") || trimmed.startsWith("~\\") ? join(homedir(), trimmed.slice(2)) : trimmed;
 }
 
 /** Composes note Markdown while preserving tags frontmatter even when body starts with an H1 heading. */
@@ -221,9 +218,8 @@ export async function computeNoteRelations(
 
 export function isTimestampMismatch(expectedUpdatedAt: unknown, actualMs: number): boolean {
 	if (expectedUpdatedAt === undefined || expectedUpdatedAt === null) return false;
-	if (typeof expectedUpdatedAt === "number") {
+	if (typeof expectedUpdatedAt === "number")
 		return Number.isFinite(expectedUpdatedAt) ? Math.floor(expectedUpdatedAt) !== actualMs : true;
-	}
 	if (typeof expectedUpdatedAt === "string") {
 		const trimmed = expectedUpdatedAt.trim();
 		if (!trimmed) return true;
@@ -243,12 +239,12 @@ export function parseTidyPlanSummary(plan: unknown): {
 	if (!plan || typeof plan !== "object") throw new Error("Invalid knowledge tidy plan");
 	const rec = plan as Record<string, unknown>;
 	let issuesFound: number | undefined;
-	if (rec.counts && typeof rec.counts === "object") {
-		const counts = Object.values(rec.counts).filter((n): n is number => typeof n === "number");
-		issuesFound = counts.reduce((total, n) => total + n, 0);
-	} else if (typeof rec.files === "number") {
+	if (rec.counts && typeof rec.counts === "object")
+		issuesFound = Object.values(rec.counts)
+			.filter((n): n is number => typeof n === "number")
+			.reduce((total, n) => total + n, 0);
+	else if (typeof rec.files === "number")
 		issuesFound = rec.files + (typeof rec.moves === "number" ? rec.moves : 0);
-	}
 	if (issuesFound === undefined) throw new Error("Invalid knowledge tidy plan");
 	const planId =
 		typeof rec.id === "string" ? rec.id : typeof rec.planId === "string" ? rec.planId : undefined;
@@ -298,28 +294,53 @@ export async function searchVaultNotes(root: string, query: string): Promise<Kno
 	return hits;
 }
 
+export function assertNoSymlinkInVaultPath(vaultRoot: string, rawTarget: string): void {
+	const segments: string[] = [];
+	let cur = resolve(rawTarget);
+	let matched = false;
+	for (;;) {
+		const info = lstatSync(cur, { throwIfNoEntry: false });
+		if (info && !info.isSymbolicLink()) {
+			try {
+				if (realpathSync(cur) === vaultRoot) {
+					matched = true;
+					break;
+				}
+			} catch {
+				// Ancestor disappeared or is unreadable; continue walking up.
+			}
+		}
+		const parent = dirname(cur);
+		if (parent === cur) break;
+		segments.unshift(basename(cur));
+		cur = parent;
+	}
+	if (!matched) throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+	for (const seg of segments) {
+		cur = join(cur, seg);
+		if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink())
+			throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+	}
+}
+
 export async function assertRegularNote(
 	rawPath: string,
 	vaultRoot: string,
 	absPath: string,
 	relPath: string,
-): Promise<void> {
-	const rawTarget = isAbsolute(rawPath) ? resolve(rawPath) : resolve(vaultRoot, rawPath);
-	const rawInfo = await lstat(rawTarget).catch(() => null);
-	if (rawInfo?.isSymbolicLink()) throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+) {
+	assertNoSymlinkInVaultPath(vaultRoot, isAbsolute(rawPath) ? resolve(rawPath) : resolve(vaultRoot, rawPath));
 	const info = await lstat(absPath).catch(() => null);
 	if (!info) throw new NshHostError("NOT_FOUND", `Knowledge note not found: ${relPath}`);
-	if (info.isSymbolicLink() || !info.isFile()) {
+	if (info.isSymbolicLink() || !info.isFile())
 		throw new NshHostError("INVALID_PATH", "Only regular Markdown notes are supported");
-	}
 }
 
 export async function resolveRenameTarget(source: { vaultRoot: string; absPath: string }, newInput: string) {
 	if (!newInput.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown note");
 	const rawNewTarget = isAbsolute(newInput) ? resolve(newInput) : resolve(source.vaultRoot, newInput);
-	if (lstatSync(rawNewTarget, { throwIfNoEntry: false })?.isSymbolicLink())
-		throw new NshHostError("INVALID_PATH", "Symlink target is not supported");
 	const realParent = await assertPathWithinRoots(dirname(rawNewTarget), [source.vaultRoot]);
+	assertNoSymlinkInVaultPath(source.vaultRoot, rawNewTarget);
 	const finalTarget = join(realParent, basename(rawNewTarget));
 	if (!(await assertPathWithinRoots(finalTarget, [source.vaultRoot])).endsWith(".md"))
 		throw new NshHostError("INVALID_PATH", "Expected Markdown target");

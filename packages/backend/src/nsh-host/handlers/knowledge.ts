@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { dailyWorkspaceDir } from "../../memory/placement";
 import { protectedRootReason } from "../../project/project-space";
 import { MAX_FRAME_BYTES } from "../protocol";
@@ -20,6 +20,7 @@ import {
 } from "../types";
 import { pick, requireDirectory } from "./conversation-files";
 import {
+	assertNoSymlinkInVaultPath,
 	assertRegularNote,
 	collectMarkdownFiles,
 	composeNoteContent,
@@ -58,9 +59,19 @@ type TidyReportResult = KnowledgeTidyReport & {
 
 function checkProtectedVaultRoot(root: string): void {
 	const home = realpathSync.native(homedir());
-	if (protectedRootReason(root, home, dailyWorkspaceDir(home))) {
+	const daily = dailyWorkspaceDir(home);
+	const tmp = realpathSync.native(tmpdir());
+	const fold = (p: string) =>
+		process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+	const fRoot = fold(root);
+	const fDaily = fold(daily);
+	if (
+		protectedRootReason(root, home, daily) ||
+		fRoot === fold(tmp) ||
+		fRoot === fDaily ||
+		fRoot.startsWith(`${fDaily}${sep}`)
+	)
 		throw new NshHostError("INVALID_PATH", "Protected vault root");
-	}
 }
 
 function vaultAccess(ctx: NshHostContext) {
@@ -130,9 +141,7 @@ function readNotes({ activeVault, resolveNotePath }: Access): Record<string, Rpc
 		"knowledge.tree": async (rawOptions): Promise<KnowledgeNode[]> => {
 			const root = (await activeVault()).path;
 			const includeHidden =
-				typeof rawOptions === "object" &&
-				rawOptions !== null &&
-				(rawOptions as { includeHidden?: unknown }).includeHidden === true;
+				Boolean(rawOptions) && (rawOptions as { includeHidden?: unknown }).includeHidden === true;
 			return scanTree(root, root, includeHidden);
 		},
 
@@ -175,9 +184,7 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 				throw new NshHostError("INVALID_ARGS", "knowledge.applyPatch requires string nextContent");
 			const rawInput = String(rawPath ?? "");
 			const { absPath, relPath, vaultRoot } = await resolveNotePath(rawInput);
-			const rawTarget = isAbsolute(rawInput) ? resolve(rawInput) : resolve(vaultRoot, rawInput);
-			if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink())
-				throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+			assertNoSymlinkInVaultPath(vaultRoot, isAbsolute(rawInput) ? rawInput : resolve(vaultRoot, rawInput));
 			const existingInfo = lstatSync(absPath, { throwIfNoEntry: false });
 			if (existingInfo && (existingInfo.isSymbolicLink() || !existingInfo.isFile()))
 				throw new NshHostError("INVALID_PATH", "Only regular Markdown notes are supported");
@@ -192,12 +199,8 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 			const before = existingInfo ? await readBounded(absPath) : "";
 			await mkdir(dirname(absPath), { recursive: true });
 			await writeChecked(absPath, rawNextContent, [vaultRoot]);
-			return {
-				path: relPath,
-				before,
-				after: rawNextContent,
-				unifiedDiff: buildUnifiedDiff(relPath, before, rawNextContent),
-			};
+			const unifiedDiff = buildUnifiedDiff(relPath, before, rawNextContent);
+			return { path: relPath, before, after: rawNextContent, unifiedDiff };
 		},
 
 		"knowledge.createNote": async (rawInput): Promise<KnowledgeDocument> => {
@@ -208,7 +211,8 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 				tags?: readonly string[];
 			};
 			const relInput = input.path?.trim() || `${(input.title || "note").replaceAll(/\s+/g, "-")}.md`;
-			const { absPath, relPath } = await resolveNotePath(relInput);
+			const { vaultRoot, absPath, relPath } = await resolveNotePath(relInput);
+			assertNoSymlinkInVaultPath(vaultRoot, isAbsolute(relInput) ? relInput : resolve(vaultRoot, relInput));
 			const fullContent = composeNoteContent(input.title, input.content ?? "", input.tags ?? []);
 			await mkdir(dirname(absPath), { recursive: true });
 			await writeFile(absPath, fullContent, { flag: "wx", mode: 0o600 });
@@ -240,13 +244,8 @@ function manageNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 			}
 			const finalRel = relative(source.vaultRoot, finalTarget);
 			const content = await readBounded(finalTarget);
-			return {
-				id: finalRel,
-				path: finalRel,
-				title: parseTitle(finalTarget, content),
-				kind: "note",
-				tags: parseTags(content),
-			};
+			const title = parseTitle(finalTarget, content);
+			return { id: finalRel, path: finalRel, title, kind: "note", tags: parseTags(content) };
 		},
 
 		"knowledge.deleteNote": async (rawPath): Promise<{ deleted: true; path: string }> => {
@@ -338,17 +337,21 @@ function tidy(ctx: NshHostContext, { activeVault }: Access): Record<string, RpcH
 	return {
 		"knowledge.runTidy": async (rawVaultPath, rawOptions): Promise<TidyReportResult> => {
 			const vaultArg = typeof rawVaultPath === "string" ? rawVaultPath.trim() : "";
-			const opts = (
-				typeof rawVaultPath === "object" && rawVaultPath !== null ? rawVaultPath : (rawOptions ?? {})
-			) as {
+			const hasRawOpts = rawOptions !== undefined && rawOptions !== null;
+			if (hasRawOpts && (typeof rawOptions !== "object" || Array.isArray(rawOptions)))
+				throw new NshHostError("INVALID_ARGS", "Invalid tidy options");
+			const opts = (typeof rawVaultPath === "object" && rawVaultPath ? rawVaultPath : (rawOptions ?? {})) as {
 				mode?: unknown;
 			};
 			if (opts.mode !== undefined && opts.mode !== "auto-fix" && opts.mode !== "check-only")
 				throw new NshHostError("INVALID_ARGS", "Invalid tidy mode");
 			const mode: "auto-fix" | "check-only" = opts.mode === "check-only" ? "check-only" : "auto-fix";
 			const activePath = (await activeVault()).path;
-			const targetRoot = vaultArg
-				? await resolveCanonicalPath(expandHomePath(vaultArg)).catch(() => "")
+			const expandedVault = vaultArg ? expandHomePath(vaultArg) : "";
+			if (expandedVault && !isAbsolute(expandedVault))
+				throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
+			const targetRoot = expandedVault
+				? await resolveCanonicalPath(expandedVault).catch(() => "")
 				: activePath;
 			if (!targetRoot || targetRoot !== activePath)
 				throw new NshHostError("INVALID_PATH", "Vault is not active");
@@ -380,14 +383,8 @@ function tidy(ctx: NshHostContext, { activeVault }: Access): Record<string, RpcH
 			const { fixedCount, batchId } = parseTidyApplyResult(
 				await service.act("tidyApply", applyInput, ctx.defaultCwd),
 			);
-			return {
-				checkedFiles,
-				issuesFound,
-				fixedCount,
-				mode,
-				...(batchId ? { batchId } : {}),
-				summary: `Tidy applied ${fixedCount} of ${issuesFound} suggested changes.`,
-			};
+			const summary = `Tidy applied ${fixedCount} of ${issuesFound} suggested changes.`;
+			return { checkedFiles, issuesFound, fixedCount, mode, ...(batchId ? { batchId } : {}), summary };
 		},
 	};
 }
