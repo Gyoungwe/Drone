@@ -1,4 +1,5 @@
-import { isAbsolute } from "node:path";
+import { lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { KnowledgeAction, KnowledgeReadQuery } from "@drone/shared";
 import { canonical } from "../project/project-roster";
 import { type ExtensionReadHost, openExtensionReadHost } from "../session-engine/extension-read-host";
@@ -48,6 +49,62 @@ function extractVaultRoot(binding: unknown): string | null {
 	return null;
 }
 
+const RESERVED_LEASE_RE = /Knowledge writer is already reserved:\s*(.+?\.lock)(?=\.\s|\s|$)/u;
+const MAX_LEASE_BYTES = 64 * 1024;
+
+function extractLeasePid(raw: string): number | null {
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	try {
+		const parsed = JSON.parse(trimmed) as unknown;
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			const pid = (parsed as { pid?: unknown }).pid;
+			if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0) return pid;
+			if (typeof pid === "string" && /^\d+$/.test(pid.trim())) {
+				const n = Number(pid.trim());
+				return Number.isSafeInteger(n) && n > 0 ? n : null;
+			}
+		}
+	} catch {
+		// Fall through to plain-text PID parsing.
+	}
+	const match = /\bpid\b\s*[:=]\s*(\d+)/iu.exec(trimmed) ?? /^(\d+)$/u.exec(trimmed);
+	if (!match?.[1]) return null;
+	const n = Number(match[1]);
+	return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function isProcessDead(pid: number): boolean {
+	if (pid === process.pid) return false;
+	try {
+		process.kill(pid, 0);
+		return false;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException)?.code === "ESRCH";
+	}
+}
+
+function tryReclaimStaleLease(error: unknown, agentDir: string): boolean {
+	const message = error instanceof Error ? error.message : String(error ?? "");
+	const lockPath = RESERVED_LEASE_RE.exec(message)?.[1]?.trim();
+	if (!lockPath || !isAbsolute(lockPath) || !basename(lockPath).endsWith(".lock")) return false;
+	const expectedDir = join(canonical(agentDir), "pi-knowledge", "leases");
+	const dirInfo = lstatSync(expectedDir, { throwIfNoEntry: false });
+	if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return false;
+	const lockInfo = lstatSync(lockPath, { throwIfNoEntry: false });
+	if (!lockInfo || lockInfo.isSymbolicLink() || !lockInfo.isFile() || lockInfo.size > MAX_LEASE_BYTES)
+		return false;
+	try {
+		if (realpathSync(dirname(lockPath)) !== realpathSync(expectedDir)) return false;
+		const pid = extractLeasePid(readFileSync(lockPath, "utf8"));
+		if (pid === null || !isProcessDead(pid)) return false;
+		unlinkSync(lockPath);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+	}
+}
+
 /**
  * Pages without a chat session read and manage the Vault through pi-knowledge's topics and tools
  * (V2 知识与记忆). The hidden host loads pi-knowledge's read-only entry first and then the full
@@ -61,17 +118,19 @@ export class KnowledgeReader {
 	async query(query: KnowledgeReadQuery, input: unknown, cwd?: string): Promise<unknown> {
 		if (cwd !== undefined && !isAbsolute(cwd))
 			throw new Error("Knowledge reads need an absolute project path");
-		const host = await this.start();
 		const rawCwd = cwd ?? (TIDY_READ_QUERIES.has(query) ? this.options.agentDir() : undefined);
 		const effectiveCwd = rawCwd ? canonical(rawCwd) : undefined;
-		const answer = (await host.request(READ_TOPIC, {
-			v: 1,
-			query,
-			input: input ?? {},
-			...(effectiveCwd ? { cwd: effectiveCwd } : {}),
-		})) as { v?: unknown; result?: unknown };
-		if (answer?.v !== 1) throw new Error(`${READ_TOPIC}: unexpected answer`);
-		return answer.result;
+		return this.withStaleLeaseRecovery(async () => {
+			const host = await this.start();
+			const answer = (await host.request(READ_TOPIC, {
+				v: 1,
+				query,
+				input: input ?? {},
+				...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+			})) as { v?: unknown; result?: unknown };
+			if (answer?.v !== 1) throw new Error(`${READ_TOPIC}: unexpected answer`);
+			return answer.result;
+		});
 	}
 
 	async act(action: KnowledgeAction, input: unknown, cwd?: string): Promise<unknown> {
@@ -85,27 +144,39 @@ export class KnowledgeReader {
 		if (action === "initSkeleton") {
 			return this.runInitSkeleton(asRecord(input), normalizedCwd);
 		}
-		const host = await this.start();
-		if (action === "healthCheck") {
-			return host.callTool("knowledge_health_check", asRecord(input), normalizedCwd);
+		return this.withStaleLeaseRecovery(async () => {
+			const host = await this.start();
+			if (action === "healthCheck") {
+				return host.callTool("knowledge_health_check", asRecord(input), normalizedCwd);
+			}
+			if (action === "createTidyPlan") {
+				return host.callTool("knowledge_tidy_plan", asRecord(input), normalizedCwd);
+			}
+			const fallbackCwd = normalizedCwd ?? canonical(this.options.agentDir());
+			if (action === "tidyApply" || action === "tidyMoves" || action === "tidyUndo") {
+				const topicAction = action === "tidyApply" ? "apply" : action === "tidyMoves" ? "moves" : "undo";
+				return this.requestTopic(host, TIDY_TOPIC, topicAction, input, fallbackCwd);
+			}
+			if (action === "modeBPlan" || action === "modeBApply" || action === "modeBUndo") {
+				return this.requestTopic(host, TIDY_TOPIC, action, input, fallbackCwd);
+			}
+			const categoryAction = CATEGORY_ACTION_MAP[action];
+			if (categoryAction) {
+				return this.requestTopic(host, CATEGORIES_TOPIC, categoryAction, input, normalizedCwd);
+			}
+			const reviewAction = action === "reviewApply" ? "apply" : action === "reviewReject" ? "reject" : "undo";
+			return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, normalizedCwd);
+		});
+	}
+
+	private async withStaleLeaseRecovery<T>(run: () => Promise<T>): Promise<T> {
+		try {
+			return await run();
+		} catch (error) {
+			if (!tryReclaimStaleLease(error, this.options.agentDir())) throw error;
+			await this.dispose();
+			return run();
 		}
-		if (action === "createTidyPlan") {
-			return host.callTool("knowledge_tidy_plan", asRecord(input), normalizedCwd);
-		}
-		const fallbackCwd = normalizedCwd ?? canonical(this.options.agentDir());
-		if (action === "tidyApply" || action === "tidyMoves" || action === "tidyUndo") {
-			const topicAction = action === "tidyApply" ? "apply" : action === "tidyMoves" ? "moves" : "undo";
-			return this.requestTopic(host, TIDY_TOPIC, topicAction, input, fallbackCwd);
-		}
-		if (action === "modeBPlan" || action === "modeBApply" || action === "modeBUndo") {
-			return this.requestTopic(host, TIDY_TOPIC, action, input, fallbackCwd);
-		}
-		const categoryAction = CATEGORY_ACTION_MAP[action];
-		if (categoryAction) {
-			return this.requestTopic(host, CATEGORIES_TOPIC, categoryAction, input, normalizedCwd);
-		}
-		const reviewAction = action === "reviewApply" ? "apply" : action === "reviewReject" ? "reject" : "undo";
-		return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, normalizedCwd);
 	}
 
 	async dispose(): Promise<void> {

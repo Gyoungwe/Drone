@@ -1,15 +1,18 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dailyWorkspaceDir } from "../../memory/placement";
+import { protectedRootReason } from "../../project/project-space";
 import {
 	type KnowledgeDocument,
 	type KnowledgeNode,
 	type KnowledgeRelationItem,
 	type KnowledgeRelations,
+	type NshHostContext,
 	NshHostError,
 } from "../types";
-import { assertPathWithinRoots, readBounded } from "./workspace";
+import { assertPathWithinRoots, publicPath, readBounded } from "./workspace";
 
 const HIDDEN_FOLDERS = new Set(
 	"indexes templates attachments _templates _index _system _meta system meta assets images 00-system 00-templates 99-templates".split(
@@ -358,4 +361,39 @@ export async function resolveRenameTarget(source: { vaultRoot: string; absPath: 
 			`Target note already exists: ${toPosixRel(source.vaultRoot, finalTarget)}`,
 		);
 	return { realParent, finalTarget };
+}
+
+export function assertNotProtectedVaultRoot(root: string): void {
+	const home = realpathSync.native(homedir());
+	const daily = dailyWorkspaceDir(home);
+	const tmp = realpathSync.native(tmpdir());
+	const fold = (p: string) =>
+		process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+	const fRoot = fold(root);
+	const fDaily = fold(daily);
+	if (
+		protectedRootReason(root, home, daily) ||
+		fRoot === fold(tmp) ||
+		fRoot === fDaily ||
+		fRoot.startsWith(`${fDaily}${sep}`)
+	)
+		throw new NshHostError("INVALID_PATH", "Protected vault root");
+}
+
+export async function validatePersistedVaultRoot(ctx: NshHostContext, rawPath: string): Promise<string> {
+	if (typeof rawPath !== "string" || !rawPath.trim() || rawPath.includes("\0") || !isAbsolute(rawPath))
+		throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
+	const info = lstatSync(rawPath, { throwIfNoEntry: false });
+	if (!info || info.isSymbolicLink() || !info.isDirectory())
+		throw new NshHostError("INVALID_PATH", "Vault path is not a regular directory");
+	let canonical: string;
+	try {
+		canonical = realpathSync(rawPath);
+	} catch {
+		throw new NshHostError("INVALID_PATH", "Vault path unavailable");
+	}
+	if (canonical !== rawPath) throw new NshHostError("INVALID_PATH", "Vault path changed");
+	assertNotProtectedVaultRoot(canonical);
+	await publicPath(ctx, canonical, true);
+	return canonical;
 }

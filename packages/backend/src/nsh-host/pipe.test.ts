@@ -228,3 +228,46 @@ it("maps the native ask and command approval fields", () => {
 		}),
 	).toMatchObject({ requestId: "approval", risk: "high", notes: "Details" });
 });
+it("maps missing bundled @gyoungwe/pi-* package errors to SERVICE_UNAVAILABLE (P2-1)", async () => {
+	const host = new NshPipeServer({
+		onInvoke: async (method) => {
+			if (method === "kb") throw new Error("pi-knowledge is not installed");
+			if (method === "esm")
+				throw new Error("Cannot find package '@gyoungwe/pi-bots' imported from /tmp/secret/path/index.js");
+			throw new Error("unexpected internal failure");
+		},
+	});
+	const client = pair(host);
+	client.input.write(hello);
+	await client.next();
+
+	client.input.write(encodeFrame({ type: "invoke", id: "1", method: "kb", args: [] }));
+	expect(await client.next()).toMatchObject({
+		type: "result",
+		id: "1",
+		ok: false,
+		code: "SERVICE_UNAVAILABLE",
+		error: "Bundled extension @gyoungwe/pi-knowledge is not installed",
+	});
+
+	client.input.write(encodeFrame({ type: "invoke", id: "2", method: "esm", args: [] }));
+	const esmRes = await client.next();
+	expect(esmRes).toMatchObject({
+		type: "result",
+		id: "2",
+		ok: false,
+		code: "SERVICE_UNAVAILABLE",
+		error: "Bundled extension @gyoungwe/pi-bots is not installed",
+	});
+	expect(String(esmRes.error)).not.toContain("/tmp/secret");
+
+	client.input.write(encodeFrame({ type: "invoke", id: "3", method: "other", args: [] }));
+	expect(await client.next()).toMatchObject({
+		type: "result",
+		id: "3",
+		ok: false,
+		code: "INTERNAL_ERROR",
+		error: "Backend operation failed",
+	});
+	await host.close();
+});

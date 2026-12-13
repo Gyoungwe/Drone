@@ -1,10 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
-import { dailyWorkspaceDir } from "../../memory/placement";
-import { protectedRootReason } from "../../project/project-space";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { MAX_FRAME_BYTES } from "../protocol";
 import { privateState } from "../state";
 import {
@@ -21,6 +18,7 @@ import {
 import { pick, requireDirectory } from "./conversation-files";
 import {
 	assertNoSymlinkInVaultPath,
+	assertNotProtectedVaultRoot,
 	assertRegularNote,
 	collectMarkdownFiles,
 	composeNoteContent,
@@ -35,6 +33,7 @@ import {
 	scanTree,
 	searchVaultNotes,
 	toPosixRel,
+	validatePersistedVaultRoot,
 } from "./knowledge-helpers";
 import { createKnowledgeProposalHandlers } from "./knowledge-proposals";
 import {
@@ -59,23 +58,6 @@ type TidyReportResult = KnowledgeTidyReport & {
 	readonly batchId?: string;
 };
 
-function checkProtectedVaultRoot(root: string): void {
-	const home = realpathSync.native(homedir());
-	const daily = dailyWorkspaceDir(home);
-	const tmp = realpathSync.native(tmpdir());
-	const fold = (p: string) =>
-		process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
-	const fRoot = fold(root);
-	const fDaily = fold(daily);
-	if (
-		protectedRootReason(root, home, daily) ||
-		fRoot === fold(tmp) ||
-		fRoot === fDaily ||
-		fRoot.startsWith(`${fDaily}${sep}`)
-	)
-		throw new NshHostError("INVALID_PATH", "Protected vault root");
-}
-
 function vaultAccess(ctx: NshHostContext) {
 	const vaults = privateState<VaultEntry[]>(
 		ctx,
@@ -86,9 +68,7 @@ function vaultAccess(ctx: NshHostContext) {
 		const rows = await vaults.read();
 		if (rows.length) {
 			for (const row of rows) {
-				const canonical = await assertPathWithinRoots(row.path, ctx.workspaceRoots);
-				if (canonical !== row.path) throw new NshHostError("INVALID_PATH", "Vault path changed");
-				await publicPath(ctx, canonical, true);
+				await validatePersistedVaultRoot(ctx, row.path);
 			}
 			const current = rows.find((row) => row.active);
 			if (current) await ctx.activateVault?.(current.path);
@@ -263,7 +243,7 @@ function manageNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 
 async function checkVaultFolder(ctx: NshHostContext, rawPath: string): Promise<string> {
 	const root = await publicPath(ctx, await resolveCanonicalPath(rawPath), true);
-	checkProtectedVaultRoot(root);
+	assertNotProtectedVaultRoot(root);
 	return requireDirectory({ ...ctx, workspaceRoots: new Set([root]) }, root);
 }
 
@@ -282,7 +262,7 @@ async function resolveBindPath(
 		throw new NshHostError("INVALID_PATH", "Vault folder changed");
 	const path = picked ? await checkVaultFolder(ctx, expanded) : await workspacePath(ctx, expanded, true);
 	if (picked && path !== pending) throw new NshHostError("INVALID_PATH", "Vault folder changed");
-	checkProtectedVaultRoot(path);
+	assertNotProtectedVaultRoot(path);
 	const existing = lstatSync(path, { throwIfNoEntry: false });
 	if (existing && !existing.isDirectory())
 		throw new NshHostError("INVALID_PATH", "Vault path is not a directory");

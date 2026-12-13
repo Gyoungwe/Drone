@@ -327,3 +327,70 @@ describe("KnowledgeReader symlink canonicalization", () => {
 		}
 	});
 });
+
+describe("KnowledgeReader stale writer lease recovery (P1-1)", () => {
+	it("reclaims a stale lock owned by a dead PID and retries once", async () => {
+		const base = await realpath(await mkdtemp(join(tmpdir(), "drone-kb-lease-dead-")));
+		try {
+			const leasesDir = join(base, "pi-knowledge", "leases");
+			await mkdir(leasesDir, { recursive: true });
+			const lockPath = join(leasesDir, "vault-dead.lock");
+			await writeFile(lockPath, JSON.stringify({ pid: 999_999_999 }), "utf8");
+			const err = new Error(
+				`Knowledge writer is already reserved: ${lockPath}. Stale leases require explicit recovery.`,
+			);
+			const request = vi
+				.fn()
+				.mockRejectedValueOnce(err)
+				.mockResolvedValueOnce({ v: 1, result: { ok: "recovered" } });
+			const dispose = vi.fn(async () => undefined);
+			const open = vi.fn(async () => ({ request, callTool: vi.fn(async () => ({})), dispose }));
+			const instance = new KnowledgeReader({ agentDir: () => base, bundled: () => [PKG], open });
+			expect(await instance.query("overview", {})).toEqual({ ok: "recovered" });
+			expect(dispose).toHaveBeenCalledTimes(1);
+			expect(open).toHaveBeenCalledTimes(2);
+			await expect(readFile(lockPath, "utf8")).rejects.toThrow();
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
+
+	it("never deletes a lock owned by a live PID or a symlinked lock file", async () => {
+		const base = await realpath(await mkdtemp(join(tmpdir(), "drone-kb-lease-live-")));
+		try {
+			const leasesDir = join(base, "pi-knowledge", "leases");
+			await mkdir(leasesDir, { recursive: true });
+			const liveLock = join(leasesDir, "vault-live.lock");
+			await writeFile(liveLock, JSON.stringify({ pid: process.pid }), "utf8");
+			const openWith = (lock: string) =>
+				vi.fn(async () => ({
+					request: vi
+						.fn()
+						.mockRejectedValue(new Error(`Knowledge writer is already reserved: ${lock}. Stale.`)),
+					callTool: vi.fn(async () => ({})),
+					dispose: vi.fn(async () => undefined),
+				}));
+			const liveReader = new KnowledgeReader({
+				agentDir: () => base,
+				bundled: () => [PKG],
+				open: openWith(liveLock),
+			});
+			await expect(liveReader.query("overview", {})).rejects.toThrow(/already reserved/);
+			expect(await readFile(liveLock, "utf8")).toContain(String(process.pid));
+
+			const targetFile = join(base, "outside.txt");
+			await writeFile(targetFile, JSON.stringify({ pid: 999_999_999 }), "utf8");
+			const symLock = join(leasesDir, "vault-sym.lock");
+			await symlink(targetFile, symLock);
+			const symReader = new KnowledgeReader({
+				agentDir: () => base,
+				bundled: () => [PKG],
+				open: openWith(symLock),
+			});
+			await expect(symReader.query("overview", {})).rejects.toThrow(/already reserved/);
+			expect(await readFile(targetFile, "utf8")).toContain("999999999");
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
+});

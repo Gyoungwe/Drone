@@ -311,13 +311,16 @@ export function hydrateScheduleRuns(
 		const last = group.at(-1);
 		const startedEv = group.find((e) => e.kind === "started") ?? group[0];
 		if (!startedEv || !last) continue;
+		const isSkipped = last.kind === "skipped";
 		const isFailed =
-			["failed", "interrupted", "rejected", "skipped"].includes(last.kind) || last.verdict === "blocked";
-		const outcome: ScheduleRunRecord["outcome"] = isFailed
-			? "failed"
-			: last.kind === "completed"
-				? "passed"
-				: "running";
+			!isSkipped && (["failed", "interrupted", "rejected"].includes(last.kind) || last.verdict === "blocked");
+		const outcome: ScheduleRunRecord["outcome"] = isSkipped
+			? "skipped"
+			: isFailed
+				? "failed"
+				: last.kind === "completed"
+					? "passed"
+					: "running";
 		rows.push({
 			ts: startedEv.at,
 			record: {
