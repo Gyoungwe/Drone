@@ -13,6 +13,20 @@ import type {
 
 export * from "./client-types";
 export type {
+	ConnectorAccessMode,
+	ConnectorAuthKind,
+	ConnectorCatalogBrowseParams,
+	ConnectorCatalogBrowseResult,
+	ConnectorCatalogExposure,
+	ConnectorCatalogItem,
+	ConnectorCatalogSourceId,
+	ConnectorCatalogSourceInfo,
+	ConnectorCategory,
+	ConnectorTransport,
+	InstallCatalogConnectorInput,
+	InstallCatalogConnectorResult,
+} from "./types-connectors";
+export type {
 	KnowledgeProposal,
 	KnowledgeProposalPreview,
 	KnowledgeProposalResolution,
