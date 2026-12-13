@@ -21,6 +21,7 @@ import {
 	verifyMacAppStructure,
 	verifyMacDmgArtifact,
 	verifySha256Sums,
+	verifyWindowsZipArtifact,
 } from "./check-nsh-release-artifacts.mjs";
 import { packageNshMacos } from "./package-nsh-macos.mjs";
 import { packageNshWindows } from "./package-nsh-windows.mjs";
@@ -315,6 +316,65 @@ test("verifyMacDmgArtifact rejects symlinked Drone.app and detaches DMG on failu
 			/missing or symlink/,
 		);
 		assert.equal(detached, true);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("Windows packaging and verification explicitly invoke System32 bsdtar on win32", () => {
+	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-win-bsdtar-"));
+	try {
+		const nshRepo = join(dir, "drone-nsh");
+		const outDir = join(dir, "dist");
+		const nodeBin = join(dir, "fake-node.exe");
+		const iconPath = join(dir, "icon.png");
+		mkdirSync(nshRepo, { recursive: true });
+		writeFileSync(nodeBin, "fake-node-exe");
+		writeFileSync(iconPath, "fake-icon");
+		const { hostDir, entrySha256 } = createFakeHostDir(dir);
+		const expectedTar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+
+		const pkgCalls = [];
+		const pkgResult = packageNshWindows(
+			{ nshRepo, hostDir, version: "0.40.0", out: outDir, nodeBin, icon: iconPath },
+			{
+				platform: "win32",
+				execFileSync: (cmd, args) => {
+					pkgCalls.push({ cmd, args });
+					if (cmd === "nsh") {
+						const appDir = join(args[args.indexOf("--out") + 1], "Drone");
+						mkdirSync(appDir, { recursive: true });
+						writeFileSync(join(appDir, "Drone.exe"), "fake-pe");
+					} else if (cmd === expectedTar) {
+						writeFileSync(args[args.indexOf("-f") + 1], buildSyntheticZip({ cdName: "Drone/Drone.exe" }));
+					}
+				},
+			},
+		);
+		assert.ok(
+			pkgCalls.some((c) => c.cmd === expectedTar && c.args[0] === "-a" && c.args.includes(pkgResult.zipPath)),
+			`expected packageNshWindows to invoke ${expectedTar}`,
+		);
+
+		const verifyCalls = [];
+		const verified = verifyWindowsZipArtifact(pkgResult.zipPath, {
+			platform: "win32",
+			execFileSync: (cmd, args) => {
+				verifyCalls.push({ cmd, args });
+				assert.equal(cmd, expectedTar);
+				const workDir = args[args.indexOf("-C") + 1];
+				const appDir = join(workDir, "Drone");
+				mkdirSync(join(appDir, "resources", "runtime"), { recursive: true });
+				writeFileSync(join(appDir, "Drone.exe"), "fake-pe");
+				writeFileSync(join(appDir, "resources", "runtime", "node.exe"), "fake-node");
+				mkdirSync(join(appDir, "resources", "host", "harness", "agents"), { recursive: true });
+				for (const rel of ["nsh-host.mjs", "host-manifest.json", join("harness", "agents", "main.md")]) {
+					writeFileSync(join(appDir, "resources", "host", rel), readFileSync(join(hostDir, rel)));
+				}
+			},
+		});
+		assert.equal(verifyCalls.length, 1);
+		assert.equal(verified.host.entrySha256, entrySha256);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

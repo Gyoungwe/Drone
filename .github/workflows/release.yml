@@ -433,7 +433,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $NODE_BIN = (Get-Command node -CommandType Application).Source
+          $NODE_BIN = (node -p "process.execPath").Trim()
           node scripts/package-nsh-windows.mjs `
             --nsh-repo .local/drone-nsh `
             --host-dir .local/nsh-stage/host `

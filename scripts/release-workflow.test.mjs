@@ -179,3 +179,20 @@ test("release.yml checks out Gyoungwe/drone-nsh with persist-credentials: false 
 		);
 	}
 });
+
+test("release.yml build-windows resolves single NODE_BIN via node -p process.execPath instead of Get-Command array", () => {
+	const { raw, parsed } = readWorkflow("release.yml");
+	assert.doesNotMatch(
+		raw,
+		/\(Get-Command\s+node\b/i,
+		"release.yml must not use array-returning (Get-Command node ...).Source",
+	);
+	const winSteps = parsed.jobs?.["build-windows"]?.steps ?? [];
+	const pkgStep = winSteps.find((s) => String(s?.run ?? "").includes("package-nsh-windows.mjs"));
+	assert.ok(pkgStep, "build-windows must have a package-nsh-windows.mjs step");
+	assert.match(
+		pkgStep.run,
+		/\$NODE_BIN\s*=\s*\(node -p "process\.execPath"\)\.Trim\(\)/,
+		'build-windows must resolve $NODE_BIN via (node -p "process.execPath").Trim()',
+	);
+});

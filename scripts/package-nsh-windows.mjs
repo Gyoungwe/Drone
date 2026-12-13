@@ -33,7 +33,8 @@ function findWindowsAppDir(rootDir) {
 function createZipArchive(sourceDir, zipPath, runExec, platform) {
 	rmSync(zipPath, { force: true });
 	if (platform === "win32") {
-		runExec("tar", ["-a", "-c", "-f", zipPath, "-C", sourceDir, "."], { stdio: "inherit" });
+		const winTar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+		runExec(winTar, ["-a", "-c", "-f", zipPath, "-C", sourceDir, "."], { stdio: "inherit" });
 		return;
 	}
 	runExec("zip", ["-r", "-q", zipPath, "."], { cwd: sourceDir, stdio: "inherit" });
