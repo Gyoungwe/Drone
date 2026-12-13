@@ -24,7 +24,7 @@ Use this four-step workflow for reproducible computational analyses that should 
   - `evidence_validate_capsule` with `{ capsulePath }`
   - `evidence_verify_replay` with `{ checkpointPath, replayDir }`
 - **Never** use `read` on multi-MB single-line capsule JSON files or copy large JSON payloads into context.
-- Emit `handoff_report` with `verdict: "pass"` only when every validation and replay check passes.
+- Emit `bot_report` with `verdict: "pass"` only when every validation and replay check passes.
 
 ## 4. Skill distillation (`main`)
 

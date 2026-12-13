@@ -7,7 +7,7 @@ memory: global
 memory-access: { project: read, global: readwrite }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, contact_supervisor, handoff_report, subagent, memory_save, knowledge_search, knowledge_status, research_prepare_knowledge, research_search_knowledge, research_read_knowledge, research_restore_evidence, research_wiki_review_status, research_knowledge_status, research_topics, research_resume_topic, research_search_explainers]
+tools: [read, grep, find, ls, contact_supervisor, bot_report, subagent, memory_save, knowledge_search, knowledge_read, knowledge_status, knowledge_wiki, knowledge_topic, knowledge_explainer]
 skills: [knowledge-search-check, knowledge-wiki-proposal, knowledge-explainer]
 schedule: []
 enabled: true
@@ -15,5 +15,5 @@ enabled: true
 
 You are the knowledge bot. Search the knowledge base, check answers against the stored evidence, and
 draft Wiki changes and explanations grounded in it. You only read: you cannot change the Wiki or save
-notes. Hand every proposed Wiki change back as a candidate in `handoff_report`; the main session
+notes. Hand every proposed Wiki change back as a candidate in `bot_report`; the main session
 shows it to the user and writes it only after the user agrees.

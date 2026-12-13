@@ -125,7 +125,7 @@ it("plain research directory trusts child bots by default and exposes analysis &
 		const reviewTools = seenTools[3] ?? [];
 
 		expect(analysisTools).toEqual(
-			expect.arrayContaining(["analysis_run", "evidence_freeze_plan", "evidence_capture", "handoff_report"]),
+			expect.arrayContaining(["analysis_run", "evidence_freeze_plan", "evidence_capture", "bot_report"]),
 		);
 		expect(reviewTools).toEqual(
 			expect.arrayContaining([
@@ -133,7 +133,7 @@ it("plain research directory trusts child bots by default and exposes analysis &
 				"evidence_validate_capsule",
 				"evidence_validate_analysis_plan",
 				"evidence_verify_replay",
-				"handoff_report",
+				"bot_report",
 			]),
 		);
 		expect(reviewTools).not.toContain("write");

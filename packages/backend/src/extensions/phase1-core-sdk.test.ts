@@ -94,11 +94,12 @@ function buildReviewDeliverResponses() {
 			{ stopReason: "toolUse" },
 		),
 		fauxAssistantMessage(
-			fauxToolCall("handoff_report", {
+			fauxToolCall("bot_report", {
+				outcome: "succeeded",
 				summary: "Verified analysis outputs and replay hashes.",
 				verdict: "pass",
 				evidence: [{ kind: "file", path: "analysis-results/run-1/report.md", note: "Checked report" }],
-				reviewed_files: ["analysis-results/run-1/report.md"],
+				reviewedFiles: ["analysis-results/run-1/report.md"],
 			}),
 			{ stopReason: "toolUse" },
 		),
@@ -220,7 +221,7 @@ async function openChildBotSession(botId: string, botFile: string) {
 it("analysis child bot loads full domain entries and receives analysis_run, evidence_capture, bio_environment, ssh", async () => {
 	const { session, tools } = await openChildBotSession("analysis", "analysis.md");
 	try {
-		expect(tools).toEqual(expect.arrayContaining(["handoff_report", "subagent", "memory_save"]));
+		expect(tools).toEqual(expect.arrayContaining(["bot_report", "subagent", "memory_save"]));
 		expect(tools).not.toContain("set_status");
 		const active = session.getActiveToolNames();
 		expect(active).toEqual(
@@ -245,7 +246,7 @@ it("analysis child bot loads full domain entries and receives analysis_run, evid
 it("review child bot stays physically read-only and blocks all write/exec tools", async () => {
 	const { session, tools } = await openChildBotSession("review", "review.md");
 	try {
-		expect(tools).toContain("handoff_report");
+		expect(tools).toContain("bot_report");
 		expect(tools).not.toContain("subagent");
 		expect(tools).not.toContain("set_status");
 		const active = session.getActiveToolNames();

@@ -174,7 +174,7 @@ it("A1 + A2: review child ignores mcpServers, stays read-only, and receives Phas
 	});
 	try {
 		expect(mcpServers).toEqual([]);
-		expect(declaredTools).toContain("handoff_report");
+		expect(declaredTools).toContain("bot_report");
 		const active = session.getActiveToolNames();
 		const allNames = session.getAllTools().map((t) => t.name);
 		expect(active).toEqual(

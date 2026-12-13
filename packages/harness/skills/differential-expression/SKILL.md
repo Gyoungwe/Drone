@@ -16,7 +16,7 @@ place where results of this work may be written.
 4. Call `analysis_assess_readiness` on the inputs to verify adapter readiness; if a gate blocks, stop and report blocked with evidence.
 5. Run the differential expression comparison with `analysis_run`, writing the result table (`gene`, `log2_fold_change`, `p_value`, `adjusted_p_value`) and method note into the results folder, and capture the evidence manifest/capsule with `evidence_capture`.
 6. Verify the generated outputs and method note record the inputs used, adapter/tool version, comparison direction, and any excluded samples with reasons.
-7. Call `handoff_report` with the result files, evidence pointers (files, rows, manifests, or command outputs), and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+7. Call `bot_report` with the result files, evidence pointers (files, rows, manifests, or command outputs), and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
 
 ## Notes
 
