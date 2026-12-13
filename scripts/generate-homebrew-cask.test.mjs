@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { renderHomebrewCask } from "./generate-homebrew-cask.mjs";
+import { parseSha256Sums, renderHomebrewCask } from "./generate-homebrew-cask.mjs";
 
 const SAMPLE_ARM = "a".repeat(64);
 const SAMPLE_X64 = "b".repeat(64);
@@ -75,4 +75,49 @@ test("CLI computes SHA-256 from --dist-dir and writes valid Casks/drone.rb", asy
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("renderHomebrewCask supports arm64-only single-architecture mode and auto-detection", async () => {
+	const rb = renderHomebrewCask({
+		version: "0.39.5",
+		arm64Sha256: SAMPLE_ARM,
+		arm64Only: true,
+	});
+	assert.match(rb, /version "0\.39\.5"/);
+	assert.match(rb, new RegExp(`sha256 "${SAMPLE_ARM}"`));
+	assert.match(rb, /drone-mac-arm64\.dmg/);
+	assert.match(rb, /depends_on arch: :arm64/);
+	assert.doesNotMatch(rb, /intel:/);
+	assert.match(rb, /xattr -cr \/Applications\/Drone\.app/);
+
+	const dir = await mkdtemp(join(tmpdir(), "drone-cask-arm64-only-"));
+	try {
+		const armBytes = Buffer.from("arm64-only-dmg-payload");
+		await writeFile(join(dir, "drone-mac-arm64.dmg"), armBytes);
+		const outPath = join(dir, "Casks", "drone.rb");
+		execFileSync(
+			process.execPath,
+			["scripts/generate-homebrew-cask.mjs", "--version", "0.39.5", "--dist-dir", dir, "--out", outPath],
+			{ stdio: "pipe" },
+		);
+		const rendered = await readFile(outPath, "utf8");
+		const expectedArm = createHash("sha256").update(armBytes).digest("hex");
+		assert.ok(rendered.includes(expectedArm));
+		assert.match(rendered, /depends_on arch: :arm64/);
+		assert.doesNotMatch(rendered, /intel:/);
+		if (process.platform !== "win32") {
+			execFileSync("ruby", ["-c", outPath], { stdio: "pipe" });
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("parseSha256Sums rejects duplicate, malformed, and unsafe SHA256SUMS entries", () => {
+	assert.throws(
+		() => parseSha256Sums(`${SAMPLE_ARM}  drone-mac-arm64.dmg\n${SAMPLE_X64}  drone-mac-arm64.dmg\n`),
+		/Duplicate SHA256SUMS/,
+	);
+	assert.throws(() => parseSha256Sums("not-a-valid-line"), /Invalid SHA256SUMS/);
+	assert.throws(() => parseSha256Sums(`${SAMPLE_ARM}  ../evil.dmg`), /Unsafe filename/);
 });
