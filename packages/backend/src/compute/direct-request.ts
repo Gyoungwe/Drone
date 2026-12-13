@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { PermissionGate } from "../permissions/gate";
 import type { ComputeServicePort } from "../services/compute";
 import type { DirectJobs } from "./direct-job";
@@ -12,6 +13,7 @@ async function respond(
 	const host = await compute.getHost(String(raw.host));
 	if (!host || host.host === "local") throw Error("Unknown host");
 	const signal = raw.signal instanceof AbortSignal ? raw.signal : undefined;
+	if (signal?.aborted) throw Error("Rejected");
 	const confirm = (title: string, details: string) =>
 		gate.confirm(title, details, { kind: "command", explicit: true }, signal);
 	const label = `${host.alias} · ${host.username ?? ""}@${host.host}:${host.port ?? 22}`;
@@ -24,7 +26,8 @@ async function respond(
 	if ("changed" in probe) throw Error("Host key changed");
 	if (raw.action === "probe") return probe;
 	if (raw.action !== "submit" || !("direct" in probe) || !probe.direct) throw Error("Unavailable");
-	const draft = jobs.prepare(host, raw);
+	const scope = `session:${gate.getSessionId() || "unbound"}:${randomUUID()}`;
+	const draft = jobs.prepare(host, raw, scope);
 	try {
 		const details = [
 			label,
@@ -38,9 +41,9 @@ async function respond(
 		].join("\n");
 		if (!(await confirm("直接后台任务 / Direct background job", details)) || signal?.aborted)
 			throw Error("Rejected");
-		return await jobs.approve(draft.id);
+		return await jobs.approve(draft.id, scope);
 	} finally {
-		jobs.discard(draft.id);
+		jobs.discard(draft.id, scope);
 	}
 }
 export function answerDirectJob(

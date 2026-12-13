@@ -3,21 +3,26 @@ import { OpenSshRunnerTransport } from "./process-runner-transports";
 import { isSafeSshToken } from "./ssh-host-config";
 
 export const directProgram = `
-import os,sys,json,signal,subprocess,time,shutil,stat
+import os,sys,json,signal,subprocess,time,shutil,stat,re
 from pathlib import Path
 req=json.load(sys.stdin)
 op=req["op"]
 def reply(**values):
     print(json.dumps(values),flush=True)
     sys.exit(0)
+def no_parent(raw):
+    if not isinstance(raw,str) or "\\0" in raw or ".." in Path(raw).parts:
+        sys.exit(3)
 def inside(root,path):
-    resolved=path.resolve()
+    resolved=path.resolve(strict=True)
     resolved.relative_to(root)
     return resolved
 def tail(path):
     with path.open("rb") as stream:
-        size=os.fstat(stream.fileno()).st_size
-        stream.seek(max(0,size-32768))
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            sys.exit(4)
+        stream.seek(max(0,info.st_size-32768))
         return stream.read(32768).decode("utf8","replace")
 if op in ("probe","start"):
     scheduler=next((name for name in ("sbatch","qsub","bsub") if shutil.which(name)),None)
@@ -26,19 +31,38 @@ if op in ("probe","start"):
     if scheduler:
         sys.exit(2)
 os.umask(0o077)
+job_id=req.get("id","")
+if not isinstance(job_id,str) or not re.fullmatch(r"[A-Za-z0-9._-]+",job_id):
+    sys.exit(3)
+no_parent(req.get("root"))
+no_parent(req.get("cwd"))
+if not os.path.isabs(req["root"]) or not os.path.isabs(req["cwd"]):
+    sys.exit(3)
 root=Path(req["root"]).resolve(strict=True)
+if not root.is_dir():
+    sys.exit(3)
 cwd=inside(root,Path(req["cwd"]))
+if not cwd.is_dir():
+    sys.exit(3)
 os.chdir(cwd)
 Path.cwd().relative_to(root)
-folder=cwd/(".drone-"+req["id"])
+folder=cwd/(".drone-"+job_id)
+if folder.parent!=cwd:
+    sys.exit(3)
 status=folder/"status"
 cancel=folder/"cancel"
 log=folder/"log"
 def save(**values):
-    staging=folder/"status.tmp"
-    with staging.open("x") as stream:
-        json.dump(values,stream)
-    staging.replace(status)
+    staging=folder/f"status.{os.getpid()}.{time.monotonic_ns()}.tmp"
+    try:
+        with staging.open("x") as stream:
+            json.dump(values,stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        staging.replace(status)
+    except Exception:
+        staging.unlink(missing_ok=True)
+        raise
 if op=="start":
     folder.mkdir(mode=0o700)
     save(state="running")
@@ -54,7 +78,7 @@ if op=="start":
                 stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.STDOUT)
             cancelled=False
             while child.poll() is None:
-                if cancel.exists():
+                if cancel.exists() and not cancel.is_symlink():
                     cancelled=True
                     try:
                         os.killpg(child.pid,signal.SIGTERM)
@@ -72,14 +96,24 @@ if op=="start":
     except Exception:
         save(state="failed",exitCode=125)
     os._exit(0)
-if folder.is_symlink() or not folder.is_dir() or status.is_symlink():
+if folder.is_symlink() or not folder.is_dir() or status.is_symlink() or cancel.is_symlink():
     sys.exit(3)
 values=json.loads(status.read_text())
 if op=="cancel" and values["state"]=="running":
-    if not cancel.exists():
+    try:
         cancel.touch(exist_ok=False)
+    except FileExistsError:
+        if cancel.is_symlink():
+            sys.exit(3)
 if op in ("log","result"):
-    path=inside(root,cwd/req["result"]) if op=="result" else inside(folder,log)
+    if op=="result":
+        rel=req.get("result","")
+        no_parent(rel)
+        if not rel or os.path.isabs(rel):
+            sys.exit(3)
+        path=inside(root,cwd/rel)
+    else:
+        path=inside(folder,log)
     if not stat.S_ISREG(path.stat().st_mode):
         sys.exit(4)
     values["text"]=tail(path)

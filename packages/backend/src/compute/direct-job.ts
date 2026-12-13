@@ -5,8 +5,24 @@ import { redactDiagnosticText } from "../diagnostics";
 import { JsonStore } from "../json-store";
 import { type DirectReply, runRemote } from "./direct-remote";
 
+const DRAFT_TTL_MS = 15 * 60 * 1000;
+const MAX_DRAFTS = 64;
+const RESULT_TAIL_BYTES = 32_768;
+const LOG_TAIL_BYTES = 8_192;
+
+const DIRECT_PEM_BLOCK = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/gu;
+const DIRECT_PEM_START = /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/gu;
+const DIRECT_PEM_END = /(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [^-]*PRIVATE KEY-----/gu;
+const DIRECT_SECRET_KV =
+	/(^|[\s,;'"([{])([A-Za-z0-9_.-]{0,40}(?:api[_-]?key|access[_-]?key|token|secret|password|passwd|private[_-]?key|credential|authorization)[A-Za-z0-9_.-]{0,24})\s*([:=])\s*(?:Bearer\s+)?[^\s,;'"`]+/giu;
+const DIRECT_BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/giu;
+const DIRECT_RAW_TOKEN =
+	/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+)\b/gu;
+
 type Draft = {
 	id: string;
+	scope: string;
+	createdAt: number;
 	host: HostProfile;
 	root: string;
 	cwd: string;
@@ -14,7 +30,7 @@ type Draft = {
 	resources: string;
 	result: string;
 };
-type RecordEntry = Omit<Draft, "command"> & {
+type RecordEntry = Omit<Draft, "command" | "scope" | "createdAt"> & {
 	started: number;
 	state: DirectReply["state"];
 	exitCode?: number;
@@ -35,8 +51,30 @@ function field(raw: unknown) {
 	if (typeof raw !== "string" || raw.includes("\0") || raw.length > 8192) throw Error("Invalid job field");
 	return raw;
 }
+function lineField(raw: unknown) {
+	const value = field(raw);
+	if (/[\r\n]/u.test(value)) throw Error("Invalid job field");
+	return value;
+}
+function hasParentSegment(path: string) {
+	return path.split("/").includes("..");
+}
 function outside(relative: string) {
 	return relative === ".." || relative.startsWith("../") || posix.isAbsolute(relative);
+}
+function utf8Tail(text: string, maxBytes: number) {
+	const buf = Buffer.from(text, "utf8");
+	return buf.byteLength > maxBytes ? buf.subarray(buf.byteLength - maxBytes).toString("utf8") : text;
+}
+export function redactDirectOutput(text: string, maxBytes: number) {
+	const redacted = text
+		.replaceAll(DIRECT_PEM_BLOCK, "[REDACTED PEM]")
+		.replaceAll(DIRECT_PEM_START, "[REDACTED PEM]")
+		.replaceAll(DIRECT_PEM_END, "[REDACTED PEM]")
+		.replaceAll(DIRECT_SECRET_KV, "$1$2$3[REDACTED]")
+		.replaceAll(DIRECT_BEARER, "Bearer [REDACTED]")
+		.replaceAll(DIRECT_RAW_TOKEN, "[REDACTED]");
+	return utf8Tail(redacted, maxBytes);
 }
 export class DirectJobs {
 	onUpdate?: (job: ReturnType<typeof summary>) => void;
@@ -59,33 +97,75 @@ export class DirectJobs {
 			mode: 0o600,
 			defaultValue: (): RecordEntry[] => [],
 		});
+		void this.restore();
 	}
-	prepare(host: HostProfile, input: Record<string, unknown>) {
-		const root = field(input.root),
-			cwd = field(input.cwd),
+	async restore() {
+		try {
+			const entries = await this.store.readStrict();
+			if (this.closed) return;
+			for (const entry of entries) this.watch(entry);
+		} catch {
+			// Ignore teardown or unreadable store during startup recovery.
+		}
+	}
+	private pruneDrafts(now: number) {
+		for (const [id, draft] of this.drafts) {
+			if (now - draft.createdAt > DRAFT_TTL_MS) this.drafts.delete(id);
+		}
+	}
+	prepare(host: HostProfile, input: Record<string, unknown>, scope = "default") {
+		const root = lineField(input.root),
+			cwd = lineField(input.cwd),
 			command = field(input.command),
-			result = field(input.result);
+			result = lineField(input.result),
+			resources = lineField(input.resources);
 		if (
 			!command.trim() ||
 			!posix.isAbsolute(root) ||
 			!posix.isAbsolute(cwd) ||
+			hasParentSegment(root) ||
+			hasParentSegment(cwd) ||
+			hasParentSegment(result) ||
 			outside(posix.relative(root, cwd)) ||
 			outside(posix.normalize(result))
 		)
 			throw Error("Invalid job path or command");
+		const now = Date.now();
+		this.pruneDrafts(now);
+		if (this.drafts.size >= MAX_DRAFTS) throw Error("Too many pending approvals");
 		const id = "direct-" + randomUUID();
-		const draft = { id, host: { ...host }, root, cwd, command, result, resources: field(input.resources) };
+		const copiedHost: HostProfile = {
+			...host,
+			...(host.jumpHosts ? { jumpHosts: [...host.jumpHosts] } : {}),
+		};
+		const draft: Draft = {
+			id,
+			scope,
+			createdAt: now,
+			host: copiedHost,
+			root,
+			cwd,
+			command,
+			result,
+			resources,
+		};
 		this.drafts.set(id, draft);
-		return { id, host: host.host, root, cwd, command, result, resources: draft.resources };
+		return { id, host: host.host, root, cwd, command, result, resources };
 	}
-	discard(id: string) {
-		this.drafts.delete(id);
+	discard(id: string, scope = "default") {
+		const draft = this.drafts.get(id);
+		if (draft && draft.scope === scope) this.drafts.delete(id);
 	}
-	async approve(id: string) {
+	async approve(id: string, scope = "default") {
 		const draft = this.drafts.get(id);
 		if (!draft) throw Error("Approval expired");
-		this.discard(id);
-		const { command, ...details } = draft;
+		if (Date.now() - draft.createdAt > DRAFT_TTL_MS) {
+			this.drafts.delete(id);
+			throw Error("Approval expired");
+		}
+		if (draft.scope !== scope) throw Error("Approval scope mismatch");
+		this.drafts.delete(id);
+		const { command, scope: _scope, createdAt: _createdAt, ...details } = draft;
 		const entry: RecordEntry = { ...details, state: "running", started: Date.now() };
 		const response = await this.remote(
 			entry.host,
@@ -119,6 +199,7 @@ export class DirectJobs {
 	async action(id: string, op: "status" | "log" | "cancel" | "result") {
 		const entry = await this.get(id);
 		if (op === "cancel" && entry.state !== "running") throw Error("Job already finished");
+		if (op === "result" && !entry.result) throw Error("No result file configured");
 		const reply = await this.remote(entry.host, op, this.payload(entry), this.agentDir);
 		if (!("state" in reply)) throw Error("Host not trusted");
 		if (entry.state === "running" && ["succeeded", "cancelled", "failed"].includes(reply.state)) {
@@ -136,23 +217,36 @@ export class DirectJobs {
 		const text = typeof reply.text === "string" ? reply.text : "";
 		return {
 			job: summary(await this.get(id)),
-			text: op === "log" ? redactDiagnosticText(text.slice(-8192)) : text,
+			text:
+				op === "log"
+					? redactDirectOutput(redactDiagnosticText(utf8Tail(text, LOG_TAIL_BYTES)), LOG_TAIL_BYTES)
+					: op === "result"
+						? redactDirectOutput(text, RESULT_TAIL_BYTES)
+						: "",
 		};
 	}
 	private watch(entry: RecordEntry) {
 		if (this.closed || entry.state !== "running" || this.watching.has(entry.id)) return;
+		const id = entry.id;
 		const timer = setTimeout(async () => {
+			let next: RecordEntry | undefined;
 			try {
-				const { job } = await this.action(entry.id, "status");
-				entry.state = job.state;
+				const current = await this.get(id);
+				if (current.state !== "running") return;
+				const { job } = await this.action(id, "status");
+				if (job.state === "running") next = await this.get(id);
 			} catch {
-				this.onUpdate?.({ ...summary(entry), elapsed: "?" });
+				const current = await this.get(id).catch(() => undefined);
+				if (!this.closed && current?.state === "running") {
+					this.onUpdate?.({ ...summary(current), elapsed: "?" });
+					next = current;
+				}
 			} finally {
-				this.watching.delete(entry.id);
-				this.watch(entry);
+				this.watching.delete(id);
+				if (next) this.watch(next);
 			}
 		}, 3000);
-		this.watching.set(entry.id, timer.unref());
+		this.watching.set(id, timer.unref());
 	}
 	close() {
 		this.closed = true;

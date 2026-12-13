@@ -21,6 +21,8 @@ function mapPermissionDecision(decision: PermissionDecision): PermissionAnswer {
 	throw new NshHostError("INVALID_ARGS", "Invalid permission decision");
 }
 
+const DIRECT_UI_SCOPE = "ops-ui";
+
 function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHandler> {
 	const profile = async (id: unknown) => {
 		const host = await ctx.backend.compute?.getHost(String(id));
@@ -30,10 +32,12 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 	return {
 		"ops.prepareDirect": async (id, input) => {
 			if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Invalid input");
-			return jobs.prepare(await profile(id), input as Record<string, unknown>);
+			return jobs.prepare(await profile(id), input as Record<string, unknown>, DIRECT_UI_SCOPE);
 		},
 		"ops.reviewDirect": async (id, approve) =>
-			approve === true ? jobs.approve(String(id)) : jobs.discard(String(id)),
+			approve === true
+				? jobs.approve(String(id), DIRECT_UI_SCOPE)
+				: jobs.discard(String(id), DIRECT_UI_SCOPE),
 		"ops.getJobResult": async (id) => (await jobs.action(String(id), "result")).text,
 		"ops.testHost": async (rawId, accepted) => {
 			const id = String(rawId ?? "");

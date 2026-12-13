@@ -115,12 +115,15 @@ export function isSafeSshToken(value: string, allowAt = false): boolean {
 
 /** Append validated `-p`, `-l`, `-i`, `-J` flags from a `HostProfile` onto an OpenSSH argument vector. */
 export function strictSshOptions(droneKnownHosts: string): string[] {
+	if (!droneKnownHosts || hasControlChar(droneKnownHosts) || droneKnownHosts.includes('"'))
+		throw new Error("Invalid known_hosts path");
 	return [
 		"StrictHostKeyChecking=yes",
 		"UpdateHostKeys=no",
 		"GlobalKnownHostsFile=none",
 		"KnownHostsCommand=none",
 		"VerifyHostKeyDNS=no",
+		"ControlMaster=no",
 		"ControlPath=none",
 		`UserKnownHostsFile=${JSON.stringify(droneKnownHosts)}`,
 	].flatMap((option) => ["-o", option]);
@@ -253,8 +256,9 @@ function hashedHostMatches(token: string, host: string): boolean {
 }
 
 function knownHostMatches(token: string, host: string, port: number): boolean {
-	if (token.startsWith("|1|")) return hashedHostMatches(token, host);
-	return globMatches(token, host) || token === `[${host}]:${port}` || (port === 22 && token === host);
+	const target = port === 22 ? host : `[${host}]:${port}`;
+	if (token.startsWith("|1|")) return hashedHostMatches(token, target);
+	return token === target || globMatches(token, target);
 }
 
 export class HostKeyPolicy {
@@ -268,9 +272,11 @@ export class HostKeyPolicy {
 	}
 
 	async pinned(host: HostProfile) {
-		const marker = (host.port ?? 22) === 22 ? host.host : `[${host.host}]:${host.port}`;
+		const port = host.port ?? 22;
 		const records = await readKnownHosts(this.dronePath);
-		return records.some((record) => !record.marker && record.hosts.includes(marker));
+		return records.some(
+			(record) => !record.marker && record.hosts.some((token) => knownHostMatches(token, host.host, port)),
+		);
 	}
 
 	async verify(host: HostProfile, key: Buffer): Promise<boolean> {
@@ -285,10 +291,9 @@ export class HostKeyPolicy {
 		if (host.hostKeyFingerprint && host.hostKeyFingerprint !== actual)
 			throw new ComputeTransportError("host-key-changed", `Host key fingerprint changed for ${host.alias}`);
 		const port = host.port ?? 22;
-		const names = [host.host, host.alias];
 		const records = await readKnownHosts(this.dronePath);
 		const matches = records.filter((record) =>
-			record.hosts.some((token) => names.some((name) => knownHostMatches(token, name, port))),
+			record.hosts.some((token) => knownHostMatches(token, host.host, port)),
 		);
 		if (matches.some((record) => record.marker === "@revoked" && record.key === encoded))
 			throw new ComputeTransportError("host-key-revoked", `Host key is revoked for ${host.alias}`);

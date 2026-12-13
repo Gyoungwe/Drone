@@ -18,6 +18,7 @@ import {
 	DEFAULT_MAX_UPLOAD_BYTES,
 	DEFAULT_TIMEOUT_MS,
 	type DefaultComputeExecutorOptions,
+	expandHome,
 	readUpload,
 	safeRemoteAbsolutePath,
 	shellQuote,
@@ -25,7 +26,13 @@ import {
 	withTimeout,
 	writable,
 } from "./runner-helpers";
-import { appendOpenSshHostArgs, HostKeyPolicy, sshLines, strictSshOptions } from "./ssh-host-config";
+import {
+	appendOpenSshHostArgs,
+	HostKeyPolicy,
+	isSafeSshToken,
+	sshLines,
+	strictSshOptions,
+} from "./ssh-host-config";
 
 function processShell(child: ChildProcessWithoutNullStreams): ShellChannel {
 	return {
@@ -189,12 +196,16 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 	}
 
 	private sshArgs(): string[] {
+		if (!isSafeSshToken(this.host.host)) throw new Error(`Invalid SSH host: ${this.host.alias}`);
+		if (this.host.username !== undefined && !isSafeSshToken(this.host.username))
+			throw new Error(`Invalid SSH username for ${this.host.alias}`);
 		const userHost = `${this.host.username ? `${this.host.username}@` : ""}${this.host.host}`;
-		const droneKnownHosts =
-			this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts");
+		const droneKnownHosts = expandHome(
+			this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts"),
+		);
 		const args = [...strictSshOptions(droneKnownHosts), "-o", "BatchMode=yes", "-o", "ForwardAgent=no"];
 		appendOpenSshHostArgs(args, this.host);
-		args.push(userHost);
+		args.push("--", userHost);
 		return args;
 	}
 
@@ -218,8 +229,18 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 
 	private async ensureHostKey(): Promise<void> {
 		if (this.checkedHostKey) return;
+		if (!isSafeSshToken(this.host.host)) throw new Error(`Invalid SSH host: ${this.host.alias}`);
 		if (!this.host.hostKeyFingerprint && (await this.policy.pinned(this.host))) return;
-		const args = ["-p", String(this.host.port ?? 22), "-T", "5", "-t", "ed25519,ecdsa,rsa", this.host.host];
+		const args = [
+			"-p",
+			String(this.host.port ?? 22),
+			"-T",
+			"5",
+			"-t",
+			"ed25519,ecdsa,rsa",
+			"--",
+			this.host.host,
+		];
 		const scan = spawn("ssh-keyscan", args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
 		const output = captureOutput(scan.stdout, scan.stderr);
 		const code = await withTimeout(
