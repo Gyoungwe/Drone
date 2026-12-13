@@ -111,11 +111,25 @@ it("fails closed when persisted vault registry is tampered to a protected root o
 
 	// Tamper to symlink
 	const symVault = join(root, "sym-vault");
-	await symlink(realTarget, symVault);
+	await symlink(realTarget, symVault, process.platform === "win32" ? "junction" : undefined);
 	await writeFile(statePath, JSON.stringify([{ id: symVault, name: "Sym", path: symVault, active: true }]));
 	await expect(invoke(handlers, "knowledge.listVaults")).rejects.toMatchObject({ code: "INVALID_PATH" });
 
 	// Tamper to private agentDir
 	await writeFile(statePath, JSON.stringify([{ id: agentDir, name: "Agent", path: agentDir, active: true }]));
 	await expect(invoke(handlers, "knowledge.listVaults")).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+
+	// Tamper to relative path or regular file masquerading as vault directory
+	const fakeFile = join(root, "not-a-dir.txt");
+	await writeFile(fakeFile, "hello");
+	for (const badPath of ["relative/vault", "../escape", fakeFile]) {
+		await writeFile(statePath, JSON.stringify([{ id: "x", name: "Bad", path: badPath, active: true }]));
+		await expect(invoke(handlers, "knowledge.listVaults")).rejects.toMatchObject({ code: "INVALID_PATH" });
+	}
+
+	// Tamper to non-object entry or non-array registry root
+	for (const badPayload of ["[null]", "null", "{}", '{"length":1}']) {
+		await writeFile(statePath, badPayload);
+		await expect(invoke(handlers, "knowledge.listVaults")).rejects.toMatchObject({ code: "INVALID_PATH" });
+	}
 });

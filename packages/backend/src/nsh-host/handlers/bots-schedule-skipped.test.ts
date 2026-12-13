@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { BotDetail, DispatchEvent } from "@drone/shared";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { BotServicePort } from "../../services/bots";
-import type { NshHostContext, ScheduleEntry } from "../types";
+import type { BotSquadronMember, NshHostContext, ScheduleEntry } from "../types";
 import { createBotOps } from "./bots";
 
 const ANALYSIS_BOT: BotDetail = {
@@ -86,4 +86,13 @@ it("maps skipped dispatch events to lastOutcome='skipped' with reason instead of
 	const after = (await listFn()) as ScheduleEntry[];
 	expect(after[0]?.lastOutcome).toBe("skipped");
 	expect(after[0]?.lastError).toBe(reason);
+
+	const listBotsFn = handlers["ops.listBots"];
+	if (!listBotsFn) throw new Error("Missing ops.listBots handler");
+	const members = (await listBotsFn()) as BotSquadronMember[];
+	expect(members[0]?.recentRuns?.[0]).toMatchObject({
+		status: "skipped",
+		summary: reason,
+	});
+	expect(members[0]?.recentRuns?.[0]?.finishedAt).toBeTruthy();
 });

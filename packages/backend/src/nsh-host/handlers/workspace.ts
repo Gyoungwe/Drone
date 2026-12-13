@@ -1,17 +1,16 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { dailyWorkspaceDir } from "../../memory/placement";
-import { createProjectRoster } from "../../project/project-roster";
+import { canonical as canonicalPath, PROJECT_ROSTER_FILE } from "../../project/project-roster";
 import { protectedRootReason } from "../../project/project-space";
-import { privateState } from "../state";
+import { droneDir } from "../../storage/drone-dir";
 import {
 	type FileDiffPreview,
 	type NshHostContext,
 	NshHostError,
-	type ProjectSpace,
 	type RpcHandler,
 	type WorkspaceEntry,
 } from "../types";
@@ -101,64 +100,132 @@ export async function workspacePath(ctx: NshHostContext, path: string, recursive
 	return publicPath(ctx, await assertPathWithinRoots(path, ctx.workspaceRoots), recursive);
 }
 
-const POSIX_SYSTEM_ROOTS = new Set([
+const PROTECTED_SYSTEM_ROOTS = new Set([
 	"/",
 	"/etc",
 	"/usr",
 	"/bin",
 	"/sbin",
 	"/var",
+	"/tmp",
+	"/opt",
+	"/dev",
+	"/proc",
+	"/sys",
+	"/boot",
+	"/lib",
+	"/root",
+	"/home",
+	"/private",
 	"/private/etc",
 	"/private/var",
-	"/System",
-	"/Library",
+	"/private/tmp",
+	"/system",
+	"/library",
+	"/applications",
+	"/users",
+	"/volumes",
 ]);
 
-function isProtectedProjectRoot(root: string): boolean {
+function foldPath(p: string): string {
+	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+}
+
+export function isProtectedRoot(root: string): boolean {
+	const normRoot = resolve(root);
 	const home = realpathSync.native(homedir());
-	const daily = dailyWorkspaceDir(home);
+	const rawDaily = dailyWorkspaceDir(home);
+	const canonDaily = canonicalPath(rawDaily);
 	const tmp = realpathSync.native(tmpdir());
-	const fold = (p: string) =>
-		process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
-	const fRoot = fold(root);
-	const fDaily = fold(daily);
-	return Boolean(
-		protectedRootReason(root, home, daily) ||
-			POSIX_SYSTEM_ROOTS.has(root) ||
-			fRoot === fold(tmp) ||
-			fRoot === fDaily ||
-			fRoot.startsWith(`${fDaily}${sep}`),
-	);
+	const fRoot = foldPath(normRoot);
+	const fHome = foldPath(home);
+	const fRootPrefix = fRoot.endsWith(sep) ? fRoot : `${fRoot}${sep}`;
+	if (fRoot === fHome || fHome.startsWith(fRootPrefix)) return true;
+	if (normRoot === parse(normRoot).root || PROTECTED_SYSTEM_ROOTS.has(fRoot)) return true;
+	if (process.platform === "win32") {
+		const winRoot = process.env.SystemRoot?.trim();
+		if (winRoot && fRoot === foldPath(resolve(winRoot))) return true;
+	}
+	if (fRoot === foldPath(tmp)) return true;
+	for (const d of [rawDaily, canonDaily]) {
+		const fDaily = foldPath(d);
+		if (fRoot === fDaily || fRoot.startsWith(`${fDaily}${sep}`)) return true;
+	}
+	return Boolean(protectedRootReason(normRoot, home, canonDaily));
+}
+
+const MAX_PROJECT_INDEX_BYTES = 1024 * 1024;
+
+function isPlainDir(dir: string): boolean {
+	const info = lstatSync(dir, { throwIfNoEntry: false });
+	return Boolean(info && !info.isSymbolicLink() && info.isDirectory());
+}
+
+async function readBoundedPlainJson(filePath: string): Promise<unknown> {
+	const info = lstatSync(filePath, { throwIfNoEntry: false });
+	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > MAX_PROJECT_INDEX_BYTES) return null;
+	try {
+		return JSON.parse(await readFile(filePath, "utf8")) as unknown;
+	} catch {
+		return null;
+	}
+}
+
+async function readRawRosterProjects(agentDir: string): Promise<string[]> {
+	const dir = droneDir(agentDir);
+	if (!isPlainDir(dir)) return [];
+	const parsed = (await readBoundedPlainJson(join(dir, PROJECT_ROSTER_FILE))) as {
+		v?: unknown;
+		projects?: unknown;
+	} | null;
+	if (parsed?.v !== 1 || !Array.isArray(parsed.projects)) return [];
+	return parsed.projects.filter((p): p is string => typeof p === "string");
+}
+
+async function readRawSavedProjects(agentDir: string): Promise<unknown[]> {
+	const dir = droneDir(agentDir);
+	const nshDir = join(dir, "nsh");
+	if (!isPlainDir(dir) || !isPlainDir(nshDir)) return [];
+	const parsed = await readBoundedPlainJson(join(nshDir, "projects.json"));
+	return Array.isArray(parsed) ? parsed : [];
 }
 
 async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string[]> {
 	const trust = ctx.backend.projectTrust;
 	if (!trust) return [];
-	const roster = createProjectRoster({ agentDir: ctx.agentDir, listSessionCwds: async () => [] });
-	const [rosterState, savedRows] = await Promise.all([
-		roster.list().catch(() => ({ projects: [] as string[] })),
-		privateState<ProjectSpace[]>(ctx, "projects", () => [])
-			.read()
-			.catch(() => [] as ProjectSpace[]),
+	const [rosterPaths, savedRows] = await Promise.all([
+		readRawRosterProjects(ctx.agentDir),
+		readRawSavedProjects(ctx.agentDir),
 	]);
-	const candidates = new Set<string>([
-		...rosterState.projects,
-		...savedRows.filter((r) => !r.archived).map((r) => r.cwd),
-	]);
+	const archivedCwds = new Set<string>();
+	const activeSavedCwds: string[] = [];
+	for (const row of savedRows) {
+		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+		const rec = row as { cwd?: unknown; archived?: unknown };
+		if (typeof rec.cwd !== "string") continue;
+		if (rec.archived) {
+			archivedCwds.add(foldPath(rec.cwd));
+			const canon = canonicalPath(rec.cwd);
+			if (canon) archivedCwds.add(foldPath(canon));
+		} else {
+			activeSavedCwds.push(rec.cwd);
+		}
+	}
+	const candidates = new Set<string>([...rosterPaths, ...activeSavedCwds]);
 	const allowed: string[] = [];
 	for (const raw of candidates) {
 		if (typeof raw !== "string" || !raw.trim() || raw.includes("\0") || !isAbsolute(raw)) continue;
 		const info = lstatSync(raw, { throwIfNoEntry: false });
 		if (!info || info.isSymbolicLink() || !info.isDirectory()) continue;
-		let canonical: string;
+		let real: string;
 		try {
-			canonical = realpathSync(raw);
+			real = realpathSync(raw);
 		} catch {
 			continue;
 		}
-		if (canonical !== raw || isProtectedProjectRoot(canonical)) continue;
-		if (!trust.read(canonical).trusted) continue;
-		const safe = await publicPath(ctx, canonical, true).catch(() => "");
+		if (real !== raw || archivedCwds.has(foldPath(real)) || isProtectedRoot(real)) continue;
+		if (!trust.read(real).trusted) continue;
+		const safe = await publicPath(ctx, real, true).catch(() => "");
 		if (safe) allowed.push(safe);
 	}
 	return allowed;

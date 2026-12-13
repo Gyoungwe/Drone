@@ -25,26 +25,25 @@ function makeTrust(
 	} as unknown as NonNullable<NshHostContext["backend"]["projectTrust"]>;
 }
 
+async function makeTempDir(prefix: string): Promise<string> {
+	const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+	onTestFinished(() => rm(dir, { recursive: true, force: true }));
+	return dir;
+}
+
 it("allows read-only workspace.listFiles/readFile on persisted trusted project after restart without mutating workspaceRoots (P2-6)", async () => {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "ws-reload-")));
-	const otherDir = await realpath(await mkdtemp(join(tmpdir(), "ws-other-")));
-	const projectDir = await realpath(await mkdtemp(join(tmpdir(), "ws-proj-")));
-	onTestFinished(async () => {
-		await Promise.all([
-			rm(root, { recursive: true, force: true }),
-			rm(otherDir, { recursive: true, force: true }),
-			rm(projectDir, { recursive: true, force: true }),
-		]);
-	});
+	const [root, otherDir, projectDir] = await Promise.all([
+		makeTempDir("ws-reload-"),
+		makeTempDir("ws-other-"),
+		makeTempDir("ws-proj-"),
+	]);
 	const agentDir = join(root, "agent");
 	await mkdir(agentDir, { recursive: true });
 	await writeFile(join(projectDir, "expression.csv"), "gene,log2fc\nPGC1A,2.47\n");
 
-	// Persist project in roster as if registered before restart.
 	const roster = createProjectRoster({ agentDir, listSessionCwds: async () => [] });
 	await roster.add(projectDir);
 
-	// Fresh restarted context: workspaceRoots only contains otherDir, NOT projectDir.
 	const ctx: NshHostContext = {
 		backend: { projectTrust: makeTrust(new Set([projectDir])) },
 		agentDir,
@@ -61,71 +60,48 @@ it("allows read-only workspace.listFiles/readFile on persisted trusted project a
 	const csv = await invoke(handlers, "workspace.readFile", join(projectDir, "expression.csv"));
 	expect(csv).toBe("gene,log2fc\nPGC1A,2.47\n");
 
-	// Write access remains strictly confined to ctx.workspaceRoots.
 	await expect(
 		invoke(handlers, "workspace.writeFile", join(projectDir, "new.txt"), "blocked"),
 	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+	await expect(
+		invoke(handlers, "workspace.diff", join(projectDir, "expression.csv"), "edited"),
+	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
 });
 
-it("blocks untrusted, unpersisted, protected, and symlink-escaping paths fail-closed (P2-6)", async () => {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "ws-guard-")));
-	const otherDir = await realpath(await mkdtemp(join(tmpdir(), "ws-other-g-")));
-	const trustedProj = await realpath(await mkdtemp(join(tmpdir(), "ws-trusted-g-")));
-	const untrustedProj = await realpath(await mkdtemp(join(tmpdir(), "ws-untrusted-g-")));
-	const unpersistedDir = await realpath(await mkdtemp(join(tmpdir(), "ws-unpersisted-g-")));
-	const outsideDir = await realpath(await mkdtemp(join(tmpdir(), "ws-outside-g-")));
-	onTestFinished(async () => {
-		await Promise.all([
-			rm(root, { recursive: true, force: true }),
-			rm(otherDir, { recursive: true, force: true }),
-			rm(trustedProj, { recursive: true, force: true }),
-			rm(untrustedProj, { recursive: true, force: true }),
-			rm(unpersistedDir, { recursive: true, force: true }),
-			rm(outsideDir, { recursive: true, force: true }),
-		]);
-	});
+it("blocks untrusted, unpersisted, archived, and protected roots fail-closed (P2-6)", async () => {
+	const [root, otherDir, untrustedProj, unpersistedDir, archivedProj] = await Promise.all([
+		makeTempDir("ws-guard-"),
+		makeTempDir("ws-other-g-"),
+		makeTempDir("ws-untrusted-g-"),
+		makeTempDir("ws-unpersisted-g-"),
+		makeTempDir("ws-archived-g-"),
+	]);
 	const agentDir = join(root, "agent");
-	await mkdir(agentDir, { recursive: true });
-	await writeFile(join(outsideDir, "secret.txt"), "top-secret");
-	await symlink(outsideDir, join(trustedProj, "escape-link"));
-
-	const homeReal = await realpath(homedir());
-	const tmpReal = await realpath(tmpdir());
-	const swappedProj = join(root, "swapped-proj");
-	await mkdir(swappedProj, { recursive: true });
+	await mkdir(join(agentDir, "drone", "nsh"), { recursive: true });
+	await writeFile(join(archivedProj, "old.csv"), "a,b\n1,2\n");
+	const [homeReal, tmpReal] = await Promise.all([realpath(homedir()), realpath(tmpdir())]);
 
 	const roster = createProjectRoster({ agentDir, listSessionCwds: async () => [] });
-	for (const p of [trustedProj, untrustedProj, homeReal, tmpReal, swappedProj]) {
-		await roster.add(p);
-	}
-	// Simulate post-persist TOCTOU symlink swap of a trusted project root to outsideDir.
-	await rm(swappedProj, { recursive: true, force: true });
-	await symlink(outsideDir, swappedProj);
+	for (const p of [untrustedProj, homeReal, tmpReal, archivedProj]) await roster.add(p);
+	await writeFile(
+		join(agentDir, "drone", "nsh", "projects.json"),
+		JSON.stringify([{ id: "arch-1", name: "Archived", cwd: archivedProj, archived: true, trusted: true }]),
+	);
 
-	const ctx: NshHostContext = {
-		backend: {
-			projectTrust: makeTrust(new Set([trustedProj, unpersistedDir, homeReal, tmpReal, swappedProj])),
-		},
+	const handlers = createWorkspaceHandlers({
+		backend: { projectTrust: makeTrust(new Set([unpersistedDir, homeReal, tmpReal, archivedProj])) },
 		agentDir,
 		defaultCwd: otherDir,
 		workspaceRoots: new Set([otherDir]),
 		emitEvent: () => undefined,
-	};
-	const handlers = createWorkspaceHandlers(ctx);
+	});
 
-	// Untrusted persisted project
-	await expect(invoke(handlers, "workspace.listFiles", untrustedProj)).rejects.toMatchObject({
-		code: "PATH_OUTSIDE_WORKSPACE",
-	});
-	// Unpersisted directory (even if trusted)
-	await expect(invoke(handlers, "workspace.listFiles", unpersistedDir)).rejects.toMatchObject({
-		code: "PATH_OUTSIDE_WORKSPACE",
-	});
-	// Protected roots (home, tmpdir, /etc)
-	await expect(invoke(handlers, "workspace.listFiles", homeReal)).rejects.toMatchObject({
-		code: "PATH_OUTSIDE_WORKSPACE",
-	});
-	await expect(invoke(handlers, "workspace.listFiles", tmpReal)).rejects.toMatchObject({
+	for (const dir of [untrustedProj, archivedProj, unpersistedDir, homeReal, tmpReal]) {
+		await expect(invoke(handlers, "workspace.listFiles", dir)).rejects.toMatchObject({
+			code: "PATH_OUTSIDE_WORKSPACE",
+		});
+	}
+	await expect(invoke(handlers, "workspace.readFile", join(archivedProj, "old.csv"))).rejects.toMatchObject({
 		code: "PATH_OUTSIDE_WORKSPACE",
 	});
 	if (process.platform !== "win32") {
@@ -133,14 +109,103 @@ it("blocks untrusted, unpersisted, protected, and symlink-escaping paths fail-cl
 			code: "PATH_OUTSIDE_WORKSPACE",
 		});
 	}
-	// Symlink-swapped persisted root & symlink escape inside trusted project
+});
+
+it("blocks symlink-swapped persisted roots even with implicit target trust and internal symlink escapes (P2-6)", async () => {
+	const [root, otherDir, trustedProj, outsideDir] = await Promise.all([
+		makeTempDir("ws-sym-"),
+		makeTempDir("ws-other-s-"),
+		makeTempDir("ws-trusted-s-"),
+		makeTempDir("ws-outside-s-"),
+	]);
+	const agentDir = join(root, "agent");
+	const swappedProj = join(root, "swapped-proj");
+	await Promise.all([mkdir(agentDir, { recursive: true }), mkdir(swappedProj, { recursive: true })]);
+	await writeFile(join(outsideDir, "secret.txt"), "top-secret");
+	const dirLinkType = process.platform === "win32" ? "junction" : undefined;
+	await symlink(outsideDir, join(trustedProj, "escape-link"), dirLinkType);
+
+	const roster = createProjectRoster({ agentDir, listSessionCwds: async () => [] });
+	for (const p of [trustedProj, swappedProj]) await roster.add(p);
+	await rm(swappedProj, { recursive: true, force: true });
+	await symlink(outsideDir, swappedProj, dirLinkType);
+
+	// outsideDir is also trusted here (matching real readProjectTrust implicit fallback when a dir has no .pi/).
+	const handlers = createWorkspaceHandlers({
+		backend: { projectTrust: makeTrust(new Set([trustedProj, swappedProj, outsideDir])) },
+		agentDir,
+		defaultCwd: otherDir,
+		workspaceRoots: new Set([otherDir]),
+		emitEvent: () => undefined,
+	});
+
 	await expect(invoke(handlers, "workspace.listFiles", swappedProj)).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
+	await expect(invoke(handlers, "workspace.readFile", join(outsideDir, "secret.txt"))).rejects.toMatchObject({
 		code: "PATH_OUTSIDE_WORKSPACE",
 	});
 	await expect(invoke(handlers, "workspace.listFiles", trustedProj, "escape-link")).rejects.toMatchObject({
 		code: "PATH_OUTSIDE_WORKSPACE",
 	});
+	await expect(invoke(handlers, "workspace.listFiles", trustedProj, join("..", ".."))).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
+	await expect(
+		invoke(handlers, "workspace.readFile", join(trustedProj, "..", "..", "secret.txt")),
+	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
 	await expect(
 		invoke(handlers, "workspace.readFile", join(trustedProj, "escape-link", "secret.txt")),
 	).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+});
+
+it("fails closed when drone-projects.json or projects.json is non-array, malformed, oversized, or symlinked (P2-6)", async () => {
+	const [root, otherDir, projDir] = await Promise.all([
+		makeTempDir("ws-tamper-"),
+		makeTempDir("ws-other-t-"),
+		makeTempDir("ws-proj-t-"),
+	]);
+	const agentDir = join(root, "agent");
+	const droneSub = join(agentDir, "drone");
+	const nshSub = join(droneSub, "nsh");
+	await mkdir(nshSub, { recursive: true });
+	await writeFile(join(projDir, "data.txt"), "ok");
+
+	const handlers = createWorkspaceHandlers({
+		backend: { projectTrust: makeTrust(new Set([projDir])) },
+		agentDir,
+		defaultCwd: otherDir,
+		workspaceRoots: new Set([otherDir]),
+		emitEvent: () => undefined,
+	});
+
+	const projectsJson = join(nshSub, "projects.json");
+	const rosterJson = join(droneSub, "drone-projects.json");
+
+	// Non-array projects.json (object / null) must fail closed with PATH_OUTSIDE_WORKSPACE, never TypeError.
+	for (const bad of ["{}", "null", "123", "{not-json", " ".repeat(1024 * 1024 + 16)]) {
+		await writeFile(projectsJson, bad);
+		await expect(invoke(handlers, "workspace.listFiles", projDir)).rejects.toMatchObject({
+			code: "PATH_OUTSIDE_WORKSPACE",
+		});
+	}
+	await rm(projectsJson, { force: true });
+
+	// Malformed, non-array, or oversized drone-projects.json must fail closed.
+	for (const bad of ["{}", '{"v":1,"projects":"bad"}', "{not-json", " ".repeat(1024 * 1024 + 16)]) {
+		await writeFile(rosterJson, bad);
+		await expect(invoke(handlers, "workspace.listFiles", projDir)).rejects.toMatchObject({
+			code: "PATH_OUTSIDE_WORKSPACE",
+		});
+	}
+
+	// Symlinked `<agentDir>/drone` directory must not be followed to load drone-projects.json.
+	const fakeDrone = join(root, "fake-drone");
+	await mkdir(fakeDrone, { recursive: true });
+	await writeFile(join(fakeDrone, "drone-projects.json"), JSON.stringify({ v: 1, projects: [projDir] }));
+	await rm(droneSub, { recursive: true, force: true });
+	await symlink(fakeDrone, droneSub, process.platform === "win32" ? "junction" : undefined);
+	await expect(invoke(handlers, "workspace.listFiles", projDir)).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
 });

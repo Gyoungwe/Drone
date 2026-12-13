@@ -129,7 +129,7 @@ export interface BotRunRecord {
 	readonly id: string;
 	readonly title: string;
 	readonly taskTitle?: string;
-	readonly status: "running" | "done" | "failed" | "queued";
+	readonly status: "running" | "done" | "failed" | "queued" | "skipped";
 	readonly startedAt?: string;
 	readonly finishedAt?: string;
 	readonly durationMs?: number;

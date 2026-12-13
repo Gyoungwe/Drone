@@ -66,8 +66,11 @@ function vaultAccess(ctx: NshHostContext) {
 	);
 	async function listVaults(savedOnly = false) {
 		const rows = await vaults.read();
+		if (!Array.isArray(rows)) throw new NshHostError("INVALID_PATH", "Invalid persisted vault registry");
 		if (rows.length) {
 			for (const row of rows) {
+				if (!row || typeof row !== "object" || Array.isArray(row))
+					throw new NshHostError("INVALID_PATH", "Invalid persisted vault entry");
 				await validatePersistedVaultRoot(ctx, row.path);
 			}
 			const current = rows.find((row) => row.active);

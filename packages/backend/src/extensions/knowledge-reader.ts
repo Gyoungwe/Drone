@@ -1,4 +1,13 @@
-import { lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import {
+	closeSync,
+	constants as fsConstants,
+	fstatSync,
+	lstatSync,
+	openSync,
+	readSync,
+	realpathSync,
+	unlinkSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { KnowledgeAction, KnowledgeReadQuery } from "@drone/shared";
 import { canonical } from "../project/project-roster";
@@ -51,6 +60,18 @@ function extractVaultRoot(binding: unknown): string | null {
 
 const RESERVED_LEASE_RE = /Knowledge writer is already reserved:\s*(.+?\.lock)(?=\.\s|\s|$)/u;
 const MAX_LEASE_BYTES = 64 * 1024;
+const MAX_POSIX_PID = 0x7fff_ffff;
+const MAX_STALE_LEASE_RETRIES = 4;
+
+function parsePositivePid(raw: unknown): number | null {
+	if (typeof raw === "number")
+		return Number.isSafeInteger(raw) && raw > 0 && raw <= MAX_POSIX_PID ? raw : null;
+	if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+		const n = Number(raw.trim());
+		return Number.isSafeInteger(n) && n > 0 && n <= MAX_POSIX_PID ? n : null;
+	}
+	return null;
+}
 
 function extractLeasePid(raw: string): number | null {
 	const trimmed = raw.trim();
@@ -58,24 +79,31 @@ function extractLeasePid(raw: string): number | null {
 	try {
 		const parsed = JSON.parse(trimmed) as unknown;
 		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			const pid = (parsed as { pid?: unknown }).pid;
-			if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0) return pid;
-			if (typeof pid === "string" && /^\d+$/.test(pid.trim())) {
-				const n = Number(pid.trim());
-				return Number.isSafeInteger(n) && n > 0 ? n : null;
-			}
+			const pid = parsePositivePid((parsed as { pid?: unknown }).pid);
+			if (pid !== null) return pid;
 		}
 	} catch {
 		// Fall through to plain-text PID parsing.
 	}
-	const match = /\bpid\b\s*[:=]\s*(\d+)/iu.exec(trimmed) ?? /^(\d+)$/u.exec(trimmed);
-	if (!match?.[1]) return null;
-	const n = Number(match[1]);
-	return Number.isSafeInteger(n) && n > 0 ? n : null;
+	const lines = trimmed
+		.split(/\r?\n/u)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	// pi-knowledge native lock file format: "<uuid>\n<pid>\n"
+	if (lines.length === 2) {
+		const secondLinePid = parsePositivePid(lines[1]);
+		if (secondLinePid !== null) return secondLinePid;
+	}
+	if (lines.length === 1) {
+		const singlePid = parsePositivePid(lines[0]);
+		if (singlePid !== null) return singlePid;
+	}
+	const match = /\bpid\b\s*[:=]\s*(\d+)/iu.exec(trimmed);
+	return match?.[1] ? parsePositivePid(match[1]) : null;
 }
 
 function isProcessDead(pid: number): boolean {
-	if (pid === process.pid) return false;
+	if (pid === process.pid || pid <= 0 || pid > MAX_POSIX_PID) return false;
 	try {
 		process.kill(pid, 0);
 		return false;
@@ -84,24 +112,84 @@ function isProcessDead(pid: number): boolean {
 	}
 }
 
-function tryReclaimStaleLease(error: unknown, agentDir: string): boolean {
+function readLeaseNoFollow(safeLockPath: string): { content: string; dev: number; ino: number } | null {
+	let fd: number | undefined;
+	try {
+		fd = openSync(
+			safeLockPath,
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0),
+		);
+		const info = fstatSync(fd);
+		if (!info.isFile() || info.size <= 0 || info.size > MAX_LEASE_BYTES) return null;
+		const buf = Buffer.allocUnsafe(info.size);
+		let offset = 0;
+		while (offset < info.size) {
+			const n = readSync(fd, buf, offset, info.size - offset, null);
+			if (n <= 0) break;
+			offset += n;
+		}
+		return { content: buf.subarray(0, offset).toString("utf8"), dev: info.dev, ino: info.ino };
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+function tryReclaimStaleLease(error: unknown, agentDir: string, reclaimed: Set<string>): boolean {
 	const message = error instanceof Error ? error.message : String(error ?? "");
 	const lockPath = RESERVED_LEASE_RE.exec(message)?.[1]?.trim();
-	if (!lockPath || !isAbsolute(lockPath) || !basename(lockPath).endsWith(".lock")) return false;
-	const expectedDir = join(canonical(agentDir), "pi-knowledge", "leases");
+	if (!lockPath || lockPath.includes("\0") || !isAbsolute(lockPath)) return false;
+	const leaf = basename(lockPath);
+	if (!leaf.endsWith(".lock") || leaf === ".lock" || leaf.includes("/") || leaf.includes("\\")) return false;
+	const knowledgeDir = join(canonical(agentDir), "pi-knowledge");
+	const expectedDir = join(knowledgeDir, "leases");
+	const knowledgeInfo = lstatSync(knowledgeDir, { throwIfNoEntry: false });
+	if (!knowledgeInfo || knowledgeInfo.isSymbolicLink() || !knowledgeInfo.isDirectory()) return false;
 	const dirInfo = lstatSync(expectedDir, { throwIfNoEntry: false });
 	if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return false;
-	const lockInfo = lstatSync(lockPath, { throwIfNoEntry: false });
-	if (!lockInfo || lockInfo.isSymbolicLink() || !lockInfo.isFile() || lockInfo.size > MAX_LEASE_BYTES)
+	let realExpectedDir: string;
+	let realParentDir: string;
+	try {
+		realExpectedDir = realpathSync(expectedDir);
+		realParentDir = realpathSync(dirname(lockPath));
+	} catch {
+		return false;
+	}
+	if (realExpectedDir !== expectedDir || realParentDir !== realExpectedDir) return false;
+	const safeLockPath = join(realExpectedDir, leaf);
+	if (reclaimed.has(safeLockPath)) return false;
+	const initialInfo = lstatSync(safeLockPath, { throwIfNoEntry: false });
+	if (!initialInfo) {
+		reclaimed.add(safeLockPath);
+		return true;
+	}
+	if (initialInfo.isSymbolicLink() || !initialInfo.isFile() || initialInfo.size > MAX_LEASE_BYTES)
 		return false;
 	try {
-		if (realpathSync(dirname(lockPath)) !== realpathSync(expectedDir)) return false;
-		const pid = extractLeasePid(readFileSync(lockPath, "utf8"));
+		const lease = readLeaseNoFollow(safeLockPath);
+		if (!lease) return false;
+		const pid = extractLeasePid(lease.content);
 		if (pid === null || !isProcessDead(pid)) return false;
-		unlinkSync(lockPath);
+		const currentInfo = lstatSync(safeLockPath, { throwIfNoEntry: false });
+		if (!currentInfo) {
+			reclaimed.add(safeLockPath);
+			return true;
+		}
+		if (
+			currentInfo.isSymbolicLink() ||
+			!currentInfo.isFile() ||
+			currentInfo.dev !== lease.dev ||
+			currentInfo.ino !== lease.ino
+		)
+			return false;
+		unlinkSync(safeLockPath);
+		reclaimed.add(safeLockPath);
 		return true;
 	} catch (err) {
-		return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+		if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+			reclaimed.add(safeLockPath);
+			return true;
+		}
+		return false;
 	}
 }
 
@@ -120,8 +208,7 @@ export class KnowledgeReader {
 			throw new Error("Knowledge reads need an absolute project path");
 		const rawCwd = cwd ?? (TIDY_READ_QUERIES.has(query) ? this.options.agentDir() : undefined);
 		const effectiveCwd = rawCwd ? canonical(rawCwd) : undefined;
-		return this.withStaleLeaseRecovery(async () => {
-			const host = await this.start();
+		return this.withStaleLeaseRecovery(async (host) => {
 			const answer = (await host.request(READ_TOPIC, {
 				v: 1,
 				query,
@@ -144,8 +231,7 @@ export class KnowledgeReader {
 		if (action === "initSkeleton") {
 			return this.runInitSkeleton(asRecord(input), normalizedCwd);
 		}
-		return this.withStaleLeaseRecovery(async () => {
-			const host = await this.start();
+		return this.withStaleLeaseRecovery(async (host) => {
 			if (action === "healthCheck") {
 				return host.callTool("knowledge_health_check", asRecord(input), normalizedCwd);
 			}
@@ -169,13 +255,20 @@ export class KnowledgeReader {
 		});
 	}
 
-	private async withStaleLeaseRecovery<T>(run: () => Promise<T>): Promise<T> {
-		try {
-			return await run();
-		} catch (error) {
-			if (!tryReclaimStaleLease(error, this.options.agentDir())) throw error;
-			await this.dispose();
-			return run();
+	private async withStaleLeaseRecovery<T>(run: (host: ExtensionReadHost) => Promise<T>): Promise<T> {
+		const reclaimed = new Set<string>();
+		for (let attempt = 0; ; attempt += 1) {
+			const hostPromise = this.start();
+			try {
+				return await run(await hostPromise);
+			} catch (error) {
+				if (
+					attempt >= MAX_STALE_LEASE_RETRIES ||
+					!tryReclaimStaleLease(error, this.options.agentDir(), reclaimed)
+				)
+					throw error;
+				if (this.host === hostPromise) await this.dispose();
+			}
 		}
 	}
 
