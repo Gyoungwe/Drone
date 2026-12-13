@@ -189,15 +189,22 @@ describe("runAntigravityCliLogin stream isolation", () => {
 	});
 });
 
-it("clears credentials on logout without deleting the CLI conversation directory", async () => {
+it.each([
+	"antigravity-oauth-token",
+	"antigravity-oauth-token-unified",
+	"antigravity-oauth-token-unified-session",
+])("clears %s on logout without deleting CLI conversations", async (name) => {
 	const dir = await makeTempDir();
 	const { appDataDir } = droneAntigravityDirs(dir);
-	await mkdir(appDataDir, { recursive: true });
-	const history = join(appDataDir, "conversation");
+	const conversations = join(appDataDir, "conversations");
+	await mkdir(conversations, { recursive: true });
+	const history = join(conversations, "example.pb");
 	await writeFile(history, "fixture");
-	await writeFile(join(appDataDir, "antigravity-oauth-token"), "{}");
+	const token = join(appDataDir, name);
+	await writeFile(token, "{}");
 	expect(hasDroneAgyLogin(dir)).toBe(true);
 	await clearDroneAgyLogin(dir);
+	expect(existsSync(token)).toBe(false);
 	expect(hasDroneAgyLogin(dir)).toBe(false);
 	expect(await readFile(history, "utf8")).toBe("fixture");
 });

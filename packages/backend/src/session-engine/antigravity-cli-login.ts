@@ -13,6 +13,8 @@ const LOGIN_TIMEOUT_MS = 5 * 60_000;
 const APP_DATA_SUBDIR = "antigravity-cli";
 const TOKEN_FILES = [
 	"antigravity-oauth-token",
+	"antigravity-oauth-token-unified",
+	"antigravity-oauth-token-unified-session",
 	"acp_token.json",
 	join("cache", "acp-auth-state.json"),
 	join("cache", "onboarding.json"),
