@@ -181,7 +181,7 @@ it("handles missing info dict, malformed PDF fallback, and distinct import error
 	await expect(invokeImport(fakePdf)).rejects.toMatchObject({ code: "PDF_PARSE_FAILED" });
 	await expect(invokeImport(join(docsDir, "missing.pdf"))).rejects.toMatchObject({ code: "FILE_NOT_FOUND" });
 	await expect(invokeImport(hugePdf)).rejects.toMatchObject({ code: "IMPORT_FILE_TOO_LARGE" });
-	if (process.getuid?.() !== 0) {
+	if (process.platform !== "win32" && process.getuid?.() !== 0) {
 		const locked = join(docsDir, "locked.pdf");
 		await writeFile(locked, buildTestPdf({ pages: ["locked"] }));
 		await chmod(locked, 0o000);
