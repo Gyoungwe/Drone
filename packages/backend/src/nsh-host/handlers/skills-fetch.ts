@@ -1,0 +1,350 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { NshHostError } from "../types";
+import { isBlockedMcpHost, sanitizeSecretText } from "./settings-guards";
+import {
+	assertSafeBundleRelativePath,
+	assertUniqueBundlePaths,
+	DRONE_SOURCE_LOCK_FILENAME,
+	hasControlChars,
+	isAllowedSkillBundlePath,
+	isTextBuffer,
+	MAX_BUNDLE_FILE_BYTES,
+	MAX_BUNDLE_FILES,
+	MAX_BUNDLE_TOTAL_BYTES,
+	type ScannableBundleFile,
+	sha256Hex,
+} from "./skills-security";
+
+export const MAX_REMOTE_API_BYTES = 2 * 1024 * 1024;
+export type DnsLookupFn = (hostname: string) => Promise<readonly string[]>;
+
+export interface SafeFetchOptions {
+	readonly maxBytes?: number;
+	readonly timeoutMs?: number;
+	readonly accept?: string;
+	readonly fetchImpl?: typeof fetch;
+	readonly lookupImpl?: DnsLookupFn;
+}
+
+export interface FetchedSkillBundle {
+	readonly sourceUrl: string;
+	readonly sourceRepo?: string;
+	readonly subdirPath: string;
+	readonly ref?: string;
+	readonly commitSha?: string;
+	readonly files: ScannableBundleFile[];
+	readonly skippedUnsupported: string[];
+}
+
+const GITHUB_AUTH_HOSTS = new Set(["api.github.com", "raw.githubusercontent.com", "github.com"]);
+const SAFE_REPO_SEG_RE = /^[A-Za-z0-9_.-]+$/u;
+const SHORTHAND_RE = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/u;
+const HEX_SHA_RE = /^[0-9a-f]{40}$/iu;
+
+const isSafeRepoSeg = (s: string) => SAFE_REPO_SEG_RE.test(s) && s !== "." && s !== ".." && !s.includes("..");
+
+function isSafeGitRef(ref: string): boolean {
+	return Boolean(
+		ref &&
+			ref.length <= 128 &&
+			ref !== "." &&
+			!ref.includes("..") &&
+			!ref.startsWith("-") &&
+			!ref.startsWith("/") &&
+			!ref.endsWith("/") &&
+			!ref.endsWith(".") &&
+			!ref.includes("//") &&
+			!hasControlChars(ref) &&
+			!/[\s\\?#~^:*[\]]|@\{/u.test(ref),
+	);
+}
+
+export function assertSafeHttpsUrl(rawUrl: string): URL {
+	const trimmed = rawUrl.trim();
+	if (!trimmed || hasControlChars(trimmed)) throw new NshHostError("INVALID_URL", "Invalid remote URL");
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		throw new NshHostError("INVALID_URL", "Malformed remote URL");
+	}
+	if (
+		parsed.protocol !== "https:" ||
+		parsed.username ||
+		parsed.password ||
+		isBlockedMcpHost(parsed.hostname)
+	) {
+		throw new NshHostError("SSRF_BLOCKED", `Blocked unsafe remote URL host: ${parsed.hostname || trimmed}`);
+	}
+	const rawPath = trimmed.slice(parsed.origin.length).split(/[?#]/u)[0] ?? "";
+	if (/(?:^|\/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|$)|%5c|\\/iu.test(rawPath)) {
+		throw new NshHostError("INVALID_URL", "Unsafe path traversal segment in URL");
+	}
+	return parsed;
+}
+
+async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promise<void> {
+	if (isBlockedMcpHost(hostname)) throw new NshHostError("SSRF_BLOCKED", `Blocked host: ${hostname}`);
+	const addresses = lookupImpl
+		? await lookupImpl(hostname)
+		: (await dnsLookup(hostname, { all: true })).map((e) => e.address);
+	if (addresses.length === 0) throw new NshHostError("NETWORK_ERROR", `Empty DNS lookup for ${hostname}`);
+	for (const addr of addresses) {
+		if (isBlockedMcpHost(addr))
+			throw new NshHostError("SSRF_BLOCKED", `Blocked resolved address for ${hostname}`);
+	}
+}
+
+async function readBoundedResponse(res: Response, maxBytes: number): Promise<Buffer> {
+	const len = Number(res.headers.get("content-length") ?? "0");
+	if (Number.isFinite(len) && len > maxBytes) {
+		throw new NshHostError("RESPONSE_TOO_LARGE", `Remote response exceeds ${maxBytes} byte limit.`);
+	}
+	if (!res.body) {
+		const buf = Buffer.from(await res.arrayBuffer());
+		if (buf.byteLength > maxBytes)
+			throw new NshHostError("RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} bytes.`);
+		return buf;
+	}
+	const reader = res.body.getReader();
+	const chunks: Buffer[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				throw new NshHostError("RESPONSE_TOO_LARGE", `Remote response exceeds ${maxBytes} byte limit.`);
+			}
+			chunks.push(Buffer.from(value));
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	return Buffer.concat(chunks, total);
+}
+
+export async function fetchSafeHttpsBuffer(
+	rawUrl: string,
+	options: SafeFetchOptions = {},
+): Promise<{ buffer: Buffer; url: string }> {
+	const maxBytes = options.maxBytes ?? MAX_REMOTE_API_BYTES;
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const ghToken = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || "";
+	let current = assertSafeHttpsUrl(rawUrl);
+	for (let hop = 0; hop <= 5; hop += 1) {
+		await assertSafeDns(current.hostname, options.lookupImpl);
+		const headers: Record<string, string> = { "User-Agent": "Drone-NSH" };
+		if (options.accept) headers.Accept = options.accept;
+		if (ghToken && GITHUB_AUTH_HOSTS.has(current.hostname.toLowerCase()))
+			headers.Authorization = `Bearer ${ghToken}`;
+		const ctrl = new AbortController();
+		const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? 15_000);
+		let res: Response;
+		try {
+			res = await fetchImpl(current.href, { headers, redirect: "manual", signal: ctrl.signal });
+		} catch (err) {
+			const msg = sanitizeSecretText(err instanceof Error ? err.message : String(err), "Fetch failed", [
+				ghToken,
+			]);
+			throw new NshHostError("NETWORK_ERROR", msg);
+		} finally {
+			clearTimeout(timer);
+		}
+		if (res.status >= 300 && res.status < 400) {
+			const loc = res.headers.get("location");
+			if (!loc || hop === 5) throw new NshHostError("NETWORK_ERROR", "Too many redirects");
+			current = assertSafeHttpsUrl(new URL(loc, current).href);
+			continue;
+		}
+		if (!res.ok) throw new NshHostError("HTTP_ERROR", `HTTP ${res.status} from ${current.hostname}`);
+		return { buffer: await readBoundedResponse(res, maxBytes), url: current.href };
+	}
+	throw new NshHostError("NETWORK_ERROR", "Too many redirects");
+}
+
+interface GitHubSpec {
+	owner: string;
+	repo: string;
+	ref: string;
+	subdirCandidates: string[];
+}
+
+function parseGitHubSpec(source: string): GitHubSpec | undefined {
+	const trimmed = source.trim();
+	const m = SHORTHAND_RE.exec(trimmed);
+	if (m) {
+		const [, owner = "", rawRepo = "", rawSkill = ""] = m;
+		const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+		if (!isSafeRepoSeg(owner) || !isSafeRepoSeg(repo)) {
+			throw new NshHostError("INVALID_ARGS", `Unsafe skill repository shorthand: ${trimmed}`);
+		}
+		const cleanSkill = assertSafeBundleRelativePath(rawSkill);
+		const candidates = cleanSkill.startsWith("skills/") ? [cleanSkill] : [`skills/${cleanSkill}`, cleanSkill];
+		return { owner, repo, ref: "HEAD", subdirCandidates: candidates };
+	}
+	if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(trimmed)) return undefined;
+	const parsed = assertSafeHttpsUrl(trimmed);
+	if (parsed.hostname.toLowerCase() !== "github.com") return undefined;
+	const parts = parsed.pathname
+		.split("/")
+		.filter(Boolean)
+		.map((p) => {
+			try {
+				return decodeURIComponent(p);
+			} catch {
+				throw new NshHostError("INVALID_URL", "Malformed percent-encoding in GitHub URL");
+			}
+		});
+	const [owner, rawRepo, mode, ref, ...rest] = parts;
+	if ((mode !== "tree" && mode !== "blob") || !owner || !rawRepo || !ref || rest.length === 0)
+		return undefined;
+	const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+	if (!isSafeRepoSeg(owner) || !isSafeRepoSeg(repo) || !isSafeGitRef(ref)) {
+		throw new NshHostError("INVALID_URL", `Unsafe GitHub repository or ref: ${trimmed}`);
+	}
+	const subdirParts = mode === "blob" && rest.at(-1) === "SKILL.md" ? rest.slice(0, -1) : rest;
+	if (subdirParts.length === 0) return undefined;
+	return { owner, repo, ref, subdirCandidates: [assertSafeBundleRelativePath(subdirParts.join("/"))] };
+}
+
+async function resolveCommitSha(spec: GitHubSpec, opts: SafeFetchOptions): Promise<string | undefined> {
+	if (HEX_SHA_RE.test(spec.ref)) return spec.ref.toLowerCase();
+	const url = `https://api.github.com/repos/${spec.owner}/${spec.repo}/commits/${encodeURIComponent(spec.ref)}`;
+	try {
+		const { buffer } = await fetchSafeHttpsBuffer(url, {
+			...opts,
+			maxBytes: 512 * 1024,
+			accept: "application/vnd.github+json",
+		});
+		const parsed = JSON.parse(buffer.toString("utf8")) as { sha?: unknown };
+		return typeof parsed.sha === "string" && HEX_SHA_RE.test(parsed.sha)
+			? parsed.sha.toLowerCase()
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+type TreeEntry = { path?: string; type?: string; mode?: string; size?: number };
+
+function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
+	const prefix = `${subdir}/`;
+	const selected: Array<{ fullPath: string; relPath: string }> = [];
+	const skippedUnsupported: string[] = [];
+	let declaredTotal = 0;
+	for (const entry of tree) {
+		if (!entry.path?.startsWith(prefix)) continue;
+		const relPath = entry.path.slice(prefix.length);
+		if (entry.mode === "120000") {
+			throw new NshHostError("INVALID_PATH", `Refused symlink in remote bundle: ${relPath}`);
+		}
+		if (entry.type !== "blob") continue;
+		if (relPath.toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
+			throw new NshHostError("INVALID_PATH", "Refused forged .drone-source.json inside remote skill bundle");
+		}
+		assertSafeBundleRelativePath(relPath);
+		if (!isAllowedSkillBundlePath(relPath)) {
+			skippedUnsupported.push(relPath);
+			continue;
+		}
+		if (selected.length >= MAX_BUNDLE_FILES) {
+			throw new NshHostError("BUNDLE_TOO_LARGE", `Skill bundle exceeds max file count (${MAX_BUNDLE_FILES})`);
+		}
+		if (typeof entry.size === "number" && entry.size > MAX_BUNDLE_FILE_BYTES) {
+			throw new NshHostError(
+				"BUNDLE_TOO_LARGE",
+				`File ${relPath} exceeds max file size (${MAX_BUNDLE_FILE_BYTES} bytes)`,
+			);
+		}
+		declaredTotal += typeof entry.size === "number" ? entry.size : 0;
+		if (declaredTotal > MAX_BUNDLE_TOTAL_BYTES) {
+			throw new NshHostError(
+				"BUNDLE_TOO_LARGE",
+				`Skill bundle exceeds max total size (${MAX_BUNDLE_TOTAL_BYTES} bytes)`,
+			);
+		}
+		selected.push({ fullPath: entry.path, relPath });
+	}
+	assertUniqueBundlePaths(selected.map((s) => s.relPath));
+	return { selected, skippedUnsupported };
+}
+
+export async function fetchRemoteSkillBundle(
+	source: string,
+	opts: SafeFetchOptions = {},
+): Promise<FetchedSkillBundle> {
+	const spec = parseGitHubSpec(source);
+	if (!spec) {
+		const safeUrl = assertSafeHttpsUrl(source);
+		const { buffer, url } = await fetchSafeHttpsBuffer(safeUrl.href, {
+			...opts,
+			maxBytes: MAX_BUNDLE_FILE_BYTES,
+		});
+		return {
+			sourceUrl: url,
+			subdirPath: ".",
+			files: [
+				{
+					relativePath: "SKILL.md",
+					content: buffer,
+					sizeBytes: buffer.byteLength,
+					sha256: sha256Hex(buffer),
+					isText: isTextBuffer(buffer),
+				},
+			],
+			skippedUnsupported: [],
+		};
+	}
+	const commitSha = await resolveCommitSha(spec, opts);
+	const pinnedRef = commitSha ?? spec.ref;
+	const treeUrl = `https://api.github.com/repos/${spec.owner}/${spec.repo}/git/trees/${encodeURIComponent(pinnedRef)}?recursive=1`;
+	const { buffer: treeBuf } = await fetchSafeHttpsBuffer(treeUrl, {
+		...opts,
+		maxBytes: 4 * 1024 * 1024,
+		accept: "application/vnd.github+json",
+	});
+	const treePayload = JSON.parse(treeBuf.toString("utf8")) as { tree?: TreeEntry[]; truncated?: boolean };
+	if (!Array.isArray(treePayload.tree) || treePayload.truncated === true) {
+		throw new NshHostError("INVALID_RESPONSE", "Invalid or truncated GitHub tree response");
+	}
+	const subdir = spec.subdirCandidates.find((c) =>
+		treePayload.tree?.some((e) => e.type === "blob" && e.path === `${c}/SKILL.md`),
+	);
+	if (!subdir) throw new NshHostError("NOT_FOUND", `Skill directory not found in ${spec.owner}/${spec.repo}`);
+	const { selected, skippedUnsupported } = selectTreeEntries(treePayload.tree, subdir);
+	const files: ScannableBundleFile[] = [];
+	let actualTotal = 0;
+	for (const item of selected) {
+		const encodedPath = item.fullPath.split("/").map(encodeURIComponent).join("/");
+		const rawUrl = `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodeURIComponent(pinnedRef)}/${encodedPath}`;
+		const limit = Math.min(MAX_BUNDLE_FILE_BYTES, MAX_BUNDLE_TOTAL_BYTES - actualTotal);
+		const { buffer } = await fetchSafeHttpsBuffer(rawUrl, { ...opts, maxBytes: limit });
+		actualTotal += buffer.byteLength;
+		if (actualTotal > MAX_BUNDLE_TOTAL_BYTES) {
+			throw new NshHostError(
+				"BUNDLE_TOO_LARGE",
+				`Skill bundle exceeds max total size (${MAX_BUNDLE_TOTAL_BYTES} bytes)`,
+			);
+		}
+		files.push({
+			relativePath: item.relPath,
+			content: buffer,
+			sizeBytes: buffer.byteLength,
+			sha256: sha256Hex(buffer),
+			isText: isTextBuffer(buffer),
+		});
+	}
+	const encodedSubdir = subdir.split("/").map(encodeURIComponent).join("/");
+	return {
+		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodeURIComponent(pinnedRef)}/${encodedSubdir}/SKILL.md`,
+		sourceRepo: `${spec.owner}/${spec.repo}`,
+		subdirPath: subdir,
+		ref: spec.ref,
+		commitSha,
+		files,
+		skippedUnsupported,
+	};
+}
