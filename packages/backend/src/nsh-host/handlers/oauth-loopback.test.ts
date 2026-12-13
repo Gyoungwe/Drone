@@ -31,6 +31,12 @@ it("binds strictly to 127.0.0.1, rejects invalid requests, captures callback wit
 		expect(badStateText).not.toContain(secretCode);
 		expect(badStateText).not.toContain("forged_state");
 
+		// Duplicate state / code -> 400
+		const dupState = await fetch(`${server.redirectUri}?code=${secretCode}&state=${secretState}&state=evil`);
+		expect(dupState.status).toBe(400);
+		const dupCode = await fetch(`${server.redirectUri}?code=${secretCode}&code=evil&state=${secretState}`);
+		expect(dupCode.status).toBe(400);
+
 		// Missing code -> 400
 		const noCode = await fetch(`${server.redirectUri}?state=${secretState}`);
 		expect(noCode.status).toBe(400);
@@ -43,6 +49,8 @@ it("binds strictly to 127.0.0.1, rejects invalid requests, captures callback wit
 		expect(okRes.status).toBe(200);
 		expect(okRes.headers.get("content-security-policy")).toBe("default-src 'none'");
 		expect(okRes.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(okRes.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(okRes.headers.get("cache-control")).toBe("no-store");
 		const okBody = await okRes.text();
 		expect(okBody).toContain("授权已完成");
 		expect(okBody).not.toContain(secretCode);
@@ -84,8 +92,9 @@ it("captures loopback callback automatically in authorizeConnectorWithLoopback a
 	const manualPrompt = vi.fn(async () => "https://manual.example/cb?code=manual");
 	const openBrowser = vi.fn(async () => undefined);
 
-	// 1. Automatic loopback capture (no manual prompt invoked)
+	// 1. Automatic loopback capture (passes loopback redirectUri, no manual prompt invoked)
 	let loopbackUri = "";
+	let receivedRedirectUri: string | undefined;
 	await authorizeConnectorWithLoopback({
 		id: "benchling",
 		startLoopback: async (opts) => {
@@ -95,7 +104,8 @@ it("captures loopback callback automatically in authorizeConnectorWithLoopback a
 		},
 		openBrowser,
 		manualPrompt,
-		authorize: async (_id, open, prompt) => {
+		authorize: async (_id, open, prompt, options) => {
+			receivedRedirectUri = options?.redirectUri;
 			await open("https://auth.example.org/authorize?state=st-auto-1");
 			const ctrl = new AbortController();
 			const promptPromise = prompt(ctrl.signal);
@@ -104,12 +114,14 @@ it("captures loopback callback automatically in authorizeConnectorWithLoopback a
 			capturedRedirect = await promptPromise;
 		},
 	});
+	expect(receivedRedirectUri).toBe(loopbackUri);
 	expect(capturedRedirect).toContain("code=auto_code_1");
 	expect(openBrowser).toHaveBeenCalledTimes(1);
 	expect(manualPrompt).not.toHaveBeenCalled();
 
-	// 2. Fallback to manual prompt when loopback binding fails
+	// 2. Fallback to manual prompt when loopback binding fails (passes manualOnly: true)
 	let fallbackRedirect: string | undefined;
+	let bindFailManualOnly: boolean | undefined;
 	await authorizeConnectorWithLoopback({
 		id: "benchling",
 		startLoopback: async () => {
@@ -117,25 +129,55 @@ it("captures loopback callback automatically in authorizeConnectorWithLoopback a
 		},
 		openBrowser,
 		manualPrompt,
-		authorize: async (_id, open, prompt) => {
+		authorize: async (_id, open, prompt, options) => {
+			bindFailManualOnly = options?.manualOnly;
 			await open("https://auth.example.org/authorize?state=st-fallback");
 			fallbackRedirect = await prompt(new AbortController().signal);
 		},
 	});
+	expect(bindFailManualOnly).toBe(true);
 	expect(fallbackRedirect).toBe("https://manual.example/cb?code=manual");
 	expect(manualPrompt).toHaveBeenCalledTimes(1);
 
-	// 3. Fallback to manual prompt in remote/headless mode
+	// 3. Fallback to manual prompt in remote/headless mode (passes manualOnly: true)
 	manualPrompt.mockClear();
+	let remoteManualOnly: boolean | undefined;
 	await authorizeConnectorWithLoopback({
 		id: "benchling",
 		remoteHeadless: true,
 		openBrowser,
 		manualPrompt,
-		authorize: async (_id, _open, prompt) => {
+		authorize: async (_id, _open, prompt, options) => {
+			remoteManualOnly = options?.manualOnly;
 			const res = await prompt(new AbortController().signal);
 			expect(res).toBe("https://manual.example/cb?code=manual");
 		},
 	});
+	expect(remoteManualOnly).toBe(true);
 	expect(manualPrompt).toHaveBeenCalledTimes(1);
+});
+
+it("rejects DNS-rebinding Host header and protocol-relative request target on loopback server", async () => {
+	const { request } = await import("node:http");
+	const server = await startOAuthLoopbackServer({ expectedState: "st-host", timeoutMs: 10_000 });
+	try {
+		const rawReq = (path: string, host: string) =>
+			new Promise<number>((resolve, reject) => {
+				const req = request(
+					{ host: "127.0.0.1", port: server.port, path, headers: { Host: host } },
+					(res) => {
+						res.resume();
+						res.once("end", () => resolve(res.statusCode ?? 0));
+					},
+				);
+				req.once("error", reject);
+				req.end();
+			});
+		expect(await rawReq(`${server.path}?code=abc&state=st-host`, "evil.example:9999")).toBe(400);
+		expect(
+			await rawReq(`//evil.example${server.path}?code=abc&state=st-host`, `127.0.0.1:${server.port}`),
+		).toBe(400);
+	} finally {
+		await server.close();
+	}
 });

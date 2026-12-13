@@ -1,6 +1,9 @@
 import type { ConnectorCatalogItem, ConnectorCatalogSourceInfo } from "../types";
 
-export type RawConnectorCatalogItem = Omit<ConnectorCatalogItem, "installed" | "installedServerName">;
+export type RawConnectorCatalogItem = Omit<
+	ConnectorCatalogItem,
+	"installed" | "installedServerName" | "serverName" | "readOnly"
+>;
 
 export const CONNECTOR_CATALOG_SOURCES: readonly ConnectorCatalogSourceInfo[] = [
 	{
@@ -97,6 +100,8 @@ export const CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		category: "lab-eln",
 		transport: "streamable-http",
 		url: "https://mcp.benchling.com/mcp",
+		urlEditable: true,
+		urlPlaceholder: "https://your-lab.benchling.com/mcp",
 		defaultExposure: "deferred",
 		authKind: "oauth",
 		accessMode: "read-write",

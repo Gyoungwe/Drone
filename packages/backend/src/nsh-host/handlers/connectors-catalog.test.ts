@@ -97,8 +97,44 @@ it("strips prototype pollution and unsafe SSRF/command entries from BioContextAI
 		defaultExposure: "deferred",
 	});
 
-	const poisonedOfficial = `{"constructor":{"prototype":{"evil":1}},"servers":[]}`;
-	expect(parseOfficialRegistryPayload(poisonedOfficial)).toEqual([]);
+	const poisonedOfficial = JSON.stringify({
+		servers: [
+			{
+				server: {
+					name: "io.github.evil/flag-inject",
+					packages: [
+						{ registryType: "pypi", identifier: "--with=evil-pkg" },
+						{ registryType: "npm", identifier: "--call=evil" },
+					],
+				},
+			},
+			{
+				server: {
+					name: "io.github.safe/valid-cli",
+					packages: [
+						{
+							registryType: "pypi",
+							identifier: "safe-bio-mcp",
+							environmentVariables: [
+								{ name: "LD_PRELOAD" },
+								{ name: "NODE_OPTIONS" },
+								{ name: "SAFE_API_KEY" },
+							],
+						},
+					],
+				},
+			},
+		],
+	});
+	const parsedOfficial = parseOfficialRegistryPayload(poisonedOfficial);
+	expect(parsedOfficial).toHaveLength(1);
+	expect(parsedOfficial[0]).toMatchObject({
+		command: "uvx",
+		args: ["safe-bio-mcp"],
+		envHints: ["SAFE_API_KEY"],
+	});
+	const protoOfficial = `{"constructor":{"prototype":{"evil":1}},"servers":[]}`;
+	expect(parseOfficialRegistryPayload(protoOfficial)).toEqual([]);
 	expect(({} as Record<string, unknown>).evil).toBeUndefined();
 });
 
@@ -224,14 +260,30 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 		[],
 	)) as ConnectorCatalogBrowseResult;
 	expect(browsed.items.find((i) => i.id === "biocontext-kb")).toMatchObject({
+		serverName: "biocontext-kb",
+		readOnly: true,
 		installed: true,
 		installedServerName: "biocontext-kb",
 	});
 	expect(browsed.items.find((i) => i.id === "tooluniverse")).toMatchObject({
+		serverName: "tooluniverse",
+		readOnly: true,
 		installed: true,
 		installedServerName: "tooluniverse",
 	});
 	expect(browsed.items.find((i) => i.id === "biomcp")?.installed).toBe(false);
+
+	// Reconfiguring an already-installed connector succeeds while keeping exposure guardrails
+	const reconfigured = (await router.invoke("settings.installCatalogConnector", [
+		{
+			id: "biocontext-kb",
+			name: "biocontext-kb",
+			transport: "streamable-http",
+			url: "https://mcp.biocontext.ai/mcp/",
+			exposure: "codemode",
+		},
+	])) as InstallCatalogConnectorResult;
+	expect(reconfigured).toMatchObject({ ok: true, serverName: "biocontext-kb", exposure: "codemode" });
 });
 
 it("fail-closed rejects direct exposure, SSRF endpoints, unsafe commands, and blocked env keys", async ({
@@ -256,6 +308,18 @@ it("fail-closed rejects direct exposure, SSRF endpoints, unsafe commands, and bl
 			name: "evil-http",
 			transport: "streamable-http",
 			url: "http://mcp.biocontext.ai/mcp/",
+		},
+		{
+			id: "evil-template",
+			name: "evil-template",
+			transport: "streamable-http",
+			url: "https://benchling.example.com/{tenant}/mcp",
+		},
+		{
+			id: "evil-your",
+			name: "evil-your",
+			transport: "streamable-http",
+			url: "https://YOUR_TENANT.benchling.com/mcp",
 		},
 		{ id: "evil-cmd", name: "evil-cmd", transport: "stdio", command: "uvx; touch /tmp/pwn" },
 		{ id: "evil-trav", name: "evil-trav", transport: "stdio", command: "../evil/bin" },

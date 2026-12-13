@@ -11,7 +11,7 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
-import { addMcpServerStructured } from "./acp-detect";
+import { addMcpServerStructured, updateMcpServerStructured } from "./acp-detect";
 import {
 	BIOCONTEXT_OFFLINE_FALLBACK,
 	CONNECTOR_CATALOG_SOURCES,
@@ -29,6 +29,8 @@ import { fetchSafeHttpsBuffer, MAX_REMOTE_API_BYTES, type SafeFetchOptions } fro
 export { parseBioContextRegistryPayload, parseOfficialRegistryPayload } from "./connectors-registry-parsers";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 64;
+const UNRESOLVED_URL_TEMPLATE_RE = /\{[^}]+\}|<[^>]+>|%7b[^%]+%7d|YOUR_/i;
 const BIOCONTEXT_URL = "https://raw.githubusercontent.com/biocontext-ai/registry/main/registry.json";
 const OFFICIAL_URL = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const WARN_BIOCONTEXT = "BioContextAI 注册表暂不可用或触发限流，已展示离线生信代表项";
@@ -79,7 +81,13 @@ function hydrateInstalled(
 			}
 			return false;
 		});
-		return { ...item, installed: Boolean(match), installedServerName: match?.name ?? null };
+		return {
+			...item,
+			serverName: match?.name ?? item.id,
+			readOnly: item.accessMode === "read-only",
+			installed: Boolean(match),
+			installedServerName: match?.name ?? null,
+		};
 	});
 }
 
@@ -112,6 +120,10 @@ async function fetchRemoteRegistry(
 		const fallback = source === "biocontext-registry" && parsed.length === 0;
 		const items = fallback ? BIOCONTEXT_OFFLINE_FALLBACK : parsed;
 		const warning = fallback ? WARN_BIOCONTEXT : null;
+		if (catalogCache.size >= MAX_CACHE_ENTRIES) {
+			const oldest = catalogCache.keys().next().value;
+			if (oldest !== undefined) catalogCache.delete(oldest);
+		}
 		catalogCache.set(key, { items, warning, expiresAt: now + CACHE_TTL_MS });
 		return { items, cached: false, warning };
 	} catch {
@@ -178,16 +190,31 @@ export async function installCatalogConnector(
 	if (rec.transport !== "streamable-http" && rec.transport !== "stdio") {
 		throw new NshHostError("INVALID_ARGS", "Unsupported connector transport");
 	}
+	if (
+		rec.transport === "streamable-http" &&
+		typeof rec.url === "string" &&
+		UNRESOLVED_URL_TEMPLATE_RE.test(rec.url)
+	) {
+		throw new NshHostError("INVALID_ARGS", "Replace placeholder segments in connector URL before installing");
+	}
 	const exposure = resolveSafeExposure(id, rec.exposure);
-	const created = await addMcpServerStructured(ctx.agentDir, {
-		name: rec.name,
-		transport: rec.transport === "streamable-http" ? "https" : "stdio",
+	const targetName = trimmedString(rec.name);
+	const payload = {
+		transport: rec.transport === "streamable-http" ? ("https" as const) : ("stdio" as const),
 		...(rec.url !== undefined ? { url: rec.url } : {}),
 		...(rec.command !== undefined ? { command: rec.command } : {}),
 		...(rec.args !== undefined ? { args: rec.args } : {}),
 		...(rec.env !== undefined ? { env: rec.env } : {}),
 		exposure,
-	});
+	};
+	const existing = targetName
+		? mcpSettings(ctx.agentDir)
+				.list()
+				.find((s) => s.name === targetName)
+		: undefined;
+	const created = existing
+		? await updateMcpServerStructured(ctx.agentDir, existing.name, { ...payload, enabled: true })
+		: await addMcpServerStructured(ctx.agentDir, { name: rec.name, ...payload });
 	await ctx.backend.sessions?.reloadMcpSessions?.();
 	return { ok: true, serverName: created.id, exposure, entry: created };
 }

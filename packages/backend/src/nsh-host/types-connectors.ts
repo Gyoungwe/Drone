@@ -17,18 +17,22 @@ export interface ConnectorCatalogSourceInfo {
 
 export interface ConnectorCatalogItem {
 	readonly id: string;
+	readonly serverName: string;
 	readonly name: string;
 	readonly description: string;
 	readonly sourceId: ConnectorCatalogSourceId;
 	readonly category: ConnectorCategory;
 	readonly transport: ConnectorTransport;
 	readonly url?: string | null;
+	readonly urlEditable?: boolean;
+	readonly urlPlaceholder?: string;
 	readonly command?: string | null;
 	readonly args?: readonly string[];
 	readonly envHints?: readonly string[];
 	readonly defaultExposure: ConnectorCatalogExposure;
 	readonly authKind: ConnectorAuthKind;
 	readonly accessMode: ConnectorAccessMode;
+	readonly readOnly: boolean;
 	readonly license: string;
 	readonly homepage: string;
 	readonly runtimeNote?: string | null;

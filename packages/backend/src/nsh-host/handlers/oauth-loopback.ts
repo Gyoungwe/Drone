@@ -4,12 +4,14 @@ import type { AddressInfo, Socket } from "node:net";
 import { NshHostError } from "../types";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const MAX_TIMEOUT_MS = 600_000;
 const SECURITY_HEADERS: Record<string, string> = {
 	"Content-Type": "text/html; charset=utf-8",
 	"Content-Security-Policy": "default-src 'none'",
 	"X-Content-Type-Options": "nosniff",
 	"Cache-Control": "no-store",
 	"Referrer-Policy": "no-referrer",
+	Connection: "close",
 };
 
 const page = (h: string, p: string) =>
@@ -46,6 +48,7 @@ export interface AuthorizeConnectorDeps {
 		id: unknown,
 		open: (url: string) => Promise<void>,
 		prompt: (signal: AbortSignal) => Promise<string | undefined>,
+		options?: { redirectUri?: string; manualOnly?: boolean },
 	) => Promise<void>;
 	readonly openBrowser: (url: string) => Promise<void>;
 	readonly manualPrompt: (signal: AbortSignal) => Promise<string | undefined>;
@@ -71,9 +74,35 @@ function safeEqual(a: string, b: string): boolean {
 	return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
-function sendHtml(res: ServerResponse, status: number, html: string): void {
+function sendHtml(res: ServerResponse, status: number, html: string, onFlushed?: () => void): void {
 	res.writeHead(status, { ...SECURITY_HEADERS, "Content-Length": Buffer.byteLength(html, "utf8") });
-	res.end(html);
+	if (!onFlushed) {
+		res.end(html);
+		return;
+	}
+	let done = false;
+	const notify = () => {
+		if (done) return;
+		done = true;
+		onFlushed();
+	};
+	res.once("close", notify);
+	res.once("error", notify);
+	res.end(html, notify);
+}
+
+function parseLoopbackUrl(req: IncomingMessage, boundPort: number): URL | null {
+	const expectedOrigin = `http://127.0.0.1:${boundPort}`;
+	const expectedHost = `127.0.0.1:${boundPort}`;
+	if (req.headers.host && req.headers.host.toLowerCase() !== expectedHost) return null;
+	const rawUrl = req.url ?? "/";
+	if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) return null;
+	try {
+		const parsed = new URL(rawUrl, expectedOrigin);
+		return parsed.origin === expectedOrigin ? parsed : null;
+	} catch {
+		return null;
+	}
 }
 
 function handleLoopbackRequest(state: LoopbackState, req: IncomingMessage, res: ServerResponse): void {
@@ -81,10 +110,8 @@ function handleLoopbackRequest(state: LoopbackState, req: IncomingMessage, res: 
 		sendHtml(res, 405, HTML_405);
 		return;
 	}
-	let parsed: URL;
-	try {
-		parsed = new URL(req.url ?? "/", `http://127.0.0.1:${state.boundPort}`);
-	} catch {
+	const parsed = parseLoopbackUrl(req, state.boundPort);
+	if (!parsed) {
 		sendHtml(res, 400, HTML_BAD);
 		return;
 	}
@@ -96,26 +123,30 @@ function handleLoopbackRequest(state: LoopbackState, req: IncomingMessage, res: 
 		sendHtml(res, 409, HTML_409);
 		return;
 	}
-	if (state.expectedState && !safeEqual(parsed.searchParams.get("state") ?? "", state.expectedState)) {
+	const states = parsed.searchParams.getAll("state");
+	if (states.length > 1 || (state.expectedState && !safeEqual(states[0] ?? "", state.expectedState))) {
 		sendHtml(res, 400, HTML_BAD);
 		return;
 	}
 	if (parsed.searchParams.has("error")) {
 		state.settled = true;
-		res.once("finish", () => void state.close());
-		sendHtml(res, 400, HTML_BAD);
-		state.reject(new NshHostError("AUTH_FAILED", "OAuth authorization failed"));
+		sendHtml(res, 400, HTML_BAD, () => {
+			state.reject(new NshHostError("AUTH_FAILED", "OAuth authorization failed"));
+			void state.close();
+		});
 		return;
 	}
-	if (!parsed.searchParams.get("code")?.trim()) {
+	const codes = parsed.searchParams.getAll("code");
+	if (codes.length !== 1 || !codes[0]?.trim()) {
 		sendHtml(res, 400, HTML_BAD);
 		return;
 	}
 	state.settled = true;
-	const fullUrl = `http://127.0.0.1:${state.boundPort}${req.url ?? state.callbackPath}`;
-	res.once("finish", () => void state.close());
-	sendHtml(res, 200, HTML_OK);
-	state.resolve(fullUrl);
+	const fullUrl = parsed.href;
+	sendHtml(res, 200, HTML_OK, () => {
+		state.resolve(fullUrl);
+		void state.close();
+	});
 }
 
 function waitWithSignal(
@@ -147,12 +178,27 @@ function waitWithSignal(
 	});
 }
 
+async function bindLoopbackServer(server: ReturnType<typeof createServer>): Promise<number> {
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			server.off("error", reject);
+			resolve();
+		});
+	});
+	const address = server.address() as AddressInfo | null;
+	if (address?.address !== "127.0.0.1" || address.port <= 0) {
+		throw new NshHostError("AUTH_FAILED", "Failed to bind 127.0.0.1 OAuth loopback port");
+	}
+	return address.port;
+}
+
 export async function startOAuthLoopbackServer(
 	options: OAuthLoopbackOptions = {},
 ): Promise<OAuthLoopbackHandle> {
 	const timeoutMs =
 		typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
-			? Math.floor(options.timeoutMs)
+			? Math.min(Math.floor(options.timeoutMs), MAX_TIMEOUT_MS)
 			: DEFAULT_TIMEOUT_MS;
 	const sockets = new Set<Socket>();
 	let closePromise: Promise<void> | null = null;
@@ -166,7 +212,6 @@ export async function startOAuthLoopbackServer(
 		reject: () => undefined,
 		close: () => close(),
 	};
-
 	const callbackPromise = new Promise<string>((resolve, reject) => {
 		state.resolve = resolve;
 		state.reject = reject;
@@ -174,6 +219,9 @@ export async function startOAuthLoopbackServer(
 	callbackPromise.catch(() => undefined);
 
 	const server = createServer((req, res) => handleLoopbackRequest(state, req, res));
+	server.requestTimeout = 10_000;
+	server.headersTimeout = 5_000;
+	server.keepAliveTimeout = 1_000;
 	server.on("connection", (socket: Socket) => {
 		sockets.add(socket);
 		socket.once("close", () => sockets.delete(socket));
@@ -202,19 +250,12 @@ export async function startOAuthLoopbackServer(
 		return closePromise;
 	}
 
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			server.off("error", reject);
-			resolve();
-		});
-	});
-	const address = server.address() as AddressInfo | null;
-	if (address?.address !== "127.0.0.1" || address.port <= 0) {
+	try {
+		state.boundPort = await bindLoopbackServer(server);
+	} catch (err) {
 		await close();
-		throw new NshHostError("AUTH_FAILED", "Failed to bind 127.0.0.1 OAuth loopback port");
+		throw err;
 	}
-	state.boundPort = address.port;
 	return {
 		redirectUri: `http://127.0.0.1:${state.boundPort}${state.callbackPath}`,
 		port: state.boundPort,
@@ -236,14 +277,14 @@ function isRemoteHeadlessEnvironment(): boolean {
 
 export async function authorizeConnectorWithLoopback(deps: AuthorizeConnectorDeps): Promise<void> {
 	if (deps.remoteHeadless ?? isRemoteHeadlessEnvironment()) {
-		await deps.authorize(deps.id, deps.openBrowser, deps.manualPrompt);
+		await deps.authorize(deps.id, deps.openBrowser, deps.manualPrompt, { manualOnly: true });
 		return;
 	}
 	let loopback: OAuthLoopbackHandle | null = null;
 	try {
 		loopback = await (deps.startLoopback ?? startOAuthLoopbackServer)({ timeoutMs: deps.timeoutMs });
 	} catch {
-		await deps.authorize(deps.id, deps.openBrowser, deps.manualPrompt);
+		await deps.authorize(deps.id, deps.openBrowser, deps.manualPrompt, { manualOnly: true });
 		return;
 	}
 	try {
@@ -267,6 +308,7 @@ export async function authorizeConnectorWithLoopback(deps: AuthorizeConnectorDep
 					return deps.manualPrompt(signal);
 				}
 			},
+			{ redirectUri: loopback.redirectUri },
 		);
 	} finally {
 		await loopback.close();

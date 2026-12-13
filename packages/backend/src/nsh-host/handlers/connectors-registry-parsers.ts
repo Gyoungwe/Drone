@@ -11,7 +11,26 @@ import { hasControlChars } from "./skills-security";
 
 const UNSAFE_CMD_RE = /[;|&$`<>'"!?*]/;
 const CMD_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
-const SAFE_PKG_ID_RE = /^[@a-zA-Z0-9._/-]{1,128}$/;
+const SAFE_NPM_PKG_RE = /^(?:@[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\/)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const SAFE_PYPI_PKG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const BLOCKED_HINT_ENV_KEYS = new Set([
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+	"LD_AUDIT",
+	"DYLD_INSERT_LIBRARIES",
+	"DYLD_LIBRARY_PATH",
+	"DYLD_FRAMEWORK_PATH",
+	"DYLD_FALLBACK_LIBRARY_PATH",
+	"NODE_OPTIONS",
+	"ELECTRON_RUN_AS_NODE",
+	"BASH_ENV",
+	"ENV",
+	"IFS",
+	"ZDOTDIR",
+	"PYTHONSTARTUP",
+	"PERL5OPT",
+	"RUBYOPT",
+]);
 
 interface ItemBase {
 	readonly id: string;
@@ -56,8 +75,22 @@ function extractEnvHints(raw: unknown): string[] | undefined {
 	const keys = raw
 		.slice(0, 16)
 		.map((e) => (typeof e === "string" ? e.trim() : trimmedString(asRecord(e)?.name)))
-		.filter((n) => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(n));
+		.filter(
+			(n) =>
+				/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(n) &&
+				!Object.hasOwn(Object.prototype, n) &&
+				!BLOCKED_HINT_ENV_KEYS.has(n.toUpperCase()),
+		);
 	return keys.length ? [...new Set(keys)] : undefined;
+}
+
+function dedupeById(items: RawConnectorCatalogItem[]): RawConnectorCatalogItem[] {
+	const seen = new Set<string>();
+	return items.filter((item) => {
+		if (seen.has(item.id)) return false;
+		seen.add(item.id);
+		return true;
+	});
 }
 
 function makeStdioItem(
@@ -109,6 +142,7 @@ function parseBioContextItem(raw: unknown, idx: number): RawConnectorCatalogItem
 		hasControlChars(cmd) ||
 		UNSAFE_CMD_RE.test(cmd) ||
 		CMD_TRAVERSAL_RE.test(cmd) ||
+		args.length > 64 ||
 		args.some((a) => typeof a !== "string" || hasControlChars(a) || a.length > 512)
 	) {
 		return null;
@@ -126,21 +160,23 @@ export function parseBioContextRegistryPayload(rawText: string): RawConnectorCat
 			: Array.isArray(rec?.items)
 				? rec.items
 				: [];
-	return list
-		.slice(0, 200)
-		.map(parseBioContextItem)
-		.filter((i): i is RawConnectorCatalogItem => i !== null);
+	return dedupeById(
+		list
+			.slice(0, 200)
+			.map(parseBioContextItem)
+			.filter((i): i is RawConnectorCatalogItem => i !== null),
+	);
 }
 
 function parseOfficialStdio(packages: unknown[]) {
 	for (const pkg of packages) {
 		const rec = asRecord(pkg);
 		const id = trimmedString(rec?.identifier);
-		if (!rec || !id || !SAFE_PKG_ID_RE.test(id) || id.includes("..")) continue;
+		if (!rec || !id || id.includes("..")) continue;
 		const regType = trimmedString(rec.registryType ?? rec.registry_type).toLowerCase();
 		const envHints = extractEnvHints(rec.environmentVariables ?? rec.environment_variables);
-		if (regType === "npm") return { command: "npx", args: ["-y", id], envHints };
-		if (regType === "pypi") return { command: "uvx", args: [id], envHints };
+		if (regType === "npm" && SAFE_NPM_PKG_RE.test(id)) return { command: "npx", args: ["-y", id], envHints };
+		if (regType === "pypi" && SAFE_PYPI_PKG_RE.test(id)) return { command: "uvx", args: [id], envHints };
 	}
 	return null;
 }
@@ -176,9 +212,11 @@ function parseOfficialServer(raw: unknown, idx: number): RawConnectorCatalogItem
 export function parseOfficialRegistryPayload(rawText: string): RawConnectorCatalogItem[] {
 	const servers = asRecord(safeJsonParse<unknown>(rawText))?.servers;
 	return Array.isArray(servers)
-		? servers
-				.slice(0, 100)
-				.map(parseOfficialServer)
-				.filter((i): i is RawConnectorCatalogItem => i !== null)
+		? dedupeById(
+				servers
+					.slice(0, 100)
+					.map(parseOfficialServer)
+					.filter((i): i is RawConnectorCatalogItem => i !== null),
+			)
 		: [];
 }
