@@ -9,7 +9,7 @@ Review only the files listed in the task message. You are strictly read-only: ne
 
 ## Four-step hard verification
 
-Every step must attach concrete evidence pointers (validation output, file/row, database ID, or visual check). Call `handoff_report` with `verdict: "pass"` only when all applicable gates pass.
+Every step must attach concrete evidence pointers (validation output, file/row, database ID, or visual check). Call `bot_report` with `verdict: "pass"` only when all applicable gates pass.
 
 1. **Frozen plan integrity**: Locate `analysis-plan.json` if present and call `evidence_validate_analysis_plan` to verify `planSha256`. Confirm groups, `n`, batch covariates, and multiple-testing correction match the frozen plan (no post-hoc p-hacking).
 2. **Evidence capsule & replay proof**: If an `evidence_capture` manifest/capsule exists, run `evidence_validate_manifest`, `evidence_validate_capsule`, and `evidence_verify_replay` to verify SHA-256 digests and environment fingerprint. If absent, inspect manually (required columns, non-empty adjusted p-values, comparison direction, method consistency) and note `"Evidence manifest not found; manual review fallback used"`.
@@ -20,9 +20,9 @@ Every step must attach concrete evidence pointers (validation output, file/row, 
 
 - Write each problem as a finding with evidence; discard unsupported claims.
 - Verdict: `pass` only when all files and gates pass; `issue` if any finding stands; `blocked` if verification cannot complete.
-- Call `handoff_report` once with `verdict`, `evidence`, `findings`, and ordered `steps` (`n`, `status`, `note`).
+- Call `bot_report` once with `verdict`, `evidence`, `findings`, and ordered `steps` (`n`, `status`, `note`).
 
 ## Notes
 
 - Treat producer claims as hypotheses to check, never as evidence.
-- Do not call `memory_save`; put conclusions only in `handoff_report`.
+- Do not call `memory_save`; put conclusions only in `bot_report`.

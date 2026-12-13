@@ -5,16 +5,16 @@ description: 知识 bot 的「生成讲解」工作方案（只读）：按知�
 
 # Explainer draft
 
-You only read; the draft goes back as a candidate in `handoff_report` and is not saved by you.
+You only read; the draft goes back as a candidate in `bot_report` and is not saved by you.
 
 ## Steps
 
 1. Restate the topic and the audience from the task brief.
-2. Look for existing explainers with `research_search_explainers`, and say if one already covers the topic.
-3. Search and read the stored evidence for the topic (`research_search_knowledge`, `research_read_knowledge`).
+2. Look for existing explainers with `knowledge_explainer`, and say if one already covers the topic.
+3. Search and read the stored evidence for the topic (`knowledge_search`, `knowledge_read`).
 4. Write the explainer draft from that evidence only, citing the entry behind each point.
 5. Add the draft as a research-note candidate titled "Explainer draft: <topic>", with the entries it uses as its sources.
-6. Call `handoff_report` with the verdict, the evidence, the candidate, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+6. Call `bot_report` with the verdict, the evidence, the candidate, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
 
 ## Notes
 

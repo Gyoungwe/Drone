@@ -15,7 +15,7 @@ submit them.
 1. Call `handoff_candidates` with the handoff's id to list its candidates; if the record cannot be verified, tell the user why and stop: nothing from it is adopted.
 2. Show the user every pending candidate: its kind, title, content, Zotero fields if any, and the sources it rests on, and say it is a candidate, not a verified conclusion.
 3. For each candidate the user wants, call `handoff_candidates` with decision adopt; the user confirms before adoption runs. If the user does not want it, call it with decision reject.
-4. Read the result: a research note is written by the note adapter, a Zotero item is sent via the Zotero adapter (confirmed by the user), and a Wiki change is submitted with `research_propose_wiki_update`.
+4. Read the result: a research note is written by the note adapter, a Zotero item is sent via the Zotero adapter (confirmed by the user), and a Wiki change is submitted with `knowledge_wiki`.
 5. Tell the user what was written and where, what stays pending, and which candidates were rejected.
 
 ## Notes

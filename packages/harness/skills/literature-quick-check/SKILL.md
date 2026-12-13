@@ -5,7 +5,7 @@ description: 文献 bot 的「快速查证」工作方案（只读）：用 lite
 
 # Quick check
 
-You only read; anything worth keeping goes back as a candidate in `handoff_report`, never written
+You only read; anything worth keeping goes back as a candidate in `bot_report`, never written
 by you.
 
 ## Steps
@@ -16,7 +16,7 @@ by you.
 4. Answer with `research_answer_sources`, or write the answer yourself from the receipts, citing every statement.
 5. Decide the verdict: pass when the sources settle the question, issue when they contradict the claim, blocked when the sources in scope are not enough.
 6. If a short research note is worth keeping, add it as a research-note candidate with the receipts it rests on as sources; do not save it yourself.
-7. Call `handoff_report` with the verdict, the receipts as evidence, any candidates, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+7. Call `bot_report` with the verdict, the receipts as evidence, any candidates, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
 
 ## Notes
 

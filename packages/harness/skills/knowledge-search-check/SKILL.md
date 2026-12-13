@@ -10,11 +10,11 @@ You only read.
 ## Steps
 
 1. Restate the question or the answer to check from the task brief in one sentence.
-2. Prepare the knowledge base with `research_prepare_knowledge`, then search it with `research_search_knowledge` or `knowledge_search`.
-3. Read the matching entries with `research_read_knowledge` and keep what each one says, with its reference.
+2. Check the knowledge base with `knowledge_status`, then search it with `knowledge_search`.
+3. Read the matching entries with `knowledge_read` and keep what each one says, with its reference.
 4. Compare the answer or claim against the stored evidence statement by statement, noting every supported point, contradiction, or gap.
 5. Decide the verdict: pass when the stored evidence supports it, issue when it contradicts it, blocked when the knowledge base has nothing on it.
-6. Call `handoff_report` with the verdict, the entries and check results as evidence, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+6. Call `bot_report` with the verdict, the entries and check results as evidence, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
 
 ## Notes
 

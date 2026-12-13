@@ -16,7 +16,7 @@ nothing.
 4. List each included source with the criterion it meets, and each excluded source with the criterion it fails.
 5. For each included source worth keeping in Zotero, add a zotero-item candidate with its title, authors, year and identifier, and the receipt or search result as its source.
 6. Add one research-note candidate holding the screening table: queries, counts, included and excluded with reasons.
-7. Call `handoff_report` with the verdict, the queries and receipts as evidence, the candidates, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+7. Call `bot_report` with the verdict, the queries and receipts as evidence, the candidates, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
 
 ## Notes
 

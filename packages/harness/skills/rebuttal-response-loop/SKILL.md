@@ -13,7 +13,7 @@ Use this playbook for pre-submission self-review or journal revision rounds. Kee
 2. **Triage comments into action tracks**: Split every numbered comment into:
    - **Computational follow-up**: new controls, sensitivity analyses, alternative normalizations, or extra validation plots.
    - **Literature or text clarification**: framing, limitations, citation additions (verified via `citation_verify`), or method wording edits.
-3. **Run isolated follow-up analyses & re-verify**: For computational follow-ups, dispatch the `analysis` bot via `subagent` into a fresh `analysis-results/` run directory so original outputs stay untouched and new evidence capsules are captured. Route every new result file to the `review` bot (`result-review`) and require a signed `handoff_report` with `verdict: "pass"` before citing it.
+3. **Run isolated follow-up analyses & re-verify**: For computational follow-ups, dispatch the `analysis` bot via `subagent` into a fresh `analysis-results/` run directory so original outputs stay untouched and new evidence capsules are captured. Route every new result file to the `review` bot (`result-review`) and require a signed `bot_report` with `verdict: "pass"` before citing it.
 4. **Draft `Response_to_Reviewers.md` & revision log**: Compile a structured point-by-point response containing, for each comment: (a) verbatim reviewer comment, (b) concise author response, (c) exact manuscript/figure/table revision diff or section pointer, and (d) capsule Run ID or verified DOI evidence. Export to Word via the `docx` skill when requested.
 5. **Deliver revised bundle**: Run `figure-source-curation` if figures or tables changed, then deliver the revised manuscript, updated figures, and `Response_to_Reviewers.md` with `deliver_files`.
 

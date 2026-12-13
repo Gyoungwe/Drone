@@ -5,7 +5,7 @@ description: 文献 bot 的「单篇精读」工作方案（只读）：带回�
 
 # Close reading
 
-You only read; the note and the Zotero item go back as candidates in `handoff_report`, never
+You only read; the note and the Zotero item go back as candidates in `bot_report`, never
 written by you.
 
 ## Steps
@@ -16,7 +16,7 @@ written by you.
 4. Check the main claims against the methods and data you read, and list any claim the paper does not support.
 5. Add a research-note candidate: title, the note text from steps 3 and 4, and the receipt as its source.
 6. If the user asked to keep the paper in Zotero, add a zotero-item candidate with the title, authors, year and identifier as its content and the receipt as its source.
-7. Call `handoff_report` with the verdict, the receipt as evidence, the candidates, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+7. Call `bot_report` with the verdict, the receipt as evidence, the candidates, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
 
 ## Notes
 
