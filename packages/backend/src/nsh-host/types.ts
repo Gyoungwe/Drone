@@ -31,6 +31,17 @@ export type {
 	ResolveKnowledgeProposalOptions,
 } from "./types-knowledge";
 
+export type {
+	RecordUsageEventResult,
+	UsageCategory,
+	UsageCounterItem,
+	UsageDailyPoint,
+	UsageModelItem,
+	UsageRecommendation,
+	UsageStatsReport,
+	UsageTokenTotals,
+} from "./types-usage";
+
 export interface StatusBarItem {
 	readonly id: string;
 	readonly align: "left" | "right";
@@ -216,6 +227,8 @@ export interface SkillCatalogEntry {
 	readonly summaryEn: string;
 	readonly detailMarkdown: string;
 	readonly updatable?: boolean;
+	readonly usageCount?: number;
+	readonly lastUsedAt?: string | null;
 }
 
 export interface IntegrationToggleEntry {
