@@ -51,6 +51,10 @@ jobs:
           elif [ "$EVENT_NAME" = "release" ]; then
             TAG="$RELEASE_TAG"
           fi
+          if [ -n "$TAG" ] && [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag (expected v<semver>): $TAG" >&2
+            exit 1
+          fi
           echo "target_tag=${TAG}" >> "$GITHUB_OUTPUT"
           if [ -z "${SIGNPATH_API_TOKEN:-}" ] || [ -z "${SIGNPATH_ORGANIZATION_ID:-}" ]; then
             echo "::notice::SIGNPATH_API_TOKEN or SIGNPATH_ORGANIZATION_ID not configured; skipping Windows SignPath signing cleanly. See docs/code-signing-policy.md to activate."
@@ -99,11 +103,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
           New-Item -ItemType Directory -Force -Path windows-unpacked, windows-unsigned | Out-Null
-          tar -xf windows-release/drone-windows-x64.zip -C windows-unpacked
+          & $tarExe -xf windows-release/drone-windows-x64.zip -C windows-unpacked
           if ($LASTEXITCODE -ne 0) { throw "Failed to extract drone-windows-x64.zip ($LASTEXITCODE)" }
-          $exe = Get-ChildItem -Path windows-unpacked -Recurse -File -Filter "Drone.exe" | Select-Object -First 1
-          if (-not $exe) { throw "Drone.exe not found inside drone-windows-x64.zip" }
+          $exeMatches = @(Get-ChildItem -Path windows-unpacked -Recurse -File -Filter "Drone.exe")
+          if ($exeMatches.Count -ne 1) { throw "Expected exactly 1 Drone.exe inside drone-windows-x64.zip, found $($exeMatches.Count)" }
+          $exe = $exeMatches[0]
           Copy-Item -LiteralPath $exe.FullName -Destination windows-unsigned/Drone.exe -Force
           Get-ChildItem -Path windows-unsigned -File | Format-Table Name, Length
 
@@ -133,21 +139,32 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $signedExe = Get-ChildItem -Path windows-signed -Recurse -File -Filter "Drone.exe" | Select-Object -First 1
-          if (-not $signedExe) { throw "No signed Drone.exe found in windows-signed/." }
+          $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+          $signedMatches = @(Get-ChildItem -Path windows-signed -Recurse -File -Filter "Drone.exe")
+          if ($signedMatches.Count -ne 1) { throw "Expected exactly 1 signed Drone.exe in windows-signed/, found $($signedMatches.Count)" }
+          $signedExe = $signedMatches[0]
           node scripts/check-release-signing.mjs --verify --platform windows --artifact $signedExe.FullName
           if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed ($LASTEXITCODE)" }
 
-          $origExe = Get-ChildItem -Path windows-unpacked -Recurse -File -Filter "Drone.exe" | Select-Object -First 1
+          $origMatches = @(Get-ChildItem -Path windows-unpacked -Recurse -File -Filter "Drone.exe")
+          if ($origMatches.Count -ne 1) { throw "Expected exactly 1 original Drone.exe in windows-unpacked/, found $($origMatches.Count)" }
+          $origExe = $origMatches[0]
           Copy-Item -LiteralPath $signedExe.FullName -Destination $origExe.FullName -Force
 
           New-Item -ItemType Directory -Force -Path windows-signed-dist | Out-Null
-          tar -a -c -f windows-signed-dist/drone-windows-x64.zip -C windows-unpacked .
+          & $tarExe -a -c -f windows-signed-dist/drone-windows-x64.zip -C windows-unpacked .
           if ($LASTEXITCODE -ne 0) { throw "Failed to repackage signed drone-windows-x64.zip ($LASTEXITCODE)" }
 
           $newHash = (Get-FileHash -LiteralPath windows-signed-dist/drone-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          $existingLines = Get-Content -LiteralPath windows-release/SHA256SUMS | Where-Object { $_ -and ($_ -notmatch '\s+\*?drone-windows-x64\.zip$') }
-          $updatedLines = @($existingLines) + @("$newHash  drone-windows-x64.zip") | Sort-Object { ($_ -split '\s+', 2)[1] }
+          $originalSums = @(Get-Content -LiteralPath windows-release/SHA256SUMS | Where-Object { $_.Trim() -ne '' })
+          $originalMacLines = @($originalSums | Where-Object { $_ -match '\s+\*?drone-mac-arm64\.dmg$' })
+          $existingLines = @($originalSums | Where-Object { $_ -notmatch '\s+\*?drone-windows-x64\.zip$' })
+          $updatedLines = @($existingLines + @("$newHash  drone-windows-x64.zip") | Sort-Object -CaseSensitive { ($_ -split '\s+', 2)[1] })
+          foreach ($macLine in $originalMacLines) {
+            if ($updatedLines -notcontains $macLine) {
+              throw "Failed to preserve macOS SHA256SUMS entry: $macLine"
+            }
+          }
           [System.IO.File]::WriteAllText(
             (Join-Path (Resolve-Path windows-signed-dist).Path 'SHA256SUMS'),
             (($updatedLines -join "`n") + "`n"),

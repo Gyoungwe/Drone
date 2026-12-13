@@ -51,8 +51,9 @@ test("zero workflows rely on github.event_name == 'workflow_call' (use inputs.ta
 	}
 });
 
-test("release-electron-archived.yml has no push trigger and keeps manual workflow_dispatch", () => {
+test("release-electron-archived.yml has no push trigger, least-privilege top-level permissions, and keeps manual workflow_dispatch", () => {
 	const { parsed } = readWorkflow("release-electron-archived.yml");
+	assert.deepEqual(parsed.permissions, { contents: "read" });
 	assert.equal("push" in (parsed.on ?? {}), false, "archived Electron workflow must not trigger on push");
 	assert.ok(
 		"workflow_dispatch" in (parsed.on ?? {}),
@@ -95,10 +96,29 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 	for (const legacyToken of ["latest-mac.yml", ".blockmap", "drone-mac-x64.dmg", "electron-builder"]) {
 		assert.equal(raw.includes(legacyToken), false, `release.yml must not reference legacy ${legacyToken}`);
 	}
+
+	// Ensure homebrew-cask and website skip prereleases and dry_run, and prepare validates version before pushing a tag.
+	assert.match(String(parsed.jobs?.["homebrew-cask"]?.if ?? ""), /prerelease\s*!=\s*'true'/);
+	assert.match(String(parsed.jobs?.["homebrew-cask"]?.if ?? ""), /dry_run\s*!=\s*'true'/);
+	assert.match(String(parsed.jobs?.website?.if ?? ""), /prerelease\s*!=\s*'true'/);
+	const prepareSteps = (parsed.jobs?.prepare?.steps ?? []).map((s) => s.name ?? "");
+	const validateIdx = prepareSteps.findIndex((n) =>
+		n.includes("Validate release tag matches package version"),
+	);
+	const tagIdx = prepareSteps.findIndex((n) => n.includes("Create or verify release tag"));
+	assert.ok(
+		validateIdx >= 0 && tagIdx >= 0 && validateIdx < tagIdx,
+		"prepare must validate version before creating/pushing git tag",
+	);
 });
 
-test("release.yml, windows-signpath.yml, and android-apk.yml avoid inline GitHub expression interpolation in run steps", () => {
-	for (const name of ["release.yml", "windows-signpath.yml", "android-apk.yml"]) {
+test("all 4 release-related workflows avoid inline GitHub expression interpolation in run steps", () => {
+	for (const name of [
+		"release.yml",
+		"release-electron-archived.yml",
+		"windows-signpath.yml",
+		"android-apk.yml",
+	]) {
 		const { parsed } = readWorkflow(name);
 		for (const { jobName, stepName, run } of collectRunSteps(parsed)) {
 			assert.doesNotMatch(
@@ -110,12 +130,14 @@ test("release.yml, windows-signpath.yml, and android-apk.yml avoid inline GitHub
 	}
 });
 
-test("windows-signpath.yml and android-apk.yml gate workflow_call via inputs.tag != '' and target NSH artifacts", () => {
+test("windows-signpath.yml and android-apk.yml gate workflow_call via inputs.tag != '', validate semver tags, and target NSH artifacts", () => {
 	const win = readWorkflow("windows-signpath.yml");
 	const apk = readWorkflow("android-apk.yml");
 
 	assert.match(win.raw, /inputs\.tag\s*!=\s*''/);
 	assert.match(apk.raw, /inputs\.tag\s*!=\s*''/);
+	assert.match(win.raw, /\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+/);
+	assert.match(apk.raw, /\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+/);
 	assert.ok(
 		win.raw.includes("drone-windows-x64.zip"),
 		"windows-signpath.yml must target drone-windows-x64.zip",

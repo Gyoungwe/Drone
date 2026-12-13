@@ -18,7 +18,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-electron-archived-${{ github.ref }}
@@ -45,6 +45,10 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Release tag must be semver prefixed with v (got: $TAG)" >&2
+              exit 1
+            fi
             git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "Tag $TAG does not exist" >&2; exit 1; }
             echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "ref=$TAG" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -119,8 +123,11 @@ jobs:
     # Do not create a tag or draft release until both static validation and
     # the actual platform installers have passed their pre-upload checks.
     needs: [resolve, validate, build]
+    permissions:
+      contents: write
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      REPO: ${{ github.repository }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -151,12 +158,12 @@ jobs:
         run: |
           TAG="$RELEASE_TAG"
           NOTES="docs/releases/${TAG}.md"
-          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG already exists; reusing it for this workflow run."
           elif [ -f "$NOTES" ]; then
-            gh release create "$TAG" -R "${{ github.repository }}" --draft --title "$TAG" --notes-file "$NOTES"
+            gh release create "$TAG" -R "$REPO" --draft --title "$TAG" --notes-file "$NOTES"
           else
-            gh release create "$TAG" -R "${{ github.repository }}" --draft --title "$TAG" --generate-notes
+            gh release create "$TAG" -R "$REPO" --draft --title "$TAG" --generate-notes
           fi
 
   build:
@@ -179,6 +186,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      MATRIX_PLATFORM: ${{ matrix.platform }}
+      ACCEPTANCE_PLATFORM: ${{ matrix.acceptance_platform }}
+      ACCEPTANCE_ARCH: ${{ matrix.acceptance_arch }}
+      BUILDER_ARGS: ${{ matrix.builder_args }}
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       # electron-vite OOMs at the default heap on macos-latest while bundling the Pi 1.1.0 runtime.
       NODE_OPTIONS: --max-old-space-size=8192
@@ -222,7 +233,13 @@ jobs:
         env:
           # dist stages the locked extension Release assets with `gh` (scripts/stage-extension-packages.mjs).
           GH_TOKEN: ${{ github.token }}
-        run: npm run dist -w packages/desktop -- --publish never ${{ matrix.builder_args }}
+        run: |
+          if [ -n "${BUILDER_ARGS:-}" ]; then
+            read -r -a EXTRA_ARGS <<< "$BUILDER_ARGS"
+            npm run dist -w packages/desktop -- --publish never "${EXTRA_ARGS[@]}"
+          else
+            npm run dist -w packages/desktop -- --publish never
+          fi
       - name: Verify unsigned release mode
         shell: bash
         run: |
@@ -247,7 +264,7 @@ jobs:
           set -euo pipefail
           for FILE in release-assets/*; do
             NAME="$(basename "$FILE")"
-            case "${{ matrix.platform }}:$NAME" in
+            case "${MATRIX_PLATFORM}:$NAME" in
               mac:drone-mac-arm64.dmg|mac:drone-mac-arm64.dmg.blockmap|mac:drone-mac-arm64.zip|mac:drone-mac-arm64.zip.blockmap|mac:drone-mac-x64.dmg|mac:drone-mac-x64.dmg.blockmap|mac:drone-mac-x64.zip|mac:drone-mac-x64.zip.blockmap|mac:latest-mac.yml) ;;
               *) echo "Unexpected release file: $NAME" >&2; exit 1 ;;
             esac
@@ -258,8 +275,8 @@ jobs:
           set -euo pipefail
           node scripts/check-release-artifacts.mjs \
             --dir release-assets \
-            --platform "${{ matrix.acceptance_platform }}" \
-            --arch "${{ matrix.acceptance_arch }}" \
+            --platform "$ACCEPTANCE_PLATFORM" \
+            --arch "$ACCEPTANCE_ARCH" \
             --version "${RELEASE_TAG#v}" \
             --allow-unsigned \
             --report release-validation.json
@@ -279,8 +296,11 @@ jobs:
 
   publish:
     needs: [resolve, prepare, build]
+    permissions:
+      contents: write
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      REPO: ${{ github.repository }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -307,7 +327,7 @@ jobs:
           for ASSET in release-assets/*; do
             echo "Uploading $ASSET"
             ATTEMPT=1
-            until gh release upload "$RELEASE_TAG" "$ASSET" -R "${{ github.repository }}" --clobber; do
+            until gh release upload "$RELEASE_TAG" "$ASSET" -R "$REPO" --clobber; do
               if [ "$ATTEMPT" -ge 5 ]; then
                 echo "Failed to upload $ASSET after $ATTEMPT attempts." >&2
                 exit 1
@@ -324,7 +344,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$RELEASE_TAG"
-          ASSETS="$(gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name')"
+          ASSETS="$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name')"
           for LOCAL in release-assets/*; do
             NAME="$(basename "$LOCAL")"
             grep -Fxq "$NAME" <<<"$ASSETS" || { echo "Asset not on release: $NAME" >&2; exit 1; }
@@ -349,6 +369,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      REPO: ${{ github.repository }}
+      VERIFY_PLATFORM: ${{ matrix.platform }}
+      VERIFY_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -368,7 +391,7 @@ jobs:
           set -euo pipefail
           mkdir -p downloaded-assets
           gh release download "$RELEASE_TAG" \
-            -R "${{ github.repository }}" \
+            -R "$REPO" \
             --pattern "drone-mac-*.dmg" \
             --pattern "drone-mac-*.zip" \
             --pattern "drone-mac-*.dmg.blockmap" \
@@ -381,8 +404,8 @@ jobs:
           set -euo pipefail
           node scripts/check-release-artifacts.mjs \
             --dir downloaded-assets \
-            --platform "${{ matrix.platform }}" \
-            --arch "${{ matrix.arch }}" \
+            --platform "$VERIFY_PLATFORM" \
+            --arch "$VERIFY_ARCH" \
             --version "${RELEASE_TAG#v}" \
             --allow-unsigned \
             --expected-report expected-validation/release-validation.json \
@@ -390,20 +413,24 @@ jobs:
 
   finalize:
     needs: [resolve, post-upload-verify]
+    permissions:
+      contents: write
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      REPO: ${{ github.repository }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish verified draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "$RELEASE_TAG" -R "${{ github.repository }}" --draft=false
+        run: gh release edit "$RELEASE_TAG" -R "$REPO" --draft=false
 
   homebrew-cask:
     needs: [resolve, finalize]
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -419,7 +446,7 @@ jobs:
           set -euo pipefail
           mkdir -p release-dmgs homebrew-cask/Casks
           gh release download "$RELEASE_TAG" \
-            -R "${{ github.repository }}" \
+            -R "$REPO" \
             --pattern "drone-mac-arm64.dmg" \
             --pattern "drone-mac-x64.dmg" \
             --dir release-dmgs
@@ -487,6 +514,8 @@ jobs:
 
   android-apk:
     needs: [resolve, finalize]
+    permissions:
+      contents: write
     uses: ./.github/workflows/android-apk.yml
     with:
       tag: ${{ needs.resolve.outputs.tag }}
@@ -494,6 +523,8 @@ jobs:
 
   windows-signpath:
     needs: [resolve, finalize]
+    permissions:
+      contents: write
     uses: ./.github/workflows/windows-signpath.yml
     with:
       tag: ${{ needs.resolve.outputs.tag }}
@@ -501,9 +532,12 @@ jobs:
 
   core-update:
     needs: [resolve, finalize]
+    permissions:
+      contents: write
     runs-on: macos-latest
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      REPO: ${{ github.repository }}
       NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - name: Check signing key configuration
@@ -547,11 +581,11 @@ jobs:
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
           PREV_MANIFEST_ARGS=()
-          PREV_TAG="$(gh api "repos/${{ github.repository }}/releases?per_page=20" \
+          PREV_TAG="$(gh api "repos/${REPO}/releases?per_page=20" \
             --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"${RELEASE_TAG}\" and any(.assets[]?; .name == \"core-manifest.json\"))][0].tag_name // \"\"" \
             2>/dev/null || true)"
           if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" \
-            -R "${{ github.repository }}" \
+            -R "$REPO" \
             --pattern "core-manifest.json" \
             --output prev-manifest.json; then
             echo "Fetched previous core-manifest.json from ${PREV_TAG} for delta generation."
@@ -587,7 +621,7 @@ jobs:
           done
           gh release upload "$RELEASE_TAG" \
             "${ASSETS[@]}" \
-            -R "${{ github.repository }}" \
+            -R "$REPO" \
             --clobber
 
   website:

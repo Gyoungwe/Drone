@@ -172,11 +172,35 @@ test("packageNshWindows embeds node.exe and host, creates zip, and checkNshRelea
 		assert.equal(report.windowsZip.host.entrySha256, entrySha256);
 		assert.throws(
 			() => checkNshReleaseArtifacts({ dir: outDir, platform: "macos" }),
-			/Missing required macOS release artifact/,
+			/Missing required macOS release artifact|SHA256SUMS verified zero files/,
+		);
+
+		// Multi-platform SHA256SUMS (as downloaded from GitHub Release by windows-signpath.yml):
+		// --platform windows must validate all lines' syntax, tolerate absent macOS DMG, and still fail on --platform all or unknown missing assets.
+		const sumsPath = join(outDir, "SHA256SUMS");
+		const originalWinSums = readFileSync(sumsPath, "utf8").trim();
+		const fakeMacHash = "a".repeat(64);
+		writeFileSync(sumsPath, `${fakeMacHash}  drone-mac-arm64.dmg\n${originalWinSums}\n`, "utf8");
+		const multiReport = checkNshReleaseArtifacts({ dir: outDir, platform: "windows" });
+		assert.equal(multiReport.ok, true);
+		assert.equal(multiReport.sha256Sums.length, 1);
+		assert.equal(multiReport.sha256Sums[0].name, "drone-windows-x64.zip");
+		assert.throws(
+			() => checkNshReleaseArtifacts({ dir: outDir, platform: "all" }),
+			/Missing release asset drone-mac-arm64\.dmg/,
+		);
+		writeFileSync(sumsPath, `${fakeMacHash}  unknown-asset.bin\n${originalWinSums}\n`, "utf8");
+		assert.throws(
+			() => checkNshReleaseArtifacts({ dir: outDir, platform: "windows" }),
+			/Missing release asset unknown-asset\.bin/,
+		);
+		writeFileSync(sumsPath, `not-a-valid-hash  drone-mac-arm64.dmg\n${originalWinSums}\n`, "utf8");
+		assert.throws(
+			() => checkNshReleaseArtifacts({ dir: outDir, platform: "windows" }),
+			/Invalid SHA256SUMS line/,
 		);
 
 		// Tamper with SHA256SUMS and confirm strict rejection.
-		const sumsPath = join(outDir, "SHA256SUMS");
 		writeFileSync(sumsPath, `${"f".repeat(64)}  drone-windows-x64.zip\n`, "utf8");
 		assert.throws(() => checkNshReleaseArtifacts({ dir: outDir }), /SHA-256 mismatch/);
 

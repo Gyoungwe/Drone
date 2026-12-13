@@ -58,19 +58,35 @@ export function parseSha256SumsText(text) {
 	return entries;
 }
 
-export function verifySha256Sums(distDir) {
+const PLATFORM_ASSETS = {
+	macos: "drone-mac-arm64.dmg",
+	windows: "drone-windows-x64.zip",
+};
+
+export function verifySha256Sums(distDir, options = {}) {
 	const sumsPath = join(distDir, "SHA256SUMS");
 	assertRegularFile(sumsPath, "SHA256SUMS");
+	const platform = String(options.platform ?? "all")
+		.trim()
+		.toLowerCase();
+	const allowedAbsentOtherPlatform =
+		platform === "macos" ? PLATFORM_ASSETS.windows : platform === "windows" ? PLATFORM_ASSETS.macos : null;
 	const entries = parseSha256SumsText(readFileSync(sumsPath, "utf8"));
 	const verified = [];
 	for (const [name, expected] of entries) {
 		const filePath = join(distDir, name);
+		if (allowedAbsentOtherPlatform && name === allowedAbsentOtherPlatform && !existsSync(filePath)) {
+			continue;
+		}
 		assertRegularFile(filePath, `release asset ${name}`);
 		const actual = sha256FileSync(filePath);
 		if (!hashesMatch(actual, expected)) {
 			throw new Error(`SHA-256 mismatch for ${name}: expected ${expected}, got ${actual}`);
 		}
 		verified.push({ name, sha256: actual });
+	}
+	if (verified.length === 0) {
+		throw new Error(`SHA256SUMS verified zero files for platform "${platform}" in ${distDir}`);
 	}
 	return verified;
 }
@@ -307,7 +323,7 @@ export function checkNshReleaseArtifacts(options = {}) {
 	};
 
 	if (existsSync(join(distDir, "SHA256SUMS")) || !options.allowMissingSums) {
-		report.sha256Sums = verifySha256Sums(distDir);
+		report.sha256Sums = verifySha256Sums(distDir, { platform });
 	}
 
 	const verifiedNames = new Set(report.sha256Sums.map((entry) => entry.name));

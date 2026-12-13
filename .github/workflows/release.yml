@@ -78,7 +78,7 @@ jobs:
           fi
 
           NSH_REF="${INPUT_NSH_REF:-main}"
-          if [[ ! "$NSH_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+          if [[ ! "$NSH_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || ! git check-ref-format --allow-onelevel "$NSH_REF" >/dev/null 2>&1; then
             echo "Invalid nsh_ref: $NSH_REF" >&2
             exit 1
           fi
@@ -86,6 +86,10 @@ jobs:
           RELEASE="true"
           if [ "$EVENT" = "workflow_dispatch" ] && [ -n "${INPUT_TAG:-}" ]; then
             TAG="$INPUT_TAG"
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Release tag must be semver prefixed with v (got: $TAG)" >&2
+              exit 1
+            fi
             if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
               REF="$TAG"
             elif [ "$DRY_RUN" = "true" ]; then
@@ -158,6 +162,12 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
+      - name: Validate release tag matches package version
+        if: needs.resolve.outputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" == v* ]] || { echo "Release tag must start with v" >&2; exit 1; }
+          test "v$(node -p "require('./packages/desktop/package.json').version")" = "$RELEASE_TAG"
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
       - name: Stage bundled extension packages
@@ -285,7 +295,7 @@ jobs:
             --host-dir .local/nsh-stage/host \
             --version "$VERSION" \
             --out dist-nsh \
-            --node-bin "$(which node)"
+            --node-bin "$(command -v node)"
 
       - name: Verify macOS NSH release artifacts
         shell: bash
@@ -423,7 +433,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $NODE_BIN = (Get-Command node).Source
+          $NODE_BIN = (Get-Command node -CommandType Application).Source
           node scripts/package-nsh-windows.mjs `
             --nsh-repo .local/drone-nsh `
             --host-dir .local/nsh-stage/host `
@@ -476,6 +486,11 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.ref }}
           fetch-depth: 0
+      - name: Validate release tag matches package version
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" == v* ]] || { echo "Release tag must start with v" >&2; exit 1; }
+          test "v$(node -p "require('./packages/desktop/package.json').version")" = "$RELEASE_TAG"
       - name: Create or verify release tag after validation
         run: |
           set -euo pipefail
@@ -488,11 +503,6 @@ jobs:
             git tag -a "$RELEASE_TAG" "$CANDIDATE" -m "$RELEASE_TAG"
             git push origin "refs/tags/${RELEASE_TAG}"
           fi
-      - name: Validate release tag matches package version
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" == v* ]] || { echo "Release tag must start with v" >&2; exit 1; }
-          test "v$(node -p "require('./packages/desktop/package.json').version")" = "$RELEASE_TAG"
       - name: Prepare draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -636,7 +646,7 @@ jobs:
 
   homebrew-cask:
     needs: [resolve, finalize]
-    if: needs.resolve.outputs.release == 'true' && needs.resolve.outputs.dry_run != 'true'
+    if: needs.resolve.outputs.release == 'true' && needs.resolve.outputs.dry_run != 'true' && needs.resolve.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
@@ -746,7 +756,7 @@ jobs:
 
   website:
     needs: [resolve, finalize]
-    if: needs.resolve.outputs.release == 'true' && needs.resolve.outputs.dry_run != 'true'
+    if: needs.resolve.outputs.release == 'true' && needs.resolve.outputs.dry_run != 'true' && needs.resolve.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Cloudflare Pages deploy hook
