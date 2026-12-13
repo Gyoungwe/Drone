@@ -13,7 +13,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
 ];
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
-const SAFE_ENTRY_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_ENTRY_RE = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
 const WIN_SYSTEM_ROOT_RE = /^[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\?)*$/;
 
 const installation = new URL("../../../../", import.meta.url);
@@ -27,7 +27,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Keep these pins in sync with the native pre-spawn manifest in development mode.
-const DEV_ENTRY_SHA256 = "5a61f9c7f8409583ec8e6fe3aaddb7d02f73ec8ca10466d36ad0a7ce4e6f57aa";
+const DEV_ENTRY_SHA256 = "1c85d1e404bd2074b796661a01bcbb20ba0810b68356eed45a4cb0c92e456949";
 const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const devManifest = [
 	[devEntryUrl, DEV_ENTRY_SHA256],
@@ -102,6 +102,18 @@ function assertRegularFile(filePath: string, label: string): void {
 	}
 }
 
+function assertRegularDir(dirPath: string, label: string): void {
+	let st: ReturnType<typeof lstatSync>;
+	try {
+		st = lstatSync(dirPath);
+	} catch {
+		throw new NshHostError("INSECURE_RUNTIME", `${label} is missing: ${dirPath}`);
+	}
+	if (st.isSymbolicLink() || !st.isDirectory()) {
+		throw new NshHostError("INSECURE_RUNTIME", `${label} must be a non-symlink directory`);
+	}
+}
+
 function sameFilePath(actualPath: string, expectedPath: string, platform: NodeJS.Platform): boolean {
 	const normalize = (p: string): string => {
 		let resolved: string;
@@ -168,8 +180,7 @@ export function readHostManifest(manifestPath: string): HostManifest {
 	const record = parsed as Record<string, unknown>;
 	if (
 		record.schemaVersion !== 1 ||
-		typeof record.entry !== "string" ||
-		!SAFE_ENTRY_RE.test(record.entry) ||
+		record.entry !== "nsh-host.mjs" ||
 		typeof record.entrySha256 !== "string" ||
 		!SHA256_RE.test(record.entrySha256) ||
 		typeof record.builtAt !== "string" ||
@@ -211,6 +222,7 @@ export function assertHostIntegrity(
 		if (!bundleDir) {
 			throw new NshHostError("INSECURE_RUNTIME", "Packaged host bundle directory is required");
 		}
+		assertRegularDir(bundleDir, "Host bundle directory");
 		const manifest = readHostManifest(join(bundleDir, "host-manifest.json"));
 		const entryPath = join(bundleDir, manifest.entry);
 		assertRegularFile(entryPath, "Host entry");
@@ -254,6 +266,9 @@ const allowed = new Set([
 	"TMP",
 	"APPDATA",
 	"LOCALAPPDATA",
+	"HOMEDRIVE",
+	"HOMEPATH",
+	"PATHEXT",
 ]);
 const allowedLower = new Set([...allowed].map((key) => key.toLowerCase()));
 
@@ -290,7 +305,11 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 	const platform = options.platform ?? process.platform;
 	const layout = resolveHostLayout({ env, entryUrl: options.entryUrl });
 	const mode = options.mode ?? layout.mode;
-	const nodeOptions = env.NODE_OPTIONS?.trim();
+	const nodeOptions = (
+		platform === "win32"
+			? Object.entries(env).find(([k]) => k.toLowerCase() === "node_options")?.[1]
+			: env.NODE_OPTIONS
+	)?.trim();
 	sanitizeEnv(env, platform);
 
 	if (nodeOptions || !entry) {
@@ -302,6 +321,7 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 		if (!bundleDir || flags.length !== 1 || flags[0] !== "--disable-sigusr1") {
 			throw new NshHostError("INSECURE_RUNTIME", "Unexpected packaged Node runtime flags");
 		}
+		assertRegularDir(bundleDir, "Host bundle directory");
 		const manifest = readHostManifest(join(bundleDir, "host-manifest.json"));
 		const expectedEntry = join(bundleDir, manifest.entry);
 		assertRegularFile(entry, "Host entry");

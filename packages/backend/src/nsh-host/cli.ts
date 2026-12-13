@@ -62,8 +62,18 @@ function verifyBundledAgents(agentsDir: string): number {
 	return entries.length;
 }
 
+function readExpectedHostSha256(env: NodeJS.ProcessEnv): string | undefined {
+	const hasVar = Object.hasOwn(env, "DRONE_NSH_HOST_SHA256");
+	const raw = env.DRONE_NSH_HOST_SHA256;
+	if (env.DRONE_NSH_PACKAGED === "1" && !hasVar) {
+		throw new NshHostError("INSECURE_RUNTIME", "Packaged mode requires DRONE_NSH_HOST_SHA256");
+	}
+	if (!hasVar) return undefined;
+	return typeof raw === "string" ? raw.trim() : "";
+}
+
 export async function runSelfCheck(): Promise<SelfCheckResult> {
-	const expectedHostSha256 = process.env.DRONE_NSH_HOST_SHA256?.trim() || undefined;
+	const expectedHostSha256 = readExpectedHostSha256(process.env);
 	const layout = resolveHostLayout({ env: process.env, entryUrl: import.meta.url });
 	assertSecureNodeRuntime({
 		mode: layout.mode,
@@ -140,7 +150,7 @@ export async function runNshHostCli(
 		await runSelfCheck();
 		return null;
 	}
-	const expectedHostSha256 = process.env.DRONE_NSH_HOST_SHA256?.trim() || undefined;
+	const expectedHostSha256 = readExpectedHostSha256(process.env);
 	const layout = resolveHostLayout({ env: process.env, entryUrl: import.meta.url });
 	assertSecureNodeRuntime({
 		mode: layout.mode,

@@ -35,6 +35,9 @@ it("enforces HTTPS and strict GitHub host allowlist against SSRF", () => {
 	expect(assertAllowedUpdateUrl("https://objects.githubusercontent.com/some-blob").hostname).toBe(
 		"objects.githubusercontent.com",
 	);
+	expect(assertAllowedUpdateUrl("https://release-assets.githubusercontent.com/some-blob").hostname).toBe(
+		"release-assets.githubusercontent.com",
+	);
 
 	expect(() => assertAllowedUpdateUrl("http://api.github.com/repos/Gyoungwe/Drone/releases/latest")).toThrow(
 		"HTTPS",
@@ -117,9 +120,15 @@ it("verifies artifact SHA-256 in constant time and rejects tampered/missing/syml
 	}
 });
 
-it("rejects malformed or path-traversal SHA256SUMS entries", () => {
+it("rejects malformed, duplicate, or path-traversal SHA256SUMS entries and invalid semver", () => {
 	expect(() => parseSha256Sums("not-a-hash  drone.dmg")).toThrow("Malformed SHA256SUMS");
 	expect(() => parseSha256Sums(`${"a".repeat(64)}  ../evil.dmg`)).toThrow("Unsafe asset name");
+	expect(() =>
+		parseSha256Sums(`${"a".repeat(64)}  drone-mac-arm64.dmg\n${"b".repeat(64)}  drone-mac-arm64.dmg\n`),
+	).toThrow("Duplicate SHA256SUMS");
+	expect(() => compareSemver("01.2.3", "1.2.3")).toThrow("Invalid semver");
+	expect(() => compareSemver("1.0.0-alpha..1", "1.0.0")).toThrow("Invalid semver");
+	expect(compareSemver("1.0.0-9007199254740993", "1.0.0-9007199254740992")).toBe(1);
 });
 
 it("queries latest release and requires SHA256SUMS entry for update", async () => {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildNshHostBundle } from "./build-nsh-host-bundle.mjs";
 import {
+	assertSafeZipArchive,
 	checkNshReleaseArtifacts,
 	verifyHostDirIntegrity,
 	verifyMacAppStructure,
@@ -155,6 +156,28 @@ test("packageNshWindows embeds node.exe and host, creates zip, and checkNshRelea
 		writeFileSync(join(hostDir, "nsh-host.mjs"), "console.log('tampered');\n", "utf8");
 		assert.throws(() => verifyHostDirIntegrity(hostDir), /Host entry SHA-256 mismatch/);
 		assert.ok(readFileSync(sumsPath, "utf8").includes("drone-windows-x64.zip"));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("assertSafeZipArchive rejects path traversal entries before extraction", () => {
+	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-zipslip-test-"));
+	try {
+		const evilName = Buffer.from("../evil.txt", "utf8");
+		const cd = Buffer.alloc(46 + evilName.length);
+		cd.writeUInt32LE(0x02014b50, 0);
+		cd.writeUInt16LE(evilName.length, 28);
+		evilName.copy(cd, 46);
+		const eocd = Buffer.alloc(22);
+		eocd.writeUInt32LE(0x06054b50, 0);
+		eocd.writeUInt16LE(1, 8);
+		eocd.writeUInt16LE(1, 10);
+		eocd.writeUInt32LE(cd.length, 12);
+		eocd.writeUInt32LE(0, 16);
+		const zipPath = join(dir, "evil.zip");
+		writeFileSync(zipPath, Buffer.concat([cd, eocd]));
+		assert.throws(() => assertSafeZipArchive(zipPath), /path traversal/);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

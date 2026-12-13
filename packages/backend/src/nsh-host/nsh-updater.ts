@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createReadStream, lstatSync } from "node:fs";
+import { constants as fsConstants, lstatSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { NshHostError } from "./types";
 
 export const DEFAULT_LATEST_RELEASE_URL = "https://api.github.com/repos/Gyoungwe/Drone/releases/latest";
@@ -7,13 +8,15 @@ export const ALLOWED_UPDATE_HOSTS: ReadonlySet<string> = new Set([
 	"api.github.com",
 	"github.com",
 	"objects.githubusercontent.com",
+	"release-assets.githubusercontent.com",
 ]);
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
-const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const SEMVER_RE =
+	/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const NUMERIC_ID_RE = /^(?:0|[1-9]\d*)$/;
 
 export type UpdateFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -45,9 +48,9 @@ export interface Sha256VerificationResult {
 }
 
 interface ParsedSemver {
-	readonly major: number;
-	readonly minor: number;
-	readonly patch: number;
+	readonly major: bigint;
+	readonly minor: bigint;
+	readonly patch: bigint;
 	readonly prerelease: readonly string[];
 }
 
@@ -80,9 +83,9 @@ function parseSemver(version: string): ParsedSemver {
 		throw new NshHostError("INVALID_VERSION", `Invalid semver string: "${version}"`);
 	}
 	return {
-		major: Number(match[1]),
-		minor: Number(match[2]),
-		patch: Number(match[3]),
+		major: BigInt(match[1] ?? "0"),
+		minor: BigInt(match[2] ?? "0"),
+		patch: BigInt(match[3] ?? "0"),
 		prerelease: match[4] ? match[4].split(".") : [],
 	};
 }
@@ -110,7 +113,7 @@ export function compareSemver(left: string, right: string): -1 | 0 | 1 {
 		if (idA === idB) continue;
 		const numA = NUMERIC_ID_RE.test(idA);
 		const numB = NUMERIC_ID_RE.test(idB);
-		if (numA && numB) return Number(idA) > Number(idB) ? 1 : -1;
+		if (numA && numB) return BigInt(idA) > BigInt(idB) ? 1 : -1;
 		if (numA !== numB) return numA ? -1 : 1;
 		return idA > idB ? 1 : -1;
 	}
@@ -129,8 +132,11 @@ export function parseSha256Sums(sha256SumsText: string): ReadonlyMap<string, str
 			throw new NshHostError("INVALID_SHA256SUMS", `Malformed SHA256SUMS line: "${line}"`);
 		}
 		const name = rawName.trim();
-		if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+		if (name.includes("/") || name.includes("\\") || name.includes("\0") || name === "." || name === "..") {
 			throw new NshHostError("INVALID_SHA256SUMS", `Unsafe asset name in SHA256SUMS: "${name}"`);
+		}
+		if (entries.has(name)) {
+			throw new NshHostError("INVALID_SHA256SUMS", `Duplicate SHA256SUMS entry for "${name}"`);
 		}
 		entries.set(name, hashHex.toLowerCase());
 	}
@@ -158,9 +164,24 @@ export async function verifyArtifactSha256(
 		throw new NshHostError("ARTIFACT_INVALID", "Artifact must be a non-symlink regular file");
 	}
 
+	const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+	const handle = await open(filePath, openFlags).catch((err: NodeJS.ErrnoException) => {
+		if (err.code === "ELOOP") {
+			throw new NshHostError("ARTIFACT_INVALID", "Artifact must be a non-symlink regular file");
+		}
+		throw new NshHostError("ARTIFACT_MISSING", `Artifact file cannot be opened: ${filePath}`);
+	});
 	const hash = createHash("sha256");
-	for await (const chunk of createReadStream(filePath)) {
-		hash.update(chunk as Buffer);
+	try {
+		const fdStat = await handle.stat();
+		if (!fdStat.isFile()) {
+			throw new NshHostError("ARTIFACT_INVALID", "Artifact must be a non-symlink regular file");
+		}
+		for await (const chunk of handle.createReadStream({ autoClose: false })) {
+			hash.update(chunk as Buffer);
+		}
+	} finally {
+		await handle.close();
 	}
 	const actual = hash.digest("hex");
 	const actualBuf = Buffer.from(actual, "utf8");
@@ -177,6 +198,7 @@ export async function verifyArtifactSha256(
 async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
 	const contentLength = response.headers.get("content-length");
 	if (contentLength && Number(contentLength) > maxBytes) {
+		await response.body?.cancel();
 		throw new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`);
 	}
 	if (!response.body) {
@@ -220,16 +242,18 @@ export async function fetchAllowlistedText(
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
 		for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+			const parsedCurrent = new URL(currentUrl);
 			const response = await fetchFn(currentUrl, {
 				method: "GET",
 				redirect: "manual",
 				signal: controller.signal,
 				headers: {
-					Accept: "application/vnd.github+json",
+					Accept: parsedCurrent.hostname === "api.github.com" ? "application/vnd.github+json" : "*/*",
 					"User-Agent": "Drone-NSH-Updater/1.0",
 				},
 			});
 			if (response.status >= 300 && response.status < 400) {
+				await response.body?.cancel();
 				const location = response.headers.get("location");
 				if (!location) {
 					throw new NshHostError("UPDATE_REDIRECT_INVALID", "Redirect response missing Location header");
@@ -239,6 +263,7 @@ export async function fetchAllowlistedText(
 				continue;
 			}
 			if (!response.ok) {
+				await response.body?.cancel();
 				throw new NshHostError("UPDATE_HTTP_ERROR", `Update request failed with HTTP ${response.status}`);
 			}
 			return await readBoundedText(response, maxBytes);
@@ -300,11 +325,17 @@ export async function checkForNshUpdate(options: NshUpdateCheckOptions): Promise
 		maxBytes: options.maxBytes,
 	};
 
-	const release = JSON.parse(await fetchAllowlistedText(releaseApiUrl, fetchOpts)) as {
+	let release: {
 		tag_name?: unknown;
 		html_url?: unknown;
 		assets?: ReadonlyArray<{ name?: unknown; browser_download_url?: unknown }>;
 	};
+	try {
+		release = JSON.parse(await fetchAllowlistedText(releaseApiUrl, fetchOpts)) as typeof release;
+	} catch (error) {
+		if (error instanceof NshHostError) throw error;
+		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Latest release response is not valid JSON");
+	}
 	if (typeof release?.tag_name !== "string" || !release.tag_name.trim()) {
 		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Latest release payload missing tag_name");
 	}

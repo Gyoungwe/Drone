@@ -56,7 +56,12 @@ export function parseSha256Sums(content) {
 	const map = new Map();
 	for (const line of String(content ?? "").split(/\r?\n/)) {
 		const match = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim());
-		if (match) map.set(match[2].trim(), match[1].toLowerCase());
+		if (!match) continue;
+		const name = match[2].trim();
+		if (map.has(name)) {
+			throw new Error(`Duplicate SHA256SUMS entry for "${name}"`);
+		}
+		map.set(name, match[1].toLowerCase());
 	}
 	return map;
 }

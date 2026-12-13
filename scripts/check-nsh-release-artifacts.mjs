@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
-const SAFE_NAME_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_NAME_RE = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
 
 function sha256FileSync(filePath) {
 	return createHash("sha256").update(readFileSync(filePath)).digest("hex");
@@ -37,8 +46,11 @@ export function parseSha256SumsText(text) {
 		const match = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line);
 		if (!match) throw new Error(`Invalid SHA256SUMS line: "${line}"`);
 		const name = match[2].trim();
-		if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+		if (name.includes("/") || name.includes("\\") || name.includes("\0") || name === "." || name === "..") {
 			throw new Error(`Unsafe filename in SHA256SUMS: "${name}"`);
+		}
+		if (entries.has(name)) {
+			throw new Error(`Duplicate filename in SHA256SUMS: "${name}"`);
 		}
 		entries.set(name, match[1].toLowerCase());
 	}
@@ -129,10 +141,58 @@ function findFileRecursive(rootDir, targetLowerName) {
 	return null;
 }
 
+export function assertSafeZipArchive(zipPath) {
+	const buf = readFileSync(zipPath);
+	let eocdOffset = -1;
+	const minOffset = Math.max(0, buf.length - 65557);
+	for (let i = buf.length - 22; i >= minOffset; i -= 1) {
+		if (buf.readUInt32LE(i) === 0x06054b50) {
+			eocdOffset = i;
+			break;
+		}
+	}
+	if (eocdOffset < 0) throw new Error(`Invalid zip archive (missing EOCD): ${zipPath}`);
+	const entryCount = buf.readUInt16LE(eocdOffset + 10);
+	const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+	if (entryCount === 0xffff || cdOffset === 0xffffffff) {
+		throw new Error(`ZIP64 archive requires explicit ZIP64 validation: ${zipPath}`);
+	}
+	let offset = cdOffset;
+	for (let i = 0; i < entryCount; i += 1) {
+		if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) {
+			throw new Error(`Corrupt zip central directory in ${zipPath}`);
+		}
+		const hostOs = buf.readUInt16LE(offset + 4) >>> 8;
+		const nameLen = buf.readUInt16LE(offset + 28);
+		const extraLen = buf.readUInt16LE(offset + 30);
+		const commentLen = buf.readUInt16LE(offset + 32);
+		if (offset + 46 + nameLen + extraLen + commentLen > buf.length) {
+			throw new Error(`Truncated zip central directory entry in ${zipPath}`);
+		}
+		const externalAttr = buf.readUInt32LE(offset + 38);
+		const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+		const unixMode = (externalAttr >>> 16) & 0o170000;
+		if (hostOs === 3 && unixMode === 0o120000) {
+			throw new Error(`Refusing symlink entry in zip archive: "${name}"`);
+		}
+		const normalized = name.replace(/\\/g, "/");
+		if (
+			normalized.includes("\0") ||
+			normalized.startsWith("/") ||
+			/^[A-Za-z]:/.test(normalized) ||
+			normalized.split("/").includes("..")
+		) {
+			throw new Error(`Unsafe zip entry path traversal detected: "${name}"`);
+		}
+		offset += 46 + nameLen + extraLen + commentLen;
+	}
+}
+
 export function verifyWindowsZipArtifact(zipPath, options = {}) {
 	const runExec = options.execFileSync ?? execFileSync;
 	const platform = options.platform ?? process.platform;
 	assertRegularFile(zipPath, "Windows release zip");
+	assertSafeZipArchive(zipPath);
 	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-win-check-"));
 	try {
 		if (platform === "win32") {
@@ -142,12 +202,18 @@ export function verifyWindowsZipArtifact(zipPath, options = {}) {
 		}
 		const exePath = findFileRecursive(workDir, "drone.exe");
 		if (!exePath) throw new Error(`Drone.exe not found inside ${zipPath}`);
-		const appRoot = dirname(exePath);
+		const realRoot = realpathSync(workDir);
+		const realExe = realpathSync(exePath);
+		const relExe = relative(realRoot, realExe);
+		if (!relExe || relExe.startsWith("..") || relExe.includes("\0")) {
+			throw new Error(`Extracted Drone.exe escaped temporary directory: ${zipPath}`);
+		}
+		const appRoot = dirname(realExe);
 		const nodeExe = join(appRoot, "resources", "runtime", "node.exe");
 		const hostDir = join(appRoot, "resources", "host");
 		assertRegularFile(nodeExe, "Windows bundled node.exe");
 		const host = verifyHostDirIntegrity(hostDir);
-		return { zipPath, exePath, nodeExe, host };
+		return { zipPath, exePath: realExe, nodeExe, host };
 	} finally {
 		rmSync(workDir, { recursive: true, force: true });
 	}
@@ -165,7 +231,9 @@ export function verifyMacDmgArtifact(dmgPath, options = {}) {
 		});
 		attached = true;
 		const appPath = join(mountDir, "Drone.app");
-		if (!existsSync(appPath)) throw new Error(`Drone.app missing inside DMG ${dmgPath}`);
+		if (!existsSync(appPath) || lstatSync(appPath).isSymbolicLink()) {
+			throw new Error(`Drone.app missing or symlink inside DMG ${dmgPath}`);
+		}
 		return verifyMacAppStructure(appPath, options);
 	} finally {
 		if (attached) {
@@ -197,18 +265,29 @@ export function checkNshReleaseArtifacts(options = {}) {
 		report.sha256Sums = verifySha256Sums(distDir);
 	}
 
+	const verifiedNames = new Set(report.sha256Sums.map((entry) => entry.name));
+	const requireCovered = (assetName) => {
+		if (report.sha256Sums.length > 0 && !verifiedNames.has(assetName)) {
+			throw new Error(`SHA256SUMS does not cover present release artifact: ${assetName}`);
+		}
+	};
+
 	const appPath = join(distDir, "Drone.app");
 	if (existsSync(appPath)) {
 		report.macApp = verifyMacAppStructure(appPath, options);
 	}
 
 	const dmgPath = join(distDir, "drone-mac-arm64.dmg");
-	if (existsSync(dmgPath) && !options.skipDmgMount) {
-		report.macDmg = verifyMacDmgArtifact(dmgPath, options);
+	if (existsSync(dmgPath)) {
+		requireCovered("drone-mac-arm64.dmg");
+		if (!options.skipDmgMount) {
+			report.macDmg = verifyMacDmgArtifact(dmgPath, options);
+		}
 	}
 
 	const winZipPath = join(distDir, "drone-windows-x64.zip");
 	if (existsSync(winZipPath)) {
+		requireCovered("drone-windows-x64.zip");
 		report.windowsZip = verifyWindowsZipArtifact(winZipPath, options);
 	}
 

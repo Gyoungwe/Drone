@@ -6,6 +6,7 @@ import {
 	copyFileSync,
 	cpSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -65,11 +66,34 @@ export function readHostEntrySha256(hostDir) {
 	if (!existsSync(manifestPath)) {
 		throw new Error(`Missing host-manifest.json in host directory: ${hostDir}`);
 	}
-	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-	if (typeof manifest?.entrySha256 !== "string" || !SHA256_RE.test(manifest.entrySha256)) {
-		throw new Error(`Invalid entrySha256 in ${manifestPath}`);
+	const manifestStat = lstatSync(manifestPath);
+	if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+		throw new Error(`host-manifest.json must be a regular file: ${manifestPath}`);
 	}
-	return manifest.entrySha256.toLowerCase();
+	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+	if (
+		manifest?.entry !== "nsh-host.mjs" ||
+		typeof manifest?.entrySha256 !== "string" ||
+		!SHA256_RE.test(manifest.entrySha256)
+	) {
+		throw new Error(`Invalid host-manifest.json in ${manifestPath}`);
+	}
+	const entryPath = join(hostDir, manifest.entry);
+	if (!existsSync(entryPath)) {
+		throw new Error(`Missing host entry in host directory: ${entryPath}`);
+	}
+	const entryStat = lstatSync(entryPath);
+	if (entryStat.isSymbolicLink() || !entryStat.isFile()) {
+		throw new Error(`Host entry must be a regular file: ${entryPath}`);
+	}
+	const actualSha256 = createHash("sha256").update(readFileSync(entryPath)).digest("hex");
+	const expectedSha256 = manifest.entrySha256.toLowerCase();
+	if (actualSha256 !== expectedSha256) {
+		throw new Error(
+			`Host entry SHA-256 mismatch against host-manifest.json: expected ${expectedSha256}, got ${actualSha256}`,
+		);
+	}
+	return expectedSha256;
 }
 
 export function mergeSha256Sums(sumsPath, fileName, sha256Hex) {
@@ -187,6 +211,7 @@ export function packageNshMacos(options, deps = {}) {
 		rmSync(hostOutDir, { recursive: true, force: true });
 		cpSync(hostDir, hostOutDir, { recursive: true });
 
+		runExec("codesign", ["--force", "--sign", "-", targetNode], { stdio: "inherit" });
 		runExec("codesign", ["--force", "--deep", "--sign", "-", appOutPath], { stdio: "inherit" });
 		runExec("codesign", ["--verify", "--deep", "--strict", appOutPath], { stdio: "inherit" });
 

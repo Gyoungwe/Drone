@@ -175,6 +175,17 @@ it("preserves required Windows system variables and strips poisoned vars", () =>
 	expect(env.ComSpec).toBe("C:\\Windows\\System32\\cmd.exe");
 	expect(env.PATH).toContain("C:\\Windows\\System32");
 
+	// Case-insensitive NODE_OPTIONS must also be blocked on Windows.
+	expect(() =>
+		assertSecureNodeRuntime({
+			mode: "development",
+			platform: "win32",
+			env: { node_options: "--inspect" },
+			entry,
+			execArgv: ["--disable-sigusr1", "--import", preloadUrl.href],
+		}),
+	).toThrow("Unexpected Node runtime or entry");
+
 	// On win32, raw POSIX path is rejected in --import; file:// URL is required.
 	expect(() =>
 		assertSecureNodeRuntime({

@@ -8,6 +8,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -133,7 +134,11 @@ function collectRuntimePackages(repoRoot) {
 	return resolved;
 }
 
-function copyDirClean(srcDir, dstDir) {
+function copyDirClean(srcDir, dstDir, visited = new Set()) {
+	const realSrc = realpathSync(srcDir);
+	if (visited.has(realSrc)) return;
+	const nextVisited = new Set(visited);
+	nextVisited.add(realSrc);
 	mkdirSync(dstDir, { recursive: true });
 	for (const name of readdirSync(srcDir).sort()) {
 		if (SKIP_COPY_NAMES.has(name) || name.startsWith("._")) continue;
@@ -149,14 +154,14 @@ function copyDirClean(srcDir, dstDir) {
 				continue;
 			}
 			if (targetStat.isDirectory()) {
-				copyDirClean(srcPath, dstPath);
+				copyDirClean(srcPath, dstPath, nextVisited);
 			} else if (targetStat.isFile()) {
 				cpSync(srcPath, dstPath, { dereference: true });
 			}
 			continue;
 		}
 		if (lst.isDirectory()) {
-			copyDirClean(srcPath, dstPath);
+			copyDirClean(srcPath, dstPath, nextVisited);
 		} else if (lst.isFile()) {
 			cpSync(srcPath, dstPath);
 		}
