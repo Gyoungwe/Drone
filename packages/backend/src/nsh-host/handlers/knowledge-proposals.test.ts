@@ -376,15 +376,16 @@ it("enforces projectTrust boundaries, rejects file/missing projectCwd, and maps 
 	expect(listed).toHaveLength(1);
 	expect(listed[0]).toMatchObject({ id: UUID_A, targetPath: "Wiki/A.md" });
 	expect(query).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), projB);
-	for (const p of [
-		invoke(handlers, "knowledge.listProposals", projB),
-		invoke(handlers, "knowledge.previewProposal", UUID_B, projB),
-		invoke(handlers, "knowledge.resolveProposal", UUID_B, "accept", {
-			proposalHash: "hash-b",
-			projectCwd: projB,
-		}),
+	for (const call of [
+		() => invoke(handlers, "knowledge.listProposals", projB),
+		() => invoke(handlers, "knowledge.previewProposal", UUID_B, projB),
+		() =>
+			invoke(handlers, "knowledge.resolveProposal", UUID_B, "accept", {
+				proposalHash: "hash-b",
+				projectCwd: projB,
+			}),
 	])
-		await expectErr(p, "UNTRUSTED");
+		await expectErr(call(), "UNTRUSTED");
 	for (const p of [regularFile, missingDir])
 		await expectErr(invoke(handlers, "knowledge.listProposals", p), "INVALID_PATH");
 	await expectErr(invoke(handlers, "knowledge.previewProposal", UUID_A, projA), "CONFLICT");
