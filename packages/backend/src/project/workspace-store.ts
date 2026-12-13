@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
@@ -10,64 +10,34 @@ const log = createLogger("workspace-store");
 /** 每项目记忆条目上限（最旧淘汰；防无界增长） */
 const MAX_ALLOWED_PATTERNS = 200;
 
-/** 工作区配置（~/.pi/agent/drone/workspaces.json，用户级）：多项目根 + 项目级 allowAlways 记忆 */
-export interface WorkspaceProjectEntry {
-	/** 额外信任根（绝对路径）：根内路径视为界内 */
-	roots: string[];
-	/** 项目级 allowAlways 记忆（suggestPattern 模式键，如 "bash: git push*"、"write: /dir/*"） */
-	allowed: string[];
-}
+import {
+	emptyWorkspaces,
+	parseWorkspaces,
+	type WorkspaceProjectEntry,
+	type WorkspacesConfig,
+} from "@gyoungwe/drone-contracts";
 
-export interface WorkspacesConfig {
-	version: 1;
-	projects: Record<string, WorkspaceProjectEntry>;
-}
-
-export function emptyWorkspaces(): WorkspacesConfig {
-	return { version: 1, projects: {} };
-}
-
+export {
+	emptyWorkspaces,
+	type WorkspaceProjectEntry,
+	type WorkspacesConfig,
+} from "@gyoungwe/drone-contracts";
 export function workspaceConfigPath(agentDir: string): string {
 	return join(droneDir(agentDir), "workspaces.json");
-}
-
-function parseEntry(raw: unknown): WorkspaceProjectEntry | null {
-	if (typeof raw !== "object" || raw === null) return null;
-	const input = raw as { roots?: unknown; allowed?: unknown };
-	const roots = Array.isArray(input.roots)
-		? input.roots.filter((r): r is string => typeof r === "string" && r.length > 0)
-		: [];
-	const allowed = Array.isArray(input.allowed)
-		? input.allowed.filter((p): p is string => typeof p === "string" && p.length > 0)
-		: [];
-	return { roots, allowed };
-}
-
-/** 原始 JSON → 规整配置：非绝对路径根/非法条目剔除（loadWorkspaces 读侧与 mutateEntry 写侧共用） */
-function parseWorkspaces(raw: unknown): WorkspacesConfig {
-	const config = emptyWorkspaces();
-	if (typeof raw !== "object" || raw === null) return config;
-	const projects = (raw as { projects?: unknown }).projects;
-	if (typeof projects !== "object" || projects === null) return config;
-	for (const [root, entry] of Object.entries(projects as Record<string, unknown>)) {
-		if (!isAbsolute(root)) continue;
-		const parsed = parseEntry(entry);
-		if (parsed) config.projects[root] = parsed;
-	}
-	return config;
 }
 
 /** 读取工作区配置；文件不存在/非法时返回空配置（不抛错） */
 export function loadWorkspaces(agentDir: string): WorkspacesConfig {
 	const store = workspacesStore(agentDir);
-	return parseWorkspaces(store.readSync());
+	return store.readSync();
 }
 
-function workspacesStore(agentDir: string): JsonStore<unknown> {
-	return new JsonStore<unknown>({
+function workspacesStore(agentDir: string): JsonStore<WorkspacesConfig> {
+	return new JsonStore<WorkspacesConfig>({
 		path: workspaceConfigPath(agentDir),
 		storageId: "agent-workspaces",
-		defaultValue: () => null,
+		defaultValue: emptyWorkspaces,
+		parse: (raw) => parseWorkspaces(JSON.parse(raw)),
 	});
 }
 
@@ -78,8 +48,7 @@ function workspacesStore(agentDir: string): JsonStore<unknown> {
  */
 function mutateEntry(agentDir: string, projectRoot: string, mutate: (entry: WorkspaceProjectEntry) => void) {
 	const store = workspacesStore(agentDir);
-	store.updateSync((raw) => {
-		const config = parseWorkspaces(raw);
+	store.updateSync((config) => {
 		const key = resolve(projectRoot);
 		const entry = config.projects[key] ?? { roots: [], allowed: [] };
 		mutate(entry);

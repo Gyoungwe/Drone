@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import type {
 	GetSubscriptionQuotaOptions,
 	SubscriptionQuotaBucket,
@@ -8,7 +7,12 @@ import type {
 } from "@drone/shared";
 import { createLogger } from "../log";
 import { buildDroneAgyEnv, hasDroneAgyLogin } from "../session-engine/antigravity-cli-login";
-import { type ExecFailureError, sanitizeUpdateError } from "../session-engine/antigravity-exec";
+import {
+	defaultExecFile,
+	type ExecFailureError,
+	type ExecFileLike,
+	sanitizeUpdateError,
+} from "../session-engine/antigravity-exec";
 import { detectAntigravityStatus, resolveLocalAgyBinary } from "../session-engine/antigravity-local";
 import { getAgentDir } from "../session-engine/engine";
 
@@ -17,14 +21,7 @@ const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 const ANTIGRAVITY_LABEL = "Antigravity";
 const AGY_USAGE_TIMEOUT_MS = 25_000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
-const MAX_OUTPUT_BYTES = 64 * 1024;
-const KILL_GRACE_MS = 1_500;
-
-export type QuotaExecFile = (
-	file: string,
-	args: readonly string[],
-	options: { timeout: number; env?: NodeJS.ProcessEnv },
-) => Promise<{ stdout: string; stderr: string }>;
+export type QuotaExecFile = ExecFileLike;
 
 export interface SubscriptionQuotaAdapter {
 	readonly providerId: string;
@@ -48,67 +45,7 @@ export interface SubscriptionQuotaService {
 	getSubscriptionQuota(options?: GetSubscriptionQuotaOptions): Promise<SubscriptionQuotaSnapshot>;
 }
 
-/** 带 env 与超时清理的受限子进程执行器（复用 antigravity-exec 同样边界）。 */
-export const execQuotaCommand: QuotaExecFile = (file, args, options) =>
-	new Promise((resolveExec, rejectExec) => {
-		const child = spawn(file, [...args], {
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-			env: options.env,
-		});
-		let stdout = "";
-		let stderr = "";
-		let timedOut = false;
-		let killTimer: ReturnType<typeof setTimeout> | undefined;
-		const append = (buf: string, chunk: string) =>
-			buf.length >= MAX_OUTPUT_BYTES ? buf : (buf + chunk).slice(0, MAX_OUTPUT_BYTES);
-		const safeKill = (sig: NodeJS.Signals) => {
-			try {
-				child.kill(sig);
-			} catch {
-				// Process already exited.
-			}
-		};
-		child.stdout.setEncoding("utf8");
-		child.stderr.setEncoding("utf8");
-		child.stdout.on("data", (chunk: string) => {
-			stdout = append(stdout, chunk);
-		});
-		child.stderr.on("data", (chunk: string) => {
-			stderr = append(stderr, chunk);
-		});
-		const timeoutTimer = setTimeout(() => {
-			timedOut = true;
-			safeKill("SIGTERM");
-			killTimer = setTimeout(() => safeKill("SIGKILL"), KILL_GRACE_MS);
-			killTimer.unref?.();
-		}, options.timeout);
-		timeoutTimer.unref?.();
-		const clearTimers = () => {
-			clearTimeout(timeoutTimer);
-			if (killTimer) clearTimeout(killTimer);
-		};
-		child.once("error", (err) => {
-			clearTimers();
-			rejectExec(err);
-		});
-		child.once("close", (code, signal) => {
-			clearTimers();
-			if (!timedOut && code === 0) return resolveExec({ stdout, stderr });
-			const message = timedOut
-				? `Command timed out after ${options.timeout}ms`
-				: stderr.trim() || stdout.trim() || `Command exited with ${signal ?? code ?? "error"}`;
-			rejectExec(
-				Object.assign(new Error(message), {
-					killed: timedOut,
-					code: timedOut ? "ETIMEDOUT" : code,
-					signal,
-					stdout,
-					stderr,
-				}) as ExecFailureError,
-			);
-		});
-	});
+export const execQuotaCommand = defaultExecFile;
 
 function windowLabel(windowName: string): string {
 	if (windowName === "weekly") return "7d";

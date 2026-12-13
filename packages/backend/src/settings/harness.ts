@@ -1,7 +1,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { ContextManagerMode } from "@drone/shared";
-import { channelConfigFile, evapConfigFile, parseJsonObject } from "@gyoungwe/drone-contracts";
+import {
+	type ContextManagerMode,
+	channelConfigFile,
+	evapConfigFile,
+	evapMode,
+	evapModePatch,
+	legacyEvap,
+	parseJsonObject,
+} from "@gyoungwe/drone-contracts";
 import { JsonStore } from "../json-store";
 
 function config(dir: string, key: "channel" | "evaporation" | "settings") {
@@ -29,13 +36,14 @@ export function readContextManagerMode(dir: string): ContextManagerMode {
 	const store = config(dir, "evaporation");
 	const src = existsSync(evapConfigFile(dir))
 		? store.readSync()
-		: config(dir, "settings").readSync().contextEvaporation;
-	return src && typeof src === "object" && "enabled" in src && src.enabled === false ? "off" : "evaporation";
+		: legacyEvap(config(dir, "settings").readSync());
+	return evapMode(src);
 }
 export function writeContextManagerMode(dir: string, mode: ContextManagerMode) {
 	config(dir, "evaporation").updateSync((data) => {
-		data.enabled = mode === "evaporation";
+		Object.assign(data, evapModePatch(mode));
 	});
+	if (readContextManagerMode(dir) !== mode) throw new Error("Evaporation mode mismatch");
 }
 export function writeChannelWatchEnabled(dir: string, enabled: boolean) {
 	config(dir, "channel").updateSync((data) => {
