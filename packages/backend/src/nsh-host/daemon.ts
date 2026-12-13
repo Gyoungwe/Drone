@@ -4,6 +4,7 @@ import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import type { ProjectSpaceService } from "../project/project-space";
 
 import { bridgeBackendEvents } from "./events-bridge";
+import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { assertHostIntegrity } from "./hardening";
 import type { NshRouter } from "./router";
 import { NshPipeServer } from "./transport";
@@ -68,6 +69,7 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 		const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
 		const workspaceRoots = new Set([defaultCwd, ...(options.workspaceRoots ?? [])]);
 		const messageIds = new Map<string, string>();
+		const telemetry = createSessionTelemetryCollector(agentDir);
 		const ctx: NshHostContext = {
 			onClose: (callback) => cleanup.add(callback),
 			backend,
@@ -80,12 +82,18 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 			emitEvent,
 			callHost,
 			messageIds,
+			telemetry,
 		};
 		const routes = createNshRouter(ctx);
 		if (ctx.activateVault) {
 			const { restoreVault } = await import("./handlers/knowledge");
 			await restoreVault(ctx).catch(() => undefined);
 		}
+		const detachTelemetry = telemetry.attach(backend);
+		cleanup.add(() => {
+			detachTelemetry();
+			telemetry.dispose();
+		});
 		detach = bridgeBackendEvents(backend, emitEvent, messageIds);
 		return routes;
 	}

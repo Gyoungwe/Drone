@@ -177,6 +177,7 @@ function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMet
 			await sessions.setSessionName(meta.sessionId, input.title);
 		}
 		await syncSessionPermissionMode(ctx, meta.sessionId);
+		ctx.telemetry?.recordSessionMeta(meta.sessionId, input.title ?? meta.name);
 		fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
 		const summary = mapSessionMeta(meta, new Set(), new Set());
 		return {
@@ -237,6 +238,7 @@ function sendSessionHandler(
 		}
 		if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
 		const ids = newPromptIds();
+		ctx.telemetry?.recordSessionMeta(sessionId, old.name);
 		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
 		const receipt = await sessions.prompt(sessionId, text, undefined, ids).catch((error) => {
 			if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);

@@ -30,7 +30,6 @@ export type {
 	LiteratureUpdatePatch,
 	ResolveKnowledgeProposalOptions,
 } from "./types-knowledge";
-
 export type {
 	DroneSourceLockFileEntry,
 	DroneSourceLockV1,
@@ -46,6 +45,26 @@ export type {
 	SkillCatalogSourceId,
 	SkillCatalogSourceInfo,
 } from "./types-skills";
+export type {
+	ConfirmationKind,
+	ConfirmationTelemetryStats,
+	KnowledgeTelemetryStats,
+	MemoryTelemetryStats,
+	RoutingEngine,
+	RoutingManualVerdict,
+	RoutingMatchVerdict,
+	RoutingTelemetryStats,
+	RoutingTurnRecord,
+	SessionAcceptanceTelemetry,
+	SessionTelemetrySummary,
+	SessionUsageTelemetryStats,
+	SkillTelemetryItem,
+	SkillTelemetryStats,
+	TelemetryExportResult,
+	ToolSource,
+	ToolTelemetryItem,
+	ToolTelemetryStats,
+} from "./types-telemetry";
 
 export type {
 	RecordUsageEventResult,
@@ -355,4 +374,5 @@ export interface NshHostContext {
 	readonly workspaceRoots: Set<string>;
 	readonly emitEvent: (event: DroneEvent) => void;
 	readonly callHost?: HostCallInvoker;
+	readonly telemetry?: import("./handlers/session-telemetry").SessionTelemetryCollector;
 }

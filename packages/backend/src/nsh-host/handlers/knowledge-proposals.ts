@@ -357,6 +357,14 @@ async function resolveProposal(
 	try {
 		const input = { revision: loc.revision, id, expectedProposalHash: loc.proposalHash };
 		const res = asRec(await service.act(action, input, loc.cwd));
+		const sourceSessionId = asStr(loc.item.sourceSessionId) || asStr(loc.item.sessionId);
+		if (sourceSessionId) {
+			ctx.telemetry?.recordProposalOutcome(
+				sourceSessionId,
+				"knowledge",
+				rawDecision === "accept" ? "adopted" : "dismissed",
+			);
+		}
 		const targetPath = normalizePosixTargetPath(res?.path ?? loc.item.path);
 		return {
 			id,
