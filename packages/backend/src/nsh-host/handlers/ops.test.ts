@@ -47,10 +47,18 @@ describe("ops.getJobPage validation and redaction", () => {
 });
 
 function hostFixture(agentDir: string) {
-	const hosts = new Map<
-		string,
-		{ id: string; alias: string; displayName: string; kind: "ssh" | "scheduler"; health: { status: string } }
-	>([
+	type HostRow = {
+		id: string;
+		alias: string;
+		displayName: string;
+		kind: "local" | "ssh" | "scheduler";
+		health: { status: string };
+	};
+	const hosts = new Map<string, HostRow>([
+		[
+			"local",
+			{ id: "local", alias: "local", displayName: "Local", kind: "local", health: { status: "healthy" } },
+		],
 		[
 			"hpc-01",
 			{
@@ -71,7 +79,7 @@ function hostFixture(agentDir: string) {
 		listHosts: vi.fn(async () => [...hosts.values()]),
 		getHost: vi.fn(async (id: string) => hosts.get(id) ?? null),
 		saveHost: vi.fn(async (input: { alias: string; displayName: string; kind: "ssh" | "scheduler" }) => {
-			const saved = {
+			const saved: HostRow = {
 				id: input.alias,
 				alias: input.alias,
 				displayName: input.displayName,
@@ -105,28 +113,43 @@ function hostFixture(agentDir: string) {
 }
 
 describe("ops.updateHost and ops.deleteHost", () => {
-	it("updates host label, scheduler, and address with strict validation", async () => {
+	it("rejects local mutations, invalid host arguments, and busy/conflicting renames", async () => {
+		const agentDir = await mkdtemp(join(tmpdir(), "ops-host-val-"));
+		const { handlers, hosts, setJobs } = hostFixture(agentDir);
+		const updateHost = handlers["ops.updateHost"];
+		const addHost = handlers["ops.addHost"];
+		if (!updateHost || !addHost) throw new Error("Missing host handlers");
+		try {
+			const invalidCalls = [
+				addHost({ label: "Fake Local", address: "local", scheduler: "ssh" }),
+				updateHost("local", { label: "Renamed Local" }),
+				updateHost("local", { address: "evil-box" }),
+				updateHost("hpc-01", { address: "local" }),
+				updateHost("../bad", { label: "x" }),
+				updateHost("-oProxyCommand=x", { label: "x" }),
+				updateHost("hpc-01", { label: "  " }),
+				updateHost("hpc-01", { address: "bad host;id" }),
+				updateHost("hpc-01", { address: "-flag" }),
+				updateHost("hpc-01", { scheduler: "pbs" }),
+			];
+			for (const call of invalidCalls) await expect(call).rejects.toMatchObject({ code: "INVALID_ARGS" });
+			await expect(updateHost("missing", { label: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+			await expect(updateHost("hpc-01", { address: "lab-ssh" })).rejects.toMatchObject({ code: "CONFLICT" });
+			setJobs([{ id: "job-busy", hostId: "hpc-01", state: "running" }]);
+			await expect(updateHost("hpc-01", { address: "hpc-02" })).rejects.toMatchObject({ code: "CONFLICT" });
+			expect(hosts.has("hpc-01")).toBe(true);
+			expect(hosts.get("local")?.kind).toBe("local");
+		} finally {
+			await rm(agentDir, { recursive: true, force: true });
+		}
+	});
+
+	it("updates host label, scheduler, and idle address rename", async () => {
 		const agentDir = await mkdtemp(join(tmpdir(), "ops-host-upd-"));
 		const { handlers, hosts } = hostFixture(agentDir);
 		const updateHost = handlers["ops.updateHost"];
 		if (!updateHost) throw new Error("Missing ops.updateHost");
 		try {
-			await expect(updateHost("../bad", { label: "x" })).rejects.toMatchObject({ code: "INVALID_ARGS" });
-			await expect(updateHost("-oProxyCommand=x", { label: "x" })).rejects.toMatchObject({
-				code: "INVALID_ARGS",
-			});
-			await expect(updateHost("missing", { label: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
-			await expect(updateHost("hpc-01", { label: "  " })).rejects.toMatchObject({ code: "INVALID_ARGS" });
-			await expect(updateHost("hpc-01", { address: "bad host;id" })).rejects.toMatchObject({
-				code: "INVALID_ARGS",
-			});
-			await expect(updateHost("hpc-01", { address: "-flag" })).rejects.toMatchObject({
-				code: "INVALID_ARGS",
-			});
-			await expect(updateHost("hpc-01", { scheduler: "pbs" })).rejects.toMatchObject({
-				code: "INVALID_ARGS",
-			});
-			await expect(updateHost("hpc-01", { address: "lab-ssh" })).rejects.toMatchObject({ code: "CONFLICT" });
 			const updated = await updateHost("hpc-01", { label: "BioHPC GPU", scheduler: "ssh" });
 			expect(updated).toMatchObject({
 				id: "hpc-01",
@@ -151,7 +174,9 @@ describe("ops.updateHost and ops.deleteHost", () => {
 			await rm(agentDir, { recursive: true, force: true });
 		}
 	});
+});
 
+describe("ops.deleteHost", () => {
 	it("deletes idle host and blocks local, missing, invalid, or busy hosts", async () => {
 		const agentDir = await mkdtemp(join(tmpdir(), "ops-host-del-"));
 		const { handlers, hosts, setJobs } = hostFixture(agentDir);

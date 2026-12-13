@@ -1,4 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { BotDetail, BotScheduleEntry, BotSummary, DispatchEvent } from "@drone/shared";
 import { atomicWriteFile } from "../../atomic-write";
@@ -55,18 +56,35 @@ async function assertNoSymlinks(paths: readonly string[]): Promise<void> {
 	}
 }
 
-async function readBotMemory(agentDir: string, botId: string): Promise<string> {
-	const { chain, filePath } = resolveBotMemoryPaths(agentDir, botId);
-	await assertNoSymlinks(chain);
+async function readRegularNoFollow(filePath: string, allowMissing: boolean): Promise<string> {
+	const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
-		return await readFile(filePath, "utf8");
+		handle = await open(filePath, flags);
+		const info = await handle.stat();
+		if (!info.isFile()) throw new NshHostError("INVALID_PATH", "Bot MEMORY.md must be a regular file");
+		if (info.size > MAX_BOT_DOC_BYTES)
+			throw new NshHostError("INVALID_ARGS", "Bot document exceeds 256 KiB limit");
+		return await handle.readFile({ encoding: "utf8" });
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
+		if (error instanceof NshHostError) throw error;
+		const code = (error as NodeJS.ErrnoException)?.code;
+		if (allowMissing && code === "ENOENT") return "";
+		if (code === "ELOOP" || code === "EMLINK")
+			throw new NshHostError("INVALID_PATH", "Symlink not allowed for bot MEMORY.md");
 		throw new NshHostError(
 			"IO_ERROR",
 			`Failed to read bot MEMORY.md: ${error instanceof Error ? error.message : String(error)}`,
 		);
+	} finally {
+		await handle?.close().catch(() => undefined);
 	}
+}
+
+async function readBotMemory(agentDir: string, botId: string): Promise<string> {
+	const { chain, filePath } = resolveBotMemoryPaths(agentDir, botId);
+	await assertNoSymlinks(chain);
+	return readRegularNoFollow(filePath, true);
 }
 
 async function writeBotMemory(agentDir: string, botId: string, text: string): Promise<void> {
@@ -79,7 +97,7 @@ async function writeBotMemory(agentDir: string, botId: string, text: string): Pr
 			dirMode: 0o700,
 			beforeCommit: () => assertNoSymlinks(chain),
 		});
-		if ((await readFile(filePath, "utf8")) !== content)
+		if ((await readRegularNoFollow(filePath, false)) !== content)
 			throw new NshHostError("IO_ERROR", "Bot MEMORY.md verification failed");
 	} catch (error) {
 		if (error instanceof NshHostError) throw error;
@@ -139,6 +157,7 @@ async function hydrateMembers(
 	ctx: NshHostContext,
 	roster: readonly BotSummary[],
 	preloaded?: ReadonlyMap<string, BotDetail>,
+	allRoster: readonly BotSummary[] = roster,
 ): Promise<BotSquadronMember[]> {
 	const svc = botService(ctx);
 	const [details, memories, runPages, handoffPages, events, catchUp, models, bindings] = await Promise.all([
@@ -155,7 +174,7 @@ async function hydrateMembers(
 			),
 		),
 		Promise.all(
-			roster.map((b) =>
+			allRoster.map((b) =>
 				svc.handoffs?.list
 					? svc.handoffs
 							.list({ botId: b.id, limit: 16 })
@@ -172,7 +191,7 @@ async function hydrateMembers(
 		botBindings(ctx),
 	]);
 	const uniqueHandoffs = [...new Map(handoffPages.flat().map((h) => [h.handoffId, h])).values()];
-	const nameById = new Map(roster.map((b) => [b.id, b.name]));
+	const nameById = new Map(allRoster.map((b) => [b.id, b.name]));
 	return roster.map((bot, idx): BotSquadronMember => {
 		const recentRuns = hydrateBotRuns(runPages[idx] ?? [], events, bot.id, bot.name);
 		const { handoffs, handoffSummary } = hydrateBotHandoffs(uniqueHandoffs, bot.id, nameById);
@@ -220,6 +239,25 @@ function botOperations(ctx: NshHostContext) {
 	return { bots, detail, save, list, find };
 }
 
+function parseSchedulePatch(raw: unknown) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw))
+		throw new NshHostError("INVALID_ARGS", "Schedule update payload must be an object");
+	const patch = raw as { title?: unknown; task?: unknown; rhythm?: unknown; enabled?: unknown };
+	if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim()))
+		throw new NshHostError("INVALID_ARGS", "Schedule title cannot be empty");
+	if (patch.task !== undefined && typeof patch.task !== "string")
+		throw new NshHostError("INVALID_ARGS", "Schedule task must be a string");
+	if (patch.enabled !== undefined && typeof patch.enabled !== "boolean")
+		throw new NshHostError("INVALID_ARGS", "Schedule enabled flag must be a boolean");
+	const parsed = patch.rhythm !== undefined ? parseRhythm(String(patch.rhythm)) : undefined;
+	return {
+		title: typeof patch.title === "string" ? patch.title.trim() : undefined,
+		task: typeof patch.task === "string" ? patch.task.trim() : undefined,
+		enabled: typeof patch.enabled === "boolean" ? patch.enabled : undefined,
+		parsed,
+	};
+}
+
 function createScheduleOps(
 	ctx: NshHostContext,
 	ops: ReturnType<typeof botOperations>,
@@ -228,10 +266,14 @@ function createScheduleOps(
 	return {
 		"ops.listSchedules": async () => (await list()).map((s) => s.row),
 		"ops.createSchedule": async (raw) => {
-			const input = (raw ?? {}) as { botId?: unknown; title?: unknown; task?: unknown; rhythm?: unknown };
+			if (!raw || typeof raw !== "object" || Array.isArray(raw))
+				throw new NshHostError("INVALID_ARGS", "Schedule payload must be an object");
+			const input = raw as { botId?: unknown; title?: unknown; task?: unknown; rhythm?: unknown };
 			const bot = await detail(input.botId);
 			const title = typeof input.title === "string" ? input.title.trim() : "";
 			if (!title) throw new NshHostError("INVALID_ARGS", "Missing title");
+			if (input.task !== undefined && typeof input.task !== "string")
+				throw new NshHostError("INVALID_ARGS", "Schedule task must be a string");
 			const task = typeof input.task === "string" && input.task.trim() ? input.task.trim() : title;
 			const entry = applyRhythm(
 				{ name: title, task, frequency: "daily", time: "09:00", enabled: true },
@@ -242,19 +284,15 @@ function createScheduleOps(
 		},
 		"ops.updateSchedule": async (id, raw) => {
 			const { bot, index } = await find(id);
-			const patch = (raw ?? {}) as Partial<ScheduleEntry>;
-			if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim()))
-				throw new NshHostError("INVALID_ARGS", "Schedule title cannot be empty");
-			const parsed = patch.rhythm !== undefined ? parseRhythm(String(patch.rhythm)) : undefined;
+			const { title, task, enabled, parsed } = parseSchedulePatch(raw);
 			const schedule = bot.schedule.map((e, i) => {
 				if (i !== index) return e;
-				const nextName = patch.title !== undefined ? patch.title.trim() : e.name;
-				const nextTask = patch.task !== undefined ? patch.task.trim() || nextName : e.task;
+				const nextName = title ?? e.name;
 				const updated: BotScheduleEntry = {
 					...e,
 					name: nextName,
-					task: nextTask,
-					enabled: patch.enabled ?? e.enabled,
+					task: task !== undefined ? task || nextName : e.task,
+					enabled: enabled ?? e.enabled,
 				};
 				return parsed ? applyRhythm(updated, parsed) : updated;
 			});
@@ -267,11 +305,17 @@ function createScheduleOps(
 				throw new NshHostError("BOT_UNAPPROVED", "Review the bot before triggering its schedule");
 			const dispatch = bots().dispatch;
 			if (!dispatch) throw new NshHostError("SERVICE_UNAVAILABLE", "No dispatcher");
+			const triggeredAt = Date.now();
 			await dispatch.runRoutineNow({ botId: bot.id, index });
 			const refreshed = schedules(bot, await loadDispatchEvents(ctx))[index]?.row;
 			if (!refreshed) throw new NshHostError("NOT_FOUND", "Unknown routine");
-			if (!refreshed.lastRunAt || refreshed.lastOutcome === "idle")
-				return { ...refreshed, lastRunAt: new Date().toISOString(), lastOutcome: "running" as const };
+			const lastMs = refreshed.lastRunAt ? Date.parse(refreshed.lastRunAt) : Number.NaN;
+			if (!Number.isFinite(lastMs) || lastMs < triggeredAt - 1_000 || refreshed.lastOutcome === "idle")
+				return {
+					...refreshed,
+					lastRunAt: new Date(triggeredAt).toISOString(),
+					lastOutcome: "running" as const,
+				};
 			return refreshed;
 		},
 		"ops.deleteSchedule": async (id) => {
@@ -305,8 +349,8 @@ export function createBotOps(ctx: NshHostContext): Record<string, RpcHandler> {
 				throw new NshHostError("BOT_UNAPPROVED", "Review the bot before editing it");
 			if (kind === "memory") await writeBotMemory(ctx.agentDir, b.id, content);
 			else await save({ ...b, prompt: content });
-			const updated = await detail(id);
-			const [member] = await hydrateMembers(ctx, [updated], new Map([[updated.id, updated]]));
+			const [updated, roster] = await Promise.all([detail(id), bots().list({})]);
+			const [member] = await hydrateMembers(ctx, [updated], new Map([[updated.id, updated]]), roster);
 			return member;
 		},
 		...createScheduleOps(ctx, ops),

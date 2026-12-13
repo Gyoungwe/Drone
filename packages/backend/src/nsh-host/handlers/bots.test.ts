@@ -11,12 +11,16 @@ import type {
 	BotRunRecord as SharedBotRunRecord,
 } from "@drone/shared";
 import { expect, it, vi } from "vitest";
+import { nextDue } from "../../dispatch/routines";
 import type { BotServicePort } from "../../services/bots";
 import type { BotSquadronMember, NshHostContext, ScheduleEntry } from "../types";
 import { createBotOps, MAX_BOT_DOC_BYTES } from "./bots";
 import { formatRhythm, parseRhythm } from "./bots-helpers";
 
 const DECISION_NONE = { score: null, threshold: null };
+
+const rejectsCode = (p: Promise<unknown> | unknown, code: string) =>
+	expect(p).rejects.toMatchObject({ code });
 
 function makeBot(overrides: Partial<BotDetail> = {}): BotDetail {
 	return {
@@ -45,18 +49,6 @@ function makeBot(overrides: Partial<BotDetail> = {}): BotDetail {
 }
 
 function makeHandoff(agentDir: string, now: number): HandoffRecord {
-	const report = {
-		verdict: "pass" as const,
-		summary: "已通过所有质控指标",
-		evidence: [],
-		findings: [],
-		questions: [],
-		dropped: [],
-		droppedFindings: 0,
-		submissions: 1,
-		submittedAt: now - 2_000,
-		author: "bot" as const,
-	};
 	return {
 		v: 1,
 		handoffId: "ho-1",
@@ -65,77 +57,28 @@ function makeHandoff(agentDir: string, now: number): HandoffRecord {
 		fromBotId: "bee",
 		toBotId: "ant",
 		toBotName: "分析蚁",
-		toBotSource: "user",
 		projectDir: agentDir,
 		task: "跑单细胞质控",
 		createdAt: now - 5_000,
 		updatedAt: now - 2_000,
-		reminded: false,
-		verdictChanged: false,
-		everFlagged: false,
-		brief: { goal: "完成质控报告", scope: "", acceptance: "", verification: "", deliverables: "" },
-		report,
-		history: [],
-		gateRefs: [],
-		signatureValid: true,
-	};
+		brief: { goal: "完成质控报告" },
+		report: { verdict: "pass", summary: "已通过所有质控指标", submittedAt: now - 2_000 },
+	} as unknown as HandoffRecord;
 }
 
-function makeScheduleEvent(
+const makeScheduleEvent = (
 	overrides: Partial<DispatchEvent> & Pick<DispatchEvent, "seq" | "at" | "kind" | "triggerId">,
-): DispatchEvent {
-	return {
-		taskId: "t-1",
-		botId: "bee",
-		botName: "主助手",
-		source: "schedule",
-		goal: "总结本月高影响因子论文",
-		routineName: "文献月报",
-		project: null,
-		decision: DECISION_NONE,
-		...overrides,
-	};
-}
-
-function makeDispatchMock(
-	store: Map<string, BotDetail>,
-	state: { events: DispatchEvent[]; waiting: CatchUpItem[] },
-) {
-	const runRoutineNow = vi.fn(async ({ botId, index }: { botId: string; index: number }) => {
-		const bot = store.get(botId);
-		const entry = bot?.schedule[index];
-		if (!bot || !entry) return;
-		state.events.push(
-			makeScheduleEvent({
-				seq: state.events.length + 1,
-				at: Date.now(),
-				kind: "started",
-				taskId: `manual-${state.events.length + 1}`,
-				botId,
-				botName: bot.name,
-				triggerId: `${botId}.manual@manual`,
-				goal: entry.task,
-				routineName: entry.name,
-			}),
-		);
-	});
-	const dispatch = {
-		listEvents: vi.fn(async ({ botId, limit }: { botId?: string; limit?: number }) => {
-			const list = state.events.filter((e) => !botId || e.botId === botId).toReversed();
-			return { events: list.slice(0, limit ?? 50), total: list.length, offset: 0 };
-		}),
-		catchUp: vi.fn(async () => ({ since: 0, waiting: state.waiting, happened: [] })),
-		markSeen: vi.fn(),
-		resolve: vi.fn(),
-		upcoming: vi.fn(async () => []),
-		onEvent: vi.fn(() => () => undefined),
-		resume: vi.fn(async () => undefined),
-		confirmed: vi.fn(async () => undefined),
-		postUserMessage: vi.fn(async () => undefined),
-		runRoutineNow,
-	};
-	return { dispatch, runRoutineNow };
-}
+): DispatchEvent => ({
+	taskId: "t-1",
+	botId: "bee",
+	botName: "主助手",
+	source: "schedule",
+	goal: "总结本月高影响因子论文",
+	routineName: "文献月报",
+	project: null,
+	decision: DECISION_NONE,
+	...overrides,
+});
 
 function createFixture(agentDir: string, initialBots: BotDetail[]) {
 	const store = new Map(initialBots.map((b) => [b.id, b]));
@@ -145,8 +88,26 @@ function createFixture(agentDir: string, initialBots: BotDetail[]) {
 		events: [] as DispatchEvent[],
 		waiting: [] as CatchUpItem[],
 	};
-	const { dispatch, runRoutineNow } = makeDispatchMock(store, state);
-	const bots: Partial<BotServicePort> = {
+	const runRoutineNow = vi.fn(async ({ botId, index }: { botId: string; index: number }) => {
+		const bot = store.get(botId);
+		const entry = bot?.schedule[index];
+		if (!bot || !entry) return;
+		const seq = state.events.length + 1;
+		state.events.push(
+			makeScheduleEvent({
+				seq,
+				at: Date.now(),
+				kind: "started",
+				taskId: `manual-${seq}`,
+				botId,
+				botName: bot.name,
+				triggerId: `${botId}.manual@manual`,
+				goal: entry.task,
+				routineName: entry.name,
+			}),
+		);
+	});
+	const bots = {
 		list: vi.fn(async () => [...store.values()].map(({ prompt: _p, ...summary }) => summary)),
 		get: vi.fn(async ({ id }: { id: string }) => store.get(id) ?? null),
 		save: vi.fn(async (draft: BotDraft) => {
@@ -154,11 +115,8 @@ function createFixture(agentDir: string, initialBots: BotDetail[]) {
 			const prev = store.get(id) ?? makeBot({ id });
 			const next: BotDetail = {
 				...prev,
-				name: draft.name,
-				description: draft.description,
-				prompt: draft.prompt,
-				tools: draft.tools,
-				model: draft.model,
+				...draft,
+				id,
 				schedule: draft.schedule ?? prev.schedule,
 				enabled: draft.enabled ?? prev.enabled,
 			};
@@ -172,21 +130,25 @@ function createFixture(agentDir: string, initialBots: BotDetail[]) {
 			return { runs: list.slice(0, limit ?? 50), total: list.length, offset: 0 };
 		}),
 		handoffs: {
-			get: vi.fn(async () => null),
 			list: vi.fn(async ({ botId, limit }: { botId?: string; limit?: number }) => {
 				const list = state.handoffs.filter((h) => !botId || h.toBotId === botId);
 				return { handoffs: list.slice(0, limit ?? 50), total: list.length, offset: 0 };
 			}),
-			markHandled: vi.fn(),
-			onChanged: vi.fn(() => () => undefined),
 		},
-		dispatch,
-	};
+		dispatch: {
+			listEvents: vi.fn(async ({ botId, limit }: { botId?: string; limit?: number }) => {
+				const list = state.events.filter((e) => !botId || e.botId === botId).toReversed();
+				return { events: list.slice(0, limit ?? 50), total: list.length, offset: 0 };
+			}),
+			catchUp: vi.fn(async () => ({ since: 0, waiting: state.waiting, happened: [] })),
+			runRoutineNow,
+		},
+	} as unknown as BotServicePort;
 	const ctx: NshHostContext = {
 		agentDir,
 		defaultCwd: agentDir,
 		workspaceRoots: new Set([agentDir]),
-		backend: { bots: bots as BotServicePort },
+		backend: { bots },
 		emitEvent: vi.fn(),
 	};
 	return { handlers: createBotOps(ctx), state, runRoutineNow };
@@ -213,11 +175,9 @@ it("loads full soulContent in listBots and updates SOUL.md with validation", () 
 		expect(await doc?.("bee", "soul", "# SOUL\n更新后的提示词")).toMatchObject({
 			soulContent: "# SOUL\n更新后的提示词",
 		});
-		await expect(doc?.("pending-bot", "soul", "edit")).rejects.toMatchObject({ code: "BOT_UNAPPROVED" });
-		await expect(doc?.("bee", "soul", 123)).rejects.toMatchObject({ code: "INVALID_ARGS" });
-		await expect(doc?.("bee", "soul", "x".repeat(MAX_BOT_DOC_BYTES + 1))).rejects.toMatchObject({
-			code: "INVALID_ARGS",
-		});
+		await rejectsCode(doc?.("pending-bot", "soul", "edit"), "BOT_UNAPPROVED");
+		await rejectsCode(doc?.("bee", "soul", 123), "INVALID_ARGS");
+		await rejectsCode(doc?.("bee", "soul", "x".repeat(MAX_BOT_DOC_BYTES + 1)), "INVALID_ARGS");
 	}));
 
 it("writes real MEMORY.md with 0o600 permissions, drops bot-notes, and blocks symlinks/traversal", () =>
@@ -225,6 +185,8 @@ it("writes real MEMORY.md with 0o600 permissions, drops bot-notes, and blocks sy
 		withTempDir("bots-outside-", async (outside) => {
 			const { handlers } = createFixture(agentDir, [makeBot({ id: "bee" }), makeBot({ id: "ant" })]);
 			const doc = handlers["ops.updateBotDoc"];
+			const antDir = join(agentDir, "agents", "ant");
+			const antMem = join(antDir, "MEMORY.md");
 			expect(await doc?.("bee", "memory", "# MEMORY\n- 偏好中文回复\n")).toMatchObject({
 				memoryContent: "# MEMORY\n- 偏好中文回复\n",
 			});
@@ -236,12 +198,21 @@ it("writes real MEMORY.md with 0o600 permissions, drops bot-notes, and blocks sy
 			expect(list.find((b) => b.id === "bee")?.memoryContent).toBe("# MEMORY\n- 偏好中文回复\n");
 			const secret = join(outside, "secret.md");
 			await writeFile(secret, "DO_NOT_OVERWRITE", "utf8");
-			await mkdir(join(agentDir, "agents", "ant"), { recursive: true });
-			await symlink(secret, join(agentDir, "agents", "ant", "MEMORY.md"));
-			await expect(doc?.("ant", "memory", "pwned")).rejects.toMatchObject({ code: "INVALID_PATH" });
+			await mkdir(antDir, { recursive: true });
+			await symlink(secret, antMem);
+			await rejectsCode(doc?.("ant", "memory", "pwned"), "INVALID_PATH");
 			expect(await readFile(secret, "utf8")).toBe("DO_NOT_OVERWRITE");
-			await expect(handlers["ops.listBots"]?.()).rejects.toMatchObject({ code: "INVALID_PATH" });
-			await expect(doc?.("../escape", "memory", "x")).rejects.toMatchObject({ code: "NOT_FOUND" });
+			await rejectsCode(handlers["ops.listBots"]?.(), "INVALID_PATH");
+			await rm(antMem, { force: true });
+			await mkdir(antMem);
+			await rejectsCode(handlers["ops.listBots"]?.(), "INVALID_PATH");
+			await rm(antMem, { recursive: true, force: true });
+			await writeFile(antMem, "y".repeat(MAX_BOT_DOC_BYTES + 1), "utf8");
+			await rejectsCode(handlers["ops.listBots"]?.(), "INVALID_ARGS");
+			await rm(antDir, { recursive: true, force: true });
+			await symlink(outside, antDir);
+			await rejectsCode(doc?.("ant", "memory", "parent-escape"), "INVALID_PATH");
+			await rejectsCode(doc?.("../escape", "memory", "x"), "NOT_FOUND");
 		}),
 	));
 
@@ -298,6 +269,12 @@ it("hydrates running/blocked status, reverse-chronological runs with title, and 
 			peerName: "分析蚁",
 			direction: "out",
 		});
+		const afterDoc = (await handlers["ops.updateBotDoc"]?.(
+			"bee",
+			"soul",
+			"# SOUL\n已更新",
+		)) as BotSquadronMember;
+		expect(afterDoc.handoffs?.[0]).toMatchObject({ id: "ho-1", peerName: "分析蚁", direction: "out" });
 		expect(list.find((b) => b.id === "beetle")).toMatchObject({
 			status: "blocked",
 			progressText: "需要登录机构账号",
@@ -322,29 +299,49 @@ it("parses and formats daily, weekdays, multi-weekday, hourly, and monthly rhyth
 		["每月 15 日 10:00", { frequency: "monthly", monthDay: 15, time: "10:00" }],
 	];
 	for (const [expr, expected] of cases) expect(parseRhythm(expr)).toEqual(expected);
-	for (const expr of [
-		"每天 08:30",
-		"工作日 09:00",
-		"每周一三五 09:00",
-		"每小时",
-		"每 6 小时",
-		"每月 15 日 10:00",
-	]) {
+	const exprs =
+		"每天 08:30|工作日 09:00|每周一三五 09:00|每周五 18:00|每小时|每 6 小时|每月 1 日 09:00|每月 29 日 09:00|每月 31 日 09:00";
+	for (const expr of exprs.split("|")) {
 		const parsed = parseRhythm(expr);
-		expect(parseRhythm(formatRhythm({ name: "t", task: "t", enabled: true, ...parsed }))).toEqual(parsed);
+		const entry = { name: "t", task: "t", enabled: true, ...parsed };
+		expect(parseRhythm(formatRhythm(entry))).toEqual(parsed);
+		expect(nextDue(entry, Date.UTC(2026, 1, 1, 0, 0))).toBeGreaterThan(Date.UTC(2026, 1, 1, 0, 0));
 	}
-	for (const bad of [
-		"",
-		"每天 25:00",
-		"每天 09:60",
-		"每周八 09:00",
-		"每 0 小时",
-		"每 25 小时",
-		"每月 32 日 09:00",
-	]) {
+	for (const bad of "|每天 25:00|每天 09:60|每周八 09:00|每 0 小时|每 25 小时|每月 32 日 09:00".split("|"))
 		expect(() => parseRhythm(bad)).toThrowError(/时间|星期|小时|日期|周期/u);
-	}
 });
+
+it("rejects invalid schedule arguments and pending-bot schedule mutations", () =>
+	withTempDir("bots-sched-guard-", async (agentDir) => {
+		const pending = makeBot({
+			id: "pending-bot",
+			approval: "pending",
+			schedule: [{ name: "待审巡航", task: "待审", frequency: "daily", time: "09:00", enabled: true }],
+		});
+		const { handlers } = createFixture(agentDir, [makeBot({ id: "bee" }), pending]);
+		const create = handlers["ops.createSchedule"];
+		const update = handlers["ops.updateSchedule"];
+		const created = (await create?.({
+			botId: "bee",
+			title: "常规巡航",
+			rhythm: "每天 09:00",
+		})) as ScheduleEntry;
+		for (const call of [
+			create?.({ botId: "bee", title: "x", task: 123, rhythm: "每天 09:00" }),
+			update?.(created.id, { task: 123 }),
+			update?.(created.id, { enabled: "false" }),
+		])
+			await rejectsCode(call, "INVALID_ARGS");
+		const allRows = ((await handlers["ops.listSchedules"]?.()) ?? []) as ScheduleEntry[];
+		const pendingId = allRows.find((s) => s.botId === "pending-bot")?.id;
+		for (const call of [
+			create?.({ botId: "pending-bot", title: "x", rhythm: "每天 09:00" }),
+			update?.(pendingId, { enabled: false }),
+			handlers["ops.triggerScheduleNow"]?.(pendingId),
+			handlers["ops.deleteSchedule"]?.(pendingId),
+		])
+			await rejectsCode(call, "BOT_UNAPPROVED");
+	}));
 
 it("supports independent task prompt, updates, history hydration, and triggerScheduleNow", () =>
 	withTempDir("bots-sched-", async (agentDir) => {
@@ -386,11 +383,15 @@ it("supports independent task prompt, updates, history hydration, and triggerSch
 				verdict: "pass",
 			}),
 		];
-		const listed = (await handlers["ops.listSchedules"]?.()) as ScheduleEntry[];
+		const listed = ((await handlers["ops.listSchedules"]?.()) ?? []) as ScheduleEntry[];
 		expect(listed.find((s) => s.title === "文献月报")).toMatchObject({
 			lastOutcome: "passed",
 			recentRuns: [expect.objectContaining({ id: "t-1", outcome: "passed", summary: "已汇总 12 篇论文" })],
 		});
+		runRoutineNow.mockResolvedValueOnce(undefined);
+		const triggeredSilent = (await handlers["ops.triggerScheduleNow"]?.(updated.id)) as ScheduleEntry;
+		expect(triggeredSilent.lastOutcome).toBe("running");
+		expect(Date.parse(triggeredSilent.lastRunAt ?? "")).toBeGreaterThanOrEqual(now - 1_000);
 		const triggered = (await handlers["ops.triggerScheduleNow"]?.(updated.id)) as ScheduleEntry;
 		expect(runRoutineNow).toHaveBeenCalledWith({ botId: "bee", index: 0 });
 		expect(triggered.lastOutcome).toBe("running");

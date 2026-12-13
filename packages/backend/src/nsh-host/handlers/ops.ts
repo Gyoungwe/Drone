@@ -135,12 +135,19 @@ function hostCrudOps(
 ): Record<string, RpcHandler> {
 	const findHost = async (id: string) =>
 		(await adapter().getHost?.(id)) ?? (await adapter().listHosts()).find((h) => h.id === id);
+	const hasActiveJobs = async (id: string) =>
+		(await jobs.list()).some((j) => j.hostId === id && j.state === "running") ||
+		(await adapter().listJobs({ hostId: id })).some((j) => j.state === "running" || j.state === "queued");
 	return {
 		"ops.listHosts": async (): Promise<ComputeHost[]> => (await adapter().listHosts()).map(mapComputeHost),
 		"ops.addHost": async (rawInput): Promise<ComputeHost> => {
-			const input = (rawInput ?? {}) as { label?: unknown; address?: unknown; scheduler?: unknown };
+			if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput))
+				throw new NshHostError("INVALID_ARGS", "Host payload is required");
+			const input = rawInput as { label?: unknown; address?: unknown; scheduler?: unknown };
+			const address = validateHostAddress(input.address);
+			if (address === "local") throw new NshHostError("INVALID_ARGS", "Cannot add reserved local host");
 			const saved = await adapter().saveHost({
-				alias: validateHostAddress(input.address),
+				alias: address,
 				displayName: validateHostLabel(input.label),
 				kind: input.scheduler === "slurm" ? "scheduler" : "ssh",
 			});
@@ -148,22 +155,29 @@ function hostCrudOps(
 		},
 		"ops.updateHost": async (rawId, rawPatch): Promise<ComputeHost> => {
 			const id = validateHostId(rawId);
+			if (id === "local") throw new NshHostError("INVALID_ARGS", "Cannot modify local host");
 			if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch))
 				throw new NshHostError("INVALID_ARGS", "Host update payload is required");
 			const patch = rawPatch as { label?: unknown; address?: unknown; scheduler?: unknown };
 			const existing = await findHost(id);
 			if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
+			if (existing.kind === "local" || existing.alias === "local")
+				throw new NshHostError("INVALID_ARGS", "Cannot modify local host");
 			const label =
 				patch.label !== undefined ? validateHostLabel(patch.label) : existing.displayName || existing.alias;
 			const address = patch.address !== undefined ? validateHostAddress(patch.address) : existing.alias;
+			if (address === "local") throw new NshHostError("INVALID_ARGS", "Cannot use reserved local address");
 			let scheduler: "slurm" | "ssh" = existing.kind === "scheduler" ? "slurm" : "ssh";
 			if (patch.scheduler !== undefined) {
 				if (patch.scheduler !== "slurm" && patch.scheduler !== "ssh")
 					throw new NshHostError("INVALID_ARGS", "Invalid host scheduler");
 				scheduler = patch.scheduler;
 			}
-			if (address !== existing.alias && (await adapter().getHost?.(address)))
-				throw new NshHostError("CONFLICT", "Host address already exists");
+			if (address !== existing.alias) {
+				if (await findHost(address)) throw new NshHostError("CONFLICT", "Host address already exists");
+				if (await hasActiveJobs(existing.id))
+					throw new NshHostError("CONFLICT", "Cannot change address of host with active jobs");
+			}
 			const saved = await adapter().saveHost({
 				alias: address,
 				displayName: label,
@@ -175,11 +189,11 @@ function hostCrudOps(
 		"ops.deleteHost": async (rawId): Promise<{ deleted: true }> => {
 			const id = validateHostId(rawId);
 			if (id === "local") throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
-			if (!(await findHost(id))) throw new NshHostError("NOT_FOUND", "Compute host not found");
-			const busy =
-				(await jobs.list()).some((j) => j.hostId === id && j.state === "running") ||
-				(await adapter().listJobs({ hostId: id })).some((j) => j.state === "running" || j.state === "queued");
-			if (busy) throw new NshHostError("CONFLICT", "Cannot delete host with active jobs");
+			const existing = await findHost(id);
+			if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
+			if (existing.kind === "local" || existing.alias === "local")
+				throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
+			if (await hasActiveJobs(id)) throw new NshHostError("CONFLICT", "Cannot delete host with active jobs");
 			await adapter().removeHost(id);
 			return { deleted: true };
 		},
