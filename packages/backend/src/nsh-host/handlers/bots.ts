@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { BotDetail, BotScheduleEntry, BotSummary, DispatchEvent } from "@drone/shared";
 import { atomicWriteFile } from "../../atomic-write";
 import { BOT_ID_PATTERN, userBotsDir } from "../../bots/catalog";
@@ -25,6 +25,7 @@ import {
 import { modelCatalog } from "./models";
 
 export const MAX_BOT_DOC_BYTES = 256 * 1024;
+const WINDOWS_RESERVED_BOT_ID = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu;
 
 function assertValidDocText(text: unknown): string {
 	if (typeof text !== "string") throw new NshHostError("INVALID_ARGS", "Bot document must be a string");
@@ -34,7 +35,8 @@ function assertValidDocText(text: unknown): string {
 }
 
 function resolveBotMemoryPaths(agentDir: string, botId: string) {
-	if (!BOT_ID_PATTERN.test(botId)) throw new NshHostError("INVALID_ARGS", "Invalid bot id");
+	if (!BOT_ID_PATTERN.test(botId) || WINDOWS_RESERVED_BOT_ID.test(botId))
+		throw new NshHostError("INVALID_ARGS", "Invalid bot id");
 	const baseDir = resolve(agentDir);
 	const agentsRoot = resolve(userBotsDir(baseDir));
 	const botDir = resolve(agentsRoot, botId);
@@ -42,36 +44,69 @@ function resolveBotMemoryPaths(agentDir: string, botId: string) {
 	const rel = relative(agentsRoot, filePath);
 	if (!rel || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
 		throw new NshHostError("INVALID_PATH", "Bot memory path escapes agents directory");
-	return { chain: [baseDir, agentsRoot, botDir, filePath] as const, filePath };
+	return { botId, agentsRoot, botDir, dirs: [baseDir, agentsRoot, botDir] as const, filePath };
 }
 
-async function assertNoSymlinks(paths: readonly string[]): Promise<void> {
-	for (const target of paths) {
-		const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
-			if (error.code === "ENOENT") return null;
-			throw new NshHostError("IO_ERROR", `Failed to inspect bot memory path: ${error.message}`);
-		});
-		if (info?.isSymbolicLink())
-			throw new NshHostError("INVALID_PATH", "Symlink not allowed for bot MEMORY.md");
+type MemoryPathSet = ReturnType<typeof resolveBotMemoryPaths>;
+
+async function lstatOrNull(target: string) {
+	return lstat(target).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return null;
+		throw new NshHostError("IO_ERROR", `Failed to inspect bot memory path: ${error.message}`);
+	});
+}
+
+async function assertSafeMemoryChain(paths: MemoryPathSet): Promise<void> {
+	for (const dir of paths.dirs) {
+		const info = await lstatOrNull(dir);
+		if (!info) continue;
+		if (info.isSymbolicLink() || !info.isDirectory())
+			throw new NshHostError("INVALID_PATH", "Symlink or non-directory not allowed for bot MEMORY.md");
+	}
+	const leaf = await lstatOrNull(paths.filePath);
+	if (leaf && (leaf.isSymbolicLink() || !leaf.isFile()))
+		throw new NshHostError("INVALID_PATH", "Bot MEMORY.md must be a regular file");
+	const realRoot = await realpath(paths.agentsRoot).catch(() => null);
+	if (!realRoot) return;
+	for (const [target, expectedRel] of [
+		[paths.botDir, paths.botId],
+		[paths.filePath, join(paths.botId, "MEMORY.md")],
+	] as const) {
+		const realTarget = await realpath(target).catch(() => null);
+		if (realTarget && relative(realRoot, realTarget) !== expectedRel)
+			throw new NshHostError("INVALID_PATH", "Bot memory path escapes agents directory");
 	}
 }
 
-async function readRegularNoFollow(filePath: string, allowMissing: boolean): Promise<string> {
+async function readRegularNoFollow(paths: MemoryPathSet, allowMissing: boolean): Promise<string> {
 	const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
-		handle = await open(filePath, flags);
+		handle = await open(paths.filePath, flags);
 		const info = await handle.stat();
 		if (!info.isFile()) throw new NshHostError("INVALID_PATH", "Bot MEMORY.md must be a regular file");
 		if (info.size > MAX_BOT_DOC_BYTES)
 			throw new NshHostError("INVALID_ARGS", "Bot document exceeds 256 KiB limit");
-		return await handle.readFile({ encoding: "utf8" });
+		if (!fsConstants.O_NOFOLLOW) await assertSafeMemoryChain(paths);
+		const chunks: Buffer[] = [];
+		let total = 0;
+		const step = Math.min(Math.max(info.size, 4096), 65_536);
+		while (total <= MAX_BOT_DOC_BYTES) {
+			const slice = Buffer.allocUnsafe(Math.min(step, MAX_BOT_DOC_BYTES + 1 - total));
+			const { bytesRead } = await handle.read(slice, 0, slice.length, null);
+			if (bytesRead === 0) break;
+			total += bytesRead;
+			if (total > MAX_BOT_DOC_BYTES)
+				throw new NshHostError("INVALID_ARGS", "Bot document exceeds 256 KiB limit");
+			chunks.push(slice.subarray(0, bytesRead));
+		}
+		return Buffer.concat(chunks, total).toString("utf8");
 	} catch (error) {
 		if (error instanceof NshHostError) throw error;
 		const code = (error as NodeJS.ErrnoException)?.code;
 		if (allowMissing && code === "ENOENT") return "";
-		if (code === "ELOOP" || code === "EMLINK")
-			throw new NshHostError("INVALID_PATH", "Symlink not allowed for bot MEMORY.md");
+		if (code === "ELOOP" || code === "EMLINK" || code === "EISDIR" || code === "ENOTDIR")
+			throw new NshHostError("INVALID_PATH", "Symlink or non-file not allowed for bot MEMORY.md");
 		throw new NshHostError(
 			"IO_ERROR",
 			`Failed to read bot MEMORY.md: ${error instanceof Error ? error.message : String(error)}`,
@@ -82,22 +117,23 @@ async function readRegularNoFollow(filePath: string, allowMissing: boolean): Pro
 }
 
 async function readBotMemory(agentDir: string, botId: string): Promise<string> {
-	const { chain, filePath } = resolveBotMemoryPaths(agentDir, botId);
-	await assertNoSymlinks(chain);
-	return readRegularNoFollow(filePath, true);
+	const paths = resolveBotMemoryPaths(agentDir, botId);
+	await assertSafeMemoryChain(paths);
+	return readRegularNoFollow(paths, true);
 }
 
 async function writeBotMemory(agentDir: string, botId: string, text: string): Promise<void> {
 	const content = assertValidDocText(text);
-	const { chain, filePath } = resolveBotMemoryPaths(agentDir, botId);
-	await assertNoSymlinks(chain);
+	const paths = resolveBotMemoryPaths(agentDir, botId);
+	await assertSafeMemoryChain(paths);
 	try {
-		await atomicWriteFile(filePath, content, {
+		await atomicWriteFile(paths.filePath, content, {
 			mode: 0o600,
 			dirMode: 0o700,
-			beforeCommit: () => assertNoSymlinks(chain),
+			beforeCommit: () => assertSafeMemoryChain(paths),
 		});
-		if ((await readRegularNoFollow(filePath, false)) !== content)
+		await assertSafeMemoryChain(paths);
+		if ((await readRegularNoFollow(paths, false)) !== content)
 			throw new NshHostError("IO_ERROR", "Bot MEMORY.md verification failed");
 	} catch (error) {
 		if (error instanceof NshHostError) throw error;

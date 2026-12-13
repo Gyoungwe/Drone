@@ -22,34 +22,32 @@ const DECISION_NONE = { score: null, threshold: null };
 const rejectsCode = (p: Promise<unknown> | unknown, code: string) =>
 	expect(p).rejects.toMatchObject({ code });
 
-function makeBot(overrides: Partial<BotDetail> = {}): BotDetail {
-	return {
-		id: "bee",
-		name: "主助手",
-		description: "科研统筹",
-		source: "user",
-		approval: "approved",
-		confirmedBefore: true,
-		state: "ready",
-		issues: [],
-		tools: ["read"],
-		enabled: true,
-		memoryAccess: { global: "readwrite", project: "readwrite" },
-		permission: "ask",
-		schedule: [],
-		playbooks: [],
-		working: false,
-		main: true,
-		overridesBuiltin: false,
-		digest: "a".repeat(64),
-		path: "/tmp/bee.md",
-		prompt: "# SOUL\n你是主助手。",
-		...overrides,
-	};
-}
+const makeBot = (overrides: Partial<BotDetail> = {}): BotDetail => ({
+	id: "bee",
+	name: "主助手",
+	description: "科研统筹",
+	source: "user",
+	approval: "approved",
+	confirmedBefore: true,
+	state: "ready",
+	issues: [],
+	tools: ["read"],
+	enabled: true,
+	memoryAccess: { global: "readwrite", project: "readwrite" },
+	permission: "ask",
+	schedule: [],
+	playbooks: [],
+	working: false,
+	main: true,
+	overridesBuiltin: false,
+	digest: "a".repeat(64),
+	path: "/tmp/bee.md",
+	prompt: "# SOUL\n你是主助手。",
+	...overrides,
+});
 
-function makeHandoff(agentDir: string, now: number): HandoffRecord {
-	return {
+const makeHandoff = (agentDir: string, now: number) =>
+	({
 		v: 1,
 		handoffId: "ho-1",
 		runId: "run-9",
@@ -63,11 +61,10 @@ function makeHandoff(agentDir: string, now: number): HandoffRecord {
 		updatedAt: now - 2_000,
 		brief: { goal: "完成质控报告" },
 		report: { verdict: "pass", summary: "已通过所有质控指标", submittedAt: now - 2_000 },
-	} as unknown as HandoffRecord;
-}
+	}) as unknown as HandoffRecord;
 
 const makeScheduleEvent = (
-	overrides: Partial<DispatchEvent> & Pick<DispatchEvent, "seq" | "at" | "kind" | "triggerId">,
+	o: Partial<DispatchEvent> & Pick<DispatchEvent, "seq" | "at" | "kind" | "triggerId">,
 ): DispatchEvent => ({
 	taskId: "t-1",
 	botId: "bee",
@@ -77,7 +74,7 @@ const makeScheduleEvent = (
 	routineName: "文献月报",
 	project: null,
 	decision: DECISION_NONE,
-	...overrides,
+	...o,
 });
 
 function createFixture(agentDir: string, initialBots: BotDetail[]) {
@@ -154,14 +151,10 @@ function createFixture(agentDir: string, initialBots: BotDetail[]) {
 	return { handlers: createBotOps(ctx), state, runRoutineNow };
 }
 
-async function withTempDir(prefix: string, fn: (dir: string) => Promise<void>) {
+const withTempDir = async (prefix: string, fn: (dir: string) => Promise<void>) => {
 	const dir = await mkdtemp(join(tmpdir(), prefix));
-	try {
-		await fn(dir);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
-}
+	return fn(dir).finally(() => rm(dir, { recursive: true, force: true }));
+};
 
 it("loads full soulContent in listBots and updates SOUL.md with validation", () =>
 	withTempDir("bots-soul-", async (agentDir) => {
@@ -172,46 +165,56 @@ it("loads full soulContent in listBots and updates SOUL.md with validation", () 
 		const list = (await handlers["ops.listBots"]?.()) as BotSquadronMember[];
 		expect(list.find((b) => b.id === "bee")?.soulContent).toBe("# SOUL\n原始角色提示词");
 		const doc = handlers["ops.updateBotDoc"];
-		expect(await doc?.("bee", "soul", "# SOUL\n更新后的提示词")).toMatchObject({
-			soulContent: "# SOUL\n更新后的提示词",
-		});
-		await rejectsCode(doc?.("pending-bot", "soul", "edit"), "BOT_UNAPPROVED");
-		await rejectsCode(doc?.("bee", "soul", 123), "INVALID_ARGS");
-		await rejectsCode(doc?.("bee", "soul", "x".repeat(MAX_BOT_DOC_BYTES + 1)), "INVALID_ARGS");
+		const nextSoul = "# SOUL\n更新后的提示词";
+		expect(await doc?.("bee", "soul", nextSoul)).toMatchObject({ soulContent: nextSoul });
+		const overUtf8 = "中".repeat(Math.floor(MAX_BOT_DOC_BYTES / 3) + 1);
+		expect(overUtf8.length).toBeLessThan(MAX_BOT_DOC_BYTES);
+		for (const kind of ["soul", "memory"])
+			await rejectsCode(doc?.("pending-bot", kind, "x"), "BOT_UNAPPROVED");
+		for (const args of [
+			["soul", 123],
+			["soul", overUtf8],
+			["memory", overUtf8],
+		])
+			await rejectsCode(doc?.("bee", ...args), "INVALID_ARGS");
 	}));
 
 it("writes real MEMORY.md with 0o600 permissions, drops bot-notes, and blocks symlinks/traversal", () =>
 	withTempDir("bots-mem-", async (agentDir) =>
 		withTempDir("bots-outside-", async (outside) => {
-			const { handlers } = createFixture(agentDir, [makeBot({ id: "bee" }), makeBot({ id: "ant" })]);
+			const bots = ["bee", "ant", "con"].map((id) => makeBot({ id }));
+			const { handlers } = createFixture(agentDir, bots);
+			const listBots = createFixture(agentDir, bots.slice(0, 2)).handlers["ops.listBots"];
 			const doc = handlers["ops.updateBotDoc"];
 			const antDir = join(agentDir, "agents", "ant");
 			const antMem = join(antDir, "MEMORY.md");
-			expect(await doc?.("bee", "memory", "# MEMORY\n- 偏好中文回复\n")).toMatchObject({
-				memoryContent: "# MEMORY\n- 偏好中文回复\n",
-			});
+			await rejectsCode(doc?.("con", "memory", "win-reserved"), "INVALID_ARGS");
+			const note = "# MEMORY\n- 偏好中文回复\n";
+			expect(await doc?.("bee", "memory", note)).toMatchObject({ memoryContent: note });
 			const memPath = join(agentDir, "agents", "bee", "MEMORY.md");
-			expect(await readFile(memPath, "utf8")).toBe("# MEMORY\n- 偏好中文回复\n");
+			expect(await readFile(memPath, "utf8")).toBe(note);
 			if (process.platform !== "win32") expect((await stat(memPath)).mode & 0o777).toBe(0o600);
 			expect(existsSync(join(agentDir, "drone", "nsh", "bot-notes.json"))).toBe(false);
-			const list = (await handlers["ops.listBots"]?.()) as BotSquadronMember[];
-			expect(list.find((b) => b.id === "bee")?.memoryContent).toBe("# MEMORY\n- 偏好中文回复\n");
 			const secret = join(outside, "secret.md");
 			await writeFile(secret, "DO_NOT_OVERWRITE", "utf8");
 			await mkdir(antDir, { recursive: true });
 			await symlink(secret, antMem);
 			await rejectsCode(doc?.("ant", "memory", "pwned"), "INVALID_PATH");
 			expect(await readFile(secret, "utf8")).toBe("DO_NOT_OVERWRITE");
-			await rejectsCode(handlers["ops.listBots"]?.(), "INVALID_PATH");
 			await rm(antMem, { force: true });
 			await mkdir(antMem);
-			await rejectsCode(handlers["ops.listBots"]?.(), "INVALID_PATH");
+			await rejectsCode(doc?.("ant", "memory", "overwrite-dir"), "INVALID_PATH");
 			await rm(antMem, { recursive: true, force: true });
 			await writeFile(antMem, "y".repeat(MAX_BOT_DOC_BYTES + 1), "utf8");
-			await rejectsCode(handlers["ops.listBots"]?.(), "INVALID_ARGS");
+			await rejectsCode(listBots?.(), "INVALID_ARGS");
 			await rm(antDir, { recursive: true, force: true });
 			await symlink(outside, antDir);
 			await rejectsCode(doc?.("ant", "memory", "parent-escape"), "INVALID_PATH");
+			await rejectsCode(listBots?.(), "INVALID_PATH");
+			await rm(join(agentDir, "agents"), { recursive: true, force: true });
+			await symlink(outside, join(agentDir, "agents"));
+			await rejectsCode(doc?.("bee", "memory", "agents-root-escape"), "INVALID_PATH");
+			await rejectsCode(listBots?.(), "INVALID_PATH");
 			await rejectsCode(doc?.("../escape", "memory", "x"), "NOT_FOUND");
 		}),
 	));
@@ -332,8 +335,9 @@ it("rejects invalid schedule arguments and pending-bot schedule mutations", () =
 			update?.(created.id, { enabled: "false" }),
 		])
 			await rejectsCode(call, "INVALID_ARGS");
-		const allRows = ((await handlers["ops.listSchedules"]?.()) ?? []) as ScheduleEntry[];
-		const pendingId = allRows.find((s) => s.botId === "pending-bot")?.id;
+		const pendingId = (((await handlers["ops.listSchedules"]?.()) ?? []) as ScheduleEntry[]).find(
+			(s) => s.botId === "pending-bot",
+		)?.id;
 		for (const call of [
 			create?.({ botId: "pending-bot", title: "x", rhythm: "每天 09:00" }),
 			update?.(pendingId, { enabled: false }),
@@ -352,18 +356,11 @@ it("supports independent task prompt, updates, history hydration, and triggerSch
 			task: "检索最近 24 小时单细胞文献并生成摘要",
 			rhythm: "每周一、三、五 08:30",
 		})) as ScheduleEntry;
-		expect(created).toMatchObject({
-			title: "文献晨报",
-			task: "检索最近 24 小时单细胞文献并生成摘要",
-			rhythm: "每周一三五 08:30",
-			lastOutcome: "idle",
-		});
-		const fallback = (await handlers["ops.createSchedule"]?.({
-			botId: "bee",
-			title: "每周复盘",
-			rhythm: "工作日 18:00",
-		})) as ScheduleEntry;
-		expect(fallback).toMatchObject({ task: "每周复盘", rhythm: "工作日 18:00" });
+		expect(created).toMatchObject({ title: "文献晨报", rhythm: "每周一三五 08:30", lastOutcome: "idle" });
+		expect(created.task).toBe("检索最近 24 小时单细胞文献并生成摘要");
+		expect(
+			await handlers["ops.createSchedule"]?.({ botId: "bee", title: "每周复盘", rhythm: "工作日 18:00" }),
+		).toMatchObject({ task: "每周复盘", rhythm: "工作日 18:00" });
 		const updated = (await handlers["ops.updateSchedule"]?.(created.id, {
 			title: "文献月报",
 			task: "总结本月高影响因子论文",
@@ -389,10 +386,11 @@ it("supports independent task prompt, updates, history hydration, and triggerSch
 			recentRuns: [expect.objectContaining({ id: "t-1", outcome: "passed", summary: "已汇总 12 篇论文" })],
 		});
 		runRoutineNow.mockResolvedValueOnce(undefined);
-		const triggeredSilent = (await handlers["ops.triggerScheduleNow"]?.(updated.id)) as ScheduleEntry;
-		expect(triggeredSilent.lastOutcome).toBe("running");
-		expect(Date.parse(triggeredSilent.lastRunAt ?? "")).toBeGreaterThanOrEqual(now - 1_000);
-		const triggered = (await handlers["ops.triggerScheduleNow"]?.(updated.id)) as ScheduleEntry;
+		const trigger = handlers["ops.triggerScheduleNow"];
+		const silent = (await trigger?.(updated.id)) as ScheduleEntry;
+		expect(silent.lastOutcome).toBe("running");
+		expect(Date.parse(silent.lastRunAt ?? "")).toBeGreaterThanOrEqual(now - 1_000);
+		const triggered = (await trigger?.(updated.id)) as ScheduleEntry;
 		expect(runRoutineNow).toHaveBeenCalledWith({ botId: "bee", index: 0 });
 		expect(triggered.lastOutcome).toBe("running");
 		expect(triggered.lastRunAt).toBeTruthy();

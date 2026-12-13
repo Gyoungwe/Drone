@@ -22,11 +22,14 @@ function mapPermissionDecision(decision: PermissionDecision): PermissionAnswer {
 }
 
 const DIRECT_UI_SCOPE = "ops-ui";
+const CONTROL_CHAR_RE = /\p{Cc}/u;
+const isReservedLocal = (value: string) => value.trim().toLowerCase() === "local";
 
 function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHandler> {
 	const profile = async (id: unknown) => {
 		const host = await ctx.backend.compute?.getHost(String(id));
-		if (!host || host.host === "local") throw new NshHostError("INVALID_ARGS", "Remote host required");
+		if (!host || isReservedLocal(host.host) || isReservedLocal(host.alias))
+			throw new NshHostError("INVALID_ARGS", "Remote host required");
 		return host;
 	};
 	return {
@@ -42,7 +45,7 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 		"ops.testHost": async (rawId, accepted) => {
 			const id = String(rawId ?? "");
 			const start = Date.now();
-			if (id !== "local" && ctx.backend.compute) {
+			if (!isReservedLocal(id) && ctx.backend.compute) {
 				const host = await profile(id);
 				const reply = await runRemote(
 					host,
@@ -70,42 +73,42 @@ const HOST_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 const HOST_ADDRESS_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
 function validateHostId(raw: unknown): string {
-	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid host id");
-	const id = raw.trim();
-	if (!id || id === "." || id === ".." || id.startsWith("-") || !HOST_ID_RE.test(id))
+	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw) || /\s/u.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host id");
-	return id;
+	if (!raw || raw === "." || raw === ".." || raw.startsWith("-") || !HOST_ID_RE.test(raw))
+		throw new NshHostError("INVALID_ARGS", "Invalid host id");
+	return raw;
 }
 
 function validateHostLabel(raw: unknown): string {
-	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid host label");
-	const label = raw.trim();
-	if (!label || label.length > 120 || /[\0\r\n]/u.test(label))
+	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host label");
+	const label = raw.trim();
+	if (!label || label.length > 120) throw new NshHostError("INVALID_ARGS", "Invalid host label");
 	return label;
 }
 
 function validateHostAddress(raw: unknown): string {
-	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid host address");
-	const address = raw.trim();
-	if (
-		!address ||
-		address === "." ||
-		address === ".." ||
-		address.startsWith("-") ||
-		!HOST_ADDRESS_RE.test(address)
-	)
+	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw) || /\s/u.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host address");
-	return address;
+	if (!raw || raw === "." || raw === ".." || raw.startsWith("-") || !HOST_ADDRESS_RE.test(raw))
+		throw new NshHostError("INVALID_ARGS", "Invalid host address");
+	return raw;
+}
+
+function validateHostScheduler(raw: unknown, fallback: "slurm" | "ssh"): "slurm" | "ssh" {
+	if (raw === undefined) return fallback;
+	if (raw === "slurm" || raw === "ssh") return raw;
+	throw new NshHostError("INVALID_ARGS", "Invalid host scheduler");
 }
 
 function validateJobPageArgs(rawId: unknown, cursor: unknown): { id: string; offset?: string } {
-	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || /[\0\r\n]/u.test(rawId))
+	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || CONTROL_CHAR_RE.test(rawId))
 		throw new NshHostError("INVALID_ARGS", "Invalid job id");
 	if (
 		cursor !== undefined &&
 		cursor !== null &&
-		(typeof cursor !== "string" || cursor.length > 256 || /[\0\r\n]/u.test(cursor))
+		(typeof cursor !== "string" || cursor.length > 256 || CONTROL_CHAR_RE.test(cursor))
 	)
 		throw new NshHostError("INVALID_ARGS", "Invalid cursor");
 	return { id: rawId, offset: typeof cursor === "string" ? cursor : undefined };
@@ -129,73 +132,128 @@ function mapComputeHost(h: {
 	};
 }
 
+function createAsyncLock() {
+	const state = { tail: Promise.resolve() };
+	return async <T>(fn: () => Promise<T>): Promise<T> => {
+		const prev = state.tail;
+		let release = (): void => undefined;
+		state.tail = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await prev;
+		try {
+			return await fn();
+		} finally {
+			release();
+		}
+	};
+}
+
+function hostGuards(
+	adapter: () => NonNullable<NshHostContext["backend"]["computeAdapter"]>,
+	jobs: DirectJobs,
+) {
+	const findHost = async (id: string) =>
+		(await adapter().getHost?.(id)) ?? (await adapter().listHosts()).find((h) => h.id === id);
+	const findConflict = async (address: string, excludeId?: string) => {
+		const lower = address.toLowerCase();
+		return (await adapter().listHosts()).find(
+			(h) => h.id !== excludeId && (h.id.toLowerCase() === lower || h.alias.toLowerCase() === lower),
+		);
+	};
+	const isLocalHost = (h: { id: string; alias: string; kind: string }) =>
+		h.kind === "local" || isReservedLocal(h.id) || isReservedLocal(h.alias);
+	const isBusyState = (state: string) => state === "running" || state === "queued";
+	const hasActiveJobs = async (host: { id: string; alias: string }) => {
+		const targets = new Set([host.id, host.alias]);
+		if ((await jobs.list()).some((j) => targets.has(j.hostId) && isBusyState(j.state))) return true;
+		for (const target of targets) {
+			const sched = await adapter().listJobs({ hostId: target });
+			if (sched.some((j) => targets.has(j.hostId) && isBusyState(j.state))) return true;
+		}
+		return false;
+	};
+	return { findHost, findConflict, isLocalHost, hasActiveJobs };
+}
+
+function parseHostCreate(rawInput: unknown) {
+	if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput))
+		throw new NshHostError("INVALID_ARGS", "Host payload is required");
+	const input = rawInput as { label?: unknown; address?: unknown; scheduler?: unknown };
+	const address = validateHostAddress(input.address);
+	if (isReservedLocal(address)) throw new NshHostError("INVALID_ARGS", "Cannot add reserved local host");
+	return {
+		address,
+		displayName: validateHostLabel(input.label),
+		scheduler: validateHostScheduler(input.scheduler, "ssh"),
+	};
+}
+
+function parseHostUpdate(rawId: unknown, rawPatch: unknown) {
+	const id = validateHostId(rawId);
+	if (isReservedLocal(id)) throw new NshHostError("INVALID_ARGS", "Cannot modify local host");
+	if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch))
+		throw new NshHostError("INVALID_ARGS", "Host update payload is required");
+	const patch = rawPatch as { label?: unknown; address?: unknown; scheduler?: unknown };
+	const label = patch.label !== undefined ? validateHostLabel(patch.label) : undefined;
+	const address = patch.address !== undefined ? validateHostAddress(patch.address) : undefined;
+	if (address !== undefined && isReservedLocal(address))
+		throw new NshHostError("INVALID_ARGS", "Cannot use reserved local address");
+	return { id, label, address, scheduler: patch.scheduler };
+}
+
 function hostCrudOps(
 	adapter: () => NonNullable<NshHostContext["backend"]["computeAdapter"]>,
 	jobs: DirectJobs,
 ): Record<string, RpcHandler> {
-	const findHost = async (id: string) =>
-		(await adapter().getHost?.(id)) ?? (await adapter().listHosts()).find((h) => h.id === id);
-	const hasActiveJobs = async (id: string) =>
-		(await jobs.list()).some((j) => j.hostId === id && j.state === "running") ||
-		(await adapter().listJobs({ hostId: id })).some((j) => j.state === "running" || j.state === "queued");
+	const withHostLock = createAsyncLock();
+	const { findHost, findConflict, isLocalHost, hasActiveJobs } = hostGuards(adapter, jobs);
 	return {
 		"ops.listHosts": async (): Promise<ComputeHost[]> => (await adapter().listHosts()).map(mapComputeHost),
 		"ops.addHost": async (rawInput): Promise<ComputeHost> => {
-			if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput))
-				throw new NshHostError("INVALID_ARGS", "Host payload is required");
-			const input = rawInput as { label?: unknown; address?: unknown; scheduler?: unknown };
-			const address = validateHostAddress(input.address);
-			if (address === "local") throw new NshHostError("INVALID_ARGS", "Cannot add reserved local host");
-			const saved = await adapter().saveHost({
-				alias: address,
-				displayName: validateHostLabel(input.label),
-				kind: input.scheduler === "slurm" ? "scheduler" : "ssh",
+			const { address, displayName, scheduler } = parseHostCreate(rawInput);
+			return withHostLock(async () => {
+				if (await findConflict(address)) throw new NshHostError("CONFLICT", "Host address already exists");
+				const kind = scheduler === "slurm" ? "scheduler" : "ssh";
+				return mapComputeHost(await adapter().saveHost({ alias: address, displayName, kind }));
 			});
-			return mapComputeHost(saved);
 		},
 		"ops.updateHost": async (rawId, rawPatch): Promise<ComputeHost> => {
-			const id = validateHostId(rawId);
-			if (id === "local") throw new NshHostError("INVALID_ARGS", "Cannot modify local host");
-			if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch))
-				throw new NshHostError("INVALID_ARGS", "Host update payload is required");
-			const patch = rawPatch as { label?: unknown; address?: unknown; scheduler?: unknown };
-			const existing = await findHost(id);
-			if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
-			if (existing.kind === "local" || existing.alias === "local")
-				throw new NshHostError("INVALID_ARGS", "Cannot modify local host");
-			const label =
-				patch.label !== undefined ? validateHostLabel(patch.label) : existing.displayName || existing.alias;
-			const address = patch.address !== undefined ? validateHostAddress(patch.address) : existing.alias;
-			if (address === "local") throw new NshHostError("INVALID_ARGS", "Cannot use reserved local address");
-			let scheduler: "slurm" | "ssh" = existing.kind === "scheduler" ? "slurm" : "ssh";
-			if (patch.scheduler !== undefined) {
-				if (patch.scheduler !== "slurm" && patch.scheduler !== "ssh")
-					throw new NshHostError("INVALID_ARGS", "Invalid host scheduler");
-				scheduler = patch.scheduler;
-			}
-			if (address !== existing.alias) {
-				if (await findHost(address)) throw new NshHostError("CONFLICT", "Host address already exists");
-				if (await hasActiveJobs(existing.id))
-					throw new NshHostError("CONFLICT", "Cannot change address of host with active jobs");
-			}
-			const saved = await adapter().saveHost({
-				alias: address,
-				displayName: label,
-				kind: scheduler === "slurm" ? "scheduler" : "ssh",
+			const parsed = parseHostUpdate(rawId, rawPatch);
+			return withHostLock(async () => {
+				const existing = await findHost(parsed.id);
+				if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
+				if (isLocalHost(existing)) throw new NshHostError("INVALID_ARGS", "Cannot modify local host");
+				const displayName = parsed.label ?? (existing.displayName || existing.alias);
+				const address = parsed.address ?? existing.alias;
+				const scheduler = validateHostScheduler(
+					parsed.scheduler,
+					existing.kind === "scheduler" ? "slurm" : "ssh",
+				);
+				if (address !== existing.alias) {
+					if (await findConflict(address, existing.id))
+						throw new NshHostError("CONFLICT", "Host address already exists");
+					if (await hasActiveJobs(existing))
+						throw new NshHostError("CONFLICT", "Cannot change address of host with active jobs");
+				}
+				const kind = scheduler === "slurm" ? "scheduler" : "ssh";
+				const saved = await adapter().saveHost({ alias: address, displayName, kind });
+				if (address !== existing.alias) await adapter().removeHost(existing.id);
+				return mapComputeHost(saved);
 			});
-			if (address !== existing.alias) await adapter().removeHost(existing.id);
-			return mapComputeHost(saved);
 		},
 		"ops.deleteHost": async (rawId): Promise<{ deleted: true }> => {
 			const id = validateHostId(rawId);
-			if (id === "local") throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
-			const existing = await findHost(id);
-			if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
-			if (existing.kind === "local" || existing.alias === "local")
-				throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
-			if (await hasActiveJobs(id)) throw new NshHostError("CONFLICT", "Cannot delete host with active jobs");
-			await adapter().removeHost(id);
-			return { deleted: true };
+			if (isReservedLocal(id)) throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
+			return withHostLock(async () => {
+				const existing = await findHost(id);
+				if (!existing) throw new NshHostError("NOT_FOUND", "Compute host not found");
+				if (isLocalHost(existing)) throw new NshHostError("INVALID_ARGS", "Cannot delete local host");
+				if (await hasActiveJobs(existing))
+					throw new NshHostError("CONFLICT", "Cannot delete host with active jobs");
+				await adapter().removeHost(existing.id);
+				return { deleted: true };
+			});
 		},
 	};
 }
