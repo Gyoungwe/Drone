@@ -47,16 +47,16 @@ jobs:
                 *) code=true ;;
               esac
               case "$f" in
-                packages/desktop/*|packages/shared/*|package.json|package-lock.json|scripts/*|.github/workflows/ci.yml)
+                packages/desktop/*|packages/shared/*|package.json|package-lock.json|patches/*|tsconfig.base.json|scripts/*|.github/workflows/ci.yml)
                   desktop=true
                   ;;
               esac
-            done < <(git diff --name-only HEAD^1 HEAD)
+            done < <(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
-  checks-unit:
+  static:
     name: Checks & unit (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -138,7 +138,7 @@ jobs:
       # memory-promote SDK tests run against the real locked pi-core.
       - name: Cache bundled extension packages
         id: ext-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             packages/desktop/extension-packages/node_modules
@@ -207,7 +207,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, checks-unit, sdk-workspace, zero-domain]
+    needs: [changes, static, sdk-workspace, zero-domain]
     runs-on: ubuntu-latest
     steps:
       - name: Check required job results
