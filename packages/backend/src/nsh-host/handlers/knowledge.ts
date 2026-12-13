@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { MAX_FRAME_BYTES } from "../protocol";
 import { privateState } from "../state";
 import {
 	type FileDiffPreview,
@@ -158,13 +159,16 @@ function readNotes({ activeVault, resolveNotePath }: Access): Record<string, Rpc
 			const { absPath, relPath } = await resolveNotePath(String(rawPath ?? ""));
 			if (!existsSync(absPath)) throw new NshHostError("NOT_FOUND", `Knowledge note not found: ${relPath}`);
 			const [content, info] = await Promise.all([readBounded(absPath), stat(absPath)]);
-			return {
+			const note = {
 				path: relPath,
 				title: parseTitle(absPath, content),
 				content,
 				updatedAt: Math.floor(info.mtimeMs),
 				tags: parseTags(content),
 			};
+			if (Buffer.byteLength(JSON.stringify(note)) > MAX_FRAME_BYTES - 64 * 1024)
+				throw new NshHostError("INVALID_FILE", "Encoded note exceeds RPC response budget");
+			return note;
 		},
 
 		"knowledge.search": async (rawQuery): Promise<KnowledgeDocument[]> => {
@@ -175,17 +179,26 @@ function readNotes({ activeVault, resolveNotePath }: Access): Record<string, Rpc
 			const root = (await activeVault()).path;
 			const files = await collectMarkdownFiles(root);
 			const hits: KnowledgeDocument[] = [];
+			let remaining = 128 * 1024 - 2;
 			for (const file of files) {
 				const content = await readBounded(file);
-				if (!content.toLowerCase().includes(query) && !file.toLowerCase().includes(query)) continue;
-				const info = await stat(file);
-				hits.push({
-					path: relative(root, file),
-					title: parseTitle(file, content),
-					content,
-					updatedAt: Math.floor(info.mtimeMs),
-					tags: parseTags(content),
-				});
+				const index = content.toLowerCase().indexOf(query);
+				const path = relative(root, file);
+				if (index < 0 && !path.toLowerCase().includes(query)) continue;
+				const start = Math.max(0, index - 128);
+				const hit = {
+					path,
+					title: parseTitle(file, content).slice(0, 200),
+					content: content.slice(start, start + 1024),
+					updatedAt: Math.floor((await stat(file)).mtimeMs),
+					tags: parseTags(content)
+						.slice(0, 16)
+						.map((tag) => tag.slice(0, 64)),
+				};
+				remaining -= Buffer.byteLength(JSON.stringify(hit)) + Number(hits.length > 0);
+				if (remaining < 0) break;
+				hits.push(hit);
+				if (hits.length === 100) break;
 			}
 			return hits;
 		},

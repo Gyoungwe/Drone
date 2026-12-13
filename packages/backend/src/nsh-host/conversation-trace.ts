@@ -4,8 +4,8 @@ import { sanitizeErrorMessage } from "./hardening";
 
 const clean = (text: string) =>
 	sanitizeErrorMessage(text)
-		.replace(/[\r\n\0]/g, " ")
-		.replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp)\/)[^\s]+/gi, "[本地路径]")
+		.replaceAll(/[\r\n\0]/g, " ")
+		.replaceAll(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp)\/)[^\s]+/gi, "[本地路径]")
 		.slice(0, 160);
 export function recallSteps(recall: ContextRecall): Step[] {
 	const steps: Step[] = [];
