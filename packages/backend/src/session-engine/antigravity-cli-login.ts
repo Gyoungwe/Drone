@@ -37,6 +37,7 @@ export interface AntigravityCliLoginOptions {
 	agentDir: string;
 	interaction: AntigravityCliLoginInteraction;
 	baseEnv?: NodeJS.ProcessEnv;
+	platform?: NodeJS.Platform;
 	spawnFn?: typeof spawn;
 	timeoutMs?: number;
 }
@@ -132,11 +133,15 @@ export function validateAntigravityCallbackInput(raw: string): string | null {
 	const trimmed = raw.trim();
 	if (!trimmed || trimmed.length > MAX_URL_LEN) return null;
 	for (const ch of trimmed) {
-		if (ch <= " ") return null;
+		const code = ch.charCodeAt(0);
+		if (code <= 0x20 || code === 0x7f) return null;
 	}
 	if (!URL.canParse(trimmed)) return trimmed;
 	const parsed = new URL(trimmed);
-	return `${parsed.origin}${parsed.pathname}` === OAUTH_CALLBACK_URL && parsed.searchParams.get("code")
+	return `${parsed.origin}${parsed.pathname}` === OAUTH_CALLBACK_URL &&
+		!parsed.username &&
+		!parsed.password &&
+		parsed.searchParams.get("code")
 		? trimmed
 		: null;
 }
@@ -242,6 +247,44 @@ function attachLoginOutputReader(
 	return { getOutput: () => output };
 }
 
+const WIN_CMD_META_RE = /[&|<>^%!;"'`]/;
+const DEFAULT_WIN_COMSPEC = "C:\\Windows\\System32\\cmd.exe";
+
+function hasAsciiControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function resolveSafeComSpec(env: NodeJS.ProcessEnv): string {
+	const raw = env.ComSpec?.trim();
+	if (!raw || hasAsciiControlChar(raw) || WIN_CMD_META_RE.test(raw)) return DEFAULT_WIN_COMSPEC;
+	if (!/^[a-z]:\\.+\\cmd\.exe$/i.test(raw)) return DEFAULT_WIN_COMSPEC;
+	return raw;
+}
+
+export function buildLoginSpawnSpec(agyBin: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv) {
+	if (!agyBin || hasAsciiControlChar(agyBin)) {
+		throw new Error("Unsafe Windows command wrapper path");
+	}
+	const isWinCmd = platform === "win32" && /\.(?:cmd|bat)$/iu.test(agyBin);
+	if (isWinCmd && WIN_CMD_META_RE.test(agyBin)) {
+		throw new Error("Unsafe Windows command wrapper path");
+	}
+	return {
+		cmd: isWinCmd ? resolveSafeComSpec(env) : agyBin,
+		args: isWinCmd ? ["/d", "/s", "/c", `"${agyBin}" login --no-browser`] : ["login", "--no-browser"],
+		options: {
+			env,
+			stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+			...(platform === "win32" ? { windowsHide: true } : {}),
+			...(isWinCmd ? { windowsVerbatimArguments: true } : {}),
+		},
+	};
+}
+
 /**
  * Orca-aligned interactive Google OAuth login via `agy login --no-browser` in Drone's isolated storage directory.
  * Avoids broken loopback `BROWSER` interception and never touches macOS Keychain or `~/.gemini/antigravity-cli`.
@@ -249,6 +292,12 @@ function attachLoginOutputReader(
 export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions) {
 	const { agyBin, agentDir, interaction, timeoutMs = LOGIN_TIMEOUT_MS } = options;
 	if (interaction.signal?.aborted) throw new Error("Login cancelled");
+	const platform = options.platform ?? process.platform;
+	const env = {
+		...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir),
+		BROWSER: platform === "win32" ? "" : "/usr/bin/true",
+	};
+	const spec = buildLoginSpawnSpec(agyBin, platform, env);
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	chmodSync(root, 0o700);
@@ -259,11 +308,7 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 	const onExternalAbort = () => controller.abort();
 	interaction.signal?.addEventListener("abort", onExternalAbort, { once: true });
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const env = { ...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir), BROWSER: "/usr/bin/true" };
-	const child = (options.spawnFn ?? spawn)(agyBin, ["login", "--no-browser"], {
-		env,
-		stdio: ["pipe", "pipe", "pipe"],
-	});
+	const child = (options.spawnFn ?? spawn)(spec.cmd, spec.args, spec.options);
 	child.stdin?.on("error", () => undefined);
 	const killChild = () => {
 		if (!child.killed) child.kill("SIGTERM");

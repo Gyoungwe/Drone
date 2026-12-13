@@ -104,3 +104,31 @@ export async function sessionModel(ctx: NshHostContext, id: string, models: Mode
 	const m = enabled.find((m) => modelRef(m) === requested) ?? enabled[0];
 	return m ? { provider: m.provider, modelId: m.id } : {};
 }
+
+const VISION_UNSUPPORTED_MSG =
+	"当前所选模型不支持图片输入，请在顶部切换支持视觉的模型（如 Antigravity Gemini / Claude / GPT-5）后再发送。";
+
+export async function assertVisionSupported(
+	ctx: NshHostContext,
+	models: ModelInfo[],
+	botId: string,
+	current?: { provider: string; modelId: string } | null,
+	override?: string,
+): Promise<void> {
+	const enabled = models.filter((m) => m.enabled);
+	if (!enabled.length) return;
+	let target: ModelInfo | undefined;
+	if (override) {
+		target = enabled.find((m) => modelRef(m) === override);
+	} else if (current) {
+		target = enabled.find((m) => m.provider === current.provider && m.id === current.modelId);
+	} else {
+		const resolved = await sessionModel(ctx, botId, models);
+		if (resolved.provider && resolved.modelId) {
+			target = enabled.find((m) => m.provider === resolved.provider && m.id === resolved.modelId);
+		}
+	}
+	if (target && !target.supportsVision) {
+		throw new NshHostError("VISION_UNSUPPORTED", VISION_UNSUPPORTED_MSG);
+	}
+}

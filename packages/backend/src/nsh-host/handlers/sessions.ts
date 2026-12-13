@@ -13,8 +13,8 @@ import {
 	type SessionSummary,
 	type SubagentHandoffSnapshot,
 } from "../types";
-import { sessionModel } from "./bot-models";
-import { conversationFiles, requireDirectory } from "./conversation-files";
+import { assertVisionSupported, sessionModel } from "./bot-models";
+import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
 import { workspacePath } from "./workspace";
 
@@ -95,7 +95,7 @@ function sessionSnapshot(ctx: NshHostContext, fresh: Map<string, SessionMeta>) {
 		return { sessions, metas, live, find, mapper };
 	};
 }
-export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
+export function createSessionHandlers(ctx: NshHostContext, choose = pick): Record<string, RpcHandler> {
 	const fresh = new Map<string, SessionMeta>();
 	const snapshot = sessionSnapshot(ctx, fresh);
 	return {
@@ -131,7 +131,7 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 
 		"sessions.create": createSessionHandler(ctx, fresh),
 
-		...sessionActions(ctx, snapshot),
+		...sessionActions(ctx, snapshot, choose),
 		...childActions(ctx, async () => (await snapshot()).metas),
 	};
 }
@@ -201,9 +201,10 @@ function sendSessionHandler(
 	return async (rawSessionId, rawText, attachments, rawConfig) => {
 		const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string };
 		validateLevel(config.thinkingLevel);
-		if (attachments !== undefined) await files.validate(attachments);
+		const { images, nonImagePaths } =
+			attachments !== undefined ? await files.load(attachments) : { images: [], nonImagePaths: [] };
 		const sessionId = String(rawSessionId ?? "");
-		const text = String(rawText ?? "");
+		const text = formatPromptWithAttachments(String(rawText ?? ""), images.length, nonImagePaths);
 		const view = await snapshot();
 		const sessions = view.sessions;
 		const old = view.find(sessionId);
@@ -211,8 +212,10 @@ function sendSessionHandler(
 		if (old.readOnly || (!live && !old.sessionFile))
 			throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
 		await requireDirectory(ctx, old.cwd);
+		let allModels: Awaited<ReturnType<ReturnType<typeof modelCatalog>["listModels"]>> | undefined;
 		if (ctx.backend.models && ctx.backend.settings) {
-			const models = (await modelCatalog(ctx).listModels()).filter((m) => m.enabled);
+			allModels = await modelCatalog(ctx).listModels();
+			const models = allModels.filter((m) => m.enabled);
 			const current = old.model;
 			if (
 				!models.length ||
@@ -221,6 +224,9 @@ function sendSessionHandler(
 					!models.some((m) => m.provider === current.provider && m.id === current.modelId))
 			)
 				throw new NshHostError("MODEL_UNAVAILABLE", "Session model unavailable");
+			if (images.length > 0) {
+				await assertVisionSupported(ctx, allModels, old.botId ?? "main", current, config.modelRef);
+			}
 		}
 		if (!live && old.sessionFile) {
 			await sessions.openSession(old.sessionFile).catch(rethrowSessionError);
@@ -230,7 +236,7 @@ function sendSessionHandler(
 			const model = await sessionModel(
 				ctx,
 				old.botId ?? "main",
-				await modelCatalog(ctx).listModels(),
+				allModels ?? (await modelCatalog(ctx).listModels()),
 				config.modelRef,
 			);
 			if (!model.provider || !model.modelId) throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
@@ -240,10 +246,12 @@ function sendSessionHandler(
 		const ids = newPromptIds();
 		ctx.telemetry?.recordSessionMeta(sessionId, old.name);
 		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
-		const receipt = await sessions.prompt(sessionId, text, undefined, ids).catch((error) => {
-			if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
-			return rethrowSessionError(error);
-		});
+		const receipt = await sessions
+			.prompt(sessionId, text, images.length > 0 ? images : undefined, ids)
+			.catch((error) => {
+				if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
+				return rethrowSessionError(error);
+			});
 		const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
 		return { messageId };
 	};
@@ -252,8 +260,9 @@ function sendSessionHandler(
 function sessionActions(
 	ctx: NshHostContext,
 	snapshot: ReturnType<typeof sessionSnapshot>,
+	choose = pick,
 ): Record<string, RpcHandler> {
-	const files = conversationFiles(ctx);
+	const files = conversationFiles(ctx, choose);
 	return {
 		"workspace.pickAttachment": files.pick,
 		"workspace.validateAttachments": files.validate,

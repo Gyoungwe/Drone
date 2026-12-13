@@ -58,6 +58,12 @@ export function modelCatalog({ backend }: NshHostContext) {
 	};
 	return { listModels, listProviders, resolve };
 }
+function pickRecommendedModelIds(providerModels: readonly ModelInfo[], limit = 2): string[] {
+	const vision = providerModels.filter((m) => m.supportsVision);
+	const textOnly = providerModels.filter((m) => !m.supportsVision);
+	return [...vision, ...textOnly].slice(0, limit).map((m) => m.id);
+}
+
 export function modelHandlers(ctx: NshHostContext) {
 	const { backend } = ctx;
 	const { settings, models } = backend;
@@ -65,12 +71,21 @@ export function modelHandlers(ctx: NshHostContext) {
 	return {
 		"settings.listModels": listModels,
 		"settings.listProviders": listProviders,
-		"settings.authorizeProvider": async (provider, kind) => {
-			const p = (await listProviders()).find((p) => p.provider === provider && p.authKind === kind);
+		"settings.authorizeProvider": async (provider, kind?) => {
+			const p = (await listProviders()).find(
+				(item) => item.provider === provider && (kind === undefined || item.authKind === kind),
+			);
 			if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
 			await authorize(backend, p);
 			const result = (await listProviders()).find((q) => q.provider === provider);
 			if (!result?.connected) throw new Error("Authorization not confirmed");
+			if (models && typeof provider === "string") {
+				const providerModels = (await listModels()).filter((m) => m.provider === provider);
+				if (providerModels.length > 0 && !providerModels.some((m) => m.enabled)) {
+					const recommended = pickRecommendedModelIds(providerModels, 2);
+					if (recommended.length > 0) await models.setModelsHidden(provider, recommended, false);
+				}
+			}
 			return result;
 		},
 		"settings.logoutProvider": async (rawProvider): Promise<ProviderAuthInfo[]> => {
