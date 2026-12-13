@@ -29,6 +29,7 @@ export function modelCatalog({ backend }: NshHostContext) {
 			label: displayName(p.id, p.name),
 			authKind: p.oauth ? "oauth" : "api-key",
 			connected: Boolean(p.configured),
+			...(p.authLabel ? { accountHint: p.authLabel } : {}),
 		}));
 	const listModels = async (): Promise<ModelInfo[]> => {
 		if (!settings || !models) return [];
@@ -71,6 +72,15 @@ export function modelHandlers(ctx: NshHostContext) {
 			const result = (await listProviders()).find((q) => q.provider === provider);
 			if (!result?.connected) throw new Error("Authorization not confirmed");
 			return result;
+		},
+		"settings.logoutProvider": async (rawProvider): Promise<ProviderAuthInfo[]> => {
+			if (!settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
+			const provider = typeof rawProvider === "string" ? rawProvider.trim() : "";
+			if (!provider || !(await listProviders()).some((p) => p.provider === provider)) {
+				throw new NshHostError("INVALID_ARGS", "Unknown provider");
+			}
+			await settings.removeCredential(provider);
+			return listProviders();
 		},
 		"settings.configureModel": async (ref, patch) => {
 			const m = await resolve(ref);
