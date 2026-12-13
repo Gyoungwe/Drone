@@ -4,7 +4,6 @@ import type { ProjectSpaceService } from "../project/project-space";
 
 import type {
 	AskRequest,
-	LiteratureRecord as BaseLiteratureRecord,
 	ConnectionState,
 	InsectId,
 	MobileAccessMode,
@@ -13,83 +12,25 @@ import type {
 } from "./client-types";
 
 export * from "./client-types";
+export type {
+	KnowledgeProposal,
+	KnowledgeProposalPreview,
+	KnowledgeProposalResolution,
+	KnowledgeRelationItem,
+	KnowledgeRelations,
+	LiteratureAskOptions,
+	LiteratureAskTurn,
+	LiteratureCitation,
+	LiteratureExcerptPayload,
+	LiteratureOutlineItem,
+	LiteraturePreviewResult,
+	LiteratureRecord,
+	LiteratureSearchHit,
+	LiteratureSuggestedMetadata,
+	LiteratureUpdatePatch,
+	ResolveKnowledgeProposalOptions,
+} from "./types-knowledge";
 
-export interface LiteratureSuggestedMetadata {
-	title?: string;
-	authors?: string;
-	journal?: string;
-	year?: number;
-	doi?: string;
-	abstractEn?: string;
-	abstractZh?: string;
-}
-
-export interface LiteratureRecord extends BaseLiteratureRecord {
-	managedPath?: string;
-	sourcePath?: string;
-	sha256?: string;
-	pageCount?: number;
-	lastPage?: number;
-	suggestedMetadata?: LiteratureSuggestedMetadata;
-}
-
-export interface LiteratureOutlineItem {
-	title: string;
-	page: number;
-	level: number;
-}
-
-export interface LiteratureSearchHit {
-	page: number;
-	snippet: string;
-	matchCount: number;
-}
-
-export interface LiteratureCitation {
-	page?: number;
-	label: string;
-	snippet?: string;
-}
-
-export interface LiteratureAskTurn {
-	role: "user" | "assistant";
-	text: string;
-}
-
-export interface LiteratureAskOptions {
-	passage?: string;
-	page?: number;
-	history?: readonly LiteratureAskTurn[];
-}
-
-export interface LiteratureUpdatePatch {
-	title?: string;
-	authors?: string;
-	journal?: string;
-	year?: number;
-	category?: string;
-	doi?: string;
-	abstractZh?: string;
-	abstractEn?: string;
-	verification?: "verified" | "pending" | "conflict";
-	lastPage?: number;
-}
-
-export interface LiteratureExcerptPayload {
-	title?: string;
-	quote?: string;
-	translation?: string;
-	qaSummary?: string;
-	page?: number;
-	tags?: readonly string[];
-}
-
-export interface LiteraturePreviewResult {
-	html: string;
-	pages: number;
-	pageCount: number;
-	text?: string;
-}
 export interface StatusBarItem {
 	readonly id: string;
 	readonly align: "left" | "right";
@@ -138,19 +79,6 @@ export interface ResolveProposalOptions {
 	readonly projectCwd?: string;
 	readonly editedTitle?: string;
 	readonly editedContent?: string;
-}
-
-export interface KnowledgeRelationItem {
-	readonly path: string;
-	readonly title: string;
-	readonly tags: readonly string[];
-	readonly sharedTags?: readonly string[];
-}
-
-export interface KnowledgeRelations {
-	readonly path: string;
-	readonly backlinks: readonly KnowledgeRelationItem[];
-	readonly related: readonly KnowledgeRelationItem[];
 }
 
 export interface BuiltinExtensionInfo {
