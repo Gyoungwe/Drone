@@ -1,3 +1,4 @@
+import type { LocalLayaStatusView } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import type { ProjectSpaceService } from "../project/project-space";
 
@@ -231,6 +232,24 @@ export interface IntegrationToggleEntry {
 	readonly name: string;
 	readonly detail: string;
 	readonly enabled: boolean;
+	readonly version?: string;
+	readonly binaryPath?: string;
+	readonly fullPermissions?: boolean;
+	readonly transport?: "https" | "stdio";
+	readonly url?: string;
+	readonly command?: string;
+	readonly args?: readonly string[];
+	readonly routeCapabilities?: readonly string[];
+}
+
+export interface FastBrainStatus {
+	installed: boolean;
+	mode: "local" | "jev" | null;
+	keySet: boolean;
+	model?: string;
+	availableModels?: string[];
+	latencyMs?: number;
+	localLaya?: LocalLayaStatusView;
 }
 
 export interface DroneSettingsSnapshot {
@@ -244,6 +263,15 @@ export interface DroneSettingsSnapshot {
 	translationModel?: string;
 	webdavUrl?: string;
 	webdavEnabled?: boolean;
+	webdavUsername?: string;
+	webdavPasswordSet?: boolean;
+}
+
+export interface MobileLinkDevice {
+	id: string;
+	name: string;
+	lastSeenAt?: string;
+	online: boolean;
 }
 
 export interface MobileLinkStatus {
@@ -251,6 +279,9 @@ export interface MobileLinkStatus {
 	connectedDevices: number;
 	accessMode: MobileAccessMode;
 	gatewayOrigin?: string;
+	pairingCode?: string;
+	pairingUrl?: string;
+	devices?: MobileLinkDevice[];
 }
 
 export type DroneEvent =
@@ -269,7 +300,8 @@ export type DroneEvent =
 	| { type: "permission_resolved"; requestId: string; decision: PermissionDecision }
 	| { type: "job_updated"; job: ComputeJob }
 	| { type: "connection_state"; state: ConnectionState; detail?: string }
-	| { type: "access_mode"; mode: MobileAccessMode };
+	| { type: "access_mode"; mode: MobileAccessMode }
+	| { type: "local_laya_progress"; status: LocalLayaStatusView };
 
 export class NshHostError extends Error {
 	constructor(

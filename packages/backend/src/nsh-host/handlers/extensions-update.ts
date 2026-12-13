@@ -1,0 +1,89 @@
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { readBundledExtensions } from "../../extensions/bundled";
+import type { PackageServicePort } from "../../services/packages";
+import { type BuiltinExtensionInfo, type NshHostContext, NshHostError } from "../types";
+import { pick } from "./conversation-files";
+import { publicPath } from "./workspace";
+
+const SAFE_FIRST_PARTY_PKG_RE = /^@gyoungwe\/[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export interface BuiltinExtensionUpdateResult extends BuiltinExtensionInfo {
+	updated?: boolean;
+	upToDate?: boolean;
+	message?: string;
+}
+
+export function assertSafeFirstPartyPackage(name: string): string {
+	const trimmed = name.trim();
+	if (!SAFE_FIRST_PARTY_PKG_RE.test(trimmed)) {
+		throw new NshHostError("INVALID_ARGS", `Invalid first-party package name: ${name}`);
+	}
+	return trimmed;
+}
+
+export async function updateBuiltinExtensionEntry(
+	ctx: NshHostContext,
+	packages: PackageServicePort | undefined,
+	found: BuiltinExtensionInfo,
+): Promise<BuiltinExtensionUpdateResult> {
+	const pkgName = assertSafeFirstPartyPackage(found.name);
+	if (!packages) {
+		throw new NshHostError("SERVICE_UNAVAILABLE", "Package service unavailable");
+	}
+	const receipt = await packages.updatePackage(pkgName);
+	if (receipt.status === "succeeded") {
+		await ctx.backend.sessions?.reloadMcpSessions?.();
+		const refreshed = readBundledExtensions(ctx.extensionRoots ?? []).find((e) => e.name === pkgName);
+		return {
+			...found,
+			version: receipt.version ?? refreshed?.version ?? found.version,
+			updated: true,
+			upToDate: true,
+		};
+	}
+
+	if (packages.checkThirdPartyNpmUpdates) {
+		const updates = await packages.checkThirdPartyNpmUpdates(ctx.defaultCwd).catch(() => []);
+		const match = updates.find((item) => item.packageName === pkgName);
+		if (match?.latestVersion && match.latestVersion !== found.version) {
+			const installed = await packages.installPackage(pkgName, match.latestVersion);
+			if (installed.status === "succeeded") {
+				await ctx.backend.sessions?.reloadMcpSessions?.();
+				return {
+					...found,
+					version: installed.version ?? match.latestVersion,
+					updated: true,
+					upToDate: true,
+				};
+			}
+		} else if (match && !match.updateAvailable) {
+			await ctx.backend.sessions?.reloadMcpSessions?.();
+			return { ...found, updated: false, upToDate: true, message: "Already at latest version" };
+		}
+	}
+
+	if (receipt.error?.code === "builtin") {
+		await ctx.backend.sessions?.reloadMcpSessions?.();
+		return { ...found, updated: false, upToDate: true, message: "Bundled extension is up to date" };
+	}
+
+	const reason = receipt.error?.message?.trim() || "Extension update unavailable";
+	throw new NshHostError("UPDATE_FAILED", reason);
+}
+
+export async function pickExtensionFolderPath(ctx: NshHostContext, chooseDir = pick): Promise<string | null> {
+	const picked = await chooseDir(true, ctx.defaultCwd, false);
+	if (!picked) return null;
+	if (!isAbsolute(picked) || picked.includes("\0")) {
+		throw new NshHostError("INVALID_PATH", "Absolute extension folder path required");
+	}
+	const canonical = await realpath(picked);
+	const info = await stat(canonical);
+	if (!info.isDirectory()) {
+		throw new NshHostError("INVALID_PATH", "Selected path must be a directory");
+	}
+	await publicPath(ctx, canonical, true);
+	ctx.workspaceRoots.add(canonical);
+	return canonical;
+}

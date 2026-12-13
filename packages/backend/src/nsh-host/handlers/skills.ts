@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { basename, isAbsolute, join, sep } from "node:path";
 import { type LoadedSkill, npmPackageName } from "@drone/shared";
+import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
 
+const MAX_SKILL_MARKDOWN_BYTES = 64 * 1024;
+const OWN_SKILLS_REPO = "Gyoungwe/drone-plugins";
+const BUNDLED_KEYS: ReadonlySet<string> = new Set(BUNDLED_EXTENSIONS.map((b) => b.key));
+
 const chinese = (s: string) => /\p{Script=Han}{2}/u.test(s);
+
 function parseSummaries(result: string): unknown[] {
 	try {
 		const rows: unknown = JSON.parse(result);
@@ -13,6 +22,70 @@ function parseSummaries(result: string): unknown[] {
 	}
 	return [];
 }
+
+function isWithinDir(candidate: string, root: string): boolean {
+	if (candidate === root) return true;
+	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+	return candidate.startsWith(prefix);
+}
+
+function normalizeSkillRepo(s: LoadedSkill): string {
+	const rawRepo = s.repository?.trim();
+	if (rawRepo && (/^https?:\/\//i.test(rawRepo) || /^[^/\s]+\/[^/\s]+$/.test(rawRepo))) {
+		return rawRepo;
+	}
+	const src = s.source ?? "";
+	if (
+		src.startsWith("npm:@gyoungwe/") ||
+		src.includes("@gyoungwe/") ||
+		src === "builtin" ||
+		BUNDLED_KEYS.has(src) ||
+		(typeof s.path === "string" &&
+			(s.path.includes("@gyoungwe") || [...BUNDLED_KEYS].some((k) => s.path.includes(k))))
+	) {
+		return OWN_SKILLS_REPO;
+	}
+	return rawRepo || src;
+}
+
+async function allowedSkillRoots(ctx: NshHostContext): Promise<string[]> {
+	const candidates = [
+		...(ctx.extensionRoots ?? []),
+		join(ctx.agentDir, "npm"),
+		join(ctx.agentDir, "skills"),
+		ctx.defaultCwd,
+		...ctx.workspaceRoots,
+	];
+	const roots: string[] = [];
+	for (const candidate of candidates) {
+		if (!candidate || !existsSync(candidate)) continue;
+		const real = await realpath(candidate).catch(() => null);
+		if (real) roots.push(real);
+	}
+	return roots;
+}
+
+async function readSkillMarkdown(s: LoadedSkill, roots: readonly string[]): Promise<string> {
+	const fallback = s.description;
+	const rawPath = s.path;
+	if (typeof rawPath !== "string" || !rawPath.trim() || !isAbsolute(rawPath) || rawPath.includes("\0")) {
+		return fallback;
+	}
+	const fileName = basename(rawPath).toLowerCase();
+	if (!fileName.endsWith(".md")) return fallback;
+	const linkInfo = await lstat(rawPath).catch(() => null);
+	if (!linkInfo || linkInfo.isSymbolicLink() || !linkInfo.isFile()) return fallback;
+	const real = await realpath(rawPath).catch(() => null);
+	if (!real) return fallback;
+	if (!roots.some((root) => isWithinDir(real, root))) return fallback;
+	const info = await stat(real).catch(() => null);
+	if (!info?.isFile() || info.size === 0 || info.size > MAX_SKILL_MARKDOWN_BYTES) {
+		return fallback;
+	}
+	const text = await readFile(real, "utf8").catch(() => "");
+	return text.trim() ? text : fallback;
+}
+
 export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const cache = privateState<Record<string, string>>(ctx, "skill-summaries", () => ({}));
 	const catalog = async () =>
@@ -20,8 +93,7 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			c.skill ? [c.skill] : [],
 		);
 	async function skills(): Promise<SkillCatalogEntry[]> {
-		const rows = await catalog();
-		const saved = await cache.read();
+		const [rows, saved, roots] = await Promise.all([catalog(), cache.read(), allowedSkillRoots(ctx)]);
 		const key = (s: LoadedSkill) =>
 			createHash("sha256")
 				.update(JSON.stringify([s.name, s.description]))
@@ -48,21 +120,24 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				}
 			}
 		}
-		return rows.map((s) => {
-			const translated = saved[key(s)];
-			const zh = chinese(s.description);
-			return {
-				id: s.name,
-				name: s.name,
-				repo: s.repository ?? s.source,
-				version: s.repositoryCommit ?? "",
-				summarySource: zh ? "zh" : translated ? "generated" : "original",
-				summaryZh: zh ? s.description : (translated ?? `原文 · ${s.description}`),
-				summaryEn: s.description,
-				detailMarkdown: s.description,
-				updatable: Boolean(s.source.startsWith("npm:") && npmPackageName(s.source)),
-			};
-		});
+		return Promise.all(
+			rows.map(async (s) => {
+				const translated = saved[key(s)];
+				const zh = chinese(s.description);
+				const detailMarkdown = await readSkillMarkdown(s, roots);
+				return {
+					id: s.name,
+					name: s.name,
+					repo: normalizeSkillRepo(s),
+					version: s.repositoryCommit ?? "",
+					summarySource: zh ? "zh" : translated ? "generated" : "original",
+					summaryZh: zh ? s.description : (translated ?? `原文 · ${s.description}`),
+					summaryEn: s.description,
+					detailMarkdown,
+					updatable: Boolean(s.source.startsWith("npm:") && npmPackageName(s.source)),
+				};
+			}),
+		);
 	}
 	return {
 		"settings.listSkills": skills,
