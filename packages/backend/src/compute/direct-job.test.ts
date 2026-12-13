@@ -188,3 +188,45 @@ it("runs local background commands in isolated process groups and pages redacted
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it("preserves full 32 KiB page tail without 8 KiB truncation while redacting secrets and URL credentials", async () => {
+	if (process.platform === "win32") return;
+	const root = await mkdtemp(join(tmpdir(), "direct-page-full-"));
+	const host = { alias: "local", host: "local" };
+	const jobs = new DirectJobs(root, vi.fn());
+	try {
+		const cmd =
+			"python3 -c \"print('HEAD_PAGE_MARKER'); print('L' * 20000); print('MID_PAGE_MARKER https://alice:topsecret@repo.invalid/data?sig=rawsig token=page-secret-fixture'); print('T' * 20000); print('TAIL_PAGE_MARKER')\"";
+		const draft = jobs.prepare(host, {
+			command: cmd,
+			root,
+			cwd: root,
+			resources: "",
+			result: "",
+		});
+		const job = await jobs.approve(draft.id, "default", "sess-page");
+		let state = "running";
+		for (let i = 0; i < 20 && state === "running"; i++) {
+			await new Promise((r) => setTimeout(r, 150));
+			state = (await jobs.action(job.id, "status")).job.state;
+		}
+		expect(state).toBe("succeeded");
+		const firstPage = await jobs.page(job.id);
+		expect(firstPage.text).toContain("TAIL_PAGE_MARKER");
+		expect(firstPage.text).toContain("MID_PAGE_MARKER");
+		expect(firstPage.text).not.toContain("topsecret");
+		expect(firstPage.text).not.toContain("rawsig");
+		expect(firstPage.text).not.toContain("page-secret-fixture");
+		expect(firstPage.cursor).toBeTruthy();
+		const earlierPage = await jobs.page(job.id, firstPage.cursor);
+		expect(earlierPage.text).toContain("HEAD_PAGE_MARKER");
+		expect(earlierPage.cursor).toBeUndefined();
+		const combined = `${earlierPage.text}${firstPage.text}`;
+		expect(combined).toContain("HEAD_PAGE_MARKER");
+		expect(combined).toContain("MID_PAGE_MARKER");
+		expect(combined).toContain("TAIL_PAGE_MARKER");
+	} finally {
+		jobs.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});

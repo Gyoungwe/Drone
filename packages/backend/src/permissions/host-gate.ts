@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionContext, InlineExtension, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import {
 	CONFIRM_PERMISSION,
@@ -75,6 +76,39 @@ export function makePermissionGateExtensions(
 	return { gate, finalCheck };
 }
 
+function resolveLocalTarget(
+	projectRoot: string | null,
+	rawCwd: unknown,
+): { projectRoot: string | null; cwd: string | undefined } {
+	if (typeof rawCwd !== "string" || !rawCwd.trim()) return { projectRoot: null, cwd: undefined };
+	let canonicalCwd: string;
+	try {
+		canonicalCwd = realpathSync(resolve(rawCwd));
+	} catch {
+		return { projectRoot: null, cwd: undefined };
+	}
+	if (projectRoot) {
+		try {
+			const canonicalRoot = realpathSync(projectRoot);
+			const rel = relative(canonicalRoot, canonicalCwd);
+			if (!rel.startsWith("..") && !isAbsolute(rel)) return { projectRoot, cwd: canonicalCwd };
+		} catch {
+			// Fall back to isolated cwd when projectRoot cannot be resolved.
+		}
+	}
+	return { projectRoot: null, cwd: canonicalCwd };
+}
+
+function withCtxCwd(ctx: ExtensionContext, cwd: string | undefined): ExtensionContext {
+	return new Proxy(ctx, {
+		get(target, prop) {
+			if (prop === "cwd") return cwd;
+			const value = Reflect.get(target, prop, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
 function createCheck(agentDir: string, options?: PermissionGateOptions) {
 	const projectRoot = options?.projectRoot ? resolve(options.projectRoot) : null;
 	const request = harnessRequests(
@@ -86,13 +120,23 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 	);
 	const check = (event: ToolCallEvent, ctx: ExtensionContext) => {
 		const mode = options?.getMode?.() ?? "default";
-		const local =
-			event.toolName === "direct_job" && event.input.host === "local" && event.input.action === "submit";
+		const input = (event.input && typeof event.input === "object" ? event.input : {}) as Record<
+			string,
+			unknown
+		>;
+		const local = event.toolName === "direct_job" && input.host === "local" && input.action === "submit";
+		const target = local ? resolveLocalTarget(projectRoot, input.cwd) : { projectRoot, cwd: ctx.cwd };
 		const data: EvaluatePermission<ToolCallEvent, ExtensionContext> = {
 			agentDir,
-			event: local ? { ...event, toolName: "bash", input: { command: String(event.input.command) } } : event,
-			ctx,
-			projectRoot,
+			event: local
+				? {
+						...event,
+						toolName: "bash",
+						input: { command: typeof input.command === "string" ? input.command : "" },
+					}
+				: event,
+			ctx: local ? withCtxCwd(ctx, target.cwd) : ctx,
+			projectRoot: target.projectRoot,
 			mode,
 			manualProjectEdits: options?.manualProjectEdits?.() ?? false,
 			irreversibleMode: options?.irreversibleMode?.() ?? mode,

@@ -66,6 +66,18 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 	};
 }
 
+function validateJobPageArgs(rawId: unknown, cursor: unknown): { id: string; offset?: string } {
+	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || /[\0\r\n]/u.test(rawId))
+		throw new NshHostError("INVALID_ARGS", "Invalid job id");
+	if (
+		cursor !== undefined &&
+		cursor !== null &&
+		(typeof cursor !== "string" || cursor.length > 256 || /[\0\r\n]/u.test(cursor))
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid cursor");
+	return { id: rawId, offset: typeof cursor === "string" ? cursor : undefined };
+}
+
 function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 	const jobs = ctx.backend.directJobs ?? new DirectJobs(ctx.agentDir, () => undefined);
 	jobs.onUpdate = (job) => ctx.emitEvent({ type: "job_updated", job });
@@ -124,8 +136,7 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			throw new NshHostError("NOT_FOUND", "Job missing after cancellation");
 		},
 		"ops.getJobPage": async (rawId, cursor) => {
-			const id = String(rawId);
-			const offset = typeof cursor === "string" ? cursor : undefined;
+			const { id, offset } = validateJobPageArgs(rawId, cursor);
 			if (id.startsWith("direct-")) return jobs.page(id, offset);
 			const chunk = await adapter().getLogs(id, offset);
 			return {

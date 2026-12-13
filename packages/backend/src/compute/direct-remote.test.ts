@@ -127,3 +127,30 @@ except SystemExit:
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it("rejects negative or malformed page cursors and aligns UTF-8 multibyte boundaries when paging", async () => {
+	const root = await mkdtemp(join(tmpdir(), "direct-page-bounds-"));
+	const jobFolder = join(root, ".drone-page1");
+	await mkdir(jobFolder);
+	await writeFile(join(jobFolder, "status"), JSON.stringify({ state: "succeeded", exitCode: 0 }));
+	await writeFile(join(jobFolder, "log"), `${"中".repeat(12_000)}\nEND_MULTIBYTE\n`);
+	const run = (payload: Record<string, unknown>) =>
+		spawnSync("python3", ["-c", directProgram], { input: JSON.stringify(payload), encoding: "utf8" });
+	try {
+		expect(run({ op: "log", page: true, root, cwd: root, id: "page1", cursor: -1 }).status).not.toBe(0);
+		expect(run({ op: "log", page: true, root, cwd: root, id: "page1", cursor: null }).status).toBe(0);
+		const first = run({ op: "log", page: true, root, cwd: root, id: "page1" });
+		expect(first.status).toBe(0);
+		const p1 = JSON.parse(first.stdout) as { text: string; cursor?: string };
+		expect(p1.text).toContain("END_MULTIBYTE");
+		expect(p1.text).not.toContain("\uFFFD");
+		expect(p1.cursor).toBeTruthy();
+		const second = run({ op: "log", page: true, root, cwd: root, id: "page1", cursor: p1.cursor });
+		expect(second.status).toBe(0);
+		const p2 = JSON.parse(second.stdout) as { text: string; cursor?: string };
+		expect(p2.text).not.toContain("\uFFFD");
+		expect(`${p2.text}${p1.text}`).toBe(`${"中".repeat(12_000)}\nEND_MULTIBYTE\n`);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

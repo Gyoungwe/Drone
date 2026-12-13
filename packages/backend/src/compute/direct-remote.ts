@@ -119,8 +119,21 @@ if op in ("log","result"):
         sys.exit(4)
     if op=="log" and req.get("page"):
         with path.open("rb") as stream:
-            size=os.fstat(stream.fileno()).st_size
-            end=min(size,int(req.get("cursor",size)))
+            info=os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                sys.exit(4)
+            size=info.st_size
+            raw_cursor=req.get("cursor")
+            if raw_cursor is None:
+                end=size
+            else:
+                try:
+                    end=int(raw_cursor)
+                except (TypeError,ValueError):
+                    sys.exit(3)
+                if end<0:
+                    sys.exit(3)
+                end=min(size,end)
             start=max(0,end-32768)
             stream.seek(start)
             data=stream.read(end-start)

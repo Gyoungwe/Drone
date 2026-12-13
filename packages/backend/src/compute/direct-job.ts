@@ -18,6 +18,7 @@ const DIRECT_SECRET_KV =
 const DIRECT_BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/giu;
 const DIRECT_RAW_TOKEN =
 	/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+)\b/gu;
+const DIRECT_URL = /https?:\/\/[^\s<>"'`]+/giu;
 
 type Draft = {
 	id: string;
@@ -73,11 +74,25 @@ function utf8Tail(text: string, maxBytes: number) {
 	const buf = Buffer.from(text, "utf8");
 	return buf.byteLength > maxBytes ? buf.subarray(buf.byteLength - maxBytes).toString("utf8") : text;
 }
+function scrubUrl(raw: string) {
+	try {
+		const url = new URL(raw);
+		if (!url.username && !url.password && !url.search && !url.hash) return raw;
+		url.username = "";
+		url.password = "";
+		url.search = "";
+		url.hash = "";
+		return url.toString();
+	} catch {
+		return "[URL omitted]";
+	}
+}
 export function redactDirectOutput(text: string, maxBytes: number) {
 	const redacted = text
 		.replaceAll(DIRECT_PEM_BLOCK, "[REDACTED PEM]")
 		.replaceAll(DIRECT_PEM_START, "[REDACTED PEM]")
 		.replaceAll(DIRECT_PEM_END, "[REDACTED PEM]")
+		.replaceAll(DIRECT_URL, scrubUrl)
 		.replaceAll(DIRECT_SECRET_KV, "$1$2$3[REDACTED]")
 		.replaceAll(DIRECT_BEARER, "Bearer [REDACTED]")
 		.replaceAll(DIRECT_RAW_TOKEN, "[REDACTED]");
@@ -220,7 +235,7 @@ export class DirectJobs {
 		);
 		if (!("state" in reply)) throw Error("Host not trusted");
 		return {
-			text: redactDirectOutput(redactDiagnosticText(reply.text ?? ""), 262144),
+			text: redactDirectOutput(reply.text ?? "", 262144),
 			cursor: reply.cursor,
 		};
 	}
