@@ -163,6 +163,7 @@ export interface MobileLinkStatus {
 }
 
 export type DroneEvent =
+	| { type: "context_evaporated"; sessionId: string; count: number }
 	| { type: "stream_delta"; sessionId: string; messageId: string; delta: string; done?: boolean }
 	| {
 			type: "tool_stage";

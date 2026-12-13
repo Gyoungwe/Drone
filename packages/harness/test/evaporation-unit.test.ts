@@ -4,7 +4,6 @@ import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-age
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	CONTEXT_EVICTED_EVENT,
-	clearEvapConfigCache,
 	createEvapState,
 	DEFAULT_EVAP_CONFIG,
 	EVAP_BATCH_ENTRY,
@@ -24,7 +23,6 @@ import {
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
-	clearEvapConfigCache();
 	while (cleanups.length) await cleanups.pop()?.();
 });
 
@@ -111,6 +109,11 @@ describe("evaporation config (<agentDir>/drone/evaporation.json + legacy fallbac
 
 		writeContextManagerMode(agentDir, "evaporation");
 		expect(readContextManagerMode(agentDir)).toBe("evaporation");
+		await writeFile(evapConfigFile(agentDir), '{"enabled":false,"tiers":{"snip":20}}');
+		expect(readContextManagerMode(agentDir)).toBe("off");
+		expect(readEvapConfig(agentDir).tiers.snip).toBe(20);
+		await writeFile(evapConfigFile(agentDir), "{");
+		expect(() => writeContextManagerMode(agentDir, "off")).toThrow();
 		expect(evapConfigFile(agentDir)).toBe(join(agentDir, "drone", "evaporation.json"));
 	});
 });

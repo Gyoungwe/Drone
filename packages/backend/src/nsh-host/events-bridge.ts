@@ -112,6 +112,7 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		const step = capabilityStep(event.entry);
 		return step ? trace([step]) : null;
 	}
+	if (event.type === "context_evaporated") return { type: event.type, sessionId, count: event.count };
 	if (event.type === "context_recall") {
 		const steps = recallSteps(event.recall);
 		return steps.length ? trace(steps) : null;

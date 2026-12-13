@@ -29,6 +29,9 @@ it("reads legacy flags, writes private settings only, and refuses corrupted data
 			enabled: false,
 			tiers: { snip: 20 },
 		});
+		writeFileSync(evapConfigFile(dir), "{");
+		expect(() => writeContextManagerMode(dir, "off")).toThrow();
+		expect(readFileSync(evapConfigFile(dir), "utf8")).toBe("{");
 		writeFileSync(channelConfigFile(dir), "{");
 		expect(() => writeChannelWatchEnabled(dir, false)).toThrow();
 		expect(readFileSync(channelConfigFile(dir), "utf8")).toEqual("{");

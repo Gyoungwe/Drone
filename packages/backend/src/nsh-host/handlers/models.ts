@@ -33,15 +33,7 @@ export function modelCatalog({ backend }: NshHostContext) {
 	const listModels = async (): Promise<ModelInfo[]> => {
 		if (!settings || !models) return [];
 		const providers = (await settings.listProviders()).filter((p) => p.configured);
-		let prefs = await models.getPrefs();
-		for (const p of providers) {
-			if (!prefs.hiddenProviders?.includes(p.id) && prefs.hiddenModels[p.id]?.length && p.models.length) {
-				const visible = p.models.filter((m) => !isModelHidden(prefs, p.id, m.id)).map((m) => m.id);
-				prefs = visible.length
-					? await models.setModelsHidden(p.id, visible, false)
-					: await models.setProviderHidden(p.id, true);
-			}
-		}
+		const prefs = await models.getPrefs();
 		return providers.flatMap((p) =>
 			p.models.map((m) => ({
 				provider: p.id,
@@ -50,7 +42,9 @@ export function modelCatalog({ backend }: NshHostContext) {
 				label: m.name || m.id,
 				contextWindow: m.contextWindow ?? 0,
 				supportsVision: m.imageInput ?? false,
-				enabled: Boolean(prefs.hiddenProviders?.includes(p.id)) && !isModelHidden(prefs, p.id, m.id),
+				enabled:
+					Boolean(prefs.hiddenProviders?.includes(p.id) || prefs.hiddenModels[p.id]?.length) &&
+					!isModelHidden(prefs, p.id, m.id),
 			})),
 		);
 	};
@@ -100,9 +94,15 @@ export function modelHandlers(ctx: NshHostContext) {
 			const m = await resolve(ref);
 			if (!models || typeof enabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
 			if (!enabled && m.enabled) await unbindModel(ctx, modelRef(m));
-			if (!(await models.getPrefs()).hiddenProviders?.includes(m.provider)) {
-				if (enabled) await models.setModelsHidden(m.provider, [m.id], false);
-			} else await models.setModelHidden(m.provider, m.id, !enabled);
+			if ((await models.getPrefs()).hiddenProviders?.includes(m.provider)) {
+				await models.setModelHidden(m.provider, m.id, !enabled);
+			} else {
+				const selected = (await listModels())
+					.filter((model) => model.provider === m.provider && (model.id === m.id ? enabled : model.enabled))
+					.map((model) => model.id);
+				if (selected.length) await models.setModelsHidden(m.provider, selected, false);
+				else await models.setProviderHidden(m.provider, true);
+			}
 			return listModels();
 		},
 	} satisfies Record<string, RpcHandler>;

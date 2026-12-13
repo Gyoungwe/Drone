@@ -70,7 +70,9 @@ describe("mapRunRecord", () => {
 	});
 });
 
-function makePiBotsHandoff(overrides: Partial<PiBotsHandoffRecord> = {}): PiBotsHandoffRecord {
+function makePiBotsHandoff(
+	overrides: Partial<Extract<PiBotsHandoffRecord, { v: 1 }>> = {},
+): PiBotsHandoffRecord {
 	return {
 		v: 1,
 		id: "h-real-1",

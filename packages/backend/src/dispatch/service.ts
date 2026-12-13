@@ -67,7 +67,7 @@ function buildCatchUpFromState(state: DispatchState, seenAt: number): CatchUp {
 	}
 	waiting.sort((a, b) => b.at - a.at);
 	const happened: CatchUpItem[] = [];
-	for (const ev of state.events.slice().reverse()) {
+	for (const ev of state.events.toReversed()) {
 		if (ev.at <= seenAt) continue;
 		if (ev.taskId && waitingIds.has(ev.taskId)) continue;
 		if (!HAPPENED_KINDS.has(ev.kind as CatchUpItem["kind"])) continue;

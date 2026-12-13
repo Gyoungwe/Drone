@@ -10,7 +10,7 @@ const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*[A-Za-z
 export type ExecFileLike = (
 	file: string,
 	args: readonly string[],
-	options: { timeout: number },
+	options: { timeout: number; env?: NodeJS.ProcessEnv },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export interface ExecFailureError extends Error {
@@ -21,16 +21,26 @@ export interface ExecFailureError extends Error {
 	stderr?: string;
 }
 
+function capture(stream: NodeJS.ReadableStream) {
+	const bytes = Buffer.alloc(MAX_OUTPUT_BYTES);
+	let offset = 0;
+	stream.on("data", (chunk: Buffer) => {
+		if (offset < bytes.length) offset += chunk.copy(bytes, offset);
+	});
+	return () =>
+		new TextDecoder("utf8", { ignoreBOM: true }).decode(bytes.subarray(0, offset), { stream: true });
+}
+
 /** Spawn a command with bounded stdio capture and SIGTERM → SIGKILL timeout cleanup. */
 export const defaultExecFile: ExecFileLike = (file, args, options) =>
 	new Promise((resolveExec, rejectExec) => {
-		const child = spawn(file, [...args], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-		let stdout = "";
-		let stderr = "";
+		const child = spawn(file, [...args], {
+			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
+			env: options.env,
+		});
 		let timedOut = false;
 		let killTimer: ReturnType<typeof setTimeout> | undefined;
-		const append = (buf: string, chunk: string) =>
-			buf.length >= MAX_OUTPUT_BYTES ? buf : (buf + chunk).slice(0, MAX_OUTPUT_BYTES);
 		const safeKill = (sig: NodeJS.Signals) => {
 			try {
 				child.kill(sig);
@@ -38,14 +48,8 @@ export const defaultExecFile: ExecFileLike = (file, args, options) =>
 				// Process already exited.
 			}
 		};
-		child.stdout.setEncoding("utf8");
-		child.stderr.setEncoding("utf8");
-		child.stdout.on("data", (chunk: string) => {
-			stdout = append(stdout, chunk);
-		});
-		child.stderr.on("data", (chunk: string) => {
-			stderr = append(stderr, chunk);
-		});
+		const readOut = capture(child.stdout);
+		const readErr = capture(child.stderr);
 		const timeoutTimer = setTimeout(() => {
 			timedOut = true;
 			safeKill("SIGTERM");
@@ -63,6 +67,8 @@ export const defaultExecFile: ExecFileLike = (file, args, options) =>
 		});
 		child.once("close", (code, signal) => {
 			clearTimers();
+			const stdout = readOut(),
+				stderr = readErr();
 			if (!timedOut && code === 0) return resolveExec({ stdout, stderr });
 			const message = timedOut
 				? `Command timed out after ${options.timeout}ms`
