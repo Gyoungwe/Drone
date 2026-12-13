@@ -137,6 +137,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release upload "$TARGET_TAG" drone-android.apk -R "${{ github.repository }}" --clobber
+          gh release upload "$TARGET_TAG" drone-android.apk -R "$REPO" --clobber

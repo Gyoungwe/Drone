@@ -167,9 +167,13 @@ test("packageNshWindows embeds node.exe and host, creates zip, and checkNshRelea
 		);
 		assert.ok(existsSync(result.zipPath));
 
-		const report = checkNshReleaseArtifacts({ dir: outDir });
+		const report = checkNshReleaseArtifacts({ dir: outDir, platform: "windows" });
 		assert.equal(report.ok, true);
 		assert.equal(report.windowsZip.host.entrySha256, entrySha256);
+		assert.throws(
+			() => checkNshReleaseArtifacts({ dir: outDir, platform: "macos" }),
+			/Missing required macOS release artifact/,
+		);
 
 		// Tamper with SHA256SUMS and confirm strict rejection.
 		const sumsPath = join(outDir, "SHA256SUMS");

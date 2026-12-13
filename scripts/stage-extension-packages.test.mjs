@@ -99,20 +99,22 @@ test("verifies a staged tree against the lock and refuses drift, tampering and s
 	);
 });
 
-test("the release build step can call gh: staging the locked assets needs GH_TOKEN in Actions", () => {
+test("the release build steps can call gh: staging the locked assets needs GH_TOKEN in Actions", () => {
 	const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
 	const desktop = JSON.parse(
 		readFileSync(new URL("../packages/desktop/package.json", import.meta.url), "utf8"),
 	);
 	assert.match(desktop.scripts.dist, /stage-extension-packages\.mjs/);
-	const step = workflow
+	const stageSteps = workflow
 		.split(/\n\s+- name: /u)
-		.find((block) => block.includes("npm run dist -w packages/desktop"));
-	assert.ok(step, "release.yml builds the desktop app");
-	assert.match(
-		step,
-		/\n\s+env:\n[\s\S]*?\n\s+GH_TOKEN: \$\{\{ (?:secrets\.GITHUB_TOKEN|github\.token) \}\}/u,
-	);
+		.filter((block) => block.includes("npm run stage:extension-packages"));
+	assert.ok(stageSteps.length >= 3, "release.yml stages extension packages in validate, macOS, and Windows");
+	for (const step of stageSteps) {
+		assert.match(
+			step,
+			/\n\s+env:\n(?:\s+[^\n]+\n)*?\s+GH_TOKEN: \$\{\{ (?:secrets\.GITHUB_TOKEN|github\.token) \}\}/u,
+		);
+	}
 });
 
 test("staging npm ci omits dev and optional dependencies (skips unused @napi-rs/canvas native binaries)", () => {

@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: v* release tag to build, sign, and attach Windows installers to.
+        description: v* release tag whose NSH drone-windows-x64.zip artifact will be signed and re-attached.
         required: true
         type: string
     secrets:
@@ -17,13 +17,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Optional v* tag to attach signed Windows installers to.
+        description: Optional v* tag whose NSH drone-windows-x64.zip artifact will be signed and re-attached.
         required: false
         default: ""
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-signpath-${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name || github.ref }}
@@ -46,67 +46,73 @@ jobs:
         run: |
           set -euo pipefail
           TAG=""
-          if [ "$EVENT_NAME" = "release" ]; then
-            TAG="$RELEASE_TAG"
-          elif [ -n "$INPUT_TAG" ]; then
+          if [ -n "${INPUT_TAG:-}" ]; then
             TAG="$INPUT_TAG"
+          elif [ "$EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG"
           fi
-          echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
-          if [ -n "${SIGNPATH_API_TOKEN:-}" ] && [ -n "${SIGNPATH_ORGANIZATION_ID:-}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
+          echo "target_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ -z "${SIGNPATH_API_TOKEN:-}" ] || [ -z "${SIGNPATH_ORGANIZATION_ID:-}" ]; then
             echo "::notice::SIGNPATH_API_TOKEN or SIGNPATH_ORGANIZATION_ID not configured; skipping Windows SignPath signing cleanly. See docs/code-signing-policy.md to activate."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$TAG" ]; then
+            echo "::notice::No target release tag provided; skipping Windows SignPath signing cleanly."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build-and-sign-windows:
+  sign-windows:
     needs: check-config
     if: needs.check-config.outputs.enabled == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: write
     env:
-      NODE_OPTIONS: --max-old-space-size=8192
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      TARGET_TAG: ${{ needs.check-config.outputs.target_tag }}
+      REPO: ${{ github.repository }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ needs.check-config.outputs.target_tag != '' && needs.check-config.outputs.target_tag || github.ref }}
+          ref: ${{ needs.check-config.outputs.target_tag }}
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci --prefer-offline --no-audit --no-fund
-
-      - name: Build unsigned Windows NSIS installer
+      - name: Download NSH Windows release archive and SHA256SUMS
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          New-Item -ItemType Directory -Force -Path packages/desktop/bundled-preset | Out-Null
-          npm run dist -w packages/desktop -- --win --x64 --publish never
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path windows-release | Out-Null
+          gh release download "$env:TARGET_TAG" -R "$env:REPO" --pattern "drone-windows-x64.zip" --pattern "SHA256SUMS" --dir windows-release
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download NSH Windows release assets ($LASTEXITCODE)" }
+          node scripts/check-nsh-release-artifacts.mjs --dist windows-release --platform windows
+          if ($LASTEXITCODE -ne 0) { throw "Pre-sign NSH Windows artifact verification failed ($LASTEXITCODE)" }
 
-      - name: Collect unsigned Windows installer
+      - name: Extract Drone.exe for SignPath submission
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path windows-unsigned | Out-Null
-          Get-ChildItem -Path packages/desktop/dist -File -Filter "*.exe" | Copy-Item -Destination windows-unsigned/
-          $files = Get-ChildItem -Path windows-unsigned -File
-          if ($files.Count -eq 0) { throw "No Windows .exe installer found." }
-          $files | Format-Table Name, Length
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path windows-unpacked, windows-unsigned | Out-Null
+          tar -xf windows-release/drone-windows-x64.zip -C windows-unpacked
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract drone-windows-x64.zip ($LASTEXITCODE)" }
+          $exe = Get-ChildItem -Path windows-unpacked -Recurse -File -Filter "Drone.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Drone.exe not found inside drone-windows-x64.zip" }
+          Copy-Item -LiteralPath $exe.FullName -Destination windows-unsigned/Drone.exe -Force
+          Get-ChildItem -Path windows-unsigned -File | Format-Table Name, Length
 
-      - name: Upload unsigned Windows installer for SignPath
+      - name: Upload unsigned Drone.exe for SignPath
         id: upload-unsigned
         uses: actions/upload-artifact@v4
         with:
-          name: windows-unsigned-installer
-          path: windows-unsigned/*
+          name: windows-unsigned-nsh-exe
+          path: windows-unsigned/Drone.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -123,43 +129,52 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: windows-signed
 
-      - name: Verify Authenticode signature on signed Windows installer
+      - name: Verify Authenticode signature and repackage signed drone-windows-x64.zip
         shell: pwsh
         run: |
-          $signedFiles = @(Get-ChildItem -Path windows-signed -Recurse -File -Filter "*.exe")
-          if ($signedFiles.Count -eq 0) {
-            throw "No signed Windows .exe installer found in windows-signed/."
-          }
-          foreach ($file in $signedFiles) {
-            Write-Host "Verifying Authenticode signature: $($file.FullName)"
-            node scripts/check-release-signing.mjs --verify --platform windows --artifact $file.FullName
-            if ($LASTEXITCODE -ne 0) {
-              throw "Authenticode signature verification failed for $($file.Name) (exit $LASTEXITCODE)"
-            }
-          }
+          $ErrorActionPreference = 'Stop'
+          $signedExe = Get-ChildItem -Path windows-signed -Recurse -File -Filter "Drone.exe" | Select-Object -First 1
+          if (-not $signedExe) { throw "No signed Drone.exe found in windows-signed/." }
+          node scripts/check-release-signing.mjs --verify --platform windows --artifact $signedExe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed ($LASTEXITCODE)" }
 
-      - name: Upload signed Windows installer artifact
+          $origExe = Get-ChildItem -Path windows-unpacked -Recurse -File -Filter "Drone.exe" | Select-Object -First 1
+          Copy-Item -LiteralPath $signedExe.FullName -Destination $origExe.FullName -Force
+
+          New-Item -ItemType Directory -Force -Path windows-signed-dist | Out-Null
+          tar -a -c -f windows-signed-dist/drone-windows-x64.zip -C windows-unpacked .
+          if ($LASTEXITCODE -ne 0) { throw "Failed to repackage signed drone-windows-x64.zip ($LASTEXITCODE)" }
+
+          $newHash = (Get-FileHash -LiteralPath windows-signed-dist/drone-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $existingLines = Get-Content -LiteralPath windows-release/SHA256SUMS | Where-Object { $_ -and ($_ -notmatch '\s+\*?drone-windows-x64\.zip$') }
+          $updatedLines = @($existingLines) + @("$newHash  drone-windows-x64.zip") | Sort-Object { ($_ -split '\s+', 2)[1] }
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Resolve-Path windows-signed-dist).Path 'SHA256SUMS'),
+            (($updatedLines -join "`n") + "`n"),
+            (New-Object System.Text.UTF8Encoding($false))
+          )
+
+          node scripts/check-nsh-release-artifacts.mjs --dist windows-signed-dist --platform windows
+          if ($LASTEXITCODE -ne 0) { throw "Post-sign NSH Windows artifact verification failed ($LASTEXITCODE)" }
+
+      - name: Upload signed Windows NSH archive artifact
         uses: actions/upload-artifact@v4
         with:
-          name: windows-signed-installer
-          path: windows-signed/**/*.exe
+          name: windows-signed-nsh-zip
+          path: |
+            windows-signed-dist/drone-windows-x64.zip
+            windows-signed-dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 
-      - name: Attach signed Windows installer to GitHub Release
+      - name: Attach signed drone-windows-x64.zip and updated SHA256SUMS to GitHub Release
         if: needs.check-config.outputs.target_tag != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_TAG: ${{ needs.check-config.outputs.target_tag }}
         run: |
-          $signedFiles = @(Get-ChildItem -Path windows-signed -Recurse -File -Filter "*.exe")
-          if ($signedFiles.Count -eq 0) {
-            throw "No signed Windows .exe installer found to upload."
-          }
-          foreach ($file in $signedFiles) {
-            gh release upload "$env:TARGET_TAG" $file.FullName -R "${{ github.repository }}" --clobber
-            if ($LASTEXITCODE -ne 0) {
-              throw "Failed to upload $($file.Name) to release $env:TARGET_TAG (exit $LASTEXITCODE)"
-            }
+          $ErrorActionPreference = 'Stop'
+          foreach ($asset in @('windows-signed-dist/drone-windows-x64.zip', 'windows-signed-dist/SHA256SUMS')) {
+            gh release upload "$env:TARGET_TAG" $asset -R "$env:REPO" --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload $asset to release $env:TARGET_TAG ($LASTEXITCODE)" }
           }

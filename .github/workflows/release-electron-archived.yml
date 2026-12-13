@@ -1,0 +1,605 @@
+# ARCHIVED: Legacy Electron desktop release pipeline.
+#
+# Replaced by the Drone NSH direct-cutover release pipeline in .github/workflows/release.yml
+# (macOS arm64 .dmg + Windows x64 .zip + SHA256SUMS + arm64 Homebrew Cask, Item #412 / D3-b).
+#
+# Automatic `push` triggers have been removed so pushing a `v*` tag never builds Electron.
+# Emergency rollback: trigger this workflow manually via Actions -> "Release (Electron Archived)"
+# -> "Run workflow" (workflow_dispatch), optionally specifying an existing `v*` tag.
+name: Release (Electron Archived)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: v* tag to publish. Leave empty to derive v<version> from packages/desktop/package.json on this ref and create the tag if missing.
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-electron-archived-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      ref: ${{ steps.pick.outputs.ref }}
+      release: ${{ steps.pick.outputs.release }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "Tag $TAG does not exist" >&2; exit 1; }
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "ref=$TAG" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"; echo "ref=$REF_NAME" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          TAG="v$(node -p "require('./packages/desktop/package.json').version")"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)" ]; then
+              echo "Tag $TAG already points at HEAD; re-running release for it."
+              echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "ref=$TAG" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Tag $TAG already exists on another commit; nothing to release."
+              echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; echo "release=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          [ -f "docs/releases/$TAG.md" ] || echo "::warning::docs/releases/$TAG.md not found; release notes will be auto-generated."
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: resolve
+    if: needs.resolve.outputs.release == 'true'
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      NODE_OPTIONS: --max-old-space-size=8192
+    strategy:
+      fail-fast: false
+      # Current release acceptance scope is macOS only. Windows remains a
+      # future optional build and is intentionally outside the release gate.
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run prepare:test
+      - run: npm run stage:pi-packages
+      - name: Stage bundled extension packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run stage:extension-packages
+      # 发版前必跑：用假 electron 真实加载 preload（v0.29.0 白屏回归），失败即阻断发布
+      - name: Preload real-load (required)
+        run: npm run test:preload
+      - run: npm run lint
+      - run: npm run typecheck
+      # Keep release validation aligned with the main CI static gate. These
+      # checks intentionally run against the checked-out candidate ref so a
+      # green build cannot publish stale generated/runtime resources.
+      - run: npm run check:arch
+      - run: npm run test:arch
+      - run: npm run test:research-packaging
+      - run: npm test
+      - run: npm run test:upgrade
+      # The desktop job in main CI also verifies the staged MCP tree and a
+      # production renderer/main build. stage:pi-packages above is idempotent;
+      # check:pi-packages is read-only and catches a broken release boundary.
+      - run: npm run check:pi-packages
+      - run: npm run build
+
+  prepare:
+    # Do not create a tag or draft release until both static validation and
+    # the actual platform installers have passed their pre-upload checks.
+    needs: [resolve, validate, build]
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - name: Create or verify release tag after validation
+        env:
+          RELEASE_REF: ${{ needs.resolve.outputs.ref }}
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          CANDIDATE="$(git rev-parse "$RELEASE_REF^{commit}")"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$CANDIDATE"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" "$CANDIDATE" -m "$TAG"
+            git push origin "refs/tags/$TAG"
+          fi
+      - name: Validate release tag
+        run: |
+          [[ "$RELEASE_TAG" == v* ]] || { echo "Release tag must start with v" >&2; exit 1; }
+          test "v$(node -p "require('./packages/desktop/package.json').version")" = "$RELEASE_TAG"
+      - name: Prepare draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="$RELEASE_TAG"
+          NOTES="docs/releases/${TAG}.md"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; reusing it for this workflow run."
+          elif [ -f "$NOTES" ]; then
+            gh release create "$TAG" -R "${{ github.repository }}" --draft --title "$TAG" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" -R "${{ github.repository }}" --draft --title "$TAG" --generate-notes
+          fi
+
+  build:
+    # Building does not require the draft release or the tag: it can build the
+    # immutable candidate commit while validation and draft preparation run.
+    # publish still waits for both prepare and build below.
+    needs: [resolve]
+    if: needs.resolve.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            acceptance_platform: mac
+            acceptance_arch: both
+            validation_name: validation-mac
+            builder_args: ''
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # electron-vite OOMs at the default heap on macos-latest while bundling the Pi 1.1.0 runtime.
+      NODE_OPTIONS: --max-old-space-size=8192
+      DRONE_RELEASE_UNSIGNED: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/cache
+            ~/AppData/Local/electron-builder/Cache
+          key: eb-${{ runner.os }}-${{ matrix.platform }}-${{ hashFiles('package-lock.json', 'packages/desktop/package.json', 'packages/desktop/pi-packages/package-lock.json') }}
+          restore-keys: |
+            eb-${{ runner.os }}-${{ matrix.platform }}-
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Prepare optional bundled preset directory
+        shell: bash
+        run: |
+          mkdir -p packages/desktop/bundled-preset
+          if [ -n "${DRONE_PRESET_MANIFEST:-}" ]; then
+            node scripts/stage-preset.mjs "$DRONE_PRESET_MANIFEST" --out packages/desktop/bundled-preset
+          fi
+      - name: Verify research skill packaging boundary
+        shell: bash
+        run: node scripts/check-research-packaging.cjs
+      - name: Build unsigned release artifacts
+        env:
+          # dist stages the locked extension Release assets with `gh` (scripts/stage-extension-packages.mjs).
+          GH_TOKEN: ${{ github.token }}
+        run: npm run dist -w packages/desktop -- --publish never ${{ matrix.builder_args }}
+      - name: Verify unsigned release mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DRONE_RELEASE_UNSIGNED" = "true"
+          test -d packages/desktop/dist
+          echo "Unsigned release artifacts are intentional; OS trust prompts remain expected."
+      - name: Verify bundled MCP runtime in packaged app
+        run: node scripts/check-pi-packages.mjs --packaged packages/desktop/dist
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find packages/desktop/dist -maxdepth 1 -type f ! -name 'builder-debug.yml' ! -name 'builder-effective-config.yaml' \
+            -exec cp {} release-assets/ \;
+          if [ -z "$(ls -A release-assets)" ]; then echo "No release assets were produced." >&2; exit 1; fi
+          ls -l release-assets
+      - name: Reject unexpected release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for FILE in release-assets/*; do
+            NAME="$(basename "$FILE")"
+            case "${{ matrix.platform }}:$NAME" in
+              mac:drone-mac-arm64.dmg|mac:drone-mac-arm64.dmg.blockmap|mac:drone-mac-arm64.zip|mac:drone-mac-arm64.zip.blockmap|mac:drone-mac-x64.dmg|mac:drone-mac-x64.dmg.blockmap|mac:drone-mac-x64.zip|mac:drone-mac-x64.zip.blockmap|mac:latest-mac.yml) ;;
+              *) echo "Unexpected release file: $NAME" >&2; exit 1 ;;
+            esac
+          done
+      - name: Validate installer packages before upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/check-release-artifacts.mjs \
+            --dir release-assets \
+            --platform "${{ matrix.acceptance_platform }}" \
+            --arch "${{ matrix.acceptance_arch }}" \
+            --version "${RELEASE_TAG#v}" \
+            --allow-unsigned \
+            --report release-validation.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.validation_name }}
+          path: release-validation.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [resolve, prepare, build]
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify required assets
+        run: |
+          set -euo pipefail
+          ls -l release-assets
+          for REQUIRED in \
+            drone-mac-arm64.dmg drone-mac-x64.dmg drone-mac-arm64.zip drone-mac-x64.zip \
+            latest-mac.yml; do
+            [ -f "release-assets/$REQUIRED" ] || { echo "Missing required release asset: $REQUIRED" >&2; exit 1; }
+          done
+      - name: Upload assets to draft release (sequential, with retry)
+        timeout-minutes: 90
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GODEBUG: http2client=0
+        run: |
+          set -uo pipefail
+          for ASSET in release-assets/*; do
+            echo "Uploading $ASSET"
+            ATTEMPT=1
+            until gh release upload "$RELEASE_TAG" "$ASSET" -R "${{ github.repository }}" --clobber; do
+              if [ "$ATTEMPT" -ge 5 ]; then
+                echo "Failed to upload $ASSET after $ATTEMPT attempts." >&2
+                exit 1
+              fi
+              SLEEP_SECONDS=$((ATTEMPT * 20))
+              echo "Upload failed for $ASSET (attempt $ATTEMPT). Retrying in ${SLEEP_SECONDS}s..." >&2
+              sleep "$SLEEP_SECONDS"
+              ATTEMPT=$((ATTEMPT + 1))
+            done
+          done
+      - name: Verify uploaded asset names and keep release as draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          ASSETS="$(gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name')"
+          for LOCAL in release-assets/*; do
+            NAME="$(basename "$LOCAL")"
+            grep -Fxq "$NAME" <<<"$ASSETS" || { echo "Asset not on release: $NAME" >&2; exit 1; }
+          done
+          LOCAL_NAMES="$(find release-assets -maxdepth 1 -type f -printf '%f\n' | sort)"
+          # Older v0.33.3 runs may have left Windows assets on the existing
+          # release. Compare only the current macOS acceptance set; those
+          # legacy assets are outside this release gate.
+          REMOTE_MAC_NAMES="$(printf '%s\n' "$ASSETS" | grep -E '^(drone-mac-(arm64|x64)\.(dmg|zip)(\.blockmap)?|latest-mac\.yml)$' | sort)"
+          diff -u <(printf '%s\n' "$LOCAL_NAMES") <(printf '%s\n' "$REMOTE_MAC_NAMES")
+
+  post-upload-verify:
+    needs: [resolve, publish]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            arch: both
+            validation_name: validation-mac
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.validation_name }}
+          path: expected-validation
+      - name: Download uploaded assets from draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p downloaded-assets
+          gh release download "$RELEASE_TAG" \
+            -R "${{ github.repository }}" \
+            --pattern "drone-mac-*.dmg" \
+            --pattern "drone-mac-*.zip" \
+            --pattern "drone-mac-*.dmg.blockmap" \
+            --pattern "drone-mac-*.zip.blockmap" \
+            --pattern "latest-mac.yml" \
+            --dir downloaded-assets
+      - name: Validate downloaded release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/check-release-artifacts.mjs \
+            --dir downloaded-assets \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --version "${RELEASE_TAG#v}" \
+            --allow-unsigned \
+            --expected-report expected-validation/release-validation.json \
+            --report post-upload-validation.json
+
+  finalize:
+    needs: [resolve, post-upload-verify]
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish verified draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$RELEASE_TAG" -R "${{ github.repository }}" --draft=false
+
+  homebrew-cask:
+    needs: [resolve, finalize]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Download macOS DMGs and render Casks/drone.rb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-dmgs homebrew-cask/Casks
+          gh release download "$RELEASE_TAG" \
+            -R "${{ github.repository }}" \
+            --pattern "drone-mac-arm64.dmg" \
+            --pattern "drone-mac-x64.dmg" \
+            --dir release-dmgs
+          node scripts/generate-homebrew-cask.mjs \
+            --version "${RELEASE_TAG#v}" \
+            --dist-dir release-dmgs \
+            --out homebrew-cask/Casks/drone.rb
+          ruby -c homebrew-cask/Casks/drone.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-cask-formula
+          path: homebrew-cask/Casks/drone.rb
+          if-no-files-found: error
+          retention-days: 14
+      - name: Push Casks/drone.rb to Gyoungwe/homebrew-drone when configured
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: Gyoungwe/homebrew-drone
+        run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic Homebrew tap push."
+            exit 0
+          fi
+          TAP_URL="https://github.com/${TAP_REPO}.git"
+          BASIC_AUTH="$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${BASIC_AUTH}"
+          EXTRA_HEADER="AUTHORIZATION: basic ${BASIC_AUTH}"
+          CASK_SRC="$(pwd)/homebrew-cask/Casks/drone.rb"
+          TMP_TAP="$(mktemp -d)"
+          trap 'rm -rf "$TMP_TAP"' EXIT
+          LS_ERR=""
+          if ! LS_ERR="$(
+            cd "$TMP_TAP" && git \
+              -c "http.https://github.com/.extraheader=" \
+              -c "http.https://github.com/.extraheader=${EXTRA_HEADER}" \
+              ls-remote "$TAP_URL" 2>&1 >/dev/null
+          )"; then
+            FIRST_ERR="$(printf '%s\n' "$LS_ERR" | head -n 1)"
+            echo "::notice::Homebrew tap repository ${TAP_REPO} is not yet accessible (${FIRST_ERR:-ls-remote failed}); skipping push without failing release."
+            exit 0
+          fi
+          (
+            cd "$TMP_TAP"
+            git \
+              -c "http.https://github.com/.extraheader=" \
+              -c "http.https://github.com/.extraheader=${EXTRA_HEADER}" \
+              clone --depth 1 "$TAP_URL" "$TMP_TAP/tap-repo"
+          )
+          mkdir -p "$TMP_TAP/tap-repo/Casks"
+          cp "$CASK_SRC" "$TMP_TAP/tap-repo/Casks/drone.rb"
+          cd "$TMP_TAP/tap-repo"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/drone.rb
+          if git diff --cached --quiet -- Casks/drone.rb; then
+            echo "Casks/drone.rb is already up to date."
+            exit 0
+          fi
+          git commit -m "drone ${RELEASE_TAG#v}"
+          git \
+            -c "http.https://github.com/.extraheader=" \
+            -c "http.https://github.com/.extraheader=${EXTRA_HEADER}" \
+            push origin HEAD
+
+  android-apk:
+    needs: [resolve, finalize]
+    uses: ./.github/workflows/android-apk.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+    secrets: inherit
+
+  windows-signpath:
+    needs: [resolve, finalize]
+    uses: ./.github/workflows/windows-signpath.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+    secrets: inherit
+
+  core-update:
+    needs: [resolve, finalize]
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Check signing key configuration
+        id: keycheck
+        env:
+          DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "${DRONE_CORE_UPDATE_PRIVATE_KEY:-}" ]; then
+            echo "::notice::DRONE_CORE_UPDATE_PRIVATE_KEY not set; skipping core update bundle upload."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v6
+        if: steps.keycheck.outputs.enabled == 'true'
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-node@v6
+        if: steps.keycheck.outputs.enabled == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
+      - name: Install dependencies and build core bundle
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run stage:extension-packages
+          npm run build
+      - name: Package and sign core update bundle
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+          DRONE_CORE_UPDATE_KEY_ID: ${{ secrets.DRONE_CORE_UPDATE_KEY_ID }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          PREV_MANIFEST_ARGS=()
+          PREV_TAG="$(gh api "repos/${{ github.repository }}/releases?per_page=20" \
+            --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"${RELEASE_TAG}\" and any(.assets[]?; .name == \"core-manifest.json\"))][0].tag_name // \"\"" \
+            2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" \
+            -R "${{ github.repository }}" \
+            --pattern "core-manifest.json" \
+            --output prev-manifest.json; then
+            echo "Fetched previous core-manifest.json from ${PREV_TAG} for delta generation."
+            PREV_MANIFEST_ARGS=(--prev-manifest prev-manifest.json)
+          else
+            rm -f prev-manifest.json
+            echo "No previous core-manifest.json available (excluding ${RELEASE_TAG}); skipping delta generation."
+          fi
+          node scripts/build-core-update.mjs \
+            --version "$VERSION" \
+            --key-id "${DRONE_CORE_UPDATE_KEY_ID:-v1}" \
+            --out-dir core-update-assets \
+            "${PREV_MANIFEST_ARGS[@]}"
+          ls -lh core-update-assets
+      - name: Upload signed core update assets to GitHub Release
+        if: steps.keycheck.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          ASSETS=(
+            "core-update-assets/drone-core-${VERSION}.tgz"
+            "core-update-assets/core-manifest.json"
+            "core-update-assets/core-manifest.sig"
+          )
+          if [ -f "core-update-assets/drone-core-app-${VERSION}.tgz" ]; then
+            ASSETS+=("core-update-assets/drone-core-app-${VERSION}.tgz")
+          fi
+          shopt -s nullglob
+          for DELTA in core-update-assets/drone-core-delta-*.tgz; do
+            ASSETS+=("$DELTA")
+          done
+          gh release upload "$RELEASE_TAG" \
+            "${ASSETS[@]}" \
+            -R "${{ github.repository }}" \
+            --clobber
+
+  website:
+    needs: finalize
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Cloudflare Pages deploy hook
+        env:
+          HOOK: ${{ secrets.CF_PAGES_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$HOOK" ]; then
+            curl -fsS -X POST "$HOOK"
+          else
+            echo "CF_PAGES_DEPLOY_HOOK not set, skipping"
+          fi

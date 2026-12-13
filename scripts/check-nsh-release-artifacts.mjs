@@ -176,7 +176,7 @@ function assertSafeZipEntry(buf, offset, cdOffset, zipPath) {
 	if (unixMode !== 0 && unixMode !== 0o100000 && unixMode !== 0o040000) {
 		throw new Error(`Refusing special file entry in zip archive: "${name}"`);
 	}
-	const normalized = name.replace(/\\/g, "/");
+	const normalized = name.replaceAll("\\", "/");
 	if (
 		normalized.includes("\0") ||
 		normalized.startsWith("/") ||
@@ -288,8 +288,14 @@ export function verifyMacDmgArtifact(dmgPath, options = {}) {
 
 export function checkNshReleaseArtifacts(options = {}) {
 	const distDir = resolve(options.dir ?? "");
+	const platform = String(options.platform ?? "all")
+		.trim()
+		.toLowerCase();
+	if (!["all", "macos", "windows"].includes(platform)) {
+		throw new Error(`Unsupported --platform value: "${options.platform}" (expected macos, windows, or all)`);
+	}
 	if (!options.dir || !existsSync(distDir)) {
-		throw new Error(`Missing --dir release directory: ${distDir}`);
+		throw new Error(`Missing --dir/--dist release directory: ${distDir}`);
 	}
 	const report = {
 		ok: true,
@@ -322,12 +328,16 @@ export function checkNshReleaseArtifacts(options = {}) {
 		if (!options.skipDmgMount) {
 			report.macDmg = verifyMacDmgArtifact(dmgPath, options);
 		}
+	} else if (platform === "macos") {
+		throw new Error(`Missing required macOS release artifact: ${dmgPath}`);
 	}
 
 	const winZipPath = join(distDir, "drone-windows-x64.zip");
 	if (existsSync(winZipPath)) {
 		requireCovered("drone-windows-x64.zip");
 		report.windowsZip = verifyWindowsZipArtifact(winZipPath, options);
+	} else if (platform === "windows") {
+		throw new Error(`Missing required Windows release artifact: ${winZipPath}`);
 	}
 
 	if (!report.macApp && !report.macDmg && !report.windowsZip) {
@@ -337,11 +347,20 @@ export function checkNshReleaseArtifacts(options = {}) {
 }
 
 function parseArgs(argv) {
-	const opts = { dir: "", skipCodesign: false, skipDmgMount: false, allowMissingSums: false };
+	const opts = {
+		dir: "",
+		platform: "all",
+		skipCodesign: false,
+		skipDmgMount: false,
+		allowMissingSums: false,
+	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
-		if (arg === "--dir") {
+		if (arg === "--dir" || arg === "--dist") {
 			opts.dir = argv[i + 1] ?? "";
+			i += 1;
+		} else if (arg === "--platform") {
+			opts.platform = argv[i + 1] ?? "all";
 			i += 1;
 		} else if (arg === "--skip-codesign") {
 			opts.skipCodesign = true;
