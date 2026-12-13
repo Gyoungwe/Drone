@@ -70,37 +70,43 @@ function requireSessions(ctx: NshHostContext) {
 	return ctx.backend.sessions;
 }
 
-export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
-	// Pi does not publish an on-disk file until the first assistant turn.
-	const fresh = new Map<string, SessionMeta>();
-	async function listMetas() {
+function sessionSnapshot(ctx: NshHostContext, fresh: Map<string, SessionMeta>) {
+	return async () => {
 		const sessions = requireSessions(ctx);
 		const persisted = await sessions.listAllSessions();
-		const live = new Set(sessions.listActiveSessionRuntime().map((s) => s.sessionId));
-		for (const m of persisted) fresh.delete(m.sessionId);
+		const active = sessions.listActiveSessionRuntime();
+		const live = new Set(active.map((runtime) => runtime.sessionId));
+		for (const meta of persisted) fresh.delete(meta.sessionId);
 		for (const id of fresh.keys()) if (!live.has(id)) fresh.delete(id);
-		return [...fresh.values(), ...persisted];
-	}
-
+		const metas = [...fresh.values(), ...persisted];
+		function find(id: unknown) {
+			const found = metas.find((meta) => meta.sessionId === id);
+			if (!found) throw new NshHostError("NOT_FOUND", "Session missing");
+			return found;
+		}
+		async function mapper() {
+			const running = new Set(
+				active.filter((runtime) => runtime.streaming).map((runtime) => runtime.sessionId),
+			);
+			const archived = new Set(await sessions.listArchivedSessionIds());
+			return (meta: SessionMeta) => mapSessionMeta(meta, running, archived);
+		}
+		return { sessions, metas, live, find, mapper };
+	};
+}
+export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
+	const fresh = new Map<string, SessionMeta>();
+	const snapshot = sessionSnapshot(ctx, fresh);
 	return {
 		"sessions.list": async (): Promise<SessionSummary[]> => {
-			const sessions = requireSessions(ctx);
-			const metas = await listMetas();
-			const active = sessions.listActiveSessionRuntime?.() ?? [];
-			const runningIds = new Set(active.filter((r) => r.streaming).map((r) => r.sessionId));
-			const archivedIds = new Set(await sessions.listArchivedSessionIds());
-			return metas.map((m) => mapSessionMeta(m, runningIds, archivedIds));
+			const { metas, mapper } = await snapshot();
+			return metas.map(await mapper());
 		},
-
 		"sessions.get": async (rawSessionId): Promise<SessionDetail> => {
 			const sessionId = String(rawSessionId ?? "");
-			const sessions = requireSessions(ctx);
-			const metas = await listMetas();
-			const found = metas.find((m) => m.sessionId === sessionId);
-			if (!found) throw new NshHostError("NOT_FOUND", `Session not found: ${sessionId}`);
-			const active = sessions.listActiveSessionRuntime?.() ?? [];
-			const runningIds = new Set(active.filter((r) => r.streaming).map((r) => r.sessionId));
-			const archivedIds = new Set(await sessions.listArchivedSessionIds());
+			const { sessions, find, mapper } = await snapshot();
+			const found = find(sessionId);
+			const summarize = await mapper();
 			const rawMessages =
 				(await sessions.peekSessionMessages?.(sessionId)) ?? (await sessions.getSessionMessages(sessionId));
 			const pendingAsks = sessions
@@ -112,7 +118,7 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 				.map(mapPermissionRequest);
 			const usage = found.active ? await sessions.getContextUsage(sessionId) : null;
 			return {
-				meta: mapSessionMeta(found, runningIds, archivedIds),
+				meta: summarize(found),
 				messages: mapSessionMessages(rawMessages),
 				context: mapContextUsage(usage),
 				pendingAsks,
@@ -124,8 +130,8 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 
 		"sessions.create": createSessionHandler(ctx, fresh),
 
-		...sessionActions(ctx, listMetas),
-		...childActions(ctx, listMetas),
+		...sessionActions(ctx, snapshot),
+		...childActions(ctx, async () => (await snapshot()).metas),
 	};
 }
 function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMeta>): RpcHandler {
@@ -173,7 +179,7 @@ function rethrowSessionError(error: unknown): never {
 }
 function sendSessionHandler(
 	ctx: NshHostContext,
-	listMetas: () => Promise<SessionMeta[]>,
+	snapshot: ReturnType<typeof sessionSnapshot>,
 	files: ReturnType<typeof conversationFiles>,
 ): RpcHandler {
 	return async (rawSessionId, rawText, attachments, rawConfig) => {
@@ -182,10 +188,10 @@ function sendSessionHandler(
 		if (attachments !== undefined) await files.validate(attachments);
 		const sessionId = String(rawSessionId ?? "");
 		const text = String(rawText ?? "");
-		const sessions = requireSessions(ctx);
-		const old = (await listMetas()).find((m) => m.sessionId === sessionId);
-		if (!old) throw new NshHostError("NOT_FOUND", "Session missing");
-		const live = sessions.listActiveSessionRuntime().some((s) => s.sessionId === sessionId);
+		const view = await snapshot();
+		const sessions = view.sessions;
+		const old = view.find(sessionId);
+		const live = view.live.has(sessionId);
 		if (old.readOnly || (!live && !old.sessionFile))
 			throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
 		await requireDirectory(ctx, old.cwd);
@@ -225,18 +231,17 @@ function sendSessionHandler(
 
 function sessionActions(
 	ctx: NshHostContext,
-	listMetas: () => Promise<SessionMeta[]>,
+	snapshot: ReturnType<typeof sessionSnapshot>,
 ): Record<string, RpcHandler> {
 	const files = conversationFiles(ctx);
 	return {
 		"workspace.pickAttachment": files.pick,
 		"workspace.validateAttachments": files.validate,
 		"sessions.reselectWorkspace": async (id) => {
-			const meta = (await listMetas()).find((m) => m.sessionId === id);
-			if (!meta) throw new NshHostError("NOT_FOUND", "Session missing");
+			const meta = (await snapshot()).find(id);
 			return files.authorize(meta.cwd);
 		},
-		"sessions.send": sendSessionHandler(ctx, listMetas, files),
+		"sessions.send": sendSessionHandler(ctx, snapshot, files),
 
 		"sessions.abort": async (rawSessionId) => {
 			await requireSessions(ctx).abort(String(rawSessionId ?? ""));
