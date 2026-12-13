@@ -129,7 +129,7 @@ export interface BotRunRecord {
 	readonly id: string;
 	readonly title: string;
 	readonly taskTitle?: string;
-	readonly status: "running" | "done" | "failed" | "queued";
+	readonly status: "running" | "done" | "failed" | "queued" | "skipped";
 	readonly startedAt?: string;
 	readonly finishedAt?: string;
 	readonly durationMs?: number;
@@ -170,7 +170,7 @@ export interface ScheduleRunRecord {
 	readonly id: string;
 	readonly startedAt: string;
 	readonly finishedAt?: string;
-	readonly outcome: "passed" | "failed" | "running";
+	readonly outcome: "passed" | "failed" | "running" | "skipped";
 	readonly summary?: string;
 }
 
@@ -183,7 +183,8 @@ export interface ScheduleEntry {
 	enabled: boolean;
 	nextRunAt: string;
 	lastRunAt?: string;
-	lastOutcome?: "passed" | "failed" | "running" | "idle";
+	lastOutcome?: "passed" | "failed" | "running" | "idle" | "skipped";
+	lastError?: string;
 	recentRuns?: readonly ScheduleRunRecord[];
 }
 

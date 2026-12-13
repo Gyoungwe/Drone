@@ -146,6 +146,7 @@ function formatDuration(ms: number | undefined): string {
 function mapEventStatus(kind: DispatchEvent["kind"]): BotRunRecord["status"] {
 	if (kind === "started") return "running";
 	if (kind === "completed") return "done";
+	if (kind === "skipped") return "skipped";
 	return kind === "queued" || kind === "received" || kind === "awaiting-confirmation" ? "queued" : "failed";
 }
 
@@ -171,7 +172,7 @@ function groupDispatchRuns(
 		const startedEv = group.find((e) => e.kind === "started") ?? group[0];
 		if (!startedEv || !last) continue;
 		const status = mapEventStatus(last.kind);
-		const finishedAt = status === "done" || status === "failed" ? last.at : undefined;
+		const finishedAt = status === "done" || status === "failed" || status === "skipped" ? last.at : undefined;
 		const durationMs = finishedAt !== undefined ? Math.max(0, finishedAt - startedEv.at) : undefined;
 		const title = last.routineName?.trim() || last.goal?.trim() || botName;
 		out.push({
@@ -311,13 +312,16 @@ export function hydrateScheduleRuns(
 		const last = group.at(-1);
 		const startedEv = group.find((e) => e.kind === "started") ?? group[0];
 		if (!startedEv || !last) continue;
+		const isSkipped = last.kind === "skipped";
 		const isFailed =
-			["failed", "interrupted", "rejected", "skipped"].includes(last.kind) || last.verdict === "blocked";
-		const outcome: ScheduleRunRecord["outcome"] = isFailed
-			? "failed"
-			: last.kind === "completed"
-				? "passed"
-				: "running";
+			!isSkipped && (["failed", "interrupted", "rejected"].includes(last.kind) || last.verdict === "blocked");
+		const outcome: ScheduleRunRecord["outcome"] = isSkipped
+			? "skipped"
+			: isFailed
+				? "failed"
+				: last.kind === "completed"
+					? "passed"
+					: "running";
 		rows.push({
 			ts: startedEv.at,
 			record: {

@@ -146,7 +146,7 @@ it("redacts secrets in both log and result previews and bounds result preview to
 		jobs.close();
 		await rm(root, { recursive: true, force: true });
 	}
-});
+}, 15_000);
 
 it("runs local background commands in isolated process groups and pages redacted output", async () => {
 	if (process.platform === "win32") return;

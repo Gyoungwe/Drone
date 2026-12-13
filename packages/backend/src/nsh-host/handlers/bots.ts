@@ -171,7 +171,13 @@ function schedules(bot: BotSummary, events: readonly DispatchEvent[]) {
 			rhythm: formatRhythm(entry),
 			enabled: entry.enabled,
 			nextRunAt: due ? new Date(due).toISOString() : "",
-			...(latest ? { lastRunAt: latest.startedAt, lastOutcome: latest.outcome } : { lastOutcome: "idle" }),
+			...(latest
+				? {
+						lastRunAt: latest.startedAt,
+						lastOutcome: latest.outcome,
+						...(latest.outcome !== "passed" && latest.summary ? { lastError: latest.summary } : {}),
+					}
+				: { lastOutcome: "idle" }),
 			recentRuns,
 		};
 		return { row, index };

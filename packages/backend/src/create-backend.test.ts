@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBackend } from "./create-backend";
 import { createDroneRuntime } from "./runtime";
 
@@ -101,5 +101,16 @@ describe("createBackend", () => {
 		const services = createBackend({ projectTrust: false, permissionGates: false });
 		expect("taskHost" in services).toBe(false);
 		services.dispose();
+	});
+
+	it("disposes knowledgeRead during backend.dispose() without blocking remaining cleanup (P1-1)", async () => {
+		const services = createBackend({ projectTrust: false, permissionGates: false });
+		const knowledgeDispose = vi
+			.spyOn(services.knowledgeRead, "dispose")
+			.mockRejectedValueOnce(new Error("boom"));
+		const runtimeDispose = vi.spyOn(services.runtime, "dispose");
+		await expect(services.dispose()).resolves.toBeUndefined();
+		expect(knowledgeDispose).toHaveBeenCalled();
+		expect(runtimeDispose).toHaveBeenCalled();
 	});
 });

@@ -14,6 +14,7 @@ import {
 	type RpcHandler,
 } from "../types";
 import { applyVerificationHit, importPdfs, previewPage, withTimeout } from "./import-pdf";
+import { normalizeDoi, prioritizeExactDoi, sanitizeCustomTerms } from "./literature-helpers";
 import { removeManagedFiles, resolveRecordSha } from "./literature-pdf";
 import {
 	buildAskContext,
@@ -111,12 +112,12 @@ function literatureLibrary(ctx: NshHostContext) {
 		const query = String(raw ?? "").trim();
 		const local = await records.read();
 		if (!query) return local;
-		const needle = query.toLowerCase();
+		const needle = normalizeDoi(query) ?? query.toLowerCase();
 		const matches = local.filter((r) =>
 			[r.title, r.authors, r.doi, r.abstractEn, r.abstractZh].some((s) => s.toLowerCase().includes(needle)),
 		);
-		if (matches.length) return matches;
-		const hits = await lookup(ctx, query);
+		if (matches.length) return prioritizeExactDoi(matches, query);
+		const hits = prioritizeExactDoi(await lookup(ctx, query), query);
 		for (const entry of hits) results.set(entry.id, entry);
 		for (const id of results.keys()) {
 			if (results.size <= 256) break;
@@ -163,9 +164,8 @@ function mutateHandlers(ctx: NshHostContext, lib: Library): Record<string, RpcHa
 			const query = queryOrDoi.trim();
 			if (!query) throw new NshHostError("INVALID_ARGS", "Missing query");
 			const hits = await lib.search(query);
-			const hit = query.startsWith("10.")
-				? hits.find((h) => h.doi.toLowerCase() === query.toLowerCase())
-				: hits[0];
+			const targetDoi = normalizeDoi(query);
+			const hit = targetDoi ? hits.find((h) => normalizeDoi(h.doi) === targetDoi) : hits[0];
 			if (!hit) throw new NshHostError("NOT_FOUND", "No matching paper");
 			const entry = { ...hit, category: category ?? hit.category };
 			await lib.records.update((rows) => [entry, ...rows.filter((r) => r.id !== entry.id)]);
@@ -274,11 +274,15 @@ function aiAndVaultHandlers(ctx: NshHostContext, lib: Library): Record<string, R
 	return {
 		"literature.saveExcerptToVault": async (id, payload) =>
 			saveExcerptToVault(ctx, await lib.find(id), payload),
-		"literature.translateSelection": async (text, targetLanguage) => {
+		"literature.translateSelection": async (text, targetLanguage, rawOptions) => {
 			if (typeof text !== "string" || !text.trim() || (targetLanguage !== "en" && targetLanguage !== "zh"))
 				throw new NshHostError("INVALID_ARGS", "Invalid selection");
+			const glossary = sanitizeCustomTerms(rawOptions);
+			const promptText = glossary.length
+				? `${text}\n\nPreferred terminology (follow strictly):\n${glossary.map(([t, tr]) => (tr ? `- ${t} => ${tr}` : `- ${t}`)).join("\n")}`
+				: text;
 			const result = await ctx.backend.translateLiteratureSelection?.({
-				text,
+				text: promptText,
 				targetLanguage,
 				mode: "translate",
 			});

@@ -17,6 +17,19 @@ import {
 } from "./protocol";
 import { type DroneEvent, NshHostError } from "./types";
 
+const MISSING_BUNDLED_PKG_RE =
+	/(?:Cannot find (?:package|module)\s+['"](@gyoungwe\/pi-[a-z0-9-]+)(?:\/[^'"]*)?['"]|\b((?:@gyoungwe\/)?pi-[a-z0-9-]+)\s+is not installed\b)/iu;
+
+function missingExtensionError(error: unknown): NshHostError | null {
+	if (error instanceof NshHostError) return null;
+	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	const match = MISSING_BUNDLED_PKG_RE.exec(raw);
+	const pkg = match?.[1] ?? match?.[2];
+	if (!pkg) return null;
+	const fullName = pkg.startsWith("@gyoungwe/") ? pkg : `@gyoungwe/${pkg}`;
+	return new NshHostError("SERVICE_UNAVAILABLE", `Bundled extension ${fullName} is not installed`);
+}
+
 export interface NshPipeServerOptions {
 	readonly onInvoke: (method: string, args: unknown[]) => Promise<unknown>;
 	readonly helloTimeoutMs?: number;
@@ -254,9 +267,9 @@ export class NshPipeServer {
 			const data = await this.onInvoke(frame.method, frame.args);
 			peer.send({ type: "result", id: frame.id, ok: true, data: data ?? null });
 		} catch (error) {
-			const code = error instanceof NshHostError ? error.code : "INTERNAL_ERROR";
-			const message =
-				error instanceof NshHostError ? sanitizeErrorMessage(error) : "Backend operation failed";
+			const mapped = error instanceof NshHostError ? error : missingExtensionError(error);
+			const code = mapped ? mapped.code : "INTERNAL_ERROR";
+			const message = mapped ? sanitizeErrorMessage(mapped) : "Backend operation failed";
 			peer.send({ type: "result", id: frame.id, ok: false, error: message, code });
 		}
 	}

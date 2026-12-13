@@ -319,6 +319,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			disposeWaits();
 			directJobs.close();
 			detachInquiryComputeEvents();
+			await sessions.harness.knowledge.dispose().catch(() => undefined);
 			await sessions.dispose();
 			await sessions.fastbrain?.localLaya.dispose();
 			await compute.dispose();
