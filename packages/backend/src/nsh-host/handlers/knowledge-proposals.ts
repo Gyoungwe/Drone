@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, sep } from "node:path";
 import type { KnowledgeReader } from "../../extensions/knowledge-reader";
@@ -19,7 +19,7 @@ import { expandHomePath } from "./knowledge-helpers";
 import { assertPathWithinRoots, buildUnifiedDiff, publicPath, resolveCanonicalPath } from "./workspace";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CONFLICT_RE = /changed|hash|conflict|already reviewed|expired|mismatch/i;
+const CONFLICT_RE = /changed|hash|conflict|already reviewed|expired|mismatch|disappeared|overwritten/i;
 const PROMPT = "将以下 Wiki 提案说明整理为 1-2 句简洁中文摘要，保留关键事实，仅输出正文。";
 type Rec = Record<string, unknown>;
 
@@ -32,8 +32,9 @@ const fold = (p: string) =>
 export const normalizePosixTargetPath = (raw: unknown) =>
 	asStr(raw)
 		.replaceAll("\\", "/")
-		.replace(/^(?:\.\/|\/)+/, "")
-		.replaceAll(/\/+/g, "/");
+		.replaceAll(/\/+/g, "/")
+		.replaceAll(/\/(?:\.\/)+/g, "/")
+		.replace(/^(?:\.\/|\/)+/, "");
 
 function assertId(raw: unknown): string {
 	if (typeof raw !== "string" || !UUID_RE.test(raw))
@@ -44,13 +45,22 @@ function assertId(raw: unknown): string {
 function isProtectedPath(p: string): boolean {
 	const home = realpathSync.native(homedir());
 	const daily = dailyWorkspaceDir(home);
-	const [fp, fd, ft] = [fold(p), fold(daily), fold(realpathSync.native(tmpdir()))];
+	const [fp, fh, fd, ft] = [fold(p), fold(home), fold(daily), fold(realpathSync.native(tmpdir()))];
+	const fpPrefix = fp.endsWith(sep) ? fp : `${fp}${sep}`;
 	return Boolean(
-		protectedRootReason(p, home, daily) || fp === ft || fp === fd || fp.startsWith(`${fd}${sep}`),
+		protectedRootReason(p, home, daily) ||
+			fp === fh ||
+			fh.startsWith(fpPrefix) ||
+			fp === ft ||
+			fp === fd ||
+			fp.startsWith(`${fd}${sep}`),
 	);
 }
 
-async function allowedRoots(ctx: NshHostContext): Promise<string[]> {
+const isTrustedRoot = (ctx: NshHostContext, dir: string) =>
+	!ctx.backend.projectTrust || ctx.backend.projectTrust.read(dir).trusted;
+
+async function candidateRoots(ctx: NshHostContext): Promise<string[]> {
 	const listSessionCwds = async () =>
 		((await ctx.backend.sessions?.listAllSessions().catch(() => [])) ?? []).map((m) => m.cwd);
 	const roster = createProjectRoster({ agentDir: ctx.agentDir, listSessionCwds });
@@ -63,9 +73,13 @@ async function allowedRoots(ctx: NshHostContext): Promise<string[]> {
 		const canonical = raw?.trim() ? await resolveCanonicalPath(raw).catch(() => "") : "";
 		if (!canonical || roots.has(canonical) || isProtectedPath(canonical)) continue;
 		const safe = await publicPath(ctx, canonical).catch(() => "");
-		if (safe) roots.add(safe);
+		if (safe && statSync(safe, { throwIfNoEntry: false })?.isDirectory()) roots.add(safe);
 	}
 	return [...roots];
+}
+
+async function allowedRoots(ctx: NshHostContext): Promise<string[]> {
+	return (await candidateRoots(ctx)).filter((dir) => isTrustedRoot(ctx, dir));
 }
 
 async function resolveCwd(ctx: NshHostContext, raw: unknown): Promise<string | undefined> {
@@ -78,8 +92,11 @@ async function resolveCwd(ctx: NshHostContext, raw: unknown): Promise<string | u
 	const canonical = await resolveCanonicalPath(expanded);
 	await publicPath(ctx, canonical);
 	if (isProtectedPath(canonical)) throw new NshHostError("INVALID_PATH", "Protected project path");
-	const safe = await assertPathWithinRoots(expanded, await allowedRoots(ctx));
+	const safe = await assertPathWithinRoots(expanded, await candidateRoots(ctx));
 	if (isProtectedPath(safe)) throw new NshHostError("INVALID_PATH", "Protected project path");
+	if (!statSync(safe, { throwIfNoEntry: false })?.isDirectory())
+		throw new NshHostError("INVALID_PATH", "Project path must be an existing directory");
+	if (!isTrustedRoot(ctx, safe)) throw new NshHostError("UNTRUSTED", "Project is not trusted");
 	return publicPath(ctx, safe);
 }
 
@@ -235,6 +252,13 @@ async function listProposals(
 	return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
+function rethrowConflict(error: unknown): never {
+	if (error instanceof NshHostError) throw error;
+	const msg = error instanceof Error ? error.message : String(error);
+	if (CONFLICT_RE.test(msg)) throw new NshHostError("CONFLICT", msg);
+	throw error;
+}
+
 async function previewProposal(
 	ctx: NshHostContext,
 	rawId: unknown,
@@ -245,7 +269,12 @@ async function previewProposal(
 	if (!service) throw new NshHostError("SERVICE_UNAVAILABLE", "Knowledge service unavailable");
 	const loc = await locateProposal(ctx, service, id, cwdArg);
 	const input = { revision: loc.revision, id, expectedProposalHash: loc.proposalHash };
-	const prev = asRec(await service.query("previewReview", input, loc.cwd));
+	let prev: Rec | null;
+	try {
+		prev = asRec(await service.query("previewReview", input, loc.cwd));
+	} catch (error) {
+		rethrowConflict(error);
+	}
 	if (!prev) throw new NshHostError("NOT_FOUND", `Wiki proposal preview unavailable: ${id}`);
 	const targetPath = normalizePosixTargetPath(prev.path ?? loc.item.path);
 	const [proposedMarkdown, currentMarkdown] = [rawStr(prev.after), rawStr(prev.before) || undefined];
@@ -298,10 +327,7 @@ async function resolveProposal(
 			...(targetPath ? { targetPath } : {}),
 		};
 	} catch (error) {
-		if (error instanceof NshHostError) throw error;
-		const msg = error instanceof Error ? error.message : String(error);
-		if (CONFLICT_RE.test(msg)) throw new NshHostError("CONFLICT", msg);
-		throw error;
+		rethrowConflict(error);
 	}
 }
 

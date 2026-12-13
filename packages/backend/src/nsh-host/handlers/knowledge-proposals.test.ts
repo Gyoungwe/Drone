@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -342,5 +342,58 @@ it("blocks UUID path injection, invalid decisions/options, private agentDir, sym
 	await expectErr(
 		invoke(broadHandlers, "knowledge.listProposals", join(homeReal, ".drone", "daily")),
 		"INVALID_PATH",
+	);
+});
+
+it("enforces projectTrust boundaries, rejects file/missing projectCwd, and maps preview/disappeared conflicts", async () => {
+	const { ctx, projA, projB } = await createFixture();
+	const regularFile = join(projA, "note.md");
+	await writeFile(regularFile, "# not a dir\n");
+	const missingDir = join(projA, "does-not-exist");
+	const query = vi.fn(async (q: string, _input: Record<string, unknown>, cwd?: string) => {
+		if (q === "binding") return { vault: "/vault", revision: 5 };
+		if (q === "reviews") {
+			const isA = cwd === projA;
+			const item = {
+				id: isA ? UUID_A : UUID_B,
+				path: isA ? "Wiki\\./A.md" : "Wiki\\B.md",
+				title: isA ? "Trusted Note" : "Untrusted Note",
+				proposalHash: isA ? "hash-a" : "hash-b",
+				status: "pending",
+			};
+			return { items: [item] };
+		}
+		if (q === "previewReview") throw new Error("Wiki proposal changed; refresh before previewing");
+		return null;
+	});
+	const act = vi.fn(async () => {
+		throw new Error("Wiki proposal disappeared; refresh the list");
+	});
+	const read = (dir: string) => ({
+		trusted: dir === projA,
+		decision: dir === projA,
+		protectedResources: false,
+	});
+	ctx.backend.knowledgeRead = { query, act } as unknown as NshHostContext["backend"]["knowledgeRead"];
+	ctx.backend.projectTrust = { read } as unknown as NshHostContext["backend"]["projectTrust"];
+	const handlers = createKnowledgeHandlers(ctx);
+	const listed = (await invoke(handlers, "knowledge.listProposals")) as KnowledgeProposal[];
+	expect(listed).toHaveLength(1);
+	expect(listed[0]).toMatchObject({ id: UUID_A, targetPath: "Wiki/A.md" });
+	for (const call of [
+		() => invoke(handlers, "knowledge.listProposals", projB),
+		() => invoke(handlers, "knowledge.previewProposal", UUID_B, projB),
+		() => invoke(handlers, "knowledge.resolveProposal", UUID_B, "accept", { projectCwd: projB }),
+	])
+		await expectErr(call(), "UNTRUSTED");
+	await expectErr(invoke(handlers, "knowledge.listProposals", regularFile), "INVALID_PATH");
+	await expectErr(invoke(handlers, "knowledge.listProposals", missingDir), "INVALID_PATH");
+	await expectErr(invoke(handlers, "knowledge.previewProposal", UUID_A, projA), "CONFLICT");
+	await expectErr(
+		invoke(handlers, "knowledge.resolveProposal", UUID_A, "accept", {
+			proposalHash: "hash-a",
+			projectCwd: projA,
+		}),
+		"CONFLICT",
 	);
 });
