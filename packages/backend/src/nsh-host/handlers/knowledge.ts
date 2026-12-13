@@ -1,19 +1,38 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { dailyWorkspaceDir } from "../../memory/placement";
+import { protectedRootReason } from "../../project/project-space";
 import { MAX_FRAME_BYTES } from "../protocol";
 import { privateState } from "../state";
 import {
 	type FileDiffPreview,
 	type KnowledgeDocument,
 	type KnowledgeNode,
+	type KnowledgeRelations,
 	type KnowledgeTidyReport,
 	type KnowledgeVaultInfo,
 	type NshHostContext,
 	NshHostError,
 	type RpcHandler,
 } from "../types";
+import { pick, requireDirectory } from "./conversation-files";
+import {
+	assertRegularNote,
+	collectMarkdownFiles,
+	composeNoteContent,
+	computeNoteRelations,
+	expandHomePath,
+	isTimestampMismatch,
+	parseTags,
+	parseTidyApplyResult,
+	parseTidyPlanSummary,
+	parseTitle,
+	scanTree,
+	searchVaultNotes,
+} from "./knowledge-helpers";
 import {
 	assertPathWithinRoots,
 	buildUnifiedDiff,
@@ -31,67 +50,16 @@ interface VaultEntry {
 	active: boolean;
 }
 
-function parseTags(content: string): string[] {
-	const match = content.match(/^---\n([\s\S]*?)\n---/);
-	if (!match?.[1]) return [];
-	const tagLine = match[1].match(/^tags:\s*\[([^\]]*)\]/m);
-	if (!tagLine?.[1]) return [];
-	return tagLine[1]
-		.split(",")
-		.map((t) => t.trim().replaceAll(/^["']|["']$/g, ""))
-		.filter(Boolean);
-}
+type TidyReportResult = KnowledgeTidyReport & {
+	readonly mode?: "auto-fix" | "check-only";
+	readonly batchId?: string;
+};
 
-function parseTitle(filePath: string, content: string): string {
-	const heading = content.match(/^#\s+(.+)$/m);
-	if (heading?.[1]) return heading[1].trim();
-	return basename(filePath, extname(filePath));
-}
-
-async function scanTree(root: string, dir: string): Promise<KnowledgeNode[]> {
-	if (!existsSync(dir)) return [];
-	const entries = await readdir(dir, { withFileTypes: true });
-	const nodes: KnowledgeNode[] = [];
-	for (const entry of entries) {
-		if (entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-		const full = join(dir, entry.name);
-		const rel = relative(root, full);
-		if (entry.isDirectory()) {
-			nodes.push({
-				id: rel,
-				path: rel,
-				title: entry.name,
-				kind: "folder",
-				children: await scanTree(root, full),
-			});
-		} else if (entry.isFile() && entry.name.endsWith(".md")) {
-			const raw = await readBounded(full);
-			nodes.push({
-				id: rel,
-				path: rel,
-				title: parseTitle(full, raw),
-				kind: "note",
-				tags: parseTags(raw),
-			});
-		}
+function checkProtectedVaultRoot(root: string): void {
+	const home = realpathSync.native(homedir());
+	if (protectedRootReason(root, home, dailyWorkspaceDir(home))) {
+		throw new NshHostError("INVALID_PATH", "Protected vault root");
 	}
-	return nodes.sort((a, b) => a.title.localeCompare(b.title));
-}
-
-async function collectMarkdownFiles(dir: string): Promise<string[]> {
-	if (!existsSync(dir)) return [];
-	const result: string[] = [];
-	const entries = await readdir(dir, { withFileTypes: true });
-	for (const entry of entries) {
-		if (entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-		const full = join(dir, entry.name);
-		if (entry.isDirectory()) {
-			result.push(...(await collectMarkdownFiles(full)));
-		} else if (entry.isFile() && entry.name.endsWith(".md")) {
-			result.push(full);
-		}
-	}
-	return result;
 }
 
 function vaultAccess(ctx: NshHostContext) {
@@ -140,19 +108,31 @@ function vaultAccess(ctx: NshHostContext) {
 	return { vaults, activeVault, listVaults, resolveNotePath };
 }
 type Access = ReturnType<typeof vaultAccess>;
+
 export async function restoreVault(ctx: NshHostContext) {
 	await vaultAccess(ctx).listVaults(true);
 }
 
-export function createKnowledgeHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
+export function createKnowledgeHandlers(ctx: NshHostContext, choose = pick): Record<string, RpcHandler> {
 	const access = vaultAccess(ctx);
-	return { ...readNotes(access), ...writeNotes(access), ...vaultActions(ctx, access), ...tidy(ctx, access) };
+	return {
+		...readNotes(access),
+		...writeNotes(access),
+		...manageNotes(access),
+		...vaultActions(ctx, access, choose),
+		...tidy(ctx, access),
+	};
 }
+
 function readNotes({ activeVault, resolveNotePath }: Access): Record<string, RpcHandler> {
 	return {
-		"knowledge.tree": async (): Promise<KnowledgeNode[]> => {
+		"knowledge.tree": async (rawOptions): Promise<KnowledgeNode[]> => {
 			const root = (await activeVault()).path;
-			return scanTree(root, root);
+			const includeHidden =
+				typeof rawOptions === "object" &&
+				rawOptions !== null &&
+				(rawOptions as { includeHidden?: unknown }).includeHidden === true;
+			return scanTree(root, root, includeHidden);
 		},
 
 		"knowledge.read": async (rawPath): Promise<KnowledgeDocument> => {
@@ -176,42 +156,33 @@ function readNotes({ activeVault, resolveNotePath }: Access): Record<string, Rpc
 				.trim()
 				.toLowerCase();
 			if (!query) return [];
-			const root = (await activeVault()).path;
-			const files = await collectMarkdownFiles(root);
-			const hits: KnowledgeDocument[] = [];
-			let remaining = 128 * 1024 - 2;
-			for (const file of files) {
-				const content = await readBounded(file);
-				const index = content.toLowerCase().indexOf(query);
-				const path = relative(root, file);
-				if (index < 0 && !path.toLowerCase().includes(query)) continue;
-				const start = Math.max(0, index - 128);
-				const hit = {
-					path,
-					title: parseTitle(file, content).slice(0, 200),
-					content: content.slice(start, start + 1024),
-					updatedAt: Math.floor((await stat(file)).mtimeMs),
-					tags: parseTags(content)
-						.slice(0, 16)
-						.map((tag) => tag.slice(0, 64)),
-				};
-				remaining -= Buffer.byteLength(JSON.stringify(hit)) + Number(hits.length > 0);
-				if (remaining < 0) break;
-				hits.push(hit);
-				if (hits.length === 100) break;
-			}
-			return hits;
+			return searchVaultNotes((await activeVault()).path, query);
+		},
+
+		"knowledge.relations": async (rawPath): Promise<KnowledgeRelations> => {
+			const { vaultRoot, absPath, relPath } = await resolveNotePath(String(rawPath ?? ""));
+			if (!existsSync(absPath)) throw new NshHostError("NOT_FOUND", `Knowledge note not found: ${relPath}`);
+			return computeNoteRelations(vaultRoot, relPath, await readBounded(absPath));
 		},
 	};
 }
+
 function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 	return {
-		"knowledge.applyPatch": async (rawPath, rawNextContent): Promise<FileDiffPreview> => {
+		"knowledge.applyPatch": async (rawPath, rawNextContent, rawOptions): Promise<FileDiffPreview> => {
 			if (typeof rawNextContent !== "string") {
 				throw new NshHostError("INVALID_ARGS", "knowledge.applyPatch requires string nextContent");
 			}
 			const { absPath, relPath, vaultRoot } = await resolveNotePath(String(rawPath ?? ""));
-			const before = existsSync(absPath) ? await readBounded(absPath) : "";
+			const opts = (rawOptions ?? {}) as { expectedUpdatedAt?: unknown };
+			const exists = existsSync(absPath);
+			if (exists && opts.expectedUpdatedAt !== undefined) {
+				const actualMs = Math.floor((await stat(absPath)).mtimeMs);
+				if (isTimestampMismatch(opts.expectedUpdatedAt, actualMs)) {
+					throw new NshHostError("CONFLICT", "Note modified externally");
+				}
+			}
+			const before = exists ? await readBounded(absPath) : "";
 			await mkdir(dirname(absPath), { recursive: true });
 			await writeChecked(absPath, rawNextContent, [vaultRoot]);
 			return {
@@ -232,11 +203,7 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 			const relInput = input.path?.trim() || `${(input.title || "note").replaceAll(/\s+/g, "-")}.md`;
 			const { absPath, relPath } = await resolveNotePath(relInput);
 			const tags = input.tags ?? [];
-			const frontmatter = tags.length > 0 ? `---\ntags: [${tags.join(", ")}]\n---\n\n` : "";
-			const heading = input.title ? `# ${input.title}\n\n` : "";
-			const body = input.content ?? "";
-			const fullContent =
-				body.startsWith("---") || body.startsWith("# ") ? body : `${frontmatter}${heading}${body}`;
+			const fullContent = composeNoteContent(input.title, input.content ?? "", tags);
 			await mkdir(dirname(absPath), { recursive: true });
 			await writeFile(absPath, fullContent, { flag: "wx", mode: 0o600 });
 			if ((await readBounded(absPath)) !== fullContent) throw new Error("Write verification failed");
@@ -246,12 +213,65 @@ function writeNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
 				title: input.title ?? parseTitle(absPath, fullContent),
 				content: fullContent,
 				updatedAt: Math.floor(info.mtimeMs),
-				tags,
+				tags: parseTags(fullContent),
 			};
 		},
 	};
 }
-function vaultActions(ctx: NshHostContext, { listVaults, vaults }: Access): Record<string, RpcHandler> {
+
+function manageNotes({ resolveNotePath }: Access): Record<string, RpcHandler> {
+	return {
+		"knowledge.renameNote": async (rawOldPath, rawNewPath): Promise<KnowledgeNode> => {
+			const oldInput = String(rawOldPath ?? "");
+			const newInput = String(rawNewPath ?? "");
+			const source = await resolveNotePath(oldInput);
+			const target = await resolveNotePath(newInput);
+			await assertRegularNote(oldInput, source.vaultRoot, source.absPath, source.relPath);
+			const rawNewTarget = isAbsolute(newInput) ? resolve(newInput) : resolve(target.vaultRoot, newInput);
+			if (lstatSync(rawNewTarget, { throwIfNoEntry: false })?.isSymbolicLink()) {
+				throw new NshHostError("INVALID_PATH", "Symlink target is not supported");
+			}
+			if (source.absPath !== target.absPath) {
+				if (lstatSync(target.absPath, { throwIfNoEntry: false })) {
+					throw new NshHostError("CONFLICT", `Target note already exists: ${target.relPath}`);
+				}
+				await mkdir(dirname(target.absPath), { recursive: true });
+				if ((await assertPathWithinRoots(target.absPath, [target.vaultRoot])) !== target.absPath) {
+					throw new NshHostError("INVALID_PATH", "Target path changed");
+				}
+				await rename(source.absPath, target.absPath);
+			}
+			const content = await readBounded(target.absPath);
+			return {
+				id: target.relPath,
+				path: target.relPath,
+				title: parseTitle(target.absPath, content),
+				kind: "note",
+				tags: parseTags(content),
+			};
+		},
+
+		"knowledge.deleteNote": async (rawPath): Promise<{ deleted: true; path: string }> => {
+			const input = String(rawPath ?? "");
+			const { vaultRoot, absPath, relPath } = await resolveNotePath(input);
+			await assertRegularNote(input, vaultRoot, absPath, relPath);
+			await unlink(absPath);
+			return { deleted: true, path: relPath };
+		},
+	};
+}
+
+function vaultActions(
+	ctx: NshHostContext,
+	{ listVaults, vaults }: Access,
+	choose: typeof pick,
+): Record<string, RpcHandler> {
+	let selectedVault: string | undefined;
+	async function checkVaultFolder(rawPath: string): Promise<string> {
+		const root = await publicPath(ctx, await resolveCanonicalPath(rawPath), true);
+		checkProtectedVaultRoot(root);
+		return requireDirectory({ ...ctx, workspaceRoots: new Set([root]) }, root);
+	}
 	return {
 		"knowledge.listVaults": async (): Promise<KnowledgeVaultInfo[]> => {
 			const results: KnowledgeVaultInfo[] = [];
@@ -268,13 +288,27 @@ function vaultActions(ctx: NshHostContext, { listVaults, vaults }: Access): Reco
 			return results;
 		},
 
+		"knowledge.pickVaultFolder": async (): Promise<string | null> => {
+			const chosen = await choose(true, ctx.defaultCwd, true);
+			if (!chosen) return null;
+			selectedVault = await checkVaultFolder(chosen);
+			return selectedVault;
+		},
+
 		"knowledge.bindVault": async (rawInput): Promise<KnowledgeVaultInfo> => {
 			const input = (rawInput ?? {}) as { name?: string; path?: string };
-			const vaultPath = String(input.path ?? "").trim();
-			if (!vaultPath || !isAbsolute(vaultPath)) {
+			const expanded = expandHomePath(String(input.path ?? ""));
+			if (!expanded || !isAbsolute(expanded)) {
 				throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
 			}
-			const path = await workspacePath(ctx, vaultPath, true);
+			const canonicalCandidate = await resolveCanonicalPath(expanded).catch(() => expanded);
+			const picked = Boolean(
+				selectedVault && (expanded === selectedVault || canonicalCandidate === selectedVault),
+			);
+			const path = picked ? await checkVaultFolder(expanded) : await workspacePath(ctx, expanded, true);
+			if (picked && path !== selectedVault) {
+				throw new NshHostError("INVALID_PATH", "Vault folder changed");
+			}
 			await mkdir(path, { recursive: true });
 			const name = input.name?.trim() || basename(path);
 			const bound = { id: path, name, path, active: true };
@@ -283,41 +317,56 @@ function vaultActions(ctx: NshHostContext, { listVaults, vaults }: Access): Reco
 				bound,
 				...old.filter((v) => v.path !== path).map((v) => ({ ...v, active: false })),
 			]);
+			if (picked) {
+				ctx.workspaceRoots.add(path);
+				selectedVault = undefined;
+			}
 			const files = await collectMarkdownFiles(bound.path);
 			return { id: bound.id, name: bound.name, path: bound.path, noteCount: files.length, active: true };
 		},
 	};
 }
+
 function tidy(ctx: NshHostContext, { activeVault }: Access): Record<string, RpcHandler> {
 	return {
-		"knowledge.runTidy": async (rawVaultPath): Promise<KnowledgeTidyReport> => {
-			const targetRoot =
-				typeof rawVaultPath === "string" && rawVaultPath.trim()
-					? rawVaultPath.trim()
-					: (await activeVault()).path;
-			if (targetRoot !== (await activeVault()).path)
-				throw new NshHostError("INVALID_PATH", "Vault is not active");
+		"knowledge.runTidy": async (rawVaultPath, rawOptions): Promise<TidyReportResult> => {
+			const vaultArg = typeof rawVaultPath === "string" ? rawVaultPath.trim() : "";
+			const opts = (
+				typeof rawVaultPath === "object" && rawVaultPath !== null ? rawVaultPath : (rawOptions ?? {})
+			) as { mode?: unknown };
+			const mode: "auto-fix" | "check-only" = opts.mode === "check-only" ? "check-only" : "auto-fix";
+			const activePath = (await activeVault()).path;
+			const targetRoot = vaultArg ? expandHomePath(vaultArg) : activePath;
+			if (targetRoot !== activePath) throw new NshHostError("INVALID_PATH", "Vault is not active");
 			const service = ctx.backend.knowledgeRead;
 			if (!service) throw new NshHostError("SERVICE_UNAVAILABLE", "Knowledge service unavailable");
 			const binding = await service.query("binding", {}, ctx.defaultCwd);
 			if (!binding || typeof binding !== "object" || !("vault" in binding) || binding.vault !== targetRoot)
 				throw new NshHostError("VAULT_MISMATCH", "pi-knowledge must be bound to this Vault");
 			const plan = await service.act("createTidyPlan", {}, ctx.defaultCwd);
-			if (
-				!plan ||
-				typeof plan !== "object" ||
-				!("counts" in plan) ||
-				!plan.counts ||
-				typeof plan.counts !== "object"
-			)
-				throw new Error("Invalid knowledge tidy plan");
-			const counts = Object.values(plan.counts).filter((n): n is number => typeof n === "number");
-			const issuesFound = counts.reduce((total, n) => total + n, 0);
+			const { issuesFound, planId, revision } = parseTidyPlanSummary(plan);
+			const checkedFiles = (await collectMarkdownFiles(targetRoot)).length;
+			if (mode === "check-only" || issuesFound === 0) {
+				const summary =
+					issuesFound === 0
+						? "Vault check complete: no issues found."
+						: `Check-only report: ${issuesFound} suggested changes found. No files changed.`;
+				return { checkedFiles, issuesFound, fixedCount: 0, mode, summary };
+			}
+			const applyInput = {
+				...(planId ? { planId } : {}),
+				...(revision !== undefined ? { revision } : {}),
+				exclude: [],
+			};
+			const applied = await service.act("tidyApply", applyInput, ctx.defaultCwd);
+			const { fixedCount, batchId } = parseTidyApplyResult(applied);
 			return {
-				checkedFiles: (await collectMarkdownFiles(targetRoot)).length,
+				checkedFiles,
 				issuesFound,
-				fixedCount: 0,
-				summary: `Tidy plan prepared with ${issuesFound} suggested changes. No files changed.`,
+				fixedCount,
+				mode,
+				...(batchId ? { batchId } : {}),
+				summary: `Tidy applied ${fixedCount} of ${issuesFound} suggested changes.`,
 			};
 		},
 	};

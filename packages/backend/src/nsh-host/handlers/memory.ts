@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { MemoryEntryRef } from "@drone/shared";
+import { createProjectRoster } from "../../project/project-roster";
 import {
 	type MemoryItem,
 	type MemoryProposal,
@@ -7,7 +9,13 @@ import {
 	type ResolveProposalOptions,
 	type RpcHandler,
 } from "../types";
-import { workspacePath } from "./workspace";
+import { expandHomePath } from "./knowledge-helpers";
+import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./workspace";
+
+const SUMMARY_TIMEOUT_MS = 2_500;
+const SUMMARY_MIN_LENGTH = 140;
+const GLOBAL_SCOPE_HINT =
+	/\b(global|all projects|cross-project|user preference|always use|default style)\b|跨项目|全局|通用偏好|默认规则|默认使用/i;
 
 function encodeRefId(ref: MemoryEntryRef): string {
 	if (ref.kind === "file") return `file:${ref.layer}:${ref.file}`;
@@ -29,67 +37,198 @@ function decodeRefId(id: string): MemoryEntryRef | null {
 	return null;
 }
 
+async function readRegisteredProjects(ctx: NshHostContext): Promise<string[]> {
+	const roster = createProjectRoster({
+		agentDir: ctx.agentDir,
+		listSessionCwds: async () =>
+			((await ctx.backend.sessions?.listAllSessions().catch(() => [])) ?? []).map((m) => m.cwd),
+	});
+	try {
+		return (await roster.list()).projects;
+	} catch {
+		return [];
+	}
+}
+
+async function allowedMemoryRoots(ctx: NshHostContext): Promise<string[]> {
+	const candidates = [ctx.defaultCwd, ...ctx.workspaceRoots, ...(await readRegisteredProjects(ctx))];
+	const seen = new Set<string>();
+	const roots: string[] = [];
+	for (const raw of candidates) {
+		if (!raw?.trim()) continue;
+		const canonical = await resolveCanonicalPath(raw).catch(() => "");
+		if (!canonical || seen.has(canonical)) continue;
+		const safe = await publicPath(ctx, canonical).catch(() => "");
+		if (!safe) continue;
+		seen.add(safe);
+		roots.push(safe);
+	}
+	return roots;
+}
+
+async function resolveMemoryCwd(ctx: NshHostContext, rawPath: string): Promise<string> {
+	const expanded = expandHomePath(rawPath);
+	const roots = await allowedMemoryRoots(ctx);
+	const safe = await assertPathWithinRoots(expanded, roots);
+	return publicPath(ctx, safe);
+}
+
+function inferProposalScope(proposal: {
+	readonly cwd?: string;
+	readonly suggestedTitle?: string;
+	readonly suggestedContent?: string;
+	readonly suggestedScope?: unknown;
+	readonly scope?: unknown;
+	readonly layer?: unknown;
+}): "project" | "global" {
+	for (const candidate of [proposal.suggestedScope, proposal.scope, proposal.layer]) {
+		if (candidate === "global" || candidate === "project") return candidate;
+	}
+	if (!proposal.cwd?.trim()) return "global";
+	const text = `${proposal.suggestedTitle ?? ""}\n${proposal.suggestedContent ?? ""}`;
+	return GLOBAL_SCOPE_HINT.test(text) ? "global" : "project";
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise.catch(() => null),
+			new Promise<null>((resolve) => {
+				timer = setTimeout(() => resolve(null), ms);
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+async function polishProposalSummary(
+	ctx: NshHostContext,
+	cache: Map<string, string>,
+	traceId: string,
+	rawContent: string,
+): Promise<string> {
+	const trimmed = rawContent.trim();
+	if (!trimmed || !ctx.backend.completeSummary) return rawContent;
+	if (trimmed.length <= SUMMARY_MIN_LENGTH && !trimmed.includes("\n")) return rawContent;
+	const cacheKey = `${traceId}:${createHash("sha256").update(trimmed).digest("hex")}`;
+	const cached = cache.get(cacheKey);
+	if (cached) return cached;
+	const polished = await withTimeout(
+		ctx.backend.completeSummary(
+			"将以下待沉淀记忆内容整理为简洁、保留关键事实与参数的 1-3 句摘要，不遗漏阈值、路径或决策结论，仅输出整理后的正文。",
+			trimmed.slice(0, 2000),
+			320,
+		),
+		SUMMARY_TIMEOUT_MS,
+	);
+	const text = typeof polished === "string" ? polished.trim() : "";
+	if (!text) return rawContent;
+	cache.set(cacheKey, text);
+	return text;
+}
+
+async function readSessionTitleMap(ctx: NshHostContext): Promise<Map<string, string>> {
+	const metas = (await ctx.backend.sessions?.listAllSessions().catch(() => [])) ?? [];
+	const titles = new Map<string, string>();
+	for (const meta of metas) {
+		const rawName = meta.name?.trim() || (meta as { title?: string }).title?.trim() || "";
+		if (meta.sessionId && rawName && rawName !== "Untitled session") {
+			titles.set(meta.sessionId, rawName);
+		}
+	}
+	return titles;
+}
+
+async function listMemoryProposals(
+	ctx: NshHostContext,
+	summaryCache: Map<string, string>,
+): Promise<MemoryProposal[]> {
+	const pending = ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? [];
+	if (pending.length === 0) return [];
+	const sessionTitles = await readSessionTitleMap(ctx);
+	return Promise.all(
+		pending.map(async (p): Promise<MemoryProposal> => {
+			const rawSummary = p.suggestedContent ?? "";
+			const summary = await polishProposalSummary(ctx, summaryCache, p.traceId, rawSummary);
+			const sessionTitle = p.sessionId ? sessionTitles.get(p.sessionId) : undefined;
+			return {
+				id: p.traceId,
+				sourcePath: p.sessionId ?? "",
+				...(sessionTitle ? { sourceSessionTitle: sessionTitle } : {}),
+				title: p.suggestedTitle ?? rawSummary.slice(0, 80) ?? p.traceId,
+				summary,
+				suggestedScope: inferProposalScope(p),
+				status: "pending",
+			};
+		}),
+	);
+}
+
+async function resolveMemoryProposal(
+	ctx: NshHostContext,
+	rawId: unknown,
+	rawAction: unknown,
+	rawOptions: unknown,
+): Promise<MemoryItem | null> {
+	const id = String(rawId ?? "");
+	const action = String(rawAction ?? "");
+	const opts: ResolveProposalOptions =
+		typeof rawOptions === "string"
+			? { projectCwd: rawOptions }
+			: ((rawOptions ?? {}) as ResolveProposalOptions);
+	const proposals = ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? [];
+	const found = proposals.find((p) => p.traceId === id);
+
+	if (!found || !["dismiss", "accept_global", "accept_project"].includes(action))
+		throw new NshHostError("INVALID_ARGS", "Invalid proposal or action");
+	if (action === "dismiss") {
+		await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
+			userAction: "dismissed",
+		});
+		return null;
+	}
+
+	const scope = action === "accept_global" ? "global" : "project";
+	const title = opts.editedTitle ?? found.suggestedTitle ?? "Accepted memory";
+	const content = opts.editedContent ?? found.suggestedContent ?? "";
+	const cwd = opts.projectCwd !== undefined ? opts.projectCwd : found.cwd;
+
+	const saved = await upsert(ctx, { scope, title, content, projectCwd: cwd });
+	await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
+		userAction: "accepted",
+	});
+	return saved;
+}
+
 export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
+	const summaryCache = new Map<string, string>();
 	return {
 		"memory.upsert": (raw) => upsert(ctx, raw),
 		"memory.list": async (rawScope, rawProjectCwd): Promise<MemoryItem[]> => {
 			const scope = rawScope === "project" || rawScope === "global" ? rawScope : undefined;
-			const projectCwd =
-				typeof rawProjectCwd === "string" && rawProjectCwd.trim() ? rawProjectCwd : undefined;
-			return listFromPort(ctx, scope, projectCwd);
+			const rawCwd = typeof rawProjectCwd === "string" ? rawProjectCwd.trim() : "";
+			if (rawCwd && rawCwd !== "*") {
+				const cwd = await resolveMemoryCwd(ctx, rawCwd);
+				return listFromSingleCwd(ctx, cwd, scope);
+			}
+			return listAcrossProjects(ctx, scope);
 		},
-
-		"memory.remove": async (rawId): Promise<void> => {
+		"memory.remove": async (rawId, rawProjectCwd): Promise<void> => {
 			const id = String(rawId ?? "");
 			const mem = ctx.backend.memory;
 			if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
 			const ref = decodeRefId(id);
 			if (!ref) throw new NshHostError("INVALID_ARGS", `Invalid memory ref id: ${id}`);
-			await mem.delete(ctx.defaultCwd, ref);
+			const target =
+				rawProjectCwd === undefined || rawProjectCwd === null ? ctx.defaultCwd : String(rawProjectCwd);
+			const cwd = await resolveMemoryCwd(ctx, target);
+			await mem.delete(cwd, ref);
 		},
-
-		"memory.listProposals": async (): Promise<MemoryProposal[]> => {
-			const pending = ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? [];
-			return pending.map((p) => ({
-				id: p.traceId,
-				sourcePath: p.sessionId ?? "",
-				title: p.suggestedTitle ?? p.suggestedContent?.slice(0, 80) ?? p.traceId,
-				summary: p.suggestedContent ?? "",
-				suggestedScope: "project",
-				status: "pending",
-			}));
-		},
-
-		"memory.resolveProposal": async (rawId, rawAction, rawOptions): Promise<MemoryItem | null> => {
-			const id = String(rawId ?? "");
-			const action = String(rawAction ?? "");
-			const opts: ResolveProposalOptions =
-				typeof rawOptions === "string"
-					? { projectCwd: rawOptions }
-					: ((rawOptions ?? {}) as ResolveProposalOptions);
-			const proposals = ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? [];
-			const found = proposals.find((p) => p.traceId === id);
-
-			if (!found || !["dismiss", "accept_global", "accept_project"].includes(action))
-				throw new NshHostError("INVALID_ARGS", "Invalid proposal or action");
-			if (action === "dismiss") {
-				await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
-					userAction: "dismissed",
-				});
-				return null;
-			}
-
-			const scope = action === "accept_global" ? "global" : "project";
-			const title = opts.editedTitle ?? found.suggestedTitle ?? "Accepted memory";
-			const content = opts.editedContent ?? found.suggestedContent ?? "";
-			const cwd = opts.projectCwd ?? found.cwd;
-
-			const saved = await upsert(ctx, { scope, title, content, projectCwd: cwd });
-			await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
-				userAction: "accepted",
-			});
-			return saved;
-		},
+		"memory.listProposals": () => listMemoryProposals(ctx, summaryCache),
+		"memory.resolveProposal": (rawId, rawAction, rawOptions) =>
+			resolveMemoryProposal(ctx, rawId, rawAction, rawOptions),
 	};
 }
 
@@ -104,7 +243,7 @@ function normalizeContent(value: string): string {
 async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem> {
 	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & { id?: string };
 	const scope = input.scope === "global" ? "global" : "project";
-	const cwd = await workspacePath(ctx, input.projectCwd ?? ctx.defaultCwd);
+	const cwd = await resolveMemoryCwd(ctx, input.projectCwd ?? ctx.defaultCwd);
 	const title = String(input.title ?? "").trim();
 	const content = String(input.content ?? "");
 	if (!title) throw new NshHostError("INVALID_ARGS", "Memory title is required");
@@ -118,7 +257,7 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 		existingRef ??
 		(await mem.create(cwd, { layer: scope, kind: "note", claim: "judgment", title, body: content })).ref;
 	try {
-		const saved = (await listFromPort(ctx, scope, cwd)).find((item) => item.id === encodeRefId(ref));
+		const saved = (await listFromSingleCwd(ctx, cwd, scope)).find((item) => item.id === encodeRefId(ref));
 		if (
 			!saved ||
 			normalizeTitle(saved.title) !== normalizeTitle(title) ||
@@ -131,14 +270,14 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 		throw error;
 	}
 }
-async function listFromPort(
+
+async function listFromSingleCwd(
 	ctx: NshHostContext,
+	cwd: string,
 	scope?: "project" | "global",
-	projectCwd?: string,
 ): Promise<MemoryItem[]> {
 	const mem = ctx.backend.memory;
 	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
-	const cwd = await workspacePath(ctx, projectCwd ?? ctx.defaultCwd);
 	const entries = await mem.entries(cwd);
 	const all = [...(entries.project ?? []), ...(entries.global ?? [])].map(
 		(entry): MemoryItem => ({
@@ -151,4 +290,51 @@ async function listFromPort(
 		}),
 	);
 	return scope ? all.filter((item) => item.scope === scope) : all;
+}
+
+async function listAcrossProjects(ctx: NshHostContext, scope?: "project" | "global"): Promise<MemoryItem[]> {
+	const mem = ctx.backend.memory;
+	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
+	if (scope === "global") {
+		const cwd = await resolveMemoryCwd(ctx, ctx.defaultCwd);
+		return listFromSingleCwd(ctx, cwd, "global");
+	}
+	const roots = await allowedMemoryRoots(ctx);
+	const targets = roots.length > 0 ? roots : [await resolveMemoryCwd(ctx, ctx.defaultCwd)];
+	const projectItems: MemoryItem[] = [];
+	const globalItems: MemoryItem[] = [];
+	const seenProject = new Set<string>();
+	const seenGlobal = new Set<string>();
+
+	for (const root of targets) {
+		const entries = await mem.entries(root);
+		for (const entry of entries.project ?? []) {
+			const id = encodeRefId(entry.ref);
+			const key = `${root}::${id}`;
+			if (seenProject.has(key)) continue;
+			seenProject.add(key);
+			projectItems.push({
+				id,
+				scope: "project",
+				title: entry.title,
+				content: entry.body,
+				projectCwd: root,
+				updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
+			});
+		}
+		if (scope === "project") continue;
+		for (const entry of entries.global ?? []) {
+			const id = encodeRefId(entry.ref);
+			if (seenGlobal.has(id)) continue;
+			seenGlobal.add(id);
+			globalItems.push({
+				id,
+				scope: "global",
+				title: entry.title,
+				content: entry.body,
+				updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
+			});
+		}
+	}
+	return scope === "project" ? projectItems : [...projectItems, ...globalItems];
 }
