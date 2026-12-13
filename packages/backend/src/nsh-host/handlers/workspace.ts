@@ -1,7 +1,12 @@
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
+import { dailyWorkspaceDir } from "../../memory/placement";
+import { canonical as canonicalPath, PROJECT_ROSTER_FILE } from "../../project/project-roster";
+import { protectedRootReason } from "../../project/project-space";
+import { droneDir } from "../../storage/drone-dir";
 import {
 	type FileDiffPreview,
 	type NshHostContext,
@@ -95,6 +100,148 @@ export async function workspacePath(ctx: NshHostContext, path: string, recursive
 	return publicPath(ctx, await assertPathWithinRoots(path, ctx.workspaceRoots), recursive);
 }
 
+const PROTECTED_SYSTEM_ROOTS = new Set([
+	"/",
+	"/etc",
+	"/usr",
+	"/bin",
+	"/sbin",
+	"/var",
+	"/tmp",
+	"/opt",
+	"/dev",
+	"/proc",
+	"/sys",
+	"/boot",
+	"/lib",
+	"/root",
+	"/home",
+	"/private",
+	"/private/etc",
+	"/private/var",
+	"/private/tmp",
+	"/system",
+	"/library",
+	"/applications",
+	"/users",
+	"/volumes",
+]);
+
+function foldPath(p: string): string {
+	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+}
+
+export function isProtectedRoot(root: string): boolean {
+	const normRoot = resolve(root);
+	const home = realpathSync.native(homedir());
+	const rawDaily = dailyWorkspaceDir(home);
+	const canonDaily = canonicalPath(rawDaily);
+	const tmp = realpathSync.native(tmpdir());
+	const fRoot = foldPath(normRoot);
+	const fHome = foldPath(home);
+	const fRootPrefix = fRoot.endsWith(sep) ? fRoot : `${fRoot}${sep}`;
+	if (fRoot === fHome || fHome.startsWith(fRootPrefix)) return true;
+	if (normRoot === parse(normRoot).root || PROTECTED_SYSTEM_ROOTS.has(fRoot)) return true;
+	if (process.platform === "win32") {
+		const winRoot = process.env.SystemRoot?.trim();
+		if (winRoot && fRoot === foldPath(resolve(winRoot))) return true;
+	}
+	if (fRoot === foldPath(tmp)) return true;
+	for (const d of [rawDaily, canonDaily]) {
+		const fDaily = foldPath(d);
+		if (fRoot === fDaily || fRoot.startsWith(`${fDaily}${sep}`)) return true;
+	}
+	return Boolean(protectedRootReason(normRoot, home, canonDaily));
+}
+
+const MAX_PROJECT_INDEX_BYTES = 1024 * 1024;
+
+function isPlainDir(dir: string): boolean {
+	const info = lstatSync(dir, { throwIfNoEntry: false });
+	return Boolean(info && !info.isSymbolicLink() && info.isDirectory());
+}
+
+async function readBoundedPlainJson(filePath: string): Promise<unknown> {
+	const info = lstatSync(filePath, { throwIfNoEntry: false });
+	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > MAX_PROJECT_INDEX_BYTES) return null;
+	try {
+		return JSON.parse(await readFile(filePath, "utf8")) as unknown;
+	} catch {
+		return null;
+	}
+}
+
+async function readRawRosterProjects(agentDir: string): Promise<string[]> {
+	const dir = droneDir(agentDir);
+	if (!isPlainDir(dir)) return [];
+	const parsed = (await readBoundedPlainJson(join(dir, PROJECT_ROSTER_FILE))) as {
+		v?: unknown;
+		projects?: unknown;
+	} | null;
+	if (parsed?.v !== 1 || !Array.isArray(parsed.projects)) return [];
+	return parsed.projects.filter((p): p is string => typeof p === "string");
+}
+
+async function readRawSavedProjects(agentDir: string): Promise<unknown[]> {
+	const dir = droneDir(agentDir);
+	const nshDir = join(dir, "nsh");
+	if (!isPlainDir(dir) || !isPlainDir(nshDir)) return [];
+	const parsed = await readBoundedPlainJson(join(nshDir, "projects.json"));
+	return Array.isArray(parsed) ? parsed : [];
+}
+
+async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string[]> {
+	const trust = ctx.backend.projectTrust;
+	if (!trust) return [];
+	const [rosterPaths, savedRows] = await Promise.all([
+		readRawRosterProjects(ctx.agentDir),
+		readRawSavedProjects(ctx.agentDir),
+	]);
+	const archivedCwds = new Set<string>();
+	const activeSavedCwds: string[] = [];
+	for (const row of savedRows) {
+		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+		const rec = row as { cwd?: unknown; archived?: unknown };
+		if (typeof rec.cwd !== "string") continue;
+		if (rec.archived) {
+			archivedCwds.add(foldPath(rec.cwd));
+			const canon = canonicalPath(rec.cwd);
+			if (canon) archivedCwds.add(foldPath(canon));
+		} else {
+			activeSavedCwds.push(rec.cwd);
+		}
+	}
+	const candidates = new Set<string>([...rosterPaths, ...activeSavedCwds]);
+	const allowed: string[] = [];
+	for (const raw of candidates) {
+		if (typeof raw !== "string" || !raw.trim() || raw.includes("\0") || !isAbsolute(raw)) continue;
+		const info = lstatSync(raw, { throwIfNoEntry: false });
+		if (!info || info.isSymbolicLink() || !info.isDirectory()) continue;
+		let real: string;
+		try {
+			real = realpathSync(raw);
+		} catch {
+			continue;
+		}
+		if (real !== raw || archivedCwds.has(foldPath(real)) || isProtectedRoot(real)) continue;
+		if (!trust.read(real).trusted) continue;
+		const safe = await publicPath(ctx, real, true).catch(() => "");
+		if (safe) allowed.push(safe);
+	}
+	return allowed;
+}
+
+async function readOnlyWorkspacePath(ctx: NshHostContext, rawPath: string): Promise<string> {
+	try {
+		return await workspacePath(ctx, rawPath);
+	} catch (error) {
+		if (!(error instanceof NshHostError) || error.code !== "PATH_OUTSIDE_WORKSPACE") throw error;
+		const trustedRoots = await trustedPersistedProjectRoots(ctx);
+		if (trustedRoots.length === 0) throw error;
+		return publicPath(ctx, await assertPathWithinRoots(rawPath, trustedRoots));
+	}
+}
+
 export function buildUnifiedDiff(path: string, before: string, after: string): string {
 	if (before === after) return "";
 	const beforeLines = before.split("\n");
@@ -119,7 +266,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 	return {
 		"workspace.listFiles": async (rawCwd, rawSubPath) => {
 			const cwd = typeof rawCwd === "string" && rawCwd.trim() ? rawCwd : ctx.defaultCwd;
-			const baseRoot = await workspacePath(ctx, cwd);
+			const baseRoot = await readOnlyWorkspacePath(ctx, cwd);
 			const target =
 				typeof rawSubPath === "string" && rawSubPath.trim() ? resolve(baseRoot, rawSubPath) : baseRoot;
 			const safeDir = await publicPath(ctx, await assertPathWithinRoots(target, [baseRoot]));
@@ -147,7 +294,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 		},
 
 		"workspace.readFile": async (rawPath) => {
-			const safePath = await workspacePath(ctx, String(rawPath ?? ""));
+			const safePath = await readOnlyWorkspacePath(ctx, String(rawPath ?? ""));
 			return readBounded(safePath);
 		},
 
