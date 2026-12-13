@@ -23,6 +23,7 @@ export interface SafeFetchOptions {
 	readonly maxBytes?: number;
 	readonly timeoutMs?: number;
 	readonly accept?: string;
+	readonly allowedHosts?: readonly string[];
 	readonly fetchImpl?: typeof fetch;
 	readonly lookupImpl?: DnsLookupFn;
 }
@@ -149,7 +150,10 @@ export async function fetchSafeHttpsBuffer(
 	const ghToken = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || "";
 	let current = assertSafeHttpsUrl(rawUrl);
 	const initialOrigin = current.origin;
+	const allowedHosts = options.allowedHosts?.map((h) => h.toLowerCase());
 	for (let hop = 0; hop <= 5; hop += 1) {
+		if (allowedHosts && !allowedHosts.includes(current.hostname.toLowerCase()))
+			throw new NshHostError("SSRF_BLOCKED", `Host not in allowlist: ${current.hostname}`);
 		await assertSafeDns(current.hostname, options.lookupImpl);
 		const headers: Record<string, string> = { "User-Agent": "Drone-NSH" };
 		if (options.accept) headers.Accept = options.accept;

@@ -6,9 +6,14 @@ import type { McpServerEntry } from "./sdk";
 // Same installed Pi 1.9 managers as builtin:mcp. No session/cwd trust is implied by Settings.
 const pi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
 type Entry = McpServerEntry;
+interface McpOAuthSettings {
+	callbackPort?: number;
+	callbackUrl?: string;
+	clientRegistration?: string;
+}
 interface Connection {
 	oauthUrl?: string;
-	oauthSettings(): unknown;
+	oauthSettings(): McpOAuthSettings;
 	getClient(): Promise<unknown>;
 	tools: { name: string }[];
 	close(): Promise<void>;
@@ -16,6 +21,19 @@ interface Connection {
 interface Credentials {
 	tokens(name: string, url: string): unknown;
 	forServer(name: string, url: string): unknown;
+}
+interface PiMcpOAuthModule {
+	startMcpSignIn(
+		options: Record<string, unknown>,
+	): Promise<
+		| { kind: "authorized" }
+		| { kind: "redirect"; authorizationUrl: string; redirectUrl: string; state: string; scope?: string }
+	>;
+	completeMcpSignIn(options: Record<string, unknown>): Promise<void>;
+	responseFromRedirectUrl(
+		input: string,
+		authorization: { redirectUrl: string; state: string },
+	): { code: string; state: string; iss?: string };
 }
 const config: {
 	addMcpServerConfig(path: string, name: string, config: Entry["config"]): boolean;
@@ -44,6 +62,10 @@ const runtime: {
 		};
 	}): Promise<void>;
 } = pi("./extensions/mcp/runtime.js");
+const piConfig: { APP_NAME?: string } = pi("./config.js");
+function loadPiMcpOAuth(): Promise<PiMcpOAuthModule> {
+	return import("@earendil-works/pi-mcp/oauth") as unknown as Promise<PiMcpOAuthModule>;
+}
 
 function mcpCatalog(agentDir: string) {
 	const path = join(agentDir, "mcp.json");
@@ -66,6 +88,7 @@ function mcpCatalog(agentDir: string) {
 		add(name: string, url: string) {
 			if (
 				!/^[a-zA-Z0-9_-]{1,64}$/.test(name) ||
+				name === "prototype" ||
 				Object.hasOwn(Object.prototype, name) ||
 				list().some((s) => s.name === name)
 			)
@@ -98,6 +121,77 @@ function mcpCatalog(agentDir: string) {
 		connect,
 	};
 }
+function sanitizeOAuthError(err: unknown): Error {
+	const raw = err instanceof Error ? err.message : String(err);
+	const redacted = raw
+		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
+		.replaceAll(
+			/\b(code|state|access_token|refresh_token|id_token|client_secret|token)=([^&\s"']+)/giu,
+			"$1=[REDACTED]",
+		)
+		.trim();
+	return Error(redacted ? redacted.slice(0, 240) : "OAuth authorization failed");
+}
+
+function assertSafeAuthorizationUrl(rawUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw Error("Invalid authorization URL");
+	}
+	const local = parsed.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+	if (!local && parsed.protocol !== "https:") throw Error("Invalid authorization URL");
+	return parsed.href;
+}
+
+async function runMcpSignIn(params: {
+	serverUrl: string;
+	store: unknown;
+	rawSettings: McpOAuthSettings;
+	signal: AbortSignal;
+	open: (url: string) => Promise<void>;
+	prompt: (signal: AbortSignal) => Promise<string | undefined>;
+	ctrl: AbortController;
+	options?: { redirectUri?: string; manualOnly?: boolean };
+}): Promise<void> {
+	const { serverUrl, store, rawSettings, signal, open, prompt, ctrl, options } = params;
+	const hasExplicitCallback = Boolean(
+		rawSettings.callbackUrl ||
+			rawSettings.callbackPort !== undefined ||
+			rawSettings.clientRegistration === "cimd",
+	);
+	if (hasExplicitCallback && !options?.manualOnly) {
+		await runtime.signInMcpServer({
+			serverUrl,
+			store,
+			settings: rawSettings,
+			signal,
+			prompt: {
+				showAuthorizationUrl(url) {
+					void open(url.href).catch(() => ctrl.abort());
+				},
+				promptForRedirectUrl: prompt,
+			},
+		});
+		return;
+	}
+	const oauth = await loadPiMcpOAuth();
+	const redirectUrl = options?.redirectUri ?? rawSettings.callbackUrl ?? "http://127.0.0.1/callback";
+	const settings =
+		(rawSettings.clientRegistration ?? "auto") === "auto"
+			? { ...rawSettings, clientRegistration: "dcr" }
+			: rawSettings;
+	const signIn = { serverUrl, store, settings, redirectUrl, signal, clientName: piConfig.APP_NAME ?? "pi" };
+	const authorization = await oauth.startMcpSignIn(signIn);
+	if (authorization.kind !== "redirect") return;
+	await open(assertSafeAuthorizationUrl(authorization.authorizationUrl));
+	const rawRedirect = await prompt(signal);
+	if (!rawRedirect?.trim()) throw Error("Authorization cancelled");
+	const response = oauth.responseFromRedirectUrl(rawRedirect, authorization);
+	await oauth.completeMcpSignIn({ ...signIn, authorization, response });
+}
+
 export function mcpSettings(agentDir: string) {
 	const { list, add, remove, toggle, connect, find } = mcpCatalog(agentDir);
 	return {
@@ -145,6 +239,7 @@ export function mcpSettings(agentDir: string) {
 			id: unknown,
 			open: (url: string) => Promise<void>,
 			prompt: (signal: AbortSignal) => Promise<string | undefined>,
+			options?: { redirectUri?: string; manualOnly?: boolean },
 		) {
 			const entry = find(id);
 			const credentials = new runtime.McpOAuthCredentialStore();
@@ -153,20 +248,21 @@ export function mcpSettings(agentDir: string) {
 			try {
 				const serverUrl = client.oauthUrl;
 				if (!serverUrl) throw Error("No connector OAuth");
-				await runtime.signInMcpServer({
+				await runMcpSignIn({
 					serverUrl,
 					store: credentials.forServer(entry.name, serverUrl),
-					settings: client.oauthSettings(),
+					rawSettings: client.oauthSettings(),
 					signal: ctrl.signal,
-					prompt: {
-						showAuthorizationUrl(url) {
-							void open(url.href).catch(() => ctrl.abort());
-						},
-						promptForRedirectUrl: prompt,
-					},
+					open,
+					prompt,
+					ctrl,
+					options,
 				});
 				if (!credentials.tokens(entry.name, serverUrl)) throw Error("Login not confirmed");
+			} catch (err) {
+				throw sanitizeOAuthError(err);
 			} finally {
+				ctrl.abort();
 				await client.close();
 			}
 		},

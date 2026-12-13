@@ -25,10 +25,12 @@ import {
 	toggleAcpIntegration,
 	updateMcpServerStructured,
 } from "./acp-detect";
+import { connectorCatalogHandlers } from "./connectors-catalog";
 import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensions-update";
 import { mobileLinkHandlers } from "./mobile-link-handler";
 import { modelHandlers } from "./models";
 import { nativePrompt } from "./native-auth";
+import { authorizeConnectorWithLoopback } from "./oauth-loopback";
 import { sanitizeSecretText } from "./settings-guards";
 import { hydrateSkillsWithUsage, usageSettings } from "./settings-usage";
 import { skillSettings } from "./skills";
@@ -198,18 +200,20 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		"settings.listConnectors": api.connectors,
 		"settings.authorizeConnector": async (id) => {
 			try {
-				await api.authorize(
+				await authorizeConnectorWithLoopback({
 					id,
-					async (url) => {
+					authorize: api.authorize,
+					openBrowser: async (url) => {
 						await nativePrompt({ url });
 					},
-					(signal) => nativePrompt({ message: "OAuth · 回调地址" }, signal),
-				);
+					manualPrompt: (signal) => nativePrompt({ message: "OAuth · 回调地址" }, signal),
+				});
 				await reload();
 			} catch {
 				throw new NshHostError("AUTH_FAILED", "Connector authorization incomplete");
 			}
 		},
+		...connectorCatalogHandlers(ctx),
 	};
 }
 
