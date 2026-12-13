@@ -8,19 +8,23 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Classifies the PR diff. Dev-environment-only PRs (Claude Code hooks, agent skills,
   # git hooks, docs, root-level Markdown) skip the heavy suites; static checks still run
   # because lint and test:arch cover the scripts. Markdown under packages/ ships as
-  # runtime skills, so only root-level *.md counts as dev-only. push and
-  # workflow_dispatch always run everything.
+  # runtime skills, so only root-level *.md counts as dev-only.
+  # Code PRs that do not touch desktop/shared/root manifests/scripts/CI skip the frozen
+  # @drone/desktop unit suite and Desktop build while still running all static checks,
+  # backend unit/SDK suites, non-desktop workspaces, and Zero-domain host.
+  # push (main) and workflow_dispatch always run everything.
   changes:
     name: Classify changes
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      desktop: ${{ steps.classify.outputs.desktop }}
     steps:
       - uses: actions/checkout@v6
         if: github.event_name == 'pull_request'
@@ -31,8 +35,10 @@ jobs:
         shell: bash
         run: |
           code=true
+          desktop=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             code=false
+            desktop=false
             while IFS= read -r f; do
               case "$f" in
                 .claude/*|.agents/*|.githooks/*|docs/*) ;;
@@ -40,12 +46,18 @@ jobs:
                 *.md) ;;
                 *) code=true ;;
               esac
-            done < <(git diff --name-only HEAD^1 HEAD)
+              case "$f" in
+                packages/desktop/*|packages/shared/*|package.json|package-lock.json|patches/*|tsconfig.base.json|scripts/*|.github/workflows/ci.yml)
+                  desktop=true
+                  ;;
+              esac
+            done < <(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
   static:
-    name: Static checks (${{ matrix.os }})
+    name: Checks & unit (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +65,9 @@ jobs:
         os: ${{ fromJSON(needs.changes.outputs.code == 'true' && '["windows-latest","macos-latest"]' || '["macos-latest"]') }}
     needs: [changes]
     runs-on: ${{ matrix.os }}
+    env:
+      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
+      NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -77,9 +92,25 @@ jobs:
       - name: Report unused files and exports
         run: npm run knip
       - run: npm run test:research-packaging
+      - name: Prepare test runtime
+        if: needs.changes.outputs.code == 'true'
+        run: npm run prepare:test
+      - name: Backend unit tests
+        if: needs.changes.outputs.code == 'true'
+        run: npm run test:unit
+      # The installer ships pi-packages/node_modules; verify the mapping, pins and that the adapter loads.
+      - name: Stage pi-packages
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop == 'true'
+        run: npm run stage:pi-packages
+      - name: Check pi-packages
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop == 'true'
+        run: npm run check:pi-packages
+      - name: Desktop build
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop == 'true'
+        run: npm run build
 
-  unit:
-    name: Backend unit tests (${{ matrix.os }})
+  sdk-workspace:
+    name: SDK & workspace tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -87,28 +118,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
-      - run: npm ci
-      - run: npm run prepare:test
-      - run: npm run test:unit
-
-  sdk:
-    name: Backend SDK tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
+    env:
+      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
+      NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -126,7 +138,7 @@ jobs:
       # memory-promote SDK tests run against the real locked pi-core.
       - name: Cache bundled extension packages
         id: ext-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             packages/desktop/extension-packages/node_modules
@@ -142,67 +154,19 @@ jobs:
         run: node scripts/stage-extension-packages.mjs --check
       - name: Check skills against staged extensions
         run: node scripts/check-skills.mjs
-      - run: npm run test:sdk
-
-  desktop:
-    name: Desktop and workspace tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
-    env:
-      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
-      NODE_OPTIONS: --max-old-space-size=8192
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
-      - run: npm ci
-      - run: npm run prepare:test
-      # Backend is covered by the parallel unit/sdk jobs; production build runs in the parallel build job.
-      - name: Preload real-load (required)
-        run: npm run test:preload
+      - name: Backend SDK tests
+        run: npm run test:sdk
       - run: npm test -w @drone/shared
-      - run: npm test -w @drone/desktop -- --exclude src/preload/preload-load.test.ts
       - run: npm test -w @drone/compute
       - run: npm test -w @gyoungwe/drone-harness
+      - run: npm test -w @gyoungwe/drone-contracts
       - run: npm run test:upgrade
-
-  build:
-    name: Desktop build (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
-    env:
-      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
-      NODE_OPTIONS: --max-old-space-size=8192
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
-      - run: npm ci
-      - run: npm run prepare:test
-      # The installer ships pi-packages/node_modules; verify the mapping, pins and that the adapter loads.
-      - run: npm run stage:pi-packages
-      - run: npm run check:pi-packages
-      - run: npm run build
+      - name: Preload real-load (required)
+        if: needs.changes.outputs.desktop == 'true'
+        run: npm run test:preload
+      - name: Desktop unit tests
+        if: needs.changes.outputs.desktop == 'true'
+        run: npm test -w @drone/desktop -- --exclude src/preload/preload-load.test.ts
 
   zero-domain:
     name: Zero-domain host
@@ -243,7 +207,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, static, unit, sdk, desktop, build, zero-domain]
+    needs: [changes, static, sdk-workspace, zero-domain]
     runs-on: ubuntu-latest
     steps:
       - name: Check required job results
