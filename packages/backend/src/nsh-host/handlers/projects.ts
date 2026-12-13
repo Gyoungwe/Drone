@@ -27,33 +27,37 @@ import { publicPath, resolveCanonicalPath, workspacePath } from "./workspace";
 const VALID_ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 function expandTilde(rawPath: string): string {
+	if (typeof rawPath !== "string") throw new NshHostError("INVALID_PATH", "Invalid workspace path");
 	const t = rawPath.trim();
 	if (t === "~") return homedir();
 	return t.startsWith("~/") || t.startsWith("~\\") ? join(homedir(), t.slice(2)) : t;
 }
 
-function setProjectTrust(ctx: NshHostContext, cwd: string, decision: boolean): void {
+function readDirectTrust(ctx: NshHostContext, cwd: string): boolean | null {
 	const store = ctx.backend.projectTrust?.store;
-	if (!store) return;
-	if (typeof store.set === "function") store.set(cwd, decision);
-	else if (typeof store.setMany === "function") store.setMany([{ path: cwd, decision }]);
+	const entry = typeof store?.getEntry === "function" ? store.getEntry(cwd) : null;
+	if (entry) return canonical(entry.path) === canonical(cwd) ? entry.decision : null;
+	return typeof store?.get === "function" ? store.get(cwd) : null;
+}
+
+function setProjectTrust(ctx: NshHostContext, cwd: string, decision: boolean | null): void {
+	const store = ctx.backend.projectTrust?.store;
+	if (typeof store?.set === "function") store.set(cwd, decision);
+	else if (typeof store?.setMany === "function") store.setMany([{ path: cwd, decision }]);
 }
 
 function normalizeItemId(rawId: unknown, index: number, seen: Set<string>): string {
-	const idStr = typeof rawId === "string" ? rawId : "";
-	const base = VALID_ITEM_ID.test(idStr)
-		? idStr
-		: idStr
+	const s = typeof rawId === "string" ? rawId : "";
+	const base = VALID_ITEM_ID.test(s)
+		? s
+		: s
 				.replaceAll(/[^A-Za-z0-9_-]+/g, "-")
 				.replaceAll(/^-+|-+$/g, "")
 				.slice(0, 64) || `goal-${index + 1}`;
-	let candidate = base;
-	for (let suffix = 2; seen.has(candidate); suffix += 1) {
-		const tail = `-${suffix}`;
-		candidate = `${base.slice(0, 64 - tail.length)}${tail}`;
-	}
-	seen.add(candidate);
-	return candidate;
+	let id = base;
+	for (let n = 2; seen.has(id); n += 1) id = `${base.slice(0, 63 - String(n).length)}-${n}`;
+	seen.add(id);
+	return id;
 }
 
 function sanitizeGoals(goals: readonly ProjectGoal[]): ProjectGoal[] {
@@ -122,10 +126,9 @@ function applyProjectTrust(
 	input: Partial<ProjectSpace>,
 	isMigrating: boolean,
 	existingCwd?: string,
-): void {
+): boolean {
 	const pt = ctx.backend.projectTrust;
-	const prev = isMigrating && existingCwd ? pt?.read(existingCwd) : undefined;
-	const target = pt?.read(cwd);
+	const [prev, target] = [isMigrating && existingCwd ? pt?.read(existingCwd) : undefined, pt?.read(cwd)];
 	// Never override an explicit target deny or escalate implicit (no-.pi) trust onto protected resources.
 	const decision =
 		typeof input.trusted === "boolean"
@@ -136,9 +139,9 @@ function applyProjectTrust(
 	const effective = typeof decision === "boolean" ? decision : trusted(cwd);
 	if (input.background !== undefined && !effective)
 		throw new NshHostError("UNTRUSTED", "Project is not trusted");
-	if (typeof decision === "boolean") setProjectTrust(ctx, cwd, decision);
-	if (input.background !== undefined && !trusted(cwd))
-		throw new NshHostError("UNTRUSTED", "Project is not trusted");
+	if (typeof decision !== "boolean") return false;
+	setProjectTrust(ctx, cwd, decision);
+	return true;
 }
 
 async function assertNoBusySessions(ctx: NshHostContext, fromCwd: string): Promise<void> {
@@ -150,26 +153,43 @@ async function assertNoBusySessions(ctx: NshHostContext, fromCwd: string): Promi
 	);
 	if (!sessions || busyIds.size === 0) return;
 	const fromKey = canonical(fromCwd);
-	const metas = await sessions.listAllSessions();
-	if (metas.some((m) => m.cwd && canonical(m.cwd) === fromKey && busyIds.has(m.sessionId)))
+	if (
+		(await sessions.listAllSessions()).some(
+			(m) => m.cwd && canonical(m.cwd) === fromKey && busyIds.has(m.sessionId),
+		)
+	)
 		throw new NshHostError("SESSION_BUSY", "Cannot migrate project while a session is active");
 }
 
-async function migrateSessionsToCwd(ctx: NshHostContext, fromCwd: string, toCwd: string): Promise<void> {
+type MovedSession = { sessionId: string; sessionFile: string };
+
+async function rollbackSessions(ctx: NshHostContext, moved: readonly MovedSession[], fromCwd: string) {
+	const move = ctx.backend.sessions?.moveSessionToProject;
+	if (typeof move !== "function") return;
+	for (const { sessionId, sessionFile } of [...moved].reverse())
+		await move(sessionId, sessionFile, fromCwd).catch(() => undefined);
+}
+
+async function migrateSessionsToCwd(
+	ctx: NshHostContext,
+	fromCwd: string,
+	toCwd: string,
+): Promise<MovedSession[]> {
 	const sessions = ctx.backend.sessions;
-	const fromKey = canonical(fromCwd);
-	const toKey = canonical(toCwd);
-	if (
-		!sessions ||
-		typeof sessions.moveSessionToProject !== "function" ||
-		!fromKey ||
-		!toKey ||
-		fromKey === toKey
-	)
-		return;
-	for (const meta of await sessions.listAllSessions()) {
-		if (!meta.sessionFile || !meta.cwd || canonical(meta.cwd) !== fromKey) continue;
-		await sessions.moveSessionToProject(meta.sessionId, meta.sessionFile, toCwd);
+	const [fromKey, toKey] = [canonical(fromCwd), canonical(toCwd)];
+	if (typeof sessions?.moveSessionToProject !== "function" || !fromKey || !toKey || fromKey === toKey)
+		return [];
+	const moved: MovedSession[] = [];
+	try {
+		for (const m of await sessions.listAllSessions()) {
+			if (!m.sessionFile || !m.cwd || canonical(m.cwd) !== fromKey) continue;
+			const res = await sessions.moveSessionToProject(m.sessionId, m.sessionFile, toCwd);
+			moved.push({ sessionId: m.sessionId, sessionFile: res?.sessionFile ?? m.sessionFile });
+		}
+		return moved;
+	} catch (error) {
+		await rollbackSessions(ctx, moved, fromCwd);
+		throw error;
 	}
 }
 
@@ -225,18 +245,18 @@ function projectSources(ctx: NshHostContext) {
 
 function checkProtectedRoot(root: string) {
 	const home = realpathSync.native(homedir());
-	if (protectedRootReason(root, home, dailyWorkspaceDir(home)))
+	if (protectedRootReason(root, home, canonical(dailyWorkspaceDir(home))))
 		throw new NshHostError("INVALID_PATH", "Protected project root");
 }
 
 function assertNoDuplicate(projects: readonly ProjectSpace[], cwd: string, existingId?: string): void {
 	const key = canonical(cwd);
 	const dup = projects.find((p) => (p.cwd === cwd || canonical(p.cwd) === key) && p.id !== existingId);
-	if (!dup) return;
-	const msg = dup.archived
-		? "Project is archived; restore it from archived projects"
-		: "Project already registered";
-	throw new NshHostError("CONFLICT", msg);
+	if (dup)
+		throw new NshHostError(
+			"CONFLICT",
+			dup.archived ? "Project is archived; restore it from archived projects" : "Project already registered",
+		);
 }
 
 async function checkFolder(ctx: NshHostContext, path: string, recursive = true) {
@@ -292,33 +312,43 @@ async function persistProject(
 		isMigrating && existing && trusted(existing.cwd)
 			? await space.get(existing.cwd).catch(() => ({}) as ProjectMeta)
 			: {};
-	applyProjectTrust(ctx, cwd, trusted, input, isMigrating, existing?.cwd);
-	const hadRoster = current.some((p) => canonical(p.cwd) === canonical(cwd));
-	await roster.add(cwd);
-	let syncedGoals = false;
+	const [prevDirectTrust, hadRoster] = [
+		readDirectTrust(ctx, cwd),
+		current.some((p) => canonical(p.cwd) === canonical(cwd)),
+	];
+	let [trustChanged, addedRoster, movedSessions]: [boolean, boolean, MovedSession[]] = [false, false, []];
+	let row: ProjectSpace;
 	try {
+		trustChanged = applyProjectTrust(ctx, cwd, trusted, input, isMigrating, existing?.cwd);
+		if (input.background !== undefined && !trusted(cwd))
+			throw new NshHostError("UNTRUSTED", "Project is not trusted");
+		await roster.add(cwd);
+		addedRoster = !hadRoster;
+		if (isMigrating && existing) movedSessions = await migrateSessionsToCwd(ctx, existing.cwd, cwd);
+		let syncedGoals = false;
 		if (trusted(cwd)) {
 			const targetSpace = await space.get(cwd).catch(() => ({}) as ProjectMeta);
 			const patch = buildSpacePatch(isMigrating, input, existing, prevSpace, targetSpace);
 			if (Object.keys(patch).length > 0) await space.set(cwd, patch);
 			syncedGoals = patch.items !== undefined || targetSpace.items !== undefined;
 		}
-		if (isMigrating && existing) await migrateSessionsToCwd(ctx, existing.cwd, cwd);
+		const nextGoals = input.goals !== undefined ? sanitizeGoals(input.goals) : existing?.goals;
+		row = {
+			name,
+			cwd,
+			id: existing?.id ?? randomUUID(),
+			goals: trusted(cwd) && syncedGoals ? undefined : nextGoals,
+			archived: input.archived ?? existing?.archived,
+			trusted: trusted(cwd),
+			sessionCount: existing?.sessionCount ?? 0,
+		};
+		await metadata.update((rows) => [...rows.filter((r) => r.id !== row.id), row]);
 	} catch (error) {
-		if (isMigrating && !hadRoster) await roster.remove(cwd).catch(() => undefined);
+		if (movedSessions.length > 0 && existing) await rollbackSessions(ctx, movedSessions, existing.cwd);
+		if (addedRoster) await roster.remove(cwd).catch(() => undefined);
+		if (trustChanged) setProjectTrust(ctx, cwd, prevDirectTrust);
 		throw error;
 	}
-	const nextGoals = input.goals !== undefined ? sanitizeGoals(input.goals) : existing?.goals;
-	const row: ProjectSpace = {
-		name,
-		cwd,
-		id: existing?.id ?? randomUUID(),
-		goals: trusted(cwd) && syncedGoals ? undefined : nextGoals,
-		archived: input.archived ?? existing?.archived,
-		trusted: trusted(cwd),
-		sessionCount: existing?.sessionCount ?? 0,
-	};
-	await metadata.update((rows) => [...rows.filter((r) => r.id !== row.id), row]);
 	if (isMigrating && existing) await roster.remove(existing.cwd);
 	if (isMigrating || input.archived === false || picked) ctx.workspaceRoots.add(cwd);
 	const saved = (await list()).find((p) => p.id === row.id);
@@ -338,15 +368,20 @@ export function createProjectOps(ctx: NshHostContext, choose = pick): Record<str
 	const findForUpdate = async (id: unknown) => {
 		const [listed, savedRows] = await Promise.all([sources.list(), sources.metadata.read()]);
 		const savedRow = savedRows.find((r) => r.id === id);
-		const row = listed.find((p) => p.id === id) ?? savedRow;
-		if (!row) throw new NshHostError("NOT_FOUND", "Unknown project");
-		return { existing: row, savedRow };
+		const existing = listed.find((p) => p.id === id) ?? savedRow;
+		if (!existing) throw new NshHostError("NOT_FOUND", "Unknown project");
+		return { existing, savedRow };
 	};
 	const save = async (raw: unknown, existing?: ProjectSpace, savedRow?: ProjectSpace) => {
 		const { saved, clearSelected } = await persistProject(ctx, sources, raw, selected, existing, savedRow);
 		if (clearSelected) selected = undefined;
 		return saved;
 	};
+	const update = (id: unknown, patch: unknown) =>
+		serialize(async () => {
+			const f = await findForUpdate(id);
+			return save(patch, f.existing, f.savedRow);
+		});
 	return {
 		"workspace.pickProjectFolder": async () => {
 			const path = await choose(true, ctx.defaultCwd, true);
@@ -357,15 +392,9 @@ export function createProjectOps(ctx: NshHostContext, choose = pick): Record<str
 		"workspace.pickLiterature": (folder) => windowsPicker(folder === true, true),
 		"ops.listProjects": sources.list,
 		"ops.createProject": (raw) => serialize(() => save(raw)),
-		"ops.updateProject": (id, patch) =>
-			serialize(async () => {
-				const f = await findForUpdate(id);
-				return save(patch, f.existing, f.savedRow);
-			}),
-		"ops.archiveProject": (id) =>
-			serialize(async () => {
-				const f = await findForUpdate(id);
-				await save({ archived: true }, f.existing, f.savedRow);
-			}),
+		"ops.updateProject": update,
+		"ops.archiveProject": async (id) => {
+			await update(id, { archived: true });
+		},
 	};
 }
