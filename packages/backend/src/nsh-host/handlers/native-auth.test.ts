@@ -133,12 +133,28 @@ it("validates authorization URLs and rejects unsafe schemes or control character
 	expect(validateAuthorizationUrl("http://127.0.0.1:4317/callback")).toBe("http://127.0.0.1:4317/callback");
 	for (const bad of [
 		"http://evil.example/oauth",
+		"http://localhost.evil.example/oauth",
 		"file:///etc/passwd",
 		"javascript:alert(1)",
+		"ms-msdt:/id%20PCWDiagnostic",
 		"https://accounts.google.com/\r\ncalc.exe",
 		"https://accounts.google.com/\tfoo",
+		"https://accounts.google.com/\0foo",
+		"https://accounts.google.com/\x1b[31m",
+		"https://accounts.google.com/\x7f",
+		"https://accounts.google.com/\u2028foo",
 		"https://user:pass@accounts.google.com/o/oauth2/auth",
+		"https://user@accounts.google.com/o/oauth2/auth",
+		"https://:pass@accounts.google.com/o/oauth2/auth",
+		`https://accounts.google.com/o/oauth2/auth?p=${"a".repeat(16_400)}`,
 	]) {
-		expect(() => validateAuthorizationUrl(bad)).toThrow();
+		let caught: unknown;
+		try {
+			validateAuthorizationUrl(bad);
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught).toBeInstanceOf(Error);
+		expect((caught as Error).message).toBe("Invalid authorization URL");
 	}
 });

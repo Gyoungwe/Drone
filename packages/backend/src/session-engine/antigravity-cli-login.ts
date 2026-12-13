@@ -133,11 +133,15 @@ export function validateAntigravityCallbackInput(raw: string): string | null {
 	const trimmed = raw.trim();
 	if (!trimmed || trimmed.length > MAX_URL_LEN) return null;
 	for (const ch of trimmed) {
-		if (ch <= " ") return null;
+		const code = ch.charCodeAt(0);
+		if (code <= 0x20 || code === 0x7f) return null;
 	}
 	if (!URL.canParse(trimmed)) return trimmed;
 	const parsed = new URL(trimmed);
-	return `${parsed.origin}${parsed.pathname}` === OAUTH_CALLBACK_URL && parsed.searchParams.get("code")
+	return `${parsed.origin}${parsed.pathname}` === OAUTH_CALLBACK_URL &&
+		!parsed.username &&
+		!parsed.password &&
+		parsed.searchParams.get("code")
 		? trimmed
 		: null;
 }
@@ -243,13 +247,34 @@ function attachLoginOutputReader(
 	return { getOutput: () => output };
 }
 
-function buildLoginSpawnSpec(agyBin: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv) {
+const WIN_CMD_META_RE = /[&|<>^%!;"'`]/;
+const DEFAULT_WIN_COMSPEC = "C:\\Windows\\System32\\cmd.exe";
+
+function hasAsciiControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function resolveSafeComSpec(env: NodeJS.ProcessEnv): string {
+	const raw = env.ComSpec?.trim();
+	if (!raw || hasAsciiControlChar(raw) || WIN_CMD_META_RE.test(raw)) return DEFAULT_WIN_COMSPEC;
+	if (!/^[a-z]:\\.+\\cmd\.exe$/i.test(raw)) return DEFAULT_WIN_COMSPEC;
+	return raw;
+}
+
+export function buildLoginSpawnSpec(agyBin: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv) {
+	if (!agyBin || hasAsciiControlChar(agyBin)) {
+		throw new Error("Unsafe Windows command wrapper path");
+	}
 	const isWinCmd = platform === "win32" && /\.(?:cmd|bat)$/iu.test(agyBin);
-	if (isWinCmd && (agyBin.includes("\0") || /[&|<>^%\r\n"]/.test(agyBin))) {
+	if (isWinCmd && WIN_CMD_META_RE.test(agyBin)) {
 		throw new Error("Unsafe Windows command wrapper path");
 	}
 	return {
-		cmd: isWinCmd ? env.ComSpec?.trim() || "C:\\Windows\\System32\\cmd.exe" : agyBin,
+		cmd: isWinCmd ? resolveSafeComSpec(env) : agyBin,
 		args: isWinCmd ? ["/d", "/s", "/c", `"${agyBin}" login --no-browser`] : ["login", "--no-browser"],
 		options: {
 			env,

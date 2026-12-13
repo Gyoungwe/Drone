@@ -113,6 +113,12 @@ it("detects PNG, JPEG, WebP, and GIF magic bytes accurately", () => {
 	expect(detectImageMime(WEBP_BYTES)).toBe("image/webp");
 	expect(detectImageMime(GIF_BYTES)).toBe("image/gif");
 	expect(detectImageMime(Buffer.from("plain text file"))).toBeNull();
+	// Truncated / malformed headers must be rejected
+	expect(detectImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+	expect(detectImageMime(Buffer.from([0xff, 0xd8, 0xff]))).toBeNull();
+	expect(detectImageMime(Buffer.from([0xff, 0xd8, 0xff, 0x00]))).toBeNull();
+	expect(detectImageMime(Buffer.from("GIF8"))).toBeNull();
+	expect(detectImageMime(Buffer.from("RIFF1234"))).toBeNull();
 });
 
 it("picks PNG/JPEG/WebP attachments with kind='image' and forwards real ImageInput[] to sessions.prompt", async () => {
@@ -289,6 +295,31 @@ it("rejects spoofed image extension, symlinked image, ancestor junction/symlink,
 	await expect(loadValidatedImageAttachments(ctx, ninePaths)).rejects.toMatchObject({
 		code: "INVALID_ARGS",
 	});
+});
+
+it("blocks Windows device paths, NT GLOBALROOT/Volume, UNC shares, WINDIR, DOS devices, and macOS Keychains", () => {
+	for (const blockedWinPath of [
+		"\\\\.\\PhysicalDrive0",
+		"\\\\.\\pipe\\secret",
+		"\\\\.\\C:\\Windows\\win.ini",
+		"//./C:/Windows/win.ini",
+		"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\Windows\\win.ini",
+		"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\Windows\\win.ini",
+		"\\\\evil-server\\share\\plot.png",
+		"//evil-server/share/plot.png",
+		"\\\\?\\UNC\\evil-server\\share\\plot.png",
+		"C:\\Users\\Alice\\Desktop\\NUL.png",
+		"C:\\Users\\Alice\\Desktop\\CON",
+		"C:\\Users\\Alice\\Desktop\\COM1.jpg",
+		"D:\\WinDir\\System32\\cmd.exe",
+	]) {
+		expect(() =>
+			assertAllowedAttachmentLocation(blockedWinPath, "win32", { WINDIR: "D:\\WinDir\\" }),
+		).toThrow();
+	}
+	expect(() =>
+		assertAllowedAttachmentLocation("/Users/alice/Library/Keychains/login.keychain-db", "darwin", {}),
+	).toThrow();
 });
 
 it("keeps non-image files out of ImageInput[] and appends their path to prompt text", async () => {

@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	buildDroneAgyEnv,
+	buildLoginSpawnSpec,
 	clearDroneAgyLogin,
 	DRONE_AGY_CLI_LOGIN_MARKER,
 	droneAntigravityDirs,
@@ -68,13 +69,21 @@ describe("antigravity-cli-login validators", () => {
 			validateAntigravityCallbackInput("https://antigravity.google/oauth-callback?code=4/0A-url-code"),
 		).toBe("https://antigravity.google/oauth-callback?code=4/0A-url-code");
 		expect(validateAntigravityCallbackInput("https://evil.example/callback?code=123")).toBeNull();
+		expect(
+			validateAntigravityCallbackInput("https://user:pass@antigravity.google/oauth-callback?code=123"),
+		).toBeNull();
+		expect(validateAntigravityCallbackInput("4/0A-bad\x7fcode")).toBeNull();
 		expect(validateAntigravityCallbackInput("   ")).toBeNull();
 	});
 
-	it("maps known onboarding and OAuth error outputs to clear Chinese diagnostics", () => {
+	it("maps known onboarding and OAuth error outputs to clear Chinese diagnostics without leaking secrets", () => {
 		expect(formatAntigravityCliLoginError("Onboarding failed: ineligible")).toContain("Onboarding");
 		expect(formatAntigravityCliLoginError("SUBSCRIPTION_REQUIRED")).toContain("订阅");
 		expect(formatAntigravityCliLoginError("invalid_grant")).toContain("授权码");
+		const leakyOutput = "error: invalid_grant ya29.SECRET_ACCESS_TOKEN code=4/0A_SECRET_CODE";
+		const formatted = formatAntigravityCliLoginError(leakyOutput);
+		expect(formatted).not.toContain("SECRET_ACCESS_TOKEN");
+		expect(formatted).not.toContain("4/0A_SECRET_CODE");
 	});
 });
 
@@ -254,13 +263,37 @@ it("wraps Windows .cmd wrappers via cmd.exe /d /s /c and rejects metacharacters"
 	expect(args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
 	expect(args[3]).toContain("agy.cmd");
 
-	await expect(
-		runAntigravityCliLogin({
-			agyBin: "C:\\Users\\demo\\a&calc.cmd",
-			agentDir,
-			platform: "win32",
-			spawnFn: spawnFn as never,
-			interaction: { prompt: async () => "4/0A-win-code" },
-		}),
-	).rejects.toThrow("Unsafe Windows command wrapper path");
+	for (const unsafeBin of [
+		"C:\\Users\\demo\\a&calc.cmd",
+		"C:\\Users\\demo\\a|calc.cmd",
+		"C:\\Users\\demo\\a<in.cmd",
+		"C:\\Users\\demo\\a>out.cmd",
+		"C:\\Users\\demo\\a^b.cmd",
+		"C:\\Users\\demo\\%COMSPEC%.cmd",
+		"C:\\Users\\demo\\!PATH!.cmd",
+		"C:\\Users\\demo\\a;b.cmd",
+		'C:\\Users\\demo\\a"b.cmd',
+		"C:\\Users\\demo\\a'b.cmd",
+		"C:\\Users\\demo\\a`b.cmd",
+		"C:\\Users\\demo\\a\rb.cmd",
+		"C:\\Users\\demo\\a\nb.cmd",
+		"C:\\Users\\demo\\a\0b.cmd",
+		"C:\\Users\\demo\\a\x7fb.cmd",
+	]) {
+		expect(() => buildLoginSpawnSpec(unsafeBin, "win32", {})).toThrow("Unsafe Windows command wrapper path");
+	}
+
+	// Legitimate Windows paths with spaces and parentheses remain allowed; untrusted ComSpec falls back
+	const safeSpec = buildLoginSpawnSpec("C:\\Program Files (x86)\\Antigravity\\agy.cmd", "win32", {
+		ComSpec: "C:\\evil\\pwn.exe",
+	});
+	expect(safeSpec.cmd).toBe("C:\\Windows\\System32\\cmd.exe");
+	expect(safeSpec.args).toEqual([
+		"/d",
+		"/s",
+		"/c",
+		'"C:\\Program Files (x86)\\Antigravity\\agy.cmd" login --no-browser',
+	]);
+	expect(safeSpec.options.windowsHide).toBe(true);
+	expect(safeSpec.options.windowsVerbatimArguments).toBe(true);
 });
