@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
 import { REPO_ROOT } from "./lib/script-utils.mjs";
 
@@ -25,13 +26,12 @@ const EXTERNAL_ROOT_PACKAGES = [
 	"ssh2",
 ];
 
-const ESBUILD_EXTERNALS = [
-	"@earendil-works/*",
-	"pdfjs-dist",
-	"pdfjs-dist/*",
-	"ssh2",
-	"cpu-features",
-	"electron",
+const ROLLDOWN_EXTERNALS = [
+	/^@earendil-works(?:\/|$)/,
+	/^pdfjs-dist(?:\/|$)/,
+	/^ssh2(?:\/|$)/,
+	/^cpu-features(?:\/|$)/,
+	/^electron(?:\/|$)/,
 ];
 
 const SKIP_COPY_NAMES = new Set([".bin", ".DS_Store", ".cache", ".github", ".vscode"]);
@@ -226,32 +226,50 @@ function runBundledSelfCheck(outDir, entryOutPath, entrySha256) {
 	return selfCheck;
 }
 
+async function loadRolldown(repoRoot) {
+	const rootReq = createRequire(join(repoRoot, "package.json"));
+	let resolved;
+	try {
+		resolved = rootReq.resolve("rolldown");
+	} catch {
+		const vitePkgPath = rootReq.resolve("vite/package.json");
+		resolved = createRequire(vitePkgPath).resolve("rolldown");
+	}
+	const mod = await import(pathToFileURL(resolved).href);
+	if (typeof mod.rolldown !== "function") {
+		throw new Error(`Resolved rolldown module at ${resolved} does not export rolldown()`);
+	}
+	return mod.rolldown;
+}
+
 export async function buildNshHostBundle(options = {}) {
 	const repoRoot = resolve(options.repoRoot ?? REPO_ROOT);
 	const outDir = resolve(options.out || join(repoRoot, ".local/nsh-stage/host"));
 	rmSync(outDir, { recursive: true, force: true });
 	mkdirSync(outDir, { recursive: true });
 
-	const req = createRequire(join(repoRoot, "package.json"));
-	const esbuild = req("esbuild");
+	const rolldown = await loadRolldown(repoRoot);
 	const entryOutPath = join(outDir, "nsh-host.mjs");
-	await esbuild.build({
-		entryPoints: [join(repoRoot, "packages/backend/src/nsh-host/cli.ts")],
-		outfile: entryOutPath,
-		bundle: true,
-		format: "esm",
+	const bundle = await rolldown({
+		input: join(repoRoot, "packages/backend/src/nsh-host/cli.ts"),
 		platform: "node",
-		target: "node22",
-		sourcemap: false,
-		external: ESBUILD_EXTERNALS,
-		banner: {
-			js: [
+		external: ROLLDOWN_EXTERNALS,
+		logLevel: "silent",
+	});
+	try {
+		await bundle.write({
+			file: entryOutPath,
+			format: "esm",
+			codeSplitting: false,
+			sourcemap: false,
+			banner: [
 				'import { createRequire as __droneCreateRequire } from "node:module";',
 				"const require = __droneCreateRequire(import.meta.url);",
 			].join("\n"),
-		},
-		logLevel: "silent",
-	});
+		});
+	} finally {
+		await bundle.close();
+	}
 
 	const runtimePackages = collectRuntimePackages(repoRoot);
 	const outNodeModules = join(outDir, "node_modules");
