@@ -126,11 +126,11 @@ function findAppBundle(rootDir) {
 	return null;
 }
 
-function buildMacDmg(tmpWork, appOutPath, outDir, runExec) {
+function buildMacDmg(tmpWork, appOutPath, outDir, runExec, makeSymlink) {
 	const dmgStage = join(tmpWork, "dmg-stage");
 	mkdirSync(dmgStage, { recursive: true });
 	cpSync(appOutPath, join(dmgStage, "Drone.app"), { recursive: true });
-	symlinkSync("/Applications", join(dmgStage, "Applications"));
+	makeSymlink("/Applications", join(dmgStage, "Applications"));
 
 	const dmgPath = join(outDir, "drone-mac-arm64.dmg");
 	rmSync(dmgPath, { force: true });
@@ -164,6 +164,7 @@ export function validateCommonNshPackageOptions(options) {
 
 export function packageNshMacos(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
+	const makeSymlink = deps.symlinkSync ?? symlinkSync;
 	const { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
@@ -217,7 +218,7 @@ export function packageNshMacos(options, deps = {}) {
 
 		const dmg = options.skipDmg
 			? { dmgPath: null, dmgSha256: null }
-			: buildMacDmg(tmpWork, appOutPath, outDir, runExec);
+			: buildMacDmg(tmpWork, appOutPath, outDir, runExec, makeSymlink);
 		return { appPath: appOutPath, dmgPath: dmg.dmgPath, dmgSha256: dmg.dmgSha256, entrySha256, version };
 	} finally {
 		rmSync(tmpWork, { recursive: true, force: true });

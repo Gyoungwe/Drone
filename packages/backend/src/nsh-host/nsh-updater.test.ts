@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -181,4 +182,59 @@ it("queries latest release and requires SHA256SUMS entry for update", async () =
 	});
 	expect(upToDate.updateAvailable).toBe(false);
 	expect(upToDate.expectedSha256).toBeNull();
+});
+
+it("blocks HTTP downgrade redirects, cancels leaked bodies, enforces timeout, and rejects FIFO/NUL", async () => {
+	let cancelled = 0;
+	const makeTrackedResponse = (status: number, headers?: Record<string, string>) => {
+		const stream = new ReadableStream({
+			pull(controller) {
+				controller.enqueue(new Uint8Array(1024));
+			},
+			cancel() {
+				cancelled += 1;
+			},
+		});
+		return new Response(stream, { status, headers });
+	};
+
+	await expect(
+		fetchAllowlistedText("https://github.com/Gyoungwe/Drone/releases/download/v0.40.0/SHA256SUMS", {
+			fetchImpl: async () =>
+				makeTrackedResponse(302, { location: "http://objects.githubusercontent.com/downgrade" }),
+		}),
+	).rejects.toThrow("HTTPS");
+	expect(cancelled).toBe(1);
+
+	await expect(
+		fetchAllowlistedText("https://api.github.com/repos/Gyoungwe/Drone/releases/latest", {
+			fetchImpl: async () => makeTrackedResponse(500),
+		}),
+	).rejects.toThrow("HTTP 500");
+	expect(cancelled).toBe(2);
+
+	await expect(
+		fetchAllowlistedText("https://api.github.com/repos/Gyoungwe/Drone/releases/latest", {
+			timeoutMs: 15,
+			fetchImpl: (_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+				}),
+		}),
+	).rejects.toThrow("aborted");
+
+	expect(() => parseSha256Sums(`${"a".repeat(64)}  drone\0evil.dmg`)).toThrow("Unsafe asset name");
+
+	if (process.platform !== "win32") {
+		const dir = await mkdtemp(join(tmpdir(), "drone-updater-fifo-"));
+		try {
+			const fifoPath = join(dir, "pipe.dmg");
+			execFileSync("mkfifo", [fifoPath], { stdio: "pipe" });
+			await expect(
+				verifyArtifactSha256(fifoPath, "pipe.dmg", `${"a".repeat(64)}  pipe.dmg\n`),
+			).rejects.toThrow("non-symlink regular file");
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	}
 });

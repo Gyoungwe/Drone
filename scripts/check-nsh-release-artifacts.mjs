@@ -12,7 +12,7 @@ import {
 	rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -76,17 +76,22 @@ export function verifySha256Sums(distDir) {
 }
 
 export function verifyHostDirIntegrity(hostDir) {
+	if (!existsSync(hostDir)) throw new Error(`Missing host directory: ${hostDir}`);
+	const dirStat = lstatSync(hostDir);
+	if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+		throw new Error(`Host directory must be a non-symlink directory: ${hostDir}`);
+	}
 	const manifestPath = join(hostDir, "host-manifest.json");
 	assertRegularFile(manifestPath, "host-manifest.json");
 	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 	if (
 		manifest?.schemaVersion !== 1 ||
-		typeof manifest.entry !== "string" ||
-		!SAFE_NAME_RE.test(manifest.entry) ||
+		manifest.entry !== "nsh-host.mjs" ||
 		typeof manifest.entrySha256 !== "string" ||
 		!SHA256_RE.test(manifest.entrySha256) ||
 		!manifest.agents ||
-		typeof manifest.agents !== "object"
+		typeof manifest.agents !== "object" ||
+		Array.isArray(manifest.agents)
 	) {
 		throw new Error(`Invalid host-manifest.json schema at ${manifestPath}`);
 	}
@@ -141,50 +146,84 @@ function findFileRecursive(rootDir, targetLowerName) {
 	return null;
 }
 
-export function assertSafeZipArchive(zipPath) {
-	const buf = readFileSync(zipPath);
-	let eocdOffset = -1;
+function findZipEocdOffset(buf, zipPath) {
 	const minOffset = Math.max(0, buf.length - 65557);
 	for (let i = buf.length - 22; i >= minOffset; i -= 1) {
-		if (buf.readUInt32LE(i) === 0x06054b50) {
-			eocdOffset = i;
-			break;
+		if (buf.readUInt32LE(i) === 0x06054b50 && buf.readUInt16LE(i + 20) === buf.length - (i + 22)) {
+			return i;
 		}
 	}
-	if (eocdOffset < 0) throw new Error(`Invalid zip archive (missing EOCD): ${zipPath}`);
+	throw new Error(`Invalid zip archive (missing EOCD): ${zipPath}`);
+}
+
+function assertSafeZipEntry(buf, offset, cdOffset, zipPath) {
+	if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) {
+		throw new Error(`Corrupt zip central directory in ${zipPath}`);
+	}
+	const nameLen = buf.readUInt16LE(offset + 28);
+	const extraLen = buf.readUInt16LE(offset + 30);
+	const commentLen = buf.readUInt16LE(offset + 32);
+	const entrySize = 46 + nameLen + extraLen + commentLen;
+	if (offset + entrySize > buf.length) {
+		throw new Error(`Truncated zip central directory entry in ${zipPath}`);
+	}
+	const externalAttr = buf.readUInt32LE(offset + 38);
+	const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+	const unixMode = (externalAttr >>> 16) & 0o170000;
+	if (unixMode === 0o120000) {
+		throw new Error(`Refusing symlink entry in zip archive: "${name}"`);
+	}
+	if (unixMode !== 0 && unixMode !== 0o100000 && unixMode !== 0o040000) {
+		throw new Error(`Refusing special file entry in zip archive: "${name}"`);
+	}
+	const normalized = name.replace(/\\/g, "/");
+	if (
+		normalized.includes("\0") ||
+		normalized.startsWith("/") ||
+		/^[A-Za-z]:/.test(normalized) ||
+		normalized.split("/").includes("..")
+	) {
+		throw new Error(`Unsafe zip entry path traversal detected: "${name}"`);
+	}
+	const localOffset = buf.readUInt32LE(offset + 42);
+	if (localOffset + 30 > cdOffset || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+		throw new Error(`Corrupt zip local file header for "${name}" in ${zipPath}`);
+	}
+	const localNameLen = buf.readUInt16LE(localOffset + 26);
+	if (localOffset + 30 + localNameLen > cdOffset) {
+		throw new Error(`Truncated zip local file header for "${name}" in ${zipPath}`);
+	}
+	const localName = buf.subarray(localOffset + 30, localOffset + 30 + localNameLen).toString("utf8");
+	if (localName !== name) {
+		throw new Error(`Zip local/central filename mismatch: "${localName}" !== "${name}"`);
+	}
+	return entrySize;
+}
+
+export function assertSafeZipArchive(zipPath) {
+	const buf = readFileSync(zipPath);
+	const eocdOffset = findZipEocdOffset(buf, zipPath);
+	const diskNum = buf.readUInt16LE(eocdOffset + 4);
+	const cdDisk = buf.readUInt16LE(eocdOffset + 6);
+	const diskEntries = buf.readUInt16LE(eocdOffset + 8);
 	const entryCount = buf.readUInt16LE(eocdOffset + 10);
+	const cdSize = buf.readUInt32LE(eocdOffset + 12);
 	const cdOffset = buf.readUInt32LE(eocdOffset + 16);
-	if (entryCount === 0xffff || cdOffset === 0xffffffff) {
+	if (entryCount === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) {
 		throw new Error(`ZIP64 archive requires explicit ZIP64 validation: ${zipPath}`);
+	}
+	if (diskNum !== 0 || cdDisk !== 0 || diskEntries !== entryCount || entryCount === 0) {
+		throw new Error(`Unsupported or empty zip archive structure: ${zipPath}`);
+	}
+	if (cdOffset + cdSize > eocdOffset) {
+		throw new Error(`Corrupt zip central directory bounds in ${zipPath}`);
 	}
 	let offset = cdOffset;
 	for (let i = 0; i < entryCount; i += 1) {
-		if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) {
-			throw new Error(`Corrupt zip central directory in ${zipPath}`);
-		}
-		const hostOs = buf.readUInt16LE(offset + 4) >>> 8;
-		const nameLen = buf.readUInt16LE(offset + 28);
-		const extraLen = buf.readUInt16LE(offset + 30);
-		const commentLen = buf.readUInt16LE(offset + 32);
-		if (offset + 46 + nameLen + extraLen + commentLen > buf.length) {
-			throw new Error(`Truncated zip central directory entry in ${zipPath}`);
-		}
-		const externalAttr = buf.readUInt32LE(offset + 38);
-		const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
-		const unixMode = (externalAttr >>> 16) & 0o170000;
-		if (hostOs === 3 && unixMode === 0o120000) {
-			throw new Error(`Refusing symlink entry in zip archive: "${name}"`);
-		}
-		const normalized = name.replace(/\\/g, "/");
-		if (
-			normalized.includes("\0") ||
-			normalized.startsWith("/") ||
-			/^[A-Za-z]:/.test(normalized) ||
-			normalized.split("/").includes("..")
-		) {
-			throw new Error(`Unsafe zip entry path traversal detected: "${name}"`);
-		}
-		offset += 46 + nameLen + extraLen + commentLen;
+		offset += assertSafeZipEntry(buf, offset, cdOffset, zipPath);
+	}
+	if (offset !== cdOffset + cdSize) {
+		throw new Error(`Zip central directory size mismatch in ${zipPath}`);
 	}
 }
 
@@ -205,7 +244,7 @@ export function verifyWindowsZipArtifact(zipPath, options = {}) {
 		const realRoot = realpathSync(workDir);
 		const realExe = realpathSync(exePath);
 		const relExe = relative(realRoot, realExe);
-		if (!relExe || relExe.startsWith("..") || relExe.includes("\0")) {
+		if (!relExe || isAbsolute(relExe) || relExe.startsWith("..") || relExe.includes("\0")) {
 			throw new Error(`Extracted Drone.exe escaped temporary directory: ${zipPath}`);
 		}
 		const appRoot = dirname(realExe);
@@ -231,7 +270,7 @@ export function verifyMacDmgArtifact(dmgPath, options = {}) {
 		});
 		attached = true;
 		const appPath = join(mountDir, "Drone.app");
-		if (!existsSync(appPath) || lstatSync(appPath).isSymbolicLink()) {
+		if (!existsSync(appPath) || lstatSync(appPath).isSymbolicLink() || !lstatSync(appPath).isDirectory()) {
 			throw new Error(`Drone.app missing or symlink inside DMG ${dmgPath}`);
 		}
 		return verifyMacAppStructure(appPath, options);

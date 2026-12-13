@@ -54,10 +54,17 @@ export async function sha256File(filePath) {
 
 export function parseSha256Sums(content) {
 	const map = new Map();
-	for (const line of String(content ?? "").split(/\r?\n/)) {
-		const match = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim());
-		if (!match) continue;
+	for (const rawLine of String(content ?? "").split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		const match = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line);
+		if (!match) {
+			throw new Error(`Invalid SHA256SUMS line: "${line}"`);
+		}
 		const name = match[2].trim();
+		if (name.includes("/") || name.includes("\\") || name.includes("\0") || name === "." || name === "..") {
+			throw new Error(`Unsafe filename in SHA256SUMS: "${name}"`);
+		}
 		if (map.has(name)) {
 			throw new Error(`Duplicate SHA256SUMS entry for "${name}"`);
 		}
@@ -147,13 +154,25 @@ async function resolveHashesFromDistDir(distDir, opts) {
 
 	const armPath = join(dir, "drone-mac-arm64.dmg");
 	if (!arm64Sha256) {
-		if (existsSync(armPath)) arm64Sha256 = await sha256File(armPath);
-		else if (sums.has("drone-mac-arm64.dmg")) arm64Sha256 = sums.get("drone-mac-arm64.dmg");
+		if (existsSync(armPath)) {
+			arm64Sha256 = await sha256File(armPath);
+			if (sums.has("drone-mac-arm64.dmg") && sums.get("drone-mac-arm64.dmg") !== arm64Sha256) {
+				throw new Error("SHA256SUMS mismatch for drone-mac-arm64.dmg");
+			}
+		} else if (sums.has("drone-mac-arm64.dmg")) {
+			arm64Sha256 = sums.get("drone-mac-arm64.dmg");
+		}
 	}
 	if (!opts.arm64Only && !x64Sha256) {
 		const x64Path = join(dir, "drone-mac-x64.dmg");
-		if (existsSync(x64Path)) x64Sha256 = await sha256File(x64Path);
-		else if (sums.has("drone-mac-x64.dmg")) x64Sha256 = sums.get("drone-mac-x64.dmg");
+		if (existsSync(x64Path)) {
+			x64Sha256 = await sha256File(x64Path);
+			if (sums.has("drone-mac-x64.dmg") && sums.get("drone-mac-x64.dmg") !== x64Sha256) {
+				throw new Error("SHA256SUMS mismatch for drone-mac-x64.dmg");
+			}
+		} else if (sums.has("drone-mac-x64.dmg")) {
+			x64Sha256 = sums.get("drone-mac-x64.dmg");
+		}
 	}
 	return { arm64Sha256, x64Sha256 };
 }

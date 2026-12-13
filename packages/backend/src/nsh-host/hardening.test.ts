@@ -204,3 +204,32 @@ it("redacts secrets in sanitized error messages", () => {
 	expect(msg).not.toContain("sk-abcdefghijklmno");
 	expect(msg).toContain("[REDACTED]");
 });
+
+it("rejects symlinked bundleDir in packaged mode", async () => {
+	if (process.platform === "win32") return;
+	const { dir, entryPath, entrySha256 } = await createFakeBundle();
+	const parent = await mkdtemp(join(tmpdir(), "drone-hardening-link-dir-"));
+	try {
+		const linkDir = join(parent, "bundle-link");
+		await symlink(dir, linkDir);
+		expect(() =>
+			assertHostIntegrity({
+				mode: "packaged",
+				bundleDir: linkDir,
+				expectedSha256: entrySha256,
+			}),
+		).toThrow("non-symlink directory");
+		expect(() =>
+			assertSecureNodeRuntime({
+				mode: "packaged",
+				bundleDir: linkDir,
+				env: {},
+				entry: entryPath,
+				execArgv: ["--disable-sigusr1"],
+			}),
+		).toThrow("non-symlink directory");
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+		await rm(parent, { recursive: true, force: true });
+	}
+});

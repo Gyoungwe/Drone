@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +19,7 @@ import {
 	checkNshReleaseArtifacts,
 	verifyHostDirIntegrity,
 	verifyMacAppStructure,
+	verifyMacDmgArtifact,
 	verifySha256Sums,
 } from "./check-nsh-release-artifacts.mjs";
 import { packageNshMacos } from "./package-nsh-macos.mjs";
@@ -62,6 +71,18 @@ test("buildNshHostBundle produces standalone host bundle and passes --self-check
 		const verified = verifyHostDirIntegrity(outDir);
 		assert.equal(verified.entrySha256, result.entrySha256);
 		assert.equal(verified.agentsCount, 5);
+
+		// Packaged fail-closed checks: missing, empty, or tampered DRONE_NSH_HOST_SHA256 must fail.
+		const baseEnv = { HOME: dir, USERPROFILE: dir, DRONE_NSH_PACKAGED: "1" };
+		for (const extraEnv of [{}, { DRONE_NSH_HOST_SHA256: "" }, { DRONE_NSH_HOST_SHA256: "0".repeat(64) }]) {
+			assert.throws(() =>
+				execFileSync(process.execPath, ["--disable-sigusr1", result.entryPath, "--self-check"], {
+					cwd: outDir,
+					env: { ...baseEnv, ...extraEnv },
+					stdio: "pipe",
+				}),
+			);
+		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -95,7 +116,10 @@ test("packageNshMacos injects DRONE_NSH_HOST_SHA256, embeds runtime/host, ad-hoc
 
 		const result = packageNshMacos(
 			{ nshRepo, hostDir, version: "0.39.5", out: outDir, nodeBin, icon: iconPath },
-			{ execFileSync: mockExec },
+			{
+				execFileSync: mockExec,
+				symlinkSync: process.platform === "win32" ? () => undefined : symlinkSync,
+			},
 		);
 
 		assert.equal(calls[0].cmd, "nsh");
@@ -161,23 +185,108 @@ test("packageNshWindows embeds node.exe and host, creates zip, and checkNshRelea
 	}
 });
 
-test("assertSafeZipArchive rejects path traversal entries before extraction", () => {
+function buildSyntheticZip({
+	cdName,
+	localName = cdName,
+	hostOs = 3,
+	unixMode = 0o100644,
+	entryCount = 1,
+	cdOffsetOverride,
+	comment = Buffer.alloc(0),
+}) {
+	const localNameBuf = Buffer.from(localName, "utf8");
+	const lfh = Buffer.alloc(30 + localNameBuf.length);
+	lfh.writeUInt32LE(0x04034b50, 0);
+	lfh.writeUInt16LE(localNameBuf.length, 26);
+	localNameBuf.copy(lfh, 30);
+
+	const cdNameBuf = Buffer.from(cdName, "utf8");
+	const cd = Buffer.alloc(46 + cdNameBuf.length);
+	cd.writeUInt32LE(0x02014b50, 0);
+	cd.writeUInt16LE((hostOs << 8) | 20, 4);
+	cd.writeUInt16LE(cdNameBuf.length, 28);
+	cd.writeUInt32LE((unixMode << 16) >>> 0, 38);
+	cd.writeUInt32LE(0, 42);
+	cdNameBuf.copy(cd, 46);
+
+	const eocd = Buffer.alloc(22 + comment.length);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(entryCount, 8);
+	eocd.writeUInt16LE(entryCount, 10);
+	eocd.writeUInt32LE(cd.length, 12);
+	eocd.writeUInt32LE(cdOffsetOverride ?? lfh.length, 16);
+	eocd.writeUInt16LE(comment.length, 20);
+	comment.copy(eocd, 22);
+	return Buffer.concat([lfh, cd, eocd]);
+}
+
+test("assertSafeZipArchive rejects zip-slip, symlinks, ZIP64 sentinels, fake EOCD, and LFH mismatch", () => {
 	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-zipslip-test-"));
 	try {
-		const evilName = Buffer.from("../evil.txt", "utf8");
-		const cd = Buffer.alloc(46 + evilName.length);
-		cd.writeUInt32LE(0x02014b50, 0);
-		cd.writeUInt16LE(evilName.length, 28);
-		evilName.copy(cd, 46);
-		const eocd = Buffer.alloc(22);
-		eocd.writeUInt32LE(0x06054b50, 0);
-		eocd.writeUInt16LE(1, 8);
-		eocd.writeUInt16LE(1, 10);
-		eocd.writeUInt32LE(cd.length, 12);
-		eocd.writeUInt32LE(0, 16);
-		const zipPath = join(dir, "evil.zip");
-		writeFileSync(zipPath, Buffer.concat([cd, eocd]));
-		assert.throws(() => assertSafeZipArchive(zipPath), /path traversal/);
+		const checkReject = (fileName, buf, pattern) => {
+			const zipPath = join(dir, fileName);
+			writeFileSync(zipPath, buf);
+			assert.throws(() => assertSafeZipArchive(zipPath), pattern);
+		};
+		checkReject("trav.zip", buildSyntheticZip({ cdName: "../evil.txt" }), /path traversal/);
+		checkReject("abs.zip", buildSyntheticZip({ cdName: "/etc/passwd" }), /path traversal/);
+		checkReject("drive.zip", buildSyntheticZip({ cdName: "C:\\Windows\\evil.dll" }), /path traversal/);
+		checkReject("mixed.zip", buildSyntheticZip({ cdName: "a\\..\\..\\evil.txt" }), /path traversal/);
+		checkReject(
+			"symlink-unix.zip",
+			buildSyntheticZip({ cdName: "link", hostOs: 3, unixMode: 0o120777 }),
+			/symlink entry/,
+		);
+		checkReject(
+			"symlink-spoof-os.zip",
+			buildSyntheticZip({ cdName: "link", hostOs: 0, unixMode: 0o120777 }),
+			/symlink entry/,
+		);
+		checkReject("zip64.zip", buildSyntheticZip({ cdName: "ok.txt", entryCount: 0xffff }), /ZIP64/);
+		checkReject(
+			"lfh-diff.zip",
+			buildSyntheticZip({ cdName: "safe.txt", localName: "../evil.txt" }),
+			/filename mismatch/,
+		);
+		// Forged EOCD signature embedded inside ZIP comment must not fool EOCD parser.
+		const fakeEocdComment = Buffer.alloc(24);
+		fakeEocdComment.writeUInt32LE(0x06054b50, 0);
+		checkReject(
+			"fake-eocd.zip",
+			buildSyntheticZip({ cdName: "../evil.txt", comment: fakeEocdComment }),
+			/path traversal/,
+		);
+		// Valid archive passes.
+		const okPath = join(dir, "ok.zip");
+		writeFileSync(okPath, buildSyntheticZip({ cdName: "Drone/Drone.exe" }));
+		assert.doesNotThrow(() => assertSafeZipArchive(okPath));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("verifyMacDmgArtifact rejects symlinked Drone.app and detaches DMG on failure", () => {
+	if (process.platform === "win32") return;
+	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-dmg-symlink-"));
+	try {
+		const dmgPath = join(dir, "drone-mac-arm64.dmg");
+		const decoyDir = join(dir, "decoy");
+		mkdirSync(decoyDir, { recursive: true });
+		writeFileSync(dmgPath, "fake-dmg");
+		let detached = false;
+		const mockExec = (cmd, args) => {
+			if (cmd === "hdiutil" && args[0] === "attach") {
+				const mountPoint = args[args.indexOf("-mountpoint") + 1];
+				symlinkSync(decoyDir, join(mountPoint, "Drone.app"));
+			} else if (cmd === "hdiutil" && args[0] === "detach") {
+				detached = true;
+			}
+		};
+		assert.throws(
+			() => verifyMacDmgArtifact(dmgPath, { execFileSync: mockExec, skipCodesign: true }),
+			/missing or symlink/,
+		);
+		assert.equal(detached, true);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

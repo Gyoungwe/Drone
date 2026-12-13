@@ -258,7 +258,12 @@ export async function fetchAllowlistedText(
 				if (!location) {
 					throw new NshHostError("UPDATE_REDIRECT_INVALID", "Redirect response missing Location header");
 				}
-				const nextUrl = new URL(location, currentUrl).href;
+				let nextUrl: string;
+				try {
+					nextUrl = new URL(location, currentUrl).href;
+				} catch {
+					throw new NshHostError("UPDATE_REDIRECT_INVALID", `Invalid redirect Location header: ${location}`);
+				}
 				currentUrl = assertAllowedUpdateUrl(nextUrl).href;
 				continue;
 			}

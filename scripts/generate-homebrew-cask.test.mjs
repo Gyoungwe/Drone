@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { renderHomebrewCask } from "./generate-homebrew-cask.mjs";
+import { parseSha256Sums, renderHomebrewCask } from "./generate-homebrew-cask.mjs";
 
 const SAMPLE_ARM = "a".repeat(64);
 const SAMPLE_X64 = "b".repeat(64);
@@ -111,4 +111,13 @@ test("renderHomebrewCask supports arm64-only single-architecture mode and auto-d
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("parseSha256Sums rejects duplicate, malformed, and unsafe SHA256SUMS entries", () => {
+	assert.throws(
+		() => parseSha256Sums(`${SAMPLE_ARM}  drone-mac-arm64.dmg\n${SAMPLE_X64}  drone-mac-arm64.dmg\n`),
+		/Duplicate SHA256SUMS/,
+	);
+	assert.throws(() => parseSha256Sums("not-a-valid-line"), /Invalid SHA256SUMS/);
+	assert.throws(() => parseSha256Sums(`${SAMPLE_ARM}  ../evil.dmg`), /Unsafe filename/);
 });
