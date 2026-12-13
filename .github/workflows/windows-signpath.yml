@@ -156,12 +156,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to repackage signed drone-windows-x64.zip ($LASTEXITCODE)" }
 
           $newHash = (Get-FileHash -LiteralPath windows-signed-dist/drone-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          $originalSums = @(Get-Content -LiteralPath windows-release/SHA256SUMS | Where-Object { $_.Trim() -ne '' })
+          $originalSums = @(Get-Content -LiteralPath windows-release/SHA256SUMS -Encoding utf8 | Where-Object { $_.Trim() -ne '' })
           $originalMacLines = @($originalSums | Where-Object { $_ -match '\s+\*?drone-mac-arm64\.dmg$' })
           $existingLines = @($originalSums | Where-Object { $_ -notmatch '\s+\*?drone-windows-x64\.zip$' })
           $updatedLines = @($existingLines + @("$newHash  drone-windows-x64.zip") | Sort-Object -CaseSensitive { ($_ -split '\s+', 2)[1] })
           foreach ($macLine in $originalMacLines) {
-            if ($updatedLines -notcontains $macLine) {
+            if ($updatedLines -cnotcontains $macLine) {
               throw "Failed to preserve macOS SHA256SUMS entry: $macLine"
             }
           }

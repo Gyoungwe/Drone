@@ -149,4 +149,33 @@ test("windows-signpath.yml and android-apk.yml gate workflow_call via inputs.tag
 	);
 	assert.deepEqual(win.parsed.permissions, { contents: "read" });
 	assert.deepEqual(apk.parsed.permissions, { contents: "read" });
+	// Enforce UTF-8 without BOM + LF writer for SHA256SUMS compatibility with sha256sum -c.
+	assert.match(win.raw, /System\.Text\.UTF8Encoding\(\$false\)/);
+	assert.match(win.raw, /-join "`n"\)\s*\+\s*"`n"/);
+	assert.doesNotMatch(win.raw, /Set-Content[\s\S]*SHA256SUMS/);
+});
+
+test("release.yml checks out Gyoungwe/drone-nsh with persist-credentials: false and public-repo token fallback", () => {
+	const { parsed } = readWorkflow("release.yml");
+	const nshCheckouts = [];
+	for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+		for (const step of job?.steps ?? []) {
+			if (step?.with?.repository === "Gyoungwe/drone-nsh") {
+				nshCheckouts.push({ jobName, with: step.with });
+			}
+		}
+	}
+	assert.equal(nshCheckouts.length, 2, "both build-macos and build-windows must checkout Gyoungwe/drone-nsh");
+	for (const entry of nshCheckouts) {
+		assert.equal(
+			entry.with["persist-credentials"],
+			false,
+			`${entry.jobName} drone-nsh checkout must set persist-credentials: false`,
+		);
+		assert.match(
+			String(entry.with.token ?? ""),
+			/secrets\.DRONE_NSH_TOKEN\s*\|\|\s*github\.token/,
+			`${entry.jobName} drone-nsh checkout must fall back to github.token when DRONE_NSH_TOKEN is unset`,
+		);
+	}
 });
