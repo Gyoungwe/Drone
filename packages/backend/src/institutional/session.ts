@@ -102,9 +102,7 @@ export async function openInstitutionalLoginWindow(url?: string): Promise<{ url:
 		"https://www.google.com/search?q=institutional+login";
 	let initialUrl = target;
 	if (initialUrl.includes("%s")) initialUrl = initialUrl.replace("%s", "https://www.nature.com/");
-	try {
-		new URL(initialUrl);
-	} catch {
+	if (!URL.canParse(initialUrl)) {
 		initialUrl = "https://www.google.com/";
 	}
 	await port.openWindow(PARTITION, initialUrl, handleInstitutionalNavigate);

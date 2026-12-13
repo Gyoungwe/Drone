@@ -65,7 +65,8 @@ interface PiBotsHandoffBrief {
 }
 
 type PiBotsHandoffVerdict = "pass" | "issue" | "blocked";
-type PiBotsHandoffOutcome = "succeeded" | "blocked" | "failed" | "cancelled" | "stopped_without_report";
+const outcomes = ["succeeded", "blocked", "failed", "cancelled", "stopped_without_report"] as const;
+type PiBotsHandoffOutcome = (typeof outcomes)[number];
 
 interface PiBotsEvidencePointer {
 	path: string;
@@ -117,8 +118,10 @@ interface PiBotsHandoffStepsSummary {
 	incompleteReason?: string;
 }
 
-export interface PiBotsHandoffRecord {
-	v: 1 | 2;
+export type PiBotsHandoffRecord = (
+	| { v: 1; outcome?: PiBotsHandoffOutcome }
+	| { v: 2; outcome: PiBotsHandoffOutcome }
+) & {
 	id: string;
 	runId: string;
 	rootRunId: string;
@@ -128,7 +131,6 @@ export interface PiBotsHandoffRecord {
 	isReview: boolean;
 	bundledReview: boolean;
 	verdict: PiBotsHandoffVerdict;
-	outcome?: PiBotsHandoffOutcome;
 	reportSource?: "child" | "system";
 	artifacts?: { path: string; kind?: string; summary?: string }[];
 	checksRun?: { name: string; status: "passed" | "failed" | "skipped"; summary?: string }[];
@@ -155,7 +157,7 @@ export interface PiBotsHandoffRecord {
 	signatureKeyId?: string;
 	signatureVersion?: 1;
 	createdAt: string;
-}
+};
 
 type PiBotsRunStatus = "running" | "completed" | "failed" | "aborted";
 type PiBotsRunState = "queued" | "running" | "needs_input" | "paused" | "finished" | "cancelled";
@@ -340,7 +342,16 @@ async function importStore(pkg: BundledExtensionPackage): Promise<PiBotsStoreLib
 	};
 	const entry = manifest.exports?.["./store"]?.import ?? manifest.exports?.["./store"]?.default;
 	if (!entry) throw new Error("pi-bots has no ./store export");
-	return (await import(pathToFileURL(join(pkg.root, entry)).href)) as PiBotsStoreLibrary;
+	const store = (await import(pathToFileURL(join(pkg.root, entry)).href)) as PiBotsStoreLibrary;
+	const valid = (record: PiBotsHandoffRecord | undefined): record is PiBotsHandoffRecord =>
+		record?.v === 1 || (record?.v === 2 && outcomes.includes(record.outcome));
+	const checked = (record: PiBotsHandoffRecord | undefined) => (valid(record) ? record : undefined);
+	return {
+		...store,
+		readHandoff: (...args) => checked(store.readHandoff(...args)),
+		listHandoffs: (...args) => store.listHandoffs(...args).filter(valid),
+		findLatestReviewHandoff: (...args) => checked(store.findLatestReviewHandoff(...args)),
+	};
 }
 
 /** Anything that hands out the pi-bots store library (the loader below, or a test double). */

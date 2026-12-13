@@ -64,6 +64,12 @@ jobs:
             packages/desktop/pi-packages/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - name: Check native idioms
+        run: npx --yes oxlint@1.97.0 -c .oxlintrc.json --deny-warnings packages/backend/src packages/harness/src packages/contracts/src packages/shared/src
+      - name: Scan for clones
+        run: npx --yes jscpd@5.4.3 -c .jscpd.json -o "${{ runner.temp }}/drone-clones" packages/backend/src packages/harness/src packages/contracts/src packages/shared/src
+      - name: Check clone baseline
+        run: node scripts/check-duplicate-baseline.mjs "${{ runner.temp }}/drone-clones/jscpd-report.json"
       - run: npm run typecheck
       - run: npm run check:arch
       - run: npm run test:arch
