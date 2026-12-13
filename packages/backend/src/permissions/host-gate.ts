@@ -80,7 +80,9 @@ function resolveLocalTarget(
 	projectRoot: string | null,
 	rawCwd: unknown,
 ): { projectRoot: string | null; cwd: string | undefined } {
-	if (typeof rawCwd !== "string" || !rawCwd.trim()) return { projectRoot: null, cwd: undefined };
+	if (typeof rawCwd !== "string" || !rawCwd.trim() || !isAbsolute(rawCwd)) {
+		return { projectRoot: null, cwd: undefined };
+	}
 	let canonicalCwd: string;
 	try {
 		canonicalCwd = realpathSync(resolve(rawCwd));

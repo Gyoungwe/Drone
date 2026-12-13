@@ -154,3 +154,31 @@ it("rejects negative or malformed page cursors and aligns UTF-8 multibyte bounda
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it("rejects non-integer cursors (bool/float/oversized) and non-regular FIFO logs without blocking", async () => {
+	if (process.platform === "win32") return;
+	const root = await mkdtemp(join(tmpdir(), "direct-page-fifo-"));
+	const jobFolder = join(root, ".drone-fifo1");
+	await mkdir(jobFolder);
+	await writeFile(join(jobFolder, "status"), JSON.stringify({ state: "succeeded", exitCode: 0 }));
+	await writeFile(join(jobFolder, "log"), "regular log\n");
+	const run = (payload: Record<string, unknown>) =>
+		spawnSync("python3", ["-c", directProgram], {
+			input: JSON.stringify(payload),
+			encoding: "utf8",
+		});
+	try {
+		expect(run({ op: "log", page: true, root, cwd: root, id: "fifo1", cursor: true }).status).not.toBe(0);
+		expect(run({ op: "log", page: true, root, cwd: root, id: "fifo1", cursor: 3.5 }).status).not.toBe(0);
+		expect(
+			run({ op: "log", page: true, root, cwd: root, id: "fifo1", cursor: "1".repeat(20) }).status,
+		).not.toBe(0);
+
+		await rm(join(jobFolder, "log"));
+		execFileSync("python3", ["-c", "import os,sys; os.mkfifo(sys.argv[1])", join(jobFolder, "log")]);
+		const fifoRes = run({ op: "log", page: true, root, cwd: root, id: "fifo1" });
+		expect(fifoRes.status).toBe(4);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

@@ -49,6 +49,7 @@ export default function services(pi: ExtensionAPI) {
 		);
 		return evaluatePermissionCall(q.event, q.ctx, {
 			...gate,
+			projectRoot: () => projectRoot,
 			getMode: () => mode,
 			manualProjectEdits: () => manualProjectEdits,
 			irreversibleMode: () => irreversibleMode,

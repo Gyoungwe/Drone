@@ -18,11 +18,27 @@ def inside(root,path):
     resolved=path.resolve(strict=True)
     resolved.relative_to(root)
     return resolved
-def tail(path):
-    with path.open("rb") as stream:
-        info=os.fstat(stream.fileno())
+def open_reg(path):
+    flags=os.O_RDONLY|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_NOFOLLOW",0)
+    try:
+        fd=os.open(str(path),flags)
+    except OSError:
+        sys.exit(4)
+    try:
+        info=os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
             sys.exit(4)
+        return os.fdopen(fd,"rb"),info
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+def tail(path):
+    stream,info=open_reg(path)
+    with stream:
         stream.seek(max(0,info.st_size-32768))
         return stream.read(32768).decode("utf8","replace")
 if op in ("probe","start"):
@@ -118,22 +134,21 @@ if op in ("log","result"):
     if not stat.S_ISREG(path.stat().st_mode):
         sys.exit(4)
     if op=="log" and req.get("page"):
-        with path.open("rb") as stream:
-            info=os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                sys.exit(4)
+        stream,info=open_reg(path)
+        with stream:
             size=info.st_size
             raw_cursor=req.get("cursor")
             if raw_cursor is None:
                 end=size
+            elif isinstance(raw_cursor,int) and not isinstance(raw_cursor,bool):
+                end=raw_cursor
+            elif isinstance(raw_cursor,str) and re.fullmatch(r"\\d{1,16}",raw_cursor):
+                end=int(raw_cursor)
             else:
-                try:
-                    end=int(raw_cursor)
-                except (TypeError,ValueError):
-                    sys.exit(3)
-                if end<0:
-                    sys.exit(3)
-                end=min(size,end)
+                sys.exit(3)
+            if end<0:
+                sys.exit(3)
+            end=min(size,end)
             start=max(0,end-32768)
             stream.seek(start)
             data=stream.read(end-start)
