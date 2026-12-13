@@ -113,6 +113,15 @@ export function isSafeSshToken(value: string, allowAt = false): boolean {
 }
 
 /** Append validated `-p`, `-l`, `-i`, `-J` flags from a `HostProfile` onto an OpenSSH argument vector. */
+export function strictSshOptions(droneKnownHosts: string): string[] {
+	const files = [join(homedir(), ".ssh", "known_hosts"), droneKnownHosts];
+	return [
+		"StrictHostKeyChecking=yes",
+		"UpdateHostKeys=no",
+		`UserKnownHostsFile=${files.map((file) => JSON.stringify(file)).join(" ")}`,
+	].flatMap((option) => ["-o", option]);
+}
+
 export function appendOpenSshHostArgs(
 	args: string[],
 	profile: HostProfile,

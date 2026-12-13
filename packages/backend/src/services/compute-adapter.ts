@@ -284,7 +284,7 @@ function computeJob(job: JobRecord): ComputeJob {
  */
 class ComputeServiceAdapter implements ComputeHostAdapter {
 	private readonly service: ComputeServicePort;
-	private readonly legacyHostsPath: string;
+	private readonly computeRoot: string;
 	private readonly metadata = new Map<string, PersistedHost>();
 	private readonly healthHandlers = new Set<(snapshot: ComputeHealthSnapshot) => void>();
 	private readonly jobHandlers = new Set<(job: ComputeJob) => void>();
@@ -310,7 +310,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.sshConfig = options.listSshConfig;
 		this.sshProbeRunner = options.sshProbeRunner;
 		const agentDir = options.agentDir ?? getAgentDir();
-		this.legacyHostsPath = join(agentDir, "drone", "compute", "desktop-hosts.json");
+		this.computeRoot = join(agentDir, "drone", "compute");
 	}
 
 	async init(): Promise<void> {
@@ -340,7 +340,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 	private async migrateLegacyDesktopHosts(profiles: readonly HostProfile[]): Promise<void> {
 		let raw: unknown;
 		try {
-			raw = JSON.parse(await readFile(this.legacyHostsPath, "utf8"));
+			raw = JSON.parse(await readFile(join(this.computeRoot, "desktop-hosts.json"), "utf8"));
 		} catch {
 			return;
 		}
@@ -479,7 +479,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 			}
 		}
 		try {
-			const summary = await probeHostViaOpenSsh(profile, this.sshProbeRunner);
+			const summary = await probeHostViaOpenSsh(profile, this.computeRoot, this.sshProbeRunner);
 			return await this.saveProbedHost(applySshProbeToHost(existing, summary));
 		} catch (error) {
 			await this.recordProbeFailure(id, error);
