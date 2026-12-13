@@ -321,6 +321,22 @@ test("verifyMacDmgArtifact rejects symlinked Drone.app and detaches DMG on failu
 	}
 });
 
+function createWinTarExtractMock(expectedTar, hostDir, calls) {
+	return (cmd, args) => {
+		calls.push({ cmd, args });
+		assert.notEqual(cmd, "unzip");
+		assert.equal(cmd, expectedTar);
+		const appDir = join(args[args.indexOf("-C") + 1], "Drone");
+		mkdirSync(join(appDir, "resources", "runtime"), { recursive: true });
+		writeFileSync(join(appDir, "Drone.exe"), "fake-pe");
+		writeFileSync(join(appDir, "resources", "runtime", "node.exe"), "fake-node");
+		mkdirSync(join(appDir, "resources", "host", "harness", "agents"), { recursive: true });
+		for (const rel of ["nsh-host.mjs", "host-manifest.json", join("harness", "agents", "main.md")]) {
+			writeFileSync(join(appDir, "resources", "host", rel), readFileSync(join(hostDir, rel)));
+		}
+	};
+}
+
 test("Windows packaging and verification explicitly invoke System32 bsdtar on win32", () => {
 	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-win-bsdtar-"));
 	try {
@@ -359,22 +375,23 @@ test("Windows packaging and verification explicitly invoke System32 bsdtar on wi
 		const verifyCalls = [];
 		const verified = verifyWindowsZipArtifact(pkgResult.zipPath, {
 			platform: "win32",
-			execFileSync: (cmd, args) => {
-				verifyCalls.push({ cmd, args });
-				assert.equal(cmd, expectedTar);
-				const workDir = args[args.indexOf("-C") + 1];
-				const appDir = join(workDir, "Drone");
-				mkdirSync(join(appDir, "resources", "runtime"), { recursive: true });
-				writeFileSync(join(appDir, "Drone.exe"), "fake-pe");
-				writeFileSync(join(appDir, "resources", "runtime", "node.exe"), "fake-node");
-				mkdirSync(join(appDir, "resources", "host", "harness", "agents"), { recursive: true });
-				for (const rel of ["nsh-host.mjs", "host-manifest.json", join("harness", "agents", "main.md")]) {
-					writeFileSync(join(appDir, "resources", "host", rel), readFileSync(join(hostDir, rel)));
-				}
-			},
+			execFileSync: createWinTarExtractMock(expectedTar, hostDir, verifyCalls),
 		});
 		assert.equal(verifyCalls.length, 1);
 		assert.equal(verified.host.entrySha256, entrySha256);
+
+		// Regression: checkNshReleaseArtifacts with --platform windows must not override host OS to non-win32.
+		const cliCalls = [];
+		const report = checkNshReleaseArtifacts({
+			dir: outDir,
+			platform: "windows",
+			hostPlatform: "win32",
+			execFileSync: createWinTarExtractMock(expectedTar, hostDir, cliCalls),
+		});
+		assert.equal(report.ok, true);
+		assert.equal(cliCalls.length, 1);
+		assert.equal(cliCalls[0].cmd, expectedTar);
+		assert.equal(report.windowsZip.host.entrySha256, entrySha256);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
