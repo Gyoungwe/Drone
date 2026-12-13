@@ -33,7 +33,7 @@ const methods = {
 		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
-		"search list inspect previewUrl importPaths importRecord translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
+		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
 	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob getJobPage getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
 	settings:
 		"get patch getFastBrain setFastBrainMode setFastBrainKey listModels listProviders authorizeProvider configureModel setExtensionEnabled addMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus listExtensions addLocalExtension removeLocalExtension updateBuiltinExtension listSkills updateSkill listIntegrations toggleIntegration accountQuota",
