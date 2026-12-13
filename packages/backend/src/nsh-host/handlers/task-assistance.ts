@@ -5,6 +5,7 @@ import { fastbrainConfig } from "../../extensions/fastbrain";
 import { privateState } from "../state";
 import { type FastBrainStatus, type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { pick } from "./conversation-files";
+import { assertNotProtectedDir, sanitizeSecretText } from "./settings-guards";
 import { publicPath } from "./workspace";
 
 const NOT_INSTALLED_LAYA: LocalLayaStatusView = {
@@ -40,6 +41,7 @@ async function validateModelDir(ctx: NshHostContext, rawDir: string): Promise<st
 	const canonical = await realpath(trimmed);
 	const info = await stat(canonical);
 	if (!info.isDirectory()) throw new NshHostError("INVALID_PATH", "Model path must be a directory");
+	assertNotProtectedDir(canonical);
 	await publicPath(ctx, canonical, true);
 	return canonical;
 }
@@ -105,8 +107,9 @@ function createLayaHandlers(ctx: NshHostContext, chooseDir: typeof pick): Record
 			}
 		},
 		"settings.cancelLocalLayaInstall": async () => {
-			await requireLaya().cancel();
-			return { ok: true };
+			const laya = requireLaya();
+			await laya.cancel();
+			return laya.getStatus();
 		},
 		"settings.uninstallLocalLaya": () => requireLaya().uninstall(),
 		"settings.importLocalLayaDir": async (rawDir?: unknown) => {
@@ -201,7 +204,10 @@ export function taskAssistance(ctx: NshHostContext, chooseDir = pick) {
 	const setModel = async (rawModel: unknown) => read(await applyFastBrainModel(ctx, metaStore, rawModel));
 	const testFastBrain = async () => {
 		const dm = ctx.backend.decisionModel;
-		if (!dm) return { ok: false, latencyMs: 0, detail: "Decision model service unavailable" };
+		if (!dm) {
+			const msg = "Decision model service unavailable";
+			return { ok: false, latencyMs: 0, message: msg, detail: msg };
+		}
 		const res = await dm.testConnection();
 		lastLatencyMs = res.latencyMs;
 		await metaStore
@@ -211,10 +217,13 @@ export function taskAssistance(ctx: NshHostContext, chooseDir = pick) {
 				...(res.availableModels?.length ? { availableModels: [...res.availableModels] } : {}),
 			}))
 			.catch(() => undefined);
+		const message = res.ok ? (res.model ?? "OK") : sanitizeSecretText(res.reason, "Connection probe failed");
 		return {
 			ok: res.ok,
 			latencyMs: res.latencyMs,
-			detail: res.ok ? (res.model ?? "OK") : (res.reason ?? "Connection probe failed"),
+			message,
+			detail: message,
+			...(res.model ? { model: res.model } : {}),
 		};
 	};
 	const handlers: Record<string, RpcHandler> = {

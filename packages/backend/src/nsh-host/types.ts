@@ -98,10 +98,21 @@ export interface StatusBarItem {
 	readonly tone?: "neutral" | "ok" | "working" | "warn" | "err";
 }
 
+export interface AccountQuotaProviderItem {
+	readonly provider?: string;
+	readonly accountName: string;
+	readonly tier?: string;
+	readonly fiveHourRemainingPct: number;
+	readonly sevenDayRemainingPct: number;
+}
+
 export interface AccountQuotaSnapshot {
 	accountName: string;
 	fiveHourRemainingPct: number;
 	sevenDayRemainingPct: number;
+	provider?: string;
+	tier?: string;
+	providers?: readonly AccountQuotaProviderItem[];
 }
 
 export interface MemoryItem {
@@ -234,7 +245,10 @@ export interface IntegrationToggleEntry {
 	readonly enabled: boolean;
 	readonly version?: string;
 	readonly binaryPath?: string;
+	readonly fullPermission?: boolean;
 	readonly fullPermissions?: boolean;
+	readonly toolRouting?: boolean;
+	readonly available?: boolean;
 	readonly transport?: "https" | "stdio";
 	readonly url?: string;
 	readonly command?: string;

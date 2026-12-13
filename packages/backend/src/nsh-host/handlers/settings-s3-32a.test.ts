@@ -29,24 +29,8 @@ async function makeCtx(onTestFinished: (fn: () => Promise<void> | void) => void)
 	return { root, agentDir, cwd, events, ctx };
 }
 
-function makeFastBrainMocks() {
+function makeLocalLayaMock() {
 	let cb: ((s: LocalLayaStatusView) => void) | undefined;
-	const dm: DecisionModelSettingsView = {
-		enabled: true,
-		engine: "typesafe-cloud",
-		points: {
-			catalogClassify: true,
-			turnRouting: true,
-			routineScreening: true,
-			recallGate: true,
-			recallRerank: true,
-			memoryWriteGate: true,
-		},
-		apiKeySet: true,
-		corpusCaptureEnabled: false,
-		selectedModel: "jev-latest",
-		availableModels: ["jev-latest", "jev-1.14.0", "drone-laya-zh-en-v1"],
-	};
 	let laya: LocalLayaStatusView = {
 		installed: false,
 		runtimeReady: false,
@@ -57,20 +41,7 @@ function makeFastBrainMocks() {
 		diskBytes: 0,
 		state: "not-installed",
 	};
-	const decisionModel = {
-		getSettings: vi.fn(async () => dm),
-		saveSettings: vi.fn(async (input) => Object.assign(dm, input)),
-		setApiKey: vi.fn(async () => Object.assign(dm, { apiKeySet: true })),
-		clearApiKey: vi.fn(async () => Object.assign(dm, { apiKeySet: false })),
-		testConnection: vi.fn(async () => ({
-			ok: true,
-			enabled: true,
-			latencyMs: 42,
-			model: "jev-1.14.0",
-			availableModels: ["jev-1.14.0"],
-		})),
-	} as unknown as NonNullable<Backend["decisionModel"]>;
-	const localLaya: NonNullable<Backend["localLaya"]> = {
+	return {
 		getStatus: vi.fn(async () => laya),
 		install: vi.fn(async () => {
 			cb?.({
@@ -105,8 +76,40 @@ function makeFastBrainMocks() {
 			};
 		}),
 		dispose: vi.fn(async () => undefined),
+	} as NonNullable<Backend["localLaya"]>;
+}
+
+function makeFastBrainMocks() {
+	const dm: DecisionModelSettingsView = {
+		enabled: true,
+		engine: "typesafe-cloud",
+		points: {
+			catalogClassify: true,
+			turnRouting: true,
+			routineScreening: true,
+			recallGate: true,
+			recallRerank: true,
+			memoryWriteGate: true,
+		},
+		apiKeySet: true,
+		corpusCaptureEnabled: false,
+		selectedModel: "jev-latest",
+		availableModels: ["jev-latest", "jev-1.14.0", "drone-laya-zh-en-v1"],
 	};
-	return { decisionModel, localLaya };
+	const decisionModel = {
+		getSettings: vi.fn(async () => dm),
+		saveSettings: vi.fn(async (input) => Object.assign(dm, input)),
+		setApiKey: vi.fn(async () => Object.assign(dm, { apiKeySet: true })),
+		clearApiKey: vi.fn(async () => Object.assign(dm, { apiKeySet: false })),
+		testConnection: vi.fn(async () => ({
+			ok: true,
+			enabled: true,
+			latencyMs: 42,
+			model: "jev-1.14.0",
+			availableModels: ["jev-1.14.0"],
+		})),
+	} as unknown as NonNullable<Backend["decisionModel"]>;
+	return { decisionModel, localLaya: makeLocalLayaMock() };
 }
 
 it("bridges fastbrain model switching, probe, and local Laya install/import with path guards", async ({
@@ -132,6 +135,8 @@ it("bridges fastbrain model switching, probe, and local Laya install/import with
 	expect(await router.invoke("settings.testFastBrain", [])).toEqual({
 		ok: true,
 		latencyMs: 42,
+		model: "jev-1.14.0",
+		message: "jev-1.14.0",
 		detail: "jev-1.14.0",
 	});
 
@@ -140,7 +145,10 @@ it("bridges fastbrain model switching, probe, and local Laya install/import with
 		modelId: "drone-laya-zh-en-v1",
 	});
 	expect(events.filter((e) => e.type === "local_laya_progress")).toHaveLength(2);
-	expect(await router.invoke("settings.cancelLocalLayaInstall", [])).toEqual({ ok: true });
+	expect(await router.invoke("settings.cancelLocalLayaInstall", [])).toMatchObject({
+		installed: true,
+		state: "ready-idle",
+	});
 	expect(await router.invoke("settings.uninstallLocalLaya", [])).toMatchObject({ installed: false });
 
 	const modelDir = join(root, "custom-laya");
@@ -150,17 +158,42 @@ it("bridges fastbrain model switching, probe, and local Laya install/import with
 		installed: true,
 		modelDir: realModelDir,
 	});
+	expect(
+		await taskAssistance(fullCtx, async () => modelDir).handlers["settings.importLocalLayaDir"]?.(),
+	).toMatchObject({ modelDir: realModelDir });
+});
+
+it("blocks symlinks, private agentDir, and protected system directories in importLocalLayaDir and pickExtensionFolder", async ({
+	onTestFinished,
+}) => {
+	const { root, ctx } = await makeCtx(onTestFinished);
+	const fullCtx: NshHostContext = { ...ctx, backend: makeFastBrainMocks() };
+	const router = createNshRouter(fullCtx);
+
+	const modelDir = join(root, "custom-laya");
+	await mkdir(modelDir);
 	const linkDir = join(root, "laya-link");
-	await symlink(modelDir, linkDir);
+	await symlink(modelDir, linkDir, process.platform === "win32" ? "junction" : undefined);
 	await expect(router.invoke("settings.importLocalLayaDir", [linkDir])).rejects.toMatchObject({
 		code: "INVALID_PATH",
 	});
 	await expect(router.invoke("settings.importLocalLayaDir", [ctx.agentDir])).rejects.toMatchObject({
 		code: "PRIVATE_PATH",
 	});
-	expect(
-		await taskAssistance(fullCtx, async () => modelDir).handlers["settings.importLocalLayaDir"]?.(),
-	).toMatchObject({ modelDir: realModelDir });
+	const protectedSystemDir = process.platform === "win32" ? "C:\\Windows" : "/etc";
+	await expect(router.invoke("settings.importLocalLayaDir", [protectedSystemDir])).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	expect(await pickExtensionFolderPath(fullCtx, async () => modelDir)).toBe(await realpath(modelDir));
+	await expect(pickExtensionFolderPath(fullCtx, async () => linkDir)).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(pickExtensionFolderPath(fullCtx, async () => protectedSystemDir)).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(pickExtensionFolderPath(fullCtx, async () => ctx.agentDir)).rejects.toMatchObject({
+		code: "PRIVATE_PATH",
+	});
 });
 
 it("supports provider logout, accountHint passthrough, and sanitized probe errors", async ({
@@ -186,7 +219,7 @@ it("supports provider logout, accountHint passthrough, and sanitized probe error
 		testProvider: vi
 			.fn()
 			.mockResolvedValueOnce({ ok: false, error: "HTTP 401 Unauthorized (Bearer secret-token-123)" })
-			.mockResolvedValueOnce({ ok: false, error: "Bad request api_key=sk-live-secret999" }),
+			.mockResolvedValueOnce({ ok: false, error: 'Bad request {"api_key": "sk-live-secret999"}' }),
 	} as unknown as NonNullable<Backend["settings"]>;
 
 	const router = createNshRouter({ ...ctx, backend: { settings } });
@@ -218,7 +251,17 @@ it("supports provider logout, accountHint passthrough, and sanitized probe error
 	expect(removeCredential).toHaveBeenCalledWith("antigravity");
 });
 
-it("reads SKILL.md markdown, normalizes @gyoungwe repo, updates builtin extensions, and picks folder", async ({
+function makeSkillRow(name: string, description: string, source: string, path: string) {
+	return {
+		name,
+		description,
+		source: "skill" as const,
+		supported: true,
+		skill: { name, description, scope: "user" as const, source, path, disableModelInvocation: false },
+	};
+}
+
+it("reads SKILL.md markdown, normalizes @gyoungwe repo, and updates builtin extensions", async ({
 	onTestFinished,
 }) => {
 	const { root, cwd, ctx } = await makeCtx(onTestFinished);
@@ -231,7 +274,15 @@ it("reads SKILL.md markdown, normalizes @gyoungwe repo, updates builtin extensio
 	onTestFinished(() => rm(outsideDir, { recursive: true, force: true }));
 	await writeFile(join(outsideDir, "SKILL.md"), "# Secret");
 	const escapeLink = join(skillDir, "escape.md");
-	await symlink(join(outsideDir, "SKILL.md"), escapeLink);
+	let createdFileSymlink = false;
+	try {
+		await symlink(join(outsideDir, "SKILL.md"), escapeLink);
+		createdFileSymlink = true;
+	} catch (error) {
+		if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+	}
+	const privateAgentMd = join(ctx.agentDir, "PRIVATE.md");
+	await writeFile(privateAgentMd, "# Private Agent Secret");
 
 	const extRoot = join(root, "ext-mods");
 	const pkgDir = join(extRoot, "@gyoungwe", "pi-core");
@@ -243,41 +294,18 @@ it("reads SKILL.md markdown, normalizes @gyoungwe repo, updates builtin extensio
 	await writeFile(join(pkgDir, "index.js"), "export default () => {};");
 
 	const reloadMcpSessions = vi.fn(async () => undefined);
-	const fullCtx: NshHostContext = {
+	const rows = [
+		makeSkillRow("own", "Short", "npm:@gyoungwe/pi-core", skillPath),
+		...(createdFileSymlink ? [makeSkillRow("esc", "Fallback", "local", escapeLink)] : []),
+		makeSkillRow("priv", "PrivateFallback", "local", privateAgentMd),
+	];
+	const router = createNshRouter({
 		...ctx,
+		defaultCwd: root,
 		extensionRoots: [extRoot],
 		backend: {
 			sessions: {
-				listSlashCommandsForCwd: vi.fn(async () => [
-					{
-						name: "own",
-						description: "Short",
-						source: "skill",
-						supported: true,
-						skill: {
-							name: "own",
-							description: "Short",
-							scope: "user",
-							source: "npm:@gyoungwe/pi-core",
-							path: skillPath,
-							disableModelInvocation: false,
-						},
-					},
-					{
-						name: "esc",
-						description: "Fallback",
-						source: "skill",
-						supported: true,
-						skill: {
-							name: "esc",
-							description: "Fallback",
-							scope: "user",
-							source: "local",
-							path: escapeLink,
-							disableModelInvocation: false,
-						},
-					},
-				]),
+				listSlashCommandsForCwd: vi.fn(async () => rows),
 				reloadMcpSessions,
 			} as unknown as NonNullable<Backend["sessions"]>,
 			packages: {
@@ -285,8 +313,7 @@ it("reads SKILL.md markdown, normalizes @gyoungwe repo, updates builtin extensio
 				listPluginSources: vi.fn(async () => []),
 			} as unknown as NonNullable<Backend["packages"]>,
 		},
-	};
-	const router = createNshRouter(fullCtx);
+	});
 	const skills = (await router.invoke("settings.listSkills", [])) as Array<{
 		id: string;
 		repo: string;
@@ -296,18 +323,14 @@ it("reads SKILL.md markdown, normalizes @gyoungwe repo, updates builtin extensio
 		repo: "Gyoungwe/drone-plugins",
 		detailMarkdown: "# Real Skill\n\nDetailed instructions.\n",
 	});
-	expect(skills.find((s) => s.id === "esc")).toMatchObject({ detailMarkdown: "Fallback" });
+	if (createdFileSymlink) {
+		expect(skills.find((s) => s.id === "esc")).toMatchObject({ detailMarkdown: "Fallback" });
+	}
+	expect(skills.find((s) => s.id === "priv")).toMatchObject({ detailMarkdown: "PrivateFallback" });
 	expect(await router.invoke("settings.updateBuiltinExtension", ["pi-core"])).toMatchObject({
 		id: "pi-core",
 		version: "1.1.0",
 		updated: true,
 	});
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
-
-	const localExtDir = join(root, "local-ext");
-	await mkdir(localExtDir);
-	expect(await pickExtensionFolderPath(fullCtx, async () => localExtDir)).toBe(await realpath(localExtDir));
-	await expect(pickExtensionFolderPath(fullCtx, async () => ctx.agentDir)).rejects.toMatchObject({
-		code: "PRIVATE_PATH",
-	});
 });

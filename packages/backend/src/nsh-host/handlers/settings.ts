@@ -6,6 +6,7 @@ import { getSubscriptionQuota } from "../../settings/subscription-quota";
 import { disabledExtensions } from "../extension-state";
 import { preferences } from "../state";
 import {
+	type AccountQuotaProviderItem,
 	type AccountQuotaSnapshot,
 	type BuiltinExtensionInfo,
 	type DroneSettingsSnapshot,
@@ -27,26 +28,14 @@ import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensio
 import { mobileLinkHandlers } from "./mobile-link-handler";
 import { modelHandlers } from "./models";
 import { nativePrompt } from "./native-auth";
+import { sanitizeSecretText } from "./settings-guards";
 import { skillSettings } from "./skills";
 import { taskAssistance } from "./task-assistance";
-import { isWebdavPasswordSet, webdavHandlers } from "./webdav-handler";
+import { isWebdavPasswordSet, normalizeWebdavEndpoint, webdavHandlers } from "./webdav-handler";
 import { workspacePath } from "./workspace";
 
 function sanitizeProbeError(raw?: string): string {
-	const cleaned = (raw ?? "")
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-		.replaceAll(/\bBasic\s+[A-Za-z0-9+/=]+/giu, "Basic [REDACTED]")
-		.replaceAll(
-			/\b(sk-[A-Za-z0-9_-]{8,}|ya29\.[A-Za-z0-9._-]+|AIza[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{10,})\b/gu,
-			"[REDACTED]",
-		)
-		.replaceAll(
-			/(api[_-]?key|token|secret|password|passwd|authorization)\s*[:=]\s*[^\s,;]+/giu,
-			"$1=[REDACTED]",
-		)
-		.replaceAll(/https?:\/\/[^/\s@]+@/giu, "https://[REDACTED]@")
-		.trim();
-	return cleaned ? cleaned.slice(0, 240) : "Provider probe failed";
+	return sanitizeSecretText(raw, "Provider probe failed");
 }
 
 function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
@@ -224,16 +213,29 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 
 function quotaSettings(): Record<string, RpcHandler> {
 	const readQuota = async (): Promise<AccountQuotaSnapshot> => {
-		const provider = (await getSubscriptionQuota()).providers.find((p) => p.groups.length);
-		const buckets = provider?.groups.flatMap((g) => g.buckets);
-		const short = buckets?.find((b) => b.window === "5h");
-		const weekly = buckets?.find((b) => b.window === "weekly");
-		if (!provider || !short || !weekly)
-			throw new NshHostError("QUOTA_UNAVAILABLE", "Subscription quota unavailable");
+		const rawProviders = (await getSubscriptionQuota()).providers;
+		const providers: AccountQuotaProviderItem[] = [];
+		for (const p of rawProviders) {
+			if (!p.groups.length) continue;
+			const buckets = p.groups.flatMap((g) => g.buckets);
+			const short = buckets.find((b) => b.window === "5h");
+			const weekly = buckets.find((b) => b.window === "weekly");
+			if (!short || !weekly) continue;
+			providers.push({
+				provider: p.providerId,
+				accountName: p.label,
+				fiveHourRemainingPct: short.remainingPercent,
+				sevenDayRemainingPct: weekly.remainingPercent,
+			});
+		}
+		const first = providers[0];
+		if (!first) throw new NshHostError("QUOTA_UNAVAILABLE", "Subscription quota unavailable");
 		return {
-			accountName: provider.label,
-			fiveHourRemainingPct: short.remainingPercent,
-			sevenDayRemainingPct: weekly.remainingPercent,
+			accountName: first.accountName,
+			fiveHourRemainingPct: first.fiveHourRemainingPct,
+			sevenDayRemainingPct: first.sevenDayRemainingPct,
+			...(first.provider ? { provider: first.provider } : {}),
+			...(providers.length > 1 ? { providers } : {}),
 		};
 	};
 	return {
@@ -325,6 +327,13 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			}
 			if (patch.translationModel !== undefined) {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
+			}
+			if (patch.webdavUrl !== undefined) {
+				if (typeof patch.webdavUrl !== "string") {
+					throw new NshHostError("INVALID_ARGS", "Expected string webdavUrl");
+				}
+				const trimmed = patch.webdavUrl.trim();
+				patch.webdavUrl = trimmed ? normalizeWebdavEndpoint(trimmed).endpoint : "";
 			}
 			return snapshot(await state.update((old) => ({ ...old, ...patch })));
 		},

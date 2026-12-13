@@ -2,6 +2,7 @@ import type { ContextUsageInfo, SessionMeta } from "@drone/shared";
 import { newPromptIds } from "@drone/shared";
 import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
+import { preferences } from "../state";
 import {
 	type ContextUsageSnapshot,
 	type InsectId,
@@ -161,6 +162,18 @@ function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMet
 		});
 		if (input.title) {
 			await sessions.setSessionName(meta.sessionId, input.title);
+		}
+		if (ctx.backend.sessionPermissions) {
+			const prefs = await preferences(ctx)
+				.read()
+				.catch(() => null);
+			if (prefs?.permissionMode === "full") {
+				try {
+					ctx.backend.sessionPermissions.setMode(meta.sessionId, "fullAccess");
+				} catch {
+					// Ignore if session is not bound to SessionPermissionService yet.
+				}
+			}
 		}
 		fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
 		const summary = mapSessionMeta(meta, new Set(), new Set());

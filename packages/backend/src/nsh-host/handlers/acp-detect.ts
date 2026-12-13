@@ -12,11 +12,30 @@ import {
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { privateState } from "../state";
 import { type IntegrationToggleEntry, type NshHostContext, NshHostError } from "../types";
+import { isBlockedMcpHost } from "./settings-guards";
 
 const ACP_PROBE_TIMEOUT_MS = 2_000;
 const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const UNSAFE_COMMAND_RE = /[\0\r\n;|&$`<>]/;
+const UNSAFE_COMMAND_RE = /[;|&$`<>]/;
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const BLOCKED_ENV_KEYS = new Set([
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+	"DYLD_INSERT_LIBRARIES",
+	"DYLD_LIBRARY_PATH",
+	"DYLD_FRAMEWORK_PATH",
+	"NODE_OPTIONS",
+	"BASH_ENV",
+	"ENV",
+	"PYTHONSTARTUP",
+]);
 const ALLOWED_EXPOSURES = new Set(["deferred", "codemode", "direct"]);
 
 export interface AcpProbeSpec {
@@ -101,7 +120,10 @@ export async function detectAcpIntegrations(
 				enabled: pref.enabled,
 				...(version ? { version } : {}),
 				binaryPath,
+				fullPermission: pref.fullPermissions,
 				fullPermissions: pref.fullPermissions,
+				toolRouting: true,
+				available: true,
 				routeCapabilities: ["tools", "skills", "mcp", "host-permission-gate"],
 			};
 		}),
@@ -160,6 +182,12 @@ function validateHttpsUrl(rawUrl: unknown): string {
 	if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
 		throw new NshHostError("INVALID_ARGS", "Expected HTTPS endpoint without credentials or query");
 	}
+	if (isBlockedMcpHost(parsed.hostname)) {
+		throw new NshHostError(
+			"INVALID_ARGS",
+			"Private, loopback, or local-network MCP HTTPS endpoints are not allowed",
+		);
+	}
 	return parsed.href;
 }
 
@@ -169,12 +197,22 @@ function validateStdioConfig(input: McpServerInput): {
 	env?: Record<string, string>;
 } {
 	const command = typeof input.command === "string" ? input.command.trim() : "";
-	if (!command || command.length > 512 || UNSAFE_COMMAND_RE.test(command)) {
+	if (
+		!command ||
+		command.length > 512 ||
+		command.startsWith("-") ||
+		hasControlChar(command) ||
+		UNSAFE_COMMAND_RE.test(command)
+	) {
 		throw new NshHostError("INVALID_ARGS", "Invalid stdio command");
 	}
 	let args: string[] | undefined;
 	if (input.args !== undefined) {
-		if (!Array.isArray(input.args) || input.args.some((a) => typeof a !== "string" || a.includes("\0"))) {
+		if (
+			!Array.isArray(input.args) ||
+			input.args.length > 64 ||
+			input.args.some((a) => typeof a !== "string" || a.length > 4096 || a.includes("\0"))
+		) {
 			throw new NshHostError("INVALID_ARGS", "Invalid stdio args");
 		}
 		args = input.args.map(String);
@@ -184,12 +222,18 @@ function validateStdioConfig(input: McpServerInput): {
 		if (!input.env || typeof input.env !== "object" || Array.isArray(input.env)) {
 			throw new NshHostError("INVALID_ARGS", "Invalid stdio env");
 		}
+		const entries = Object.entries(input.env as Record<string, unknown>);
+		if (entries.length > 64) {
+			throw new NshHostError("INVALID_ARGS", "Too many stdio env entries");
+		}
 		env = {};
-		for (const [k, v] of Object.entries(input.env as Record<string, unknown>)) {
+		for (const [k, v] of entries) {
 			if (
 				!ENV_KEY_RE.test(k) ||
 				Object.hasOwn(Object.prototype, k) ||
+				BLOCKED_ENV_KEYS.has(k.toUpperCase()) ||
 				typeof v !== "string" ||
+				v.length > 4096 ||
 				v.includes("\0")
 			) {
 				throw new NshHostError("INVALID_ARGS", `Invalid env entry: ${k}`);
@@ -305,6 +349,15 @@ export async function updateMcpServerStructured(
 	}
 	if (patch.exposure !== undefined) {
 		next.exposure = validateExposure(patch.exposure);
+	}
+	if (patch.transport !== undefined && patch.transport !== "https" && patch.transport !== "stdio") {
+		throw new NshHostError("INVALID_ARGS", "Unsupported MCP transport");
+	}
+	if (
+		(patch.transport === "https" && patch.command !== undefined) ||
+		(patch.transport === "stdio" && patch.url !== undefined)
+	) {
+		throw new NshHostError("INVALID_ARGS", "Conflicting MCP transport fields");
 	}
 	const isSwitchToHttps =
 		patch.transport === "https" || (patch.url !== undefined && patch.transport !== "stdio");

@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { type LoadedSkill, npmPackageName } from "@drone/shared";
 import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
+import { isWithinDirectory } from "./settings-guards";
 
 const MAX_SKILL_MARKDOWN_BYTES = 64 * 1024;
 const OWN_SKILLS_REPO = "Gyoungwe/drone-plugins";
@@ -21,12 +22,6 @@ function parseSummaries(result: string): unknown[] {
 		if (!(error instanceof SyntaxError)) throw error;
 	}
 	return [];
-}
-
-function isWithinDir(candidate: string, root: string): boolean {
-	if (candidate === root) return true;
-	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-	return candidate.startsWith(prefix);
 }
 
 function normalizeSkillRepo(s: LoadedSkill): string {
@@ -48,11 +43,17 @@ function normalizeSkillRepo(s: LoadedSkill): string {
 	return rawRepo || src;
 }
 
-async function allowedSkillRoots(ctx: NshHostContext): Promise<string[]> {
+async function allowedSkillRoots(ctx: NshHostContext): Promise<{
+	roots: string[];
+	agentReal: string | null;
+	allowedAgentSubdirs: string[];
+}> {
+	const agentNpm = join(ctx.agentDir, "npm");
+	const agentSkills = join(ctx.agentDir, "skills");
 	const candidates = [
 		...(ctx.extensionRoots ?? []),
-		join(ctx.agentDir, "npm"),
-		join(ctx.agentDir, "skills"),
+		agentNpm,
+		agentSkills,
 		ctx.defaultCwd,
 		...ctx.workspaceRoots,
 	];
@@ -62,10 +63,20 @@ async function allowedSkillRoots(ctx: NshHostContext): Promise<string[]> {
 		const real = await realpath(candidate).catch(() => null);
 		if (real) roots.push(real);
 	}
-	return roots;
+	const agentReal = existsSync(ctx.agentDir) ? await realpath(ctx.agentDir).catch(() => null) : null;
+	const allowedAgentSubdirs: string[] = [];
+	for (const sub of [agentNpm, agentSkills]) {
+		if (!existsSync(sub)) continue;
+		const real = await realpath(sub).catch(() => null);
+		if (real) allowedAgentSubdirs.push(real);
+	}
+	return { roots, agentReal, allowedAgentSubdirs };
 }
 
-async function readSkillMarkdown(s: LoadedSkill, roots: readonly string[]): Promise<string> {
+async function readSkillMarkdown(
+	s: LoadedSkill,
+	bounds: { roots: readonly string[]; agentReal: string | null; allowedAgentSubdirs: readonly string[] },
+): Promise<string> {
 	const fallback = s.description;
 	const rawPath = s.path;
 	if (typeof rawPath !== "string" || !rawPath.trim() || !isAbsolute(rawPath) || rawPath.includes("\0")) {
@@ -77,13 +88,22 @@ async function readSkillMarkdown(s: LoadedSkill, roots: readonly string[]): Prom
 	if (!linkInfo || linkInfo.isSymbolicLink() || !linkInfo.isFile()) return fallback;
 	const real = await realpath(rawPath).catch(() => null);
 	if (!real) return fallback;
-	if (!roots.some((root) => isWithinDir(real, root))) return fallback;
+	if (!bounds.roots.some((root) => isWithinDirectory(real, root))) return fallback;
+	// Even if defaultCwd is an ancestor of agentDir (e.g. HOME), never read private files inside agentDir.
+	if (
+		bounds.agentReal &&
+		isWithinDirectory(real, bounds.agentReal) &&
+		!bounds.allowedAgentSubdirs.some((sub) => isWithinDirectory(real, sub))
+	) {
+		return fallback;
+	}
 	const info = await stat(real).catch(() => null);
 	if (!info?.isFile() || info.size === 0 || info.size > MAX_SKILL_MARKDOWN_BYTES) {
 		return fallback;
 	}
 	const text = await readFile(real, "utf8").catch(() => "");
-	return text.trim() ? text : fallback;
+	if (!text.trim() || Buffer.byteLength(text, "utf8") > MAX_SKILL_MARKDOWN_BYTES) return fallback;
+	return text;
 }
 
 export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
@@ -93,7 +113,7 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			c.skill ? [c.skill] : [],
 		);
 	async function skills(): Promise<SkillCatalogEntry[]> {
-		const [rows, saved, roots] = await Promise.all([catalog(), cache.read(), allowedSkillRoots(ctx)]);
+		const [rows, saved, bounds] = await Promise.all([catalog(), cache.read(), allowedSkillRoots(ctx)]);
 		const key = (s: LoadedSkill) =>
 			createHash("sha256")
 				.update(JSON.stringify([s.name, s.description]))
@@ -124,7 +144,7 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			rows.map(async (s) => {
 				const translated = saved[key(s)];
 				const zh = chinese(s.description);
-				const detailMarkdown = await readSkillMarkdown(s, roots);
+				const detailMarkdown = await readSkillMarkdown(s, bounds);
 				return {
 					id: s.name,
 					name: s.name,

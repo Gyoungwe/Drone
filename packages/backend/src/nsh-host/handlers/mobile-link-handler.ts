@@ -42,7 +42,7 @@ function formatStatus(state: MobileLinkPersisted): MobileLinkStatus {
 	const gatewayOrigin = resolveGatewayOrigin(state.port);
 	const devices = state.devices.map((d) => ({ ...d }));
 	const connectedDevices = devices.filter((d) => d.online).length;
-	const hasValidCode = Boolean(state.pairingCode) && state.pairingExpiresAt > Date.now();
+	const hasValidCode = state.enabled && Boolean(state.pairingCode) && state.pairingExpiresAt > Date.now();
 	const pairingCode = hasValidCode ? state.pairingCode : undefined;
 	const pairingUrl = pairingCode ? `${gatewayOrigin}/pair?code=${pairingCode}` : undefined;
 	return {
@@ -113,22 +113,29 @@ export function mobileLinkHandlers(ctx: NshHostContext): Record<string, RpcHandl
 				...old,
 				enabled: nextEnabled,
 				accessMode: nextMode,
-				...(needCode
-					? { pairingCode: generatePairingCode(), pairingExpiresAt: Date.now() + PAIRING_TTL_MS }
-					: {}),
+				...(!nextEnabled
+					? { pairingCode: "", pairingExpiresAt: 0 }
+					: needCode
+						? { pairingCode: generatePairingCode(), pairingExpiresAt: Date.now() + PAIRING_TTL_MS }
+						: {}),
 			}));
 			if (nextMode !== prev.accessMode) ctx.emitEvent({ type: "access_mode", mode: nextMode });
 			return formatStatus(updated);
 		},
 
-		"settings.rotateMobilePairing": async (): Promise<MobileLinkStatus> =>
-			formatStatus(
+		"settings.rotateMobilePairing": async (): Promise<MobileLinkStatus> => {
+			const prev = await store.read();
+			if (!prev.enabled) {
+				throw new NshHostError("INVALID_STATE", "Mobile link must be enabled before rotating pairing code");
+			}
+			return formatStatus(
 				await store.update((old) => ({
 					...old,
 					pairingCode: generatePairingCode(),
 					pairingExpiresAt: Date.now() + PAIRING_TTL_MS,
 				})),
-			),
+			);
+		},
 
 		"settings.revokeMobileDevice": async (rawDeviceId): Promise<MobileLinkStatus> => {
 			const deviceId = typeof rawDeviceId === "string" ? rawDeviceId.trim() : "";

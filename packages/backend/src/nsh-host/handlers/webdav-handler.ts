@@ -3,6 +3,7 @@ import { HostCredentialVault, normalizeWebdavOrigin } from "../../extensions/cre
 import { localFileKeyProtector } from "../../storage/host-signing-key";
 import { preferences } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
+import { sanitizeSecretText } from "./settings-guards";
 
 const WEBDAV_TIMEOUT_MS = 8_000;
 
@@ -31,16 +32,44 @@ export interface WebdavTestResult {
 export interface WebdavSyncResult {
 	ok: boolean;
 	syncedAt?: string;
+	message: string;
 	detail: string;
 }
 
-function sanitizeWebdavError(raw: string): string {
-	return raw
-		.replaceAll(/\bBasic\s+[A-Za-z0-9+/=]+/giu, "Basic [REDACTED]")
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-		.replaceAll(/(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/giu, "$1=[REDACTED]")
-		.replaceAll(/https?:\/\/[^/\s@]+@/giu, "https://[REDACTED]@")
-		.slice(0, 240);
+/** Validate a full WebDAV endpoint (preserving path) while deriving its vault origin key. */
+export function normalizeWebdavEndpoint(raw: string): { endpoint: string; origin: string } {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw.trim());
+	} catch {
+		throw new NshHostError("INVALID_ARGS", "Invalid WebDAV URL");
+	}
+	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+		throw new NshHostError(
+			"INVALID_ARGS",
+			"WebDAV endpoint must not contain credentials, query, or fragment",
+		);
+	}
+	const host = parsed.hostname.toLowerCase();
+	if (host === "0.0.0.0" || host.startsWith("169.254.") || /^\[?fe[89ab][0-9a-f]:/i.test(host)) {
+		throw new NshHostError("INVALID_ARGS", "Link-local or metadata WebDAV endpoint is not allowed");
+	}
+	let origin: string;
+	try {
+		origin = normalizeWebdavOrigin(parsed.origin);
+	} catch (error) {
+		throw new NshHostError("INVALID_ARGS", error instanceof Error ? error.message : "Invalid WebDAV URL");
+	}
+	const pathname = parsed.pathname === "/" ? "" : parsed.pathname;
+	return { endpoint: `${origin}${pathname}`, origin };
+}
+
+function webdavOriginFromStored(rawUrl: string): string | null {
+	try {
+		return normalizeWebdavEndpoint(rawUrl).origin;
+	} catch {
+		return null;
+	}
 }
 
 function resolveVault(ctx: NshHostContext): HostCredentialVault {
@@ -63,6 +92,7 @@ async function probeWebdav(
 		const res = await fetchImpl(url, {
 			method: "PROPFIND",
 			headers: { Depth: "0", Authorization: `Basic ${auth}` },
+			redirect: "manual",
 			signal: AbortSignal.timeout(WEBDAV_TIMEOUT_MS),
 		});
 		const latencyMs = Date.now() - start;
@@ -78,7 +108,7 @@ async function probeWebdav(
 		return {
 			ok: false,
 			latencyMs: Date.now() - start,
-			message: sanitizeWebdavError(msg) || "WebDAV connection failed",
+			message: sanitizeSecretText(msg, "WebDAV connection failed"),
 		};
 	}
 }
@@ -112,28 +142,24 @@ async function saveCredentials(
 	const { url: rawUrl, username, password, enabled } = parseSaveInput(rawInput);
 	if (!rawUrl) {
 		const prev = await state.read();
-		if (prev.webdavUrl) await vault.clearWebdav(prev.webdavUrl).catch(() => undefined);
+		const prevOrigin = prev.webdavUrl ? webdavOriginFromStored(prev.webdavUrl) : null;
+		if (prevOrigin) await vault.clearWebdav(prevOrigin).catch(() => undefined);
 		await state.update((old) => ({ ...old, webdavUrl: "", webdavEnabled: false, webdavUsername: "" }));
 		return { ok: true, url: "", username: "", passwordSet: false, enabled: false };
 	}
-	let origin: string;
-	try {
-		origin = normalizeWebdavOrigin(rawUrl);
-	} catch (error) {
-		throw new NshHostError("INVALID_ARGS", error instanceof Error ? error.message : "Invalid WebDAV URL");
-	}
+	const { endpoint, origin } = normalizeWebdavEndpoint(rawUrl);
 	const existing = await vault.webdav(origin);
 	if (password && password.length > 0) await vault.saveWebdav(origin, username, password);
 	else if (existing && username && existing.username !== username)
 		await vault.saveWebdav(origin, username, existing.password);
 	await state.update((old) => ({
 		...old,
-		webdavUrl: origin,
+		webdavUrl: endpoint,
 		webdavEnabled: enabled,
 		webdavUsername: username,
 	}));
 	const stored = await vault.webdav(origin);
-	return { ok: true, url: origin, username, passwordSet: Boolean(stored?.password), enabled };
+	return { ok: true, url: endpoint, username, passwordSet: Boolean(stored?.password), enabled };
 }
 
 export function webdavHandlers(
@@ -148,23 +174,37 @@ export function webdavHandlers(
 		"settings.testWebdav": async (): Promise<WebdavTestResult> => {
 			const url = (await state.read()).webdavUrl?.trim();
 			if (!url) return { ok: false, latencyMs: 0, message: "WebDAV endpoint is not configured" };
-			const cred = await vault.webdav(url).catch(() => null);
+			const origin = webdavOriginFromStored(url);
+			if (!origin) return { ok: false, latencyMs: 0, message: "WebDAV endpoint is invalid" };
+			const cred = await vault.webdav(origin).catch(() => null);
 			if (!cred) return { ok: false, latencyMs: 0, message: "WebDAV credentials are not configured" };
 			return probeWebdav(fetchImpl, url, cred.username, cred.password);
 		},
 		"settings.syncWebdavNow": async (): Promise<WebdavSyncResult> => {
 			const prefs = await state.read();
 			const url = prefs.webdavUrl?.trim();
-			if (!prefs.webdavEnabled || !url)
-				return { ok: false, detail: "WebDAV sync is disabled or unconfigured" };
-			const cred = await vault.webdav(url).catch(() => null);
-			if (!cred) return { ok: false, detail: "WebDAV credentials are missing" };
+			if (!prefs.webdavEnabled || !url) {
+				const msg = "WebDAV sync is disabled or unconfigured";
+				return { ok: false, message: msg, detail: msg };
+			}
+			const origin = webdavOriginFromStored(url);
+			if (!origin) {
+				const msg = "WebDAV endpoint is invalid";
+				return { ok: false, message: msg, detail: msg };
+			}
+			const cred = await vault.webdav(origin).catch(() => null);
+			if (!cred) {
+				const msg = "WebDAV credentials are missing";
+				return { ok: false, message: msg, detail: msg };
+			}
 			const check = await probeWebdav(fetchImpl, url, cred.username, cred.password);
-			if (!check.ok) return { ok: false, detail: check.message };
+			if (!check.ok) return { ok: false, message: check.message, detail: check.message };
+			const detail = `Connected to ${url} (${check.latencyMs}ms)`;
 			return {
 				ok: true,
 				syncedAt: new Date().toISOString(),
-				detail: `Connected to ${url} (${check.latencyMs}ms)`,
+				message: detail,
+				detail,
 			};
 		},
 	};
@@ -172,8 +212,10 @@ export function webdavHandlers(
 
 export async function isWebdavPasswordSet(ctx: NshHostContext, url?: string): Promise<boolean> {
 	if (!url?.trim()) return false;
+	const origin = webdavOriginFromStored(url);
+	if (!origin) return false;
 	const cred = await resolveVault(ctx)
-		.webdav(url)
+		.webdav(origin)
 		.catch(() => null);
 	return Boolean(cred?.password);
 }

@@ -1,9 +1,10 @@
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
 import type { PackageServicePort } from "../../services/packages";
 import { type BuiltinExtensionInfo, type NshHostContext, NshHostError } from "../types";
 import { pick } from "./conversation-files";
+import { assertNotProtectedDir } from "./settings-guards";
 import { publicPath } from "./workspace";
 
 const SAFE_FIRST_PARTY_PKG_RE = /^@gyoungwe\/[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -16,7 +17,7 @@ export interface BuiltinExtensionUpdateResult extends BuiltinExtensionInfo {
 
 export function assertSafeFirstPartyPackage(name: string): string {
 	const trimmed = name.trim();
-	if (!SAFE_FIRST_PARTY_PKG_RE.test(trimmed)) {
+	if (!SAFE_FIRST_PARTY_PKG_RE.test(trimmed) || trimmed.includes("..")) {
 		throw new NshHostError("INVALID_ARGS", `Invalid first-party package name: ${name}`);
 	}
 	return trimmed;
@@ -78,11 +79,17 @@ export async function pickExtensionFolderPath(ctx: NshHostContext, chooseDir = p
 	if (!isAbsolute(picked) || picked.includes("\0")) {
 		throw new NshHostError("INVALID_PATH", "Absolute extension folder path required");
 	}
+	const linkInfo = await lstat(picked).catch(() => null);
+	if (!linkInfo) throw new NshHostError("INVALID_PATH", "Extension folder does not exist");
+	if (linkInfo.isSymbolicLink()) {
+		throw new NshHostError("INVALID_PATH", "Symlink extension folder is not allowed");
+	}
 	const canonical = await realpath(picked);
 	const info = await stat(canonical);
 	if (!info.isDirectory()) {
 		throw new NshHostError("INVALID_PATH", "Selected path must be a directory");
 	}
+	assertNotProtectedDir(canonical);
 	await publicPath(ctx, canonical, true);
 	ctx.workspaceRoots.add(canonical);
 	return canonical;
