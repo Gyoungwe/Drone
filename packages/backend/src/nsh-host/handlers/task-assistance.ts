@@ -5,7 +5,7 @@ import { fastbrainConfig } from "../../extensions/fastbrain";
 import { privateState } from "../state";
 import { type FastBrainStatus, type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { pick } from "./conversation-files";
-import { assertNotProtectedDir, sanitizeSecretText } from "./settings-guards";
+import { assertNoSymlinkAncestors, assertNotProtectedDir, sanitizeSecretText } from "./settings-guards";
 import { publicPath } from "./workspace";
 
 const NOT_INSTALLED_LAYA: LocalLayaStatusView = {
@@ -38,6 +38,7 @@ async function validateModelDir(ctx: NshHostContext, rawDir: string): Promise<st
 	if (linkInfo.isSymbolicLink()) {
 		throw new NshHostError("INVALID_PATH", "Symlink model directory is not allowed");
 	}
+	await assertNoSymlinkAncestors(trimmed);
 	const canonical = await realpath(trimmed);
 	const info = await stat(canonical);
 	if (!info.isDirectory()) throw new NshHostError("INVALID_PATH", "Model path must be a directory");

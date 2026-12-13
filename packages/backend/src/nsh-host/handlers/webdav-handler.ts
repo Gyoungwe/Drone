@@ -3,7 +3,7 @@ import { HostCredentialVault, normalizeWebdavOrigin } from "../../extensions/cre
 import { localFileKeyProtector } from "../../storage/host-signing-key";
 import { preferences } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import { sanitizeSecretText } from "./settings-guards";
+import { isBlockedWebdavHost, sanitizeSecretText } from "./settings-guards";
 
 const WEBDAV_TIMEOUT_MS = 8_000;
 
@@ -50,8 +50,7 @@ export function normalizeWebdavEndpoint(raw: string): { endpoint: string; origin
 			"WebDAV endpoint must not contain credentials, query, or fragment",
 		);
 	}
-	const host = parsed.hostname.toLowerCase();
-	if (host === "0.0.0.0" || host.startsWith("169.254.") || /^\[?fe[89ab][0-9a-f]:/i.test(host)) {
+	if (isBlockedWebdavHost(parsed.hostname)) {
 		throw new NshHostError("INVALID_ARGS", "Link-local or metadata WebDAV endpoint is not allowed");
 	}
 	let origin: string;
@@ -101,14 +100,14 @@ async function probeWebdav(
 			ok: false,
 			latencyMs,
 			status: res.status,
-			message: `WebDAV HTTP ${res.status} ${res.statusText || ""}`.trim(),
+			message: `WebDAV HTTP ${res.status} ${sanitizeSecretText(res.statusText, "", [password])}`.trim(),
 		};
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
 		return {
 			ok: false,
 			latencyMs: Date.now() - start,
-			message: sanitizeSecretText(msg, "WebDAV connection failed"),
+			message: sanitizeSecretText(msg, "WebDAV connection failed", [password]),
 		};
 	}
 }

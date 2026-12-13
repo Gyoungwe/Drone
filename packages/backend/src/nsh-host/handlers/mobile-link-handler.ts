@@ -12,6 +12,7 @@ import {
 
 const DEFAULT_GATEWAY_PORT = 8787;
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 interface MobileLinkPersisted {
 	enabled: boolean;
@@ -138,8 +139,14 @@ export function mobileLinkHandlers(ctx: NshHostContext): Record<string, RpcHandl
 		},
 
 		"settings.revokeMobileDevice": async (rawDeviceId): Promise<MobileLinkStatus> => {
-			const deviceId = typeof rawDeviceId === "string" ? rawDeviceId.trim() : "";
-			if (!deviceId) throw new NshHostError("INVALID_ARGS", "Device ID is required");
+			if (
+				typeof rawDeviceId !== "string" ||
+				!DEVICE_ID_RE.test(rawDeviceId) ||
+				Object.hasOwn(Object.prototype, rawDeviceId)
+			) {
+				throw new NshHostError("INVALID_ARGS", "Invalid device ID");
+			}
+			const deviceId = rawDeviceId;
 			const prev = await store.read();
 			if (!prev.devices.some((d) => d.id === deviceId)) {
 				throw new NshHostError("NOT_FOUND", `Unknown mobile device: ${deviceId}`);

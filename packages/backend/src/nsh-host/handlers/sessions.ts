@@ -135,6 +135,19 @@ export function createSessionHandlers(ctx: NshHostContext): Record<string, RpcHa
 		...childActions(ctx, async () => (await snapshot()).metas),
 	};
 }
+async function syncSessionPermissionMode(ctx: NshHostContext, sessionId: string): Promise<void> {
+	if (!ctx.backend.sessionPermissions) return;
+	const prefs = await preferences(ctx)
+		.read()
+		.catch(() => null);
+	if (prefs?.permissionMode !== "full") return;
+	try {
+		ctx.backend.sessionPermissions.setMode(sessionId, "fullAccess");
+	} catch {
+		// Ignore if session is not bound to SessionPermissionService yet.
+	}
+}
+
 function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMeta>): RpcHandler {
 	return async (rawInput): Promise<SessionSummary> => {
 		const input = (rawInput ?? {}) as {
@@ -163,18 +176,7 @@ function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMet
 		if (input.title) {
 			await sessions.setSessionName(meta.sessionId, input.title);
 		}
-		if (ctx.backend.sessionPermissions) {
-			const prefs = await preferences(ctx)
-				.read()
-				.catch(() => null);
-			if (prefs?.permissionMode === "full") {
-				try {
-					ctx.backend.sessionPermissions.setMode(meta.sessionId, "fullAccess");
-				} catch {
-					// Ignore if session is not bound to SessionPermissionService yet.
-				}
-			}
-		}
+		await syncSessionPermissionMode(ctx, meta.sessionId);
 		fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
 		const summary = mapSessionMeta(meta, new Set(), new Set());
 		return {
@@ -219,7 +221,10 @@ function sendSessionHandler(
 			)
 				throw new NshHostError("MODEL_UNAVAILABLE", "Session model unavailable");
 		}
-		if (!live && old.sessionFile) await sessions.openSession(old.sessionFile).catch(rethrowSessionError);
+		if (!live && old.sessionFile) {
+			await sessions.openSession(old.sessionFile).catch(rethrowSessionError);
+			await syncSessionPermissionMode(ctx, sessionId);
+		}
 		if (config.modelRef) {
 			const model = await sessionModel(
 				ctx,

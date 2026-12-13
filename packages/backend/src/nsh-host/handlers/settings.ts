@@ -167,9 +167,9 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			}
 			const name = await nativePrompt({ message: "MCP · 服务器名称", visible: true });
 			const url = await nativePrompt({ message: "MCP · HTTPS URL", visible: true });
-			const entry = api.add(name, url);
+			const created = await addMcpServerStructured(ctx.agentDir, { name, transport: "https", url });
 			await reload();
-			return formatMcpEntry(entry);
+			return created;
 		},
 		"settings.updateMcpServer": async (rawName, rawPatch) => {
 			const updated = await updateMcpServerStructured(ctx.agentDir, rawName, rawPatch);

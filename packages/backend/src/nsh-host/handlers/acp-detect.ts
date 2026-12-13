@@ -16,7 +16,8 @@ import { isBlockedMcpHost } from "./settings-guards";
 
 const ACP_PROBE_TIMEOUT_MS = 2_000;
 const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const UNSAFE_COMMAND_RE = /[;|&$`<>]/;
+const UNSAFE_COMMAND_RE = /[;|&$`<>'"!?*]/;
+const COMMAND_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 function hasControlChar(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
@@ -28,13 +29,20 @@ const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const BLOCKED_ENV_KEYS = new Set([
 	"LD_PRELOAD",
 	"LD_LIBRARY_PATH",
+	"LD_AUDIT",
 	"DYLD_INSERT_LIBRARIES",
 	"DYLD_LIBRARY_PATH",
 	"DYLD_FRAMEWORK_PATH",
+	"DYLD_FALLBACK_LIBRARY_PATH",
 	"NODE_OPTIONS",
+	"ELECTRON_RUN_AS_NODE",
 	"BASH_ENV",
 	"ENV",
+	"IFS",
+	"ZDOTDIR",
 	"PYTHONSTARTUP",
+	"PERL5OPT",
+	"RUBYOPT",
 ]);
 const ALLOWED_EXPOSURES = new Set(["deferred", "codemode", "direct"]);
 
@@ -202,7 +210,8 @@ function validateStdioConfig(input: McpServerInput): {
 		command.length > 512 ||
 		command.startsWith("-") ||
 		hasControlChar(command) ||
-		UNSAFE_COMMAND_RE.test(command)
+		UNSAFE_COMMAND_RE.test(command) ||
+		COMMAND_TRAVERSAL_RE.test(command)
 	) {
 		throw new NshHostError("INVALID_ARGS", "Invalid stdio command");
 	}

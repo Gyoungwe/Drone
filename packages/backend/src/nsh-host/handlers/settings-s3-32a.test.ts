@@ -5,7 +5,8 @@ import type { DecisionModelSettingsView, LocalLayaStatusView } from "@drone/shar
 import { expect, it, vi } from "vitest";
 import { createNshRouter } from "../router";
 import type { DroneEvent, NshHostContext } from "../types";
-import { pickExtensionFolderPath } from "./extensions-update";
+import { assertSafeFirstPartyPackage, pickExtensionFolderPath } from "./extensions-update";
+import { sanitizeSecretText } from "./settings-guards";
 import { taskAssistance } from "./task-assistance";
 
 type Backend = NshHostContext["backend"];
@@ -174,7 +175,13 @@ it("blocks symlinks, private agentDir, and protected system directories in impor
 	await mkdir(modelDir);
 	const linkDir = join(root, "laya-link");
 	await symlink(modelDir, linkDir, process.platform === "win32" ? "junction" : undefined);
+	const nestedSub = join(modelDir, "sub");
+	await mkdir(nestedSub);
+	const parentLinkSub = join(linkDir, "sub");
 	await expect(router.invoke("settings.importLocalLayaDir", [linkDir])).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(router.invoke("settings.importLocalLayaDir", [parentLinkSub])).rejects.toMatchObject({
 		code: "INVALID_PATH",
 	});
 	await expect(router.invoke("settings.importLocalLayaDir", [ctx.agentDir])).rejects.toMatchObject({
@@ -186,6 +193,9 @@ it("blocks symlinks, private agentDir, and protected system directories in impor
 	});
 	expect(await pickExtensionFolderPath(fullCtx, async () => modelDir)).toBe(await realpath(modelDir));
 	await expect(pickExtensionFolderPath(fullCtx, async () => linkDir)).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+	await expect(pickExtensionFolderPath(fullCtx, async () => parentLinkSub)).rejects.toMatchObject({
 		code: "INVALID_PATH",
 	});
 	await expect(pickExtensionFolderPath(fullCtx, async () => protectedSystemDir)).rejects.toMatchObject({
@@ -261,7 +271,7 @@ function makeSkillRow(name: string, description: string, source: string, path: s
 	};
 }
 
-it("reads SKILL.md markdown, normalizes @gyoungwe repo, and updates builtin extensions", async ({
+it("reads SKILL.md markdown safely and blocks symlinks, oversized files, and private agentDir", async ({
 	onTestFinished,
 }) => {
 	const { root, cwd, ctx } = await makeCtx(onTestFinished);
@@ -281,37 +291,27 @@ it("reads SKILL.md markdown, normalizes @gyoungwe repo, and updates builtin exte
 	} catch (error) {
 		if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
 	}
+	const parentEscapeLink = join(cwd, "link-skill-dir");
+	await symlink(outsideDir, parentEscapeLink, process.platform === "win32" ? "junction" : undefined);
+	const hugeSkillPath = join(skillDir, "HUGE.md");
+	await writeFile(hugeSkillPath, "x".repeat(65 * 1024));
 	const privateAgentMd = join(ctx.agentDir, "PRIVATE.md");
 	await writeFile(privateAgentMd, "# Private Agent Secret");
 
-	const extRoot = join(root, "ext-mods");
-	const pkgDir = join(extRoot, "@gyoungwe", "pi-core");
-	await mkdir(pkgDir, { recursive: true });
-	await writeFile(
-		join(pkgDir, "package.json"),
-		JSON.stringify({ name: "@gyoungwe/pi-core", version: "1.0.0", pi: { extensions: ["index.js"] } }),
-	);
-	await writeFile(join(pkgDir, "index.js"), "export default () => {};");
-
-	const reloadMcpSessions = vi.fn(async () => undefined);
 	const rows = [
 		makeSkillRow("own", "Short", "npm:@gyoungwe/pi-core", skillPath),
 		...(createdFileSymlink ? [makeSkillRow("esc", "Fallback", "local", escapeLink)] : []),
+		makeSkillRow("dir-esc", "DirFallback", "local", join(parentEscapeLink, "SKILL.md")),
+		makeSkillRow("huge", "HugeFallback", "local", hugeSkillPath),
 		makeSkillRow("priv", "PrivateFallback", "local", privateAgentMd),
 	];
 	const router = createNshRouter({
 		...ctx,
 		defaultCwd: root,
-		extensionRoots: [extRoot],
 		backend: {
 			sessions: {
 				listSlashCommandsForCwd: vi.fn(async () => rows),
-				reloadMcpSessions,
 			} as unknown as NonNullable<Backend["sessions"]>,
-			packages: {
-				updatePackage: vi.fn(async () => ({ status: "succeeded", version: "1.1.0" })),
-				listPluginSources: vi.fn(async () => []),
-			} as unknown as NonNullable<Backend["packages"]>,
 		},
 	});
 	const skills = (await router.invoke("settings.listSkills", [])) as Array<{
@@ -326,11 +326,52 @@ it("reads SKILL.md markdown, normalizes @gyoungwe repo, and updates builtin exte
 	if (createdFileSymlink) {
 		expect(skills.find((s) => s.id === "esc")).toMatchObject({ detailMarkdown: "Fallback" });
 	}
+	expect(skills.find((s) => s.id === "dir-esc")).toMatchObject({ detailMarkdown: "DirFallback" });
+	expect(skills.find((s) => s.id === "huge")).toMatchObject({ detailMarkdown: "HugeFallback" });
 	expect(skills.find((s) => s.id === "priv")).toMatchObject({ detailMarkdown: "PrivateFallback" });
+});
+
+it("updates builtin extensions and rejects malicious package names or escaped secrets", async ({
+	onTestFinished,
+}) => {
+	const { root, ctx } = await makeCtx(onTestFinished);
+	const extRoot = join(root, "ext-mods");
+	const pkgDir = join(extRoot, "@gyoungwe", "pi-core");
+	await mkdir(pkgDir, { recursive: true });
+	await writeFile(
+		join(pkgDir, "package.json"),
+		JSON.stringify({ name: "@gyoungwe/pi-core", version: "1.0.0", pi: { extensions: ["index.js"] } }),
+	);
+	await writeFile(join(pkgDir, "index.js"), "export default () => {};");
+	const reloadMcpSessions = vi.fn(async () => undefined);
+	const router = createNshRouter({
+		...ctx,
+		extensionRoots: [extRoot],
+		backend: {
+			sessions: { reloadMcpSessions } as unknown as NonNullable<Backend["sessions"]>,
+			packages: {
+				updatePackage: vi.fn(async () => ({ status: "succeeded", version: "1.1.0" })),
+				listPluginSources: vi.fn(async () => []),
+			} as unknown as NonNullable<Backend["packages"]>,
+		},
+	});
 	expect(await router.invoke("settings.updateBuiltinExtension", ["pi-core"])).toMatchObject({
 		id: "pi-core",
 		version: "1.1.0",
 		updated: true,
 	});
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
+	for (const badPkg of [
+		"@gyoungwe/..",
+		"@gyoungwe/a..b",
+		"@gyoungwe/pkg/sub",
+		"@gyoungwe/pkg@1.0.0",
+		" @gyoungwe/pi-core ",
+		"@gyoungwe/pkg\n",
+	]) {
+		expect(() => assertSafeFirstPartyPackage(badPkg)).toThrow();
+	}
+	const redacted = sanitizeSecretText('{"password": "my\\"escaped\\"pw"} davs://u:s3cr3t@host/dav', "fb");
+	expect(redacted).not.toContain("escaped");
+	expect(redacted).not.toContain("s3cr3t");
 });
