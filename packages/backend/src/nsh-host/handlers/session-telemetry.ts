@@ -329,6 +329,9 @@ export function createSessionTelemetryCollector(agentDir: string): SessionTeleme
 			collector.flush();
 			for (const timer of store.flushTimers.values()) clearTimeout(timer);
 			store.flushTimers.clear();
+			store.pendingTools.clear();
+			store.pendingPrompts.clear();
+			store.pendingDecisions.clear();
 		},
 	};
 	return collector;

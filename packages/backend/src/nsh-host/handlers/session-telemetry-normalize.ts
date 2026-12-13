@@ -1,6 +1,7 @@
 import type * as T from "../types-telemetry";
 
 export const TELEMETRY_MAX_TURNS = 200;
+const TELEMETRY_MAX_ITEMS = 500;
 export const CONFIRM_KINDS: readonly T.ConfirmationKind[] = [
 	"ask_user",
 	"permission",
@@ -24,7 +25,13 @@ export const isPlainObj = (v: unknown): v is Record<string, unknown> =>
 export const asObj = (v: unknown): Record<string, unknown> | undefined => (isPlainObj(v) ? v : undefined);
 
 const strArr = (v: unknown): string[] =>
-	Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, 64) : [];
+	Array.isArray(v)
+		? v
+				.filter((x): x is string => typeof x === "string")
+				.map((x) => x.trim().slice(0, 120))
+				.filter(Boolean)
+				.slice(0, 64)
+		: [];
 
 export function pickInts<K extends string>(
 	src: Record<string, unknown> | undefined,
@@ -80,6 +87,7 @@ export function sanitizeTools(raw: unknown): T.ToolTelemetryItem[] {
 			(x): x is Record<string, unknown> =>
 				isPlainObj(x) && typeof x.name === "string" && Boolean(x.name.trim()),
 		)
+		.slice(0, TELEMETRY_MAX_ITEMS)
 		.map((x) => ({
 			name: (x.name as string).trim().slice(0, 120),
 			source: SOURCES.has(x.source as T.ToolSource) ? (x.source as T.ToolSource) : "extension",
@@ -97,6 +105,7 @@ export function sanitizeSkills(
 	if (!Array.isArray(raw)) return [];
 	const out: T.SkillTelemetryItem[] = [];
 	for (const x of raw) {
+		if (out.length >= TELEMETRY_MAX_ITEMS) break;
 		const slug = isPlainObj(x) ? sanitizeSlug(x.slug) : undefined;
 		if (slug)
 			out.push({

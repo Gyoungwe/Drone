@@ -31,6 +31,21 @@ export type {
 	ResolveKnowledgeProposalOptions,
 } from "./types-knowledge";
 export type {
+	DroneSourceLockFileEntry,
+	DroneSourceLockV1,
+	InstallSkillFinding,
+	InstallSkillInput,
+	InstallSkillResult,
+	InstallSkillScriptFile,
+	RemoteSkillCatalogItem,
+	RemoveSkillInput,
+	RemoveSkillResult,
+	SkillCatalogBrowseParams,
+	SkillCatalogBrowseResult,
+	SkillCatalogSourceId,
+	SkillCatalogSourceInfo,
+} from "./types-skills";
+export type {
 	ConfirmationKind,
 	ConfirmationTelemetryStats,
 	KnowledgeTelemetryStats,
@@ -50,21 +65,6 @@ export type {
 	ToolTelemetryItem,
 	ToolTelemetryStats,
 } from "./types-telemetry";
-export type {
-	DroneSourceLockFileEntry,
-	DroneSourceLockV1,
-	InstallSkillFinding,
-	InstallSkillInput,
-	InstallSkillResult,
-	InstallSkillScriptFile,
-	RemoteSkillCatalogItem,
-	RemoveSkillInput,
-	RemoveSkillResult,
-	SkillCatalogBrowseParams,
-	SkillCatalogBrowseResult,
-	SkillCatalogSourceId,
-	SkillCatalogSourceInfo,
-} from "./types-skills";
 
 export type {
 	RecordUsageEventResult,

@@ -18,9 +18,9 @@ import {
 
 export { TELEMETRY_MAX_TURNS };
 export const TELEMETRY_MAX_SESSIONS = 200;
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SAFE_ID_RE = /^[a-zA-Z0-9._-]{1,120}$/;
-const WIN_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const WIN_DEVICE_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const RESERVED = new Set([".", "..", "__proto__", "constructor", "prototype"]);
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
@@ -34,7 +34,12 @@ export const telemetryDirPath = (agentDir: string): string => join(agentDir, "dr
 export function sanitizeSessionId(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const s = raw.trim();
-	return s && !s.includes("..") && !RESERVED.has(s) && !WIN_DEVICE_RE.test(s) && SAFE_ID_RE.test(s)
+	return s &&
+		!s.includes("..") &&
+		!s.endsWith(".") &&
+		!RESERVED.has(s) &&
+		!WIN_DEVICE_RE.test(s) &&
+		SAFE_ID_RE.test(s)
 		? s
 		: undefined;
 }
@@ -213,10 +218,19 @@ function readJsonSafe(filePath: string): unknown | undefined {
 	}
 	try {
 		const st = fs.fstatSync(fd);
-		if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) {
-			throw new Error(`Expected regular telemetry file: ${filePath}`);
+		if (!st.isFile() || st.size === 0) throw new Error(`Expected regular telemetry file: ${filePath}`);
+		if (st.size > MAX_FILE_BYTES) throw new Error(`Telemetry file exceeds size limit: ${filePath}`);
+		const chunks: Buffer[] = [];
+		const scratch = Buffer.allocUnsafe(Math.min(64 * 1024, st.size + 1));
+		let total = 0;
+		for (;;) {
+			const n = fs.readSync(fd, scratch, 0, scratch.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > MAX_FILE_BYTES) throw new Error(`Telemetry file exceeds size limit: ${filePath}`);
+			chunks.push(Buffer.from(scratch.subarray(0, n)));
 		}
-		return JSON.parse(fs.readFileSync(fd, "utf8")) as unknown;
+		return JSON.parse(Buffer.concat(chunks, total).toString("utf8")) as unknown;
 	} finally {
 		fs.closeSync(fd);
 	}

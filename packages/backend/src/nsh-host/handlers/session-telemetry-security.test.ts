@@ -15,6 +15,7 @@ import {
 	listStoredTelemetry,
 	readSessionTelemetry,
 	recomputeTelemetry,
+	sanitizeSessionId,
 	telemetryDirPath,
 	telemetryFilePath,
 	writeSessionTelemetry,
@@ -122,13 +123,61 @@ it("refuses symlinked files & ancestor junctions (win32-safe), hardens malformed
 	expect(md.content).toContain("bad\\\\\\|cell  \\`code\\`");
 });
 
+it("rejects >2MiB JSON DoS, bounds wide tool/skill arrays, and rejects Windows device/trailing-dot IDs", async () => {
+	const { agentDir } = await setupHarness();
+	await mkdir(telemetryDirPath(agentDir), { recursive: true });
+	for (const bad of ["COM0", "LPT1.txt", "C:foo", "sess."]) expect(sanitizeSessionId(bad)).toBeUndefined();
+	const hugePath = telemetryFilePath(agentDir, "huge-dos");
+	await writeFile(
+		hugePath,
+		`{"version":1,"sessionId":"huge-dos","title":"${"a".repeat(2 * 1024 * 1024 + 64)}"}`,
+		"utf8",
+	);
+	expect(() => readSessionTelemetry(agentDir, "huge-dos")).toThrow(/size limit/i);
+	expect(listStoredTelemetry(agentDir).map((s) => s.sessionId)).not.toContain("huge-dos");
+
+	const wideTools = Array.from({ length: 600 }, (_, i) => ({ name: `tool-${i}`, calls: 1 }));
+	const wideSkills = Array.from({ length: 600 }, (_, i) => ({ slug: `skill-${i}`, reads: 1 }));
+	await writeFile(
+		telemetryFilePath(agentDir, "wide-arrays"),
+		JSON.stringify({
+			version: 1,
+			sessionId: "wide-arrays",
+			routing: { turns: [{ turnIndex: 1, actualTools: ["x".repeat(500)] }] },
+			tools: { byTool: wideTools },
+			skills: { bySkill: wideSkills },
+		}),
+		"utf8",
+	);
+	const wide = readSessionTelemetry(agentDir, "wide-arrays");
+	expect(wide?.tools.byTool).toHaveLength(500);
+	expect(wide?.skills.bySkill).toHaveLength(500);
+	expect(wide?.routing.turns[0]?.actualTools[0]).toHaveLength(120);
+});
+
 it("wires ops.approveAction deny/allow, memory & knowledge proposal resolution, monotonic turnIndex > 200, and dispose flush", async () => {
 	const approvals = new ApprovalService();
 	const gate = approvals.createGate();
 	gate.bindSession("sess-live-1");
 	approvals.register("sess-live-1", gate);
-	const { collector, router, agentDir } = await setupHarness({
+	const { collector, router, agentDir, dir } = await setupHarness({
 		approvals,
+		knowledgeRead: {
+			query: async (kind: string) =>
+				kind === "binding"
+					? { revision: 1 }
+					: {
+							items: [
+								{
+									id: "0194f000-0000-7000-8000-000000000001",
+									proposalHash: "hash-1",
+									path: "notes/a.md",
+									sourceSessionId: "sess-live-1",
+								},
+							],
+						},
+			act: async () => ({ path: "notes/a.md" }),
+		} as unknown as NshHostContext["backend"]["knowledgeRead"],
 		decisionFeedback: {
 			listPendingMemoryProposals: () => [
 				{
@@ -158,6 +207,11 @@ it("wires ops.approveAction deny/allow, memory & knowledge proposal resolution, 
 	expect(await p2).toBe(true);
 
 	await router.invoke("memory.resolveProposal", ["tr-1", "dismiss"]);
+	await router.invoke("knowledge.resolveProposal", [
+		"0194f000-0000-7000-8000-000000000001",
+		"accept",
+		{ proposalHash: "hash-1", projectCwd: dir },
+	]);
 	for (let i = 0; i < 202; i += 1) {
 		collector.recordEvent("sess-live-1", routeHint(["direct-chat"], i === 0 ? 1e20 : Date.now()));
 		collector.recordEvent("sess-live-1", { type: "agent_end", messages: [] } as unknown as SessionEvent);
@@ -170,6 +224,7 @@ it("wires ops.approveAction deny/allow, memory & knowledge proposal resolution, 
 	const finalRec = readSessionTelemetry(agentDir, "sess-live-1");
 	expect(finalRec?.confirmations).toMatchObject({ totalPrompts: 2, approvedCount: 1, rejectedCount: 1 });
 	expect(finalRec?.memory.dismissedCount).toBe(1);
+	expect(finalRec?.knowledge.adoptedCount).toBe(1);
 	expect(finalRec?.routing.turns.at(-1)?.turnIndex).toBe(203);
 	expect(finalRec?.routing.turns.find((t) => t.turnIndex === 202)).toMatchObject({
 		manualVerdict: "miss",
