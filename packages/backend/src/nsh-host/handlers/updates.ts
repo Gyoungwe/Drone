@@ -188,7 +188,19 @@ async function runHomebrewUpgrade(
 			maxBuffer: 4 * 1024 * 1024,
 			env,
 		});
-		const status = buildUpdateStatus(shellVersion, readHotSlotsState(slotsDir), env, platform);
+		const prevState = readHotSlotsState(slotsDir);
+		const nextState = prevState.lastCheckResult
+			? {
+					...prevState,
+					lastCheckResult: {
+						...prevState.lastCheckResult,
+						homebrewUpgradeAvailable: false,
+						updateAvailable: prevState.lastCheckResult.hotUpdateAvailable,
+					},
+				}
+			: prevState;
+		if (nextState !== prevState) writeHotSlotsStateAtomic(slotsDir, nextState);
+		const status = buildUpdateStatus(shellVersion, nextState, env, platform);
 		emitUpdateProgress(ctx, "done", 100, "Homebrew Cask upgrade finished");
 		return {
 			ok: true,
@@ -201,7 +213,19 @@ async function runHomebrewUpgrade(
 	} catch (error) {
 		const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
 		const reason = typeof err.message === "string" ? err.message : "Homebrew upgrade failed";
-		const status = buildUpdateStatus(shellVersion, readHotSlotsState(slotsDir), env, platform);
+		const prevState = readHotSlotsState(slotsDir);
+		const nextState = prevState.lastCheckResult
+			? {
+					...prevState,
+					lastCheckResult: {
+						...prevState.lastCheckResult,
+						homebrewUpgradeAvailable: false,
+						updateAvailable: prevState.lastCheckResult.hotUpdateAvailable,
+					},
+				}
+			: prevState;
+		if (nextState !== prevState) writeHotSlotsStateAtomic(slotsDir, nextState);
+		const status = buildUpdateStatus(shellVersion, nextState, env, platform);
 		emitUpdateProgress(ctx, "error", 100, reason);
 		return {
 			ok: false,
@@ -225,10 +249,27 @@ export function createUpdateHandlers(
 		const state = readHotSlotsState(resolveHotSlotsDir(ctx.agentDir, env));
 		return buildUpdateStatus(resolveShellVersion(opts, env), state, env, platform);
 	};
+	let activeMutation: string | null = null;
+	const withUpdateLock = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+		if (activeMutation) {
+			throw new NshHostError(
+				"UPDATE_IN_PROGRESS",
+				`Another update operation is in progress: ${activeMutation}`,
+			);
+		}
+		activeMutation = name;
+		try {
+			return await fn();
+		} finally {
+			activeMutation = null;
+		}
+	};
 	return {
 		"updates.status": status,
 		"updates.check": async () => (await performUpdateCheck(ctx, opts, env, platform)).result,
-		"updates.applyHotUpdate": () => applyHotUpdate(ctx, opts, env, platform),
-		"updates.upgradeHomebrew": () => runHomebrewUpgrade(ctx, opts, env, platform),
+		"updates.applyHotUpdate": () =>
+			withUpdateLock("applyHotUpdate", () => applyHotUpdate(ctx, opts, env, platform)),
+		"updates.upgradeHomebrew": () =>
+			withUpdateLock("upgradeHomebrew", () => runHomebrewUpgrade(ctx, opts, env, platform)),
 	};
 }

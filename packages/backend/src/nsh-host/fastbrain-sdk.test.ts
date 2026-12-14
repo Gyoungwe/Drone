@@ -136,7 +136,14 @@ it("persists Laya 6 decision point toggles and manages scrubbed decision corpus 
 	expect(updated.points?.find((p) => p.key === "turnRouting")?.enabled).toBe(false);
 	expect(updated.points?.find((p) => p.key === "memoryWriteGate")?.enabled).toBe(false);
 
-	const exportDir = await realpath(agentDir);
+	const exportRoot = await mkdtemp(join(tmpdir(), "nsh-fastbrain-export-"));
+	onTestFinished(() => rm(exportRoot, { recursive: true, force: true }));
+	const exportDir = await realpath(exportRoot);
+	await expect(
+		invoke("settings.exportFastBrainCorpus", [
+			{ mode: "clean-open", destPath: join(agentDir, "exported-clean.jsonl") },
+		]),
+	).rejects.toThrow("private agent directory");
 	const cleanPath = join(exportDir, "exported-clean.jsonl");
 	expect(
 		await invoke("settings.exportFastBrainCorpus", [{ mode: "clean-open", destPath: cleanPath }]),

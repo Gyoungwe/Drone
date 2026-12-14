@@ -269,7 +269,8 @@ describe("createDroneToolSearchExtension MCP namespace scoping", () => {
 				}),
 				"utf8",
 			);
-			const servers = readConfiguredMcpServers(cwd);
+			expect(readConfiguredMcpServers(cwd, false)).not.toContain("pubmed-alt");
+			const servers = readConfiguredMcpServers(cwd, true);
 			expect(servers).toContain("pubmed-alt");
 			expect(servers).not.toContain("disabled-srv");
 		} finally {

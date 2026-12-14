@@ -45,6 +45,9 @@ export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort
 			return clear(cwd);
 		},
 		resolveProposal: async (input) => {
+			if (input.choice === "project" && (!input.projectPath || !projectLayerAvailable(input.projectPath))) {
+				throw new Error(MEMORY_ERROR_CODES.projectLayerUnavailable);
+			}
 			const lib = await piCore.lib();
 			if (typeof lib.resolveMemoryProposal !== "function") {
 				throw new Error("Bundled pi-core does not export resolveMemoryProposal");

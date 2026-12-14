@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { DEFAULT_DECISION_POINTS, type DecisionPointsConfig } from "@drone/shared";
+import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
 import {
 	type FastBrainCorpusClearResult,
@@ -14,7 +15,7 @@ import {
 	type NshHostContext,
 	NshHostError,
 } from "../types";
-import { assertNoSymlinkAncestors, assertNotProtectedDir } from "./settings-guards";
+import { assertNoSymlinkAncestors, assertNotProtectedDir, isWithinDirectory } from "./settings-guards";
 
 const DECISION_POINT_META: ReadonlyArray<{
 	readonly key: FastBrainDecisionPointKey;
@@ -105,7 +106,7 @@ export async function writeLocalDecisionModel(
 			patch.corpusCaptureEnabled ??
 			(typeof existing.corpusCaptureEnabled === "boolean" ? existing.corpusCaptureEnabled : false),
 	};
-	await writeFile(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+	await atomicWriteFile(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 }
 
 export async function scanLocalCorpusStats(corpusDir: string): Promise<FastBrainCorpusStats> {
@@ -153,11 +154,36 @@ async function resolveExportTargetPath(
 		}
 		const target = resolve(rawDest.trim());
 		const parent = dirname(target);
+		await assertNoSymlinkAncestors(target);
+		let existingAncestor = parent;
+		while (!existsSync(existingAncestor)) {
+			const nextParent = dirname(existingAncestor);
+			if (nextParent === existingAncestor) break;
+			existingAncestor = nextParent;
+		}
+		const canonicalAncestor = await realpath(existingAncestor);
+		const relativeTail = parent.slice(existingAncestor.length).replace(/^[\\/]+/, "");
+		const projectedParent = relativeTail ? join(canonicalAncestor, relativeTail) : canonicalAncestor;
+		assertNotProtectedDir(projectedParent);
+		const canonicalAgent = existsSync(ctx.agentDir)
+			? await realpath(ctx.agentDir).catch(() => resolve(ctx.agentDir))
+			: resolve(ctx.agentDir);
+		if (isWithinDirectory(projectedParent, canonicalAgent)) {
+			throw new NshHostError("INVALID_PATH", "Export path inside private agent directory is not allowed");
+		}
 		await mkdir(parent, { recursive: true });
 		await assertNoSymlinkAncestors(parent);
 		const canonicalParent = await realpath(parent);
 		assertNotProtectedDir(canonicalParent);
-		return join(canonicalParent, target.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+		if (isWithinDirectory(canonicalParent, canonicalAgent)) {
+			throw new NshHostError("INVALID_PATH", "Export path inside private agent directory is not allowed");
+		}
+		const finalTarget = join(canonicalParent, target.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+		const leafStat = await lstat(finalTarget).catch(() => null);
+		if (leafStat && (leafStat.isSymbolicLink() || !leafStat.isFile())) {
+			throw new NshHostError("INVALID_PATH", "Export target must be a regular file");
+		}
+		return finalTarget;
 	}
 	const downloadsDir = join(homedir(), "Downloads");
 	const baseDir = existsSync(downloadsDir) ? downloadsDir : ctx.defaultCwd;
@@ -216,7 +242,7 @@ export async function exportFastBrainCorpus(
 			}
 		}
 	}
-	await writeFile(destPath, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600 });
+	await atomicWriteFile(destPath, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600 });
 	return { canceled: false, path: destPath, count: lines.length, mode };
 }
 

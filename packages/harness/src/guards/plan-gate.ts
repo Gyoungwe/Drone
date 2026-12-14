@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { record } from "../prompt/branch.ts";
@@ -11,15 +11,25 @@ const CLUSTER_SUBMIT_RE = /^(?:slurm|hpc|pbs|sge|lsf|cluster|job)_(?:submit|run|
 const PLAN_OPTION = "先出研究计划";
 const EXPLORATORY_OPTION = "直接探索性跑（本会话不再问）";
 
-/** True only for heavy compute dispatch tools (`compute_*`, cluster job submitters, or `analysis` subagent). */
+/** True only for heavy compute dispatch tools (`compute_*` except read-only `compute_route`, `analysis_run`, cluster job submitters, or `analysis` subagent). */
 export function isHeavyComputeToolCall(toolName: string, input: unknown): boolean {
 	const lower = toolName.trim().toLowerCase();
-	if (lower.startsWith("compute_")) return true;
+	if (lower === "compute_route") return false;
+	if (lower.startsWith("compute_") || lower === "analysis_run") return true;
 	if (CLUSTER_SUBMIT_RE.test(lower) || lower === "submit_job" || lower === "cluster_submit") return true;
 	if (lower === "subagent" || lower === "bot_dispatch") {
 		const args = input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
 		const target = args?.bot ?? args?.botId ?? args?.agent ?? args?.targetBot;
-		return typeof target === "string" && target.trim().toLowerCase() === "analysis";
+		if (typeof target === "string" && target.trim().toLowerCase() === "analysis") return true;
+		if (Array.isArray(args?.tasks)) {
+			return args.tasks.some((item) => {
+				if (!item || typeof item !== "object") return false;
+				const rec = item as Record<string, unknown>;
+				const bot = rec.bot ?? rec.botId ?? rec.agent ?? rec.targetBot;
+				return typeof bot === "string" && bot.trim().toLowerCase() === "analysis";
+			});
+		}
+		return false;
 	}
 	return false;
 }
@@ -38,6 +48,16 @@ function hasWorkspaceFrozenPlan(cwd: string | undefined): boolean {
 		join(cwd, ".drone", "analysis-plan.json"),
 		join(cwd, "plans", "analysis-plan.json"),
 	];
+	const piPlansDir = join(cwd, ".pi", "plans");
+	if (existsSync(piPlansDir)) {
+		try {
+			for (const name of readdirSync(piPlansDir)) {
+				if (name.endsWith(".analysis-plan.json")) candidates.push(join(piPlansDir, name));
+			}
+		} catch {
+			// Ignore unreadable .pi/plans directory.
+		}
+	}
 	for (const filePath of candidates) {
 		if (!existsSync(filePath)) continue;
 		try {
@@ -62,13 +82,16 @@ export function hasFrozenPlan(branch: readonly unknown[], cwd?: string): boolean
 			return true;
 		}
 		const msg = record(entry?.message) as
-			| { role?: unknown; toolName?: unknown; isError?: unknown }
+			| { role?: unknown; toolName?: unknown; isError?: unknown; details?: unknown }
 			| undefined;
+		const details =
+			msg?.details && typeof msg.details === "object" ? (msg.details as Record<string, unknown>) : undefined;
 		if (
 			entry?.type === "message" &&
 			msg?.role === "toolResult" &&
 			msg.toolName === "evidence_freeze_plan" &&
-			msg.isError !== true
+			msg.isError !== true &&
+			details?.preview !== true
 		) {
 			return true;
 		}

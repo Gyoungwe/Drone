@@ -337,6 +337,7 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 	const lastTrace: { current?: TurnRecallTrace } = {};
 	const pendingPlan: PendingPlanPrompt = {};
 	pi.on("session_start", async (_event, ctx) => {
+		pendingPlan.current = undefined;
 		state.config ??= await resolveRouterConfig(options);
 		state.dirty = true;
 		liveCache.skills = liveCache.scannedDirs = liveCache.projectPiTrusted = undefined;

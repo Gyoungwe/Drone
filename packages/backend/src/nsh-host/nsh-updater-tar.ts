@@ -68,14 +68,30 @@ function readCString(buf: Uint8Array, start: number, length: number): string {
 function parseTarNumber(buf: Uint8Array, start: number, length: number): number {
 	const first = buf[start];
 	if (first !== undefined && (first & 0x80) !== 0) {
-		let value = first & 0x7f;
-		for (let i = 1; i < length; i += 1) value = value * 256 + (buf[start + i] ?? 0);
+		if ((first & 0x40) !== 0) throw new Error("Negative tar base-256 numeric field");
+		let value = first & 0x3f;
+		for (let i = 1; i < length; i += 1) {
+			value = value * 256 + (buf[start + i] ?? 0);
+			if (!Number.isSafeInteger(value))
+				throw new Error("Tar base-256 numeric field exceeds safe integer range");
+		}
 		return value;
 	}
 	const raw = readCString(buf, start, length).trim();
 	if (!raw) return 0;
 	if (!/^[0-7]+$/.test(raw)) throw new Error(`Invalid tar octal size: ${raw}`);
 	return Number.parseInt(raw, 8);
+}
+
+function verifyTarHeaderChecksum(header: Uint8Array): boolean {
+	if (header.length < TAR_BLOCK_SIZE) return false;
+	const raw = readCString(header, 148, 8).trim();
+	if (!/^[0-7]+$/.test(raw)) return false;
+	let sum = 0;
+	for (let i = 0; i < TAR_BLOCK_SIZE; i += 1) {
+		sum += i >= 148 && i < 156 ? 32 : (header[i] ?? 0);
+	}
+	return sum === Number.parseInt(raw, 8);
 }
 
 function parsePaxRecords(data: Uint8Array): Record<string, string> {
@@ -154,7 +170,7 @@ function writeSafeTarEntry(state: ExtractState, typeflag: string, rawPath: strin
 	state.totalBytes += data.byteLength;
 	if (state.totalBytes > MAX_TAR_TOTAL_BYTES) throw new Error("Tar archive exceeds maximum extracted size");
 	mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-	writeFileSync(target, data, { mode: 0o600 });
+	writeFileSync(target, data, { mode: 0o600, flag: "wx" });
 	state.files.push(safeRel);
 }
 
@@ -175,6 +191,9 @@ export function extractHotTarGzSafe(tarGzBytes: Uint8Array, destDir: string): Sa
 		if (isZeroBlock(tar, offset)) break;
 		const header = tar.subarray(offset, offset + TAR_BLOCK_SIZE);
 		offset += TAR_BLOCK_SIZE;
+		if (!verifyTarHeaderChecksum(header)) {
+			throw new Error("Invalid tar header checksum");
+		}
 		const typeflag = String.fromCharCode(header[156] ?? 0);
 		if (!ALLOWED_TYPEFLAGS.has(typeflag)) {
 			throw new Error(`Disallowed tar entry typeflag: ${JSON.stringify(typeflag)}`);

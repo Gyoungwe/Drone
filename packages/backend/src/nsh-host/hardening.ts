@@ -300,9 +300,10 @@ function shouldKeepUpdateEnv(
 	if (!trimmed) return false;
 	if (key === "DRONE_SHELL_VERSION") return /^v?\d+\.\d+\.\d+/.test(trimmed);
 	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
+	if (mode !== "development") return false;
 	if (key === "DRONE_UPDATE_STATE_DIR") return true;
 	if (key === "DRONE_UPDATE_BASE_URL" || key === "DRONE_UPDATE_PUBLIC_KEY_PEM") return loopback;
-	return key === "DRONE_HOMEBREW_TEST_BIN" && mode === "development";
+	return key === "DRONE_HOMEBREW_TEST_BIN";
 }
 
 function sanitizeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, mode: HostRuntimeMode): void {

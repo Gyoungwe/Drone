@@ -231,13 +231,13 @@ async function applyFastBrainPatch(ctx: NshHostContext, metaStore: FastBrainMeta
 		throw new NshHostError("INVALID_ARGS", "Expected FastBrain patch object");
 	}
 	const patch = rawPatch as FastBrainPatchInput;
-	let config = requireReadyConfig(ctx);
-	if (patch.mode !== undefined) config = await applyFastBrainMode(ctx, patch.mode);
-	if (patch.model !== undefined) config = await applyFastBrainModel(ctx, metaStore, patch.model);
 	const pointsPatch = patch.points !== undefined ? validatePointsPatch(patch.points) : undefined;
 	if (patch.corpusCaptureEnabled !== undefined && typeof patch.corpusCaptureEnabled !== "boolean") {
 		throw new NshHostError("INVALID_ARGS", "Expected boolean corpusCaptureEnabled");
 	}
+	let config = requireReadyConfig(ctx);
+	if (patch.mode !== undefined) config = await applyFastBrainMode(ctx, patch.mode);
+	if (patch.model !== undefined) config = await applyFastBrainModel(ctx, metaStore, patch.model);
 	if (pointsPatch !== undefined || patch.corpusCaptureEnabled !== undefined) {
 		if (ctx.backend.decisionModel) {
 			const cur = await ctx.backend.decisionModel.getSettings();

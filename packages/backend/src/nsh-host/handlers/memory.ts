@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { MemoryEntryRef } from "@drone/shared";
 import { createProjectRoster } from "../../project/project-roster";
 import {
@@ -123,19 +124,16 @@ async function listMemoryProposals(ctx: NshHostContext): Promise<MemoryProposal[
 	});
 }
 
-interface EmittedOutcome {
-	readonly traceId: string;
-	readonly userAction: "accepted" | "edited" | "rejected";
-}
-
-function parseEmittedOutcome(topic: string, payload: unknown): EmittedOutcome | null {
+function parseEmittedOutcome(
+	topic: string,
+	payload: unknown,
+): { readonly traceId: string; readonly userAction: "accepted" | "edited" | "rejected" } | null {
 	if (topic !== FASTBRAIN_OUTCOME_TOPIC || !payload || typeof payload !== "object") return null;
 	const data = payload as Record<string, unknown>;
 	const traceId = typeof data.traceId === "string" ? data.traceId.trim() : "";
 	const userAction = data.userAction;
-	if (!traceId || (userAction !== "accepted" && userAction !== "edited" && userAction !== "rejected")) {
+	if (!traceId || (userAction !== "accepted" && userAction !== "edited" && userAction !== "rejected"))
 		return null;
-	}
 	return { traceId, userAction };
 }
 
@@ -152,7 +150,7 @@ async function resolveProposalViaPiCore(
 	gateTraceId: string | undefined,
 	opts: ResolveProposalOptions,
 ): Promise<MemoryItem | null> {
-	const emittedOutcomes: EmittedOutcome[] = [];
+	const emittedOutcomes: Array<{ traceId: string; userAction: "accepted" | "edited" | "rejected" }> = [];
 	const result = await resolveViaPiCore({
 		proposal: {
 			traceId: found.traceId,
@@ -162,6 +160,7 @@ async function resolveProposalViaPiCore(
 		},
 		choice,
 		projectPath: cwd,
+		...(ctx.agentDir ? { globalDir: join(ctx.agentDir, "pi-core", "memory") } : {}),
 		...(opts.editedTitle !== undefined ? { editedName: opts.editedTitle } : {}),
 		...(opts.editedContent !== undefined ? { editedBody: opts.editedContent } : {}),
 		appendResolution: () => found.resolve?.(choice),

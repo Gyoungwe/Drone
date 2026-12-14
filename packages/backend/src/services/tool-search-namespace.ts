@@ -32,9 +32,9 @@ function serverAliases(name: string): string[] {
 	return aliases;
 }
 
-export function readConfiguredMcpServers(cwd?: string): string[] {
+export function readConfiguredMcpServers(cwd?: string, projectTrusted = false): string[] {
 	const paths = [join(getAgentDir(), "mcp.json")];
-	if (cwd) paths.push(join(cwd, ".pi", "mcp.json"));
+	if (cwd && projectTrusted) paths.push(join(cwd, ".pi", "mcp.json"));
 	const names = new Set<string>();
 	for (const filePath of paths) {
 		if (!existsSync(filePath)) continue;
@@ -46,8 +46,13 @@ export function readConfiguredMcpServers(cwd?: string): string[] {
 			for (const table of [parsed?.mcpServers, parsed?.servers]) {
 				if (!table || typeof table !== "object") continue;
 				for (const [name, cfg] of Object.entries(table)) {
-					if (cfg && typeof cfg === "object" && cfg.enabled === false) continue;
-					if (name.trim()) names.add(name.trim());
+					const trimmed = name.trim();
+					if (!trimmed) continue;
+					if (cfg && typeof cfg === "object" && cfg.enabled === false) {
+						names.delete(trimmed);
+						continue;
+					}
+					names.add(trimmed);
 				}
 			}
 		} catch {

@@ -13,6 +13,7 @@ import {
 import { isAbsolute, join, resolve } from "node:path";
 import type { UpdateCheckResult } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { droneDir } from "../storage/drone-dir";
+import { compareSemver } from "./nsh-updater";
 import {
 	NSH_HOT_MANIFEST_FILENAME,
 	NSH_HOT_MANIFEST_SIG_FILENAME,
@@ -25,6 +26,29 @@ export { extractHotTarGzSafe, type SafeTarExtractResult } from "./nsh-updater-ta
 
 const STATE_FILENAME = "state.json";
 const SLOTS_SUBDIR = "slots";
+const SAFE_SLOT_RE = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
+
+function isSafeSlotId(slotId: string | null | undefined): slotId is string {
+	return typeof slotId === "string" && SAFE_SLOT_RE.test(slotId) && !slotId.includes("..");
+}
+
+function reconcileCheckResultAfterApply(
+	prev: UpdateCheckResult | null | undefined,
+	appliedVersion: string,
+): UpdateCheckResult | null {
+	if (!prev) return null;
+	try {
+		const isCurrentOrNewer = compareSemver(appliedVersion, prev.latestVersion) >= 0;
+		return {
+			...prev,
+			currentVersion: appliedVersion,
+			hotUpdateAvailable: isCurrentOrNewer ? false : prev.hotUpdateAvailable,
+			updateAvailable: isCurrentOrNewer ? prev.homebrewUpgradeAvailable : prev.updateAvailable,
+		};
+	} catch {
+		return prev;
+	}
+}
 
 export interface HotSlotsState {
 	readonly schemaVersion: 1;
@@ -99,7 +123,7 @@ export function writeHotSlotsStateAtomic(slotsDir: string, state: HotSlotsState)
 	mkdirSync(slotsDir, { recursive: true, mode: 0o700 });
 	const target = join(slotsDir, STATE_FILENAME);
 	const tmp = join(slotsDir, `.${STATE_FILENAME}.${randomBytes(6).toString("hex")}.tmp`);
-	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: "wx" });
 	renameSync(tmp, target);
 }
 
@@ -118,6 +142,9 @@ function auditSlotTreeNoSymlinks(dir: string): void {
  * `state.json`. Rolls back cleanly if any step fails.
  */
 export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHotUpdateSlotResult {
+	if (!isSafeSlotId(params.slotId)) {
+		return { ok: false, reason: "Invalid hot-update slot id", rolledBack: false };
+	}
 	const tarCheck = verifyTarballBuffer(params.tarballBytes, params.manifest.bundle);
 	if (!tarCheck.ok) return { ok: false, reason: tarCheck.reason, rolledBack: false };
 
@@ -154,7 +181,7 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 			highWaterSeq: Math.max(prevState.highWaterSeq, params.manifest.seq),
 			lastCheckedAt: prevState.lastCheckedAt ?? nowIso,
 			lastAppliedAt: nowIso,
-			lastCheckResult: prevState.lastCheckResult ?? null,
+			lastCheckResult: reconcileCheckResultAfterApply(prevState.lastCheckResult, params.manifest.version),
 		};
 		writeHotSlotsStateAtomic(params.slotsDir, nextState);
 		if (movedExistingToBackup) rmSync(backupDir, { recursive: true, force: true });
@@ -173,7 +200,7 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 
 export function rollbackHotSlot(slotsDir: string): HotSlotsState | null {
 	const current = readHotSlotsState(slotsDir);
-	if (!current.previousSlot) return null;
+	if (!isSafeSlotId(current.previousSlot)) return null;
 	const targetDir = join(slotsDir, SLOTS_SUBDIR, current.previousSlot);
 	if (!existsSync(targetDir)) return null;
 	const manifestPath = join(targetDir, NSH_HOT_MANIFEST_FILENAME);

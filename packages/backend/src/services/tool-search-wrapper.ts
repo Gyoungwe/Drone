@@ -251,9 +251,12 @@ function wrapToolSearchExecute(
 		}
 
 		if (validLimit && query.trim()) {
+			const projectTrusted = Boolean(
+				(ctx as { isProjectTrusted?: () => boolean } | undefined)?.isProjectTrusted?.(),
+			);
 			const configured = options?.listConfiguredMcpServers
 				? options.listConfiguredMcpServers(ctx?.cwd)
-				: readConfiguredMcpServers(ctx?.cwd);
+				: readConfiguredMcpServers(ctx?.cwd, projectTrusted);
 			const targetNs = resolveTargetMcpNamespace(query, pi.getAllTools(), configured);
 			if (targetNs) return executeNamespaceScopedSearch(pi, targetNs, params.limit);
 		}

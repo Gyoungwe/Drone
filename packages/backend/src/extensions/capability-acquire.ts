@@ -78,11 +78,9 @@ function buildNshContext(
 	isProjectTrusted?: (dir: string) => boolean,
 ): NshHostContext {
 	const targetCwd = cwd || deps.defaultCwd;
-	const projectTrust = isProjectTrusted
-		? ({
-				read: (dir: string) => ({ trusted: isProjectTrusted(dir) === true }),
-			} as unknown as NonNullable<NshHostContext["backend"]["projectTrust"]>)
-		: undefined;
+	const projectTrust = {
+		read: (dir: string) => ({ trusted: isProjectTrusted ? isProjectTrusted(dir) === true : false }),
+	} as unknown as NonNullable<NshHostContext["backend"]["projectTrust"]>;
 	return {
 		backend: {
 			...(deps.reloadMcpSessions

@@ -113,11 +113,22 @@ export const emitUpdateProgress = (
 	version?: string,
 ) => ctx.emitEvent({ type: "update_progress", stage, percent, message, ...(version ? { version } : {}) });
 
+function safeParseManifestPartial(rawManifestBytes: Buffer): Partial<NshHotManifest> {
+	try {
+		const parsed = JSON.parse(rawManifestBytes.toString("utf8"));
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Partial<NshHotManifest>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
 async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promise<RemoteHotBundle> {
 	const fetchOpts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES, allowLoopbackBaseUrl: base };
 	const rawManifestBytes = await fetchAllowlistedBytes(`${base}/${NSH_HOT_MANIFEST_FILENAME}`, fetchOpts);
 	const sigBytes = await fetchAllowlistedBytes(`${base}/${NSH_HOT_MANIFEST_SIG_FILENAME}`, fetchOpts);
-	const parsed = JSON.parse(rawManifestBytes.toString("utf8")) as Partial<NshHotManifest>;
+	const parsed = safeParseManifestPartial(rawManifestBytes);
 	const latestVersion =
 		typeof parsed.version === "string" ? parsed.version.trim().replace(/^v/, "") : "0.0.0";
 	const filename = typeof parsed.bundle?.filename === "string" ? parsed.bundle.filename : null;
@@ -167,7 +178,7 @@ export async function fetchRemoteHotBundle(
 		fetchAllowlistedBytes(manifestAsset.browser_download_url, opts),
 		fetchAllowlistedBytes(sigAsset.browser_download_url, opts),
 	]);
-	const parsed = JSON.parse(rawManifestBytes.toString("utf8")) as Partial<NshHotManifest>;
+	const parsed = safeParseManifestPartial(rawManifestBytes);
 	const bundleName = typeof parsed.bundle?.filename === "string" ? parsed.bundle.filename : "";
 	const tarAsset = bundleName ? assets.find((a) => a?.name === bundleName) : undefined;
 	const notes = typeof parsed.notes === "string" && parsed.notes.trim() ? parsed.notes : "";
