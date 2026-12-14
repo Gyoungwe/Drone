@@ -163,7 +163,7 @@ it("falls back to breakdown usedTokens and contextWindow on fresh session withou
 	expect(result.breakdown?.map((s) => s.key)).toEqual(["system", "tools"]);
 });
 
-it("aggregates all 5 buckets without double-counting extracted file and image segments", () => {
+it("aggregates all 6 buckets with tools/skills split and expandable items without double-counting files", () => {
 	const usage: ContextUsageInfo = { tokens: 10_000, contextWindow: 200_000, percent: 5 };
 	const result = mapContextUsageWithBreakdown(usage, makeBreakdown());
 
@@ -178,14 +178,33 @@ it("aggregates all 5 buckets without double-counting extracted file and image se
 			tokens: 2_500,
 			ratio: 2_500 / 200_000,
 			itemCount: 2,
+			items: [
+				{ id: "sys-1", label: "System Prompt", tokens: 2_000, kind: "section" },
+				{ id: "ins-1", label: "Guidelines", tokens: 500, kind: "section" },
+			],
 		},
 		{
 			key: "tools",
-			labelZh: "工具与技能",
-			labelEn: "Tools & Skills",
-			tokens: 2_700,
-			ratio: 2_700 / 200_000,
-			itemCount: 7,
+			labelZh: "工具",
+			labelEn: "Tools",
+			tokens: 1_900,
+			ratio: 1_900 / 200_000,
+			itemCount: 6,
+			items: [
+				{ id: "bt-1", label: "read", tokens: 1_200, kind: "tool" },
+				{ id: "et-1", label: "ext", tokens: 400, kind: "tool" },
+				{ id: "mt-1", label: "mcp", tokens: 300, kind: "tool" },
+				{ id: "tools-omitted", label: "其余 3 项", tokens: 0, kind: "omitted" },
+			],
+		},
+		{
+			key: "skills",
+			labelZh: "技能",
+			labelEn: "Skills",
+			tokens: 800,
+			ratio: 800 / 200_000,
+			itemCount: 1,
+			items: [{ id: "sk-1", label: "research", tokens: 800, kind: "skill" }],
 		},
 		{
 			key: "memory",
@@ -194,6 +213,7 @@ it("aggregates all 5 buckets without double-counting extracted file and image se
 			tokens: 900,
 			ratio: 900 / 200_000,
 			itemCount: 1,
+			items: [{ id: "mem-1", label: "Project notes", tokens: 900, kind: "memory" }],
 		},
 		{
 			key: "files",
@@ -202,6 +222,11 @@ it("aggregates all 5 buckets without double-counting extracted file and image se
 			tokens: 2_100,
 			ratio: 2_100 / 200_000,
 			itemCount: 3,
+			items: [
+				{ id: "ins-2", label: "AGENTS.md", tokens: 1_000, kind: "file" },
+				{ id: "u-2", label: "Look at image", tokens: 600, kind: "user" },
+				{ id: "tr-1", label: "screenshot", tokens: 500, kind: "toolResult" },
+			],
 		},
 		{
 			key: "history",
@@ -210,6 +235,12 @@ it("aggregates all 5 buckets without double-counting extracted file and image se
 			tokens: 1_800,
 			ratio: 1_800 / 200_000,
 			itemCount: 5,
+			items: [
+				{ id: "a-1", label: "Reply", tokens: 1_100, kind: "assistant" },
+				{ id: "u-1", label: "Hello", tokens: 400, kind: "user" },
+				{ id: "sum-1", label: "Compacted", tokens: 300, kind: "compaction" },
+				{ id: "history-omitted", label: "其余 2 项", tokens: 0, kind: "omitted" },
+			],
 		},
 	]);
 	expect(result.breakdown?.reduce((sum, seg) => sum + seg.tokens, 0)).toBe(10_000);
@@ -248,6 +279,7 @@ it("handles missing maxTokens by computing bucket ratios against usedTokens", ()
 			tokens: 1_000,
 			ratio: 0.25,
 			itemCount: 1,
+			items: [{ id: "sys-1", label: "System", tokens: 1_000, kind: "section" }],
 		},
 		{
 			key: "memory",
@@ -256,6 +288,7 @@ it("handles missing maxTokens by computing bucket ratios against usedTokens", ()
 			tokens: 3_000,
 			ratio: 0.75,
 			itemCount: 1,
+			items: [{ id: "mem-1", label: "Memory", tokens: 3_000, kind: "memory" }],
 		},
 	]);
 });
@@ -277,6 +310,7 @@ it("populates breakdown in sessions.get for active sessions and sessions.context
 	expect(detail.context.breakdown?.map((s) => s.key)).toEqual([
 		"system",
 		"tools",
+		"skills",
 		"memory",
 		"files",
 		"history",
@@ -284,7 +318,7 @@ it("populates breakdown in sessions.get for active sessions and sessions.context
 
 	const usage = (await handlers["sessions.contextUsage"]?.("s-active")) as SessionDetail["context"];
 	expect(usage.usedTokens).toBe(10_000);
-	expect(usage.breakdown).toHaveLength(5);
+	expect(usage.breakdown).toHaveLength(6);
 	expect(getContextBreakdown).toHaveBeenCalledTimes(2);
 
 	const idleDetail = (await handlers["sessions.get"]?.("s-idle")) as SessionDetail;

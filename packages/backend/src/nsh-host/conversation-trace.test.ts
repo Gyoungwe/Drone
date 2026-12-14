@@ -85,7 +85,7 @@ const ctx = {
 	defaultCwd: tmpdir(),
 	emitEvent: () => undefined,
 };
-it("retains citations and handoffs without private reasoning, raw tool data or blank assistants", () => {
+it("retains citations, sanitized thinking/tool args and handoffs without raw output or secrets", () => {
 	const blank = { role: "assistant" as const, thinking: "", tools: [], text: "", timestamp: 1, images: [] };
 	const recall = {
 		memoryTitles: ["实验记录"],
@@ -100,8 +100,16 @@ it("retains citations and handoffs without private reasoning, raw tool data or b
 		{
 			...blank,
 			text: "完成",
-			thinking: "private",
-			tools: [{ id: "t", name: "read", args: "private", output: "private", isError: true }],
+			thinking: "核对配置 Bearer secret_token_123",
+			tools: [
+				{
+					id: "t",
+					name: "read",
+					args: JSON.stringify({ path: "notes/agenda.md" }),
+					output: "private-raw-output",
+					isError: true,
+				},
+			],
 		},
 		{
 			role: "subagent",
@@ -113,16 +121,24 @@ it("retains citations and handoffs without private reasoning, raw tool data or b
 					status: "done",
 					task: "核对资料",
 					verdict: "pass",
-					checksRun: [{ name: "private", status: "passed" }],
-					artifacts: [{ path: "private" }],
-					sessionFile: "private",
+					checksRun: [{ name: "private-check", status: "passed" }],
+					artifacts: [{ path: "private-artifact" }],
+					sessionFile: "private-session-file",
 				},
 			],
 		},
 	]);
 	expect(rows).toHaveLength(2);
 	expect(rows[0]?.processSteps?.slice(0, 2)).toEqual(recallSteps(recall));
-	expect(rows[0]?.processSteps?.at(-1)).toMatchObject({ id: "t", status: "error" });
+	expect(rows[0]?.processSteps?.find((step) => step.kind === "thinking")).toMatchObject({
+		label: "思考过程",
+		detail: "核对配置 [REDACTED]",
+	});
+	expect(rows[0]?.processSteps?.at(-1)).toMatchObject({
+		id: "t",
+		status: "error",
+		detail: "notes/agenda.md\n读取文件失败，请检查输入和访问权限。",
+	});
 	expect(rows[1]?.subagentHandoff).toMatchObject({
 		childSessionId: "child",
 		task: "核对资料",
@@ -130,7 +146,9 @@ it("retains citations and handoffs without private reasoning, raw tool data or b
 		checkCount: 1,
 		artifactCount: 1,
 	});
-	expect(JSON.stringify(rows)).not.toContain("private");
+	const serialized = JSON.stringify(rows);
+	expect(serialized).not.toContain("secret_token_123");
+	expect(serialized).not.toContain("private-");
 });
 it("updates one tool id across lifecycle states", () => {
 	expect(toolStep("a", "read", "running").id).toBe(toolStep("a", "read", "done").id);
