@@ -62,9 +62,9 @@ describe("Drone Bio-Eval 40-question suite & grader", () => {
 });
 
 describe("Drone Bio-Eval budget & 4-stage closed-loop hard gate", () => {
-	it("keeps first-turn main session system prompt + 17 resident tools <= 6,000 tokens", () => {
+	it("keeps first-turn main session system prompt + 18 resident tools <= 6,000 tokens", () => {
 		const metrics = measureFirstTurnPromptBudget();
-		expect(metrics.activeToolCount).toBe(17);
+		expect(metrics.activeToolCount).toBe(18);
 		expect(metrics.estimatedSystemTokens).toBeGreaterThanOrEqual(400);
 		expect(metrics.estimatedToolTokens).toBeGreaterThanOrEqual(2000);
 		expect(metrics.estimatedSkillTokens).toBeLessThanOrEqual(400);

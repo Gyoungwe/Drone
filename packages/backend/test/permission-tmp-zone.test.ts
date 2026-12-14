@@ -88,7 +88,15 @@ describe("rmSegmentExempt（spec §5.3 边界语义表）", () => {
 
 	it("穿越不豁免（方案 D 的洞在此堵死）", () => {
 		expect(rmSegmentExempt("rm -rf /tmp/../etc", PROJECT)).toBe(false);
-		expect(rmSegmentExempt(`rm -rf ${tmpdir()}/../../etc`, PROJECT)).toBe(false);
+		const escapeUp = "../".repeat(
+			Math.max(
+				2,
+				tmpdir()
+					.split(/[/\\]+/)
+					.filter(Boolean).length,
+			),
+		);
+		expect(rmSegmentExempt(`rm -rf ${tmpdir()}/${escapeUp}etc`, PROJECT)).toBe(false);
 	});
 
 	it("glob token 取 dirname 判定；加引号的按字面", () => {

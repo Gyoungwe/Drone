@@ -50,18 +50,10 @@ describe("applyMainBotInitialTools", () => {
 			"grep",
 			"find",
 			"ls",
-			"capability_load",
-			"tool_search",
-			"codemode",
-			"subagent",
-			"bot_roster",
-			"ask_user",
-			"deliver_files",
-			"todo",
-			"memory_save",
+			...MAIN_CORE_HARNESS_TOOLS,
 			"analysis_run",
 		]);
-		// Outdated user-level main.md missing capability_load / tool_search / codemode / bot_roster.
+		// Outdated user-level main.md missing capability_load / capability_acquire / tool_search / codemode / bot_roster.
 		const bots = makeFakeBots(["read", "bash", "edit", "write", "subagent", "ask_user", "deliver_files"]);
 
 		await applyMainBotInitialTools(session, "/tmp/research-project", bots, true);
@@ -70,6 +62,7 @@ describe("applyMainBotInitialTools", () => {
 			expect.arrayContaining(["read", "bash", "edit", "write", ...MAIN_CORE_HARNESS_TOOLS]),
 		);
 		expect(getActive()).toContain("capability_load");
+		expect(getActive()).toContain("capability_acquire");
 		expect(getActive()).toContain("tool_search");
 		expect(getActive()).toContain("codemode");
 		// Specialist tools not declared by main.md remain excluded.

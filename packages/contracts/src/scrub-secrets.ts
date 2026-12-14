@@ -9,7 +9,9 @@ export type TokenKind = "urlCredential" | "knownToken" | "highEntropy";
 
 export const REDACTED = "[REDACTED]";
 
-const QUOTED_OR_WORD = `("[^"]*"?|'[^']*'?|[^\\s"';&|]+)`;
+const DOUBLE_QUOTED = `"(?:\\\\.|[^"\\\\])*"?`;
+const SINGLE_QUOTED = `'(?:\\\\.|[^'\\\\])*'?`;
+const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
 	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
 const SECRET_NAME =
@@ -66,10 +68,13 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	["secretAssignment", new RegExp(`\\b(${SECRET_NAME}\\s*=\\s*)${QUOTED_OR_WORD}`, "gi")],
 	["secretAssignment", new RegExp(`\\b(${SECRET_COLON_NAME}\\s*:\\s*)${QUOTED_OR_WORD}`, "gi")],
-	["secretAssignment", new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)("[^"]*"?|'[^']*'?)`, "gi")],
+	[
+		"secretAssignment",
+		new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED})`, "gi"),
+	],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:"']{0,256}:)[^\s/@"']{1,256}(?=@)/gi],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/)[^\s/@:"'[]{20,256}(?=@)/gi],
-	["knownToken", new RegExp(`\\b(?:${TOKENS})`, "g")],
+	["knownToken", new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS})`, "g")],
 ];
 
 const HIGH_ENTROPY: readonly (readonly [RegExp, (run: string) => boolean])[] = [
@@ -142,7 +147,7 @@ export function redactRecallText(text: string): string {
 	// Redact PEM blocks first so embedded token substrings cannot interfere, then known tokens & single-dash flags.
 	const preTagged = urlsStripped
 		.replaceAll(PRIVATE_KEY_RE, "__DRONE_RECALL_KEY__")
-		.replaceAll(new RegExp(`\\b(?:${TOKENS})`, "g"), "__DRONE_RECALL_TOKEN__")
+		.replaceAll(new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS})`, "g"), "__DRONE_RECALL_TOKEN__")
 		.replaceAll(
 			/(\\?["'])--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\\?["'])\s*,\s*(\\?["'])[^"'\\]*(\\?["'])/giu,
 			"$1$2[redacted]$3",

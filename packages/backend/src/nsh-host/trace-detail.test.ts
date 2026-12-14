@@ -279,7 +279,7 @@ it("finalizes dangling thinking before tool_execution_start without duplicating 
 
 		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
 		const runningId = stages[0]?.steps?.[0]?.id;
-		expect(runningId).toBe("think-msg_s1-0-300");
+		expect(runningId).toMatch(/^think-a-.+-0-300$/);
 		expect(stages[2]?.steps?.[0]).toMatchObject({
 			id: runningId,
 			kind: "thinking",
@@ -317,13 +317,15 @@ it("finalizes dangling thinking on assistant message_end", () => {
 		harness.stop();
 
 		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
+		const runningId = stages[0]?.steps?.[0]?.id;
+		expect(runningId).toMatch(/^think-a-.+-0-400$/);
 		expect(stages[0]?.steps?.[0]).toMatchObject({
-			id: "think-msg_s1-0-400",
+			id: runningId,
 			label: "思考中",
 			status: "running",
 		});
 		expect(stages[1]?.steps?.[0]).toMatchObject({
-			id: "think-msg_s1-0-400",
+			id: runningId,
 			kind: "thinking",
 			label: "思考过程",
 			status: "done",
@@ -360,7 +362,7 @@ it("finalizes dangling thinking on agent_end before stream done", () => {
 			phase: "done",
 			steps: [
 				{
-					id: "think-msg_s1-0-500",
+					id: expect.stringMatching(/^think-a-.+-0-500$/),
 					kind: "thinking",
 					label: "思考过程",
 					status: "done",

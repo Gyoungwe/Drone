@@ -150,7 +150,7 @@ it("retains citations, sanitized thinking/tool args and handoffs without raw out
 	expect(rows[0]?.processSteps?.slice(0, 2)).toEqual(recallSteps(recall));
 	expect(rows[0]?.processSteps?.find((step) => step.kind === "thinking")).toMatchObject({
 		label: "思考过程",
-		detail: "核对配置 [REDACTED]",
+		detail: "核对配置 Bearer [REDACTED]",
 	});
 	expect(rows[0]?.processSteps?.at(-1)).toMatchObject({
 		id: "t",

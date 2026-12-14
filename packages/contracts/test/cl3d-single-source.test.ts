@@ -98,3 +98,13 @@ describe("CL-3D single-source contracts", () => {
 		expect(MAX_FRAME_BYTES).toBe(8 * 1024 * 1024);
 	});
 });
+
+it("redacts underscore-prefixed tokens and escaped JSON passwords without breaking normal words", () => {
+	const input =
+		'Err_sk-secretname123456 err_github_pat_11ABCDEF123456 {"password": "my\\"escaped\\"pw"} desk-1234567890';
+	const scrubbed = redactSecrets(input, undefined, REDACTED, { highEntropy: false });
+	expect(scrubbed).not.toContain("sk-secretname123456");
+	expect(scrubbed).not.toContain("github_pat_11ABCDEF123456");
+	expect(scrubbed).not.toContain("escaped");
+	expect(scrubbed).toContain("desk-1234567890");
+});
