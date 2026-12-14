@@ -127,7 +127,7 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			]);
 			return {
 				meta: summarize(found),
-				messages: mapSessionMessages(rawMessages),
+				messages: mapSessionMessages(rawMessages, ctx.agentDir),
 				context,
 				todos,
 				pendingAsks,

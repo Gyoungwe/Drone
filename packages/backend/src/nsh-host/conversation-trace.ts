@@ -1,5 +1,6 @@
 import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
+import { reconcilePersistedHandoffs } from "./handoff-reconcile";
 import { sanitizeErrorMessage } from "./hardening";
 import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
 
@@ -299,7 +300,7 @@ function orderProcessSteps(steps: Step[]): Step[] {
 	return [...jevSteps, ...otherSteps];
 }
 
-export function mapSessionMessages(raw: SessionMessage[]) {
+export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
 	const rows: ChatMessage[] = [];
 	let pending: Step[] = [];
 	for (const [index, m] of raw.entries()) {
@@ -351,5 +352,6 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 			content: "",
 			processSteps: orderProcessSteps(pending),
 		});
+	reconcilePersistedHandoffs(rows, agentDir);
 	return rows;
 }
