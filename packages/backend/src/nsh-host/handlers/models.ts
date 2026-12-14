@@ -70,6 +70,19 @@ function pickRecommendedModelIds(providerModels: readonly ModelInfo[], limit = 2
 	return [...vision, ...textOnly].slice(0, limit).map((m) => m.id);
 }
 
+async function refreshAuthorizedProvider(
+	settings: NshHostContext["backend"]["settings"],
+	provider: unknown,
+	authKind: ProviderAuthInfo["authKind"],
+): Promise<void> {
+	if ((provider !== ANTIGRAVITY_PROVIDER_ID && authKind !== "oauth") || typeof provider !== "string") return;
+	if (typeof settings?.syncProviderModels === "function") {
+		await settings.syncProviderModels({ providerId: provider }).catch(() => undefined);
+	} else {
+		await settings?.listProviders({ forceNetwork: true }).catch(() => undefined);
+	}
+}
+
 export function modelHandlers(ctx: NshHostContext) {
 	const { backend } = ctx;
 	const { settings, models } = backend;
@@ -85,9 +98,7 @@ export function modelHandlers(ctx: NshHostContext) {
 			);
 			if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
 			await authorize(backend, p);
-			if (provider === ANTIGRAVITY_PROVIDER_ID || p.authKind === "oauth") {
-				await settings?.listProviders({ forceNetwork: true }).catch(() => undefined);
-			}
+			await refreshAuthorizedProvider(settings, provider, p.authKind);
 			const result = (await listProviders()).find((q) => q.provider === provider);
 			if (!result?.connected) throw new Error("Authorization not confirmed");
 			if (models && typeof provider === "string") {

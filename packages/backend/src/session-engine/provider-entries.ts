@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
@@ -15,7 +17,102 @@ import {
 	SettingsManager,
 } from "./sdk";
 
+const execFileAsync = promisify(execFile);
+const AGY_MODELS_FALLBACK_TIMEOUT_MS = 25_000;
+const AGY_MODEL_ID_RE = /^[\w./:-]+$/u;
+const AGY_HEADER_IDS = new Set(["id", "model", "models", "name"]);
+
+type ProviderModel = NonNullable<ProviderConfig["models"]>[number];
 type Login = NonNullable<ProviderConfig["oauth"]>["login"];
+
+export interface FetchDroneAgyModelsDeps {
+	resolveAgyBinary?: () => string | null;
+	execAgyModels?: (
+		agyBin: string,
+		env: NodeJS.ProcessEnv,
+		signal?: AbortSignal,
+	) => Promise<{ stdout: string; stderr: string }>;
+}
+
+function isPlaceholderAgyCatalog(models: readonly ProviderModel[]): boolean {
+	return models.length === 0 || (models.length === 1 && models[0]?.id === "default");
+}
+
+export function parseAgyModelsOutput(stdout: string): ProviderModel[] {
+	const seen = new Set<string>();
+	const parsed: ProviderModel[] = [];
+	for (const rawLine of stdout.split(/\r?\n/u)) {
+		const trimmed = rawLine.trim();
+		if (!trimmed) continue;
+		const tabCols = trimmed
+			.split("\t")
+			.map((col) => col.trim())
+			.filter(Boolean);
+		const cols =
+			tabCols.length >= 2
+				? tabCols
+				: trimmed
+						.split(/\s{2,}/u)
+						.map((col) => col.trim())
+						.filter(Boolean);
+		const id = cols[0] ?? "";
+		if (
+			!id ||
+			id === "default" ||
+			seen.has(id) ||
+			!AGY_MODEL_ID_RE.test(id) ||
+			AGY_HEADER_IDS.has(id.toLowerCase()) ||
+			/^-+$/u.test(id)
+		) {
+			continue;
+		}
+		seen.add(id);
+		parsed.push({
+			id,
+			name: cols[1] || id,
+			reasoning: true,
+			input: ["text", "image"],
+			contextWindow: /claude/i.test(id) ? 200_000 : 1_000_000,
+			maxTokens: 65_536,
+			cost: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 },
+		});
+	}
+	return parsed;
+}
+
+export async function fetchDroneAgyModelsFallback(
+	agentDir: string,
+	signal?: AbortSignal,
+	deps: FetchDroneAgyModelsDeps = {},
+): Promise<ProviderModel[]> {
+	if (signal?.aborted) return [];
+	const agyBin = (deps.resolveAgyBinary ?? resolveLocalAgyBinary)();
+	if (!agyBin) return [];
+	const env: NodeJS.ProcessEnv = {
+		...buildDroneAgyEnv(process.env, agentDir),
+		AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+	};
+	const run =
+		deps.execAgyModels ??
+		((bin, runEnv, runSignal) =>
+			execFileAsync(bin, ["models"], {
+				env: runEnv,
+				timeout: AGY_MODELS_FALLBACK_TIMEOUT_MS,
+				signal: runSignal,
+				maxBuffer: 1024 * 1024,
+			}));
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		if (signal?.aborted) return [];
+		try {
+			const { stdout } = await run(agyBin, env, signal);
+			const models = parseAgyModelsOutput(stdout);
+			if (models.length > 0) return models;
+		} catch {
+			if (signal?.aborted) return [];
+		}
+	}
+	return [];
+}
 function credentials(agentDir: string) {
 	const events = createEventBus();
 	events.on("pi-lab-tools:agy-profile:v1", (request) => {
@@ -71,7 +168,17 @@ function localCatalog(config: ProviderConfig, providerName: string, agentDir: st
 				return loggedOutModels;
 			}
 			if (!context.allowNetwork) return models;
-			const updated = await refresh.call(config, context);
+			let updated: ProviderModel[] = [];
+			try {
+				updated = await refresh.call(config, context);
+			} catch (error) {
+				if (!isAgy || context.signal.aborted) throw error;
+			}
+			if (isAgy && isPlaceholderAgyCatalog(updated)) {
+				const fallback = await fetchDroneAgyModelsFallback(agentDir, context.signal);
+				if (fallback.length > 0) updated = fallback;
+				else if (!isPlaceholderAgyCatalog(models)) updated = models;
+			}
 			const effective = isAgy && updated.length === 0 ? loggedOutModels : updated;
 			if (!context.signal.aborted) models = effective;
 			return effective;

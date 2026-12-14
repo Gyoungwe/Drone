@@ -20,7 +20,9 @@ const log = createLogger("quota");
 const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 const ANTIGRAVITY_LABEL = "Antigravity";
 const AGY_USAGE_TIMEOUT_MS = 25_000;
+const AGY_USAGE_RETRY_TIMEOUT_MS = 15_000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+const TRANSIENT_QUOTA_ERROR_RE = /\b(?:EOF|ECONNRESET|ETIMEDOUT)\b/u;
 export type QuotaExecFile = ExecFileLike;
 
 export interface SubscriptionQuotaAdapter {
@@ -116,6 +118,17 @@ function sanitizeQuotaError(error: unknown): string {
 	return sanitizeUpdateError(error);
 }
 
+function isTransientQuotaNetworkError(error: unknown): boolean {
+	const rec = error as Partial<ExecFailureError> | null | undefined;
+	if (rec?.killed === true) return false;
+	const text = [
+		typeof rec?.code === "string" ? rec.code : "",
+		typeof rec?.stderr === "string" ? rec.stderr : "",
+		error instanceof Error ? error.message : String(error),
+	].join("\n");
+	return TRANSIENT_QUOTA_ERROR_RE.test(text);
+}
+
 function createAntigravityQuotaAdapter(deps: SubscriptionQuotaDeps): SubscriptionQuotaAdapter {
 	const now = deps.now ?? (() => Date.now());
 	const execFile = deps.execFile ?? execQuotaCommand;
@@ -136,10 +149,19 @@ function createAntigravityQuotaAdapter(deps: SubscriptionQuotaDeps): Subscriptio
 				...buildEnv(baseEnv, dir),
 				AGY_CLI_DISABLE_AUTO_UPDATE: "1",
 			};
-			const { stdout } = await execFile(agyBin, ["usage", "--json"], {
-				timeout: AGY_USAGE_TIMEOUT_MS,
-				env,
-			});
+			let stdout: string;
+			try {
+				({ stdout } = await execFile(agyBin, ["usage", "--json"], {
+					timeout: AGY_USAGE_TIMEOUT_MS,
+					env,
+				}));
+			} catch (error) {
+				if (!isTransientQuotaNetworkError(error)) throw error;
+				({ stdout } = await execFile(agyBin, ["usage", "--json"], {
+					timeout: AGY_USAGE_RETRY_TIMEOUT_MS,
+					env,
+				}));
+			}
 			const parsed = parseAgyUsageOutput(stdout, now());
 			if (!parsed) throw new Error("Invalid agy usage output");
 			return parsed;

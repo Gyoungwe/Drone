@@ -35,6 +35,16 @@ export function extractEmailFromIdToken(idToken: unknown): string | null {
 	}
 }
 
+function readUnifiedTokenEmail(filePath: string): string | null {
+	const parsed = readSmallJson(filePath);
+	if (!parsed) return null;
+	return (
+		normalizeEmail(parsed.id_token_email) ??
+		normalizeEmail(parsed.email) ??
+		extractEmailFromIdToken(parsed.id_token)
+	);
+}
+
 function readActiveAccountEmail(filePath: string): string | null {
 	return normalizeEmail(readSmallJson(filePath)?.active);
 }
@@ -43,22 +53,16 @@ function readIdTokenEmail(filePath: string): string | null {
 	return extractEmailFromIdToken(readSmallJson(filePath)?.id_token);
 }
 
-function resolveDroneLoginAccountEmail(
-	agentDir: string,
-	homeDir: string,
-	source: AntigravityAccountResolveOptions["source"],
-): string | null {
+function resolveDroneLoginAccountEmail(agentDir: string): string | null {
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
-	const found =
+	return (
+		readUnifiedTokenEmail(join(appDataDir, "antigravity-oauth-token-unified")) ??
+		readUnifiedTokenEmail(join(root, "app-data", "antigravity-oauth-token-unified")) ??
 		readActiveAccountEmail(join(geminiDir, "google_accounts.json")) ??
 		readIdTokenEmail(join(geminiDir, "oauth_creds.json")) ??
 		readIdTokenEmail(join(appDataDir, "acp_token.json")) ??
-		readIdTokenEmail(join(root, "app-data", "acp_token.json"));
-	if (found) return found;
-	if (source === "agy-cli") {
-		return readActiveAccountEmail(join(homeDir, ".gemini", "google_accounts.json"));
-	}
-	return null;
+		readIdTokenEmail(join(root, "app-data", "acp_token.json"))
+	);
 }
 
 /**
@@ -66,6 +70,6 @@ function resolveDroneLoginAccountEmail(
  * Returns `null` safely if no non-sensitive account metadata or valid `id_token` email exists.
  */
 export function resolveAntigravityAccountEmail(opts: AntigravityAccountResolveOptions): string | null {
-	if (opts.hasDroneLogin) return resolveDroneLoginAccountEmail(opts.agentDir, opts.homeDir, opts.source);
+	if (opts.hasDroneLogin) return resolveDroneLoginAccountEmail(opts.agentDir);
 	return null;
 }

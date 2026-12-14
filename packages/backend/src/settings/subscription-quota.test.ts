@@ -262,4 +262,24 @@ describe("createSubscriptionQuotaService: initial failure recovery", () => {
 		expect(recovered.providers).toHaveLength(1);
 		expect(recovered.providers[0]?.providerId).toBe("antigravity");
 	});
+
+	it("retries once automatically on transient EOF / ECONNRESET network errors from agy usage", async () => {
+		const execFile = vi
+			.fn<QuotaExecFile>()
+			.mockRejectedValueOnce(new Error('Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF'))
+			.mockResolvedValueOnce({ stdout: SAMPLE_AGY_JSON, stderr: "" });
+		const service = createSubscriptionQuotaService({
+			detectAntigravityStatus: vi.fn(async () => LOGGED_IN_STATUS),
+			resolveAgyBinary: () => "/usr/local/bin/agy",
+			hasDroneAgyLogin: () => true,
+			buildDroneAgyEnv: (base) => ({ ...base, GEMINI_HOME: "/tmp/drone-gemini" }),
+			getAgentDir: () => "/tmp/agent",
+			execFile,
+		});
+
+		const snapshot = await service.getSubscriptionQuota();
+		expect(execFile).toHaveBeenCalledTimes(2);
+		expect(snapshot.providers).toHaveLength(1);
+		expect(snapshot.providers[0]?.providerId).toBe("antigravity");
+	});
 });

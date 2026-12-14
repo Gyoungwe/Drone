@@ -223,11 +223,15 @@ export async function runNetworkModelRefresh(params: {
 		await runtime.refresh({ allowNetwork: false, providers: [ANTIGRAVITY_PROVIDER_ID] });
 	}
 	if (providers?.length === 0) return;
+	const isAgyTarget =
+		targetProviderId === ANTIGRAVITY_PROVIDER_ID ||
+		(providers?.length === 1 && providers[0] === ANTIGRAVITY_PROVIDER_ID);
+	const effectiveTimeoutMs = isAgyTarget ? Math.max(timeoutMs, 35_000) : timeoutMs;
 	const result = await runtime.refresh({
 		allowNetwork: true,
 		force: true,
 		...(providers ? { providers } : {}),
-		signal: AbortSignal.timeout(timeoutMs),
+		signal: AbortSignal.timeout(effectiveTimeoutMs),
 	});
 	if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
 }
