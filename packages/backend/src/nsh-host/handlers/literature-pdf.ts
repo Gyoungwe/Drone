@@ -5,12 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
-import {
-	type LiteraturePreviewResult,
-	type LiteratureRecord,
-	type NshHostContext,
-	NshHostError,
-} from "../types";
+import { type LiteratureRecord, type NshHostContext, NshHostError } from "../types";
 import { assertPathWithinRoots, publicPath } from "./workspace";
 
 export const MAX_PDF_FILE_BYTES = 128 * 1024 * 1024;
@@ -211,7 +206,16 @@ async function verifySourceUntampered(
 	}
 }
 
-export async function readRecordPdf(ctx: NshHostContext, record: LiteratureRecord): Promise<Buffer> {
+export interface VerifiedRecordPdf {
+	data: Buffer;
+	safePath: string;
+	sha256: string;
+}
+
+export async function readRecordPdfWithPath(
+	ctx: NshHostContext,
+	record: LiteratureRecord,
+): Promise<VerifiedRecordPdf> {
 	if (record.previewKind !== "pdf") throw new NshHostError("INVALID_PATH", "Record is not a local PDF");
 	const filesDir = literatureFilesDir(ctx);
 	const expectedSha = resolveRecordSha(record);
@@ -226,9 +230,10 @@ export async function readRecordPdf(ctx: NshHostContext, record: LiteratureRecor
 		]);
 		const safeManaged = await assertPathWithinRoots(managedCandidate, [filesDir]);
 		const data = await readPdfBytes(safeManaged);
-		if (expectedSha && createHash("sha256").update(data).digest("hex") !== expectedSha)
+		const actualSha = createHash("sha256").update(data).digest("hex");
+		if (expectedSha && actualSha !== expectedSha)
 			throw new NshHostError("INVALID_PATH", "Managed PDF content has changed");
-		return data;
+		return { data, safePath: safeManaged, sha256: actualSha };
 	}
 	const fallback = record.sourcePath || record.previewPath;
 	if (!fallback || !isAbsolute(fallback))
@@ -243,78 +248,14 @@ export async function readRecordPdf(ctx: NshHostContext, record: LiteratureRecor
 	}
 	const safePath = await publicPath(ctx, canonical);
 	const data = await readPdfBytes(safePath);
-	if (expectedSha && createHash("sha256").update(data).digest("hex") !== expectedSha)
+	const actualSha = createHash("sha256").update(data).digest("hex");
+	if (expectedSha && actualSha !== expectedSha)
 		throw new NshHostError("INVALID_PATH", "Source PDF content has changed");
-	return data;
+	return { data, safePath, sha256: actualSha };
 }
 
-function escapeHtml(text: string): string {
-	return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+export async function readRecordPdf(ctx: NshHostContext, record: LiteratureRecord): Promise<Buffer> {
+	return (await readRecordPdfWithPath(ctx, record)).data;
 }
 
-function buildPreviewHtml(image: string, spans: readonly string[]): string {
-	return `<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>
-body{position:relative;margin:0;overflow-x:hidden}img{width:100%;display:block;user-select:none;-webkit-user-select:none}
-span{position:absolute;color:transparent;white-space:pre;line-height:1;transform-origin:left top}span::selection{background:#a9caff80}
-</style><img src="${image}">${spans.join("")}
-<script>
-function align(){const w=document.body.clientWidth,s=Array.from(document.querySelectorAll("span")),k=s.map(e=>w*Number(e.dataset.width)/e.offsetWidth);s.forEach((e,i)=>{if(Number.isFinite(k[i])&&k[i]>0)e.style.transform="scaleX("+k[i]+")"})}
-window.onresize=align;align();
-document.onmouseup=()=>{const t=String(getSelection()).trim();if(t)window.nsh.postMessage(t.slice(0,4000))}
-</script>`;
-}
-
-export async function previewPage(
-	ctx: NshHostContext,
-	record: LiteratureRecord,
-	number: unknown,
-): Promise<LiteraturePreviewResult> {
-	if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
-		throw new NshHostError("INVALID_ARGS", "Page number must be a positive integer");
-	const data = await readRecordPdf(ctx, record);
-	const { pdf, task } = await openPdfDocument(data);
-	try {
-		const doc = await task.promise;
-		if (number > doc.numPages) throw new NshHostError("INVALID_ARGS", "Page number out of range");
-		const page = await doc.getPage(number);
-		try {
-			const size = page.getViewport({ scale: 1 });
-			const viewport = page.getViewport({ scale: 2000 / Math.max(size.width, size.height) });
-			const factory = doc.canvasFactory as {
-				create(
-					width: number,
-					height: number,
-				): { canvas: { toDataURL(type: string, quality: number): string } };
-			};
-			const { canvas } = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
-			await page.render({ canvas, viewport }).promise;
-			const image = canvas.toDataURL("image/jpeg", 0.9);
-			const content = await page.getTextContent();
-			const textParts: string[] = [];
-			const spans = content.items.flatMap((item) => {
-				if (!("str" in item) || !item.str.trim()) return [];
-				textParts.push(item.str);
-				const matrix = pdf.Util.transform(viewport.transform, item.transform);
-				const height = Math.hypot(matrix[2], matrix[3]);
-				const left = (100 * matrix[4]) / viewport.width;
-				const top = (100 * (matrix[5] - height * 0.85)) / viewport.height;
-				const width = item.width / size.width;
-				return [
-					`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / viewport.width}vw">${escapeHtml(item.str)}</span>`,
-				];
-			});
-			const html = buildPreviewHtml(image, spans);
-			if (Buffer.byteLength(html) > 5_000_000)
-				throw new NshHostError("INVALID_FILE", "Rendered page exceeds response limit");
-			return { html, pages: doc.numPages, pageCount: doc.numPages, text: textParts.join(" ") };
-		} finally {
-			page.cleanup();
-		}
-	} catch (err) {
-		if (err instanceof NshHostError) throw err;
-		throw new NshHostError("PDF_PARSE_FAILED", "Failed to render PDF page");
-	} finally {
-		await task.destroy().catch(() => undefined);
-	}
-}
+export { previewPage } from "./literature-pdf-render";

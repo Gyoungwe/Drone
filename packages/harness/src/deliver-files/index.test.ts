@@ -129,4 +129,30 @@ describe("review gate canonical paths", () => {
 			await rm(fixture.root, { recursive: true, force: true });
 		}
 	});
+
+	it("marks analysis delivery as unverifiedDraft without pass badge when no independent reviewer exists", async () => {
+		const fixture = await makeSymlinkReviewFixture("# draft report\n", "deliver-unverified-draft-");
+		try {
+			const bus = createEventBus();
+			const gate = await checkReviewViaPiBots(bus, [fixture.canonicalReport]);
+			expect(gate).toEqual({ ok: true, unverifiedDraft: true });
+			expect(gate.reviewed).toBeUndefined();
+
+			const tool = makeDeliverFilesTool(bus);
+			const res = await tool.execute(
+				"c-draft",
+				{ files: [{ path: fixture.canonicalReport }] },
+				undefined,
+				undefined,
+				{ cwd: fixture.root } as never,
+			);
+			const details = res.details as { unverifiedDraft?: boolean; files: Array<{ review?: unknown }> };
+			expect(details.unverifiedDraft).toBe(true);
+			expect(details.files[0]?.review).toBeUndefined();
+			const text = res.content[0]?.type === "text" ? res.content[0].text : "";
+			expect(text).toContain("未验证草稿");
+		} finally {
+			await rm(fixture.root, { recursive: true, force: true });
+		}
+	});
 });

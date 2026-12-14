@@ -25,6 +25,7 @@ export function watchedPaths(agentDir: string, cwd: string, homeDir: string): st
 		join(agentDir, "mcp.json"),
 		join(agentDir, "settings.json"),
 		join(cwd, ".pi"),
+		join(cwd, ".pi", "mcp.json"),
 		join(cwd, ".pi", "skills"),
 		join(cwd, ".agents"),
 		join(cwd, ".agents", "skills"),

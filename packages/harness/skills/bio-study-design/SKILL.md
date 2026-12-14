@@ -1,6 +1,8 @@
 ---
 name: bio-study-design
 description: 重度生信计算前执行 PI 与独立方法学批评者五项审查，核查重复数、批次协变量、对照、统计模型与负样本台账后冻结 analysis-plan.json。
+metadata:
+  domain: research-planning
 ---
 
 # Bio Study Design (PI + Scientific Critic)

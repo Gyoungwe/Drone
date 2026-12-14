@@ -10,7 +10,8 @@ import {
 import { type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import { type RouterConfig, residentSkillNames } from "./config.ts";
-import { connectorEntries, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
+import { connectorEntries, fingerprintOf, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
+import { mcpConfigEntries, mcpConfigFingerprint, mergeMcpConfigEntries } from "./mcp-config-entries.ts";
 import {
 	DIRECTORY_SKILL,
 	directoryDescription,
@@ -96,6 +97,7 @@ async function collectEntries(
 	registry: ModelRegistry,
 	settings: ModelSettings,
 	cacheOnlyDomains: boolean,
+	cwd?: string,
 ): Promise<{
 	entries: IndexedEntry[];
 	startBriefs: () => void;
@@ -104,9 +106,11 @@ async function collectEntries(
 }> {
 	const config = requireConfig(state);
 	const own = skills.filter((skill) => skill.name !== DIRECTORY_SKILL);
+	const runtimeTools = toolEntries(pi.getAllTools(), new Set([LOAD_TOOL]));
+	const staticMcps = mcpConfigEntries(config.agentDir, cwd);
 	const raw = [
 		...skillEntries(own),
-		...toolEntries(pi.getAllTools(), new Set([LOAD_TOOL])),
+		...mergeMcpConfigEntries(runtimeTools, staticMcps),
 		...connectorEntries(requestContributions(pi).filter(isContributedEntry)),
 	];
 	const models = requireModels(state);
@@ -160,10 +164,11 @@ export async function refreshIndex(
 		registry,
 		settings,
 		!force,
+		cwd,
 	);
 	if (classifierCompleted) state.indexedJev = jevKey;
 	else if (state.indexedJev === jevKey) state.indexedJev = undefined;
-	const fingerprint = indexFingerprint(entries);
+	const fingerprint = fingerprintOf([indexFingerprint(entries), mcpConfigFingerprint(config.agentDir, cwd)]);
 	state.entries = entries;
 	if (cwd) state.lastCwd = cwd;
 	state.dirty = false;

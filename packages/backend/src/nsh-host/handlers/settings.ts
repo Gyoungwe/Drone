@@ -1,5 +1,7 @@
 import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
+import { resolveAntigravityAccountEmail } from "../../session-engine/antigravity-account";
+import { hasDroneAgyLogin } from "../../session-engine/antigravity-cli-login";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { SettingsManager } from "../../session-engine/sdk";
 import { getSubscriptionQuota } from "../../settings/subscription-quota";
@@ -217,7 +219,26 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	};
 }
 
-function quotaSettings(): Record<string, RpcHandler> {
+function resolveQuotaAccountName(
+	ctx: NshHostContext,
+	provider: { providerId: string; label: string; accountEmail?: unknown; account?: unknown },
+): string {
+	if (provider.providerId === "antigravity") {
+		const email = resolveAntigravityAccountEmail({
+			agentDir: ctx.agentDir,
+			homeDir: "",
+			hasDroneLogin: hasDroneAgyLogin(ctx.agentDir),
+			source: "agy-cli",
+		});
+		if (email) return email;
+	}
+	for (const candidate of [provider.accountEmail, provider.account]) {
+		if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+	}
+	return provider.label;
+}
+
+function quotaSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const readQuota = async (): Promise<AccountQuotaSnapshot> => {
 		const rawProviders = (await getSubscriptionQuota()).providers;
 		const providers: AccountQuotaProviderItem[] = [];
@@ -229,7 +250,7 @@ function quotaSettings(): Record<string, RpcHandler> {
 			if (!short || !weekly) continue;
 			providers.push({
 				provider: p.providerId,
-				accountName: p.label,
+				accountName: resolveQuotaAccountName(ctx, p),
 				fiveHourRemainingPct: short.remainingPercent,
 				sevenDayRemainingPct: weekly.remainingPercent,
 			});
@@ -365,6 +386,6 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 		...integrationSettings(ctx),
 		...webdavHandlers(ctx),
 		...mobileLinkHandlers(ctx),
-		...quotaSettings(),
+		...quotaSettings(ctx),
 	};
 }

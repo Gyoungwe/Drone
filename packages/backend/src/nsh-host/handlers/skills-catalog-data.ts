@@ -1,4 +1,5 @@
 import type { RemoteSkillCatalogItem, SkillCatalogEntry, SkillCatalogSourceInfo } from "../types";
+import { CURATED_SKILL_SEEDS } from "./skills-catalog-seeds";
 
 export const SAFE_GITHUB_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u;
 
@@ -9,17 +10,81 @@ export const PRESET_SKILL_CATALOG_SOURCES: readonly SkillCatalogSourceInfo[] = [
 		id: "k-dense-scientific",
 		label: "K-Dense Scientific Skills",
 		repo: "K-Dense-AI/scientific-agent-skills",
-		description: "生物信息、化学、临床与计算生物学开源 agentskills.io 科研技能集。",
+		description: "生物信息、化学、临床与计算生物学开源 agentskills.io 科研技能集（skills/，177 项）。",
 		license: "MIT",
 		kind: "agentskills",
 		homepage: "https://github.com/K-Dense-AI/scientific-agent-skills",
+	},
+	{
+		id: "tooluniverse-skills",
+		label: "Harvard ToolUniverse Skills",
+		repo: "mims-harvard/ToolUniverse",
+		description: "哈佛医学院生信/生物医药主力技能库（567 项，仅索引不预装）。",
+		license: "Apache-2.0",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/mims-harvard/ToolUniverse",
+	},
+	{
+		id: "deepmind-science-skills",
+		label: "Google DeepMind Science Skills",
+		repo: "google-deepmind/science-skills",
+		description: "生命科学数据库技能集（40 项：AlphaFold/AlphaGenome/ChEMBL/ClinVar/Ensembl/bioRxiv）。",
+		license: "Apache-2.0",
+		kind: "agentskills",
+		homepage: "https://github.com/google-deepmind/science-skills",
+	},
+	{
+		id: "anthropic-knowledge-work",
+		label: "Anthropic Knowledge Work Skills",
+		repo: "anthropics/knowledge-work-plugins",
+		description: "Anthropic 科研与知识工作技能集（256 项含 bio-research/，仅取 Skills，跳过托管 MCP）。",
+		license: "Apache-2.0",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/anthropics/knowledge-work-plugins",
+	},
+	{
+		id: "posit-skills",
+		label: "Posit R & Quarto Skills",
+		repo: "posit-dev/skills",
+		description: "Posit 官方 R/ggplot2/Tidyverse/Quarto 统计与出版制图技能集（30 项）。",
+		license: "MIT",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/posit-dev/skills",
+	},
+	{
+		id: "ai-research-skills",
+		label: "AI-Research-SKILLs",
+		repo: "Orchestra-Research/AI-Research-SKILLs",
+		description: "AI 与 Bio-ML 微调、评测、可解释性及科研实验工程技能集（98 项，仅索引不预装）。",
+		license: "MIT",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/Orchestra-Research/AI-Research-SKILLs",
+	},
+	{
+		id: "huggingface-skills",
+		label: "Hugging Face Skills",
+		repo: "huggingface/skills",
+		description: "Hugging Face 官方 Datasets、HF Papers、模型训练与 Spaces 技能集（28 项，仅索引不预装）。",
+		license: "Apache-2.0",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/huggingface/skills",
+	},
+	{
+		id: "clawbio-skills",
+		label: "ClawBio Skills",
+		repo: "ClawBio/ClawBio",
+		description:
+			"ClawBio 本地生信技能库（114 项，仅索引不预装；注意：含大量本地可执行脚本，安装前须严格审阅脚本清单）。",
+		license: "MIT",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/ClawBio/ClawBio",
 	},
 	{
 		id: "anthropic-life-sciences",
 		label: "Anthropic Life Sciences",
 		repo: "anthropics/life-sciences",
 		description: "生命科学插件市场（只读解析 .claude-plugin/marketplace.json）。",
-		license: "按项核对（无根 LICENSE）",
+		license: "上游未声明 LICENSE（安装前请审阅）",
 		kind: "claude-marketplace",
 		homepage: "https://github.com/anthropics/life-sciences",
 	},
@@ -37,7 +102,7 @@ export const PRESET_SKILL_CATALOG_SOURCES: readonly SkillCatalogSourceInfo[] = [
 		label: "OpenAI Skills",
 		repo: "openai/skills",
 		description: "OpenAI 公开 SKILL.md 技能合集。",
-		license: "Apache-2.0",
+		license: "上游未声明 LICENSE（安装前请审阅）",
 		kind: "agentskills",
 		homepage: "https://github.com/openai/skills",
 	},
@@ -49,6 +114,15 @@ export const PRESET_SKILL_CATALOG_SOURCES: readonly SkillCatalogSourceInfo[] = [
 		license: "公开索引",
 		kind: "pi-packages",
 		homepage: "https://pi.dev/packages",
+	},
+	{
+		id: "skills-sh",
+		label: "skills.sh Global Index",
+		repo: "skills.sh",
+		description: "Vercel agentskills 全网只读搜索索引（兜底检索，按需审核安装）。",
+		license: "MIT（技能按各自上游仓库许可）",
+		kind: "skills-sh",
+		homepage: "https://skills.sh",
 	},
 ] as const;
 
@@ -97,89 +171,8 @@ export function makeCatalogItem(params: {
 	};
 }
 
-type CuratedSeed = readonly [
-	slug: string,
-	name: string,
-	description: string,
-	subdirPath: string,
-	tags: readonly string[],
-	hasScripts: boolean,
-];
-
-const CURATED_SEEDS: Record<string, readonly CuratedSeed[]> = {
-	"k-dense-scientific": [
-		[
-			"bulk-rnaseq",
-			"Bulk RNA-seq 分析",
-			"差异表达与通路富集分析工作流。",
-			"skills/bulk-rnaseq",
-			["bioinformatics", "rnaseq"],
-			true,
-		],
-		[
-			"single-cell-rna-qc",
-			"单细胞 RNA 质控",
-			"Scanpy/Seurat 单细胞质控与双细胞过滤。",
-			"skills/single-cell-rna-qc",
-			["single-cell", "qc"],
-			true,
-		],
-		[
-			"rdkit-cheminformatics",
-			"RDKit 化学信息学",
-			"分子指纹、描述符与类药性筛选。",
-			"skills/rdkit-cheminformatics",
-			["chemistry", "rdkit"],
-			false,
-		],
-	],
-	"anthropic-life-sciences": [
-		[
-			"clinical-trial-protocol",
-			"临床试验方案分析",
-			"解析临床试验设计与纳排标准。",
-			"plugins/clinical-trial-protocol/skills/clinical-trial-protocol",
-			["clinical", "life-sciences"],
-			false,
-		],
-		[
-			"protein-structure-review",
-			"蛋白结构评审",
-			"结合结构生物学注释评估突变位点。",
-			"plugins/protein-structure-review/skills/protein-structure-review",
-			["protein", "life-sciences"],
-			false,
-		],
-	],
-	"anthropic-skills": [
-		["pdf", "PDF 文档处理", "提取文本、表格与版面信息。", "skills/pdf", ["official", "documents"], true],
-		["docx", "DOCX 文档编辑", "结构化读写 Word 文档。", "skills/docx", ["official", "documents"], true],
-	],
-	"openai-skills": [
-		[
-			"skill-creator",
-			"Skill 创建器",
-			"按 agentskills.io 规范脚手架生成技能。",
-			"skills/skill-creator",
-			["official", "meta"],
-			false,
-		],
-	],
-	"pi-packages": [
-		[
-			"pi-literature",
-			"Pi Literature",
-			"科研文献检索、核验与摘要扩展。",
-			"packages/pi-literature",
-			["pi", "literature"],
-			false,
-		],
-		["pi-studio", "Pi Studio", "科研技能与扩展工作台。", "packages/pi-studio", ["pi", "studio"], false],
-	],
-};
-
 export function getOfflineCuratedItems(source: SkillCatalogSourceInfo): RawCatalogItem[] {
-	const seeds = CURATED_SEEDS[source.id] ?? [];
+	const seeds = CURATED_SKILL_SEEDS[source.id] ?? [];
 	return seeds.map(([slug, name, description, subdirPath, tags, hasScripts]) =>
 		makeCatalogItem({
 			sourceId: source.id,

@@ -50,15 +50,7 @@ describe("applyMainBotInitialTools", () => {
 			"grep",
 			"find",
 			"ls",
-			"capability_load",
-			"tool_search",
-			"codemode",
-			"subagent",
-			"bot_roster",
-			"ask_user",
-			"deliver_files",
-			"todo",
-			"memory_save",
+			...MAIN_CORE_HARNESS_TOOLS,
 			"analysis_run",
 		]);
 		// Outdated user-level main.md missing capability_load / tool_search / codemode / bot_roster.
@@ -70,6 +62,7 @@ describe("applyMainBotInitialTools", () => {
 			expect.arrayContaining(["read", "bash", "edit", "write", ...MAIN_CORE_HARNESS_TOOLS]),
 		);
 		expect(getActive()).toContain("capability_load");
+		expect(getActive()).not.toContain("capability_acquire");
 		expect(getActive()).toContain("tool_search");
 		expect(getActive()).toContain("codemode");
 		// Specialist tools not declared by main.md remain excluded.
@@ -116,41 +109,23 @@ describe("applyMainBotInitialTools", () => {
 });
 
 describe("demoteMainSessionToolsOverride", () => {
-	it("strips prompt from pi-fastbrain before_agent_start when drone-harness owns routing", async () => {
-		const seenEvents: unknown[] = [];
-		const harnessExt = {
-			path: "/ext/@gyoungwe/drone-harness/dist/index.mjs",
-			resolvedPath: "/ext/@gyoungwe/drone-harness/dist/index.mjs",
-			tools: new Map([["capability_load", { definition: { name: "capability_load", exposure: "direct" } }]]),
-			handlers: new Map(),
-		};
-		const fastbrainExt = {
-			path: "/ext/@gyoungwe/pi-fastbrain/dist/index.mjs",
-			resolvedPath: "/ext/@gyoungwe/pi-fastbrain/dist/index.mjs",
-			tools: new Map(),
-			handlers: new Map([
-				[
-					"before_agent_start",
-					[
-						(event: unknown, ctx: unknown) => {
-							seenEvents.push({ event, ctx });
-							if (event && typeof event === "object" && "prompt" in event) {
-								return { message: { customType: "pi-fastbrain-route", content: "dup" } };
-							}
-							return undefined;
-						},
-					],
-				],
+	it("demotes low-frequency tools including capability_acquire to deferred without patching handlers", () => {
+		const ext = {
+			path: "/ext/drone-capability-acquire",
+			resolvedPath: "/ext/drone-capability-acquire",
+			tools: new Map([
+				["capability_acquire", { definition: { name: "capability_acquire", exposure: "direct" } }],
+				["capability_load", { definition: { name: "capability_load", exposure: "direct" } }],
 			]),
+			handlers: new Map([["before_agent_start", [() => undefined]]]),
 		};
 		demoteMainSessionToolsOverride({
-			extensions: [harnessExt, fastbrainExt],
+			extensions: [ext],
 			errors: [],
 			runtime: {},
 		} as never);
-		const wrapped = fastbrainExt.handlers.get("before_agent_start")?.[0];
-		const res = await wrapped?.({ prompt: "hello", messageType: "user" }, { model: "m1" });
-		expect(res).toBeUndefined();
-		expect(seenEvents).toEqual([{ event: { messageType: "user" }, ctx: { model: "m1" } }]);
+		expect(ext.tools.get("capability_acquire")?.definition.exposure).toBe("deferred");
+		expect(ext.tools.get("capability_load")?.definition.exposure).toBe("direct");
+		expect(ext.handlers.get("before_agent_start")).toHaveLength(1);
 	});
 });

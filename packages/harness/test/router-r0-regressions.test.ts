@@ -222,8 +222,9 @@ describe("Harness router R0 regressions (C13)", () => {
 		expect(unwatched.some((p) => p.startsWith(cwdA))).toBe(true);
 		expect(watched.some((p) => p.startsWith(cwdB))).toBe(true);
 
-		const onShutdown = pi._handlers.get("session_shutdown")?.[0];
-		await onShutdown?.();
+		const shutdownHandlers = pi._handlers.get("session_shutdown") ?? [];
+		expect(shutdownHandlers.length).toBeGreaterThan(0);
+		for (const handler of shutdownHandlers) await handler();
 		expect(unwatched.some((p) => p.startsWith(cwdB))).toBe(true);
 	});
 });

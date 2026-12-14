@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+/**
+ * Builds and Ed25519-signs a Drone NSH hot-update bundle:
+ *   - drone-nsh-core-<version>.tgz
+ *   - nsh-core-manifest.json
+ *   - nsh-core-manifest.sig
+ *
+ * Reuses `DRONE_CORE_UPDATE_PRIVATE_KEY` (matching `PUBLIC_KEYS.v1`).
+ */
+import {
+	createHash,
+	createPrivateKey,
+	createPublicKey,
+	generateKeyPairSync,
+	sign,
+	verify,
+} from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { isMainModule } from "./is-main-module.mjs";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_MIN_SHELL_VERSION = "0.40.0";
+const TAR_BLOCK = 512;
+const FORBIDDEN_EXTS = [
+	".node",
+	".dylib",
+	".so",
+	".dll",
+	".exe",
+	".framework",
+	".app",
+	".ps1",
+	".bat",
+	".cmd",
+	".com",
+	".msi",
+	".pkg",
+	".dmg",
+];
+const SKIP_DIRS = new Set([".git", ".cache", "test", "tests", "__tests__"]);
+const SKIP_SUFFIXES = [".map", ".d.ts", ".d.mts", ".d.cts"];
+
+const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
+const hasForbiddenExt = (relPath) =>
+	relPath.split("/").some((seg) => FORBIDDEN_EXTS.some((ext) => seg.toLowerCase().endsWith(ext)));
+
+export function deriveNshSeqFromSemver(version) {
+	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version ?? "").trim());
+	if (!match) throw new Error(`Invalid semver version: ${version}`);
+	const seq = Number(match[1]) * 1_000_000 + Number(match[2]) * 1_000 + Number(match[3]);
+	if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error(`Derived seq out of range: ${seq}`);
+	return seq;
+}
+
+function collectFiles(entries, srcDir, prefix = "") {
+	const rootStat = lstatSync(srcDir);
+	if (rootStat.isSymbolicLink()) throw new Error(`Symlink forbidden in hot-update source: ${srcDir}`);
+	if (rootStat.isFile()) {
+		if (hasForbiddenExt(prefix)) throw new Error(`Forbidden extension in hot-update source: ${prefix}`);
+		entries.set(prefix, readFileSync(srcDir));
+		return;
+	}
+	for (const name of readdirSync(srcDir).sort()) {
+		if (name.startsWith("._") || name === ".DS_Store") continue;
+		const abs = join(srcDir, name);
+		const rel = prefix ? `${prefix}/${name}` : name;
+		const st = lstatSync(abs);
+		if (st.isSymbolicLink()) continue;
+		if (st.isDirectory()) {
+			if (SKIP_DIRS.has(name)) continue;
+			collectFiles(entries, abs, rel);
+		} else if (st.isFile()) {
+			if (hasForbiddenExt(rel) || SKIP_SUFFIXES.some((s) => rel.endsWith(s))) continue;
+			entries.set(rel, readFileSync(abs));
+		}
+	}
+}
+
+function createTarHeader(name, size, typeflag, prefix = "") {
+	const header = Buffer.alloc(TAR_BLOCK, 0);
+	const octalSize = size.toString(8).padStart(11, "0");
+	header.write(name, 0, 100, "utf8");
+	header.write(`0000644\x000000000\x000000000\x00${octalSize}\x0000000000000\x00`, 100, 48, "ascii");
+	header.fill(0x20, 148, 156);
+	header.write(typeflag, 156, 1, "ascii");
+	header.write("ustar\x0000", 257, 8, "ascii");
+	if (prefix) header.write(prefix, 345, 155, "utf8");
+	let sum = 0;
+	for (let i = 0; i < TAR_BLOCK; i += 1) sum += header[i];
+	header.write(`${sum.toString(8).padStart(6, "0")}\x00 `, 148, 8, "ascii");
+	return header;
+}
+
+function buildPaxPathRecord(relPath) {
+	const tail = ` path=${relPath}\n`;
+	let len = Buffer.byteLength(tail, "utf8") + String(Buffer.byteLength(tail, "utf8")).length;
+	while (Buffer.byteLength(`${len}${tail}`, "utf8") !== len) len = Buffer.byteLength(`${len}${tail}`, "utf8");
+	return Buffer.from(`${len}${tail}`, "utf8");
+}
+
+function splitUstarPath(relPath) {
+	if (Buffer.byteLength(relPath, "utf8") <= 100) return { prefix: "", name: relPath };
+	const idx = relPath.indexOf("/", Math.max(0, relPath.length - 101));
+	if (idx > 0) {
+		const [prefix, name] = [relPath.slice(0, idx), relPath.slice(idx + 1)];
+		if (Buffer.byteLength(prefix, "utf8") <= 155 && Buffer.byteLength(name, "utf8") <= 100) {
+			return { prefix, name };
+		}
+	}
+	return null;
+}
+
+const padTar = (buf) =>
+	buf.length % TAR_BLOCK === 0
+		? buf
+		: Buffer.concat([buf, Buffer.alloc(TAR_BLOCK - (buf.length % TAR_BLOCK), 0)]);
+
+export function createDeterministicTarGz(entries) {
+	const chunks = [];
+	for (const relPath of [...entries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+		const data = entries.get(relPath);
+		const split = splitUstarPath(relPath);
+		if (split) {
+			chunks.push(createTarHeader(split.name, data.length, "0", split.prefix));
+		} else {
+			const pax = buildPaxPathRecord(relPath);
+			chunks.push(
+				createTarHeader("PaxHeader", pax.length, "x"),
+				padTar(pax),
+				createTarHeader(relPath.slice(-100), data.length, "0"),
+			);
+		}
+		chunks.push(padTar(data));
+	}
+	chunks.push(Buffer.alloc(TAR_BLOCK * 2, 0));
+	return gzipSync(Buffer.concat(chunks), { level: 9 });
+}
+
+function resolveSigningKey(opts) {
+	if (opts.dryRunEphemeralKey) {
+		const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+		return { privateKey, publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString() };
+	}
+	const raw = (opts.privateKeyPem ?? process.env.DRONE_CORE_UPDATE_PRIVATE_KEY ?? "").trim();
+	if (!raw) {
+		throw new Error(
+			"Missing DRONE_CORE_UPDATE_PRIVATE_KEY environment variable (or pass --dry-run-ephemeral-key).",
+		);
+	}
+	const pem = raw.includes("BEGIN PRIVATE KEY") ? raw : Buffer.from(raw, "base64").toString("utf8");
+	const privateKey = createPrivateKey(pem);
+	const publicKeyPem = createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
+	return { privateKey, publicKeyPem };
+}
+
+function defaultSourceDir(repoRoot) {
+	const staged = join(repoRoot, ".local/nsh-stage/host");
+	if (existsSync(staged)) return staged;
+	return join(repoRoot, "packages/backend/dist");
+}
+
+export function buildNshHotUpdate(opts) {
+	const version = String(opts.version ?? "")
+		.trim()
+		.replace(/^v/, "");
+	if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+		throw new Error(`Invalid --version: ${opts.version}`);
+	}
+	const keyId = String(opts.keyId || "v1").trim();
+	const outDir = resolve(opts.outDir || join(REPO_ROOT, "dist-nsh/hot-update"));
+	const sourceDir = resolve(opts.sourceDir || defaultSourceDir(REPO_ROOT));
+	if (!existsSync(sourceDir)) throw new Error(`Hot-update source directory not found: ${sourceDir}`);
+
+	const entries = new Map();
+	collectFiles(entries, sourceDir);
+	if (entries.size === 0) throw new Error(`Hot-update source directory has no eligible files: ${sourceDir}`);
+
+	const tarballBytes = createDeterministicTarGz(entries);
+	const tarballName = `drone-nsh-core-${version}.tgz`;
+	const seq = opts.seq !== undefined ? Number(opts.seq) : deriveNshSeqFromSemver(version);
+	const minShellVersion = String(opts.minShellVersion || DEFAULT_MIN_SHELL_VERSION)
+		.trim()
+		.replace(/^v/, "");
+	const manifest = {
+		schemaVersion: 1,
+		version,
+		seq,
+		keyId,
+		publishedAt: opts.publishedAt || new Date().toISOString(),
+		minShellVersion,
+		bundle: {
+			filename: tarballName,
+			sha256: sha256Hex(tarballBytes),
+			bytes: tarballBytes.byteLength,
+		},
+		notes: String(opts.notes ?? ""),
+	};
+
+	const rawManifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+	const { privateKey, publicKeyPem } = resolveSigningKey(opts);
+	const signature = sign(null, rawManifestBytes, privateKey);
+	const sigBase64 = signature.toString("base64");
+	if (!verify(null, rawManifestBytes, publicKeyPem, signature)) {
+		throw new Error("Self-verification of Ed25519 signature failed");
+	}
+
+	mkdirSync(outDir, { recursive: true });
+	const tarballPath = join(outDir, tarballName);
+	const manifestPath = join(outDir, "nsh-core-manifest.json");
+	const sigPath = join(outDir, "nsh-core-manifest.sig");
+	writeFileSync(tarballPath, tarballBytes);
+	writeFileSync(manifestPath, rawManifestBytes);
+	writeFileSync(sigPath, `${sigBase64}\n`, "utf8");
+
+	return {
+		version,
+		seq,
+		keyId,
+		fileCount: entries.size,
+		tarballPath,
+		manifestPath,
+		sigPath,
+		manifest,
+		sigBase64,
+		publicKeyPem,
+	};
+}
+
+export function parseArgs(argv) {
+	const opts = { keyId: "v1", dryRunEphemeralKey: false };
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		const next = argv[i + 1];
+		if (arg === "--version" && next) opts.version = argv[++i];
+		else if (arg === "--key-id" && next) opts.keyId = argv[++i];
+		else if (arg === "--out-dir" && next) opts.outDir = argv[++i];
+		else if (arg === "--source-dir" && next) opts.sourceDir = argv[++i];
+		else if (arg === "--min-shell-version" && next) opts.minShellVersion = argv[++i];
+		else if (arg === "--seq" && next) opts.seq = Number(argv[++i]);
+		else if (arg === "--notes" && next) opts.notes = argv[++i];
+		else if (arg === "--dry-run-ephemeral-key") opts.dryRunEphemeralKey = true;
+		else throw new Error(`Unknown or incomplete argument: ${arg}`);
+	}
+	return opts;
+}
+
+if (isMainModule(import.meta.url)) {
+	const opts = parseArgs(process.argv.slice(2));
+	const res = buildNshHotUpdate(opts);
+	console.log(
+		JSON.stringify({
+			ok: true,
+			version: res.version,
+			seq: res.seq,
+			keyId: res.keyId,
+			fileCount: res.fileCount,
+			tarball: res.tarballPath,
+			manifest: res.manifestPath,
+			sig: res.sigPath,
+			sha256: res.manifest.bundle.sha256,
+			bytes: res.manifest.bundle.bytes,
+		}),
+	);
+}

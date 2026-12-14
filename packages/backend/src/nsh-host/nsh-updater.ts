@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { constants as fsConstants, lstatSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { followRedirects, type HttpsDownloadFetcher, readBoundedBytes } from "../https-download";
 import { NshHostError } from "./types";
 
 export const DEFAULT_LATEST_RELEASE_URL = "https://api.github.com/repos/Gyoungwe/Drone/releases/latest";
@@ -195,88 +196,92 @@ export async function verifyArtifactSha256(
 	return { verified: true, assetName, sha256: actual };
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
-	const contentLength = response.headers.get("content-length");
-	if (contentLength && Number(contentLength) > maxBytes) {
-		await response.body?.cancel();
-		throw new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`);
-	}
-	if (!response.body) {
-		const text = await response.text();
-		if (Buffer.byteLength(text, "utf8") > maxBytes) {
-			throw new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`);
-		}
-		return text;
-	}
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (!value) continue;
-			total += value.byteLength;
-			if (total > maxBytes) {
-				await reader.cancel();
-				throw new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`);
-			}
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
-	return Buffer.concat(chunks).toString("utf8");
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
+
+export interface AllowlistedFetchOptions {
+	readonly fetchImpl?: UpdateFetch;
+	readonly timeoutMs?: number;
+	readonly maxBytes?: number;
+	/** Explicit loopback base URL (`http://127.0.0.1:<port>` or `http://localhost:<port>`) for local E2E testing. */
+	readonly allowLoopbackBaseUrl?: string;
 }
 
-export async function fetchAllowlistedText(
+function assertAllowedUrlOrLoopback(rawUrl: string, allowLoopbackBaseUrl?: string): URL {
+	if (allowLoopbackBaseUrl) {
+		try {
+			const base = new URL(allowLoopbackBaseUrl);
+			const target = new URL(rawUrl);
+			const isLoopback =
+				base.protocol === "http:" &&
+				!base.username &&
+				!base.password &&
+				Boolean(base.port) &&
+				LOOPBACK_HOSTS.has(base.hostname.toLowerCase());
+			if (isLoopback && target.origin === base.origin && !target.username && !target.password) {
+				return target;
+			}
+		} catch {
+			// Fall through to strict production URL check.
+		}
+	}
+	return assertAllowedUpdateUrl(rawUrl);
+}
+
+export async function fetchAllowlistedBytes(
 	rawUrl: string,
-	options: { readonly fetchImpl?: UpdateFetch; readonly timeoutMs?: number; readonly maxBytes?: number } = {},
-): Promise<string> {
-	const fetchFn = options.fetchImpl ?? fetch;
+	options: AllowlistedFetchOptions = {},
+): Promise<Buffer> {
+	const fetchFn = (options.fetchImpl ?? fetch) as unknown as HttpsDownloadFetcher;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-	let currentUrl = assertAllowedUpdateUrl(rawUrl).href;
+	const start = assertAllowedUrlOrLoopback(rawUrl, options.allowLoopbackBaseUrl);
 
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-			const parsedCurrent = new URL(currentUrl);
-			const response = await fetchFn(currentUrl, {
-				method: "GET",
-				redirect: "manual",
-				signal: controller.signal,
-				headers: {
-					Accept: parsedCurrent.hostname === "api.github.com" ? "application/vnd.github+json" : "*/*",
-					"User-Agent": "Drone-NSH-Updater/1.0",
-				},
-			});
-			if (response.status >= 300 && response.status < 400) {
-				await response.body?.cancel();
-				const location = response.headers.get("location");
-				if (!location) {
-					throw new NshHostError("UPDATE_REDIRECT_INVALID", "Redirect response missing Location header");
-				}
+		const { response } = await followRedirects(start, {
+			fetcher: fetchFn,
+			method: "GET",
+			signal: controller.signal,
+			maxRedirects: MAX_REDIRECTS,
+			headers: { "User-Agent": "Drone-NSH-Updater/1.0" },
+			resolveHeaders: (url, _hop, baseHeaders) => ({
+				...baseHeaders,
+				Accept: url.hostname === "api.github.com" ? "application/vnd.github+json" : "*/*",
+			}),
+			validateRedirect: (location, currentUrl) => {
 				let nextUrl: string;
 				try {
 					nextUrl = new URL(location, currentUrl).href;
 				} catch {
 					throw new NshHostError("UPDATE_REDIRECT_INVALID", `Invalid redirect Location header: ${location}`);
 				}
-				currentUrl = assertAllowedUpdateUrl(nextUrl).href;
-				continue;
-			}
-			if (!response.ok) {
-				await response.body?.cancel();
-				throw new NshHostError("UPDATE_HTTP_ERROR", `Update request failed with HTTP ${response.status}`);
-			}
-			return await readBoundedText(response, maxBytes);
+				return assertAllowedUrlOrLoopback(nextUrl, options.allowLoopbackBaseUrl);
+			},
+			missingLocationError: () =>
+				new NshHostError("UPDATE_REDIRECT_INVALID", "Redirect response missing Location header"),
+			tooManyRedirectsError: () =>
+				new NshHostError("UPDATE_REDIRECT_LIMIT", `Exceeded maximum ${MAX_REDIRECTS} redirects`),
+		});
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new NshHostError("UPDATE_HTTP_ERROR", `Update request failed with HTTP ${response.status ?? 0}`);
 		}
-		throw new NshHostError("UPDATE_REDIRECT_LIMIT", `Exceeded maximum ${MAX_REDIRECTS} redirects`);
+		return await readBoundedBytes(
+			response,
+			maxBytes,
+			() => new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`),
+		);
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+export async function fetchAllowlistedText(
+	rawUrl: string,
+	options: AllowlistedFetchOptions = {},
+): Promise<string> {
+	return (await fetchAllowlistedBytes(rawUrl, options)).toString("utf8");
 }
 
 export function expectedAssetNameForTarget(platform: NodeJS.Platform, arch: string): string | null {

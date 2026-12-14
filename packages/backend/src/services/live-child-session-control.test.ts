@@ -4,8 +4,10 @@ import { PendingQueueCoordinator, QUEUE_FULL_MESSAGE } from "../session/pending-
 import type { RegisteredSession } from "../session/registry";
 import { SessionRegistry } from "../session/registry";
 import { LiveChildSessionControl } from "./live-child-session-control";
+import { buildSessionExtensionDeps } from "./session-composition";
 import type { SessionControlHost } from "./session-control";
 import { SessionControlService } from "./session-control";
+import type { SessionHost } from "./session-host";
 
 function makeEntry(overrides: Partial<RegisteredSession> = {}): RegisteredSession {
 	const session = { sessionId: "child-1" } as RegisteredSession["session"];
@@ -250,4 +252,92 @@ it("delivers each parent wakeup once when wakeups and settled flushes overlap", 
 	started[1]?.resolve({ kind: "queued" });
 	await Promise.all([first, second, settledFlush]);
 	expect(started.map(({ text }) => text)).toEqual(["A settled", "B settled"]);
+});
+
+it("retries idle parent wakeups with backoff after transient errors and clears timers on forget", async () => {
+	const registry = new SessionRegistry();
+	registry.add({ session: makeSession("parent-1", false), cwd: "/project", unsubscribe: () => undefined });
+	let attempts = 0;
+	const control = new LiveChildSessionControl(
+		{ registry, requireSession: (sessionId) => registry.get(sessionId) ?? failMissingSession() },
+		async () => {
+			attempts += 1;
+			if (attempts < 3) throw new Error("transient host busy");
+			return { kind: "agent" };
+		},
+		{ wakeupRetryDelaysMs: [5, 10, 20] },
+	);
+	await expect(control.enqueueWakeup("parent-1", "run-retry:1", "Retry wakeup")).resolves.toBe(true);
+	await vi.waitFor(() => expect(attempts).toBe(3));
+
+	// Forget cancels any scheduled retry timer.
+	let cancelledAttempts = 0;
+	const cancelControl = new LiveChildSessionControl(
+		{ registry, requireSession: (sessionId) => registry.get(sessionId) ?? failMissingSession() },
+		async () => {
+			cancelledAttempts += 1;
+			throw new Error("always fails");
+		},
+		{ wakeupRetryDelaysMs: [40, 80, 120] },
+	);
+	await cancelControl.enqueueWakeup("parent-1", "run-cancel:1", "Will be forgotten");
+	expect(cancelledAttempts).toBe(1);
+	cancelControl.forget("parent-1");
+	await new Promise((resolve) => setTimeout(resolve, 70));
+	expect(cancelledAttempts).toBe(1);
+});
+
+it("reopens a persisted offline main parent session before enqueuing wakeup", async () => {
+	const registry = new SessionRegistry();
+	const enqueueParentWakeup = vi.fn(async () => true);
+	const openSession = vi.fn(async () => {
+		registry.add({
+			session: makeSession("parent-offline", false),
+			cwd: "/project",
+			unsubscribe: () => undefined,
+		});
+		return { sessionId: "parent-offline", cwd: "/project", active: true, messageCount: 1, createdAt: 1 };
+	});
+	const host = {
+		options: {},
+		registry,
+		activeEventBuses: new Set(),
+		liveSubagents: new Map(),
+		control: { enqueueParentWakeup },
+		listAllSessions: vi.fn(async () => [
+			{
+				sessionId: "parent-offline",
+				sessionFile: "/tmp/parent-offline.jsonl",
+				cwd: "/project",
+				active: false,
+				messageCount: 1,
+				createdAt: 1,
+			},
+			{
+				sessionId: "parent-archived",
+				sessionFile: "/tmp/parent-archived.jsonl",
+				archived: true,
+				cwd: "/project",
+				active: false,
+				messageCount: 1,
+				createdAt: 1,
+			},
+		]),
+		openSession,
+		models: { getSubagentModel: vi.fn(), getSubagentThinking: vi.fn(), getSummaryModel: vi.fn() },
+		projectTrust: { read: () => ({ trusted: true }) },
+		getModelRuntime: vi.fn(),
+		emitEvent: vi.fn(),
+	} as unknown as SessionHost & { readonly activeEventBuses: Set<never> };
+
+	const deps = buildSessionExtensionDeps(
+		host,
+		() => "default",
+		() => undefined,
+	);
+	await expect(deps.wakeParentSession?.("parent-offline", "run-1:1", "Child settled")).resolves.toBe(true);
+	expect(openSession).toHaveBeenCalledWith("/tmp/parent-offline.jsonl");
+	expect(enqueueParentWakeup).toHaveBeenCalledWith("parent-offline", "run-1:1", "Child settled");
+	await expect(deps.wakeParentSession?.("parent-archived", "run-2:1", "Skip archived")).resolves.toBe(false);
+	expect(openSession).toHaveBeenCalledTimes(1);
 });

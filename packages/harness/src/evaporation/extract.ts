@@ -155,6 +155,14 @@ function extractAssistantParts(msg: EvapWireMessage, messageIndex: number): Evap
 	return out;
 }
 
+function isCodemodePartialFailure(details: unknown): boolean {
+	return (
+		typeof details === "object" &&
+		details !== null &&
+		(details as { codemodeSummary?: { partialFailure?: unknown } }).codemodeSummary?.partialFailure === true
+	);
+}
+
 function extractToolResultParts(
 	msg: EvapWireMessage,
 	messageIndex: number,
@@ -191,7 +199,7 @@ function extractToolResultParts(
 			blockIndex: textBlocks.length > 0 ? (textBlocks[0]?.index ?? -1) : -1,
 			toolCallId,
 			toolName,
-			isError: tr.isError === true,
+			isError: tr.isError === true || isCodemodePartialFailure(tr.details),
 			pinned,
 			text,
 			tFull,

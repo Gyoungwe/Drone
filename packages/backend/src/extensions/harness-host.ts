@@ -89,7 +89,7 @@ export class HarnessHost {
 	): Promise<boolean> {
 		if (question === "memory-write-gate.v1")
 			this.listPendingMemoryProposals()
-				.find((p) => p.traceId === traceId)
+				.find((p) => p.traceId === traceId || p.gateTraceId === traceId)
 				?.resolve?.();
 		return this.feedback?.recordOutcome(question, traceId, outcome) ?? false;
 	}

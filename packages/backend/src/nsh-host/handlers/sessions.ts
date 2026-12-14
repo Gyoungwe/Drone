@@ -1,4 +1,4 @@
-import type { ContextUsageInfo, SessionMeta } from "@drone/shared";
+import type { SessionMeta } from "@drone/shared";
 import { newPromptIds } from "@drone/shared";
 import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
@@ -14,8 +14,16 @@ import {
 	type SubagentHandoffSnapshot,
 } from "../types";
 import { assertVisionSupported, sessionModel } from "./bot-models";
+import {
+	buildPersistedHistoryContextUsage,
+	readLiveContextUsage,
+	resolveSessionContextUsage,
+} from "./context-usage-map";
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
+import { resolvePersistedSessionContextWindow } from "./session-context-window";
+import { sessionManageHandlers } from "./session-manage";
+import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
 import { workspacePath } from "./workspace";
 
 // UI2 composers send insect IDs. The Pi roster and /bot use role IDs.
@@ -56,18 +64,9 @@ function mapSessionMeta(
 	};
 }
 
-function mapContextUsage(usage: ContextUsageInfo | null): ContextUsageSnapshot {
-	const usedTokens = usage?.tokens ?? 0;
-	const maxTokens = usage?.contextWindow ?? 0;
-	const ratio =
-		usage?.percent != null ? usage.percent / 100 : maxTokens > 0 ? Math.min(1, usedTokens / maxTokens) : 0;
-	return { usedTokens, maxTokens, ratio };
-}
-
 function requireSessions(ctx: NshHostContext) {
-	if (!ctx.backend.sessions) {
+	if (!ctx.backend.sessions)
 		throw new NshHostError("SERVICE_UNAVAILABLE", "Session service is not initialized");
-	}
 	return ctx.backend.sessions;
 }
 
@@ -108,6 +107,9 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const { sessions, find, mapper } = await snapshot();
 			const found = find(sessionId);
 			const summarize = await mapper();
+			const todosPromise = Promise.resolve()
+				.then(() => sessions.getTodos?.(sessionId) ?? [])
+				.catch(() => []);
 			const rawMessages =
 				(await sessions.peekSessionMessages?.(sessionId)) ?? (await sessions.getSessionMessages(sessionId));
 			const pendingAsks = sessions
@@ -117,11 +119,18 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
 				.filter((r) => r.sessionId === sessionId)
 				.map(mapPermissionRequest);
-			const usage = found.active ? await sessions.getContextUsage(sessionId) : null;
+			const resolveMax = () => resolvePersistedSessionContextWindow(ctx, sessionId);
+			const [context, todos] = await Promise.all([
+				found.active
+					? readLiveContextUsage(sessions, sessionId, resolveMax)
+					: resolveMax().then((max) => buildPersistedHistoryContextUsage(rawMessages, max)),
+				todosPromise,
+			]);
 			return {
 				meta: summarize(found),
-				messages: mapSessionMessages(rawMessages),
-				context: mapContextUsage(usage),
+				messages: mapSessionMessages(rawMessages, ctx.agentDir),
+				context,
+				todos,
 				pendingAsks,
 				pendingPermissions,
 				pendingAsk: pendingAsks[0],
@@ -130,8 +139,9 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 		},
 
 		"sessions.create": createSessionHandler(ctx, fresh),
-
 		...sessionActions(ctx, snapshot, choose),
+		...sessionManageHandlers(ctx, snapshot, fresh),
+		...slashCommandHandlers(ctx),
 		...childActions(ctx, async () => (await snapshot()).metas),
 	};
 }
@@ -202,7 +212,9 @@ function sendSessionHandler(
 		const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string };
 		validateLevel(config.thinkingLevel);
 		const { images, nonImagePaths } =
-			attachments !== undefined ? await files.load(attachments) : { images: [], nonImagePaths: [] };
+			attachments !== undefined && attachments !== null
+				? await files.load(attachments)
+				: { images: [], nonImagePaths: [] };
 		const sessionId = String(rawSessionId ?? "");
 		const text = formatPromptWithAttachments(String(rawText ?? ""), images.length, nonImagePaths);
 		const view = await snapshot();
@@ -240,7 +252,7 @@ function sendSessionHandler(
 				config.modelRef,
 			);
 			if (!model.provider || !model.modelId) throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
-			await sessions.setModel(sessionId, model.provider, model.modelId);
+			await sessions.setModel(sessionId, model.provider, model.modelId).catch(rethrowSessionError);
 		}
 		if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
 		const ids = newPromptIds();
@@ -253,6 +265,7 @@ function sendSessionHandler(
 				return rethrowSessionError(error);
 			});
 		const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
+		if (receipt.kind === "command") finishLocalSlashCommand(ctx, sessionId, text, messageId);
 		return { messageId };
 	};
 }
@@ -264,18 +277,16 @@ function sessionActions(
 ): Record<string, RpcHandler> {
 	const files = conversationFiles(ctx, choose);
 	return {
-		"workspace.pickAttachment": files.pick,
+		"workspace.pickAttachment": (rawPath) => files.pick(rawPath),
 		"workspace.validateAttachments": files.validate,
 		"sessions.reselectWorkspace": async (id) => {
 			const meta = (await snapshot()).find(id);
 			return files.authorize(meta.cwd);
 		},
 		"sessions.send": sendSessionHandler(ctx, snapshot, files),
-
 		"sessions.abort": async (rawSessionId) => {
 			await requireSessions(ctx).abort(String(rawSessionId ?? ""));
 		},
-
 		"sessions.respondAsk": async (rawRequestId, rawAnswers) => {
 			const requestId = String(rawRequestId ?? "");
 			const answers = (rawAnswers ?? {}) as Record<string, string | string[]>;
@@ -300,8 +311,9 @@ function sessionActions(
 		},
 
 		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> => {
-			const raw = await requireSessions(ctx).getContextUsage(String(rawSessionId ?? ""));
-			return mapContextUsage(raw);
+			const id = String(rawSessionId ?? "");
+			const getMax = () => resolvePersistedSessionContextWindow(ctx, id);
+			return resolveSessionContextUsage(requireSessions(ctx), id, getMax);
 		},
 	};
 }

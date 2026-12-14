@@ -5,6 +5,11 @@ import type { SessionControlHost } from "./session-control";
 import { SessionControlCoordination } from "./session-control-coordination";
 
 const log = createLogger("backend");
+const DEFAULT_WAKEUP_RETRY_DELAYS_MS = [1000, 3000, 8000] as const;
+
+export interface LiveChildSessionControlOptions {
+	readonly wakeupRetryDelaysMs?: readonly number[];
+}
 
 type Prompt = (
 	sessionId: string,
@@ -17,11 +22,17 @@ type Prompt = (
 /** One write queue shared by the parent extension and user controls for each live child. */
 export class LiveChildSessionControl {
 	private readonly coordination = new SessionControlCoordination();
+	private readonly retryDelays: readonly number[];
+	private readonly wakeupRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	private readonly wakeupRetryCounts = new Map<string, number>();
 
 	constructor(
 		private readonly host: Pick<SessionControlHost, "registry" | "requireSession">,
 		private readonly prompt: Prompt,
-	) {}
+		options?: LiveChildSessionControlOptions,
+	) {
+		this.retryDelays = options?.wakeupRetryDelaysMs ?? DEFAULT_WAKEUP_RETRY_DELAYS_MS;
+	}
 
 	async send(
 		sessionId: string,
@@ -73,9 +84,23 @@ export class LiveChildSessionControl {
 
 	async enqueueWakeup(sessionId: string, key: string, text: string): Promise<boolean> {
 		const entry = this.host.registry.get(sessionId);
-		if (!entry || entry.wakeupSuppressed || !text.trim()) return false;
+		if (!entry || entry.wakeupSuppressed || entry.readOnly || !text.trim()) {
+			log.info("parent wakeup rejected", sessionId, {
+				key,
+				reason: !entry
+					? "missing_session"
+					: entry.wakeupSuppressed
+						? "wakeup_suppressed"
+						: entry.readOnly
+							? "read_only"
+							: "empty_summary",
+			});
+			return false;
+		}
 		this.coordination.queueWakeup(sessionId, key, text);
 		await this.flushWakeups(sessionId);
+		const current = this.host.registry.get(sessionId);
+		if (!current || current.wakeupSuppressed || current.readOnly) return false;
 		return true;
 	}
 
@@ -86,7 +111,8 @@ export class LiveChildSessionControl {
 
 	private async drainWakeups(sessionId: string): Promise<void> {
 		const entry = this.host.registry.get(sessionId);
-		if (!entry || entry.wakeupSuppressed) {
+		if (!entry || entry.wakeupSuppressed || entry.readOnly) {
+			this.clearWakeupRetry(sessionId);
 			this.coordination.forget(sessionId);
 			return;
 		}
@@ -100,16 +126,51 @@ export class LiveChildSessionControl {
 					await this.send(sessionId, entry.parentSessionId ?? "", pending.text, "followUp", "parent");
 				else await this.prompt(sessionId, pending.text, "followUp");
 			} catch (error) {
-				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE)))
-					log.info("child completion wakeup deferred", sessionId, { error: String(error) });
+				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE))) {
+					const raw = error instanceof Error ? error.message : String(error);
+					const reason = raw
+						.replaceAll(/(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*\S+/giu, "$1=[redacted]")
+						.slice(0, 200);
+					log.info("child completion wakeup deferred", sessionId, { reason });
+				}
+				const current = this.host.registry.get(sessionId);
+				if (current && !current.wakeupSuppressed && !current.readOnly && !current.session.isStreaming) {
+					this.scheduleIdleWakeupRetry(sessionId);
+				}
 				return;
 			}
 			this.coordination.removeWakeup(sessionId, pending.key);
+			this.clearWakeupRetry(sessionId);
 		}
+		this.clearWakeupRetry(sessionId);
 	}
 
 	forget(sessionId: string): void {
+		this.clearWakeupRetry(sessionId);
 		this.coordination.forget(sessionId);
+	}
+
+	private clearWakeupRetry(sessionId: string): void {
+		const timer = this.wakeupRetryTimers.get(sessionId);
+		if (timer) {
+			clearTimeout(timer);
+			this.wakeupRetryTimers.delete(sessionId);
+		}
+		this.wakeupRetryCounts.delete(sessionId);
+	}
+
+	private scheduleIdleWakeupRetry(sessionId: string): void {
+		if (this.wakeupRetryTimers.has(sessionId)) return;
+		const attempt = this.wakeupRetryCounts.get(sessionId) ?? 0;
+		const delay = this.retryDelays[attempt];
+		if (delay === undefined) return;
+		this.wakeupRetryCounts.set(sessionId, attempt + 1);
+		const timer = setTimeout(() => {
+			this.wakeupRetryTimers.delete(sessionId);
+			void this.flushWakeups(sessionId);
+		}, delay);
+		timer.unref?.();
+		this.wakeupRetryTimers.set(sessionId, timer);
 	}
 
 	private requireChild(sessionId: string, parentSessionId: string) {

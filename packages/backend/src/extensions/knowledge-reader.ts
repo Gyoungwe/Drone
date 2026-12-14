@@ -4,6 +4,7 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
+	readdirSync,
 	readSync,
 	realpathSync,
 	unlinkSync,
@@ -134,63 +135,92 @@ function readLeaseNoFollow(safeLockPath: string): { content: string; dev: number
 	}
 }
 
-function tryReclaimStaleLease(error: unknown, agentDir: string, reclaimed: Set<string>): boolean {
-	const message = error instanceof Error ? error.message : String(error ?? "");
-	const lockPath = RESERVED_LEASE_RE.exec(message)?.[1]?.trim();
-	if (!lockPath || lockPath.includes("\0") || !isAbsolute(lockPath)) return false;
-	const leaf = basename(lockPath);
-	if (!leaf.endsWith(".lock") || leaf === ".lock" || leaf.includes("/") || leaf.includes("\\")) return false;
+function resolveSafeLeasesDir(agentDir: string): string | null {
 	const knowledgeDir = join(canonical(agentDir), "pi-knowledge");
 	const expectedDir = join(knowledgeDir, "leases");
 	const knowledgeInfo = lstatSync(knowledgeDir, { throwIfNoEntry: false });
-	if (!knowledgeInfo || knowledgeInfo.isSymbolicLink() || !knowledgeInfo.isDirectory()) return false;
+	if (!knowledgeInfo || knowledgeInfo.isSymbolicLink() || !knowledgeInfo.isDirectory()) return null;
 	const dirInfo = lstatSync(expectedDir, { throwIfNoEntry: false });
-	if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return false;
-	let realExpectedDir: string;
-	let realParentDir: string;
+	if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return null;
 	try {
-		realExpectedDir = realpathSync(expectedDir);
-		realParentDir = realpathSync(dirname(lockPath));
+		const realExpectedDir = realpathSync(expectedDir);
+		return realExpectedDir === expectedDir ? realExpectedDir : null;
 	} catch {
-		return false;
+		return null;
 	}
-	if (realExpectedDir !== expectedDir || realParentDir !== realExpectedDir) return false;
-	const safeLockPath = join(realExpectedDir, leaf);
-	if (reclaimed.has(safeLockPath)) return false;
+}
+
+function isSafeLeaseLeaf(leaf: string): boolean {
+	return leaf.endsWith(".lock") && leaf !== ".lock" && !leaf.includes("/") && !leaf.includes("\\");
+}
+
+function reclaimDeadLeaseFile(safeLockPath: string): "reclaimed" | "missing" | "kept" {
 	const initialInfo = lstatSync(safeLockPath, { throwIfNoEntry: false });
-	if (!initialInfo) {
-		reclaimed.add(safeLockPath);
-		return true;
-	}
+	if (!initialInfo) return "missing";
 	if (initialInfo.isSymbolicLink() || !initialInfo.isFile() || initialInfo.size > MAX_LEASE_BYTES)
-		return false;
+		return "kept";
 	try {
 		const lease = readLeaseNoFollow(safeLockPath);
-		if (!lease) return false;
+		if (!lease) return "kept";
 		const pid = extractLeasePid(lease.content);
-		if (pid === null || !isProcessDead(pid)) return false;
+		if (pid === null || !isProcessDead(pid)) return "kept";
 		const currentInfo = lstatSync(safeLockPath, { throwIfNoEntry: false });
-		if (!currentInfo) {
-			reclaimed.add(safeLockPath);
-			return true;
-		}
+		if (!currentInfo) return "missing";
 		if (
 			currentInfo.isSymbolicLink() ||
 			!currentInfo.isFile() ||
 			currentInfo.dev !== lease.dev ||
 			currentInfo.ino !== lease.ino
 		)
-			return false;
+			return "kept";
 		unlinkSync(safeLockPath);
-		reclaimed.add(safeLockPath);
-		return true;
+		return "reclaimed";
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
-			reclaimed.add(safeLockPath);
-			return true;
-		}
+		return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "kept";
+	}
+}
+
+/**
+ * Startup sweep: safely removes stale `pi-knowledge/leases/*.lock` files whose owner PID is dead
+ * (`ESRCH`). Never follows symlinks or touches live/unparseable/current-process lease files.
+ */
+export function reclaimDeadKnowledgeLeases(agentDir: string): number {
+	const realExpectedDir = resolveSafeLeasesDir(agentDir);
+	if (!realExpectedDir) return 0;
+	let entries: string[];
+	try {
+		entries = readdirSync(realExpectedDir);
+	} catch {
+		return 0;
+	}
+	let reclaimedCount = 0;
+	for (const leaf of entries) {
+		if (!isSafeLeaseLeaf(leaf)) continue;
+		if (reclaimDeadLeaseFile(join(realExpectedDir, leaf)) === "reclaimed") reclaimedCount += 1;
+	}
+	return reclaimedCount;
+}
+
+function tryReclaimStaleLease(error: unknown, agentDir: string, reclaimed: Set<string>): boolean {
+	const message = error instanceof Error ? error.message : String(error ?? "");
+	const lockPath = RESERVED_LEASE_RE.exec(message)?.[1]?.trim();
+	if (!lockPath || lockPath.includes("\0") || !isAbsolute(lockPath)) return false;
+	const leaf = basename(lockPath);
+	if (!isSafeLeaseLeaf(leaf)) return false;
+	const realExpectedDir = resolveSafeLeasesDir(agentDir);
+	if (!realExpectedDir) return false;
+	let realParentDir: string;
+	try {
+		realParentDir = realpathSync(dirname(lockPath));
+	} catch {
 		return false;
 	}
+	if (realParentDir !== realExpectedDir) return false;
+	const safeLockPath = join(realExpectedDir, leaf);
+	if (reclaimed.has(safeLockPath)) return false;
+	if (reclaimDeadLeaseFile(safeLockPath) === "kept") return false;
+	reclaimed.add(safeLockPath);
+	return true;
 }
 
 /**

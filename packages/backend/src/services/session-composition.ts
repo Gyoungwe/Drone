@@ -44,6 +44,50 @@ import { SubagentService } from "./subagents";
 export { closeSessionOnHost, deleteSessionOnHost, disposeSessionHost } from "./session-lifecycle";
 
 const log = createLogger("backend");
+const reopeningParents = new WeakMap<SessionHost, Map<string, Promise<boolean>>>();
+
+async function ensureParentSessionOpen(host: SessionHost, sessionId: string): Promise<boolean> {
+	if (host.registry.get(sessionId)) return true;
+	let inFlight = reopeningParents.get(host);
+	if (!inFlight) {
+		inFlight = new Map();
+		reopeningParents.set(host, inFlight);
+	}
+	let opening = inFlight.get(sessionId);
+	if (!opening) {
+		opening = (async () => {
+			const metas = await host.listAllSessions();
+			const meta = metas.find((item) => item.sessionId === sessionId);
+			if (!meta?.sessionFile || meta.readOnly || meta.archived || meta.sessionKind === "subagent") {
+				return false;
+			}
+			await host.openSession(meta.sessionFile);
+			return Boolean(host.registry.get(sessionId));
+		})().finally(() => {
+			inFlight?.delete(sessionId);
+		});
+		inFlight.set(sessionId, opening);
+	}
+	return opening;
+}
+
+async function wakeParentSessionOnHost(
+	host: SessionHost,
+	sessionId: string,
+	key: string,
+	summary: string,
+): Promise<boolean> {
+	try {
+		if (!host.registry.get(sessionId)) {
+			const opened = await ensureParentSessionOpen(host, sessionId);
+			if (!opened) return false;
+		}
+		return await host.control.enqueueParentWakeup(sessionId, key, summary);
+	} catch (error) {
+		log.error("wake parent session failed", sessionId, error);
+		return false;
+	}
+}
 
 /** Composition-root initialization kept outside the compatibility façade. */
 export function initializeSessionComposition(service: SessionHost, options: SessionServiceOptions): void {
@@ -93,6 +137,9 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			sessionTools: service.sessionTools,
 			hasSession: (sessionId) => service.registry.has(sessionId),
 			abort: (sessionId) => service.abort(sessionId),
+			onAgentEnd: (sessionId) => {
+				void service.resources?.flushPendingReload(sessionId);
+			},
 			log,
 		}),
 	);
@@ -121,6 +168,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
 		emitEvent: (sessionId, event) => service.emitEvent(sessionId, event),
+		flushPendingReload: (sessionId) => service.resources.flushPendingReload(sessionId),
 		log,
 	});
 	service.modelsService = new SessionModelsService({
@@ -189,6 +237,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		toMetaOrThrow: (id) => service.toMetaOrThrow(id),
 		resumeInterrupted: (session, calls) => service.recovery.resumeInterrupted(session, calls),
 		flushParentWakeups: (sessionId) => service.control.flushParentWakeups(sessionId),
+		reloadMcpSessions: (cwd) => service.reloadMcpSessions(cwd),
 	});
 	service.resources = new SessionResourceService({
 		options: service.options,
@@ -274,7 +323,7 @@ export function buildSessionExtensionDeps(
 		startLiveSubagentSession: (sessionId, parentSessionId, text) =>
 			host.control.startChildSession(sessionId, parentSessionId, text),
 		stopLiveSubagentSession: (sessionId, parentSessionId) => host.control.abort(sessionId, parentSessionId),
-		wakeParentSession: (sessionId, key, summary) => host.control.enqueueParentWakeup(sessionId, key, summary),
+		wakeParentSession: (sessionId, key, summary) => wakeParentSessionOnHost(host, sessionId, key, summary),
 		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
 		harnessModelSettings: async () => ({ summaryModel: await host.models.getSummaryModel() }),

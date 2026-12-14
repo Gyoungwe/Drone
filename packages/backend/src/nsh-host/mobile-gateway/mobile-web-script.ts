@@ -1,0 +1,264 @@
+import { MOBILE_WEB_CHAT_JS } from "./mobile-web-chat";
+import { MOBILE_WEB_FILES_JS } from "./mobile-web-files";
+import { MOBILE_WEB_VIEWS_JS } from "./mobile-web-views";
+
+const MOBILE_WEB_CORE_JS = String.raw`
+(() => {
+  const state = {
+    accessMode: "readonly", paired: false, tab: "chat",
+    sessions: [], activeSessionId: "", activeSession: null,
+    models: [], selectedModel: "", projects: [],
+    knowledgeSub: "notes", knowledgeTree: [], activeNote: null, proposals: [], memoryProposals: [],
+    expandedKnowledgeFolders: new Set(), showHiddenKnowledge: false,
+    papers: [], activePaper: null, paperAnnotations: [], paperQa: [],
+    sse: null, pendingPermissions: new Map(), pendingAsks: new Map(), toolStages: [],
+    fileDrawer: { open: false, cwd: "", subPath: "", entries: [], readingPath: "", readingContent: "", showHidden: false },
+  };
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    pairScreen: $("pair-screen"), appScreen: $("app-screen"), pairForm: $("pair-form"),
+    pairCode: $("pair-code"), pairDevice: $("pair-device"), pairError: $("pair-error"), pairSubmit: $("pair-submit"),
+    sessionTitle: $("session-title"), modeBadge: $("mode-badge"),
+    btnSessions: $("btn-sessions"), btnFiles: $("btn-files"), btnNewChat: $("btn-new-chat"),
+    chatFeed: $("chat-feed"), chatAlerts: $("chat-alerts"), modelSelect: $("model-select"),
+    chatInput: $("chat-input"), btnSend: $("btn-send"), btnAbort: $("btn-abort"), readonlyHint: $("readonly-hint"),
+    viewChat: $("view-chat"), viewProjects: $("view-projects"), viewKnowledge: $("view-knowledge"), viewLiterature: $("view-literature"),
+    sessionSheet: $("session-sheet"), sessionSheetBody: $("session-sheet-body"), sessionSheetClose: $("session-sheet-close"),
+    fileSheet: $("file-sheet"), fileSheetBody: $("file-sheet-body"), fileSheetClose: $("file-sheet-close"),
+    toast: $("toast"),
+  };
+
+  function el(tag, opts) {
+    const node = document.createElement(tag);
+    if (opts && opts.className) node.className = opts.className;
+    if (opts && opts.text !== undefined) node.textContent = String(opts.text);
+    if (opts && opts.type) node.type = opts.type;
+    if (opts && opts.placeholder) node.placeholder = opts.placeholder;
+    return node;
+  }
+  function clearEl(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+  function basename(p) { if (!p) return "工作区"; const parts = String(p).replace(/\/+$/, "").split("/"); return parts[parts.length - 1] || p; }
+  function formatBytes(n) {
+    if (typeof n !== "number" || Number.isNaN(n)) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = String(msg || "");
+    els.toast.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove("show"), 2600);
+  }
+
+  async function rpc(method, args) {
+    const res = await fetch("/api/rpc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method, args: Array.isArray(args) ? args : [] }),
+    });
+    const payload = await res.json().catch(() => ({ ok: false, error: "响应解析失败" }));
+    if (res.status === 401) { enterPairMode("登录已失效，请重新配对"); throw new Error("未认证"); }
+    if (!res.ok || !payload.ok) throw new Error(payload.error || ("请求失败 (" + res.status + ")"));
+    return payload.data;
+  }
+
+  function updateModeUI() {
+    const isCollab = state.accessMode === "collaborate";
+    els.modeBadge.textContent = isCollab ? "协作" : "只读";
+    els.modeBadge.className = "mode-badge " + (isCollab ? "collab" : "readonly");
+    els.chatInput.disabled = !isCollab;
+    els.btnSend.disabled = !isCollab;
+    els.btnNewChat.disabled = !isCollab;
+    els.readonlyHint.hidden = isCollab;
+  }
+
+  function enterPairMode(message) {
+    state.paired = false;
+    if (state.sse) { state.sse.close(); state.sse = null; }
+    els.appScreen.hidden = true;
+    els.pairScreen.hidden = false;
+    els.pairError.textContent = message || "";
+  }
+
+  async function enterAppMode() {
+    state.paired = true;
+    els.pairScreen.hidden = true;
+    els.appScreen.hidden = false;
+    updateModeUI();
+    connectEvents();
+    await Promise.all([refreshSessions(), loadModels(), loadProjects(), loadKnowledgeData(), loadPapers()]);
+  }
+
+  async function submitPair(code, deviceName) {
+    els.pairError.textContent = "";
+    els.pairSubmit.disabled = true;
+    try {
+      const res = await fetch("/api/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: String(code || "").trim(), deviceName: String(deviceName || "").trim() }),
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: "配对失败" }));
+      if (!res.ok || !data.ok) { els.pairError.textContent = data.error || ("配对失败 (" + res.status + ")"); return; }
+      state.accessMode = data.accessMode || "readonly";
+      if (window.history && window.history.replaceState) window.history.replaceState({}, "", "/");
+      await enterAppMode();
+    } catch {
+      els.pairError.textContent = "网络连接失败，请检查 EasyTier 地址";
+    } finally {
+      els.pairSubmit.disabled = false;
+    }
+  }
+
+  function connectEvents() {
+    if (state.sse) state.sse.close();
+    const es = new EventSource("/api/events");
+    state.sse = es;
+    es.onmessage = (ev) => { try { handleEvent(JSON.parse(ev.data)); } catch {} };
+  }
+
+  function handleEvent(event) {
+    if (!event || typeof event !== "object") return;
+    if (event.type === "access_mode" && event.mode) {
+      state.accessMode = event.mode;
+      updateModeUI(); renderChat(); renderChatAlerts(); renderProjectsView(); renderKnowledgeView(); renderLiteratureView();
+      return;
+    }
+    if (event.type === "stream_delta" && event.sessionId === state.activeSessionId && state.activeSession) {
+      const msgs = state.activeSession.messages;
+      let target = msgs.find((m) => m.id === event.messageId);
+      if (!target) { target = { id: event.messageId, role: "assistant", content: "", createdAt: Date.now() }; msgs.push(target); }
+      target.content = (target.content || "") + (event.delta || "");
+      state.activeSession.meta.running = !event.done;
+      renderChat();
+      return;
+    }
+    if (event.type === "tool_stage" && event.sessionId === state.activeSessionId) {
+      state.toolStages.push(event); if (state.toolStages.length > 20) state.toolStages.shift(); renderChat(); return;
+    }
+    if (event.type === "permission_request" && event.request) { state.pendingPermissions.set(event.request.requestId, event.request); renderChatAlerts(); return; }
+    if (event.type === "permission_resolved" && event.requestId) { state.pendingPermissions.delete(event.requestId); renderChatAlerts(); return; }
+    if (event.type === "ask_request" && event.request) { state.pendingAsks.set(event.request.requestId, event.request); renderChatAlerts(); return; }
+    if (event.type === "ask_resolved" && event.requestId) { state.pendingAsks.delete(event.requestId); renderChatAlerts(); return; }
+    if (event.type === "session_update") void refreshSessions();
+  }
+
+  async function refreshSessions() {
+    try {
+      const list = await rpc("sessions.list", []);
+      state.sessions = Array.isArray(list) ? list : [];
+      if (!state.activeSessionId && state.sessions.length) await selectSession(state.sessions[0].id);
+      else if (state.activeSessionId) renderSessionDrawer();
+    } catch {}
+  }
+
+  async function selectSession(sessionId) {
+    try {
+      const detail = await rpc("sessions.get", [sessionId]);
+      state.activeSessionId = sessionId; state.activeSession = detail; state.toolStages = [];
+      state.pendingPermissions.clear(); state.pendingAsks.clear();
+      for (const p of detail.pendingPermissions || (detail.pendingPermission ? [detail.pendingPermission] : [])) state.pendingPermissions.set(p.requestId, p);
+      for (const a of detail.pendingAsks || (detail.pendingAsk ? [detail.pendingAsk] : [])) state.pendingAsks.set(a.requestId, a);
+      els.sessionTitle.textContent = (detail.meta && detail.meta.title) || "对话";
+      renderChat(); renderChatAlerts(); renderSessionDrawer();
+    } catch (err) { showToast(err.message || "加载会话失败"); }
+  }
+
+  async function loadModels() {
+    try {
+      const models = await rpc("settings.listModels", []);
+      state.models = Array.isArray(models) ? models : [];
+      clearEl(els.modelSelect); els.modelSelect.append(el("option", { text: "默认模型" }));
+      for (const m of state.models) {
+        const opt = el("option", { text: m.label || m.id });
+        opt.value = m.provider ? (m.provider + "/" + m.id) : m.id;
+        els.modelSelect.append(opt);
+      }
+    } catch {}
+  }
+
+  async function loadProjects() {
+    try { const res = await rpc("ops.listProjects", []); state.projects = Array.isArray(res) ? res : []; renderProjectsView(); } catch {}
+  }
+
+  async function loadKnowledgeData() {
+    try {
+      const [tree, kp, mp] = await Promise.all([
+        rpc("knowledge.tree", []).catch(() => []),
+        rpc("knowledge.listProposals", []).catch(() => []),
+        rpc("memory.listProposals", []).catch(() => []),
+      ]);
+      state.knowledgeTree = Array.isArray(tree) ? tree : [];
+      state.proposals = Array.isArray(kp) ? kp : [];
+      state.memoryProposals = Array.isArray(mp) ? mp : [];
+      renderKnowledgeView();
+    } catch {}
+  }
+
+  async function loadPapers() {
+    try { const res = await rpc("literature.list", []); state.papers = Array.isArray(res) ? res : []; renderLiteratureView(); } catch {}
+  }
+
+  function switchTab(next) {
+    state.tab = next;
+    els.viewChat.hidden = next !== "chat";
+    els.viewProjects.hidden = next !== "projects";
+    els.viewKnowledge.hidden = next !== "knowledge";
+    els.viewLiterature.hidden = next !== "literature";
+    for (const btn of document.querySelectorAll(".tab-btn")) btn.classList.toggle("active", btn.getAttribute("data-tab") === next);
+  }
+
+  function bindEvents() {
+    els.pairForm.addEventListener("submit", (e) => { e.preventDefault(); void submitPair(els.pairCode.value, els.pairDevice.value); });
+    els.btnSessions.addEventListener("click", () => { renderSessionDrawer(); els.sessionSheet.classList.add("open"); });
+    els.sessionSheetClose.addEventListener("click", () => els.sessionSheet.classList.remove("open"));
+    els.btnFiles.addEventListener("click", () => void openFileDrawer());
+    els.fileSheetClose.addEventListener("click", () => els.fileSheet.classList.remove("open"));
+    els.btnNewChat.addEventListener("click", async () => {
+      try {
+        const cwd = state.activeSession && state.activeSession.meta ? state.activeSession.meta.cwd : undefined;
+        const created = await rpc("sessions.create", [cwd ? { cwd } : {}]);
+        await refreshSessions();
+        if (created && created.id) await selectSession(created.id);
+      } catch (err) { showToast(err.message || "新建会话失败"); }
+    });
+    els.modelSelect.addEventListener("change", () => { state.selectedModel = els.modelSelect.value; });
+    els.btnSend.addEventListener("click", () => void sendChatMessage());
+    els.chatInput.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChatMessage(); } });
+    els.btnAbort.addEventListener("click", async () => {
+      if (!state.activeSessionId) return;
+      try { await rpc("sessions.abort", [state.activeSessionId]); } catch (err) { showToast(err.message || "停止失败"); }
+    });
+    for (const btn of document.querySelectorAll(".tab-btn")) btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab") || "chat"));
+  }
+
+  async function bootstrap() {
+    bindEvents();
+    const params = new URLSearchParams(window.location.search);
+    const codeParam = (params.get("code") || "").replace(/\D/g, "").slice(0, 6);
+    if (codeParam) els.pairCode.value = codeParam;
+    try {
+      const res = await fetch("/api/health");
+      const health = await res.json();
+      state.accessMode = health.accessMode || "readonly";
+      if (health.paired) { await enterAppMode(); return; }
+    } catch {}
+    enterPairMode("");
+    if (codeParam.length === 6) void submitPair(codeParam, els.pairDevice.value || "iPhone Safari");
+  }
+
+  __CHAT_PLACEHOLDER__
+  __VIEWS_PLACEHOLDER__
+  __FILES_PLACEHOLDER__
+  void bootstrap();
+})();
+`;
+
+export function buildMobileWebScript(): string {
+	return MOBILE_WEB_CORE_JS.replace("__CHAT_PLACEHOLDER__", MOBILE_WEB_CHAT_JS)
+		.replace("__VIEWS_PLACEHOLDER__", MOBILE_WEB_VIEWS_JS)
+		.replace("__FILES_PLACEHOLDER__", MOBILE_WEB_FILES_JS);
+}

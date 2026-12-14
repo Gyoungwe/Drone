@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const KILL_GRACE_MS = 1_500;
@@ -93,15 +94,9 @@ export function sanitizeUpdateError(error: unknown): string {
 	const raw =
 		(typeof rec?.stderr === "string" && rec.stderr.trim()) ||
 		(error instanceof Error ? error.message : String(error));
-	const cleaned = raw
-		.replaceAll(ANSI_ESCAPE_RE, "")
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-		.replaceAll(/\bya29\.[A-Za-z0-9._-]+/gu, "[REDACTED]")
-		.replaceAll(/\bAIza[A-Za-z0-9_-]{10,}/gu, "[REDACTED]")
-		.replaceAll(
-			/\b(access_token|refresh_token|id_token|api[_-]?key|token|secret|password)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/giu,
-			"$1$2[REDACTED]",
-		)
+	const cleaned = redactSecrets(raw.replaceAll(ANSI_ESCAPE_RE, ""), undefined, REDACTED, {
+		highEntropy: false,
+	})
 		.split(/\r?\n/u)
 		.map((line) => line.trim())
 		.find((line) => line.length > 0 && !line.startsWith("Command failed:"));

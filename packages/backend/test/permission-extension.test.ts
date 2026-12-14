@@ -465,8 +465,8 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 		// 记忆命中：不记审计
 		await expect(call("bash", { command: "npm test --watch" })).resolves.toBeUndefined();
 		expect(readAudit(dir)).toHaveLength(0);
-		// 界外写：审计 boundary + resolve 后绝对路径
-		await expect(call("write", { path: "../../../escape-audit.ts" })).resolves.toBeUndefined();
+		const escapeRel = `${"../".repeat(root.split(/[/\\]+/).filter(Boolean).length)}escape-audit.ts`;
+		await expect(call("write", { path: escapeRel })).resolves.toBeUndefined();
 		// 未记忆的 ask：审计命中段（整串）
 		await expect(call("bash", { command: "npm run build" })).resolves.toBeUndefined();
 		const entries = readAudit(dir);
@@ -475,7 +475,7 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 			tool: "write",
 			action: "ask",
 			boundary: "outside-write",
-			text: resolve(root, "../../../escape-audit.ts"),
+			text: resolve(root, escapeRel),
 		});
 		expect(entries[1]).toMatchObject({ tool: "bash", action: "ask", text: "npm run build" });
 	});

@@ -70,6 +70,7 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 
 	for (const requiredScript of [
 		"build-nsh-host-bundle.mjs",
+		"build-nsh-hot-update.mjs",
 		"package-nsh-macos.mjs",
 		"package-nsh-windows.mjs",
 		"check-nsh-release-artifacts.mjs",
@@ -77,6 +78,10 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 	]) {
 		assert.ok(allRunText.includes(requiredScript), `release.yml must invoke ${requiredScript}`);
 	}
+	assert.ok(
+		raw.includes("secrets.DRONE_CORE_UPDATE_PRIVATE_KEY"),
+		"release.yml must reuse secrets.DRONE_CORE_UPDATE_PRIVATE_KEY for NSH hot-update signing",
+	);
 	assert.match(allRunText, /generate-homebrew-cask\.mjs[\s\S]*--arm64-only/);
 
 	// Enforce pinned SHA-256 verification for both macOS and Windows nsh 0.9.0 archives.

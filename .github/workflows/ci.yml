@@ -15,7 +15,7 @@ jobs:
   # git hooks, docs, root-level Markdown) skip the heavy suites; static checks still run
   # because lint and test:arch cover the scripts. Markdown under packages/ ships as
   # runtime skills, so only root-level *.md counts as dev-only.
-  # Code PRs that do not touch desktop/shared/root manifests/scripts/CI skip the frozen
+  # Code PRs that do not touch desktop/shared/harness/root manifests/scripts/CI skip the frozen
   # @drone/desktop unit suite and Desktop build while still running all static checks,
   # backend unit/SDK suites, non-desktop workspaces, and Zero-domain host.
   # push (main) and workflow_dispatch always run everything.
@@ -47,7 +47,7 @@ jobs:
                 *) code=true ;;
               esac
               case "$f" in
-                packages/desktop/*|packages/shared/*|package.json|package-lock.json|patches/*|tsconfig.base.json|scripts/*|.github/workflows/ci.yml)
+                packages/desktop/*|packages/shared/*|packages/harness/*|package.json|package-lock.json|patches/*|tsconfig.base.json|scripts/*|.github/workflows/ci.yml)
                   desktop=true
                   ;;
               esac

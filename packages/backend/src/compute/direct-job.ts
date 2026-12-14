@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join, posix } from "node:path";
 import type { HostProfile } from "@drone/compute";
+import { REDACTED, redactSecrets, stripUrlCredentialsAndQuery } from "@gyoungwe/drone-contracts";
 import { redactDiagnosticText } from "../diagnostics";
 import { JsonStore } from "../json-store";
 import { type DirectReply, runRemote } from "./direct-remote";
@@ -9,16 +10,6 @@ const DRAFT_TTL_MS = 15 * 60 * 1000;
 const MAX_DRAFTS = 64;
 const RESULT_TAIL_BYTES = 32_768;
 const LOG_TAIL_BYTES = 8_192;
-
-const DIRECT_PEM_BLOCK = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/gu;
-const DIRECT_PEM_START = /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/gu;
-const DIRECT_PEM_END = /(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [^-]*PRIVATE KEY-----/gu;
-const DIRECT_SECRET_KV =
-	/(^|[\s,;'"([{])([A-Za-z0-9_.-]{0,40}(?:api[_-]?key|access[_-]?key|token|secret|password|passwd|private[_-]?key|credential|authorization)[A-Za-z0-9_.-]{0,24})\s*([:=])\s*(?:Bearer\s+)?[^\s,;'"`]+/giu;
-const DIRECT_BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/giu;
-const DIRECT_RAW_TOKEN =
-	/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+)\b/gu;
-const DIRECT_URL = /https?:\/\/[^\s<>"'`]+/giu;
 
 type Draft = {
 	id: string;
@@ -74,28 +65,13 @@ function utf8Tail(text: string, maxBytes: number) {
 	const buf = Buffer.from(text, "utf8");
 	return buf.byteLength > maxBytes ? buf.subarray(buf.byteLength - maxBytes).toString("utf8") : text;
 }
-function scrubUrl(raw: string) {
-	try {
-		const url = new URL(raw);
-		if (!url.username && !url.password && !url.search && !url.hash) return raw;
-		url.username = "";
-		url.password = "";
-		url.search = "";
-		url.hash = "";
-		return url.toString();
-	} catch {
-		return "[URL omitted]";
-	}
-}
 export function redactDirectOutput(text: string, maxBytes: number) {
-	const redacted = text
-		.replaceAll(DIRECT_PEM_BLOCK, "[REDACTED PEM]")
-		.replaceAll(DIRECT_PEM_START, "[REDACTED PEM]")
-		.replaceAll(DIRECT_PEM_END, "[REDACTED PEM]")
-		.replaceAll(DIRECT_URL, scrubUrl)
-		.replaceAll(DIRECT_SECRET_KV, "$1$2$3[REDACTED]")
-		.replaceAll(DIRECT_BEARER, "Bearer [REDACTED]")
-		.replaceAll(DIRECT_RAW_TOKEN, "[REDACTED]");
+	const redacted = redactSecrets(
+		stripUrlCredentialsAndQuery(text, "[URL omitted]"),
+		undefined,
+		(kind) => (kind === "privateKey" ? "[REDACTED PEM]" : REDACTED),
+		{ highEntropy: false },
+	);
 	return utf8Tail(redacted, maxBytes);
 }
 export class DirectJobs {

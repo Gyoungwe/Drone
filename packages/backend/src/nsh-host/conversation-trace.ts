@@ -1,6 +1,8 @@
 import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
+import { reconcilePersistedHandoffs } from "./handoff-reconcile";
 import { sanitizeErrorMessage } from "./hardening";
+import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
 
 const clean = (text: string) =>
 	sanitizeErrorMessage(text)
@@ -40,6 +42,7 @@ const actions = new Map([
 	["memory_save", "保存记忆"],
 	["ask_user", "询问用户"],
 	["bot_roster", "查看助手"],
+	["subagent", "委派子助手"],
 	["subagent_status", "查看子任务"],
 ]);
 function sourceStep(id: string, name: string, value: unknown): Step | undefined {
@@ -132,7 +135,13 @@ export function capabilityStep(entry: unknown): Step | undefined {
 	};
 }
 
-export function toolStep(id: string, name: string, status: Step["status"], details?: unknown): Step {
+export function toolStep(
+	id: string,
+	name: string,
+	status: Step["status"],
+	details?: unknown,
+	args?: unknown,
+): Step {
 	const source = status === "done" && sourceStep(id, name, details);
 	if (source) return source;
 	const kind = /memory|recall/.test(name)
@@ -148,7 +157,7 @@ export function toolStep(id: string, name: string, status: Step["status"], detai
 			: kind === "knowledge"
 				? "查询知识库"
 				: kind === "jev"
-					? "任务分配"
+					? "委派子助手"
 					: /read/.test(name)
 						? "读取文件"
 						: /search|grep|find/.test(name)
@@ -158,12 +167,15 @@ export function toolStep(id: string, name: string, status: Step["status"], detai
 								: /bash|exec/.test(name)
 									? "执行分析"
 									: "调用研究工具";
+	const argSummary = formatToolArgsSummary(name, args);
+	const errorMsg = `${label}失败，请检查输入和访问权限。`;
+	const detail = status === "error" ? (argSummary ? `${argSummary}\n${errorMsg}` : errorMsg) : argSummary;
 	return {
 		id,
 		kind,
 		label: actions.get(name) ?? label,
 		status,
-		...(status === "error" ? { detail: `${label}失败，请检查输入和访问权限。` } : {}),
+		...(detail ? { detail } : {}),
 	};
 }
 export function childSnapshot(id: string, bot: string, state: string, summary = ""): Child {
@@ -198,8 +210,44 @@ export const modelError: Step = {
 	status: "error",
 	detail: "模型未能完成回复，请检查模型连接和可用额度。",
 };
+export function modelErrorStep(rawMessage?: string): Step {
+	if (typeof rawMessage === "string" && rawMessage) {
+		if (/额度不足|quota|429|RESOURCE_EXHAUSTED|usage limit/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "当前模型额度已用尽或达到上限，请切换模型/账号或查看额度恢复时间。",
+			};
+		}
+		if (/尚未登录|授权已过期|401|sign in|credential/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "当前提供商授权已过期或未登录，请在设置页重新登录。",
+			};
+		}
+		if (/过长被截断|truncated_pi_tool|max[_ ]?tokens/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "单次工具调用内容过长被截断，请发「继续」让助手分段写入。",
+			};
+		}
+		if (/工具调用格式异常|invalid_pi_tool|malformed tool/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "模型返回的工具调用格式异常，请点「重试」或发「继续」恢复。",
+			};
+		}
+	}
+	return modelError;
+}
 export function routing(route: RouteHint): Step {
-	return { id: "route", kind: "jev", label: "任务分配", status: "done", domains: route.domains };
+	return {
+		id: "route",
+		kind: "jev",
+		label: "任务分配",
+		status: "done",
+		domains: route.domains,
+		detail: formatRouteDetail(route),
+	};
 }
 
 // Replay only display-safe metadata. Never forward reasoning, arguments, tool
@@ -242,13 +290,42 @@ function appendHandoffs(
 	}
 }
 
-export function mapSessionMessages(raw: SessionMessage[]) {
+function orderProcessSteps(steps: Step[]): Step[] {
+	const jevSteps: Step[] = [];
+	const otherSteps: Step[] = [];
+	for (const step of steps) {
+		if (step.kind === "jev") jevSteps.push(step);
+		else otherSteps.push(step);
+	}
+	return [...jevSteps, ...otherSteps];
+}
+
+const WAKEUP_USER_MESSAGE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled with outcome ([a-z_]+)\./;
+const WAKEUP_OUTCOME_LABELS: Record<string, string> = {
+	succeeded: "已完成",
+	failed: "执行失败",
+	blocked: "等待输入",
+	cancelled: "已取消",
+	stopped_without_report: "未提交回执",
+};
+
+function formatWakeupNotice(runId: string, outcome: string): string {
+	const label = WAKEUP_OUTCOME_LABELS[outcome] ?? outcome;
+	return `子助手回执已送达（${runId} · ${label}），已自动唤醒主助手汇总`;
+}
+
+export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
 	const rows: ChatMessage[] = [];
 	let pending: Step[] = [];
 	for (const [index, m] of raw.entries()) {
 		const createdAt = m.timestamp ?? 0;
 		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
 		if (m.role === "user") {
+			const wakeup = WAKEUP_USER_MESSAGE_RE.exec(m.text.trimStart());
+			if (wakeup?.[1] && wakeup[2]) {
+				rows.push({ id, role: "system", content: formatWakeupNotice(wakeup[1], wakeup[2]), createdAt });
+				continue;
+			}
 			rows.push({ id, role: "user", content: m.text, createdAt });
 			continue;
 		}
@@ -259,20 +336,30 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 		if (m.role !== "assistant") continue;
 		if (m.route) pending.push(routing(m.route));
 		if (m.contextRecall) pending.push(...recallSteps(m.contextRecall));
-		if (m.thinking) pending.push({ id: `${id}-thinking`, kind: "thinking", label: "思考", status: "done" });
+		if (m.thinking) {
+			const detail = formatThinkingDetail(m.thinking);
+			pending.push({
+				id: `${id}-thinking`,
+				kind: "thinking",
+				label: "思考过程",
+				status: "done",
+				...(detail ? { detail } : {}),
+			});
+		}
 		for (const tool of m.tools ?? [])
 			pending.push({
-				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done", replayDetails(tool)),
+				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done", replayDetails(tool), tool.args),
 				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
 			});
-		if (m.stopReason === "error") pending.push(modelError);
-		if (!m.text.trim() && !pending.some((s) => s.status === "error")) continue;
+		if (m.stopReason === "error") pending.push(modelErrorStep(m.errorMessage));
+		const hasNextAssistant = raw[index + 1]?.role === "assistant";
+		if (!m.text.trim() && (hasNextAssistant || !pending.some((s) => s.status === "error"))) continue;
 		rows.push({
 			id,
 			role: "assistant",
 			content: m.text,
 			createdAt,
-			...(pending.length ? { processSteps: pending } : {}),
+			...(pending.length ? { processSteps: orderProcessSteps(pending) } : {}),
 		});
 		pending = [];
 	}
@@ -282,7 +369,8 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 			role: "assistant",
 			createdAt: raw.at(-1)?.timestamp ?? 0,
 			content: "",
-			processSteps: pending,
+			processSteps: orderProcessSteps(pending),
 		});
+	reconcilePersistedHandoffs(rows, agentDir);
 	return rows;
 }

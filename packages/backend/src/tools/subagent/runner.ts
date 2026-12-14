@@ -304,6 +304,14 @@ export async function spawnBotChildSession(
 	]);
 
 	const appendSegments = [...req.promptSegments];
+	const isReadonlyReview =
+		!req.tools.some((t) => t === "write" || t === "edit" || t === "bash") &&
+		`${req.botId} ${req.botName ?? ""}`.toLowerCase().includes("review");
+	if (isReadonlyReview) {
+		appendSegments.push(
+			"Read-only review scope: distinguish primary review target files from allowed corroborating evidence files; locate line numbers/key fields and read long files in bounded slices first; never treat corroborating files as approved delivery artifacts.",
+		);
+	}
 	const loader = new DefaultResourceLoader({
 		cwd: canonicalCwd,
 		agentDir,

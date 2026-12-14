@@ -8,6 +8,7 @@ import type {
 import { agentWorkRoot } from "@gyoungwe/drone-contracts";
 import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
+import { makeCapabilityAcquireExtension } from "../extensions/capability-acquire";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
@@ -76,6 +77,7 @@ export interface SessionConstructionHost {
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	resumeInterrupted?(session: AgentSession, calls: InterruptedToolCall[]): Promise<unknown>;
 	flushParentWakeups?(sessionId: string): Promise<void>;
+	reloadMcpSessions?(cwd?: string): Promise<void>;
 }
 
 export class SessionConstructionService {
@@ -133,7 +135,12 @@ export class SessionConstructionService {
 		});
 	}
 
-	private prepare(cwd: string, readOnly: boolean, excludedSkillNames: readonly string[] = []) {
+	private prepare(
+		cwd: string,
+		readOnly: boolean,
+		opts: { excludedSkillNames?: readonly string[]; projectTrusted?: (dir: string) => boolean } = {},
+	) {
+		const { excludedSkillNames = [], projectTrusted } = opts;
 		this.host.storage.registerDiscoveredRoot(
 			"project-work",
 			agentWorkRoot(cwd),
@@ -151,12 +158,19 @@ export class SessionConstructionService {
 		const harness = this.host.harness;
 		const bundledHarness =
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
+		const acquire = makeCapabilityAcquireExtension({
+			agentDir: getAgentDir(),
+			defaultCwd: cwd,
+			projectTrusted,
+			reloadMcpSessions: this.host.reloadMcpSessions,
+		});
 		const extensionFactories = [
 			createDroneToolSearchExtension(),
 			...(readOnly
 				? []
 				: [
 						...mainSessionCoreExtensions(),
+						acquire,
 						builtinMcp,
 						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
 					]),
@@ -172,7 +186,10 @@ export class SessionConstructionService {
 		const agentDir = getAgentDir();
 		const deps = this.host.sessionExtensionDependencies();
 		const skillsPolicy = readOnly ? undefined : await resolveMainBotSkillsOverride(cwd, deps, agentDir);
-		const prepared = this.prepare(cwd, readOnly, skillsPolicy?.excludedSkillNames);
+		const prepared = this.prepare(cwd, readOnly, {
+			excludedSkillNames: skillsPolicy?.excludedSkillNames,
+			projectTrusted: deps.projectTrusted,
+		});
 		let created: AgentSession | undefined;
 		let eventBus: EventBus | undefined;
 		try {
@@ -319,20 +336,12 @@ export class SessionConstructionService {
 		const autoResume = this.host.options.autoResumeInterrupted !== false;
 		let resumed: Promise<unknown> = Promise.resolve();
 		if (interrupted.length) {
-			log.info("interrupted tool calls repaired", session.sessionId, {
-				calls: interrupted.map((call) => ({
-					tool: call.toolName,
-					replay: call.replay,
-					started: call.started,
-				})),
-			});
+			const calls = interrupted.map(({ toolName: tool, replay, started }) => ({ tool, replay, started }));
+			log.info("interrupted tool calls repaired", session.sessionId, { calls });
+			const onErr = (error: unknown) =>
+				log.error("interrupted tool resume failed", session.sessionId, { error: String(error) });
 			if (autoResume && shouldAutoResume(interrupted))
-				resumed =
-					this.host
-						.resumeInterrupted?.(session, interrupted)
-						?.catch((error) =>
-							log.error("interrupted tool resume failed", session.sessionId, { error: String(error) }),
-						) ?? resumed;
+				resumed = this.host.resumeInterrupted?.(session, interrupted)?.catch(onErr) ?? resumed;
 		}
 		if (readOnly || !autoResume) return;
 		const restored = restorableInbox(filePath);
@@ -355,10 +364,7 @@ export class SessionConstructionService {
 		askGate?: AskGate,
 	): Promise<void> {
 		if (eventBus) this.host.activeEventBuses?.delete(eventBus);
-		if (!session) {
-			askGate?.dispose();
-			return;
-		}
+		if (!session) return void askGate?.dispose();
 		const { sessionId } = session;
 		this.host.registry.delete(sessionId);
 		this.host.sessionTools.delete(sessionId);
@@ -367,14 +373,11 @@ export class SessionConstructionService {
 		this.host.askGates?.delete(sessionId);
 		askGate?.dispose();
 		this.host.sessionPermissions.remove(sessionId);
-		const [disposed, traceStopped] = await Promise.allSettled([
+		const results = await Promise.allSettled([
 			this.host.sessionEngine.dispose(session),
 			this.host.traces.stop(sessionId),
 		]);
-		const cleanupErrors = [
-			...(disposed?.status === "rejected" ? [disposed.reason] : []),
-			...(traceStopped?.status === "rejected" ? [traceStopped.reason] : []),
-		];
+		const cleanupErrors = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
 		if (cleanupErrors.length)
 			throw new AggregateError([error, ...cleanupErrors], "Session creation and cleanup failed");
 	}

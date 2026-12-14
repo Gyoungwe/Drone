@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { PiCoreLibraryLoader } from "../../extensions/pi-core-library";
 import { createProjectRoster } from "../../project/project-roster";
+import { createMemoryServicePort } from "../../services/memory-port";
 import type { MemoryItem, MemoryProposal, NshHostContext, RpcHandler } from "../types";
 import { createMemoryHandlers } from "./memory";
 
@@ -146,14 +148,12 @@ it("lists, upserts, and deletes memories across multiple registered projects whi
 	});
 });
 
-it("enriches proposals with session title, dynamic scope, cached summary polishing, and validates resolveProposal projectCwd", async () => {
+it("enriches proposals without secondary LLM polishing and enforces genuine gateTraceId feedback", async () => {
 	const { ctx, projectB } = await createMemoryFixture();
 	const resolveDecisionOutcome = vi.fn(async () => true);
 	const longBody =
 		"Line 1: We ran scVI integration with n_latent=30 across 4 lung-gut datasets.\nLine 2: Rare tuft cell preservation requires dispersion='gene-batch' and min_cells=5.";
-	const completeSummary = vi.fn(
-		async () => "scVI 整合采用 n_latent=30 与 dispersion='gene-batch' 以保留稀有亚群。",
-	);
+	const completeSummary = vi.fn(async () => "should never be called");
 
 	ctx.backend.sessions = {
 		listAllSessions: async () => [
@@ -165,6 +165,7 @@ it("enriches proposals with session title, dynamic scope, cached summary polishi
 		listPendingMemoryProposals: () => [
 			{
 				traceId: "tr-1",
+				gateTraceId: "gate-tr-1",
 				sessionId: "sess-1",
 				cwd: projectB,
 				worthMemory: true,
@@ -195,7 +196,7 @@ it("enriches proposals with session title, dynamic scope, cached summary polishi
 		id: "tr-1",
 		sourceSessionTitle: "肺肠轴单细胞整合",
 		suggestedScope: "project",
-		summary: "scVI 整合采用 n_latent=30 与 dispersion='gene-batch' 以保留稀有亚群。",
+		summary: longBody,
 	});
 	expect(first[1]).toMatchObject({
 		id: "tr-2",
@@ -203,10 +204,7 @@ it("enriches proposals with session title, dynamic scope, cached summary polishi
 		suggestedScope: "global",
 		summary: "Always include exact p-values and effect sizes.",
 	});
-	expect(completeSummary).toHaveBeenCalledTimes(1);
-
-	await invoke(handlers, "memory.listProposals");
-	expect(completeSummary).toHaveBeenCalledTimes(1);
+	expect(completeSummary).not.toHaveBeenCalled();
 
 	await expect(
 		invoke(handlers, "memory.resolveProposal", "tr-1", "accept_project", { projectCwd: "" }),
@@ -216,18 +214,25 @@ it("enriches proposals with session title, dynamic scope, cached summary polishi
 		projectCwd: projectB,
 	})) as MemoryItem;
 	expect(accepted).toMatchObject({ scope: "project", projectCwd: projectB, title: "scVI 保真参数" });
-	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "tr-1", {
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "gate-tr-1", {
 		userAction: "accepted",
 	});
+
+	// Proposal without gateTraceId must never fabricate outcome/v1 feedback.
+	resolveDecisionOutcome.mockClear();
+	const noGate = (await invoke(handlers, "memory.resolveProposal", "tr-2", "accept_global")) as MemoryItem;
+	expect(noGate).toMatchObject({ scope: "global", title: "全局统计报告偏好" });
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
 });
 
-it("accepts a global proposal even when its source cwd is empty", async () => {
+it("accepts a global proposal with genuine gateTraceId even when its source cwd is empty", async () => {
 	const { ctx } = await createMemoryFixture();
 	const resolveDecisionOutcome = vi.fn(async () => true);
 	ctx.backend.decisionFeedback = {
 		listPendingMemoryProposals: () => [
 			{
 				traceId: "tr-global-empty",
+				gateTraceId: "gate-global-1",
 				sessionId: "sess-g",
 				cwd: "",
 				worthMemory: true,
@@ -247,7 +252,7 @@ it("accepts a global proposal even when its source cwd is empty", async () => {
 		"accept_global",
 	)) as MemoryItem;
 	expect(acceptedGlobal).toMatchObject({ scope: "global", title: "全局统计报告偏好" });
-	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "tr-global-empty", {
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "gate-global-1", {
 		userAction: "accepted",
 	});
 });
@@ -309,52 +314,85 @@ it("blocks empty and PRIVATE_PATH projectCwd across memory RPCs", async () => {
 	).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 });
 
-it("safely degrades completeSummary throws without secret leaks and bounds summaryCache size", async () => {
-	const { ctx, projectA } = await createMemoryFixture();
-	const handlers = createMemoryHandlers(ctx);
-	const rawBody = "Line 1: keep raw content intact.\nLine 2: do not leak upstream API exception strings.";
-	const baseProposal = {
-		traceId: "tr-sync-err",
-		sessionId: "sess-x",
-		cwd: projectA,
+function makePiCorePendingProposals(cwd: string, resolvedChoices: string[]) {
+	const mk = (traceId: string, createdAt: number, title: string, content: string, gateTraceId?: string) => ({
+		traceId,
+		...(gateTraceId ? { gateTraceId } : {}),
+		sessionId: "sess-1",
+		cwd,
 		worthMemory: true,
 		worthVault: false,
-		createdAt: 1,
-		suggestedTitle: "Sync err",
-		suggestedContent: rawBody,
-	};
-	let currentProposal = baseProposal;
-	ctx.backend.decisionFeedback = {
-		listPendingMemoryProposals: () => [currentProposal],
-		resolveDecisionOutcome: vi.fn(async () => true),
-	};
-	ctx.backend.completeSummary = () => {
-		throw new Error("upstream secret=sk-sensitive-token-999");
-	};
-	const degraded = (await invoke(handlers, "memory.listProposals")) as MemoryProposal[];
-	expect(degraded).toHaveLength(1);
-	expect(degraded[0]?.summary).toBe(rawBody);
-	expect(JSON.stringify(degraded)).not.toContain("sk-sensitive-token-999");
+		createdAt,
+		suggestedTitle: title,
+		suggestedContent: content,
+		resolve: (c?: string) => resolvedChoices.push(`${traceId}:${c ?? ""}`),
+	});
+	return [
+		mk("prop-accept", 1, "Batch correction", "Prefer scVI with n_latent=30.", "gate-accept-1"),
+		mk("prop-dismiss", 2, "Temp note", "Discard this temporary hypothesis.", "gate-dismiss-1"),
+		mk("prop-no-gate", 3, "Manual proposal", "Legacy proposal without a fastbrain gate trace."),
+	];
+}
 
-	let summaryCalls = 0;
-	ctx.backend.completeSummary = async (_prompt, text) => {
-		summaryCalls += 1;
-		return `summary-${summaryCalls}:${text.slice(0, 12)}`;
+async function createHermeticPiCoreLoader(rootDir: string) {
+	const root = join(rootDir, "ext-stub", "@gyoungwe", "pi-core");
+	await mkdir(root, { recursive: true });
+	const manifest = { name: "@gyoungwe/pi-core", version: "1.4.1", type: "module", main: "./index.mjs" };
+	await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+	const stubCode = [
+		'const saved = new Map(); export const memoryHistory = () => ({ revisions: [] }); export const listMemories = (loc) => ({ entries: saved.get(loc.layer + ":" + (loc.projectPath ?? "")) ?? [] });',
+		"export function resolveMemoryProposal(input) {",
+		"  const name = (input.editedName ?? input.proposal.name).trim(), body = (input.editedBody ?? input.proposal.body).trim();",
+		"  const edited = name !== input.proposal.name.trim() || body !== input.proposal.body.trim(), gateTraceId = input.proposal.gateTraceId;",
+		'  const userAction = input.choice === "discard" ? "rejected" : edited ? "edited" : "accepted";',
+		'  if (gateTraceId) input.events?.emit("pi-fastbrain:outcome/v1", { traceId: gateTraceId, userAction });',
+		"  input.appendResolution?.({ v: 1, traceId: input.proposal.traceId, choice: input.choice, ...(gateTraceId ? { gateTraceId } : {}) });",
+		'  if (input.choice === "discard") return { traceId: input.proposal.traceId, choice: "discard", userAction, outcomeEmitted: Boolean(gateTraceId) };',
+		'  const file = input.proposal.traceId + ".md", key = input.choice + ":" + (input.choice === "project" ? input.projectPath : "");',
+		'  saved.set(key, [{ file, name, description: "", type: "note", body, author: null, claim: "judgment", externallyModified: false, hash: "h1" }]);',
+		"  return { traceId: input.proposal.traceId, choice: input.choice, userAction, outcomeEmitted: Boolean(gateTraceId), saved: { layer: input.choice, file, revisionId: 1 } }; }",
+	].join("\n");
+	await writeFile(join(root, "index.mjs"), stubCode);
+	const pkg = {
+		name: "@gyoungwe/pi-core" as const,
+		key: "pi-core",
+		version: "1.4.1",
+		root,
+		entries: [],
+		skills: [],
 	};
-	for (let i = 0; i < 260; i += 1) {
-		currentProposal = {
-			...baseProposal,
-			traceId: `tr-cap-${i}`,
-			suggestedContent: `Line 1: proposal ${i}\nLine 2: details for bounded cache eviction check`,
-		};
-		await invoke(handlers, "memory.listProposals");
-	}
-	expect(summaryCalls).toBe(260);
-	currentProposal = {
-		...baseProposal,
-		traceId: "tr-cap-0",
-		suggestedContent: "Line 1: proposal 0\nLine 2: details for bounded cache eviction check",
-	};
-	await invoke(handlers, "memory.listProposals");
-	expect(summaryCalls).toBe(261);
+	return new PiCoreLibraryLoader(() => pkg);
+}
+
+it("delegates proposal resolution to bundled @gyoungwe/pi-core and gates outcome/v1 strictly on gateTraceId", async () => {
+	const { ctx, projectA } = await createMemoryFixture();
+	ctx.backend.memory = createMemoryServicePort(await createHermeticPiCoreLoader(ctx.agentDir));
+
+	const resolvedChoices: string[] = [];
+	const resolveDecisionOutcome = vi.fn(async () => true);
+	const pending = makePiCorePendingProposals(projectA, resolvedChoices);
+	ctx.backend.decisionFeedback = { listPendingMemoryProposals: () => pending, resolveDecisionOutcome };
+
+	const handlers = createMemoryHandlers(ctx);
+	const saved = (await invoke(handlers, "memory.resolveProposal", "prop-accept", "accept_project", {
+		projectCwd: projectA,
+		editedTitle: "Batch correction (edited)",
+	})) as MemoryItem;
+	expect(saved).toMatchObject({ scope: "project", projectCwd: projectA, title: "Batch correction (edited)" });
+	expect(resolveDecisionOutcome).toHaveBeenCalledTimes(1);
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "gate-accept-1", {
+		userAction: "edited",
+	});
+
+	resolveDecisionOutcome.mockClear();
+	expect(await invoke(handlers, "memory.resolveProposal", "prop-dismiss", "dismiss")).toBeNull();
+	expect(resolveDecisionOutcome).toHaveBeenCalledTimes(1);
+	expect(resolveDecisionOutcome).toHaveBeenCalledWith("memory-write-gate.v1", "gate-dismiss-1", {
+		userAction: "rejected",
+	});
+
+	resolveDecisionOutcome.mockClear();
+	expect(await invoke(handlers, "memory.resolveProposal", "prop-no-gate", "dismiss")).toBeNull();
+	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
+	expect(resolvedChoices).toEqual(["prop-accept:project", "prop-dismiss:discard", "prop-no-gate:discard"]);
 });

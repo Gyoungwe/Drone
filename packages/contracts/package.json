@@ -10,7 +10,11 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./permissions": "./src/permissions/index.ts"
+		"./json-utils": "./src/json-utils.ts",
+		"./nsh-protocol": "./src/nsh-protocol/index.ts",
+		"./permissions": "./src/permissions/index.ts",
+		"./scrub-secrets": "./src/scrub-secrets.ts",
+		"./usage-stats": "./src/usage-stats.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",

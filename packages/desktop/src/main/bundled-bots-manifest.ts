@@ -5,11 +5,14 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"analysis.md": "dc58be1c994e80c257e69bb729885a8218efc18f150025c76936abb1e1c8a40c",
 	"knowledge.md": "c1316f95f96af2201088e58d7f993dbc5ea167e6f51ace4023a0384c52387876",
 	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
-	"main.md": "a7fe96356b58e35b390c9344752f92307ebcfeaea08d54004525835d67583de8",
-	"playbooks/bio-study-design/SKILL.md": "cb97d37546ceff60f74b8deb6baacc9be37e0be1649b8cbeeeb70dd929a568b4",
+	"main.md": "fc05c3a791de87b8c4e0540d0daeaba9d109e0014fdc96f694d6b061634edb1f",
+	"playbooks/bio-study-design/SKILL.md": "93f1140552dded4a4389e49fe695f0978648efb9c8868e29e366c3991ff3c383",
+	"playbooks/capability-request/SKILL.md": "0c2cd328d25674f7955f02507fb4884ce438e2e8fda665d71bc9405f8d0285f4",
 	"playbooks/differential-expression/SKILL.md":
 		"58e4ed5cede215b53a2ecf220727674d34cb1271afe9baeb97b1df27b9543e53",
 	"playbooks/evidence-flywheel/SKILL.md": "2818d2ff9ec944867b3c8e14a710af73a8d852ced6811d9cabf35af4d64c65a9",
+	"playbooks/figure-aesthetic-recipe/SKILL.md":
+		"b515f6dbbf43b0def0608a126920f1856aec9482646c3993beff84e1f09bbdae",
 	"playbooks/figure-source-curation/SKILL.md":
 		"c17ba3e945beebe423ee1dd962eb5d03ec62c798b238762f0c87fa1aba06da74",
 	"playbooks/knowledge-explainer/SKILL.md":
@@ -26,7 +29,7 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 		"4a86135f5fbec0310649a145d68a47cf8f0f2a2e5f6f68ea594b72603bacf03f",
 	"playbooks/main-candidates/SKILL.md": "4ea084ad4218d8705b4ae30ac44e099feecb023244f67e903e96b8b9bd23a1e6",
 	"playbooks/main-catch-up/SKILL.md": "bb44e6d7023a886eff8dc3b91ea65b0daab8811ba0046371e71881f57d8b2be5",
-	"playbooks/main-delegate/SKILL.md": "98b8efa48b1a84539844efdfc7f18cebfa81f6e6d1650c8a27393688c8cc5ad1",
+	"playbooks/main-delegate/SKILL.md": "ecaa17c0fb90b44d41b0b0d70523cc94719702d0096a984598e271ef4688bd00",
 	"playbooks/main-deliver/SKILL.md": "88d58f6bdc1f8762792970308ce692543f92e329369197b56533929dd57267ac",
 	"playbooks/rebuttal-response-loop/SKILL.md":
 		"e20d69531763215bf13eaea2de50bcd92a225263c22eb0492ff6b0b2b390e447",

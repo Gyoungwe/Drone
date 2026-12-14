@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ImageInput } from "@drone/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NshHostContext } from "../types";
@@ -46,6 +47,7 @@ async function makeFixture(options?: { supportsVision?: boolean; modelId?: strin
 		}),
 	);
 	const setModelSpy = vi.fn(async () => undefined);
+	const setThinkingLevelSpy = vi.fn(async () => undefined);
 
 	const sessions = {
 		listAllSessions: async () => [
@@ -65,6 +67,7 @@ async function makeFixture(options?: { supportsVision?: boolean; modelId?: strin
 		listArchivedSessionIds: async () => [],
 		prompt: promptSpy,
 		setModel: setModelSpy,
+		setThinkingLevel: setThinkingLevelSpy,
 	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
 
 	const settings = {
@@ -104,7 +107,7 @@ async function makeFixture(options?: { supportsVision?: boolean; modelId?: strin
 		emitEvent: () => undefined,
 	};
 
-	return { root, cwd, agentDir, ctx, promptSpy, setModelSpy };
+	return { root, cwd, agentDir, ctx, promptSpy, setModelSpy, setThinkingLevelSpy };
 }
 
 it("detects PNG, JPEG, WebP, and GIF magic bytes accurately", () => {
@@ -336,4 +339,58 @@ it("keeps non-image files out of ImageInput[] and appends their path to prompt t
 	const [, text, images] = promptSpy.mock.calls[0] ?? [];
 	expect(text).toContain(csvPath);
 	expect(images).toBeUndefined();
+});
+
+it("accepts null attachments from NDJSON serialization alongside modelRef and thinkingLevel config", async () => {
+	const { ctx, promptSpy, setModelSpy, setThinkingLevelSpy } = await makeFixture({ supportsVision: true });
+	const handlers = createSessionHandlers(ctx, async () => null);
+
+	await handlers["sessions.send"]?.("s1", "你好，请总结实验方案", null, {
+		modelRef: "antigravity/gemini-2.5-pro",
+		thinkingLevel: "high",
+	});
+
+	expect(setModelSpy).toHaveBeenCalledWith("s1", "antigravity", "gemini-2.5-pro");
+	expect(setThinkingLevelSpy).toHaveBeenCalledWith("s1", "high");
+	expect(promptSpy).toHaveBeenCalledTimes(1);
+	const [sid, text, images] = promptSpy.mock.calls[0] ?? [];
+	expect(sid).toBe("s1");
+	expect(text).toBe("你好，请总结实验方案");
+	expect(images).toBeUndefined();
+});
+
+it("supports preselected local and file:// paths without choose, allows WeChat temp paths, and rejects unsafe inputs", async () => {
+	const { root, cwd, ctx, promptSpy } = await makeFixture({ supportsVision: true });
+	const [dir, ssh] = [join(root, "微信 附件"), join(root, ".ssh")];
+	await Promise.all([mkdir(dir, { recursive: true }), mkdir(ssh, { recursive: true })]);
+	const [png, docx] = [join(dir, "实验 图.png"), join(dir, "报告.docx")];
+	const [link, key] = [join(cwd, "l.png"), join(ssh, "id_rsa")];
+	await Promise.all([writeFile(png, PNG_BYTES), writeFile(docx, "docx"), writeFile(key, "KEY")]);
+	const hasLink = await tryFileSymlink(png, link);
+	const choose = vi.fn(async () => null);
+	const h = createSessionHandlers(ctx, choose);
+	const pick = h["workspace.pickAttachment"];
+	const docxUrl = pathToFileURL(docx).href;
+	expect(await pick?.(png)).toEqual({ path: png, name: "实验 图.png", id: png, kind: "image" });
+	expect(await pick?.(docxUrl)).toEqual({ path: docx, name: "报告.docx", id: docx, kind: "file" });
+	await h["sessions.send"]?.("s1", "分析", [png, docx]);
+	const [, text, images] = promptSpy.mock.calls[0] ?? [];
+	expect(text).toContain(docx);
+	expect(images).toEqual([{ data: PNG_BYTES.toString("base64"), mimeType: "image/png" }]);
+	const wechat = "/Users/a/Library/Containers/com.tencent.xinWeChat/Data/RWTemp/p.png";
+	expect(() => assertAllowedAttachmentLocation(wechat, "darwin", {})).not.toThrow();
+	const bad = [
+		...(hasLink ? [link] : []),
+		join(cwd, "missing.png"),
+		key,
+		"~/.ssh/id_rsa",
+		"file://evil.com/x",
+		"file:///tmp/%ZZ.png",
+		`${png}\n`,
+		" ",
+	];
+	for (const x of bad) await expect(pick?.(x)).rejects.toMatchObject({ code: "ATTACHMENT_UNREADABLE" });
+	expect(choose).not.toHaveBeenCalled();
+	expect(await pick?.(null)).toBeNull();
+	expect(choose).toHaveBeenCalledTimes(1);
 });

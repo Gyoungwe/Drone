@@ -1,3 +1,7 @@
+import { stripBom } from "../json-utils.ts";
+
+export * from "./skill-bundle-scanner.ts";
+
 export type SecurityScanSeverity = "critical" | "warning";
 
 export interface SecurityScanFinding {
@@ -116,7 +120,7 @@ function scanInjectionFindings(body: string, source: string, strictHijack: boole
 }
 
 function scanTextBody(content: string, source: string, strictHijack: boolean): SecurityScanFinding[] {
-	const body = content.startsWith("\uFEFF") ? content.slice(1) : content;
+	const body = stripBom(content);
 	return [...scanUnicodeFindings(body, source), ...scanInjectionFindings(body, source, strictHijack)];
 }
 

@@ -90,17 +90,28 @@ function signaturePayload(record: PiBotsHandoffRecord): Record<string, unknown> 
 	return payload;
 }
 
+type ReceiptVerification = "signed" | "unverified";
+
+interface VerifiedReceiptResult {
+	readonly handoff?: PiBotsHandoffRecord;
+	readonly verification: ReceiptVerification;
+}
+
+const WAKEUP_SUMMARY_MAX_CHARS = 600;
+
 async function readVerifiedReceipt(
 	bots: BotHostRuntime,
 	store: Awaited<ReturnType<BotHostRuntime["store"]>>,
 	run: PiBotsRunRecord,
-): Promise<PiBotsHandoffRecord | undefined> {
-	if (!run.handoffId) return undefined;
+): Promise<VerifiedReceiptResult> {
+	if (!run.handoffId) return { verification: "unverified" };
 	const handoff = store.readHandoff(run.handoffId, bots.agentDir());
-	if (!handoff || handoff.runId !== run.runId) return undefined;
-	if (!handoff.signed) return handoff;
-	if (!(await bots.signing.ready())) return undefined;
-	return bots.signing.verifyPayload(signaturePayload(handoff), handoff.signature) ? handoff : undefined;
+	if (!handoff || handoff.runId !== run.runId) return { verification: "unverified" };
+	if (!handoff.signed) return { handoff, verification: "unverified" };
+	if (!(await bots.signing.ready())) return { verification: "unverified" };
+	return bots.signing.verifyPayload(signaturePayload(handoff), handoff.signature)
+		? { handoff, verification: "signed" }
+		: { verification: "unverified" };
 }
 
 function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord): SessionEvent {
@@ -146,23 +157,46 @@ function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord)
 	};
 }
 
-function wakeupSummary(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord): string {
+function wakeupSummary(
+	run: PiBotsRunRecord,
+	handoff: PiBotsHandoffRecord | undefined,
+	verification: ReceiptVerification,
+): string {
 	const outcome = run.outcome ?? "stopped_without_report";
-	const summary = safeText(handoff?.summary ?? run.summary) ?? "No structured summary was recorded.";
-	const lines = [`Child run ${run.runId} settled with outcome ${outcome}.`, summary];
-	const reportPath = safeText(handoff?.reportPath, 500);
-	if (reportPath) lines.push(`Report: ${reportPath}`);
-	for (const check of handoff?.checksRun?.slice(0, 12) ?? []) {
-		lines.push(
-			`Check ${safeText(check.name, 100) ?? "check"}: ${check.status}${check.summary ? ` — ${safeText(check.summary, 180)}` : ""}`,
-		);
+	const summary = safeText(handoff?.summary ?? run.summary, 200) ?? "No structured summary was recorded.";
+	const bot = safeText(run.to, 60);
+	const verdict = handoff?.verdict ?? run.verdict;
+	const handoffId = safeText(run.handoffId ?? handoff?.id, 80);
+	const verifyTag = verification === "signed" ? "signed" : "unverified（已完成待核验）";
+	const meta = [
+		bot ? `bot: ${bot}` : undefined,
+		handoffId ? `handoffId: ${handoffId}` : undefined,
+		`verification: ${verifyTag}`,
+	].filter(Boolean);
+	const lines = [`Child run ${run.runId} settled with outcome ${outcome}.`, meta.join(" | ")];
+	if (verdict) lines.push(`Verdict: ${verdict}`);
+	lines.push(summary);
+	const blockingReason = safeText(handoff?.blockingReason, 100);
+	if (blockingReason) lines.push(`Blocking: ${blockingReason}`);
+	const findings = handoff?.findings?.length ?? 0;
+	const checks = handoff?.checksRun?.length ?? 0;
+	if (findings > 0 || checks > 0) {
+		const passed = handoff?.checksRun?.filter((c) => c.status === "passed").length ?? 0;
+		lines.push(`Stats: checks=${passed}/${checks}, findings=${findings}`);
 	}
-	for (const artifact of handoff?.artifacts?.slice(0, 12) ?? []) {
-		lines.push(
-			`Artifact: ${safeText(artifact.path, 400) ?? "[redacted path]"}${artifact.summary ? ` — ${safeText(artifact.summary, 180)}` : ""}`,
-		);
-	}
-	return lines.join("\n").slice(0, 4000);
+	const reportPath = safeText(handoff?.reportPath, 120);
+	if (reportPath) lines.push(`Full report: ${reportPath}`);
+	const instruction =
+		verification === "signed"
+			? "如需完整正文请按需读取回执。请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。"
+			: "已完成待核验，如需完整正文请按需读取回执核实。请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。";
+	const bodyBudget = Math.max(0, WAKEUP_SUMMARY_MAX_CHARS - instruction.length - 1);
+	return `${lines.join("\n").slice(0, bodyBudget)}\n${instruction}`.slice(0, WAKEUP_SUMMARY_MAX_CHARS);
+}
+
+interface SettledWakeupState {
+	readonly inFlight: Set<string>;
+	readonly accepted: Set<string>;
 }
 
 async function handleRunEvent(
@@ -170,7 +204,7 @@ async function handleRunEvent(
 	raw: unknown,
 	settled: boolean,
 	seenState: Map<string, number>,
-	seenSettled: Set<string>,
+	settledState: SettledWakeupState,
 ): Promise<void> {
 	const event = parseRunEvent(raw);
 	if (!event || !deps.emitSessionEvent || !deps.registry) return;
@@ -203,24 +237,45 @@ async function handleRunEvent(
 	const latest = seenState.get(run.runId) ?? -1;
 	if (run.revision > latest) {
 		seenState.set(run.runId, run.revision);
-		const receipt = await readVerifiedReceipt(deps.bots, store, run);
-		deps.emitSessionEvent(parentId, makeLifecycleEvent(run, receipt));
+		const { handoff } = await readVerifiedReceipt(deps.bots, store, run);
+		deps.emitSessionEvent(parentId, makeLifecycleEvent(run, handoff));
 	}
 	if (!settled) return;
 	const key = `${run.runId}:${run.revision}`;
-	if (seenSettled.has(key)) return;
-	seenSettled.add(key);
-	const receipt = await readVerifiedReceipt(deps.bots, store, run);
-	await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, receipt));
+	if (settledState.accepted.has(key) || settledState.inFlight.has(key)) return;
+	settledState.inFlight.add(key);
+	try {
+		const { handoff, verification } = await readVerifiedReceipt(deps.bots, store, run);
+		const accepted = await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, handoff, verification));
+		if (accepted) {
+			settledState.accepted.add(key);
+		} else {
+			log.warn("pi-bots parent wakeup not accepted", {
+				runId: run.runId,
+				revision: run.revision,
+				parentSessionId: parentId,
+				reason: deps.wakeParentSession ? "rejected_or_unavailable" : "missing_wake_handler",
+			});
+		}
+	} catch (error) {
+		log.warn("pi-bots parent wakeup failed", {
+			runId: run.runId,
+			revision: run.revision,
+			parentSessionId: parentId,
+			reason: safeText(error instanceof Error ? error.message : String(error), 200) ?? "unknown_error",
+		});
+	} finally {
+		settledState.inFlight.delete(key);
+	}
 }
 
 /** Verify pi-bots event claims against the authoritative run store, then project and wake once. */
 export function attachPiBotsRunLifecycle(bus: EventBus, deps: LifecycleDeps): () => void {
 	const seenState = new Map<string, number>();
-	const seenSettled = new Set<string>();
+	const settledState: SettledWakeupState = { inFlight: new Set<string>(), accepted: new Set<string>() };
 	let attached = true;
 	const handle = (raw: unknown, settled: boolean) => {
-		void handleRunEvent(deps, raw, settled, seenState, seenSettled).catch((error: unknown) => {
+		void handleRunEvent(deps, raw, settled, seenState, settledState).catch((error: unknown) => {
 			if (attached) log.error("pi-bots lifecycle event rejected", error);
 		});
 	};

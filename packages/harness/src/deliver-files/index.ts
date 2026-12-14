@@ -76,6 +76,7 @@ export interface DeliverFilesDetails {
 		review?: { independent: boolean };
 	}>;
 	deliveryAudit?: DeliveryAuditSummary;
+	unverifiedDraft?: boolean;
 }
 
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/g;
@@ -189,13 +190,13 @@ export function makeDeliverFilesTool(
 				throw new Error(check.error || "deliver_files refused by host delivery gate.");
 			}
 			const piBotsCheck = check.reviewed
-				? { ok: true, unsignedReview: false }
+				? { ok: true, unsignedReview: false, unverifiedDraft: false }
 				: await checkReviewViaPiBots(events, paths);
 			if (!piBotsCheck.ok) {
 				throw new Error(piBotsCheck.error || "deliver_files refused by review delivery gate.");
 			}
 			const reviewMap = check.reviewed ?? piBotsCheck.reviewed;
-			if (reviewMap) {
+			if (reviewMap && !piBotsCheck.unverifiedDraft) {
 				for (const file of files) {
 					const review = reviewMap[file.path];
 					if (review) file.review = review;
@@ -203,18 +204,24 @@ export function makeDeliverFilesTool(
 			}
 			const deliveryAudit = await runDeliveryPreflight(paths, ctx.cwd);
 			const unsignedSuffix = piBotsCheck.unsignedReview ? "（未签名复核）" : "";
+			const draftSuffix = piBotsCheck.unverifiedDraft ? "（未验证草稿：无独立审核者，未授予通过标识）" : "";
 			const auditSuffix =
 				deliveryAudit && deliveryAudit.warnings.length > 0
 					? `\nDelivery preflight warnings (${deliveryAudit.warnings.length}): ${deliveryAudit.warnings.join("; ")}`
 					: "";
+			const details: DeliverFilesDetails = {
+				files,
+				...(deliveryAudit ? { deliveryAudit } : {}),
+				...(piBotsCheck.unverifiedDraft ? { unverifiedDraft: true } : {}),
+			};
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Delivered ${files.length} file(s) to the user: ${files.map((f) => f.title).join(", ")}${unsignedSuffix}${auditSuffix}`,
+						text: `Delivered ${files.length} file(s) to the user: ${files.map((f) => f.title).join(", ")}${unsignedSuffix}${draftSuffix}${auditSuffix}`,
 					},
 				],
-				details: deliveryAudit ? { files, deliveryAudit } : { files },
+				details,
 			};
 		},
 	};

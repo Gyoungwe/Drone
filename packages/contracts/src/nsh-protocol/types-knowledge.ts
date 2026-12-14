@@ -1,4 +1,4 @@
-import type { LiteratureRecord as BaseLiteratureRecord } from "./client-types";
+import type { BaseLiteratureRecord } from "./client-types.ts";
 
 export interface LiteratureSuggestedMetadata {
 	title?: string;
@@ -75,6 +75,21 @@ export interface LiteraturePreviewResult {
 	pages: number;
 	pageCount: number;
 	text?: string;
+}
+
+export type LiteratureAnnotationKind = "highlight" | "underline" | "note" | "bookmark";
+export type LiteratureAnnotationColor = "yellow" | "green" | "blue" | "pink";
+
+export interface LiteratureAnnotation {
+	readonly id: string;
+	readonly paperId: string;
+	readonly page: number;
+	readonly kind: LiteratureAnnotationKind;
+	readonly color: LiteratureAnnotationColor;
+	readonly quote: string;
+	readonly note?: string;
+	readonly createdAt: number;
+	readonly updatedAt: number;
 }
 
 export interface KnowledgeRelationItem {

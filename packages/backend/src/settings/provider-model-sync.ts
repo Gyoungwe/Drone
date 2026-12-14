@@ -1,4 +1,5 @@
 import type { SyncProviderModelsInput, SyncProviderModelsResult } from "@drone/shared";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import {
 	type BoundedResponse,
 	followRedirects,
@@ -63,8 +64,8 @@ function resolveCredential(authEntry: unknown, inputKey?: string): string | unde
 }
 
 function scrubSecret(text: string, apiKey?: string): string {
-	let out = text.replaceAll(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/giu, "Bearer [REDACTED]");
-	if (apiKey) out = out.replaceAll(apiKey, "[REDACTED]");
+	let out = redactSecrets(text, undefined, REDACTED, { highEntropy: false });
+	if (apiKey) out = out.replaceAll(apiKey, REDACTED);
 	return out;
 }
 

@@ -28,7 +28,11 @@ import {
 	isWithinDirectory,
 } from "./settings-guards";
 import { hydrateSkillsWithUsage } from "./settings-usage";
-import { buildInstalledSkillEntry, parseSkillFrontmatter } from "./skills-catalog-data";
+import {
+	buildInstalledSkillEntry,
+	PRESET_SKILL_CATALOG_SOURCES,
+	parseSkillFrontmatter,
+} from "./skills-catalog-data";
 import { fetchRemoteSkillBundle, type SafeFetchOptions } from "./skills-fetch";
 import {
 	assertSafeBundleRelativePath,
@@ -230,6 +234,35 @@ function parseInstallArgs(rawParams: unknown) {
 	};
 }
 
+function createSourceLockForInstall(params: {
+	bundle: Awaited<ReturnType<typeof fetchRemoteSkillBundle>>;
+	slug: string;
+	hasScripts: boolean;
+	license?: string;
+	nowIso: string;
+}) {
+	const matchedSource = params.bundle.sourceRepo
+		? PRESET_SKILL_CATALOG_SOURCES.find(
+				(s) => s.repo.toLowerCase() === params.bundle.sourceRepo?.toLowerCase(),
+			)
+		: undefined;
+	return buildDroneSourceLock({
+		sourceId: matchedSource?.id ?? (params.bundle.sourceRepo ? "custom" : undefined),
+		sourceRepo: params.bundle.sourceRepo,
+		sourceUrl: params.bundle.sourceUrl,
+		ref: params.bundle.ref,
+		subdirPath: params.bundle.subdirPath,
+		commitSha: params.bundle.commitSha,
+		slug: params.slug,
+		installedAt: params.nowIso,
+		importedAt: params.nowIso,
+		scannedAt: params.nowIso,
+		hasScripts: params.hasScripts,
+		license: params.license ?? matchedSource?.license,
+		files: params.bundle.files,
+	});
+}
+
 async function runInstallSkill(
 	ctx: NshHostContext,
 	fetchOpts: SafeFetchOptions,
@@ -267,17 +300,12 @@ async function runInstallSkill(
 		installedSkill: null,
 	};
 	if (args.previewOnly || blocked) return baseResult;
-	const nowIso = new Date().toISOString();
-	const lock = buildDroneSourceLock({
-		sourceRepo: bundle.sourceRepo,
-		sourceUrl: bundle.sourceUrl,
-		ref: bundle.ref,
-		commitSha: bundle.commitSha,
-		importedAt: nowIso,
-		scannedAt: nowIso,
+	const lock = createSourceLockForInstall({
+		bundle,
+		slug,
 		hasScripts,
 		license: meta.license,
-		files: bundle.files,
+		nowIso: new Date().toISOString(),
 	});
 	const targetPath = await installBundleAtomically({
 		baseRoot,
@@ -304,7 +332,8 @@ async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): Promise<
 	const id =
 		typeof (rawParams as RemoveSkillInput).id === "string" ? (rawParams as RemoveSkillInput).id.trim() : "";
 	if (!id || !isValidSkillSlug(id)) throw new NshHostError("INVALID_ARGS", "Invalid skill id");
-	const loaded = (await ctx.backend.sessions?.listSlashCommandsForCwd(ctx.defaultCwd).catch(() => [])) ?? [];
+	const loaded =
+		(await ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd).catch(() => [])) ?? [];
 	const matched = loaded.find((c) => c.skill?.name === id)?.skill;
 	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
 	const realExtRoots = (await Promise.all(rawExtRoots.map((r) => realpath(r).catch(() => null)))).filter(

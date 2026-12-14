@@ -36,7 +36,45 @@ beforeEach(() => {
 	clearConnectorCatalogCache();
 });
 
-it("serves 10 curated research connectors with deferred/codemode defaults and query filtering", async ({
+const EXPECTED_CURATED_IDS = [
+	"biomcp",
+	"biocontext-kb",
+	"embl-ebi",
+	"zotero-mcp",
+	"benchling",
+	"biorender",
+	"github-remote",
+	"notion-remote",
+	"google-drive-remote",
+	"tooluniverse",
+	"open-targets",
+	"huggingface-mcp",
+	"context7",
+	"deepwiki",
+	"synapse",
+	"consensus",
+	"linear",
+	"arxiv-mcp",
+	"biorxiv-mcp",
+	"pdbe-mcp",
+	"gwas-catalog-mcp",
+	"string-mcp",
+	"rdkit-mcp",
+	"pubmed",
+	"jupyter",
+	"r-mcptools",
+	"galaxy",
+	"playwright",
+	"playwright-chrome",
+	"mcp-fetch",
+	"mcp-filesystem",
+	"mcp-memory",
+	"mcp-git",
+	"mcp-sequential-thinking",
+	"mcp-time",
+] as const;
+
+it("serves 35 curated research connectors with deferred/codemode defaults and query filtering", async ({
 	onTestFinished,
 }) => {
 	const { ctx } = await makeCtx(onTestFinished);
@@ -47,20 +85,11 @@ it("serves 10 curated research connectors with deferred/codemode defaults and qu
 	expect(res.sources.map((s) => s.id)).toEqual([
 		"curated-research",
 		"biocontext-registry",
+		"github-mcp-registry",
 		"official-mcp-registry",
 	]);
-	expect(res.items.map((i) => i.id)).toEqual([
-		"biomcp",
-		"biocontext-kb",
-		"embl-ebi",
-		"zotero-mcp",
-		"benchling",
-		"biorender",
-		"github-remote",
-		"notion-remote",
-		"google-drive-remote",
-		"tooluniverse",
-	]);
+	expect(res.items.map((i) => i.id)).toEqual([...EXPECTED_CURATED_IDS]);
+	expect(res.items).toHaveLength(35);
 	for (const item of res.items) {
 		expect(["deferred", "codemode"]).toContain(item.defaultExposure);
 		expect(item.installed).toBe(false);
@@ -74,7 +103,7 @@ it("serves 10 curated research connectors with deferred/codemode defaults and qu
 	const filtered = (await router.invoke("settings.browseConnectorCatalog", [
 		{ query: "pubmed" },
 	])) as ConnectorCatalogBrowseResult;
-	expect(filtered.items.map((i) => i.id)).toEqual(["biomcp"]);
+	expect(filtered.items.map((i) => i.id)).toEqual(["biomcp", "pubmed"]);
 	await expect(
 		router.invoke("settings.browseConnectorCatalog", [{ source: "unknown-source" }]),
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
@@ -160,6 +189,7 @@ it("caches remote registry reads, forwards official search query, and falls back
 						server: {
 							name: "io.github.example/pubmed-remote",
 							title: "PubMed Remote",
+							repository: { url: "https://github.com/example/pubmed-remote" },
 							remotes: [
 								{ type: "streamable-http", url: "https://169.254.169.254/latest" },
 								{ type: "streamable-http", url: "https://pubmed.example.org/mcp" },
@@ -204,7 +234,8 @@ it("caches remote registry reads, forwards official search query, and falls back
 		args: ["bio-cli-mcp"],
 		envHints: ["BIO_API_KEY"],
 	});
-	expect(String(fetchMock.mock.calls[1]?.[0])).toContain("?search=pubmed");
+	expect(String(fetchMock.mock.calls[1]?.[0])).toContain("version=latest");
+	expect(String(fetchMock.mock.calls[1]?.[0])).toContain("search=pubmed");
 
 	clearConnectorCatalogCache();
 	const offlineOpts = {
@@ -232,7 +263,7 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 			id: "biocontext-kb",
 			name: "biocontext-kb",
 			transport: "streamable-http",
-			url: "https://mcp.biocontext.ai/mcp/",
+			url: "https://mcp.biocontext.ai/mcp",
 		},
 	])) as InstallCatalogConnectorResult;
 	expect(resHttp).toMatchObject({ ok: true, serverName: "biocontext-kb", exposure: "deferred" });
@@ -261,6 +292,7 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 	)) as ConnectorCatalogBrowseResult;
 	expect(browsed.items.find((i) => i.id === "biocontext-kb")).toMatchObject({
 		serverName: "biocontext-kb",
+		url: "https://mcp.biocontext.ai/mcp",
 		readOnly: true,
 		installed: true,
 		installedServerName: "biocontext-kb",
@@ -279,7 +311,7 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 			id: "biocontext-kb",
 			name: "biocontext-kb",
 			transport: "streamable-http",
-			url: "https://mcp.biocontext.ai/mcp/",
+			url: "https://mcp.biocontext.ai/mcp",
 			exposure: "codemode",
 		},
 	])) as InstallCatalogConnectorResult;

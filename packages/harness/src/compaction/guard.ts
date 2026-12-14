@@ -8,6 +8,12 @@ import {
 	type SessionCompactEvent,
 } from "@earendil-works/pi-coding-agent";
 import {
+	buildProtectedStateBlock,
+	COMPACTION_STATE_CUSTOM_TYPE,
+	checkpointFromBranch,
+} from "../prompt/checkpoint-builder.ts";
+import { HARNESS_CHECKPOINT_CUSTOM_TYPE } from "../prompt/contract.ts";
+import {
 	type BoundCompactionStats,
 	boundCompactionMessages,
 	buildBoundedCompactionInstructions,
@@ -159,7 +165,7 @@ async function handleBeforeCompact(
 	}
 
 	state.lastCompactionTokensBefore = event.preparation.tokensBefore;
-	return maybeRunBoundedCompact(event, ctx, options);
+	return maybeRunBoundedCompact(pi, event, ctx, options);
 }
 
 function checkAutoSkip(
@@ -208,6 +214,7 @@ function checkAutoSkip(
 }
 
 async function maybeRunBoundedCompact(
+	pi: ExtensionAPI,
 	event: SessionBeforeCompactEvent,
 	ctx: ExtensionContext,
 	options: CompactionGuardOptions,
@@ -222,7 +229,14 @@ async function maybeRunBoundedCompact(
 	if (stats.truncatedItems === 0 && stats.droppedItems === 0) {
 		return undefined;
 	}
-	const instructions = buildBoundedCompactionInstructions(event.customInstructions, stats);
+	const branch = ctx.sessionManager?.getBranch?.() ?? [];
+	const activeTools = pi.getActiveTools?.();
+	const protectedBlock = buildProtectedStateBlock(
+		checkpointFromBranch("", 1, branch, activeTools),
+		activeTools,
+	);
+	const baseInstructions = buildBoundedCompactionInstructions(event.customInstructions, stats);
+	const instructions = [baseInstructions, protectedBlock].filter(Boolean).join("\n\n");
 	const runner = options.runBoundedCompact ?? defaultRunBoundedCompact;
 	try {
 		const compaction = await runner(boundedPrep, ctx, event.signal, instructions);
@@ -247,6 +261,7 @@ function handleSessionCompact(
 	state.pendingAutoCompact = false;
 	state.activeAutoCompact = false;
 	state.compactionHandledInRun = true;
+	state.protectedStatePending = true;
 	state.lastCompactionTokensBefore = tokensBefore;
 	state.lastCompactionTokensAfter = tokensAfter;
 
@@ -323,5 +338,34 @@ export function registerCompactionGuard(pi: ExtensionAPI, options: CompactionGua
 	pi.on("session_compact_failed", () => {
 		state.pendingAutoCompact = false;
 		state.activeAutoCompact = false;
+	});
+
+	pi.on("context", (event, ctx) => {
+		if (!state.protectedStatePending) return undefined;
+		state.protectedStatePending = false;
+		const messages = event.messages as unknown as Array<{ role?: string; customType?: string }>;
+		const alreadyHasState = messages.some(
+			(m) =>
+				m.role === "custom" &&
+				(m.customType === HARNESS_CHECKPOINT_CUSTOM_TYPE || m.customType === COMPACTION_STATE_CUSTOM_TYPE),
+		);
+		if (alreadyHasState) return undefined;
+		const branch = ctx.sessionManager?.getBranch?.() ?? [];
+		const activeTools = pi.getActiveTools?.();
+		const checkpoint = checkpointFromBranch("", 1, branch, activeTools);
+		const content = buildProtectedStateBlock(checkpoint, activeTools);
+		return {
+			messages: [
+				...event.messages,
+				{
+					role: "custom" as const,
+					customType: COMPACTION_STATE_CUSTOM_TYPE,
+					display: false,
+					content,
+					details: { version: 1, activeTools: checkpoint.activeTools ?? [] },
+					timestamp: Date.now(),
+				},
+			],
+		} as { messages: typeof event.messages };
 	});
 }

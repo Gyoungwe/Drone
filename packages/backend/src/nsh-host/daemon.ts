@@ -3,12 +3,14 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { BackendServices } from "../create-backend";
+import { reclaimDeadKnowledgeLeases } from "../extensions/knowledge-reader";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
 import { droneDir } from "../storage/drone-dir";
 
 import { bridgeBackendEvents } from "./events-bridge";
+import { syncMobileGatewayOnBoot } from "./handlers/mobile-link-handler";
 import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
@@ -145,12 +147,18 @@ async function initializeDaemon(
 	options: NshHostDaemonOptions,
 	callHost: HostCallInvoker,
 	emitEvent: (event: DroneEvent) => void,
+	subscribeEvents: (listener: (event: DroneEvent) => void) => () => void,
 	cleanup: Set<() => void>,
 ): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void }> {
 	const { createNshRouter } = await import("./router");
-	const backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
 	const defaultCwd = options.defaultCwd ?? process.cwd();
 	const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
+	try {
+		reclaimDeadKnowledgeLeases(agentDir);
+	} catch (error) {
+		process.stderr.write(`[nsh-host] reclaimDeadKnowledgeLeases failed: ${sanitizeErrorMessage(error)}\n`);
+	}
+	const backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
 	const workspaceRoots = new Set([
 		...(isProtectedPath(defaultCwd) ? [] : [defaultCwd]),
 		...(options.workspaceRoots ?? []),
@@ -158,6 +166,7 @@ async function initializeDaemon(
 	]);
 	const messageIds = new Map<string, string>();
 	const telemetry = createSessionTelemetryCollector(agentDir);
+	let routesRef: NshRouter | undefined;
 	const ctx: NshHostContext = {
 		onClose: (callback) => cleanup.add(callback),
 		backend,
@@ -168,17 +177,26 @@ async function initializeDaemon(
 		defaultCwd,
 		workspaceRoots,
 		emitEvent,
+		subscribeEvents,
+		invokeRpc: (method, args) => {
+			if (!routesRef) return Promise.reject(new Error("NSH router not initialized"));
+			return routesRef.invoke(method, args);
+		},
 		callHost,
 		messageIds,
 		telemetry,
 	};
 	const routes = createNshRouter(ctx);
+	routesRef = routes;
 	if (ctx.activateVault) {
 		const { restoreVault } = await import("./handlers/knowledge");
 		await restoreVault(ctx).catch((error: unknown) => {
 			process.stderr.write(`[nsh-host] restoreVault failed: ${sanitizeErrorMessage(error)}\n`);
 		});
 	}
+	await syncMobileGatewayOnBoot(ctx).catch((error: unknown) => {
+		process.stderr.write(`[nsh-host] syncMobileGatewayOnBoot failed: ${sanitizeErrorMessage(error)}\n`);
+	});
 	const detachTelemetry = telemetry.attach(backend);
 	cleanup.add(() => {
 		detachTelemetry();
@@ -195,15 +213,41 @@ async function initializeDaemon(
 export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise<NshHostDaemon> {
 	// Embedded callers with their own streams do not launch the stdio CLI.
 	if (!options.stdio || options.stdio.input === process.stdin) assertHostIntegrity();
-	const emitEvent = (event: DroneEvent) => server.emitEvent(event);
+	const eventListeners = new Set<(event: DroneEvent) => void>();
+	const emitEvent = (event: DroneEvent) => {
+		server.emitEvent(event);
+		for (const listener of eventListeners) {
+			try {
+				listener(event);
+			} catch {
+				// Isolate local event subscriber errors from the host event loop.
+			}
+		}
+	};
+	const subscribeEvents = (listener: (event: DroneEvent) => void) => {
+		eventListeners.add(listener);
+		return () => {
+			eventListeners.delete(listener);
+		};
+	};
 	const callHost: HostCallInvoker = (method, args, timeout) => server.callHost(method, args, timeout);
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
 	let detach: (() => void) | undefined;
 	const cleanup = new Set<() => void>();
+	cleanup.add(() => {
+		eventListeners.clear();
+	});
+	const onUnhandledRejection = (reason: unknown) => {
+		process.stderr.write(`[nsh-host] unhandledRejection: ${sanitizeErrorMessage(reason)}\n`);
+	};
+	process.on("unhandledRejection", onUnhandledRejection);
+	cleanup.add(() => {
+		process.off("unhandledRejection", onUnhandledRejection);
+	});
 	let loading: Promise<NshRouter> | undefined;
 	let shutdownPromise: Promise<void> | undefined;
 	const router = () =>
-		(loading ??= initializeDaemon(options, callHost, emitEvent, cleanup).then((init) => {
+		(loading ??= initializeDaemon(options, callHost, emitEvent, subscribeEvents, cleanup).then((init) => {
 			backend = init.backend;
 			detach = init.detach;
 			return init.routes;

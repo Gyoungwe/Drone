@@ -178,6 +178,7 @@ it("allows Wave C2 biocontext-registry and official-mcp-registry under TUN Fake-
 							name: "ebi-ols",
 							title: "EMBL-EBI OLS",
 							description: "Ontology lookup",
+							repository: { url: "https://github.com/EBISPOT/ols4" },
 							remotes: [{ url: "https://www.ebi.ac.uk/ols4/api/mcp" }],
 						},
 					},

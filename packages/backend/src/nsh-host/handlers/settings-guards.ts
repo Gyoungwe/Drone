@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { NshHostError } from "../types";
 
 const POSIX_PROTECTED_PREFIXES = [
@@ -195,20 +196,9 @@ export function sanitizeSecretText(
 	fallback: string,
 	extraSecrets?: readonly string[],
 ): string {
-	let cleaned = (raw ?? "")
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-		.replaceAll(/\bBasic\s+[A-Za-z0-9+/=]+/giu, "Basic [REDACTED]")
-		.replaceAll(
-			/(?<![A-Za-z0-9])(sk-[A-Za-z0-9_-]{8,}|ya29\.[A-Za-z0-9._-]+|1\/\/[A-Za-z0-9._-]{10,}|AIza[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|gh[opsu]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[bpas]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/gu,
-			"[REDACTED]",
-		)
-		.replaceAll(
-			/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;})&"']+)/giu,
-			"$1[REDACTED]",
-		)
-		.replaceAll(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/giu, "$1[REDACTED]@");
+	let cleaned = redactSecrets(raw ?? "", undefined, REDACTED, { highEntropy: false });
 	for (const secret of extraSecrets ?? []) {
-		if (secret && secret.length >= 4) cleaned = cleaned.replaceAll(secret, "[REDACTED]");
+		if (secret && secret.length >= 4) cleaned = cleaned.replaceAll(secret, REDACTED);
 	}
 	cleaned = cleaned.trim();
 	return cleaned ? cleaned.slice(0, 240) : fallback;

@@ -26,20 +26,21 @@ afterAll(async () => {
 
 const methods = {
 	sessions:
-		"list get create send abort respondAsk archive contextUsage getChild sendToChild reselectWorkspace",
+		"list get create send abort respondAsk archive rename delete moveToProject contextUsage getChild sendToChild reselectWorkspace listSlashCommands",
 	workspace:
 		"listFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	knowledge:
 		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",
 	memory: "list upsert remove listProposals resolveProposal",
 	literature:
-		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin",
+		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation",
 	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob getJobPage getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
 	settings:
-		"get patch getFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir listModels listProviders authorizeProvider logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills browseSkillCatalog installSkill removeSkill updateSkill getUsageStats recordUsageEvent resetUsageStats listIntegrations toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
+		"get patch getFastBrain setFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain exportFastBrainCorpus clearFastBrainCorpus getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir listModels listProviders authorizeProvider logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills browseSkillCatalog installSkill removeSkill updateSkill getUsageStats recordUsageEvent resetUsageStats listIntegrations toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
 	extensions: "listBuiltin listLocal addLocal removeLocal",
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
+	updates: "status check applyHotUpdate upgradeHomebrew",
 };
 
 async function workspace() {
@@ -164,7 +165,7 @@ it("keeps a proposal pending when its saved body differs", async () => {
 		},
 		decisionFeedback: {
 			listPendingMemoryProposals: () => [
-				{ traceId: "note", cwd, suggestedTitle: "Note", suggestedContent: "expected" },
+				{ traceId: "note", gateTraceId: "note", cwd, suggestedTitle: "Note", suggestedContent: "expected" },
 			],
 			resolveDecisionOutcome,
 		},
@@ -177,15 +178,13 @@ it("keeps a proposal pending when its saved body differs", async () => {
 });
 async function memoryVerificationFixture() {
 	const { ctx, cwd } = await workspace();
-	const stored = new Map<
-		string,
-		{
-			ref: { kind: "file"; layer: "project" | "global"; file: string };
-			layer: "project" | "global";
-			title: string;
-			body: string;
-		}
-	>();
+	type Entry = {
+		ref: { kind: "file"; layer: "project" | "global"; file: string };
+		layer: "project" | "global";
+		title: string;
+		body: string;
+	};
+	const stored = new Map<string, Entry>();
 	let seq = 0;
 	let corruptNextProject = true;
 	const corruptGlobal = true;
@@ -224,6 +223,7 @@ async function memoryVerificationFixture() {
 			listPendingMemoryProposals: () => [
 				{
 					traceId: "p1",
+					gateTraceId: "p1",
 					cwd,
 					suggestedTitle: "Cafe\u0301  Note",
 					suggestedContent: "  line 1\r\nline 2\n  ",
@@ -235,7 +235,6 @@ async function memoryVerificationFixture() {
 	const router = createNshRouter({ ...ctx, backend });
 	return { router, stored, deleteSpy, resolveDecisionOutcome };
 }
-
 it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
 	const { router, stored, deleteSpy, resolveDecisionOutcome } = await memoryVerificationFixture();
 

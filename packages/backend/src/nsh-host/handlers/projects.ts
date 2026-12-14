@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import {
 	PROJECT_ITEM_TITLE_MAX,
 	PROJECT_ITEMS_MAX,
@@ -22,16 +22,10 @@ import {
 	type RpcHandler,
 } from "../types";
 import { pick, requireDirectory, windowsPicker } from "./conversation-files";
+import { ensureManagedProjectDir, expandTilde } from "./project-default-dir";
 import { publicPath, resolveCanonicalPath, workspacePath } from "./workspace";
 
 const VALID_ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
-
-function expandTilde(rawPath: string): string {
-	if (typeof rawPath !== "string") throw new NshHostError("INVALID_PATH", "Invalid workspace path");
-	const t = rawPath.trim();
-	if (t === "~") return homedir();
-	return t.startsWith("~/") || t.startsWith("~\\") ? join(homedir(), t.slice(2)) : t;
-}
 
 function readDirectTrust(ctx: NshHostContext, cwd: string): boolean | null {
 	const store = ctx.backend.projectTrust?.store;
@@ -301,8 +295,11 @@ async function persistProject(
 	const input = raw as Partial<ProjectSpace>;
 	const name = (input.name ?? existing?.name)?.trim();
 	if (!name) throw new NshHostError("INVALID_ARGS", "Missing project name");
-	const { cwd, picked } = await resolveProjectCwd(ctx, input.cwd ?? existing?.cwd ?? "", selected, savedRow);
 	const current = await list();
+	const managed = !existing ? await ensureManagedProjectDir(ctx, input.cwd, name, current) : null;
+	const { cwd, picked } = managed
+		? { cwd: managed.cwd, picked: true }
+		: await resolveProjectCwd(ctx, input.cwd ?? existing?.cwd ?? "", selected, savedRow);
 	assertNoDuplicate(current, cwd, existing?.id);
 	const isMigrating = Boolean(existing && existing.cwd !== cwd);
 	if (isMigrating && existing?.archived && input.archived !== false)

@@ -26,6 +26,7 @@ import {
 	safeJsonParse,
 } from "./skills-fetch";
 import { assertSafeBundleRelativePath, isExecutableScriptPath, isValidSkillSlug } from "./skills-security";
+import { isHostedClaudeMcpReference, searchSkillsSh } from "./skills-sh-search";
 
 export { PRESET_SKILL_CATALOG_SOURCES } from "./skills-catalog-data";
 
@@ -122,9 +123,10 @@ function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo):
 		throw new NshHostError("INVALID_MANIFEST", "Invalid .claude-plugin/marketplace.json");
 	}
 	const out: RawCatalogItem[] = [];
-	for (const item of (parsed as { plugins: unknown[] }).plugins.slice(0, 256)) {
+	for (const item of (parsed as { plugins: unknown[] }).plugins.slice(0, 1024)) {
 		if (!item || typeof item !== "object" || Array.isArray(item)) continue;
 		const rec = item as Record<string, unknown>;
+		if (isHostedClaudeMcpReference(rec.source)) continue;
 		const pluginName = typeof rec.name === "string" ? rec.name.trim() : "";
 		if (!pluginName || pluginName.includes("..")) continue;
 		const desc = typeof rec.description === "string" ? rec.description.trim() : "";
@@ -143,7 +145,7 @@ function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo):
 				? [rec.skills]
 				: [];
 		for (const rawSkill of rawSkills) {
-			if (typeof rawSkill !== "string") continue;
+			if (typeof rawSkill !== "string" || isHostedClaudeMcpReference(rawSkill)) continue;
 			let rel: string;
 			try {
 				const cleaned = rawSkill.trim().replace(/^\.\//u, "").replace(/\/+$/u, "");
@@ -176,8 +178,12 @@ function parseMarketplaceItems(rawText: string, source: SkillCatalogSourceInfo):
 
 async function fetchSourceItems(
 	source: SkillCatalogSourceInfo,
+	query: string,
 	fetchOpts: SafeFetchOptions,
 ): Promise<{ items: RawCatalogItem[]; warning: string | null }> {
+	if (source.kind === "skills-sh") {
+		return { items: await searchSkillsSh(query, 25, fetchOpts), warning: null };
+	}
 	if (source.kind === "agentskills") {
 		const url = `https://api.github.com/repos/${source.repo}/git/trees/HEAD?recursive=1`;
 		const { buffer } = await fetchSafeHttpsBuffer(url, {
@@ -267,7 +273,8 @@ async function scanInstalledScopes(ctx: NshHostContext): Promise<Map<string, "gl
 			if (st?.isFile()) map.set(entry.name.toLowerCase(), scope);
 		}
 	}
-	const loaded = (await ctx.backend.sessions?.listSlashCommandsForCwd(ctx.defaultCwd).catch(() => [])) ?? [];
+	const loaded =
+		(await ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd).catch(() => [])) ?? [];
 	for (const cmd of loaded) {
 		const s = cmd.skill;
 		if (!s?.name) continue;
@@ -311,7 +318,13 @@ export function createSkillCatalogBrowser(ctx: NshHostContext, fetchOpts: SafeFe
 		}
 		const params = (rawParams ?? {}) as SkillCatalogBrowseParams;
 		const source = resolveSourceInfo(typeof params.source === "string" ? params.source : undefined);
-		const cacheKey = source.id === "custom" ? `custom:${source.repo}` : source.id;
+		const q = typeof params.query === "string" ? params.query.trim().toLowerCase() : "";
+		const cacheKey =
+			source.id === "custom"
+				? `custom:${source.repo}`
+				: source.kind === "skills-sh"
+					? `skills-sh:${q}`
+					: source.id;
 		const now = Date.now();
 		let cachedEntry = !params.refresh ? cache.get(cacheKey) : undefined;
 		let cached = false;
@@ -319,7 +332,7 @@ export function createSkillCatalogBrowser(ctx: NshHostContext, fetchOpts: SafeFe
 			cached = true;
 		} else {
 			try {
-				const fetched = await fetchSourceItems(source, fetchOpts);
+				const fetched = await fetchSourceItems(source, q, fetchOpts);
 				cachedEntry = { items: fetched.items, warning: fetched.warning, expiresAt: now + CACHE_TTL_MS };
 				cache.set(cacheKey, cachedEntry);
 			} catch {
@@ -331,10 +344,9 @@ export function createSkillCatalogBrowser(ctx: NshHostContext, fetchOpts: SafeFe
 			}
 		}
 		const installed = await scanInstalledScopes(ctx);
-		const q = typeof params.query === "string" ? params.query.trim().toLowerCase() : "";
 		const items: RemoteSkillCatalogItem[] = cachedEntry.items
 			.filter((item) => {
-				if (!q) return true;
+				if (!q || source.kind === "skills-sh") return true;
 				return [item.slug, item.name, item.description, item.sourceRepo, ...item.tags].some((f) =>
 					f.toLowerCase().includes(q),
 				);

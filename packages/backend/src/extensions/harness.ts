@@ -21,7 +21,9 @@ export interface MemoryChange {
 	readonly projectPath?: string;
 }
 
-export type PendingMemoryProposal = import("@drone/shared").PendingMemoryProposal & { resolve?: () => void };
+export type PendingMemoryProposal = import("@drone/shared").PendingMemoryProposal & {
+	resolve?: (choice?: "project" | "global" | "discard") => void;
+};
 export interface HarnessDeps {
 	readonly credentials?: Pick<HostCredentialVault, "webdav" | "zotero">;
 	readonly hostEvents: HostEventHub;
@@ -90,7 +92,7 @@ function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryPropos
 	const items = new Map<string, PendingMemoryProposal>();
 	for (const entry of ctx.sessionManager.getBranch()) {
 		if (entry.type !== "custom" || !isPayload(entry.data)) continue;
-		const { traceId, suggestedTitle, suggestedContent } = entry.data;
+		const { traceId, gateTraceId, suggestedTitle, suggestedContent } = entry.data;
 		if (typeof traceId !== "string" || !traceId.trim()) continue;
 		if (entry.customType === "pi-core.memory-resolution.v1") items.delete(traceId);
 		if (
@@ -101,16 +103,25 @@ function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryPropos
 			!suggestedContent.trim()
 		)
 			continue;
+		const cleanGateTraceId =
+			typeof gateTraceId === "string" && gateTraceId.trim() ? gateTraceId.trim() : undefined;
 		items.set(traceId, {
 			sessionId: ctx.sessionManager.getSessionId(),
 			cwd: ctx.cwd,
 			traceId,
+			...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
 			worthMemory: true,
 			worthVault: false,
 			createdAt: Date.parse(entry.timestamp),
 			suggestedTitle,
 			suggestedContent,
-			resolve: () => pi.appendEntry("pi-core.memory-resolution.v1", { v: 1, traceId }),
+			resolve: (choice?: "project" | "global" | "discard") =>
+				pi.appendEntry("pi-core.memory-resolution.v1", {
+					v: 1,
+					traceId,
+					...(choice ? { choice } : {}),
+					...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
+				}),
 		});
 	}
 	return [...items.values()];

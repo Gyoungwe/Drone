@@ -94,9 +94,9 @@ export function stripCapabilityInstructions(text: string): {
 	return { text: stripped, explicitCapabilityRequest };
 }
 
-function isContinuationPhrase(text: string): boolean {
+export function isContinuationPhrase(text: string): boolean {
 	const compact = text.replaceAll(/[\s，,。.!！?？:：;；、]+/gu, "");
-	return /^(?:好(?:吧|的)?|行|可以|收到|ok|okay|(?:那|请|麻烦)?(?:你来|我们来)?(?:继续|接着)(?:吧|呢|完成|做|推进|闭环|补充|完善|一下)?|(?:都|全部|这些)?补上(?:吧|一下|完成)?|按(?:这个|上述|上面|前面|刚才的?)(?:方案)?(?:来)?(?:做|办|补|完成|执行)?|照(?:这个|上述|上面|前面)(?:做|办|补|完成)?|继续完成)$/iu.test(
+	return /^(?:好(?:吧|的)?|行|可以|收到|ok|okay|continue|proceed|goahead|(?:那|请|麻烦)?(?:你来|我们来)?(?:继续|接着)(?:吧|呢|完成|做|推进|闭环|补充|完善|一下|下一步)?|(?:都|全部|这些)?补上(?:吧|一下|完成)?|按(?:这个|上述|上面|前面|刚才的?)(?:方案)?(?:来)?(?:做|办|补|完成|执行)?|照(?:这个|上述|上面|前面)(?:做|办|补|完成)?|继续完成)$/iu.test(
 		compact,
 	);
 }

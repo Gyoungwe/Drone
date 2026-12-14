@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { basename } from "node:path";
+import { followRedirects, type HttpsDownloadFetcher, readBoundedBytes } from "../../https-download";
 import { NshHostError } from "../types";
 import {
 	isBlockedMcpHost,
@@ -122,37 +123,6 @@ async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promis
 	}
 }
 
-async function readBoundedResponse(res: Response, maxBytes: number): Promise<Buffer> {
-	const len = Number(res.headers.get("content-length") ?? "0");
-	if (Number.isFinite(len) && len > maxBytes) {
-		throw new NshHostError("RESPONSE_TOO_LARGE", `Remote response exceeds ${maxBytes} byte limit.`);
-	}
-	if (!res.body) {
-		const buf = Buffer.from(await res.arrayBuffer());
-		if (buf.byteLength > maxBytes)
-			throw new NshHostError("RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} bytes.`);
-		return buf;
-	}
-	const reader = res.body.getReader();
-	const chunks: Buffer[] = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > maxBytes) {
-				await reader.cancel().catch(() => undefined);
-				throw new NshHostError("RESPONSE_TOO_LARGE", `Remote response exceeds ${maxBytes} byte limit.`);
-			}
-			chunks.push(Buffer.from(value));
-		}
-	} finally {
-		reader.releaseLock();
-	}
-	return Buffer.concat(chunks, total);
-}
-
 export async function fetchSafeHttpsBuffer(
 	rawUrl: string,
 	options: SafeFetchOptions = {},
@@ -160,48 +130,67 @@ export async function fetchSafeHttpsBuffer(
 	const maxBytes = options.maxBytes ?? MAX_REMOTE_API_BYTES;
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const ghToken = readSafeGithubToken();
-	let current = assertSafeHttpsUrl(rawUrl);
-	const initialOrigin = current.origin;
+	const start = assertSafeHttpsUrl(rawUrl);
 	const allowedHosts = options.allowedHosts?.map((h) => h.toLowerCase());
-	for (let hop = 0; hop <= 5; hop += 1) {
-		if (allowedHosts && !allowedHosts.includes(current.hostname.toLowerCase()))
-			throw new NshHostError("SSRF_BLOCKED", `Host not in allowlist: ${current.hostname}`);
-		await assertSafeDns(current.hostname, options.lookupImpl);
-		const headers: Record<string, string> = { "User-Agent": "Drone-NSH" };
-		if (options.accept) headers.Accept = options.accept;
-		const allowAuth = hop === 0 && ghToken && !headers.Authorization && current.origin === GITHUB_API_ORIGIN;
-		if (allowAuth && current.origin === initialOrigin) headers.Authorization = `Bearer ${ghToken}`;
-		const ctrl = new AbortController();
-		const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? 15_000);
+	const baseHeaders: Record<string, string> = { "User-Agent": "Drone-NSH" };
+	if (options.accept) baseHeaders.Accept = options.accept;
+	if (ghToken && start.origin === GITHUB_API_ORIGIN) baseHeaders.Authorization = `Bearer ${ghToken}`;
+
+	const safeFetcher: HttpsDownloadFetcher = async (url, init) => {
 		try {
-			let res: Response;
-			try {
-				res = await fetchImpl(current.href, { headers, redirect: "manual", signal: ctrl.signal });
-			} catch (err) {
-				const msg = sanitizeSecretText(err instanceof Error ? err.message : String(err), "Fetch failed", [
-					ghToken,
-				]);
-				throw new NshHostError("NETWORK_ERROR", msg);
-			}
-			if (res.status >= 300 && res.status < 400) {
-				const loc = res.headers.get("location");
-				if (!loc || hop === 5) throw new NshHostError("NETWORK_ERROR", "Too many redirects");
+			return await fetchImpl(url, init);
+		} catch (err) {
+			const msg = sanitizeSecretText(err instanceof Error ? err.message : String(err), "Fetch failed", [
+				ghToken,
+			]);
+			throw new NshHostError("NETWORK_ERROR", msg);
+		}
+	};
+
+	const ctrl = new AbortController();
+	const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? 15_000);
+	try {
+		const { response, url } = await followRedirects(start, {
+			fetcher: safeFetcher,
+			headers: baseHeaders,
+			signal: ctrl.signal,
+			maxRedirects: 5,
+			beforeHop: async (currentUrl) => {
+				if (allowedHosts && !allowedHosts.includes(currentUrl.hostname.toLowerCase())) {
+					throw new NshHostError("SSRF_BLOCKED", `Host not in allowlist: ${currentUrl.hostname}`);
+				}
+				await assertSafeDns(currentUrl.hostname, options.lookupImpl);
+			},
+			resolveHeaders: (_url, hop, hopHeaders) => {
+				if (hop === 0) return hopHeaders;
+				const { Authorization: _drop, ...rest } = hopHeaders;
+				return rest;
+			},
+			validateRedirect: (loc, currentUrl) => {
 				let nextHref: string;
 				try {
-					nextHref = new URL(loc, current).href;
+					nextHref = new URL(loc, currentUrl).href;
 				} catch {
 					throw new NshHostError("INVALID_URL", "Malformed redirect URL");
 				}
-				current = assertSafeHttpsUrl(nextHref);
-				continue;
-			}
-			if (!res.ok) throw new NshHostError("HTTP_ERROR", `HTTP ${res.status} from ${current.hostname}`);
-			return { buffer: await readBoundedResponse(res, maxBytes), url: current.href };
-		} finally {
-			clearTimeout(timer);
+				return assertSafeHttpsUrl(nextHref);
+			},
+			missingLocationError: () => new NshHostError("NETWORK_ERROR", "Too many redirects"),
+			tooManyRedirectsError: () => new NshHostError("NETWORK_ERROR", "Too many redirects"),
+		});
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new NshHostError("HTTP_ERROR", `HTTP ${response.status ?? 0} from ${url.hostname}`);
 		}
+		const buffer = await readBoundedBytes(
+			response,
+			maxBytes,
+			() => new NshHostError("RESPONSE_TOO_LARGE", `Remote response exceeds ${maxBytes} byte limit.`),
+		);
+		return { buffer, url: url.href };
+	} finally {
+		clearTimeout(timer);
 	}
-	throw new NshHostError("NETWORK_ERROR", "Too many redirects");
 }
 
 interface GitHubSpec {

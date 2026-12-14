@@ -23,6 +23,7 @@ export interface SessionEventServiceDeps {
 	sessionTools: Map<string, ToolManifest>;
 	hasSession: (sessionId: string) => boolean;
 	abort: (sessionId: string) => Promise<void>;
+	onAgentEnd?: (sessionId: string) => void;
 	log: {
 		info: (message: string, ...args: unknown[]) => void;
 		error: (message: string, ...args: unknown[]) => void;
@@ -128,6 +129,9 @@ export class SessionEventService {
 					error,
 				}),
 		}).run(event, sessionId);
+		if (event.type === "agent_end" || event.type === "agent_settled") {
+			this.deps.onAgentEnd?.(sessionId);
+		}
 	}
 
 	onEvent(handler: EventHandler): () => void {

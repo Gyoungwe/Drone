@@ -20,6 +20,10 @@ export interface CapabilityEntry {
 	declaredDomain?: string;
 	/** Skill frontmatter `metadata.pin: true`: listed at level 0 in every turn, like a resident skill. */
 	pinned?: boolean;
+	/** MCP server exposure mode (`deferred`, `codemode`, or `direct`). */
+	exposure?: "deferred" | "codemode" | "direct";
+	/** MCP runtime readiness: static mcp.json is `configured`, runtime-registered tools are `registered`. */
+	readiness?: "configured" | "registered";
 	/** Tool names behind an MCP server or connector entry, and the tool itself for tool entries. */
 	tools: string[];
 	fingerprint: string;
@@ -42,6 +46,11 @@ const FRONTMATTER_PREFIX_BYTES = 4096;
 
 export { fingerprintOf };
 
+/** Normalizes hyphen/underscore MCP server aliases (e.g. `string-mcp` === `string_mcp`). */
+export function canonicalMcpServerName(name: string): string {
+	return name.trim().toLowerCase().replaceAll(/[-_]+/gu, "_");
+}
+
 function entry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): CapabilityEntry {
 	const fingerprint = fingerprintOf([
 		fields.kind,
@@ -50,6 +59,8 @@ function entry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): Capability
 		fields.path ?? "",
 		fields.declaredDomain ?? "",
 		fields.pinned ? "pin" : "",
+		...(fields.exposure ? [fields.exposure] : []),
+		...(fields.readiness ? [fields.readiness] : []),
 		...fields.tools,
 	]);
 	return { ...fields, key: `${fields.kind}:${fields.name}`, fingerprint };
@@ -97,22 +108,31 @@ export function skillEntries(skills: readonly Skill[]): CapabilityEntry[] {
 function mcpServerEntries(tools: readonly ToolInfo[]): CapabilityEntry[] {
 	const servers = new Map<
 		string,
-		{ description: string; tools: string[]; origin: string; scope: EntryScope }
+		{ name: string; description: string; tools: string[]; origin: string; scope: EntryScope }
 	>();
 	for (const tool of tools) {
+		if (tool.exposure === "hidden") continue;
 		const server = tool.name.match(MCP_TOOL)?.[1];
 		if (!server) continue;
-		const current = servers.get(server) ?? {
+		const canon = canonicalMcpServerName(server);
+		const current = servers.get(canon) ?? {
+			name: server,
 			description: tool.namespace?.description ?? "",
 			tools: [],
 			origin: tool.sourceInfo.source,
 			scope: tool.sourceInfo.scope,
 		};
-		current.tools.push(tool.name);
-		servers.set(server, current);
+		if (!current.description && tool.namespace?.description) current.description = tool.namespace.description;
+		if (!current.tools.includes(tool.name)) current.tools.push(tool.name);
+		servers.set(canon, current);
 	}
-	return [...servers].map(([name, server]) =>
-		entry({ kind: "mcp", name, ...server, description: server.description || `MCP server ${name}` }),
+	return [...servers.values()].map((server) =>
+		entry({
+			kind: "mcp",
+			...server,
+			readiness: "registered",
+			description: server.description || `MCP server ${server.name}`,
+		}),
 	);
 }
 

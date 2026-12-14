@@ -9,6 +9,7 @@ import {
 	type ExecFileLike,
 	findExecutable,
 } from "../../session-engine/antigravity-exec";
+import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { privateState } from "../state";
 import { type IntegrationToggleEntry, type NshHostContext, NshHostError } from "../types";
@@ -306,6 +307,7 @@ export async function addMcpServerStructured(
 			: {};
 	servers[name] = entryConfig;
 	await writeMcpJson(agentDir, { ...doc, mcpServers: servers });
+	ensureBuiltinMcpEnabled(agentDir);
 	const created = api.list().find((s) => s.name === name);
 	if (!created) throw new NshHostError("WRITE_FAILED", "MCP server verification failed");
 	return formatMcpEntry(created);
@@ -375,6 +377,7 @@ export async function updateMcpServerStructured(
 
 	servers[name] = next;
 	await writeMcpJson(agentDir, { ...doc, mcpServers: servers });
+	if (next.enabled !== false) ensureBuiltinMcpEnabled(agentDir);
 	const updated = api.list().find((s) => s.name === name);
 	if (!updated) throw new NshHostError("WRITE_FAILED", "MCP server update verification failed");
 	return formatMcpEntry(updated);

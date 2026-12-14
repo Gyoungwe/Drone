@@ -7,9 +7,10 @@ export interface AtomicWriteSyncOptions {
 	mode?: number;
 	mkdir?: boolean;
 	dirMode?: number;
+	beforeCommit?: () => void;
 }
 
-export interface AtomicWriteOptions extends AtomicWriteSyncOptions {
+export interface AtomicWriteOptions extends Omit<AtomicWriteSyncOptions, "beforeCommit"> {
 	beforeCommit?: () => Promise<void>;
 }
 
@@ -91,6 +92,7 @@ export function atomicWriteFileSync(
 	try {
 		writeFileSync(tmp, data, writeOpts(data, options.mode));
 		if (options.mode !== undefined) chmodSync(tmp, options.mode);
+		options.beforeCommit?.();
 		renameSyncWithWinRetry(tmp, targetPath);
 	} catch (err) {
 		try {

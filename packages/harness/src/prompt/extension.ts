@@ -1,13 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-	boundedText,
-	contentText,
-	customRecords,
-	type HarnessCustomRecord,
-	latestUserObjective,
-	record,
-} from "./branch.ts";
+import { boundedText, customRecords } from "./branch.ts";
+import { checkpointFromBranch } from "./checkpoint-builder.ts";
 import {
 	ANSWER_MODE_CUSTOM_TYPE,
 	ANSWER_MODES,
@@ -17,14 +11,15 @@ import {
 	HARNESS_CHECKPOINT_CUSTOM_TYPE,
 	HARNESS_CHECKPOINT_ENTRY,
 	HARNESS_CONTRACT_ENTRY,
-	type HarnessCheckpoint,
 	type HarnessContractFingerprint,
-	type HarnessSourceRef,
 	renderHarnessCheckpoint,
 	renderHarnessPromptLayer,
 	resolveAnswerMode,
 	resolveHarnessModelFamily,
 } from "./contract.ts";
+import { resolveBranchObjective } from "./goal-carry.ts";
+
+export { checkpointFromBranch } from "./checkpoint-builder.ts";
 
 const ANSWER_MODE_LABEL: Record<AnswerMode, string> = {
 	auto: "自动判断 / auto",
@@ -39,65 +34,6 @@ export interface PromptExtensionOptions {
 	familyPrompt?: boolean;
 }
 
-function sourceRef(message: HarnessCustomRecord, kind: HarnessSourceRef["kind"]): HarnessSourceRef {
-	return {
-		kind,
-		id: boundedText(message.id, 120),
-		label: message.customType,
-		timestamp: boundedText(message.timestamp, 80),
-	};
-}
-
-/** Existing durable records are facts; this projection is navigation, never evidence. */
-export function checkpointFromBranch(
-	objective: string,
-	epoch: number,
-	branch: readonly unknown[],
-): HarnessCheckpoint {
-	const messages = customRecords(branch);
-	const findings: string[] = [];
-	const sources: HarnessSourceRef[] = [];
-	for (const [customType, kind] of [
-		["drone-task-status", "task"],
-		["todo-reminder", "todo"],
-		["drone-subagent-result", "subagent"],
-	] as const) {
-		const message = [...messages].reverse().find(
-			(item) =>
-				item.customType === customType ||
-				// Keep reading historical `plugin-notice:<plugin>` task notices (matched in shared/task-status.ts).
-				(kind === "task" && String(item.customType).startsWith("plugin-notice:")),
-		);
-		if (!message) continue;
-		const content = contentText(message.content);
-		if (content) findings.push(`${customType}: ${content}`);
-		sources.push(sourceRef(message, kind));
-	}
-	for (const value of [...branch].reverse()) {
-		const entry = record(value);
-		if (entry?.type === "compaction" || entry?.type === "branch_summary") {
-			sources.push({
-				kind: "compaction",
-				id: boundedText(entry.id, 120),
-				label: String(entry.type),
-				timestamp: boundedText(entry.timestamp, 80),
-			});
-			break;
-		}
-	}
-	return {
-		version: 1,
-		epoch: Math.max(0, Math.floor(epoch)),
-		objective: boundedText(objective) ?? latestUserObjective(branch) ?? "Continue the current user request.",
-		deliverables: [],
-		findings: findings.slice(0, 8),
-		workState: "in_progress",
-		nextMove: "Continue the current request and verify the next observable result.",
-		relevantFiles: [],
-		sources,
-	};
-}
-
 type CachedCheckpointMessage = {
 	role: "custom";
 	customType: string;
@@ -109,6 +45,8 @@ type CachedCheckpointMessage = {
 
 interface PromptState {
 	objective: string;
+	objectiveSourceId?: string;
+	objectiveInherited: boolean;
 	epoch: number;
 	needsCheckpoint: boolean;
 	lastCheckpoint: string;
@@ -123,7 +61,10 @@ function resetPromptState(state: PromptState, ctx: ExtensionContext): void {
 	state.shutDown = false;
 	state.activeSessionId = ctx.sessionManager.getSessionId();
 	const branch = ctx.sessionManager.getBranch();
-	state.objective = latestUserObjective(branch) ?? "";
+	const resolved = resolveBranchObjective(branch);
+	state.objective = resolved.objective;
+	state.objectiveSourceId = resolved.sourceEntryId;
+	state.objectiveInherited = resolved.inherited;
 	state.epoch = branch.filter((entry) => entry.type === "compaction").length;
 	state.needsCheckpoint = true;
 	state.lastCheckpoint = "";
@@ -207,10 +148,24 @@ function handlePromptBeforeAgentStart(
 	ctx: ExtensionContext,
 ) {
 	const userPrompt = event.messageType === "user" ? event.prompt : undefined;
-	const prompt = boundedText(userPrompt);
-	if (prompt && prompt !== state.objective) {
-		state.objective = prompt;
-		state.needsCheckpoint = true;
+	if (userPrompt !== undefined) {
+		const branch = ctx.sessionManager.getBranch();
+		const resolved = resolveBranchObjective(branch, userPrompt);
+		if (resolved.cleared) {
+			state.objective = "";
+			state.objectiveSourceId = undefined;
+			state.objectiveInherited = false;
+			state.needsCheckpoint = true;
+		} else if (resolved.inherited && state.objective) {
+			state.objectiveSourceId = state.objectiveSourceId ?? resolved.sourceEntryId;
+			state.objectiveInherited = true;
+			state.needsCheckpoint = true;
+		} else if (resolved.objective && resolved.objective !== state.objective) {
+			state.objective = resolved.objective;
+			state.objectiveSourceId = resolved.sourceEntryId;
+			state.objectiveInherited = resolved.inherited;
+			state.needsCheckpoint = true;
+		}
 	}
 	const skills = options.getSkills?.(ctx) ?? [];
 	const family =
@@ -239,8 +194,19 @@ function handlePromptContext(
 	ctx: ExtensionContext,
 ) {
 	const branch = ctx.sessionManager.getBranch();
-	const checkpoint = checkpointFromBranch(state.objective, state.epoch, branch);
-	if (state.epoch <= 0 && checkpoint.findings.length === 0) {
+	const activeTools = pi.getActiveTools?.();
+	const checkpoint = checkpointFromBranch(
+		state.objective,
+		state.epoch,
+		branch,
+		activeTools,
+		state.objectiveSourceId,
+	);
+	const hasWork =
+		checkpoint.findings.length > 0 ||
+		(checkpoint.pendingItems?.length ?? 0) > 0 ||
+		(state.objectiveInherited && Boolean(state.objective));
+	if (state.epoch <= 0 && !hasWork) {
 		state.cachedMessage = undefined;
 		state.needsCheckpoint = false;
 		return undefined;
@@ -278,6 +244,7 @@ function handlePromptContext(
 export function registerPromptExtension(pi: ExtensionAPI, options: PromptExtensionOptions = {}): void {
 	const state: PromptState = {
 		objective: "",
+		objectiveInherited: false,
 		epoch: 0,
 		needsCheckpoint: true,
 		lastCheckpoint: "",

@@ -1,8 +1,9 @@
 import type { BeforeAgentStartEventResult } from "@earendil-works/pi-coding-agent";
 import { botDispatchSuggestion, explicitReviewDispatchSuggestion } from "./bot-dispatch.ts";
+import type { IndexedEntry } from "./classify.ts";
 import { domainsOf } from "./load-tool.ts";
 import { RECALL_MESSAGE_TYPE, type runPreTurnRecall } from "./recall-hooks.ts";
-import { hintText } from "./render.ts";
+import { hintText, mcpHintLine } from "./render.ts";
 
 export const HINT_MESSAGE = "drone-route-hint";
 
@@ -79,30 +80,35 @@ export function buildPreTurnMessage(
 	provider?: string,
 	prompt?: string,
 	canDelegate = false,
+	entries: readonly IndexedEntry[] = [],
+	planGuidance?: string,
 ): BeforeAgentStartEventResult | undefined {
 	const explicitReview = prompt ? explicitReviewDispatchSuggestion(prompt, canDelegate) : undefined;
-	if (!turn.hint && !recall?.contextBlock && !explicitReview) return undefined;
+	if (!turn.hint && !recall?.contextBlock && !explicitReview && !planGuidance) return undefined;
 	const parts: string[] = [];
 	if (turn.hint) {
 		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded, provider);
+		const mcpLine = mcpHintLine(entries, turn.hint.domains, provider);
 		const confidence =
 			typeof turn.hint.details.confidence === "number" ? turn.hint.details.confidence : undefined;
 		const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence, { prompt, canDelegate });
-		parts.push(botSuggestion ? `${baseContent}\n${botSuggestion}` : baseContent);
+		parts.push([baseContent, mcpLine, botSuggestion].filter(Boolean).join("\n"));
 	} else if (explicitReview) {
 		parts.push(explicitReview);
 	}
+	if (planGuidance) parts.push(planGuidance);
 	if (recall?.contextBlock) parts.push(recall.contextBlock);
 	const details = turn.hint
 		? { ...turn.hint.details, ...(recall?.projectTags ? { projectTags: recall.projectTags } : {}) }
 		: {
 				v: 1,
+				...(planGuidance ? { domains: ["research-planning"], source: "plan-command" } : {}),
 				projectTags: recall?.projectTags ?? "",
 				recallCount: recall?.trace.injectedCandidates.length ?? 0,
 			};
 	return {
 		message: {
-			customType: turn.hint ? HINT_MESSAGE : RECALL_MESSAGE_TYPE,
+			customType: turn.hint || planGuidance ? HINT_MESSAGE : RECALL_MESSAGE_TYPE,
 			content: parts.join("\n\n"),
 			display: false,
 			details,

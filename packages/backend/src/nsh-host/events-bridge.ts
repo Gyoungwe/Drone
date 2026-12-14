@@ -4,17 +4,27 @@ import type {
 	ComputeJob as SharedComputeJob,
 	PermissionRequest as SharedPermissionRequest,
 } from "@drone/shared";
-import { routeHintDisplay } from "@drone/shared";
+import { extractTodos, newPromptIds, routeHintDisplay, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import {
 	capabilityStep,
 	childSnapshot,
-	modelError,
+	modelErrorStep,
 	panelSnapshot,
 	recallSteps,
 	routing,
 	toolStep,
 } from "./conversation-trace";
+import {
+	clearThinkingTraceState,
+	createThinkingTraceState,
+	finalizeDanglingThinking,
+	formatReasoningFallbackDetail,
+	messageHasThinkingBlock,
+	readReasoningTokens,
+	type ThinkingTraceState,
+	updateThinkingStep,
+} from "./trace-detail";
 import type {
 	AskRequest,
 	ComputeJob,
@@ -96,8 +106,31 @@ type TraceEvent = DroneEvent & {
 	steps?: ProcessTraceStep[];
 	handoff?: SubagentHandoffSnapshot;
 };
-function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: string): TraceEvent | null {
-	const trace = (steps: ProcessTraceStep[], handoff?: SubagentHandoffSnapshot): TraceEvent => ({
+
+interface SessionTraceState {
+	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
+	readonly thinking: ThinkingTraceState;
+}
+
+function createSessionTraceState(): SessionTraceState {
+	return {
+		toolArgsBySession: new Map(),
+		thinking: createThinkingTraceState(),
+	};
+}
+
+function clearSessionTraceState(state: SessionTraceState, sessionId: string): void {
+	state.toolArgsBySession.delete(sessionId);
+	clearThinkingTraceState(state.thinking, sessionId);
+}
+
+function makeTraceEvent(
+	sessionId: string,
+	messageId: string,
+	steps: ProcessTraceStep[],
+	handoff?: SubagentHandoffSnapshot,
+): TraceEvent {
+	return {
 		type: "tool_stage",
 		sessionId,
 		messageId,
@@ -107,7 +140,82 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		phase:
 			steps[0]?.status ??
 			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
-	});
+	};
+}
+
+function mapThinkingUpdate(
+	sessionId: string,
+	messageId: string,
+	blockId: number,
+	delta: Extract<SessionEvent, { type: "message_update" }>["assistantMessageEvent"],
+	state: SessionTraceState,
+): ProcessTraceStep | null {
+	if (delta.type !== "thinking_start" && delta.type !== "thinking_delta" && delta.type !== "thinking_end") {
+		return null;
+	}
+	const stepId = `think-${messageId}-${delta.contentIndex}-${blockId}`;
+	return updateThinkingStep(state.thinking, sessionId, stepId, delta);
+}
+
+function mapMessageEnd(
+	sessionId: string,
+	messageId: string,
+	blockId: number,
+	message: Extract<SessionEvent, { type: "message_end" }>["message"],
+	state: SessionTraceState,
+): ProcessTraceStep | null {
+	const hint = routeHintDisplay(message);
+	if (hint) return routing(hint.route);
+	if (message.role === "assistant" && message.stopReason === "error")
+		return modelErrorStep(message.errorMessage);
+	if (
+		message.role === "assistant" &&
+		!state.thinking.hasBlock.has(sessionId) &&
+		!messageHasThinkingBlock(message)
+	) {
+		const reasoning = readReasoningTokens(message);
+		if (reasoning > 0)
+			return {
+				id: `think-usage-${messageId}-${blockId}`,
+				kind: "thinking",
+				label: "深度思考",
+				status: "done",
+				detail: formatReasoningFallbackDetail(reasoning),
+			};
+	}
+	return null;
+}
+
+function mapToolExecution(
+	sessionId: string,
+	event: Extract<SessionEvent, { type: "tool_execution_start" | "tool_execution_end" }>,
+	state: SessionTraceState,
+): ProcessTraceStep {
+	if (event.type === "tool_execution_start") {
+		let argsMap = state.toolArgsBySession.get(sessionId);
+		if (!argsMap) {
+			argsMap = new Map();
+			state.toolArgsBySession.set(sessionId, argsMap);
+		}
+		argsMap.set(event.toolCallId, event.args);
+		return toolStep(event.toolCallId, event.toolName, "running", undefined, event.args);
+	}
+	const argsMap = state.toolArgsBySession.get(sessionId);
+	const cachedArgs = argsMap?.get(event.toolCallId);
+	argsMap?.delete(event.toolCallId);
+	const details = (event.result as { details?: unknown })?.details;
+	return toolStep(event.toolCallId, event.toolName, event.isError ? "error" : "done", details, cachedArgs);
+}
+
+function mapSessionEvent(
+	sessionId: string,
+	event: SessionEvent,
+	messageId: string,
+	blockId: number,
+	state: SessionTraceState,
+): TraceEvent | null {
+	const trace = (steps: ProcessTraceStep[], handoff?: SubagentHandoffSnapshot): TraceEvent =>
+		makeTraceEvent(sessionId, messageId, steps, handoff);
 	if (event.type === "entry_appended") {
 		const step = capabilityStep(event.entry);
 		return step ? trace([step]) : null;
@@ -137,33 +245,19 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		return child ? trace([], child) : null;
 	}
 	if (event.type === "message_end") {
-		const hint = routeHintDisplay(event.message);
-		if (hint) return trace([routing(hint.route)]);
-		if (event.message.role === "assistant" && event.message.stopReason === "error")
-			return trace([modelError]);
+		const step = mapMessageEnd(sessionId, messageId, blockId, event.message, state);
+		return step ? trace([step]) : null;
 	}
 	if (event.type === "message_update") {
-		const delta = event.assistantMessageEvent;
-		if (delta.type === "thinking_start" || delta.type === "thinking_end")
-			return trace([
-				{
-					id: `think-${messageId}-${delta.contentIndex}`,
-					kind: "thinking",
-					label: "思考",
-					status: delta.type === "thinking_start" ? "running" : "done",
-				},
-			]);
+		const thinkingStep = mapThinkingUpdate(sessionId, messageId, blockId, event.assistantMessageEvent, state);
+		if (thinkingStep) return trace([thinkingStep]);
+		if (event.assistantMessageEvent.type === "text_delta")
+			return { type: "stream_delta", sessionId, messageId, delta: event.assistantMessageEvent.delta };
 	}
-	if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta")
-		return { type: "stream_delta", sessionId, messageId, delta: event.assistantMessageEvent.delta };
 	if (event.type === "agent_end")
 		return { type: "stream_delta", sessionId, messageId, delta: "", done: true };
-	if (event.type === "tool_execution_start")
-		return trace([toolStep(event.toolCallId, event.toolName, "running")]);
-	if (event.type === "tool_execution_end") {
-		const details = (event.result as { details?: unknown })?.details;
-		return trace([toolStep(event.toolCallId, event.toolName, event.isError ? "error" : "done", details)]);
-	}
+	if (event.type === "tool_execution_start" || event.type === "tool_execution_end")
+		return trace([mapToolExecution(sessionId, event, state)]);
 	return null;
 }
 
@@ -174,24 +268,46 @@ function subscribeSessionEvents(
 	unsubs: Array<() => void>,
 ) {
 	const blocks = new Map<string, number>();
+	const state = createSessionTraceState();
 
 	if (backend.sessions?.onEvent) {
 		unsubs.push(
 			backend.sessions.onEvent((sessionId, event) => {
-				if (event.type === "message_start" && event.message.role === "assistant")
+				if (
+					(event.type === "agent_start" ||
+						(event.type === "message_start" && event.message.role === "assistant")) &&
+					!messageIds.has(sessionId)
+				) {
+					messageIds.set(sessionId, newPromptIds().assistantMessageId);
+				}
+				if (event.type === "message_start" && event.message.role === "assistant") {
 					blocks.set(sessionId, event.message.timestamp);
+					state.thinking.hasBlock.delete(sessionId);
+				}
 				const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
-				const mapped = mapSessionEvent(sessionId, event, id);
-				if (mapped?.type === "tool_stage" && mapped.steps)
-					mapped.steps = mapped.steps.map((step) =>
-						step.kind === "thinking" ? { ...step, id: `${step.id}-${blocks.get(sessionId) ?? 0}` } : step,
-					);
-				if (event.type === "agent_end") blocks.delete(sessionId);
+				const blockId = blocks.get(sessionId) ?? 0;
+				const shouldFinalizeThinking =
+					event.type === "tool_execution_start" ||
+					event.type === "agent_end" ||
+					(event.type === "message_end" && event.message.role === "assistant");
+				if (shouldFinalizeThinking) {
+					const finalized = finalizeDanglingThinking(state.thinking, sessionId);
+					if (finalized.length > 0) emit(makeTraceEvent(sessionId, id, finalized));
+				}
+				const mapped = mapSessionEvent(sessionId, event, id, blockId, state);
+				if (event.type === "agent_end") {
+					blocks.delete(sessionId);
+					clearSessionTraceState(state, sessionId);
+				}
 				if (mapped?.type === "stream_delta") {
 					mapped.messageId = messageIds.get(sessionId) ?? mapped.messageId;
 					if (mapped.done) messageIds.delete(sessionId);
 				}
 				if (mapped) emit(mapped);
+				if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
+					const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
+					if (todos !== null) emit({ type: "stream_delta", sessionId, messageId: id, delta: "", todos });
+				}
 			}),
 		);
 	}

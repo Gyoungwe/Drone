@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stripBom } from "@gyoungwe/drone-contracts";
 
 /**
  * Bounded HTTP(S) download & redirect primitives shared across skill-url, MCP manifest,
@@ -33,6 +34,12 @@ export interface FollowRedirectsOptions {
 	readonly signal: AbortSignal;
 	readonly maxRedirects?: number;
 	readonly method?: string;
+	readonly beforeHop?: (url: URL, hop: number) => Promise<void> | void;
+	readonly resolveHeaders?: (
+		url: URL,
+		hop: number,
+		baseHeaders: Record<string, string>,
+	) => Record<string, string>;
 	readonly validateRedirect?: (location: string, currentUrl: URL) => URL;
 	readonly missingLocationError?: () => Error;
 	readonly tooManyRedirectsError?: () => Error;
@@ -43,12 +50,7 @@ const MAX_REDIRECTS = 5;
 const MAX_URL_LENGTH = 4096;
 const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization", "x-api-key"]);
 
-function headersForHop(
-	headers: Record<string, string>,
-	origin: string,
-	startOrigin: string,
-): Record<string, string> {
-	if (origin === startOrigin) return headers;
+function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
 	return Object.fromEntries(
 		Object.entries(headers).filter(([key]) => !SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())),
 	);
@@ -71,12 +73,18 @@ export async function followRedirects(
 	const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
 	const validate = options.validateRedirect ?? ((loc: string, base: URL) => parseHttpsUrl(loc, base));
 	let url = start;
+	let crossedOrigin = false;
 	for (let hop = 0; ; hop++) {
 		options.signal.throwIfAborted();
+		if (options.beforeHop) await options.beforeHop(url, hop);
+		const hopBaseHeaders = crossedOrigin ? stripSensitiveRedirectHeaders(options.headers) : options.headers;
+		const headers = options.resolveHeaders
+			? options.resolveHeaders(url, hop, hopBaseHeaders)
+			: hopBaseHeaders;
 		const response = await fetcher(url.href, {
 			...(options.method ? { method: options.method } : {}),
 			signal: options.signal,
-			headers: headersForHop(options.headers, url.origin, start.origin),
+			headers,
 			redirect: "manual",
 		});
 		if (!REDIRECT_STATUSES.has(response.status ?? 0)) return { response, url };
@@ -88,7 +96,9 @@ export async function followRedirects(
 		if (hop === maxRedirects) {
 			throw options.tooManyRedirectsError?.() ?? new Error("Download redirect is invalid");
 		}
-		url = validate(location, url);
+		const nextUrl = validate(location, url);
+		if (nextUrl.origin !== url.origin) crossedOrigin = true;
+		url = nextUrl;
 	}
 }
 
@@ -164,7 +174,7 @@ export async function downloadHttps(value: string, options: HttpsDownloadOptions
 
 /** Decode downloaded bytes as strict UTF-8 text (manifests and SKILL.md are text, never binary). */
 export function decodeUtf8Text(bytes: Buffer): string {
-	const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/u, "");
+	const text = stripBom(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 	if (text.includes("\0")) throw new Error("Downloaded file is not text");
 	return text;
 }

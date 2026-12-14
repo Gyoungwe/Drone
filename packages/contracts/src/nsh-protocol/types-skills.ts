@@ -1,11 +1,19 @@
-import type { SkillCatalogEntry } from "./types";
+import type { SkillCatalogEntry } from "./host-types.ts";
 
 export type SkillCatalogSourceId =
 	| "k-dense-scientific"
+	| "tooluniverse-skills"
+	| "deepmind-science-skills"
+	| "anthropic-knowledge-work"
+	| "posit-skills"
+	| "ai-research-skills"
+	| "huggingface-skills"
+	| "clawbio-skills"
 	| "anthropic-life-sciences"
 	| "anthropic-skills"
 	| "openai-skills"
 	| "pi-packages"
+	| "skills-sh"
 	| "custom";
 
 export interface SkillCatalogSourceInfo {
@@ -14,7 +22,7 @@ export interface SkillCatalogSourceInfo {
 	readonly repo: string;
 	readonly description: string;
 	readonly license: string;
-	readonly kind: "agentskills" | "claude-marketplace" | "pi-packages";
+	readonly kind: "agentskills" | "claude-marketplace" | "pi-packages" | "skills-sh";
 	readonly homepage: string;
 }
 
@@ -35,6 +43,8 @@ export interface RemoteSkillCatalogItem {
 	readonly installedScope?: "global" | "project" | null;
 	readonly homepageUrl: string;
 	readonly installSpec: string;
+	readonly installs?: number;
+	readonly auditSummary?: string | null;
 }
 
 export interface SkillCatalogBrowseParams {
@@ -114,10 +124,15 @@ export interface DroneSourceLockFileEntry {
 
 export interface DroneSourceLockV1 {
 	version: 1;
+	schemaVersion: 1;
+	sourceId?: string;
 	sourceRepo?: string;
 	sourceUrl: string;
 	ref?: string;
+	subdirPath?: string;
 	commitSha?: string;
+	slug: string;
+	installedAt: string;
 	importedAt: string;
 	scannedAt: string;
 	hasScripts: boolean;

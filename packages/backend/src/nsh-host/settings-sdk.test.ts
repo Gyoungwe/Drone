@@ -37,8 +37,16 @@ afterAll(async () => {
 	await rm(home, { recursive: true, force: true });
 });
 
+const PNG_B64 =
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 it("imports PDF metadata once by content and rejects aliases and private files", async () => {
-	const { invoke } = createNshRouter({ ...ctx, backend: {} });
+	const callHost = async (_: string, args: unknown[]) => {
+		const { outputDir, pages } = args[0] as { outputDir: string; pages: number[] };
+		const out = join(outputDir, `page-${pages[0]}.png`);
+		await writeFile(out, Buffer.from(PNG_B64, "base64"));
+		return { totalPages: 1, pages: [{ page: pages[0], path: out }] };
+	};
+	const { invoke } = createNshRouter({ ...ctx, callHost, backend: {} });
 	const folder = await mkdtemp(join(home, "Downloads-"));
 	const file = join(folder, "A paper.PDF");
 	await writeFile(file, pdf());
@@ -47,10 +55,9 @@ it("imports PDF metadata once by content and rejects aliases and private files",
 	const rows = await invoke("literature.importPaths", [{ paths: [folder, file], category: "sample" }]);
 	const [record] = rows as { id: string }[];
 	if (!record) throw Error("Missing imported PDF");
-	const { id } = record;
-	const page = await invoke("literature.previewUrl", [id, 1]);
-	expect(page).toMatchObject({ pages: 1, html: expect.stringContaining("data:image/jpeg;base64,") });
-	await expect(invoke("literature.previewUrl", [id, 2])).rejects.toThrow();
+	const page = await invoke("literature.previewUrl", [record.id, 1]);
+	expect(page).toMatchObject({ pages: 1, html: expect.stringMatching(/data:image\/(?:png|jpeg);base64,/) });
+	await expect(invoke("literature.previewUrl", [record.id, 2])).rejects.toThrow();
 	expect(rows).toMatchObject([
 		{
 			title: "Sample Research Article",
@@ -62,8 +69,8 @@ it("imports PDF metadata once by content and rejects aliases and private files",
 	await invoke("literature.importPaths", [{ paths: [file] }]);
 	expect(await invoke("literature.list", [])).toHaveLength(1);
 	expect(page).toMatchObject({ html: expect.stringContaining("default-src 'none'") });
-	for (const path of [file, join(folder, "copy.pdf")]) await writeFile(path, pdf() + "\n%changed");
-	await expect(invoke("literature.previewUrl", [id, 1])).rejects.toThrow();
+	for (const path of [file, join(folder, "copy.pdf")]) await writeFile(path, `${pdf()}\n%changed`);
+	await expect(invoke("literature.previewUrl", [record.id, 1])).rejects.toThrow();
 	for (const path of ["x.pdf", agentDir, join(folder, "alias.pdf")])
 		await expect(invoke("literature.importPaths", [{ paths: [path] }])).rejects.toThrow();
 });
@@ -378,18 +385,15 @@ it("does not approve an unreviewed bot while setting its model", async () => {
 		await backend.sessions.init();
 		const dir = join(agentDir, "agents");
 		await mkdir(dir, { recursive: true });
-		await writeFile(
-			join(dir, "pending.md"),
-			"---\nid: pending\nname: pending\ndescription: Pending\ntools: []\n---\nTest",
-		);
+		const md = "---\nid: pending\nname: pending\ndescription: Pending\ntools: []\n---\nTest";
+		await writeFile(join(dir, "pending.md"), md);
 		const { invoke } = createNshRouter({ ...ctx, backend });
 		expect((await backend.bots.get({ id: "pending" }))?.approval).toBe("pending");
 		await invoke("settings.toggleModelEnabled", ["fixture/a", true]);
 		await invoke("ops.setBotModel", ["pending", "fixture/a"]);
 		expect((await backend.bots.get({ id: "pending" }))?.approval).toBe("pending");
-		expect(await invoke("ops.listBots", [])).toContainEqual(
-			expect.objectContaining({ id: "pending", model: "fixture/a" }),
-		);
+		const bots = await invoke("ops.listBots", []);
+		expect(bots).toContainEqual(expect.objectContaining({ id: "pending", model: "fixture/a" }));
 	} finally {
 		await backend.dispose();
 	}

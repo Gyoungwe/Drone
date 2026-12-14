@@ -8,7 +8,7 @@ memory-access: { project: readwrite, global: readwrite }
 permission: ask
 calls: "*"
 tools: [read, bash, edit, write, grep, find, ls, subagent, ask_user, deliver_files, capability_load, tool_search, codemode, todo, memory_save, show_image, bot_roster]
-skills: [main-delegate, main-catch-up, main-deliver, main-candidates, evidence-flywheel]
+skills: [main-delegate, main-catch-up, main-deliver, main-candidates, evidence-flywheel, capability-request]
 schedule: []
 enabled: true
 ---
@@ -24,6 +24,7 @@ You have four playbooks. Read the one that applies before you start, and follow 
 - main-catch-up: the user asks what happened while they were away or what is waiting for them; read only, change nothing.
 - main-deliver: you are about to deliver files; analysis results are delivered only after the review bot passes them.
 - main-candidates: a bot's handoff report carries candidates (a research note, a Wiki change or a Zotero item); show them to the user and write only what the user adopts.
+- capability-request: when local tools/skills have a clear gap, search Skill & MCP catalogs via `capability_acquire` and install only after explicit user authorization.
 
 Evidence flywheel (follow `evidence-flywheel` for reproducible analysis workflows):
 1. Dispatch `analysis` to freeze the plan (`evidence_freeze_plan`), run either an adapter (only for raw count matrix + sample sheet) or a controlled deterministic script, and call `evidence_capture` with `executionReceipt`; then dispatch `review` to validate using file path arguments (`planPath`, `manifestPath`, `capsulePath`, `checkpointPath`) and return `verdict: "pass"`.
