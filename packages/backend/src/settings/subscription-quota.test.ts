@@ -54,16 +54,6 @@ const LOGGED_IN_STATUS = {
 	binaryPath: "/usr/local/bin/agy",
 };
 
-const LOGGED_OUT_STATUS = {
-	installed: false,
-	loggedIn: false,
-	authMode: "none" as const,
-	version: null,
-	account: null,
-	source: "none" as const,
-	binaryPath: null,
-};
-
 describe("parseAgyUsageOutput", () => {
 	it("parses standard agy usage --json output into used/remaining percentages and resetAt", () => {
 		const parsed = parseAgyUsageOutput(SAMPLE_AGY_JSON, 1733740000000);
@@ -123,16 +113,20 @@ describe("parseAgyUsageOutput", () => {
 });
 
 describe("createSubscriptionQuotaService: caching and login", () => {
-	it("returns empty providers with zero process spawn when not logged in", async () => {
+	it("returns empty providers with zero process spawn and zero keychain probe when Drone isolated login is absent", async () => {
 		const execFile = vi.fn<QuotaExecFile>();
+		const detectAntigravityStatus = vi.fn(async () => LOGGED_IN_STATUS);
 		const service = createSubscriptionQuotaService({
-			detectAntigravityStatus: vi.fn(async () => LOGGED_OUT_STATUS),
+			detectAntigravityStatus,
+			hasDroneAgyLogin: () => false,
+			getAgentDir: () => "/tmp/agent",
 			resolveAgyBinary: () => "/usr/local/bin/agy",
 			execFile,
 		});
 		const snapshot = await service.getSubscriptionQuota();
 		expect(snapshot).toEqual({ providers: [] });
 		expect(execFile).not.toHaveBeenCalled();
+		expect(detectAntigravityStatus).not.toHaveBeenCalled();
 	});
 
 	it("caches for 5 minutes and bypasses cache when force is true", async () => {
@@ -188,7 +182,9 @@ describe("createSubscriptionQuotaService: dedup and stale fallback", () => {
 		const service = createSubscriptionQuotaService({
 			detectAntigravityStatus: vi.fn(async () => LOGGED_IN_STATUS),
 			resolveAgyBinary: () => "/usr/local/bin/agy",
-			hasDroneAgyLogin: () => false,
+			hasDroneAgyLogin: () => true,
+			buildDroneAgyEnv: (base) => ({ ...base, GEMINI_HOME: "/tmp/drone-gemini" }),
+			getAgentDir: () => "/tmp/agent",
 			execFile,
 		});
 
@@ -220,7 +216,9 @@ describe("createSubscriptionQuotaService: dedup and stale fallback", () => {
 			now: () => currentTime,
 			detectAntigravityStatus: vi.fn(async () => LOGGED_IN_STATUS),
 			resolveAgyBinary: () => "/usr/local/bin/agy",
-			hasDroneAgyLogin: () => false,
+			hasDroneAgyLogin: () => true,
+			buildDroneAgyEnv: (base) => ({ ...base, GEMINI_HOME: "/tmp/drone-gemini" }),
+			getAgentDir: () => "/tmp/agent",
 			execFile,
 		});
 
@@ -248,7 +246,9 @@ describe("createSubscriptionQuotaService: initial failure recovery", () => {
 			now: () => currentTime,
 			detectAntigravityStatus: vi.fn(async () => LOGGED_IN_STATUS),
 			resolveAgyBinary: () => "/usr/local/bin/agy",
-			hasDroneAgyLogin: () => false,
+			hasDroneAgyLogin: () => true,
+			buildDroneAgyEnv: (base) => ({ ...base, GEMINI_HOME: "/tmp/drone-gemini" }),
+			getAgentDir: () => "/tmp/agent",
 			execFile,
 		});
 

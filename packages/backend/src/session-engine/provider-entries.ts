@@ -1,5 +1,10 @@
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { ANTIGRAVITY_PROVIDER_ID, buildDroneAgyEnv, runAntigravityCliLogin } from "./antigravity-cli-login";
+import {
+	ANTIGRAVITY_PROVIDER_ID,
+	buildDroneAgyEnv,
+	hasDroneAgyLogin,
+	runAntigravityCliLogin,
+} from "./antigravity-cli-login";
 import { ANTIGRAVITY_FALLBACK_MODELS } from "./antigravity-credential-compat";
 import { resolveLocalAgyBinary } from "./antigravity-local";
 import {
@@ -48,13 +53,18 @@ function credentials(agentDir: string) {
 }
 
 // Some CLI providers fetch their catalog even on a cache-only settings read.
-function localCatalog(config: ProviderConfig): ProviderConfig {
+function localCatalog(config: ProviderConfig, providerName: string, agentDir: string): ProviderConfig {
 	const refresh = config.refreshModels;
 	if (!refresh || !config.models) return config;
-	let models = config.models;
+	const initialModels = config.models;
+	let models = initialModels;
 	return {
 		...config,
 		async refreshModels(context) {
+			if (providerName === ANTIGRAVITY_PROVIDER_ID && !hasDroneAgyLogin(agentDir)) {
+				models = initialModels;
+				return initialModels;
+			}
 			if (!context.allowNetwork) return models;
 			const updated = await refresh.call(config, context);
 			if (!context.signal.aborted) models = updated;
@@ -87,7 +97,7 @@ export async function registerProviderEntries(runtime: ModelRuntime, entries: st
 			name === ANTIGRAVITY_PROVIDER_ID && (!config.models || config.models.length === 0)
 				? { ...config, models: [...ANTIGRAVITY_FALLBACK_MODELS] }
 				: config;
-		runtime.registerProvider(name, localCatalog(effective));
+		runtime.registerProvider(name, localCatalog(effective, name, agentDir));
 	}
 	for (const { provider } of result.runtime.pendingNativeProviderRegistrations)
 		runtime.registerNativeProvider(provider);

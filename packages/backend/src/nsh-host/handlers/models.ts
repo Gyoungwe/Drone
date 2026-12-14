@@ -85,6 +85,9 @@ export function modelHandlers(ctx: NshHostContext) {
 			);
 			if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
 			await authorize(backend, p);
+			if (provider === ANTIGRAVITY_PROVIDER_ID || p.authKind === "oauth") {
+				await settings?.listProviders({ forceNetwork: true }).catch(() => undefined);
+			}
 			const result = (await listProviders()).find((q) => q.provider === provider);
 			if (!result?.connected) throw new Error("Authorization not confirmed");
 			if (models && typeof provider === "string") {

@@ -164,6 +164,7 @@ it("resolves google-antigravity credentials and refreshes expired OAuth tokens i
 	const service = new SettingsService(
 		async () => runtime,
 		async () => ({ account: null }),
+		() => true,
 	);
 	expect(await service.testProvider("google-antigravity", "gemini-2.5-pro")).toEqual({
 		ok: true,
@@ -217,9 +218,132 @@ it("keeps native google-antigravity intact when OAuth refresh fails without lock
 	const service = new SettingsService(
 		async () => runtime,
 		async () => ({ account: null }),
+		() => true,
 	);
 	const res = await service.testProvider("google-antigravity", "gemini-2.5-pro");
 	expect(res.ok).toBe(false);
 	const afterAuth = JSON.parse(await readFile(authPath, "utf8")) as Record<string, unknown>;
 	expect(afterAuth).toEqual(originalAuth);
+});
+
+function makeAgyStreamModel(id: string, name: string) {
+	return {
+		id,
+		name,
+		provider: "antigravity",
+		api: "agy-stream",
+		input: ["text"],
+		reasoning: true,
+		contextWindow: 1_000_000,
+		maxTokens: 65_536,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	};
+}
+
+function makeAgyStreamRuntime(opts: {
+	authStatus: { configured: boolean; source?: string; label?: string };
+	getModels: () => ReturnType<typeof makeAgyStreamModel>[];
+	refresh: ReturnType<typeof vi.fn>;
+	completeSimple?: ReturnType<typeof vi.fn>;
+}) {
+	return {
+		refresh: opts.refresh,
+		getProviders: () => [
+			{
+				id: "antigravity",
+				name: "Antigravity",
+				auth: { oauth: { loginLabel: "Google Antigravity", isSubscription: true } },
+			},
+		],
+		getProviderAuthStatus: () => opts.authStatus,
+		getModels: opts.getModels,
+		getModel: () => undefined,
+		completeSimple: opts.completeSimple ?? vi.fn(),
+		logout: vi.fn(async () => undefined),
+	} as unknown as ModelRuntime;
+}
+
+it("reports agy-stream antigravity as unconfigured and fails fast on test/sync when Drone isolated login is absent even with legacy auth.json entries", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-no-login-"));
+	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+
+	await writeFile(
+		join(agentDir, "auth.json"),
+		JSON.stringify({
+			antigravity: { type: "oauth", access: "ya29.stale-antigravity", refresh: "1//stale-refresh" },
+			"google-antigravity": { type: "oauth", access: "ya29.stale-legacy", refresh: "1//stale-legacy" },
+		}),
+	);
+
+	const completeSimple = vi.fn();
+	const refresh = vi.fn(async () => ({ aborted: false }));
+	const detectAntigravity = vi.fn(async () => ({ account: "keychain-leaked@example.com" }));
+	const runtime = makeAgyStreamRuntime({
+		authStatus: { configured: true, source: "oauth", label: "OAuth" },
+		getModels: () => [makeAgyStreamModel("default", "Antigravity · agy 默认模型")],
+		refresh,
+		completeSimple,
+	});
+
+	const service = new SettingsService(
+		async () => runtime,
+		detectAntigravity,
+		() => false,
+	);
+
+	const agy = (await service.listProviders()).find((p) => p.id === "antigravity");
+	expect(agy?.configured).toBe(false);
+	expect(agy?.authLabel).toBeUndefined();
+	expect(detectAntigravity).not.toHaveBeenCalled();
+
+	const testResult = await service.testProvider("antigravity");
+	expect(testResult.ok).toBe(false);
+	expect(testResult.error).toContain("登录 Google Antigravity");
+	expect(completeSimple).not.toHaveBeenCalled();
+
+	refresh.mockClear();
+	await expect(service.syncProviderModels({ providerId: "antigravity" })).rejects.toThrow(
+		/登录 Google Antigravity/,
+	);
+	expect(refresh).not.toHaveBeenCalled();
+});
+
+it("triggers network refresh with force=true when syncing agy-stream antigravity after Drone isolated login", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-logged-in-"));
+	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+
+	let models = [makeAgyStreamModel("default", "Antigravity · agy 默认模型")];
+	const refresh = vi.fn(async (opts?: { allowNetwork?: boolean; force?: boolean; signal?: AbortSignal }) => {
+		if (opts?.allowNetwork && opts?.force) {
+			models = [
+				makeAgyStreamModel("gemini-4-neon-medium", "Gemini 4 Neon Medium"),
+				makeAgyStreamModel("gemini-4-neon-high", "Gemini 4 Neon High"),
+			];
+		}
+		return { aborted: false };
+	});
+	const runtime = makeAgyStreamRuntime({
+		authStatus: { configured: false },
+		getModels: () => models,
+		refresh,
+	});
+
+	const service = new SettingsService(
+		async () => runtime,
+		async () => ({ account: "drone-user@example.com" }),
+		() => true,
+	);
+
+	const agy = (await service.listProviders()).find((p) => p.id === "antigravity");
+	expect(agy?.configured).toBe(true);
+	expect(agy?.authLabel).toBe("OAuth · drone-user@example.com");
+
+	refresh.mockClear();
+	expect(await service.syncProviderModels({ providerId: "antigravity" })).toEqual({ synced: 2, total: 2 });
+	expect(refresh).toHaveBeenCalledTimes(1);
+	expect(refresh).toHaveBeenCalledWith(
+		expect.objectContaining({ allowNetwork: true, force: true, signal: expect.any(AbortSignal) }),
+	);
 });

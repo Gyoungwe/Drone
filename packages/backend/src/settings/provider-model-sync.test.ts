@@ -161,6 +161,15 @@ describe("syncUpstreamProviderModels", () => {
 });
 
 describe("Google AI Ultra model sync", () => {
+	it("prefers refreshNetworkModels over refreshLocalModels when provided", async () => {
+		const refreshNetworkModels = vi.fn(async () => undefined);
+		const { deps, refreshLocalModels } = makeDeps({ refreshNetworkModels, getModelCount: async () => 7 });
+		const res = await syncUpstreamProviderModels(deps, { providerId: "antigravity" });
+		expect(res).toEqual({ synced: 7, total: 7 });
+		expect(refreshNetworkModels).toHaveBeenCalledOnce();
+		expect(refreshLocalModels).not.toHaveBeenCalled();
+	});
+
 	it("keeps its built-in catalog without requesting /models", async () => {
 		const fetchImpl = vi.fn<typeof fetch>();
 		const { deps, refreshLocalModels } = makeDeps({
