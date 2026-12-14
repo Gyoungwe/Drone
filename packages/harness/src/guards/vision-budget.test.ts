@@ -51,6 +51,37 @@ describe("vision-budget guard", () => {
 		).toBeUndefined();
 		expect(parseImageDimensions(Buffer.from("not-an-image"))).toBeUndefined();
 	});
+
+	it("bounds JPEG marker scan and oversized base64 payloads against DoS", () => {
+		// 4 MiB adversarial JPEG filled with standalone TEM markers (0xff 0x01)
+		const adversarial = Buffer.alloc(4 * 1024 * 1024);
+		adversarial[0] = 0xff;
+		adversarial[1] = 0xd8;
+		for (let i = 2; i < adversarial.length; i += 2) {
+			adversarial[i] = 0xff;
+			adversarial[i + 1] = 0x01;
+		}
+		const t0 = performance.now();
+		expect(parseImageDimensions(adversarial)).toBeUndefined();
+		expect(performance.now() - t0).toBeLessThan(200);
+
+		// Oversized 8 MiB malformed base64 payload does not throw and deduplicates cleanly
+		const state = createVisionTurnState();
+		const hugeB64 = "A".repeat(8 * 1024 * 1024);
+		const first = evaluateVisionToolResult(state, {
+			toolName: "read",
+			input: { path: "results/huge.png" },
+			content: [{ type: "image", data: hugeB64, mimeType: "image/png" }],
+		});
+		expect(first.blockedDuplicate).toBe(false);
+		const second = evaluateVisionToolResult(state, {
+			toolName: "read",
+			input: { path: "results/huge.png" },
+			content: [{ type: "image", data: hugeB64, mimeType: "image/png" }],
+		});
+		expect(second.blockedDuplicate).toBe(true);
+		expect(second.content?.some((b) => b.type === "image")).toBe(false);
+	});
 });
 
 describe("vision-budget guard duplicate and crop budget", () => {

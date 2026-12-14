@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import {
@@ -42,7 +42,7 @@ function canonicalizeForContainment(filePath: string): string {
 	while (!existsSync(cur)) {
 		const parent = dirname(cur);
 		if (parent === cur) return resolved;
-		missing.push(cur.slice(parent.length + (parent.endsWith("/") || parent.endsWith("\\") ? 0 : 1)));
+		missing.push(basename(cur));
 		cur = parent;
 	}
 	try {

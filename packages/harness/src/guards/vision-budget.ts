@@ -4,6 +4,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const MAX_DERIVED_CROP_OBSERVATIONS = 3;
 export const SMALL_IMAGE_SHORT_EDGE_PX = 600;
+const MAX_JPEG_HEADER_SCAN_BYTES = 256 * 1024;
+const MAX_JPEG_SEGMENTS = 1024;
+const MAX_HEADER_B64_CHARS = Math.ceil(MAX_JPEG_HEADER_SCAN_BYTES / 3) * 4;
 
 export interface ImageDimensions {
 	readonly width: number;
@@ -46,16 +49,19 @@ export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
 		return width > 0 && height > 0 ? { width, height } : undefined;
 	}
 	if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+		const scanLimit = Math.min(buf.length, MAX_JPEG_HEADER_SCAN_BYTES);
 		let offset = 2;
-		while (offset + 1 < buf.length) {
+		let segments = 0;
+		while (offset + 1 < scanLimit && segments < MAX_JPEG_SEGMENTS) {
 			if (buf[offset] !== 0xff) break;
-			while (offset < buf.length && buf[offset] === 0xff) offset += 1;
-			if (offset >= buf.length) break;
+			while (offset < scanLimit && buf[offset] === 0xff) offset += 1;
+			if (offset >= scanLimit) break;
 			const marker = buf[offset] ?? 0;
 			offset += 1;
+			segments += 1;
 			if (marker === 0x00 || marker === 0xd9 || marker === 0xda) break;
 			if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-			if (offset + 2 > buf.length) break;
+			if (offset + 2 > scanLimit) break;
 			const segLen = buf.readUInt16BE(offset);
 			if (segLen < 2 || offset + segLen > buf.length) break;
 			const isSof =
@@ -153,9 +159,10 @@ export function evaluateVisionToolResult(
 		}
 		const imgPath = paths[imageIdx] ?? paths[0];
 		imageIdx += 1;
-		const buf = Buffer.from(block.data, "base64");
-		const hash = createHash("sha256").update(buf).digest("hex");
-		const dims = parseImageDimensions(buf);
+		const hash = createHash("sha256").update(block.data).digest("hex");
+		const headerSlice =
+			block.data.length > MAX_HEADER_B64_CHARS ? block.data.slice(0, MAX_HEADER_B64_CHARS) : block.data;
+		const dims = parseImageDimensions(Buffer.from(headerSlice, "base64"));
 
 		const existing = state.seenHashes.get(hash);
 		if (existing) {

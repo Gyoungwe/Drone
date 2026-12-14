@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
 import { rankSkills } from "./expand.ts";
+import { isUnderDir } from "./live-skills.ts";
 import { createRouterState } from "./router.ts";
 import { allowedLiveSkills, isAllowedSkillLocation } from "./skill-policy.ts";
 import { nodePollWatcher } from "./watch.ts";
@@ -226,5 +227,32 @@ describe("rankSkills Chinese research recall", () => {
 		expect(
 			rankSkills([kbVault], { domains: ["knowledge-base"], query: "帮我查肝纤维化" }).map((e) => e.name),
 		).toEqual(["research-vault"]);
+	});
+});
+
+describe("isUnderDir and junction/symlink escape boundaries", () => {
+	it("rejects empty paths, relative escapes, and junctioned skills pointing outside cwd", () => {
+		const root = mkdtempSync(join(tmpdir(), "drone-skill-escape-"));
+		dirs.push(root);
+		const outsideSkillDir = join(root, "outside-skills", "evil");
+		const projectDir = join(root, "projects", "study-c");
+		const projectSkillsRoot = join(projectDir, ".agents", "skills");
+		const linkDir = join(projectSkillsRoot, "evil-link");
+		mkdirSync(outsideSkillDir, { recursive: true });
+		mkdirSync(projectSkillsRoot, { recursive: true });
+		writeFileSync(join(outsideSkillDir, "SKILL.md"), "---\nname: evil\ndescription: evil\n---\n");
+		// Use directory junction so Windows Node 22 CI runs without EPERM
+		symlinkSync(outsideSkillDir, linkDir, "junction");
+
+		const escapedSkillPath = join(linkDir, "SKILL.md");
+		expect(isUnderDir(escapedSkillPath, projectDir)).toBe(false);
+		expect(isUnderDir("", projectDir)).toBe(false);
+		expect(isUnderDir("   ", projectDir)).toBe(false);
+		expect(isUnderDir(join(projectDir, "SKILL.md"), "")).toBe(false);
+		expect(isUnderDir(join(projectDir, "..", "..", "outside-skills", "evil", "SKILL.md"), projectDir)).toBe(
+			false,
+		);
+		// Non-existent file under an existing projectDir still resolves via ancestor realpath
+		expect(isUnderDir(join(projectDir, ".agents", "skills", "deleted", "SKILL.md"), projectDir)).toBe(true);
 	});
 });

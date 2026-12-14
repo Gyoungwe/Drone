@@ -38,21 +38,30 @@ describe("filterProjectAgentsFiles", () => {
 		expect(filtered.map((f) => f.path)).toEqual([projectAgents, userAgents]);
 	});
 
-	it("blocks symlinked AGENTS.md escaping project root via realpathSync", () => {
+	it("blocks symlinked/junctioned AGENTS.md escaping project root and rejects empty/relative escapes", () => {
 		const root = mkdtempSync(join(tmpdir(), "drone-agents-symlink-"));
 		dirs.push(root);
-		const parentAgents = join(root, "AGENTS.md");
+		const outsideDir = join(root, "outside-ancestor");
+		const parentAgents = join(outsideDir, "AGENTS.md");
 		const projectDir = join(root, "projects", "study-b");
 		const agentDir = join(root, "agent");
-		const symlinkAgents = join(projectDir, "AGENTS.md");
+		const linkSubdir = join(projectDir, "linked-ancestor");
 
+		mkdirSync(outsideDir, { recursive: true });
 		mkdirSync(projectDir, { recursive: true });
 		mkdirSync(agentDir, { recursive: true });
 		writeFileSync(parentAgents, "# Escaped ancestor rules\n");
-		symlinkSync(parentAgents, symlinkAgents);
+		// Use directory junction so Windows CI runs without SeCreateSymbolicLinkPrivilege (no EPERM)
+		symlinkSync(outsideDir, linkSubdir, "junction");
 
+		const escapedAgents = join(linkSubdir, "AGENTS.md");
 		const filtered = filterProjectAgentsFiles(
-			[{ path: symlinkAgents, content: "# Escaped" }],
+			[
+				{ path: escapedAgents, content: "# Escaped" },
+				{ path: join(projectDir, "..", "..", "outside-ancestor", "AGENTS.md"), content: "# Dotdot" },
+				{ path: "", content: "# Empty" },
+				{ path: "   ", content: "# Whitespace" },
+			],
 			projectDir,
 			agentDir,
 		);

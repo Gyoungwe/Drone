@@ -98,32 +98,69 @@ describe("fetchSafeHttpsBuffer GitHub token red-team boundaries", () => {
 		else process.env.GH_TOKEN = origGh;
 	});
 
-	it("blocks CRLF header injection tokens, lookalike hosts, non-443 ports, http, and 301/307/308 redirects", async () => {
+	it("rejects CRLF, control chars, whitespace, and oversized tokens", async () => {
+		const calls: Array<{ url: string; auth?: string }> = [];
+		const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			const headers = (init?.headers ?? {}) as Record<string, string>;
+			calls.push({ url: String(url), auth: headers.Authorization });
+			return new Response("ok", { status: 200 });
+		}) as unknown as typeof fetch;
+
+		delete process.env.GH_TOKEN;
+		const badTokens = [
+			"ghp_validPrefix\r\nX-Injected: evil",
+			"ghp_ctrl\x07bell",
+			"ghp_esc\x1bseq",
+			"ghp_del\x7fchar",
+			"ghp_has\ttab",
+			"ghp_has space",
+			`ghp_${"a".repeat(520)}`,
+		];
+		for (const badToken of badTokens) {
+			process.env.GITHUB_TOKEN = badToken;
+			calls.length = 0;
+			await fetchSafeHttpsBuffer("https://api.github.com/repos/org/repo/commits/HEAD", {
+				fetchImpl,
+				lookupImpl: PUBLIC_DNS,
+			});
+			expect(calls.at(-1)?.auth).toBeUndefined();
+		}
+	});
+});
+
+describe("fetchSafeHttpsBuffer GitHub origin and redirect isolation", () => {
+	const origGithub = process.env.GITHUB_TOKEN;
+	const origGh = process.env.GH_TOKEN;
+
+	afterEach(() => {
+		if (origGithub === undefined) delete process.env.GITHUB_TOKEN;
+		else process.env.GITHUB_TOKEN = origGithub;
+		if (origGh === undefined) delete process.env.GH_TOKEN;
+		else process.env.GH_TOKEN = origGh;
+	});
+
+	it("binds Bearer token strictly to hop 0 https://api.github.com:443 and strips on 301/302/307/308 redirects", async () => {
 		const calls: Array<{ url: string; auth?: string }> = [];
 		const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
 			const href = String(url);
 			const headers = (init?.headers ?? {}) as Record<string, string>;
 			calls.push({ url: href, auth: headers.Authorization });
-			if (href.includes("/redirect-307")) {
+			const m = /\/redirect-(301|302|307|308)/u.exec(href);
+			if (m) {
 				return new Response(null, {
-					status: 307,
+					status: Number(m[1]),
 					headers: { location: "https://api.github.com/repos/org/repo/after-redirect" },
 				});
 			}
 			return new Response("ok", { status: 200 });
 		}) as unknown as typeof fetch;
 
-		// CRLF injection in GITHUB_TOKEN must be rejected (no Authorization header sent)
-		process.env.GITHUB_TOKEN = "ghp_validPrefix\r\nX-Injected: evil";
-		delete process.env.GH_TOKEN;
-		await fetchSafeHttpsBuffer("https://api.github.com/repos/org/repo/commits/HEAD", {
+		process.env.GITHUB_TOKEN = "ghp_cleanToken1234567890";
+		await fetchSafeHttpsBuffer("https://api.github.com:443/repos/org/repo/commits/HEAD", {
 			fetchImpl,
 			lookupImpl: PUBLIC_DNS,
 		});
-		expect(calls.at(-1)?.auth).toBeUndefined();
-
-		// Valid token must NEVER go to lookalike host, non-443 port, http, or hop >= 1 redirects
-		process.env.GITHUB_TOKEN = "ghp_cleanToken1234567890";
+		expect(calls[0]?.auth).toBe("Bearer ghp_cleanToken1234567890");
 		await expect(
 			fetchSafeHttpsBuffer("http://api.github.com/repos/org/repo/commits/HEAD", {
 				fetchImpl,
@@ -141,13 +178,15 @@ describe("fetchSafeHttpsBuffer GitHub token red-team boundaries", () => {
 			expect(calls[0]?.auth).toBeUndefined();
 		}
 
-		calls.length = 0;
-		await fetchSafeHttpsBuffer("https://api.github.com/repos/org/repo/redirect-307", {
-			fetchImpl,
-			lookupImpl: PUBLIC_DNS,
-		});
-		expect(calls).toHaveLength(2);
-		expect(calls[0]?.auth).toBe("Bearer ghp_cleanToken1234567890");
-		expect(calls[1]?.auth).toBeUndefined();
+		for (const code of [301, 302, 307, 308]) {
+			calls.length = 0;
+			await fetchSafeHttpsBuffer(`https://api.github.com/repos/org/repo/redirect-${code}`, {
+				fetchImpl,
+				lookupImpl: PUBLIC_DNS,
+			});
+			expect(calls).toHaveLength(2);
+			expect(calls[0]?.auth).toBe("Bearer ghp_cleanToken1234567890");
+			expect(calls[1]?.auth).toBeUndefined();
+		}
 	});
 });
