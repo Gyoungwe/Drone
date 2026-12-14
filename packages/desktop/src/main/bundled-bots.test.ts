@@ -48,6 +48,7 @@ it("keeps the compiled bundled bot manifest in step with resources/bots", () => 
 		"playbooks/capability-request/SKILL.md",
 		"playbooks/differential-expression/SKILL.md",
 		"playbooks/evidence-flywheel/SKILL.md",
+		"playbooks/figure-aesthetic-recipe/SKILL.md",
 		"playbooks/figure-source-curation/SKILL.md",
 		"playbooks/knowledge-explainer/SKILL.md",
 		"playbooks/knowledge-search-check/SKILL.md",

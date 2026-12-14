@@ -4,6 +4,12 @@ import { HARNESS_GUARD_CUSTOM_TYPE } from "@gyoungwe/drone-contracts";
 import { contentText, latestCustom } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY } from "../prompt/contract.ts";
 import { redactRecall } from "../recall/index.ts";
+import {
+	formatCodemodeCallStats,
+	governCodemodeResult,
+	isCodemodeTool,
+	summarizeCodemodeCalls,
+} from "./codemode-summary.ts";
 
 export { HARNESS_GUARD_CUSTOM_TYPE } from "@gyoungwe/drone-contracts";
 export {
@@ -17,6 +23,7 @@ export {
 	detectFalseBiosafetyRefusal,
 	registerBiosafetyRefusalDetector,
 } from "./biosafety-refusal-detector.ts";
+export * from "./codemode-summary.ts";
 export * from "./cost-circuit-breaker.ts";
 export * from "./skill-mcp-scanner.ts";
 export * from "./vision-budget.ts";
@@ -122,18 +129,28 @@ function nextStateFromToolResult(
 	event: { toolName: string; input: unknown; content: unknown; isError?: boolean; details?: unknown },
 ): HarnessGuardState {
 	const details = event.details as { exitCode?: unknown; status?: unknown } | undefined;
+	const callsSummary = isCodemodeTool(event.toolName) ? summarizeCodemodeCalls(event.details) : undefined;
+	const allNestedFailed = Boolean(
+		callsSummary && callsSummary.total > 0 && callsSummary.ok === 0 && callsSummary.failed > 0,
+	);
 	const failed =
 		event.isError ||
+		allNestedFailed ||
 		(typeof details?.exitCode === "number" && details.exitCode !== 0) ||
 		details?.status === "error" ||
 		details?.status === "failed";
+	const baseReason = redactRecall(contentText(event.content, 800) ?? "Tool failed without diagnostic text.");
+	const reason =
+		failed && callsSummary && (callsSummary.failed > 0 || callsSummary.cancelled > 0)
+			? `${formatCodemodeCallStats(callsSummary)}\n${baseReason}`.slice(0, 800)
+			: baseReason;
 	return observeHarnessFailure(
 		state,
 		failed
 			? {
 					signature: failureSignature(event.toolName, event.input, event.content),
 					tool: event.toolName,
-					reason: redactRecall(contentText(event.content, 800) ?? "Tool failed without diagnostic text."),
+					reason,
 				}
 			: undefined,
 	);
@@ -193,6 +210,28 @@ function createGuardSessionTracker(pi: ExtensionAPI) {
 	};
 }
 
+function handleGuardToolResult(
+	g: ReturnType<typeof createGuardSessionTracker>,
+	event: { toolName: string; input: unknown; content: unknown; isError?: boolean; details?: unknown },
+	ctx: ExtensionContext,
+) {
+	const sid = g.sessionId(ctx);
+	if (!sid) return undefined;
+	const cur = g.getState();
+	const next = nextStateFromToolResult(cur, event);
+	if (next.blocked && !cur.blocked) g.recordUnit("block");
+	if (JSON.stringify(next) !== JSON.stringify(cur)) {
+		g.setState(next);
+		g.persist(ctx);
+	}
+	const governed = governCodemodeResult(event, { sessionId: sid });
+	if (!governed.modified || !governed.content) return undefined;
+	return {
+		content: governed.content,
+		...(governed.details ? { details: governed.details } : {}),
+	};
+}
+
 /**
  * Registers the repeated-failure guard (`tool_result`, `context`, `tool_call`, `agent_before_settle`).
  * State and unit telemetry are persisted via `pi.appendEntry` with no host closures.
@@ -208,14 +247,8 @@ export function registerGuardExtension(pi: ExtensionAPI): void {
 		g.persist(ctx);
 	});
 	pi.on("tool_result", (event, ctx) => {
-		if (!g.sessionId(ctx)) return;
-		const cur = g.getState();
-		const next = nextStateFromToolResult(cur, event);
-		if (next.blocked && !cur.blocked) g.recordUnit("block");
-		if (JSON.stringify(next) !== JSON.stringify(cur)) {
-			g.setState(next);
-			g.persist(ctx);
-		}
+		const res = handleGuardToolResult(g, event, ctx);
+		return res ? { ...res, content: res.content as typeof event.content } : undefined;
 	});
 	pi.on("context", (event, ctx) => {
 		const cur = g.getState();

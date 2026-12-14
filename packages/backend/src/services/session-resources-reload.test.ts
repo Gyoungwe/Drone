@@ -194,3 +194,44 @@ it("triggers onAgentEnd on agent_end and agent_settled, and awaits flush before 
 	await control.prompt("s-prompt", "hello");
 	expect(order).toEqual(["flushPendingReload", "engine.prompt"]);
 });
+
+it("deduplicates same (sessionId, configGeneration) reloads across batch MCP installs and refreshes all sessions for user-scope", async () => {
+	const s1: FakeSessionState = {
+		sessionId: "s-idle",
+		cwd: "/tmp/proj-a",
+		isStreaming: false,
+		isCompacting: false,
+	};
+	const s2: FakeSessionState = {
+		sessionId: "s-busy",
+		cwd: "/tmp/proj-b",
+		isStreaming: true,
+		isCompacting: false,
+	};
+	const { service, reload } = makeFixture([s1, s2]);
+
+	// Batch installing 4 MCPs at the same config generation (user-level: cwd omitted)
+	await service.reloadMcpSessions(undefined, 1);
+	await service.reloadMcpSessions(undefined, 1);
+	await service.reloadMcpSessions(undefined, 1);
+	await service.reloadMcpSessions(undefined, 1);
+
+	// Idle session reloaded exactly once; busy session deferred once
+	expect(reload).toHaveBeenCalledTimes(1);
+	expect(service.hasPendingReload("s-idle")).toBe(false);
+	expect(service.hasPendingReload("s-busy")).toBe(true);
+
+	// Busy session becomes idle and flushes once for generation 1
+	s2.isStreaming = false;
+	expect(await service.flushPendingReload("s-busy")).toBe(true);
+	expect(reload).toHaveBeenCalledTimes(2);
+	expect(service.hasPendingReload("s-busy")).toBe(false);
+
+	// Re-calling generation 1 is a no-op for both sessions
+	await service.reloadMcpSessions(undefined, 1);
+	expect(reload).toHaveBeenCalledTimes(2);
+
+	// Advancing to generation 2 reloads both sessions again
+	await service.reloadMcpSessions(undefined, 2);
+	expect(reload).toHaveBeenCalledTimes(4);
+});

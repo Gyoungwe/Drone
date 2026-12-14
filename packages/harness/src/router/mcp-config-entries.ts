@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { CapabilityEntry } from "./entries.ts";
+import { type CapabilityEntry, canonicalMcpServerName } from "./entries.ts";
 import { fingerprintOf } from "./fingerprint.ts";
 
 export type McpExposure = "deferred" | "codemode" | "direct";
@@ -8,8 +8,8 @@ export type McpExposure = "deferred" | "codemode" | "direct";
 interface RawMcpServerConfig {
 	enabled?: boolean;
 	disabled?: boolean;
-	exposure?: string;
-	toolExposure?: string;
+	exposure?: unknown;
+	toolExposure?: unknown;
 	description?: string;
 	url?: string;
 	command?: string;
@@ -60,8 +60,22 @@ const KNOWN_MCP_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	"playwright-chrome": "Playwright Chrome browser web automation page inspection",
 };
 
-function normalizeExposure(raw: RawMcpServerConfig, name: string): McpExposure {
-	const value = (raw.exposure ?? raw.toolExposure ?? "").trim().toLowerCase();
+function readExposureString(value: unknown): string {
+	if (typeof value === "string") return value.trim().toLowerCase();
+	if (value && typeof value === "object" && !Array.isArray(value)) {
+		const obj = value as Record<string, unknown>;
+		for (const key of ["default", "mode", "exposure", "*"]) {
+			if (typeof obj[key] === "string" && obj[key].trim()) return obj[key].trim().toLowerCase();
+		}
+		const values = Object.values(obj).filter((v): v is string => typeof v === "string");
+		if (values.length > 0 && values.every((v) => v.trim().toLowerCase() === "hidden")) return "hidden";
+	}
+	return "";
+}
+
+function normalizeExposure(raw: RawMcpServerConfig, name: string): McpExposure | "hidden" {
+	const value = readExposureString(raw.exposure) || readExposureString(raw.toolExposure);
+	if (value === "hidden") return "hidden";
 	if (value === "codemode" || value === "direct" || value === "deferred") return value;
 	return name.toLowerCase() === "tooluniverse" ? "codemode" : "deferred";
 }
@@ -156,9 +170,11 @@ export function mcpConfigEntries(agentDir: string, cwd?: string): CapabilityEntr
 			if (!name || !rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) continue;
 			if (rawCfg.enabled === false || rawCfg.disabled === true) continue;
 			const exposure = normalizeExposure(rawCfg, name);
+			if (exposure === "hidden") continue;
 			const description = describeServer(name, rawCfg);
-			const fingerprint = fingerprintOf(["mcp", name, description, exposure]);
-			byName.set(name, {
+			const readiness = "configured" as const;
+			const fingerprint = fingerprintOf(["mcp", name, description, exposure, readiness]);
+			byName.set(canonicalMcpServerName(name), {
 				key: `mcp:${name}`,
 				kind: "mcp",
 				name,
@@ -166,6 +182,7 @@ export function mcpConfigEntries(agentDir: string, cwd?: string): CapabilityEntr
 				origin,
 				scope,
 				exposure,
+				readiness,
 				tools: [],
 				fingerprint,
 			});
@@ -180,19 +197,22 @@ export function mergeMcpConfigEntries(
 	configEntries: readonly CapabilityEntry[],
 ): CapabilityEntry[] {
 	if (configEntries.length === 0) return [...runtimeEntries];
-	const configByKey = new Map(configEntries.map((item) => [item.key, item]));
+	const configByCanon = new Map(configEntries.map((item) => [canonicalMcpServerName(item.name), item]));
 	const seen = new Set<string>();
 	const merged = runtimeEntries.map((item) => {
 		if (item.kind !== "mcp") return item;
-		seen.add(item.key);
-		const cfg = configByKey.get(item.key);
-		if (!cfg) return item;
+		const canon = canonicalMcpServerName(item.name);
+		seen.add(canon);
+		const cfg = configByCanon.get(canon);
+		const readiness = item.readiness ?? (item.tools.length > 0 ? "registered" : "configured");
+		if (!cfg) return item.readiness ? item : { ...item, readiness };
 		const description =
 			item.description === `MCP server ${item.name}` && cfg.description ? cfg.description : item.description;
 		const exposure = item.exposure ?? cfg.exposure;
 		return {
 			...item,
 			description,
+			readiness,
 			...(exposure ? { exposure } : {}),
 			fingerprint: fingerprintOf([
 				item.kind,
@@ -202,12 +222,13 @@ export function mergeMcpConfigEntries(
 				item.declaredDomain ?? "",
 				item.pinned ? "pin" : "",
 				exposure ?? "",
+				readiness,
 				...item.tools,
 			]),
 		};
 	});
 	for (const cfg of configEntries) {
-		if (!seen.has(cfg.key)) merged.push(cfg);
+		if (!seen.has(canonicalMcpServerName(cfg.name))) merged.push(cfg);
 	}
 	return merged;
 }

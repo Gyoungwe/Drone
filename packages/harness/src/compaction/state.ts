@@ -38,6 +38,7 @@ export interface CompactionGuardState {
 	pendingAutoCompact: boolean;
 	activeAutoCompact: boolean;
 	compactionHandledInRun: boolean;
+	protectedStatePending: boolean;
 }
 
 export type BoundedCompactRunner = (
@@ -72,6 +73,7 @@ export function createCompactionGuardState(): CompactionGuardState {
 		pendingAutoCompact: false,
 		activeAutoCompact: false,
 		compactionHandledInRun: false,
+		protectedStatePending: false,
 	};
 }
 

@@ -11,6 +11,8 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"playbooks/differential-expression/SKILL.md":
 		"58e4ed5cede215b53a2ecf220727674d34cb1271afe9baeb97b1df27b9543e53",
 	"playbooks/evidence-flywheel/SKILL.md": "2818d2ff9ec944867b3c8e14a710af73a8d852ced6811d9cabf35af4d64c65a9",
+	"playbooks/figure-aesthetic-recipe/SKILL.md":
+		"da1c43718c0750085519869e0514dc18efa5b33374f0ce647232bf6858d3364a",
 	"playbooks/figure-source-curation/SKILL.md":
 		"c17ba3e945beebe423ee1dd962eb5d03ec62c798b238762f0c87fa1aba06da74",
 	"playbooks/knowledge-explainer/SKILL.md":

@@ -186,3 +186,95 @@ it.each([
 	);
 	detach();
 });
+
+it("retries settled wakeup after false/error and becomes idempotent only after acceptance", async () => {
+	const run = makeRun({ revision: 5 });
+	const handoff = makeHandoff();
+	const store = {
+		readRunRecord: vi.fn(() => run),
+		readHandoff: vi.fn(() => handoff),
+	} as unknown as PiBotsStoreLibrary;
+	const bots = new BotHostRuntime({ agentDir: () => "/agent", piBots: { store: async () => store } });
+	const bus = createEventBus();
+	const wakeParentSession = vi
+		.fn<(_s: string, _k: string, _m: string) => Promise<boolean>>()
+		.mockResolvedValueOnce(false)
+		.mockRejectedValueOnce(new Error("transient token=secret-123"))
+		.mockResolvedValueOnce(true);
+	const detach = attachPiBotsRunLifecycle(bus, {
+		bots,
+		registry: registryWithChild(),
+		boundSessionId: () => "parent-1",
+		emitSessionEvent: vi.fn(),
+		wakeParentSession,
+	});
+	const parentBus = createChildEventBus(bus, "parent-1");
+	const ev = {
+		v: 1,
+		runId: run.runId,
+		dispatchId: run.dispatchId,
+		sessionId: run.sessionId,
+		state: run.state,
+		revision: run.revision,
+		handoffId: run.handoffId,
+	};
+	parentBus.emit(PI_BOTS_EVENTS.runSettled, ev);
+	await vi.waitFor(() => expect(wakeParentSession).toHaveBeenCalledTimes(1));
+	parentBus.emit(PI_BOTS_EVENTS.runSettled, ev);
+	await vi.waitFor(() => expect(wakeParentSession).toHaveBeenCalledTimes(2));
+	parentBus.emit(PI_BOTS_EVENTS.runSettled, ev);
+	await vi.waitFor(() => expect(wakeParentSession).toHaveBeenCalledTimes(3));
+	// Once accepted (returned true), further duplicates are skipped.
+	parentBus.emit(PI_BOTS_EVENTS.runSettled, ev);
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	expect(wakeParentSession).toHaveBeenCalledTimes(3);
+	detach();
+});
+
+it("caps wakeupSummary to <=600 chars and marks unsigned/unverified receipts explicitly", async () => {
+	const run = makeRun({ summary: "S".repeat(1500) });
+	const unsignedHandoff: PiBotsHandoffRecord = {
+		...makeHandoff(),
+		signed: false,
+		summary: "Long structured summary ".repeat(80),
+		findings: Array.from({ length: 8 }, (_, i) => ({
+			severity: "info" as const,
+			message: `Finding ${i}`,
+			evidence: [],
+		})),
+		reportPath: "results/full-review.md",
+	};
+	const store = {
+		readRunRecord: vi.fn(() => run),
+		readHandoff: vi.fn(() => unsignedHandoff),
+	} as unknown as PiBotsStoreLibrary;
+	const bots = new BotHostRuntime({ agentDir: () => "/agent", piBots: { store: async () => store } });
+	const bus = createEventBus();
+	const wakeTexts: string[] = [];
+	const detach = attachPiBotsRunLifecycle(bus, {
+		bots,
+		registry: registryWithChild(),
+		boundSessionId: () => "parent-1",
+		emitSessionEvent: vi.fn(),
+		wakeParentSession: async (_s, _k, text) => {
+			wakeTexts.push(text);
+			return true;
+		},
+	});
+	createChildEventBus(bus, "parent-1").emit(PI_BOTS_EVENTS.runSettled, {
+		v: 1,
+		runId: run.runId,
+		dispatchId: run.dispatchId,
+		sessionId: run.sessionId,
+		state: run.state,
+		revision: run.revision,
+		handoffId: run.handoffId,
+	});
+	await vi.waitFor(() => expect(wakeTexts).toHaveLength(1));
+	const text = wakeTexts[0] ?? "";
+	expect(text.length).toBeLessThanOrEqual(600);
+	expect(text).toContain("handoffId: handoff-1");
+	expect(text).toContain("unverified");
+	expect(text).toContain("已完成待核验");
+	detach();
+});

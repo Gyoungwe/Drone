@@ -1,7 +1,6 @@
 import type { LocalLayaStatusView, TodoItem } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import type { ProjectSpaceService } from "../project/project-space";
-
 import type {
 	AskRequest,
 	ConnectionState,
@@ -32,6 +31,9 @@ export type {
 	KnowledgeProposalResolution,
 	KnowledgeRelationItem,
 	KnowledgeRelations,
+	LiteratureAnnotation,
+	LiteratureAnnotationColor,
+	LiteratureAnnotationKind,
 	LiteratureAskOptions,
 	LiteratureAskTurn,
 	LiteratureCitation,
@@ -79,7 +81,6 @@ export type {
 	ToolTelemetryItem,
 	ToolTelemetryStats,
 } from "./types-telemetry";
-
 export type {
 	RecordUsageEventResult,
 	UsageCategory,
@@ -90,7 +91,6 @@ export type {
 	UsageStatsReport,
 	UsageTokenTotals,
 } from "./types-usage";
-
 export interface StatusBarItem {
 	readonly id: string;
 	readonly align: "left" | "right";

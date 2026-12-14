@@ -11,6 +11,13 @@ import { createSkillInstaller } from "../nsh-host/handlers/skills-install";
 import type { ConnectorCatalogItem, NshHostContext, RemoteSkillCatalogItem } from "../nsh-host/types";
 import { hostText } from "../reply-language";
 import type { InlineExtension, ToolDefinition } from "../session-engine/sdk";
+import {
+	buildCapabilityInstallDetails,
+	type CapabilityInstallStatus,
+	sanitizeAcquireError,
+} from "./capability-acquire-status";
+
+export type { CapabilityInstallStatus };
 
 export const CAPABILITY_ACQUIRE_TOOL_NAME = "capability_acquire";
 
@@ -35,6 +42,8 @@ export interface CapabilityAcquireDeps {
 	readonly defaultCwd: string;
 	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
 	readonly hasPendingReload?: (cwd?: string) => boolean;
+	readonly getRegisteredTools?: () => readonly string[];
+	readonly getLastReloadError?: (cwd?: string) => string | undefined;
 	readonly fetchOpts?: SafeFetchOptions;
 }
 
@@ -61,13 +70,23 @@ const parameters = Type.Object(
 	{ additionalProperties: false },
 );
 
-function buildNshContext(deps: CapabilityAcquireDeps, cwd: string): NshHostContext {
+function buildNshContext(
+	deps: CapabilityAcquireDeps,
+	cwd: string,
+	onReloadError: (reason: string) => void,
+): NshHostContext {
 	const targetCwd = cwd || deps.defaultCwd;
 	return {
 		backend: deps.reloadMcpSessions
 			? {
 					sessions: {
-						reloadMcpSessions: () => deps.reloadMcpSessions?.(targetCwd) ?? Promise.resolve(),
+						reloadMcpSessions: async (scopeCwd?: string) => {
+							try {
+								await deps.reloadMcpSessions?.(scopeCwd);
+							} catch (error) {
+								onReloadError(sanitizeAcquireError(error));
+							}
+						},
 					} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
 				}
 			: {},
@@ -284,7 +303,10 @@ export function makeCapabilityAcquireTool(deps: CapabilityAcquireDeps): ToolDefi
 		parameters,
 		execute: async (_id, raw, signal, _update, ctx) => {
 			const input = raw as Static<typeof parameters>;
-			const nshCtx = buildNshContext(deps, ctx.cwd || deps.defaultCwd);
+			let reloadFailure: string | undefined;
+			const nshCtx = buildNshContext(deps, ctx.cwd || deps.defaultCwd, (reason) => {
+				reloadFailure = reason;
+			});
 			if (input.action === "search") {
 				const query = (input.query ?? "").trim();
 				if (!query) throw new Error("search requires a non-empty query");
@@ -303,24 +325,17 @@ export function makeCapabilityAcquireTool(deps: CapabilityAcquireDeps): ToolDefi
 				input.action === "install_skill"
 					? await handleInstallSkill(nshCtx, input, deps, confirm, signal)
 					: await handleInstallMcp(nshCtx, input, confirm, signal);
-			const installed =
-				input.action === "install_mcp" ||
-				(!("blocked" in result && result.blocked) && !("previewOnly" in result && result.previewOnly));
+			const scopeCwd =
+				input.action === "install_skill" && input.scope === "project" ? nshCtx.defaultCwd : undefined;
 			const reloadDeferred =
-				deps.hasPendingReload?.(nshCtx.defaultCwd) ??
-				(typeof ctx.isIdle === "function" ? !ctx.isIdle() : false);
-			const details = installed
-				? {
-						...result,
-						reloadStatus: reloadDeferred ? ("deferred" as const) : ("reloaded" as const),
-						reloadMessage: reloadDeferred
-							? hostText(
-									"已写入配置，将在本轮结束/下一轮自动热加载生效，无需重启。",
-									"Configuration saved; hot reload will take effect automatically at the end of this turn or before the next turn—no restart needed.",
-								)
-							: hostText("已写入配置并完成热加载。", "Configuration saved and hot-reloaded."),
-					}
-				: result;
+				deps.hasPendingReload?.(scopeCwd) ?? (typeof ctx.isIdle === "function" ? !ctx.isIdle() : false);
+			const details = buildCapabilityInstallDetails({
+				action: input.action,
+				result: result as unknown as Record<string, unknown>,
+				reloadDeferred,
+				failureReason: reloadFailure ?? deps.getLastReloadError?.(scopeCwd),
+				registeredTools: deps.getRegisteredTools?.(),
+			});
 			return { content: [{ type: "text", text: JSON.stringify(details) }], details };
 		},
 	} as ToolDefinition;
@@ -330,7 +345,12 @@ export function makeCapabilityAcquireExtension(deps: CapabilityAcquireDeps): Inl
 	return {
 		name: "drone-capability-acquire",
 		factory: (pi) => {
-			pi.registerTool(makeCapabilityAcquireTool(deps));
+			pi.registerTool(
+				makeCapabilityAcquireTool({
+					...deps,
+					getRegisteredTools: deps.getRegisteredTools ?? (() => pi.getAllTools().map((t) => t.name)),
+				}),
+			);
 		},
 	};
 }

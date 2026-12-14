@@ -39,11 +39,15 @@ export interface HarnessCheckpoint {
 	version: 1;
 	epoch: number;
 	objective: string;
+	objectiveSourceId?: string;
 	deliverables: string[];
+	pendingItems?: string[];
 	findings: string[];
 	workState: string;
 	nextMove: string;
 	relevantFiles: string[];
+	activeTools?: string[];
+	protectedState?: string;
 	sources?: HarnessSourceRef[];
 }
 
@@ -66,6 +70,7 @@ export const HARNESS_CONTRACT = [
 	"Research harness contract:",
 	"- Inspect relevant files, data, and tool outputs before assuming or choosing a method.",
 	"- For specialized scientific databases, literature, protein/gene/drug queries, or knowledge-base lookups, check the turn routing hint and ready MCPs/Skills first (wake via `tool_search` or `codemode`) instead of bypassing them with ad-hoc `bash curl`; when a capability is genuinely missing locally, follow `capability-request` to search and ask user approval.",
+	"- Before writing scientific plotting scripts, search the knowledge base under `Plotting-Recipes/` for existing aesthetic recipes; when given a reference figure, paper URL, or Paper2Agent link to extract a plotting style recipe, follow `figure-aesthetic-recipe` and propose saving it to `Plotting-Recipes/`.",
 	"- Separate observations, interpretations, hypotheses, and unknowns; verify claims, numbers, and outputs against current sources or fresh runs.",
 	"- Treat simulated data, teacher outputs, pseudo-labels, and self-generated validators as assumptions, not real-world error checks.",
 	"- Preserve source data and existing work: write new results beside existing files rather than silently overwriting, keep partial results on failure, and verify final deliverables under their target conditions.",
@@ -199,12 +204,15 @@ export function renderHarnessPromptLayer(
 function renderSections(checkpoint: HarnessCheckpoint, findings: readonly string[]): string {
 	return [
 		`<drone-context-checkpoint epoch="${Math.max(0, Math.floor(checkpoint.epoch))}">`,
+		checkpoint.protectedState ? section("Protected state", checkpoint.protectedState) : "",
 		section("Objective", checkpoint.objective),
+		checkpoint.pendingItems?.length ? section("Pending items", checkpoint.pendingItems) : "",
 		section("Deliverables", checkpoint.deliverables),
 		section("Findings", findings),
 		section("Work state", checkpoint.workState),
 		section("Next move", checkpoint.nextMove),
 		section("Relevant files", checkpoint.relevantFiles),
+		checkpoint.activeTools?.length ? section("Active tools", checkpoint.activeTools.join(", ")) : "",
 		checkpoint.sources?.length ? ["### Sources", ...sourceLines(checkpoint.sources)].join("\n") : "",
 		"</drone-context-checkpoint>",
 	]

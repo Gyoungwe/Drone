@@ -84,9 +84,23 @@ export class LiveChildSessionControl {
 
 	async enqueueWakeup(sessionId: string, key: string, text: string): Promise<boolean> {
 		const entry = this.host.registry.get(sessionId);
-		if (!entry || entry.wakeupSuppressed || !text.trim()) return false;
+		if (!entry || entry.wakeupSuppressed || entry.readOnly || !text.trim()) {
+			log.info("parent wakeup rejected", sessionId, {
+				key,
+				reason: !entry
+					? "missing_session"
+					: entry.wakeupSuppressed
+						? "wakeup_suppressed"
+						: entry.readOnly
+							? "read_only"
+							: "empty_summary",
+			});
+			return false;
+		}
 		this.coordination.queueWakeup(sessionId, key, text);
 		await this.flushWakeups(sessionId);
+		const current = this.host.registry.get(sessionId);
+		if (!current || current.wakeupSuppressed || current.readOnly) return false;
 		return true;
 	}
 
@@ -97,7 +111,7 @@ export class LiveChildSessionControl {
 
 	private async drainWakeups(sessionId: string): Promise<void> {
 		const entry = this.host.registry.get(sessionId);
-		if (!entry || entry.wakeupSuppressed) {
+		if (!entry || entry.wakeupSuppressed || entry.readOnly) {
 			this.clearWakeupRetry(sessionId);
 			this.coordination.forget(sessionId);
 			return;
@@ -112,10 +126,15 @@ export class LiveChildSessionControl {
 					await this.send(sessionId, entry.parentSessionId ?? "", pending.text, "followUp", "parent");
 				else await this.prompt(sessionId, pending.text, "followUp");
 			} catch (error) {
-				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE)))
-					log.info("child completion wakeup deferred", sessionId, { error: String(error) });
+				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE))) {
+					const raw = error instanceof Error ? error.message : String(error);
+					const reason = raw
+						.replaceAll(/(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*\S+/giu, "$1=[redacted]")
+						.slice(0, 200);
+					log.info("child completion wakeup deferred", sessionId, { reason });
+				}
 				const current = this.host.registry.get(sessionId);
-				if (current && !current.wakeupSuppressed && !current.session.isStreaming) {
+				if (current && !current.wakeupSuppressed && !current.readOnly && !current.session.isStreaming) {
 					this.scheduleIdleWakeupRetry(sessionId);
 				}
 				return;

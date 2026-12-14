@@ -44,8 +44,11 @@ export interface SessionResourceHost {
 }
 
 export class SessionResourceService {
-	private readonly pendingReloads = new Set<string>();
-	private readonly activeReloads = new Map<string, Promise<boolean>>();
+	private configGeneration = 0;
+	private readonly pendingReloads = new Map<string, number>();
+	private readonly loadedGenerations = new Map<string, number>();
+	private readonly activeReloads = new Map<string, { generation: number; promise: Promise<boolean> }>();
+	private readonly lastReloadErrors = new Map<string, string>();
 
 	constructor(private readonly host: SessionResourceHost) {}
 
@@ -53,8 +56,14 @@ export class SessionResourceService {
 		return this.pendingReloads.has(sessionId);
 	}
 
+	getLastReloadError(sessionId: string): string | undefined {
+		return this.lastReloadErrors.get(sessionId);
+	}
+
 	forgetSession(sessionId: string): void {
 		this.pendingReloads.delete(sessionId);
+		this.loadedGenerations.delete(sessionId);
+		this.lastReloadErrors.delete(sessionId);
 	}
 
 	private createSkillMapper(cwd?: string): SlashSkillResolver {
@@ -242,62 +251,94 @@ export class SessionResourceService {
 		};
 	}
 
-	private runSessionReload(entry: RegisteredSession, logPrefix: string): Promise<boolean> {
+	private runSessionReload(
+		entry: RegisteredSession,
+		generation: number,
+		logPrefix: string,
+	): Promise<boolean> {
 		const { sessionId } = entry.session;
 		const inflight = this.activeReloads.get(sessionId);
-		if (inflight) return inflight;
-		const task = (async (): Promise<boolean> => {
+		if (inflight) {
+			if (generation > inflight.generation) {
+				this.pendingReloads.set(sessionId, Math.max(this.pendingReloads.get(sessionId) ?? 0, generation));
+			}
+			return inflight.promise;
+		}
+		const promise = (async (): Promise<boolean> => {
 			try {
 				await this.host.sessionEngine.reload(entry.session);
+				this.loadedGenerations.set(
+					sessionId,
+					Math.max(this.loadedGenerations.get(sessionId) ?? 0, generation),
+				);
+				this.lastReloadErrors.delete(sessionId);
 				return true;
 			} catch (err) {
+				const raw = err instanceof Error ? err.message : String(err);
+				this.lastReloadErrors.set(
+					sessionId,
+					raw
+						.replaceAll(/(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*\S+/giu, "$1=[redacted]")
+						.slice(0, 240),
+				);
 				this.host.log.warn(logPrefix, sessionId, err);
 				return false;
 			} finally {
 				this.activeReloads.delete(sessionId);
 			}
 		})();
-		this.activeReloads.set(sessionId, task);
-		return task;
+		this.activeReloads.set(sessionId, { generation, promise });
+		return promise;
 	}
 
 	/**
 	 * 若会话在流式/压缩期间跳过了热重载，在其空闲后补执行一次 sessionEngine.reload。
-	 * 自带按 sessionId 的防重入锁；若会话已关闭则顺手清理集合。
+	 * 自带按 (sessionId, configGeneration) 的防重入与同代次去重；若会话已关闭则顺手清理集合。
 	 */
 	async flushPendingReload(sessionId: string): Promise<boolean> {
 		const inflight = this.activeReloads.get(sessionId);
-		if (inflight) return inflight;
-		if (!this.pendingReloads.has(sessionId)) return false;
+		if (inflight) return inflight.promise;
+		const targetGeneration = this.pendingReloads.get(sessionId);
+		if (targetGeneration === undefined) return false;
 		const entry = this.host.registry.get(sessionId);
 		if (!entry) {
-			this.pendingReloads.delete(sessionId);
+			this.forgetSession(sessionId);
 			return false;
 		}
 		if (entry.session.isStreaming || entry.session.isCompacting) return false;
 		this.pendingReloads.delete(sessionId);
-		return this.runSessionReload(entry, "deferred MCP session reload failed");
+		if ((this.loadedGenerations.get(sessionId) ?? 0) >= targetGeneration) return false;
+		return this.runSessionReload(entry, targetGeneration, "deferred MCP session reload failed");
 	}
 
 	/**
 	 * MCP 配置变更后热重载空闲会话，对齐 CLI /reload。传 cwd 只重载该项目的会话；
 	 * 不传表示改的是用户级配置（影响所有项目），重载全部会话。
-	 * 忙碌会话记入 pendingReloads，待本轮结束或下一轮 prompt 前自动热载。
+	 * 同一 (sessionId, configGeneration) 合并去重，忙碌会话记入 pendingReloads。
 	 */
-	async reloadMcpSessions(cwd?: string): Promise<void> {
+	async reloadMcpSessions(cwd?: string, configGeneration?: number): Promise<void> {
+		const explicitGen =
+			typeof configGeneration === "number" && Number.isSafeInteger(configGeneration) && configGeneration > 0;
+		this.configGeneration = explicitGen
+			? Math.max(this.configGeneration, configGeneration)
+			: this.configGeneration + 1;
+		const generation = this.configGeneration;
 		const target = cwd ? resolve(cwd) : undefined;
 		for (const entry of this.host.registry.list()) {
 			if (target && resolve(entry.cwd) !== target) continue;
 			const { sessionId } = entry.session;
+			if ((this.loadedGenerations.get(sessionId) ?? 0) >= generation) continue;
 			if (entry.session.isStreaming || entry.session.isCompacting) {
-				this.pendingReloads.add(sessionId);
+				this.pendingReloads.set(sessionId, Math.max(this.pendingReloads.get(sessionId) ?? 0, generation));
 				this.host.log.info("defer MCP reload while session busy", sessionId, {
 					cwd: entry.cwd,
+					generation,
 				});
 				continue;
 			}
-			this.pendingReloads.delete(sessionId);
-			await this.runSessionReload(entry, "MCP session reload failed");
+			const pendingGen = this.pendingReloads.get(sessionId);
+			if (pendingGen !== undefined && pendingGen <= generation) this.pendingReloads.delete(sessionId);
+			await this.runSessionReload(entry, generation, "MCP session reload failed");
 		}
 	}
 }

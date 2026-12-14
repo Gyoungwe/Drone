@@ -5,6 +5,7 @@ import {
 	createDroneToolSearchExtension,
 	DRONE_TOOL_SEARCH_DEFAULT_LIMIT,
 	DRONE_TOOL_SEARCH_MAX_LIMIT,
+	type DroneToolSearchOptions,
 } from "./tool-search-wrapper";
 
 function setupHarness(
@@ -15,6 +16,7 @@ function setupHarness(
 		parameters?: unknown;
 	}>,
 	initialActive: string[],
+	options?: DroneToolSearchOptions,
 ) {
 	let active = [...initialActive];
 	let registered: ToolDefinition | undefined;
@@ -41,7 +43,7 @@ function setupHarness(
 		},
 	} as unknown as ExtensionAPI;
 
-	const ext = createDroneToolSearchExtension();
+	const ext = createDroneToolSearchExtension(options);
 	if (typeof ext === "function") ext(pi);
 	else ext.factory(pi);
 	if (!registered) throw new Error("tool_search was not registered");
@@ -190,5 +192,62 @@ describe("createDroneToolSearchExtension edge guards", () => {
 		);
 		expect((badRes.details as { loaded: string[] }).loaded).toEqual([]);
 		expect(getActive()).not.toContain("mcp__bad_schema");
+	});
+});
+
+describe("createDroneToolSearchExtension MCP namespace scoping", () => {
+	it("scopes explicit MCP namespace queries strictly to that server and never pulls cross-server tools", async () => {
+		const { tool, getActive } = setupHarness(
+			[
+				{
+					name: "mcp__biocontext_kb__search_gene",
+					description: "Search gene knowledge in BioContext KB",
+					exposure: "deferred",
+				},
+				{
+					name: "mcp__galaxy__run_workflow",
+					description: "Run Galaxy bioinformatics workflow for biocontext kb analysis",
+					exposure: "deferred",
+				},
+				{
+					name: "mcp__magpie__read_resource",
+					description: "Read magpie resource for biocontext",
+					exposure: "deferred",
+				},
+			],
+			["tool_search"],
+			{ listConfiguredMcpServers: () => ["biocontext-kb", "galaxy", "magpie", "chembl-mcp"] },
+		);
+
+		const bioRes = await tool.execute(
+			"call-ns-1",
+			{ query: "mcp__biocontext_kb" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		const loaded = (bioRes.details as { loaded: string[] }).loaded;
+		expect(loaded).toEqual(["mcp__biocontext_kb__search_gene"]);
+		expect(getActive()).not.toContain("mcp__galaxy__run_workflow");
+		expect(getActive()).not.toContain("mcp__magpie__read_resource");
+
+		// Configured in mcp.json but no tools registered yet -> deterministic diagnostic, no cross-server pull
+		const chemblRes = await tool.execute(
+			"call-ns-2",
+			{ query: "chembl" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		const chemblText = chemblRes.content[0]?.type === "text" ? chemblRes.content[0].text : "";
+		expect(chemblRes.details).toMatchObject({
+			loaded: [],
+			server: "chembl-mcp",
+			namespace: "chembl_mcp",
+			reason: "configured_but_unregistered",
+		});
+		expect(chemblText).toContain("chembl-mcp");
+		expect(chemblText).toContain("no registered tools");
+		expect(getActive()).not.toContain("mcp__galaxy__run_workflow");
 	});
 });

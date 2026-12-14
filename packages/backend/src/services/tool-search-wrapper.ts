@@ -4,9 +4,19 @@ import {
 	type InlineExtension,
 	TOOL_SEARCH_TOOL_NAME,
 } from "../session-engine/sdk";
+import {
+	extractMcpToolNamespace,
+	readConfiguredMcpServers,
+	resolveTargetMcpNamespace,
+	type TargetMcpNamespace,
+} from "./tool-search-namespace";
 
 export const DRONE_TOOL_SEARCH_DEFAULT_LIMIT = 3;
 export const DRONE_TOOL_SEARCH_MAX_LIMIT = 5;
+
+export interface DroneToolSearchOptions {
+	readonly listConfiguredMcpServers?: (cwd?: string) => readonly string[];
+}
 
 function tokenizeQuery(query: string): string[] {
 	return [
@@ -121,7 +131,100 @@ function clampSearchLimit(rawLimit: unknown): unknown {
 	return rawLimit;
 }
 
-function wrapToolSearchExecute(pi: ExtensionAPI, baseDef: ToolDefinition): ToolDefinition["execute"] {
+function scoreToolForSubQuery(
+	tool: { name: string; description: string },
+	tokens: readonly string[],
+): number {
+	if (!tokens.length) return 1;
+	const lowerName = tool.name.toLowerCase();
+	const lowerDesc = tool.description.toLowerCase();
+	let score = 0;
+	for (const tok of tokens) {
+		if (lowerName.includes(tok)) score += 3;
+		else if (lowerDesc.includes(tok)) score += 1;
+	}
+	return score;
+}
+
+function executeNamespaceScopedSearch(pi: ExtensionAPI, target: TargetMcpNamespace, rawLimit: unknown) {
+	const allTools = pi.getAllTools();
+	const inNamespace = allTools.filter(
+		(tool) =>
+			extractMcpToolNamespace(tool.name) === target.namespace &&
+			(tool.exposure as string | undefined) !== "hidden",
+	);
+	if (!inNamespace.length) {
+		const text = target.configuredName
+			? `MCP server "${target.configuredName}" (namespace "mcp__${target.namespace}") is configured in mcp.json, but currently has no registered tools (pending hot reload, connecting, or connection failed). Next step: wait for turn-end reload or check MCP server status/configuration in Settings.`
+			: `No tools are currently registered under MCP namespace "mcp__${target.namespace}". Next step: check configured MCP servers or install it via capability_acquire.`;
+		return {
+			content: [{ type: "text" as const, text }],
+			details: {
+				loaded: [] as string[],
+				namespace: target.namespace,
+				...(target.configuredName ? { server: target.configuredName } : {}),
+				reason: target.configuredName ? "configured_but_unregistered" : "namespace_not_registered",
+			},
+		};
+	}
+
+	const activeSet = new Set(pi.getActiveTools());
+	const tokens = tokenizeQuery(target.subQuery);
+	const activeMatches = inNamespace
+		.filter((t) => activeSet.has(t.name) && scoreToolForSubQuery(t, tokens) > 0)
+		.map((t) => t.name);
+	const clamped = clampSearchLimit(rawLimit);
+	const limit = typeof clamped === "number" ? clamped : DRONE_TOOL_SEARCH_DEFAULT_LIMIT;
+	const candidates = inNamespace
+		.filter(
+			(t) =>
+				!activeSet.has(t.name) &&
+				(t.exposure === "deferred" || t.exposure === "codemode") &&
+				isDeclarableToolSchema(t.parameters),
+		)
+		.map((t) => ({ tool: t, score: scoreToolForSubQuery(t, tokens) }))
+		.filter((item) => item.score > 0)
+		.sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
+		.slice(0, limit)
+		.map((item) => item.tool);
+
+	if (candidates.length > 0) {
+		pi.setActiveTools([...pi.getActiveTools(), ...candidates.map((t) => t.name)]);
+		const lines = candidates.map((t) => `- ${t.name}: ${t.description.trim().split(/\r?\n/u)[0] ?? ""}`);
+		const loadedText = `Loaded ${candidates.length} tool(s) from mcp__${target.namespace}. Available from your next call:\n${lines.join("\n")}`;
+		return {
+			content: [{ type: "text" as const, text: prependAlreadyAvailable(loadedText, activeMatches) }],
+			details: {
+				loaded: candidates.map((t) => t.name),
+				namespace: target.namespace,
+				...(activeMatches.length ? { alreadyAvailable: activeMatches } : {}),
+			},
+		};
+	}
+
+	if (activeMatches.length > 0) {
+		return {
+			content: [{ type: "text" as const, text: prependAlreadyAvailable("", activeMatches) }],
+			details: { loaded: [] as string[], namespace: target.namespace, alreadyAvailable: activeMatches },
+		};
+	}
+
+	const text = `MCP namespace "mcp__${target.namespace}" has ${inNamespace.length} registered tool(s), but none matched "${target.subQuery || target.namespace}" with a declarable schema.`;
+	return {
+		content: [{ type: "text" as const, text }],
+		details: {
+			loaded: [] as string[],
+			namespace: target.namespace,
+			reason: "no_declarable_match_in_namespace",
+		},
+	};
+}
+
+function wrapToolSearchExecute(
+	pi: ExtensionAPI,
+	baseDef: ToolDefinition,
+	options?: DroneToolSearchOptions,
+): ToolDefinition["execute"] {
 	return async (toolCallId, rawParams, signal, onUpdate, ctx) => {
 		const params = (rawParams ?? {}) as { query?: unknown; limit?: unknown };
 		const query = typeof params.query === "string" ? params.query : "";
@@ -135,9 +238,8 @@ function wrapToolSearchExecute(pi: ExtensionAPI, baseDef: ToolDefinition): ToolD
 			};
 		}
 
-		const alreadyAvailable = query.trim() ? findAlreadyActiveMatches(pi, query) : [];
-
 		const exact = validLimit && query.trim() ? findExactDeferredMatch(pi, query) : undefined;
+		const alreadyAvailable = query.trim() ? findAlreadyActiveMatches(pi, query) : [];
 		if (exact) {
 			pi.setActiveTools([...pi.getActiveTools(), exact.name]);
 			const firstLine = exact.description.trim().split(/\r?\n/u)[0] ?? "";
@@ -146,6 +248,14 @@ function wrapToolSearchExecute(pi: ExtensionAPI, baseDef: ToolDefinition): ToolD
 				content: [{ type: "text", text: prependAlreadyAvailable(loadedText, alreadyAvailable) }],
 				details: { loaded: [exact.name], ...(alreadyAvailable.length ? { alreadyAvailable } : {}) },
 			};
+		}
+
+		if (validLimit && query.trim()) {
+			const configured = options?.listConfiguredMcpServers
+				? options.listConfiguredMcpServers(ctx?.cwd)
+				: readConfiguredMcpServers(ctx?.cwd);
+			const targetNs = resolveTargetMcpNamespace(query, pi.getAllTools(), configured);
+			if (targetNs) return executeNamespaceScopedSearch(pi, targetNs, params.limit);
 		}
 
 		const result = await baseDef.execute(
@@ -176,8 +286,9 @@ function wrapToolSearchExecute(pi: ExtensionAPI, baseDef: ToolDefinition): ToolD
  * 1. Reports matching direct/active tools upfront so the model never thinks `subagent` is missing.
  * 2. Tightens default limit to 3 and clamps explicit limit to 5 to protect prompt cache stability.
  * 3. Loads only the exact tool when the query is an exact deferred tool name.
+ * 4. Enforces strict namespace scoping for explicit MCP server/prefix queries with deterministic diagnostics.
  */
-export function createDroneToolSearchExtension(): InlineExtension {
+export function createDroneToolSearchExtension(options?: DroneToolSearchOptions): InlineExtension {
 	const innerFactory = createToolSearchExtension();
 	return {
 		name: "drone-tool-search",
@@ -195,7 +306,7 @@ export function createDroneToolSearchExtension(): InlineExtension {
 			});
 			innerFactory(proxy);
 			if (!captured) return;
-			pi.registerTool({ ...captured, execute: wrapToolSearchExecute(pi, captured) });
+			pi.registerTool({ ...captured, execute: wrapToolSearchExecute(pi, captured, options) });
 		},
 	};
 }

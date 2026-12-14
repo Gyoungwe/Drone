@@ -14,6 +14,12 @@ import {
 	type RpcHandler,
 } from "../types";
 import { applyVerificationHit, importPdfs, previewPage, withTimeout } from "./import-pdf";
+import {
+	deletePaperAnnotation,
+	listPaperAnnotations,
+	removePaperAnnotations,
+	savePaperAnnotation,
+} from "./literature-annotations";
 import { normalizeDoi, prioritizeExactDoi, sanitizeCustomTerms } from "./literature-helpers";
 import { removeManagedFiles, resolveRecordSha } from "./literature-pdf";
 import {
@@ -197,6 +203,8 @@ function mutateHandlers(ctx: NshHostContext, lib: Library): Record<string, RpcHa
 					await removeManagedFiles(ctx, sha);
 				}
 			}
+			await removePaperAnnotations(ctx, targetId);
+			if (sha && sha !== targetId.toLowerCase()) await removePaperAnnotations(ctx, sha);
 			return { removed: true, id: targetId };
 		},
 	};
@@ -330,6 +338,10 @@ export function createLiteratureHandlers(ctx: NshHostContext): Record<string, Rp
 		},
 		"literature.outline": async (id) => extractOutline(ctx, await lib.find(id)),
 		"literature.searchInPaper": async (id, query) => searchInPaper(ctx, await lib.find(id), query),
+		"literature.listAnnotations": async (paperId) => listPaperAnnotations(ctx, paperId),
+		"literature.saveAnnotation": async (paperId, input) => savePaperAnnotation(ctx, paperId, input),
+		"literature.deleteAnnotation": async (paperId, annotationId) =>
+			deletePaperAnnotation(ctx, paperId, annotationId),
 		...mutateHandlers(ctx, lib),
 		...verifyAndSummaryHandlers(ctx, lib),
 		...aiAndVaultHandlers(ctx, lib),

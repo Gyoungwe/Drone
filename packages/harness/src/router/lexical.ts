@@ -87,3 +87,28 @@ export function lexicalCoverage(query: string, document: string): number {
 	const matched = [...terms].reduce((sum, [term, weight]) => sum + (available.has(term) ? weight : 0), 0);
 	return matched / totalWeight;
 }
+
+export const FIGURE_RECIPE_SKILL = "figure-aesthetic-recipe" as const;
+export const FIGURE_RECIPE_DOMAINS = ["figures-presentation", "knowledge-base"] as const;
+
+const FIGURE_RECIPE_STRONG_RE =
+	/审美配方|配色排版|参考图|绘图配方|出图风格|paper2agent|plotting-recipes|figure-aesthetic-recipe|figure-recipe/iu;
+const FIGURE_RECIPE_CHART_RE = /火山图|热图|箱线图|小提琴图|生存曲线|气泡图|桑基图|多面板图|科研绘图/u;
+
+export interface FigureRecipeLexicalMatch {
+	readonly matched: boolean;
+	readonly domains: readonly (typeof FIGURE_RECIPE_DOMAINS)[number][];
+	readonly skill?: typeof FIGURE_RECIPE_SKILL;
+}
+
+/** Matches plotting aesthetic recipe and reference-figure cues to plotting + knowledge domains and skill. */
+export function matchFigureRecipeLexical(text: string): FigureRecipeLexicalMatch {
+	if (FIGURE_RECIPE_STRONG_RE.test(text) || FIGURE_RECIPE_CHART_RE.test(text)) {
+		return {
+			matched: true,
+			domains: FIGURE_RECIPE_DOMAINS,
+			skill: FIGURE_RECIPE_SKILL,
+		};
+	}
+	return { matched: false, domains: [] };
+}

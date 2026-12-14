@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { DOMAINS, type DomainDefinition, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
 import { estTokens } from "../evaporation/estimate.ts";
 import type { IndexedEntry } from "./classify.ts";
+import { canonicalMcpServerName } from "./entries.ts";
 
 export const DIRECTORY_SKILL = "capability-directory";
 /** Token budgets the contract tests hold the router to (T768c / T810ab). */
@@ -137,7 +138,7 @@ export function hintText(domains: readonly DomainDefinition[], expanded: boolean
 		: `这个问题可能属于${names}领域，可用 ${loadTool} 解锁相关 skill 并查看延迟工具，再用 ${searchTool} 按需加载工具 schema。`;
 }
 
-/** Compact same-screen hint listing ready MCP servers for the routed domains (max 5). */
+/** Compact same-screen hint distinguishing registered MCP servers (with tool count) from configured-only ones. */
 export function mcpHintLine(
 	entries: readonly IndexedEntry[],
 	domains: readonly string[],
@@ -146,27 +147,39 @@ export function mcpHintLine(
 	if (domains.length === 0 || entries.length === 0) return undefined;
 	const domainSet = new Set(domains);
 	const seen = new Set<string>();
-	const matched: IndexedEntry[] = [];
+	const registered: IndexedEntry[] = [];
+	const configured: IndexedEntry[] = [];
 	for (const entry of entries) {
-		if (entry.kind !== "mcp" || !domainSet.has(entry.domain) || seen.has(entry.name)) continue;
-		seen.add(entry.name);
-		matched.push(entry);
+		if (entry.kind !== "mcp" || !domainSet.has(entry.domain)) continue;
+		const canon = canonicalMcpServerName(entry.name);
+		if (seen.has(canon)) continue;
+		seen.add(canon);
+		const isReady =
+			entry.readiness === "registered" || (entry.readiness === undefined && entry.tools.length > 0);
+		if (isReady) registered.push(entry);
+		else configured.push(entry);
 	}
-	if (matched.length === 0) return undefined;
+	if (registered.length === 0 && configured.length === 0) return undefined;
 	const searchTool = toolNameForProvider("tool_search", provider);
-	const items = matched
+	const modeOf = (entry: IndexedEntry) =>
+		entry.exposure === "codemode"
+			? "use codemode"
+			: entry.exposure === "direct"
+				? "direct"
+				: `use ${searchTool}`;
+	const readyItems = registered
 		.sort((a, b) => a.name.localeCompare(b.name))
 		.slice(0, 5)
-		.map((entry) => {
-			const mode =
-				entry.exposure === "codemode"
-					? "use codemode"
-					: entry.exposure === "direct"
-						? "direct"
-						: `use ${searchTool}`;
-			return `${entry.name} (${mode})`;
-		});
-	return `已就绪 MCP：${items.join("、")}。`;
+		.map((entry) => `${entry.name} (${entry.tools.length} tools, ${modeOf(entry)})`);
+	const remainingSlots = Math.max(0, 5 - readyItems.length);
+	const pendingItems = configured
+		.sort((a, b) => a.name.localeCompare(b.name))
+		.slice(0, remainingSlots)
+		.map((entry) => `${entry.name} (${modeOf(entry)}, 等待注册)`);
+	const parts: string[] = [];
+	if (readyItems.length > 0) parts.push(`已注册可用 MCP：${readyItems.join("、")}`);
+	if (pendingItems.length > 0) parts.push(`已配置等待注册 MCP：${pendingItems.join("、")}`);
+	return `${parts.join("；")}。`;
 }
 
 /**

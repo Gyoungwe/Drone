@@ -1,0 +1,96 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "../session-engine/sdk";
+
+const MCP_TOOL_NS_RE = /^mcp__([a-z0-9_]+?)__/iu;
+
+export interface TargetMcpNamespace {
+	readonly namespace: string;
+	readonly configuredName?: string;
+	readonly subQuery: string;
+}
+
+export function normalizeMcpNamespace(raw: string): string {
+	return raw
+		.trim()
+		.toLowerCase()
+		.replaceAll(/[^a-z0-9]+/gu, "_")
+		.replaceAll(/^_+|_+$/gu, "");
+}
+
+export function extractMcpToolNamespace(toolName: string): string | undefined {
+	const match = MCP_TOOL_NS_RE.exec(toolName);
+	return match?.[1]?.toLowerCase();
+}
+
+function serverAliases(name: string): string[] {
+	const ns = normalizeMcpNamespace(name);
+	if (!ns) return [];
+	const aliases = [ns];
+	if (ns.endsWith("_mcp") && ns.length > 6) aliases.push(ns.slice(0, -4));
+	return aliases;
+}
+
+export function readConfiguredMcpServers(cwd?: string): string[] {
+	const paths = [join(getAgentDir(), "mcp.json")];
+	if (cwd) paths.push(join(cwd, ".pi", "mcp.json"));
+	const names = new Set<string>();
+	for (const filePath of paths) {
+		if (!existsSync(filePath)) continue;
+		try {
+			const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/u, "")) as {
+				mcpServers?: Record<string, { enabled?: boolean }>;
+			};
+			if (!parsed?.mcpServers || typeof parsed.mcpServers !== "object") continue;
+			for (const [name, cfg] of Object.entries(parsed.mcpServers)) {
+				if (cfg && typeof cfg === "object" && cfg.enabled === false) continue;
+				if (name.trim()) names.add(name.trim());
+			}
+		} catch {
+			// Ignore malformed config here; Pi's config loader surfaces diagnostics separately.
+		}
+	}
+	return [...names];
+}
+
+export function resolveTargetMcpNamespace(
+	query: string,
+	allTools: ReturnType<ExtensionAPI["getAllTools"]>,
+	configuredServers: readonly string[],
+): TargetMcpNamespace | undefined {
+	const trimmed = query.trim();
+	if (!trimmed) return undefined;
+	const parts = trimmed.split(/\s+/u);
+	const head = parts[0] ?? "";
+	const subQuery = parts.slice(1).join(" ").trim();
+	const findConfigured = (ns: string) =>
+		configuredServers.find((name) => serverAliases(name).includes(ns) || normalizeMcpNamespace(name) === ns);
+
+	if (/^mcp__/iu.test(head)) {
+		const rest = head.slice(5);
+		const sepIdx = rest.indexOf("__");
+		const rawNs = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+		const namespace = normalizeMcpNamespace(rawNs);
+		if (!namespace) return undefined;
+		const tail = sepIdx >= 0 ? rest.slice(sepIdx + 2) : "";
+		return {
+			namespace,
+			configuredName: findConfigured(namespace),
+			subQuery: [tail, subQuery].filter(Boolean).join(" ").trim(),
+		};
+	}
+
+	if (parts.length > 1) return undefined;
+	const norm = normalizeMcpNamespace(trimmed);
+	if (!norm) return undefined;
+	const configuredName = configuredServers.find((name) => serverAliases(name).includes(norm));
+	if (configuredName) {
+		return { namespace: normalizeMcpNamespace(configuredName), configuredName, subQuery: "" };
+	}
+	for (const tool of allTools) {
+		const ns = extractMcpToolNamespace(tool.name);
+		if (ns && serverAliases(ns).includes(norm)) return { namespace: ns, subQuery: "" };
+	}
+	return undefined;
+}

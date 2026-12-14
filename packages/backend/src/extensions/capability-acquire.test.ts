@@ -265,9 +265,16 @@ it("installs MCP into mcp.json with deferred/codemode enforcement and blocks Aug
 		undefined,
 		busyCtx,
 	);
-	expect(tuRes.details).toMatchObject({ ok: true, exposure: "codemode", reloadStatus: "deferred" });
+	expect(tuRes.details).toMatchObject({
+		ok: true,
+		exposure: "codemode",
+		status: "pending_reload",
+		registeredToolCount: 0,
+		reloadStatus: "deferred",
+	});
 	expect((tuRes.details as { reloadMessage?: string }).reloadMessage).toMatch(/自动热加载|hot reload/iu);
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
+	expect(reloadMcpSessions).toHaveBeenCalledWith(undefined);
 	const cfg = JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8")) as {
 		mcpServers: Record<string, { exposure?: string }>;
 	};
