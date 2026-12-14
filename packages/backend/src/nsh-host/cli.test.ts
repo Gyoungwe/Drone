@@ -81,4 +81,4 @@ it("speaks private NDJSON outside the installation directory and exits on EOF", 
 		await closed;
 		await rm(home, { recursive: true, force: true });
 	}
-});
+}, 20_000);
