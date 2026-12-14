@@ -176,6 +176,7 @@ const pendingMemoryProposal = Type.Object(
 		sessionId: Type.String(),
 		cwd: Type.String(),
 		traceId: Type.String({ minLength: 1, maxLength: 128 }),
+		gateTraceId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 		worthMemory: Type.Boolean(),
 		worthVault: Type.Boolean(),
 		createdAt: Type.Integer({ minimum: 0 }),

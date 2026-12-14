@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { MemoryEntryRef } from "@drone/shared";
 import { createProjectRoster } from "../../project/project-roster";
 import {
@@ -12,9 +11,7 @@ import {
 import { expandHomePath } from "./knowledge-helpers";
 import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./workspace";
 
-const SUMMARY_TIMEOUT_MS = 2_500;
-const SUMMARY_MIN_LENGTH = 140;
-const MAX_SUMMARY_CACHE_ENTRIES = 256;
+const FASTBRAIN_OUTCOME_TOPIC = "pi-fastbrain:outcome/v1";
 const GLOBAL_SCOPE_HINT =
 	/\b(global|all projects|cross-project|user preference|always use|default style)\b|跨项目|全局|通用偏好|默认规则|默认使用/i;
 
@@ -95,59 +92,6 @@ function inferProposalScope(proposal: {
 	return GLOBAL_SCOPE_HINT.test(text) ? "global" : "project";
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			promise.catch(() => null),
-			new Promise<null>((resolve) => {
-				timer = setTimeout(() => resolve(null), ms);
-			}),
-		]);
-	} finally {
-		if (timer) clearTimeout(timer);
-	}
-}
-
-async function polishProposalSummary(
-	ctx: NshHostContext,
-	cache: Map<string, string>,
-	traceId: string,
-	rawContent: string,
-): Promise<string> {
-	const trimmed = rawContent.trim();
-	const summarize = ctx.backend.completeSummary;
-	if (!trimmed || !summarize) return rawContent;
-	if (trimmed.length <= SUMMARY_MIN_LENGTH && !trimmed.includes("\n")) return rawContent;
-	const cacheKey = `${traceId}:${createHash("sha256").update(trimmed).digest("hex")}`;
-	const cached = cache.get(cacheKey);
-	if (cached) {
-		cache.delete(cacheKey);
-		cache.set(cacheKey, cached);
-		return cached;
-	}
-	const polished = await withTimeout(
-		Promise.resolve().then(() =>
-			summarize(
-				"将以下待沉淀记忆内容整理为简洁、保留关键事实与参数的 1-3 句摘要，不遗漏阈值、路径或决策结论，仅输出整理后的正文。",
-				trimmed.slice(0, 2000),
-				320,
-			),
-		),
-		SUMMARY_TIMEOUT_MS,
-	);
-	const text = typeof polished === "string" ? polished.trim() : "";
-	if (!text) return rawContent;
-	if (cache.has(cacheKey)) {
-		cache.delete(cacheKey);
-	} else if (cache.size >= MAX_SUMMARY_CACHE_ENTRIES) {
-		const oldest = cache.keys().next().value;
-		if (oldest !== undefined) cache.delete(oldest);
-	}
-	cache.set(cacheKey, text);
-	return text;
-}
-
 async function readSessionTitleMap(ctx: NshHostContext): Promise<Map<string, string>> {
 	const metas = (await ctx.backend.sessions?.listAllSessions().catch(() => [])) ?? [];
 	const titles = new Map<string, string>();
@@ -160,28 +104,95 @@ async function readSessionTitleMap(ctx: NshHostContext): Promise<Map<string, str
 	return titles;
 }
 
-async function listMemoryProposals(
-	ctx: NshHostContext,
-	summaryCache: Map<string, string>,
-): Promise<MemoryProposal[]> {
+async function listMemoryProposals(ctx: NshHostContext): Promise<MemoryProposal[]> {
 	const pending = ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? [];
 	if (pending.length === 0) return [];
 	const sessionTitles = await readSessionTitleMap(ctx);
-	return Promise.all(
-		pending.map(async (p): Promise<MemoryProposal> => {
-			const rawSummary = p.suggestedContent ?? "";
-			const summary = await polishProposalSummary(ctx, summaryCache, p.traceId, rawSummary);
-			const sessionTitle = p.sessionId ? sessionTitles.get(p.sessionId) : undefined;
-			return {
-				id: p.traceId,
-				sourcePath: p.sessionId ?? "",
-				...(sessionTitle ? { sourceSessionTitle: sessionTitle } : {}),
-				title: p.suggestedTitle ?? rawSummary.slice(0, 80) ?? p.traceId,
-				summary,
-				suggestedScope: inferProposalScope(p),
-				status: "pending",
-			};
-		}),
+	return pending.map((p): MemoryProposal => {
+		const summary = p.suggestedContent ?? "";
+		const sessionTitle = p.sessionId ? sessionTitles.get(p.sessionId) : undefined;
+		return {
+			id: p.traceId,
+			sourcePath: p.sessionId ?? "",
+			...(sessionTitle ? { sourceSessionTitle: sessionTitle } : {}),
+			title: p.suggestedTitle ?? summary.slice(0, 80) ?? p.traceId,
+			summary,
+			suggestedScope: inferProposalScope(p),
+			status: "pending",
+		};
+	});
+}
+
+interface EmittedOutcome {
+	readonly traceId: string;
+	readonly userAction: "accepted" | "edited" | "rejected";
+}
+
+function parseEmittedOutcome(topic: string, payload: unknown): EmittedOutcome | null {
+	if (topic !== FASTBRAIN_OUTCOME_TOPIC || !payload || typeof payload !== "object") return null;
+	const data = payload as Record<string, unknown>;
+	const traceId = typeof data.traceId === "string" ? data.traceId.trim() : "";
+	const userAction = data.userAction;
+	if (!traceId || (userAction !== "accepted" && userAction !== "edited" && userAction !== "rejected")) {
+		return null;
+	}
+	return { traceId, userAction };
+}
+
+type PendingProposalItem = ReturnType<
+	NonNullable<NshHostContext["backend"]["decisionFeedback"]>["listPendingMemoryProposals"]
+>[number];
+
+async function resolveProposalViaPiCore(
+	ctx: NshHostContext,
+	resolveViaPiCore: NonNullable<NonNullable<NshHostContext["backend"]["memory"]>["resolveProposal"]>,
+	found: PendingProposalItem,
+	choice: "project" | "global" | "discard",
+	cwd: string,
+	gateTraceId: string | undefined,
+	opts: ResolveProposalOptions,
+): Promise<MemoryItem | null> {
+	const emittedOutcomes: EmittedOutcome[] = [];
+	const result = await resolveViaPiCore({
+		proposal: {
+			traceId: found.traceId,
+			...(gateTraceId ? { gateTraceId } : {}),
+			name: found.suggestedTitle ?? "Accepted memory",
+			body: found.suggestedContent ?? "",
+		},
+		choice,
+		projectPath: cwd,
+		...(opts.editedTitle !== undefined ? { editedName: opts.editedTitle } : {}),
+		...(opts.editedContent !== undefined ? { editedBody: opts.editedContent } : {}),
+		appendResolution: () => found.resolve?.(choice),
+		events: {
+			emit: (topic, payload) => {
+				const parsed = parseEmittedOutcome(topic, payload);
+				if (parsed) emittedOutcomes.push(parsed);
+			},
+		},
+	});
+	for (const outcome of emittedOutcomes) {
+		await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", outcome.traceId, {
+			userAction: outcome.userAction,
+		});
+	}
+	if (choice === "discard") return null;
+	const savedRef = result.saved
+		? encodeRefId({ kind: "file", layer: result.saved.layer, file: result.saved.file })
+		: null;
+	const listed = savedRef
+		? (await listFromSingleCwd(ctx, cwd, choice)).find((item) => item.id === savedRef)
+		: undefined;
+	return (
+		listed ?? {
+			id: savedRef ?? `file:${choice}:${found.traceId}`,
+			scope: choice,
+			title: (opts.editedTitle ?? found.suggestedTitle ?? "Accepted memory").trim(),
+			content: (opts.editedContent ?? found.suggestedContent ?? "").trim(),
+			...(choice === "project" ? { projectCwd: cwd } : {}),
+			updatedAt: Date.now(),
+		}
 	);
 }
 
@@ -197,39 +208,53 @@ async function resolveMemoryProposal(
 		typeof rawOptions === "string"
 			? { projectCwd: rawOptions }
 			: ((rawOptions ?? {}) as ResolveProposalOptions);
-	const proposals = ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? [];
-	const found = proposals.find((p) => p.traceId === id);
-
+	const found = (ctx.backend.decisionFeedback?.listPendingMemoryProposals() ?? []).find(
+		(p) => p.traceId === id,
+	);
 	if (!found || !["dismiss", "accept_global", "accept_project"].includes(action))
 		throw new NshHostError("INVALID_ARGS", "Invalid proposal or action");
-	if (action === "dismiss") {
-		await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
-			userAction: "dismissed",
-		});
-		if (found.sessionId) ctx.telemetry?.recordProposalOutcome(found.sessionId, "memory", "dismissed");
-		return null;
-	}
 
-	const scope = action === "accept_global" ? "global" : "project";
-	const title = opts.editedTitle ?? found.suggestedTitle ?? "Accepted memory";
-	const content = opts.editedContent ?? found.suggestedContent ?? "";
-	const cwd =
-		scope === "global"
+	const choice = action === "dismiss" ? "discard" : action === "accept_global" ? "global" : "project";
+	const gateTraceId =
+		typeof found.gateTraceId === "string" && found.gateTraceId.trim() ? found.gateTraceId.trim() : undefined;
+	const rawCwd =
+		choice === "global"
 			? opts.projectCwd?.trim() || found.cwd?.trim() || ctx.defaultCwd
-			: opts.projectCwd !== undefined
-				? opts.projectCwd
-				: (found.cwd ?? "");
-
-	const saved = await upsert(ctx, { scope, title, content, projectCwd: cwd });
-	await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", id, {
-		userAction: "accepted",
-	});
-	if (found.sessionId) ctx.telemetry?.recordProposalOutcome(found.sessionId, "memory", "adopted");
+			: choice === "project"
+				? (opts.projectCwd ?? found.cwd ?? "")
+				: found.cwd?.trim() || ctx.defaultCwd;
+	const cwd = choice === "discard" ? rawCwd : await resolveMemoryCwd(ctx, rawCwd);
+	const resolveViaPiCore = ctx.backend.memory?.resolveProposal;
+	let saved: MemoryItem | null = null;
+	if (resolveViaPiCore) {
+		saved = await resolveProposalViaPiCore(ctx, resolveViaPiCore, found, choice, cwd, gateTraceId, opts);
+	} else if (choice === "discard") {
+		found.resolve?.("discard");
+		if (gateTraceId)
+			await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", gateTraceId, {
+				userAction: "rejected",
+			});
+	} else {
+		const baseTitle = found.suggestedTitle ?? "Accepted memory";
+		const baseContent = found.suggestedContent ?? "";
+		const title = opts.editedTitle ?? baseTitle;
+		const content = opts.editedContent ?? baseContent;
+		saved = await upsert(ctx, { scope: choice, title, content, projectCwd: cwd });
+		found.resolve?.(choice);
+		if (gateTraceId) {
+			const userAction =
+				title.trim() !== baseTitle.trim() || content.trim() !== baseContent.trim() ? "edited" : "accepted";
+			await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", gateTraceId, {
+				userAction,
+			});
+		}
+	}
+	const outcome = choice === "discard" ? "dismissed" : "adopted";
+	if (found.sessionId) ctx.telemetry?.recordProposalOutcome(found.sessionId, "memory", outcome);
 	return saved;
 }
 
 export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
-	const summaryCache = new Map<string, string>();
 	return {
 		"memory.upsert": (raw) => upsert(ctx, raw),
 		"memory.list": async (rawScope, rawProjectCwd): Promise<MemoryItem[]> => {
@@ -255,7 +280,7 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			const cwd = await resolveMemoryCwd(ctx, target);
 			await mem.delete(cwd, ref);
 		},
-		"memory.listProposals": () => listMemoryProposals(ctx, summaryCache),
+		"memory.listProposals": () => listMemoryProposals(ctx),
 		"memory.resolveProposal": (rawId, rawAction, rawOptions) =>
 			resolveMemoryProposal(ctx, rawId, rawAction, rawOptions),
 	};

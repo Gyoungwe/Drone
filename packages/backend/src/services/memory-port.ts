@@ -1,5 +1,9 @@
 import { MEMORY_ERROR_CODES, type MemoryProjectStatus } from "@drone/shared";
-import type { PiCoreSource } from "../extensions/pi-core-library";
+import type {
+	PiCoreResolveMemoryProposalInput,
+	PiCoreResolveMemoryProposalResult,
+	PiCoreSource,
+} from "../extensions/pi-core-library";
 import { projectLayerAvailable } from "../memory/placement";
 import { createMemoryUserPort, type MemoryUserPort } from "./memory-user-port";
 
@@ -8,6 +12,7 @@ export interface MemoryServicePort extends MemoryUserPort {
 	copyProjectMemories(source: string, target: string): Promise<number>;
 	clear(cwd: string): Promise<MemoryProjectStatus>;
 	clearProject(cwd: string, options: { confirm: true }): Promise<{ cleared: number }>;
+	resolveProposal?(input: PiCoreResolveMemoryProposalInput): Promise<PiCoreResolveMemoryProposalResult>;
 }
 
 export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort {
@@ -38,6 +43,13 @@ export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort
 		clearProject: (cwd, options) => {
 			if (options?.confirm !== true) throw new Error(MEMORY_ERROR_CODES.clearNeedsConfirm);
 			return clear(cwd);
+		},
+		resolveProposal: async (input) => {
+			const lib = await piCore.lib();
+			if (typeof lib.resolveMemoryProposal !== "function") {
+				throw new Error("Bundled pi-core does not export resolveMemoryProposal");
+			}
+			return lib.resolveMemoryProposal(input);
 		},
 	};
 }

@@ -233,3 +233,55 @@ it("rejects symlinked bundleDir in packaged mode", async () => {
 		await rm(parent, { recursive: true, force: true });
 	}
 });
+
+it("preserves loopback update env vars while stripping non-loopback overrides and packaged brew test bin", async () => {
+	const entry = fileURLToPath(new URL("./cli.ts", import.meta.url));
+	const preloadUrl = new URL("../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url);
+	const devLoopbackEnv: NodeJS.ProcessEnv = {
+		HOME: "/home/researcher",
+		DRONE_SHELL_VERSION: "0.40.1",
+		DRONE_INSTALL_METHOD: "homebrew-cask",
+		DRONE_UPDATE_STATE_DIR: "/tmp/slots",
+		DRONE_UPDATE_BASE_URL: "http://127.0.0.1:43199",
+		DRONE_UPDATE_PUBLIC_KEY_PEM: "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----",
+		DRONE_HOMEBREW_TEST_BIN: "/tmp/fake-brew.sh",
+		POISON: "1",
+	};
+	assertSecureNodeRuntime({
+		mode: "development",
+		platform: "darwin",
+		env: devLoopbackEnv,
+		entry,
+		execArgv: ["--disable-sigusr1", "--import", preloadUrl.href],
+	});
+	expect(devLoopbackEnv.DRONE_UPDATE_BASE_URL).toBe("http://127.0.0.1:43199");
+	expect(devLoopbackEnv.DRONE_UPDATE_PUBLIC_KEY_PEM).toContain("BEGIN PUBLIC KEY");
+	expect(devLoopbackEnv.DRONE_UPDATE_STATE_DIR).toBe("/tmp/slots");
+	expect(devLoopbackEnv.DRONE_SHELL_VERSION).toBe("0.40.1");
+	expect(devLoopbackEnv.DRONE_INSTALL_METHOD).toBe("homebrew-cask");
+	expect(devLoopbackEnv.DRONE_HOMEBREW_TEST_BIN).toBe("/tmp/fake-brew.sh");
+	expect(devLoopbackEnv.POISON).toBeUndefined();
+
+	const { dir, entryPath } = await createFakeBundle();
+	try {
+		const prodEvilEnv: NodeJS.ProcessEnv = {
+			HOME: "/home/researcher",
+			DRONE_UPDATE_BASE_URL: "https://evil.example.com",
+			DRONE_UPDATE_PUBLIC_KEY_PEM: "-----BEGIN PUBLIC KEY-----\nEVIL\n-----END PUBLIC KEY-----",
+			DRONE_HOMEBREW_TEST_BIN: "/tmp/evil-brew.sh",
+		};
+		assertSecureNodeRuntime({
+			mode: "packaged",
+			bundleDir: dir,
+			platform: "darwin",
+			env: prodEvilEnv,
+			entry: entryPath,
+			execArgv: ["--disable-sigusr1"],
+		});
+		expect(prodEvilEnv.DRONE_UPDATE_BASE_URL).toBeUndefined();
+		expect(prodEvilEnv.DRONE_UPDATE_PUBLIC_KEY_PEM).toBeUndefined();
+		expect(prodEvilEnv.DRONE_HOMEBREW_TEST_BIN).toBeUndefined();
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

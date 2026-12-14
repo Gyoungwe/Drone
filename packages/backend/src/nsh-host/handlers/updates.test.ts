@@ -1,9 +1,13 @@
+import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { PUBLIC_KEYS, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
@@ -216,3 +220,163 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 		code: "HOMEBREW_UNAVAILABLE",
 	});
 });
+
+type BuildNshHotUpdateFn = (opts: {
+	version: string;
+	keyId: string;
+	sourceDir: string;
+	outDir: string;
+	minShellVersion: string;
+	notes: string;
+	privateKeyPem: string;
+}) => { manifestPath: string; sigPath: string; tarballPath: string };
+
+async function setupCliHotUpdateServer(onTestFinished: (fn: () => Promise<void>) => void) {
+	const workDir = await mkdtemp(join(tmpdir(), "drone-cli-hot-e2e-"));
+	onTestFinished(() => rm(workDir, { recursive: true, force: true }));
+	const sourceDir = join(workDir, "src");
+	const outDir = join(workDir, "out");
+	const slotsDir = join(workDir, "slots");
+	await mkdir(sourceDir, { recursive: true });
+	await writeFile(join(sourceDir, "host.mjs"), 'export const hotVersion = "0.40.99";\n', "utf8");
+
+	const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+	const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+	const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+
+	const builderUrl = new URL("../../../../../scripts/build-nsh-hot-update.mjs", import.meta.url).href;
+	const { buildNshHotUpdate } = (await import(builderUrl)) as { buildNshHotUpdate: BuildNshHotUpdateFn };
+	const built = buildNshHotUpdate({
+		version: "0.40.99",
+		keyId: "v1",
+		sourceDir,
+		outDir,
+		minShellVersion: "0.40.0",
+		notes: "Signed E2E hot update 0.40.99",
+		privateKeyPem,
+	});
+	const files = new Map<string, Buffer>([
+		["/nsh-core-manifest.json", await readFile(built.manifestPath)],
+		["/nsh-core-manifest.sig", await readFile(built.sigPath)],
+		["/drone-nsh-core-0.40.99.tgz", await readFile(built.tarballPath)],
+	]);
+	const requestedUrls: string[] = [];
+	const server = createServer((req, res) => {
+		const url = req.url ?? "";
+		requestedUrls.push(url);
+		const payload = files.get(url);
+		res.writeHead(payload ? 200 : 404);
+		res.end(payload ?? "not found");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+	const fakeBrew = join(workDir, "fake-brew.sh");
+	await writeFile(fakeBrew, '#!/bin/sh\necho "CLI_BREW:$*"\n', "utf8");
+	await chmod(fakeBrew, 0o755);
+	return { workDir, slotsDir, baseUrl, publicKeyPem, fakeBrew, requestedUrls };
+}
+
+function spawnCliRpcClient(env: NodeJS.ProcessEnv, cwd: string) {
+	const child = spawn(
+		process.execPath,
+		[
+			"--disable-sigusr1",
+			"--import",
+			new URL("../../../../../node_modules/jiti/lib/jiti-register.mjs", import.meta.url).href,
+			fileURLToPath(new URL("../cli.ts", import.meta.url)),
+		],
+		{ cwd, env },
+	);
+	const closed = once(child, "close");
+	let logs = "";
+	child.stderr.on("data", (chunk) => {
+		logs += chunk;
+	});
+	const frames = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+	let nextId = 1;
+	const rpc = async (method: string, args: unknown[] = []) => {
+		const id = `req-${nextId++}`;
+		child.stdin.write(`${JSON.stringify({ type: "invoke", id, method, args })}\n`);
+		for (;;) {
+			const next = await frames.next();
+			if (next.done) throw new Error(`cli.ts closed early: ${logs}`);
+			const msg = JSON.parse(next.value) as {
+				type?: string;
+				id?: string;
+				ok?: boolean;
+				data?: unknown;
+				code?: string;
+				error?: string;
+			};
+			if (msg.type === "result" && msg.id === id) {
+				if (!msg.ok) throw new Error(`${msg.code}: ${msg.error}`);
+				return msg.data;
+			}
+		}
+	};
+	return { child, closed, frames, rpc, getLogs: () => logs };
+}
+
+it("runs real cli.ts process E2E hot-update with buildNshHotUpdate over loopback HTTP", async ({
+	onTestFinished,
+}) => {
+	const { workDir, slotsDir, baseUrl, publicKeyPem, fakeBrew, requestedUrls } =
+		await setupCliHotUpdateServer(onTestFinished);
+	const env: NodeJS.ProcessEnv = {
+		PATH: process.env.PATH,
+		HOME: workDir,
+		DRONE_SHELL_VERSION: "0.40.1",
+		DRONE_INSTALL_METHOD: "homebrew-cask",
+		DRONE_UPDATE_BASE_URL: baseUrl,
+		DRONE_UPDATE_PUBLIC_KEY_PEM: publicKeyPem,
+		DRONE_UPDATE_STATE_DIR: slotsDir,
+		DRONE_HOMEBREW_TEST_BIN: fakeBrew,
+	};
+	const { child, closed, frames, rpc, getLogs } = spawnCliRpcClient(env, workDir);
+	try {
+		const hello = { type: "hello", protocolVersion: 1, lastSeq: 0, clientInfo: { name: "e2e" } };
+		child.stdin.write(`${JSON.stringify(hello)}\n`);
+		const welcome = JSON.parse((await frames.next()).value ?? "null") as { type?: string };
+		expect(welcome.type, getLogs()).toBe("welcome");
+		expect(await rpc("updates.status")).toMatchObject({ currentVersion: "0.40.1", activeSlot: null });
+		expect(await rpc("updates.check")).toMatchObject({
+			currentVersion: "0.40.1",
+			latestVersion: "0.40.99",
+			verified: true,
+			hotUpdateAvailable: true,
+		});
+		const applied = (await rpc("updates.applyHotUpdate")) as {
+			ok: boolean;
+			activeVersion: string;
+			activeSlot: string | null;
+		};
+		expect(applied).toMatchObject({ ok: true, activeVersion: "0.40.99" });
+		expect(applied.activeSlot).toMatch(/^0\.40\.99-/);
+		const after = (await rpc("updates.status")) as UpdateStatusSnapshot;
+		expect(after).toMatchObject({ currentVersion: "0.40.99", restartRecommended: true });
+		expect(await readFile(join(slotsDir, "slots", after.activeSlot ?? "", "host.mjs"), "utf8")).toContain(
+			"0.40.99",
+		);
+		expect(requestedUrls).toEqual(
+			expect.arrayContaining([
+				"/nsh-core-manifest.json",
+				"/nsh-core-manifest.sig",
+				"/drone-nsh-core-0.40.99.tgz",
+			]),
+		);
+		const brewRes = (await rpc("updates.upgradeHomebrew")) as {
+			ok: boolean;
+			exitCode: number;
+			stdout: string;
+		};
+		expect(brewRes).toMatchObject({ ok: true, exitCode: 0 });
+		expect(brewRes.stdout.trim()).toBe("CLI_BREW:upgrade --cask gyoungwe/drone/drone");
+		child.stdin.end();
+		expect(await closed).toEqual([0, null]);
+	} finally {
+		if (child.exitCode === null) child.kill();
+		await closed;
+	}
+}, 25_000);

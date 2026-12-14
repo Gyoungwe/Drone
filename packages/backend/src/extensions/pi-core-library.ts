@@ -66,7 +66,50 @@ interface PiCoreUserInput {
 	file?: string;
 }
 
+export interface PiCorePendingMemoryProposal {
+	readonly traceId: string;
+	readonly gateTraceId?: string;
+	readonly name: string;
+	readonly body: string;
+	readonly basis?: "user-stated";
+	readonly userQuote?: string;
+}
+
+export interface PiCoreMemoryProposalResolutionEntry {
+	readonly v: 1;
+	readonly traceId: string;
+	readonly choice: "project" | "global" | "discard";
+	readonly gateTraceId?: string;
+}
+
+export interface PiCoreResolveMemoryProposalInput {
+	readonly proposal: PiCorePendingMemoryProposal;
+	readonly choice: "project" | "global" | "discard";
+	readonly projectPath: string;
+	readonly globalDir?: string | null;
+	readonly editedName?: string;
+	readonly editedBody?: string;
+	readonly events?: {
+		emit(topic: string, payload: unknown): void;
+	};
+	readonly appendResolution?: (entry: PiCoreMemoryProposalResolutionEntry) => void;
+}
+
+export interface PiCoreResolveMemoryProposalResult {
+	readonly traceId: string;
+	readonly choice: "project" | "global" | "discard";
+	readonly gateTraceId?: string;
+	readonly userAction: "accepted" | "edited" | "rejected";
+	readonly outcomeEmitted: boolean;
+	readonly saved?: {
+		readonly layer: "project" | "global";
+		readonly file: string;
+		readonly revisionId: number;
+	};
+}
+
 export interface PiCoreLibrary {
+	readonly FASTBRAIN_OUTCOME_TOPIC?: string;
 	projectMemoryCount(projectPath: string): number;
 	copyProjectMemories(source: string, target: string): number;
 	listMemories(location: PiCoreLocation): { entries: PiCoreEntry[] };
@@ -78,6 +121,10 @@ export interface PiCoreLibrary {
 		location: PiCoreLocation,
 		query: PiCoreMemorySourceQuery,
 	): { v: 1; layer: "project" | "global"; matches: PiCoreEntry[] };
+	listPendingMemoryProposals?(
+		branch: readonly { readonly type?: string; readonly customType?: string; readonly data?: unknown }[],
+	): PiCorePendingMemoryProposal[];
+	resolveMemoryProposal?(input: PiCoreResolveMemoryProposalInput): PiCoreResolveMemoryProposalResult;
 }
 
 async function importLibrary(pkg: BundledExtensionPackage): Promise<PiCoreLibrary> {

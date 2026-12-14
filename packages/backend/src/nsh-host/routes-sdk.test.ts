@@ -165,7 +165,7 @@ it("keeps a proposal pending when its saved body differs", async () => {
 		},
 		decisionFeedback: {
 			listPendingMemoryProposals: () => [
-				{ traceId: "note", cwd, suggestedTitle: "Note", suggestedContent: "expected" },
+				{ traceId: "note", gateTraceId: "note", cwd, suggestedTitle: "Note", suggestedContent: "expected" },
 			],
 			resolveDecisionOutcome,
 		},
@@ -178,15 +178,13 @@ it("keeps a proposal pending when its saved body differs", async () => {
 });
 async function memoryVerificationFixture() {
 	const { ctx, cwd } = await workspace();
-	const stored = new Map<
-		string,
-		{
-			ref: { kind: "file"; layer: "project" | "global"; file: string };
-			layer: "project" | "global";
-			title: string;
-			body: string;
-		}
-	>();
+	type Entry = {
+		ref: { kind: "file"; layer: "project" | "global"; file: string };
+		layer: "project" | "global";
+		title: string;
+		body: string;
+	};
+	const stored = new Map<string, Entry>();
 	let seq = 0;
 	let corruptNextProject = true;
 	const corruptGlobal = true;
@@ -225,6 +223,7 @@ async function memoryVerificationFixture() {
 			listPendingMemoryProposals: () => [
 				{
 					traceId: "p1",
+					gateTraceId: "p1",
 					cwd,
 					suggestedTitle: "Cafe\u0301  Note",
 					suggestedContent: "  line 1\r\nline 2\n  ",

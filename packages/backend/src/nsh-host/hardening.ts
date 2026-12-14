@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
+import { isLoopbackUpdateBaseUrl } from "./nsh-updater-crypto";
 import { NshHostError } from "./types";
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -287,10 +288,33 @@ function buildSafePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): strin
 	].join(";");
 }
 
-function sanitizeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void {
+const INSTALL_METHODS = new Set(["homebrew-cask", "dmg-portable", "dev"]);
+
+function shouldKeepUpdateEnv(
+	key: string,
+	value: string | undefined,
+	loopback: boolean,
+	mode: HostRuntimeMode,
+): boolean {
+	const trimmed = value?.trim();
+	if (!trimmed) return false;
+	if (key === "DRONE_SHELL_VERSION") return /^v?\d+\.\d+\.\d+/.test(trimmed);
+	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
+	if (key === "DRONE_UPDATE_STATE_DIR") return true;
+	if (key === "DRONE_UPDATE_BASE_URL" || key === "DRONE_UPDATE_PUBLIC_KEY_PEM") return loopback;
+	return key === "DRONE_HOMEBREW_TEST_BIN" && mode === "development";
+}
+
+function sanitizeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, mode: HostRuntimeMode): void {
+	const rawBase =
+		platform === "win32"
+			? Object.entries(env).find(([k]) => k.toLowerCase() === "drone_update_base_url")?.[1]
+			: env.DRONE_UPDATE_BASE_URL;
+	const loopback = isLoopbackUpdateBaseUrl(rawBase);
 	for (const key of Object.keys(env)) {
-		const keep = platform === "win32" ? allowedLower.has(key.toLowerCase()) : allowed.has(key);
-		if (!keep) delete env[key];
+		const keepBase = platform === "win32" ? allowedLower.has(key.toLowerCase()) : allowed.has(key);
+		const normalizedKey = platform === "win32" ? key.toUpperCase() : key;
+		if (!keepBase && !shouldKeepUpdateEnv(normalizedKey, env[key], loopback, mode)) delete env[key];
 	}
 	env.PATH = buildSafePath(env, platform);
 }
@@ -308,7 +332,7 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 			? Object.entries(env).find(([k]) => k.toLowerCase() === "node_options")?.[1]
 			: env.NODE_OPTIONS
 	)?.trim();
-	sanitizeEnv(env, platform);
+	sanitizeEnv(env, platform, mode);
 
 	if (nodeOptions || !entry) {
 		throw new NshHostError("INSECURE_RUNTIME", "Unexpected Node runtime or entry");
