@@ -137,6 +137,38 @@ export function hintText(domains: readonly DomainDefinition[], expanded: boolean
 		: `这个问题可能属于${names}领域，可用 ${loadTool} 解锁相关 skill 并查看延迟工具，再用 ${searchTool} 按需加载工具 schema。`;
 }
 
+/** Compact same-screen hint listing ready MCP servers for the routed domains (max 5). */
+export function mcpHintLine(
+	entries: readonly IndexedEntry[],
+	domains: readonly string[],
+	provider?: string,
+): string | undefined {
+	if (domains.length === 0 || entries.length === 0) return undefined;
+	const domainSet = new Set(domains);
+	const seen = new Set<string>();
+	const matched: IndexedEntry[] = [];
+	for (const entry of entries) {
+		if (entry.kind !== "mcp" || !domainSet.has(entry.domain) || seen.has(entry.name)) continue;
+		seen.add(entry.name);
+		matched.push(entry);
+	}
+	if (matched.length === 0) return undefined;
+	const searchTool = toolNameForProvider("tool_search", provider);
+	const items = matched
+		.sort((a, b) => a.name.localeCompare(b.name))
+		.slice(0, 5)
+		.map((entry) => {
+			const mode =
+				entry.exposure === "codemode"
+					? "use codemode"
+					: entry.exposure === "direct"
+						? "direct"
+						: `use ${searchTool}`;
+			return `${entry.name} (${mode})`;
+		});
+	return `已就绪 MCP：${items.join("、")}。`;
+}
+
 /**
  * Render the Top 2-3 unlocked skills (exact SKILL.md paths) and any relevant domain tools/MCP,
  * staying strictly within `DOMAIN_TOKEN_BUDGET` (1,200 tokens).

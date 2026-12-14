@@ -71,6 +71,31 @@ function makeGitHubMock(
 	}) as unknown as typeof fetch;
 }
 
+async function assertBulkRnaseqLock(agentDir: string, skillMd: string, scriptPy: string) {
+	const lockRawText = await readFile(join(agentDir, "skills", "bulk-rnaseq", ".drone-source.json"), "utf8");
+	const lockRaw = JSON.parse(lockRawText);
+	expect(lockRaw).toMatchObject({
+		version: 1,
+		schemaVersion: 1,
+		sourceId: "k-dense-scientific",
+		sourceRepo: "K-Dense-AI/scientific-agent-skills",
+		ref: "HEAD",
+		subdirPath: "skills/bulk-rnaseq",
+		commitSha: COMMIT_SHA,
+		slug: "bulk-rnaseq",
+		hasScripts: true,
+		requiresScriptApproval: true,
+		license: "MIT",
+	});
+	expect(typeof lockRaw.installedAt).toBe("string");
+	expect(lockRawText).not.toContain(agentDir);
+	expect(lockRawText).not.toMatch(/token|secret|password|authorization/iu);
+	expect(lockRaw.files).toEqual([
+		{ path: "scripts/run.py", sha256: sha256Hex(scriptPy), sizeBytes: Buffer.byteLength(scriptPy) },
+		{ path: "SKILL.md", sha256: sha256Hex(skillMd), sizeBytes: Buffer.byteLength(skillMd) },
+	]);
+}
+
 it("performs two-phase preview + atomic global install, writes .drone-source.json v1, and enforces overwrite: false", async ({
 	onTestFinished,
 }) => {
@@ -121,33 +146,14 @@ it("performs two-phase preview + atomic global install, writes .drone-source.jso
 	});
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
 
-	const lockRaw = JSON.parse(
-		await readFile(join(agentDir, "skills", "bulk-rnaseq", ".drone-source.json"), "utf8"),
-	);
-	expect(lockRaw).toMatchObject({
-		version: 1,
-		sourceRepo: "K-Dense-AI/scientific-agent-skills",
-		commitSha: COMMIT_SHA,
-		hasScripts: true,
-		requiresScriptApproval: true,
-		license: "MIT",
-	});
-	expect(lockRaw.files).toEqual([
-		{ path: "scripts/run.py", sha256: sha256Hex(scriptPy), sizeBytes: Buffer.byteLength(scriptPy) },
-		{ path: "SKILL.md", sha256: sha256Hex(skillMd), sizeBytes: Buffer.byteLength(skillMd) },
-	]);
+	await assertBulkRnaseqLock(agentDir, skillMd, scriptPy);
 
-	// overwrite: false rejects duplicate install; overwrite: true succeeds
 	await expect(
 		installSkill({ source: "K-Dense-AI/scientific-agent-skills@bulk-rnaseq" }),
-	).rejects.toMatchObject({
-		code: "ALREADY_EXISTS",
-	});
-	const replaced = await installSkill({
-		source: "K-Dense-AI/scientific-agent-skills@bulk-rnaseq",
-		overwrite: true,
-	});
-	expect(replaced.ok).toBe(true);
+	).rejects.toMatchObject({ code: "ALREADY_EXISTS" });
+	expect(
+		(await installSkill({ source: "K-Dense-AI/scientific-agent-skills@bulk-rnaseq", overwrite: true })).ok,
+	).toBe(true);
 });
 
 it("blocks invisible Unicode and cross-line prompt injection without writing to disk", async ({

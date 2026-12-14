@@ -1,5 +1,6 @@
 import { MCP_PRESETS, type McpPreset } from "@drone/shared";
 import type { ConnectorCatalogItem, ConnectorCatalogSourceInfo, ConnectorCategory } from "../types";
+import { EXTRA_CURATED_RESEARCH_CONNECTORS } from "./connectors-catalog-extra";
 
 export type RawConnectorCatalogItem = Omit<
 	ConnectorCatalogItem,
@@ -10,7 +11,7 @@ export const CONNECTOR_CATALOG_SOURCES: readonly ConnectorCatalogSourceInfo[] = 
 	{
 		id: "curated-research",
 		label: "科研精选连接器",
-		description: "零网络瞬开的 22 项生物医学、文献、实验室 ELN、浏览器与官方参考 MCP 预设",
+		description: "零网络瞬开的 35 项生物医学、文献、实验室 ELN、浏览器与官方参考 MCP 预设",
 		homepage: "https://github.com/Gyoungwe/Drone",
 	},
 	{
@@ -195,7 +196,11 @@ const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 	},
 ];
 
-const BASE_CURATED_IDS = new Set(BASE_CURATED_RESEARCH_CONNECTORS.map((item) => item.id));
+const ALL_BASE_CURATED_CONNECTORS: readonly RawConnectorCatalogItem[] = [
+	...BASE_CURATED_RESEARCH_CONNECTORS,
+	...EXTRA_CURATED_RESEARCH_CONNECTORS,
+];
+const BASE_CURATED_IDS = new Set(ALL_BASE_CURATED_CONNECTORS.map((item) => item.id));
 const READ_WRITE_PRESET_IDS = new Set([
 	"jupyter",
 	"r-mcptools",
@@ -233,7 +238,7 @@ const MERGED_MCP_PRESET_CONNECTORS: readonly RawConnectorCatalogItem[] = MCP_PRE
 }));
 
 export const CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
-	...BASE_CURATED_RESEARCH_CONNECTORS,
+	...ALL_BASE_CURATED_CONNECTORS,
 	...MERGED_MCP_PRESET_CONNECTORS,
 ];
 

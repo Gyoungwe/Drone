@@ -315,7 +315,7 @@ async function beforeAgentStart(
 		typeof pi.getActiveTools === "function" &&
 		pi.getActiveTools().includes("subagent");
 	const userPrompt = event.messageType === "user" ? splitPrompt(event.prompt).text : undefined;
-	return buildPreTurnMessage(turn, recall, ctx.model?.provider, userPrompt, canDelegate);
+	return buildPreTurnMessage(turn, recall, ctx.model?.provider, userPrompt, canDelegate, state.entries);
 }
 
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */

@@ -1,4 +1,5 @@
 import type { RemoteSkillCatalogItem, SkillCatalogEntry, SkillCatalogSourceInfo } from "../types";
+import { CURATED_SKILL_SEEDS } from "./skills-catalog-seeds";
 
 export const SAFE_GITHUB_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u;
 
@@ -49,6 +50,34 @@ export const PRESET_SKILL_CATALOG_SOURCES: readonly SkillCatalogSourceInfo[] = [
 		license: "MIT",
 		kind: "claude-marketplace",
 		homepage: "https://github.com/posit-dev/skills",
+	},
+	{
+		id: "ai-research-skills",
+		label: "AI-Research-SKILLs",
+		repo: "Orchestra-Research/AI-Research-SKILLs",
+		description: "AI 与 Bio-ML 微调、评测、可解释性及科研实验工程技能集（98 项，仅索引不预装）。",
+		license: "MIT",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/Orchestra-Research/AI-Research-SKILLs",
+	},
+	{
+		id: "huggingface-skills",
+		label: "Hugging Face Skills",
+		repo: "huggingface/skills",
+		description: "Hugging Face 官方 Datasets、HF Papers、模型训练与 Spaces 技能集（28 项，仅索引不预装）。",
+		license: "Apache-2.0",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/huggingface/skills",
+	},
+	{
+		id: "clawbio-skills",
+		label: "ClawBio Skills",
+		repo: "ClawBio/ClawBio",
+		description:
+			"ClawBio 本地生信技能库（114 项，仅索引不预装；注意：含大量本地可执行脚本，安装前须严格审阅脚本清单）。",
+		license: "MIT",
+		kind: "claude-marketplace",
+		homepage: "https://github.com/ClawBio/ClawBio",
 	},
 	{
 		id: "anthropic-life-sciences",
@@ -142,161 +171,8 @@ export function makeCatalogItem(params: {
 	};
 }
 
-type CuratedSeed = readonly [
-	slug: string,
-	name: string,
-	description: string,
-	subdirPath: string,
-	tags: readonly string[],
-	hasScripts: boolean,
-];
-
-const CURATED_SEEDS: Record<string, readonly CuratedSeed[]> = {
-	"k-dense-scientific": [
-		[
-			"bulk-rnaseq",
-			"Bulk RNA-seq 分析",
-			"差异表达与通路富集分析工作流。",
-			"skills/bulk-rnaseq",
-			["bioinformatics", "rnaseq"],
-			true,
-		],
-		[
-			"single-cell-rna-qc",
-			"单细胞 RNA 质控",
-			"Scanpy/Seurat 单细胞质控与双细胞过滤。",
-			"skills/single-cell-rna-qc",
-			["single-cell", "qc"],
-			true,
-		],
-		[
-			"rdkit-cheminformatics",
-			"RDKit 化学信息学",
-			"分子指纹、描述符与类药性筛选。",
-			"skills/rdkit-cheminformatics",
-			["chemistry", "rdkit"],
-			false,
-		],
-	],
-	"anthropic-life-sciences": [
-		[
-			"clinical-trial-protocol",
-			"临床试验方案分析",
-			"解析临床试验设计与纳排标准。",
-			"plugins/clinical-trial-protocol/skills/clinical-trial-protocol",
-			["clinical", "life-sciences"],
-			false,
-		],
-		[
-			"protein-structure-review",
-			"蛋白结构评审",
-			"结合结构生物学注释评估突变位点。",
-			"plugins/protein-structure-review/skills/protein-structure-review",
-			["protein", "life-sciences"],
-			false,
-		],
-	],
-	"anthropic-skills": [
-		["pdf", "PDF 文档处理", "提取文本、表格与版面信息。", "skills/pdf", ["official", "documents"], true],
-		["docx", "DOCX 文档编辑", "结构化读写 Word 文档。", "skills/docx", ["official", "documents"], true],
-	],
-	"openai-skills": [
-		[
-			"skill-creator",
-			"Skill 创建器",
-			"按 agentskills.io 规范脚手架生成技能。",
-			"skills/skill-creator",
-			["official", "meta"],
-			false,
-		],
-	],
-	"pi-packages": [
-		[
-			"pi-literature",
-			"Pi Literature",
-			"科研文献检索、核验与摘要扩展。",
-			"packages/pi-literature",
-			["pi", "literature"],
-			false,
-		],
-		["pi-studio", "Pi Studio", "科研技能与扩展工作台。", "packages/pi-studio", ["pi", "studio"], false],
-	],
-	"tooluniverse-skills": [
-		[
-			"deseq2-differential-expression",
-			"DESeq2 差异表达分析",
-			"Harvard ToolUniverse 转录组差异表达与富集分析工作流。",
-			"skills/deseq2-differential-expression",
-			["bioinformatics", "rnaseq", "tooluniverse"],
-			false,
-		],
-		[
-			"drug-target-validation",
-			"药物靶点验证",
-			"靶点通路、临床证据与药物重定位综合分析。",
-			"skills/drug-target-validation",
-			["drug-discovery", "target", "tooluniverse"],
-			false,
-		],
-	],
-	"deepmind-science-skills": [
-		[
-			"alphafold",
-			"AlphaFold 蛋白结构检索",
-			"查询 AlphaFold DB 预测结构与置信度评估。",
-			"skills/alphafold",
-			["protein", "structure", "deepmind"],
-			true,
-		],
-		[
-			"clinvar",
-			"ClinVar 临床变异检索",
-			"查询 ClinVar 基因变异致病性与临床证据。",
-			"skills/clinvar",
-			["genomics", "variants", "deepmind"],
-			true,
-		],
-	],
-	"anthropic-knowledge-work": [
-		[
-			"scvi-tools",
-			"scvi-tools 单细胞建模",
-			"bio-research 单细胞深度学习整合与差异分析。",
-			"bio-research/skills/scvi-tools",
-			["single-cell", "bio-research"],
-			false,
-		],
-		[
-			"nextflow-development",
-			"Nextflow 流程开发",
-			"构建与调试可复现 Nextflow 生信流水线。",
-			"bio-research/skills/nextflow-development",
-			["nextflow", "workflow", "bio-research"],
-			false,
-		],
-	],
-	"posit-skills": [
-		[
-			"ggplot2",
-			"ggplot2 科研制图",
-			"Posit 官方 ggplot2 出版级统计可视化与分面排版。",
-			"skills/ggplot2",
-			["r", "ggplot2", "visualization"],
-			false,
-		],
-		[
-			"quarto",
-			"Quarto 科研报告",
-			"可复现 Quarto 论文、报告与幻灯片排版。",
-			"skills/quarto",
-			["r", "quarto", "reproducible"],
-			false,
-		],
-	],
-};
-
 export function getOfflineCuratedItems(source: SkillCatalogSourceInfo): RawCatalogItem[] {
-	const seeds = CURATED_SEEDS[source.id] ?? [];
+	const seeds = CURATED_SKILL_SEEDS[source.id] ?? [];
 	return seeds.map(([slug, name, description, subdirPath, tags, hasScripts]) =>
 		makeCatalogItem({
 			sourceId: source.id,

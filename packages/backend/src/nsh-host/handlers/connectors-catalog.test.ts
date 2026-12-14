@@ -36,7 +36,45 @@ beforeEach(() => {
 	clearConnectorCatalogCache();
 });
 
-it("serves 10 curated research connectors with deferred/codemode defaults and query filtering", async ({
+const EXPECTED_CURATED_IDS = [
+	"biomcp",
+	"biocontext-kb",
+	"embl-ebi",
+	"zotero-mcp",
+	"benchling",
+	"biorender",
+	"github-remote",
+	"notion-remote",
+	"google-drive-remote",
+	"tooluniverse",
+	"open-targets",
+	"huggingface-mcp",
+	"context7",
+	"deepwiki",
+	"synapse",
+	"consensus",
+	"linear",
+	"arxiv-mcp",
+	"biorxiv-mcp",
+	"pdbe-mcp",
+	"gwas-catalog-mcp",
+	"string-mcp",
+	"rdkit-mcp",
+	"pubmed",
+	"jupyter",
+	"r-mcptools",
+	"galaxy",
+	"playwright",
+	"playwright-chrome",
+	"mcp-fetch",
+	"mcp-filesystem",
+	"mcp-memory",
+	"mcp-git",
+	"mcp-sequential-thinking",
+	"mcp-time",
+] as const;
+
+it("serves 35 curated research connectors with deferred/codemode defaults and query filtering", async ({
 	onTestFinished,
 }) => {
 	const { ctx } = await makeCtx(onTestFinished);
@@ -50,30 +88,8 @@ it("serves 10 curated research connectors with deferred/codemode defaults and qu
 		"github-mcp-registry",
 		"official-mcp-registry",
 	]);
-	expect(res.items.map((i) => i.id)).toEqual([
-		"biomcp",
-		"biocontext-kb",
-		"embl-ebi",
-		"zotero-mcp",
-		"benchling",
-		"biorender",
-		"github-remote",
-		"notion-remote",
-		"google-drive-remote",
-		"tooluniverse",
-		"pubmed",
-		"jupyter",
-		"r-mcptools",
-		"galaxy",
-		"playwright",
-		"playwright-chrome",
-		"mcp-fetch",
-		"mcp-filesystem",
-		"mcp-memory",
-		"mcp-git",
-		"mcp-sequential-thinking",
-		"mcp-time",
-	]);
+	expect(res.items.map((i) => i.id)).toEqual([...EXPECTED_CURATED_IDS]);
+	expect(res.items).toHaveLength(35);
 	for (const item of res.items) {
 		expect(["deferred", "codemode"]).toContain(item.defaultExposure);
 		expect(item.installed).toBe(false);

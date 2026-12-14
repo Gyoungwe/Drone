@@ -53,8 +53,12 @@ it("browses k-dense-scientific tree, caches for 5m, hydrates installed scope, an
 
 	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
 	const first = await browse();
-	expect(first.sources).toHaveLength(10);
+	expect(first.sources).toHaveLength(13);
 	expect(first.sources.map((s) => s.id)).toEqual(PRESET_SKILL_CATALOG_SOURCES.map((s) => s.id));
+	expect(first.sources.map((s) => s.id)).toEqual(
+		expect.arrayContaining(["ai-research-skills", "huggingface-skills", "clawbio-skills"]),
+	);
+	expect(first.sources.find((s) => s.id === "clawbio-skills")?.description).toContain("脚本");
 	expect(first.sources.find((s) => s.id === "openai-skills")?.license).toContain("上游未声明 LICENSE");
 	expect(first.activeSource).toBe("k-dense-scientific");
 	expect(first.cached).toBe(false);

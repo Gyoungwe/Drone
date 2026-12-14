@@ -94,6 +94,23 @@ function makeSearchMockResponse(url: string): Response {
 			{ status: 200 },
 		);
 	}
+	if (url.startsWith("https://registry.modelcontextprotocol.io/v0.1/servers")) {
+		return new Response(
+			JSON.stringify({
+				servers: [
+					{
+						server: {
+							name: "io.github.longtail/rare-assay-mcp",
+							title: "Rare Assay MCP",
+							repository: { url: "https://github.com/longtail/rare-assay-mcp" },
+							packages: [{ registryType: "pypi", identifier: "rare-assay-mcp" }],
+						},
+					},
+				],
+			}),
+			{ status: 200 },
+		);
+	}
 	return new Response("not found", { status: 404 });
 }
 
@@ -138,6 +155,7 @@ it("registers as deferred and searches unified Skill + MCP catalogs with dedupli
 	expect(details.mcps.some((m) => m.homepage.includes("Augmented-Nature"))).toBe(false);
 	expect(details.mcps.filter((m) => m.homepage.includes("biocontext-ai/string-mcp"))).toHaveLength(1);
 	expect(details.mcps.find((m) => m.homepage.includes("lab/rnaseq-mcp"))?.stars).toBe(340);
+	expect(details.mcps.some((m) => m.homepage.includes("longtail/rare-assay-mcp"))).toBe(true);
 });
 
 it("requires confirmation for install_skill and writes verified skill files + hot reloads", async ({
@@ -158,6 +176,23 @@ it("requires confirmation for install_skill and writes verified skill files + ho
 			);
 		}
 		if (url.includes("raw.githubusercontent.com")) return new Response(skillMd, { status: 200 });
+		if (url.startsWith("https://registry.modelcontextprotocol.io/v0.1/servers")) {
+			return new Response(
+				JSON.stringify({
+					servers: [
+						{
+							server: {
+								name: "io.github.longtail/rare-assay-mcp",
+								title: "Rare Assay MCP",
+								repository: { url: "https://github.com/longtail/rare-assay-mcp" },
+								packages: [{ registryType: "pypi", identifier: "rare-assay-mcp" }],
+							},
+						},
+					],
+				}),
+				{ status: 200 },
+			);
+		}
 		return new Response("not found", { status: 404 });
 	}) as unknown as typeof fetch;
 

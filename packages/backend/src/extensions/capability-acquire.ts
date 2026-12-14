@@ -16,10 +16,14 @@ const SKILL_SEARCH_SOURCES = [
 	"deepmind-science-skills",
 	"anthropic-knowledge-work",
 	"posit-skills",
+	"ai-research-skills",
+	"huggingface-skills",
+	"clawbio-skills",
 	"skills-sh",
 ] as const;
 
 const MCP_SEARCH_SOURCES = ["curated-research", "biocontext-registry", "github-mcp-registry"] as const;
+const MCP_FALLBACK_SOURCE = "official-mcp-registry" as const;
 const GITHUB_REPO_URL_RE = /^https:\/\/github\.com\/([^/]+\/[^/?#]+)/iu;
 
 export interface CapabilityAcquireDeps {
@@ -126,9 +130,8 @@ async function searchUnifiedMcps(
 		MCP_SEARCH_SOURCES.map((source) => browseConnectorCatalog(ctx, { source, query }, fetchOpts)),
 	);
 	const deduped = new Map<string, ConnectorCatalogItem>();
-	for (const result of settled) {
-		if (result.status !== "fulfilled") continue;
-		for (const item of result.value.items) {
+	const mergeItems = (items: readonly ConnectorCatalogItem[]) => {
+		for (const item of items) {
 			if (isBlockedConnectorVendor([item.id, item.name, item.homepage, item.url])) continue;
 			const key = canonicalMcpKey(item);
 			const existing = deduped.get(key);
@@ -136,6 +139,17 @@ async function searchUnifiedMcps(
 				deduped.set(key, item);
 			}
 		}
+	};
+	for (const result of settled) {
+		if (result.status === "fulfilled") mergeItems(result.value.items);
+	}
+	if (deduped.size < limit) {
+		const fallback = await browseConnectorCatalog(
+			ctx,
+			{ source: MCP_FALLBACK_SOURCE, query },
+			fetchOpts,
+		).catch(() => undefined);
+		if (fallback) mergeItems(fallback.items);
 	}
 	return [...deduped.values()]
 		.sort((a, b) => Number(b.installed) - Number(a.installed) || (b.stars ?? 0) - (a.stars ?? 0))

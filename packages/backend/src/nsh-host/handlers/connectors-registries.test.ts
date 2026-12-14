@@ -134,3 +134,42 @@ it("fetches biocontext.ai JSON-LD, queries GitHub MCP Registry, filters Official
 		}),
 	).rejects.toMatchObject({ code: "LICENSE_BLOCKED" });
 });
+
+it("includes the 13 newly added official remote and verified local research MCPs", async ({
+	onTestFinished,
+}) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const res = await browseConnectorCatalog(ctx, { source: "curated-research" });
+	expect(res.items).toHaveLength(35);
+	expect(res.items.find((i) => i.id === "open-targets")).toMatchObject({
+		transport: "streamable-http",
+		url: "https://mcp.platform.opentargets.org/mcp",
+		authKind: "none",
+		accessMode: "read-only",
+	});
+	expect(res.items.find((i) => i.id === "gwas-catalog-mcp")).toMatchObject({
+		transport: "streamable-http",
+		url: "https://www.ebi.ac.uk/gwas/mcp",
+		authKind: "none",
+	});
+	expect(res.items.find((i) => i.id === "string-mcp")).toMatchObject({
+		transport: "streamable-http",
+		url: "https://mcp.string-db.org",
+		authKind: "none",
+	});
+	expect(res.items.find((i) => i.id === "arxiv-mcp")).toMatchObject({
+		transport: "stdio",
+		command: "uvx",
+		args: ["arxiv-mcp-server"],
+	});
+	expect(res.items.find((i) => i.id === "biorxiv-mcp")).toMatchObject({
+		transport: "stdio",
+		command: "npx",
+		args: ["-y", "@cyanheads/biorxiv-mcp-server"],
+	});
+	expect(res.items.find((i) => i.id === "pdbe-mcp")).toMatchObject({
+		transport: "stdio",
+		command: "uvx",
+		args: ["pdbe-mcp-server", "--server-type", "all"],
+	});
+});

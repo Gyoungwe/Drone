@@ -332,23 +332,33 @@ export function buildScriptsReview(files: readonly ScannableBundleFile[]): {
 }
 
 export function buildDroneSourceLock(params: {
+	sourceId?: string;
 	sourceRepo?: string;
 	sourceUrl: string;
 	ref?: string;
+	subdirPath?: string;
 	commitSha?: string;
+	slug: string;
+	installedAt?: string;
 	importedAt?: string;
 	scannedAt: string;
 	hasScripts: boolean;
 	license?: string;
 	files: ReadonlyArray<{ relativePath: string; sha256: string; sizeBytes: number }>;
 }): DroneSourceLockV1 {
+	const timestamp = params.installedAt ?? params.importedAt ?? new Date().toISOString();
 	return {
 		version: 1,
+		schemaVersion: 1,
+		...(params.sourceId ? { sourceId: params.sourceId } : {}),
 		...(params.sourceRepo ? { sourceRepo: params.sourceRepo } : {}),
 		sourceUrl: params.sourceUrl,
 		...(params.ref ? { ref: params.ref } : {}),
+		...(params.subdirPath ? { subdirPath: params.subdirPath } : {}),
 		...(params.commitSha ? { commitSha: params.commitSha } : {}),
-		importedAt: params.importedAt ?? new Date().toISOString(),
+		slug: params.slug,
+		installedAt: timestamp,
+		importedAt: params.importedAt ?? timestamp,
 		scannedAt: params.scannedAt,
 		hasScripts: params.hasScripts,
 		requiresScriptApproval: true,

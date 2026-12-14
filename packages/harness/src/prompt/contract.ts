@@ -65,6 +65,7 @@ export interface HarnessContractFingerprint {
 export const HARNESS_CONTRACT = [
 	"Research harness contract:",
 	"- Inspect relevant files, data, and tool outputs before assuming or choosing a method.",
+	"- For specialized scientific databases, literature, protein/gene/drug queries, or knowledge-base lookups, check the turn routing hint and ready MCPs/Skills first (wake via `tool_search` or `codemode`) instead of bypassing them with ad-hoc `bash curl`; when a capability is genuinely missing locally, follow `capability-request` to search and ask user approval.",
 	"- Separate observations, interpretations, hypotheses, and unknowns; verify claims, numbers, and outputs against current sources or fresh runs.",
 	"- Treat simulated data, teacher outputs, pseudo-labels, and self-generated validators as assumptions, not real-world error checks.",
 	"- Preserve source data and existing work: write new results beside existing files rather than silently overwriting, keep partial results on failure, and verify final deliverables under their target conditions.",

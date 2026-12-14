@@ -7,7 +7,7 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
 	"main.md": "c33f9228a026af263f9c385bafa3fea386c8b490004c8998261aa0553e727b7d",
 	"playbooks/bio-study-design/SKILL.md": "cb97d37546ceff60f74b8deb6baacc9be37e0be1649b8cbeeeb70dd929a568b4",
-	"playbooks/capability-request/SKILL.md": "79b30c0c7883dc6b67f10215e4c5378d3c41be45266685b4d06d912333c1fdd8",
+	"playbooks/capability-request/SKILL.md": "35580af85ed6fa83c3a862b488fb99715e4876768cbdd3207ec90af93bd150fe",
 	"playbooks/differential-expression/SKILL.md":
 		"58e4ed5cede215b53a2ecf220727674d34cb1271afe9baeb97b1df27b9543e53",
 	"playbooks/evidence-flywheel/SKILL.md": "2818d2ff9ec944867b3c8e14a710af73a8d852ced6811d9cabf35af4d64c65a9",

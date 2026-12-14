@@ -20,6 +20,8 @@ export interface CapabilityEntry {
 	declaredDomain?: string;
 	/** Skill frontmatter `metadata.pin: true`: listed at level 0 in every turn, like a resident skill. */
 	pinned?: boolean;
+	/** MCP server exposure mode (`deferred`, `codemode`, or `direct`). */
+	exposure?: "deferred" | "codemode" | "direct";
 	/** Tool names behind an MCP server or connector entry, and the tool itself for tool entries. */
 	tools: string[];
 	fingerprint: string;
@@ -50,6 +52,7 @@ function entry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): Capability
 		fields.path ?? "",
 		fields.declaredDomain ?? "",
 		fields.pinned ? "pin" : "",
+		...(fields.exposure ? [fields.exposure] : []),
 		...fields.tools,
 	]);
 	return { ...fields, key: `${fields.kind}:${fields.name}`, fingerprint };

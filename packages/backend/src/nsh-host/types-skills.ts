@@ -6,6 +6,9 @@ export type SkillCatalogSourceId =
 	| "deepmind-science-skills"
 	| "anthropic-knowledge-work"
 	| "posit-skills"
+	| "ai-research-skills"
+	| "huggingface-skills"
+	| "clawbio-skills"
 	| "anthropic-life-sciences"
 	| "anthropic-skills"
 	| "openai-skills"
@@ -121,10 +124,15 @@ export interface DroneSourceLockFileEntry {
 
 export interface DroneSourceLockV1 {
 	version: 1;
+	schemaVersion: 1;
+	sourceId?: string;
 	sourceRepo?: string;
 	sourceUrl: string;
 	ref?: string;
+	subdirPath?: string;
 	commitSha?: string;
+	slug: string;
+	installedAt: string;
 	importedAt: string;
 	scannedAt: string;
 	hasScripts: boolean;
