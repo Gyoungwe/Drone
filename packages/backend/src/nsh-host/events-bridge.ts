@@ -15,7 +15,16 @@ import {
 	routing,
 	toolStep,
 } from "./conversation-trace";
-import { formatThinkingDetail, messageHasThinkingBlock, readReasoningTokens } from "./trace-detail";
+import {
+	clearThinkingTraceState,
+	createThinkingTraceState,
+	finalizeDanglingThinking,
+	formatReasoningFallbackDetail,
+	messageHasThinkingBlock,
+	readReasoningTokens,
+	type ThinkingTraceState,
+	updateThinkingStep,
+} from "./trace-detail";
 import type {
 	AskRequest,
 	ComputeJob,
@@ -100,79 +109,58 @@ type TraceEvent = DroneEvent & {
 
 interface SessionTraceState {
 	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
-	readonly thinkingBuffers: Map<string, string>;
-	readonly thinkingStartedAt: Map<string, number>;
-	readonly hasThinkingBlock: Set<string>;
+	readonly thinking: ThinkingTraceState;
 }
-
-const MAX_THINKING_BUFFER = 2000;
 
 function createSessionTraceState(): SessionTraceState {
 	return {
 		toolArgsBySession: new Map(),
-		thinkingBuffers: new Map(),
-		thinkingStartedAt: new Map(),
-		hasThinkingBlock: new Set(),
+		thinking: createThinkingTraceState(),
 	};
 }
 
 function clearSessionTraceState(state: SessionTraceState, sessionId: string): void {
 	state.toolArgsBySession.delete(sessionId);
-	state.hasThinkingBlock.delete(sessionId);
-	const prefix = `${sessionId}:`;
-	for (const key of state.thinkingBuffers.keys()) {
-		if (key.startsWith(prefix)) state.thinkingBuffers.delete(key);
-	}
-	for (const key of state.thinkingStartedAt.keys()) {
-		if (key.startsWith(prefix)) state.thinkingStartedAt.delete(key);
-	}
+	clearThinkingTraceState(state.thinking, sessionId);
+}
+
+function makeTraceEvent(
+	sessionId: string,
+	messageId: string,
+	steps: ProcessTraceStep[],
+	handoff?: SubagentHandoffSnapshot,
+): TraceEvent {
+	return {
+		type: "tool_stage",
+		sessionId,
+		messageId,
+		steps,
+		handoff,
+		stage: steps[0]?.label ?? "子助手",
+		phase:
+			steps[0]?.status ??
+			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
+	};
 }
 
 function mapThinkingUpdate(
 	sessionId: string,
 	messageId: string,
+	blockId: number,
 	delta: Extract<SessionEvent, { type: "message_update" }>["assistantMessageEvent"],
 	state: SessionTraceState,
 ): ProcessTraceStep | null {
 	if (delta.type !== "thinking_start" && delta.type !== "thinking_delta" && delta.type !== "thinking_end") {
 		return null;
 	}
-	const key = `${sessionId}:${delta.contentIndex}`;
-	const id = `think-${messageId}-${delta.contentIndex}`;
-	state.hasThinkingBlock.add(sessionId);
-	if (delta.type === "thinking_start") {
-		state.thinkingStartedAt.set(key, Date.now());
-		state.thinkingBuffers.set(key, "");
-		return { id, kind: "thinking", label: "思考中", status: "running" };
-	}
-	if (delta.type === "thinking_delta") {
-		const prev = state.thinkingBuffers.get(key) ?? "";
-		const next =
-			prev.length < MAX_THINKING_BUFFER ? (prev + delta.delta).slice(0, MAX_THINKING_BUFFER) : prev;
-		state.thinkingBuffers.set(key, next);
-		const detail = formatThinkingDetail(next);
-		return { id, kind: "thinking", label: "思考中", status: "running", ...(detail ? { detail } : {}) };
-	}
-	const buf = state.thinkingBuffers.get(key) ?? "";
-	const started = state.thinkingStartedAt.get(key);
-	const durationMs = started !== undefined ? Math.max(0, Date.now() - started) : undefined;
-	state.thinkingBuffers.delete(key);
-	state.thinkingStartedAt.delete(key);
-	const finalText = typeof delta.content === "string" && delta.content ? delta.content : buf;
-	const detail = formatThinkingDetail(finalText);
-	return {
-		id,
-		kind: "thinking",
-		label: "思考过程",
-		status: "done",
-		...(durationMs !== undefined ? { durationMs } : {}),
-		...(detail ? { detail } : {}),
-	};
+	const stepId = `think-${messageId}-${delta.contentIndex}-${blockId}`;
+	return updateThinkingStep(state.thinking, sessionId, stepId, delta);
 }
 
 function mapMessageEnd(
 	sessionId: string,
 	messageId: string,
+	blockId: number,
 	message: Extract<SessionEvent, { type: "message_end" }>["message"],
 	state: SessionTraceState,
 ): ProcessTraceStep | null {
@@ -182,17 +170,17 @@ function mapMessageEnd(
 		return modelErrorStep(message.errorMessage);
 	if (
 		message.role === "assistant" &&
-		!state.hasThinkingBlock.has(sessionId) &&
+		!state.thinking.hasBlock.has(sessionId) &&
 		!messageHasThinkingBlock(message)
 	) {
 		const reasoning = readReasoningTokens(message);
 		if (reasoning > 0)
 			return {
-				id: `think-usage-${messageId}`,
+				id: `think-usage-${messageId}-${blockId}`,
 				kind: "thinking",
 				label: "深度思考",
 				status: "done",
-				detail: `模型已完成深度思考（${reasoning} tokens；当前 agy CLI 流式协议未返回思考原文）`,
+				detail: formatReasoningFallbackDetail(reasoning),
 			};
 	}
 	return null;
@@ -223,19 +211,11 @@ function mapSessionEvent(
 	sessionId: string,
 	event: SessionEvent,
 	messageId: string,
+	blockId: number,
 	state: SessionTraceState,
 ): TraceEvent | null {
-	const trace = (steps: ProcessTraceStep[], handoff?: SubagentHandoffSnapshot): TraceEvent => ({
-		type: "tool_stage",
-		sessionId,
-		messageId,
-		steps,
-		handoff,
-		stage: steps[0]?.label ?? "子助手",
-		phase:
-			steps[0]?.status ??
-			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
-	});
+	const trace = (steps: ProcessTraceStep[], handoff?: SubagentHandoffSnapshot): TraceEvent =>
+		makeTraceEvent(sessionId, messageId, steps, handoff);
 	if (event.type === "entry_appended") {
 		const step = capabilityStep(event.entry);
 		return step ? trace([step]) : null;
@@ -265,11 +245,11 @@ function mapSessionEvent(
 		return child ? trace([], child) : null;
 	}
 	if (event.type === "message_end") {
-		const step = mapMessageEnd(sessionId, messageId, event.message, state);
+		const step = mapMessageEnd(sessionId, messageId, blockId, event.message, state);
 		return step ? trace([step]) : null;
 	}
 	if (event.type === "message_update") {
-		const thinkingStep = mapThinkingUpdate(sessionId, messageId, event.assistantMessageEvent, state);
+		const thinkingStep = mapThinkingUpdate(sessionId, messageId, blockId, event.assistantMessageEvent, state);
 		if (thinkingStep) return trace([thinkingStep]);
 		if (event.assistantMessageEvent.type === "text_delta")
 			return { type: "stream_delta", sessionId, messageId, delta: event.assistantMessageEvent.delta };
@@ -295,14 +275,19 @@ function subscribeSessionEvents(
 			backend.sessions.onEvent((sessionId, event) => {
 				if (event.type === "message_start" && event.message.role === "assistant") {
 					blocks.set(sessionId, event.message.timestamp);
-					state.hasThinkingBlock.delete(sessionId);
+					state.thinking.hasBlock.delete(sessionId);
 				}
 				const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
-				const mapped = mapSessionEvent(sessionId, event, id, state);
-				if (mapped?.type === "tool_stage" && mapped.steps)
-					mapped.steps = mapped.steps.map((step) =>
-						step.kind === "thinking" ? { ...step, id: `${step.id}-${blocks.get(sessionId) ?? 0}` } : step,
-					);
+				const blockId = blocks.get(sessionId) ?? 0;
+				const shouldFinalizeThinking =
+					event.type === "tool_execution_start" ||
+					event.type === "agent_end" ||
+					(event.type === "message_end" && event.message.role === "assistant");
+				if (shouldFinalizeThinking) {
+					const finalized = finalizeDanglingThinking(state.thinking, sessionId);
+					if (finalized.length > 0) emit(makeTraceEvent(sessionId, id, finalized));
+				}
+				const mapped = mapSessionEvent(sessionId, event, id, blockId, state);
 				if (event.type === "agent_end") {
 					blocks.delete(sessionId);
 					clearSessionTraceState(state, sessionId);

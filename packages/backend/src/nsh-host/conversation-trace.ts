@@ -1,7 +1,7 @@
 import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { sanitizeErrorMessage } from "./hardening";
-import { formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
+import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
 
 const clean = (text: string) =>
 	sanitizeErrorMessage(text)
@@ -226,7 +226,14 @@ export function modelErrorStep(rawMessage?: string): Step {
 	return modelError;
 }
 export function routing(route: RouteHint): Step {
-	return { id: "route", kind: "jev", label: "任务分配", status: "done", domains: route.domains };
+	return {
+		id: "route",
+		kind: "jev",
+		label: "任务分配",
+		status: "done",
+		domains: route.domains,
+		detail: formatRouteDetail(route),
+	};
 }
 
 // Replay only display-safe metadata. Never forward reasoning, arguments, tool

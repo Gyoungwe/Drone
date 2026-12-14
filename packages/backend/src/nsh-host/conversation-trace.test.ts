@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { capabilityStep, mapSessionMessages, recallSteps, routing, toolStep } from "./conversation-trace";
 import { conversationFiles, requireDirectory } from "./handlers/conversation-files";
+import { formatRouteDetail } from "./trace-detail";
 
 it("accepts only bounded capability metadata from custom entries", () => {
 	const customType = "drone:capability/loaded/v1";
@@ -32,6 +33,7 @@ it("exposes route domains separately from capability calls without forwarding pr
 		text: "private",
 	});
 	expect(step.domains).toEqual(["literature-web"]);
+	expect(step.detail).toBe("规则快速路由 · 命中：文献检索（置信度 100%）");
 	expect(JSON.stringify(step)).not.toContain("private");
 	expect(toolStep("load", "capability_load", "running").label).toBe("展开能力");
 });
@@ -160,4 +162,62 @@ it("rejects missing workspaces and unselected paths", async () => {
 	await expect(conversationFiles(ctx).validate(["unselected"])).rejects.toMatchObject({
 		code: "ATTACHMENT_UNREADABLE",
 	});
+});
+
+it("formats Laya and Jev route details across engines, domains, confidence and named skills", () => {
+	expect(
+		formatRouteDetail({
+			engine: "laya-local",
+			source: "jev",
+			domains: ["literature-web", "bio-databases"],
+			confidence: 0.86,
+			named: [],
+			text: "private",
+		}),
+	).toBe("Laya 本地路由 · 命中：文献检索、生物数据库（置信度 86%）");
+	expect(
+		formatRouteDetail({
+			engine: "hosted-jev",
+			source: "jev",
+			domains: ["single-cell-omics", "proteomics", "custom-domain"],
+			confidence: 0.924,
+			named: ["pubmed", "uniprot"],
+			text: "",
+		}),
+	).toBe("云端 Jev 路由 · 命中：单细胞组学、蛋白质组、custom-domain（置信度 92%） · 点名：pubmed、uniprot");
+	expect(
+		formatRouteDetail({
+			source: "named",
+			domains: [],
+			confidence: 1,
+			named: ["nature-figure"],
+			text: "",
+		}),
+	).toBe("显式指定技能 · 命中：通用科研（置信度 100%） · 点名：nature-figure");
+	expect(
+		formatRouteDetail({
+			source: "rule",
+			domains: ["writing-review", "stats-ml", "knowledge-base", "data-compute"],
+			confidence: 0.5,
+			named: [],
+			text: "",
+		}),
+	).toBe("规则快速路由 · 命中：写作审稿、统计与机器学习、知识库、数据计算（置信度 50%）");
+	expect(
+		formatRouteDetail({
+			source: "jev",
+			domains: [
+				"genomics",
+				"research-planning",
+				"figures-presentation",
+				"structural-bio",
+				"drug-discovery",
+				"clinical-epidemiology",
+				"lab-protocols",
+			],
+			confidence: Number.NaN,
+			named: [],
+			text: "",
+		}),
+	).toBe("Jev 智能路由 · 命中：基因组学、研究规划、图表展示、结构生物学、药物研发、临床流病、实验方案");
 });

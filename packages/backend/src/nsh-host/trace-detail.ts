@@ -1,8 +1,28 @@
+import type { RouteHint } from "@drone/shared";
 import { sanitizeErrorMessage } from "./hardening";
+import type { ProcessTraceStep } from "./types";
 
 const MAX_INLINE_LENGTH = 220;
 const MAX_THINKING_LENGTH = 1500;
+const MAX_THINKING_BUFFER = 2000;
 const MAX_PATH_LENGTH = 80;
+const ROUTE_DOMAIN_LABELS: Record<string, string> = {
+	"literature-web": "文献检索",
+	"writing-review": "写作审稿",
+	"stats-ml": "统计与机器学习",
+	"knowledge-base": "知识库",
+	"data-compute": "数据计算",
+	"single-cell-omics": "单细胞组学",
+	genomics: "基因组学",
+	"bio-databases": "生物数据库",
+	"research-planning": "研究规划",
+	"figures-presentation": "图表展示",
+	proteomics: "蛋白质组",
+	"structural-bio": "结构生物学",
+	"drug-discovery": "药物研发",
+	"clinical-epidemiology": "临床流病",
+	"lab-protocols": "实验方案",
+};
 const GENERIC_ARG_KEYS = [
 	"query",
 	"url",
@@ -219,4 +239,130 @@ export function messageHasThinkingBlock(message: unknown): boolean {
 			Boolean(block && typeof block === "object" && (block as { type?: unknown }).type === "thinking"),
 		)
 	);
+}
+
+export function formatReasoningFallbackDetail(reasoning: number): string {
+	return `模型已完成深度思考（${reasoning} tokens；本步未输出思考摘要）`;
+}
+
+function routeEngineLabel(route: RouteHint): string {
+	if (route.engine === "laya-local") return "Laya 本地路由";
+	if (route.engine === "hosted-jev") return "云端 Jev 路由";
+	if (route.source === "named") return "显式指定技能";
+	if (route.source === "rule") return "规则快速路由";
+	return "Jev 智能路由";
+}
+
+export function formatRouteDetail(route: RouteHint): string {
+	const domains =
+		route.domains.length > 0
+			? route.domains.map((domain) => ROUTE_DOMAIN_LABELS[domain] ?? domain).join("、")
+			: "通用科研";
+	const hasConfidence =
+		typeof route.confidence === "number" &&
+		Number.isFinite(route.confidence) &&
+		route.confidence >= 0 &&
+		route.confidence <= 1;
+	const confidence = hasConfidence ? `（置信度 ${Math.round(route.confidence * 100)}%）` : "";
+	const named = route.named?.length ? ` · 点名：${route.named.join("、")}` : "";
+	return `${routeEngineLabel(route)} · 命中：${domains}${confidence}${named}`;
+}
+
+export interface ActiveThinkingStep {
+	readonly key: string;
+	readonly id: string;
+	readonly sessionId: string;
+	readonly startedAt: number;
+	buffer: string;
+}
+
+export interface ThinkingTraceState {
+	readonly active: Map<string, ActiveThinkingStep>;
+	readonly hasBlock: Set<string>;
+}
+
+export function createThinkingTraceState(): ThinkingTraceState {
+	return { active: new Map(), hasBlock: new Set() };
+}
+
+export function clearThinkingTraceState(state: ThinkingTraceState, sessionId: string): void {
+	state.hasBlock.delete(sessionId);
+	for (const [key, entry] of state.active) {
+		if (entry.sessionId === sessionId) state.active.delete(key);
+	}
+}
+
+export function updateThinkingStep(
+	state: ThinkingTraceState,
+	sessionId: string,
+	stepId: string,
+	delta: {
+		type: "thinking_start" | "thinking_delta" | "thinking_end";
+		contentIndex: number;
+		delta?: string;
+		content?: string;
+	},
+	now = Date.now(),
+): ProcessTraceStep {
+	const key = `${sessionId}:${delta.contentIndex}`;
+	state.hasBlock.add(sessionId);
+	if (delta.type === "thinking_start") {
+		state.active.set(key, { key, id: stepId, sessionId, startedAt: now, buffer: "" });
+		return { id: stepId, kind: "thinking", label: "思考中", status: "running" };
+	}
+	if (delta.type === "thinking_delta") {
+		let entry = state.active.get(key);
+		if (!entry) {
+			entry = { key, id: stepId, sessionId, startedAt: now, buffer: "" };
+			state.active.set(key, entry);
+		}
+		if (entry.buffer.length < MAX_THINKING_BUFFER && delta.delta) {
+			entry.buffer = (entry.buffer + delta.delta).slice(0, MAX_THINKING_BUFFER);
+		}
+		const detail = formatThinkingDetail(entry.buffer);
+		return {
+			id: entry.id,
+			kind: "thinking",
+			label: "思考中",
+			status: "running",
+			...(detail ? { detail } : {}),
+		};
+	}
+	const entry = state.active.get(key);
+	state.active.delete(key);
+	const durationMs = entry ? Math.max(0, now - entry.startedAt) : undefined;
+	const finalText =
+		typeof delta.content === "string" && delta.content ? delta.content : (entry?.buffer ?? "");
+	const detail = formatThinkingDetail(finalText);
+	return {
+		id: entry?.id ?? stepId,
+		kind: "thinking",
+		label: "思考过程",
+		status: "done",
+		...(durationMs !== undefined ? { durationMs } : {}),
+		...(detail ? { detail } : {}),
+	};
+}
+
+export function finalizeDanglingThinking(
+	state: ThinkingTraceState,
+	sessionId: string,
+	now = Date.now(),
+): ProcessTraceStep[] {
+	const finalized: ProcessTraceStep[] = [];
+	for (const [key, entry] of state.active) {
+		if (entry.sessionId !== sessionId) continue;
+		state.active.delete(key);
+		const durationMs = Math.max(0, now - entry.startedAt);
+		const detail = formatThinkingDetail(entry.buffer);
+		finalized.push({
+			id: entry.id,
+			kind: "thinking",
+			label: "思考过程",
+			status: "done",
+			durationMs,
+			...(detail ? { detail } : {}),
+		});
+	}
+	return finalized;
 }

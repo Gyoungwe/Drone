@@ -244,7 +244,133 @@ it("emits fallback deep-thinking step when reasoning tokens exist without thinki
 		kind: "thinking",
 		label: "深度思考",
 		status: "done",
-		detail: "模型已完成深度思考（512 tokens；当前 agy CLI 流式协议未返回思考原文）",
+		detail: "模型已完成深度思考（512 tokens；本步未输出思考摘要）",
 	});
 	expect(stage?.steps?.[0]?.id).toMatch(/^think-usage-/);
+});
+
+it("finalizes dangling thinking before tool_execution_start without duplicating on message_end or agent_end", () => {
+	vi.useFakeTimers();
+	try {
+		vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		const harness = createEventHarness();
+		harness.send({ type: "message_start", message: { role: "assistant", timestamp: 300, content: [] } });
+		harness.send({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+		});
+		harness.send({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "检查文件结构" },
+		});
+		vi.advanceTimersByTime(180);
+		harness.send({
+			type: "tool_execution_start",
+			toolCallId: "call-read-1",
+			toolName: "read",
+			args: { path: "src/app.ts" },
+		});
+		harness.send({
+			type: "message_end",
+			message: { role: "assistant", timestamp: 300, content: [] },
+		});
+		harness.send({ type: "agent_end", messages: [] });
+		harness.stop();
+
+		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
+		const runningId = stages[0]?.steps?.[0]?.id;
+		expect(runningId).toBe("think-msg_s1-0-300");
+		expect(stages[2]?.steps?.[0]).toMatchObject({
+			id: runningId,
+			kind: "thinking",
+			label: "思考过程",
+			status: "done",
+			durationMs: 180,
+			detail: "检查文件结构",
+		});
+		expect(stages[3]?.steps?.[0]).toMatchObject({
+			id: "call-read-1",
+			status: "running",
+			detail: "src/app.ts",
+		});
+		expect(stages).toHaveLength(4);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("finalizes dangling thinking on assistant message_end", () => {
+	vi.useFakeTimers();
+	try {
+		vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		const harness = createEventHarness();
+		harness.send({ type: "message_start", message: { role: "assistant", timestamp: 400, content: [] } });
+		harness.send({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "先核对假设" },
+		});
+		vi.advanceTimersByTime(120);
+		harness.send({
+			type: "message_end",
+			message: { role: "assistant", timestamp: 400, content: [{ type: "text", text: "完成" }] },
+		});
+		harness.stop();
+
+		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
+		expect(stages[0]?.steps?.[0]).toMatchObject({
+			id: "think-msg_s1-0-400",
+			label: "思考中",
+			status: "running",
+		});
+		expect(stages[1]?.steps?.[0]).toMatchObject({
+			id: "think-msg_s1-0-400",
+			kind: "thinking",
+			label: "思考过程",
+			status: "done",
+			durationMs: 120,
+			detail: "先核对假设",
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("finalizes dangling thinking on agent_end before stream done", () => {
+	vi.useFakeTimers();
+	try {
+		vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		const harness = createEventHarness();
+		harness.send({ type: "message_start", message: { role: "assistant", timestamp: 500, content: [] } });
+		harness.send({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+		});
+		harness.send({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "中途结束的思考" },
+		});
+		vi.advanceTimersByTime(90);
+		harness.send({ type: "agent_end", messages: [] });
+		harness.stop();
+
+		const lastTwo = harness.emitted.slice(-2);
+		expect(lastTwo[0]).toMatchObject({
+			type: "tool_stage",
+			stage: "思考过程",
+			phase: "done",
+			steps: [
+				{
+					id: "think-msg_s1-0-500",
+					kind: "thinking",
+					label: "思考过程",
+					status: "done",
+					durationMs: 90,
+					detail: "中途结束的思考",
+				},
+			],
+		});
+		expect(lastTwo[1]).toMatchObject({ type: "stream_delta", done: true });
+	} finally {
+		vi.useRealTimers();
+	}
 });
