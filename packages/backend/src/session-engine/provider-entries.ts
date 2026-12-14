@@ -56,19 +56,25 @@ function credentials(agentDir: string) {
 function localCatalog(config: ProviderConfig, providerName: string, agentDir: string): ProviderConfig {
 	const refresh = config.refreshModels;
 	if (!refresh || !config.models) return config;
+	const isAgy = providerName === ANTIGRAVITY_PROVIDER_ID;
 	const initialModels = config.models;
-	let models = initialModels;
+	const loggedOutModels =
+		isAgy && !(initialModels.length === 1 && initialModels[0]?.id === "default")
+			? [...ANTIGRAVITY_FALLBACK_MODELS]
+			: initialModels;
+	let models = isAgy && !hasDroneAgyLogin(agentDir) ? loggedOutModels : initialModels;
 	return {
 		...config,
 		async refreshModels(context) {
-			if (providerName === ANTIGRAVITY_PROVIDER_ID && !hasDroneAgyLogin(agentDir)) {
-				models = initialModels;
-				return initialModels;
+			if (isAgy && !hasDroneAgyLogin(agentDir)) {
+				models = loggedOutModels;
+				return loggedOutModels;
 			}
 			if (!context.allowNetwork) return models;
 			const updated = await refresh.call(config, context);
-			if (!context.signal.aborted) models = updated;
-			return updated;
+			const effective = isAgy && updated.length === 0 ? loggedOutModels : updated;
+			if (!context.signal.aborted) models = effective;
+			return effective;
 		},
 	};
 }

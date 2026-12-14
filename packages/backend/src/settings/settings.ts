@@ -24,6 +24,7 @@ import {
 	resolveAntigravityAuthView,
 	resolveAntigravityListState,
 	resolveProviderProbeCandidates,
+	runNetworkModelRefresh,
 } from "./antigravity-auth-compat";
 import { buildCustomProviderEntry } from "./custom-provider-models";
 import { type JsonObject, jsonStoreFor, readJsonFile } from "./jsonc";
@@ -94,14 +95,14 @@ export class SettingsService implements SettingsServicePort {
 		await runtime.refresh({ allowNetwork: false });
 	}
 
-	private async refreshNetworkModels(): Promise<void> {
-		const runtime = await this.getRuntime();
-		const result = await runtime.refresh({
-			allowNetwork: true,
-			force: true,
-			signal: AbortSignal.timeout(NETWORK_REFRESH_TIMEOUT_MS),
+	private async refreshNetworkModels(targetProviderId?: string): Promise<void> {
+		await runNetworkModelRefresh({
+			runtime: await this.getRuntime(),
+			agentDir: getAgentDir(),
+			hasDroneLogin: this.hasDroneLogin,
+			timeoutMs: NETWORK_REFRESH_TIMEOUT_MS,
+			targetProviderId,
 		});
-		if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
 	}
 
 	private toProviderInfo(
@@ -196,6 +197,10 @@ export class SettingsService implements SettingsServicePort {
 		);
 	}
 
+	private buildCustomEntry(input: CustomProviderInput, existing?: JsonObject): JsonObject {
+		return buildCustomProviderEntry(input, existing);
+	}
+
 	private async saveOptionalApiKey(providerId: string, rawKey?: string): Promise<void> {
 		const trimmed = rawKey?.trim();
 		if (!trimmed) return;
@@ -215,7 +220,7 @@ export class SettingsService implements SettingsServicePort {
 		);
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
-			providers[id] = buildCustomProviderEntry(input, providers[id] as JsonObject | undefined);
+			providers[id] = this.buildCustomEntry(input, providers[id] as JsonObject | undefined);
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
@@ -239,7 +244,7 @@ export class SettingsService implements SettingsServicePort {
 			const existing = providers[id] as JsonObject;
 			const preserved = { ...existing };
 			for (const field of MANAGED_PROVIDER_FIELDS) delete preserved[field];
-			providers[id] = { ...preserved, ...buildCustomProviderEntry(input, existing) };
+			providers[id] = { ...preserved, ...this.buildCustomEntry(input, existing) };
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
@@ -303,9 +308,10 @@ export class SettingsService implements SettingsServicePort {
 	 * 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。
 	 */
 	async syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult> {
+		const providerId = normalizeAntigravityProviderId(input.providerId);
 		assertAntigravitySyncReady(
 			await this.getRuntime(),
-			normalizeAntigravityProviderId(input.providerId),
+			providerId,
 			input.baseUrl,
 			getAgentDir(),
 			this.hasDroneLogin,
@@ -318,10 +324,10 @@ export class SettingsService implements SettingsServicePort {
 				updateModels: (mutator) => jsonStoreFor(this.modelsJsonPath).update(mutator),
 				updateAuth: (mutator) => jsonStoreFor(this.authPath, 0o600).update(mutator),
 				refreshLocalModels: () => this.refreshLocalModels(),
-				refreshNetworkModels: () => this.refreshNetworkModels(),
-				getModelCount: async (providerId) => (await this.getRuntime()).getModels(providerId).length,
+				refreshNetworkModels: (id) => this.refreshNetworkModels(id),
+				getModelCount: async (id) => (await this.getRuntime()).getModels(id).length,
 			},
-			input,
+			{ ...input, providerId },
 		);
 	}
 

@@ -50,10 +50,15 @@ function createFakeAgyStream(onKey: (key: string | undefined) => void) {
 	};
 }
 
+async function makeTempAgentDir(prefix: string): Promise<string> {
+	const dir = await mkdtemp(join(tmpdir(), prefix));
+	cleanups.push(() => rm(dir, { recursive: true, force: true }));
+	process.env.PI_CODING_AGENT_DIR = dir;
+	return dir;
+}
+
 it("recognizes native Pi google-antigravity credentials read-only, exposes vision models, and probes without empty-model error", async () => {
-	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-compat-"));
-	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const agentDir = await makeTempAgentDir("drone-agy-compat-");
 
 	const authPath = join(agentDir, "auth.json");
 	const originalAuth = {
@@ -106,10 +111,40 @@ it("recognizes native Pi google-antigravity credentials read-only, exposes visio
 	expect(afterAuth).toEqual(originalAuth);
 });
 
+async function makeRealAgyRuntime(
+	authPath: string,
+	refreshToken: (cred: { access: string; refresh: string; expires: number }) => Promise<{
+		type: "oauth";
+		access: string;
+		refresh: string;
+		expires: number;
+	}>,
+	onKey: (key: string | undefined) => void = () => undefined,
+) {
+	const credentials = createAntigravityCompatCredentialStore(createFileAuthCredentialStore(authPath));
+	const runtime = await ModelRuntime.create({ credentials, modelsPath: null, refreshOnCreate: false });
+	runtime.registerProvider("antigravity", {
+		api: "agy-stream",
+		baseUrl: "https://antigravity.google",
+		models: [...ANTIGRAVITY_FALLBACK_MODELS],
+		oauth: {
+			name: "Antigravity",
+			isSubscription: true,
+			login: async () => {
+				throw new Error("not used");
+			},
+			refreshToken,
+			getApiKey: (cred) => cred.access,
+		},
+		refreshModels: async () => [...ANTIGRAVITY_FALLBACK_MODELS],
+		streamSimple: createFakeAgyStream(onKey),
+	});
+	await runtime.refresh({ allowNetwork: false });
+	return runtime;
+}
+
 it("resolves google-antigravity credentials and refreshes expired OAuth tokens inside a real ModelRuntime", async () => {
-	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-real-rt-"));
-	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const agentDir = await makeTempAgentDir("drone-agy-real-rt-");
 
 	const authPath = join(agentDir, "auth.json");
 	const originalAuth = {
@@ -134,26 +169,9 @@ it("resolves google-antigravity credentials and refreshes expired OAuth tokens i
 		};
 	});
 	let seenApiKey: string | undefined;
-	const credentials = createAntigravityCompatCredentialStore(createFileAuthCredentialStore(authPath));
-	const runtime = await ModelRuntime.create({ credentials, modelsPath: null, refreshOnCreate: false });
-	runtime.registerProvider("antigravity", {
-		api: "agy-stream",
-		baseUrl: "https://antigravity.google",
-		models: [...ANTIGRAVITY_FALLBACK_MODELS],
-		oauth: {
-			name: "Antigravity",
-			isSubscription: true,
-			login: async () => {
-				throw new Error("not used");
-			},
-			refreshToken,
-			getApiKey: (cred) => cred.access,
-		},
-		streamSimple: createFakeAgyStream((key) => {
-			seenApiKey = key;
-		}),
+	const runtime = await makeRealAgyRuntime(authPath, refreshToken, (key) => {
+		seenApiKey = key;
 	});
-	await runtime.refresh({ allowNetwork: false });
 
 	expect(runtime.getProviderAuthStatus("antigravity").configured).toBe(true);
 	expect(runtime.getModel("antigravity", "gemini-2.5-pro")).toBeDefined();
@@ -179,9 +197,7 @@ it("resolves google-antigravity credentials and refreshes expired OAuth tokens i
 });
 
 it("keeps native google-antigravity intact when OAuth refresh fails without lock deadlock", async () => {
-	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-fail-rt-"));
-	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const agentDir = await makeTempAgentDir("drone-agy-fail-rt-");
 
 	const authPath = join(agentDir, "auth.json");
 	const originalAuth = {
@@ -194,26 +210,9 @@ it("keeps native google-antigravity intact when OAuth refresh fails without lock
 	};
 	await writeFile(authPath, JSON.stringify(originalAuth, null, 2));
 
-	const credentials = createAntigravityCompatCredentialStore(createFileAuthCredentialStore(authPath));
-	const runtime = await ModelRuntime.create({ credentials, modelsPath: null, refreshOnCreate: false });
-	runtime.registerProvider("antigravity", {
-		api: "agy-stream",
-		baseUrl: "https://antigravity.google",
-		models: [...ANTIGRAVITY_FALLBACK_MODELS],
-		oauth: {
-			name: "Antigravity",
-			isSubscription: true,
-			login: async () => {
-				throw new Error("not used");
-			},
-			refreshToken: async (cred) => {
-				throw new Error(`refresh rejected for ${cred.refresh}`);
-			},
-			getApiKey: (cred) => cred.access,
-		},
-		streamSimple: createFakeAgyStream(() => undefined),
+	const runtime = await makeRealAgyRuntime(authPath, async (cred) => {
+		throw new Error(`refresh rejected for ${cred.refresh}`);
 	});
-	await runtime.refresh({ allowNetwork: false });
 
 	const service = new SettingsService(
 		async () => runtime,
@@ -264,9 +263,7 @@ function makeAgyStreamRuntime(opts: {
 }
 
 it("reports agy-stream antigravity as unconfigured and fails fast on test/sync when Drone isolated login is absent even with legacy auth.json entries", async () => {
-	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-no-login-"));
-	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const agentDir = await makeTempAgentDir("drone-agy-no-login-");
 
 	await writeFile(
 		join(agentDir, "auth.json"),
@@ -310,9 +307,7 @@ it("reports agy-stream antigravity as unconfigured and fails fast on test/sync w
 });
 
 it("triggers network refresh with force=true when syncing agy-stream antigravity after Drone isolated login", async () => {
-	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-logged-in-"));
-	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
+	await makeTempAgentDir("drone-agy-logged-in-");
 
 	let models = [makeAgyStreamModel("default", "Antigravity · agy 默认模型")];
 	const refresh = vi.fn(async (opts?: { allowNetwork?: boolean; force?: boolean; signal?: AbortSignal }) => {
@@ -344,6 +339,60 @@ it("triggers network refresh with force=true when syncing agy-stream antigravity
 	expect(await service.syncProviderModels({ providerId: "antigravity" })).toEqual({ synced: 2, total: 2 });
 	expect(refresh).toHaveBeenCalledTimes(1);
 	expect(refresh).toHaveBeenCalledWith(
-		expect.objectContaining({ allowNetwork: true, force: true, signal: expect.any(AbortSignal) }),
+		expect.objectContaining({
+			allowNetwork: true,
+			force: true,
+			providers: ["antigravity"],
+			signal: expect.any(AbortSignal),
+		}),
 	);
+
+	refresh.mockClear();
+	expect(await service.syncProviderModels({ providerId: "google-antigravity" })).toEqual({
+		synced: 2,
+		total: 2,
+	});
+	expect(refresh).toHaveBeenCalledWith(
+		expect.objectContaining({
+			allowNetwork: true,
+			force: true,
+			providers: ["antigravity"],
+			signal: expect.any(AbortSignal),
+		}),
+	);
+});
+
+it("never mutates auth.json when forceNetwork listProviders runs with expired legacy google-antigravity and no Drone isolated login", async () => {
+	const agentDir = await makeTempAgentDir("drone-agy-no-pollute-");
+
+	const authPath = join(agentDir, "auth.json");
+	const originalAuth = {
+		"google-antigravity": {
+			type: "oauth",
+			access: "ya29.expired-legacy-token",
+			refresh: "1//expired-legacy-refresh",
+			expires: 1000,
+			email: "pi-user@example.edu",
+		},
+	};
+	await writeFile(authPath, JSON.stringify(originalAuth, null, 2));
+
+	const refreshToken = vi.fn(async (cred: { access: string; refresh: string; expires: number }) => ({
+		type: "oauth" as const,
+		...cred,
+	}));
+	const runtime = await makeRealAgyRuntime(authPath, refreshToken);
+
+	const service = new SettingsService(
+		async () => runtime,
+		async () => ({ account: null }),
+		() => false,
+	);
+
+	const agy = (await service.listProviders({ forceNetwork: true })).find((p) => p.id === "antigravity");
+	expect(agy?.configured).toBe(false);
+	expect(refreshToken).not.toHaveBeenCalled();
+
+	const afterAuth = JSON.parse(await readFile(authPath, "utf8")) as Record<string, unknown>;
+	expect(afterAuth).toEqual(originalAuth);
 });

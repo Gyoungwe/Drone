@@ -18,7 +18,7 @@ export interface ProviderModelSyncDeps {
 	updateModels: (mutator: (draft: JsonObject) => void) => Promise<unknown>;
 	updateAuth: (mutator: (draft: JsonObject) => void) => Promise<unknown>;
 	refreshLocalModels: () => Promise<void>;
-	refreshNetworkModels?: () => Promise<void>;
+	refreshNetworkModels?: (providerId: string) => Promise<void>;
 	getModelCount: (providerId: string) => Promise<number>;
 	fetchImpl?: typeof fetch;
 	timeoutMs?: number;
@@ -192,7 +192,7 @@ export async function syncUpstreamProviderModels(
 		LOCAL_CATALOG_ONLY.has(providerId) ||
 		(!draftBase && !storedBase && (LOCAL_CATALOG_WITHOUT_OVERRIDE.has(providerId) || (isBuiltin && !baseUrl)))
 	) {
-		await (deps.refreshNetworkModels ?? deps.refreshLocalModels)();
+		await (deps.refreshNetworkModels ? deps.refreshNetworkModels(providerId) : deps.refreshLocalModels());
 		const total = await deps.getModelCount(providerId);
 		return { synced: total, total };
 	}

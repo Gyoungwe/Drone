@@ -187,6 +187,51 @@ export function assertAntigravitySyncReady(
 	}
 }
 
+export function planNetworkRefresh(params: {
+	runtime: ModelRuntime;
+	agentDir: string;
+	hasDroneLogin: (agentDir: string) => boolean;
+	targetProviderId?: string;
+}): { skipAgy: boolean; providers?: string[] } {
+	const { runtime, agentDir, hasDroneLogin, targetProviderId } = params;
+	const agyModels = typeof runtime.getModels === "function" ? runtime.getModels(ANTIGRAVITY_PROVIDER_ID) : [];
+	const skipAgy = isAgyStreamRuntime(agyModels) && !hasDroneLogin(agentDir);
+	if (targetProviderId) {
+		return {
+			skipAgy,
+			providers: targetProviderId === ANTIGRAVITY_PROVIDER_ID && skipAgy ? [] : [targetProviderId],
+		};
+	}
+	if (!skipAgy) return { skipAgy: false };
+	const allProviders = typeof runtime.getProviders === "function" ? runtime.getProviders() : [];
+	return {
+		skipAgy: true,
+		providers: allProviders.map((p) => p.id).filter((id) => id !== ANTIGRAVITY_PROVIDER_ID),
+	};
+}
+
+export async function runNetworkModelRefresh(params: {
+	runtime: ModelRuntime;
+	agentDir: string;
+	hasDroneLogin: (agentDir: string) => boolean;
+	timeoutMs: number;
+	targetProviderId?: string;
+}): Promise<void> {
+	const { runtime, agentDir, hasDroneLogin, timeoutMs, targetProviderId } = params;
+	const { skipAgy, providers } = planNetworkRefresh({ runtime, agentDir, hasDroneLogin, targetProviderId });
+	if (skipAgy && !targetProviderId) {
+		await runtime.refresh({ allowNetwork: false, providers: [ANTIGRAVITY_PROVIDER_ID] });
+	}
+	if (providers?.length === 0) return;
+	const result = await runtime.refresh({
+		allowNetwork: true,
+		force: true,
+		...(providers ? { providers } : {}),
+		signal: AbortSignal.timeout(timeoutMs),
+	});
+	if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
+}
+
 export async function resolveProviderProbeCandidates(params: {
 	runtime: ModelRuntime;
 	providerId: string;
