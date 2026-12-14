@@ -34,6 +34,7 @@ export interface CapabilityAcquireDeps {
 	readonly agentDir: string;
 	readonly defaultCwd: string;
 	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
+	readonly hasPendingReload?: (cwd?: string) => boolean;
 	readonly fetchOpts?: SafeFetchOptions;
 }
 
@@ -298,10 +299,28 @@ export function makeCapabilityAcquireTool(deps: CapabilityAcquireDeps): ToolDefi
 			}
 			const confirm = (title: string, message: string, opts?: { signal?: AbortSignal }) =>
 				ctx.ui.confirm(title, message, opts);
-			const details =
+			const result =
 				input.action === "install_skill"
 					? await handleInstallSkill(nshCtx, input, deps, confirm, signal)
 					: await handleInstallMcp(nshCtx, input, confirm, signal);
+			const installed =
+				input.action === "install_mcp" ||
+				(!("blocked" in result && result.blocked) && !("previewOnly" in result && result.previewOnly));
+			const reloadDeferred =
+				deps.hasPendingReload?.(nshCtx.defaultCwd) ??
+				(typeof ctx.isIdle === "function" ? !ctx.isIdle() : false);
+			const details = installed
+				? {
+						...result,
+						reloadStatus: reloadDeferred ? ("deferred" as const) : ("reloaded" as const),
+						reloadMessage: reloadDeferred
+							? hostText(
+									"已写入配置，将在本轮结束/下一轮自动热加载生效，无需重启。",
+									"Configuration saved; hot reload will take effect automatically at the end of this turn or before the next turn—no restart needed.",
+								)
+							: hostText("已写入配置并完成热加载。", "Configuration saved and hot-reloaded."),
+					}
+				: result;
 			return { content: [{ type: "text", text: JSON.stringify(details) }], details };
 		},
 	} as ToolDefinition;

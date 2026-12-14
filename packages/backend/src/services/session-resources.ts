@@ -44,7 +44,18 @@ export interface SessionResourceHost {
 }
 
 export class SessionResourceService {
+	private readonly pendingReloads = new Set<string>();
+	private readonly activeReloads = new Map<string, Promise<boolean>>();
+
 	constructor(private readonly host: SessionResourceHost) {}
+
+	hasPendingReload(sessionId: string): boolean {
+		return this.pendingReloads.has(sessionId);
+	}
+
+	forgetSession(sessionId: string): void {
+		this.pendingReloads.delete(sessionId);
+	}
 
 	private createSkillMapper(cwd?: string): SlashSkillResolver {
 		const resolveRepo = createSkillRepositoryResolver();
@@ -231,25 +242,62 @@ export class SessionResourceService {
 		};
 	}
 
+	private runSessionReload(entry: RegisteredSession, logPrefix: string): Promise<boolean> {
+		const { sessionId } = entry.session;
+		const inflight = this.activeReloads.get(sessionId);
+		if (inflight) return inflight;
+		const task = (async (): Promise<boolean> => {
+			try {
+				await this.host.sessionEngine.reload(entry.session);
+				return true;
+			} catch (err) {
+				this.host.log.warn(logPrefix, sessionId, err);
+				return false;
+			} finally {
+				this.activeReloads.delete(sessionId);
+			}
+		})();
+		this.activeReloads.set(sessionId, task);
+		return task;
+	}
+
+	/**
+	 * 若会话在流式/压缩期间跳过了热重载，在其空闲后补执行一次 sessionEngine.reload。
+	 * 自带按 sessionId 的防重入锁；若会话已关闭则顺手清理集合。
+	 */
+	async flushPendingReload(sessionId: string): Promise<boolean> {
+		const inflight = this.activeReloads.get(sessionId);
+		if (inflight) return inflight;
+		if (!this.pendingReloads.has(sessionId)) return false;
+		const entry = this.host.registry.get(sessionId);
+		if (!entry) {
+			this.pendingReloads.delete(sessionId);
+			return false;
+		}
+		if (entry.session.isStreaming || entry.session.isCompacting) return false;
+		this.pendingReloads.delete(sessionId);
+		return this.runSessionReload(entry, "deferred MCP session reload failed");
+	}
+
 	/**
 	 * MCP 配置变更后热重载空闲会话，对齐 CLI /reload。传 cwd 只重载该项目的会话；
 	 * 不传表示改的是用户级配置（影响所有项目），重载全部会话。
+	 * 忙碌会话记入 pendingReloads，待本轮结束或下一轮 prompt 前自动热载。
 	 */
 	async reloadMcpSessions(cwd?: string): Promise<void> {
 		const target = cwd ? resolve(cwd) : undefined;
 		for (const entry of this.host.registry.list()) {
 			if (target && resolve(entry.cwd) !== target) continue;
+			const { sessionId } = entry.session;
 			if (entry.session.isStreaming || entry.session.isCompacting) {
-				this.host.log.info("skip MCP reload while session busy", entry.session.sessionId, {
+				this.pendingReloads.add(sessionId);
+				this.host.log.info("defer MCP reload while session busy", sessionId, {
 					cwd: entry.cwd,
 				});
 				continue;
 			}
-			try {
-				await this.host.sessionEngine.reload(entry.session);
-			} catch (err) {
-				this.host.log.warn("MCP session reload failed", entry.session.sessionId, err);
-			}
+			this.pendingReloads.delete(sessionId);
+			await this.runSessionReload(entry, "MCP session reload failed");
 		}
 	}
 }

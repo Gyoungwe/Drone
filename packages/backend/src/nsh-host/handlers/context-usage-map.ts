@@ -166,19 +166,21 @@ export function mapContextUsageWithBreakdown(
 const HISTORY_IMAGE_TOKENS = 1_600;
 const HISTORY_LABEL_MAX = 60;
 const HISTORY_ITEM_LIMIT = 150;
+const DEFAULT_PERSISTED_MAX_TOKENS = 200_000;
 
 function clipHistoryLabel(text: string): string {
 	return text.replaceAll(/\s+/gu, " ").trim().slice(0, HISTORY_LABEL_MAX);
 }
 
-function extractAssistantUsageTokens(msg: SessionAssistantMessage): number {
+function extractAssistantUsageTokens(msg: SessionAssistantMessage): { total: number; nonCache: number } {
 	const u = msg.usage;
-	if (!u) return 0;
+	if (!u) return { total: 0, nonCache: 0 };
 	const input = Number.isFinite(u.input) && u.input > 0 ? u.input : 0;
 	const output = Number.isFinite(u.output) && u.output > 0 ? u.output : 0;
 	const cacheRead = u.cacheRead && Number.isFinite(u.cacheRead) && u.cacheRead > 0 ? u.cacheRead : 0;
 	const cacheWrite = u.cacheWrite && Number.isFinite(u.cacheWrite) && u.cacheWrite > 0 ? u.cacheWrite : 0;
-	return Math.round(input + output + cacheRead + cacheWrite);
+	const nonCache = Math.round(input + output + cacheWrite);
+	return { total: Math.round(nonCache + cacheRead), nonCache };
 }
 
 function estimateToolTokens(tools: readonly SessionToolCall[] | undefined): number {
@@ -197,7 +199,7 @@ function estimateToolTokens(tools: readonly SessionToolCall[] | undefined): numb
 function estimatePersistedMessage(
 	msg: SessionMessage,
 	index: number,
-): { item: ContextBreakdownItem | null; reportedTotal: number } {
+): { item: ContextBreakdownItem | null; reportedTotal: number; nonCacheTotal: number } {
 	if (msg.role === "user") {
 		const tokens =
 			estimateSegmentTokens(msg.text) +
@@ -212,22 +214,22 @@ function estimatePersistedMessage(
 						kind: "user",
 					}
 				: null;
-		return { item, reportedTotal: 0 };
+		return { item, reportedTotal: 0, nonCacheTotal: 0 };
 	}
 	if (msg.role === "assistant") {
-		const reportedTotal = extractAssistantUsageTokens(msg);
+		const { total: reportedTotal, nonCache: nonCacheTotal } = extractAssistantUsageTokens(msg);
 		const estimated =
 			estimateSegmentTokens(msg.text) +
 			estimateSegmentTokens(msg.thinking) +
 			estimateToolTokens(msg.tools) +
 			(msg.images?.length ?? 0) * HISTORY_IMAGE_TOKENS;
-		const tokens = estimated > 0 ? estimated : reportedTotal;
+		const tokens = estimated > 0 ? estimated : nonCacheTotal > 0 ? nonCacheTotal : reportedTotal;
 		const label = clipHistoryLabel(msg.text || msg.thinking || msg.tools?.[0]?.name || "") || "助手回复";
 		const item =
 			tokens > 0
 				? { id: msg.entryId ?? `history-assistant-${index}`, label, tokens, kind: "assistant" }
 				: null;
-		return { item, reportedTotal };
+		return { item, reportedTotal, nonCacheTotal };
 	}
 	if (msg.role === "image") {
 		const tokens = (msg.images?.length ?? 0) * HISTORY_IMAGE_TOKENS;
@@ -235,7 +237,7 @@ function estimatePersistedMessage(
 			tokens > 0
 				? { id: `history-image-${index}`, label: `图片 (${msg.images.length})`, tokens, kind: "file" }
 				: null;
-		return { item, reportedTotal: 0 };
+		return { item, reportedTotal: 0, nonCacheTotal: 0 };
 	}
 	const text =
 		msg.role === "subagent"
@@ -245,31 +247,60 @@ function estimatePersistedMessage(
 	const label =
 		msg.role === "subagent" ? clipHistoryLabel(msg.runs[0]?.agent || "") || "子助手结果" : "助手提议";
 	const id = msg.role === "subagent" ? `history-subagent-${index}` : `history-proposal-${index}`;
-	return { item: tokens > 0 ? { id, label, tokens, kind: "assistant" } : null, reportedTotal: 0 };
+	return {
+		item: tokens > 0 ? { id, label, tokens, kind: "assistant" } : null,
+		reportedTotal: 0,
+		nonCacheTotal: 0,
+	};
+}
+
+function resolvePersistedUsedTokens(
+	estimatedTotal: number,
+	lastReportedTotal: number,
+	lastNonCacheTotal: number,
+	safeMax: number,
+): number {
+	if (lastReportedTotal > 0 && lastReportedTotal <= safeMax) return lastReportedTotal;
+	if (lastReportedTotal > safeMax) {
+		const saneNonCache = lastNonCacheTotal > 0 && lastNonCacheTotal <= safeMax ? lastNonCacheTotal : 0;
+		const candidate = Math.max(estimatedTotal, saneNonCache);
+		return candidate > 0 ? Math.min(safeMax, candidate) : safeMax;
+	}
+	return estimatedTotal;
 }
 
 export function buildPersistedHistoryContextUsage(
 	rawMessages: readonly SessionMessage[],
-	maxTokens = 0,
+	maxTokens = DEFAULT_PERSISTED_MAX_TOKENS,
 ): ContextUsageSnapshot {
-	const safeMax = Number.isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens) : 0;
+	const safeMax =
+		Number.isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens) : DEFAULT_PERSISTED_MAX_TOKENS;
 	if (!rawMessages.length) return { usedTokens: 0, maxTokens: safeMax, ratio: 0 };
 
 	const collected: ContextBreakdownItem[] = [];
 	let estimatedTotal = 0;
 	let lastReportedTotal = 0;
+	let lastNonCacheTotal = 0;
 	for (let i = 0; i < rawMessages.length; i += 1) {
 		const msg = rawMessages[i];
 		if (!msg) continue;
-		const { item, reportedTotal } = estimatePersistedMessage(msg, i);
+		const { item, reportedTotal, nonCacheTotal } = estimatePersistedMessage(msg, i);
 		if (item) {
 			collected.push(item);
 			estimatedTotal += item.tokens;
 		}
-		if (reportedTotal > 0) lastReportedTotal = reportedTotal;
+		if (reportedTotal > 0) {
+			lastReportedTotal = reportedTotal;
+			lastNonCacheTotal = nonCacheTotal;
+		}
 	}
 
-	const usedTokens = lastReportedTotal > 0 ? lastReportedTotal : estimatedTotal;
+	const usedTokens = resolvePersistedUsedTokens(
+		estimatedTotal,
+		lastReportedTotal,
+		lastNonCacheTotal,
+		safeMax,
+	);
 	if (usedTokens <= 0) return { usedTokens: 0, maxTokens: safeMax, ratio: 0 };
 
 	const hidden = collected.slice(0, Math.max(0, collected.length - HISTORY_ITEM_LIMIT));
@@ -283,8 +314,7 @@ export function buildPersistedHistoryContextUsage(
 		});
 	}
 
-	const ratio = safeMax > 0 ? Math.min(1, usedTokens / safeMax) : 0;
-	const denom = safeMax > 0 ? safeMax : usedTokens;
+	const ratio = Math.min(1, usedTokens / safeMax);
 	return {
 		usedTokens,
 		maxTokens: safeMax,
@@ -295,7 +325,7 @@ export function buildPersistedHistoryContextUsage(
 				labelZh: "对话历史",
 				labelEn: "Conversation History",
 				tokens: usedTokens,
-				ratio: denom > 0 ? Math.min(1, usedTokens / denom) : 0,
+				ratio,
 				itemCount: collected.length,
 				items: shown,
 			},

@@ -321,7 +321,7 @@ it("populates breakdown in sessions.get for active sessions and sessions.context
 	expect(getContextBreakdown).toHaveBeenCalledTimes(2);
 
 	const idleDetail = (await handlers["sessions.get"]?.("s-idle")) as SessionDetail;
-	expect(idleDetail.context).toEqual({ usedTokens: 0, maxTokens: 0, ratio: 0 });
+	expect(idleDetail.context).toEqual({ usedTokens: 0, maxTokens: 200_000, ratio: 0 });
 	expect(getContextBreakdown).toHaveBeenCalledTimes(2);
 });
 
@@ -361,6 +361,12 @@ it("estimates persisted history context usage and upgrades to live breakdown onc
 	expect(direct).toMatchObject({ usedTokens: 5_000, maxTokens: 200_000, ratio: 5_000 / 200_000 });
 	expect(direct.breakdown?.[0]?.items?.map((i) => i.id)).toEqual(expect.arrayContaining(["u1", "a1"]));
 	expect(buildPersistedHistoryContextUsage(messages.slice(0, 1)).usedTokens).toBeGreaterThan(0);
+	for (const bad of [undefined, 0, -100, Number.NaN])
+		expect(buildPersistedHistoryContextUsage([], bad).maxTokens).toBe(200_000);
+	const big = { id: "r2", input: 12_000, output: 2_000, cacheRead: 3_000_000, cacheWrite: 1_000, cost: 0.5 };
+	const inflated = messages.map((m) => (m.role === "assistant" ? { ...m, usage: big } : m));
+	const snap = buildPersistedHistoryContextUsage(inflated);
+	expect(snap).toMatchObject({ maxTokens: 200_000, usedTokens: 15_000, ratio: 15_000 / 200_000 });
 
 	let idleActive = false;
 	const getContextBreakdown = vi.fn(async () => makeBreakdown());

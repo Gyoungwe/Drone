@@ -37,6 +37,7 @@ export interface SessionControlHost {
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
 	emitEvent(sessionId: string, event: SessionEvent): void;
+	flushPendingReload?(sessionId: string): Promise<boolean>;
 	log: { info: (message: string, ...args: unknown[]) => void };
 }
 
@@ -94,12 +95,12 @@ export class SessionControlService {
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
 		if (this.host.recovery.isRecovering(sessionId))
 			throw new Error("Wait for answer recovery to finish or stop it before sending a new task");
+		await this.host.flushPendingReload?.(sessionId);
 		log.info("prompt", sessionId, {
 			text: text.slice(0, 120),
 			images: images?.length ?? 0,
 		});
-		// Own prompt lifecycle classification at this seam. The renderer cannot know which
-		// slash commands are extension commands, and extension commands emit no agent events.
+		// Classify local/extension slash commands here since renderer cannot see extension commands.
 		const isLocalCommand = isLocalSlashCommand(
 			text,
 			(name) => !!entry.session.extensionRunner.getCommand(name),
@@ -356,8 +357,7 @@ export class SessionControlService {
 		};
 	}
 
-	/** 每会话事件速率快照（心跳/临终快照数据源）：最近 60s 每秒事件数 + 最近事件时刻。
-	 * 顺带回收已结束会话（subagent 子会话不走 closeSession）的残留条目。 */
+	/** 每会话事件速率快照（最近 60s），顺带回收已结束会话的残留条目。 */
 	getEventRates(): Map<string, { window60s: number[]; lastEventAt: number }> {
 		this.host.eventRates.prune((id) => this.host.registry.has(id));
 		return this.host.eventRates.snapshot();

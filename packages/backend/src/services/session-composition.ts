@@ -93,6 +93,9 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			sessionTools: service.sessionTools,
 			hasSession: (sessionId) => service.registry.has(sessionId),
 			abort: (sessionId) => service.abort(sessionId),
+			onAgentEnd: (sessionId) => {
+				void service.resources?.flushPendingReload(sessionId);
+			},
 			log,
 		}),
 	);
@@ -121,6 +124,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
 		emitEvent: (sessionId, event) => service.emitEvent(sessionId, event),
+		flushPendingReload: (sessionId) => service.resources.flushPendingReload(sessionId),
 		log,
 	});
 	service.modelsService = new SessionModelsService({

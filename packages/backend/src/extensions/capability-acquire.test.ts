@@ -231,6 +231,7 @@ it("installs MCP into mcp.json with deferred/codemode enforcement and blocks Aug
 	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
 	const tool = makeCapabilityAcquireTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
 	const confirm = vi.fn(async () => true);
+	const busyCtx = { cwd, isIdle: () => false, ui: { confirm } } as never;
 
 	await expect(
 		tool.execute(
@@ -262,9 +263,10 @@ it("installs MCP into mcp.json with deferred/codemode enforcement and blocks Aug
 		},
 		undefined,
 		undefined,
-		{ cwd, ui: { confirm } } as never,
+		busyCtx,
 	);
-	expect(tuRes.details).toMatchObject({ ok: true, exposure: "codemode" });
+	expect(tuRes.details).toMatchObject({ ok: true, exposure: "codemode", reloadStatus: "deferred" });
+	expect((tuRes.details as { reloadMessage?: string }).reloadMessage).toMatch(/自动热加载|hot reload/iu);
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
 	const cfg = JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8")) as {
 		mcpServers: Record<string, { exposure?: string }>;
