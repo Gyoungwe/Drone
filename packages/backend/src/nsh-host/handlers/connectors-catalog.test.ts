@@ -263,7 +263,7 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 			id: "biocontext-kb",
 			name: "biocontext-kb",
 			transport: "streamable-http",
-			url: "https://mcp.biocontext.ai/mcp/",
+			url: "https://mcp.biocontext.ai/mcp",
 		},
 	])) as InstallCatalogConnectorResult;
 	expect(resHttp).toMatchObject({ ok: true, serverName: "biocontext-kb", exposure: "deferred" });
@@ -292,6 +292,7 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 	)) as ConnectorCatalogBrowseResult;
 	expect(browsed.items.find((i) => i.id === "biocontext-kb")).toMatchObject({
 		serverName: "biocontext-kb",
+		url: "https://mcp.biocontext.ai/mcp",
 		readOnly: true,
 		installed: true,
 		installedServerName: "biocontext-kb",
@@ -310,7 +311,7 @@ it("installs catalog connectors into mcp.json and hydrates installed state", asy
 			id: "biocontext-kb",
 			name: "biocontext-kb",
 			transport: "streamable-http",
-			url: "https://mcp.biocontext.ai/mcp/",
+			url: "https://mcp.biocontext.ai/mcp",
 			exposure: "codemode",
 		},
 	])) as InstallCatalogConnectorResult;

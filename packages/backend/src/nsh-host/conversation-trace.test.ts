@@ -40,10 +40,18 @@ it("exposes route domains separately from capability calls without forwarding pr
 		confidence: 1,
 		text: "private",
 	});
+	expect(step.label).toBe("任务分配");
 	expect(step.domains).toEqual(["literature-web"]);
 	expect(step.detail).toBe("规则快速路由 · 命中：文献检索（置信度 100%）");
 	expect(JSON.stringify(step)).not.toContain("private");
 	expect(toolStep("load", "capability_load", "running").label).toBe("展开能力");
+	expect(toolStep("sub", "subagent", "running")).toMatchObject({ kind: "jev", label: "委派子助手" });
+	expect(toolStep("del", "delegate_task", "error")).toMatchObject({
+		kind: "jev",
+		label: "委派子助手",
+		detail: "委派子助手失败，请检查输入和访问权限。",
+	});
+	expect(toolStep("sub-st", "subagent_status", "done")).toMatchObject({ kind: "jev", label: "查看子任务" });
 });
 
 it("maps tool receipts to bounded references without bodies or unsafe paths", () => {

@@ -60,7 +60,7 @@ const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		sourceId: "curated-research",
 		category: "biomedical",
 		transport: "streamable-http",
-		url: "https://mcp.biocontext.ai/mcp/",
+		url: "https://mcp.biocontext.ai/mcp",
 		defaultExposure: "deferred",
 		authKind: "none",
 		accessMode: "read-only",

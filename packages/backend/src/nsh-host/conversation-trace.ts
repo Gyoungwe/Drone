@@ -41,6 +41,7 @@ const actions = new Map([
 	["memory_save", "保存记忆"],
 	["ask_user", "询问用户"],
 	["bot_roster", "查看助手"],
+	["subagent", "委派子助手"],
 	["subagent_status", "查看子任务"],
 ]);
 function sourceStep(id: string, name: string, value: unknown): Step | undefined {
@@ -155,7 +156,7 @@ export function toolStep(
 			: kind === "knowledge"
 				? "查询知识库"
 				: kind === "jev"
-					? "任务分配"
+					? "委派子助手"
 					: /read/.test(name)
 						? "读取文件"
 						: /search|grep|find/.test(name)
