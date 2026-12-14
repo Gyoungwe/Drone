@@ -31,26 +31,23 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 function createFakeHostDir(root) {
 	const hostDir = join(root, "host");
 	const agentsDir = join(hostDir, "harness", "agents");
+	const harnessDir = join(hostDir, "extension-packages/node_modules/@gyoungwe/drone-harness");
 	mkdirSync(agentsDir, { recursive: true });
+	mkdirSync(harnessDir, { recursive: true });
 	const entryBytes = Buffer.from("console.log('nsh-host');\n");
 	const agentBytes = Buffer.from("# main agent\n");
 	writeFileSync(join(hostDir, "nsh-host.mjs"), entryBytes);
 	writeFileSync(join(agentsDir, "main.md"), agentBytes);
+	writeFileSync(join(harnessDir, "package.json"), '{"name":"@gyoungwe/drone-harness","version":"0.1.0"}');
 	const entrySha256 = sha256(entryBytes);
-	writeFileSync(
-		join(hostDir, "host-manifest.json"),
-		JSON.stringify(
-			{
-				schemaVersion: 1,
-				entry: "nsh-host.mjs",
-				entrySha256,
-				agents: { "main.md": sha256(agentBytes) },
-				builtAt: "2026-12-14T00:00:00.000Z",
-			},
-			null,
-			2,
-		),
-	);
+	const manifest = {
+		schemaVersion: 1,
+		entry: "nsh-host.mjs",
+		entrySha256,
+		agents: { "main.md": sha256(agentBytes) },
+		builtAt: "2026-12-14T00:00:00.000Z",
+	};
+	writeFileSync(join(hostDir, "host-manifest.json"), JSON.stringify(manifest));
 	return { hostDir, entrySha256 };
 }
 
@@ -58,16 +55,13 @@ test("buildNshHostBundle produces standalone host bundle and passes --self-check
 	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-bundle-test-"));
 	try {
 		const outDir = join(dir, "host");
-		const result = await buildNshHostBundle({
-			out: outDir,
-			allowUnstagedExtensions: true,
-		});
+		const result = await buildNshHostBundle({ out: outDir, allowUnstagedExtensions: true });
 		assert.match(result.entrySha256, /^[0-9a-f]{64}$/);
 		assert.equal(result.selfCheck.ok, true);
 		assert.equal(result.selfCheck.mode, "packaged");
 		assert.equal(result.selfCheck.agentsVerified, 5);
-		assert.ok(existsSync(join(outDir, "nsh-host.mjs")));
-		assert.ok(existsSync(join(outDir, "host-manifest.json")));
+		assert.equal(result.selfCheck.harnessVerified, true);
+		assert.ok(existsSync(join(outDir, "nsh-host.mjs")) && existsSync(join(outDir, "host-manifest.json")));
 
 		const verified = verifyHostDirIntegrity(outDir);
 		assert.equal(verified.entrySha256, result.entrySha256);
@@ -330,10 +324,17 @@ function createWinTarExtractMock(expectedTar, hostDir, calls) {
 		mkdirSync(join(appDir, "resources", "runtime"), { recursive: true });
 		writeFileSync(join(appDir, "Drone.exe"), "fake-pe");
 		writeFileSync(join(appDir, "resources", "runtime", "node.exe"), "fake-node");
-		mkdirSync(join(appDir, "resources", "host", "harness", "agents"), { recursive: true });
-		for (const rel of ["nsh-host.mjs", "host-manifest.json", join("harness", "agents", "main.md")]) {
-			writeFileSync(join(appDir, "resources", "host", rel), readFileSync(join(hostDir, rel)));
-		}
+		mkdirSync(join(appDir, "resources/host/harness/agents"), { recursive: true });
+		mkdirSync(join(appDir, "resources/host/extension-packages/node_modules/@gyoungwe/drone-harness"), {
+			recursive: true,
+		});
+		for (const rel of [
+			"nsh-host.mjs",
+			"host-manifest.json",
+			"harness/agents/main.md",
+			"extension-packages/node_modules/@gyoungwe/drone-harness/package.json",
+		])
+			writeFileSync(join(appDir, "resources/host", rel), readFileSync(join(hostDir, rel)));
 	};
 }
 

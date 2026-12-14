@@ -1,5 +1,10 @@
 import { isModelHidden } from "@drone/shared";
-import { ANTIGRAVITY_PROVIDER_ID } from "../../session-engine/antigravity-cli-login";
+import {
+	ANTIGRAVITY_PROVIDER_ID,
+	LEGACY_ANTIGRAVITY_PROVIDER_ID,
+	normalizeAntigravityProviderId,
+} from "../../session-engine/antigravity-cli-login";
+import { normalizeAntigravityModelRef } from "../../session-engine/antigravity-credential-compat";
 import {
 	type ModelInfo,
 	type NshHostContext,
@@ -11,7 +16,7 @@ import { modelRef, unbindModel } from "./bot-models";
 import { authorize } from "./native-auth";
 
 function displayName(id: string, name: string) {
-	if (id === ANTIGRAVITY_PROVIDER_ID) return "Google Antigravity";
+	if (id === ANTIGRAVITY_PROVIDER_ID || id === LEGACY_ANTIGRAVITY_PROVIDER_ID) return "Google Antigravity";
 	if (id === "openai-codex") return "OpenAI Codex";
 	return name && name !== id
 		? name
@@ -50,8 +55,9 @@ export function modelCatalog({ backend }: NshHostContext) {
 		);
 	};
 	const resolve = async (ref: unknown) => {
+		const target = typeof ref === "string" ? normalizeAntigravityModelRef(ref) : ref;
 		const hits = (await listModels()).filter(
-			(m) => ref === `${m.provider}/${m.id}` || (!String(ref).includes("/") && m.id === ref),
+			(m) => target === `${m.provider}/${m.id}` || (!String(target).includes("/") && m.id === target),
 		);
 		if (hits.length !== 1 || !hits[0]) throw new NshHostError("INVALID_ARGS", "Unknown or ambiguous model");
 		return hits[0];
@@ -71,7 +77,9 @@ export function modelHandlers(ctx: NshHostContext) {
 	return {
 		"settings.listModels": listModels,
 		"settings.listProviders": listProviders,
-		"settings.authorizeProvider": async (provider, kind?) => {
+		"settings.authorizeProvider": async (rawProvider, kind?) => {
+			const provider =
+				typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : rawProvider;
 			const p = (await listProviders()).find(
 				(item) => item.provider === provider && (kind === undefined || item.authKind === kind),
 			);
@@ -90,7 +98,7 @@ export function modelHandlers(ctx: NshHostContext) {
 		},
 		"settings.logoutProvider": async (rawProvider): Promise<ProviderAuthInfo[]> => {
 			if (!settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
-			const provider = typeof rawProvider === "string" ? rawProvider.trim() : "";
+			const provider = typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : "";
 			if (!provider || !(await listProviders()).some((p) => p.provider === provider)) {
 				throw new NshHostError("INVALID_ARGS", "Unknown provider");
 			}

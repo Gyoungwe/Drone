@@ -1,5 +1,6 @@
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { buildDroneAgyEnv, runAntigravityCliLogin } from "./antigravity-cli-login";
+import { ANTIGRAVITY_PROVIDER_ID, buildDroneAgyEnv, runAntigravityCliLogin } from "./antigravity-cli-login";
+import { ANTIGRAVITY_FALLBACK_MODELS } from "./antigravity-credential-compat";
 import { resolveLocalAgyBinary } from "./antigravity-local";
 import {
 	createEventBus,
@@ -81,8 +82,13 @@ export async function registerProviderEntries(runtime: ModelRuntime, entries: st
 	await loader.reload();
 	const result = loader.getExtensions();
 	if (result.errors.length) throw Error("Bundled provider extension could not load");
-	for (const { name, config } of result.runtime.pendingProviderRegistrations)
-		runtime.registerProvider(name, localCatalog(config));
+	for (const { name, config } of result.runtime.pendingProviderRegistrations) {
+		const effective =
+			name === ANTIGRAVITY_PROVIDER_ID && (!config.models || config.models.length === 0)
+				? { ...config, models: [...ANTIGRAVITY_FALLBACK_MODELS] }
+				: config;
+		runtime.registerProvider(name, localCatalog(effective));
+	}
 	for (const { provider } of result.runtime.pendingNativeProviderRegistrations)
 		runtime.registerNativeProvider(provider);
 }

@@ -31,15 +31,21 @@ export function sumFor(sums, asset) {
 	return rows[0][0];
 }
 
-/** Entry filter: only lab-tools ships an additional provider. Every package needs a read-only entry. */
+/** Entry filter: only lab-tools ships an additional provider; fastbrain uses status.readonly.mjs. */
 export function checkEntries(name, extensions) {
 	if (!Array.isArray(extensions) || !extensions.length) throw new Error(`${name} declares no pi.extensions`);
+	const isFastbrainReadonly = (entry) =>
+		name === "@gyoungwe/pi-fastbrain" && entry === "./dist/status.readonly.mjs";
 	const odd = extensions.filter(
 		(entry) =>
-			!ENTRY.test(entry) && !(name === "@gyoungwe/pi-lab-tools" && entry === "./dist/agy.provider.mjs"),
+			!ENTRY.test(entry) &&
+			!(name === "@gyoungwe/pi-lab-tools" && entry === "./dist/agy.provider.mjs") &&
+			!isFastbrainReadonly(entry),
 	);
 	if (odd.length) throw new Error(`${name} declares entries outside the allowed set: ${odd.join(", ")}`);
-	if (!extensions.includes("./dist/index.readonly.mjs")) throw new Error(`${name} has no read-only entry`);
+	const hasReadonly =
+		extensions.includes("./dist/index.readonly.mjs") || extensions.some(isFastbrainReadonly);
+	if (!hasReadonly) throw new Error(`${name} has no read-only entry`);
 }
 
 /** Regular files of an npm tarball keyed by their path inside the package (`package/` stripped). */

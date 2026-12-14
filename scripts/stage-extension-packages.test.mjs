@@ -31,11 +31,13 @@ test("SHA256SUMS must list the asset exactly once", () => {
 	assert.throws(() => sumFor(`${HASH}  x.tgz\n${"b".repeat(64)}  x.tgz\n`, "x.tgz"), /exactly once/);
 });
 
-test("allows the agy provider only in lab-tools and still requires a read-only entry", () => {
+test("allows the agy provider only in lab-tools and status.readonly only in pi-fastbrain", () => {
 	const entries = ["./dist/index.readonly.mjs", "./dist/agy.provider.mjs"];
 	checkEntries("@gyoungwe/pi-lab-tools", entries);
 	assert.throws(() => checkEntries("@gyoungwe/pi-core", entries), /outside/);
 	assert.throws(() => checkEntries("@gyoungwe/pi-lab-tools", entries.slice(1)), /no read-only entry/);
+	checkEntries("@gyoungwe/pi-fastbrain", ["./dist/index.mjs", "./dist/status.readonly.mjs"]);
+	assert.throws(() => checkEntries("@gyoungwe/pi-core", ["./dist/status.readonly.mjs"]), /outside/);
 });
 
 test("entry filter keeps only the main and read-only dist entries and requires the read-only one", () => {

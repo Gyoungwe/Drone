@@ -21,13 +21,39 @@ const MISSING_BUNDLED_PKG_RE =
 	/(?:Cannot find (?:package|module)\s+['"](@gyoungwe\/pi-[a-z0-9-]+)(?:\/[^'"]*)?['"]|\b((?:@gyoungwe\/)?pi-[a-z0-9-]+)\s+is not installed\b)/iu;
 
 function missingExtensionError(error: unknown): NshHostError | null {
-	if (error instanceof NshHostError) return null;
-	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-	const match = MISSING_BUNDLED_PKG_RE.exec(raw);
-	const pkg = match?.[1] ?? match?.[2];
-	if (!pkg) return null;
-	const fullName = pkg.startsWith("@gyoungwe/") ? pkg : `@gyoungwe/${pkg}`;
-	return new NshHostError("SERVICE_UNAVAILABLE", `Bundled extension ${fullName} is not installed`);
+	try {
+		if (error instanceof NshHostError) return null;
+		const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+		const match = MISSING_BUNDLED_PKG_RE.exec(raw);
+		const pkg = match?.[1] ?? match?.[2];
+		if (!pkg) return null;
+		const fullName = pkg.startsWith("@gyoungwe/") ? pkg : `@gyoungwe/${pkg}`;
+		return new NshHostError("SERVICE_UNAVAILABLE", `Bundled extension ${fullName} is not installed`);
+	} catch {
+		return null;
+	}
+}
+
+function logUnhandledRpcError(method: string, error: unknown): void {
+	try {
+		const rawName =
+			error instanceof Error && typeof error.name === "string" && error.name ? error.name : "Error";
+		const name = sanitizeErrorMessage(rawName);
+		const msg = sanitizeErrorMessage(error);
+		const stack =
+			error instanceof Error && typeof error.stack === "string"
+				? error.stack
+						.split(/\r?\n/u)
+						.slice(1, 6)
+						.map((line) => sanitizeErrorMessage(line.trim()))
+						.filter(Boolean)
+						.join("\n  ")
+				: "";
+		const line = `[nsh-host] unhandled RPC error (${method}): ${name}: ${msg}`;
+		console.error(stack ? `${line}\n  ${stack}` : line);
+	} catch {
+		console.error(`[nsh-host] unhandled RPC error (${method}): [unserializable error]`);
+	}
 }
 
 export interface NshPipeServerOptions {
@@ -268,6 +294,7 @@ export class NshPipeServer {
 			peer.send({ type: "result", id: frame.id, ok: true, data: data ?? null });
 		} catch (error) {
 			const mapped = error instanceof NshHostError ? error : missingExtensionError(error);
+			if (!mapped) logUnhandledRpcError(frame.method, error);
 			const code = mapped ? mapped.code : "INTERNAL_ERROR";
 			const message = mapped ? sanitizeErrorMessage(mapped) : "Backend operation failed";
 			peer.send({ type: "result", id: frame.id, ok: false, error: message, code });

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -273,8 +273,9 @@ it("handles __proto__ model keys, extreme timestamps, depth>4, symlinked dirs/an
 				usage: { input: tokens, output: 0, totalTokens: tokens, cost: { total: 0.05 } },
 			},
 		});
+	const okPath = join(d4, "ok.jsonl");
 	await writeFile(
-		join(d4, "ok.jsonl"),
+		okPath,
 		[
 			mkLine("__proto__", 100),
 			mkLine("__proto__", 50),
@@ -286,6 +287,7 @@ it("handles __proto__ model keys, extreme timestamps, depth>4, symlinked dirs/an
 			}),
 		].join("\n"),
 	);
+	await utimes(okPath, now, now);
 	await writeFile(join(d5, "too-deep.jsonl"), `${mkLine("deep-model", 9999)}\n`);
 
 	// Symlinked subdir inside sessions/ must be skipped

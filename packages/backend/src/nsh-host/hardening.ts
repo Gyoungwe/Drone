@@ -6,10 +6,17 @@ import { NshHostError } from "./types";
 
 const SECRET_PATTERNS: readonly RegExp[] = [
 	/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
-	/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}\b/g,
-	/\bAIza[0-9A-Za-z_-]{20,}\b/g,
-	/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
+	/\bBasic\s+[A-Za-z0-9+/=]+/gi,
+	/(?<![A-Za-z0-9])(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g,
+	/(?<![A-Za-z0-9])ya29\.[A-Za-z0-9._-]+/g,
+	/(?<![A-Za-z0-9])1\/\/[A-Za-z0-9._-]{10,}/g,
+	/(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{20,}/g,
+	/(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
+	/(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{10,}/g,
+	/(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]{8,}/g,
+	/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 	/\b(?:[a-z0-9_-]*?(?:api[_-]?key|token|secret|password)|authorization)["']?\s*[:=]\s*["']?[^\s"',;}{]+["']?/gi,
+	/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi,
 ];
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -27,7 +34,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Keep these pins in sync with the native pre-spawn manifest in development mode.
-const DEV_ENTRY_SHA256 = "dff8429d8147fe73ca288d63d1b021fc010cc73e544b912a97c874b5dd001c35";
+const DEV_ENTRY_SHA256 = "54930b81b50b86050113fb1ebb52324a8789bf68ff9c3d2e28d7e00e561fb167";
 const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const devManifest = [
 	[devEntryUrl, DEV_ENTRY_SHA256],
@@ -345,10 +352,26 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 	}
 }
 
+function safeErrorText(error: unknown): string {
+	try {
+		if (error instanceof Error) {
+			return typeof error.message === "string" ? error.message : "Unknown error";
+		}
+		if (error === null || error === undefined) return "Unknown error";
+		if (typeof error === "string") return error;
+		if (typeof error === "symbol") return error.description ? `Symbol(${error.description})` : "Symbol";
+		return String(error);
+	} catch {
+		return "Unknown error";
+	}
+}
+
 export function sanitizeErrorMessage(error: unknown): string {
-	let text = error instanceof Error ? error.message : String(error ?? "Unknown error");
+	let text = safeErrorText(error);
 	for (const pattern of SECRET_PATTERNS) {
-		text = text.replace(pattern, "[REDACTED]");
+		text = pattern.source.includes(":\\/\\/")
+			? text.replace(pattern, "$1[REDACTED]@")
+			: text.replace(pattern, "[REDACTED]");
 	}
 	return text.length > 2048 ? `${text.slice(0, 2045)}...` : text;
 }

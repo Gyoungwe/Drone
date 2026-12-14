@@ -7,8 +7,21 @@
  * dependency boundary.
  */
 
+import { createRequire } from "node:module";
+import type { CredentialStore } from "@earendil-works/pi-ai";
+
+export type { CredentialStore } from "@earendil-works/pi-ai";
 export { createProvider, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 export { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+
+const piCoreRequire = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
+const piAuthStorageModule = piCoreRequire("./core/auth-storage.js") as {
+	AuthStorage: { create(authPath?: string): CredentialStore };
+};
+
+export function createFileAuthCredentialStore(authPath?: string): CredentialStore {
+	return piAuthStorageModule.AuthStorage.create(authPath);
+}
 export type {
 	AgentSession,
 	CreateAgentSessionOptions,
