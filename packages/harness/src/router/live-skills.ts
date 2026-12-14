@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	hasTrustRequiringProjectResources,
 	loadSkillsFromDir,
@@ -17,14 +17,25 @@ export interface LiveSkillsCache {
 const realpathNative = realpathSync.native ?? realpathSync;
 
 function canonicalPath(filePath: string): string {
+	const resolved = resolve(filePath);
+	const missing: string[] = [];
+	let cur = resolved;
+	while (!existsSync(cur)) {
+		const parent = dirname(cur);
+		if (parent === cur) return resolved;
+		missing.push(basename(cur));
+		cur = parent;
+	}
 	try {
-		return realpathNative(filePath);
+		const base = realpathNative(cur);
+		return missing.length ? join(base, ...missing.reverse()) : base;
 	} catch {
-		return resolve(filePath);
+		return resolved;
 	}
 }
 
-function isUnderDir(filePath: string, dir: string): boolean {
+export function isUnderDir(filePath: string, dir: string): boolean {
+	if (!filePath.trim() || !dir.trim()) return false;
 	const rel = relative(canonicalPath(dir), canonicalPath(filePath));
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }

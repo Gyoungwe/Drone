@@ -314,7 +314,7 @@ it("extracts skill slugs on POSIX & Windows paths and evaluates routing verdicts
 	expect(classifyToolSource("read")).toBe("builtin");
 	expect(classifyToolSource("mcp__zotero__search")).toBe("mcp");
 	expect(classifyToolSource("research_read_knowledge")).toBe("extension");
-	expect(evaluateRoutingVerdict(["compute"], ["bash"], [])).toBe("hit");
+	expect(evaluateRoutingVerdict(["compute"], ["compute_run"], [])).toBe("hit");
 	expect(evaluateRoutingVerdict(["direct_chat"], ["research_zotero_search"], [])).toBe("miss");
 	expect(evaluateRoutingVerdict(["literature"], ["read", "grep"], [])).toBe("unverified");
 });

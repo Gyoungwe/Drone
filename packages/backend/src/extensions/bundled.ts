@@ -21,6 +21,7 @@ export const BUNDLED_EXTENSIONS = [
 	{ name: "@gyoungwe/pi-discovery", key: "pi-discovery" },
 	{ name: "@gyoungwe/pi-analysis", key: "pi-analysis" },
 	{ name: "@gyoungwe/pi-evidence", key: "pi-evidence" },
+	{ name: "@gyoungwe/pi-fastbrain", key: "pi-fastbrain" },
 ] as const;
 
 type BundledExtensionName = (typeof BUNDLED_EXTENSIONS)[number]["name"];
@@ -97,6 +98,7 @@ const BOT_ALWAYS_READONLY_PACKAGES = new Set<BundledExtensionName>([
 	"@gyoungwe/drone-harness",
 	"@gyoungwe/pi-core",
 	"@gyoungwe/pi-bots",
+	"@gyoungwe/pi-fastbrain",
 ]);
 
 /** Shared ModelRuntime registers provider-only entries before session creation. */

@@ -13,7 +13,7 @@ hint; you decide.
 ## Steps
 
 1. Restate the request in one sentence and decide whether it is light enough to answer yourself; if it is, answer and stop here.
-2. Pick one bot and one of its playbooks from the dispatchable bots (`bot_roster` / `subagent`: literature: `literature-quick-check`, `literature-close-reading`, `literature-systematic-review`; knowledge: `knowledge-search-check`, `knowledge-wiki-proposal`, `knowledge-explainer`; analysis: `differential-expression`; review: `result-review`); if none fits, tell the user what is missing instead of delegating.
+2. Pick one bot and one of its playbooks from the dispatchable bots (`bot_roster` / `subagent`: literature: `literature-quick-check`, `literature-close-reading`, `literature-systematic-review`; knowledge: `knowledge-search-check`, `knowledge-wiki-proposal`, `knowledge-explainer`; analysis: `differential-expression`, `scripted-analysis`; review: `result-review`, `plan-conformance`). If no specialized playbook fits a custom research task, use the general playbook (`analysis: scripted-analysis` or `review: plan-conformance`) instead of refusing to delegate.
 3. Ask the user with `ask_user` for anything the task brief cannot be written without (which data version, which comparison, which files); do not guess.
 4. Write the task brief with all five fields filled: goal (what the bot must answer), scope (data, versions and limits it may use), acceptance (what counts as done), verify (how the result is checked) and report (what it must hand back).
 5. Call `subagent` with that bot, the task, the brief and the playbook name in `playbook`; for the review bot, list the files under review in `review_files`.

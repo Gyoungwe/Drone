@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
+import { DOMAIN_IDS, DOMAINS } from "@gyoungwe/drone-contracts";
 import { trackSkills } from "./capabilities.ts";
 import type { IndexedEntry } from "./classify.ts";
 import { tokenize } from "./lexical.ts";
@@ -44,9 +44,109 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
 	return counts;
 }
 
+/** Generic terms that alone should not pull an unrelated skill across domains via description overlap. */
+const WEAK_RANK_TOKENS = new Set([
+	"plan",
+	"plans",
+	"planning",
+	"design",
+	"task",
+	"work",
+	"file",
+	"files",
+	"data",
+	"code",
+	"help",
+	"check",
+	"test",
+	"make",
+	"build",
+	"run",
+	"use",
+	"计划",
+	"方案",
+	"任务",
+	"规划",
+	"设计",
+	"数据",
+	"文件",
+]);
+
+/** Minimum positive BM25/match score required when ranking skills against an explicit query. */
+const MIN_SKILL_RANK_SCORE = 0.5;
+const CJK_UNIGRAM_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
+const DOMAIN_NAME_BY_ID = new Map(DOMAINS.map((domain) => [domain.id, domain.name]));
+const MIN_STRONG_IDF = 0.35;
+
+interface SkillDoc {
+	entry: IndexedEntry;
+	nameCounts: Map<string, number>;
+	descCounts: Map<string, number>;
+	domainCounts: Map<string, number>;
+	docTokens: Set<string>;
+	length: number;
+}
+
+function buildSkillDoc(entry: IndexedEntry): SkillDoc {
+	const nameCounts = termCounts(tokenize(entry.name));
+	const descCounts = termCounts(tokenize(`${entry.description} ${entry.brief}`));
+	const domainLabel = DOMAIN_NAME_BY_ID.get(entry.domain) ?? "";
+	const domainCounts = termCounts(tokenize(`${entry.domain} ${domainLabel}`));
+	const docTokens = new Set([...nameCounts.keys(), ...descCounts.keys(), ...domainCounts.keys()]);
+	return { entry, nameCounts, descCounts, domainCounts, docTokens, length: Math.max(1, docTokens.size) };
+}
+
+function scoreSkillDoc(
+	doc: SkillDoc,
+	ctx: {
+		queryTokens: readonly string[];
+		hasMultiTokens: boolean;
+		onlyWeakTokens: boolean;
+		queryLower: string;
+		df: ReadonlyMap<string, number>;
+		docCount: number;
+		avgLen: number;
+	},
+): number {
+	const k1 = 1.2;
+	const b = 0.75;
+	let score = 0;
+	let strongOrNameMatch = false;
+	for (const token of ctx.queryTokens) {
+		const isCjkUnigram = CJK_UNIGRAM_RE.test(token);
+		const isWeak = WEAK_RANK_TOKENS.has(token);
+		const nameHits = doc.nameCounts.get(token) ?? 0;
+		const descHits = doc.descCounts.get(token) ?? 0;
+		const domainHits = doc.domainCounts.get(token) ?? 0;
+		const nonTrivial = !isCjkUnigram || !ctx.hasMultiTokens;
+		const strongHit = nonTrivial && (nameHits > 0 || domainHits > 0 || (!isWeak && descHits > 0));
+		if (strongHit) strongOrNameMatch = true;
+		const freq =
+			(nameHits * 3 + descHits * (isWeak ? 0.35 : 1.5) + domainHits * 1.2) * (isCjkUnigram ? 0.2 : 1);
+		if (freq <= 0) continue;
+		const freqDf = ctx.df.get(token) ?? 0;
+		const rawIdf = Math.log(1 + (ctx.docCount - freqDf + 0.5) / (freqDf + 0.5));
+		const idf = strongHit ? Math.max(MIN_STRONG_IDF, rawIdf) : rawIdf;
+		score += (idf * (freq * (k1 + 1))) / (freq + k1 * (1 - b + (b * doc.length) / ctx.avgLen));
+	}
+	if (doc.entry.name.toLowerCase().includes(ctx.queryLower)) {
+		score += 3;
+		strongOrNameMatch = true;
+	} else if (
+		!ctx.onlyWeakTokens &&
+		`${doc.entry.description} ${doc.entry.brief}`.toLowerCase().includes(ctx.queryLower)
+	) {
+		score += 1.5;
+		strongOrNameMatch = true;
+	}
+	return strongOrNameMatch ? score : 0;
+}
+
 /**
  * Rank candidate skills by BM25-weighted term relevance over name, description/brief and domain,
  * returning at most `clampMaxSkills(maxSkills)` (hard cap 3) skills.
+ * When a query is provided, applies a positive relevance floor so weak generic words alone cannot
+ * promote unrelated skills; returns an empty array when no reliable match exists.
  */
 export function rankSkills(
 	entries: readonly IndexedEntry[],
@@ -58,18 +158,16 @@ export function rankSkills(
 	);
 	const limit = clampMaxSkills(options.maxSkills);
 	const query = options.query?.trim() ?? "";
-	if (!query || candidates.length <= 1) return candidates.slice(0, limit);
+	if (!candidates.length) return [];
+	if (!query) return candidates.slice(0, limit);
 
 	const queryTokens = [...new Set(tokenize(query))];
 	if (!queryTokens.length) return candidates.slice(0, limit);
+	const multiTokens = queryTokens.filter((token) => !CJK_UNIGRAM_RE.test(token));
+	const significantTokens = multiTokens.length ? multiTokens : queryTokens;
+	const onlyWeakTokens = significantTokens.every((token) => WEAK_RANK_TOKENS.has(token));
 
-	const docs = candidates.map((entry) => {
-		const nameCounts = termCounts(tokenize(entry.name));
-		const descCounts = termCounts(tokenize(`${entry.description} ${entry.brief}`));
-		const domainCounts = termCounts(tokenize(entry.domain));
-		const docTokens = new Set([...nameCounts.keys(), ...descCounts.keys(), ...domainCounts.keys()]);
-		return { entry, nameCounts, descCounts, domainCounts, docTokens, length: Math.max(1, docTokens.size) };
-	});
+	const docs = candidates.map(buildSkillDoc);
 	const avgLen = docs.reduce((sum, doc) => sum + doc.length, 0) / Math.max(1, docs.length);
 	const df = new Map<string, number>();
 	for (const token of queryTokens) {
@@ -77,26 +175,25 @@ export function rankSkills(
 		for (const doc of docs) if (doc.docTokens.has(token)) count += 1;
 		df.set(token, count);
 	}
-	const queryLower = query.toLowerCase();
-	const k1 = 1.2;
-	const b = 0.75;
-	const scored = docs.map((doc) => {
-		let score = 0;
-		for (const token of queryTokens) {
-			const freq =
-				(doc.nameCounts.get(token) ?? 0) * 3 +
-				(doc.descCounts.get(token) ?? 0) * 1.5 +
-				(doc.domainCounts.get(token) ?? 0);
-			if (freq <= 0) continue;
-			const idf = Math.log(1 + (docs.length - (df.get(token) ?? 0) + 0.5) / ((df.get(token) ?? 0) + 0.5));
-			score += (idf * (freq * (k1 + 1))) / (freq + k1 * (1 - b + (b * doc.length) / avgLen));
-		}
-		if (doc.entry.name.toLowerCase().includes(queryLower)) score += 3;
-		else if (`${doc.entry.description} ${doc.entry.brief}`.toLowerCase().includes(queryLower)) score += 1.5;
-		return { entry: doc.entry, score };
-	});
-	scored.sort((a, bItem) => bItem.score - a.score || a.entry.name.localeCompare(bItem.entry.name));
-	return scored.slice(0, limit).map((item) => item.entry);
+	const scoreCtx = {
+		queryTokens,
+		hasMultiTokens: multiTokens.length > 0,
+		onlyWeakTokens,
+		queryLower: query.toLowerCase(),
+		df,
+		docCount: docs.length,
+		avgLen,
+	};
+	const ranked = docs
+		.map((doc) => ({ entry: doc.entry, score: scoreSkillDoc(doc, scoreCtx) }))
+		.filter((item) => item.score >= MIN_SKILL_RANK_SCORE)
+		.sort((a, bItem) => bItem.score - a.score || a.entry.name.localeCompare(bItem.entry.name))
+		.slice(0, limit)
+		.map((item) => item.entry);
+	if (ranked.length > 0 || !domainSet || onlyWeakTokens) return ranked;
+	// Cross-lingual/topic fallback: when an explicit domain was already routed for a non-weak query
+	// (e.g. Chinese topic query against English/vault skills), prefer declared domain skills rather than 0.
+	return candidates.filter((entry) => entry.domainSource === "declared").slice(0, limit);
 }
 
 /** Domains expanded on this branch: rebuilt from the branch each time, so `/tree` and forks stay correct. */

@@ -11,37 +11,57 @@ import {
 } from "./session-telemetry-store";
 
 const BUILTIN_TOOLS = new Set(
-	"read write edit bash grep find ls ask_user tool_search capability_load codemode".split(" "),
+	"read write edit bash powershell grep find ls ask_user tool_search capability_load codemode".split(" "),
 );
-const NEUTRAL_TOOLS = new Set("read grep find ls ask_user tool_search capability_load".split(" "));
+const NEUTRAL_TOOLS = new Set(
+	"read write edit bash powershell grep find ls ask_user tool_search capability_load bot_roster".split(" "),
+);
 const SKILL_PATH_RE = /(?:^|[/\\])skills[/\\]([a-zA-Z0-9._-]{1,80})[/\\]SKILL\.md$/i;
 const DOMAIN_ALIASES = new Map([
-	["compute", "analysis"],
+	["knowledge", "knowledge-base"],
+	["literature", "literature-web"],
+	["writing", "writing-review"],
+	["manuscript", "writing-review"],
+	["compute", "data-compute"],
+	["analysis", "data-compute"],
 	["squadron", "bots"],
-	["manuscript", "writing"],
 	["chat", "direct_chat"],
 	["direct-chat", "direct_chat"],
 	["none", "direct_chat"],
 ]);
 const DOMAIN_PATTERNS: ReadonlyArray<[string, RegExp]> = [
 	[
-		"knowledge",
-		/^(?:knowledge_|research_(?:read|write)_knowledge|research_propose_wiki|vault_|wiki_)|research-vault|knowledge|obsidian/,
+		"knowledge-base",
+		/^(?:knowledge_|research_(?:read|write|search)_knowledge|research_propose_wiki|vault_|wiki_)|research-vault|knowledge|obsidian/,
 	],
 	[
-		"literature",
-		/^(?:literature_|citation_|research_zotero_|zotero_|pubmed_|crossref_|arxiv_|doi_)|literature|zotero|ref-verifier|citation/,
+		"literature-web",
+		/^(?:literature_|citation_|research_zotero_|zotero_|pubmed_|crossref_|arxiv_|doi_|web_search)|literature|zotero|ref-verifier|citation/,
 	],
 	[
-		"analysis",
-		/^(?:analysis_|bash$|ssh$|direct_job|compute_|omics_fetch|bio_db|codemode$)|analysis|compute|colab|figure|stats/,
+		"single-cell-omics",
+		/^(?:analysis_run|scrna_)|single-cell|scrna|scanpy|differential-expression|deseq|rnaseq|transcriptom/,
 	],
-	["bots", /^(?:subagent|bot_|delegate)|squadron|orchestrat/],
+	["genomics", /^(?:omics_fetch)|genomics|phylogen|variant-call|metagenom|crispr|primer/],
+	["bio-databases", /^(?:bio_db|bio_environment)|bio-databases|ncbi|uniprot|ensembl|chembl|reactome/],
+	["chem-protein-drug", /chem-protein-drug|alphafold|docking|rdkit|proteom|metabolom/],
+	["stats-ml", /stats-ml|nature-statistics|statistical|survival-analysis|pytorch|sklearn/],
+	["imaging-medical", /^(?:show_image|ocr_image)|imaging-medical|dicom|histopathol/],
+	["physics-geo-materials", /physics-geo-materials|pymatgen|remote-sensing/],
+	[
+		"data-compute",
+		/^(?:ssh$|direct_job|compute_|task_start|task_read|codemode$)|data-compute|nextflow|snakemake|colab/,
+	],
+	["figures-presentation", /figures-presentation|nature-figure|figure-curator|paper2ppt/],
+	[
+		"writing-review",
+		/^(?:manuscript_|evidence_freeze_plan|evidence_capture|deliver_files)|writing-review|nature-writing|nature-polishing|nature-reviewer|result-review|plan-conformance/,
+	],
+	["research-planning", /research-planning|hypothesis-generation|experimental-design|grant-proposal/],
+	["lab-engineering", /lab-engineering|opentrons|benchling|protocols-io/],
+	["external-apps", /^(?:mcp__|mcp:|mcp_)|external-apps|playwright|connector/],
+	["bots", /^(?:subagent$|subagent_|bot_wait|bot_propose|delegate)|main-delegate|squadron|orchestrat/],
 	["memory", /^(?:memory_|recall_)|^memory$/],
-	[
-		"writing",
-		/^(?:write$|edit$|manuscript_)|nature-writing|nature-polishing|nature-reviewer|writing|polishing/,
-	],
 ];
 
 export const isRecordObj = (v: unknown): v is Record<string, unknown> =>
@@ -104,6 +124,9 @@ export interface ActiveTurn {
 	confidence: number | null;
 	latencyMs: number | null;
 	fallbackToRules: boolean;
+	attemptedEngine?: string;
+	selectedEngine?: string;
+	reason?: string;
 	actualTools: Set<string>;
 	actualSkills: Set<string>;
 }
@@ -208,6 +231,9 @@ export function finalizeActiveTurn(s: MutableTelemetryState): void {
 		confidence: t.confidence,
 		latencyMs: t.latencyMs,
 		fallbackToRules: t.fallbackToRules,
+		...(t.attemptedEngine ? { attemptedEngine: t.attemptedEngine } : {}),
+		...(t.selectedEngine ? { selectedEngine: t.selectedEngine } : {}),
+		...(t.reason ? { reason: t.reason } : {}),
 		actualTools,
 		actualSkills,
 		matchVerdict: evaluateRoutingVerdict(t.predictedDomains, actualTools, actualSkills),
@@ -266,7 +292,14 @@ export function applyMessageEnd(s: MutableTelemetryState, msg: Record<string, un
 				: {}),
 			confidence: hint.route.confidence,
 			latencyMs,
-			fallbackToRules: Boolean(d.fallbackToRules || d.fallback),
+			fallbackToRules: d.fallbackToRules === true || d.fallbackUsed === true || d.fallback === true,
+			...(typeof d.attemptedEngine === "string" && d.attemptedEngine.trim()
+				? { attemptedEngine: d.attemptedEngine.trim().slice(0, 64) }
+				: {}),
+			...(typeof d.selectedEngine === "string" && d.selectedEngine.trim()
+				? { selectedEngine: d.selectedEngine.trim().slice(0, 64) }
+				: {}),
+			...(typeof d.reason === "string" && d.reason.trim() ? { reason: d.reason.trim().slice(0, 64) } : {}),
 			actualTools: new Set(),
 			actualSkills: new Set(),
 		};

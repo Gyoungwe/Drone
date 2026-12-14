@@ -32,7 +32,7 @@ import { excludedBuiltinTools } from "../session-engine/builtin-tools";
 import { getAgentDir, type ModelRuntime, type SessionEngine } from "../session-engine/engine";
 import { buildSessionCustomTools, type SessionExtensionDependencies } from "../session-engine/extensions";
 import { builtinMcp } from "../session-engine/mcp-config";
-import { createToolSearchExtension, type EventBus, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
+import { type EventBus, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
@@ -48,6 +48,7 @@ import {
 } from "./session-codemode-and-tools";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
 import type { SessionPermissionService } from "./session-permissions";
+import { createDroneToolSearchExtension } from "./tool-search-wrapper";
 
 const log = createLogger("backend");
 
@@ -151,7 +152,7 @@ export class SessionConstructionService {
 		const bundledHarness =
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
-			createToolSearchExtension(),
+			createDroneToolSearchExtension(),
 			...(readOnly
 				? []
 				: [

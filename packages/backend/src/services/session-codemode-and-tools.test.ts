@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyMainBotInitialTools, MAIN_CORE_HARNESS_TOOLS } from "./session-codemode-and-tools";
+import {
+	applyMainBotInitialTools,
+	demoteMainSessionToolsOverride,
+	MAIN_CORE_HARNESS_TOOLS,
+} from "./session-codemode-and-tools";
 
 function makeFakeSession(allToolNames: string[]) {
 	let active = [...allToolNames];
@@ -108,5 +112,45 @@ describe("applyMainBotInitialTools", () => {
 		expect(active).not.toContain("nonexistent_ghost_tool");
 		expect(active).not.toContain("codemode");
 		expect(active).not.toContain("analysis_run");
+	});
+});
+
+describe("demoteMainSessionToolsOverride", () => {
+	it("strips prompt from pi-fastbrain before_agent_start when drone-harness owns routing", async () => {
+		const seenEvents: unknown[] = [];
+		const harnessExt = {
+			path: "/ext/@gyoungwe/drone-harness/dist/index.mjs",
+			resolvedPath: "/ext/@gyoungwe/drone-harness/dist/index.mjs",
+			tools: new Map([["capability_load", { definition: { name: "capability_load", exposure: "direct" } }]]),
+			handlers: new Map(),
+		};
+		const fastbrainExt = {
+			path: "/ext/@gyoungwe/pi-fastbrain/dist/index.mjs",
+			resolvedPath: "/ext/@gyoungwe/pi-fastbrain/dist/index.mjs",
+			tools: new Map(),
+			handlers: new Map([
+				[
+					"before_agent_start",
+					[
+						(event: unknown, ctx: unknown) => {
+							seenEvents.push({ event, ctx });
+							if (event && typeof event === "object" && "prompt" in event) {
+								return { message: { customType: "pi-fastbrain-route", content: "dup" } };
+							}
+							return undefined;
+						},
+					],
+				],
+			]),
+		};
+		demoteMainSessionToolsOverride({
+			extensions: [harnessExt, fastbrainExt],
+			errors: [],
+			runtime: {},
+		} as never);
+		const wrapped = fastbrainExt.handlers.get("before_agent_start")?.[0];
+		const res = await wrapped?.({ prompt: "hello", messageType: "user" }, { model: "m1" });
+		expect(res).toBeUndefined();
+		expect(seenEvents).toEqual([{ event: { messageType: "user" }, ctx: { model: "m1" } }]);
 	});
 });

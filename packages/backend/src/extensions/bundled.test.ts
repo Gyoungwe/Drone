@@ -95,3 +95,39 @@ it("keeps provider registration out of both main and child session loaders", () 
 		expect(bundledExtensionPaths([pkg], kind)).toEqual(["tools.mjs", "tools.readonly.mjs"]);
 	expect(bundledExtensionPaths([pkg], "bot")).toEqual(["tools.readonly.mjs"]);
 });
+
+it("loads pi-fastbrain full entry in main sessions while confining bot and bot-exec to status.readonly.mjs", () => {
+	const staged = realpathSync(mkdtempSync(join(tmpdir(), "drone-bundled-fb-")));
+	roots.push(staged);
+	const harnessDir = join(staged, "@gyoungwe/drone-harness");
+	mkdirSync(join(harnessDir, "dist"), { recursive: true });
+	writeFileSync(
+		join(harnessDir, "package.json"),
+		JSON.stringify({
+			name: "@gyoungwe/drone-harness",
+			version: "0.1.0",
+			pi: { extensions: ["./dist/index.mjs"] },
+		}),
+	);
+	const fbDir = join(staged, "@gyoungwe/pi-fastbrain");
+	mkdirSync(join(fbDir, "dist"), { recursive: true });
+	writeFileSync(
+		join(fbDir, "package.json"),
+		JSON.stringify({
+			name: "@gyoungwe/pi-fastbrain",
+			version: "0.2.0",
+			pi: { extensions: ["./dist/index.mjs", "./dist/status.readonly.mjs"] },
+		}),
+	);
+
+	const found = readBundledExtensions([staged]);
+	expect(found.map((pkg) => pkg.name)).toEqual(["@gyoungwe/drone-harness", "@gyoungwe/pi-fastbrain"]);
+
+	const mainEntries = bundledExtensionPaths(found, "main");
+	expect(mainEntries[0]).toBe(join(harnessDir, "dist", "index.mjs"));
+	expect(mainEntries).toContain(join(fbDir, "dist", "index.mjs"));
+	expect(mainEntries).toContain(join(fbDir, "dist", "status.readonly.mjs"));
+
+	expect(bundledExtensionPaths(found, "bot")).toEqual([join(fbDir, "dist", "status.readonly.mjs")]);
+	expect(bundledExtensionPaths(found, "bot-exec")).toEqual([join(fbDir, "dist", "status.readonly.mjs")]);
+});

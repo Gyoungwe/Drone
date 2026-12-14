@@ -1,3 +1,5 @@
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import {
@@ -12,7 +14,7 @@ import type { PermissionGate } from "../permissions/gate";
 import { placeFinalPermissionCheckLast } from "../permissions/host-gate";
 import { replyLanguagePrompt } from "../reply-language";
 import type { AskGate } from "../session/ask-gate";
-import { bundledWinsOptions } from "../session-engine/package-allowlist";
+import { bundledWinsOptions, insidePath } from "../session-engine/package-allowlist";
 import type {
 	EventBus,
 	InlineExtension,
@@ -30,6 +32,43 @@ export type ExtensionFactoryBuilder = (
 	confirm: PermissionConfirm | undefined,
 	modeRef?: PermissionModeRef,
 ) => InlineExtension[];
+
+const realpathNative = realpathSync.native ?? realpathSync;
+
+function canonicalizeForContainment(filePath: string): string {
+	const resolved = resolve(filePath);
+	const missing: string[] = [];
+	let cur = resolved;
+	while (!existsSync(cur)) {
+		const parent = dirname(cur);
+		if (parent === cur) return resolved;
+		missing.push(basename(cur));
+		cur = parent;
+	}
+	try {
+		const base = realpathNative(cur);
+		return missing.length ? join(base, ...missing.reverse()) : base;
+	} catch {
+		return resolved;
+	}
+}
+
+function isInsideCanonical(root: string, target: string): boolean {
+	if (!root.trim() || !target.trim()) return false;
+	return insidePath(canonicalizeForContainment(root), canonicalizeForContainment(target));
+}
+
+/**
+ * Keeps project-local (`cwd`) and user-global (`agentDir`) AGENTS.md/CLAUDE.md files while filtering out
+ * ancestor repository instructions inherited from parent folders above the project root.
+ */
+export function filterProjectAgentsFiles(
+	files: readonly { path: string; content: string }[],
+	cwd: string,
+	agentDir: string,
+): Array<{ path: string; content: string }> {
+	return files.filter((file) => isInsideCanonical(cwd, file.path) || isInsideCanonical(agentDir, file.path));
+}
 
 /**
  * 项目资源加载器（对齐 CLI main.js:533-570 的两阶段加载）：
@@ -187,6 +226,9 @@ export class ProjectResourceLoader {
 			...(eventBus ? { eventBus } : {}),
 			...desktop,
 			...bundledWins,
+			agentsFilesOverride: (base) => ({
+				agentsFiles: filterProjectAgentsFiles(base.agentsFiles, cwd, agentDir),
+			}),
 			skillsOverride: this.composeSkills(cwd, agentDir, bundledWins.skillsOverride, options?.skillsOverride),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.

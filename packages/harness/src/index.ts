@@ -63,6 +63,7 @@ export {
 	registerCostCircuitBreaker,
 	registerGuardExtension,
 	registerSkillMcpScanner,
+	registerVisionBudgetGuard,
 	resolveCostBudgetConfig,
 	type SecurityScanFinding,
 	type SecurityScanResult,
