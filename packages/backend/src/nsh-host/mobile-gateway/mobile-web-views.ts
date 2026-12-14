@@ -229,8 +229,8 @@ function renderKnowledgeProposals(root) {
     acceptProj.disabled = !canEdit;
     acceptGlobal.disabled = !canEdit;
     dismissBtn.disabled = !canEdit;
-    acceptProj.addEventListener("click", () => resolveMemory(m.id, "accept-project"));
-    acceptGlobal.addEventListener("click", () => resolveMemory(m.id, "accept-global"));
+    acceptProj.addEventListener("click", () => resolveMemory(m.id, "accept_project"));
+    acceptGlobal.addEventListener("click", () => resolveMemory(m.id, "accept_global"));
     dismissBtn.addEventListener("click", () => resolveMemory(m.id, "dismiss"));
     row.append(acceptProj, acceptGlobal, dismissBtn);
     card.append(row);

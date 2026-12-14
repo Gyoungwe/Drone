@@ -288,7 +288,20 @@ export class SessionResourceService {
 			}
 		})();
 		this.activeReloads.set(sessionId, { generation, promise });
-		return promise;
+		return promise.then((ok) => {
+			const queued = this.pendingReloads.get(sessionId);
+			if (
+				ok &&
+				queued !== undefined &&
+				queued > generation &&
+				!entry.session.isStreaming &&
+				!entry.session.isCompacting &&
+				this.host.registry.get(sessionId) === entry
+			) {
+				return this.flushPendingReload(sessionId);
+			}
+			return ok;
+		});
 	}
 
 	/**

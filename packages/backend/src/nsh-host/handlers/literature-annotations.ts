@@ -129,6 +129,8 @@ export async function savePaperAnnotation(
 		const list = await readAnnotationsRaw(safeTarget);
 		const now = Date.now();
 		const existingId = typeof input.id === "string" && input.id.trim() ? input.id.trim() : undefined;
+		if (existingId && existingId.length > 128)
+			throw new NshHostError("INVALID_ARGS", "Invalid annotation id");
 		const idx = existingId ? list.findIndex((item) => item.id === existingId) : -1;
 		let saved: LiteratureAnnotation;
 		if (idx >= 0) {
@@ -136,8 +138,11 @@ export async function savePaperAnnotation(
 			const kind = input.kind !== undefined ? parseField(input.kind, KINDS, "kind") : cur.kind;
 			const color = input.color !== undefined ? parseField(input.color, COLORS, "color") : cur.color;
 			const page = input.page !== undefined ? parsePage(input.page) : cur.page;
-			const quote =
-				input.quote !== undefined ? parseText(input.quote, "quote", kind === "bookmark") : cur.quote;
+			const quote = parseText(
+				input.quote !== undefined ? input.quote : cur.quote,
+				"quote",
+				kind === "bookmark",
+			);
 			const nextNote = input.note !== undefined ? parseText(input.note, "note", true) || undefined : cur.note;
 			const { note: _old, ...base } = cur;
 			saved = { ...base, page, kind, color, quote, ...(nextNote ? { note: nextNote } : {}), updatedAt: now };
@@ -195,6 +200,8 @@ export async function removePaperAnnotations(
 	paperId: string,
 ): Promise<void> {
 	if (!paperId.trim() || paperId.includes("\0")) return;
-	if (!existsSync(literatureAnnotationsDir(ctx))) return;
-	await rm(await resolveSafeTarget(ctx, paperId, false), { force: true });
+	return withWriteLock(annotationFilePath(ctx, paperId), async () => {
+		if (!existsSync(literatureAnnotationsDir(ctx))) return;
+		await rm(await resolveSafeTarget(ctx, paperId, false), { force: true });
+	});
 }

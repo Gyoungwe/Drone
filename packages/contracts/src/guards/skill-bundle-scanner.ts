@@ -10,7 +10,28 @@ import {
 
 export * from "./skill-bundle-paths.ts";
 
-const STRICT_TEXT_EXTENSIONS = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".toml"]);
+const STRICT_TEXT_EXTENSIONS = new Set([
+	".md",
+	".markdown",
+	".txt",
+	".json",
+	".yaml",
+	".yml",
+	".toml",
+	".html",
+	".htm",
+	".xml",
+	".svg",
+	".rst",
+	".tex",
+	".csv",
+	".tsv",
+	".org",
+	".adoc",
+	".ini",
+	".cfg",
+	".conf",
+]);
 
 const PROMPT_INJECTION_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 	[

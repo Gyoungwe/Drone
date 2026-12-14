@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -210,32 +211,37 @@ function hasThirdPartyMcpExtension(agentDir: string, settings: Record<string, un
  */
 export function ensureBuiltinMcpEnabled(agentDir: string): boolean {
 	const settingsPath = join(agentDir, "settings.json");
-	let settings: Record<string, unknown>;
 	try {
 		if (!lstatSync(settingsPath).isFile()) return false;
-		settings = parse(readFileSync(settingsPath, "utf8"));
 	} catch {
 		return false;
 	}
-	if (!Array.isArray(settings.extensions) || !settings.extensions.includes("-builtin:mcp")) {
-		return false;
-	}
-	if (hasThirdPartyMcpExtension(agentDir, settings)) {
-		log.info("保留 -builtin:mcp：检测到第三方 MCP 扩展仍在启用", { settingsPath });
-		return false;
-	}
-	const remaining = settings.extensions.filter((entry) => entry !== "-builtin:mcp");
-	const next: Record<string, unknown> = { ...settings };
-	if (remaining.length > 0) next.extensions = remaining;
-	else delete next.extensions;
-	const staging = mkdtempSync(join(agentDir, ".pi-settings-"));
+	let changed = false;
+	const storage = new FileSettingsStorage(agentDir, agentDir);
 	try {
-		const tmp = join(staging, "settings.json");
-		writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-		renameSync(tmp, settingsPath);
-	} finally {
-		rmSync(staging, { recursive: true, force: true });
+		storage.withLock("global", (text) => {
+			if (text === undefined) return;
+			const settings = parse(text);
+			if (!Array.isArray(settings.extensions) || !settings.extensions.includes("-builtin:mcp")) {
+				return;
+			}
+			if (hasThirdPartyMcpExtension(agentDir, settings)) {
+				log.info("保留 -builtin:mcp：检测到第三方 MCP 扩展仍在启用", { settingsPath });
+				return;
+			}
+			const remaining = settings.extensions.filter((entry) => entry !== "-builtin:mcp");
+			const next: Record<string, unknown> = { ...settings };
+			if (remaining.length > 0) next.extensions = remaining;
+			else delete next.extensions;
+			changed = true;
+			return `${JSON.stringify(next, null, 2)}\n`;
+		});
+	} catch {
+		return false;
 	}
-	log.info("已自动移除过时的 -builtin:mcp 禁用项以启用内置 MCP", { settingsPath });
-	return true;
+	if (changed) {
+		if (process.platform !== "win32") chmodSync(settingsPath, 0o600);
+		log.info("已自动移除过时的 -builtin:mcp 禁用项以启用内置 MCP", { settingsPath });
+	}
+	return changed;
 }

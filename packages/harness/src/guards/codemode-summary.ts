@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactRecall } from "../recall/index.ts";
@@ -154,14 +154,26 @@ function existingFullOutputPath(details: unknown): string | undefined {
 }
 
 function spillLargeOutput(text: string, options: CodemodeGovernanceOptions): string | undefined {
-	const dir = options.spillDir ?? join(tmpdir(), "drone-codemode-outputs");
+	const usingTmp = !options.spillDir;
+	const uid = typeof process.getuid === "function" ? process.getuid() : "local";
+	const dir = options.spillDir ?? join(tmpdir(), `drone-codemode-outputs-${uid}`);
 	const sessionTag =
 		(options.sessionId ?? "session").replaceAll(/[^A-Za-z0-9_-]/gu, "").slice(0, 24) || "session";
-	const hash = createHash("sha256").update(text).digest("hex").slice(0, 12);
+	const payload = usingTmp ? redactRecall(text) : text;
+	const hash = createHash("sha256").update(payload).digest("hex").slice(0, 12);
 	const filePath = join(dir, `${sessionTag}-${hash}.txt`);
 	try {
-		mkdirSync(dir, { recursive: true });
-		writeFileSync(filePath, text, "utf8");
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const dirStat = lstatSync(dir);
+		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return undefined;
+		chmodSync(dir, 0o700);
+		try {
+			writeFileSync(filePath, payload, { encoding: "utf8", mode: 0o600, flag: "wx" });
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+			const fileStat = lstatSync(filePath);
+			if (fileStat.isSymbolicLink() || !fileStat.isFile()) return undefined;
+		}
 		return filePath;
 	} catch {
 		return undefined;

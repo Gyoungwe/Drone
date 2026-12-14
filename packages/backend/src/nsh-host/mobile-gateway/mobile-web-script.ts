@@ -124,7 +124,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
     if (!event || typeof event !== "object") return;
     if (event.type === "access_mode" && event.mode) {
       state.accessMode = event.mode;
-      updateModeUI(); renderProjectsView(); renderKnowledgeView();
+      updateModeUI(); renderChat(); renderChatAlerts(); renderProjectsView(); renderKnowledgeView(); renderLiteratureView();
       return;
     }
     if (event.type === "stream_delta" && event.sessionId === state.activeSessionId && state.activeSession) {

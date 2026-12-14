@@ -27,7 +27,10 @@ async function loadFileEntries(subPath) {
 
 async function openRemoteFile(entry) {
   try {
-    const res = await rpc("workspace.readFile", [entry.path]);
+    const rawPath = String((entry && (entry.path || entry.name)) || "");
+    const baseCwd = String(state.fileDrawer.cwd || "").replace(/\\/+$/, "");
+    const targetPath = rawPath.startsWith("/") ? rawPath : (baseCwd ? baseCwd + "/" + rawPath.replace(/^\\/+/, "") : rawPath);
+    const res = await rpc("workspace.readFile", [targetPath]);
     const text = typeof res === "string" ? res : (res && typeof res.content === "string" ? res.content : JSON.stringify(res, null, 2));
     state.fileDrawer.readingPath = entry.name || entry.path;
     state.fileDrawer.readingContent = text;

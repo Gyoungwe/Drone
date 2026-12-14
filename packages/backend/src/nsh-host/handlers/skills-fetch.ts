@@ -178,8 +178,10 @@ export async function fetchSafeHttpsBuffer(
 			missingLocationError: () => new NshHostError("NETWORK_ERROR", "Too many redirects"),
 			tooManyRedirectsError: () => new NshHostError("NETWORK_ERROR", "Too many redirects"),
 		});
-		if (!response.ok)
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
 			throw new NshHostError("HTTP_ERROR", `HTTP ${response.status ?? 0} from ${url.hostname}`);
+		}
 		const buffer = await readBoundedBytes(
 			response,
 			maxBytes,

@@ -139,6 +139,7 @@ async function probeWebdavFallback(
 			signal: AbortSignal.timeout(WEBDAV_TIMEOUT_MS),
 		});
 		const latencyMs = Date.now() - start;
+		await res.body?.cancel().catch(() => undefined);
 		if (res.ok || res.status === 207) return { ok: true, latencyMs, status: res.status, message: "OK" };
 		return {
 			ok: false,

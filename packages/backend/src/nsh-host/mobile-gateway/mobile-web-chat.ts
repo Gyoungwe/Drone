@@ -110,7 +110,7 @@ async function sendChatMessage() {
   }
   if (!state.activeSessionId) return;
   els.chatInput.value = "";
-  const opts = state.selectedModel ? { model: state.selectedModel } : undefined;
+  const opts = state.selectedModel ? { modelRef: state.selectedModel } : undefined;
   try {
     await rpc("sessions.send", [state.activeSessionId, text, null, opts]);
     await selectSession(state.activeSessionId);

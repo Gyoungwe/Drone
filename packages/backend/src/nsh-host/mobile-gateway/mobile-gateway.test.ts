@@ -257,6 +257,10 @@ describe("mobile web Safari scroll, hidden filter & gateway IP selection", () =>
 		expect(html).toContain("显示隐藏/内部项");
 		expect(html).toContain('entry.name.startsWith(".")');
 		expect(html).toContain("显示隐藏文件");
+		expect(html).toContain("modelRef: state.selectedModel");
+		expect(html).toContain('"accept_project"');
+		expect(html).toContain('"accept_global"');
+		expect(html).toContain('baseCwd + "/" + rawPath');
 		expect(() => new Function(buildMobileWebScript())).not.toThrow();
 	});
 

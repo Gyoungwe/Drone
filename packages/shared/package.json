@@ -3,6 +3,7 @@
 	"version": "0.1.0",
 	"private": true,
 	"dependencies": {
+		"@gyoungwe/drone-contracts": "0.1.0",
 		"typebox": "1.3.27"
 	},
 	"type": "module",
