@@ -97,7 +97,8 @@ export function assertSafeHttpsUrl(rawUrl: string): URL {
 
 async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promise<void> {
 	if (isBlockedMcpHost(hostname)) throw new NshHostError("SSRF_BLOCKED", `Blocked host: ${hostname}`);
-	const allowFakeIp = !isIpLiteralHost(hostname);
+	const cleanHost = hostname.trim().toLowerCase().replace(/\.+$/, "");
+	const allowFakeIp = !isIpLiteralHost(cleanHost) && cleanHost.includes(".");
 	let addresses: readonly string[];
 	try {
 		addresses = lookupImpl

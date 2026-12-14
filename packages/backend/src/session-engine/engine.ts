@@ -1,9 +1,11 @@
+import { createAntigravityCompatCredentialStore } from "./antigravity-credential-compat";
 import { registerProviderEntries } from "./provider-entries";
 import {
 	type AgentSession,
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
 	createAgentSession,
+	createFileAuthCredentialStore,
 	getAgentDir,
 	getSupportedThinkingLevels,
 	type LoadExtensionsResult,
@@ -28,7 +30,8 @@ export class SessionEngine {
 	async getModelRuntime(): Promise<ModelRuntime> {
 		if (this.modelRuntime) return this.modelRuntime;
 		if (!this.modelPromise) {
-			this.modelPromise = ModelRuntime.create()
+			const credentials = createAntigravityCompatCredentialStore(createFileAuthCredentialStore());
+			this.modelPromise = ModelRuntime.create({ credentials })
 				.then(async (runtime) => {
 					await registerProviderEntries(runtime, this.providerEntries());
 					return runtime;

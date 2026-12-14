@@ -97,7 +97,16 @@ export async function runSelfCheck(): Promise<SelfCheckResult> {
 	if (!bundled.some((item) => item.name === "@gyoungwe/drone-harness")) {
 		throw new NshHostError("INSECURE_RUNTIME", "Missing bundled @gyoungwe/drone-harness in extensionRoots");
 	}
-	harnessPackage(bundled);
+	const harness = harnessPackage(bundled);
+	if (!harness.entries.every((entry) => existsSync(entry))) {
+		throw new NshHostError("INSECURE_RUNTIME", "Incomplete bundled @gyoungwe/drone-harness entries");
+	}
+	const hasContracts = layout.extensionRoots.some((root) =>
+		existsSync(join(root, "@gyoungwe", "drone-contracts", "package.json")),
+	);
+	if (!hasContracts) {
+		throw new NshHostError("INSECURE_RUNTIME", "Missing bundled @gyoungwe/drone-contracts in extensionRoots");
+	}
 	const fastbrainVerified = hasBundledFastbrain(layout.extensionRoots);
 	if (layout.mode === "packaged" && bundled.length > 1 && !fastbrainVerified) {
 		throw new NshHostError(

@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { BackendServices } from "../create-backend";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
@@ -10,6 +10,7 @@ import { droneDir } from "../storage/drone-dir";
 
 import { bridgeBackendEvents } from "./events-bridge";
 import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
+import { isProtectedPath } from "./handlers/settings-guards";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
 import type { NshRouter } from "./router";
 import { NshPipeServer } from "./transport";
@@ -53,14 +54,33 @@ export function createHostPdfRenderer(getCallHost: () => HostCallInvoker | null)
 	};
 }
 
+const DARWIN_ROOT_LINKS = new Set(["/var", "/tmp", "/etc"]);
+const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function hasSymlinkAncestorSync(rawPath: string): boolean {
+	let cur = resolve(rawPath);
+	for (;;) {
+		const parent = dirname(cur);
+		if (parent === cur) return false;
+		if (!(process.platform === "darwin" && DARWIN_ROOT_LINKS.has(cur))) {
+			const info = lstatSync(cur, { throwIfNoEntry: false });
+			if (info?.isSymbolicLink()) return true;
+		}
+		cur = parent;
+	}
+}
+
 function addSafeDirectoryRoot(roots: Set<string>, rawPath: unknown): void {
 	if (typeof rawPath !== "string") return;
 	const trimmed = rawPath.trim();
 	if (!trimmed || trimmed.includes("\0") || !isAbsolute(trimmed)) return;
+	if (hasSymlinkAncestorSync(trimmed)) return;
 	const info = lstatSync(trimmed, { throwIfNoEntry: false });
 	if (!info || info.isSymbolicLink() || !info.isDirectory()) return;
 	try {
-		roots.add(realpathSync(trimmed));
+		const real = realpathSync(trimmed);
+		if (isProtectedPath(real)) return;
+		roots.add(real);
 	} catch {
 		// Ignore unreadable directory roots during startup discovery.
 	}
@@ -70,7 +90,9 @@ function readJsonFileBounded(filePath: string): unknown {
 	const info = lstatSync(filePath, { throwIfNoEntry: false });
 	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > 1024 * 1024) return null;
 	try {
-		return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+		return JSON.parse(readFileSync(filePath, "utf8"), (key, value) =>
+			UNSAFE_JSON_KEYS.has(key) ? undefined : value,
+		) as unknown;
 	} catch {
 		return null;
 	}
@@ -80,6 +102,8 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 	const roots = new Set<string>();
 	addSafeDirectoryRoot(roots, homedir());
 	const privDir = droneDir(agentDir);
+	const privInfo = lstatSync(privDir, { throwIfNoEntry: false });
+	if (!privInfo || privInfo.isSymbolicLink() || !privInfo.isDirectory()) return [...roots];
 	const roster = readJsonFileBounded(join(privDir, PROJECT_ROSTER_FILE)) as {
 		v?: unknown;
 		projects?: unknown;
@@ -88,21 +112,28 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 		for (const item of roster.projects) addSafeDirectoryRoot(roots, item);
 	}
 	const nshDir = join(privDir, "nsh");
-	if (!existsSync(nshDir) || lstatSync(nshDir).isSymbolicLink()) return [...roots];
+	const nshInfo = lstatSync(nshDir, { throwIfNoEntry: false });
+	if (!nshInfo || nshInfo.isSymbolicLink() || !nshInfo.isDirectory()) return [...roots];
 	const savedProjects = readJsonFileBounded(join(nshDir, "projects.json"));
 	if (Array.isArray(savedProjects)) {
 		for (const row of savedProjects) {
-			if (row && typeof row === "object" && !Array.isArray(row)) {
+			if (row && typeof row === "object" && !Array.isArray(row) && Object.hasOwn(row, "cwd")) {
 				addSafeDirectoryRoot(roots, (row as { cwd?: unknown }).cwd);
 			}
 		}
 	}
-	for (const name of readdirSync(nshDir)) {
+	let entries: string[];
+	try {
+		entries = readdirSync(nshDir);
+	} catch {
+		return [...roots];
+	}
+	for (const name of entries) {
 		if (!name.startsWith("vaults-") || !name.endsWith(".json")) continue;
 		const rows = readJsonFileBounded(join(nshDir, name));
 		if (!Array.isArray(rows)) continue;
 		for (const row of rows) {
-			if (row && typeof row === "object" && !Array.isArray(row)) {
+			if (row && typeof row === "object" && !Array.isArray(row) && Object.hasOwn(row, "path")) {
 				addSafeDirectoryRoot(roots, (row as { path?: unknown }).path);
 			}
 		}

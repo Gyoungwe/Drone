@@ -19,6 +19,7 @@ import { isLocalSlashCommand, type PendingQueueCoordinator } from "../session/pe
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
+import { normalizeAntigravityProviderId } from "../session-engine/antigravity-cli-login";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
 import type { AgentSession } from "../session-engine/sdk";
 import { LiveChildSessionControl } from "./live-child-session-control";
@@ -306,8 +307,9 @@ export class SessionControlService {
 		this.assertMainSession(entry);
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
 		const runtime = await this.host.getModelRuntime();
-		const model = runtime.getModel(provider, modelId);
-		if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
+		const canonicalProvider = normalizeAntigravityProviderId(provider);
+		const model = runtime.getModel(canonicalProvider, modelId);
+		if (!model) throw new Error(`Model not found: ${canonicalProvider}/${modelId}`);
 		const previous = entry.session.model;
 		await this.host.sessionEngine.setModel(entry.session, model);
 		if (previous?.provider !== model.provider || previous.id !== model.id) {

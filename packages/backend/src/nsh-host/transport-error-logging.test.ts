@@ -1,52 +1,112 @@
 import { PassThrough } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { NshPipeServer } from "./transport";
 
-describe("NshPipeServer unhandled RPC error logging", () => {
-	it("logs sanitized error name, message, and stack to console.error while returning generic RPC error", async ({
-		onTestFinished,
-	}) => {
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-		onTestFinished(() => errorSpy.mockRestore());
+function attachCollector(server: NshPipeServer) {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const frames: Array<Record<string, unknown>> = [];
+	output.setEncoding("utf8").on("data", (chunk: string) => {
+		for (const line of chunk.split("\n")) {
+			if (line.trim()) frames.push(JSON.parse(line) as Record<string, unknown>);
+		}
+	});
+	server.attachStdio(input, output);
+	input.write(`${JSON.stringify({ type: "hello", protocolVersion: 1 })}\n`);
+	return { input, frames };
+}
 
-		const server = new NshPipeServer({
-			onInvoke: async () => {
-				throw new TypeError("boom api_key=sk-secret1234567890abcd Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig");
-			},
-		});
-		onTestFinished(() => server.close());
+it("logs sanitized error name, message, and stack to console.error while returning generic RPC error", async ({
+	onTestFinished,
+}) => {
+	const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	onTestFinished(() => errorSpy.mockRestore());
 
-		const input = new PassThrough();
-		const output = new PassThrough();
-		const frames: Array<Record<string, unknown>> = [];
-		output.setEncoding("utf8").on("data", (chunk: string) => {
-			for (const line of chunk.split("\n")) {
-				if (line.trim()) frames.push(JSON.parse(line) as Record<string, unknown>);
+	const server = new NshPipeServer({
+		onInvoke: async () => {
+			throw new TypeError("boom api_key=sk-secret1234567890abcd Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig");
+		},
+	});
+	onTestFinished(() => server.close());
+
+	const { input, frames } = attachCollector(server);
+	input.write(`${JSON.stringify({ type: "invoke", id: "req-1", method: "sessions.create", args: [] })}\n`);
+
+	await vi.waitFor(() => {
+		expect(frames.some((f) => f.type === "result" && f.id === "req-1")).toBe(true);
+	});
+
+	expect(frames.find((f) => f.type === "result" && f.id === "req-1")).toEqual({
+		type: "result",
+		id: "req-1",
+		ok: false,
+		code: "INTERNAL_ERROR",
+		error: "Backend operation failed",
+	});
+
+	expect(errorSpy).toHaveBeenCalledTimes(1);
+	const logged = String(errorSpy.mock.calls[0]?.[0] ?? "");
+	expect(logged).toContain("[nsh-host] unhandled RPC error (sessions.create): TypeError:");
+	expect(logged).toContain("[REDACTED]");
+	expect(logged).not.toContain("sk-secret1234567890abcd");
+	expect(logged).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+});
+
+it("redacts Google OAuth, Basic auth, bare JWT, URL credentials and survives circular or null-prototype throws", async ({
+	onTestFinished,
+}) => {
+	const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	onTestFinished(() => errorSpy.mockRestore());
+
+	let call = 0;
+	const server = new NshPipeServer({
+		onInvoke: async () => {
+			call += 1;
+			if (call === 1) {
+				const err = new Error(
+					"fail ya29.a0AbVbY6SecretToken Basic dXNlcjpwYXNz eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.sig12345678 https://alice:supersecret@api.example.com/v1",
+				);
+				err.name = "Err_sk-secretname123456";
+				throw err;
 			}
-		});
+			if (call === 2) {
+				const nullProto = Object.create(null) as Record<string, unknown>;
+				nullProto.self = nullProto;
+				throw nullProto;
+			}
+			const circular: Record<string, unknown> = {
+				toString() {
+					throw new Error("boom-toString");
+				},
+			};
+			circular.self = circular;
+			throw circular;
+		},
+	});
+	onTestFinished(() => server.close());
 
-		server.attachStdio(input, output);
-		input.write(`${JSON.stringify({ type: "hello", protocolVersion: 1 })}\n`);
-		input.write(`${JSON.stringify({ type: "invoke", id: "req-1", method: "sessions.create", args: [] })}\n`);
+	const { input, frames } = attachCollector(server);
+	for (const id of ["r1", "r2", "r3"]) {
+		input.write(`${JSON.stringify({ type: "invoke", id, method: "test.op", args: [] })}\n`);
+	}
 
-		await vi.waitFor(() => {
-			expect(frames.some((f) => f.type === "result" && f.id === "req-1")).toBe(true);
-		});
+	await vi.waitFor(() => {
+		expect(frames.filter((f) => f.type === "result").length).toBe(3);
+	});
 
-		const result = frames.find((f) => f.type === "result" && f.id === "req-1");
-		expect(result).toEqual({
-			type: "result",
-			id: "req-1",
+	for (const id of ["r1", "r2", "r3"]) {
+		expect(frames.find((f) => f.type === "result" && f.id === id)).toMatchObject({
 			ok: false,
 			code: "INTERNAL_ERROR",
 			error: "Backend operation failed",
 		});
+	}
 
-		expect(errorSpy).toHaveBeenCalledTimes(1);
-		const logged = String(errorSpy.mock.calls[0]?.[0] ?? "");
-		expect(logged).toContain("[nsh-host] unhandled RPC error (sessions.create): TypeError:");
-		expect(logged).toContain("[REDACTED]");
-		expect(logged).not.toContain("sk-secret1234567890abcd");
-		expect(logged).not.toContain("eyJhbGciOiJIUzI1NiJ9");
-	});
+	const firstLog = String(errorSpy.mock.calls[0]?.[0] ?? "");
+	expect(firstLog).not.toContain("ya29.a0AbVbY6SecretToken");
+	expect(firstLog).not.toContain("dXNlcjpwYXNz");
+	expect(firstLog).not.toContain("eyJzdWIiOiIxMjM0NTY3OCJ9");
+	expect(firstLog).not.toContain("alice:supersecret");
+	expect(firstLog).not.toContain("sk-secretname123456");
+	expect(errorSpy).toHaveBeenCalledTimes(3);
 });

@@ -31,19 +31,25 @@ function missingExtensionError(error: unknown): NshHostError | null {
 }
 
 function logUnhandledRpcError(method: string, error: unknown): void {
-	const name = error instanceof Error && error.name ? error.name : "Error";
-	const msg = sanitizeErrorMessage(error);
-	const stack =
-		error instanceof Error && typeof error.stack === "string"
-			? error.stack
-					.split(/\r?\n/u)
-					.slice(1, 6)
-					.map((line) => sanitizeErrorMessage(line.trim()))
-					.filter(Boolean)
-					.join("\n  ")
-			: "";
-	const line = `[nsh-host] unhandled RPC error (${method}): ${name}: ${msg}`;
-	console.error(stack ? `${line}\n  ${stack}` : line);
+	try {
+		const rawName =
+			error instanceof Error && typeof error.name === "string" && error.name ? error.name : "Error";
+		const name = sanitizeErrorMessage(rawName);
+		const msg = sanitizeErrorMessage(error);
+		const stack =
+			error instanceof Error && typeof error.stack === "string"
+				? error.stack
+						.split(/\r?\n/u)
+						.slice(1, 6)
+						.map((line) => sanitizeErrorMessage(line.trim()))
+						.filter(Boolean)
+						.join("\n  ")
+				: "";
+		const line = `[nsh-host] unhandled RPC error (${method}): ${name}: ${msg}`;
+		console.error(stack ? `${line}\n  ${stack}` : line);
+	} catch {
+		console.error(`[nsh-host] unhandled RPC error (${method}): [unserializable error]`);
+	}
 }
 
 export interface NshPipeServerOptions {

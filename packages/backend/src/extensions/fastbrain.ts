@@ -63,9 +63,19 @@ function enabledPackage(dir: string, extensionRoots?: readonly string[]) {
 }
 
 export function hasBundledFastbrain(extensionRoots: readonly string[]): boolean {
-	return extensionRoots.some((modules) =>
-		existsSync(join(modules, "@gyoungwe", "pi-fastbrain", "package.json")),
-	);
+	for (const modules of extensionRoots) {
+		const bundledPkg = join(modules, "@gyoungwe", "pi-fastbrain", "package.json");
+		if (!existsSync(bundledPkg)) continue;
+		try {
+			const req = createRequire(bundledPkg);
+			req.resolve("@gyoungwe/pi-fastbrain/config");
+			req.resolve("@gyoungwe/pi-fastbrain/service");
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	return false;
 }
 
 type Mode = "local" | "jev" | null;

@@ -4,6 +4,7 @@ import {
 	LEGACY_ANTIGRAVITY_PROVIDER_ID,
 	normalizeAntigravityProviderId,
 } from "../../session-engine/antigravity-cli-login";
+import { normalizeAntigravityModelRef } from "../../session-engine/antigravity-credential-compat";
 import {
 	type ModelInfo,
 	type NshHostContext,
@@ -54,8 +55,9 @@ export function modelCatalog({ backend }: NshHostContext) {
 		);
 	};
 	const resolve = async (ref: unknown) => {
+		const target = typeof ref === "string" ? normalizeAntigravityModelRef(ref) : ref;
 		const hits = (await listModels()).filter(
-			(m) => ref === `${m.provider}/${m.id}` || (!String(ref).includes("/") && m.id === ref),
+			(m) => target === `${m.provider}/${m.id}` || (!String(target).includes("/") && m.id === target),
 		);
 		if (hits.length !== 1 || !hits[0]) throw new NshHostError("INVALID_ARGS", "Unknown or ambiguous model");
 		return hits[0];

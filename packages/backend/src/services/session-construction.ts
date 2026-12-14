@@ -27,6 +27,7 @@ import type { PendingQueueCoordinator } from "../session/pending-queue";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { makeUiContext } from "../session/ui-context";
+import { normalizeAntigravityProviderId } from "../session-engine/antigravity-cli-login";
 import { excludedBuiltinTools } from "../session-engine/builtin-tools";
 import { getAgentDir, type ModelRuntime, type SessionEngine } from "../session-engine/engine";
 import { buildSessionCustomTools, type SessionExtensionDependencies } from "../session-engine/extensions";
@@ -82,8 +83,8 @@ export class SessionConstructionService {
 	async createSession(options: CreateSessionOptions): Promise<SessionMeta> {
 		const runtime = await this.host.getModelRuntime();
 		const cwd = options.cwd || this.host.options.defaultCwd || process.cwd();
-		const model =
-			options.provider && options.modelId ? runtime.getModel(options.provider, options.modelId) : undefined;
+		const provider = options.provider ? normalizeAntigravityProviderId(options.provider) : undefined;
+		const model = provider && options.modelId ? runtime.getModel(provider, options.modelId) : undefined;
 		return this.host.packageVersions.withSelection(async () => {
 			const session = await this.construct(cwd, false, (shared) =>
 				this.host.sessionEngine.create(

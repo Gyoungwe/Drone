@@ -327,15 +327,18 @@ export function isIpLiteralHost(rawHostname: string): boolean {
 	return Boolean(bare && (parseIpv4Loose(bare) || expandIpv6(bare)));
 }
 
-/** True only for RFC 2544 198.18.0.0/15 (used by Clash/Surge TUN Fake-IP proxies). */
+/** True only for RFC 2544 198.18.0.0/15 or strict IPv4-mapped ::ffff:198.18.0.0/15 (Clash/Surge TUN Fake-IP). */
 export function isProxyFakeIpAddress(rawAddr: string): boolean {
 	const bare = normalizeHost(rawAddr);
 	const v4 = parseIpv4Loose(bare);
 	if (v4) return v4[0] === 198 && (v4[1] === 18 || v4[1] === 19);
 	const v6 = expandIpv6(bare);
 	if (!v6) return false;
-	const embedded = embeddedIpv4FromIpv6(v6);
-	return Boolean(embedded && embedded[0] === 198 && (embedded[1] === 18 || embedded[1] === 19));
+	const [g0, g1, g2, g3, g4, g5, g6 = 0] = v6;
+	if (g0 !== 0 || g1 !== 0 || g2 !== 0 || g3 !== 0 || g4 !== 0 || g5 !== 0xffff) return false;
+	const a = (g6 >> 8) & 0xff;
+	const b = g6 & 0xff;
+	return a === 198 && (b === 18 || b === 19);
 }
 
 /** Reject loopback, link-local, metadata, RFC1918, CGNAT, ULA, and local-domain targets for remote MCP HTTPS URLs. */

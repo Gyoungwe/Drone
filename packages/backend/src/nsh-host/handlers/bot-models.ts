@@ -1,4 +1,5 @@
 import type { BotDetail, BotSummary } from "@drone/shared";
+import { normalizeAntigravityModelRef } from "../../session-engine/antigravity-credential-compat";
 import { preferences } from "../state";
 import { type ModelInfo, type NshHostContext, NshHostError } from "../types";
 
@@ -93,7 +94,8 @@ export async function unbindModel(ctx: NshHostContext, ref: string) {
 export async function sessionModel(ctx: NshHostContext, id: string, models: ModelInfo[], override?: string) {
 	const enabled = models.filter((m) => m.enabled);
 	if (override) {
-		const chosen = enabled.find((model) => modelRef(model) === override);
+		const normalizedOverride = normalizeAntigravityModelRef(override);
+		const chosen = enabled.find((model) => modelRef(model) === normalizedOverride);
 		if (!chosen) throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
 		return { provider: chosen.provider, modelId: chosen.id };
 	}
@@ -101,7 +103,8 @@ export async function sessionModel(ctx: NshHostContext, id: string, models: Mode
 	const bot = await ctx.backend.bots?.get({ id });
 	const selected = bot ? botSelection(bot, await botBindings(ctx), enabled).model : null;
 	const requested = selected ?? (await preferences(ctx).read()).defaultModel;
-	const m = enabled.find((m) => modelRef(m) === requested) ?? enabled[0];
+	const normalizedRequested = requested ? normalizeAntigravityModelRef(requested) : requested;
+	const m = enabled.find((m) => modelRef(m) === normalizedRequested) ?? enabled[0];
 	return m ? { provider: m.provider, modelId: m.id } : {};
 }
 
@@ -119,7 +122,8 @@ export async function assertVisionSupported(
 	if (!enabled.length) return;
 	let target: ModelInfo | undefined;
 	if (override) {
-		target = enabled.find((m) => modelRef(m) === override);
+		const normalizedOverride = normalizeAntigravityModelRef(override);
+		target = enabled.find((m) => modelRef(m) === normalizedOverride);
 	} else if (current) {
 		target = enabled.find((m) => m.provider === current.provider && m.id === current.modelId);
 	} else {
