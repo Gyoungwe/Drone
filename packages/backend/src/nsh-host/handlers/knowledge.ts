@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { MAX_FRAME_BYTES } from "../protocol";
@@ -18,33 +18,54 @@ import {
 import { pick, requireDirectory } from "./conversation-files";
 import {
 	assertNoSymlinkInVaultPath,
-	assertNotProtectedVaultRoot,
 	assertRegularNote,
 	collectMarkdownFiles,
 	composeNoteContent,
-	computeNoteRelations,
 	expandHomePath,
 	isTimestampMismatch,
 	parseTags,
 	parseTidyApplyResult,
 	parseTidyPlanSummary,
 	parseTitle,
+	resolveNoteRelations,
 	resolveRenameTarget,
 	scanTree,
-	searchVaultNotes,
+	searchVault,
 	toPosixRel,
-	validatePersistedVaultRoot,
 } from "./knowledge-helpers";
 import { createKnowledgeProposalHandlers } from "./knowledge-proposals";
 import {
 	assertPathWithinRoots,
 	buildUnifiedDiff,
+	isProtectedRoot,
 	publicPath,
 	readBounded,
 	resolveCanonicalPath,
 	workspacePath,
 	writeChecked,
 } from "./workspace";
+
+const assertNotProtectedVaultRoot = (root: string): void => {
+	if (isProtectedRoot(root)) throw new NshHostError("INVALID_PATH", "Protected vault root");
+};
+
+async function validatePersistedVaultRoot(ctx: NshHostContext, rawPath: unknown): Promise<string> {
+	if (typeof rawPath !== "string" || !rawPath.trim() || rawPath.includes("\0") || !isAbsolute(rawPath))
+		throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
+	const info = lstatSync(rawPath, { throwIfNoEntry: false });
+	if (!info || info.isSymbolicLink() || !info.isDirectory())
+		throw new NshHostError("INVALID_PATH", "Vault path is not a regular directory");
+	let canonical = "";
+	try {
+		canonical = realpathSync(rawPath);
+	} catch {
+		throw new NshHostError("INVALID_PATH", "Vault path unavailable");
+	}
+	if (canonical !== rawPath) throw new NshHostError("INVALID_PATH", "Vault path changed");
+	assertNotProtectedVaultRoot(canonical);
+	await publicPath(ctx, canonical, true);
+	return canonical;
+}
 
 interface VaultEntry {
 	id: string;
@@ -113,7 +134,7 @@ export async function restoreVault(ctx: NshHostContext) {
 export function createKnowledgeHandlers(ctx: NshHostContext, choose = pick): Record<string, RpcHandler> {
 	const access = vaultAccess(ctx);
 	return {
-		...readNotes(access),
+		...readNotes(ctx, access),
 		...writeNotes(access),
 		...manageNotes(access),
 		...vaultActions(ctx, access, choose),
@@ -122,7 +143,10 @@ export function createKnowledgeHandlers(ctx: NshHostContext, choose = pick): Rec
 	};
 }
 
-function readNotes({ activeVault, resolveNotePath }: Access): Record<string, RpcHandler> {
+function readNotes(
+	ctx: NshHostContext,
+	{ activeVault, resolveNotePath }: Access,
+): Record<string, RpcHandler> {
 	return {
 		"knowledge.tree": async (rawOptions): Promise<KnowledgeNode[]> => {
 			const root = (await activeVault()).path;
@@ -151,14 +175,13 @@ function readNotes({ activeVault, resolveNotePath }: Access): Record<string, Rpc
 			const query = String(rawQuery ?? "")
 				.trim()
 				.toLowerCase();
-			if (!query) return [];
-			return searchVaultNotes((await activeVault()).path, query);
+			return query ? searchVault(ctx, (await activeVault()).path, query) : [];
 		},
 
 		"knowledge.relations": async (rawPath): Promise<KnowledgeRelations> => {
 			const { vaultRoot, absPath, relPath } = await resolveNotePath(String(rawPath ?? ""));
 			if (!existsSync(absPath)) throw new NshHostError("NOT_FOUND", `Knowledge note not found: ${relPath}`);
-			return computeNoteRelations(vaultRoot, relPath, await readBounded(absPath));
+			return resolveNoteRelations(ctx, vaultRoot, relPath, await readBounded(absPath));
 		},
 	};
 }

@@ -17,7 +17,7 @@ metadata:
 - **知识库路径与模板**：存入 `Plotting-Recipes/<chart_type>-<slug>.md` 并更新索引 `Plotting-Recipes/INDEX.md`。
   - 强制 YAML frontmatter：`type: figure-recipe`、`chart_type:`、`tags: [figure-recipe, plotting, <chart_type>]`、`palette:`、`source:`、`updated:`。
   - 必须包含四大节：`## 图表类型与触发场景`、`## 配色与排版硬规则`（含矢量 PDF + 600 DPI PNG 双导出约定）、`## 可复用参考脚本（Python / R）`、`## 审美要点与迭代微调记录`。
-- **安全入库**：仅经 `knowledge_wiki` / `knowledge_write` 写入 `Plotting-Recipes/`；`strict` 模式下生成提案待右栏采纳，绝不私自修改非配方笔记。
+- **安全入库**：仅经 `knowledge_wiki` 写入 `Plotting-Recipes/`（配合 `knowledge_read` 核对已有配方）；`strict` 模式下生成提案待右栏采纳，绝不私自修改非配方笔记。
 
 ## 2. 绘图前召回（Apply Mode）
 

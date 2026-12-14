@@ -33,7 +33,7 @@ describe("figure-aesthetic-recipe skill & contract wiring", () => {
 		expect(skillContent).toContain("## 审美要点与迭代微调记录");
 		expect(skillContent).toContain("600 DPI PNG");
 		expect(skillContent).toContain("knowledge_wiki");
-		expect(skillContent).toContain("knowledge_write");
+		expect(skillContent).toContain("knowledge_read");
 		expect(skillContent).toContain("knowledge_search");
 		expect(skillContent).toContain("paper2agent-remote");
 		expect(skillContent).toContain("strict");

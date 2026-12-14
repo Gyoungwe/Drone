@@ -1,4 +1,4 @@
-import type { IntegrationToggleEntry } from "./types";
+import type { IntegrationToggleEntry } from "./host-types.ts";
 
 export type ConnectorCatalogSourceId =
 	| "curated-research"

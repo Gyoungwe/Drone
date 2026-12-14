@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { ensureBuiltinMcpEnabled, readSessionMcpConfig } from "./mcp-config";
 import type { McpServerEntry } from "./sdk";
 
@@ -125,12 +126,8 @@ function mcpCatalog(agentDir: string) {
 }
 function sanitizeOAuthError(err: unknown): Error {
 	const raw = err instanceof Error ? err.message : String(err);
-	const redacted = raw
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-		.replaceAll(
-			/\b(code|state|access_token|refresh_token|id_token|client_secret|token)=([^&\s"']+)/giu,
-			"$1=[REDACTED]",
-		)
+	const redacted = redactSecrets(raw, undefined, REDACTED, { highEntropy: false })
+		.replaceAll(/\b(code|state)=([^&\s"']+)/giu, `$1=${REDACTED}`)
 		.trim();
 	return Error(redacted ? redacted.slice(0, 240) : "OAuth authorization failed");
 }

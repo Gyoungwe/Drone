@@ -4,48 +4,41 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseJsonObject } from "@gyoungwe/drone-contracts";
 
+const uniqueTmpPath = (filePath: string, ext = "tmp"): string =>
+	`${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.${ext}`;
+
+const exclusiveUtf8 = (mode?: number) =>
+	mode !== undefined
+		? { encoding: "utf8" as const, flag: "wx", mode }
+		: { encoding: "utf8" as const, flag: "wx" };
+
 /** Read a JSON object file; returns undefined on ENOENT, null on parse/read error. */
 export function readJsonObjectSync(filePath: string): Record<string, unknown> | undefined | null {
 	try {
 		return parseJsonObject(readFileSync(filePath, "utf8"));
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		return null;
+		return (err as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
 	}
 }
 
-function uniqueTmpPath(filePath: string): string {
-	return `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-}
-
-/**
- * Synchronous atomic write: unique `<path>.<pid>.<rand>.tmp` created with `flag: "wx"`,
- * then renamed onto `filePath`; cleans up temp file on any error.
- */
+/** Synchronous atomic write (`wx` temp file + rename + cleanup). */
 export function atomicWriteFileSync(filePath: string, data: string, options?: { mode?: number }): void {
 	mkdirSync(dirname(filePath), { recursive: true });
 	const tmp = uniqueTmpPath(filePath);
 	try {
-		writeFileSync(tmp, data, {
-			encoding: "utf8",
-			flag: "wx",
-			...(options?.mode !== undefined ? { mode: options.mode } : {}),
-		});
+		writeFileSync(tmp, data, exclusiveUtf8(options?.mode));
 		renameSync(tmp, filePath);
 	} catch (err) {
 		try {
 			rmSync(tmp, { force: true });
 		} catch {
-			// best effort
+			// best-effort temp cleanup
 		}
 		throw err;
 	}
 }
 
-/**
- * Asynchronous atomic write with `pid + randomBytes + flag: "wx"`, Windows-safe backup/restore
- * fallback on EEXIST/EPERM rename, and guaranteed temp cleanup.
- */
+/** Asynchronous atomic write (`wx` temp file + Windows-safe replace + cleanup). */
 export async function atomicWriteFile(
 	filePath: string,
 	data: string,
@@ -54,17 +47,13 @@ export async function atomicWriteFile(
 	await mkdir(dirname(filePath), { recursive: true });
 	const tmp = uniqueTmpPath(filePath);
 	try {
-		await writeFile(tmp, data, {
-			encoding: "utf8",
-			flag: "wx",
-			...(options?.mode !== undefined ? { mode: options.mode } : {}),
-		});
+		await writeFile(tmp, data, exclusiveUtf8(options?.mode));
 		try {
 			await rename(tmp, filePath);
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			if (code !== "EEXIST" && code !== "EPERM") throw error;
-			const backup = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.bak`;
+			const backup = uniqueTmpPath(filePath, "bak");
 			let backedUp = false;
 			try {
 				await rename(filePath, backup);
@@ -83,26 +72,19 @@ export async function atomicWriteFile(
 	}
 }
 
-/**
- * Atomic read-modify-write for a JSON object file.
- * Throws if an existing file is corrupted so we never overwrite user data.
- */
+/** Atomic read-modify-write for a JSON object file; throws on corrupted existing JSON. */
 export function updateJsonObjectAtomicSync(
 	filePath: string,
 	mutate: (current: Record<string, unknown>) => void,
 ): void {
 	let current: Record<string, unknown>;
 	try {
-		const raw = readFileSync(filePath, "utf8");
-		const parsed = parseJsonObject(raw);
+		const parsed = parseJsonObject(readFileSync(filePath, "utf8"));
 		if (!parsed) throw new Error(`Corrupted JSON object in ${filePath}`);
 		current = parsed;
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-			current = {};
-		} else {
-			throw err;
-		}
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") current = {};
+		else throw err;
 	}
 	mutate(current);
 	atomicWriteFileSync(filePath, `${JSON.stringify(current, null, 2)}\n`);

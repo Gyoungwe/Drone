@@ -2,6 +2,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { parseFrontmatter as parsePiFrontmatter } from "../../session-engine/sdk";
 import {
 	type KnowledgeDocument,
 	type KnowledgeNode,
@@ -10,7 +11,7 @@ import {
 	type NshHostContext,
 	NshHostError,
 } from "../types";
-import { assertPathWithinRoots, isProtectedRoot, publicPath, readBounded } from "./workspace";
+import { assertPathWithinRoots, readBounded } from "./workspace";
 
 const HIDDEN_FOLDERS = new Set(
 	"indexes templates attachments _templates _index _system _meta system meta assets images 00-system 00-templates 99-templates".split(
@@ -20,9 +21,7 @@ const HIDDEN_FOLDERS = new Set(
 const HIDDEN_FILES = new Set(
 	"readme.md index.md _index.md claude.md agents.md moc.md _sidebar.md changelog.md".split(" "),
 );
-const HIDDEN_META_VALUES = new Set(
-	"system index template navigation dashboard attachments generated".split(" "),
-);
+const HIDDEN_META = new Set("system index template navigation dashboard attachments generated".split(" "));
 const HIDDEN_TAGS = new Set(["drone/system", "system", "template", "index"]);
 
 export interface ParsedFrontmatter {
@@ -32,118 +31,88 @@ export interface ParsedFrontmatter {
 	readonly status?: string;
 }
 
-function unquote(raw: string): string {
-	const t = raw.trim();
-	const quoted = (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"));
-	return quoted ? t.slice(1, -1).trim() : t;
+const badPath = (msg: string): never => {
+	throw new NshHostError("INVALID_PATH", msg);
+};
+
+function parseTagValues(value: unknown): string[] {
+	const list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+	return list
+		.map((x) => (typeof x === "string" ? x.trim() : typeof x === "number" ? String(x) : ""))
+		.filter(Boolean);
 }
 
-function parseBlockTags(lines: readonly string[], start: number): string[] {
-	const tags: string[] = [];
-	for (let i = start; i < lines.length; i += 1) {
-		const line = lines[i] ?? "";
-		if (!line.trim()) continue;
-		const item = line.match(/^\s*-\s+(.+)$/);
-		if (!item?.[1]) break;
-		const value = unquote(item[1]);
-		if (value) tags.push(value);
-	}
-	return tags;
-}
-
-/** Parses YAML frontmatter with CRLF normalization, inline arrays, and multiline tag lists. */
+/** Parses YAML frontmatter via Pi 1.9 `parseFrontmatter`, normalizing tags and metadata keys. */
 export function parseFrontmatter(content: string): ParsedFrontmatter {
-	const match = content.replaceAll(/\r\n?/g, "\n").match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
-	if (!match?.[1]) return { tags: [] };
-	const lines = match[1].split("\n");
-	const tags: string[] = [];
-	const meta: { class?: string; type?: string; status?: string } = {};
-	for (let i = 0; i < lines.length; i += 1) {
-		const kv = (lines[i] ?? "").match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
-		if (!kv?.[1]) continue;
-		const key = kv[1].toLowerCase();
-		const rest = (kv[2] ?? "").trim();
-		if (key === "tags") {
-			if (rest.startsWith("[") && rest.endsWith("]"))
-				tags.push(...rest.slice(1, -1).split(",").map(unquote).filter(Boolean));
-			else if (rest) {
-				const single = unquote(rest);
-				if (single) tags.push(single);
-			} else tags.push(...parseBlockTags(lines, i + 1));
-		} else if ((key === "class" || key === "type" || key === "status") && rest) {
-			meta[key] = unquote(rest).toLowerCase();
+	try {
+		const { frontmatter } = parsePiFrontmatter<Record<string, unknown>>(content);
+		if (!frontmatter || typeof frontmatter !== "object") return { tags: [] };
+		const tags: string[] = [];
+		const meta: { class?: string; type?: string; status?: string } = {};
+		for (const [k, v] of Object.entries(frontmatter)) {
+			const key = k.toLowerCase();
+			if (key === "tags") tags.push(...parseTagValues(v));
+			else if ((key === "class" || key === "type" || key === "status") && typeof v === "string" && v.trim())
+				meta[key] = v.trim().toLowerCase();
 		}
+		return { tags, ...meta };
+	} catch {
+		return { tags: [] };
 	}
-	return { tags, ...meta };
 }
 
-export function parseTags(content: string): string[] {
-	return parseFrontmatter(content).tags;
-}
+export const parseTags = (content: string): string[] => parseFrontmatter(content).tags;
 
 export function parseTitle(filePath: string, content: string): string {
-	const body = content.replaceAll(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
-	const heading = body.match(/^#\s+(.+)$/m);
-	if (heading?.[1]) return heading[1].trim();
-	return basename(filePath, extname(filePath));
+	let body = content;
+	try {
+		body = parsePiFrontmatter(content).body;
+	} catch {
+		body = content.replaceAll(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
+	}
+	return body.match(/^#\s+(.+)$/m)?.[1]?.trim() || basename(filePath, extname(filePath));
 }
 
-export function isHiddenFolderName(name: string): boolean {
-	return name.startsWith(".") || HIDDEN_FOLDERS.has(name.toLowerCase());
-}
-
-export function isHiddenFileName(name: string): boolean {
-	return name.startsWith(".") || HIDDEN_FILES.has(name.toLowerCase());
-}
-
-export function isHiddenNote(fileName: string, content: string): boolean {
-	if (isHiddenFileName(fileName)) return true;
+const isHidden = (n: string, set: ReadonlySet<string>) => n.startsWith(".") || set.has(n.toLowerCase());
+const isHiddenNote = (fileName: string, content: string): boolean => {
+	if (isHidden(fileName, HIDDEN_FILES)) return true;
 	const fm = parseFrontmatter(content);
-	if (fm.class && HIDDEN_META_VALUES.has(fm.class)) return true;
-	if (fm.type && HIDDEN_META_VALUES.has(fm.type)) return true;
-	if (fm.status && HIDDEN_META_VALUES.has(fm.status)) return true;
-	return fm.tags.some((tag) => {
-		const norm = tag.replace(/^#+/, "").trim().toLowerCase();
-		return HIDDEN_TAGS.has(norm) || norm.startsWith("drone/system/");
+	if ([fm.class, fm.type, fm.status].some((v) => v && HIDDEN_META.has(v))) return true;
+	return fm.tags.some((t) => {
+		const n = t.replace(/^#+/, "").trim().toLowerCase();
+		return HIDDEN_TAGS.has(n) || n.startsWith("drone/system/");
 	});
-}
+};
 
 export function expandHomePath(rawPath: string): string {
-	const trimmed = rawPath.trim();
-	if (trimmed === "~") return homedir();
-	return trimmed.startsWith("~/") || trimmed.startsWith("~\\") ? join(homedir(), trimmed.slice(2)) : trimmed;
+	const t = rawPath.trim();
+	return t === "~" ? homedir() : t.startsWith("~/") || t.startsWith("~\\") ? join(homedir(), t.slice(2)) : t;
 }
 
-/** Composes note Markdown while preserving tags frontmatter even when body starts with an H1 heading. */
 export function composeNoteContent(title: string | undefined, body: string, tags: readonly string[]): string {
-	const frontmatter = tags.length > 0 ? `---\ntags: [${tags.join(", ")}]\n---\n\n` : "";
 	if (/^---\r?\n/.test(body)) return body;
-	if (body.startsWith("# ")) return `${frontmatter}${body}`;
-	const heading = title ? `# ${title}\n\n` : "";
-	return `${frontmatter}${heading}${body}`;
+	const fm = tags.length > 0 ? `---\ntags: [${tags.join(", ")}]\n---\n\n` : "";
+	return body.startsWith("# ") ? `${fm}${body}` : `${fm}${title ? `# ${title}\n\n` : ""}${body}`;
 }
 
-export function toPosixRel(vaultRoot: string, absPath: string): string {
-	return relative(vaultRoot, absPath).replaceAll("\\", "/");
-}
+export const toPosixRel = (root: string, abs: string) => relative(root, abs).replaceAll("\\", "/");
 
 export async function scanTree(root: string, dir: string, includeHidden = false): Promise<KnowledgeNode[]> {
 	if (!existsSync(dir)) return [];
-	const entries = await readdir(dir, { withFileTypes: true });
 	const nodes: KnowledgeNode[] = [];
-	for (const entry of entries) {
-		if (entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-		const full = join(dir, entry.name);
+	for (const e of await readdir(dir, { withFileTypes: true })) {
+		if (e.isSymbolicLink() || e.name.startsWith(".")) continue;
+		const full = join(dir, e.name);
 		const rel = toPosixRel(root, full);
-		if (entry.isDirectory()) {
-			if (!includeHidden && isHiddenFolderName(entry.name)) continue;
+		if (e.isDirectory()) {
+			if (!includeHidden && isHidden(e.name, HIDDEN_FOLDERS)) continue;
 			const children = await scanTree(root, full, includeHidden);
 			if (!includeHidden && children.length === 0) continue;
-			nodes.push({ id: rel, path: rel, title: entry.name, kind: "folder", children });
-		} else if (entry.isFile() && entry.name.endsWith(".md")) {
-			if (!includeHidden && isHiddenFileName(entry.name)) continue;
+			nodes.push({ id: rel, path: rel, title: e.name, kind: "folder", children });
+		} else if (e.isFile() && e.name.endsWith(".md")) {
+			if (!includeHidden && isHidden(e.name, HIDDEN_FILES)) continue;
 			const raw = await readBounded(full);
-			if (!includeHidden && isHiddenNote(entry.name, raw)) continue;
+			if (!includeHidden && isHiddenNote(e.name, raw)) continue;
 			nodes.push({ id: rel, path: rel, title: parseTitle(full, raw), kind: "note", tags: parseTags(raw) });
 		}
 	}
@@ -152,152 +121,224 @@ export async function scanTree(root: string, dir: string, includeHidden = false)
 
 export async function collectMarkdownFiles(dir: string, includeHidden = true): Promise<string[]> {
 	if (!existsSync(dir)) return [];
-	const result: string[] = [];
-	const entries = await readdir(dir, { withFileTypes: true });
-	for (const entry of entries) {
-		if (entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-		const full = join(dir, entry.name);
-		if (entry.isDirectory()) {
-			if (!includeHidden && isHiddenFolderName(entry.name)) continue;
-			result.push(...(await collectMarkdownFiles(full, includeHidden)));
-		} else if (entry.isFile() && entry.name.endsWith(".md")) {
-			if (!includeHidden && isHiddenFileName(entry.name)) continue;
-			result.push(full);
+	const out: string[] = [];
+	for (const e of await readdir(dir, { withFileTypes: true })) {
+		if (e.isSymbolicLink() || e.name.startsWith(".")) continue;
+		const full = join(dir, e.name);
+		if (e.isDirectory()) {
+			if (includeHidden || !isHidden(e.name, HIDDEN_FOLDERS))
+				out.push(...(await collectMarkdownFiles(full, includeHidden)));
+		} else if (e.isFile() && e.name.endsWith(".md") && (includeHidden || !isHidden(e.name, HIDDEN_FILES))) {
+			out.push(full);
 		}
 	}
-	return result;
+	return out;
 }
 
-export function extractWikiLinks(content: string): string[] {
-	const links: string[] = [];
-	const re = /\[\[([^\]]+)\]\]/g;
-	for (const match of content.matchAll(re)) {
-		const raw = match[1]?.split("|")[0]?.split("#")[0]?.trim();
-		if (raw) links.push(raw.replace(/\.md$/i, "").toLowerCase());
-	}
-	return links;
-}
+const titleOf = (v: unknown, rel: string) => (typeof v === "string" && v ? v : basename(rel, ".md"));
 
-export async function computeNoteRelations(
+async function queryBound(
+	ctx: NshHostContext,
 	vaultRoot: string,
-	targetRelPath: string,
+	q: "links" | "search",
+	input: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+	const svc = ctx.backend.knowledgeRead;
+	if (!svc) return null;
+	try {
+		const b = (await svc.query("binding", {}, ctx.defaultCwd)) as Record<string, unknown> | null;
+		if (!b || typeof b.vault !== "string" || realpathSync(b.vault) !== vaultRoot) return null;
+		const ov =
+			typeof b.revision === "number"
+				? null
+				: ((await svc.query("overview", {}, ctx.defaultCwd).catch(() => null)) as {
+						binding?: { revision?: unknown };
+					} | null);
+		const revision =
+			typeof b.revision === "number"
+				? b.revision
+				: typeof ov?.binding?.revision === "number"
+					? ov.binding.revision
+					: 1;
+		return (await svc.query(q, { ...input, revision }, ctx.defaultCwd)) as Record<string, unknown> | null;
+	} catch {
+		return null;
+	}
+}
+
+async function findSharedTagRelations(
+	vaultRoot: string,
+	targetRel: string,
 	targetContent: string,
-): Promise<KnowledgeRelations> {
-	const normalizedTargetRel = targetRelPath.replaceAll("\\", "/");
-	const targetTitle = parseTitle(normalizedTargetRel, targetContent).trim().toLowerCase();
-	const targetBase = basename(normalizedTargetRel, extname(normalizedTargetRel)).trim().toLowerCase();
-	const targetRelKey = normalizedTargetRel.replace(/\.md$/i, "").toLowerCase();
-	const targetKeys = new Set([targetTitle, targetBase, targetRelKey].filter(Boolean));
-	const targetTagMap = new Map(parseTags(targetContent).map((t) => [t.toLowerCase(), t]));
-
-	const files = await collectMarkdownFiles(vaultRoot, false);
-	const backlinks: KnowledgeRelationItem[] = [];
+	skip: ReadonlySet<string>,
+): Promise<KnowledgeRelationItem[]> {
+	const tagMap = new Map(parseTags(targetContent).map((t) => [t.toLowerCase(), t]));
+	if (tagMap.size === 0) return [];
 	const related: KnowledgeRelationItem[] = [];
-
-	for (const file of files) {
+	for (const file of await collectMarkdownFiles(vaultRoot, false)) {
 		const rel = toPosixRel(vaultRoot, file);
-		if (rel === normalizedTargetRel) continue;
+		if (rel === targetRel || skip.has(rel)) continue;
 		const raw = await readBounded(file);
 		if (isHiddenNote(basename(file), raw)) continue;
-		const title = parseTitle(file, raw);
 		const tags = parseTags(raw);
-		const wikiLinks = extractWikiLinks(raw);
-		const linksTarget = wikiLinks.some((link) => targetKeys.has(link) || targetKeys.has(basename(link)));
-		if (linksTarget) {
-			backlinks.push({ path: rel, title, tags });
-			continue;
-		}
-		if (targetTagMap.size > 0 && tags.length > 0) {
-			const sharedTags = tags.filter((tag) => targetTagMap.has(tag.toLowerCase()));
-			if (sharedTags.length > 0) {
-				related.push({ path: rel, title, tags, sharedTags });
-			}
-		}
+		const sharedTags = tags.filter((t) => tagMap.has(t.toLowerCase()));
+		if (sharedTags.length > 0) related.push({ path: rel, title: parseTitle(file, raw), tags, sharedTags });
 	}
-
-	backlinks.sort((a, b) => a.title.localeCompare(b.title));
-	related.sort(
+	return related.sort(
 		(a, b) => (b.sharedTags?.length ?? 0) - (a.sharedTags?.length ?? 0) || a.title.localeCompare(b.title),
 	);
-	return { path: normalizedTargetRel, backlinks, related };
 }
 
-export function isTimestampMismatch(expectedUpdatedAt: unknown, actualMs: number): boolean {
-	if (expectedUpdatedAt === undefined || expectedUpdatedAt === null) return false;
-	if (typeof expectedUpdatedAt === "number")
-		return Number.isFinite(expectedUpdatedAt) ? Math.floor(expectedUpdatedAt) !== actualMs : true;
-	if (typeof expectedUpdatedAt === "string") {
-		const trimmed = expectedUpdatedAt.trim();
-		if (!trimmed) return true;
-		if (/^\d+(?:\.\d+)?$/.test(trimmed)) return Math.floor(Number(trimmed)) !== actualMs;
-		const parsed = Date.parse(trimmed);
-		if (Number.isFinite(parsed)) return Math.floor(parsed) !== actualMs;
-		return new Date(actualMs).toISOString() !== trimmed;
+async function delegatedBacklinks(ctx: NshHostContext, vaultRoot: string, norm: string) {
+	const res = await queryBound(ctx, vaultRoot, "links", { path: norm });
+	if (!res || !Array.isArray(res.incoming)) return null;
+	const out: KnowledgeRelationItem[] = [];
+	for (const raw of res.incoming) {
+		const it = raw as { path?: unknown; title?: unknown; exists?: unknown } | null;
+		if (!it || typeof it.path !== "string" || it.exists === false) continue;
+		const rel = it.path.replaceAll("\\", "/");
+		if (rel !== norm && !isHidden(basename(rel), HIDDEN_FILES))
+			out.push({ path: rel, title: titleOf(it.title, rel), tags: [] });
 	}
-	return true;
+	return out.sort((a, b) => a.title.localeCompare(b.title));
 }
 
-export function parseTidyPlanSummary(plan: unknown): {
-	issuesFound: number;
-	planId?: string;
-	revision?: number;
-} {
-	if (!plan || typeof plan !== "object") throw new Error("Invalid knowledge tidy plan");
-	const rec = plan as Record<string, unknown>;
-	let issuesFound: number | undefined;
-	if (rec.counts && typeof rec.counts === "object")
-		issuesFound = Object.values(rec.counts)
-			.filter((n): n is number => typeof n === "number")
-			.reduce((total, n) => total + n, 0);
-	else if (typeof rec.files === "number")
-		issuesFound = rec.files + (typeof rec.moves === "number" ? rec.moves : 0);
-	if (issuesFound === undefined) throw new Error("Invalid knowledge tidy plan");
-	const planId =
-		typeof rec.id === "string" ? rec.id : typeof rec.planId === "string" ? rec.planId : undefined;
-	const revision = typeof rec.revision === "number" ? rec.revision : undefined;
-	return { issuesFound, ...(planId ? { planId } : {}), ...(revision !== undefined ? { revision } : {}) };
-}
-
-export function parseTidyApplyResult(applied: unknown): { fixedCount: number; batchId?: string } {
-	if (!applied || typeof applied !== "object") return { fixedCount: 0 };
-	const rec = applied as Record<string, unknown>;
-	const appliedStatus = (item: unknown) => {
-		const status = item && typeof item === "object" ? (item as { status?: unknown }).status : undefined;
-		return status === "applied" || status === "written";
+export async function resolveNoteRelations(
+	ctx: NshHostContext,
+	vaultRoot: string,
+	targetRel: string,
+	targetContent: string,
+): Promise<KnowledgeRelations> {
+	const norm = targetRel.replaceAll("\\", "/");
+	let backlinks = await delegatedBacklinks(ctx, vaultRoot, norm);
+	if (!backlinks) {
+		const keys = new Set(
+			[parseTitle(norm, targetContent), basename(norm, extname(norm)), norm.replace(/\.md$/i, "")]
+				.map((s) => s.trim().toLowerCase())
+				.filter(Boolean),
+		);
+		backlinks = [];
+		for (const file of await collectMarkdownFiles(vaultRoot, false)) {
+			const rel = toPosixRel(vaultRoot, file);
+			if (rel === norm) continue;
+			const raw = await readBounded(file);
+			if (isHiddenNote(basename(file), raw)) continue;
+			const hasLink = [...raw.matchAll(/\[\[([^\]]+)\]\]/g)].some((m) => {
+				const l = m[1]?.split("|")[0]?.split("#")[0]?.trim().replace(/\.md$/i, "").toLowerCase();
+				return Boolean(l && (keys.has(l) || keys.has(basename(l))));
+			});
+			if (hasLink) backlinks.push({ path: rel, title: parseTitle(file, raw), tags: parseTags(raw) });
+		}
+		backlinks.sort((a, b) => a.title.localeCompare(b.title));
+	}
+	const skip = new Set(backlinks.map((b) => b.path));
+	return {
+		path: norm,
+		backlinks,
+		related: await findSharedTagRelations(vaultRoot, norm, targetContent, skip),
 	};
-	const fixedCount = Array.isArray(rec.items)
-		? rec.items.filter(appliedStatus).length
-		: ([rec.fixedCount, rec.appliedCount, rec.applied].find((n): n is number => typeof n === "number") ?? 0);
-	const batchId =
-		typeof rec.batchId === "string" ? rec.batchId : typeof rec.id === "string" ? rec.id : undefined;
-	return { fixedCount, ...(batchId ? { batchId } : {}) };
 }
 
-export async function searchVaultNotes(root: string, query: string): Promise<KnowledgeDocument[]> {
-	const files = await collectMarkdownFiles(root);
+function pushHit(hits: KnowledgeDocument[], hit: KnowledgeDocument, rem: number): number | null {
+	const next = rem - Buffer.byteLength(JSON.stringify(hit)) - Number(hits.length > 0);
+	if (next < 0) return null;
+	hits.push(hit);
+	return hits.length === 100 ? null : next;
+}
+
+async function delegatedSearch(ctx: NshHostContext, root: string, query: string) {
+	const res = await queryBound(ctx, root, "search", { query, limit: 100 });
+	if (!res || !Array.isArray(res.hits) || (res.coverage === "uninitialized" && !res.hits.length)) return null;
 	const hits: KnowledgeDocument[] = [];
-	let remaining = 128 * 1024 - 2;
-	for (const file of files) {
+	let rem: number | null = 128 * 1024 - 2;
+	for (const raw of res.hits) {
+		const it = raw as Record<string, unknown> | null;
+		if (!it || typeof it.path !== "string") continue;
+		const path = it.path.replaceAll("\\", "/");
+		const updatedAt = await stat(resolve(root, path)).then(
+			(s) => Math.floor(s.mtimeMs),
+			() => 0,
+		);
+		const content = typeof it.text === "string" ? it.text.slice(0, 1024) : "";
+		rem = pushHit(
+			hits,
+			{ path, title: titleOf(it.title, path).slice(0, 200), content, updatedAt, tags: [] },
+			rem,
+		);
+		if (rem === null) break;
+	}
+	return hits;
+}
+
+export async function searchVault(ctx: NshHostContext, root: string, query: string) {
+	const delegated = await delegatedSearch(ctx, root, query);
+	if (delegated) return delegated;
+	const hits: KnowledgeDocument[] = [];
+	let rem: number | null = 128 * 1024 - 2;
+	for (const file of await collectMarkdownFiles(root)) {
 		const content = await readBounded(file);
-		const index = content.toLowerCase().indexOf(query);
+		const idx = content.toLowerCase().indexOf(query);
 		const path = toPosixRel(root, file);
-		if (index < 0 && !path.toLowerCase().includes(query)) continue;
-		const start = Math.max(0, index - 128);
-		const hit: KnowledgeDocument = {
+		if (idx < 0 && !path.toLowerCase().includes(query)) continue;
+		const start = Math.max(0, idx - 128);
+		const tags = parseTags(content)
+			.slice(0, 16)
+			.map((t) => t.slice(0, 64));
+		const hit = {
 			path,
 			title: parseTitle(file, content).slice(0, 200),
 			content: content.slice(start, start + 1024),
 			updatedAt: Math.floor((await stat(file)).mtimeMs),
-			tags: parseTags(content)
-				.slice(0, 16)
-				.map((tag) => tag.slice(0, 64)),
+			tags,
 		};
-		remaining -= Buffer.byteLength(JSON.stringify(hit)) + Number(hits.length > 0);
-		if (remaining < 0) break;
-		hits.push(hit);
-		if (hits.length === 100) break;
+		rem = pushHit(hits, hit, rem);
+		if (rem === null) break;
 	}
 	return hits;
+}
+
+export function isTimestampMismatch(expected: unknown, actualMs: number): boolean {
+	if (expected === undefined || expected === null) return false;
+	if (typeof expected === "number") return !Number.isFinite(expected) || Math.floor(expected) !== actualMs;
+	if (typeof expected !== "string") return true;
+	const t = expected.trim();
+	if (!t) return true;
+	if (/^\d+(?:\.\d+)?$/.test(t)) return Math.floor(Number(t)) !== actualMs;
+	const parsed = Date.parse(t);
+	return Number.isFinite(parsed) ? Math.floor(parsed) !== actualMs : new Date(actualMs).toISOString() !== t;
+}
+
+const pickStr = (a: unknown, b: unknown) =>
+	typeof a === "string" ? a : typeof b === "string" ? b : undefined;
+
+export function parseTidyPlanSummary(plan: unknown) {
+	if (!plan || typeof plan !== "object") throw new Error("Invalid knowledge tidy plan");
+	const r = plan as Record<string, unknown>;
+	const counts =
+		r.counts && typeof r.counts === "object"
+			? Object.values(r.counts).filter((n): n is number => typeof n === "number")
+			: null;
+	const issuesFound = counts
+		? counts.reduce((a, b) => a + b, 0)
+		: typeof r.files === "number"
+			? r.files + (typeof r.moves === "number" ? r.moves : 0)
+			: undefined;
+	if (issuesFound === undefined) throw new Error("Invalid knowledge tidy plan");
+	const planId = pickStr(r.id, r.planId);
+	const revision = typeof r.revision === "number" ? r.revision : undefined;
+	return { issuesFound, ...(planId ? { planId } : {}), ...(revision !== undefined ? { revision } : {}) };
+}
+
+export function parseTidyApplyResult(applied: unknown) {
+	if (!applied || typeof applied !== "object") return { fixedCount: 0 };
+	const r = applied as Record<string, unknown>;
+	const fixedCount = Array.isArray(r.items)
+		? r.items.filter((x) =>
+				["applied", "written"].includes(String((x as { status?: unknown } | null)?.status)),
+			).length
+		: ([r.fixedCount, r.appliedCount, r.applied].find((n): n is number => typeof n === "number") ?? 0);
+	const batchId = pickStr(r.batchId, r.id);
+	return { fixedCount, ...(batchId ? { batchId } : {}) };
 }
 
 export function assertNoSymlinkInVaultPath(vaultRoot: string, rawTarget: string): void {
@@ -306,26 +347,24 @@ export function assertNoSymlinkInVaultPath(vaultRoot: string, rawTarget: string)
 	let matched = false;
 	for (;;) {
 		const info = lstatSync(cur, { throwIfNoEntry: false });
-		if (info && !info.isSymbolicLink()) {
-			try {
-				if (realpathSync(cur) === vaultRoot) {
-					matched = true;
-					break;
-				}
-			} catch {
-				// Ancestor disappeared or is unreadable; continue walking up.
+		try {
+			if (info && !info.isSymbolicLink() && realpathSync(cur) === vaultRoot) {
+				matched = true;
+				break;
 			}
+		} catch {
+			// Ignore transient/unreadable ancestor while walking up to vaultRoot.
 		}
 		const parent = dirname(cur);
 		if (parent === cur) break;
 		segments.unshift(basename(cur));
 		cur = parent;
 	}
-	if (!matched) throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+	if (!matched) badPath("Symlink notes are not supported");
 	for (const seg of segments) {
 		cur = join(cur, seg);
 		if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink())
-			throw new NshHostError("INVALID_PATH", "Symlink notes are not supported");
+			badPath("Symlink notes are not supported");
 	}
 }
 
@@ -338,47 +377,24 @@ export async function assertRegularNote(
 	assertNoSymlinkInVaultPath(vaultRoot, isAbsolute(rawPath) ? resolve(rawPath) : resolve(vaultRoot, rawPath));
 	const info = await lstat(absPath).catch(() => null);
 	if (!info) throw new NshHostError("NOT_FOUND", `Knowledge note not found: ${relPath}`);
-	if (info.isSymbolicLink() || !info.isFile())
-		throw new NshHostError("INVALID_PATH", "Only regular Markdown notes are supported");
+	if (info.isSymbolicLink() || !info.isFile()) badPath("Only regular Markdown notes are supported");
 }
 
 export async function resolveRenameTarget(source: { vaultRoot: string; absPath: string }, newInput: string) {
-	if (!newInput.endsWith(".md")) throw new NshHostError("INVALID_PATH", "Expected Markdown note");
-	const rawNewTarget = isAbsolute(newInput) ? resolve(newInput) : resolve(source.vaultRoot, newInput);
-	const realParent = await assertPathWithinRoots(dirname(rawNewTarget), [source.vaultRoot]);
-	assertNoSymlinkInVaultPath(source.vaultRoot, rawNewTarget);
-	const finalTarget = join(realParent, basename(rawNewTarget));
+	if (!newInput.endsWith(".md")) badPath("Expected Markdown note");
+	const rawNew = isAbsolute(newInput) ? resolve(newInput) : resolve(source.vaultRoot, newInput);
+	const realParent = await assertPathWithinRoots(dirname(rawNew), [source.vaultRoot]);
+	assertNoSymlinkInVaultPath(source.vaultRoot, rawNew);
+	const finalTarget = join(realParent, basename(rawNew));
 	if (!(await assertPathWithinRoots(finalTarget, [source.vaultRoot])).endsWith(".md"))
-		throw new NshHostError("INVALID_PATH", "Expected Markdown target");
-	const sourceInfo = lstatSync(source.absPath);
+		badPath("Expected Markdown target");
+	const src = lstatSync(source.absPath);
 	const existing = lstatSync(finalTarget, { throwIfNoEntry: false });
-	if (existing?.isSymbolicLink()) throw new NshHostError("INVALID_PATH", "Symlink target is not supported");
-	if (existing && (existing.dev !== sourceInfo.dev || existing.ino !== sourceInfo.ino))
+	if (existing?.isSymbolicLink()) badPath("Symlink target is not supported");
+	if (existing && (existing.dev !== src.dev || existing.ino !== src.ino))
 		throw new NshHostError(
 			"CONFLICT",
 			`Target note already exists: ${toPosixRel(source.vaultRoot, finalTarget)}`,
 		);
 	return { realParent, finalTarget };
-}
-
-export function assertNotProtectedVaultRoot(root: string): void {
-	if (isProtectedRoot(root)) throw new NshHostError("INVALID_PATH", "Protected vault root");
-}
-
-export async function validatePersistedVaultRoot(ctx: NshHostContext, rawPath: unknown): Promise<string> {
-	if (typeof rawPath !== "string" || !rawPath.trim() || rawPath.includes("\0") || !isAbsolute(rawPath))
-		throw new NshHostError("INVALID_PATH", "Vault path must be an absolute path");
-	const info = lstatSync(rawPath, { throwIfNoEntry: false });
-	if (!info || info.isSymbolicLink() || !info.isDirectory())
-		throw new NshHostError("INVALID_PATH", "Vault path is not a regular directory");
-	let canonical: string;
-	try {
-		canonical = realpathSync(rawPath);
-	} catch {
-		throw new NshHostError("INVALID_PATH", "Vault path unavailable");
-	}
-	if (canonical !== rawPath) throw new NshHostError("INVALID_PATH", "Vault path changed");
-	assertNotProtectedVaultRoot(canonical);
-	await publicPath(ctx, canonical, true);
-	return canonical;
 }

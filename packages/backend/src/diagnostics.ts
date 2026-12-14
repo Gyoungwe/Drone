@@ -1,4 +1,5 @@
 import { type DiagnosticsSnapshot, diagnosticText } from "@drone/shared";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import type { StorageRegistry } from "./storage/registry";
 
 export type { DiagnosticsSnapshot } from "@drone/shared";
@@ -19,10 +20,6 @@ export interface DiagnosticsOptions {
 	logTail?: readonly string[];
 }
 
-const SECRET_KEY_PATTERN =
-	/(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*(?:Bearer\s+)?[^\s,;]+/gi;
-const SECRET_PEM_PATTERN = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g;
-const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
 const SENSITIVE_PATH_PATTERN =
 	/\b(path|filePath|cwd|directory|dir|root)\s*[:=]\s*["']?(?:~\/|\/|[A-Za-z]:[\\/])[^"'\s,;]*/gi;
 const SENSITIVE_FIELD_PATTERN =
@@ -33,11 +30,13 @@ const MAX_DIAGNOSTIC_ITEMS = 64;
 const MAX_DIAGNOSTIC_STRING = 2048;
 
 export function redactDiagnosticText(value: string): string {
-	return diagnosticText(value, 8192)
-		.replaceAll(SECRET_KEY_PATTERN, (_match, key: string) => `${key}=[REDACTED]`)
-		.replaceAll(BEARER_PATTERN, "Bearer [REDACTED]")
-		.replaceAll(SENSITIVE_PATH_PATTERN, (_match, key: string) => `${key}=<redacted-path>`)
-		.replaceAll(SECRET_PEM_PATTERN, "[REDACTED PEM]");
+	const scrubbed = redactSecrets(
+		diagnosticText(value, 8192),
+		undefined,
+		(kind) => (kind === "privateKey" ? "[REDACTED PEM]" : REDACTED),
+		{ highEntropy: false },
+	);
+	return scrubbed.replaceAll(SENSITIVE_PATH_PATTERN, (_match, key: string) => `${key}=<redacted-path>`);
 }
 
 /** Keep paths useful for diagnostics without leaking a user's home directory. */

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { type BotDraft, type BotMemoryAccess, DEFAULT_BOT_MEMORY_ACCESS } from "@drone/shared";
 import { atomicWriteFile } from "../atomic-write";
+import { parseFrontmatter } from "../session-engine/sdk";
 
 /**
  * 写定义文件（只由用户经 Bot 页的保存 / 复制到达）。YAML 头每个值都写成 JSON（YAML 1.2 的子集），
@@ -45,8 +46,9 @@ export function serializeDefinition(fields: DefinitionFileFields): string {
 	return ["---", ...header, "---", "", fields.prompt.trim(), ""].join("\n");
 }
 
-/** 同目录临时文件 + rename 原子写，写后回读核对内容。 */
+/** 同目录临时文件 + rename 原子写，写前经 Pi 1.9 `parseFrontmatter` 校验并写后回读核对内容。 */
 export async function writeDefinitionFile(path: string, content: string): Promise<void> {
+	parseFrontmatter(content);
 	await atomicWriteFile(path, content);
 	if ((await readFile(path, "utf8")) !== content)
 		throw new Error(`Bot definition readback mismatch: ${path}`);

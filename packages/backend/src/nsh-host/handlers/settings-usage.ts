@@ -1,6 +1,15 @@
-import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
+import {
+	isUsageCategory,
+	normalizeUsageBucket,
+	normalizeUsageCap,
+	parseUsageStatsSnapshot,
+	sanitizeUsageKey,
+	USAGE_STATS_MAX_ENTRIES,
+	USAGE_STATS_VERSION,
+} from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "../../atomic-write";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import type * as T from "../types";
@@ -12,7 +21,6 @@ import {
 	incrementDailyBucket,
 	normalizeDaily,
 	resetDailyCategory,
-	USAGE_CATEGORIES,
 	type UsageCounter,
 	type UsageStatsSnapshot,
 } from "./settings-usage-heatmap";
@@ -29,15 +37,10 @@ export {
 	type UsageDailyBucket,
 	type UsageStatsSnapshot,
 } from "./settings-usage-heatmap";
+export { isUsageCategory, sanitizeUsageKey, USAGE_STATS_MAX_ENTRIES, USAGE_STATS_VERSION };
 
-export const USAGE_STATS_VERSION = 1 as const;
-export const USAGE_STATS_MAX_ENTRIES = 500;
 export type RecordUsageOptions = { filePath: string; now?: Date; maxEntries?: number };
 
-const SAFE_KEY_RE = /^[a-zA-Z0-9._:@-]{1,80}$/;
-const SCOPED_PKG_KEY_RE = /^@[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+$/;
-const VALID_CATEGORIES = new Set<T.UsageCategory>(USAGE_CATEGORIES);
-const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype", "."]);
 const LOCK_STALE_MS = 5_000;
 const LOCK_ATTEMPTS = 80;
 const NOFOLLOW_FLAG = fs.constants.O_NOFOLLOW ?? 0;
@@ -45,18 +48,7 @@ const NONBLOCK_FLAG = fs.constants.O_NONBLOCK ?? 0;
 const READ_SAFE_FLAGS = fs.constants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG;
 const EXCL_WRITE = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | NOFOLLOW_FLAG;
 
-const normalizeCap = (v?: number) =>
-	typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : USAGE_STATS_MAX_ENTRIES;
 export const usageStatsPath = (agentDir: string): string => join(agentDir, "drone", "usage-stats.json");
-export const isUsageCategory = (raw: unknown): raw is T.UsageCategory =>
-	typeof raw === "string" && VALID_CATEGORIES.has(raw as T.UsageCategory);
-
-export function sanitizeUsageKey(raw: unknown): string | undefined {
-	if (typeof raw !== "string") return undefined;
-	const s = raw.trim();
-	if (s.length === 0 || s.length > 80 || s.includes("..") || RESERVED_KEYS.has(s)) return undefined;
-	return SAFE_KEY_RE.test(s) || SCOPED_PKG_KEY_RE.test(s) ? s : undefined;
-}
 
 function safeLstat(targetPath: string): fs.Stats | undefined {
 	try {
@@ -97,24 +89,6 @@ function assertSafeTargetPath(filePath: string): void {
 	assertNoSymlink(resolved, "file");
 }
 
-function normalizeBucket(raw: unknown, maxEntries: number): Record<string, UsageCounter> {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-	const cap = normalizeCap(maxEntries);
-	const entries: Array<[string, UsageCounter]> = [];
-	for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
-		const safeKey = sanitizeUsageKey(key);
-		if (!safeKey || !val || typeof val !== "object" || Array.isArray(val)) continue;
-		const { count: c, lastUsedAt: t } = val as Record<string, unknown>;
-		const count = typeof c === "number" && Number.isFinite(c) ? Math.floor(c) : 0;
-		if (count > 0 && typeof t === "string" && t.length > 0) entries.push([safeKey, { count, lastUsedAt: t }]);
-	}
-	if (entries.length > cap) {
-		entries.sort((a, b) => b[1].lastUsedAt.localeCompare(a[1].lastUsedAt) || b[1].count - a[1].count);
-		entries.length = cap;
-	}
-	return Object.fromEntries(entries);
-}
-
 export function readUsageStats(
 	filePath: string,
 	maxEntries = USAGE_STATS_MAX_ENTRIES,
@@ -137,24 +111,7 @@ export function readUsageStats(
 	} finally {
 		fs.closeSync(fd);
 	}
-	try {
-		const parsed = JSON.parse(raw) as unknown;
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return emptyUsageSnapshot();
-		const rec = parsed as Record<string, unknown>;
-		const cap = normalizeCap(maxEntries);
-		return {
-			version: 1,
-			skills: normalizeBucket(rec.skills, cap),
-			mcp: normalizeBucket(rec.mcp, cap),
-			connectors: normalizeBucket(rec.connectors, cap),
-			plugins: normalizeBucket(rec.plugins, cap),
-			tools: normalizeBucket(rec.tools, cap),
-			ui: normalizeBucket(rec.ui, cap),
-			daily: normalizeDaily(rec.daily, now),
-		};
-	} catch {
-		return emptyUsageSnapshot();
-	}
+	return parseUsageStatsSnapshot(raw, (rawDaily) => normalizeDaily(rawDaily, now), maxEntries);
 }
 
 function withFileLock<T>(lockPath: string, fn: () => T): T {
@@ -185,26 +142,6 @@ function withFileLock<T>(lockPath: string, fn: () => T): T {
 	throw new Error(`Timed out acquiring usage-stats lock: ${lockPath}`);
 }
 
-function writeSnapshotAtomically(filePath: string, snapshot: UsageStatsSnapshot): void {
-	const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-	let createdTmp = false;
-	try {
-		const fd = fs.openSync(tmpPath, EXCL_WRITE, 0o600);
-		createdTmp = true;
-		try {
-			fs.writeFileSync(fd, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
-			if (process.platform !== "win32") fs.fchmodSync(fd, 0o600);
-		} finally {
-			fs.closeSync(fd);
-		}
-		assertSafeTargetPath(filePath);
-		fs.renameSync(tmpPath, filePath);
-		createdTmp = false;
-	} finally {
-		if (createdTmp) tryUnlink(tmpPath);
-	}
-}
-
 function mutateUsageStats(
 	filePath: string,
 	maxEntries: number,
@@ -218,7 +155,11 @@ function mutateUsageStats(
 		assertSafeTargetPath(filePath);
 		const snapshot = readUsageStats(filePath, maxEntries, now);
 		mutator(snapshot);
-		writeSnapshotAtomically(filePath, snapshot);
+		atomicWriteFileSync(filePath, `${JSON.stringify(snapshot, null, 2)}\n`, {
+			mode: 0o600,
+			mkdir: false,
+			beforeCommit: () => assertSafeTargetPath(filePath),
+		});
 		return snapshot;
 	});
 }
@@ -231,7 +172,7 @@ export function recordUsageStat(
 	if (!isUsageCategory(category)) throw new NshHostError("INVALID_ARGS", "Invalid usage category");
 	const safeKey = sanitizeUsageKey(name);
 	if (!safeKey) throw new NshHostError("INVALID_ARGS", "Invalid usage key");
-	const cap = normalizeCap(options.maxEntries);
+	const cap = normalizeUsageCap(options.maxEntries);
 	const now = options.now ?? new Date();
 	return mutateUsageStats(options.filePath, cap, now, (snapshot) => {
 		const bucket = snapshot[category];
@@ -240,7 +181,7 @@ export function recordUsageStat(
 			count: (prev?.count ?? 0) + 1,
 			lastUsedAt: now.toISOString(),
 		};
-		snapshot[category] = normalizeBucket(bucket, cap);
+		snapshot[category] = normalizeUsageBucket(bucket, cap);
 		snapshot.daily = incrementDailyBucket(snapshot.daily, category, now);
 	});
 }

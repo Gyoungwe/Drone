@@ -14,6 +14,8 @@ import { privatePdfStage, windowsPowerShell } from "./private-dir";
 import type { HostCallInvoker } from "./types";
 
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+/** Skip spawning macOS `sips` when the Rust-rendered PNG already fits comfortably within the page byte budget. */
+const PNG_FAST_PATH_BYTES = Math.floor(PDF_RENDER_MAX_PAGE_BYTES / 2);
 
 function positive(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -129,9 +131,10 @@ async function readPage(
 		png.readUInt32BE(20) !== height
 	)
 		throw new Error("Invalid staged PNG");
-	const mimeType: RenderedPdfPageImage["mimeType"] = params.format === "jpeg" ? "image/jpeg" : "image/png";
-	const data =
-		params.format === "jpeg" ? await toJpeg(png, params.quality, dir, page, params.timeoutMs) : png;
+	const needsJpegConversion =
+		params.format === "jpeg" && (process.platform === "win32" || png.length > PNG_FAST_PATH_BYTES);
+	const mimeType: RenderedPdfPageImage["mimeType"] = needsJpegConversion ? "image/jpeg" : "image/png";
+	const data = needsJpegConversion ? await toJpeg(png, params.quality, dir, page, params.timeoutMs) : png;
 	return {
 		bytes,
 		image: { page, width, height, mimeType, bytes: data.length, data: data.toString("base64") },

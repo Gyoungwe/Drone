@@ -1,4 +1,4 @@
-import type { SkillCatalogEntry } from "./types";
+import type { SkillCatalogEntry } from "./host-types.ts";
 
 export type SkillCatalogSourceId =
 	| "k-dense-scientific"

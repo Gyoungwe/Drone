@@ -1,6 +1,9 @@
 import { join } from "node:path";
+import { readBundledExtensions } from "../../extensions/bundled";
 import { HostCredentialVault, normalizeWebdavOrigin } from "../../extensions/credential-vault";
+import { openExtensionReadHost } from "../../session-engine/extension-read-host";
 import { localFileKeyProtector } from "../../storage/host-signing-key";
+import { disabledExtensions } from "../extension-state";
 import { preferences } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { isBlockedWebdavHost, sanitizeSecretText } from "./settings-guards";
@@ -34,6 +37,10 @@ export interface WebdavSyncResult {
 	syncedAt?: string;
 	message: string;
 	detail: string;
+}
+
+export interface WebdavHandlerOptions {
+	readonly openHost?: typeof openExtensionReadHost;
 }
 
 /** Validate a full WebDAV endpoint (preserving path) while deriving its vault origin key. */
@@ -79,7 +86,44 @@ function resolveVault(ctx: NshHostContext): HostCredentialVault {
 	);
 }
 
-async function probeWebdav(
+/** Delegates WebDAV probe to pi-knowledge's `knowledge_cloud_sync` tool when available and configured. */
+async function probeViaPiKnowledge(
+	ctx: NshHostContext,
+	password: string,
+	openHost: typeof openExtensionReadHost,
+): Promise<WebdavTestResult | null> {
+	if ((await disabledExtensions(ctx).read()).includes("pi-knowledge")) return null;
+	const pkg = readBundledExtensions(ctx.extensionRoots ?? []).find((p) => p.key === "pi-knowledge");
+	if (!pkg?.entries.length) return null;
+	const start = Date.now();
+	let host: Awaited<ReturnType<typeof openExtensionReadHost>> | undefined;
+	try {
+		host = await openHost({ agentDir: ctx.agentDir, cwd: ctx.agentDir, extensionPaths: pkg.entries });
+		const raw = (await host.callTool("knowledge_cloud_sync", { action: "probe" }, ctx.defaultCwd)) as Record<
+			string,
+			unknown
+		> | null;
+		const latencyMs = Date.now() - start;
+		if (!raw || typeof raw !== "object") return null;
+		if (raw.status === "ok") return { ok: true, latencyMs, status: 207, message: "OK" };
+		if (raw.status === "failed") {
+			const reason = typeof raw.reason === "string" ? raw.reason : "";
+			if (reason === "not_configured") return null;
+			return {
+				ok: false,
+				latencyMs,
+				message: sanitizeSecretText(reason, "WebDAV connection failed", [password]),
+			};
+		}
+		return null;
+	} catch {
+		return null;
+	} finally {
+		await host?.dispose().catch(() => undefined);
+	}
+}
+
+async function probeWebdavFallback(
 	fetchImpl: typeof fetch,
 	url: string,
 	username: string,
@@ -164,9 +208,18 @@ async function saveCredentials(
 export function webdavHandlers(
 	ctx: NshHostContext,
 	fetchImpl: typeof fetch = globalThis.fetch,
+	options: WebdavHandlerOptions = {},
 ): Record<string, RpcHandler> {
 	const state = preferences(ctx);
 	const vault = resolveVault(ctx);
+	const openHost = options.openHost ?? openExtensionReadHost;
+	const runProbe = async (url: string, username: string, password: string): Promise<WebdavTestResult> => {
+		if (fetchImpl === globalThis.fetch || options.openHost) {
+			const delegated = await probeViaPiKnowledge(ctx, password, openHost);
+			if (delegated) return delegated;
+		}
+		return probeWebdavFallback(fetchImpl, url, username, password);
+	};
 
 	return {
 		"settings.saveWebdavCredentials": (rawInput) => saveCredentials(state, vault, rawInput),
@@ -177,7 +230,7 @@ export function webdavHandlers(
 			if (!origin) return { ok: false, latencyMs: 0, message: "WebDAV endpoint is invalid" };
 			const cred = await vault.webdav(origin).catch(() => null);
 			if (!cred) return { ok: false, latencyMs: 0, message: "WebDAV credentials are not configured" };
-			return probeWebdav(fetchImpl, url, cred.username, cred.password);
+			return runProbe(url, cred.username, cred.password);
 		},
 		"settings.syncWebdavNow": async (): Promise<WebdavSyncResult> => {
 			const prefs = await state.read();
@@ -196,15 +249,10 @@ export function webdavHandlers(
 				const msg = "WebDAV credentials are missing";
 				return { ok: false, message: msg, detail: msg };
 			}
-			const check = await probeWebdav(fetchImpl, url, cred.username, cred.password);
+			const check = await runProbe(url, cred.username, cred.password);
 			if (!check.ok) return { ok: false, message: check.message, detail: check.message };
 			const detail = `Connected to ${url} (${check.latencyMs}ms)`;
-			return {
-				ok: true,
-				syncedAt: new Date().toISOString(),
-				message: detail,
-				detail,
-			};
+			return { ok: true, syncedAt: new Date().toISOString(), message: detail, detail };
 		},
 	};
 }

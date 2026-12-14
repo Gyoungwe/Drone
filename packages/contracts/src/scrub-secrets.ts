@@ -13,26 +13,29 @@ const QUOTED_OR_WORD = `("[^"]*"?|'[^']*'?|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
 	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
 const SECRET_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const PRIVATE_KEY_RE =
 	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
+const PRIVATE_KEY_TAIL_RE =
+	/(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/g;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET =
-	"api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd";
+	"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd|cookie|authorization";
 const CONFIG_SECRET = "[^\\s=]{0,128}(?:secret|token|password|passwd|_auth|key)[^\\s=]{0,128}";
 const TOKENS = [
-	"sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
-	"xox[abposr]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}",
-	"eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*",
+	"(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}",
+	"xox[abposr]-[A-Za-z0-9-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{10,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{36}",
+	"ya29\\.[A-Za-z0-9._-]+|1\\/\\/[A-Za-z0-9._-]{10,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*",
 ].join("|");
 
 /** In order. A capture group 1 (flag or header name) is kept and only the rest of the match redacted. */
 const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	["privateKey", PRIVATE_KEY_RE],
-	["authHeader", /\b((?:[Bb]earer|[Bb]asic)\s+)[A-Za-z0-9._~+/=:-]{6,}/g],
+	["privateKey", PRIVATE_KEY_TAIL_RE],
+	["authHeader", /\b((?:bearer|basic)\s+)[^\s,;"']+/gi],
 	[
 		"authHeader",
 		/\b(Authorization\s*:\s*(?!(?:Bearer|Basic)\s)(?:[A-Za-z][A-Za-z0-9-]{0,19}\s+)?)[^\s"']+/gi,
@@ -116,20 +119,26 @@ export function scrubText(text: string, limit: number): string {
 	return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
 }
 
-/** Recall-safe redaction: strips URL credentials/query/hash first, then delegates secret scrubbing to `redactSecrets`. */
-export function redactRecallText(text: string): string {
-	const urlsStripped = text.replaceAll(/https?:\/\/[^\s<>()"']+/giu, (url) => {
+/** Strip credentials, query string, and hash from HTTP(S) URLs while keeping origin and path. */
+export function stripUrlCredentialsAndQuery(text: string, invalidFallback = "[URL omitted]"): string {
+	return text.replaceAll(/https?:\/\/[^\s<>()"'`]+/giu, (raw) => {
 		try {
-			const parsed = new URL(url);
+			const parsed = new URL(raw);
+			if (!parsed.username && !parsed.password && !parsed.search && !parsed.hash) return raw;
 			parsed.username = "";
 			parsed.password = "";
 			parsed.search = "";
 			parsed.hash = "";
 			return parsed.toString();
 		} catch {
-			return "[redacted URL]";
+			return invalidFallback;
 		}
 	});
+}
+
+/** Recall-safe redaction: strips URL credentials/query/hash first, then delegates secret scrubbing to `redactSecrets`. */
+export function redactRecallText(text: string): string {
+	const urlsStripped = stripUrlCredentialsAndQuery(text, "[redacted URL]");
 	// Redact PEM blocks first so embedded token substrings cannot interfere, then known tokens & single-dash flags.
 	const preTagged = urlsStripped
 		.replaceAll(PRIVATE_KEY_RE, "__DRONE_RECALL_KEY__")

@@ -1,3 +1,5 @@
+import { redactSecrets } from "@gyoungwe/drone-contracts/scrub-secrets";
+
 export interface SubagentActivityEvent {
 	seq: number;
 	kind: "tool" | "message";
@@ -21,17 +23,7 @@ export function nonEmpty(value: unknown): string | undefined {
 }
 
 export function redactText(value: string): string {
-	return value
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/giu, "Bearer [redacted]")
-		.replaceAll(
-			/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AIza[A-Za-z0-9_-]{12,})/giu,
-			"[redacted]",
-		)
-		.replaceAll(
-			/(token|secret|pass(?:word|wd)|api[_-]?key|auth(?:orization)?|cookie|credential|private[_-]?key)\s*[:=]\s*\S+/giu,
-			"$1=[redacted]",
-		)
-		.replaceAll(/https?:\/\/[^/\s:@]+:[^@/\s]+@/giu, "https://[redacted]@");
+	return redactSecrets(value, undefined, "[redacted]", { highEntropy: false });
 }
 
 export function boundedText(value: unknown, maxLength: number): string | undefined {

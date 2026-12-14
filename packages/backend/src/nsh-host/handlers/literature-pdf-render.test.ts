@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -52,9 +52,8 @@ async function makeFixture(callHost?: NshHostContext["callHost"]) {
 	return { ctx, record, sourcePath };
 }
 
-function mockPdfDoc(options: {
+function mockPdfTextDoc(options: {
 	numPages?: number;
-	onRender?: (scale: number, quality: number) => string;
 	textItems?: Array<{ str: string; transform: number[]; width: number }>;
 }) {
 	const numPages = options.numPages ?? 2;
@@ -69,28 +68,11 @@ function mockPdfDoc(options: {
 		getTextContent: async () => ({
 			items: options.textItems ?? [{ str: "Selected text", transform: [12, 0, 0, 12, 50, 100], width: 80 }],
 		}),
-		render: ({ viewport }: { viewport: { width: number } }) => ({
-			promise: Promise.resolve().then(() => {
-				if (options.onRender) {
-					(page as { _lastScale?: number })._lastScale = viewport.width / 1000;
-				}
-			}),
-		}),
 		cleanup,
 	};
 	const doc = {
 		numPages,
 		getPage: async () => page,
-		canvasFactory: {
-			create: (width: number) => ({
-				canvas: {
-					toDataURL: (_type: string, quality: number) => {
-						const scale = width / 1000;
-						return options.onRender ? options.onRender(scale, quality) : "data:image/jpeg;base64,AAA";
-					},
-				},
-			}),
-		},
 	};
 	return {
 		pdf: {
@@ -107,93 +89,107 @@ afterEach(() => {
 	clearPreviewPageCache();
 });
 
-it("downgrades quality/resolution adaptively when first tier exceeds 4.8 MB and rejects above 5 MB", async () => {
-	const { ctx, record } = await makeFixture();
-	const attempts: Array<{ scale: number; quality: number }> = [];
-	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () =>
-		mockPdfDoc({
-			onRender: (scale, quality) => {
-				attempts.push({ scale, quality });
-				const size = quality >= 0.85 ? 4_900_000 : 128;
-				return `data:image/jpeg;base64,${"A".repeat(size)}`;
-			},
-		}),
-	);
-
-	const res = await previewPage(ctx, record, 1);
-	expect(attempts).toEqual([
-		{ scale: 2, quality: 0.88 },
-		{ scale: 1.6, quality: 0.78 },
-	]);
-	expect(res.html).toContain("data:image/jpeg;base64,");
-	expect(res.html).toContain("default-src 'none'");
-
-	clearPreviewPageCache();
-	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () =>
-		mockPdfDoc({
-			onRender: () => `data:image/jpeg;base64,${"B".repeat(5_100_000)}`,
-		}),
-	);
-	await expect(previewPage(ctx, record, 1)).rejects.toMatchObject({ code: "INVALID_FILE" });
-});
-
-it("falls back to os.renderPdfPages when pdfjs fails, keeps text overlay, and cleans temp dir", async () => {
+it("renders natively via os.renderPdfPages by default, overlays pdfjs text layer, and cleans 0o700 temp dir", async () => {
 	let capturedOutputDir = "";
+	let capturedMode = 0;
 	const callHost = vi.fn(async (method: string, args: unknown[]) => {
 		expect(method).toBe("os.renderPdfPages");
-		const payload = args[0] as { outputDir: string; pages: number[] };
+		const payload = args[0] as { outputDir: string; pages: number[]; dpi: number; maxEdgePx: number };
+		expect(payload.dpi).toBe(180);
+		expect(payload.maxEdgePx).toBe(1800);
 		capturedOutputDir = payload.outputDir;
+		if (process.platform !== "win32") capturedMode = (await stat(capturedOutputDir)).mode & 0o777;
 		const pngPath = join(capturedOutputDir, `page-${payload.pages[0]}.png`);
 		await writeFile(pngPath, MINIMAL_PNG);
 		return { totalPages: 4, pages: [{ page: payload.pages[0], path: pngPath }] };
 	});
 	const { ctx, record } = await makeFixture(callHost);
-	const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () =>
-		mockPdfDoc({
-			numPages: 4,
-			onRender: () => {
-				throw new Error("Skia canvas crash");
-			},
-		}),
-	);
+	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({ numPages: 4 }));
 
 	const res = await previewPage(ctx, record, 2);
 	expect(callHost).toHaveBeenCalledTimes(1);
-	expect(errorSpy).toHaveBeenCalled();
 	expect(res).toMatchObject({ pages: 4, pageCount: 4, text: "Selected text" });
 	expect(res.html).toContain("data:image/png;base64,");
+	expect(res.html).toContain("default-src 'none'");
 	expect(res.html).toContain("Selected text");
 	expect(capturedOutputDir).not.toBe("");
+	if (process.platform !== "win32") expect(capturedMode).toBe(0o700);
 	expect(existsSync(capturedOutputDir)).toBe(false);
 });
 
-it("throws PDF_PARSE_FAILED when both pdfjs and native fallback fail", async () => {
-	const callHost = vi.fn(async () => {
-		throw new Error("CoreGraphics failed");
+it("downgrades native resolution when first tier exceeds 5 MB and rejects when all tiers exceed limit", async () => {
+	const attempts: Array<{ maxEdgePx: number; dpi: number }> = [];
+	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[]; dpi: number; maxEdgePx: number };
+		attempts.push({ maxEdgePx: payload.maxEdgePx, dpi: payload.dpi });
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		const buf = payload.maxEdgePx >= 1800 ? Buffer.alloc(4_000_000, 0x41) : MINIMAL_PNG;
+		await writeFile(pngPath, buf);
+		return { totalPages: 2, pages: [{ page: payload.pages[0], path: pngPath }] };
 	});
 	const { ctx, record } = await makeFixture(callHost);
+	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({}));
+
+	const res = await previewPage(ctx, record, 1);
+	expect(attempts).toEqual([
+		{ maxEdgePx: 1800, dpi: 180 },
+		{ maxEdgePx: 1200, dpi: 144 },
+	]);
+	expect(res.html).toContain("data:image/png;base64,");
+
+	clearPreviewPageCache();
+	const hugeCallHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[] };
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		await writeFile(pngPath, Buffer.alloc(4_000_000, 0x42));
+		return { totalPages: 2, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx: hugeCtx, record: hugeRecord } = await makeFixture(hugeCallHost);
+	await expect(previewPage(hugeCtx, hugeRecord, 1)).rejects.toMatchObject({ code: "INVALID_FILE" });
+});
+
+it("throws PDF_PARSE_FAILED when native renderer fails or is unavailable, and still renders if pdfjs text fails", async () => {
+	const failingCallHost = vi.fn(async () => {
+		throw new Error("CoreGraphics failed");
+	});
+	const { ctx, record } = await makeFixture(failingCallHost);
 	vi.spyOn(console, "error").mockImplementation(() => undefined);
-	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () =>
-		mockPdfDoc({
-			onRender: () => {
-				throw new Error("pdfjs render failed");
-			},
-		}),
-	);
+	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({}));
 
 	await expect(previewPage(ctx, record, 1)).rejects.toMatchObject({ code: "PDF_PARSE_FAILED" });
-	expect(callHost).toHaveBeenCalledTimes(1);
+	expect(failingCallHost).toHaveBeenCalledTimes(1);
+
+	const { ctx: noHostCtx, record: noHostRecord } = await makeFixture(undefined);
+	await expect(previewPage(noHostCtx, noHostRecord, 1)).rejects.toMatchObject({ code: "PDF_PARSE_FAILED" });
+
+	const okCallHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[] };
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		await writeFile(pngPath, MINIMAL_PNG);
+		return { totalPages: 3, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx: okCtx, record: okRecord } = await makeFixture(okCallHost);
+	vi.spyOn(pdfModule, "openPdfDocument").mockRejectedValueOnce(new Error("Corrupt text stream"));
+	const res = await previewPage(okCtx, okRecord, 1);
+	expect(res).toMatchObject({ pages: 3, pageCount: 3, text: "" });
+	expect(res.html).toContain("data:image/png;base64,");
 });
 
 it("serves repeated page requests from LRU cache while still rejecting tampered source PDFs", async () => {
-	const { ctx, record, sourcePath } = await makeFixture();
-	const openSpy = vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfDoc({}));
+	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[] };
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		await writeFile(pngPath, MINIMAL_PNG);
+		return { totalPages: 2, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx, record, sourcePath } = await makeFixture(callHost);
+	const openSpy = vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({}));
 
 	const first = await previewPage(ctx, record, 1);
 	const second = await previewPage(ctx, record, 1);
 	expect(second).toEqual(first);
 	expect(openSpy).toHaveBeenCalledTimes(1);
+	expect(callHost).toHaveBeenCalledTimes(1);
 
 	await writeFile(sourcePath, Buffer.concat([MINIMAL_PDF, Buffer.from("%tampered\n")]));
 	await expect(previewPage(ctx, record, 1)).rejects.toMatchObject({ code: "INVALID_PATH" });

@@ -1,0 +1,228 @@
+import type { TodoItem } from "./shared-types.ts";
+
+export type InsectId = "bee" | "ant" | "beetle" | "butterfly" | "mantis" | (string & {});
+
+export type ConnectionState = "connecting" | "connected" | "reconnecting" | "revoked" | "disconnected";
+export type MobileAccessMode = "readonly" | "collaborate";
+export type PermissionDecision = "deny" | "once" | "session" | "always";
+
+export interface SessionSummary {
+	thinkingLevel?: string;
+	id: string;
+	title: string;
+	cwd: string;
+	botId: InsectId;
+	updatedAt: number;
+	messageCount: number;
+	running: boolean;
+	archived?: boolean;
+}
+
+export interface ProcessTraceStep {
+	readonly capability?: { kind: string; name: string; source: string; count: number };
+	readonly domains?: readonly string[];
+	readonly id?: string;
+	readonly sourceCount?: number;
+	readonly sources?: readonly { title: string; path?: string; scope?: "project" | "global" }[];
+	readonly kind: "jev" | "thinking" | "tool" | "memory" | "knowledge";
+	readonly label: string;
+	readonly detail?: string;
+	readonly durationMs?: number;
+	readonly status: "running" | "done" | "error";
+}
+
+export interface SubagentHandoffSnapshot {
+	task?: string;
+	verdict?: string;
+	revision?: number;
+	readOnly?: boolean;
+	artifactCount?: number;
+	checkCount?: number;
+	failedChecks?: number;
+	readonly childSessionId: string;
+	readonly botId: InsectId;
+	readonly title: string;
+	readonly status: "running" | "blocked" | "completed" | "failed";
+	readonly summary: string;
+	readonly stepCount: number;
+	readonly durationMs?: number;
+	readonly childMessages: readonly ChatMessage[];
+}
+
+export interface ChatMessage {
+	id: string;
+	role: "user" | "assistant" | "system";
+	content: string;
+	createdAt: number;
+	botId?: InsectId;
+	tokens?: number;
+	durationMs?: number;
+	costUsd?: number;
+	processSteps?: readonly ProcessTraceStep[];
+	subagentHandoff?: SubagentHandoffSnapshot;
+	stage?: {
+		phase: "running" | "done" | "error";
+		label: string;
+	};
+}
+
+export interface ContextBreakdownItem {
+	readonly id: string;
+	readonly label: string;
+	readonly tokens: number;
+	readonly kind?: string;
+}
+
+export interface ContextBreakdownSegment {
+	readonly key: "system" | "tools" | "skills" | "history" | "files" | "memory";
+	readonly labelZh: string;
+	readonly labelEn: string;
+	readonly tokens: number;
+	readonly ratio: number;
+	readonly itemCount?: number;
+	readonly items?: readonly ContextBreakdownItem[];
+}
+
+export interface ContextUsageSnapshot {
+	usedTokens: number;
+	maxTokens: number;
+	ratio: number;
+	readonly breakdown?: readonly ContextBreakdownSegment[];
+}
+
+export interface AskQuestionItem {
+	id: string;
+	prompt: string;
+	options: readonly string[];
+	multiSelect?: boolean;
+}
+
+export interface AskRequest {
+	requestId: string;
+	sessionId: string;
+	title: string;
+	questions: readonly AskQuestionItem[];
+}
+
+export interface PermissionRequest {
+	requestId: string;
+	sessionId: string;
+	action: string;
+	subject: string;
+	risk: "low" | "medium" | "high";
+	sessionOnly?: boolean;
+	explicit?: boolean;
+	sessionScope?: "ssh-host-routine";
+	notes?: string;
+}
+
+export interface SessionDetail {
+	meta: SessionSummary;
+	messages: readonly ChatMessage[];
+	context: ContextUsageSnapshot;
+	todos?: TodoItem[];
+	pendingAsk?: AskRequest;
+	pendingAsks?: AskRequest[];
+	pendingPermissions?: PermissionRequest[];
+	pendingPermission?: PermissionRequest;
+}
+
+export interface WorkspaceEntry {
+	path: string;
+	name: string;
+	kind: "file" | "dir";
+	size?: number;
+}
+
+export interface FileDiffPreview {
+	path: string;
+	before: string;
+	after: string;
+	unifiedDiff: string;
+}
+
+export interface KnowledgeNode {
+	id: string;
+	path: string;
+	title: string;
+	kind: "folder" | "note";
+	tags?: readonly string[];
+	children?: readonly KnowledgeNode[];
+}
+
+export interface KnowledgeDocument {
+	path: string;
+	title: string;
+	content: string;
+	updatedAt: number;
+	tags: readonly string[];
+}
+
+export interface KnowledgeVaultInfo {
+	readonly id: string;
+	readonly name: string;
+	readonly path: string;
+	readonly noteCount: number;
+	readonly active: boolean;
+}
+
+export interface KnowledgeTidyReport {
+	readonly checkedFiles: number;
+	readonly issuesFound: number;
+	readonly fixedCount: number;
+	readonly summary: string;
+}
+
+export interface BaseLiteratureRecord {
+	id: string;
+	title: string;
+	authors: string;
+	journal: string;
+	year: number;
+	doi: string;
+	verification: "verified" | "pending" | "conflict";
+	abstractZh: string;
+	abstractEn: string;
+	previewKind: "pdf" | "html";
+	previewPath: string;
+	category?: string;
+}
+
+export interface InstitutionLoginStatus {
+	readonly loggedIn: boolean;
+	readonly institution?: string;
+	readonly accountHint?: string;
+}
+
+export interface ProjectGoal {
+	id: string;
+	title: string;
+	done: boolean;
+}
+
+export interface ProjectRunBatch {
+	readonly id: string;
+	readonly title: string;
+	readonly status: "running" | "done" | "failed";
+	readonly updatedAt: string;
+	readonly summary: string;
+}
+
+export interface SlashCommandInfo {
+	readonly name: string;
+	readonly description: string;
+	readonly source: "builtin" | "extension" | "skill" | "prompt";
+	readonly argumentHint?: string;
+}
+
+export interface ProjectSpace {
+	id: string;
+	name: string;
+	cwd: string;
+	trusted: boolean;
+	sessionCount: number;
+	goals?: readonly ProjectGoal[];
+	background?: string;
+	archived?: boolean;
+	recentBatches?: readonly ProjectRunBatch[];
+}

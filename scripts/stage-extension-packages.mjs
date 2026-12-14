@@ -6,20 +6,19 @@
 // extensions.lock.json names each package's exact Release tag, asset and SHA-256 plus the source commit
 // every tag must point at (a package may pin its own `commit` when it was released later). There is no "newest release" lookup: prereleases are taken by exact tag.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { join, relative, sep } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
+import {
+	readJsonSync as readJson,
+	readNpmPackTarGzFiles,
+	REPO_ROOT as root,
+	sha256Hex as sha256,
+} from "./lib/script-utils.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const EXTENSION_PACKAGES_DIR = join(root, "packages/desktop/extension-packages");
 const ENTRY = /^\.\/dist\/(?:index(?:\.readonly)?|extension)\.mjs$/u;
 const LEGACY = ["plugin.manifest.json", "ui"];
-
-const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /** The SHA-256 a Release's SHA256SUMS lists for one asset; exactly one row must name it. */
 export function sumFor(sums, asset) {
@@ -49,33 +48,7 @@ export function checkEntries(name, extensions) {
 }
 
 /** Regular files of an npm tarball keyed by their path inside the package (`package/` stripped). */
-export function tarballFiles(tgz) {
-	const bytes = gunzipSync(tgz);
-	const files = new Map();
-	let paxPath;
-	for (let at = 0; at + 512 <= bytes.length; ) {
-		const header = bytes.subarray(at, at + 512);
-		if (header.every((byte) => byte === 0)) break;
-		const field = (start, length) =>
-			header
-				.subarray(start, start + length)
-				.toString("utf8")
-				.replace(/\0.*$/su, "");
-		const size = Number.parseInt(field(124, 12).trim() || "0", 8);
-		const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
-		const body = bytes.subarray(at + 512, at + 512 + size);
-		at += 512 + Math.ceil(size / 512) * 512;
-		if (type === "x") {
-			paxPath = /(?:^|\n)\d+ path=([^\n]*)\n/u.exec(body.toString("utf8"))?.[1];
-			continue;
-		}
-		const prefix = field(345, 155);
-		const name = paxPath ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
-		paxPath = undefined;
-		if (type === "0") files.set(name.replace(/^[^/]+\//u, ""), Buffer.from(body));
-	}
-	return files;
-}
+export const tarballFiles = readNpmPackTarGzFiles;
 
 function packageFiles(dir, base = dir, found = []) {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {

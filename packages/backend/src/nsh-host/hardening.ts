@@ -2,22 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { NshHostError } from "./types";
-
-const SECRET_PATTERNS: readonly RegExp[] = [
-	/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
-	/\bBasic\s+[A-Za-z0-9+/=]+/gi,
-	/(?<![A-Za-z0-9])(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g,
-	/(?<![A-Za-z0-9])ya29\.[A-Za-z0-9._-]+/g,
-	/(?<![A-Za-z0-9])1\/\/[A-Za-z0-9._-]{10,}/g,
-	/(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{20,}/g,
-	/(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
-	/(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{10,}/g,
-	/(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]{8,}/g,
-	/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-	/\b(?:[a-z0-9_-]*?(?:api[_-]?key|token|secret|password)|authorization)["']?\s*[:=]\s*["']?[^\s"',;}{]+["']?/gi,
-	/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi,
-];
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 const SAFE_ENTRY_RE = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
@@ -33,12 +19,17 @@ const skipHashes =
 	process.env.NODE_ENV === "development" &&
 	existsSync(new URL(".git", installation));
 
-// Keep these pins in sync with the native pre-spawn manifest in development mode.
-const DEV_ENTRY_SHA256 = "41bfc83713caf208071fe12db9182d859d72719cf10eb843cdb14d49822b0396";
-const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
+// Single-source development integrity pins (env override captured before sanitizeEnv).
+export const DEV_ENTRY_SHA256 = "41bfc83713caf208071fe12db9182d859d72719cf10eb843cdb14d49822b0396";
+export const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
+const envEntrySha = process.env.DRONE_NSH_DEV_ENTRY_SHA256?.trim();
+const envPreloadSha = process.env.DRONE_NSH_DEV_PRELOAD_SHA256?.trim();
+const activeDevEntrySha = envEntrySha && SHA256_RE.test(envEntrySha) ? envEntrySha : DEV_ENTRY_SHA256;
+const activeDevPreloadSha =
+	envPreloadSha && SHA256_RE.test(envPreloadSha) ? envPreloadSha : DEV_PRELOAD_SHA256;
 const devManifest = [
-	[devEntryUrl, DEV_ENTRY_SHA256],
-	[preload, DEV_PRELOAD_SHA256],
+	[devEntryUrl, activeDevEntrySha],
+	[preload, activeDevPreloadSha],
 ] as const;
 
 export type HostRuntimeMode = "packaged" | "development";
@@ -254,7 +245,7 @@ export function assertHostIntegrity(
 			throw new NshHostError("INSECURE_RUNTIME", "Host entry SHA-256 mismatch");
 		}
 	}
-	return { mode: "development", entrySha256: DEV_ENTRY_SHA256, manifest: null };
+	return { mode: "development", entrySha256: activeDevEntrySha, manifest: null };
 }
 
 const allowed = new Set([
@@ -367,11 +358,6 @@ function safeErrorText(error: unknown): string {
 }
 
 export function sanitizeErrorMessage(error: unknown): string {
-	let text = safeErrorText(error);
-	for (const pattern of SECRET_PATTERNS) {
-		text = pattern.source.includes(":\\/\\/")
-			? text.replace(pattern, "$1[REDACTED]@")
-			: text.replace(pattern, "[REDACTED]");
-	}
+	const text = redactSecrets(safeErrorText(error), undefined, REDACTED, { highEntropy: false });
 	return text.length > 2048 ? `${text.slice(0, 2045)}...` : text;
 }

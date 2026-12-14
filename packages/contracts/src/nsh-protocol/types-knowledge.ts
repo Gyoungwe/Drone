@@ -1,4 +1,4 @@
-import type { LiteratureRecord as BaseLiteratureRecord } from "./client-types";
+import type { BaseLiteratureRecord } from "./client-types.ts";
 
 export interface LiteratureSuggestedMetadata {
 	title?: string;

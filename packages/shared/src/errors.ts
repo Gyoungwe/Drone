@@ -1,3 +1,5 @@
+import { redactSecrets, stripUrlCredentialsAndQuery } from "@gyoungwe/drone-contracts/scrub-secrets";
+
 /**
  * 统一错误信封 UiError（跨进程共用）：reducer（live 产卡）、mapping（历史回放产卡）、
  * Composer 内联条、全局 Toast 四个消费面共用同一结构。
@@ -37,27 +39,14 @@ export const DETAIL_MAX_LENGTH = 4096;
 
 /** Provider diagnostics are visible in retry notes and errors; strip credentials before bounding. */
 export function sanitizeProviderError(value: string): string {
+	const scrubbed = redactSecrets(
+		stripUrlCredentialsAndQuery(value.slice(0, 8192), "[URL omitted]"),
+		undefined,
+		"[redacted]",
+		{ highEntropy: false },
+	);
 	return truncateDetail(
-		value
-			.slice(0, 8192)
-			.replaceAll(/https?:\/\/[^\s<>"']+/gi, (raw) => {
-				try {
-					const url = new URL(raw);
-					url.username = "";
-					url.password = "";
-					url.search = "";
-					url.hash = "";
-					return url.toString();
-				} catch {
-					return "[URL omitted]";
-				}
-			})
-			.replaceAll(/bearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
-			.replaceAll(
-				/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|authorization|cookie)["']?\s*[=:]\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi,
-				"$1[redacted]",
-			)
-			.replaceAll(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
+		scrubbed
 			.split("")
 			.map((c) => (c.charCodeAt(0) < 32 ? " " : c))
 			.join(""),

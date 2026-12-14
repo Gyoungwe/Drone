@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stripBom } from "@gyoungwe/drone-contracts";
 
 /**
  * Bounded HTTP(S) download & redirect primitives shared across skill-url, MCP manifest,
@@ -33,6 +34,12 @@ export interface FollowRedirectsOptions {
 	readonly signal: AbortSignal;
 	readonly maxRedirects?: number;
 	readonly method?: string;
+	readonly beforeHop?: (url: URL, hop: number) => Promise<void> | void;
+	readonly resolveHeaders?: (
+		url: URL,
+		hop: number,
+		baseHeaders: Record<string, string>,
+	) => Record<string, string>;
 	readonly validateRedirect?: (location: string, currentUrl: URL) => URL;
 	readonly missingLocationError?: () => Error;
 	readonly tooManyRedirectsError?: () => Error;
@@ -73,10 +80,15 @@ export async function followRedirects(
 	let url = start;
 	for (let hop = 0; ; hop++) {
 		options.signal.throwIfAborted();
+		if (options.beforeHop) await options.beforeHop(url, hop);
+		const hopBaseHeaders = headersForHop(options.headers, url.origin, start.origin);
+		const headers = options.resolveHeaders
+			? options.resolveHeaders(url, hop, hopBaseHeaders)
+			: hopBaseHeaders;
 		const response = await fetcher(url.href, {
 			...(options.method ? { method: options.method } : {}),
 			signal: options.signal,
-			headers: headersForHop(options.headers, url.origin, start.origin),
+			headers,
 			redirect: "manual",
 		});
 		if (!REDIRECT_STATUSES.has(response.status ?? 0)) return { response, url };
@@ -164,7 +176,7 @@ export async function downloadHttps(value: string, options: HttpsDownloadOptions
 
 /** Decode downloaded bytes as strict UTF-8 text (manifests and SKILL.md are text, never binary). */
 export function decodeUtf8Text(bytes: Buffer): string {
-	const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/u, "");
+	const text = stripBom(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 	if (text.includes("\0")) throw new Error("Downloaded file is not text");
 	return text;
 }

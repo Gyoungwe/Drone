@@ -181,6 +181,27 @@ it("does not proceed on ACL readback failure", async () => {
 	await expect(verifyWindowsStage("stage", false, [1], read)).rejects.toThrow("ACL unavailable");
 });
 
+it.runIf(process.platform !== "win32")(
+	"returns native PNG directly without spawning sips when within maxEdgePx and byte budget",
+	async () => {
+		const render = createHostPdfRenderer(() => async (_, args) => {
+			const path = join((args[0] as { outputDir: string }).outputDir, "page-1.png");
+			await writeFile(path, png, { mode: 0o600 });
+			return {
+				totalPages: 1,
+				pages: [{ page: 1, path, mimeType: "image/png", width: 1, height: 1, bytes: png.length }],
+			};
+		});
+		const result = await render({ ...request, pages: [1], format: "jpeg", timeoutMs: 5000 });
+		expect(result.pages[0]).toMatchObject({
+			page: 1,
+			mimeType: "image/png",
+			bytes: png.length,
+			data: png.toString("base64"),
+		});
+	},
+);
+
 it.runIf(process.platform === "win32")(
 	"converts verified PNG bytes to JPEG on Windows",
 	async () => {
