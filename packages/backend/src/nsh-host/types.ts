@@ -1,4 +1,4 @@
-import type { LocalLayaStatusView } from "@drone/shared";
+import type { LocalLayaStatusView, TodoItem } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import type { ProjectSpaceService } from "../project/project-space";
 
@@ -345,7 +345,14 @@ export interface MobileLinkStatus {
 
 export type DroneEvent =
 	| { type: "context_evaporated"; sessionId: string; count: number }
-	| { type: "stream_delta"; sessionId: string; messageId: string; delta: string; done?: boolean }
+	| {
+			type: "stream_delta";
+			sessionId: string;
+			messageId: string;
+			delta: string;
+			done?: boolean;
+			todos?: TodoItem[];
+	  }
 	| {
 			type: "tool_stage";
 			sessionId: string;

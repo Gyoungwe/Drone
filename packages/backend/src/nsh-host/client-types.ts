@@ -1,3 +1,5 @@
+import type { TodoItem } from "@drone/shared";
+
 export type InsectId = "bee" | "ant" | "beetle" | "butterfly" | "mantis" | (string & {});
 
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "revoked" | "disconnected";
@@ -118,6 +120,7 @@ export interface SessionDetail {
 	meta: SessionSummary;
 	messages: readonly ChatMessage[];
 	context: ContextUsageSnapshot;
+	todos?: TodoItem[];
 	pendingAsk?: AskRequest;
 	pendingAsks?: AskRequest[];
 	pendingPermissions?: PermissionRequest[];

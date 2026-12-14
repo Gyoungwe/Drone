@@ -4,7 +4,7 @@ import type {
 	ComputeJob as SharedComputeJob,
 	PermissionRequest as SharedPermissionRequest,
 } from "@drone/shared";
-import { routeHintDisplay } from "@drone/shared";
+import { extractTodos, routeHintDisplay, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import {
 	capabilityStep,
@@ -297,6 +297,10 @@ function subscribeSessionEvents(
 					if (mapped.done) messageIds.delete(sessionId);
 				}
 				if (mapped) emit(mapped);
+				if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
+					const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
+					if (todos !== null) emit({ type: "stream_delta", sessionId, messageId: id, delta: "", todos });
+				}
 			}),
 		);
 	}

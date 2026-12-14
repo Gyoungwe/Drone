@@ -106,6 +106,9 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const { sessions, find, mapper } = await snapshot();
 			const found = find(sessionId);
 			const summarize = await mapper();
+			const todosPromise = Promise.resolve()
+				.then(() => sessions.getTodos?.(sessionId) ?? [])
+				.catch(() => []);
 			const rawMessages =
 				(await sessions.peekSessionMessages?.(sessionId)) ?? (await sessions.getSessionMessages(sessionId));
 			const pendingAsks = sessions
@@ -115,13 +118,17 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
 				.filter((r) => r.sessionId === sessionId)
 				.map(mapPermissionRequest);
-			const context = found.active
-				? await readLiveContextUsage(sessions, sessionId)
-				: buildPersistedHistoryContextUsage(rawMessages);
+			const [context, todos] = await Promise.all([
+				found.active
+					? readLiveContextUsage(sessions, sessionId)
+					: Promise.resolve(buildPersistedHistoryContextUsage(rawMessages)),
+				todosPromise,
+			]);
 			return {
 				meta: summarize(found),
 				messages: mapSessionMessages(rawMessages),
 				context,
+				todos,
 				pendingAsks,
 				pendingPermissions,
 				pendingAsk: pendingAsks[0],
