@@ -275,7 +275,7 @@ function sessionActions(
 ): Record<string, RpcHandler> {
 	const files = conversationFiles(ctx, choose);
 	return {
-		"workspace.pickAttachment": files.pick,
+		"workspace.pickAttachment": (rawPath) => files.pick(rawPath),
 		"workspace.validateAttachments": files.validate,
 		"sessions.reselectWorkspace": async (id) => {
 			const meta = (await snapshot()).find(id);

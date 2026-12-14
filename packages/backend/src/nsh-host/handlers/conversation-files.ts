@@ -10,7 +10,9 @@ import {
 	type Stats,
 } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { ImageInput } from "@drone/shared";
 import { type NshHostContext, NshHostError } from "../types";
@@ -230,6 +232,31 @@ export async function requireDirectory(ctx: NshHostContext, cwd: string) {
 	}
 }
 
+function normalizePreselectedPath(rawPath: unknown): string {
+	if (typeof rawPath !== "string" || !rawPath.trim() || /[\0\r\n]/.test(rawPath)) {
+		throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
+	}
+	let normalized = rawPath;
+	if (/^file:\/\//i.test(rawPath)) {
+		try {
+			const url = new URL(rawPath);
+			if (url.hostname && url.hostname.toLowerCase() !== "localhost") {
+				throw new NshHostError("ATTACHMENT_UNREADABLE", "Remote file URL is not allowed");
+			}
+			normalized = fileURLToPath(url);
+		} catch (error) {
+			if (error instanceof NshHostError) throw error;
+			throw new NshHostError("ATTACHMENT_UNREADABLE", "Invalid file URL");
+		}
+	} else if (rawPath.startsWith("~/")) {
+		normalized = join(homedir(), rawPath.slice(2));
+	}
+	if (!normalized.trim() || /[\0\r\n]/.test(normalized)) {
+		throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
+	}
+	return normalized;
+}
+
 export function conversationFiles(ctx: NshHostContext, choose = pick) {
 	const selected = new Set<string>();
 	async function readable(path: string) {
@@ -255,14 +282,20 @@ export function conversationFiles(ctx: NshHostContext, choose = pick) {
 			ctx.workspaceRoots.add(root);
 			return true;
 		},
-		async pick() {
-			const path = await choose(false, ctx.defaultCwd);
+		async pick(rawPath?: unknown) {
+			const path =
+				rawPath === undefined || rawPath === null
+					? await choose(false, ctx.defaultCwd)
+					: normalizePreselectedPath(rawPath);
 			if (!path) return null;
 			const leaf = lstatSync(path, { throwIfNoEntry: false });
 			if (!leaf || leaf.isSymbolicLink() || !leaf.isFile()) {
 				throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
 			}
 			const canonical = await realpath(path).catch(() => "");
+			if (!canonical) {
+				throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
+			}
 			await readable(canonical);
 			selected.add(canonical);
 			return {

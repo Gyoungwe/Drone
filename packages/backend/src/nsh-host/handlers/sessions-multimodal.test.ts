@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ImageInput } from "@drone/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NshHostContext } from "../types";
@@ -356,4 +357,40 @@ it("accepts null attachments from NDJSON serialization alongside modelRef and th
 	expect(sid).toBe("s1");
 	expect(text).toBe("你好，请总结实验方案");
 	expect(images).toBeUndefined();
+});
+
+it("supports preselected local and file:// paths without choose, allows WeChat temp paths, and rejects unsafe inputs", async () => {
+	const { root, cwd, ctx, promptSpy } = await makeFixture({ supportsVision: true });
+	const [dir, ssh] = [join(root, "微信 附件"), join(root, ".ssh")];
+	await Promise.all([mkdir(dir, { recursive: true }), mkdir(ssh, { recursive: true })]);
+	const [png, docx] = [join(dir, "实验 图.png"), join(dir, "报告.docx")];
+	const [link, key] = [join(cwd, "l.png"), join(ssh, "id_rsa")];
+	await Promise.all([writeFile(png, PNG_BYTES), writeFile(docx, "docx"), writeFile(key, "KEY")]);
+	const hasLink = await tryFileSymlink(png, link);
+	const choose = vi.fn(async () => null);
+	const h = createSessionHandlers(ctx, choose);
+	const pick = h["workspace.pickAttachment"];
+	const docxUrl = pathToFileURL(docx).href;
+	expect(await pick?.(png)).toEqual({ path: png, name: "实验 图.png", id: png, kind: "image" });
+	expect(await pick?.(docxUrl)).toEqual({ path: docx, name: "报告.docx", id: docx, kind: "file" });
+	await h["sessions.send"]?.("s1", "分析", [png, docx]);
+	const [, text, images] = promptSpy.mock.calls[0] ?? [];
+	expect(text).toContain(docx);
+	expect(images).toEqual([{ data: PNG_BYTES.toString("base64"), mimeType: "image/png" }]);
+	const wechat = "/Users/a/Library/Containers/com.tencent.xinWeChat/Data/RWTemp/p.png";
+	expect(() => assertAllowedAttachmentLocation(wechat, "darwin", {})).not.toThrow();
+	const bad = [
+		...(hasLink ? [link] : []),
+		join(cwd, "missing.png"),
+		key,
+		"~/.ssh/id_rsa",
+		"file://evil.com/x",
+		"file:///tmp/%ZZ.png",
+		`${png}\n`,
+		" ",
+	];
+	for (const x of bad) await expect(pick?.(x)).rejects.toMatchObject({ code: "ATTACHMENT_UNREADABLE" });
+	expect(choose).not.toHaveBeenCalled();
+	expect(await pick?.(null)).toBeNull();
+	expect(choose).toHaveBeenCalledTimes(1);
 });
