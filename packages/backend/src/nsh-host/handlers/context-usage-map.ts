@@ -3,7 +3,11 @@ import type {
 	ContextCategoryId,
 	ContextSegmentInfo,
 	ContextUsageInfo,
+	SessionAssistantMessage,
+	SessionMessage,
+	SessionToolCall,
 } from "@drone/shared";
+import { estimateSegmentTokens } from "../../session/context-segments";
 import type { ContextBreakdownItem, ContextBreakdownSegment, ContextUsageSnapshot } from "../types";
 
 type BucketKey = ContextBreakdownSegment["key"];
@@ -157,4 +161,195 @@ export function mapContextUsageWithBreakdown(
 				: 0;
 	const segments = aggregateBreakdown(breakdown, usedTokens, maxTokens);
 	return segments ? { usedTokens, maxTokens, ratio, breakdown: segments } : { usedTokens, maxTokens, ratio };
+}
+
+const HISTORY_IMAGE_TOKENS = 1_600;
+const HISTORY_LABEL_MAX = 60;
+const HISTORY_ITEM_LIMIT = 150;
+
+function clipHistoryLabel(text: string): string {
+	return text.replaceAll(/\s+/gu, " ").trim().slice(0, HISTORY_LABEL_MAX);
+}
+
+function extractAssistantUsageTokens(msg: SessionAssistantMessage): number {
+	const u = msg.usage;
+	if (!u) return 0;
+	const input = Number.isFinite(u.input) && u.input > 0 ? u.input : 0;
+	const output = Number.isFinite(u.output) && u.output > 0 ? u.output : 0;
+	const cacheRead = u.cacheRead && Number.isFinite(u.cacheRead) && u.cacheRead > 0 ? u.cacheRead : 0;
+	const cacheWrite = u.cacheWrite && Number.isFinite(u.cacheWrite) && u.cacheWrite > 0 ? u.cacheWrite : 0;
+	return Math.round(input + output + cacheRead + cacheWrite);
+}
+
+function estimateToolTokens(tools: readonly SessionToolCall[] | undefined): number {
+	if (!tools?.length) return 0;
+	let total = 0;
+	for (const tool of tools) {
+		total +=
+			estimateSegmentTokens(tool.name) +
+			estimateSegmentTokens(tool.args) +
+			estimateSegmentTokens(tool.output) +
+			(tool.diff ? estimateSegmentTokens(tool.diff) : 0);
+	}
+	return total;
+}
+
+function estimatePersistedMessage(
+	msg: SessionMessage,
+	index: number,
+): { item: ContextBreakdownItem | null; reportedTotal: number } {
+	if (msg.role === "user") {
+		const tokens =
+			estimateSegmentTokens(msg.text) +
+			estimateToolTokens(msg.tools) +
+			(msg.images?.length ?? 0) * HISTORY_IMAGE_TOKENS;
+		const item =
+			tokens > 0
+				? {
+						id: msg.entryId ?? `history-user-${index}`,
+						label: clipHistoryLabel(msg.text) || "用户消息",
+						tokens,
+						kind: "user",
+					}
+				: null;
+		return { item, reportedTotal: 0 };
+	}
+	if (msg.role === "assistant") {
+		const reportedTotal = extractAssistantUsageTokens(msg);
+		const estimated =
+			estimateSegmentTokens(msg.text) +
+			estimateSegmentTokens(msg.thinking) +
+			estimateToolTokens(msg.tools) +
+			(msg.images?.length ?? 0) * HISTORY_IMAGE_TOKENS;
+		const tokens = estimated > 0 ? estimated : reportedTotal;
+		const label = clipHistoryLabel(msg.text || msg.thinking || msg.tools?.[0]?.name || "") || "助手回复";
+		const item =
+			tokens > 0
+				? { id: msg.entryId ?? `history-assistant-${index}`, label, tokens, kind: "assistant" }
+				: null;
+		return { item, reportedTotal };
+	}
+	if (msg.role === "image") {
+		const tokens = (msg.images?.length ?? 0) * HISTORY_IMAGE_TOKENS;
+		const item =
+			tokens > 0
+				? { id: `history-image-${index}`, label: `图片 (${msg.images.length})`, tokens, kind: "file" }
+				: null;
+		return { item, reportedTotal: 0 };
+	}
+	const text =
+		msg.role === "subagent"
+			? msg.runs.map((r) => `${r.agent ?? ""} ${r.task ?? ""} ${r.statusText ?? ""}`).join("\n")
+			: JSON.stringify(msg.proposal ?? "");
+	const tokens = estimateSegmentTokens(text);
+	const label =
+		msg.role === "subagent" ? clipHistoryLabel(msg.runs[0]?.agent || "") || "子助手结果" : "助手提议";
+	const id = msg.role === "subagent" ? `history-subagent-${index}` : `history-proposal-${index}`;
+	return { item: tokens > 0 ? { id, label, tokens, kind: "assistant" } : null, reportedTotal: 0 };
+}
+
+export function buildPersistedHistoryContextUsage(
+	rawMessages: readonly SessionMessage[],
+	maxTokens = 0,
+): ContextUsageSnapshot {
+	const safeMax = Number.isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens) : 0;
+	if (!rawMessages.length) return { usedTokens: 0, maxTokens: safeMax, ratio: 0 };
+
+	const collected: ContextBreakdownItem[] = [];
+	let estimatedTotal = 0;
+	let lastReportedTotal = 0;
+	for (let i = 0; i < rawMessages.length; i += 1) {
+		const msg = rawMessages[i];
+		if (!msg) continue;
+		const { item, reportedTotal } = estimatePersistedMessage(msg, i);
+		if (item) {
+			collected.push(item);
+			estimatedTotal += item.tokens;
+		}
+		if (reportedTotal > 0) lastReportedTotal = reportedTotal;
+	}
+
+	const usedTokens = lastReportedTotal > 0 ? lastReportedTotal : estimatedTotal;
+	if (usedTokens <= 0) return { usedTokens: 0, maxTokens: safeMax, ratio: 0 };
+
+	const hidden = collected.slice(0, Math.max(0, collected.length - HISTORY_ITEM_LIMIT));
+	const shown = collected.slice(-HISTORY_ITEM_LIMIT).sort((a, b) => b.tokens - a.tokens);
+	if (hidden.length > 0) {
+		shown.push({
+			id: "history-omitted",
+			label: `其余 ${hidden.length} 项`,
+			tokens: hidden.reduce((sum, item) => sum + item.tokens, 0),
+			kind: "omitted",
+		});
+	}
+
+	const ratio = safeMax > 0 ? Math.min(1, usedTokens / safeMax) : 0;
+	const denom = safeMax > 0 ? safeMax : usedTokens;
+	return {
+		usedTokens,
+		maxTokens: safeMax,
+		ratio,
+		breakdown: [
+			{
+				key: "history",
+				labelZh: "对话历史",
+				labelEn: "Conversation History",
+				tokens: usedTokens,
+				ratio: denom > 0 ? Math.min(1, usedTokens / denom) : 0,
+				itemCount: collected.length,
+				items: shown,
+			},
+		],
+	};
+}
+
+export interface ContextUsageSessionReader {
+	getContextUsage(sessionId: string): Promise<ContextUsageInfo | null>;
+	getContextBreakdown?(sessionId: string): Promise<ContextBreakdown>;
+	listActiveSessionRuntime?(): readonly { sessionId: string }[];
+	listAllSessions?(): Promise<readonly { sessionId: string }[]>;
+	peekSessionMessages?(sessionId: string): Promise<SessionMessage[] | null>;
+	getSessionMessages?(sessionId: string): Promise<SessionMessage[]>;
+}
+
+export async function readLiveContextUsage(
+	sessions: ContextUsageSessionReader,
+	sessionId: string,
+): Promise<ContextUsageSnapshot> {
+	const [usage, breakdown] = await Promise.all([
+		sessions.getContextUsage(sessionId),
+		sessions.getContextBreakdown?.(sessionId).catch(() => null) ?? Promise.resolve(null),
+	]);
+	return mapContextUsageWithBreakdown(usage, breakdown);
+}
+
+export async function resolveSessionContextUsage(
+	sessions: ContextUsageSessionReader,
+	sessionId: string,
+): Promise<ContextUsageSnapshot> {
+	const isActive = sessions.listActiveSessionRuntime?.().some((r) => r.sessionId === sessionId) ?? false;
+	if (isActive) {
+		try {
+			return await readLiveContextUsage(sessions, sessionId);
+		} catch (error) {
+			const peeked = await sessions.peekSessionMessages?.(sessionId).catch(() => null);
+			if (peeked) return buildPersistedHistoryContextUsage(peeked);
+			throw error;
+		}
+	}
+
+	if (sessions.peekSessionMessages) {
+		const peeked = await sessions.peekSessionMessages(sessionId).catch(() => null);
+		if (peeked !== null) return buildPersistedHistoryContextUsage(peeked);
+	}
+
+	const exists = (await sessions.listAllSessions?.().catch(() => []))?.some((m) => m.sessionId === sessionId);
+	if (exists) {
+		const fallback = !sessions.peekSessionMessages
+			? ((await sessions.getSessionMessages?.(sessionId).catch(() => [])) ?? [])
+			: [];
+		return buildPersistedHistoryContextUsage(fallback);
+	}
+
+	return readLiveContextUsage(sessions, sessionId);
 }

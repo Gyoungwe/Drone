@@ -14,7 +14,11 @@ import {
 	type SubagentHandoffSnapshot,
 } from "../types";
 import { assertVisionSupported, sessionModel } from "./bot-models";
-import { mapContextUsageWithBreakdown } from "./context-usage-map";
+import {
+	buildPersistedHistoryContextUsage,
+	readLiveContextUsage,
+	resolveSessionContextUsage,
+} from "./context-usage-map";
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
 import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
@@ -56,17 +60,6 @@ function mapSessionMeta(
 		running: runningIds.has(meta.sessionId),
 		archived: archivedIds.has(meta.sessionId),
 	};
-}
-
-async function readContextUsage(
-	sessions: ReturnType<typeof requireSessions>,
-	sessionId: string,
-): Promise<ContextUsageSnapshot> {
-	const [usage, breakdown] = await Promise.all([
-		sessions.getContextUsage(sessionId),
-		sessions.getContextBreakdown?.(sessionId).catch(() => null) ?? Promise.resolve(null),
-	]);
-	return mapContextUsageWithBreakdown(usage, breakdown);
 }
 
 function requireSessions(ctx: NshHostContext) {
@@ -123,8 +116,8 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 				.filter((r) => r.sessionId === sessionId)
 				.map(mapPermissionRequest);
 			const context = found.active
-				? await readContextUsage(sessions, sessionId)
-				: mapContextUsageWithBreakdown(null, null);
+				? await readLiveContextUsage(sessions, sessionId)
+				: buildPersistedHistoryContextUsage(rawMessages);
 			return {
 				meta: summarize(found),
 				messages: mapSessionMessages(rawMessages),
@@ -311,7 +304,7 @@ function sessionActions(
 		},
 
 		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> =>
-			readContextUsage(requireSessions(ctx), String(rawSessionId ?? "")),
+			resolveSessionContextUsage(requireSessions(ctx), String(rawSessionId ?? "")),
 	};
 }
 function getChildHandler(ctx: NshHostContext): RpcHandler {

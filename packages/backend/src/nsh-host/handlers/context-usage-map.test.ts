@@ -1,7 +1,7 @@
-import type { ContextBreakdown, ContextCategoryInfo, ContextUsageInfo } from "@drone/shared";
+import type { ContextBreakdown, ContextCategoryInfo, ContextUsageInfo, SessionMessage } from "@drone/shared";
 import { expect, it, vi } from "vitest";
 import type { NshHostContext, SessionDetail } from "../types";
-import { mapContextUsageWithBreakdown } from "./context-usage-map";
+import { buildPersistedHistoryContextUsage, mapContextUsageWithBreakdown } from "./context-usage-map";
 import { createSessionHandlers } from "./sessions";
 
 const SAMPLE_CATEGORIES: ContextCategoryInfo[] = [
@@ -94,7 +94,10 @@ function makeBreakdown(overrides?: Partial<ContextBreakdown>): ContextBreakdown 
 	};
 }
 
-function makeSessionContext(getContextBreakdown: ReturnType<typeof vi.fn>): NshHostContext {
+function makeSessionContext(
+	getContextBreakdown: ReturnType<typeof vi.fn>,
+	overrides?: Partial<NonNullable<NshHostContext["backend"]["sessions"]>>,
+): NshHostContext {
 	const sessions = {
 		listAllSessions: async () => [
 			{
@@ -124,6 +127,7 @@ function makeSessionContext(getContextBreakdown: ReturnType<typeof vi.fn>): NshH
 		listPendingAsks: () => [],
 		getContextUsage: vi.fn(async () => ({ tokens: null, contextWindow: 200_000, percent: null })),
 		getContextBreakdown,
+		...overrides,
 	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
 
 	return {
@@ -301,20 +305,15 @@ it("returns empty snapshot without breakdown when both inputs are null", () => {
 	});
 });
 
+const ALL_BUCKETS = ["system", "tools", "skills", "memory", "files", "history"];
+
 it("populates breakdown in sessions.get for active sessions and sessions.contextUsage", async () => {
 	const getContextBreakdown = vi.fn(async () => makeBreakdown());
 	const handlers = createSessionHandlers(makeSessionContext(getContextBreakdown));
 
 	const detail = (await handlers["sessions.get"]?.("s-active")) as SessionDetail;
 	expect(detail.context.usedTokens).toBe(10_000);
-	expect(detail.context.breakdown?.map((s) => s.key)).toEqual([
-		"system",
-		"tools",
-		"skills",
-		"memory",
-		"files",
-		"history",
-	]);
+	expect(detail.context.breakdown?.map((s) => s.key)).toEqual(ALL_BUCKETS);
 
 	const usage = (await handlers["sessions.contextUsage"]?.("s-active")) as SessionDetail["context"];
 	expect(usage.usedTokens).toBe(10_000);
@@ -334,4 +333,61 @@ it("degrades gracefully when getContextBreakdown rejects", async () => {
 
 	const usage = (await handlers["sessions.contextUsage"]?.("s-active")) as SessionDetail["context"];
 	expect(usage).toEqual({ usedTokens: 0, maxTokens: 200_000, ratio: 0 });
+});
+
+it("estimates persisted history context usage and upgrades to live breakdown once active", async () => {
+	const messages: SessionMessage[] = [
+		{
+			role: "user",
+			text: "总结实验记录主要结论",
+			thinking: "",
+			tools: [],
+			images: [],
+			timestamp: 1,
+			entryId: "u1",
+		},
+		{
+			role: "assistant",
+			text: "处理组第 7 天显著上升。",
+			thinking: "核对基线",
+			tools: [{ id: "t1", name: "read", args: '{"path":"a.md"}', output: "day7=42", isError: false }],
+			images: [],
+			timestamp: 2,
+			entryId: "a1",
+			usage: { id: "r1", input: 3_200, output: 400, cacheRead: 1_200, cacheWrite: 200, cost: 0.01 },
+		},
+	];
+	const direct = buildPersistedHistoryContextUsage(messages, 200_000);
+	expect(direct).toMatchObject({ usedTokens: 5_000, maxTokens: 200_000, ratio: 5_000 / 200_000 });
+	expect(direct.breakdown?.[0]?.items?.map((i) => i.id)).toEqual(expect.arrayContaining(["u1", "a1"]));
+	expect(buildPersistedHistoryContextUsage(messages.slice(0, 1)).usedTokens).toBeGreaterThan(0);
+
+	let idleActive = false;
+	const getContextBreakdown = vi.fn(async () => makeBreakdown());
+	const getContextUsage = vi.fn(async (id: string) => {
+		if (id !== "s-idle" || !idleActive) throw new Error(`Session not found: ${id}`);
+		return { tokens: 10_000, contextWindow: 200_000, percent: 5 };
+	});
+	const handlers = createSessionHandlers(
+		makeSessionContext(getContextBreakdown, {
+			listActiveSessionRuntime: () =>
+				idleActive ? [{ sessionId: "s-idle", streaming: false, compacting: false }] : [],
+			peekSessionMessages: vi.fn(async (id: string) => (id === "s-idle" ? messages : null)),
+			getContextUsage,
+		}),
+	);
+
+	const idleDetail = (await handlers["sessions.get"]?.("s-idle")) as SessionDetail;
+	expect(idleDetail.context.usedTokens).toBe(5_000);
+	expect(idleDetail.context.breakdown?.map((s) => s.key)).toEqual(["history"]);
+	const idleUsage = (await handlers["sessions.contextUsage"]?.("s-idle")) as SessionDetail["context"];
+	expect(idleUsage.usedTokens).toBe(5_000);
+	expect(idleUsage.breakdown?.map((s) => s.key)).toEqual(["history"]);
+	expect(getContextUsage).not.toHaveBeenCalled();
+	await expect(handlers["sessions.contextUsage"]?.("s-missing")).rejects.toThrow("Session not found");
+	idleActive = true;
+	const liveUsage = (await handlers["sessions.contextUsage"]?.("s-idle")) as SessionDetail["context"];
+	expect(liveUsage.usedTokens).toBe(10_000);
+	expect(liveUsage.breakdown?.map((s) => s.key)).toEqual(ALL_BUCKETS);
+	expect(getContextBreakdown).toHaveBeenLastCalledWith("s-idle");
 });
