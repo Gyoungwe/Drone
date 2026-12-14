@@ -10,6 +10,7 @@ import {
 	registerCostCircuitBreaker,
 	registerGuardExtension,
 	registerSkillMcpScanner,
+	registerVisionBudgetGuard,
 } from "./guards/index.ts";
 import { registerPermissions } from "./permissions/extension.ts";
 import { registerPromptExtension } from "./prompt/index.ts";
@@ -32,6 +33,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 		registerCostCircuitBreaker(pi);
 		registerBiosafetyRefusalDetector(pi);
 		registerSkillMcpScanner(pi);
+		registerVisionBudgetGuard(pi);
 	}
 	if (units.deliverFiles) registerDeliverFiles(pi);
 	if (units.recall) registerRecallTool(pi);

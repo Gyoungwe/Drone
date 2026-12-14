@@ -19,6 +19,7 @@ export {
 } from "./biosafety-refusal-detector.ts";
 export * from "./cost-circuit-breaker.ts";
 export * from "./skill-mcp-scanner.ts";
+export * from "./vision-budget.ts";
 export const HARNESS_REDIRECT_CUSTOM_TYPE = "drone-harness-redirect-v1" as const;
 
 export interface HarnessGuardState {

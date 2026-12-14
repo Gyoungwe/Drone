@@ -44,9 +44,42 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
 	return counts;
 }
 
+/** Generic terms that alone should not pull an unrelated skill across domains via description overlap. */
+const WEAK_RANK_TOKENS = new Set([
+	"plan",
+	"plans",
+	"planning",
+	"design",
+	"task",
+	"work",
+	"file",
+	"files",
+	"data",
+	"code",
+	"help",
+	"check",
+	"test",
+	"make",
+	"build",
+	"run",
+	"use",
+	"计划",
+	"方案",
+	"任务",
+	"规划",
+	"设计",
+	"数据",
+	"文件",
+]);
+
+/** Minimum positive BM25/match score required when ranking skills against an explicit query. */
+const MIN_SKILL_RANK_SCORE = 0.5;
+
 /**
  * Rank candidate skills by BM25-weighted term relevance over name, description/brief and domain,
  * returning at most `clampMaxSkills(maxSkills)` (hard cap 3) skills.
+ * When a query is provided, applies a positive relevance floor so weak generic words alone cannot
+ * promote unrelated skills; returns an empty array when no reliable match exists.
  */
 export function rankSkills(
 	entries: readonly IndexedEntry[],
@@ -58,10 +91,12 @@ export function rankSkills(
 	);
 	const limit = clampMaxSkills(options.maxSkills);
 	const query = options.query?.trim() ?? "";
-	if (!query || candidates.length <= 1) return candidates.slice(0, limit);
+	if (!candidates.length) return [];
+	if (!query) return candidates.slice(0, limit);
 
 	const queryTokens = [...new Set(tokenize(query))];
 	if (!queryTokens.length) return candidates.slice(0, limit);
+	const onlyWeakTokens = queryTokens.every((token) => WEAK_RANK_TOKENS.has(token));
 
 	const docs = candidates.map((entry) => {
 		const nameCounts = termCounts(tokenize(entry.name));
@@ -82,21 +117,38 @@ export function rankSkills(
 	const b = 0.75;
 	const scored = docs.map((doc) => {
 		let score = 0;
+		let strongOrNameMatch = false;
 		for (const token of queryTokens) {
-			const freq =
-				(doc.nameCounts.get(token) ?? 0) * 3 +
-				(doc.descCounts.get(token) ?? 0) * 1.5 +
-				(doc.domainCounts.get(token) ?? 0);
+			const nameHits = doc.nameCounts.get(token) ?? 0;
+			const descHits = doc.descCounts.get(token) ?? 0;
+			const domainHits = doc.domainCounts.get(token) ?? 0;
+			if (nameHits > 0 || domainHits > 0 || (!WEAK_RANK_TOKENS.has(token) && descHits > 0)) {
+				strongOrNameMatch = true;
+			}
+			const descWeight = WEAK_RANK_TOKENS.has(token) ? 0.35 : 1.5;
+			const freq = nameHits * 3 + descHits * descWeight + domainHits;
 			if (freq <= 0) continue;
 			const idf = Math.log(1 + (docs.length - (df.get(token) ?? 0) + 0.5) / ((df.get(token) ?? 0) + 0.5));
 			score += (idf * (freq * (k1 + 1))) / (freq + k1 * (1 - b + (b * doc.length) / avgLen));
 		}
-		if (doc.entry.name.toLowerCase().includes(queryLower)) score += 3;
-		else if (`${doc.entry.description} ${doc.entry.brief}`.toLowerCase().includes(queryLower)) score += 1.5;
+		if (doc.entry.name.toLowerCase().includes(queryLower)) {
+			score += 3;
+			strongOrNameMatch = true;
+		} else if (
+			!onlyWeakTokens &&
+			`${doc.entry.description} ${doc.entry.brief}`.toLowerCase().includes(queryLower)
+		) {
+			score += 1.5;
+			strongOrNameMatch = true;
+		}
+		if (!strongOrNameMatch) score = 0;
 		return { entry: doc.entry, score };
 	});
-	scored.sort((a, bItem) => bItem.score - a.score || a.entry.name.localeCompare(bItem.entry.name));
-	return scored.slice(0, limit).map((item) => item.entry);
+	return scored
+		.filter((item) => item.score >= MIN_SKILL_RANK_SCORE)
+		.sort((a, bItem) => bItem.score - a.score || a.entry.name.localeCompare(bItem.entry.name))
+		.slice(0, limit)
+		.map((item) => item.entry);
 }
 
 /** Domains expanded on this branch: rebuilt from the branch each time, so `/tree` and forks stay correct. */

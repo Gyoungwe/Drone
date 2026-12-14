@@ -37,6 +37,7 @@ export interface SelfCheckResult {
 	readonly bundledExtensionsCount: number;
 	readonly harnessVerified: true;
 	readonly fastbrainVerified: boolean;
+	readonly fastbrainInSessionEntries: boolean;
 }
 
 export function parseCliArgs(argv: readonly string[]): CliMode {
@@ -75,23 +76,10 @@ function readExpectedHostSha256(env: NodeJS.ProcessEnv): string | undefined {
 	return typeof raw === "string" ? raw.trim() : "";
 }
 
-export async function runSelfCheck(): Promise<SelfCheckResult> {
-	const expectedHostSha256 = readExpectedHostSha256(process.env);
-	const layout = resolveHostLayout({ env: process.env, entryUrl: import.meta.url });
-	assertSecureNodeRuntime({
-		mode: layout.mode,
-		bundleDir: layout.bundleDir ?? undefined,
-		entryUrl: import.meta.url,
-	});
-	const integrity = assertHostIntegrity({
-		mode: layout.mode,
-		bundleDir: layout.bundleDir ?? undefined,
-		entryUrl: import.meta.url,
-		expectedSha256: expectedHostSha256,
-	});
-	const agentsVerified = verifyBundledAgents(layout.bundledBotsDir);
-	// Verify bundled research harness and extensions are present in extensionRoots.
-	const { harnessPackage, readBundledExtensions } = await import("../extensions/bundled");
+async function verifyBundledExtensions(layout: ReturnType<typeof resolveHostLayout>) {
+	const { bundledExtensionPaths, harnessPackage, isReadonlyEntry, readBundledExtensions } = await import(
+		"../extensions/bundled"
+	);
 	const { hasBundledFastbrain } = await import("../extensions/fastbrain");
 	const bundled = readBundledExtensions(layout.extensionRoots);
 	if (!bundled.some((item) => item.name === "@gyoungwe/drone-harness")) {
@@ -108,12 +96,42 @@ export async function runSelfCheck(): Promise<SelfCheckResult> {
 		throw new NshHostError("INSECURE_RUNTIME", "Missing bundled @gyoungwe/drone-contracts in extensionRoots");
 	}
 	const fastbrainVerified = hasBundledFastbrain(layout.extensionRoots);
-	if (layout.mode === "packaged" && bundled.length > 1 && !fastbrainVerified) {
+	const fastbrainPkg = bundled.find((item) => item.name === "@gyoungwe/pi-fastbrain");
+	const mainSessionEntries = bundledExtensionPaths(bundled, "main");
+	const fastbrainInSessionEntries = Boolean(
+		fastbrainPkg?.entries.some(
+			(entry) => !isReadonlyEntry(entry) && mainSessionEntries.includes(entry) && existsSync(entry),
+		),
+	);
+	if (
+		layout.mode === "packaged" &&
+		bundled.length > 1 &&
+		(!fastbrainVerified || !fastbrainInSessionEntries)
+	) {
 		throw new NshHostError(
 			"INSECURE_RUNTIME",
-			"Missing bundled @gyoungwe/pi-fastbrain in packaged extensionRoots",
+			"Missing bundled @gyoungwe/pi-fastbrain in packaged extensionRoots or main session entries",
 		);
 	}
+	return { bundledExtensionsCount: bundled.length, fastbrainVerified, fastbrainInSessionEntries };
+}
+
+export async function runSelfCheck(): Promise<SelfCheckResult> {
+	const expectedHostSha256 = readExpectedHostSha256(process.env);
+	const layout = resolveHostLayout({ env: process.env, entryUrl: import.meta.url });
+	assertSecureNodeRuntime({
+		mode: layout.mode,
+		bundleDir: layout.bundleDir ?? undefined,
+		entryUrl: import.meta.url,
+	});
+	const integrity = assertHostIntegrity({
+		mode: layout.mode,
+		bundleDir: layout.bundleDir ?? undefined,
+		entryUrl: import.meta.url,
+		expectedSha256: expectedHostSha256,
+	});
+	const agentsVerified = verifyBundledAgents(layout.bundledBotsDir);
+	const extCheck = await verifyBundledExtensions(layout);
 	// Verify core modules load cleanly without requiring source-tree dev tools.
 	await import("./daemon");
 	await import("../create-backend");
@@ -130,9 +148,10 @@ export async function runSelfCheck(): Promise<SelfCheckResult> {
 		bundledBotsDir: layout.bundledBotsDir,
 		extensionRoots: layout.extensionRoots,
 		agentsVerified,
-		bundledExtensionsCount: bundled.length,
+		bundledExtensionsCount: extCheck.bundledExtensionsCount,
 		harnessVerified: true,
-		fastbrainVerified,
+		fastbrainVerified: extCheck.fastbrainVerified,
+		fastbrainInSessionEntries: extCheck.fastbrainInSessionEntries,
 	};
 	process.stdout.write(`${JSON.stringify(result)}\n`);
 	return result;

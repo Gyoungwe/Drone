@@ -24,7 +24,7 @@ function canonicalPath(filePath: string): string {
 	}
 }
 
-function isUnderDir(filePath: string, dir: string): boolean {
+export function isUnderDir(filePath: string, dir: string): boolean {
 	const rel = relative(canonicalPath(dir), canonicalPath(filePath));
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }

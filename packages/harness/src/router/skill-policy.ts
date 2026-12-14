@@ -1,6 +1,8 @@
+import { join } from "node:path";
 import type { ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
-import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
+import type { RouterConfig } from "./config.ts";
+import { isUnderDir, type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
 import { type RouterState, requireConfig } from "./router.ts";
 
 export { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
@@ -20,6 +22,21 @@ export function excludedSkillNames(pi: ExtensionAPI, sessionId: string): Readonl
 	);
 }
 
+/**
+ * Rejects auto-discovered skills inherited from ancestor directories above `cwd` (e.g. a parent
+ * monorepo's `.agents/skills/`). Keeps explicit selections, installed/bundled packages, trusted
+ * user-level skill directories (`<agentDir>/skills`, `~/.agents/skills`), and skills inside `cwd`.
+ */
+export function isAllowedSkillLocation(skill: Skill, config: RouterConfig, cwd: string): boolean {
+	if (skill.sourceInfo.source !== "auto" || skill.sourceInfo.origin === "package") return true;
+	const filePath = skill.filePath || skill.sourceInfo.path;
+	if (!filePath) return true;
+	if (isUnderDir(filePath, cwd)) return true;
+	if (isUnderDir(filePath, join(config.agentDir, "skills"))) return true;
+	if (isUnderDir(filePath, join(config.homeDir, ".agents", "skills"))) return true;
+	return false;
+}
+
 export function allowedLiveSkills(
 	pi: ExtensionAPI,
 	state: RouterState,
@@ -29,9 +46,15 @@ export function allowedLiveSkills(
 	dirty: boolean,
 	sessionId: string,
 ): Skill[] {
+	const config = requireConfig(state);
 	const excluded = excludedSkillNames(pi, sessionId);
-	state.entries = state.entries.filter((entry) => entry.kind !== "skill" || !excluded.has(entry.name));
-	return resolveLiveSkills(skills, requireConfig(state), cwd, dirty, cache).filter(
-		(skill) => !excluded.has(skill.name),
+	const resolved = resolveLiveSkills(skills, config, cwd, dirty, cache);
+	const allowed = resolved.filter(
+		(skill) => !excluded.has(skill.name) && isAllowedSkillLocation(skill, config, cwd),
 	);
+	const allowedNames = new Set(allowed.map((skill) => skill.name));
+	state.entries = state.entries.filter(
+		(entry) => entry.kind !== "skill" || (!excluded.has(entry.name) && allowedNames.has(entry.name)),
+	);
+	return allowed;
 }

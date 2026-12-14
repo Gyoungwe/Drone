@@ -85,6 +85,8 @@ it("falls back to bundled @gyoungwe/pi-fastbrain in extensionRoots on a fresh em
 		join(pkgDir, "package.json"),
 		JSON.stringify({
 			name: "@gyoungwe/pi-fastbrain",
+			version: "0.2.0",
+			pi: { extensions: ["./dist/index.mjs", "./dist/status.readonly.mjs"] },
 			exports: { "./config": "./config.cjs", "./service": "./service.cjs" },
 		}),
 	);

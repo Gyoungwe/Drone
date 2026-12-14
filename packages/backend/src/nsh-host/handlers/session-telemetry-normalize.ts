@@ -51,6 +51,10 @@ export function sanitizeTurns(raw: unknown, fallbackIso: string): T.RoutingTurnR
 		if (turnIndex < 1) continue;
 		const act = typeof item.predictedAction === "string" ? item.predictedAction.trim().slice(0, 64) : "";
 		const note = typeof item.manualNote === "string" ? item.manualNote.trim().slice(0, 240) : "";
+		const attempted =
+			typeof item.attemptedEngine === "string" ? item.attemptedEngine.trim().slice(0, 64) : "";
+		const selected = typeof item.selectedEngine === "string" ? item.selectedEngine.trim().slice(0, 64) : "";
+		const reason = typeof item.reason === "string" ? item.reason.trim().slice(0, 64) : "";
 		const conf =
 			typeof item.confidence === "number" && Number.isFinite(item.confidence) ? item.confidence : null;
 		const lat =
@@ -66,6 +70,9 @@ export function sanitizeTurns(raw: unknown, fallbackIso: string): T.RoutingTurnR
 			confidence: conf,
 			latencyMs: lat,
 			fallbackToRules: Boolean(item.fallbackToRules),
+			...(attempted ? { attemptedEngine: attempted } : {}),
+			...(selected ? { selectedEngine: selected } : {}),
+			...(reason ? { reason } : {}),
 			actualTools: strArr(item.actualTools),
 			actualSkills: strArr(item.actualSkills),
 			matchVerdict: VERDICTS.has(item.matchVerdict as T.RoutingMatchVerdict)

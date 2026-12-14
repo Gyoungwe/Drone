@@ -165,13 +165,14 @@ export async function fetchSafeHttpsBuffer(
 		const headers: Record<string, string> = { "User-Agent": "Drone-NSH" };
 		if (options.accept) headers.Accept = options.accept;
 		if (
+			hop === 0 &&
 			ghToken &&
+			!headers.Authorization &&
 			current.origin === initialOrigin &&
 			current.hostname.toLowerCase() === GITHUB_API_HOST &&
 			(!current.port || current.port === "443")
-		) {
+		)
 			headers.Authorization = `Bearer ${ghToken}`;
-		}
 		const ctrl = new AbortController();
 		const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? 15_000);
 		try {

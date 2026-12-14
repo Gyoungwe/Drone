@@ -19,6 +19,9 @@ export interface RoutingTurnRecord {
 	readonly confidence?: number | null;
 	readonly latencyMs?: number | null;
 	readonly fallbackToRules: boolean;
+	readonly attemptedEngine?: string;
+	readonly selectedEngine?: string;
+	readonly reason?: string;
 	readonly actualTools: readonly string[];
 	readonly actualSkills: readonly string[];
 	readonly matchVerdict: RoutingMatchVerdict;
