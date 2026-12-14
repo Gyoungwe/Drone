@@ -22,6 +22,7 @@ import {
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
 import { resolvePersistedSessionContextWindow } from "./session-context-window";
+import { sessionManageHandlers } from "./session-manage";
 import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
 import { workspacePath } from "./workspace";
 
@@ -138,8 +139,8 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 		},
 
 		"sessions.create": createSessionHandler(ctx, fresh),
-
 		...sessionActions(ctx, snapshot, choose),
+		...sessionManageHandlers(ctx, snapshot, fresh),
 		...slashCommandHandlers(ctx),
 		...childActions(ctx, async () => (await snapshot()).metas),
 	};
@@ -283,11 +284,9 @@ function sessionActions(
 			return files.authorize(meta.cwd);
 		},
 		"sessions.send": sendSessionHandler(ctx, snapshot, files),
-
 		"sessions.abort": async (rawSessionId) => {
 			await requireSessions(ctx).abort(String(rawSessionId ?? ""));
 		},
-
 		"sessions.respondAsk": async (rawRequestId, rawAnswers) => {
 			const requestId = String(rawRequestId ?? "");
 			const answers = (rawAnswers ?? {}) as Record<string, string | string[]>;
