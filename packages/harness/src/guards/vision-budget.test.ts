@@ -1,5 +1,11 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { createVisionTurnState, evaluateVisionToolResult, parseImageDimensions } from "./vision-budget.ts";
+import {
+	createVisionTurnState,
+	evaluateVisionToolResult,
+	parseImageDimensions,
+	registerVisionBudgetGuard,
+} from "./vision-budget.ts";
 
 function makePngBuffer(width: number, height: number, salt = 0): Buffer {
 	const buf = Buffer.alloc(32);
@@ -29,12 +35,25 @@ function makeJpegBuffer(width: number, height: number): Buffer {
 }
 
 describe("vision-budget guard", () => {
-	it("parses PNG IHDR and JPEG SOF dimensions with zero external dependencies", () => {
+	it("parses PNG IHDR and JPEG SOF dimensions safely even on malformed/truncated buffers", () => {
 		expect(parseImageDimensions(makePngBuffer(884, 507))).toEqual({ width: 884, height: 507 });
 		expect(parseImageDimensions(makeJpegBuffer(1280, 720))).toEqual({ width: 1280, height: 720 });
+		// JPEG with 0xff fill bytes before SOF0 and minimal 11-byte JPEG
+		const fillJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x02, 0x58, 0x03, 0x20]);
+		expect(parseImageDimensions(fillJpeg)).toEqual({ width: 800, height: 600 });
+		const minJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x01, 0x00, 0x02, 0x00]);
+		expect(parseImageDimensions(minJpeg)).toEqual({ width: 512, height: 256 });
+		// Malformed / truncated / zero-length buffers must return undefined and never throw
+		expect(parseImageDimensions(Buffer.alloc(0))).toBeUndefined();
+		expect(parseImageDimensions(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBeUndefined();
+		expect(
+			parseImageDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x03, 0x08, 0x01, 0x00, 0x02, 0x00])),
+		).toBeUndefined();
 		expect(parseImageDimensions(Buffer.from("not-an-image"))).toBeUndefined();
 	});
+});
 
+describe("vision-budget guard duplicate and crop budget", () => {
 	it("blocks duplicate image hash on 2nd observation and hard-stops on 4th temp derived crop", () => {
 		const state = createVisionTurnState();
 		const originalB64 = makePngBuffer(884, 507, 1).toString("base64");
@@ -116,5 +135,32 @@ describe("vision-budget guard", () => {
 			expect(res.blockedDuplicate).toBe(false);
 			expect(res.blockedCropBudget).toBe(false);
 		}
+	});
+});
+
+describe("vision-budget guard turn reset", () => {
+	it("resets vision budget on a new user turn via registerVisionBudgetGuard", () => {
+		const handlers = new Map<string, Array<(event: Record<string, unknown>) => unknown>>();
+		const fakePi = {
+			on: (name: string, fn: (event: Record<string, unknown>) => unknown) => {
+				const list = handlers.get(name) ?? [];
+				list.push(fn);
+				handlers.set(name, list);
+			},
+		} as unknown as ExtensionAPI;
+		registerVisionBudgetGuard(fakePi);
+		const onToolResult = handlers.get("tool_result")?.[0];
+		const onBeforeStart = handlers.get("before_agent_start")?.[0];
+		const img = makePngBuffer(1200, 900, 77).toString("base64");
+		const ev = {
+			toolName: "read",
+			input: { path: "results/fig.png" },
+			content: [{ type: "image", data: img, mimeType: "image/png" }],
+		};
+		expect(onToolResult?.(ev)).toBeUndefined();
+		const dup = onToolResult?.(ev) as { content?: Array<{ type: string }> } | undefined;
+		expect(dup?.content?.some((b) => b.type === "image")).toBe(false);
+		onBeforeStart?.({ messageType: "user" });
+		expect(onToolResult?.(ev)).toBeUndefined();
 	});
 });

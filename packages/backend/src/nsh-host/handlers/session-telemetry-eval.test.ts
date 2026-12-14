@@ -11,6 +11,7 @@ import {
 	evaluateRoutingVerdict,
 	type SessionTelemetryCollector,
 } from "./session-telemetry";
+import { sanitizeTurns } from "./session-telemetry-normalize";
 
 function emitTurn(
 	collector: SessionTelemetryCollector,
@@ -95,9 +96,9 @@ it("S3-36 aligns 15 canonical domains, marks generic builtin tools as unverified
 	expect(evaluateRoutingVerdict(["knowledge-base"], ["knowledge_search", "knowledge_status"], [])).toBe(
 		"hit",
 	);
-	expect(evaluateRoutingVerdict(["single-cell-omics"], ["bash", "write", "edit", "read", "ls"], [])).toBe(
-		"unverified",
-	);
+	expect(
+		evaluateRoutingVerdict(["single-cell-omics"], ["bash", "powershell", "write", "edit", "read", "ls"], []),
+	).toBe("unverified");
 	expect(evaluateRoutingVerdict(["bio-databases"], ["bio_db"], [])).toBe("hit");
 	expect(evaluateRoutingVerdict(["writing-review"], ["evidence_freeze_plan", "evidence_capture"], [])).toBe(
 		"hit",
@@ -133,4 +134,33 @@ it("S3-36 persists latencyMs, fallbackUsed, attemptedEngine, selectedEngine and 
 		reason: "model-unavailable",
 		matchVerdict: "unverified",
 	});
+});
+
+it("S3-36 sanitizeTurns enforces strict booleans and preserves fallbackUsed compatibility", () => {
+	const turns = sanitizeTurns(
+		[
+			{
+				turnIndex: 1,
+				engine: "laya-local",
+				predictedDomains: ["knowledge-base"],
+				fallbackToRules: "false",
+				latencyMs: 12.6,
+				attemptedEngine: "laya-local",
+				selectedEngine: "laya-local",
+				reason: "model-hit",
+			},
+			{
+				turnIndex: 2,
+				engine: "rules",
+				predictedDomains: ["genomics"],
+				fallbackUsed: true,
+				latencyMs: -5,
+			},
+		],
+		"2026-12-14T00:00:00.000Z",
+	);
+	expect(turns[0]?.fallbackToRules).toBe(false);
+	expect(turns[0]?.latencyMs).toBe(13);
+	expect(turns[1]?.fallbackToRules).toBe(true);
+	expect(turns[1]?.latencyMs).toBeNull();
 });

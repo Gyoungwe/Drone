@@ -8,7 +8,12 @@ import {
 } from "./tool-search-wrapper";
 
 function setupHarness(
-	tools: Array<{ name: string; description: string; exposure: "direct" | "deferred" | "codemode" }>,
+	tools: Array<{
+		name: string;
+		description: string;
+		exposure: "direct" | "deferred" | "codemode";
+		parameters?: unknown;
+	}>,
 	initialActive: string[],
 ) {
 	let active = [...initialActive];
@@ -23,7 +28,7 @@ function setupHarness(
 				name: t.name,
 				description: t.description,
 				exposure: t.exposure,
-				parameters: Type.Object({}),
+				parameters: t.parameters ?? Type.Object({}),
 				sourceInfo: {
 					path: "<test>",
 					source: "test",
@@ -125,5 +130,65 @@ describe("createDroneToolSearchExtension", () => {
 		);
 		expect((res.details as { loaded: string[] }).loaded).toEqual(["evidence_freeze_plan"]);
 		expect(getActive()).toEqual(["tool_search", "evidence_freeze_plan"]);
+	});
+});
+
+describe("createDroneToolSearchExtension edge guards", () => {
+	it("short-circuits exact active tool query without loading unrelated deferred tools or mutating active set", async () => {
+		const { tool, getActive } = setupHarness(
+			[
+				{ name: "subagent", description: "Dispatch child specialist bots", exposure: "direct" },
+				{ name: "bio_analysis_tool_1", description: "Bioinformatics helper", exposure: "deferred" },
+			],
+			["tool_search", "subagent"],
+		);
+		const res = await tool.execute(
+			"call-5",
+			{ query: "subagent" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		expect(res.details as { loaded: string[]; alreadyAvailable?: string[] }).toEqual({
+			loaded: [],
+			alreadyAvailable: ["subagent"],
+		});
+		expect(getActive()).toEqual(["tool_search", "subagent"]);
+	});
+
+	it("avoids 3-char mid-word false positives in alreadyAvailable and refuses undeclarable MCP schemas", async () => {
+		const { tool, getActive } = setupHarness(
+			[
+				{ name: "subagent", description: "Dispatch child specialist bots", exposure: "direct" },
+				{ name: "ask_user", description: "Ask user a question", exposure: "direct" },
+				{ name: "deliver_files", description: "Deliver output files", exposure: "direct" },
+				{
+					name: "mcp__bad_schema",
+					description: "Bad MCP schema tool",
+					exposure: "deferred",
+					parameters: { type: "object", properties: { "$bad<key>": { type: "string" } } },
+				},
+			],
+			["tool_search", "subagent", "ask_user", "deliver_files"],
+		);
+
+		const genRes = await tool.execute(
+			"call-6",
+			{ query: "gen" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		expect((genRes.details as { alreadyAvailable?: string[] }).alreadyAvailable).toBeUndefined();
+
+		const badRes = await tool.execute(
+			"call-7",
+			{ query: "mcp__bad_schema" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		expect((badRes.details as { loaded: string[] }).loaded).toEqual([]);
+		expect(getActive()).not.toContain("mcp__bad_schema");
 	});
 });

@@ -26,18 +26,35 @@ export function createVisionTurnState(): VisionTurnState {
 
 /** Pure Node Buffer header parser for PNG (IHDR) and JPEG (SOF) dimensions; zero platform dependencies. */
 export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
-	if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+	if (
+		buf.length >= 24 &&
+		buf[0] === 0x89 &&
+		buf[1] === 0x50 &&
+		buf[2] === 0x4e &&
+		buf[3] === 0x47 &&
+		buf[4] === 0x0d &&
+		buf[5] === 0x0a &&
+		buf[6] === 0x1a &&
+		buf[7] === 0x0a &&
+		buf[12] === 0x49 &&
+		buf[13] === 0x48 &&
+		buf[14] === 0x44 &&
+		buf[15] === 0x52
+	) {
 		const width = buf.readUInt32BE(16);
 		const height = buf.readUInt32BE(20);
 		return width > 0 && height > 0 ? { width, height } : undefined;
 	}
 	if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
 		let offset = 2;
-		while (offset + 9 < buf.length) {
+		while (offset + 1 < buf.length) {
 			if (buf[offset] !== 0xff) break;
-			const marker = buf[offset + 1] ?? 0;
-			offset += 2;
-			if (marker === 0xd8 || marker === 0xd9 || marker === 0x01) continue;
+			while (offset < buf.length && buf[offset] === 0xff) offset += 1;
+			if (offset >= buf.length) break;
+			const marker = buf[offset] ?? 0;
+			offset += 1;
+			if (marker === 0x00 || marker === 0xd9 || marker === 0xda) break;
+			if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
 			if (offset + 2 > buf.length) break;
 			const segLen = buf.readUInt16BE(offset);
 			if (segLen < 2 || offset + segLen > buf.length) break;
@@ -46,7 +63,7 @@ export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
 				(marker >= 0xc5 && marker <= 0xc7) ||
 				(marker >= 0xc9 && marker <= 0xcb) ||
 				(marker >= 0xcd && marker <= 0xcf);
-			if (isSof && offset + 7 < buf.length) {
+			if (isSof && segLen >= 7 && offset + 7 <= buf.length) {
 				const height = buf.readUInt16BE(offset + 3);
 				const width = buf.readUInt16BE(offset + 5);
 				return width > 0 && height > 0 ? { width, height } : undefined;
@@ -63,13 +80,14 @@ const DERIVED_NAME_RE =
 function isTempOrDerivedPath(filePath: string | undefined): boolean {
 	if (!filePath) return false;
 	const norm = filePath.replaceAll("\\", "/");
-	const sysTmp = tmpdir().replaceAll("\\", "/").replace(/\/+$/u, "");
+	const normLower = norm.toLowerCase();
+	const sysTmpLower = tmpdir().replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
 	if (
-		norm.startsWith("/tmp/") ||
-		norm.startsWith("/private/tmp/") ||
-		norm.startsWith("/var/folders/") ||
-		norm.startsWith("/private/var/folders/") ||
-		(sysTmp && norm.startsWith(`${sysTmp}/`)) ||
+		normLower.startsWith("/tmp/") ||
+		normLower.startsWith("/private/tmp/") ||
+		normLower.startsWith("/var/folders/") ||
+		normLower.startsWith("/private/var/folders/") ||
+		(sysTmpLower && normLower.startsWith(`${sysTmpLower}/`)) ||
 		/\/temp\//iu.test(norm)
 	) {
 		return true;

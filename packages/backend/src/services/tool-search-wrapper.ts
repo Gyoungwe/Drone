@@ -19,6 +19,28 @@ function tokenizeQuery(query: string): string[] {
 	];
 }
 
+const DECLARABLE_PROP_NAME_RE = /^[a-zA-Z0-9_.-]{1,64}$/u;
+
+/** Mirrors Pi's `isMcpInputSchemaDeclarable` so exact-match loads never declare provider-rejected schemas. */
+function isDeclarableToolSchema(schema: unknown): boolean {
+	if (Array.isArray(schema)) return schema.every(isDeclarableToolSchema);
+	if (typeof schema !== "object" || schema === null) return true;
+	return Object.entries(schema).every(([key, value]) => {
+		if (key === "properties" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+			return Object.entries(value).every(
+				([name, prop]) => DECLARABLE_PROP_NAME_RE.test(name) && isDeclarableToolSchema(prop),
+			);
+		}
+		return (
+			key === "const" ||
+			key === "enum" ||
+			key === "default" ||
+			key === "examples" ||
+			isDeclarableToolSchema(value)
+		);
+	});
+}
+
 function findAlreadyActiveMatches(
 	pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools">,
 	query: string,
@@ -32,11 +54,17 @@ function findAlreadyActiveMatches(
 	const matched: string[] = [];
 	for (const name of activeNames) {
 		const lower = name.toLowerCase();
-		const nameParts = new Set(lower.split(/[_-]+/u).filter((part) => part.length >= 2));
-		const exactOrSub =
+		const nameParts = lower.split(/[_-]+/u).filter((part) => part.length >= 2);
+		const namePartSet = new Set(nameParts);
+		const exactOrPart =
 			lower === queryLower ||
-			tokens.some((tok) => lower === tok || (tok.length >= 3 && (lower.includes(tok) || nameParts.has(tok))));
-		if (exactOrSub) {
+			tokens.some(
+				(tok) =>
+					lower === tok ||
+					namePartSet.has(tok) ||
+					(tok.length >= 4 && nameParts.some((part) => part.startsWith(tok))),
+			);
+		if (exactOrPart) {
 			matched.push(name);
 			continue;
 		}
@@ -46,6 +74,12 @@ function findAlreadyActiveMatches(
 		}
 	}
 	return matched;
+}
+
+function findExactActiveMatch(pi: Pick<ExtensionAPI, "getActiveTools">, query: string): string | undefined {
+	const trimmed = query.trim().toLowerCase();
+	if (!trimmed || /\s/u.test(trimmed)) return undefined;
+	return pi.getActiveTools().find((name) => name !== TOOL_SEARCH_TOOL_NAME && name.toLowerCase() === trimmed);
 }
 
 function findExactDeferredMatch(
@@ -61,7 +95,8 @@ function findExactDeferredMatch(
 			(item) =>
 				!activeSet.has(item.name) &&
 				(item.exposure === "deferred" || item.exposure === "codemode") &&
-				item.name.toLowerCase() === trimmed,
+				item.name.toLowerCase() === trimmed &&
+				isDeclarableToolSchema(item.parameters),
 		);
 	return tool ? { name: tool.name, description: tool.description } : undefined;
 }
@@ -70,6 +105,12 @@ function prependAlreadyAvailable(text: string, alreadyAvailable: readonly string
 	if (!alreadyAvailable.length) return text;
 	const prefix = `Already available (direct/active, no load needed): ${alreadyAvailable.join(", ")}`;
 	return text ? `${prefix}\n${text}` : prefix;
+}
+
+function isValidOptionalLimit(rawLimit: unknown): boolean {
+	return (
+		rawLimit === undefined || (typeof rawLimit === "number" && Number.isInteger(rawLimit) && rawLimit > 0)
+	);
 }
 
 function clampSearchLimit(rawLimit: unknown): unknown {
@@ -84,9 +125,19 @@ function wrapToolSearchExecute(pi: ExtensionAPI, baseDef: ToolDefinition): ToolD
 	return async (toolCallId, rawParams, signal, onUpdate, ctx) => {
 		const params = (rawParams ?? {}) as { query?: unknown; limit?: unknown };
 		const query = typeof params.query === "string" ? params.query : "";
+		const validLimit = isValidOptionalLimit(params.limit);
+
+		const exactActive = validLimit && query.trim() ? findExactActiveMatch(pi, query) : undefined;
+		if (exactActive) {
+			return {
+				content: [{ type: "text", text: prependAlreadyAvailable("", [exactActive]) }],
+				details: { loaded: [], alreadyAvailable: [exactActive] },
+			};
+		}
+
 		const alreadyAvailable = query.trim() ? findAlreadyActiveMatches(pi, query) : [];
 
-		const exact = query.trim() ? findExactDeferredMatch(pi, query) : undefined;
+		const exact = validLimit && query.trim() ? findExactDeferredMatch(pi, query) : undefined;
 		if (exact) {
 			pi.setActiveTools([...pi.getActiveTools(), exact.name]);
 			const firstLine = exact.description.trim().split(/\r?\n/u)[0] ?? "";

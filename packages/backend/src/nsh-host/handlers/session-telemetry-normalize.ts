@@ -69,7 +69,7 @@ export function sanitizeTurns(raw: unknown, fallbackIso: string): T.RoutingTurnR
 			...(act ? { predictedAction: act } : {}),
 			confidence: conf,
 			latencyMs: lat,
-			fallbackToRules: Boolean(item.fallbackToRules),
+			fallbackToRules: item.fallbackToRules === true || item.fallbackUsed === true,
 			...(attempted ? { attemptedEngine: attempted } : {}),
 			...(selected ? { selectedEngine: selected } : {}),
 			...(reason ? { reason } : {}),

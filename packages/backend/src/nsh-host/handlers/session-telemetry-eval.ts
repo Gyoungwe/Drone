@@ -11,10 +11,10 @@ import {
 } from "./session-telemetry-store";
 
 const BUILTIN_TOOLS = new Set(
-	"read write edit bash grep find ls ask_user tool_search capability_load codemode".split(" "),
+	"read write edit bash powershell grep find ls ask_user tool_search capability_load codemode".split(" "),
 );
 const NEUTRAL_TOOLS = new Set(
-	"read write edit bash grep find ls ask_user tool_search capability_load bot_roster".split(" "),
+	"read write edit bash powershell grep find ls ask_user tool_search capability_load bot_roster".split(" "),
 );
 const SKILL_PATH_RE = /(?:^|[/\\])skills[/\\]([a-zA-Z0-9._-]{1,80})[/\\]SKILL\.md$/i;
 const DOMAIN_ALIASES = new Map([
@@ -292,7 +292,7 @@ export function applyMessageEnd(s: MutableTelemetryState, msg: Record<string, un
 				: {}),
 			confidence: hint.route.confidence,
 			latencyMs,
-			fallbackToRules: Boolean(d.fallbackToRules || d.fallbackUsed || d.fallback),
+			fallbackToRules: d.fallbackToRules === true || d.fallbackUsed === true || d.fallback === true,
 			...(typeof d.attemptedEngine === "string" && d.attemptedEngine.trim()
 				? { attemptedEngine: d.attemptedEngine.trim().slice(0, 64) }
 				: {}),

@@ -145,7 +145,9 @@ describe("ancestor skill isolation and rankSkills threshold", () => {
 		);
 		expect(state.entries.map((e) => e.name)).not.toContain("improve-animations");
 	});
+});
 
+describe("rankSkills threshold and weak-word filtering", () => {
 	it("rejects weak-word-only description matches in rankSkills and returns empty on no reliable match", () => {
 		const entries: IndexedEntry[] = [
 			makeSkillEntry(
@@ -166,10 +168,63 @@ describe("ancestor skill isolation and rankSkills threshold", () => {
 			),
 		];
 		expect(rankSkills(entries, { domains: ["research-planning"], query: "plan" })).toEqual([]);
+		expect(
+			rankSkills(
+				[
+					makeSkillEntry(
+						"improve-animations",
+						"制定动画实施计划和过渡方案",
+						"CSS 动画计划",
+						"rule",
+						"auto",
+						"project",
+					),
+				],
+				{ domains: ["research-planning"], query: "计划" },
+			),
+		).toEqual([]);
 		const matched = rankSkills(entries, {
 			domains: ["research-planning"],
 			query: "scientific hypothesis experimental design",
 		});
 		expect(matched.map((e) => e.name)).toEqual(["hypothesis-generation"]);
+	});
+});
+
+describe("rankSkills Chinese research recall", () => {
+	it("preserves Chinese research query recall for single-cell and knowledge-base skills", () => {
+		const scEnglish: IndexedEntry = {
+			...makeSkillEntry(
+				"scanpy-analysis",
+				"Single-cell RNA-seq clustering, marker genes and trajectory analysis with Scanpy",
+				"Scanpy scRNA-seq",
+				"declared",
+				"bundled",
+				"user",
+			),
+			domain: "single-cell-omics",
+		};
+		const kbVault: IndexedEntry = {
+			...makeSkillEntry(
+				"research-vault",
+				"知识库（Obsidian Vault）：检索、阅读并引用本地笔记，主题记忆与 Wiki 更新",
+				"知识库检索",
+				"declared",
+				"bundled",
+				"user",
+			),
+			domain: "knowledge-base",
+		};
+		expect(
+			rankSkills([scEnglish], { domains: ["single-cell-omics"], query: "帮我做单细胞分析" }).map(
+				(e) => e.name,
+			),
+		).toEqual(["scanpy-analysis"]);
+		expect(
+			rankSkills([kbVault], { domains: ["knowledge-base"], query: "查询肝纤维化知识库" }).map((e) => e.name),
+		).toEqual(["research-vault"]);
+		expect(
+			rankSkills([kbVault], { domains: ["knowledge-base"], query: "帮我查肝纤维化" }).map((e) => e.name),
+		).toEqual(["research-vault"]);
 	});
 });

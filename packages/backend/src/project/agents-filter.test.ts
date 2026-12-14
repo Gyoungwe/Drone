@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,5 +36,26 @@ describe("filterProjectAgentsFiles", () => {
 		);
 
 		expect(filtered.map((f) => f.path)).toEqual([projectAgents, userAgents]);
+	});
+
+	it("blocks symlinked AGENTS.md escaping project root via realpathSync", () => {
+		const root = mkdtempSync(join(tmpdir(), "drone-agents-symlink-"));
+		dirs.push(root);
+		const parentAgents = join(root, "AGENTS.md");
+		const projectDir = join(root, "projects", "study-b");
+		const agentDir = join(root, "agent");
+		const symlinkAgents = join(projectDir, "AGENTS.md");
+
+		mkdirSync(projectDir, { recursive: true });
+		mkdirSync(agentDir, { recursive: true });
+		writeFileSync(parentAgents, "# Escaped ancestor rules\n");
+		symlinkSync(parentAgents, symlinkAgents);
+
+		const filtered = filterProjectAgentsFiles(
+			[{ path: symlinkAgents, content: "# Escaped" }],
+			projectDir,
+			agentDir,
+		);
+		expect(filtered).toEqual([]);
 	});
 });

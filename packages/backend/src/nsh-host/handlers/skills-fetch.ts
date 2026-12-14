@@ -43,7 +43,12 @@ export interface FetchedSkillBundle {
 	readonly skippedUnsupported: string[];
 }
 
-const GITHUB_API_HOST = "api.github.com";
+const GITHUB_API_ORIGIN = "https://api.github.com";
+const SAFE_BEARER_TOKEN_RE = /^[\x21-\x7e]{1,512}$/u;
+const readSafeGithubToken = () =>
+	[process.env.GITHUB_TOKEN, process.env.GH_TOKEN]
+		.map((r) => r?.trim() ?? "")
+		.find((v) => SAFE_BEARER_TOKEN_RE.test(v)) ?? "";
 const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_REPO_SEG_RE = /^[A-Za-z0-9_.-]+$/u;
 const SHORTHAND_RE = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/u;
@@ -154,7 +159,7 @@ export async function fetchSafeHttpsBuffer(
 ): Promise<{ buffer: Buffer; url: string }> {
 	const maxBytes = options.maxBytes ?? MAX_REMOTE_API_BYTES;
 	const fetchImpl = options.fetchImpl ?? fetch;
-	const ghToken = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || "";
+	const ghToken = readSafeGithubToken();
 	let current = assertSafeHttpsUrl(rawUrl);
 	const initialOrigin = current.origin;
 	const allowedHosts = options.allowedHosts?.map((h) => h.toLowerCase());
@@ -164,15 +169,8 @@ export async function fetchSafeHttpsBuffer(
 		await assertSafeDns(current.hostname, options.lookupImpl);
 		const headers: Record<string, string> = { "User-Agent": "Drone-NSH" };
 		if (options.accept) headers.Accept = options.accept;
-		if (
-			hop === 0 &&
-			ghToken &&
-			!headers.Authorization &&
-			current.origin === initialOrigin &&
-			current.hostname.toLowerCase() === GITHUB_API_HOST &&
-			(!current.port || current.port === "443")
-		)
-			headers.Authorization = `Bearer ${ghToken}`;
+		const allowAuth = hop === 0 && ghToken && !headers.Authorization && current.origin === GITHUB_API_ORIGIN;
+		if (allowAuth && current.origin === initialOrigin) headers.Authorization = `Bearer ${ghToken}`;
 		const ctrl = new AbortController();
 		const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? 15_000);
 		try {
@@ -285,13 +283,11 @@ function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
 	for (const entry of tree) {
 		if (!entry.path?.startsWith(prefix)) continue;
 		const relPath = entry.path.slice(prefix.length);
-		if (entry.mode === "120000") {
+		if (entry.mode === "120000")
 			throw new NshHostError("INVALID_PATH", `Refused symlink in remote bundle: ${relPath}`);
-		}
 		if (entry.type !== "blob") continue;
-		if (basename(relPath.replaceAll("\\", "/")).toLowerCase() === DRONE_SOURCE_LOCK_FILENAME) {
+		if (basename(relPath.replaceAll("\\", "/")).toLowerCase() === DRONE_SOURCE_LOCK_FILENAME)
 			throw new NshHostError("INVALID_PATH", "Refused forged .drone-source.json inside remote skill bundle");
-		}
 		assertSafeBundleRelativePath(relPath);
 		if (!isAllowedSkillBundlePath(relPath)) {
 			skippedUnsupported.push(relPath);

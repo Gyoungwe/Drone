@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import {
@@ -32,15 +33,29 @@ export type ExtensionFactoryBuilder = (
 	modeRef?: PermissionModeRef,
 ) => InlineExtension[];
 
+const realpathNative = realpathSync.native ?? realpathSync;
+
+function canonicalizeForContainment(filePath: string): string {
+	const resolved = resolve(filePath);
+	const missing: string[] = [];
+	let cur = resolved;
+	while (!existsSync(cur)) {
+		const parent = dirname(cur);
+		if (parent === cur) return resolved;
+		missing.push(cur.slice(parent.length + (parent.endsWith("/") || parent.endsWith("\\") ? 0 : 1)));
+		cur = parent;
+	}
+	try {
+		const base = realpathNative(cur);
+		return missing.length ? join(base, ...missing.reverse()) : base;
+	} catch {
+		return resolved;
+	}
+}
+
 function isInsideCanonical(root: string, target: string): boolean {
-	const canon = (p: string) => {
-		try {
-			return existsSync(p) ? realpathSync(p) : p;
-		} catch {
-			return p;
-		}
-	};
-	return insidePath(canon(root), canon(target));
+	if (!root.trim() || !target.trim()) return false;
+	return insidePath(canonicalizeForContainment(root), canonicalizeForContainment(target));
 }
 
 /**
