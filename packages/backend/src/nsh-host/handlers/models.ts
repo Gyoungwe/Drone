@@ -14,6 +14,7 @@ import {
 } from "../types";
 import { modelRef, unbindModel } from "./bot-models";
 import { authorize } from "./native-auth";
+import { readPersistedSessionModel } from "./session-context-window";
 
 function displayName(id: string, name: string) {
 	if (id === ANTIGRAVITY_PROVIDER_ID || id === LEGACY_ANTIGRAVITY_PROVIDER_ID) return "Google Antigravity";
@@ -83,6 +84,29 @@ async function refreshAuthorizedProvider(
 	}
 }
 
+async function refreshActiveSessionsModel(
+	sessions: NshHostContext["backend"]["sessions"],
+	provider: string,
+	modelId: string,
+): Promise<void> {
+	if (!sessions?.setModel) return;
+	const active = sessions.listActiveSessionRuntime?.() ?? [];
+	if (!active.length) return;
+	const targetProvider = normalizeAntigravityProviderId(provider);
+	const metas = (await sessions.listAllSessions?.().catch(() => [])) ?? [];
+	const metaById = new Map(metas.map((item) => [item.sessionId, item]));
+	for (const runtime of active) {
+		const meta = metaById.get(runtime.sessionId);
+		const current =
+			meta?.model ?? (meta?.sessionFile ? await readPersistedSessionModel(meta.sessionFile) : null);
+		if (!current) continue;
+		if (normalizeAntigravityProviderId(current.provider) !== targetProvider || current.modelId !== modelId) {
+			continue;
+		}
+		await sessions.setModel(runtime.sessionId, targetProvider, modelId).catch(() => undefined);
+	}
+}
+
 export function modelHandlers(ctx: NshHostContext) {
 	const { backend } = ctx;
 	const { settings, models } = backend;
@@ -135,6 +159,7 @@ export function modelHandlers(ctx: NshHostContext) {
 				imageInput: supportsVision,
 				contextWindow,
 			});
+			await refreshActiveSessionsModel(backend.sessions, m.provider, m.id).catch(() => undefined);
 			return listModels();
 		},
 		"settings.toggleModelEnabled": async (ref, enabled) => {

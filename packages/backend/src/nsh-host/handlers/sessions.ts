@@ -21,6 +21,7 @@ import {
 } from "./context-usage-map";
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
+import { resolvePersistedSessionContextWindow } from "./session-context-window";
 import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
 import { workspacePath } from "./workspace";
 
@@ -63,9 +64,8 @@ function mapSessionMeta(
 }
 
 function requireSessions(ctx: NshHostContext) {
-	if (!ctx.backend.sessions) {
+	if (!ctx.backend.sessions)
 		throw new NshHostError("SERVICE_UNAVAILABLE", "Session service is not initialized");
-	}
 	return ctx.backend.sessions;
 }
 
@@ -118,10 +118,11 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
 				.filter((r) => r.sessionId === sessionId)
 				.map(mapPermissionRequest);
+			const resolveMax = () => resolvePersistedSessionContextWindow(ctx, sessionId);
 			const [context, todos] = await Promise.all([
 				found.active
-					? readLiveContextUsage(sessions, sessionId)
-					: Promise.resolve(buildPersistedHistoryContextUsage(rawMessages)),
+					? readLiveContextUsage(sessions, sessionId, resolveMax)
+					: resolveMax().then((max) => buildPersistedHistoryContextUsage(rawMessages, max)),
 				todosPromise,
 			]);
 			return {
@@ -310,8 +311,11 @@ function sessionActions(
 			await requireSessions(ctx).archiveSession(String(rawSessionId ?? ""));
 		},
 
-		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> =>
-			resolveSessionContextUsage(requireSessions(ctx), String(rawSessionId ?? "")),
+		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> => {
+			const id = String(rawSessionId ?? "");
+			const getMax = () => resolvePersistedSessionContextWindow(ctx, id);
+			return resolveSessionContextUsage(requireSessions(ctx), id, getMax);
+		},
 	};
 }
 function getChildHandler(ctx: NshHostContext): RpcHandler {

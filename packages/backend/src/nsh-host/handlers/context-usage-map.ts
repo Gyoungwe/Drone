@@ -9,6 +9,7 @@ import type {
 } from "@drone/shared";
 import { estimateSegmentTokens } from "../../session/context-segments";
 import type { ContextBreakdownItem, ContextBreakdownSegment, ContextUsageSnapshot } from "../types";
+import { applyResolvedContextWindow } from "./session-context-window";
 
 type BucketKey = ContextBreakdownSegment["key"];
 
@@ -345,32 +346,36 @@ export interface ContextUsageSessionReader {
 export async function readLiveContextUsage(
 	sessions: ContextUsageSessionReader,
 	sessionId: string,
+	resolveMaxTokens?: () => Promise<number | undefined>,
 ): Promise<ContextUsageSnapshot> {
-	const [usage, breakdown] = await Promise.all([
+	const [usage, breakdown, resolvedMax] = await Promise.all([
 		sessions.getContextUsage(sessionId),
 		sessions.getContextBreakdown?.(sessionId).catch(() => null) ?? Promise.resolve(null),
+		resolveMaxTokens?.().catch(() => undefined) ?? Promise.resolve(undefined),
 	]);
-	return mapContextUsageWithBreakdown(usage, breakdown);
+	return applyResolvedContextWindow(mapContextUsageWithBreakdown(usage, breakdown), resolvedMax);
 }
 
 export async function resolveSessionContextUsage(
 	sessions: ContextUsageSessionReader,
 	sessionId: string,
+	resolveMaxTokens?: () => Promise<number | undefined>,
 ): Promise<ContextUsageSnapshot> {
+	const getMax = () => resolveMaxTokens?.().catch(() => undefined) ?? Promise.resolve(undefined);
 	const isActive = sessions.listActiveSessionRuntime?.().some((r) => r.sessionId === sessionId) ?? false;
 	if (isActive) {
 		try {
-			return await readLiveContextUsage(sessions, sessionId);
+			return await readLiveContextUsage(sessions, sessionId, resolveMaxTokens);
 		} catch (error) {
 			const peeked = await sessions.peekSessionMessages?.(sessionId).catch(() => null);
-			if (peeked) return buildPersistedHistoryContextUsage(peeked);
+			if (peeked) return buildPersistedHistoryContextUsage(peeked, await getMax());
 			throw error;
 		}
 	}
 
 	if (sessions.peekSessionMessages) {
 		const peeked = await sessions.peekSessionMessages(sessionId).catch(() => null);
-		if (peeked !== null) return buildPersistedHistoryContextUsage(peeked);
+		if (peeked !== null) return buildPersistedHistoryContextUsage(peeked, await getMax());
 	}
 
 	const exists = (await sessions.listAllSessions?.().catch(() => []))?.some((m) => m.sessionId === sessionId);
@@ -378,8 +383,8 @@ export async function resolveSessionContextUsage(
 		const fallback = !sessions.peekSessionMessages
 			? ((await sessions.getSessionMessages?.(sessionId).catch(() => [])) ?? [])
 			: [];
-		return buildPersistedHistoryContextUsage(fallback);
+		return buildPersistedHistoryContextUsage(fallback, await getMax());
 	}
 
-	return readLiveContextUsage(sessions, sessionId);
+	return readLiveContextUsage(sessions, sessionId, resolveMaxTokens);
 }
