@@ -1,4 +1,4 @@
-# Plotting-Recipes 标准化配方模板与拆解清单
+# 科研绘图审美配方标准化模板与拆解清单
 
 ## 一、多模态读图拆解清单
 - **图表类型**：`volcano` / `heatmap` / `box-violin` / `umap-spatial` / `kaplan-meier` / `enrichment-dotplot` / `sankey-alluvial` / `multi-panel`
@@ -6,7 +6,7 @@
 - **字体与层级**：字体族（如 Arial / Helvetica / DejaVu Sans）、标题 / 轴标题 / 刻度 / 注释字号与字重
 - **几何与版式**：轴脊去上右框线、网格线可见度、散点大小/透明度/描边、误差棒线宽与帽宽、图例位置与列数、统计标注与防遮挡（如 `adjustText` / `ggrepel`）、宽高比与留白节奏
 
-## 二、配方文档完整模板（`Plotting-Recipes/<chart_type>-<slug>.md`）
+## 二、配方文档完整模板（`<chart_type>-<slug>.md`，带 `figure-recipe` 标签）
 
 ```markdown
 ---
@@ -33,5 +33,5 @@ updated: YYYY-MM-DD
 - YYYY-MM-DD：初始提取自 `<source>`。
 ```
 
-## 三、索引文件规范（`Plotting-Recipes/INDEX.md`）
-按 `chart_type` 分组列出每份配方的相对路径与一句话适用场景，便于绘前一次读取快速命中。
+## 三、检索规范
+通过 `knowledge_search` 按 `figure-recipe` 标签与 `chart_type` 检索用户知识库，不假设固定子目录。

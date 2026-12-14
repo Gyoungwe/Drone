@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createNshRouter } from "./router";
+import type { FastBrainStatus } from "./types";
 
 async function installFixture(agentDir: string) {
 	const root = join(agentDir, "npm/node_modules/@gyoungwe/pi-fastbrain");
@@ -49,25 +50,113 @@ it("opens only enabled task assistance, masks keys and binds the NSH switch to m
 	await expect(invoke("settings.patch", [{ fastBrainKey: secret }])).rejects.toThrow();
 	await expect(invoke("settings.setFastBrainMode", ["bad"])).rejects.toThrow();
 	await expect(invoke("settings.setFastBrainKey", [" "])).rejects.toThrow();
-	expect(await invoke("settings.setFastBrainKey", [secret])).toEqual({
+	expect(await invoke("settings.setFastBrainKey", [secret])).toMatchObject({
 		installed: true,
 		mode: null,
 		keySet: true,
 	});
-	expect(await invoke("settings.setFastBrainMode", ["jev"])).toEqual({
+	expect(await invoke("settings.setFastBrainMode", ["jev"])).toMatchObject({
 		installed: true,
 		mode: "jev",
 		keySet: true,
 	});
 	expect(await invoke("settings.get", [])).toMatchObject({ fastBrainEnabled: true });
 	await patch(false);
-	expect(await get()).toEqual({ installed: true, mode: null, keySet: true });
+	expect(await get()).toMatchObject({ installed: true, mode: null, keySet: true });
 	await patch(true);
-	expect(await get()).toEqual({ installed: true, mode: "local", keySet: true });
-	expect(await invoke("settings.setFastBrainKey", [null])).toEqual({
+	expect(await get()).toMatchObject({ installed: true, mode: "local", keySet: true });
+	expect(await invoke("settings.setFastBrainKey", [null])).toMatchObject({
 		installed: true,
 		mode: "local",
 		keySet: false,
+	});
+});
+
+async function seedCorpusFixture(agentDir: string) {
+	await installFixture(agentDir);
+	await writeFile(
+		join(agentDir, "settings.json"),
+		JSON.stringify({ packages: ["npm:@gyoungwe/pi-fastbrain"] }),
+	);
+	const corpusDir = join(agentDir, "drone", "decision-corpus");
+	await mkdir(corpusDir, { recursive: true });
+	await writeFile(
+		join(corpusDir, "turn-routing.jsonl"),
+		[
+			JSON.stringify({ question: "turn-routing.v1", teacher: "claude", outcome: "accepted", redacted: true }),
+			JSON.stringify({ question: "turn-routing.v1", private: true, redacted: false }),
+		].join("\n"),
+	);
+	await writeFile(
+		join(corpusDir, "memory-write-gate.jsonl"),
+		`${JSON.stringify({ question: "memory-write-gate.v1", outcome: "accepted", redacted: true })}\n`,
+	);
+	return corpusDir;
+}
+
+it("persists Laya 6 decision point toggles and manages scrubbed decision corpus stats/export/clear", async ({
+	onTestFinished,
+}) => {
+	const agentDir = await mkdtemp(join(tmpdir(), "nsh-fastbrain-corpus-"));
+	onTestFinished(() => rm(agentDir, { recursive: true, force: true }));
+	const corpusDir = await seedCorpusFixture(agentDir);
+	const { invoke } = createNshRouter({
+		agentDir,
+		backend: {},
+		defaultCwd: agentDir,
+		workspaceRoots: new Set([agentDir]),
+		extensionRoots: [],
+		emitEvent: () => undefined,
+	});
+
+	const initial = (await invoke("settings.getFastBrain", [])) as FastBrainStatus;
+	expect(initial.points?.map((p) => p.key)).toEqual([
+		"catalogClassify",
+		"turnRouting",
+		"routineScreening",
+		"recallGate",
+		"recallRerank",
+		"memoryWriteGate",
+	]);
+	expect(initial).toMatchObject({
+		corpusCaptureEnabled: false,
+		corpusDir,
+		corpusStats: {
+			total: 3,
+			withTeacher: 1,
+			withOutcome: 2,
+			byQuestion: { "turn-routing.v1": 2, "memory-write-gate.v1": 1 },
+		},
+	});
+
+	const updated = (await invoke("settings.setFastBrain", [
+		{ points: { turnRouting: false, memoryWriteGate: false }, corpusCaptureEnabled: true },
+	])) as FastBrainStatus;
+	expect(updated.corpusCaptureEnabled).toBe(true);
+	expect(updated.points?.find((p) => p.key === "turnRouting")?.enabled).toBe(false);
+	expect(updated.points?.find((p) => p.key === "memoryWriteGate")?.enabled).toBe(false);
+
+	const exportDir = await realpath(agentDir);
+	const cleanPath = join(exportDir, "exported-clean.jsonl");
+	expect(
+		await invoke("settings.exportFastBrainCorpus", [{ mode: "clean-open", destPath: cleanPath }]),
+	).toMatchObject({
+		canceled: false,
+		path: cleanPath,
+		count: 2,
+		mode: "clean-open",
+	});
+	expect((await readFile(cleanPath, "utf8")).trim().split("\n")).toHaveLength(2);
+	const allPath = join(exportDir, "exported-all.jsonl");
+	expect(await invoke("settings.exportFastBrainCorpus", [{ mode: "all", destPath: allPath }])).toMatchObject({
+		canceled: false,
+		path: allPath,
+		count: 3,
+		mode: "all",
+	});
+	expect(await invoke("settings.clearFastBrainCorpus", [])).toMatchObject({
+		cleared: 2,
+		corpusStats: { total: 0, withTeacher: 0, withOutcome: 0, byQuestion: {} },
 	});
 });
 

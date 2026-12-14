@@ -16,7 +16,6 @@ const CODEMODE_TOOL_NAME = "codemode";
 export const MAIN_SESSION_RETIRED_TOOLS: readonly string[] = [
 	"set_status",
 	"task_status",
-	"task_plan",
 	"task_wait",
 	"task_reconcile",
 	"task_evidence_restore",
@@ -54,7 +53,6 @@ export const MAIN_SESSION_DEFAULT_TOOL_MODIFIERS: readonly string[] = [
  */
 export const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
 	"capability_load",
-	"capability_acquire",
 	"tool_search",
 	"codemode",
 	"subagent",
@@ -68,39 +66,12 @@ export const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
 const DEFAULT_PI_PREAMBLE =
 	"You are Drone's research assistant: plan, fetch real data, analyze reproducibly, verify, and deliver; use domain tools and specialist bots when they fit, and bash/scripts when custom analysis is needed.";
 
-const FASTBRAIN_PATH_RE = /(?:^|[/\\])pi-fastbrain(?:[/\\]|$)/u;
-
-function stripPromptForFastbrainRefresh(handlers: ((...args: unknown[]) => Promise<unknown>)[]) {
-	return handlers.map((handler) => async (event: unknown, ...rest: unknown[]) => {
-		if (event && typeof event === "object" && "prompt" in event) {
-			const { prompt: _omitted, ...withoutPrompt } = event as Record<string, unknown>;
-			return handler(withoutPrompt, ...rest);
-		}
-		return handler(event, ...rest);
-	});
-}
-
 /**
  * Demote low-frequency management/replay tools to `exposure: "deferred"` so they do not consume
  * first-turn direct slots in main sessions while remaining discoverable via `tool_search` and `codemode`.
- * Also prevents duplicate per-turn routing inference when both `drone-harness` and `pi-fastbrain` are loaded.
  */
 export function demoteMainSessionToolsOverride(result: LoadExtensionsResult): LoadExtensionsResult {
-	const hasHarnessRouter = result.extensions.some((ext) => ext.tools.has("capability_load"));
 	for (const ext of result.extensions) {
-		// While pi-core@1.1.1 is still locked, its legacy task_plan workbench tool_call guard would
-		// block subagent/bash/write once task_plan is excluded; disarm it until pi-core@1.1.2 lands.
-		if (ext.tools.has("task_plan")) {
-			ext.handlers.delete("tool_call");
-		}
-		// Keep pi-fastbrain's before_agent_start refresh(ctx) and teacher tracking, but omit `prompt`
-		// when drone-harness already owns turn routing so each user turn runs classification once.
-		if (hasHarnessRouter && FASTBRAIN_PATH_RE.test(ext.resolvedPath || ext.path)) {
-			const beforeHandlers = ext.handlers.get("before_agent_start");
-			if (beforeHandlers?.length) {
-				ext.handlers.set("before_agent_start", stripPromptForFastbrainRefresh(beforeHandlers));
-			}
-		}
 		for (const [name, registered] of ext.tools.entries()) {
 			if (!MAIN_SESSION_DEFERRED_TOOLS.has(name)) continue;
 			const exposure = registered.definition.exposure;

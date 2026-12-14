@@ -7,7 +7,7 @@ memory: global
 memory-access: { project: readwrite, global: readwrite }
 permission: ask
 calls: "*"
-tools: [read, bash, edit, write, grep, find, ls, subagent, ask_user, deliver_files, capability_load, capability_acquire, tool_search, codemode, todo, memory_save, show_image, bot_roster]
+tools: [read, bash, edit, write, grep, find, ls, subagent, ask_user, deliver_files, capability_load, tool_search, codemode, todo, memory_save, show_image, bot_roster]
 skills: [main-delegate, main-catch-up, main-deliver, main-candidates, evidence-flywheel, capability-request]
 schedule: []
 enabled: true

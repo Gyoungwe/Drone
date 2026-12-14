@@ -21,6 +21,7 @@ const SOURCE_DIR = join(REPO_ROOT, "packages", "contracts", "src", "nsh-protocol
 const ORDERED_MODULES = [
 	"shared-types.ts",
 	"client-types.ts",
+	"types-updates.ts",
 	"host-types.ts",
 	"types-connectors.ts",
 	"types-knowledge.ts",

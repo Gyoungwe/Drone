@@ -17,12 +17,7 @@ it("works with only skills installed: level 0 lists the directory and resident s
 	const { session, faux, indexDir, late } = await setup();
 	faux.setResponses([fauxAssistantMessage("ok")]);
 	await session.prompt("你好");
-	expect(skillNames(session)).toEqual([
-		"capability-directory",
-		"research-vault",
-		"capability-request",
-		"main-delegate",
-	]);
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
 	expect(JSON.stringify(session.messages)).toMatch(/single-cell-omics 单细胞与转录组\(\d+\)/);
 	expect(await readIndexNames(indexDir)).toEqual(
 		expect.arrayContaining([
@@ -204,7 +199,7 @@ it("capability_load unlocks at most Top 3 matching skills by query and supports 
 
 	await session.prompt("继续");
 	const listedAfterLoad = skillNames(session);
-	const resident = new Set(["capability-directory", "research-vault", "capability-request", "main-delegate"]);
+	const resident = new Set(["capability-directory", "research-vault", "main-delegate"]);
 	const unlockedAfterLoad = listedAfterLoad.filter((name) => !resident.has(name));
 	expect(unlockedAfterLoad.length).toBeLessThanOrEqual(3);
 	expect(unlockedAfterLoad).toContain("scvelo-velocity");
@@ -215,12 +210,7 @@ it("capability_load unlocks at most Top 3 matching skills by query and supports 
 
 	await session.prompt("reset all");
 	await session.prompt("check after reset");
-	expect(skillNames(session)).toEqual([
-		"capability-directory",
-		"research-vault",
-		"capability-request",
-		"main-delegate",
-	]);
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
 });
 
 it("hot-indexes a newly downloaded skill in homeDir/.agents/skills mid-session without reloading", async () => {

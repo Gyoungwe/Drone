@@ -5,6 +5,7 @@ import { createOpsHandlers } from "./handlers/ops";
 import { createTelemetryHandlers } from "./handlers/session-telemetry";
 import { createSessionHandlers } from "./handlers/sessions";
 import { createSettingsHandlers } from "./handlers/settings";
+import { createUpdateHandlers } from "./handlers/updates";
 import { createWorkspaceHandlers } from "./handlers/workspace";
 import { type NshHostContext, NshHostError, type RpcHandler } from "./types";
 
@@ -29,6 +30,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createOpsHandlers(ctx),
 			...createSettingsHandlers(ctx),
 			...createTelemetryHandlers(ctx),
+			...createUpdateHandlers(ctx),
 		}),
 	);
 

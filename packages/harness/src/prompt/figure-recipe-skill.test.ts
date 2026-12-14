@@ -20,8 +20,8 @@ describe("figure-aesthetic-recipe skill & contract wiring", () => {
 		expect(skillContent).toContain("domain: figures-presentation");
 		expect(skillContent).toContain("Ingest Mode");
 		expect(skillContent).toContain("Apply Mode");
-		expect(skillContent).toContain("Plotting-Recipes/<chart_type>-<slug>.md");
-		expect(skillContent).toContain("Plotting-Recipes/INDEX.md");
+		expect(skillContent).not.toContain("Plotting-Recipes/");
+		expect(skillContent).toContain("figure-recipe");
 		expect(skillContent).toContain("type: figure-recipe");
 		expect(skillContent).toContain("chart_type:");
 		expect(skillContent).toContain("palette:");
@@ -39,13 +39,11 @@ describe("figure-aesthetic-recipe skill & contract wiring", () => {
 		expect(skillContent).toContain("strict");
 	});
 
-	it("wires Plotting-Recipes and figure-aesthetic-recipe into HARNESS_CONTRACT", () => {
-		expect(HARNESS_CONTRACT).toContain("Plotting-Recipes/");
-		expect(HARNESS_CONTRACT).toContain("figure-aesthetic-recipe");
-		expect(HARNESS_CONTRACT).toContain("Paper2Agent");
+	it("keeps phantom Plotting-Recipes/ directory out of global HARNESS_CONTRACT", () => {
+		expect(HARNESS_CONTRACT).not.toContain("Plotting-Recipes/");
 
 		const rendered = renderHarnessPromptLayer("default", ["figure-aesthetic-recipe"], "quick");
-		expect(rendered).toContain("Plotting-Recipes/");
+		expect(rendered).not.toContain("Plotting-Recipes/");
 		expect(rendered).toContain("figure-aesthetic-recipe");
 	});
 

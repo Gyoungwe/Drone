@@ -229,6 +229,7 @@ export async function checkReviewViaPiBots(
 	error?: string;
 	reviewed?: Record<string, { independent: boolean }>;
 	unsignedReview?: boolean;
+	unverifiedDraft?: boolean;
 }> {
 	const analysisPaths = paths.filter(isAnalysisResultPath);
 	if (analysisPaths.length === 0) return { ok: true };
@@ -249,7 +250,9 @@ export async function checkReviewViaPiBots(
 			? [requestedPath]
 			: [requestedPath, canonicalFilePath];
 		const queries = await Promise.all(queryPaths.map((path) => queryPiBotsReview(events, path)));
-		if (!queries.some((query) => query.claimed)) return { ok: true };
+		if (!queries.some((query) => query.claimed)) {
+			return { ok: true, unverifiedDraft: true };
+		}
 		const replies = queries.flatMap((query) => query.values);
 		const relevantReplies = replies.filter((reply) => reply?.found !== false);
 		for (const res of relevantReplies.length > 0 ? relevantReplies : replies.slice(0, 1)) {

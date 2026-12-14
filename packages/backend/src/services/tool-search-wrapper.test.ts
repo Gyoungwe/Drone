@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
+import { readConfiguredMcpServers } from "./tool-search-namespace";
 import {
 	createDroneToolSearchExtension,
 	DRONE_TOOL_SEARCH_DEFAULT_LIMIT,
@@ -249,5 +253,27 @@ describe("createDroneToolSearchExtension MCP namespace scoping", () => {
 		expect(chemblText).toContain("chembl-mcp");
 		expect(chemblText).toContain("no registered tools");
 		expect(getActive()).not.toContain("mcp__galaxy__run_workflow");
+	});
+
+	it("readConfiguredMcpServers recognizes both mcpServers and servers keys", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "drone-mcp-servers-"));
+		try {
+			mkdirSync(join(cwd, ".pi"), { recursive: true });
+			writeFileSync(
+				join(cwd, ".pi", "mcp.json"),
+				JSON.stringify({
+					servers: {
+						"pubmed-alt": { enabled: true },
+						"disabled-srv": { enabled: false },
+					},
+				}),
+				"utf8",
+			);
+			const servers = readConfiguredMcpServers(cwd);
+			expect(servers).toContain("pubmed-alt");
+			expect(servers).not.toContain("disabled-srv");
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
 	});
 });

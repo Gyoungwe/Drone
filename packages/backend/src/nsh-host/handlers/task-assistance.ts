@@ -1,11 +1,27 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { type LocalLayaStatusView, SAFE_DECISION_MODEL_RE } from "@drone/shared";
+import { type DecisionPointsConfig, type LocalLayaStatusView, SAFE_DECISION_MODEL_RE } from "@drone/shared";
 import { fastbrainConfig } from "../../extensions/fastbrain";
 import { privateState } from "../state";
-import { type FastBrainStatus, type NshHostContext, NshHostError, type RpcHandler } from "../types";
+import {
+	type FastBrainPatchInput,
+	type FastBrainStatus,
+	type NshHostContext,
+	NshHostError,
+	type RpcHandler,
+} from "../types";
 import { pick } from "./conversation-files";
 import { assertNoSymlinkAncestors, assertNotProtectedDir, sanitizeSecretText } from "./settings-guards";
+import {
+	buildDecisionPoints,
+	clearFastBrainCorpus,
+	decisionCorpusDir,
+	exportFastBrainCorpus,
+	readLocalDecisionModel,
+	scanLocalCorpusStats,
+	validatePointsPatch,
+	writeLocalDecisionModel,
+} from "./task-assistance-corpus";
 import { publicPath } from "./workspace";
 
 const NOT_INSTALLED_LAYA: LocalLayaStatusView = {
@@ -25,7 +41,6 @@ interface CachedFastBrainMeta {
 	availableModels?: string[];
 	latencyMs?: number;
 }
-
 type FastBrainMetaStore = ReturnType<typeof privateState<CachedFastBrainMeta>>;
 
 async function validateModelDir(ctx: NshHostContext, rawDir: string): Promise<string> {
@@ -60,6 +75,8 @@ async function readFastBrainStatus(
 	let model: string | undefined;
 	let availableModels: string[] | undefined;
 	let localLaya: LocalLayaStatusView | undefined;
+	let pointsCfg: Partial<DecisionPointsConfig> | undefined;
+	let corpusCaptureEnabled: boolean | undefined;
 	if (config) ({ mode, keySet } = await config.read());
 	if (dm) {
 		const view = await dm.getSettings();
@@ -70,6 +87,12 @@ async function readFastBrainStatus(
 		model = view.selectedModel ?? view.resolvedModel;
 		if (view.availableModels?.length) availableModels = [...view.availableModels];
 		if (view.localLaya) localLaya = view.localLaya;
+		pointsCfg = view.points;
+		corpusCaptureEnabled = view.corpusCaptureEnabled;
+	} else {
+		const localFile = await readLocalDecisionModel(ctx.agentDir);
+		pointsCfg = localFile.points;
+		corpusCaptureEnabled = localFile.corpusCaptureEnabled;
 	}
 	if (laya && !localLaya) localLaya = await laya.getStatus();
 	const saved = await metaStore.read().catch(() => ({}) as CachedFastBrainMeta);
@@ -77,6 +100,8 @@ async function readFastBrainStatus(
 	const resolvedModels =
 		availableModels ?? (saved.availableModels?.length ? [...saved.availableModels] : undefined);
 	const latencyMs = lastLatencyMs ?? saved.latencyMs;
+	const corpusDir = decisionCorpusDir(ctx.agentDir);
+	const corpusStats = dm?.getCorpusStats ? await dm.getCorpusStats() : await scanLocalCorpusStats(corpusDir);
 	return {
 		installed: true,
 		mode,
@@ -85,6 +110,10 @@ async function readFastBrainStatus(
 		...(resolvedModels ? { availableModels: resolvedModels } : {}),
 		...(latencyMs !== undefined ? { latencyMs } : {}),
 		...(localLaya ? { localLaya } : {}),
+		points: buildDecisionPoints(pointsCfg),
+		corpusCaptureEnabled: corpusCaptureEnabled ?? false,
+		corpusDir,
+		corpusStats,
 	};
 }
 
@@ -150,6 +179,7 @@ async function applyFastBrainMode(ctx: NshHostContext, mode: unknown) {
 			enabled: mode !== null,
 			engine: mode === "local" ? "laya-local" : mode === "jev" ? "typesafe-cloud" : cur.engine,
 			points: cur.points,
+			corpusCaptureEnabled: cur.corpusCaptureEnabled,
 			...(cur.selectedModel ? { selectedModel: cur.selectedModel } : {}),
 			...(cur.localModelDir !== undefined ? { localModelDir: cur.localModelDir } : {}),
 		});
@@ -187,11 +217,47 @@ async function applyFastBrainModel(ctx: NshHostContext, metaStore: FastBrainMeta
 			enabled: cur.enabled,
 			...(cur.engine ? { engine: cur.engine } : {}),
 			points: cur.points,
+			corpusCaptureEnabled: cur.corpusCaptureEnabled,
 			...(cur.localModelDir !== undefined ? { localModelDir: cur.localModelDir } : {}),
 			selectedModel: model,
 		});
 	}
 	await metaStore.update((old) => ({ ...old, selectedModel: model }));
+	return config;
+}
+
+async function applyFastBrainPatch(ctx: NshHostContext, metaStore: FastBrainMetaStore, rawPatch: unknown) {
+	if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch)) {
+		throw new NshHostError("INVALID_ARGS", "Expected FastBrain patch object");
+	}
+	const patch = rawPatch as FastBrainPatchInput;
+	let config = requireReadyConfig(ctx);
+	if (patch.mode !== undefined) config = await applyFastBrainMode(ctx, patch.mode);
+	if (patch.model !== undefined) config = await applyFastBrainModel(ctx, metaStore, patch.model);
+	const pointsPatch = patch.points !== undefined ? validatePointsPatch(patch.points) : undefined;
+	if (patch.corpusCaptureEnabled !== undefined && typeof patch.corpusCaptureEnabled !== "boolean") {
+		throw new NshHostError("INVALID_ARGS", "Expected boolean corpusCaptureEnabled");
+	}
+	if (pointsPatch !== undefined || patch.corpusCaptureEnabled !== undefined) {
+		if (ctx.backend.decisionModel) {
+			const cur = await ctx.backend.decisionModel.getSettings();
+			await ctx.backend.decisionModel.saveSettings({
+				enabled: cur.enabled,
+				...(cur.engine ? { engine: cur.engine } : {}),
+				points: { ...cur.points, ...(pointsPatch ?? {}) },
+				corpusCaptureEnabled: patch.corpusCaptureEnabled ?? cur.corpusCaptureEnabled,
+				...(cur.selectedModel ? { selectedModel: cur.selectedModel } : {}),
+				...(cur.localModelDir !== undefined ? { localModelDir: cur.localModelDir } : {}),
+			});
+		} else {
+			await writeLocalDecisionModel(ctx.agentDir, {
+				...(pointsPatch ? { points: pointsPatch } : {}),
+				...(patch.corpusCaptureEnabled !== undefined
+					? { corpusCaptureEnabled: patch.corpusCaptureEnabled }
+					: {}),
+			});
+		}
+	}
 	return config;
 }
 
@@ -203,6 +269,7 @@ export function taskAssistance(ctx: NshHostContext, chooseDir = pick) {
 	const setMode = async (mode: unknown) => read(await applyFastBrainMode(ctx, mode));
 	const setKey = async (key: unknown) => read(await applyFastBrainKey(ctx, key));
 	const setModel = async (rawModel: unknown) => read(await applyFastBrainModel(ctx, metaStore, rawModel));
+	const setFastBrain = async (patch: unknown) => read(await applyFastBrainPatch(ctx, metaStore, patch));
 	const testFastBrain = async () => {
 		const dm = ctx.backend.decisionModel;
 		if (!dm) {
@@ -229,11 +296,14 @@ export function taskAssistance(ctx: NshHostContext, chooseDir = pick) {
 	};
 	const handlers: Record<string, RpcHandler> = {
 		"settings.getFastBrain": () => read(),
+		"settings.setFastBrain": setFastBrain,
 		"settings.setFastBrainMode": setMode,
 		"settings.setFastBrainKey": setKey,
 		"settings.setFastBrainModel": setModel,
 		"settings.testFastBrain": testFastBrain,
+		"settings.exportFastBrainCorpus": (input?: unknown) => exportFastBrainCorpus(ctx, input),
+		"settings.clearFastBrainCorpus": () => clearFastBrainCorpus(ctx),
 		...createLayaHandlers(ctx, chooseDir),
 	};
-	return { read: () => read(), setMode, setKey, setModel, testFastBrain, handlers };
+	return { read: () => read(), setMode, setKey, setModel, setFastBrain, testFastBrain, handlers };
 }

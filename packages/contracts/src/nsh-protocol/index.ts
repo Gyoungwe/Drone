@@ -6,4 +6,5 @@ export * from "./types-connectors.ts";
 export * from "./types-knowledge.ts";
 export * from "./types-skills.ts";
 export * from "./types-telemetry.ts";
+export * from "./types-updates.ts";
 export * from "./types-usage.ts";

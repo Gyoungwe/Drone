@@ -347,3 +347,36 @@ it("applies resolved 1M contextWindow to stale active snapshots and recomputes b
 	expect(live.ratio).toBeCloseTo(0.2, 4);
 	expect(live.breakdown?.[0]?.ratio).toBeCloseTo(2_500 / 1_000_000, 6);
 });
+
+it("does not let defaultModel overwrite an active session's 1M contextWindow when model metadata is absent", async () => {
+	const agentDir = makeTempDir("drone-scw-active-1m-");
+	writeFileSync(
+		join(agentDir, "drone-nsh-prefs.json"),
+		JSON.stringify({ defaultModel: "antigravity/claude-sonnet-4-6" }),
+		"utf8",
+	);
+	writeFileSync(
+		join(agentDir, "models.json"),
+		JSON.stringify({
+			providers: {
+				antigravity: {
+					modelOverrides: { "claude-sonnet-4-6": { contextWindow: 200_000 } },
+				},
+			},
+		}),
+		"utf8",
+	);
+	const ctx: NshHostContext = {
+		backend: {
+			sessions: {
+				listAllSessions: async () => [{ sessionId: "s-live-1m", active: true }],
+				listActiveSessionRuntime: () => [{ sessionId: "s-live-1m", streaming: false, compacting: false }],
+			} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
+		},
+		agentDir,
+		defaultCwd: "/tmp/ws",
+		workspaceRoots: new Set(["/tmp/ws"]),
+		emitEvent: () => undefined,
+	};
+	await expect(resolvePersistedSessionContextWindow(ctx, "s-live-1m")).resolves.toBeUndefined();
+});

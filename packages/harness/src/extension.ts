@@ -9,6 +9,7 @@ import {
 	registerBiosafetyRefusalDetector,
 	registerCostCircuitBreaker,
 	registerGuardExtension,
+	registerPlanGate,
 	registerSkillMcpScanner,
 	registerVisionBudgetGuard,
 } from "./guards/index.ts";
@@ -30,6 +31,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	}
 	if (units.guard) {
 		registerGuardExtension(pi);
+		registerPlanGate(pi);
 		registerCostCircuitBreaker(pi);
 		registerBiosafetyRefusalDetector(pi);
 		registerSkillMcpScanner(pi);

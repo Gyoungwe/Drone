@@ -9,6 +9,7 @@ const config: KnipConfig = {
 				"scripts/check-bloat.mjs",
 				"scripts/check-staged.mjs",
 				"scripts/lib/check-release-asar.mjs",
+				"scripts/build-nsh-hot-update.mjs",
 				"scripts/sync-nsh-protocol.mjs",
 			],
 			project: ["scripts/**/*.{mjs,mts,js,ts}"],

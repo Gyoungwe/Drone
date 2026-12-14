@@ -40,6 +40,7 @@ const GITHUB_REPO_URL_RE = /^https:\/\/github\.com\/([^/]+\/[^/?#]+)/iu;
 export interface CapabilityAcquireDeps {
 	readonly agentDir: string;
 	readonly defaultCwd: string;
+	readonly projectTrusted?: (cwd: string) => boolean;
 	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
 	readonly hasPendingReload?: (cwd?: string) => boolean;
 	readonly getRegisteredTools?: () => readonly string[];
@@ -74,22 +75,31 @@ function buildNshContext(
 	deps: CapabilityAcquireDeps,
 	cwd: string,
 	onReloadError: (reason: string) => void,
+	isProjectTrusted?: (dir: string) => boolean,
 ): NshHostContext {
 	const targetCwd = cwd || deps.defaultCwd;
+	const projectTrust = isProjectTrusted
+		? ({
+				read: (dir: string) => ({ trusted: isProjectTrusted(dir) === true }),
+			} as unknown as NonNullable<NshHostContext["backend"]["projectTrust"]>)
+		: undefined;
 	return {
-		backend: deps.reloadMcpSessions
-			? {
-					sessions: {
-						reloadMcpSessions: async (scopeCwd?: string) => {
-							try {
-								await deps.reloadMcpSessions?.(scopeCwd);
-							} catch (error) {
-								onReloadError(sanitizeAcquireError(error));
-							}
-						},
-					} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
-				}
-			: {},
+		backend: {
+			...(deps.reloadMcpSessions
+				? {
+						sessions: {
+							reloadMcpSessions: async (scopeCwd?: string) => {
+								try {
+									await deps.reloadMcpSessions?.(scopeCwd);
+								} catch (error) {
+									onReloadError(sanitizeAcquireError(error));
+								}
+							},
+						} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
+					}
+				: {}),
+			...(projectTrust ? { projectTrust } : {}),
+		},
 		agentDir: deps.agentDir,
 		defaultCwd: targetCwd,
 		workspaceRoots: new Set([targetCwd]),
@@ -304,9 +314,18 @@ export function makeCapabilityAcquireTool(deps: CapabilityAcquireDeps): ToolDefi
 		execute: async (_id, raw, signal, _update, ctx) => {
 			const input = raw as Static<typeof parameters>;
 			let reloadFailure: string | undefined;
-			const nshCtx = buildNshContext(deps, ctx.cwd || deps.defaultCwd, (reason) => {
-				reloadFailure = reason;
-			});
+			const ctxTrust = (ctx as { isProjectTrusted?: () => boolean }).isProjectTrusted;
+			const isProjectTrusted =
+				deps.projectTrusted ??
+				(typeof ctxTrust === "function" ? () => ctxTrust.call(ctx) === true : undefined);
+			const nshCtx = buildNshContext(
+				deps,
+				ctx.cwd || deps.defaultCwd,
+				(reason) => {
+					reloadFailure = reason;
+				},
+				isProjectTrusted,
+			);
 			if (input.action === "search") {
 				const query = (input.query ?? "").trim();
 				if (!query) throw new Error("search requires a non-empty query");

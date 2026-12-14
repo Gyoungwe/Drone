@@ -2,7 +2,7 @@
 name: capability-request
 description: Discover, audit, and install missing Skills, MCP servers, or research connectors on demand with explicit user authorization.
 metadata:
-  pin: true
+  domain: external-apps
 ---
 
 # Capability Request (On-Demand Skill / MCP / Connector Acquisition)

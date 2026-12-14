@@ -5,14 +5,14 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"analysis.md": "dc58be1c994e80c257e69bb729885a8218efc18f150025c76936abb1e1c8a40c",
 	"knowledge.md": "c1316f95f96af2201088e58d7f993dbc5ea167e6f51ace4023a0384c52387876",
 	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
-	"main.md": "c33f9228a026af263f9c385bafa3fea386c8b490004c8998261aa0553e727b7d",
-	"playbooks/bio-study-design/SKILL.md": "cb97d37546ceff60f74b8deb6baacc9be37e0be1649b8cbeeeb70dd929a568b4",
-	"playbooks/capability-request/SKILL.md": "35580af85ed6fa83c3a862b488fb99715e4876768cbdd3207ec90af93bd150fe",
+	"main.md": "fc05c3a791de87b8c4e0540d0daeaba9d109e0014fdc96f694d6b061634edb1f",
+	"playbooks/bio-study-design/SKILL.md": "93f1140552dded4a4389e49fe695f0978648efb9c8868e29e366c3991ff3c383",
+	"playbooks/capability-request/SKILL.md": "0c2cd328d25674f7955f02507fb4884ce438e2e8fda665d71bc9405f8d0285f4",
 	"playbooks/differential-expression/SKILL.md":
 		"58e4ed5cede215b53a2ecf220727674d34cb1271afe9baeb97b1df27b9543e53",
 	"playbooks/evidence-flywheel/SKILL.md": "2818d2ff9ec944867b3c8e14a710af73a8d852ced6811d9cabf35af4d64c65a9",
 	"playbooks/figure-aesthetic-recipe/SKILL.md":
-		"f54765fece73756e5999606ddeac13851550d0082681a5d4adcae7119796b2f4",
+		"b515f6dbbf43b0def0608a126920f1856aec9482646c3993beff84e1f09bbdae",
 	"playbooks/figure-source-curation/SKILL.md":
 		"c17ba3e945beebe423ee1dd962eb5d03ec62c798b238762f0c87fa1aba06da74",
 	"playbooks/knowledge-explainer/SKILL.md":

@@ -16,6 +16,7 @@ import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import type { LiveSkillsCache } from "./live-skills.ts";
 import { registerLoadTool } from "./load-tool.ts";
+import { consumePendingPlanGuidance, type PendingPlanPrompt, registerPlanCommand } from "./plan-command.ts";
 import { emitBotDispatchCorpus, mergeTurnRecallTrace } from "./recall-corpus-bridge.ts";
 import { runPostTurnRecall, runPreTurnRecall, type TurnRecallTrace } from "./recall-hooks.ts";
 import {
@@ -262,6 +263,7 @@ async function beforeAgentStart(
 	state: RouterState,
 	liveCache: LiveSkillsCache,
 	lastTrace: { current?: TurnRecallTrace },
+	pendingPlan: PendingPlanPrompt,
 	event: BeforeAgentStartEvent,
 	ctx: ExtensionContext,
 ): Promise<BeforeAgentStartEventResult | undefined> {
@@ -315,7 +317,16 @@ async function beforeAgentStart(
 		typeof pi.getActiveTools === "function" &&
 		pi.getActiveTools().includes("subagent");
 	const userPrompt = event.messageType === "user" ? splitPrompt(event.prompt).text : undefined;
-	return buildPreTurnMessage(turn, recall, ctx.model?.provider, userPrompt, canDelegate, state.entries);
+	const planGuidance = consumePendingPlanGuidance(pendingPlan, event.messageType === "user");
+	return buildPreTurnMessage(
+		turn,
+		recall,
+		ctx.model?.provider,
+		userPrompt,
+		canDelegate,
+		state.entries,
+		planGuidance,
+	);
 }
 
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */
@@ -324,12 +335,11 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 	watchCapabilities(pi, state);
 	const liveCache: LiveSkillsCache = {};
 	const lastTrace: { current?: TurnRecallTrace } = {};
+	const pendingPlan: PendingPlanPrompt = {};
 	pi.on("session_start", async (_event, ctx) => {
 		state.config ??= await resolveRouterConfig(options);
 		state.dirty = true;
-		liveCache.skills = undefined;
-		liveCache.scannedDirs = undefined;
-		liveCache.projectPiTrusted = undefined;
+		liveCache.skills = liveCache.scannedDirs = liveCache.projectPiTrusted = undefined;
 		const config = state.config;
 		if (!state.stopPolling || state.watchedCwd !== ctx.cwd) {
 			state.stopPolling?.();
@@ -348,19 +358,21 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		const root = directorySkillRoot(requireConfig(state).indexDir, event.cwd);
 		return root ? { skillPaths: [root] } : undefined;
 	});
-	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, liveCache, lastTrace, event, ctx));
+	pi.on("before_agent_start", (event, ctx) =>
+		beforeAgentStart(pi, state, liveCache, lastTrace, pendingPlan, event, ctx),
+	);
 	pi.on("agent_end", (event) => {
 		const trace = lastTrace.current;
 		lastTrace.current = undefined;
 		if (trace) void runPostTurnRecall(pi, trace, event.messages).catch(() => undefined);
 	});
 	pi.on("session_shutdown", async () => {
-		lastTrace.current = undefined;
+		lastTrace.current = pendingPlan.current = undefined;
 		state.stopPolling?.();
-		state.stopPolling = undefined;
-		state.watchedCwd = undefined;
+		state.stopPolling = state.watchedCwd = undefined;
 	});
 	registerLoadTool(pi, state);
+	registerPlanCommand(pi, state, pendingPlan);
 	pi.registerCommand("capability-reindex", {
 		description: "Rebuild the capability index and report what changed",
 		handler: async (_args, ctx) => {

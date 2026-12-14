@@ -7,6 +7,7 @@ import type {
 	PermissionRequest,
 } from "./client-types.ts";
 import type { LocalLayaStatusView, TodoItem } from "./shared-types.ts";
+import type { UpdateProgressEvent } from "./types-updates.ts";
 
 export interface StatusBarItem {
 	readonly id: string;
@@ -218,6 +219,50 @@ export interface IntegrationToggleEntry {
 	readonly routeCapabilities?: readonly string[];
 }
 
+export type FastBrainDecisionPointKey =
+	| "catalogClassify"
+	| "turnRouting"
+	| "routineScreening"
+	| "recallGate"
+	| "recallRerank"
+	| "memoryWriteGate";
+
+export interface FastBrainDecisionPoint {
+	readonly key: FastBrainDecisionPointKey;
+	readonly label: string;
+	readonly labelZh: string;
+	readonly labelEn: string;
+	readonly enabled: boolean;
+}
+
+export interface FastBrainCorpusStats {
+	readonly total: number;
+	readonly withTeacher: number;
+	readonly withOutcome: number;
+	readonly byQuestion: Readonly<Record<string, number>>;
+}
+
+export type FastBrainCorpusExportMode = "clean-open" | "all";
+
+export interface FastBrainCorpusExportResult {
+	readonly canceled: boolean;
+	readonly path?: string;
+	readonly count: number;
+	readonly mode: FastBrainCorpusExportMode;
+}
+
+export interface FastBrainCorpusClearResult {
+	readonly cleared: number;
+	readonly corpusStats: FastBrainCorpusStats;
+}
+
+export interface FastBrainPatchInput {
+	readonly mode?: "local" | "jev" | null;
+	readonly model?: string;
+	readonly points?: Partial<Record<FastBrainDecisionPointKey, boolean>>;
+	readonly corpusCaptureEnabled?: boolean;
+}
+
 export interface FastBrainStatus {
 	installed: boolean;
 	mode: "local" | "jev" | null;
@@ -226,6 +271,10 @@ export interface FastBrainStatus {
 	availableModels?: string[];
 	latencyMs?: number;
 	localLaya?: LocalLayaStatusView;
+	points?: readonly FastBrainDecisionPoint[];
+	corpusCaptureEnabled?: boolean;
+	corpusDir?: string;
+	corpusStats?: FastBrainCorpusStats;
 }
 
 export interface DroneSettingsSnapshot {
@@ -284,7 +333,8 @@ export type DroneEvent =
 	| { type: "job_updated"; job: ComputeJob }
 	| { type: "connection_state"; state: ConnectionState; detail?: string }
 	| { type: "access_mode"; mode: MobileAccessMode }
-	| { type: "local_laya_progress"; status: LocalLayaStatusView };
+	| { type: "local_laya_progress"; status: LocalLayaStatusView }
+	| UpdateProgressEvent;
 
 export type HostCallInvoker = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;
 export type RpcHandler = (...args: unknown[]) => Promise<unknown> | unknown;

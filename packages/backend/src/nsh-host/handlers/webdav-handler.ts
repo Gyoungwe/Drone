@@ -1,12 +1,15 @@
+import { lookup as dnsLookup } from "node:dns/promises";
 import { join } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { HostCredentialVault, normalizeWebdavOrigin } from "../../extensions/credential-vault";
+import { KNOWLEDGE_CREDENTIAL_BRAND } from "../../extensions/harness";
 import { openExtensionReadHost } from "../../session-engine/extension-read-host";
+import type { InlineExtension } from "../../session-engine/sdk";
 import { localFileKeyProtector } from "../../storage/host-signing-key";
 import { disabledExtensions } from "../extension-state";
 import { preferences } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import { isBlockedWebdavHost, sanitizeSecretText } from "./settings-guards";
+import { isBlockedWebdavHost, isIpLiteralHost, sanitizeSecretText } from "./settings-guards";
 
 const WEBDAV_TIMEOUT_MS = 8_000;
 
@@ -41,6 +44,7 @@ export interface WebdavSyncResult {
 
 export interface WebdavHandlerOptions {
 	readonly openHost?: typeof openExtensionReadHost;
+	readonly lookupImpl?: (hostname: string) => Promise<readonly string[]>;
 }
 
 /** Validate a full WebDAV endpoint (preserving path) while deriving its vault origin key. */
@@ -86,9 +90,40 @@ function resolveVault(ctx: NshHostContext): HostCredentialVault {
 	);
 }
 
+function makeKnowledgeCredentialBridge(vault: HostCredentialVault): InlineExtension {
+	return {
+		name: "drone-webdav-credential-bridge",
+		factory: (pi) => {
+			pi.events.on("pi-knowledge:credential", (raw: unknown) => {
+				if (!raw || typeof raw !== "object") return;
+				const payload = raw as Record<string, unknown>;
+				if (payload.v !== 1 || payload.kind !== "webdav" || typeof payload.endpoint !== "string") return;
+				const reply =
+					typeof payload.reply === "function" ? (payload.reply as (value: unknown) => void) : undefined;
+				reply?.(
+					vault
+						.webdav(payload.endpoint)
+						.then((found) =>
+							found
+								? {
+										[KNOWLEDGE_CREDENTIAL_BRAND]: true,
+										v: 1,
+										username: found.username,
+										password: found.password,
+									}
+								: null,
+						)
+						.catch(() => null),
+				);
+			});
+		},
+	};
+}
+
 /** Delegates WebDAV probe to pi-knowledge's `knowledge_cloud_sync` tool when available and configured. */
 async function probeViaPiKnowledge(
 	ctx: NshHostContext,
+	vault: HostCredentialVault,
 	password: string,
 	openHost: typeof openExtensionReadHost,
 ): Promise<WebdavTestResult | null> {
@@ -98,7 +133,12 @@ async function probeViaPiKnowledge(
 	const start = Date.now();
 	let host: Awaited<ReturnType<typeof openExtensionReadHost>> | undefined;
 	try {
-		host = await openHost({ agentDir: ctx.agentDir, cwd: ctx.agentDir, extensionPaths: pkg.entries });
+		host = await openHost({
+			agentDir: ctx.agentDir,
+			cwd: ctx.agentDir,
+			extensionPaths: pkg.entries,
+			extensionFactories: [makeKnowledgeCredentialBridge(vault)],
+		});
 		const raw = (await host.callTool("knowledge_cloud_sync", { action: "probe" }, ctx.defaultCwd)) as Record<
 			string,
 			unknown
@@ -123,14 +163,39 @@ async function probeViaPiKnowledge(
 	}
 }
 
+async function assertSafeWebdavDns(
+	rawUrl: string,
+	shouldLookup: boolean,
+	lookupImpl?: (hostname: string) => Promise<readonly string[]>,
+): Promise<void> {
+	const parsed = new URL(rawUrl);
+	if (isBlockedWebdavHost(parsed.hostname)) {
+		throw new NshHostError("SSRF_BLOCKED", "Link-local or metadata WebDAV endpoint is not allowed");
+	}
+	if (!shouldLookup || isIpLiteralHost(parsed.hostname)) return;
+	const addresses = lookupImpl
+		? await lookupImpl(parsed.hostname)
+		: (await dnsLookup(parsed.hostname, { all: true })).map((entry) => entry.address);
+	if (addresses.length === 0) {
+		throw new NshHostError("NETWORK_ERROR", `Empty DNS lookup for ${parsed.hostname}`);
+	}
+	for (const addr of addresses) {
+		if (isBlockedWebdavHost(addr)) {
+			throw new NshHostError("SSRF_BLOCKED", `Blocked resolved WebDAV address for ${parsed.hostname}`);
+		}
+	}
+}
+
 async function probeWebdavFallback(
 	fetchImpl: typeof fetch,
 	url: string,
 	username: string,
 	password: string,
+	lookupImpl?: (hostname: string) => Promise<readonly string[]>,
 ): Promise<WebdavTestResult> {
 	const start = Date.now();
 	try {
+		await assertSafeWebdavDns(url, Boolean(lookupImpl) || fetchImpl === globalThis.fetch, lookupImpl);
 		const auth = Buffer.from(`${username}:${password}`, "utf8").toString("base64");
 		const res = await fetchImpl(url, {
 			method: "PROPFIND",
@@ -216,10 +281,10 @@ export function webdavHandlers(
 	const openHost = options.openHost ?? openExtensionReadHost;
 	const runProbe = async (url: string, username: string, password: string): Promise<WebdavTestResult> => {
 		if (fetchImpl === globalThis.fetch || options.openHost) {
-			const delegated = await probeViaPiKnowledge(ctx, password, openHost);
+			const delegated = await probeViaPiKnowledge(ctx, vault, password, openHost);
 			if (delegated) return delegated;
 		}
-		return probeWebdavFallback(fetchImpl, url, username, password);
+		return probeWebdavFallback(fetchImpl, url, username, password, options.lookupImpl);
 	};
 
 	return {

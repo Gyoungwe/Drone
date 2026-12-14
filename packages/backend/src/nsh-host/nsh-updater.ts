@@ -196,14 +196,45 @@ export async function verifyArtifactSha256(
 	return { verified: true, assetName, sha256: actual };
 }
 
-export async function fetchAllowlistedText(
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
+
+export interface AllowlistedFetchOptions {
+	readonly fetchImpl?: UpdateFetch;
+	readonly timeoutMs?: number;
+	readonly maxBytes?: number;
+	/** Explicit loopback base URL (`http://127.0.0.1:<port>` or `http://localhost:<port>`) for local E2E testing. */
+	readonly allowLoopbackBaseUrl?: string;
+}
+
+function assertAllowedUrlOrLoopback(rawUrl: string, allowLoopbackBaseUrl?: string): URL {
+	if (allowLoopbackBaseUrl) {
+		try {
+			const base = new URL(allowLoopbackBaseUrl);
+			const target = new URL(rawUrl);
+			const isLoopback =
+				base.protocol === "http:" &&
+				!base.username &&
+				!base.password &&
+				Boolean(base.port) &&
+				LOOPBACK_HOSTS.has(base.hostname.toLowerCase());
+			if (isLoopback && target.origin === base.origin && !target.username && !target.password) {
+				return target;
+			}
+		} catch {
+			// Fall through to strict production URL check.
+		}
+	}
+	return assertAllowedUpdateUrl(rawUrl);
+}
+
+export async function fetchAllowlistedBytes(
 	rawUrl: string,
-	options: { readonly fetchImpl?: UpdateFetch; readonly timeoutMs?: number; readonly maxBytes?: number } = {},
-): Promise<string> {
+	options: AllowlistedFetchOptions = {},
+): Promise<Buffer> {
 	const fetchFn = (options.fetchImpl ?? fetch) as unknown as HttpsDownloadFetcher;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-	const start = assertAllowedUpdateUrl(rawUrl);
+	const start = assertAllowedUrlOrLoopback(rawUrl, options.allowLoopbackBaseUrl);
 
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -225,7 +256,7 @@ export async function fetchAllowlistedText(
 				} catch {
 					throw new NshHostError("UPDATE_REDIRECT_INVALID", `Invalid redirect Location header: ${location}`);
 				}
-				return assertAllowedUpdateUrl(nextUrl);
+				return assertAllowedUrlOrLoopback(nextUrl, options.allowLoopbackBaseUrl);
 			},
 			missingLocationError: () =>
 				new NshHostError("UPDATE_REDIRECT_INVALID", "Redirect response missing Location header"),
@@ -236,15 +267,21 @@ export async function fetchAllowlistedText(
 			await response.body?.cancel().catch(() => undefined);
 			throw new NshHostError("UPDATE_HTTP_ERROR", `Update request failed with HTTP ${response.status ?? 0}`);
 		}
-		const bytes = await readBoundedBytes(
+		return await readBoundedBytes(
 			response,
 			maxBytes,
 			() => new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`),
 		);
-		return bytes.toString("utf8");
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+export async function fetchAllowlistedText(
+	rawUrl: string,
+	options: AllowlistedFetchOptions = {},
+): Promise<string> {
+	return (await fetchAllowlistedBytes(rawUrl, options)).toString("utf8");
 }
 
 export function expectedAssetNameForTarget(platform: NodeJS.Platform, arch: string): string | null {

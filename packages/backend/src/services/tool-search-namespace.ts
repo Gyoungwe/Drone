@@ -41,11 +41,14 @@ export function readConfiguredMcpServers(cwd?: string): string[] {
 		try {
 			const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/u, "")) as {
 				mcpServers?: Record<string, { enabled?: boolean }>;
+				servers?: Record<string, { enabled?: boolean }>;
 			};
-			if (!parsed?.mcpServers || typeof parsed.mcpServers !== "object") continue;
-			for (const [name, cfg] of Object.entries(parsed.mcpServers)) {
-				if (cfg && typeof cfg === "object" && cfg.enabled === false) continue;
-				if (name.trim()) names.add(name.trim());
+			for (const table of [parsed?.mcpServers, parsed?.servers]) {
+				if (!table || typeof table !== "object") continue;
+				for (const [name, cfg] of Object.entries(table)) {
+					if (cfg && typeof cfg === "object" && cfg.enabled === false) continue;
+					if (name.trim()) names.add(name.trim());
+				}
 			}
 		} catch {
 			// Ignore malformed config here; Pi's config loader surfaces diagnostics separately.

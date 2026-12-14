@@ -81,9 +81,10 @@ export function buildPreTurnMessage(
 	prompt?: string,
 	canDelegate = false,
 	entries: readonly IndexedEntry[] = [],
+	planGuidance?: string,
 ): BeforeAgentStartEventResult | undefined {
 	const explicitReview = prompt ? explicitReviewDispatchSuggestion(prompt, canDelegate) : undefined;
-	if (!turn.hint && !recall?.contextBlock && !explicitReview) return undefined;
+	if (!turn.hint && !recall?.contextBlock && !explicitReview && !planGuidance) return undefined;
 	const parts: string[] = [];
 	if (turn.hint) {
 		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded, provider);
@@ -95,17 +96,19 @@ export function buildPreTurnMessage(
 	} else if (explicitReview) {
 		parts.push(explicitReview);
 	}
+	if (planGuidance) parts.push(planGuidance);
 	if (recall?.contextBlock) parts.push(recall.contextBlock);
 	const details = turn.hint
 		? { ...turn.hint.details, ...(recall?.projectTags ? { projectTags: recall.projectTags } : {}) }
 		: {
 				v: 1,
+				...(planGuidance ? { domains: ["research-planning"], source: "plan-command" } : {}),
 				projectTags: recall?.projectTags ?? "",
 				recallCount: recall?.trace.injectedCandidates.length ?? 0,
 			};
 	return {
 		message: {
-			customType: turn.hint ? HINT_MESSAGE : RECALL_MESSAGE_TYPE,
+			customType: turn.hint || planGuidance ? HINT_MESSAGE : RECALL_MESSAGE_TYPE,
 			content: parts.join("\n\n"),
 			display: false,
 			details,

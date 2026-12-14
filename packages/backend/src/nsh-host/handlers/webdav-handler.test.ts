@@ -86,3 +86,32 @@ it("falls back cleanly to thin PROPFIND when pi-knowledge returns not_configured
 	expect(await dav["settings.testWebdav"]?.()).toMatchObject({ ok: true, status: 207 });
 	expect(fetchSpy).toHaveBeenCalledTimes(1);
 });
+
+it("wires pi-knowledge:credential bridge in probeViaPiKnowledge and blocks DNS SSRF in fallback", async () => {
+	const { ctx } = await makeWebdavFixture(true);
+	let capturedFactories: unknown[] = [];
+	const openHost = vi.fn(async (opts: { extensionFactories?: unknown[] }) => {
+		capturedFactories = opts.extensionFactories ?? [];
+		return {
+			callTool: vi.fn(async () => ({ status: "failed", reason: "not_configured" })),
+			dispose: vi.fn(async () => undefined),
+			request: vi.fn(),
+		};
+	}) as unknown as NonNullable<Parameters<typeof webdavHandlers>[2]>["openHost"];
+	const fetchSpy = vi.fn(async () => new Response("", { status: 207 }));
+	const dav = webdavHandlers(ctx, fetchSpy as unknown as typeof fetch, {
+		openHost,
+		lookupImpl: async () => ["169.254.169.254"],
+	});
+	await dav["settings.saveWebdavCredentials"]?.({
+		url: "https://dav.example.com/kb",
+		username: "alice",
+		password: "secret-password",
+		enabled: true,
+	});
+	const res = (await dav["settings.testWebdav"]?.()) as { ok: boolean; message: string };
+	expect(capturedFactories.length).toBe(1);
+	expect(res.ok).toBe(false);
+	expect(res.message).toContain("Blocked resolved WebDAV address");
+	expect(fetchSpy).not.toHaveBeenCalled();
+});

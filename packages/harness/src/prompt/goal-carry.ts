@@ -3,7 +3,7 @@ import {
 	isContinuationPhrase,
 	stripCapabilityInstructions,
 } from "../router/route-carry.ts";
-import { boundedText, contentText, customRecords, record } from "./branch.ts";
+import { boundedText, contentText, record } from "./branch.ts";
 
 const CANCEL_OR_CLEAR_RE =
 	/^(?:取消|算了|不用做了|停止|中止|放弃|结束吧|先这样|不用了|cancel|abort|stop|never\s*mind)[！!。.\s]*$/iu;
@@ -147,9 +147,24 @@ function collectTaskMilestones(details: unknown, pending: Set<string>, files: Se
 	}
 }
 
+function applyTodoToolItems(details: unknown, todoPending: Set<string>): void {
+	const items =
+		(details as { items?: unknown[]; todos?: unknown[] } | undefined)?.items ??
+		(details as { todos?: unknown[] } | undefined)?.todos;
+	if (!Array.isArray(items)) return;
+	todoPending.clear();
+	for (const item of items) {
+		const t = item as { status?: unknown; done?: unknown; title?: unknown; content?: unknown } | undefined;
+		const done = t?.done === true || t?.status === "completed" || t?.status === "done";
+		const label = boundedText(t?.title ?? t?.content, 140);
+		if (!done && label) todoPending.add(label);
+	}
+}
+
 /** Projects real unfinished todos, deliverables, subagent status, and file refs from branch entries. */
 export function projectBranchWorkState(branch: readonly unknown[], objective?: string): ProjectedBranchWork {
-	const pending = new Set<string>();
+	const todoPending = new Set<string>();
+	const taskPending = new Set<string>();
 	const deliverables = new Set<string>();
 	const files = new Set<string>();
 	let completedReview = false;
@@ -157,27 +172,33 @@ export function projectBranchWorkState(branch: readonly unknown[], objective?: s
 
 	if (objective) extractPathsFromText(objective, files);
 
-	for (const rec of customRecords(branch)) {
-		if (rec.customType === "todo-reminder") {
-			const text = typeof rec.content === "string" ? rec.content : (contentText(rec.content) ?? "");
-			parseTodoText(text, pending);
-		} else if (rec.customType === "drone-task-status" || rec.customType.startsWith("plugin-notice:")) {
-			collectTaskMilestones(rec.details, pending, files);
-		} else if (rec.customType === "drone-subagent-result") {
-			const details = rec.details as { status?: unknown; verdict?: unknown } | undefined;
-			if (details?.status === "completed" || details?.status === "succeeded" || details?.verdict === "pass") {
-				completedReview = true;
-			}
-			collectObjectPaths(rec.details, files);
-		}
-	}
-
 	for (const value of branch) {
 		const entry = record(value);
-		const msg = record(entry?.message) as
+		if (!entry) continue;
+		if (entry.type === "custom" || entry.type === "custom_message") {
+			const customType = typeof entry.customType === "string" ? entry.customType : "";
+			if (customType === "todo-reminder") {
+				const text = typeof entry.content === "string" ? entry.content : (contentText(entry.content) ?? "");
+				parseTodoText(text, todoPending);
+			} else if (customType === "drone-task-status" || customType.startsWith("plugin-notice:")) {
+				collectTaskMilestones(entry.details ?? entry.data, taskPending, files);
+			} else if (customType === "drone-subagent-result") {
+				const details = (entry.details ?? entry.data) as { status?: unknown; verdict?: unknown } | undefined;
+				if (
+					details?.status === "completed" ||
+					details?.status === "succeeded" ||
+					details?.verdict === "pass"
+				) {
+					completedReview = true;
+				}
+				collectObjectPaths(entry.details ?? entry.data, files);
+			}
+			continue;
+		}
+		const msg = record(entry.message) as
 			| { role?: unknown; toolName?: unknown; isError?: unknown; content?: unknown; details?: unknown }
 			| undefined;
-		if (entry?.type !== "message" || !msg) continue;
+		if (entry.type !== "message" || !msg) continue;
 		if (msg.role === "assistant" && Array.isArray(msg.content)) {
 			for (const block of msg.content) {
 				const b = block as { type?: unknown; name?: unknown; arguments?: unknown } | null;
@@ -198,26 +219,13 @@ export function projectBranchWorkState(branch: readonly unknown[], objective?: s
 				const details = msg.details as { status?: unknown; state?: unknown } | undefined;
 				if (details?.status === "completed" || details?.state === "finished") completedReview = true;
 			} else if ((msg.toolName === "todo" || msg.toolName === "manage_task") && ok) {
-				const items =
-					(msg.details as { items?: unknown[]; todos?: unknown[] } | undefined)?.items ??
-					(msg.details as { todos?: unknown[] } | undefined)?.todos;
-				if (Array.isArray(items)) {
-					pending.clear();
-					for (const item of items) {
-						const t = item as
-							| { status?: unknown; done?: unknown; title?: unknown; content?: unknown }
-							| undefined;
-						const done = t?.done === true || t?.status === "completed" || t?.status === "done";
-						const label = boundedText(t?.title ?? t?.content, 140);
-						if (!done && label) pending.add(label);
-					}
-				}
+				applyTodoToolItems(msg.details, todoPending);
 			}
 		}
 	}
 
 	return {
-		pendingItems: [...pending].slice(0, 8),
+		pendingItems: [...new Set([...taskPending, ...todoPending])].slice(0, 8),
 		deliverables: [...deliverables].slice(0, 8),
 		relevantFiles: [...files].slice(0, 8),
 		completedReview,

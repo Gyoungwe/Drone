@@ -184,3 +184,31 @@ it("re-injects <=500-char protected research state block with real active tools 
 			.length,
 	).toBeLessThanOrEqual(PROTECTED_STATE_MAX_CHARS);
 });
+
+it("does not allow an older todo toolResult to wipe out newer drone-task-status milestones", () => {
+	const branch = [
+		{ type: "message", id: "m-1", message: { role: "user", content: m1222Goal } },
+		{
+			type: "message",
+			id: "tr-old-todo",
+			message: {
+				role: "toolResult",
+				toolName: "todo",
+				isError: false,
+				details: { items: [{ title: "旧待办已完成", status: "done" }] },
+			},
+		},
+		{
+			type: "custom_message",
+			id: "status-new",
+			customType: "drone-task-status",
+			details: {
+				taskView: {
+					tasks: [{ milestones: [{ title: "新里程碑：复核最终图表", state: "pending" }] }],
+				},
+			},
+		},
+	];
+	const cp = checkpointFromBranch("", 1, branch, ["bash", "deliver_files"]);
+	expect(cp.pendingItems).toContain("新里程碑：复核最终图表");
+});

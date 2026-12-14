@@ -136,14 +136,25 @@ export async function resolvePersistedSessionContextWindow(
 ): Promise<number | undefined> {
 	const metas = (await ctx.backend.sessions?.listAllSessions?.().catch(() => [])) ?? [];
 	const meta = metas.find((item) => item.sessionId === sessionId);
+	const isActive =
+		Boolean(meta?.active) ||
+		(ctx.backend.sessions?.listActiveSessionRuntime?.().some((r) => r.sessionId === sessionId) ?? false);
 
-	let target = meta?.sessionFile ? await readPersistedSessionModel(meta.sessionFile) : null;
-	if (!target && meta?.model?.provider && meta.model.modelId) {
+	let target: SessionModelRefLike | null = null;
+	if (isActive && meta?.model?.provider && meta.model.modelId) {
 		const provider = normalizeAntigravityProviderId(meta.model.provider);
 		const modelId = meta.model.modelId.trim();
 		if (provider && modelId) target = { provider, modelId };
 	}
-	if (!target) {
+	if (!target && meta?.sessionFile) {
+		target = await readPersistedSessionModel(meta.sessionFile);
+	}
+	if (!target && !isActive && meta?.model?.provider && meta.model.modelId) {
+		const provider = normalizeAntigravityProviderId(meta.model.provider);
+		const modelId = meta.model.modelId.trim();
+		if (provider && modelId) target = { provider, modelId };
+	}
+	if (!target && !isActive) {
 		const prefs = await preferences(ctx)
 			.read()
 			.catch(() => null);
