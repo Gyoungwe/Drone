@@ -131,11 +131,9 @@ export function verifyHostDirIntegrity(hostDir) {
 		}
 	}
 
-	return {
-		entry: manifest.entry,
-		entrySha256: actualEntrySha,
-		agentsCount: agentEntries.length,
-	};
+	const harnessPkg = join(hostDir, "extension-packages/node_modules/@gyoungwe/drone-harness/package.json");
+	assertRegularFile(harnessPkg, "bundled @gyoungwe/drone-harness package.json");
+	return { entry: manifest.entry, entrySha256: actualEntrySha, agentsCount: agentEntries.length };
 }
 
 export function verifyMacAppStructure(appPath, options = {}) {
@@ -373,18 +371,12 @@ function parseArgs(argv) {
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--dir" || arg === "--dist") {
-			opts.dir = argv[i + 1] ?? "";
-			i += 1;
+			opts.dir = argv[++i] ?? "";
 		} else if (arg === "--platform") {
-			opts.platform = argv[i + 1] ?? "all";
-			i += 1;
-		} else if (arg === "--skip-codesign") {
-			opts.skipCodesign = true;
-		} else if (arg === "--skip-dmg-mount") {
-			opts.skipDmgMount = true;
-		} else if (arg === "--allow-missing-sums") {
-			opts.allowMissingSums = true;
-		}
+			opts.platform = argv[++i] ?? "all";
+		} else if (arg === "--skip-codesign") opts.skipCodesign = true;
+		else if (arg === "--skip-dmg-mount") opts.skipDmgMount = true;
+		else if (arg === "--allow-missing-sums") opts.allowMissingSums = true;
 	}
 	return opts;
 }

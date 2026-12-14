@@ -34,6 +34,9 @@ export interface SelfCheckResult {
 	readonly bundledBotsDir: string;
 	readonly extensionRoots: readonly string[];
 	readonly agentsVerified: number;
+	readonly bundledExtensionsCount: number;
+	readonly harnessVerified: true;
+	readonly fastbrainVerified: boolean;
 }
 
 export function parseCliArgs(argv: readonly string[]): CliMode {
@@ -87,6 +90,21 @@ export async function runSelfCheck(): Promise<SelfCheckResult> {
 		expectedSha256: expectedHostSha256,
 	});
 	const agentsVerified = verifyBundledAgents(layout.bundledBotsDir);
+	// Verify bundled research harness and extensions are present in extensionRoots.
+	const { harnessPackage, readBundledExtensions } = await import("../extensions/bundled");
+	const { hasBundledFastbrain } = await import("../extensions/fastbrain");
+	const bundled = readBundledExtensions(layout.extensionRoots);
+	if (!bundled.some((item) => item.name === "@gyoungwe/drone-harness")) {
+		throw new NshHostError("INSECURE_RUNTIME", "Missing bundled @gyoungwe/drone-harness in extensionRoots");
+	}
+	harnessPackage(bundled);
+	const fastbrainVerified = hasBundledFastbrain(layout.extensionRoots);
+	if (layout.mode === "packaged" && bundled.length > 1 && !fastbrainVerified) {
+		throw new NshHostError(
+			"INSECURE_RUNTIME",
+			"Missing bundled @gyoungwe/pi-fastbrain in packaged extensionRoots",
+		);
+	}
 	// Verify core modules load cleanly without requiring source-tree dev tools.
 	await import("./daemon");
 	await import("../create-backend");
@@ -103,6 +121,9 @@ export async function runSelfCheck(): Promise<SelfCheckResult> {
 		bundledBotsDir: layout.bundledBotsDir,
 		extensionRoots: layout.extensionRoots,
 		agentsVerified,
+		bundledExtensionsCount: bundled.length,
+		harnessVerified: true,
+		fastbrainVerified,
 	};
 	process.stdout.write(`${JSON.stringify(result)}\n`);
 	return result;

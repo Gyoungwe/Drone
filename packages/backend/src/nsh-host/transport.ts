@@ -30,6 +30,22 @@ function missingExtensionError(error: unknown): NshHostError | null {
 	return new NshHostError("SERVICE_UNAVAILABLE", `Bundled extension ${fullName} is not installed`);
 }
 
+function logUnhandledRpcError(method: string, error: unknown): void {
+	const name = error instanceof Error && error.name ? error.name : "Error";
+	const msg = sanitizeErrorMessage(error);
+	const stack =
+		error instanceof Error && typeof error.stack === "string"
+			? error.stack
+					.split(/\r?\n/u)
+					.slice(1, 6)
+					.map((line) => sanitizeErrorMessage(line.trim()))
+					.filter(Boolean)
+					.join("\n  ")
+			: "";
+	const line = `[nsh-host] unhandled RPC error (${method}): ${name}: ${msg}`;
+	console.error(stack ? `${line}\n  ${stack}` : line);
+}
+
 export interface NshPipeServerOptions {
 	readonly onInvoke: (method: string, args: unknown[]) => Promise<unknown>;
 	readonly helloTimeoutMs?: number;
@@ -268,6 +284,7 @@ export class NshPipeServer {
 			peer.send({ type: "result", id: frame.id, ok: true, data: data ?? null });
 		} catch (error) {
 			const mapped = error instanceof NshHostError ? error : missingExtensionError(error);
+			if (!mapped) logUnhandledRpcError(frame.method, error);
 			const code = mapped ? mapped.code : "INTERNAL_ERROR";
 			const message = mapped ? sanitizeErrorMessage(mapped) : "Backend operation failed";
 			peer.send({ type: "result", id: frame.id, ok: false, error: message, code });

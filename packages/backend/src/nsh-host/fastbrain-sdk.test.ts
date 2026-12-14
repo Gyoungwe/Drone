@@ -70,3 +70,57 @@ it("opens only enabled task assistance, masks keys and binds the NSH switch to m
 		keySet: false,
 	});
 });
+
+it("falls back to bundled @gyoungwe/pi-fastbrain in extensionRoots on a fresh empty agentDir", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "nsh-fastbrain-bundled-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const agentDir = join(root, "empty-agent");
+	const extRoot = join(root, "bundled-ext");
+	const pkgDir = join(extRoot, "@gyoungwe", "pi-fastbrain");
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(pkgDir, { recursive: true });
+	await writeFile(
+		join(pkgDir, "package.json"),
+		JSON.stringify({
+			name: "@gyoungwe/pi-fastbrain",
+			exports: { "./config": "./config.cjs", "./service": "./service.cjs" },
+		}),
+	);
+	await writeFile(
+		join(pkgDir, "config.cjs"),
+		`exports.openConfig=()=>({ read:async()=>({mode:"local",keySet:false}), setKey:async()=>({mode:"local",keySet:false}), setMode:async(m)=>({mode:m,keySet:false}) });`,
+	);
+	await writeFile(
+		join(pkgDir, "service.cjs"),
+		`exports.openService=()=>({
+  localLaya: {
+    getStatus: async () => ({ installed: false, runtimeReady: false, platformSupported: true, modelId: null, modelSource: null, modelDir: null, diskBytes: 0, state: "not-installed" }),
+    install: async () => ({ installed: true, runtimeReady: true, platformSupported: true, modelId: "laya", modelSource: "bundled", modelDir: "/tmp/m", diskBytes: 10, state: "ready" }),
+    cancel: async () => undefined,
+    uninstall: async () => ({ installed: false, runtimeReady: false, platformSupported: true, modelId: null, modelSource: null, modelDir: null, diskBytes: 0, state: "not-installed" }),
+    importLocalModelDir: async (d) => ({ installed: true, runtimeReady: true, platformSupported: true, modelId: "laya", modelSource: "local", modelDir: d, diskBytes: 10, state: "ready" }),
+    onProgress: () => () => undefined,
+    dispose: async () => undefined,
+  },
+});`,
+	);
+	const { loadFastbrain } = await import("../extensions/fastbrain");
+	const service = loadFastbrain(() => agentDir, [extRoot]);
+	expect(service).toBeDefined();
+	const { invoke } = createNshRouter({
+		agentDir,
+		backend: { localLaya: service?.localLaya },
+		defaultCwd: agentDir,
+		workspaceRoots: new Set([agentDir]),
+		extensionRoots: [extRoot],
+		emitEvent: () => undefined,
+	});
+	expect(await invoke("settings.getFastBrain", [])).toMatchObject({ installed: true, mode: "local" });
+	expect(await invoke("settings.getLocalLayaStatus", [])).toMatchObject({
+		installed: false,
+		platformSupported: true,
+		state: "not-installed",
+	});
+});

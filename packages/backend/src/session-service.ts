@@ -111,7 +111,7 @@ export class SessionService {
 			reply: (requestId: string, message: string) => boolean;
 		}
 	>();
-	readonly fastbrain = loadFastbrain(getAgentDir);
+	readonly fastbrain: ReturnType<typeof loadFastbrain>;
 	readonly harness: HarnessHost;
 	readonly bots: BotHostRuntime;
 	readonly mcp!: McpService;
@@ -167,6 +167,8 @@ export class SessionService {
 	readonly packages!: PackageService;
 
 	constructor(readonly options: SessionServiceOptions = {}) {
+		const extensionRoots = this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots();
+		this.fastbrain = loadFastbrain(getAgentDir, extensionRoots);
 		this.harness = new HarnessHost({
 			roots: () => this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
 			agentDir: () => getAgentDir(),

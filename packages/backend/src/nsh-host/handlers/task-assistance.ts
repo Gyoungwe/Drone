@@ -51,7 +51,7 @@ async function readFastBrainStatus(
 	ctx: NshHostContext,
 	metaStore: FastBrainMetaStore,
 	lastLatencyMs: number | undefined,
-	config = fastbrainConfig(ctx.agentDir),
+	config = fastbrainConfig(ctx.agentDir, ctx.extensionRoots),
 ): Promise<FastBrainStatus> {
 	const { decisionModel: dm, localLaya: laya } = ctx.backend;
 	if (!config && !dm && !laya) return { installed: false, mode: null, keySet: false };
@@ -131,7 +131,7 @@ function createLayaHandlers(ctx: NshHostContext, chooseDir: typeof pick): Record
 }
 
 function requireReadyConfig(ctx: NshHostContext) {
-	const config = fastbrainConfig(ctx.agentDir);
+	const config = fastbrainConfig(ctx.agentDir, ctx.extensionRoots);
 	if (!config && !ctx.backend.decisionModel) {
 		throw new NshHostError("NOT_INSTALLED", "Task assistance is unavailable");
 	}
@@ -198,7 +198,7 @@ async function applyFastBrainModel(ctx: NshHostContext, metaStore: FastBrainMeta
 export function taskAssistance(ctx: NshHostContext, chooseDir = pick) {
 	const metaStore = privateState<CachedFastBrainMeta>(ctx, "fastbrain-meta", () => ({}));
 	let lastLatencyMs: number | undefined;
-	const read = (config = fastbrainConfig(ctx.agentDir)) =>
+	const read = (config = fastbrainConfig(ctx.agentDir, ctx.extensionRoots)) =>
 		readFastBrainStatus(ctx, metaStore, lastLatencyMs, config);
 	const setMode = async (mode: unknown) => read(await applyFastBrainMode(ctx, mode));
 	const setKey = async (key: unknown) => read(await applyFastBrainKey(ctx, key));

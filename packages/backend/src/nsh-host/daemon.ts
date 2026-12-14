@@ -1,11 +1,16 @@
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { BackendServices } from "../create-backend";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
+import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
+import { droneDir } from "../storage/drone-dir";
 
 import { bridgeBackendEvents } from "./events-bridge";
 import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
-import { assertHostIntegrity } from "./hardening";
+import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
 import type { NshRouter } from "./router";
 import { NshPipeServer } from "./transport";
 import type { DroneEvent, HostCallInvoker, NshHostContext } from "./types";
@@ -48,6 +53,110 @@ export function createHostPdfRenderer(getCallHost: () => HostCallInvoker | null)
 	};
 }
 
+function addSafeDirectoryRoot(roots: Set<string>, rawPath: unknown): void {
+	if (typeof rawPath !== "string") return;
+	const trimmed = rawPath.trim();
+	if (!trimmed || trimmed.includes("\0") || !isAbsolute(trimmed)) return;
+	const info = lstatSync(trimmed, { throwIfNoEntry: false });
+	if (!info || info.isSymbolicLink() || !info.isDirectory()) return;
+	try {
+		roots.add(realpathSync(trimmed));
+	} catch {
+		// Ignore unreadable directory roots during startup discovery.
+	}
+}
+
+function readJsonFileBounded(filePath: string): unknown {
+	const info = lstatSync(filePath, { throwIfNoEntry: false });
+	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > 1024 * 1024) return null;
+	try {
+		return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+	} catch {
+		return null;
+	}
+}
+
+function collectPersistedWorkspaceRoots(agentDir: string): string[] {
+	const roots = new Set<string>();
+	addSafeDirectoryRoot(roots, homedir());
+	const privDir = droneDir(agentDir);
+	const roster = readJsonFileBounded(join(privDir, PROJECT_ROSTER_FILE)) as {
+		v?: unknown;
+		projects?: unknown;
+	} | null;
+	if (roster?.v === 1 && Array.isArray(roster.projects)) {
+		for (const item of roster.projects) addSafeDirectoryRoot(roots, item);
+	}
+	const nshDir = join(privDir, "nsh");
+	if (!existsSync(nshDir) || lstatSync(nshDir).isSymbolicLink()) return [...roots];
+	const savedProjects = readJsonFileBounded(join(nshDir, "projects.json"));
+	if (Array.isArray(savedProjects)) {
+		for (const row of savedProjects) {
+			if (row && typeof row === "object" && !Array.isArray(row)) {
+				addSafeDirectoryRoot(roots, (row as { cwd?: unknown }).cwd);
+			}
+		}
+	}
+	for (const name of readdirSync(nshDir)) {
+		if (!name.startsWith("vaults-") || !name.endsWith(".json")) continue;
+		const rows = readJsonFileBounded(join(nshDir, name));
+		if (!Array.isArray(rows)) continue;
+		for (const row of rows) {
+			if (row && typeof row === "object" && !Array.isArray(row)) {
+				addSafeDirectoryRoot(roots, (row as { path?: unknown }).path);
+			}
+		}
+	}
+	return [...roots];
+}
+
+async function initializeDaemon(
+	options: NshHostDaemonOptions,
+	callHost: HostCallInvoker,
+	emitEvent: (event: DroneEvent) => void,
+	cleanup: Set<() => void>,
+): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void }> {
+	const { createNshRouter } = await import("./router");
+	const backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
+	const defaultCwd = options.defaultCwd ?? process.cwd();
+	const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
+	const workspaceRoots = new Set([
+		defaultCwd,
+		...(options.workspaceRoots ?? []),
+		...collectPersistedWorkspaceRoots(agentDir),
+	]);
+	const messageIds = new Map<string, string>();
+	const telemetry = createSessionTelemetryCollector(agentDir);
+	const ctx: NshHostContext = {
+		onClose: (callback) => cleanup.add(callback),
+		backend,
+		extensionRoots: options.extensionRoots,
+		activateVault: options.activateVault,
+		projectSpace: options.projectSpace,
+		agentDir,
+		defaultCwd,
+		workspaceRoots,
+		emitEvent,
+		callHost,
+		messageIds,
+		telemetry,
+	};
+	const routes = createNshRouter(ctx);
+	if (ctx.activateVault) {
+		const { restoreVault } = await import("./handlers/knowledge");
+		await restoreVault(ctx).catch((error: unknown) => {
+			process.stderr.write(`[nsh-host] restoreVault failed: ${sanitizeErrorMessage(error)}\n`);
+		});
+	}
+	const detachTelemetry = telemetry.attach(backend);
+	cleanup.add(() => {
+		detachTelemetry();
+		telemetry.dispose();
+	});
+	const detach = bridgeBackendEvents(backend, emitEvent, messageIds);
+	return { routes, backend, detach };
+}
+
 /**
  * Starts the pure-Node NSH host daemon over parent/child stdio, wiring `BackendServices` events
  * and all ~40 coarse-grained `DroneClient` RPC methods.
@@ -62,42 +171,12 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	const cleanup = new Set<() => void>();
 	let loading: Promise<NshRouter> | undefined;
 	let shutdownPromise: Promise<void> | undefined;
-	async function initialize() {
-		const { createNshRouter } = await import("./router");
-		backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
-		const defaultCwd = options.defaultCwd ?? process.cwd();
-		const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
-		const workspaceRoots = new Set([defaultCwd, ...(options.workspaceRoots ?? [])]);
-		const messageIds = new Map<string, string>();
-		const telemetry = createSessionTelemetryCollector(agentDir);
-		const ctx: NshHostContext = {
-			onClose: (callback) => cleanup.add(callback),
-			backend,
-			extensionRoots: options.extensionRoots,
-			activateVault: options.activateVault,
-			projectSpace: options.projectSpace,
-			agentDir,
-			defaultCwd,
-			workspaceRoots,
-			emitEvent,
-			callHost,
-			messageIds,
-			telemetry,
-		};
-		const routes = createNshRouter(ctx);
-		if (ctx.activateVault) {
-			const { restoreVault } = await import("./handlers/knowledge");
-			await restoreVault(ctx).catch(() => undefined);
-		}
-		const detachTelemetry = telemetry.attach(backend);
-		cleanup.add(() => {
-			detachTelemetry();
-			telemetry.dispose();
-		});
-		detach = bridgeBackendEvents(backend, emitEvent, messageIds);
-		return routes;
-	}
-	const router = () => (loading ??= initialize());
+	const router = () =>
+		(loading ??= initializeDaemon(options, callHost, emitEvent, cleanup).then((init) => {
+			backend = init.backend;
+			detach = init.detach;
+			return init.routes;
+		}));
 	const server = new NshPipeServer({
 		...options,
 		onInvoke: async (method, args) => (await router()).invoke(method, args),

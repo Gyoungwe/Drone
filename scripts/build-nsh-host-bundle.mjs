@@ -35,6 +35,7 @@ const ROLLDOWN_EXTERNALS = [
 ];
 
 const SKIP_COPY_NAMES = new Set([".bin", ".DS_Store", ".cache", ".github", ".vscode"]);
+const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 const sha256Buffer = (buf) => createHash("sha256").update(buf).digest("hex");
 
@@ -134,7 +135,7 @@ function collectRuntimePackages(repoRoot) {
 	return resolved;
 }
 
-function copyDirClean(srcDir, dstDir, visited = new Set()) {
+function copyDirClean(srcDir, dstDir, visited = new Set(), options = {}) {
 	const realSrc = realpathSync(srcDir);
 	if (visited.has(realSrc)) return;
 	const nextVisited = new Set(visited);
@@ -142,6 +143,7 @@ function copyDirClean(srcDir, dstDir, visited = new Set()) {
 	mkdirSync(dstDir, { recursive: true });
 	for (const name of readdirSync(srcDir).sort()) {
 		if (SKIP_COPY_NAMES.has(name) || name.startsWith("._")) continue;
+		if (options.stripTests && (name === "test" || name === "__tests__" || TEST_FILE_RE.test(name))) continue;
 		const srcPath = join(srcDir, name);
 		const dstPath = join(dstDir, name);
 		const lst = lstatSync(srcPath);
@@ -154,14 +156,14 @@ function copyDirClean(srcDir, dstDir, visited = new Set()) {
 				continue;
 			}
 			if (targetStat.isDirectory()) {
-				copyDirClean(srcPath, dstPath, nextVisited);
+				copyDirClean(srcPath, dstPath, nextVisited, options);
 			} else if (targetStat.isFile()) {
 				cpSync(srcPath, dstPath, { dereference: true });
 			}
 			continue;
 		}
 		if (lst.isDirectory()) {
-			copyDirClean(srcPath, dstPath, nextVisited);
+			copyDirClean(srcPath, dstPath, nextVisited, options);
 		} else if (lst.isFile()) {
 			cpSync(srcPath, dstPath);
 		}
@@ -187,9 +189,51 @@ function copyHarnessAgents(repoRoot, outDir) {
 	return agents;
 }
 
+function copyWorkspacePackage(srcPkgDir, dstPkgDir, requiredEntries = []) {
+	const pkgJsonPath = join(srcPkgDir, "package.json");
+	if (!existsSync(pkgJsonPath)) {
+		throw new Error(`Required workspace package manifest not found: ${pkgJsonPath}`);
+	}
+	const pkgJson = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+	mkdirSync(dstPkgDir, { recursive: true });
+	cpSync(pkgJsonPath, join(dstPkgDir, "package.json"));
+	const copyList = new Set(Array.isArray(pkgJson.files) ? pkgJson.files : ["src"]);
+	if (existsSync(join(srcPkgDir, "dist"))) copyList.add("dist");
+	for (const rel of copyList) {
+		const srcPath = join(srcPkgDir, rel);
+		if (!existsSync(srcPath)) {
+			throw new Error(`Missing declared package entry "${rel}" in ${srcPkgDir}`);
+		}
+		const dstPath = join(dstPkgDir, rel);
+		if (statSync(srcPath).isDirectory()) {
+			copyDirClean(srcPath, dstPath, new Set(), { stripTests: true });
+		} else {
+			mkdirSync(dirname(dstPath), { recursive: true });
+			cpSync(srcPath, dstPath);
+		}
+	}
+	for (const rel of requiredEntries) {
+		if (!existsSync(join(dstPkgDir, rel))) {
+			throw new Error(`Bundled workspace package missing required file "${rel}" in ${dstPkgDir}`);
+		}
+	}
+}
+
+function copyBundledHarness(repoRoot, outDir) {
+	const extNodeModules = join(outDir, "extension-packages/node_modules");
+	const harnessSrc = join(repoRoot, "packages/harness");
+	const harnessDst = join(extNodeModules, "@gyoungwe/drone-harness");
+	copyWorkspacePackage(harnessSrc, harnessDst, ["package.json", "src/index.ts", "src/index.readonly.ts"]);
+	// @gyoungwe/drone-harness depends on workspace package @gyoungwe/drone-contracts at runtime.
+	const contractsSrc = join(repoRoot, "packages/contracts");
+	const contractsDst = join(extNodeModules, "@gyoungwe/drone-contracts");
+	copyWorkspacePackage(contractsSrc, contractsDst, ["package.json", "src/index.ts"]);
+}
+
 function copyExtensionPackages(repoRoot, outDir, allowUnstagedExtensions) {
 	const stagedDir = join(repoRoot, "packages/desktop/extension-packages/node_modules");
 	const dstDir = join(outDir, "extension-packages/node_modules");
+	let staged = false;
 	if (!existsSync(stagedDir)) {
 		if (!allowUnstagedExtensions) {
 			throw new Error(
@@ -197,10 +241,12 @@ function copyExtensionPackages(repoRoot, outDir, allowUnstagedExtensions) {
 			);
 		}
 		mkdirSync(dstDir, { recursive: true });
-		return false;
+	} else {
+		copyDirClean(stagedDir, dstDir);
+		staged = true;
 	}
-	copyDirClean(stagedDir, dstDir);
-	return true;
+	copyBundledHarness(repoRoot, outDir);
+	return staged;
 }
 
 function runBundledSelfCheck(outDir, entryOutPath, entrySha256) {
@@ -220,7 +266,12 @@ function runBundledSelfCheck(outDir, entryOutPath, entrySha256) {
 		stdio: ["ignore", "pipe", "pipe"],
 	}).trim();
 	const selfCheck = JSON.parse(selfCheckRaw);
-	if (!selfCheck.ok || selfCheck.mode !== "packaged" || selfCheck.entrySha256 !== entrySha256) {
+	if (
+		!selfCheck.ok ||
+		selfCheck.mode !== "packaged" ||
+		selfCheck.entrySha256 !== entrySha256 ||
+		selfCheck.harnessVerified !== true
+	) {
 		throw new Error(`Bundled nsh-host --self-check failed: ${selfCheckRaw}`);
 	}
 	return selfCheck;

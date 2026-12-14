@@ -321,6 +321,23 @@ function normalizeHost(rawHostname: string): string {
 	return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
 
+/** True when hostname is an IPv4 or IPv6 literal rather than a DNS domain name. */
+export function isIpLiteralHost(rawHostname: string): boolean {
+	const bare = normalizeHost(rawHostname);
+	return Boolean(bare && (parseIpv4Loose(bare) || expandIpv6(bare)));
+}
+
+/** True only for RFC 2544 198.18.0.0/15 (used by Clash/Surge TUN Fake-IP proxies). */
+export function isProxyFakeIpAddress(rawAddr: string): boolean {
+	const bare = normalizeHost(rawAddr);
+	const v4 = parseIpv4Loose(bare);
+	if (v4) return v4[0] === 198 && (v4[1] === 18 || v4[1] === 19);
+	const v6 = expandIpv6(bare);
+	if (!v6) return false;
+	const embedded = embeddedIpv4FromIpv6(v6);
+	return Boolean(embedded && embedded[0] === 198 && (embedded[1] === 18 || embedded[1] === 19));
+}
+
 /** Reject loopback, link-local, metadata, RFC1918, CGNAT, ULA, and local-domain targets for remote MCP HTTPS URLs. */
 export function isBlockedMcpHost(rawHostname: string): boolean {
 	const bare = normalizeHost(rawHostname);

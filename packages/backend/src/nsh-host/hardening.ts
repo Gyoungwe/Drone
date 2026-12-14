@@ -27,7 +27,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Keep these pins in sync with the native pre-spawn manifest in development mode.
-const DEV_ENTRY_SHA256 = "dff8429d8147fe73ca288d63d1b021fc010cc73e544b912a97c874b5dd001c35";
+const DEV_ENTRY_SHA256 = "93c7443cd50b35dd244d67e50650a9d4fb2b0085e71b5451402a06aca822d258";
 const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const devManifest = [
 	[devEntryUrl, DEV_ENTRY_SHA256],

@@ -1,7 +1,12 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { basename } from "node:path";
 import { NshHostError } from "../types";
-import { isBlockedMcpHost, sanitizeSecretText } from "./settings-guards";
+import {
+	isBlockedMcpHost,
+	isIpLiteralHost,
+	isProxyFakeIpAddress,
+	sanitizeSecretText,
+} from "./settings-guards";
 import {
 	assertSafeBundleRelativePath,
 	assertUniqueBundlePaths,
@@ -92,6 +97,7 @@ export function assertSafeHttpsUrl(rawUrl: string): URL {
 
 async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promise<void> {
 	if (isBlockedMcpHost(hostname)) throw new NshHostError("SSRF_BLOCKED", `Blocked host: ${hostname}`);
+	const allowFakeIp = !isIpLiteralHost(hostname);
 	let addresses: readonly string[];
 	try {
 		addresses = lookupImpl
@@ -105,7 +111,7 @@ async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promis
 	}
 	if (addresses.length === 0) throw new NshHostError("NETWORK_ERROR", `Empty DNS lookup for ${hostname}`);
 	for (const addr of addresses) {
-		if (isBlockedMcpHost(addr))
+		if (isBlockedMcpHost(addr) && !(allowFakeIp && isProxyFakeIpAddress(addr)))
 			throw new NshHostError("SSRF_BLOCKED", `Blocked resolved address for ${hostname}`);
 	}
 }
@@ -289,22 +295,19 @@ function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
 			skippedUnsupported.push(relPath);
 			continue;
 		}
-		if (selected.length >= MAX_BUNDLE_FILES) {
+		if (selected.length >= MAX_BUNDLE_FILES)
 			throw new NshHostError("BUNDLE_TOO_LARGE", `Skill bundle exceeds max file count (${MAX_BUNDLE_FILES})`);
-		}
-		if (typeof entry.size === "number" && entry.size > MAX_BUNDLE_FILE_BYTES) {
+		if (typeof entry.size === "number" && entry.size > MAX_BUNDLE_FILE_BYTES)
 			throw new NshHostError(
 				"BUNDLE_TOO_LARGE",
 				`File ${relPath} exceeds max file size (${MAX_BUNDLE_FILE_BYTES} bytes)`,
 			);
-		}
 		declaredTotal += typeof entry.size === "number" ? entry.size : 0;
-		if (declaredTotal > MAX_BUNDLE_TOTAL_BYTES) {
+		if (declaredTotal > MAX_BUNDLE_TOTAL_BYTES)
 			throw new NshHostError(
 				"BUNDLE_TOO_LARGE",
 				`Skill bundle exceeds max total size (${MAX_BUNDLE_TOTAL_BYTES} bytes)`,
 			);
-		}
 		selected.push({ fullPath: entry.path, relPath });
 	}
 	assertUniqueBundlePaths(selected.map((s) => s.relPath));
@@ -324,6 +327,16 @@ function parseGitHubTreeJson(buf: Buffer): TreeEntry[] {
 	return treePayload.tree;
 }
 
+function makeFileEntry(relativePath: string, content: Buffer): ScannableBundleFile {
+	return {
+		relativePath,
+		content,
+		sizeBytes: content.byteLength,
+		sha256: sha256Hex(content),
+		isText: isTextBuffer(content),
+	};
+}
+
 export async function fetchRemoteSkillBundle(
 	source: string,
 	opts: SafeFetchOptions = {},
@@ -338,15 +351,7 @@ export async function fetchRemoteSkillBundle(
 		return {
 			sourceUrl: url,
 			subdirPath: ".",
-			files: [
-				{
-					relativePath: "SKILL.md",
-					content: buffer,
-					sizeBytes: buffer.byteLength,
-					sha256: sha256Hex(buffer),
-					isText: isTextBuffer(buffer),
-				},
-			],
+			files: [makeFileEntry("SKILL.md", buffer)],
 			skippedUnsupported: [],
 		};
 	}
@@ -373,19 +378,12 @@ export async function fetchRemoteSkillBundle(
 		const limit = Math.min(MAX_BUNDLE_FILE_BYTES, MAX_BUNDLE_TOTAL_BYTES - actualTotal);
 		const { buffer } = await fetchSafeHttpsBuffer(rawUrl, { ...opts, maxBytes: limit });
 		actualTotal += buffer.byteLength;
-		if (actualTotal > MAX_BUNDLE_TOTAL_BYTES) {
+		if (actualTotal > MAX_BUNDLE_TOTAL_BYTES)
 			throw new NshHostError(
 				"BUNDLE_TOO_LARGE",
 				`Skill bundle exceeds max total size (${MAX_BUNDLE_TOTAL_BYTES} bytes)`,
 			);
-		}
-		files.push({
-			relativePath: item.relPath,
-			content: buffer,
-			sizeBytes: buffer.byteLength,
-			sha256: sha256Hex(buffer),
-			isText: isTextBuffer(buffer),
-		});
+		files.push(makeFileEntry(item.relPath, buffer));
 	}
 	const encodedSubdir = subdir.split("/").map(encodeURIComponent).join("/");
 	return {

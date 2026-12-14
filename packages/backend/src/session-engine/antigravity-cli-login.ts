@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { atomicWriteFile } from "../atomic-write";
 
 export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
+export const LEGACY_ANTIGRAVITY_PROVIDER_ID = "google-antigravity";
 export const DRONE_AGY_CLI_LOGIN_MARKER = "agy-local";
+
+export function normalizeAntigravityProviderId(providerId: string): string {
+	const trimmed = providerId.trim();
+	return trimmed === LEGACY_ANTIGRAVITY_PROVIDER_ID ? ANTIGRAVITY_PROVIDER_ID : trimmed;
+}
 const OAUTH_CALLBACK_URL = "https://antigravity.google/oauth-callback";
 const ALLOWED_AUTH_PATHS = new Set(["/o/oauth2/auth", "/o/oauth2/v2/auth"]);
 const MAX_URL_LEN = 16_384;

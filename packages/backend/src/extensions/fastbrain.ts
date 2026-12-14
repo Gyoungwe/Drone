@@ -40,18 +40,32 @@ type Service = {
 	};
 	screen: RoutineScreen;
 };
-/** Sessionless desktop actions may only open a user-installed, enabled npm extension. */
-function enabledPackage(dir: string) {
+/** Resolve user-installed enabled pi-fastbrain first, falling back to the bundled copy in extensionRoots. */
+function enabledPackage(dir: string, extensionRoots?: readonly string[]) {
 	const root = join(dir, "npm", "node_modules", "@gyoungwe", "pi-fastbrain");
-	if (!existsSync(join(root, "package.json"))) return;
-	const configured = SettingsManager.create(dir, dir).getGlobalSettings().packages ?? [];
-	if (
-		!configured.some(
-			(entry) => typeof entry === "string" && /^npm:@gyoungwe\/pi-fastbrain(?:@[^/]+)?$/.test(entry),
-		)
-	)
-		return;
-	return createRequire(join(root, "package.json"));
+	if (existsSync(join(root, "package.json"))) {
+		const configured = SettingsManager.create(dir, dir).getGlobalSettings().packages ?? [];
+		if (
+			configured.some(
+				(entry) => typeof entry === "string" && /^npm:@gyoungwe\/pi-fastbrain(?:@[^/]+)?$/.test(entry),
+			)
+		) {
+			return createRequire(join(root, "package.json"));
+		}
+	}
+	if (extensionRoots) {
+		for (const modules of extensionRoots) {
+			const bundledPkg = join(modules, "@gyoungwe", "pi-fastbrain", "package.json");
+			if (existsSync(bundledPkg)) return createRequire(bundledPkg);
+		}
+	}
+	return undefined;
+}
+
+export function hasBundledFastbrain(extensionRoots: readonly string[]): boolean {
+	return extensionRoots.some((modules) =>
+		existsSync(join(modules, "@gyoungwe", "pi-fastbrain", "package.json")),
+	);
 }
 
 type Mode = "local" | "jev" | null;
@@ -62,13 +76,16 @@ interface Config {
 	setKey(key: string | null): Promise<Status>;
 }
 
-export function fastbrainConfig(dir: string): Config | undefined {
-	const load = enabledPackage(dir);
+export function fastbrainConfig(dir: string, extensionRoots?: readonly string[]): Config | undefined {
+	const load = enabledPackage(dir, extensionRoots);
 	return load?.("@gyoungwe/pi-fastbrain/config").openConfig(() => dir);
 }
 
-export function loadFastbrain(agentDir: () => string): Service | undefined {
-	const load = enabledPackage(agentDir());
+export function loadFastbrain(
+	agentDir: () => string,
+	extensionRoots?: readonly string[],
+): Service | undefined {
+	const load = enabledPackage(agentDir(), extensionRoots);
 	if (!load) return;
 	try {
 		const library = load("@gyoungwe/pi-fastbrain/service");
