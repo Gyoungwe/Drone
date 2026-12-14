@@ -21,7 +21,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Single-source development integrity pins (env override captured before sanitizeEnv).
-export const DEV_ENTRY_SHA256 = "41bfc83713caf208071fe12db9182d859d72719cf10eb843cdb14d49822b0396";
+export const DEV_ENTRY_SHA256 = "0cf66720e0d601b1988eed1aee8b96b47f02afe9c6b2974cf21f6b73c8913b2d";
 export const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const envEntrySha = process.env.DRONE_NSH_DEV_ENTRY_SHA256?.trim();
 const envPreloadSha = process.env.DRONE_NSH_DEV_PRELOAD_SHA256?.trim();
