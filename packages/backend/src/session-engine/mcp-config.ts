@@ -4,6 +4,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
@@ -176,3 +177,65 @@ export const builtinMcp = {
 		},
 	}),
 };
+
+const THIRD_PARTY_MCP_RE = /mcp-adapter|pi-mcp/i;
+
+function hasThirdPartyMcpExtension(agentDir: string, settings: Record<string, unknown>): boolean {
+	if (Array.isArray(settings.packages)) {
+		for (const entry of settings.packages) {
+			const name =
+				typeof entry === "string"
+					? entry
+					: object(entry) && typeof entry.source === "string"
+						? entry.source
+						: "";
+			if (name && THIRD_PARTY_MCP_RE.test(name)) return true;
+		}
+	}
+	if (Array.isArray(settings.extensions)) {
+		for (const entry of settings.extensions) {
+			if (typeof entry === "string" && !entry.startsWith("-") && THIRD_PARTY_MCP_RE.test(entry)) return true;
+		}
+	}
+	try {
+		return readdirSync(join(agentDir, "extensions")).some((name) => THIRD_PARTY_MCP_RE.test(name));
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Self-heal stale `"-builtin:mcp"` disable flags left over from legacy `pi-mcp-adapter` setups
+ * when no competing third-party MCP extension is active.
+ */
+export function ensureBuiltinMcpEnabled(agentDir: string): boolean {
+	const settingsPath = join(agentDir, "settings.json");
+	let settings: Record<string, unknown>;
+	try {
+		if (!lstatSync(settingsPath).isFile()) return false;
+		settings = parse(readFileSync(settingsPath, "utf8"));
+	} catch {
+		return false;
+	}
+	if (!Array.isArray(settings.extensions) || !settings.extensions.includes("-builtin:mcp")) {
+		return false;
+	}
+	if (hasThirdPartyMcpExtension(agentDir, settings)) {
+		log.info("保留 -builtin:mcp：检测到第三方 MCP 扩展仍在启用", { settingsPath });
+		return false;
+	}
+	const remaining = settings.extensions.filter((entry) => entry !== "-builtin:mcp");
+	const next: Record<string, unknown> = { ...settings };
+	if (remaining.length > 0) next.extensions = remaining;
+	else delete next.extensions;
+	const staging = mkdtempSync(join(agentDir, ".pi-settings-"));
+	try {
+		const tmp = join(staging, "settings.json");
+		writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+		renameSync(tmp, settingsPath);
+	} finally {
+		rmSync(staging, { recursive: true, force: true });
+	}
+	log.info("已自动移除过时的 -builtin:mcp 禁用项以启用内置 MCP", { settingsPath });
+	return true;
+}

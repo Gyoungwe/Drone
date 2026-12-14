@@ -9,6 +9,7 @@ import {
 	type McpPreset,
 	type McpStatus,
 } from "@drone/shared";
+import { ensureBuiltinMcpEnabled } from "../session-engine/mcp-config";
 import { getAgentDir } from "../session-engine/sdk";
 import {
 	emptyStatus,
@@ -226,6 +227,7 @@ export class McpService implements McpServicePort {
 				latest[serverMapKey(latest)] = servers;
 			});
 		}
+		if (enabled) ensureBuiltinMcpEnabled(this.agentDir);
 		const projectScoped = [...mutations.keys()].some((item) => item.source.scope === "project");
 		await this.onServerEnabled?.(projectScoped && cwd ? cwd : undefined);
 		return this.getConfig(cwd);
@@ -252,6 +254,7 @@ export class McpService implements McpServicePort {
 			normalizeLegacyPiServers(servers);
 			value[serverMapKey(value)] = servers;
 		});
+		ensureBuiltinMcpEnabled(this.agentDir);
 		await this.onServerEnabled?.();
 		return this.getConfig(cwd);
 	}

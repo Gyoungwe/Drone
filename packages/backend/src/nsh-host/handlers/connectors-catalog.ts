@@ -1,3 +1,4 @@
+import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import {
 	type ConnectorCatalogBrowseParams,
@@ -310,6 +311,7 @@ export async function installCatalogConnector(
 	const created = existing
 		? await updateMcpServerStructured(ctx.agentDir, existing.name, { ...payload, enabled: true })
 		: await addMcpServerStructured(ctx.agentDir, { name: serverName, ...payload });
+	ensureBuiltinMcpEnabled(ctx.agentDir);
 	await ctx.backend.sessions?.reloadMcpSessions?.();
 	return { ok: true, serverName: created.id, exposure, entry: created };
 }
