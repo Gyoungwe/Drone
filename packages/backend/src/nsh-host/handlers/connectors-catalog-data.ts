@@ -1,4 +1,5 @@
-import type { ConnectorCatalogItem, ConnectorCatalogSourceInfo } from "../types";
+import { MCP_PRESETS, type McpPreset } from "@drone/shared";
+import type { ConnectorCatalogItem, ConnectorCatalogSourceInfo, ConnectorCategory } from "../types";
 
 export type RawConnectorCatalogItem = Omit<
 	ConnectorCatalogItem,
@@ -9,24 +10,30 @@ export const CONNECTOR_CATALOG_SOURCES: readonly ConnectorCatalogSourceInfo[] = 
 	{
 		id: "curated-research",
 		label: "科研精选连接器",
-		description: "零网络瞬开的 10 项生物医学、文献、实验室 ELN 与科研工作区精选 MCP 预设",
+		description: "零网络瞬开的 22 项生物医学、文献、实验室 ELN、浏览器与官方参考 MCP 预设",
 		homepage: "https://github.com/Gyoungwe/Drone",
 	},
 	{
 		id: "biocontext-registry",
 		label: "BioContextAI Registry",
-		description: "生物医学 MCP 社区注册表（BSD-3-Clause，收录 EMBL-EBI / Reactome / ChEMBL 等）",
-		homepage: "https://github.com/biocontext-ai/registry",
+		description: "生物医学 MCP 同行评审注册表（biocontext.ai/registry.json，90 项）",
+		homepage: "https://biocontext.ai",
+	},
+	{
+		id: "github-mcp-registry",
+		label: "GitHub MCP Registry",
+		description: "GitHub 官方校验 MCP 注册表（api.mcp.github.com，1,140 项，含 Star 与 SPDX 许可）",
+		homepage: "https://github.com/mcp",
 	},
 	{
 		id: "official-mcp-registry",
 		label: "Official MCP Registry",
-		description: "Model Context Protocol 官方公开只读注册表（v0.1）",
+		description: "Model Context Protocol 官方公开只读注册表（v0.1 latest）",
 		homepage: "https://registry.modelcontextprotocol.io",
 	},
 ];
 
-export const CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
+const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 	{
 		id: "biomcp",
 		name: "BioMCP",
@@ -186,6 +193,48 @@ export const CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		homepage: "https://github.com/mims-harvard/ToolUniverse",
 		runtimeNote: "体量较大且依赖本机 Python/uvx，默认强制 codemode 暴露以保护 Prompt Cache",
 	},
+];
+
+const BASE_CURATED_IDS = new Set(BASE_CURATED_RESEARCH_CONNECTORS.map((item) => item.id));
+const READ_WRITE_PRESET_IDS = new Set([
+	"jupyter",
+	"r-mcptools",
+	"playwright",
+	"playwright-chrome",
+	"mcp-filesystem",
+	"mcp-memory",
+	"mcp-git",
+]);
+
+function mapPresetCategory(preset: McpPreset): ConnectorCategory {
+	if (preset.id === "pubmed") return "literature";
+	if (preset.category === "bioinformatics") return "biomedical";
+	return "workspace";
+}
+
+const MERGED_MCP_PRESET_CONNECTORS: readonly RawConnectorCatalogItem[] = MCP_PRESETS.filter(
+	(preset) => !BASE_CURATED_IDS.has(preset.id),
+).map((preset) => ({
+	id: preset.id,
+	name: preset.label.zh,
+	description: preset.description.zh,
+	sourceId: "curated-research",
+	category: mapPresetCategory(preset),
+	transport: "stdio",
+	command: preset.server.command,
+	args: preset.server.args,
+	...(preset.envHints?.length ? { envHints: preset.envHints } : {}),
+	defaultExposure: preset.id === "tooluniverse" ? "codemode" : "deferred",
+	authKind: preset.envHints?.length ? "api-key" : "local-runtime",
+	accessMode: READ_WRITE_PRESET_IDS.has(preset.id) ? "read-write" : "read-only",
+	license: preset.license ?? (preset.category === "browser" ? "Apache-2.0" : "MIT"),
+	homepage: preset.homepage,
+	runtimeNote: preset.setup?.zh ?? preset.permissionsHint?.zh ?? null,
+}));
+
+export const CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
+	...BASE_CURATED_RESEARCH_CONNECTORS,
+	...MERGED_MCP_PRESET_CONNECTORS,
 ];
 
 const OFFLINE_FALLBACK_IDS = new Set(["biocontext-kb", "embl-ebi", "biomcp"]);

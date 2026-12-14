@@ -47,6 +47,7 @@ it("serves 10 curated research connectors with deferred/codemode defaults and qu
 	expect(res.sources.map((s) => s.id)).toEqual([
 		"curated-research",
 		"biocontext-registry",
+		"github-mcp-registry",
 		"official-mcp-registry",
 	]);
 	expect(res.items.map((i) => i.id)).toEqual([
@@ -60,6 +61,18 @@ it("serves 10 curated research connectors with deferred/codemode defaults and qu
 		"notion-remote",
 		"google-drive-remote",
 		"tooluniverse",
+		"pubmed",
+		"jupyter",
+		"r-mcptools",
+		"galaxy",
+		"playwright",
+		"playwright-chrome",
+		"mcp-fetch",
+		"mcp-filesystem",
+		"mcp-memory",
+		"mcp-git",
+		"mcp-sequential-thinking",
+		"mcp-time",
 	]);
 	for (const item of res.items) {
 		expect(["deferred", "codemode"]).toContain(item.defaultExposure);
@@ -74,7 +87,7 @@ it("serves 10 curated research connectors with deferred/codemode defaults and qu
 	const filtered = (await router.invoke("settings.browseConnectorCatalog", [
 		{ query: "pubmed" },
 	])) as ConnectorCatalogBrowseResult;
-	expect(filtered.items.map((i) => i.id)).toEqual(["biomcp"]);
+	expect(filtered.items.map((i) => i.id)).toEqual(["biomcp", "pubmed"]);
 	await expect(
 		router.invoke("settings.browseConnectorCatalog", [{ source: "unknown-source" }]),
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
@@ -160,6 +173,7 @@ it("caches remote registry reads, forwards official search query, and falls back
 						server: {
 							name: "io.github.example/pubmed-remote",
 							title: "PubMed Remote",
+							repository: { url: "https://github.com/example/pubmed-remote" },
 							remotes: [
 								{ type: "streamable-http", url: "https://169.254.169.254/latest" },
 								{ type: "streamable-http", url: "https://pubmed.example.org/mcp" },
@@ -204,7 +218,8 @@ it("caches remote registry reads, forwards official search query, and falls back
 		args: ["bio-cli-mcp"],
 		envHints: ["BIO_API_KEY"],
 	});
-	expect(String(fetchMock.mock.calls[1]?.[0])).toContain("?search=pubmed");
+	expect(String(fetchMock.mock.calls[1]?.[0])).toContain("version=latest");
+	expect(String(fetchMock.mock.calls[1]?.[0])).toContain("search=pubmed");
 
 	clearConnectorCatalogCache();
 	const offlineOpts = {

@@ -17,6 +17,7 @@ import { assertVisionSupported, sessionModel } from "./bot-models";
 import { mapContextUsageWithBreakdown } from "./context-usage-map";
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
+import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
 import { workspacePath } from "./workspace";
 
 // UI2 composers send insect IDs. The Pi roster and /bot use role IDs.
@@ -138,6 +139,7 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 		"sessions.create": createSessionHandler(ctx, fresh),
 
 		...sessionActions(ctx, snapshot, choose),
+		...slashCommandHandlers(ctx),
 		...childActions(ctx, async () => (await snapshot()).metas),
 	};
 }
@@ -261,6 +263,7 @@ function sendSessionHandler(
 				return rethrowSessionError(error);
 			});
 		const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
+		if (receipt.kind === "command") finishLocalSlashCommand(ctx, sessionId, text, messageId);
 		return { messageId };
 	};
 }

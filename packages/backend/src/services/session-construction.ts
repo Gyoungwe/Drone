@@ -8,6 +8,7 @@ import type {
 import { agentWorkRoot } from "@gyoungwe/drone-contracts";
 import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
+import { makeCapabilityAcquireExtension } from "../extensions/capability-acquire";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
@@ -76,6 +77,7 @@ export interface SessionConstructionHost {
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	resumeInterrupted?(session: AgentSession, calls: InterruptedToolCall[]): Promise<unknown>;
 	flushParentWakeups?(sessionId: string): Promise<void>;
+	reloadMcpSessions?(cwd?: string): Promise<void>;
 }
 
 export class SessionConstructionService {
@@ -157,6 +159,11 @@ export class SessionConstructionService {
 				? []
 				: [
 						...mainSessionCoreExtensions(),
+						makeCapabilityAcquireExtension({
+							agentDir: getAgentDir(),
+							defaultCwd: cwd,
+							reloadMcpSessions: this.host.reloadMcpSessions,
+						}),
 						builtinMcp,
 						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
 					]),

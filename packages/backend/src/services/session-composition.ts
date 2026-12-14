@@ -189,6 +189,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		toMetaOrThrow: (id) => service.toMetaOrThrow(id),
 		resumeInterrupted: (session, calls) => service.recovery.resumeInterrupted(session, calls),
 		flushParentWakeups: (sessionId) => service.control.flushParentWakeups(sessionId),
+		reloadMcpSessions: (cwd) => service.reloadMcpSessions(cwd),
 	});
 	service.resources = new SessionResourceService({
 		options: service.options,

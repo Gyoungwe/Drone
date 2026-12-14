@@ -238,6 +238,13 @@ export interface ProjectRunBatch {
 	readonly summary: string;
 }
 
+export interface SlashCommandInfo {
+	readonly name: string;
+	readonly description: string;
+	readonly source: "builtin" | "extension" | "skill" | "prompt";
+	readonly argumentHint?: string;
+}
+
 export interface ProjectSpace {
 	id: string;
 	name: string;

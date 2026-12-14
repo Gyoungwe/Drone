@@ -45,6 +45,7 @@ it("keeps the compiled bundled bot manifest in step with resources/bots", () => 
 		"literature.md",
 		"main.md",
 		"playbooks/bio-study-design/SKILL.md",
+		"playbooks/capability-request/SKILL.md",
 		"playbooks/differential-expression/SKILL.md",
 		"playbooks/evidence-flywheel/SKILL.md",
 		"playbooks/figure-source-curation/SKILL.md",

@@ -36,6 +36,7 @@ const MAIN_SESSION_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
 	"workbench_status",
 	"compute_rerun",
 	"compute_sandbox_run",
+	"capability_acquire",
 ]);
 
 /** Default tool modifiers for main sessions: enables `tool_search`, `codemode`, and `grep`/`find`/`ls`. */
@@ -53,6 +54,7 @@ export const MAIN_SESSION_DEFAULT_TOOL_MODIFIERS: readonly string[] = [
  */
 export const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
 	"capability_load",
+	"capability_acquire",
 	"tool_search",
 	"codemode",
 	"subagent",

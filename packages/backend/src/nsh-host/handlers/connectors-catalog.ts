@@ -20,26 +20,36 @@ import {
 } from "./connectors-catalog-data";
 import {
 	asRecord,
+	isBlockedConnectorVendor,
 	parseBioContextRegistryPayload,
+	parseGithubMcpRegistryPayload,
 	parseOfficialRegistryPayload,
 	trimmedString,
 } from "./connectors-registry-parsers";
 import { fetchSafeHttpsBuffer, MAX_REMOTE_API_BYTES, type SafeFetchOptions } from "./skills-fetch";
 
-export { parseBioContextRegistryPayload, parseOfficialRegistryPayload } from "./connectors-registry-parsers";
+export {
+	parseBioContextRegistryPayload,
+	parseGithubMcpRegistryPayload,
+	parseOfficialRegistryPayload,
+} from "./connectors-registry-parsers";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 64;
 const UNRESOLVED_URL_TEMPLATE_RE = /\{[^}]+\}|<[^>]+>|%7b[^%]+%7d|%3c[^%]+%3e|YOUR_/i;
-const BIOCONTEXT_HOST = "raw.githubusercontent.com";
+const BIOCONTEXT_HOST = "biocontext.ai";
+const GITHUB_MCP_HOST = "api.mcp.github.com";
 const OFFICIAL_HOST = "registry.modelcontextprotocol.io";
-const BIOCONTEXT_URL = "https://raw.githubusercontent.com/biocontext-ai/registry/main/registry.json";
+const BIOCONTEXT_URL = "https://biocontext.ai/registry.json";
+const GITHUB_MCP_URL = "https://api.mcp.github.com/v0.1/servers";
 const OFFICIAL_URL = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const WARN_BIOCONTEXT = "BioContextAI 注册表暂不可用或触发限流，已展示离线生信代表项";
+const WARN_GITHUB_MCP = "GitHub MCP Registry 暂不可用或请求超时，请稍后重试或切换科研精选目录";
 const WARN_OFFICIAL = "Official MCP Registry 暂不可用或请求超时，请稍后重试或切换科研精选目录";
 const VALID_SOURCES = new Set<ConnectorCatalogSourceId>([
 	"curated-research",
 	"biocontext-registry",
+	"github-mcp-registry",
 	"official-mcp-registry",
 ]);
 
@@ -93,33 +103,46 @@ function hydrateInstalled(
 	});
 }
 
+type RemoteRegistrySource = "biocontext-registry" | "github-mcp-registry" | "official-mcp-registry";
+
 async function fetchRemoteRegistry(
-	source: "biocontext-registry" | "official-mcp-registry",
+	source: RemoteRegistrySource,
 	query: string,
 	refresh: boolean,
 	fetchOpts: SafeFetchOptions,
 ): Promise<{ items: readonly RawConnectorCatalogItem[]; cached: boolean; warning: string | null }> {
 	const q = query.trim();
-	const key = source === "official-mcp-registry" ? `${source}:${q.toLowerCase()}` : source;
+	const isQueryScoped = source === "official-mcp-registry" || source === "github-mcp-registry";
+	const key = isQueryScoped ? `${source}:${q.toLowerCase()}` : source;
 	const now = Date.now();
 	const hit = !refresh ? catalogCache.get(key) : undefined;
 	if (hit && hit.expiresAt > now) return { items: hit.items, cached: true, warning: hit.warning };
 	const url =
 		source === "biocontext-registry"
 			? BIOCONTEXT_URL
-			: `${OFFICIAL_URL}?${q ? `search=${encodeURIComponent(q)}&` : ""}limit=50`;
+			: source === "github-mcp-registry"
+				? `${GITHUB_MCP_URL}?${q ? `search=${encodeURIComponent(q)}&` : ""}limit=50`
+				: `${OFFICIAL_URL}?version=latest${q ? `&search=${encodeURIComponent(q)}` : ""}&limit=50`;
+	const allowedHost =
+		source === "biocontext-registry"
+			? BIOCONTEXT_HOST
+			: source === "github-mcp-registry"
+				? GITHUB_MCP_HOST
+				: OFFICIAL_HOST;
 	try {
 		const { buffer } = await fetchSafeHttpsBuffer(url, {
 			maxBytes: MAX_REMOTE_API_BYTES,
 			accept: "application/json",
-			allowedHosts: [source === "biocontext-registry" ? BIOCONTEXT_HOST : OFFICIAL_HOST],
+			allowedHosts: [allowedHost],
 			...fetchOpts,
 		});
 		const text = buffer.toString("utf8");
 		const parsed =
 			source === "biocontext-registry"
 				? parseBioContextRegistryPayload(text)
-				: parseOfficialRegistryPayload(text);
+				: source === "github-mcp-registry"
+					? parseGithubMcpRegistryPayload(text)
+					: parseOfficialRegistryPayload(text);
 		const fallback = source === "biocontext-registry" && parsed.length === 0;
 		const items = fallback ? BIOCONTEXT_OFFLINE_FALLBACK : parsed;
 		const warning = fallback ? WARN_BIOCONTEXT : null;
@@ -130,9 +153,14 @@ async function fetchRemoteRegistry(
 		catalogCache.set(key, { items, warning, expiresAt: now + CACHE_TTL_MS });
 		return { items, cached: false, warning };
 	} catch {
-		return source === "biocontext-registry"
-			? { items: BIOCONTEXT_OFFLINE_FALLBACK, cached: false, warning: WARN_BIOCONTEXT }
-			: { items: [], cached: false, warning: WARN_OFFICIAL };
+		if (source === "biocontext-registry") {
+			return { items: BIOCONTEXT_OFFLINE_FALLBACK, cached: false, warning: WARN_BIOCONTEXT };
+		}
+		return {
+			items: [],
+			cached: false,
+			warning: source === "github-mcp-registry" ? WARN_GITHUB_MCP : WARN_OFFICIAL,
+		};
 	}
 }
 
@@ -153,7 +181,7 @@ export async function browseConnectorCatalog(
 			: await fetchRemoteRegistry(activeSource, query, rawParams?.refresh === true, fetchOpts);
 	const q = query.trim().toLowerCase();
 	const filtered =
-		activeSource === "official-mcp-registry" || !q
+		activeSource === "official-mcp-registry" || activeSource === "github-mcp-registry" || !q
 			? fetched.items
 			: fetched.items.filter((i) =>
 					[i.id, i.name, i.description, i.category, i.license, i.homepage]
@@ -173,6 +201,7 @@ export async function browseConnectorCatalog(
 }
 
 function resolveSafeExposure(id: string, rawExposure: unknown): ConnectorCatalogExposure {
+	if (id.toLowerCase() === "tooluniverse") return "codemode";
 	if (rawExposure === undefined) {
 		return CURATED_RESEARCH_CONNECTORS.find((item) => item.id === id)?.defaultExposure ?? "deferred";
 	}
@@ -190,6 +219,18 @@ export async function installCatalogConnector(
 	if (!rec) throw new NshHostError("INVALID_ARGS", "Expected connector installation input object");
 	const id = trimmedString(rec.id);
 	if (!id) throw new NshHostError("INVALID_ARGS", "Connector id is required");
+	const argsList = Array.isArray(rec.args) ? rec.args.filter((a): a is string => typeof a === "string") : [];
+	if (
+		isBlockedConnectorVendor([
+			id,
+			trimmedString(rec.name),
+			trimmedString(rec.url),
+			trimmedString(rec.command),
+			...argsList,
+		])
+	) {
+		throw new NshHostError("LICENSE_BLOCKED", "Blocked proprietary connector vendor (Augmented-Nature)");
+	}
 	if (rec.transport !== "streamable-http" && rec.transport !== "stdio") {
 		throw new NshHostError("INVALID_ARGS", "Unsupported connector transport");
 	}

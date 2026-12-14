@@ -304,7 +304,8 @@ async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): Promise<
 	const id =
 		typeof (rawParams as RemoveSkillInput).id === "string" ? (rawParams as RemoveSkillInput).id.trim() : "";
 	if (!id || !isValidSkillSlug(id)) throw new NshHostError("INVALID_ARGS", "Invalid skill id");
-	const loaded = (await ctx.backend.sessions?.listSlashCommandsForCwd(ctx.defaultCwd).catch(() => [])) ?? [];
+	const loaded =
+		(await ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd).catch(() => [])) ?? [];
 	const matched = loaded.find((c) => c.skill?.name === id)?.skill;
 	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
 	const realExtRoots = (await Promise.all(rawExtRoots.map((r) => realpath(r).catch(() => null)))).filter(

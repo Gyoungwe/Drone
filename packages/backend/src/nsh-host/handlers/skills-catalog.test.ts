@@ -53,8 +53,9 @@ it("browses k-dense-scientific tree, caches for 5m, hydrates installed scope, an
 
 	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
 	const first = await browse();
-	expect(first.sources).toHaveLength(5);
+	expect(first.sources).toHaveLength(10);
 	expect(first.sources.map((s) => s.id)).toEqual(PRESET_SKILL_CATALOG_SOURCES.map((s) => s.id));
+	expect(first.sources.find((s) => s.id === "openai-skills")?.license).toContain("上游未声明 LICENSE");
 	expect(first.activeSource).toBe("k-dense-scientific");
 	expect(first.cached).toBe(false);
 	expect(first.warning).toBeNull();
@@ -245,4 +246,57 @@ it("surfaces truncation warning on GitHub tree truncated=true", async ({ onTestF
 	const res = await browse({ source: "k-dense-scientific" });
 	expect(res.items.map((i) => i.slug)).toEqual(["partial-skill"]);
 	expect(res.warning).toContain("truncated");
+});
+
+it("queries skills.sh public search API (never v1) and skips *.mcp.claude.com in anthropic-knowledge-work", async ({
+	onTestFinished,
+}) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const url = String(input);
+		expect(url).not.toContain("/api/v1/skills/search");
+		if (url.startsWith("https://skills.sh/api/search")) {
+			return new Response(
+				JSON.stringify({
+					skills: [{ source: "posit-dev/skills", skillId: "ggplot2", name: "ggplot2", installs: 420 }],
+				}),
+				{ status: 200 },
+			);
+		}
+		if (url.includes("anthropics/knowledge-work-plugins")) {
+			return new Response(
+				JSON.stringify({
+					plugins: [
+						{
+							name: "bio-research",
+							description: "Bio research skills",
+							source: "./bio-research",
+							skills: ["./skills/scvi-tools", "https://bio.mcp.claude.com/mcp"],
+						},
+						{
+							name: "hosted-mcp",
+							description: "Hosted Claude MCP",
+							source: { url: "https://hosted.mcp.claude.com/mcp" },
+							skills: ["./skills/should-skip"],
+						},
+					],
+				}),
+				{ status: 200 },
+			);
+		}
+		return new Response("not found", { status: 404 });
+	}) as unknown as typeof fetch;
+
+	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
+	const sh = await browse({ source: "skills-sh", query: "ggplot2" });
+	expect(sh.items).toHaveLength(1);
+	expect(sh.items[0]).toMatchObject({
+		slug: "ggplot2",
+		sourceRepo: "posit-dev/skills",
+		installs: 420,
+		installSpec: "posit-dev/skills@ggplot2",
+	});
+
+	const kw = await browse({ source: "anthropic-knowledge-work" });
+	expect(kw.items.map((i) => i.slug)).toEqual(["scvi-tools"]);
 });

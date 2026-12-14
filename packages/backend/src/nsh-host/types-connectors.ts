@@ -1,6 +1,10 @@
 import type { IntegrationToggleEntry } from "./types";
 
-export type ConnectorCatalogSourceId = "curated-research" | "biocontext-registry" | "official-mcp-registry";
+export type ConnectorCatalogSourceId =
+	| "curated-research"
+	| "biocontext-registry"
+	| "github-mcp-registry"
+	| "official-mcp-registry";
 
 export type ConnectorCatalogExposure = "deferred" | "codemode";
 export type ConnectorTransport = "streamable-http" | "stdio";
@@ -35,6 +39,7 @@ export interface ConnectorCatalogItem {
 	readonly readOnly: boolean;
 	readonly license: string;
 	readonly homepage: string;
+	readonly stars?: number;
 	readonly runtimeNote?: string | null;
 	readonly installed: boolean;
 	readonly installedServerName?: string | null;
