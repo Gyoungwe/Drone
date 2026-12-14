@@ -1,6 +1,6 @@
 import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { ProjectTrustService } from "../../services/project-trust";
 import type { NshHostContext, ProjectSpace } from "../types";
@@ -63,25 +63,26 @@ it("sanitizes project names while preserving CJK readability and rejecting reser
 });
 
 it("validates direct managed subdirs and rejects traversal, nesting, or invalid leaves", () => {
-	const root = "/tmp/fake-home/Documents/Drone/Projects";
-	expect(isDirectManagedSubdir(`${root}/my-study`, root)).toBe(`${root}/my-study`);
-	expect(isDirectManagedSubdir("~/Documents/Drone/Projects/study-1", root, "/tmp/fake-home")).toBe(
-		`${root}/study-1`,
+	const fakeHome = resolve(tmpdir(), "fake-home");
+	const root = join(fakeHome, "Documents", "Drone", "Projects");
+	expect(isDirectManagedSubdir(join(root, "my-study"), root)).toBe(join(root, "my-study"));
+	expect(isDirectManagedSubdir("~/Documents/Drone/Projects/study-1", root, fakeHome)).toBe(
+		join(root, "study-1"),
 	);
 	for (const rejected of [
 		"",
 		root,
 		`${root}/`,
-		`${root}/nested/deep`,
+		join(root, "nested", "deep"),
 		`${root}/../escape`,
 		`${root}/a/../b`,
 		"~/Documents/Drone/Projects/../escape",
 		"~otheruser/Documents/Drone/Projects/foo",
 		"relative-study",
-		`${root}/bad\0name`,
-		`${root}/CON`,
+		join(root, "bad\0name"),
+		join(root, "CON"),
 	]) {
-		expect(isDirectManagedSubdir(rejected, root, "/tmp/fake-home")).toBeNull();
+		expect(isDirectManagedSubdir(rejected, root, fakeHome)).toBeNull();
 	}
 });
 

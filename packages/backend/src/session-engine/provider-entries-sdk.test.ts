@@ -115,12 +115,19 @@ it("falls back to isolated agy models when antigravity refreshModels returns pla
 	await mkdir(appDataDir, { recursive: true });
 	await writeFile(join(appDataDir, "acp_token.json"), JSON.stringify({ access_token: "live-token" }));
 
-	const fakeAgy = join(agentDir, "fake-agy.sh");
-	await writeFile(
-		fakeAgy,
-		'#!/bin/sh\nif [ "$1" = "models" ]; then\n  printf \'gemini-3-pro\\tGemini 3 Pro\\nclaude-opus-4-6\\tClaude Opus 4.6\\n\'\nfi\n',
-	);
-	await chmod(fakeAgy, 0o755);
+	const fakeAgy = join(agentDir, process.platform === "win32" ? "fake-agy.cmd" : "fake-agy.sh");
+	if (process.platform === "win32") {
+		await writeFile(
+			fakeAgy,
+			`@echo off\r\nif "%~1"=="models" "${process.execPath}" -e "process.stdout.write('gemini-3-pro\\tGemini 3 Pro\\nclaude-opus-4-6\\tClaude Opus 4.6\\n')"\r\n`,
+		);
+	} else {
+		await writeFile(
+			fakeAgy,
+			'#!/bin/sh\nif [ "$1" = "models" ]; then\n  printf \'gemini-3-pro\\tGemini 3 Pro\\nclaude-opus-4-6\\tClaude Opus 4.6\\n\'\nfi\n',
+		);
+		await chmod(fakeAgy, 0o755);
+	}
 	process.env.AGY_BIN = fakeAgy;
 
 	const entry = join(agentDir, "agy-placeholder-fixture.mjs");

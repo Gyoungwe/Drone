@@ -184,36 +184,45 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 	expect(badVerify.ok).toBe(false);
 	if (!badVerify.ok) expect(badVerify.code).toBe("sha256-mismatch");
 
-	const fakeBrew = join(workDir, "fake-brew.sh");
-	await writeFile(fakeBrew, '#!/bin/sh\necho "ARGS:$*"\n', "utf8");
-	await chmod(fakeBrew, 0o755);
+	if (process.platform !== "win32") {
+		const fakeBrew = join(workDir, "fake-brew.sh");
+		await writeFile(fakeBrew, '#!/bin/sh\necho "ARGS:$*"\n', "utf8");
+		await chmod(fakeBrew, 0o755);
 
-	const ctx: NshHostContext = {
+		const ctx: NshHostContext = {
+			backend: {},
+			agentDir,
+			defaultCwd: workDir,
+			workspaceRoots: new Set([workDir]),
+			emitEvent: () => undefined,
+		};
+		const handlers = createUpdateHandlers(ctx, {
+			env: {
+				DRONE_SHELL_VERSION: "0.40.1",
+				DRONE_HOMEBREW_TEST_BIN: fakeBrew,
+				DRONE_UPDATE_STATE_DIR: join(workDir, "slots"),
+			},
+			platform: "darwin",
+		});
+		const upgrade = handlers["updates.upgradeHomebrew"];
+		if (!upgrade) throw new Error("Missing updates.upgradeHomebrew handler");
+		const res = await upgrade();
+		expect(res).toMatchObject({
+			ok: true,
+			exitCode: 0,
+			command: [fakeBrew, "upgrade", "--cask", "gyoungwe/drone/drone"],
+		});
+		expect((res as { stdout: string }).stdout.trim()).toBe("ARGS:upgrade --cask gyoungwe/drone/drone");
+	}
+
+	const linuxCtx: NshHostContext = {
 		backend: {},
 		agentDir,
 		defaultCwd: workDir,
 		workspaceRoots: new Set([workDir]),
 		emitEvent: () => undefined,
 	};
-	const handlers = createUpdateHandlers(ctx, {
-		env: {
-			DRONE_SHELL_VERSION: "0.40.1",
-			DRONE_HOMEBREW_TEST_BIN: fakeBrew,
-			DRONE_UPDATE_STATE_DIR: join(workDir, "slots"),
-		},
-		platform: "darwin",
-	});
-	const upgrade = handlers["updates.upgradeHomebrew"];
-	if (!upgrade) throw new Error("Missing updates.upgradeHomebrew handler");
-	const res = await upgrade();
-	expect(res).toMatchObject({
-		ok: true,
-		exitCode: 0,
-		command: [fakeBrew, "upgrade", "--cask", "gyoungwe/drone/drone"],
-	});
-	expect((res as { stdout: string }).stdout.trim()).toBe("ARGS:upgrade --cask gyoungwe/drone/drone");
-
-	const linuxHandlers = createUpdateHandlers(ctx, { env: {}, platform: "linux" });
+	const linuxHandlers = createUpdateHandlers(linuxCtx, { env: {}, platform: "linux" });
 	const linuxUpgrade = linuxHandlers["updates.upgradeHomebrew"];
 	if (!linuxUpgrade) throw new Error("Missing linux updates.upgradeHomebrew handler");
 	await expect(linuxUpgrade()).rejects.toMatchObject({
@@ -272,9 +281,12 @@ async function setupCliHotUpdateServer(onTestFinished: (fn: () => Promise<void>)
 	onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
 	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-	const fakeBrew = join(workDir, "fake-brew.sh");
-	await writeFile(fakeBrew, '#!/bin/sh\necho "CLI_BREW:$*"\n', "utf8");
-	await chmod(fakeBrew, 0o755);
+	let fakeBrew: string | undefined;
+	if (process.platform !== "win32") {
+		fakeBrew = join(workDir, "fake-brew.sh");
+		await writeFile(fakeBrew, '#!/bin/sh\necho "CLI_BREW:$*"\n', "utf8");
+		await chmod(fakeBrew, 0o755);
+	}
 	return { workDir, slotsDir, baseUrl, publicKeyPem, fakeBrew, requestedUrls };
 }
 
@@ -332,7 +344,7 @@ it("runs real cli.ts process E2E hot-update with buildNshHotUpdate over loopback
 		DRONE_UPDATE_BASE_URL: baseUrl,
 		DRONE_UPDATE_PUBLIC_KEY_PEM: publicKeyPem,
 		DRONE_UPDATE_STATE_DIR: slotsDir,
-		DRONE_HOMEBREW_TEST_BIN: fakeBrew,
+		...(fakeBrew ? { DRONE_HOMEBREW_TEST_BIN: fakeBrew } : {}),
 	};
 	const { child, closed, frames, rpc, getLogs } = spawnCliRpcClient(env, workDir);
 	try {
@@ -366,13 +378,15 @@ it("runs real cli.ts process E2E hot-update with buildNshHotUpdate over loopback
 				"/drone-nsh-core-0.40.99.tgz",
 			]),
 		);
-		const brewRes = (await rpc("updates.upgradeHomebrew")) as {
-			ok: boolean;
-			exitCode: number;
-			stdout: string;
-		};
-		expect(brewRes).toMatchObject({ ok: true, exitCode: 0 });
-		expect(brewRes.stdout.trim()).toBe("CLI_BREW:upgrade --cask gyoungwe/drone/drone");
+		if (process.platform !== "win32") {
+			const brewRes = (await rpc("updates.upgradeHomebrew")) as {
+				ok: boolean;
+				exitCode: number;
+				stdout: string;
+			};
+			expect(brewRes).toMatchObject({ ok: true, exitCode: 0 });
+			expect(brewRes.stdout.trim()).toBe("CLI_BREW:upgrade --cask gyoungwe/drone/drone");
+		}
 		child.stdin.end();
 		expect(await closed).toEqual([0, null]);
 	} finally {

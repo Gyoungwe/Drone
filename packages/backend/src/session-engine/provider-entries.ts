@@ -100,6 +100,8 @@ export async function fetchDroneAgyModelsFallback(
 				timeout: AGY_MODELS_FALLBACK_TIMEOUT_MS,
 				signal: runSignal,
 				maxBuffer: 1024 * 1024,
+				shell: process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(bin),
+				windowsHide: true,
 			}));
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		if (signal?.aborted) return [];

@@ -1,9 +1,7 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { readBundledExtensions } from "../../extensions/bundled";
 import { PiCoreLibraryLoader } from "../../extensions/pi-core-library";
 import { createProjectRoster } from "../../project/project-roster";
 import { createMemoryServicePort } from "../../services/memory-port";
@@ -316,59 +314,59 @@ it("blocks empty and PRIVATE_PATH projectCwd across memory RPCs", async () => {
 	).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 });
 
-function makePiCorePendingProposals(projectA: string, resolvedChoices: string[]) {
+function makePiCorePendingProposals(cwd: string, resolvedChoices: string[]) {
+	const mk = (traceId: string, createdAt: number, title: string, content: string, gateTraceId?: string) => ({
+		traceId,
+		...(gateTraceId ? { gateTraceId } : {}),
+		sessionId: "sess-1",
+		cwd,
+		worthMemory: true,
+		worthVault: false,
+		createdAt,
+		suggestedTitle: title,
+		suggestedContent: content,
+		resolve: (c?: string) => resolvedChoices.push(`${traceId}:${c ?? ""}`),
+	});
 	return [
-		{
-			traceId: "prop-accept",
-			gateTraceId: "gate-accept-1",
-			sessionId: "sess-1",
-			cwd: projectA,
-			worthMemory: true,
-			worthVault: false,
-			createdAt: 1,
-			suggestedTitle: "Batch correction",
-			suggestedContent: "Prefer scVI with n_latent=30 for lung-gut integration.",
-			resolve: (c?: string) => resolvedChoices.push(`prop-accept:${c ?? ""}`),
-		},
-		{
-			traceId: "prop-dismiss",
-			gateTraceId: "gate-dismiss-1",
-			sessionId: "sess-1",
-			cwd: projectA,
-			worthMemory: true,
-			worthVault: false,
-			createdAt: 2,
-			suggestedTitle: "Temp note",
-			suggestedContent: "Discard this temporary hypothesis.",
-			resolve: (c?: string) => resolvedChoices.push(`prop-dismiss:${c ?? ""}`),
-		},
-		{
-			traceId: "prop-no-gate",
-			sessionId: "sess-1",
-			cwd: projectA,
-			worthMemory: true,
-			worthVault: false,
-			createdAt: 3,
-			suggestedTitle: "Manual proposal",
-			suggestedContent: "Legacy proposal without a fastbrain gate trace.",
-			resolve: (c?: string) => resolvedChoices.push(`prop-no-gate:${c ?? ""}`),
-		},
+		mk("prop-accept", 1, "Batch correction", "Prefer scVI with n_latent=30.", "gate-accept-1"),
+		mk("prop-dismiss", 2, "Temp note", "Discard this temporary hypothesis.", "gate-dismiss-1"),
+		mk("prop-no-gate", 3, "Manual proposal", "Legacy proposal without a fastbrain gate trace."),
 	];
+}
+
+async function createHermeticPiCoreLoader(rootDir: string) {
+	const root = join(rootDir, "ext-stub", "@gyoungwe", "pi-core");
+	await mkdir(root, { recursive: true });
+	const manifest = { name: "@gyoungwe/pi-core", version: "1.4.1", type: "module", main: "./index.mjs" };
+	await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+	const stubCode = [
+		'const saved = new Map(); export const memoryHistory = () => ({ revisions: [] }); export const listMemories = (loc) => ({ entries: saved.get(loc.layer + ":" + (loc.projectPath ?? "")) ?? [] });',
+		"export function resolveMemoryProposal(input) {",
+		"  const name = (input.editedName ?? input.proposal.name).trim(), body = (input.editedBody ?? input.proposal.body).trim();",
+		"  const edited = name !== input.proposal.name.trim() || body !== input.proposal.body.trim(), gateTraceId = input.proposal.gateTraceId;",
+		'  const userAction = input.choice === "discard" ? "rejected" : edited ? "edited" : "accepted";',
+		'  if (gateTraceId) input.events?.emit("pi-fastbrain:outcome/v1", { traceId: gateTraceId, userAction });',
+		"  input.appendResolution?.({ v: 1, traceId: input.proposal.traceId, choice: input.choice, ...(gateTraceId ? { gateTraceId } : {}) });",
+		'  if (input.choice === "discard") return { traceId: input.proposal.traceId, choice: "discard", userAction, outcomeEmitted: Boolean(gateTraceId) };',
+		'  const file = input.proposal.traceId + ".md", key = input.choice + ":" + (input.choice === "project" ? input.projectPath : "");',
+		'  saved.set(key, [{ file, name, description: "", type: "note", body, author: null, claim: "judgment", externallyModified: false, hash: "h1" }]);',
+		"  return { traceId: input.proposal.traceId, choice: input.choice, userAction, outcomeEmitted: Boolean(gateTraceId), saved: { layer: input.choice, file, revisionId: 1 } }; }",
+	].join("\n");
+	await writeFile(join(root, "index.mjs"), stubCode);
+	const pkg = {
+		name: "@gyoungwe/pi-core" as const,
+		key: "pi-core",
+		version: "1.4.1",
+		root,
+		entries: [],
+		skills: [],
+	};
+	return new PiCoreLibraryLoader(() => pkg);
 }
 
 it("delegates proposal resolution to bundled @gyoungwe/pi-core and gates outcome/v1 strictly on gateTraceId", async () => {
 	const { ctx, projectA } = await createMemoryFixture();
-	const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
-	process.env.PI_CODING_AGENT_DIR = ctx.agentDir;
-	onTestFinished(() => {
-		if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
-	});
-	const extRoot = fileURLToPath(
-		new URL("../../../../desktop/extension-packages/node_modules", import.meta.url),
-	);
-	const piCorePkg = readBundledExtensions([extRoot]).find((pkg) => pkg.key === "pi-core");
-	ctx.backend.memory = createMemoryServicePort(new PiCoreLibraryLoader(() => piCorePkg));
+	ctx.backend.memory = createMemoryServicePort(await createHermeticPiCoreLoader(ctx.agentDir));
 
 	const resolvedChoices: string[] = [];
 	const resolveDecisionOutcome = vi.fn(async () => true);
