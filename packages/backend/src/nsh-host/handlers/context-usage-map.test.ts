@@ -1,0 +1,303 @@
+import type { ContextBreakdown, ContextCategoryInfo, ContextUsageInfo } from "@drone/shared";
+import { expect, it, vi } from "vitest";
+import type { NshHostContext, SessionDetail } from "../types";
+import { mapContextUsageWithBreakdown } from "./context-usage-map";
+import { createSessionHandlers } from "./sessions";
+
+const SAMPLE_CATEGORIES: ContextCategoryInfo[] = [
+	{
+		id: "system",
+		tokens: 2_000,
+		percent: 1,
+		segments: [{ id: "sys-1", kind: "section", label: "System Prompt", tokens: 2_000 }],
+	},
+	{
+		id: "instructions",
+		tokens: 1_500,
+		percent: 0.75,
+		segments: [
+			{ id: "ins-1", kind: "section", label: "Guidelines", tokens: 500 },
+			{ id: "ins-2", kind: "file", label: "AGENTS.md", tokens: 1_000 },
+		],
+	},
+	{
+		id: "skills",
+		tokens: 800,
+		percent: 0.4,
+		segments: [{ id: "sk-1", kind: "skill", label: "research", tokens: 800 }],
+	},
+	{
+		id: "builtinTools",
+		tokens: 1_200,
+		percent: 0.6,
+		segments: [{ id: "bt-1", kind: "tool", label: "read", tokens: 1_200 }],
+		omitted: { count: 3, tokens: 0 },
+	},
+	{
+		id: "extensionTools",
+		tokens: 400,
+		percent: 0.2,
+		segments: [{ id: "et-1", kind: "tool", label: "ext", tokens: 400 }],
+	},
+	{
+		id: "mcpTools",
+		tokens: 300,
+		percent: 0.15,
+		segments: [{ id: "mt-1", kind: "tool", label: "mcp", tokens: 300 }],
+	},
+	{
+		id: "tools",
+		tokens: 500,
+		percent: 0.25,
+		segments: [{ id: "tr-1", kind: "toolResult", label: "screenshot", tokens: 500, images: 1 }],
+	},
+	{
+		id: "memory",
+		tokens: 900,
+		percent: 0.45,
+		segments: [{ id: "mem-1", kind: "memory", label: "Project notes", tokens: 900 }],
+	},
+	{
+		id: "user",
+		tokens: 1_000,
+		percent: 0.5,
+		segments: [
+			{ id: "u-1", kind: "user", label: "Hello", tokens: 400 },
+			{ id: "u-2", kind: "user", label: "Look at image", tokens: 600, images: 2 },
+		],
+	},
+	{
+		id: "assistant",
+		tokens: 1_100,
+		percent: 0.55,
+		segments: [{ id: "a-1", kind: "assistant", label: "Reply", tokens: 1_100 }],
+		omitted: { count: 2, tokens: 0 },
+	},
+	{
+		id: "summary",
+		tokens: 300,
+		percent: 0.15,
+		segments: [{ id: "sum-1", kind: "compaction", label: "Compacted", tokens: 300 }],
+	},
+	{ id: "reserve", tokens: 16_000, percent: 8, segments: [] },
+	{ id: "free", tokens: 174_000, percent: 87, segments: [] },
+];
+
+function makeBreakdown(overrides?: Partial<ContextBreakdown>): ContextBreakdown {
+	return {
+		contextWindow: 200_000,
+		usedTokens: 10_000,
+		estimatedTokens: 10_000,
+		calibrated: false,
+		categories: SAMPLE_CATEGORIES,
+		...overrides,
+	};
+}
+
+function makeSessionContext(getContextBreakdown: ReturnType<typeof vi.fn>): NshHostContext {
+	const sessions = {
+		listAllSessions: async () => [
+			{
+				sessionId: "s-active",
+				cwd: "/tmp/ws",
+				name: "Active",
+				botId: "main",
+				createdAt: 1,
+				modifiedAt: 1,
+				active: true,
+				readOnly: false,
+			},
+			{
+				sessionId: "s-idle",
+				cwd: "/tmp/ws",
+				name: "Idle",
+				botId: "main",
+				createdAt: 1,
+				modifiedAt: 1,
+				active: false,
+				readOnly: false,
+			},
+		],
+		listActiveSessionRuntime: () => [{ sessionId: "s-active", streaming: false }],
+		listArchivedSessionIds: async () => [],
+		getSessionMessages: async () => [],
+		listPendingAsks: () => [],
+		getContextUsage: vi.fn(async () => ({ tokens: null, contextWindow: 200_000, percent: null })),
+		getContextBreakdown,
+	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
+
+	return {
+		backend: { sessions },
+		agentDir: "/tmp/agent",
+		defaultCwd: "/tmp/ws",
+		workspaceRoots: new Set(["/tmp/ws"]),
+		emitEvent: () => undefined,
+	};
+}
+
+it("falls back to breakdown usedTokens and contextWindow on fresh session without usage", () => {
+	const usage: ContextUsageInfo = { tokens: null, contextWindow: 0, percent: null };
+	const breakdown = makeBreakdown({
+		usedTokens: 4_500,
+		contextWindow: 128_000,
+		categories: [
+			{
+				id: "system",
+				tokens: 2_500,
+				percent: 1.95,
+				segments: [{ id: "sys-1", kind: "section", label: "System", tokens: 2_500 }],
+			},
+			{
+				id: "builtinTools",
+				tokens: 2_000,
+				percent: 1.56,
+				segments: [{ id: "bt-1", kind: "tool", label: "bash", tokens: 2_000 }],
+			},
+		],
+	});
+
+	const result = mapContextUsageWithBreakdown(usage, breakdown);
+	expect(result.usedTokens).toBe(4_500);
+	expect(result.maxTokens).toBe(128_000);
+	expect(result.ratio).toBeCloseTo(4_500 / 128_000);
+	expect(result.breakdown?.map((s) => s.key)).toEqual(["system", "tools"]);
+});
+
+it("aggregates all 5 buckets without double-counting extracted file and image segments", () => {
+	const usage: ContextUsageInfo = { tokens: 10_000, contextWindow: 200_000, percent: 5 };
+	const result = mapContextUsageWithBreakdown(usage, makeBreakdown());
+
+	expect(result.usedTokens).toBe(10_000);
+	expect(result.maxTokens).toBe(200_000);
+	expect(result.ratio).toBeCloseTo(0.05);
+	expect(result.breakdown).toEqual([
+		{
+			key: "system",
+			labelZh: "系统提示与指令",
+			labelEn: "System & Instructions",
+			tokens: 2_500,
+			ratio: 2_500 / 200_000,
+			itemCount: 2,
+		},
+		{
+			key: "tools",
+			labelZh: "工具与技能",
+			labelEn: "Tools & Skills",
+			tokens: 2_700,
+			ratio: 2_700 / 200_000,
+			itemCount: 7,
+		},
+		{
+			key: "memory",
+			labelZh: "记忆与知识",
+			labelEn: "Memory & Knowledge",
+			tokens: 900,
+			ratio: 900 / 200_000,
+			itemCount: 1,
+		},
+		{
+			key: "files",
+			labelZh: "工作区文件与附件",
+			labelEn: "Files & Attachments",
+			tokens: 2_100,
+			ratio: 2_100 / 200_000,
+			itemCount: 3,
+		},
+		{
+			key: "history",
+			labelZh: "对话历史",
+			labelEn: "Conversation History",
+			tokens: 1_800,
+			ratio: 1_800 / 200_000,
+			itemCount: 5,
+		},
+	]);
+	expect(result.breakdown?.reduce((sum, seg) => sum + seg.tokens, 0)).toBe(10_000);
+});
+
+it("handles missing maxTokens by computing bucket ratios against usedTokens", () => {
+	const breakdown = makeBreakdown({
+		contextWindow: null,
+		usedTokens: 4_000,
+		categories: [
+			{
+				id: "system",
+				tokens: 1_000,
+				percent: 25,
+				segments: [{ id: "sys-1", kind: "section", label: "System", tokens: 1_000 }],
+			},
+			{
+				id: "memory",
+				tokens: 3_000,
+				percent: 75,
+				segments: [{ id: "mem-1", kind: "memory", label: "Memory", tokens: 3_000 }],
+			},
+			{ id: "user", tokens: 0, percent: 0, segments: [] },
+		],
+	});
+
+	const result = mapContextUsageWithBreakdown(null, breakdown);
+	expect(result.usedTokens).toBe(4_000);
+	expect(result.maxTokens).toBe(0);
+	expect(result.ratio).toBe(0);
+	expect(result.breakdown).toEqual([
+		{
+			key: "system",
+			labelZh: "系统提示与指令",
+			labelEn: "System & Instructions",
+			tokens: 1_000,
+			ratio: 0.25,
+			itemCount: 1,
+		},
+		{
+			key: "memory",
+			labelZh: "记忆与知识",
+			labelEn: "Memory & Knowledge",
+			tokens: 3_000,
+			ratio: 0.75,
+			itemCount: 1,
+		},
+	]);
+});
+
+it("returns empty snapshot without breakdown when both inputs are null", () => {
+	expect(mapContextUsageWithBreakdown(null, null)).toEqual({
+		usedTokens: 0,
+		maxTokens: 0,
+		ratio: 0,
+	});
+});
+
+it("populates breakdown in sessions.get for active sessions and sessions.contextUsage", async () => {
+	const getContextBreakdown = vi.fn(async () => makeBreakdown());
+	const handlers = createSessionHandlers(makeSessionContext(getContextBreakdown));
+
+	const detail = (await handlers["sessions.get"]?.("s-active")) as SessionDetail;
+	expect(detail.context.usedTokens).toBe(10_000);
+	expect(detail.context.breakdown?.map((s) => s.key)).toEqual([
+		"system",
+		"tools",
+		"memory",
+		"files",
+		"history",
+	]);
+
+	const usage = (await handlers["sessions.contextUsage"]?.("s-active")) as SessionDetail["context"];
+	expect(usage.usedTokens).toBe(10_000);
+	expect(usage.breakdown).toHaveLength(5);
+	expect(getContextBreakdown).toHaveBeenCalledTimes(2);
+
+	const idleDetail = (await handlers["sessions.get"]?.("s-idle")) as SessionDetail;
+	expect(idleDetail.context).toEqual({ usedTokens: 0, maxTokens: 0, ratio: 0 });
+	expect(getContextBreakdown).toHaveBeenCalledTimes(2);
+});
+
+it("degrades gracefully when getContextBreakdown rejects", async () => {
+	const getContextBreakdown = vi.fn(async () => {
+		throw new Error("breakdown unavailable");
+	});
+	const handlers = createSessionHandlers(makeSessionContext(getContextBreakdown));
+
+	const usage = (await handlers["sessions.contextUsage"]?.("s-active")) as SessionDetail["context"];
+	expect(usage).toEqual({ usedTokens: 0, maxTokens: 200_000, ratio: 0 });
+});

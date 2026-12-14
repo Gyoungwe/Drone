@@ -1,4 +1,4 @@
-import type { ContextUsageInfo, SessionMeta } from "@drone/shared";
+import type { SessionMeta } from "@drone/shared";
 import { newPromptIds } from "@drone/shared";
 import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
@@ -14,6 +14,7 @@ import {
 	type SubagentHandoffSnapshot,
 } from "../types";
 import { assertVisionSupported, sessionModel } from "./bot-models";
+import { mapContextUsageWithBreakdown } from "./context-usage-map";
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
 import { workspacePath } from "./workspace";
@@ -56,12 +57,15 @@ function mapSessionMeta(
 	};
 }
 
-function mapContextUsage(usage: ContextUsageInfo | null): ContextUsageSnapshot {
-	const usedTokens = usage?.tokens ?? 0;
-	const maxTokens = usage?.contextWindow ?? 0;
-	const ratio =
-		usage?.percent != null ? usage.percent / 100 : maxTokens > 0 ? Math.min(1, usedTokens / maxTokens) : 0;
-	return { usedTokens, maxTokens, ratio };
+async function readContextUsage(
+	sessions: ReturnType<typeof requireSessions>,
+	sessionId: string,
+): Promise<ContextUsageSnapshot> {
+	const [usage, breakdown] = await Promise.all([
+		sessions.getContextUsage(sessionId),
+		sessions.getContextBreakdown?.(sessionId).catch(() => null) ?? Promise.resolve(null),
+	]);
+	return mapContextUsageWithBreakdown(usage, breakdown);
 }
 
 function requireSessions(ctx: NshHostContext) {
@@ -117,11 +121,13 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
 				.filter((r) => r.sessionId === sessionId)
 				.map(mapPermissionRequest);
-			const usage = found.active ? await sessions.getContextUsage(sessionId) : null;
+			const context = found.active
+				? await readContextUsage(sessions, sessionId)
+				: mapContextUsageWithBreakdown(null, null);
 			return {
 				meta: summarize(found),
 				messages: mapSessionMessages(rawMessages),
-				context: mapContextUsage(usage),
+				context,
 				pendingAsks,
 				pendingPermissions,
 				pendingAsk: pendingAsks[0],
@@ -301,10 +307,8 @@ function sessionActions(
 			await requireSessions(ctx).archiveSession(String(rawSessionId ?? ""));
 		},
 
-		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> => {
-			const raw = await requireSessions(ctx).getContextUsage(String(rawSessionId ?? ""));
-			return mapContextUsage(raw);
-		},
+		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> =>
+			readContextUsage(requireSessions(ctx), String(rawSessionId ?? "")),
 	};
 }
 function getChildHandler(ctx: NshHostContext): RpcHandler {
