@@ -119,3 +119,81 @@ it("preserves existing enabled models when re-authorizing a provider", async () 
 		authSpy.mockRestore();
 	}
 });
+
+function makeForceNetworkAuthFixture() {
+	let connected = false;
+	let discovered = false;
+	const prefs = {
+		hiddenProviders: [] as string[],
+		hiddenModels: {} as Record<string, string[]>,
+		shownModels: [] as string[],
+		subagentModels: {} as Record<string, string>,
+	};
+	const setModelsHidden = vi.fn(async (provider: string, ids: string[], hidden: boolean) => {
+		if (!hidden) {
+			if (!prefs.hiddenProviders.includes(provider)) prefs.hiddenProviders.push(provider);
+			prefs.shownModels = ids.map((id) => `${provider}/${id}`);
+		}
+		return prefs;
+	});
+	const listProviders = vi.fn(async (options?: { forceNetwork?: boolean }) => {
+		if (options?.forceNetwork && connected) discovered = true;
+		const models = discovered
+			? [
+					{
+						id: "gemini-4-neon-medium",
+						name: "Gemini 4 Neon Medium",
+						contextWindow: 1_000_000,
+						imageInput: false,
+					},
+					{
+						id: "gemini-4-neon-high",
+						name: "Gemini 4 Neon High",
+						contextWindow: 1_000_000,
+						imageInput: false,
+					},
+				]
+			: [{ id: "default", name: "Antigravity · agy 默认模型", contextWindow: 1_000_000, imageInput: false }];
+		return [{ id: "antigravity", name: "Google Antigravity", oauth: true, configured: connected, models }];
+	});
+	const ctx: NshHostContext = {
+		backend: {
+			settings: { listProviders } as unknown as NonNullable<NshHostContext["backend"]["settings"]>,
+			models: { getPrefs: async () => prefs, setModelsHidden } as unknown as NonNullable<
+				NshHostContext["backend"]["models"]
+			>,
+		},
+		agentDir: "/tmp/agent",
+		defaultCwd: "/tmp",
+		workspaceRoots: new Set(["/tmp"]),
+		emitEvent: () => undefined,
+	};
+	return {
+		ctx,
+		listProviders,
+		setModelsHidden,
+		markConnected: () => {
+			connected = true;
+		},
+	};
+}
+
+it("triggers forceNetwork catalog refresh after antigravity OAuth login and enables freshly discovered models", async () => {
+	const fixture = makeForceNetworkAuthFixture();
+	const authSpy = vi.spyOn(nativeAuth, "authorize").mockImplementation(async () => {
+		fixture.markConnected();
+	});
+	try {
+		const handlers = modelHandlers(fixture.ctx);
+		const result = await handlers["settings.authorizeProvider"]("antigravity", "oauth");
+		expect(result).toMatchObject({ provider: "antigravity", connected: true });
+		expect(fixture.listProviders).toHaveBeenCalledWith({ forceNetwork: true });
+		expect(fixture.setModelsHidden).toHaveBeenCalledWith(
+			"antigravity",
+			["gemini-4-neon-medium", "gemini-4-neon-high"],
+			false,
+		);
+	} finally {
+		authSpy.mockRestore();
+	}
+});

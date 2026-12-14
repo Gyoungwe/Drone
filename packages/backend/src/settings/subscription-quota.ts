@@ -13,7 +13,7 @@ import {
 	type ExecFileLike,
 	sanitizeUpdateError,
 } from "../session-engine/antigravity-exec";
-import { detectAntigravityStatus, resolveLocalAgyBinary } from "../session-engine/antigravity-local";
+import { type detectAntigravityStatus, resolveLocalAgyBinary } from "../session-engine/antigravity-local";
 import { getAgentDir } from "../session-engine/engine";
 
 const log = createLogger("quota");
@@ -120,7 +120,6 @@ function createAntigravityQuotaAdapter(deps: SubscriptionQuotaDeps): Subscriptio
 	const now = deps.now ?? (() => Date.now());
 	const execFile = deps.execFile ?? execQuotaCommand;
 	const resolveAgy = deps.resolveAgyBinary ?? (() => resolveLocalAgyBinary());
-	const detectStatus = deps.detectAntigravityStatus ?? detectAntigravityStatus;
 	const hasDroneLogin = deps.hasDroneAgyLogin ?? hasDroneAgyLogin;
 	const buildEnv = deps.buildDroneAgyEnv ?? buildDroneAgyEnv;
 	const agentDirFn = deps.getAgentDir ?? getAgentDir;
@@ -129,14 +128,14 @@ function createAntigravityQuotaAdapter(deps: SubscriptionQuotaDeps): Subscriptio
 	return {
 		providerId: ANTIGRAVITY_PROVIDER_ID,
 		async fetch(): Promise<SubscriptionQuotaProvider | null> {
-			const status = await detectStatus({ includeVersion: false });
-			if (!status.loggedIn) return null;
+			const dir = agentDirFn();
+			if (!hasDroneLogin(dir)) return null;
 			const agyBin = resolveAgy();
 			if (!agyBin) return null;
-			const dir = agentDirFn();
-			const env: NodeJS.ProcessEnv = hasDroneLogin(dir)
-				? { ...buildEnv(baseEnv, dir), AGY_CLI_DISABLE_AUTO_UPDATE: "1" }
-				: { ...baseEnv, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
+			const env: NodeJS.ProcessEnv = {
+				...buildEnv(baseEnv, dir),
+				AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+			};
 			const { stdout } = await execFile(agyBin, ["usage", "--json"], {
 				timeout: AGY_USAGE_TIMEOUT_MS,
 				env,

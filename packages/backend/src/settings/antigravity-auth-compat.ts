@@ -9,6 +9,11 @@ import { readJsonFile } from "./jsonc";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
+export const ANTIGRAVITY_LOGIN_REQUIRED_ERROR =
+	"Google Antigravity 尚未在 Drone 中完成授权，请点击「登录 Google Antigravity」";
+export const ANTIGRAVITY_SYNC_LOGIN_REQUIRED_ERROR =
+	"请先点击「登录 Google Antigravity」完成授权后再同步模型";
+
 export interface AntigravityAuthCompatResult {
 	readonly configured: boolean;
 	readonly source?: ProviderInfo["authSource"];
@@ -99,11 +104,61 @@ export function antigravityFallbackModelInfos(): ProviderInfo["models"] {
 
 type RuntimeModel = ReturnType<ModelRuntime["getModels"]>[number];
 
+export function isAgyStreamRuntime(runtimeModels: readonly Pick<RuntimeModel, "api">[]): boolean {
+	return runtimeModels.some((m) => m.api === "agy-stream");
+}
+
+export interface AntigravityListState {
+	readonly compat: AntigravityAuthCompatResult;
+	readonly account: string | null;
+	readonly agyStream: boolean;
+	readonly hasDroneLogin: boolean;
+}
+
+export async function resolveAntigravityListState(params: {
+	runtime: ModelRuntime;
+	providers: ReturnType<ModelRuntime["getProviders"]>;
+	authPath: string;
+	agentDir: string;
+	hasDroneLogin: (agentDir: string) => boolean;
+	detectAntigravity: () => Promise<{ account: string | null }>;
+}): Promise<AntigravityListState> {
+	const { runtime, providers, authPath, agentDir, hasDroneLogin, detectAntigravity } = params;
+	const compat = await readAntigravityAuthCompat(authPath);
+	const hasProvider = providers.some((p) => p.id === ANTIGRAVITY_PROVIDER_ID);
+	const agyStream = hasProvider && isAgyStreamRuntime(runtime.getModels(ANTIGRAVITY_PROVIDER_ID));
+	const droneLoggedIn = agyStream ? hasDroneLogin(agentDir) : false;
+	const configured =
+		hasProvider &&
+		(agyStream
+			? droneLoggedIn
+			: runtime.getProviderAuthStatus(ANTIGRAVITY_PROVIDER_ID).configured || compat.configured);
+	const account = configured
+		? ((await detectAntigravity()
+				.then((detected) => detected.account)
+				.catch(() => null)) ??
+			(agyStream ? null : compat.account) ??
+			null)
+		: null;
+	return { compat, account, agyStream, hasDroneLogin: droneLoggedIn };
+}
+
 export function resolveAntigravityAuthView(
 	rawStatus: { configured: boolean; source?: ProviderInfo["authSource"]; label?: string },
 	agyCompat: AntigravityAuthCompatResult,
 	agyAccount: string | null,
+	options?: { agyStream?: boolean; hasDroneLogin?: boolean },
 ): { configured: boolean; authSource?: ProviderInfo["authSource"]; authLabel?: string } {
+	if (options?.agyStream) {
+		if (!options.hasDroneLogin) {
+			return { configured: false, authSource: undefined, authLabel: undefined };
+		}
+		return {
+			configured: true,
+			authSource: "oauth",
+			authLabel: agyAccount ? `OAuth · ${agyAccount}` : "OAuth",
+		};
+	}
 	const configured = rawStatus.configured || agyCompat.configured;
 	const authSource = rawStatus.configured ? rawStatus.source : agyCompat.source;
 	const authLabel =
@@ -117,6 +172,87 @@ export function resolveAntigravityAuthView(
 						: "OAuth"
 					: rawStatus.label;
 	return { configured, authSource, authLabel };
+}
+
+export function assertAntigravitySyncReady(
+	runtime: ModelRuntime,
+	providerId: string,
+	baseUrl: string | undefined,
+	agentDir: string,
+	hasDroneLogin: (agentDir: string) => boolean,
+): void {
+	if (providerId !== ANTIGRAVITY_PROVIDER_ID || baseUrl?.trim()) return;
+	if (isAgyStreamRuntime(runtime.getModels(providerId)) && !hasDroneLogin(agentDir)) {
+		throw new Error(ANTIGRAVITY_SYNC_LOGIN_REQUIRED_ERROR);
+	}
+}
+
+export function planNetworkRefresh(params: {
+	runtime: ModelRuntime;
+	agentDir: string;
+	hasDroneLogin: (agentDir: string) => boolean;
+	targetProviderId?: string;
+}): { skipAgy: boolean; providers?: string[] } {
+	const { runtime, agentDir, hasDroneLogin, targetProviderId } = params;
+	const agyModels = typeof runtime.getModels === "function" ? runtime.getModels(ANTIGRAVITY_PROVIDER_ID) : [];
+	const skipAgy = isAgyStreamRuntime(agyModels) && !hasDroneLogin(agentDir);
+	if (targetProviderId) {
+		return {
+			skipAgy,
+			providers: targetProviderId === ANTIGRAVITY_PROVIDER_ID && skipAgy ? [] : [targetProviderId],
+		};
+	}
+	if (!skipAgy) return { skipAgy: false };
+	const allProviders = typeof runtime.getProviders === "function" ? runtime.getProviders() : [];
+	return {
+		skipAgy: true,
+		providers: allProviders.map((p) => p.id).filter((id) => id !== ANTIGRAVITY_PROVIDER_ID),
+	};
+}
+
+export async function runNetworkModelRefresh(params: {
+	runtime: ModelRuntime;
+	agentDir: string;
+	hasDroneLogin: (agentDir: string) => boolean;
+	timeoutMs: number;
+	targetProviderId?: string;
+}): Promise<void> {
+	const { runtime, agentDir, hasDroneLogin, timeoutMs, targetProviderId } = params;
+	const { skipAgy, providers } = planNetworkRefresh({ runtime, agentDir, hasDroneLogin, targetProviderId });
+	if (skipAgy && !targetProviderId) {
+		await runtime.refresh({ allowNetwork: false, providers: [ANTIGRAVITY_PROVIDER_ID] });
+	}
+	if (providers?.length === 0) return;
+	const result = await runtime.refresh({
+		allowNetwork: true,
+		force: true,
+		...(providers ? { providers } : {}),
+		signal: AbortSignal.timeout(timeoutMs),
+	});
+	if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
+}
+
+export async function resolveProviderProbeCandidates(params: {
+	runtime: ModelRuntime;
+	providerId: string;
+	authPath: string;
+	agentDir: string;
+	hasDroneLogin: (agentDir: string) => boolean;
+}): Promise<{ ok: true; models: readonly RuntimeModel[] } | { ok: false; error: string }> {
+	const { runtime, providerId, authPath, agentDir, hasDroneLogin } = params;
+	const isAgy = providerId === ANTIGRAVITY_PROVIDER_ID;
+	const runtimeModels = runtime.getModels(providerId);
+	const agyStream = isAgy && isAgyStreamRuntime(runtimeModels);
+	if (agyStream && !hasDroneLogin(agentDir)) {
+		return { ok: false, error: ANTIGRAVITY_LOGIN_REQUIRED_ERROR };
+	}
+	const configured =
+		agyStream ||
+		runtime.getProviderAuthStatus(providerId).configured ||
+		(isAgy && (await readAntigravityAuthCompat(authPath)).configured);
+	if (!configured) return { ok: false, error: "未配置凭证" };
+	const models = isAgy && runtimeModels.length === 0 ? antigravityFallbackRuntimeModels() : runtimeModels;
+	return { ok: true, models };
 }
 
 /** Minimal runtime model descriptors so `testProvider("antigravity")` can probe even without local CLI models. */

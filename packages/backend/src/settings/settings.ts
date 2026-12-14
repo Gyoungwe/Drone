@@ -12,15 +12,19 @@ import type {
 import {
 	ANTIGRAVITY_PROVIDER_ID,
 	clearDroneAgyLogin,
+	hasDroneAgyLogin,
 	normalizeAntigravityProviderId,
 } from "../session-engine/antigravity-cli-login";
 import { detectAntigravityStatus } from "../session-engine/antigravity-local";
 import { builtinProviders, getAgentDir, type ModelRuntime } from "../session-engine/sdk";
 import {
+	type AntigravityListState,
 	antigravityFallbackModelInfos,
-	antigravityFallbackRuntimeModels,
-	readAntigravityAuthCompat,
+	assertAntigravitySyncReady,
 	resolveAntigravityAuthView,
+	resolveAntigravityListState,
+	resolveProviderProbeCandidates,
+	runNetworkModelRefresh,
 } from "./antigravity-auth-compat";
 import { buildCustomProviderEntry } from "./custom-provider-models";
 import { type JsonObject, jsonStoreFor, readJsonFile } from "./jsonc";
@@ -69,6 +73,7 @@ export class SettingsService implements SettingsServicePort {
 		private readonly getRuntime: () => Promise<ModelRuntime>,
 		private readonly detectAntigravity: () => Promise<{ account: string | null }> = () =>
 			detectAntigravityStatus({ includeVersion: false }),
+		private readonly hasDroneLogin: (agentDir: string) => boolean = hasDroneAgyLogin,
 	) {}
 
 	private get authPath(): string {
@@ -90,19 +95,28 @@ export class SettingsService implements SettingsServicePort {
 		await runtime.refresh({ allowNetwork: false });
 	}
 
+	private async refreshNetworkModels(targetProviderId?: string): Promise<void> {
+		await runNetworkModelRefresh({
+			runtime: await this.getRuntime(),
+			agentDir: getAgentDir(),
+			hasDroneLogin: this.hasDroneLogin,
+			timeoutMs: NETWORK_REFRESH_TIMEOUT_MS,
+			targetProviderId,
+		});
+	}
+
 	private toProviderInfo(
 		runtime: ModelRuntime,
 		provider: ReturnType<ModelRuntime["getProviders"]>[number],
 		customs: JsonObject,
 		customIds: ReadonlySet<string>,
 		usage: Awaited<ReturnType<ModelUsageIndex["collect"]>>,
-		agyCompat: Awaited<ReturnType<typeof readAntigravityAuthCompat>>,
-		agyAccount: string | null,
+		agyState: AntigravityListState,
 	): ProviderInfo {
 		const rawStatus = runtime.getProviderAuthStatus(provider.id);
 		const isAgy = provider.id === ANTIGRAVITY_PROVIDER_ID;
 		const { configured, authSource, authLabel } = isAgy
-			? resolveAntigravityAuthView(rawStatus, agyCompat, agyAccount)
+			? resolveAntigravityAuthView(rawStatus, agyState.compat, agyState.account, agyState)
 			: { configured: rawStatus.configured, authSource: rawStatus.source, authLabel: rawStatus.label };
 		const entry = customs[provider.id];
 		const customEntry = customIds.has(provider.id) ? (entry as JsonObject) : undefined;
@@ -137,36 +151,23 @@ export class SettingsService implements SettingsServicePort {
 	}
 
 	async listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]> {
+		if (options?.forceNetwork) await this.refreshNetworkModels();
+		else await this.refreshLocalModels();
 		const runtime = await this.getRuntime();
-		if (options?.forceNetwork) {
-			const result = await runtime.refresh({
-				allowNetwork: true,
-				force: true,
-				signal: AbortSignal.timeout(NETWORK_REFRESH_TIMEOUT_MS),
-			});
-			if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
-		} else {
-			await runtime.refresh({ allowNetwork: false });
-		}
 		const customs = await this.readCustomProviders();
 		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
 		const usage = await this.usage.collect();
 		const providers = runtime.getProviders();
-		const agyCompat = await readAntigravityAuthCompat(this.authPath);
-		const hasConfiguredAgy = providers.some(
-			(p) =>
-				p.id === ANTIGRAVITY_PROVIDER_ID &&
-				(runtime.getProviderAuthStatus(p.id).configured || agyCompat.configured),
-		);
-		const agyAccount = hasConfiguredAgy
-			? ((await this.detectAntigravity()
-					.then((detected) => detected.account)
-					.catch(() => null)) ??
-				agyCompat.account ??
-				null)
-			: null;
+		const agyState = await resolveAntigravityListState({
+			runtime,
+			providers,
+			authPath: this.authPath,
+			agentDir: getAgentDir(),
+			hasDroneLogin: this.hasDroneLogin,
+			detectAntigravity: this.detectAntigravity,
+		});
 		return providers
-			.map((p) => this.toProviderInfo(runtime, p, customs, customIds, usage, agyCompat, agyAccount))
+			.map((p) => this.toProviderInfo(runtime, p, customs, customIds, usage, agyState))
 			.sort((a, b) => Number(b.configured) - Number(a.configured) || a.id.localeCompare(b.id));
 	}
 
@@ -200,6 +201,14 @@ export class SettingsService implements SettingsServicePort {
 		return buildCustomProviderEntry(input, existing);
 	}
 
+	private async saveOptionalApiKey(providerId: string, rawKey?: string): Promise<void> {
+		const trimmed = rawKey?.trim();
+		if (!trimmed) return;
+		await jsonStoreFor(this.authPath, 0o600).update((auth) => {
+			auth[providerId] = { type: "api_key", key: trimmed };
+		});
+	}
+
 	/** 写 models.json 自定义 provider；可选把 key 存进 auth.json */
 	async addCustomProvider(input: CustomProviderInput): Promise<void> {
 		const id = input.id.trim();
@@ -214,12 +223,7 @@ export class SettingsService implements SettingsServicePort {
 			providers[id] = this.buildCustomEntry(input, providers[id] as JsonObject | undefined);
 			draft.providers = providers;
 		});
-		const apiKey = input.apiKey?.trim();
-		if (apiKey) {
-			await jsonStoreFor(this.authPath, 0o600).update((auth) => {
-				auth[id] = { type: "api_key", key: apiKey };
-			});
-		}
+		await this.saveOptionalApiKey(id, input.apiKey);
 		await this.refreshLocalModels();
 	}
 
@@ -243,14 +247,7 @@ export class SettingsService implements SettingsServicePort {
 			providers[id] = { ...preserved, ...this.buildCustomEntry(input, existing) };
 			draft.providers = providers;
 		});
-
-		const apiKey = input.apiKey?.trim();
-		if (apiKey) {
-			await jsonStoreFor(this.authPath, 0o600).update((auth) => {
-				auth[id] = { type: "api_key", key: apiKey };
-			});
-		}
-
+		await this.saveOptionalApiKey(id, input.apiKey);
 		await this.refreshLocalModels();
 	}
 
@@ -277,14 +274,7 @@ export class SettingsService implements SettingsServicePort {
 			}
 			draft.providers = providers;
 		});
-
-		const trimmedKey = apiKey?.trim();
-		if (trimmedKey) {
-			await jsonStoreFor(this.authPath, 0o600).update((auth) => {
-				auth[id] = { type: "api_key", key: trimmedKey };
-			});
-		}
-
+		await this.saveOptionalApiKey(id, apiKey);
 		await this.refreshLocalModels();
 	}
 
@@ -318,6 +308,14 @@ export class SettingsService implements SettingsServicePort {
 	 * 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。
 	 */
 	async syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult> {
+		const providerId = normalizeAntigravityProviderId(input.providerId);
+		assertAntigravitySyncReady(
+			await this.getRuntime(),
+			providerId,
+			input.baseUrl,
+			getAgentDir(),
+			this.hasDroneLogin,
+		);
 		return syncUpstreamProviderModels(
 			{
 				builtinIds: BUILTIN_PROVIDER_IDS,
@@ -326,9 +324,10 @@ export class SettingsService implements SettingsServicePort {
 				updateModels: (mutator) => jsonStoreFor(this.modelsJsonPath).update(mutator),
 				updateAuth: (mutator) => jsonStoreFor(this.authPath, 0o600).update(mutator),
 				refreshLocalModels: () => this.refreshLocalModels(),
-				getModelCount: async (providerId) => (await this.getRuntime()).getModels(providerId).length,
+				refreshNetworkModels: (id) => this.refreshNetworkModels(id),
+				getModelCount: async (id) => (await this.getRuntime()).getModels(id).length,
 			},
-			input,
+			{ ...input, providerId },
 		);
 	}
 
@@ -336,14 +335,15 @@ export class SettingsService implements SettingsServicePort {
 	async testProvider(rawProviderId: string, modelId?: string): Promise<ProviderTestResult> {
 		const providerId = normalizeAntigravityProviderId(rawProviderId);
 		const runtime = await this.getRuntime();
-		const status = runtime.getProviderAuthStatus(providerId);
-		const isAgy = providerId === ANTIGRAVITY_PROVIDER_ID;
-		const configured =
-			status.configured || (isAgy && (await readAntigravityAuthCompat(this.authPath)).configured);
-		if (!configured) return { ok: false, error: "未配置凭证" };
-		const runtimeModels = runtime.getModels(providerId);
-		const candidateModels =
-			isAgy && runtimeModels.length === 0 ? antigravityFallbackRuntimeModels() : runtimeModels;
+		const probe = await resolveProviderProbeCandidates({
+			runtime,
+			providerId,
+			authPath: this.authPath,
+			agentDir: getAgentDir(),
+			hasDroneLogin: this.hasDroneLogin,
+		});
+		if (!probe.ok) return probe;
+		const candidateModels = probe.models;
 		const preferred = modelId
 			? (runtime.getModel(providerId, modelId) ?? candidateModels.find((m) => m.id === modelId))
 			: undefined;
