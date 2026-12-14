@@ -46,6 +46,7 @@ async function makeFixture(options?: { supportsVision?: boolean; modelId?: strin
 		}),
 	);
 	const setModelSpy = vi.fn(async () => undefined);
+	const setThinkingLevelSpy = vi.fn(async () => undefined);
 
 	const sessions = {
 		listAllSessions: async () => [
@@ -65,6 +66,7 @@ async function makeFixture(options?: { supportsVision?: boolean; modelId?: strin
 		listArchivedSessionIds: async () => [],
 		prompt: promptSpy,
 		setModel: setModelSpy,
+		setThinkingLevel: setThinkingLevelSpy,
 	} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>;
 
 	const settings = {
@@ -104,7 +106,7 @@ async function makeFixture(options?: { supportsVision?: boolean; modelId?: strin
 		emitEvent: () => undefined,
 	};
 
-	return { root, cwd, agentDir, ctx, promptSpy, setModelSpy };
+	return { root, cwd, agentDir, ctx, promptSpy, setModelSpy, setThinkingLevelSpy };
 }
 
 it("detects PNG, JPEG, WebP, and GIF magic bytes accurately", () => {
@@ -335,5 +337,23 @@ it("keeps non-image files out of ImageInput[] and appends their path to prompt t
 	expect(promptSpy).toHaveBeenCalledTimes(1);
 	const [, text, images] = promptSpy.mock.calls[0] ?? [];
 	expect(text).toContain(csvPath);
+	expect(images).toBeUndefined();
+});
+
+it("accepts null attachments from NDJSON serialization alongside modelRef and thinkingLevel config", async () => {
+	const { ctx, promptSpy, setModelSpy, setThinkingLevelSpy } = await makeFixture({ supportsVision: true });
+	const handlers = createSessionHandlers(ctx, async () => null);
+
+	await handlers["sessions.send"]?.("s1", "你好，请总结实验方案", null, {
+		modelRef: "antigravity/gemini-2.5-pro",
+		thinkingLevel: "high",
+	});
+
+	expect(setModelSpy).toHaveBeenCalledWith("s1", "antigravity", "gemini-2.5-pro");
+	expect(setThinkingLevelSpy).toHaveBeenCalledWith("s1", "high");
+	expect(promptSpy).toHaveBeenCalledTimes(1);
+	const [sid, text, images] = promptSpy.mock.calls[0] ?? [];
+	expect(sid).toBe("s1");
+	expect(text).toBe("你好，请总结实验方案");
 	expect(images).toBeUndefined();
 });

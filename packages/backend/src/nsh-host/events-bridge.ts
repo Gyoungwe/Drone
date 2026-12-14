@@ -9,7 +9,7 @@ import type { BackendServices } from "../create-backend";
 import {
 	capabilityStep,
 	childSnapshot,
-	modelError,
+	modelErrorStep,
 	panelSnapshot,
 	recallSteps,
 	routing,
@@ -140,7 +140,7 @@ function mapSessionEvent(sessionId: string, event: SessionEvent, messageId: stri
 		const hint = routeHintDisplay(event.message);
 		if (hint) return trace([routing(hint.route)]);
 		if (event.message.role === "assistant" && event.message.stopReason === "error")
-			return trace([modelError]);
+			return trace([modelErrorStep(event.message.errorMessage)]);
 	}
 	if (event.type === "message_update") {
 		const delta = event.assistantMessageEvent;

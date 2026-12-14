@@ -202,7 +202,9 @@ function sendSessionHandler(
 		const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string };
 		validateLevel(config.thinkingLevel);
 		const { images, nonImagePaths } =
-			attachments !== undefined ? await files.load(attachments) : { images: [], nonImagePaths: [] };
+			attachments !== undefined && attachments !== null
+				? await files.load(attachments)
+				: { images: [], nonImagePaths: [] };
 		const sessionId = String(rawSessionId ?? "");
 		const text = formatPromptWithAttachments(String(rawText ?? ""), images.length, nonImagePaths);
 		const view = await snapshot();
@@ -240,7 +242,7 @@ function sendSessionHandler(
 				config.modelRef,
 			);
 			if (!model.provider || !model.modelId) throw new NshHostError("MODEL_UNAVAILABLE", "Model unavailable");
-			await sessions.setModel(sessionId, model.provider, model.modelId);
+			await sessions.setModel(sessionId, model.provider, model.modelId).catch(rethrowSessionError);
 		}
 		if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
 		const ids = newPromptIds();

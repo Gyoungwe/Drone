@@ -198,6 +198,23 @@ export const modelError: Step = {
 	status: "error",
 	detail: "模型未能完成回复，请检查模型连接和可用额度。",
 };
+export function modelErrorStep(rawMessage?: string): Step {
+	if (typeof rawMessage === "string" && rawMessage) {
+		if (/额度不足|quota|429|RESOURCE_EXHAUSTED|usage limit/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "当前模型额度已用尽或达到上限，请切换模型/账号或查看额度恢复时间。",
+			};
+		}
+		if (/尚未登录|授权已过期|401|sign in|credential/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "当前提供商授权已过期或未登录，请在设置页重新登录。",
+			};
+		}
+	}
+	return modelError;
+}
 export function routing(route: RouteHint): Step {
 	return { id: "route", kind: "jev", label: "任务分配", status: "done", domains: route.domains };
 }
@@ -265,7 +282,7 @@ export function mapSessionMessages(raw: SessionMessage[]) {
 				...toolStep(tool.id, tool.name, tool.isError ? "error" : "done", replayDetails(tool)),
 				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
 			});
-		if (m.stopReason === "error") pending.push(modelError);
+		if (m.stopReason === "error") pending.push(modelErrorStep(m.errorMessage));
 		if (!m.text.trim() && !pending.some((s) => s.status === "error")) continue;
 		rows.push({
 			id,
