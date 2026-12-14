@@ -1,0 +1,231 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DroneEvent } from "../types";
+import { hashMobileToken, isAllowedMobileRpc, type MobileLinkPersisted } from "./policy";
+import { MobileGatewayServer } from "./server";
+
+const activeServers: MobileGatewayServer[] = [];
+
+afterEach(async () => {
+	while (activeServers.length > 0) {
+		await activeServers.pop()?.close();
+	}
+});
+
+function createMemoryStore(initial: MobileLinkPersisted) {
+	let state: MobileLinkPersisted = structuredClone(initial);
+	return {
+		getState: () => state,
+		async read() {
+			return structuredClone(state);
+		},
+		async update(mutate: (old: MobileLinkPersisted) => MobileLinkPersisted) {
+			state = structuredClone(mutate(structuredClone(state)));
+			return structuredClone(state);
+		},
+	};
+}
+
+async function setupGateway(initialMode: "readonly" | "collaborate" = "readonly") {
+	const listeners = new Set<(event: DroneEvent) => void>();
+	const store = createMemoryStore({
+		enabled: true,
+		accessMode: initialMode,
+		port: 0,
+		pairingCode: "482913",
+		pairingExpiresAt: Date.now() + 60_000,
+		devices: [],
+	});
+	const invokeRpc = vi.fn(async (method: string, args: unknown[]) => {
+		if (method === "sessions.list") return [{ id: "s-1", title: "RNA-seq 分析", cwd: "/tmp/proj" }];
+		if (method === "sessions.send") return { accepted: true, args };
+		return { method, args };
+	});
+	const gw = new MobileGatewayServer({
+		store,
+		invokeRpc,
+		subscribeEvents: (fn) => {
+			listeners.add(fn);
+			return () => listeners.delete(fn);
+		},
+		host: "127.0.0.1",
+		portOverride: 0,
+	});
+	activeServers.push(gw);
+	await gw.sync(store.getState());
+	const addr = gw.getAddress();
+	if (!addr) throw new Error("Expected bound gateway address");
+	const baseUrl = `http://127.0.0.1:${addr.port}`;
+	const emit = (event: DroneEvent) => {
+		for (const fn of listeners) fn(event);
+	};
+	return { gw, store, invokeRpc, baseUrl, emit };
+}
+
+async function pairDevice(baseUrl: string, code: string, deviceName = "iPhone 16 Pro") {
+	const pairRes = await fetch(`${baseUrl}/api/pair`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ code, deviceName }),
+	});
+	const setCookie = pairRes.headers.get("set-cookie") ?? "";
+	const token = /drone_mobile_sid=([^;]+)/.exec(setCookie)?.[1] ?? "";
+	const body = (await pairRes.json()) as {
+		ok: boolean;
+		device?: { id: string; name: string; tokenHash?: string };
+	};
+	return { pairRes, setCookie, token, cookieHeader: `drone_mobile_sid=${token}`, body };
+}
+
+describe("mobile gateway policy", () => {
+	it("enforces readonly, collaborate, and hard-denied RPC boundaries", () => {
+		expect(isAllowedMobileRpc("readonly", "sessions.list")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "workspace.readFile")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "knowledge.read")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "literature.list")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "sessions.send")).toBe(false);
+		expect(isAllowedMobileRpc("readonly", "ops.approveAction")).toBe(false);
+		expect(isAllowedMobileRpc("readonly", "knowledge.resolveProposal")).toBe(false);
+
+		expect(isAllowedMobileRpc("collaborate", "sessions.send")).toBe(true);
+		expect(isAllowedMobileRpc("collaborate", "ops.approveAction")).toBe(true);
+		expect(isAllowedMobileRpc("collaborate", "knowledge.resolveProposal")).toBe(true);
+		expect(isAllowedMobileRpc("collaborate", "literature.askAboutPaper")).toBe(true);
+
+		const hardDenied = [
+			"settings.authorizeProvider",
+			"settings.logoutProvider",
+			"settings.patch",
+			"settings.addMcpServer",
+			"settings.installSkill",
+			"ops.addHost",
+			"ops.prepareDirect",
+			"sessions.delete",
+			"workspace.writeFile",
+			"settings.setMobileLinkPrefs",
+			"settings.revokeMobileDevice",
+		];
+		for (const method of hardDenied) {
+			expect(isAllowedMobileRpc("readonly", method)).toBe(false);
+			expect(isAllowedMobileRpc("collaborate", method)).toBe(false);
+		}
+	});
+});
+
+describe("MobileGatewayServer static & pairing security", () => {
+	it("serves offline mobile HTML and manifest on /pair and /manifest.json", async () => {
+		const { baseUrl } = await setupGateway();
+		const pairRes = await fetch(`${baseUrl}/pair?code=482913`);
+		expect(pairRes.status).toBe(200);
+		expect(pairRes.headers.get("x-frame-options")).toBe("DENY");
+		expect(pairRes.headers.get("x-content-type-options")).toBe("nosniff");
+		const html = await pairRes.text();
+		expect(html).toContain("viewport-fit=cover");
+		expect(html).toContain("Drone Mobile");
+		expect(html).not.toContain("https://fonts.googleapis.com");
+
+		const manifestRes = await fetch(`${baseUrl}/manifest.json`);
+		expect(manifestRes.status).toBe(200);
+		const manifest = (await manifestRes.json()) as { name: string; display: string };
+		expect(manifest.name).toBe("Drone");
+		expect(manifest.display).toBe("standalone");
+	});
+
+	it("rate-limits failed pairing attempts after 8 failures and blocks cross-origin POST", async () => {
+		const { baseUrl } = await setupGateway();
+		const crossOrigin = await fetch(`${baseUrl}/api/pair`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+			body: JSON.stringify({ code: "482913" }),
+		});
+		expect(crossOrigin.status).toBe(400);
+
+		for (let i = 0; i < 8; i++) {
+			const res = await fetch(`${baseUrl}/api/pair`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ code: "000000" }),
+			});
+			expect(res.status).toBe(401);
+		}
+		const blocked = await fetch(`${baseUrl}/api/pair`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ code: "482913" }),
+		});
+		expect(blocked.status).toBe(429);
+	});
+});
+
+describe("MobileGatewayServer auth, RPC & SSE", () => {
+	it("pairs with valid code, hashes token at rest, and enforces RPC ACL", async () => {
+		const { store, baseUrl } = await setupGateway("readonly");
+		const { pairRes, setCookie, token, cookieHeader, body } = await pairDevice(baseUrl, "482913");
+		expect(pairRes.status).toBe(200);
+		expect(setCookie).toContain("HttpOnly");
+		expect(setCookie).toContain("SameSite=Lax");
+		expect(token.length).toBeGreaterThanOrEqual(64);
+		expect(body.device?.tokenHash).toBeUndefined();
+
+		const persisted = store.getState().devices[0];
+		expect(persisted?.tokenHash).toBe(hashMobileToken(token));
+		expect(persisted?.tokenHash).not.toBe(token);
+
+		const healthText = await (
+			await fetch(`${baseUrl}/api/health`, { headers: { Cookie: cookieHeader } })
+		).text();
+		expect(healthText).not.toContain("482913");
+		expect(healthText).not.toContain(persisted?.tokenHash ?? "missing");
+		expect(JSON.parse(healthText)).toMatchObject({ ok: true, paired: true, deviceName: "iPhone 16 Pro" });
+
+		const listRes = await fetch(`${baseUrl}/api/rpc`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Cookie: cookieHeader },
+			body: JSON.stringify({ method: "sessions.list", args: [] }),
+		});
+		expect(listRes.status).toBe(200);
+		expect(await listRes.json()).toMatchObject({ ok: true, data: [{ id: "s-1" }] });
+
+		const sendDenied = await fetch(`${baseUrl}/api/rpc`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Cookie: cookieHeader },
+			body: JSON.stringify({ method: "sessions.send", args: ["s-1", "hi"] }),
+		});
+		expect(sendDenied.status).toBe(403);
+	});
+
+	it("streams live SSE events and invalidates cookie immediately upon device revocation", async () => {
+		const { gw, store, baseUrl, emit } = await setupGateway("collaborate");
+		const { cookieHeader, body } = await pairDevice(baseUrl, "482913");
+		const deviceId = body.device?.id ?? "";
+		expect(deviceId).toBeTruthy();
+
+		const sseAbort = new AbortController();
+		const sseRes = await fetch(`${baseUrl}/api/events`, {
+			headers: { Cookie: cookieHeader },
+			signal: sseAbort.signal,
+		});
+		expect(sseRes.status).toBe(200);
+		const reader = sseRes.body?.getReader();
+		if (!reader) throw new Error("Expected SSE response body reader");
+		const decoder = new TextDecoder();
+		expect(decoder.decode((await reader.read()).value)).toContain("access_mode");
+
+		emit({ type: "stream_delta", sessionId: "s-1", messageId: "m-1", delta: "你好" });
+		expect(decoder.decode((await reader.read()).value)).toContain("你好");
+
+		const nextState = await store.update((old) => ({
+			...old,
+			devices: old.devices.filter((d) => d.id !== deviceId),
+		}));
+		gw.disconnectDevice(deviceId);
+		await gw.sync(nextState);
+		sseAbort.abort();
+
+		const afterRevoke = await fetch(`${baseUrl}/api/rpc`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Cookie: cookieHeader },
+			body: JSON.stringify({ method: "sessions.list", args: [] }),
+		});
+		expect(afterRevoke.status).toBe(401);
+	});
+});

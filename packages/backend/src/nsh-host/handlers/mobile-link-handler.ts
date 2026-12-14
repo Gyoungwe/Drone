@@ -1,5 +1,7 @@
 import { randomInt } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import type { MobileLinkPersisted, MobilePersistedDevice } from "../mobile-gateway/policy";
+import { MobileGatewayServer } from "../mobile-gateway/server";
 import { privateState } from "../state";
 import {
 	type MobileAccessMode,
@@ -13,35 +15,66 @@ import {
 const DEFAULT_GATEWAY_PORT = 8787;
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const VPN_IFACE_RE = /^(utun|tun|tap|wg|tailscale|easytier)/i;
+const LAN_IFACE_RE = /^(en|eth|wlan|wi-fi)/i;
 
-interface MobileLinkPersisted {
-	enabled: boolean;
-	accessMode: MobileAccessMode;
-	port: number;
-	pairingCode: string;
-	pairingExpiresAt: number;
-	devices: MobileLinkDevice[];
-}
+const gateways = new WeakMap<NshHostContext, MobileGatewayServer>();
 
 function generatePairingCode(): string {
 	return String(randomInt(100_000, 1_000_000));
 }
 
-function resolveGatewayOrigin(port: number): string {
+function isTailscaleIpv4(address: string): boolean {
+	const parts = address.split(".").map(Number);
+	const [a, b] = parts;
+	return parts.length === 4 && a === 100 && b !== undefined && b >= 64 && b <= 127;
+}
+
+function isLinkLocalIpv4(address: string): boolean {
+	return address.startsWith("169.254.");
+}
+
+function scoreInterfaceAddress(ifaceName: string, address: string): number {
+	if (isLinkLocalIpv4(address)) return 0;
+	if (VPN_IFACE_RE.test(ifaceName)) {
+		if (address.startsWith("20.") || isTailscaleIpv4(address)) return 100;
+		return 90;
+	}
+	if (isTailscaleIpv4(address)) return 85;
+	if (ifaceName === "en0") return 70;
+	if (LAN_IFACE_RE.test(ifaceName)) return 60;
+	return 50;
+}
+
+export function resolveGatewayOrigin(port: number): string {
 	const ifaces = networkInterfaces();
-	for (const entries of Object.values(ifaces)) {
+	let bestAddr = "";
+	let bestScore = -1;
+	for (const [name, entries] of Object.entries(ifaces)) {
 		for (const info of entries ?? []) {
-			if (info.family === "IPv4" && !info.internal && info.address) {
-				return `http://${info.address}:${port}`;
+			if (info.family !== "IPv4" || info.internal || !info.address) continue;
+			const score = scoreInterfaceAddress(name, info.address);
+			if (score > bestScore) {
+				bestScore = score;
+				bestAddr = info.address;
 			}
 		}
 	}
-	return `http://127.0.0.1:${port}`;
+	return `http://${bestAddr || "127.0.0.1"}:${port}`;
+}
+
+function toPublicDevice(device: MobilePersistedDevice): MobileLinkDevice {
+	return {
+		id: device.id,
+		name: device.name,
+		...(device.lastSeenAt ? { lastSeenAt: device.lastSeenAt } : {}),
+		online: Boolean(device.online),
+	};
 }
 
 function formatStatus(state: MobileLinkPersisted): MobileLinkStatus {
 	const gatewayOrigin = resolveGatewayOrigin(state.port);
-	const devices = state.devices.map((d) => ({ ...d }));
+	const devices = state.devices.map(toPublicDevice);
 	const connectedDevices = devices.filter((d) => d.online).length;
 	const hasValidCode = state.enabled && Boolean(state.pairingCode) && state.pairingExpiresAt > Date.now();
 	const pairingCode = hasValidCode ? state.pairingCode : undefined;
@@ -88,6 +121,44 @@ function createMobileLinkStore(ctx: NshHostContext) {
 	}));
 }
 
+function isTestRuntime(): boolean {
+	return process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+}
+
+function getOrCreateGateway(
+	ctx: NshHostContext,
+	store: ReturnType<typeof createMobileLinkStore>,
+): MobileGatewayServer | null {
+	if (!ctx.invokeRpc) return null;
+	const existing = gateways.get(ctx);
+	if (existing) return existing;
+	const testEnv = isTestRuntime();
+	const gateway = new MobileGatewayServer({
+		store,
+		invokeRpc: ctx.invokeRpc,
+		subscribeEvents: ctx.subscribeEvents,
+		host: testEnv ? "127.0.0.1" : "0.0.0.0",
+		...(testEnv ? { portOverride: 0 } : {}),
+		onError: (msg) => {
+			process.stderr.write(`${msg}\n`);
+		},
+	});
+	gateways.set(ctx, gateway);
+	ctx.onClose?.(() => {
+		void gateway.close();
+	});
+	return gateway;
+}
+
+export async function syncMobileGatewayOnBoot(ctx: NshHostContext): Promise<void> {
+	if (isTestRuntime() || !ctx.invokeRpc) return;
+	const store = createMobileLinkStore(ctx);
+	const state = await store.read();
+	if (!state.enabled) return;
+	const gateway = getOrCreateGateway(ctx, store);
+	await gateway?.sync(state);
+}
+
 export function mobileLinkHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	const store = createMobileLinkStore(ctx);
 
@@ -120,6 +191,8 @@ export function mobileLinkHandlers(ctx: NshHostContext): Record<string, RpcHandl
 						? { pairingCode: generatePairingCode(), pairingExpiresAt: Date.now() + PAIRING_TTL_MS }
 						: {}),
 			}));
+			const gateway = getOrCreateGateway(ctx, store);
+			await gateway?.sync(updated);
 			if (nextMode !== prev.accessMode) ctx.emitEvent({ type: "access_mode", mode: nextMode });
 			return formatStatus(updated);
 		},
@@ -151,9 +224,14 @@ export function mobileLinkHandlers(ctx: NshHostContext): Record<string, RpcHandl
 			if (!prev.devices.some((d) => d.id === deviceId)) {
 				throw new NshHostError("NOT_FOUND", `Unknown mobile device: ${deviceId}`);
 			}
-			return formatStatus(
-				await store.update((old) => ({ ...old, devices: old.devices.filter((d) => d.id !== deviceId) })),
-			);
+			const updated = await store.update((old) => ({
+				...old,
+				devices: old.devices.filter((d) => d.id !== deviceId),
+			}));
+			const gateway = getOrCreateGateway(ctx, store);
+			gateway?.disconnectDevice(deviceId);
+			await gateway?.sync(updated);
+			return formatStatus(updated);
 		},
 	};
 }

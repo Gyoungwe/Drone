@@ -378,9 +378,7 @@ export class NshHostError extends Error {
 		this.name = "NshHostError";
 	}
 }
-
 export type HostCallInvoker = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;
-
 export type RpcHandler = (...args: unknown[]) => Promise<unknown> | unknown;
 
 export interface NshHostContext {
@@ -394,6 +392,8 @@ export interface NshHostContext {
 	readonly messageIds?: Map<string, string>;
 	readonly workspaceRoots: Set<string>;
 	readonly emitEvent: (event: DroneEvent) => void;
+	readonly subscribeEvents?: (listener: (event: DroneEvent) => void) => () => void;
+	readonly invokeRpc?: (method: string, args: unknown[]) => Promise<unknown>;
 	readonly callHost?: HostCallInvoker;
 	readonly telemetry?: import("./handlers/session-telemetry").SessionTelemetryCollector;
 }
