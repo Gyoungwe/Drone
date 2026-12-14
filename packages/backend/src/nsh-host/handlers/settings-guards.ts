@@ -199,7 +199,7 @@ export function sanitizeSecretText(
 		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
 		.replaceAll(/\bBasic\s+[A-Za-z0-9+/=]+/giu, "Basic [REDACTED]")
 		.replaceAll(
-			/\b(sk-[A-Za-z0-9_-]{8,}|ya29\.[A-Za-z0-9._-]+|AIza[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|gh[opsu]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[bpas]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/gu,
+			/(?<![A-Za-z0-9])(sk-[A-Za-z0-9_-]{8,}|ya29\.[A-Za-z0-9._-]+|1\/\/[A-Za-z0-9._-]{10,}|AIza[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|gh[opsu]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[bpas]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/gu,
 			"[REDACTED]",
 		)
 		.replaceAll(

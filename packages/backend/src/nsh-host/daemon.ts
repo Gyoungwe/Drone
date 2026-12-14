@@ -152,7 +152,7 @@ async function initializeDaemon(
 	const defaultCwd = options.defaultCwd ?? process.cwd();
 	const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
 	const workspaceRoots = new Set([
-		defaultCwd,
+		...(isProtectedPath(defaultCwd) ? [] : [defaultCwd]),
 		...(options.workspaceRoots ?? []),
 		...collectPersistedWorkspaceRoots(agentDir),
 	]);

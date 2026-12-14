@@ -21,13 +21,17 @@ const MISSING_BUNDLED_PKG_RE =
 	/(?:Cannot find (?:package|module)\s+['"](@gyoungwe\/pi-[a-z0-9-]+)(?:\/[^'"]*)?['"]|\b((?:@gyoungwe\/)?pi-[a-z0-9-]+)\s+is not installed\b)/iu;
 
 function missingExtensionError(error: unknown): NshHostError | null {
-	if (error instanceof NshHostError) return null;
-	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-	const match = MISSING_BUNDLED_PKG_RE.exec(raw);
-	const pkg = match?.[1] ?? match?.[2];
-	if (!pkg) return null;
-	const fullName = pkg.startsWith("@gyoungwe/") ? pkg : `@gyoungwe/${pkg}`;
-	return new NshHostError("SERVICE_UNAVAILABLE", `Bundled extension ${fullName} is not installed`);
+	try {
+		if (error instanceof NshHostError) return null;
+		const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+		const match = MISSING_BUNDLED_PKG_RE.exec(raw);
+		const pkg = match?.[1] ?? match?.[2];
+		if (!pkg) return null;
+		const fullName = pkg.startsWith("@gyoungwe/") ? pkg : `@gyoungwe/${pkg}`;
+		return new NshHostError("SERVICE_UNAVAILABLE", `Bundled extension ${fullName} is not installed`);
+	} catch {
+		return null;
+	}
 }
 
 function logUnhandledRpcError(method: string, error: unknown): void {

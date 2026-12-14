@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
@@ -149,4 +149,35 @@ it("handles a non-directory nsh path cleanly without crashing startup", async ({
 	});
 	onTestFinished(() => daemon.shutdown());
 	await expect(daemon.router()).resolves.toBeDefined();
+});
+
+it("handles corrupt JSON, ~/.ssh, and protected defaultCwd cleanly without crashing or granting access", async ({
+	onTestFinished,
+}) => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-daemon-corrupt-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const agentDir = join(root, "agent");
+	const fsRoot = process.platform === "win32" ? "C:\\" : "/";
+	const sshDir = join(homedir(), ".ssh");
+	const nshDir = join(agentDir, "drone", "nsh");
+	await mkdir(nshDir, { recursive: true });
+	await writeFile(join(nshDir, "projects.json"), "{not-valid-json");
+	const hash = createHash("sha256").update(fsRoot).digest("hex");
+	await writeFile(join(nshDir, `vaults-${hash}.json`), "{corrupt-vault-json");
+
+	const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+	onTestFinished(() => stderrSpy.mockRestore());
+
+	const daemon = await startNshHostDaemon({
+		backend: {},
+		agentDir,
+		defaultCwd: fsRoot,
+		stdio: makeStdio(),
+		activateVault: async () => undefined,
+	});
+	onTestFinished(() => daemon.shutdown());
+
+	const router = await daemon.router();
+	await expect(router.invoke("knowledge.bindVault", [fsRoot])).rejects.toThrow();
+	await expect(router.invoke("knowledge.bindVault", [sshDir])).rejects.toThrow();
 });

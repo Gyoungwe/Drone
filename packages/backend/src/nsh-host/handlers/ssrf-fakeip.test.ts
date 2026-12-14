@@ -9,7 +9,13 @@ it("always blocks IP literal URLs including 198.18.0.0/15 and IPv4-mapped IPv6",
 		"https://198.18.0.90/repos/owner/repo",
 		"http://198.18.0.1/test",
 		"https://198.19.255.254/api",
+		"https://198.18.0.90./api",
+		"https://0306.022.0.0132/api",
+		"https://0xc6.0x12.0.0x5a/api",
+		"https://0xc612005a/api",
+		"https://3323068506/api",
 		"https://[::ffff:198.18.0.90]/repos",
+		"https://[0:0:0:0:0:ffff:c612:005a]/repos",
 		"https://127.0.0.1/admin",
 		"https://169.254.169.254/latest/meta-data",
 	];
@@ -57,15 +63,35 @@ it("allows public HTTPS domains resolving to Clash/Surge TUN Fake-IP 198.18.0.0/
 it("still blocks localhost, local-domain, and single-label hostnames even if DNS returns 198.18.0.90", async () => {
 	for (const url of [
 		"https://localhost/api",
+		"https://LOCALHOST./api",
 		"https://sub.localhost/api",
 		"https://printer.local/api",
+		"https://PRINTER.LOCAL./api",
 		"https://service.internal/api",
 		"https://intranet/api",
+		"https://INTRANET./api",
 	]) {
 		await expect(
 			fetchSafeHttpsBuffer(url, {
 				fetchImpl: okFetch,
 				lookupImpl: async () => ["198.18.0.90"],
+			}),
+		).rejects.toMatchObject({ code: "SSRF_BLOCKED" });
+	}
+});
+
+it("rejects the entire request when DNS returns mixed Fake-IP and private/loopback/metadata records", async () => {
+	const mixedRecords = [
+		["198.18.0.90", "127.0.0.1"],
+		["198.18.0.90", "169.254.169.254"],
+		["::ffff:198.18.0.90", "::1"],
+		["127.0.0.1", "198.18.0.90"],
+	];
+	for (const records of mixedRecords) {
+		await expect(
+			fetchSafeHttpsBuffer("https://api.github.com/repos/a/b", {
+				fetchImpl: okFetch,
+				lookupImpl: async () => records,
 			}),
 		).rejects.toMatchObject({ code: "SSRF_BLOCKED" });
 	}

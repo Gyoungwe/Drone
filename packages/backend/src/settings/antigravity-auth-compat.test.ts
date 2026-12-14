@@ -176,3 +176,50 @@ it("resolves google-antigravity credentials and refreshes expired OAuth tokens i
 	expect(afterAuth["google-antigravity"]).toEqual(originalAuth["google-antigravity"]);
 	expect(afterAuth.antigravity).toMatchObject({ type: "oauth", access: refreshedToken });
 });
+
+it("keeps native google-antigravity intact when OAuth refresh fails without lock deadlock", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-fail-rt-"));
+	cleanups.push(() => rm(agentDir, { recursive: true, force: true }));
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+
+	const authPath = join(agentDir, "auth.json");
+	const originalAuth = {
+		"google-antigravity": {
+			type: "oauth",
+			access: "ya29.expired-token-fail",
+			refresh: "1//legacy-refresh-fail-99999",
+			expires: Date.now() - 60_000,
+		},
+	};
+	await writeFile(authPath, JSON.stringify(originalAuth, null, 2));
+
+	const credentials = createAntigravityCompatCredentialStore(createFileAuthCredentialStore(authPath));
+	const runtime = await ModelRuntime.create({ credentials, modelsPath: null, refreshOnCreate: false });
+	runtime.registerProvider("antigravity", {
+		api: "agy-stream",
+		baseUrl: "https://antigravity.google",
+		models: [...ANTIGRAVITY_FALLBACK_MODELS],
+		oauth: {
+			name: "Antigravity",
+			isSubscription: true,
+			login: async () => {
+				throw new Error("not used");
+			},
+			refreshToken: async (cred) => {
+				throw new Error(`refresh rejected for ${cred.refresh}`);
+			},
+			getApiKey: (cred) => cred.access,
+		},
+		streamSimple: createFakeAgyStream(() => undefined),
+	});
+	await runtime.refresh({ allowNetwork: false });
+
+	const service = new SettingsService(
+		async () => runtime,
+		async () => ({ account: null }),
+	);
+	const res = await service.testProvider("google-antigravity", "gemini-2.5-pro");
+	expect(res.ok).toBe(false);
+	const afterAuth = JSON.parse(await readFile(authPath, "utf8")) as Record<string, unknown>;
+	expect(afterAuth).toEqual(originalAuth);
+});
