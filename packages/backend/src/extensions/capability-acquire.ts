@@ -1,5 +1,9 @@
 import { type Static, Type } from "typebox";
-import { browseConnectorCatalog, installCatalogConnector } from "../nsh-host/handlers/connectors-catalog";
+import {
+	browseConnectorCatalog,
+	installCatalogConnector,
+	resolveMcpServerName,
+} from "../nsh-host/handlers/connectors-catalog";
 import { isBlockedConnectorVendor } from "../nsh-host/handlers/connectors-registry-parsers";
 import { createSkillCatalogBrowser } from "../nsh-host/handlers/skills-catalog";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
@@ -226,16 +230,22 @@ async function handleInstallMcp(
 	confirm: (title: string, message: string, opts?: { signal?: AbortSignal }) => Promise<boolean>,
 	signal?: AbortSignal,
 ) {
-	const id = input.id?.trim();
-	const name = input.name?.trim() || id;
+	const rawId = input.id?.trim();
+	const rawName = input.name?.trim();
 	const transport = input.transport;
-	if (!id || !name || !transport) {
-		throw new Error("install_mcp requires id, name, and transport");
+	if ((!rawId && !rawName) || !transport) {
+		throw new Error("install_mcp requires transport and id or name");
 	}
-	if (isBlockedConnectorVendor([id, name, input.url, input.command, ...(input.args ?? [])])) {
+	if (isBlockedConnectorVendor([rawId, rawName, input.url, input.command, ...(input.args ?? [])])) {
 		throw new Error("Blocked proprietary MCP vendor (Augmented-Nature)");
 	}
-	const exposure = id.toLowerCase() === "tooluniverse" ? "codemode" : (input.exposure ?? "deferred");
+	const serverName = resolveMcpServerName(rawId, rawName);
+	const catalogId = rawId || serverName;
+	const displayName = rawName || serverName;
+	const exposure =
+		catalogId.toLowerCase() === "tooluniverse" || serverName.toLowerCase() === "tooluniverse"
+			? "codemode"
+			: (input.exposure ?? "deferred");
 	const endpointDesc =
 		transport === "streamable-http"
 			? `URL: ${input.url ?? ""}`
@@ -243,7 +253,7 @@ async function handleInstallMcp(
 	const approved = await confirm(
 		hostText("安装 MCP / 连接器", "Install MCP / Connector"),
 		[
-			`Server: ${name} (${id})`,
+			`Server: ${displayName} (${serverName})`,
 			`${hostText("传输方式", "Transport")}: ${transport}`,
 			endpointDesc,
 			`${hostText("暴露模式", "Exposure")}: ${exposure}`,
@@ -252,8 +262,8 @@ async function handleInstallMcp(
 	);
 	if (!approved) throw new Error("The user declined installing the MCP server");
 	return installCatalogConnector(nshCtx, {
-		id,
-		name,
+		id: catalogId,
+		name: serverName,
 		transport,
 		...(input.url !== undefined ? { url: input.url } : {}),
 		...(input.command !== undefined ? { command: input.command } : {}),

@@ -26,6 +26,7 @@ import {
 	parseOfficialRegistryPayload,
 	trimmedString,
 } from "./connectors-registry-parsers";
+import { isPrototypeKey } from "./settings-guards";
 import { fetchSafeHttpsBuffer, MAX_REMOTE_API_BYTES, type SafeFetchOptions } from "./skills-fetch";
 
 export {
@@ -200,6 +201,56 @@ export async function browseConnectorCatalog(
 	};
 }
 
+const SAFE_MCP_SERVER_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const SAFE_MCP_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+
+function slugifyMcpServerName(raw: string): string {
+	return raw
+		.trim()
+		.toLowerCase()
+		.replaceAll(/[^a-z0-9-]+/g, "-")
+		.replaceAll(/^-+|-+$/g, "")
+		.slice(0, 64)
+		.replaceAll(/-+$/g, "");
+}
+
+export function resolveMcpServerName(rawId?: string, rawName?: string): string {
+	const id = (rawId ?? "").trim();
+	const name = (rawName ?? "").trim();
+	if (!id && !name) {
+		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
+	}
+	if (id.includes("..") || name.includes("..")) {
+		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
+	}
+	if (isPrototypeKey(id) || isPrototypeKey(name)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
+	}
+	if (name && SAFE_MCP_SERVER_NAME_RE.test(name)) {
+		return name;
+	}
+	if (id) {
+		const candidate = SAFE_MCP_SERVER_NAME_RE.test(id)
+			? id
+			: SAFE_MCP_ID_RE.test(id)
+				? id.toLowerCase().replaceAll(".", "-")
+				: slugifyMcpServerName(id);
+		const normalized = candidate
+			.replaceAll(/^-+|-+$/g, "")
+			.slice(0, 64)
+			.replaceAll(/-+$/g, "");
+		if (!normalized || !SAFE_MCP_SERVER_NAME_RE.test(normalized) || isPrototypeKey(normalized)) {
+			throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
+		}
+		return normalized;
+	}
+	const slug = slugifyMcpServerName(name);
+	if (!slug || !SAFE_MCP_SERVER_NAME_RE.test(slug) || isPrototypeKey(slug)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
+	}
+	return slug;
+}
+
 function resolveSafeExposure(id: string, rawExposure: unknown): ConnectorCatalogExposure {
 	if (id.toLowerCase() === "tooluniverse") return "codemode";
 	if (rawExposure === undefined) {
@@ -217,13 +268,14 @@ export async function installCatalogConnector(
 ): Promise<InstallCatalogConnectorResult> {
 	const rec = asRecord(rawInput);
 	if (!rec) throw new NshHostError("INVALID_ARGS", "Expected connector installation input object");
-	const id = trimmedString(rec.id);
-	if (!id) throw new NshHostError("INVALID_ARGS", "Connector id is required");
+	const rawId = trimmedString(rec.id);
+	const rawName = trimmedString(rec.name);
+	if (!rawId && !rawName) throw new NshHostError("INVALID_ARGS", "Connector id or name is required");
 	const argsList = Array.isArray(rec.args) ? rec.args.filter((a): a is string => typeof a === "string") : [];
 	if (
 		isBlockedConnectorVendor([
-			id,
-			trimmedString(rec.name),
+			rawId,
+			rawName,
 			trimmedString(rec.url),
 			trimmedString(rec.command),
 			...argsList,
@@ -241,8 +293,9 @@ export async function installCatalogConnector(
 	) {
 		throw new NshHostError("INVALID_ARGS", "Replace placeholder segments in connector URL before installing");
 	}
-	const exposure = resolveSafeExposure(id, rec.exposure);
-	const targetName = trimmedString(rec.name);
+	const serverName = resolveMcpServerName(rawId, rawName);
+	const effectiveId = rawId || serverName;
+	const exposure = resolveSafeExposure(effectiveId, rec.exposure);
 	const payload = {
 		transport: rec.transport === "streamable-http" ? ("https" as const) : ("stdio" as const),
 		...(rec.url !== undefined ? { url: rec.url } : {}),
@@ -251,14 +304,12 @@ export async function installCatalogConnector(
 		...(rec.env !== undefined ? { env: rec.env } : {}),
 		exposure,
 	};
-	const existing = targetName
-		? mcpSettings(ctx.agentDir)
-				.list()
-				.find((s) => s.name === targetName)
-		: undefined;
+	const existing = mcpSettings(ctx.agentDir)
+		.list()
+		.find((s) => s.name === serverName);
 	const created = existing
 		? await updateMcpServerStructured(ctx.agentDir, existing.name, { ...payload, enabled: true })
-		: await addMcpServerStructured(ctx.agentDir, { name: rec.name, ...payload });
+		: await addMcpServerStructured(ctx.agentDir, { name: serverName, ...payload });
 	await ctx.backend.sessions?.reloadMcpSessions?.();
 	return { ok: true, serverName: created.id, exposure, entry: created };
 }

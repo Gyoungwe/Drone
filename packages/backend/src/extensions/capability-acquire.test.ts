@@ -271,3 +271,115 @@ it("installs MCP into mcp.json with deferred/codemode enforcement and blocks Aug
 	};
 	expect(cfg.mcpServers.tooluniverse?.exposure).toBe("codemode");
 });
+
+it("resolves safe MCP serverName from id when name is a human display label, and slugifies display-only names", async ({
+	onTestFinished,
+}) => {
+	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
+	const tool = makeCapabilityAcquireTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	const confirm = vi.fn(async () => true);
+	const uiCtx = { cwd, ui: { confirm } } as never;
+
+	const bioRes = await tool.execute(
+		"call-biocontext",
+		{
+			action: "install_mcp",
+			id: "biocontext-kb",
+			name: "BioContextAI Knowledgebase MCP",
+			transport: "streamable-http",
+			url: "https://mcp.biocontext.ai/mcp/",
+		},
+		undefined,
+		undefined,
+		uiCtx,
+	);
+	expect(bioRes.details).toMatchObject({ ok: true, serverName: "biocontext-kb", exposure: "deferred" });
+
+	const cjkRes = await tool.execute(
+		"call-string-cjk",
+		{
+			action: "install_mcp",
+			id: "string-mcp",
+			name: "STRING 蛋白互作 MCP",
+			transport: "streamable-http",
+			url: "https://mcp.string-db.org/mcp",
+		},
+		undefined,
+		undefined,
+		uiCtx,
+	);
+	expect(cjkRes.details).toMatchObject({ ok: true, serverName: "string-mcp", exposure: "deferred" });
+
+	const nameOnlyRes = await tool.execute(
+		"call-name-only",
+		{
+			action: "install_mcp",
+			name: "Open Targets Platform (MCP)",
+			transport: "streamable-http",
+			url: "https://mcp.opentargets.org/mcp",
+		},
+		undefined,
+		undefined,
+		uiCtx,
+	);
+	expect(nameOnlyRes.details).toMatchObject({
+		ok: true,
+		serverName: "open-targets-platform-mcp",
+		exposure: "deferred",
+	});
+
+	const cfg = JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8")) as {
+		mcpServers: Record<string, { url?: string; exposure?: string }>;
+	};
+	expect(cfg.mcpServers["biocontext-kb"]).toMatchObject({
+		url: "https://mcp.biocontext.ai/mcp/",
+		exposure: "deferred",
+	});
+	expect(cfg.mcpServers["string-mcp"]).toMatchObject({
+		url: "https://mcp.string-db.org/mcp",
+		exposure: "deferred",
+	});
+	expect(cfg.mcpServers["open-targets-platform-mcp"]).toMatchObject({
+		url: "https://mcp.opentargets.org/mcp",
+		exposure: "deferred",
+	});
+});
+
+it("rejects empty slug, path traversal, and prototype-key MCP server names", async ({ onTestFinished }) => {
+	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
+	const tool = makeCapabilityAcquireTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	const uiCtx = { cwd, ui: { confirm: vi.fn(async () => true) } } as never;
+
+	for (const bad of [
+		{
+			action: "install_mcp",
+			name: "纯中文服务名",
+			transport: "streamable-http",
+			url: "https://mcp.example.org/mcp",
+		},
+		{
+			action: "install_mcp",
+			id: "../escape",
+			name: "Escape MCP",
+			transport: "streamable-http",
+			url: "https://mcp.example.org/mcp",
+		},
+		{
+			action: "install_mcp",
+			name: "../escape",
+			transport: "streamable-http",
+			url: "https://mcp.example.org/mcp",
+		},
+		{
+			action: "install_mcp",
+			id: "safe-id",
+			name: "__proto__",
+			transport: "streamable-http",
+			url: "https://mcp.example.org/mcp",
+		},
+	]) {
+		await expect(tool.execute("call-bad", bad, undefined, undefined, uiCtx)).rejects.toThrow(
+			"Invalid MCP server name",
+		);
+	}
+});
