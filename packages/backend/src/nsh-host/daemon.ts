@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { BackendServices } from "../create-backend";
+import { reclaimDeadKnowledgeLeases } from "../extensions/knowledge-reader";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
@@ -148,9 +149,14 @@ async function initializeDaemon(
 	cleanup: Set<() => void>,
 ): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void }> {
 	const { createNshRouter } = await import("./router");
-	const backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
 	const defaultCwd = options.defaultCwd ?? process.cwd();
 	const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
+	try {
+		reclaimDeadKnowledgeLeases(agentDir);
+	} catch (error) {
+		process.stderr.write(`[nsh-host] reclaimDeadKnowledgeLeases failed: ${sanitizeErrorMessage(error)}\n`);
+	}
+	const backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
 	const workspaceRoots = new Set([
 		...(isProtectedPath(defaultCwd) ? [] : [defaultCwd]),
 		...(options.workspaceRoots ?? []),
@@ -200,6 +206,13 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
 	let detach: (() => void) | undefined;
 	const cleanup = new Set<() => void>();
+	const onUnhandledRejection = (reason: unknown) => {
+		process.stderr.write(`[nsh-host] unhandledRejection: ${sanitizeErrorMessage(reason)}\n`);
+	};
+	process.on("unhandledRejection", onUnhandledRejection);
+	cleanup.add(() => {
+		process.off("unhandledRejection", onUnhandledRejection);
+	});
 	let loading: Promise<NshRouter> | undefined;
 	let shutdownPromise: Promise<void> | undefined;
 	const router = () =>

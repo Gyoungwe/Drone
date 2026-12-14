@@ -300,6 +300,20 @@ function orderProcessSteps(steps: Step[]): Step[] {
 	return [...jevSteps, ...otherSteps];
 }
 
+const WAKEUP_USER_MESSAGE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled with outcome ([a-z_]+)\./;
+const WAKEUP_OUTCOME_LABELS: Record<string, string> = {
+	succeeded: "已完成",
+	failed: "执行失败",
+	blocked: "等待输入",
+	cancelled: "已取消",
+	stopped_without_report: "未提交回执",
+};
+
+function formatWakeupNotice(runId: string, outcome: string): string {
+	const label = WAKEUP_OUTCOME_LABELS[outcome] ?? outcome;
+	return `子助手回执已送达（${runId} · ${label}），已自动唤醒主助手汇总`;
+}
+
 export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
 	const rows: ChatMessage[] = [];
 	let pending: Step[] = [];
@@ -307,6 +321,11 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
 		const createdAt = m.timestamp ?? 0;
 		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
 		if (m.role === "user") {
+			const wakeup = WAKEUP_USER_MESSAGE_RE.exec(m.text.trimStart());
+			if (wakeup?.[1] && wakeup[2]) {
+				rows.push({ id, role: "system", content: formatWakeupNotice(wakeup[1], wakeup[2]), createdAt });
+				continue;
+			}
 			rows.push({ id, role: "user", content: m.text, createdAt });
 			continue;
 		}

@@ -267,3 +267,48 @@ it("surfaces tool-call truncation and format diagnostics in modelErrorStep", () 
 	]);
 	expect(rows[0]?.processSteps?.[0]).toEqual({ ...modelError, detail: truncatedDetail });
 });
+
+it("maps internal child wakeup user messages to clean system notices without affecting normal user messages", () => {
+	const user = (text: string, timestamp: number) => ({
+		role: "user" as const,
+		text,
+		thinking: "",
+		tools: [],
+		images: [],
+		timestamp,
+	});
+	const rows = mapSessionMessages([
+		user("普通用户消息", 1),
+		user("Child run run-abc_123 settled with outcome succeeded.\nbot: analysis\nSummary...", 2),
+		user("Child run run-fail1 settled with outcome failed.\nboom", 3),
+		user("Child run run-blk1 settled with outcome blocked.\nwait", 4),
+		user("Child run run-can1 settled with outcome cancelled.\nstop", 5),
+	]);
+	expect(rows).toEqual([
+		{ id: "msg_0_1", role: "user", content: "普通用户消息", createdAt: 1 },
+		{
+			id: "msg_1_2",
+			role: "system",
+			content: "子助手回执已送达（run-abc_123 · 已完成），已自动唤醒主助手汇总",
+			createdAt: 2,
+		},
+		{
+			id: "msg_2_3",
+			role: "system",
+			content: "子助手回执已送达（run-fail1 · 执行失败），已自动唤醒主助手汇总",
+			createdAt: 3,
+		},
+		{
+			id: "msg_3_4",
+			role: "system",
+			content: "子助手回执已送达（run-blk1 · 等待输入），已自动唤醒主助手汇总",
+			createdAt: 4,
+		},
+		{
+			id: "msg_4_5",
+			role: "system",
+			content: "子助手回执已送达（run-can1 · 已取消），已自动唤醒主助手汇总",
+			createdAt: 5,
+		},
+	]);
+});

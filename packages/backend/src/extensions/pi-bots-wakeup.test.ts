@@ -128,7 +128,11 @@ it("projects settled v2 receipts and wakes the owning parent once per revision",
 		}),
 	);
 	const wakeText = wakeTexts[0] ?? "";
-	expect(wakeText).toContain("outcome succeeded");
+	expect(wakeText.startsWith("Child run run-1 settled with outcome succeeded.")).toBe(true);
+	expect(wakeText).toContain("bot: analysis");
+	expect(wakeText).toContain("Verdict: pass");
+	expect(wakeText).toContain("请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。");
+	expect(wakeText.length).toBeLessThanOrEqual(4000);
 	expect(wakeText).not.toContain("hidden");
 	expect(wakeText).not.toContain("should-not-appear");
 	detach();

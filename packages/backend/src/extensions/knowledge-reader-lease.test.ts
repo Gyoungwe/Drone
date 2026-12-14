@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { BundledExtensionPackage } from "./bundled";
-import { KnowledgeReader } from "./knowledge-reader";
+import { KnowledgeReader, reclaimDeadKnowledgeLeases } from "./knowledge-reader";
 
 const PKG: BundledExtensionPackage = {
 	name: "@gyoungwe/pi-knowledge",
@@ -157,6 +157,44 @@ it("preserves locks on EPERM (live foreign process), symlinked pi-knowledge pare
 			readerFailingWithLock(base, join(base, "pi-knowledge", "leases", "dead.lock")).query("overview", {}),
 		).rejects.toThrow(/already reserved/);
 		expect(await readFile(targetLock, "utf8")).toContain("999999999");
+	} finally {
+		await rm(base, { recursive: true, force: true });
+		await rm(outside, { recursive: true, force: true });
+	}
+});
+
+it("reclaimDeadKnowledgeLeases removes dead-PID locks while preserving live locks and rejecting symlinks", async () => {
+	const base = await realpath(await mkdtemp(join(tmpdir(), "drone-kb-sweep-")));
+	const outside = await realpath(await mkdtemp(join(tmpdir(), "drone-kb-sweep-out-")));
+	try {
+		const leasesDir = join(base, "pi-knowledge", "leases");
+		await mkdir(leasesDir, { recursive: true });
+		const deadLock = join(leasesDir, "dead.lock");
+		const liveLock = join(leasesDir, "live.lock");
+		const unparseableLock = join(leasesDir, "broken.lock");
+		const outsideTarget = join(outside, "outside.lock");
+		const symlinkLock = join(leasesDir, "sym.lock");
+		await writeFile(deadLock, "550e8400-e29b-41d4-a716-446655440000\n999999999\n", "utf8");
+		await writeFile(liveLock, `550e8400-e29b-41d4-a716-446655440001\n${process.pid}\n`, "utf8");
+		await writeFile(unparseableLock, "not-a-pid", "utf8");
+		await writeFile(outsideTarget, "550e8400-e29b-41d4-a716-446655440002\n999999999\n", "utf8");
+		await symlink(outsideTarget, symlinkLock);
+
+		expect(reclaimDeadKnowledgeLeases(base)).toBe(1);
+		await expect(readFile(deadLock, "utf8")).rejects.toThrow();
+		expect(await readFile(liveLock, "utf8")).toContain(String(process.pid));
+		expect(await readFile(unparseableLock, "utf8")).toBe("not-a-pid");
+		expect(await readFile(outsideTarget, "utf8")).toContain("999999999");
+
+		// Symlinked leases directory must be skipped completely.
+		const realLeases = join(outside, "real-leases");
+		await mkdir(realLeases, { recursive: true });
+		const realDead = join(realLeases, "dead2.lock");
+		await writeFile(realDead, "550e8400-e29b-41d4-a716-446655440003\n999999999\n", "utf8");
+		await rm(leasesDir, { recursive: true, force: true });
+		await symlink(realLeases, leasesDir, process.platform === "win32" ? "junction" : undefined);
+		expect(reclaimDeadKnowledgeLeases(base)).toBe(0);
+		expect(await readFile(realDead, "utf8")).toContain("999999999");
 	} finally {
 		await rm(base, { recursive: true, force: true });
 		await rm(outside, { recursive: true, force: true });

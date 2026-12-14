@@ -148,10 +148,21 @@ function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord)
 
 function wakeupSummary(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord): string {
 	const outcome = run.outcome ?? "stopped_without_report";
-	const summary = safeText(handoff?.summary ?? run.summary) ?? "No structured summary was recorded.";
-	const lines = [`Child run ${run.runId} settled with outcome ${outcome}.`, summary];
+	const summary = safeText(handoff?.summary ?? run.summary, 1600) ?? "No structured summary was recorded.";
+	const bot = safeText(run.to, 80);
+	const verdict = handoff?.verdict ?? run.verdict;
+	const lines = [`Child run ${run.runId} settled with outcome ${outcome}.`];
+	if (bot) lines.push(`bot: ${bot}`);
+	if (verdict) lines.push(`Verdict: ${verdict}`);
+	lines.push(summary);
+	const blockingReason = safeText(handoff?.blockingReason, 400);
+	if (blockingReason) lines.push(`Blocking reason: ${blockingReason}`);
 	const reportPath = safeText(handoff?.reportPath, 500);
 	if (reportPath) lines.push(`Report: ${reportPath}`);
+	for (const finding of handoff?.findings?.slice(0, 12) ?? []) {
+		const message = safeText(finding.message, 240);
+		if (message) lines.push(`Finding: ${message}`);
+	}
 	for (const check of handoff?.checksRun?.slice(0, 12) ?? []) {
 		lines.push(
 			`Check ${safeText(check.name, 100) ?? "check"}: ${check.status}${check.summary ? ` — ${safeText(check.summary, 180)}` : ""}`,
@@ -162,7 +173,9 @@ function wakeupSummary(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord): str
 			`Artifact: ${safeText(artifact.path, 400) ?? "[redacted path]"}${artifact.summary ? ` — ${safeText(artifact.summary, 180)}` : ""}`,
 		);
 	}
-	return lines.join("\n").slice(0, 4000);
+	const instruction = "请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。";
+	const bodyBudget = 4000 - instruction.length - 1;
+	return `${lines.join("\n").slice(0, bodyBudget)}\n${instruction}`.slice(0, 4000);
 }
 
 async function handleRunEvent(

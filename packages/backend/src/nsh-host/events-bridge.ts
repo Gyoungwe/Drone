@@ -4,7 +4,7 @@ import type {
 	ComputeJob as SharedComputeJob,
 	PermissionRequest as SharedPermissionRequest,
 } from "@drone/shared";
-import { extractTodos, routeHintDisplay, TODO_TOOL_NAME } from "@drone/shared";
+import { extractTodos, newPromptIds, routeHintDisplay, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import {
 	capabilityStep,
@@ -273,6 +273,13 @@ function subscribeSessionEvents(
 	if (backend.sessions?.onEvent) {
 		unsubs.push(
 			backend.sessions.onEvent((sessionId, event) => {
+				if (
+					(event.type === "agent_start" ||
+						(event.type === "message_start" && event.message.role === "assistant")) &&
+					!messageIds.has(sessionId)
+				) {
+					messageIds.set(sessionId, newPromptIds().assistantMessageId);
+				}
 				if (event.type === "message_start" && event.message.role === "assistant") {
 					blocks.set(sessionId, event.message.timestamp);
 					state.thinking.hasBlock.delete(sessionId);
