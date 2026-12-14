@@ -2,7 +2,15 @@ import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { capabilityStep, mapSessionMessages, recallSteps, routing, toolStep } from "./conversation-trace";
+import {
+	capabilityStep,
+	mapSessionMessages,
+	modelError,
+	modelErrorStep,
+	recallSteps,
+	routing,
+	toolStep,
+} from "./conversation-trace";
 import { conversationFiles, requireDirectory } from "./handlers/conversation-files";
 import { formatRouteDetail } from "./trace-detail";
 
@@ -220,4 +228,34 @@ it("formats Laya and Jev route details across engines, domains, confidence and n
 			text: "",
 		}),
 	).toBe("Jev 智能路由 · 命中：基因组学、研究规划、图表展示、结构生物学、药物研发、临床流病、实验方案");
+});
+
+it("surfaces tool-call truncation and format diagnostics in modelErrorStep", () => {
+	const truncatedDetail = "单次工具调用内容过长被截断，请发「继续」让助手分段写入。";
+	const malformedDetail = "模型返回的工具调用格式异常，请点「重试」或发「继续」恢复。";
+	for (const raw of [
+		"单次工具调用内容过长被截断",
+		"truncated_pi_tool: write",
+		"stop_reason: max_tokens",
+		"hit MAX TOKENS",
+	]) {
+		expect(modelErrorStep(raw)).toEqual({ ...modelError, detail: truncatedDetail });
+	}
+	for (const raw of ["模型返回的工具调用格式异常", "invalid_pi_tool payload", "Malformed Tool call"]) {
+		expect(modelErrorStep(raw)).toEqual({ ...modelError, detail: malformedDetail });
+	}
+	expect(modelErrorStep("unknown upstream failure")).toEqual(modelError);
+	const rows = mapSessionMessages([
+		{
+			role: "assistant",
+			text: "",
+			thinking: "",
+			tools: [],
+			images: [],
+			timestamp: 1,
+			stopReason: "error",
+			errorMessage: "truncated_pi_tool",
+		},
+	]);
+	expect(rows[0]?.processSteps?.[0]).toEqual({ ...modelError, detail: truncatedDetail });
 });

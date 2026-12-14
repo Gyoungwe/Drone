@@ -222,6 +222,18 @@ export function modelErrorStep(rawMessage?: string): Step {
 				detail: "当前提供商授权已过期或未登录，请在设置页重新登录。",
 			};
 		}
+		if (/过长被截断|truncated_pi_tool|max[_ ]?tokens/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "单次工具调用内容过长被截断，请发「继续」让助手分段写入。",
+			};
+		}
+		if (/工具调用格式异常|invalid_pi_tool|malformed tool/i.test(rawMessage)) {
+			return {
+				...modelError,
+				detail: "模型返回的工具调用格式异常，请点「重试」或发「继续」恢复。",
+			};
+		}
 	}
 	return modelError;
 }
