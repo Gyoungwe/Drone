@@ -5,7 +5,7 @@ async function openFileDrawer(cwd) {
     showToast("请先选择一个项目或会话");
     return;
   }
-  state.fileDrawer = { open: true, cwd: targetCwd, subPath: "", entries: [], readingPath: "", readingContent: "" };
+  state.fileDrawer = { open: true, cwd: targetCwd, subPath: "", entries: [], readingPath: "", readingContent: "", showHidden: false };
   els.fileSheet.classList.add("open");
   await loadFileEntries("");
 }
@@ -54,7 +54,7 @@ function renderFileDrawer() {
   body.append(crumb);
 
   if (state.fileDrawer.readingPath) {
-    const back = el("button", { className: "btn", text: "← 返回列表" });
+    const back = el("button", { className: "btn btn-full", text: "← 返回列表" });
     back.addEventListener("click", () => {
       state.fileDrawer.readingPath = "";
       state.fileDrawer.readingContent = "";
@@ -65,29 +65,60 @@ function renderFileDrawer() {
       el("div", { className: "section-label mono", text: state.fileDrawer.readingPath }),
       el("pre", { className: "note-body mono", text: state.fileDrawer.readingContent }),
     );
+    body.scrollTop = 0;
     return;
   }
 
-  const list = el("div", { className: "list" });
-  if (!state.fileDrawer.entries.length) {
-    list.append(el("div", { className: "empty-card", text: "目录为空" }));
+  const allEntries = state.fileDrawer.entries || [];
+  const hiddenCount = allEntries.filter((entry) => entry && typeof entry.name === "string" && entry.name.startsWith(".")).length;
+  const visibleEntries = state.fileDrawer.showHidden
+    ? allEntries
+    : allEntries.filter((entry) => !(entry && typeof entry.name === "string" && entry.name.startsWith(".")));
+
+  if (!visibleEntries.length) {
+    body.append(el("div", { className: "empty-card", text: hiddenCount > 0 ? "当前目录仅含隐藏文件" : "目录为空" }));
+  } else {
+    const list = el("div", { className: "list" });
+    for (const entry of visibleEntries) {
+      const isDir = entry.kind === "dir";
+      const row = el("button", { className: "list-row" });
+      const main = el("span", { className: "list-row-main" });
+      main.append(
+        el("span", { className: "list-row-icon", text: isDir ? "▸" : "·" }),
+        el("span", { className: "list-row-label", text: entry.name }),
+      );
+      const meta = el("span", { className: "list-row-meta" });
+      meta.append(
+        el("span", { className: "mono", text: isDir ? "目录" : formatBytes(entry.size) }),
+        el("span", { className: "list-row-chevron", text: "›" }),
+      );
+      row.append(main, meta);
+      row.addEventListener("click", () => {
+        if (isDir) {
+          const nextSub = state.fileDrawer.subPath ? state.fileDrawer.subPath + "/" + entry.name : entry.name;
+          loadFileEntries(nextSub);
+        } else {
+          openRemoteFile(entry);
+        }
+      });
+      list.append(row);
+    }
+    body.append(list);
   }
-  for (const entry of state.fileDrawer.entries) {
-    const row = el("button", { className: "list-row" });
-    row.append(
-      el("span", { text: (entry.kind === "dir" ? "▸ " : "· ") + entry.name }),
-      el("span", { className: "card-sub mono", text: entry.kind === "dir" ? "目录" : formatBytes(entry.size) }),
-    );
-    row.addEventListener("click", () => {
-      if (entry.kind === "dir") {
-        const nextSub = state.fileDrawer.subPath ? state.fileDrawer.subPath + "/" + entry.name : entry.name;
-        loadFileEntries(nextSub);
-      } else {
-        openRemoteFile(entry);
-      }
+
+  if (hiddenCount > 0) {
+    const toggle = el("button", {
+      className: "list-toggle-btn",
+      text: state.fileDrawer.showHidden
+        ? "隐藏 . 开头文件"
+        : "显示隐藏文件 (" + hiddenCount + ")",
     });
-    list.append(row);
+    toggle.addEventListener("click", () => {
+      state.fileDrawer.showHidden = !state.fileDrawer.showHidden;
+      renderFileDrawer();
+    });
+    body.append(toggle);
   }
-  body.append(list);
+  body.scrollTop = 0;
 }
 `;

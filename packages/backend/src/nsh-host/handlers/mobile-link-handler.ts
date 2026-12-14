@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { networkInterfaces } from "node:os";
+import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import type { MobileLinkPersisted, MobilePersistedDevice } from "../mobile-gateway/policy";
 import { MobileGatewayServer } from "../mobile-gateway/server";
 import { privateState } from "../state";
@@ -24,36 +24,61 @@ function generatePairingCode(): string {
 	return String(randomInt(100_000, 1_000_000));
 }
 
-function isTailscaleIpv4(address: string): boolean {
-	const parts = address.split(".").map(Number);
-	const [a, b] = parts;
-	return parts.length === 4 && a === 100 && b !== undefined && b >= 64 && b <= 127;
+function parseIpv4(address: string): readonly [number, number, number, number] | null {
+	const parts = address.split(".");
+	if (parts.length !== 4) return null;
+	const a = Number(parts[0]);
+	const b = Number(parts[1]);
+	const c = Number(parts[2]);
+	const d = Number(parts[3]);
+	if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+	return [a, b, c, d];
 }
 
-function isLinkLocalIpv4(address: string): boolean {
-	return address.startsWith("169.254.");
+function isCgnatIpv4(octets: readonly [number, number, number, number]): boolean {
+	return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
 }
 
-function scoreInterfaceAddress(ifaceName: string, address: string): number {
-	if (isLinkLocalIpv4(address)) return 0;
+function isLinkLocalIpv4(octets: readonly [number, number, number, number]): boolean {
+	return octets[0] === 169 && octets[1] === 254;
+}
+
+function isProxyFakeIpv4(octets: readonly [number, number, number, number]): boolean {
+	return octets[0] === 198 && (octets[1] === 18 || octets[1] === 19);
+}
+
+function isPrivateMeshIpv4(octets: readonly [number, number, number, number]): boolean {
+	const [a, b] = octets;
+	return a === 10 || isCgnatIpv4(octets) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+export function scoreGatewayInterfaceAddress(ifaceName: string, address: string): number {
+	const octets = parseIpv4(address);
+	if (!octets || isLinkLocalIpv4(octets) || isProxyFakeIpv4(octets)) return -1;
+	const isPrivate = isPrivateMeshIpv4(octets);
 	if (VPN_IFACE_RE.test(ifaceName)) {
-		if (address.startsWith("20.") || isTailscaleIpv4(address)) return 100;
-		return 90;
+		if (!isPrivate) return 10;
+		return octets[0] === 10 || isCgnatIpv4(octets) ? 100 : 95;
 	}
-	if (isTailscaleIpv4(address)) return 85;
-	if (ifaceName === "en0") return 70;
-	if (LAN_IFACE_RE.test(ifaceName)) return 60;
-	return 50;
+	if (isPrivate) {
+		if (isCgnatIpv4(octets)) return 85;
+		if (ifaceName === "en0") return 70;
+		if (LAN_IFACE_RE.test(ifaceName)) return 60;
+		return 50;
+	}
+	return 10;
 }
 
-export function resolveGatewayOrigin(port: number): string {
-	const ifaces = networkInterfaces();
+export function resolveGatewayOrigin(
+	port: number,
+	ifaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): string {
 	let bestAddr = "";
 	let bestScore = -1;
 	for (const [name, entries] of Object.entries(ifaces)) {
 		for (const info of entries ?? []) {
 			if (info.family !== "IPv4" || info.internal || !info.address) continue;
-			const score = scoreInterfaceAddress(name, info.address);
+			const score = scoreGatewayInterfaceAddress(name, info.address);
 			if (score > bestScore) {
 				bestScore = score;
 				bestAddr = info.address;

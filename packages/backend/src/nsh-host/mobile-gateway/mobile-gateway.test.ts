@@ -1,5 +1,9 @@
+import type { NetworkInterfaceInfo } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveGatewayOrigin, scoreGatewayInterfaceAddress } from "../handlers/mobile-link-handler";
 import type { DroneEvent } from "../types";
+import { renderMobileWebHtml } from "./mobile-web-app";
+import { buildMobileWebScript } from "./mobile-web-script";
 import { hashMobileToken, isAllowedMobileRpc, type MobileLinkPersisted } from "./policy";
 import { MobileGatewayServer } from "./server";
 
@@ -227,5 +231,60 @@ describe("MobileGatewayServer auth, RPC & SSE", () => {
 			body: JSON.stringify({ method: "sessions.list", args: [] }),
 		});
 		expect(afterRevoke.status).toBe(401);
+	});
+});
+
+function makeIpv4Info(address: string, internal = false): NetworkInterfaceInfo {
+	return {
+		address,
+		netmask: "255.255.255.0",
+		family: "IPv4",
+		mac: "00:00:00:00:00:00",
+		internal,
+		cidr: `${address}/24`,
+	};
+}
+
+describe("mobile web Safari scroll, hidden filter & gateway IP selection", () => {
+	it("renders Safari flex-shrink/touch-row CSS, dotfile filtering, and collapsible knowledge folders", () => {
+		const html = renderMobileWebHtml();
+		expect(html).toMatch(/\.list\s*\{[^}]*flex-shrink:\s*0/s);
+		expect(html).toMatch(/\.list\s*\{[^}]*overflow:\s*visible/s);
+		expect(html).toMatch(/\.list-row\s*\{[^}]*min-height:\s*52px/s);
+		expect(html).toMatch(/\.sheet-body\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/s);
+		expect(html).toContain("function isHiddenPath(nameOrPath)");
+		expect(html).toContain("expandedKnowledgeFolders");
+		expect(html).toContain("显示隐藏/内部项");
+		expect(html).toContain('entry.name.startsWith(".")');
+		expect(html).toContain("显示隐藏文件");
+		expect(() => new Function(buildMobileWebScript())).not.toThrow();
+	});
+
+	it("prefers utun private/CGNAT mesh IP over en0, proxy fake-IP, and non-private utun IP", () => {
+		const mixedIfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = {
+			lo0: [makeIpv4Info("127.0.0.1", true)],
+			utun2: [makeIpv4Info("20.126.126.2")],
+			utun3: [makeIpv4Info("198.18.0.1")],
+			utun4: [makeIpv4Info("10.126.126.8")],
+			en0: [makeIpv4Info("10.7.71.89")],
+		};
+		expect(resolveGatewayOrigin(8787, mixedIfaces)).toBe("http://10.126.126.8:8787");
+		expect(scoreGatewayInterfaceAddress("utun3", "198.18.0.1")).toBeLessThan(0);
+		expect(scoreGatewayInterfaceAddress("utun4", "10.126.126.8")).toBeGreaterThan(
+			scoreGatewayInterfaceAddress("en0", "10.7.71.89"),
+		);
+
+		const lanFallbackIfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = {
+			utun2: [makeIpv4Info("20.126.126.2")],
+			utun3: [makeIpv4Info("198.18.0.1")],
+			en0: [makeIpv4Info("10.7.71.89")],
+		};
+		expect(resolveGatewayOrigin(8787, lanFallbackIfaces)).toBe("http://10.7.71.89:8787");
+
+		const fakeOnlyIfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = {
+			lo0: [makeIpv4Info("127.0.0.1", true)],
+			utun3: [makeIpv4Info("198.18.0.1")],
+		};
+		expect(resolveGatewayOrigin(8787, fakeOnlyIfaces)).toBe("http://127.0.0.1:8787");
 	});
 });

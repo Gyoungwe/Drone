@@ -9,9 +9,10 @@ const MOBILE_WEB_CORE_JS = String.raw`
     sessions: [], activeSessionId: "", activeSession: null,
     models: [], selectedModel: "", projects: [],
     knowledgeSub: "notes", knowledgeTree: [], activeNote: null, proposals: [], memoryProposals: [],
+    expandedKnowledgeFolders: new Set(), showHiddenKnowledge: false,
     papers: [], activePaper: null, paperAnnotations: [], paperQa: [],
     sse: null, pendingPermissions: new Map(), pendingAsks: new Map(), toolStages: [],
-    fileDrawer: { open: false, cwd: "", subPath: "", entries: [], readingPath: "", readingContent: "" },
+    fileDrawer: { open: false, cwd: "", subPath: "", entries: [], readingPath: "", readingContent: "", showHidden: false },
   };
   const $ = (id) => document.getElementById(id);
   const els = {

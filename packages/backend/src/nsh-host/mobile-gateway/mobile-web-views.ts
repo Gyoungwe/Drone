@@ -74,9 +74,36 @@ function renderKnowledgeView() {
   }
 }
 
+function isHiddenPath(nameOrPath) {
+  const raw = String(nameOrPath || "");
+  if (!raw) return false;
+  const segs = raw.split(/[\\/]+/).filter(Boolean);
+  return segs.some((seg) => seg.startsWith(".") || seg === "node_modules" || seg === "__pycache__");
+}
+
+function filterKnowledgeNodes(nodes, showHidden) {
+  const visible = [];
+  let hiddenCount = 0;
+  for (const node of nodes || []) {
+    const hidden = isHiddenPath(node.path) || isHiddenPath(node.title);
+    if (hidden) {
+      hiddenCount += 1;
+      if (!showHidden) continue;
+    }
+    if (node.kind === "folder") {
+      const childRes = filterKnowledgeNodes(node.children || [], showHidden);
+      hiddenCount += childRes.hiddenCount;
+      visible.push({ ...node, children: childRes.visible });
+    } else {
+      visible.push(node);
+    }
+  }
+  return { visible, hiddenCount };
+}
+
 function renderKnowledgeNotes(root) {
   if (state.activeNote) {
-    const back = el("button", { className: "btn", text: "← 返回目录" });
+    const back = el("button", { className: "btn btn-full", text: "← 返回目录" });
     back.addEventListener("click", () => { state.activeNote = null; renderKnowledgeView(); });
     const card = el("div", { className: "card" });
     card.append(
@@ -85,28 +112,67 @@ function renderKnowledgeNotes(root) {
       el("pre", { className: "note-body", text: state.activeNote.content || "" }),
     );
     root.append(back, card);
+    els.viewKnowledge.scrollTop = 0;
     return;
   }
   if (!state.knowledgeTree.length) {
     root.append(el("div", { className: "empty-card", text: "暂无知识笔记" }));
     return;
   }
-  const list = el("div", { className: "list" });
-  appendKnowledgeNodes(list, state.knowledgeTree, 0);
-  root.append(list);
+  const { visible, hiddenCount } = filterKnowledgeNodes(state.knowledgeTree, state.showHiddenKnowledge);
+  if (!visible.length) {
+    root.append(el("div", { className: "empty-card", text: "暂无可见知识笔记" }));
+  } else {
+    const list = el("div", { className: "list" });
+    appendKnowledgeNodes(list, visible, 0);
+    root.append(list);
+  }
+  if (hiddenCount > 0) {
+    const toggle = el("button", {
+      className: "list-toggle-btn",
+      text: state.showHiddenKnowledge
+        ? "隐藏内部/隐藏项 (" + hiddenCount + ")"
+        : "显示隐藏/内部项 (" + hiddenCount + ")",
+    });
+    toggle.addEventListener("click", () => {
+      state.showHiddenKnowledge = !state.showHiddenKnowledge;
+      renderKnowledgeView();
+    });
+    root.append(toggle);
+  }
 }
 
 function appendKnowledgeNodes(container, nodes, depth) {
   for (const node of nodes || []) {
+    const isFolder = node.kind === "folder";
+    const folderKey = node.path || node.title || "";
+    const isExpanded = isFolder && state.expandedKnowledgeFolders.has(folderKey);
     const row = el("button", { className: "list-row" });
-    row.style.paddingLeft = (14 + depth * 14) + "px";
-    const icon = node.kind === "folder" ? "▸ " : "· ";
-    row.append(el("span", { text: icon + (node.title || node.path) }));
-    if (node.kind === "note") {
+    row.style.paddingLeft = (14 + depth * 16) + "px";
+    const main = el("span", { className: "list-row-main" });
+    main.append(
+      el("span", { className: "list-row-icon", text: isFolder ? (isExpanded ? "▾" : "▸") : "·" }),
+      el("span", { className: "list-row-label", text: node.title || node.path }),
+    );
+    const meta = el("span", { className: "list-row-meta" });
+    if (isFolder) {
+      const childCount = Array.isArray(node.children) ? node.children.length : 0;
+      meta.append(el("span", { className: "pill", text: String(childCount) }));
+      row.addEventListener("click", () => {
+        if (state.expandedKnowledgeFolders.has(folderKey)) {
+          state.expandedKnowledgeFolders.delete(folderKey);
+        } else {
+          state.expandedKnowledgeFolders.add(folderKey);
+        }
+        renderKnowledgeView();
+      });
+    } else {
+      meta.append(el("span", { className: "list-row-chevron", text: "›" }));
       row.addEventListener("click", () => openKnowledgeNote(node.path));
     }
+    row.append(main, meta);
     container.append(row);
-    if (node.children && node.children.length) {
+    if (isFolder && isExpanded && node.children && node.children.length) {
       appendKnowledgeNodes(container, node.children, depth + 1);
     }
   }
