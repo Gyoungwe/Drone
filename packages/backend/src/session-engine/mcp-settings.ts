@@ -16,7 +16,7 @@ interface Connection {
 	oauthUrl?: string;
 	oauthSettings(): McpOAuthSettings;
 	getClient(): Promise<unknown>;
-	tools: { name: string }[];
+	tools: { name: string; description?: string }[];
 	close(): Promise<void>;
 }
 interface Credentials {
@@ -191,6 +191,21 @@ async function runMcpSignIn(params: {
 	await oauth.completeMcpSignIn({ ...signIn, authorization, response });
 }
 
+function formatMcpTool(
+	entryConfig: Entry["config"],
+	tool: { name: string; description?: string },
+): { name: string; exposure: string; description?: string } {
+	const desc =
+		typeof tool.description === "string"
+			? tool.description.replaceAll(/\s+/gu, " ").trim().slice(0, 240)
+			: "";
+	return {
+		name: tool.name,
+		exposure: config.getMcpToolExposure(entryConfig, tool.name),
+		...(desc ? { description: desc } : {}),
+	};
+}
+
 export function mcpSettings(agentDir: string) {
 	const { list, add, remove, toggle, connect, find } = mcpCatalog(agentDir);
 	return {
@@ -204,10 +219,7 @@ export function mcpSettings(agentDir: string) {
 			const client = connect(entry);
 			try {
 				await client.getClient();
-				return client.tools.map(({ name }) => ({
-					name,
-					exposure: config.getMcpToolExposure(entry.config, name),
-				}));
+				return client.tools.map((tool) => formatMcpTool(entry.config, tool));
 			} finally {
 				await client.close();
 			}

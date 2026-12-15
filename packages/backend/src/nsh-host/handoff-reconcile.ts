@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
 import { sanitizeErrorMessage } from "./hardening";
+import { formatSubagentTaskSummary, resolveSubagentRoleName } from "./subagent-snapshot";
 
 const MAX_RUNS_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_HANDOFF_FILE_BYTES = 512 * 1024;
@@ -206,8 +207,17 @@ function mergeSnapshot(
 	const failedChecks = handoff?.checksRun
 		? handoff.checksRun.filter((check) => check.status === "failed").length
 		: current.failedChecks;
+	const roleName = resolveSubagentRoleName(current.botId, current.roleName ?? current.title);
+	const task = current.task?.trim() || formatSubagentTaskSummary(summary);
+	const startedAt =
+		current.startedAt ??
+		(run.startedAt && Number.isFinite(Date.parse(run.startedAt)) ? Date.parse(run.startedAt) : undefined);
 	return {
 		...current,
+		roleName,
+		title: roleName,
+		...(task ? { task } : {}),
+		...(startedAt !== undefined ? { startedAt } : {}),
 		status,
 		summary,
 		verdict,

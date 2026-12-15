@@ -27,7 +27,7 @@ function hasControlChar(value: string): boolean {
 	return false;
 }
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const ALLOWED_EXPOSURES = new Set(["deferred", "codemode", "direct"]);
+const ALLOWED_EXPOSURES = new Set(["deferred", "codemode", "hidden", "direct"]);
 
 export interface AcpProbeSpec {
 	readonly id: string;
@@ -239,12 +239,12 @@ function validateStdioConfig(input: McpServerInput): {
 	};
 }
 
-function validateExposure(raw: unknown): "deferred" | "codemode" | "direct" {
+function validateExposure(raw: unknown): "deferred" | "codemode" | "hidden" | "direct" {
 	if (raw === undefined) return "deferred";
 	if (typeof raw !== "string" || !ALLOWED_EXPOSURES.has(raw)) {
 		throw new NshHostError("INVALID_ARGS", "Invalid MCP exposure");
 	}
-	return raw as "deferred" | "codemode" | "direct";
+	return raw as "deferred" | "codemode" | "hidden" | "direct";
 }
 
 async function readMcpJson(agentDir: string): Promise<Record<string, unknown>> {
@@ -265,13 +265,19 @@ export function formatMcpEntry(
 ): IntegrationToggleEntry {
 	const isHttp = "url" in entry.config && typeof entry.config.url === "string";
 	const stdioCfg = !isHttp ? (entry.config as { command?: string; args?: string[] }) : undefined;
+	const rawExp = (entry.config as { exposure?: unknown }).exposure;
+	const exposure =
+		typeof rawExp === "string" && ALLOWED_EXPOSURES.has(rawExp)
+			? (rawExp as "deferred" | "codemode" | "hidden" | "direct")
+			: "codemode";
 	return {
 		id: entry.name,
 		name: entry.name,
 		kind: "mcp",
-		detail: `${isHttp ? "HTTP" : "stdio"} · ${entry.config.exposure ?? "codemode"}`,
+		detail: `${isHttp ? "HTTP" : "stdio"} · ${exposure}`,
 		enabled: entry.config.enabled !== false,
 		transport: isHttp ? "https" : "stdio",
+		exposure,
 		...(isHttp ? { url: (entry.config as { url: string }).url } : {}),
 		...(stdioCfg?.command ? { command: stdioCfg.command } : {}),
 		...(stdioCfg?.args ? { args: stdioCfg.args } : {}),

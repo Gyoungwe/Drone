@@ -33,6 +33,9 @@ export interface ProcessTraceStep {
 
 export interface SubagentHandoffSnapshot {
 	task?: string;
+	roleName?: string;
+	currentStep?: string;
+	startedAt?: number;
 	verdict?: string;
 	revision?: number;
 	readOnly?: boolean;

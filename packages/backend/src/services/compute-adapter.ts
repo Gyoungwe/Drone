@@ -19,6 +19,7 @@ import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import type { ComputeExecutor, ComputeService, ComputeServicePort } from "./compute";
 import * as hostProjection from "./compute-host-projection";
+import { asRecord, statusOf, toUiJobState as toUiState } from "./compute-job-state";
 import {
 	applySshActivityToHost,
 	applySshProbeToHost,
@@ -74,6 +75,7 @@ export interface ComputeHostAdapter {
 	resubmitJob?(id: ComputeId): Promise<ComputeJob>;
 	getLogs(id: ComputeId, cursor?: string): Promise<ComputeLogChunk>;
 	cancelJob(id: ComputeId): Promise<void>;
+	deleteJob?(id: ComputeId): Promise<boolean>;
 	openTerminal(input: {
 		hostId: ComputeId;
 		cwd?: string;
@@ -104,44 +106,17 @@ function desktopMetaOf(profile: HostProfile): PersistedHost | null {
 	return raw ? (hostProjection.normalizePersistedHost(raw) ?? null) : null;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-	return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-}
-
 function iso(value: unknown, fallback = new Date().toISOString()): string {
-	if (typeof value === "string" && value.length > 0) return value;
-	if (typeof value === "number" && Number.isFinite(value)) return new Date(value).toISOString();
-	return fallback;
+	return typeof value === "string" && value.length > 0
+		? value
+		: typeof value === "number" && Number.isFinite(value)
+			? new Date(value).toISOString()
+			: fallback;
 }
 
 function unavailable(operation: string, cause?: unknown): Error {
 	const suffix = cause instanceof Error && cause.message ? `: ${cause.message}` : "";
 	return new Error(`Compute service unavailable for ${operation}${suffix}`);
-}
-
-function statusOf(job: JobRecord): string {
-	const status = asRecord(job).status;
-	return typeof status === "string" ? status : "unknown";
-}
-
-function toUiState(status: string): ComputeJob["state"] {
-	switch (status) {
-		case "running":
-		case "collecting":
-			return "running";
-		case "succeeded":
-			return "succeeded";
-		case "failed":
-		case "blocked":
-		case "partial":
-			return "failed";
-		case "cancelled":
-			return "cancelled";
-		case "unknown":
-			return "unknown";
-		default:
-			return "queued";
-	}
 }
 
 function workflowLabel(job: JobRecord): string | undefined {
@@ -361,15 +336,18 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.disposed = true;
 		this.unsubscribeService?.();
 		this.unsubscribeService = undefined;
-		this.healthHandlers.clear();
-		this.jobHandlers.clear();
-		this.logHandlers.clear();
+		for (const set of [
+			this.healthHandlers,
+			this.jobHandlers,
+			this.logHandlers,
+			this.terminalOutputHandlers,
+			this.terminalClosedHandlers,
+			this.approved,
+		])
+			set.clear();
 		for (const session of this.terminalSessions.values()) void session.close();
 		this.terminalSessions.clear();
 		this.terminalValues.clear();
-		this.terminalOutputHandlers.clear();
-		this.terminalClosedHandlers.clear();
-		this.approved.clear();
 	}
 
 	async listHosts(): Promise<ComputeHost[]> {
@@ -609,6 +587,11 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		} catch (error) {
 			throw unavailable("job cancellation", error);
 		}
+	}
+
+	async deleteJob(id: ComputeId): Promise<boolean> {
+		await this.init();
+		return this.service.deleteJob ? this.service.deleteJob(id) : false;
 	}
 
 	async openTerminal(input: {

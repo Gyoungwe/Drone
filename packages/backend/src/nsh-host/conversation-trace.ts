@@ -2,6 +2,11 @@ import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from 
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
 import { sanitizeErrorMessage } from "./hardening";
+import {
+	extractStartedAtFromRun,
+	formatSubagentTaskSummary,
+	resolveSubagentRoleName,
+} from "./subagent-snapshot";
 import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
 
 const clean = (text: string) =>
@@ -178,7 +183,14 @@ export function toolStep(
 		...(detail ? { detail } : {}),
 	};
 }
-export function childSnapshot(id: string, bot: string, state: string, summary = ""): Child {
+export function childSnapshot(
+	id: string,
+	bot: string,
+	state: string,
+	summary = "",
+	task?: string,
+	startedAt?: number,
+): Child {
 	const status = ["failed", "error", "cancelled", "aborted", "stopped_without_report"].includes(state)
 		? "failed"
 		: ["blocked", "needs_reply", "waiting_approval"].includes(state)
@@ -186,22 +198,32 @@ export function childSnapshot(id: string, bot: string, state: string, summary = 
 			: ["completed", "done"].includes(state)
 				? "completed"
 				: "running";
+	const roleName = resolveSubagentRoleName(bot);
+	const cleanSummary = clean(summary);
+	const cleanTask = formatSubagentTaskSummary(task ? clean(task) : "", cleanSummary);
 	return {
 		childSessionId: id,
 		botId: bot,
-		title: "子助手",
+		roleName,
+		title: roleName,
+		...(cleanTask ? { task: cleanTask } : {}),
+		...(startedAt !== undefined ? { startedAt } : {}),
 		status,
-		summary: clean(summary),
+		summary: cleanSummary,
 		stepCount: 0,
 		childMessages: [],
 	};
 }
 export function panelSnapshot(run: SubagentPanelRun) {
 	if (run.childSessionId)
-		return {
-			...childSnapshot(run.childSessionId, run.agent, run.status, run.content),
-			task: clean(run.task),
-		};
+		return childSnapshot(
+			run.childSessionId,
+			run.agent,
+			run.status,
+			run.content,
+			run.task,
+			extractStartedAtFromRun(run),
+		);
 }
 export const modelError: Step = {
 	id: "reply",
@@ -267,11 +289,12 @@ function appendHandoffs(
 				run.botName || run.agent,
 				run.lifecycleState || run.status,
 				run.summary || run.panel?.content,
+				run.task,
+				createdAt,
 			),
 			stepCount: run.stepCount ?? 0,
 			durationMs: run.durationMs,
 		};
-		snapshot.task = clean(run.task ?? "");
 		snapshot.verdict = run.verdict;
 		snapshot.revision = run.revision;
 		snapshot.artifactCount = run.artifacts?.length ?? run.artifactPaths?.length;

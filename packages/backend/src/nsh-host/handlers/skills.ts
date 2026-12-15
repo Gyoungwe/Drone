@@ -9,6 +9,7 @@ import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEn
 import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
 import { createSkillCatalogBrowser } from "./skills-catalog";
 import { createSkillInstaller } from "./skills-install";
+import { createSkillRepoUpdater } from "./skills-repo-update";
 
 const MAX_SKILL_MARKDOWN_BYTES = 64 * 1024;
 const OWN_SKILLS_REPO = "Gyoungwe/drone-plugins";
@@ -237,11 +238,13 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const skills = () => listSkillsEntries(ctx, catalog, cache);
 	const browseSkillCatalog = createSkillCatalogBrowser(ctx);
 	const { installSkill, removeSkill } = createSkillInstaller(ctx);
+	const repoUpdater = createSkillRepoUpdater(ctx);
 	return {
 		"settings.listSkills": skills,
 		"settings.browseSkillCatalog": browseSkillCatalog,
 		"settings.installSkill": installSkill,
 		"settings.removeSkill": removeSkill,
+		...repoUpdater,
 		"settings.updateSkill": async (id) => {
 			const entry = (await catalog()).find((s) => s.name === id);
 			const name = entry?.source.startsWith("npm:") && npmPackageName(entry.source);

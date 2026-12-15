@@ -3,6 +3,7 @@ import { newPromptIds } from "@drone/shared";
 import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
 import { preferences } from "../state";
+import { buildChildSessionSnapshot } from "../subagent-snapshot";
 import {
 	type ContextUsageSnapshot,
 	type InsectId,
@@ -328,18 +329,14 @@ function getChildHandler(ctx: NshHostContext): RpcHandler {
 			? await sessions.peekSubagentMessages(found.sessionFile)
 			: await sessions.getSessionMessages(childId);
 		const childMessages = mapSessionMessages(rawMessages);
-		return {
-			childSessionId: found.sessionId,
+		return buildChildSessionSnapshot({
+			sessionId: found.sessionId,
 			botId: found.botId ?? found.botName ?? "ant",
+			name: found.name,
 			readOnly: found.readOnly,
-			title: found.name || "子助手",
-			status: sessions.listActiveSessionRuntime().some((r) => r.sessionId === childId && r.streaming)
-				? "running"
-				: "completed",
-			summary: childMessages.at(-1)?.content.slice(0, 240) ?? "",
-			stepCount: childMessages.reduce((n, m) => n + (m.processSteps?.length || 1), 0),
+			running: sessions.listActiveSessionRuntime().some((r) => r.sessionId === childId && r.streaming),
 			childMessages,
-		};
+		});
 	};
 }
 

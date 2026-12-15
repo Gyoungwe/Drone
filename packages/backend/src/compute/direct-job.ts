@@ -200,6 +200,48 @@ export class DirectJobs {
 		for (const entry of entries) this.watch(entry);
 		return entries.map(summary);
 	}
+	async deleteJob(id: string): Promise<{ deleted: boolean; activeState?: string }> {
+		let outcome: { deleted: boolean; activeState?: string } = { deleted: false };
+		await this.store.update((rows) => {
+			const idx = rows.findIndex((row) => row.id === id);
+			if (idx < 0) return;
+			const state = rows[idx]?.state;
+			if (state === "running" || (state as string) === "queued") {
+				outcome = { deleted: false, activeState: state };
+				return;
+			}
+			rows.splice(idx, 1);
+			outcome = { deleted: true };
+		});
+		if (outcome.deleted) {
+			const timer = this.watching.get(id);
+			if (timer) {
+				clearTimeout(timer);
+				this.watching.delete(id);
+			}
+		}
+		return outcome;
+	}
+	async clearFinished(): Promise<string[]> {
+		const removed: string[] = [];
+		await this.store.update((rows) => {
+			for (let i = rows.length - 1; i >= 0; i -= 1) {
+				const row = rows[i];
+				if (!row) continue;
+				if (row.state === "running" || (row.state as string) === "queued") continue;
+				removed.push(row.id);
+				rows.splice(i, 1);
+			}
+		});
+		for (const id of removed) {
+			const timer = this.watching.get(id);
+			if (timer) {
+				clearTimeout(timer);
+				this.watching.delete(id);
+			}
+		}
+		return removed.reverse();
+	}
 	async page(id: string, cursor?: string) {
 		const entry = await this.get(id);
 		if (cursor !== undefined && !/^\d{1,16}$/u.test(cursor)) throw Error("Invalid cursor");

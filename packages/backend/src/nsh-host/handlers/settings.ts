@@ -34,6 +34,7 @@ import { modelHandlers } from "./models";
 import { nativePrompt } from "./native-auth";
 import { authorizeConnectorWithLoopback } from "./oauth-loopback";
 import { sanitizeSecretText } from "./settings-guards";
+import { createMcpActionHandlers } from "./settings-mcp-actions";
 import { hydrateSkillsWithUsage, usageSettings } from "./settings-usage";
 import { skillSettings } from "./skills";
 import { taskAssistance } from "./task-assistance";
@@ -215,6 +216,11 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				throw new NshHostError("AUTH_FAILED", "Connector authorization incomplete");
 			}
 		},
+		...createMcpActionHandlers({
+			list: api.list,
+			tools: (name) => api.tools(name),
+			reload,
+		}),
 		...connectorCatalogHandlers(ctx),
 	};
 }
