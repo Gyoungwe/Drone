@@ -6,6 +6,7 @@ import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
 import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
+import { hydrateSkillsWithUsage } from "./settings-usage";
 import { createSkillCatalogBrowser } from "./skills-catalog";
 import { createSkillInstaller } from "./skills-install";
 import { createSkillRepoUpdater } from "./skills-repo-update";
@@ -13,9 +14,9 @@ import {
 	AUTO_TRANSLATE_LIMIT,
 	createSkillTranslator,
 	isChineseSummary,
+	readCachedSummary,
 	resolveSkillSummaryModel,
 	type SkillSummaryCache,
-	skillSummaryCacheKey,
 	translateSkillBatch,
 } from "./skills-translate";
 
@@ -165,7 +166,7 @@ async function buildSkillEntries(
 	]);
 	return Promise.all(
 		rows.map(async (s) => {
-			const translated = saved[skillSummaryCacheKey(s)];
+			const translated = readCachedSummary(saved, s);
 			const zh = isChineseSummary(s.description);
 			const detailMarkdown = await readSkillMarkdown(s, bounds);
 			const isProtected = isProtectedLoadedSkill(s, extRoots);
@@ -203,7 +204,7 @@ async function listSkillsEntries(
 ): Promise<SkillCatalogEntry[]> {
 	const [rows, saved] = await Promise.all([catalog(), cache.read()]);
 	const pending = rows.filter(
-		(s) => s.description && !isChineseSummary(s.description) && !saved[skillSummaryCacheKey(s)],
+		(s) => s.description && !isChineseSummary(s.description) && !readCachedSummary(saved, s),
 	);
 	if (pending.length > 0 && pending.length <= AUTO_TRANSLATE_LIMIT && (await resolveSkillSummaryModel(ctx))) {
 		await translateSkillBatch(ctx, pending, cache, saved);
@@ -218,8 +219,8 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			c.skill ? [c.skill] : [],
 		);
 	const skills = () => listSkillsEntries(ctx, catalog, cache);
-	const translateSkills = createSkillTranslator(ctx, catalog, cache, (rows, saved) =>
-		buildSkillEntries(ctx, rows, saved),
+	const translateSkills = createSkillTranslator(ctx, catalog, cache, async (rows, saved) =>
+		hydrateSkillsWithUsage(ctx.agentDir, await buildSkillEntries(ctx, rows, saved)),
 	);
 	const browseSkillCatalog = createSkillCatalogBrowser(ctx);
 	const { installSkill, removeSkill } = createSkillInstaller(ctx);

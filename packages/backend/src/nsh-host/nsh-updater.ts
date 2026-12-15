@@ -257,8 +257,14 @@ export async function fetchAllowlistedBytes(
 					url.protocol === "https:" &&
 					(!url.port || url.port === "443");
 				const tokenSource = options.env ?? process.env;
+				const rawToken =
+					isApiGithub && hop === 0
+						? tokenSource.GITHUB_TOKEN?.trim() || tokenSource.GH_TOKEN?.trim() || ""
+						: "";
 				const token =
-					isApiGithub && hop === 0 ? (tokenSource.GITHUB_TOKEN || tokenSource.GH_TOKEN || "").trim() : "";
+					rawToken && !rawToken.includes("\r") && !rawToken.includes("\n") && !rawToken.includes("\0")
+						? rawToken
+						: "";
 				return {
 					...baseHeaders,
 					Accept: isApiGithub ? "application/vnd.github+json" : "*/*",

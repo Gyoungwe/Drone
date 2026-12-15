@@ -105,4 +105,15 @@ it("fails closed when manifest exists but signature is missing (404) or empty, a
 		return new Response("dummysig", { status: 200 });
 	});
 	expect(bundle.tarballUrl).toBeNull();
+
+	const loopbackBundle = await fetchRemoteHotBundle(
+		{ DRONE_UPDATE_BASE_URL: "http://127.0.0.1:43199" },
+		async (url) => {
+			if (url.endsWith(NSH_HOT_MANIFEST_FILENAME)) {
+				return new Response(new Uint8Array(traversalManifest), { status: 200 });
+			}
+			return new Response("dummysig", { status: 200 });
+		},
+	);
+	expect(loopbackBundle.tarballUrl).toBeNull();
 });

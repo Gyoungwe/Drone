@@ -53,6 +53,9 @@ export async function resolveLatestReleaseTagViaWebRedirect(options?: {
 					"Latest release web endpoint did not redirect to a release tag",
 				);
 			}
+			if (hop === MAX_REDIRECTS) {
+				throw new NshHostError("UPDATE_REDIRECT_LIMIT", `Exceeded maximum ${MAX_REDIRECTS} redirects`);
+			}
 			const location = response.headers.get("location")?.trim();
 			if (!location) {
 				throw new NshHostError("UPDATE_REDIRECT_INVALID", "Redirect response missing Location header");
@@ -67,9 +70,13 @@ export async function resolveLatestReleaseTagViaWebRedirect(options?: {
 			if (nextUrl.hostname.toLowerCase() === "github.com") {
 				const tagMatch = DRONE_RELEASE_TAG_PATH_RE.exec(nextUrl.pathname);
 				if (tagMatch?.[1]) {
-					const latestVersion = tagMatch[1].trim().replace(/^v/, "");
+					const rawTag = tagMatch[1].trim();
+					const latestVersion = rawTag.replace(/^v/, "");
 					compareSemver(latestVersion, "0.0.0");
-					return { latestVersion, releaseHtmlUrl: nextUrl.href };
+					const canonicalReleaseUrl = assertAllowedUpdateUrl(
+						`https://github.com/Gyoungwe/Drone/releases/tag/${rawTag}`,
+					).href;
+					return { latestVersion, releaseHtmlUrl: canonicalReleaseUrl };
 				}
 			}
 			currentUrl = nextUrl;

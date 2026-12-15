@@ -173,6 +173,12 @@ function safeParseManifestPartial(rawManifestBytes: Buffer): Partial<NshHotManif
 	}
 }
 
+function sanitizeBundleFilename(raw: unknown): string | null {
+	const name = typeof raw === "string" ? raw.trim() : "";
+	if (!name || !SAFE_FILENAME_RE.test(name) || name === "." || name === "..") return null;
+	return name;
+}
+
 async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promise<RemoteHotBundle> {
 	const fetchOpts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES, allowLoopbackBaseUrl: base };
 	const rawManifestBytes = await fetchAllowlistedBytes(`${base}/${NSH_HOT_MANIFEST_FILENAME}`, fetchOpts);
@@ -180,7 +186,7 @@ async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promi
 	const parsed = safeParseManifestPartial(rawManifestBytes);
 	const latestVersion =
 		typeof parsed.version === "string" ? parsed.version.trim().replace(/^v/, "") : "0.0.0";
-	const filename = typeof parsed.bundle?.filename === "string" ? parsed.bundle.filename : null;
+	const filename = sanitizeBundleFilename(parsed.bundle?.filename);
 	return {
 		latestVersion,
 		releaseNotes: typeof parsed.notes === "string" ? parsed.notes : "",
@@ -226,11 +232,7 @@ export async function fetchRemoteHotBundle(
 	} catch {
 		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Hot-update manifest missing valid semver version");
 	}
-	const rawBundleName = typeof parsed.bundle?.filename === "string" ? parsed.bundle.filename.trim() : "";
-	const safeBundleName =
-		rawBundleName && SAFE_FILENAME_RE.test(rawBundleName) && rawBundleName !== "." && rawBundleName !== ".."
-			? rawBundleName
-			: null;
+	const safeBundleName = sanitizeBundleFilename(parsed.bundle?.filename);
 	const tarballUrl = safeBundleName
 		? assertAllowedUpdateUrl(`${DEFAULT_RELEASE_DOWNLOAD_BASE_URL}/v${latestVersion}/${safeBundleName}`).href
 		: null;

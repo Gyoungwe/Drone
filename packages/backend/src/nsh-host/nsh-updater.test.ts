@@ -232,6 +232,66 @@ it("falls back to web redirect on explicit API 403/429 and scopes Bearer token t
 		},
 	});
 	expect(githubAuth).toBeUndefined();
+
+	let fallbackAuth: string | undefined;
+	await fetchAllowlistedText(DEFAULT_LATEST_RELEASE_URL, {
+		env: { GITHUB_TOKEN: "   ", GH_TOKEN: "ghp_fallback_token" },
+		fetchImpl: async (_url, init) => {
+			fallbackAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization;
+			return new Response("{}", { status: 200 });
+		},
+	});
+	expect(fallbackAuth).toBe("Bearer ghp_fallback_token");
+
+	let injectedAuth: string | undefined;
+	await fetchAllowlistedText(DEFAULT_LATEST_RELEASE_URL, {
+		env: { GITHUB_TOKEN: "ghp_bad\r\nX-Evil: 1" },
+		fetchImpl: async (_url, init) => {
+			injectedAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization;
+			return new Response("{}", { status: 200 });
+		},
+	});
+	expect(injectedAuth).toBeUndefined();
+});
+
+it("canonicalizes web redirect releaseUrl (strips query/hash) and enforces exact 5-redirect cap", async () => {
+	const info = await checkForNshUpdate({
+		currentVersion: "0.40.3",
+		platform: "darwin",
+		arch: "arm64",
+		fetchImpl: async (url) => {
+			if (url === "https://github.com/Gyoungwe/Drone/releases/latest") {
+				return new Response(null, {
+					status: 302,
+					headers: { location: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4?ref=evil#frag" },
+				});
+			}
+			return new Response(`${"e".repeat(64)}  drone-mac-arm64.dmg\n`, { status: 200 });
+		},
+	});
+	expect(info.releaseUrl).toBe("https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4");
+
+	let hops = 0;
+	await expect(
+		checkForNshUpdate({
+			currentVersion: "0.40.3",
+			platform: "darwin",
+			arch: "arm64",
+			fetchImpl: async () => {
+				hops += 1;
+				return new Response(null, {
+					status: 302,
+					headers: {
+						location:
+							hops <= 5
+								? `https://github.com/Gyoungwe/Drone/releases/hop-${hops}`
+								: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4",
+					},
+				});
+			},
+		}),
+	).rejects.toMatchObject({ code: "UPDATE_REDIRECT_LIMIT" });
+	expect(hops).toBe(6);
 });
 
 it("blocks HTTP downgrade redirects, cancels leaked bodies, enforces timeout, and rejects FIFO/NUL", async () => {

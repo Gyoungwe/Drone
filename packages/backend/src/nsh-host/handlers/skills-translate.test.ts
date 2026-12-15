@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LoadedSkill } from "@drone/shared";
 import { expect, it, vi } from "vitest";
 import type { NshHostContext, SkillCatalogEntry, SkillTranslateResult } from "../types";
+import { usageSettings } from "./settings-usage";
 import { skillSettings } from "./skills";
-import { parseSummaries, resolveSkillSummaryModel } from "./skills-translate";
+import { parseSummaries, resolveSkillSummaryModel, skillSummaryCacheKey } from "./skills-translate";
 
 function makeSkill(index: number, description?: string): LoadedSkill {
 	return {
@@ -64,6 +65,7 @@ it("parseSummaries handles plain JSON, fenced JSON blocks, and prose-wrapped arr
 	expect(parseSummaries('["查找文献", "绘制图表"]')).toEqual(["查找文献", "绘制图表"]);
 	expect(parseSummaries('```json\n["查找文献", "绘制图表"]\n```')).toEqual(["查找文献", "绘制图表"]);
 	expect(parseSummaries('```\n["单条翻译"]\n```')).toEqual(["单条翻译"]);
+	expect(parseSummaries('```text\nignored\n```\n```json\n["二段围栏"]\n```')).toEqual(["二段围栏"]);
 	expect(parseSummaries('结果如下：\n["文献综述", "序列比对"]\n完毕')).toEqual(["文献综述", "序列比对"]);
 	expect(parseSummaries("not json at all")).toEqual([]);
 	expect(parseSummaries('{"a": 1}')).toEqual([]);
@@ -240,5 +242,52 @@ it("translateSkills validates batchSize and skillIds inputs", async ({ onTestFin
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	await expect(handlers["settings.translateSkills"]?.({ skillIds: [""] })).rejects.toMatchObject({
 		code: "INVALID_ARGS",
+	});
+});
+
+it("translateSkills sanitizes control/BiDi chars, ignores poisoned cache, hydrates usage, and computes exact remainingCount", async ({
+	onTestFinished,
+}) => {
+	const dupA = makeSkill(1, "Shared English bio description");
+	const dupB = makeSkill(1, "Shared English bio description");
+	const poisoned = makeSkill(2, "Second English bio description");
+	const completeSummary = vi.fn(async (_sys: string, text: string) => {
+		const items = JSON.parse(text) as string[];
+		return JSON.stringify(items.map((_, i) => `  安全中文简介${i + 1}\r\n\u202e注入测试\u0007  `));
+	});
+	const { ctx, handlers } = await setup(onTestFinished, {
+		skills: [dupA, dupB, poisoned],
+		translationModel: "deepseek/deepseek-chat",
+		completeSummary,
+	});
+	const usage = usageSettings(ctx);
+	await usage["settings.recordUsageEvent"]?.({ category: "skills", key: "skill-1" });
+	await usage["settings.recordUsageEvent"]?.({ category: "skills", key: "skill-1" });
+	const cachePath = join(ctx.agentDir, "drone", "nsh", "skill-summaries.json");
+	await mkdir(join(ctx.agentDir, "drone", "nsh"), { recursive: true });
+	await writeFile(
+		cachePath,
+		JSON.stringify({ [skillSummaryCacheKey(poisoned)]: "poisoned-non-chinese-only" }),
+		"utf8",
+	);
+
+	const first = (await handlers["settings.translateSkills"]?.({ batchSize: 1 })) as SkillTranslateResult;
+	expect(first.translatedCount).toBe(1);
+	expect(first.remainingCount).toBe(1);
+	expect(first.updatedSkills[0]).toMatchObject({
+		id: "skill-1",
+		summarySource: "generated",
+		summaryZh: "安全中文简介1 注入测试",
+		usageCount: 2,
+	});
+	expect(first.updatedSkills[0]?.summaryZh).not.toMatch(/[\r\n\u202e]/);
+
+	const second = (await handlers["settings.translateSkills"]?.({ batchSize: 1 })) as SkillTranslateResult;
+	expect(second.translatedCount).toBe(1);
+	expect(second.remainingCount).toBe(0);
+	expect(second.updatedSkills[0]).toMatchObject({
+		id: "skill-2",
+		summarySource: "generated",
+		summaryZh: "安全中文简介1 注入测试",
 	});
 });
