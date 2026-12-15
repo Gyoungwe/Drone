@@ -13,6 +13,7 @@ import type {
 	PromptReceipt,
 	QueueActionInput,
 	SessionEvent,
+	SessionMeta,
 	SessionsSchemaTypes,
 	TrustAnswer,
 	TrustRequest,
@@ -57,6 +58,7 @@ import {
 } from "./services/session-composition";
 import type { SessionConstructionService } from "./services/session-construction";
 import type { SessionControlService } from "./services/session-control";
+import type { LiveSubagentControl, SessionEventPort } from "./services/session-host";
 import type { SessionLifecycleService } from "./services/session-lifecycle";
 import { SessionMessageService } from "./services/session-messages";
 import type { SessionModelsService } from "./services/session-models";
@@ -104,13 +106,7 @@ export class SessionService {
 	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
 	onSshActivity?: (event: unknown) => void;
-	readonly liveSubagents = new Map<
-		string,
-		{
-			steer: (message: string, mode?: "steer" | "followUp") => Promise<void>;
-			reply: (requestId: string, message: string) => boolean;
-		}
-	>();
+	readonly liveSubagents = new Map<string, LiveSubagentControl>();
 	readonly fastbrain: ReturnType<typeof loadFastbrain>;
 	readonly harness: HarnessHost;
 	readonly bots: BotHostRuntime;
@@ -138,11 +134,7 @@ export class SessionService {
 	);
 	readonly eventRates = new EventRateTracker();
 	pendingQueue!: PendingQueueCoordinator<AgentSession>;
-	private eventService!: {
-		emit: (sessionId: string, event: SessionEvent) => void;
-		onEvent: (handler: (sessionId: string, event: SessionEvent) => void) => () => void;
-		clear: () => void;
-	};
+	private eventService!: SessionEventPort;
 	messageService!: SessionMessageService;
 	control!: SessionControlService;
 	modelsService!: SessionModelsService;
@@ -163,6 +155,7 @@ export class SessionService {
 	readonly login = new LoginService({
 		getRuntime: () => this.getModelRuntime(),
 		send: (payload) => this.dispatchLoginEvent(payload),
+		onLoginSettled: () => this.settings.invalidateCatalogCache(),
 	});
 	readonly packages!: PackageService;
 
@@ -263,10 +256,18 @@ export class SessionService {
 		});
 	getStorageRegistry = () => this.storage;
 	listProjectFiles = (cwd?: string) => walkProjectFiles(cwd || this.options.defaultCwd || process.cwd());
-	createSession = (options: CreateSessionOptions) => this.construction.createSession(options);
-	openSession = (filePath: string) => this.construction.openSession(filePath);
+	private async mutateList<T>(task: Promise<T>): Promise<T> {
+		const res = await task;
+		this.lifecycle.invalidateListCache();
+		return res;
+	}
+	createSession = (opts: CreateSessionOptions) => this.mutateList(this.construction.createSession(opts));
+	openSession = (filePath: string) => this.mutateList(this.construction.openSession(filePath));
 	listSessions = (cwd?: string) => this.lifecycle.list(cwd);
 	listAllSessions = () => this.lifecycle.listAll();
+	findSessionMeta = (sessionId: string) => this.lifecycle.findSessionMeta(sessionId);
+	invalidateListCache = () => this.lifecycle.invalidateListCache();
+	invalidateSlashCommandCache = (cwd?: string) => this.resources.invalidateSlashCommandCache(cwd);
 	listSubagentSessions = (parentSessionId?: string) => listSubagentSessionsOnHost(this, parentSessionId);
 	openSubagentSession = (sessionId: string) => openSubagentSessionOnHost(this, sessionId);
 	sendSubagentMessage = (...args: SessionsSchemaTypes["sendSubagentMessage"]) =>
@@ -274,45 +275,48 @@ export class SessionService {
 	stopSubagentSession = (...args: SessionsSchemaTypes["stopSubagentSession"]) => this.control.abort(...args);
 	archiveSession = async (sessionId: string) => {
 		this.archive.archiveSession(sessionId);
+		this.lifecycle.invalidateListCache();
 	};
 	unarchiveSession = async (sessionId: string) => {
 		this.archive.unarchiveSession(sessionId);
+		this.lifecycle.invalidateListCache();
 	};
 	listArchivedSessionIds = async () => this.archive.listArchivedSessionIds();
 	closeSession = (sessionId: string) => {
 		this.pendingAsks.delete(sessionId);
 		return closeSessionOnHost(this, sessionId);
 	};
-	deleteSession = (sessionId: string, sessionFile?: string) =>
-		deleteSessionOnHost(this, sessionId, sessionFile);
+	deleteSession = (id: string, file?: string) => deleteSessionOnHost(this, id, file);
 	moveSessionToProject = (sessionId: string, sessionFile: string, targetCwd: string) =>
-		moveSessionToProject(makeSessionMoveDeps(this), { sessionId, sessionFile, targetCwd });
-	async prompt(
+		this.mutateList(moveSessionToProject(makeSessionMoveDeps(this), { sessionId, sessionFile, targetCwd }));
+	prompt(
 		sessionId: string,
 		text: string,
 		images?: ImageInput[],
-		requestIdOrIds?: string | PromptIds,
+		req?: string | PromptIds,
 	): Promise<PromptReceipt> {
-		if (requestIdOrIds && typeof requestIdOrIds === "object") {
-			const receipt = await this.control.prompt(sessionId, text, images?.length ? images : undefined);
-			return { ...receipt, ...requestIdOrIds };
-		}
-		return this.control.prompt(sessionId, text, images, requestIdOrIds);
+		const run =
+			req && typeof req === "object"
+				? this.control
+						.prompt(sessionId, text, images?.length ? images : undefined)
+						.then((r) => ({ ...r, ...req }))
+				: this.control.prompt(sessionId, text, images, req);
+		return this.mutateList(run);
 	}
-	command = (sessionId: string, name: string, args?: string) => this.control.command(sessionId, name, args);
-	retry = (sessionId: string, requestId: string, expectedUserTimestamp?: number) =>
-		this.control.retry(sessionId, requestId, expectedUserTimestamp);
+	command = (id: string, name: string, args?: string) =>
+		this.mutateList(this.control.command(id, name, args));
+	retry = (id: string, reqId: string, expectedUserTs?: number) =>
+		this.mutateList(this.control.retry(id, reqId, expectedUserTs));
 	abort = (sessionId: string) => this.control.abort(sessionId);
 	checkSessionWritable = (sessionId: string) => this.control.checkSessionWritable(sessionId);
 	clearQueue = (sessionId: string) => this.control.clearQueue(sessionId);
 	getFollowUpMessages = (sessionId: string) => this.control.getFollowUpMessages(sessionId);
 	getPendingQueue = (sessionId: string) => this.control.getPendingQueue(sessionId);
 	queueAction = (input: QueueActionInput) => this.control.queueAction(input);
-	setModel = (sessionId: string, provider: string, modelId: string) =>
-		this.control.setModel(sessionId, provider, modelId);
-	setThinkingLevel = (sessionId: string, level: string) => this.control.setThinkingLevel(sessionId, level);
-	compact = (sessionId: string, customInstructions?: string) =>
-		this.control.compact(sessionId, customInstructions);
+	setModel = (id: string, provider: string, modelId: string) =>
+		this.mutateList(this.control.setModel(id, provider, modelId));
+	setThinkingLevel = (id: string, level: string) => this.mutateList(this.control.setThinkingLevel(id, level));
+	compact = (id: string, instructions?: string) => this.mutateList(this.control.compact(id, instructions));
 	getStats = (sessionId: string) => this.control.getStats(sessionId);
 	getEventRates = () => this.control.getEventRates();
 	listActiveSessionRuntime = () => this.control.listActiveSessionRuntime();
@@ -329,17 +333,19 @@ export class SessionService {
 		if (entry.sessionKind === "subagent") throw new Error("Cannot rename a subagent session");
 		if (entry.readOnly) throw new Error("Cannot rename a read-only subagent transcript");
 		this.sessionEngine.setSessionName(entry.session, name);
+		this.lifecycle.invalidateListCache();
 	}
 	exportSession = (sessionId: string, format: "html" | "jsonl") =>
 		this.messageService.exportSession(sessionId, format);
 	getSessionMessages = (sessionId: string) => this.messageService.getSessionMessages(sessionId);
 	peekSubagentMessages = (filePath: string) => this.messageService.peekSubagentMessages(filePath);
-	peekSessionMessages = (sessionId: string) => this.messageService.peekSessionMessages(sessionId);
+	peekSessionMessages = (sessionId: string, knownMeta?: SessionMeta) =>
+		this.messageService.peekSessionMessages(sessionId, knownMeta);
 	getTodos = (sessionId: string) => this.messageService.getTodos(sessionId);
-	forkSession = (sessionId: string, ref: { entryId?: string; text?: string }) =>
-		this.messageService.forkSession(sessionId, ref);
-	recallMessage = (sessionId: string, ref: { entryId?: string; text?: string; timestamp?: number }) =>
-		this.messageService.recallMessage(sessionId, ref);
+	forkSession = (id: string, ref: { entryId?: string; text?: string }) =>
+		this.mutateList(this.messageService.forkSession(id, ref));
+	recallMessage = (id: string, ref: { entryId?: string; text?: string; timestamp?: number }) =>
+		this.mutateList(this.messageService.recallMessage(id, ref));
 	listSlashCommands = (sessionId: string) => this.resources.listSlashCommands(sessionId);
 	listSlashCommandsForCwd = (cwd?: string) => this.resources.listSlashCommandsForCwd(cwd);
 	ensureProjectTrust = (cwd: string) => this.resources.ensureProjectTrust(cwd);

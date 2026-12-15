@@ -138,8 +138,10 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			hasSession: (sessionId) => service.registry.has(sessionId),
 			abort: (sessionId) => service.abort(sessionId),
 			onAgentEnd: (sessionId) => {
+				service.lifecycle.invalidateListCache();
 				void service.resources?.flushPendingReload(sessionId);
 			},
+			onSessionInfoChanged: () => service.lifecycle.invalidateListCache(),
 			log,
 		}),
 	);
@@ -148,6 +150,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		registry: service.registry,
 		sessionEngine: service.sessionEngine,
 		listAllSessions: () => service.listAllSessions(),
+		findSessionMeta: (id) => service.findSessionMeta?.(id) ?? service.lifecycle.findSessionMeta(id),
 		openSession: (path) => service.openSession(path),
 		requireSession: (id) => service.requireSession(id),
 		log,

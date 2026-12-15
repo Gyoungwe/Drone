@@ -9,7 +9,7 @@ import type {
 
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
-import type { AgentSession, SessionEngine } from "../session-engine/engine";
+import { type AgentSession, getAgentDir, type SessionEngine } from "../session-engine/engine";
 import type { EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import {
@@ -26,6 +26,7 @@ import {
 	scanInstalledPackages,
 } from "./installed-package-scan";
 import type { SessionPackageVersions } from "./session-package-versions";
+import { SlashCommandCwdCache } from "./session-resource-cache";
 import { createSkillDomainResolver } from "./skill-domain-resolver";
 import { createSkillRepositoryResolver } from "./skill-repository-url";
 
@@ -49,8 +50,13 @@ export class SessionResourceService {
 	private readonly loadedGenerations = new Map<string, number>();
 	private readonly activeReloads = new Map<string, { generation: number; promise: Promise<boolean> }>();
 	private readonly lastReloadErrors = new Map<string, string>();
+	private readonly slashCommandCache = new SlashCommandCwdCache();
 
 	constructor(private readonly host: SessionResourceHost) {}
+
+	invalidateSlashCommandCache(cwd?: string): void {
+		this.slashCommandCache.invalidate(cwd);
+	}
 
 	hasPendingReload(sessionId: string): boolean {
 		return this.pendingReloads.has(sessionId);
@@ -136,19 +142,23 @@ export class SessionResourceService {
 	 */
 	async listSlashCommandsForCwd(cwd?: string): Promise<SlashCommandInfo[]> {
 		const target = cwd || this.host.options.defaultCwd || process.cwd();
-		const { resourceLoader, eventBus } = await this.host.projectLoader.load(target, {
-			askTrust: false,
+		return this.slashCommandCache.getOrLoad(getAgentDir(), target, async () => {
+			const { resourceLoader, eventBus } = await this.host.projectLoader.load(target, {
+				askTrust: false,
+			});
+			try {
+				return slashCommandsForLoader(resourceLoader, this.createSkillMapper(target));
+			} finally {
+				if (eventBus) this.host.activeEventBuses?.delete(eventBus);
+			}
 		});
-		try {
-			return slashCommandsForLoader(resourceLoader, this.createSkillMapper(target));
-		} finally {
-			if (eventBus) this.host.activeEventBuses?.delete(eventBus);
-		}
 	}
 
 	/** 项目信任前置决策（添加项目/切换 draft cwd 时由 renderer 调用） */
 	async ensureProjectTrust(cwd: string): Promise<boolean> {
-		return this.host.projectLoader.ensureTrust(cwd);
+		const trusted = await this.host.projectLoader.ensureTrust(cwd);
+		this.slashCommandCache.invalidate();
+		return trusted;
 	}
 
 	/** 扩展显示名：`<inline:N>` 原样，目录式扩展取最后一段（剥 index.ts 后缀） */
@@ -330,6 +340,7 @@ export class SessionResourceService {
 	 * 同一 (sessionId, configGeneration) 合并去重，忙碌会话记入 pendingReloads。
 	 */
 	async reloadMcpSessions(cwd?: string, configGeneration?: number): Promise<void> {
+		this.slashCommandCache.invalidate(cwd);
 		const explicitGen =
 			typeof configGeneration === "number" && Number.isSafeInteger(configGeneration) && configGeneration > 0;
 		this.configGeneration = explicitGen

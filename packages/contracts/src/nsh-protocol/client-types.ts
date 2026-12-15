@@ -137,6 +137,20 @@ export interface WorkspaceEntry {
 	size?: number;
 }
 
+export interface WorkspaceSearchFileEntry {
+	readonly path: string;
+	readonly name: string;
+	readonly size: number;
+}
+
+export interface NshRpcV041Methods {
+	"workspace.searchFiles": (
+		cwd: string,
+		query: string,
+		limit?: number,
+	) => Promise<WorkspaceSearchFileEntry[]>;
+}
+
 export interface FileDiffPreview {
 	path: string;
 	before: string;

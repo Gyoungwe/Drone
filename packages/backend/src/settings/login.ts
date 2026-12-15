@@ -25,6 +25,8 @@ export interface LoginServiceDeps {
 	getRuntime: () => Promise<ModelRuntime>;
 	/** 登录事件转发（main 侧接到 settings:loginEvent 通道推给 renderer） */
 	send: (payload: LoginEventPayload) => void;
+	/** Optional hook called when a login attempt finishes so provider caches invalidate immediately. */
+	onLoginSettled?: () => void;
 }
 
 /**
@@ -107,6 +109,7 @@ export class LoginService implements LoginServicePort {
 			return { ok: false, cancelled, error: message };
 		} finally {
 			this.settle(login);
+			this.deps.onLoginSettled?.();
 		}
 	}
 

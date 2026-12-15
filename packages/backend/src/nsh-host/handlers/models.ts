@@ -122,6 +122,7 @@ export function modelHandlers(ctx: NshHostContext) {
 			);
 			if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
 			await authorize(backend, p);
+			settings?.invalidateCatalogCache?.();
 			await refreshAuthorizedProvider(settings, provider, p.authKind);
 			const result = (await listProviders()).find((q) => q.provider === provider);
 			if (!result?.connected) throw new Error("Authorization not confirmed");

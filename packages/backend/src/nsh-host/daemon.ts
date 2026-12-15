@@ -30,6 +30,8 @@ export interface NshHostDaemonOptions {
 	readonly helloTimeoutMs?: number;
 	readonly maxFrameBytes?: number;
 	readonly onShutdown?: () => void;
+	/** Optional non-blocking idle prewarm (defaults to true for stdio CLI daemon, false for embedded test streams). */
+	readonly prewarm?: boolean;
 }
 
 export interface NshHostDaemon {
@@ -149,6 +151,7 @@ async function initializeDaemon(
 	emitEvent: (event: DroneEvent) => void,
 	subscribeEvents: (listener: (event: DroneEvent) => void) => () => void,
 	cleanup: Set<() => void>,
+	isClosed: () => boolean,
 ): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void }> {
 	const { createNshRouter } = await import("./router");
 	const defaultCwd = options.defaultCwd ?? process.cwd();
@@ -203,6 +206,19 @@ async function initializeDaemon(
 		telemetry.dispose();
 	});
 	const detach = bridgeBackendEvents(backend, emitEvent, messageIds);
+	const shouldPrewarm = options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin);
+	if (shouldPrewarm && !isClosed()) {
+		const timer = setTimeout(() => {
+			if (isClosed()) return;
+			void Promise.allSettled([
+				Promise.resolve().then(() => backend.settings?.listProviders?.({ forceNetwork: false })),
+				Promise.resolve().then(() => backend.sessions?.listAllSessions?.()),
+				Promise.resolve().then(() => backend.sessions?.listSlashCommandsForCwd?.(defaultCwd)),
+			]);
+		}, 500);
+		timer.unref?.();
+		cleanup.add(() => clearTimeout(timer));
+	}
 	return { routes, backend, detach };
 }
 
@@ -246,22 +262,33 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	});
 	let loading: Promise<NshRouter> | undefined;
 	let shutdownPromise: Promise<void> | undefined;
+	let closed = false;
+	const drainCleanup = () => {
+		for (const callback of [...cleanup]) {
+			cleanup.delete(callback);
+			callback();
+		}
+	};
 	const router = () =>
-		(loading ??= initializeDaemon(options, callHost, emitEvent, subscribeEvents, cleanup).then((init) => {
-			backend = init.backend;
-			detach = init.detach;
-			return init.routes;
-		}));
+		(loading ??= initializeDaemon(options, callHost, emitEvent, subscribeEvents, cleanup, () => closed).then(
+			(init) => {
+				backend = init.backend;
+				detach = init.detach;
+				return init.routes;
+			},
+		));
 	const server = new NshPipeServer({
 		...options,
 		onInvoke: async (method, args) => (await router()).invoke(method, args),
 	});
 	async function close() {
-		for (const callback of cleanup) callback();
+		closed = true;
+		drainCleanup();
 		await server.close();
 		try {
 			await loading;
 		} finally {
+			drainCleanup();
 			detach?.();
 			await backend?.dispose?.();
 			options.onShutdown?.();

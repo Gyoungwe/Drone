@@ -10,6 +10,7 @@ import { TraceRecorder } from "../session/trace";
 import { getAgentDir, type SessionEngine } from "../session-engine/engine";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
 import type { SessionHost } from "./session-host";
+import { type CachedSessionEntry, SessionListCache } from "./session-list-cache";
 import { assertDeletableSessionFile } from "./session-move";
 
 const log = createLogger("backend");
@@ -26,6 +27,8 @@ export interface SessionLifecycleCloseHooks {
 export interface SessionLifecycleServicePort {
 	list(cwd?: string): Promise<SessionMeta[]>;
 	listAll(): Promise<SessionMeta[]>;
+	findSessionMeta?(sessionId: string): Promise<SessionMeta | undefined>;
+	invalidateListCache?(): void;
 	close(sessionId: string, hooks?: SessionLifecycleCloseHooks): Promise<boolean>;
 }
 
@@ -37,12 +40,52 @@ export interface SessionLifecycleServicePort {
  * close operations, while keeping their registry/SDK ordering in one place.
  */
 export class SessionLifecycleService implements SessionLifecycleServicePort {
+	private readonly listCache = new SessionListCache();
+
 	constructor(
 		private readonly registry: SessionRegistry,
 		private readonly engine: SessionEngine,
 		private readonly defaultCwd?: string,
 		private readonly isArchived?: (sessionId: string) => boolean,
 	) {}
+
+	invalidateListCache(): void {
+		this.listCache.invalidate();
+	}
+
+	private async scanDiskSessions(): Promise<CachedSessionEntry[]> {
+		const infos = await this.engine.listAll();
+		return infos
+			.filter((info) => info.cwd)
+			.map((info) => ({
+				sessionId: info.id,
+				sessionFile: info.path,
+				cwd: canonical(info.cwd || ""),
+				name: info.name,
+				isSubagent: isSubagentSessionPath(info.path),
+				messageCount: info.messageCount,
+				createdAt: info.created.getTime(),
+				modifiedAt: info.modified.getTime(),
+			}));
+	}
+
+	private hydrateEntry(entry: CachedSessionEntry, activeIds?: ReadonlySet<string>): SessionMeta {
+		const live = this.registry.get(entry.sessionId);
+		const active = activeIds ? activeIds.has(entry.sessionId) : Boolean(live);
+		return {
+			sessionId: entry.sessionId,
+			sessionFile: entry.sessionFile,
+			cwd: entry.cwd,
+			name: entry.name,
+			active,
+			readOnly: live?.readOnly || entry.isSubagent || undefined,
+			sessionKind: entry.isSubagent ? "subagent" : "main",
+			messageCount: entry.messageCount,
+			createdAt: entry.createdAt,
+			modifiedAt: entry.modifiedAt,
+			...(this.isArchived?.(entry.sessionId) ? { archived: true } : {}),
+		};
+	}
 
 	async list(cwd?: string): Promise<SessionMeta[]> {
 		const target = cwd || this.defaultCwd || process.cwd();
@@ -65,23 +108,15 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 	}
 
 	async listAll(): Promise<SessionMeta[]> {
-		const infos = await this.engine.listAll();
+		const entries = await this.listCache.getAll(getAgentDir(), () => this.scanDiskSessions());
 		const activeIds = new Set(this.registry.list().map((entry) => entry.session.sessionId));
-		return infos
-			.filter((info) => info.cwd)
-			.map((info) => ({
-				sessionId: info.id,
-				sessionFile: info.path,
-				cwd: canonical(info.cwd || ""),
-				name: info.name,
-				active: activeIds.has(info.id),
-				readOnly: this.registry.get(info.id)?.readOnly || isSubagentSessionPath(info.path) || undefined,
-				sessionKind: isSubagentSessionPath(info.path) ? "subagent" : "main",
-				messageCount: info.messageCount,
-				createdAt: info.created.getTime(),
-				modifiedAt: info.modified.getTime(),
-				...(this.isArchived?.(info.id) ? { archived: true } : {}),
-			}));
+		return entries.map((entry) => this.hydrateEntry(entry, activeIds));
+	}
+
+	async findSessionMeta(sessionId: string): Promise<SessionMeta | undefined> {
+		if (!sessionId) return undefined;
+		const entry = await this.listCache.find(getAgentDir(), sessionId, () => this.scanDiskSessions());
+		return entry ? this.hydrateEntry(entry) : undefined;
 	}
 
 	async close(sessionId: string, hooks: SessionLifecycleCloseHooks = {}): Promise<boolean> {
@@ -91,6 +126,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 		await this.engine.dispose(entry.session);
 		await hooks.afterEngineDispose?.(sessionId);
 		this.registry.delete(sessionId);
+		this.invalidateListCache();
 		await hooks.afterDispose?.(sessionId);
 		return true;
 	}
@@ -150,6 +186,7 @@ export async function deleteSessionOnHost(
 		unlink(join(sidecar, `${base}.inbox.json`)).catch(() => undefined),
 		unlink(join(sidecar, `${base}.intents.jsonl`)).catch(() => undefined),
 	]);
+	host.lifecycle.invalidateListCache();
 	log.info("session deleted", sessionId);
 }
 

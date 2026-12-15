@@ -38,6 +38,7 @@ export interface SessionMessageHost {
 		exportJsonl(session: AgentSession): Promise<string>;
 	};
 	listAllSessions: () => Promise<SessionMeta[]>;
+	findSessionMeta?: (sessionId: string) => Promise<SessionMeta | undefined>;
 	openSession: (path: string) => Promise<SessionMeta>;
 	requireSession: (id: string) => {
 		session: AgentSession;
@@ -76,9 +77,13 @@ export class SessionMessageService {
 		return this.projectPersistedMessages(await readFile(filePath, "utf8"));
 	}
 
-	async peekSessionMessages(sessionId: string): Promise<SessionMessage[] | null> {
+	async peekSessionMessages(sessionId: string, knownMeta?: SessionMeta): Promise<SessionMessage[] | null> {
 		if (this.host.registry.get(sessionId)) return this.getSessionMessages(sessionId);
-		const meta = (await this.host.listAllSessions()).find((item) => item.sessionId === sessionId);
+		const meta =
+			knownMeta ??
+			(this.host.findSessionMeta
+				? await this.host.findSessionMeta(sessionId)
+				: (await this.host.listAllSessions()).find((item) => item.sessionId === sessionId));
 		if (!meta?.sessionFile) return null;
 		try {
 			return this.projectPersistedMessages(await readFile(meta.sessionFile, "utf8"));

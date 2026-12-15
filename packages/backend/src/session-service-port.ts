@@ -8,6 +8,7 @@ import type {
 	ProjectTrustState,
 	SessionEvent,
 	SessionMessage,
+	SessionMeta,
 	SessionsApi,
 	TrustAnswer,
 	TrustRequest,
@@ -51,7 +52,10 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	setContextManagerMode(mode: ContextManagerMode): void;
 	getChannelWatchConfig(): { enabled: boolean };
 	setChannelWatchEnabled(enabled: boolean): void;
-	peekSessionMessages(sessionId: string): Promise<SessionMessage[] | null>;
+	peekSessionMessages(sessionId: string, knownMeta?: SessionMeta): Promise<SessionMessage[] | null>;
+	findSessionMeta?(sessionId: string): Promise<SessionMeta | undefined>;
+	invalidateListCache?(): void;
+	invalidateSlashCommandCache?(cwd?: string): void;
 	listActiveSessionRuntime(): Array<{ sessionId: string; streaming: boolean; compacting: boolean }>;
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */

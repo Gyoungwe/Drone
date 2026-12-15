@@ -24,6 +24,7 @@ export interface SessionEventServiceDeps {
 	hasSession: (sessionId: string) => boolean;
 	abort: (sessionId: string) => Promise<void>;
 	onAgentEnd?: (sessionId: string) => void;
+	onSessionInfoChanged?: (sessionId: string) => void;
 	log: {
 		info: (message: string, ...args: unknown[]) => void;
 		error: (message: string, ...args: unknown[]) => void;
@@ -51,8 +52,10 @@ export class SessionEventService {
 				errorMessage: sanitizeProviderError(event.errorMessage || ""),
 			};
 		this.deps.eventRates.tick(sessionId);
-		if (event.type === "session_info_changed")
+		if (event.type === "session_info_changed") {
+			this.deps.onSessionInfoChanged?.(sessionId);
 			this.deps.log.info("session renamed", sessionId, { name: event.name });
+		}
 		if (event.type === "message_update") event = slimMessageUpdate(event);
 		if (event.type === "tool_execution_start" && !event.hostActivity) {
 			const activity = (this.deps.sessionTools.get(sessionId) ?? globalToolManifest).activity(

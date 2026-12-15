@@ -9,7 +9,9 @@ import type { SessionHost } from "./session-host";
 type TrustHost = Pick<
 	SessionHost,
 	"options" | "projectTrust" | "trustHandlers" | "registry" | "sessionEngine"
->;
+> & {
+	readonly resources?: Pick<SessionHost["resources"], "invalidateSlashCommandCache">;
+};
 type AllowedHost = Pick<SessionHost, "registry" | "approvals">;
 
 const log = createLogger("project-trust");
@@ -39,7 +41,10 @@ export async function reviewProjectTrustState(host: TrustHost, cwd: string): Pro
 	if (host.trustHandlers.size === 0) throw new Error("No trust dialog is available");
 	const chosen = await host.projectTrust.review(cwd);
 	const state = host.projectTrust.read(cwd);
-	if (chosen !== undefined) await reloadProjectSessions(host, cwd);
+	if (chosen !== undefined) {
+		host.resources?.invalidateSlashCommandCache();
+		await reloadProjectSessions(host, cwd);
+	}
 	return state;
 }
 

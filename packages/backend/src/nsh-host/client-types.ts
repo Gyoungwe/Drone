@@ -29,4 +29,5 @@ export type {
 	SlashCommandInfo,
 	SubagentHandoffSnapshot,
 	WorkspaceEntry,
+	WorkspaceSearchFileEntry,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
