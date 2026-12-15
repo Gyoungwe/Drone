@@ -209,6 +209,8 @@ export class SettingsService implements SettingsServicePort {
 		);
 	}
 
+	private buildCustomEntry = (input: CustomProviderInput, existing?: JsonObject): JsonObject =>
+		buildCustomProviderEntry(input, existing);
 	private async saveOptionalApiKey(providerId: string, rawKey?: string): Promise<void> {
 		const trimmed = rawKey?.trim();
 		if (!trimmed) return;
@@ -228,18 +230,16 @@ export class SettingsService implements SettingsServicePort {
 		);
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
-			providers[id] = buildCustomProviderEntry(input, providers[id] as JsonObject | undefined);
+			providers[id] = this.buildCustomEntry(input, providers[id] as JsonObject | undefined);
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
 		await this.refreshLocalModels();
 	}
-
 	/** 更新已存在的自定义 provider（ID 不可改；apiKey 留空保持不变） */
 	async updateCustomProvider(input: CustomProviderUpdateInput): Promise<void> {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
-
 		this.assertModelsMeaningful(
 			id,
 			input.models.filter((m) => m.id.trim()),
@@ -252,7 +252,7 @@ export class SettingsService implements SettingsServicePort {
 			const existing = providers[id] as JsonObject;
 			const preserved = { ...existing };
 			for (const field of MANAGED_PROVIDER_FIELDS) delete preserved[field];
-			providers[id] = { ...preserved, ...buildCustomProviderEntry(input, existing) };
+			providers[id] = { ...preserved, ...this.buildCustomEntry(input, existing) };
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
