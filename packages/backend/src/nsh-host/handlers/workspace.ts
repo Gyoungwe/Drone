@@ -14,6 +14,7 @@ import {
 	type RpcHandler,
 	type WorkspaceEntry,
 } from "../types";
+import { searchWorkspaceFiles } from "./workspace-search";
 
 export async function writeChecked(path: string, content: string, roots: Iterable<string>) {
 	if ((await assertPathWithinRoots(path, roots)) !== path)
@@ -231,7 +232,7 @@ async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string
 	return allowed;
 }
 
-async function readOnlyWorkspacePath(ctx: NshHostContext, rawPath: string): Promise<string> {
+export async function readOnlyWorkspacePath(ctx: NshHostContext, rawPath: string): Promise<string> {
 	try {
 		return await workspacePath(ctx, rawPath);
 	} catch (error) {
@@ -292,6 +293,9 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 				a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1,
 			);
 		},
+
+		"workspace.searchFiles": async (rawCwd, rawQuery, rawLimit) =>
+			searchWorkspaceFiles(ctx, rawCwd, rawQuery, rawLimit),
 
 		"workspace.readFile": async (rawPath) => {
 			const safePath = await readOnlyWorkspacePath(ctx, String(rawPath ?? ""));

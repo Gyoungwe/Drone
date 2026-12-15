@@ -163,6 +163,7 @@ jobs:
 
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \
+            --min-shell-version 0.41.0 \
             --channel rolling \
             --seq "$NEXT_SEQ" \
             --commit-sha "$COMMIT_SHA" \
