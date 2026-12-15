@@ -166,3 +166,17 @@ export interface SkillRepoUpdateResult {
 	readonly failed: ReadonlyArray<{ readonly name: string; readonly error: string }>;
 	readonly commit?: string;
 }
+
+export interface SkillTranslateInput {
+	readonly batchSize?: number;
+	readonly skillIds?: readonly string[];
+}
+
+export interface SkillTranslateResult {
+	readonly translatedCount: number;
+	readonly remainingCount: number;
+	readonly totalPendingBefore: number;
+	readonly modelRef: string | null;
+	readonly error?: string;
+	readonly updatedSkills: readonly SkillCatalogEntry[];
+}

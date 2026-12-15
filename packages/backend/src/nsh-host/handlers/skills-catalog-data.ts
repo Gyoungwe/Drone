@@ -224,7 +224,7 @@ export function buildInstalledSkillEntry(
 		name: meta.name || slug,
 		version: bundle.commitSha ?? "",
 		summarySource: "original",
-		summaryZh: meta.description ? `原文 · ${meta.description}` : slug,
+		summaryZh: meta.description || slug,
 		summaryEn: meta.description || slug,
 		detailMarkdown: skillText || meta.description,
 		updatable: false,

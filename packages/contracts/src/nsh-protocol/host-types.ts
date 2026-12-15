@@ -12,6 +12,8 @@ import type {
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
 	SkillRepoUpdateResult,
+	SkillTranslateInput,
+	SkillTranslateResult,
 } from "./types-skills.ts";
 import type { UpdateProgressEvent } from "./types-updates.ts";
 
@@ -378,6 +380,7 @@ export interface NshRpcV0403Methods {
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;
 	"settings.checkSkillRepoUpdates": () => Promise<SkillRepoUpdateCheckResult>;
 	"settings.updateSkillRepo": (input: SkillRepoUpdateInput | string) => Promise<SkillRepoUpdateResult>;
+	"settings.translateSkills": (input?: SkillTranslateInput) => Promise<SkillTranslateResult>;
 	"settings.listMcpServers": () => Promise<IntegrationToggleEntry[]>;
 	"settings.refreshMcpServer": (input: { name: string } | string) => Promise<McpServerRefreshResult>;
 	"settings.checkLocalLayaUpdate": () => Promise<LocalLayaUpdateCheckResult>;

@@ -8,6 +8,7 @@ import {
 	assertAllowedUpdateUrl,
 	checkForNshUpdate,
 	compareSemver,
+	DEFAULT_LATEST_RELEASE_URL,
 	fetchAllowlistedText,
 	parseSha256Sums,
 	verifyArtifactSha256,
@@ -132,30 +133,21 @@ it("rejects malformed, duplicate, or path-traversal SHA256SUMS entries and inval
 	expect(compareSemver("1.0.0-9007199254740993", "1.0.0-9007199254740992")).toBe(1);
 });
 
-it("queries latest release and requires SHA256SUMS entry for update", async () => {
+it("queries latest release via rate-limit-free web redirect by default with zero api.github.com calls", async () => {
 	const dmgHash = "c".repeat(64);
+	const requestedUrls: string[] = [];
 	const mockFetch = async (url: string) => {
-		if (url.includes("/releases/latest")) {
-			return new Response(
-				JSON.stringify({
-					tag_name: "v0.40.0",
-					html_url: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.0",
-					assets: [
-						{
-							name: "drone-mac-arm64.dmg",
-							browser_download_url:
-								"https://github.com/Gyoungwe/Drone/releases/download/v0.40.0/drone-mac-arm64.dmg",
-						},
-						{
-							name: "SHA256SUMS",
-							browser_download_url: "https://github.com/Gyoungwe/Drone/releases/download/v0.40.0/SHA256SUMS",
-						},
-					],
-				}),
-				{ status: 200 },
-			);
+		requestedUrls.push(url);
+		if (url === "https://github.com/Gyoungwe/Drone/releases/latest") {
+			return new Response(null, {
+				status: 302,
+				headers: { location: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.0" },
+			});
 		}
-		return new Response(`${dmgHash}  drone-mac-arm64.dmg\n`, { status: 200 });
+		if (url === "https://github.com/Gyoungwe/Drone/releases/download/v0.40.0/SHA256SUMS") {
+			return new Response(`${dmgHash}  drone-mac-arm64.dmg\n`, { status: 200 });
+		}
+		return new Response("not found", { status: 404 });
 	};
 
 	const info = await checkForNshUpdate({
@@ -173,6 +165,7 @@ it("queries latest release and requires SHA256SUMS entry for update", async () =
 		assetDownloadUrl: "https://github.com/Gyoungwe/Drone/releases/download/v0.40.0/drone-mac-arm64.dmg",
 		expectedSha256: dmgHash,
 	});
+	expect(requestedUrls.some((u) => u.includes("api.github.com"))).toBe(false);
 
 	const upToDate = await checkForNshUpdate({
 		currentVersion: "0.40.0",
@@ -182,6 +175,123 @@ it("queries latest release and requires SHA256SUMS entry for update", async () =
 	});
 	expect(upToDate.updateAvailable).toBe(false);
 	expect(upToDate.expectedSha256).toBeNull();
+});
+
+it("falls back to web redirect on explicit API 403/429 and scopes Bearer token to hop-0 api.github.com only", async () => {
+	const dmgHash = "d".repeat(64);
+	for (const rateLimitStatus of [403, 429]) {
+		const info = await checkForNshUpdate({
+			currentVersion: "0.40.2",
+			platform: "darwin",
+			arch: "arm64",
+			releaseUrl: DEFAULT_LATEST_RELEASE_URL,
+			fetchImpl: async (url) => {
+				if (url === DEFAULT_LATEST_RELEASE_URL) {
+					return new Response("rate limit exceeded", { status: rateLimitStatus });
+				}
+				if (url === "https://github.com/Gyoungwe/Drone/releases/latest") {
+					return new Response(null, {
+						status: 302,
+						headers: { location: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4" },
+					});
+				}
+				return new Response(`${dmgHash}  drone-mac-arm64.dmg\n`, { status: 200 });
+			},
+		});
+		expect(info.latestVersion).toBe("0.40.4");
+		expect(info.expectedSha256).toBe(dmgHash);
+	}
+
+	const seenHeaders: Array<{ url: string; auth: string | undefined }> = [];
+	const body = await fetchAllowlistedText(DEFAULT_LATEST_RELEASE_URL, {
+		env: { GITHUB_TOKEN: "ghp_secret_test_token" },
+		fetchImpl: async (url, init) => {
+			const headers = (init?.headers ?? {}) as Record<string, string>;
+			seenHeaders.push({ url, auth: headers.Authorization });
+			if (url === DEFAULT_LATEST_RELEASE_URL) {
+				return new Response(null, {
+					status: 302,
+					headers: { location: "https://objects.githubusercontent.com/redirected-asset" },
+				});
+			}
+			return new Response("ok", { status: 200 });
+		},
+	});
+	expect(body).toBe("ok");
+	expect(seenHeaders).toEqual([
+		{ url: DEFAULT_LATEST_RELEASE_URL, auth: "Bearer ghp_secret_test_token" },
+		{ url: "https://objects.githubusercontent.com/redirected-asset", auth: undefined },
+	]);
+
+	let githubAuth: string | undefined;
+	await fetchAllowlistedText("https://github.com/Gyoungwe/Drone/releases/download/v0.40.4/SHA256SUMS", {
+		env: { GH_TOKEN: "ghp_should_never_send" },
+		fetchImpl: async (_url, init) => {
+			githubAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization;
+			return new Response("ok", { status: 200 });
+		},
+	});
+	expect(githubAuth).toBeUndefined();
+
+	let fallbackAuth: string | undefined;
+	await fetchAllowlistedText(DEFAULT_LATEST_RELEASE_URL, {
+		env: { GITHUB_TOKEN: "   ", GH_TOKEN: "ghp_fallback_token" },
+		fetchImpl: async (_url, init) => {
+			fallbackAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization;
+			return new Response("{}", { status: 200 });
+		},
+	});
+	expect(fallbackAuth).toBe("Bearer ghp_fallback_token");
+
+	let injectedAuth: string | undefined;
+	await fetchAllowlistedText(DEFAULT_LATEST_RELEASE_URL, {
+		env: { GITHUB_TOKEN: "ghp_bad\r\nX-Evil: 1" },
+		fetchImpl: async (_url, init) => {
+			injectedAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization;
+			return new Response("{}", { status: 200 });
+		},
+	});
+	expect(injectedAuth).toBeUndefined();
+});
+
+it("canonicalizes web redirect releaseUrl (strips query/hash) and enforces exact 5-redirect cap", async () => {
+	const info = await checkForNshUpdate({
+		currentVersion: "0.40.3",
+		platform: "darwin",
+		arch: "arm64",
+		fetchImpl: async (url) => {
+			if (url === "https://github.com/Gyoungwe/Drone/releases/latest") {
+				return new Response(null, {
+					status: 302,
+					headers: { location: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4?ref=evil#frag" },
+				});
+			}
+			return new Response(`${"e".repeat(64)}  drone-mac-arm64.dmg\n`, { status: 200 });
+		},
+	});
+	expect(info.releaseUrl).toBe("https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4");
+
+	let hops = 0;
+	await expect(
+		checkForNshUpdate({
+			currentVersion: "0.40.3",
+			platform: "darwin",
+			arch: "arm64",
+			fetchImpl: async () => {
+				hops += 1;
+				return new Response(null, {
+					status: 302,
+					headers: {
+						location:
+							hops <= 5
+								? `https://github.com/Gyoungwe/Drone/releases/hop-${hops}`
+								: "https://github.com/Gyoungwe/Drone/releases/tag/v0.40.4",
+					},
+				});
+			},
+		}),
+	).rejects.toMatchObject({ code: "UPDATE_REDIRECT_LIMIT" });
+	expect(hops).toBe(6);
 });
 
 it("blocks HTTP downgrade redirects, cancels leaked bodies, enforces timeout, and rejects FIFO/NUL", async () => {

@@ -267,6 +267,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		dispatch,
 		(cwd) => sessions.projectTrust.store.get(cwd) ?? options.projectTrust === false,
 	);
+	const resolveUnifiedSummaryModel = async () =>
+		(await sessions.models.getSummaryModel())?.trim() ||
+		(await sessions.models.getTranslationModel())?.trim() ||
+		undefined;
 	return {
 		extensionCredentials: sessions.harness.credentials,
 		knowledgeRead: sessions.harness.knowledge,
@@ -281,7 +285,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		resourceBriefs: createHostResourceBriefs({
 			bundled: () => sessions.harness.bundled(),
 			getModelRuntime: () => sessions.getModelRuntime(),
-			getSummaryModel: () => sessions.models.getSummaryModel(),
+			getSummaryModel: resolveUnifiedSummaryModel,
 		}),
 		login: sessions.login,
 		mcp: sessions.mcp,
@@ -302,10 +306,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		decisionFeedback: sessions.harness,
 		memory: createMemoryServicePort(sessions.harness.piCore),
 		computeAdapter,
-		completeSummary: summaryCompleter(
-			() => sessions.getModelRuntime(),
-			() => sessions.models.getSummaryModel(),
-		),
+		completeSummary: summaryCompleter(() => sessions.getModelRuntime(), resolveUnifiedSummaryModel),
 		translateLiteratureSelection: createLiteratureTranslator({
 			getRuntime: () => sessions.getModelRuntime(),
 			getTranslationModelRef: () => sessions.models.getTranslationModel(),
