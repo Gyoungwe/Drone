@@ -91,13 +91,40 @@ it("uses Windows PowerShell STA + stdin JSON pipe on win32 and osascript on darw
 	expect(winCmd.windowsHide).toBe(true);
 	const psScript = winCmd.args.at(-1) ?? "";
 	expect(psScript).not.toContain("$input");
+	expect(psScript).not.toContain("[Console]::InputEncoding");
+	expect(psScript).not.toContain("[Console]::OutputEncoding");
+	expect(psScript).toContain("OpenStandardInput()");
+	expect(psScript).toContain("OpenStandardOutput()");
+	expect(psScript).toContain("UTF8Encoding]::new($false)");
 	expect(psScript).toContain("$payload");
+	expect(psScript).toContain("EnableVisualStyles");
+	expect(psScript).toContain("ShowInTaskbar=$true");
+	expect(psScript).toContain("UseMnemonic=$false");
+	expect(psScript).toContain("if (-not ('DroneNativeAuthWin32' -as [type]))");
+	expect(psScript).toContain("DroneNativeAuthWin32");
+	expect(psScript).toContain("ShowWindow($form.Handle,9)");
+	expect(psScript).toContain("ShowWindow($form.Handle,5)");
+	expect(psScript).toContain("SetForegroundWindow($form.Handle)");
+	expect(psScript).toContain("Add_Shown");
+	expect(psScript).toContain("$ctrl.Focus()");
+	expect(psScript).toContain("if ($payload.notice) { exit 0 }");
+	expect(psScript.indexOf("if ($payload.notice) { exit 0 }")).toBeLessThan(
+		psScript.indexOf("if ($dialogResult -ne [System.Windows.Forms.DialogResult]::OK)"),
+	);
+	expect(psScript).not.toContain("MessageBox::Show");
 
 	const macCmd = buildNativePromptCommand("darwin");
 	expect(macCmd.file).toBe("/usr/bin/osascript");
+	expect(macCmd.windowsHide).toBeUndefined();
+});
 
+it("sends dynamic URL and UTF-8 message only over stdin pipe and rejects unsafe URLs before spawn", async () => {
 	let stdinCaptured = "";
-	const fakeExec = vi.fn((_file, _args, _opts, cb) => {
+	let capturedArgs: string[] = [];
+	let capturedOpts: Record<string, unknown> = {};
+	const fakeExec = vi.fn((_file, args, opts, cb) => {
+		capturedArgs = [...(args as string[])];
+		capturedOpts = { ...(opts as Record<string, unknown>) };
 		const stdin = new PassThrough();
 		stdin.on("data", (chunk: Buffer) => {
 			stdinCaptured += chunk.toString("utf8");
@@ -108,10 +135,12 @@ it("uses Windows PowerShell STA + stdin JSON pipe on win32 and osascript on darw
 		return { stdin } as unknown as ChildProcess;
 	});
 
+	const testUrl = "https://accounts.google.com/o/oauth2/auth?response_type=code&scope=openid";
+	const testMsg = "Google Antigravity · 请粘贴回调链接（含 & 参数）";
 	const result = await nativePrompt(
 		{
-			url: "https://accounts.google.com/o/oauth2/auth?response_type=code",
-			message: "Paste code",
+			url: testUrl,
+			message: testMsg,
 			visible: true,
 		},
 		undefined,
@@ -119,11 +148,26 @@ it("uses Windows PowerShell STA + stdin JSON pipe on win32 and osascript on darw
 		fakeExec as unknown as typeof import("node:child_process").execFile,
 	);
 	expect(result).toBe("4/0A-win-code");
+	expect(capturedOpts.windowsHide).toBe(true);
+	expect(capturedArgs.join(" ")).not.toContain(testUrl);
+	expect(capturedArgs.join(" ")).not.toContain(testMsg);
 	expect(JSON.parse(stdinCaptured)).toEqual({
-		url: "https://accounts.google.com/o/oauth2/auth?response_type=code",
-		message: "Paste code",
+		url: testUrl,
+		message: testMsg,
 		visible: true,
 	});
+
+	// Unsafe URL must fail before spawning any child process
+	fakeExec.mockClear();
+	await expect(
+		nativePrompt(
+			{ url: "javascript:alert(1)", message: "bad" },
+			undefined,
+			"win32",
+			fakeExec as unknown as typeof import("node:child_process").execFile,
+		),
+	).rejects.toThrow("Invalid authorization URL");
+	expect(fakeExec).not.toHaveBeenCalled();
 });
 
 it("validates authorization URLs and rejects unsafe schemes or control characters", () => {
