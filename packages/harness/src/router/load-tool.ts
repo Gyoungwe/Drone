@@ -39,45 +39,36 @@ function executeCapabilityLoad(
 	];
 	if (domains.length) assertDomainIds(domains);
 	if (action === "reset") {
-		const record = unloadCapabilities(pi, { action: "reset" });
+		const details = unloadCapabilities(pi, { action: "reset" });
 		return {
 			content: [{ type: "text" as const, text: "Cleared all unlocked skills from the active catalog." }],
-			details: record,
+			details,
 		};
 	}
 	if (action === "unload") {
 		const skills = params.skills?.filter((s) => s.trim().length > 0) ?? [];
-		const record = unloadCapabilities(pi, { action: "unload", domains, skills });
+		const details = unloadCapabilities(pi, { action: "unload", domains, skills });
 		const what = skills.length
 			? `skills: ${skills.join(", ")}`
 			: domains.length
 				? `domains: ${domains.join(", ")}`
 				: "none";
-		return { content: [{ type: "text" as const, text: `Unloaded ${what}.` }], details: record };
+		return { content: [{ type: "text" as const, text: `Unloaded ${what}.` }], details };
 	}
 	const query = (params.query ?? params.task ?? "").trim();
-	if (!domains.length && !query) {
-		throw new Error("capability_load requires at least one domain or a query");
-	}
+	if (!domains.length && !query) throw new Error("capability_load requires at least one domain or a query");
 	const record = expandDomains(pi, state.entries, domains, "capability_load", {
 		query,
 		maxSkills: params.maxSkills,
 	});
 	const selectedSet = new Set(record.skills ?? []);
-	const selectedEntries = state.entries.filter(
-		(entry) => entry.kind === "skill" && selectedSet.has(entry.name),
-	);
 	const domainIds = new Set(record.domains);
-	const domainToolNames = new Set(
-		state.entries
-			.filter((entry) => domainIds.has(entry.domain) && entry.kind !== "skill")
-			.flatMap((entry) => entry.tools),
+	const text = renderUnlockedSelection(
+		state.entries.filter((e) => e.kind === "skill" && selectedSet.has(e.name)),
+		domainsOf(record.domains),
+		state.entries.filter((e) => e.kind !== "skill" && domainIds.has(e.domain)),
+		provider,
 	);
-	const deferredTools = pi
-		.getAllTools()
-		.filter((tool) => tool.exposure === "deferred" && domainToolNames.has(tool.name))
-		.map((tool) => ({ name: tool.name, description: tool.description }));
-	const text = renderUnlockedSelection(selectedEntries, domainsOf(record.domains), deferredTools, provider);
 	return { content: [{ type: "text" as const, text }], details: record };
 }
 

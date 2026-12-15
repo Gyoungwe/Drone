@@ -88,7 +88,7 @@ it("routes extension paths through the installed host proxy seam", async () => {
 	}
 });
 
-it("keeps the 1.9.0 package-manager script guard in the patched install", async () => {
+it("keeps the 1.10.0 package-manager script guard in the patched install", async () => {
 	const packageManager = await readFile(
 		new URL(
 			"../../../../node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js",

@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
+import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
 
 export interface TurnMeta {
 	mode?: string;
@@ -62,14 +63,14 @@ export function turnContextNote(input: {
 export function registerTurnContext(pi: ExtensionAPI, options: TurnContextOptions = {}): void {
 	pi.on("before_agent_start", (_event, ctx) => {
 		try {
-			const usage = ctx.getContextUsage();
+			const snapshot = sampleContextBudget(ctx);
 			const meta: TurnMeta = {
 				mode: options.getMode?.(),
 				provider: ctx.model?.provider,
 				model: ctx.model?.id,
 				effort: pi.getThinkingLevel?.(),
-				contextTokens: usage?.tokens ?? null,
-				contextWindow: usage?.contextWindow ?? ctx.model?.contextWindow ?? null,
+				contextTokens: snapshot.usageTokens,
+				contextWindow: snapshot.rawContextWindow || null,
 			};
 			pi.appendEntry(TURN_META_ENTRY, meta);
 		} catch {
@@ -80,10 +81,19 @@ export function registerTurnContext(pi: ExtensionAPI, options: TurnContextOption
 
 	pi.on("context", (event, ctx) => {
 		try {
-			const usage = ctx.getContextUsage();
+			const coordinator = getBudgetCoordinator(pi);
+			const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+			const evapSession = coordinator.getEvapSession(sessionId);
+			const savings =
+				evapSession?.mode === "evaporation" ? coordinator.peekEvapSavings(sessionId) : undefined;
+			const snapshot = sampleContextBudget(ctx, {
+				mode: evapSession?.mode ?? "off",
+				evapBudgetTokens: evapSession?.config.budgetTokens,
+				recentEvapSavedTokens: savings?.savedEstTokens,
+			});
 			const content = turnContextNote({
-				usedTokens: usage?.tokens ?? null,
-				contextWindow: usage?.contextWindow ?? ctx.model?.contextWindow ?? null,
+				usedTokens: snapshot.effectiveUsageTokens,
+				contextWindow: snapshot.effectiveWindowTokens || null,
 				now: options.now?.() ?? new Date(),
 				timeZone: options.timeZone?.(),
 			});

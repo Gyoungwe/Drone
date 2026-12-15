@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -8,54 +7,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { PUBLIC_KEYS, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
 import { readHotSlotsState, rollbackHotSlot } from "../nsh-updater-slots";
 import type { DroneEvent, NshHostContext, UpdateCheckResult, UpdateStatusSnapshot } from "../types";
 import { createUpdateHandlers } from "./updates";
-
-const TAR_BLOCK = 512;
-
-function makeSingleFileTarGz(relPath: string, content: string): Buffer {
-	const data = Buffer.from(content, "utf8");
-	const header = Buffer.alloc(TAR_BLOCK, 0);
-	header.write(relPath, 0, 100, "utf8");
-	const octalSize = data.length.toString(8).padStart(11, "0");
-	header.write(`0000644\x000000000\x000000000\x00${octalSize}\x0000000000000\x00`, 100, 48, "ascii");
-	header.fill(0x20, 148, 156);
-	header.write("0", 156, 1, "ascii");
-	header.write("ustar\x0000", 257, 8, "ascii");
-	let sum = 0;
-	for (let i = 0; i < TAR_BLOCK; i += 1) sum += header[i] ?? 0;
-	header.write(`${sum.toString(8).padStart(6, "0")}\x00 `, 148, 8, "ascii");
-	const padLen = data.length % TAR_BLOCK === 0 ? 0 : TAR_BLOCK - (data.length % TAR_BLOCK);
-	return gzipSync(Buffer.concat([header, data, Buffer.alloc(padLen, 0), Buffer.alloc(TAR_BLOCK * 2, 0)]));
-}
-
-function signHotManifest(version: string, seq: number, tarball: Buffer, privateKeyPem: string) {
-	const filename = `drone-nsh-core-${version}.tgz`;
-	const sha256 = createHash("sha256").update(tarball).digest("hex");
-	const manifest = {
-		schemaVersion: 1,
-		version,
-		seq,
-		keyId: "v1",
-		publishedAt: "2026-12-15T00:00:00.000Z",
-		minShellVersion: "0.40.0",
-		bundle: { filename, sha256, bytes: tarball.byteLength },
-		notes: `Release ${version}`,
-	};
-	const rawManifest = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-	const sigBase64 = sign(null, rawManifest, privateKeyPem).toString("base64");
-	return { filename, rawManifest, sigBase64 };
-}
+import { makeSingleFileTarGz, makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 it("locks production PUBLIC_KEYS on non-loopback URLs and allows test PEM only on loopback", () => {
-	const { publicKey } = generateKeyPairSync("ed25519");
-	const testPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+	const { publicPem: testPem } = makeTestKeyPair();
 	const env = { DRONE_UPDATE_PUBLIC_KEY_PEM: testPem };
-
 	expect(resolveHotUpdatePublicKeys(undefined, env)).toBe(PUBLIC_KEYS);
 	expect(resolveHotUpdatePublicKeys("https://github.com/Gyoungwe/Drone", env)).toBe(PUBLIC_KEYS);
 	expect(resolveHotUpdatePublicKeys("http://evil.example.com:8080", env)).toBe(PUBLIC_KEYS);
@@ -63,15 +24,16 @@ it("locks production PUBLIC_KEYS on non-loopback URLs and allows test PEM only o
 	expect(resolveHotUpdatePublicKeys("http://localhost:43199", env).v1).toBe(testPem.trim());
 });
 
-async function setupLoopbackFixture(onTestFinished: (fn: () => Promise<void>) => void) {
+async function setupLoopbackFixture(
+	onTestFinished: (fn: () => Promise<void>) => void,
+	onRequest?: (url: string) => Promise<void> | void,
+) {
 	const workDir = await mkdtemp(join(tmpdir(), "drone-updates-e2e-"));
 	onTestFinished(() => rm(workDir, { recursive: true, force: true }));
 	const agentDir = join(workDir, "agent");
 	const slotsDir = join(workDir, "hot-slots");
 	await mkdir(agentDir, { recursive: true });
-	const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-	const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-	const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+	const { privatePem, publicPem } = makeTestKeyPair();
 	const tgz1 = makeSingleFileTarGz("host/index.mjs", 'export const v = "0.40.2";\n');
 	const pkg1 = signHotManifest("0.40.2", 40_002, tgz1, privatePem);
 	const files = new Map<string, Buffer>([
@@ -80,9 +42,12 @@ async function setupLoopbackFixture(onTestFinished: (fn: () => Promise<void>) =>
 		[`/${pkg1.filename}`, tgz1],
 	]);
 	const server = createServer((req, res) => {
-		const payload = files.get(req.url ?? "");
-		res.writeHead(payload ? 200 : 404);
-		res.end(payload ?? "not found");
+		const url = req.url ?? "";
+		void Promise.resolve(onRequest?.(url)).then(() => {
+			const payload = files.get(url);
+			res.writeHead(payload ? 200 : 404);
+			res.end(payload ?? "not found");
+		});
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -161,6 +126,51 @@ it("completes Ed25519 check -> applyHotUpdate -> slot switch -> status refresh -
 	expect(rollbackHotSlot(slotsDir)).toMatchObject({ activeVersion: "0.40.2", activeSlot: after.activeSlot });
 });
 
+it("preserves applied slot and highWaterSeq when a slow updates.check completes after applyHotUpdate", async ({
+	onTestFinished,
+}) => {
+	let blockFirst = true;
+	let onManifestBlocked!: () => void;
+	let releaseSlowCheck!: () => void;
+	const manifestEntered = new Promise<void>((r) => {
+		onManifestBlocked = r;
+	});
+	const slowCheckGate = new Promise<void>((r) => {
+		releaseSlowCheck = r;
+	});
+	const { call, slotsDir } = await setupLoopbackFixture(onTestFinished, async (url) => {
+		if (url === "/nsh-core-manifest.json" && blockFirst) {
+			blockFirst = false;
+			onManifestBlocked();
+			await slowCheckGate;
+		}
+	});
+	const slowCheckPromise = call("updates.check") as Promise<UpdateCheckResult>;
+	await manifestEntered;
+	const applied = (await call("updates.applyHotUpdate")) as {
+		ok: boolean;
+		activeSlot: string | null;
+		activeVersion: string;
+		highWaterSeq: number;
+	};
+	expect(applied).toMatchObject({ ok: true, activeVersion: "0.40.2", highWaterSeq: 40_002 });
+	expect(applied.activeSlot).toMatch(/^0\.40\.2-/);
+	releaseSlowCheck();
+	expect(await slowCheckPromise).toMatchObject({ currentVersion: "0.40.2", hotUpdateAvailable: false });
+	const persisted = readHotSlotsState(slotsDir);
+	expect(persisted).toMatchObject({
+		activeSlot: applied.activeSlot,
+		activeVersion: "0.40.2",
+		highWaterSeq: 40_002,
+	});
+	expect(persisted.lastCheckedAt).toBeTruthy();
+	expect(await call("updates.status")).toMatchObject({
+		currentVersion: "0.40.2",
+		activeSlot: applied.activeSlot,
+		highWaterSeq: 40_002,
+	});
+});
+
 it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv array", async ({
 	onTestFinished,
 }) => {
@@ -169,9 +179,7 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 	const agentDir = join(workDir, "agent");
 	await mkdir(agentDir, { recursive: true });
 
-	const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-	const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-	const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+	const { privatePem, publicPem } = makeTestKeyPair();
 	const goodTgz = makeSingleFileTarGz("host/index.mjs", "ok");
 	const { rawManifest, sigBase64 } = signHotManifest("0.40.5", 40_005, goodTgz, privatePem);
 
@@ -184,19 +192,18 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 	expect(badVerify.ok).toBe(false);
 	if (!badVerify.ok) expect(badVerify.code).toBe("sha256-mismatch");
 
+	const sharedCtx: NshHostContext = {
+		backend: {},
+		agentDir,
+		defaultCwd: workDir,
+		workspaceRoots: new Set([workDir]),
+		emitEvent: () => undefined,
+	};
 	if (process.platform !== "win32") {
 		const fakeBrew = join(workDir, "fake-brew.sh");
 		await writeFile(fakeBrew, '#!/bin/sh\necho "ARGS:$*"\n', "utf8");
 		await chmod(fakeBrew, 0o755);
-
-		const ctx: NshHostContext = {
-			backend: {},
-			agentDir,
-			defaultCwd: workDir,
-			workspaceRoots: new Set([workDir]),
-			emitEvent: () => undefined,
-		};
-		const handlers = createUpdateHandlers(ctx, {
+		const handlers = createUpdateHandlers(sharedCtx, {
 			env: {
 				DRONE_SHELL_VERSION: "0.40.1",
 				DRONE_HOMEBREW_TEST_BIN: fakeBrew,
@@ -204,9 +211,7 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 			},
 			platform: "darwin",
 		});
-		const upgrade = handlers["updates.upgradeHomebrew"];
-		if (!upgrade) throw new Error("Missing updates.upgradeHomebrew handler");
-		const res = await upgrade();
+		const res = await handlers["updates.upgradeHomebrew"]?.();
 		expect(res).toMatchObject({
 			ok: true,
 			exitCode: 0,
@@ -214,18 +219,8 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 		});
 		expect((res as { stdout: string }).stdout.trim()).toBe("ARGS:upgrade --cask gyoungwe/drone/drone");
 	}
-
-	const linuxCtx: NshHostContext = {
-		backend: {},
-		agentDir,
-		defaultCwd: workDir,
-		workspaceRoots: new Set([workDir]),
-		emitEvent: () => undefined,
-	};
-	const linuxHandlers = createUpdateHandlers(linuxCtx, { env: {}, platform: "linux" });
-	const linuxUpgrade = linuxHandlers["updates.upgradeHomebrew"];
-	if (!linuxUpgrade) throw new Error("Missing linux updates.upgradeHomebrew handler");
-	await expect(linuxUpgrade()).rejects.toMatchObject({
+	const linuxHandlers = createUpdateHandlers(sharedCtx, { env: {}, platform: "linux" });
+	await expect(linuxHandlers["updates.upgradeHomebrew"]?.()).rejects.toMatchObject({
 		code: "HOMEBREW_UNAVAILABLE",
 	});
 });
@@ -249,9 +244,7 @@ async function setupCliHotUpdateServer(onTestFinished: (fn: () => Promise<void>)
 	await mkdir(sourceDir, { recursive: true });
 	await writeFile(join(sourceDir, "host.mjs"), 'export const hotVersion = "0.40.99";\n', "utf8");
 
-	const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-	const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-	const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+	const { privatePem: privateKeyPem, publicPem: publicKeyPem } = makeTestKeyPair();
 
 	const builderUrl = new URL("../../../../../scripts/build-nsh-hot-update.mjs", import.meta.url).href;
 	const { buildNshHotUpdate } = (await import(builderUrl)) as { buildNshHotUpdate: BuildNshHotUpdateFn };
@@ -314,16 +307,9 @@ function spawnCliRpcClient(env: NodeJS.ProcessEnv, cwd: string) {
 		for (;;) {
 			const next = await frames.next();
 			if (next.done) throw new Error(`cli.ts closed early: ${logs}`);
-			const msg = JSON.parse(next.value) as {
-				type?: string;
-				id?: string;
-				ok?: boolean;
-				data?: unknown;
-				code?: string;
-				error?: string;
-			};
+			const msg = JSON.parse(next.value) as Record<string, unknown>;
 			if (msg.type === "result" && msg.id === id) {
-				if (!msg.ok) throw new Error(`${msg.code}: ${msg.error}`);
+				if (!msg.ok) throw new Error(`${String(msg.code)}: ${String(msg.error)}`);
 				return msg.data;
 			}
 		}

@@ -4,6 +4,7 @@ import { resolveGatewayOrigin, scoreGatewayInterfaceAddress } from "../handlers/
 import type { DroneEvent } from "../types";
 import { renderMobileWebHtml } from "./mobile-web-app";
 import { buildMobileWebScript } from "./mobile-web-script";
+import { bootMobileScript, walkEls } from "./mobile-web-test-harness";
 import { hashMobileToken, isAllowedMobileRpc, type MobileLinkPersisted } from "./policy";
 import { MobileGatewayServer } from "./server";
 
@@ -290,5 +291,95 @@ describe("mobile web Safari scroll, hidden filter & gateway IP selection", () =>
 			utun3: [makeIpv4Info("198.18.0.1")],
 		};
 		expect(resolveGatewayOrigin(8787, fakeOnlyIfaces)).toBe("http://127.0.0.1:8787");
+	});
+});
+
+describe("mobile web multi-question ask", () => {
+	it("collects multi-question and multi-select ask answers before submitting once", async () => {
+		const { getEl, rpcCalls, emitSse } = await bootMobileScript((m) =>
+			m === "sessions.list"
+				? [{ id: "s-1", title: "分析", cwd: "/work/a" }]
+				: m === "sessions.get"
+					? { meta: { id: "s-1", title: "分析", cwd: "/work/a" }, messages: [] }
+					: [],
+		);
+		emitSse({
+			type: "ask_request",
+			request: {
+				requestId: "ask-multi-1",
+				title: "实验参数确认",
+				questions: [
+					{ id: "q1", prompt: "选择测序类型", options: ["RNA-seq", "ATAC-seq"] },
+					{ id: "q2", prompt: "选择分析步骤", options: ["QC", "DE", "GO"], multiSelect: true },
+				],
+			},
+		});
+		const findBtn = (t: string) =>
+			walkEls(getEl("chat-alerts")).find((n) => n.tag === "button" && n.textContent === t);
+		expect(findBtn("提交回答 (0/2)")?.disabled).toBe(true);
+		findBtn("RNA-seq")?.click();
+		expect(rpcCalls.some((c) => c.method === "sessions.respondAsk")).toBe(false);
+		expect(findBtn("提交回答 (1/2)")?.disabled).toBe(true);
+		findBtn("QC")?.click();
+		findBtn("GO")?.click();
+		findBtn("QC")?.click();
+		findBtn("QC")?.click();
+		expect(rpcCalls.some((c) => c.method === "sessions.respondAsk")).toBe(false);
+		expect(findBtn("提交回答 (2/2)")?.disabled).toBe(false);
+		findBtn("提交回答 (2/2)")?.click();
+		await new Promise((r) => setTimeout(r, 10));
+		expect(rpcCalls.filter((c) => c.method === "sessions.respondAsk")).toEqual([
+			{ method: "sessions.respondAsk", args: ["ask-multi-1", { q1: "RNA-seq", q2: ["GO", "QC"] }] },
+		]);
+	});
+});
+
+describe("mobile web cross-project memory proposal ownership", () => {
+	it("omits active chat projectCwd when adopting another project's pending memory proposal", async () => {
+		const { getEl, rpcCalls } = await bootMobileScript((m) => {
+			if (m === "sessions.list")
+				return [
+					{ id: "sess-b", title: "B", cwd: "/work/project-b" },
+					{ id: "sess-a", title: "A", cwd: "/work/project-a" },
+				];
+			if (m === "sessions.get")
+				return { meta: { id: "sess-b", title: "B", cwd: "/work/project-b" }, messages: [] };
+			if (m === "ops.listProjects")
+				return [
+					{ name: "Project A", cwd: "/work/project-a" },
+					{ name: "Project B", cwd: "/work/project-b" },
+				];
+			if (m === "memory.listProposals") {
+				return [
+					{ id: "mp-a1", sourcePath: "sess-a", title: "A的记忆1", summary: "s1", status: "pending" },
+					{
+						id: "mp-a2",
+						sourcePath: "sess-a",
+						cwd: "/work/project-a",
+						title: "A的记忆2",
+						summary: "s2",
+						status: "pending",
+					},
+				];
+			}
+			return [];
+		});
+		const kView = getEl("view-knowledge");
+		walkEls(kView)
+			.find((n) => n.tag === "button" && n.textContent.startsWith("待审提案"))
+			?.click();
+		const nodes = walkEls(kView);
+		expect(nodes.some((n) => n.textContent === "所属项目：Project A")).toBe(true);
+		const acceptBtns = nodes.filter((n) => n.tag === "button" && n.textContent === "采纳到项目");
+		acceptBtns[0]?.click();
+		acceptBtns[1]?.click();
+		await new Promise((r) => setTimeout(r, 10));
+		expect(rpcCalls.filter((c) => c.method === "memory.resolveProposal")).toEqual([
+			{ method: "memory.resolveProposal", args: ["mp-a1", "accept_project"] },
+			{
+				method: "memory.resolveProposal",
+				args: ["mp-a2", "accept_project", { projectCwd: "/work/project-a" }],
+			},
+		]);
 	});
 });

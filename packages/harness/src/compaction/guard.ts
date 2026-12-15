@@ -7,6 +7,13 @@ import {
 	type SessionBeforeCompactResult,
 	type SessionCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_EVAP_CONFIG } from "@gyoungwe/drone-contracts";
+import {
+	getBudgetCoordinator,
+	modelKeyOf,
+	resolveCoordinatedThresholds,
+	sampleContextBudget,
+} from "../context-budget/sampler.ts";
 import {
 	buildProtectedStateBlock,
 	COMPACTION_STATE_CUSTOM_TYPE,
@@ -18,7 +25,6 @@ import {
 	boundCompactionMessages,
 	buildBoundedCompactionInstructions,
 	type CompactionPreparation,
-	computePercentageCompactionBudget,
 	DEFAULT_MAX_ITEM_CHARS,
 	DEFAULT_MAX_TOTAL_CHARS,
 	DEFAULT_MIN_SUMMARY_TOKENS,
@@ -34,10 +40,8 @@ import {
 	DEFAULT_MIN_REDUCTION_TOKENS,
 	estimateTokensAfterCompaction,
 	isEffectiveCompaction,
-	modelKeyOf,
 	nextBackoffTurns,
 	normalizeHeaders,
-	readUsageTokens,
 	syncModelAndResetIfChanged,
 } from "./state.ts";
 
@@ -99,18 +103,34 @@ function handleAgentSettled(
 	if (aborted) return;
 
 	const autoEnabled = options.autoCompactEnabled ? options.autoCompactEnabled() : true;
-	const contextWindow = ctx.model?.contextWindow ?? 0;
-	const budget = computePercentageCompactionBudget(contextWindow, options.budget);
-	const tokens = readUsageTokens(ctx);
+	const coordinator = getBudgetCoordinator(pi);
+	const sessionId = state.sessionId || ctx.sessionManager?.getSessionId?.() || "";
+	const evapSession = coordinator.getEvapSession(sessionId);
+	const mode = evapSession?.mode ?? "off";
+	const evapConfig = evapSession?.config ?? DEFAULT_EVAP_CONFIG;
+	const savings = mode === "evaporation" ? coordinator.consumeEvapSavings(sessionId) : undefined;
+	const snapshot = sampleContextBudget(ctx, {
+		mode,
+		evapBudgetTokens: evapConfig.budgetTokens,
+		recentEvapSavedTokens: savings?.savedEstTokens,
+	});
+	const thresholds = resolveCoordinatedThresholds(snapshot, evapConfig, options.budget);
+	const tokens = snapshot.effectiveUsageTokens;
 
 	if (state.backoffRemaining > 0) {
 		state.backoffRemaining -= 1;
-		if (autoEnabled && !handledInRun && budget.valid && tokens !== null && tokens >= budget.triggerTokens) {
+		if (
+			autoEnabled &&
+			!handledInRun &&
+			thresholds.valid &&
+			tokens !== null &&
+			tokens >= thresholds.compactionTriggerTokens
+		) {
 			const now = options.now ?? Date.now;
 			appendSkipEntry(pi, {
 				reason: "backoff_active",
 				tokensBefore: tokens,
-				contextWindow: budget.contextWindow,
+				contextWindow: snapshot.effectiveWindowTokens,
 				backoffRemaining: state.backoffRemaining,
 				consecutiveNoProgress: state.consecutiveNoProgress,
 				timestamp: now(),
@@ -121,7 +141,7 @@ function handleAgentSettled(
 
 	if (!autoEnabled || handledInRun || state.pendingAutoCompact) return;
 	if (ctx.isIdle?.() === false || ctx.hasPendingMessages?.() === true) return;
-	if (!budget.valid || tokens === null || tokens < budget.triggerTokens) return;
+	if (!thresholds.valid || tokens === null || tokens < thresholds.compactionTriggerTokens) return;
 
 	state.pendingAutoCompact = true;
 	ctx.compact({
@@ -307,6 +327,7 @@ export function registerCompactionGuard(pi: ExtensionAPI, options: CompactionGua
 	});
 
 	pi.on("session_shutdown", () => {
+		if (state.sessionId) getBudgetCoordinator(pi).clear(state.sessionId);
 		state = createCompactionGuardState();
 	});
 

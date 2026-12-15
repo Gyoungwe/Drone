@@ -79,12 +79,7 @@ export function directoryBody(entries: readonly IndexedEntry[], indexDir: string
 
 function itemLine(entry: IndexedEntry): string {
 	if (entry.kind === "skill") return `- ${entry.name} — ${entry.brief} — ${entry.path ?? ""}`;
-	const tools = entry.kind === "tool" ? "" : ` (tools: ${entry.tools.join(", ")})`;
-	return `- ${entry.name} — ${entry.brief}${tools}`;
-}
-
-function section(title: string, items: readonly IndexedEntry[]): string[] {
-	return items.length ? ["", `## ${title}`, ...items.map(itemLine)] : [];
+	return `- ${entry.name} — ${entry.brief}${entry.kind === "tool" ? "" : ` (tools: ${entry.tools.join(", ")})`}`;
 }
 
 /**
@@ -99,33 +94,24 @@ export function renderDomain(domain: DomainDefinition, entries: readonly Indexed
 		"Each skill is at the exact path shown. Read that SKILL.md directly; do not search for it.",
 	];
 	const groups: Array<[string, IndexedEntry[]]> = [
-		["Skills", own.filter((entry) => entry.kind === "skill")],
-		["Tools", own.filter((entry) => entry.kind === "tool")],
-		["MCP and connectors", own.filter((entry) => entry.kind === "mcp" || entry.kind === "connector")],
+		["Skills", own.filter((e) => e.kind === "skill")],
+		["Tools", own.filter((e) => e.kind === "tool")],
+		["MCP and connectors", own.filter((e) => e.kind === "mcp" || e.kind === "connector")],
 	];
 	for (let keep = own.length; keep >= 0; keep -= 1) {
-		const text = renderLimited(header, groups, keep, own.length);
+		const lines = [...header];
+		let left = keep;
+		for (const [title, items] of groups) {
+			const shown = items.slice(0, Math.max(0, left));
+			left -= shown.length;
+			if (shown.length) lines.push("", `## ${title}`, ...shown.map(itemLine));
+		}
+		if (keep < own.length) lines.push("", `(${own.length - keep} more entries omitted; see index.json)`);
+		if (own.length === 0) lines.push("", "(no entries yet)");
+		const text = `${lines.join("\n")}\n`;
 		if (estimateTokens(text) <= DOMAIN_TOKEN_BUDGET) return text;
 	}
 	return header.join("\n");
-}
-
-function renderLimited(
-	header: readonly string[],
-	groups: ReadonlyArray<[string, IndexedEntry[]]>,
-	keep: number,
-	total: number,
-): string {
-	const lines = [...header];
-	let left = keep;
-	for (const [title, items] of groups) {
-		const shown = items.slice(0, Math.max(0, left));
-		left -= shown.length;
-		lines.push(...section(title, shown));
-	}
-	if (keep < total) lines.push("", `(${total - keep} more entries omitted; see index.json)`);
-	if (total === 0) lines.push("", "(no entries yet)");
-	return `${lines.join("\n")}\n`;
 }
 
 export function hintText(domains: readonly DomainDefinition[], expanded: boolean, provider?: string): string {
@@ -138,89 +124,107 @@ export function hintText(domains: readonly DomainDefinition[], expanded: boolean
 		: `这个问题可能属于${names}领域，可用 ${loadTool} 解锁相关 skill 并查看延迟工具，再用 ${searchTool} 按需加载工具 schema。`;
 }
 
-/** Compact same-screen hint distinguishing registered MCP servers (with tool count) from configured-only ones. */
+function exposureHint(exposure: IndexedEntry["exposure"], searchTool: string): string {
+	return exposure === "codemode" ? "use codemode" : exposure === "direct" ? "direct" : `use ${searchTool}`;
+}
+
+function mcpReadiness(entry: IndexedEntry): "ready" | "pending" | "configured" {
+	if (entry.readiness === "registered" || (entry.readiness === undefined && entry.tools.length > 0))
+		return "ready";
+	return entry.readiness === "pending" ? "pending" : "configured";
+}
+
+/** Compact same-screen hint distinguishing registered, connecting (pending), and configured-only MCP servers. */
 export function mcpHintLine(
 	entries: readonly IndexedEntry[],
 	domains: readonly string[],
 	provider?: string,
 ): string | undefined {
-	if (domains.length === 0 || entries.length === 0) return undefined;
+	if (!domains.length || !entries.length) return undefined;
 	const domainSet = new Set(domains);
-	const seen = new Set<string>();
-	const registered: IndexedEntry[] = [];
-	const configured: IndexedEntry[] = [];
+	const byCanon = new Map<string, IndexedEntry>();
 	for (const entry of entries) {
-		if (entry.kind !== "mcp" || !domainSet.has(entry.domain)) continue;
-		const canon = canonicalMcpServerName(entry.name);
-		if (seen.has(canon)) continue;
-		seen.add(canon);
-		const isReady =
-			entry.readiness === "registered" || (entry.readiness === undefined && entry.tools.length > 0);
-		if (isReady) registered.push(entry);
-		else configured.push(entry);
+		if (entry.kind === "mcp" && domainSet.has(entry.domain)) {
+			const canon = canonicalMcpServerName(entry.name);
+			if (!byCanon.has(canon)) byCanon.set(canon, entry);
+		}
 	}
-	if (registered.length === 0 && configured.length === 0) return undefined;
+	if (!byCanon.size) return undefined;
 	const searchTool = toolNameForProvider("tool_search", provider);
-	const modeOf = (entry: IndexedEntry) =>
-		entry.exposure === "codemode"
-			? "use codemode"
-			: entry.exposure === "direct"
-				? "direct"
-				: `use ${searchTool}`;
-	const readyItems = registered
-		.sort((a, b) => a.name.localeCompare(b.name))
-		.slice(0, 5)
-		.map((entry) => `${entry.name} (${entry.tools.length} tools, ${modeOf(entry)})`);
-	const remainingSlots = Math.max(0, 5 - readyItems.length);
-	const pendingItems = configured
-		.sort((a, b) => a.name.localeCompare(b.name))
-		.slice(0, remainingSlots)
-		.map((entry) => `${entry.name} (${modeOf(entry)}, 等待注册)`);
-	const parts: string[] = [];
-	if (readyItems.length > 0) parts.push(`已注册可用 MCP：${readyItems.join("、")}`);
-	if (pendingItems.length > 0) parts.push(`已配置等待注册 MCP：${pendingItems.join("、")}`);
+	const all = [...byCanon.values()].sort((a, b) => a.name.localeCompare(b.name));
+	const specs: Array<[ReturnType<typeof mcpReadiness>, string, (e: IndexedEntry, m: string) => string]> = [
+		["ready", "已注册可用 MCP", (e, m) => `${e.tools.length} tools, ${m}`],
+		["pending", "连接中 MCP（可按需等待）", (_e, m) => `${m}, 连接中`],
+		["configured", "已配置等待注册 MCP", (_e, m) => `${m}, 等待注册`],
+	];
+	let slots = 5;
+	const parts = specs.flatMap(([state, label, detail]) => {
+		const picked = all.filter((e) => mcpReadiness(e) === state).slice(0, slots);
+		slots -= picked.length;
+		return picked.length
+			? [
+					`${label}：${picked.map((e) => `${e.name} (${detail(e, exposureHint(e.exposure, searchTool))})`).join("、")}`,
+				]
+			: [];
+	});
 	return `${parts.join("；")}。`;
 }
 
+function formatCapabilityPointer(entry: IndexedEntry, searchTool: string, provider?: string): string {
+	const mode = exposureHint(entry.exposure, searchTool);
+	if (entry.kind === "mcp") {
+		const r = mcpReadiness(entry);
+		const state =
+			r === "ready"
+				? `${entry.tools.length} tools, ${mode}`
+				: `${r === "pending" ? "connecting" : "configured"}, ${mode}`;
+		return `- ${entry.name} [mcp__${canonicalMcpServerName(entry.name)}] (${state}) — ${entry.brief}`;
+	}
+	if (entry.kind === "tool")
+		return `- ${toolNameForProvider(entry.name, provider)} (${mode}) — ${entry.brief}`;
+	return `- ${entry.name}${entry.tools.length ? ` (${entry.tools.length} tools, ${mode})` : ""} — ${entry.brief}`;
+}
+
 /**
- * Render the Top 2-3 unlocked skills (exact SKILL.md paths) and any relevant domain tools/MCP,
+ * Render the Top 2-3 unlocked skills (exact SKILL.md paths) and compact domain tool/MCP pointers,
  * staying strictly within `DOMAIN_TOKEN_BUDGET` (1,200 tokens).
  */
 export function renderUnlockedSelection(
 	selectedSkills: readonly IndexedEntry[],
 	domains: readonly DomainDefinition[],
-	deferredTools: readonly { name: string; description: string }[],
+	domainEntries: readonly IndexedEntry[],
 	provider?: string,
 ): string {
-	const title = domains.length
-		? domains.map((domain) => `${domain.name} (${domain.id})`).join(", ")
-		: "Matched skills";
+	const title = domains.length ? domains.map((d) => `${d.name} (${d.id})`).join(", ") : "Matched skills";
 	const searchTool = toolNameForProvider("tool_search", provider);
 	const header = [
 		`# ${title}`,
 		"",
 		"Unlocked top matching skills (exact SKILL.md paths; read directly, do not search):",
-		`Tool schemas remain deferred; use ${searchTool} to load a listed tool when needed.`,
+		`Domain tools & MCP remain deferred; use ${searchTool} or codemode on demand.`,
 	];
-	const skillLines = selectedSkills.map((entry) => `- ${entry.name} — ${entry.brief} — ${entry.path ?? ""}`);
-	const toolLines = deferredTools.map((entry) => {
-		const description = entry.description.replaceAll(/\s+/gu, " ").trim();
-		const brief = description.length > 200 ? `${description.slice(0, 199)}…` : description;
-		return `- ${toolNameForProvider(entry.name, provider)} — ${brief}`;
+	const skillLines = selectedSkills.map((e) => `- ${e.name} — ${e.brief} — ${e.path ?? ""}`);
+	const seenMcp = new Set<string>();
+	const pointerLines = domainEntries.flatMap((entry) => {
+		if (entry.kind === "mcp") {
+			const canon = canonicalMcpServerName(entry.name);
+			if (seenMcp.has(canon)) return [];
+			seenMcp.add(canon);
+		}
+		return [formatCapabilityPointer(entry, searchTool, provider)];
 	});
-	for (let keep = toolLines.length; keep >= 0; keep -= 1) {
-		const omitted = toolLines.length - keep;
-		const lines = [
+	for (let keep = pointerLines.length; keep >= 0; keep -= 1) {
+		const omitted = pointerLines.length - keep;
+		const text = `${[
 			...header,
 			"",
 			"## Skills",
 			...(skillLines.length ? skillLines : ["- No matching skills found."]),
 			"",
-			"## Deferred tools",
-			...(keep ? toolLines.slice(0, keep) : ["- No deferred tools found for this domain."]),
-			...(omitted ? [`(${omitted} deferred tools omitted; use ${searchTool} to find them.)`] : []),
-		];
-		const text = `${lines.join("\n")}\n`;
+			"## Domain tools & MCP",
+			...(keep ? pointerLines.slice(0, keep) : ["- No domain tools or MCP servers indexed."]),
+			...(omitted ? [`(${omitted} more entries omitted; use ${searchTool} to find them.)`] : []),
+		].join("\n")}\n`;
 		if (estimateTokens(text) <= DOMAIN_TOKEN_BUDGET) return text;
 	}
 	return `${header.join("\n")}\n`;

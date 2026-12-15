@@ -70,7 +70,10 @@ export function packageNshWindows(options, deps = {}) {
 				nshOut,
 				nshRepo,
 			],
-			{ env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256 }, stdio: "inherit" },
+			{
+				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
+				stdio: "inherit",
+			},
 		);
 
 		const builtDir = findWindowsAppDir(nshOut);

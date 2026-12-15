@@ -13,7 +13,8 @@ export type HarnessPackageUnit =
 	| "evap"
 	| "channel"
 	| "cloudflare"
-	| "deliverFiles";
+	| "deliverFiles"
+	| "capabilityAcquire";
 
 export const HARNESS_PACKAGE_UNITS = [
 	"router",
@@ -26,6 +27,7 @@ export const HARNESS_PACKAGE_UNITS = [
 	"channel",
 	"cloudflare",
 	"deliverFiles",
+	"capabilityAcquire",
 ] as const satisfies readonly HarnessPackageUnit[];
 
 export type HarnessPackageUnitState = Record<HarnessPackageUnit, boolean>;
@@ -52,6 +54,8 @@ const UNIT_BY_KEY: Record<string, HarnessPackageUnit> = {
 	cloudflare: "cloudflare",
 	deliverfiles: "deliverFiles",
 	"deliver-files": "deliverFiles",
+	capabilityacquire: "capabilityAcquire",
+	"capability-acquire": "capabilityAcquire",
 };
 
 /** Resolve `DRONE_HARNESS_DISABLE` and optional per-unit overrides. */

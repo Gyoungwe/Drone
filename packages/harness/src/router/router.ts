@@ -11,7 +11,12 @@ import { type ModelSettings, resolveModelSettings } from "../models/settings.ts"
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import { type RouterConfig, residentSkillNames } from "./config.ts";
 import { connectorEntries, fingerprintOf, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
-import { mcpConfigEntries, mcpConfigFingerprint, mergeMcpConfigEntries } from "./mcp-config-entries.ts";
+import {
+	mcpConfigEntries,
+	mcpConfigFingerprint,
+	mergeMcpConfigEntries,
+	pendingMcpEntries,
+} from "./mcp-config-entries.ts";
 import {
 	DIRECTORY_SKILL,
 	directoryDescription,
@@ -53,6 +58,8 @@ export interface RouterState {
 	indexedJev?: string;
 	/** Diagnostics already shown in this session, so each is warned about once. */
 	warned: Set<string>;
+	/** Pending namespace `ready` promises already wired to mark the index dirty when settled. */
+	trackedPending?: WeakSet<Promise<unknown>>;
 }
 
 export function createRouterState(): RouterState {
@@ -106,11 +113,25 @@ async function collectEntries(
 }> {
 	const config = requireConfig(state);
 	const own = skills.filter((skill) => skill.name !== DIRECTORY_SKILL);
-	const runtimeTools = toolEntries(pi.getAllTools(), new Set([LOAD_TOOL]));
-	const staticMcps = mcpConfigEntries(config.agentDir, cwd);
+	const markDirty = () => {
+		state.dirty = true;
+	};
+	const pendingNamespaces = pi.getPendingNamespaces?.() ?? [];
+	const tracked = state.trackedPending ?? new WeakSet<Promise<unknown>>();
+	state.trackedPending = tracked;
+	for (const { ready } of pendingNamespaces) {
+		if (!tracked.has(ready)) {
+			tracked.add(ready);
+			ready.then(markDirty, markDirty);
+		}
+	}
 	const raw = [
 		...skillEntries(own),
-		...mergeMcpConfigEntries(runtimeTools, staticMcps),
+		...mergeMcpConfigEntries(
+			toolEntries(pi.getAllTools(), new Set([LOAD_TOOL])),
+			mcpConfigEntries(config.agentDir, cwd),
+			pendingMcpEntries(pendingNamespaces),
+		),
 		...connectorEntries(requestContributions(pi).filter(isContributedEntry)),
 	];
 	const models = requireModels(state);
@@ -122,9 +143,6 @@ async function collectEntries(
 		config.agentDir,
 		{ cacheOnlyDomains },
 	);
-	const markDirty = () => {
-		state.dirty = true;
-	};
 	return {
 		entries: raw.map((entry) => classifyEntry(entry, config.overrides, hints.get(entry.key))),
 		startBriefs: () => startBriefFill(models, raw, hints, markDirty),

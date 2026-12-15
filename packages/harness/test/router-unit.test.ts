@@ -316,19 +316,19 @@ describe("capability_load query-only skill unlock (T925c)", () => {
 
 		const record = expandDomains(pi, entries, [], "capability_load", { query: "deseq2" });
 		expect(record.domains).toEqual(["single-cell-omics"]);
-		expect(record.activated).toEqual([]);
+		expect("activated" in record).toBe(false);
 		expect(setActiveTools).not.toHaveBeenCalled();
 
 		setActiveTools.mockClear();
 		const toolHit = expandDomains(pi, entries, [], "capability_load", { query: "pubmed" });
 		expect(toolHit.domains).toEqual(["literature-web"]);
-		expect(toolHit.activated).toEqual([]);
+		expect("activated" in toolHit).toBe(false);
 		expect(setActiveTools).not.toHaveBeenCalled();
 
 		setActiveTools.mockClear();
 		const miss = expandDomains(pi, entries, [], "capability_load", { query: "zzzz-unmatched-topic" });
 		expect(miss.domains).toEqual([]);
-		expect(miss.activated).toEqual([]);
+		expect("activated" in miss).toBe(false);
 		expect(setActiveTools).not.toHaveBeenCalled();
 	});
 });

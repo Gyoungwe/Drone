@@ -194,7 +194,10 @@ export function packageNshMacos(options, deps = {}) {
 				nshOut,
 				nshRepo,
 			],
-			{ env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256 }, stdio: "inherit" },
+			{
+				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
+				stdio: "inherit",
+			},
 		);
 		const builtApp = findAppBundle(nshOut);
 		if (!builtApp) throw new Error(`nsh package did not produce a .app bundle under ${nshOut}`);

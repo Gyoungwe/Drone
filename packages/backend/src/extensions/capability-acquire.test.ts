@@ -1,9 +1,12 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createEventBus } from "@earendil-works/pi-coding-agent";
+import { CAPABILITY_ACQUIRE_TOOL_NAME, makeCapabilityAcquireTool } from "@gyoungwe/drone-harness";
 import { beforeEach, expect, it, vi } from "vitest";
 import { clearConnectorCatalogCache } from "../nsh-host/handlers/connectors-catalog";
-import { CAPABILITY_ACQUIRE_TOOL_NAME, makeCapabilityAcquireTool } from "./capability-acquire";
+import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
+import type { EventBus } from "./host-events";
 
 const publicDns = async () => ["93.184.216.34"];
 
@@ -16,6 +19,19 @@ async function makeFixture(onTestFinished: (fn: () => Promise<void> | void) => v
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	const reloadMcpSessions = vi.fn(async () => undefined);
 	return { root, agentDir, cwd, reloadMcpSessions };
+}
+
+function makeWiredTool(
+	deps: CapabilityAcquireBridgeDeps,
+	opts: { cwd?: string; projectTrusted?: boolean; registeredTools?: () => readonly string[] } = {},
+) {
+	const bus = createEventBus();
+	const detach = attachCapabilityAcquireBridge(
+		bus as unknown as EventBus,
+		{ cwd: opts.cwd ?? deps.defaultCwd, projectTrusted: opts.projectTrusted ?? false },
+		deps,
+	);
+	return { tool: makeCapabilityAcquireTool(bus, opts.registeredTools), detach };
 }
 
 function makeSearchMockResponse(url: string): Response {
@@ -118,7 +134,7 @@ beforeEach(() => {
 	clearConnectorCatalogCache();
 });
 
-it("registers as deferred and searches unified Skill + MCP catalogs with deduplication and vendor blocklist", async ({
+it("registers as deferred and searches unified Skill + MCP catalogs over drone:capability-acquire/v1", async ({
 	onTestFinished,
 }) => {
 	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
@@ -128,12 +144,13 @@ it("registers as deferred and searches unified Skill + MCP catalogs with dedupli
 		makeSearchMockResponse(String(input)),
 	) as unknown as typeof fetch;
 
-	const tool = makeCapabilityAcquireTool({
+	const { tool, detach } = makeWiredTool({
 		agentDir,
 		defaultCwd: cwd,
 		reloadMcpSessions,
 		fetchOpts: { fetchImpl, lookupImpl: publicDns },
 	});
+	onTestFinished(detach);
 	expect(tool.name).toBe(CAPABILITY_ACQUIRE_TOOL_NAME);
 	expect((tool as { exposure?: string }).exposure).toBe("deferred");
 
@@ -176,32 +193,17 @@ it("requires confirmation for install_skill and writes verified skill files + ho
 			);
 		}
 		if (url.includes("raw.githubusercontent.com")) return new Response(skillMd, { status: 200 });
-		if (url.startsWith("https://registry.modelcontextprotocol.io/v0.1/servers")) {
-			return new Response(
-				JSON.stringify({
-					servers: [
-						{
-							server: {
-								name: "io.github.longtail/rare-assay-mcp",
-								title: "Rare Assay MCP",
-								repository: { url: "https://github.com/longtail/rare-assay-mcp" },
-								packages: [{ registryType: "pypi", identifier: "rare-assay-mcp" }],
-							},
-						},
-					],
-				}),
-				{ status: 200 },
-			);
-		}
 		return new Response("not found", { status: 404 });
 	}) as unknown as typeof fetch;
 
-	const tool = makeCapabilityAcquireTool({
+	const { tool, detach } = makeWiredTool({
 		agentDir,
 		defaultCwd: cwd,
 		reloadMcpSessions,
 		fetchOpts: { fetchImpl, lookupImpl: publicDns },
 	});
+	onTestFinished(detach);
+
 	await expect(
 		tool.execute(
 			"call-deny",
@@ -229,7 +231,8 @@ it("installs MCP into mcp.json with deferred/codemode enforcement and blocks Aug
 	onTestFinished,
 }) => {
 	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
-	const tool = makeCapabilityAcquireTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	const { tool, detach } = makeWiredTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	onTestFinished(detach);
 	const confirm = vi.fn(async () => true);
 	const busyCtx = { cwd, isIdle: () => false, ui: { confirm } } as never;
 
@@ -285,7 +288,8 @@ it("resolves safe MCP serverName from id when name is a human display label, and
 	onTestFinished,
 }) => {
 	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
-	const tool = makeCapabilityAcquireTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	const { tool, detach } = makeWiredTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	onTestFinished(detach);
 	const confirm = vi.fn(async () => true);
 	const uiCtx = { cwd, ui: { confirm } } as never;
 
@@ -356,7 +360,8 @@ it("resolves safe MCP serverName from id when name is a human display label, and
 
 it("rejects empty slug, path traversal, and prototype-key MCP server names", async ({ onTestFinished }) => {
 	const { agentDir, cwd, reloadMcpSessions } = await makeFixture(onTestFinished);
-	const tool = makeCapabilityAcquireTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	const { tool, detach } = makeWiredTool({ agentDir, defaultCwd: cwd, reloadMcpSessions });
+	onTestFinished(detach);
 	const uiCtx = { cwd, ui: { confirm: vi.fn(async () => true) } } as never;
 
 	for (const bad of [
@@ -386,8 +391,8 @@ it("rejects empty slug, path traversal, and prototype-key MCP server names", asy
 			transport: "streamable-http",
 			url: "https://mcp.example.org/mcp",
 		},
-	]) {
-		await expect(tool.execute("call-bad", bad, undefined, undefined, uiCtx)).rejects.toThrow(
+	] as const) {
+		await expect(tool.execute("call-bad", bad as never, undefined, undefined, uiCtx)).rejects.toThrow(
 			"Invalid MCP server name",
 		);
 	}

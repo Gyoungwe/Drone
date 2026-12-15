@@ -1,0 +1,242 @@
+import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_EVAP_CONFIG, type EvapConfig } from "@gyoungwe/drone-contracts";
+import { describe, expect, it, vi } from "vitest";
+import { registerCompactionGuard } from "../compaction/guard.ts";
+import { registerEvapExtension } from "../evaporation/extension.ts";
+import { registerTurnContext, TURN_CONTEXT_CUSTOM_TYPE } from "../turn-context/index.ts";
+import { getBudgetCoordinator, resolveCoordinatedThresholds, sampleContextBudget } from "./sampler.ts";
+
+function makeMockCtx(opts: {
+	contextWindow?: number;
+	tokens?: number | null;
+	sessionId?: string;
+	modelId?: string;
+	compact?: ExtensionContext["compact"];
+	throwUsage?: boolean;
+}): ExtensionContext {
+	const contextWindow = opts.contextWindow ?? 200_000;
+	return {
+		model: {
+			provider: "anthropic",
+			id: opts.modelId ?? "claude-sonnet-200k",
+			contextWindow,
+		},
+		sessionManager: {
+			getSessionId: () => opts.sessionId ?? "sess-budget-1",
+			getBranch: () => [],
+		},
+		getContextUsage: () => {
+			if (opts.throwUsage) throw new Error("usage unavailable");
+			return { tokens: opts.tokens === undefined ? 100_000 : opts.tokens, contextWindow };
+		},
+		compact: opts.compact ?? vi.fn(),
+	} as unknown as ExtensionContext;
+}
+
+function createMultiHandlerPi() {
+	const handlers = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+	const appended: Array<{ type: string; data: unknown }> = [];
+	const bus = createEventBus();
+	const pi = {
+		events: bus,
+		on: (event: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) => {
+			const list = handlers.get(event) ?? [];
+			list.push(fn);
+			handlers.set(event, list);
+			return () => undefined;
+		},
+		appendEntry: (type: string, data: unknown) => {
+			appended.push({ type, data });
+		},
+		getThinkingLevel: () => "medium",
+	} as unknown as ExtensionAPI;
+
+	return {
+		pi,
+		appended,
+		emit: async (event: string, payload: unknown, ctx: ExtensionContext) => {
+			const results: unknown[] = [];
+			for (const fn of handlers.get(event) ?? []) {
+				results.push(await fn(payload, ctx));
+			}
+			return results;
+		},
+	};
+}
+
+describe("sampleContextBudget & resolveCoordinatedThresholds", () => {
+	it("prevents 200K threshold inversion in evaporation mode (60% snip -> 85% prune -> 90% compaction)", () => {
+		const ctx = makeMockCtx({ contextWindow: 200_000, tokens: 165_000 });
+		const snapshot = sampleContextBudget(ctx, {
+			mode: "evaporation",
+			evapBudgetTokens: DEFAULT_EVAP_CONFIG.budgetTokens,
+		});
+		expect(snapshot.rawContextWindow).toBe(200_000);
+		expect(snapshot.effectiveWindowTokens).toBe(200_000);
+		expect(snapshot.effectiveUsageTokens).toBe(165_000);
+		expect(snapshot.usageRatio).toBeCloseTo(0.825);
+
+		const thresholds = resolveCoordinatedThresholds(snapshot, DEFAULT_EVAP_CONFIG);
+		expect(thresholds.valid).toBe(true);
+		expect(thresholds.snipPct).toBe(60);
+		expect(thresholds.prunePct).toBe(85);
+		expect(thresholds.compactionTriggerTokens).toBe(180_000);
+		expect(thresholds.reserveTokens).toBe(20_000);
+		expect(thresholds.compactionTriggerTokens).toBeGreaterThan(
+			(snapshot.effectiveWindowTokens * thresholds.prunePct) / 100,
+		);
+	});
+
+	it("unifies 1M window denominator to budgetTokens in evaporation mode and keeps 1M raw when off", () => {
+		const ctx = makeMockCtx({ contextWindow: 1_000_000, tokens: 230_000, modelId: "claude-1m" });
+		const evapSnap = sampleContextBudget(ctx, {
+			mode: "evaporation",
+			evapBudgetTokens: DEFAULT_EVAP_CONFIG.budgetTokens,
+		});
+		expect(evapSnap.rawContextWindow).toBe(1_000_000);
+		expect(evapSnap.effectiveWindowTokens).toBe(262_144);
+		const evapThresholds = resolveCoordinatedThresholds(evapSnap, DEFAULT_EVAP_CONFIG);
+		expect(evapThresholds.compactionTriggerTokens).toBe(Math.round(262_144 * 0.9));
+		expect(evapThresholds.reserveTokens).toBe(262_144 - evapThresholds.compactionTriggerTokens);
+
+		const offSnap = sampleContextBudget(ctx, { mode: "off" });
+		expect(offSnap.effectiveWindowTokens).toBe(1_000_000);
+		const offThresholds = resolveCoordinatedThresholds(offSnap, DEFAULT_EVAP_CONFIG);
+		expect(offThresholds.compactionTriggerTokens).toBe(934_464);
+		expect(offThresholds.reserveTokens).toBe(65_536);
+	});
+
+	it("keeps default 80% compaction behavior on 200K when mode is off and handles invalid windows safely", () => {
+		const off200k = sampleContextBudget(makeMockCtx({ contextWindow: 200_000, tokens: 160_000 }), {
+			mode: "off",
+		});
+		const offThresholds = resolveCoordinatedThresholds(off200k, DEFAULT_EVAP_CONFIG);
+		expect(offThresholds.compactionTriggerTokens).toBe(160_000);
+		expect(offThresholds.reserveTokens).toBe(40_000);
+
+		const badSnap = sampleContextBudget(makeMockCtx({ contextWindow: 0, tokens: 10_000, throwUsage: true }), {
+			mode: "evaporation",
+		});
+		expect(badSnap.usageTokens).toBeNull();
+		expect(badSnap.effectiveUsageTokens).toBeNull();
+		expect(badSnap.effectiveWindowTokens).toBe(0);
+		const badThresholds = resolveCoordinatedThresholds(badSnap, DEFAULT_EVAP_CONFIG);
+		expect(badThresholds.valid).toBe(false);
+		expect(badThresholds.compactionTriggerTokens).toBe(Number.POSITIVE_INFINITY);
+	});
+
+	it("deducts recent evaporation savings from effectiveUsageTokens without going negative", () => {
+		const ctx = makeMockCtx({ contextWindow: 200_000, tokens: 185_000 });
+		const snap = sampleContextBudget(ctx, {
+			mode: "evaporation",
+			evapBudgetTokens: 262_144,
+			recentEvapSavedTokens: 20_000,
+		});
+		expect(snap.usageTokens).toBe(185_000);
+		expect(snap.effectiveUsageTokens).toBe(165_000);
+		expect(snap.usageRatio).toBeCloseTo(0.825);
+
+		const clamped = sampleContextBudget(makeMockCtx({ contextWindow: 200_000, tokens: 5_000 }), {
+			mode: "evaporation",
+			recentEvapSavedTokens: 20_000,
+		});
+		expect(clamped.effectiveUsageTokens).toBe(0);
+	});
+});
+
+describe("SharedBudgetCoordinator cross-module coordination (evaporation + compaction)", () => {
+	it("delays 200K compaction past prune and deducts evaporation savings on agent_settled", async () => {
+		const host = createMultiHandlerPi();
+		const compactSpy = vi.fn();
+		const evapCfg: EvapConfig = {
+			...DEFAULT_EVAP_CONFIG,
+			tiers: { snip: 60, prune: 85, summarize: 95 },
+			budgetTokens: 262_144,
+			protectionTokens: 200,
+			headTailThreshold: 100,
+		};
+		registerCompactionGuard(host.pi, { now: () => 1000 });
+		registerEvapExtension(host.pi, { isEnabled: () => true, getConfig: () => evapCfg });
+
+		const ctx80 = makeMockCtx({ contextWindow: 200_000, tokens: 162_000, compact: compactSpy });
+		await host.emit("session_start", {}, ctx80);
+		// 81% (162K) used to prematurely trigger 80% compaction before 85% prune — now deferred to 90% (180K)
+		await host.emit("agent_start", {}, ctx80);
+		await host.emit("agent_settled", { aborted: false }, ctx80);
+		expect(compactSpy).toHaveBeenCalledTimes(0);
+
+		// At 91% (182K), evaporation prunes and records savings -> compaction deducts savings and skips!
+		const bigRead = Array.from({ length: 400 }, (_, i) => `row-${i}: ${"x".repeat(80)}`).join("\n");
+		const ctx91 = makeMockCtx({ contextWindow: 200_000, tokens: 182_000, compact: compactSpy });
+		await host.emit("agent_start", {}, ctx91);
+		await host.emit(
+			"context",
+			{
+				messages: [
+					{
+						role: "toolResult",
+						toolCallId: "tc-big",
+						toolName: "read",
+						content: [{ type: "text", text: bigRead }],
+					},
+					{ role: "user", content: "keep ".repeat(400) },
+				],
+			},
+			ctx91,
+		);
+		const recorded = getBudgetCoordinator(host.pi).peekEvapSavings("sess-budget-1");
+		expect(recorded?.savedEstTokens).toBeGreaterThan(2_000);
+
+		await host.emit("agent_settled", { aborted: false }, ctx91);
+		expect(compactSpy).toHaveBeenCalledTimes(0);
+		// Savings were consumed (one-shot), so next settled turn still at 91% without new evaporation triggers compaction
+		expect(getBudgetCoordinator(host.pi).peekEvapSavings("sess-budget-1")).toBeUndefined();
+
+		await host.emit("agent_start", {}, ctx91);
+		await host.emit("agent_settled", { aborted: false }, ctx91);
+		expect(compactSpy).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("SharedBudgetCoordinator cross-module coordination (turn-context & isolation)", () => {
+	it("shares 1M effectiveWindowTokens with turn-context and cleans up coordinator on session_shutdown", async () => {
+		const host = createMultiHandlerPi();
+		registerTurnContext(host.pi, {
+			now: () => new Date("2026-12-15T08:00:00Z"),
+			timeZone: () => "UTC",
+		});
+		registerEvapExtension(host.pi, { isEnabled: () => true, getConfig: () => DEFAULT_EVAP_CONFIG });
+
+		const ctx1m = makeMockCtx({
+			contextWindow: 1_000_000,
+			tokens: 100_000,
+			sessionId: "sess-1m",
+			modelId: "claude-1m",
+		});
+		await host.emit("session_start", {}, ctx1m);
+
+		const results = await host.emit("context", { messages: [] }, ctx1m);
+		const turnRes = results.find((r): r is { messages: Array<{ customType?: string; content?: string }> } =>
+			Boolean(r && typeof r === "object" && "messages" in r),
+		);
+		const note = turnRes?.messages.find((m) => m.customType === TURN_CONTEXT_CUSTOM_TYPE)?.content ?? "";
+		expect(note).toContain("of 262144 tokens");
+
+		getBudgetCoordinator(host.pi).recordEvapBatch("sess-1m", 10_000, 1);
+		await host.emit("session_shutdown", {}, ctx1m);
+		expect(getBudgetCoordinator(host.pi).getEvapSession("sess-1m")).toBeUndefined();
+		expect(getBudgetCoordinator(host.pi).peekEvapSavings("sess-1m")).toBeUndefined();
+	});
+
+	it("isolates coordinator state per ExtensionAPI instance via WeakMap", () => {
+		const piA = {};
+		const piB = {};
+		getBudgetCoordinator(piA).recordEvapBatch("same-sess", 12_345, 2);
+		expect(getBudgetCoordinator(piB).peekEvapSavings("same-sess")).toBeUndefined();
+		expect(getBudgetCoordinator(piA).consumeEvapSavings("same-sess")).toEqual({
+			savedEstTokens: 12_345,
+			tier: 2,
+		});
+		expect(getBudgetCoordinator(piA).consumeEvapSavings("same-sess")).toBeUndefined();
+	});
+});

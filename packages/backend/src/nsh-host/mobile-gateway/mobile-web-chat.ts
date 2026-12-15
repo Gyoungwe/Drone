@@ -32,6 +32,100 @@ function renderChat() {
   feed.scrollTop = feed.scrollHeight;
 }
 
+function isMultiSelectQuestion(q) {
+  return Boolean(q && (q.multiSelect || q.multiple));
+}
+
+function needsExplicitAskSubmit(ask) {
+  const qs = Array.isArray(ask && ask.questions) ? ask.questions : [];
+  return qs.length > 1 || qs.some(isMultiSelectQuestion);
+}
+
+function getAskDraft(requestId) {
+  let draft = state.askDrafts.get(requestId);
+  if (!draft) {
+    draft = {};
+    state.askDrafts.set(requestId, draft);
+  }
+  return draft;
+}
+
+function toggleAskOption(ask, q, opt) {
+  const draft = getAskDraft(ask.requestId);
+  const current = Array.isArray(draft[q.id]) ? draft[q.id].slice() : [];
+  if (isMultiSelectQuestion(q)) {
+    const idx = current.indexOf(opt);
+    if (idx >= 0) current.splice(idx, 1);
+    else current.push(opt);
+    draft[q.id] = current;
+  } else {
+    draft[q.id] = [opt];
+  }
+  renderChatAlerts();
+}
+
+async function submitAskAnswers(ask, answers) {
+  try {
+    await rpc("sessions.respondAsk", [ask.requestId, answers]);
+    state.pendingAsks.delete(ask.requestId);
+    state.askDrafts.delete(ask.requestId);
+    renderChatAlerts();
+  } catch (err) {
+    showToast(err.message || "提交回答失败");
+  }
+}
+
+function renderAskCard(ask, canEdit) {
+  const card = el("div", { className: "alert-card" });
+  card.append(el("div", { className: "card-title", text: ask.title || "需要你的选择" }));
+  const questions = Array.isArray(ask.questions) ? ask.questions : [];
+  const batchMode = needsExplicitAskSubmit(ask);
+  const draft = batchMode ? getAskDraft(ask.requestId) : null;
+  for (const q of questions) {
+    const multi = isMultiSelectQuestion(q);
+    const label = (q.prompt || "") + (multi ? "（可多选）" : "");
+    card.append(el("div", { className: "card-body", text: label }));
+    const stack = el("div", { className: "btn-stack" });
+    const picked = draft && Array.isArray(draft[q.id]) ? draft[q.id] : [];
+    for (const opt of q.options || []) {
+      const selected = batchMode && picked.includes(opt);
+      const b = el("button", { className: "btn btn-full ask-opt" + (selected ? " selected" : ""), text: opt });
+      b.disabled = !canEdit;
+      if (batchMode) b.setAttribute("aria-pressed", selected ? "true" : "false");
+      b.addEventListener("click", () => {
+        if (batchMode) {
+          toggleAskOption(ask, q, opt);
+        } else {
+          const answers = {};
+          answers[q.id] = opt;
+          void submitAskAnswers(ask, answers);
+        }
+      });
+      stack.append(b);
+    }
+    card.append(stack);
+  }
+  if (batchMode) {
+    const total = questions.length;
+    const answered = questions.filter((q) => Array.isArray(draft[q.id]) && draft[q.id].length > 0).length;
+    const submitBtn = el("button", {
+      className: "btn btn-primary btn-full ask-submit",
+      text: "提交回答 (" + answered + "/" + total + ")",
+    });
+    submitBtn.disabled = !canEdit || answered < total;
+    submitBtn.addEventListener("click", () => {
+      const answers = {};
+      for (const q of questions) {
+        const vals = Array.isArray(draft[q.id]) ? draft[q.id] : [];
+        answers[q.id] = isMultiSelectQuestion(q) ? vals.slice() : (vals[0] || "");
+      }
+      void submitAskAnswers(ask, answers);
+    });
+    card.append(submitBtn);
+  }
+  return card;
+}
+
 function renderChatAlerts() {
   const box = clearEl(els.chatAlerts);
   const canEdit = state.accessMode === "collaborate";
@@ -58,28 +152,7 @@ function renderChatAlerts() {
     box.append(card);
   }
   for (const ask of state.pendingAsks.values()) {
-    const card = el("div", { className: "alert-card" });
-    card.append(el("div", { className: "card-title", text: ask.title || "需要你的选择" }));
-    for (const q of ask.questions || []) {
-      card.append(el("div", { className: "card-body", text: q.prompt || "" }));
-      const stack = el("div", { className: "btn-stack" });
-      for (const opt of q.options || []) {
-        const b = el("button", { className: "btn btn-full", text: opt });
-        b.disabled = !canEdit;
-        b.addEventListener("click", async () => {
-          try {
-            const answers = {};
-            answers[q.id] = opt;
-            await rpc("sessions.respondAsk", [ask.requestId, answers]);
-            state.pendingAsks.delete(ask.requestId);
-            renderChatAlerts();
-          } catch (err) { showToast(err.message || "提交回答失败"); }
-        });
-        stack.append(b);
-      }
-      card.append(stack);
-    }
-    box.append(card);
+    box.append(renderAskCard(ask, canEdit));
   }
 }
 

@@ -11,7 +11,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
     knowledgeSub: "notes", knowledgeTree: [], activeNote: null, proposals: [], memoryProposals: [],
     expandedKnowledgeFolders: new Set(), showHiddenKnowledge: false,
     papers: [], activePaper: null, paperAnnotations: [], paperQa: [],
-    sse: null, pendingPermissions: new Map(), pendingAsks: new Map(), toolStages: [],
+    sse: null, pendingPermissions: new Map(), pendingAsks: new Map(), askDrafts: new Map(), toolStages: [],
     fileDrawer: { open: false, cwd: "", subPath: "", entries: [], readingPath: "", readingContent: "", showHidden: false },
   };
   const $ = (id) => document.getElementById(id);
@@ -142,7 +142,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
     if (event.type === "permission_request" && event.request) { state.pendingPermissions.set(event.request.requestId, event.request); renderChatAlerts(); return; }
     if (event.type === "permission_resolved" && event.requestId) { state.pendingPermissions.delete(event.requestId); renderChatAlerts(); return; }
     if (event.type === "ask_request" && event.request) { state.pendingAsks.set(event.request.requestId, event.request); renderChatAlerts(); return; }
-    if (event.type === "ask_resolved" && event.requestId) { state.pendingAsks.delete(event.requestId); renderChatAlerts(); return; }
+    if (event.type === "ask_resolved" && event.requestId) { state.pendingAsks.delete(event.requestId); state.askDrafts.delete(event.requestId); renderChatAlerts(); return; }
     if (event.type === "session_update") void refreshSessions();
   }
 
@@ -159,7 +159,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
     try {
       const detail = await rpc("sessions.get", [sessionId]);
       state.activeSessionId = sessionId; state.activeSession = detail; state.toolStages = [];
-      state.pendingPermissions.clear(); state.pendingAsks.clear();
+      state.pendingPermissions.clear(); state.pendingAsks.clear(); state.askDrafts.clear();
       for (const p of detail.pendingPermissions || (detail.pendingPermission ? [detail.pendingPermission] : [])) state.pendingPermissions.set(p.requestId, p);
       for (const a of detail.pendingAsks || (detail.pendingAsk ? [detail.pendingAsk] : [])) state.pendingAsks.set(a.requestId, a);
       els.sessionTitle.textContent = (detail.meta && detail.meta.title) || "对话";

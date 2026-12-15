@@ -58,8 +58,8 @@ it("auto-unlocks Top 2 skills, handles L0 requests idempotently, and reports sta
 		v: 1,
 		domains: ["single-cell-omics"],
 		via: "auto",
-		activated: [],
 	});
+	expect(firstData[0]).not.toHaveProperty("activated");
 	const skills = (firstData[0] as { skills: string[] }).skills;
 	expect(skills).toHaveLength(2);
 	expect(skillNames(session)).toEqual(expect.arrayContaining(skills));
@@ -105,7 +105,7 @@ it("returns native Pi deferred tools with a tool_search instruction and no activ
 	expect(JSON.stringify(result)).not.toContain("pi_analysis_run");
 	expect(JSON.stringify(result)).toContain("analysis_run");
 	expect(JSON.stringify(result)).toContain("tool_search");
-	expect(result).toMatchObject({ details: { activated: [] } });
+	expect((result as { details?: Record<string, unknown> })?.details).not.toHaveProperty("activated");
 	expect(JSON.stringify(session.messages)).toContain("capability_load");
 });
 
