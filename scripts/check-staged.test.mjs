@@ -53,7 +53,7 @@ function stagedFixture(t) {
 
 test("staged check rejects retired IPC and new legacy filenames and permits P5 modules", (t) => {
 	const { git, put, run } = stagedFixture(t);
-	const contracts = "packages/shared/src/host-api/index.ts";
+	const contracts = "packages/shared/src/contracts/index.ts";
 	const p5 = "packages/plugin-api/src/p5-facts.ts";
 	put(contracts, "export {};\n");
 	put(p5, "export {};\n");
@@ -70,13 +70,13 @@ test("staged check rejects retired IPC and new legacy filenames and permits P5 m
 	const blocked = run();
 	assert.equal(blocked.status, 1, blocked.stdout);
 	for (const file of blockedPaths) assert.ok(blocked.stderr.includes(file), blocked.stderr);
-	assert.doesNotMatch(blocked.stderr, /p5-facts|legacy-knowledge|host-api\/index/);
+	assert.doesNotMatch(blocked.stderr, /p5-facts|legacy-knowledge|contracts\/index/);
 });
 
 test("staged check reads complete staged exports even when the working copy permits them", (t) => {
 	const { git, put, run } = stagedFixture(t);
 	const index = "packages/shared/src/barrels/shared exports.ts";
-	const relative = 'export * from "./host-api";\nexport * from "./process-lanes/types";\n';
+	const relative = 'export * from "./contracts";\nexport * from "./process-lanes/types";\n';
 	put(index, 'export *\n as knowledge\n from "@gyoungwe/plugin-api/knowledge";\n');
 	git("add", index);
 	put(index, relative);

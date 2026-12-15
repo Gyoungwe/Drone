@@ -1,7 +1,6 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { RESEARCH_SKILL_SOURCES, researchSkillProfile } from "@drone/shared";
 import { normalizeHttpUrl, normalizeRepositoryUrl } from "./skill-url-parse";
 
 export { normalizeRepositoryUrl } from "./skill-url-parse";
@@ -111,52 +110,25 @@ function loadCustomSkillRepos(
 	return repos;
 }
 
-function resolveFromOfficialPacks(
-	name: string,
-	paths: readonly string[],
-): ResolvedSkillRepository | undefined {
+const OFFICIAL_RESEARCH_PACK_REPOS: Record<string, string> = {
+	nature: "https://github.com/Yuan1z0825/nature-skills",
+	scientific: "https://github.com/K-Dense-AI/scientific-agent-skills",
+	"anthropic-office": "https://github.com/anthropics/skills",
+	"openai-bio": "https://github.com/openai/plugins",
+	bioskills: "https://github.com/GPTomics/bioSkills",
+	academic: "https://github.com/Imbad0202/academic-research-skills",
+};
+
+function resolveFromOfficialPacks(paths: readonly string[]): ResolvedSkillRepository | undefined {
 	for (const candidate of paths) {
 		const normalizedPath = candidate.replaceAll("\\", "/");
 		const packMatch = normalizedPath.match(/\/skills\/research-packs\/([^/]+)\/(.+)$/u);
-		if (packMatch?.[1]) {
-			const packEntry = RESEARCH_SKILL_SOURCES.find((entry) => entry.id === packMatch[1]);
-			if (packEntry) {
-				return {
-					repository: `https://github.com/${packEntry.repository}`,
-					...(packMatch[2] ? { path: packMatch[2] } : {}),
-				};
+		if (packMatch?.[1] && Object.hasOwn(OFFICIAL_RESEARCH_PACK_REPOS, packMatch[1])) {
+			const repository = OFFICIAL_RESEARCH_PACK_REPOS[packMatch[1]];
+			if (repository) {
+				return { repository, ...(packMatch[2] ? { path: packMatch[2] } : {}) };
 			}
 		}
-	}
-	const profile = researchSkillProfile(name);
-	if (profile) {
-		const sourceEntry = RESEARCH_SKILL_SOURCES.find((entry) => entry.id === profile.source);
-		if (sourceEntry) {
-			return {
-				repository: `https://github.com/${sourceEntry.repository}`,
-				...(profile.path ? { path: profile.path } : {}),
-			};
-		}
-	}
-	for (const candidate of paths) {
-		const normalizedPath = candidate.replaceAll("\\", "/");
-		const sourceEntry = RESEARCH_SKILL_SOURCES.find((entry) =>
-			entry.skills.some(
-				(skill) =>
-					normalizedPath.endsWith(`/${skill.path}`) ||
-					normalizedPath.endsWith(`/skills/${skill.name}/SKILL.md`),
-			),
-		);
-		if (!sourceEntry) continue;
-		const locked = sourceEntry.skills.find(
-			(skill) =>
-				normalizedPath.endsWith(`/${skill.path}`) ||
-				normalizedPath.endsWith(`/skills/${skill.name}/SKILL.md`),
-		);
-		return {
-			repository: `https://github.com/${sourceEntry.repository}`,
-			...(locked?.path ? { path: locked.path } : {}),
-		};
 	}
 	return undefined;
 }
@@ -341,7 +313,7 @@ export function createSkillRepositoryResolver(
 	return (input) => {
 		const paths = candidatePaths(input.filePath);
 		return (
-			resolveFromOfficialPacks(input.name, paths) ??
+			resolveFromOfficialPacks(paths) ??
 			resolveFromSkillLock(input.name, paths, skillLock) ??
 			resolveFromCustomRepos(input, paths, customRepos) ??
 			resolveFromAncestors(paths, homeDir) ??

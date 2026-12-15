@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { RESEARCH_SKILL_SOURCES } from "./research-skills";
 import { WORKFLOW_DIRECTIONS, WORKFLOW_PROFILES, WORKFLOW_STAGES, workflowProfile } from "./workflow-catalog";
 
 describe("reviewed six-direction catalog", () => {
@@ -8,8 +7,6 @@ describe("reviewed six-direction catalog", () => {
 		expect(WORKFLOW_PROFILES).toHaveLength(269);
 		expect(new Set(WORKFLOW_PROFILES.map((p) => p.name)).size).toBe(269);
 		expect(WORKFLOW_PROFILES.filter((p) => p.source === "project")).toHaveLength(7);
-		for (const source of RESEARCH_SKILL_SOURCES)
-			for (const skill of source.skills) expect(workflowProfile(skill.name)?.source).toBe(source.id);
 	});
 	it("keeps foundations internal and classifies by actual task rather than similar names", () => {
 		expect(workflowProfile("nature-shared")?.direction).toBe("internal");

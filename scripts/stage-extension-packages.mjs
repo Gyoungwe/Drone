@@ -1,4 +1,4 @@
-// Stage the pure Pi extensions the desktop installer ships (packages/desktop/extension-packages).
+// Stage the pure Pi extensions the app ships (extension-packages).
 //
 //   node scripts/stage-extension-packages.mjs          fetch the locked Release assets with `gh`, verify, npm ci
 //   node scripts/stage-extension-packages.mjs --check  verify the staged tree only (no network)
@@ -16,7 +16,7 @@ import {
 	sha256Hex as sha256,
 } from "./lib/script-utils.mjs";
 
-export const EXTENSION_PACKAGES_DIR = join(root, "packages/desktop/extension-packages");
+export const EXTENSION_PACKAGES_DIR = join(root, "extension-packages");
 const ENTRY = /^\.\/dist\/(?:index(?:\.readonly)?|extension)\.mjs$/u;
 const LEGACY = ["plugin.manifest.json", "ui"];
 

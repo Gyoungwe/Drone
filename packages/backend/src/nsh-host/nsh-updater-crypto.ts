@@ -3,8 +3,7 @@ import { compareSemver } from "./nsh-updater";
 
 /**
  * Production offline Ed25519 SPKI PEM public keys keyed by `keyId`.
- * Matches `packages/desktop/src/main/core-update/verifier.ts` (`PUBLIC_KEYS.v1`)
- * without importing `packages/desktop/`.
+ * Used to verify signed NSH hot-update manifests (`PUBLIC_KEYS.v1`).
  */
 export const PUBLIC_KEYS: Readonly<Record<string, string>> = Object.freeze({
 	v1: [

@@ -29,8 +29,8 @@ import { REPO_ROOT as ROOT } from "./lib/script-utils.mjs";
 
 export const DOMAINS_FILE = join(ROOT, "packages/contracts/src/router/domains.ts");
 /** Host-owned skills. Vendored extension skills are release copies: the extension repository checks them. */
-const DEFAULT_SKILL_ROOTS = ["packages/desktop/resources/skills", "packages/harness/skills"];
-const DEFAULT_TOOL_ROOTS = ["packages", "packages/desktop/extension-packages/node_modules/@gyoungwe"];
+const DEFAULT_SKILL_ROOTS = ["packages/harness/skills"];
+const DEFAULT_TOOL_ROOTS = ["packages", "extension-packages/node_modules/@gyoungwe"];
 /** Pi built-ins with an underscore (others never look like a tool reference here). */
 const PI_BUILTIN_TOOLS = ["tool_search", "apply_patch"];
 /** `name: "x_y"` in a tool definition, or a `…TOOL… = "x_y"` constant that one refers to. */

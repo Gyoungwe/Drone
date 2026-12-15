@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	compareSemver,
 	DEFAULT_LATEST_RELEASE_URL,
@@ -30,6 +31,8 @@ export interface UpdateHandlerOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly platform?: NodeJS.Platform;
 	readonly shellVersion?: string;
+	readonly cwd?: string;
+	readonly moduleUrl?: string;
 }
 
 export interface RemoteHotBundle {
@@ -41,18 +44,38 @@ export interface RemoteHotBundle {
 	readonly loopbackBaseUrl?: string;
 }
 
+function readDroneRootPackageVersion(file: string): string | null {
+	if (!existsSync(file)) return null;
+	try {
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as {
+			name?: unknown;
+			version?: unknown;
+			workspaces?: unknown;
+		};
+		if (parsed.name !== "drone" || !Array.isArray(parsed.workspaces)) return null;
+		const v = typeof parsed.version === "string" ? parsed.version.trim().replace(/^v/, "") : "";
+		return /^\d+\.\d+\.\d+/.test(v) ? v : null;
+	} catch {
+		return null;
+	}
+}
+
 export function resolveShellVersion(opts: UpdateHandlerOptions, env: NodeJS.ProcessEnv): string {
 	const explicit = (opts.shellVersion ?? env.DRONE_SHELL_VERSION ?? "").trim().replace(/^v/, "");
 	if (explicit && /^\d+\.\d+\.\d+/.test(explicit)) return explicit;
-	for (const rel of ["packages/desktop/package.json", "../desktop/package.json", "package.json"]) {
-		const file = resolve(process.cwd(), rel);
-		if (!existsSync(file)) continue;
-		try {
-			const v = (JSON.parse(readFileSync(file, "utf8")) as { version?: unknown }).version;
-			if (typeof v === "string" && /^\d+\.\d+\.\d+/.test(v.trim())) return v.trim().replace(/^v/, "");
-		} catch {
-			// Try next package.json candidate.
-		}
+	const candidates: string[] = [];
+	try {
+		candidates.push(fileURLToPath(new URL("../../../../../package.json", opts.moduleUrl ?? import.meta.url)));
+	} catch {
+		// Non-file module URL; fall through to cwd candidates and default fallback.
+	}
+	const baseCwd = opts.cwd ?? process.cwd();
+	for (const rel of ["package.json", "../package.json", "../../package.json", "../../../package.json"]) {
+		candidates.push(resolve(baseCwd, rel));
+	}
+	for (const file of candidates) {
+		const version = readDroneRootPackageVersion(file);
+		if (version) return version;
 	}
 	return "0.40.0";
 }

@@ -32,7 +32,6 @@ const hostForbiddenPackages = new Set([
 ]);
 const packageSpecifier =
 	/(["'`])(@gyoungwe\/(?:pi-[\w.-]+|desktop-ui-pack|research-suite))(?:\/[^"'`\r\n]*)?\1/g;
-const domainResource = /research-workbench|\.pi\/(?:extensions|skills\/)|plugin-packages|vendor\/plugins/;
 const domainCommand =
 	/(?:^|[\n;&|()])\s*npm\s+(?:run|run-script)\s+(["']?)(?:build:pi-(?:core|research)|fetch:plugins|check:(?:[\w:-]+-runtime|pi-research|pi-core|builtin-plugins))\1(?=$|[\s;&|()])/;
 const domainChannelName =
@@ -107,36 +106,6 @@ function inventorySourceImports(root, packageDirs) {
 	return findings;
 }
 
-function yamlScalar(source) {
-	const quoted = source.match(/^(["'])(.*?)\1(?=\s*(?:#|$))/);
-	return quoted ? quoted[2] : source.replace(/\s+#.*$/, "").trimEnd();
-}
-
-function inventoryBuilderResources(source) {
-	const findings = [];
-	let resourcesIndent = Infinity;
-	for (const line of source.split(/\r?\n/)) {
-		const content = line.trimStart();
-		if (!content || content.startsWith("#")) continue;
-		const indent = line.length - content.length;
-		if (indent < resourcesIndent || (indent === resourcesIndent && !content.startsWith("-"))) {
-			resourcesIndent = Infinity;
-		}
-		if (/^extraResources:\s*(?:#.*)?$/.test(content)) resourcesIndent = indent;
-		const resource = content.match(/^(?:-\s+)?from:\s+(.+)/);
-		if (resource && resourcesIndent !== Infinity) {
-			const value = yamlScalar(resource[1]);
-			if (domainResource.test(value)) findings.push(value);
-		}
-		const beforePack = indent === 0 && content.match(/^beforePack:\s+(.+)/);
-		if (beforePack) {
-			const value = yamlScalar(beforePack[1]);
-			if (/(?:^|[/\\])[^/\\]*research[^/\\]*$/.test(value)) findings.push(`beforePack:${value}`);
-		}
-	}
-	return findings;
-}
-
 function inventoryHostCatalog(root) {
 	const source = readOptional(join(root, hostCatalogFile));
 	if (source === undefined) return [];
@@ -180,11 +149,10 @@ function contractChannels(file, source) {
 
 function inventoryDomainChannels(root) {
 	const channels = [];
-	const hostApi = join(root, "packages/shared/src/host-api");
-	if (!existsSync(hostApi)) return channels;
-	for (const entry of readdirSync(hostApi, { withFileTypes: true })) {
-		if (!entry.isFile() || !entry.name.endsWith(".ts") || entry.name.includes(".test.")) continue;
-		const file = join(hostApi, entry.name);
+	const sharedSrc = join(root, "packages/shared/src");
+	if (!existsSync(sharedSrc)) return channels;
+	for (const file of sourceFiles(sharedSrc)) {
+		if (!file.endsWith(".ts")) continue;
 		const source = readFileSync(file, "utf8");
 		channels.push(...ipcChannelLiterals(source), ...contractChannels(file, source));
 	}
@@ -201,14 +169,13 @@ export function collectZeroDomainFindings(root) {
 	const rootManifest = readManifest(join(root, "package.json"));
 	const lock = readOptional(join(root, "plugins.lock.json"));
 	const plugins = lock === undefined ? [] : JSON.parse(lock).plugins;
-	const builder = readOptional(join(root, "packages/desktop/electron-builder.yml"));
 	const findings = {
 		lockEntries: plugins.map((plugin) => plugin.name),
 		builtinEntries: plugins.filter((plugin) => plugin.builtin === true).map((plugin) => plugin.name),
 		hostDependencies: inventoryDependencies(root, packageDirs, rootManifest),
 		hostSourceImports: inventorySourceImports(root, packageDirs),
 		hostCatalogEntries: inventoryHostCatalog(root),
-		builderResources: inventoryBuilderResources(builder ?? ""),
+		builderResources: [],
 		rootScripts: Object.entries(rootManifest.scripts ?? {})
 			.filter(([, command]) => domainCommand.test(command))
 			.map(([name]) => name),

@@ -30,7 +30,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		version: "",
 		out: "",
 		nodeBin: process.execPath,
-		icon: join(REPO_ROOT, "packages/desktop/build/icon.png"),
+		icon: join(REPO_ROOT, "assets/icon.png"),
 		nshBin: "nsh",
 		...extraFlags,
 	};
@@ -149,7 +149,7 @@ export function validateCommonNshPackageOptions(options) {
 	const hostDir = resolve(options.hostDir ?? "");
 	const outDir = resolve(options.out ?? "");
 	const nodeBin = resolve(options.nodeBin ?? process.execPath);
-	const icon = resolve(options.icon ?? join(REPO_ROOT, "packages/desktop/build/icon.png"));
+	const icon = resolve(options.icon ?? join(REPO_ROOT, "assets/icon.png"));
 	const version = String(options.version ?? "")
 		.trim()
 		.replace(/^v/, "");

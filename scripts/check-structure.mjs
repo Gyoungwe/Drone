@@ -77,7 +77,7 @@ export function scanGlueSource(file, text, legacyKnowledgeAllowed) {
 		findings.push({
 			rule: "G5-ipc",
 			line: 1,
-			detail: "retired IPC module. Use packages/shared/src/host-api/",
+			detail: "retired IPC module. Use domain modules under packages/shared/src/",
 		});
 	}
 	if (forbiddenLegacyName(file, legacyKnowledgeAllowed)) {

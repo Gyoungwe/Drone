@@ -92,27 +92,16 @@ function scanSdkImports(file, text, rel, findings) {
 }
 
 function scanFile(file, text, rel, findings) {
-	const isRenderer = rel.startsWith("packages/desktop/src/renderer/");
 	const domain = rel.match(/^packages\/(knowledge|tasks|research)\//)?.[1];
 	scanSdkImports(file, text, rel, findings);
 
 	// R2: domain packages stay independent from host and SDK layers.
 	if (domain) {
 		const forbidden =
-			/(?:from\s*["']|import\s*\(\s*["']|require\s*\(\s*["'])(electron|@earendil-works\/pi-[^"']+|@drone\/(?:backend|desktop))(?=["'])/g;
+			/(?:from\s*["']|import\s*\(\s*["']|require\s*\(\s*["'])(electron|@earendil-works\/pi-[^"']+|@drone\/backend)(?=["'])/g;
 		for (const match of text.matchAll(forbidden)) {
 			const offset = match.index ?? 0;
 			addFinding(findings, "R2", file, lineNumber(text, offset), `domain import ${match[1]}`);
-		}
-	}
-
-	// R3: renderer may only cross package boundaries through shared.
-	if (isRenderer) {
-		const forbidden =
-			/(?:from\s*["']|import\s*\(\s*["']|require\s*\(\s*["'])(@drone\/(?!shared(?:["'/])|desktop(?:["'/]))[^"']+|electron|@earendil-works\/pi-[^"']+)(?=["'])/g;
-		for (const match of text.matchAll(forbidden)) {
-			const offset = match.index ?? 0;
-			addFinding(findings, "R3", file, lineNumber(text, offset), `renderer import ${match[1]}`);
 		}
 	}
 
@@ -133,17 +122,6 @@ function scanFile(file, text, rel, findings) {
 		addFinding(findings, "R5", file, lineNumber(text, offset), `relative .pi path ${match[1]}`);
 	}
 	scanDomainRules(file, text, rel, domain, findings);
-
-	// R9 (UI 追平 U1): renderer 组件的 className 只用语义 token —— 禁止 Tailwind 调色板类
-	// （red-600、amber-500…）和任意值 6 位 hex（text-[#c9d3f5]）。canvas/图表的数据配色常量不在此列。
-	if (/^packages\/desktop\/src\/renderer\/.*\.tsx$/.test(rel) && !rel.endsWith(".test.tsx")) {
-		const palette =
-			/\b(?:bg|text|border|ring|fill|stroke|outline|from|to|via|divide|decoration|accent)-(?:red|rose|amber|yellow|orange|green|emerald|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|slate|gray|zinc|neutral|stone)-\d{2,3}\b|-\[#[0-9a-fA-F]{6}\]/g;
-		for (const match of text.matchAll(palette)) {
-			const offset = match.index ?? 0;
-			addFinding(findings, "R9", file, lineNumber(text, offset), `palette class ${match[0]}`);
-		}
-	}
 }
 
 function scanDomainRules(file, text, rel, domain, findings) {
@@ -228,7 +206,7 @@ async function scan(legacyKnowledgeAllowed) {
 
 /**
  * R8: installable Pi packages must be self-contained. Their generated dist
- * cannot import Electron, the Desktop/backend composition roots, or reach
+ * cannot import Electron, the backend composition root, or reach
  * outside the package with a ../../ import. Source packages are checked by the
  * normal rules above; this extra pass covers the emitted artifact that users
  * actually install.
@@ -244,7 +222,7 @@ async function scanPluginDist(findings) {
 		for (const file of files) {
 			const text = await readFile(file, "utf8");
 			for (const match of text.matchAll(
-				/(?:from\s*["']|import\s*\(\s*["']|require\s*\(\s*["'])(electron|@drone\/(?:backend|desktop))(?=["'])/g,
+				/(?:from\s*["']|import\s*\(\s*["']|require\s*\(\s*["'])(electron|@drone\/backend)(?=["'])/g,
 			)) {
 				const offset = match.index ?? 0;
 				addFinding(findings, "R8", file, lineNumber(text, offset), `plugin dist host import ${match[1]}`);

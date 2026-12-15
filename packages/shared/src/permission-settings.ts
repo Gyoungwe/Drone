@@ -142,3 +142,12 @@ export interface PermissionAuditTailEntry {
 	cwd?: string;
 	boundary?: "outside-write" | "outside-read" | "temporary";
 }
+
+/** 项目信任现状（只读查询的结果；不弹窗、不写盘） */
+export interface ProjectTrustState {
+	trusted: boolean;
+	/** trust.json 里保存过的决定（含上层目录继承）；null = 没做过决定 */
+	decision: boolean | null;
+	/** 项目里有没有需要信任才加载的资源（.pi/ 扩展、设置、项目技能等） */
+	protectedResources: boolean;
+}

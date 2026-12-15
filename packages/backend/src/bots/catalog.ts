@@ -17,7 +17,7 @@ export function bundledDigest(content: string): string {
 export const userBotsDir = (agentDir: string): string => join(agentDir, "agents");
 
 /**
- * Shipped bot definitions: directory + compiled digest manifest (`bundled-bots-manifest.ts`).
+ * Shipped bot definitions: directory + compiled digest manifest (verified via `botDigests` in `nsh-host/cli.ts`).
  * Only files inside `dir` whose relative path and LF-normalized sha256 match `digests` are treated as bundled.
  */
 export interface BundledBots {

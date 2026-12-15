@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PermissionsContract, type TrustRequest } from "@drone/shared";
+import type { TrustRequest } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 import { unattendedProjectTrusted } from "../src/dispatch/host";
 import { probePermission } from "../src/permissions";
@@ -204,11 +204,11 @@ describe("补救入口：改信任必须经用户在信任窗里确认", () => {
 });
 
 describe("模型和插件调不到改信任的接口", () => {
-	it("宿主接口里没有直接设信任的方法：唯一会改信任的 trustReview 只收 cwd，结果由信任窗决定", () => {
-		const methods = Object.keys(PermissionsContract.methods).filter((name) => /trust/i.test(name));
-		expect(methods.sort()).toEqual(["respondTrust", "trustGet", "trustReview"]);
-		const reviewArgs = PermissionsContract.methods.trustReview.args as { items?: unknown[] };
-		expect(reviewArgs.items).toHaveLength(1);
+	it("信任补救模块里没有直接设信任的导出：唯一会改信任的 reviewProjectTrustState 只收 (host, cwd)，结果由信任窗决定", async () => {
+		const remedyExports = await import("../src/services/project-trust-remedy");
+		const trustExports = Object.keys(remedyExports).filter((name) => /trust/i.test(name));
+		expect(trustExports.sort()).toEqual(["readProjectTrustState", "reviewProjectTrustState"]);
+		expect(remedyExports.reviewProjectTrustState.length).toBe(2);
 	});
 
 	it("模型改 trust.json 命中自保护规则（必须确认）", () => {

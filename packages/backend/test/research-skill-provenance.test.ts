@@ -1,13 +1,14 @@
-import { RESEARCH_SKILL_SOURCES } from "@drone/shared";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SessionResourceService } from "../src/services/session-resources";
+import { resolveSkillRepository } from "../src/services/skill-repository-url";
 
 describe("research skill provenance", () => {
 	it("exposes repository/path identity without product-level commit pins", async () => {
-		const source = RESEARCH_SKILL_SOURCES.find((entry) => entry.id === "nature");
-		if (!source) throw new Error("missing nature source");
-		const profile = source.skills.find((skill) => skill.bundled);
-		if (!profile) throw new Error("missing bundled nature skill");
+		const skillName = "nature-writing";
+		const skillRelPath = "skills/nature-writing/SKILL.md";
 		const service = new SessionResourceService({
 			options: {},
 			registry: {},
@@ -22,9 +23,9 @@ describe("research skill provenance", () => {
 							getSkills: () => ({
 								skills: [
 									{
-										name: profile.name,
+										name: skillName,
 										description: "fixture",
-										filePath: `/tmp/research-skills/${profile.path}`,
+										filePath: `/tmp/skills/research-packs/nature/${skillRelPath}`,
 										sourceInfo: { source: "local", scope: "user" },
 										disableModelInvocation: false,
 									},
@@ -47,8 +48,8 @@ describe("research skill provenance", () => {
 
 		const resources = await service.getLoadedResources("session");
 		expect(resources.skills[0]).toMatchObject({
-			repository: `https://github.com/${source.repository}`,
-			repositoryPath: profile.path,
+			repository: "https://github.com/Yuan1z0825/nature-skills",
+			repositoryPath: skillRelPath,
 		});
 		expect(resources.skills[0]).not.toHaveProperty("repositoryCommit");
 		// 侧栏「项目说明」照 Pi 实际加载的说明文件列（全局 + 各级上级目录），不在界面另算一遍
@@ -56,6 +57,50 @@ describe("research skill provenance", () => {
 			{ path: "/home/u/.pi/agent/AGENTS.md" },
 			{ path: "/work/AGENTS.md" },
 		]);
+	});
+
+	it("resolves provenance for both official research packs and userData repositories.json", () => {
+		const root = mkdtempSync(join(tmpdir(), "drone-skill-provenance-"));
+		try {
+			const userDataDir = join(root, "AppData");
+			const installRoot = join(userDataDir, "research-skills", "repositories", "custom-pack");
+			const customFile = join(installRoot, "skills", "custom-bio", "SKILL.md");
+			mkdirSync(join(installRoot, "skills", "custom-bio"), { recursive: true });
+			writeFileSync(customFile, "# Custom Bio");
+			writeFileSync(
+				join(userDataDir, "research-skills", "repositories.json"),
+				JSON.stringify({
+					version: 1,
+					repositories: [{ name: "custom-pack", source: "https://github.com/org/custom-bio", installRoot }],
+				}),
+			);
+
+			expect(
+				resolveSkillRepository(
+					{
+						name: "nature-writing",
+						filePath: "/tmp/skills/research-packs/nature/skills/nature-writing/SKILL.md",
+						source: "local",
+					},
+					{ homeDir: root, userDataDir },
+				),
+			).toEqual({
+				repository: "https://github.com/Yuan1z0825/nature-skills",
+				path: "skills/nature-writing/SKILL.md",
+			});
+
+			expect(
+				resolveSkillRepository(
+					{ name: "custom-bio", filePath: customFile, source: "local" },
+					{ homeDir: root, userDataDir },
+				),
+			).toEqual({
+				repository: "https://github.com/org/custom-bio",
+				path: "skills/custom-bio/SKILL.md",
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	it("reports duplicate tools with both package sources and keeps the first registration", async () => {

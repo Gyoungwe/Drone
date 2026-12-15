@@ -1,17 +1,17 @@
 <p align="center">
-  <img src="packages/desktop/build/icons/512x512.png" alt="Drone logo" width="112">
+  <img src="assets/icons/512x512.png" alt="Drone logo" width="112">
 </p>
 <h1 align="center">Drone</h1>
 <p align="center">
-  基于 <a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent">Pi 1.7.0</a> 的桌面端自主科研工作台：与原生 Pi 共用 <code>~/.pi/agent</code>，纯 Pi 扩展驱动，支持 Bot 编排与一次范围授权执行到交付。
+  基于 <a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent">Pi 1.9.0</a> 的自主科研工作台后端与 Harness：与原生 Pi 共用 <code>~/.pi/agent</code>，配合原生桌面前端 <a href="https://github.com/Gyoungwe/drone-nsh">Drone NSH</a>，纯 Pi 扩展驱动，支持 Bot 编排与一次范围授权执行到交付。
 </p>
 <p align="center">
-  <a href="docs/releases/v0.35.0.md"><img src="https://img.shields.io/badge/release-v0.35.0-111111?style=flat-square" alt="Release v0.35.0"></a>
+  <a href="https://github.com/Gyoungwe/Drone/releases"><img src="https://img.shields.io/github/v/release/Gyoungwe/Drone?style=flat-square&color=111111" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Gyoungwe/Drone?style=flat-square" alt="License MIT"></a>
   <a href="https://github.com/Gyoungwe/Drone/releases"><img src="https://img.shields.io/github/downloads/Gyoungwe/Drone/total?style=flat-square" alt="Downloads"></a>
   <a href="https://github.com/Gyoungwe/Drone/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Gyoungwe/Drone/ci.yml?style=flat-square" alt="CI"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24.0-339933?logo=nodedotjs&style=flat-square" alt="Node >=24.0">
-  <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20(arm64%20%2F%20x64)-0a66c2?style=flat-square" alt="macOS 13+ (arm64 / x64)">
+  <img src="https://img.shields.io/badge/platform-macOS%20arm64%20%2F%20Windows%20x64-0a66c2?style=flat-square" alt="macOS arm64 / Windows x64">
 </p>
 <p align="center">
   <a href="README.md">English</a> | <a href="README.zh.md">简体中文</a>
@@ -35,18 +35,18 @@ Drone `v0.35.0` 全面采用 **Quiet Monochrome Research Workbench v2** 统一�
 
 ## 核心能力
 
-### 1. 原生 Pi 1.7.0 与共享 `~/.pi/agent`
+### 1. 原生 Pi 1.9.0 与共享 `~/.pi/agent`
 
-Drone 在 Electron 主进程中直接内嵌官方 `@earendil-works/pi-coding-agent`（`1.7.0`）与 `@earendil-works/pi-ai`（`1.7.0`），不与原生 Pi CLI 隔离：
+Drone 在纯 Node 的 NSH 宿主进程中直接内嵌官方 `@earendil-works/pi-coding-agent`（`1.9.0`）与 `@earendil-works/pi-ai`（`1.9.0`），不与原生 Pi CLI 隔离：
 
 - **共享运行态** —— `~/.pi/agent` 下的会话、OAuth/API 凭据、模型配置与第三方 TypeScript 扩展在 Drone 与 Pi CLI 间直接互通；Drone 私有文件严格隔离在 `~/.pi/agent/drone/`。
 - **Pi 原生工具与 MCP** —— 启用原生 `tool_search` 与 Pi-native MCP 运行时接线（`MCP_RUNTIME_KIND = "pi-native"`），加载项目级资源前弹出两阶段项目信任确认。
 
 ### 2. 纯 Pi 扩展 + `@gyoungwe/drone-harness`
 
-本仓库发布桌面端界面、宿主能力（凭据保管、权限门、任务授权、计算作业、存储登记、Bot 子会话）以及随 App 内置的科研 harness [`packages/harness/`](packages/harness/)。所有领域能力均为纯 Pi 扩展，由 [Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions) 独立发布，也可直接装入普通 Pi CLI 单独使用。
+本仓库发布 Drone NSH 宿主后端（凭据保管、权限门、任务授权、计算作业、存储登记、Bot 子会话与 HTTP/SSE 网关）、共享契约以及内置科研 harness [`packages/harness/`](packages/harness/)。原生桌面端界面由 [Gyoungwe/drone-nsh](https://github.com/Gyoungwe/drone-nsh) 独立维护。所有领域能力均为纯 Pi 扩展，由 [Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions) 独立发布，也可直接装入普通 Pi CLI 单独使用。
 
-随 App 通过 [`packages/desktop/extension-packages/extensions.lock.json`](packages/desktop/extension-packages/extensions.lock.json) 锁定内置的 9 个官方扩展包：
+随 App 通过 [`extension-packages/extensions.lock.json`](extension-packages/extensions.lock.json) 锁定内置官方扩展包：
 
 | 扩展包 | 版本 | 领域职责 |
 | --- | --- | --- |
@@ -75,56 +75,42 @@ Drone 在 Electron 主进程中直接内嵌官方 `@earendil-works/pi-coding-age
 
 ---
 
-## `v0.35.0` macOS 实测性能与安全指标
+## 安装与升级
 
-基于 `v0.35.0` macOS arm64 打包实机验收数据（详见 [`docs/releases/v0.35.0.md`](docs/releases/v0.35.0.md)）：
-
-| 指标 | 实测结果 |
-| --- | --- |
-| 冷启动至 V2 就绪 | **`1.58s`** |
-| Node / 插件子进程数 | **`0`**（共 `4` 个 Electron 进程） |
-| 内存占用（RSS） | 空闲 **`626 MB`** / 活跃 **`828 MB`** |
-| 干净退出耗时 | **`62ms`** |
-| 自动化测试规模 | **`491`** 个测试文件覆盖全仓与门禁 |
-| 运行时安全加固 | 启用 Electron Fuses；主窗口导航限制与外链协议白名单（`http:` / `https:` / `mailto:`） |
-
----
-
-## 安装与升级（`v0.35.0`）
-
-前往 [GitHub Releases](https://github.com/Gyoungwe/Drone/releases) 下载 macOS 预编译安装包：
+前往 [GitHub Releases](https://github.com/Gyoungwe/Drone/releases) 下载 Drone NSH 预编译发布包：
 
 | 平台 | 安装包 / 压缩包 |
 | --- | --- |
-| macOS 13+（Apple Silicon） | `drone-mac-arm64.dmg` / `drone-mac-arm64.zip` |
-| macOS 13+（Intel） | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
+| macOS（Apple Silicon） | `drone-mac-arm64.dmg` |
+| Windows（x64） | `drone-windows-x64.zip` |
 
-> **系统要求**：**macOS 13+**（Ventura 及以上；Electron 44+ 停止支持 macOS 12）。
 > **macOS Homebrew 零摩擦安装与升级**：可执行 `brew tap Gyoungwe/drone && brew install --cask drone`（升级：`brew upgrade --cask drone`）。
-> **macOS 首次启动说明**：当前发布包为 ad-hoc 签名（未公证）。若 Gatekeeper 拦截，可执行 `xattr -cr /Applications/Drone.app`（或在 **系统设置 → 隐私与安全性** 中允许打开）。应用内置更新检查，可及时提示新版本。
-> **移动端伴侣（iPhone PWA 推送 & Android APK）**：在桌面端 **设置 › 手机互联** 扫码接入。iPhone（iOS 16.4+）通过 HTTPS（如 Tailscale `*.ts.net`）打开后点击 **分享 → 添加到主屏幕** 即可开启免过期原生 Web Push 推送；Android 可直接下载 [GitHub Releases](https://github.com/Gyoungwe/Drone/releases) 中的 `drone-android.apk`（支持开源 [Obtainium](https://obtainium.imranr.dev/) 自动追踪升级）。
-> **Windows 与代码签名**：Windows 安装包支持本地源码构建，并已预接 SignPath Foundation 免费开源代码签名流水线（公开策略见 [`docs/code-signing-policy.md`](docs/code-signing-policy.md)）。
+> **macOS 首次启动说明**：当前发布包为 ad-hoc 签名（未公证）。若 Gatekeeper 拦截，可执行 `xattr -cr /Applications/Drone.app`（或在 **系统设置 → 隐私与安全性** 中允许打开）。宿主支持 Ed25519 签名热更新。
+> **移动端伴侣**：在桌面端 **设置 › 手机互联** 扫码接入，即可通过 HTTPS（如 Tailscale `*.ts.net`）直接访问 NSH 网关内置的移动端 Web 应用。
+> **Windows 代码签名**：Windows 便携包已接入 SignPath Foundation 免费开源代码签名流水线（公开策略见 [`docs/code-signing-policy.md`](docs/code-signing-policy.md)）。
 
 ---
 
 ## 架构简图与快速开发
 
-Drone 采用 5 个 workspace 的 npm monorepo，坚持严格信任边界（renderer 绝不直接导入 Pi SDK，仅经沙箱化 `window.pi` preload 桥通信；详见 [`docs/PI-INJECTION.md`](docs/PI-INJECTION.md)）。
+Drone 由原生桌面前端（[`Gyoungwe/drone-nsh`](https://github.com/Gyoungwe/drone-nsh)）与本仓库 5 个 workspace 的 npm monorepo（`packages/backend`、`packages/shared`、`packages/contracts`、`packages/compute`、`packages/harness`）组成，坚持严格信任边界（详见 [`docs/PI-INJECTION.md`](docs/PI-INJECTION.md)）。
 
 ```mermaid
 flowchart LR
-  Desktop["packages/desktop\nElectron 主进程 + Preload + V2 界面"] --> Shared["packages/shared\nhost-api 契约与 transcript 状态机"]
-  Desktop --> Backend["packages/backend\nPi 1.7.0 SDK + Pi-native MCP + 宿主服务"]
+  NSH["Gyoungwe/drone-nsh\n原生桌面前端"] --> Backend["packages/backend\nNSH 宿主 + Pi 1.9.0 SDK + 宿主服务"]
+  Backend --> Shared["packages/shared\n领域类型与 transcript 状态机"]
+  Backend --> Contracts["packages/contracts\n@gyoungwe/drone-contracts"]
   Backend --> Compute["packages/compute\nSSH / Slurm 与本地计算"]
   Backend --> Harness["packages/harness\n@gyoungwe/drone-harness"]
-  Backend --> Ext["drone-pi-extensions\n9 个锁定纯 Pi 扩展\n(extensions.lock.json)"]
+  Backend --> Ext["drone-pi-extensions\n锁定纯 Pi 扩展\n(extension-packages/extensions.lock.json)"]
 ```
 
-- [`packages/shared/`](packages/shared/) —— 跨进程 host-api 类型契约与共享消息状态机
-- [`packages/backend/`](packages/backend/) —— 纯 Node 宿主服务与唯一的 Pi 1.7.0 SDK 运行时边界
+- [`packages/shared/`](packages/shared/) —— 共享领域类型、schema 与消息状态机
+- [`packages/contracts/`](packages/contracts/) —— `@gyoungwe/drone-contracts` 公共协议与权限辅助库
+- [`packages/backend/`](packages/backend/) —— 纯 Node NSH 宿主服务与唯一的 Pi 1.9.0 SDK 运行时边界
 - [`packages/compute/`](packages/compute/) —— 计算作业编排（本地、Docker、SSH/Slurm）
 - [`packages/harness/`](packages/harness/) —— `@gyoungwe/drone-harness` 内置 Bot 角色、工作手册与交付复核门禁
-- [`packages/desktop/`](packages/desktop/) —— Electron 主进程、CJS Preload 桥与 React 19 V2 界面
+- [`extension-packages/`](extension-packages/) —— 锁定版本与 SHA-256 的纯 Pi 扩展清单（`extensions.lock.json`）
 
 ### 快速启动
 
@@ -133,7 +119,7 @@ flowchart LR
 ```bash
 npm ci
 npm run stage:extension-packages
-npm run dev
+npm run build
 ```
 
 常用校验命令：

@@ -15,16 +15,12 @@ jobs:
   # git hooks, docs, root-level Markdown) skip the heavy suites; static checks still run
   # because lint and test:arch cover the scripts. Markdown under packages/ ships as
   # runtime skills, so only root-level *.md counts as dev-only.
-  # Code PRs that do not touch desktop/shared/harness/root manifests/scripts/CI skip the frozen
-  # @drone/desktop unit suite and Desktop build while still running all static checks,
-  # backend unit/SDK suites, non-desktop workspaces, and Zero-domain host.
   # push (main) and workflow_dispatch always run everything.
   changes:
     name: Classify changes
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.classify.outputs.code }}
-      desktop: ${{ steps.classify.outputs.desktop }}
     steps:
       - uses: actions/checkout@v6
         if: github.event_name == 'pull_request'
@@ -35,10 +31,8 @@ jobs:
         shell: bash
         run: |
           code=true
-          desktop=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             code=false
-            desktop=false
             while IFS= read -r f; do
               case "$f" in
                 .claude/*|.agents/*|.githooks/*|docs/*) ;;
@@ -46,15 +40,9 @@ jobs:
                 *.md) ;;
                 *) code=true ;;
               esac
-              case "$f" in
-                packages/desktop/*|packages/shared/*|packages/harness/*|package.json|package-lock.json|patches/*|tsconfig.base.json|scripts/*|.github/workflows/ci.yml)
-                  desktop=true
-                  ;;
-              esac
             done < <(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
-          echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
   static:
     name: Checks & unit (${{ matrix.os }})
@@ -66,7 +54,6 @@ jobs:
     needs: [changes]
     runs-on: ${{ matrix.os }}
     env:
-      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
       NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - uses: actions/checkout@v6
@@ -74,9 +61,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run lint
       - name: Check native idioms
@@ -91,22 +76,11 @@ jobs:
       - run: npm run test:scripts
       - name: Report unused files and exports
         run: npm run knip
-      - run: npm run test:research-packaging
-      - name: Prepare test runtime
-        if: needs.changes.outputs.code == 'true'
-        run: npm run prepare:test
       - name: Backend unit tests
         if: needs.changes.outputs.code == 'true'
         run: npm run test:unit
-      # The installer ships pi-packages/node_modules; verify the mapping, pins and that the adapter loads.
-      - name: Stage pi-packages
-        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop == 'true'
-        run: npm run stage:pi-packages
-      - name: Check pi-packages
-        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop == 'true'
-        run: npm run check:pi-packages
-      - name: Desktop build
-        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop == 'true'
+      - name: Build workspaces
+        if: needs.changes.outputs.code == 'true'
         run: npm run build
 
   sdk-workspace:
@@ -119,7 +93,6 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     env:
-      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
       NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - uses: actions/checkout@v6
@@ -127,13 +100,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
-      - run: npm run prepare:test
-      # Stage any pinned pi-packages (MCP uses Pi 1.7 native runtime).
-      - run: npm run stage:pi-packages
       # Bundled pure Pi extensions (locked Release assets, SHA-checked); the bot-memory and
       # memory-promote SDK tests run against the real locked pi-core.
       - name: Cache bundled extension packages
@@ -141,9 +109,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: |
-            packages/desktop/extension-packages/node_modules
-            packages/desktop/extension-packages/tarballs
-          key: ext-pkgs-${{ runner.os }}-${{ hashFiles('packages/desktop/extension-packages/extensions.lock.json', 'packages/desktop/extension-packages/package.json', 'packages/desktop/extension-packages/package-lock.json', 'scripts/stage-extension-packages.mjs') }}
+            extension-packages/node_modules
+            extension-packages/tarballs
+          key: ext-pkgs-${{ runner.os }}-${{ hashFiles('extension-packages/extensions.lock.json', 'extension-packages/package.json', 'extension-packages/package-lock.json', 'scripts/stage-extension-packages.mjs') }}
       - name: Stage bundled extension packages
         if: steps.ext-cache.outputs.cache-hit != 'true'
         env:
@@ -161,12 +129,6 @@ jobs:
       - run: npm test -w @gyoungwe/drone-harness
       - run: npm test -w @gyoungwe/drone-contracts
       - run: npm run test:upgrade
-      - name: Preload real-load (required)
-        if: needs.changes.outputs.desktop == 'true'
-        run: npm run test:preload
-      - name: Desktop unit tests
-        if: needs.changes.outputs.desktop == 'true'
-        run: npm test -w @drone/desktop -- --exclude src/preload/preload-load.test.ts
 
   zero-domain:
     name: Zero-domain host
@@ -181,9 +143,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/pi-packages/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
       - name: Assert zero-domain status and zero counts
         run: |
@@ -197,7 +157,6 @@ jobs:
             }
             console.log("Verified zero-domain status:", raw);
           '
-      - run: npm run prepare:test
       - name: Zero-domain host startup, 1-turn chat, and clean shutdown smoke
         run: npm run test:sdk -- test/zero-domain-host-sdk.test.ts
 
