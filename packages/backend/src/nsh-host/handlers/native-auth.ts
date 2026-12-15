@@ -24,9 +24,8 @@ function run() {
 
 const winDialog = [
 	"$ErrorActionPreference='Stop'",
-	"[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)",
-	"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)",
-	"$raw=[Console]::In.ReadToEnd()",
+	"$utf8=[System.Text.UTF8Encoding]::new($false)",
+	"$sr=[System.IO.StreamReader]::new([Console]::OpenStandardInput(),$utf8); $raw=$sr.ReadToEnd(); $sr.Dispose()",
 	"$payload=$raw | ConvertFrom-Json",
 	"if ($payload.url) { Start-Process -FilePath ([string]$payload.url) }",
 	"if (-not $payload.message) { exit 0 }",
@@ -42,8 +41,8 @@ const winDialog = [
 	"$form.WindowState=[System.Windows.Forms.FormWindowState]::Normal",
 	"$form.Font=New-Object System.Drawing.Font('Microsoft YaHei UI',9)",
 	"$form.ClientSize=New-Object System.Drawing.Size(520,230)",
-	"$label=New-Object System.Windows.Forms.Label; $label.Text=[string]$payload.message",
-	"$label.Left=20; $label.Top=18; $label.AutoSize=$true; $label.MaximumSize=New-Object System.Drawing.Size(480,96)",
+	"$label=New-Object System.Windows.Forms.Label; $label.Text=[string]$payload.message; $label.UseMnemonic=$false",
+	"$label.Left=20; $label.Top=18; $label.AutoSize=$true; $label.MaximumSize=New-Object System.Drawing.Size(480,280)",
 	"$form.Controls.Add($label)",
 	"$labelBottom=$label.Top+$label.GetPreferredSize($label.MaximumSize).Height",
 	"$ctrl=$null; $ctrlTop=[Math]::Max(76,$labelBottom+14)",
@@ -77,7 +76,9 @@ const winDialog = [
 	"$dialogResult=$form.ShowDialog()",
 	"if ($payload.notice) { exit 0 }",
 	"if ($dialogResult -ne [System.Windows.Forms.DialogResult]::OK) { exit 1 }",
-	"if ($payload.options) { if ($ctrl.SelectedIndex -ge 0) { [Console]::Out.Write([string]$ctrl.SelectedIndex) } } else { [Console]::Out.Write($ctrl.Text) }",
+	"$sw=[System.IO.StreamWriter]::new([Console]::OpenStandardOutput(),$utf8)",
+	"if ($payload.options) { if ($ctrl.SelectedIndex -ge 0) { $sw.Write([string]$ctrl.SelectedIndex) } } else { $sw.Write($ctrl.Text) }",
+	"$sw.Flush(); $sw.Dispose()",
 ].join("\n");
 
 export type NativePromptInput = {
