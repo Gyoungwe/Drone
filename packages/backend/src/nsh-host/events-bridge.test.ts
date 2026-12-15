@@ -240,3 +240,80 @@ it("keeps agent_settled idempotent after a normal agent_end", () => {
 	]);
 	detach();
 });
+
+it("emits terminal stream_delta(done) and finalizes dangling thinking on agent_settled even without agent_start or messageIds", () => {
+	const { emit, emitted, messageIds, detach } = createBridgeFixture();
+
+	// Mid-stream attach / subscribe without agent_start or message_start(assistant)
+	emit("s5", {
+		type: "message_update",
+		assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } as never,
+	} as never);
+	emit("s5", {
+		type: "message_update",
+		assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "mid-stream thought" } as never,
+	} as never);
+	expect(messageIds.has("s5")).toBe(false);
+
+	emit("s5", { type: "agent_settled", aborted: true } as never);
+	// Repeated agent_settled must stay idempotent
+	emit("s5", { type: "agent_settled", aborted: true } as never);
+
+	// Tool-only mid-stream session without agent_start must also settle cleanly
+	emit("s6", {
+		type: "tool_execution_start",
+		toolCallId: "t6",
+		toolName: "bash",
+		args: { command: "ls" },
+	} as never);
+	expect(messageIds.has("s6")).toBe(false);
+	emit("s6", { type: "agent_settled", aborted: true } as never);
+	emit("s6", { type: "agent_settled", aborted: true } as never);
+
+	// Idle session with zero activity must NOT emit a spurious stream_delta(done)
+	emit("s-idle", { type: "agent_settled", aborted: false } as never);
+
+	const deltas = emitted.filter(
+		(e): e is Extract<DroneEvent, { type: "stream_delta" }> => e.type === "stream_delta",
+	);
+	expect(deltas).toEqual([
+		{ type: "stream_delta", sessionId: "s5", messageId: "msg_s5", delta: "", done: true },
+		{ type: "stream_delta", sessionId: "s6", messageId: "msg_s6", delta: "", done: true },
+	]);
+	expect(emitted.some((e) => isThinkingDone(e, "s5", "msg_s5", "mid-stream thought"))).toBe(true);
+	detach();
+});
+
+it("does not emit premature stream_delta(done) on agent_end(willRetry: true) and settles once when retry finishes", () => {
+	const { emit, emitted, messageIds, detach } = createBridgeFixture();
+
+	emit("s7", { type: "agent_start" });
+	const msgId = messageIds.get("s7");
+	emit("s7", {
+		type: "message_update",
+		assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } as never,
+	} as never);
+	emit("s7", {
+		type: "message_update",
+		assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "attempt 1" } as never,
+	} as never);
+	emit("s7", { type: "agent_end", messages: [], willRetry: true } as never);
+
+	// Dangling thinking from attempt 1 is finalized, but session stays active (no done: true yet)
+	expect(emitted.some((e) => isThinkingDone(e, "s7", msgId, "attempt 1"))).toBe(true);
+	expect(emitted.filter((e) => e.type === "stream_delta")).toHaveLength(0);
+	expect(messageIds.get("s7")).toBe(msgId);
+
+	// If retry aborts via agent_settled without another agent_end, done: true is emitted once
+	emit("s7", { type: "agent_settled", aborted: true } as never);
+	emit("s7", { type: "agent_settled", aborted: true } as never);
+
+	expect(messageIds.has("s7")).toBe(false);
+	const deltas = emitted.filter(
+		(e): e is Extract<DroneEvent, { type: "stream_delta" }> => e.type === "stream_delta",
+	);
+	expect(deltas).toEqual([
+		{ type: "stream_delta", sessionId: "s7", messageId: msgId, delta: "", done: true },
+	]);
+	detach();
+});

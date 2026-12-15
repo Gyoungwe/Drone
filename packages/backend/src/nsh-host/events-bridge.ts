@@ -256,6 +256,13 @@ function mapSessionEvent(
 	return null;
 }
 
+const ACTIVE_SESSION_EVENTS = new Set([
+	"agent_start",
+	"message_update",
+	"tool_execution_start",
+	"tool_execution_end",
+]);
+
 function subscribeSessionEvents(
 	backend: Partial<BackendServices>,
 	emit: (event: DroneEvent) => void,
@@ -263,28 +270,29 @@ function subscribeSessionEvents(
 	unsubs: Array<() => void>,
 ) {
 	const blocks = new Map<string, number>();
+	const active = new Set<string>();
 	const state = createSessionTraceState();
 
 	if (backend.sessions?.onEvent) {
 		unsubs.push(
 			backend.sessions.onEvent((sessionId, event) => {
-				if (
-					(event.type === "agent_start" ||
-						(event.type === "message_start" && event.message.role === "assistant")) &&
-					!messageIds.has(sessionId)
-				) {
+				const isAssistantStart = event.type === "message_start" && event.message.role === "assistant";
+				if ((event.type === "agent_start" || isAssistantStart) && !messageIds.has(sessionId))
 					messageIds.set(sessionId, newPromptIds().assistantMessageId);
-				}
-				if (event.type === "message_start" && event.message.role === "assistant") {
+				if (isAssistantStart) {
 					blocks.set(sessionId, event.message.timestamp);
 					state.thinking.hasBlock.delete(sessionId);
 				}
+				if (isAssistantStart || ACTIVE_SESSION_EVENTS.has(event.type)) active.add(sessionId);
 				const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
 				const blockId = blocks.get(sessionId) ?? 0;
+				const willRetry = event.type === "agent_end" && Boolean((event as { willRetry?: boolean }).willRetry);
 				const isTerminal =
-					event.type === "agent_end" || (event.type === "agent_settled" && messageIds.has(sessionId));
+					(event.type === "agent_end" && !willRetry) ||
+					(event.type === "agent_settled" && (messageIds.has(sessionId) || active.has(sessionId)));
 				const shouldFinalizeThinking =
 					event.type === "tool_execution_start" ||
+					event.type === "agent_end" ||
 					isTerminal ||
 					(event.type === "message_end" && event.message.role === "assistant");
 				if (shouldFinalizeThinking) {
@@ -295,6 +303,7 @@ function subscribeSessionEvents(
 					? { type: "stream_delta", sessionId, messageId: id, delta: "", done: true }
 					: mapSessionEvent(sessionId, event, id, blockId, state);
 				if (isTerminal || event.type === "agent_settled") {
+					active.delete(sessionId);
 					blocks.delete(sessionId);
 					clearSessionTraceState(state, sessionId);
 				}
@@ -303,17 +312,15 @@ function subscribeSessionEvents(
 					if (mapped.done) messageIds.delete(sessionId);
 				}
 				if (mapped) emit(mapped);
-				if (mapped && "handoff" in mapped && mapped.handoff) {
+				if (mapped && "handoff" in mapped && mapped.handoff)
 					emit({ type: "subagent_handoff", sessionId, handoff: mapped.handoff });
-				}
 				const childUpdate = state.subagents.applyChildEvent(sessionId, event);
-				if (childUpdate) {
+				if (childUpdate)
 					emit({
 						type: "subagent_handoff",
 						sessionId: childUpdate.parentSessionId,
 						handoff: childUpdate.snapshot,
 					});
-				}
 				if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
 					const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
 					if (todos !== null) emit({ type: "stream_delta", sessionId, messageId: id, delta: "", todos });
@@ -350,26 +357,23 @@ export function bridgeBackendEvents(
 				}),
 			),
 		);
-	if (backend.sessions?.onAskRequest) {
+	if (backend.sessions?.onAskRequest)
 		unsubs.push(
 			backend.sessions.onAskRequest((req) => emit({ type: "ask_request", request: mapAskRequest(req) })),
 		);
-	}
-	if (backend.sessions?.onAskResolved) {
+	if (backend.sessions?.onAskResolved)
 		unsubs.push(
 			backend.sessions.onAskResolved(({ sessionId, requestId }) =>
 				emit({ type: "ask_resolved", sessionId, requestId }),
 			),
 		);
-	}
-	if (backend.approvals?.onRequest) {
+	if (backend.approvals?.onRequest)
 		unsubs.push(
 			backend.approvals.onRequest((req) =>
 				emit({ type: "permission_request", request: mapPermissionRequest(req) }),
 			),
 		);
-	}
-	if (backend.approvals?.onResolved) {
+	if (backend.approvals?.onResolved)
 		unsubs.push(
 			backend.approvals.onResolved((res) => {
 				if (res.answered) return;
@@ -377,14 +381,12 @@ export function bridgeBackendEvents(
 				emit({ type: "permission_resolved", requestId: res.requestId, decision });
 			}),
 		);
-	}
-	if (backend.computeAdapter?.onJobUpdated) {
+	if (backend.computeAdapter?.onJobUpdated)
 		unsubs.push(
-			backend.computeAdapter.onJobUpdated((job) => {
-				emit({ type: "job_updated", job: mapSharedComputeJob(job) });
-			}),
+			backend.computeAdapter.onJobUpdated((job) =>
+				emit({ type: "job_updated", job: mapSharedComputeJob(job) }),
+			),
 		);
-	}
 
 	return () => {
 		for (const unsub of unsubs.splice(0)) {
