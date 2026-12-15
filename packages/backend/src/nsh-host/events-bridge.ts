@@ -15,7 +15,7 @@ import {
 	routing,
 	toolStep,
 } from "./conversation-trace";
-import { TURN_TIMING_CUSTOM_TYPE, TurnTimingTracker } from "./events-bridge-timing";
+import { persistTurnTiming, TurnTimingTracker } from "./events-bridge-timing";
 import { buildLifecycleSnapshot, SubagentSnapshotTracker } from "./subagent-snapshot";
 import {
 	clearThinkingTraceState,
@@ -302,7 +302,7 @@ function subscribeSessionEvents(
 					? { type: "stream_delta", sessionId, messageId: id, delta: "", done: true }
 					: mapSessionEvent(sessionId, event, id, blockId, state);
 				const timing = state.timing.observe(sessionId, event);
-				if (timing) backend.sessions?.appendCustomEntry?.(sessionId, TURN_TIMING_CUSTOM_TYPE, timing);
+				persistTurnTiming(backend.sessions, sessionId, timing);
 				if (isTerminal || event.type === "agent_settled") {
 					active.delete(sessionId);
 					blocks.delete(sessionId);

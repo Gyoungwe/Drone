@@ -81,6 +81,11 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 		"4ad0127313b9686a4f34a669e3346ffbcdc3298277bd56934a9db066c908d4e4",
 	);
 	assert.equal(raw.includes("longbridge/nsh"), false, "release.yml must not download from longbridge/nsh");
+	assert.match(allRunText, /gh release download "\$env:NSH_TOOLCHAIN_TAG" --repo "\$env:NSH_TOOLCHAIN_REPO"/);
+	assert.equal(
+		raw.includes('$NSH_TOOLCHAIN_TAG" --repo "$NSH_TOOLCHAIN_REPO" --pattern $env:ARCHIVE'),
+		false,
+	);
 	assert.match(allRunText, /shasum -a 256/);
 	assert.match(allRunText, /Get-FileHash[\s\S]*-Algorithm SHA256/);
 

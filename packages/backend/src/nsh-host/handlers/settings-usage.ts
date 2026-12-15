@@ -254,6 +254,8 @@ function parseUsageQuery(raw: unknown): { range: T.UsageStatsRange; date: string
 	return { range, date };
 }
 
+const MAX_PROJECTS_BYTES = 2 * 1024 * 1024;
+
 function readRegisteredProjectNames(agentDir: string): ReadonlyMap<string, string> {
 	const out = new Map<string, string>();
 	const projectsPath = join(agentDir, "drone", "nsh", "projects.json");
@@ -265,14 +267,16 @@ function readRegisteredProjectNames(agentDir: string): ReadonlyMap<string, strin
 		return out;
 	}
 	try {
-		if (!fs.fstatSync(fd).isFile()) return out;
+		const st = fs.fstatSync(fd);
+		if (!st.isFile() || st.size === 0 || st.size > MAX_PROJECTS_BYTES) return out;
 		const parsed: unknown = JSON.parse(fs.readFileSync(fd, "utf8"));
 		if (!Array.isArray(parsed)) return out;
 		for (const row of parsed) {
 			if (!row || typeof row !== "object") continue;
 			const rec = row as Record<string, unknown>;
 			if (typeof rec.cwd === "string" && typeof rec.name === "string" && rec.cwd.trim() && rec.name.trim()) {
-				out.set(rec.cwd.trim().replace(/[/\\]+$/, ""), rec.name.trim());
+				const trimmed = rec.cwd.trim();
+				out.set(trimmed.replace(/[/\\]+$/, "") || trimmed, rec.name.trim());
 			}
 		}
 	} catch {

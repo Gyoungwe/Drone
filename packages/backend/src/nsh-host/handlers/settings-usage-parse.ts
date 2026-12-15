@@ -138,7 +138,7 @@ function recordAssistantLine(
 		for (const block of msg.content) {
 			if (!isObj(block) || (block.type !== "toolCall" && block.type !== "tool_use")) continue;
 			const toolName = trimStr(block.name) ?? "";
-			slice.toolChars += toolName.length + measureContentChars([block]);
+			slice.toolChars += measureContentChars([block]);
 			for (const cmd of extractCommandsFromToolCall(toolName, block.arguments ?? block.input)) {
 				slice.commands.set(cmd, (slice.commands.get(cmd) ?? 0) + 1);
 			}
@@ -188,7 +188,8 @@ function recordToolResultLine(
 	iso: string,
 ): void {
 	slice.toolCalls += 1;
-	slice.toolExecMs += nonNegInt(msg.durationMs ?? parsed.durationMs);
+	const detailDuration = isObj(msg.details) ? msg.details.durationMs : undefined;
+	slice.toolExecMs += nonNegInt(msg.durationMs ?? detailDuration ?? parsed.durationMs);
 	if (msg.isError === true) slice.toolErrors += 1;
 	slice.toolChars += measureContentChars(msg.content);
 	const toolName = trimStr(msg.toolName ?? parsed.toolName);
@@ -209,12 +210,17 @@ function recordTurnTiming(
 	const d = parsed.data;
 	const dt = parseTimestamp(d.ts) ?? parseTimestamp(parsed.timestamp) ?? parseTimestamp(fallbackMs);
 	if (!dt) return;
+	const firstTokenMs = Math.min(nonNegInt(d.firstTokenMs), MAX_MODEL_TURN_MS);
+	const thinkingMs = Math.min(nonNegInt(d.thinkingMs), MAX_MODEL_TURN_MS);
+	const toolArgsMs = Math.min(nonNegInt(d.toolArgsMs), MAX_MODEL_TURN_MS);
+	const outputMs = Math.min(nonNegInt(d.outputMs), MAX_MODEL_TURN_MS);
+	if (firstTokenMs + thinkingMs + toolArgsMs + outputMs <= 0) return;
 	const slice = getSlice(dt.toISOString().slice(0, 10));
 	slice.granularCount += 1;
-	slice.firstTokenMs += Math.min(nonNegInt(d.firstTokenMs), MAX_MODEL_TURN_MS);
-	slice.thinkingMs += Math.min(nonNegInt(d.thinkingMs), MAX_MODEL_TURN_MS);
-	slice.toolArgsMs += Math.min(nonNegInt(d.toolArgsMs), MAX_MODEL_TURN_MS);
-	slice.outputMs += Math.min(nonNegInt(d.outputMs), MAX_MODEL_TURN_MS);
+	slice.firstTokenMs += firstTokenMs;
+	slice.thinkingMs += thinkingMs;
+	slice.toolArgsMs += toolArgsMs;
+	slice.outputMs += outputMs;
 }
 
 export function parseSessionFileDetail(

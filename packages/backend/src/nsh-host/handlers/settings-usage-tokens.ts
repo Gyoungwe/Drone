@@ -27,7 +27,9 @@ export interface ReadSessionUsageOptions {
 interface FileMeta {
 	path: string;
 	mtimeMs: number;
+	ctimeMs: number;
 	size: number;
+	ino: number;
 }
 
 const MAX_SCAN_DEPTH = 4;
@@ -38,7 +40,10 @@ const NOFOLLOW_FLAG = fs.constants.O_NOFOLLOW ?? 0;
 const NONBLOCK_FLAG = fs.constants.O_NONBLOCK ?? 0;
 const READ_SAFE_FLAGS = fs.constants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG;
 
-const fileCache = new Map<string, { mtimeMs: number; size: number; parsed: ParsedSessionFile }>();
+const fileCache = new Map<
+	string,
+	{ mtimeMs: number; ctimeMs: number; size: number; ino: number; parsed: ParsedSessionFile }
+>();
 const cacheStats = { diskReads: 0 };
 const EMPTY_ARCHIVED = new Set<string>();
 const EMPTY_PROJECTS = new Map<string, string>();
@@ -88,14 +93,24 @@ function scanJsonlFiles(dir: string, depth: number, out: FileMeta[]): void {
 		if (!st || st.isSymbolicLink()) continue;
 		if (st.isDirectory()) scanJsonlFiles(full, depth + 1, out);
 		else if (st.isFile() && name.endsWith(".jsonl") && st.size > 0 && st.size <= MAX_FILE_BYTES) {
-			out.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
+			out.push({ path: full, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino });
 		}
 	}
 }
 
 function readCachedFile(file: FileMeta): ParsedSessionFile | undefined {
 	const hit = fileCache.get(file.path);
-	if (hit && hit.mtimeMs === file.mtimeMs && hit.size === file.size) return hit.parsed;
+	if (
+		hit &&
+		hit.mtimeMs === file.mtimeMs &&
+		hit.ctimeMs === file.ctimeMs &&
+		hit.size === file.size &&
+		hit.ino === file.ino
+	) {
+		fileCache.delete(file.path);
+		fileCache.set(file.path, hit);
+		return hit.parsed;
+	}
 	let fd: number;
 	try {
 		fd = fs.openSync(file.path, READ_SAFE_FLAGS);
@@ -119,7 +134,7 @@ function readCachedFile(file: FileMeta): ParsedSessionFile | undefined {
 		const oldest = fileCache.keys().next().value;
 		if (oldest !== undefined) fileCache.delete(oldest);
 	}
-	fileCache.set(file.path, { mtimeMs: st.mtimeMs, size: st.size, parsed });
+	fileCache.set(file.path, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, parsed });
 	return parsed;
 }
 

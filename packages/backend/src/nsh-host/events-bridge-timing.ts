@@ -141,7 +141,16 @@ export class TurnTimingTracker {
 			return null;
 		}
 		const willRetry = event.type === "agent_end" && Boolean((event as { willRetry?: boolean }).willRetry);
-		if ((event.type === "agent_end" && !willRetry) || event.type === "agent_settled") {
+		if (willRetry) {
+			const s = this.states.get(sessionId);
+			if (s) {
+				flushPhase(s, t);
+				s.turnStartedAt = undefined;
+				s.gotFirstToken = false;
+			}
+			return null;
+		}
+		if (event.type === "agent_end" || event.type === "agent_settled") {
 			const s = this.states.get(sessionId);
 			if (!s) return null;
 			flushPhase(s, t);
@@ -161,5 +170,20 @@ export class TurnTimingTracker {
 
 	clear(sessionId: string): void {
 		this.states.delete(sessionId);
+	}
+}
+
+export function persistTurnTiming(
+	sessions:
+		| { appendCustomEntry?: (sessionId: string, customType: string, data?: unknown) => void }
+		| undefined,
+	sessionId: string,
+	timing: TurnTimingRecord | null,
+): void {
+	if (!timing || !sessions?.appendCustomEntry) return;
+	try {
+		sessions.appendCustomEntry(sessionId, TURN_TIMING_CUSTOM_TYPE, timing);
+	} catch {
+		// Best-effort telemetry persistence must never disrupt session settlement.
 	}
 }

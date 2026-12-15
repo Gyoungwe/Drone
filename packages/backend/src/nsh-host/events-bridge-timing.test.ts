@@ -107,3 +107,68 @@ it("persists drone:turn_timing via backend.sessions.appendCustomEntry on termina
 		vi.useRealTimers();
 	}
 });
+
+it("flushes active phase on willRetry backoff and isolates appendCustomEntry failures from settlement", () => {
+	let clock = 50_000;
+	const tracker = new TurnTimingTracker(() => clock);
+	tracker.observe("s-retry", { type: "agent_start" });
+	clock += 100;
+	tracker.observe("s-retry", {
+		type: "message_update",
+		assistantMessageEvent: { type: "text_delta", delta: "part", contentIndex: 0 } as never,
+	} as never);
+	clock += 200;
+	// Mid-stream retry triggers backoff: 5s wait must NOT inflate outputMs.
+	expect(
+		tracker.observe("s-retry", { type: "agent_end", willRetry: true, messages: [] } as never),
+	).toBeNull();
+	clock += 5000;
+	tracker.observe("s-retry", { type: "agent_start" });
+	clock += 150;
+	tracker.observe("s-retry", {
+		type: "message_update",
+		assistantMessageEvent: { type: "text_delta", delta: "done", contentIndex: 0 } as never,
+	} as never);
+	clock += 300;
+	expect(tracker.observe("s-retry", { type: "agent_end", messages: [] } as never)).toEqual({
+		firstTokenMs: 250,
+		thinkingMs: 0,
+		toolArgsMs: 0,
+		outputMs: 500,
+		ts: clock,
+	});
+
+	let listener: ((sessionId: string, event: SessionEvent) => void) | undefined;
+	const emitted: unknown[] = [];
+	const backend = {
+		sessions: {
+			onEvent: (fn: (sessionId: string, event: SessionEvent) => void) => {
+				listener = fn;
+				return () => {
+					listener = undefined;
+				};
+			},
+			appendCustomEntry: () => {
+				throw new Error("disk full");
+			},
+		},
+	} as unknown as Partial<BackendServices>;
+
+	vi.useFakeTimers();
+	try {
+		vi.setSystemTime(new Date("2026-12-16T01:00:00.000Z"));
+		const detach = bridgeBackendEvents(backend, (ev) => emitted.push(ev));
+		listener?.("s-throw", { type: "agent_start" });
+		vi.advanceTimersByTime(100);
+		listener?.("s-throw", {
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", delta: "ok", contentIndex: 0 } as never,
+		} as never);
+		vi.advanceTimersByTime(100);
+		expect(() => listener?.("s-throw", { type: "agent_end", messages: [] } as never)).not.toThrow();
+		expect(emitted.some((e) => (e as { type?: string; done?: boolean }).done === true)).toBe(true);
+		detach();
+	} finally {
+		vi.useRealTimers();
+	}
+});

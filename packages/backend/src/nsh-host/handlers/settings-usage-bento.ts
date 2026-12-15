@@ -170,8 +170,27 @@ function resolveDayFilter(options: AggregateBentoOptions) {
 	const inFilter = (day: string): boolean =>
 		options.selectedDate
 			? day === options.selectedDate
-			: (!filterStart || day >= filterStart) && day <= windowEnd;
+			: !filterStart || (day >= filterStart && day <= windowEnd);
 	return { heatmapStart, windowEnd, inFilter };
+}
+
+function recordProjectUsage(
+	projectMap: Map<string, { name: string; sessions: Set<string>; tokens: number }>,
+	cwd: string,
+	sessionId: string,
+	fileTokens: number,
+	projectNamesByCwd: ReadonlyMap<string, string>,
+): void {
+	const trimmed = cwd.trim();
+	if (!trimmed) return;
+	const key = trimmed.replace(/[/\\]+$/, "") || trimmed;
+	const lastSep = Math.max(key.lastIndexOf("/"), key.lastIndexOf("\\"));
+	const fallbackName = (lastSep >= 0 ? key.slice(lastSep + 1) : key) || basename(key) || key;
+	const name = projectNamesByCwd.get(key) ?? fallbackName;
+	const proj = projectMap.get(key) ?? { name, sessions: new Set<string>(), tokens: 0 };
+	proj.sessions.add(sessionId);
+	proj.tokens += fileTokens;
+	projectMap.set(key, proj);
 }
 
 export function aggregateBentoUsage(
@@ -211,12 +230,7 @@ export function aggregateBentoUsage(
 		if (options.archivedIds.has(file.sessionId)) archivedSessions += 1;
 		if (filePriced) pricedSessions += 1;
 		if (file.cwd) {
-			const key = file.cwd.replace(/[/\\]+$/, "");
-			const name = options.projectNamesByCwd.get(key) ?? (basename(key) || key);
-			const proj = projectMap.get(key) ?? { name, sessions: new Set<string>(), tokens: 0 };
-			proj.sessions.add(file.sessionId);
-			proj.tokens += fileTokens;
-			projectMap.set(key, proj);
+			recordProjectUsage(projectMap, file.cwd, file.sessionId, fileTokens, options.projectNamesByCwd);
 		}
 	}
 

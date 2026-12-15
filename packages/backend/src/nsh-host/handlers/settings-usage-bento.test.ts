@@ -162,6 +162,27 @@ it("extracts only whitelisted executable basenames and strips secrets, paths, wr
 	const wrapped =
 		'timeout 30s stdbuf -oL sudo -u root /usr/local/bin/snakemake --cores 8 --config key="a && b | c" ; nice -n 5 /bin/git status';
 	expect(extractSafeCommandNames(wrapped)).toEqual(["snakemake", "git"]);
+
+	const adversarialCases: Array<[string, string[]]> = [
+		['API_KEY="Bearer sk_live_secret12345 tail" python3 script.py', ["python3"]],
+		["FOO=$(cat /Users/alice/my_secret_key -n) python3 run.py", ["python3"]],
+		['FOO=$(echo "a ) b"; secret_leak_val; echo c) python3 run.py', ["python3"]],
+		["FOO=`a; secret_backtick_val; b` python3 run.py", ["python3"]],
+		['env -C "/Users/alice/my secret_dir" Rscript run.R', ["Rscript"]],
+		['sudo -p "Enter secret_pass now:" python3 run.py', ["python3"]],
+		["cat <<EOF > .env\nOPENAI_API_KEY=sk-123\naB3cD4eF5gH6iJ7k\nEOF", ["cat"]],
+		["python3 - << 'PYEOF'\nimport os\nsecret_token_999\n", ["python3"]],
+		["https://user:pass@example.com/v1/sk_secret_token", []],
+		["-rf /tmp/foo && .env && 50 /tmp/bar", []],
+		["C:\\Users\\alice\\venv\\Scripts\\python.exe --token=sk-123 /Users/alice/run.py", ["python.exe"]],
+		['"C:\\Program Files\\Python312\\python.exe" --token=sk-123', ["python.exe"]],
+		['for f in *.bam; do samtools index "$f"; done', ["samtools"]],
+	];
+	for (const [cmd, expected] of adversarialCases) {
+		const got = extractSafeCommandNames(cmd);
+		expect(got).toEqual(expected);
+		for (const name of got) expect(name).toMatch(/^[A-Za-z0-9._+-]{1,48}$/);
+	}
 });
 
 it("aggregates Bento metrics in a single cached scan across range and date filters without re-reading disk", async ({
@@ -255,13 +276,64 @@ it("safely returns 0 avgOutputTokPerSec when modelTotalMs is 0 and rejects inval
 	expect(report.timing?.avgOutputTokPerSec).toBe(0);
 	expect(Number.isFinite(report.timing?.avgOutputTokPerSec)).toBe(true);
 
-	await expect(router.invoke("settings.getUsageStats", [{ date: "2026-02-30" }])).rejects.toThrow(
+	await expect(router.invoke("settings.getUsageStats", [{ date: "2026-02-31" }])).rejects.toThrow(
 		/Invalid usage date/,
 	);
-	await expect(router.invoke("settings.getUsageStats", [{ date: "not-a-date" }])).rejects.toThrow(
+	await expect(router.invoke("settings.getUsageStats", [{ date: "../etc/passwd" }])).rejects.toThrow(
+		/Invalid usage date/,
+	);
+	await expect(router.invoke("settings.getUsageStats", [{ date: 20261216 }])).rejects.toThrow(
 		/Invalid usage date/,
 	);
 	await expect(router.invoke("settings.getUsageStats", [{ range: "99d" }])).rejects.toThrow(
 		/Invalid usage range/,
 	);
+});
+
+it("refreshes cache on file update, ignores zero turn_timing entries, and safely extracts Windows project basenames", async ({
+	onTestFinished,
+}) => {
+	const { agentDir, router } = await makeFixture(onTestFinished);
+	const today = toUtcDateKey(new Date());
+	const dir = join(agentDir, "sessions", "win");
+	await mkdir(dir, { recursive: true });
+	const file = join(dir, "s-win.jsonl");
+	const baseLines = [
+		JSON.stringify({ type: "session", version: 3, id: "s-win", cwd: "C:\\Users\\alice\\BioPipeline" }),
+		JSON.stringify({
+			type: "custom",
+			customType: TURN_TIMING_CUSTOM_TYPE,
+			timestamp: `${today}T09:00:00.000Z`,
+			data: { firstTokenMs: 0, thinkingMs: 0, toolArgsMs: 0, outputMs: 0 },
+		}),
+		JSON.stringify({
+			type: "message",
+			timestamp: `${today}T09:01:00.000Z`,
+			message: { role: "assistant", model: "m1", usage: { input: 100, output: 20, totalTokens: 120 } },
+		}),
+	];
+	await writeFile(file, `${baseLines.join("\n")}\n`);
+	clearSessionTokenCache();
+
+	const first = (await router.invoke("settings.getUsageStats", [])) as UsageStatsReport;
+	expect(getSessionTokenDiskReads()).toBe(1);
+	expect(first.timing?.granular).toBe(false);
+	expect(first.rankings?.projects).toEqual([
+		{ key: "C:\\Users\\alice\\BioPipeline", name: "BioPipeline", sessions: 1, tokens: 120 },
+	]);
+
+	await writeFile(
+		file,
+		`${[
+			...baseLines,
+			JSON.stringify({
+				type: "message",
+				timestamp: `${today}T09:02:00.000Z`,
+				message: { role: "assistant", model: "m1", usage: { input: 80, output: 20, totalTokens: 100 } },
+			}),
+		].join("\n")}\n`,
+	);
+	const second = (await router.invoke("settings.getUsageStats", [])) as UsageStatsReport;
+	expect(getSessionTokenDiskReads()).toBe(2);
+	expect(second.tokenTotals.totalTokens).toBe(220);
 });

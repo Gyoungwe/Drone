@@ -229,7 +229,11 @@ function mergeRankCounters(
 	const map = new Map<string, { count: number; lastUsedAt: string }>();
 	if (!preferExtraOnly) {
 		for (const item of primary) {
-			map.set(item.key, { count: item.count, lastUsedAt: item.lastUsedAt });
+			const prev = map.get(item.key);
+			map.set(item.key, {
+				count: (prev?.count ?? 0) + item.count,
+				lastUsedAt: prev && prev.lastUsedAt > item.lastUsedAt ? prev.lastUsedAt : item.lastUsedAt,
+			});
 		}
 	}
 	if (extra) {
