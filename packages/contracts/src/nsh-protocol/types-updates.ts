@@ -1,6 +1,6 @@
 /** NSH signed hot-update and Homebrew upgrade protocol types (zero external dependencies). */
 
-export type InstallMethod = "homebrew-cask" | "dmg-portable" | "dev";
+export type InstallMethod = "homebrew-cask" | "dmg-portable" | "windows-portable" | "dev";
 
 export type UpdateProgressStage =
 	| "checking"

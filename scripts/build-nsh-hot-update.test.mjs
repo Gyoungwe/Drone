@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { buildNshHotUpdate, deriveNshSeqFromSemver } from "./build-nsh-hot-update.mjs";
+
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
 test("deriveNshSeqFromSemver converts semver monotonically", () => {
 	assert.equal(deriveNshSeqFromSemver("0.40.1"), 40_001);
@@ -65,6 +67,93 @@ test("buildNshHotUpdate packages, signs with Ed25519, verifies cleanly, and dete
 		// Wrong key fails Ed25519 verification
 		const otherKey = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" });
 		assert.equal(verify(null, rawManifest, otherKey, Buffer.from(sigBase64, "base64")), false);
+		assert.equal(parsed.entry, undefined);
+		assert.equal(parsed.entrySha256, undefined);
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+});
+
+test("buildNshHotUpdate signs entry and entrySha256 when nsh-host.mjs is present", () => {
+	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-entry-"));
+	try {
+		const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+		const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+		const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+		const entryBytes = Buffer.from("console.log('host-entry');\n");
+		const entrySha256 = sha256(entryBytes);
+
+		const srcFull = join(workDir, "src-full");
+		mkdirSync(srcFull, { recursive: true });
+		writeFileSync(join(srcFull, "nsh-host.mjs"), entryBytes);
+		writeFileSync(
+			join(srcFull, "host-manifest.json"),
+			JSON.stringify({ schemaVersion: 1, entry: "nsh-host.mjs", entrySha256 }),
+		);
+		const resFull = buildNshHotUpdate({
+			version: "0.40.2",
+			sourceDir: srcFull,
+			outDir: join(workDir, "out-full"),
+			privateKeyPem,
+		});
+		const rawFull = readFileSync(resFull.manifestPath);
+		const parsedFull = JSON.parse(rawFull.toString("utf8"));
+		assert.equal(parsedFull.entry, "nsh-host.mjs");
+		assert.equal(parsedFull.entrySha256, entrySha256);
+		assert.equal(verify(null, rawFull, publicKeyPem, Buffer.from(resFull.sigBase64, "base64")), true);
+
+		const srcEntryOnly = join(workDir, "src-entry-only");
+		mkdirSync(srcEntryOnly, { recursive: true });
+		writeFileSync(join(srcEntryOnly, "nsh-host.mjs"), entryBytes);
+		const resEntryOnly = buildNshHotUpdate({
+			version: "0.40.2",
+			sourceDir: srcEntryOnly,
+			outDir: join(workDir, "out-entry-only"),
+			privateKeyPem,
+		});
+		assert.equal(resEntryOnly.manifest.entry, "nsh-host.mjs");
+		assert.equal(resEntryOnly.manifest.entrySha256, entrySha256);
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+});
+
+test("buildNshHotUpdate blocks build when host-manifest.json is tampered or invalid", () => {
+	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-tamper-"));
+	try {
+		const { privateKey } = generateKeyPairSync("ed25519");
+		const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+		const entryBytes = Buffer.from("console.log('host-entry');\n");
+		const entrySha256 = sha256(entryBytes);
+		const srcDir = join(workDir, "src");
+		mkdirSync(srcDir, { recursive: true });
+		writeFileSync(join(srcDir, "nsh-host.mjs"), entryBytes);
+
+		const runBuild = () =>
+			buildNshHotUpdate({
+				version: "0.40.2",
+				sourceDir: srcDir,
+				outDir: join(workDir, "out"),
+				privateKeyPem,
+			});
+
+		writeFileSync(
+			join(srcDir, "host-manifest.json"),
+			JSON.stringify({ schemaVersion: 1, entry: "nsh-host.mjs", entrySha256: "0".repeat(64) }),
+		);
+		assert.throws(runBuild, /SHA-256 mismatch/);
+
+		writeFileSync(
+			join(srcDir, "host-manifest.json"),
+			JSON.stringify({ schemaVersion: 1, entry: "other.mjs", entrySha256 }),
+		);
+		assert.throws(runBuild, /Invalid host-manifest\.json/);
+
+		writeFileSync(
+			join(srcDir, "host-manifest.json"),
+			JSON.stringify({ schemaVersion: 1, entry: "nsh-host.mjs", entrySha256: entrySha256.toUpperCase() }),
+		);
+		assert.throws(runBuild, /Invalid host-manifest\.json/);
 	} finally {
 		rmSync(workDir, { recursive: true, force: true });
 	}

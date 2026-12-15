@@ -89,10 +89,25 @@ export function findHomebrewBinary(env: NodeJS.ProcessEnv, platform: NodeJS.Plat
 
 export function detectInstallMethod(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): InstallMethod {
 	const override = env.DRONE_INSTALL_METHOD?.trim();
-	if (override === "homebrew-cask" || override === "dmg-portable" || override === "dev") return override;
+	if (
+		override === "homebrew-cask" ||
+		override === "dmg-portable" ||
+		override === "windows-portable" ||
+		override === "dev"
+	) {
+		return override;
+	}
 	if (platform === "darwin") {
 		if (CASKROOM_DIRS.some((dir) => existsSync(dir))) return "homebrew-cask";
-		if (process.execPath.includes(".app/Contents/")) return "dmg-portable";
+		if (env.DRONE_NSH_PACKAGED === "1" || process.execPath.includes(".app/Contents/")) return "dmg-portable";
+	}
+	if (platform === "win32") {
+		if (
+			env.DRONE_NSH_PACKAGED === "1" ||
+			/[\\/]resources[\\/]runtime[\\/]node\.exe$/i.test(process.execPath)
+		) {
+			return "windows-portable";
+		}
 	}
 	return "dev";
 }
@@ -113,6 +128,7 @@ export function buildUpdateStatus(
 	platform: NodeJS.Platform,
 ): UpdateStatusSnapshot {
 	const currentVersion = effectiveVersion(shellVersion, state);
+	const runningHotSlot = env.DRONE_ACTIVE_HOT_SLOT?.trim() || null;
 	return {
 		currentVersion,
 		shellVersion,
@@ -124,7 +140,10 @@ export function buildUpdateStatus(
 		lastCheckedAt: state.lastCheckedAt,
 		lastAppliedAt: state.lastAppliedAt,
 		lastResult: state.lastCheckResult ?? null,
-		restartRecommended: state.activeVersion !== null && compareSemver(currentVersion, shellVersion) > 0,
+		restartRecommended:
+			state.activeSlot !== null &&
+			compareSemver(currentVersion, shellVersion) > 0 &&
+			runningHotSlot !== state.activeSlot,
 	};
 }
 

@@ -35,6 +35,8 @@ export interface NshHotManifest {
 	readonly keyId: string;
 	readonly publishedAt: string;
 	readonly minShellVersion: string;
+	readonly entry?: "nsh-host.mjs";
+	readonly entrySha256?: string;
 	readonly bundle: NshHotManifestBundle;
 	readonly notes: string;
 }
@@ -148,6 +150,17 @@ function validateManifestShape(raw: unknown): NshHotManifest | string {
 	if (!isValidSemver(m.minShellVersion)) return "invalid minShellVersion";
 	const bundle = validateBundle(m.bundle);
 	if (typeof bundle === "string") return bundle;
+	let entryMeta: { readonly entry: "nsh-host.mjs"; readonly entrySha256: string } | undefined;
+	if (m.entry !== undefined || m.entrySha256 !== undefined) {
+		if (
+			m.entry !== "nsh-host.mjs" ||
+			typeof m.entrySha256 !== "string" ||
+			!SHA256_HEX_RE.test(m.entrySha256.toLowerCase())
+		) {
+			return "invalid manifest entry or entrySha256";
+		}
+		entryMeta = { entry: "nsh-host.mjs", entrySha256: m.entrySha256.toLowerCase() };
+	}
 	const notes = typeof m.notes === "string" ? m.notes : "";
 	return {
 		schemaVersion: NSH_HOT_MANIFEST_SCHEMA_VERSION,
@@ -156,6 +169,7 @@ function validateManifestShape(raw: unknown): NshHotManifest | string {
 		keyId: m.keyId.trim(),
 		publishedAt: m.publishedAt,
 		minShellVersion: m.minShellVersion.trim().replace(/^v/, ""),
+		...(entryMeta ?? {}),
 		bundle,
 		notes,
 	};

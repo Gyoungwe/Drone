@@ -97,7 +97,7 @@ test("packageNshMacos injects DRONE_NSH_HOST_SHA256, embeds runtime/host, ad-hoc
 
 		const calls = [];
 		const mockExec = (cmd, args, opts) => {
-			calls.push({ cmd, args, envSha: opts?.env?.DRONE_NSH_HOST_SHA256 });
+			calls.push({ cmd, args, env: opts?.env });
 			if (cmd === "nsh") {
 				const outIdx = args.indexOf("--out");
 				const appDir = join(args[outIdx + 1], "Drone.app", "Contents", "MacOS");
@@ -118,13 +118,13 @@ test("packageNshMacos injects DRONE_NSH_HOST_SHA256, embeds runtime/host, ad-hoc
 		);
 
 		assert.equal(calls[0].cmd, "nsh");
-		assert.equal(calls[0].envSha, entrySha256);
+		assert.equal(calls[0].env?.DRONE_NSH_HOST_SHA256, entrySha256);
+		assert.equal(calls[0].env?.DRONE_NSH_SHELL_VERSION, "0.39.5");
 		assert.ok(calls.some((c) => c.cmd === "codesign" && c.args.includes("--sign") && c.args.includes("-")));
 		assert.ok(calls.some((c) => c.cmd === "codesign" && c.args.includes("--verify")));
 		assert.ok(existsSync(join(result.appPath, "Contents", "Resources", "runtime", "node")));
 		assert.ok(existsSync(join(result.appPath, "Contents", "Resources", "host", "nsh-host.mjs")));
 		assert.equal(verifySha256Sums(outDir).length, 1);
-
 		const appCheck = verifyMacAppStructure(result.appPath, { skipCodesign: true });
 		assert.equal(appCheck.host.entrySha256, entrySha256);
 	} finally {
@@ -147,6 +147,7 @@ test("packageNshWindows embeds node.exe and host, creates zip, and checkNshRelea
 		const mockExec = (cmd, args, opts) => {
 			if (cmd === "nsh") {
 				assert.equal(opts?.env?.DRONE_NSH_HOST_SHA256, entrySha256);
+				assert.equal(opts?.env?.DRONE_NSH_SHELL_VERSION, "0.39.5");
 				const outIdx = args.indexOf("--out");
 				const appDir = join(args[outIdx + 1], "Drone");
 				mkdirSync(appDir, { recursive: true });
@@ -161,7 +162,6 @@ test("packageNshWindows embeds node.exe and host, creates zip, and checkNshRelea
 			{ execFileSync: mockExec },
 		);
 		assert.ok(existsSync(result.zipPath));
-
 		const report = checkNshReleaseArtifacts({ dir: outDir, platform: "windows" });
 		assert.equal(report.ok, true);
 		assert.equal(report.windowsZip.host.entrySha256, entrySha256);

@@ -288,7 +288,7 @@ function buildSafePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): strin
 	].join(";");
 }
 
-const INSTALL_METHODS = new Set(["homebrew-cask", "dmg-portable", "dev"]);
+const INSTALL_METHODS = new Set(["homebrew-cask", "dmg-portable", "windows-portable", "dev"]);
 
 function shouldKeepUpdateEnv(
 	key: string,
@@ -300,6 +300,7 @@ function shouldKeepUpdateEnv(
 	if (!trimmed) return false;
 	if (key === "DRONE_SHELL_VERSION") return /^v?\d+\.\d+\.\d+/.test(trimmed);
 	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
+	if (key === "DRONE_ACTIVE_HOT_SLOT") return SAFE_ENTRY_RE.test(trimmed) && !trimmed.includes("..");
 	if (mode !== "development") return false;
 	if (key === "DRONE_UPDATE_STATE_DIR") return true;
 	if (key === "DRONE_UPDATE_BASE_URL" || key === "DRONE_UPDATE_PUBLIC_KEY_PEM") return loopback;

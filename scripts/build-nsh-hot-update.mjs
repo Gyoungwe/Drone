@@ -42,8 +42,48 @@ const FORBIDDEN_EXTS = [
 ];
 const SKIP_DIRS = new Set([".git", ".cache", "test", "tests", "__tests__"]);
 const SKIP_SUFFIXES = [".map", ".d.ts", ".d.mts", ".d.cts"];
+const SHA256_LOWER_RE = /^[0-9a-f]{64}$/;
 
 const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
+
+function resolveHotEntryMetadata(entries) {
+	const hostManifestBuf = entries.get("host-manifest.json");
+	const hostEntryBuf = entries.get("nsh-host.mjs");
+	if (hostManifestBuf) {
+		let parsed;
+		try {
+			parsed = JSON.parse(hostManifestBuf.toString("utf8"));
+		} catch {
+			throw new Error("Invalid host-manifest.json in hot-update source: malformed JSON");
+		}
+		if (
+			!parsed ||
+			typeof parsed !== "object" ||
+			Array.isArray(parsed) ||
+			parsed.entry !== "nsh-host.mjs" ||
+			typeof parsed.entrySha256 !== "string" ||
+			!SHA256_LOWER_RE.test(parsed.entrySha256)
+		) {
+			throw new Error(
+				"Invalid host-manifest.json in hot-update source: expected entry='nsh-host.mjs' and 64-char lowercase hex entrySha256",
+			);
+		}
+		if (!hostEntryBuf) {
+			throw new Error("host-manifest.json present in hot-update source but nsh-host.mjs is missing");
+		}
+		const actualSha256 = sha256Hex(hostEntryBuf);
+		if (actualSha256 !== parsed.entrySha256) {
+			throw new Error(
+				`Hot-update nsh-host.mjs SHA-256 mismatch against host-manifest.json: expected ${parsed.entrySha256}, got ${actualSha256}`,
+			);
+		}
+		return { entry: "nsh-host.mjs", entrySha256: actualSha256 };
+	}
+	if (hostEntryBuf) {
+		return { entry: "nsh-host.mjs", entrySha256: sha256Hex(hostEntryBuf) };
+	}
+	return null;
+}
 const hasForbiddenExt = (relPath) =>
 	relPath.split("/").some((seg) => FORBIDDEN_EXTS.some((ext) => seg.toLowerCase().endsWith(ext)));
 
@@ -177,6 +217,7 @@ export function buildNshHotUpdate(opts) {
 	const entries = new Map();
 	collectFiles(entries, sourceDir);
 	if (entries.size === 0) throw new Error(`Hot-update source directory has no eligible files: ${sourceDir}`);
+	const entryMeta = resolveHotEntryMetadata(entries);
 
 	const tarballBytes = createDeterministicTarGz(entries);
 	const tarballName = `drone-nsh-core-${version}.tgz`;
@@ -191,6 +232,7 @@ export function buildNshHotUpdate(opts) {
 		keyId,
 		publishedAt: opts.publishedAt || new Date().toISOString(),
 		minShellVersion,
+		...(entryMeta ? { entry: entryMeta.entry, entrySha256: entryMeta.entrySha256 } : {}),
 		bundle: {
 			filename: tarballName,
 			sha256: sha256Hex(tarballBytes),
