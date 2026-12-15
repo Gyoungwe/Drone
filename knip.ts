@@ -8,7 +8,6 @@ const config: KnipConfig = {
 				"scripts/academic-eval/score.mjs",
 				"scripts/check-bloat.mjs",
 				"scripts/check-staged.mjs",
-				"scripts/build-nsh-hot-update.mjs",
 				"scripts/sync-nsh-protocol.mjs",
 			],
 			project: ["scripts/**/*.{mjs,mts,js,ts}"],
@@ -19,6 +18,7 @@ const config: KnipConfig = {
 	},
 	// Agent-invoked CLIs/libraries with no static import in the repo.
 	ignoreDependencies: ["@ast-grep/cli", "ts-morph"],
+	ignoreBinaries: ["ruby"],
 };
 
 export default config;

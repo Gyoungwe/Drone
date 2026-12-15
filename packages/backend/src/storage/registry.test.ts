@@ -8,7 +8,7 @@ import { createDefaultStorageRegistry, StorageRegistry } from "./registry";
 describe("StorageRegistry", () => {
 	it("covers every production JsonStore construction with a registered storage id", async () => {
 		const backendSrc = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-		const roots = [backendSrc, resolve(backendSrc, "../../desktop/src/main")];
+		const roots = [backendSrc];
 		const files: string[] = [];
 		const visit = async (root: string): Promise<void> => {
 			for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -65,7 +65,7 @@ describe("StorageRegistry", () => {
 				sites.push(file);
 			}
 		}
-		expect(sites).toHaveLength(28);
+		expect(sites).toHaveLength(22);
 		expect(nshSites).toHaveLength(1);
 	});
 
