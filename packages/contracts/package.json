@@ -12,6 +12,7 @@
 		".": "./src/index.ts",
 		"./json-utils": "./src/json-utils.ts",
 		"./nsh-protocol": "./src/nsh-protocol/index.ts",
+		"./nsh-protocol/shared-types": "./src/nsh-protocol/shared-types.ts",
 		"./permissions": "./src/permissions/index.ts",
 		"./scrub-secrets": "./src/scrub-secrets.ts",
 		"./usage-stats": "./src/usage-stats.ts"
