@@ -24,13 +24,8 @@ function collectRunSteps(parsed) {
 	return runs;
 }
 
-test("all release-related GitHub Actions workflows parse as valid YAML", () => {
-	for (const name of [
-		"release.yml",
-		"release-electron-archived.yml",
-		"windows-signpath.yml",
-		"android-apk.yml",
-	]) {
+test("all GitHub Actions workflows parse as valid YAML", () => {
+	for (const name of ["ci.yml", "release.yml", "windows-signpath.yml"]) {
 		const { parsed } = readWorkflow(name);
 		assert.equal(typeof parsed, "object", `${name} must parse to an object`);
 		assert.ok(parsed.on, `${name} must declare triggers`);
@@ -40,7 +35,7 @@ test("all release-related GitHub Actions workflows parse as valid YAML", () => {
 
 test("zero workflows rely on github.event_name == 'workflow_call' (use inputs.tag != '' instead)", () => {
 	const files = readdirSync(WORKFLOWS_DIR).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"));
-	assert.ok(files.length >= 4);
+	assert.ok(files.length >= 3);
 	for (const name of files) {
 		const raw = readFileSync(join(WORKFLOWS_DIR, name), "utf8");
 		assert.doesNotMatch(
@@ -49,16 +44,6 @@ test("zero workflows rely on github.event_name == 'workflow_call' (use inputs.ta
 			`${name} must never check github.event_name == 'workflow_call'`,
 		);
 	}
-});
-
-test("release-electron-archived.yml has no push trigger, least-privilege top-level permissions, and keeps manual workflow_dispatch", () => {
-	const { parsed } = readWorkflow("release-electron-archived.yml");
-	assert.deepEqual(parsed.permissions, { contents: "read" });
-	assert.equal("push" in (parsed.on ?? {}), false, "archived Electron workflow must not trigger on push");
-	assert.ok(
-		"workflow_dispatch" in (parsed.on ?? {}),
-		"archived Electron workflow must keep workflow_dispatch",
-	);
 });
 
 test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh 0.9.0", () => {
@@ -117,13 +102,8 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 	);
 });
 
-test("all 4 release-related workflows avoid inline GitHub expression interpolation in run steps", () => {
-	for (const name of [
-		"release.yml",
-		"release-electron-archived.yml",
-		"windows-signpath.yml",
-		"android-apk.yml",
-	]) {
+test("all release-related workflows avoid inline GitHub expression interpolation in run steps", () => {
+	for (const name of ["release.yml", "windows-signpath.yml"]) {
 		const { parsed } = readWorkflow(name);
 		for (const { jobName, stepName, run } of collectRunSteps(parsed)) {
 			assert.doesNotMatch(
@@ -135,25 +115,16 @@ test("all 4 release-related workflows avoid inline GitHub expression interpolati
 	}
 });
 
-test("windows-signpath.yml and android-apk.yml gate workflow_call via inputs.tag != '', validate semver tags, and target NSH artifacts", () => {
+test("windows-signpath.yml gates workflow_call via inputs.tag != '', validates semver tags, and targets NSH artifacts", () => {
 	const win = readWorkflow("windows-signpath.yml");
-	const apk = readWorkflow("android-apk.yml");
 
 	assert.match(win.raw, /inputs\.tag\s*!=\s*''/);
-	assert.match(apk.raw, /inputs\.tag\s*!=\s*''/);
 	assert.match(win.raw, /\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+/);
-	assert.match(apk.raw, /\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+/);
 	assert.ok(
 		win.raw.includes("drone-windows-x64.zip"),
 		"windows-signpath.yml must target drone-windows-x64.zip",
 	);
-	assert.equal(
-		win.raw.includes("npm run dist -w packages/desktop"),
-		false,
-		"windows-signpath.yml must not build legacy Electron NSIS installer",
-	);
 	assert.deepEqual(win.parsed.permissions, { contents: "read" });
-	assert.deepEqual(apk.parsed.permissions, { contents: "read" });
 	// Enforce UTF-8 without BOM + LF writer for SHA256SUMS compatibility with sha256sum -c.
 	assert.match(win.raw, /System\.Text\.UTF8Encoding\(\$false\)/);
 	assert.match(win.raw, /-join "`n"\)\s*\+\s*"`n"/);

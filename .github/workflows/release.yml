@@ -4,15 +4,13 @@
 #   - macOS arm64: ad-hoc signed Drone.app inside drone-mac-arm64.dmg + single-arch Homebrew Cask
 #   - Windows x64: portable drone-windows-x64.zip (optional SignPath Foundation Authenticode signing)
 #   - Integrity: canonical SHA256SUMS verified pre-upload and re-verified post-upload
-#
-# Legacy Electron release pipeline is archived in .github/workflows/release-electron-archived.yml.
 name: Release
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: v* tag to publish. Leave empty to derive v<version> from packages/desktop/package.json on this ref.
+        description: v* tag to publish. Leave empty to derive v<version> from package.json on this ref.
         required: false
         default: ""
         type: string
@@ -102,7 +100,7 @@ jobs:
             TAG="$REF_NAME"
             REF="$REF_NAME"
           else
-            TAG="v$(node -p "require('./packages/desktop/package.json').version")"
+            TAG="v$(node -p "require('./package.json').version")"
             if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
               if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)" ]; then
                 echo "Tag $TAG already points at HEAD; proceeding for it."
@@ -167,7 +165,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" == v* ]] || { echo "Release tag must start with v" >&2; exit 1; }
-          test "v$(node -p "require('./packages/desktop/package.json').version")" = "$RELEASE_TAG"
+          test "v$(node -p "require('./package.json').version")" = "$RELEASE_TAG"
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
       - name: Stage bundled extension packages
@@ -515,7 +513,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" == v* ]] || { echo "Release tag must start with v" >&2; exit 1; }
-          test "v$(node -p "require('./packages/desktop/package.json').version")" = "$RELEASE_TAG"
+          test "v$(node -p "require('./package.json').version")" = "$RELEASE_TAG"
       - name: Create or verify release tag after validation
         run: |
           set -euo pipefail
@@ -774,16 +772,6 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/windows-signpath.yml
-    with:
-      tag: ${{ needs.resolve.outputs.tag }}
-    secrets: inherit
-
-  android-apk:
-    needs: [resolve, finalize]
-    if: needs.resolve.outputs.release == 'true' && needs.resolve.outputs.dry_run != 'true'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/android-apk.yml
     with:
       tag: ${{ needs.resolve.outputs.tag }}
     secrets: inherit

@@ -111,7 +111,7 @@ function structureFixture(t) {
 test("structure rejects retired IPC and new legacy filenames even before staging", (t) => {
 	const { put, run, baseline } = structureFixture(t);
 	put("packages/plugin-api/src/p5-facts.ts", "export {};\n");
-	put("packages/shared/src/host-api/contracts.ts", "export {};\n");
+	put("packages/shared/src/contracts/sessions.ts", "export {};\n");
 	const allowed = run();
 	assert.equal(allowed.status, 0, allowed.stderr);
 	put("packages/shared/src/ipc.ts", "export {};\n");
@@ -122,14 +122,14 @@ test("structure rejects retired IPC and new legacy filenames even before staging
 	assert.match(blocked.stderr, /packages\/shared\/src\/ipc\.ts/);
 	assert.match(blocked.stderr, /packages\/shared\/src\/legacy-foo\.ts/);
 	assert.match(blocked.stderr, /packages\/plugin-api\/src\/legacy-other\.ts/);
-	assert.doesNotMatch(blocked.stderr, /p5-facts|legacy-knowledge|host-api\/contracts/);
+	assert.doesNotMatch(blocked.stderr, /p5-facts|legacy-knowledge|contracts\/sessions/);
 	assert.deepEqual(baseline(), {});
 });
 
 test("structure rejects cross-package wildcard exports and keeps local shared barrels", (t) => {
 	const { put, run } = structureFixture(t);
 	const index = "packages/shared/src/index.ts";
-	put(index, 'export * from "./host-api";\nexport * from "./process-lanes/types";\n');
+	put(index, 'export * from "./contracts";\nexport * from "./process-lanes/types";\n');
 	const allowed = run();
 	assert.equal(allowed.status, 0, allowed.stderr);
 	put(index, 'export *\nfrom "@gyoungwe/plugin-api";\n');
@@ -138,9 +138,9 @@ test("structure rejects cross-package wildcard exports and keeps local shared ba
 	assert.match(blocked.stderr, /packages\/shared\/src\/index\.ts:1.* @gyoungwe\/plugin-api/);
 });
 
-test("structure guards the 400-line limit for a host API contract", (t) => {
+test("structure guards the 400-line limit for a shared domain contract", (t) => {
 	const { git, put, run } = structureFixture(t);
-	const file = "packages/shared/src/host-api/sessions.ts";
+	const file = "packages/shared/src/contracts/sessions.ts";
 	put(file, "export {};\n".repeat(400));
 	git("add", file);
 	const allowed = run();
@@ -148,7 +148,7 @@ test("structure guards the 400-line limit for a host API contract", (t) => {
 	put(file, "export {};\n".repeat(401));
 	const blocked = run();
 	assert.equal(blocked.status, 1, blocked.stdout);
-	assert.match(blocked.stderr, /host-api\/sessions\.ts file-lines is 401 \(allowed 400\)/);
+	assert.match(blocked.stderr, /contracts\/sessions\.ts file-lines is 401 \(allowed 400\)/);
 });
 
 test("structure records legacy-knowledge retirement and rejects its return", (t) => {

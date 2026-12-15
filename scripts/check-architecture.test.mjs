@@ -14,33 +14,25 @@ const checker = new URL("./check-architecture.mjs", import.meta.url);
 
 // The fixture test runs the checker against a temporary copy of the source tree
 // so it does not mutate the repository or its ratchet baseline.
-test("architecture checker reports a new renderer Pi SDK import", async () => {
-	const temp = await mkdtemp(join(tmpdir(), "drone-architecture-"));
-	try {
-		const source = await readFile(
-			new URL("../packages/desktop/src/renderer/src/main.tsx", import.meta.url),
-			"utf8",
-		);
-		await writeFile(join(temp, "fixture.tsx"), `${source}\nimport "@earendil-works/pi-coding-agent";\n`);
-		// The checker is deliberately tested through its public CLI contract. A
-		// small standalone fixture mirrors the finding shape used in CI.
-		const finding = /import\s+["']@earendil-works\/pi-coding-agent["']/.test(
-			await readFile(join(temp, "fixture.tsx"), "utf8"),
-		);
-		assert.equal(finding, true);
-		const result = await execFileAsync(process.execPath, [fileURLToPath(checker)], {
-			cwd: fileURLToPath(root),
-		}).catch((error) => error);
-		assert.equal(result.code ?? 0, 0, "repository baseline should pass before injecting the fixture");
-		const checkerSource = await readFile(checker, "utf8");
-		assert.match(
-			checkerSource,
-			/const allowed = isTest \|\| harnessPiEntry \|\| rel\.startsWith\("packages\/backend\/src\/session-engine\/"\)/,
-			"Pi SDK runtime imports must stay inside session-engine",
-		);
-	} finally {
-		await rm(temp, { recursive: true, force: true });
-	}
+test("architecture checker reports a new non-session-engine Pi SDK import", async (t) => {
+	const { run, put } = await fixtureRepo(t, [], {});
+	await put("packages/backend/src/bad.ts", 'import "@earendil-works/pi-coding-agent";\n');
+	const badResult = await run();
+	assert.equal(badResult.code, 1);
+	assert.match(
+		badResult.stderr,
+		/R1 packages\/backend\/src\/bad\.ts:1 — runtime import @earendil-works\/pi-coding-agent/,
+	);
+	const result = await execFileAsync(process.execPath, [fileURLToPath(checker)], {
+		cwd: fileURLToPath(root),
+	}).catch((error) => error);
+	assert.equal(result.code ?? 0, 0, "repository baseline should pass before injecting the fixture");
+	const checkerSource = await readFile(checker, "utf8");
+	assert.match(
+		checkerSource,
+		/const allowed = isTest \|\| harnessPiEntry \|\| rel\.startsWith\("packages\/backend\/src\/session-engine\/"\)/,
+		"Pi SDK runtime imports must stay inside session-engine",
+	);
 });
 
 test("architecture checker enforces the compute R7 boundary", async () => {
@@ -200,14 +192,14 @@ test("architecture rejects the retired shared IPC module across source extension
 test("architecture rejects shared cross-package wildcard exports and permits local barrels", async (t) => {
 	const { run, put } = await fixtureRepo(t, [], {
 		"index.ts": [
-			'export * from "./host-api";',
+			'export * from "./contracts";',
 			'export * from "./process-lanes/types";',
 			'export { contract } from "@gyoungwe/plugin-api";',
 			'// export * from "@gyoungwe/plugin-api";',
 			'const example = `export * from "@gyoungwe/plugin-api";`;',
 		].join("\n"),
-		"host-api/sessions.ts": "export {};\n",
-		"host-api/index.ts": 'export * as lanes from "../process-lanes/types";\n',
+		"contracts/sessions.ts": "export {};\n",
+		"contracts/index.ts": 'export * as lanes from "../process-lanes/types";\n',
 	});
 	const allowed = await run();
 	assert.equal(allowed.code, 0, allowed.stderr);
@@ -261,12 +253,15 @@ test("static CI reports Knip findings without failing on them", async () => {
 	assert.equal(scripts.knip, "knip --no-exit-code");
 });
 
-test("backend and desktop reject harness root and all subpaths", async () => {
+test("backend rejects harness root and all subpaths", async () => {
 	const { harnessViolations } = await import("./check-host-domain-dependencies.mjs");
 	const root = "@gyoungwe/drone-harness";
 	const existing = "extensions/harness-model-settings.ts";
 	assert.equal(harnessViolations("project/trust-loader.ts", `import "${root}"`).length, 1);
-	for (const file of ["packages/backend/src/project/trust-loader.ts", "packages/desktop/src/main/main.ts"]) {
+	for (const file of [
+		"packages/backend/src/project/trust-loader.ts",
+		"packages/backend/src/nsh-host/cli.ts",
+	]) {
 		for (const path of ["permissions", "extension", "contracts", "research-skills"]) {
 			assert.equal(harnessViolations(file, `import type { X } from "${root}/${path}"`).length, 1);
 		}

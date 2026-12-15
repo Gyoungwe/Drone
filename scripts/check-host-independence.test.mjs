@@ -14,11 +14,8 @@ test("allows pi-analysis only through the versioned host entry", () => {
 
 test("rejects pi-analysis imports that bypass the host entry", () => {
 	assert.deepEqual(
-		findHostImportViolations(
-			"packages/desktop/src/main/optional-adapter.ts",
-			'import "@gyoungwe/pi-analysis";',
-		),
-		["packages/desktop/src/main/optional-adapter.ts: pi-analysis imports must use the versioned host entry"],
+		findHostImportViolations("packages/backend/src/optional-adapter.ts", 'import "@gyoungwe/pi-analysis";'),
+		["packages/backend/src/optional-adapter.ts: pi-analysis imports must use the versioned host entry"],
 	);
 });
 
@@ -38,12 +35,12 @@ test("rejects knowledge and research imports that bypass their host entries", ()
 test("rejects an optional plugin import and identifies its package", () => {
 	assert.deepEqual(
 		findHostImportViolations(
-			"packages/desktop/src/main/optional-adapter.ts",
+			"packages/backend/src/optional-adapter.ts",
 			'import "@gyoungwe/pi-evidence";\nimport("@gyoungwe/desktop-ui-pack");',
 		),
 		[
-			"packages/desktop/src/main/optional-adapter.ts: optional plugin import @gyoungwe/pi-evidence",
-			"packages/desktop/src/main/optional-adapter.ts: optional plugin import @gyoungwe/desktop-ui-pack",
+			"packages/backend/src/optional-adapter.ts: optional plugin import @gyoungwe/pi-evidence",
+			"packages/backend/src/optional-adapter.ts: optional plugin import @gyoungwe/desktop-ui-pack",
 		],
 	);
 });

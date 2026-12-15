@@ -9,8 +9,7 @@ const DOMAIN_PACKAGE =
 	/^(@drone\/(?:knowledge|tasks|research|discovery|inquiry)|@gyoungwe\/(?:pi-core|pi-knowledge|pi-research|pi-analysis|pi-evidence|pi-connectors|pi-studio|research-suite|desktop-ui-pack))(?:\/|$)/;
 const DOMAIN_BUILD =
 	/(?:build:pi-(?:core|research)|fetch:plugins|fetch-plugins|build-pi-(?:core|research)|sync-research-skills|verify-research-release)/;
-const DOMAIN_RESOURCE = /(?:research-workbench|research-skills|vendor\/plugins|\.pi\/(?:extensions|skills))/;
-const SOURCE_ROOTS = ["packages/backend/src", "packages/desktop/src", "packages/shared/src"];
+const SOURCE_ROOTS = ["packages/backend/src", "packages/shared/src"];
 
 function sourceFiles(root) {
 	if (!existsSync(root)) return [];
@@ -77,7 +76,7 @@ export function packageEdges(source, fileName) {
 export function inventoryNativePluginBoundary(root) {
 	const findings = [];
 	const add = (file, kind, detail) => findings.push({ file, kind, ...detail });
-	for (const file of ["package.json", "packages/backend/package.json", "packages/desktop/package.json"]) {
+	for (const file of ["package.json", "packages/backend/package.json"]) {
 		const manifest = JSON.parse(readFileSync(join(root, file), "utf8"));
 		for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
 			for (const [name, version] of Object.entries(manifest[field] ?? {})) {
@@ -108,16 +107,6 @@ export function inventoryNativePluginBoundary(root) {
 					commit: plugin.commit,
 				});
 		}
-	}
-	const resourceFile = "packages/desktop/electron-builder.yml";
-	if (existsSync(join(root, resourceFile))) {
-		readFileSync(join(root, resourceFile), "utf8")
-			.split("\n")
-			.forEach((text, index) => {
-				if (!text.trimStart().startsWith("#") && (DOMAIN_RESOURCE.test(text) || DOMAIN_BUILD.test(text))) {
-					add(resourceFile, "domain-packaged-resource", { line: index + 1, text: text.trim() });
-				}
-			});
 	}
 	findings.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 	const counts = {};

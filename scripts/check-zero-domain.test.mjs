@@ -98,23 +98,7 @@ const unrelated = "@gyoungwe/pi-analysis-extra";`,
 		write(`packages/host/src/${path}`, 'import "@gyoungwe/pi-analysis/host";');
 	}
 	write(
-		"packages/desktop/electron-builder.yml",
-		`beforePack: "../../scripts/verify-research-release.cjs"
-extraResources:
-  - from: "../../.pi/extensions"
-  - from: '../../.pi/skills/research-vault'
-  - from: resources/research-workbench # bundled
-  - from: resources/compute-runner
-otherResources:
-  - from: "../../vendor/plugins/outside"
-mac:
-  extraResources:
-    - from: ../../vendor/plugins/knowledge
-    - from: plugin-packages/node_modules
-`,
-	);
-	write(
-		"packages/shared/src/host-api/channels.ts",
+		"packages/shared/src/channels.ts",
 		`export const channels = {
 	KnowledgeRead: "knowledge:read",
 	ResearchSearch: 'research:search',
@@ -146,14 +130,7 @@ test("inventories every category, without including host-owned or test seams", (
 			"packages/host/src/entry.mts:@gyoungwe/pi-knowledge",
 		],
 		hostCatalogEntries: [],
-		builderResources: [
-			"../../.pi/extensions",
-			"../../.pi/skills/research-vault",
-			"../../vendor/plugins/knowledge",
-			"beforePack:../../scripts/verify-research-release.cjs",
-			"plugin-packages/node_modules",
-			"resources/research-workbench",
-		],
+		builderResources: [],
 		rootScripts: [
 			"build",
 			"build:core",
@@ -186,7 +163,7 @@ test("a new host import fails the CLI check", (context) => {
 test("a new domain IPC channel fails the CLI check", (context) => {
 	const { write, run } = fixture(context);
 	write(
-		"packages/shared/src/host-api/evidence.ts",
+		"packages/shared/src/evidence.ts",
 		'export const EvidenceContract = defineDomain("evidence", { methods: { list: listSchema } });',
 	);
 	const result = run();
@@ -198,14 +175,14 @@ test("host API contracts provide the full channel inventory", (context) => {
 	const channels = ["evidence:list", "evidence:replay-finished", "researchSkills:updateEvent"];
 	const { root, write, run } = fixture(context, { ...emptyBaseline, domainIpcChannels: channels });
 	write(
-		"packages/shared/src/host-api/evidence.ts",
+		"packages/shared/src/evidence.ts",
 		`export const EvidenceContract = defineDomain("evidence", {
 	methods: { list: listSchema },
 	events: { "replay-finished": replaySchema },
 });`,
 	);
 	write(
-		"packages/shared/src/host-api/app.ts",
+		"packages/shared/src/app.ts",
 		`export const AppContract = defineDomain("app", {
 	methods: {},
 	events: { researchSkillUpdateEvent: updateSchema },
@@ -218,10 +195,10 @@ test("host API contracts provide the full channel inventory", (context) => {
 	assert.equal(JSON.parse(result.stdout).counts.domainIpcChannels, channels.length);
 });
 
-test("new domain IPC channels in host API files fail the CLI check", (context) => {
+test("new domain IPC channels in shared domain files fail the CLI check", (context) => {
 	const { write, run } = fixture(context);
 	write(
-		"packages/shared/src/host-api/research.ts",
+		"packages/shared/src/research.ts",
 		`export const legacyChannel = "research:legacy";
 export const ResearchContract = defineDomain("research", {
 	methods: { search: searchSchema },
@@ -307,7 +284,7 @@ test("a first-party package the host has not imported yet is still ratcheted", (
 test("a research-flavoured IPC channel is ratcheted even when its prefix is not `research`", (context) => {
 	const { write, run } = fixture(context);
 	write(
-		"packages/shared/src/host-api/app.ts",
+		"packages/shared/src/app.ts",
 		`export const AppContract = defineDomain("app", {
 	methods: { updateResearchSkills: updateSchema },
 	channels: { updateResearchSkills: "researchSkills:update" },

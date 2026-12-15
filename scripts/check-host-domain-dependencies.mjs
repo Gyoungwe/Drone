@@ -134,10 +134,7 @@ if (isMainModule(import.meta.url)) {
 	const root = new URL("../", import.meta.url);
 	const packageJson = JSON.parse(await readFile(new URL("packages/backend/package.json", root), "utf8"));
 	const result = inspectHostDependencies(packageJson);
-	const violations = [
-		...(await checkHarnessImports(new URL("packages/backend/src/", root))),
-		...(await checkHarnessImports(new URL("packages/desktop/src/", root))),
-	];
+	const violations = [...(await checkHarnessImports(new URL("packages/backend/src/", root)))];
 	violations.push(...(await checkHarnessDependencies(root)));
 	if (!result.ok || violations.length) {
 		for (const message of violations) console.error(message);
@@ -155,7 +152,7 @@ if (isMainModule(import.meta.url)) {
 				status: "PARTIAL",
 				trackedRuntimeDependencies: result.runtimeDomainDependencies,
 				message:
-					"Checks backend dependencies, backend/desktop harness imports and private workspace dependencies of the harness.",
+					"Checks backend dependencies, backend harness imports and private workspace dependencies of the harness.",
 			},
 			null,
 			2,

@@ -125,7 +125,7 @@ export function runnerScriptPath(options: DefaultComputeExecutorOptions): string
 		const packaged = resolve(resourcesPath, "compute-runner", "runner.py");
 		if (existsSync(packaged)) return packaged;
 	}
-	// 按包名找后端自己的目录：桌面开发版把后端打进 desktop/out/main，按本文件的相对路径会落到 desktop/resources 下
+	// 按包名解析后端目录，避免打包或转译后相对路径漂移
 	const backendEntry = createRequire(import.meta.url).resolve("@drone/backend");
 	return resolve(dirname(backendEntry), "../resources/compute-runner/runner.py");
 }

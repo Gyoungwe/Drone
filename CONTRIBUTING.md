@@ -5,15 +5,15 @@ Thanks for your interest in contributing! This document covers the development w
 ## Getting started
 
 1. Fork the repository and clone your fork.
-2. Install **Node.js >= 22.19**.
-3. Install dependencies and start the app:
+2. Install **Node.js >= 24.0**.
+3. Install dependencies and stage bundled extensions:
 
 ```bash
-npm install
-npm run dev
+npm ci
+npm run stage:extension-packages
 ```
 
-If you are in China and the Electron binary download stalls, set `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` first.
+The native desktop frontend lives in [Gyoungwe/drone-nsh](https://github.com/Gyoungwe/drone-nsh); this repository owns the Node NSH host backend, shared contracts, compute runner, and `@gyoungwe/drone-harness`.
 
 ## Pull request workflow
 
@@ -39,23 +39,21 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `feat: ...`, `
 These are hard-won lessons — please follow them:
 
 - **Formatting** is enforced by Biome: tabs, double quotes, line width 110. Run `npm run lint` instead of hand-formatting.
-- **Renderer never imports Pi packages.** It talks to the main process through `window.pi` (preload contextBridge). Domain contracts and the `PiApi` type live in `packages/shared/src/host-api/`.
-- **`packages/backend/src/session-engine/**` is the only runtime value import boundary** for the Pi SDK (`@earendil-works/*`, baseline 1.1.0); elsewhere only `import type` is allowed. SDK versions are pinned — don't upgrade casually.
-- **i18n**: all user-facing strings go through `useT()` and must be added to **both** the `zh` and `en` dictionaries in `packages/desktop/src/renderer/src/i18n/`.
-- **Zustand selectors must return stable references** (module-level constants for empty values). Inline `?? []` creates a new array every call and causes infinite render loops.
+- **Shared contracts & domain types** live under `packages/shared/src/` and `packages/contracts/src/`; keep domain packages independent from host runtime code.
+- **`packages/backend/src/session-engine/**` is the only runtime value import boundary** for the Pi SDK (`@earendil-works/*`, baseline 1.9.0); elsewhere only `import type` is allowed. SDK versions are pinned — don't upgrade casually.
 - **Never commit API keys or secrets.** `models.json` uses environment variable references (`$AI_OPS_API_KEY`); keys live in your shell environment only.
 
 ## Architecture pointers
 
 - Multi-session support: `SessionRegistry` (`packages/backend/src/session/registry.ts`) holds multiple `AgentSession` instances inside `SessionService` (`packages/backend/src/session-service.ts`), which `packages/backend/src/create-backend.ts` composes into `BackendServices.sessions` alongside the domain services under `packages/backend/src/services/`.
 - Permission prompts are injected via `session.bindExtensions(...)` — only modify the `confirm` handler in `makeUiContext`, don't rewrite the whole UI context.
-- The preload bundle must stay CJS (`format: "cjs"`, `index.cjs`) or sandboxed renderers won't load it.
+- NSH host entry and HTTP/SSE handlers live under `packages/backend/src/nsh-host/`.
 
 ## Releasing
 
-Releases are built by GitHub Actions and published to GitHub Releases (macOS arm64/x64 dmg+zip, Windows x64 nsis+zip):
+Releases are built by GitHub Actions and published to GitHub Releases (macOS arm64 DMG + Homebrew Cask, Windows x64 portable zip, plus optional Ed25519-signed NSH hot-update bundles):
 
-1. Bump `version` in `packages/desktop/package.json` and commit.
+1. Bump `version` in `package.json` and commit.
 2. `git tag vX.Y.Z && git push --tags`
 3. The Release workflow builds both platforms and uploads the installers.
 
