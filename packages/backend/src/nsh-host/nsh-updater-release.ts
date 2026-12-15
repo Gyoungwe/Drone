@@ -13,6 +13,8 @@ import { NshHostError } from "./types";
 export const DEFAULT_LATEST_WEB_RELEASE_URL = "https://github.com/Gyoungwe/Drone/releases/latest";
 export const DEFAULT_LATEST_DOWNLOAD_BASE_URL = "https://github.com/Gyoungwe/Drone/releases/latest/download";
 export const DEFAULT_RELEASE_DOWNLOAD_BASE_URL = "https://github.com/Gyoungwe/Drone/releases/download";
+export const DEFAULT_ROLLING_DOWNLOAD_BASE_URL =
+	"https://github.com/Gyoungwe/Drone/releases/download/hot-latest";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_REDIRECTS = 5;

@@ -43,8 +43,40 @@ const FORBIDDEN_EXTS = [
 const SKIP_DIRS = new Set([".git", ".cache", "test", "tests", "__tests__"]);
 const SKIP_SUFFIXES = [".map", ".d.ts", ".d.mts", ".d.cts"];
 const SHA256_LOWER_RE = /^[0-9a-f]{64}$/;
+const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+const MAX_UI_BUNDLE_BYTES = 32 * 1024 * 1024;
+const REQUIRED_UI_FILES = ["bundle.nshc", "app.json", "capabilities.json"];
 
 const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
+
+function buildUiBundleArtifact(uiDir, version, seq) {
+	const resolvedUiDir = resolve(uiDir);
+	if (!existsSync(resolvedUiDir)) throw new Error(`UI source directory not found: ${resolvedUiDir}`);
+	const uiEntries = new Map();
+	collectFiles(uiEntries, resolvedUiDir);
+	for (const required of REQUIRED_UI_FILES) {
+		if (!uiEntries.has(required)) {
+			throw new Error(`UI source directory missing required file: ${required}`);
+		}
+	}
+	const bundleSha256 = sha256Hex(uiEntries.get("bundle.nshc"));
+	const uiTarballBytes = createDeterministicTarGz(uiEntries);
+	if (uiTarballBytes.byteLength > MAX_UI_BUNDLE_BYTES) {
+		throw new Error(`UI bundle exceeds ${MAX_UI_BUNDLE_BYTES} byte limit: ${uiTarballBytes.byteLength}`);
+	}
+	const filename = `drone-ui-bundle-${version}-seq${seq}.tar.gz`;
+	return {
+		filename,
+		tarballBytes: uiTarballBytes,
+		fileCount: uiEntries.size,
+		meta: {
+			filename,
+			sha256: sha256Hex(uiTarballBytes),
+			bytes: uiTarballBytes.byteLength,
+			bundleSha256,
+		},
+	};
+}
 
 function resolveHotEntryMetadata(entries) {
 	const hostManifestBuf = entries.get("host-manifest.json");
@@ -184,10 +216,15 @@ function resolveSigningKey(opts) {
 		const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 		return { privateKey, publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString() };
 	}
-	const raw = (opts.privateKeyPem ?? process.env.DRONE_CORE_UPDATE_PRIVATE_KEY ?? "").trim();
+	const raw = (
+		opts.privateKeyPem ??
+		process.env.DRONE_HOT_UPDATE_PRIVATE_KEY ??
+		process.env.DRONE_CORE_UPDATE_PRIVATE_KEY ??
+		""
+	).trim();
 	if (!raw) {
 		throw new Error(
-			"Missing DRONE_CORE_UPDATE_PRIVATE_KEY environment variable (or pass --dry-run-ephemeral-key).",
+			"Missing DRONE_HOT_UPDATE_PRIVATE_KEY or DRONE_CORE_UPDATE_PRIVATE_KEY environment variable (or pass --dry-run-ephemeral-key).",
 		);
 	}
 	const pem = raw.includes("BEGIN PRIVATE KEY") ? raw : Buffer.from(raw, "base64").toString("utf8");
@@ -200,6 +237,26 @@ function defaultSourceDir(repoRoot) {
 	const staged = join(repoRoot, ".local/nsh-stage/host");
 	if (existsSync(staged)) return staged;
 	return join(repoRoot, "packages/backend/dist");
+}
+
+function signAndWriteHotUpdate(outDir, tarballName, tarballBytes, uiArtifact, manifest, opts) {
+	const rawManifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+	const { privateKey, publicKeyPem } = resolveSigningKey(opts);
+	const signature = sign(null, rawManifestBytes, privateKey);
+	const sigBase64 = signature.toString("base64");
+	if (!verify(null, rawManifestBytes, publicKeyPem, signature)) {
+		throw new Error("Self-verification of Ed25519 signature failed");
+	}
+	mkdirSync(outDir, { recursive: true });
+	const tarballPath = join(outDir, tarballName);
+	const manifestPath = join(outDir, "nsh-core-manifest.json");
+	const sigPath = join(outDir, "nsh-core-manifest.sig");
+	writeFileSync(tarballPath, tarballBytes);
+	const uiTarballPath = uiArtifact ? join(outDir, uiArtifact.filename) : null;
+	if (uiArtifact && uiTarballPath) writeFileSync(uiTarballPath, uiArtifact.tarballBytes);
+	writeFileSync(manifestPath, rawManifestBytes);
+	writeFileSync(sigPath, `${sigBase64}\n`, "utf8");
+	return { tarballPath, uiTarballPath, manifestPath, sigPath, sigBase64, publicKeyPem };
 }
 
 export function buildNshHotUpdate(opts) {
@@ -219,9 +276,22 @@ export function buildNshHotUpdate(opts) {
 	if (entries.size === 0) throw new Error(`Hot-update source directory has no eligible files: ${sourceDir}`);
 	const entryMeta = resolveHotEntryMetadata(entries);
 
+	const channel = opts.channel !== undefined ? String(opts.channel).trim() : undefined;
+	if (channel !== undefined && channel !== "stable" && channel !== "rolling") {
+		throw new Error(`Invalid --channel: ${opts.channel} (expected stable or rolling)`);
+	}
+	const rawCommitSha = opts.commitSha !== undefined ? String(opts.commitSha).trim() : undefined;
+	if (rawCommitSha !== undefined && !COMMIT_SHA_RE.test(rawCommitSha)) {
+		throw new Error(`Invalid --commit-sha: ${opts.commitSha}`);
+	}
+	const commitSha = rawCommitSha ? rawCommitSha.toLowerCase() : undefined;
+
 	const tarballBytes = createDeterministicTarGz(entries);
-	const tarballName = `drone-nsh-core-${version}.tgz`;
 	const seq = opts.seq !== undefined ? Number(opts.seq) : deriveNshSeqFromSemver(version);
+	if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error(`Invalid --seq: ${opts.seq}`);
+	const tarballName =
+		channel === "rolling" ? `drone-nsh-core-${version}-seq${seq}.tgz` : `drone-nsh-core-${version}.tgz`;
+	const uiArtifact = opts.uiDir ? buildUiBundleArtifact(opts.uiDir, version, seq) : null;
 	const minShellVersion = String(opts.minShellVersion || DEFAULT_MIN_SHELL_VERSION)
 		.trim()
 		.replace(/^v/, "");
@@ -232,43 +302,15 @@ export function buildNshHotUpdate(opts) {
 		keyId,
 		publishedAt: opts.publishedAt || new Date().toISOString(),
 		minShellVersion,
+		...(channel ? { channel } : {}),
+		...(commitSha ? { commitSha } : {}),
 		...(entryMeta ? { entry: entryMeta.entry, entrySha256: entryMeta.entrySha256 } : {}),
-		bundle: {
-			filename: tarballName,
-			sha256: sha256Hex(tarballBytes),
-			bytes: tarballBytes.byteLength,
-		},
+		bundle: { filename: tarballName, sha256: sha256Hex(tarballBytes), bytes: tarballBytes.byteLength },
+		...(uiArtifact ? { uiBundle: uiArtifact.meta } : {}),
 		notes: String(opts.notes ?? ""),
 	};
-
-	const rawManifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-	const { privateKey, publicKeyPem } = resolveSigningKey(opts);
-	const signature = sign(null, rawManifestBytes, privateKey);
-	const sigBase64 = signature.toString("base64");
-	if (!verify(null, rawManifestBytes, publicKeyPem, signature)) {
-		throw new Error("Self-verification of Ed25519 signature failed");
-	}
-
-	mkdirSync(outDir, { recursive: true });
-	const tarballPath = join(outDir, tarballName);
-	const manifestPath = join(outDir, "nsh-core-manifest.json");
-	const sigPath = join(outDir, "nsh-core-manifest.sig");
-	writeFileSync(tarballPath, tarballBytes);
-	writeFileSync(manifestPath, rawManifestBytes);
-	writeFileSync(sigPath, `${sigBase64}\n`, "utf8");
-
-	return {
-		version,
-		seq,
-		keyId,
-		fileCount: entries.size,
-		tarballPath,
-		manifestPath,
-		sigPath,
-		manifest,
-		sigBase64,
-		publicKeyPem,
-	};
+	const written = signAndWriteHotUpdate(outDir, tarballName, tarballBytes, uiArtifact, manifest, opts);
+	return { version, seq, keyId, fileCount: entries.size, manifest, ...written };
 }
 
 export function parseArgs(argv) {
@@ -283,6 +325,9 @@ export function parseArgs(argv) {
 		else if (arg === "--min-shell-version" && next) opts.minShellVersion = argv[++i];
 		else if (arg === "--seq" && next) opts.seq = Number(argv[++i]);
 		else if (arg === "--notes" && next) opts.notes = argv[++i];
+		else if (arg === "--channel" && next) opts.channel = argv[++i];
+		else if (arg === "--commit-sha" && next) opts.commitSha = argv[++i];
+		else if (arg === "--ui-dir" && next) opts.uiDir = argv[++i];
 		else if (arg === "--dry-run-ephemeral-key") opts.dryRunEphemeralKey = true;
 		else throw new Error(`Unknown or incomplete argument: ${arg}`);
 	}
@@ -298,8 +343,10 @@ if (isMainModule(import.meta.url)) {
 			version: res.version,
 			seq: res.seq,
 			keyId: res.keyId,
+			channel: res.manifest.channel ?? "stable",
 			fileCount: res.fileCount,
 			tarball: res.tarballPath,
+			uiTarball: res.uiTarballPath,
 			manifest: res.manifestPath,
 			sig: res.sigPath,
 			sha256: res.manifest.bundle.sha256,

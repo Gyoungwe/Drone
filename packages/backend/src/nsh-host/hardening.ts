@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { isLoopbackUpdateBaseUrl } from "./nsh-updater-crypto";
@@ -301,6 +301,11 @@ function shouldKeepUpdateEnv(
 	if (key === "DRONE_SHELL_VERSION") return /^v?\d+\.\d+\.\d+/.test(trimmed);
 	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
 	if (key === "DRONE_ACTIVE_HOT_SLOT") return SAFE_ENTRY_RE.test(trimmed) && !trimmed.includes("..");
+	if (key === "DRONE_NSH_UI_DIR" || key === "DRONE_APP_EXEC_PATH") {
+		if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
+		const abs = isAbsolute(trimmed) || /^[A-Za-z]:[\\/]/.test(trimmed);
+		return abs && !trimmed.includes("\0") && !trimmed.includes("\r") && !trimmed.includes("\n");
+	}
 	if (mode !== "development") return false;
 	if (key === "DRONE_UPDATE_STATE_DIR") return true;
 	if (key === "DRONE_UPDATE_BASE_URL" || key === "DRONE_UPDATE_PUBLIC_KEY_PEM") return loopback;
