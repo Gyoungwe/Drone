@@ -140,3 +140,29 @@ export interface DroneSourceLockV1 {
 	license?: string;
 	files: DroneSourceLockFileEntry[];
 }
+
+export interface SkillRepoUpdateCheckItem {
+	readonly repo: string;
+	readonly installedCommit: string | null;
+	readonly latestCommit: string | null;
+	readonly updateAvailable: boolean;
+	readonly skillNames: readonly string[];
+	readonly error?: string;
+}
+
+export interface SkillRepoUpdateCheckResult {
+	readonly repos: readonly SkillRepoUpdateCheckItem[];
+	readonly checkedAt: string;
+}
+
+export interface SkillRepoUpdateInput {
+	readonly repo: string;
+}
+
+export interface SkillRepoUpdateResult {
+	readonly repo: string;
+	readonly updated: readonly string[];
+	readonly skipped: readonly string[];
+	readonly failed: ReadonlyArray<{ readonly name: string; readonly error: string }>;
+	readonly commit?: string;
+}

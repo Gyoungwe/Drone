@@ -22,6 +22,11 @@ import {
 	validatePointsPatch,
 	writeLocalDecisionModel,
 } from "./task-assistance-corpus";
+import {
+	createLocalLayaUpdateHandlers,
+	enrichLocalLayaStatus,
+	hotSwapLocalLayaDir,
+} from "./task-assistance-update";
 import { publicPath } from "./workspace";
 
 const NOT_INSTALLED_LAYA: LocalLayaStatusView = {
@@ -95,6 +100,7 @@ async function readFastBrainStatus(
 		corpusCaptureEnabled = localFile.corpusCaptureEnabled;
 	}
 	if (laya && !localLaya) localLaya = await laya.getStatus();
+	if (localLaya) localLaya = await enrichLocalLayaStatus(localLaya);
 	const saved = await metaStore.read().catch(() => ({}) as CachedFastBrainMeta);
 	const resolvedModel = model ?? saved.selectedModel;
 	const resolvedModels =
@@ -126,12 +132,14 @@ function createLayaHandlers(ctx: NshHostContext, chooseDir: typeof pick): Record
 	};
 	return {
 		"settings.getLocalLayaStatus": async () =>
-			ctx.backend.localLaya ? ctx.backend.localLaya.getStatus() : { ...NOT_INSTALLED_LAYA },
+			ctx.backend.localLaya
+				? enrichLocalLayaStatus(await ctx.backend.localLaya.getStatus())
+				: { ...NOT_INSTALLED_LAYA },
 		"settings.installLocalLaya": async () => {
 			const laya = requireLaya();
 			const unsub = laya.onProgress((status) => ctx.emitEvent({ type: "local_laya_progress", status }));
 			try {
-				return await laya.install();
+				return await enrichLocalLayaStatus(await laya.install());
 			} finally {
 				unsub();
 			}
@@ -139,11 +147,11 @@ function createLayaHandlers(ctx: NshHostContext, chooseDir: typeof pick): Record
 		"settings.cancelLocalLayaInstall": async () => {
 			const laya = requireLaya();
 			await laya.cancel();
-			return laya.getStatus();
+			return enrichLocalLayaStatus(await laya.getStatus());
 		},
 		"settings.uninstallLocalLaya": () => requireLaya().uninstall(),
 		"settings.importLocalLayaDir": async (rawDir?: unknown) => {
-			const laya = requireLaya();
+			requireLaya();
 			let targetDir: string;
 			if (rawDir === undefined || rawDir === null || rawDir === "") {
 				const picked = await chooseDir(true, ctx.defaultCwd, false);
@@ -154,8 +162,9 @@ function createLayaHandlers(ctx: NshHostContext, chooseDir: typeof pick): Record
 			} else {
 				throw new NshHostError("INVALID_ARGS", "Expected directory path string");
 			}
-			return laya.importLocalModelDir(await validateModelDir(ctx, targetDir));
+			return hotSwapLocalLayaDir(ctx, await validateModelDir(ctx, targetDir));
 		},
+		...createLocalLayaUpdateHandlers(ctx),
 	};
 }
 

@@ -49,6 +49,9 @@ export interface LocalLayaStatusView {
 	platformSupported: boolean;
 	modelId: string | null;
 	modelSource: LocalLayaModelSource | null;
+	source?: "huggingface" | "local" | null;
+	installedVersion?: string | null;
+	installedSha256Short?: string | null;
 	modelDir: string | null;
 	diskBytes: number;
 	state: LocalLayaRuntimeState;

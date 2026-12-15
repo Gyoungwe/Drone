@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
 	ArtifactManifest,
@@ -17,7 +17,22 @@ import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import { type ComputeCancelHost, cancelComputeJob } from "./compute-cleanup";
 import { createComputeInflight } from "./compute-inflight";
-import { asRecord, now, parseHostsJson, sanitizeHost, setRecordFields, statusOf } from "./compute-job-state";
+import {
+	asRecord,
+	eventStorePath,
+	isActiveJobState,
+	jobStorePath,
+	now,
+	parseHostsJson,
+	parseJsonlLines,
+	safeAlias,
+	safeJobId,
+	sanitizeHost,
+	serializeJsonlLines,
+	setRecordFields,
+	specFingerprint,
+	statusOf,
+} from "./compute-job-state";
 import { assertComputePreflight, type ComputePreflightJobSpec } from "./compute-preflight";
 import { type ComputeReconcileHost, reconcileComputeJob } from "./compute-reconcile";
 
@@ -159,6 +174,7 @@ export interface ComputeServicePort {
 	probeHost(alias: string): Promise<HostCapability>;
 	listJobs(): Promise<JobRecord[]>;
 	getJob(jobId: string): Promise<JobRecord | null>;
+	deleteJob?(jobId: string): Promise<boolean>;
 	listEvents(jobId: string): Promise<ComputeEvent[]>;
 	submit(spec: ComputeJobInput, signal?: AbortSignal): Promise<JobRecord>;
 	status(jobId: string): Promise<JobRecord>;
@@ -173,30 +189,6 @@ export interface ComputeServicePort {
 	): Promise<ComputeTerminalSession>;
 	onEvent(handler: (event: ComputeEvent) => void): () => void;
 	dispose(): Promise<void>;
-}
-
-function safeAlias(alias: string): string {
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(alias)) throw new Error("Invalid compute host alias");
-	return alias;
-}
-
-function safeJobId(jobId: string): string {
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(jobId)) throw new Error("Invalid compute job id");
-	return jobId;
-}
-
-function specFingerprint(spec: unknown): string {
-	const row = asRecord(spec);
-	const { jobId: _jobId, lineage: _lineage, ...withoutId } = row;
-	return createHash("sha256").update(JSON.stringify(withoutId)).digest("hex");
-}
-
-function eventStorePath(root: string, jobId: string): string {
-	return join(root, "events", `${safeJobId(jobId)}.jsonl`);
-}
-
-function jobStorePath(root: string, jobId: string): string {
-	return join(root, "jobs", `${safeJobId(jobId)}.json`);
 }
 
 /** ComputeService owns only metadata and runner coordination; no credentials are persisted. */
@@ -314,14 +306,8 @@ export class ComputeService implements ComputeServicePort {
 			path: eventStorePath(this.root, jobId),
 			storageId: "agent-compute-events-root",
 			defaultValue: () => [],
-			parse: (raw) => {
-				const lines = raw
-					.split(/\r?\n/)
-					.map((line) => line.trim())
-					.filter(Boolean);
-				return lines.map((line) => JSON.parse(line) as ComputeEvent);
-			},
-			serialize: (events) => events.map((event) => JSON.stringify(event)).join("\n"),
+			parse: (raw) => parseJsonlLines<ComputeEvent>(raw),
+			serialize: (events) => serializeJsonlLines(events),
 		});
 	}
 
@@ -404,6 +390,18 @@ export class ComputeService implements ComputeServicePort {
 		} catch {
 			return null;
 		}
+	}
+
+	async deleteJob(jobId: string): Promise<boolean> {
+		if (!this.initialized) await this.init();
+		const id = safeJobId(jobId);
+		const existing = await this.getJob(id);
+		if (!existing) return false;
+		if (isActiveJobState(statusOf(existing))) throw new Error(`Cannot delete active job: ${id}`);
+		this.jobs.delete(id);
+		await rm(jobStorePath(this.root, id), { force: true });
+		await rm(eventStorePath(this.root, id), { force: true });
+		return true;
 	}
 
 	async listEvents(jobId: string): Promise<ComputeEvent[]> {

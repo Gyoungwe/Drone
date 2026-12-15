@@ -15,6 +15,7 @@ import {
 	routing,
 	toolStep,
 } from "./conversation-trace";
+import { buildLifecycleSnapshot, SubagentSnapshotTracker } from "./subagent-snapshot";
 import {
 	clearThinkingTraceState,
 	createThinkingTraceState,
@@ -110,12 +111,14 @@ type TraceEvent = DroneEvent & {
 interface SessionTraceState {
 	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
 	readonly thinking: ThinkingTraceState;
+	readonly subagents: SubagentSnapshotTracker;
 }
 
 function createSessionTraceState(): SessionTraceState {
 	return {
 		toolArgsBySession: new Map(),
 		thinking: createThinkingTraceState(),
+		subagents: new SubagentSnapshotTracker(),
 	};
 }
 
@@ -136,7 +139,7 @@ function makeTraceEvent(
 		messageId,
 		steps,
 		handoff,
-		stage: steps[0]?.label ?? "子助手",
+		stage: steps[0]?.label ?? handoff?.roleName ?? handoff?.title ?? "子助手",
 		phase:
 			steps[0]?.status ??
 			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
@@ -225,24 +228,18 @@ function mapSessionEvent(
 		const steps = recallSteps(event.recall);
 		return steps.length ? trace(steps) : null;
 	}
-	if (event.type === "subagent_lifecycle")
-		return trace([], {
-			...childSnapshot(
-				event.childSessionId,
-				event.botName,
-				event.lifecycleState,
-				event.summary || event.needsInputReason,
-			),
-			revision: event.revision,
-			verdict: event.verdict,
-			readOnly: !event.resumable && event.lifecycleState !== "running",
-			artifactCount: event.artifacts?.length,
-			checkCount: event.checksRun?.length,
-			failedChecks: event.checksRun?.filter((check) => check.status === "failed").length,
-		});
+	if (event.type === "subagent_lifecycle") {
+		const base = childSnapshot(
+			event.childSessionId,
+			event.botName,
+			event.lifecycleState,
+			event.summary || event.needsInputReason,
+		);
+		return trace([], state.subagents.upsert(sessionId, buildLifecycleSnapshot(event, base)));
+	}
 	if (event.type === "subagent_run") {
-		const child = panelSnapshot(event.run);
-		return child ? trace([], child) : null;
+		const rawChild = panelSnapshot(event.run);
+		return rawChild ? trace([], state.subagents.upsert(sessionId, rawChild)) : null;
 	}
 	if (event.type === "message_end") {
 		const step = mapMessageEnd(sessionId, messageId, blockId, event.message, state);
@@ -304,6 +301,17 @@ function subscribeSessionEvents(
 					if (mapped.done) messageIds.delete(sessionId);
 				}
 				if (mapped) emit(mapped);
+				if (mapped && "handoff" in mapped && mapped.handoff) {
+					emit({ type: "subagent_handoff", sessionId, handoff: mapped.handoff });
+				}
+				const childUpdate = state.subagents.applyChildEvent(sessionId, event);
+				if (childUpdate) {
+					emit({
+						type: "subagent_handoff",
+						sessionId: childUpdate.parentSessionId,
+						handoff: childUpdate.snapshot,
+					});
+				}
 				if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
 					const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
 					if (todos !== null) emit({ type: "stream_delta", sessionId, messageId: id, delta: "", todos });

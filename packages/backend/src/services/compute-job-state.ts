@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { HostProfile, JobRecord, JobState } from "@drone/compute";
 
 const TERMINAL = new Set<JobState>(["succeeded", "failed", "cancelled", "blocked", "partial"]);
@@ -86,4 +88,68 @@ export function sanitizeHost(host: HostProfile): HostProfile {
 		delete copy[key];
 	}
 	return copy as unknown as HostProfile;
+}
+
+export function safeAlias(alias: string): string {
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(alias)) throw new Error("Invalid compute host alias");
+	return alias;
+}
+
+export function safeJobId(jobId: string): string {
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(jobId)) throw new Error("Invalid compute job id");
+	return jobId;
+}
+
+export function specFingerprint(spec: unknown): string {
+	const row = asRecord(spec);
+	const { jobId: _jobId, lineage: _lineage, ...withoutId } = row;
+	return createHash("sha256").update(JSON.stringify(withoutId)).digest("hex");
+}
+
+export function eventStorePath(root: string, jobId: string): string {
+	return join(root, "events", `${safeJobId(jobId)}.jsonl`);
+}
+
+export function jobStorePath(root: string, jobId: string): string {
+	return join(root, "jobs", `${safeJobId(jobId)}.json`);
+}
+
+const ACTIVE_DELETE_BLOCK_STATES = new Set<string>(["running", "queued", "submitting", "pending"]);
+
+export function isActiveJobState(state: string): boolean {
+	return ACTIVE_DELETE_BLOCK_STATES.has(state);
+}
+
+export function parseJsonlLines<T>(raw: string): T[] {
+	return raw
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as T);
+}
+
+export function serializeJsonlLines<T>(items: readonly T[]): string {
+	return items.map((item) => JSON.stringify(item)).join("\n");
+}
+
+export function toUiJobState(
+	status: string,
+): "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" {
+	switch (status) {
+		case "running":
+		case "collecting":
+			return "running";
+		case "succeeded":
+			return "succeeded";
+		case "failed":
+		case "blocked":
+		case "partial":
+			return "failed";
+		case "cancelled":
+			return "cancelled";
+		case "unknown":
+			return "unknown";
+		default:
+			return "queued";
+	}
 }

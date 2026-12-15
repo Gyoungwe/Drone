@@ -97,7 +97,8 @@ it("reconciles running subagent snapshot with settled pi-bots RunRecord and Hand
 	expect(handoff).toMatchObject({
 		childSessionId: "child-1",
 		botId: "review",
-		title: "子助手",
+		roleName: "审稿助手",
+		title: "审稿助手",
 		task: "只读核查仓库状态",
 		status: "completed",
 		verdict: "pass",

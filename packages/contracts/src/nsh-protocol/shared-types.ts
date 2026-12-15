@@ -32,9 +32,24 @@ export interface LocalLayaStatusView {
 	platformSupported: boolean;
 	modelId: string | null;
 	modelSource: LocalLayaModelSource | null;
+	source?: "huggingface" | "local" | null;
+	installedVersion?: string | null;
+	installedSha256Short?: string | null;
 	modelDir: string | null;
 	diskBytes: number;
 	state: LocalLayaRuntimeState;
 	progress?: LocalLayaInstallProgress;
 	error?: string;
+}
+
+export type LocalLayaStatus = LocalLayaStatusView;
+
+export interface LocalLayaUpdateCheckResult {
+	readonly currentVersion: string | null;
+	readonly latestVersion: string | null;
+	readonly currentSha256Short: string | null;
+	readonly latestSha256Short: string | null;
+	readonly updateAvailable: boolean;
+	readonly releaseNotes?: string;
+	readonly checkedAt: string;
 }

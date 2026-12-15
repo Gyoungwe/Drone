@@ -11,6 +11,7 @@ import {
 	type RpcHandler,
 } from "../types";
 import { createBotOps } from "./bots";
+import { createJobDeleteOps } from "./ops-job-delete";
 import { createProjectOps } from "./projects";
 
 function mapPermissionDecision(decision: PermissionDecision): PermissionAnswer {
@@ -269,6 +270,7 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 	return {
 		...hostCrudOps(adapter, jobs),
 		...directOps(ctx, jobs),
+		...createJobDeleteOps(adapter, jobs),
 		"ops.listJobs": async (): Promise<ComputeJob[]> => {
 			return [...(await jobs.list()), ...(await adapter().listJobs()).map(mapSharedComputeJob)];
 		},
