@@ -155,6 +155,7 @@ export class SessionService {
 	readonly login = new LoginService({
 		getRuntime: () => this.getModelRuntime(),
 		send: (payload) => this.dispatchLoginEvent(payload),
+		onLoginSettled: () => this.settings.invalidateCatalogCache(),
 	});
 	readonly packages!: PackageService;
 
@@ -255,15 +256,13 @@ export class SessionService {
 		});
 	getStorageRegistry = () => this.storage;
 	listProjectFiles = (cwd?: string) => walkProjectFiles(cwd || this.options.defaultCwd || process.cwd());
-	private invalidateAfter<T>(task: Promise<T>): Promise<T> {
-		return task.then((result) => {
-			this.lifecycle.invalidateListCache();
-			return result;
-		});
+	private async mutateList<T>(task: Promise<T>): Promise<T> {
+		const res = await task;
+		this.lifecycle.invalidateListCache();
+		return res;
 	}
-	createSession = (options: CreateSessionOptions) =>
-		this.invalidateAfter(this.construction.createSession(options));
-	openSession = (filePath: string) => this.invalidateAfter(this.construction.openSession(filePath));
+	createSession = (opts: CreateSessionOptions) => this.mutateList(this.construction.createSession(opts));
+	openSession = (filePath: string) => this.mutateList(this.construction.openSession(filePath));
 	listSessions = (cwd?: string) => this.lifecycle.list(cwd);
 	listAllSessions = () => this.lifecycle.listAll();
 	findSessionMeta = (sessionId: string) => this.lifecycle.findSessionMeta(sessionId);
@@ -287,12 +286,9 @@ export class SessionService {
 		this.pendingAsks.delete(sessionId);
 		return closeSessionOnHost(this, sessionId);
 	};
-	deleteSession = (sessionId: string, sessionFile?: string) =>
-		deleteSessionOnHost(this, sessionId, sessionFile);
+	deleteSession = (id: string, file?: string) => deleteSessionOnHost(this, id, file);
 	moveSessionToProject = (sessionId: string, sessionFile: string, targetCwd: string) =>
-		this.invalidateAfter(
-			moveSessionToProject(makeSessionMoveDeps(this), { sessionId, sessionFile, targetCwd }),
-		);
+		this.mutateList(moveSessionToProject(makeSessionMoveDeps(this), { sessionId, sessionFile, targetCwd }));
 	prompt(
 		sessionId: string,
 		text: string,
@@ -305,22 +301,22 @@ export class SessionService {
 						.prompt(sessionId, text, images?.length ? images : undefined)
 						.then((r) => ({ ...r, ...req }))
 				: this.control.prompt(sessionId, text, images, req);
-		return this.invalidateAfter(run);
+		return this.mutateList(run);
 	}
-	command = (sessionId: string, name: string, args?: string) => this.control.command(sessionId, name, args);
-	retry = (sessionId: string, requestId: string, expectedUserTimestamp?: number) =>
-		this.control.retry(sessionId, requestId, expectedUserTimestamp);
+	command = (id: string, name: string, args?: string) =>
+		this.mutateList(this.control.command(id, name, args));
+	retry = (id: string, reqId: string, expectedUserTs?: number) =>
+		this.mutateList(this.control.retry(id, reqId, expectedUserTs));
 	abort = (sessionId: string) => this.control.abort(sessionId);
 	checkSessionWritable = (sessionId: string) => this.control.checkSessionWritable(sessionId);
 	clearQueue = (sessionId: string) => this.control.clearQueue(sessionId);
 	getFollowUpMessages = (sessionId: string) => this.control.getFollowUpMessages(sessionId);
 	getPendingQueue = (sessionId: string) => this.control.getPendingQueue(sessionId);
 	queueAction = (input: QueueActionInput) => this.control.queueAction(input);
-	setModel = (sessionId: string, provider: string, modelId: string) =>
-		this.control.setModel(sessionId, provider, modelId);
-	setThinkingLevel = (sessionId: string, level: string) => this.control.setThinkingLevel(sessionId, level);
-	compact = (sessionId: string, customInstructions?: string) =>
-		this.control.compact(sessionId, customInstructions);
+	setModel = (id: string, provider: string, modelId: string) =>
+		this.mutateList(this.control.setModel(id, provider, modelId));
+	setThinkingLevel = (id: string, level: string) => this.mutateList(this.control.setThinkingLevel(id, level));
+	compact = (id: string, instructions?: string) => this.mutateList(this.control.compact(id, instructions));
 	getStats = (sessionId: string) => this.control.getStats(sessionId);
 	getEventRates = () => this.control.getEventRates();
 	listActiveSessionRuntime = () => this.control.listActiveSessionRuntime();
@@ -346,10 +342,10 @@ export class SessionService {
 	peekSessionMessages = (sessionId: string, knownMeta?: SessionMeta) =>
 		this.messageService.peekSessionMessages(sessionId, knownMeta);
 	getTodos = (sessionId: string) => this.messageService.getTodos(sessionId);
-	forkSession = (sessionId: string, ref: { entryId?: string; text?: string }) =>
-		this.messageService.forkSession(sessionId, ref);
-	recallMessage = (sessionId: string, ref: { entryId?: string; text?: string; timestamp?: number }) =>
-		this.messageService.recallMessage(sessionId, ref);
+	forkSession = (id: string, ref: { entryId?: string; text?: string }) =>
+		this.mutateList(this.messageService.forkSession(id, ref));
+	recallMessage = (id: string, ref: { entryId?: string; text?: string; timestamp?: number }) =>
+		this.mutateList(this.messageService.recallMessage(id, ref));
 	listSlashCommands = (sessionId: string) => this.resources.listSlashCommands(sessionId);
 	listSlashCommandsForCwd = (cwd?: string) => this.resources.listSlashCommandsForCwd(cwd);
 	ensureProjectTrust = (cwd: string) => this.resources.ensureProjectTrust(cwd);

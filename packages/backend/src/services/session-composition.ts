@@ -141,6 +141,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 				service.lifecycle.invalidateListCache();
 				void service.resources?.flushPendingReload(sessionId);
 			},
+			onSessionInfoChanged: () => service.lifecycle.invalidateListCache(),
 			log,
 		}),
 	);

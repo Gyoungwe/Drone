@@ -56,6 +56,7 @@ const NETWORK_REFRESH_TIMEOUT_MS = 15_000;
 /** Provider / 模型可视化配置服务：写 auth.json 与 models.json 后经 ModelRuntime.refresh() 生效。 */
 export interface SettingsServicePort {
 	listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]>;
+	invalidateCatalogCache?(): void;
 	saveApiKey(providerId: string, key: string): Promise<void>;
 	removeCredential(providerId: string): Promise<void>;
 	addCustomProvider(input: CustomProviderInput): Promise<void>;
@@ -88,22 +89,30 @@ export class SettingsService implements SettingsServicePort {
 		const data = await readJsonFile(this.modelsJsonPath);
 		return (data.providers as JsonObject | undefined) ?? {};
 	}
-	private async refreshLocalModels(): Promise<void> {
+	invalidateCatalogCache = (): void => this.catalogCache.invalidate();
+	private async withCatalogInvalidation<T>(task: () => Promise<T>): Promise<T> {
 		this.catalogCache.invalidate();
-		const runtime = await this.getRuntime();
-		// Mutations are already durable; network catalog freshness must never block their IPC response.
-		await runtime.refresh({ allowNetwork: false });
+		try {
+			return await task();
+		} finally {
+			this.catalogCache.invalidate();
+		}
 	}
-	private async refreshNetworkModels(targetProviderId?: string): Promise<void> {
-		this.catalogCache.invalidate();
-		await runNetworkModelRefresh({
-			runtime: await this.getRuntime(),
-			agentDir: getAgentDir(),
-			hasDroneLogin: this.hasDroneLogin,
-			timeoutMs: NETWORK_REFRESH_TIMEOUT_MS,
-			targetProviderId,
+	private refreshLocalModels = (): Promise<void> =>
+		this.withCatalogInvalidation(async () => {
+			// Mutations are already durable; network catalog freshness must never block their IPC response.
+			await (await this.getRuntime()).refresh({ allowNetwork: false });
 		});
-	}
+	private refreshNetworkModels = (targetProviderId?: string): Promise<void> =>
+		this.withCatalogInvalidation(async () => {
+			await runNetworkModelRefresh({
+				runtime: await this.getRuntime(),
+				agentDir: getAgentDir(),
+				hasDroneLogin: this.hasDroneLogin,
+				timeoutMs: NETWORK_REFRESH_TIMEOUT_MS,
+				targetProviderId,
+			});
+		});
 
 	private toProviderInfo(
 		runtime: ModelRuntime,
@@ -200,10 +209,6 @@ export class SettingsService implements SettingsServicePort {
 		);
 	}
 
-	private buildCustomEntry(input: CustomProviderInput, existing?: JsonObject): JsonObject {
-		return buildCustomProviderEntry(input, existing);
-	}
-
 	private async saveOptionalApiKey(providerId: string, rawKey?: string): Promise<void> {
 		const trimmed = rawKey?.trim();
 		if (!trimmed) return;
@@ -223,7 +228,7 @@ export class SettingsService implements SettingsServicePort {
 		);
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
-			providers[id] = this.buildCustomEntry(input, providers[id] as JsonObject | undefined);
+			providers[id] = buildCustomProviderEntry(input, providers[id] as JsonObject | undefined);
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
@@ -247,7 +252,7 @@ export class SettingsService implements SettingsServicePort {
 			const existing = providers[id] as JsonObject;
 			const preserved = { ...existing };
 			for (const field of MANAGED_PROVIDER_FIELDS) delete preserved[field];
-			providers[id] = { ...preserved, ...this.buildCustomEntry(input, existing) };
+			providers[id] = { ...preserved, ...buildCustomProviderEntry(input, existing) };
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
@@ -307,9 +312,7 @@ export class SettingsService implements SettingsServicePort {
 		await this.refreshLocalModels();
 	}
 
-	/**
-	 * 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。
-	 */
+	/** 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。 */
 	async syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult> {
 		const providerId = normalizeAntigravityProviderId(input.providerId);
 		assertAntigravitySyncReady(
@@ -319,18 +322,20 @@ export class SettingsService implements SettingsServicePort {
 			getAgentDir(),
 			this.hasDroneLogin,
 		);
-		return syncUpstreamProviderModels(
-			{
-				builtinIds: BUILTIN_PROVIDER_IDS,
-				readAuth: () => readJsonFile(this.authPath),
-				readModels: () => readJsonFile(this.modelsJsonPath),
-				updateModels: (mutator) => jsonStoreFor(this.modelsJsonPath).update(mutator),
-				updateAuth: (mutator) => jsonStoreFor(this.authPath, 0o600).update(mutator),
-				refreshLocalModels: () => this.refreshLocalModels(),
-				refreshNetworkModels: (id) => this.refreshNetworkModels(id),
-				getModelCount: async (id) => (await this.getRuntime()).getModels(id).length,
-			},
-			{ ...input, providerId },
+		return this.withCatalogInvalidation(() =>
+			syncUpstreamProviderModels(
+				{
+					builtinIds: BUILTIN_PROVIDER_IDS,
+					readAuth: () => readJsonFile(this.authPath),
+					readModels: () => readJsonFile(this.modelsJsonPath),
+					updateModels: (mutator) => jsonStoreFor(this.modelsJsonPath).update(mutator),
+					updateAuth: (mutator) => jsonStoreFor(this.authPath, 0o600).update(mutator),
+					refreshLocalModels: () => this.refreshLocalModels(),
+					refreshNetworkModels: (id) => this.refreshNetworkModels(id),
+					getModelCount: async (id) => (await this.getRuntime()).getModels(id).length,
+				},
+				{ ...input, providerId },
+			),
 		);
 	}
 
@@ -378,20 +383,15 @@ export class SettingsService implements SettingsServicePort {
 			]);
 			if (controller.signal.aborted) return { ok: false, modelId: model.id, error: timeoutLabel };
 			if (response.stopReason === "aborted") return { ok: false, modelId: model.id, error: "模型请求已中断" };
-			if (response.stopReason === "error") {
+			if (response.stopReason === "error")
 				return { ok: false, modelId: model.id, error: response.errorMessage || "模型请求失败" };
-			}
 			// 拦截 agy 将执行器报错塞入正常文本或空回复导致的假绿灯
 			const executorError = extractExecutorErrorFromAssistant(response, { requireNonEmptyReply: true });
 			if (executorError) return { ok: false, modelId: model.id, error: executorError };
 			return { ok: true, modelId: model.id };
 		} catch (error) {
-			const message = controller.signal.aborted
-				? timeoutLabel
-				: error instanceof Error
-					? error.message
-					: String(error);
-			return { ok: false, modelId: model.id, error: message };
+			const errMsg = error instanceof Error ? error.message : String(error);
+			return { ok: false, modelId: model.id, error: controller.signal.aborted ? timeoutLabel : errMsg };
 		} finally {
 			clearTimeout(timeout);
 		}

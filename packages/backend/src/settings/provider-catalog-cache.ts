@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderInfo } from "@drone/shared";
-import { droneDir } from "../storage/drone-dir";
+import { antigravityCredentialPaths } from "../session-engine/antigravity-cli-login";
 
 interface CachedCatalog {
 	readonly agentDir: string;
@@ -18,12 +18,11 @@ function statStamp(path: string): string {
 }
 
 export function probeProviderCatalogFingerprint(agentDir: string): string {
-	const privDir = droneDir(agentDir);
 	return [
 		agentDir,
 		statStamp(join(agentDir, "auth.json")),
 		statStamp(join(agentDir, "models.json")),
-		statStamp(join(privDir, "agy-login.json")),
+		...antigravityCredentialPaths(agentDir).map(statStamp),
 	].join("|");
 }
 

@@ -51,6 +51,16 @@ function isBlockedPath(absPath: string, blockedRoots: readonly string[]): boolea
 	return blockedRoots.some((root) => isWithinFoldedRoot(folded, root));
 }
 
+function isIgnoredDirName(name: string): boolean {
+	return IGNORED_DIRS.has(foldSearchPath(name));
+}
+
+function isInsideGitMetadata(absPath: string): boolean {
+	return foldSearchPath(absPath)
+		.split(/[\\/]+/u)
+		.some((seg) => seg === ".git");
+}
+
 function clampLimit(rawLimit: unknown): number {
 	if (typeof rawLimit !== "number" || !Number.isFinite(rawLimit)) return DEFAULT_LIMIT;
 	return Math.max(1, Math.min(MAX_LIMIT, Math.trunc(rawLimit)));
@@ -98,7 +108,7 @@ async function collectSearchCandidates(
 			const info = lstatSync(fullPath, { throwIfNoEntry: false });
 			if (!info || info.isSymbolicLink() || isBlockedPath(fullPath, blockedRoots)) continue;
 			if (info.isDirectory()) {
-				if (!IGNORED_DIRS.has(name) && current.depth < MAX_DEPTH) {
+				if (!isIgnoredDirName(name) && current.depth < MAX_DEPTH) {
 					queue.push({ dir: fullPath, depth: current.depth + 1 });
 				}
 				continue;
@@ -124,7 +134,7 @@ export async function searchWorkspaceFiles(
 	const cwd = typeof rawCwd === "string" && rawCwd.trim() ? rawCwd : ctx.defaultCwd;
 	const baseRoot = await readOnlyWorkspacePath(ctx, cwd);
 	const sensitiveRoots = getSensitiveRoots();
-	if (isBlockedPath(baseRoot, sensitiveRoots)) {
+	if (isBlockedPath(baseRoot, sensitiveRoots) || isInsideGitMetadata(baseRoot)) {
 		throw new NshHostError("PRIVATE_PATH", "Sensitive directory is private");
 	}
 	const agentRoot = foldSearchPath(await resolveCanonicalPath(ctx.agentDir));

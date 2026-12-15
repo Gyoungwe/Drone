@@ -21,7 +21,7 @@ function statStamp(path: string): string {
 	return st ? `${st.mtimeMs}:${st.size}` : "-";
 }
 
-function skillDirStamp(dir: string): string {
+function shallowDirStamp(dir: string, nestedFiles: readonly string[] = []): string {
 	const root = statSync(dir, { throwIfNoEntry: false });
 	if (!root?.isDirectory()) return "-";
 	let entries: string[];
@@ -33,7 +33,8 @@ function skillDirStamp(dir: string): string {
 	const parts = [`${root.mtimeMs}:${entries.length}`];
 	for (const name of entries) {
 		const sub = join(dir, name);
-		parts.push(`${name}=${statStamp(sub)}:${statStamp(join(sub, "SKILL.md"))}`);
+		const nested = nestedFiles.map((file) => statStamp(join(sub, file))).join(":");
+		parts.push(nested ? `${name}=${statStamp(sub)}:${nested}` : `${name}=${statStamp(sub)}`);
 	}
 	return parts.join(",");
 }
@@ -42,21 +43,28 @@ export function computeSlashCommandFingerprint(agentDir: string, resolvedCwd: st
 	const privDir = droneDir(agentDir);
 	const files = [
 		join(agentDir, "settings.json"),
-		join(agentDir, "extensions"),
-		join(agentDir, "prompts"),
+		join(agentDir, "trust.json"),
+		join(agentDir, "mcp.json"),
 		join(agentDir, "npm"),
-		join(privDir, "trust.json"),
+		join(agentDir, "npm", "package.json"),
 		join(privDir, "nsh", "disabled-extensions.json"),
 		join(resolvedCwd, ".pi", "settings.json"),
-		join(resolvedCwd, ".pi", "extensions"),
-		join(resolvedCwd, ".pi", "prompts"),
+		join(resolvedCwd, ".pi", "mcp.json"),
+		join(resolvedCwd, ".mcp.json"),
 	];
+	const extensionDirs = [join(agentDir, "extensions"), join(resolvedCwd, ".pi", "extensions")];
+	const promptDirs = [join(agentDir, "prompts"), join(resolvedCwd, ".pi", "prompts")];
 	const skillDirs = [
 		join(agentDir, "skills"),
 		join(resolvedCwd, ".pi", "skills"),
 		join(resolvedCwd, ".agents", "skills"),
 	];
-	return [...files.map(statStamp), ...skillDirs.map(skillDirStamp)].join("|");
+	return [
+		...files.map(statStamp),
+		...extensionDirs.map((dir) => shallowDirStamp(dir, ["index.ts", "index.js", "package.json"])),
+		...promptDirs.map((dir) => shallowDirStamp(dir)),
+		...skillDirs.map((dir) => shallowDirStamp(dir, ["SKILL.md"])),
+	].join("|");
 }
 
 /**

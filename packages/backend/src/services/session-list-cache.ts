@@ -28,6 +28,24 @@ function statStamp(path: string): string {
 	return st ? `${st.mtimeMs}:${st.size}` : "-";
 }
 
+function probeSessionBucket(path: string): string {
+	const st = statSync(path, { throwIfNoEntry: false });
+	if (!st) return "-";
+	if (!st.isDirectory()) return `${st.mtimeMs}:${st.size}`;
+	let files: string[];
+	try {
+		files = readdirSync(path);
+	} catch {
+		return `${st.mtimeMs}:err`;
+	}
+	const parts = [`${st.mtimeMs}:${files.length}`];
+	for (const file of files) {
+		if (!file.endsWith(".jsonl")) continue;
+		parts.push(`${file}=${statStamp(join(path, file))}`);
+	}
+	return parts.join(";");
+}
+
 function probeDirTree(dir: string): string {
 	const root = statSync(dir, { throwIfNoEntry: false });
 	if (!root?.isDirectory()) return "-";
@@ -39,7 +57,7 @@ function probeDirTree(dir: string): string {
 	}
 	const parts = [`${root.mtimeMs}:${children.length}`];
 	for (const name of children) {
-		parts.push(`${name}=${statStamp(join(dir, name))}`);
+		parts.push(`${name}=${probeSessionBucket(join(dir, name))}`);
 	}
 	return parts.join(",");
 }
@@ -54,7 +72,12 @@ export function probeSessionsFingerprint(agentDir: string): string {
  */
 export class SessionListCache {
 	private snapshot: CacheSnapshot | null = null;
-	private inFlight: { agentDir: string; generation: number; promise: Promise<CacheSnapshot> } | null = null;
+	private inFlight: {
+		agentDir: string;
+		fingerprint: string;
+		generation: number;
+		promise: Promise<CacheSnapshot>;
+	} | null = null;
 	private generation = 0;
 
 	constructor(
@@ -79,18 +102,19 @@ export class SessionListCache {
 
 	private loadSnapshot(
 		agentDir: string,
+		fingerprint: string,
 		loader: () => Promise<readonly CachedSessionEntry[]>,
 	): Promise<CacheSnapshot> {
 		if (
 			this.inFlight &&
 			this.inFlight.agentDir === agentDir &&
+			this.inFlight.fingerprint === fingerprint &&
 			this.inFlight.generation === this.generation
 		) {
 			return this.inFlight.promise;
 		}
 		const gen = this.generation;
 		const promise = (async (): Promise<CacheSnapshot> => {
-			const fingerprint = this.probeFingerprint(agentDir);
 			const entries = await loader();
 			const byId = new Map<string, CachedSessionEntry>();
 			for (const entry of entries) byId.set(entry.sessionId, entry);
@@ -110,7 +134,7 @@ export class SessionListCache {
 				this.inFlight = null;
 			}
 		});
-		this.inFlight = { agentDir, generation: gen, promise };
+		this.inFlight = { agentDir, fingerprint, generation: gen, promise };
 		return promise;
 	}
 
@@ -122,7 +146,7 @@ export class SessionListCache {
 		if (this.snapshot && this.isFresh(this.snapshot, agentDir, fingerprint)) {
 			return this.snapshot.entries;
 		}
-		const loaded = await this.loadSnapshot(agentDir, loader);
+		const loaded = await this.loadSnapshot(agentDir, fingerprint, loader);
 		return loaded.entries;
 	}
 
@@ -139,7 +163,7 @@ export class SessionListCache {
 				return undefined;
 			}
 		}
-		const loaded = await this.loadSnapshot(agentDir, loader);
+		const loaded = await this.loadSnapshot(agentDir, fingerprint, loader);
 		return loaded.byId.get(sessionId);
 	}
 }

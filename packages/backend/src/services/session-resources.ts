@@ -157,7 +157,7 @@ export class SessionResourceService {
 	/** 项目信任前置决策（添加项目/切换 draft cwd 时由 renderer 调用） */
 	async ensureProjectTrust(cwd: string): Promise<boolean> {
 		const trusted = await this.host.projectLoader.ensureTrust(cwd);
-		this.slashCommandCache.invalidate(cwd);
+		this.slashCommandCache.invalidate();
 		return trusted;
 	}
 

@@ -106,5 +106,13 @@ it("workspace.searchFiles rejects paths outside workspace and sensitive director
 	ctx.workspaceRoots.add(homeReal);
 	await expect(search(join(homeReal, ".ssh"), "")).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 	await expect(search(join(homeReal, ".aws"), "")).rejects.toMatchObject({ code: "PRIVATE_PATH" });
-	expect(root).toBeTruthy();
+
+	await mkdir(join(root, ".git", "hooks"), { recursive: true });
+	await writeFile(join(root, ".git", "config"), '[remote "origin"]\n');
+	await expect(search(join(root, ".git"), "")).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	await expect(search(join(root, ".git", "hooks"), "")).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	await expect(search(join(root, "..", "escaped"), "")).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
+	await expect(search("relative/path", "")).rejects.toMatchObject({ code: "INVALID_PATH" });
 });

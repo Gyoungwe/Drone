@@ -169,7 +169,7 @@ export function formatAntigravityCliLoginError(output: string): string {
 	return "Google Antigravity 登录未完成，请重新点击登录并粘贴完整授权码或回调链接。";
 }
 
-function credentialPaths(agentDir: string) {
+export function antigravityCredentialPaths(agentDir: string): string[] {
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	const legacyAppDataDir = join(root, "app-data");
 	return [
@@ -179,12 +179,12 @@ function credentialPaths(agentDir: string) {
 	];
 }
 export async function clearDroneAgyLogin(agentDir: string) {
-	await Promise.all(credentialPaths(agentDir).map((file) => rm(file, { force: true })));
+	await Promise.all(antigravityCredentialPaths(agentDir).map((file) => rm(file, { force: true })));
 	if (hasDroneAgyLogin(agentDir)) throw Error("Antigravity 凭据清理失败");
 }
 
 async function stashDroneTokens(agentDir: string): Promise<() => Promise<void>> {
-	const targets = credentialPaths(agentDir);
+	const targets = antigravityCredentialPaths(agentDir);
 	const backups: Array<{ path: string; data: Buffer }> = [];
 	for (const target of targets) {
 		if (!existsSync(target)) continue;
