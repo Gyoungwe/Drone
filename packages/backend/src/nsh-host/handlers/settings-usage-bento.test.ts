@@ -184,6 +184,9 @@ it("extracts only whitelisted executable basenames and strips secrets, paths, wr
 		["sudo --user=alice python3 run.py", ["python3"]],
 		["exec -a secret_name python3", ["python3"]],
 		["sudo --unknown-flag secret_val python3 run.py", []],
+		["sudo -Eu alice python3 run.py", []],
+		["env -iu SECRET_VAR python3 run.py", []],
+		["(# don't\necho 'a; sk_live_secret123 ')", ["echo"]],
 	];
 	for (const [cmd, expected] of adversarialCases) {
 		const got = extractSafeCommandNames(cmd);

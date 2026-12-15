@@ -31,15 +31,19 @@ const WRAPPER_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
 	taskset: words("-c --cpu-list -p --pid"),
 };
 
-const WRAPPER_BOOL_LONG_FLAGS: Record<string, ReadonlySet<string>> = {
-	env: words("--ignore-environment --null --debug"),
+const WRAPPER_BOOL_FLAGS: Record<string, ReadonlySet<string>> = {
+	env: words("-i -0 -v --ignore-environment --null --debug"),
+	exec: words("-c -l"),
+	command: words("-p -v -V"),
 	sudo: words(
-		"--askpass --background --bell --preserve-env --set-home --login --non-interactive --stdin --shell --reset-timestamp --remove-timestamp --validate",
+		"-A -b -B -E -H -i -k -K -n -P -S -s -v --askpass --background --bell --preserve-env --set-home --login --non-interactive --stdin --shell --reset-timestamp --remove-timestamp --validate",
 	),
-	timeout: words("--preserve-status --foreground --verbose"),
-	time: words("--append --portability --quiet --verbose"),
-	ionice: words("--ignore"),
-	setsid: words("--ctty --fork --wait"),
+	stdbuf: words("-i0 -iL -o0 -oL -e0 -eL"),
+	timeout: words("-v --preserve-status --foreground --verbose"),
+	time: words("-a -p -q -v --append --portability --quiet --verbose"),
+	ionice: words("-t --ignore"),
+	setsid: words("-c -f -w --ctty --fork --wait"),
+	caffeinate: words("-d -i -m -s -u"),
 };
 
 const SHELL_TOOL_NAMES = new Set(["bash", "shell", "run_command", "exec", "terminal"]);
@@ -119,15 +123,7 @@ function parseHeredocAt(
 	return m ? { delim: m[0], stripTabs, next: i + m[0].length } : null;
 }
 
-const isCommentBoundary = (prev: string): boolean =>
-	!prev ||
-	prev === " " ||
-	prev === "\t" ||
-	prev === "\n" ||
-	prev === "\r" ||
-	prev === ";" ||
-	prev === "|" ||
-	prev === "&";
+const isCommentBoundary = (prev: string): boolean => !prev || " \t\n\r;|&()<>".includes(prev);
 
 function stripHeredocsAndComments(raw: string): string {
 	const input = raw.length > MAX_COMMAND_SCAN_CHARS ? raw.slice(0, MAX_COMMAND_SCAN_CHARS) : raw;
@@ -259,7 +255,7 @@ function extractCommandToken(tok: string): string | undefined {
 
 function skipWrapperArgs(wrapper: string, tokens: readonly string[], startIdx: number): number | null {
 	const valFlags = WRAPPER_VALUE_FLAGS[wrapper];
-	const boolLongs = WRAPPER_BOOL_LONG_FLAGS[wrapper];
+	const boolFlags = WRAPPER_BOOL_FLAGS[wrapper];
 	let i = startIdx;
 	while (i < tokens.length) {
 		const opt = tokens[i] ?? "";
@@ -273,15 +269,22 @@ function skipWrapperArgs(wrapper: string, tokens: readonly string[], startIdx: n
 				i += 2;
 				continue;
 			}
-			if (boolLongs?.has(opt)) {
+			if (boolFlags?.has(opt)) {
 				i += 1;
 				continue;
 			}
 			return null; // Fail-closed on unknown long wrapper flag.
 		}
 		if (opt.startsWith("-") && opt.length > 1) {
-			i += valFlags?.has(opt) ? 2 : 1;
-			continue;
+			if (valFlags?.has(opt)) {
+				i += 2;
+				continue;
+			}
+			if (boolFlags?.has(opt)) {
+				i += 1;
+				continue;
+			}
+			return null; // Fail-closed on unknown or bundled short wrapper flag.
 		}
 		if (wrapper === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(opt)) {
 			i += 1;
