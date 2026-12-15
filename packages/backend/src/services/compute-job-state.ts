@@ -114,7 +114,17 @@ export function jobStorePath(root: string, jobId: string): string {
 	return join(root, "jobs", `${safeJobId(jobId)}.json`);
 }
 
-const ACTIVE_DELETE_BLOCK_STATES = new Set<string>(["running", "queued", "submitting", "pending"]);
+const ACTIVE_DELETE_BLOCK_STATES = new Set<string>([
+	"draft",
+	"authorized",
+	"prepared",
+	"submitting",
+	"pending",
+	"queued",
+	"running",
+	"collecting",
+	"cancelling",
+]);
 
 export function isActiveJobState(state: string): boolean {
 	return ACTIVE_DELETE_BLOCK_STATES.has(state);

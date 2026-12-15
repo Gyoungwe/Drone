@@ -119,6 +119,12 @@ describe("ops.deleteJob", () => {
 			await expect(handlers["ops.deleteJob"]?.({ id: "sched-q-2" })).rejects.toMatchObject({
 				code: "INVALID_STATE",
 			});
+			await expect(handlers["ops.deleteJob"]?.({ id: "../etc/passwd" })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+			await expect(handlers["ops.deleteJob"]?.({ id: "a/b" })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
 		} finally {
 			directJobs.close();
 		}

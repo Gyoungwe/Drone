@@ -10,9 +10,19 @@ import type {
 } from "../types";
 import { NshHostError } from "../types";
 import { assertNoSymlinkAncestors, isProtectedPath, sanitizeSecretText } from "./settings-guards";
-import { fetchSafeHttpsBuffer, type SafeFetchOptions, safeJsonParse } from "./skills-fetch";
+import {
+	assertSafeHttpsUrl,
+	fetchSafeHttpsBuffer,
+	isSafeGitRef,
+	type SafeFetchOptions,
+	safeJsonParse,
+} from "./skills-fetch";
 import { createSkillInstaller } from "./skills-install";
-import { DRONE_SOURCE_LOCK_FILENAME, isValidSkillSlug } from "./skills-security";
+import {
+	assertSafeBundleRelativePath,
+	DRONE_SOURCE_LOCK_FILENAME,
+	isValidSkillSlug,
+} from "./skills-security";
 import { isProtectedRoot } from "./workspace";
 
 const SAFE_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u;
@@ -89,10 +99,8 @@ async function scanRootForRepoSkills(
 			typeof lock.commitSha === "string" && HEX_SHA_RE.test(lock.commitSha)
 				? lock.commitSha.toLowerCase()
 				: null;
-		const ref =
-			typeof lock.ref === "string" && lock.ref.trim() && !HEX_SHA_RE.test(lock.ref)
-				? lock.ref.trim()
-				: "HEAD";
+		const rawRef = typeof lock.ref === "string" ? lock.ref.trim() : "";
+		const ref = rawRef && !HEX_SHA_RE.test(rawRef) && isSafeGitRef(rawRef) ? rawRef : "HEAD";
 		found.push({
 			slug: entry,
 			scope,
@@ -229,11 +237,22 @@ async function runUpdateSkillRepo(
 			skipped.push(skill.slug);
 			continue;
 		}
-		const source =
-			skill.subdirPath && skill.subdirPath !== "."
-				? `https://github.com/${target.owner}/${target.repoName}/tree/${latestCommit}/${skill.subdirPath}`
-				: skill.sourceUrl;
 		try {
+			let source: string;
+			if (skill.subdirPath && skill.subdirPath !== ".") {
+				const safeSubdir = assertSafeBundleRelativePath(skill.subdirPath);
+				const encodedSubdir = safeSubdir.split("/").map(encodeURIComponent).join("/");
+				source = `https://github.com/${target.owner}/${target.repoName}/tree/${latestCommit}/${encodedSubdir}`;
+			} else {
+				const parsedUrl = assertSafeHttpsUrl(skill.sourceUrl);
+				if (parsedUrl.hostname.toLowerCase() !== "github.com") {
+					throw new NshHostError(
+						"SSRF_BLOCKED",
+						`Refused non-GitHub skill source URL: ${parsedUrl.hostname}`,
+					);
+				}
+				source = parsedUrl.href;
+			}
 			const res = await installer.installSkill({
 				source,
 				slug: skill.slug,

@@ -165,6 +165,51 @@ describe("updateLocalLayaModel and hotSwapLocalLayaDir", () => {
 	});
 });
 
+describe("updateLocalLayaModel external custom-local isolation", () => {
+	it("preserves external custom-local directory and reloads previous model on activation failure", async () => {
+		const root = await mkdtemp(join(tmpdir(), "laya-agent-"));
+		const customExternal = await mkdtemp(join(tmpdir(), "laya-user-custom-"));
+		tempDirs.push(root, customExternal);
+		await writeFile(join(customExternal, "model.onnx"), "user-custom-weights", "utf8");
+		await writeFile(join(customExternal, "notes.txt"), "keep my training notes", "utf8");
+		const newContent = "hf-public-weights-v3";
+		const newSha = sha256(newContent);
+		const fetchMock = vi.fn(async (input: string | URL | Request) =>
+			String(input).endsWith("manifest.json")
+				? new Response(
+						JSON.stringify({
+							version: "3.0.0",
+							sha256: newSha,
+							files: [{ path: "model.onnx", sha256: newSha }],
+						}),
+						{ status: 200 },
+					)
+				: new Response(newContent, { status: 200 }),
+		) as unknown as typeof fetch;
+
+		let shouldFail = true;
+		const ctx = makeLayaCtx(
+			root,
+			async () => baseStatus(customExternal, { modelSource: "custom-local", state: "running" }),
+			async (dir) => {
+				if (dir !== customExternal && shouldFail) throw new Error("Boot failed on HF");
+				return baseStatus(dir, { modelSource: dir === customExternal ? "custom-local" : "builtin-hf" });
+			},
+		);
+		const opts = { fetchOpts: { fetchImpl: fetchMock, lookupImpl: async () => ["52.200.1.1"] } };
+		await expect(updateLocalLayaModel(ctx, opts)).rejects.toThrow("Boot failed on HF");
+		// Previous model was re-imported on rollback AND user's custom folder was never touched
+		expect(ctx.backend.localLaya?.importLocalModelDir).toHaveBeenLastCalledWith(customExternal);
+		expect(await readFile(join(customExternal, "notes.txt"), "utf8")).toBe("keep my training notes");
+
+		shouldFail = false;
+		const updated = await updateLocalLayaModel(ctx, opts);
+		expect(updated.modelDir).toBe(join(root, "drone", "laya", "model"));
+		expect(await readFile(join(customExternal, "model.onnx"), "utf8")).toBe("user-custom-weights");
+		expect(await readFile(join(customExternal, "notes.txt"), "utf8")).toBe("keep my training notes");
+	});
+});
+
 describe("hotSwapLocalLayaDir", () => {
 	it("hot-swaps custom local dir in running state and rolls back on failure", async () => {
 		const root = await mkdtemp(join(tmpdir(), "laya-hotswap-"));

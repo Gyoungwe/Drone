@@ -51,8 +51,20 @@ export interface TrackedSubagentEntry {
 	snapshot: SubagentHandoffSnapshot;
 }
 
+const MAX_TRACKED_SUBAGENTS = 200;
+
 export class SubagentSnapshotTracker {
 	private readonly byChild = new Map<string, TrackedSubagentEntry>();
+
+	private pruneIfNeeded(): void {
+		if (this.byChild.size <= MAX_TRACKED_SUBAGENTS) return;
+		for (const [key, entry] of this.byChild) {
+			if (entry.snapshot.status !== "running") {
+				this.byChild.delete(key);
+				if (this.byChild.size <= MAX_TRACKED_SUBAGENTS) return;
+			}
+		}
+	}
 
 	hasChild(sessionId: string): boolean {
 		return this.byChild.has(sessionId);
@@ -81,6 +93,7 @@ export class SubagentSnapshotTracker {
 		};
 		if (!merged.currentStep) delete merged.currentStep;
 		this.byChild.set(incoming.childSessionId, { parentSessionId, snapshot: merged });
+		this.pruneIfNeeded();
 		return merged;
 	}
 
@@ -89,7 +102,7 @@ export class SubagentSnapshotTracker {
 		event: SessionEvent,
 	): { parentSessionId: string; snapshot: SubagentHandoffSnapshot } | null {
 		const entry = this.byChild.get(childSessionId);
-		if (!entry) return null;
+		if (entry?.snapshot.status !== "running") return null;
 		let nextStep: string | undefined;
 		let stepDelta = 0;
 		if (event.type === "tool_execution_start") {

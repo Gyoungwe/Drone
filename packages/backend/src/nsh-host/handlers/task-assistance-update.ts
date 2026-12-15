@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, NshHostContext, RpcHandler } from "../types";
 import { NshHostError } from "../types";
+import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { fetchSafeHttpsBuffer, type SafeFetchOptions, safeJsonParse } from "./skills-fetch";
-import { assertSafeBundleRelativePath } from "./skills-security";
+import { assertSafeBundleRelativePath, assertUniqueBundlePaths } from "./skills-security";
 
 export const DEFAULT_LAYA_HF_MANIFEST_URL =
 	"https://huggingface.co/Gyoungwe/laya-fastbrain-onnx/resolve/main/manifest.json";
@@ -19,6 +20,7 @@ const HF_ALLOWED_HOSTS = [
 
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/iu;
 const MAX_MANIFEST_BYTES = 512 * 1024;
+const MAX_MANIFEST_FILES = 32;
 const MAX_MODEL_FILE_BYTES = 512 * 1024 * 1024;
 
 interface RemoteManifestFile {
@@ -153,7 +155,7 @@ function parseRemoteManifest(raw: string): RemoteLayaManifest {
 			const row = item as Record<string, unknown>;
 			const relPath = typeof row.path === "string" ? assertSafeBundleRelativePath(row.path) : "";
 			const fileSha = typeof row.sha256 === "string" ? row.sha256.trim().toLowerCase() : "";
-			if (!relPath || !HEX_SHA256_RE.test(fileSha)) {
+			if (!relPath || relPath.toLowerCase() === "manifest.json" || !HEX_SHA256_RE.test(fileSha)) {
 				throw new NshHostError("INVALID_RESPONSE", "Invalid file entry in remote Laya manifest");
 			}
 			files.push({
@@ -162,7 +164,14 @@ function parseRemoteManifest(raw: string): RemoteLayaManifest {
 				sha256: fileSha,
 				sizeBytes: typeof row.sizeBytes === "number" ? row.sizeBytes : undefined,
 			});
+			if (files.length > MAX_MANIFEST_FILES) {
+				throw new NshHostError(
+					"INVALID_RESPONSE",
+					`Remote Laya manifest exceeds ${MAX_MANIFEST_FILES} files`,
+				);
+			}
 		}
+		assertUniqueBundlePaths(files.map((f) => f.path));
 	}
 	return { version, sha256, releaseNotes, files };
 }
@@ -201,7 +210,7 @@ async function stageAndVerifyFiles(
 	await mkdir(stagingDir, { recursive: true, mode: 0o700 });
 	for (const file of files) {
 		const targetPath = resolve(stagingDir, file.path);
-		if (!targetPath.startsWith(`${resolve(stagingDir)}/`)) {
+		if (!isWithinDirectory(targetPath, stagingDir)) {
 			throw new NshHostError("INVALID_PATH", `Unsafe manifest file path: ${file.path}`);
 		}
 		await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
@@ -235,10 +244,16 @@ async function swapDirWithRollback<T>(
 	targetDir: string,
 	stagingDir: string,
 	onActivate: (dir: string) => Promise<T>,
+	onRollback?: () => Promise<void>,
 ): Promise<T> {
 	const parentDir = dirname(targetDir);
 	await mkdir(parentDir, { recursive: true, mode: 0o700 });
-	const hadExisting = existsSync(targetDir);
+	await assertNoSymlinkAncestors(parentDir);
+	const existingStat = lstatSync(targetDir, { throwIfNoEntry: false });
+	if (existingStat?.isSymbolicLink()) {
+		throw new NshHostError("INVALID_PATH", "Refusing to overwrite symlink Laya model directory");
+	}
+	const hadExisting = Boolean(existingStat);
 	const backupDir = join(parentDir, `.laya-backup-${randomUUID()}`);
 	if (hadExisting) await rename(targetDir, backupDir);
 	try {
@@ -251,6 +266,7 @@ async function swapDirWithRollback<T>(
 		if (hadExisting && existsSync(backupDir)) {
 			await rename(backupDir, targetDir).catch(() => undefined);
 		}
+		if (onRollback) await onRollback().catch(() => undefined);
 		throw error;
 	}
 }
@@ -289,14 +305,30 @@ export async function updateLocalLayaModel(
 	if (!laya) throw new NshHostError("SERVICE_UNAVAILABLE", "Local Laya service is unavailable");
 	const current = await enrichLocalLayaStatus(await laya.getStatus());
 	const { manifest, manifestUrl } = await fetchRemoteLayaManifest(options);
-	const targetDir = current.modelDir || join(ctx.agentDir, "drone", "laya", "model");
+	const managedDir = join(ctx.agentDir, "drone", "laya", "model");
+	const canReuseCurrentDir =
+		current.source === "huggingface" &&
+		Boolean(current.modelDir) &&
+		isWithinDirectory(current.modelDir as string, ctx.agentDir);
+	const targetDir = canReuseCurrentDir ? (current.modelDir as string) : managedDir;
 	const stagingDir = join(dirname(targetDir), `.laya-stage-${randomUUID()}`);
+	const restoreDir =
+		current.installed && current.modelDir && existsSync(current.modelDir) ? current.modelDir : null;
 	try {
 		await stageAndVerifyFiles(stagingDir, manifestUrl, manifest, options);
-		const updated = await swapDirWithRollback(targetDir, stagingDir, async (dir) => {
-			await laya.dispose?.().catch(() => undefined);
-			return laya.importLocalModelDir(dir);
-		});
+		const updated = await swapDirWithRollback(
+			targetDir,
+			stagingDir,
+			async (dir) => {
+				await laya.dispose?.().catch(() => undefined);
+				return laya.importLocalModelDir(dir);
+			},
+			async () => {
+				if (restoreDir && existsSync(restoreDir)) {
+					await laya.importLocalModelDir(restoreDir).catch(() => undefined);
+				}
+			},
+		);
 		clearLocalLayaDigestCache();
 		return enrichLocalLayaStatus({
 			...updated,

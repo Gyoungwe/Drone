@@ -88,6 +88,16 @@ describe("subagent live telemetry streaming", () => {
 			const final = handoffEvents.at(-1)?.handoff;
 			expect(final?.status).toBe("completed");
 			expect(final?.currentStep).toBeUndefined();
+
+			// Late child event after completion must not re-attach a stale currentStep
+			const countBeforeLate = events.length;
+			listener?.("child-lit-1", {
+				type: "tool_execution_start",
+				toolCallId: "tc-late",
+				toolName: "stale_tool",
+				args: {},
+			} as unknown as SessionEvent);
+			expect(events.slice(countBeforeLate).filter((e) => e.type === "subagent_handoff")).toHaveLength(0);
 		} finally {
 			detach();
 		}

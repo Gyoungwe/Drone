@@ -25,7 +25,10 @@ function parseJobIdArg(raw: unknown): string {
 		typeof candidate !== "string" ||
 		!candidate ||
 		candidate.length > 256 ||
-		CONTROL_CHAR_RE.test(candidate)
+		CONTROL_CHAR_RE.test(candidate) ||
+		candidate.includes("/") ||
+		candidate.includes("\\") ||
+		candidate.includes("..")
 	) {
 		throw new NshHostError("INVALID_ARGS", "Invalid job id");
 	}
