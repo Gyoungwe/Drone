@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
 	assertAllowedUpdateUrl,
 	compareSemver,
@@ -16,17 +18,28 @@ import {
 import {
 	DEFAULT_LATEST_DOWNLOAD_BASE_URL,
 	DEFAULT_RELEASE_DOWNLOAD_BASE_URL,
+	DEFAULT_ROLLING_DOWNLOAD_BASE_URL,
 	extractUpdateHttpStatus,
 	resolveLatestReleaseTagViaWebRedirect,
 } from "../nsh-updater-release";
-import type { HotSlotsState } from "../nsh-updater-slots";
 import {
+	type HotSlotsState,
+	readHotSlotsState,
+	resolveHotSlotsDir,
+	writeHotSlotsStateAtomic,
+} from "../nsh-updater-slots";
+import {
+	type HomebrewUpgradeResult,
 	type InstallMethod,
 	type NshHostContext,
 	NshHostError,
+	type UpdateChannel,
 	type UpdateProgressStage,
 	type UpdateStatusSnapshot,
 } from "../types";
+
+const execFileAsync = promisify(execFile);
+const HOMEBREW_UPGRADE_ARGS = ["upgrade", "--cask", "gyoungwe/drone/drone"] as const;
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
@@ -48,6 +61,7 @@ export interface RemoteHotBundle {
 	readonly rawManifestBytes: Buffer | null;
 	readonly sigBase64: string | null;
 	readonly tarballUrl: string | null;
+	readonly uiTarballUrl?: string | null;
 	readonly loopbackBaseUrl?: string;
 }
 
@@ -128,6 +142,21 @@ export function effectiveVersion(shellVersion: string, state: HotSlotsState): st
 	}
 }
 
+export function isHotUpdateEligible(
+	manifest: NshHotManifest,
+	currentVersion: string,
+	shellVersion: string,
+	state: HotSlotsState,
+	channel: UpdateChannel,
+): boolean {
+	if (compareSemver(shellVersion, manifest.minShellVersion) < 0) return false;
+	if (compareSemver(manifest.version, shellVersion) < 0) return false;
+	if (manifest.seq <= state.highWaterSeq) return false;
+	const cmpCurrent = compareSemver(manifest.version, currentVersion);
+	if (cmpCurrent > 0) return true;
+	return channel === "rolling" && cmpCurrent === 0;
+}
+
 export function buildUpdateStatus(
 	shellVersion: string,
 	state: HotSlotsState,
@@ -136,6 +165,12 @@ export function buildUpdateStatus(
 ): UpdateStatusSnapshot {
 	const currentVersion = effectiveVersion(shellVersion, state);
 	const runningHotSlot = env.DRONE_ACTIVE_HOT_SLOT?.trim() || null;
+	const channel: UpdateChannel = state.channel ?? "stable";
+	const hasNewerVersion = compareSemver(currentVersion, shellVersion) > 0;
+	const hasPendingRollingSlot =
+		channel === "rolling" &&
+		state.activeVersion !== null &&
+		compareSemver(state.activeVersion, shellVersion) >= 0;
 	return {
 		currentVersion,
 		shellVersion,
@@ -149,8 +184,12 @@ export function buildUpdateStatus(
 		lastResult: state.lastCheckResult ?? null,
 		restartRecommended:
 			state.activeSlot !== null &&
-			compareSemver(currentVersion, shellVersion) > 0 &&
+			(hasNewerVersion || hasPendingRollingSlot) &&
 			runningHotSlot !== state.activeSlot,
+		channel,
+		activeSeq: state.activeSeq ?? 0,
+		activeCommitSha: state.activeCommitSha ?? null,
+		uiHotApplied: state.uiHotApplied ?? false,
 	};
 }
 
@@ -187,12 +226,14 @@ async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promi
 	const latestVersion =
 		typeof parsed.version === "string" ? parsed.version.trim().replace(/^v/, "") : "0.0.0";
 	const filename = sanitizeBundleFilename(parsed.bundle?.filename);
+	const uiFilename = sanitizeBundleFilename(parsed.uiBundle?.filename);
 	return {
 		latestVersion,
 		releaseNotes: typeof parsed.notes === "string" ? parsed.notes : "",
 		rawManifestBytes,
 		sigBase64: sigBytes.toString("utf8").trim(),
 		tarballUrl: filename ? `${base}/${filename}` : null,
+		uiTarballUrl: uiFilename ? `${base}/${uiFilename}` : null,
 		loopbackBaseUrl: base,
 	};
 }
@@ -200,18 +241,31 @@ async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promi
 export async function fetchRemoteHotBundle(
 	env: NodeJS.ProcessEnv,
 	fetchImpl?: UpdateFetch,
+	channel: UpdateChannel = "stable",
 ): Promise<RemoteHotBundle> {
 	const rawBase = env.DRONE_UPDATE_BASE_URL?.trim();
 	if (rawBase && isLoopbackUpdateBaseUrl(rawBase)) {
 		return fetchLoopbackBundle(rawBase.replace(/\/+$/, ""), fetchImpl);
 	}
 	const opts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES, env };
+	const manifestBaseUrl =
+		channel === "rolling" ? DEFAULT_ROLLING_DOWNLOAD_BASE_URL : DEFAULT_LATEST_DOWNLOAD_BASE_URL;
 	const [manifestRes, sigRes] = await Promise.allSettled([
-		fetchAllowlistedBytes(`${DEFAULT_LATEST_DOWNLOAD_BASE_URL}/${NSH_HOT_MANIFEST_FILENAME}`, opts),
-		fetchAllowlistedBytes(`${DEFAULT_LATEST_DOWNLOAD_BASE_URL}/${NSH_HOT_MANIFEST_SIG_FILENAME}`, opts),
+		fetchAllowlistedBytes(`${manifestBaseUrl}/${NSH_HOT_MANIFEST_FILENAME}`, opts),
+		fetchAllowlistedBytes(`${manifestBaseUrl}/${NSH_HOT_MANIFEST_SIG_FILENAME}`, opts),
 	]);
 	if (manifestRes.status === "rejected") {
 		if (extractUpdateHttpStatus(manifestRes.reason) === 404) {
+			if (channel === "rolling") {
+				return {
+					latestVersion: "",
+					releaseNotes: "",
+					rawManifestBytes: null,
+					sigBase64: null,
+					tarballUrl: null,
+					uiTarballUrl: null,
+				};
+			}
 			const { latestVersion } = await resolveLatestReleaseTagViaWebRedirect({ fetchImpl });
 			return { latestVersion, releaseNotes: "", rawManifestBytes: null, sigBase64: null, tarballUrl: null };
 		}
@@ -232,9 +286,15 @@ export async function fetchRemoteHotBundle(
 	} catch {
 		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Hot-update manifest missing valid semver version");
 	}
+	const assetBaseUrl =
+		channel === "rolling"
+			? DEFAULT_ROLLING_DOWNLOAD_BASE_URL
+			: `${DEFAULT_RELEASE_DOWNLOAD_BASE_URL}/v${latestVersion}`;
 	const safeBundleName = sanitizeBundleFilename(parsed.bundle?.filename);
-	const tarballUrl = safeBundleName
-		? assertAllowedUpdateUrl(`${DEFAULT_RELEASE_DOWNLOAD_BASE_URL}/v${latestVersion}/${safeBundleName}`).href
+	const safeUiBundleName = sanitizeBundleFilename(parsed.uiBundle?.filename);
+	const tarballUrl = safeBundleName ? assertAllowedUpdateUrl(`${assetBaseUrl}/${safeBundleName}`).href : null;
+	const uiTarballUrl = safeUiBundleName
+		? assertAllowedUpdateUrl(`${assetBaseUrl}/${safeUiBundleName}`).href
 		: null;
 	return {
 		latestVersion,
@@ -242,5 +302,67 @@ export async function fetchRemoteHotBundle(
 		rawManifestBytes,
 		sigBase64,
 		tarballUrl,
+		...(uiTarballUrl ? { uiTarballUrl } : {}),
 	};
+}
+
+function clearHomebrewUpgradeFlag(slotsDir: string): HotSlotsState {
+	const prev = readHotSlotsState(slotsDir);
+	if (!prev.lastCheckResult) return prev;
+	const next: HotSlotsState = {
+		...prev,
+		lastCheckResult: {
+			...prev.lastCheckResult,
+			homebrewUpgradeAvailable: false,
+			updateAvailable: prev.lastCheckResult.hotUpdateAvailable,
+		},
+	};
+	writeHotSlotsStateAtomic(slotsDir, next);
+	return next;
+}
+
+export async function runHomebrewUpgrade(
+	ctx: NshHostContext,
+	opts: UpdateHandlerOptions,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+): Promise<HomebrewUpgradeResult> {
+	const brewBin = findHomebrewBinary(env, platform);
+	if (!brewBin) {
+		throw new NshHostError("HOMEBREW_UNAVAILABLE", "Homebrew is only available on macOS with brew installed");
+	}
+	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
+	const shellVersion = resolveShellVersion(opts, env);
+	emitUpdateProgress(ctx, "downloading", 30, "Running brew upgrade --cask gyoungwe/drone/drone");
+	try {
+		const { stdout, stderr } = await execFileAsync(brewBin, [...HOMEBREW_UPGRADE_ARGS], {
+			timeout: 180_000,
+			maxBuffer: 4 * 1024 * 1024,
+			env,
+		});
+		const status = buildUpdateStatus(shellVersion, clearHomebrewUpgradeFlag(slotsDir), env, platform);
+		emitUpdateProgress(ctx, "done", 100, "Homebrew Cask upgrade finished");
+		return {
+			ok: true,
+			command: [brewBin, ...HOMEBREW_UPGRADE_ARGS],
+			stdout: String(stdout ?? ""),
+			stderr: String(stderr ?? ""),
+			exitCode: 0,
+			status,
+		};
+	} catch (error) {
+		const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
+		const reason = typeof err.message === "string" ? err.message : "Homebrew upgrade failed";
+		const status = buildUpdateStatus(shellVersion, clearHomebrewUpgradeFlag(slotsDir), env, platform);
+		emitUpdateProgress(ctx, "error", 100, reason);
+		return {
+			ok: false,
+			command: [brewBin, ...HOMEBREW_UPGRADE_ARGS],
+			stdout: String(err.stdout ?? ""),
+			stderr: String(err.stderr ?? ""),
+			exitCode: typeof err.code === "number" ? err.code : 1,
+			status,
+			reason,
+		};
+	}
 }

@@ -40,7 +40,7 @@ const methods = {
 	extensions: "listBuiltin listLocal addLocal removeLocal",
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
-	updates: "status check applyHotUpdate upgradeHomebrew",
+	updates: "status check applyHotUpdate upgradeHomebrew setChannel rollback restartApp",
 };
 
 async function workspace() {

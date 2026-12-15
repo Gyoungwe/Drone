@@ -158,3 +158,48 @@ test("buildNshHotUpdate blocks build when host-manifest.json is tampered or inva
 		rmSync(workDir, { recursive: true, force: true });
 	}
 });
+
+test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir", () => {
+	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-rolling-"));
+	try {
+		const sourceDir = join(workDir, "src");
+		const uiDir = join(workDir, "ui");
+		const outDir = join(workDir, "out");
+		mkdirSync(sourceDir, { recursive: true });
+		mkdirSync(join(uiDir, "assets"), { recursive: true });
+		writeFileSync(join(sourceDir, "nsh-host.mjs"), "export const v = 'rolling';\n");
+		const nshcBytes = Buffer.from("QUICKJS_BYTECODE_PAYLOAD", "utf8");
+		writeFileSync(join(uiDir, "bundle.nshc"), nshcBytes);
+		writeFileSync(join(uiDir, "app.json"), '{"name":"Drone"}\n');
+		writeFileSync(join(uiDir, "capabilities.json"), "{}\n");
+		writeFileSync(join(uiDir, "assets", "logo.txt"), "drone\n");
+
+		const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+		const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+		const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+
+		const result = buildNshHotUpdate({
+			version: "0.40.4",
+			seq: 1_765_800_123,
+			channel: "rolling",
+			commitSha: "A1B2C3D4E5F6",
+			sourceDir,
+			uiDir,
+			outDir,
+			privateKeyPem,
+		});
+
+		assert.equal(result.manifest.channel, "rolling");
+		assert.equal(result.manifest.commitSha, "a1b2c3d4e5f6");
+		assert.equal(result.manifest.bundle.filename, "drone-nsh-core-0.40.4-seq1765800123.tgz");
+		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.40.4-seq1765800123.tar.gz");
+		assert.equal(result.manifest.uiBundle.bundleSha256, sha256(nshcBytes));
+		assert.ok(result.uiTarballPath && existsSync(result.uiTarballPath));
+		assert.equal(
+			verify(null, readFileSync(result.manifestPath), publicKeyPem, Buffer.from(result.sigBase64, "base64")),
+			true,
+		);
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+});

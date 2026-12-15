@@ -1,0 +1,207 @@
+# Drone NSH Rolling Hot-Update Channel (`hot-latest`)
+#
+# Builds & Ed25519-signs portable NSH host + 1.3MB UI bytecode (`bundle.nshc`)
+# on push to `main` (or manual dispatch) and publishes to pre-release `hot-latest`
+# without touching the stable `releases/latest` pointer.
+name: Hot Channel (Rolling)
+
+on:
+  workflow_dispatch:
+    inputs:
+      nsh_ref:
+        description: Git ref (branch, tag, or commit SHA) of Gyoungwe/drone-nsh to compile.
+        required: false
+        default: "main"
+        type: string
+      tag:
+        description: Rolling pre-release tag to update.
+        required: false
+        default: "hot-latest"
+        type: string
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".local/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hot-channel
+  cancel-in-progress: true
+
+env:
+  NSH_VERSION: "0.9.0"
+  NSH_MACOS_ARCHIVE: nsh-macos-arm64.tar.gz
+  NSH_MACOS_SHA256: eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913
+  NODE_OPTIONS: --max-old-space-size=8192
+
+jobs:
+  publish-hot-latest:
+    runs-on: macos-latest
+    env:
+      HOT_TAG: ${{ inputs.tag || 'hot-latest' }}
+      NSH_REF: ${{ inputs.nsh_ref || 'main' }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout Gyoungwe/Drone
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout Gyoungwe/drone-nsh
+        uses: actions/checkout@v6
+        with:
+          repository: Gyoungwe/drone-nsh
+          ref: ${{ env.NSH_REF }}
+          path: .local/drone-nsh
+          token: ${{ secrets.DRONE_NSH_TOKEN || github.token }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Cache nsh archive
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/nsh-cache
+          key: nsh-archive-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ env.NSH_MACOS_SHA256 }}
+
+      - name: Install nsh 0.9.0 (SHA-256 verified)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ env.NSH_MACOS_ARCHIVE }}
+          SHA256: ${{ env.NSH_MACOS_SHA256 }}
+        run: |
+          set -euo pipefail
+          CACHE_DIR="${RUNNER_TEMP}/nsh-cache"
+          mkdir -p "$CACHE_DIR"
+          ARCHIVE_PATH="${CACHE_DIR}/${ARCHIVE}"
+          if [ ! -f "$ARCHIVE_PATH" ]; then
+            gh release download "v${NSH_VERSION}" --repo longbridge/nsh --pattern "$ARCHIVE" --dir "$CACHE_DIR"
+          fi
+          ACTUAL_HASH="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
+          if [ "$ACTUAL_HASH" != "$SHA256" ]; then
+            rm -f "$ARCHIVE_PATH"
+            echo "Invalid nsh archive checksum: expected ${SHA256}, got ${ACTUAL_HASH}" >&2
+            exit 1
+          fi
+          tar -xzf "$ARCHIVE_PATH" -C "$RUNNER_TEMP"
+          echo "${RUNNER_TEMP}/nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Stage bundled extension packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run stage:extension-packages
+
+      - name: Build portable NSH host bundle
+        shell: bash
+        run: node scripts/build-nsh-host-bundle.mjs --out .local/nsh-stage/host --platform darwin --arch arm64
+
+      - name: Compile drone-nsh UI bytecode bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          nsh build --release --out .local/nsh-stage/ui .local/drone-nsh
+          for req in bundle.nshc app.json capabilities.json; do
+            test -f ".local/nsh-stage/ui/${req}" || { echo "Missing UI artifact: ${req}" >&2; exit 1; }
+          done
+
+      - name: Sign and publish rolling hot-update to hot-latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRONE_HOT_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_HOT_UPDATE_PRIVATE_KEY || secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DRONE_HOT_UPDATE_PRIVATE_KEY:-}" ]; then
+            echo "::notice::DRONE_HOT_UPDATE_PRIVATE_KEY not set; skipping rolling hot-update signing and publish."
+            exit 0
+          fi
+
+          VERSION="$(node -p "require('./package.json').version")"
+          PREV_SEQ=0
+          TMP_PREV="$(mktemp -d)"
+          if gh release download "$HOT_TAG" -R "$REPO" --pattern "nsh-core-manifest.json" --dir "$TMP_PREV" 2>/dev/null; then
+            PREV_SEQ="$(node -e "const fs = require('node:fs'); try { const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(Number.isSafeInteger(m.seq) && m.seq > 0 ? m.seq : 0); } catch { console.log(0); }" "$TMP_PREV/nsh-core-manifest.json")"
+          fi
+          rm -rf "$TMP_PREV"
+
+          NOW_SEC="$(date +%s)"
+          NEXT_SEQ="$(( PREV_SEQ + 1 ))"
+          if [ "$NOW_SEC" -gt "$NEXT_SEQ" ]; then
+            NEXT_SEQ="$NOW_SEC"
+          fi
+
+          SHORT_SHA="${COMMIT_SHA:0:12}"
+          NSH_SHA="$(git -C .local/drone-nsh rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+          NOTES="Rolling hot-update seq ${NEXT_SEQ} (Drone ${SHORT_SHA}, drone-nsh ${NSH_SHA})"
+
+          node scripts/build-nsh-hot-update.mjs \
+            --version "$VERSION" \
+            --channel rolling \
+            --seq "$NEXT_SEQ" \
+            --commit-sha "$COMMIT_SHA" \
+            --key-id v1 \
+            --source-dir .local/nsh-stage/host \
+            --ui-dir .local/nsh-stage/ui \
+            --notes "$NOTES" \
+            --out-dir dist-nsh/hot-rolling
+
+          if ! gh release view "$HOT_TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release create "$HOT_TAG" -R "$REPO" \
+              --prerelease \
+              --latest=false \
+              --title "Drone Rolling Hot Channel (${HOT_TAG})" \
+              --notes "$NOTES"
+          else
+            gh release edit "$HOT_TAG" -R "$REPO" \
+              --prerelease \
+              --latest=false \
+              --notes "$NOTES"
+          fi
+
+          CORE_TGZ="dist-nsh/hot-rolling/drone-nsh-core-${VERSION}-seq${NEXT_SEQ}.tgz"
+          UI_TGZ="dist-nsh/hot-rolling/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.tar.gz"
+          gh release upload "$HOT_TAG" \
+            "$CORE_TGZ" \
+            "$UI_TGZ" \
+            "dist-nsh/hot-rolling/nsh-core-manifest.json" \
+            "dist-nsh/hot-rolling/nsh-core-manifest.sig" \
+            -R "$REPO" \
+            --clobber
+
+          # Prune rolling core/ui tarballs beyond the 3 most recent sequences
+          ASSETS_JSON="$(gh release view "$HOT_TAG" -R "$REPO" --json assets)"
+          OLD_ASSETS="$(node -e '
+            const data = JSON.parse(process.argv[1]);
+            const names = (data.assets || []).map((a) => a.name);
+            const prune = (re) => {
+              const matched = names
+                .map((name) => ({ name, m: re.exec(name) }))
+                .filter((x) => x.m)
+                .sort((a, b) => Number(b.m[1]) - Number(a.m[1]));
+              return matched.slice(3).map((x) => x.name);
+            };
+            const toDelete = [
+              ...prune(/^drone-nsh-core-.+-seq(\d+)\.tgz$/),
+              ...prune(/^drone-ui-bundle-.+-seq(\d+)\.tar\.gz$/),
+            ];
+            for (const name of toDelete) console.log(name);
+          ' "$ASSETS_JSON")"
+          if [ -n "$OLD_ASSETS" ]; then
+            while IFS= read -r ASSET_NAME; do
+              [ -n "$ASSET_NAME" ] || continue
+              gh release delete-asset "$HOT_TAG" "$ASSET_NAME" -R "$REPO" --yes || true
+            done <<< "$OLD_ASSETS"
+          fi
