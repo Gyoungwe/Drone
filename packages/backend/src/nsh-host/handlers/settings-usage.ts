@@ -19,12 +19,13 @@ import {
 	emptyUsageSnapshot,
 	type InstalledUsageCatalog,
 	incrementDailyBucket,
+	isValidDateKey,
 	normalizeDaily,
 	resetDailyCategory,
 	type UsageCounter,
 	type UsageStatsSnapshot,
 } from "./settings-usage-heatmap";
-import { readSessionTokenUsage } from "./settings-usage-tokens";
+import { type ReadSessionUsageOptions, readSessionTokenUsage } from "./settings-usage-tokens";
 
 export {
 	buildUsageHeatmap,
@@ -228,23 +229,83 @@ async function readInstalledCatalog(ctx: T.NshHostContext): Promise<InstalledUsa
 	return { skills, mcp, plugins: [...builtinPlugins, ...localPlugins] };
 }
 
+const VALID_RANGES = new Set<T.UsageStatsRange>(["7d", "30d", "all"]);
+
+function parseUsageQuery(raw: unknown): { range: T.UsageStatsRange; date: string | null } {
+	if (raw === undefined || raw === null) return { range: "all", date: null };
+	if (typeof raw !== "object" || Array.isArray(raw)) {
+		throw new NshHostError("INVALID_ARGS", "Expected { range?, date? }");
+	}
+	const rec = raw as Record<string, unknown>;
+	let range: T.UsageStatsRange = "all";
+	if (rec.range !== undefined && rec.range !== null) {
+		if (typeof rec.range !== "string" || !VALID_RANGES.has(rec.range as T.UsageStatsRange)) {
+			throw new NshHostError("INVALID_ARGS", "Invalid usage range");
+		}
+		range = rec.range as T.UsageStatsRange;
+	}
+	let date: string | null = null;
+	if (rec.date !== undefined && rec.date !== null && rec.date !== "") {
+		if (typeof rec.date !== "string" || !isValidDateKey(rec.date)) {
+			throw new NshHostError("INVALID_ARGS", "Invalid usage date");
+		}
+		date = rec.date;
+	}
+	return { range, date };
+}
+
+function readRegisteredProjectNames(agentDir: string): ReadonlyMap<string, string> {
+	const out = new Map<string, string>();
+	const projectsPath = join(agentDir, "drone", "nsh", "projects.json");
+	let fd: number;
+	try {
+		assertSafeTargetPath(projectsPath);
+		fd = fs.openSync(projectsPath, READ_SAFE_FLAGS);
+	} catch {
+		return out;
+	}
+	try {
+		if (!fs.fstatSync(fd).isFile()) return out;
+		const parsed: unknown = JSON.parse(fs.readFileSync(fd, "utf8"));
+		if (!Array.isArray(parsed)) return out;
+		for (const row of parsed) {
+			if (!row || typeof row !== "object") continue;
+			const rec = row as Record<string, unknown>;
+			if (typeof rec.cwd === "string" && typeof rec.name === "string" && rec.cwd.trim() && rec.name.trim()) {
+				out.set(rec.cwd.trim().replace(/[/\\]+$/, ""), rec.name.trim());
+			}
+		}
+	} catch {
+		// Degrade gracefully on malformed projects.json.
+	} finally {
+		fs.closeSync(fd);
+	}
+	return out;
+}
+
 export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandler> {
 	const filePath = usageStatsPath(ctx.agentDir);
-	const readTokensSafe = (now: Date) => {
+	const readTokensSafe = async (now: Date, opts: Pick<ReadSessionUsageOptions, "range" | "date"> = {}) => {
 		try {
-			return readSessionTokenUsage(ctx.agentDir, now);
+			const archivedList = (await ctx.backend.sessions?.listArchivedSessionIds?.().catch(() => [])) ?? [];
+			return readSessionTokenUsage(ctx.agentDir, now, {
+				...opts,
+				archivedIds: new Set(archivedList),
+				projectNamesByCwd: readRegisteredProjectNames(ctx.agentDir),
+			});
 		} catch {
 			return undefined;
 		}
 	};
 	return {
-		"settings.getUsageStats": async () => {
+		"settings.getUsageStats": async (raw) => {
+			const query = parseUsageQuery(raw);
 			const now = new Date();
 			return buildUsageReport(
 				readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now),
 				await readInstalledCatalog(ctx),
 				now,
-				readTokensSafe(now),
+				await readTokensSafe(now, query),
 			);
 		},
 		"settings.recordUsageEvent": async (raw): Promise<T.RecordUsageEventResult> => {
@@ -274,7 +335,7 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 					resetDailyCategory(snap.daily, target);
 				}
 			});
-			return buildUsageReport(snapshot, await readInstalledCatalog(ctx), now, readTokensSafe(now));
+			return buildUsageReport(snapshot, await readInstalledCatalog(ctx), now, await readTokensSafe(now));
 		},
 	};
 }

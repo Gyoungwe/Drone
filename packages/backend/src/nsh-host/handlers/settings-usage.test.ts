@@ -22,6 +22,8 @@ const pointOf = (date: string, o: Partial<typeof z & { total: number }> = {}) =>
 	tokens: 0,
 	requests: 0,
 	costUsd: 0,
+	sessions: 0,
+	toolCalls: 0,
 });
 const emptySnap = {
 	version: 1,

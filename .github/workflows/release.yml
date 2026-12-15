@@ -35,11 +35,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NSH_VERSION: "0.9.0"
+  NSH_TOOLCHAIN_REPO: "Gyoungwe/drone-nsh"
+  NSH_TOOLCHAIN_TAG: "nsh-toolchain-0.9.0-nightly.20261214-ec27ee3"
   NSH_MACOS_ARCHIVE: nsh-macos-arm64.tar.gz
-  NSH_MACOS_SHA256: eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913
+  NSH_MACOS_SHA256: 4739e71492cb33ad5af4dd80ec6209653cc95a6811231515c7151d6db91667a8
   NSH_WINDOWS_ARCHIVE: nsh-windows-x86_64.zip
-  NSH_WINDOWS_SHA256: 2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4
+  NSH_WINDOWS_SHA256: 4ad0127313b9686a4f34a669e3346ffbcdc3298277bd56934a9db066c908d4e4
   RUSTC_WRAPPER: sccache
   SCCACHE_GHA_ENABLED: "true"
   CARGO_INCREMENTAL: "0"
@@ -223,9 +224,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-registry-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/Cargo.lock', '.local/drone-nsh/nsh.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/Cargo.lock', '.local/drone-nsh/nsh.lock') }}
           restore-keys: |
-            cargo-registry-${{ runner.os }}-v${{ env.NSH_VERSION }}-
+            cargo-registry-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-
             cargo-registry-${{ runner.os }}-
 
       - name: Cache nsh and Rust build artifacts
@@ -235,20 +236,20 @@ jobs:
             .local/drone-nsh/target
             .local/drone-nsh/.nsh/rust
             .local/drone-nsh/.nsh/rust-describe
-          key: nsh-build-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/**', '.local/drone-nsh/nsh.json', '.local/drone-nsh/nsh.lock') }}
+          key: nsh-build-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/**', '.local/drone-nsh/nsh.json', '.local/drone-nsh/nsh.lock') }}
           restore-keys: |
-            nsh-build-${{ runner.os }}-v${{ env.NSH_VERSION }}-
+            nsh-build-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-
 
       - name: Cache nsh archive
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/nsh-cache
-          key: nsh-archive-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ env.NSH_MACOS_SHA256 }}
+          key: nsh-archive-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ env.NSH_MACOS_SHA256 }}
 
-      - name: Install nsh 0.9.0 (SHA-256 verified)
+      - name: Install nsh nightly toolchain (SHA-256 verified)
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.DRONE_NSH_TOKEN || github.token }}
           ARCHIVE: ${{ env.NSH_MACOS_ARCHIVE }}
           SHA256: ${{ env.NSH_MACOS_SHA256 }}
         run: |
@@ -257,7 +258,7 @@ jobs:
           mkdir -p "$CACHE_DIR"
           ARCHIVE_PATH="${CACHE_DIR}/${ARCHIVE}"
           if [ ! -f "$ARCHIVE_PATH" ]; then
-            gh release download "v${NSH_VERSION}" --repo longbridge/nsh --pattern "$ARCHIVE" --dir "$CACHE_DIR"
+            gh release download "$NSH_TOOLCHAIN_TAG" --repo "$NSH_TOOLCHAIN_REPO" --pattern "$ARCHIVE" --dir "$CACHE_DIR"
           fi
           ACTUAL_HASH="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
           if [ "$ACTUAL_HASH" != "$SHA256" ]; then
@@ -387,9 +388,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-registry-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/Cargo.lock', '.local/drone-nsh/nsh.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/Cargo.lock', '.local/drone-nsh/nsh.lock') }}
           restore-keys: |
-            cargo-registry-${{ runner.os }}-v${{ env.NSH_VERSION }}-
+            cargo-registry-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-
             cargo-registry-${{ runner.os }}-
 
       - name: Cache nsh and Rust build artifacts
@@ -399,20 +400,20 @@ jobs:
             .local/drone-nsh/target
             .local/drone-nsh/.nsh/rust
             .local/drone-nsh/.nsh/rust-describe
-          key: nsh-build-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/**', '.local/drone-nsh/nsh.json', '.local/drone-nsh/nsh.lock') }}
+          key: nsh-build-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ hashFiles('.local/drone-nsh/ext/drone-host-nshm/**', '.local/drone-nsh/nsh.json', '.local/drone-nsh/nsh.lock') }}
           restore-keys: |
-            nsh-build-${{ runner.os }}-v${{ env.NSH_VERSION }}-
+            nsh-build-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-
 
       - name: Cache nsh archive
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/nsh-cache
-          key: nsh-archive-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_SHA256 }}
+          key: nsh-archive-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ env.NSH_WINDOWS_SHA256 }}
 
-      - name: Install nsh 0.9.0 (SHA-256 verified)
+      - name: Install nsh nightly toolchain (SHA-256 verified)
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.DRONE_NSH_TOKEN || github.token }}
           ARCHIVE: ${{ env.NSH_WINDOWS_ARCHIVE }}
           SHA256: ${{ env.NSH_WINDOWS_SHA256 }}
         run: |
@@ -421,7 +422,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
           $archivePath = Join-Path $cacheDir $env:ARCHIVE
           if (-not (Test-Path -LiteralPath $archivePath)) {
-            gh release download "v$env:NSH_VERSION" --repo longbridge/nsh --pattern $env:ARCHIVE --dir $cacheDir
+            gh release download "$env:NSH_TOOLCHAIN_TAG" --repo "$env:NSH_TOOLCHAIN_REPO" --pattern $env:ARCHIVE --dir $cacheDir
             if ($LASTEXITCODE -ne 0) { throw "Download failed with exit code $LASTEXITCODE" }
           }
           $actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash

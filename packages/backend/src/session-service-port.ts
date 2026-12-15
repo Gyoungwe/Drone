@@ -60,4 +60,5 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
 	reloadMcpSessions?(cwd?: string): Promise<void>;
+	appendCustomEntry?(sessionId: string, customType: string, data?: unknown): void;
 }
