@@ -11,7 +11,7 @@ import { BotService } from "../src/services/bots";
 
 const BUNDLED_STORE_PATH = resolve(
 	import.meta.dirname,
-	"../../desktop/extension-packages/node_modules/@gyoungwe/pi-bots/dist/store.mjs",
+	"../../../extension-packages/node_modules/@gyoungwe/pi-bots/dist/store.mjs",
 );
 
 const BUILTIN_IDS = ["main", "literature", "analysis", "knowledge", "review"] as const;

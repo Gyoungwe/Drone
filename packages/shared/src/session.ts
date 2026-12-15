@@ -1,6 +1,6 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { BotProposalDetails } from "./bots-schemas";
 import type { ContextRecall } from "./context-recall";
-import type { BotProposalDetails } from "./host-api/bots";
 import type { LoadedSkill } from "./loaded-resources";
 import type { PendingQueueItem } from "./pending-queue";
 import type { ProgressDisplay } from "./progress-display";

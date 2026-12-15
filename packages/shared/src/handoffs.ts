@@ -1,6 +1,5 @@
 import { type Static, Type } from "typebox";
-import { BotSourceSchema } from "./bots";
-import { defineDomain } from "./define";
+import { BotSourceSchema } from "./bots-schemas";
 import { DispatchSourceSchema } from "./dispatch";
 import {
 	HANDOFF_CANDIDATES_MAX,
@@ -8,12 +7,6 @@ import {
 	HandoffCandidateSchema,
 	HandoffEvidenceSchema,
 } from "./handoff-evidence";
-
-/**
- * 交接记录（B3）：派给有编号的 bot 时写一份任务书，bot 干完用 `handoff_report` 交一份回报。
- * 一次派发（一个运行 id）对应一份交接；回报结论只有三种，每种都要带依据。
- * 界面上的叫法：任务书、要回答 / 用什么 / 合格标准 / 怎么核对 / 要交回、通过 / 有疑点 / 卡住了、依据。
- */
 
 /** 任务书五项各自的长度上限（字符）。 */
 export const HANDOFF_BRIEF_MAX = 4000;
@@ -25,7 +18,6 @@ const briefText = (description: string) =>
 	Type.String({ minLength: 1, maxLength: HANDOFF_BRIEF_MAX, description });
 const briefSectionText = (description: string) => Type.String({ maxLength: HANDOFF_BRIEF_MAX, description });
 
-/** 落库的任务书：goal 必填非空，其余四项允许空串（兼容无五段式任务书的 pi-bots 记录）。 */
 export const HandoffBriefSchema = Type.Object(
 	{
 		goal: briefText("What the bot must answer"),
@@ -41,10 +33,6 @@ export type HandoffBrief = Static<typeof HandoffBriefSchema>;
 const optionalBriefText = (description: string) =>
 	Type.Optional(Type.String({ maxLength: HANDOFF_BRIEF_MAX, description }));
 
-/**
- * 派发入口收到的任务书：五项都可缺，由宿主按「派给有编号的 bot 时必填非空」校验并给出稳定原因码
- * （`handoff-brief-incomplete`），而不是让 schema 先拒。
- */
 export const HandoffBriefInputSchema = Type.Object(
 	{
 		goal: optionalBriefText("What the bot must answer (required for numbered bots)"),
@@ -73,7 +61,6 @@ export const HandoffFindingSchema = Type.Object(
 );
 export type HandoffFinding = Static<typeof HandoffFindingSchema>;
 
-/** 被丢弃的意见（只留前几条的摘要与原因，计数另记）。 */
 export const HandoffDroppedFindingSchema = Type.Object(
 	{
 		index: Type.Integer({ minimum: 0 }),
@@ -84,7 +71,6 @@ export const HandoffDroppedFindingSchema = Type.Object(
 );
 export type HandoffDroppedFinding = Static<typeof HandoffDroppedFindingSchema>;
 
-/** 卡住时要用户回答的问题（同计算预检的待答问题，去掉 severity）。 */
 export const HandoffQuestionSchema = Type.Object(
 	{
 		id: Type.String({ minLength: 1, maxLength: 80 }),
@@ -95,7 +81,6 @@ export const HandoffQuestionSchema = Type.Object(
 );
 export type HandoffQuestion = Static<typeof HandoffQuestionSchema>;
 
-/** 宿主代写回报的原因：没交回报 / 工作中断 / 工作失败 / 被中止。 */
 export const HandoffHostReasonSchema = Type.Union([
 	Type.Literal("no-report"),
 	Type.Literal("run-interrupted"),
@@ -139,22 +124,17 @@ export type HandoffStepsSummary = Static<typeof HandoffStepsSummarySchema>;
 export const HandoffReportSchema = Type.Object(
 	{
 		verdict: HandoffVerdictSchema,
-		/** bot = 子 bot 经 handoff_report 交的；host = 宿主代记（不是 bot 的结论）。 */
 		author: Type.Union([Type.Literal("bot"), Type.Literal("host")]),
 		hostReason: Type.Optional(HandoffHostReasonSchema),
 		summary: Type.String({ maxLength: 4000 }),
 		evidence: Type.Array(HandoffEvidenceSchema),
 		findings: Type.Array(HandoffFindingSchema),
 		questions: Type.Array(HandoffQuestionSchema),
-		/** 最后一次合格提交里因没有合格依据被丢弃的意见条数。 */
 		droppedFindings: Type.Integer({ minimum: 0 }),
 		dropped: Type.Array(HandoffDroppedFindingSchema),
-		/** 这次工作里合格提交的次数（以最后一次为准）。 */
 		submissions: Type.Integer({ minimum: 0 }),
 		submittedAt: Type.Number(),
-		/** 候选（T676，只增）：bot 想留下、由用户在主会话里决定写不写的东西；没有就不带。 */
 		candidates: Type.Optional(Type.Array(HandoffCandidateSchema, { maxItems: HANDOFF_CANDIDATES_MAX })),
-		/** B2b：结构化步骤清单与完整度摘要（来自 `@gyoungwe/pi-bots` `handoff_report.steps`）。 */
 		steps: Type.Optional(Type.Array(HandoffStepSchema)),
 		stepsSummary: Type.Optional(HandoffStepsSummarySchema),
 	},
@@ -162,10 +142,8 @@ export const HandoffReportSchema = Type.Object(
 );
 export type HandoffReport = Static<typeof HandoffReportSchema>;
 
-/** 每份交接最多留几条提交历史（bot 合格提交 + 宿主代记）；满了不再接受重交。 */
 export const HANDOFF_HISTORY_MAX = 8;
 
-/** 提交历史的一条（只追加）：每次合格提交与宿主代记各一条。 */
 export const HandoffHistoryEntrySchema = Type.Object(
 	{
 		verdict: HandoffVerdictSchema,
@@ -186,10 +164,8 @@ export const HandoffGateRefSchema = Type.Object(
 );
 export type HandoffGateRef = Static<typeof HandoffGateRefSchema>;
 
-/** 派给审核 bot 的「要复核的文件」：路径与内容哈希都由宿主在派活时算好写进来，模型填不了。 */
 export const HandoffReviewFileSchema = Type.Object(
 	{
-		/** 解析符号链接后的绝对路径。 */
 		path: Type.String({ minLength: 1 }),
 		sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
 		bytes: Type.Integer({ minimum: 0 }),
@@ -197,15 +173,9 @@ export const HandoffReviewFileSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type HandoffReviewFile = Static<typeof HandoffReviewFileSchema>;
-/** 一次派活最多复核几份文件。 */
 export const HANDOFF_REVIEW_FILES_MAX = 32;
-/** 一份分析交接最多记住多少次复核（超出时丢最早的）。 */
 export const HANDOFF_REVIEW_LINKS_MAX = 64;
 
-/**
- * 复核的独立性（派给审核 bot 时宿主记下）：请求方与审核方的模型是否同一提供方。
- * 同一提供方时不拦，只标明「不是独立复核」；取不到请求方模型时也算不独立。
- */
 export const HandoffIndependenceSchema = Type.Object(
 	{
 		requesterModel: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
@@ -216,14 +186,6 @@ export const HandoffIndependenceSchema = Type.Object(
 );
 export type HandoffIndependence = Static<typeof HandoffIndependenceSchema>;
 
-/**
- * 交付闸门拒绝一份分析结果的原因（界面按它出文案）。归成三类给人看：
- * 没有复核记录（no-review / not-in-scope / not-review-bot / review-pending）、
- * 复核结论是有疑点或卡住了（review-issue / review-blocked / review-host-recorded）、
- * 复核之后文件被改过（changed-after-review）。T666 加了无法核对的四种：复核记录或分析记录的签名无效
- * （review-unverifiable / analysis-unverifiable）、结果目录里的文件找不到登记它的分析记录（analysis-unrecorded）、
- * 这台电脑没有可用的系统钥匙串（signing-unavailable）。
- */
 export const DELIVERY_GATE_REASONS = [
 	"no-review",
 	"not-in-scope",
@@ -239,6 +201,7 @@ export const DELIVERY_GATE_REASONS = [
 	"signing-unavailable",
 ] as const;
 export type DeliveryGateReason = (typeof DELIVERY_GATE_REASONS)[number];
+
 export const HandoffTriggerSchema = Type.Object(
 	{
 		by: Type.Literal("host"),
@@ -262,9 +225,7 @@ export const HandoffRecordSchema = Type.Object(
 		v: Type.Literal(1),
 		handoffId: Type.String({ minLength: 1 }),
 		runId: Type.String({ minLength: 1 }),
-		/** 课题台账的任务（本单不接台账，恒为 null）。 */
 		taskId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
-		/** 派活的一方（父会话的 bot 身份；取不到时为 null）。 */
 		fromBotId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
 		toBotId: Type.String({ minLength: 1 }),
 		toBotName: Type.String(),
@@ -275,90 +236,39 @@ export const HandoffRecordSchema = Type.Object(
 		brief: HandoffBriefSchema,
 		createdAt: Type.Number(),
 		updatedAt: Type.Number(),
-		/** 宿主在这次工作里提醒过它交回报（最多一次）。 */
 		reminded: Type.Boolean(),
-		/** 当前回报：最后一次合格的提交（或宿主代记）。 */
 		report: Type.Optional(HandoffReportSchema),
-		/** 提交历史（只追加，旧到新，最多 HANDOFF_HISTORY_MAX 条）。 */
 		history: Type.Array(HandoffHistoryEntrySchema, { maxItems: HANDOFF_HISTORY_MAX }),
-		/** 历史里的结论前后不一致（例如有疑点后改成通过）。 */
 		verdictChanged: Type.Boolean(),
-		/** 历史里出现过「有疑点」或「卡住了」。 */
 		everFlagged: Type.Boolean(),
-		/** 被交付闸门引用过（非空则永久保留，不随运行索引淘汰）。 */
 		gateRefs: Type.Array(HandoffGateRefSchema),
-		/** 接收方定义的来源（审核 bot 只认随包自带的那份）；旧记录没有。 */
 		toBotSource: Type.Optional(BotSourceSchema),
-		/** 分析 bot 这次工作的结果目录（宿主建、宿主登记的绝对路径）；交付闸门按它认分析结果。 */
 		resultDir: Type.Optional(Type.String({ minLength: 1 })),
-		/** 派给审核 bot 时宿主写进任务书范围的文件与哈希。 */
 		reviewFiles: Type.Optional(Type.Array(HandoffReviewFileSchema, { maxItems: HANDOFF_REVIEW_FILES_MAX })),
-		/** 派给审核 bot 时：是否独立复核。 */
 		independence: Type.Optional(HandoffIndependenceSchema),
-		/** 分析交接：复核过这次结果的交接编号（派给审核 bot 时宿主追加，旧到新，最多 HANDOFF_REVIEW_LINKS_MAX 个）。 */
 		reviewRuns: Type.Optional(
 			Type.Array(Type.String({ minLength: 1 }), { maxItems: HANDOFF_REVIEW_LINKS_MAX }),
 		),
-		/** 宿主签名（只在磁盘上；读出时去掉，不经 IPC 给界面）。 */
 		signature: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
-		/** 读出时宿主核对签名的结果；false = 可能在 Drone 之外被改过，交付闸门不认它（界面可据此标出）。 */
 		signatureValid: Type.Optional(Type.Boolean()),
-		/** 宿主分派器起的工作（T663）：派活方是宿主（fromBotId 为 null），标明来源与触发编号。 */
 		trigger: Type.Optional(HandoffTriggerSchema),
-		/** 用户标为「已处理」（T671）：只对提交时间为 submittedAt 的那份回报有效，bot 重交后重新算等你定。 */
 		handled: Type.Optional(HandoffHandledSchema),
-		/** 用户对当前回报里候选的决定（T676，只增；每条候选至多一条）。 */
 		adoptions: Type.Optional(Type.Array(HandoffAdoptionSchema, { maxItems: HANDOFF_CANDIDATES_MAX })),
 	},
 	{ additionalProperties: false },
 );
 export type HandoffRecord = Static<typeof HandoffRecordSchema>;
 
-export const HandoffPageSchema = Type.Object(
-	{
-		handoffs: Type.Array(HandoffRecordSchema),
-		total: Type.Integer({ minimum: 0 }),
-		offset: Type.Integer({ minimum: 0 }),
-	},
-	{ additionalProperties: false },
-);
-export type HandoffPage = Static<typeof HandoffPageSchema>;
+export interface HandoffPage {
+	handoffs: HandoffRecord[];
+	total: number;
+	offset: number;
+}
 
-const RUN_ID = Type.String({ minLength: 1, maxLength: 80, pattern: "^[A-Za-z0-9_-]+$" });
-const page = {
-	offset: Type.Optional(Type.Integer({ minimum: 0 })),
-	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
-};
-/** 按 bot 或按父会话分页列出（新到旧），二选一。 */
-const HandoffQuerySchema = Type.Union([
-	Type.Object({ botId: Type.String({ minLength: 1 }), ...page }, { additionalProperties: false }),
-	Type.Object({ parentSessionId: Type.String({ minLength: 1 }), ...page }, { additionalProperties: false }),
-]);
-export type HandoffQuery = Static<typeof HandoffQuerySchema>;
+export type HandoffQuery =
+	| { botId: string; offset?: number; limit?: number }
+	| { parentSessionId: string; offset?: number; limit?: number };
 
-/** 交接变化事件：派发、回报、宿主代记、闸门引用时整条推送（闸门引用只在后端标记，渲染端只读）。 */
-export const HandoffChangedSchema = Type.Object(
-	{ handoff: HandoffRecordSchema },
-	{ additionalProperties: false },
-);
-export type HandoffChanged = Static<typeof HandoffChangedSchema>;
-
-export const HandoffsContract = defineDomain("handoffs", {
-	methods: {
-		get: { args: Type.Tuple([RUN_ID]), result: Type.Union([HandoffRecordSchema, Type.Null()]) },
-		list: { args: Type.Tuple([HandoffQuerySchema]), result: HandoffPageSchema },
-		/** 用户把一份回报标为已处理（只认主窗口主框架）；宿主重签整份记录。 */
-		markHandled: { args: Type.Tuple([RUN_ID]), result: HandoffRecordSchema },
-	},
-	events: { changed: HandoffChangedSchema },
-});
-
-export interface HandoffsApi {
-	/** 按运行 id（= 交接 id）取一份交接；没有则 null。 */
-	getHandoff(runId: string): Promise<HandoffRecord | null>;
-	/** 按 bot 或按父会话分页列出（新到旧）。 */
-	listHandoffs(query: HandoffQuery): Promise<HandoffPage>;
-	onHandoffChanged(cb: (event: HandoffChanged) => void): () => void;
-	/** 把一份回报标为已处理（只认主窗口主框架）。 */
-	markHandoffHandled(runId: string): Promise<HandoffRecord>;
+export interface HandoffChanged {
+	handoff: HandoffRecord;
 }

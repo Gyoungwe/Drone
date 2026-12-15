@@ -1,6 +1,6 @@
+import type { BotProposalDetails } from "../bots-schemas";
 import type { ContextRecall } from "../context-recall";
 import type { UiError } from "../errors";
-import type { BotProposalDetails } from "../host-api/bots";
 import type { PendingQueueItem } from "../pending-queue";
 import type { ProgressDisplay } from "../progress-display";
 import type { PublicProgressStep } from "../public-timeline";

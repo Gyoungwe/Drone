@@ -9,10 +9,7 @@ import { PiCoreLibraryLoader } from "../src/extensions/pi-core-library";
 import { createMemoryHandlers } from "../src/nsh-host/handlers/memory";
 import { createMemoryServicePort } from "../src/services/memory-port";
 
-const staged = resolve(
-	import.meta.dirname,
-	"../../desktop/extension-packages/node_modules/@gyoungwe/pi-core",
-);
+const staged = resolve(import.meta.dirname, "../../../extension-packages/node_modules/@gyoungwe/pi-core");
 
 it("projects pi-core entries through NSH, verifies both layers and closes accepted proposals", async () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-core-accept-")));

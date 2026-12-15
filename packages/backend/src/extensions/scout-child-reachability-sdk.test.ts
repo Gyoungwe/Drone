@@ -25,7 +25,7 @@ import {
 } from "../tools/subagent/child-mcp";
 
 const HARNESS_AGENTS_DIR = resolve(import.meta.dirname, "../../../harness/agents");
-const EXT_MODULES = resolve(import.meta.dirname, "../../../desktop/extension-packages/node_modules");
+const EXT_MODULES = resolve(import.meta.dirname, "../../../../extension-packages/node_modules");
 const WORKSPACE_MODULES = resolve(import.meta.dirname, "../../../../node_modules");
 
 const tempDirs: string[] = [];

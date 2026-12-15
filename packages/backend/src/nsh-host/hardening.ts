@@ -158,8 +158,8 @@ export function resolveHostLayout(options: ResolveHostLayoutOptions = {}): HostL
 		bundleDir: null,
 		manifestPath: null,
 		entryPath: fileURLToPath(new URL("./cli.ts", baseUrl)),
-		extensionRoots: ["../../../desktop/extension-packages/node_modules", "../../../../node_modules"].map(
-			(rel) => fileURLToPath(new URL(rel, baseUrl)),
+		extensionRoots: ["../../../../extension-packages/node_modules", "../../../../node_modules"].map((rel) =>
+			fileURLToPath(new URL(rel, baseUrl)),
 		),
 		bundledBotsDir: fileURLToPath(new URL("../../../harness/agents", baseUrl)),
 	};

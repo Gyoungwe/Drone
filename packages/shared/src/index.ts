@@ -16,31 +16,42 @@ export {
 	type TreeLayoutNode,
 	type TreeNode,
 } from "./bio-preview-format";
+export * from "./bot-skill-auto-map";
+export * from "./bots-schemas";
+export * from "./bots-types";
 export * from "./causality";
 export * from "./compute";
+export * from "./compute-health";
+export * from "./context-breakdown";
 export * from "./context-recall";
+export * from "./decision-model";
 export * from "./deliver";
 export * from "./desktop-prefs";
 export * from "./diagnostic-text";
 export * from "./diagnostics";
+export * from "./dispatch";
 export * from "./doc-outline";
 export * from "./error-codes";
 export * from "./errors";
 export * from "./execution";
 export * from "./file-actions";
 export * from "./file-types";
+export * from "./handoff-evidence";
+export * from "./handoffs";
 export * from "./harness";
-export * from "./host-api";
 export * from "./host-env";
 export * from "./institutional";
+export * from "./items";
 export * from "./knowledge-links";
 export * from "./knowledge-publication";
+export * from "./knowledge-read";
 export * from "./knowledge-specialists";
 export { literatureRecoverySummary } from "./literature-recovery";
 export * from "./loaded-resources";
 export * from "./marquee-motion";
 export * from "./mcp";
 export * from "./mcp-external";
+export * from "./memory-types";
 export * from "./mesh-preview";
 export * from "./notebook-preview";
 export * from "./npy-preview";
@@ -50,10 +61,11 @@ export * from "./permission-settings";
 export * from "./plugin-sources";
 export * from "./progress-display";
 export * from "./project-id";
+export * from "./project-space";
 export * from "./public-timeline";
+export * from "./quota";
 export * from "./research-access";
-export * from "./research-skill-update";
-export * from "./research-skills";
+export * from "./resource-briefs";
 export {
 	isLocalResourceTarget,
 	localResourceHref,
@@ -74,8 +86,9 @@ export * from "./route-hint";
 export * from "./run-state";
 export * from "./runtime";
 export * from "./session";
+export * from "./sessions-api";
 export * from "./settings";
-export * from "./skill-catalog";
+export * from "./signing";
 export * from "./skill-invocation";
 export * from "./skill-repository";
 export * from "./stable-json";

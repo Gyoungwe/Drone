@@ -163,3 +163,66 @@ export function compareVersions(a: string, b: string): number {
 	if (!left.pre && right.pre) return 1;
 	return 0;
 }
+
+/** Where a third-party Pi package comes from when it is not installed from npm. */
+export type PackageSourceRequest =
+	| { kind: "git"; url: string; ref?: string }
+	| { kind: "local"; path: string };
+
+interface PackageSourceIdentity {
+	packageName: string;
+	version?: string;
+	kind: "git" | "local";
+	/** Normalized git URL or absolute local path. */
+	source: string;
+	ref?: string;
+	/** Resolved git commit (git sources only). */
+	commit?: string;
+	/** SHA-256 over the staged files (excluding `.git`; git also excludes installed `node_modules`). */
+	contentSha256: string;
+	/** Value to pass back as `integrity`: the commit for git, `contentSha256` for local. */
+	integrity: string;
+}
+
+/** What the user confirms before `installPluginSource`; `integrity` binds the confirmation to these files. */
+export interface PackageSourcePreview extends PackageSourceIdentity {
+	description?: string;
+	/** Declared `pi.extensions` (or conventional `extensions/` files) — the code that will run. */
+	extensions: string[];
+	skills: string[];
+	/** Runtime `dependencies` that will be installed with `--ignore-scripts` (git only). */
+	dependencies: string[];
+	files: number;
+	bytes: number;
+	/** An installed package already uses this name; installing is refused. */
+	conflict: ConfiguredPackageInfo | null;
+}
+
+/** Durable integrity record of a git/local package staged under the app-owned source root. */
+export interface PackageSourceRecord extends PackageSourceIdentity {
+	installPath: string;
+	installedAt: string;
+}
+
+export interface PackageSourceInstallResult {
+	receipt: PackageLifecycleReceipt;
+	/** Present only when the install succeeded and the record was read back. */
+	record?: PackageSourceRecord;
+}
+
+export interface ThirdPartyNpmUpdateInfo {
+	source: string;
+	packageName: string;
+	scope: "user" | "project";
+	currentVersion: string | null;
+	latestVersion: string | null;
+	updateAvailable: boolean;
+	error?: string;
+}
+
+export interface ThirdPartyNpmUpdateResult {
+	receipt: PackageLifecycleReceipt;
+	previousVersion?: string;
+	version?: string;
+	configured: ConfiguredPackageInfo[];
+}

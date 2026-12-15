@@ -44,7 +44,7 @@ export interface RemoteHotBundle {
 export function resolveShellVersion(opts: UpdateHandlerOptions, env: NodeJS.ProcessEnv): string {
 	const explicit = (opts.shellVersion ?? env.DRONE_SHELL_VERSION ?? "").trim().replace(/^v/, "");
 	if (explicit && /^\d+\.\d+\.\d+/.test(explicit)) return explicit;
-	for (const rel of ["packages/desktop/package.json", "../desktop/package.json", "package.json"]) {
+	for (const rel of ["package.json", "../package.json", "../../package.json", "../../../package.json"]) {
 		const file = resolve(process.cwd(), rel);
 		if (!existsSync(file)) continue;
 		try {

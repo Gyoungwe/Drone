@@ -333,7 +333,7 @@ it("checks the resolved note extension", async () => {
 });
 it("dispatches to a real isolated backend, including unsaved sessions", async () => {
 	const { cwd, ctx } = await workspace();
-	const roots = [fileURLToPath(new URL("../../../desktop/extension-packages/node_modules", import.meta.url))];
+	const roots = [fileURLToPath(new URL("../../../../extension-packages/node_modules", import.meta.url))];
 	expect(process.env.PI_CODING_AGENT_DIR).toBe(`${sandbox}/agent`);
 	const backend = createBackend({
 		dailyDiscovery: false,

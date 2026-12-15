@@ -124,6 +124,37 @@ export function normalizeMcpStatus(payload: unknown, runtime: McpRuntimeState = 
 	};
 }
 
+export interface McpManifestServer {
+	name: string;
+	description?: string;
+	transport: "stdio" | "http";
+	command?: string;
+	args?: string[];
+	url?: string;
+	protocol?: "2026-07-28" | "auto";
+}
+
+/** What the user confirms before `addFromManifest`; `sha256` binds the confirmation to these bytes. */
+export interface McpManifestPreview {
+	manifestUrl: string;
+	finalUrl: string;
+	sha256: string;
+	bytes: number;
+	server: McpManifestServer;
+	/** A server with the same name is already configured; installing would be refused. */
+	conflict: boolean;
+}
+
+/** Install receipt: manifest identity plus the read-back user-level MCP configuration. */
+export interface McpManifestReceipt {
+	manifestUrl: string;
+	finalUrl: string;
+	sha256: string;
+	server: McpManifestServer;
+	configPath: string;
+	config: McpConfigSnapshot;
+}
+
 export {
 	MCP_PRESETS,
 	type McpPreset,

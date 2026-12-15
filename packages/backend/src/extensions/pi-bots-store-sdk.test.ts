@@ -20,7 +20,7 @@ function makeTempDir(): string {
 }
 
 it("loads staged @gyoungwe/pi-bots/store dynamically, discovers verified bundled bots, and filters waits", async () => {
-	const extModules = resolve(import.meta.dirname, "../../../desktop/extension-packages/node_modules");
+	const extModules = resolve(import.meta.dirname, "../../../../extension-packages/node_modules");
 	const packages = readBundledExtensions([extModules]);
 	const loader = new PiBotsStoreLoader(() => packages.find((pkg) => pkg.key === "pi-bots"));
 	const store = await loader.store();

@@ -1,4 +1,4 @@
-import type { ImageInput } from "../session";
+import type { ImageInput } from "./session";
 
 /**
  * 上下文构成（T734）：当前会话送给模型的上下文按类别拆开的只读快照。

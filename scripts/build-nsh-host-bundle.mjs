@@ -231,7 +231,7 @@ function copyBundledHarness(repoRoot, outDir) {
 }
 
 function copyExtensionPackages(repoRoot, outDir, allowUnstagedExtensions) {
-	const stagedDir = join(repoRoot, "packages/desktop/extension-packages/node_modules");
+	const stagedDir = join(repoRoot, "extension-packages/node_modules");
 	const dstDir = join(outDir, "extension-packages/node_modules");
 	let staged = false;
 	if (!existsSync(stagedDir)) {

@@ -1,4 +1,4 @@
-import { BOT_PROPOSAL_CUSTOM_TYPE, type BotProposalDetails } from "../host-api/bots";
+import { BOT_PROPOSAL_CUSTOM_TYPE, type BotProposalDetails } from "../bots-schemas";
 
 /** 校验并提取 `pi-bots:proposal`（或 `bot_propose` 工具）的结构化提议详情。 */
 export function parseBotProposalDetails(raw: unknown): BotProposalDetails | null {
@@ -32,7 +32,7 @@ export function extractBotProposalMessage(
 /** 将 `pi-bots:proposal` 或 `bot_propose` 提议追加到消息数组。 */
 export function appendBotProposal(
 	messages: readonly import("./types").UIMessage[],
-	proposal: import("../host-api/bots").BotProposalDetails | null,
+	proposal: import("../bots-schemas").BotProposalDetails | null,
 	id: string,
 	timestamp = Date.now(),
 ): import("./types").UIMessage[] {
@@ -44,7 +44,7 @@ export function extractToolProposal(
 	toolName: string,
 	isError: boolean,
 	result: unknown,
-): import("../host-api/bots").BotProposalDetails | null {
+): import("../bots-schemas").BotProposalDetails | null {
 	if (toolName !== "bot_propose" || isError) return null;
 	return parseBotProposalDetails((result as { details?: unknown } | null | undefined)?.details);
 }

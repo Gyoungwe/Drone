@@ -23,7 +23,7 @@ const home = await vi.hoisted(async () => {
 	return dir;
 });
 const agentDir = join(home, "agent");
-const roots = [fileURLToPath(new URL("../../../desktop/extension-packages/node_modules", import.meta.url))];
+const roots = [fileURLToPath(new URL("../../../../extension-packages/node_modules", import.meta.url))];
 await mkdir(agentDir);
 const ctx = {
 	agentDir,

@@ -96,17 +96,14 @@ test("verifies a staged tree against the lock and refuses drift, tampering and s
 		() => verifyStaged(fixture(t, { extra: true })),
 		/outside its locked tarball: dist\/added\.mjs/,
 	);
-	assert.ok(
-		readFileSync(new URL("../packages/desktop/extension-packages/extensions.lock.json", import.meta.url)),
-	);
+	assert.ok(readFileSync(new URL("../extension-packages/extensions.lock.json", import.meta.url)));
 });
 
 test("the release build steps can call gh: staging the locked assets needs GH_TOKEN in Actions", () => {
 	const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-	const desktop = JSON.parse(
-		readFileSync(new URL("../packages/desktop/package.json", import.meta.url), "utf8"),
-	);
-	assert.match(desktop.scripts.dist, /stage-extension-packages\.mjs/);
+	const hostBundle = readFileSync(new URL("./build-nsh-host-bundle.mjs", import.meta.url), "utf8");
+	assert.match(hostBundle, /extension-packages\/node_modules/);
+	assert.match(hostBundle, /stage:extension-packages/);
 	const stageSteps = workflow
 		.split(/\n\s+- name: /u)
 		.filter((block) => block.includes("npm run stage:extension-packages"));

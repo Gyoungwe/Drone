@@ -9,7 +9,7 @@ import { SessionService } from "../src/session-service";
 import { spawnBotChildSession } from "../src/tools/subagent/runner";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
 
-const EXT_MODULES = resolve(import.meta.dirname, "../../desktop/extension-packages/node_modules");
+const EXT_MODULES = resolve(import.meta.dirname, "../../../extension-packages/node_modules");
 const WORKSPACE_MODULES = resolve(import.meta.dirname, "../../../node_modules");
 
 const tempDirs: string[] = [];
