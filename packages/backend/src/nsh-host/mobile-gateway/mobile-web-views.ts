@@ -218,10 +218,12 @@ function renderKnowledgeProposals(root) {
   }
   for (const m of mItems) {
     const card = el("div", { className: "card" });
-    card.append(
-      el("div", { className: "card-title", text: "[记忆] " + (m.title || m.id) }),
-      el("div", { className: "card-body", text: m.summary || "" }),
-    );
+    card.append(el("div", { className: "card-title", text: "[记忆] " + (m.title || m.id) }));
+    const projectLabel = resolveMemoryProposalProjectLabel(m);
+    if (projectLabel) {
+      card.append(el("div", { className: "card-sub", text: "所属项目：" + projectLabel }));
+    }
+    card.append(el("div", { className: "card-body", text: m.summary || "" }));
     const row = el("div", { className: "btn-row" });
     const acceptProj = el("button", { className: "btn btn-primary", text: "采纳到项目" });
     const acceptGlobal = el("button", { className: "btn", text: "采纳到全局" });
@@ -229,13 +231,34 @@ function renderKnowledgeProposals(root) {
     acceptProj.disabled = !canEdit;
     acceptGlobal.disabled = !canEdit;
     dismissBtn.disabled = !canEdit;
-    acceptProj.addEventListener("click", () => resolveMemory(m.id, "accept_project"));
-    acceptGlobal.addEventListener("click", () => resolveMemory(m.id, "accept_global"));
-    dismissBtn.addEventListener("click", () => resolveMemory(m.id, "dismiss"));
+    acceptProj.addEventListener("click", () => resolveMemory(m, "accept_project"));
+    acceptGlobal.addEventListener("click", () => resolveMemory(m, "accept_global"));
+    dismissBtn.addEventListener("click", () => resolveMemory(m, "dismiss"));
     row.append(acceptProj, acceptGlobal, dismissBtn);
     card.append(row);
     root.append(card);
   }
+}
+
+function resolveMemoryProposalCwd(proposal) {
+  if (!proposal || typeof proposal !== "object") return "";
+  const direct = proposal.cwd || proposal.projectCwd || proposal.sourceProjectCwd || "";
+  if (direct) return String(direct);
+  if (proposal.sourcePath) {
+    const sess = state.sessions.find((s) => s.id === proposal.sourcePath);
+    if (sess && sess.cwd) return String(sess.cwd);
+  }
+  return "";
+}
+
+function resolveMemoryProposalProjectLabel(proposal) {
+  const cwd = resolveMemoryProposalCwd(proposal);
+  if (cwd) {
+    const proj = state.projects.find((p) => p.cwd === cwd);
+    return (proj && proj.name) || basename(cwd);
+  }
+  if (proposal && proposal.sourceSessionTitle) return proposal.sourceSessionTitle;
+  return "";
 }
 
 async function resolveKnowledge(proposal, decision, projectCwd) {
@@ -250,10 +273,13 @@ async function resolveKnowledge(proposal, decision, projectCwd) {
   }
 }
 
-async function resolveMemory(id, action) {
+async function resolveMemory(proposal, action) {
   try {
-    const opts = state.activeSession && state.activeSession.meta ? { projectCwd: state.activeSession.meta.cwd } : {};
-    await rpc("memory.resolveProposal", [id, action, opts]);
+    const explicitCwd = proposal && (proposal.cwd || proposal.projectCwd || proposal.sourceProjectCwd);
+    const args = explicitCwd
+      ? [proposal.id, action, { projectCwd: String(explicitCwd) }]
+      : [proposal.id, action];
+    await rpc("memory.resolveProposal", args);
     await loadKnowledgeData();
     showToast("已更新记忆提案");
   } catch (err) {

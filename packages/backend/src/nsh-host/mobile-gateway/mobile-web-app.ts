@@ -135,6 +135,7 @@ html, body {
 .btn-primary { background: var(--ink); color: #F7F6F2; border-color: var(--ink); }
 .btn-danger { background: var(--danger-soft); color: var(--danger); border-color: #E7C3BC; }
 .btn-full { width: 100%; }
+.ask-opt.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .seg {
   display: flex; padding: 3px; border-radius: 999px; background: var(--surface-muted);

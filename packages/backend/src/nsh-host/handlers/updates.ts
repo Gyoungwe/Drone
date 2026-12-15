@@ -33,11 +33,47 @@ const execFileAsync = promisify(execFile);
 const MAX_TARBALL_BYTES = 128 * 1024 * 1024;
 const HOMEBREW_UPGRADE_ARGS = ["upgrade", "--cask", "gyoungwe/drone/drone"] as const;
 
+interface PersistCheckParams {
+	readonly slotsDir: string;
+	readonly shellVersion: string;
+	readonly checkedAt: string;
+	readonly result: UpdateCheckResult;
+	readonly manifest: NshHotManifest | null;
+	readonly latestVersion: string;
+	readonly homebrewUpgradeAvailable: boolean;
+}
+
+function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult {
+	const latestState = readHotSlotsState(params.slotsDir);
+	const latestCurrentVersion = effectiveVersion(params.shellVersion, latestState);
+	const hotUpdateAvailable =
+		params.result.verified && params.manifest
+			? compareSemver(params.manifest.version, latestCurrentVersion) > 0 &&
+				params.manifest.seq > latestState.highWaterSeq
+			: false;
+	const mergedResult: UpdateCheckResult = {
+		...params.result,
+		currentVersion: latestCurrentVersion,
+		hotUpdateAvailable,
+		updateAvailable:
+			hotUpdateAvailable ||
+			params.homebrewUpgradeAvailable ||
+			compareSemver(params.latestVersion, latestCurrentVersion) > 0,
+	};
+	writeHotSlotsStateAtomic(params.slotsDir, {
+		...latestState,
+		lastCheckedAt: params.checkedAt,
+		lastCheckResult: mergedResult,
+	});
+	return mergedResult;
+}
+
 async function performUpdateCheck(
 	ctx: NshHostContext,
 	opts: UpdateHandlerOptions,
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
+	withPersistLock: <T>(fn: () => T | Promise<T>) => Promise<T> = async (fn) => fn(),
 ) {
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
 	const state = readHotSlotsState(slotsDir);
@@ -88,8 +124,18 @@ async function performUpdateCheck(
 		...(reason ? { reason } : {}),
 		checkedAt,
 	};
-	writeHotSlotsStateAtomic(slotsDir, { ...state, lastCheckedAt: checkedAt, lastCheckResult: result });
-	return { result, remote, manifest, slotId };
+	const persisted = await withPersistLock(() =>
+		persistUpdateCheckState({
+			slotsDir,
+			shellVersion,
+			checkedAt,
+			result,
+			manifest,
+			latestVersion,
+			homebrewUpgradeAvailable,
+		}),
+	);
+	return { result: persisted, remote, manifest, slotId };
 }
 
 async function applyHotUpdate(
@@ -250,23 +296,41 @@ export function createUpdateHandlers(
 		return buildUpdateStatus(resolveShellVersion(opts, env), state, env, platform);
 	};
 	let activeMutation: string | null = null;
-	const withUpdateLock = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
-		if (activeMutation) {
-			throw new NshHostError(
-				"UPDATE_IN_PROGRESS",
-				`Another update operation is in progress: ${activeMutation}`,
-			);
+	let activeMutationDone: Promise<void> = Promise.resolve();
+	const withUpdateLock = async <T>(
+		name: string,
+		fn: () => Promise<T> | T,
+		lockOpts?: { readonly wait?: boolean },
+	): Promise<T> => {
+		while (activeMutation) {
+			if (!lockOpts?.wait) {
+				throw new NshHostError(
+					"UPDATE_IN_PROGRESS",
+					`Another update operation is in progress: ${activeMutation}`,
+				);
+			}
+			await activeMutationDone;
 		}
 		activeMutation = name;
+		let release!: () => void;
+		activeMutationDone = new Promise<void>((resolve) => {
+			release = resolve;
+		});
 		try {
 			return await fn();
 		} finally {
 			activeMutation = null;
+			release();
 		}
 	};
 	return {
 		"updates.status": status,
-		"updates.check": async () => (await performUpdateCheck(ctx, opts, env, platform)).result,
+		"updates.check": async () =>
+			(
+				await performUpdateCheck(ctx, opts, env, platform, (persist) =>
+					withUpdateLock("checkPersist", persist, { wait: true }),
+				)
+			).result,
 		"updates.applyHotUpdate": () =>
 			withUpdateLock("applyHotUpdate", () => applyHotUpdate(ctx, opts, env, platform)),
 		"updates.upgradeHomebrew": () =>
