@@ -8,11 +8,12 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
 	computeSha256Hex,
 	constantTimeHexEqual,
@@ -46,6 +47,11 @@ export type UiHotSwapResult =
 			readonly skippedReason: string;
 	  };
 
+export interface UiRestoreOptions {
+	readonly allowedBackupRoot?: string;
+	readonly expectedTargetDir?: string;
+}
+
 export type UiRestoreResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 function isRegularNonSymlinkFile(filePath: string): boolean {
@@ -61,6 +67,37 @@ function isRegularNonSymlinkDir(dirPath: string): boolean {
 	try {
 		const st = lstatSync(dirPath);
 		return !st.isSymbolicLink() && st.isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+function hasNoSymlinksRecursive(dirPath: string): boolean {
+	try {
+		const rootSt = lstatSync(dirPath);
+		if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;
+		for (const entry of readdirSync(dirPath)) {
+			const full = join(dirPath, entry);
+			const st = lstatSync(full);
+			if (st.isSymbolicLink()) return false;
+			if (st.isDirectory()) {
+				if (!hasNoSymlinksRecursive(full)) return false;
+			} else if (!st.isFile()) {
+				return false;
+			}
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function isStrictSubdirOf(childPath: string, rootPath: string): boolean {
+	try {
+		if (!isRegularNonSymlinkDir(rootPath) || !isRegularNonSymlinkDir(childPath)) return false;
+		const realRoot = realpathSync(rootPath);
+		const realChild = realpathSync(childPath);
+		return realChild !== realRoot && realChild.startsWith(`${realRoot}${sep}`);
 	} catch {
 		return false;
 	}
@@ -192,6 +229,9 @@ export function applyUiHotUpdate(params: UiHotSwapParams): UiHotSwapResult {
 		if (!targetCheck.ok) {
 			return { applied: false, skippedReason: targetCheck.reason };
 		}
+		if (!hasNoSymlinksRecursive(targetCheck.targetDir)) {
+			return { applied: false, skippedReason: "UI target directory contains symlinks or non-regular files" };
+		}
 
 		const backupDir = join(params.slotsDir, UI_BACKUP_SUBDIR, params.slotId);
 		createAtomicBackup(targetCheck.targetDir, backupDir);
@@ -225,15 +265,34 @@ export function applyUiHotUpdate(params: UiHotSwapParams): UiHotSwapResult {
 export function restoreUiFromBackup(
 	backupDir: string | null | undefined,
 	targetDir: string | null | undefined,
+	opts?: UiRestoreOptions,
 ): UiRestoreResult {
 	if (!backupDir || !targetDir || !isAbsolute(backupDir) || !isAbsolute(targetDir)) {
 		return { ok: false, reason: "Missing UI backup or target directory" };
 	}
+	if (opts?.allowedBackupRoot && !isStrictSubdirOf(backupDir, opts.allowedBackupRoot)) {
+		return { ok: false, reason: "UI backup directory escapes hot-slots/ui-backup" };
+	}
 	if (!isRegularNonSymlinkDir(backupDir) || !isRegularNonSymlinkFile(join(backupDir, "bundle.nshc"))) {
 		return { ok: false, reason: "UI backup directory is invalid or missing bundle.nshc" };
 	}
+	if (!hasNoSymlinksRecursive(backupDir)) {
+		return { ok: false, reason: "UI backup directory contains symlinks or non-regular files" };
+	}
 	if (!isRegularNonSymlinkDir(targetDir) || !isDirWritable(targetDir)) {
 		return { ok: false, reason: "UI target directory is missing or not writable" };
+	}
+	if (opts?.expectedTargetDir) {
+		try {
+			if (realpathSync(targetDir) !== realpathSync(opts.expectedTargetDir)) {
+				return { ok: false, reason: "UI target directory does not match current DRONE_NSH_UI_DIR" };
+			}
+		} catch {
+			return { ok: false, reason: "Unable to verify UI target directory identity" };
+		}
+	}
+	if (!hasNoSymlinksRecursive(targetDir)) {
+		return { ok: false, reason: "UI target directory contains symlinks or non-regular files" };
 	}
 	try {
 		swapDirectoryAtomic(backupDir, targetDir, backupDir);

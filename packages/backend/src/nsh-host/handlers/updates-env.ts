@@ -134,12 +134,21 @@ export function detectInstallMethod(env: NodeJS.ProcessEnv, platform: NodeJS.Pla
 }
 
 export function effectiveVersion(shellVersion: string, state: HotSlotsState): string {
-	if (!state.activeVersion) return shellVersion;
+	if (!state.activeSlot || !state.activeVersion) return shellVersion;
 	try {
 		return compareSemver(state.activeVersion, shellVersion) >= 0 ? state.activeVersion : shellVersion;
 	} catch {
 		return shellVersion;
 	}
+}
+
+export function effectiveHighWaterSeq(state: HotSlotsState, channel: UpdateChannel): number {
+	return channel === "rolling" ? (state.rollingHighWaterSeq ?? 0) : state.highWaterSeq;
+}
+
+export function isManifestChannelCompatible(manifest: NshHotManifest, channel: UpdateChannel): boolean {
+	if (channel === "rolling") return manifest.channel === "rolling";
+	return manifest.channel !== "rolling";
 }
 
 export function isHotUpdateEligible(
@@ -149,9 +158,10 @@ export function isHotUpdateEligible(
 	state: HotSlotsState,
 	channel: UpdateChannel,
 ): boolean {
+	if (!isManifestChannelCompatible(manifest, channel)) return false;
 	if (compareSemver(shellVersion, manifest.minShellVersion) < 0) return false;
 	if (compareSemver(manifest.version, shellVersion) < 0) return false;
-	if (manifest.seq <= state.highWaterSeq) return false;
+	if (manifest.seq <= effectiveHighWaterSeq(state, channel)) return false;
 	const cmpCurrent = compareSemver(manifest.version, currentVersion);
 	if (cmpCurrent > 0) return true;
 	return channel === "rolling" && cmpCurrent === 0;
@@ -177,7 +187,7 @@ export function buildUpdateStatus(
 		installMethod: detectInstallMethod(env, platform),
 		activeSlot: state.activeSlot,
 		previousSlot: state.previousSlot,
-		highWaterSeq: state.highWaterSeq,
+		highWaterSeq: effectiveHighWaterSeq(state, channel),
 		homebrewAvailable: findHomebrewBinary(env, platform) !== null,
 		lastCheckedAt: state.lastCheckedAt,
 		lastAppliedAt: state.lastAppliedAt,

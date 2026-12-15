@@ -86,9 +86,13 @@ export function constantTimeHexEqual(actualHex: string, expectedHex: string): bo
 	return timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
 }
 
-export function computeHotSlotId(version: string, sha256Hex: string): string {
+export function computeHotSlotId(version: string, sha256Hex: string, rollingSeq?: number): string {
 	const clean = version.trim().replace(/^v/, "");
-	return `${clean}-${sha256Hex.toLowerCase().slice(0, 8)}`;
+	const shortHash = sha256Hex.toLowerCase().slice(0, 8);
+	if (typeof rollingSeq === "number" && Number.isSafeInteger(rollingSeq) && rollingSeq > 0) {
+		return `${clean}-seq${rollingSeq}-${shortHash}`;
+	}
+	return `${clean}-${shortHash}`;
 }
 
 export function isLoopbackUpdateBaseUrl(rawUrl: string | undefined): boolean {
@@ -135,7 +139,12 @@ function isValidSemver(value: unknown): value is string {
 function validateBundle(raw: unknown): NshHotManifestBundle | string {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "missing manifest bundle";
 	const b = raw as Record<string, unknown>;
-	if (typeof b.filename !== "string" || !SAFE_FILENAME_RE.test(b.filename)) {
+	if (
+		typeof b.filename !== "string" ||
+		!SAFE_FILENAME_RE.test(b.filename) ||
+		b.filename === "." ||
+		b.filename === ".."
+	) {
 		return "invalid bundle filename";
 	}
 	if (typeof b.sha256 !== "string" || !SHA256_HEX_RE.test(b.sha256.toLowerCase())) {
@@ -333,5 +342,10 @@ export function verifyNshHotManifest(
 			return { ok: false, code: "sha256-mismatch", reason: tarCheck.reason, manifest: shaped };
 		}
 	}
-	return { ok: true, manifest: shaped, slotId: computeHotSlotId(shaped.version, shaped.bundle.sha256) };
+	const slotId = computeHotSlotId(
+		shaped.version,
+		shaped.bundle.sha256,
+		shaped.channel === "rolling" ? shaped.seq : undefined,
+	);
+	return { ok: true, manifest: shaped, slotId };
 }

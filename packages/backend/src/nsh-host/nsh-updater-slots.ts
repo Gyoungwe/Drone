@@ -21,7 +21,7 @@ import {
 	verifyTarballBuffer,
 } from "./nsh-updater-crypto";
 import { extractHotTarGzSafe } from "./nsh-updater-tar";
-import { restoreUiFromBackup } from "./nsh-updater-ui";
+import { resolveWritableUiTargetDir, restoreUiFromBackup } from "./nsh-updater-ui";
 
 export { extractHotTarGzSafe, type SafeTarExtractResult } from "./nsh-updater-tar";
 
@@ -63,6 +63,7 @@ export interface HotSlotsState {
 	readonly activeCommitSha?: string | null;
 	readonly previousSlot: string | null;
 	readonly highWaterSeq: number;
+	readonly rollingHighWaterSeq?: number;
 	readonly lastCheckedAt: string | null;
 	readonly lastAppliedAt: string | null;
 	readonly lastCheckResult?: UpdateCheckResult | null;
@@ -104,6 +105,7 @@ export function defaultHotSlotsState(): HotSlotsState {
 		activeCommitSha: null,
 		previousSlot: null,
 		highWaterSeq: 0,
+		rollingHighWaterSeq: 0,
 		lastCheckedAt: null,
 		lastAppliedAt: null,
 		lastCheckResult: null,
@@ -146,6 +148,10 @@ export function readHotSlotsState(slotsDir: string): HotSlotsState {
 				typeof parsed.highWaterSeq === "number" && Number.isSafeInteger(parsed.highWaterSeq)
 					? Math.max(0, parsed.highWaterSeq)
 					: 0,
+			rollingHighWaterSeq:
+				typeof parsed.rollingHighWaterSeq === "number" && Number.isSafeInteger(parsed.rollingHighWaterSeq)
+					? Math.max(0, parsed.rollingHighWaterSeq)
+					: 0,
 			lastCheckedAt: typeof parsed.lastCheckedAt === "string" ? parsed.lastCheckedAt : null,
 			lastAppliedAt: typeof parsed.lastAppliedAt === "string" ? parsed.lastAppliedAt : null,
 			lastCheckResult: parsed.lastCheckResult ?? null,
@@ -175,6 +181,44 @@ function auditSlotTreeNoSymlinks(dir: string): void {
 		if (st.isDirectory()) auditSlotTreeNoSymlinks(full);
 		else if (!st.isFile()) throw new Error(`Non-regular file forbidden in slot: ${entry}`);
 	}
+}
+
+function buildNextHotSlotsState(
+	prevState: HotSlotsState,
+	params: ApplyHotUpdateSlotParams,
+	nowIso: string,
+): HotSlotsState {
+	const isRolling = params.manifest.channel === "rolling";
+	return {
+		schemaVersion: 1,
+		channel: prevState.channel ?? "stable",
+		activeVersion: params.manifest.version,
+		activeSlot: params.slotId,
+		activeSeq: params.manifest.seq,
+		activeCommitSha: params.manifest.commitSha ?? null,
+		previousSlot: prevState.activeSlot !== params.slotId ? prevState.activeSlot : prevState.previousSlot,
+		highWaterSeq: isRolling ? prevState.highWaterSeq : Math.max(prevState.highWaterSeq, params.manifest.seq),
+		rollingHighWaterSeq: isRolling
+			? Math.max(prevState.rollingHighWaterSeq ?? 0, params.manifest.seq)
+			: (prevState.rollingHighWaterSeq ?? 0),
+		lastCheckedAt: prevState.lastCheckedAt ?? nowIso,
+		lastAppliedAt: nowIso,
+		lastCheckResult: reconcileCheckResultAfterApply(
+			prevState.lastCheckResult,
+			params.manifest.version,
+			params.manifest.seq,
+		),
+		uiHotApplied: params.uiState?.applied ?? prevState.uiHotApplied ?? false,
+		uiBackupDir: params.uiState?.applied
+			? (params.uiState.backupDir ?? null)
+			: (prevState.uiBackupDir ?? null),
+		uiTargetDir: params.uiState?.applied
+			? (params.uiState.targetDir ?? null)
+			: (prevState.uiTargetDir ?? null),
+		uiBundleSha256: params.uiState?.applied
+			? (params.uiState.bundleSha256 ?? null)
+			: (prevState.uiBundleSha256 ?? null),
+	};
 }
 
 /**
@@ -212,34 +256,7 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 		}
 		renameSync(stagingDir, finalSlotDir);
 
-		const nowIso = params.nowIso ?? new Date().toISOString();
-		const nextState: HotSlotsState = {
-			schemaVersion: 1,
-			channel: prevState.channel ?? "stable",
-			activeVersion: params.manifest.version,
-			activeSlot: params.slotId,
-			activeSeq: params.manifest.seq,
-			activeCommitSha: params.manifest.commitSha ?? null,
-			previousSlot: prevState.activeSlot !== params.slotId ? prevState.activeSlot : prevState.previousSlot,
-			highWaterSeq: Math.max(prevState.highWaterSeq, params.manifest.seq),
-			lastCheckedAt: prevState.lastCheckedAt ?? nowIso,
-			lastAppliedAt: nowIso,
-			lastCheckResult: reconcileCheckResultAfterApply(
-				prevState.lastCheckResult,
-				params.manifest.version,
-				params.manifest.seq,
-			),
-			uiHotApplied: params.uiState?.applied ?? prevState.uiHotApplied ?? false,
-			uiBackupDir: params.uiState?.applied
-				? (params.uiState.backupDir ?? null)
-				: (prevState.uiBackupDir ?? null),
-			uiTargetDir: params.uiState?.applied
-				? (params.uiState.targetDir ?? null)
-				: (prevState.uiTargetDir ?? null),
-			uiBundleSha256: params.uiState?.applied
-				? (params.uiState.bundleSha256 ?? null)
-				: (prevState.uiBundleSha256 ?? null),
-		};
+		const nextState = buildNextHotSlotsState(prevState, params, params.nowIso ?? new Date().toISOString());
 		writeHotSlotsStateAtomic(params.slotsDir, nextState);
 		if (movedExistingToBackup) rmSync(backupDir, { recursive: true, force: true });
 		return { ok: true, slotDir: finalSlotDir, state: nextState, fileCount: extracted.files.length };
@@ -255,7 +272,7 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 	}
 }
 
-export function rollbackHotSlot(slotsDir: string): HotSlotsState | null {
+export function rollbackHotSlot(slotsDir: string, env?: NodeJS.ProcessEnv): HotSlotsState | null {
 	const current = readHotSlotsState(slotsDir);
 	if (!isSafeSlotId(current.previousSlot)) return null;
 	const targetDir = join(slotsDir, SLOTS_SUBDIR, current.previousSlot);
@@ -284,7 +301,14 @@ export function rollbackHotSlot(slotsDir: string): HotSlotsState | null {
 	let uiBackupDir = current.uiBackupDir ?? null;
 	let uiBundleSha256 = current.uiBundleSha256 ?? null;
 	if (current.uiBackupDir && current.uiTargetDir) {
-		const restored = restoreUiFromBackup(current.uiBackupDir, current.uiTargetDir);
+		const expectedTarget = env ? resolveWritableUiTargetDir(env) : null;
+		const restored =
+			expectedTarget && !expectedTarget.ok
+				? { ok: false as const, reason: expectedTarget.reason }
+				: restoreUiFromBackup(current.uiBackupDir, current.uiTargetDir, {
+						allowedBackupRoot: join(slotsDir, "ui-backup"),
+						...(expectedTarget?.ok ? { expectedTargetDir: expectedTarget.targetDir } : {}),
+					});
 		if (restored.ok) {
 			uiHotApplied = false;
 			uiBackupDir = null;

@@ -302,9 +302,9 @@ function shouldKeepUpdateEnv(
 	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
 	if (key === "DRONE_ACTIVE_HOT_SLOT") return SAFE_ENTRY_RE.test(trimmed) && !trimmed.includes("..");
 	if (key === "DRONE_NSH_UI_DIR" || key === "DRONE_APP_EXEC_PATH") {
-		return (
-			isAbsolute(trimmed) && !trimmed.includes("\0") && !trimmed.includes("\r") && !trimmed.includes("\n")
-		);
+		if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
+		const abs = isAbsolute(trimmed) || /^[A-Za-z]:[\\/]/.test(trimmed);
+		return abs && !trimmed.includes("\0") && !trimmed.includes("\r") && !trimmed.includes("\n");
 	}
 	if (mode !== "development") return false;
 	if (key === "DRONE_UPDATE_STATE_DIR") return true;

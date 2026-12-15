@@ -86,13 +86,4 @@ export interface HomebrewUpgradeResult {
 	readonly exitCode: number;
 	readonly status: UpdateStatusSnapshot;
 	readonly reason?: string;
-	readonly uiApplied?: boolean;
-	readonly uiSkippedReason?: string;
-}
-
-export interface AppRestartResult {
-	readonly ok: boolean;
-	readonly method: "macos-open" | "windows-relaunch" | "unsupported";
-	readonly message: string;
-	readonly reason?: string;
 }

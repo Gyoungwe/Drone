@@ -26,11 +26,13 @@ import {
 import {
 	buildUpdateStatus,
 	detectInstallMethod,
+	effectiveHighWaterSeq,
 	effectiveVersion,
 	emitUpdateProgress,
 	fetchRemoteHotBundle,
 	findHomebrewBinary,
 	isHotUpdateEligible,
+	isManifestChannelCompatible,
 	resolveShellVersion,
 	runHomebrewUpgrade,
 	type UpdateHandlerOptions,
@@ -53,8 +55,11 @@ interface PersistCheckParams {
 
 function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult {
 	const latestState = readHotSlotsState(params.slotsDir);
-	const latestCurrentVersion = effectiveVersion(params.shellVersion, latestState);
 	const channel: UpdateChannel = latestState.channel ?? "stable";
+	if (params.result.channel && params.result.channel !== channel) {
+		return params.result;
+	}
+	const latestCurrentVersion = effectiveVersion(params.shellVersion, latestState);
 	const hotUpdateAvailable =
 		params.result.verified && params.manifest
 			? isHotUpdateEligible(params.manifest, latestCurrentVersion, params.shellVersion, latestState, channel)
@@ -77,6 +82,42 @@ function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult 
 	return mergedResult;
 }
 
+function evaluateRemoteManifest(
+	raw: Buffer | null,
+	sig: string | null,
+	shellVersion: string,
+	currentVersion: string,
+	state: ReturnType<typeof readHotSlotsState>,
+	channel: UpdateChannel,
+	publicKeys: Readonly<Record<string, string>>,
+) {
+	const empty = {
+		verified: false,
+		hotUpdateAvailable: false,
+		assetBytes: null,
+		manifest: null,
+		slotId: null,
+	};
+	if (!raw || !sig) return { ...empty, reason: undefined };
+	const check = verifyNshHotManifest(raw, sig, {
+		highWaterSeq: effectiveHighWaterSeq(state, channel),
+		shellVersion,
+		publicKeys,
+	});
+	if (!check.ok) return { ...empty, reason: check.reason };
+	if (!isManifestChannelCompatible(check.manifest, channel)) {
+		return { ...empty, reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'` };
+	}
+	return {
+		verified: true,
+		hotUpdateAvailable: isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel),
+		assetBytes: check.manifest.bundle.bytes + (check.manifest.uiBundle?.bytes ?? 0),
+		reason: undefined,
+		manifest: check.manifest,
+		slotId: check.slotId,
+	};
+}
+
 async function performUpdateCheck(
 	ctx: NshHostContext,
 	opts: UpdateHandlerOptions,
@@ -92,31 +133,15 @@ async function performUpdateCheck(
 	const checkedAt = new Date().toISOString();
 	const remote = await fetchRemoteHotBundle(env, opts.fetchImpl, channel);
 	const publicKeys = resolveHotUpdatePublicKeys(remote.loopbackBaseUrl, env);
-
-	let verified = false;
-	let hotUpdateAvailable = false;
-	let assetBytes: number | null = null;
-	let reason: string | undefined;
-	let manifest: NshHotManifest | null = null;
-	let slotId: string | null = null;
-
-	if (remote.rawManifestBytes && remote.sigBase64) {
-		const check = verifyNshHotManifest(remote.rawManifestBytes, remote.sigBase64, {
-			highWaterSeq: state.highWaterSeq,
-			shellVersion,
-			publicKeys,
-		});
-		if (check.ok) {
-			verified = true;
-			manifest = check.manifest;
-			slotId = check.slotId;
-			assetBytes = check.manifest.bundle.bytes + (check.manifest.uiBundle?.bytes ?? 0);
-			hotUpdateAvailable = isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel);
-		} else {
-			reason = check.reason;
-		}
-	}
-
+	const { verified, hotUpdateAvailable, assetBytes, reason, manifest, slotId } = evaluateRemoteManifest(
+		remote.rawManifestBytes,
+		remote.sigBase64,
+		shellVersion,
+		currentVersion,
+		state,
+		channel,
+		publicKeys,
+	);
 	const latestVersion = manifest?.version ?? (remote.latestVersion || currentVersion);
 	const homebrewUpgradeAvailable =
 		findHomebrewBinary(env, platform) !== null && compareSemver(latestVersion, shellVersion) > 0;
@@ -197,20 +222,22 @@ async function verifyAndDownloadCoreTarball(
 	steps: string[],
 ) {
 	const { manifest, remote } = checked;
+	const fail = (code: string, reason: string, version?: string): NshHostError => {
+		emitUpdateProgress(ctx, "error", 100, reason, version);
+		return new NshHostError(code, reason);
+	};
 	if (!checked.result.verified || !manifest || !remote.rawManifestBytes || !remote.sigBase64) {
-		const reason = checked.result.reason ?? "No verified hot-update manifest available";
-		emitUpdateProgress(ctx, "error", 100, reason);
-		throw new NshHostError("UPDATE_VERIFY_FAILED", reason);
+		throw fail("UPDATE_VERIFY_FAILED", checked.result.reason ?? "No verified hot-update manifest available");
 	}
 	if (!checked.result.hotUpdateAvailable) {
-		const reason = checked.result.reason ?? "No eligible hot update available";
-		emitUpdateProgress(ctx, "error", 100, reason, manifest.version);
-		throw new NshHostError("UPDATE_NOT_AVAILABLE", reason);
+		throw fail(
+			"UPDATE_NOT_AVAILABLE",
+			checked.result.reason ?? "No eligible hot update available",
+			manifest.version,
+		);
 	}
 	if (!remote.tarballUrl) {
-		const reason = `Tarball asset not found: ${manifest.bundle.filename}`;
-		emitUpdateProgress(ctx, "error", 100, reason);
-		throw new NshHostError("UPDATE_ASSET_MISSING", reason);
+		throw fail("UPDATE_ASSET_MISSING", `Tarball asset not found: ${manifest.bundle.filename}`);
 	}
 	emitUpdateProgress(ctx, "downloading", 35, `Downloading ${manifest.bundle.filename}`, manifest.version);
 	const tarballBytes = await fetchAllowlistedBytes(remote.tarballUrl, {
@@ -226,10 +253,7 @@ async function verifyAndDownloadCoreTarball(
 		publicKeys: resolveHotUpdatePublicKeys(remote.loopbackBaseUrl, env),
 		expectedTarballBytes: tarballBytes,
 	});
-	if (!fullVerify.ok) {
-		emitUpdateProgress(ctx, "error", 100, fullVerify.reason, manifest.version);
-		throw new NshHostError("UPDATE_VERIFY_FAILED", fullVerify.reason);
-	}
+	if (!fullVerify.ok) throw fail("UPDATE_VERIFY_FAILED", fullVerify.reason, manifest.version);
 	steps.push("verified:ed25519+sha256");
 	return {
 		tarballBytes,
@@ -248,16 +272,25 @@ async function applyHotUpdate(
 ): Promise<HotUpdateApplyResult> {
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
 	const shellVersion = resolveShellVersion(opts, env);
-	const prevState = readHotSlotsState(slotsDir);
-	const previousVersion = effectiveVersion(shellVersion, prevState);
+	const prev = readHotSlotsState(slotsDir);
+	const previousVersion = effectiveVersion(shellVersion, prev);
+	const channel: UpdateChannel = prev.channel ?? "stable";
 	const steps: string[] = [];
 
 	emitUpdateProgress(ctx, "checking", 10, "Checking signed NSH hot-update manifest");
 	const checked = await performUpdateCheck(ctx, opts, env, platform);
 	steps.push(`checked:${checked.result.latestVersion}`);
 
-	const { tarballBytes, fullVerify, rawManifestBytes, sigBase64, remote } =
-		await verifyAndDownloadCoreTarball(ctx, opts, env, shellVersion, prevState.highWaterSeq, checked, steps);
+	const core = await verifyAndDownloadCoreTarball(
+		ctx,
+		opts,
+		env,
+		shellVersion,
+		effectiveHighWaterSeq(prev, channel),
+		checked,
+		steps,
+	);
+	const { fullVerify, tarballBytes, rawManifestBytes, sigBase64, remote } = core;
 	const { uiState, uiSkippedReason } = await applyVerifiedUiBundle(
 		ctx,
 		opts,
@@ -268,13 +301,7 @@ async function applyHotUpdate(
 		remote,
 		steps,
 	);
-	emitUpdateProgress(
-		ctx,
-		"extracting",
-		80,
-		"Extracting bundle into isolated A/B slot",
-		fullVerify.manifest.version,
-	);
+	emitUpdateProgress(ctx, "extracting", 80, "Extracting bundle into A/B slot", fullVerify.manifest.version);
 	const applied = applyHotUpdateToSlot({
 		slotsDir,
 		slotId: fullVerify.slotId,
@@ -297,7 +324,7 @@ async function applyHotUpdate(
 		previousVersion,
 		activeVersion: status.currentVersion,
 		activeSlot: applied.state.activeSlot,
-		highWaterSeq: applied.state.highWaterSeq,
+		highWaterSeq: status.highWaterSeq,
 		restartRecommended: status.restartRecommended,
 		steps,
 		status,
@@ -319,13 +346,9 @@ export function createUpdateHandlers(
 	};
 	let activeMutation: string | null = null;
 	let activeMutationDone: Promise<void> = Promise.resolve();
-	const withUpdateLock = async <T>(
-		name: string,
-		fn: () => Promise<T> | T,
-		lockOpts?: { readonly wait?: boolean },
-	): Promise<T> => {
+	const withUpdateLock = async <T>(name: string, fn: () => Promise<T> | T, wait = false): Promise<T> => {
 		while (activeMutation) {
-			if (!lockOpts?.wait) {
+			if (!wait) {
 				throw new NshHostError(
 					"UPDATE_IN_PROGRESS",
 					`Another update operation is in progress: ${activeMutation}`,
@@ -345,41 +368,33 @@ export function createUpdateHandlers(
 			release();
 		}
 	};
-	const setChannel = (rawChannel: unknown): Promise<UpdateStatusSnapshot> =>
-		withUpdateLock("setChannel", () => {
-			if (rawChannel !== "stable" && rawChannel !== "rolling") {
-				throw new NshHostError("INVALID_ARGUMENT", "Update channel must be 'stable' or 'rolling'");
-			}
-			const channel: UpdateChannel = rawChannel;
-			const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-			const prev = readHotSlotsState(slotsDir);
-			const next = { ...prev, channel };
-			writeHotSlotsStateAtomic(slotsDir, next);
-			return buildUpdateStatus(resolveShellVersion(opts, env), next, env, platform);
-		});
-	const rollback = (): Promise<UpdateStatusSnapshot> =>
-		withUpdateLock("rollback", () => {
-			const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-			const rolled = rollbackHotSlot(slotsDir);
-			if (!rolled) {
-				throw new NshHostError("UPDATE_ROLLBACK_UNAVAILABLE", "No previous hot-update slot available");
-			}
-			return buildUpdateStatus(resolveShellVersion(opts, env), rolled, env, platform);
-		});
 	return {
 		"updates.status": status,
 		"updates.check": async () =>
-			(
-				await performUpdateCheck(ctx, opts, env, platform, (persist) =>
-					withUpdateLock("checkPersist", persist, { wait: true }),
-				)
-			).result,
+			(await performUpdateCheck(ctx, opts, env, platform, (p) => withUpdateLock("checkPersist", p, true)))
+				.result,
 		"updates.applyHotUpdate": () =>
 			withUpdateLock("applyHotUpdate", () => applyHotUpdate(ctx, opts, env, platform)),
 		"updates.upgradeHomebrew": () =>
 			withUpdateLock("upgradeHomebrew", () => runHomebrewUpgrade(ctx, opts, env, platform)),
-		"updates.setChannel": setChannel,
-		"updates.rollback": rollback,
+		"updates.setChannel": (rawChannel: unknown): Promise<UpdateStatusSnapshot> =>
+			withUpdateLock("setChannel", () => {
+				if (rawChannel !== "stable" && rawChannel !== "rolling") {
+					throw new NshHostError("INVALID_ARGUMENT", "Update channel must be 'stable' or 'rolling'");
+				}
+				const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
+				const next = { ...readHotSlotsState(slotsDir), channel: rawChannel as UpdateChannel };
+				writeHotSlotsStateAtomic(slotsDir, next);
+				return buildUpdateStatus(resolveShellVersion(opts, env), next, env, platform);
+			}),
+		"updates.rollback": (): Promise<UpdateStatusSnapshot> =>
+			withUpdateLock("rollback", () => {
+				const rolled = rollbackHotSlot(resolveHotSlotsDir(ctx.agentDir, env), env);
+				if (!rolled) {
+					throw new NshHostError("UPDATE_ROLLBACK_UNAVAILABLE", "No previous hot-update slot available");
+				}
+				return buildUpdateStatus(resolveShellVersion(opts, env), rolled, env, platform);
+			}),
 		"updates.restartApp": () => requestAppRestart({ env, platform }),
 	};
 }

@@ -13,13 +13,8 @@ import {
 } from "../nsh-updater-crypto";
 import { DEFAULT_ROLLING_DOWNLOAD_BASE_URL } from "../nsh-updater-release";
 import { readHotSlotsState } from "../nsh-updater-slots";
-import type {
-	AppRestartResult,
-	HotUpdateApplyResult,
-	NshHostContext,
-	UpdateCheckResult,
-	UpdateStatusSnapshot,
-} from "../types";
+import { restoreUiFromBackup } from "../nsh-updater-ui";
+import type { AppRestartResult, HotUpdateApplyResult, NshHostContext, UpdateStatusSnapshot } from "../types";
 import { createUpdateHandlers } from "./updates";
 import { fetchRemoteHotBundle } from "./updates-env";
 import { requestAppRestart, resolveMacosAppBundlePath, resolveWindowsExePath } from "./updates-restart";
@@ -55,13 +50,13 @@ function signRollingManifest(opts: {
 	minShellVersion?: string;
 	commitSha?: string;
 	coreTarball: Buffer;
-	uiTarball?: Buffer;
-	uiBundleSha256?: string;
+	uiNshc?: string;
 	privateKeyPem: string;
 	channel?: "stable" | "rolling";
 }) {
 	const coreName = `drone-nsh-core-${opts.version}-seq${opts.seq}.tgz`;
 	const uiName = `drone-ui-bundle-${opts.version}-seq${opts.seq}.tar.gz`;
+	const uiTarball = opts.uiNshc ? makeUiTarGz(opts.uiNshc) : undefined;
 	const manifest = {
 		schemaVersion: 1,
 		version: opts.version,
@@ -72,13 +67,13 @@ function signRollingManifest(opts: {
 		channel: opts.channel ?? "rolling",
 		...(opts.commitSha ? { commitSha: opts.commitSha } : {}),
 		bundle: { filename: coreName, sha256: sha256(opts.coreTarball), bytes: opts.coreTarball.byteLength },
-		...(opts.uiTarball && opts.uiBundleSha256
+		...(uiTarball && opts.uiNshc
 			? {
 					uiBundle: {
 						filename: uiName,
-						sha256: sha256(opts.uiTarball),
-						bytes: opts.uiTarball.byteLength,
-						bundleSha256: opts.uiBundleSha256,
+						sha256: sha256(uiTarball),
+						bytes: uiTarball.byteLength,
+						bundleSha256: sha256(opts.uiNshc),
 					},
 				}
 			: {}),
@@ -86,11 +81,18 @@ function signRollingManifest(opts: {
 	};
 	const rawManifest = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 	const sigBase64 = sign(null, rawManifest, opts.privateKeyPem).toString("base64");
-	return { coreName, uiName, rawManifest, sigBase64, manifest };
+	return { coreName, uiName, uiTarball, rawManifest, sigBase64, manifest };
 }
 
 function makeUiTarGz(nshcText: string, appJson = '{"name":"Drone"}') {
 	return makeMultiFileTarGz({ "bundle.nshc": nshcText, "app.json": appJson, "capabilities.json": "{}" });
+}
+
+function setPkgFiles(files: Map<string, Buffer>, pkg: ReturnType<typeof signRollingManifest>, core: Buffer) {
+	files.set("/nsh-core-manifest.json", pkg.rawManifest);
+	files.set("/nsh-core-manifest.sig", Buffer.from(`${pkg.sigBase64}\n`, "utf8"));
+	files.set(`/${pkg.coreName}`, core);
+	if (pkg.uiTarball) files.set(`/${pkg.uiName}`, pkg.uiTarball);
 }
 
 async function startStaticLoopback(
@@ -107,15 +109,13 @@ async function startStaticLoopback(
 	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-function makeHostCtx(workDir: string, agentDir = workDir): NshHostContext {
-	return {
-		backend: {},
-		agentDir,
-		defaultCwd: workDir,
-		workspaceRoots: new Set([workDir]),
-		emitEvent: () => undefined,
-	};
-}
+const makeHostCtx = (workDir: string, agentDir = workDir): NshHostContext => ({
+	backend: {},
+	agentDir,
+	defaultCwd: workDir,
+	workspaceRoots: new Set([workDir]),
+	emitEvent: () => undefined,
+});
 
 it("verifies rolling manifest + uiBundle and rejects tampered bundleSha256, rollback seq, and incompatible shell", () => {
 	const { privatePem, publicPem } = makeTestKeyPair();
@@ -126,39 +126,28 @@ it("verifies rolling manifest + uiBundle and rejects tampered bundleSha256, roll
 		seq: 1_765_800_001,
 		commitSha: "abcdef1234567",
 		coreTarball: coreTgz,
-		uiTarball: makeUiTarGz(uiNshc),
-		uiBundleSha256: sha256(uiNshc),
+		uiNshc,
 		privateKeyPem: privatePem,
 	});
-	const ok = verifyNshHotManifest(pkg.rawManifest, pkg.sigBase64, {
-		highWaterSeq: 1_765_800_000,
-		shellVersion: "0.40.4",
-		publicKeys: { v1: publicPem },
-		expectedTarballBytes: coreTgz,
-	});
+	const check = (raw: Buffer, sig: string, highWaterSeq: number, expectedTarballBytes?: Buffer) =>
+		verifyNshHotManifest(raw, sig, {
+			highWaterSeq,
+			shellVersion: "0.40.4",
+			publicKeys: { v1: publicPem },
+			...(expectedTarballBytes ? { expectedTarballBytes } : {}),
+		});
+	const ok = check(pkg.rawManifest, pkg.sigBase64, 1_765_800_000, coreTgz);
 	expect(ok.ok).toBe(true);
 	if (ok.ok) {
-		expect(ok.manifest.channel).toBe("rolling");
-		expect(ok.manifest.commitSha).toBe("abcdef1234567");
-		expect(ok.manifest.uiBundle?.bundleSha256).toBe(sha256(uiNshc));
+		expect(ok.manifest).toMatchObject({
+			channel: "rolling",
+			commitSha: "abcdef1234567",
+			uiBundle: { bundleSha256: sha256(uiNshc) },
+		});
 	}
-
 	const tampered = Buffer.from(pkg.rawManifest.toString("utf8").replace(sha256(uiNshc), "f".repeat(64)));
-	expect(
-		verifyNshHotManifest(tampered, pkg.sigBase64, {
-			highWaterSeq: 0,
-			shellVersion: "0.40.4",
-			publicKeys: { v1: publicPem },
-		}),
-	).toMatchObject({ ok: false, code: "invalid-signature" });
-	expect(
-		verifyNshHotManifest(pkg.rawManifest, pkg.sigBase64, {
-			highWaterSeq: 1_765_800_001,
-			shellVersion: "0.40.4",
-			publicKeys: { v1: publicPem },
-		}),
-	).toMatchObject({ ok: false, code: "rollback" });
-
+	expect(check(tampered, pkg.sigBase64, 0)).toMatchObject({ ok: false, code: "invalid-signature" });
+	expect(check(pkg.rawManifest, pkg.sigBase64, 1_765_800_001)).toMatchObject({ ok: false, code: "rollback" });
 	const highMin = signRollingManifest({
 		version: "0.41.0",
 		seq: 1_765_800_002,
@@ -166,26 +155,21 @@ it("verifies rolling manifest + uiBundle and rejects tampered bundleSha256, roll
 		coreTarball: coreTgz,
 		privateKeyPem: privatePem,
 	});
-	expect(
-		verifyNshHotManifest(highMin.rawManifest, highMin.sigBase64, {
-			highWaterSeq: 0,
-			shellVersion: "0.40.4",
-			publicKeys: { v1: publicPem },
-		}),
-	).toMatchObject({ ok: false, code: "shell-incompatible" });
+	expect(check(highMin.rawManifest, highMin.sigBase64, 0)).toMatchObject({
+		ok: false,
+		code: "shell-incompatible",
+	});
 });
 
 it("fetches rolling channel from releases/download/hot-latest with zero api.github.com calls", async () => {
 	const { privatePem } = makeTestKeyPair();
 	const coreTgz = makeSingleFileTarGz("nsh-host.mjs", "ok");
-	const uiNshc = "UI_BYTES";
 	const pkg = signRollingManifest({
 		version: "0.40.4",
 		seq: 1_765_800_100,
 		commitSha: "0123456789abcdef",
 		coreTarball: coreTgz,
-		uiTarball: makeUiTarGz(uiNshc),
-		uiBundleSha256: sha256(uiNshc),
+		uiNshc: "UI_BYTES",
 		privateKeyPem: privatePem,
 	});
 	const urls: string[] = [];
@@ -221,22 +205,16 @@ async function setupRollingUiFixture(onTestFinished: (fn: () => Promise<void>) =
 	}
 	const { privatePem, publicPem } = makeTestKeyPair();
 	const core1 = makeSingleFileTarGz("nsh-host.mjs", "export const seq = 1;\n");
-	const ui1 = makeUiTarGz("HOT_UI_SEQ_1", '{"v":2}');
 	const pkg1 = signRollingManifest({
 		version: "0.40.4",
 		seq: 1_765_800_010,
 		commitSha: "aaaa1111bbbb",
 		coreTarball: core1,
-		uiTarball: ui1,
-		uiBundleSha256: sha256("HOT_UI_SEQ_1"),
+		uiNshc: "HOT_UI_SEQ_1",
 		privateKeyPem: privatePem,
 	});
-	const files = new Map<string, Buffer>([
-		["/nsh-core-manifest.json", pkg1.rawManifest],
-		["/nsh-core-manifest.sig", Buffer.from(`${pkg1.sigBase64}\n`, "utf8")],
-		[`/${pkg1.coreName}`, core1],
-		[`/${pkg1.uiName}`, ui1],
-	]);
+	const files = new Map<string, Buffer>();
+	setPkgFiles(files, pkg1, core1);
 	const baseUrl = await startStaticLoopback(files, onTestFinished);
 	const handlers = createUpdateHandlers(makeHostCtx(workDir), {
 		env: {
@@ -251,26 +229,19 @@ async function setupRollingUiFixture(onTestFinished: (fn: () => Promise<void>) =
 	return { files, handlers, privatePem, slotsDir, uiDir };
 }
 
-it("applies same-version rolling update with UI swap, then restores UI on updates.rollback", async ({
+it("applies rolling updates with unique UI-only slotIds, isolates stable watermark, and restores UI on rollback", async ({
 	onTestFinished,
 }) => {
 	const { files, handlers, privatePem, slotsDir, uiDir } = await setupRollingUiFixture(onTestFinished, true);
-
-	const stableCheck = (await handlers["updates.check"]?.()) as UpdateCheckResult;
-	expect(stableCheck).toMatchObject({ channel: "stable", hotUpdateAvailable: false });
+	expect(await handlers["updates.check"]?.()).toMatchObject({ channel: "stable", hotUpdateAvailable: false });
 	await expect(handlers["updates.setChannel"]?.("nightly")).rejects.toMatchObject({
 		code: "INVALID_ARGUMENT",
 	});
-
-	const rollingStatus = (await handlers["updates.setChannel"]?.("rolling")) as UpdateStatusSnapshot;
-	expect(rollingStatus.channel).toBe("rolling");
+	expect(await handlers["updates.setChannel"]?.("rolling")).toMatchObject({ channel: "rolling" });
 	expect(readHotSlotsState(slotsDir).channel).toBe("rolling");
-
-	const rollingCheck = (await handlers["updates.check"]?.()) as UpdateCheckResult;
-	expect(rollingCheck).toMatchObject({
+	expect(await handlers["updates.check"]?.()).toMatchObject({
 		channel: "rolling",
 		hotUpdateAvailable: true,
-		updateAvailable: true,
 		hasUiBundle: true,
 		latestSeq: 1_765_800_010,
 		latestCommitSha: "aaaa1111bbbb",
@@ -278,27 +249,43 @@ it("applies same-version rolling update with UI swap, then restores UI on update
 
 	const applied1 = (await handlers["updates.applyHotUpdate"]?.()) as HotUpdateApplyResult;
 	expect(applied1).toMatchObject({ ok: true, uiApplied: true, restartRecommended: true });
+	expect(applied1.activeSlot).toContain("-seq1765800010-");
 	expect(await readFile(join(uiDir, "bundle.nshc"), "utf8")).toBe("HOT_UI_SEQ_1");
 
-	const core2 = makeSingleFileTarGz("nsh-host.mjs", "export const seq = 2;\n");
-	const ui2 = makeUiTarGz("HOT_UI_SEQ_2", '{"v":3}');
-	const pkg2 = signRollingManifest({
-		version: "0.40.4",
-		seq: 1_765_800_020,
-		commitSha: "cccc2222dddd",
-		coreTarball: core2,
-		uiTarball: ui2,
-		uiBundleSha256: sha256("HOT_UI_SEQ_2"),
-		privateKeyPem: privatePem,
-	});
-	files.set("/nsh-core-manifest.json", pkg2.rawManifest);
-	files.set("/nsh-core-manifest.sig", Buffer.from(`${pkg2.sigBase64}\n`, "utf8"));
-	files.set(`/${pkg2.coreName}`, core2);
-	files.set(`/${pkg2.uiName}`, ui2);
-
+	// UI-only rolling update (same core tarball SHA-256, newer seq) must get a distinct slotId.
+	const core2 = makeSingleFileTarGz("nsh-host.mjs", "export const seq = 1;\n");
+	setPkgFiles(
+		files,
+		signRollingManifest({
+			version: "0.40.4",
+			seq: 1_765_800_020,
+			commitSha: "cccc2222dddd",
+			coreTarball: core2,
+			uiNshc: "HOT_UI_SEQ_2",
+			privateKeyPem: privatePem,
+		}),
+		core2,
+	);
 	const applied2 = (await handlers["updates.applyHotUpdate"]?.()) as HotUpdateApplyResult;
 	expect(applied2.uiApplied).toBe(true);
+	expect(applied2.activeSlot).not.toBe(applied1.activeSlot);
 	expect(await readFile(join(uiDir, "bundle.nshc"), "utf8")).toBe("HOT_UI_SEQ_2");
+
+	// Switching back to stable must NOT be bricked by rolling epoch-second seq watermark.
+	const stableCore = makeSingleFileTarGz("nsh-host.mjs", "export const v = '0.40.5';\n");
+	setPkgFiles(
+		files,
+		signRollingManifest({
+			version: "0.40.5",
+			seq: 40_005,
+			channel: "stable",
+			coreTarball: stableCore,
+			privateKeyPem: privatePem,
+		}),
+		stableCore,
+	);
+	await handlers["updates.setChannel"]?.("stable");
+	expect(await handlers["updates.check"]?.()).toMatchObject({ verified: true, hotUpdateAvailable: true });
 
 	const rolled = (await handlers["updates.rollback"]?.()) as UpdateStatusSnapshot;
 	expect(rolled).toMatchObject({
@@ -307,6 +294,12 @@ it("applies same-version rolling update with UI swap, then restores UI on update
 		uiHotApplied: false,
 	});
 	expect(await readFile(join(uiDir, "bundle.nshc"), "utf8")).toBe("HOT_UI_SEQ_1");
+	expect(
+		restoreUiFromBackup(uiDir, uiDir, {
+			allowedBackupRoot: join(slotsDir, "ui-backup"),
+			expectedTargetDir: uiDir,
+		}),
+	).toMatchObject({ ok: false });
 });
 
 it("skips UI swap cleanly when DRONE_NSH_UI_DIR is absent without blocking backend hot slot", async ({
@@ -315,35 +308,33 @@ it("skips UI swap cleanly when DRONE_NSH_UI_DIR is absent without blocking backe
 	const { handlers } = await setupRollingUiFixture(onTestFinished, false);
 	await handlers["updates.setChannel"]?.("rolling");
 	const applied = (await handlers["updates.applyHotUpdate"]?.()) as HotUpdateApplyResult;
-	expect(applied.ok).toBe(true);
-	expect(applied.uiApplied).toBe(false);
+	expect(applied).toMatchObject({ ok: true, uiApplied: false });
 	expect(applied.uiSkippedReason).toContain("DRONE_NSH_UI_DIR");
 });
 
-it("returns unsupported in dev mode and rejects invalid restart paths", () => {
-	const res = requestAppRestart({ env: {}, platform: "darwin", parentPid: 12345 });
-	expect(res).toMatchObject({
+it("rejects dev mode and invalid or UNC restart paths", () => {
+	expect(requestAppRestart({ env: {}, platform: "darwin", parentPid: 12345 })).toMatchObject({
 		ok: false,
 		method: "unsupported",
 		message: "当前为开发模式或未检测到打包路径，请手动重启应用",
 	});
 	expect(resolveMacosAppBundlePath("/tmp/not-an-app/bin")).toBeNull();
 	expect(resolveWindowsExePath("C:\\Program Files\\Drone\\evil.exe")).toBeNull();
+	expect(resolveWindowsExePath("\\\\attacker.invalid\\share\\Drone.exe")).toBeNull();
 });
 
-it("launches macOS open and Windows PowerShell relaunchers via env vars without shell injection", async ({
-	onTestFinished,
-}) => {
+it("spawns macOS open and Windows PowerShell relaunchers via clean env vars", async ({ onTestFinished }) => {
 	const workDir = await mkdtemp(join(tmpdir(), "drone-restart-test-"));
 	onTestFinished(() => rm(workDir, { recursive: true, force: true }));
 	const macExec = join(workDir, "Drone.app", "Contents", "MacOS", "Drone");
 	await mkdir(join(workDir, "Drone.app", "Contents", "MacOS"), { recursive: true });
 	await writeFile(macExec, "", "utf8");
-
-	const spawnMock = vi.fn(() => ({ unref: vi.fn() }));
+	const spawnMock = vi.fn((_c: string, _a: readonly string[], _o: { env?: NodeJS.ProcessEnv }) => ({
+		unref: vi.fn(),
+	}));
 	const signalMock = vi.fn();
 	const macRes: AppRestartResult = requestAppRestart({
-		env: { DRONE_APP_EXEC_PATH: macExec },
+		env: { DRONE_APP_EXEC_PATH: macExec, DRONE_ACTIVE_HOT_SLOT: "stale-slot" },
 		platform: "darwin",
 		parentPid: 4242,
 		spawnImpl: spawnMock,
@@ -362,20 +353,22 @@ it("launches macOS open and Windows PowerShell relaunchers via env vars without 
 			}),
 		}),
 	);
+	expect(spawnMock.mock.calls[0]?.[2]?.env?.DRONE_ACTIVE_HOT_SLOT).toBeUndefined();
 	expect(signalMock).toHaveBeenCalledWith(4242);
 
 	const winExe = join(workDir, "Drone.exe");
 	await writeFile(winExe, "MZ", "utf8");
 	spawnMock.mockClear();
 	signalMock.mockClear();
-	const winRes = requestAppRestart({
-		env: { DRONE_APP_EXEC_PATH: winExe },
-		platform: "win32",
-		parentPid: 5353,
-		spawnImpl: spawnMock,
-		scheduleSignal: signalMock,
-	});
-	expect(winRes).toMatchObject({ ok: true, method: "windows-relaunch" });
+	expect(
+		requestAppRestart({
+			env: { DRONE_APP_EXEC_PATH: winExe },
+			platform: "win32",
+			parentPid: 5353,
+			spawnImpl: spawnMock,
+			scheduleSignal: signalMock,
+		}),
+	).toMatchObject({ ok: true, method: "windows-relaunch" });
 	expect(spawnMock).toHaveBeenCalledWith(
 		"powershell.exe",
 		[

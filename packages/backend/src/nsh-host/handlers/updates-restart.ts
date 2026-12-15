@@ -31,38 +31,61 @@ export interface RestartAppOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly platform?: NodeJS.Platform;
 	readonly parentPid?: number;
-	readonly spawnImpl?: (cmd: string, args: readonly string[], opts: SpawnOptions) => { unref(): void };
+	readonly spawnImpl?: (
+		cmd: string,
+		args: readonly string[],
+		opts: SpawnOptions,
+	) => { unref(): void; on?: (event: string, listener: (...args: unknown[]) => void) => unknown };
 	readonly scheduleSignal?: (parentPid: number) => void;
 }
 
 function isSafeAbsolutePath(raw: string | undefined): raw is string {
 	const trimmed = raw?.trim() ?? "";
 	if (!trimmed || trimmed.includes("\0") || trimmed.includes("\r") || trimmed.includes("\n")) return false;
+	if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
 	return isAbsolute(trimmed) || /^[A-Za-z]:[\\/]/.test(trimmed);
+}
+
+function buildCleanRelaunchEnv(env: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv {
+	const clean: NodeJS.ProcessEnv = {};
+	for (const [key, val] of Object.entries(env)) {
+		if (key.toUpperCase().startsWith("DRONE_")) continue;
+		clean[key] = val;
+	}
+	return { ...clean, ...extra };
 }
 
 export function resolveMacosAppBundlePath(rawExecPath: string): string | null {
 	if (!isSafeAbsolutePath(rawExecPath)) return null;
-	let current = resolve(rawExecPath.trim());
-	for (let depth = 0; depth < 12; depth += 1) {
-		if (basename(current).endsWith(".app")) {
-			try {
-				const st = lstatSync(current);
-				return !st.isSymbolicLink() && st.isDirectory() ? current : null;
-			} catch {
-				return null;
-			}
-		}
-		const parent = dirname(current);
-		if (parent === current) break;
-		current = parent;
+	const resolvedExec = resolve(rawExecPath.trim());
+	try {
+		const execStat = lstatSync(resolvedExec);
+		if (execStat.isSymbolicLink() || !execStat.isFile()) return null;
+	} catch {
+		return null;
 	}
-	return null;
+	const macOsDir = dirname(resolvedExec);
+	const contentsDir = dirname(macOsDir);
+	const appDir = dirname(contentsDir);
+	if (
+		basename(macOsDir) !== "MacOS" ||
+		basename(contentsDir) !== "Contents" ||
+		!basename(appDir).endsWith(".app")
+	) {
+		return null;
+	}
+	try {
+		const st = lstatSync(appDir);
+		return !st.isSymbolicLink() && st.isDirectory() ? appDir : null;
+	} catch {
+		return null;
+	}
 }
 
 export function resolveWindowsExePath(rawExecPath: string): string | null {
 	if (!isSafeAbsolutePath(rawExecPath)) return null;
 	const trimmed = rawExecPath.trim();
+	if (trimmed.split(/[\\/]/).some((seg) => seg === "..")) return null;
 	if (!WINDOWS_EXE_RE.test(trimmed)) return null;
 	try {
 		const st = lstatSync(trimmed);
@@ -116,8 +139,12 @@ export function requestAppRestart(opts: RestartAppOptions = {}): AppRestartResul
 		const child = spawnFn("/bin/sh", ["-c", MACOS_RELAUNCH_SCRIPT], {
 			detached: true,
 			stdio: "ignore",
-			env: { ...env, DRONE_RELAUNCH_APP: appPath, DRONE_RELAUNCH_PPID: String(parentPid) },
+			env: buildCleanRelaunchEnv(env, {
+				DRONE_RELAUNCH_APP: appPath,
+				DRONE_RELAUNCH_PPID: String(parentPid),
+			}),
 		});
+		child.on?.("error", () => undefined);
 		child.unref();
 		scheduleSignal(parentPid);
 		return { ok: true, method: "macos-open", message: RELAUNCH_MESSAGE };
@@ -135,9 +162,13 @@ export function requestAppRestart(opts: RestartAppOptions = {}): AppRestartResul
 				windowsHide: true,
 				detached: true,
 				stdio: "ignore",
-				env: { ...env, DRONE_RELAUNCH_EXE: exePath, DRONE_RELAUNCH_PPID: String(parentPid) },
+				env: buildCleanRelaunchEnv(env, {
+					DRONE_RELAUNCH_EXE: exePath,
+					DRONE_RELAUNCH_PPID: String(parentPid),
+				}),
 			},
 		);
+		child.on?.("error", () => undefined);
 		child.unref();
 		scheduleSignal(parentPid);
 		return { ok: true, method: "windows-relaunch", message: RELAUNCH_MESSAGE };
