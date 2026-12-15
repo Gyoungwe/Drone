@@ -177,12 +177,25 @@ it("extracts only whitelisted executable basenames and strips secrets, paths, wr
 		["C:\\Users\\alice\\venv\\Scripts\\python.exe --token=sk-123 /Users/alice/run.py", ["python.exe"]],
 		['"C:\\Program Files\\Python312\\python.exe" --token=sk-123', ["python.exe"]],
 		['for f in *.bam; do samtools index "$f"; done', ["samtools"]],
+		['curl -H "X-Token: $(echo "foo; sk_live_secret123 bar")" https://api.example.com', ["curl"]],
+		["# don't leak\necho 'a; sk_live_secret123 '", ["echo"]],
+		['echo "hello\nworld" && cat <<EOF\nghp_SecretToken123456\nEOF', ["echo", "cat"]],
+		["sudo --user alice python3 run.py", ["python3"]],
+		["sudo --user=alice python3 run.py", ["python3"]],
+		["exec -a secret_name python3", ["python3"]],
+		["sudo --unknown-flag secret_val python3 run.py", []],
 	];
 	for (const [cmd, expected] of adversarialCases) {
 		const got = extractSafeCommandNames(cmd);
 		expect(got).toEqual(expected);
 		for (const name of got) expect(name).toMatch(/^[A-Za-z0-9._+-]{1,48}$/);
 	}
+
+	const stressInput = `cat ${"<<A ".repeat(5000)}\n${"A\n".repeat(5000)}echo ok`;
+	const started = performance.now();
+	const stressResult = extractSafeCommandNames(stressInput);
+	expect(performance.now() - started).toBeLessThan(50);
+	expect(stressResult).toEqual(["cat", "echo"]);
 });
 
 it("aggregates Bento metrics in a single cached scan across range and date filters without re-reading disk", async ({

@@ -1,3 +1,4 @@
+const MAX_COMMAND_SCAN_CHARS = 65_536;
 const SAFE_CMD_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}$/;
 const HAS_LETTER_RE = /[A-Za-z]/;
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -5,181 +6,199 @@ const UNSAFE_CMD_TOKEN_RE = /[:$`(){}'"<>=;|&]|\s/;
 const QUOTED_WIN_EXEC_RE = /\.(?:exe|cmd|bat)$/i;
 const HEREDOC_DELIM_RE = /^[A-Za-z0-9_.-]+/;
 
-const WRAPPERS = new Set([
-	"env",
-	"nohup",
-	"time",
-	"nice",
-	"stdbuf",
-	"command",
-	"exec",
-	"sudo",
-	"setsid",
-	"ionice",
-	"timeout",
-	"caffeinate",
-	"chrt",
-	"taskset",
-]);
+const words = (s: string): ReadonlySet<string> => new Set(s.split(" "));
 
-const PREFIX_KEYWORDS = new Set(["if", "elif", "while", "until", "then", "do", "else", "!"]);
-const IGNORED_KEYWORDS = new Set(["for", "case", "select", "function", "in", "fi", "done", "esac"]);
+const WRAPPERS = words(
+	"env nohup time nice stdbuf command exec sudo setsid ionice timeout caffeinate chrt taskset",
+);
+const PREFIX_KEYWORDS = words("if elif while until then do else !");
+const IGNORED_KEYWORDS = words("for case select function in fi done esac");
 
 const WRAPPER_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
-	env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
-	nice: new Set(["-n", "--adjustment"]),
-	sudo: new Set(["-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U"]),
-	stdbuf: new Set(["-i", "-o", "-e"]),
-	timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
-	ionice: new Set(["-c", "-n", "-p"]),
-	chrt: new Set(["-p"]),
-	taskset: new Set(["-c", "-p"]),
+	env: words(
+		"-u --unset -C --chdir -S --split-string -a --argv0 --default-signal --ignore-signal --block-signal",
+	),
+	exec: words("-a"),
+	nice: words("-n --adjustment"),
+	sudo: words(
+		"-u --user -g --group -C --close-from -D --chdir -h --host -p --prompt -r --role -R --chroot -t --type -T --command-timeout -U --other-user",
+	),
+	stdbuf: words("-i --input -o --output -e --error"),
+	time: words("-f --format -o --output"),
+	timeout: words("-k --kill-after -s --signal"),
+	ionice: words("-c --class -n --classdata -p --pid"),
+	chrt: words("-p --pid"),
+	taskset: words("-c --cpu-list -p --pid"),
+};
+
+const WRAPPER_BOOL_LONG_FLAGS: Record<string, ReadonlySet<string>> = {
+	env: words("--ignore-environment --null --debug"),
+	sudo: words(
+		"--askpass --background --bell --preserve-env --set-home --login --non-interactive --stdin --shell --reset-timestamp --remove-timestamp --validate",
+	),
+	timeout: words("--preserve-status --foreground --verbose"),
+	time: words("--append --portability --quiet --verbose"),
+	ionice: words("--ignore"),
+	setsid: words("--ctty --fork --wait"),
 };
 
 const SHELL_TOOL_NAMES = new Set(["bash", "shell", "run_command", "exec", "terminal"]);
 
-function parseHeredocAt(
-	line: string,
-	start: number,
-): { delim: string; stripTabs: boolean; next: number } | null {
-	let i = start + 2;
-	if (line[i] === "<") return null;
-	const stripTabs = line[i] === "-";
-	if (stripTabs) i += 1;
-	while (i < line.length && (line[i] === " " || line[i] === "\t")) i += 1;
-	const ch = line[i];
-	if (!ch) return null;
-	if (ch === "'" || ch === '"') {
-		const end = line.indexOf(ch, i + 1);
-		if (end <= i + 1) return null;
-		return { delim: line.slice(i + 1, end), stripTabs, next: end + 1 };
-	}
-	if (ch === "\\") i += 1;
-	const m = HEREDOC_DELIM_RE.exec(line.slice(i));
-	return m ? { delim: m[0], stripTabs, next: i + m[0].length } : null;
-}
+type Frame = "single" | "double" | "backtick" | "cmdsub" | "paren";
 
-function collectLineHeredocs(line: string): Array<{ delim: string; stripTabs: boolean }> {
-	const found: Array<{ delim: string; stripTabs: boolean }> = [];
-	let quote: "'" | '"' | null = null;
-	for (let i = 0; i < line.length; i += 1) {
-		const ch = line[i] ?? "";
-		if (quote === "'") {
-			if (ch === "'") quote = null;
-			continue;
-		}
-		if (quote === '"') {
-			if (ch === "\\" && i + 1 < line.length) i += 1;
-			else if (ch === '"') quote = null;
-			continue;
-		}
-		if (ch === "\\" && i + 1 < line.length) {
-			i += 1;
-			continue;
-		}
-		if (ch === "'" || ch === '"') {
-			quote = ch;
-			continue;
-		}
-		if (ch === "#") break;
-		if (ch === "<" && line[i + 1] === "<" && (i === 0 || line[i - 1] !== "<")) {
-			const parsed = parseHeredocAt(line, i);
-			if (parsed) {
-				found.push({ delim: parsed.delim, stripTabs: parsed.stripTabs });
-				i = parsed.next - 1;
-			}
-		}
-	}
-	return found;
-}
-
-function stripHeredocs(raw: string): string {
-	const lines = raw.split(/\r?\n/);
-	const kept: string[] = [];
-	const pending: Array<{ delim: string; stripTabs: boolean }> = [];
-	for (const line of lines) {
-		if (pending.length > 0) {
-			const head = pending[0];
-			const candidate = head?.stripTabs ? line.replace(/^\t+/, "") : line;
-			if (head && candidate === head.delim) pending.shift();
-			continue;
-		}
-		kept.push(line);
-		for (const hd of collectLineHeredocs(line)) pending.push(hd);
-	}
-	return kept.join("\n");
-}
-
-interface ShellScanState {
-	quote: "'" | '"' | null;
-	inBacktick: boolean;
-	parenDepth: number;
-	cur: string;
-}
-
-function advanceQuotedOrSubst(
-	st: ShellScanState,
-	input: string,
-	i: number,
-	mode: "segments" | "tokens",
-): number {
+function advanceFrame(frames: Frame[], input: string, i: number): number {
+	const top = frames.at(-1);
 	const ch = input[i] ?? "";
 	const next = input[i + 1] ?? "";
-	if (st.quote === "'") {
-		if (ch === "'") st.quote = null;
-		st.cur += ch;
+	if (top === "single") {
+		if (ch === "'") frames.pop();
 		return i;
 	}
-	if (st.quote === '"' || st.inBacktick) {
-		if (ch === "\\" && i + 1 < input.length) {
-			st.cur += ch + next;
+	if (top === "double") {
+		if (ch === "\\" && i + 1 < input.length) return i + 1;
+		if (ch === '"') frames.pop();
+		else if (ch === "$" && next === "(") {
+			frames.push("cmdsub");
 			return i + 1;
+		} else if (ch === "`") {
+			frames.push("backtick");
 		}
-		if (st.quote === '"' && ch === '"') st.quote = null;
-		else if (st.inBacktick && ch === "`") st.inBacktick = false;
-		st.cur += ch;
 		return i;
 	}
-	const keepEsc =
-		mode === "segments" ? i + 1 < input.length : i + 1 < input.length && /[\s'"\\$`]/.test(next);
-	if (ch === "\\" && keepEsc) {
-		st.cur += ch + next;
-		return i + 1;
+	if (top === "backtick") {
+		if (ch === "\\" && i + 1 < input.length) return i + 1;
+		if (ch === "`") frames.pop();
+		return i;
 	}
-	if (ch === "'" || ch === '"') {
-		st.quote = ch;
-		st.cur += ch;
+	if (ch === "\\" && i + 1 < input.length) return i + 1;
+	if (ch === "'") {
+		frames.push("single");
+		return i;
+	}
+	if (ch === '"') {
+		frames.push("double");
 		return i;
 	}
 	if (ch === "`") {
-		st.inBacktick = true;
-		st.cur += ch;
+		frames.push("backtick");
 		return i;
 	}
 	if (ch === "$" && next === "(") {
-		st.parenDepth += 1;
-		st.cur += "$(";
+		frames.push("cmdsub");
 		return i + 1;
 	}
-	if (st.parenDepth > 0) {
-		if (ch === "(") st.parenDepth += 1;
-		else if (ch === ")") st.parenDepth -= 1;
-		st.cur += ch;
+	if (top === "cmdsub" || top === "paren") {
+		if (ch === "(") frames.push("paren");
+		else if (ch === ")") frames.pop();
 		return i;
 	}
 	return -1;
 }
 
+function parseHeredocAt(
+	input: string,
+	start: number,
+): { delim: string; stripTabs: boolean; next: number } | null {
+	let i = start + 2;
+	if (input[i] === "<") return null;
+	const stripTabs = input[i] === "-";
+	if (stripTabs) i += 1;
+	while (i < input.length && (input[i] === " " || input[i] === "\t")) i += 1;
+	const ch = input[i];
+	if (!ch || ch === "\n" || ch === "\r") return null;
+	if (ch === "'" || ch === '"') {
+		const nl = input.indexOf("\n", i + 1);
+		const end = input.indexOf(ch, i + 1);
+		if (end <= i + 1 || (nl >= 0 && end > nl)) return null;
+		return { delim: input.slice(i + 1, end), stripTabs, next: end + 1 };
+	}
+	if (ch === "\\") i += 1;
+	const nl = input.indexOf("\n", i);
+	const lineRest = nl >= 0 ? input.slice(i, nl) : input.slice(i);
+	const m = HEREDOC_DELIM_RE.exec(lineRest);
+	return m ? { delim: m[0], stripTabs, next: i + m[0].length } : null;
+}
+
+const isCommentBoundary = (prev: string): boolean =>
+	!prev ||
+	prev === " " ||
+	prev === "\t" ||
+	prev === "\n" ||
+	prev === "\r" ||
+	prev === ";" ||
+	prev === "|" ||
+	prev === "&";
+
+function stripHeredocsAndComments(raw: string): string {
+	const input = raw.length > MAX_COMMAND_SCAN_CHARS ? raw.slice(0, MAX_COMMAND_SCAN_CHARS) : raw;
+	const frames: Frame[] = [];
+	const pending: Array<{ delim: string; stripTabs: boolean }> = [];
+	let pendingHead = 0;
+	let inHeredocBody = false;
+	let out = "";
+	let prev = "";
+
+	for (let i = 0; i < input.length; i += 1) {
+		if (inHeredocBody) {
+			const nl = input.indexOf("\n", i);
+			const end = nl >= 0 ? nl : input.length;
+			const rawLine = end > i && input[end - 1] === "\r" ? input.slice(i, end - 1) : input.slice(i, end);
+			const head = pending[pendingHead];
+			const candidate = head?.stripTabs ? rawLine.replace(/^\t+/, "") : rawLine;
+			if (head && candidate === head.delim) {
+				pendingHead += 1;
+				if (pendingHead >= pending.length) inHeredocBody = false;
+			}
+			i = end;
+			prev = "\n";
+			continue;
+		}
+		const consumed = advanceFrame(frames, input, i);
+		if (consumed >= 0) {
+			out += input.slice(i, consumed + 1);
+			prev = input[consumed] ?? "";
+			i = consumed;
+			continue;
+		}
+		const ch = input[i] ?? "";
+		if (ch === "#" && isCommentBoundary(prev)) {
+			const nl = input.indexOf("\n", i + 1);
+			if (nl < 0) break;
+			out += "\n";
+			prev = "\n";
+			if (pendingHead < pending.length) inHeredocBody = true;
+			i = nl;
+			continue;
+		}
+		if (ch === "<" && input[i + 1] === "<" && prev !== "<") {
+			const hd = parseHeredocAt(input, i);
+			if (hd) {
+				pending.push({ delim: hd.delim, stripTabs: hd.stripTabs });
+				out += " ";
+				prev = " ";
+				i = hd.next - 1;
+				continue;
+			}
+		}
+		out += ch;
+		prev = ch;
+		if (ch === "\n" && pendingHead < pending.length) inHeredocBody = true;
+	}
+	return out;
+}
+
 function scanShell(input: string, mode: "segments" | "tokens"): string[] {
 	const out: string[] = [];
-	const st: ShellScanState = { quote: null, inBacktick: false, parenDepth: 0, cur: "" };
+	const frames: Frame[] = [];
+	let cur = "";
 	const flush = () => {
-		if (mode === "segments" ? st.cur.trim() : st.cur) out.push(st.cur);
-		st.cur = "";
+		if (mode === "segments" ? cur.trim() : cur) out.push(cur);
+		cur = "";
 	};
 	for (let i = 0; i < input.length; i += 1) {
-		const consumed = advanceQuotedOrSubst(st, input, i, mode);
+		const consumed = advanceFrame(frames, input, i);
 		if (consumed >= 0) {
+			cur += input.slice(i, consumed + 1);
 			i = consumed;
 			continue;
 		}
@@ -200,14 +219,11 @@ function scanShell(input: string, mode: "segments" | "tokens"): string[] {
 			flush();
 			continue;
 		}
-		st.cur += ch;
+		cur += ch;
 	}
 	flush();
 	return out;
 }
-
-const splitShellSegments = (raw: string): string[] => scanShell(raw, "segments");
-const tokenizeSegment = (segment: string): string[] => scanShell(segment, "tokens");
 
 function stripPathPrefix(token: string): string {
 	const idx = Math.max(token.lastIndexOf("/"), token.lastIndexOf("\\"));
@@ -241,48 +257,59 @@ function extractCommandToken(tok: string): string | undefined {
 	return isSafeCommandName(base) ? base : undefined;
 }
 
+function skipWrapperArgs(wrapper: string, tokens: readonly string[], startIdx: number): number | null {
+	const valFlags = WRAPPER_VALUE_FLAGS[wrapper];
+	const boolLongs = WRAPPER_BOOL_LONG_FLAGS[wrapper];
+	let i = startIdx;
+	while (i < tokens.length) {
+		const opt = tokens[i] ?? "";
+		if (opt === "--") return i + 1;
+		if (opt.startsWith("--")) {
+			if (opt.includes("=")) {
+				i += 1;
+				continue;
+			}
+			if (valFlags?.has(opt)) {
+				i += 2;
+				continue;
+			}
+			if (boolLongs?.has(opt)) {
+				i += 1;
+				continue;
+			}
+			return null; // Fail-closed on unknown long wrapper flag.
+		}
+		if (opt.startsWith("-") && opt.length > 1) {
+			i += valFlags?.has(opt) ? 2 : 1;
+			continue;
+		}
+		if (wrapper === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(opt)) {
+			i += 1;
+			continue;
+		}
+		break;
+	}
+	return i;
+}
+
 function extractLeadingCommand(segment: string): string | undefined {
 	const trimmed = segment.trim();
 	if (!trimmed || trimmed.startsWith("#")) return undefined;
-	const tokens = tokenizeSegment(trimmed);
+	const tokens = scanShell(trimmed, "tokens");
 	let i = 0;
 	while (i < tokens.length) {
 		const tok = tokens[i] ?? "";
-		if (!tok) {
+		if (!tok || PREFIX_KEYWORDS.has(tok) || ENV_ASSIGN_RE.test(tok)) {
 			i += 1;
 			continue;
 		}
-		if (tok.startsWith("(") || tok.startsWith("{")) return undefined;
-		if (PREFIX_KEYWORDS.has(tok)) {
-			i += 1;
-			continue;
-		}
-		if (IGNORED_KEYWORDS.has(tok)) return undefined;
-		if (ENV_ASSIGN_RE.test(tok)) {
-			i += 1;
-			continue;
-		}
+		if (tok.startsWith("(") || tok.startsWith("{") || IGNORED_KEYWORDS.has(tok)) return undefined;
 		const candidate = extractCommandToken(tok);
 		if (!candidate) return undefined;
 		if (WRAPPERS.has(candidate)) {
-			const valFlags = WRAPPER_VALUE_FLAGS[candidate];
-			i += 1;
-			while (i < tokens.length) {
-				const opt = tokens[i] ?? "";
-				if (opt === "--") {
-					i += 1;
-					break;
-				}
-				if (opt.startsWith("-")) {
-					i += valFlags?.has(opt) ? 2 : 1;
-					continue;
-				}
-				if (candidate === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(opt)) {
-					i += 1;
-					continue;
-				}
-				break;
-			}
+			const nextIdx = skipWrapperArgs(candidate, tokens, i + 1);
+			if (nextIdx === null) return undefined;
+			i = nextIdx;
 			continue;
 		}
 		return candidate;
@@ -292,12 +319,13 @@ function extractLeadingCommand(segment: string): string | undefined {
 
 /**
  * Extracts only safe executable basenames from a shell command string.
- * All arguments, paths, URLs, credentials, env values, heredoc bodies, and quoted literals are discarded.
+ * All arguments, paths, URLs, credentials, env values, heredoc bodies, comments, and quoted literals are discarded.
  */
 export function extractSafeCommandNames(raw: unknown): string[] {
 	if (typeof raw !== "string" || !raw.trim()) return [];
+	const cleaned = stripHeredocsAndComments(raw);
 	const out: string[] = [];
-	for (const seg of splitShellSegments(stripHeredocs(raw))) {
+	for (const seg of scanShell(cleaned, "segments")) {
 		const name = extractLeadingCommand(seg);
 		if (name) out.push(name);
 	}
