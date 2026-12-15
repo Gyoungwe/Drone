@@ -8,7 +8,6 @@ import type {
 import { agentWorkRoot } from "@gyoungwe/drone-contracts";
 import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
-import { makeCapabilityAcquireExtension } from "../extensions/capability-acquire";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
@@ -158,21 +157,26 @@ export class SessionConstructionService {
 		const harness = this.host.harness;
 		const bundledHarness =
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
-		const acquire = makeCapabilityAcquireExtension({
-			agentDir: getAgentDir(),
-			defaultCwd: cwd,
-			projectTrusted,
-			reloadMcpSessions: this.host.reloadMcpSessions,
-		});
 		const extensionFactories = [
 			createDroneToolSearchExtension(),
 			...(readOnly
 				? []
 				: [
 						...mainSessionCoreExtensions(),
-						acquire,
 						builtinMcp,
-						makeHarnessExtension({ ...harness.deps(), excludedSkillNames }, "main"),
+						makeHarnessExtension(
+							{
+								...harness.deps(),
+								excludedSkillNames,
+								capabilityAcquire: {
+									agentDir: getAgentDir(),
+									defaultCwd: cwd,
+									projectTrusted,
+									reloadMcpSessions: this.host.reloadMcpSessions,
+								},
+							},
+							"main",
+						),
 					]),
 		];
 		return { gate, askGate, confirm, modeRef, extensionFactories, loadHarness: !readOnly && !bundledHarness };

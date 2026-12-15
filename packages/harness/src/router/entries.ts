@@ -22,8 +22,8 @@ export interface CapabilityEntry {
 	pinned?: boolean;
 	/** MCP server exposure mode (`deferred`, `codemode`, or `direct`). */
 	exposure?: "deferred" | "codemode" | "direct";
-	/** MCP runtime readiness: static mcp.json is `configured`, runtime-registered tools are `registered`. */
-	readiness?: "configured" | "registered";
+	/** MCP runtime readiness: static mcp.json is `configured`, Pi pending namespace is `pending`, runtime tools are `registered`. */
+	readiness?: "configured" | "pending" | "registered";
 	/** Tool names behind an MCP server or connector entry, and the tool itself for tool entries. */
 	tools: string[];
 	fingerprint: string;
@@ -51,7 +51,7 @@ export function canonicalMcpServerName(name: string): string {
 	return name.trim().toLowerCase().replaceAll(/[-_]+/gu, "_");
 }
 
-function entry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): CapabilityEntry {
+export function createCapabilityEntry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): CapabilityEntry {
 	const fingerprint = fingerprintOf([
 		fields.kind,
 		fields.name,
@@ -92,7 +92,7 @@ function readFrontmatterFlags(filePath: string): { declaredDomain?: string; pinn
 
 export function skillEntries(skills: readonly Skill[]): CapabilityEntry[] {
 	return skills.map((skill) =>
-		entry({
+		createCapabilityEntry({
 			kind: "skill",
 			name: skill.name,
 			description: skill.description,
@@ -105,11 +105,11 @@ export function skillEntries(skills: readonly Skill[]): CapabilityEntry[] {
 	);
 }
 
+const exposureOf = (v: ToolInfo["exposure"]): CapabilityEntry["exposure"] =>
+	v === "deferred" || v === "codemode" || v === "direct" ? v : undefined;
+
 function mcpServerEntries(tools: readonly ToolInfo[]): CapabilityEntry[] {
-	const servers = new Map<
-		string,
-		{ name: string; description: string; tools: string[]; origin: string; scope: EntryScope }
-	>();
+	const servers = new Map<string, Omit<CapabilityEntry, "key" | "fingerprint" | "kind" | "readiness">>();
 	for (const tool of tools) {
 		if (tool.exposure === "hidden") continue;
 		const server = tool.name.match(MCP_TOOL)?.[1];
@@ -118,16 +118,18 @@ function mcpServerEntries(tools: readonly ToolInfo[]): CapabilityEntry[] {
 		const current = servers.get(canon) ?? {
 			name: server,
 			description: tool.namespace?.description ?? "",
-			tools: [],
+			tools: [] as string[],
 			origin: tool.sourceInfo.source,
 			scope: tool.sourceInfo.scope,
+			exposure: exposureOf(tool.exposure),
 		};
 		if (!current.description && tool.namespace?.description) current.description = tool.namespace.description;
+		current.exposure ??= exposureOf(tool.exposure);
 		if (!current.tools.includes(tool.name)) current.tools.push(tool.name);
 		servers.set(canon, current);
 	}
 	return [...servers.values()].map((server) =>
-		entry({
+		createCapabilityEntry({
 			kind: "mcp",
 			...server,
 			readiness: "registered",
@@ -138,31 +140,33 @@ function mcpServerEntries(tools: readonly ToolInfo[]): CapabilityEntry[] {
 
 /** Extension and package tools, plus one entry per MCP server. Pi's core tools and SDK host tools stay out. */
 export function toolEntries(tools: readonly ToolInfo[], ownTools: ReadonlySet<string>): CapabilityEntry[] {
-	const plain = tools.filter(
-		(tool) =>
-			!MCP_TOOL.test(tool.name) &&
-			!ownTools.has(tool.name) &&
-			tool.exposure !== "hidden" &&
-			tool.sourceInfo.source !== BUILTIN_SOURCE &&
-			tool.sourceInfo.source !== "sdk",
-	);
-	const toolList = plain.map((tool) =>
-		entry({
-			kind: "tool",
-			name: tool.name,
-			description: tool.description,
-			origin: tool.sourceInfo.source,
-			scope: tool.sourceInfo.scope,
-			declaredDomain: tool.namespace?.name.match(DOMAIN_NAMESPACE)?.[1],
-			tools: [tool.name],
-		}),
-	);
+	const toolList = tools
+		.filter(
+			(tool) =>
+				!MCP_TOOL.test(tool.name) &&
+				!ownTools.has(tool.name) &&
+				tool.exposure !== "hidden" &&
+				tool.sourceInfo.source !== BUILTIN_SOURCE &&
+				tool.sourceInfo.source !== "sdk",
+		)
+		.map((tool) =>
+			createCapabilityEntry({
+				kind: "tool",
+				name: tool.name,
+				description: tool.description,
+				origin: tool.sourceInfo.source,
+				scope: tool.sourceInfo.scope,
+				declaredDomain: tool.namespace?.name.match(DOMAIN_NAMESPACE)?.[1],
+				exposure: exposureOf(tool.exposure),
+				tools: [tool.name],
+			}),
+		);
 	return [...toolList, ...mcpServerEntries(tools)];
 }
 
 export function connectorEntries(contributed: readonly ContributedEntry[]): CapabilityEntry[] {
 	return contributed.map((item) =>
-		entry({
+		createCapabilityEntry({
 			kind: "connector",
 			name: item.name,
 			description: item.description,

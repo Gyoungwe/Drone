@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, PendingNamespace, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { readConfiguredMcpServers } from "./tool-search-namespace";
@@ -21,6 +21,7 @@ function setupHarness(
 	}>,
 	initialActive: string[],
 	options?: DroneToolSearchOptions,
+	pendingNamespaces?: PendingNamespace[],
 ) {
 	let active = [...initialActive];
 	let registered: ToolDefinition | undefined;
@@ -29,6 +30,7 @@ function setupHarness(
 		setActiveTools: (next: string[]) => {
 			active = [...next];
 		},
+		...(pendingNamespaces ? { getPendingNamespaces: () => pendingNamespaces } : {}),
 		getAllTools: () =>
 			tools.map((t) => ({
 				name: t.name,
@@ -197,6 +199,28 @@ describe("createDroneToolSearchExtension edge guards", () => {
 		expect((badRes.details as { loaded: string[] }).loaded).toEqual([]);
 		expect(getActive()).not.toContain("mcp__bad_schema");
 	});
+
+	it("does not report active tools solely from description overlap", async () => {
+		const { tool } = setupHarness(
+			[
+				{
+					name: "subagent",
+					description: "Dispatch child specialist bots for genomics analysis",
+					exposure: "direct",
+				},
+				{ name: "bio_analysis_tool_1", description: "Genomics analysis helper", exposure: "deferred" },
+			],
+			["tool_search", "subagent"],
+		);
+		const res = await tool.execute(
+			"call-8",
+			{ query: "genomics analysis" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		expect((res.details as { alreadyAvailable?: string[] }).alreadyAvailable).toBeUndefined();
+	});
 });
 
 describe("createDroneToolSearchExtension MCP namespace scoping", () => {
@@ -252,6 +276,46 @@ describe("createDroneToolSearchExtension MCP namespace scoping", () => {
 		});
 		expect(chemblText).toContain("chembl-mcp");
 		expect(chemblText).toContain("no registered tools");
+		expect(getActive()).not.toContain("mcp__galaxy__run_workflow");
+	});
+});
+
+describe("createDroneToolSearchExtension pending & configured MCP discovery", () => {
+	it("recognizes Pi 1.10.0 pending MCP namespaces even when absent from mcp.json", async () => {
+		const { tool, getActive } = setupHarness(
+			[
+				{
+					name: "mcp__galaxy__run_workflow",
+					description: "Run Galaxy workflow for pubmed live literature",
+					exposure: "deferred",
+				},
+			],
+			["tool_search"],
+			{ listConfiguredMcpServers: () => [] },
+			[
+				{
+					namespace: { name: "mcp__pubmed_live", aliases: ["pubmed-live"] },
+					ready: new Promise<void>(() => {
+						/* intentionally unresolved pending namespace */
+					}),
+				},
+			],
+		);
+
+		const res = await tool.execute(
+			"call-ns-pending",
+			{ query: "pubmed-live" } as never,
+			undefined as never,
+			undefined,
+			{} as never,
+		);
+		expect(res.details).toMatchObject({
+			loaded: [],
+			server: "pubmed-live",
+			namespace: "pubmed_live",
+			pending: true,
+			reason: "configured_but_unregistered",
+		});
 		expect(getActive()).not.toContain("mcp__galaxy__run_workflow");
 	});
 

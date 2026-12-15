@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
+import { registerCapabilityAcquire } from "./capability-acquire/index.ts";
 import { registerChannelExtension } from "./channel/index.ts";
 import { registerCloudflareAsk } from "./cloudflare/index.ts";
 import { registerCompactionGuard } from "./compaction/index.ts";
@@ -38,6 +39,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 		registerVisionBudgetGuard(pi);
 	}
 	if (units.deliverFiles) registerDeliverFiles(pi);
+	if (units.capabilityAcquire) registerCapabilityAcquire(pi);
 	if (units.recall) registerRecallTool(pi);
 	if (units.cloudflare) registerCloudflareAsk(pi);
 	if (units.channel) registerChannelExtension(pi);

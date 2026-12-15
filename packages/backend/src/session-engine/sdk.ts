@@ -64,5 +64,6 @@ export {
 	Theme,
 	VERSION as PI_SDK_VERSION,
 } from "@earendil-works/pi-coding-agent";
+export { isMcpInputSchemaDeclarable } from "@earendil-works/pi-mcp";
 /** Pi's built-in `tool_search`: loads `deferred`/`codemode` tools the session already registered. */
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";

@@ -5,6 +5,7 @@ import {
 	estimateTokens,
 	type SessionCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { modelKeyOf, sampleContextBudget } from "../context-budget/sampler.ts";
 import type { CompactionBudgetOptions, CompactionPreparation } from "./budget.ts";
 
 export const COMPACTION_GUARD_ENTRY = "drone-compaction-guard" as const;
@@ -96,12 +97,6 @@ export function isEffectiveCompaction(
 	return saved >= minReductionTokens || saved / tokensBefore >= minReductionRatio;
 }
 
-export function modelKeyOf(ctx: ExtensionContext): string {
-	const model = ctx.model;
-	if (!model) return "";
-	return `${model.provider}/${model.id}:${model.contextWindow}`;
-}
-
 export function syncModelAndResetIfChanged(state: CompactionGuardState, ctx: ExtensionContext): void {
 	const nextKey = modelKeyOf(ctx);
 	if (nextKey && state.modelKey && nextKey !== state.modelKey) {
@@ -111,14 +106,8 @@ export function syncModelAndResetIfChanged(state: CompactionGuardState, ctx: Ext
 	if (nextKey) state.modelKey = nextKey;
 }
 
-export function readUsageTokens(ctx: ExtensionContext): number | null {
-	const usage = ctx.getContextUsage?.();
-	const tokens = usage?.tokens;
-	return typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? tokens : null;
-}
-
 export function estimateTokensAfterCompaction(event: SessionCompactEvent, ctx: ExtensionContext): number {
-	const liveTokens = readUsageTokens(ctx);
+	const liveTokens = sampleContextBudget(ctx).usageTokens;
 	if (liveTokens !== null) return liveTokens;
 	const summaryTokens = Math.ceil(event.compactionEntry.summary.length / 4);
 	const branch = ctx.sessionManager?.getBranch?.();

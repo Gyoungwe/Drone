@@ -4,6 +4,7 @@ import type { ToolDefinition } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
+import type { CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
@@ -48,6 +49,7 @@ export class HarnessHost {
 		"recordOutcome"
 	>;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
+	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
 
 	constructor(private readonly options: HarnessHostOptions) {
@@ -75,6 +77,10 @@ export class HarnessHost {
 		this.pdfRender = pdfRender;
 	}
 
+	setCapabilityAcquire(capabilityAcquire: CapabilityAcquireBridgeDeps | undefined): void {
+		this.capabilityAcquire = capabilityAcquire;
+	}
+
 	listPendingMemoryProposals(): readonly PendingMemoryProposal[] {
 		return [...this.proposalSources]
 			.flatMap((read) => read())
@@ -100,6 +106,7 @@ export class HarnessHost {
 			hostEvents: this.hostEvents,
 			tools: this.tools,
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
+			...(this.capabilityAcquire ? { capabilityAcquire: this.capabilityAcquire } : {}),
 			watchProposals: (read) => {
 				this.proposalSources.add(read);
 				return () => this.proposalSources.delete(read);

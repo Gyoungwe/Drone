@@ -1,6 +1,7 @@
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
+import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
 import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
@@ -34,6 +35,8 @@ export interface HarnessDeps {
 	readonly watchProposals?: (read: () => PendingMemoryProposal[]) => () => void;
 	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
 	readonly pdfRender?: PdfRenderBridgeOptions;
+	/** Optional host capability acquire bridge (`drone:capability-acquire/v1`); main sessions only. */
+	readonly capabilityAcquire?: CapabilityAcquireBridgeDeps;
 	/** Main bot skills removed by its runtime capability policy; queried by the router over pi.events. */
 	readonly excludedSkillNames?: readonly string[];
 }
@@ -180,6 +183,9 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					...skillPolicyListeners(bus, deps, session),
 					...(kind === "main" && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
+					...(kind === "main" && deps.capabilityAcquire
+						? [attachCapabilityAcquireBridge(bus, session, deps.capabilityAcquire)]
+						: []),
 					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
 				];
 			});

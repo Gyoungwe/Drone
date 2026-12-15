@@ -17,7 +17,6 @@ export interface ExpandedRecord {
 	domains: string[];
 	skills?: string[];
 	via: "auto" | "capability_load" | "named";
-	activated: string[];
 }
 
 interface BranchEntry {
@@ -45,32 +44,11 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
 }
 
 /** Generic terms that alone should not pull an unrelated skill across domains via description overlap. */
-const WEAK_RANK_TOKENS = new Set([
-	"plan",
-	"plans",
-	"planning",
-	"design",
-	"task",
-	"work",
-	"file",
-	"files",
-	"data",
-	"code",
-	"help",
-	"check",
-	"test",
-	"make",
-	"build",
-	"run",
-	"use",
-	"计划",
-	"方案",
-	"任务",
-	"规划",
-	"设计",
-	"数据",
-	"文件",
-]);
+const WEAK_RANK_TOKENS = new Set(
+	"plan plans planning design task work file files data code help check test make build run use 计划 方案 任务 规划 设计 数据 文件".split(
+		" ",
+	),
+);
 
 /** Minimum positive BM25/match score required when ranking skills against an explicit query. */
 const MIN_SKILL_RANK_SCORE = 0.5;
@@ -169,12 +147,7 @@ export function rankSkills(
 
 	const docs = candidates.map(buildSkillDoc);
 	const avgLen = docs.reduce((sum, doc) => sum + doc.length, 0) / Math.max(1, docs.length);
-	const df = new Map<string, number>();
-	for (const token of queryTokens) {
-		let count = 0;
-		for (const doc of docs) if (doc.docTokens.has(token)) count += 1;
-		df.set(token, count);
-	}
+	const df = new Map(queryTokens.map((token) => [token, docs.filter((d) => d.docTokens.has(token)).length]));
 	const scoreCtx = {
 		queryTokens,
 		hasMultiTokens: multiTokens.length > 0,
@@ -196,21 +169,26 @@ export function rankSkills(
 	return candidates.filter((entry) => entry.domainSource === "declared").slice(0, limit);
 }
 
+function* expandedRecords(branch: readonly BranchEntry[]): Iterable<ExpandedRecord> {
+	for (const entry of branch) {
+		if (entry.type === "custom" && entry.customType === EXPANDED_ENTRY && isExpandedRecord(entry.data)) {
+			yield entry.data;
+		}
+	}
+}
+
 /** Domains expanded on this branch: rebuilt from the branch each time, so `/tree` and forks stay correct. */
 export function expandedDomains(branch: readonly BranchEntry[]): Set<string> {
 	const domains = new Set<string>();
-	for (const entry of branch) {
-		if (entry.type !== "custom" || entry.customType !== EXPANDED_ENTRY || !isExpandedRecord(entry.data))
-			continue;
-		const action = entry.data.action ?? "load";
-		if (action === "reset") {
-			domains.clear();
-		} else if (action === "unload") {
-			if (!entry.data.skills?.length) {
-				for (const id of entry.data.domains) if (typeof id === "string") domains.delete(id);
+	for (const data of expandedRecords(branch)) {
+		const action = data.action ?? "load";
+		if (action === "reset") domains.clear();
+		else if (action === "unload") {
+			if (!data.skills?.length) {
+				for (const id of data.domains) if (typeof id === "string") domains.delete(id);
 			}
 		} else {
-			for (const id of entry.data.domains) if (typeof id === "string") domains.add(id);
+			for (const id of data.domains) if (typeof id === "string") domains.add(id);
 		}
 	}
 	return domains;
@@ -232,30 +210,20 @@ export function unlockedSkills(
 		list.push(item.name);
 		domainSkills.set(item.domain, list);
 	}
-	for (const entry of branch) {
-		if (entry.type !== "custom" || entry.customType !== EXPANDED_ENTRY || !isExpandedRecord(entry.data))
-			continue;
-		const action = entry.data.action ?? "load";
-		const listed = Array.isArray(entry.data.skills)
-			? entry.data.skills.filter((s): s is string => typeof s === "string" && s.length > 0)
+	for (const data of expandedRecords(branch)) {
+		const action = data.action ?? "load";
+		const listed = Array.isArray(data.skills)
+			? data.skills.filter((s): s is string => typeof s === "string" && s.length > 0)
 			: [];
-		if (action === "reset") {
-			active.clear();
-		} else if (action === "unload") {
-			if (listed.length) {
-				for (const name of listed) active.delete(name);
-			} else {
-				for (const id of entry.data.domains) {
-					for (const name of domainSkills.get(id) ?? []) active.delete(name);
-				}
-			}
-		} else if (listed.length) {
-			for (const name of listed) active.add(name);
+		if (action === "reset") active.clear();
+		else if (action === "unload") {
+			const targets = listed.length ? listed : data.domains.flatMap((id) => domainSkills.get(id) ?? []);
+			for (const name of targets) active.delete(name);
 		} else {
-			for (const id of entry.data.domains) {
-				for (const name of (domainSkills.get(id) ?? []).slice(0, MAX_UNLOCKED_SKILLS_PER_LOAD))
-					active.add(name);
-			}
+			const targets = listed.length
+				? listed
+				: data.domains.flatMap((id) => (domainSkills.get(id) ?? []).slice(0, MAX_UNLOCKED_SKILLS_PER_LOAD));
+			for (const name of targets) active.add(name);
 		}
 	}
 	return active;
@@ -275,11 +243,7 @@ function entryMatchesQuery(
 	queryTokens: ReadonlySet<string>,
 ): boolean {
 	const haystack = `${entry.name} ${entry.description} ${entry.brief} ${entry.domain} ${entry.tools.join(" ")}`;
-	if (haystack.toLowerCase().includes(queryLower)) return true;
-	for (const token of tokenize(haystack)) {
-		if (queryTokens.has(token)) return true;
-	}
-	return false;
+	return haystack.toLowerCase().includes(queryLower) || tokenize(haystack).some((t) => queryTokens.has(t));
 }
 
 function inferQueryDomains(
@@ -291,16 +255,10 @@ function inferQueryDomains(
 	if (!trimmed) return [];
 	const queryLower = trimmed.toLowerCase();
 	const queryTokens = new Set(tokenize(trimmed));
-	const inferred = new Set<string>();
-	for (const skill of rankedSkills) {
-		if (entryMatchesQuery(skill, queryLower, queryTokens)) inferred.add(skill.domain);
-	}
-	for (const entry of entries) {
-		if (entry.kind !== "skill" && entryMatchesQuery(entry, queryLower, queryTokens)) {
-			inferred.add(entry.domain);
-		}
-	}
-	return [...inferred];
+	const candidates = [...rankedSkills, ...entries.filter((entry) => entry.kind !== "skill")];
+	return [
+		...new Set(candidates.filter((e) => entryMatchesQuery(e, queryLower, queryTokens)).map((e) => e.domain)),
+	];
 }
 
 /** Unlocks at most Top 2-3 matching skills (hard cap 3) on the branch; tools stay deferred. */
@@ -333,7 +291,6 @@ export function expandDomains(
 		domains: [...wanted],
 		skills: selectedSkills,
 		via,
-		activated: [],
 	};
 	trackSkills(pi, entries, selectedSkills, () => pi.appendEntry(EXPANDED_ENTRY, record));
 	return record;
@@ -350,7 +307,6 @@ export function unloadCapabilities(
 		domains: options.action === "reset" ? [] : [...new Set(options.domains ?? [])],
 		skills: options.action === "reset" ? [] : [...new Set(options.skills ?? [])],
 		via: "capability_load",
-		activated: [],
 	};
 	pi.appendEntry(EXPANDED_ENTRY, record);
 	return record;

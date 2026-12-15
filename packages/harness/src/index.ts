@@ -14,6 +14,16 @@ export {
 	registerCandidateAdopt,
 	registerHarnessAgentsDir,
 } from "./bots/index.ts";
+export {
+	CAPABILITY_ACQUIRE_CHANNEL,
+	CAPABILITY_ACQUIRE_TOOL_NAME,
+	type CapabilityAcquireAction,
+	type CapabilityAcquireHostRequest,
+	type CapabilityAcquireHostResponse,
+	type CapabilityInstallStatus,
+	makeCapabilityAcquireTool,
+	registerCapabilityAcquire,
+} from "./capability-acquire/index.ts";
 export { registerChannelExtension } from "./channel/index.ts";
 export { registerCloudflareAsk } from "./cloudflare/index.ts";
 export * from "./compaction/index.ts";
