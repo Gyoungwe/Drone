@@ -15,6 +15,7 @@ import {
 	routing,
 	toolStep,
 } from "./conversation-trace";
+import { persistTurnTiming, TurnTimingTracker } from "./events-bridge-timing";
 import { buildLifecycleSnapshot, SubagentSnapshotTracker } from "./subagent-snapshot";
 import {
 	clearThinkingTraceState,
@@ -30,7 +31,6 @@ import type {
 	AskRequest,
 	ComputeJob,
 	DroneEvent,
-	PermissionDecision,
 	PermissionRequest,
 	ProcessTraceStep,
 	SubagentHandoffSnapshot,
@@ -51,7 +51,6 @@ export function mapAskRequest(req: SharedAskRequest): AskRequest {
 }
 
 export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
-	const details = typeof req.message === "string" ? req.message : undefined;
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
@@ -61,7 +60,7 @@ export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRe
 		sessionOnly: req.sessionOnly,
 		explicit: req.explicit,
 		sessionScope: req.sessionScope,
-		notes: details,
+		notes: typeof req.message === "string" ? req.message : undefined,
 	};
 }
 
@@ -112,6 +111,7 @@ interface SessionTraceState {
 	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
 	readonly thinking: ThinkingTraceState;
 	readonly subagents: SubagentSnapshotTracker;
+	readonly timing: TurnTimingTracker;
 }
 
 function createSessionTraceState(): SessionTraceState {
@@ -119,12 +119,14 @@ function createSessionTraceState(): SessionTraceState {
 		toolArgsBySession: new Map(),
 		thinking: createThinkingTraceState(),
 		subagents: new SubagentSnapshotTracker(),
+		timing: new TurnTimingTracker(),
 	};
 }
 
 function clearSessionTraceState(state: SessionTraceState, sessionId: string): void {
 	state.toolArgsBySession.delete(sessionId);
 	clearThinkingTraceState(state.thinking, sessionId);
+	state.timing.clear(sessionId);
 }
 
 function makeTraceEvent(
@@ -195,11 +197,8 @@ function mapToolExecution(
 	state: SessionTraceState,
 ): ProcessTraceStep {
 	if (event.type === "tool_execution_start") {
-		let argsMap = state.toolArgsBySession.get(sessionId);
-		if (!argsMap) {
-			argsMap = new Map();
-			state.toolArgsBySession.set(sessionId, argsMap);
-		}
+		const argsMap = state.toolArgsBySession.get(sessionId) ?? new Map<string, unknown>();
+		state.toolArgsBySession.set(sessionId, argsMap);
 		argsMap.set(event.toolCallId, event.args);
 		return toolStep(event.toolCallId, event.toolName, "running", undefined, event.args);
 	}
@@ -302,6 +301,8 @@ function subscribeSessionEvents(
 				const mapped: TraceEvent | null = isTerminal
 					? { type: "stream_delta", sessionId, messageId: id, delta: "", done: true }
 					: mapSessionEvent(sessionId, event, id, blockId, state);
+				const timing = state.timing.observe(sessionId, event);
+				persistTurnTiming(backend.sessions, sessionId, timing);
 				if (isTerminal || event.type === "agent_settled") {
 					active.delete(sessionId);
 					blocks.delete(sessionId);
@@ -330,10 +331,7 @@ function subscribeSessionEvents(
 	}
 }
 
-/**
- * Bridges `BackendServices` event streams into the unified `DroneEvent` union.
- * Returns a single idempotent cleanup callback that detaches every listener.
- */
+/** Bridges `BackendServices` event streams into `DroneEvent` and returns an idempotent cleanup callback. */
 export function bridgeBackendEvents(
 	backend: Partial<BackendServices>,
 	emit: (event: DroneEvent) => void,
@@ -376,9 +374,7 @@ export function bridgeBackendEvents(
 	if (backend.approvals?.onResolved)
 		unsubs.push(
 			backend.approvals.onResolved((res) => {
-				if (res.answered) return;
-				const decision: PermissionDecision = "deny";
-				emit({ type: "permission_resolved", requestId: res.requestId, decision });
+				if (!res.answered) emit({ type: "permission_resolved", requestId: res.requestId, decision: "deny" });
 			}),
 		);
 	if (backend.computeAdapter?.onJobUpdated)

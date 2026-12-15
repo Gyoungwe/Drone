@@ -176,6 +176,8 @@ export function buildUsageHeatmap(
 			tokens: tok?.tokens ?? 0,
 			requests: tok?.requests ?? 0,
 			costUsd: tok?.costUsd ?? 0,
+			sessions: tok?.sessions ?? 0,
+			toolCalls: tok?.toolCalls ?? 0,
 		});
 	}
 	return points;
@@ -219,6 +221,73 @@ function buildRecommendations(
 	return recs;
 }
 
+function mergeRankCounters(
+	primary: readonly T.UsageCounterItem[],
+	extra?: ReadonlyMap<string, { count: number; lastUsedAt: string }>,
+	preferExtraOnly = false,
+): T.UsageCounterItem[] {
+	const map = new Map<string, { count: number; lastUsedAt: string }>();
+	if (!preferExtraOnly) {
+		for (const item of primary) {
+			const prev = map.get(item.key);
+			map.set(item.key, {
+				count: (prev?.count ?? 0) + item.count,
+				lastUsedAt: prev && prev.lastUsedAt > item.lastUsedAt ? prev.lastUsedAt : item.lastUsedAt,
+			});
+		}
+	}
+	if (extra) {
+		for (const [key, rec] of extra) {
+			const prev = map.get(key);
+			map.set(key, {
+				count: preferExtraOnly ? rec.count : Math.max(prev?.count ?? 0, rec.count),
+				lastUsedAt: prev && prev.lastUsedAt > rec.lastUsedAt ? prev.lastUsedAt : rec.lastUsedAt,
+			});
+		}
+	}
+	return Array.from(map.entries())
+		.map(([key, val]) => ({ key, count: val.count, lastUsedAt: val.lastUsedAt }))
+		.sort(
+			(a, b) => b.count - a.count || b.lastUsedAt.localeCompare(a.lastUsedAt) || a.key.localeCompare(b.key),
+		)
+		.slice(0, 8);
+}
+
+function buildRankings(
+	sorted: Record<T.UsageCategory, T.UsageCounterItem[]>,
+	tokenSummary?: SessionTokenUsageSummary,
+): T.UsageRankings {
+	const isFiltered = Boolean(tokenSummary?.selectedDate) || (tokenSummary?.range ?? "all") !== "all";
+	const skillsAndMcp = mergeRankCounters([...sorted.skills, ...sorted.mcp]);
+	const tools = mergeRankCounters(sorted.tools, tokenSummary?.toolCounts, isFiltered);
+	return {
+		projects: tokenSummary?.projectRankings ?? [],
+		skills: skillsAndMcp,
+		tools,
+		commands: tokenSummary?.commandRankings ?? [],
+	};
+}
+
+const EMPTY_TOKEN_BREAKDOWN: T.UsageTokenBreakdown = {
+	estimatedBreakdown: true,
+	totalTokens: 0,
+	toolCallsAndResults: 0,
+	modelThinking: 0,
+	systemAndTools: 0,
+	userAndContext: 0,
+	modelReply: 0,
+};
+
+const EMPTY_TIMING_BREAKDOWN: T.UsageTimingBreakdown = {
+	granular: false,
+	activeDurationMs: 0,
+	modelRequests: 0,
+	modelTotalMs: 0,
+	toolExecMs: 0,
+	otherMs: 0,
+	avgOutputTokPerSec: 0,
+};
+
 export function buildUsageReport(
 	snap: UsageStatsSnapshot,
 	installed: readonly string[] | InstalledUsageCatalog = {},
@@ -255,8 +324,21 @@ export function buildUsageReport(
 		(latest, ts) => (!latest || ts > latest ? ts : latest),
 		null,
 	);
-	const recommendations = buildRecommendations(sorted, snap, totals.all - totals.ui, catalog);
-	const heatmap = buildUsageHeatmap(snap, now, tokenSummary?.daily);
-	const tokenTotals = tokenSummary?.totals ?? emptyTokenTotals();
-	return { version: 1, updatedAt, totals, tokenTotals, heatmap, ...sorted, models, recommendations };
+	return {
+		version: 1,
+		updatedAt,
+		range: tokenSummary?.range ?? "all",
+		selectedDate: tokenSummary?.selectedDate ?? null,
+		totals,
+		tokenTotals: tokenSummary?.totals ?? emptyTokenTotals(),
+		sessions: tokenSummary?.sessions ?? { total: 0, archived: 0, turns: 0, pricedSessions: 0 },
+		toolsSummary: tokenSummary?.toolsSummary ?? { calls: 0, execDurationMs: 0, errors: 0 },
+		tokenBreakdown: tokenSummary?.tokenBreakdown ?? EMPTY_TOKEN_BREAKDOWN,
+		timing: tokenSummary?.timing ?? EMPTY_TIMING_BREAKDOWN,
+		rankings: buildRankings(sorted, tokenSummary),
+		heatmap: buildUsageHeatmap(snap, now, tokenSummary?.daily),
+		...sorted,
+		models,
+		recommendations: buildRecommendations(sorted, snap, totals.all - totals.ui, catalog),
+	};
 }

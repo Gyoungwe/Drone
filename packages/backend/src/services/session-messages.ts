@@ -159,6 +159,11 @@ export class SessionMessageService {
 		this.host.log.info("recall message", sessionId, { targetId });
 		return { text, images };
 	}
+
+	appendCustomEntry(sessionId: string, customType: string, data?: unknown): void {
+		const entry = this.host.registry.get(sessionId);
+		if (entry && !entry.readOnly) entry.session.sessionManager.appendCustomEntry(customType, data);
+	}
 }
 
 function mergeRawByTimestamp(base: RawMessage[], extra: RawMessage[]): RawMessage[] {

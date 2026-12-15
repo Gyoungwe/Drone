@@ -346,6 +346,8 @@ export class SessionService {
 		this.mutateList(this.messageService.forkSession(id, ref));
 	recallMessage = (id: string, ref: { entryId?: string; text?: string; timestamp?: number }) =>
 		this.mutateList(this.messageService.recallMessage(id, ref));
+	appendCustomEntry = (id: string, customType: string, data?: unknown) =>
+		this.messageService.appendCustomEntry(id, customType, data);
 	listSlashCommands = (sessionId: string) => this.resources.listSlashCommands(sessionId);
 	listSlashCommandsForCwd = (cwd?: string) => this.resources.listSlashCommandsForCwd(cwd);
 	ensureProjectTrust = (cwd: string) => this.resources.ensureProjectTrust(cwd);

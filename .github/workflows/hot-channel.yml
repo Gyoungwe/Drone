@@ -33,9 +33,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NSH_VERSION: "0.9.0"
+  NSH_TOOLCHAIN_REPO: "Gyoungwe/drone-nsh"
+  NSH_TOOLCHAIN_TAG: "nsh-toolchain-0.9.0-nightly.20261214-ec27ee3"
   NSH_MACOS_ARCHIVE: nsh-macos-arm64.tar.gz
-  NSH_MACOS_SHA256: eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913
+  NSH_MACOS_SHA256: 4739e71492cb33ad5af4dd80ec6209653cc95a6811231515c7151d6db91667a8
   NODE_OPTIONS: --max-old-space-size=8192
 
 jobs:
@@ -83,12 +84,12 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/nsh-cache
-          key: nsh-archive-${{ runner.os }}-v${{ env.NSH_VERSION }}-${{ env.NSH_MACOS_SHA256 }}
+          key: nsh-archive-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ env.NSH_MACOS_SHA256 }}
 
-      - name: Install nsh 0.9.0 (SHA-256 verified)
+      - name: Install nsh nightly toolchain (SHA-256 verified)
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.DRONE_NSH_TOKEN || github.token }}
           ARCHIVE: ${{ env.NSH_MACOS_ARCHIVE }}
           SHA256: ${{ env.NSH_MACOS_SHA256 }}
         run: |
@@ -97,7 +98,7 @@ jobs:
           mkdir -p "$CACHE_DIR"
           ARCHIVE_PATH="${CACHE_DIR}/${ARCHIVE}"
           if [ ! -f "$ARCHIVE_PATH" ]; then
-            gh release download "v${NSH_VERSION}" --repo longbridge/nsh --pattern "$ARCHIVE" --dir "$CACHE_DIR"
+            gh release download "$NSH_TOOLCHAIN_TAG" --repo "$NSH_TOOLCHAIN_REPO" --pattern "$ARCHIVE" --dir "$CACHE_DIR"
           fi
           ACTUAL_HASH="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
           if [ "$ACTUAL_HASH" != "$SHA256" ]; then

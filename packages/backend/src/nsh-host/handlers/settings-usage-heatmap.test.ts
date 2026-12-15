@@ -46,6 +46,8 @@ it("generates a 53-week (371-day) ascending heatmap ending today and prunes dail
 		tokens: 0,
 		requests: 0,
 		costUsd: 0,
+		sessions: 0,
+		toolCalls: 0,
 	});
 
 	resetDailyCategory(daily, "mcp");
@@ -70,6 +72,8 @@ it("backfills Wave E2 items into heatmap only for dates missing from daily", () 
 		tokens: 0,
 		requests: 0,
 		costUsd: 0,
+		sessions: 0,
+		toolCalls: 0,
 	});
 	// Today is present in daily, so backfill does not double-count it
 	expect(report.heatmap[HEATMAP_DAYS - 1]).toEqual({
@@ -78,5 +82,7 @@ it("backfills Wave E2 items into heatmap only for dates missing from daily", () 
 		tokens: 0,
 		requests: 0,
 		costUsd: 0,
+		sessions: 0,
+		toolCalls: 0,
 	});
 });
