@@ -28,6 +28,7 @@ import {
 } from "./antigravity-auth-compat";
 import { buildCustomProviderEntry } from "./custom-provider-models";
 import { type JsonObject, jsonStoreFor, readJsonFile } from "./jsonc";
+import { ProviderCatalogCache } from "./provider-catalog-cache";
 import {
 	applyModelOverride,
 	customModelMeta,
@@ -68,6 +69,7 @@ export interface SettingsServicePort {
 
 export class SettingsService implements SettingsServicePort {
 	private readonly usage = new ModelUsageIndex(() => join(getAgentDir(), "sessions"));
+	private readonly catalogCache = new ProviderCatalogCache();
 
 	constructor(
 		private readonly getRuntime: () => Promise<ModelRuntime>,
@@ -79,23 +81,21 @@ export class SettingsService implements SettingsServicePort {
 	private get authPath(): string {
 		return join(getAgentDir(), "auth.json");
 	}
-
 	private get modelsJsonPath(): string {
 		return join(getAgentDir(), "models.json");
 	}
-
 	private async readCustomProviders(): Promise<JsonObject> {
 		const data = await readJsonFile(this.modelsJsonPath);
 		return (data.providers as JsonObject | undefined) ?? {};
 	}
-
 	private async refreshLocalModels(): Promise<void> {
+		this.catalogCache.invalidate();
 		const runtime = await this.getRuntime();
 		// Mutations are already durable; network catalog freshness must never block their IPC response.
 		await runtime.refresh({ allowNetwork: false });
 	}
-
 	private async refreshNetworkModels(targetProviderId?: string): Promise<void> {
+		this.catalogCache.invalidate();
 		await runNetworkModelRefresh({
 			runtime: await this.getRuntime(),
 			agentDir: getAgentDir(),
@@ -150,13 +150,12 @@ export class SettingsService implements SettingsServicePort {
 		};
 	}
 
-	async listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]> {
-		if (options?.forceNetwork) await this.refreshNetworkModels();
-		else await this.refreshLocalModels();
+	private async buildProviderList(forceNetwork: boolean): Promise<ProviderInfo[]> {
 		const runtime = await this.getRuntime();
-		const customs = await this.readCustomProviders();
+		if (forceNetwork) await this.refreshNetworkModels();
+		else await runtime.refresh({ allowNetwork: false });
+		const [customs, usage] = await Promise.all([this.readCustomProviders(), this.usage.collect()]);
 		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
-		const usage = await this.usage.collect();
 		const providers = runtime.getProviders();
 		const agyState = await resolveAntigravityListState({
 			runtime,
@@ -169,6 +168,10 @@ export class SettingsService implements SettingsServicePort {
 		return providers
 			.map((p) => this.toProviderInfo(runtime, p, customs, customIds, usage, agyState))
 			.sort((a, b) => Number(b.configured) - Number(a.configured) || a.id.localeCompare(b.id));
+	}
+	async listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]> {
+		if (options?.forceNetwork) return this.buildProviderList(true);
+		return this.catalogCache.getOrLoad(getAgentDir(), () => this.buildProviderList(false));
 	}
 
 	/** 保存 API key 到 auth.json（chmod 0600），立即生效 */

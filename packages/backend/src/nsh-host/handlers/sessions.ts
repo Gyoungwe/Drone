@@ -105,14 +105,25 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 		},
 		"sessions.get": async (rawSessionId): Promise<SessionDetail> => {
 			const sessionId = String(rawSessionId ?? "");
-			const { sessions, find, mapper } = await snapshot();
-			const found = find(sessionId);
-			const summarize = await mapper();
-			const todosPromise = Promise.resolve()
-				.then(() => sessions.getTodos?.(sessionId) ?? [])
-				.catch(() => []);
-			const rawMessages =
-				(await sessions.peekSessionMessages?.(sessionId)) ?? (await sessions.getSessionMessages(sessionId));
+			const sessions = requireSessions(ctx);
+			const active = sessions.listActiveSessionRuntime();
+			const live = new Set(active.map((runtime) => runtime.sessionId));
+			const found = sessions.findSessionMeta
+				? await sessions.findSessionMeta(sessionId).then((persisted) => {
+						if (persisted) fresh.delete(sessionId);
+						return persisted ?? (live.has(sessionId) ? fresh.get(sessionId) : undefined);
+					})
+				: (await snapshot()).find(sessionId);
+			if (!found) throw new NshHostError("NOT_FOUND", "Session missing");
+			const running = new Set(active.filter((r) => r.streaming).map((r) => r.sessionId));
+			const [archivedIds, peeked, todos] = await Promise.all([
+				sessions.listArchivedSessionIds(),
+				sessions.peekSessionMessages?.(sessionId, found) ?? sessions.getSessionMessages(sessionId),
+				Promise.resolve()
+					.then(() => sessions.getTodos?.(sessionId) ?? [])
+					.catch(() => []),
+			]);
+			const rawMessages = peeked ?? (await sessions.getSessionMessages(sessionId));
 			const pendingAsks = sessions
 				.listPendingAsks()
 				.filter((r) => r.sessionId === sessionId)
@@ -120,15 +131,12 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const pendingPermissions = (ctx.backend.approvals?.listPending() ?? [])
 				.filter((r) => r.sessionId === sessionId)
 				.map(mapPermissionRequest);
-			const resolveMax = () => resolvePersistedSessionContextWindow(ctx, sessionId);
-			const [context, todos] = await Promise.all([
-				found.active
-					? readLiveContextUsage(sessions, sessionId, resolveMax)
-					: resolveMax().then((max) => buildPersistedHistoryContextUsage(rawMessages, max)),
-				todosPromise,
-			]);
+			const resolveMax = () => resolvePersistedSessionContextWindow(ctx, sessionId, found);
+			const context = found.active
+				? await readLiveContextUsage(sessions, sessionId, resolveMax)
+				: buildPersistedHistoryContextUsage(rawMessages, await resolveMax());
 			return {
-				meta: summarize(found),
+				meta: mapSessionMeta(found, running, new Set(archivedIds)),
 				messages: mapSessionMessages(rawMessages, ctx.agentDir),
 				context,
 				todos,
@@ -173,21 +181,18 @@ function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMet
 		const sessions = requireSessions(ctx);
 		const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : ctx.defaultCwd;
 		const initialBotId = input.botId ? (assistantIds.get(input.botId) ?? input.botId) : undefined;
+		const [safeCwd, allModels] = await Promise.all([workspacePath(ctx, cwd), modelCatalog(ctx).listModels()]);
+		const resolvedModel = await sessionModel(ctx, initialBotId ?? "main", allModels, input.modelRef);
 		const meta = await sessions.createSession({
-			cwd: await workspacePath(ctx, cwd),
+			cwd: safeCwd,
 			initialBotId,
 			thinkingLevel,
-			...(await sessionModel(
-				ctx,
-				initialBotId ?? "main",
-				await modelCatalog(ctx).listModels(),
-				input.modelRef,
-			)),
+			...resolvedModel,
 		});
-		if (input.title) {
-			await sessions.setSessionName(meta.sessionId, input.title);
-		}
-		await syncSessionPermissionMode(ctx, meta.sessionId);
+		await Promise.all([
+			input.title ? sessions.setSessionName(meta.sessionId, input.title) : Promise.resolve(),
+			syncSessionPermissionMode(ctx, meta.sessionId),
+		]);
 		ctx.telemetry?.recordSessionMeta(meta.sessionId, input.title ?? meta.name);
 		fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
 		const summary = mapSessionMeta(meta, new Set(), new Set());

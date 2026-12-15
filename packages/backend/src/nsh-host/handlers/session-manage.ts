@@ -74,6 +74,7 @@ export function sessionManageHandlers(
 			} else if (meta.sessionFile) {
 				if (ctx.backend.sessionEngine?.openManager) {
 					ctx.backend.sessionEngine.openManager(meta.sessionFile).appendSessionInfo(title);
+					view.sessions.invalidateListCache?.();
 				} else {
 					await view.sessions.openSession(meta.sessionFile);
 					await view.sessions.setSessionName(meta.sessionId, title);

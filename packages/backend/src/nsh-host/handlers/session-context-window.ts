@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { SessionMeta } from "@drone/shared";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
 	LEGACY_ANTIGRAVITY_PROVIDER_ID,
@@ -133,9 +134,15 @@ export function readConfiguredContextWindow(
 export async function resolvePersistedSessionContextWindow(
 	ctx: NshHostContext,
 	sessionId: string,
+	knownMeta?: SessionMeta,
 ): Promise<number | undefined> {
-	const metas = (await ctx.backend.sessions?.listAllSessions?.().catch(() => [])) ?? [];
-	const meta = metas.find((item) => item.sessionId === sessionId);
+	const meta =
+		knownMeta ??
+		(ctx.backend.sessions?.findSessionMeta
+			? await ctx.backend.sessions.findSessionMeta(sessionId).catch(() => undefined)
+			: (await ctx.backend.sessions?.listAllSessions?.().catch(() => []))?.find(
+					(item) => item.sessionId === sessionId,
+				));
 	const isActive =
 		Boolean(meta?.active) ||
 		(ctx.backend.sessions?.listActiveSessionRuntime?.().some((r) => r.sessionId === sessionId) ?? false);

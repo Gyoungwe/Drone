@@ -30,6 +30,8 @@ export interface NshHostDaemonOptions {
 	readonly helloTimeoutMs?: number;
 	readonly maxFrameBytes?: number;
 	readonly onShutdown?: () => void;
+	/** Optional non-blocking idle prewarm (defaults to true for stdio CLI daemon, false for embedded test streams). */
+	readonly prewarm?: boolean;
 }
 
 export interface NshHostDaemon {
@@ -203,6 +205,18 @@ async function initializeDaemon(
 		telemetry.dispose();
 	});
 	const detach = bridgeBackendEvents(backend, emitEvent, messageIds);
+	const shouldPrewarm = options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin);
+	if (shouldPrewarm) {
+		const timer = setTimeout(() => {
+			void Promise.allSettled([
+				backend.settings?.listProviders({ forceNetwork: false }),
+				backend.sessions?.listAllSessions(),
+				backend.sessions?.listSlashCommandsForCwd(defaultCwd),
+			]);
+		}, 500);
+		timer.unref?.();
+		cleanup.add(() => clearTimeout(timer));
+	}
 	return { routes, backend, detach };
 }
 

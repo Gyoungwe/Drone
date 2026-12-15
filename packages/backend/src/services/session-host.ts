@@ -108,6 +108,7 @@ export interface SessionHost {
 	openSession(path: string): Promise<SessionMeta>;
 	closeSession(sessionId: string): Promise<void>;
 	listAllSessions(): Promise<SessionMeta[]>;
+	findSessionMeta?(sessionId: string): Promise<SessionMeta | undefined>;
 	requireSession(sessionId: string): RegisteredSession;
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	registerAskGate(sessionId: string, gate: AskGate): void;

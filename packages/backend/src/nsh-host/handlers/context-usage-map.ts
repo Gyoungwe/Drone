@@ -339,6 +339,7 @@ export interface ContextUsageSessionReader {
 	getContextBreakdown?(sessionId: string): Promise<ContextBreakdown>;
 	listActiveSessionRuntime?(): readonly { sessionId: string }[];
 	listAllSessions?(): Promise<readonly { sessionId: string }[]>;
+	findSessionMeta?(sessionId: string): Promise<{ sessionId: string } | undefined>;
 	peekSessionMessages?(sessionId: string): Promise<SessionMessage[] | null>;
 	getSessionMessages?(sessionId: string): Promise<SessionMessage[]>;
 }
@@ -378,7 +379,9 @@ export async function resolveSessionContextUsage(
 		if (peeked !== null) return buildPersistedHistoryContextUsage(peeked, await getMax());
 	}
 
-	const exists = (await sessions.listAllSessions?.().catch(() => []))?.some((m) => m.sessionId === sessionId);
+	const exists = sessions.findSessionMeta
+		? Boolean(await sessions.findSessionMeta(sessionId).catch(() => undefined))
+		: Boolean((await sessions.listAllSessions?.().catch(() => []))?.some((m) => m.sessionId === sessionId));
 	if (exists) {
 		const fallback = !sessions.peekSessionMessages
 			? ((await sessions.getSessionMessages?.(sessionId).catch(() => [])) ?? [])
