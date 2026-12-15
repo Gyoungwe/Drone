@@ -2,6 +2,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { constants as fsConstants, lstatSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { followRedirects, type HttpsDownloadFetcher, readBoundedBytes } from "../https-download";
+import {
+	checkForNshUpdateViaApi,
+	checkForNshUpdateViaWeb,
+	DEFAULT_LATEST_WEB_RELEASE_URL,
+} from "./nsh-updater-release";
 import { NshHostError } from "./types";
 
 export const DEFAULT_LATEST_RELEASE_URL = "https://api.github.com/repos/Gyoungwe/Drone/releases/latest";
@@ -204,6 +209,7 @@ export interface AllowlistedFetchOptions {
 	readonly maxBytes?: number;
 	/** Explicit loopback base URL (`http://127.0.0.1:<port>` or `http://localhost:<port>`) for local E2E testing. */
 	readonly allowLoopbackBaseUrl?: string;
+	readonly env?: NodeJS.ProcessEnv;
 }
 
 function assertAllowedUrlOrLoopback(rawUrl: string, allowLoopbackBaseUrl?: string): URL {
@@ -245,10 +251,20 @@ export async function fetchAllowlistedBytes(
 			signal: controller.signal,
 			maxRedirects: MAX_REDIRECTS,
 			headers: { "User-Agent": "Drone-NSH-Updater/1.0" },
-			resolveHeaders: (url, _hop, baseHeaders) => ({
-				...baseHeaders,
-				Accept: url.hostname === "api.github.com" ? "application/vnd.github+json" : "*/*",
-			}),
+			resolveHeaders: (url, hop, baseHeaders) => {
+				const isApiGithub =
+					url.hostname.toLowerCase() === "api.github.com" &&
+					url.protocol === "https:" &&
+					(!url.port || url.port === "443");
+				const tokenSource = options.env ?? process.env;
+				const token =
+					isApiGithub && hop === 0 ? (tokenSource.GITHUB_TOKEN || tokenSource.GH_TOKEN || "").trim() : "";
+				return {
+					...baseHeaders,
+					Accept: isApiGithub ? "application/vnd.github+json" : "*/*",
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
+				};
+			},
 			validateRedirect: (location, currentUrl) => {
 				let nextUrl: string;
 				try {
@@ -291,42 +307,9 @@ export function expectedAssetNameForTarget(platform: NodeJS.Platform, arch: stri
 	return null;
 }
 
-async function resolveVerifiedReleaseAsset(
-	assets: ReadonlyArray<{ name?: unknown; browser_download_url?: unknown }>,
-	latestVersion: string,
-	targetAssetName: string,
-	fetchOptions: { readonly fetchImpl?: UpdateFetch; readonly timeoutMs?: number; readonly maxBytes?: number },
-): Promise<{ readonly assetDownloadUrl: string; readonly expectedSha256: string }> {
-	const targetAsset = assets.find((a) => a?.name === targetAssetName);
-	const sumsAsset = assets.find((a) => a?.name === "SHA256SUMS");
-	if (
-		!targetAsset ||
-		typeof targetAsset.browser_download_url !== "string" ||
-		!sumsAsset ||
-		typeof sumsAsset.browser_download_url !== "string"
-	) {
-		throw new NshHostError(
-			"SHA256_MISSING",
-			`Release v${latestVersion} is missing ${targetAssetName} or SHA256SUMS`,
-		);
-	}
-	const assetDownloadUrl = assertAllowedUpdateUrl(targetAsset.browser_download_url).href;
-	const sumsUrl = assertAllowedUpdateUrl(sumsAsset.browser_download_url).href;
-	const sumsText = await fetchAllowlistedText(sumsUrl, fetchOptions);
-	const expectedSha256 = parseSha256Sums(sumsText).get(targetAssetName);
-	if (!expectedSha256) {
-		throw new NshHostError(
-			"SHA256_MISSING",
-			`SHA256SUMS for v${latestVersion} does not contain ${targetAssetName}`,
-		);
-	}
-	return { assetDownloadUrl, expectedSha256 };
-}
-
 export async function checkForNshUpdate(options: NshUpdateCheckOptions): Promise<NshUpdateInfo> {
 	const platform = options.platform ?? process.platform;
 	const arch = options.arch ?? process.arch;
-	const releaseApiUrl = options.releaseUrl ?? DEFAULT_LATEST_RELEASE_URL;
 	const cleanCurrent = options.currentVersion.trim().replace(/^v/, "");
 	parseSemver(cleanCurrent);
 	const fetchOpts = {
@@ -334,52 +317,15 @@ export async function checkForNshUpdate(options: NshUpdateCheckOptions): Promise
 		timeoutMs: options.timeoutMs,
 		maxBytes: options.maxBytes,
 	};
-
-	let release: {
-		tag_name?: unknown;
-		html_url?: unknown;
-		assets?: ReadonlyArray<{ name?: unknown; browser_download_url?: unknown }>;
-	};
-	try {
-		release = JSON.parse(await fetchAllowlistedText(releaseApiUrl, fetchOpts)) as typeof release;
-	} catch (error) {
-		if (error instanceof NshHostError) throw error;
-		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Latest release response is not valid JSON");
-	}
-	if (typeof release?.tag_name !== "string" || !release.tag_name.trim()) {
-		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Latest release payload missing tag_name");
-	}
-	const latestVersion = release.tag_name.trim().replace(/^v/, "");
-	const updateAvailable = compareSemver(latestVersion, cleanCurrent) > 0;
-	const releaseHtmlUrl =
-		typeof release.html_url === "string" && release.html_url.trim()
-			? assertAllowedUpdateUrl(release.html_url).href
-			: "https://github.com/Gyoungwe/Drone/releases";
 	const targetAssetName = expectedAssetNameForTarget(platform, arch);
-	if (!updateAvailable || !targetAssetName) {
-		return {
-			currentVersion: cleanCurrent,
-			latestVersion,
-			updateAvailable,
-			releaseUrl: releaseHtmlUrl,
-			assetName: targetAssetName,
-			assetDownloadUrl: null,
-			expectedSha256: null,
-		};
+	if (!options.releaseUrl || options.releaseUrl === DEFAULT_LATEST_WEB_RELEASE_URL) {
+		return checkForNshUpdateViaWeb(cleanCurrent, targetAssetName, fetchOpts);
 	}
-	const { assetDownloadUrl, expectedSha256 } = await resolveVerifiedReleaseAsset(
-		Array.isArray(release.assets) ? release.assets : [],
-		latestVersion,
+	return checkForNshUpdateViaApi(
+		options.releaseUrl,
+		cleanCurrent,
 		targetAssetName,
 		fetchOpts,
+		options.releaseUrl === DEFAULT_LATEST_RELEASE_URL,
 	);
-	return {
-		currentVersion: cleanCurrent,
-		latestVersion,
-		updateAvailable: true,
-		releaseUrl: releaseHtmlUrl,
-		assetName: targetAssetName,
-		assetDownloadUrl,
-		expectedSha256,
-	};
 }

@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	assertAllowedUpdateUrl,
 	compareSemver,
-	DEFAULT_LATEST_RELEASE_URL,
 	fetchAllowlistedBytes,
 	type UpdateFetch,
 } from "../nsh-updater";
@@ -13,6 +13,12 @@ import {
 	NSH_HOT_MANIFEST_SIG_FILENAME,
 	type NshHotManifest,
 } from "../nsh-updater-crypto";
+import {
+	DEFAULT_LATEST_DOWNLOAD_BASE_URL,
+	DEFAULT_RELEASE_DOWNLOAD_BASE_URL,
+	extractUpdateHttpStatus,
+	resolveLatestReleaseTagViaWebRedirect,
+} from "../nsh-updater-release";
 import type { HotSlotsState } from "../nsh-updater-slots";
 import {
 	type InstallMethod,
@@ -23,6 +29,7 @@ import {
 } from "../types";
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
+const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
 const CASKROOM_DIRS = ["/opt/homebrew/Caskroom/drone", "/usr/local/Caskroom/drone"] as const;
 const BREW_PATHS = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] as const;
 
@@ -192,43 +199,46 @@ export async function fetchRemoteHotBundle(
 	if (rawBase && isLoopbackUpdateBaseUrl(rawBase)) {
 		return fetchLoopbackBundle(rawBase.replace(/\/+$/, ""), fetchImpl);
 	}
-	const releaseBytes = await fetchAllowlistedBytes(DEFAULT_LATEST_RELEASE_URL, {
-		fetchImpl,
-		maxBytes: MAX_MANIFEST_BYTES,
-	});
-	const release = JSON.parse(releaseBytes.toString("utf8")) as {
-		tag_name?: unknown;
-		body?: unknown;
-		assets?: ReadonlyArray<{ name?: unknown; browser_download_url?: unknown }>;
-	};
-	if (typeof release.tag_name !== "string" || !release.tag_name.trim()) {
-		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Latest release payload missing tag_name");
-	}
-	const latestVersion = release.tag_name.trim().replace(/^v/, "");
-	const assets = Array.isArray(release.assets) ? release.assets : [];
-	const manifestAsset = assets.find((a) => a?.name === NSH_HOT_MANIFEST_FILENAME);
-	const sigAsset = assets.find((a) => a?.name === NSH_HOT_MANIFEST_SIG_FILENAME);
-	if (
-		typeof manifestAsset?.browser_download_url !== "string" ||
-		typeof sigAsset?.browser_download_url !== "string"
-	) {
-		const releaseNotes = typeof release.body === "string" ? release.body : "";
-		return { latestVersion, releaseNotes, rawManifestBytes: null, sigBase64: null, tarballUrl: null };
-	}
-	const opts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES };
-	const [rawManifestBytes, sigBytes] = await Promise.all([
-		fetchAllowlistedBytes(manifestAsset.browser_download_url, opts),
-		fetchAllowlistedBytes(sigAsset.browser_download_url, opts),
+	const opts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES, env };
+	const [manifestRes, sigRes] = await Promise.allSettled([
+		fetchAllowlistedBytes(`${DEFAULT_LATEST_DOWNLOAD_BASE_URL}/${NSH_HOT_MANIFEST_FILENAME}`, opts),
+		fetchAllowlistedBytes(`${DEFAULT_LATEST_DOWNLOAD_BASE_URL}/${NSH_HOT_MANIFEST_SIG_FILENAME}`, opts),
 	]);
+	if (manifestRes.status === "rejected") {
+		if (extractUpdateHttpStatus(manifestRes.reason) === 404) {
+			const { latestVersion } = await resolveLatestReleaseTagViaWebRedirect({ fetchImpl });
+			return { latestVersion, releaseNotes: "", rawManifestBytes: null, sigBase64: null, tarballUrl: null };
+		}
+		throw manifestRes.reason;
+	}
+	if (sigRes.status === "rejected") {
+		throw sigRes.reason;
+	}
+	const rawManifestBytes = manifestRes.value;
+	const sigBase64 = sigRes.value.toString("utf8").trim();
+	if (!sigBase64) {
+		throw new NshHostError("UPDATE_VERIFY_FAILED", "Hot-update manifest signature is empty");
+	}
 	const parsed = safeParseManifestPartial(rawManifestBytes);
-	const bundleName = typeof parsed.bundle?.filename === "string" ? parsed.bundle.filename : "";
-	const tarAsset = bundleName ? assets.find((a) => a?.name === bundleName) : undefined;
-	const notes = typeof parsed.notes === "string" && parsed.notes.trim() ? parsed.notes : "";
+	const latestVersion = typeof parsed.version === "string" ? parsed.version.trim().replace(/^v/, "") : "";
+	try {
+		compareSemver(latestVersion, "0.0.0");
+	} catch {
+		throw new NshHostError("UPDATE_INVALID_PAYLOAD", "Hot-update manifest missing valid semver version");
+	}
+	const rawBundleName = typeof parsed.bundle?.filename === "string" ? parsed.bundle.filename.trim() : "";
+	const safeBundleName =
+		rawBundleName && SAFE_FILENAME_RE.test(rawBundleName) && rawBundleName !== "." && rawBundleName !== ".."
+			? rawBundleName
+			: null;
+	const tarballUrl = safeBundleName
+		? assertAllowedUpdateUrl(`${DEFAULT_RELEASE_DOWNLOAD_BASE_URL}/v${latestVersion}/${safeBundleName}`).href
+		: null;
 	return {
 		latestVersion,
-		releaseNotes: notes || (typeof release.body === "string" ? release.body : ""),
+		releaseNotes: typeof parsed.notes === "string" ? parsed.notes : "",
 		rawManifestBytes,
-		sigBase64: sigBytes.toString("utf8").trim(),
-		tarballUrl: typeof tarAsset?.browser_download_url === "string" ? tarAsset.browser_download_url : null,
+		sigBase64,
+		tarballUrl,
 	};
 }
