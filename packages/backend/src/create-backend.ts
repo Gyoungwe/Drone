@@ -304,7 +304,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		computeAdapter,
 		completeSummary: summaryCompleter(
 			() => sessions.getModelRuntime(),
-			() => sessions.models.getSummaryModel(),
+			async () =>
+				(await sessions.models.getSummaryModel()) ??
+				(await sessions.models.getTranslationModel()) ??
+				undefined,
 		),
 		translateLiteratureSelection: createLiteratureTranslator({
 			getRuntime: () => sessions.getModelRuntime(),
