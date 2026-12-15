@@ -7,7 +7,7 @@
 ## 1. 当前版本与架构基线
 
 - **版本**：`v0.39.0`（历史发版说明见 `docs/releases/`）
-- **Pi SDK 基线**：`@earendil-works/pi-coding-agent` `1.9.0`（原生 `tool_search`、Pi-native MCP）
+- **Pi SDK 基线**：`@earendil-works/pi-coding-agent` `1.10.0`（原生 `tool_search`、Pi-native MCP、`registerPendingNamespace`）
 - **不隔离原生 Pi**：与 Pi CLI 共用 `~/.pi/agent`；Drone 私有状态只放 `~/.pi/agent/drone/`；开发态数据隔离到 `~/.pi/agent-dev/`（见 `packages/desktop/src/main/dev-agent-dir.ts`）
 - **核心理念**：**除了前端，其他都是扩展包。** 领域能力以纯 Pi extension 形式发布于 `Gyoungwe/drone-pi-extensions`，经 `packages/desktop/extension-packages/extensions.lock.json` 锁版并随 App 内置、同进程运行；科研编排与路由由 `packages/harness`（`@gyoungwe/drone-harness`）承担；宿主只保留界面、跨会话进程管理、装载控制、项目信任、系统凭据保管（`safeStorage`）与桌面壳能力。完整约定见 [PI-INJECTION.md](PI-INJECTION.md)。
 
