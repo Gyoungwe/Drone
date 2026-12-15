@@ -92,6 +92,15 @@ it("uses Windows PowerShell STA + stdin JSON pipe on win32 and osascript on darw
 	const psScript = winCmd.args.at(-1) ?? "";
 	expect(psScript).not.toContain("$input");
 	expect(psScript).toContain("$payload");
+	expect(psScript).toContain("EnableVisualStyles");
+	expect(psScript).toContain("ShowInTaskbar=$true");
+	expect(psScript).toContain("DroneNativeAuthWin32");
+	expect(psScript).toContain("ShowWindow($form.Handle,9)");
+	expect(psScript).toContain("ShowWindow($form.Handle,5)");
+	expect(psScript).toContain("SetForegroundWindow($form.Handle)");
+	expect(psScript).toContain("Add_Shown");
+	expect(psScript).toContain("$ctrl.Focus()");
+	expect(psScript).not.toContain("MessageBox::Show");
 
 	const macCmd = buildNativePromptCommand("darwin");
 	expect(macCmd.file).toBe("/usr/bin/osascript");
