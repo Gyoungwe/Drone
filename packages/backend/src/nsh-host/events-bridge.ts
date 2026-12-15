@@ -251,8 +251,6 @@ function mapSessionEvent(
 		if (event.assistantMessageEvent.type === "text_delta")
 			return { type: "stream_delta", sessionId, messageId, delta: event.assistantMessageEvent.delta };
 	}
-	if (event.type === "agent_end")
-		return { type: "stream_delta", sessionId, messageId, delta: "", done: true };
 	if (event.type === "tool_execution_start" || event.type === "tool_execution_end")
 		return trace([mapToolExecution(sessionId, event, state)]);
 	return null;
@@ -283,16 +281,20 @@ function subscribeSessionEvents(
 				}
 				const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
 				const blockId = blocks.get(sessionId) ?? 0;
+				const isTerminal =
+					event.type === "agent_end" || (event.type === "agent_settled" && messageIds.has(sessionId));
 				const shouldFinalizeThinking =
 					event.type === "tool_execution_start" ||
-					event.type === "agent_end" ||
+					isTerminal ||
 					(event.type === "message_end" && event.message.role === "assistant");
 				if (shouldFinalizeThinking) {
 					const finalized = finalizeDanglingThinking(state.thinking, sessionId);
 					if (finalized.length > 0) emit(makeTraceEvent(sessionId, id, finalized));
 				}
-				const mapped = mapSessionEvent(sessionId, event, id, blockId, state);
-				if (event.type === "agent_end") {
+				const mapped: TraceEvent | null = isTerminal
+					? { type: "stream_delta", sessionId, messageId: id, delta: "", done: true }
+					: mapSessionEvent(sessionId, event, id, blockId, state);
+				if (isTerminal || event.type === "agent_settled") {
 					blocks.delete(sessionId);
 					clearSessionTraceState(state, sessionId);
 				}
@@ -350,23 +352,21 @@ export function bridgeBackendEvents(
 		);
 	if (backend.sessions?.onAskRequest) {
 		unsubs.push(
-			backend.sessions.onAskRequest((req) => {
-				emit({ type: "ask_request", request: mapAskRequest(req) });
-			}),
+			backend.sessions.onAskRequest((req) => emit({ type: "ask_request", request: mapAskRequest(req) })),
 		);
 	}
 	if (backend.sessions?.onAskResolved) {
 		unsubs.push(
-			backend.sessions.onAskResolved(({ sessionId, requestId }) => {
-				emit({ type: "ask_resolved", sessionId, requestId });
-			}),
+			backend.sessions.onAskResolved(({ sessionId, requestId }) =>
+				emit({ type: "ask_resolved", sessionId, requestId }),
+			),
 		);
 	}
 	if (backend.approvals?.onRequest) {
 		unsubs.push(
-			backend.approvals.onRequest((req) => {
-				emit({ type: "permission_request", request: mapPermissionRequest(req) });
-			}),
+			backend.approvals.onRequest((req) =>
+				emit({ type: "permission_request", request: mapPermissionRequest(req) }),
+			),
 		);
 	}
 	if (backend.approvals?.onResolved) {
