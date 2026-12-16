@@ -276,6 +276,27 @@ export interface HarnessConfigStore {
 	rollback(scope: HarnessScope, historyId: string): HarnessConfigSnapshot;
 }
 
+export function resolveProjectTrust(
+	agentDir: string,
+	cwd: string,
+	nativeCwd: string,
+	deps: {
+		realpathCompat?: (target: string) => string;
+		lookupTrust?: (resolvedAgentDir: string, targetCwd: string) => boolean | null;
+	} = {},
+): boolean {
+	const compatCwd = (deps.realpathCompat ?? realpathSync)(cwd);
+	const candidates = compatCwd === nativeCwd ? [nativeCwd] : [nativeCwd, compatCwd];
+	const lookup = deps.lookupTrust ?? readTrustDecision;
+	let trusted = false;
+	for (const candidate of candidates) {
+		const decision = lookup(agentDir, candidate);
+		if (decision === false) return false;
+		if (decision === true) trusted = true;
+	}
+	return trusted;
+}
+
 export function configStore(agentDir: string, cwd?: string): HarnessConfigStore {
 	if (cwd !== undefined && (!cwd || !isAbsolute(cwd))) {
 		throw new Error("Invalid projectCwd: must be an absolute path");
@@ -289,7 +310,7 @@ export function configStore(agentDir: string, cwd?: string): HarnessConfigStore 
 	})();
 	const projectCwd = cwd ? realpathNative(cwd) : null;
 	const isProjectTrusted = () =>
-		Boolean(projectCwd && readTrustDecision(resolvedAgentDir, projectCwd) === true);
+		Boolean(cwd && projectCwd && resolveProjectTrust(resolvedAgentDir, cwd, projectCwd));
 	const globalLayer = createLayerHandle(resolvedAgentDir, "global");
 
 	const requireProjectLayer = (): LayerHandle => {

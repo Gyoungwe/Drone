@@ -19,7 +19,7 @@ import { registerCustomOverride } from "./index.ts";
 import { enforceInvariants } from "./merge.ts";
 import { getTurnHarnessOverride, refreshTurnHarnessOverride, renderCustomPromptAppendix } from "./runtime.ts";
 import { validateOverridePayload } from "./schema.ts";
-import { configStore } from "./store.ts";
+import { configStore, resolveProjectTrust } from "./store.ts";
 
 const realpathNative = typeof realpathSync.native === "function" ? realpathSync.native : realpathSync;
 
@@ -142,6 +142,52 @@ describe("custom-override three-layer store and seals", () => {
 		mkdirSync(join(agentDir, "drone", "harness"), { recursive: true });
 		symlinkSync(outside, join(agentDir, "drone", "harness", "override.json"));
 		expect(configStore(agentDir).get().sealStatus.global).toBe("tampered");
+	});
+});
+
+describe("custom-override project trust canonical spelling", () => {
+	it("matches Windows 8.3 short/long canonical spellings and fails closed on explicit false", () => {
+		const shortCwd = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\proj";
+		const longCwd = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\proj";
+		const lookupFrom = (table: Record<string, boolean | null>) => (_agent: string, target: string) =>
+			Object.hasOwn(table, target) ? (table[target] ?? null) : null;
+
+		expect(
+			resolveProjectTrust("/agent", shortCwd, longCwd, {
+				realpathCompat: () => shortCwd,
+				lookupTrust: lookupFrom({ [shortCwd]: true }),
+			}),
+		).toBe(true);
+
+		expect(
+			resolveProjectTrust("/agent", shortCwd, longCwd, {
+				realpathCompat: () => shortCwd,
+				lookupTrust: lookupFrom({ [longCwd]: true }),
+			}),
+		).toBe(true);
+
+		expect(
+			resolveProjectTrust("/agent", shortCwd, longCwd, {
+				realpathCompat: () => shortCwd,
+				lookupTrust: lookupFrom({ [longCwd]: true, [shortCwd]: false }),
+			}),
+		).toBe(false);
+
+		expect(
+			resolveProjectTrust("/agent", shortCwd, longCwd, {
+				realpathCompat: () => shortCwd,
+				lookupTrust: lookupFrom({ [longCwd]: false, [shortCwd]: true }),
+			}),
+		).toBe(false);
+
+		const singleSpy = vi.fn(() => true);
+		expect(
+			resolveProjectTrust("/agent", longCwd, longCwd, {
+				realpathCompat: () => longCwd,
+				lookupTrust: singleSpy,
+			}),
+		).toBe(true);
+		expect(singleSpy).toHaveBeenCalledTimes(1);
 	});
 });
 
