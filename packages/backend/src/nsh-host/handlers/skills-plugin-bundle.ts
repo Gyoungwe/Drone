@@ -29,10 +29,13 @@ const PLUGIN_CMD_EXTRA_RE = /[\s()[\]{}~]/;
 const PLUGIN_ARG_META_RE = /[;|&$`<>'"!?*]/;
 const PLUGIN_ARG_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 const PLUGIN_ARG_URI_RE = /^(?:file:|git\+|ssh:\/\/|ftp:\/\/|data:|javascript:)/i;
+const WIN_EXEC_EXT_RE = /\.(?:exe|cmd|bat|com|ps1|vbs|js|wsf)$/i;
+const BLOCKED_SHORT_FLAG_RE = /^-[a-z0-9]*[eprc]/i;
+const PKG_RUNNER_BINS = new Set("npx,npm,pnpm,yarn,bunx,uvx,uv,pipx".split(","));
+const PKG_RUNNER_URI_RE = /(?:^|[=@])(?:https?:\/\/|github:|gitlab:|bitbucket:|jsr:|npm:)/i;
+const BLOCKED_PKG_RUNNER_FLAGS = new Set("--from,--with,--with-requirements,--package,-p".split(","));
 const BLOCKED_SHELL_BINS = new Set(
-	"sh,bash,zsh,dash,fish,ksh,csh,tcsh,cmd,cmd.exe,powershell,powershell.exe,pwsh,pwsh.exe,wscript,cscript,mshta,env".split(
-		",",
-	),
+	"sh,bash,zsh,dash,fish,ksh,csh,tcsh,cmd,powershell,pwsh,wscript,cscript,mshta,env".split(","),
 );
 const BLOCKED_PLUGIN_FLAGS = new Set(
 	"-e,--eval,-p,--print,-r,--require,--import,--loader,--experimental-loader,-c,--call,--command,--shell,--exec,--index-url,--extra-index-url,--default-index,--registry,--privileged,-v,--volume,--mount,--net,--network".split(
@@ -55,17 +58,20 @@ function parseJsonObject(text: string, preserveOwnProtoKeys: boolean): Record<st
 	}
 }
 function assertSafePluginStdio(command: string, args: readonly string[] | undefined): void {
-	const bin = command.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
+	const bin = (command.split(/[\\/]/).at(-1)?.toLowerCase() ?? "").replace(WIN_EXEC_EXT_RE, "");
 	if (PLUGIN_CMD_EXTRA_RE.test(command) || BLOCKED_SHELL_BINS.has(bin)) {
 		throw new Error("Blocked unsafe plugin stdio command");
 	}
+	const isPkgRunner = PKG_RUNNER_BINS.has(bin);
 	for (const arg of args ?? []) {
 		const flag = (arg.split("=")[0] ?? "").toLowerCase();
 		if (
 			PLUGIN_ARG_META_RE.test(arg) ||
 			PLUGIN_ARG_TRAVERSAL_RE.test(arg) ||
 			PLUGIN_ARG_URI_RE.test(arg) ||
-			BLOCKED_PLUGIN_FLAGS.has(flag)
+			BLOCKED_PLUGIN_FLAGS.has(flag) ||
+			BLOCKED_SHORT_FLAG_RE.test(flag) ||
+			(isPkgRunner && (PKG_RUNNER_URI_RE.test(arg) || BLOCKED_PKG_RUNNER_FLAGS.has(flag)))
 		) {
 			throw new Error("Blocked unsafe plugin stdio argument");
 		}
