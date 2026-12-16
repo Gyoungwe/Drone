@@ -33,8 +33,9 @@ const IMAGE_MIME = new Map<string, string>([
 
 const CODE_EXT_RE =
 	/^(js|jsx|ts|tsx|mjs|cjs|py|r|json|yaml|yml|toml|css|go|rs|java|sh|bash|zsh|cpp|c|h|hpp|sql|xml|ini|conf)$/;
-const SENSITIVE_SEGMENT_RE =
-	/^(\.|id_(rsa|ed25519|ecdsa|dsa)|authorized_keys$|known_hosts$|_?netrc$)|(^|[._-])credentials|\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx)$|:/i;
+const SENSITIVE_SECRET_RE =
+	/^(id_(rsa|ed25519|ecdsa|dsa)|authorized_keys$|known_hosts$|_?netrc$)|(^|[._-])credentials|\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx)$|:/i;
+const SENSITIVE_ANCESTOR_RE = /^(\.(git|ssh|gnupg|aws|kube|docker|npm|netrc|npmrc|pypirc|pgpass)$|\.env)/i;
 
 function classifyAsset(filePath: string): { previewKind: MobilePreviewKind; mimeType: string } {
 	const ext = extname(filePath).slice(1).toLowerCase();
@@ -94,23 +95,26 @@ function foldCase(filePath: string): string {
 		: filePath;
 }
 
-function isSensitiveSegment(part: string): boolean {
+function matchesSensitiveName(part: string, allowBenignDot: boolean): boolean {
+	if (SENSITIVE_SECRET_RE.test(part)) return true;
+	return allowBenignDot ? SENSITIVE_ANCESTOR_RE.test(part) : part.startsWith(".");
+}
+
+function isSensitiveSegment(part: string, allowBenignDot = false): boolean {
 	const trimmed = part.replace(/[. ]+$/, "");
-	if (!trimmed || part === "." || part === ".." || trimmed === "." || trimmed === "..") return true;
-	if (SENSITIVE_SEGMENT_RE.test(part) || SENSITIVE_SEGMENT_RE.test(trimmed)) return true;
+	if (!trimmed || part !== trimmed || part === "." || part === "..") return true;
+	if (matchesSensitiveName(part, allowBenignDot)) return true;
 	if (/%[0-9a-f]{2}/i.test(part)) {
 		try {
 			const decoded = decodeURIComponent(part);
 			const decodedTrimmed = decoded.replace(/[. ]+$/, "");
 			if (
 				!decodedTrimmed ||
+				decoded !== decodedTrimmed ||
 				decoded === "." ||
 				decoded === ".." ||
-				decodedTrimmed === "." ||
-				decodedTrimmed === ".." ||
 				/[\\/]/.test(decoded) ||
-				SENSITIVE_SEGMENT_RE.test(decoded) ||
-				SENSITIVE_SEGMENT_RE.test(decodedTrimmed)
+				matchesSensitiveName(decoded, allowBenignDot)
 			) {
 				return true;
 			}
@@ -126,17 +130,17 @@ function assertSafeRelativeSegments(relPath: string): void {
 	const segments = relPath.split(/[\\/]/).filter(Boolean);
 	if (segments.length === 0) deny();
 	for (const part of segments) {
-		if (isSensitiveSegment(part)) deny();
+		if (isSensitiveSegment(part, false)) deny();
 	}
 }
 
-function assertSafeAbsoluteSegments(absPath: string): void {
+function assertSafeRootSegments(absPath: string): void {
 	if (!absPath || hasControlChars(absPath) || !isAbsolute(absPath)) deny();
 	const rootPrefix = parse(absPath).root;
 	const segments = absPath.slice(rootPrefix.length).split(/[\\/]/).filter(Boolean);
 	if (segments.length === 0) deny();
 	for (const part of segments) {
-		if (isSensitiveSegment(part)) deny();
+		if (isSensitiveSegment(part, true)) deny();
 	}
 }
 
@@ -146,13 +150,17 @@ function isContainedRelative(relPath: string): boolean {
 	return parts.length > 0 && !parts.includes("..");
 }
 
-function assertNoSymlinkSegments(baseDir: string, relPath: string): void {
+function statNoSymlinkFile(baseDir: string, relPath: string) {
 	let current = baseDir;
+	let leafStat: ReturnType<typeof lstatSync> | undefined;
 	for (const part of relPath.split(/[\\/]/).filter(Boolean)) {
 		current = resolve(current, part);
 		const st = lstatSync(current, { throwIfNoEntry: false });
 		if (!st || st.isSymbolicLink()) deny();
+		leafStat = st;
 	}
+	if (!leafStat?.isFile()) deny();
+	return leafStat;
 }
 
 function resolveRelativeInside(root: string, base: string, targetInput: string): string {
@@ -163,12 +171,18 @@ function resolveRelativeInside(root: string, base: string, targetInput: string):
 		if (!isContainedRelative(sub)) deny();
 		return sub;
 	}
-	assertSafeAbsoluteSegments(targetInput);
+	assertSafeRootSegments(targetInput);
 	const absInput = resolve(targetInput);
 	const relFromRoot = relative(root, absInput);
-	if (isContainedRelative(relFromRoot)) return relFromRoot;
+	if (isContainedRelative(relFromRoot)) {
+		assertSafeRelativeSegments(relFromRoot);
+		return relFromRoot;
+	}
 	const relFromBase = relative(base, absInput);
-	if (isContainedRelative(relFromBase)) return relFromBase;
+	if (isContainedRelative(relFromBase)) {
+		assertSafeRelativeSegments(relFromBase);
+		return relFromBase;
+	}
 	const canonTarget = canonical(absInput);
 	const relCanon = relative(base, canonTarget);
 	if (!isContainedRelative(relCanon)) deny();
@@ -180,6 +194,7 @@ function resolveRelativeInside(root: string, base: string, targetInput: string):
 		cursor = dirname(cursor);
 	}
 	if (foldCase(canonical(cursor)) !== foldCase(base)) deny();
+	assertSafeRelativeSegments(relCanon);
 	return relCanon;
 }
 
@@ -232,13 +247,13 @@ export class MobileAssets {
 	}
 
 	private async openChecked({ root, path: targetInput }: AssetGrant) {
-		assertSafeAbsoluteSegments(root);
+		assertSafeRootSegments(root);
 		const base = canonical(root);
-		assertSafeAbsoluteSegments(base);
+		assertSafeRootSegments(base);
 
 		const sub = resolveRelativeInside(root, base, targetInput);
 		assertSafeRelativeSegments(sub);
-		assertNoSymlinkSegments(base, sub);
+		statNoSymlinkFile(base, sub);
 
 		const parentSub = dirname(sub);
 		const entries = await this.invoke("workspace.listFiles", parentSub === "." ? [root] : [root, parentSub]);
@@ -261,13 +276,19 @@ export class MobileAssets {
 		if (!isContainedRelative(canonicalSub)) deny();
 		assertSafeRelativeSegments(canonicalSub);
 		if (foldCase(target) !== foldCase(expectedTarget)) deny();
+		const beforeStat = statNoSymlinkFile(base, sub);
 
 		const file = await open(target, OPEN_RDONLY_FLAGS);
 		try {
 			const info = await file.stat();
+			const afterStat = statNoSymlinkFile(base, sub);
 			if (
 				!info.isFile() ||
 				info.size > MAX_PREVIEW_BYTES ||
+				info.dev !== beforeStat.dev ||
+				info.ino !== beforeStat.ino ||
+				info.dev !== afterStat.dev ||
+				info.ino !== afterStat.ino ||
 				foldCase(canonical(expectedTarget)) !== foldCase(target)
 			) {
 				deny();
