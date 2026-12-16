@@ -15,6 +15,12 @@ import type {
 } from "../extensions/pi-core-library";
 import { authorKind, botIdOf, type MemoryAuthor, type MemoryClaim, USER_AUTHOR } from "../memory/author";
 import { projectLayerAvailable } from "../memory/placement";
+import { resolveGlobalMemoryDir } from "./memory-global-dir";
+
+export interface MemoryUserPortOptions {
+	readonly agentDir?: () => string;
+	readonly globalMemoryDir?: () => string;
+}
 
 /** Both layers use the public pi-core library, acting as the user. */
 export interface MemoryUserPort {
@@ -67,8 +73,12 @@ function fileView(
 	};
 }
 
-function locate(layer: "project" | "global", cwd: string | null): PiCoreLocation {
-	if (layer === "global") return { layer };
+function locate(
+	layer: "project" | "global",
+	cwd: string | null,
+	resolveGlobalDir: () => string,
+): PiCoreLocation {
+	if (layer === "global") return { layer, globalDir: resolveGlobalDir() };
 	if (!cwd || !projectLayerAvailable(cwd)) throw new Error("This folder has no project memory layer");
 	return { layer, projectPath: cwd };
 }
@@ -79,8 +89,9 @@ async function createEntry(
 	piCore: PiCoreSource,
 	cwd: string | null,
 	input: MemoryCreateInput,
+	resolveGlobalDir: () => string,
 ): Promise<{ ref: MemoryEntryRef; revisionId?: number }> {
-	const change = (await piCore.lib()).saveMemoryAsUser(locate(input.layer, cwd), {
+	const change = (await piCore.lib()).saveMemoryAsUser(locate(input.layer, cwd, resolveGlobalDir), {
 		type: input.type ?? "project",
 		name: input.title,
 		description: input.description?.trim() || input.title,
@@ -95,11 +106,12 @@ async function findEntriesBySource(
 	piCore: PiCoreSource,
 	cwd: string | null,
 	query: MemorySourceQuery,
+	resolveGlobalDir: () => string,
 ): Promise<MemoryEntryView[]> {
 	const lib = await piCore.lib();
 	const results: MemoryEntryView[] = [];
 	const searchLayer = (layer: "project" | "global") => {
-		const location = locate(layer, cwd);
+		const location = locate(layer, cwd, resolveGlobalDir);
 		const { revisions } = lib.memoryHistory(location);
 		for (const entry of lib.findMemoriesBySource(location, query).matches) {
 			results.push(fileView(layer, entry, revisions));
@@ -110,10 +122,15 @@ async function findEntriesBySource(
 	return results;
 }
 
-export function createMemoryUserPort(piCore: PiCoreSource): MemoryUserPort {
+export function createMemoryUserPort(
+	piCore: PiCoreSource,
+	options: MemoryUserPortOptions = {},
+): MemoryUserPort {
+	const resolveGlobalDir = () =>
+		options.globalMemoryDir?.() ?? resolveGlobalMemoryDir({ agentDir: options.agentDir?.() });
 	const layerViews = async (layer: "project" | "global", cwd: string | null) => {
 		const lib = await piCore.lib();
-		const location = locate(layer, cwd);
+		const location = locate(layer, cwd, resolveGlobalDir);
 		const { revisions } = lib.memoryHistory(location);
 		const files = lib.listMemories(location).entries.map((entry) => fileView(layer, entry, revisions));
 		return files;
@@ -124,7 +141,7 @@ export function createMemoryUserPort(piCore: PiCoreSource): MemoryUserPort {
 		patch: MemoryEditPatch,
 	) => {
 		const lib = await piCore.lib();
-		const location = locate(ref.layer, cwd);
+		const location = locate(ref.layer, cwd, resolveGlobalDir);
 		const entry = lib.listMemories(location).entries.find((item) => item.file === ref.file);
 		if (!entry) throw new Error(`No such memory entry: ${ref.file}`);
 		const claim = patch.claim ?? entry.claim ?? undefined;
@@ -150,20 +167,28 @@ export function createMemoryUserPort(piCore: PiCoreSource): MemoryUserPort {
 				global: await layerViews("global", cwd),
 			};
 		},
-		create: (cwd, input) => createEntry(piCore, cwd, input),
+		create: (cwd, input) => createEntry(piCore, cwd, input, resolveGlobalDir),
 		edit: async (cwd, ref, patch) => {
 			if (ref.kind !== "file") throw new Error("Observation IDs were retired. Refresh the memory list.");
 			return saveFile(cwd, ref, patch);
 		},
 		delete: async (cwd, ref) => {
 			if (ref.kind !== "file") return { removed: false };
-			const change = (await piCore.lib()).forgetMemoryAsUser(locate(ref.layer, cwd), ref.file);
+			const change = (await piCore.lib()).forgetMemoryAsUser(
+				locate(ref.layer, cwd, resolveGlobalDir),
+				ref.file,
+			);
 			return change ? { removed: true, ...receipt(change) } : { removed: false };
 		},
 		undo: async (cwd, target) => {
 			if (target.kind !== "file") throw new Error(`memory-revision-not-found: ${target.revisionId}`);
-			return receipt((await piCore.lib()).undoMemoryRevision(locate(target.layer, cwd), target.revisionId));
+			return receipt(
+				(await piCore.lib()).undoMemoryRevision(
+					locate(target.layer, cwd, resolveGlobalDir),
+					target.revisionId,
+				),
+			);
 		},
-		findBySource: (cwd, query) => findEntriesBySource(piCore, cwd, query),
+		findBySource: (cwd, query) => findEntriesBySource(piCore, cwd, query, resolveGlobalDir),
 	};
 }

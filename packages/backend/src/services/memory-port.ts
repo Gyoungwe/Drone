@@ -5,7 +5,7 @@ import type {
 	PiCoreSource,
 } from "../extensions/pi-core-library";
 import { projectLayerAvailable } from "../memory/placement";
-import { createMemoryUserPort, type MemoryUserPort } from "./memory-user-port";
+import { createMemoryUserPort, type MemoryUserPort, type MemoryUserPortOptions } from "./memory-user-port";
 
 export interface MemoryServicePort extends MemoryUserPort {
 	projectMemoryCount(cwd: string): Promise<number>;
@@ -15,7 +15,10 @@ export interface MemoryServicePort extends MemoryUserPort {
 	resolveProposal?(input: PiCoreResolveMemoryProposalInput): Promise<PiCoreResolveMemoryProposalResult>;
 }
 
-export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort {
+export function createMemoryServicePort(
+	piCore: PiCoreSource,
+	options: MemoryUserPortOptions = {},
+): MemoryServicePort {
 	// Only imported observations are in scope. Never clear user or bot durable files.
 	const clear = async (cwd: string) => {
 		if (!projectLayerAvailable(cwd)) throw new Error(MEMORY_ERROR_CODES.projectLayerUnavailable);
@@ -33,7 +36,7 @@ export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort
 		return { cleared };
 	};
 	return {
-		...createMemoryUserPort(piCore),
+		...createMemoryUserPort(piCore, options),
 		projectMemoryCount: async (cwd) => (await piCore.lib()).projectMemoryCount(cwd),
 		copyProjectMemories: async (source, target) => (await piCore.lib()).copyProjectMemories(source, target),
 		clear: async (cwd) => {

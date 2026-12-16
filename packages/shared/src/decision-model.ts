@@ -110,6 +110,9 @@ export interface DecisionCorpusClearResult {
 	cleared: number;
 }
 
+export type MemoryProposalType = "user" | "feedback" | "project" | "reference";
+export type MemoryProposalLayer = "project" | "global";
+
 export interface PendingMemoryProposal {
 	sessionId: string;
 	cwd: string;
@@ -120,6 +123,8 @@ export interface PendingMemoryProposal {
 	createdAt: number;
 	suggestedTitle?: string;
 	suggestedContent?: string;
+	suggestedType?: MemoryProposalType;
+	suggestedLayer?: MemoryProposalLayer;
 }
 
 export type DecisionOutcomeQuestion = "memory-write-gate.v1" | "bot-dispatch.v1";

@@ -47,30 +47,12 @@ export interface AccountQuotaSnapshot {
 	providers?: readonly AccountQuotaProviderItem[];
 }
 
-export interface MemoryItem {
-	id: string;
-	scope: "project" | "global";
-	title: string;
-	content: string;
-	projectCwd?: string;
-	updatedAt: number;
-}
-
-export interface MemoryProposal {
-	id: string;
-	sourcePath: string;
-	sourceSessionTitle?: string;
-	title: string;
-	summary: string;
-	suggestedScope: "project" | "global";
-	status: "pending" | "accepted" | "dismissed";
-}
-
-export interface ResolveProposalOptions {
-	readonly projectCwd?: string;
-	readonly editedTitle?: string;
-	readonly editedContent?: string;
-}
+export type {
+	MemoryItem,
+	MemoryProposal,
+	MemoryProposalType,
+	ResolveProposalOptions,
+} from "./types-memory.ts";
 
 export interface BuiltinExtensionInfo {
 	source: string;

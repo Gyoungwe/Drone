@@ -11,6 +11,7 @@ import type { BundledExtensionPackage } from "./bundled";
 export interface PiCoreLocation {
 	readonly layer: "project" | "global";
 	readonly projectPath?: string;
+	readonly globalDir?: string | null;
 }
 
 type PiCoreMemorySourceKind = "doi" | "zotero" | "wiki" | "handoff" | "artifact" | "url" | "note";
@@ -66,6 +67,8 @@ interface PiCoreUserInput {
 	file?: string;
 }
 
+export type PiCoreMemoryProposalType = "user" | "feedback" | "project" | "reference";
+
 export interface PiCorePendingMemoryProposal {
 	readonly traceId: string;
 	readonly gateTraceId?: string;
@@ -73,6 +76,8 @@ export interface PiCorePendingMemoryProposal {
 	readonly body: string;
 	readonly basis?: "user-stated";
 	readonly userQuote?: string;
+	readonly suggestedType?: PiCoreMemoryProposalType;
+	readonly suggestedLayer?: "project" | "global";
 }
 
 export interface PiCoreMemoryProposalResolutionEntry {
@@ -89,6 +94,7 @@ export interface PiCoreResolveMemoryProposalInput {
 	readonly globalDir?: string | null;
 	readonly editedName?: string;
 	readonly editedBody?: string;
+	readonly idempotencyKey?: string;
 	readonly events?: {
 		emit(topic: string, payload: unknown): void;
 	};

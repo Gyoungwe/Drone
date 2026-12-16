@@ -49,3 +49,81 @@ export function summaryCompleter(
 			.trim();
 	};
 }
+
+export const LAYA_SUMMARY_MODEL_NOTICE_KEY = "laya-summary-model-missing";
+export const LAYA_SUMMARY_MODEL_NOTICE_TEXT =
+	"已开启 Laya 记忆门控，但尚未配置轻量摘要模型；请在「设置 › 模型与供应商」配置轻量摘要模型以启用记忆沉淀提案。";
+
+export interface LayaSummaryModelNoticeDeps {
+	readonly isLayaEnabled: () => Promise<boolean>;
+	readonly getSummaryModel: () => Promise<string | undefined>;
+	readonly emitStatus: (sessionId: string, key: string, text: string) => void;
+}
+
+export interface LayaSummaryModelNotifier {
+	notifyOnAgentSettled(sessionId: string): Promise<boolean>;
+	reset(): void;
+}
+
+/**
+ * Process-wide once-only gentle status notice on `agent_settled` when Laya is enabled
+ * without a configured summaryModel / translationModel. Never falls back to `ctx.model`.
+ */
+export function createLayaSummaryModelNotifier(deps: LayaSummaryModelNoticeDeps): LayaSummaryModelNotifier {
+	let notified = false;
+	let inFlight: Promise<boolean> | null = null;
+
+	return {
+		notifyOnAgentSettled: (sessionId: string): Promise<boolean> => {
+			if (notified) return Promise.resolve(false);
+			if (inFlight) return inFlight;
+			inFlight = (async () => {
+				try {
+					const enabled = await deps.isLayaEnabled();
+					if (!enabled) return false;
+					const configured = (await deps.getSummaryModel())?.trim();
+					if (configured) return false;
+					if (notified) return false;
+					notified = true;
+					deps.emitStatus(sessionId, LAYA_SUMMARY_MODEL_NOTICE_KEY, LAYA_SUMMARY_MODEL_NOTICE_TEXT);
+					return true;
+				} catch {
+					return false;
+				} finally {
+					inFlight = null;
+				}
+			})();
+			return inFlight;
+		},
+		reset: () => {
+			notified = false;
+			inFlight = null;
+		},
+	};
+}
+
+export function createHostLayaSummaryNotifier(host: {
+	readonly fastbrain?: {
+		readonly decisionModel: { getSettings(): Promise<{ enabled: boolean }> };
+	};
+	readonly models: {
+		getSummaryModel(): Promise<string | null | undefined>;
+		getTranslationModel(): Promise<string | null | undefined>;
+	};
+	emitEvent(sessionId: string, event: { type: "extension_status"; key: string; text: string }): void;
+}): (sessionId: string) => void {
+	const notifier = createLayaSummaryModelNotifier({
+		isLayaEnabled: async () => {
+			const settings = await host.fastbrain?.decisionModel.getSettings();
+			return settings?.enabled === true;
+		},
+		getSummaryModel: async () =>
+			(await host.models.getSummaryModel())?.trim() ||
+			(await host.models.getTranslationModel())?.trim() ||
+			undefined,
+		emitStatus: (sessionId, key, text) => host.emitEvent(sessionId, { type: "extension_status", key, text }),
+	});
+	return (sessionId: string) => {
+		void notifier.notifyOnAgentSettled(sessionId);
+	};
+}
