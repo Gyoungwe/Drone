@@ -7,6 +7,7 @@ import type {
 	PermissionRequest,
 	SubagentHandoffSnapshot,
 } from "./client-types.ts";
+import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
 import type {
 	SkillRepoUpdateCheckResult,
@@ -368,6 +369,7 @@ export type DroneEvent =
 	| { type: "access_mode"; mode: MobileAccessMode }
 	| { type: "local_laya_progress"; status: LocalLayaStatusView }
 	| { type: "subagent_handoff"; sessionId: string; handoff: SubagentHandoffSnapshot }
+	| ResearchPlanUpdatedEvent
 	| UpdateProgressEvent;
 
 export interface NshRpcV0403Methods {

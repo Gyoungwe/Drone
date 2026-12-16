@@ -30,6 +30,15 @@ export interface PermissionGateOptions {
 	irreversibleMode?: () => PermissionMode;
 	/** Optional taint state for the session; when tainted, mode-independent taint-guard enforces high-risk tool gates. */
 	getTaint?: () => { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean } | undefined;
+	/** Optional bioinformatics run-dir isolation context for mode-independent L1 path & bash isolation gating. */
+	getRunDir?: () =>
+		| {
+				runDir?: string;
+				protectedDataDirs?: readonly string[];
+				isolationVerified?: boolean;
+				interactive?: boolean;
+		  }
+		| undefined;
 }
 
 export interface PermissionGateExtensions {
@@ -104,6 +113,7 @@ function resolveLocalTarget(
 }
 
 const TAINT_CONTEXT_PROP = "__droneTaintContext";
+const RUN_DIR_CONTEXT_PROP = "__droneRunDirContext";
 
 function withCtxOverrides(
 	ctx: ExtensionContext,
@@ -111,12 +121,19 @@ function withCtxOverrides(
 		cwd?: string;
 		overrideCwd?: boolean;
 		taintContext?: { tainted: boolean; taintSources?: readonly string[]; interactive: boolean };
+		runDirContext?: {
+			runDir: string;
+			protectedDataDirs?: readonly string[];
+			isolationVerified?: boolean;
+			interactive: boolean;
+		};
 	},
 ): ExtensionContext {
 	return new Proxy(ctx, {
 		get(target, prop) {
 			if (overrides.overrideCwd && prop === "cwd") return overrides.cwd;
 			if (overrides.taintContext && prop === TAINT_CONTEXT_PROP) return overrides.taintContext;
+			if (overrides.runDirContext && prop === RUN_DIR_CONTEXT_PROP) return overrides.runDirContext;
 			const value = Reflect.get(target, prop, target);
 			return typeof value === "function" ? value.bind(target) : value;
 		},
@@ -150,12 +167,23 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 					interactive: taintInteractive,
 				}
 			: undefined;
+		const runDir = options?.getRunDir?.();
+		const runDirInteractive = runDir?.interactive !== undefined ? runDir.interactive === true : interactive;
+		const runDirContext = runDir?.runDir?.trim()
+			? {
+					runDir: runDir.runDir.trim(),
+					...(runDir.protectedDataDirs?.length ? { protectedDataDirs: runDir.protectedDataDirs } : {}),
+					...(runDir.isolationVerified !== undefined ? { isolationVerified: runDir.isolationVerified } : {}),
+					interactive: runDirInteractive,
+				}
+			: undefined;
 		const effectiveCtx =
-			local || taintContext
+			local || taintContext || runDirContext
 				? withCtxOverrides(ctx, {
 						overrideCwd: local,
 						cwd: target.cwd,
 						taintContext,
+						runDirContext,
 					})
 				: ctx;
 		const data: EvaluatePermission<ToolCallEvent, ExtensionContext> = {

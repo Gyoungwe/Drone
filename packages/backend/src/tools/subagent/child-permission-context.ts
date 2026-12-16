@@ -9,6 +9,9 @@ export interface ChildPermissionContext {
 	readonly taskSummary?: string;
 	readonly tainted?: boolean;
 	readonly taintSources?: readonly string[];
+	readonly runDir?: string;
+	readonly protectedDataDirs?: readonly string[];
+	readonly isolationVerified?: boolean;
 }
 
 export function childPermissionMode(context: ChildPermissionContext): PermissionMode {

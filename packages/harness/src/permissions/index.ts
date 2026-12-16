@@ -13,6 +13,7 @@ export {
 	subscribePermissionMode,
 } from "./mode.ts";
 export * from "./paths.ts";
+export * from "./run-dir-guard.ts";
 export * from "./taint-guard.ts";
 export * from "./task-consent.ts";
 export * from "./tmp-zone.ts";

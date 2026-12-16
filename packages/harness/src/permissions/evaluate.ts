@@ -23,6 +23,7 @@ import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
 import { confirmViaUi } from "./confirm.ts";
 import { suggestPattern, toolTargetPath } from "./paths.ts";
+import { applyRunDirGuard, type RunDirGuardContext } from "./run-dir-guard.ts";
 import { guardTaintedToolCall, readCtxTaintContext } from "./taint-guard.ts";
 import { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone.ts";
@@ -46,6 +47,7 @@ export interface PermissionEvalDeps {
 	readonly tainted?: () => boolean;
 	readonly taintSources?: () => readonly string[];
 	readonly interactive?: () => boolean;
+	readonly runDirContext?: () => RunDirGuardContext | undefined;
 }
 
 interface PathBoundaryResult {
@@ -332,6 +334,8 @@ export async function evaluatePermissionCall(
 	if (bot) return bot;
 	const tainted = await applyTaintGuard(event, ctx, deps, projectRoot);
 	if (tainted) return tainted;
+	const runDir = await applyRunDirGuard(event, ctx, deps, projectRoot);
+	if (runDir) return runDir;
 	const config = deps.loadConfig();
 	if (!config.enabled) return;
 
