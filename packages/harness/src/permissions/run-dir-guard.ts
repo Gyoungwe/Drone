@@ -1,5 +1,5 @@
-import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import {
 	matchTextFor,
@@ -8,7 +8,7 @@ import {
 } from "@gyoungwe/drone-contracts/permissions";
 import type { PermissionAuditLog } from "./audit.ts";
 import { confirmViaUi } from "./confirm.ts";
-import { suggestPattern, toolTargetPath } from "./paths.ts";
+import { canonicalizeTargetSync, isInsideRoot, suggestPattern, toolTargetPath } from "./paths.ts";
 
 export const RUN_DIR_CONTEXT_PROP = "__droneRunDirContext";
 export type RunDirGuardCategory = "outside-run-dir" | "protected-data-dir" | "unverified-bash-isolation";
@@ -70,37 +70,6 @@ function resolveBase(context: RunDirGuardContext | undefined): string | undefine
 		if (trimmed && isAbsolute(trimmed)) return trimmed;
 	}
 	return undefined;
-}
-
-function canonicalizeTargetSync(targetPath: string): string | undefined {
-	let cursor = resolve(targetPath);
-	const suffix: string[] = [];
-	const real = typeof realpathSync.native === "function" ? realpathSync.native : realpathSync;
-	for (;;) {
-		try {
-			return resolve(real(cursor), ...suffix);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
-			try {
-				lstatSync(cursor);
-				return undefined;
-			} catch (missing) {
-				if ((missing as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
-			}
-			const parent = dirname(cursor);
-			if (parent === cursor) return undefined;
-			suffix.unshift(basename(cursor));
-			cursor = parent;
-		}
-	}
-}
-
-function isInsideRoot(root: string, target: string): boolean {
-	const fold = process.platform === "win32" || process.platform === "darwin";
-	const a = fold ? root.normalize("NFC").toLowerCase() : root;
-	const b = fold ? target.normalize("NFC").toLowerCase() : target;
-	const rel = relative(a, b);
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function resolveProtectedDirs(

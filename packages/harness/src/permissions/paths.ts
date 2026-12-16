@@ -1,5 +1,6 @@
+import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { basename, dirname, isAbsolute, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { suggestPatternForHome } from "@gyoungwe/drone-contracts/permissions";
 
@@ -37,3 +38,39 @@ export function toolTargetPath(raw: string, base: string | undefined): string | 
 
 export const suggestPattern = (tool: string, input: Record<string, unknown>) =>
 	suggestPatternForHome(tool, input, homedir());
+
+/**
+ * 同步规范化目标路径（逐级回溯到最近存在的祖先做 realpath，再拼回未落盘后缀）。
+ * 遇到悬空符号链接或非 ENOENT 错误时返回 undefined，确保调用方 fail-closed。
+ */
+export function canonicalizeTargetSync(targetPath: string): string | undefined {
+	let cursor = resolve(targetPath);
+	const suffix: string[] = [];
+	const real = typeof realpathSync.native === "function" ? realpathSync.native : realpathSync;
+	for (;;) {
+		try {
+			return resolve(real(cursor), ...suffix);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+			try {
+				lstatSync(cursor);
+				// Dangling symlink: never treat as an ordinary non-existent file.
+				return undefined;
+			} catch (missing) {
+				if ((missing as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+			}
+			const parent = dirname(cursor);
+			if (parent === cursor) return undefined;
+			suffix.unshift(basename(cursor));
+			cursor = parent;
+		}
+	}
+}
+
+export function isInsideRoot(root: string, target: string): boolean {
+	const fold = process.platform === "win32" || process.platform === "darwin";
+	const a = fold ? root.normalize("NFC").toLowerCase() : root;
+	const b = fold ? target.normalize("NFC").toLowerCase() : target;
+	const rel = relative(a, b);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
