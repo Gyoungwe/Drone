@@ -11,6 +11,12 @@ afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+function realpathNative(targetPath: string): string {
+	return typeof realpathSync.native === "function"
+		? realpathSync.native(targetPath)
+		: realpathSync(targetPath);
+}
+
 function makeTempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	tempDirs.push(dir);
@@ -25,7 +31,7 @@ it("resolves a valid session file inside subagentSessionsRoot and reopens it via
 	mkdirSync(childDir, { recursive: true });
 
 	const initial = await openOrCreateChildSessionManager({
-		canonicalCwd: realpathSync(projectDir),
+		canonicalCwd: realpathNative(projectDir),
 		sessionsRoot,
 		childDir,
 	});
@@ -41,20 +47,20 @@ it("resolves a valid session file inside subagentSessionsRoot and reopens it via
 			version: 3,
 			id: sessionId,
 			timestamp: new Date().toISOString(),
-			cwd: realpathSync(projectDir),
+			cwd: realpathNative(projectDir),
 		})}\n`,
 	);
 
-	expect(resolveResumeSessionFile(sessionFile, sessionsRoot)).toBe(realpathSync(sessionFile));
+	expect(resolveResumeSessionFile(sessionFile, sessionsRoot)).toBe(realpathNative(sessionFile));
 
 	const reopened = await openOrCreateChildSessionManager({
-		canonicalCwd: realpathSync(projectDir),
+		canonicalCwd: realpathNative(projectDir),
 		sessionsRoot,
 		childDir,
 		resumeSessionFile: sessionFile,
 	});
 	expect(reopened.getSessionId()).toBe(sessionId);
-	expect(reopened.getSessionFile()).toBe(realpathSync(sessionFile));
+	expect(reopened.getSessionFile()).toBe(realpathNative(sessionFile));
 });
 
 it("rejects resumeSessionFile escaping subagentSessionsRoot via traversal or symlink", () => {

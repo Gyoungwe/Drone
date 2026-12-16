@@ -47,6 +47,12 @@ import { spawnBotChildSession } from "./runner";
 
 const tempDirs: string[] = [];
 
+function realpathNative(targetPath: string): string {
+	return typeof realpathSync.native === "function"
+		? realpathSync.native(targetPath)
+		: realpathSync(targetPath);
+}
+
 function makeTempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	tempDirs.push(dir);
@@ -126,10 +132,10 @@ describe("child project trust", () => {
 		const isProjectTrusted = vi.fn(() => false);
 
 		expect(resolveChildProjectTrust({ parentCwd, childCwd, isProjectTrusted })).toEqual({
-			cwd: realpathSync(childCwd),
+			cwd: realpathNative(childCwd),
 			trusted: false,
 		});
-		expect(isProjectTrusted).toHaveBeenCalledWith(realpathSync(childCwd));
+		expect(isProjectTrusted).toHaveBeenCalledWith(realpathNative(childCwd));
 	});
 
 	it("rejects child cwd outside parent root and fails closed when trust lookup throws", () => {
@@ -183,9 +189,9 @@ it("keeps project settings on the checked real path after the cwd symlink is ret
 	const trust = resolveChildProjectTrust({
 		parentCwd: trustedDir,
 		childCwd: linkCwd,
-		isProjectTrusted: (cwd) => cwd === realpathSync(trustedDir),
+		isProjectTrusted: (cwd) => cwd === realpathNative(trustedDir),
 	});
-	expect(trust).toEqual({ cwd: realpathSync(trustedDir), trusted: true });
+	expect(trust).toEqual({ cwd: realpathNative(trustedDir), trusted: true });
 
 	unlinkSync(linkCwd);
 	symlinkSync(untrustedDir, linkCwd, "dir");

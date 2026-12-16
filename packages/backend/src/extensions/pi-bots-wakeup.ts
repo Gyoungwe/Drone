@@ -179,6 +179,7 @@ function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord)
 const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
 const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
 const UNTRUSTED_MARKER_RE = /\[?\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?\s*\]?/giu;
+const ZERO_WIDTH_OR_FORMAT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}]+/gu;
 
 function flattenSingleLine(text: string): string {
 	return text
@@ -237,7 +238,7 @@ function wakeupSummary(
 		tailLines.push(`Stats: checks=${passed}/${checks}, findings=${findings}`);
 	}
 	const reportPath = safeText(handoff?.reportPath, 120);
-	if (reportPath) tailLines.push(`Full report: ${flattenSingleLine(reportPath)}`);
+	if (reportPath && !taint.tainted) tailLines.push(`Full report: ${flattenSingleLine(reportPath)}`);
 	const instruction =
 		verification === "signed"
 			? "如需完整正文请按需读取回执。请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。"
@@ -246,8 +247,10 @@ function wakeupSummary(
 	const tailText = tailLines.length > 0 ? `\n${tailLines.join("\n")}` : "";
 	const bodyBudget = Math.max(0, WAKEUP_SUMMARY_MAX_CHARS - instruction.length - 1);
 	const summaryBudget = Math.max(0, bodyBudget - headerText.length - tailText.length - 1);
-	const untrustedBody =
-		taint.tainted && blockingReason ? `${rawSummary} | Blocking: ${blockingReason}` : rawSummary;
+	const untrustedParts = [rawSummary];
+	if (taint.tainted && blockingReason) untrustedParts.push(`Blocking: ${blockingReason}`);
+	if (taint.tainted && reportPath) untrustedParts.push(`Full report: ${reportPath}`);
+	const untrustedBody = untrustedParts.join(" | ");
 	const summaryLine = taint.tainted
 		? formatDelimitedSummary(untrustedBody, summaryBudget)
 		: flattenSingleLine(rawSummary).slice(0, summaryBudget);
@@ -266,6 +269,8 @@ function formatDelimitedSummary(summary: string, budget: number): string {
 	const overhead = UNTRUSTED_DATA_START.length + UNTRUSTED_DATA_END.length + 2;
 	if (budget <= overhead) return "";
 	const sanitized = flattenSingleLine(summary)
+		.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "")
+		.normalize("NFKC")
 		.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]")
 		.slice(0, budget - overhead);
 	return `${UNTRUSTED_DATA_START} ${sanitized} ${UNTRUSTED_DATA_END}`;
