@@ -1,43 +1,28 @@
 import type { LiteratureRefinedBlock } from "../types";
+import {
+	buildOverlaySpans,
+	buildVisualLines,
+	collectRuns,
+	multiplyTransform,
+	type PdfTextContentLike,
+	type PdfTransformFn,
+	type PdfViewportLike,
+	partitionReadingStreams,
+	type VisualLine,
+} from "./literature-pdf-columns";
 
-export interface PdfViewportLike {
-	width: number;
-	height: number;
-	transform: number[];
-}
-export interface PdfTextContentLike {
-	items: readonly unknown[];
-	styles?: Record<string, { fontFamily?: string }>;
-}
-export type PdfTransformFn = (m1: number[], m2: number[]) => number[];
+export type { PdfTextContentLike, PdfTransformFn, PdfViewportLike };
+
 export interface ExtractedPageLayout {
 	spans: string[];
 	text: string;
 	blocks: LiteratureRefinedBlock[];
 	hasFigureCaption: boolean;
 }
-interface PositionedRun {
-	str: string;
-	x: number;
-	y: number;
-	width: number;
-	fontSize: number;
-	isMono: boolean;
-	isBold: boolean;
-}
-interface VisualLine {
-	runs: PositionedRun[];
-	x: number;
-	y: number;
-	fontSize: number;
-	isMono: boolean;
-	isBold: boolean;
-	centered: boolean;
-	text: string;
-}
 
-const MONO_FONT_RE = /(?:courier|mono|consolas|menlo|monaco|inconsolata|fira\s*code|cmtt|txtt|tt\d)/i;
-const BOLD_FONT_RE = /(?:bold|black|heavy|demi|semibold|medi|cmbx|bx\d)/i;
+const SAFE_FIGURE_IMAGE_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const CJK_END_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]$/;
+const CJK_START_RE = /^[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
 const CAPTION_RE =
 	/^(?:Fig(?:ure|\.)?|Table|Supplementary\s+(?:Fig(?:ure|\.)?|Table)|Extended\s+Data\s+(?:Fig(?:ure|\.)?|Table)|图|表)\s*\d+[A-Za-z]?(?:[\s.:：—–-]|$)/i;
 const LIST_ITEM_RE = /^(?:[•●▪◦‣–—*-]\s+|\d+[.)]\s+|\([a-z0-9]+\)\s+|[a-z]\)\s+)/i;
@@ -53,139 +38,6 @@ const IMAGE_OP_NAMES = [
 	"paintImageXObjectRepeat",
 	"paintJpegXObject",
 ] as const;
-
-function escapeHtml(text: string): string {
-	return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
-function multiplyTransform(m1: number[], m2: number[]): number[] {
-	const [a1 = 1, b1 = 0, c1 = 0, d1 = 1, e1 = 0, f1 = 0] = m1;
-	const [a2 = 1, b2 = 0, c2 = 0, d2 = 1, e2 = 0, f2 = 0] = m2;
-	return [
-		a1 * a2 + c1 * b2,
-		b1 * a2 + d1 * b2,
-		a1 * c2 + c1 * d2,
-		b1 * c2 + d1 * d2,
-		a1 * e2 + c1 * f2 + e1,
-		b1 * e2 + d1 * f2 + f1,
-	];
-}
-
-function collectRuns(
-	content: PdfTextContentLike,
-	viewport: PdfViewportLike,
-	transformFn: PdfTransformFn,
-): PositionedRun[] {
-	const styles = content.styles ?? {};
-	const runs: PositionedRun[] = [];
-	for (const raw of content.items) {
-		const item = raw as { str?: unknown; transform?: unknown; width?: unknown; fontName?: unknown };
-		if (
-			typeof item.str !== "string" ||
-			!item.str.trim() ||
-			!Array.isArray(item.transform) ||
-			item.transform.length < 6
-		)
-			continue;
-		const m = transformFn(viewport.transform, item.transform as number[]);
-		const fontSize = Math.hypot(m[2] ?? 0, m[3] ?? 0) || Math.hypot(m[0] ?? 0, m[1] ?? 0) || 12;
-		const width =
-			typeof item.width === "number" && Number.isFinite(item.width) && item.width > 0
-				? item.width
-				: fontSize * item.str.length * 0.45;
-		const fontName = typeof item.fontName === "string" ? item.fontName : "";
-		const fontFamily = fontName && styles[fontName]?.fontFamily ? String(styles[fontName].fontFamily) : "";
-		runs.push({
-			str: item.str,
-			x: m[4] ?? 0,
-			y: m[5] ?? 0,
-			width,
-			fontSize,
-			isMono: MONO_FONT_RE.test(fontName) || MONO_FONT_RE.test(fontFamily),
-			isBold: BOLD_FONT_RE.test(fontName),
-		});
-	}
-	return runs;
-}
-
-function needsHorizontalSpace(prev: PositionedRun, curr: PositionedRun): boolean {
-	if (prev.str.endsWith(" ") || curr.str.startsWith(" ")) return false;
-	const gap = curr.x - (prev.x + prev.width);
-	const refSize = Math.max(prev.fontSize, curr.fontSize, 1);
-	return gap > 0.12 * refSize;
-}
-
-function buildVisualLines(runs: PositionedRun[], pageWidth: number): VisualLine[] {
-	if (!runs.length) return [];
-	const sorted = [...runs].sort((a, b) => a.y - b.y || a.x - b.x);
-	const groups: PositionedRun[][] = [];
-	for (const run of sorted) {
-		const lastGroup = groups.at(-1);
-		const anchor = lastGroup?.[0];
-		if (lastGroup && anchor && Math.abs(run.y - anchor.y) <= Math.max(run.fontSize, anchor.fontSize) * 0.45) {
-			lastGroup.push(run);
-		} else groups.push([run]);
-	}
-	return groups.map((group) => {
-		group.sort((a, b) => a.x - b.x);
-		let [text, monoChars, boldChars, totalChars, weightedFont] = ["", 0, 0, 0, 0];
-		for (let i = 0; i < group.length; i += 1) {
-			const run = group[i];
-			if (!run) continue;
-			const prev = i > 0 ? group[i - 1] : undefined;
-			if (prev && needsHorizontalSpace(prev, run)) text += " ";
-			text += run.str;
-			const len = run.str.trim().length || 1;
-			totalChars += len;
-			weightedFont += run.fontSize * len;
-			if (run.isMono) monoChars += len;
-			if (run.isBold) boldChars += len;
-		}
-		const first = group[0];
-		const last = group.at(-1);
-		const left = first?.x ?? 0;
-		const right = last ? last.x + last.width : left;
-		const leftMargin = left;
-		const rightMargin = Math.max(0, pageWidth - right);
-		const centered =
-			pageWidth > 0 &&
-			Math.max(0, right - left) < pageWidth * 0.72 &&
-			leftMargin > pageWidth * 0.08 &&
-			Math.abs(leftMargin - rightMargin) <= pageWidth * 0.08;
-		return {
-			runs: group,
-			x: left,
-			y: group.reduce((s, r) => s + r.y, 0) / group.length,
-			fontSize: weightedFont / Math.max(totalChars, 1),
-			isMono: monoChars / Math.max(totalChars, 1) >= 0.6,
-			isBold: boldChars / Math.max(totalChars, 1) >= 0.6,
-			centered,
-			text: text.replaceAll(/[ \t]{2,}/g, " ").trim(),
-		};
-	});
-}
-
-function buildOverlaySpans(lines: readonly VisualLine[], viewport: PdfViewportLike): string[] {
-	const spans: string[] = [];
-	const safeW = viewport.width || 1;
-	const safeH = viewport.height || 1;
-	for (const line of lines) {
-		for (let i = 0; i < line.runs.length; i += 1) {
-			const run = line.runs[i];
-			if (!run) continue;
-			const next = line.runs[i + 1];
-			const trail = next && needsHorizontalSpace(run, next) ? " " : "";
-			const left = (100 * run.x) / safeW;
-			const top = (100 * (run.y - run.fontSize * 0.85)) / safeH;
-			const widthRatio = run.width / safeW;
-			const fontSizeVw = (100 * run.fontSize) / safeW;
-			spans.push(
-				`<span data-width="${widthRatio}" style="left:${left}%;top:${top}%;font-size:${fontSizeVw}vw">${escapeHtml(run.str + trail)}</span>`,
-			);
-		}
-	}
-	return spans;
-}
 
 function median(values: readonly number[], fallback: number): number {
 	if (!values.length) return fallback;
@@ -244,15 +96,22 @@ function classifyLine(
 }
 
 function joinWrappedText(prev: string, next: string): string {
-	if (/[A-Za-z]-$/.test(prev) && /^[a-z]/.test(next)) return `${prev.slice(0, -1)}${next}`;
+	if (/[A-Za-z][-\u00ad]$/.test(prev) && /^[a-z]/.test(next)) return `${prev.slice(0, -1)}${next}`;
+	if (CJK_END_RE.test(prev) && CJK_START_RE.test(next)) return `${prev}${next}`;
 	return `${prev} ${next}`;
 }
 
-function buildStructuredBlocks(lines: readonly VisualLine[]): LiteratureRefinedBlock[] {
+function buildStructuredBlocks(
+	lines: readonly VisualLine[],
+	sharedFontSize?: number,
+): LiteratureRefinedBlock[] {
 	if (!lines.length) return [];
-	const { medianFontSize, medianLineHeight, baseLeft } = computePageMetrics(lines);
+	const metrics = computePageMetrics(lines);
+	const medianFontSize = sharedFontSize ?? metrics.medianFontSize;
+	const { medianLineHeight, baseLeft } = metrics;
 	const blocks: LiteratureRefinedBlock[] = [];
 	let prevLine: VisualLine | undefined;
+	let codeBaseX = 0;
 	for (const line of lines) {
 		if (!line.text) continue;
 		const cls = classifyLine(line, medianFontSize);
@@ -266,7 +125,11 @@ function buildStructuredBlocks(lines: readonly VisualLine[]): LiteratureRefinedB
 			/[.!?。！？:：]$/.test(prevLine.text);
 		const canMerge = prevBlock && !bigGap;
 		if (canMerge && prevBlock.kind === "code" && cls.kind === "code") {
-			prevBlock.text = `${prevBlock.text ?? ""}\n${line.text}`;
+			const extraSpaces =
+				line.x > codeBaseX + medianFontSize * 0.5
+					? Math.min(16, Math.round((line.x - codeBaseX) / Math.max(line.fontSize * 0.6, 1)))
+					: 0;
+			prevBlock.text = `${prevBlock.text ?? ""}\n${" ".repeat(extraSpaces)}${line.text}`;
 		} else if (
 			canMerge &&
 			!indent &&
@@ -277,6 +140,7 @@ function buildStructuredBlocks(lines: readonly VisualLine[]): LiteratureRefinedB
 		) {
 			prevBlock.text = joinWrappedText(prevBlock.text ?? "", line.text);
 		} else {
+			if (cls.kind === "code") codeBaseX = line.x;
 			blocks.push({
 				kind: cls.kind,
 				...(cls.level !== undefined ? { level: cls.level } : {}),
@@ -294,9 +158,14 @@ export function extractStructuredPageLayout(
 	transformFn: PdfTransformFn = multiplyTransform,
 ): ExtractedPageLayout {
 	const runs = collectRuns(content, viewport, transformFn);
-	const lines = buildVisualLines(runs, viewport.width);
-	const spans = buildOverlaySpans(lines, viewport);
-	const blocks = buildStructuredBlocks(lines);
+	const streams = partitionReadingStreams(runs, viewport.width);
+	const streamLines = streams
+		.map((stream) => buildVisualLines(stream, viewport.width))
+		.filter((s) => s.length);
+	const allLines = streamLines.flat();
+	const spans = buildOverlaySpans(allLines, viewport);
+	const pageFontSize = allLines.length ? computePageMetrics(allLines).medianFontSize : undefined;
+	const blocks = streamLines.flatMap((lines) => buildStructuredBlocks(lines, pageFontSize));
 	const text = blocks
 		.map((b) => b.text?.trim() ?? "")
 		.filter(Boolean)
@@ -328,6 +197,7 @@ export function attachPageFigureBlock(
 	blocks: readonly LiteratureRefinedBlock[],
 	figure: { imageUrl: string; width?: number; height?: number; pageNumber: number },
 ): LiteratureRefinedBlock[] {
+	if (!SAFE_FIGURE_IMAGE_URL_RE.test(figure.imageUrl)) return [...blocks];
 	const captionIdx = blocks.findIndex((b) => b.kind === "caption");
 	const captionText = captionIdx >= 0 ? blocks[captionIdx]?.text : undefined;
 	const figureBlock: LiteratureRefinedBlock = {

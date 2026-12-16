@@ -1,14 +1,17 @@
 import { constants, existsSync } from "node:fs";
-import { lstat, mkdir, open, readdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
 import { type LiteraturePreviewResult, type NshHostContext, NshHostError } from "../types";
 
 const RENDER_CACHE_FORMAT_VERSION = 2;
-const MAX_DISK_CACHE_BYTES = 10 * 1024 * 1024;
+const MAX_DISK_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_DISK_CACHE_ENTRIES = 64;
+const MAX_DISK_CACHE_TOTAL_BYTES = 128 * 1024 * 1024;
 const SAFE_KEY_RE = /^[a-f0-9]{64}-p\d+-[a-z0-9_-]{1,32}$/i;
+const VALID_BLOCK_KINDS = new Set(["heading", "paragraph", "code", "list", "caption", "figure"]);
+const SAFE_FIGURE_IMAGE_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 async function assertSafePaths(paths: readonly string[]): Promise<void> {
 	for (const p of paths) {
@@ -35,6 +38,35 @@ function buildDiskCacheFilename(sha256: string, pageNumber: number, tierKey: str
 	return SAFE_KEY_RE.test(name) ? `${name}.json` : null;
 }
 
+function isValidRefinedBlock(item: unknown): boolean {
+	if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+	const b = item as Record<string, unknown>;
+	if (typeof b.kind !== "string" || !VALID_BLOCK_KINDS.has(b.kind)) return false;
+	if (b.text !== undefined && typeof b.text !== "string") return false;
+	if (
+		b.level !== undefined &&
+		(typeof b.level !== "number" || !Number.isSafeInteger(b.level) || b.level < 1 || b.level > 6)
+	) {
+		return false;
+	}
+	if (
+		b.imageUrl !== undefined &&
+		(typeof b.imageUrl !== "string" || !SAFE_FIGURE_IMAGE_URL_RE.test(b.imageUrl))
+	) {
+		return false;
+	}
+	if (b.width !== undefined && (typeof b.width !== "number" || !Number.isFinite(b.width) || b.width <= 0)) {
+		return false;
+	}
+	if (
+		b.height !== undefined &&
+		(typeof b.height !== "number" || !Number.isFinite(b.height) || b.height <= 0)
+	) {
+		return false;
+	}
+	return true;
+}
+
 function isValidPreviewResult(value: unknown): value is LiteraturePreviewResult {
 	if (!value || typeof value !== "object") return false;
 	const rec = value as Record<string, unknown>;
@@ -47,7 +79,7 @@ function isValidPreviewResult(value: unknown): value is LiteraturePreviewResult 
 		Number.isSafeInteger(rec.pageCount) &&
 		rec.pageCount > 0 &&
 		(rec.text === undefined || typeof rec.text === "string") &&
-		(rec.blocks === undefined || Array.isArray(rec.blocks))
+		(rec.blocks === undefined || (Array.isArray(rec.blocks) && rec.blocks.every(isValidRefinedBlock)))
 	);
 }
 
@@ -73,7 +105,10 @@ export async function readDiskRenderCache(
 				result?: unknown;
 			};
 			if (parsed.formatVersion !== RENDER_CACHE_FORMAT_VERSION) return undefined;
-			return isValidPreviewResult(parsed.result) ? parsed.result : undefined;
+			if (!isValidPreviewResult(parsed.result)) return undefined;
+			const now = new Date();
+			void utimes(file, now, now).catch(() => undefined);
+			return parsed.result;
 		} finally {
 			await handle.close();
 		}
@@ -82,20 +117,37 @@ export async function readDiskRenderCache(
 	}
 }
 
-async function pruneDiskRenderCache(dir: string): Promise<void> {
+export async function pruneDiskRenderCache(
+	dir: string,
+	limits: { maxEntries?: number; maxTotalBytes?: number } = {},
+): Promise<void> {
+	const maxEntries = limits.maxEntries ?? MAX_DISK_CACHE_ENTRIES;
+	const maxTotalBytes = limits.maxTotalBytes ?? MAX_DISK_CACHE_TOTAL_BYTES;
 	try {
-		const entries = await readdir(dir);
-		if (entries.length <= MAX_DISK_CACHE_ENTRIES) return;
-		const stats = await Promise.all(
-			entries.map(async (name) => {
-				const full = join(dir, name);
-				const info = await stat(full).catch(() => null);
-				return { full, mtimeMs: info?.mtimeMs ?? 0 };
-			}),
-		);
+		const entries = (await readdir(dir)).filter((name) => name.endsWith(".json"));
+		if (!entries.length) return;
+		const stats = (
+			await Promise.all(
+				entries.map(async (name) => {
+					const full = join(dir, name);
+					const info = await lstat(full).catch(() => null);
+					if (!info || info.isSymbolicLink() || !info.isFile()) return null;
+					return { full, mtimeMs: info.mtimeMs, size: info.size };
+				}),
+			)
+		).filter((entry): entry is { full: string; mtimeMs: number; size: number } => entry !== null);
+		let totalBytes = stats.reduce((sum, entry) => sum + entry.size, 0);
+		if (stats.length <= maxEntries && totalBytes <= maxTotalBytes) return;
 		stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
-		const toDelete = stats.slice(0, stats.length - MAX_DISK_CACHE_ENTRIES);
-		await Promise.all(toDelete.map((entry) => rm(entry.full, { force: true }).catch(() => undefined)));
+		const toDelete: string[] = [];
+		let remaining = stats.length;
+		for (const entry of stats) {
+			if (remaining <= maxEntries && totalBytes <= maxTotalBytes) break;
+			toDelete.push(entry.full);
+			remaining -= 1;
+			totalBytes -= entry.size;
+		}
+		await Promise.all(toDelete.map((full) => rm(full, { force: true }).catch(() => undefined)));
 	} catch {
 		// Best-effort cache pruning
 	}

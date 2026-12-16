@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { MAX_FRAME_BYTES } from "../protocol";
 import type { LiteratureRecord, NshHostContext } from "../types";
 import * as pdfModule from "./literature-pdf";
 import { clearPreviewPageCache, previewPage } from "./literature-pdf-render";
+import { pruneDiskRenderCache, renderCacheDir } from "./literature-render-cache";
 
 const MINIMAL_PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 const MINIMAL_PNG = Buffer.from(
@@ -242,4 +244,85 @@ it("deduplicates concurrent renders, hits disk cache after memory clear, support
 	// 3. Fast quality tier uses lower DPI/edge budget
 	await previewPage(ctx, record, 2, { quality: "fast" });
 	expect(capturedPayloads.at(-1)).toEqual({ dpi: 110, maxEdgePx: 1100 });
+});
+
+it("releases in-flight dedup key after failure so retries succeed, and downgrades figure pages exceeding frame budget", async () => {
+	let attempt = 0;
+	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
+		attempt += 1;
+		if (attempt === 1) throw new Error("Transient renderer error");
+		const payload = args[0] as { outputDir: string; pages: number[]; maxEdgePx: number };
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		// Tier 1 produces 3.2 MiB PNG (~4.27 MiB base64): HTML alone < 5 MB, but HTML + figure block > MAX_FRAME_BYTES!
+		const buf = payload.maxEdgePx >= 1800 ? Buffer.alloc(3_200_000, 0x41) : MINIMAL_PNG;
+		await writeFile(pngPath, buf);
+		return { totalPages: 2, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx, record } = await makeFixture(callHost);
+	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () =>
+		mockPdfTextDoc({
+			numPages: 2,
+			textItems: [{ str: "Figure 1. Large plot.", transform: [11, 0, 0, 11, 50, 100], width: 120 }],
+		}),
+	);
+
+	// Concurrent callers fail together and release the in-flight key
+	const failed = await Promise.allSettled([previewPage(ctx, record, 1), previewPage(ctx, record, 1)]);
+	expect(failed.every((r) => r.status === "rejected")).toBe(true);
+	expect(callHost).toHaveBeenCalledTimes(1);
+
+	// Subsequent retry succeeds and downgrades tier 1 -> tier 2 to stay under MAX_FRAME_BYTES
+	const recovered = await previewPage(ctx, record, 1);
+	expect(Buffer.byteLength(JSON.stringify(recovered))).toBeLessThan(MAX_FRAME_BYTES);
+	expect(callHost).toHaveBeenCalledTimes(3);
+	expect(recovered.blocks?.some((b) => b.kind === "figure")).toBe(true);
+});
+
+it("rejects poisoned disk cache figure URLs and prunes disk cache by LRU/bytes without removing .tmp files", async () => {
+	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[] };
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		await writeFile(pngPath, MINIMAL_PNG);
+		return { totalPages: 2, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx, record } = await makeFixture(callHost);
+	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({}));
+
+	const cacheDir = renderCacheDir(ctx);
+	await mkdir(cacheDir, { recursive: true });
+	const poisonedFile = join(cacheDir, `${record.sha256}-p1-standard.json`);
+	await writeFile(
+		poisonedFile,
+		JSON.stringify({
+			formatVersion: 2,
+			result: {
+				html: "<html>poison</html>",
+				pages: 2,
+				pageCount: 2,
+				blocks: [{ kind: "figure", imageUrl: "file:///etc/passwd" }],
+			},
+		}),
+	);
+
+	// Poisoned disk entry must be ignored and re-rendered cleanly
+	const fresh = await previewPage(ctx, record, 1);
+	expect(callHost).toHaveBeenCalledTimes(1);
+	expect(fresh.html).toContain("data:image/png;base64,");
+
+	// Disk LRU + total byte pruning preserves active .tmp files and newest .json files
+	const oldJson = join(cacheDir, `${"a".repeat(64)}-p1-fast.json`);
+	const newJson = join(cacheDir, `${"b".repeat(64)}-p1-fast.json`);
+	const inProgressTmp = join(cacheDir, "inflight.tmp");
+	await Promise.all([
+		writeFile(oldJson, "x".repeat(500)),
+		writeFile(newJson, "y".repeat(500)),
+		writeFile(inProgressTmp, "tmp"),
+	]);
+	await utimes(oldJson, new Date(1000), new Date(1000));
+	await utimes(newJson, new Date(5000), new Date(5000));
+	await pruneDiskRenderCache(cacheDir, { maxEntries: 2, maxTotalBytes: 600 });
+	const remaining = await readdir(cacheDir);
+	expect(remaining).toContain("inflight.tmp");
+	expect(remaining.filter((f) => f.endsWith(".json")).length).toBeLessThanOrEqual(1);
 });

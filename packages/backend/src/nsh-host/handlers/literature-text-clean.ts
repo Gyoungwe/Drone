@@ -1,11 +1,24 @@
 import type { LiteratureRecord, LiteratureSuggestedMetadata } from "../types";
 
 const XML_COMMENT_RE = /<!--[\s\S]*?-->/g;
-const BLOCK_TAG_RE =
-	/<\/?(?:jats:)?(?:p|sec|title|div|section|article|header|footer|h[1-6]|ul|ol|li|blockquote|tr|table)\b(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/gi;
+const ATTR_PAIR_SRC = "(?:\\s+[a-zA-Z_:][a-zA-Z0-9:._-]*\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>`]+))*";
+const BLOCK_TAG_NAME_SRC =
+	"(?:(?:jats|mml|xml):)?(?:p|sec|title|div|section|article|header|footer|h[1-6]|ul|ol|li|blockquote|tr|table|abstract|list|list-item|def-list|def-item)";
+const INLINE_TAG_NAME_SRC =
+	"(?:(?:jats|mml|xlink|xml|tex|dc|prism):[a-zA-Z][a-zA-Z0-9:._-]*|i|em|b|strong|u|s|del|ins|sub|sup|span|a|code|kbd|samp|var|tt|small|big|mark|abbr|cite|q|dfn|time|ruby|rt|rp|bdi|bdo|wbr|font|italic|bold|underline|monospace|sc|roman|sans-serif|overline|strike|styled-content|named-content|ext-link|uri|xref|inline-formula|disp-formula|tex-math|alternatives|email|label|caption|fn|term|def|fig|table-wrap|thead|tbody|tfoot|td|th|colgroup|col|img|hr|pre|math|mi|mo|mn|ms|mtext|mrow|msup|msub|msubsup|mfrac|msqrt|mroot|mstyle|mfenced|mtable|mtr|mtd|semantics|annotation|inf)";
+const BLOCK_TAG_RE = new RegExp(
+	`<(?:${BLOCK_TAG_NAME_SRC}${ATTR_PAIR_SRC}\\s*\\/?|/${BLOCK_TAG_NAME_SRC}\\s*)>`,
+	"gi",
+);
 const LINE_BREAK_TAG_RE = /<br\s*\/?>/gi;
-const INLINE_TAG_RE =
-	/<\/?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
+const INLINE_TAG_RE = new RegExp(
+	`<(?:${INLINE_TAG_NAME_SRC}${ATTR_PAIR_SRC}\\s*\\/?|/${INLINE_TAG_NAME_SRC}\\s*)>`,
+	"gi",
+);
+const DOUBLE_ENCODED_TAG_RE = new RegExp(
+	`<(?:${BLOCK_TAG_NAME_SRC}|${INLINE_TAG_NAME_SRC}|br)(?:\\s*\\/?>|\\s+[a-zA-Z_:])|<\\/(?:${BLOCK_TAG_NAME_SRC}|${INLINE_TAG_NAME_SRC})\\s*>`,
+	"i",
+);
 const NUMERIC_ENTITY_RE = /&#(?:x([0-9a-fA-F]+)|(\d+));/g;
 const NAMED_ENTITY_RE = /&([a-zA-Z][a-zA-Z0-9]+);/g;
 
@@ -67,14 +80,40 @@ const SENTENCE_END_RE = /[.!?。！？:：]$/;
 const ATTACH_PREV_END_RE = /[/([–—‐-]$/;
 const ATTACH_NEXT_START_RE = /^[/)\],.;:%]/;
 const SHORT_SYMBOL_TOKEN_RE = /^[A-Za-z0-9α-ωΑ-Ω/+−–—‐-]{1,3}$/;
-const SUB_SUP_CONTINUATION_RE = /^(?:[a-z]{1,2}|\d{1,3}|[+-])$/;
-const BASE_SYMBOL_END_RE = /(?:^|[\s(/[-])[A-Za-z]{1,2}$/;
+const SUB_SUP_CONTINUATION_RE = /^(?:[a-z]{1,2}|\d{1,3}[+-]?|[+-])$/;
+const BASE_SYMBOL_END_RE = /(?:^|[\s(/[-])([A-Za-z]{1,2})$/;
+const COMMON_SHORT_WORDS = new Set([
+	"of",
+	"in",
+	"is",
+	"to",
+	"as",
+	"at",
+	"by",
+	"on",
+	"or",
+	"an",
+	"be",
+	"we",
+	"it",
+	"no",
+	"so",
+	"do",
+	"if",
+	"up",
+	"he",
+	"me",
+	"my",
+	"us",
+]);
 
 export function decodeHtmlEntities(input: string): string {
 	if (!input.includes("&")) return input;
 	const decodedNumeric = input.replaceAll(NUMERIC_ENTITY_RE, (full, hex?: string, dec?: string) => {
 		const code = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
-		if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return full;
+		if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+			return full;
+		}
 		if (code < 0x20 && code !== 0x09 && code !== 0x0a) return " ";
 		try {
 			return String.fromCodePoint(code);
@@ -95,7 +134,7 @@ function stripTagsPreservingBlocks(input: string): string {
 	text = text.replaceAll(INLINE_TAG_RE, "");
 	text = decodeHtmlEntities(text);
 	// Handle double-encoded JATS/HTML formatting tags (e.g. &lt;i&gt;fmd&lt;/i&gt;)
-	if (/<\/?(?:jats:)?(?:i|em|b|strong|sub|sup|span|p|br|italic|bold)\b/i.test(text)) {
+	if (DOUBLE_ENCODED_TAG_RE.test(text)) {
 		text = text
 			.replaceAll(BLOCK_TAG_RE, "\n\n")
 			.replaceAll(LINE_BREAK_TAG_RE, "\n")
@@ -104,10 +143,21 @@ function stripTagsPreservingBlocks(input: string): string {
 	return text;
 }
 
+function isSubSupAttachment(prev: string, next: string): boolean {
+	const base = BASE_SYMBOL_END_RE.exec(prev)?.[1];
+	if (!base) return false;
+	if (base === "a" || base === "I") return false;
+	if (COMMON_SHORT_WORDS.has(base.toLowerCase()) || COMMON_SHORT_WORDS.has(next.toLowerCase())) {
+		return false;
+	}
+	if (/^[A-Z]$/.test(next)) return /^[dpkmA-Z]$/.test(base);
+	return SUB_SUP_CONTINUATION_RE.test(next);
+}
+
 function shouldAttachWithoutSpace(prev: string, next: string, inShortRun: boolean): boolean {
 	if (!prev || !next) return true;
 	if (ATTACH_PREV_END_RE.test(prev) || ATTACH_NEXT_START_RE.test(next)) return true;
-	if (inShortRun && BASE_SYMBOL_END_RE.test(prev) && SUB_SUP_CONTINUATION_RE.test(next)) return true;
+	if (inShortRun && isSubSupAttachment(prev, next)) return true;
 	return false;
 }
 
@@ -135,8 +185,11 @@ function joinInlineFragments(fragments: readonly string[]): string {
 function isIsolatedInlineFragment(segment: string): boolean {
 	if (!segment) return false;
 	if (SECTION_HEADING_RE.test(segment) || LIST_ITEM_RE.test(segment)) return false;
-	if (segment.length <= 4) return true;
-	if (segment.length <= 24 && /^[a-z0-9/)\],.;:%(]/.test(segment)) return true;
+	if (SENTENCE_END_RE.test(segment) && (segment.length > 4 || /[\u4e00-\u9fff]/.test(segment))) {
+		return false;
+	}
+	if (segment.length <= 4 && !/[\u4e00-\u9fff]{2,}/.test(segment)) return true;
+	if (segment.length <= 24 && /^[a-z0-9/)\],.;:%]/.test(segment)) return true;
 	return false;
 }
 
@@ -211,8 +264,11 @@ export function cleanLiteratureTitle(raw: string): string {
 	let text = raw.replaceAll(XML_COMMENT_RE, "");
 	text = text.replaceAll(BLOCK_TAG_RE, " ").replaceAll(LINE_BREAK_TAG_RE, " ").replaceAll(INLINE_TAG_RE, "");
 	text = decodeHtmlEntities(text);
-	if (/<\/?(?:jats:)?(?:i|em|b|strong|sub|sup|span|italic|bold)\b/i.test(text)) {
-		text = text.replaceAll(INLINE_TAG_RE, "");
+	if (DOUBLE_ENCODED_TAG_RE.test(text)) {
+		text = text
+			.replaceAll(BLOCK_TAG_RE, " ")
+			.replaceAll(LINE_BREAK_TAG_RE, " ")
+			.replaceAll(INLINE_TAG_RE, "");
 	}
 	return text
 		.replaceAll(/[\r\n\t\u00a0]+/g, " ")

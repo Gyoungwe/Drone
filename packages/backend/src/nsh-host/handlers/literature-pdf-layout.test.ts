@@ -141,3 +141,83 @@ it("detects embedded PDF image operators safely", async () => {
 	);
 	expect(noImg).toBe(false);
 });
+
+it("preserves paths, hyphens, explicit narrow spaces, code indentation, CJK wraps, and empty pages", () => {
+	const content = {
+		styles: { F_MONO: { fontFamily: "monospace" } },
+		items: [
+			// Small kerning gaps (1.6pt at 11pt = 0.145) around slash/hyphen/punctuation must NOT split tokens
+			{ str: "R/", transform: [11, 0, 0, 11, 72, 100], width: 12 },
+			{ str: "directory", transform: [11, 0, 0, 11, 85.6, 100], width: 45 },
+			{ str: "self-", transform: [11, 0, 0, 11, 136, 100], width: 20 },
+			{ str: "contained", transform: [11, 0, 0, 11, 157.6, 100], width: 48 },
+			{ str: ",", transform: [11, 0, 0, 11, 207.2, 100], width: 3 },
+			// Tight justified explicit space item (width 1.0 < 0.12 * 11 = 1.32) must still preserve space
+			{ str: "tight", transform: [11, 0, 0, 11, 72, 114], width: 24 },
+			{ str: " ", transform: [11, 0, 0, 11, 96, 114], width: 1.0 },
+			{ str: "words", transform: [11, 0, 0, 11, 97, 114], width: 28 },
+			// CJK wrapped paragraph must NOT insert ASCII space
+			{ str: "本研究分析了线粒体基因组的", transform: [11, 0, 0, 11, 72, 142], width: 140 },
+			{ str: "选择压力与进化速率。", transform: [11, 0, 0, 11, 72, 156], width: 110 },
+			// Indented monospace code block preserves relative indent
+			{ str: "def run(x):", transform: [10, 0, 0, 10, 72, 186], width: 66, fontName: "F_MONO" },
+			{ str: "return x + 1", transform: [10, 0, 0, 10, 96, 198], width: 72, fontName: "F_MONO" },
+		],
+	};
+
+	const layout = extractStructuredPageLayout(content, VIEWPORT, IDENTITY_TRANSFORM);
+	expect(layout.blocks[0]?.text).toBe("R/directory self-contained, tight words");
+	expect(layout.blocks[1]?.text).toBe("本研究分析了线粒体基因组的选择压力与进化速率。");
+	expect(layout.blocks[2]).toMatchObject({ kind: "code", text: "def run(x):\n    return x + 1" });
+
+	const empty = extractStructuredPageLayout({ items: [] }, VIEWPORT, IDENTITY_TRANSFORM);
+	expect(empty).toEqual({ spans: [], text: "", blocks: [], hasFigureCaption: false });
+});
+
+it("orders two-column academic pages column-by-column without interleaving and rejects unsafe figure URLs", () => {
+	const twoCol = {
+		items: [
+			// Full-width title spanning across center
+			{
+				str: "Mitogenome Evolution in Insects",
+				transform: [18, 0, 0, 18, 120, 60],
+				width: 370,
+				fontName: "F_BOLD",
+			},
+			// Left column (x=50..270)
+			{ str: "Left line one starts the", transform: [10, 0, 0, 10, 50, 110], width: 210 },
+			{ str: "left column paragraph cleanly", transform: [10, 0, 0, 10, 50, 123], width: 210 },
+			{ str: "without mixing right text.", transform: [10, 0, 0, 10, 50, 136], width: 210 },
+			// Right column (x=330..550) at identical Y baselines
+			{ str: "Right line one follows after", transform: [10, 0, 0, 10, 330, 110], width: 210 },
+			{ str: "the entire left column finishes", transform: [10, 0, 0, 10, 330, 123], width: 210 },
+			{ str: "and ends the body section.", transform: [10, 0, 0, 10, 330, 136], width: 210 },
+			// Full-width caption at bottom
+			{
+				str: "Figure 2. Full-width phylogenetic tree spanning both columns.",
+				transform: [10, 0, 0, 10, 72, 180],
+				width: 450,
+			},
+		],
+	};
+
+	const layout = extractStructuredPageLayout(twoCol, VIEWPORT, IDENTITY_TRANSFORM);
+	expect(layout.blocks.map((b) => b.kind)).toEqual(["heading", "paragraph", "paragraph", "caption"]);
+	expect(layout.blocks[1]?.text).toBe(
+		"Left line one starts the left column paragraph cleanly without mixing right text.",
+	);
+	expect(layout.blocks[2]?.text).toBe(
+		"Right line one follows after the entire left column finishes and ends the body section.",
+	);
+
+	// Unsafe image URLs must never be attached as figure blocks
+	for (const unsafeUrl of [
+		"file:///etc/passwd",
+		"/etc/hosts",
+		"javascript:alert(1)",
+		"https://evil.test/a.png",
+	]) {
+		const untouched = attachPageFigureBlock(layout.blocks, { imageUrl: unsafeUrl, pageNumber: 1 });
+		expect(untouched.some((b) => b.kind === "figure")).toBe(false);
+	}
+});
