@@ -250,7 +250,7 @@ describe("MobileAssets HTTP streaming", () => {
 	it("blocks cross-device replay and isolates malicious HTML/filename headers over HTTP", async () => {
 		const root = mkdtempSync(join(tmpdir(), "mobile-gw-sec-"));
 		try {
-			const evilName = 'evil"name(1);.html';
+			const evilName = process.platform === "win32" ? "evil'name(1);.html" : 'evil"name(1);.html';
 			writeFileSync(join(root, "report.md"), "# Safe\n");
 			writeFileSync(join(root, evilName), "<script>alert(1)</script>");
 			const { baseUrl, cookie } = await startAssetGateway(root, ["report.md", evilName]);

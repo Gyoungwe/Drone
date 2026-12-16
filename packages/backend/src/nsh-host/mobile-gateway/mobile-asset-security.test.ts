@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const openHooks: {
 	beforeOpen?: () => void;
-	afterOpen?: () => void;
+	afterOpen?: (handle: FileHandle) => void;
 	closedCount: number;
 } = { closedCount: 0 };
 
@@ -32,13 +32,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 				openHooks.closedCount += 1;
 				return rawClose();
 			};
-			openHooks.afterOpen?.();
+			openHooks.afterOpen?.(handle);
 			return handle;
 		},
 	};
 });
 
-import { MobileAssets } from "./mobile-asset";
+import { buildContentDisposition, MobileAssets } from "./mobile-asset";
 
 afterEach(() => {
 	openHooks.beforeOpen = undefined;
@@ -222,8 +222,18 @@ describe("MobileAssets TOCTOU dev/ino consistency guards", () => {
 			writeFileSync(target, "original\n");
 			writeFileSync(replacement, "replaced-after-open\n");
 
-			openHooks.afterOpen = () => {
-				renameSync(replacement, target);
+			openHooks.afterOpen = (handle) => {
+				if (process.platform !== "win32") {
+					renameSync(replacement, target);
+					return;
+				}
+				const rawStat = handle.stat.bind(handle);
+				handle.stat = (async (opts?: Parameters<FileHandle["stat"]>[0]) => {
+					const st = await rawStat(opts);
+					if (!st) return st;
+					const shiftedIno = typeof st.ino === "bigint" ? st.ino + 1n : st.ino + 1;
+					return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: shiftedIno });
+				}) as FileHandle["stat"];
 			};
 
 			const assets = new MobileAssets(async () => [{ name: "report.md", kind: "file" }]);
@@ -232,5 +242,20 @@ describe("MobileAssets TOCTOU dev/ino consistency guards", () => {
 		} finally {
 			rmSync(baseTmp, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("buildContentDisposition", () => {
+	it("sanitizes quotes, newlines, and control characters without relying on filesystem filenames", () => {
+		const quoted = buildContentDisposition('evil"name(1);.html', true);
+		expect(quoted).toBe(
+			"attachment; filename=\"evil_name_1__.html\"; filename*=UTF-8''evil%22name%281%29%3B.html",
+		);
+
+		const injected = buildContentDisposition("bad\r\nX-Inject: 1\0.txt", false);
+		expect(injected).not.toMatch(/[\r\n\0]/);
+		expect(injected).toBe(
+			"inline; filename=\"bad__X-Inject_ 1_.txt\"; filename*=UTF-8''bad__X-Inject%3A%201_.txt",
+		);
 	});
 });

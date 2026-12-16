@@ -198,7 +198,7 @@ function resolveRelativeInside(root: string, base: string, targetInput: string):
 	return relCanon;
 }
 
-function buildContentDisposition(fileName: string, attachment: boolean): string {
+export function buildContentDisposition(fileName: string, attachment: boolean): string {
 	const safeName = fileName.replaceAll(/[\r\n\0]/g, "_");
 	const asciiFallback = safeName.replaceAll(/[^A-Za-z0-9._ -]/g, "_").trim() || "download";
 	const encodedName = encodeURIComponent(safeName).replaceAll(
