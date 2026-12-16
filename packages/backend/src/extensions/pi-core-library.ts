@@ -35,6 +35,8 @@ export interface PiCoreEntry {
 	body: string;
 	author: string | null;
 	claim: "fact" | "judgment" | null;
+	host?: string | null;
+	editedByUser?: boolean;
 	sources?: PiCoreMemorySource[];
 	externallyModified: boolean;
 	hash: string;
@@ -63,21 +65,78 @@ interface PiCoreUserInput {
 	description?: string;
 	body: string;
 	claim?: "fact" | "judgment";
+	host?: string;
 	sources?: readonly PiCoreMemorySource[];
 	file?: string;
 }
 
 export type PiCoreMemoryProposalType = "user" | "feedback" | "project" | "reference";
+export type PiCoreMemoryProposalBasis = "user-stated" | "ask-user-confirmed";
 
 export interface PiCorePendingMemoryProposal {
 	readonly traceId: string;
 	readonly gateTraceId?: string;
 	readonly name: string;
 	readonly body: string;
-	readonly basis?: "user-stated";
+	readonly basis?: PiCoreMemoryProposalBasis;
 	readonly userQuote?: string;
+	readonly sourceSessionId?: string;
+	readonly sourceProjectCwd?: string;
 	readonly suggestedType?: PiCoreMemoryProposalType;
 	readonly suggestedLayer?: "project" | "global";
+	readonly host?: string;
+}
+
+export type PiCoreGroomAction = "merge" | "supersede" | "compress";
+
+export interface PiCoreGroomDiffItem {
+	readonly file: string;
+	readonly before: string;
+	readonly after: string | null;
+}
+
+export interface PiCoreGroomSuggestion {
+	readonly id: string;
+	readonly action: PiCoreGroomAction;
+	readonly title: string;
+	readonly reason: string;
+	readonly type?: PiCoreMemoryProposalType;
+	readonly host?: string | null;
+	readonly affectedFiles: readonly string[];
+	readonly baselines: readonly { readonly file: string; readonly hash: string }[];
+	readonly baselineHash: string;
+	readonly userProtected: boolean;
+	readonly before?: string;
+	readonly after?: string;
+	readonly result: {
+		readonly file: string;
+		readonly name: string;
+		readonly description: string;
+		readonly body: string;
+	} | null;
+	readonly removes: readonly string[];
+	readonly diff: readonly PiCoreGroomDiffItem[];
+}
+
+export interface PiCoreGroomPreviewResult {
+	readonly v: 1;
+	readonly layer: "project" | "global";
+	readonly suggestions: readonly PiCoreGroomSuggestion[];
+}
+
+export interface PiCoreGroomApplyInput {
+	readonly id: string;
+	readonly baselineHash: string;
+}
+
+export interface PiCoreGroomApplyResult {
+	readonly v: 1;
+	readonly applied: true;
+	readonly id: string;
+	readonly action: PiCoreGroomAction;
+	readonly affectedFiles: readonly string[];
+	readonly revisionIds: readonly number[];
+	readonly changes: readonly PiCoreChange[];
 }
 
 export interface PiCoreMemoryProposalResolutionEntry {
@@ -131,6 +190,8 @@ export interface PiCoreLibrary {
 		branch: readonly { readonly type?: string; readonly customType?: string; readonly data?: unknown }[],
 	): PiCorePendingMemoryProposal[];
 	resolveMemoryProposal?(input: PiCoreResolveMemoryProposalInput): PiCoreResolveMemoryProposalResult;
+	groomPreview?(location: PiCoreLocation, options?: { readonly limit?: number }): PiCoreGroomPreviewResult;
+	groomApply?(location: PiCoreLocation, input: PiCoreGroomApplyInput): PiCoreGroomApplyResult;
 }
 
 async function importLibrary(pkg: BundledExtensionPackage): Promise<PiCoreLibrary> {

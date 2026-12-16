@@ -31,7 +31,7 @@ const methods = {
 		"listFiles searchFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	knowledge:
 		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",
-	memory: "list upsert remove listProposals resolveProposal",
+	memory: "list upsert remove listProposals resolveProposal groomPreview groomApply",
 	literature:
 		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation",
 	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",

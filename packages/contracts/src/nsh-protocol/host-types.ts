@@ -48,8 +48,16 @@ export interface AccountQuotaSnapshot {
 }
 
 export type {
+	MemoryGroomAction,
+	MemoryGroomApplyInput,
+	MemoryGroomApplyResult,
+	MemoryGroomDiffItem,
+	MemoryGroomPreviewInput,
+	MemoryGroomPreviewResult,
+	MemoryGroomSuggestion,
 	MemoryItem,
 	MemoryProposal,
+	MemoryProposalBasis,
 	MemoryProposalType,
 	ResolveProposalOptions,
 } from "./types-memory.ts";

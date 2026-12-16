@@ -12,6 +12,7 @@ import { makeRemoteCommandPolicy } from "../permissions/remote-command-policy";
 import { normalizeSshHostTarget } from "../permissions/ssh-host-scope";
 import type { AskGate } from "../session/ask-gate";
 import type { ChildPermissionContext } from "../tools/subagent/child-permission-context";
+import { ASK_USER_ANSWERED_TOPIC } from "./ask-user-memory-proposal";
 import { getChildEventCaller } from "./child-event-bus";
 
 export const PI_CORE_ASK_TOPIC = "pi-core:ask/v1";
@@ -135,7 +136,7 @@ function buildAskRequest(
 	};
 }
 
-function handlePiCoreAsk(raw: unknown, options: AnswerPiCoreAskOptions): void {
+function handlePiCoreAsk(bus: EventBus, raw: unknown, options: AnswerPiCoreAskOptions): void {
 	const callerSessionId = getChildEventCaller(raw);
 	const parsedPayload = parsePiCoreAskPayload(raw);
 	if (!parsedPayload) return;
@@ -145,15 +146,26 @@ function handlePiCoreAsk(raw: unknown, options: AnswerPiCoreAskOptions): void {
 	if (!payload || !isAskSessionAllowed(payload, options)) return;
 	const responder = createAskReply(payload);
 	if (!responder) return;
+	const request = buildAskRequest(payload, options);
 	let askPromise: Promise<AskResponse>;
 	try {
-		askPromise = options.askGate.ask(buildAskRequest(payload, options), responder.signal);
+		askPromise = options.askGate.ask(request, responder.signal);
 	} catch {
 		responder.reply({ kind: "cancel" });
 		return;
 	}
 	void askPromise.then(
-		(response) => responder.reply(response),
+		(response) => {
+			const sent = responder.reply(response);
+			if (sent && response.kind === "answer" && !callerSessionId && typeof payload.sessionId === "string") {
+				bus.emit(ASK_USER_ANSWERED_TOPIC, {
+					v: 1,
+					sessionId: payload.sessionId,
+					request,
+					response,
+				});
+			}
+		},
 		() => responder.reply({ kind: "cancel" }),
 	);
 }
@@ -163,7 +175,7 @@ function handlePiCoreAsk(raw: unknown, options: AnswerPiCoreAskOptions): void {
  * Synchronously claims the request before awaiting user input, and cancels on abort or error.
  */
 export function answerPiCoreAsk(bus: EventBus, options: AnswerPiCoreAskOptions): () => void {
-	return bus.on(PI_CORE_ASK_TOPIC, (raw: unknown) => handlePiCoreAsk(raw, options));
+	return bus.on(PI_CORE_ASK_TOPIC, (raw: unknown) => handlePiCoreAsk(bus, raw, options));
 }
 
 /**

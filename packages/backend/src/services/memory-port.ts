@@ -1,5 +1,9 @@
 import { MEMORY_ERROR_CODES, type MemoryProjectStatus } from "@drone/shared";
 import type {
+	PiCoreGroomApplyInput,
+	PiCoreGroomApplyResult,
+	PiCoreGroomPreviewResult,
+	PiCoreLocation,
 	PiCoreResolveMemoryProposalInput,
 	PiCoreResolveMemoryProposalResult,
 	PiCoreSource,
@@ -14,6 +18,44 @@ export interface MemoryServicePort extends MemoryUserPort {
 	clear(cwd: string): Promise<MemoryProjectStatus>;
 	clearProject(cwd: string, options: { confirm: true }): Promise<{ cleared: number }>;
 	resolveProposal?(input: PiCoreResolveMemoryProposalInput): Promise<PiCoreResolveMemoryProposalResult>;
+	groomPreview?(
+		location: PiCoreLocation,
+		options?: { readonly limit?: number },
+	): Promise<PiCoreGroomPreviewResult | null>;
+	groomApply?(location: PiCoreLocation, input: PiCoreGroomApplyInput): Promise<PiCoreGroomApplyResult>;
+}
+
+function resolveGroomLocation(location: PiCoreLocation, resolveGlobalDir: () => string): PiCoreLocation {
+	if (
+		location.layer === "project" &&
+		(!location.projectPath || !projectLayerAvailable(location.projectPath))
+	) {
+		throw new Error(MEMORY_ERROR_CODES.projectLayerUnavailable);
+	}
+	return location.layer === "global" && location.globalDir === undefined
+		? { layer: "global", globalDir: resolveGlobalDir() }
+		: location;
+}
+
+function createGroomMethods(piCore: PiCoreSource, resolveGlobalDir: () => string) {
+	return {
+		groomPreview: async (location: PiCoreLocation, groomOptions?: { readonly limit?: number }) => {
+			const resolvedLocation = resolveGroomLocation(location, resolveGlobalDir);
+			const lib = await piCore.lib();
+			if (typeof lib.groomPreview !== "function") return null;
+			return lib.groomPreview(resolvedLocation, groomOptions);
+		},
+		groomApply: async (location: PiCoreLocation, input: PiCoreGroomApplyInput) => {
+			const resolvedLocation = resolveGroomLocation(location, resolveGlobalDir);
+			const lib = await piCore.lib();
+			if (typeof lib.groomApply !== "function") {
+				const err = new Error("Bundled pi-core does not export groomApply") as Error & { code?: string };
+				err.code = "GROOM_UNSUPPORTED";
+				throw err;
+			}
+			return lib.groomApply(resolvedLocation, input);
+		},
+	};
 }
 
 export function createMemoryServicePort(
@@ -40,6 +82,7 @@ export function createMemoryServicePort(
 		options.globalMemoryDir?.() ?? resolveGlobalMemoryDir({ agentDir: options.agentDir?.() });
 	return {
 		...createMemoryUserPort(piCore, options),
+		...createGroomMethods(piCore, resolveGlobalDir),
 		projectMemoryCount: async (cwd) => (await piCore.lib()).projectMemoryCount(cwd),
 		copyProjectMemories: async (source, target) => (await piCore.lib()).copyProjectMemories(source, target),
 		clear: async (cwd) => {
