@@ -359,3 +359,38 @@ it("forwards resumeSessionFile and rebinds child permission context on resumed s
 	expect(fixture.contexts.get(session.sessionId)).toBeUndefined();
 	fixture.detach();
 });
+
+it("forwards and monotonically inherits runDir/protectedDataDirs/isolationVerified across nested spawns", async () => {
+	const fixture = makeSpawnFixture();
+	const runDir = join(fixture.childCwd, ".drone-runs", "s1", "t1", "a1");
+	const rawData = join(fixture.childCwd, "data", "raw");
+	const { session } = await fixture.spawn({
+		runDir,
+		protectedDataDirs: [rawData],
+		isolationVerified: false,
+	});
+	expect(spawnBotChildSession).toHaveBeenLastCalledWith(
+		expect.anything(),
+		expect.objectContaining({ runDir, protectedDataDirs: [rawData], isolationVerified: false }),
+	);
+	expect(fixture.contexts.get(session.sessionId)).toMatchObject({
+		runDir,
+		protectedDataDirs: [rawData],
+		isolationVerified: false,
+	});
+	// Nested child cannot strip runDir/protectedDataDirs or forge isolationVerified: true.
+	const { session: nested } = await fixture.spawn({
+		parentSessionId: session.sessionId,
+		runDir: "",
+		protectedDataDirs: [],
+		isolationVerified: true,
+		runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+	});
+	expect(spawnBotChildSession).toHaveBeenLastCalledWith(
+		expect.anything(),
+		expect.objectContaining({ runDir, protectedDataDirs: [rawData], isolationVerified: false }),
+	);
+	await nested.dispose();
+	await session.dispose();
+	fixture.detach();
+});

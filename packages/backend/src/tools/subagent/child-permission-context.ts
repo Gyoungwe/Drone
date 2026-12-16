@@ -1,4 +1,5 @@
 import type { PermissionMode } from "@drone/shared";
+import type { PermissionGateOptions } from "../../permissions/host-gate";
 
 export interface ChildPermissionContext {
 	readonly parentSessionId: string;
@@ -81,4 +82,59 @@ export function summarizeChildTask(value: unknown): string | undefined {
 	const summary = value.replaceAll(/\s+/gu, " ").trim();
 	if (!summary) return undefined;
 	return summary.length <= 160 ? summary : `${summary.slice(0, 157).trimEnd()}…`;
+}
+
+export interface ChildPermissionGateRequest {
+	readonly parentHasUser: boolean;
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+	readonly runDir?: string;
+	readonly protectedDataDirs?: readonly string[];
+	readonly isolationVerified?: boolean;
+}
+
+export interface ChildPermissionGateHostOptions {
+	readonly bundled?: PermissionGateOptions["bundled"];
+	readonly projectRoot: string;
+	readonly confirm?: PermissionGateOptions["confirm"];
+	readonly getEffectiveMode: () => PermissionMode;
+}
+
+/** Assemble host permission-gate options for a child session, including taint and L1 run-dir guards. */
+export function buildChildPermissionGateOptions(
+	req: ChildPermissionGateRequest,
+	host: ChildPermissionGateHostOptions,
+): PermissionGateOptions {
+	const interactive = req.parentHasUser === true && Boolean(host.confirm);
+	const trimmedRunDir = req.runDir?.trim();
+	const protectedDataDirs = req.protectedDataDirs?.filter(
+		(dir): dir is string => typeof dir === "string" && dir.trim().length > 0,
+	);
+	const hasRunDirGuard = Boolean(trimmedRunDir || protectedDataDirs?.length);
+	return {
+		bundled: host.bundled,
+		projectRoot: host.projectRoot,
+		confirm: host.confirm,
+		getMode: host.getEffectiveMode,
+		irreversibleMode: host.getEffectiveMode,
+		...(req.tainted
+			? {
+					getTaint: () => ({
+						tainted: true,
+						interactive,
+						...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
+					}),
+				}
+			: {}),
+		...(hasRunDirGuard
+			? {
+					getRunDir: () => ({
+						...(trimmedRunDir ? { runDir: trimmedRunDir } : {}),
+						...(protectedDataDirs?.length ? { protectedDataDirs } : {}),
+						...(req.isolationVerified !== undefined ? { isolationVerified: req.isolationVerified } : {}),
+						interactive,
+					}),
+				}
+			: {}),
+	};
 }

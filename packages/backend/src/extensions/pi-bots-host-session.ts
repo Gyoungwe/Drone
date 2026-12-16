@@ -30,6 +30,9 @@ interface SpawnRunContext {
 	resumeSessionFile?: unknown;
 	tainted?: unknown;
 	taintSources?: unknown;
+	runDir?: unknown;
+	protectedDataDirs?: unknown;
+	isolationVerified?: unknown;
 	bot?: {
 		name?: unknown;
 		sourcePath?: unknown;
@@ -74,6 +77,17 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	const resumeSessionFile = nonEmptyStr(raw.resumeSessionFile) ?? nonEmptyStr(runContext.resumeSessionFile);
 	const taintSources = mergeSources(strList(raw.taintSources), strList(runContext.taintSources));
 	const tainted = raw.tainted === true || runContext.tainted === true || taintSources.length > 0;
+	const runDir = nonEmptyStr(raw.runDir) ?? nonEmptyStr(runContext.runDir);
+	const protectedDataDirs = mergeSources(
+		strList(raw.protectedDataDirs),
+		strList(runContext.protectedDataDirs),
+	);
+	const isolationVerified =
+		typeof raw.isolationVerified === "boolean"
+			? raw.isolationVerified
+			: typeof runContext.isolationVerified === "boolean"
+				? runContext.isolationVerified
+				: undefined;
 	return {
 		botId,
 		botName: botId,
@@ -95,6 +109,9 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		...(resumeSessionFile ? { resumeSessionFile } : {}),
 		...(tainted ? { tainted: true } : {}),
 		...(taintSources.length ? { taintSources } : {}),
+		...(runDir ? { runDir } : {}),
+		...(protectedDataDirs.length ? { protectedDataDirs } : {}),
+		...(isolationVerified !== undefined ? { isolationVerified } : {}),
 	};
 }
 
@@ -165,6 +182,12 @@ function bindSpawnParent(
 	const mergedTaintSources = mergeSources(parentContext?.taintSources, parsed.taintSources);
 	const effectiveTainted =
 		parsed.tainted === true || parentContext?.tainted === true || mergedTaintSources.length > 0;
+	const effectiveRunDir = parentContext?.runDir ?? parsed.runDir;
+	const mergedProtectedDataDirs = mergeSources(parentContext?.protectedDataDirs, parsed.protectedDataDirs);
+	const parentHasRunDirGuard = Boolean(parentContext?.runDir || parentContext?.protectedDataDirs?.length);
+	const effectiveIsolationVerified = parentHasRunDirGuard
+		? parentContext?.isolationVerified === true && parsed.isolationVerified !== false
+		: parsed.isolationVerified;
 	return {
 		parentSessionId,
 		req: {
@@ -175,6 +198,9 @@ function bindSpawnParent(
 			permission: parentIsTrusted ? parsed.permission : "ask",
 			...(effectiveTainted ? { tainted: true } : {}),
 			...(mergedTaintSources.length ? { taintSources: mergedTaintSources } : {}),
+			...(effectiveRunDir ? { runDir: effectiveRunDir } : {}),
+			...(mergedProtectedDataDirs.length ? { protectedDataDirs: mergedProtectedDataDirs } : {}),
+			...(effectiveIsolationVerified !== undefined ? { isolationVerified: effectiveIsolationVerified } : {}),
 		},
 	};
 }
@@ -206,6 +232,9 @@ function attachChildContext(
 					...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
 					...(req.tainted ? { tainted: true } : {}),
 					...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
+					...(req.runDir ? { runDir: req.runDir } : {}),
+					...(req.protectedDataDirs?.length ? { protectedDataDirs: req.protectedDataDirs } : {}),
+					...(req.isolationVerified !== undefined ? { isolationVerified: req.isolationVerified } : {}),
 				})
 			: undefined;
 	let unregister = register();
