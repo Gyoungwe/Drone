@@ -83,12 +83,21 @@ it("lists real slash commands for active session or cwd, merges builtins, and cl
 			"compact",
 			"reload",
 			"bot",
+			"swarm",
 			"mcp",
 			"name",
 			"skill:capability-request",
 			"daily-brief",
 		]),
 	);
+	const names = activeCmds.map((c) => c.name);
+	expect(names.indexOf("swarm")).toBe(names.indexOf("bot") + 1);
+	expect(activeCmds.find((c) => c.name === "swarm")).toEqual({
+		name: "swarm",
+		description: "发起多 Bot 科研协作（研究工单账本）",
+		source: "builtin",
+		argumentHint: "<研究目标 | status | recover | handoff>",
+	});
 	expect(activeCmds.find((c) => c.name === "daily-brief")?.source).toBe("prompt");
 	expect(activeCmds.filter((c) => c.name === "compact")).toHaveLength(1);
 
@@ -97,6 +106,7 @@ it("lists real slash commands for active session or cwd, merges builtins, and cl
 	}>;
 	expect(listSlashCommandsForCwd).toHaveBeenCalledWith(cwd);
 	expect(cwdCmds.map((c) => c.name)).toContain("skill:bio-study-design");
+	expect(cwdCmds.map((c) => c.name)).toContain("swarm");
 
 	const res = await handlers["sessions.send"]?.("s1", "/compact");
 	expect(res).toEqual({ messageId: "cmd-msg-1" });
@@ -106,5 +116,32 @@ it("lists real slash commands for active session or cwd, merges builtins, and cl
 		messageId: "cmd-msg-1",
 		delta: "已执行 /compact",
 		done: true,
+	});
+});
+
+it("deduplicates /swarm when extension registers swarm command", async ({ onTestFinished }) => {
+	const { ctx, listSlashCommands } = await makeSlashFixture(onTestFinished);
+	listSlashCommands.mockResolvedValueOnce([
+		{
+			name: "swarm",
+			description: "Extension swarm coordinator",
+			source: "extension" as const,
+			supported: true,
+		},
+	]);
+	const handlers = createSessionHandlers(ctx);
+	const cmds = (await handlers["sessions.listSlashCommands"]?.("s1")) as Array<{
+		name: string;
+		source: string;
+		description: string;
+		argumentHint?: string;
+	}>;
+	const swarmCmds = cmds.filter((c) => c.name === "swarm");
+	expect(swarmCmds).toHaveLength(1);
+	expect(swarmCmds[0]).toEqual({
+		name: "swarm",
+		description: "Extension swarm coordinator",
+		source: "extension",
+		argumentHint: "<研究目标 | status | recover | handoff>",
 	});
 });

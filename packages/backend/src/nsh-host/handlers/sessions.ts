@@ -25,6 +25,7 @@ import { modelCatalog } from "./models";
 import { resolvePersistedSessionContextWindow } from "./session-context-window";
 import { sessionManageHandlers } from "./session-manage";
 import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
+import { resolveSwarmSlash } from "./swarm-slash-fallback";
 import { workspacePath } from "./workspace";
 
 // UI2 composers send insect IDs. The Pi roster and /bot use role IDs.
@@ -262,10 +263,12 @@ function sendSessionHandler(
 		}
 		if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
 		const ids = newPromptIds();
+		const swarm = await resolveSwarmSlash(ctx, sessions, sessionId, old.cwd, text, ids.assistantMessageId);
+		if (swarm.handled) return { messageId: swarm.messageId };
 		ctx.telemetry?.recordSessionMeta(sessionId, old.name);
 		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
 		const receipt = await sessions
-			.prompt(sessionId, text, images.length > 0 ? images : undefined, ids)
+			.prompt(sessionId, swarm.text, images.length > 0 ? images : undefined, ids)
 			.catch((error) => {
 				if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
 				return rethrowSessionError(error);
@@ -290,9 +293,7 @@ function sessionActions(
 			return files.authorize(meta.cwd);
 		},
 		"sessions.send": sendSessionHandler(ctx, snapshot, files),
-		"sessions.abort": async (rawSessionId) => {
-			await requireSessions(ctx).abort(String(rawSessionId ?? ""));
-		},
+		"sessions.abort": (rawSessionId) => requireSessions(ctx).abort(String(rawSessionId ?? "")),
 		"sessions.respondAsk": async (rawRequestId, rawAnswers) => {
 			const requestId = String(rawRequestId ?? "");
 			const answers = (rawAnswers ?? {}) as Record<string, string | string[]>;
@@ -311,11 +312,7 @@ function sessionActions(
 			const ok = requireSessions(ctx).respondAsk(requestId, { answers: normalized, kind: "answer" });
 			if (!ok) throw new NshHostError("NOT_FOUND", `Ask request not found: ${requestId}`);
 		},
-
-		"sessions.archive": async (rawSessionId) => {
-			await requireSessions(ctx).archiveSession(String(rawSessionId ?? ""));
-		},
-
+		"sessions.archive": (rawSessionId) => requireSessions(ctx).archiveSession(String(rawSessionId ?? "")),
 		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> => {
 			const id = String(rawSessionId ?? "");
 			const getMax = () => resolvePersistedSessionContextWindow(ctx, id);
@@ -373,7 +370,6 @@ function childActions(
 
 	return {
 		"sessions.getChild": getChildHandler(ctx),
-
 		"sessions.sendToChild": async (rawChildId, rawText, rawParent) => {
 			const childId = String(rawChildId ?? "");
 			const text = String(rawText ?? "");

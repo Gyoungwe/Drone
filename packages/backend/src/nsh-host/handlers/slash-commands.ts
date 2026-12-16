@@ -20,6 +20,12 @@ const COMMON_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = [
 		argumentHint: "[use <bot>]",
 	},
 	{
+		name: "swarm",
+		description: "发起多 Bot 科研协作（研究工单账本）",
+		source: "builtin",
+		argumentHint: "<研究目标 | status | recover | handoff>",
+	},
+	{
 		name: "mcp",
 		description: "查看 MCP 服务",
 		source: "builtin",
@@ -68,6 +74,7 @@ export function finishLocalSlashCommand(
 	sessionId: string,
 	text: string,
 	messageId: string,
+	delta?: string,
 ): void {
 	if (ctx.messageIds?.get(sessionId) === messageId) {
 		ctx.messageIds.delete(sessionId);
@@ -78,7 +85,7 @@ export function finishLocalSlashCommand(
 		type: "stream_delta",
 		sessionId,
 		messageId,
-		delta: `已执行 ${cmdLabel}`,
+		delta: delta ?? `已执行 ${cmdLabel}`,
 		done: true,
 	});
 }
