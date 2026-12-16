@@ -67,10 +67,32 @@ export function canonical(path: string): string {
 }
 
 export const DEFAULT_CANONICAL_TIMEOUT_MS = 1500;
+const inFlightCanonical = new Map<string, Promise<string>>();
+const timedOutCanonical = new Set<string>();
+
+async function resolveCanonicalWalk(resolved: string): Promise<string> {
+	try {
+		return await realpath(resolved);
+	} catch {
+		let cursor = resolved;
+		for (;;) {
+			const parent = dirname(cursor);
+			if (parent === cursor) return resolved;
+			cursor = parent;
+			try {
+				const realBase = await realpath(cursor);
+				const tail = relative(cursor, resolved);
+				return tail ? join(realBase, tail) : realBase;
+			} catch {
+				// continue walking up to nearest existing ancestor
+			}
+		}
+	}
+}
 
 /**
- * 异步版 `canonical`：走 `fs/promises.realpath`（libuv 线程池），并带软超时降级到 `resolve(path)`，
- * 避免 macOS TCC 受保护目录在启动扫描阶段卡死 Node 主事件循环。
+ * 异步版 `canonical`：走 `fs/promises.realpath`（libuv 线程池），同路径在途去重防打满 libuv 线程池，
+ * 并带软超时降级到 `resolve(path)`，避免 macOS TCC 受保护目录在启动扫描阶段卡死 Node 主事件循环。
  */
 export async function canonicalAsync(
 	path: string,
@@ -78,33 +100,27 @@ export async function canonicalAsync(
 ): Promise<string> {
 	if (!path.trim()) return "";
 	const resolved = resolve(path);
-	const work = (async (): Promise<string> => {
-		try {
-			return await realpath(resolved);
-		} catch {
-			let cursor = resolved;
-			for (;;) {
-				const parent = dirname(cursor);
-				if (parent === cursor) return resolved;
-				cursor = parent;
-				try {
-					const realBase = await realpath(cursor);
-					const tail = relative(cursor, resolved);
-					return tail ? join(realBase, tail) : realBase;
-				} catch {
-					// continue walking up to nearest existing ancestor
-				}
-			}
-		}
-	})();
-	work.catch(() => undefined);
+	if (timeoutMs > 0 && timedOutCanonical.has(resolved)) return resolved;
+	let work = inFlightCanonical.get(resolved);
+	if (!work) {
+		const started = resolveCanonicalWalk(resolved).finally(() => {
+			if (inFlightCanonical.get(resolved) === started) inFlightCanonical.delete(resolved);
+			timedOutCanonical.delete(resolved);
+		});
+		started.catch(() => undefined);
+		inFlightCanonical.set(resolved, started);
+		work = started;
+	}
 	if (timeoutMs <= 0) return work;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
 			work,
 			new Promise<string>((done) => {
-				timer = setTimeout(() => done(resolved), timeoutMs);
+				timer = setTimeout(() => {
+					if (inFlightCanonical.get(resolved) === work) timedOutCanonical.add(resolved);
+					done(resolved);
+				}, timeoutMs);
 				timer.unref?.();
 			}),
 		]);

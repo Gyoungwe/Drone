@@ -269,3 +269,100 @@ it("deduplicates concurrent double-clicks and repeated calls via proposalId and 
 	expect(thirdCall).toEqual(res1);
 	expect(created).toHaveLength(1);
 });
+
+function makeRetryAndIsolationContext(
+	agentDir: string,
+	projectDir: string,
+	calls: Array<{ id: string; type?: string }>,
+): NshHostContext {
+	let shouldFail = true;
+	const pending = [
+		{
+			traceId: "prop-retry",
+			sessionId: "s1",
+			cwd: projectDir,
+			worthMemory: true,
+			worthVault: false,
+			createdAt: 1,
+			suggestedTitle: "Retry proposal",
+			suggestedContent: "Body A",
+			suggestedType: "__proto__" as unknown as "project",
+			suggestedLayer: "constructor" as unknown as "project",
+		},
+		{
+			traceId: "prop-other",
+			sessionId: "s1",
+			cwd: projectDir,
+			worthMemory: true,
+			worthVault: false,
+			createdAt: 2,
+			suggestedTitle: "Second proposal",
+			suggestedContent: "Body B",
+			suggestedType: "user" as const,
+		},
+	];
+	return {
+		agentDir,
+		defaultCwd: projectDir,
+		workspaceRoots: new Set([projectDir]),
+		emitEvent: () => undefined,
+		backend: {
+			decisionFeedback: {
+				listPendingMemoryProposals: () => pending,
+				resolveDecisionOutcome: vi.fn(async () => true),
+			},
+			memory: {
+				entries: async () => ({ projectAvailable: true, project: [], global: [] }),
+				resolveProposal: async (input: PiCoreResolveMemoryProposalInput) => {
+					if (input.proposal.traceId === "prop-retry" && shouldFail) {
+						shouldFail = false;
+						throw new Error("transient disk error");
+					}
+					calls.push({ id: input.proposal.traceId, type: input.proposal.suggestedType });
+					return {
+						traceId: input.proposal.traceId,
+						choice: input.choice,
+						userAction: "accepted",
+						outcomeEmitted: false,
+						saved: { layer: "project", file: `${input.proposal.traceId}.md`, revisionId: 1 },
+					};
+				},
+			} as unknown as NonNullable<NshHostContext["backend"]["memory"]>,
+		},
+	};
+}
+
+it("allows retry after failure, isolates idempotencyKey across proposals, and blocks prototype keys", async () => {
+	const { agentDir, projectDir } = await makeTempProject();
+	const calls: Array<{ id: string; type?: string }> = [];
+	const handlers = createMemoryHandlers(makeRetryAndIsolationContext(agentDir, projectDir, calls)) as Record<
+		string,
+		RpcHandler
+	>;
+
+	await expect(
+		invoke(handlers, "memory.resolveProposal", "prop-retry", "accept_project", {
+			projectCwd: projectDir,
+			suggestedType: "toString",
+			idempotencyKey: "shared-key",
+		}),
+	).rejects.toThrow("transient disk error");
+
+	const retried = (await invoke(handlers, "memory.resolveProposal", "prop-retry", "accept_project", {
+		projectCwd: projectDir,
+		suggestedType: "constructor",
+		idempotencyKey: "shared-key",
+	})) as MemoryItem;
+	expect(retried.id).toBe("file:project:prop-retry.md");
+
+	// Reusing the same idempotencyKey on a DIFFERENT proposal must NOT return prop-retry's cached item
+	const other = (await invoke(handlers, "memory.resolveProposal", "prop-other", "accept_project", {
+		projectCwd: projectDir,
+		idempotencyKey: "shared-key",
+	})) as MemoryItem;
+	expect(other.id).toBe("file:project:prop-other.md");
+	expect(calls).toEqual([
+		{ id: "prop-retry", type: undefined },
+		{ id: "prop-other", type: "user" },
+	]);
+});

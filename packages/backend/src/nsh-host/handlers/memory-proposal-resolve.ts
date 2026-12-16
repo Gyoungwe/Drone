@@ -123,53 +123,39 @@ export interface ProposalResolveDeps {
 /**
  * In-process idempotency tracker for `memory.resolveProposal`.
  * Deduplicates both concurrent double-clicks (in-flight lock) and repeated calls
- * after completion, keyed by `proposalId` and optional `idempotencyKey`.
+ * after completion, scoped strictly per `proposalId` so an `idempotencyKey` reused
+ * across different proposals can never hijack or swallow another proposal.
  */
 export class ProposalResolutionIdempotency {
 	private readonly inFlight = new Map<string, Promise<MemoryItem | null>>();
 	private readonly completed = new Map<string, MemoryItem | null>();
 
-	private keysOf(proposalId: string, idempotencyKey?: string): string[] {
-		const keys = [`proposal:${proposalId}`];
-		const cleanKey = idempotencyKey?.trim();
-		if (cleanKey) keys.push(`key:${cleanKey}`);
-		return keys;
-	}
-
-	private rememberCompleted(keys: readonly string[], result: MemoryItem | null): void {
-		for (const key of keys) {
-			if (this.completed.size >= MAX_IDEMPOTENCY_ENTRIES && !this.completed.has(key)) {
-				const oldest = this.completed.keys().next().value;
-				if (oldest !== undefined) this.completed.delete(oldest);
-			}
-			this.completed.set(key, result);
+	private rememberCompleted(key: string, result: MemoryItem | null): void {
+		if (this.completed.size >= MAX_IDEMPOTENCY_ENTRIES && !this.completed.has(key)) {
+			const oldest = this.completed.keys().next().value;
+			if (oldest !== undefined) this.completed.delete(oldest);
 		}
+		this.completed.set(key, result);
 	}
 
 	run(
 		proposalId: string,
-		idempotencyKey: string | undefined,
+		_idempotencyKey: string | undefined,
 		execute: () => Promise<MemoryItem | null>,
 	): Promise<MemoryItem | null> {
-		const keys = this.keysOf(proposalId, idempotencyKey);
-		for (const key of keys) {
-			const pending = this.inFlight.get(key);
-			if (pending) return pending;
-		}
-		for (const key of keys) {
-			if (this.completed.has(key)) return Promise.resolve(this.completed.get(key) ?? null);
-		}
+		const key = `proposal:${proposalId}`;
+		const pending = this.inFlight.get(key);
+		if (pending) return pending;
+		if (this.completed.has(key)) return Promise.resolve(this.completed.get(key) ?? null);
 		const task = execute()
 			.then((result) => {
-				this.rememberCompleted(keys, result);
+				this.rememberCompleted(key, result);
 				return result;
 			})
 			.finally(() => {
-				for (const key of keys) {
-					if (this.inFlight.get(key) === task) this.inFlight.delete(key);
-				}
+				if (this.inFlight.get(key) === task) this.inFlight.delete(key);
 			});
-		for (const key of keys) this.inFlight.set(key, task);
+		this.inFlight.set(key, task);
 		return task;
 	}
 }

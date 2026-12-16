@@ -5,6 +5,7 @@ import type {
 	PiCoreSource,
 } from "../extensions/pi-core-library";
 import { projectLayerAvailable } from "../memory/placement";
+import { resolveGlobalMemoryDir } from "./memory-global-dir";
 import { createMemoryUserPort, type MemoryUserPort, type MemoryUserPortOptions } from "./memory-user-port";
 
 export interface MemoryServicePort extends MemoryUserPort {
@@ -35,6 +36,8 @@ export function createMemoryServicePort(
 		for (const entry of files) if (lib.forgetMemoryAsUser(location, entry.file)) cleared++;
 		return { cleared };
 	};
+	const resolveGlobalDir = () =>
+		options.globalMemoryDir?.() ?? resolveGlobalMemoryDir({ agentDir: options.agentDir?.() });
 	return {
 		...createMemoryUserPort(piCore, options),
 		projectMemoryCount: async (cwd) => (await piCore.lib()).projectMemoryCount(cwd),
@@ -55,7 +58,11 @@ export function createMemoryServicePort(
 			if (typeof lib.resolveMemoryProposal !== "function") {
 				throw new Error("Bundled pi-core does not export resolveMemoryProposal");
 			}
-			return lib.resolveMemoryProposal(input);
+			const normalizedInput =
+				input.choice === "global" && input.globalDir === undefined
+					? { ...input, globalDir: resolveGlobalDir() }
+					: input;
+			return lib.resolveMemoryProposal(normalizedInput);
 		},
 	};
 }

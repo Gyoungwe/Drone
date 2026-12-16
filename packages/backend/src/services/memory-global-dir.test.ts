@@ -11,6 +11,7 @@ import type {
 import { createMemoryHandlers } from "../nsh-host/handlers/memory";
 import type { NshHostContext, RpcHandler } from "../nsh-host/types";
 import { resolveGlobalMemoryDir } from "./memory-global-dir";
+import { createMemoryServicePort } from "./memory-port";
 import { createMemoryUserPort } from "./memory-user-port";
 
 async function makeTempDir(prefix: string): Promise<string> {
@@ -104,6 +105,9 @@ it("expands ~, resolves absolute and relative paths, honors env precedence, and 
 	await writeFile(settingsPath, JSON.stringify({ "pi-core": { globalMemoryDir: "~/shared-memory" } }));
 	expect(resolveGlobalMemoryDir({ agentDir, home, env: {} })).toBe(join(home, "shared-memory"));
 
+	await writeFile(settingsPath, JSON.stringify({ "pi-core": { globalMemoryDir: "~\\win-memory" } }));
+	expect(resolveGlobalMemoryDir({ agentDir, home, env: {} })).toBe(join(home, "win-memory"));
+
 	await writeFile(settingsPath, JSON.stringify({ "pi-core": { globalMemoryDir: absDir } }));
 	expect(resolveGlobalMemoryDir({ agentDir, home, env: {} })).toBe(resolve(absDir));
 
@@ -171,4 +175,30 @@ it("resolves identical globalMemoryDir across memory-user-port, memory-receipts,
 	expect(seenUserPortDirs.every((d) => d === expected)).toBe(true);
 	expect(seenReceiptDirs).toEqual([expected]);
 	expect(seenProposalDirs).toEqual([expected]);
+
+	const seenPortResolveDirs: Array<string | null | undefined> = [];
+	const servicePort = createMemoryServicePort(
+		{
+			lib: async () =>
+				({
+					...lib,
+					resolveMemoryProposal: (input: PiCoreResolveMemoryProposalInput) => {
+						seenPortResolveDirs.push(input.globalDir);
+						return {
+							traceId: input.proposal.traceId,
+							choice: input.choice,
+							userAction: "accepted",
+							outcomeEmitted: false,
+						};
+					},
+				}) as unknown as PiCoreLibrary,
+		},
+		{ agentDir: () => agentDir },
+	);
+	await servicePort.resolveProposal?.({
+		proposal: { traceId: "tr-g2", name: "Global", body: "Rule" },
+		choice: "global",
+		projectPath: projectDir,
+	});
+	expect(seenPortResolveDirs).toEqual([expected]);
 });

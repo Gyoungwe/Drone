@@ -2,7 +2,7 @@ import { unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { SessionMeta } from "@drone/shared";
 import { createLogger } from "../log";
-import { canonical, canonicalAsync } from "../project/project-roster";
+import { canonicalAsync } from "../project/project-roster";
 import { forgetInbox } from "../session/durable-inbox";
 import { sessionSidecarDir } from "../session/intent-journal";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
@@ -92,20 +92,22 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 		const target = cwd || this.defaultCwd || process.cwd();
 		const infos = await this.engine.list(target);
 		const activeIds = new Set(this.registry.list().map((entry) => entry.session.sessionId));
-		return infos
+		const filtered = infos
 			.filter((info) => !activeIds.has(info.id))
-			.filter((info) => !isSubagentSessionPath(info.path))
-			.map((info) => ({
+			.filter((info) => !isSubagentSessionPath(info.path));
+		return Promise.all(
+			filtered.map(async (info) => ({
 				sessionId: info.id,
 				sessionFile: info.path,
-				cwd: canonical(info.cwd || target),
+				cwd: await canonicalAsync(info.cwd || target),
 				name: info.name,
 				active: false,
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
 				...(this.isArchived?.(info.id) ? { archived: true } : {}),
-			}));
+			})),
+		);
 	}
 
 	async listAll(): Promise<SessionMeta[]> {

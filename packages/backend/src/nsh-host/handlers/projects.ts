@@ -187,7 +187,10 @@ async function migrateSessionsToCwd(
 	}
 }
 
-function projectSources(ctx: NshHostContext, probeTimeoutMs?: number) {
+function projectSources(
+	ctx: NshHostContext,
+	probeOptions?: { probeTimeoutMs?: number; probeDir?: (cwd: string) => Promise<boolean> },
+) {
 	const sessions = ctx.backend.sessions;
 	const metadata = privateState<ProjectSpace[]>(ctx, "projects", () => []);
 	const roster = createProjectRoster({
@@ -218,7 +221,8 @@ function projectSources(ctx: NshHostContext, probeTimeoutMs?: number) {
 			isTrusted: trusted,
 			readMeta: (cwd) => space.get(cwd),
 			spaceItemsToGoals,
-			timeoutMs: probeTimeoutMs,
+			timeoutMs: probeOptions?.probeTimeoutMs,
+			probeDir: probeOptions?.probeDir,
 		});
 	}
 	return { trusted, roster, metadata, space, list };
@@ -343,9 +347,9 @@ async function persistProject(
 export function createProjectOps(
 	ctx: NshHostContext,
 	choose = pick,
-	options?: { probeTimeoutMs?: number },
+	options?: { probeTimeoutMs?: number; probeDir?: (cwd: string) => Promise<boolean> },
 ): Record<string, RpcHandler> {
-	const sources = projectSources(ctx, options?.probeTimeoutMs);
+	const sources = projectSources(ctx, options);
 	let selected: string | undefined;
 	let writeQueue: Promise<unknown> = Promise.resolve();
 	const serialize = <T>(fn: () => Promise<T>): Promise<T> => {
