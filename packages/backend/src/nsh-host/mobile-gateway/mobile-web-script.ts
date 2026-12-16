@@ -1,5 +1,6 @@
 import { MOBILE_WEB_CHAT_JS } from "./mobile-web-chat";
 import { MOBILE_WEB_FILES_JS } from "./mobile-web-files";
+import { MOBILE_WEB_PREVIEW_JS } from "./mobile-web-preview";
 import { MOBILE_WEB_VIEWS_JS } from "./mobile-web-views";
 
 const MOBILE_WEB_CORE_JS = String.raw`
@@ -7,24 +8,25 @@ const MOBILE_WEB_CORE_JS = String.raw`
   const state = {
     accessMode: "readonly", paired: false, tab: "chat",
     sessions: [], activeSessionId: "", activeSession: null,
-    models: [], selectedModel: "", projects: [],
-    knowledgeSub: "notes", knowledgeTree: [], activeNote: null, proposals: [], memoryProposals: [],
-    expandedKnowledgeFolders: new Set(), showHiddenKnowledge: false,
-    papers: [], activePaper: null, paperAnnotations: [], paperQa: [],
+    models: [], selectedModel: "", projects: [], activeProjectCwd: "",
+    knowledgeTree: [], activeNote: null, proposals: [], memoryProposals: [],
+    knowledgeNotesExpanded: true, expandedKnowledgeFolders: new Set(), showHiddenKnowledge: false,
+    papers: [], activePaper: null, literatureQuery: "",
     sse: null, pendingPermissions: new Map(), pendingAsks: new Map(), askDrafts: new Map(), toolStages: [],
-    fileDrawer: { open: false, cwd: "", subPath: "", entries: [], readingPath: "", readingContent: "", showHidden: false },
+    fileBrowser: { cwd: "", subPath: "", entries: [], showHidden: false, loading: false },
   };
   const $ = (id) => document.getElementById(id);
   const els = {
     pairScreen: $("pair-screen"), appScreen: $("app-screen"), pairForm: $("pair-form"),
     pairCode: $("pair-code"), pairDevice: $("pair-device"), pairError: $("pair-error"), pairSubmit: $("pair-submit"),
     sessionTitle: $("session-title"), modeBadge: $("mode-badge"),
-    btnSessions: $("btn-sessions"), btnFiles: $("btn-files"), btnNewChat: $("btn-new-chat"),
+    btnSessions: $("btn-sessions"), btnNewChat: $("btn-new-chat"),
     chatFeed: $("chat-feed"), chatAlerts: $("chat-alerts"), modelSelect: $("model-select"),
     chatInput: $("chat-input"), btnSend: $("btn-send"), btnAbort: $("btn-abort"), readonlyHint: $("readonly-hint"),
     viewChat: $("view-chat"), viewProjects: $("view-projects"), viewKnowledge: $("view-knowledge"), viewLiterature: $("view-literature"),
     sessionSheet: $("session-sheet"), sessionSheetBody: $("session-sheet-body"), sessionSheetClose: $("session-sheet-close"),
-    fileSheet: $("file-sheet"), fileSheetBody: $("file-sheet-body"), fileSheetClose: $("file-sheet-close"),
+    fileSheet: $("file-sheet"), fileSheetTitle: $("file-sheet-title"), fileSheetMeta: $("file-sheet-meta"),
+    fileSheetDownload: $("file-sheet-download"), fileSheetBody: $("file-sheet-body"), fileSheetClose: $("file-sheet-close"),
     toast: $("toast"),
   };
 
@@ -139,8 +141,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
     if (event.type === "tool_stage" && event.sessionId === state.activeSessionId) {
       state.toolStages.push(event); if (state.toolStages.length > 20) state.toolStages.shift(); renderChat(); return;
     }
-    if (event.type === "permission_request" && event.request) { state.pendingPermissions.set(event.request.requestId, event.request); renderChatAlerts(); return; }
-    if (event.type === "permission_resolved" && event.requestId) { state.pendingPermissions.delete(event.requestId); renderChatAlerts(); return; }
+    if (event.type === "permission_request" && event.request) { state.pendingPermissions.set(event.request.requestId, event.request); renderChatAlerts(); renderKnowledgeView(); return; }
+    if (event.type === "permission_resolved" && event.requestId) { state.pendingPermissions.delete(event.requestId); renderChatAlerts(); renderKnowledgeView(); return; }
     if (event.type === "ask_request" && event.request) { state.pendingAsks.set(event.request.requestId, event.request); renderChatAlerts(); return; }
     if (event.type === "ask_resolved" && event.requestId) { state.pendingAsks.delete(event.requestId); state.askDrafts.delete(event.requestId); renderChatAlerts(); return; }
     if (event.type === "session_update") void refreshSessions();
@@ -163,7 +165,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
       for (const p of detail.pendingPermissions || (detail.pendingPermission ? [detail.pendingPermission] : [])) state.pendingPermissions.set(p.requestId, p);
       for (const a of detail.pendingAsks || (detail.pendingAsk ? [detail.pendingAsk] : [])) state.pendingAsks.set(a.requestId, a);
       els.sessionTitle.textContent = (detail.meta && detail.meta.title) || "对话";
-      renderChat(); renderChatAlerts(); renderSessionDrawer();
+      renderChat(); renderChatAlerts(); renderSessionDrawer(); renderKnowledgeView();
     } catch (err) { showToast(err.message || "加载会话失败"); }
   }
 
@@ -181,7 +183,15 @@ const MOBILE_WEB_CORE_JS = String.raw`
   }
 
   async function loadProjects() {
-    try { const res = await rpc("ops.listProjects", []); state.projects = Array.isArray(res) ? res : []; renderProjectsView(); } catch {}
+    try {
+      const res = await rpc("ops.listProjects", []);
+      state.projects = Array.isArray(res) ? res : [];
+      if (state.projects.length && !state.activeProjectCwd) {
+        await selectProjectWorkspace(state.projects[0].cwd, "");
+      } else {
+        renderProjectsView();
+      }
+    } catch {}
   }
 
   async function loadKnowledgeData() {
@@ -215,7 +225,6 @@ const MOBILE_WEB_CORE_JS = String.raw`
     els.pairForm.addEventListener("submit", (e) => { e.preventDefault(); void submitPair(els.pairCode.value, els.pairDevice.value); });
     els.btnSessions.addEventListener("click", () => { renderSessionDrawer(); els.sessionSheet.classList.add("open"); });
     els.sessionSheetClose.addEventListener("click", () => els.sessionSheet.classList.remove("open"));
-    els.btnFiles.addEventListener("click", () => void openFileDrawer());
     els.fileSheetClose.addEventListener("click", () => els.fileSheet.classList.remove("open"));
     els.btnNewChat.addEventListener("click", async () => {
       try {
@@ -247,9 +256,10 @@ const MOBILE_WEB_CORE_JS = String.raw`
       if (health.paired) { await enterAppMode(); return; }
     } catch {}
     enterPairMode("");
-    if (codeParam.length === 6) void submitPair(codeParam, els.pairDevice.value || "iPhone Safari");
+    if (codeParam.length === 6) void submitPair(codeParam, els.pairDevice.value || "iPhone 16 Pro");
   }
 
+  __PREVIEW_PLACEHOLDER__
   __CHAT_PLACEHOLDER__
   __VIEWS_PLACEHOLDER__
   __FILES_PLACEHOLDER__
@@ -258,7 +268,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
 `;
 
 export function buildMobileWebScript(): string {
-	return MOBILE_WEB_CORE_JS.replace("__CHAT_PLACEHOLDER__", MOBILE_WEB_CHAT_JS)
-		.replace("__VIEWS_PLACEHOLDER__", MOBILE_WEB_VIEWS_JS)
-		.replace("__FILES_PLACEHOLDER__", MOBILE_WEB_FILES_JS);
+	return MOBILE_WEB_CORE_JS.replace("__PREVIEW_PLACEHOLDER__", () => MOBILE_WEB_PREVIEW_JS)
+		.replace("__CHAT_PLACEHOLDER__", () => MOBILE_WEB_CHAT_JS)
+		.replace("__VIEWS_PLACEHOLDER__", () => MOBILE_WEB_VIEWS_JS)
+		.replace("__FILES_PLACEHOLDER__", () => MOBILE_WEB_FILES_JS);
 }

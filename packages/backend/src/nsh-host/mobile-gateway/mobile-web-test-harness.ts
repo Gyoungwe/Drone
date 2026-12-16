@@ -9,19 +9,21 @@ export interface MockEl {
 	hidden: boolean;
 	style: Record<string, string>;
 	children: MockEl[];
+	attrs: Record<string, string>;
 	listeners: Record<string, Array<() => void>>;
-	classList: { add: () => void; remove: () => void; toggle: () => void };
+	classList: { add: (c: string) => void; remove: (c: string) => void; toggle: (c: string) => boolean };
 	append: (...nodes: MockEl[]) => void;
 	removeChild: (node: MockEl) => void;
 	readonly firstChild: MockEl | null;
 	setAttribute: (k: string, v: string) => void;
-	getAttribute: () => string | null;
+	getAttribute: (k: string) => string | null;
 	addEventListener: (ev: string, fn: () => void) => void;
 	click: () => void;
 }
 
 export function makeMockEl(tag: string): MockEl {
-	return {
+	const classes = new Set<string>();
+	const node: MockEl = {
 		tag,
 		className: "",
 		textContent: "",
@@ -30,20 +32,40 @@ export function makeMockEl(tag: string): MockEl {
 		hidden: false,
 		style: {},
 		children: [],
+		attrs: {},
 		listeners: {},
-		classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined },
+		classList: {
+			add: (c: string) => {
+				classes.add(c);
+			},
+			remove: (c: string) => {
+				classes.delete(c);
+			},
+			toggle: (c: string) => {
+				if (classes.has(c)) {
+					classes.delete(c);
+					return false;
+				}
+				classes.add(c);
+				return true;
+			},
+		},
 		append(...nodes) {
 			this.children.push(...nodes);
 		},
-		removeChild(node) {
-			const i = this.children.indexOf(node);
+		removeChild(child) {
+			const i = this.children.indexOf(child);
 			if (i >= 0) this.children.splice(i, 1);
 		},
 		get firstChild() {
 			return this.children[0] ?? null;
 		},
-		setAttribute: () => undefined,
-		getAttribute: () => null,
+		setAttribute(k, v) {
+			this.attrs[k] = String(v);
+		},
+		getAttribute(k) {
+			return this.attrs[k] ?? null;
+		},
 		addEventListener(ev, fn) {
 			const list = this.listeners[ev] ?? [];
 			list.push(fn);
@@ -53,11 +75,15 @@ export function makeMockEl(tag: string): MockEl {
 			if (!this.disabled) for (const fn of this.listeners.click ?? []) fn();
 		},
 	};
+	return node;
 }
 
 export const walkEls = (root: MockEl): MockEl[] => [root, ...root.children.flatMap(walkEls)];
 
-export async function bootMobileScript(rpcHandler: (method: string, args: unknown[]) => unknown) {
+export async function bootMobileScript(
+	rpcHandler: (method: string, args: unknown[]) => unknown,
+	assetTextMap?: Record<string, string>,
+) {
 	const byId = new Map<string, MockEl>();
 	const getEl = (id: string) => {
 		let node = byId.get(id);
@@ -77,7 +103,11 @@ export async function bootMobileScript(rpcHandler: (method: string, args: unknow
 			rpcCalls.push({ method, args });
 			return { ok: true, status: 200, json: async () => ({ ok: true, data: rpcHandler(method, args) }) };
 		}
-		return { ok: false, status: 404, json: async () => ({ ok: false }) };
+		if (assetTextMap && url in assetTextMap) {
+			const text = assetTextMap[url] ?? "";
+			return { ok: true, status: 200, text: async () => text, json: async () => ({}) };
+		}
+		return { ok: false, status: 404, text: async () => "", json: async () => ({ ok: false }) };
 	};
 	let onSse: ((ev: { data: string }) => void) | null = null;
 	class MockEventSource {
@@ -88,7 +118,16 @@ export async function bootMobileScript(rpcHandler: (method: string, args: unknow
 			onSse = null;
 		}
 	}
-	const doc = { getElementById: getEl, createElement: makeMockEl, querySelectorAll: () => [] };
+	const doc = {
+		getElementById: getEl,
+		createElement: makeMockEl,
+		createTextNode: (text: string) => {
+			const t = makeMockEl("#text");
+			t.textContent = String(text);
+			return t;
+		},
+		querySelectorAll: () => [],
+	};
 	const win = { location: { search: "" }, history: { replaceState: () => undefined } };
 	new Function("window", "document", "fetch", "EventSource", buildMobileWebScript())(
 		win,

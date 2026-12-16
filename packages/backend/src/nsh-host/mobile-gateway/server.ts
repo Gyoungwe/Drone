@@ -12,6 +12,7 @@ import {
 	sendHtml,
 	sendJson,
 } from "./http-utils";
+import { MobileAssets } from "./mobile-asset";
 import { buildMobileWebManifest, renderMobileWebHtml } from "./mobile-web-app";
 import {
 	buildSessionCookie,
@@ -58,7 +59,11 @@ export class MobileGatewayServer {
 	private readonly manifest = buildMobileWebManifest();
 	private syncQueue: Promise<void> = Promise.resolve();
 
-	constructor(private readonly options: MobileGatewayOptions) {}
+	private readonly assets: MobileAssets;
+
+	constructor(private readonly options: MobileGatewayOptions) {
+		this.assets = new MobileAssets(options.invokeRpc);
+	}
 
 	getAddress(): { host: string; port: number } | null {
 		if (!this.server || this.listeningPort === null) return null;
@@ -195,6 +200,10 @@ export class MobileGatewayServer {
 				await this.handleRpc(req, res);
 				return;
 			}
+			if ((method === "GET" || method === "HEAD") && url.pathname.startsWith("/api/mobile-asset/")) {
+				await this.handleAsset(req, res, url);
+				return;
+			}
 			if (method === "GET" && url.pathname === "/api/events") {
 				await this.handleEvents(req, res);
 				return;
@@ -291,11 +300,43 @@ export class MobileGatewayServer {
 		}
 		this.touchDeviceLastSeen(device.id);
 		try {
-			const data = await this.options.invokeRpc(rpcMethod, rpcArgs);
+			const data =
+				rpcMethod === "mobile.signAsset"
+					? await this.assets.sign(rpcArgs[0], device.tokenHash ?? device.id)
+					: await this.options.invokeRpc(rpcMethod, rpcArgs);
 			sendJson(res, 200, { ok: true, data });
 		} catch (error) {
 			const code = error instanceof NshHostError ? error.code : "RPC_ERROR";
 			sendJson(res, 400, { ok: false, code, error: sanitizeErrorMessage(error) });
+		}
+	}
+
+	private async handleAsset(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+		const state = await this.options.store.read();
+		const device = findAuthenticatedDevice(state.devices, parseMobileToken(req.headers));
+		if (!state.enabled || !device?.tokenHash) {
+			res
+				.writeHead(401, {
+					"Cache-Control": "private, no-store",
+					"X-Content-Type-Options": "nosniff",
+				})
+				.end();
+			return;
+		}
+		this.touchDeviceLastSeen(device.id);
+		try {
+			await this.assets.serve(req, res, url, device.tokenHash);
+		} catch {
+			if (!res.headersSent) {
+				res
+					.writeHead(404, {
+						"Cache-Control": "private, no-store",
+						"X-Content-Type-Options": "nosniff",
+					})
+					.end();
+			} else {
+				res.destroy();
+			}
 		}
 	}
 
