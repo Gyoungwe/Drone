@@ -1,4 +1,5 @@
 import type { MemoryEntryRef } from "@drone/shared";
+import { normalizeHostAlias } from "../../extensions/ask-user-memory-proposal";
 import { resolveGlobalMemoryDir } from "../../services/memory-global-dir";
 import {
 	type MemoryItem,
@@ -8,48 +9,24 @@ import {
 	NshHostError,
 	type ResolveProposalOptions,
 } from "../types";
+import {
+	areSameProjectPaths,
+	inferProposalScope,
+	normalizeAbsoluteCwd,
+	normalizeProposalBasis,
+	normalizeProposalLayer,
+	normalizeProposalType,
+	normalizeUserQuote,
+} from "./memory-proposal-fields";
+
+export { inferProposalScope, normalizeProposalLayer, normalizeProposalType };
 
 const FASTBRAIN_OUTCOME_TOPIC = "pi-fastbrain:outcome/v1";
-const GLOBAL_SCOPE_HINT =
-	/\b(global|all projects|cross-project|user preference|always use|default style)\b|跨项目|全局|通用偏好|默认规则|默认使用/i;
-const VALID_PROPOSAL_TYPES = new Set<MemoryProposalType>(["user", "feedback", "project", "reference"]);
 const MAX_IDEMPOTENCY_ENTRIES = 500;
 
 export type PendingProposalItem = ReturnType<
 	NonNullable<NshHostContext["backend"]["decisionFeedback"]>["listPendingMemoryProposals"]
 >[number];
-
-export function normalizeProposalType(value: unknown): MemoryProposalType | undefined {
-	return typeof value === "string" && VALID_PROPOSAL_TYPES.has(value as MemoryProposalType)
-		? (value as MemoryProposalType)
-		: undefined;
-}
-
-export function normalizeProposalLayer(value: unknown): "project" | "global" | undefined {
-	return value === "project" || value === "global" ? value : undefined;
-}
-
-export function inferProposalScope(proposal: {
-	readonly cwd?: string;
-	readonly suggestedTitle?: string;
-	readonly suggestedContent?: string;
-	readonly suggestedLayer?: unknown;
-	readonly suggestedScope?: unknown;
-	readonly scope?: unknown;
-	readonly layer?: unknown;
-}): "project" | "global" {
-	for (const candidate of [
-		proposal.suggestedLayer,
-		proposal.suggestedScope,
-		proposal.scope,
-		proposal.layer,
-	]) {
-		if (candidate === "global" || candidate === "project") return candidate;
-	}
-	if (!proposal.cwd?.trim()) return "global";
-	const text = `${proposal.suggestedTitle ?? ""}\n${proposal.suggestedContent ?? ""}`;
-	return GLOBAL_SCOPE_HINT.test(text) ? "global" : "project";
-}
 
 function parseEmittedOutcome(
 	topic: string,
@@ -82,19 +59,29 @@ export async function listMemoryProposals(ctx: NshHostContext): Promise<MemoryPr
 	const sessionTitles = await readSessionTitleMap(ctx);
 	return pending.map((p): MemoryProposal => {
 		const summary = p.suggestedContent ?? "";
-		const sessionTitle = p.sessionId ? sessionTitles.get(p.sessionId) : undefined;
+		const sourceSessionId = p.sourceSessionId?.trim() || p.sessionId?.trim() || undefined;
+		const sessionTitle = sourceSessionId ? sessionTitles.get(sourceSessionId) : undefined;
+		const sourceProjectCwd = normalizeAbsoluteCwd(p.sourceProjectCwd) ?? normalizeAbsoluteCwd(p.cwd);
+		const basis = normalizeProposalBasis(p.basis);
+		const userQuote = normalizeUserQuote(p.userQuote);
 		const suggestedType = normalizeProposalType(p.suggestedType);
 		const suggestedLayer = normalizeProposalLayer(p.suggestedLayer);
 		const suggestedScope = inferProposalScope(p);
+		const host = suggestedType === "reference" ? normalizeHostAlias(p.host) : undefined;
 		return {
 			id: p.traceId,
-			sourcePath: p.sessionId ?? "",
+			sourcePath: sourceSessionId ?? "",
+			...(sourceSessionId ? { sourceSessionId } : {}),
 			...(sessionTitle ? { sourceSessionTitle: sessionTitle } : {}),
+			...(sourceProjectCwd ? { sourceProjectCwd } : {}),
 			title: p.suggestedTitle ?? summary.slice(0, 80) ?? p.traceId,
 			summary,
+			...(basis ? { basis } : {}),
+			...(userQuote ? { userQuote } : {}),
 			suggestedScope,
 			...(suggestedLayer ? { suggestedLayer } : {}),
 			...(suggestedType ? { suggestedType } : {}),
+			...(host ? { host } : {}),
 			status: "pending",
 		};
 	});
@@ -116,6 +103,7 @@ export interface ProposalResolveDeps {
 			content: string;
 			projectCwd?: string;
 			type?: MemoryProposalType;
+			host?: string;
 		},
 	) => Promise<MemoryItem>;
 }
@@ -160,43 +148,68 @@ export class ProposalResolutionIdempotency {
 	}
 }
 
-async function resolveProposalViaPiCore(
-	ctx: NshHostContext,
-	deps: ProposalResolveDeps,
-	resolveViaPiCore: NonNullable<NonNullable<NshHostContext["backend"]["memory"]>["resolveProposal"]>,
-	found: PendingProposalItem,
-	choice: "project" | "global" | "discard",
-	cwd: string,
-	gateTraceId: string | undefined,
-	opts: ResolveProposalOptions,
-	suggestedType: MemoryProposalType | undefined,
-	suggestedLayer: "project" | "global" | undefined,
-	idempotencyKey: string | undefined,
-): Promise<MemoryItem | null> {
+interface PiCoreResolveParams {
+	readonly ctx: NshHostContext;
+	readonly deps: ProposalResolveDeps;
+	readonly resolveViaPiCore: NonNullable<NonNullable<NshHostContext["backend"]["memory"]>["resolveProposal"]>;
+	readonly found: PendingProposalItem;
+	readonly choice: "project" | "global" | "discard";
+	readonly cwd: string;
+	readonly sourceProjectCwd?: string;
+	readonly gateTraceId?: string;
+	readonly opts: ResolveProposalOptions;
+	readonly suggestedType?: MemoryProposalType;
+	readonly suggestedLayer?: "project" | "global";
+	readonly host?: string;
+	readonly idempotencyKey?: string;
+}
+
+async function resolveProposalViaPiCore(p: PiCoreResolveParams): Promise<MemoryItem | null> {
+	const { ctx, deps, found, choice, cwd, opts, suggestedType, suggestedLayer, host } = p;
 	const emittedOutcomes: Array<{ traceId: string; userAction: "accepted" | "edited" | "rejected" }> = [];
-	const result = await resolveViaPiCore({
-		proposal: {
-			traceId: found.traceId,
-			...(gateTraceId ? { gateTraceId } : {}),
-			name: found.suggestedTitle ?? "Accepted memory",
-			body: found.suggestedContent ?? "",
-			...(suggestedType ? { suggestedType } : {}),
-			...(suggestedLayer ? { suggestedLayer } : {}),
-		},
-		choice,
-		projectPath: cwd,
-		globalDir: resolveGlobalMemoryDir({ agentDir: ctx.agentDir }),
-		...(opts.editedTitle !== undefined ? { editedName: opts.editedTitle } : {}),
-		...(opts.editedContent !== undefined ? { editedBody: opts.editedContent } : {}),
-		...(idempotencyKey ? { idempotencyKey } : {}),
-		appendResolution: () => found.resolve?.(choice),
-		events: {
-			emit: (topic, payload) => {
-				const parsed = parseEmittedOutcome(topic, payload);
-				if (parsed) emittedOutcomes.push(parsed);
+	const basis = normalizeProposalBasis(found.basis);
+	const userQuote = normalizeUserQuote(found.userQuote);
+	const sourceSessionId = found.sourceSessionId?.trim() || found.sessionId?.trim() || undefined;
+	let result: Awaited<ReturnType<typeof p.resolveViaPiCore>>;
+	try {
+		result = await p.resolveViaPiCore({
+			proposal: {
+				traceId: found.traceId,
+				...(p.gateTraceId ? { gateTraceId: p.gateTraceId } : {}),
+				name: found.suggestedTitle ?? "Accepted memory",
+				body: found.suggestedContent ?? "",
+				...(basis ? { basis } : {}),
+				...(userQuote ? { userQuote } : {}),
+				...(sourceSessionId ? { sourceSessionId } : {}),
+				...(p.sourceProjectCwd ? { sourceProjectCwd: p.sourceProjectCwd } : {}),
+				...(suggestedType ? { suggestedType } : {}),
+				...(suggestedLayer ? { suggestedLayer } : {}),
+				...(host ? { host } : {}),
 			},
-		},
-	});
+			choice,
+			projectPath: cwd,
+			globalDir: resolveGlobalMemoryDir({ agentDir: ctx.agentDir }),
+			...(suggestedType ? { type: suggestedType } : {}),
+			...(opts.editedTitle !== undefined ? { editedName: opts.editedTitle } : {}),
+			...(opts.editedContent !== undefined ? { editedBody: opts.editedContent } : {}),
+			...(p.idempotencyKey ? { idempotencyKey: p.idempotencyKey } : {}),
+			appendResolution: () => found.resolve?.(choice),
+			events: {
+				emit: (topic, payload) => {
+					const parsed = parseEmittedOutcome(topic, payload);
+					if (parsed) emittedOutcomes.push(parsed);
+				},
+			},
+		});
+	} catch (error) {
+		if ((error as { code?: unknown })?.code === "SOURCE_PROJECT_MISMATCH") {
+			throw new NshHostError(
+				"SOURCE_PROJECT_MISMATCH",
+				error instanceof Error ? error.message : "Proposal target project does not match source project",
+			);
+		}
+		throw error;
+	}
 	for (const outcome of emittedOutcomes) {
 		await ctx.backend.decisionFeedback?.resolveDecisionOutcome("memory-write-gate.v1", outcome.traceId, {
 			userAction: outcome.userAction,
@@ -216,9 +229,48 @@ async function resolveProposalViaPiCore(
 			title: (opts.editedTitle ?? found.suggestedTitle ?? "Accepted memory").trim(),
 			content: (opts.editedContent ?? found.suggestedContent ?? "").trim(),
 			...(choice === "project" ? { projectCwd: cwd } : {}),
+			...(suggestedType ? { type: suggestedType } : {}),
+			...(host ? { host } : {}),
 			updatedAt: Date.now(),
 		}
 	);
+}
+
+async function resolveProposalTargetCwd(
+	ctx: NshHostContext,
+	deps: ProposalResolveDeps,
+	found: PendingProposalItem,
+	choice: "project" | "global" | "discard",
+	opts: ResolveProposalOptions,
+): Promise<{ readonly cwd: string; readonly sourceProjectCwd?: string }> {
+	const rawSourceCwd = normalizeAbsoluteCwd(found.sourceProjectCwd) ?? normalizeAbsoluteCwd(found.cwd);
+	if (choice === "discard") {
+		return {
+			cwd: rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd,
+			...(rawSourceCwd ? { sourceProjectCwd: rawSourceCwd } : {}),
+		};
+	}
+	if (choice === "global") {
+		const rawCwd = opts.projectCwd?.trim() || rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd;
+		return {
+			cwd: await deps.resolveMemoryCwd(ctx, rawCwd),
+			...(rawSourceCwd ? { sourceProjectCwd: rawSourceCwd } : {}),
+		};
+	}
+	if (rawSourceCwd) {
+		const lockedCwd = await deps.resolveMemoryCwd(ctx, rawSourceCwd);
+		if (opts.projectCwd !== undefined) {
+			const requestedCwd = await deps.resolveMemoryCwd(ctx, opts.projectCwd);
+			if (!(await areSameProjectPaths(lockedCwd, requestedCwd))) {
+				throw new NshHostError(
+					"SOURCE_PROJECT_MISMATCH",
+					`Proposal is locked to source project ${lockedCwd} and cannot be saved to ${requestedCwd}`,
+				);
+			}
+		}
+		return { cwd: lockedCwd, sourceProjectCwd: lockedCwd };
+	}
+	return { cwd: await deps.resolveMemoryCwd(ctx, opts.projectCwd ?? found.cwd ?? "") };
 }
 
 async function executeProposalResolution(
@@ -234,29 +286,26 @@ async function executeProposalResolution(
 	const suggestedType =
 		normalizeProposalType(opts.suggestedType) ?? normalizeProposalType(found.suggestedType);
 	const suggestedLayer = normalizeProposalLayer(found.suggestedLayer);
-	const rawCwd =
-		choice === "global"
-			? opts.projectCwd?.trim() || found.cwd?.trim() || ctx.defaultCwd
-			: choice === "project"
-				? (opts.projectCwd ?? found.cwd ?? "")
-				: found.cwd?.trim() || ctx.defaultCwd;
-	const cwd = choice === "discard" ? rawCwd : await deps.resolveMemoryCwd(ctx, rawCwd);
+	const host = suggestedType === "reference" ? normalizeHostAlias(opts.host ?? found.host) : undefined;
+	const { cwd, sourceProjectCwd } = await resolveProposalTargetCwd(ctx, deps, found, choice, opts);
 	const resolveViaPiCore = ctx.backend.memory?.resolveProposal;
 	let saved: MemoryItem | null = null;
 	if (resolveViaPiCore) {
-		saved = await resolveProposalViaPiCore(
+		saved = await resolveProposalViaPiCore({
 			ctx,
 			deps,
 			resolveViaPiCore,
 			found,
 			choice,
 			cwd,
+			sourceProjectCwd,
 			gateTraceId,
 			opts,
 			suggestedType,
 			suggestedLayer,
+			host,
 			idempotencyKey,
-		);
+		});
 	} else if (choice === "discard") {
 		found.resolve?.("discard");
 		if (gateTraceId)
@@ -274,6 +323,7 @@ async function executeProposalResolution(
 			content,
 			projectCwd: cwd,
 			...(suggestedType ? { type: suggestedType } : {}),
+			...(host ? { host } : {}),
 		});
 		found.resolve?.(choice);
 		if (gateTraceId) {

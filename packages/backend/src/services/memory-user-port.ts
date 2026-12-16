@@ -1,12 +1,12 @@
 import type {
 	MemoryCreateInput,
 	MemoryEditPatch,
-	MemoryEntries,
 	MemoryEntryRef,
 	MemoryEntryView,
 	MemorySourceQuery,
 	MemoryUndoTarget,
 } from "@drone/shared";
+import { normalizeHostAlias } from "../extensions/ask-user-memory-proposal";
 import type {
 	PiCoreEntry,
 	PiCoreLocation,
@@ -22,14 +22,35 @@ export interface MemoryUserPortOptions {
 	readonly globalMemoryDir?: () => string;
 }
 
+export type MemoryEntryViewWithMeta = MemoryEntryView & {
+	host?: string;
+	editedByUser?: boolean;
+};
+
+export interface MemoryEntriesWithMeta {
+	projectAvailable: boolean;
+	project: MemoryEntryViewWithMeta[] | null;
+	global: MemoryEntryViewWithMeta[];
+}
+
+export type MemoryCreateInputWithHost = MemoryCreateInput & { host?: string };
+export type MemoryEditPatchWithHost = MemoryEditPatch & { host?: string };
+
 /** Both layers use the public pi-core library, acting as the user. */
 export interface MemoryUserPort {
-	entries(cwd: string | null): Promise<MemoryEntries>;
-	create(cwd: string | null, input: MemoryCreateInput): Promise<{ ref: MemoryEntryRef; revisionId?: number }>;
-	edit(cwd: string | null, ref: MemoryEntryRef, patch: MemoryEditPatch): Promise<{ revisionId?: number }>;
+	entries(cwd: string | null): Promise<MemoryEntriesWithMeta>;
+	create(
+		cwd: string | null,
+		input: MemoryCreateInputWithHost,
+	): Promise<{ ref: MemoryEntryRef; revisionId?: number }>;
+	edit(
+		cwd: string | null,
+		ref: MemoryEntryRef,
+		patch: MemoryEditPatchWithHost,
+	): Promise<{ revisionId?: number }>;
 	delete(cwd: string | null, ref: MemoryEntryRef): Promise<{ removed: boolean; revisionId?: number }>;
 	undo(cwd: string | null, target: MemoryUndoTarget): Promise<{ revisionId?: number }>;
-	findBySource(cwd: string | null, query: MemorySourceQuery): Promise<MemoryEntryView[]>;
+	findBySource(cwd: string | null, query: MemorySourceQuery): Promise<MemoryEntryViewWithMeta[]>;
 }
 
 function provenance(author: MemoryAuthor, claim: MemoryClaim | null | undefined) {
@@ -50,10 +71,16 @@ function fileView(
 	layer: "project" | "global",
 	entry: PiCoreEntry,
 	history: PiCoreRevision[],
-): MemoryEntryView {
+): MemoryEntryViewWithMeta {
 	const own = history.filter((revision) => revision.file === entry.file);
 	const created = own.find((revision) => revision.action === "save" && revision.before === null);
 	const updated = own.findLast((revision) => revision.action !== "forget");
+	const userEdited =
+		entry.editedByUser === true ||
+		own.some(
+			(revision) => revision.actor === USER_AUTHOR && revision.action === "save" && revision.before !== null,
+		);
+	const host = entry.type === "reference" ? normalizeHostAlias(entry.host) : undefined;
 	return {
 		ref: { layer, kind: "file", file: entry.file },
 		layer,
@@ -64,9 +91,9 @@ function fileView(
 		type: entry.type,
 		...provenance(entry.author, entry.claim),
 		externallyModified: entry.externallyModified,
-		userEdited: own.some(
-			(revision) => revision.actor === USER_AUTHOR && revision.action === "save" && revision.before !== null,
-		),
+		userEdited,
+		editedByUser: userEdited,
+		...(host ? { host } : {}),
 		...(created ? { createdAt: Date.parse(created.at) } : {}),
 		...(updated ? { updatedAt: Date.parse(updated.at) } : {}),
 		...(entry.sources?.length ? { sources: entry.sources } : {}),
@@ -88,15 +115,18 @@ const receipt = (change: { revisionId: number }) => ({ revisionId: change.revisi
 async function createEntry(
 	piCore: PiCoreSource,
 	cwd: string | null,
-	input: MemoryCreateInput,
+	input: MemoryCreateInputWithHost,
 	resolveGlobalDir: () => string,
 ): Promise<{ ref: MemoryEntryRef; revisionId?: number }> {
+	const type = input.type ?? "project";
+	const host = type === "reference" ? normalizeHostAlias(input.host) : undefined;
 	const change = (await piCore.lib()).saveMemoryAsUser(locate(input.layer, cwd, resolveGlobalDir), {
-		type: input.type ?? "project",
+		type,
 		name: input.title,
 		description: input.description?.trim() || input.title,
 		body: input.body,
 		claim: input.claim,
+		...(host ? { host } : {}),
 		...(input.sources?.length ? { sources: input.sources } : {}),
 	});
 	return { ref: { layer: input.layer, kind: "file", file: change.file }, ...receipt(change) };
@@ -107,9 +137,9 @@ async function findEntriesBySource(
 	cwd: string | null,
 	query: MemorySourceQuery,
 	resolveGlobalDir: () => string,
-): Promise<MemoryEntryView[]> {
+): Promise<MemoryEntryViewWithMeta[]> {
 	const lib = await piCore.lib();
-	const results: MemoryEntryView[] = [];
+	const results: MemoryEntryViewWithMeta[] = [];
 	const searchLayer = (layer: "project" | "global") => {
 		const location = locate(layer, cwd, resolveGlobalDir);
 		const { revisions } = lib.memoryHistory(location);
@@ -120,6 +150,11 @@ async function findEntriesBySource(
 	if (cwd !== null && projectLayerAvailable(cwd)) searchLayer("project");
 	searchLayer("global");
 	return results;
+}
+
+function resolveEditHost(entry: PiCoreEntry, patch: MemoryEditPatchWithHost): string | undefined {
+	if (entry.type !== "reference") return undefined;
+	return patch.host === "" ? "" : normalizeHostAlias(patch.host ?? entry.host);
 }
 
 export function createMemoryUserPort(
@@ -138,7 +173,7 @@ export function createMemoryUserPort(
 	const saveFile = async (
 		cwd: string | null,
 		ref: Extract<MemoryEntryRef, { kind: "file" }>,
-		patch: MemoryEditPatch,
+		patch: MemoryEditPatchWithHost,
 	) => {
 		const lib = await piCore.lib();
 		const location = locate(ref.layer, cwd, resolveGlobalDir);
@@ -146,6 +181,7 @@ export function createMemoryUserPort(
 		if (!entry) throw new Error(`No such memory entry: ${ref.file}`);
 		const claim = patch.claim ?? entry.claim ?? undefined;
 		const sources = patch.sources ?? entry.sources;
+		const host = resolveEditHost(entry, patch);
 		return receipt(
 			lib.saveMemoryAsUser(location, {
 				file: ref.file,
@@ -154,6 +190,7 @@ export function createMemoryUserPort(
 				description: patch.description ?? entry.description,
 				body: patch.body ?? entry.body,
 				...(claim ? { claim } : {}),
+				...(host !== undefined ? { host } : {}),
 				...(sources?.length ? { sources } : {}),
 			}),
 		);

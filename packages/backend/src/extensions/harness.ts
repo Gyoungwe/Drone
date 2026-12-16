@@ -1,6 +1,14 @@
+import { isAbsolute } from "node:path";
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
+import type { MemoryProposalBasis } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
+import {
+	ASK_USER_ANSWERED_TOPIC,
+	buildAskUserMemoryProposal,
+	consumeTrustedAskUserAnsweredEvent,
+	normalizeHostAlias,
+} from "./ask-user-memory-proposal";
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
@@ -23,6 +31,11 @@ export interface MemoryChange {
 }
 
 export type PendingMemoryProposal = import("@drone/shared").PendingMemoryProposal & {
+	basis?: MemoryProposalBasis;
+	userQuote?: string;
+	sourceSessionId?: string;
+	sourceProjectCwd?: string;
+	host?: string;
 	resolve?: (choice?: "project" | "global" | "discard") => void;
 };
 export interface HarnessDeps {
@@ -91,6 +104,7 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 }
 
 const VALID_PROPOSAL_TYPES = new Set(["user", "feedback", "project", "reference"]);
+const MAX_USER_QUOTE_LEN = 500;
 
 function parseSuggestedType(value: unknown): "user" | "feedback" | "project" | "reference" | undefined {
 	return typeof value === "string" && VALID_PROPOSAL_TYPES.has(value)
@@ -102,49 +116,142 @@ function parseSuggestedLayer(value: unknown): "project" | "global" | undefined {
 	return value === "project" || value === "global" ? value : undefined;
 }
 
+function parseBasis(value: unknown): MemoryProposalBasis | undefined {
+	return value === "user-stated" || value === "ask-user-confirmed" ? value : undefined;
+}
+
+function parseAbsolutePath(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed && !trimmed.includes("\0") && isAbsolute(trimmed) ? trimmed : undefined;
+}
+
+function normalizeProposalContent(value: string): string {
+	return value.replaceAll(/\s+/g, " ").trim();
+}
+
+function parseProposalEntry(
+	data: Payload,
+	timestamp: string,
+	ctx: ExtensionContext,
+	pi: ExtensionAPI,
+	currentSessionId: string,
+	currentCwd: string | undefined,
+): PendingMemoryProposal | null {
+	const {
+		traceId,
+		gateTraceId,
+		suggestedTitle,
+		suggestedContent,
+		suggestedType,
+		suggestedLayer,
+		basis,
+		userQuote,
+		sourceSessionId,
+		sourceProjectCwd,
+		host,
+	} = data;
+	if (
+		typeof traceId !== "string" ||
+		!traceId.trim() ||
+		typeof suggestedTitle !== "string" ||
+		typeof suggestedContent !== "string" ||
+		!suggestedTitle.trim() ||
+		!suggestedContent.trim()
+	)
+		return null;
+	const cleanGateTraceId =
+		typeof gateTraceId === "string" && gateTraceId.trim() ? gateTraceId.trim() : undefined;
+	const parsedType = parseSuggestedType(suggestedType);
+	const parsedLayer = parseSuggestedLayer(suggestedLayer);
+	const parsedBasis = parseBasis(basis);
+	const cleanQuote =
+		typeof userQuote === "string" && userQuote.trim()
+			? userQuote.trim().slice(0, MAX_USER_QUOTE_LEN)
+			: undefined;
+	const cleanSourceSessionId =
+		typeof sourceSessionId === "string" && sourceSessionId.trim() ? sourceSessionId.trim() : currentSessionId;
+	const cleanSourceProjectCwd = parseAbsolutePath(sourceProjectCwd) ?? currentCwd;
+	const cleanHost = parsedType === "reference" ? normalizeHostAlias(host) : undefined;
+	return {
+		sessionId: cleanSourceSessionId,
+		cwd: cleanSourceProjectCwd ?? ctx.cwd,
+		traceId,
+		...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
+		worthMemory: true,
+		worthVault: false,
+		createdAt: Date.parse(timestamp),
+		suggestedTitle,
+		suggestedContent,
+		...(parsedBasis ? { basis: parsedBasis } : {}),
+		...(cleanQuote ? { userQuote: cleanQuote } : {}),
+		sourceSessionId: cleanSourceSessionId,
+		...(cleanSourceProjectCwd ? { sourceProjectCwd: cleanSourceProjectCwd } : {}),
+		...(parsedType ? { suggestedType: parsedType } : {}),
+		...(parsedLayer ? { suggestedLayer: parsedLayer } : {}),
+		...(cleanHost ? { host: cleanHost } : {}),
+		resolve: (choice?: "project" | "global" | "discard") =>
+			pi.appendEntry("pi-core.memory-resolution.v1", {
+				v: 1,
+				traceId,
+				...(choice ? { choice } : {}),
+				...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
+			}),
+	};
+}
+
 function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryProposal[] {
 	if (!ctx.isProjectTrusted()) return [];
 	const items = new Map<string, PendingMemoryProposal>();
+	const currentSessionId = ctx.sessionManager.getSessionId();
+	const currentCwd = parseAbsolutePath(ctx.cwd);
 	for (const entry of ctx.sessionManager.getBranch()) {
 		if (entry.type !== "custom" || !isPayload(entry.data)) continue;
-		const { traceId, gateTraceId, suggestedTitle, suggestedContent, suggestedType, suggestedLayer } =
-			entry.data;
+		const traceId = entry.data.traceId;
 		if (typeof traceId !== "string" || !traceId.trim()) continue;
 		if (entry.customType === "pi-core.memory-resolution.v1") items.delete(traceId);
-		if (
-			entry.customType !== "pi-core.memory-proposal.v1" ||
-			typeof suggestedTitle !== "string" ||
-			typeof suggestedContent !== "string" ||
-			!suggestedTitle.trim() ||
-			!suggestedContent.trim()
-		)
-			continue;
-		const cleanGateTraceId =
-			typeof gateTraceId === "string" && gateTraceId.trim() ? gateTraceId.trim() : undefined;
-		const parsedType = parseSuggestedType(suggestedType);
-		const parsedLayer = parseSuggestedLayer(suggestedLayer);
-		items.set(traceId, {
-			sessionId: ctx.sessionManager.getSessionId(),
-			cwd: ctx.cwd,
-			traceId,
-			...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
-			worthMemory: true,
-			worthVault: false,
-			createdAt: Date.parse(entry.timestamp),
-			suggestedTitle,
-			suggestedContent,
-			...(parsedType ? { suggestedType: parsedType } : {}),
-			...(parsedLayer ? { suggestedLayer: parsedLayer } : {}),
-			resolve: (choice?: "project" | "global" | "discard") =>
-				pi.appendEntry("pi-core.memory-resolution.v1", {
-					v: 1,
-					traceId,
-					...(choice ? { choice } : {}),
-					...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
-				}),
-		});
+		if (entry.customType !== "pi-core.memory-proposal.v1") continue;
+		const parsed = parseProposalEntry(entry.data, entry.timestamp, ctx, pi, currentSessionId, currentCwd);
+		if (parsed) items.set(parsed.traceId, parsed);
 	}
 	return [...items.values()];
+}
+
+function askUserProposalListeners(
+	bus: EventBus,
+	ctx: ExtensionContext,
+	pi: ExtensionAPI,
+	session: Session,
+): (() => void)[] {
+	if (session.kind !== "main") return [];
+	return [
+		bus.on(ASK_USER_ANSWERED_TOPIC, (raw) => {
+			const trusted = consumeTrustedAskUserAnsweredEvent(raw, session.id);
+			if (!trusted) return;
+			if (!ctx.isProjectTrusted?.()) return;
+			const { request, response } = trusted;
+			if (!request || !response || !Array.isArray(request.questions)) return;
+			const entry = buildAskUserMemoryProposal({
+				sessionId: session.id,
+				cwd: session.cwd,
+				request,
+				response,
+			});
+			if (!entry) return;
+			const existing = proposals(ctx, pi);
+			const normalized = normalizeProposalContent(entry.suggestedContent);
+			if (
+				existing.some(
+					(item) =>
+						item.traceId === entry.traceId ||
+						normalizeProposalContent(item.suggestedContent ?? "") === normalized,
+				)
+			) {
+				return;
+			}
+			pi.appendEntry("pi-core.memory-proposal.v1", entry);
+		}),
+	];
 }
 
 function skillPolicyListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
@@ -198,6 +305,7 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				detach = [
 					...credentialListeners(bus, deps),
 					...skillPolicyListeners(bus, deps, session),
+					...askUserProposalListeners(bus, ctx, pi, session),
 					...(kind === "main" && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 					...(kind === "main" && deps.capabilityAcquire

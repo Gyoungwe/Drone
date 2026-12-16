@@ -1,7 +1,9 @@
 import type { MemoryEntryRef } from "@drone/shared";
+import { normalizeHostAlias } from "../../extensions/ask-user-memory-proposal";
 import { createProjectRoster } from "../../project/project-roster";
 import { type MemoryItem, type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { expandHomePath } from "./knowledge-helpers";
+import { applyMemoryGroom, previewMemoryGroom } from "./memory-groom";
 import {
 	listMemoryProposals,
 	normalizeProposalType,
@@ -102,6 +104,8 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 		"memory.listProposals": () => listMemoryProposals(ctx),
 		"memory.resolveProposal": (rawId, rawAction, rawOptions) =>
 			resolveMemoryProposal(ctx, proposalDeps, proposalIdempotency, rawId, rawAction, rawOptions),
+		"memory.groomPreview": (rawInput) => previewMemoryGroom(ctx, proposalDeps, rawInput),
+		"memory.groomApply": (rawInput) => applyMemoryGroom(ctx, proposalDeps, rawInput),
 	};
 }
 
@@ -114,7 +118,11 @@ function normalizeContent(value: string): string {
 }
 
 async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem> {
-	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & { id?: string; type?: unknown };
+	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & {
+		id?: string;
+		type?: unknown;
+		host?: unknown;
+	};
 	const scope = input.scope === "global" ? "global" : "project";
 	const rawCwd =
 		scope === "global" ? input.projectCwd?.trim() || ctx.defaultCwd : (input.projectCwd ?? ctx.defaultCwd);
@@ -127,8 +135,21 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
 	const existingRef = input.id ? decodeRefId(input.id) : null;
 	if (input.id && existingRef?.layer !== scope) throw new NshHostError("INVALID_ARGS", "Invalid memory id");
-	if (existingRef) await mem.edit(cwd, existingRef, { title, body: content });
 	const memoryType = normalizeProposalType(input.type) ?? "project";
+	const host = memoryType === "reference" ? normalizeHostAlias(input.host) : undefined;
+	if (existingRef) {
+		const editHost =
+			input.host === ""
+				? ""
+				: input.type === undefined || normalizeProposalType(input.type) === "reference"
+					? normalizeHostAlias(input.host)
+					: undefined;
+		await mem.edit(cwd, existingRef, {
+			title,
+			body: content,
+			...(editHost !== undefined ? { host: editHost } : {}),
+		});
+	}
 	const ref =
 		existingRef ??
 		(
@@ -139,6 +160,7 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 				claim: "judgment",
 				title,
 				body: content,
+				...(host ? { host } : {}),
 			})
 		).ref;
 	try {
@@ -156,6 +178,37 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 	}
 }
 
+function toMemoryItem(
+	entry: {
+		ref: MemoryEntryRef;
+		layer: "project" | "global";
+		title: string;
+		body: string;
+		type?: string;
+		host?: string;
+		userEdited?: boolean;
+		editedByUser?: boolean;
+		updatedAt?: number;
+		createdAt?: number;
+	},
+	projectCwd?: string,
+): MemoryItem {
+	const type = normalizeProposalType(entry.type);
+	const host = type === "reference" ? normalizeHostAlias(entry.host) : undefined;
+	const editedByUser = Boolean(entry.editedByUser ?? entry.userEdited);
+	return {
+		id: encodeRefId(entry.ref),
+		scope: entry.layer,
+		title: entry.title,
+		content: entry.body,
+		...(entry.layer === "project" && projectCwd ? { projectCwd } : {}),
+		...(type ? { type } : {}),
+		...(host ? { host } : {}),
+		...(editedByUser ? { editedByUser: true } : {}),
+		updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
+	};
+}
+
 async function listFromSingleCwd(
 	ctx: NshHostContext,
 	cwd: string,
@@ -164,15 +217,8 @@ async function listFromSingleCwd(
 	const mem = ctx.backend.memory;
 	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
 	const entries = await mem.entries(cwd);
-	const all = [...(entries.project ?? []), ...(entries.global ?? [])].map(
-		(entry): MemoryItem => ({
-			id: encodeRefId(entry.ref),
-			scope: entry.layer,
-			title: entry.title,
-			content: entry.body,
-			...(entry.layer === "project" ? { projectCwd: cwd } : {}),
-			updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
-		}),
+	const all = [...(entries.project ?? []), ...(entries.global ?? [])].map((entry) =>
+		toMemoryItem(entry, cwd),
 	);
 	return scope ? all.filter((item) => item.scope === scope) : all;
 }
@@ -199,27 +245,14 @@ async function listAcrossProjects(ctx: NshHostContext, scope?: "project" | "glob
 			const key = `${root}::${id}`;
 			if (seenProject.has(key)) continue;
 			seenProject.add(key);
-			projectItems.push({
-				id,
-				scope: "project",
-				title: entry.title,
-				content: entry.body,
-				projectCwd: root,
-				updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
-			});
+			projectItems.push(toMemoryItem(entry, root));
 		}
 		if (scope === "project") continue;
 		for (const entry of entries.global ?? []) {
 			const id = encodeRefId(entry.ref);
 			if (seenGlobal.has(id)) continue;
 			seenGlobal.add(id);
-			globalItems.push({
-				id,
-				scope: "global",
-				title: entry.title,
-				content: entry.body,
-				updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
-			});
+			globalItems.push(toMemoryItem(entry));
 		}
 	}
 	return scope === "project" ? projectItems : [...projectItems, ...globalItems];
