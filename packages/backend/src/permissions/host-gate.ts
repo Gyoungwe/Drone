@@ -122,7 +122,7 @@ function withCtxOverrides(
 		overrideCwd?: boolean;
 		taintContext?: { tainted: boolean; taintSources?: readonly string[]; interactive: boolean };
 		runDirContext?: {
-			runDir: string;
+			runDir?: string;
 			protectedDataDirs?: readonly string[];
 			isolationVerified?: boolean;
 			interactive: boolean;
@@ -138,6 +138,32 @@ function withCtxOverrides(
 			return typeof value === "function" ? value.bind(target) : value;
 		},
 	});
+}
+
+function buildTaintContext(options: PermissionGateOptions | undefined, interactive: boolean) {
+	const taint = options?.getTaint?.();
+	if (!taint?.tainted) return undefined;
+	return {
+		tainted: true,
+		...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
+		interactive: taint.interactive !== undefined ? taint.interactive === true : interactive,
+	};
+}
+
+function buildRunDirContext(options: PermissionGateOptions | undefined, interactive: boolean) {
+	const runDir = options?.getRunDir?.();
+	if (!runDir) return undefined;
+	const trimmedRunDir = runDir.runDir?.trim();
+	const protectedDataDirs = runDir.protectedDataDirs?.filter(
+		(dir): dir is string => typeof dir === "string" && dir.trim().length > 0,
+	);
+	if (!trimmedRunDir && !protectedDataDirs?.length) return undefined;
+	return {
+		...(trimmedRunDir ? { runDir: trimmedRunDir } : {}),
+		...(protectedDataDirs?.length ? { protectedDataDirs } : {}),
+		...(runDir.isolationVerified !== undefined ? { isolationVerified: runDir.isolationVerified } : {}),
+		interactive: runDir.interactive !== undefined ? runDir.interactive === true : interactive,
+	};
 }
 
 function createCheck(agentDir: string, options?: PermissionGateOptions) {
@@ -158,25 +184,8 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 		const local = event.toolName === "direct_job" && input.host === "local" && input.action === "submit";
 		const target = local ? resolveLocalTarget(projectRoot, input.cwd) : { projectRoot, cwd: ctx.cwd };
 		const interactive = Boolean(options?.confirm);
-		const taint = options?.getTaint?.();
-		const taintInteractive = taint?.interactive !== undefined ? taint.interactive === true : interactive;
-		const taintContext = taint?.tainted
-			? {
-					tainted: true,
-					...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
-					interactive: taintInteractive,
-				}
-			: undefined;
-		const runDir = options?.getRunDir?.();
-		const runDirInteractive = runDir?.interactive !== undefined ? runDir.interactive === true : interactive;
-		const runDirContext = runDir?.runDir?.trim()
-			? {
-					runDir: runDir.runDir.trim(),
-					...(runDir.protectedDataDirs?.length ? { protectedDataDirs: runDir.protectedDataDirs } : {}),
-					...(runDir.isolationVerified !== undefined ? { isolationVerified: runDir.isolationVerified } : {}),
-					interactive: runDirInteractive,
-				}
-			: undefined;
+		const taintContext = buildTaintContext(options, interactive);
+		const runDirContext = buildRunDirContext(options, interactive);
 		const effectiveCtx =
 			local || taintContext || runDirContext
 				? withCtxOverrides(ctx, {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
@@ -9,6 +9,17 @@ import { evaluatePermissionCall, type PermissionEvalDeps } from "./evaluate.ts";
 import { guardRunDirToolCall, RUN_DIR_CONTEXT_PROP, type RunDirGuardContext } from "./run-dir-guard.ts";
 
 const tempDirs: string[] = [];
+const DIR_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+
+function trySymlinkFile(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath, "file");
+		return true;
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw error;
+	}
+}
 
 afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -62,8 +73,8 @@ function makeCtx(cwd: string, runDirContext?: RunDirGuardContext): ExtensionCont
 it("red 1: denies write/edit to data/raw/sample.fastq, outside runDir, or via symlink escape even in fullAccess", async () => {
 	const { agentDir, projectRoot, rawDataDir, runDir } = makeWorkspace();
 	const outsideDir = makeTempDir("drone-rundir-outside-");
-	symlinkSync(rawDataDir, join(runDir, "link-to-raw"), "dir");
-	symlinkSync(join(outsideDir, "dangling.txt"), join(runDir, "dangling-escape"), "file");
+	symlinkSync(rawDataDir, join(runDir, "link-to-raw"), DIR_LINK_TYPE);
+	const createdDangling = trySymlinkFile(join(outsideDir, "dangling.txt"), join(runDir, "dangling-escape"));
 	const ctx: RunDirGuardContext = {
 		runDir,
 		protectedDataDirs: [rawDataDir],
@@ -88,12 +99,14 @@ it("red 1: denies write/edit to data/raw/sample.fastq, outside runDir, or via sy
 			ctx,
 		),
 	).toMatchObject({ action: "deny", category: "protected-data-dir" });
-	expect(
-		guardRunDirToolCall(
-			{ toolName: "write", input: { path: join(runDir, "dangling-escape"), content: "x" } },
-			ctx,
-		),
-	).toMatchObject({ action: "deny", category: "outside-run-dir" });
+	if (createdDangling) {
+		expect(
+			guardRunDirToolCall(
+				{ toolName: "write", input: { path: join(runDir, "dangling-escape"), content: "x" } },
+				ctx,
+			),
+		).toMatchObject({ action: "deny", category: "outside-run-dir" });
+	}
 	expect(
 		guardRunDirToolCall(
 			{ toolName: "notebook_edit", input: { notebook_path: join(projectRoot, "a.ipynb") } },
@@ -187,4 +200,131 @@ it("green: allows write inside DRONE_RUN_DIR/scanpy_pipeline.py, read on data/ra
 			{ ...runDirCtx, isolationVerified: true },
 		),
 	).toBeUndefined();
+});
+
+it("red 3: denies relative/empty/missing paths, hardlinks, parent-symlink escape, case variants, move_file from, and malformed file:// URLs", () => {
+	const { projectRoot, rawDataDir, runDir } = makeWorkspace();
+	const outsideDir = makeTempDir("drone-rundir-outside-");
+	const outsideFile = join(outsideDir, "secret.txt");
+	writeFileSync(outsideFile, "secret");
+	const hardlinkInRunDir = join(runDir, "hardlink-secret.txt");
+	linkSync(outsideFile, hardlinkInRunDir);
+	symlinkSync(outsideDir, join(runDir, "parent-escape"), DIR_LINK_TYPE);
+	const ctx: RunDirGuardContext = {
+		runDir,
+		protectedDataDirs: [rawDataDir],
+		isolationVerified: false,
+		interactive: true,
+		projectRoot,
+		cwd: projectRoot,
+	};
+
+	expect(guardRunDirToolCall({ toolName: "  WRITE  ", input: { path: "out.txt" } }, ctx)).toMatchObject({
+		action: "deny",
+		category: "outside-run-dir",
+	});
+	expect(guardRunDirToolCall({ toolName: "Edit", input: { path: "" } }, ctx)).toMatchObject({
+		action: "deny",
+		category: "outside-run-dir",
+	});
+	expect(guardRunDirToolCall({ toolName: "NOTEBOOK_EDIT", input: {} }, ctx)).toMatchObject({
+		action: "deny",
+		category: "outside-run-dir",
+	});
+	expect(
+		guardRunDirToolCall(
+			{ toolName: "write", input: { path: join(runDir, "parent-escape", "nested", "x.txt") } },
+			ctx,
+		),
+	).toMatchObject({ action: "deny", category: "outside-run-dir" });
+	expect(guardRunDirToolCall({ toolName: "write", input: { path: hardlinkInRunDir } }, ctx)).toMatchObject({
+		action: "deny",
+		category: "outside-run-dir",
+	});
+	expect(
+		guardRunDirToolCall({ toolName: "write", input: { path: "file://evil.example/etc/passwd" } }, ctx),
+	).toMatchObject({ action: "deny", category: "outside-run-dir" });
+	expect(
+		guardRunDirToolCall(
+			{ toolName: "move_file", input: { from: "data/raw/sample.fastq", to: join(runDir, "stolen.fastq") } },
+			ctx,
+		),
+	).toMatchObject({ action: "deny", category: "protected-data-dir" });
+	expect(
+		guardRunDirToolCall(
+			{
+				toolName: "multi_edit",
+				input: { path: join(runDir, "ok.py"), edits: [{ path: join(rawDataDir, "sample.fastq") }] },
+			},
+			ctx,
+		),
+	).toMatchObject({ action: "deny", category: "protected-data-dir" });
+});
+
+it("red 4: gates unverified bash even with runDir-only, protectedDataDirs-only, or omitted interactive flag, while keeping non-run-dir sessions untouched", async () => {
+	const { agentDir, projectRoot, rawDataDir, runDir } = makeWorkspace();
+	const runDirOnly: RunDirGuardContext = { runDir, projectRoot, cwd: projectRoot };
+	expect(
+		guardRunDirToolCall({ toolName: "  BASH  ", input: { command: "echo hi" } }, runDirOnly),
+	).toMatchObject({
+		action: "deny",
+		category: "unverified-bash-isolation",
+	});
+	expect(
+		guardRunDirToolCall(
+			{ toolName: "PowerShell", input: { command: "ls" } },
+			{ ...runDirOnly, interactive: true },
+		),
+	).toMatchObject({ action: "ask", category: "unverified-bash-isolation" });
+
+	const protectedOnly: RunDirGuardContext = {
+		protectedDataDirs: [rawDataDir],
+		projectRoot,
+		cwd: projectRoot,
+	};
+	expect(
+		guardRunDirToolCall({ toolName: "write", input: { path: "data/raw/sample.fastq" } }, protectedOnly),
+	).toMatchObject({ action: "deny", category: "protected-data-dir" });
+	expect(
+		guardRunDirToolCall({ toolName: "bash", input: { command: "rm -rf data" } }, protectedOnly),
+	).toMatchObject({
+		action: "deny",
+		category: "unverified-bash-isolation",
+	});
+
+	// Missing interactive flag via evaluatePermissionCall must fail-closed (deny, never ask).
+	const confirmUnused = vi.fn<PermissionConfirm>(async () => true);
+	const missingInteractive = await evaluatePermissionCall(
+		{
+			toolCallId: "tc-missing-int",
+			toolName: "bash",
+			input: { command: "echo x" },
+		} as unknown as ToolCallEvent,
+		makeCtx(projectRoot, { runDir, protectedDataDirs: [rawDataDir], isolationVerified: false }),
+		makeEvalDeps(agentDir, projectRoot, { confirm: confirmUnused }),
+	);
+	expect(confirmUnused).not.toHaveBeenCalled();
+	expect(missingInteractive).toMatchObject({ block: true, reason: expect.stringContaining("fail-closed") });
+
+	// Normal non-run-dir session in fullAccess remains 100% unaffected.
+	const normalWrite = await evaluatePermissionCall(
+		{
+			toolCallId: "tc-normal-write",
+			toolName: "write",
+			input: { path: "notes.txt", content: "ok" },
+		} as unknown as ToolCallEvent,
+		makeCtx(projectRoot),
+		makeEvalDeps(agentDir, projectRoot),
+	);
+	const normalBash = await evaluatePermissionCall(
+		{
+			toolCallId: "tc-normal-bash",
+			toolName: "bash",
+			input: { command: "echo ok" },
+		} as unknown as ToolCallEvent,
+		makeCtx(projectRoot),
+		makeEvalDeps(agentDir, projectRoot),
+	);
+	expect(normalWrite).toBeUndefined();
+	expect(normalBash).toBeUndefined();
 });

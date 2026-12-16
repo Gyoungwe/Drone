@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +8,17 @@ import type { NshHostContext, ResearchPlanSnapshot } from "../types";
 import { createResearchPlanHandlers } from "./research-plans";
 
 const tempDirs: string[] = [];
+const DIR_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+
+function trySymlinkFile(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath, "file");
+		return true;
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw error;
+	}
+}
 
 afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -71,12 +82,15 @@ function makeFixtureTickets() {
 		botId: "review",
 		deps: ["T4"],
 		artifactDigests: [{ path: "drafts/secret-review.md", sha256: "c".repeat(64) }],
+		childSessionId: "secret-blind-child-session",
 		reworkRound: 0,
 		maxReworkRounds: 2,
 		blindVisibility: "isolated",
 		tainted: false,
-		taintSources: [],
+		taintSources: ["secret-draft-source.pdf"],
+		frozenPlanRef: { planId: "draft-plan", planPath: "drafts/plan.json", planSha256: "e".repeat(64) },
 		summary: "SECRET_BLIND_DRAFT_VERDICT",
+		retryReason: "SECRET_RETRY_REASON",
 		blockerReason: "SECRET_DRAFT_REASON",
 		updatedAt: "2026-12-16T01:08:00Z",
 	};
@@ -179,10 +193,17 @@ it("projects plans.sqlite readonly via NSH router and redacts isolated unfinishe
 	const t5 = fetched.plan?.tickets.find((t) => t.id === "T5");
 	expect(t5?.blindVisibility).toBe("isolated");
 	expect(t5?.artifactDigests).toEqual([]);
+	expect(t5?.childSessionId).toBeUndefined();
+	expect(t5?.taintSources).toEqual([]);
+	expect(t5?.frozenPlanRef).toBeUndefined();
+	expect(t5?.retryReason).toBeUndefined();
 	expect(t5?.blockerReason).toBeUndefined();
 	expect(JSON.stringify(t5)).not.toContain("SECRET_BLIND_DRAFT_VERDICT");
 	expect(JSON.stringify(t5)).not.toContain("SECRET_DRAFT_REASON");
+	expect(JSON.stringify(t5)).not.toContain("secret-blind-child-session");
 	expect(statSync(dbPath).mtimeMs).toBe(mtimeBefore);
+	// Opening a missing or closed WAL-mode sqlite must never pollute pi-bots/ with -wal/-shm.
+	expect(readdirSync(join(agentDir, "pi-bots"))).toEqual(["plans.sqlite"]);
 });
 
 it("falls back to plans-ledger.json and stays backward-compatible when no ledger exists", async () => {
@@ -190,6 +211,7 @@ it("falls back to plans-ledger.json and stays backward-compatible when no ledger
 	const router = createNshRouter(ctx);
 	expect(await router.invoke("researchPlans.list", [])).toEqual({ plans: [] });
 	expect(await router.invoke("researchPlans.get", [{ planId: "missing" }])).toEqual({ plan: null });
+	expect(readdirSync(join(agentDir, "pi-bots"))).toEqual([]);
 
 	writeFileSync(
 		join(agentDir, "pi-bots", "plans-ledger.json"),
@@ -244,10 +266,11 @@ it("rejects symlinked ledger files and supports injected readonly store delegati
 		outsideLedger,
 		JSON.stringify({ version: 1, plans: { evil: { planId: "evil", title: "Evil", status: "active" } } }),
 	);
-	symlinkSync(outsideLedger, join(agentDir, "pi-bots", "plans-ledger.json"));
-
+	if (trySymlinkFile(outsideLedger, join(agentDir, "pi-bots", "plans-ledger.json"))) {
+		const router = createNshRouter(ctx);
+		expect(await router.invoke("researchPlans.list", [])).toEqual({ plans: [] });
+	}
 	const router = createNshRouter(ctx);
-	expect(await router.invoke("researchPlans.list", [])).toEqual({ plans: [] });
 	await expect(router.invoke("researchPlans.get", [{}])).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
 
 	const mockPlan: ResearchPlanSnapshot = {
@@ -266,4 +289,79 @@ it("rejects symlinked ledger files and supports injected readonly store delegati
 	});
 	expect(await handlers["researchPlans.list"]?.()).toEqual({ plans: [mockPlan] });
 	expect(await handlers["researchPlans.get"]?.({ planId: "delegated-1" })).toEqual({ plan: mockPlan });
+});
+
+it("hardens sqlite WAL readonly open, rejects forged payload_json overrides, oversized ledgers, WAL symlinks, and cross-project leaks", async () => {
+	const { agentDir, cwd, ctx } = makeHostCtx();
+	const otherProject = mkdtempSync(join(tmpdir(), "drone-plans-other-"));
+	const aliasDir = join(otherProject, "alias-to-cwd");
+	tempDirs.push(otherProject);
+	symlinkSync(cwd, aliasDir, DIR_LINK_TYPE);
+
+	// 1. WAL-mode sqlite with forged payload_json trying to flip status=done & tainted=false.
+	const dbPath = join(agentDir, "pi-bots", "plans.sqlite");
+	seedSqlitePlans(dbPath, cwd);
+	const db = new DatabaseSync(dbPath);
+	try {
+		db.exec("PRAGMA journal_mode=WAL;");
+		db.prepare("INSERT INTO plans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+			"plan-other",
+			"swarm-2",
+			"Other Project Secret Plan",
+			"f".repeat(64),
+			"active",
+			1000,
+			10,
+			otherProject,
+			"2026-12-16T02:00:00Z",
+			"2026-12-16T02:00:00Z",
+		);
+		db.prepare("UPDATE tickets SET tainted = 1, payload_json = ? WHERE ticket_id = 'T5'").run(
+			JSON.stringify({
+				ticketId: "T5",
+				status: "done",
+				blindVisibility: "revealed",
+				tainted: false,
+				childSessionId: "forged-leak-session",
+				artifactDigests: [{ path: "drafts/leak.md", sha256: "9".repeat(64) }],
+			}),
+		);
+	} finally {
+		db.close();
+	}
+
+	const router = createNshRouter(ctx);
+	// Canonical projectDir match (including via symlink/junction alias and trailing dot) isolates plans strictly.
+	const viaAlias = (await router.invoke("researchPlans.list", [{ projectDir: join(aliasDir, ".") }])) as {
+		plans: ResearchPlanSnapshot[];
+	};
+	expect(viaAlias.plans.map((p) => p.planId)).toEqual(["plan-pbmc"]);
+	// Empty or relative projectDir must fail closed (never drop filter and leak all projects).
+	expect(await router.invoke("researchPlans.list", [{ projectDir: "" }])).toEqual({ plans: [] });
+	expect(await router.invoke("researchPlans.list", [{ projectDir: "../other" }])).toEqual({ plans: [] });
+	// Authoritative SQLite columns beat forged payload_json: T5 remains running/isolated/tainted and redacted.
+	const t5 = viaAlias.plans[0]?.tickets.find((t) => t.id === "T5");
+	expect(t5).toMatchObject({
+		status: "running",
+		blindVisibility: "isolated",
+		tainted: true,
+		artifactDigests: [],
+	});
+	expect(t5?.childSessionId).toBeUndefined();
+	// Closed WAL DB must not leave behind newly created -wal/-shm sidecars.
+	expect(readdirSync(join(agentDir, "pi-bots"))).toEqual(["plans.sqlite"]);
+
+	// 2. Symlinked sqlite -wal sidecar must be rejected (no symlink escape).
+	const outsideWal = join(otherProject, "evil.wal");
+	writeFileSync(outsideWal, "evil");
+	if (trySymlinkFile(outsideWal, `${dbPath}-wal`)) {
+		expect(await router.invoke("researchPlans.list", [])).toEqual({ plans: [] });
+		rmSync(`${dbPath}-wal`);
+	}
+	rmSync(dbPath);
+
+	// 3. Oversized plans-ledger.json (>16 MiB) must be rejected without OOM.
+	const hugePath = join(agentDir, "pi-bots", "plans-ledger.json");
+	writeFileSync(hugePath, Buffer.alloc(16 * 1024 * 1024 + 64, 0x20));
+	expect(await router.invoke("researchPlans.list", [])).toEqual({ plans: [] });
 });
