@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import type {
 	ItemFilter,
 	ItemRecord,
@@ -8,8 +6,8 @@ import type {
 	WaitRecord,
 	WaitUpdateInput,
 } from "@drone/shared";
-import { atomicWriteFile } from "../atomic-write";
 import type { BotHostRuntime } from "../bots/host-runtime";
+import { closeStoredItem, fireStoredWait, updateStoredWait } from "../extensions/pi-bots-store-write";
 
 export interface ItemsServicePort {
 	listItems(filter?: ItemFilter): Promise<ItemRecord[]>;
@@ -41,50 +39,6 @@ const ITEM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const WAIT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const ISO_DEADLINE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const MAX_WAIT_HORIZON_MS = 5 * 365 * 24 * 60 * 60 * 1000;
-
-interface ItemsIndexFile {
-	v: 1;
-	items: Record<string, ItemRecord>;
-}
-
-interface WaitsIndexFile {
-	v: 1;
-	waits: Record<string, WaitRecord>;
-}
-
-async function readItemsIndexFile(itemsFile: string): Promise<ItemsIndexFile> {
-	if (!existsSync(itemsFile)) return { v: 1, items: {} };
-	const parsed = JSON.parse(await readFile(itemsFile, "utf8")) as unknown;
-	const entries = Array.isArray(parsed)
-		? parsed
-		: parsed && typeof parsed === "object" && Array.isArray((parsed as { items?: unknown }).items)
-			? (parsed as { items: unknown[] }).items
-			: null;
-	if (entries) {
-		const items: Record<string, ItemRecord> = {};
-		for (const entry of entries as ItemRecord[]) {
-			if (entry && typeof entry.id === "string") items[entry.id] = entry;
-		}
-		return { v: 1, items };
-	}
-	const obj = parsed as Partial<ItemsIndexFile>;
-	if (obj?.v !== 1 || !obj.items || typeof obj.items !== "object") return { v: 1, items: {} };
-	return { v: 1, items: { ...obj.items } };
-}
-
-async function readWaitsIndexFile(waitsFile: string): Promise<WaitsIndexFile> {
-	if (!existsSync(waitsFile)) return { v: 1, waits: {} };
-	const parsed = JSON.parse(await readFile(waitsFile, "utf8")) as Partial<WaitsIndexFile>;
-	if (parsed?.v !== 1 || !parsed.waits || typeof parsed.waits !== "object") return { v: 1, waits: {} };
-	return { v: 1, waits: { ...parsed.waits } };
-}
-
-async function writeJsonFileAtomic(filePath: string, data: unknown): Promise<void> {
-	await atomicWriteFile(filePath, `${JSON.stringify(data, null, 2)}\n`, {
-		mode: 0o600,
-		dirMode: 0o700,
-	});
-}
 
 function validateItemId(itemId: string): string {
 	const trimmed = itemId.trim();
@@ -159,44 +113,12 @@ export class ItemsService implements ItemsServicePort {
 		const trimmed = validateItemId(itemId);
 		const result = await this.runSerializedWaits(async () => {
 			const store = await this.deps.bots.store();
-			const { itemsFile, waitsFile } = store.getPiBotsPaths(this.deps.bots.agentDir());
-			const itemsIndex = await readItemsIndexFile(itemsFile);
-			const current = Object.hasOwn(itemsIndex.items, trimmed) ? itemsIndex.items[trimmed] : undefined;
-			if (!current) return { found: false as const, item: null, cancelledWaitIds: [] as string[] };
-			if (current.status === "done" || current.status === "cancelled") {
-				delete itemsIndex.items[trimmed];
-				await writeJsonFileAtomic(itemsFile, itemsIndex);
-				return { found: true as const, item: null, cancelledWaitIds: [] as string[] };
-			}
-			const { waitingOn: _drop, ...rest } = current;
-			const closed: ItemRecord = {
-				...rest,
-				status: "cancelled",
-				version: current.version + 1,
-				updatedAt: new Date().toISOString(),
-			};
-			itemsIndex.items[trimmed] = closed;
-			await writeJsonFileAtomic(itemsFile, itemsIndex);
-			const cancelledWaitIds = await this.cancelArmedWaitsForItem(waitsFile, trimmed);
-			return { found: true as const, item: closed, cancelledWaitIds };
+			return closeStoredItem(store, this.deps.bots.agentDir(), trimmed);
 		});
 		if (!result.found) return null;
 		for (const waitId of result.cancelledWaitIds) this.deps.onWaitCancelled?.(waitId);
 		this.notify({ reason: "closed", itemId: trimmed });
 		return result.item;
-	}
-
-	private async cancelArmedWaitsForItem(waitsFile: string, itemId: string): Promise<string[]> {
-		const waitsIndex = await readWaitsIndexFile(waitsFile);
-		const cancelledIds: string[] = [];
-		for (const [wid, wait] of Object.entries(waitsIndex.waits)) {
-			if (wait.itemId === itemId && wait.status === "armed") {
-				waitsIndex.waits[wid] = { ...wait, status: "cancelled" };
-				cancelledIds.push(wid);
-			}
-		}
-		if (cancelledIds.length > 0) await writeJsonFileAtomic(waitsFile, waitsIndex);
-		return cancelledIds;
 	}
 
 	async listWaits(filter?: WaitFilter): Promise<WaitRecord[]> {
@@ -229,20 +151,7 @@ export class ItemsService implements ItemsServicePort {
 		try {
 			const fired = await this.runSerializedWaits(async () => {
 				const store = await this.deps.bots.store();
-				const { waitsFile } = store.getPiBotsPaths(this.deps.bots.agentDir());
-				const index = await readWaitsIndexFile(waitsFile);
-				const current = Object.hasOwn(index.waits, trimmed) ? index.waits[trimmed] : undefined;
-				if (!current) return null;
-				if (current.status !== "armed") throw new Error(`wait-not-armed: ${trimmed} is ${current.status}`);
-				const record: WaitRecord = {
-					...current,
-					status: "fired",
-					firedAt: new Date().toISOString(),
-					firedReason: "manual-trigger",
-				};
-				index.waits[trimmed] = record;
-				await writeJsonFileAtomic(waitsFile, index);
-				return record;
+				return fireStoredWait(store, this.deps.bots.agentDir(), trimmed);
 			});
 			if (!fired) return null;
 			await this.deps.triggerWaitNow(fired);
@@ -263,19 +172,7 @@ export class ItemsService implements ItemsServicePort {
 		}
 		const updated = await this.runSerializedWaits(async () => {
 			const store = await this.deps.bots.store();
-			const { waitsFile } = store.getPiBotsPaths(this.deps.bots.agentDir());
-			const index = await readWaitsIndexFile(waitsFile);
-			const current = Object.hasOwn(index.waits, trimmed) ? index.waits[trimmed] : undefined;
-			if (!current) return null;
-			if (current.status !== "armed") throw new Error(`wait-not-armed: ${trimmed} is ${current.status}`);
-			const record: WaitRecord = {
-				...current,
-				...(nextDeadline !== undefined ? { deadlineAt: nextDeadline } : {}),
-				...(nextPrompt !== undefined ? { prompt: nextPrompt } : {}),
-			};
-			index.waits[trimmed] = record;
-			await writeJsonFileAtomic(waitsFile, index);
-			return record;
+			return updateStoredWait(store, this.deps.bots.agentDir(), trimmed, nextDeadline, nextPrompt);
 		});
 		if (!updated) return null;
 		this.deps.onWaitUpdated?.(trimmed);

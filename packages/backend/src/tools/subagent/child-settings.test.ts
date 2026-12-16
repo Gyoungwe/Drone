@@ -121,7 +121,8 @@ afterEach(() => {
 describe("child project trust", () => {
 	it("rechecks a different canonical child cwd instead of reusing parent trust", () => {
 		const parentCwd = makeTempDir("drone-parent-trust-");
-		const childCwd = makeTempDir("drone-child-trust-");
+		const childCwd = join(parentCwd, "child");
+		mkdirSync(childCwd);
 		const isProjectTrusted = vi.fn(() => false);
 
 		expect(resolveChildProjectTrust({ parentCwd, childCwd, isProjectTrusted })).toEqual({
@@ -131,18 +132,22 @@ describe("child project trust", () => {
 		expect(isProjectTrusted).toHaveBeenCalledWith(realpathSync(childCwd));
 	});
 
-	it("fails closed when canonicalization or the child trust resolver throws", () => {
-		const missingCwd = join(makeTempDir("drone-parent-trust-error-"), "missing");
-		expect(
-			resolveChildProjectTrust({
-				parentCwd: missingCwd,
-				childCwd: missingCwd,
-				isProjectTrusted: () => true,
-			}).trusted,
-		).toBe(false);
-
+	it("rejects child cwd outside parent root and fails closed when trust lookup throws", () => {
 		const parentCwd = makeTempDir("drone-parent-trust-throw-");
-		const childCwd = makeTempDir("drone-child-trust-throw-");
+		const childCwd = parentCwd;
+		const outside = makeTempDir("outside");
+		symlinkSync(outside, join(parentCwd, "escape"), "dir");
+		for (const candidate of [
+			outside,
+			join(parentCwd, "escape"),
+			join(parentCwd, "missing"),
+			"/",
+			"../outside",
+		]) {
+			expect(() =>
+				resolveChildProjectTrust({ parentCwd, childCwd: candidate, isProjectTrusted: () => true }),
+			).toThrow(/child-cwd-(?:outside-parent|invalid)/);
+		}
 		expect(
 			resolveChildProjectTrust({
 				parentCwd,
@@ -150,14 +155,6 @@ describe("child project trust", () => {
 				isProjectTrusted: () => {
 					throw new Error("trust lookup unavailable");
 				},
-			}).trusted,
-		).toBe(false);
-
-		expect(
-			resolveChildProjectTrust({
-				parentCwd: "relative-parent",
-				childCwd: "../outside",
-				isProjectTrusted: () => true,
 			}).trusted,
 		).toBe(false);
 	});

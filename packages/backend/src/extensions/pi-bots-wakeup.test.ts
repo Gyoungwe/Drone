@@ -275,6 +275,45 @@ it("caps wakeupSummary to <=600 chars and marks unsigned/unverified receipts exp
 	expect(text.length).toBeLessThanOrEqual(600);
 	expect(text).toContain("handoffId: handoff-1");
 	expect(text).toContain("unverified");
+	expect(text).toContain('"tainted":true');
+	expect(text).toContain("[UNTRUSTED_CHILD_DATA_START]");
+	expect(text).toContain("[UNTRUSTED_CHILD_DATA_END]");
 	expect(text).toContain("已完成待核验");
+	detach();
+});
+
+it("projects stalled and parked transitions when activitySeq advances at unchanged revision", async () => {
+	const { bus, run, emitSessionEvent, detach } = fixture({
+		state: "running",
+		outcome: undefined,
+		activitySeq: 1,
+	});
+	const parent = createChildEventBus(bus, "parent-1");
+	parent.emit(PI_BOTS_EVENTS.runState, { ...run });
+	await vi.waitFor(() => expect(emitSessionEvent).toHaveBeenCalledOnce());
+	expect(emitSessionEvent).toHaveBeenLastCalledWith(
+		"parent-1",
+		expect.objectContaining({ lifecycleState: "running", revision: run.revision }),
+	);
+
+	run.activitySeq = 2;
+	run.state = "stalled";
+	run.stalledSince = new Date().toISOString();
+	parent.emit(PI_BOTS_EVENTS.runState, { ...run });
+	parent.emit(PI_BOTS_EVENTS.runState, { ...run });
+	await vi.waitFor(() => expect(emitSessionEvent).toHaveBeenCalledTimes(2));
+	expect(emitSessionEvent).toHaveBeenLastCalledWith(
+		"parent-1",
+		expect.objectContaining({ lifecycleState: "blocked", resumable: true, revision: run.revision }),
+	);
+
+	run.activitySeq = 3;
+	run.state = "parked";
+	parent.emit(PI_BOTS_EVENTS.runState, { ...run });
+	await vi.waitFor(() => expect(emitSessionEvent).toHaveBeenCalledTimes(3));
+	expect(emitSessionEvent).toHaveBeenLastCalledWith(
+		"parent-1",
+		expect.objectContaining({ lifecycleState: "blocked", resumable: true, revision: run.revision }),
+	);
 	detach();
 });

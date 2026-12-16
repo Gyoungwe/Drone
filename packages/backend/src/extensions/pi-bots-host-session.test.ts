@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
@@ -96,7 +96,8 @@ function mockSpawnedChildren() {
 
 function makeSpawnFixture() {
 	const parentCwd = makeTempDir();
-	const childCwd = makeTempDir();
+	const childCwd = join(parentCwd, "subdir");
+	mkdirSync(childCwd);
 	const contexts = new ChildPermissionContextRegistry();
 	const isProjectTrusted = vi.fn((cwd: string) => cwd === parentCwd);
 	let currentParentMode: "default" | "fullAccess" = "fullAccess";
@@ -307,5 +308,36 @@ it("clears child contexts after prompt errors, completion, abort, and dispose", 
 	expect(fixture.contexts.get("child-session")).toBeUndefined();
 	await session.dispose();
 	expect(fixture.contexts.get("child-session")).toBeUndefined();
+	fixture.detach();
+});
+
+it("rejects child spawn when cwd escapes parent project root", async () => {
+	const fixture = makeSpawnFixture();
+	const outsideCwd = makeTempDir();
+	await expect(fixture.spawn({ cwd: outsideCwd })).rejects.toThrow(/child-cwd-outside-parent/);
+	await expect(fixture.spawn({ cwd: "/" })).rejects.toThrow(/child-cwd-outside-parent/);
+	fixture.detach();
+});
+
+it("forwards resumeSessionFile and rebinds child permission context on resumed sessions", async () => {
+	const fixture = makeSpawnFixture();
+	const { session } = await fixture.spawn({
+		resumeSessionFile: "/agent/sessions-subagents/proj/resumed.jsonl",
+		tainted: true,
+		taintSources: ["paper.pdf"],
+	});
+	expect(spawnBotChildSession).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			resumeSessionFile: "/agent/sessions-subagents/proj/resumed.jsonl",
+			tainted: true,
+			taintSources: ["paper.pdf"],
+		}),
+	);
+	expect(fixture.contexts.get(session.sessionId)).toMatchObject({
+		parentSessionId: "parent-session",
+		effectiveMode: "fullAccess",
+	});
+	await session.dispose();
 	fixture.detach();
 });

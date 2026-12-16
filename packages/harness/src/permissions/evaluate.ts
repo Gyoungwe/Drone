@@ -23,6 +23,7 @@ import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
 import { confirmViaUi } from "./confirm.ts";
 import { suggestPattern, toolTargetPath } from "./paths.ts";
+import { guardTaintedToolCall, readCtxTaintContext } from "./taint-guard.ts";
 import { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone.ts";
 import type { WorkspacesConfig } from "./workspaces.ts";
@@ -42,6 +43,9 @@ export interface PermissionEvalDeps {
 	readonly manualProjectEdits: () => boolean;
 	readonly irreversibleMode: () => PermissionMode;
 	readonly confirm?: PermissionConfirm;
+	readonly tainted?: () => boolean;
+	readonly taintSources?: () => readonly string[];
+	readonly interactive?: () => boolean;
 }
 
 interface PathBoundaryResult {
@@ -265,6 +269,54 @@ async function resolveAskPermission(
 	return promptForPermission(event, ctx, deps, { ...opts, pending: verdict.pending });
 }
 
+async function applyTaintGuard(
+	event: ToolCallEvent,
+	ctx: ExtensionContext,
+	deps: PermissionEvalDeps,
+	projectRoot: string | null,
+): Promise<{ block: boolean; reason: string } | undefined> {
+	const ctxTaint = readCtxTaintContext(ctx);
+	const tainted = deps.tainted?.() ?? ctxTaint?.tainted ?? false;
+	if (!tainted) return undefined;
+	const taintSources = deps.taintSources?.() ?? ctxTaint?.taintSources ?? [];
+	const interactive = deps.interactive?.() ?? ctxTaint?.interactive ?? Boolean(deps.confirm || ctx.hasUI);
+	const decision = guardTaintedToolCall(event, {
+		tainted: true,
+		taintSources,
+		interactive,
+		projectRoot,
+		cwd: ctx.cwd,
+		mode: deps.getMode(),
+	});
+	if (!decision) return undefined;
+	const input = (event.input ?? {}) as Record<string, unknown>;
+	const matchText = matchTextFor(event.toolName, input);
+	recordAuditEntry(
+		deps,
+		ctx,
+		event.toolName,
+		decision.action,
+		`[taint:${decision.category}] ${matchText ?? JSON.stringify(input)}`,
+	);
+	if (decision.action === "deny") return { block: true, reason: decision.reason };
+	const title = `[Tainted] ${suggestPattern(event.toolName, input)}`;
+	const meta: PermissionRequestMeta = { kind: "command", explicit: true, sessionOnly: true };
+	let allowed = false;
+	try {
+		allowed = deps.confirm
+			? await deps.confirm(title, decision.reason, meta)
+			: await confirmViaUi(ctx, title, decision.reason, meta, {
+					agentDir: deps.agentDir,
+					projectRoot,
+					sessionAllowed: deps.sessionAllowed,
+				});
+	} catch {
+		allowed = false;
+	}
+	if (allowed) return undefined;
+	return { block: true, reason: decision.reason };
+}
+
 export async function evaluatePermissionCall(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
@@ -273,6 +325,8 @@ export async function evaluatePermissionCall(
 	const projectRoot = deps.projectRoot();
 	const bot = await guardBotToolCall(event, ctx, deps.agentDir, projectRoot);
 	if (bot) return bot;
+	const tainted = await applyTaintGuard(event, ctx, deps, projectRoot);
+	if (tainted) return tainted;
 	const config = deps.loadConfig();
 	if (!config.enabled) return;
 

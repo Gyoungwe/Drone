@@ -1,16 +1,40 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { createLogger } from "../log";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
 import { sanitizeErrorMessage } from "./hardening";
 import { formatSubagentTaskSummary, resolveSubagentRoleName } from "./subagent-snapshot";
 
-const MAX_RUNS_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_HANDOFF_FILE_BYTES = 512 * 1024;
+const log = createLogger("handoff-reconcile");
+export const MAX_RUNS_FILE_BYTES = 4 * 1024 * 1024;
+export const MAX_HANDOFF_FILE_BYTES = 512 * 1024;
+
+export interface ReconcileDiagnostic {
+	readonly code: "index_too_large" | "read_failed";
+	readonly filePath: string;
+	readonly sizeBytes?: number;
+	readonly maxBytes: number;
+	readonly excessBytes?: number;
+	readonly recommendation: string;
+}
+
+export interface ReconcileHandoffsResult {
+	readonly reconciledCount: number;
+	readonly diagnostics: readonly ReconcileDiagnostic[];
+}
 
 interface PersistedRun {
 	readonly runId?: string;
 	readonly sessionId: string;
-	readonly state: "queued" | "running" | "needs_input" | "paused" | "finished" | "cancelled";
+	readonly state:
+		| "queued"
+		| "running"
+		| "stalled"
+		| "parked"
+		| "needs_input"
+		| "paused"
+		| "finished"
+		| "cancelled";
 	readonly status?: string;
 	readonly outcome?: string;
 	readonly revision: number;
@@ -42,10 +66,23 @@ function cleanSummary(text: string): string {
 		.slice(0, 160);
 }
 
-function readJsonBounded(filePath: string, maxBytes: number): unknown {
+function readJsonBounded(filePath: string, maxBytes: number, diagnostics: ReconcileDiagnostic[]): unknown {
 	try {
 		const st = statSync(filePath);
-		if (!st.isFile() || st.size > maxBytes) return undefined;
+		if (!st.isFile()) return undefined;
+		if (st.size > maxBytes) {
+			const diagnostic: ReconcileDiagnostic = {
+				code: "index_too_large",
+				filePath,
+				sizeBytes: st.size,
+				maxBytes,
+				excessBytes: st.size - maxBytes,
+				recommendation: `Archive or prune ${filePath} (exceeds ${maxBytes} bytes by ${st.size - maxBytes} bytes) and retry reconciliation.`,
+			};
+			diagnostics.push(diagnostic);
+			log.warn("pi-bots index exceeds reconciliation size limit", diagnostic);
+			return undefined;
+		}
 		return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
 	} catch {
 		return undefined;
@@ -56,6 +93,8 @@ function normalizeRunState(rawState: unknown, rawStatus: unknown): PersistedRun[
 	if (
 		rawState === "queued" ||
 		rawState === "running" ||
+		rawState === "stalled" ||
+		rawState === "parked" ||
 		rawState === "needs_input" ||
 		rawState === "paused" ||
 		rawState === "finished" ||
@@ -106,9 +145,10 @@ function isNewerRun(candidate: PersistedRun, existing: PersistedRun): boolean {
 function loadLatestRunsBySession(
 	agentDir: string,
 	targetSessionIds: ReadonlySet<string>,
+	diagnostics: ReconcileDiagnostic[],
 ): Map<string, PersistedRun> {
 	const result = new Map<string, PersistedRun>();
-	const parsed = readJsonBounded(join(agentDir, "pi-bots", "runs.json"), MAX_RUNS_FILE_BYTES);
+	const parsed = readJsonBounded(join(agentDir, "pi-bots", "runs.json"), MAX_RUNS_FILE_BYTES, diagnostics);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return result;
 	const runs = (parsed as { v?: unknown; runs?: unknown }).runs;
 	if (!runs || typeof runs !== "object" || Array.isArray(runs)) return result;
@@ -124,6 +164,7 @@ function loadLatestRunsBySession(
 function readPersistedHandoff(
 	agentDir: string,
 	handoffId: string,
+	diagnostics: ReconcileDiagnostic[],
 	runId?: string,
 ): PersistedHandoff | undefined {
 	const safeId = handoffId.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
@@ -131,6 +172,7 @@ function readPersistedHandoff(
 	const parsed = readJsonBounded(
 		join(agentDir, "pi-bots", "handoffs", `${safeId}.json`),
 		MAX_HANDOFF_FILE_BYTES,
+		diagnostics,
 	);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
 	const raw = parsed as Record<string, unknown>;
@@ -155,7 +197,14 @@ function readPersistedHandoff(
 
 function mapRunStatus(run: PersistedRun): SubagentHandoffSnapshot["status"] {
 	if (run.state === "cancelled" || run.outcome === "cancelled") return "failed";
-	if (run.state === "needs_input" || run.state === "paused" || run.outcome === "blocked") return "blocked";
+	if (
+		run.state === "needs_input" ||
+		run.state === "paused" ||
+		run.state === "parked" ||
+		run.state === "stalled" ||
+		run.outcome === "blocked"
+	)
+		return "blocked";
 	if (run.state === "finished") {
 		if (
 			run.outcome === "failed" ||
@@ -186,7 +235,9 @@ function shouldApplyRun(run: PersistedRun, current: SubagentHandoffSnapshot): bo
 		run.state === "finished" ||
 		run.state === "cancelled" ||
 		run.state === "needs_input" ||
-		run.state === "paused";
+		run.state === "paused" ||
+		run.state === "parked" ||
+		run.state === "stalled";
 	const higherRevision =
 		typeof current.revision === "number" ? run.revision > current.revision : run.revision > 0;
 	return settled || higherRevision;
@@ -232,24 +283,30 @@ function mergeSnapshot(
 }
 
 /** Reconcile stale in-flight subagent handoff snapshots against settled pi-bots store records. */
-export function reconcilePersistedHandoffs(rows: ChatMessage[], agentDir?: string): void {
-	if (!agentDir) return;
+export function reconcilePersistedHandoffs(rows: ChatMessage[], agentDir?: string): ReconcileHandoffsResult {
+	const diagnostics: ReconcileDiagnostic[] = [];
+	if (!agentDir) return { reconciledCount: 0, diagnostics };
 	const targets = new Set<string>();
 	for (const row of rows) {
 		const handoff = row.subagentHandoff;
 		if (handoff && needsReconcile(handoff)) targets.add(handoff.childSessionId);
 	}
-	if (targets.size === 0) return;
+	if (targets.size === 0) return { reconciledCount: 0, diagnostics };
 
-	const runsBySession = loadLatestRunsBySession(agentDir, targets);
-	if (runsBySession.size === 0) return;
+	const runsBySession = loadLatestRunsBySession(agentDir, targets, diagnostics);
+	if (runsBySession.size === 0) return { reconciledCount: 0, diagnostics };
 
+	let reconciledCount = 0;
 	for (const row of rows) {
 		const current = row.subagentHandoff;
 		if (!current || !needsReconcile(current)) continue;
 		const run = runsBySession.get(current.childSessionId);
 		if (!run || !shouldApplyRun(run, current)) continue;
-		const handoff = run.handoffId ? readPersistedHandoff(agentDir, run.handoffId, run.runId) : undefined;
+		const handoff = run.handoffId
+			? readPersistedHandoff(agentDir, run.handoffId, diagnostics, run.runId)
+			: undefined;
 		row.subagentHandoff = mergeSnapshot(current, run, handoff);
+		reconciledCount += 1;
 	}
+	return { reconciledCount, diagnostics };
 }

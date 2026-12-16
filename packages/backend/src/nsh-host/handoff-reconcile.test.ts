@@ -249,3 +249,24 @@ it("returns unchanged rows when agentDir is omitted or no subagentHandoff needs 
 	reconcilePersistedHandoffs(settledRows, join(tmpdir(), "nonexistent-dir-should-not-be-read"));
 	expect(settledRows).toEqual(before);
 });
+
+it("emits explicit structured diagnostic when runs.json exceeds the 4 MiB bound", () => {
+	const agentDir = makeAgentDir();
+	const dataDir = join(agentDir, "pi-bots");
+	mkdirSync(dataDir, { recursive: true });
+	const oversized = Buffer.alloc(4 * 1024 * 1024 + 256, " ");
+	writeFileSync(join(dataDir, "runs.json"), oversized);
+
+	const rows = mapSessionMessages(makeRunningSubagentMessages("c-big"));
+	const result = reconcilePersistedHandoffs(rows, agentDir);
+	expect(result.reconciledCount).toBe(0);
+	expect(result.diagnostics).toHaveLength(1);
+	expect(result.diagnostics[0]).toMatchObject({
+		code: "index_too_large",
+		filePath: join(dataDir, "runs.json"),
+		sizeBytes: 4 * 1024 * 1024 + 256,
+		maxBytes: 4 * 1024 * 1024,
+		excessBytes: 256,
+	});
+	expect(result.diagnostics[0]?.recommendation).toContain("Archive or prune");
+});
