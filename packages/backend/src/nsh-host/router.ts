@@ -1,3 +1,4 @@
+import { createHarnessConfigHandlers } from "./handlers/harness-config";
 import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
 import { createMemoryHandlers } from "./handlers/memory";
@@ -25,6 +26,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 		Object.entries({
 			...createSessionHandlers(ctx),
 			...createWorkspaceHandlers(ctx),
+			...createHarnessConfigHandlers(ctx),
 			...createKnowledgeHandlers(ctx),
 			...createMemoryHandlers(ctx),
 			...createLiteratureHandlers(ctx),

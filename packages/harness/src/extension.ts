@@ -4,6 +4,7 @@ import { registerCapabilityAcquire } from "./capability-acquire/index.ts";
 import { registerChannelExtension } from "./channel/index.ts";
 import { registerCloudflareAsk } from "./cloudflare/index.ts";
 import { registerCompactionGuard } from "./compaction/index.ts";
+import { registerCustomOverride } from "./custom-override/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
 import { registerEvapExtension } from "./evaporation/index.ts";
 import {
@@ -24,6 +25,7 @@ import { resolvePackageHarnessUnits } from "./units.ts";
 /** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
 export default function droneHarness(pi: ExtensionAPI): void {
 	const { units } = resolvePackageHarnessUnits();
+	if (units.router || units.context || units.evap) registerCustomOverride(pi);
 	if (units.router) registerRouter(pi);
 	if (units.context) {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });

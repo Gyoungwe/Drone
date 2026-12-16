@@ -38,14 +38,35 @@ export function projectIndexDir(indexDir: string, cwd: string): string {
 
 export const BRIEFS = "pi-harness:briefs/v1";
 export const SUMMARIZE = "pi-harness:summarize/v1";
+export const HARNESS_CONFIG = "pi-harness:harness-config/v1";
 export type ServiceRequest<T> = { data: T; reply: (result: Promise<unknown>) => void };
 export function singleReply<T>(topic: string, replies: readonly Promise<unknown>[]): Promise<T> {
 	if (replies.length !== 1) throw new Error(`${topic}: expected one responder`);
 	return replies[0] as Promise<T>;
 }
+export * from "./nsh-protocol/types-harness-config.ts";
 export * from "./research-sources.ts";
 export * from "./settings.ts";
 export type BriefQuery<T> = { agentDir: string } & (
 	| { op: "get" | "generate"; items: readonly T[] }
 	| { op: "set"; key: string; zh: string }
+);
+export type HarnessConfigQuery = { agentDir: string; projectCwd?: string } & (
+	| { op: "get" }
+	| {
+			op: "save";
+			scope: import("./nsh-protocol/types-harness-config.ts").HarnessScope;
+			override: import("./nsh-protocol/types-harness-config.ts").HarnessOverridePayload;
+			summary?: string;
+	  }
+	| {
+			op: "reset";
+			scope: import("./nsh-protocol/types-harness-config.ts").HarnessScope | "all";
+			section?: import("./nsh-protocol/types-harness-config.ts").HarnessSection | "all";
+	  }
+	| {
+			op: "rollback";
+			scope: import("./nsh-protocol/types-harness-config.ts").HarnessScope;
+			historyId: string;
+	  }
 );

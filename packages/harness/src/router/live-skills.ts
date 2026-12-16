@@ -40,7 +40,7 @@ export function isUnderDir(filePath: string, dir: string): boolean {
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-function readTrustDecision(agentDir: string, cwd: string): boolean | null {
+export function readTrustDecision(agentDir: string, cwd: string): boolean | null {
 	try {
 		return new ProjectTrustStore(agentDir).get(cwd);
 	} catch {

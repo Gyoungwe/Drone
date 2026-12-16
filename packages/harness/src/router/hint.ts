@@ -1,4 +1,5 @@
 import { DOMAINS, isMetaConversation } from "@gyoungwe/drone-contracts";
+import { matchCustomDomainAliases } from "../custom-override/runtime.ts";
 import type { IndexedEntry } from "./classify.ts";
 
 export interface RuleHint {
@@ -15,11 +16,16 @@ const WEAK = 0.5;
 /** Bare names shorter than this, or without a separator, are too common to count as naming a skill. */
 const MIN_BARE_NAME = 5;
 
-/** D4 rule layer: strong topic hits first, then broad words; at most two domains. */
-export function ruleHint(prompt: string): RuleHint | undefined {
+/** D4 rule layer: strong topic hits first, then custom aliases, then broad words; at most two domains. */
+export function ruleHint(
+	prompt: string,
+	domainAliases?: Readonly<Record<string, readonly string[]>>,
+): RuleHint | undefined {
 	const strong = DOMAINS.filter((domain) => domain.strong.test(prompt)).map((domain) => domain.id);
-	if (strong.length)
-		return { domains: strong.slice(0, MAX_HINT_DOMAINS), confidence: STRONG, strength: "strong" };
+	const custom = domainAliases ? matchCustomDomainAliases(prompt, domainAliases) : [];
+	const combinedStrong = [...new Set([...strong, ...custom])];
+	if (combinedStrong.length)
+		return { domains: combinedStrong.slice(0, MAX_HINT_DOMAINS), confidence: STRONG, strength: "strong" };
 	if (isMetaConversation(prompt))
 		return { domains: [], confidence: 0.95, strength: "meta", category: "meta-conversation" };
 	const weak = DOMAINS.filter((domain) => domain.weak?.test(prompt)).map((domain) => domain.id);

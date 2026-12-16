@@ -5,6 +5,7 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { getTurnHarnessOverride } from "../custom-override/runtime.ts";
 import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { autoUnlockRoute } from "./auto-unlock.ts";
@@ -236,7 +237,7 @@ async function routeTurn(
 	const text = prepared.text;
 	if (prepared.continuation || !text)
 		return hintTurn(namedNames, carryRoute(prepared.domains), prepared.explicitCapabilityRequest);
-	const rule = ruleHint(text);
+	const rule = ruleHint(text, getTurnHarnessOverride(pi).effective.domainAliases);
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
 	const local = settings.jev?.provider === "laya-local";
 	const attemptedEngine = resolveDecisionEngine(settings);

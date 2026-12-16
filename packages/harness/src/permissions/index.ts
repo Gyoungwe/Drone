@@ -5,6 +5,7 @@ export * from "./config.ts";
 export * from "./confirm.ts";
 export * from "./evaluate.ts";
 export { type RegisterPermissionsOptions, registerPermissions } from "./extension.ts";
+export * from "./harness-config-guard.ts";
 export {
 	normalizePermissionMode,
 	queryPermissionState,

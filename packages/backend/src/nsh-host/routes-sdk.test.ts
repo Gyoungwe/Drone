@@ -23,12 +23,12 @@ afterAll(async () => {
 	vi.unstubAllEnvs();
 	await rm(sandbox, { recursive: true, force: true });
 });
-
 const methods = {
 	sessions:
 		"list get create send abort respondAsk archive rename delete moveToProject contextUsage getChild sendToChild reselectWorkspace listSlashCommands",
 	workspace:
 		"listFiles searchFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
+	harnessConfig: "get reset rollback save",
 	knowledge:
 		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",
 	memory: "list upsert remove listProposals resolveProposal groomPreview groomApply",
