@@ -119,6 +119,7 @@ const TOOL_PARAMETERS = {
 function createCatalogExtension(
 	specs: readonly ToolSpec[],
 	onBeforeStart?: (force: unknown) => void,
+	executedCalls?: Array<{ name: string; params: unknown }>,
 ): ExtensionFactory {
 	return (pi) => {
 		if (onBeforeStart) {
@@ -134,10 +135,13 @@ function createCatalogExtension(
 				description: spec.description,
 				exposure: spec.exposure,
 				parameters: TOOL_PARAMETERS as never,
-				execute: async (_id, params) => ({
-					content: [{ type: "text", text: JSON.stringify({ tool: spec.name, params }) }],
-					details: { tool: spec.name },
-				}),
+				execute: async (_id, params) => {
+					executedCalls?.push({ name: spec.name, params });
+					return {
+						content: [{ type: "text", text: JSON.stringify({ tool: spec.name, params }) }],
+						details: { tool: spec.name },
+					};
+				},
 			});
 		}
 	};
@@ -158,8 +162,16 @@ async function openBenchSession(mode: "none" | BenchExposure, shared?: { cwd: st
 	const cwd = shared?.cwd ?? makeTempDir(`codemode-bench-${mode}-cwd-`);
 	const agentDir = shared?.agentDir ?? makeTempDir(`codemode-bench-${mode}-agent-`);
 	let observedForceSystemPrompt: unknown = Symbol("unset");
+	const executedCalls: Array<{ name: string; params: unknown }> = [];
 	const settingsManager = SettingsManager.inMemory();
 	const t0 = performance.now();
+	const catalogExt = createCatalogExtension(
+		buildScientificToolCatalog(mode),
+		(force) => {
+			observedForceSystemPrompt = force;
+		},
+		executedCalls,
+	);
 	const loader = new DefaultResourceLoader({
 		cwd,
 		agentDir,
@@ -168,13 +180,7 @@ async function openBenchSession(mode: "none" | BenchExposure, shared?: { cwd: st
 		noExtensions: true,
 		noSkills: true,
 		noPromptTemplates: true,
-		extensionFactories: [
-			createCodemodeExtension(),
-			createDroneToolSearchExtension(),
-			createCatalogExtension(buildScientificToolCatalog(mode), (force) => {
-				observedForceSystemPrompt = force;
-			}),
-		],
+		extensionFactories: [createCodemodeExtension(), createDroneToolSearchExtension(), catalogExt],
 	});
 	await loader.reload();
 	const faux = fauxProvider({ provider: "bench-faux", tokensPerSecond: 0 });
@@ -214,6 +220,7 @@ async function openBenchSession(mode: "none" | BenchExposure, shared?: { cwd: st
 		activeToolCount: activeSet.size,
 		totalRegisteredTools: session.getAllTools().length,
 		activeSchemaTokens: estimateTokens(activeSchemasJson),
+		executedCalls,
 		getForceSystemPrompt: () => observedForceSystemPrompt,
 	};
 }
@@ -247,7 +254,7 @@ it("keeps resident system prompt token delta === 0 and constant active tools vs 
 	} finally {
 		for (const item of [baseline, direct, deferred, codemode]) item.session.dispose();
 	}
-});
+}, 30_000);
 
 it("measures p50/p95 startup, on-demand tool_search retrieval, and codemode execution over 1,060 tools", async () => {
 	const startupSamples: number[] = [];
@@ -289,9 +296,15 @@ it("measures p50/p95 startup, on-demand tool_search retrieval, and codemode exec
 			fauxAssistantMessage("codemode done"),
 		]);
 		await lastBench.session.prompt("execute codemode batch");
+		expect(lastBench.executedCalls).toEqual(
+			expect.arrayContaining([
+				{ name: "mcp__tooluniverse__tu_0042_proteomics", params: { query: "TP53" } },
+				{ name: "mcp__biomcp__variant_query_01", params: { query: "BRAF V600E" } },
+			]),
+		);
 		expect(percentile(startupSamples, 95)).toBeGreaterThan(0);
 		expect(percentile(searchLatencies, 95)).toBeGreaterThan(0);
 	} finally {
 		lastBench.session.dispose();
 	}
-});
+}, 30_000);

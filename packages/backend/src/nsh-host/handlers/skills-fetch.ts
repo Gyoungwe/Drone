@@ -233,8 +233,9 @@ function parseGitHubSpec(source: string): GitHubSpec | undefined {
 			}
 		});
 	const [owner, rawRepo, mode, ref, ...rest] = parts;
-	if (owner && rawRepo && !mode && isSafeRepoSeg(owner) && isSafeRepoSeg(rawRepo))
-		return { owner, repo: rawRepo, ref: "HEAD", subdirCandidates: [""] };
+	const rootRepo = rawRepo?.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+	if (owner && rootRepo && !mode && isSafeRepoSeg(owner) && isSafeRepoSeg(rootRepo))
+		return { owner, repo: rootRepo, ref: "HEAD", subdirCandidates: [""] };
 	if ((mode !== "tree" && mode !== "blob") || !owner || !rawRepo || !ref) return undefined;
 	const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
 	if (!isSafeRepoSeg(owner) || !isSafeRepoSeg(repo) || !isSafeGitRef(ref)) {
@@ -374,9 +375,10 @@ export async function fetchRemoteSkillBundle(
 			);
 		files.push(makeFileEntry(item.relPath, buffer));
 	}
-	const encodedSubdir = subdir.split("/").map(encodeURIComponent).join("/");
+	const encodedSubdir = subdir ? subdir.split("/").map(encodeURIComponent).join("/") : "";
+	const skillUrlPath = encodedSubdir ? `${encodedSubdir}/SKILL.md` : "SKILL.md";
 	return {
-		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodedRef}/${encodedSubdir}/SKILL.md`,
+		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodedRef}/${skillUrlPath}`,
 		sourceRepo: `${spec.owner}/${spec.repo}`,
 		subdirPath: subdir,
 		ref: spec.ref,

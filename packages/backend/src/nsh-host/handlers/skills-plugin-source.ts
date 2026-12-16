@@ -67,14 +67,26 @@ export function pluginPath(path: string) {
 }
 
 export async function localPlugin(ctx: NshHostContext, source: string): Promise<FetchedSkillBundle> {
+	if (typeof source !== "string" || !source.trim() || source.includes("\0")) {
+		throw new NshHostError("INVALID_PATH", "Invalid local plugin path");
+	}
 	await assertNoSymlinkAncestors(source);
 	const root = await assertPathWithinRoots(source, ctx.workspaceRoots);
+	const rootInfo = lstatSync(root, { throwIfNoEntry: false });
+	if (!rootInfo || rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+		throw new NshHostError("INVALID_PATH", "Local plugin source must be an existing directory");
+	}
+	assertNotProtectedDir(root);
+	if (isProtectedRoot(root)) {
+		throw new NshHostError("INVALID_PATH", "Protected directory is not allowed for local plugin");
+	}
+	await publicPath(ctx, root, true);
 	const tree: { path: string; type: string }[] = [];
 	async function walk(prefix: string) {
 		for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
-			const path = assertSafeBundleRelativePath(`${prefix}${entry.name}`);
 			if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile()))
 				throw new NshHostError("INVALID_PATH", "Unsafe plugin entry");
+			const path = assertSafeBundleRelativePath(`${prefix}${entry.name}`);
 			if (tree.length >= 4096) throw new NshHostError("BUNDLE_TOO_LARGE", "Too many plugin entries");
 			tree.push({ path, type: entry.isDirectory() ? "tree" : "blob" });
 			if (entry.isDirectory() && ["skills", ".claude-plugin"].includes(path.split("/")[0] ?? ""))
@@ -82,11 +94,12 @@ export async function localPlugin(ctx: NshHostContext, source: string): Promise<
 		}
 	}
 	await walk("");
-	if (!tree.some((entry) => metadata.includes(entry.path)))
+	if (!tree.some((entry) => entry.type === "blob" && metadata.includes(entry.path)))
 		throw new NshHostError("INVALID_ARGS", "Expected plugin manifest or MCP config");
 	const { selected, skippedUnsupported } = selectTreeEntries(tree, "");
 	for (const entry of tree)
-		if (["hooks", "commands", "agents"].includes(entry.path)) skippedUnsupported.push(`${entry.path}/`);
+		if (entry.type === "tree" && ["hooks", "commands", "agents"].includes(entry.path))
+			skippedUnsupported.push(`${entry.path}/`);
 	const files = [];
 	let remaining = MAX_BUNDLE_TOTAL_BYTES;
 	for (const { relPath } of selected) {
@@ -98,12 +111,22 @@ export async function localPlugin(ctx: NshHostContext, source: string): Promise<
 		);
 		try {
 			const stat = await handle.stat();
-			if (!stat.isFile() || stat.size > Math.min(remaining, MAX_BUNDLE_FILE_BYTES))
-				throw new NshHostError("BUNDLE_TOO_LARGE", "Invalid plugin file size");
-			const content = Buffer.alloc(stat.size);
-			if ((await handle.read(content)).bytesRead !== stat.size)
-				throw new NshHostError("INVALID_PATH", "Plugin changed during read");
-			remaining -= stat.size;
+			const maxAllowed = Math.min(remaining, MAX_BUNDLE_FILE_BYTES);
+			if (!stat.isFile()) throw new NshHostError("INVALID_PATH", "Plugin entry is not a regular file");
+			if (stat.size > maxAllowed) throw new NshHostError("BUNDLE_TOO_LARGE", "Invalid plugin file size");
+			const chunks: Buffer[] = [];
+			let totalRead = 0;
+			const buf = Buffer.allocUnsafe(Math.min(65_536, Math.max(1, maxAllowed + 1)));
+			for (;;) {
+				const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+				if (bytesRead === 0) break;
+				totalRead += bytesRead;
+				if (totalRead > maxAllowed)
+					throw new NshHostError("BUNDLE_TOO_LARGE", "Plugin file grew beyond allowed limit");
+				chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+			}
+			const content = Buffer.concat(chunks, totalRead);
+			remaining -= content.byteLength;
 			files.push(makeFileEntry(relPath, content));
 		} finally {
 			await handle.close();

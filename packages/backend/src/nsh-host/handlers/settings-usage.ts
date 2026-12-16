@@ -23,7 +23,6 @@ import {
 	isValidDateKey,
 	normalizeDaily,
 	resetDailyCategory,
-	type UsageCounter,
 	type UsageStatsSnapshot,
 } from "./settings-usage-heatmap";
 import { type ReadSessionUsageOptions, readSessionTokenUsage } from "./settings-usage-tokens";
@@ -188,16 +187,19 @@ export function recordUsageStat(
 	});
 }
 
+export function readUsageStatsSafe(agentDir: string): UsageStatsSnapshot {
+	try {
+		return readUsageStats(usageStatsPath(agentDir));
+	} catch {
+		return emptyUsageSnapshot();
+	}
+}
+
 export function hydrateSkillsWithUsage(
 	agentDir: string,
 	entries: T.SkillCatalogEntry[],
 ): T.SkillCatalogEntry[] {
-	let skillsBucket: Record<string, UsageCounter> = {};
-	try {
-		skillsBucket = readUsageStats(usageStatsPath(agentDir)).skills;
-	} catch {
-		// Degrade gracefully when usage stats are unreadable.
-	}
+	const skillsBucket = readUsageStatsSafe(agentDir).skills;
 	return entries.map((entry) => {
 		const rec = Object.hasOwn(skillsBucket, entry.id) ? skillsBucket[entry.id] : undefined;
 		return { ...entry, usageCount: rec?.count ?? 0, lastUsedAt: rec?.lastUsedAt ?? null };

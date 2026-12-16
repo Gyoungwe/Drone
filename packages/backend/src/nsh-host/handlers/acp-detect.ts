@@ -161,7 +161,7 @@ export function validateMcpName(rawName: unknown): string {
 }
 
 export function validateHttpsUrl(rawUrl: unknown): string {
-	if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+	if (typeof rawUrl !== "string" || !rawUrl.trim() || hasControlChar(rawUrl)) {
 		throw new NshHostError("INVALID_ARGS", "HTTPS URL is required");
 	}
 	let parsed: URL;

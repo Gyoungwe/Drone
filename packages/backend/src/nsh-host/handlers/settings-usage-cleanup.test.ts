@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { NshHostContext } from "../types";
@@ -162,4 +162,64 @@ it("lists idle external skills & MCPs sorted properly, excludes builtin & active
 		code: "INVALID_ARGS",
 	});
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(3);
+});
+
+it("red-team: blocks unmanaged/symlinked skills, symlinked mcp.json, protected defaultCwd, and degrades listIntegrations on unreadable stats", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "idle-redteam-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const agentDir = join(root, "agent");
+	const outside = join(root, "outside");
+	await mkdir(join(agentDir, "skills", "unmanaged"), { recursive: true });
+	await mkdir(outside, { recursive: true });
+	await writeFile(join(agentDir, "skills", "unmanaged", "notes.txt"), "keep");
+	await writeFile(join(outside, "SKILL.md"), "---\nname: outside\n---\n");
+	await symlink(
+		outside,
+		join(agentDir, "skills", "sym-skill"),
+		process.platform === "win32" ? "junction" : undefined,
+	);
+	await writeFile(
+		join(agentDir, "mcp.json"),
+		JSON.stringify({ mcpServers: { idleMcp: { command: "node", exposure: "deferred" } } }),
+	);
+	// Make usage-stats.json unreadable (directory) -> listIntegrations must degrade gracefully
+	await mkdir(usageStatsPath(agentDir), { recursive: true });
+	const settingsHandlers = createSettingsHandlers(makeCtx(agentDir, { defaultCwd: homedir() }));
+	const integrations = (await settingsHandlers["settings.listIntegrations"]?.()) as Array<{
+		id: string;
+		kind: string;
+		usageCount?: number;
+	}>;
+	expect(integrations.find((item) => item.id === "idleMcp")).toMatchObject({ usageCount: 0 });
+	await rm(usageStatsPath(agentDir), { recursive: true, force: true });
+
+	const usageHandlers = usageSettings(
+		makeCtx(agentDir, {
+			defaultCwd: homedir(),
+			backend: { projectTrust: { read: () => ({ trusted: true }) } as never },
+		}),
+	);
+	const cleanup = usageHandlers["settings.cleanupIdleCapability"];
+	await expect(cleanup?.({ kind: "skill", id: "unmanaged", action: "remove" })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	await expect(cleanup?.({ kind: "skill", id: "sym-skill", action: "remove" })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	await expect(cleanup?.({ kind: "mcp", id: "__proto__", action: "remove" })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	expect(existsSync(join(agentDir, "skills", "unmanaged", "notes.txt"))).toBe(true);
+	expect(existsSync(join(outside, "SKILL.md"))).toBe(true);
+
+	// Symlinked mcp.json must fail closed with INVALID_PATH
+	const extMcp = join(root, "ext-mcp.json");
+	await writeFile(extMcp, JSON.stringify({ mcpServers: { idleMcp: { command: "node" } } }));
+	await rm(join(agentDir, "mcp.json"));
+	await symlink(extMcp, join(agentDir, "mcp.json"));
+	await expect(cleanup?.({ kind: "mcp", id: "idleMcp", action: "remove" })).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
 });

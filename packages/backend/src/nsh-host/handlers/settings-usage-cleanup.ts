@@ -9,10 +9,16 @@ import {
 	type UsageCleanupCandidate,
 } from "../types";
 import { formatMcpEntry } from "./acp-detect";
-import { assertNoSymlinkAncestors, isProtectedPath, isPrototypeKey } from "./settings-guards";
+import {
+	assertNoSymlinkAncestors,
+	isProtectedPath,
+	isPrototypeKey,
+	isWithinDirectory,
+} from "./settings-guards";
 import type { UsageStatsSnapshot } from "./settings-usage-heatmap";
 import { createSkillInstaller } from "./skills-install";
 import { isValidSkillSlug } from "./skills-security";
+import { isProtectedRoot } from "./workspace";
 
 const BUNDLED_KEYS: ReadonlySet<string> = new Set(BUNDLED_EXTENSIONS.map((ext) => ext.key));
 const IDLE_THRESHOLD_DAYS = 30;
@@ -47,10 +53,16 @@ export function hydrateMcp(entries: IntegrationToggleEntry[], stats: UsageStatsS
 
 async function externalSkills(ctx: NshHostContext): Promise<Map<string, "global" | "project">> {
 	const loaded = (await ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd)) ?? [];
+	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
+	const extRoots = [...new Set([...rawExtRoots, ...rawExtRoots.map(realNative)])];
 	const roots: Array<{ dir: string; source: "global" | "project" }> = [
 		{ dir: join(ctx.agentDir, "skills"), source: "global" },
 	];
-	if (ctx.backend.projectTrust?.read(ctx.defaultCwd).trusted) {
+	if (
+		!isProtectedRoot(ctx.defaultCwd) &&
+		!isProtectedPath(ctx.defaultCwd) &&
+		ctx.backend.projectTrust?.read(ctx.defaultCwd).trusted
+	) {
 		roots.push({ dir: join(ctx.defaultCwd, ".pi", "skills"), source: "project" });
 	}
 	const found = new Map<string, "global" | "project">();
@@ -59,7 +71,9 @@ async function externalSkills(ctx: NshHostContext): Promise<Map<string, "global"
 		if (isProtectedPath(root) || !lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
 		for (const entry of readdirSync(root, { withFileTypes: true })) {
 			if (!entry.isDirectory() || !isValidSkillSlug(entry.name) || BUNDLED_KEYS.has(entry.name)) continue;
-			const file = join(root, entry.name, "SKILL.md");
+			const skillDir = join(root, entry.name);
+			if (isProtectedPath(skillDir)) continue;
+			const file = join(skillDir, "SKILL.md");
 			if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
 			const realFile = realNative(file);
 			if (
@@ -69,6 +83,8 @@ async function externalSkills(ctx: NshHostContext): Promise<Map<string, "global"
 						(skill.source === "builtin" ||
 							skill.source.startsWith("npm:") ||
 							BUNDLED_KEYS.has(skill.source) ||
+							(skill.path &&
+								extRoots.some((extRoot) => isWithinDirectory(realNative(skill.path), extRoot))) ||
 							realNative(skill.path) !== realFile),
 				)
 			) {
@@ -84,7 +100,10 @@ export async function candidates(ctx: NshHostContext, stats: UsageStatsSnapshot)
 	const result: UsageCleanupCandidate[] = [];
 	const nowMs = Date.now();
 	function consider(item: Omit<UsageCleanupCandidate, "idleDays" | "removable">) {
-		const idleDays = item.lastUsedAt ? Math.floor((nowMs - Date.parse(item.lastUsedAt)) / MS_PER_DAY) : null;
+		const parsedMs = item.lastUsedAt ? Date.parse(item.lastUsedAt) : Number.NaN;
+		const idleDays = Number.isFinite(parsedMs)
+			? Math.max(0, Math.floor((nowMs - parsedMs) / MS_PER_DAY))
+			: null;
 		if (!item.usageCount || (idleDays !== null && idleDays >= IDLE_THRESHOLD_DAYS)) {
 			result.push({ ...item, idleDays, removable: true });
 		}
@@ -104,10 +123,13 @@ export async function candidates(ctx: NshHostContext, stats: UsageStatsSnapshot)
 	const file = join(ctx.agentDir, "mcp.json");
 	await assertNoSymlinkAncestors(file);
 	if (!isProtectedPath(file)) {
-		for (const { id, name, enabled, usageCount, lastUsedAt } of hydrateMcp(
-			mcpSettings(ctx.agentDir).list().map(formatMcpEntry),
-			stats,
-		)) {
+		let mcpEntries: IntegrationToggleEntry[] = [];
+		try {
+			mcpEntries = mcpSettings(ctx.agentDir).list().map(formatMcpEntry);
+		} catch {
+			mcpEntries = [];
+		}
+		for (const { id, name, enabled, usageCount, lastUsedAt } of hydrateMcp(mcpEntries, stats)) {
 			if (!isPrototypeKey(id)) {
 				consider({ id, name, source: "mcp.json", enabled, usageCount, lastUsedAt, kind: "mcp" });
 			}
@@ -122,9 +144,14 @@ export async function candidates(ctx: NshHostContext, stats: UsageStatsSnapshot)
 }
 
 export async function cleanup(ctx: NshHostContext, raw: unknown, stats: UsageStatsSnapshot) {
-	const { kind, id, action } = (raw ?? {}) as Record<string, unknown>;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new NshHostError("INVALID_ARGS", "Not an idle external capability");
+	}
+	const { kind, id, action } = raw as Record<string, unknown>;
 	if (
+		(kind !== "skill" && kind !== "mcp") ||
 		typeof id !== "string" ||
+		(kind === "skill" ? !isValidSkillSlug(id) : isPrototypeKey(id)) ||
 		(action !== "remove" && action !== "disable") ||
 		!(await candidates(ctx, stats)).some((item) => item.id === id && item.kind === kind)
 	) {

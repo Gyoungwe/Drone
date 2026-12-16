@@ -35,7 +35,7 @@ import { nativePrompt } from "./native-auth";
 import { authorizeConnectorWithLoopback } from "./oauth-loopback";
 import { sanitizeSecretText } from "./settings-guards";
 import { createMcpActionHandlers } from "./settings-mcp-actions";
-import { hydrateSkillsWithUsage, readUsageStats, usageSettings, usageStatsPath } from "./settings-usage";
+import { hydrateSkillsWithUsage, readUsageStatsSafe, usageSettings } from "./settings-usage";
 import { hydrateMcp } from "./settings-usage-cleanup";
 import { skillSettings } from "./skills";
 import { taskAssistance } from "./task-assistance";
@@ -165,7 +165,7 @@ function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	return {
 		"settings.listIntegrations": async () => [
 			...(await detectAcpIntegrations(ctx)),
-			...hydrateMcp(api.list().map(formatMcpEntry), readUsageStats(usageStatsPath(ctx.agentDir))),
+			...hydrateMcp(api.list().map(formatMcpEntry), readUsageStatsSafe(ctx.agentDir)),
 		],
 		"settings.addMcpServer": async (rawInput) => {
 			if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
