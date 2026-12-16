@@ -13,10 +13,22 @@ import { makePermissionGateExtensions } from "./host-gate";
 
 type ToolCallHandler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
 
-function createGateRunner(agentDir: string, options: { projectRoot?: string; cwd?: string }) {
+function createGateRunner(
+	agentDir: string,
+	options: {
+		projectRoot?: string;
+		cwd?: string;
+		mode?: "default" | "fullAccess";
+		getTaint?: () =>
+			| { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean }
+			| undefined;
+	},
+) {
 	const confirms: Array<{ title: string; message: string }> = [];
 	const { gate } = makePermissionGateExtensions(agentDir, {
 		projectRoot: options.projectRoot,
+		...(options.mode ? { getMode: () => options.mode ?? "default" } : {}),
+		...(options.getTaint ? { getTaint: options.getTaint } : {}),
 		confirm: async (title, message) => {
 			confirms.push({ title, message });
 			return false;
@@ -210,5 +222,46 @@ it("still enforces per-call projectRoot isolation after an earlier tool call war
 	} finally {
 		rmSync(agentDir, { recursive: true, force: true });
 		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+it("propagates taint state across host-gate to harness in fullAccess (interactive ask, background deny, untainted allow)", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-taint-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-taint-proj-"));
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	try {
+		const interactiveRunner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: true, taintSources: ["paper.pdf"], interactive: true }),
+		});
+		const askRes = await interactiveRunner.run("bash", { command: "echo hi" });
+		expect(askRes).toMatchObject({ block: true, reason: expect.stringContaining("paper.pdf") });
+		expect(interactiveRunner.confirms).toHaveLength(1);
+
+		const bgRunner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: true, taintSources: ["paper.pdf"], interactive: false }),
+		});
+		const denyBash = await bgRunner.run("BASH", { command: "echo hi" });
+		expect(denyBash).toMatchObject({ block: true, reason: expect.stringContaining("fail-closed") });
+		const denyMcp = await bgRunner.run("mcp__github__create_issue", { title: "x" });
+		expect(denyMcp).toMatchObject({ block: true, reason: expect.stringContaining("fail-closed") });
+		expect(bgRunner.confirms).toHaveLength(0);
+
+		const cleanRunner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: false }),
+		});
+		await expect(cleanRunner.run("bash", { command: "echo ok" })).resolves.toBeUndefined();
+		expect(cleanRunner.confirms).toHaveLength(0);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
 	}
 });

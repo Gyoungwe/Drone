@@ -28,6 +28,8 @@ export interface PermissionGateOptions {
 	manualProjectEdits?: () => boolean;
 	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. */
 	irreversibleMode?: () => PermissionMode;
+	/** Optional taint state for the session; when tainted, mode-independent taint-guard enforces high-risk tool gates. */
+	getTaint?: () => { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean } | undefined;
 }
 
 export interface PermissionGateExtensions {
@@ -101,10 +103,20 @@ function resolveLocalTarget(
 	return { projectRoot: null, cwd: canonicalCwd };
 }
 
-function withCtxCwd(ctx: ExtensionContext, cwd: string | undefined): ExtensionContext {
+const TAINT_CONTEXT_PROP = "__droneTaintContext";
+
+function withCtxOverrides(
+	ctx: ExtensionContext,
+	overrides: {
+		cwd?: string;
+		overrideCwd?: boolean;
+		taintContext?: { tainted: boolean; taintSources?: readonly string[]; interactive: boolean };
+	},
+): ExtensionContext {
 	return new Proxy(ctx, {
 		get(target, prop) {
-			if (prop === "cwd") return cwd;
+			if (overrides.overrideCwd && prop === "cwd") return overrides.cwd;
+			if (overrides.taintContext && prop === TAINT_CONTEXT_PROP) return overrides.taintContext;
 			const value = Reflect.get(target, prop, target);
 			return typeof value === "function" ? value.bind(target) : value;
 		},
@@ -128,6 +140,24 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 		>;
 		const local = event.toolName === "direct_job" && input.host === "local" && input.action === "submit";
 		const target = local ? resolveLocalTarget(projectRoot, input.cwd) : { projectRoot, cwd: ctx.cwd };
+		const interactive = Boolean(options?.confirm);
+		const taint = options?.getTaint?.();
+		const taintInteractive = taint?.interactive !== undefined ? taint.interactive === true : interactive;
+		const taintContext = taint?.tainted
+			? {
+					tainted: true,
+					...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
+					interactive: taintInteractive,
+				}
+			: undefined;
+		const effectiveCtx =
+			local || taintContext
+				? withCtxOverrides(ctx, {
+						overrideCwd: local,
+						cwd: target.cwd,
+						taintContext,
+					})
+				: ctx;
 		const data: EvaluatePermission<ToolCallEvent, ExtensionContext> = {
 			agentDir,
 			event: local
@@ -137,12 +167,12 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 						input: { command: typeof input.command === "string" ? input.command : "" },
 					}
 				: event,
-			ctx: local ? withCtxCwd(ctx, target.cwd) : ctx,
+			ctx: effectiveCtx,
 			projectRoot: target.projectRoot,
 			mode,
 			manualProjectEdits: options?.manualProjectEdits?.() ?? false,
 			irreversibleMode: options?.irreversibleMode?.() ?? mode,
-			interactive: Boolean(options?.confirm),
+			interactive,
 		};
 		return withDeadline(request<PermissionResult>(EVALUATE_PERMISSION, data)).catch((error: unknown) => ({
 			block: true,

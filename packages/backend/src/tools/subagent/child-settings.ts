@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { SettingsManager } from "../../session-engine/sdk";
 
 /**
@@ -54,23 +54,46 @@ export interface ChildProjectTrust {
 	readonly trusted: boolean;
 }
 
-/** Resolve the child path once and keep its trust decision attached to that real path. */
+function canonicalizePath(targetPath: string): string {
+	const resolved = resolve(targetPath);
+	return typeof realpathSync.native === "function" ? realpathSync.native(resolved) : realpathSync(resolved);
+}
+
+function isPathWithinRoot(parentRoot: string, childPath: string): boolean {
+	const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
+	const normalizedParent = caseInsensitive ? parentRoot.toLowerCase() : parentRoot;
+	const normalizedChild = caseInsensitive ? childPath.toLowerCase() : childPath;
+	const rel = relative(normalizedParent, normalizedChild);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** Resolve the child path once, enforce parent-root containment, and keep trust attached to the real path. */
 export function resolveChildProjectTrust(input: {
 	parentCwd: string;
 	childCwd: string;
 	isProjectTrusted: (cwd: string) => boolean;
 }): ChildProjectTrust {
-	const fallbackCwd = resolve(input.childCwd);
 	if (!isAbsolute(input.parentCwd) || !isAbsolute(input.childCwd)) {
-		return { cwd: fallbackCwd, trusted: false };
+		throw new Error("child-cwd-invalid: parentCwd and childCwd must be absolute paths");
 	}
 	let parentCwd: string;
 	let childCwd: string;
 	try {
-		parentCwd = realpathSync(resolve(input.parentCwd));
-		childCwd = realpathSync(resolve(input.childCwd));
-	} catch {
-		return { cwd: fallbackCwd, trusted: false };
+		parentCwd = canonicalizePath(input.parentCwd);
+		childCwd = canonicalizePath(input.childCwd);
+		if (!statSync(parentCwd).isDirectory() || !statSync(childCwd).isDirectory()) {
+			throw new Error("child-cwd-invalid: parentCwd and childCwd must be existing directories");
+		}
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith("child-cwd-")) throw error;
+		throw new Error(
+			`child-cwd-invalid: unable to canonicalize path (${error instanceof Error ? error.message : String(error)})`,
+		);
+	}
+	if (!isPathWithinRoot(parentCwd, childCwd)) {
+		throw new Error(
+			`child-cwd-outside-parent: child cwd (${childCwd}) escapes parent project root (${parentCwd})`,
+		);
 	}
 	try {
 		const parentTrusted = input.isProjectTrusted(parentCwd);

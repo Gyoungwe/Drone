@@ -20,24 +20,43 @@ const isV1 = (raw: unknown): raw is BusPayload & { reply?: (value: unknown) => v
 const strList = (value: unknown) =>
 	Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 
-function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
-	const runContext = (raw.runContext ?? {}) as {
-		depth?: unknown;
-		parentHasUser?: unknown;
-		background?: unknown;
-		task?: unknown;
-		taskSummary?: unknown;
-		runId?: unknown;
-		bot?: {
-			name?: unknown;
-			sourcePath?: unknown;
-			mcpServers?: unknown;
-			memoryAccess?: PiBotsDefinition["memoryAccess"];
-		};
+interface SpawnRunContext {
+	depth?: unknown;
+	parentHasUser?: unknown;
+	background?: unknown;
+	task?: unknown;
+	taskSummary?: unknown;
+	runId?: unknown;
+	resumeSessionFile?: unknown;
+	tainted?: unknown;
+	taintSources?: unknown;
+	bot?: {
+		name?: unknown;
+		sourcePath?: unknown;
+		mcpServers?: unknown;
+		memoryAccess?: PiBotsDefinition["memoryAccess"];
 	};
+}
+
+const nonEmptyStr = (value: unknown) =>
+	typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+const mergeSources = (...lists: (readonly string[] | undefined)[]): string[] => {
+	const seen = new Set<string>();
+	for (const list of lists) {
+		if (!list) continue;
+		for (const item of list) {
+			const trimmed = item.trim();
+			if (trimmed) seen.add(trimmed);
+		}
+	}
+	return [...seen];
+};
+
+function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
+	const runContext = (raw.runContext ?? {}) as SpawnRunContext;
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
 	const botId = BOT_ID_PATTERN.test(rawBotId) ? rawBotId : "bot";
-	const runId = typeof runContext.runId === "string" ? runContext.runId : "";
 	const rawDepth = runContext.depth;
 	const depth =
 		typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 1 ? rawDepth : 2;
@@ -52,10 +71,13 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			raw.prompt ??
 			promptSegments.at(-1),
 	);
+	const resumeSessionFile = nonEmptyStr(raw.resumeSessionFile) ?? nonEmptyStr(runContext.resumeSessionFile);
+	const taintSources = mergeSources(strList(raw.taintSources), strList(runContext.taintSources));
+	const tainted = raw.tainted === true || runContext.tainted === true || taintSources.length > 0;
 	return {
 		botId,
 		botName: botId,
-		runId,
+		runId: typeof runContext.runId === "string" ? runContext.runId : "",
 		cwd: typeof raw.cwd === "string" ? raw.cwd : deps.cwd,
 		tools: strList(raw.tools),
 		extensions: strList(raw.extensions),
@@ -70,6 +92,9 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		depth,
 		parentHasUser: runContext.parentHasUser === true && !isBackground && Boolean(deps.gate),
 		permission: (raw.permission === "full" ? "full" : "ask") as "ask" | "full",
+		...(resumeSessionFile ? { resumeSessionFile } : {}),
+		...(tainted ? { tainted: true } : {}),
+		...(taintSources.length ? { taintSources } : {}),
 	};
 }
 
@@ -78,35 +103,36 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
 		const parsed = parseSessionSpawnReq(raw, deps);
 		const { req: boundReq, parentSessionId } = bindSpawnParent(parsed, deps, getChildEventCaller(raw));
-		const projectTrust = childProjectTrust(deps, boundReq.cwd);
-		const req = { ...boundReq, cwd: projectTrust.cwd };
 		raw.reply(
-			spawnBotChildSession(
-				{
-					eventBus: bus,
-					bots: deps.bots,
-					extensionHarness: deps.extensionHarness,
-					getModelRuntime: deps.getModelRuntime,
-					getSubagentModel: deps.getSubagentModel,
-					gate: deps.gate,
-					askGate: deps.askGate,
-					traces: deps.traces,
-					parentMode: deps.parentMode,
-					parentModel: deps.parentModel,
-					projectTrust,
-					agentDir: deps.bots.agentDir(),
-					registerLiveSubagentSession: deps.registerLiveSubagentSession,
-					sendLiveSubagentMessage: deps.sendLiveSubagentMessage,
-					startLiveSubagentSession: deps.startLiveSubagentSession,
-					stopLiveSubagentSession: deps.stopLiveSubagentSession,
-				},
-				req,
-			)
-				.then((session) =>
-					attachChildContext(session, req, parentSessionId, deps.childContexts, deps.parentMode),
-				)
+			Promise.resolve()
+				.then(async () => {
+					const projectTrust = childProjectTrust(deps, boundReq.cwd);
+					const req = { ...boundReq, cwd: projectTrust.cwd };
+					const session = await spawnBotChildSession(
+						{
+							eventBus: bus,
+							bots: deps.bots,
+							extensionHarness: deps.extensionHarness,
+							getModelRuntime: deps.getModelRuntime,
+							getSubagentModel: deps.getSubagentModel,
+							gate: deps.gate,
+							askGate: deps.askGate,
+							traces: deps.traces,
+							parentMode: deps.parentMode,
+							parentModel: deps.parentModel,
+							projectTrust,
+							agentDir: deps.bots.agentDir(),
+							registerLiveSubagentSession: deps.registerLiveSubagentSession,
+							sendLiveSubagentMessage: deps.sendLiveSubagentMessage,
+							startLiveSubagentSession: deps.startLiveSubagentSession,
+							stopLiveSubagentSession: deps.stopLiveSubagentSession,
+						},
+						req,
+					);
+					return attachChildContext(session, req, parentSessionId, deps.childContexts, deps.parentMode);
+				})
 				.catch((error: unknown) => {
-					log.error("pi-bots session spawn failed", { botId: req.botId, error: String(error) });
+					log.error("pi-bots session spawn failed", { botId: boundReq.botId, error: String(error) });
 					throw error;
 				}),
 		);
@@ -136,6 +162,9 @@ function bindSpawnParent(
 			? Math.max(2, parsed.depth || 0)
 			: Math.max(1, parsed.depth);
 	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
+	const mergedTaintSources = mergeSources(parentContext?.taintSources, parsed.taintSources);
+	const effectiveTainted =
+		parsed.tainted === true || parentContext?.tainted === true || mergedTaintSources.length > 0;
 	return {
 		parentSessionId,
 		req: {
@@ -144,6 +173,8 @@ function bindSpawnParent(
 			depth: effectiveDepth,
 			parentHasUser: effectiveParentHasUser,
 			permission: parentIsTrusted ? parsed.permission : "ask",
+			...(effectiveTainted ? { tainted: true } : {}),
+			...(mergedTaintSources.length ? { taintSources: mergedTaintSources } : {}),
 		},
 	};
 }
@@ -164,18 +195,19 @@ function attachChildContext(
 	parentMode: PiBotsHostDeps["parentMode"],
 ) {
 	const getEffectiveMode = createChildPermissionModeResolver(req, parentMode);
-	const register = () => {
-		if (parentSessionId && childContexts)
-			return childContexts.register(session.sessionId, {
-				parentSessionId,
-				depth: req.depth,
-				botName: req.botName ?? req.botId,
-				effectiveMode: session.effectiveMode,
-				getEffectiveMode,
-				...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
-			});
-		return undefined;
-	};
+	const register = () =>
+		parentSessionId && childContexts
+			? childContexts.register(session.sessionId, {
+					parentSessionId,
+					depth: req.depth,
+					botName: req.botName ?? req.botId,
+					effectiveMode: session.effectiveMode,
+					getEffectiveMode,
+					...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
+					...(req.tainted ? { tainted: true } : {}),
+					...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
+				})
+			: undefined;
 	let unregister = register();
 	const clear = (expected: (() => void) | undefined) => {
 		if (unregister !== expected) return;
@@ -185,6 +217,13 @@ function attachChildContext(
 	const ensureRegistered = () => {
 		unregister ??= register();
 		return unregister;
+	};
+	const withClear = async (fn: () => Promise<void>) => {
+		try {
+			await fn();
+		} finally {
+			clear(unregister);
+		}
 	};
 	return {
 		session: {
@@ -197,20 +236,16 @@ function attachChildContext(
 					clear(registration);
 				}
 			},
-			abort: async () => {
-				try {
-					await session.abort();
-				} finally {
-					clear(unregister);
-				}
+			steer: async (text: string) => {
+				ensureRegistered();
+				await session.steer(text);
 			},
-			dispose: async () => {
-				try {
-					await session.dispose();
-				} finally {
-					clear(unregister);
-				}
+			followUp: async (text: string) => {
+				ensureRegistered();
+				await session.followUp(text);
 			},
+			abort: () => withClear(() => session.abort()),
+			dispose: () => withClear(async () => session.dispose()),
 		},
 	};
 }

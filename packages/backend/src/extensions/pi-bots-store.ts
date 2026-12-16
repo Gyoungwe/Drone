@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { BundledExtensionPackage } from "./bundled";
 
 /**
- * Typed mirror of `@gyoungwe/pi-bots/store` (Pi-free read-only subpath).
+ * Typed mirror of `@gyoungwe/pi-bots/store` (Pi-free subpath).
  * The package itself owns the schema; Drone loads `dist/store.mjs` dynamically
  * from the staged/bundled package root, never importing from `node_modules`.
  */
@@ -169,7 +169,10 @@ export interface PiBotsRunRecord {
 	parentRunId?: string;
 	sessionId: string;
 	parentSessionId?: string;
-	state: PiBotsRunState;
+	state: PiBotsRunState | "stalled" | "parked";
+	activitySeq?: number;
+	tainted?: boolean;
+	taintSources?: string[];
 	revision: number;
 	dispatchId?: string;
 	sessionFile?: string;
@@ -310,6 +313,12 @@ interface PiBotsWaitFilter {
 }
 
 export interface PiBotsStoreLibrary {
+	closeOrDeleteItem?(
+		itemId: string,
+		agentDir?: string,
+	): { found: boolean; item: import("@drone/shared").ItemRecord | null };
+	cancelArmedWaitsForItem?(itemId: string, agentDir?: string): string[];
+	fireWaitNow?(waitId: string, reason?: string, agentDir?: string): import("@drone/shared").WaitRecord | null;
 	readonly BOT_PROPOSAL_CUSTOM_TYPE: string;
 	readBotRoster(options?: PiBotsRosterOptions): PiBotsDefinition[];
 	findBotInRoster(roster: readonly PiBotsDefinition[], nameOrId: string): PiBotsDefinition | undefined;
