@@ -1,4 +1,26 @@
-export const MOBILE_WEB_CHAT_JS = `
+export const MOBILE_WEB_CHAT_JS = String.raw`
+const CHAT_PATH_EXT_RE = /\.(?:md|markdown|txt|log|csv|tsv|pdf|png|jpe?g|gif|webp|avif|ts|tsx|js|jsx|py|r|json|ya?ml|toml|css|go|rs|java|sh|cpp|c|sql|xml)$/i;
+const CHAT_PATH_TOKEN_RE = /(?:^|[\s([{"'\`（【：:])(\/[A-Za-z0-9._\-\/]+|[A-Za-z0-9_\-]+(?:\/[A-Za-z0-9._\-]+)*\.[A-Za-z0-9]{1,8})(?=$|[\s)\]}"'\`）】。，、,;!?])/g;
+
+function extractHostFilePaths(text) {
+  const src = String(text || "");
+  if (!src) return [];
+  const found = [];
+  const seen = new Set();
+  let m;
+  CHAT_PATH_TOKEN_RE.lastIndex = 0;
+  while ((m = CHAT_PATH_TOKEN_RE.exec(src)) !== null) {
+    const candidate = m[1];
+    if (!candidate || candidate.startsWith("//") || /^https?:/i.test(candidate)) continue;
+    if (!CHAT_PATH_EXT_RE.test(candidate)) continue;
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    found.push(candidate);
+    if (found.length >= 8) break;
+  }
+  return found;
+}
+
 function renderChat() {
   const feed = clearEl(els.chatFeed);
   const detail = state.activeSession;
@@ -8,6 +30,7 @@ function renderChat() {
     return;
   }
   els.btnAbort.hidden = !(detail.meta && detail.meta.running && state.accessMode === "collaborate");
+  const sessionCwd = detail.meta && detail.meta.cwd;
   for (const msg of detail.messages || []) {
     const wrap = el("div", { className: "msg " + (msg.role || "assistant") });
     if (msg.processSteps && msg.processSteps.length) {
@@ -18,7 +41,22 @@ function renderChat() {
       }
       wrap.append(det);
     }
-    wrap.append(el("div", { className: "msg-body", text: msg.content || "" }));
+    const content = msg.content || "";
+    wrap.append(el("div", { className: "msg-body", text: content }));
+    const filePaths = extractHostFilePaths(content);
+    if (filePaths.length) {
+      const chips = el("div", { className: "file-chips" });
+      for (const fp of filePaths) {
+        const chip = el("button", { className: "file-chip", type: "button" });
+        chip.append(
+          el("span", { text: fileTypeBadge(fp, false) }),
+          el("span", { className: "file-chip-name", text: basename(fp) }),
+        );
+        chip.addEventListener("click", () => void openFilePreview(fp, sessionCwd));
+        chips.append(chip);
+      }
+      wrap.append(chips);
+    }
     feed.append(wrap);
   }
   if (state.toolStages.length) {
@@ -126,30 +164,37 @@ function renderAskCard(ask, canEdit) {
   return card;
 }
 
+function renderPermissionCard(req, canEdit) {
+  const card = el("div", { className: "alert-card" });
+  const head = el("div", { className: "card-head" });
+  head.append(
+    el("div", { className: "card-title", text: "等你定 · " + (req.action || "权限审批") }),
+    el("span", { className: "pill accent", text: "待审批" }),
+  );
+  card.append(head, el("div", { className: "card-sub mono", text: req.subject || "" }));
+  const row = el("div", { className: "btn-row" });
+  for (const [dec, label, cls] of [["once", "允许一次", "btn-primary"], ["session", "本会话允许", ""], ["deny", "拒绝", "btn-danger"]]) {
+    const b = el("button", { className: "btn btn-sm " + cls, text: label });
+    b.disabled = !canEdit;
+    b.addEventListener("click", async () => {
+      try {
+        await rpc("ops.approveAction", [req.requestId, dec]);
+        state.pendingPermissions.delete(req.requestId);
+        renderChatAlerts();
+        renderKnowledgeView();
+      } catch (err) { showToast(err.message || "审批失败"); }
+    });
+    row.append(b);
+  }
+  card.append(row);
+  return card;
+}
+
 function renderChatAlerts() {
   const box = clearEl(els.chatAlerts);
   const canEdit = state.accessMode === "collaborate";
   for (const req of state.pendingPermissions.values()) {
-    const card = el("div", { className: "alert-card" });
-    card.append(
-      el("div", { className: "card-title", text: "权限审批 · " + (req.action || "") }),
-      el("div", { className: "card-sub mono", text: req.subject || "" }),
-    );
-    const row = el("div", { className: "btn-row" });
-    for (const [dec, label, cls] of [["once", "仅本次允许", "btn-primary"], ["session", "本会话允许", ""], ["deny", "拒绝", "btn-danger"]]) {
-      const b = el("button", { className: "btn " + cls, text: label });
-      b.disabled = !canEdit;
-      b.addEventListener("click", async () => {
-        try {
-          await rpc("ops.approveAction", [req.requestId, dec]);
-          state.pendingPermissions.delete(req.requestId);
-          renderChatAlerts();
-        } catch (err) { showToast(err.message || "审批失败"); }
-      });
-      row.append(b);
-    }
-    card.append(row);
-    box.append(card);
+    box.append(renderPermissionCard(req, canEdit));
   }
   for (const ask of state.pendingAsks.values()) {
     box.append(renderAskCard(ask, canEdit));
@@ -162,7 +207,7 @@ function renderSessionDrawer() {
   for (const s of state.sessions) {
     const row = el("button", { className: "list-row" + (s.id === state.activeSessionId ? " active" : "") });
     row.append(
-      el("span", { text: s.title || "未命名对话" }),
+      el("span", { className: "list-row-label", text: s.title || "未命名对话" }),
       el("span", { className: "card-sub", text: s.running ? "运行中" : (s.messageCount || 0) + " 条" }),
     );
     row.addEventListener("click", async () => {

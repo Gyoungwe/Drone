@@ -33,7 +33,7 @@ export const READONLY_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"ops.listJobs",
 	"ops.listSchedules",
 	"workspace.listFiles",
-	"workspace.readFile",
+	"mobile.signAsset",
 	"knowledge.tree",
 	"knowledge.read",
 	"knowledge.search",
@@ -134,7 +134,7 @@ export function parseMobileToken(headers: IncomingHttpHeaders): string | null {
 }
 
 export function buildSessionCookie(token: string): string {
-	return `${MOBILE_SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}`;
+	return `${MOBILE_SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}`;
 }
 
 export function validatePostHeaders(

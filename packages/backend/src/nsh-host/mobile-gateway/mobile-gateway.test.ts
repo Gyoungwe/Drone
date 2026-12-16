@@ -84,7 +84,8 @@ async function pairDevice(baseUrl: string, code: string, deviceName = "iPhone 16
 describe("mobile gateway policy", () => {
 	it("enforces readonly, collaborate, and hard-denied RPC boundaries", () => {
 		expect(isAllowedMobileRpc("readonly", "sessions.list")).toBe(true);
-		expect(isAllowedMobileRpc("readonly", "workspace.readFile")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "workspace.readFile")).toBe(false);
+		expect(isAllowedMobileRpc("readonly", "mobile.signAsset")).toBe(true);
 		expect(isAllowedMobileRpc("readonly", "knowledge.read")).toBe(true);
 		expect(isAllowedMobileRpc("readonly", "literature.list")).toBe(true);
 		expect(isAllowedMobileRpc("readonly", "sessions.send")).toBe(false);
@@ -167,7 +168,7 @@ describe("MobileGatewayServer auth, RPC & SSE", () => {
 		const { pairRes, setCookie, token, cookieHeader, body } = await pairDevice(baseUrl, "482913");
 		expect(pairRes.status).toBe(200);
 		expect(setCookie).toContain("HttpOnly");
-		expect(setCookie).toContain("SameSite=Lax");
+		expect(setCookie).toContain("SameSite=Strict");
 		expect(token.length).toBeGreaterThanOrEqual(64);
 		expect(body.device?.tokenHash).toBeUndefined();
 
@@ -261,7 +262,9 @@ describe("mobile web Safari scroll, hidden filter & gateway IP selection", () =>
 		expect(html).toContain("modelRef: state.selectedModel");
 		expect(html).toContain('"accept_project"');
 		expect(html).toContain('"accept_global"');
-		expect(html).toContain('baseCwd + "/" + rawPath');
+		for (const label of ["对话", "项目与文件", "待审与知识", "文献精简版"]) {
+			expect(html).toContain(`>${label}<`);
+		}
 		expect(() => new Function(buildMobileWebScript())).not.toThrow();
 	});
 
