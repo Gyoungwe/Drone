@@ -172,9 +172,7 @@ export function isProtectedHarnessPath(rawPath: string, agentDir: string, base: 
 }
 
 function collapseSlashes(text: string): string {
-	return normalizePosixLower(text)
-		.replaceAll(/\/+/gu, "/")
-		.replaceAll(/\/\.\//gu, "/");
+	return normalizePosixLower(text).replaceAll(/\/+/gu, "/").replaceAll("/./", "/");
 }
 
 function normalizeBashViews(command: string): [string, string, string] {
