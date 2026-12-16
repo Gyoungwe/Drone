@@ -263,7 +263,7 @@ function sendSessionHandler(
 		}
 		if (config.thinkingLevel) await sessions.setThinkingLevel(sessionId, config.thinkingLevel);
 		const ids = newPromptIds();
-		const swarm = await resolveSwarmSlash(ctx, sessions, sessionId, old.cwd, text, ids.assistantMessageId);
+		const swarm = await resolveSwarmSlash(ctx, sessions, old, text, ids.assistantMessageId);
 		if (swarm.handled) return { messageId: swarm.messageId };
 		ctx.telemetry?.recordSessionMeta(sessionId, old.name);
 		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
