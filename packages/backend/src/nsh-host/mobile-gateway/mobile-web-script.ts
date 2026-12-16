@@ -268,8 +268,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
 `;
 
 export function buildMobileWebScript(): string {
-	return MOBILE_WEB_CORE_JS.replace("__PREVIEW_PLACEHOLDER__", MOBILE_WEB_PREVIEW_JS)
-		.replace("__CHAT_PLACEHOLDER__", MOBILE_WEB_CHAT_JS)
-		.replace("__VIEWS_PLACEHOLDER__", MOBILE_WEB_VIEWS_JS)
-		.replace("__FILES_PLACEHOLDER__", MOBILE_WEB_FILES_JS);
+	return MOBILE_WEB_CORE_JS.replace("__PREVIEW_PLACEHOLDER__", () => MOBILE_WEB_PREVIEW_JS)
+		.replace("__CHAT_PLACEHOLDER__", () => MOBILE_WEB_CHAT_JS)
+		.replace("__VIEWS_PLACEHOLDER__", () => MOBILE_WEB_VIEWS_JS)
+		.replace("__FILES_PLACEHOLDER__", () => MOBILE_WEB_FILES_JS);
 }

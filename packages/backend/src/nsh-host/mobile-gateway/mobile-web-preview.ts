@@ -113,11 +113,19 @@ function renderSafeMarkdown(rawText) {
   return wrap;
 }
 
-function parseDelimitedRows(text, delimiter) {
+const ASSET_URL_PREFIX = "/api/mobile-asset/";
+  let previewSeq = 0;
+
+function isSafeAssetUrl(url) {
+  return typeof url === "string" && url.startsWith(ASSET_URL_PREFIX);
+}
+
+function parseDelimitedRows(text, delimiter, maxRows) {
   const rows = [];
   let row = [];
   let cell = "";
   let inQuotes = false;
+  const limit = maxRows || 202;
   const src = String(text || "").replace(/\r\n?/g, "\n");
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
@@ -132,7 +140,10 @@ function parseDelimitedRows(text, delimiter) {
       cell = "";
     } else if (ch === "\n") {
       row.push(cell);
-      if (row.some((c) => c.length > 0)) rows.push(row);
+      if (row.some((c) => c.length > 0)) {
+        rows.push(row);
+        if (rows.length >= limit) return rows;
+      }
       row = [];
       cell = "";
     } else {
@@ -209,6 +220,7 @@ function buildCodePreview(text) {
 }
 
 async function openFilePreview(filePath, projectCwd) {
+  const reqId = (previewSeq += 1);
   const cwd = projectCwd || state.activeProjectCwd || (state.activeSession && state.activeSession.meta && state.activeSession.meta.cwd) || (state.projects[0] && state.projects[0].cwd);
   els.fileSheetTitle.textContent = basename(filePath);
   els.fileSheetMeta.textContent = "加载中…";
@@ -218,6 +230,10 @@ async function openFilePreview(filePath, projectCwd) {
   els.fileSheet.classList.add("open");
   try {
     const asset = await rpc("mobile.signAsset", [{ path: filePath, projectCwd: cwd }]);
+    if (reqId !== previewSeq) return;
+    if (!asset || !isSafeAssetUrl(asset.url) || !isSafeAssetUrl(asset.downloadUrl)) {
+      throw new Error("无效的签名资源地址");
+    }
     els.fileSheetTitle.textContent = asset.fileName || basename(filePath);
     els.fileSheetMeta.textContent = formatBytes(asset.sizeBytes) + " · " + (PREVIEW_KIND_LABELS[asset.previewKind] || "文件");
     els.fileSheetDownload.setAttribute("href", asset.downloadUrl);
@@ -257,8 +273,10 @@ async function openFilePreview(filePath, projectCwd) {
       body.append(bar, frame);
     } else if (asset.previewKind === "markdown" || asset.previewKind === "code" || asset.previewKind === "text" || asset.previewKind === "table") {
       const res = await fetch(asset.url);
+      if (reqId !== previewSeq) return;
       if (!res.ok) throw new Error("文件加载失败 (" + res.status + ")");
       const text = await res.text();
+      if (reqId !== previewSeq) return;
       if (asset.previewKind === "markdown") {
         const bar = el("div", { className: "preview-toolbar" });
         bar.append(el("span", { className: "card-sub", text: "Markdown 只读预览" }));
@@ -268,7 +286,7 @@ async function openFilePreview(filePath, projectCwd) {
         body.append(bar, renderSafeMarkdown(text));
       } else if (asset.previewKind === "table") {
         const delim = /\.tsv$/i.test(asset.fileName || "") ? "\t" : ",";
-        const rows = parseDelimitedRows(text, delim);
+        const rows = parseDelimitedRows(text, delim, 202);
         if (!rows.length) body.append(el("div", { className: "empty-card", text: "表格为空" }));
         else body.append(buildTableElement(rows, true));
       } else {
@@ -281,6 +299,7 @@ async function openFilePreview(filePath, projectCwd) {
     }
     body.scrollTop = 0;
   } catch (err) {
+    if (reqId !== previewSeq) return;
     clearEl(body);
     els.fileSheetMeta.textContent = "无法预览";
     body.append(el("div", { className: "empty-card", text: (err && err.message) || "文件不可访问或已越界" }));

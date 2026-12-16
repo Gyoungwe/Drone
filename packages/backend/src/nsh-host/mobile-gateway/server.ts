@@ -315,14 +315,25 @@ export class MobileGatewayServer {
 		const state = await this.options.store.read();
 		const device = findAuthenticatedDevice(state.devices, parseMobileToken(req.headers));
 		if (!state.enabled || !device?.tokenHash) {
-			res.writeHead(401).end();
+			res
+				.writeHead(401, {
+					"Cache-Control": "private, no-store",
+					"X-Content-Type-Options": "nosniff",
+				})
+				.end();
 			return;
 		}
+		this.touchDeviceLastSeen(device.id);
 		try {
 			await this.assets.serve(req, res, url, device.tokenHash);
 		} catch {
 			if (!res.headersSent) {
-				res.writeHead(404).end();
+				res
+					.writeHead(404, {
+						"Cache-Control": "private, no-store",
+						"X-Content-Type-Options": "nosniff",
+					})
+					.end();
 			} else {
 				res.destroy();
 			}

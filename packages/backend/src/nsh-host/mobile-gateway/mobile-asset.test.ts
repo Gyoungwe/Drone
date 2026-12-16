@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,29 +71,92 @@ async function signViaRpc(baseUrl: string, cookie: string, root: string, path: s
 }
 
 describe("MobileAssets signing, boundary & security", () => {
-	it("rejects dotfiles, secrets, traversal, and symlink escapes", async () => {
+	it("rejects dotfiles, secrets, and dot-directory projectCwd bypasses", async () => {
 		const root = mkdtempSync(join(tmpdir(), "mobile-asset-sec-"));
 		try {
-			const files = [".env", ".env.local", "id_rsa", "credentials.json", "test.pem", "foo.key", "escape"];
+			const files = [
+				".env",
+				".env.local",
+				"id_rsa",
+				"credentials.json",
+				"aws_credentials.json",
+				"authorized_keys",
+				"test.pem",
+				"foo.key",
+				"config",
+			];
 			const assets = new MobileAssets(async () => files.map((name) => ({ name, kind: "file" })));
-			const sign = (path: string) => assets.sign({ projectCwd: root, path }, "phone-hash");
+			const sign = (path: string, projectCwd: string | undefined = root) =>
+				assets.sign(projectCwd === undefined ? { path } : { projectCwd, path }, "phone-hash");
 
-			for (const name of [".env", ".env.local", "id_rsa", "credentials.json", "test.pem", "foo.key"]) {
+			for (const name of [
+				".env",
+				".env.local",
+				"id_rsa",
+				"credentials.json",
+				"aws_credentials.json",
+				"authorized_keys",
+				"test.pem",
+				"foo.key",
+			]) {
 				writeFileSync(join(root, name), "secret");
 				await expect(sign(name)).rejects.toThrow();
 			}
+			for (const variant of [".ENV", "ID_RSA", "cert.PEM", "foo.key."]) {
+				await expect(sign(variant)).rejects.toThrow();
+			}
 			mkdirSync(join(root, ".ssh"), { recursive: true });
 			writeFileSync(join(root, ".ssh", "id_ed25519"), "secret");
+			writeFileSync(join(root, ".ssh", "config"), "Host prod");
 			await expect(sign(".ssh/id_ed25519")).rejects.toThrow();
+			await expect(sign("config", join(root, ".ssh"))).rejects.toThrow();
 
-			symlinkSync(tmpdir(), join(root, "escape"));
-			await expect(sign("escape")).rejects.toThrow();
-			await expect(sign("../outside")).rejects.toThrow();
+			mkdirSync(join(root, ".git"), { recursive: true });
+			writeFileSync(join(root, ".git", "config"), "[remote]");
+			await expect(sign(".git/config")).rejects.toThrow();
+			await expect(sign("config", join(root, ".git"))).rejects.toThrow();
+			await expect(sign(join(root, ".git", "config"), undefined)).rejects.toThrow();
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
+});
 
+describe("MobileAssets traversal, symlinks & alias prefix", () => {
+	it("rejects traversal, symlinks, control chars, and allows canonical alias prefix", async () => {
+		const root = mkdtempSync(join(tmpdir(), "mobile-asset-path-"));
+		try {
+			const files = ["escape", "dangling.md", "link-env.txt", "report.md"];
+			const assets = new MobileAssets(async () => files.map((name) => ({ name, kind: "file" })));
+			const sign = (path: string) => assets.sign({ projectCwd: root, path }, "phone-hash");
+
+			writeFileSync(join(root, ".env"), "secret");
+			writeFileSync(join(root, "report.md"), "# ok");
+			symlinkSync(tmpdir(), join(root, "escape"));
+			symlinkSync(join(root, "missing-target"), join(root, "dangling.md"));
+			symlinkSync(join(root, ".env"), join(root, "link-env.txt"));
+			for (const bad of [
+				"escape",
+				"dangling.md",
+				"link-env.txt",
+				"../outside",
+				"%2e%2e/outside",
+				"..\\outside",
+				"C:\\Windows\\win.ini",
+				"report.md\0.txt",
+				"report.md\r\nX-Inject: 1",
+			]) {
+				await expect(sign(bad)).rejects.toThrow();
+			}
+			const canonicalRoot = (realpathSync.native ?? realpathSync)(root);
+			expect((await sign(join(canonicalRoot, "report.md"))).previewKind).toBe("markdown");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("MobileAssets MIME, HMAC & byteRange", () => {
 	it("downgrades executable MIME types and enforces device, signature, and TTL", async () => {
 		const root = mkdtempSync(join(tmpdir(), "mobile-asset-mime-"));
 		try {
@@ -131,6 +194,11 @@ describe("MobileAssets signing, boundary & security", () => {
 		expect(byteRange("bytes=1-20", 10)).toEqual([1, 9]);
 		expect(byteRange("bytes=10-", 10)).toBeNull();
 		expect(byteRange("bytes=-", 10)).toBeNull();
+		expect(byteRange("bytes=-0", 10)).toBeNull();
+		expect(byteRange("bytes=5-2", 10)).toBeNull();
+		expect(byteRange("bytes=-5--1", 10)).toBeNull();
+		expect(byteRange("bytes=0-1, 2-3", 10)).toBeNull();
+		expect(byteRange(`bytes=0-${"9".repeat(40)}`, 10)).toBeNull();
 		expect(byteRange("bytes=0-0", 0)).toBeNull();
 	});
 });
@@ -173,6 +241,44 @@ describe("MobileAssets HTTP streaming", () => {
 			expect(pdfRes.headers.get("content-security-policy")).toBe(
 				"default-src 'none'; frame-ancestors 'self'",
 			);
+			expect(pdfRes.headers.get("referrer-policy")).toBe("no-referrer");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("blocks cross-device replay and isolates malicious HTML/filename headers over HTTP", async () => {
+		const root = mkdtempSync(join(tmpdir(), "mobile-gw-sec-"));
+		try {
+			const evilName = 'evil"name(1);.html';
+			writeFileSync(join(root, "report.md"), "# Safe\n");
+			writeFileSync(join(root, evilName), "<script>alert(1)</script>");
+			const { baseUrl, cookie } = await startAssetGateway(root, ["report.md", evilName]);
+			const signed = await signViaRpc(baseUrl, cookie, root, "report.md");
+
+			const headRes = await fetch(`${baseUrl}${signed.url}`, { method: "HEAD", headers: { Cookie: cookie } });
+			expect(headRes.status).toBe(200);
+			expect(await headRes.text()).toBe("");
+
+			const pair2 = await fetch(`${baseUrl}/api/pair`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ code: "123456", deviceName: "Second Phone" }),
+			});
+			const token2 = /drone_mobile_sid=([^;]+)/.exec(pair2.headers.get("set-cookie") ?? "")?.[1] ?? "";
+			const crossDev = await fetch(`${baseUrl}${signed.url}`, {
+				headers: { Cookie: `drone_mobile_sid=${token2}` },
+			});
+			expect(crossDev.status).toBe(404);
+			expect(crossDev.headers.get("cache-control")).toBe("private, no-store");
+
+			const evilSigned = await signViaRpc(baseUrl, cookie, root, evilName);
+			const evilRes = await fetch(`${baseUrl}${evilSigned.url}`, { headers: { Cookie: cookie } });
+			expect(evilRes.headers.get("content-type")).toBe("application/octet-stream");
+			expect(evilRes.headers.get("content-disposition")).toMatch(
+				/^attachment; filename="[^"]+"; filename\*=/,
+			);
+			expect(evilRes.headers.get("content-security-policy")).toContain("sandbox");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -243,8 +349,9 @@ describe("mobile web path chips & multi-format preview", () => {
 				return [];
 			},
 			{
-				"/api/mobile-asset/md": "# 样地报告\n\n<script>alert(1)</script>\n\n- 海拔 1800m",
-				"/api/mobile-asset/csv": "zone,species\nmid,24\nridge,12\n",
+				"/api/mobile-asset/md":
+					"# 样地报告\n\n<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n[bad](javascript:alert(1)) [ok](https://example.com)\n\n- 海拔 1800m",
+				"/api/mobile-asset/csv": "zone,species\n<script>alert(1)</script>,24\nridge,12\n",
 			},
 		);
 
@@ -255,17 +362,19 @@ describe("mobile web path chips & multi-format preview", () => {
 
 		chips[0]?.click();
 		await new Promise((r) => setTimeout(r, 15));
-		expect(walkEls(getEl("file-sheet-body")).some((n) => n.tag === "h1")).toBe(true);
-		expect(walkEls(getEl("file-sheet-body")).some((n) => n.tag === "script")).toBe(false);
+		const mdNodes = walkEls(getEl("file-sheet-body"));
+		expect(mdNodes.some((n) => n.tag === "h1")).toBe(true);
+		expect(mdNodes.some((n) => n.tag === "script" || n.tag === "img")).toBe(false);
+		const links = mdNodes.filter((n) => n.tag === "a");
+		expect(links.length).toBe(1);
+		expect(links[0]?.getAttribute("href")).toBe("https://example.com");
 
 		chips[1]?.click();
 		await new Promise((r) => setTimeout(r, 15));
-		expect(walkEls(getEl("file-sheet-body")).some((n) => n.tag === "th" && n.textContent === "species")).toBe(
-			true,
-		);
-		expect(walkEls(getEl("file-sheet-body")).some((n) => n.tag === "td" && n.textContent === "24")).toBe(
-			true,
-		);
+		const csvNodes = walkEls(getEl("file-sheet-body"));
+		expect(csvNodes.some((n) => n.tag === "th" && n.textContent === "species")).toBe(true);
+		expect(csvNodes.some((n) => n.tag === "td" && n.textContent === "<script>alert(1)</script>")).toBe(true);
+		expect(csvNodes.some((n) => n.tag === "script")).toBe(false);
 
 		chips[2]?.click();
 		await new Promise((r) => setTimeout(r, 15));

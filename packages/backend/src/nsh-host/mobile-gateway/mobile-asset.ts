@@ -1,14 +1,15 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants, realpathSync } from "node:fs";
+import { constants, lstatSync, realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, parse, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 const canonical = realpathSync.native ?? realpathSync;
 const ASSET_PREFIX = "/api/mobile-asset/";
 const ASSET_TTL_MS = 15 * 60 * 1000;
 const MAX_PREVIEW_BYTES = 25 * 1024 * 1024;
+const OPEN_RDONLY_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 export type MobilePreviewKind = "markdown" | "code" | "text" | "image" | "pdf" | "table" | "binary";
 
@@ -32,7 +33,8 @@ const IMAGE_MIME = new Map<string, string>([
 
 const CODE_EXT_RE =
 	/^(js|jsx|ts|tsx|mjs|cjs|py|r|json|yaml|yml|toml|css|go|rs|java|sh|bash|zsh|cpp|c|h|hpp|sql|xml|ini|conf)$/;
-const SENSITIVE_SEGMENT_RE = /^(\.|credentials|id_(rsa|ed25519|ecdsa|dsa))|\.(pem|key|p12|pfx)$|:/i;
+const SENSITIVE_SEGMENT_RE =
+	/^(\.|id_(rsa|ed25519|ecdsa|dsa)|authorized_keys$|known_hosts$|_?netrc$)|(^|[._-])credentials|\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx)$|:/i;
 
 function classifyAsset(filePath: string): { previewKind: MobilePreviewKind; mimeType: string } {
 	const ext = extname(filePath).slice(1).toLowerCase();
@@ -52,9 +54,23 @@ export function byteRange(header: string, size: number): readonly [number, numbe
 	if (!match || size <= 0) return null;
 	const [, rawStart, rawEnd] = match;
 	if (!rawStart && !rawEnd) return null;
-	const start = rawStart ? Number(rawStart) : Math.max(0, size - Number(rawEnd));
-	const end = rawStart && rawEnd ? Math.min(size - 1, Number(rawEnd)) : size - 1;
-	if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
+	const parsedStart = rawStart ? Number(rawStart) : undefined;
+	const parsedEnd = rawEnd ? Number(rawEnd) : undefined;
+	if (
+		(parsedStart !== undefined && !Number.isSafeInteger(parsedStart)) ||
+		(parsedEnd !== undefined && !Number.isSafeInteger(parsedEnd))
+	) {
+		return null;
+	}
+	const start = parsedStart !== undefined ? parsedStart : Math.max(0, size - (parsedEnd ?? 0));
+	const end = parsedStart !== undefined && parsedEnd !== undefined ? Math.min(size - 1, parsedEnd) : size - 1;
+	if (
+		!Number.isSafeInteger(start) ||
+		!Number.isSafeInteger(end) ||
+		start < 0 ||
+		start > end ||
+		start >= size
+	) {
 		return null;
 	}
 	return [start, end] as const;
@@ -64,12 +80,117 @@ function deny(): never {
 	throw new Error("文件不可访问或链接已过期");
 }
 
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function foldCase(filePath: string): string {
+	return process.platform === "darwin" || process.platform === "win32"
+		? filePath.normalize("NFC").toLowerCase()
+		: filePath;
+}
+
+function isSensitiveSegment(part: string): boolean {
+	const trimmed = part.replace(/[. ]+$/, "");
+	if (!trimmed || part === "." || part === ".." || trimmed === "." || trimmed === "..") return true;
+	if (SENSITIVE_SEGMENT_RE.test(part) || SENSITIVE_SEGMENT_RE.test(trimmed)) return true;
+	if (/%[0-9a-f]{2}/i.test(part)) {
+		try {
+			const decoded = decodeURIComponent(part);
+			const decodedTrimmed = decoded.replace(/[. ]+$/, "");
+			if (
+				!decodedTrimmed ||
+				decoded === "." ||
+				decoded === ".." ||
+				decodedTrimmed === "." ||
+				decodedTrimmed === ".." ||
+				/[\\/]/.test(decoded) ||
+				SENSITIVE_SEGMENT_RE.test(decoded) ||
+				SENSITIVE_SEGMENT_RE.test(decodedTrimmed)
+			) {
+				return true;
+			}
+		} catch {
+			// Invalid percent-encoding remains literal and already passed raw checks.
+		}
+	}
+	return false;
+}
+
 function assertSafeRelativeSegments(relPath: string): void {
+	if (!relPath || hasControlChars(relPath)) deny();
 	const segments = relPath.split(/[\\/]/).filter(Boolean);
 	if (segments.length === 0) deny();
 	for (const part of segments) {
-		if (part === "." || part === ".." || SENSITIVE_SEGMENT_RE.test(part)) deny();
+		if (isSensitiveSegment(part)) deny();
 	}
+}
+
+function assertSafeAbsoluteSegments(absPath: string): void {
+	if (!absPath || hasControlChars(absPath) || !isAbsolute(absPath)) deny();
+	const rootPrefix = parse(absPath).root;
+	const segments = absPath.slice(rootPrefix.length).split(/[\\/]/).filter(Boolean);
+	if (segments.length === 0) deny();
+	for (const part of segments) {
+		if (isSensitiveSegment(part)) deny();
+	}
+}
+
+function isContainedRelative(relPath: string): boolean {
+	if (!relPath || isAbsolute(relPath)) return false;
+	const parts = relPath.split(/[\\/]/).filter(Boolean);
+	return parts.length > 0 && !parts.includes("..");
+}
+
+function assertNoSymlinkSegments(baseDir: string, relPath: string): void {
+	let current = baseDir;
+	for (const part of relPath.split(/[\\/]/).filter(Boolean)) {
+		current = resolve(current, part);
+		const st = lstatSync(current, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink()) deny();
+	}
+}
+
+function resolveRelativeInside(root: string, base: string, targetInput: string): string {
+	if (!targetInput || hasControlChars(targetInput)) deny();
+	if (!isAbsolute(targetInput)) {
+		assertSafeRelativeSegments(targetInput);
+		const sub = relative(base, resolve(base, targetInput));
+		if (!isContainedRelative(sub)) deny();
+		return sub;
+	}
+	assertSafeAbsoluteSegments(targetInput);
+	const absInput = resolve(targetInput);
+	const relFromRoot = relative(root, absInput);
+	if (isContainedRelative(relFromRoot)) return relFromRoot;
+	const relFromBase = relative(base, absInput);
+	if (isContainedRelative(relFromBase)) return relFromBase;
+	const canonTarget = canonical(absInput);
+	const relCanon = relative(base, canonTarget);
+	if (!isContainedRelative(relCanon)) deny();
+	const depth = relCanon.split(/[\\/]/).filter(Boolean).length;
+	let cursor = absInput;
+	for (let i = 0; i < depth; i += 1) {
+		const st = lstatSync(cursor, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink()) deny();
+		cursor = dirname(cursor);
+	}
+	if (foldCase(canonical(cursor)) !== foldCase(base)) deny();
+	return relCanon;
+}
+
+function buildContentDisposition(fileName: string, attachment: boolean): string {
+	const safeName = fileName.replaceAll(/[\r\n\0]/g, "_");
+	const asciiFallback = safeName.replaceAll(/[^A-Za-z0-9._ -]/g, "_").trim() || "download";
+	const encodedName = encodeURIComponent(safeName).replaceAll(
+		/[!'()*]/g,
+		(ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+	);
+	return `${attachment ? "attachment" : "inline"}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
 }
 
 interface AssetGrant {
@@ -90,7 +211,7 @@ export class MobileAssets {
 	}
 
 	verify(pathname: string, device: string, now = Date.now()): AssetGrant {
-		if (!pathname.startsWith(ASSET_PREFIX)) deny();
+		if (!device || !pathname.startsWith(ASSET_PREFIX)) deny();
 		const [payload, signature, ...extra] = pathname.slice(ASSET_PREFIX.length).split(".");
 		if (!payload || !signature || extra.length > 0) deny();
 		const expected = Buffer.from(this.mac(payload, device), "utf8");
@@ -101,7 +222,8 @@ export class MobileAssets {
 			!grant ||
 			typeof grant.root !== "string" ||
 			typeof grant.path !== "string" ||
-			typeof grant.expires !== "number"
+			typeof grant.expires !== "number" ||
+			!Number.isFinite(grant.expires)
 		) {
 			deny();
 		}
@@ -110,10 +232,13 @@ export class MobileAssets {
 	}
 
 	private async openChecked({ root, path: targetInput }: AssetGrant) {
-		const absolute = resolve(root, targetInput);
-		const sub = relative(root, absolute);
-		if (!sub || isAbsolute(sub) || sub.split(sep).includes("..")) deny();
+		assertSafeAbsoluteSegments(root);
+		const base = canonical(root);
+		assertSafeAbsoluteSegments(base);
+
+		const sub = resolveRelativeInside(root, base, targetInput);
 		assertSafeRelativeSegments(sub);
+		assertNoSymlinkSegments(base, sub);
 
 		const parentSub = dirname(sub);
 		const entries = await this.invoke("workspace.listFiles", parentSub === "." ? [root] : [root, parentSub]);
@@ -130,17 +255,23 @@ export class MobileAssets {
 			deny();
 		}
 
-		const base = canonical(root);
-		const target = canonical(absolute);
+		const expectedTarget = resolve(base, sub);
+		const target = canonical(expectedTarget);
 		const canonicalSub = relative(base, target);
-		if (!canonicalSub || isAbsolute(canonicalSub) || canonicalSub.split(sep).includes("..")) deny();
+		if (!isContainedRelative(canonicalSub)) deny();
 		assertSafeRelativeSegments(canonicalSub);
-		if (target !== resolve(base, sub)) deny();
+		if (foldCase(target) !== foldCase(expectedTarget)) deny();
 
-		const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		const file = await open(target, OPEN_RDONLY_FLAGS);
 		try {
 			const info = await file.stat();
-			if (!info.isFile() || info.size > MAX_PREVIEW_BYTES || canonical(absolute) !== target) deny();
+			if (
+				!info.isFile() ||
+				info.size > MAX_PREVIEW_BYTES ||
+				foldCase(canonical(expectedTarget)) !== foldCase(target)
+			) {
+				deny();
+			}
 			return { file, sizeBytes: info.size };
 		} catch (error) {
 			await file.close();
@@ -149,8 +280,9 @@ export class MobileAssets {
 	}
 
 	async sign(input: unknown, device: string): Promise<SignedMobileAsset> {
+		if (!device) deny();
 		const { path: rawPath, projectCwd } = (input ?? {}) as { path?: unknown; projectCwd?: unknown };
-		if (typeof rawPath !== "string" || !rawPath.trim()) deny();
+		if (typeof rawPath !== "string" || !rawPath.trim() || hasControlChars(rawPath)) deny();
 		const trimmedPath = rawPath.trim();
 		const root =
 			typeof projectCwd === "string" && projectCwd.trim()
@@ -158,7 +290,7 @@ export class MobileAssets {
 				: isAbsolute(trimmedPath)
 					? dirname(trimmedPath)
 					: undefined;
-		if (!root || !isAbsolute(root)) deny();
+		if (!root || !isAbsolute(root) || hasControlChars(root)) deny();
 
 		const grant: AssetGrant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
 		const { file, sizeBytes } = await this.openChecked(grant).catch(() => deny());
@@ -185,16 +317,13 @@ export class MobileAssets {
 				previewKind === "pdf" && !attachment
 					? "default-src 'none'; frame-ancestors 'self'"
 					: "default-src 'none'; frame-ancestors 'self'; sandbox";
-			const encodedName = encodeURIComponent(basename(grant.path)).replaceAll("'", "%27");
 			res.setHeader("Content-Type", mimeType);
 			res.setHeader("X-Content-Type-Options", "nosniff");
 			res.setHeader("Content-Security-Policy", csp);
 			res.setHeader("Cache-Control", "private, no-store");
+			res.setHeader("Referrer-Policy", "no-referrer");
 			res.setHeader("Accept-Ranges", "bytes");
-			res.setHeader(
-				"Content-Disposition",
-				`${attachment ? "attachment" : "inline"}; filename*=UTF-8''${encodedName}`,
-			);
+			res.setHeader("Content-Disposition", buildContentDisposition(basename(grant.path), attachment));
 
 			const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : "";
 			const bounds = rangeHeader
@@ -215,7 +344,7 @@ export class MobileAssets {
 				res.end();
 				return;
 			}
-			await pipeline(file.createReadStream({ start, end }), res);
+			await pipeline(file.createReadStream({ start, end, autoClose: false }), res);
 		} finally {
 			await file.close();
 		}
