@@ -69,6 +69,48 @@ export interface InvariantMergeResult {
 	clampWarnings: string[];
 }
 
+const ORDERED_EVAP_KEYS: HarnessEvaporationKey[] = [
+	"snipThreshold",
+	"pruneThreshold",
+	"summarizeThreshold",
+	"protectedHeadLines",
+	"protectedTailLines",
+	"budgetTokens",
+	"protectedTokens",
+];
+
+function sanitizeEvapValue(key: HarnessEvaporationKey, raw: unknown): number {
+	const { min, max } = EVAPORATION_BOUNDS[key];
+	if (typeof raw !== "number" || Number.isNaN(raw)) return BUILTIN_HARNESS_EFFECTIVE.evaporation[key];
+	if (raw === Number.POSITIVE_INFINITY) return max;
+	if (raw === Number.NEGATIVE_INFINITY) return min;
+	return Math.max(min, Math.min(max, Math.trunc(raw)));
+}
+
+function clampEvaporationSection(
+	evap: HarnessEffective["evaporation"],
+	clampWarnings: string[],
+	recordLeaf: (
+		section: keyof HarnessEffective,
+		key: string | undefined,
+		before: unknown,
+		after: unknown,
+		clamped?: boolean,
+	) => void,
+): void {
+	for (const key of ORDERED_EVAP_KEYS) {
+		const raw = evap[key];
+		let next = sanitizeEvapValue(key, raw);
+		if (key === "pruneThreshold") next = Math.max(next, evap.snipThreshold);
+		if (key === "summarizeThreshold") next = Math.max(next, evap.pruneThreshold);
+		if (key === "protectedTokens") next = Math.min(next, Math.floor(evap.budgetTokens / 2));
+		evap[key] = next;
+		const clamped = !Object.is(raw, next);
+		if (clamped) clampWarnings.push(`evaporation.${key}: clamped from ${String(raw)} to ${next}`);
+		recordLeaf("evaporation", key, BUILTIN_HARNESS_EFFECTIVE.evaporation[key], next, clamped);
+	}
+}
+
 export function enforceInvariants(
 	globalOverride: HarnessOverridePayload,
 	projectOverride: HarnessOverridePayload,
@@ -101,39 +143,17 @@ export function enforceInvariants(
 	};
 
 	recordLeaf("promptFragments", undefined, BUILTIN_HARNESS_EFFECTIVE.promptFragments, merged.promptFragments);
-
 	for (const [key, value] of Object.entries(merged.deliveryStyle)) {
 		const before = BUILTIN_HARNESS_EFFECTIVE.deliveryStyle[key as keyof HarnessEffective["deliveryStyle"]];
 		recordLeaf("deliveryStyle", key, before, value);
 	}
-
 	for (const [domainId, aliases] of Object.entries(merged.domainAliases)) {
 		recordLeaf("domainAliases", domainId, BUILTIN_HARNESS_EFFECTIVE.domainAliases[domainId] ?? [], aliases);
 	}
 
 	const evap = { ...merged.evaporation };
 	merged.evaporation = evap;
-	const orderedKeys: HarnessEvaporationKey[] = [
-		"snipThreshold",
-		"pruneThreshold",
-		"summarizeThreshold",
-		"protectedHeadLines",
-		"protectedTailLines",
-		"budgetTokens",
-		"protectedTokens",
-	];
-	for (const key of orderedKeys) {
-		const { min, max } = EVAPORATION_BOUNDS[key];
-		const raw = evap[key];
-		let next = Math.max(min, Math.min(max, raw));
-		if (key === "pruneThreshold") next = Math.max(next, evap.snipThreshold);
-		if (key === "summarizeThreshold") next = Math.max(next, evap.pruneThreshold);
-		if (key === "protectedTokens") next = Math.min(next, Math.floor(evap.budgetTokens / 2));
-		evap[key] = next;
-		const clamped = raw !== next;
-		if (clamped) clampWarnings.push(`evaporation.${key}: clamped from ${raw} to ${next}`);
-		recordLeaf("evaporation", key, BUILTIN_HARNESS_EFFECTIVE.evaporation[key], next, clamped);
-	}
+	clampEvaporationSection(evap, clampWarnings, recordLeaf);
 
 	return {
 		effective: merged,

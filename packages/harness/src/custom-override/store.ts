@@ -45,7 +45,7 @@ function statNoSymlink(filePath: string) {
 
 function readSafeFile(filePath: string): string {
 	const info = statNoSymlink(filePath);
-	if (!info?.isFile() || info.size > MAX_FILE_BYTES) {
+	if (!info?.isFile() || info.nlink > 1 || info.size > MAX_FILE_BYTES) {
 		throw new Error(`Invalid harness file: ${filePath}`);
 	}
 	return readFileSync(filePath, "utf8");
@@ -53,8 +53,13 @@ function readSafeFile(filePath: string): string {
 
 function writeAtomicVerified(filePath: string, text: string): void {
 	const tmpPath = `${filePath}.${randomUUID()}.tmp`;
-	writeFileSync(tmpPath, text, { flag: "wx", mode: 0o600 });
-	renameSync(tmpPath, filePath);
+	try {
+		writeFileSync(tmpPath, text, { flag: "wx", mode: 0o600 });
+		renameSync(tmpPath, filePath);
+	} catch (error) {
+		rmSync(tmpPath, { force: true });
+		throw error;
+	}
 	if (readSafeFile(filePath) !== text) {
 		throw new Error(`Harness write verification mismatch: ${filePath}`);
 	}
@@ -73,7 +78,7 @@ interface LayerPaths {
 
 interface LayerHandle {
 	load(): { status: HarnessSealStatus; value: HarnessOverridePayload };
-	list(): HarnessConfigHistoryEntry[];
+	list(): { entries: HarnessConfigHistoryEntry[]; invalidCount: number };
 	write(value: HarnessOverridePayload, summary: string): void;
 	snapshot(id: string): { summary: string; value: HarnessOverridePayload };
 }
@@ -189,15 +194,23 @@ function createLayerHandle(root: string, scope: HarnessScope): LayerHandle {
 	const paths = buildLayerPaths(root, scope);
 	return {
 		load: () => loadLayer(paths),
-		list: () =>
-			listHistoryNames(paths)
-				.slice(0, MAX_HISTORY_SNAPSHOTS)
-				.map((id) => ({
-					id,
-					scope,
-					timestamp: new Date(Number(id.slice(0, 13))).toISOString(),
-					summary: readHistorySnapshot(paths, id).summary,
-				})),
+		list: () => {
+			const entries: HarnessConfigHistoryEntry[] = [];
+			let invalidCount = 0;
+			for (const id of listHistoryNames(paths).slice(0, MAX_HISTORY_SNAPSHOTS)) {
+				try {
+					entries.push({
+						id,
+						scope,
+						timestamp: new Date(Number(id.slice(0, 13))).toISOString(),
+						summary: readHistorySnapshot(paths, id).summary,
+					});
+				} catch {
+					invalidCount += 1;
+				}
+			}
+			return { entries, invalidCount };
+		},
 		write: (value, summary) => writeLayer(paths, value, summary),
 		snapshot: (id) => readHistorySnapshot(paths, id),
 	};
@@ -227,7 +240,11 @@ function buildSnapshot(
 	for (const source of [globalLayer, localLayer]) {
 		if (!source) continue;
 		try {
-			history.push(...source.list());
+			const listed = source.list();
+			history.push(...listed.entries);
+			if (listed.invalidCount > 0) {
+				validationWarnings.push(`Invalid harness history entry skipped (${listed.invalidCount})`);
+			}
 		} catch {
 			validationWarnings.push("Invalid harness history entry skipped");
 		}

@@ -23,6 +23,10 @@ export function getTurnHarnessOverride(pi: object): TurnHarnessOverrideState {
 	return state;
 }
 
+export function resetTurnHarnessOverride(pi: object): void {
+	runtimeByPi.delete(pi);
+}
+
 /**
  * Refresh the effective harness override strictly at the `before_agent_start` turn boundary.
  * Never mutates an in-flight turn's snapshot, preserving Prompt Cache stability.
@@ -85,6 +89,34 @@ export function matchCustomDomainAliases(
 	return matched;
 }
 
+export function applyCustomEvapFromSnapshot(base: EvapConfig, snapshot: HarnessConfigSnapshot): EvapConfig {
+	const evap = snapshot.effective.evaporation;
+	const prov = snapshot.provenance;
+	const has = (key: keyof HarnessEffective["evaporation"]) => {
+		const entry = prov[`evaporation.${key}`];
+		return entry !== undefined && (entry.source !== "builtin" || entry.clamped === true);
+	};
+	const snip = has("snipThreshold") ? evap.snipThreshold : base.tiers.snip;
+	const prune = Math.max(snip, has("pruneThreshold") ? evap.pruneThreshold : base.tiers.prune);
+	const summarize = Math.max(
+		prune,
+		has("summarizeThreshold") ? evap.summarizeThreshold : base.tiers.summarize,
+	);
+	const budgetTokens = has("budgetTokens") ? evap.budgetTokens : base.budgetTokens;
+	const protectionTokens = Math.min(
+		has("protectedTokens") ? evap.protectedTokens : base.protectionTokens,
+		Math.floor(budgetTokens / 2),
+	);
+	return {
+		...base,
+		tiers: { snip, prune, summarize },
+		headLines: has("protectedHeadLines") ? evap.protectedHeadLines : base.headLines,
+		tailLines: has("protectedTailLines") ? evap.protectedTailLines : base.tailLines,
+		budgetTokens,
+		protectionTokens,
+	};
+}
+
 export function applyCustomEvapOverride(base: EvapConfig, agentDir: string, projectCwd?: string): EvapConfig {
 	let snapshot: HarnessConfigSnapshot;
 	try {
@@ -92,21 +124,5 @@ export function applyCustomEvapOverride(base: EvapConfig, agentDir: string, proj
 	} catch {
 		return base;
 	}
-	const evap = snapshot.effective.evaporation;
-	const prov = snapshot.provenance;
-	const has = (key: keyof HarnessEffective["evaporation"]) =>
-		prov[`evaporation.${key}`]?.source !== "builtin";
-	const tiers = {
-		snip: has("snipThreshold") ? evap.snipThreshold : base.tiers.snip,
-		prune: has("pruneThreshold") ? evap.pruneThreshold : base.tiers.prune,
-		summarize: has("summarizeThreshold") ? evap.summarizeThreshold : base.tiers.summarize,
-	};
-	return {
-		...base,
-		tiers,
-		headLines: has("protectedHeadLines") ? evap.protectedHeadLines : base.headLines,
-		tailLines: has("protectedTailLines") ? evap.protectedTailLines : base.tailLines,
-		budgetTokens: has("budgetTokens") ? evap.budgetTokens : base.budgetTokens,
-		protectionTokens: has("protectedTokens") ? evap.protectedTokens : base.protectionTokens,
-	};
+	return applyCustomEvapFromSnapshot(base, snapshot);
 }

@@ -48,6 +48,7 @@ export interface PermissionEvalDeps {
 	readonly tainted?: () => boolean;
 	readonly taintSources?: () => readonly string[];
 	readonly interactive?: () => boolean;
+	readonly isChildSession?: () => boolean;
 	readonly runDirContext?: () => RunDirGuardContext | undefined;
 }
 

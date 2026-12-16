@@ -4,10 +4,11 @@ import {
 	evapConfigFile,
 	evapMode,
 	evapModePatch,
+	type HarnessConfigSnapshot,
 	legacyEvap,
 	normalizeEvap,
 } from "@gyoungwe/drone-contracts";
-import { applyCustomEvapOverride } from "../custom-override/runtime.ts";
+import { applyCustomEvapFromSnapshot, applyCustomEvapOverride } from "../custom-override/runtime.ts";
 import { readJsonObjectSync, updateJsonObjectAtomicSync } from "../fs-json.ts";
 
 export { evapConfigFile } from "@gyoungwe/drone-contracts";
@@ -19,8 +20,9 @@ function source(dir: string) {
 export function readContextManagerMode(dir: string) {
 	return evapMode(source(dir));
 }
-export function readEvapConfig(dir: string, cwd?: string) {
-	return applyCustomEvapOverride(normalizeEvap(source(dir)), dir, cwd);
+export function readEvapConfig(dir: string, cwd?: string, snapshot?: HarnessConfigSnapshot | null) {
+	const base = normalizeEvap(source(dir));
+	return snapshot ? applyCustomEvapFromSnapshot(base, snapshot) : applyCustomEvapOverride(base, dir, cwd);
 }
 export function writeContextManagerMode(dir: string, mode: ContextManagerMode) {
 	updateJsonObjectAtomicSync(evapConfigFile(dir), (data) => Object.assign(data, evapModePatch(mode)));

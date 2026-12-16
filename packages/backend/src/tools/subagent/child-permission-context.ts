@@ -117,6 +117,7 @@ export function buildChildPermissionGateOptions(
 		confirm: host.confirm,
 		getMode: host.getEffectiveMode,
 		irreversibleMode: host.getEffectiveMode,
+		isChildSession: true,
 		...(req.tainted
 			? {
 					getTaint: () => ({

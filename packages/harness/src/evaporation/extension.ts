@@ -1,6 +1,7 @@
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { EVAP_BATCH_ENTRY } from "@gyoungwe/drone-contracts";
 import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
+import { getTurnHarnessOverride } from "../custom-override/runtime.ts";
 import { readContextManagerMode, readEvapConfig } from "./config.ts";
 import { evaporateWire } from "./evaporate.ts";
 import { createEvapState, type EvapConfig, type EvapState, type EvapWireMessage } from "./types.ts";
@@ -48,7 +49,9 @@ function emitEvapOutcomes(
 export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOptions = {}): void {
 	const resolveAgentDir = () => options.agentDir ?? getAgentDir();
 	const enabled = options.isEnabled ?? (() => readContextManagerMode(resolveAgentDir()) === "evaporation");
-	const getConfig = options.getConfig ?? ((cwd?: string) => readEvapConfig(resolveAgentDir(), cwd));
+	const getConfig =
+		options.getConfig ??
+		((cwd?: string) => readEvapConfig(resolveAgentDir(), cwd, getTurnHarnessOverride(pi).snapshot));
 
 	let currentSessionId = "";
 	let active = false;

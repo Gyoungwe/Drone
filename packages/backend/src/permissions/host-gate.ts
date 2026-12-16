@@ -30,6 +30,8 @@ export interface PermissionGateOptions {
 	irreversibleMode?: () => PermissionMode;
 	/** Optional taint state for the session; when tainted, mode-independent taint-guard enforces high-risk tool gates. */
 	getTaint?: () => { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean } | undefined;
+	/** True when this permission gate protects a child/subagent session (forbids persistent harness mutations). */
+	isChildSession?: boolean;
 	/** Optional bioinformatics run-dir isolation context for mode-independent L1 path & bash isolation gating. */
 	getRunDir?: () =>
 		| {
@@ -114,6 +116,7 @@ function resolveLocalTarget(
 
 const TAINT_CONTEXT_PROP = "__droneTaintContext";
 const RUN_DIR_CONTEXT_PROP = "__droneRunDirContext";
+const CHILD_SESSION_CONTEXT_PROP = "__droneChildSession";
 
 function withCtxOverrides(
 	ctx: ExtensionContext,
@@ -121,6 +124,7 @@ function withCtxOverrides(
 		cwd?: string;
 		overrideCwd?: boolean;
 		taintContext?: { tainted: boolean; taintSources?: readonly string[]; interactive: boolean };
+		isChildSession?: boolean;
 		runDirContext?: {
 			runDir?: string;
 			protectedDataDirs?: readonly string[];
@@ -133,6 +137,7 @@ function withCtxOverrides(
 		get(target, prop) {
 			if (overrides.overrideCwd && prop === "cwd") return overrides.cwd;
 			if (overrides.taintContext && prop === TAINT_CONTEXT_PROP) return overrides.taintContext;
+			if (overrides.isChildSession && prop === CHILD_SESSION_CONTEXT_PROP) return true;
 			if (overrides.runDirContext && prop === RUN_DIR_CONTEXT_PROP) return overrides.runDirContext;
 			const value = Reflect.get(target, prop, target);
 			return typeof value === "function" ? value.bind(target) : value;
@@ -186,12 +191,14 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 		const interactive = Boolean(options?.confirm);
 		const taintContext = buildTaintContext(options, interactive);
 		const runDirContext = buildRunDirContext(options, interactive);
+		const isChildSession = options?.isChildSession === true;
 		const effectiveCtx =
-			local || taintContext || runDirContext
+			local || taintContext || runDirContext || isChildSession
 				? withCtxOverrides(ctx, {
 						overrideCwd: local,
 						cwd: target.cwd,
 						taintContext,
+						isChildSession,
 						runDirContext,
 					})
 				: ctx;

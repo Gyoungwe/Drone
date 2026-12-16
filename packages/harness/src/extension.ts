@@ -25,7 +25,7 @@ import { resolvePackageHarnessUnits } from "./units.ts";
 /** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
 export default function droneHarness(pi: ExtensionAPI): void {
 	const { units } = resolvePackageHarnessUnits();
-	registerCustomOverride(pi);
+	if (units.router || units.context || units.evap) registerCustomOverride(pi);
 	if (units.router) registerRouter(pi);
 	if (units.context) {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });

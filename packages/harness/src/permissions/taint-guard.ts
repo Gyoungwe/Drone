@@ -21,6 +21,8 @@ export interface TaintGuardDecision {
 
 export const TAINT_CONTEXT_PROP = "__droneTaintContext";
 
+const HARD_DENY_TAINTED_TOOLS = new Set(["harness_apply_override", "harness_reset"]);
+
 const SAFE_READONLY_TOOLS = new Set([
 	"read",
 	"ls",
@@ -43,7 +45,7 @@ const SAFE_READONLY_TOOLS = new Set([
 	"contact_supervisor",
 ]);
 
-const WRITE_TOOLS = new Set([
+export const WRITE_TOOL_NAMES = new Set([
 	"write",
 	"edit",
 	"notebook_edit",
@@ -62,7 +64,7 @@ const WRITE_TOOLS = new Set([
 	"str_replace_editor",
 ]);
 
-const PATH_INPUT_KEYS = [
+export const PATH_INPUT_KEYS = [
 	"path",
 	"filePath",
 	"file_path",
@@ -164,7 +166,7 @@ function classifyTaintedRisk(
 	if (SAFE_READONLY_TOOLS.has(normalizedTool)) return undefined;
 	if (EXEC_TOOL_PATTERN.test(normalizedTool)) return "exec";
 	if (EGRESS_TOOL_PATTERN.test(normalizedTool)) return "egress";
-	if (WRITE_TOOLS.has(normalizedTool)) return classifyWriteRisk(input, context);
+	if (WRITE_TOOL_NAMES.has(normalizedTool)) return classifyWriteRisk(input, context);
 	return "unknown";
 }
 
@@ -180,11 +182,20 @@ export function guardTaintedToolCall(
 	if (context?.tainted !== true) return undefined;
 	const input =
 		event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
+	const normalizedTool = event.toolName.trim().toLowerCase();
+	const sources = normalizeSources(context.taintSources);
+	const sourceText = sources.length > 0 ? sources.join(", ") : "unverified external input";
+	if (HARD_DENY_TAINTED_TOOLS.has(normalizedTool)) {
+		return {
+			action: "deny",
+			category: "sensitive-write",
+			reason: `Blocked by taint guard: ${event.toolName} is unconditionally denied while tainted by ${sourceText}.`,
+			sources,
+		};
+	}
 	const category = classifyTaintedRisk(event.toolName, input, context);
 	if (!category) return undefined;
 
-	const sources = normalizeSources(context.taintSources);
-	const sourceText = sources.length > 0 ? sources.join(", ") : "unverified external input";
 	const action = context.interactive === true ? "ask" : "deny";
 	const reason =
 		action === "ask"

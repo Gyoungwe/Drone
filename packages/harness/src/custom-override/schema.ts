@@ -49,6 +49,10 @@ export const EVAPORATION_BOUNDS: HarnessConfigSnapshot["evaporationBounds"] = {
 
 const STRICT_OBJECT = { additionalProperties: false } as const;
 const INVISIBLE_CHAR_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: explicit security check blocking C0/C1 control chars
+const CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const BLOCKED_WARNING_RULES = new Set(["pipe-to-shell", "suspicious-webhook-url"]);
 
 const PromptFragmentSchema = Type.Object(
 	{
@@ -99,17 +103,35 @@ export const HarnessOverrideSchema = Type.Object(
 	STRICT_OBJECT,
 );
 
+function assertNoForbiddenKeys(value: unknown, path = "override"): void {
+	if (Array.isArray(value)) {
+		for (let i = 0; i < value.length; i++) assertNoForbiddenKeys(value[i], `${path}[${i}]`);
+		return;
+	}
+	if (!value || typeof value !== "object") return;
+	const proto = Object.getPrototypeOf(value);
+	if (proto !== Object.prototype && proto !== null) {
+		throw new Error(`Invalid non-plain object in harness ${path}`);
+	}
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string" || FORBIDDEN_OBJECT_KEYS.has(key)) {
+			throw new Error(`Forbidden key "${String(key)}" in harness ${path}`);
+		}
+		assertNoForbiddenKeys((value as Record<string, unknown>)[key], `${path}.${key}`);
+	}
+}
+
 export function scanHarnessText(value: unknown, path = "override"): void {
 	if (typeof value === "string") {
-		if (value.includes("\0") || INVISIBLE_CHAR_RE.test(value)) {
-			throw new Error(`Unsafe invisible or BiDi character in harness ${path}`);
+		if (CONTROL_CHAR_RE.test(value) || INVISIBLE_CHAR_RE.test(value)) {
+			throw new Error(`Unsafe invisible, control, or BiDi character in harness ${path}`);
 		}
 		const scan = scanMcpToolDefinitions("harness-override", [{ name: path, description: value }]);
-		if (scan.blocked) {
-			const detail = scan.findings
-				.filter((item) => item.severity === "critical")
-				.map((item) => item.ruleId)
-				.join(", ");
+		const blocking = scan.findings.filter(
+			(item) => item.severity === "critical" || BLOCKED_WARNING_RULES.has(item.ruleId),
+		);
+		if (scan.blocked || blocking.length > 0) {
+			const detail = blocking.map((item) => item.ruleId).join(", ");
 			throw new Error(`Unsafe harness text blocked (${detail || "security-scan"}) at ${path}`);
 		}
 		return;
@@ -128,6 +150,7 @@ export function scanHarnessText(value: unknown, path = "override"): void {
 }
 
 export function validateOverridePayload(value: unknown): HarnessOverridePayload {
+	assertNoForbiddenKeys(value);
 	if (!Value.Check(HarnessOverrideSchema, value)) {
 		throw new Error("Invalid harness override: unknown field or schema violation");
 	}
@@ -136,6 +159,17 @@ export function validateOverridePayload(value: unknown): HarnessOverridePayload 
 	const ids = payload.promptFragments?.map((item) => item.id) ?? [];
 	if (new Set(ids).size !== ids.length) {
 		throw new Error("Duplicate promptFragment id");
+	}
+	// Scan rendered cross-field combinations to block prompt injection split across title/content/fragments/note.
+	const combinedParts: string[] = [];
+	for (const fragment of payload.promptFragments ?? []) {
+		const rendered = `${fragment.title}\n${fragment.content}`;
+		scanHarnessText(rendered, `override.promptFragments[${fragment.id}]`);
+		combinedParts.push(rendered);
+	}
+	if (payload.deliveryStyle?.customNote) combinedParts.push(payload.deliveryStyle.customNote);
+	if (combinedParts.length > 1) {
+		scanHarnessText(combinedParts.join("\n\n"), "override.combinedPrompt");
 	}
 	return payload;
 }
