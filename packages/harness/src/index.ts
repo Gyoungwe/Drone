@@ -27,6 +27,7 @@ export {
 export { registerChannelExtension } from "./channel/index.ts";
 export { registerCloudflareAsk } from "./cloudflare/index.ts";
 export * from "./compaction/index.ts";
+export * from "./custom-override/index.ts";
 export {
 	DELIVER_TOOL,
 	DELIVERY_CHECK_CHANNEL,

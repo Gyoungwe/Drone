@@ -13,7 +13,7 @@ export const KNOWLEDGE_CONTEXT_EVICTED_EVENT = "pi-knowledge:host.context-evicte
 export interface EvapExtensionOptions {
 	agentDir?: string;
 	isEnabled?: () => boolean;
-	getConfig?: () => EvapConfig;
+	getConfig?: (cwd?: string) => EvapConfig;
 }
 
 /**
@@ -48,7 +48,7 @@ function emitEvapOutcomes(
 export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOptions = {}): void {
 	const resolveAgentDir = () => options.agentDir ?? getAgentDir();
 	const enabled = options.isEnabled ?? (() => readContextManagerMode(resolveAgentDir()) === "evaporation");
-	const getConfig = options.getConfig ?? (() => readEvapConfig(resolveAgentDir()));
+	const getConfig = options.getConfig ?? ((cwd?: string) => readEvapConfig(resolveAgentDir(), cwd));
 
 	let currentSessionId = "";
 	let active = false;
@@ -71,7 +71,7 @@ export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOp
 			if (active && currentSessionId) {
 				getBudgetCoordinator(pi).setEvapSession(currentSessionId, {
 					mode: "evaporation",
-					config: getConfig(),
+					config: getConfig(ctx.cwd),
 				});
 			}
 		} catch {
@@ -96,7 +96,7 @@ export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOp
 		const sessionId = currentSessionId;
 		let config: EvapConfig;
 		try {
-			config = getConfig();
+			config = getConfig(ctx.cwd);
 			if (ctx.sessionManager.getSessionId() !== sessionId) return undefined;
 		} catch {
 			return undefined;

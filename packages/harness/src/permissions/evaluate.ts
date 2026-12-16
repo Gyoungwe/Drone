@@ -22,6 +22,7 @@ import {
 import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
 import { confirmViaUi } from "./confirm.ts";
+import { guardHarnessConfigToolCall } from "./harness-config-guard.ts";
 import { suggestPattern, toolTargetPath } from "./paths.ts";
 import { applyRunDirGuard, type RunDirGuardContext } from "./run-dir-guard.ts";
 import { guardTaintedToolCall, readCtxTaintContext } from "./taint-guard.ts";
@@ -330,6 +331,8 @@ export async function evaluatePermissionCall(
 	deps: PermissionEvalDeps,
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const projectRoot = deps.projectRoot();
+	const harnessGuard = await guardHarnessConfigToolCall(event, ctx, deps, projectRoot);
+	if (harnessGuard) return harnessGuard;
 	const bot = await guardBotToolCall(event, ctx, deps.agentDir, projectRoot);
 	if (bot) return bot;
 	const tainted = await applyTaintGuard(event, ctx, deps, projectRoot);

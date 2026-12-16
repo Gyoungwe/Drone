@@ -2,6 +2,8 @@ import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-wo
 import {
 	BRIEFS,
 	type BriefQuery,
+	HARNESS_CONFIG,
+	type HarnessConfigQuery,
 	type ServiceRequest,
 	SUMMARIZE,
 	singleReply,
@@ -12,6 +14,7 @@ import {
 	type EvaluatePermission,
 } from "@gyoungwe/drone-contracts/permissions";
 import { type BriefInput, briefsFile, createBriefService, createBriefStore } from "./briefs/index.ts";
+import { configStore } from "./custom-override/store.ts";
 import { evaluatePermissionCall } from "./permissions/evaluate.ts";
 import { createGateEvalOptions } from "./permissions/extension.ts";
 
@@ -36,6 +39,13 @@ export default function services(pi: ExtensionAPI) {
 			complete: (...args) => ask<string | null>(SUMMARIZE, args),
 		});
 		return q.op === "set" ? briefs.set(q.key, q.zh) : briefs[q.op](q.items);
+	});
+	respond(HARNESS_CONFIG, (q: HarnessConfigQuery) => {
+		const store = configStore(q.agentDir, q.projectCwd);
+		if (q.op === "get") return store.get();
+		if (q.op === "save") return store.save(q.scope, q.override, q.summary);
+		if (q.op === "reset") return store.reset(q.scope, q.section);
+		return store.rollback(q.scope, q.historyId);
 	});
 	let gate: ReturnType<typeof createGateEvalOptions> | undefined;
 	respond(EVALUATE_PERMISSION, (q: EvaluatePermission<ToolCallEvent, ExtensionContext>) => {

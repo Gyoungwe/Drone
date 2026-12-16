@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getTurnHarnessOverride, renderCustomPromptAppendix } from "../custom-override/runtime.ts";
 import { boundedText, customRecords } from "./branch.ts";
 import { checkpointFromBranch } from "./checkpoint-builder.ts";
 import {
@@ -170,11 +171,13 @@ function handlePromptBeforeAgentStart(
 	const skills = options.getSkills?.(ctx) ?? [];
 	const family =
 		options.familyPrompt === false ? null : resolveHarnessModelFamily(ctx.model?.provider, ctx.model?.id);
-	const layer = renderHarnessPromptLayer(
+	const baseLayer = renderHarnessPromptLayer(
 		family,
 		skills,
 		resolveAnswerMode(userPrompt ?? state.objective, state.answerMode),
 	);
+	const customAppendix = renderCustomPromptAppendix(getTurnHarnessOverride(pi).effective);
+	const layer = [baseLayer, customAppendix].filter(Boolean).join("\n\n");
 	const useSections = Boolean(event.systemPromptOptions?.sections);
 	if (useSections && event.systemPromptOptions)
 		event.systemPromptOptions.sections[HARNESS_PROMPT_SECTION] = layer;
