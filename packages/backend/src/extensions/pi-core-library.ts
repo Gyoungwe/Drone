@@ -151,6 +151,7 @@ export interface PiCoreResolveMemoryProposalInput {
 	readonly choice: "project" | "global" | "discard";
 	readonly projectPath: string;
 	readonly globalDir?: string | null;
+	readonly type?: PiCoreMemoryProposalType;
 	readonly editedName?: string;
 	readonly editedBody?: string;
 	readonly idempotencyKey?: string;

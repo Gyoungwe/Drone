@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -8,6 +8,7 @@ import type {
 	PiCoreLocation,
 	PiCoreResolveMemoryProposalInput,
 } from "../../extensions/pi-core-library";
+import { createMemoryUserPort } from "../../services/memory-user-port";
 import {
 	type MemoryGroomApplyResult,
 	type MemoryGroomPreviewResult,
@@ -18,6 +19,7 @@ import {
 	type RpcHandler,
 } from "../types";
 import { createMemoryHandlers } from "./memory";
+import { areSameProjectPaths, foldProjectPathForCompare } from "./memory-proposal-fields";
 
 async function makeTwoProjects() {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "mem-groom-")));
@@ -165,16 +167,13 @@ function makeGroomContext(
 					location.layer === "project" ? fakePreview : { v: 1, layer: "global", suggestions: [] },
 				groomApply: async (location: PiCoreLocation, input: PiCoreGroomApplyInput) => {
 					applyCalls.push({ location, input });
-					if (input.baselineHash === "stale-hash") {
-						const err = new Error("Baseline hash drifted") as Error & { code?: string };
-						err.code = "BASELINE_HASH_MISMATCH";
-						throw err;
-					}
-					if (input.id === "groom-user-protected") {
-						const err = new Error("Entry was edited by user") as Error & { code?: string };
-						err.code = "USER_PROTECTED";
-						throw err;
-					}
+					const errCode =
+						input.baselineHash === "stale-hash"
+							? "BASELINE_HASH_MISMATCH"
+							: input.id === "groom-user-protected"
+								? "USER_PROTECTED"
+								: undefined;
+					if (errCode) throw Object.assign(new Error(errCode), { code: errCode });
 					return {
 						v: 1,
 						applied: true,
@@ -275,29 +274,17 @@ it("returns groom previews and enforces baselineHash and edited:user protection 
 		baselineHash: "sha256-valid-baseline",
 		userProtected: false,
 	});
-
-	await expect(
-		call("memory.groomApply", {
-			proposalId: "groom-merge-1",
-			baselineHash: "stale-hash",
-			scope: "project",
-			projectCwd: projA,
-		}),
-	).rejects.toMatchObject({ code: "BASELINE_HASH_MISMATCH" });
-
-	await expect(
-		call("memory.groomApply", {
-			proposalId: "groom-user-protected",
-			baselineHash: "sha256-valid-baseline",
-			scope: "project",
-			projectCwd: projA,
-		}),
-	).rejects.toMatchObject({ code: "USER_PROTECTED" });
-
+	for (const [id, hash, code] of [
+		["groom-merge-1", "stale-hash", "BASELINE_HASH_MISMATCH"],
+		["groom-user-protected", "sha256-valid-baseline", "USER_PROTECTED"],
+	] as const) {
+		await expect(
+			call("memory.groomApply", { proposalId: id, baselineHash: hash, scope: "project", projectCwd: projA }),
+		).rejects.toMatchObject({ code });
+	}
 	await expect(call("memory.groomApply", { proposalId: "groom-merge-1" })).rejects.toBeInstanceOf(
 		NshHostError,
 	);
-
 	const applied = (await call("memory.groomApply", {
 		proposalId: "groom-merge-1",
 		baselineHash: "sha256-valid-baseline",
@@ -312,4 +299,101 @@ it("returns groom previews and enforces baselineHash and edited:user protection 
 		revisionIds: [11, 12],
 	});
 	expect(applyCalls).toHaveLength(3);
+});
+
+it("enforces cross-platform sourceProjectCwd matching and groom path containment", async () => {
+	const { root, agentDir, projA, projB } = await makeTwoProjects();
+	const outsider = join(root, "outsider");
+	const linkA = join(root, "link-a");
+	const linkOut = join(root, "link-out");
+	await mkdir(outsider, { recursive: true });
+	await symlink(projA, linkA);
+	await symlink(outsider, linkOut);
+
+	expect(await areSameProjectPaths(projA, `${projA}/`)).toBe(true);
+	expect(await areSameProjectPaths(projA, linkA)).toBe(true);
+	expect(foldProjectPathForCompare("C:\\Users\\Alice\\Proj\\", "win32")).toBe(
+		foldProjectPathForCompare("c:/users/alice/proj", "win32"),
+	);
+	expect(foldProjectPathForCompare("/Tmp/Proj", "linux")).not.toBe(
+		foldProjectPathForCompare("/tmp/proj", "linux"),
+	);
+
+	const captured: PiCoreResolveMemoryProposalInput[] = [];
+	const lockCall = makeCaller(
+		createMemoryHandlers(makeLockedProposalContext(agentDir, projA, projB, captured)),
+	);
+	await expect(
+		lockCall("memory.resolveProposal", "ask-lock-1", "accept_project", { projectCwd: "" }),
+	).rejects.toMatchObject({ code: "INVALID_PATH" });
+	await lockCall("memory.resolveProposal", "ask-lock-1", "accept_project", { projectCwd: `${linkA}/` });
+	expect(captured).toHaveLength(1);
+	expect(captured[0]?.type).toBe("reference");
+
+	const applyCalls: Array<{ location: PiCoreLocation; input: PiCoreGroomApplyInput }> = [];
+	const groomCall = makeCaller(createMemoryHandlers(makeGroomContext(agentDir, projA, applyCalls)));
+	const rejectedGroomCalls: Array<[string, Record<string, unknown>, string]> = [
+		["memory.groomPreview", { projectCwd: outsider }, "PATH_OUTSIDE_WORKSPACE"],
+		["memory.groomPreview", { projectCwd: agentDir }, "PRIVATE_PATH"],
+		["memory.groomPreview", { scope: "project", projectCwd: "" }, "INVALID_PATH"],
+		["memory.groomPreview", { projectCwd: linkOut }, "PATH_OUTSIDE_WORKSPACE"],
+		["memory.groomPreview", { scope: "bad" }, "INVALID_ARGS"],
+		["memory.groomApply", { proposalId: "g1", baselineHash: "h1", scope: "bad" }, "INVALID_ARGS"],
+		[
+			"memory.groomApply",
+			{ proposalId: "g1", baselineHash: "h1", projectCwd: linkOut },
+			"PATH_OUTSIDE_WORKSPACE",
+		],
+	];
+	for (const [method, arg, code] of rejectedGroomCalls) {
+		await expect(groomCall(method, arg)).rejects.toMatchObject({ code });
+	}
+});
+
+it("updates or clears host on existing reference entry edits even when type is omitted", async () => {
+	const { agentDir, projA } = await makeTwoProjects();
+	const savedHosts: Array<string | undefined> = [];
+	const refEntry = {
+		file: "ref_hpc.md",
+		name: "HPC",
+		description: "HPC",
+		type: "reference",
+		body: "Old",
+		author: "user",
+		claim: "judgment",
+		host: "hpc-01",
+		externallyModified: false,
+		hash: "h",
+	};
+	const port = createMemoryUserPort({
+		lib: async () =>
+			({
+				memoryHistory: () => ({ revisions: [] }),
+				listMemories: () => ({ entries: [refEntry] }),
+				saveMemoryAsUser: (_loc: unknown, input: { host?: string }) => {
+					savedHosts.push(input.host);
+					refEntry.host = input.host ?? "";
+					return { revisionId: 1, file: "ref_hpc.md", hash: "h2" };
+				},
+			}) as never,
+	});
+	const upsertCall = makeCaller(
+		createMemoryHandlers({
+			agentDir,
+			defaultCwd: projA,
+			workspaceRoots: new Set([projA]),
+			emitEvent: () => undefined,
+			backend: { memory: port as unknown as NonNullable<NshHostContext["backend"]["memory"]> },
+		}),
+	);
+	const base = {
+		id: "file:project:ref_hpc.md",
+		scope: "project",
+		projectCwd: projA,
+		title: "HPC",
+		content: "Old",
+	};
+	await upsertCall("memory.upsert", { ...base, host: "hpc-02" });
+	await upsertCall("memory.upsert", { ...base, host: "" });
+	expect(savedHosts).toEqual(["hpc-02", ""]);
 });

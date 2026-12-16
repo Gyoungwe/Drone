@@ -137,7 +137,19 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 	if (input.id && existingRef?.layer !== scope) throw new NshHostError("INVALID_ARGS", "Invalid memory id");
 	const memoryType = normalizeProposalType(input.type) ?? "project";
 	const host = memoryType === "reference" ? normalizeHostAlias(input.host) : undefined;
-	if (existingRef) await mem.edit(cwd, existingRef, { title, body: content, ...(host ? { host } : {}) });
+	if (existingRef) {
+		const editHost =
+			input.host === ""
+				? ""
+				: input.type === undefined || normalizeProposalType(input.type) === "reference"
+					? normalizeHostAlias(input.host)
+					: undefined;
+		await mem.edit(cwd, existingRef, {
+			title,
+			body: content,
+			...(editHost !== undefined ? { host: editHost } : {}),
+		});
+	}
 	const ref =
 		existingRef ??
 		(

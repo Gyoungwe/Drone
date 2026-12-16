@@ -12,7 +12,7 @@ import { makeRemoteCommandPolicy } from "../permissions/remote-command-policy";
 import { normalizeSshHostTarget } from "../permissions/ssh-host-scope";
 import type { AskGate } from "../session/ask-gate";
 import type { ChildPermissionContext } from "../tools/subagent/child-permission-context";
-import { ASK_USER_ANSWERED_TOPIC } from "./ask-user-memory-proposal";
+import { ASK_USER_ANSWERED_TOPIC, markAskUserAnsweredEvent } from "./ask-user-memory-proposal";
 import { getChildEventCaller } from "./child-event-bus";
 
 export const PI_CORE_ASK_TOPIC = "pi-core:ask/v1";
@@ -157,13 +157,22 @@ function handlePiCoreAsk(bus: EventBus, raw: unknown, options: AnswerPiCoreAskOp
 	void askPromise.then(
 		(response) => {
 			const sent = responder.reply(response);
-			if (sent && response.kind === "answer" && !callerSessionId && typeof payload.sessionId === "string") {
-				bus.emit(ASK_USER_ANSWERED_TOPIC, {
-					v: 1,
-					sessionId: payload.sessionId,
-					request,
-					response,
-				});
+			if (
+				sent &&
+				response.kind === "answer" &&
+				!callerSessionId &&
+				typeof payload.sessionId === "string" &&
+				!options.childContext?.(payload.sessionId)
+			) {
+				bus.emit(
+					ASK_USER_ANSWERED_TOPIC,
+					markAskUserAnsweredEvent({
+						v: 1,
+						sessionId: payload.sessionId,
+						request,
+						response,
+					}),
+				);
 			}
 		},
 		() => responder.reply({ kind: "cancel" }),

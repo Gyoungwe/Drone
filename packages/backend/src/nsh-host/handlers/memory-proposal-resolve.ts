@@ -10,6 +10,7 @@ import {
 	type ResolveProposalOptions,
 } from "../types";
 import {
+	areSameProjectPaths,
 	inferProposalScope,
 	normalizeAbsoluteCwd,
 	normalizeProposalBasis,
@@ -188,6 +189,7 @@ async function resolveProposalViaPiCore(p: PiCoreResolveParams): Promise<MemoryI
 			choice,
 			projectPath: cwd,
 			globalDir: resolveGlobalMemoryDir({ agentDir: ctx.agentDir }),
+			...(suggestedType ? { type: suggestedType } : {}),
 			...(opts.editedTitle !== undefined ? { editedName: opts.editedTitle } : {}),
 			...(opts.editedContent !== undefined ? { editedBody: opts.editedContent } : {}),
 			...(p.idempotencyKey ? { idempotencyKey: p.idempotencyKey } : {}),
@@ -241,7 +243,7 @@ async function resolveProposalTargetCwd(
 	choice: "project" | "global" | "discard",
 	opts: ResolveProposalOptions,
 ): Promise<{ readonly cwd: string; readonly sourceProjectCwd?: string }> {
-	const rawSourceCwd = normalizeAbsoluteCwd(found.sourceProjectCwd);
+	const rawSourceCwd = normalizeAbsoluteCwd(found.sourceProjectCwd) ?? normalizeAbsoluteCwd(found.cwd);
 	if (choice === "discard") {
 		return {
 			cwd: rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd,
@@ -257,9 +259,9 @@ async function resolveProposalTargetCwd(
 	}
 	if (rawSourceCwd) {
 		const lockedCwd = await deps.resolveMemoryCwd(ctx, rawSourceCwd);
-		if (opts.projectCwd?.trim()) {
+		if (opts.projectCwd !== undefined) {
 			const requestedCwd = await deps.resolveMemoryCwd(ctx, opts.projectCwd);
-			if (requestedCwd !== lockedCwd) {
+			if (!(await areSameProjectPaths(lockedCwd, requestedCwd))) {
 				throw new NshHostError(
 					"SOURCE_PROJECT_MISMATCH",
 					`Proposal is locked to source project ${lockedCwd} and cannot be saved to ${requestedCwd}`,

@@ -9,25 +9,44 @@ const HOST_ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_USER_QUOTE_LEN = 500;
 const MAX_TITLE_LEN = 120;
 
+const trustedAskUserAnsweredEvents = new WeakSet<object>();
+
+export function markAskUserAnsweredEvent(event: AskUserAnsweredEvent): AskUserAnsweredEvent {
+	trustedAskUserAnsweredEvents.add(event);
+	return event;
+}
+
+export function isTrustedAskUserAnsweredEvent(value: unknown): value is AskUserAnsweredEvent {
+	return value !== null && typeof value === "object" && trustedAskUserAnsweredEvents.has(value);
+}
+
 const SENSITIVE_FIELD_RE =
-	/\b(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|bearer|private[_-]?key|client[_-]?secret|credential|cookie|session[_-]?token)\b|密码|口令|密钥|令牌|私钥|凭证/i;
+	/(?<![A-Za-z0-9])(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|bearer|private[_-]?key|client[_-]?secret|credential|cookie|session[_-]?token|token)(?![A-Za-z0-9])|密码|口令|密钥|令牌|私钥|凭证/i;
 
 const SECRET_VALUE_RE =
-	/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]{12,})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i;
+	/\bBearer\s+\S+|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}(?![A-Za-z0-9])|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})|-----BEGIN\s+(?:[A-Z0-9]{1,32}\s+){0,4}PRIVATE KEY-----/i;
 
-const INVISIBLE_OR_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
-const TAG_ESCAPE_RE = /<\/?[a-z][a-z0-9_-]*(?:\s[^>]*)?>|<!--\s*drone:durable-memory\s*-->/i;
+const INVISIBLE_OR_BIDI_RE =
+	/[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+const TAG_ESCAPE_RE =
+	/<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>|<!--[^>]*drone:durable-memory[^>]*-->/iu;
 
 function hasUnsafeControlOrInvisibleChar(text: string): boolean {
 	if (INVISIBLE_OR_BIDI_RE.test(text)) return true;
 	for (let i = 0; i < text.length; i++) {
 		const code = text.charCodeAt(i);
-		if ((code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f)) && code !== 0x09) {
+		if (
+			(code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+			code === 0x7f ||
+			(code >= 0x80 && code <= 0x9f)
+		) {
 			return true;
 		}
 	}
 	return false;
 }
+
+const NEGATIVE_EPHEMERAL_VALUES = new Set(["cancel", "skip", "abort", "deny", "取消", "跳过", "拒绝"]);
 
 const EPHEMERAL_CONFIRM_VALUES = new Set([
 	"yes",
@@ -98,7 +117,7 @@ export interface AskUserMemoryProposalEntry {
 export function normalizeHostAlias(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const trimmed = value.trim();
-	return HOST_ALIAS_RE.test(trimmed) ? trimmed : undefined;
+	return HOST_ALIAS_RE.test(trimmed) && !trimmed.includes("..") ? trimmed : undefined;
 }
 
 export function containsSensitiveOrUnsafeContent(text: string): boolean {
@@ -149,9 +168,17 @@ function isEphemeralConfirmation(
 	if (item.values.length !== 1) return false;
 	const val = (item.values[0] ?? "").toLowerCase();
 	const label = (item.displayValues[0] ?? "").toLowerCase();
+	if (NEGATIVE_EPHEMERAL_VALUES.has(val) || NEGATIVE_EPHEMERAL_VALUES.has(label)) return true;
 	if (!EPHEMERAL_CONFIRM_VALUES.has(val) && !EPHEMERAL_CONFIRM_VALUES.has(label)) return false;
+	const allOptionsEphemeral =
+		item.question.options.length > 0 &&
+		item.question.options.every(
+			(opt) =>
+				EPHEMERAL_CONFIRM_VALUES.has(opt.value.trim().toLowerCase()) ||
+				EPHEMERAL_CONFIRM_VALUES.has(opt.label.trim().toLowerCase()),
+		);
 	const header = `${request.title ?? ""} ${item.question.label} ${item.question.prompt}`;
-	return EPHEMERAL_PROMPT_RE.test(header) || item.question.options.length <= 2;
+	return EPHEMERAL_PROMPT_RE.test(header) || item.question.options.length <= 2 || allOptionsEphemeral;
 }
 
 function extractHost(items: readonly AnsweredItem[]): string | undefined {
@@ -214,18 +241,19 @@ export function buildAskUserMemoryProposal(input: {
 	for (const item of items) {
 		const label = item.question.label.trim() || item.question.prompt.trim();
 		const answerText = formatAnswerText(item);
-		const securityBlob = `${input.request.title ?? ""}\n${label}\n${item.question.prompt}\n${answerText}\n${item.values.join(" ")}`;
+		const securityBlob = `${input.request.title ?? ""}\n${item.question.id}\n${label}\n${item.question.prompt}\n${answerText}\n${item.values.join(" ")}`;
 		if (containsSensitiveOrUnsafeContent(securityBlob)) return null;
 		rawLines.push(`- ${label}: ${answerText}`);
 		quoteParts.push(`${label}: ${answerText}`);
 	}
 
 	const firstItem = items[0];
+	const itemHeading = (item: AnsweredItem) => item.question.label.trim() || item.question.prompt.trim();
 	const rawTitle =
 		input.request.title?.trim() ||
 		(items.length === 1 && firstItem
-			? `${firstItem.question.label.trim()}: ${formatAnswerText(firstItem)}`
-			: items.map((i) => i.question.label.trim()).join(" / "));
+			? `${itemHeading(firstItem)}: ${formatAnswerText(firstItem)}`
+			: items.map(itemHeading).filter(Boolean).join(" / "));
 	const suggestedTitle = rawTitle.replaceAll(/\s+/g, " ").trim().slice(0, MAX_TITLE_LEN);
 	const suggestedContent = rawLines.join("\n").trim();
 	const userQuote = quoteParts.join("; ").replaceAll(/\s+/g, " ").trim().slice(0, MAX_USER_QUOTE_LEN);
@@ -245,7 +273,9 @@ export function buildAskUserMemoryProposal(input: {
 		extractedHost,
 	);
 	const host = suggestedType === "reference" ? extractedHost : undefined;
-	const sourceProjectCwd = input.cwd && isAbsolute(input.cwd.trim()) ? input.cwd.trim() : undefined;
+	const trimmedCwd = input.cwd?.trim();
+	const sourceProjectCwd =
+		trimmedCwd && !trimmedCwd.includes("\0") && isAbsolute(trimmedCwd) ? trimmedCwd : undefined;
 	const hash = createHash("sha256")
 		.update(`${sessionId}\0${input.request.toolCallId}\0${suggestedContent}`)
 		.digest("hex")

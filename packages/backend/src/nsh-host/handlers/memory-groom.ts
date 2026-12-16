@@ -1,4 +1,4 @@
-import type { MemoryEntryRef } from "@drone/shared";
+import { MEMORY_ERROR_CODES, type MemoryEntryRef } from "@drone/shared";
 import { normalizeHostAlias } from "../../extensions/ask-user-memory-proposal";
 import type { PiCoreGroomSuggestion, PiCoreLocation } from "../../extensions/pi-core-library";
 import { resolveGlobalMemoryDir } from "../../services/memory-global-dir";
@@ -79,6 +79,12 @@ function normalizeLimit(raw: unknown): number | undefined {
 	return rounded >= 1 ? Math.min(rounded, 100) : undefined;
 }
 
+function parseOptionalGroomScope(raw: unknown): "project" | "global" | undefined {
+	if (raw === undefined) return undefined;
+	if (raw === "project" || raw === "global") return raw;
+	throw new NshHostError("INVALID_ARGS", `Invalid memory groom scope: ${String(raw)}`);
+}
+
 export async function previewMemoryGroom(
 	ctx: NshHostContext,
 	deps: MemoryGroomDeps,
@@ -91,17 +97,20 @@ export async function previewMemoryGroom(
 	}
 
 	const input = (rawInput && typeof rawInput === "object" ? rawInput : {}) as MemoryGroomPreviewInput;
-	const scope = input.scope === "project" || input.scope === "global" ? input.scope : undefined;
+	const scope = parseOptionalGroomScope(input.scope);
 	const limit = normalizeLimit(input.limit);
+	const hasExplicitProjectCwd = input.projectCwd !== undefined;
 	const locations: PiCoreLocation[] = [];
 
 	if (scope !== "global") {
-		const rawCwd = input.projectCwd?.trim() || ctx.defaultCwd;
-		if (scope === "project") {
-			const cwd = await deps.resolveMemoryCwd(ctx, rawCwd);
+		if (hasExplicitProjectCwd) {
+			const cwd = await deps.resolveMemoryCwd(ctx, String(input.projectCwd));
+			locations.push({ layer: "project", projectPath: cwd });
+		} else if (scope === "project") {
+			const cwd = await deps.resolveMemoryCwd(ctx, ctx.defaultCwd);
 			locations.push({ layer: "project", projectPath: cwd });
 		} else {
-			const cwd = await deps.resolveMemoryCwd(ctx, rawCwd).catch(() => null);
+			const cwd = await deps.resolveMemoryCwd(ctx, ctx.defaultCwd).catch(() => null);
 			if (cwd) locations.push({ layer: "project", projectPath: cwd });
 		}
 	}
@@ -115,7 +124,13 @@ export async function previewMemoryGroom(
 		try {
 			preview = await mem.groomPreview(location, limit ? { limit } : undefined);
 		} catch (error) {
-			if (scope === undefined && location.layer === "project") continue;
+			const isUnavailableAutoProbe =
+				scope === undefined &&
+				!hasExplicitProjectCwd &&
+				location.layer === "project" &&
+				error instanceof Error &&
+				error.message === MEMORY_ERROR_CODES.projectLayerUnavailable;
+			if (isUnavailableAutoProbe) continue;
 			throw error;
 		}
 		if (preview === null) {
@@ -148,7 +163,7 @@ export async function applyMemoryGroom(
 	if (!proposalId || !baselineHash) {
 		throw new NshHostError("INVALID_ARGS", "proposalId and baselineHash are required");
 	}
-	const scope = input.scope === "global" ? "global" : "project";
+	const scope = parseOptionalGroomScope(input.scope) ?? "project";
 	const location: PiCoreLocation =
 		scope === "global"
 			? { layer: "global", globalDir: resolveGlobalMemoryDir({ agentDir: ctx.agentDir }) }

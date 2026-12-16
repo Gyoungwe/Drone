@@ -152,6 +152,11 @@ async function findEntriesBySource(
 	return results;
 }
 
+function resolveEditHost(entry: PiCoreEntry, patch: MemoryEditPatchWithHost): string | undefined {
+	if (entry.type !== "reference") return undefined;
+	return patch.host === "" ? "" : normalizeHostAlias(patch.host ?? entry.host);
+}
+
 export function createMemoryUserPort(
 	piCore: PiCoreSource,
 	options: MemoryUserPortOptions = {},
@@ -176,7 +181,7 @@ export function createMemoryUserPort(
 		if (!entry) throw new Error(`No such memory entry: ${ref.file}`);
 		const claim = patch.claim ?? entry.claim ?? undefined;
 		const sources = patch.sources ?? entry.sources;
-		const host = entry.type === "reference" ? normalizeHostAlias(patch.host ?? entry.host) : undefined;
+		const host = resolveEditHost(entry, patch);
 		return receipt(
 			lib.saveMemoryAsUser(location, {
 				file: ref.file,
@@ -185,7 +190,7 @@ export function createMemoryUserPort(
 				description: patch.description ?? entry.description,
 				body: patch.body ?? entry.body,
 				...(claim ? { claim } : {}),
-				...(host ? { host } : {}),
+				...(host !== undefined ? { host } : {}),
 				...(sources?.length ? { sources } : {}),
 			}),
 		);

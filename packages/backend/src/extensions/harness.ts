@@ -1,5 +1,4 @@
 import { isAbsolute } from "node:path";
-import type { AskRequest, AskResponse } from "@drone/shared";
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import type { MemoryProposalBasis } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
@@ -7,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } 
 import {
 	ASK_USER_ANSWERED_TOPIC,
 	buildAskUserMemoryProposal,
+	isTrustedAskUserAnsweredEvent,
 	normalizeHostAlias,
 } from "./ask-user-memory-proposal";
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
@@ -123,7 +123,7 @@ function parseBasis(value: unknown): MemoryProposalBasis | undefined {
 function parseAbsolutePath(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const trimmed = value.trim();
-	return trimmed && isAbsolute(trimmed) ? trimmed : undefined;
+	return trimmed && !trimmed.includes("\0") && isAbsolute(trimmed) ? trimmed : undefined;
 }
 
 function normalizeProposalContent(value: string): string {
@@ -226,10 +226,9 @@ function askUserProposalListeners(
 	if (session.kind !== "main") return [];
 	return [
 		bus.on(ASK_USER_ANSWERED_TOPIC, (raw) => {
-			if (!isPayload(raw) || raw.sessionId !== session.id) return;
+			if (!isTrustedAskUserAnsweredEvent(raw) || raw.sessionId !== session.id) return;
 			if (!ctx.isProjectTrusted?.()) return;
-			const request = raw.request as Omit<AskRequest, "id" | "sessionId"> | undefined;
-			const response = raw.response as AskResponse | undefined;
+			const { request, response } = raw;
 			if (!request || !response || !Array.isArray(request.questions)) return;
 			const entry = buildAskUserMemoryProposal({
 				sessionId: session.id,
