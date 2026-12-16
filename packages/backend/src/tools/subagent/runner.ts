@@ -28,7 +28,11 @@ import {
 	resolveChildEffectiveCapabilities,
 	resolveChildSessionTools,
 } from "./child-mcp";
-import { createChildPermissionModeResolver, summarizeChildTask } from "./child-permission-context";
+import {
+	buildChildPermissionGateOptions,
+	createChildPermissionModeResolver,
+	summarizeChildTask,
+} from "./child-permission-context";
 import { type ChildProjectTrust, createChildSettingsManager } from "./child-settings";
 import { createLiveChildSessionControls, type LiveChildSessionHostDependencies } from "./live-child-session";
 import { openOrCreateChildSessionManager } from "./resume-session";
@@ -123,6 +127,9 @@ export interface SpawnBotChildRequest {
 	readonly resumeSessionFile?: string;
 	readonly tainted?: boolean;
 	readonly taintSources?: readonly string[];
+	readonly runDir?: string;
+	readonly protectedDataDirs?: readonly string[];
+	readonly isolationVerified?: boolean;
 }
 
 export interface SpawnBotChildDeps extends LiveChildSessionHostDependencies {
@@ -295,23 +302,15 @@ export async function spawnBotChildSession(
 					source: { botName: botLabel, ...(taskSummary ? { taskSummary } : {}) },
 				})
 		: undefined;
-	const childPermissionMode = getEffectiveMode;
-	const permission = makePermissionGateExtensions(agentDir, {
-		bundled: deps.extensionHarness?.bundled(),
-		projectRoot: canonicalCwd,
-		confirm,
-		getMode: getEffectiveMode,
-		irreversibleMode: childPermissionMode,
-		...(req.tainted
-			? {
-					getTaint: () => ({
-						tainted: true,
-						interactive: req.parentHasUser === true && Boolean(confirm),
-						...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
-					}),
-				}
-			: {}),
-	});
+	const permission = makePermissionGateExtensions(
+		agentDir,
+		buildChildPermissionGateOptions(req, {
+			bundled: deps.extensionHarness?.bundled(),
+			projectRoot: canonicalCwd,
+			confirm,
+			getEffectiveMode,
+		}),
+	);
 	const inlineFactories = placeFinalPermissionCheckLast([
 		permission.gate,
 		...childMcpExtensions(mcpServers, agentDir),

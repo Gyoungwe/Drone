@@ -1,6 +1,7 @@
 export * from "./client-types.ts";
 export * from "./frames.ts";
 export * from "./host-types.ts";
+export * from "./research-plan-types.ts";
 export * from "./shared-types.ts";
 export * from "./types-connectors.ts";
 export * from "./types-knowledge.ts";

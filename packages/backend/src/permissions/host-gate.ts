@@ -30,6 +30,15 @@ export interface PermissionGateOptions {
 	irreversibleMode?: () => PermissionMode;
 	/** Optional taint state for the session; when tainted, mode-independent taint-guard enforces high-risk tool gates. */
 	getTaint?: () => { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean } | undefined;
+	/** Optional bioinformatics run-dir isolation context for mode-independent L1 path & bash isolation gating. */
+	getRunDir?: () =>
+		| {
+				runDir?: string;
+				protectedDataDirs?: readonly string[];
+				isolationVerified?: boolean;
+				interactive?: boolean;
+		  }
+		| undefined;
 }
 
 export interface PermissionGateExtensions {
@@ -104,6 +113,7 @@ function resolveLocalTarget(
 }
 
 const TAINT_CONTEXT_PROP = "__droneTaintContext";
+const RUN_DIR_CONTEXT_PROP = "__droneRunDirContext";
 
 function withCtxOverrides(
 	ctx: ExtensionContext,
@@ -111,16 +121,49 @@ function withCtxOverrides(
 		cwd?: string;
 		overrideCwd?: boolean;
 		taintContext?: { tainted: boolean; taintSources?: readonly string[]; interactive: boolean };
+		runDirContext?: {
+			runDir?: string;
+			protectedDataDirs?: readonly string[];
+			isolationVerified?: boolean;
+			interactive: boolean;
+		};
 	},
 ): ExtensionContext {
 	return new Proxy(ctx, {
 		get(target, prop) {
 			if (overrides.overrideCwd && prop === "cwd") return overrides.cwd;
 			if (overrides.taintContext && prop === TAINT_CONTEXT_PROP) return overrides.taintContext;
+			if (overrides.runDirContext && prop === RUN_DIR_CONTEXT_PROP) return overrides.runDirContext;
 			const value = Reflect.get(target, prop, target);
 			return typeof value === "function" ? value.bind(target) : value;
 		},
 	});
+}
+
+function buildTaintContext(options: PermissionGateOptions | undefined, interactive: boolean) {
+	const taint = options?.getTaint?.();
+	if (!taint?.tainted) return undefined;
+	return {
+		tainted: true,
+		...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
+		interactive: taint.interactive !== undefined ? taint.interactive === true : interactive,
+	};
+}
+
+function buildRunDirContext(options: PermissionGateOptions | undefined, interactive: boolean) {
+	const runDir = options?.getRunDir?.();
+	if (!runDir) return undefined;
+	const trimmedRunDir = runDir.runDir?.trim();
+	const protectedDataDirs = runDir.protectedDataDirs?.filter(
+		(dir): dir is string => typeof dir === "string" && dir.trim().length > 0,
+	);
+	if (!trimmedRunDir && !protectedDataDirs?.length) return undefined;
+	return {
+		...(trimmedRunDir ? { runDir: trimmedRunDir } : {}),
+		...(protectedDataDirs?.length ? { protectedDataDirs } : {}),
+		...(runDir.isolationVerified !== undefined ? { isolationVerified: runDir.isolationVerified } : {}),
+		interactive: runDir.interactive !== undefined ? runDir.interactive === true : interactive,
+	};
 }
 
 function createCheck(agentDir: string, options?: PermissionGateOptions) {
@@ -141,21 +184,15 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 		const local = event.toolName === "direct_job" && input.host === "local" && input.action === "submit";
 		const target = local ? resolveLocalTarget(projectRoot, input.cwd) : { projectRoot, cwd: ctx.cwd };
 		const interactive = Boolean(options?.confirm);
-		const taint = options?.getTaint?.();
-		const taintInteractive = taint?.interactive !== undefined ? taint.interactive === true : interactive;
-		const taintContext = taint?.tainted
-			? {
-					tainted: true,
-					...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
-					interactive: taintInteractive,
-				}
-			: undefined;
+		const taintContext = buildTaintContext(options, interactive);
+		const runDirContext = buildRunDirContext(options, interactive);
 		const effectiveCtx =
-			local || taintContext
+			local || taintContext || runDirContext
 				? withCtxOverrides(ctx, {
 						overrideCwd: local,
 						cwd: target.cwd,
 						taintContext,
+						runDirContext,
 					})
 				: ctx;
 		const data: EvaluatePermission<ToolCallEvent, ExtensionContext> = {

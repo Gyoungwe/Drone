@@ -1,6 +1,5 @@
-import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { toolTargetPath } from "./paths.ts";
+import { lstatSync } from "node:fs";
+import { canonicalizeTargetSync, isInsideRoot, toolTargetPath } from "./paths.ts";
 
 export interface TaintContext {
 	readonly tainted?: boolean;
@@ -113,43 +112,6 @@ function normalizeSources(sources: readonly string[] | undefined): string[] {
 function isSensitivePath(targetPath: string): boolean {
 	const normalized = targetPath.replaceAll("\\", "/");
 	return SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(normalized));
-}
-
-function realpathNative(targetPath: string): string {
-	return typeof realpathSync.native === "function"
-		? realpathSync.native(targetPath)
-		: realpathSync(targetPath);
-}
-
-function canonicalizeTargetSync(targetPath: string): string | undefined {
-	let cursor = resolve(targetPath);
-	const suffix: string[] = [];
-	for (;;) {
-		try {
-			return resolve(realpathNative(cursor), ...suffix);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
-			try {
-				lstatSync(cursor);
-				// Dangling symlink: never treat as an ordinary non-existent file.
-				return undefined;
-			} catch (missing) {
-				if ((missing as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
-			}
-			const parent = dirname(cursor);
-			if (parent === cursor) return undefined;
-			suffix.unshift(basename(cursor));
-			cursor = parent;
-		}
-	}
-}
-
-function isInsideRoot(root: string, target: string): boolean {
-	const fold = process.platform === "win32" || process.platform === "darwin";
-	const a = fold ? root.toLowerCase() : root;
-	const b = fold ? target.toLowerCase() : target;
-	const rel = relative(a, b);
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function extractPathsFromInput(input: Record<string, unknown>): string[] {

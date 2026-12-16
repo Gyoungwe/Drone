@@ -22,6 +22,14 @@ function createGateRunner(
 		getTaint?: () =>
 			| { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean }
 			| undefined;
+		getRunDir?: () =>
+			| {
+					runDir?: string;
+					protectedDataDirs?: readonly string[];
+					isolationVerified?: boolean;
+					interactive?: boolean;
+			  }
+			| undefined;
 	},
 ) {
 	const confirms: Array<{ title: string; message: string }> = [];
@@ -29,6 +37,7 @@ function createGateRunner(
 		projectRoot: options.projectRoot,
 		...(options.mode ? { getMode: () => options.mode ?? "default" } : {}),
 		...(options.getTaint ? { getTaint: options.getTaint } : {}),
+		...(options.getRunDir ? { getRunDir: options.getRunDir } : {}),
 		confirm: async (title, message) => {
 			confirms.push({ title, message });
 			return false;
@@ -260,6 +269,54 @@ it("propagates taint state across host-gate to harness in fullAccess (interactiv
 		});
 		await expect(cleanRunner.run("bash", { command: "echo ok" })).resolves.toBeUndefined();
 		expect(cleanRunner.confirms).toHaveLength(0);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});
+
+it("propagates run-dir and protectedDataDirs across host-gate to harness in fullAccess", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-rundir-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-rundir-proj-"));
+	const rawData = join(proj, "data", "raw");
+	const runDir = join(proj, ".drone-runs", "s1", "t4", "a1");
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	mkdirSync(rawData, { recursive: true });
+	mkdirSync(runDir, { recursive: true });
+	try {
+		const fgRunner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getRunDir: () => ({
+				runDir,
+				protectedDataDirs: [rawData],
+				isolationVerified: false,
+				interactive: true,
+			}),
+		});
+		expect(await fgRunner.run("write", { path: "data/raw/x.fastq", content: "bad" })).toMatchObject({
+			block: true,
+			reason: expect.stringContaining("protected"),
+		});
+		expect(fgRunner.confirms).toHaveLength(0);
+		expect(await fgRunner.run("bash", { command: "echo hi" })).toMatchObject({ block: true });
+		expect(fgRunner.confirms).toHaveLength(1);
+
+		const bgRunner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getRunDir: () => ({ protectedDataDirs: [rawData], isolationVerified: false, interactive: false }),
+		});
+		expect(await bgRunner.run("write", { path: "data/raw/x.fastq", content: "bad" })).toMatchObject({
+			block: true,
+		});
+		expect(await bgRunner.run("bash", { command: "echo hi" })).toMatchObject({
+			block: true,
+			reason: expect.stringContaining("fail-closed"),
+		});
+		expect(bgRunner.confirms).toHaveLength(0);
 	} finally {
 		rmSync(agentDir, { recursive: true, force: true });
 		rmSync(proj, { recursive: true, force: true });
