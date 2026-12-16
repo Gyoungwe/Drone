@@ -1,7 +1,7 @@
-import { realpathSync, statSync } from "node:fs";
-import { readFile, realpath } from "node:fs/promises";
+import { realpath, realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import type { ProjectRosterState } from "@drone/shared";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { dailyWorkspaceDir } from "../memory/placement";
@@ -66,13 +66,22 @@ export function canonical(path: string): string {
 	}
 }
 
+/**
+ * 非 native 异步 realpath（`util.promisify(fs.realpath)`）：
+ * 在 Node.js 中与 `fs.realpathSync` 共享同一套 JS `lstat`/`readlink` 语义，
+ * 既走 libuv 异步线程池（不阻塞主事件循环），又不会像 `fs/promises.realpath`（`uv_fs_realpath` /
+ * `GetFinalPathNameByHandleW`）那样在 Windows 上展开 8.3 短路径（如 `RUNNER~1` → `runneradmin`），
+ * 保证异步路径归一化与同步 `canonical()` / `realpathSync()` 跨平台逐字符一致。
+ */
+export const realpathAsync: (path: string) => Promise<string> = promisify(realpath);
+
 export const DEFAULT_CANONICAL_TIMEOUT_MS = 1500;
 const inFlightCanonical = new Map<string, Promise<string>>();
 const timedOutCanonical = new Set<string>();
 
 async function resolveCanonicalWalk(resolved: string): Promise<string> {
 	try {
-		return await realpath(resolved);
+		return await realpathAsync(resolved);
 	} catch {
 		let cursor = resolved;
 		for (;;) {
@@ -80,7 +89,7 @@ async function resolveCanonicalWalk(resolved: string): Promise<string> {
 			if (parent === cursor) return resolved;
 			cursor = parent;
 			try {
-				const realBase = await realpath(cursor);
+				const realBase = await realpathAsync(cursor);
 				const tail = relative(cursor, resolved);
 				return tail ? join(realBase, tail) : realBase;
 			} catch {
@@ -91,8 +100,8 @@ async function resolveCanonicalWalk(resolved: string): Promise<string> {
 }
 
 /**
- * 异步版 `canonical`：走 `fs/promises.realpath`（libuv 线程池），同路径在途去重防打满 libuv 线程池，
- * 并带软超时降级到 `resolve(path)`，避免 macOS TCC 受保护目录在启动扫描阶段卡死 Node 主事件循环。
+ * 异步版 `canonical`：走 `util.promisify(fs.realpath)`（libuv 异步执行，与 `realpathSync` 语义一致），
+ * 同路径在途去重防打满 libuv 线程池，并带软超时降级到 `resolve(path)`，避免 macOS TCC 受保护目录在启动扫描阶段卡死 Node 主事件循环。
  */
 export async function canonicalAsync(
 	path: string,
