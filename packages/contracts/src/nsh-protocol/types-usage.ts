@@ -113,7 +113,23 @@ export interface UsageRankings {
 	readonly commands: readonly UsageCommandRankItem[];
 }
 
+export interface UsageCleanupInput {
+	readonly kind: "skill" | "mcp";
+	readonly id: string;
+	readonly action: "disable" | "remove";
+}
+export interface UsageCleanupCandidate extends Pick<UsageCleanupInput, "kind" | "id"> {
+	readonly name: string;
+	readonly source?: string;
+	readonly usageCount: number;
+	readonly lastUsedAt: string | null;
+	readonly idleDays: number | null;
+	readonly enabled: boolean;
+	readonly removable: boolean;
+}
+
 export interface UsageStatsReport {
+	readonly cleanupCandidates?: readonly UsageCleanupCandidate[];
 	readonly version: 1;
 	readonly updatedAt: string | null;
 	readonly range?: UsageStatsRange;

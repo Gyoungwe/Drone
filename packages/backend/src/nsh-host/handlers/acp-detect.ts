@@ -152,7 +152,7 @@ export interface McpServerInput {
 	enabled?: unknown;
 }
 
-function validateMcpName(rawName: unknown): string {
+export function validateMcpName(rawName: unknown): string {
 	const name = typeof rawName === "string" ? rawName.trim() : "";
 	if (!MCP_NAME_RE.test(name) || isPrototypeKey(name)) {
 		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
@@ -160,7 +160,7 @@ function validateMcpName(rawName: unknown): string {
 	return name;
 }
 
-function validateHttpsUrl(rawUrl: unknown): string {
+export function validateHttpsUrl(rawUrl: unknown): string {
 	if (typeof rawUrl !== "string" || !rawUrl.trim()) {
 		throw new NshHostError("INVALID_ARGS", "HTTPS URL is required");
 	}
@@ -182,7 +182,7 @@ function validateHttpsUrl(rawUrl: unknown): string {
 	return parsed.href;
 }
 
-function validateStdioConfig(input: McpServerInput): {
+export function validateStdioConfig(input: McpServerInput): {
 	command: string;
 	args?: string[];
 	env?: Record<string, string>;

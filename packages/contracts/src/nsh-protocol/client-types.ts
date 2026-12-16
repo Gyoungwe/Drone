@@ -1,5 +1,5 @@
 import type { TodoItem } from "./shared-types.ts";
-import type { UsageStatsQuery, UsageStatsReport } from "./types-usage.ts";
+import type { UsageCleanupInput, UsageStatsQuery, UsageStatsReport } from "./types-usage.ts";
 
 export type InsectId = "bee" | "ant" | "beetle" | "butterfly" | "mantis" | (string & {});
 
@@ -151,6 +151,9 @@ export interface NshRpcV041Methods {
 		limit?: number,
 	) => Promise<WorkspaceSearchFileEntry[]>;
 	"settings.getUsageStats": (input?: UsageStatsQuery) => Promise<UsageStatsReport>;
+	"settings.cleanupIdleCapability": (
+		input: UsageCleanupInput,
+	) => Promise<UsageCleanupInput & { ok: boolean }>;
 }
 
 export interface FileDiffPreview {

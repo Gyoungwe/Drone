@@ -14,6 +14,7 @@ import { readBundledExtensions } from "../../extensions/bundled";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import type * as T from "../types";
 import { NshHostError } from "../types";
+import { candidates, cleanup } from "./settings-usage-cleanup";
 import {
 	buildUsageReport,
 	emptyUsageSnapshot,
@@ -302,15 +303,18 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 		}
 	};
 	return {
+		"settings.cleanupIdleCapability": async (raw) => cleanup(ctx, raw, readUsageStats(filePath)),
 		"settings.getUsageStats": async (raw) => {
 			const query = parseUsageQuery(raw);
 			const now = new Date();
-			return buildUsageReport(
-				readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now),
+			const stats = readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now);
+			const report = buildUsageReport(
+				stats,
 				await readInstalledCatalog(ctx),
 				now,
 				await readTokensSafe(now, query),
 			);
+			return { ...report, cleanupCandidates: await candidates(ctx, stats) };
 		},
 		"settings.recordUsageEvent": async (raw): Promise<T.RecordUsageEventResult> => {
 			if (!raw || typeof raw !== "object" || Array.isArray(raw))

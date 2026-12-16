@@ -205,6 +205,8 @@ export interface SkillCatalogEntry {
 }
 
 export interface IntegrationToggleEntry {
+	readonly usageCount?: number;
+	readonly lastUsedAt?: string | null;
 	readonly id: string;
 	readonly kind: "mcp" | "acp";
 	readonly name: string;
