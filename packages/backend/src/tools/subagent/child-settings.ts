@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { SettingsManager } from "../../session-engine/sdk";
 
@@ -81,7 +81,11 @@ export function resolveChildProjectTrust(input: {
 	try {
 		parentCwd = canonicalizePath(input.parentCwd);
 		childCwd = canonicalizePath(input.childCwd);
+		if (!statSync(parentCwd).isDirectory() || !statSync(childCwd).isDirectory()) {
+			throw new Error("child-cwd-invalid: parentCwd and childCwd must be existing directories");
+		}
 	} catch (error) {
+		if (error instanceof Error && error.message.startsWith("child-cwd-")) throw error;
 		throw new Error(
 			`child-cwd-invalid: unable to canonicalize path (${error instanceof Error ? error.message : String(error)})`,
 		);

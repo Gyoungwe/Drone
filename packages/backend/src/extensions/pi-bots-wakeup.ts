@@ -178,6 +178,14 @@ function makeLifecycleEvent(run: PiBotsRunRecord, handoff?: PiBotsHandoffRecord)
 
 const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
 const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
+const UNTRUSTED_MARKER_RE = /\[?\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?\s*\]?/giu;
+
+function flattenSingleLine(text: string): string {
+	return text
+		.replaceAll(/[\r\n\0]+/gu, " ")
+		.replaceAll(/\s{2,}/gu, " ")
+		.trim();
+}
 
 function buildTaintMetaLine(
 	run: PiBotsRunRecord,
@@ -221,7 +229,7 @@ function wakeupSummary(
 	if (verdict) headerLines.push(`Verdict: ${verdict}`);
 	const tailLines: string[] = [];
 	const blockingReason = safeText(handoff?.blockingReason, 100);
-	if (blockingReason) tailLines.push(`Blocking: ${blockingReason}`);
+	if (blockingReason && !taint.tainted) tailLines.push(`Blocking: ${flattenSingleLine(blockingReason)}`);
 	const findings = handoff?.findings?.length ?? 0;
 	const checks = handoff?.checksRun?.length ?? 0;
 	if (findings > 0 || checks > 0) {
@@ -229,7 +237,7 @@ function wakeupSummary(
 		tailLines.push(`Stats: checks=${passed}/${checks}, findings=${findings}`);
 	}
 	const reportPath = safeText(handoff?.reportPath, 120);
-	if (reportPath) tailLines.push(`Full report: ${reportPath}`);
+	if (reportPath) tailLines.push(`Full report: ${flattenSingleLine(reportPath)}`);
 	const instruction =
 		verification === "signed"
 			? "如需完整正文请按需读取回执。请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。"
@@ -238,19 +246,27 @@ function wakeupSummary(
 	const tailText = tailLines.length > 0 ? `\n${tailLines.join("\n")}` : "";
 	const bodyBudget = Math.max(0, WAKEUP_SUMMARY_MAX_CHARS - instruction.length - 1);
 	const summaryBudget = Math.max(0, bodyBudget - headerText.length - tailText.length - 1);
+	const untrustedBody =
+		taint.tainted && blockingReason ? `${rawSummary} | Blocking: ${blockingReason}` : rawSummary;
 	const summaryLine = taint.tainted
-		? formatDelimitedSummary(rawSummary, summaryBudget)
-		: rawSummary.slice(0, summaryBudget);
-	const body = `${headerText}${summaryLine ? `\n${summaryLine}` : ""}${tailText}`.slice(0, bodyBudget);
+		? formatDelimitedSummary(untrustedBody, summaryBudget)
+		: flattenSingleLine(rawSummary).slice(0, summaryBudget);
+	const assembledTail =
+		headerText.length + (summaryLine ? summaryLine.length + 1 : 0) + tailText.length <= bodyBudget
+			? tailText
+			: tailText.slice(
+					0,
+					Math.max(0, bodyBudget - headerText.length - (summaryLine ? summaryLine.length + 1 : 0)),
+				);
+	const body = `${headerText}${summaryLine ? `\n${summaryLine}` : ""}${assembledTail}`.slice(0, bodyBudget);
 	return `${body}\n${instruction}`.slice(0, WAKEUP_SUMMARY_MAX_CHARS);
 }
 
 function formatDelimitedSummary(summary: string, budget: number): string {
 	const overhead = UNTRUSTED_DATA_START.length + UNTRUSTED_DATA_END.length + 2;
 	if (budget <= overhead) return "";
-	const sanitized = summary
-		.replaceAll(UNTRUSTED_DATA_START, "[redacted-marker]")
-		.replaceAll(UNTRUSTED_DATA_END, "[redacted-marker]")
+	const sanitized = flattenSingleLine(summary)
+		.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]")
 		.slice(0, budget - overhead);
 	return `${UNTRUSTED_DATA_START} ${sanitized} ${UNTRUSTED_DATA_END}`;
 }
@@ -258,6 +274,7 @@ function formatDelimitedSummary(summary: string, budget: number): string {
 interface SeenRunProgress {
 	readonly revision: number;
 	readonly activitySeq: number;
+	readonly lifecycleState: ReturnType<typeof lifecycleState>;
 }
 
 interface SettledWakeupState {
@@ -267,6 +284,25 @@ interface SettledWakeupState {
 
 function normalizeActivitySeq(value: unknown): number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+const SETTLED_STATES = new Set(["needs_input", "paused", "parked", "finished", "cancelled"]);
+
+function isMatchingRunRecord(
+	run: PiBotsRunRecord | undefined,
+	event: RunEvent,
+	settled: boolean,
+): run is PiBotsRunRecord {
+	if (!run) return false;
+	return (
+		run.runId === event.runId &&
+		run.dispatchId === event.dispatchId &&
+		run.sessionId === event.sessionId &&
+		run.revision === event.revision &&
+		run.state === event.state &&
+		(event.sessionFile === undefined || run.sessionFile === event.sessionFile) &&
+		(!settled || SETTLED_STATES.has(run.state))
+	);
 }
 
 async function handleRunEvent(
@@ -280,22 +316,7 @@ async function handleRunEvent(
 	if (!event || !deps.emitSessionEvent || !deps.registry) return;
 	const store = await deps.bots.store();
 	const run = store.readRunRecord(event.runId, deps.bots.agentDir());
-	if (
-		!run ||
-		run.runId !== event.runId ||
-		run.dispatchId !== event.dispatchId ||
-		run.sessionId !== event.sessionId ||
-		run.revision !== event.revision ||
-		run.state !== event.state ||
-		(event.sessionFile !== undefined && run.sessionFile !== event.sessionFile) ||
-		(settled &&
-			run.state !== "needs_input" &&
-			run.state !== "paused" &&
-			run.state !== "parked" &&
-			run.state !== "finished" &&
-			run.state !== "cancelled")
-	)
-		return;
+	if (!isMatchingRunRecord(run, event, settled)) return;
 	const caller = getChildEventCaller(raw);
 	const parentId = run.parentSessionId;
 	if (!parentId || (caller ? caller !== parentId : deps.boundSessionId?.() !== parentId)) return;
@@ -306,13 +327,15 @@ async function handleRunEvent(
 	)
 		return;
 	const activitySeq = normalizeActivitySeq(run.activitySeq);
+	const nextLifecycle = lifecycleState(run);
 	const latest = seenState.get(run.runId);
 	const isNewer =
 		!latest ||
 		run.revision > latest.revision ||
-		(run.revision === latest.revision && activitySeq > latest.activitySeq);
+		(run.revision === latest.revision &&
+			(activitySeq > latest.activitySeq || nextLifecycle !== latest.lifecycleState));
 	if (isNewer) {
-		seenState.set(run.runId, { revision: run.revision, activitySeq });
+		seenState.set(run.runId, { revision: run.revision, activitySeq, lifecycleState: nextLifecycle });
 		const { handoff } = await readVerifiedReceipt(deps.bots, store, run);
 		deps.emitSessionEvent(parentId, makeLifecycleEvent(run, handoff));
 	}

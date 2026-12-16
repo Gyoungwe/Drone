@@ -29,7 +29,7 @@ export interface PermissionGateOptions {
 	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. */
 	irreversibleMode?: () => PermissionMode;
 	/** Optional taint state for the session; when tainted, mode-independent taint-guard enforces high-risk tool gates. */
-	getTaint?: () => { tainted: boolean; taintSources?: readonly string[] } | undefined;
+	getTaint?: () => { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean } | undefined;
 }
 
 export interface PermissionGateExtensions {
@@ -142,11 +142,12 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 		const target = local ? resolveLocalTarget(projectRoot, input.cwd) : { projectRoot, cwd: ctx.cwd };
 		const interactive = Boolean(options?.confirm);
 		const taint = options?.getTaint?.();
+		const taintInteractive = taint?.interactive !== undefined ? taint.interactive === true : interactive;
 		const taintContext = taint?.tainted
 			? {
 					tainted: true,
 					...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
-					interactive,
+					interactive: taintInteractive,
 				}
 			: undefined;
 		const effectiveCtx =

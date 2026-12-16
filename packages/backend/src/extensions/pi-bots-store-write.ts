@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	type Stats,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,117 +37,185 @@ interface LockPayload {
 	createdAt: string;
 }
 
+interface LockSnapshot {
+	stat: Stats;
+	owner?: LockPayload;
+}
+
 export interface FileLockOptions {
 	readonly timeoutMs?: number;
 	readonly staleMs?: number;
 	readonly retryDelayMs?: number;
 }
 
-const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
+const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
 const DEFAULT_LOCK_STALE_MS = 30_000;
-const DEFAULT_LOCK_RETRY_MS = 20;
+const DEFAULT_LOCK_RETRY_MS = 5;
+const MAX_LOCK_BYTES = 4096;
 
-function isErrnoCode(error: unknown, code: string): boolean {
-	return Boolean(error) && typeof error === "object" && (error as NodeJS.ErrnoException).code === code;
+function errCode(error: unknown): string | undefined {
+	return error && typeof error === "object" ? (error as NodeJS.ErrnoException).code : undefined;
 }
 
-function isProcessDead(pid: number): boolean {
-	if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return false;
-	} catch (error) {
-		return isErrnoCode(error, "ESRCH");
-	}
+function isTransientWinError(error: unknown): boolean {
+	return process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(errCode(error) ?? "");
 }
 
-async function readLockOwner(lockPath: string): Promise<LockPayload | undefined> {
+function sameInode(left: Stats, right: Stats): boolean {
+	return left.ino === right.ino && left.dev === right.dev;
+}
+
+function parseLockPayload(raw: string): LockPayload | undefined {
+	if (!raw.trim()) return undefined;
 	try {
-		const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockPayload>;
+		const value: unknown = JSON.parse(raw);
+		if (!value || typeof value !== "object") return undefined;
+		const rec = value as Record<string, unknown>;
 		if (
-			typeof parsed.token === "string" &&
-			typeof parsed.pid === "number" &&
-			typeof parsed.host === "string" &&
-			typeof parsed.createdAt === "string"
+			typeof rec.token === "string" &&
+			rec.token.length > 0 &&
+			typeof rec.host === "string" &&
+			typeof rec.createdAt === "string" &&
+			typeof rec.pid === "number" &&
+			Number.isSafeInteger(rec.pid) &&
+			rec.pid > 0
 		) {
-			return parsed as LockPayload;
+			return { token: rec.token, pid: rec.pid, host: rec.host, createdAt: rec.createdAt };
 		}
-		return undefined;
 	} catch (error) {
-		if (error instanceof SyntaxError || isErrnoCode(error, "ENOENT")) return undefined;
+		if (!(error instanceof SyntaxError)) throw error;
+	}
+	return undefined;
+}
+
+function inspectLockFile(lockPath: string): LockSnapshot | undefined {
+	try {
+		const st = lstatSync(lockPath);
+		if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1 || st.size > MAX_LOCK_BYTES) {
+			throw new Error(`Unsafe lock: ${lockPath}`);
+		}
+		if (st.nlink === 0) return undefined;
+		const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+		const fd = openSync(lockPath, flags);
+		try {
+			const opened = fstatSync(fd);
+			if (!opened.isFile() || !sameInode(st, opened)) return undefined;
+			return { stat: opened, owner: parseLockPayload(readFileSync(fd, "utf8")) };
+		} finally {
+			closeSync(fd);
+		}
+	} catch (error) {
+		const code = errCode(error);
+		if (code === "ENOENT") return undefined;
+		if (code === "ELOOP") throw new Error(`Unsafe lock: ${lockPath}`, { cause: error });
 		throw error;
 	}
 }
 
-async function releaseLockIfOwned(lockPath: string, token: string): Promise<void> {
-	const current = await readLockOwner(lockPath);
-	if (current?.token !== token) return;
+function isAbandonedLock(snapshot: LockSnapshot, staleMs: number): boolean {
+	const { owner, stat } = snapshot;
+	const now = Date.now();
+	if (now - stat.mtimeMs >= staleMs) return true;
+	if (!owner) return false;
+	const createdAtMs = Date.parse(owner.createdAt);
+	if (Number.isFinite(createdAtMs) && now - createdAtMs >= staleMs) return true;
+	if (owner.host !== hostname() || owner.pid === process.pid) return false;
 	try {
-		await unlink(lockPath);
+		process.kill(owner.pid, 0);
+		return false;
 	} catch (error) {
-		if (!isErrnoCode(error, "ENOENT")) throw error;
+		const code = errCode(error);
+		if (code === "EPERM") return false;
+		if (code === "ESRCH") return true;
+		throw error;
 	}
 }
 
-async function tryReclaimStaleLock(lockPath: string, staleMs: number): Promise<void> {
-	const current = await readLockOwner(lockPath);
-	if (current) {
-		const ageMs = Date.now() - Date.parse(current.createdAt);
-		const expired = !Number.isFinite(ageMs) || ageMs > staleMs;
-		const deadOwner = current.host === hostname() && isProcessDead(current.pid);
-		if (expired || deadOwner) await releaseLockIfOwned(lockPath, current.token);
-		return;
-	}
+function createLockFile(lockPath: string): LockSnapshot {
+	const owner: LockPayload = {
+		token: randomUUID(),
+		pid: process.pid,
+		host: hostname(),
+		createdAt: new Date().toISOString(),
+	};
+	const fd = openSync(lockPath, "wx", 0o600);
+	let st: Stats | undefined;
+	let writeFailed = false;
 	try {
-		const info = await stat(lockPath);
-		if (Date.now() - info.mtimeMs > staleMs) await unlink(lockPath);
+		st = fstatSync(fd);
+		writeFileSync(fd, JSON.stringify(owner));
+		return { stat: st, owner };
 	} catch (error) {
-		if (!isErrnoCode(error, "ENOENT")) throw error;
+		writeFailed = true;
+		throw error;
+	} finally {
+		closeSync(fd);
+		if (writeFailed && st) {
+			try {
+				if (sameInode(st, lstatSync(lockPath))) unlinkSync(lockPath);
+			} catch {
+				// Best-effort cleanup of partially written lock file.
+			}
+		}
 	}
 }
 
-async function acquireFileLock(lockPath: string, opts?: FileLockOptions): Promise<string> {
-	const token = randomUUID();
+function releaseLockSnapshot(lockPath: string, expected: LockSnapshot): void {
+	try {
+		const current = inspectLockFile(lockPath);
+		if (current && sameInode(current.stat, expected.stat) && current.owner?.token === expected.owner?.token) {
+			unlinkSync(lockPath);
+		}
+	} catch (error) {
+		if (errCode(error) !== "ENOENT") throw error;
+	}
+}
+
+function tryAcquireOnce(lockPath: string, staleMs: number, allowReclaim = true): LockSnapshot | undefined {
+	try {
+		return createLockFile(lockPath);
+	} catch (error) {
+		if (errCode(error) !== "EEXIST") throw error;
+	}
+	const observed = inspectLockFile(lockPath);
+	if (!observed || !isAbandonedLock(observed, staleMs)) return undefined;
+	if (!allowReclaim) {
+		releaseLockSnapshot(lockPath, observed);
+		return undefined;
+	}
+	const guard = `${lockPath}.reclaim`;
+	const claim = tryAcquireOnce(guard, staleMs, false);
+	if (!claim) return undefined;
+	try {
+		releaseLockSnapshot(lockPath, observed);
+	} finally {
+		releaseLockSnapshot(guard, claim);
+	}
+	return undefined;
+}
+
+async function acquireFileLock(lockPath: string, opts?: FileLockOptions): Promise<LockSnapshot> {
 	const timeoutMs = opts?.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 	const staleMs = opts?.staleMs ?? DEFAULT_LOCK_STALE_MS;
 	const retryDelayMs = opts?.retryDelayMs ?? DEFAULT_LOCK_RETRY_MS;
-	const deadline = Date.now() + timeoutMs;
-	await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
+	const deadline = performance.now() + timeoutMs;
+	mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
 	for (;;) {
-		let handle: Awaited<ReturnType<typeof open>>;
 		try {
-			handle = await open(lockPath, "wx", 0o600);
+			const lock = tryAcquireOnce(lockPath, staleMs);
+			if (lock) return lock;
 		} catch (error) {
-			if (!isErrnoCode(error, "EEXIST") || Date.now() > deadline) throw error;
-			await tryReclaimStaleLock(lockPath, staleMs);
-			await delay(retryDelayMs);
-			continue;
+			if (!isTransientWinError(error)) throw error;
 		}
-		const payload: LockPayload = {
-			token,
-			pid: process.pid,
-			host: hostname(),
-			createdAt: new Date().toISOString(),
-		};
-		try {
-			await handle.writeFile(JSON.stringify(payload), "utf8");
-		} catch (error) {
-			try {
-				await unlink(lockPath);
-			} catch (unlinkErr) {
-				if (!isErrnoCode(unlinkErr, "ENOENT")) throw unlinkErr;
-			}
-			throw error;
-		} finally {
-			await handle.close();
-		}
-		return token;
+		if (performance.now() >= deadline) throw new Error(`File lock timeout: ${lockPath}`);
+		await delay(retryDelayMs);
 	}
 }
 
 /**
- * Cross-process `O_EXCL` file lock compatible with `@gyoungwe/pi-bots` (`<file>.lock`).
- * Executes `fn` outside the acquire retry loop and verifies token ownership before unlink.
+ * Cross-process `O_EXCL` file lock matching `@gyoungwe/node-runtime/file-lock` (`<file>.lock`).
+ * Rejects symlinks/non-regular locks, executes `fn` outside the acquire retry loop,
+ * and verifies inode + token ownership before unlinking.
  */
 export async function withFileLock<T>(
 	targetFilePath: string,
@@ -143,11 +223,11 @@ export async function withFileLock<T>(
 	opts?: FileLockOptions,
 ): Promise<T> {
 	const lockPath = `${targetFilePath}.lock`;
-	const token = await acquireFileLock(lockPath, opts);
+	const snapshot = await acquireFileLock(lockPath, opts);
 	try {
 		return await fn();
 	} finally {
-		await releaseLockIfOwned(lockPath, token);
+		releaseLockSnapshot(lockPath, snapshot);
 	}
 }
 

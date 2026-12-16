@@ -7,6 +7,8 @@ export interface ChildPermissionContext {
 	readonly effectiveMode: PermissionMode;
 	readonly getEffectiveMode?: () => PermissionMode;
 	readonly taskSummary?: string;
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
 }
 
 export function childPermissionMode(context: ChildPermissionContext): PermissionMode {

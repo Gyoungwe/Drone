@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "../log";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
@@ -38,6 +38,8 @@ interface PersistedRun {
 	readonly status?: string;
 	readonly outcome?: string;
 	readonly revision: number;
+	readonly activitySeq?: number;
+	readonly stalledSince?: string;
 	readonly verdict?: string;
 	readonly handoffId?: string;
 	readonly summary?: string;
@@ -66,26 +68,67 @@ function cleanSummary(text: string): string {
 		.slice(0, 160);
 }
 
+function readBoundedFd(fd: number, maxBytes: number): { text?: string; oversizedBytes?: number } {
+	const chunks: Buffer[] = [];
+	const scratch = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+	let total = 0;
+	for (;;) {
+		const remaining = maxBytes + 1 - total;
+		const readBytes = readSync(fd, scratch, 0, Math.min(scratch.length, remaining), null);
+		if (readBytes <= 0) break;
+		total += readBytes;
+		if (total > maxBytes) return { oversizedBytes: total };
+		chunks.push(Buffer.from(scratch.subarray(0, readBytes)));
+	}
+	return { text: Buffer.concat(chunks, total).toString("utf8") };
+}
+
+function recordTooLarge(
+	filePath: string,
+	sizeBytes: number,
+	maxBytes: number,
+	diagnostics: ReconcileDiagnostic[],
+): undefined {
+	const diagnostic: ReconcileDiagnostic = {
+		code: "index_too_large",
+		filePath,
+		sizeBytes,
+		maxBytes,
+		excessBytes: sizeBytes - maxBytes,
+		recommendation: `Archive or prune ${filePath} (exceeds ${maxBytes} bytes by ${sizeBytes - maxBytes} bytes) and retry reconciliation.`,
+	};
+	diagnostics.push(diagnostic);
+	log.warn("pi-bots index exceeds reconciliation size limit", diagnostic);
+	return undefined;
+}
+
 function readJsonBounded(filePath: string, maxBytes: number, diagnostics: ReconcileDiagnostic[]): unknown {
+	let fd: number | undefined;
 	try {
-		const st = statSync(filePath);
+		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+		const st = fstatSync(fd);
 		if (!st.isFile()) return undefined;
-		if (st.size > maxBytes) {
+		if (st.size > maxBytes) return recordTooLarge(filePath, st.size, maxBytes, diagnostics);
+		const read = readBoundedFd(fd, maxBytes);
+		if (read.oversizedBytes !== undefined) {
+			return recordTooLarge(filePath, read.oversizedBytes, maxBytes, diagnostics);
+		}
+		return JSON.parse(read.text ?? "") as unknown;
+	} catch (error) {
+		const code = error && typeof error === "object" ? (error as NodeJS.ErrnoException).code : undefined;
+		if (code !== "ENOENT") {
 			const diagnostic: ReconcileDiagnostic = {
-				code: "index_too_large",
+				code: "read_failed",
 				filePath,
-				sizeBytes: st.size,
 				maxBytes,
-				excessBytes: st.size - maxBytes,
-				recommendation: `Archive or prune ${filePath} (exceeds ${maxBytes} bytes by ${st.size - maxBytes} bytes) and retry reconciliation.`,
+				recommendation: `Inspect or repair ${filePath}: ${sanitizeErrorMessage(error instanceof Error ? error.message : String(error)).slice(0, 160)}`,
 			};
 			diagnostics.push(diagnostic);
-			log.warn("pi-bots index exceeds reconciliation size limit", diagnostic);
-			return undefined;
+			log.warn("pi-bots index reconciliation read failed", diagnostic);
 		}
-		return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-	} catch {
 		return undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
 }
 
@@ -118,6 +161,11 @@ function parseRunRecord(value: unknown): PersistedRun | undefined {
 		status: typeof raw.status === "string" ? raw.status : undefined,
 		outcome: typeof raw.outcome === "string" ? raw.outcome : undefined,
 		revision: typeof raw.revision === "number" && Number.isSafeInteger(raw.revision) ? raw.revision : 0,
+		activitySeq:
+			typeof raw.activitySeq === "number" && Number.isSafeInteger(raw.activitySeq) && raw.activitySeq >= 0
+				? raw.activitySeq
+				: undefined,
+		stalledSince: typeof raw.stalledSince === "string" && raw.stalledSince ? raw.stalledSince : undefined,
 		verdict: typeof raw.verdict === "string" ? raw.verdict : undefined,
 		handoffId: typeof raw.handoffId === "string" && raw.handoffId ? raw.handoffId : undefined,
 		summary: typeof raw.summary === "string" ? raw.summary : undefined,
@@ -139,6 +187,9 @@ function runFreshnessMs(run: PersistedRun): number {
 
 function isNewerRun(candidate: PersistedRun, existing: PersistedRun): boolean {
 	if (candidate.revision !== existing.revision) return candidate.revision > existing.revision;
+	const candSeq = candidate.activitySeq ?? 0;
+	const prevSeq = existing.activitySeq ?? 0;
+	if (candSeq !== prevSeq) return candSeq > prevSeq;
 	return runFreshnessMs(candidate) > runFreshnessMs(existing);
 }
 
@@ -202,6 +253,7 @@ function mapRunStatus(run: PersistedRun): SubagentHandoffSnapshot["status"] {
 		run.state === "paused" ||
 		run.state === "parked" ||
 		run.state === "stalled" ||
+		run.stalledSince ||
 		run.outcome === "blocked"
 	)
 		return "blocked";
@@ -237,7 +289,8 @@ function shouldApplyRun(run: PersistedRun, current: SubagentHandoffSnapshot): bo
 		run.state === "needs_input" ||
 		run.state === "paused" ||
 		run.state === "parked" ||
-		run.state === "stalled";
+		run.state === "stalled" ||
+		Boolean(run.stalledSince);
 	const higherRevision =
 		typeof current.revision === "number" ? run.revision > current.revision : run.revision > 0;
 	return settled || higherRevision;

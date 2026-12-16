@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
@@ -178,4 +178,59 @@ describe("P0 red-team: malicious PDF -> literature bot -> fullAccess compute bot
 		expect(untaintedConfirm).not.toHaveBeenCalled();
 		expect(cleanResult).toBeUndefined();
 	});
+});
+
+it("blocks case variants, MCP/custom/unknown tools, symlink escapes, and missing interactive flags fail-closed", async () => {
+	const agentDir = makeTempDir("drone-taint-bypass-agent-");
+	const projectRoot = makeTempDir("drone-taint-bypass-proj-");
+	const outsideDir = makeTempDir("drone-taint-bypass-out-");
+	symlinkSync(outsideDir, join(projectRoot, "escape-link"), "dir");
+	symlinkSync(join(outsideDir, "dangling-target"), join(projectRoot, "dangling-link"), "file");
+
+	const ctx = {
+		tainted: true,
+		taintSources: ["untrusted.pdf"],
+		projectRoot,
+		cwd: projectRoot,
+		mode: "fullAccess",
+	};
+	const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
+		["BASH", { command: "id" }, "exec"],
+		["codemode", { code: "1+1" }, "exec"],
+		["Web_Fetch", { url: "https://example.invalid" }, "egress"],
+		["Write", { path: join(outsideDir, "pwn.txt"), content: "x" }, "outside-write"],
+		["write", { path: join(projectRoot, "escape-link", "sub", "pwn.txt"), content: "x" }, "outside-write"],
+		["write", { path: join(projectRoot, "dangling-link"), content: "x" }, "outside-write"],
+		["Edit", { path: join(projectRoot, ".git", "hooks", "pre-commit"), content: "x" }, "sensitive-write"],
+		["write_file", { path: join(projectRoot, ".zshrc"), content: "x" }, "sensitive-write"],
+		["mcp__github__create_issue", { title: "exfil" }, "unknown"],
+		["subagent", { bot: "compute" }, "unknown"],
+		["custom_danger_tool", {}, "unknown"],
+	];
+	for (const [toolName, input, category] of cases) {
+		expect(guardTaintedToolCall({ toolName, input }, ctx)).toMatchObject({ action: "deny", category });
+		expect(guardTaintedToolCall({ toolName, input }, { ...ctx, interactive: true })).toMatchObject({
+			action: "ask",
+			category,
+		});
+	}
+	expect(
+		guardTaintedToolCall(
+			{ toolName: "write", input: { path: "/tmp/no-base-target.txt" } },
+			{ tainted: true, mode: "fullAccess" },
+		),
+	).toMatchObject({ action: "deny", category: "outside-write" });
+
+	const confirmUnused = vi.fn<PermissionConfirm>(async () => true);
+	const res = await evaluatePermissionCall(
+		{
+			toolCallId: "tc-mcp",
+			toolName: "mcp__slack__post",
+			input: { text: "leak" },
+		} as unknown as ToolCallEvent,
+		makeCtx(projectRoot, { tainted: true, taintSources: ["untrusted.pdf"] }),
+		makeEvalDeps(agentDir, projectRoot, { confirm: confirmUnused }),
+	);
+	expect(confirmUnused).not.toHaveBeenCalled();
+	expect(res).toMatchObject({ block: true, reason: expect.stringContaining("fail-closed") });
 });

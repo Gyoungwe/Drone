@@ -64,6 +64,7 @@ export interface BotChildUsageRecord {
 /** Host handle returned to `@gyoungwe/pi-bots` via `pi-bots:session.spawn/v1`. */
 export interface BotChildSessionHandle {
 	readonly sessionId: string;
+	readonly sessionFile?: string;
 	readonly effectiveMode: PermissionMode;
 	prompt(text: string): Promise<void>;
 	steer(text: string): Promise<void>;
@@ -305,6 +306,7 @@ export async function spawnBotChildSession(
 			? {
 					getTaint: () => ({
 						tainted: true,
+						interactive: req.parentHasUser === true && Boolean(confirm),
 						...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
 					}),
 				}
@@ -372,6 +374,7 @@ export async function spawnBotChildSession(
 	const controls = await createLiveChildSessionControls(deps, req, session, ensureBound, tracker.resetTurn);
 	return {
 		sessionId: session.sessionId,
+		sessionFile: sessionManager.getSessionFile(),
 		effectiveMode,
 		prompt: controls.prompt,
 		steer: controls.steer,

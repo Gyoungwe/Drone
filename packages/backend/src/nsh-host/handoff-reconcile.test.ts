@@ -270,3 +270,32 @@ it("emits explicit structured diagnostic when runs.json exceeds the 4 MiB bound"
 	});
 	expect(result.diagnostics[0]?.recommendation).toContain("Archive or prune");
 });
+
+it("emits read_failed diagnostic on corrupt runs.json and reconciles stalledSince running records", () => {
+	const corruptDir = makeAgentDir();
+	mkdirSync(join(corruptDir, "pi-bots"), { recursive: true });
+	writeFileSync(join(corruptDir, "pi-bots", "runs.json"), "{broken");
+	const corruptRes = reconcilePersistedHandoffs(
+		mapSessionMessages(makeRunningSubagentMessages("c-corrupt")),
+		corruptDir,
+	);
+	expect(corruptRes.reconciledCount).toBe(0);
+	expect(corruptRes.diagnostics).toHaveLength(1);
+	expect(corruptRes.diagnostics[0]?.code).toBe("read_failed");
+
+	const stalledDir = makeAgentDir();
+	writePiBotsStore(stalledDir, {
+		"r-stall": {
+			v: 1,
+			runId: "r-stall",
+			sessionId: "c-stall",
+			state: "running",
+			revision: 1,
+			activitySeq: 2,
+			stalledSince: "2026-12-16T10:00:00.000Z",
+			summary: "Waiting on stalled child",
+		},
+	});
+	const rows = mapSessionMessages(makeRunningSubagentMessages("c-stall"), stalledDir);
+	expect(rows[0]?.subagentHandoff).toMatchObject({ status: "blocked", summary: "Waiting on stalled child" });
+});

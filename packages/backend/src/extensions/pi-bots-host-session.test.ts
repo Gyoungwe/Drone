@@ -337,7 +337,25 @@ it("forwards resumeSessionFile and rebinds child permission context on resumed s
 	expect(fixture.contexts.get(session.sessionId)).toMatchObject({
 		parentSessionId: "parent-session",
 		effectiveMode: "fullAccess",
+		tainted: true,
+		taintSources: ["paper.pdf"],
 	});
+	// Nested child spawned by a tainted child MUST monotonically inherit taint even if stripped in payload.
+	const { session: nested } = await fixture.spawn({
+		parentSessionId: session.sessionId,
+		tainted: false,
+		taintSources: [],
+		runContext: { depth: 1, parentHasUser: true, bot: { name: "analysis" } },
+	});
+	expect(spawnBotChildSession).toHaveBeenLastCalledWith(
+		expect.anything(),
+		expect.objectContaining({ tainted: true, taintSources: ["paper.pdf"], parentHasUser: false }),
+	);
+	await expect(session.prompt("fail once")).rejects.toThrow("prompt failed");
+	expect(fixture.contexts.get(session.sessionId)).toBeUndefined();
+	await nested.dispose();
+	expect(fixture.contexts.get(nested.sessionId)).toBeUndefined();
 	await session.dispose();
+	expect(fixture.contexts.get(session.sessionId)).toBeUndefined();
 	fixture.detach();
 });

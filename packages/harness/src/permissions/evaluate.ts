@@ -279,7 +279,12 @@ async function applyTaintGuard(
 	const tainted = deps.tainted?.() ?? ctxTaint?.tainted ?? false;
 	if (!tainted) return undefined;
 	const taintSources = deps.taintSources?.() ?? ctxTaint?.taintSources ?? [];
-	const interactive = deps.interactive?.() ?? ctxTaint?.interactive ?? Boolean(deps.confirm || ctx.hasUI);
+	const depsInteractive = deps.interactive?.();
+	const ctxInteractive = ctxTaint?.interactive;
+	const interactive =
+		depsInteractive === false || ctxInteractive === false
+			? false
+			: ctxInteractive === true || depsInteractive === true;
 	const decision = guardTaintedToolCall(event, {
 		tainted: true,
 		taintSources,

@@ -27,6 +27,7 @@ export function resolveResumeSessionFile(resumeSessionFile: string, sessionsRoot
 	}
 	let canonicalRoot: string;
 	let canonicalFile: string;
+	let targetNlink = 1;
 	try {
 		canonicalRoot = canonicalizePath(sessionsRoot);
 		const rawStats = lstatSync(resolve(trimmed));
@@ -38,6 +39,7 @@ export function resolveResumeSessionFile(resumeSessionFile: string, sessionsRoot
 		if (!targetStats.isFile()) {
 			throw new Error("resume-session-invalid: resumeSessionFile must reference a regular file");
 		}
+		targetNlink = targetStats.nlink;
 	} catch (error) {
 		if (error instanceof Error && error.message.startsWith("resume-session-")) throw error;
 		throw new Error(
@@ -48,6 +50,9 @@ export function resolveResumeSessionFile(resumeSessionFile: string, sessionsRoot
 		throw new Error(
 			`resume-session-outside-root: resumeSessionFile (${canonicalFile}) escapes subagentSessionsRoot (${canonicalRoot})`,
 		);
+	}
+	if (targetNlink > 1) {
+		throw new Error("resume-session-invalid: hardlinked resumeSessionFile is not allowed");
 	}
 	return canonicalFile;
 }

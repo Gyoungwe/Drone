@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ItemRecord, WaitRecord } from "@drone/shared";
@@ -175,4 +183,46 @@ it("reclaims stale locks from dead processes and verifies token before unlinking
 	);
 	expect(result).toBe("ok");
 	expect(existsSync(lockPath)).toBe(false);
+});
+
+it("rejects symlink lock files, preserves foreign lock tokens, and propagates fn() errors outside acquire retry", async () => {
+	const agentDir = makeAgentDir();
+	const target = join(agentDir, "pi-bots", "items.json");
+	const lockPath = `${target}.lock`;
+	const decoy = join(agentDir, "decoy.txt");
+	writeFileSync(decoy, "do-not-touch");
+	symlinkSync(decoy, lockPath, "file");
+
+	await expect(
+		withFileLock(target, async () => "never", { timeoutMs: 200, staleMs: 0, retryDelayMs: 5 }),
+	).rejects.toThrow(/Unsafe lock/);
+	expect(readFileSync(decoy, "utf8")).toBe("do-not-touch");
+	rmSync(lockPath, { force: true });
+
+	// fn() error must propagate immediately without being swallowed or retried.
+	let calls = 0;
+	await expect(
+		withFileLock(target, async () => {
+			calls += 1;
+			const err = new Error("callback boom") as NodeJS.ErrnoException;
+			err.code = "EEXIST";
+			throw err;
+		}),
+	).rejects.toThrow("callback boom");
+	expect(calls).toBe(1);
+	expect(existsSync(lockPath)).toBe(false);
+
+	// If another owner replaces the lock file while fn runs, release must NOT unlink the new owner's lock.
+	const foreignBody = JSON.stringify({
+		token: "foreign-owner-token",
+		pid: process.pid,
+		host: hostname(),
+		createdAt: new Date().toISOString(),
+	});
+	await withFileLock(target, async () => {
+		rmSync(lockPath, { force: true });
+		writeFileSync(lockPath, foreignBody);
+	});
+	expect(readFileSync(lockPath, "utf8")).toBe(foreignBody);
+	rmSync(lockPath, { force: true });
 });

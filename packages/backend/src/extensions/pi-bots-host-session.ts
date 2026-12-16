@@ -41,6 +41,18 @@ interface SpawnRunContext {
 const nonEmptyStr = (value: unknown) =>
 	typeof value === "string" && value.trim() ? value.trim() : undefined;
 
+const mergeSources = (...lists: (readonly string[] | undefined)[]): string[] => {
+	const seen = new Set<string>();
+	for (const list of lists) {
+		if (!list) continue;
+		for (const item of list) {
+			const trimmed = item.trim();
+			if (trimmed) seen.add(trimmed);
+		}
+	}
+	return [...seen];
+};
+
 function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	const runContext = (raw.runContext ?? {}) as SpawnRunContext;
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
@@ -60,8 +72,8 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			promptSegments.at(-1),
 	);
 	const resumeSessionFile = nonEmptyStr(raw.resumeSessionFile) ?? nonEmptyStr(runContext.resumeSessionFile);
-	const tainted = raw.tainted === true || runContext.tainted === true;
-	const taintSources = strList(raw.taintSources ?? runContext.taintSources);
+	const taintSources = mergeSources(strList(raw.taintSources), strList(runContext.taintSources));
+	const tainted = raw.tainted === true || runContext.tainted === true || taintSources.length > 0;
 	return {
 		botId,
 		botName: botId,
@@ -150,6 +162,9 @@ function bindSpawnParent(
 			? Math.max(2, parsed.depth || 0)
 			: Math.max(1, parsed.depth);
 	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
+	const mergedTaintSources = mergeSources(parentContext?.taintSources, parsed.taintSources);
+	const effectiveTainted =
+		parsed.tainted === true || parentContext?.tainted === true || mergedTaintSources.length > 0;
 	return {
 		parentSessionId,
 		req: {
@@ -158,6 +173,8 @@ function bindSpawnParent(
 			depth: effectiveDepth,
 			parentHasUser: effectiveParentHasUser,
 			permission: parentIsTrusted ? parsed.permission : "ask",
+			...(effectiveTainted ? { tainted: true } : {}),
+			...(mergedTaintSources.length ? { taintSources: mergedTaintSources } : {}),
 		},
 	};
 }
@@ -187,6 +204,8 @@ function attachChildContext(
 					effectiveMode: session.effectiveMode,
 					getEffectiveMode,
 					...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
+					...(req.tainted ? { tainted: true } : {}),
+					...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
 				})
 			: undefined;
 	let unregister = register();
