@@ -19,6 +19,9 @@ import {
 	readRecordPdf,
 	resolveRecordSha,
 } from "./literature-pdf";
+import { extractStructuredPageLayout } from "./literature-pdf-layout";
+
+const PAGE_CACHE_FORMAT_VERSION = 2;
 
 const HEADING_RE =
 	/^(?:(?:\d+(?:\.\d+)*\.?\s+)[A-Z\u4e00-\u9fff].{2,70}|(?:Abstract|Introduction|Background|Methods?|Materials and Methods|Results?|Discussion|Conclusions?|References?|Acknowledgements?|摘要|引言|背景|方法|材料与方法|结果|讨论|结论|参考文献))$/i;
@@ -51,8 +54,15 @@ export async function extractPdfPages(
 				try {
 					const statInfo = await handle.stat();
 					if (statInfo.isFile() && statInfo.size <= MAX_CACHE_FILE_BYTES) {
-						const cached = JSON.parse(await handle.readFile("utf8")) as { pages?: unknown };
-						if (Array.isArray(cached.pages) && cached.pages.every((p) => typeof p === "string")) {
+						const cached = JSON.parse(await handle.readFile("utf8")) as {
+							formatVersion?: unknown;
+							pages?: unknown;
+						};
+						if (
+							cached.formatVersion === PAGE_CACHE_FORMAT_VERSION &&
+							Array.isArray(cached.pages) &&
+							cached.pages.every((p) => typeof p === "string")
+						) {
 							return { pageCount: cached.pages.length, pages: cached.pages };
 						}
 					}
@@ -65,7 +75,7 @@ export async function extractPdfPages(
 		}
 	}
 	const data = await readRecordPdf(ctx, record);
-	const { task } = await openPdfDocument(data);
+	const { pdf, task } = await openPdfDocument(data);
 	try {
 		const doc = await task.promise;
 		const pages: string[] = [];
@@ -75,16 +85,11 @@ export async function extractPdfPages(
 			const page = await doc.getPage(i);
 			try {
 				const content = await page.getTextContent();
+				const viewport = page.getViewport({ scale: 1 });
 				const remaining = Math.max(0, MAX_TOTAL_CACHE_CHARS - totalChars);
-				const text =
-					remaining > 0
-						? content.items
-								.flatMap((item) => ("str" in item ? [item.str] : []))
-								.join(" ")
-								.replaceAll(/\s+/g, " ")
-								.trim()
-								.slice(0, Math.min(MAX_CHARS_PER_PAGE, remaining))
-						: "";
+				const structured =
+					remaining > 0 ? extractStructuredPageLayout(content, viewport, pdf.Util?.transform).text : "";
+				const text = structured.slice(0, Math.min(MAX_CHARS_PER_PAGE, remaining));
 				totalChars += text.length;
 				pages.push(text);
 			} finally {
@@ -96,9 +101,13 @@ export async function extractPdfPages(
 			try {
 				await assertNoSymlinks([...managedAncestors, cacheFile]);
 				await mkdir(filesDir, { recursive: true });
-				await atomicWriteFile(cacheFile, JSON.stringify({ pageCount: pages.length, pages }), {
-					mode: 0o600,
-				});
+				await atomicWriteFile(
+					cacheFile,
+					JSON.stringify({ formatVersion: PAGE_CACHE_FORMAT_VERSION, pageCount: pages.length, pages }),
+					{
+						mode: 0o600,
+					},
+				);
 			} catch {
 				// Skip cache write if managed path is unsafe or unwritable
 			}
@@ -112,7 +121,7 @@ export async function extractPdfPages(
 function heuristicOutline(pages: readonly string[]): LiteratureOutlineItem[] {
 	const fallback: LiteratureOutlineItem[] = [];
 	for (let i = 0; i < pages.length && fallback.length < 32; i += 1) {
-		const segments = (pages[i] ?? "").split(/(?<=[.。!?])\s+|\s{2,}/);
+		const segments = (pages[i] ?? "").split(/\n+|(?<=[.。!?])\s+|\s{2,}/);
 		for (const seg of segments) {
 			const trimmed = seg.trim();
 			if (trimmed.length >= 3 && trimmed.length <= 80 && HEADING_RE.test(trimmed)) {

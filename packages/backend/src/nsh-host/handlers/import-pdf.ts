@@ -10,6 +10,11 @@ import {
 	readPdfBytes,
 	storeManagedPdf,
 } from "./literature-pdf";
+import {
+	cleanLiteratureAbstract,
+	cleanLiteratureRecord,
+	cleanLiteratureTitle,
+} from "./literature-text-clean";
 import { publicPath, resolveCanonicalPath } from "./workspace";
 
 const MAX_BATCH_BYTES = 256 * 1024 * 1024;
@@ -177,7 +182,9 @@ async function parsePdfMetadata(
 		return {
 			...base,
 			title:
-				typeof info.Title === "string" && info.Title.trim() ? info.Title.trim().slice(0, 512) : base.title,
+				typeof info.Title === "string" && info.Title.trim()
+					? cleanLiteratureTitle(info.Title).slice(0, 512) || base.title
+					: base.title,
 			authors: typeof info.Author === "string" ? info.Author.slice(0, 512) : "",
 			year: Number(String(info.CreationDate ?? "").match(/\d{4}/)?.[0] ?? 0),
 			doi,
@@ -206,9 +213,10 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: 
 
 export function applyVerificationHit(
 	entry: LiteratureRecord,
-	exact: LiteratureRecord,
+	rawExact: LiteratureRecord,
 	fileStem: string,
 ): LiteratureRecord {
+	const exact = cleanLiteratureRecord(rawExact);
 	const conflict =
 		entry.title !== fileStem &&
 		entry.title.trim().length > 0 &&
@@ -218,13 +226,13 @@ export function applyVerificationHit(
 			...entry,
 			verification: "conflict",
 			suggestedMetadata: {
-				title: exact.title,
+				title: cleanLiteratureTitle(exact.title),
 				authors: exact.authors,
 				journal: exact.journal,
 				year: exact.year,
 				doi: exact.doi,
-				abstractEn: exact.abstractEn,
-				abstractZh: exact.abstractZh,
+				abstractEn: cleanLiteratureAbstract(exact.abstractEn),
+				abstractZh: cleanLiteratureAbstract(exact.abstractZh),
 			},
 		};
 	}

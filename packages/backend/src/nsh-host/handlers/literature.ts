@@ -29,6 +29,11 @@ import {
 	extractPdfPages,
 	searchInPaper,
 } from "./literature-text";
+import {
+	cleanLiteratureAbstract,
+	cleanLiteratureRecord,
+	cleanLiteratureTitle,
+} from "./literature-text-clean";
 import { saveExcerptToVault } from "./literature-vault";
 
 const REVERIFY_TIMEOUT_MS = 8_000;
@@ -43,13 +48,13 @@ function paper(hit: unknown): LiteratureRecord {
 		id: createHash("sha256")
 			.update(identifier || title)
 			.digest("hex"),
-		title,
+		title: cleanLiteratureTitle(title),
 		authors: authors.join(", "),
 		journal: typeof venue === "string" ? venue : "",
 		year: typeof year === "number" ? year : 0,
 		doi: identifier,
 		verification: "pending",
-		abstractEn: typeof abstract === "string" ? abstract : "",
+		abstractEn: typeof abstract === "string" ? cleanLiteratureAbstract(abstract) : "",
 		abstractZh: "",
 		previewKind: link && link === openAccessPdf ? "pdf" : "html",
 		previewPath: typeof link === "string" ? link : identifier ? `https://doi.org/${identifier}` : "",
@@ -86,7 +91,9 @@ function sanitizePatch(raw: unknown): LiteratureUpdatePatch {
 	for (const key of strFields) {
 		if (src[key] === undefined) continue;
 		if (typeof src[key] !== "string") throw new NshHostError("INVALID_ARGS", `Invalid ${key}`);
-		patch[key] = src[key].trim();
+		if (key === "title") patch[key] = cleanLiteratureTitle(src[key]);
+		else if (key === "abstractEn" || key === "abstractZh") patch[key] = cleanLiteratureAbstract(src[key]);
+		else patch[key] = src[key].trim();
 	}
 	if (src.year !== undefined) {
 		if (typeof src.year !== "number" || !Number.isFinite(src.year))
@@ -109,21 +116,24 @@ function sanitizePatch(raw: unknown): LiteratureUpdatePatch {
 function literatureLibrary(ctx: NshHostContext) {
 	const records = privateState<LiteratureRecord[]>(ctx, "literature", () => []);
 	const results = new Map<string, LiteratureRecord>();
+	async function list(): Promise<LiteratureRecord[]> {
+		return (await records.read()).map(cleanLiteratureRecord);
+	}
 	async function find(id: unknown): Promise<LiteratureRecord> {
 		const item = results.get(String(id)) ?? (await records.read()).find((r) => r.id === id);
 		if (!item) throw new NshHostError("NOT_FOUND", "Unknown literature record");
-		return item;
+		return cleanLiteratureRecord(item);
 	}
 	async function search(raw: unknown): Promise<LiteratureRecord[]> {
 		const query = String(raw ?? "").trim();
-		const local = await records.read();
+		const local = await list();
 		if (!query) return local;
 		const needle = normalizeDoi(query) ?? query.toLowerCase();
 		const matches = local.filter((r) =>
 			[r.title, r.authors, r.doi, r.abstractEn, r.abstractZh].some((s) => s.toLowerCase().includes(needle)),
 		);
 		if (matches.length) return prioritizeExactDoi(matches, query);
-		const hits = prioritizeExactDoi(await lookup(ctx, query), query);
+		const hits = prioritizeExactDoi((await lookup(ctx, query)).map(cleanLiteratureRecord), query);
 		for (const entry of hits) results.set(entry.id, entry);
 		for (const id of results.keys()) {
 			if (results.size <= 256) break;
@@ -152,7 +162,7 @@ function literatureLibrary(ctx: NshHostContext) {
 		if (!updated) throw new NshHostError("NOT_FOUND", "Unknown literature record");
 		return updated;
 	}
-	return { records, results, search, find, status, replaceRecord };
+	return { records, results, list, search, find, status, replaceRecord };
 }
 
 type Library = ReturnType<typeof literatureLibrary>;
@@ -329,12 +339,12 @@ function aiAndVaultHandlers(ctx: NshHostContext, lib: Library): Record<string, R
 export function createLiteratureHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	const lib = literatureLibrary(ctx);
 	return {
-		"literature.list": lib.records.read,
+		"literature.list": lib.list,
 		"literature.search": lib.search,
 		"literature.inspect": lib.find,
-		"literature.previewUrl": async (id, page) => {
+		"literature.previewUrl": async (id, page, options) => {
 			const record = await lib.find(id);
-			return page === undefined ? record.previewPath : previewPage(ctx, record, page);
+			return page === undefined ? record.previewPath : previewPage(ctx, record, page, options);
 		},
 		"literature.outline": async (id) => extractOutline(ctx, await lib.find(id)),
 		"literature.searchInPaper": async (id, query) => searchInPaper(ctx, await lib.find(id), query),

@@ -70,11 +70,29 @@ export interface LiteratureExcerptPayload {
 	tags?: readonly string[];
 }
 
+export type LiteratureRefinedBlockKind = "heading" | "paragraph" | "code" | "list" | "caption" | "figure";
+
+export interface LiteratureRefinedBlock {
+	kind: LiteratureRefinedBlockKind;
+	level?: number;
+	text?: string;
+	imageUrl?: string;
+	width?: number;
+	height?: number;
+}
+
+export interface LiteraturePreviewOptions {
+	quality?: "fast" | "standard" | "high";
+	dpi?: number;
+	maxEdgePx?: number;
+}
+
 export interface LiteraturePreviewResult {
 	html: string;
 	pages: number;
 	pageCount: number;
 	text?: string;
+	blocks?: LiteratureRefinedBlock[];
 }
 
 export type LiteratureAnnotationKind = "highlight" | "underline" | "note" | "bookmark";
