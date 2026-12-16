@@ -21,12 +21,7 @@ import {
 	type RemoveSkillInput,
 	type RemoveSkillResult,
 } from "../types";
-import {
-	assertNoSymlinkAncestors,
-	assertNotProtectedDir,
-	isProtectedPath,
-	isWithinDirectory,
-} from "./settings-guards";
+import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
 import { hydrateSkillsWithUsage } from "./settings-usage";
 import {
 	buildInstalledSkillEntry,
@@ -34,6 +29,8 @@ import {
 	parseSkillFrontmatter,
 } from "./skills-catalog-data";
 import { fetchRemoteSkillBundle, type SafeFetchOptions } from "./skills-fetch";
+import { installPlugin } from "./skills-plugin-bundle";
+import { localPlugin, resolveInstallRoots } from "./skills-plugin-source";
 import {
 	assertSafeBundleRelativePath,
 	assertUniqueBundlePaths,
@@ -45,7 +42,7 @@ import {
 	scanBundleSecurity,
 	sha256Hex,
 } from "./skills-security";
-import { assertPathWithinRoots, isProtectedRoot, publicPath } from "./workspace";
+import { isProtectedRoot } from "./workspace";
 
 const BUNDLED_KEYS: ReadonlySet<string> = new Set(BUNDLED_EXTENSIONS.map((b) => b.key));
 const NOFOLLOW_FLAG = constants.O_NOFOLLOW ?? 0;
@@ -87,41 +84,6 @@ function writeAndVerifyNoFollow(filePath: string, content: Buffer, expectedSha: 
 	} finally {
 		closeSync(rfd);
 	}
-}
-
-async function resolveInstallRoots(
-	ctx: NshHostContext,
-	scope: "global" | "project",
-	projectCwd?: string,
-): Promise<{ baseRoot: string; skillsRoot: string }> {
-	if (scope === "global") {
-		const baseRoot = resolve(ctx.agentDir);
-		await assertNoSymlinkAncestors(baseRoot);
-		return { baseRoot, skillsRoot: join(baseRoot, "skills") };
-	}
-	if (
-		typeof projectCwd !== "string" ||
-		!projectCwd.trim() ||
-		!isAbsolute(projectCwd) ||
-		projectCwd.includes("\0")
-	) {
-		throw new NshHostError("INVALID_ARGS", "projectCwd must be an absolute path when scope is 'project'");
-	}
-	await assertNoSymlinkAncestors(projectCwd);
-	const realCwd = await assertPathWithinRoots(projectCwd, ctx.workspaceRoots);
-	const cwdInfo = lstatSync(realCwd, { throwIfNoEntry: false });
-	if (!cwdInfo || cwdInfo.isSymbolicLink() || !cwdInfo.isDirectory()) {
-		throw new NshHostError("INVALID_PATH", "projectCwd must be an existing directory");
-	}
-	assertNotProtectedDir(realCwd);
-	if (isProtectedRoot(realCwd)) {
-		throw new NshHostError("INVALID_PATH", "Protected directory is not allowed for project skills");
-	}
-	await publicPath(ctx, realCwd, true);
-	if (ctx.backend.projectTrust && !ctx.backend.projectTrust.read(realCwd).trusted) {
-		throw new NshHostError("UNTRUSTED_PROJECT", "Project directory is not trusted");
-	}
-	return { baseRoot: realCwd, skillsRoot: join(realCwd, ".pi", "skills") };
 }
 
 function deriveSlug(explicitSlug: string | undefined, subdirPath: string, frontmatterName: string): string {
@@ -229,7 +191,7 @@ function parseInstallArgs(rawParams: unknown) {
 		slug: params.slug,
 		scope,
 		projectCwd: params.projectCwd,
-		previewOnly: Boolean(params.previewOnly),
+		previewOnly: Boolean(params.previewOnly || params.dryRun),
 		overwrite: Boolean(params.overwrite),
 	};
 }
@@ -270,7 +232,28 @@ async function runInstallSkill(
 ): Promise<InstallSkillResult> {
 	const args = parseInstallArgs(rawParams);
 	const { baseRoot, skillsRoot } = await resolveInstallRoots(ctx, args.scope, args.projectCwd);
-	const bundle = await fetchRemoteSkillBundle(args.source, fetchOpts);
+	const bundle = isAbsolute(args.source)
+		? await localPlugin(ctx, args.source)
+		: await fetchRemoteSkillBundle(args.source, fetchOpts);
+	if (!bundle.files.some((file) => file.relativePath.toUpperCase() === "SKILL.MD"))
+		return installPlugin(
+			ctx,
+			bundle,
+			rawParams as InstallSkillInput,
+			skillsRoot,
+			(part, root, slug, previewOnly) =>
+				installPart(ctx, { ...args, slug, previewOnly }, baseRoot, root, part, false),
+		);
+	return installPart(ctx, args, baseRoot, skillsRoot, bundle, true);
+}
+async function installPart(
+	ctx: NshHostContext,
+	args: ReturnType<typeof parseInstallArgs>,
+	baseRoot: string,
+	skillsRoot: string,
+	bundle: Awaited<ReturnType<typeof fetchRemoteSkillBundle>>,
+	reload: boolean,
+) {
 	const skillText =
 		bundle.files.find((f) => f.relativePath.toUpperCase() === "SKILL.MD")?.content.toString("utf8") ?? "";
 	const meta = parseSkillFrontmatter(skillText);
@@ -315,7 +298,7 @@ async function runInstallSkill(
 		lock,
 		overwrite: args.overwrite,
 	});
-	await ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
+	if (reload) await ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
 	const entry = buildInstalledSkillEntry(slug, meta, bundle, skillText, args.scope);
 	return {
 		...baseResult,

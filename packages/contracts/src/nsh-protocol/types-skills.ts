@@ -62,7 +62,33 @@ export interface SkillCatalogBrowseResult {
 	readonly warning?: string | null;
 }
 
+export interface PluginBundleSkillPreview {
+	readonly slug: string;
+	readonly name: string;
+	readonly fileCount: number;
+}
+export interface PluginBundleMcpPreview {
+	readonly name: string;
+	readonly transport: "https" | "stdio";
+	readonly url?: string;
+	readonly command?: string;
+	readonly args?: readonly string[];
+	readonly exposure: "deferred" | "codemode";
+	readonly blockedReason?: string;
+	readonly installed?: boolean;
+}
+export interface PluginBundleSummary {
+	readonly isCompositePlugin: boolean;
+	readonly skills: readonly PluginBundleSkillPreview[];
+	readonly mcpServers: readonly PluginBundleMcpPreview[];
+	readonly skippedClaudeHooks: readonly string[];
+	readonly skippedClaudeCommands: readonly string[];
+}
+
 export interface InstallSkillInput {
+	readonly dryRun?: boolean;
+	readonly installMcp?: boolean;
+	readonly mcpExposure?: "deferred" | "codemode";
 	readonly source: string;
 	readonly slug?: string;
 	readonly scope?: "global" | "project";
@@ -86,6 +112,7 @@ export interface InstallSkillFinding {
 }
 
 export interface InstallSkillResult {
+	readonly pluginBundle?: PluginBundleSummary;
 	readonly ok: boolean;
 	readonly previewOnly: boolean;
 	readonly slug: string;

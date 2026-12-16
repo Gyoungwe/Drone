@@ -8,6 +8,7 @@ import {
 	isProxyFakeIpAddress,
 	sanitizeSecretText,
 } from "./settings-guards";
+import { pluginMarker, pluginPath } from "./skills-plugin-source";
 import {
 	assertSafeBundleRelativePath,
 	assertUniqueBundlePaths,
@@ -21,7 +22,6 @@ import {
 	type ScannableBundleFile,
 	sha256Hex,
 } from "./skills-security";
-
 export const MAX_REMOTE_API_BYTES = 2 * 1024 * 1024;
 export type DnsLookupFn = (hostname: string) => Promise<readonly string[]>;
 
@@ -233,14 +233,16 @@ function parseGitHubSpec(source: string): GitHubSpec | undefined {
 			}
 		});
 	const [owner, rawRepo, mode, ref, ...rest] = parts;
-	if ((mode !== "tree" && mode !== "blob") || !owner || !rawRepo || !ref || rest.length === 0)
-		return undefined;
+	const rootRepo = rawRepo?.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+	if (owner && rootRepo && !mode && isSafeRepoSeg(owner) && isSafeRepoSeg(rootRepo))
+		return { owner, repo: rootRepo, ref: "HEAD", subdirCandidates: [""] };
+	if ((mode !== "tree" && mode !== "blob") || !owner || !rawRepo || !ref) return undefined;
 	const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
 	if (!isSafeRepoSeg(owner) || !isSafeRepoSeg(repo) || !isSafeGitRef(ref)) {
 		throw new NshHostError("INVALID_URL", `Unsafe GitHub repository or ref: ${trimmed}`);
 	}
 	const subdirParts = mode === "blob" && rest.at(-1) === "SKILL.md" ? rest.slice(0, -1) : rest;
-	if (subdirParts.length === 0) return undefined;
+	if (!subdirParts.length) return { owner, repo, ref, subdirCandidates: [""] };
 	return { owner, repo, ref, subdirCandidates: [assertSafeBundleRelativePath(subdirParts.join("/"))] };
 }
 
@@ -264,8 +266,9 @@ async function resolveCommitSha(spec: GitHubSpec, opts: SafeFetchOptions): Promi
 
 type TreeEntry = { path?: string; type?: string; mode?: string; size?: number };
 
-function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
-	const prefix = `${subdir}/`;
+export function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
+	const prefix = subdir ? `${subdir}/` : "";
+	const plugin = !tree.some((entry) => entry.path === `${prefix}SKILL.md`);
 	const selected: Array<{ fullPath: string; relPath: string }> = [];
 	const skippedUnsupported: string[] = [];
 	let declaredTotal = 0;
@@ -278,7 +281,7 @@ function selectTreeEntries(tree: readonly TreeEntry[], subdir: string) {
 		if (basename(relPath.replaceAll("\\", "/")).toLowerCase() === DRONE_SOURCE_LOCK_FILENAME)
 			throw new NshHostError("INVALID_PATH", "Refused forged .drone-source.json inside remote skill bundle");
 		assertSafeBundleRelativePath(relPath);
-		if (!isAllowedSkillBundlePath(relPath)) {
+		if (!(plugin ? pluginPath(relPath) : isAllowedSkillBundlePath(relPath))) {
 			skippedUnsupported.push(relPath);
 			continue;
 		}
@@ -314,7 +317,7 @@ function parseGitHubTreeJson(buf: Buffer): TreeEntry[] {
 	return treePayload.tree;
 }
 
-function makeFileEntry(relativePath: string, content: Buffer): ScannableBundleFile {
+export function makeFileEntry(relativePath: string, content: Buffer): ScannableBundleFile {
 	return {
 		relativePath,
 		content,
@@ -353,9 +356,9 @@ export async function fetchRemoteSkillBundle(
 	});
 	const tree = parseGitHubTreeJson(treeBuf);
 	const subdir = spec.subdirCandidates.find((c) =>
-		tree.some((e) => e.type === "blob" && e.path === `${c}/SKILL.md`),
+		tree.some((entry) => entry.type === "blob" && entry.path && pluginMarker(entry.path, c)),
 	);
-	if (!subdir) throw new NshHostError("NOT_FOUND", `Skill directory not found in ${spec.owner}/${spec.repo}`);
+	if (subdir === undefined) throw new NshHostError("NOT_FOUND", "Skill directory not found");
 	const { selected, skippedUnsupported } = selectTreeEntries(tree, subdir);
 	const files: ScannableBundleFile[] = [];
 	let actualTotal = 0;
@@ -372,9 +375,10 @@ export async function fetchRemoteSkillBundle(
 			);
 		files.push(makeFileEntry(item.relPath, buffer));
 	}
-	const encodedSubdir = subdir.split("/").map(encodeURIComponent).join("/");
+	const encodedSubdir = subdir ? subdir.split("/").map(encodeURIComponent).join("/") : "";
+	const skillUrlPath = encodedSubdir ? `${encodedSubdir}/SKILL.md` : "SKILL.md";
 	return {
-		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodedRef}/${encodedSubdir}/SKILL.md`,
+		sourceUrl: `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${encodedRef}/${skillUrlPath}`,
 		sourceRepo: `${spec.owner}/${spec.repo}`,
 		subdirPath: subdir,
 		ref: spec.ref,

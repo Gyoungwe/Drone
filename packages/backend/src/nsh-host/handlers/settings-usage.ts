@@ -14,6 +14,7 @@ import { readBundledExtensions } from "../../extensions/bundled";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import type * as T from "../types";
 import { NshHostError } from "../types";
+import { candidates, cleanup } from "./settings-usage-cleanup";
 import {
 	buildUsageReport,
 	emptyUsageSnapshot,
@@ -22,7 +23,6 @@ import {
 	isValidDateKey,
 	normalizeDaily,
 	resetDailyCategory,
-	type UsageCounter,
 	type UsageStatsSnapshot,
 } from "./settings-usage-heatmap";
 import { type ReadSessionUsageOptions, readSessionTokenUsage } from "./settings-usage-tokens";
@@ -187,16 +187,19 @@ export function recordUsageStat(
 	});
 }
 
+export function readUsageStatsSafe(agentDir: string): UsageStatsSnapshot {
+	try {
+		return readUsageStats(usageStatsPath(agentDir));
+	} catch {
+		return emptyUsageSnapshot();
+	}
+}
+
 export function hydrateSkillsWithUsage(
 	agentDir: string,
 	entries: T.SkillCatalogEntry[],
 ): T.SkillCatalogEntry[] {
-	let skillsBucket: Record<string, UsageCounter> = {};
-	try {
-		skillsBucket = readUsageStats(usageStatsPath(agentDir)).skills;
-	} catch {
-		// Degrade gracefully when usage stats are unreadable.
-	}
+	const skillsBucket = readUsageStatsSafe(agentDir).skills;
 	return entries.map((entry) => {
 		const rec = Object.hasOwn(skillsBucket, entry.id) ? skillsBucket[entry.id] : undefined;
 		return { ...entry, usageCount: rec?.count ?? 0, lastUsedAt: rec?.lastUsedAt ?? null };
@@ -302,15 +305,18 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 		}
 	};
 	return {
+		"settings.cleanupIdleCapability": async (raw) => cleanup(ctx, raw, readUsageStats(filePath)),
 		"settings.getUsageStats": async (raw) => {
 			const query = parseUsageQuery(raw);
 			const now = new Date();
-			return buildUsageReport(
-				readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now),
+			const stats = readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now);
+			const report = buildUsageReport(
+				stats,
 				await readInstalledCatalog(ctx),
 				now,
 				await readTokensSafe(now, query),
 			);
+			return { ...report, cleanupCandidates: await candidates(ctx, stats) };
 		},
 		"settings.recordUsageEvent": async (raw): Promise<T.RecordUsageEventResult> => {
 			if (!raw || typeof raw !== "object" || Array.isArray(raw))
