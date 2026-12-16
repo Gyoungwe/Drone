@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
 import { type LiteratureRecord, type NshHostContext, NshHostError } from "../types";
+import { removeDiskRenderCacheForSha } from "./literature-render-cache";
 import { assertPathWithinRoots, publicPath } from "./workspace";
 
 export const MAX_PDF_FILE_BYTES = 128 * 1024 * 1024;
@@ -112,7 +113,11 @@ export async function removeManagedFiles(
 			throw new NshHostError("INVALID_PATH", "Expected regular managed file");
 		}
 	}
-	await Promise.all([rm(safePdf, { force: true }), rm(safeCache, { force: true })]);
+	await Promise.all([
+		rm(safePdf, { force: true }),
+		rm(safeCache, { force: true }),
+		removeDiskRenderCacheForSha(ctx, sha256),
+	]);
 }
 
 export async function readPdfBytes(path: string, maxBytes = MAX_PDF_FILE_BYTES): Promise<Buffer> {

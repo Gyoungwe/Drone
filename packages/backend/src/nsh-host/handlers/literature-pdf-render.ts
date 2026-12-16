@@ -5,33 +5,54 @@ import { dirname, join, resolve } from "node:path";
 import { sanitizeErrorMessage } from "../hardening";
 import {
 	type HostCallInvoker,
+	type LiteraturePreviewOptions,
 	type LiteraturePreviewResult,
 	type LiteratureRecord,
 	type NshHostContext,
 	NshHostError,
 } from "../types";
 import { openPdfDocument, readRecordPdfWithPath } from "./literature-pdf";
+import {
+	attachPageFigureBlock,
+	detectPageHasEmbeddedImages,
+	type ExtractedPageLayout,
+	extractStructuredPageLayout,
+} from "./literature-pdf-layout";
+import { readDiskRenderCache, writeDiskRenderCache } from "./literature-render-cache";
 
-const NATIVE_RENDER_TIERS = [
+interface RenderTier {
+	readonly maxEdgePx: number;
+	readonly dpi: number;
+}
+
+const FAST_RENDER_TIERS: readonly RenderTier[] = [
+	{ maxEdgePx: 1100, dpi: 110 },
+	{ maxEdgePx: 850, dpi: 96 },
+];
+const STANDARD_RENDER_TIERS: readonly RenderTier[] = [
 	{ maxEdgePx: 1800, dpi: 180 },
 	{ maxEdgePx: 1200, dpi: 144 },
-] as const;
+];
+const HIGH_RENDER_TIERS: readonly RenderTier[] = [
+	{ maxEdgePx: 2400, dpi: 220 },
+	{ maxEdgePx: 1800, dpi: 180 },
+	{ maxEdgePx: 1200, dpi: 144 },
+];
 const HARD_HTML_LIMIT = 5_000_000;
-const PREVIEW_CACHE_LIMIT = 12;
+const PREVIEW_CACHE_LIMIT = 48;
 
 interface PdfPageLike {
 	getViewport(params: { scale: number }): { width: number; height: number; transform: number[] };
-	getTextContent(): Promise<{ items: unknown[] }>;
-}
-interface TextLayer {
-	spans: string[];
-	text: string;
+	getTextContent(): Promise<{ items: unknown[]; styles?: Record<string, { fontFamily?: string }> }>;
+	getOperatorList?: () => Promise<{ fnArray?: readonly number[] }>;
 }
 
 const previewCache = new Map<string, LiteraturePreviewResult>();
+const inFlightRenders = new Map<string, Promise<LiteraturePreviewResult>>();
 
 export function clearPreviewPageCache(): void {
 	previewCache.clear();
+	inFlightRenders.clear();
 }
 
 function getCachedPreview(key: string): LiteraturePreviewResult | undefined {
@@ -51,8 +72,31 @@ function setCachedPreview(key: string, value: LiteraturePreviewResult): void {
 	previewCache.set(key, value);
 }
 
-function escapeHtml(text: string): string {
-	return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+function resolveRenderPlan(rawOptions: unknown): { tierKey: string; tiers: readonly RenderTier[] } {
+	if (!rawOptions || typeof rawOptions !== "object") {
+		return { tierKey: "standard", tiers: STANDARD_RENDER_TIERS };
+	}
+	const opts = rawOptions as LiteraturePreviewOptions;
+	if (typeof opts.dpi === "number" || typeof opts.maxEdgePx === "number") {
+		const dpi =
+			typeof opts.dpi === "number" && Number.isFinite(opts.dpi)
+				? Math.min(300, Math.max(72, Math.round(opts.dpi)))
+				: 180;
+		const maxEdgePx =
+			typeof opts.maxEdgePx === "number" && Number.isFinite(opts.maxEdgePx)
+				? Math.min(3200, Math.max(600, Math.round(opts.maxEdgePx)))
+				: 1800;
+		return {
+			tierKey: `custom_${dpi}_${maxEdgePx}`,
+			tiers: [
+				{ dpi, maxEdgePx },
+				{ dpi: Math.min(dpi, 144), maxEdgePx: Math.min(maxEdgePx, 1200) },
+			],
+		};
+	}
+	if (opts.quality === "fast") return { tierKey: "fast", tiers: FAST_RENDER_TIERS };
+	if (opts.quality === "high") return { tierKey: "high", tiers: HIGH_RENDER_TIERS };
+	return { tierKey: "standard", tiers: STANDARD_RENDER_TIERS };
 }
 
 export function buildPreviewHtml(image: string, spans: readonly string[]): string {
@@ -68,51 +112,35 @@ document.onmouseup=()=>{const t=String(getSelection()).trim();if(t)window.nsh.po
 </script>`;
 }
 
-async function extractTextLayer(
-	pdf: Awaited<ReturnType<typeof openPdfDocument>>["pdf"],
-	page: PdfPageLike,
-	size: { width: number; height: number; transform: number[] },
-): Promise<TextLayer> {
-	const content = await page.getTextContent();
-	const textParts: string[] = [];
-	const spans = content.items.flatMap((raw) => {
-		const item = raw as { str?: unknown; transform?: number[]; width?: number };
-		if (typeof item.str !== "string" || !item.str.trim() || !Array.isArray(item.transform)) return [];
-		textParts.push(item.str);
-		const matrix = pdf.Util.transform(size.transform, item.transform);
-		const height = Math.hypot(matrix[2] ?? 0, matrix[3] ?? 0);
-		const left = (100 * (matrix[4] ?? 0)) / size.width;
-		const top = (100 * ((matrix[5] ?? 0) - height * 0.85)) / size.height;
-		const width = (typeof item.width === "number" ? item.width : 0) / size.width;
-		return [
-			`<span data-width="${width}" style="left:${left}%;top:${top}%;font-size:${(100 * height) / size.width}vw">${escapeHtml(item.str)}</span>`,
-		];
-	});
-	return { spans, text: textParts.join(" ") };
-}
+const EMPTY_LAYOUT: ExtractedPageLayout = { spans: [], text: "", blocks: [], hasFigureCaption: false };
 
 async function extractPageTextLayer(
 	data: Buffer,
 	pageNumber: number,
-): Promise<{ textLayer: TextLayer; knownNumPages?: number }> {
-	const empty: TextLayer = { spans: [], text: "" };
+): Promise<{ layout: ExtractedPageLayout; hasEmbeddedImages: boolean; knownNumPages?: number }> {
 	let task: Awaited<ReturnType<typeof openPdfDocument>>["task"] | undefined;
 	try {
 		const opened = await openPdfDocument(data);
 		task = opened.task;
 		const doc = await task.promise;
 		if (pageNumber > doc.numPages) throw new NshHostError("INVALID_ARGS", "Page number out of range");
-		const page = await doc.getPage(pageNumber);
+		const page = (await doc.getPage(pageNumber)) as unknown as PdfPageLike & { cleanup(): void };
 		try {
 			const size = page.getViewport({ scale: 1 });
-			const textLayer = await extractTextLayer(opened.pdf, page, size).catch(() => empty);
-			return { textLayer, knownNumPages: doc.numPages };
+			const [content, hasEmbeddedImages] = await Promise.all([
+				page.getTextContent().catch(() => null),
+				detectPageHasEmbeddedImages(page, (opened.pdf as { OPS?: Record<string, number> }).OPS),
+			]);
+			const layout = content
+				? extractStructuredPageLayout(content, size, opened.pdf.Util?.transform)
+				: EMPTY_LAYOUT;
+			return { layout, hasEmbeddedImages, knownNumPages: doc.numPages };
 		} finally {
 			page.cleanup();
 		}
 	} catch (err) {
 		if (err instanceof NshHostError) throw err;
-		return { textLayer: empty };
+		return { layout: EMPTY_LAYOUT, hasEmbeddedImages: false };
 	} finally {
 		await task?.destroy().catch(() => undefined);
 	}
@@ -142,15 +170,27 @@ async function readStagedPng(outputDir: string, candidatePath: string): Promise<
 	}
 }
 
-async function renderNativeTier(
+function readPngDimensions(png: Buffer): { width?: number; height?: number } {
+	if (png.length < 24 || png.toString("ascii", 12, 16) !== "IHDR") return {};
+	const width = png.readUInt32BE(16);
+	const height = png.readUInt32BE(20);
+	return width > 0 && height > 0 ? { width, height } : {};
+}
+
+interface NativePngResult {
+	imageUrl: string;
+	pageCount: number | undefined;
+	width?: number;
+	height?: number;
+}
+
+async function renderNativePngTier(
 	callHost: HostCallInvoker,
 	safePdfPath: string,
 	outputDir: string,
 	pageNumber: number,
-	tier: (typeof NATIVE_RENDER_TIERS)[number],
-	textLayer: TextLayer,
-	knownNumPages?: number,
-): Promise<{ html: string; pageCount: number }> {
+	tier: RenderTier,
+): Promise<NativePngResult> {
 	const raw = await callHost("os.renderPdfPages", [
 		{
 			path: safePdfPath,
@@ -166,42 +206,72 @@ async function renderNativeTier(
 	const pageCount =
 		typeof totalPages === "number" && Number.isSafeInteger(totalPages) && totalPages > 0
 			? totalPages
-			: knownNumPages;
-	if (!pageCount || !Array.isArray(pages) || !pages.length) throw new Error("Missing rendered PDF pages");
-	if (pageNumber > pageCount) throw new NshHostError("INVALID_ARGS", "Page number out of range");
+			: undefined;
+	if (!Array.isArray(pages) || !pages.length) throw new Error("Missing rendered PDF pages");
+	if (pageCount && pageNumber > pageCount) throw new NshHostError("INVALID_ARGS", "Page number out of range");
 	const entry = pages.find((x) => (x as { page?: unknown } | null)?.page === pageNumber) ?? pages[0];
 	const entryPath = (entry as { path?: unknown } | null)?.path;
 	const pngPath = typeof entryPath === "string" ? entryPath : join(outputDir, `page-${pageNumber}.png`);
 	const png = await readStagedPng(outputDir, pngPath);
+	const { width, height } = readPngDimensions(png);
 	return {
-		html: buildPreviewHtml(`data:image/png;base64,${png.toString("base64")}`, textLayer.spans),
+		imageUrl: `data:image/png;base64,${png.toString("base64")}`,
 		pageCount,
+		width,
+		height,
 	};
 }
 
-async function renderWithNativeHost(
+function assemblePreviewResult(
+	nativePng: NativePngResult,
+	textResult: { layout: ExtractedPageLayout; hasEmbeddedImages: boolean; knownNumPages?: number },
+	pageNumber: number,
+): LiteraturePreviewResult | null {
+	const pageCount = nativePng.pageCount ?? textResult.knownNumPages;
+	if (!pageCount) throw new Error("Missing rendered PDF page count");
+	if (pageNumber > pageCount) throw new NshHostError("INVALID_ARGS", "Page number out of range");
+	const html = buildPreviewHtml(nativePng.imageUrl, textResult.layout.spans);
+	if (Buffer.byteLength(html) > HARD_HTML_LIMIT) return null;
+	const includeFigure = textResult.hasEmbeddedImages || textResult.layout.hasFigureCaption;
+	const blocks = includeFigure
+		? attachPageFigureBlock(textResult.layout.blocks, {
+				imageUrl: nativePng.imageUrl,
+				width: nativePng.width,
+				height: nativePng.height,
+				pageNumber,
+			})
+		: textResult.layout.blocks;
+	return {
+		html,
+		pages: pageCount,
+		pageCount,
+		text: textResult.layout.text,
+		...(blocks.length ? { blocks } : {}),
+	};
+}
+
+async function renderPageFresh(
 	callHost: HostCallInvoker,
+	data: Buffer,
 	safePdfPath: string,
 	pageNumber: number,
-	textLayer: TextLayer,
-	knownNumPages?: number,
+	tiers: readonly RenderTier[],
 ): Promise<LiteraturePreviewResult> {
 	const outputDir = await mkdtemp(join(tmpdir(), "drone-pdf-"));
 	await chmod(outputDir, 0o700);
 	try {
-		for (const tier of NATIVE_RENDER_TIERS) {
-			const { html, pageCount } = await renderNativeTier(
-				callHost,
-				safePdfPath,
-				outputDir,
-				pageNumber,
-				tier,
-				textLayer,
-				knownNumPages,
-			);
-			if (Buffer.byteLength(html) <= HARD_HTML_LIMIT) {
-				return { html, pages: pageCount, pageCount, text: textLayer.text };
-			}
+		const [firstTier, ...fallbackTiers] = tiers;
+		if (!firstTier) throw new NshHostError("INVALID_FILE", "No render tier configured");
+		const [textResult, firstPng] = await Promise.all([
+			extractPageTextLayer(data, pageNumber),
+			renderNativePngTier(callHost, safePdfPath, outputDir, pageNumber, firstTier),
+		]);
+		const firstAssembled = assemblePreviewResult(firstPng, textResult, pageNumber);
+		if (firstAssembled) return firstAssembled;
+		for (const tier of fallbackTiers) {
+			const png = await renderNativePngTier(callHost, safePdfPath, outputDir, pageNumber, tier);
+			const assembled = assemblePreviewResult(png, textResult, pageNumber);
+			if (assembled) return assembled;
 		}
 		throw new NshHostError("INVALID_FILE", "Rendered page exceeds response limit");
 	} finally {
@@ -213,25 +283,46 @@ export async function previewPage(
 	ctx: NshHostContext,
 	record: LiteratureRecord,
 	number: unknown,
+	rawOptions?: unknown,
 ): Promise<LiteraturePreviewResult> {
 	if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1) {
 		throw new NshHostError("INVALID_ARGS", "Page number must be a positive integer");
 	}
 	const { data, safePath, sha256 } = await readRecordPdfWithPath(ctx, record);
-	const cacheKey = `${sha256}:${number}`;
-	const cached = getCachedPreview(cacheKey);
-	if (cached) return cached;
-	const { textLayer, knownNumPages } = await extractPageTextLayer(data, number);
-	if (!ctx.callHost || !safePath) {
-		throw new NshHostError("PDF_PARSE_FAILED", "Native PDF renderer is unavailable");
-	}
+	const { tierKey, tiers } = resolveRenderPlan(rawOptions);
+	const cacheKey = `${sha256}:${number}:${tierKey}`;
+	const memHit = getCachedPreview(cacheKey);
+	if (memHit) return memHit;
+	const pending = inFlightRenders.get(cacheKey);
+	if (pending) return pending;
+
+	const renderPromise = (async (): Promise<LiteraturePreviewResult> => {
+		const diskHit = await readDiskRenderCache(ctx, sha256, number, tierKey);
+		if (diskHit) {
+			setCachedPreview(cacheKey, diskHit);
+			return diskHit;
+		}
+		if (!ctx.callHost || !safePath) {
+			throw new NshHostError("PDF_PARSE_FAILED", "Native PDF renderer is unavailable");
+		}
+		try {
+			const result = await renderPageFresh(ctx.callHost, data, safePath, number, tiers);
+			setCachedPreview(cacheKey, result);
+			await writeDiskRenderCache(ctx, sha256, number, tierKey, result);
+			return result;
+		} catch (err) {
+			if (err instanceof NshHostError) throw err;
+			console.error("[nsh-host] literature.previewPage native render failed:", sanitizeErrorMessage(err));
+			throw new NshHostError("PDF_PARSE_FAILED", "Failed to render PDF page");
+		}
+	})();
+
+	inFlightRenders.set(cacheKey, renderPromise);
 	try {
-		const result = await renderWithNativeHost(ctx.callHost, safePath, number, textLayer, knownNumPages);
-		setCachedPreview(cacheKey, result);
-		return result;
-	} catch (err) {
-		if (err instanceof NshHostError) throw err;
-		console.error("[nsh-host] literature.previewPage native render failed:", sanitizeErrorMessage(err));
-		throw new NshHostError("PDF_PARSE_FAILED", "Failed to render PDF page");
+		return await renderPromise;
+	} finally {
+		if (inFlightRenders.get(cacheKey) === renderPromise) {
+			inFlightRenders.delete(cacheKey);
+		}
 	}
 }

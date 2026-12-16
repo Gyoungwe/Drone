@@ -194,3 +194,52 @@ it("serves repeated page requests from LRU cache while still rejecting tampered 
 	await writeFile(sourcePath, Buffer.concat([MINIMAL_PDF, Buffer.from("%tampered\n")]));
 	await expect(previewPage(ctx, record, 1)).rejects.toMatchObject({ code: "INVALID_PATH" });
 });
+
+it("deduplicates concurrent renders, hits disk cache after memory clear, supports quality tiers, and attaches figure blocks", async () => {
+	let resolveRender: (() => void) | undefined;
+	const gate = new Promise<void>((r) => {
+		resolveRender = r;
+	});
+	const capturedPayloads: Array<{ dpi: number; maxEdgePx: number }> = [];
+	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[]; dpi: number; maxEdgePx: number };
+		capturedPayloads.push({ dpi: payload.dpi, maxEdgePx: payload.maxEdgePx });
+		await gate;
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		await writeFile(pngPath, MINIMAL_PNG);
+		return { totalPages: 3, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx, record } = await makeFixture(callHost);
+	const openSpy = vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () =>
+		mockPdfTextDoc({
+			numPages: 3,
+			textItems: [{ str: "Figure 1. Expression profile.", transform: [11, 0, 0, 11, 50, 100], width: 160 }],
+		}),
+	);
+
+	// 1. Concurrent requests share one in-flight render
+	const p1 = previewPage(ctx, record, 1);
+	const p2 = previewPage(ctx, record, 1);
+	const p3 = previewPage(ctx, record, 1);
+	resolveRender?.();
+	const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+	expect(r1).toEqual(r2);
+	expect(r2).toEqual(r3);
+	expect(callHost).toHaveBeenCalledTimes(1);
+	expect(openSpy).toHaveBeenCalledTimes(1);
+	expect(
+		r1.blocks?.some((b) => b.kind === "figure" && b.imageUrl?.startsWith("data:image/png;base64,")),
+	).toBe(true);
+	expect(r1.blocks?.some((b) => b.kind === "caption")).toBe(true);
+
+	// 2. Disk cache survives memory cache clear
+	clearPreviewPageCache();
+	const fromDisk = await previewPage(ctx, record, 1);
+	expect(fromDisk).toEqual(r1);
+	expect(callHost).toHaveBeenCalledTimes(1);
+	expect(openSpy).toHaveBeenCalledTimes(1);
+
+	// 3. Fast quality tier uses lower DPI/edge budget
+	await previewPage(ctx, record, 2, { quality: "fast" });
+	expect(capturedPayloads.at(-1)).toEqual({ dpi: 110, maxEdgePx: 1100 });
+});
