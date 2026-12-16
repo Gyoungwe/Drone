@@ -6,7 +6,7 @@ import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } 
 import {
 	ASK_USER_ANSWERED_TOPIC,
 	buildAskUserMemoryProposal,
-	isTrustedAskUserAnsweredEvent,
+	consumeTrustedAskUserAnsweredEvent,
 	normalizeHostAlias,
 } from "./ask-user-memory-proposal";
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
@@ -226,9 +226,10 @@ function askUserProposalListeners(
 	if (session.kind !== "main") return [];
 	return [
 		bus.on(ASK_USER_ANSWERED_TOPIC, (raw) => {
-			if (!isTrustedAskUserAnsweredEvent(raw) || raw.sessionId !== session.id) return;
+			const trusted = consumeTrustedAskUserAnsweredEvent(raw, session.id);
+			if (!trusted) return;
 			if (!ctx.isProjectTrusted?.()) return;
-			const { request, response } = raw;
+			const { request, response } = trusted;
 			if (!request || !response || !Array.isArray(request.questions)) return;
 			const entry = buildAskUserMemoryProposal({
 				sessionId: session.id,

@@ -1,4 +1,7 @@
 import type { EventBus } from "../session-engine/sdk";
+import { ASK_USER_ANSWERED_TOPIC } from "./ask-user-memory-proposal";
+
+const HOST_PRIVATE_CHANNELS = new Set([ASK_USER_ANSWERED_TOPIC]);
 
 const CHILD_ORIGIN_CHANNELS = new Set([
 	"pi-bots:session.spawn/v1",
@@ -28,12 +31,15 @@ function markChildCaller(payload: unknown, callerSessionId: string): object {
 /** Create a child-only view over the shared host bus and attach private sender identity to host requests. */
 export function createChildEventBus(parent: EventBus, callerSessionId: string): EventBus {
 	return {
-		on: (channel, handler) => parent.on(channel, handler),
-		emit: (channel, payload) =>
+		on: (channel, handler) =>
+			HOST_PRIVATE_CHANNELS.has(channel) ? () => undefined : parent.on(channel, handler),
+		emit: (channel, payload) => {
+			if (HOST_PRIVATE_CHANNELS.has(channel)) return;
 			parent.emit(
 				channel,
 				CHILD_ORIGIN_CHANNELS.has(channel) ? markChildCaller(payload, callerSessionId) : payload,
-			),
+			);
+		},
 	};
 }
 

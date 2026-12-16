@@ -9,15 +9,33 @@ const HOST_ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_USER_QUOTE_LEN = 500;
 const MAX_TITLE_LEN = 120;
 
-const trustedAskUserAnsweredEvents = new WeakSet<object>();
+const trustedAskUserAnsweredSnapshots = new WeakMap<object, AskUserAnsweredEvent>();
 
-export function markAskUserAnsweredEvent(event: AskUserAnsweredEvent): AskUserAnsweredEvent {
-	trustedAskUserAnsweredEvents.add(event);
-	return event;
+function deepFreeze<T>(value: T): T {
+	if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
+	Object.freeze(value);
+	for (const entry of Object.values(value as Record<string, unknown>)) {
+		deepFreeze(entry);
+	}
+	return value;
 }
 
-export function isTrustedAskUserAnsweredEvent(value: unknown): value is AskUserAnsweredEvent {
-	return value !== null && typeof value === "object" && trustedAskUserAnsweredEvents.has(value);
+export function markAskUserAnsweredEvent(event: AskUserAnsweredEvent): AskUserAnsweredEvent {
+	const snapshot = deepFreeze(structuredClone(event));
+	trustedAskUserAnsweredSnapshots.set(snapshot, snapshot);
+	return snapshot;
+}
+
+export function consumeTrustedAskUserAnsweredEvent(
+	value: unknown,
+	expectedSessionId?: string,
+): AskUserAnsweredEvent | undefined {
+	if (value === null || typeof value !== "object") return undefined;
+	const snapshot = trustedAskUserAnsweredSnapshots.get(value);
+	if (!snapshot) return undefined;
+	if (expectedSessionId !== undefined && snapshot.sessionId !== expectedSessionId) return undefined;
+	trustedAskUserAnsweredSnapshots.delete(value);
+	return snapshot;
 }
 
 const SENSITIVE_FIELD_RE =
@@ -29,7 +47,7 @@ const SECRET_VALUE_RE =
 const INVISIBLE_OR_BIDI_RE =
 	/[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
 const TAG_ESCAPE_RE =
-	/<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>|<!--[^>]*drone:durable-memory[^>]*-->/iu;
+	/<(?:\/\s*)?[a-zA-Z][a-zA-Z0-9_.:-]*(?:[\s/][^>]*)?>|<!--[\s\S]*?drone:durable-memory[\s\S]*?-->/iu;
 
 function hasUnsafeControlOrInvisibleChar(text: string): boolean {
 	if (INVISIBLE_OR_BIDI_RE.test(text)) return true;
