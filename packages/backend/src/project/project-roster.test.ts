@@ -9,9 +9,15 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { canonical, createProjectRoster, PROJECT_ROSTER_FILE } from "./project-roster";
+import {
+	canonical,
+	canonicalAsync,
+	createProjectRoster,
+	PROJECT_ROSTER_FILE,
+	realpathAsync,
+} from "./project-roster";
 
 const dirs = { base: "", agent: "", daily: "", project: "" };
 const sessionCwds: string[] = [];
@@ -122,4 +128,24 @@ describe("legacy localStorage import", () => {
 			legacyImported: true,
 		});
 	});
+});
+
+it("keeps canonicalAsync and realpathAsync identical to sync canonical/realpathSync across symlinks, missing leaves, and tmpdir", async () => {
+	const rawTmp = tmpdir();
+	expect(await realpathAsync(rawTmp)).toBe(realpathSync(rawTmp));
+	expect(await canonicalAsync(rawTmp)).toBe(canonical(rawTmp));
+	expect(await canonicalAsync("")).toBe(canonical(""));
+	expect(await canonicalAsync("   ")).toBe(canonical("   "));
+	expect(await canonicalAsync(`${dirs.project}${sep}`)).toBe(canonical(`${dirs.project}${sep}`));
+
+	const alias = join(dirs.base, "alias-project");
+	symlinkSync(dirs.project, alias);
+	const cases = [dirs.project, alias, join(alias, "future", "nested"), join(dirs.base, "not-yet-created")];
+	for (const target of cases) {
+		expect(await canonicalAsync(target)).toBe(canonical(target));
+	}
+
+	const dangling = join(dirs.base, "dangling-async");
+	symlinkSync(join(dirs.base, "missing-async-target"), dangling);
+	expect(await canonicalAsync(dangling)).toBe(canonical(dangling));
 });

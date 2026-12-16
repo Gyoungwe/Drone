@@ -58,6 +58,7 @@ export interface SessionHost {
 	runtime: DroneRuntime;
 	readonly registry: SessionRegistry;
 	readonly harness: import("../extensions/harness-host").HarnessHost;
+	readonly fastbrain?: ReturnType<typeof import("../extensions/fastbrain").loadFastbrain>;
 	readonly askHandlers: Set<(req: AskRequest) => void>;
 	readonly askResolvedHandlers: Set<(result: AskResolved) => void>;
 	readonly trustHandlers: Set<(req: TrustRequest) => void>;

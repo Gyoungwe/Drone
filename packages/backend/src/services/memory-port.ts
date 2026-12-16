@@ -5,7 +5,8 @@ import type {
 	PiCoreSource,
 } from "../extensions/pi-core-library";
 import { projectLayerAvailable } from "../memory/placement";
-import { createMemoryUserPort, type MemoryUserPort } from "./memory-user-port";
+import { resolveGlobalMemoryDir } from "./memory-global-dir";
+import { createMemoryUserPort, type MemoryUserPort, type MemoryUserPortOptions } from "./memory-user-port";
 
 export interface MemoryServicePort extends MemoryUserPort {
 	projectMemoryCount(cwd: string): Promise<number>;
@@ -15,7 +16,10 @@ export interface MemoryServicePort extends MemoryUserPort {
 	resolveProposal?(input: PiCoreResolveMemoryProposalInput): Promise<PiCoreResolveMemoryProposalResult>;
 }
 
-export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort {
+export function createMemoryServicePort(
+	piCore: PiCoreSource,
+	options: MemoryUserPortOptions = {},
+): MemoryServicePort {
 	// Only imported observations are in scope. Never clear user or bot durable files.
 	const clear = async (cwd: string) => {
 		if (!projectLayerAvailable(cwd)) throw new Error(MEMORY_ERROR_CODES.projectLayerUnavailable);
@@ -32,8 +36,10 @@ export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort
 		for (const entry of files) if (lib.forgetMemoryAsUser(location, entry.file)) cleared++;
 		return { cleared };
 	};
+	const resolveGlobalDir = () =>
+		options.globalMemoryDir?.() ?? resolveGlobalMemoryDir({ agentDir: options.agentDir?.() });
 	return {
-		...createMemoryUserPort(piCore),
+		...createMemoryUserPort(piCore, options),
 		projectMemoryCount: async (cwd) => (await piCore.lib()).projectMemoryCount(cwd),
 		copyProjectMemories: async (source, target) => (await piCore.lib()).copyProjectMemories(source, target),
 		clear: async (cwd) => {
@@ -52,7 +58,11 @@ export function createMemoryServicePort(piCore: PiCoreSource): MemoryServicePort
 			if (typeof lib.resolveMemoryProposal !== "function") {
 				throw new Error("Bundled pi-core does not export resolveMemoryProposal");
 			}
-			return lib.resolveMemoryProposal(input);
+			const normalizedInput =
+				input.choice === "global" && input.globalDir === undefined
+					? { ...input, globalDir: resolveGlobalDir() }
+					: input;
+			return lib.resolveMemoryProposal(normalizedInput);
 		},
 	};
 }

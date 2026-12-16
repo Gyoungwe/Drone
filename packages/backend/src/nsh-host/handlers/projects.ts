@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename } from "node:path";
 import {
 	PROJECT_ITEM_TITLE_MAX,
 	PROJECT_ITEMS_MAX,
@@ -23,6 +22,7 @@ import {
 } from "../types";
 import { pick, requireDirectory, windowsPicker } from "./conversation-files";
 import { ensureManagedProjectDir, expandTilde } from "./project-default-dir";
+import { listProjectsNonBlocking } from "./projects-io";
 import { publicPath, resolveCanonicalPath, workspacePath } from "./workspace";
 
 const VALID_ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -187,7 +187,10 @@ async function migrateSessionsToCwd(
 	}
 }
 
-function projectSources(ctx: NshHostContext) {
+function projectSources(
+	ctx: NshHostContext,
+	probeOptions?: { probeTimeoutMs?: number; probeDir?: (cwd: string) => Promise<boolean> },
+) {
 	const sessions = ctx.backend.sessions;
 	const metadata = privateState<ProjectSpace[]>(ctx, "projects", () => []);
 	const roster = createProjectRoster({
@@ -210,29 +213,17 @@ function projectSources(ctx: NshHostContext) {
 			sessions?.listAllSessions() ?? [],
 			sessions?.listArchivedSessionIds?.() ?? [],
 		]);
-		const archivedSet = new Set(archivedIds);
-		return Promise.all(
-			state.projects.map(async (cwd) => {
-				const cwdKey = canonical(cwd);
-				const row = saved.find((p) => p.cwd === cwd);
-				const isTrusted = trusted(cwd);
-				const meta = await space.get(cwd).catch(() => ({}) as ProjectMeta);
-				const goals =
-					isTrusted && meta.items !== undefined ? spaceItemsToGoals(meta.items) : (row?.goals ?? []);
-				return {
-					id: row?.id ?? cwd,
-					cwd,
-					name: row?.name ?? basename(cwd),
-					trusted: isTrusted,
-					archived: row?.archived,
-					goals,
-					background: meta.description,
-					sessionCount: metas.filter(
-						(m) => canonical(m.cwd) === cwdKey && !m.archived && !archivedSet.has(m.sessionId),
-					).length,
-				};
-			}),
-		);
+		return listProjectsNonBlocking({
+			projects: state.projects,
+			saved,
+			metas,
+			archivedIds,
+			isTrusted: trusted,
+			readMeta: (cwd) => space.get(cwd),
+			spaceItemsToGoals,
+			timeoutMs: probeOptions?.probeTimeoutMs,
+			probeDir: probeOptions?.probeDir,
+		});
 	}
 	return { trusted, roster, metadata, space, list };
 }
@@ -353,8 +344,12 @@ async function persistProject(
 	return { saved, clearSelected: picked && selected === cwd };
 }
 
-export function createProjectOps(ctx: NshHostContext, choose = pick): Record<string, RpcHandler> {
-	const sources = projectSources(ctx);
+export function createProjectOps(
+	ctx: NshHostContext,
+	choose = pick,
+	options?: { probeTimeoutMs?: number; probeDir?: (cwd: string) => Promise<boolean> },
+): Record<string, RpcHandler> {
+	const sources = projectSources(ctx, options);
 	let selected: string | undefined;
 	let writeQueue: Promise<unknown> = Promise.resolve();
 	const serialize = <T>(fn: () => Promise<T>): Promise<T> => {

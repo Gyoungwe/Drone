@@ -24,6 +24,7 @@ export interface SessionEventServiceDeps {
 	hasSession: (sessionId: string) => boolean;
 	abort: (sessionId: string) => Promise<void>;
 	onAgentEnd?: (sessionId: string) => void;
+	onAgentSettled?: (sessionId: string) => void;
 	onSessionInfoChanged?: (sessionId: string) => void;
 	log: {
 		info: (message: string, ...args: unknown[]) => void;
@@ -134,6 +135,9 @@ export class SessionEventService {
 		}).run(event, sessionId);
 		if (event.type === "agent_end" || event.type === "agent_settled") {
 			this.deps.onAgentEnd?.(sessionId);
+		}
+		if (event.type === "agent_settled") {
+			this.deps.onAgentSettled?.(sessionId);
 		}
 	}
 

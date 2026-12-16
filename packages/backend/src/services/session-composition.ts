@@ -16,6 +16,7 @@ import {
 	type SessionExtensionDependencies,
 } from "../session-engine/extensions";
 import type { AgentSession, EventBus } from "../session-engine/sdk";
+import { createHostLayaSummaryNotifier } from "../session-engine/summary-model";
 import type { SessionServiceOptions } from "../session-service";
 import {
 	readChannelWatchEnabled,
@@ -141,6 +142,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 				service.lifecycle.invalidateListCache();
 				void service.resources?.flushPendingReload(sessionId);
 			},
+			onAgentSettled: createHostLayaSummaryNotifier(service),
 			onSessionInfoChanged: () => service.lifecycle.invalidateListCache(),
 			log,
 		}),

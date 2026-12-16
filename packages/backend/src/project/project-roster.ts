@@ -1,7 +1,7 @@
-import { realpathSync, statSync } from "node:fs";
+import { realpath, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import type { ProjectRosterState } from "@drone/shared";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { dailyWorkspaceDir } from "../memory/placement";
@@ -66,6 +66,78 @@ export function canonical(path: string): string {
 	}
 }
 
+/**
+ * 非 native 异步 realpath（`util.promisify(fs.realpath)`）：
+ * 在 Node.js 中与 `fs.realpathSync` 共享同一套 JS `lstat`/`readlink` 语义，
+ * 既走 libuv 异步线程池（不阻塞主事件循环），又不会像 `fs/promises.realpath`（`uv_fs_realpath` /
+ * `GetFinalPathNameByHandleW`）那样在 Windows 上展开 8.3 短路径（如 `RUNNER~1` → `runneradmin`），
+ * 保证异步路径归一化与同步 `canonical()` / `realpathSync()` 跨平台逐字符一致。
+ */
+export const realpathAsync: (path: string) => Promise<string> = promisify(realpath);
+
+export const DEFAULT_CANONICAL_TIMEOUT_MS = 1500;
+const inFlightCanonical = new Map<string, Promise<string>>();
+const timedOutCanonical = new Set<string>();
+
+async function resolveCanonicalWalk(resolved: string): Promise<string> {
+	try {
+		return await realpathAsync(resolved);
+	} catch {
+		let cursor = resolved;
+		for (;;) {
+			const parent = dirname(cursor);
+			if (parent === cursor) return resolved;
+			cursor = parent;
+			try {
+				const realBase = await realpathAsync(cursor);
+				const tail = relative(cursor, resolved);
+				return tail ? join(realBase, tail) : realBase;
+			} catch {
+				// continue walking up to nearest existing ancestor
+			}
+		}
+	}
+}
+
+/**
+ * 异步版 `canonical`：走 `util.promisify(fs.realpath)`（libuv 异步执行，与 `realpathSync` 语义一致），
+ * 同路径在途去重防打满 libuv 线程池，并带软超时降级到 `resolve(path)`，避免 macOS TCC 受保护目录在启动扫描阶段卡死 Node 主事件循环。
+ */
+export async function canonicalAsync(
+	path: string,
+	timeoutMs = DEFAULT_CANONICAL_TIMEOUT_MS,
+): Promise<string> {
+	if (!path.trim()) return "";
+	const resolved = resolve(path);
+	if (timeoutMs > 0 && timedOutCanonical.has(resolved)) return resolved;
+	let work = inFlightCanonical.get(resolved);
+	if (!work) {
+		const started = resolveCanonicalWalk(resolved).finally(() => {
+			if (inFlightCanonical.get(resolved) === started) inFlightCanonical.delete(resolved);
+			timedOutCanonical.delete(resolved);
+		});
+		started.catch(() => undefined);
+		inFlightCanonical.set(resolved, started);
+		work = started;
+	}
+	if (timeoutMs <= 0) return work;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<string>((done) => {
+				timer = setTimeout(() => {
+					if (inFlightCanonical.get(resolved) === work) timedOutCanonical.add(resolved);
+					done(resolved);
+				}, timeoutMs);
+				timer.unref?.();
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
 function parseRoster(path: string, raw: string): RosterFile {
 	const value = JSON.parse(raw) as Partial<RosterFile> | null;
 	const projects = value?.projects;
@@ -84,6 +156,18 @@ const stateOf = (file: RosterFile): ProjectRosterState => {
 	for (const entry of file.projects) {
 		const normalized = canonical(entry);
 		if (seen.has(normalized)) continue;
+		seen.add(normalized);
+		projects.push(normalized);
+	}
+	return { projects, legacyImported: file.legacyImported === true };
+};
+
+const stateOfAsync = async (file: RosterFile): Promise<ProjectRosterState> => {
+	const normalizedList = await Promise.all(file.projects.map((entry) => canonicalAsync(entry)));
+	const seen = new Set<string>();
+	const projects: string[] = [];
+	for (const normalized of normalizedList) {
+		if (!normalized || seen.has(normalized)) continue;
 		seen.add(normalized);
 		projects.push(normalized);
 	}
@@ -146,11 +230,27 @@ export function createProjectRoster(options: ProjectRosterOptions): ProjectRoste
 		);
 	}
 
-	async function isRegistered(root: string) {
-		const { projects } = store.readStrictSync();
-		if (projects.some((p) => canonical(p) === root)) return true;
-		return (await options.listSessionCwds()).some((cwd) => isPlainPath(cwd) && canonical(cwd) === root);
+	async function readRosterAsync(): Promise<RosterFile> {
+		try {
+			return parseRoster(path, await readFile(path, "utf8"));
+		} catch (error) {
+			if ((error as { code?: string } | null)?.code === "ENOENT") return { v: VERSION, projects: [] };
+			throw error;
+		}
 	}
 
-	return { list: async () => stateOf(store.readStrictSync()), add, remove, importLegacy, isRegistered };
+	async function isRegistered(root: string) {
+		const { projects } = await readRosterAsync();
+		if ((await Promise.all(projects.map((p) => canonicalAsync(p)))).some((p) => p === root)) return true;
+		const cwds = (await options.listSessionCwds()).filter(isPlainPath);
+		return (await Promise.all(cwds.map((cwd) => canonicalAsync(cwd)))).some((p) => p === root);
+	}
+
+	return {
+		list: async () => stateOfAsync(await readRosterAsync()),
+		add,
+		remove,
+		importLegacy,
+		isRegistered,
+	};
 }

@@ -61,6 +61,7 @@ export class HarnessHost {
 		this.receipts = new MemoryReceiptLedger(
 			join(droneDir(options.agentDir()), "drone-memory-receipts.jsonl"),
 			this.piCore,
+			options.agentDir,
 		);
 	}
 

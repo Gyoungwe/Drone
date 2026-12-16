@@ -90,12 +90,25 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 	];
 }
 
+const VALID_PROPOSAL_TYPES = new Set(["user", "feedback", "project", "reference"]);
+
+function parseSuggestedType(value: unknown): "user" | "feedback" | "project" | "reference" | undefined {
+	return typeof value === "string" && VALID_PROPOSAL_TYPES.has(value)
+		? (value as "user" | "feedback" | "project" | "reference")
+		: undefined;
+}
+
+function parseSuggestedLayer(value: unknown): "project" | "global" | undefined {
+	return value === "project" || value === "global" ? value : undefined;
+}
+
 function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryProposal[] {
 	if (!ctx.isProjectTrusted()) return [];
 	const items = new Map<string, PendingMemoryProposal>();
 	for (const entry of ctx.sessionManager.getBranch()) {
 		if (entry.type !== "custom" || !isPayload(entry.data)) continue;
-		const { traceId, gateTraceId, suggestedTitle, suggestedContent } = entry.data;
+		const { traceId, gateTraceId, suggestedTitle, suggestedContent, suggestedType, suggestedLayer } =
+			entry.data;
 		if (typeof traceId !== "string" || !traceId.trim()) continue;
 		if (entry.customType === "pi-core.memory-resolution.v1") items.delete(traceId);
 		if (
@@ -108,6 +121,8 @@ function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryPropos
 			continue;
 		const cleanGateTraceId =
 			typeof gateTraceId === "string" && gateTraceId.trim() ? gateTraceId.trim() : undefined;
+		const parsedType = parseSuggestedType(suggestedType);
+		const parsedLayer = parseSuggestedLayer(suggestedLayer);
 		items.set(traceId, {
 			sessionId: ctx.sessionManager.getSessionId(),
 			cwd: ctx.cwd,
@@ -118,6 +133,8 @@ function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryPropos
 			createdAt: Date.parse(entry.timestamp),
 			suggestedTitle,
 			suggestedContent,
+			...(parsedType ? { suggestedType: parsedType } : {}),
+			...(parsedLayer ? { suggestedLayer: parsedLayer } : {}),
 			resolve: (choice?: "project" | "global" | "discard") =>
 				pi.appendEntry("pi-core.memory-resolution.v1", {
 					v: 1,

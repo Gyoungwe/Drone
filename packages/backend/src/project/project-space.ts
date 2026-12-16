@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, parse, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -13,7 +13,7 @@ import { Check } from "typebox/value";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { dailyWorkspaceDir } from "../memory/placement";
 import type { StorageRegistry } from "../storage/registry";
-import { canonical } from "./project-roster";
+import { canonical, realpathAsync } from "./project-roster";
 
 /** `<项目>/.pi/project-space.json`：Pi 1.7 在项目 .pi/ 下只用 settings.json、skills/prompts/themes/extensions、npm/git、SYSTEM.md 等名字。 */
 export const PROJECT_SPACE_FILE = "project-space.json";
@@ -106,6 +106,32 @@ export function assertProjectSpaceContained(root: string): void {
 	}
 }
 
+/** 异步版 `projectRoot`：走 libuv 异步 IO，并与同步 `realpathSync` 语义一致。 */
+export async function projectRootAsync(cwd: string): Promise<string> {
+	if (!isAbsolute(cwd) || cwd.split(/[\\/]/).includes(".."))
+		throw new Error(`项目路径须是不含 .. 的绝对路径：${cwd}`);
+	const root = await realpathAsync(cwd);
+	if (!(await stat(root)).isDirectory()) throw new Error(`项目路径不是文件夹：${cwd}`);
+	return root;
+}
+
+/** 异步版 `assertProjectSpaceContained`：走 libuv 异步 IO，并与同步 `realpathSync` 语义一致。 */
+export async function assertProjectSpaceContainedAsync(root: string): Promise<void> {
+	const dir = join(root, ".pi");
+	for (const path of [dir, join(dir, PROJECT_SPACE_FILE)]) {
+		try {
+			if ((await lstat(path)).isSymbolicLink()) throw new Error(`拒绝经符号链接读写课题元数据：${path}`);
+		} catch (error) {
+			if (!isEnoent(error)) throw error;
+		}
+	}
+	try {
+		if ((await realpathAsync(dir)) !== dir) throw new Error(`拒绝经符号链接读写课题元数据：${dir}`);
+	} catch (error) {
+		if (!isEnoent(error)) throw error;
+	}
+}
+
 function pickMeta(file: SpaceFile): ProjectMeta {
 	const meta: Record<string, unknown> = {};
 	for (const key of KNOWN) if (key in file) meta[key] = file[key];
@@ -191,10 +217,18 @@ export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceS
 		((await host.isRegistered(root)) ? null : "未添加进 Drone 的目录");
 
 	async function get(cwd: string): Promise<ProjectMeta> {
-		const root = projectRoot(cwd);
+		const root = await projectRootAsync(cwd);
 		if (!host.isTrusted(root) || (await unregisteredReason(root))) return {};
-		assertProjectSpaceContained(root);
-		return pickMeta(storeFor(root, host.storage).readStrictSync());
+		await assertProjectSpaceContainedAsync(root);
+		const path = join(root, ".pi", PROJECT_SPACE_FILE);
+		host.storage.registerDiscoveredRoot("project-space", path, "project/project-space", "config");
+		try {
+			return pickMeta(parseProjectSpaceFile(path, await readFile(path, "utf8")));
+		} catch (error) {
+			if (isEnoent(error)) return {};
+			if (error instanceof SyntaxError) throw new JsonStoreCorruptedError(path, error);
+			throw error;
+		}
 	}
 
 	async function set(cwd: string, patch: ProjectMetaPatch): Promise<ProjectMeta> {

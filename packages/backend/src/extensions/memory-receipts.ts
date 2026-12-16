@@ -1,5 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { createLogger } from "../log";
+import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { MemoryChange } from "./harness";
 import type { PiCoreLocation, PiCoreSource } from "./pi-core-library";
 
@@ -14,11 +15,15 @@ export class MemoryReceiptLedger {
 	constructor(
 		private readonly file: string,
 		private readonly piCore: PiCoreSource,
+		private readonly agentDir?: () => string,
 	) {}
 
 	async record(sessionId: string, cwd: string, change: MemoryChange): Promise<boolean> {
 		const layer = change.layer === "global" ? "global" : "project";
-		const location: PiCoreLocation = layer === "global" ? { layer } : { layer, projectPath: cwd };
+		const location: PiCoreLocation =
+			layer === "global"
+				? { layer, globalDir: resolveGlobalMemoryDir({ agentDir: this.agentDir?.() }) }
+				: { layer, projectPath: cwd };
 		const { revisions } = (await this.piCore.lib()).memoryHistory(location, change.file);
 		const match = revisions.some(
 			(revision) => revision.id === change.revisionId && revision.afterHash === change.hash,

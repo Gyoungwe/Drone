@@ -304,7 +304,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		decisionModel: sessions.fastbrain?.decisionModel,
 		localLaya: sessions.fastbrain?.localLaya,
 		decisionFeedback: sessions.harness,
-		memory: createMemoryServicePort(sessions.harness.piCore),
+		memory: createMemoryServicePort(sessions.harness.piCore, { agentDir: () => getAgentDir() }),
 		computeAdapter,
 		completeSummary: summaryCompleter(() => sessions.getModelRuntime(), resolveUnifiedSummaryModel),
 		translateLiteratureSelection: createLiteratureTranslator({
