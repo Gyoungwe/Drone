@@ -297,6 +297,18 @@ describe("mobile web Safari scroll, hidden filter & gateway IP selection", () =>
 	});
 });
 
+it("leaves IME Enter to the composer but submits plain Enter", async () => {
+	const { getEl, rpcCalls } = await bootMobileScript(() => []);
+	const input = getEl("chat-input");
+	input.value = "拼音";
+	const keydown = input.listeners.keydown?.[0] as (event: object) => void;
+	const enter = { key: "Enter", preventDefault: vi.fn() };
+	keydown({ ...enter, isComposing: true });
+	keydown({ ...enter, keyCode: 229 });
+	expect(rpcCalls.some(({ method }) => method === "sessions.create")).toBe(false);
+	keydown(enter);
+	expect(rpcCalls.filter(({ method }) => method === "sessions.create")).toHaveLength(1);
+});
 describe("mobile web multi-question ask", () => {
 	it("collects multi-question and multi-select ask answers before submitting once", async () => {
 		const { getEl, rpcCalls, emitSse } = await bootMobileScript((m) =>

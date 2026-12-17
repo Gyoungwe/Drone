@@ -63,7 +63,7 @@ export function renderMobileWebHtml(): string {
           <span id="readonly-hint" class="readonly-hint">只读模式</span>
         </div>
         <div class="composer-row">
-          <textarea id="chat-input" class="input composer-input" rows="1" placeholder="输入科研问题或指令…"></textarea>
+          <textarea id="chat-input" aria-label="科研问题或指令" class="input composer-input" rows="1" placeholder="输入科研问题或指令…"></textarea>
           <button id="btn-abort" class="btn btn-danger" type="button" hidden>停止</button>
           <button id="btn-send" class="btn btn-primary" type="button">发送</button>
         </div>

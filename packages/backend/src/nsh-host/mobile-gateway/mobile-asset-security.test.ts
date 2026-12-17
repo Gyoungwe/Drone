@@ -212,7 +212,8 @@ describe("MobileAssets TOCTOU dev/ino consistency guards", () => {
 		}
 	});
 
-	it("rejects inode swap after open and closes fd without leaking", async () => {
+	const swaps = process.platform === "win32" ? ["stat"] : ["stat", "rename"];
+	it.each(swaps)("rejects inode swap after open (%s) and closes fd without leaking", async (swap) => {
 		const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-toctou-after-"));
 		try {
 			const proj = join(baseTmp, "proj");
@@ -223,16 +224,15 @@ describe("MobileAssets TOCTOU dev/ino consistency guards", () => {
 			writeFileSync(replacement, "replaced-after-open\n");
 
 			openHooks.afterOpen = (handle) => {
-				if (process.platform !== "win32") {
+				if (swap === "rename") {
 					renameSync(replacement, target);
 					return;
 				}
 				const rawStat = handle.stat.bind(handle);
-				handle.stat = (async (opts?: Parameters<FileHandle["stat"]>[0]) => {
-					const st = await rawStat(opts);
-					if (!st) return st;
-					const shiftedIno = typeof st.ino === "bigint" ? st.ino + 1n : st.ino + 1;
-					return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: shiftedIno });
+				handle.stat = (async () => {
+					const stats = await rawStat({ bigint: true });
+					stats.ino += 1n;
+					return stats;
 				}) as FileHandle["stat"];
 			};
 
