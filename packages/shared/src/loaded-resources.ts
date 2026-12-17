@@ -105,4 +105,11 @@ export interface LoadedResources {
 	 * 全局 agent 目录的在前，再从文件系统根往下到工作目录的各级。
 	 */
 	contextFiles?: { path: string }[];
+	/** Session working directory and its trust state when the resources were loaded. */
+	cwd?: string;
+	projectTrusted?: boolean;
+	/** SYSTEM.md that replaced the system prompt, if any. */
+	systemPromptSource?: string;
+	/** APPEND_SYSTEM.md files Pi appended (global or trusted project). */
+	appendSystemPromptSources?: string[];
 }

@@ -1,8 +1,8 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
-import { ensureBuiltinMcpEnabled, readSessionMcpConfig } from "./mcp-config";
-import type { McpServerEntry } from "./sdk";
+import { ensureBuiltinMcpEnabled, readMcpConfigReadOnly, readSessionMcpConfig } from "./mcp-config";
+import type { McpServerEntry, ModelRuntime } from "./sdk";
 
 // Same installed Pi 1.9 managers as builtin:mcp. No session/cwd trust is implied by Settings.
 const pi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -39,7 +39,12 @@ interface PiMcpOAuthModule {
 const config: {
 	addMcpServerConfig(path: string, name: string, config: Entry["config"]): boolean;
 	removeMcpServerConfig(path: string, name: string): boolean;
-	updateMcpServerConfig(path: string, name: string, patch: { enabled: boolean }): void;
+	updateMcpServerConfig(
+		path: string,
+		name: string,
+		patch: { enabled: boolean },
+		options?: { override?: boolean },
+	): void;
 	getMcpToolExposure(config: Entry["config"], name: string): string;
 } = pi("./extensions/mcp/config.js");
 const runtime: {
@@ -48,6 +53,7 @@ const runtime: {
 		cwd: string;
 		createTransport: unknown;
 		credentials: Credentials;
+		providerToken?: (provider: string) => Promise<string | undefined>;
 		onTools: () => void;
 	}) => Connection;
 	McpOAuthCredentialStore: new () => Credentials;
@@ -68,23 +74,72 @@ function loadPiMcpOAuth(): Promise<PiMcpOAuthModule> {
 	return import("@earendil-works/pi-mcp/oauth") as unknown as Promise<PiMcpOAuthModule>;
 }
 
-function mcpCatalog(agentDir: string) {
+/**
+ * Which project Settings reads MCP for. Without it Settings sees the global `mcp.json` only, as
+ * before; with it a trusted project's `.pi/mcp.json` servers and overrides join, like the session.
+ */
+export interface McpSettingsScope {
+	readonly cwd: string;
+	readonly projectTrusted: boolean;
+	/** The `/login` token for `"auth": { "provider" }` servers, like the session runtime. */
+	readonly providerToken?: (provider: string) => Promise<string | undefined>;
+}
+
+/**
+ * The session runtime's provider token lookup (`ModelRegistry.getApiKeyForProvider`): the token
+ * goes straight to the MCP transport and is never returned to Settings callers.
+ */
+export function runtimeProviderToken(
+	getRuntime: () => Promise<Pick<ModelRuntime, "getAuth">>,
+): (provider: string) => Promise<string | undefined> {
+	return async (provider) => {
+		const auth = await (await getRuntime()).getAuth(provider).catch(() => undefined);
+		return auth?.auth.apiKey;
+	};
+}
+
+/** Options for a Settings test connection, matching the session runtime (cwd, provider token). */
+export function mcpConnectionOptions<C>(
+	agentDir: string,
+	entry: Entry,
+	credentials: C,
+	scope?: McpSettingsScope,
+) {
+	return {
+		entry,
+		cwd: scope?.cwd ?? agentDir,
+		credentials,
+		createTransport: runtime.createDefaultTransport,
+		...(scope?.providerToken ? { providerToken: scope.providerToken } : {}),
+		onTools: () => undefined,
+	};
+}
+
+/** The mcp.json a toggle writes: a project override/definition stays in the project file. */
+function toggleTarget(entry: Entry, globalPath: string): { path: string; override: boolean } {
+	if (entry.override) return { path: entry.override, override: true };
+	if (entry.scope === "project") return { path: entry.source, override: false };
+	return { path: globalPath, override: false };
+}
+
+function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 	const path = join(agentDir, "mcp.json");
-	const list = () => readSessionMcpConfig(agentDir, agentDir, false).servers;
+	const cwd = scope?.cwd ?? agentDir;
+	// A project view reads without migrating (listing never writes the project's or the user's files).
+	const readConfig = () =>
+		scope
+			? readMcpConfigReadOnly(agentDir, cwd, scope.projectTrusted)
+			: readSessionMcpConfig(agentDir, agentDir, false);
+	const list = () => readConfig().servers;
 	const find = (id: unknown) => {
 		const entry = list().find((s) => s.name === id);
 		if (!entry) throw Error("Unknown MCP server");
 		return entry;
 	};
 	const connect = (entry: Entry, credentials = new runtime.McpOAuthCredentialStore()) =>
-		new runtime.McpServerConnection({
-			entry,
-			cwd: agentDir,
-			credentials,
-			createTransport: runtime.createDefaultTransport,
-			onTools: () => undefined,
-		});
+		new runtime.McpServerConnection(mcpConnectionOptions(agentDir, entry, credentials, scope));
 	return {
+		readConfig,
 		list,
 		add(name: string, url: string) {
 			if (
@@ -108,14 +163,18 @@ function mcpCatalog(agentDir: string) {
 			return find(name);
 		},
 		remove(id: unknown) {
-			const { name } = find(id);
+			const { name, scope: entryScope, override } = find(id);
+			if (entryScope === "project" || override) throw Error("Project MCP servers are edited in .pi/mcp.json");
 			config.removeMcpServerConfig(path, name);
 			if (list().some((s) => s.name === name)) throw Error("Server removal failed");
 		},
 		toggle(id: unknown, enabled: boolean) {
-			const { name } = find(id);
-			config.updateMcpServerConfig(path, name, { enabled });
-			if (enabled) ensureBuiltinMcpEnabled(agentDir);
+			const current = find(id);
+			const { name } = current;
+			const target = toggleTarget(current, path);
+			if (target.path === path) config.updateMcpServerConfig(path, name, { enabled });
+			else config.updateMcpServerConfig(target.path, name, { enabled }, { override: target.override });
+			if (enabled) ensureBuiltinMcpEnabled(agentDir, scope?.cwd);
 			const entry = find(name);
 			if ((entry.config.enabled !== false) !== enabled) throw Error("Server update failed");
 			return entry;
@@ -206,9 +265,10 @@ function formatMcpTool(
 	};
 }
 
-export function mcpSettings(agentDir: string) {
-	const { list, add, remove, toggle, connect, find } = mcpCatalog(agentDir);
+export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
+	const { readConfig, list, add, remove, toggle, connect, find } = mcpCatalog(agentDir, scope);
 	return {
+		readConfig,
 		list,
 		add,
 		remove,

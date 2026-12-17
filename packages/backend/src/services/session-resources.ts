@@ -257,7 +257,20 @@ export class SessionResourceService {
 			extensionErrors: extResult.errors,
 			hostPlugins: this.hostPluginPackages(),
 			contextFiles: session.resourceLoader.getAgentsFiles().agentsFiles.map((file) => ({ path: file.path })),
+			cwd: entry.cwd,
+			projectTrusted: session.settingsManager.isProjectTrusted(),
+			...this.promptSources(session),
 			...(packageVersions?.length ? { packageVersions } : {}),
+		};
+	}
+
+	private promptSources(
+		session: AgentSession,
+	): Pick<LoadedResources, "systemPromptSource" | "appendSystemPromptSources"> {
+		const system = session.resourceLoader.getSystemPromptSource()?.path;
+		return {
+			...(system ? { systemPromptSource: system } : {}),
+			appendSystemPromptSources: session.resourceLoader.getAppendSystemPromptSources().map((s) => s.path),
 		};
 	}
 

@@ -166,9 +166,16 @@ export function readSessionMcpConfig(
 	return config;
 }
 
+/** Pi's own view of global + (trusted) project MCP config, without the one-time migrations (no writes). */
+export function readMcpConfigReadOnly(agentDir: string, cwd: string, projectTrusted: boolean) {
+	return loadMcpConfig({ agentDir, cwd, projectTrusted });
+}
+
 export const builtinMcp = {
 	name: "mcp",
 	builtin: true,
+	// Like Pi's own builtin: a third-party extension that registers `/mcp` (pi-mcp-adapter) replaces it.
+	replaceable: true,
 	factory: createMcpExtension({
 		loadConfig(ctx) {
 			const config = readSessionMcpConfig(getAgentDir(), ctx.cwd, ctx.isProjectTrusted());
@@ -181,7 +188,7 @@ export const builtinMcp = {
 
 const THIRD_PARTY_MCP_RE = /mcp-adapter|pi-mcp/i;
 
-function hasThirdPartyMcpExtension(agentDir: string, settings: Record<string, unknown>): boolean {
+function settingsMentionThirdPartyMcp(settings: Record<string, unknown>): boolean {
 	if (Array.isArray(settings.packages)) {
 		for (const entry of settings.packages) {
 			const name =
@@ -198,18 +205,48 @@ function hasThirdPartyMcpExtension(agentDir: string, settings: Record<string, un
 			if (typeof entry === "string" && !entry.startsWith("-") && THIRD_PARTY_MCP_RE.test(entry)) return true;
 		}
 	}
+	return false;
+}
+
+function dirMentionsThirdPartyMcp(dir: string): boolean {
 	try {
-		return readdirSync(join(agentDir, "extensions")).some((name) => THIRD_PARTY_MCP_RE.test(name));
+		return readdirSync(dir).some((name) => THIRD_PARTY_MCP_RE.test(name));
 	} catch {
 		return false;
 	}
+}
+
+function readProjectSettings(cwd: string): Record<string, unknown> {
+	try {
+		return parse(readFileSync(join(cwd, ".pi", "settings.json"), "utf8"));
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * A third-party MCP extension (pi-mcp-adapter …) in the global settings / `extensions/` folder, or,
+ * when `cwd` is given, in that project's `.pi/settings.json` / `.pi/extensions/`.
+ */
+export function hasThirdPartyMcpExtension(
+	agentDir: string,
+	settings: Record<string, unknown>,
+	cwd?: string,
+): boolean {
+	if (settingsMentionThirdPartyMcp(settings) || dirMentionsThirdPartyMcp(join(agentDir, "extensions")))
+		return true;
+	if (!cwd) return false;
+	return (
+		settingsMentionThirdPartyMcp(readProjectSettings(cwd)) ||
+		dirMentionsThirdPartyMcp(join(cwd, ".pi", "extensions"))
+	);
 }
 
 /**
  * Self-heal stale `"-builtin:mcp"` disable flags left over from legacy `pi-mcp-adapter` setups
  * when no competing third-party MCP extension is active.
  */
-export function ensureBuiltinMcpEnabled(agentDir: string): boolean {
+export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean {
 	const settingsPath = join(agentDir, "settings.json");
 	try {
 		if (!lstatSync(settingsPath).isFile()) return false;
@@ -225,7 +262,7 @@ export function ensureBuiltinMcpEnabled(agentDir: string): boolean {
 			if (!Array.isArray(settings.extensions) || !settings.extensions.includes("-builtin:mcp")) {
 				return;
 			}
-			if (hasThirdPartyMcpExtension(agentDir, settings)) {
+			if (hasThirdPartyMcpExtension(agentDir, settings, cwd)) {
 				log.info("保留 -builtin:mcp：检测到第三方 MCP 扩展仍在启用", { settingsPath });
 				return;
 			}

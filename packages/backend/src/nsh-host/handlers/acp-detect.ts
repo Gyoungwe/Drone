@@ -11,8 +11,12 @@ import {
 } from "../../session-engine/antigravity-exec";
 import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
 import { mcpSettings } from "../../session-engine/mcp-settings";
-import { privateState } from "../state";
-import { type IntegrationToggleEntry, type NshHostContext, NshHostError } from "../types";
+import {
+	type AcpDetectedMeta,
+	type IntegrationToggleEntry,
+	type NshHostContext,
+	NshHostError,
+} from "../types";
 import { isBlockedEnvKey, isBlockedMcpHost, isPrototypeKey } from "./settings-guards";
 
 const ACP_PROBE_TIMEOUT_MS = 2_000;
@@ -74,11 +78,6 @@ export interface AcpDetectOptions {
 	findBinary?: (spec: AcpProbeSpec) => string | null;
 }
 
-interface AcpSavedState {
-	enabled: boolean;
-	fullPermissions: boolean;
-}
-
 function resolveBinary(spec: AcpProbeSpec, opts: AcpDetectOptions): string | null {
 	if (opts.findBinary) return opts.findBinary(spec);
 	const env = opts.env ?? process.env;
@@ -88,57 +87,35 @@ function resolveBinary(spec: AcpProbeSpec, opts: AcpDetectOptions): string | nul
 	return findExecutable(names, spec.extraPaths(home, env, win), env);
 }
 
+/** An ACP row is a read-only probe of a local CLI: no runtime routes sessions to it (Item #544 A1). */
+export type AcpDetectedEntry = IntegrationToggleEntry & AcpDetectedMeta;
+
 export async function detectAcpIntegrations(
-	ctx: NshHostContext,
+	_ctx: NshHostContext,
 	opts: AcpDetectOptions = {},
-): Promise<IntegrationToggleEntry[]> {
-	const store = privateState<Record<string, AcpSavedState>>(ctx, "acp-agents", () => ({}));
-	const saved = await store.read().catch(() => ({}) as Record<string, AcpSavedState>);
+): Promise<AcpDetectedEntry[]> {
 	const execFn = opts.execFile ?? defaultExecFile;
 	const detected = await Promise.all(
-		ACP_SPECS.map(async (spec): Promise<IntegrationToggleEntry | null> => {
+		ACP_SPECS.map(async (spec): Promise<AcpDetectedEntry | null> => {
 			const binaryPath = resolveBinary(spec, opts);
 			if (!binaryPath) return null;
 			const version = await detectCommandVersion(binaryPath, execFn, ACP_PROBE_TIMEOUT_MS);
-			const id = `acp:${spec.id}`;
-			const pref = saved[id] ?? { enabled: false, fullPermissions: true };
 			const verLabel = version ? `v${version.replace(/^v/i, "")}` : "installed";
 			return {
-				id,
+				id: `acp:${spec.id}`,
 				kind: "acp",
 				name: spec.name,
-				detail: `${verLabel} · ${binaryPath} · ${pref.fullPermissions ? "完全权限（宿主托管）" : "受控权限"}`,
-				enabled: pref.enabled,
+				detail: `${verLabel} · ${binaryPath} · 仅探测到本机 CLI（与「设置 → 模型」登录独立）`,
+				enabled: false,
+				readOnly: true,
+				mode: "detected-only",
 				...(version ? { version } : {}),
 				binaryPath,
-				fullPermission: pref.fullPermissions,
-				fullPermissions: pref.fullPermissions,
-				toolRouting: true,
 				available: true,
-				routeCapabilities: ["tools", "skills", "mcp", "host-permission-gate"],
 			};
 		}),
 	);
-	return detected.filter((item): item is IntegrationToggleEntry => item !== null);
-}
-
-export async function toggleAcpIntegration(
-	ctx: NshHostContext,
-	id: string,
-	enabled: boolean,
-	opts: AcpDetectOptions = {},
-): Promise<IntegrationToggleEntry> {
-	const list = await detectAcpIntegrations(ctx, opts);
-	const existing = list.find((item) => item.id === id);
-	if (!existing) throw new NshHostError("NOT_FOUND", `Unknown ACP integration: ${id}`);
-	const store = privateState<Record<string, AcpSavedState>>(ctx, "acp-agents", () => ({}));
-	await store.update((old) => ({
-		...old,
-		[id]: { enabled, fullPermissions: old[id]?.fullPermissions ?? true },
-	}));
-	const refreshed = (await detectAcpIntegrations(ctx, opts)).find((item) => item.id === id);
-	if (!refreshed) throw new NshHostError("NOT_FOUND", `ACP integration disappeared: ${id}`);
-	return refreshed;
+	return detected.filter((item): item is AcpDetectedEntry => item !== null);
 }
 
 export interface McpServerInput {

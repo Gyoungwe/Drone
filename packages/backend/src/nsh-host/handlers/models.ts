@@ -14,6 +14,7 @@ import {
 } from "../types";
 import { modelRef, unbindModel } from "./bot-models";
 import { authorize } from "./native-auth";
+import { readPiDefaultModel } from "./pi-default-model";
 import { readPersistedSessionModel } from "./session-context-window";
 
 function displayName(id: string, name: string) {
@@ -27,8 +28,8 @@ function displayName(id: string, name: string) {
 				.join(" ");
 }
 
-export function modelCatalog({ backend }: NshHostContext) {
-	const { settings, models } = backend;
+export function modelCatalog(ctx: NshHostContext) {
+	const { settings, models } = ctx.backend;
 	const listProviders = async (): Promise<ProviderAuthInfo[]> =>
 		((await settings?.listProviders()) ?? []).map((p) => ({
 			provider: p.id,
@@ -41,19 +42,8 @@ export function modelCatalog({ backend }: NshHostContext) {
 		if (!settings || !models) return [];
 		const providers = (await settings.listProviders()).filter((p) => p.configured);
 		const prefs = await models.getPrefs();
-		return providers.flatMap((p) =>
-			p.models.map((m) => ({
-				provider: p.id,
-				providerName: displayName(p.id, p.name),
-				id: m.id,
-				label: m.name || m.id,
-				contextWindow: m.contextWindow ?? 0,
-				supportsVision: m.imageInput ?? false,
-				enabled:
-					Boolean(prefs.hiddenProviders?.includes(p.id) || prefs.hiddenModels[p.id]?.length) &&
-					!isModelHidden(prefs, p.id, m.id),
-			})),
-		);
+		const piDefault = readPiDefaultModel(ctx);
+		return providers.flatMap((p) => providerModelRows(p, prefs, piDefault));
 	};
 	const resolve = async (ref: unknown) => {
 		const target = typeof ref === "string" ? normalizeAntigravityModelRef(ref) : ref;
@@ -65,6 +55,55 @@ export function modelCatalog({ backend }: NshHostContext) {
 	};
 	return { listModels, listProviders, resolve };
 }
+type ModelPrefs = Awaited<ReturnType<NonNullable<NshHostContext["backend"]["models"]>["getPrefs"]>>;
+type CatalogProvider = Awaited<
+	ReturnType<NonNullable<NshHostContext["backend"]["settings"]>["listProviders"]>
+>[number];
+
+function providerModelRows(
+	p: CatalogProvider,
+	prefs: ModelPrefs,
+	piDefault: { provider: string; modelId: string } | undefined,
+): ModelInfo[] {
+	const rows = p.models.map((m) => ({
+		provider: p.id,
+		providerName: displayName(p.id, p.name),
+		id: m.id,
+		label: m.name || m.id,
+		contextWindow: m.contextWindow ?? 0,
+		supportsVision: m.imageInput ?? false,
+		enabled: false,
+	}));
+	// No Drone prefs yet (configured in Pi, or just logged in): show Pi's default model, else the picks.
+	const shown = hasModelPrefs(prefs, p.id)
+		? new Set(rows.filter((m) => !isModelHidden(prefs, p.id, m.id)).map((m) => m.id))
+		: new Set(defaultShownModelIds(p.id, rows, piDefault));
+	return rows.map((m) => ({ ...m, enabled: shown.has(m.id) }));
+}
+
+/** Whether Drone has stored visibility choices for the provider (else its defaults are shown). */
+function hasModelPrefs(
+	prefs: {
+		hiddenProviders?: readonly string[];
+		hiddenModels: Readonly<Record<string, readonly string[] | undefined>>;
+	},
+	provider: string,
+): boolean {
+	return Boolean(prefs.hiddenProviders?.includes(provider) || prefs.hiddenModels[provider]?.length);
+}
+
+function defaultShownModelIds(
+	provider: string,
+	rows: readonly ModelInfo[],
+	piDefault: { provider: string; modelId: string } | undefined,
+): string[] {
+	const sameProvider =
+		piDefault &&
+		normalizeAntigravityProviderId(piDefault.provider) === normalizeAntigravityProviderId(provider);
+	if (sameProvider && rows.some((m) => m.id === piDefault.modelId)) return [piDefault.modelId];
+	return pickRecommendedModelIds(rows);
+}
+
 function pickRecommendedModelIds(providerModels: readonly ModelInfo[], limit = 2): string[] {
 	const vision = providerModels.filter((m) => m.supportsVision);
 	const textOnly = providerModels.filter((m) => !m.supportsVision);
@@ -107,6 +146,19 @@ async function refreshActiveSessionsModel(
 	}
 }
 
+/** Persist the defaults a fresh login shows (Pi default model, else the recommended picks). */
+async function persistFreshDefaults(
+	models: NonNullable<NshHostContext["backend"]["models"]>,
+	provider: string,
+	all: readonly ModelInfo[],
+): Promise<void> {
+	const providerModels = all.filter((m) => m.provider === provider);
+	if (!providerModels.length || hasModelPrefs(await models.getPrefs(), provider)) return;
+	const shown = providerModels.filter((m) => m.enabled).map((m) => m.id);
+	const ids = shown.length ? shown : pickRecommendedModelIds(providerModels, 2);
+	if (ids.length > 0) await models.setModelsHidden(provider, ids, false);
+}
+
 export function modelHandlers(ctx: NshHostContext) {
 	const { backend } = ctx;
 	const { settings, models } = backend;
@@ -126,13 +178,8 @@ export function modelHandlers(ctx: NshHostContext) {
 			await refreshAuthorizedProvider(settings, provider, p.authKind);
 			const result = (await listProviders()).find((q) => q.provider === provider);
 			if (!result?.connected) throw new Error("Authorization not confirmed");
-			if (models && typeof provider === "string") {
-				const providerModels = (await listModels()).filter((m) => m.provider === provider);
-				if (providerModels.length > 0 && !providerModels.some((m) => m.enabled)) {
-					const recommended = pickRecommendedModelIds(providerModels, 2);
-					if (recommended.length > 0) await models.setModelsHidden(provider, recommended, false);
-				}
-			}
+			if (models && typeof provider === "string")
+				await persistFreshDefaults(models, provider, await listModels());
 			return result;
 		},
 		"settings.logoutProvider": async (rawProvider): Promise<ProviderAuthInfo[]> => {

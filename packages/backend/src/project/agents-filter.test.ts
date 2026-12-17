@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe("filterProjectAgentsFiles", () => {
-	it("excludes ancestor repository AGENTS.md while keeping project-local and agentDir AGENTS.md", () => {
+	it("keeps ancestor, project-local and agentDir AGENTS.md for a trusted project; only agentDir when untrusted", () => {
 		const root = mkdtempSync(join(tmpdir(), "drone-agents-filter-"));
 		dirs.push(root);
 		const parentAgents = join(root, "AGENTS.md");
@@ -35,7 +35,18 @@ describe("filterProjectAgentsFiles", () => {
 			agentDir,
 		);
 
-		expect(filtered.map((f) => f.path)).toEqual([projectAgents, userAgents]);
+		expect(filtered.map((f) => f.path)).toEqual([parentAgents, projectAgents, userAgents]);
+		const untrusted = filterProjectAgentsFiles(
+			[
+				{ path: parentAgents, content: "# Parent" },
+				{ path: projectAgents, content: "# Study A" },
+				{ path: userAgents, content: "# User" },
+			],
+			projectDir,
+			agentDir,
+			false,
+		);
+		expect(untrusted.map((f) => f.path)).toEqual([userAgents]);
 	});
 
 	it("blocks symlinked/junctioned AGENTS.md escaping project root and rejects empty/relative escapes", () => {

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { SettingsManager } from "../../session-engine/sdk";
 import { createNshRouter } from "../router";
 import type { DroneEvent, NshHostContext } from "../types";
-import { detectAcpIntegrations, toggleAcpIntegration } from "./acp-detect";
+import { detectAcpIntegrations } from "./acp-detect";
 import { isBlockedMcpHost } from "./settings-guards";
 import { webdavHandlers } from "./webdav-handler";
 
@@ -49,15 +49,20 @@ it("detects local ACP CLIs with real versions and manages structured HTTPS/stdio
 			kind: "acp",
 			version: "2.3.4",
 			enabled: false,
-			fullPermission: true,
-			fullPermissions: true,
-			toolRouting: true,
+			readOnly: true,
+			mode: "detected-only",
 			available: true,
 		},
 	]);
-	expect((await toggleAcpIntegration(fullCtx, "acp:claude", true, acpOpts)).enabled).toBe(true);
+	const [acp] = await detectAcpIntegrations(fullCtx, acpOpts);
+	expect(acp).not.toHaveProperty("fullPermission");
+	expect(acp).not.toHaveProperty("routeCapabilities");
+	expect(acp?.detail).toContain("仅探测到本机 CLI");
 
 	const router = createNshRouter(fullCtx);
+	await expect(router.invoke("settings.toggleIntegration", ["acp:claude", true])).rejects.toMatchObject({
+		code: "UNSUPPORTED",
+	});
 	expect(
 		await router.invoke("settings.addMcpServer", [
 			{

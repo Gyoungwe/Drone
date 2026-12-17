@@ -2,41 +2,27 @@ import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { resolveAntigravityAccountEmail } from "../../session-engine/antigravity-account";
 import { hasDroneAgyLogin } from "../../session-engine/antigravity-cli-login";
-import { mcpSettings } from "../../session-engine/mcp-settings";
 import { SettingsManager } from "../../session-engine/sdk";
 import { getSubscriptionQuota } from "../../settings/subscription-quota";
-import { disabledExtensions } from "../extension-state";
 import { preferences } from "../state";
 import {
 	type AccountQuotaProviderItem,
 	type AccountQuotaSnapshot,
 	type BuiltinExtensionInfo,
 	type DroneSettingsSnapshot,
-	type LocalExtensionEntry,
 	type NshHostContext,
 	NshHostError,
 	type RpcHandler,
 	type SkillCatalogEntry,
 	type StatusBarItem,
 } from "../types";
-import {
-	addMcpServerStructured,
-	detectAcpIntegrations,
-	formatMcpEntry,
-	type McpServerInput,
-	toggleAcpIntegration,
-	updateMcpServerStructured,
-} from "./acp-detect";
-import { connectorCatalogHandlers } from "./connectors-catalog";
+import { extensionDiscovery, type LocalExtensionRow } from "./extensions-discovery";
 import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensions-update";
 import { mobileLinkHandlers } from "./mobile-link-handler";
 import { modelHandlers } from "./models";
-import { nativePrompt } from "./native-auth";
-import { authorizeConnectorWithLoopback } from "./oauth-loopback";
 import { sanitizeSecretText } from "./settings-guards";
-import { createMcpActionHandlers } from "./settings-mcp-actions";
-import { hydrateSkillsWithUsage, readUsageStatsSafe, usageSettings } from "./settings-usage";
-import { hydrateMcp } from "./settings-usage-cleanup";
+import { integrationSettings } from "./settings-integrations";
+import { hydrateSkillsWithUsage, usageSettings } from "./settings-usage";
 import { skillSettings } from "./skills";
 import { taskAssistance } from "./task-assistance";
 import { isWebdavPasswordSet, normalizeWebdavEndpoint, webdavHandlers } from "./webdav-handler";
@@ -74,7 +60,8 @@ function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 }
 
 function extensionCatalog(ctx: NshHostContext) {
-	const disabled = disabledExtensions(ctx);
+	const discovery = extensionDiscovery(ctx);
+	const { disabled } = discovery;
 	const builtinList: BuiltinExtensionInfo[] = readBundledExtensions(ctx.extensionRoots ?? []).map((ext) => ({
 		id: ext.key,
 		source: "builtin",
@@ -88,26 +75,21 @@ function extensionCatalog(ctx: NshHostContext) {
 		const off = await disabled.read();
 		return builtinList.map((e) => ({ ...e, enabled: !off.includes(e.id) }));
 	};
-	const packages = ctx.backend.packages;
-	const listLocal = async (): Promise<LocalExtensionEntry[]> => {
-		const off = await disabled.read();
-		const sources = (await packages?.listPluginSources?.()) ?? [];
-		return sources
-			.filter((r) => r.kind === "local")
-			.map((r) => ({
-				id: r.installPath,
-				path: r.source,
-				source: r.source,
-				label: r.packageName,
-				enabled: !off.includes(r.installPath),
-				loadedAt: Date.parse(r.installedAt),
-			}));
+	const listDroneLocal = async () => discovery.listDroneLocal(await disabled.read());
+	/** Old `local` rows (Drone-local installs) plus every Pi extension the session loads (Item #544). */
+	const listLocal = async (rawCwd?: unknown): Promise<LocalExtensionRow[]> => {
+		const all = await discovery.discover(rawCwd);
+		const pi = all.filter((row) => row.sourceKind.startsWith("pi-") && !row.missing);
+		return [
+			...(await listDroneLocal()),
+			...pi.map((row) => ({ ...row, source: row.source ?? row.path, loadedAt: 0 })),
+		];
 	};
-	return { disabled, listBuiltin, listLocal, packages };
+	return { disabled, discovery, listBuiltin, listLocal, listDroneLocal, packages: ctx.backend.packages };
 }
 
 function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const { disabled, listBuiltin, listLocal, packages } = extensionCatalog(ctx);
+	const { disabled, discovery, listBuiltin, listLocal, listDroneLocal, packages } = extensionCatalog(ctx);
 	const addLocal = async (path: unknown) => {
 		if (typeof path !== "string" || !isAbsolute(path))
 			throw new NshHostError("INVALID_PATH", "Absolute local path required");
@@ -119,30 +101,30 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 		const result = await packages.installPluginSource(request, preview.integrity);
 		if (!result.record) throw new NshHostError("INSTALL_FAILED", "Local extension installation failed");
 		await ctx.backend.sessions?.reloadMcpSessions?.();
-		const installed = (await listLocal()).find((item) => item.id === result.record?.installPath);
+		const installed = (await listDroneLocal()).find((item) => item.id === result.record?.installPath);
 		if (!installed) throw new Error("Extension verification failed");
 		return installed;
 	};
 	const removeLocal = async (id: unknown) => {
-		const found = (await listLocal()).find((item) => item.id === id);
+		const found = (await listDroneLocal()).find((item) => item.id === id);
 		if (!found || !packages) throw new NshHostError("NOT_FOUND", "Unknown local extension");
 		const receipt = await packages.removePackage(found.id, "user");
-		if (receipt.status !== "succeeded" || (await listLocal()).some((item) => item.id === id))
+		if (receipt.status !== "succeeded" || (await listDroneLocal()).some((item) => item.id === id))
 			throw new Error("Extension removal failed");
 		await disabled.update((ids) => ids.filter((i) => i !== found.id));
 		await ctx.backend.sessions?.reloadMcpSessions?.();
 	};
 	return {
-		"settings.setExtensionEnabled": async (id, enabled) => {
-			const entry = [...(await listBuiltin()), ...(await listLocal())].find((e) => e.id === id);
-			if (!entry || typeof enabled !== "boolean" || entry.id === "drone-harness")
+		"settings.setExtensionEnabled": async (id, enabled, rawCwd) => {
+			if (!(await discovery.toggle(id, enabled, rawCwd)))
 				throw new NshHostError("INVALID_ARGS", "Unknown or protected extension");
-			await disabled.update((ids) =>
-				enabled ? ids.filter((i) => i !== id) : [...new Set([...ids, entry.id])],
-			);
 			await ctx.backend.sessions?.reloadMcpSessions?.();
 		},
-		"settings.listExtensions": async () => ({ builtin: await listBuiltin(), local: await listLocal() }),
+		"settings.listExtensions": async (rawCwd) => ({
+			builtin: await listBuiltin(),
+			local: await listLocal(rawCwd),
+			discovered: await discovery.discover(rawCwd),
+		}),
 		"settings.addLocalExtension": addLocal,
 		"settings.removeLocalExtension": removeLocal,
 		"settings.pickExtensionFolder": () => pickExtensionFolderPath(ctx),
@@ -154,75 +136,9 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 		},
 		"extensions.listBuiltin": listBuiltin,
 		"extensions.listLocal": listLocal,
+		"extensions.listDiscovered": discovery.discover,
 		"extensions.addLocal": addLocal,
 		"extensions.removeLocal": removeLocal,
-	};
-}
-
-function integrationSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const api = mcpSettings(ctx.agentDir);
-	const reload = () => ctx.backend.sessions?.reloadMcpSessions?.();
-	return {
-		"settings.listIntegrations": async () => [
-			...(await detectAcpIntegrations(ctx)),
-			...hydrateMcp(api.list().map(formatMcpEntry), readUsageStatsSafe(ctx.agentDir)),
-		],
-		"settings.addMcpServer": async (rawInput) => {
-			if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
-				const created = await addMcpServerStructured(ctx.agentDir, rawInput as McpServerInput);
-				await reload();
-				return created;
-			}
-			const name = await nativePrompt({ message: "MCP · 服务器名称", visible: true });
-			const url = await nativePrompt({ message: "MCP · HTTPS URL", visible: true });
-			const created = await addMcpServerStructured(ctx.agentDir, { name, transport: "https", url });
-			await reload();
-			return created;
-		},
-		"settings.updateMcpServer": async (rawName, rawPatch) => {
-			const updated = await updateMcpServerStructured(ctx.agentDir, rawName, rawPatch);
-			await reload();
-			return updated;
-		},
-		"settings.removeMcpServer": async (id) => {
-			api.remove(id);
-			await reload();
-		},
-		"settings.toggleIntegration": async (id, enabled) => {
-			if (typeof enabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
-			if (typeof id === "string" && id.startsWith("acp:")) {
-				return toggleAcpIntegration(ctx, id, enabled);
-			}
-			const entry = api.toggle(id, enabled);
-			await reload();
-			return formatMcpEntry(entry);
-		},
-		"settings.listMcpTools": (id) =>
-			api.tools(id).catch(() => {
-				throw new NshHostError("MCP_UNAVAILABLE", "Tool inventory unavailable. Check /mcp");
-			}),
-		"settings.listConnectors": api.connectors,
-		"settings.authorizeConnector": async (id) => {
-			try {
-				await authorizeConnectorWithLoopback({
-					id,
-					authorize: api.authorize,
-					openBrowser: async (url) => {
-						await nativePrompt({ url });
-					},
-					manualPrompt: (signal) => nativePrompt({ message: "OAuth · 回调地址" }, signal),
-				});
-				await reload();
-			} catch {
-				throw new NshHostError("AUTH_FAILED", "Connector authorization incomplete");
-			}
-		},
-		...createMcpActionHandlers({
-			list: api.list,
-			tools: (name) => api.tools(name),
-			reload,
-		}),
-		...connectorCatalogHandlers(ctx),
 	};
 }
 
