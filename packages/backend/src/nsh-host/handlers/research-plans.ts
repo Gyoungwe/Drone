@@ -177,7 +177,7 @@ async function readPlansFromSqlite(filePath: string, dir: string): Promise<Resea
 						.sort((a, b) => a.spawnedAt.localeCompare(b.spawnedAt) || a.memberId.localeCompare(b.memberId))
 				: [];
 			const rawPosts = postStmt ? (postStmt.all(planId) as Rec[]).map(mergeSqliteBoardPostRow) : [];
-			const { boardPosts, redactedBoardPostCount } = projectSwarmBoardPosts(rawPosts, tickets);
+			const { boardPosts, redactedBoardPostCount } = projectSwarmBoardPosts(rawPosts, tickets, isolation);
 			const plan = projectPlan(row, tickets, "sqlite", { members, boardPosts, redactedBoardPostCount });
 			return plan ? [plan] : [];
 		});
@@ -203,11 +203,10 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 	const rawTicketsByPlan = new Map<string, Rec[]>();
 	for (const rec of extractRecordList(parsed?.tickets)) {
 		const planId = asStr(rec.planId ?? rec.plan_id);
-		const ticket = planId ? projectTicket(rec) : null;
-		if (planId && ticket) {
-			ticketsByPlan.set(planId, [...(ticketsByPlan.get(planId) ?? []), ticket]);
-			rawTicketsByPlan.set(planId, [...(rawTicketsByPlan.get(planId) ?? []), rec]);
-		}
+		if (!planId) continue;
+		rawTicketsByPlan.set(planId, [...(rawTicketsByPlan.get(planId) ?? []), rec]);
+		const ticket = projectTicket(rec);
+		if (ticket) ticketsByPlan.set(planId, [...(ticketsByPlan.get(planId) ?? []), ticket]);
 	}
 	const membersByPlan = groupByPlanId(parsed?.members);
 	const postsByPlan = groupByPlanId(parsed?.boardPosts);
@@ -226,7 +225,7 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 				})
 				.sort((a, b) => a.spawnedAt.localeCompare(b.spawnedAt) || a.memberId.localeCompare(b.memberId));
 			const rawPosts = postsByPlan.get(planId) ?? extractRecordList(rec.boardPosts);
-			const { boardPosts, redactedBoardPostCount } = projectSwarmBoardPosts(rawPosts, tickets);
+			const { boardPosts, redactedBoardPostCount } = projectSwarmBoardPosts(rawPosts, tickets, isolation);
 			const plan = projectPlan(rec, tickets, "jsonl", { members, boardPosts, redactedBoardPostCount });
 			return plan ? [plan] : [];
 		})

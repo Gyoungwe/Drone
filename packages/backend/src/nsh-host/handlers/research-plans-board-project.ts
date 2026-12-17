@@ -134,6 +134,13 @@ export function collectIsolationContext(
 	rawTickets?: readonly Rec[],
 ): IsolationContext {
 	const isolatedTicketKeys = collectIsolatedTicketIds(tickets);
+	for (const raw of rawTickets ?? []) {
+		if (asStr(raw.status) === "done") continue;
+		if (!(isIsolatedVisibility(raw.blindVisibility) || isIsolatedVisibility(raw.blind_visibility))) continue;
+		for (const id of collectStringCandidates(raw.ticketId, raw.id, raw.ticket_id)) {
+			isolatedTicketKeys.add(normalizeTicketKey(id));
+		}
+	}
 	const isolatedAssigneeKeys = new Set<string>();
 	const isolatedSessionIds = new Set<string>();
 	for (const t of tickets) {
@@ -192,7 +199,7 @@ export function projectSwarmMember(
 	raw: Rec,
 	isolation: ReadonlySet<string> | IsolationContext,
 ): ResearchSwarmMemberSnapshot | null {
-	const memberId = asStr(raw.memberId ?? raw.member_id);
+	const memberId = asStr(raw.memberId) ?? asStr(raw.member_id);
 	if (!memberId) return null;
 	const displayNameRaw = asStr(raw.displayName ?? raw.display_name) ?? memberId;
 	const displayName =
@@ -254,8 +261,17 @@ function shouldRedactBoardPost(
 	ticketId: string | undefined,
 	isolatedTicketKeys: ReadonlySet<string>,
 	doneTicketIds: ReadonlySet<string>,
+	isolatedAssigneeKeys: ReadonlySet<string>,
 ): boolean {
 	const candidates = collectStringCandidates(raw.ticketId, raw.ticket_id, raw._candidateTicketIds);
+	if (
+		candidates.length === 0 &&
+		collectStringCandidates(raw.authorId, raw.author_id).some((a) =>
+			isolatedAssigneeKeys.has(normalizeTicketKey(a)),
+		)
+	) {
+		return true;
+	}
 	if (candidates.some((tid) => isolatedTicketKeys.has(normalizeTicketKey(tid)))) return true;
 	if (!isMarkedIsolated(raw)) return false;
 	// Fail-closed: marked-isolated posts reveal ONLY when column did not blank ticket_id
@@ -273,7 +289,7 @@ function buildBoardPostSnapshot(
 	raw: Rec,
 	ticketId: string | undefined,
 ): ResearchSwarmBoardPostSnapshot | null {
-	const authorId = asStr(raw.authorId ?? raw.author_id);
+	const authorId = asStr(raw.authorId) ?? asStr(raw.author_id);
 	if (!authorId) return null;
 	const authorNameRaw = asStr(raw.authorName ?? raw.author_name);
 	const authorName = authorNameRaw
@@ -311,8 +327,9 @@ function buildBoardPostSnapshot(
 export function projectSwarmBoardPosts(
 	rawPosts: readonly Rec[],
 	tickets: readonly ResearchTicketSnapshot[],
+	isolation: IsolationContext = collectIsolationContext(tickets),
 ): { boardPosts: ResearchSwarmBoardPostSnapshot[]; redactedBoardPostCount: number } {
-	const isolatedTicketKeys = collectIsolatedTicketIds(tickets);
+	const isolatedTicketKeys = isolation.isolatedTicketKeys;
 	const doneTicketIds = new Set(
 		tickets
 			.filter((t) => t.status === "done" && !isolatedTicketKeys.has(normalizeTicketKey(t.id)))
@@ -324,7 +341,9 @@ export function projectSwarmBoardPosts(
 	for (const raw of rawPosts) {
 		const primaryRaw = asStr(raw.ticketId) ?? asStr(raw.ticket_id);
 		const ticketId = primaryRaw ? stripBoardControlChars(primaryRaw).trim() || undefined : undefined;
-		if (shouldRedactBoardPost(raw, ticketId, isolatedTicketKeys, doneTicketIds)) {
+		if (
+			shouldRedactBoardPost(raw, ticketId, isolatedTicketKeys, doneTicketIds, isolation.isolatedAssigneeKeys)
+		) {
 			redactedBoardPostCount += 1;
 			continue;
 		}

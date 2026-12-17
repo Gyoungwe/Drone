@@ -236,7 +236,7 @@ export function mergeSqliteTicketRow(tRow: Rec): Rec {
 }
 
 export function projectTicket(raw: Rec): ResearchTicketSnapshot | null {
-	const id = asStr(raw.ticketId ?? raw.id);
+	const id = asStr(raw.ticketId) ?? asStr(raw.id) ?? asStr(raw.ticket_id);
 	if (!id) return null;
 	const kind: ResearchTicketKind = VALID_KINDS.has(raw.kind as ResearchTicketKind)
 		? (raw.kind as ResearchTicketKind)
@@ -250,7 +250,7 @@ export function projectTicket(raw: Rec): ResearchTicketSnapshot | null {
 			: "revealed";
 	const isolatedDraft = blindVisibility === "isolated" && status !== "done";
 	const artifactDigests = isolatedDraft ? [] : projectArtifactDigests(raw.artifactDigests);
-	const assigneeBotId = asStr(raw.assigneeBotId ?? raw.botId);
+	const assigneeBotId = asStr(raw.assigneeBotId) ?? asStr(raw.botId) ?? asStr(raw.assignee_bot_id);
 	const childSessionId = isolatedDraft ? undefined : asStr(raw.childSessionId);
 	const operationId = asStr(raw.operationId);
 	const retryReason = isolatedDraft ? undefined : asStr(raw.retryReason);
