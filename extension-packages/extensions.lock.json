@@ -1,6 +1,6 @@
 {
 	"repo": "Gyoungwe/drone-pi-extensions",
-	"commit": "84404b498c25c4eb08d5c8ef5aca540a8b041bd9",
+	"commit": "2d2791fe57c1562ddf44b93c487a93458b09dde3",
 	"packages": {
 		"@gyoungwe/pi-core": {
 			"version": "1.5.0",
@@ -10,11 +10,11 @@
 			"sha256": "cd9e7f6c26cd3fe76631e99b2a5fb9dd411b7e62c59691afcc9e6867ef0c2b27"
 		},
 		"@gyoungwe/pi-bots": {
-			"version": "0.4.1",
-			"tag": "pi-bots-v0.4.1",
-			"commit": "84404b498c25c4eb08d5c8ef5aca540a8b041bd9",
-			"asset": "gyoungwe-pi-bots-0.4.1.tgz",
-			"sha256": "e346a2e9daf5ae46c0feec143687d253ed57eedc26e3fbfc3527a7c83b484523"
+			"version": "0.4.2",
+			"tag": "pi-bots-v0.4.2",
+			"commit": "2d2791fe57c1562ddf44b93c487a93458b09dde3",
+			"asset": "gyoungwe-pi-bots-0.4.2.tgz",
+			"sha256": "9c4e7633c6fa1d9c019200a8df9fb74e0ed0e65a4de3c5f0b0e7bcd608e1c1c0"
 		},
 		"@gyoungwe/pi-lab-tools": {
 			"version": "0.5.3",
