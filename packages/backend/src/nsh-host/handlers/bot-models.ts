@@ -2,6 +2,7 @@ import type { BotDetail, BotSummary } from "@drone/shared";
 import { normalizeAntigravityModelRef } from "../../session-engine/antigravity-credential-compat";
 import { preferences } from "../state";
 import { type ModelInfo, type NshHostContext, NshHostError } from "../types";
+import { readPiDefaultModel } from "./pi-default-model";
 
 export async function saveBot(ctx: NshHostContext, b: BotDetail) {
 	if (!ctx.backend.bots) throw new NshHostError("SERVICE_UNAVAILABLE", "No bot service");
@@ -104,7 +105,15 @@ export async function sessionModel(ctx: NshHostContext, id: string, models: Mode
 	const selected = bot ? botSelection(bot, await botBindings(ctx), enabled).model : null;
 	const requested = selected ?? (await preferences(ctx).read()).defaultModel;
 	const normalizedRequested = requested ? normalizeAntigravityModelRef(requested) : requested;
-	const m = enabled.find((m) => modelRef(m) === normalizedRequested) ?? enabled[0];
+	// No Drone default: Pi's own settings.json default, when that model is available here.
+	const piDefault = requested ? undefined : readPiDefaultModel(ctx);
+	const piRef = piDefault
+		? normalizeAntigravityModelRef(`${piDefault.provider}/${piDefault.modelId}`)
+		: undefined;
+	const m =
+		enabled.find((m) => modelRef(m) === normalizedRequested) ??
+		(piRef ? enabled.find((m) => modelRef(m) === piRef) : undefined) ??
+		enabled[0];
 	return m ? { provider: m.provider, modelId: m.id } : {};
 }
 

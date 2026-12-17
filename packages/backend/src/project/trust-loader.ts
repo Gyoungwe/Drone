@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import {
@@ -54,20 +54,57 @@ function canonicalizeForContainment(filePath: string): string {
 }
 
 function isInsideCanonical(root: string, target: string): boolean {
-	if (!root.trim() || !target.trim()) return false;
+	if (!root.trim() || !target.trim() || !isAbsolute(target)) return false;
 	return insidePath(canonicalizeForContainment(root), canonicalizeForContainment(target));
 }
 
+/** True when `file` sits directly in `cwd` or in an ancestor directory without escaping via symlink. */
+function isOnAncestorChain(cwd: string, file: string): boolean {
+	if (!file.trim() || !isAbsolute(file)) return false;
+	const resolvedFile = resolve(file);
+	const lexicalDir = dirname(resolvedFile);
+	const resolvedCwd = resolve(cwd);
+	const canonicalCwd = canonicalizeForContainment(cwd);
+	if (!insidePath(lexicalDir, resolvedCwd) && !insidePath(lexicalDir, canonicalCwd)) return false;
+	const canonicalLexicalDir = canonicalizeForContainment(lexicalDir);
+	const canonicalFile = canonicalizeForContainment(resolvedFile);
+	const canonicalDir = dirname(canonicalFile);
+	if (canonicalDir !== canonicalLexicalDir) return false;
+	const redirectedInDir = canonicalFile !== join(canonicalLexicalDir, basename(resolvedFile));
+	if (redirectedInDir && !basename(canonicalFile).toLowerCase().endsWith(".md")) return false;
+	return insidePath(canonicalDir, canonicalCwd);
+}
+
 /**
- * Keeps project-local (`cwd`) and user-global (`agentDir`) AGENTS.md/CLAUDE.md files while filtering out
- * ancestor repository instructions inherited from parent folders above the project root.
+ * Context files a session may load. User-global (`agentDir`) files always stay. A trusted project keeps
+ * Pi's native chain: `cwd` and every ancestor directory up to the filesystem root (monorepo root,
+ * `~/AGENTS.md`). An untrusted project fails closed and keeps only the user-global files.
  */
 export function filterProjectAgentsFiles(
 	files: readonly { path: string; content: string }[],
 	cwd: string,
 	agentDir: string,
+	projectTrusted = true,
 ): Array<{ path: string; content: string }> {
-	return files.filter((file) => isInsideCanonical(cwd, file.path) || isInsideCanonical(agentDir, file.path));
+	return files.filter(
+		(file) =>
+			isContextFile(file.path) &&
+			(isInsideCanonical(agentDir, file.path) ||
+				(projectTrusted && (isInsideCanonical(cwd, file.path) || isOnAncestorChain(cwd, file.path)))),
+	);
+}
+
+const CONTEXT_FILE_NAMES = new Set(["agents.md", "agents.override.md", "claude.md"]);
+
+/** Both the listed name and the file it resolves to must be a context file (no AGENTS.md -> .env). */
+function isContextFile(file: string): boolean {
+	if (!file.trim() || !isAbsolute(file) || !CONTEXT_FILE_NAMES.has(basename(file).toLowerCase()))
+		return false;
+	try {
+		return CONTEXT_FILE_NAMES.has(basename(realpathSync(file)).toLowerCase());
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -193,8 +230,16 @@ export class ProjectResourceLoader {
 			SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
 		);
 		const bundled = this.deps.bundledExtensions?.() ?? [];
-		const desktop: { additionalExtensionPaths?: string[]; additionalSkillPaths?: string[] } =
-			desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
+		// Drone's own prompt sections go through appendSystemPromptOverride: passing appendSystemPrompt
+		// would stop Pi from discovering the global / trusted-project APPEND_SYSTEM.md.
+		const {
+			appendSystemPrompt: desktopAppend = [],
+			...desktop
+		}: {
+			appendSystemPrompt?: string[];
+			additionalExtensionPaths?: string[];
+			additionalSkillPaths?: string[];
+		} = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const extra = options?.loadHarness ? harnessPackage(bundled) : undefined;
 		if (extra)
 			desktop.additionalExtensionPaths = [
@@ -227,12 +272,21 @@ export class ProjectResourceLoader {
 			...desktop,
 			...bundledWins,
 			agentsFilesOverride: (base) => ({
-				agentsFiles: filterProjectAgentsFiles(base.agentsFiles, cwd, agentDir),
+				agentsFiles: filterProjectAgentsFiles(
+					base.agentsFiles,
+					cwd,
+					agentDir,
+					settingsManager.isProjectTrusted(),
+				),
 			}),
 			skillsOverride: this.composeSkills(cwd, agentDir, bundledWins.skillsOverride, options?.skillsOverride),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
-			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],
+			appendSystemPromptOverride: (base: string[]) => [
+				...base,
+				...desktopAppend,
+				...(options?.appendSystemPrompt ?? []),
+			],
 			// The permission re-check stays the last tool_call handler of the session.
 			extensionFactories: placeFinalPermissionCheckLast([
 				...this.deps.buildExtensions(cwd, options?.confirm, options?.modeRef),

@@ -144,7 +144,7 @@ it("migrates hidden models once and persists explicit choices and runtime overri
 		const { invoke } = createNshRouter({ ...ctx, backend });
 		const a = (enabled: boolean) =>
 			expect.objectContaining({ provider: "fixture", providerName: "Fixture", id: "a", enabled });
-		expect(await invoke("settings.listModels", [])).toContainEqual(a(false));
+		expect(await invoke("settings.listModels", [])).toContainEqual(a(true));
 		await backend.models.setModelHidden("fixture", "b", true);
 		expect(await invoke("settings.listModels", [])).toContainEqual(a(true));
 		expect(await invoke("settings.toggleModelEnabled", ["fixture/a", false])).toContainEqual(a(false));

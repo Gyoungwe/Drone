@@ -39,7 +39,8 @@ function createProductionDefaultService(cwd: string) {
 		desktopIntegration: {
 			appendSystemPrompt: [],
 			additionalSkillPaths: [],
-			extensionPackageRoots: [EXT_MODULES, WORKSPACE_MODULES],
+			// Prefer live workspace harness (matching SHIPPED_BOTS) over any staged copy in extension-packages.
+			extensionPackageRoots: [WORKSPACE_MODULES, EXT_MODULES],
 		},
 	});
 }

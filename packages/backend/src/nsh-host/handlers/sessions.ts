@@ -23,6 +23,7 @@ import {
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
 import { resolvePersistedSessionContextWindow } from "./session-context-window";
+import { loadedResourcesHandler } from "./session-loaded-resources";
 import { sessionManageHandlers } from "./session-manage";
 import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
 import { resolveSwarmSlash } from "./swarm-slash-fallback";
@@ -313,6 +314,7 @@ function sessionActions(
 			if (!ok) throw new NshHostError("NOT_FOUND", `Ask request not found: ${requestId}`);
 		},
 		"sessions.archive": (rawSessionId) => requireSessions(ctx).archiveSession(String(rawSessionId ?? "")),
+		"sessions.loadedResources": loadedResourcesHandler(ctx),
 		"sessions.contextUsage": async (rawSessionId): Promise<ContextUsageSnapshot> => {
 			const id = String(rawSessionId ?? "");
 			const getMax = () => resolvePersistedSessionContextWindow(ctx, id);

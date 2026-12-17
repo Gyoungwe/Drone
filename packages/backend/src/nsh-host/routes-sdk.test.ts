@@ -25,7 +25,7 @@ afterAll(async () => {
 });
 const methods = {
 	sessions:
-		"list get create send abort respondAsk archive rename delete moveToProject contextUsage getChild sendToChild reselectWorkspace listSlashCommands",
+		"list get create send abort respondAsk archive rename delete moveToProject contextUsage getChild sendToChild reselectWorkspace listSlashCommands loadedResources",
 	workspace:
 		"listFiles searchFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	harnessConfig: "get reset rollback save",
@@ -37,8 +37,8 @@ const methods = {
 	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
 	researchPlans: "list get",
 	settings:
-		"get patch getFastBrain setFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain exportFastBrainCorpus clearFastBrainCorpus getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir checkLocalLayaUpdate updateLocalLaya listModels listProviders authorizeProvider logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpServers refreshMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills translateSkills browseSkillCatalog installSkill removeSkill updateSkill checkSkillRepoUpdates updateSkillRepo getUsageStats recordUsageEvent resetUsageStats cleanupIdleCapability listIntegrations toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
-	extensions: "listBuiltin listLocal addLocal removeLocal",
+		"get patch getFastBrain setFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain exportFastBrainCorpus clearFastBrainCorpus getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir checkLocalLayaUpdate updateLocalLaya listModels listProviders authorizeProvider logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpServers refreshMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills translateSkills browseSkillCatalog installSkill removeSkill updateSkill checkSkillRepoUpdates updateSkillRepo getUsageStats recordUsageEvent resetUsageStats cleanupIdleCapability listIntegrations getMcpStatus enableBuiltinMcp toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
+	extensions: "listBuiltin listLocal listDiscovered addLocal removeLocal",
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
 	updates: "status check applyHotUpdate upgradeHomebrew setChannel rollback restartApp",

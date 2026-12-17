@@ -1,10 +1,12 @@
 import { constants, existsSync } from "node:fs";
 import { open, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type LoadedSkill, npmPackageName } from "@drone/shared";
 import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
+import { type ProjectScope, resolveProjectScope } from "./project-scope";
 import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
 import { hydrateSkillsWithUsage } from "./settings-usage";
 import { createSkillCatalogBrowser } from "./skills-catalog";
@@ -43,7 +45,21 @@ function normalizeSkillRepo(s: LoadedSkill): string {
 	return rawRepo || src;
 }
 
-async function allowedSkillRoots(ctx: NshHostContext): Promise<{
+/** Pi's shared `.agents/skills` roots: the user's, and (trusted projects) every ancestor's up to the git root. */
+export function sharedAgentSkillRoots(scope: ProjectScope, home = homedir()): string[] {
+	const roots = [join(home, ".agents", "skills")];
+	if (!scope.projectTrusted) return roots;
+	for (let dir = scope.cwd; ; dir = dirname(dir)) {
+		roots.push(join(dir, ".agents", "skills"));
+		if (existsSync(join(dir, ".git")) || dirname(dir) === dir) break;
+	}
+	return roots;
+}
+
+async function allowedSkillRoots(
+	ctx: NshHostContext,
+	scope: ProjectScope,
+): Promise<{
 	roots: string[];
 	agentReal: string | null;
 	allowedAgentSubdirs: string[];
@@ -54,12 +70,23 @@ async function allowedSkillRoots(ctx: NshHostContext): Promise<{
 		...(ctx.extensionRoots ?? []),
 		agentNpm,
 		agentSkills,
-		ctx.defaultCwd,
+		...(scope.projectTrusted ? [scope.cwd] : []),
 		...ctx.workspaceRoots,
 	];
 	const roots: string[] = [];
 	for (const candidate of candidates) {
 		if (!candidate || !existsSync(candidate)) continue;
+		const real = await realpath(candidate).catch(() => null);
+		if (real) roots.push(real);
+	}
+	// Shared `.agents/skills` roots must not symlink-escape outside their own path.
+	for (const candidate of sharedAgentSkillRoots(scope)) {
+		if (!candidate || !existsSync(candidate)) continue;
+		const noLink = await assertNoSymlinkAncestors(candidate).then(
+			() => true,
+			() => false,
+		);
+		if (!noLink) continue;
 		const real = await realpath(candidate).catch(() => null);
 		if (real) roots.push(real);
 	}
@@ -124,45 +151,81 @@ async function readSkillMarkdown(
 	}
 }
 
+/** Bundled or host-package skills only; a third-party `npm:` skill the user installed is not builtin. */
 function isProtectedLoadedSkill(s: LoadedSkill, extRoots: readonly string[]): boolean {
 	const src = s.source ?? "";
 	return (
 		BUNDLED_KEYS.has(s.name) ||
 		src === "builtin" ||
-		src.startsWith("npm:") ||
+		src.startsWith("npm:@gyoungwe/") ||
 		BUNDLED_KEYS.has(src) ||
 		(typeof s.path === "string" && extRoots.some((r) => isWithinDirectory(s.path, r)))
 	);
 }
 
-async function resolveSkillClassificationRoots(ctx: NshHostContext) {
-	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
+async function resolveSkillClassificationRoots(ctx: NshHostContext, scope: ProjectScope) {
+	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm", "node_modules", "@gyoungwe")];
 	const globalSkillsRaw = resolve(ctx.agentDir, "skills");
-	const projectSkillsRaw = resolve(ctx.defaultCwd, ".pi", "skills");
-	const [realExtRoots, globalReal, projectReal] = await Promise.all([
+	const projectSkillsRaw = scope.projectTrusted ? resolve(scope.cwd, ".pi", "skills") : null;
+	const sharedRaw = sharedAgentSkillRoots(scope).map((r) => resolve(r));
+	const safeReal = async (dir: string | null): Promise<string | null> => {
+		if (!dir || !existsSync(dir)) return null;
+		const noLink = await assertNoSymlinkAncestors(dir).then(
+			() => true,
+			() => false,
+		);
+		if (!noLink) return null;
+		return realpath(dir).catch(() => null);
+	};
+	const [realExtRoots, globalReal, projectReal, sharedReals] = await Promise.all([
 		Promise.all(
 			rawExtRoots.map((r) => (existsSync(r) ? realpath(r).catch(() => null) : Promise.resolve(null))),
 		),
-		existsSync(globalSkillsRaw) ? realpath(globalSkillsRaw).catch(() => null) : Promise.resolve(null),
-		existsSync(projectSkillsRaw) ? realpath(projectSkillsRaw).catch(() => null) : Promise.resolve(null),
+		safeReal(globalSkillsRaw),
+		safeReal(projectSkillsRaw),
+		Promise.all(
+			sharedRaw.map((r) => (existsSync(r) ? realpath(r).catch(() => null) : Promise.resolve(null))),
+		),
 	]);
 	const extRoots = [...new Set([...rawExtRoots, ...realExtRoots.filter((r): r is string => Boolean(r))])];
-	const projectRoots = [projectSkillsRaw, ...(projectReal ? [projectReal] : [])];
-	return {
-		extRoots,
-		projectRoots,
-		managedRoots: [globalSkillsRaw, ...(globalReal ? [globalReal] : []), ...projectRoots],
-	};
+	const projectRoots = projectSkillsRaw ? [projectSkillsRaw, ...(projectReal ? [projectReal] : [])] : [];
+	const sharedRoots = [...new Set([...sharedRaw, ...sharedReals.filter((r): r is string => Boolean(r))])];
+	const managedRoots = [
+		...(globalReal ? [globalReal] : [globalSkillsRaw]),
+		...(projectReal ? [projectReal] : projectSkillsRaw ? [projectSkillsRaw] : []),
+	];
+	return { extRoots, projectRoots, managedRoots, sharedRoots };
+}
+
+async function isRemovableSkillPath(
+	rawPath: unknown,
+	managedRoots: readonly string[],
+	sharedRoots: readonly string[],
+): Promise<boolean> {
+	if (typeof rawPath !== "string" || !rawPath.trim() || !isAbsolute(rawPath) || rawPath.includes("\0")) {
+		return false;
+	}
+	const resolvedPath = resolve(rawPath);
+	if (sharedRoots.some((root) => isWithinDirectory(resolvedPath, root))) return false;
+	const noLink = await assertNoSymlinkAncestors(resolvedPath).then(
+		() => true,
+		() => false,
+	);
+	if (!noLink) return false;
+	const canonical = (await realpath(resolvedPath).catch(() => null)) ?? resolvedPath;
+	if (sharedRoots.some((root) => isWithinDirectory(canonical, root))) return false;
+	return managedRoots.some((root) => isWithinDirectory(canonical, root));
 }
 
 async function buildSkillEntries(
 	ctx: NshHostContext,
 	rows: readonly LoadedSkill[],
 	saved: Record<string, string>,
+	scope: ProjectScope,
 ): Promise<SkillCatalogEntry[]> {
-	const [bounds, { extRoots, projectRoots, managedRoots }] = await Promise.all([
-		allowedSkillRoots(ctx),
-		resolveSkillClassificationRoots(ctx),
+	const [bounds, { extRoots, projectRoots, managedRoots, sharedRoots }] = await Promise.all([
+		allowedSkillRoots(ctx, scope),
+		resolveSkillClassificationRoots(ctx, scope),
 	]);
 	return Promise.all(
 		rows.map(async (s) => {
@@ -170,14 +233,11 @@ async function buildSkillEntries(
 			const zh = isChineseSummary(s.description);
 			const detailMarkdown = await readSkillMarkdown(s, bounds);
 			const isProtected = isProtectedLoadedSkill(s, extRoots);
-			const inManagedRoot =
-				typeof s.path === "string" &&
-				Boolean(s.path) &&
-				managedRoots.some((root) => isWithinDirectory(s.path, root));
+			const inManagedRoot = await isRemovableSkillPath(s.path, managedRoots, sharedRoots);
 			const source = isProtected
 				? "builtin"
 				: s.scope === "project" ||
-						(typeof s.path === "string" && projectRoots.some((r) => isWithinDirectory(s.path, r)))
+						(typeof s.path === "string" && projectRoots.some((r) => isWithinDirectory(resolve(s.path), r)))
 					? "project"
 					: "user";
 			return {
@@ -199,28 +259,36 @@ async function buildSkillEntries(
 
 async function listSkillsEntries(
 	ctx: NshHostContext,
-	catalog: () => Promise<LoadedSkill[]>,
+	catalog: (cwd: string) => Promise<LoadedSkill[]>,
 	cache: SkillSummaryCache,
+	scope: ProjectScope,
 ): Promise<SkillCatalogEntry[]> {
-	const [rows, saved] = await Promise.all([catalog(), cache.read()]);
+	const [rows, saved] = await Promise.all([catalog(scope.cwd), cache.read()]);
 	const pending = rows.filter(
 		(s) => s.description && !isChineseSummary(s.description) && !readCachedSummary(saved, s),
 	);
 	if (pending.length > 0 && pending.length <= AUTO_TRANSLATE_LIMIT && (await resolveSkillSummaryModel(ctx))) {
 		await translateSkillBatch(ctx, pending, cache, saved);
 	}
-	return buildSkillEntries(ctx, rows, saved);
+	return buildSkillEntries(ctx, rows, saved, scope);
 }
 
 export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const cache = privateState<Record<string, string>>(ctx, "skill-summaries", () => ({}));
-	const catalog = async () =>
-		((await ctx.backend.sessions?.listSlashCommandsForCwd(ctx.defaultCwd)) ?? []).flatMap((c) =>
+	// The same loader as the session (askTrust:false): an untrusted project contributes no skills.
+	const catalog = async (cwd = ctx.defaultCwd) =>
+		((await ctx.backend.sessions?.listSlashCommandsForCwd(cwd)) ?? []).flatMap((c) =>
 			c.skill ? [c.skill] : [],
 		);
-	const skills = () => listSkillsEntries(ctx, catalog, cache);
-	const translateSkills = createSkillTranslator(ctx, catalog, cache, async (rows, saved) =>
-		hydrateSkillsWithUsage(ctx.agentDir, await buildSkillEntries(ctx, rows, saved)),
+	const defaultScope = () => resolveProjectScope(ctx, undefined, ctx.defaultCwd);
+	const skills = (rawCwd?: unknown) =>
+		listSkillsEntries(ctx, catalog, cache, resolveProjectScope(ctx, rawCwd, ctx.defaultCwd));
+	const translateSkills = createSkillTranslator(
+		ctx,
+		() => catalog(),
+		cache,
+		async (rows, saved) =>
+			hydrateSkillsWithUsage(ctx.agentDir, await buildSkillEntries(ctx, rows, saved, defaultScope())),
 	);
 	const browseSkillCatalog = createSkillCatalogBrowser(ctx);
 	const { installSkill, removeSkill } = createSkillInstaller(ctx);

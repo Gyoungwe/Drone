@@ -39,8 +39,12 @@ describe("research skill provenance", () => {
 									{ path: "/work/AGENTS.md", content: "parent" },
 								],
 							}),
+							getSystemPromptSource: () => undefined,
+							getAppendSystemPromptSources: () => [{ path: "/home/u/.pi/agent/APPEND_SYSTEM.md" }],
 						},
+						settingsManager: { isProjectTrusted: () => true },
 					},
+					cwd: "/work/project",
 				}) as never,
 			reapplyCapabilities: () => undefined,
 			log: { info: () => undefined, warn: () => undefined },
@@ -57,6 +61,12 @@ describe("research skill provenance", () => {
 			{ path: "/home/u/.pi/agent/AGENTS.md" },
 			{ path: "/work/AGENTS.md" },
 		]);
+		expect(resources).toMatchObject({
+			cwd: "/work/project",
+			projectTrusted: true,
+			appendSystemPromptSources: ["/home/u/.pi/agent/APPEND_SYSTEM.md"],
+		});
+		expect(resources).not.toHaveProperty("systemPromptSource");
 	});
 
 	it("resolves provenance for both official research packs and userData repositories.json", () => {
@@ -138,7 +148,10 @@ describe("research skill provenance", () => {
 							getSkills: () => ({ skills: [], diagnostics: [] }),
 							getExtensions: () => ({ extensions, errors: [] }),
 							getAgentsFiles: () => ({ agentsFiles: [] }),
+							getSystemPromptSource: () => undefined,
+							getAppendSystemPromptSources: () => [],
 						},
+						settingsManager: { isProjectTrusted: () => false },
 					},
 				}) as never,
 			reapplyCapabilities: () => undefined,
