@@ -14,16 +14,18 @@ import {
 	asRec,
 	asStr,
 	collectIsolationContext,
+	projectSwarmBoardPosts,
+	projectSwarmMember,
+	type Rec,
+} from "./research-plans-board-project";
+import {
 	mergeSqliteBoardPostRow,
 	mergeSqliteMemberRow,
 	mergeSqliteTicketRow,
-	parseJsonSafe,
 	projectPlan,
-	projectSwarmBoardPosts,
-	projectSwarmMember,
 	projectTicket,
-	type Rec,
 } from "./research-plans-project";
+import { safeJsonParse } from "./skills-fetch";
 
 const MAX_LEDGER_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_SQLITE_BYTES = 64 * 1024 * 1024;
@@ -196,7 +198,7 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 	} finally {
 		closeSync(fd);
 	}
-	const parsed = asRec(parseJsonSafe(rawText));
+	const parsed = asRec(safeJsonParse(rawText));
 	const rawPlans = asRec(parsed?.plans);
 	if (!rawPlans) return [];
 	const ticketsByPlan = new Map<string, ResearchTicketSnapshot[]>();

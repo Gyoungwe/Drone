@@ -6,8 +6,7 @@ import type {
 	ResearchSwarmMemberStatus,
 	ResearchTicketSnapshot,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
-
-const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+import { safeJsonParse } from "./skills-fetch";
 
 export type Rec = Record<string, unknown>;
 
@@ -19,13 +18,10 @@ export const asStr = (v: unknown): string | undefined =>
 
 export const asNum = (v: unknown, fb = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : fb);
 
-export const parseJsonSafe = (raw: string): unknown =>
-	JSON.parse(raw, (k, v) => (UNSAFE_JSON_KEYS.has(k) ? undefined : v)) as unknown;
-
 export function parsePayloadJson(raw: unknown): Rec | null {
 	if (typeof raw !== "string") return null;
 	try {
-		return asRec(parseJsonSafe(raw));
+		return asRec(safeJsonParse(raw));
 	} catch {
 		return null;
 	}
@@ -80,7 +76,7 @@ export function projectArtifactDigests(raw: unknown): ResearchArtifactDigestView
 	});
 }
 
-export function normalizeTicketKey(raw: string): string {
+function normalizeTicketKey(raw: string): string {
 	return stripBoardControlChars(raw).trim().toLowerCase();
 }
 
@@ -121,7 +117,7 @@ export interface IsolationContext {
 	readonly isolatedSessionIds: ReadonlySet<string>;
 }
 
-export function collectIsolatedTicketIds(tickets: readonly ResearchTicketSnapshot[]): Set<string> {
+function collectIsolatedTicketIds(tickets: readonly ResearchTicketSnapshot[]): Set<string> {
 	return new Set(
 		tickets
 			.filter((t) => t.blindVisibility === "isolated" && t.status !== "done")

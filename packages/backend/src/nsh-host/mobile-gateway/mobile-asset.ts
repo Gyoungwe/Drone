@@ -1,9 +1,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
+import { type BigIntStats, constants, lstatSync, realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, parse, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { hasControlChars } from "@gyoungwe/drone-contracts";
 
 const canonical = realpathSync.native ?? realpathSync;
 const ASSET_PREFIX = "/api/mobile-asset/";
@@ -81,14 +82,6 @@ function deny(): never {
 	throw new Error("文件不可访问或链接已过期");
 }
 
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 function foldCase(filePath: string): string {
 	return process.platform === "darwin" || process.platform === "win32"
 		? filePath.normalize("NFC").toLowerCase()
@@ -152,10 +145,10 @@ function isContainedRelative(relPath: string): boolean {
 
 function statNoSymlinkFile(baseDir: string, relPath: string) {
 	let current = baseDir;
-	let leafStat: ReturnType<typeof lstatSync> | undefined;
+	let leafStat: BigIntStats | undefined;
 	for (const part of relPath.split(/[\\/]/).filter(Boolean)) {
 		current = resolve(current, part);
-		const st = lstatSync(current, { throwIfNoEntry: false });
+		const st = lstatSync(current, { bigint: true, throwIfNoEntry: false });
 		if (!st || st.isSymbolicLink()) deny();
 		leafStat = st;
 	}
@@ -280,7 +273,7 @@ export class MobileAssets {
 
 		const file = await open(target, OPEN_RDONLY_FLAGS);
 		try {
-			const info = await file.stat();
+			const info = await file.stat({ bigint: true });
 			const afterStat = statNoSymlinkFile(base, sub);
 			if (
 				!info.isFile() ||
@@ -293,7 +286,7 @@ export class MobileAssets {
 			) {
 				deny();
 			}
-			return { file, sizeBytes: info.size };
+			return { file, sizeBytes: Number(info.size) };
 		} catch (error) {
 			await file.close();
 			throw error;

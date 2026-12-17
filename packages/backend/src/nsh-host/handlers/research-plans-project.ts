@@ -19,24 +19,12 @@ import {
 	collectStringCandidates,
 	isIsolatedVisibility,
 	isMarkedIsolated,
-	parseJsonSafe,
 	parsePayloadJson,
 	projectArtifactDigests,
 	type Rec,
 	stripBoardControlChars,
 } from "./research-plans-board-project";
-
-export {
-	asNum,
-	asRec,
-	asStr,
-	collectIsolatedTicketIds,
-	collectIsolationContext,
-	parseJsonSafe,
-	projectSwarmBoardPosts,
-	projectSwarmMember,
-	type Rec,
-} from "./research-plans-board-project";
+import { safeJsonParse } from "./skills-fetch";
 
 const VALID_KINDS = new Set<ResearchTicketKind>([
 	"task",
@@ -147,7 +135,7 @@ function projectParamCard(raw: unknown): ResearchParamCardView | undefined {
 function parseJsonArrayOr(raw: unknown, fallback: unknown): unknown {
 	if (typeof raw !== "string") return fallback;
 	try {
-		const parsed = parseJsonSafe(raw);
+		const parsed = safeJsonParse(raw);
 		return Array.isArray(parsed) ? parsed : fallback;
 	} catch {
 		return fallback;

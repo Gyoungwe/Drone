@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { SettingsManager } from "../../session-engine/sdk";
+import { canonicalizePath, isPathWithinRoot } from "./child-path";
 
 /**
  * Loader/discovery keys that MUST NEVER be inherited into a child bot's in-memory settings.
@@ -52,19 +53,6 @@ export interface ChildSettingsInput {
 export interface ChildProjectTrust {
 	readonly cwd: string;
 	readonly trusted: boolean;
-}
-
-function canonicalizePath(targetPath: string): string {
-	const resolved = resolve(targetPath);
-	return typeof realpathSync.native === "function" ? realpathSync.native(resolved) : realpathSync(resolved);
-}
-
-function isPathWithinRoot(parentRoot: string, childPath: string): boolean {
-	const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
-	const normalizedParent = caseInsensitive ? parentRoot.toLowerCase() : parentRoot;
-	const normalizedChild = caseInsensitive ? childPath.toLowerCase() : childPath;
-	const rel = relative(normalizedParent, normalizedChild);
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /** Resolve the child path once, enforce parent-root containment, and keep trust attached to the real path. */

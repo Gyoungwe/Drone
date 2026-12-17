@@ -236,7 +236,12 @@ const MOBILE_WEB_CORE_JS = String.raw`
     });
     els.modelSelect.addEventListener("change", () => { state.selectedModel = els.modelSelect.value; });
     els.btnSend.addEventListener("click", () => void sendChatMessage());
-    els.chatInput.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChatMessage(); } });
+    els.chatInput.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== "Enter" || e.shiftKey) return;
+      e.preventDefault();
+      void sendChatMessage();
+    });
     els.btnAbort.addEventListener("click", async () => {
       if (!state.activeSessionId) return;
       try { await rpc("sessions.abort", [state.activeSessionId]); } catch (err) { showToast(err.message || "停止失败"); }

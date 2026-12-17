@@ -1,20 +1,8 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { SessionManager } from "../../session-engine/sdk";
-
-function canonicalizePath(targetPath: string): string {
-	const resolved = resolve(targetPath);
-	return typeof realpathSync.native === "function" ? realpathSync.native(resolved) : realpathSync(resolved);
-}
-
-function isStrictlyInsideRoot(root: string, target: string): boolean {
-	const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
-	const normalizedRoot = caseInsensitive ? root.toLowerCase() : root;
-	const normalizedTarget = caseInsensitive ? target.toLowerCase() : target;
-	const rel = relative(normalizedRoot, normalizedTarget);
-	return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
+import { canonicalizePath, isPathWithinRoot } from "./child-path";
 
 /**
  * Validate that a requested `resumeSessionFile` is a real file strictly inside
@@ -46,7 +34,7 @@ export function resolveResumeSessionFile(resumeSessionFile: string, sessionsRoot
 			`resume-session-invalid: unable to open resumeSessionFile (${error instanceof Error ? error.message : String(error)})`,
 		);
 	}
-	if (!isStrictlyInsideRoot(canonicalRoot, canonicalFile)) {
+	if (!isPathWithinRoot(canonicalRoot, canonicalFile, true)) {
 		throw new Error(
 			`resume-session-outside-root: resumeSessionFile (${canonicalFile}) escapes subagentSessionsRoot (${canonicalRoot})`,
 		);
