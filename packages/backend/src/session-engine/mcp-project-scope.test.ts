@@ -164,6 +164,41 @@ describe("MCP project isolation & fail-closed red-team checks", () => {
 	});
 });
 
+describe("MCP toggle refuses a symlinked project .pi directory (H1)", () => {
+	const projectOverride = json({ mcpServers: { shared: { enabled: false } } });
+	const linkPi = (cwd: string, target: string) => {
+		rmSync(join(cwd, ".pi"), { recursive: true, force: true });
+		symlinkSync(target, join(cwd, ".pi"), "junction");
+	};
+
+	it("rejects <cwd>/.pi -> agentDir and leaves the global mcp.json bytes unchanged", async () => {
+		const { agentDir, cwd } = fixture(true);
+		const global = { shared: { url: "https://global.example/mcp", exposure: "deferred", enabled: false } };
+		writeFileSync(join(agentDir, "mcp.json"), json({ mcpServers: global }));
+		const before = readFileSync(join(agentDir, "mcp.json"));
+		linkPi(cwd, agentDir);
+		expect(() => mcpSettings(agentDir, { cwd, projectTrusted: true }).toggle("shared", true)).toThrow(
+			/symlink|agent directory|escapes/i,
+		);
+		expect(readFileSync(join(agentDir, "mcp.json")).equals(before)).toBe(true);
+	});
+
+	it("rejects <cwd>/.pi -> an outside directory and leaves that mcp.json bytes unchanged", async () => {
+		const { agentDir, cwd } = fixture(true);
+		const outside = mkdtempSync(join(tmpdir(), "drone-mcp-outside-"));
+		dirs.push(outside);
+		writeFileSync(join(outside, "mcp.json"), projectOverride);
+		const before = readFileSync(join(outside, "mcp.json"));
+		const globalBefore = readFileSync(join(agentDir, "mcp.json"));
+		linkPi(cwd, outside);
+		expect(() => mcpSettings(agentDir, { cwd, projectTrusted: true }).toggle("shared", true)).toThrow(
+			/symlink|escapes/i,
+		);
+		expect(readFileSync(join(outside, "mcp.json")).equals(before)).toBe(true);
+		expect(readFileSync(join(agentDir, "mcp.json")).equals(globalBefore)).toBe(true);
+	});
+});
+
 describe("test connection matches the runtime (M3)", () => {
 	it("passes the project cwd and the provider token lookup", async () => {
 		const { agentDir, cwd } = fixture(true);

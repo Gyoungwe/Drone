@@ -115,3 +115,40 @@ describe("filterProjectAgentsFiles ancestor symlink hardening", () => {
 		expect(filtered.map((f) => f.path)).toEqual([ancestorAgents]);
 	});
 });
+
+describe("filterProjectAgentsFiles context-file name allowlist (L1/L2)", () => {
+	it("rejects context names that resolve to non-context files and non-context names anywhere", () => {
+		const root = mkdtempSync(join(tmpdir(), "drone-agents-names-"));
+		dirs.push(root);
+		const projectDir = join(root, "project");
+		const agentDir = join(root, "agent");
+		const home = join(root, "home");
+		mkdirSync(projectDir, { recursive: true });
+		mkdirSync(agentDir, { recursive: true });
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(projectDir, ".env"), "SECRET=1\n");
+		writeFileSync(join(home, ".npmrc"), "//registry.npmjs.org/:_authToken=secret\n");
+		writeFileSync(join(root, ".npmrc"), "token\n");
+		writeFileSync(join(agentDir, "notes.txt"), "not context\n");
+		writeFileSync(join(projectDir, "claude.md"), "# Lowercase is fine\n");
+		symlinkSync(join(projectDir, ".env"), join(projectDir, "AGENTS.md"));
+		symlinkSync(join(home, ".npmrc"), join(projectDir, "AGENTS.override.md"));
+		symlinkSync(join(home, ".npmrc"), join(agentDir, "AGENTS.md"));
+
+		const paths = [
+			join(projectDir, "AGENTS.md"),
+			join(projectDir, "AGENTS.override.md"),
+			join(agentDir, "AGENTS.md"),
+			join(root, ".npmrc"),
+			join(agentDir, "notes.txt"),
+			join(projectDir, "claude.md"),
+		];
+		const filtered = filterProjectAgentsFiles(
+			paths.map((path) => ({ path, content: "x" })),
+			projectDir,
+			agentDir,
+			true,
+		);
+		expect(filtered.map((f) => f.path)).toEqual([join(projectDir, "claude.md")]);
+	});
+});

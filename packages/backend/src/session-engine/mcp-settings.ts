@@ -1,8 +1,8 @@
-import { lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { ensureBuiltinMcpEnabled, readMcpConfigReadOnly, readSessionMcpConfig } from "./mcp-config";
+import { assertGlobalMcpWrite, assertProjectMcpWrite, type McpWriteRoots } from "./mcp-write-guard";
 import type { McpServerEntry, ModelRuntime } from "./sdk";
 
 // Same installed Pi 1.9 managers as builtin:mcp. No session/cwd trust is implied by Settings.
@@ -154,17 +154,14 @@ function toggleTarget(entry: Entry, globalPath: string): { path: string; overrid
 	return { path: globalPath, override: false };
 }
 
-function writeMcpToggle(entry: Entry, globalPath: string, enabled: boolean): void {
+function writeMcpToggle(entry: Entry, globalPath: string, enabled: boolean, roots: McpWriteRoots): void {
 	const target = toggleTarget(entry, globalPath);
 	if (target.path === globalPath) {
+		assertGlobalMcpWrite(globalPath, roots);
 		config.updateMcpServerConfig(globalPath, entry.name, { enabled });
 		return;
 	}
-	try {
-		if (lstatSync(target.path).isSymbolicLink()) throw Error("Project MCP config must not be a symlink");
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-	}
+	assertProjectMcpWrite(target.path, roots);
 	config.updateMcpServerConfig(target.path, entry.name, { enabled }, { override: target.override });
 }
 
@@ -225,7 +222,7 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 		},
 		toggle(id: unknown, enabled: boolean) {
 			const current = find(id);
-			writeMcpToggle(current, path, enabled);
+			writeMcpToggle(current, path, enabled, { agentDir, cwd });
 			if (enabled) ensureBuiltinMcpEnabled(agentDir, scope?.projectTrusted ? scope.cwd : undefined);
 			const entry = find(current.name);
 			if ((entry.config.enabled !== false) !== enabled) throw Error("Server update failed");

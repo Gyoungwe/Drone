@@ -88,9 +88,23 @@ export function filterProjectAgentsFiles(
 ): Array<{ path: string; content: string }> {
 	return files.filter(
 		(file) =>
-			isInsideCanonical(agentDir, file.path) ||
-			(projectTrusted && (isInsideCanonical(cwd, file.path) || isOnAncestorChain(cwd, file.path))),
+			isContextFile(file.path) &&
+			(isInsideCanonical(agentDir, file.path) ||
+				(projectTrusted && (isInsideCanonical(cwd, file.path) || isOnAncestorChain(cwd, file.path)))),
 	);
+}
+
+const CONTEXT_FILE_NAMES = new Set(["agents.md", "agents.override.md", "claude.md"]);
+
+/** Both the listed name and the file it resolves to must be a context file (no AGENTS.md -> .env). */
+function isContextFile(file: string): boolean {
+	if (!file.trim() || !isAbsolute(file) || !CONTEXT_FILE_NAMES.has(basename(file).toLowerCase()))
+		return false;
+	try {
+		return CONTEXT_FILE_NAMES.has(basename(realpathSync(file)).toLowerCase());
+	} catch {
+		return false;
+	}
 }
 
 /**
