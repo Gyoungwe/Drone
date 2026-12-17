@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { normalize, sep } from "node:path";
+import { normalize, relative, sep } from "node:path";
 import { insidePath } from "../../session-engine/package-allowlist";
 import {
 	type LoadedResourceFile,
@@ -16,13 +16,15 @@ function describeFile(path: string, cwd: string, agentDir: string, home: string)
 		: insidePath(cwd, normalized)
 			? "project"
 			: "ancestor";
-	const displayPath =
-		home && (normalized === home || normalized.startsWith(`${home}${sep}`))
-			? `~${normalized.slice(home.length)}`
-			: normalized;
-	return { path: normalized, displayPath, scope };
+	return { path: normalized, displayPath: homeRelative(normalized, home), scope };
 }
 
+/** `~`-relative display path; `insidePath`/`relative` compare per platform (case-insensitive on Windows). */
+function homeRelative(path: string, home: string): string {
+	if (!home || !insidePath(home, path)) return path;
+	const rel = relative(normalize(home), path);
+	return rel ? `~${sep}${rel}` : "~";
+}
 /** `sessions.loadedResources(sessionId)`: read-only view of the files the live session loaded. */
 export function loadedResourcesHandler(ctx: NshHostContext, home = homedir()): RpcHandler {
 	return async (rawSessionId): Promise<SessionLoadedResources> => {

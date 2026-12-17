@@ -25,7 +25,7 @@ function skill(name: string, path: string, source: string): LoadedSkill {
 }
 
 function fixture() {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "drone-skill-scope-")));
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-skill-scope-")));
 	dirs.push(root);
 	vi.stubEnv("HOME", root);
 	vi.stubEnv("USERPROFILE", root);
@@ -83,9 +83,9 @@ describe("settings.listSkills(cwd?) (Item #544 S1/S2)", () => {
 	});
 
 	it("blocks symlink escapes through .agents/skills and keeps shared skills non-removable even via traversal or symlinks", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "drone-skill-escape-")));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-skill-escape-")));
 		dirs.push(root);
-		const outside = realpathSync(mkdtempSync(join(tmpdir(), "drone-skill-outside-")));
+		const outside = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-skill-outside-")));
 		dirs.push(outside);
 		vi.stubEnv("HOME", root);
 		vi.stubEnv("USERPROFILE", root);

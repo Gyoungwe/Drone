@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ModelInfo, NshHostContext } from "../types";
 import { sessionModel } from "./bot-models";
@@ -81,7 +81,12 @@ describe("model defaults follow Pi settings.json (Item #544 P1m)", () => {
 
 describe("sessions.loadedResources (Item #544 C1)", () => {
 	it("returns the live session's context and prompt files with scopes", async () => {
-		const home = "/home/u";
+		// Platform paths: on Windows `resolve` yields `C:\\home\\u`, and display paths use `~\\`.
+		const home = resolve("/home/u");
+		const at = (...parts: string[]) => join(home, ...parts);
+		const tilde = (...parts: string[]) => join("~", ...parts);
+		const agentDir = at(".pi", "agent");
+		const cwd = at("repo", "pkg");
 		const ctx: NshHostContext = {
 			backend: {
 				sessions: {
@@ -92,38 +97,37 @@ describe("sessions.loadedResources (Item #544 C1)", () => {
 						extensions: [],
 						extensionErrors: [{ path: "/x.ts", error: "boom" }],
 						contextFiles: [
-							{ path: "/home/u/.pi/agent/AGENTS.md" },
-							{ path: "/home/u/repo/AGENTS.md" },
-							{ path: "/home/u/repo/pkg/AGENTS.md" },
+							{ path: at(".pi", "agent", "AGENTS.md") },
+							{ path: at("repo", "AGENTS.md") },
+							{ path: at("repo", "pkg", "AGENTS.md") },
 						],
-						cwd: "/home/u/repo/pkg",
+						cwd,
 						projectTrusted: true,
-						appendSystemPromptSources: ["/home/u/.pi/agent/APPEND_SYSTEM.md"],
+						appendSystemPromptSources: [at(".pi", "agent", "APPEND_SYSTEM.md")],
 					}),
 				} as never,
 			},
-			agentDir: "/home/u/.pi/agent",
-			defaultCwd: "/home/u",
+			agentDir,
+			defaultCwd: home,
 			workspaceRoots: new Set(),
 			emitEvent: () => undefined,
 		};
+		const row = (scope: string, ...parts: string[]) => ({
+			path: at(...parts),
+			displayPath: tilde(...parts),
+			scope,
+		});
 		const loaded = await loadedResourcesHandler(ctx, home)("s1");
 		expect(loaded).toEqual({
 			sessionId: "s1",
-			cwd: "/home/u/repo/pkg",
+			cwd,
 			projectTrusted: true,
 			contextFiles: [
-				{ path: "/home/u/.pi/agent/AGENTS.md", displayPath: "~/.pi/agent/AGENTS.md", scope: "global" },
-				{ path: "/home/u/repo/AGENTS.md", displayPath: "~/repo/AGENTS.md", scope: "ancestor" },
-				{ path: "/home/u/repo/pkg/AGENTS.md", displayPath: "~/repo/pkg/AGENTS.md", scope: "project" },
+				row("global", ".pi", "agent", "AGENTS.md"),
+				row("ancestor", "repo", "AGENTS.md"),
+				row("project", "repo", "pkg", "AGENTS.md"),
 			],
-			appendSystemPromptSources: [
-				{
-					path: "/home/u/.pi/agent/APPEND_SYSTEM.md",
-					displayPath: "~/.pi/agent/APPEND_SYSTEM.md",
-					scope: "global",
-				},
-			],
+			appendSystemPromptSources: [row("global", ".pi", "agent", "APPEND_SYSTEM.md")],
 			extensionErrors: [{ path: "/x.ts", error: "boom" }],
 		});
 		await expect(loadedResourcesHandler(ctx, home)("missing")).rejects.toMatchObject({ code: "NOT_FOUND" });
