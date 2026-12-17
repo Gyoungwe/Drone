@@ -11,6 +11,7 @@ import { droneDir } from "../storage/drone-dir";
 
 import { bridgeBackendEvents } from "./events-bridge";
 import { syncMobileGatewayOnBoot } from "./handlers/mobile-link-handler";
+import { createResearchPlansWatcher } from "./handlers/research-plans-watcher";
 import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
@@ -32,6 +33,8 @@ export interface NshHostDaemonOptions {
 	readonly onShutdown?: () => void;
 	/** Optional non-blocking idle prewarm (defaults to true for stdio CLI daemon, false for embedded test streams). */
 	readonly prewarm?: boolean;
+	/** Optional realtime watcher for `<agentDir>/pi-bots/` ledger updates (defaults to true). */
+	readonly watchResearchPlans?: boolean;
 }
 
 export interface NshHostDaemon {
@@ -145,6 +148,35 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 	return [...roots];
 }
 
+function attachDaemonBackgroundTasks(
+	options: NshHostDaemonOptions,
+	agentDir: string,
+	defaultCwd: string,
+	backend: Partial<BackendServices>,
+	emitEvent: (event: DroneEvent) => void,
+	cleanup: Set<() => void>,
+	isClosed: () => boolean,
+): void {
+	if (options.watchResearchPlans !== false && !isClosed()) {
+		const plansWatcher = createResearchPlansWatcher({ agentDir, emitEvent });
+		plansWatcher.start();
+		cleanup.add(() => plansWatcher.stop());
+	}
+	const shouldPrewarm = options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin);
+	if (shouldPrewarm && !isClosed()) {
+		const timer = setTimeout(() => {
+			if (isClosed()) return;
+			void Promise.allSettled([
+				Promise.resolve().then(() => backend.settings?.listProviders?.({ forceNetwork: false })),
+				Promise.resolve().then(() => backend.sessions?.listAllSessions?.()),
+				Promise.resolve().then(() => backend.sessions?.listSlashCommandsForCwd?.(defaultCwd)),
+			]);
+		}, 500);
+		timer.unref?.();
+		cleanup.add(() => clearTimeout(timer));
+	}
+}
+
 async function initializeDaemon(
 	options: NshHostDaemonOptions,
 	callHost: HostCallInvoker,
@@ -206,19 +238,7 @@ async function initializeDaemon(
 		telemetry.dispose();
 	});
 	const detach = bridgeBackendEvents(backend, emitEvent, messageIds);
-	const shouldPrewarm = options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin);
-	if (shouldPrewarm && !isClosed()) {
-		const timer = setTimeout(() => {
-			if (isClosed()) return;
-			void Promise.allSettled([
-				Promise.resolve().then(() => backend.settings?.listProviders?.({ forceNetwork: false })),
-				Promise.resolve().then(() => backend.sessions?.listAllSessions?.()),
-				Promise.resolve().then(() => backend.sessions?.listSlashCommandsForCwd?.(defaultCwd)),
-			]);
-		}, 500);
-		timer.unref?.();
-		cleanup.add(() => clearTimeout(timer));
-	}
+	attachDaemonBackgroundTasks(options, agentDir, defaultCwd, backend, emitEvent, cleanup, isClosed);
 	return { routes, backend, detach };
 }
 

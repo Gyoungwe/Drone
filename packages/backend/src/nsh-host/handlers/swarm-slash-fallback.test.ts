@@ -79,6 +79,37 @@ async function createSwarmFixture(
 	return { agentDir, cwd, otherCwd, ctx, emitted, promptSpy, sessionId: sessionMeta.sessionId };
 }
 
+const SEEDED_MEMBERS = [
+	["m-lit", "文献核验蜂", "done", "t-1", "visible-lit-session"],
+	["m-blind", "盲审统计蜂", "working", "t-2", "secret-blind-member-session"],
+].map(([memberId, displayName, status, currentTicketId, childSessionId]) => ({
+	memberId,
+	planId: "plan-alpha",
+	displayName,
+	roleSummary: status,
+	brief: displayName,
+	ephemeral: true,
+	status,
+	currentTicketId,
+	childSessionId,
+}));
+
+const SEEDED_POSTS = [
+	[1, "coordinator", "协调者", "brief", "帖子1_最早"],
+	[2, "m-lit", "文献核验蜂", "progress", "帖子2_抽取完成"],
+	[3, "m-blind", "盲审统计蜂", "review", "SECRET_BOARD_POST", "t-2"],
+	[4, "m-lit", "文献核验蜂", "handoff", "帖子4_交接指标"],
+	[5, "coordinator", "协调者", "decision", "帖子5_最新结论"],
+].map(([seq, authorId, authorName, kind, text, ticketId]) => ({
+	seq,
+	planId: "plan-alpha",
+	authorId,
+	authorName,
+	kind,
+	text,
+	...(ticketId ? { ticketId } : {}),
+}));
+
 async function seedLedger(agentDir: string, cwd: string, otherCwd: string) {
 	const ledger = {
 		plans: {
@@ -127,6 +158,8 @@ async function seedLedger(agentDir: string, cwd: string, otherCwd: string) {
 				updatedAt: "2026-12-16T00:45:00.000Z",
 			},
 		},
+		members: SEEDED_MEMBERS,
+		boardPosts: SEEDED_POSTS,
 	};
 	await writeFile(join(agentDir, "pi-bots", "plans-ledger.json"), JSON.stringify(ledger, null, 2), "utf8");
 }
@@ -202,9 +235,26 @@ it("handles /swarm status with strict project isolation and without leaking isol
 	expect(detailText).toContain("t-2");
 	expect(detailText).toContain("[盲审隔离中]");
 	expect(detailText).not.toContain("  [盲审隔离中]");
-	expect(detailText).not.toContain("SECRET_DRAFT_REASON");
-	expect(detailText).not.toContain("secret-child-session");
-	expect(detailText).not.toContain("secret/draft.md");
+	for (const visible of [
+		"文献核验蜂 [done]",
+		"盲审统计蜂 [working]",
+		"帖子2_抽取完成",
+		"帖子4_交接指标",
+		"帖子5_最新结论",
+	]) {
+		expect(detailText).toContain(visible);
+	}
+	expect(detailText).toContain("另有 1 条盲审隔离动态已脱敏隐藏");
+	for (const leaked of [
+		"帖子1_最早",
+		"SECRET_BOARD_POST",
+		"secret-blind-member-session",
+		"SECRET_DRAFT_REASON",
+		"secret-child-session",
+		"secret/draft.md",
+	]) {
+		expect(detailText).not.toContain(leaked);
+	}
 
 	// Cross-project lookup by explicit planId MUST fail closed.
 	const otherText = emitted[2]?.delta ?? "";
@@ -228,6 +278,9 @@ it("expands /swarm <goal>, recover, and handoff into valid coordinator prompts w
 	expect(promptSpy).toHaveBeenCalledTimes(5);
 	const goalPrompt = promptSpy.mock.calls[0]?.[1] ?? "";
 	expect(goalPrompt).toContain('research_plan(action="create")');
+	expect(goalPrompt).toContain('research_plan(action="spawn_member")');
+	expect(goalPrompt).toContain("subagent(ephemeralRole=...)");
+	expect(goalPrompt).toContain('research_plan(action="post_board")');
 	expect(goalPrompt).toContain("不可信数据");
 	expect(goalPrompt).toContain("param_card");
 	expect(goalPrompt).toContain("blind_review");

@@ -175,6 +175,9 @@ it("projects plans.sqlite readonly via NSH router and redacts isolated unfinishe
 		status: "active",
 		rootBudgetUsed: 12500,
 		rootBudgetLimit: 50000,
+		members: [],
+		boardPosts: [],
+		redactedBoardPostCount: 0,
 	});
 
 	const fetched = (await router.invoke("researchPlans.get", [{ planId: "plan-pbmc" }])) as {
@@ -251,7 +254,14 @@ it("falls back to plans-ledger.json and stays backward-compatible when no ledger
 	const res = (await router.invoke("researchPlans.get", [{ planId: "plan-json" }])) as {
 		plan: ResearchPlanSnapshot | null;
 	};
-	expect(res.plan).toMatchObject({ planId: "plan-json", storageBackend: "jsonl", status: "blocked" });
+	expect(res.plan).toMatchObject({
+		planId: "plan-json",
+		storageBackend: "jsonl",
+		status: "blocked",
+		members: [],
+		boardPosts: [],
+		redactedBoardPostCount: 0,
+	});
 	expect(res.plan?.tickets[0]?.artifactDigests).toEqual([
 		{ path: "review/final.md", sha256: "d".repeat(64) },
 	]);

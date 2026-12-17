@@ -1,5 +1,4 @@
 import type {
-	ResearchArtifactDigestView,
 	ResearchFrozenPlanRef,
 	ResearchParamCardView,
 	ResearchParamConventionDiff,
@@ -7,10 +6,23 @@ import type {
 	ResearchPlanSnapshot,
 	ResearchPlanStatus,
 	ResearchPlanStorageBackend,
+	ResearchSwarmBoardPostSnapshot,
+	ResearchSwarmMemberSnapshot,
 	ResearchTicketKind,
 	ResearchTicketSnapshot,
 	ResearchTicketStatus,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { asNum, asRec, asStr, projectArtifactDigests, type Rec } from "./research-plans-board-project";
+
+export {
+	asNum,
+	asRec,
+	asStr,
+	collectIsolatedTicketIds,
+	projectSwarmBoardPosts,
+	projectSwarmMember,
+	type Rec,
+} from "./research-plans-board-project";
 
 const VALID_KINDS = new Set<ResearchTicketKind>([
 	"task",
@@ -30,13 +42,6 @@ const VALID_STATUS = new Set<ResearchTicketStatus>([
 	"invalidated",
 	"failed",
 ]);
-
-export type Rec = Record<string, unknown>;
-export const asRec = (v: unknown): Rec | null =>
-	v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null;
-export const asStr = (v: unknown): string | undefined =>
-	typeof v === "string" && v.trim() ? v.trim() : undefined;
-export const asNum = (v: unknown, fb = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : fb);
 
 const mapPlanStatus = (raw: unknown): ResearchPlanStatus =>
 	raw === "active" || raw === "completed" || raw === "blocked" || raw === "failed"
@@ -137,15 +142,7 @@ export function projectTicket(raw: Rec): ResearchTicketSnapshot | null {
 	const blindVisibility =
 		raw.blindVisibility === "isolated" || raw.blind_visibility === "isolated" ? "isolated" : "revealed";
 	const isolatedDraft = blindVisibility === "isolated" && status !== "done";
-	const artifactDigests: ResearchArtifactDigestView[] =
-		!isolatedDraft && Array.isArray(raw.artifactDigests)
-			? raw.artifactDigests.flatMap((item) => {
-					const r = asRec(item);
-					const p = asStr(r?.path);
-					const s = asStr(r?.sha256);
-					return p && s ? [{ path: p, sha256: s }] : [];
-				})
-			: [];
+	const artifactDigests = isolatedDraft ? [] : projectArtifactDigests(raw.artifactDigests);
 	const assigneeBotId = asStr(raw.assigneeBotId ?? raw.botId);
 	const childSessionId = isolatedDraft ? undefined : asStr(raw.childSessionId);
 	const operationId = asStr(raw.operationId);
@@ -180,10 +177,17 @@ export function projectTicket(raw: Rec): ResearchTicketSnapshot | null {
 	};
 }
 
+export interface ProjectPlanSwarmData {
+	readonly members?: readonly ResearchSwarmMemberSnapshot[];
+	readonly boardPosts?: readonly ResearchSwarmBoardPostSnapshot[];
+	readonly redactedBoardPostCount?: number;
+}
+
 export function projectPlan(
 	raw: Rec,
 	tickets: ResearchTicketSnapshot[],
 	storageBackend: ResearchPlanStorageBackend,
+	swarm?: ProjectPlanSwarmData,
 ): ResearchPlanSnapshot | null {
 	const planId = asStr(raw.planId ?? raw.plan_id);
 	if (!planId) return null;
@@ -197,6 +201,9 @@ export function projectPlan(
 		rootBudgetUsed: Math.max(0, asNum(raw.rootBudgetUsed ?? raw.root_budget_used, 0)),
 		rootBudgetLimit: Math.max(0, asNum(raw.rootBudgetLimit ?? raw.root_budget_limit, 0)),
 		tickets,
+		members: swarm?.members ?? [],
+		boardPosts: swarm?.boardPosts ?? [],
+		redactedBoardPostCount: swarm?.redactedBoardPostCount ?? 0,
 		createdAt: asStr(raw.createdAt ?? raw.created_at) ?? new Date(0).toISOString(),
 		updatedAt: asStr(raw.updatedAt ?? raw.updated_at) ?? new Date(0).toISOString(),
 	};
