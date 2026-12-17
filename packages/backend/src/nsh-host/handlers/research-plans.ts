@@ -13,7 +13,11 @@ import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import {
 	asRec,
 	asStr,
-	collectIsolatedTicketIds,
+	collectIsolationContext,
+	mergeSqliteBoardPostRow,
+	mergeSqliteMemberRow,
+	mergeSqliteTicketRow,
+	parseJsonSafe,
 	projectPlan,
 	projectSwarmBoardPosts,
 	projectSwarmMember,
@@ -24,7 +28,6 @@ import {
 const MAX_LEDGER_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_SQLITE_BYTES = 64 * 1024 * 1024;
 const OPEN_NOFOLLOW = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export interface ResearchPlansReadStore {
 	listPlans(input?: ResearchPlansListInput): Promise<ResearchPlanSnapshot[]> | ResearchPlanSnapshot[];
@@ -34,19 +37,8 @@ export interface ResearchPlanHandlerOptions {
 	readonly store?: ResearchPlansReadStore;
 }
 
-const parseJsonSafe = (raw: string): unknown =>
-	JSON.parse(raw, (k, v) => (UNSAFE_JSON_KEYS.has(k) ? undefined : v)) as unknown;
 const foldPath = (p: string): string =>
 	process.platform === "win32" || process.platform === "darwin" ? p.normalize("NFC").toLowerCase() : p;
-
-function parsePayloadJson(raw: unknown): Rec | null {
-	if (typeof raw !== "string") return null;
-	try {
-		return asRec(parseJsonSafe(raw));
-	} catch {
-		return null;
-	}
-}
 
 function extractRecordList(raw: unknown): Rec[] {
 	const items = Array.isArray(raw) ? raw : Object.values(asRec(raw) ?? {});
@@ -136,70 +128,6 @@ function canonicalizeProjectDir(raw: unknown): string | null {
 	}
 }
 
-function mergeSqliteTicketRow(tRow: Rec): Rec {
-	const payload = parsePayloadJson(tRow.payload_json);
-	return {
-		...(payload ?? {}),
-		...tRow,
-		ticketId: tRow.ticket_id ?? payload?.ticketId,
-		kind: tRow.kind ?? payload?.kind,
-		status: tRow.status ?? payload?.status,
-		reworkRound: tRow.rework_round ?? payload?.reworkRound,
-		maxReworkRounds: tRow.max_rework_rounds ?? payload?.maxReworkRounds,
-		blindVisibility: tRow.blind_visibility ?? payload?.blindVisibility,
-		tainted: tRow.tainted !== undefined ? Boolean(tRow.tainted) : Boolean(payload?.tainted),
-		updatedAt: tRow.updated_at ?? payload?.updatedAt,
-	};
-}
-
-function mergeSqliteMemberRow(mRow: Rec): Rec {
-	const payload = parsePayloadJson(mRow.payload_json);
-	return {
-		...(payload ?? {}),
-		...mRow,
-		memberId: mRow.member_id ?? payload?.memberId,
-		displayName: mRow.display_name ?? payload?.displayName,
-		roleSummary: mRow.role_summary ?? payload?.roleSummary,
-		brief: mRow.brief ?? payload?.brief,
-		ephemeral: mRow.ephemeral !== undefined ? Boolean(mRow.ephemeral) : payload?.ephemeral,
-		presetBotId: mRow.preset_bot_id ?? payload?.presetBotId,
-		status: mRow.status ?? payload?.status,
-		model: mRow.model ?? payload?.model,
-		currentTicketId: mRow.current_ticket_id ?? payload?.currentTicketId,
-		childSessionId: mRow.child_session_id ?? payload?.childSessionId,
-		spawnedAt: mRow.spawned_at ?? payload?.spawnedAt,
-		updatedAt: mRow.updated_at ?? payload?.updatedAt,
-		stoppedAt: mRow.stopped_at ?? payload?.stoppedAt,
-	};
-}
-
-function mergeSqliteBoardPostRow(pRow: Rec): Rec {
-	const payload = parsePayloadJson(pRow.payload_json);
-	let targetIds = payload?.targetIds;
-	if (typeof pRow.target_ids_json === "string") {
-		try {
-			const parsed = parseJsonSafe(pRow.target_ids_json);
-			if (Array.isArray(parsed)) targetIds = parsed;
-		} catch {
-			// Ignore malformed target_ids_json and fall back to payload targetIds.
-		}
-	}
-	return {
-		...(payload ?? {}),
-		...pRow,
-		seq: pRow.seq ?? payload?.seq,
-		authorId: pRow.author_id ?? payload?.authorId,
-		authorName: pRow.author_name ?? payload?.authorName,
-		targetIds,
-		kind: pRow.kind ?? payload?.kind,
-		ticketId: pRow.ticket_id ?? payload?.ticketId,
-		isolated:
-			pRow.isolated === 1 || pRow.isolated === true || payload?.isolated === true || payload?.isolated === 1,
-		text: pRow.text ?? payload?.text,
-		createdAt: pRow.created_at ?? payload?.createdAt,
-	};
-}
-
 async function readPlansFromSqlite(filePath: string, dir: string): Promise<ResearchPlanSnapshot[]> {
 	if (lstatSync(filePath).size > MAX_SQLITE_BYTES) return [];
 	const sidecars = inspectSqliteSidecars(dir, filePath);
@@ -234,15 +162,16 @@ async function readPlansFromSqlite(filePath: string, dir: string): Promise<Resea
 		return planRows.flatMap((row) => {
 			const planId = asStr(row.plan_id);
 			if (!planId) return [];
-			const tickets = (ticketStmt.all(planId) as Rec[]).flatMap((tRow) => {
-				const ticket = projectTicket(mergeSqliteTicketRow(tRow));
+			const rawTickets = (ticketStmt.all(planId) as Rec[]).map(mergeSqliteTicketRow);
+			const tickets = rawTickets.flatMap((tRow) => {
+				const ticket = projectTicket(tRow);
 				return ticket ? [ticket] : [];
 			});
-			const isolatedTicketIds = collectIsolatedTicketIds(tickets);
+			const isolation = collectIsolationContext(tickets, rawTickets);
 			const members = memberStmt
 				? (memberStmt.all(planId) as Rec[])
 						.flatMap((mRow) => {
-							const member = projectSwarmMember(mergeSqliteMemberRow(mRow), isolatedTicketIds);
+							const member = projectSwarmMember(mergeSqliteMemberRow(mRow), isolation);
 							return member ? [member] : [];
 						})
 						.sort((a, b) => a.spawnedAt.localeCompare(b.spawnedAt) || a.memberId.localeCompare(b.memberId))
@@ -271,25 +200,31 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 	const rawPlans = asRec(parsed?.plans);
 	if (!rawPlans) return [];
 	const ticketsByPlan = new Map<string, ResearchTicketSnapshot[]>();
+	const rawTicketsByPlan = new Map<string, Rec[]>();
 	for (const rec of extractRecordList(parsed?.tickets)) {
 		const planId = asStr(rec.planId ?? rec.plan_id);
 		const ticket = planId ? projectTicket(rec) : null;
-		if (planId && ticket) ticketsByPlan.set(planId, [...(ticketsByPlan.get(planId) ?? []), ticket]);
+		if (planId && ticket) {
+			ticketsByPlan.set(planId, [...(ticketsByPlan.get(planId) ?? []), ticket]);
+			rawTicketsByPlan.set(planId, [...(rawTicketsByPlan.get(planId) ?? []), rec]);
+		}
 	}
 	const membersByPlan = groupByPlanId(parsed?.members);
 	const postsByPlan = groupByPlanId(parsed?.boardPosts);
 	return Object.values(rawPlans)
 		.flatMap((entry) => {
 			const rec = asRec(entry);
-			const planId = asStr(rec?.planId);
+			const planId = asStr(rec?.planId ?? rec?.plan_id);
 			if (!rec || !planId) return [];
 			const tickets = ticketsByPlan.get(planId) ?? [];
-			const isolatedTicketIds = collectIsolatedTicketIds(tickets);
+			const isolation = collectIsolationContext(tickets, rawTicketsByPlan.get(planId));
 			const rawMembers = membersByPlan.get(planId) ?? extractRecordList(rec.members);
-			const members = rawMembers.flatMap((m) => {
-				const member = projectSwarmMember(m, isolatedTicketIds);
-				return member ? [member] : [];
-			});
+			const members = rawMembers
+				.flatMap((m) => {
+					const member = projectSwarmMember(m, isolation);
+					return member ? [member] : [];
+				})
+				.sort((a, b) => a.spawnedAt.localeCompare(b.spawnedAt) || a.memberId.localeCompare(b.memberId));
 			const rawPosts = postsByPlan.get(planId) ?? extractRecordList(rec.boardPosts);
 			const { boardPosts, redactedBoardPostCount } = projectSwarmBoardPosts(rawPosts, tickets);
 			const plan = projectPlan(rec, tickets, "jsonl", { members, boardPosts, redactedBoardPostCount });
@@ -298,22 +233,30 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.planId.localeCompare(b.planId));
 }
 
-export async function loadAllPlans(agentDir: string): Promise<ResearchPlanSnapshot[]> {
+export async function loadAllPlansChecked(
+	agentDir: string,
+): Promise<{ ok: true; plans: ResearchPlanSnapshot[] } | { ok: false }> {
+	let hadReadError = false;
 	const sqlite = resolveSafeStoreFile(agentDir, "plans.sqlite");
 	if (sqlite) {
 		try {
-			return await readPlansFromSqlite(sqlite.path, sqlite.dir);
+			return { ok: true, plans: await readPlansFromSqlite(sqlite.path, sqlite.dir) };
 		} catch {
-			// Fall back to JSON ledger if sqlite is unreadable.
+			hadReadError = true;
 		}
 	}
 	const json = resolveSafeStoreFile(agentDir, "plans-ledger.json");
-	if (!json) return [];
+	if (!json) return hadReadError ? { ok: false } : { ok: true, plans: [] };
 	try {
-		return readPlansFromJsonLedger(json.path);
+		return { ok: true, plans: readPlansFromJsonLedger(json.path) };
 	} catch {
-		return [];
+		return { ok: false };
 	}
+}
+
+export async function loadAllPlans(agentDir: string): Promise<ResearchPlanSnapshot[]> {
+	const result = await loadAllPlansChecked(agentDir);
+	return result.ok ? result.plans : [];
 }
 
 function filterPlans(plans: ResearchPlanSnapshot[], input?: ResearchPlansListInput): ResearchPlanSnapshot[] {

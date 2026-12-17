@@ -1,44 +1,63 @@
 import { createHash } from "node:crypto";
-import { type FSWatcher, watch } from "node:fs";
+import { type FSWatcher, lstatSync, watch } from "node:fs";
 import type { DroneEvent } from "../types";
-import { loadAllPlans, resolveSafeDir, resolveSafeStoreDir } from "./research-plans";
+import { loadAllPlansChecked, resolveSafeDir, resolveSafeStoreDir } from "./research-plans";
 
-const WATCHED_FILES = new Set(["plans.sqlite", "plans.sqlite-wal", "plans-ledger.json"]);
-const DEFAULT_DEBOUNCE_MS = 150;
+const WATCHED_FILES = new Set([
+	"plans.sqlite",
+	"plans.sqlite-wal",
+	"plans.sqlite-shm",
+	"plans.sqlite-journal",
+	"plans-ledger.json",
+]);
+const MAX_TRANSIENT_RETRIES = 3;
 
 export interface ResearchPlansWatcherOptions {
 	readonly agentDir: string;
 	readonly emitEvent: (event: DroneEvent) => void;
 	readonly debounceMs?: number;
+	readonly retryMs?: number;
 }
-
 export interface ResearchPlansWatcher {
 	start(): void;
 	stop(): void;
 }
 
-interface WatcherState {
-	storeWatcher: FSWatcher | null;
-	parentWatcher: FSWatcher | null;
-	debounceTimer: ReturnType<typeof setTimeout> | null;
+interface WatcherCtx {
+	readonly opts: ResearchPlansWatcherOptions;
+	readonly debounceMs: number;
+	readonly retryMs: number;
+	readonly lastFingerprints: Map<string, string>;
+	store: FSWatcher | null;
+	watched: { dir: string; key: string } | null;
+	parent: FSWatcher | null;
+	debounce: ReturnType<typeof setTimeout> | null;
+	retry: ReturnType<typeof setTimeout> | null;
 	stopped: boolean;
 	scanning: boolean;
-	rescanQueued: boolean;
+	rescan: boolean;
 	baselineReady: boolean;
+	retries: number;
 }
 
-function fingerprintPlan(plan: unknown): string {
-	return createHash("sha256").update(JSON.stringify(plan)).digest("hex");
-}
+const foldName = (name: string): string =>
+	process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() : name;
+const fingerprintPlan = (plan: unknown): string =>
+	createHash("sha256").update(JSON.stringify(plan)).digest("hex");
 
-function safeCloseWatcher(watcher: FSWatcher | null): null {
-	if (!watcher) return null;
+function closeWatcher(watcher: FSWatcher | null): null {
 	try {
-		watcher.close();
+		watcher?.close();
 	} catch {
 		// Ignore close errors on already-closed watchers.
 	}
 	return null;
+}
+
+function statSafeStoreDir(agentDir: string): { dir: string; key: string } | null {
+	const dir = resolveSafeStoreDir(agentDir);
+	const st = dir ? lstatSync(dir, { throwIfNoEntry: false }) : null;
+	return dir && st && !st.isSymbolicLink() && st.isDirectory() ? { dir, key: `${st.dev}:${st.ino}` } : null;
 }
 
 function openDirWatcher(
@@ -47,9 +66,7 @@ function openDirWatcher(
 	onError: (watcher: FSWatcher) => void,
 ): FSWatcher | null {
 	try {
-		const watcher = watch(dir, (_eventType, filename) => {
-			onChange(filename === null ? null : String(filename));
-		});
+		const watcher = watch(dir, (_ev, fn) => onChange(fn === null ? null : String(fn)));
 		watcher.on("error", () => onError(watcher));
 		watcher.unref?.();
 		return watcher;
@@ -58,125 +75,154 @@ function openDirWatcher(
 	}
 }
 
-async function scanAndEmitPlans(
-	opts: ResearchPlansWatcherOptions,
-	state: WatcherState,
-	lastFingerprints: Map<string, string>,
-	emitChanges: boolean,
-): Promise<void> {
-	if (state.stopped) return;
-	if (state.scanning) {
-		if (emitChanges) state.rescanQueued = true;
+function detachStore(ctx: WatcherCtx): void {
+	ctx.store = closeWatcher(ctx.store);
+	ctx.watched = null;
+}
+
+function armTimer(ctx: WatcherCtx, kind: "scan" | "retry"): void {
+	if (ctx.stopped || (kind === "retry" && (ctx.store || ctx.retry))) return;
+	if (kind === "scan" && ctx.debounce) clearTimeout(ctx.debounce);
+	const timer = setTimeout(
+		() => {
+			if (kind === "scan") ctx.debounce = null;
+			else ctx.retry = null;
+			if (!ctx.stopped) kind === "scan" ? void scanAndEmitPlans(ctx, true) : ensureWatching(ctx, true);
+		},
+		kind === "scan" ? ctx.debounceMs : ctx.retryMs,
+	);
+	timer.unref?.();
+	if (kind === "scan") ctx.debounce = timer;
+	else ctx.retry = timer;
+}
+
+function verifyStoreInode(ctx: WatcherCtx): void {
+	const live = ctx.store ? statSafeStoreDir(ctx.opts.agentDir) : null;
+	if (ctx.store && (!live || live.dir !== ctx.watched?.dir || live.key !== ctx.watched?.key)) {
+		detachStore(ctx);
+		ensureWatching(ctx, true);
+	}
+}
+
+async function scanAndEmitPlans(ctx: WatcherCtx, emitChanges: boolean): Promise<void> {
+	if (ctx.stopped || ctx.scanning) {
+		if (!ctx.stopped && emitChanges) ctx.rescan = true;
 		return;
 	}
-	state.scanning = true;
+	ctx.scanning = true;
 	try {
-		const plans = await loadAllPlans(opts.agentDir);
-		if (state.stopped) return;
+		verifyStoreInode(ctx);
+		const result = await loadAllPlansChecked(ctx.opts.agentDir);
+		if (ctx.stopped) return;
+		if (!result.ok) {
+			if (ctx.retries < MAX_TRANSIENT_RETRIES) {
+				ctx.retries += 1;
+				armTimer(ctx, "scan");
+			}
+			return;
+		}
+		ctx.retries = 0;
 		const seenIds = new Set<string>();
-		for (const plan of plans) {
+		for (const plan of result.plans) {
 			seenIds.add(plan.planId);
 			const nextFp = fingerprintPlan(plan);
-			const prevFp = lastFingerprints.get(plan.planId);
-			lastFingerprints.set(plan.planId, nextFp);
+			const prevFp = ctx.lastFingerprints.get(plan.planId);
+			ctx.lastFingerprints.set(plan.planId, nextFp);
 			if (emitChanges && prevFp !== nextFp) {
-				opts.emitEvent({ type: "researchPlan.updated", planId: plan.planId, plan });
+				try {
+					ctx.opts.emitEvent({ type: "researchPlan.updated", planId: plan.planId, plan });
+				} catch {
+					// Isolate subscriber errors so remaining plans still update.
+				}
 			}
 		}
-		for (const existingId of [...lastFingerprints.keys()]) {
-			if (!seenIds.has(existingId)) lastFingerprints.delete(existingId);
-		}
-		state.baselineReady = true;
-	} catch {
-		// Ignore transient ledger read errors during concurrent writes.
+		for (const id of [...ctx.lastFingerprints.keys()]) if (!seenIds.has(id)) ctx.lastFingerprints.delete(id);
+		ctx.baselineReady = true;
 	} finally {
-		state.scanning = false;
-		if (!state.stopped && state.rescanQueued) {
-			state.rescanQueued = false;
-			void scanAndEmitPlans(opts, state, lastFingerprints, true);
+		ctx.scanning = false;
+		if (!ctx.stopped && ctx.rescan) {
+			ctx.rescan = false;
+			void scanAndEmitPlans(ctx, true);
 		}
 	}
 }
 
-function attachStoreWatcher(
-	opts: ResearchPlansWatcherOptions,
-	state: WatcherState,
-	lastFingerprints: Map<string, string>,
-	scheduleScan: () => void,
-	emitInitial: boolean,
-): boolean {
-	if (state.stopped || state.storeWatcher) return Boolean(state.storeWatcher);
-	const storeDir = resolveSafeStoreDir(opts.agentDir);
-	if (!storeDir) return false;
-	state.storeWatcher = openDirWatcher(
-		storeDir,
-		(filename) => {
-			if (state.stopped) return;
-			if (filename !== null && !WATCHED_FILES.has(filename)) return;
-			scheduleScan();
+function attachStoreWatcher(ctx: WatcherCtx, emitInitial: boolean): boolean {
+	const info = ctx.stopped ? null : statSafeStoreDir(ctx.opts.agentDir);
+	if (!info) return false;
+	if (ctx.store && ctx.watched?.dir === info.dir && ctx.watched.key === info.key) return true;
+	detachStore(ctx);
+	ctx.store = openDirWatcher(
+		info.dir,
+		(fn) => {
+			if (ctx.stopped) return;
+			if (fn === null || WATCHED_FILES.has(foldName(fn))) armTimer(ctx, "scan");
+			else verifyStoreInode(ctx);
 		},
 		(w) => {
-			if (state.storeWatcher === w) state.storeWatcher = safeCloseWatcher(w);
+			if (ctx.store !== w) return;
+			detachStore(ctx);
+			ensureWatching(ctx, true);
 		},
 	);
-	if (!state.storeWatcher) return false;
-	state.parentWatcher = safeCloseWatcher(state.parentWatcher);
-	if (emitInitial || !state.baselineReady) void scanAndEmitPlans(opts, state, lastFingerprints, emitInitial);
+	if (!ctx.store) return false;
+	ctx.watched = info;
+	ctx.parent = closeWatcher(ctx.parent);
+	if (ctx.retry) clearTimeout(ctx.retry);
+	ctx.retry = null;
+	if (emitInitial || !ctx.baselineReady) void scanAndEmitPlans(ctx, emitInitial);
 	return true;
 }
 
-export function createResearchPlansWatcher(opts: ResearchPlansWatcherOptions): ResearchPlansWatcher {
-	const debounceMs = Math.max(10, opts.debounceMs ?? DEFAULT_DEBOUNCE_MS);
-	const lastFingerprints = new Map<string, string>();
-	const state: WatcherState = {
-		storeWatcher: null,
-		parentWatcher: null,
-		debounceTimer: null,
-		stopped: false,
-		scanning: false,
-		rescanQueued: false,
-		baselineReady: false,
-	};
-
-	const scheduleScan = (): void => {
-		if (state.stopped) return;
-		if (state.debounceTimer) clearTimeout(state.debounceTimer);
-		state.debounceTimer = setTimeout(() => {
-			state.debounceTimer = null;
-			if (!state.stopped) void scanAndEmitPlans(opts, state, lastFingerprints, true);
-		}, debounceMs);
-		state.debounceTimer.unref?.();
-	};
-
-	const attachParentWatcher = (): void => {
-		if (state.stopped || state.storeWatcher || state.parentWatcher) return;
-		const baseDir = resolveSafeDir(opts.agentDir);
-		if (!baseDir) return;
-		state.parentWatcher = openDirWatcher(
+function ensureWatching(ctx: WatcherCtx, emitOnAttach: boolean): void {
+	if (ctx.stopped || attachStoreWatcher(ctx, emitOnAttach)) return;
+	const baseDir = ctx.parent ? null : resolveSafeDir(ctx.opts.agentDir);
+	if (baseDir) {
+		ctx.parent = openDirWatcher(
 			baseDir,
-			(filename) => {
-				if (state.stopped || (filename !== null && filename !== "pi-bots")) return;
-				attachStoreWatcher(opts, state, lastFingerprints, scheduleScan, true);
+			(fn) => {
+				if (!ctx.stopped && (fn === null || foldName(fn) === "pi-bots")) ensureWatching(ctx, true);
 			},
 			(w) => {
-				if (state.parentWatcher === w) state.parentWatcher = safeCloseWatcher(w);
+				if (ctx.parent !== w) return;
+				ctx.parent = closeWatcher(w);
+				armTimer(ctx, "retry");
 			},
 		);
-	};
+	}
+	if (!attachStoreWatcher(ctx, emitOnAttach)) armTimer(ctx, "retry");
+}
 
+export function createResearchPlansWatcher(opts: ResearchPlansWatcherOptions): ResearchPlansWatcher {
+	const ctx: WatcherCtx = {
+		opts,
+		debounceMs: Math.max(10, opts.debounceMs ?? 150),
+		retryMs: Math.max(25, opts.retryMs ?? 500),
+		lastFingerprints: new Map<string, string>(),
+		store: null,
+		watched: null,
+		parent: null,
+		debounce: null,
+		retry: null,
+		stopped: false,
+		scanning: false,
+		rescan: false,
+		baselineReady: false,
+		retries: 0,
+	};
 	return {
-		start(): void {
-			if (state.stopped || state.storeWatcher || state.parentWatcher) return;
-			if (!attachStoreWatcher(opts, state, lastFingerprints, scheduleScan, false)) attachParentWatcher();
+		start() {
+			if (!ctx.stopped && !ctx.store && !ctx.parent && !ctx.retry) ensureWatching(ctx, false);
 		},
-		stop(): void {
-			state.stopped = true;
-			state.rescanQueued = false;
-			if (state.debounceTimer) clearTimeout(state.debounceTimer);
-			state.debounceTimer = null;
-			state.storeWatcher = safeCloseWatcher(state.storeWatcher);
-			state.parentWatcher = safeCloseWatcher(state.parentWatcher);
-			lastFingerprints.clear();
+		stop() {
+			ctx.stopped = true;
+			ctx.rescan = false;
+			if (ctx.debounce) clearTimeout(ctx.debounce);
+			if (ctx.retry) clearTimeout(ctx.retry);
+			ctx.debounce = ctx.retry = null;
+			detachStore(ctx);
+			ctx.parent = closeWatcher(ctx.parent);
+			ctx.lastFingerprints.clear();
 		},
 	};
 }
