@@ -1,12 +1,20 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNshRouter } from "../nsh-host/router";
 import type { McpStatusSnapshot, NshHostContext } from "../nsh-host/types";
 import { readBuiltinMcpState } from "./extension-inventory";
-import { builtinMcp, hasThirdPartyMcpExtension } from "./mcp-config";
-import { mcpConnectionOptions, mcpSettings, runtimeProviderToken } from "./mcp-settings";
+import { builtinMcp, ensureBuiltinMcpEnabled, hasThirdPartyMcpExtension } from "./mcp-config";
+import { mcpConnectionOptions, mcpSettings, runtimeProviderToken, sanitizeMcpError } from "./mcp-settings";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -120,6 +128,39 @@ describe("settings.listIntegrations(cwd) (M1/M2)", () => {
 		const project = JSON.parse(readFileSync(join(cwd, ".pi", "mcp.json"), "utf8"));
 		expect(project.mcpServers.shared).toEqual({ enabled: true });
 		await expect(router.invoke("settings.removeMcpServer", ["local"])).rejects.toThrow();
+		await expect(
+			router.invoke("settings.updateMcpServer", ["local", { exposure: "direct" }]),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(readFileSync(join(agentDir, "mcp.json"), "utf8")).toBe(globalBefore);
+	});
+});
+
+describe("MCP project isolation & fail-closed red-team checks", () => {
+	it("keeps project list/status read-only, ignores untrusted .pi/settings.json on toggle, and blocks symlinked .pi/mcp.json", async () => {
+		const { router, agentDir, cwd } = fixture(false);
+		writeFileSync(join(agentDir, "settings.json"), json({ extensions: ["!builtin:mcp"] }));
+		writeFileSync(join(cwd, ".pi", "settings.json"), json({ packages: ["npm:pi-mcp-adapter"] }));
+		const globalMcpBefore = readFileSync(join(agentDir, "mcp.json"), "utf8");
+		const globalSettingsBefore = readFileSync(join(agentDir, "settings.json"), "utf8");
+		await router.invoke("settings.listIntegrations", [cwd]);
+		await router.invoke("settings.getMcpStatus", [cwd]);
+		expect(existsSync(join(agentDir, "drone", "mcp-migration"))).toBe(false);
+		expect(readFileSync(join(agentDir, "mcp.json"), "utf8")).toBe(globalMcpBefore);
+		expect(readFileSync(join(agentDir, "settings.json"), "utf8")).toBe(globalSettingsBefore);
+		// Enabling a global server with an untrusted cwd must ignore untrusted .pi/settings.json and heal !builtin:mcp.
+		await router.invoke("settings.toggleIntegration", ["shared", true, cwd]);
+		expect(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"))).toEqual({});
+		expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+
+		// A symlinked project .pi/mcp.json pointing to global mcp.json must never overwrite the global file.
+		const trusted = fixture(true);
+		const trustedGlobalBefore = readFileSync(join(trusted.agentDir, "mcp.json"), "utf8");
+		rmSync(join(trusted.cwd, ".pi", "mcp.json"));
+		symlinkSync(join(trusted.agentDir, "mcp.json"), join(trusted.cwd, ".pi", "mcp.json"));
+		await expect(
+			trusted.router.invoke("settings.toggleIntegration", ["shared", false, trusted.cwd]),
+		).rejects.toThrow(/symlink/i);
+		expect(readFileSync(join(trusted.agentDir, "mcp.json"), "utf8")).toBe(trustedGlobalBefore);
 	});
 });
 
@@ -138,12 +179,22 @@ describe("test connection matches the runtime (M3)", () => {
 		expect(mcpConnectionOptions(agentDir, entry, "creds")).not.toHaveProperty("providerToken");
 	});
 
-	it("reads the token from the session ModelRuntime and hides failures", async () => {
+	it("reads the token from the session ModelRuntime, hides failures, and scrubs opaque tokens from errors", async () => {
 		const getAuth = vi.fn(async (provider: string) =>
-			provider === "github" ? { auth: { apiKey: "tok" } } : Promise.reject(Error("no auth")),
+			provider === "github"
+				? { auth: { apiKey: "opaque-provider-secret-987654" } }
+				: Promise.reject(Error("no auth")),
 		);
 		const lookup = runtimeProviderToken(async () => ({ getAuth }) as never);
-		expect(await lookup("github")).toBe("tok");
+		expect(await lookup("github")).toBe("opaque-provider-secret-987654");
 		expect(await lookup("other")).toBeUndefined();
+		const broken = runtimeProviderToken(async () => {
+			throw Error("runtime unavailable");
+		});
+		expect(await broken("github")).toBeUndefined();
+		const sanitized = sanitizeMcpError(Error("Upstream rejected opaque-provider-secret-987654"), [
+			"opaque-provider-secret-987654",
+		]);
+		expect(sanitized.message).not.toContain("opaque-provider-secret-987654");
 	});
 });

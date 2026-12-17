@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
@@ -93,8 +94,39 @@ export function runtimeProviderToken(
 	getRuntime: () => Promise<Pick<ModelRuntime, "getAuth">>,
 ): (provider: string) => Promise<string | undefined> {
 	return async (provider) => {
-		const auth = await (await getRuntime()).getAuth(provider).catch(() => undefined);
-		return auth?.auth.apiKey;
+		try {
+			const auth = await (await getRuntime()).getAuth(provider);
+			return auth?.auth.apiKey;
+		} catch {
+			return undefined;
+		}
+	};
+}
+
+/** Scrub any provider tokens resolved during an MCP call before errors reach callers or logs. */
+export function sanitizeMcpError(
+	err: unknown,
+	secrets?: Iterable<string>,
+	fallback = "MCP request failed",
+): Error {
+	const raw = err instanceof Error ? err.message : String(err);
+	let redacted = redactSecrets(raw, undefined, REDACTED, { highEntropy: false }).replaceAll(
+		/\b(code|state)=([^&\s"']+)/giu,
+		`$1=${REDACTED}`,
+	);
+	for (const secret of secrets ?? []) {
+		if (secret && secret.length >= 4) redacted = redacted.replaceAll(secret, REDACTED);
+	}
+	redacted = redacted.trim();
+	return Error(redacted ? redacted.slice(0, 240) : fallback);
+}
+
+function trackProviderToken(lookup: McpSettingsScope["providerToken"], seen: Set<string>) {
+	if (!lookup) return undefined;
+	return async (provider: string) => {
+		const token = await lookup(provider);
+		if (typeof token === "string" && token.length >= 4) seen.add(token);
+		return token;
 	};
 }
 
@@ -122,6 +154,20 @@ function toggleTarget(entry: Entry, globalPath: string): { path: string; overrid
 	return { path: globalPath, override: false };
 }
 
+function writeMcpToggle(entry: Entry, globalPath: string, enabled: boolean): void {
+	const target = toggleTarget(entry, globalPath);
+	if (target.path === globalPath) {
+		config.updateMcpServerConfig(globalPath, entry.name, { enabled });
+		return;
+	}
+	try {
+		if (lstatSync(target.path).isSymbolicLink()) throw Error("Project MCP config must not be a symlink");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+	}
+	config.updateMcpServerConfig(target.path, entry.name, { enabled }, { override: target.override });
+}
+
 function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 	const path = join(agentDir, "mcp.json");
 	const cwd = scope?.cwd ?? agentDir;
@@ -136,8 +182,17 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 		if (!entry) throw Error("Unknown MCP server");
 		return entry;
 	};
-	const connect = (entry: Entry, credentials = new runtime.McpOAuthCredentialStore()) =>
-		new runtime.McpServerConnection(mcpConnectionOptions(agentDir, entry, credentials, scope));
+	const connect = (
+		entry: Entry,
+		credentials = new runtime.McpOAuthCredentialStore(),
+		trackedSecrets?: Set<string>,
+	) => {
+		const connectScope =
+			scope && trackedSecrets
+				? { ...scope, providerToken: trackProviderToken(scope.providerToken, trackedSecrets) }
+				: scope;
+		return new runtime.McpServerConnection(mcpConnectionOptions(agentDir, entry, credentials, connectScope));
+	};
 	return {
 		readConfig,
 		list,
@@ -170,12 +225,9 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 		},
 		toggle(id: unknown, enabled: boolean) {
 			const current = find(id);
-			const { name } = current;
-			const target = toggleTarget(current, path);
-			if (target.path === path) config.updateMcpServerConfig(path, name, { enabled });
-			else config.updateMcpServerConfig(target.path, name, { enabled }, { override: target.override });
-			if (enabled) ensureBuiltinMcpEnabled(agentDir, scope?.cwd);
-			const entry = find(name);
+			writeMcpToggle(current, path, enabled);
+			if (enabled) ensureBuiltinMcpEnabled(agentDir, scope?.projectTrusted ? scope.cwd : undefined);
+			const entry = find(current.name);
 			if ((entry.config.enabled !== false) !== enabled) throw Error("Server update failed");
 			return entry;
 		},
@@ -183,14 +235,6 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 		connect,
 	};
 }
-function sanitizeOAuthError(err: unknown): Error {
-	const raw = err instanceof Error ? err.message : String(err);
-	const redacted = redactSecrets(raw, undefined, REDACTED, { highEntropy: false })
-		.replaceAll(/\b(code|state)=([^&\s"']+)/giu, `$1=${REDACTED}`)
-		.trim();
-	return Error(redacted ? redacted.slice(0, 240) : "OAuth authorization failed");
-}
-
 function assertSafeAuthorizationUrl(rawUrl: string): string {
 	let parsed: URL;
 	try {
@@ -265,6 +309,23 @@ function formatMcpTool(
 	};
 }
 
+async function fetchMcpTools(
+	entry: Entry,
+	connect: (entry: Entry, credentials?: Credentials, trackedSecrets?: Set<string>) => Connection,
+) {
+	if (entry.config.enabled === false) throw Error("Disabled MCP server");
+	const seenSecrets = new Set<string>();
+	const client = connect(entry, undefined, seenSecrets);
+	try {
+		await client.getClient();
+		return client.tools.map((tool) => formatMcpTool(entry.config, tool));
+	} catch (err) {
+		throw sanitizeMcpError(err, seenSecrets, "MCP connection failed");
+	} finally {
+		await client.close();
+	}
+}
+
 export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
 	const { readConfig, list, add, remove, toggle, connect, find } = mcpCatalog(agentDir, scope);
 	return {
@@ -273,17 +334,7 @@ export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
 		add,
 		remove,
 		toggle,
-		async tools(id: unknown) {
-			const entry = find(id);
-			if (entry.config.enabled === false) throw Error("Disabled MCP server");
-			const client = connect(entry);
-			try {
-				await client.getClient();
-				return client.tools.map((tool) => formatMcpTool(entry.config, tool));
-			} finally {
-				await client.close();
-			}
-		},
+		tools: (id: unknown) => fetchMcpTools(find(id), connect),
 		async connectors() {
 			const credentials = new runtime.McpOAuthCredentialStore();
 			return Promise.all(
@@ -314,7 +365,8 @@ export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
 		) {
 			const entry = find(id);
 			const credentials = new runtime.McpOAuthCredentialStore();
-			const client = connect(entry, credentials);
+			const seenSecrets = new Set<string>();
+			const client = connect(entry, credentials, seenSecrets);
 			const ctrl = new AbortController();
 			try {
 				const serverUrl = client.oauthUrl;
@@ -331,7 +383,7 @@ export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
 				});
 				if (!credentials.tokens(entry.name, serverUrl)) throw Error("Login not confirmed");
 			} catch (err) {
-				throw sanitizeOAuthError(err);
+				throw sanitizeMcpError(err, seenSecrets, "OAuth authorization failed");
 			} finally {
 				ctrl.abort();
 				await client.close();

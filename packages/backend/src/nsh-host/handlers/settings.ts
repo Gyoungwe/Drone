@@ -77,19 +77,31 @@ function extensionCatalog(ctx: NshHostContext) {
 	};
 	const listDroneLocal = async () => discovery.listDroneLocal(await disabled.read());
 	/** Old `local` rows (Drone-local installs) plus every Pi extension the session loads (Item #544). */
-	const listLocal = async (rawCwd?: unknown): Promise<LocalExtensionRow[]> => {
-		const all = await discovery.discover(rawCwd);
-		const pi = all.filter((row) => row.sourceKind.startsWith("pi-") && !row.missing);
+	const localFromDiscovered = async (
+		discovered: Awaited<ReturnType<typeof discovery.discover>>,
+	): Promise<LocalExtensionRow[]> => {
+		const pi = discovered.filter((row) => row.sourceKind.startsWith("pi-") && !row.missing);
 		return [
 			...(await listDroneLocal()),
 			...pi.map((row) => ({ ...row, source: row.source ?? row.path, loadedAt: 0 })),
 		];
 	};
-	return { disabled, discovery, listBuiltin, listLocal, listDroneLocal, packages: ctx.backend.packages };
+	const listLocal = async (rawCwd?: unknown): Promise<LocalExtensionRow[]> =>
+		localFromDiscovered(await discovery.discover(rawCwd));
+	return {
+		disabled,
+		discovery,
+		listBuiltin,
+		listLocal,
+		localFromDiscovered,
+		listDroneLocal,
+		packages: ctx.backend.packages,
+	};
 }
 
 function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const { disabled, discovery, listBuiltin, listLocal, listDroneLocal, packages } = extensionCatalog(ctx);
+	const { disabled, discovery, listBuiltin, listLocal, localFromDiscovered, listDroneLocal, packages } =
+		extensionCatalog(ctx);
 	const addLocal = async (path: unknown) => {
 		if (typeof path !== "string" || !isAbsolute(path))
 			throw new NshHostError("INVALID_PATH", "Absolute local path required");
@@ -120,11 +132,14 @@ function createExtensionSettings(ctx: NshHostContext): Record<string, RpcHandler
 				throw new NshHostError("INVALID_ARGS", "Unknown or protected extension");
 			await ctx.backend.sessions?.reloadMcpSessions?.();
 		},
-		"settings.listExtensions": async (rawCwd) => ({
-			builtin: await listBuiltin(),
-			local: await listLocal(rawCwd),
-			discovered: await discovery.discover(rawCwd),
-		}),
+		"settings.listExtensions": async (rawCwd) => {
+			const discovered = await discovery.discover(rawCwd);
+			return {
+				builtin: await listBuiltin(),
+				local: await localFromDiscovered(discovered),
+				discovered,
+			};
+		},
 		"settings.addLocalExtension": addLocal,
 		"settings.removeLocalExtension": removeLocal,
 		"settings.pickExtensionFolder": () => pickExtensionFolderPath(ctx),

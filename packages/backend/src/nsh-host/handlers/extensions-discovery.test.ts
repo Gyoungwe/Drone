@@ -5,6 +5,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,5 +125,38 @@ describe("settings.listExtensions (Item #544 E1/E2)", () => {
 		await expect(router.invoke("settings.listExtensions", ["relative/dir"])).rejects.toMatchObject({
 			code: "INVALID_PATH",
 		});
+	});
+});
+
+describe("settings.setExtensionEnabled red-team guards (Item #544)", () => {
+	it("blocks symlink ids, missing ids, untrusted project extension ids, and invalid cwd shapes", async () => {
+		const { router, orca, cwd } = fixture(false);
+		const linkPath = join(cwd, "link-to-orca.ts");
+		symlinkSync(orca, linkPath);
+		const untrustedProjectExt = join(cwd, ".pi", "extensions", "project-tool.ts");
+		for (const id of [
+			linkPath,
+			untrustedProjectExt,
+			"missing:user:npm:not-installed-pkg",
+			`${orca}/../orca-agent-status.ts`,
+		]) {
+			await expect(router.invoke("settings.setExtensionEnabled", [id, false, cwd])).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+		}
+		for (const badCwd of [join(cwd, "does-not-exist"), orca, `${cwd}\0evil`]) {
+			await expect(
+				router.invoke("settings.setExtensionEnabled", [orca, false, badCwd]),
+			).rejects.toMatchObject({
+				code: "INVALID_PATH",
+			});
+			await expect(router.invoke("extensions.listDiscovered", [badCwd])).rejects.toMatchObject({
+				code: "INVALID_PATH",
+			});
+		}
+		const discovered = (await router.invoke("extensions.listDiscovered", [
+			cwd,
+		])) as DiscoveredExtensionEntry[];
+		expect(discovered.some((row) => row.label === "project-tool.ts")).toBe(false);
 	});
 });

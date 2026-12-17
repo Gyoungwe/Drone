@@ -242,9 +242,11 @@ export function hasThirdPartyMcpExtension(
 	);
 }
 
+const BUILTIN_MCP_DISABLE_ENTRIES = new Set(["-builtin:mcp", "!builtin:mcp"]);
+
 /**
- * Self-heal stale `"-builtin:mcp"` disable flags left over from legacy `pi-mcp-adapter` setups
- * when no competing third-party MCP extension is active.
+ * Self-heal stale `"-builtin:mcp"` / `"!builtin:mcp"` disable flags left over from legacy
+ * `pi-mcp-adapter` setups when no competing third-party MCP extension is active.
  */
 export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean {
 	const settingsPath = join(agentDir, "settings.json");
@@ -259,14 +261,21 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 		storage.withLock("global", (text) => {
 			if (text === undefined) return;
 			const settings = parse(text);
-			if (!Array.isArray(settings.extensions) || !settings.extensions.includes("-builtin:mcp")) {
+			if (
+				!Array.isArray(settings.extensions) ||
+				!settings.extensions.some(
+					(entry) => typeof entry === "string" && BUILTIN_MCP_DISABLE_ENTRIES.has(entry),
+				)
+			) {
 				return;
 			}
 			if (hasThirdPartyMcpExtension(agentDir, settings, cwd)) {
 				log.info("保留 -builtin:mcp：检测到第三方 MCP 扩展仍在启用", { settingsPath });
 				return;
 			}
-			const remaining = settings.extensions.filter((entry) => entry !== "-builtin:mcp");
+			const remaining = settings.extensions.filter(
+				(entry) => !(typeof entry === "string" && BUILTIN_MCP_DISABLE_ENTRIES.has(entry)),
+			);
 			const next: Record<string, unknown> = { ...settings };
 			if (remaining.length > 0) next.extensions = remaining;
 			else delete next.extensions;

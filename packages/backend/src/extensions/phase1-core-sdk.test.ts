@@ -69,7 +69,8 @@ function createMainTestService(cwd: string): SessionService {
 		desktopIntegration: {
 			appendSystemPrompt: [],
 			additionalSkillPaths: [],
-			extensionPackageRoots: [EXT_MODULES, WORKSPACE_MODULES],
+			// Prefer live workspace harness (matching HARNESS_AGENTS_DIR) over any staged copy in extension-packages.
+			extensionPackageRoots: [WORKSPACE_MODULES, EXT_MODULES],
 		},
 	});
 	service.harness.setTools([
@@ -182,7 +183,7 @@ it("main session turn 1 activates 16-20 tools (codemode, grep/find/ls; no set_st
 async function openChildBotSession(botId: string, botFile: string) {
 	const cwd = makeTempDir(`phase1-${botId}-cwd-`);
 	const agentDir = makeTempDir(`phase1-${botId}-agent-`);
-	const bundled = readBundledExtensions([EXT_MODULES, WORKSPACE_MODULES]);
+	const bundled = readBundledExtensions([WORKSPACE_MODULES, EXT_MODULES]);
 	const tools = readAgentTools(botFile);
 	const settingsManager = SettingsManager.inMemory();
 	const childExt = childExtensionOptions({
@@ -309,7 +310,7 @@ it("child-mcp mounts only bot-declared mcpServers (default deferred) and mounts 
 	);
 	expect(reviewDenied).toEqual([]);
 
-	const bundled = readBundledExtensions([EXT_MODULES, WORKSPACE_MODULES]);
+	const bundled = readBundledExtensions([WORKSPACE_MODULES, EXT_MODULES]);
 	const bots = new BotHostRuntime({
 		agentDir: () => agentDir,
 		piBots: new PiBotsStoreLoader(() => bundled.find((p) => p.key === "pi-bots")),
@@ -317,7 +318,7 @@ it("child-mcp mounts only bot-declared mcpServers (default deferred) and mounts 
 	const harness = new HarnessHost({
 		agentDir: () => agentDir,
 		keyProtector: () => undefined,
-		roots: () => [EXT_MODULES, WORKSPACE_MODULES],
+		roots: () => [WORKSPACE_MODULES, EXT_MODULES],
 	});
 	expect(harness.bundled().length).toBeGreaterThan(0);
 	const none = await resolveChildMcpServers(

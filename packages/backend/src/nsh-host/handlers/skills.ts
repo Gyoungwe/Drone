@@ -70,13 +70,23 @@ async function allowedSkillRoots(
 		...(ctx.extensionRoots ?? []),
 		agentNpm,
 		agentSkills,
-		scope.cwd,
+		...(scope.projectTrusted ? [scope.cwd] : []),
 		...ctx.workspaceRoots,
-		...sharedAgentSkillRoots(scope),
 	];
 	const roots: string[] = [];
 	for (const candidate of candidates) {
 		if (!candidate || !existsSync(candidate)) continue;
+		const real = await realpath(candidate).catch(() => null);
+		if (real) roots.push(real);
+	}
+	// Shared `.agents/skills` roots must not symlink-escape outside their own path.
+	for (const candidate of sharedAgentSkillRoots(scope)) {
+		if (!candidate || !existsSync(candidate)) continue;
+		const noLink = await assertNoSymlinkAncestors(candidate).then(
+			() => true,
+			() => false,
+		);
+		if (!noLink) continue;
 		const real = await realpath(candidate).catch(() => null);
 		if (real) roots.push(real);
 	}
@@ -153,24 +163,58 @@ function isProtectedLoadedSkill(s: LoadedSkill, extRoots: readonly string[]): bo
 	);
 }
 
-async function resolveSkillClassificationRoots(ctx: NshHostContext, cwd: string) {
+async function resolveSkillClassificationRoots(ctx: NshHostContext, scope: ProjectScope) {
 	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm", "node_modules", "@gyoungwe")];
 	const globalSkillsRaw = resolve(ctx.agentDir, "skills");
-	const projectSkillsRaw = resolve(cwd, ".pi", "skills");
-	const [realExtRoots, globalReal, projectReal] = await Promise.all([
+	const projectSkillsRaw = scope.projectTrusted ? resolve(scope.cwd, ".pi", "skills") : null;
+	const sharedRaw = sharedAgentSkillRoots(scope).map((r) => resolve(r));
+	const safeReal = async (dir: string | null): Promise<string | null> => {
+		if (!dir || !existsSync(dir)) return null;
+		const noLink = await assertNoSymlinkAncestors(dir).then(
+			() => true,
+			() => false,
+		);
+		if (!noLink) return null;
+		return realpath(dir).catch(() => null);
+	};
+	const [realExtRoots, globalReal, projectReal, sharedReals] = await Promise.all([
 		Promise.all(
 			rawExtRoots.map((r) => (existsSync(r) ? realpath(r).catch(() => null) : Promise.resolve(null))),
 		),
-		existsSync(globalSkillsRaw) ? realpath(globalSkillsRaw).catch(() => null) : Promise.resolve(null),
-		existsSync(projectSkillsRaw) ? realpath(projectSkillsRaw).catch(() => null) : Promise.resolve(null),
+		safeReal(globalSkillsRaw),
+		safeReal(projectSkillsRaw),
+		Promise.all(
+			sharedRaw.map((r) => (existsSync(r) ? realpath(r).catch(() => null) : Promise.resolve(null))),
+		),
 	]);
 	const extRoots = [...new Set([...rawExtRoots, ...realExtRoots.filter((r): r is string => Boolean(r))])];
-	const projectRoots = [projectSkillsRaw, ...(projectReal ? [projectReal] : [])];
-	return {
-		extRoots,
-		projectRoots,
-		managedRoots: [globalSkillsRaw, ...(globalReal ? [globalReal] : []), ...projectRoots],
-	};
+	const projectRoots = projectSkillsRaw ? [projectSkillsRaw, ...(projectReal ? [projectReal] : [])] : [];
+	const sharedRoots = [...new Set([...sharedRaw, ...sharedReals.filter((r): r is string => Boolean(r))])];
+	const managedRoots = [
+		...(globalReal ? [globalReal] : [globalSkillsRaw]),
+		...(projectReal ? [projectReal] : projectSkillsRaw ? [projectSkillsRaw] : []),
+	];
+	return { extRoots, projectRoots, managedRoots, sharedRoots };
+}
+
+async function isRemovableSkillPath(
+	rawPath: unknown,
+	managedRoots: readonly string[],
+	sharedRoots: readonly string[],
+): Promise<boolean> {
+	if (typeof rawPath !== "string" || !rawPath.trim() || !isAbsolute(rawPath) || rawPath.includes("\0")) {
+		return false;
+	}
+	const resolvedPath = resolve(rawPath);
+	if (sharedRoots.some((root) => isWithinDirectory(resolvedPath, root))) return false;
+	const noLink = await assertNoSymlinkAncestors(resolvedPath).then(
+		() => true,
+		() => false,
+	);
+	if (!noLink) return false;
+	const canonical = (await realpath(resolvedPath).catch(() => null)) ?? resolvedPath;
+	if (sharedRoots.some((root) => isWithinDirectory(canonical, root))) return false;
+	return managedRoots.some((root) => isWithinDirectory(canonical, root));
 }
 
 async function buildSkillEntries(
@@ -179,9 +223,9 @@ async function buildSkillEntries(
 	saved: Record<string, string>,
 	scope: ProjectScope,
 ): Promise<SkillCatalogEntry[]> {
-	const [bounds, { extRoots, projectRoots, managedRoots }] = await Promise.all([
+	const [bounds, { extRoots, projectRoots, managedRoots, sharedRoots }] = await Promise.all([
 		allowedSkillRoots(ctx, scope),
-		resolveSkillClassificationRoots(ctx, scope.cwd),
+		resolveSkillClassificationRoots(ctx, scope),
 	]);
 	return Promise.all(
 		rows.map(async (s) => {
@@ -189,14 +233,11 @@ async function buildSkillEntries(
 			const zh = isChineseSummary(s.description);
 			const detailMarkdown = await readSkillMarkdown(s, bounds);
 			const isProtected = isProtectedLoadedSkill(s, extRoots);
-			const inManagedRoot =
-				typeof s.path === "string" &&
-				Boolean(s.path) &&
-				managedRoots.some((root) => isWithinDirectory(s.path, root));
+			const inManagedRoot = await isRemovableSkillPath(s.path, managedRoots, sharedRoots);
 			const source = isProtected
 				? "builtin"
 				: s.scope === "project" ||
-						(typeof s.path === "string" && projectRoots.some((r) => isWithinDirectory(s.path, r)))
+						(typeof s.path === "string" && projectRoots.some((r) => isWithinDirectory(resolve(s.path), r)))
 					? "project"
 					: "user";
 			return {

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import {
@@ -54,15 +54,25 @@ function canonicalizeForContainment(filePath: string): string {
 }
 
 function isInsideCanonical(root: string, target: string): boolean {
-	if (!root.trim() || !target.trim()) return false;
+	if (!root.trim() || !target.trim() || !isAbsolute(target)) return false;
 	return insidePath(canonicalizeForContainment(root), canonicalizeForContainment(target));
 }
 
-/** True when `file` sits directly in `cwd` or in one of its ancestor directories (Pi's context chain). */
+/** True when `file` sits directly in `cwd` or in an ancestor directory without escaping via symlink. */
 function isOnAncestorChain(cwd: string, file: string): boolean {
-	if (!file.trim()) return false;
-	const dir = dirname(canonicalizeForContainment(file));
-	return insidePath(dir, canonicalizeForContainment(cwd));
+	if (!file.trim() || !isAbsolute(file)) return false;
+	const resolvedFile = resolve(file);
+	const lexicalDir = dirname(resolvedFile);
+	const resolvedCwd = resolve(cwd);
+	const canonicalCwd = canonicalizeForContainment(cwd);
+	if (!insidePath(lexicalDir, resolvedCwd) && !insidePath(lexicalDir, canonicalCwd)) return false;
+	const canonicalLexicalDir = canonicalizeForContainment(lexicalDir);
+	const canonicalFile = canonicalizeForContainment(resolvedFile);
+	const canonicalDir = dirname(canonicalFile);
+	if (canonicalDir !== canonicalLexicalDir) return false;
+	const redirectedInDir = canonicalFile !== join(canonicalLexicalDir, basename(resolvedFile));
+	if (redirectedInDir && !basename(canonicalFile).toLowerCase().endsWith(".md")) return false;
+	return insidePath(canonicalDir, canonicalCwd);
 }
 
 /**
