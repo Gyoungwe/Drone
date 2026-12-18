@@ -461,3 +461,15 @@ describe("mobile-native platform baseline", () => {
 		expect(html).toContain("@media (pointer: coarse)");
 	});
 });
+
+describe("review-animations motion craft", () => {
+	it("uses custom Emil cubic-bezier curves, asymmetric sheet/button timing, GPU-only properties, and prefers-reduced-motion", () => {
+		const html = renderMobileWebHtml();
+		expect(html).not.toContain("transition: all");
+		expect(html).not.toContain("scale(0)");
+		expect(html).toContain("--ease-out: cubic-bezier(0.23, 1, 0.32, 1)");
+		expect(html).toContain("--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)");
+		expect(html).toContain("translateY(100%)");
+		expect(html).toContain("@media (prefers-reduced-motion: reduce)");
+	});
+});

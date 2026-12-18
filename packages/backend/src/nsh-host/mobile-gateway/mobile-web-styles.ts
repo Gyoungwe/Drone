@@ -15,6 +15,9 @@ export const MOBILE_WEB_CSS = `
   --radius-sm: 9px;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 * { box-sizing: border-box; }
 html {
@@ -90,8 +93,9 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
   border-radius: var(--radius-md); background: transparent; color: var(--ink);
   font-size: 14px; font-weight: 500; cursor: pointer; display: inline-flex;
   align-items: center; justify-content: center; flex-shrink: 0;
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, opacity 150ms ease;
 }
-.icon-btn:active { background: var(--surface-muted); }
+.icon-btn:active:not(:disabled) { background: var(--surface-muted); transform: scale(0.96); transition-duration: 100ms; }
 .icon-btn.bordered { border-color: var(--line); background: var(--bg); }
 .icon-btn:disabled { opacity: 0.38; cursor: not-allowed; }
 .mode-badge {
@@ -145,8 +149,9 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
   border: 1px solid var(--line); background: var(--bg); color: var(--accent);
   font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex;
   align-items: center; gap: 5px; font-family: var(--font-mono);
+  transition: transform 150ms var(--ease-out), background-color 150ms ease;
 }
-.file-chip:active { background: var(--accent-soft); }
+.file-chip:active { background: var(--accent-soft); transform: scale(0.97); transition-duration: 100ms; }
 .file-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
 
 /* Alerts & Slim Cards */
@@ -161,8 +166,8 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
   padding: 12px 14px; display: flex; flex-direction: column; gap: 7px; text-align: left; flex-shrink: 0;
 }
 .alert-card { border-color: var(--accent); background: #FAFDFB; }
-.card-btn { width: 100%; cursor: pointer; font: inherit; color: inherit; }
-.card-btn:active { background: var(--bg); }
+.card-btn { width: 100%; cursor: pointer; font: inherit; color: inherit; transition: transform 150ms var(--ease-out), background-color 150ms ease; }
+.card-btn:active { background: var(--bg); transform: scale(0.985); transition-duration: 100ms; }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
 .card-head > .card-title { flex: 1; min-width: 0; }
 .card-title { font-weight: 600; font-size: 14.5px; line-height: 1.42; overflow-wrap: anywhere; min-width: 0; }
@@ -202,6 +207,7 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
   background: var(--surface); color: var(--ink); font-size: 13.5px; font-weight: 500;
   cursor: pointer; flex-shrink: 0; display: inline-block; line-height: 42px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, color 150ms ease;
 }
 .proj-pill.active { background: var(--ink); color: #F7F6F2; border-color: var(--ink); }
 
@@ -213,6 +219,7 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
   background: var(--surface); color: var(--ink); font-size: 13.5px; font-weight: 500;
   cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   text-decoration: none;
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
 }
 .btn-sm { min-height: 36px; padding: 0 11px; font-size: 12.5px; }
 .btn-primary { background: var(--ink); color: #F7F6F2; border-color: var(--ink); }
@@ -224,8 +231,12 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
 }
 .ask-opt.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 500; }
 .ask-submit { font-variant-numeric: tabular-nums; }
+.crumb-btn, .list-toggle-btn, .list-row {
+  transition: transform 150ms var(--ease-out), background-color 150ms ease;
+}
 .btn:active:not(:disabled), .proj-pill:active:not(:disabled), .crumb-btn:active:not(:disabled), .list-toggle-btn:active:not(:disabled), .tab-btn:active:not(:disabled) {
   transform: scale(0.97);
+  transition-duration: 100ms;
 }
 .btn:active:not(:disabled):not(.btn-primary):not(.btn-danger) { background: var(--surface-muted); }
 .btn-primary:active:not(:disabled) { opacity: 0.9; }
@@ -315,6 +326,7 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
   font-size: 11.5px; font-weight: 500; border-radius: var(--radius-md); cursor: pointer;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   position: relative;
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, color 150ms ease;
 }
 .tab-btn.active { color: var(--ink); background: var(--surface-muted); font-weight: 500; }
 .tab-dot {
@@ -325,12 +337,23 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
 /* Sheets & Previewer */
 .sheet {
   position: fixed; inset: 0; background: rgba(28, 27, 24, 0.36);
-  display: none; align-items: flex-end; z-index: 30;
+  display: flex; align-items: flex-end; z-index: 30;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 190ms var(--ease-out), visibility 0ms linear 190ms;
 }
-.sheet.open { display: flex; }
+.sheet.open {
+  opacity: 1; visibility: visible; pointer-events: auto;
+  transition: opacity 240ms var(--ease-out), visibility 0ms linear 0ms;
+}
 .sheet-panel {
   width: 100%; max-height: 92dvh; background: var(--bg); border-radius: 18px 18px 0 0;
   border-top: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden;
+  transform: translateY(100%);
+  transition: transform 190ms var(--ease-out);
+}
+.sheet.open .sheet-panel {
+  transform: translateY(0);
+  transition: transform 280ms var(--ease-drawer);
 }
 .sheet-head {
   padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--line);
@@ -417,11 +440,36 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
 /* Toast */
 .toast {
   position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
-  transform: translateX(-50%); background: var(--ink); color: #F7F6F2;
+  transform: translate(-50%, 8px) scale(0.96); transform-origin: bottom center;
+  background: var(--ink); color: #F7F6F2;
   padding: 8px 14px; border-radius: 999px; font-size: 13px; opacity: 0;
-  pointer-events: none; transition: opacity 0.18s ease; z-index: 50; max-width: 90vw;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  z-index: 50; max-width: 90vw;
 }
-.toast.show { opacity: 1; }
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  transition: opacity 240ms var(--ease-out), transform 260ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .icon-btn, .file-chip, .card-btn, .proj-pill, .tab-btn, .crumb-btn, .list-toggle-btn, .list-row {
+    transition: background-color 140ms ease, opacity 140ms ease;
+  }
+  .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .file-chip:active, .card-btn:active,
+  .proj-pill:active:not(:disabled), .crumb-btn:active:not(:disabled), .list-toggle-btn:active:not(:disabled), .tab-btn:active:not(:disabled) {
+    transform: none;
+  }
+  .sheet-panel, .sheet.open .sheet-panel {
+    transform: none;
+    transition: none;
+  }
+  .toast, .toast.show {
+    transform: translateX(-50%);
+    transition: opacity 160ms ease;
+  }
+}
 
 /* Dev-only Break-UI Toggle (never rendered unless ?data= on loopback) */
 .break-ui-toggle {
