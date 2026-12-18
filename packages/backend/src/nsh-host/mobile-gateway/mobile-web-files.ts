@@ -42,7 +42,7 @@ function renderProjectFileTree(root) {
   });
   root.append(crumb);
 
-  if (state.fileBrowser.loading) {
+  if (state.fileBrowser.loading && !(state.fileBrowser.entries && state.fileBrowser.entries.length)) {
     root.append(el("div", { className: "empty-card", text: "正在读取目录…" }));
     return;
   }
@@ -59,6 +59,10 @@ function renderProjectFileTree(root) {
     const limit = (state.limits && state.limits.files) || 80;
     const shownEntries = visibleEntries.slice(0, limit);
     const list = el("div", { className: "list" });
+    if (state.fileBrowser.loading) {
+      list.setAttribute("data-loading", "true");
+      list.setAttribute("aria-busy", "true");
+    }
     for (const entry of shownEntries) {
       const isDir = entry.kind === "dir";
       const rawName = cleanTitle(entry.name, "未命名文件");

@@ -252,6 +252,7 @@ async function openFilePreview(filePath, projectCwd) {
       const img = el("img");
       img.setAttribute("src", asset.url);
       img.setAttribute("alt", asset.fileName || "图片预览");
+      img.setAttribute("decoding", "async");
       const toggleZoom = () => {
         const zoomed = stage.classList.toggle("zoomed");
         zoomBtn.textContent = zoomed ? "适应屏幕" : "放大查看";
