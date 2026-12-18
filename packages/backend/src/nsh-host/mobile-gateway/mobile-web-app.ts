@@ -18,10 +18,12 @@ export function renderMobileWebHtml(): string {
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#F7F6F2">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAF8F3">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#FAF8F3">
 <link rel="manifest" href="/manifest.json">
 <title>Drone Mobile</title>
 <style>${MOBILE_WEB_CSS}</style>
@@ -34,11 +36,11 @@ export function renderMobileWebHtml(): string {
     <p class="brand-sub">输入桌面端显示的 6 位配对码，通过内网安全接入科研工作台。</p>
     <div class="field">
       <label for="pair-code">6 位配对码</label>
-      <input id="pair-code" class="input code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" required>
+      <input id="pair-code" class="input code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="000000" required>
     </div>
     <div class="field">
       <label for="pair-device">设备名称（可选）</label>
-      <input id="pair-device" class="input" type="text" maxlength="64" placeholder="iPhone 16 Pro">
+      <input id="pair-device" class="input" type="text" maxlength="64" autocapitalize="words" autocorrect="off" enterkeyhint="done" placeholder="iPhone 16 Pro">
     </div>
     <div id="pair-error" class="error-text" role="alert"></div>
     <button id="pair-submit" class="btn btn-primary btn-full" type="submit">连接工作台</button>
@@ -63,7 +65,7 @@ export function renderMobileWebHtml(): string {
           <span id="readonly-hint" class="readonly-hint">只读模式</span>
         </div>
         <div class="composer-row">
-          <textarea id="chat-input" aria-label="科研问题或指令" class="input composer-input" rows="1" placeholder="输入科研问题或指令…"></textarea>
+          <textarea id="chat-input" aria-label="科研问题或指令" class="input composer-input" rows="1" enterkeyhint="send" placeholder="输入科研问题或指令…"></textarea>
           <button id="btn-abort" class="btn btn-danger" type="button" hidden>停止</button>
           <button id="btn-send" class="btn btn-primary" type="button">发送</button>
         </div>

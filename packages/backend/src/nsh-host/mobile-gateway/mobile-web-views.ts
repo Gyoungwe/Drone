@@ -313,6 +313,10 @@ function renderLiteratureView() {
     type: "search",
     placeholder: "检索标题、作者或年份…",
   });
+  search.setAttribute("enterkeyhint", "search");
+  search.setAttribute("autocapitalize", "none");
+  search.setAttribute("autocorrect", "off");
+  search.setAttribute("spellcheck", "false");
   search.value = state.literatureQuery || "";
   const listWrap = el("div", { className: "btn-stack" });
   const renderList = () => {

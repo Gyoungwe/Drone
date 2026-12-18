@@ -444,3 +444,20 @@ describe("mobile web break-ui worst-case resilience", () => {
 		expect(chipName?.textContent.endsWith(".tsv")).toBe(true);
 	});
 });
+
+describe("mobile-native platform baseline", () => {
+	it("ships interactive-widget viewport, scheme-aware theme-color, gated :hover, coarse-pointer 16px select, and overscroll containment without disabling zoom", () => {
+		const html = renderMobileWebHtml();
+		expect(html).toContain("interactive-widget=resizes-content");
+		expect(html).not.toContain("user-scalable=no");
+		expect(html).not.toContain("maximum-scale=1");
+		expect(html).toContain('media="(prefers-color-scheme: light)"');
+		expect(html).toContain('media="(prefers-color-scheme: dark)"');
+		expect(html).toContain('enterkeyhint="send"');
+		expect(html).toContain("overscroll-behavior: none");
+		expect(html).toContain("overscroll-behavior: contain");
+		expect(html).toContain("touch-action: manipulation");
+		expect(html).toContain("@media (hover: hover) and (pointer: fine)");
+		expect(html).toContain("@media (pointer: coarse)");
+	});
+});
