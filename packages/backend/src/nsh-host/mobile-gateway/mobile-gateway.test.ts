@@ -430,7 +430,7 @@ describe("mobile web break-ui worst-case resilience", () => {
 		});
 		getEl("btn-sessions").click();
 		const drawerNodes = walkEls(getEl("session-sheet-body"));
-		expect(drawerNodes.filter((n) => n.className.startsWith("list-row")).length).toBe(80);
+		expect(drawerNodes.filter((n) => n.tag === "button" && n.className.startsWith("list-row")).length).toBe(80);
 		expect(drawerNodes.some((n) => n.textContent.includes("1,284 条"))).toBe(true);
 		expect(drawerNodes.some((n) => n.textContent.includes("显示更多会话"))).toBe(true);
 
@@ -471,5 +471,15 @@ describe("review-animations motion craft", () => {
 		expect(html).toContain("--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)");
 		expect(html).toContain("translateY(100%)");
 		expect(html).toContain("@media (prefers-reduced-motion: reduce)");
+	});
+});
+
+describe("emil-design-eng craft polish", () => {
+	it("ships semi-transparent hairline borders, sheet drag grabber with momentum velocity dismissal (>0.11), and visibility-aware toast timer pause", () => {
+		const html = renderMobileWebHtml();
+		expect(html).toContain("--line: rgba(28, 27, 24, 0.09)");
+		expect(html).toContain('class="sheet-grabber"');
+		expect(html).toContain("velocity > 0.11");
+		expect(html).toContain("visibilitychange");
 	});
 });

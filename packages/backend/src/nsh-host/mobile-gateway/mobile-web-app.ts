@@ -86,6 +86,7 @@ export function renderMobileWebHtml(): string {
 
 <div id="session-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="切换会话">
   <div class="sheet-panel">
+    <div class="sheet-grabber" aria-hidden="true"><span class="sheet-grabber-bar"></span></div>
     <div class="sheet-head">
       <div class="sheet-title-wrap"><strong class="sheet-title">切换会话</strong></div>
       <button id="session-sheet-close" class="icon-btn bordered" type="button">关闭</button>
@@ -96,6 +97,7 @@ export function renderMobileWebHtml(): string {
 
 <div id="file-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="文件预览">
   <div class="sheet-panel">
+    <div class="sheet-grabber" aria-hidden="true"><span class="sheet-grabber-bar"></span></div>
     <div class="sheet-head">
       <button id="file-sheet-close" class="icon-btn bordered" type="button">返回</button>
       <div class="sheet-title-wrap">

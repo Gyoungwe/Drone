@@ -188,10 +188,18 @@ function buildTableElement(rows, showLimitNotice) {
   return wrap;
 }
 
-async function copyPreviewText(text) {
+async function copyPreviewText(text, btnEl, idleLabel) {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
+      if (btnEl) {
+        btnEl.textContent = "已复制 ✓";
+        btnEl.setAttribute("data-copied", "true");
+        setTimeout(() => {
+          btnEl.textContent = idleLabel || "复制内容";
+          btnEl.removeAttribute("data-copied");
+        }, 1600);
+      }
       showToast("已复制到剪贴板");
       return;
     }
@@ -207,7 +215,7 @@ function buildCodePreview(text) {
   const shown = allLines.slice(0, maxLines);
   bar.append(el("span", { className: "card-sub mono", text: formatCount(allLines.length) + " 行" + (allLines.length > maxLines ? "（仅展示前 " + formatCount(maxLines) + " 行）" : "") }));
   const copyBtn = el("button", { className: "btn btn-sm", text: "复制内容" });
-  copyBtn.addEventListener("click", () => void copyPreviewText(text));
+  copyBtn.addEventListener("click", () => void copyPreviewText(text, copyBtn, copyBtn.textContent));
   bar.append(copyBtn);
   const codeWrap = el("div", { className: "code-wrap" });
   shown.forEach((line, idx) => {
@@ -286,7 +294,7 @@ async function openFilePreview(filePath, projectCwd) {
         const bar = el("div", { className: "preview-toolbar" });
         bar.append(el("span", { className: "card-sub", text: "Markdown 只读预览" }));
         const copyBtn = el("button", { className: "btn btn-sm", text: "复制原文" });
-        copyBtn.addEventListener("click", () => void copyPreviewText(text));
+        copyBtn.addEventListener("click", () => void copyPreviewText(text, copyBtn, copyBtn.textContent));
         bar.append(copyBtn);
         body.append(bar, renderSafeMarkdown(text));
       } else if (asset.previewKind === "table") {

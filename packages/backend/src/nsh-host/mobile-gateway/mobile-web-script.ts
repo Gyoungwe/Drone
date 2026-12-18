@@ -74,11 +74,29 @@ const MOBILE_WEB_CORE_JS = String.raw`
   }
 
   let toastTimer = null;
+  let toastRemainingMs = 0;
+  let toastStartedAt = 0;
+  function clearToastTimer() {
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  }
+  function armToastTimer(ms) {
+    clearToastTimer();
+    toastRemainingMs = ms;
+    toastStartedAt = Date.now();
+    toastTimer = setTimeout(() => {
+      toastRemainingMs = 0;
+      els.toast.classList.remove("show");
+    }, ms);
+  }
   function showToast(msg) {
     els.toast.textContent = String(msg || "");
     els.toast.classList.add("show");
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => els.toast.classList.remove("show"), 2600);
+    if (document.hidden) {
+      clearToastTimer();
+      toastRemainingMs = 2600;
+    } else {
+      armToastTimer(2600);
+    }
   }
 
   function mockBreakUiRpc(method, args) {
@@ -270,8 +288,79 @@ const MOBILE_WEB_CORE_JS = String.raw`
   function bindEvents() {
     els.pairForm.addEventListener("submit", (e) => { e.preventDefault(); void submitPair(els.pairCode.value, els.pairDevice.value); });
     els.btnSessions.addEventListener("click", () => { renderSessionDrawer(); els.sessionSheet.classList.add("open"); });
-    els.sessionSheetClose.addEventListener("click", () => els.sessionSheet.classList.remove("open"));
-    els.fileSheetClose.addEventListener("click", () => els.fileSheet.classList.remove("open"));
+    const closeSheet = (sheetEl) => {
+      if (!sheetEl) return;
+      const panel = sheetEl.querySelector && sheetEl.querySelector(".sheet-panel");
+      if (panel) {
+        panel.removeAttribute("data-dragging");
+        panel.style.transform = "";
+      }
+      sheetEl.classList.remove("open");
+    };
+    const wireSheetGestures = (sheetEl) => {
+      if (!sheetEl) return;
+      sheetEl.addEventListener("click", (ev) => {
+        if (ev.target === sheetEl) closeSheet(sheetEl);
+      });
+      const panel = sheetEl.querySelector && sheetEl.querySelector(".sheet-panel");
+      const handle = sheetEl.querySelector && sheetEl.querySelector(".sheet-grabber");
+      if (!panel || !handle) return;
+      let activePointerId = null;
+      let startY = 0;
+      let startTime = 0;
+      let lastDy = 0;
+      handle.addEventListener("pointerdown", (ev) => {
+        if (activePointerId !== null) return; // Multi-touch protection
+        activePointerId = ev.pointerId;
+        startY = ev.clientY;
+        startTime = Date.now();
+        lastDy = 0;
+        panel.setAttribute("data-dragging", "true");
+        if (handle.setPointerCapture) { try { handle.setPointerCapture(ev.pointerId); } catch {} }
+      });
+      handle.addEventListener("pointermove", (ev) => {
+        if (ev.pointerId !== activePointerId) return;
+        const rawDy = ev.clientY - startY;
+        // Upward boundary damping (friction instead of hard stop); direct transform (zero CSS var recalc storm)
+        lastDy = rawDy < 0 ? rawDy * 0.18 : rawDy;
+        panel.style.transform = "translateY(" + lastDy.toFixed(1) + "px)";
+      });
+      const finishDrag = (ev, cancelled) => {
+        if (ev.pointerId !== activePointerId) return;
+        activePointerId = null;
+        panel.removeAttribute("data-dragging");
+        panel.style.transform = "";
+        if (cancelled) return;
+        const elapsed = Math.max(1, Date.now() - startTime);
+        const velocity = lastDy / elapsed;
+        if (lastDy > 96 || (lastDy > 18 && velocity > 0.11)) {
+          closeSheet(sheetEl);
+        }
+      };
+      handle.addEventListener("pointerup", (ev) => finishDrag(ev, false));
+      handle.addEventListener("pointercancel", (ev) => finishDrag(ev, true));
+    };
+    wireSheetGestures(els.sessionSheet);
+    wireSheetGestures(els.fileSheet);
+    if (document.addEventListener) {
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape") return;
+        if (els.fileSheet.classList.contains("open")) closeSheet(els.fileSheet);
+        else if (els.sessionSheet.classList.contains("open")) closeSheet(els.sessionSheet);
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (!els.toast.classList.contains("show")) return;
+        if (document.hidden) {
+          const elapsed = Date.now() - toastStartedAt;
+          toastRemainingMs = Math.max(400, toastRemainingMs - elapsed);
+          clearToastTimer();
+        } else if (toastRemainingMs > 0) {
+          armToastTimer(toastRemainingMs);
+        }
+      });
+    }
+    els.sessionSheetClose.addEventListener("click", () => closeSheet(els.sessionSheet));
+    els.fileSheetClose.addEventListener("click", () => closeSheet(els.fileSheet));
     els.btnNewChat.addEventListener("click", async () => {
       try {
         const cwd = state.activeSession && state.activeSession.meta ? state.activeSession.meta.cwd : undefined;
