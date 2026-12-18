@@ -11,20 +11,23 @@ function renderProjectsView() {
   const strip = el("div", { className: "proj-strip" });
   for (const proj of state.projects) {
     const active = proj.cwd === activeProj.cwd;
+    const projTitle = cleanTitle(proj.name, basename(proj.cwd));
     const pill = el("button", {
       className: "proj-pill" + (active ? " active" : ""),
-      text: proj.name || basename(proj.cwd),
+      text: projTitle,
     });
+    pill.setAttribute("title", projTitle);
     pill.addEventListener("click", () => void selectProjectWorkspace(proj.cwd, ""));
     strip.append(pill);
   }
   root.append(strip);
 
+  const activeProjTitle = cleanTitle(activeProj.name, basename(activeProj.cwd));
   const summary = el("div", { className: "card" });
   const head = el("div", { className: "card-head" });
   head.append(
-    el("div", { className: "card-title", text: activeProj.name || basename(activeProj.cwd) }),
-    el("span", { className: "pill", text: (activeProj.sessionCount || 0) + " 会话" }),
+    el("div", { className: "card-title", text: activeProjTitle }),
+    el("span", { className: "pill", text: formatCount(activeProj.sessionCount) + " 会话" }),
   );
   const enterBtn = el("button", { className: "btn btn-sm btn-primary", text: "进入项目对话" });
   enterBtn.disabled = state.accessMode !== "collaborate" && !findSessionByCwd(activeProj.cwd);
@@ -72,7 +75,7 @@ function renderKnowledgeView() {
     back.addEventListener("click", () => { state.activeNote = null; renderKnowledgeView(); });
     const card = el("div", { className: "card" });
     card.append(
-      el("div", { className: "card-title", text: state.activeNote.title || basename(state.activeNote.path) }),
+      el("div", { className: "card-title", text: cleanTitle(state.activeNote.title, basename(state.activeNote.path)) }),
       renderSafeMarkdown(state.activeNote.content || ""),
     );
     root.append(back, card);
@@ -88,7 +91,7 @@ function renderKnowledgeView() {
   const pendingHead = el("div", { className: "section-head" });
   pendingHead.append(
     el("span", { className: "section-label", text: "待审批与提案" }),
-    el("span", { className: "pill" + (totalPending ? " accent" : ""), text: String(totalPending) }),
+    el("span", { className: "pill" + (totalPending ? " accent" : ""), text: formatCount(totalPending) }),
   );
   root.append(pendingHead);
 
@@ -99,8 +102,9 @@ function renderKnowledgeView() {
     for (const req of perms) root.append(renderPermissionCard(req, canEdit));
     for (const p of kItems) {
       const card = el("div", { className: "card" });
-      card.append(el("div", { className: "card-title", text: p.title || basename(p.targetPath) }));
-      if (p.summary) card.append(el("div", { className: "card-body clamp-2", text: p.summary }));
+      card.append(el("div", { className: "card-title", text: cleanTitle(p.title, basename(p.targetPath)) }));
+      const kSum = String(p.summary || "").trim();
+      if (kSum) card.append(el("div", { className: "card-body clamp-2", text: kSum }));
       const row = el("div", { className: "btn-row" });
       const acceptProj = el("button", { className: "btn btn-sm btn-primary", text: "采纳到项目" });
       const acceptGlobal = el("button", { className: "btn btn-sm", text: "采纳到全局" });
@@ -117,10 +121,11 @@ function renderKnowledgeView() {
     }
     for (const m of mItems) {
       const card = el("div", { className: "card" });
-      card.append(el("div", { className: "card-title", text: "[记忆] " + (m.title || "待审记忆") }));
+      card.append(el("div", { className: "card-title", text: "[记忆] " + cleanTitle(m.title, "待审记忆") }));
       const projectLabel = resolveMemoryProposalProjectLabel(m);
       if (projectLabel) card.append(el("div", { className: "card-sub", text: "所属项目：" + projectLabel }));
-      if (m.summary) card.append(el("div", { className: "card-body clamp-2", text: m.summary }));
+      const mSum = String(m.summary || "").trim();
+      if (mSum) card.append(el("div", { className: "card-body clamp-2", text: mSum }));
       const row = el("div", { className: "btn-row" });
       const acceptProj = el("button", { className: "btn btn-sm btn-primary", text: "采纳到项目" });
       const acceptGlobal = el("button", { className: "btn btn-sm", text: "采纳到全局" });
@@ -196,8 +201,8 @@ function renderKnowledgeNotes(root) {
     const toggle = el("button", {
       className: "list-toggle-btn",
       text: state.showHiddenKnowledge
-        ? "隐藏内部/隐藏项 (" + hiddenCount + ")"
-        : "显示隐藏/内部项 (" + hiddenCount + ")",
+        ? "隐藏内部/隐藏项 (" + formatCount(hiddenCount) + ")"
+        : "显示隐藏/内部项 (" + formatCount(hiddenCount) + ")",
     });
     toggle.addEventListener("click", () => {
       state.showHiddenKnowledge = !state.showHiddenKnowledge;
@@ -217,12 +222,13 @@ function appendKnowledgeNodes(container, nodes, depth) {
     const main = el("span", { className: "list-row-main" });
     main.append(
       el("span", { className: "list-row-icon" + (isFolder ? " dir" : ""), text: isFolder ? (isExpanded ? "▾" : "▸") : "MD" }),
-      el("span", { className: "list-row-label", text: node.title || basename(node.path) }),
+      el("span", { className: "list-row-label", text: cleanTitle(node.title, basename(node.path)) }),
     );
+    row.setAttribute("title", cleanTitle(node.title, basename(node.path)));
     const meta = el("span", { className: "list-row-meta" });
     if (isFolder) {
       const childCount = Array.isArray(node.children) ? node.children.length : 0;
-      meta.append(el("span", { className: "pill", text: String(childCount) }));
+      meta.append(el("span", { className: "pill", text: formatCount(childCount) }));
       row.addEventListener("click", () => {
         if (state.expandedKnowledgeFolders.has(folderKey)) state.expandedKnowledgeFolders.delete(folderKey);
         else state.expandedKnowledgeFolders.add(folderKey);
@@ -264,7 +270,7 @@ function resolveMemoryProposalProjectLabel(proposal) {
   const cwd = resolveMemoryProposalCwd(proposal);
   if (cwd) {
     const proj = state.projects.find((p) => p.cwd === cwd);
-    return (proj && proj.name) || basename(cwd);
+    return cleanTitle(proj && proj.name, basename(cwd));
   }
   if (proposal && proposal.sourceSessionTitle) return proposal.sourceSessionTitle;
   return "";
@@ -320,18 +326,33 @@ function renderLiteratureView() {
       listWrap.append(el("div", { className: "empty-card", text: q ? "未找到匹配文献" : "暂无文献记录" }));
       return;
     }
-    for (const paper of filtered) {
+    const limit = (state.limits && state.limits.papers) || 80;
+    const shown = filtered.slice(0, limit);
+    for (const paper of shown) {
+      const pTitle = cleanTitle(paper.title, "未命名文献");
+      const metaLine = [String(paper.authors || "").trim(), String(paper.year || "").trim()].filter(Boolean).join(" · ");
       const card = el("button", { className: "card card-btn" });
-      card.append(
-        el("div", { className: "card-title clamp-2", text: paper.title || "未命名文献" }),
-        el("div", { className: "card-sub", text: [paper.authors, paper.year].filter(Boolean).join(" · ") }),
-      );
+      card.setAttribute("title", pTitle);
+      card.append(el("div", { className: "card-title clamp-2", text: pTitle }));
+      if (metaLine) card.append(el("div", { className: "card-sub clamp-2", text: metaLine }));
       card.addEventListener("click", () => void openPaperDetail(paper.id));
       listWrap.append(card);
+    }
+    if (filtered.length > limit) {
+      const more = el("button", {
+        className: "list-toggle-btn",
+        text: "显示更多文献（剩余 " + formatCount(filtered.length - limit) + " 篇）",
+      });
+      more.addEventListener("click", () => {
+        state.limits.papers = limit + 100;
+        renderList();
+      });
+      listWrap.append(more);
     }
   };
   search.addEventListener("input", () => {
     state.literatureQuery = search.value;
+    if (state.limits) state.limits.papers = 80;
     renderList();
   });
   renderList();
@@ -354,10 +375,13 @@ function renderPaperDetail(root, paper) {
   root.append(back);
 
   const info = el("div", { className: "card" });
-  info.append(
-    el("div", { className: "card-title", text: paper.title || "" }),
-    el("div", { className: "card-sub", text: [paper.authors, paper.journal, paper.year].filter(Boolean).join(" · ") }),
-  );
+  info.append(el("div", { className: "card-title", text: cleanTitle(paper.title, "未命名文献") }));
+  const detailMeta = [
+    String(paper.authors || "").trim(),
+    String(paper.journal || "").trim(),
+    String(paper.year || "").trim(),
+  ].filter(Boolean).join(" · ");
+  if (detailMeta) info.append(el("div", { className: "card-sub", text: detailMeta }));
   const summary = paper.abstractZh || paper.abstractEn || "";
   if (summary) {
     info.append(el("div", { className: "section-label", text: "摘要" }), el("div", { className: "card-body", text: summary }));

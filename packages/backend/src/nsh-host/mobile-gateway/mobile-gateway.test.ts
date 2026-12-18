@@ -398,3 +398,49 @@ describe("mobile web cross-project memory proposal ownership", () => {
 		]);
 	});
 });
+
+describe("mobile web break-ui worst-case resilience", () => {
+	it("formats thousands separators, omits empty optional permission subjects, middle-truncates long filenames, and caps 1,000+ rows at 80", async () => {
+		const { getEl, emitSse } = await bootMobileScript((m) => {
+			if (m === "sessions.list") {
+				return Array.from({ length: 120 }, (_, i) => ({
+					id: `s-${i}`,
+					title: i === 0 ? "   " : `Session ${i}`,
+					cwd: "/work/a",
+					messageCount: i === 0 ? 1284 : Number.NaN,
+				}));
+			}
+			if (m === "sessions.get") {
+				return {
+					meta: { id: "s-0", title: "   ", cwd: "/work/a" },
+					messages: [
+						{
+							id: "m1",
+							role: "assistant",
+							content: "生成 /results/Q3_scVI_Atlas_Integration_FINAL_(revised)_v12_[approved_by_PI].tsv",
+						},
+					],
+				};
+			}
+			return [];
+		});
+		emitSse({
+			type: "permission_request",
+			request: { requestId: "p-empty", action: "   ", subject: "   " },
+		});
+		getEl("btn-sessions").click();
+		const drawerNodes = walkEls(getEl("session-sheet-body"));
+		expect(drawerNodes.filter((n) => n.className.startsWith("list-row")).length).toBe(80);
+		expect(drawerNodes.some((n) => n.textContent.includes("1,284 条"))).toBe(true);
+		expect(drawerNodes.some((n) => n.textContent.includes("显示更多会话"))).toBe(true);
+
+		const alertNodes = walkEls(getEl("chat-alerts"));
+		expect(alertNodes.some((n) => n.textContent === "等你定 · 权限审批")).toBe(true);
+		expect(alertNodes.some((n) => n.className === "card-sub mono")).toBe(false);
+
+		const chipNodes = walkEls(getEl("chat-feed"));
+		const chipName = chipNodes.find((n) => n.className === "file-chip-name");
+		expect(chipName?.textContent).toContain("…");
+		expect(chipName?.textContent.endsWith(".tsv")).toBe(true);
+	});
+});

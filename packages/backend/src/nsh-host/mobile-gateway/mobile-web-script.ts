@@ -1,3 +1,4 @@
+import { MOBILE_WEB_BREAK_UI_JS } from "./mobile-web-break-ui";
 import { MOBILE_WEB_CHAT_JS } from "./mobile-web-chat";
 import { MOBILE_WEB_FILES_JS } from "./mobile-web-files";
 import { MOBILE_WEB_PREVIEW_JS } from "./mobile-web-preview";
@@ -14,6 +15,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
     papers: [], activePaper: null, literatureQuery: "",
     sse: null, pendingPermissions: new Map(), pendingAsks: new Map(), askDrafts: new Map(), toolStages: [],
     fileBrowser: { cwd: "", subPath: "", entries: [], showHidden: false, loading: false },
+    limits: { sessions: 80, files: 80, papers: 80 },
+    breakUiMode: null,
   };
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -39,12 +42,35 @@ const MOBILE_WEB_CORE_JS = String.raw`
     return node;
   }
   function clearEl(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
-  function basename(p) { if (!p) return "工作区"; const parts = String(p).replace(/\/+$/, "").split("/"); return parts[parts.length - 1] || p; }
+  const INT_FMT = typeof Intl !== "undefined" && Intl.NumberFormat ? new Intl.NumberFormat("zh-CN") : null;
+  function cleanTitle(v, fallback) {
+    const t = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+    return t || fallback;
+  }
+  function formatCount(n) {
+    const v = typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    return INT_FMT ? INT_FMT.format(v) : String(v);
+  }
+  function middleTruncateFileName(rawName, maxLen) {
+    const name = String(rawName || "").trim();
+    const limit = maxLen || 34;
+    const chars = Array.from(name);
+    if (chars.length <= limit) return name;
+    const dot = name.lastIndexOf(".");
+    const ext = dot > 0 && name.length - dot <= 8 ? name.slice(dot) : "";
+    const stemChars = Array.from(ext ? name.slice(0, dot) : name);
+    const tailBudget = Math.max(8, Math.floor((limit - ext.length - 1) * 0.45));
+    const headBudget = Math.max(8, limit - ext.length - 1 - tailBudget);
+    if (headBudget + tailBudget >= stemChars.length) return name;
+    return stemChars.slice(0, headBudget).join("") + "…" + stemChars.slice(-tailBudget).join("") + ext;
+  }
+  function basename(p) { if (!p) return "工作区"; const parts = String(p).replace(/\/+$/, "").split("/"); return cleanTitle(parts[parts.length - 1], "工作区"); }
   function formatBytes(n) {
-    if (typeof n !== "number" || Number.isNaN(n)) return "";
-    if (n < 1024) return n + " B";
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "";
+    if (n < 1024) return Math.round(n) + " B";
     if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
-    return (n / 1048576).toFixed(1) + " MB";
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+    return (n / 1073741824).toFixed(2) + " GB";
   }
 
   let toastTimer = null;
@@ -55,7 +81,25 @@ const MOBILE_WEB_CORE_JS = String.raw`
     toastTimer = setTimeout(() => els.toast.classList.remove("show"), 2600);
   }
 
+  function mockBreakUiRpc(method, args) {
+    const fx = buildBreakUiFixtures(state.breakUiMode);
+    const a0 = Array.isArray(args) ? args[0] : undefined;
+    if (method === "sessions.list") return fx.sessions;
+    if (method === "sessions.get") return fx.sessionDetails[a0] || (fx.sessions[0] ? { meta: fx.sessions[0], messages: [], pendingPermissions: [], pendingAsks: [] } : null);
+    if (method === "settings.listModels") return fx.models;
+    if (method === "ops.listProjects") return fx.projects;
+    if (method === "workspace.listFiles") return fx.files;
+    if (method === "knowledge.tree") return fx.knowledgeTree;
+    if (method === "knowledge.read") return fx.notes[a0] || { title: basename(a0), path: a0, content: "# 预览\n\n" + String(a0 || "") };
+    if (method === "knowledge.listProposals") return fx.proposals;
+    if (method === "memory.listProposals") return fx.memoryProposals;
+    if (method === "literature.list") return fx.papers;
+    if (method === "literature.inspect") return fx.papers.find((p) => p.id === a0) || fx.papers[0] || null;
+    return [];
+  }
+
   async function rpc(method, args) {
+    if (state.breakUiMode) return mockBreakUiRpc(method, args);
     const res = await fetch("/api/rpc", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -164,7 +208,9 @@ const MOBILE_WEB_CORE_JS = String.raw`
       state.pendingPermissions.clear(); state.pendingAsks.clear(); state.askDrafts.clear();
       for (const p of detail.pendingPermissions || (detail.pendingPermission ? [detail.pendingPermission] : [])) state.pendingPermissions.set(p.requestId, p);
       for (const a of detail.pendingAsks || (detail.pendingAsk ? [detail.pendingAsk] : [])) state.pendingAsks.set(a.requestId, a);
-      els.sessionTitle.textContent = (detail.meta && detail.meta.title) || "对话";
+      const fullTitle = cleanTitle(detail && detail.meta && detail.meta.title, "对话");
+      els.sessionTitle.textContent = fullTitle;
+      els.sessionTitle.setAttribute("title", fullTitle);
       renderChat(); renderChatAlerts(); renderSessionDrawer(); renderKnowledgeView();
     } catch (err) { showToast(err.message || "加载会话失败"); }
   }
@@ -249,8 +295,43 @@ const MOBILE_WEB_CORE_JS = String.raw`
     for (const btn of document.querySelectorAll(".tab-btn")) btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab") || "chat"));
   }
 
+  async function applyBreakUiMode(nextMode) {
+    state.breakUiMode = nextMode;
+    state.accessMode = "collaborate";
+    state.activeSessionId = "";
+    state.activeSession = null;
+    state.activeProjectCwd = "";
+    state.activeNote = null;
+    state.activePaper = null;
+    state.limits = { sessions: 80, files: 80, papers: 80 };
+    try {
+      if (window.history && window.history.replaceState) {
+        const u = new URL(window.location.href);
+        u.searchParams.set("data", nextMode);
+        window.history.replaceState({}, "", u.pathname + u.search);
+      }
+    } catch {}
+    mountBreakUiToggle(nextMode, (m) => { void applyBreakUiMode(m); });
+    state.paired = true;
+    els.pairScreen.hidden = true;
+    els.appScreen.hidden = false;
+    updateModeUI();
+    await Promise.all([refreshSessions(), loadModels(), loadProjects(), loadKnowledgeData(), loadPapers()]);
+    if (!state.sessions.length) {
+      els.sessionTitle.textContent = "对话";
+      renderChat();
+      renderChatAlerts();
+      renderSessionDrawer();
+    }
+  }
+
   async function bootstrap() {
     bindEvents();
+    const breakMode = resolveBreakUiMode();
+    if (breakMode) {
+      await applyBreakUiMode(breakMode);
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const codeParam = (params.get("code") || "").replace(/\D/g, "").slice(0, 6);
     if (codeParam) els.pairCode.value = codeParam;
@@ -264,6 +345,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
     if (codeParam.length === 6) void submitPair(codeParam, els.pairDevice.value || "iPhone 16 Pro");
   }
 
+  __BREAK_UI_PLACEHOLDER__
   __PREVIEW_PLACEHOLDER__
   __CHAT_PLACEHOLDER__
   __VIEWS_PLACEHOLDER__
@@ -273,7 +355,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
 `;
 
 export function buildMobileWebScript(): string {
-	return MOBILE_WEB_CORE_JS.replace("__PREVIEW_PLACEHOLDER__", () => MOBILE_WEB_PREVIEW_JS)
+	return MOBILE_WEB_CORE_JS.replace("__BREAK_UI_PLACEHOLDER__", () => MOBILE_WEB_BREAK_UI_JS)
+		.replace("__PREVIEW_PLACEHOLDER__", () => MOBILE_WEB_PREVIEW_JS)
 		.replace("__CHAT_PLACEHOLDER__", () => MOBILE_WEB_CHAT_JS)
 		.replace("__VIEWS_PLACEHOLDER__", () => MOBILE_WEB_VIEWS_JS)
 		.replace("__FILES_PLACEHOLDER__", () => MOBILE_WEB_FILES_JS);
