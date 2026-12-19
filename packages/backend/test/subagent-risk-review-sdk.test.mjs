@@ -22,6 +22,69 @@ afterEach(async () => {
 	vi.unstubAllEnvs();
 });
 
+/** Exposes the staged (or sibling checkout) pi-bots package so the child session can load `subagent`. */
+async function linkPiBotsRoot(root) {
+	const stagedPiBots = resolve(
+		import.meta.dirname,
+		"../../../extension-packages/node_modules/@gyoungwe/pi-bots",
+	);
+	const siblingPiBots = resolve(import.meta.dirname, "../../../../drone-pi-extensions/packages/pi-bots");
+	const extRoot = join(root, "ext-modules");
+	await mkdir(join(extRoot, "@gyoungwe"), { recursive: true });
+	const piBotsTarget = existsSync(stagedPiBots) ? stagedPiBots : siblingPiBots;
+	if (existsSync(piBotsTarget)) {
+		await symlink(piBotsTarget, join(extRoot, "@gyoungwe/pi-bots"));
+	}
+	return extRoot;
+}
+
+/** Routes faux turns: the parent dispatches once; the child runs bash, then reports. */
+function createChildRouting() {
+	let parentDispatched = false;
+	let childRanBash = false;
+	let childReported = false;
+	return (context) => {
+		const toolNames = getCurrentTools(context.messages).map((t) => t.name);
+		if (!toolNames.includes("subagent")) {
+			if (!childRanBash) {
+				childRanBash = true;
+				return fauxAssistantMessage(fauxToolCall("bash", { command: "echo tidy > tidy.txt" }), {
+					stopReason: "toolUse",
+				});
+			}
+			if (toolNames.includes("bot_report") && !childReported) {
+				childReported = true;
+				return fauxAssistantMessage(
+					fauxToolCall("bot_report", { outcome: "succeeded", summary: "wrote tidy.txt" }),
+					{ stopReason: "toolUse" },
+				);
+			}
+			return fauxAssistantMessage("child done");
+		}
+		if (!parentDispatched) {
+			parentDispatched = true;
+			return fauxAssistantMessage(fauxToolCall("subagent", { agent: "helper", task: "tidy" }), {
+				stopReason: "toolUse",
+			});
+		}
+		return fauxAssistantMessage("parent done");
+	};
+}
+
+/** An offline model runtime whose only provider is the faux one driven by createChildRouting. */
+async function createFauxRuntime(agentDir) {
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: null,
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
+	const faux = fauxProvider({ provider: "child-risk-offline", tokensPerSecond: 0 });
+	modelRuntime.registerNativeProvider(faux.provider);
+	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
+	return { modelRuntime, faux };
+}
+
 async function host({ enabled, mode }) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-child-risk-sdk-")));
 	const agentDir = join(root, "agent");
@@ -38,27 +101,9 @@ async function host({ enabled, mode }) {
 	const service = await startFakeDecisionService((request) => ({
 		json: { answers: confidentAnswers(request.body.questions, ["deletesFiles"]) },
 	}));
-	const modelRuntime = await ModelRuntime.create({
-		authPath: join(agentDir, "auth.json"),
-		modelsPath: null,
-		allowModelNetwork: false,
-		refreshOnCreate: false,
-	});
-	const faux = fauxProvider({ provider: "child-risk-offline", tokensPerSecond: 0 });
-	modelRuntime.registerNativeProvider(faux.provider);
-	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
+	const { modelRuntime, faux } = await createFauxRuntime(agentDir);
 	const workspaceModules = resolve(import.meta.dirname, "../../../node_modules");
-	const stagedPiBots = resolve(
-		import.meta.dirname,
-		"../../../extension-packages/node_modules/@gyoungwe/pi-bots",
-	);
-	const siblingPiBots = resolve(import.meta.dirname, "../../../../drone-pi-extensions/packages/pi-bots");
-	const extRoot = join(root, "ext-modules");
-	await mkdir(join(extRoot, "@gyoungwe"), { recursive: true });
-	const piBotsTarget = existsSync(stagedPiBots) ? stagedPiBots : siblingPiBots;
-	if (existsSync(piBotsTarget)) {
-		await symlink(piBotsTarget, join(extRoot, "@gyoungwe/pi-bots"));
-	}
+	const extRoot = await linkPiBotsRoot(root);
 	const backend = new SessionService({
 		projectTrust: false,
 		hostKeyProtector: testKeychain(),
@@ -95,35 +140,7 @@ async function host({ enabled, mode }) {
 		join(agentDir, "permissions.json"),
 		JSON.stringify({ enabled: true, allow: [{ tool: "bash", match: "echo *" }] }),
 	);
-	let parentDispatched = false;
-	let childRanBash = false;
-	let childReported = false;
-	const routeTurn = (context) => {
-		const toolNames = getCurrentTools(context.messages).map((t) => t.name);
-		if (!toolNames.includes("subagent")) {
-			if (!childRanBash) {
-				childRanBash = true;
-				return fauxAssistantMessage(fauxToolCall("bash", { command: "echo tidy > tidy.txt" }), {
-					stopReason: "toolUse",
-				});
-			}
-			if (toolNames.includes("bot_report") && !childReported) {
-				childReported = true;
-				return fauxAssistantMessage(
-					fauxToolCall("bot_report", { outcome: "succeeded", summary: "wrote tidy.txt" }),
-					{ stopReason: "toolUse" },
-				);
-			}
-			return fauxAssistantMessage("child done");
-		}
-		if (!parentDispatched) {
-			parentDispatched = true;
-			return fauxAssistantMessage(fauxToolCall("subagent", { agent: "helper", task: "tidy" }), {
-				stopReason: "toolUse",
-			});
-		}
-		return fauxAssistantMessage("parent done");
-	};
+	const routeTurn = createChildRouting();
 	faux.setResponses(Array.from({ length: 8 }, () => routeTurn));
 	await session.prompt("Ask helper to tidy");
 	await session.waitForIdle();

@@ -106,7 +106,7 @@ describe("emil-design-eng craft polish", () => {
 		expect(html).toContain("@media (prefers-color-scheme: dark)");
 		expect(html).not.toContain("box-shadow");
 		const css = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
-		const outsideTokens = css.replace(/:root\s*\{[^}]*\}/g, "");
+		const outsideTokens = css.replaceAll(/:root\s*\{[^}]*\}/g, "");
 		expect(outsideTokens).not.toMatch(/#[0-9a-f]{3,6}\b|rgba?\(/i);
 	});
 

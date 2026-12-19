@@ -6,8 +6,9 @@ import { PassThrough } from "node:stream";
 import { afterEach, expect, it } from "vitest";
 import { startNshHostDaemon } from "../daemon";
 import { PROTOCOL_VERSION } from "../protocol";
-import type { DroneEvent, NshHostContext, ResearchPlanUpdatedEvent } from "../types";
-import { createResearchPlanHandlers, isInsideDir, loadAllPlans, resolveSafeDir } from "./research-plans";
+import { createNshRouter } from "../router";
+import type { DroneEvent, NshHostContext, ResearchPlanSnapshot, ResearchPlanUpdatedEvent } from "../types";
+import { isInsideDir, loadAllPlans, resolveSafeDir } from "./research-plans";
 import { createResearchPlansWatcher } from "./research-plans-watcher";
 
 const cleanupDirs: string[] = [];
@@ -47,9 +48,9 @@ it("associates legacy plans only with a direct .drone-runs/<planId> child", asyn
 		workspaceRoots: new Set([project]),
 		emitEvent: () => undefined,
 	};
-	const { plans: listed } = await createResearchPlanHandlers(ctx)["researchPlans.list"]({
-		projectDir: project,
-	});
+	const { plans: listed } = (await createNshRouter(ctx).invoke("researchPlans.list", [
+		{ projectDir: project },
+	])) as { plans: ResearchPlanSnapshot[] };
 	expect(listed.map((plan) => plan.planId)).toEqual(["legit"]);
 });
 
