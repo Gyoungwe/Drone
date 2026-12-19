@@ -33,8 +33,9 @@ async function canonical(path: string): Promise<string> {
  * `<agentDir>/memory`（观察库）与 `<agentDir>/pi-core/memory`（pi-core 全局记忆）。
  * write / edit 落在这里一律拦下（记忆工具会记作者、能撤销）。
  */
-const folded = process.platform === "darwin" || process.platform === "win32";
-const fold = (path: string) => (folded ? path.toLowerCase() : path);
+// Always case-fold memory root checks across platforms (matches isProjectMemoryPath and prevents
+// mixed-case bypasses on Linux containers mounted over APFS/NTFS/CIFS or ext4 casefold directories).
+const fold = (path: string) => path.normalize("NFC").toLowerCase();
 
 function isProjectMemoryPath(path: string): boolean {
 	const parts = path.replaceAll("\\", "/").toLowerCase().split("/");

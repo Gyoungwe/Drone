@@ -12,7 +12,7 @@ import { clampUtf16, stripBoardControlChars } from "./research-plans-board-proje
 import { finishLocalSlashCommand } from "./slash-commands";
 
 const SWARM_CMD_RE = /^\/swarm(?:\s+([\s\S]*))?$/iu;
-const PLAN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/u;
+const PLAN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const MAX_GOAL_CHARS = 4000;
 const MAX_STATUS_POSTS = 3;
 const MAX_STATUS_POST_PREVIEW_CHARS = 120;
@@ -40,7 +40,7 @@ export function validateSwarmPlanId(raw: string): string {
 	if (!PLAN_ID_RE.test(planId) || planId.includes("..")) {
 		throw new NshHostError(
 			"INVALID_ARGS",
-			"Invalid planId: expected 1-80 characters starting with [a-zA-Z0-9], matching [a-zA-Z0-9._-], without '..'",
+			"Invalid planId: expected 1-128 characters starting with [A-Za-z0-9], matching [A-Za-z0-9._:-], without '..'",
 		);
 	}
 	return planId;
