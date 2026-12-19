@@ -188,15 +188,26 @@ function buildTableElement(rows, showLimitNotice) {
   return wrap;
 }
 
-async function copyPreviewText(text) {
+const copyResetTimers = new WeakMap();
+function makeCopyButton(text, idleLabel) {
+  const btn = el("button", { className: "btn btn-sm copy-btn", text: idleLabel, type: "button" });
+  btn.addEventListener("click", () => void copyPreviewText(text, btn, idleLabel));
+  return btn;
+}
+async function copyPreviewText(text, btnEl, idleLabel) {
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      showToast("已复制到剪贴板");
-      return;
-    }
-  } catch {}
-  showToast("当前浏览器不支持自动复制");
+    await navigator.clipboard.writeText(text);
+  } catch {
+    showToast("当前浏览器不支持自动复制");
+    return;
+  }
+  clearTimeout(copyResetTimers.get(btnEl));
+  btnEl.textContent = "已复制 ✓";
+  btnEl.setAttribute("data-copied", "true");
+  copyResetTimers.set(btnEl, setTimeout(() => {
+    btnEl.textContent = idleLabel;
+    btnEl.removeAttribute("data-copied");
+  }, 1600));
 }
 
 function buildCodePreview(text) {
@@ -205,10 +216,8 @@ function buildCodePreview(text) {
   const allLines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const maxLines = 1500;
   const shown = allLines.slice(0, maxLines);
-  bar.append(el("span", { className: "card-sub mono", text: allLines.length + " 行" + (allLines.length > maxLines ? "（仅展示前 " + maxLines + " 行）" : "") }));
-  const copyBtn = el("button", { className: "btn btn-sm", text: "复制内容" });
-  copyBtn.addEventListener("click", () => void copyPreviewText(text));
-  bar.append(copyBtn);
+  bar.append(el("span", { className: "card-sub mono", text: formatCount(allLines.length) + " 行" + (allLines.length > maxLines ? "（仅展示前 " + formatCount(maxLines) + " 行）" : "") }));
+  bar.append(makeCopyButton(text, "复制内容"));
   const codeWrap = el("div", { className: "code-wrap" });
   shown.forEach((line, idx) => {
     const row = el("div", { className: "code-line" });
@@ -222,7 +231,9 @@ function buildCodePreview(text) {
 async function openFilePreview(filePath, projectCwd) {
   const reqId = (previewSeq += 1);
   const cwd = projectCwd || state.activeProjectCwd || (state.activeSession && state.activeSession.meta && state.activeSession.meta.cwd) || (state.projects[0] && state.projects[0].cwd);
-  els.fileSheetTitle.textContent = basename(filePath);
+  const initialName = basename(filePath);
+  els.fileSheetTitle.textContent = middleTruncateFileName(initialName, 36);
+  els.fileSheetTitle.setAttribute("title", initialName);
   els.fileSheetMeta.textContent = "加载中…";
   els.fileSheetDownload.hidden = true;
   const body = clearEl(els.fileSheetBody);
@@ -234,7 +245,9 @@ async function openFilePreview(filePath, projectCwd) {
     if (!asset || !isSafeAssetUrl(asset.url) || !isSafeAssetUrl(asset.downloadUrl)) {
       throw new Error("无效的签名资源地址");
     }
-    els.fileSheetTitle.textContent = asset.fileName || basename(filePath);
+    const resolvedName = cleanTitle(asset.fileName, basename(filePath));
+    els.fileSheetTitle.textContent = middleTruncateFileName(resolvedName, 36);
+    els.fileSheetTitle.setAttribute("title", resolvedName);
     els.fileSheetMeta.textContent = formatBytes(asset.sizeBytes) + " · " + (PREVIEW_KIND_LABELS[asset.previewKind] || "文件");
     els.fileSheetDownload.setAttribute("href", asset.downloadUrl);
     els.fileSheetDownload.setAttribute("download", asset.fileName || basename(filePath));
@@ -248,6 +261,7 @@ async function openFilePreview(filePath, projectCwd) {
       const img = el("img");
       img.setAttribute("src", asset.url);
       img.setAttribute("alt", asset.fileName || "图片预览");
+      img.setAttribute("decoding", "async");
       const toggleZoom = () => {
         const zoomed = stage.classList.toggle("zoomed");
         zoomBtn.textContent = zoomed ? "适应屏幕" : "放大查看";
@@ -280,9 +294,7 @@ async function openFilePreview(filePath, projectCwd) {
       if (asset.previewKind === "markdown") {
         const bar = el("div", { className: "preview-toolbar" });
         bar.append(el("span", { className: "card-sub", text: "Markdown 只读预览" }));
-        const copyBtn = el("button", { className: "btn btn-sm", text: "复制原文" });
-        copyBtn.addEventListener("click", () => void copyPreviewText(text));
-        bar.append(copyBtn);
+        bar.append(makeCopyButton(text, "复制原文"));
         body.append(bar, renderSafeMarkdown(text));
       } else if (asset.previewKind === "table") {
         const delim = /\.tsv$/i.test(asset.fileName || "") ? "\t" : ",";

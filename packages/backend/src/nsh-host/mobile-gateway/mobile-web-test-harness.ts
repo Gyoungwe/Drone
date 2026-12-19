@@ -1,4 +1,4 @@
-import { buildMobileWebScript } from "./mobile-web-script";
+import { buildMobileWebScript, type MobileWebBuildOptions } from "./mobile-web-script";
 
 export interface MockEl {
 	tag: string;
@@ -83,6 +83,7 @@ export const walkEls = (root: MockEl): MockEl[] => [root, ...root.children.flatM
 export async function bootMobileScript(
 	rpcHandler: (method: string, args: unknown[]) => unknown,
 	assetTextMap?: Record<string, string>,
+	options: MobileWebBuildOptions & { search?: string } = {},
 ) {
 	const byId = new Map<string, MockEl>();
 	const getEl = (id: string) => {
@@ -94,7 +95,9 @@ export async function bootMobileScript(
 		return node;
 	};
 	const rpcCalls: Array<{ method: string; args: unknown[] }> = [];
+	const fetchedUrls: string[] = [];
 	const fetchMock = async (url: string, init?: { body?: string }) => {
+		fetchedUrls.push(url);
 		if (url === "/api/health") {
 			return { ok: true, status: 200, json: async () => ({ paired: true, accessMode: "collaborate" }) };
 		}
@@ -127,14 +130,27 @@ export async function bootMobileScript(
 			return t;
 		},
 		querySelectorAll: () => [],
+		addEventListener: () => undefined,
+		hidden: false,
+		head: makeMockEl("head"),
+		body: makeMockEl("body"),
 	};
-	const win = { location: { search: "" }, history: { replaceState: () => undefined } };
-	new Function("window", "document", "fetch", "EventSource", buildMobileWebScript())(
+	const search = options.search ?? "";
+	const win = {
+		location: { search, href: `http://127.0.0.1/${search}` },
+		history: { replaceState: () => undefined },
+	};
+	new Function("window", "document", "fetch", "EventSource", buildMobileWebScript(options))(
 		win,
 		doc,
 		fetchMock,
 		MockEventSource,
 	);
 	await new Promise((r) => setTimeout(r, 15));
-	return { getEl, rpcCalls, emitSse: (payload: unknown) => onSse?.({ data: JSON.stringify(payload) }) };
+	return {
+		getEl,
+		rpcCalls,
+		fetchedUrls,
+		emitSse: (payload: unknown) => onSse?.({ data: JSON.stringify(payload) }),
+	};
 }
