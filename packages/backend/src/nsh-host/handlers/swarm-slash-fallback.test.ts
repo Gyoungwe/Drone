@@ -373,6 +373,7 @@ it("sanitizes delimiters/control/bidi/fullwidth/surrogates and rejects invalid/t
 		".",
 		"..",
 		"plan..alpha",
+		"plan.",
 		"-flag",
 		"../etc/passwd",
 		"plan id",

@@ -35,12 +35,17 @@ type RuntimeTaintSessionMeta = SessionMeta & {
 	readonly taintSources?: readonly unknown[];
 };
 
+// Mirrors pi-bots isValidSwarmPlanId (commands/swarm-prompt.ts).
+function isValidPlanId(planId: string): boolean {
+	return PLAN_ID_RE.test(planId) && !planId.includes("..") && !planId.endsWith(".");
+}
+
 export function validateSwarmPlanId(raw: string): string {
 	const planId = raw.trim();
-	if (!PLAN_ID_RE.test(planId) || planId.includes("..")) {
+	if (!isValidPlanId(planId)) {
 		throw new NshHostError(
 			"INVALID_ARGS",
-			"Invalid planId: expected 1-128 characters starting with [A-Za-z0-9], matching [A-Za-z0-9._:-], without '..'",
+			"Invalid planId: expected 1-128 characters starting with [A-Za-z0-9], matching [A-Za-z0-9._:-], without '..' or a trailing '.'",
 		);
 	}
 	return planId;
@@ -75,7 +80,7 @@ function buildCoordinatorPrompt(goal: string): string {
 
 function formatCandidatePlansHint(candidatePlanIds: readonly string[]): string {
 	const safeIds = candidatePlanIds
-		.filter((id) => PLAN_ID_RE.test(id) && !id.includes(".."))
+		.filter(isValidPlanId)
 		.slice(0, 5)
 		.map((id) => `\`${id}\``);
 	return safeIds.length > 0 ? `当前项目候选研究计划：${safeIds.join("、")}。` : "";
