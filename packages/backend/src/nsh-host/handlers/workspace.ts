@@ -16,16 +16,33 @@ import {
 } from "../types";
 import { searchWorkspaceFiles } from "./workspace-search";
 
+const writeQueues = new Map<string, Promise<void>>();
+
 export async function writeChecked(path: string, content: string, roots: Iterable<string>) {
-	if ((await assertPathWithinRoots(path, roots)) !== path)
-		throw new NshHostError("INVALID_PATH", "Path changed");
-	await atomicWriteFile(path, content, {
-		mode: 0o600,
-		beforeCommit: async () => {
-			if ((await assertPathWithinRoots(path, roots)) !== path) throw new Error("Path changed before write");
-		},
+	const verified = await assertPathWithinRoots(path, roots);
+	if (verified !== path) throw new NshHostError("INVALID_PATH", "Path changed");
+	const prev = writeQueues.get(verified) ?? Promise.resolve();
+	let release!: () => void;
+	const gate = new Promise<void>((r) => {
+		release = r;
 	});
-	if ((await readFile(path, "utf8")) !== content) throw new Error("Write verification failed");
+	const tail = prev.then(() => gate);
+	writeQueues.set(verified, tail);
+	await prev;
+	try {
+		if ((await assertPathWithinRoots(path, roots)) !== path)
+			throw new NshHostError("INVALID_PATH", "Path changed");
+		await atomicWriteFile(path, content, {
+			mode: 0o600,
+			beforeCommit: async () => {
+				if ((await assertPathWithinRoots(path, roots)) !== path) throw new Error("Path changed before write");
+			},
+		});
+		if ((await readFile(path, "utf8")) !== content) throw new Error("Write verification failed");
+	} finally {
+		release();
+		if (writeQueues.get(verified) === tail) writeQueues.delete(verified);
+	}
 }
 
 const MAX_READ_BYTES = 8 * 1024 * 1024;

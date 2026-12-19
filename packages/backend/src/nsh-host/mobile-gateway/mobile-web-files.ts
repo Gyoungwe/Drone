@@ -4,6 +4,7 @@ async function selectProjectWorkspace(cwd, subPath) {
   state.activeProjectCwd = cwd;
   state.fileBrowser.cwd = cwd;
   state.fileBrowser.subPath = subPath || "";
+  if (state.limits) state.limits.files = 80;
   state.fileBrowser.loading = true;
   renderProjectsView();
   try {
@@ -41,7 +42,7 @@ function renderProjectFileTree(root) {
   });
   root.append(crumb);
 
-  if (state.fileBrowser.loading) {
+  if (state.fileBrowser.loading && !(state.fileBrowser.entries && state.fileBrowser.entries.length)) {
     root.append(el("div", { className: "empty-card", text: "正在读取目录…" }));
     return;
   }
@@ -55,20 +56,27 @@ function renderProjectFileTree(root) {
   if (!visibleEntries.length) {
     root.append(el("div", { className: "empty-card", text: hiddenCount > 0 ? "当前目录仅含隐藏文件" : "目录为空" }));
   } else {
+    const limit = (state.limits && state.limits.files) || 80;
+    const shownEntries = visibleEntries.slice(0, limit);
     const list = el("div", { className: "list" });
-    for (const entry of visibleEntries) {
+    if (state.fileBrowser.loading) {
+      list.setAttribute("data-loading", "true");
+      list.setAttribute("aria-busy", "true");
+    }
+    for (const entry of shownEntries) {
       const isDir = entry.kind === "dir";
+      const rawName = cleanTitle(entry.name, "未命名文件");
       const row = el("button", { className: "list-row" });
+      row.setAttribute("title", rawName);
       const main = el("span", { className: "list-row-main" });
       main.append(
-        el("span", { className: "list-row-icon" + (isDir ? " dir" : ""), text: fileTypeBadge(entry.name, isDir) }),
-        el("span", { className: "list-row-label", text: entry.name }),
+        el("span", { className: "list-row-icon" + (isDir ? " dir" : ""), text: fileTypeBadge(rawName, isDir) }),
+        el("span", { className: "list-row-label", text: isDir ? rawName : middleTruncateFileName(rawName, 34) }),
       );
       const meta = el("span", { className: "list-row-meta" });
-      meta.append(
-        el("span", { className: "mono", text: isDir ? "目录" : formatBytes(entry.size) }),
-        el("span", { className: "list-row-chevron", text: "›" }),
-      );
+      const sizeLabel = isDir ? "目录" : formatBytes(entry.size);
+      if (sizeLabel) meta.append(el("span", { className: "mono", text: sizeLabel }));
+      meta.append(el("span", { className: "list-row-chevron", text: "›" }));
       row.append(main, meta);
       row.addEventListener("click", () => {
         const nextPath = state.fileBrowser.subPath ? state.fileBrowser.subPath + "/" + entry.name : entry.name;
@@ -81,6 +89,17 @@ function renderProjectFileTree(root) {
       list.append(row);
     }
     root.append(list);
+    if (visibleEntries.length > limit) {
+      const moreBtn = el("button", {
+        className: "list-toggle-btn",
+        text: "显示更多文件（剩余 " + formatCount(visibleEntries.length - limit) + " 项）",
+      });
+      moreBtn.addEventListener("click", () => {
+        state.limits.files = limit + 100;
+        renderProjectsView();
+      });
+      root.append(moreBtn);
+    }
   }
 
   if (hiddenCount > 0) {
@@ -88,7 +107,7 @@ function renderProjectFileTree(root) {
       className: "list-toggle-btn",
       text: state.fileBrowser.showHidden
         ? "隐藏 . 开头文件"
-        : "显示隐藏文件 (" + hiddenCount + ")",
+        : "显示隐藏文件 (" + formatCount(hiddenCount) + ")",
     });
     toggle.addEventListener("click", () => {
       state.fileBrowser.showHidden = !state.fileBrowser.showHidden;

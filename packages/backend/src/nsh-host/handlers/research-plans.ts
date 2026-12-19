@@ -19,6 +19,7 @@ import {
 	type Rec,
 } from "./research-plans-board-project";
 import {
+	mapPlanStatus,
 	mergeSqliteBoardPostRow,
 	mergeSqliteMemberRow,
 	mergeSqliteTicketRow,
@@ -30,7 +31,6 @@ import { safeJsonParse } from "./skills-fetch";
 const MAX_LEDGER_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_SQLITE_BYTES = 64 * 1024 * 1024;
 const OPEN_NOFOLLOW = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-
 export interface ResearchPlansReadStore {
 	listPlans(input?: ResearchPlansListInput): Promise<ResearchPlanSnapshot[]> | ResearchPlanSnapshot[];
 	getPlan(planId: string): Promise<ResearchPlanSnapshot | null> | ResearchPlanSnapshot | null;
@@ -38,10 +38,8 @@ export interface ResearchPlansReadStore {
 export interface ResearchPlanHandlerOptions {
 	readonly store?: ResearchPlansReadStore;
 }
-
 const foldPath = (p: string): string =>
 	process.platform === "win32" || process.platform === "darwin" ? p.normalize("NFC").toLowerCase() : p;
-
 function extractRecordList(raw: unknown): Rec[] {
 	const items = Array.isArray(raw) ? raw : Object.values(asRec(raw) ?? {});
 	return items.flatMap((entry) => {
@@ -130,14 +128,110 @@ function canonicalizeProjectDir(raw: unknown): string | null {
 	}
 }
 
-async function readPlansFromSqlite(filePath: string, dir: string): Promise<ResearchPlanSnapshot[]> {
+interface NormalizedPlanFilter {
+	readonly planId?: string;
+	readonly status?: string;
+	readonly hasProjectFilter: boolean;
+	readonly targetProject: string | null;
+	readonly runsRoot: string | null;
+	readonly canonicalCache: Map<string, string | null>;
+}
+
+function buildPlanFilter(input?: ResearchPlansListInput, planId?: string): NormalizedPlanFilter {
+	const hasProjectFilter =
+		input !== undefined && Object.hasOwn(input, "projectDir") && input.projectDir !== undefined;
+	const rawProjectDir = typeof input?.projectDir === "string" ? input.projectDir : "";
+	const targetProject = hasProjectFilter ? canonicalizeProjectDir(input?.projectDir) : null;
+	const runsRoot =
+		hasProjectFilter && targetProject ? resolveSafeDir(join(rawProjectDir, ".drone-runs")) : null;
+	const status = asStr(input?.status);
+	return {
+		...(planId ? { planId } : {}),
+		...(status ? { status } : {}),
+		hasProjectFilter,
+		targetProject,
+		runsRoot,
+		canonicalCache: new Map<string, string | null>(),
+	};
+}
+
+function canonicalizeCached(raw: unknown, cache: Map<string, string | null>): string | null {
+	if (typeof raw !== "string") return null;
+	const hit = cache.get(raw);
+	if (hit !== undefined) return hit;
+	const resolved = canonicalizeProjectDir(raw);
+	cache.set(raw, resolved);
+	return resolved;
+}
+
+function matchesRawPlanRow(row: Rec, filter?: NormalizedPlanFilter): boolean {
+	const planId = asStr(row.planId ?? row.plan_id);
+	if (!planId) return false;
+	if (!filter) return true;
+	if (filter.hasProjectFilter && !filter.targetProject) return false;
+	if (filter.planId && planId !== filter.planId) return false;
+	if (filter.status && mapPlanStatus(row.status) !== filter.status) return false;
+	if (filter.targetProject) {
+		const rawProj = asStr(row.projectDir ?? row.project_dir);
+		const planProject = rawProj ? canonicalizeCached(rawProj, filter.canonicalCache) : null;
+		if (planProject) {
+			if (planProject !== filter.targetProject) return false;
+		} else {
+			// Legacy pre-migration rows without project_dir: match only if <projectDir>/.drone-runs/<planId> exists safely.
+			const runDir = filter.runsRoot ? resolveSafeDir(join(filter.runsRoot, planId)) : null;
+			if (!filter.runsRoot || !runDir || dirname(runDir) !== filter.runsRoot) return false;
+		}
+	}
+	return true;
+}
+
+function buildPlansSelectQuery(filter: NormalizedPlanFilter | undefined): { sql: string; params: string[] } {
+	const clauses: string[] = [];
+	const params: string[] = [];
+	if (filter?.planId) {
+		clauses.push("plan_id = ?");
+		params.push(filter.planId);
+	}
+	if (filter?.status === "active") {
+		clauses.push("status NOT IN ('completed', 'blocked', 'paused', 'failed', 'cancelled')");
+	} else if (filter?.status === "completed") {
+		clauses.push("status = 'completed'");
+	} else if (filter?.status === "blocked") {
+		clauses.push("status IN ('blocked', 'paused')");
+	} else if (filter?.status === "failed") {
+		clauses.push("status IN ('failed', 'cancelled')");
+	}
+	const whereSql = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+	return {
+		sql: `SELECT * FROM plans${whereSql} ORDER BY created_at ASC, plan_id ASC`,
+		params,
+	};
+}
+
+async function readPlansFromSqlite(
+	filePath: string,
+	dir: string,
+	filter?: NormalizedPlanFilter,
+): Promise<ResearchPlanSnapshot[]> {
+	if (filter?.hasProjectFilter && !filter.targetProject) return [];
 	if (lstatSync(filePath).size > MAX_SQLITE_BYTES) return [];
 	const sidecars = inspectSqliteSidecars(dir, filePath);
 	if (!sidecars.ok) return [];
 	const { DatabaseSync } = await import("node:sqlite");
-	const target = sidecars.hasWal ? filePath : `${pathToFileURL(filePath).href}?mode=ro&immutable=1`;
-	const db = new DatabaseSync(target, { readOnly: true });
+	const target = sidecars.hasWal
+		? filePath
+		: (() => {
+				const uri = pathToFileURL(filePath);
+				uri.search = "?mode=ro&immutable=1";
+				return uri;
+			})();
+	const db = new DatabaseSync(target, { readOnly: true, timeout: 1500 });
 	try {
+		const { sql, params } = buildPlansSelectQuery(filter);
+		const matchedRows = (db.prepare(sql).all(...params) as Rec[]).filter((row) =>
+			matchesRawPlanRow(row, filter),
+		);
+		if (matchedRows.length === 0) return [];
 		const optionalTables = new Set(
 			(
 				db
@@ -149,7 +243,6 @@ async function readPlansFromSqlite(filePath: string, dir: string): Promise<Resea
 				.map((r) => asStr(r.name))
 				.filter((n): n is string => Boolean(n)),
 		);
-		const planRows = db.prepare("SELECT * FROM plans ORDER BY created_at ASC, plan_id ASC").all() as Rec[];
 		const ticketStmt = db.prepare(
 			"SELECT * FROM tickets WHERE plan_id = ? ORDER BY created_at ASC, ticket_id ASC",
 		);
@@ -161,7 +254,7 @@ async function readPlansFromSqlite(filePath: string, dir: string): Promise<Resea
 					"SELECT * FROM (SELECT * FROM swarm_board_posts WHERE plan_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq ASC",
 				)
 			: null;
-		return planRows.flatMap((row) => {
+		return matchedRows.flatMap((row) => {
 			const planId = asStr(row.plan_id);
 			if (!planId) return [];
 			const rawTickets = (ticketStmt.all(planId) as Rec[]).map(mergeSqliteTicketRow);
@@ -188,7 +281,8 @@ async function readPlansFromSqlite(filePath: string, dir: string): Promise<Resea
 	}
 }
 
-function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
+function readPlansFromJsonLedger(filePath: string, filter?: NormalizedPlanFilter): ResearchPlanSnapshot[] {
+	if (filter?.hasProjectFilter && !filter.targetProject) return [];
 	const fd = openSync(filePath, constants.O_RDONLY | OPEN_NOFOLLOW);
 	let rawText: string;
 	try {
@@ -201,22 +295,29 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 	const parsed = asRec(safeJsonParse(rawText));
 	const rawPlans = asRec(parsed?.plans);
 	if (!rawPlans) return [];
+	const matchedEntries: { rec: Rec; planId: string }[] = [];
+	const matchedIds = new Set<string>();
+	for (const entry of Object.values(rawPlans)) {
+		const rec = asRec(entry);
+		const planId = asStr(rec?.planId ?? rec?.plan_id);
+		if (!rec || !planId || !matchesRawPlanRow(rec, filter)) continue;
+		matchedEntries.push({ rec, planId });
+		matchedIds.add(planId);
+	}
+	if (matchedEntries.length === 0) return [];
 	const ticketsByPlan = new Map<string, ResearchTicketSnapshot[]>();
 	const rawTicketsByPlan = new Map<string, Rec[]>();
 	for (const rec of extractRecordList(parsed?.tickets)) {
 		const planId = asStr(rec.planId ?? rec.plan_id);
-		if (!planId) continue;
+		if (!planId || !matchedIds.has(planId)) continue;
 		rawTicketsByPlan.set(planId, [...(rawTicketsByPlan.get(planId) ?? []), rec]);
 		const ticket = projectTicket(rec);
 		if (ticket) ticketsByPlan.set(planId, [...(ticketsByPlan.get(planId) ?? []), ticket]);
 	}
 	const membersByPlan = groupByPlanId(parsed?.members);
 	const postsByPlan = groupByPlanId(parsed?.boardPosts);
-	return Object.values(rawPlans)
-		.flatMap((entry) => {
-			const rec = asRec(entry);
-			const planId = asStr(rec?.planId ?? rec?.plan_id);
-			if (!rec || !planId) return [];
+	return matchedEntries
+		.flatMap(({ rec, planId }) => {
 			const tickets = ticketsByPlan.get(planId) ?? [];
 			const isolation = collectIsolationContext(tickets, rawTicketsByPlan.get(planId));
 			const rawMembers = membersByPlan.get(planId) ?? extractRecordList(rec.members);
@@ -236,44 +337,33 @@ function readPlansFromJsonLedger(filePath: string): ResearchPlanSnapshot[] {
 
 export async function loadAllPlansChecked(
 	agentDir: string,
+	filter?: NormalizedPlanFilter,
 ): Promise<{ ok: true; plans: ResearchPlanSnapshot[] } | { ok: false }> {
-	let hadReadError = false;
+	if (filter?.hasProjectFilter && !filter.targetProject) return { ok: true, plans: [] };
 	const sqlite = resolveSafeStoreFile(agentDir, "plans.sqlite");
 	if (sqlite) {
 		try {
-			return { ok: true, plans: await readPlansFromSqlite(sqlite.path, sqlite.dir) };
+			return { ok: true, plans: await readPlansFromSqlite(sqlite.path, sqlite.dir, filter) };
 		} catch {
-			hadReadError = true;
+			// Never fall through to a potentially stale plans-ledger.json when primary SQLite is busy.
+			return { ok: false };
 		}
 	}
 	const json = resolveSafeStoreFile(agentDir, "plans-ledger.json");
-	if (!json) return hadReadError ? { ok: false } : { ok: true, plans: [] };
+	if (!json) return { ok: true, plans: [] };
 	try {
-		return { ok: true, plans: readPlansFromJsonLedger(json.path) };
+		return { ok: true, plans: readPlansFromJsonLedger(json.path, filter) };
 	} catch {
 		return { ok: false };
 	}
 }
 
-export async function loadAllPlans(agentDir: string): Promise<ResearchPlanSnapshot[]> {
-	const result = await loadAllPlansChecked(agentDir);
+export async function loadAllPlans(
+	agentDir: string,
+	filter?: NormalizedPlanFilter,
+): Promise<ResearchPlanSnapshot[]> {
+	const result = await loadAllPlansChecked(agentDir, filter);
 	return result.ok ? result.plans : [];
-}
-
-function filterPlans(plans: ResearchPlanSnapshot[], input?: ResearchPlansListInput): ResearchPlanSnapshot[] {
-	const hasProjectFilter =
-		input !== undefined && Object.hasOwn(input, "projectDir") && input.projectDir !== undefined;
-	const targetProject = hasProjectFilter ? canonicalizeProjectDir(input.projectDir) : undefined;
-	if (hasProjectFilter && !targetProject) return [];
-	const targetStatus = asStr(input?.status);
-	return plans.filter((plan) => {
-		if (targetStatus && plan.status !== targetStatus) return false;
-		if (targetProject) {
-			const planProject = canonicalizeProjectDir(plan.projectDir);
-			if (!planProject || planProject !== targetProject) return false;
-		}
-		return true;
-	});
 }
 
 export function createResearchPlanHandlers(
@@ -285,7 +375,7 @@ export function createResearchPlanHandlers(
 			const input = asRec(rawInput) as ResearchPlansListInput | null;
 			const plans = opts.store
 				? await opts.store.listPlans(input ?? undefined)
-				: filterPlans(await loadAllPlans(ctx.agentDir), input ?? undefined);
+				: await loadAllPlans(ctx.agentDir, buildPlanFilter(input ?? undefined));
 			return { plans };
 		},
 		"researchPlans.get": async (rawInput?: unknown): Promise<ResearchPlansGetResult> => {
@@ -293,8 +383,8 @@ export function createResearchPlanHandlers(
 			const planId = asStr(typeof rawInput === "string" ? rawInput : rec?.planId);
 			if (!planId) throw new NshHostError("INVALID_ARGUMENT", "planId is required");
 			if (opts.store) return { plan: await opts.store.getPlan(planId) };
-			const plans = await loadAllPlans(ctx.agentDir);
-			return { plan: plans.find((p) => p.planId === planId) ?? null };
+			const plans = await loadAllPlans(ctx.agentDir, buildPlanFilter(undefined, planId));
+			return { plan: plans[0] ?? null };
 		},
 	};
 }

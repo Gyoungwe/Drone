@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { createProjectRoster } from "../../project/project-roster";
 import type { NshHostContext, RpcHandler, WorkspaceEntry } from "../types";
-import { createWorkspaceHandlers } from "./workspace";
+import { createWorkspaceHandlers, writeChecked } from "./workspace";
 
 function invoke(handlers: Record<string, RpcHandler>, name: string, ...args: unknown[]) {
 	const fn = handlers[name];
@@ -208,4 +208,32 @@ it("fails closed when drone-projects.json or projects.json is non-array, malform
 	await expect(invoke(handlers, "workspace.listFiles", projDir)).rejects.toMatchObject({
 		code: "PATH_OUTSIDE_WORKSPACE",
 	});
+});
+
+it("serializes concurrent writeChecked calls to the same file without verification errors", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-ws-concurrent-")));
+	try {
+		const target = join(root, "notes.md");
+		const payloads = Array.from({ length: 20 }, (_, i) => `# Revision ${i}\nPayload-${i}\n`);
+		await Promise.all(payloads.map((content) => writeChecked(target, content, [root])));
+		const finalContent = await readFile(target, "utf8");
+		expect(payloads).toContain(finalContent);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it("releases the per-file queue after a failed write", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-ws-queue-")));
+	try {
+		const target = join(root, "notes.md");
+		await expect(writeChecked(join(root, "..", "outside-notes.md"), "bad", [root])).rejects.toThrow();
+		await mkdir(target);
+		await expect(writeChecked(target, "blocked-by-dir", [root])).rejects.toThrow();
+		await rm(target, { recursive: true });
+		await writeChecked(target, "good", [root]);
+		expect(await readFile(target, "utf8")).toBe("good");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

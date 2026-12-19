@@ -6,12 +6,53 @@ import { PassThrough } from "node:stream";
 import { afterEach, expect, it } from "vitest";
 import { startNshHostDaemon } from "../daemon";
 import { PROTOCOL_VERSION } from "../protocol";
-import type { DroneEvent, ResearchPlanUpdatedEvent } from "../types";
-import { loadAllPlans } from "./research-plans";
+import { createNshRouter } from "../router";
+import type { DroneEvent, NshHostContext, ResearchPlanSnapshot, ResearchPlanUpdatedEvent } from "../types";
+import { isInsideDir, loadAllPlans, resolveSafeDir } from "./research-plans";
 import { createResearchPlansWatcher } from "./research-plans-watcher";
 
 const cleanupDirs: string[] = [];
 const LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+
+it("rejects traversal and symlink escapes for legacy run association", () => {
+	const root = makeRoot("drone-runs-");
+	const runs = join(root, ".drone-runs");
+	mkdirSync(runs, { recursive: true });
+	expect(isInsideDir(runs, join(runs, "../outside"))).toBe(false);
+	const outside = makeRoot("drone-outside-");
+	const link = join(runs, "plan-link");
+	try {
+		symlinkSync(outside, link, LINK_TYPE);
+	} catch {
+		return;
+	}
+	expect(resolveSafeDir(link)).toBeNull();
+});
+
+it("associates legacy plans only with a direct .drone-runs/<planId> child", async () => {
+	const root = makeRoot("drone-legacy-");
+	const [agentDir, project] = [join(root, "agent"), join(root, "project")];
+	const runs = join(project, ".drone-runs");
+	mkdirSync(join(agentDir, "pi-bots"), { recursive: true });
+	mkdirSync(join(runs, "legit"), { recursive: true });
+	mkdirSync(join(runs, "nested", "deep"), { recursive: true });
+	const ids = ["legit", ".", "nested/deep", "../project", "missing"];
+	const plans = Object.fromEntries(
+		ids.map((planId) => [planId, { planId, title: planId, status: "active" }]),
+	);
+	writeFileSync(join(agentDir, "pi-bots", "plans-ledger.json"), JSON.stringify({ version: 1, plans }));
+	const ctx: NshHostContext = {
+		backend: {},
+		agentDir,
+		defaultCwd: project,
+		workspaceRoots: new Set([project]),
+		emitEvent: () => undefined,
+	};
+	const { plans: listed } = (await createNshRouter(ctx).invoke("researchPlans.list", [
+		{ projectDir: project },
+	])) as { plans: ResearchPlanSnapshot[] };
+	expect(listed.map((plan) => plan.planId)).toEqual(["legit"]);
+});
 
 afterEach(() => {
 	for (const dir of cleanupDirs.splice(0)) rmSync(dir, { recursive: true, force: true });

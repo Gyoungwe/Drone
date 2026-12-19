@@ -1,13 +1,15 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionService } from "../src/session-service";
 import { confidentAnswers, startFakeDecisionService } from "./decision-fake-server";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
+import { testKeychain } from "./fixtures/test-keychain";
 
 // T727 row 8: the decision-model risk review is retired. Even with the decision model on and answering
 // "deletes files", a subagent child's rule-allowed bash runs without a question and no tool-risk request
@@ -19,6 +21,69 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 });
+
+/** Exposes the staged (or sibling checkout) pi-bots package so the child session can load `subagent`. */
+async function linkPiBotsRoot(root) {
+	const stagedPiBots = resolve(
+		import.meta.dirname,
+		"../../../extension-packages/node_modules/@gyoungwe/pi-bots",
+	);
+	const siblingPiBots = resolve(import.meta.dirname, "../../../../drone-pi-extensions/packages/pi-bots");
+	const extRoot = join(root, "ext-modules");
+	await mkdir(join(extRoot, "@gyoungwe"), { recursive: true });
+	const piBotsTarget = existsSync(stagedPiBots) ? stagedPiBots : siblingPiBots;
+	if (existsSync(piBotsTarget)) {
+		await symlink(piBotsTarget, join(extRoot, "@gyoungwe/pi-bots"));
+	}
+	return extRoot;
+}
+
+/** Routes faux turns: the parent dispatches once; the child runs bash, then reports. */
+function createChildRouting() {
+	let parentDispatched = false;
+	let childRanBash = false;
+	let childReported = false;
+	return (context) => {
+		const toolNames = getCurrentTools(context.messages).map((t) => t.name);
+		if (!toolNames.includes("subagent")) {
+			if (!childRanBash) {
+				childRanBash = true;
+				return fauxAssistantMessage(fauxToolCall("bash", { command: "echo tidy > tidy.txt" }), {
+					stopReason: "toolUse",
+				});
+			}
+			if (toolNames.includes("bot_report") && !childReported) {
+				childReported = true;
+				return fauxAssistantMessage(
+					fauxToolCall("bot_report", { outcome: "succeeded", summary: "wrote tidy.txt" }),
+					{ stopReason: "toolUse" },
+				);
+			}
+			return fauxAssistantMessage("child done");
+		}
+		if (!parentDispatched) {
+			parentDispatched = true;
+			return fauxAssistantMessage(fauxToolCall("subagent", { agent: "helper", task: "tidy" }), {
+				stopReason: "toolUse",
+			});
+		}
+		return fauxAssistantMessage("parent done");
+	};
+}
+
+/** An offline model runtime whose only provider is the faux one driven by createChildRouting. */
+async function createFauxRuntime(agentDir) {
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: null,
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
+	const faux = fauxProvider({ provider: "child-risk-offline", tokensPerSecond: 0 });
+	modelRuntime.registerNativeProvider(faux.provider);
+	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
+	return { modelRuntime, faux };
+}
 
 async function host({ enabled, mode }) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-child-risk-sdk-")));
@@ -32,21 +97,22 @@ async function host({ enabled, mode }) {
 	);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	vi.stubEnv("DRONE_KNOWLEDGE_DIR", undefined);
+	vi.stubEnv("BASH_ENV", "");
 	const service = await startFakeDecisionService((request) => ({
 		json: { answers: confidentAnswers(request.body.questions, ["deletesFiles"]) },
 	}));
-	const modelRuntime = await ModelRuntime.create({
-		authPath: join(agentDir, "auth.json"),
-		modelsPath: null,
-		allowModelNetwork: false,
-		refreshOnCreate: false,
-	});
-	const faux = fauxProvider({ provider: "child-risk-offline", tokensPerSecond: 0 });
-	modelRuntime.registerNativeProvider(faux.provider);
-	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
+	const { modelRuntime, faux } = await createFauxRuntime(agentDir);
+	const workspaceModules = resolve(import.meta.dirname, "../../../node_modules");
+	const extRoot = await linkPiBotsRoot(root);
 	const backend = new SessionService({
 		projectTrust: false,
+		hostKeyProtector: testKeychain(),
 		bundledBots: SHIPPED_BOTS,
+		desktopIntegration: {
+			appendSystemPrompt: [],
+			additionalSkillPaths: [],
+			extensionPackageRoots: [workspaceModules, extRoot],
+		},
 	});
 	backend.modelRuntime = modelRuntime;
 	// Legacy settings and keys cannot activate a classifier without the optional extension.
@@ -70,14 +136,17 @@ async function host({ enabled, mode }) {
 	const meta = await backend.createSession({ cwd, provider: faux.provider.id, modelId: faux.getModel().id });
 	backend.sessionPermissions.setMode(meta.sessionId, mode);
 	const session = backend.registry.get(meta.sessionId).session;
-	faux.setResponses([
-		fauxAssistantMessage(fauxToolCall("subagent", { agent: "helper", task: "tidy" })),
-		fauxAssistantMessage(fauxToolCall("bash", { command: "echo tidy > tidy.txt" })),
-		fauxAssistantMessage("child done"),
-		fauxAssistantMessage("parent done"),
-	]);
+	await writeFile(
+		join(agentDir, "permissions.json"),
+		JSON.stringify({ enabled: true, allow: [{ tool: "bash", match: "echo *" }] }),
+	);
+	const routeTurn = createChildRouting();
+	faux.setResponses(Array.from({ length: 8 }, () => routeTurn));
 	await session.prompt("Ask helper to tidy");
 	await session.waitForIdle();
+	await vi.waitFor(() => {
+		if (!existsSync(join(cwd, "tidy.txt"))) throw new Error("waiting for child bash");
+	});
 	const ran = existsSync(join(cwd, "tidy.txt"));
 	return { service, ran, childAsks: requests.filter((request) => request.title.startsWith("[helper]")) };
 }

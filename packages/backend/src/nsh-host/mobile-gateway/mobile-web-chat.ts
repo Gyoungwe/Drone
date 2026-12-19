@@ -1,6 +1,14 @@
 export const MOBILE_WEB_CHAT_JS = String.raw`
 const CHAT_PATH_EXT_RE = /\.(?:md|markdown|txt|log|csv|tsv|pdf|png|jpe?g|gif|webp|avif|ts|tsx|js|jsx|py|r|json|ya?ml|toml|css|go|rs|java|sh|cpp|c|sql|xml)$/i;
-const CHAT_PATH_TOKEN_RE = /(?:^|[\s([{"'\`（【：:])(\/[A-Za-z0-9._\-\/]+|[A-Za-z0-9_\-]+(?:\/[A-Za-z0-9._\-]+)*\.[A-Za-z0-9]{1,8})(?=$|[\s)\]}"'\`）】。，、,;!?])/g;
+const CHAT_PATH_TOKEN_RE = /(?:^|[\s"'\`（【：:({\[])(\/[A-Za-z0-9._\-\/()\[\]]+|[A-Za-z0-9_\-][A-Za-z0-9_\-()\[\]]*(?:\/[A-Za-z0-9._\-()\[\]]+)*\.[A-Za-z0-9]{1,8}[)\]]*)(?=$|[\s}"'\`（）【】。，、,;!?])/g;
+
+function trimUnbalancedClosers(candidate) {
+  let out = candidate;
+  for (const [open, close] of [["(", ")"], ["[", "]"]]) {
+    while (out.endsWith(close) && out.split(close).length > out.split(open).length) out = out.slice(0, -1);
+  }
+  return out;
+}
 
 function extractHostFilePaths(text) {
   const src = String(text || "");
@@ -10,7 +18,7 @@ function extractHostFilePaths(text) {
   let m;
   CHAT_PATH_TOKEN_RE.lastIndex = 0;
   while ((m = CHAT_PATH_TOKEN_RE.exec(src)) !== null) {
-    const candidate = m[1];
+    const candidate = trimUnbalancedClosers(m[1]);
     if (!candidate || candidate.startsWith("//") || /^https?:/i.test(candidate)) continue;
     if (!CHAT_PATH_EXT_RE.test(candidate)) continue;
     if (seen.has(candidate)) continue;
@@ -48,9 +56,10 @@ function renderChat() {
       const chips = el("div", { className: "file-chips" });
       for (const fp of filePaths) {
         const chip = el("button", { className: "file-chip", type: "button" });
+        chip.setAttribute("title", fp);
         chip.append(
           el("span", { text: fileTypeBadge(fp, false) }),
-          el("span", { className: "file-chip-name", text: basename(fp) }),
+          el("span", { className: "file-chip-name", text: middleTruncateFileName(basename(fp), 26) }),
         );
         chip.addEventListener("click", () => void openFilePreview(fp, sessionCwd));
         chips.append(chip);
@@ -168,10 +177,12 @@ function renderPermissionCard(req, canEdit) {
   const card = el("div", { className: "alert-card" });
   const head = el("div", { className: "card-head" });
   head.append(
-    el("div", { className: "card-title", text: "等你定 · " + (req.action || "权限审批") }),
+    el("div", { className: "card-title", text: "等你定 · " + cleanTitle(req.action, "权限审批") }),
     el("span", { className: "pill accent", text: "待审批" }),
   );
-  card.append(head, el("div", { className: "card-sub mono", text: req.subject || "" }));
+  card.append(head);
+  const subject = String((req && req.subject) || "").trim();
+  if (subject) card.append(el("div", { className: "card-sub mono", text: subject }));
   const row = el("div", { className: "btn-row" });
   for (const [dec, label, cls] of [["once", "允许一次", "btn-primary"], ["session", "本会话允许", ""], ["deny", "拒绝", "btn-danger"]]) {
     const b = el("button", { className: "btn btn-sm " + cls, text: label });
@@ -203,12 +214,20 @@ function renderChatAlerts() {
 
 function renderSessionDrawer() {
   const body = clearEl(els.sessionSheetBody);
+  if (!state.sessions.length) {
+    body.append(el("div", { className: "empty-card", text: "暂无科研会话" }));
+    return;
+  }
+  const limit = (state.limits && state.limits.sessions) || 80;
+  const shown = state.sessions.slice(0, limit);
   const list = el("div", { className: "list" });
-  for (const s of state.sessions) {
+  for (const s of shown) {
+    const title = cleanTitle(s.title, "未命名对话");
     const row = el("button", { className: "list-row" + (s.id === state.activeSessionId ? " active" : "") });
+    row.setAttribute("title", title);
     row.append(
-      el("span", { className: "list-row-label", text: s.title || "未命名对话" }),
-      el("span", { className: "card-sub", text: s.running ? "运行中" : (s.messageCount || 0) + " 条" }),
+      el("span", { className: "list-row-label", text: title }),
+      el("span", { className: "list-row-meta", text: s.running ? "运行中" : formatCount(s.messageCount) + " 条" }),
     );
     row.addEventListener("click", async () => {
       els.sessionSheet.classList.remove("open");
@@ -217,6 +236,17 @@ function renderSessionDrawer() {
     list.append(row);
   }
   body.append(list);
+  if (state.sessions.length > limit) {
+    const more = el("button", {
+      className: "list-toggle-btn",
+      text: "显示更多会话（剩余 " + formatCount(state.sessions.length - limit) + " 项）",
+    });
+    more.addEventListener("click", () => {
+      state.limits.sessions = limit + 100;
+      renderSessionDrawer();
+    });
+    body.append(more);
+  }
 }
 
 async function sendChatMessage() {

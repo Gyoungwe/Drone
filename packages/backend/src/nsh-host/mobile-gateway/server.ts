@@ -14,6 +14,7 @@ import {
 } from "./http-utils";
 import { MobileAssets } from "./mobile-asset";
 import { buildMobileWebManifest, renderMobileWebHtml } from "./mobile-web-app";
+import { isMobileDevFixturesEnabled } from "./mobile-web-dev-fixtures";
 import {
 	buildSessionCookie,
 	findAuthenticatedDevice,
@@ -55,7 +56,7 @@ export class MobileGatewayServer {
 	private readonly sseClients = new Set<SseClient>();
 	private readonly limiter = new PairRateLimiter();
 	private readonly lastSeenTouch = new Map<string, number>();
-	private readonly html = renderMobileWebHtml();
+	private readonly html = renderMobileWebHtml({ devFixtures: isMobileDevFixturesEnabled() });
 	private readonly manifest = buildMobileWebManifest();
 	private syncQueue: Promise<void> = Promise.resolve();
 
