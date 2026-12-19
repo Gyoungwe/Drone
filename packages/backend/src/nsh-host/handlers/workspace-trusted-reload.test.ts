@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { writeChecked } from "./workspace";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -208,4 +210,17 @@ it("fails closed when drone-projects.json or projects.json is non-array, malform
 	await expect(invoke(handlers, "workspace.listFiles", projDir)).rejects.toMatchObject({
 		code: "PATH_OUTSIDE_WORKSPACE",
 	});
+});
+
+it("serializes concurrent writeChecked calls to the same file without verification errors", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-ws-concurrent-")));
+	try {
+		const target = join(root, "notes.md");
+		const payloads = Array.from({ length: 20 }, (_, i) => `# Revision ${i}\nPayload-${i}\n`);
+		await Promise.all(payloads.map((content) => writeChecked(target, content, [root])));
+		const finalContent = await readFile(target, "utf8");
+		expect(payloads).toContain(finalContent);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

@@ -33,8 +33,8 @@ const POSIX_SYSTEM_DIRS = new Set(
 		" ",
 	),
 );
-const fold = (p: string, platform: NodeJS.Platform = process.platform) =>
-	platform === "darwin" || platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
+const fold = (p: string, _platform: NodeJS.Platform = process.platform) =>
+	p.normalize("NFC").toLowerCase();
 const safeRealpath = (p: string) => {
 	try {
 		return realpathSync.native(p);

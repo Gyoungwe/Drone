@@ -428,16 +428,30 @@ def _windows_process_details(pid):
         kernel32.CloseHandle(handle)
 
 
+def _linux_proc_state_and_marker(pid):
+    """Parse (state, starttime) past the last ')' in /proc/<pid>/stat so spaces/UTF-8 in comm are safe."""
+    raw = Path("/proc/%d/stat" % int(pid)).read_text(encoding="utf-8", errors="replace")
+    right = raw.rfind(")")
+    if right < 0:
+        raise ValueError("malformed /proc stat")
+    after = raw[right + 1 :].split()
+    return after[0], after[19]
+
+
 def process_start_marker(pid):
     """Return a stable process creation marker when the host exposes one."""
     if WINDOWS:
         return _windows_process_details(pid)
     try:
-        fields = Path("/proc/%d/stat" % int(pid)).read_text(encoding="ascii").split()
-        return fields[21]
+        state, starttime = _linux_proc_state_and_marker(pid)
+        if state in ("Z", "X"):
+            return None
+        return starttime
     except (OSError, IndexError, ValueError):
-        # macOS/BSD do not expose /proc. ``ps lstart`` still lets us reject a
-        # reused PID after a reconnect.
+        # macOS/BSD do not expose /proc. ``ps`` still lets us reject zombies and reused PIDs.
+        state_val = command_output(["ps", "-o", "state=", "-p", str(int(pid))], 2)
+        if state_val and state_val[:1].upper() in ("Z", "X"):
+            return None
         value = command_output(["ps", "-o", "lstart=", "-p", str(int(pid))], 2)
         return value or None
 
@@ -454,9 +468,17 @@ def process_matches(pid, marker):
         os.kill(pid, 0)
     except OSError:
         return False
-    if marker is None:
-        return True
-    return process_start_marker(pid) == marker
+    try:
+        state, starttime = _linux_proc_state_and_marker(pid)
+        if state in ("Z", "X"):
+            return False
+        return marker is None or starttime == marker
+    except (OSError, IndexError, ValueError):
+        pass
+    current_marker = process_start_marker(pid)
+    if current_marker is None:
+        return False
+    return marker is None or current_marker == marker
 
 
 def prepare(request, job_id):

@@ -368,6 +368,7 @@ it("sanitizes delimiters/control/bidi/fullwidth/surrogates and rejects invalid/t
 	expect(surrogateBoundary).toHaveLength(3999);
 
 	expect(validateSwarmPlanId("plan_01.alpha-2")).toBe("plan_01.alpha-2");
+	expect(validateSwarmPlanId("plan_01:alpha-2")).toBe("plan_01:alpha-2");
 	for (const bad of [
 		".",
 		"..",
@@ -375,7 +376,7 @@ it("sanitizes delimiters/control/bidi/fullwidth/surrogates and rejects invalid/t
 		"-flag",
 		"../etc/passwd",
 		"plan id",
-		"a".repeat(81),
+		"a".repeat(129),
 		"plan;rm",
 		"plan<x>",
 	]) {
