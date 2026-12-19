@@ -127,7 +127,7 @@ async function host({ enabled, mode }) {
 	await vi.waitFor(
 		() => {
 			if (!existsSync(join(cwd, "tidy.txt"))) throw new Error("waiting for child bash");
-		},,
+		}
 	);
 	const ran = existsSync(join(cwd, "tidy.txt"));
 	return { service, ran, childAsks: requests.filter((request) => request.title.startsWith("[helper]")) };

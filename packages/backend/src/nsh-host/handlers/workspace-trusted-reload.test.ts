@@ -224,3 +224,13 @@ it("serializes concurrent writeChecked calls to the same file without verificati
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it("releases the per-file queue after a failed write", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-ws-queue-")));
+	try {
+		const target = join(root, "notes.md");
+		await expect(writeChecked(join(root, "..", "outside-notes.md"), "bad", [root])).rejects.toThrow();
+		await writeChecked(target, "good", [root]);
+		expect(await readFile(target, "utf8")).toBe("good");
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
