@@ -45,7 +45,7 @@ const VALID_STATUS = new Set<ResearchTicketStatus>([
 	"failed",
 ]);
 
-const mapPlanStatus = (raw: unknown): ResearchPlanStatus =>
+export const mapPlanStatus = (raw: unknown): ResearchPlanStatus =>
 	raw === "active" || raw === "completed" || raw === "blocked" || raw === "failed"
 		? raw
 		: raw === "paused"

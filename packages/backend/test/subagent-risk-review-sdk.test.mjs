@@ -48,7 +48,10 @@ async function host({ enabled, mode }) {
 	modelRuntime.registerNativeProvider(faux.provider);
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const workspaceModules = resolve(import.meta.dirname, "../../../node_modules");
-	const stagedPiBots = resolve(import.meta.dirname, "../../../extension-packages/node_modules/@gyoungwe/pi-bots");
+	const stagedPiBots = resolve(
+		import.meta.dirname,
+		"../../../extension-packages/node_modules/@gyoungwe/pi-bots",
+	);
 	const siblingPiBots = resolve(import.meta.dirname, "../../../../drone-pi-extensions/packages/pi-bots");
 	const extRoot = join(root, "ext-modules");
 	await mkdir(join(extRoot, "@gyoungwe"), { recursive: true });
@@ -124,11 +127,9 @@ async function host({ enabled, mode }) {
 	faux.setResponses(Array.from({ length: 8 }, () => routeTurn));
 	await session.prompt("Ask helper to tidy");
 	await session.waitForIdle();
-	await vi.waitFor(
-		() => {
-			if (!existsSync(join(cwd, "tidy.txt"))) throw new Error("waiting for child bash");
-		}
-	);
+	await vi.waitFor(() => {
+		if (!existsSync(join(cwd, "tidy.txt"))) throw new Error("waiting for child bash");
+	});
 	const ran = existsSync(join(cwd, "tidy.txt"));
 	return { service, ran, childAsks: requests.filter((request) => request.title.startsWith("[helper]")) };
 }

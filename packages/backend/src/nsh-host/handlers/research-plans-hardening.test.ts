@@ -6,8 +6,8 @@ import { PassThrough } from "node:stream";
 import { afterEach, expect, it } from "vitest";
 import { startNshHostDaemon } from "../daemon";
 import { PROTOCOL_VERSION } from "../protocol";
-import type { DroneEvent, ResearchPlanUpdatedEvent } from "../types";
-import { isInsideDir, loadAllPlans, resolveSafeDir } from "./research-plans";
+import type { DroneEvent, NshHostContext, ResearchPlanUpdatedEvent } from "../types";
+import { createResearchPlanHandlers, isInsideDir, loadAllPlans, resolveSafeDir } from "./research-plans";
 import { createResearchPlansWatcher } from "./research-plans-watcher";
 
 const cleanupDirs: string[] = [];
@@ -20,8 +20,37 @@ it("rejects traversal and symlink escapes for legacy run association", () => {
 	expect(isInsideDir(runs, join(runs, "../outside"))).toBe(false);
 	const outside = makeRoot("drone-outside-");
 	const link = join(runs, "plan-link");
-	try { symlinkSync(outside, link, LINK_TYPE); } catch { return; }
+	try {
+		symlinkSync(outside, link, LINK_TYPE);
+	} catch {
+		return;
+	}
 	expect(resolveSafeDir(link)).toBeNull();
+});
+
+it("associates legacy plans only with a direct .drone-runs/<planId> child", async () => {
+	const root = makeRoot("drone-legacy-");
+	const [agentDir, project] = [join(root, "agent"), join(root, "project")];
+	const runs = join(project, ".drone-runs");
+	mkdirSync(join(agentDir, "pi-bots"), { recursive: true });
+	mkdirSync(join(runs, "legit"), { recursive: true });
+	mkdirSync(join(runs, "nested", "deep"), { recursive: true });
+	const ids = ["legit", ".", "nested/deep", "../project", "missing"];
+	const plans = Object.fromEntries(
+		ids.map((planId) => [planId, { planId, title: planId, status: "active" }]),
+	);
+	writeFileSync(join(agentDir, "pi-bots", "plans-ledger.json"), JSON.stringify({ version: 1, plans }));
+	const ctx: NshHostContext = {
+		backend: {},
+		agentDir,
+		defaultCwd: project,
+		workspaceRoots: new Set([project]),
+		emitEvent: () => undefined,
+	};
+	const { plans: listed } = await createResearchPlanHandlers(ctx)["researchPlans.list"]({
+		projectDir: project,
+	});
+	expect(listed.map((plan) => plan.planId)).toEqual(["legit"]);
 });
 
 afterEach(() => {

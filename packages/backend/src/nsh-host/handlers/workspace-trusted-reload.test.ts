@@ -1,12 +1,10 @@
-import { readFile } from "node:fs/promises";
-import { writeChecked } from "./workspace";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { createProjectRoster } from "../../project/project-roster";
 import type { NshHostContext, RpcHandler, WorkspaceEntry } from "../types";
-import { createWorkspaceHandlers } from "./workspace";
+import { createWorkspaceHandlers, writeChecked } from "./workspace";
 
 function invoke(handlers: Record<string, RpcHandler>, name: string, ...args: unknown[]) {
 	const fn = handlers[name];
@@ -230,7 +228,12 @@ it("releases the per-file queue after a failed write", async () => {
 	try {
 		const target = join(root, "notes.md");
 		await expect(writeChecked(join(root, "..", "outside-notes.md"), "bad", [root])).rejects.toThrow();
+		await mkdir(target);
+		await expect(writeChecked(target, "blocked-by-dir", [root])).rejects.toThrow();
+		await rm(target, { recursive: true });
 		await writeChecked(target, "good", [root]);
 		expect(await readFile(target, "utf8")).toBe("good");
-	} finally { await rm(root, { recursive: true, force: true }); }
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

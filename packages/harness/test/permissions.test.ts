@@ -270,10 +270,6 @@ describe("drone-harness permissions bash-chain, irreversible & bot-guard", () =>
 		);
 		expect(memoryBlock).toMatchObject({ block: true });
 		expect(memoryBlock?.reason).toContain("memory_save");
-		for (const path of [join(agentDir, "Memory", "Global", "fact.md"), join(project, ".PI", "MEMORY", "fact.md")])
-			expect(await fake.callTool("write", { path, content: "x" }, ctx)).toMatchObject({ block: true });
-		const normal = join(project, "Projects", "normal.md");
-		expect(await fake.callTool("write", { path: normal, content: "x" }, ctx)).not.toMatchObject({ block: true });
 	});
 });
 

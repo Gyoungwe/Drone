@@ -19,6 +19,7 @@ import {
 	type Rec,
 } from "./research-plans-board-project";
 import {
+	mapPlanStatus,
 	mergeSqliteBoardPostRow,
 	mergeSqliteMemberRow,
 	mergeSqliteTicketRow,
@@ -26,6 +27,7 @@ import {
 	projectTicket,
 } from "./research-plans-project";
 import { safeJsonParse } from "./skills-fetch";
+
 const MAX_LEDGER_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_SQLITE_BYTES = 64 * 1024 * 1024;
 const OPEN_NOFOLLOW = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
@@ -135,16 +137,6 @@ interface NormalizedPlanFilter {
 	readonly canonicalCache: Map<string, string | null>;
 }
 
-function mapRawPlanStatus(raw: unknown): string {
-	return raw === "active" || raw === "completed" || raw === "blocked" || raw === "failed"
-		? raw
-		: raw === "paused"
-			? "blocked"
-			: raw === "cancelled"
-				? "failed"
-				: "active";
-}
-
 function buildPlanFilter(input?: ResearchPlansListInput, planId?: string): NormalizedPlanFilter {
 	const hasProjectFilter =
 		input !== undefined && Object.hasOwn(input, "projectDir") && input.projectDir !== undefined;
@@ -178,7 +170,7 @@ function matchesRawPlanRow(row: Rec, filter?: NormalizedPlanFilter): boolean {
 	if (!filter) return true;
 	if (filter.hasProjectFilter && !filter.targetProject) return false;
 	if (filter.planId && planId !== filter.planId) return false;
-	if (filter.status && mapRawPlanStatus(row.status) !== filter.status) return false;
+	if (filter.status && mapPlanStatus(row.status) !== filter.status) return false;
 	if (filter.targetProject) {
 		const rawProj = asStr(row.projectDir ?? row.project_dir);
 		const planProject = rawProj ? canonicalizeCached(rawProj, filter.canonicalCache) : null;
@@ -187,15 +179,13 @@ function matchesRawPlanRow(row: Rec, filter?: NormalizedPlanFilter): boolean {
 		} else {
 			// Legacy pre-migration rows without project_dir: match only if <projectDir>/.drone-runs/<planId> exists safely.
 			const runDir = filter.runsRoot ? resolveSafeDir(join(filter.runsRoot, planId)) : null;
-			if (!filter.runsRoot || !runDir || !isInsideDir(filter.runsRoot, runDir)) return false;
+			if (!filter.runsRoot || !runDir || dirname(runDir) !== filter.runsRoot) return false;
 		}
 	}
 	return true;
 }
 
-function buildPlansSelectQuery(
-	filter: NormalizedPlanFilter | undefined,
-): { sql: string; params: string[] } {
+function buildPlansSelectQuery(filter: NormalizedPlanFilter | undefined): { sql: string; params: string[] } {
 	const clauses: string[] = [];
 	const params: string[] = [];
 	if (filter?.planId) {
@@ -234,7 +224,7 @@ async function readPlansFromSqlite(
 				const uri = pathToFileURL(filePath);
 				uri.search = "?mode=ro&immutable=1";
 				return uri;
-		  })();
+			})();
 	const db = new DatabaseSync(target, { readOnly: true, timeout: 1500 });
 	try {
 		const { sql, params } = buildPlansSelectQuery(filter);
