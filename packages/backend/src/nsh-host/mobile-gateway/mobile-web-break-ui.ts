@@ -1,26 +1,5 @@
+// Dev-only stress datasets; included in the page only via mobile-web-dev-fixtures.
 export const MOBILE_WEB_BREAK_UI_JS = String.raw`
-const BREAK_UI_MODES = ["demo", "worst", "empty", "one", "huge"];
-
-function resolveBreakUiMode() {
-  try {
-    const host = (window.location && window.location.hostname) || "";
-    const isDevHost =
-      Boolean(window.__DRONE_DEV_BREAK_UI__) ||
-      host === "127.0.0.1" ||
-      host === "localhost" ||
-      host === "::1" ||
-      host === "[::1]" ||
-      (window.location && window.location.protocol === "file:");
-    if (!isDevHost) return null;
-    const params = new URLSearchParams((window.location && window.location.search) || "");
-    const raw = params.get("data");
-    if (!raw) return null;
-    return BREAK_UI_MODES.includes(raw) ? raw : "demo";
-  } catch {
-    return null;
-  }
-}
-
 function buildBreakUiFixtures(mode) {
   if (mode === "empty") {
     return {
@@ -275,40 +254,10 @@ function buildBreakUiFixtures(mode) {
       { name: "scvi_benchmark.tsv", path: "results/scvi_benchmark.tsv", kind: "file", size: 24576 },
     ],
     knowledgeTree: [{ id: "kd-1", title: "scVI 批次校正规范", path: "notes/scvi.md", kind: "note" }],
-    notes: { "notes/scvi.md": { title: "scVI 批次校正规范", path: "notes/scvi.md", content: "# scVI 规范\n\n推荐 `n_latent=30`。" } },
+    notes: { "notes/scvi.md": { title: "scVI 批次校正规范", path: "notes/scvi.md", content: "# scVI 规范\n\n推荐 n_latent=30。" } },
     proposals: [{ id: "kpd-1", title: "补充 cLISI 阈值说明", summary: "记录跨组织整合 cLISI > 0.92 经验阈值。", status: "pending", targetPath: "notes/scvi.md" }],
     memoryProposals: [],
     papers: [{ id: "litd-1", title: "Probabilistic harmonization and annotation of single-cell transcriptomics", authors: "Xu et al.", year: 2021, journal: "Molecular Systems Biology", abstractZh: "提出 scANVI 半监督单细胞整合框架。" }],
   };
-}
-
-function mountBreakUiToggle(activeMode, onSelectMode) {
-  let bar = document.getElementById("break-ui-dev-toggle");
-  if (!bar) {
-    bar = document.createElement("div");
-    bar.id = "break-ui-dev-toggle";
-    bar.className = "break-ui-toggle";
-    bar.setAttribute("role", "group");
-    bar.setAttribute("aria-label", "Break UI dataset switcher (dev only)");
-    document.body.appendChild(bar);
-  }
-  while (bar.firstChild) bar.removeChild(bar.firstChild);
-  const items = [
-    ["demo", "Demo data"],
-    ["worst", "Worst case"],
-    ["empty", "Empty"],
-    ["one", "One"],
-    ["huge", "1,000 rows"],
-  ];
-  for (const [id, label] of items) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "break-ui-seg" + (id === activeMode ? " active" : "");
-    btn.textContent = label;
-    btn.setAttribute("data-break-mode", id);
-    btn.setAttribute("aria-pressed", id === activeMode ? "true" : "false");
-    btn.addEventListener("click", () => onSelectMode(id));
-    bar.appendChild(btn);
-  }
 }
 `;

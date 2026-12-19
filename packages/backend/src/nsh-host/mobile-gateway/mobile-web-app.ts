@@ -1,4 +1,4 @@
-import { buildMobileWebScript } from "./mobile-web-script";
+import { buildMobileWebScript, type MobileWebBuildOptions } from "./mobile-web-script";
 import { MOBILE_WEB_CSS } from "./mobile-web-styles";
 
 export function buildMobileWebManifest(): string {
@@ -12,8 +12,8 @@ export function buildMobileWebManifest(): string {
 	});
 }
 
-export function renderMobileWebHtml(): string {
-	const script = buildMobileWebScript();
+export function renderMobileWebHtml(options: MobileWebBuildOptions = {}): string {
+	const script = buildMobileWebScript(options);
 	return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -21,9 +21,9 @@ export function renderMobileWebHtml(): string {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAF8F3">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#FAF8F3">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F6F2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141412">
 <link rel="manifest" href="/manifest.json">
 <title>Drone Mobile</title>
 <style>${MOBILE_WEB_CSS}</style>

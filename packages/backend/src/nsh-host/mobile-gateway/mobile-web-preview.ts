@@ -188,23 +188,26 @@ function buildTableElement(rows, showLimitNotice) {
   return wrap;
 }
 
+const copyResetTimers = new WeakMap();
+function makeCopyButton(text, idleLabel) {
+  const btn = el("button", { className: "btn btn-sm copy-btn", text: idleLabel, type: "button" });
+  btn.addEventListener("click", () => void copyPreviewText(text, btn, idleLabel));
+  return btn;
+}
 async function copyPreviewText(text, btnEl, idleLabel) {
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      if (btnEl) {
-        btnEl.textContent = "已复制 ✓";
-        btnEl.setAttribute("data-copied", "true");
-        setTimeout(() => {
-          btnEl.textContent = idleLabel || "复制内容";
-          btnEl.removeAttribute("data-copied");
-        }, 1600);
-      }
-      showToast("已复制到剪贴板");
-      return;
-    }
-  } catch {}
-  showToast("当前浏览器不支持自动复制");
+    await navigator.clipboard.writeText(text);
+  } catch {
+    showToast("当前浏览器不支持自动复制");
+    return;
+  }
+  clearTimeout(copyResetTimers.get(btnEl));
+  btnEl.textContent = "已复制 ✓";
+  btnEl.setAttribute("data-copied", "true");
+  copyResetTimers.set(btnEl, setTimeout(() => {
+    btnEl.textContent = idleLabel;
+    btnEl.removeAttribute("data-copied");
+  }, 1600));
 }
 
 function buildCodePreview(text) {
@@ -214,9 +217,7 @@ function buildCodePreview(text) {
   const maxLines = 1500;
   const shown = allLines.slice(0, maxLines);
   bar.append(el("span", { className: "card-sub mono", text: formatCount(allLines.length) + " 行" + (allLines.length > maxLines ? "（仅展示前 " + formatCount(maxLines) + " 行）" : "") }));
-  const copyBtn = el("button", { className: "btn btn-sm", text: "复制内容" });
-  copyBtn.addEventListener("click", () => void copyPreviewText(text, copyBtn, copyBtn.textContent));
-  bar.append(copyBtn);
+  bar.append(makeCopyButton(text, "复制内容"));
   const codeWrap = el("div", { className: "code-wrap" });
   shown.forEach((line, idx) => {
     const row = el("div", { className: "code-line" });
@@ -293,9 +294,7 @@ async function openFilePreview(filePath, projectCwd) {
       if (asset.previewKind === "markdown") {
         const bar = el("div", { className: "preview-toolbar" });
         bar.append(el("span", { className: "card-sub", text: "Markdown 只读预览" }));
-        const copyBtn = el("button", { className: "btn btn-sm", text: "复制原文" });
-        copyBtn.addEventListener("click", () => void copyPreviewText(text, copyBtn, copyBtn.textContent));
-        bar.append(copyBtn);
+        bar.append(makeCopyButton(text, "复制原文"));
         body.append(bar, renderSafeMarkdown(text));
       } else if (asset.previewKind === "table") {
         const delim = /\.tsv$/i.test(asset.fileName || "") ? "\t" : ",";
