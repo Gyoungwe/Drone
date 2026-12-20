@@ -119,9 +119,13 @@ it("caseFolder applies NFC always and lower-cases only on folding filesystems", 
 	expect(caseFolder("/p", () => true)(nfd)).toBe("/café/x".normalize("NFC"));
 });
 
-it("agrees with the real filesystem about a freshly made directory", () => {
+it("agrees with the real filesystem about freshly made directories", () => {
 	const root = mkdtempSync(join(tmpdir(), "case-fold-"));
 	createdDirs.push(root);
-	mkdirSync(join(root, "Probe"));
-	expect(pathFoldsCase(join(root, "Probe", "inner"))).toBe(existsSync(join(root, "PROBE")));
+	const probe = join(root, "Probe");
+	mkdirSync(join(probe, "Seed"), { recursive: true });
+	// Existing path: judged through its own components; the last lookup happens in `root`.
+	expect(pathFoldsCase(probe)).toBe(existsSync(join(root, "PROBE")));
+	// Missing tail: `Probe` is judged through its entry `Seed` (an empty directory would be strict).
+	expect(createCaseFoldProbe()(join(probe, "inner"))).toBe(existsSync(join(probe, "SEED")));
 });
