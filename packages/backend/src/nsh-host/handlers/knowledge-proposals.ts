@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, sep } from "node:path";
+import { caseFolder } from "@gyoungwe/drone-contracts/permissions";
 import type { KnowledgeReader } from "../../extensions/knowledge-reader";
 import { dailyWorkspaceDir } from "../../memory/placement";
 import { createProjectRoster } from "../../project/project-roster";
@@ -33,7 +34,6 @@ const POSIX_SYSTEM_DIRS = new Set(
 		" ",
 	),
 );
-const fold = (p: string, _platform: NodeJS.Platform = process.platform) => p.normalize("NFC").toLowerCase();
 const safeRealpath = (p: string) => {
 	try {
 		return realpathSync.native(p);
@@ -60,14 +60,20 @@ function assertId(raw: unknown): string {
 
 export function isProtectedPath(
 	p: string,
-	env?: { platform?: NodeJS.Platform; home?: string; daily?: string; tmp?: string },
+	env?: {
+		platform?: NodeJS.Platform;
+		home?: string;
+		daily?: string;
+		tmp?: string;
+		foldsCase?: (path: string) => boolean;
+	},
 ): boolean {
 	const platform = env?.platform ?? process.platform;
 	const pSep = platform === "win32" ? "\\" : sep;
 	const home = env?.home ?? safeRealpath(homedir());
 	const daily = env?.daily ?? safeRealpath(dailyWorkspaceDir(home));
 	const tmp = env?.tmp ?? safeRealpath(tmpdir());
-	const [fp, fh, fd, ft] = [p, home, daily, tmp].map((v) => fold(v, platform)) as [
+	const [fp, fh, fd, ft] = [p, home, daily, tmp].map(caseFolder(p, env?.foldsCase)) as [
 		string,
 		string,
 		string,
