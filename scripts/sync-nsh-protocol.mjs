@@ -28,6 +28,10 @@ const ORDERED_MODULES = [
 	"types-skills.ts",
 	"types-telemetry.ts",
 	"types-usage.ts",
+	"research-plan-types.ts",
+	"types-harness-config.ts",
+	"types-memory.ts",
+	"types-resource-truth.ts",
 	"frames.ts",
 ];
 

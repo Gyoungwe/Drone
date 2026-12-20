@@ -23,6 +23,16 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Check NSH protocol sync
+        uses: actions/checkout@v6
+        with:
+          repository: Gyoungwe/Gyoungwe/drone-nsh
+          ref: 2497152a55b8779b74d8b9bd7e495a4a6acaa779
+          path: .drone-nsh
+      - name: Verify generated NSH protocol
+        run: node scripts/sync-nsh-protocol.mjs --target .drone-nsh --check
+
         if: github.event_name == 'pull_request'
         with:
           # The PR merge commit and its first parent (the current base tip) suffice.
