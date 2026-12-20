@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { caseFolder, matchTextFor } from "@gyoungwe/drone-contracts/permissions";
 import { toolTargetPath } from "./paths.ts";
 import { canonicalTarget } from "./task-consent.ts";
@@ -15,9 +15,11 @@ export const BOT_APPROVALS_FILE = "bot-approvals.json";
 const MEMORY_WRITE_TOOLS = new Set(["write", "edit"]);
 const RECORD_NAME = BOT_APPROVALS_FILE.toLowerCase().replace(/\.json$/, "");
 
+// Both sides are resolved absolute paths. A plain prefix test, because Windows `path.relative` ignores case
+// and would override the filesystem case probe below (#548).
 function inside(root: string, target: string): boolean {
-	const rel = relative(root, target);
-	return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+	return target.length > prefix.length && target.startsWith(prefix);
 }
 
 async function canonical(path: string): Promise<string> {
