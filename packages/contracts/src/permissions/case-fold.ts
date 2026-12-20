@@ -9,7 +9,7 @@ const MAX_CACHED_DIRS = 512;
 
 /** Swap the case of ASCII letters only: every case-insensitive filesystem folds those, so the probe never misreads. */
 const flipAscii = (name: string) =>
-	name.replace(/[A-Za-z]/g, (c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
+	name.replaceAll(/[A-Za-z]/g, (c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
 
 /**
  * Whether lookups along `path` may ignore letter case, judged from the filesystem itself rather than the
