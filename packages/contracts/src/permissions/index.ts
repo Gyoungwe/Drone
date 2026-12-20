@@ -4,6 +4,7 @@ import type { PermissionMode } from "./config.ts";
 import { matchTextFor } from "./pattern.ts";
 
 export * from "./bash-chain.ts";
+export * from "./case-fold.ts";
 export * from "./command-words.ts";
 export * from "./config.ts";
 export * from "./download-exec.ts";
