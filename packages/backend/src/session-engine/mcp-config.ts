@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
@@ -44,7 +45,7 @@ function object(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object" && !Array.isArray(value);
 }
 function parse(text: string) {
-	const value: unknown = JSON.parse(text.replace(/^\uFEFF/u, ""));
+	const value: unknown = JSON.parse(stripBom(text));
 	if (!object(value)) throw new Error("Expected a Pi config object");
 	return value;
 }

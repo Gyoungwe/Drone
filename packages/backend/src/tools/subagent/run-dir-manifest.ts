@@ -5,16 +5,14 @@ import {
 	existsSync,
 	fstatSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
 	readlinkSync,
 	readSync,
-	renameSync,
-	writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import { atomicWriteFileSync } from "../../atomic-write";
 import { realpathNative, resolveValidatedDir } from "./run-dir-protection";
 
 const DEFAULT_MAX_FULL_HASH_BYTES = 4 * 1024 * 1024;
@@ -225,10 +223,7 @@ export function createComputeIdempotencyStore(storePath?: string): ComputeIdempo
 	}
 	const persist = () => {
 		if (!storePath) return;
-		mkdirSync(dirname(storePath), { recursive: true });
-		const tmp = `${storePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-		writeFileSync(tmp, `${JSON.stringify(Object.fromEntries(records), null, 2)}\n`, "utf8");
-		renameSync(tmp, storePath);
+		atomicWriteFileSync(storePath, `${JSON.stringify(Object.fromEntries(records), null, 2)}\n`);
 	};
 	return {
 		has: (operationId) => records.has(operationId),

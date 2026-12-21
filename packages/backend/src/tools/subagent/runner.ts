@@ -1,4 +1,4 @@
-﻿import { join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import type { BotHostRuntime } from "../../bots/host-runtime";

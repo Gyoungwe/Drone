@@ -1,7 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type ImageInput, SESSION_MEDIA_FILENAME_RE } from "@drone/shared";
+import { atomicWriteFileSync } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
 
 /** 外置展示型大图侧车目录名（严格落在 `<agentDir>/drone/session-media/`，绝不写 `~/.pi/agent/sessions/`） */
@@ -152,33 +153,19 @@ function writeAtomicMediaFile(dir: string, fileName: string, buffer: Buffer): vo
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code !== "ENOENT") throw error;
 	}
-	const tempPath = join(dir, `.${fileName}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
 	try {
-		writeFileSync(tempPath, buffer, { mode: 0o600, flag: "wx" });
-		try {
-			renameSync(tempPath, target);
-		} catch (renameErr) {
-			// 内容寻址 SHA-256 文件幂等：Windows NTFS 并发 rename 到正在读取的目标可能报 EPERM/EEXIST
-			const existing = (() => {
-				try {
-					return lstatSync(target);
-				} catch {
-					return null;
-				}
-			})();
-			if (existing && !existing.isSymbolicLink() && existing.isFile()) {
-				rmSync(tempPath, { force: true });
-				return;
+		atomicWriteFileSync(target, buffer, { mkdir: false, mode: 0o600 });
+	} catch (renameErr) {
+		// 内容寻址 SHA-256 文件幂等：Windows NTFS 并发 rename 到正在读取的目标可能报 EPERM/EEXIST
+		const existing = (() => {
+			try {
+				return lstatSync(target);
+			} catch {
+				return null;
 			}
-			throw renameErr;
-		}
-	} catch (error) {
-		try {
-			rmSync(tempPath, { force: true });
-		} catch {
-			// ignore cleanup failure
-		}
-		throw error;
+		})();
+		if (existing && !existing.isSymbolicLink() && existing.isFile()) return;
+		throw renameErr;
 	}
 }
 

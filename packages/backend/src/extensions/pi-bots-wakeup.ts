@@ -1,4 +1,5 @@
 import type { SessionEvent } from "@drone/shared";
+import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { createLogger } from "../log";
 import type { SessionRegistry } from "../session/registry";
@@ -60,19 +61,7 @@ function parseRunEvent(value: unknown): RunEvent | undefined {
 
 function safeText(value: unknown, max = 1200): string | undefined {
 	if (typeof value !== "string" || !value.trim()) return undefined;
-	return value
-		.trim()
-		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/giu, "Bearer [redacted]")
-		.replaceAll(
-			/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})/giu,
-			"[redacted]",
-		)
-		.replaceAll(
-			/(token|secret|pass(?:word|wd)|api[_-]?key|auth(?:orization)?|cookie|credential|private[_-]?key)\s*[:=]\s*\S+/giu,
-			"$1=[redacted]",
-		)
-		.replaceAll(/https?:\/\/[^/\s:@]+:[^@/\s]+@/giu, "https://[redacted]@")
-		.slice(0, max);
+	return redactSecrets(value.trim(), undefined, "[redacted]", { highEntropy: false }).slice(0, max);
 }
 
 function lifecycleState(

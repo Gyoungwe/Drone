@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { UpdateChannel, UpdateCheckResult } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { atomicWriteFileSync } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
 import { compareSemver } from "./nsh-updater";
 import {
@@ -166,11 +167,10 @@ export function readHotSlotsState(slotsDir: string): HotSlotsState {
 }
 
 export function writeHotSlotsStateAtomic(slotsDir: string, state: HotSlotsState): void {
-	mkdirSync(slotsDir, { recursive: true, mode: 0o700 });
-	const target = join(slotsDir, STATE_FILENAME);
-	const tmp = join(slotsDir, `.${STATE_FILENAME}.${randomBytes(6).toString("hex")}.tmp`);
-	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-	renameSync(tmp, target);
+	atomicWriteFileSync(join(slotsDir, STATE_FILENAME), `${JSON.stringify(state, null, 2)}\n`, {
+		mode: 0o600,
+		dirMode: 0o700,
+	});
 }
 
 function auditSlotTreeNoSymlinks(dir: string): void {

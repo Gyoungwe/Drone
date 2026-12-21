@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readZoteroMcpConfig, ZOTERO_SETUP_BINDING, type ZoteroStatus } from "@drone/shared";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { getAgentDir } from "../session-engine/sdk";
 
 /**
@@ -23,7 +24,7 @@ async function readZoteroMcp(): Promise<{ registered: boolean; enabled: boolean;
 	const path = mcpPath();
 	if (!existsSync(path)) return { registered: false, enabled: false, command: null };
 	try {
-		const server = readZoteroMcpConfig(JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, "")));
+		const server = readZoteroMcpConfig(JSON.parse(stripBom(await readFile(path, "utf8"))));
 		return {
 			registered: server.registered,
 			enabled: server.registered && !server.disabled,

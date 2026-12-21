@@ -110,6 +110,7 @@ test("drone-harness may import Pi and public contracts but no private shared ent
 		"packages/harness/src/ok.ts",
 		`import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { redactRecall } from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "@gyoungwe/drone-contracts/atomic-write";
 import { matchPattern } from "@gyoungwe/drone-contracts/permissions";`,
 	);
 	assert.equal((await run()).code, 0);

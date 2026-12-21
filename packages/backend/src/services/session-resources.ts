@@ -6,6 +6,7 @@ import type {
 	ResourceDiagnosticInfo,
 	SlashCommandInfo,
 } from "@drone/shared";
+import { redactSecrets } from "@gyoungwe/drone-contracts";
 
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
@@ -300,9 +301,7 @@ export class SessionResourceService {
 				const raw = err instanceof Error ? err.message : String(err);
 				this.lastReloadErrors.set(
 					sessionId,
-					raw
-						.replaceAll(/(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*\S+/giu, "$1=[redacted]")
-						.slice(0, 240),
+					redactSecrets(raw, undefined, "[redacted]", { highEntropy: false }).slice(0, 240),
 				);
 				this.host.log.warn(logPrefix, sessionId, err);
 				return false;

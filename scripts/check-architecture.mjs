@@ -162,7 +162,11 @@ function scanDomainRules(file, text, rel, domain, findings) {
 			/(?:from\s*["']|import\s*(?:\(\s*)?["']|require\s*\(\s*["'])(@drone\/[^"']+|@gyoungwe\/[^"']+|electron)(?=["'/])/g;
 		for (const match of text.matchAll(forbidden)) {
 			const offset = match.index ?? 0;
-			if (match[1] === "@gyoungwe/drone-contracts" || match[1] === "@gyoungwe/drone-contracts/permissions")
+			if (
+				match[1] === "@gyoungwe/drone-contracts" ||
+				match[1] === "@gyoungwe/drone-contracts/permissions" ||
+				match[1] === "@gyoungwe/drone-contracts/atomic-write"
+			)
 				continue;
 			addFinding(findings, "R10", file, lineNumber(text, offset), `harness import ${match[1]}`);
 		}

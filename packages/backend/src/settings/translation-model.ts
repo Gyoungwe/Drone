@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { JsonStore } from "../json-store";
 import { droneDir } from "../storage/drone-dir";
 import { readAgentJsonModelField } from "./agent-json-field";
@@ -7,7 +8,7 @@ const MODEL_REF_PATTERN = /^[^/\s]+\/\S+$/u;
 const LEGACY_DRONE_KEY = "drone";
 
 function parsePrefsObject(raw: string): Record<string, unknown> {
-	const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
+	const parsed: unknown = JSON.parse(stripBom(raw));
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 		throw new Error("model-prefs.json must contain a JSON object");
 	}

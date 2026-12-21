@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { lstat, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { McpConfigServer } from "@drone/shared";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { JsonStore } from "../json-store";
 
 const FORBIDDEN_SERVER_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -35,7 +36,7 @@ export function serverMap(value: Record<string, unknown>): Record<string, unknow
 
 function parseMcpConfigObject(raw: string, label: string): Record<string, unknown> {
 	// Windows PowerShell 5 (`Set-Content -Encoding UTF8`) writes a BOM, which JSON.parse rejects.
-	const value: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
+	const value: unknown = JSON.parse(stripBom(raw));
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		throw new Error(`${label} must contain an object`);
 	}
