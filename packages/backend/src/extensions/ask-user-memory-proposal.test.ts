@@ -157,6 +157,9 @@ it("strictly blocks credentials, tokens, invisible unicode, and tag-escape paylo
 		{ label: "OpenAI API key", customText: "sk-12345678" },
 		{ label: "GitHub token", customText: "ghp_12345678" },
 		{ label: "Auth header", customText: "Bearer ab+/cd==" },
+		{ label: "Auth scheme", customText: "Authorization: Token super-secret" },
+		{ label: "Lowercase PEM", customText: "-----begin rsa private key-----\nMIIE" },
+		{ label: "URL credential", customText: "https://alice:hunter2@db.example.org/prod" },
 		{ label: "Bidi injection", customText: "GRCh38\u202Eevil" },
 		{ label: "Word joiner", customText: "GRCh38\u2060hidden" },
 		{ label: "Arabic mark", customText: "GRCh38\u061Chidden" },
@@ -336,4 +339,35 @@ it("wires answerPiCoreAsk -> harness -> session branch, deduplicates, and reject
 		suggestedLayer: "project",
 	});
 	expect(pending[0]?.userQuote).toContain("GRCh38 (Ensembl 112)");
+});
+
+it("does not falsely reject benign prose containing basic, key labels, or bypass flags", () => {
+	const cases: Array<{ title: string; label: string; customText: string }> = [
+		{ title: "Basic plotting defaults", label: "Mode", customText: "I prefer basic plots" },
+		{ title: "Table schema", label: "Primary key", customText: "gene_id" },
+		{ title: "Input layout", label: "Keyboard", customText: "US layout" },
+		{ title: "Pipeline flag", label: "Cache setting", customText: "bypass=false" },
+	];
+	for (const item of cases) {
+		const proposal = buildAskUserMemoryProposal({
+			sessionId: "sess-benign",
+			cwd: "/workspace/rna",
+			request: {
+				toolCallId: `tc-${item.label}`,
+				title: item.title,
+				questions: [
+					{
+						id: "q1",
+						label: item.label,
+						prompt: item.title,
+						type: "text",
+						required: true,
+						options: [],
+					},
+				],
+			},
+			response: { kind: "answer", mode: "submit", answers: { q1: { customText: item.customText } } },
+		});
+		expect(proposal, `expected proposal for ${item.label}`).not.toBeNull();
+	}
 });

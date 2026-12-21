@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AskQuestion, AskRequest, AskResponse } from "@drone/shared";
-import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
+import { REDACTED, redactSecrets, type SecretKind, type TokenKind } from "@gyoungwe/drone-contracts";
 import type { MemoryProposalBasis, MemoryProposalType } from "@gyoungwe/drone-contracts/nsh-protocol";
 
 export const ASK_USER_ANSWERED_TOPIC = "drone:ask-user-answered/v1";
@@ -42,12 +42,21 @@ export function consumeTrustedAskUserAnsweredEvent(
 const SENSITIVE_FIELD_RE =
 	/(?<![A-Za-z0-9])(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|bearer|private[_-]?key|client[_-]?secret|credential|cookie|session[_-]?token|token)(?![A-Za-z0-9])|密码|口令|密钥|令牌|私钥|凭证/i;
 
+const SECRET_VALUE_KINDS = new Set<SecretKind | TokenKind>([
+	"privateKey",
+	"knownToken",
+	"urlCredential",
+	"secretFlag",
+]);
+const AUTH_HEADER_VALUE_RE = /\bauthorization\s*[:=]\s*\S+/i;
+
 function containsSecretValue(text: string): boolean {
+	if (AUTH_HEADER_VALUE_RE.test(text)) return true;
 	let found = false;
 	redactSecrets(
 		text,
-		() => {
-			found = true;
+		(kind) => {
+			if (SECRET_VALUE_KINDS.has(kind)) found = true;
 		},
 		REDACTED,
 		{ highEntropy: false },

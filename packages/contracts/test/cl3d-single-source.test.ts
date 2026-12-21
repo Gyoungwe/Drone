@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { atomicWriteFile, atomicWriteFileSync } from "../src/atomic-write.ts";
+import * as rootContracts from "../src/index.ts";
 import {
 	assertSafeBundleRelativePath,
 	assertUniqueBundlePaths,
@@ -121,4 +123,25 @@ it("redacts underscore-prefixed tokens and escaped JSON passwords without breaki
 	expect(scrubbed).not.toContain("github_pat_11ABCDEF123456");
 	expect(scrubbed).not.toContain("escaped");
 	expect(scrubbed).toContain("desk-1234567890");
+});
+
+it("redacts auth assignments and case-insensitive PEM headers without redacting author fields", () => {
+	const input =
+		'auth=sec1 auth: sec2 x-auth: sec3 {"auth":"sec4"} author: Alice oauth: github -----begin rsa private key-----\nBODY';
+	const scrubbed = redactSecrets(input, undefined, "[redacted]", { highEntropy: false });
+	expect(scrubbed).toContain("auth=[redacted]");
+	expect(scrubbed).toContain("auth: [redacted]");
+	expect(scrubbed).toContain("x-auth: [redacted]");
+	expect(scrubbed).not.toContain("sec4");
+	expect(scrubbed).toContain("author: Alice");
+	expect(scrubbed).toContain("oauth: github");
+	expect(scrubbed).not.toContain("begin rsa private key");
+	expect(scrubbed).not.toContain("BODY");
+});
+
+it("keeps node:fs atomic-write isolated to the subpath export rather than the root barrel", () => {
+	expect(typeof atomicWriteFile).toBe("function");
+	expect(typeof atomicWriteFileSync).toBe("function");
+	expect("atomicWriteFile" in rootContracts).toBe(false);
+	expect("atomicWriteFileSync" in rootContracts).toBe(false);
 });

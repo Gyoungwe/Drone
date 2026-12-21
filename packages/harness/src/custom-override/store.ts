@@ -1,7 +1,6 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
-	atomicWriteFileSync,
 	DOMAIN_IDS,
 	type HarnessConfigHistoryEntry,
 	type HarnessConfigSnapshot,
@@ -10,6 +9,7 @@ import {
 	type HarnessSealStatus,
 	type HarnessSection,
 } from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "@gyoungwe/drone-contracts/atomic-write";
 import { readTrustDecision } from "../router/live-skills.ts";
 import { enforceInvariants } from "./merge.ts";
 import {

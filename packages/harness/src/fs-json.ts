@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
-import { atomicWriteFileSync, parseJsonObject } from "@gyoungwe/drone-contracts";
+import { parseJsonObject } from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "@gyoungwe/drone-contracts/atomic-write";
 
-export { atomicWriteFile, atomicWriteFileSync } from "@gyoungwe/drone-contracts";
+export { atomicWriteFile, atomicWriteFileSync } from "@gyoungwe/drone-contracts/atomic-write";
 
 /** Read a JSON object file; returns undefined on ENOENT, null on parse/read error. */
 export function readJsonObjectSync(filePath: string): Record<string, unknown> | undefined | null {

@@ -18,14 +18,15 @@ const SECRET_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
+const AUTH_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?auth";
 const PRIVATE_KEY_RE =
-	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
+	/-----BEGIN[ \t]+[A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END[ \t]+[A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/gi;
 const PRIVATE_KEY_TAIL_RE =
-	/(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/g;
+	/(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END[ \t]+[A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gi;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET =
-	"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd|cookie|authorization";
+	"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd|cookie|authorization|auth";
 const CONFIG_SECRET = "[^\\s=]{0,128}(?:secret|token|password|passwd|_auth|key)[^\\s=]{0,128}";
 const TOKENS = [
 	"(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}",
@@ -66,8 +67,14 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 		"secretFlag",
 		new RegExp(`(\\bconfig(?:ure)?\\s+set\\s+${CONFIG_SECRET}(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
 	],
-	["secretAssignment", new RegExp(`\\b(${SECRET_NAME}\\s*=\\s*)${QUOTED_OR_WORD}`, "gi")],
-	["secretAssignment", new RegExp(`\\b(${SECRET_COLON_NAME}\\s*:\\s*)${QUOTED_OR_WORD}`, "gi")],
+	[
+		"secretAssignment",
+		new RegExp(`\\b((?:${SECRET_NAME}|${AUTH_KEY_NAME})\\s*=\\s*)${QUOTED_OR_WORD}`, "gi"),
+	],
+	[
+		"secretAssignment",
+		new RegExp(`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME})\\s*:\\s*)${QUOTED_OR_WORD}`, "gi"),
+	],
 	[
 		"secretAssignment",
 		new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED})`, "gi"),

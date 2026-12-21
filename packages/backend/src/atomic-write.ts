@@ -3,4 +3,4 @@ export {
 	type AtomicWriteSyncOptions,
 	atomicWriteFile,
 	atomicWriteFileSync,
-} from "@gyoungwe/drone-contracts";
+} from "@gyoungwe/drone-contracts/atomic-write";
