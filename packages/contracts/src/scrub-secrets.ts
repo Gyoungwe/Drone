@@ -12,6 +12,7 @@ export const REDACTED = "[REDACTED]";
 const DOUBLE_QUOTED = `"(?:\\\\.|[^"\\\\])*"?`;
 const SINGLE_QUOTED = `'(?:\\\\.|[^'\\\\])*'?`;
 const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
+const QUOTED_OR_NONSPACE = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"']+)`;
 const SECRET_FLAGS =
 	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
 const SECRET_NAME =
@@ -20,9 +21,8 @@ const SECRET_COLON_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const AUTH_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?auth";
 const PRIVATE_KEY_RE =
-	/-----BEGIN[ \t]+[A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END[ \t]+[A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/gi;
-const PRIVATE_KEY_TAIL_RE =
-	/(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END[ \t]+[A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gi;
+	/-----BEGIN\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/gi;
+const PRIVATE_KEY_END_RE = /-----END\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gi;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET =
@@ -37,7 +37,6 @@ const TOKENS = [
 /** In order. A capture group 1 (flag or header name) is kept and only the rest of the match redacted. */
 const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	["privateKey", PRIVATE_KEY_RE],
-	["privateKey", PRIVATE_KEY_TAIL_RE],
 	["authHeader", /\b((?:bearer|basic)\s+)[^\s,;"']+/gi],
 	[
 		"authHeader",
@@ -69,11 +68,11 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	[
 		"secretAssignment",
-		new RegExp(`\\b((?:${SECRET_NAME}|${AUTH_KEY_NAME})\\s*=\\s*)${QUOTED_OR_WORD}`, "gi"),
+		new RegExp(`\\b((?:${SECRET_NAME}|${AUTH_KEY_NAME})\\s*=\\s*)${QUOTED_OR_NONSPACE}`, "gi"),
 	],
 	[
 		"secretAssignment",
-		new RegExp(`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME})\\s*:\\s*)${QUOTED_OR_WORD}`, "gi"),
+		new RegExp(`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME})\\s*:\\s*)${QUOTED_OR_NONSPACE}`, "gi"),
 	],
 	[
 		"secretAssignment",
@@ -88,6 +87,54 @@ const HIGH_ENTROPY: readonly (readonly [RegExp, (run: string) => boolean])[] = [
 	[/[A-Za-z0-9+_-]{32,}={0,2}/g, (run) => /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run)],
 	[/[A-Za-z0-9]{32,}/g, (run) => /[0-9]/.test(run) && /[A-Za-z]/.test(run)],
 ];
+
+function isBase64Char(code: number): boolean {
+	return (
+		(code >= 65 && code <= 90) ||
+		(code >= 97 && code <= 122) ||
+		(code >= 48 && code <= 57) ||
+		code === 43 ||
+		code === 47 ||
+		code === 61
+	);
+}
+
+function findPrivateKeyTailStart(text: string, endStart: number, minStart: number): number | null {
+	if (endStart <= minStart || text[endStart - 1] !== "\n") return null;
+	let pos = endStart - 1;
+	if (pos > minStart && text[pos - 1] === "\r") pos -= 1;
+	let blockStart: number | null = null;
+	while (pos > minStart) {
+		const prevNl = text.lastIndexOf("\n", pos - 1);
+		const lineStart = prevNl < minStart ? minStart : prevNl + 1;
+		let i = pos;
+		while (i > lineStart && isBase64Char(text.charCodeAt(i - 1))) i -= 1;
+		if (pos - i < 16) break;
+		blockStart = i;
+		if (i > lineStart || prevNl < minStart) break;
+		pos = prevNl > minStart && text[prevNl - 1] === "\r" ? prevNl - 1 : prevNl;
+	}
+	return blockStart;
+}
+
+function redactPrivateKeyTails(
+	text: string,
+	token: string,
+	count?: (kind: SecretKind | TokenKind) => void,
+): string {
+	if (!/-----END/i.test(text)) return text;
+	const endRe = new RegExp(PRIVATE_KEY_END_RE.source, "gi");
+	let out = "";
+	let cursor = 0;
+	for (let match = endRe.exec(text); match !== null; match = endRe.exec(text)) {
+		const blockStart = findPrivateKeyTailStart(text, match.index, cursor);
+		if (blockStart === null) continue;
+		out += `${text.slice(cursor, blockStart)}${token}`;
+		cursor = match.index + match[0].length;
+		count?.("privateKey");
+	}
+	return cursor === 0 ? text : `${out}${text.slice(cursor)}`;
+}
 
 /** Replace secrets with `REDACTED` (or a per-kind placeholder), keeping flag and header names. */
 export function redactSecrets(
@@ -108,6 +155,7 @@ export function redactSecrets(
 			count?.(kind);
 			return `${kept}${token}`;
 		});
+		if (pattern === PRIVATE_KEY_RE) out = redactPrivateKeyTails(out, token, count);
 	}
 	if (options?.highEntropy !== false) {
 		const entropyToken = marker("highEntropy");

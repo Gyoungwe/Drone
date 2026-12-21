@@ -145,3 +145,34 @@ it("keeps node:fs atomic-write isolated to the subpath export rather than the ro
 	expect("atomicWriteFile" in rootContracts).toBe(false);
 	expect("atomicWriteFileSync" in rootContracts).toBe(false);
 });
+
+it("handles long base64 inputs linearly without ReDoS backtracking", () => {
+	const singleLine = "A".repeat(100_000);
+	const multiLine = `${"A".repeat(64)}\n`.repeat(1600);
+	const start = performance.now();
+	expect(redactSecrets(singleLine, undefined, "[redacted]", { highEntropy: false })).toBe(singleLine);
+	expect(redactSecrets(multiLine, undefined, "[redacted]", { highEntropy: false })).toBe(multiLine);
+	expect(performance.now() - start).toBeLessThan(200);
+	const tail = `data:image/png;base64,${"A".repeat(32)}\n${"B".repeat(32)}\n-----END RSA PRIVATE KEY-----`;
+	const scrubbedTail = redactSecrets(tail, undefined, "[redacted]", { highEntropy: false });
+	expect(scrubbedTail).toBe("data:image/png;base64,[redacted]");
+	expect(scrubbedTail).not.toContain("AAAA");
+});
+
+it("redacts full unquoted secret assignments containing ;, &, or |", () => {
+	const input = "auth=abc;def password=xyz;123 token=a&b api_key=x|y";
+	const scrubbed = redactSecrets(input, undefined, "[redacted]", { highEntropy: false });
+	expect(scrubbed).toBe("auth=[redacted] password=[redacted] token=[redacted] api_key=[redacted]");
+});
+
+it("redacts PEM headers containing tabs or newlines inside the label", () => {
+	for (const sample of [
+		"-----BEGIN RSA\tPRIVATE KEY-----\nBODY",
+		"-----BEGIN\nRSA PRIVATE KEY-----\nBODY",
+		"-----BEGIN\tRSA PRIVATE KEY-----\nBODY",
+		`${"M".repeat(32)}\n-----END RSA\tPRIVATE KEY-----`,
+	]) {
+		const scrubbed = redactSecrets(sample, undefined, "[redacted]", { highEntropy: false });
+		expect(scrubbed).toBe("[redacted]");
+	}
+});

@@ -159,6 +159,8 @@ it("strictly blocks credentials, tokens, invisible unicode, and tag-escape paylo
 		{ label: "Auth header", customText: "Bearer ab+/cd==" },
 		{ label: "Auth scheme", customText: "Authorization: Token super-secret" },
 		{ label: "Lowercase PEM", customText: "-----begin rsa private key-----\nMIIE" },
+		{ label: "PEM label tab", customText: "-----BEGIN RSA\tPRIVATE KEY-----\nMIIE" },
+		{ label: "PEM label newline", customText: "-----BEGIN\nRSA PRIVATE KEY-----\nMIIE" },
 		{ label: "URL credential", customText: "https://alice:hunter2@db.example.org/prod" },
 		{ label: "Bidi injection", customText: "GRCh38\u202Eevil" },
 		{ label: "Word joiner", customText: "GRCh38\u2060hidden" },
