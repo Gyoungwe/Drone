@@ -7,9 +7,23 @@
  * Usage:
  *   node scripts/sync-nsh-protocol.mjs --target /path/to/drone-nsh [--check]
  *   node scripts/sync-nsh-protocol.mjs --stdout
+ *   node scripts/sync-nsh-protocol.mjs --self-check
+ *
+ * `--self-check` needs no drone-nsh checkout: it writes the bundle to a temp file and
+ * fails if any contract module is missing from ORDERED_MODULES or the bundle still
+ * references a sibling module (e.g. `from "./types-memory.ts"`).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
@@ -28,13 +42,52 @@ const ORDERED_MODULES = [
 	"types-skills.ts",
 	"types-telemetry.ts",
 	"types-usage.ts",
+	"research-plan-types.ts",
+	"types-harness-config.ts",
+	"types-memory.ts",
+	"types-resource-truth.ts",
 	"frames.ts",
 ];
 
-const RELATIVE_IMPORT_RE = /^import\s+(?:type\s+)?[\s\S]*?\s+from\s+["']\.\/[^"']+["'];?\s*\n?/gm;
+// Imports and re-exports of sibling modules; every sibling is inlined into the bundle.
+const RELATIVE_IMPORT_RE =
+	/^(?:import|export)\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s+as\s+\w+)?|\w+(?:\s*,\s*\{[^}]*\})?)\s+from\s+["']\.\/[^"']+["'];?\s*\n?/gm;
+const RELATIVE_REFERENCE_RE = /\bfrom\s+["']\.\.?\/[^"']+["']/g;
 
 function stripRelativeImports(source) {
 	return source.replaceAll(RELATIVE_IMPORT_RE, "").trim();
+}
+
+/** Problems that make a generated bundle not self-contained; empty when it is. */
+export function findBundleProblems(bundle, sourceDir = SOURCE_DIR) {
+	const problems = [];
+	for (const match of bundle.matchAll(RELATIVE_REFERENCE_RE)) {
+		const line = bundle.slice(0, match.index).split("\n").length;
+		problems.push(`line ${line}: relative reference ${match[0]}`);
+	}
+	const bundled = new Set(ORDERED_MODULES);
+	for (const file of readdirSync(sourceDir)) {
+		if (file.endsWith(".ts") && file !== "index.ts" && !bundled.has(file)) {
+			problems.push(`${file} is not listed in ORDERED_MODULES`);
+		}
+	}
+	return problems;
+}
+
+function selfCheck() {
+	const dir = mkdtempSync(join(tmpdir(), "nsh-protocol-"));
+	try {
+		const outputPath = join(dir, "protocol.generated.ts");
+		writeFileSync(outputPath, generateProtocolBundle(), "utf8");
+		const problems = findBundleProblems(readFileSync(outputPath, "utf8"));
+		if (problems.length > 0) {
+			for (const problem of problems) console.error(`SELF-CHECK: ${problem}`);
+			process.exit(1);
+		}
+		console.log("OK: generated NSH protocol bundle is self-contained.");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 export function generateProtocolBundle(sourceDir = SOURCE_DIR) {
@@ -58,6 +111,7 @@ function parseArgs(argv) {
 	let out = null;
 	let check = false;
 	let stdout = false;
+	let selfCheckOnly = false;
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--target" && argv[i + 1]) {
@@ -68,9 +122,11 @@ function parseArgs(argv) {
 			check = true;
 		} else if (arg === "--stdout") {
 			stdout = true;
+		} else if (arg === "--self-check") {
+			selfCheckOnly = true;
 		} else if (arg === "-h" || arg === "--help") {
 			console.log(
-				"Usage: node scripts/sync-nsh-protocol.mjs --target <drone-nsh-dir> [--check] | --out <file> [--check] | --stdout",
+				"Usage: node scripts/sync-nsh-protocol.mjs --target <drone-nsh-dir> [--check] | --out <file> [--check] | --stdout | --self-check",
 			);
 			process.exit(0);
 		} else {
@@ -78,11 +134,15 @@ function parseArgs(argv) {
 			process.exit(2);
 		}
 	}
-	return { target, out, check, stdout };
+	return { target, out, check, stdout, selfCheckOnly };
 }
 
 function main() {
-	const { target, out, check, stdout } = parseArgs(process.argv.slice(2));
+	const { target, out, check, stdout, selfCheckOnly } = parseArgs(process.argv.slice(2));
+	if (selfCheckOnly) {
+		selfCheck();
+		return;
+	}
 	const generated = generateProtocolBundle();
 
 	if (stdout) {

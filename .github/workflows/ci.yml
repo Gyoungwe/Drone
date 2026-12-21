@@ -74,6 +74,10 @@ jobs:
       - run: npm run check:arch
       - run: npm run test:arch
       - run: npm run test:scripts
+      # Blocking, needs no drone-nsh: the generated bundle must inline every contract
+      # module and keep no sibling reference such as `from "./types-memory.ts"`.
+      - name: Self-check NSH protocol generator
+        run: node scripts/sync-nsh-protocol.mjs --self-check
       - name: Report unused files and exports
         run: npm run knip
       - name: Backend unit tests
@@ -159,6 +163,28 @@ jobs:
           '
       - name: Zero-domain host startup, 1-turn chat, and clean shutdown smoke
         run: npm run test:sdk -- test/zero-domain-host-sdk.test.ts
+
+  # Non-blocking drift hint: Drone owns the NSH protocol, so a contract change here must
+  # not wait for drone-nsh. When this warns, merge the Drone PR first, then regenerate
+  # src/client/protocol.generated.ts in drone-nsh and bump its pinned Drone SHA.
+  # Not listed in the CI gate's needs.
+  nsh-protocol-drift:
+    name: NSH protocol drift vs drone-nsh main (advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check out drone-nsh main
+        uses: actions/checkout@v6
+        with:
+          repository: Gyoungwe/drone-nsh
+          ref: main
+          path: .drone-nsh
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Compare drone-nsh protocol.generated.ts with this contract
+        run: node scripts/sync-nsh-protocol.mjs --target .drone-nsh --check
 
   # The single required check for branch protection. Skipped jobs (dev-env-only PRs) pass;
   # a failed or cancelled required job fails the gate. Both macOS and Windows matrix legs

@@ -19,7 +19,7 @@
 		"build": "npm run build --workspaces --if-present",
 		"typecheck": "npm run typecheck --workspaces",
 		"test": "npm run test --workspaces --if-present && node --test scripts/academic-eval/score.test.mjs scripts/b3-pipeline/rnaseq-smoke.test.mjs && npm run test:scripts",
-		"test:scripts": "node --test scripts/check-native-plugin-boundary.test.mjs scripts/check-host-domain-dependencies.test.mjs scripts/check-zero-domain.test.mjs scripts/stage-extension-packages.test.mjs scripts/guardrails-hooks.test.mjs scripts/generate-homebrew-cask.test.mjs scripts/decision-flywheel-eval.test.mjs scripts/release-workflow.test.mjs",
+		"test:scripts": "node --test scripts/check-native-plugin-boundary.test.mjs scripts/check-host-domain-dependencies.test.mjs scripts/check-zero-domain.test.mjs scripts/stage-extension-packages.test.mjs scripts/guardrails-hooks.test.mjs scripts/generate-homebrew-cask.test.mjs scripts/decision-flywheel-eval.test.mjs scripts/release-workflow.test.mjs scripts/sync-nsh-protocol.test.mjs",
 		"test:unit": "npm run test:unit -w @drone/backend",
 		"test:sdk": "npm run test:sdk -w @drone/backend",
 		"lint": "biome check . && node scripts/check-lint-baseline.mjs && node scripts/check-structure.mjs",
