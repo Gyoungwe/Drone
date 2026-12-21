@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { getAgentDir } from "../session-engine/sdk";
 
 const MCP_TOOL_NS_RE = /^mcp__([a-z0-9_]+?)__/iu;
@@ -39,7 +40,7 @@ export function readConfiguredMcpServers(cwd?: string, projectTrusted = false): 
 	for (const filePath of paths) {
 		if (!existsSync(filePath)) continue;
 		try {
-			const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/u, "")) as {
+			const parsed = JSON.parse(stripBom(readFileSync(filePath, "utf8"))) as {
 				mcpServers?: Record<string, { enabled?: boolean }>;
 				servers?: Record<string, { enabled?: boolean }>;
 			};

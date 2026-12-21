@@ -1,3 +1,5 @@
+import { stripBom } from "@gyoungwe/drone-contracts/json-utils";
+
 /**
  * 结果查看器的系统发育树（Newick）与多序列比对（Clustal / Stockholm / PHYLIP / 比对 FASTA）解析。
  * 纯函数、有上限：只服务于侧栏预览，不做格式校验或生物学判断。
@@ -156,7 +158,7 @@ function collect(order: string[], map: Map<string, string>, name: string, chunk:
 
 /** 解析多序列比对片段；按扩展名和首行判断格式 */
 export function alignmentPreview(text: string, ext: string): AlignmentPreview {
-	const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+	const lines = stripBom(text).split(/\r?\n/);
 	const first = lines.find((line) => line.trim()) ?? "";
 	const order: string[] = [];
 	const map = new Map<string, string>();

@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { atomicWriteFileSync } from "../../atomic-write";
 import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
 import {
@@ -49,7 +50,7 @@ function object(raw: unknown) {
 	return raw as Record<string, unknown>;
 }
 function parseJsonObject(text: string, preserveOwnProtoKeys: boolean): Record<string, unknown> {
-	const cleaned = text.replace(/^\uFEFF/u, "");
+	const cleaned = stripBom(text);
 	try {
 		return object(preserveOwnProtoKeys ? JSON.parse(cleaned) : safeJsonParse(cleaned));
 	} catch (error) {

@@ -1,3 +1,4 @@
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { JsonStore } from "../json-store";
 
 export type JsonObject = Record<string, unknown>;
@@ -7,7 +8,7 @@ export type JsonObject = Record<string, unknown>;
  * 跳过双引号字符串内部（含转义），并正确处理 EOF 无换行的 `//` 注释。
  */
 export function stripJsonComments(raw: string): string {
-	const source = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+	const source = stripBom(raw);
 	let out = "";
 	let i = 0;
 	let inString = false;

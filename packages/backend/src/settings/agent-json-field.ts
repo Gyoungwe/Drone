@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { stripBom } from "@gyoungwe/drone-contracts";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { isPlainObject } from "./json-record";
 
@@ -7,7 +8,7 @@ const MODEL_REF_RE = /^[^/\s]+\/\S+$/;
 const NON_OBJECT_ERROR = "Refusing to overwrite non-object settings.json";
 
 function parseSettingsObject(raw: string): Record<string, unknown> {
-	const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
+	const parsed: unknown = JSON.parse(stripBom(raw));
 	if (!isPlainObject(parsed)) throw new Error(NON_OBJECT_ERROR);
 	return parsed;
 }

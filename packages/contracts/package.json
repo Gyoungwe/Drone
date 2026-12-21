@@ -10,6 +10,7 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
+		"./atomic-write": "./src/atomic-write.ts",
 		"./json-utils": "./src/json-utils.ts",
 		"./nsh-protocol": "./src/nsh-protocol/index.ts",
 		"./nsh-protocol/shared-types": "./src/nsh-protocol/shared-types.ts",

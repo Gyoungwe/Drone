@@ -1,8 +1,8 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { BotCapabilityPatch } from "@drone/shared";
+import { atomicWriteFile } from "../atomic-write";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
 import { BOT_ID_PATTERN } from "./catalog";
@@ -165,16 +165,8 @@ async function writeDocumentWithReadback(
 	expectedBotId: string,
 	expectedEntry: BotCapabilityOverride | undefined,
 ): Promise<void> {
-	await mkdir(dirname(filePath), { recursive: true });
-	const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	const serialized = `${JSON.stringify(doc, null, "\t")}\n`;
-	try {
-		await writeFile(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
-		await rename(tmpPath, filePath);
-	} catch (error) {
-		await rm(tmpPath, { force: true }).catch(() => undefined);
-		throw error;
-	}
+	await atomicWriteFile(filePath, serialized, { mode: 0o600 });
 	const verifyText = await readFile(filePath, "utf8");
 	const verified = parseDocument(verifyText, filePath);
 	const actual = Object.hasOwn(verified.overrides, expectedBotId)

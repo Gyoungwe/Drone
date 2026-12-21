@@ -99,6 +99,20 @@ describe("CL-3D single-source contracts", () => {
 	});
 });
 
+it("preserves custom [redacted] mask format with highEntropy disabled", () => {
+	const masked = redactSecrets(
+		"token=abc api_key: xyz Bearer secret123 sk-1234567890 https://u:pw@host.example/p",
+		undefined,
+		"[redacted]",
+		{ highEntropy: false },
+	);
+	expect(masked).toContain("token=[redacted]");
+	expect(masked).toContain("api_key: [redacted]");
+	expect(masked).toContain("Bearer [redacted]");
+	expect(masked).not.toContain("sk-1234567890");
+	expect(masked).not.toContain("pw@");
+});
+
 it("redacts underscore-prefixed tokens and escaped JSON passwords without breaking normal words", () => {
 	const input =
 		'Err_sk-secretname123456 err_github_pat_11ABCDEF123456 {"password": "my\\"escaped\\"pw"} desk-1234567890';

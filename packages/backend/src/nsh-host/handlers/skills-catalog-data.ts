@@ -1,3 +1,4 @@
+import { stripBom } from "@gyoungwe/drone-contracts";
 import type { RemoteSkillCatalogItem, SkillCatalogEntry, SkillCatalogSourceInfo } from "../types";
 import { CURATED_SKILL_SEEDS } from "./skills-catalog-seeds";
 
@@ -189,7 +190,7 @@ export function getOfflineCuratedItems(source: SkillCatalogSourceInfo): RawCatal
 }
 
 export function parseSkillFrontmatter(raw: string): { name: string; description: string; license?: string } {
-	const norm = raw.replace(/^\uFEFF/u, "").replaceAll("\r\n", "\n");
+	const norm = stripBom(raw).replaceAll("\r\n", "\n");
 	if (!norm.startsWith("---\n")) return { name: "", description: "" };
 	const endIdx = norm.indexOf("\n---", 4);
 	if (endIdx < 0) return { name: "", description: "" };

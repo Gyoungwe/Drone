@@ -1,3 +1,5 @@
+import { stripBom } from "@gyoungwe/drone-contracts/json-utils";
+
 export type TextPreviewKind =
 	| "markdown"
 	| "table"
@@ -212,12 +214,7 @@ export function tablePreview(text: string, ext: string, firstRowHeader = true): 
 		if (ext === "vcf" && !headers.length)
 			warnings.push("片段中未找到 #CHROM 表头，使用列序号，不推断样本信息。");
 	}
-	const parsed = parseDelimited(
-		source.replace(/^\uFEFF/, ""),
-		ext === "csv" ? "," : "\t",
-		PREVIEW_ROWS + 1,
-		!scientific,
-	);
+	const parsed = parseDelimited(stripBom(source), ext === "csv" ? "," : "\t", PREVIEW_ROWS + 1, !scientific);
 	let rows = parsed.rows;
 	if (!scientific && firstRowHeader) headers = rows.shift() || [];
 	if (["bed", "sam"].includes(ext)) headers = headers.slice(0, Math.max(...rows.map((r) => r.length), 0));
@@ -248,7 +245,7 @@ export function sequencePreview(
 	text: string,
 	kind: "fasta" | "fastq",
 ): { records: SequenceRecord[]; warnings: string[]; clipped: boolean } {
-	const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/),
+	const lines = stripBom(text).split(/\r?\n/),
 		records: SequenceRecord[] = [],
 		warnings: string[] = [];
 	let i = 0;

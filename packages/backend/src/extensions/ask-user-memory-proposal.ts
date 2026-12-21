@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { AskQuestion, AskRequest, AskResponse } from "@drone/shared";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import type { MemoryProposalBasis, MemoryProposalType } from "@gyoungwe/drone-contracts/nsh-protocol";
 
 export const ASK_USER_ANSWERED_TOPIC = "drone:ask-user-answered/v1";
@@ -41,8 +42,18 @@ export function consumeTrustedAskUserAnsweredEvent(
 const SENSITIVE_FIELD_RE =
 	/(?<![A-Za-z0-9])(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|bearer|private[_-]?key|client[_-]?secret|credential|cookie|session[_-]?token|token)(?![A-Za-z0-9])|密码|口令|密钥|令牌|私钥|凭证/i;
 
-const SECRET_VALUE_RE =
-	/\bBearer\s+\S+|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}(?![A-Za-z0-9])|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})|-----BEGIN\s+(?:[A-Z0-9]{1,32}\s+){0,4}PRIVATE KEY-----/i;
+function containsSecretValue(text: string): boolean {
+	let found = false;
+	redactSecrets(
+		text,
+		() => {
+			found = true;
+		},
+		REDACTED,
+		{ highEntropy: false },
+	);
+	return found;
+}
 
 const INVISIBLE_OR_BIDI_RE =
 	/[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
@@ -141,7 +152,7 @@ export function normalizeHostAlias(value: unknown): string | undefined {
 export function containsSensitiveOrUnsafeContent(text: string): boolean {
 	return (
 		SENSITIVE_FIELD_RE.test(text) ||
-		SECRET_VALUE_RE.test(text) ||
+		containsSecretValue(text) ||
 		hasUnsafeControlOrInvisibleChar(text) ||
 		TAG_ESCAPE_RE.test(text)
 	);

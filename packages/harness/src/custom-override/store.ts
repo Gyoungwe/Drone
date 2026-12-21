@@ -1,16 +1,7 @@
-import { randomUUID } from "node:crypto";
-import {
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
+	atomicWriteFileSync,
 	DOMAIN_IDS,
 	type HarnessConfigHistoryEntry,
 	type HarnessConfigSnapshot,
@@ -52,14 +43,7 @@ function readSafeFile(filePath: string): string {
 }
 
 function writeAtomicVerified(filePath: string, text: string): void {
-	const tmpPath = `${filePath}.${randomUUID()}.tmp`;
-	try {
-		writeFileSync(tmpPath, text, { flag: "wx", mode: 0o600 });
-		renameSync(tmpPath, filePath);
-	} catch (error) {
-		rmSync(tmpPath, { force: true });
-		throw error;
-	}
+	atomicWriteFileSync(filePath, text, { mkdir: false, mode: 0o600 });
 	if (readSafeFile(filePath) !== text) {
 		throw new Error(`Harness write verification mismatch: ${filePath}`);
 	}

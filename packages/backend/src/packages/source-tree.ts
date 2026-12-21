@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { stripBom } from "@gyoungwe/drone-contracts";
 
 /**
  * File-system half of the git / local Pi package installer: fetch a pinned git snapshot, copy a
@@ -41,7 +42,7 @@ function assertContainedPiEntry(root: string, base: string, field: string, entry
 
 function piFieldsOf(text: string): Record<string, unknown> | undefined {
 	try {
-		const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/u, ""));
+		const parsed: unknown = JSON.parse(stripBom(text));
 		const pi = parsed && typeof parsed === "object" ? (parsed as { pi?: unknown }).pi : undefined;
 		return pi && typeof pi === "object" && !Array.isArray(pi) ? (pi as Record<string, unknown>) : undefined;
 	} catch {

@@ -1,4 +1,5 @@
 import type { ImageInput, PromptReceipt } from "@drone/shared";
+import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { QUEUE_FULL_MESSAGE } from "../session/pending-queue";
 import type { SessionControlHost } from "./session-control";
@@ -128,9 +129,7 @@ export class LiveChildSessionControl {
 			} catch (error) {
 				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE))) {
 					const raw = error instanceof Error ? error.message : String(error);
-					const reason = raw
-						.replaceAll(/(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*\S+/giu, "$1=[redacted]")
-						.slice(0, 200);
+					const reason = redactSecrets(raw, undefined, "[redacted]", { highEntropy: false }).slice(0, 200);
 					log.info("child completion wakeup deferred", sessionId, { reason });
 				}
 				const current = this.host.registry.get(sessionId);

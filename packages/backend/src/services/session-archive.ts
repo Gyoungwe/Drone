@@ -1,14 +1,6 @@
-import { randomBytes } from "node:crypto";
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { atomicWriteFileSync } from "../atomic-write";
 import { createLogger } from "../log";
 import { getAgentDir } from "../session-engine/engine";
 
@@ -71,25 +63,14 @@ function readArchivedIds(filePath: string): Set<string> {
 }
 
 function writeArchivedIdsAtomic(filePath: string, ids: ReadonlySet<string>): void {
-	const dir = dirname(filePath);
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const payload: ArchivedFilePayload = {
 		version: 1,
 		archivedIds: [...ids].sort(),
 	};
-	const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`;
-	try {
-		writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-		renameSync(tmpPath, filePath);
-		chmodSync(filePath, 0o600);
-	} catch (error) {
-		try {
-			if (existsSync(tmpPath)) unlinkSync(tmpPath);
-		} catch (cleanupErr) {
-			log.warn("failed to clean temp archive file", { tmpPath, error: String(cleanupErr) });
-		}
-		throw error;
-	}
+	atomicWriteFileSync(filePath, `${JSON.stringify(payload, null, 2)}\n`, {
+		mode: 0o600,
+		dirMode: 0o700,
+	});
 }
 
 function assertArchivable(state: SessionArchiveGuardState | undefined): void {

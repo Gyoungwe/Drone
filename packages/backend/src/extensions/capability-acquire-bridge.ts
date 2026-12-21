@@ -1,3 +1,4 @@
+import { redactSecrets } from "@gyoungwe/drone-contracts";
 import {
 	browseConnectorCatalog,
 	installCatalogConnector,
@@ -51,9 +52,9 @@ interface HostResponse {
 }
 
 const sanitizeError = (error: unknown): string =>
-	(error instanceof Error ? error.message : String(error))
-		.replaceAll(/(token|secret|api[_-]?key|password|authorization)\s*[:=]\s*\S+/giu, "$1=[redacted]")
-		.slice(0, 240);
+	redactSecrets(error instanceof Error ? error.message : String(error), undefined, "[redacted]", {
+		highEntropy: false,
+	}).slice(0, 240);
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v.trim() || undefined : undefined);
 

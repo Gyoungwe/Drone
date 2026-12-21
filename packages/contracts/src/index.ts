@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
+export * from "./atomic-write.ts";
 export * from "./channel/agent-work.ts";
 export * from "./channel/topic.ts";
 export * from "./guards/skill-scanner.ts";
