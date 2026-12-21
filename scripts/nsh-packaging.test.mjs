@@ -118,6 +118,7 @@ test("packageNshMacos injects DRONE_NSH_HOST_SHA256, embeds runtime/host, ad-hoc
 		);
 
 		assert.equal(calls[0].cmd, "nsh");
+		assert.deepEqual(calls[0].args.slice(0, 5), ["package", "--target", "macos", "--sign", "-"]);
 		assert.equal(calls[0].env?.DRONE_NSH_HOST_SHA256, entrySha256);
 		assert.equal(calls[0].env?.DRONE_NSH_SHELL_VERSION, "0.39.5");
 		assert.ok(calls.some((c) => c.cmd === "codesign" && c.args.includes("--sign") && c.args.includes("-")));

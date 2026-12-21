@@ -34,9 +34,9 @@ concurrency:
 
 env:
   NSH_TOOLCHAIN_REPO: "Gyoungwe/drone-nsh"
-  NSH_TOOLCHAIN_TAG: "nsh-toolchain-0.9.0-nightly.20261214-ec27ee3"
+  NSH_TOOLCHAIN_TAG: "nsh-toolchain-0.10.0-nightly.20261221-31e5a00"
   NSH_MACOS_ARCHIVE: nsh-macos-arm64.tar.gz
-  NSH_MACOS_SHA256: 4739e71492cb33ad5af4dd80ec6209653cc95a6811231515c7151d6db91667a8
+  NSH_MACOS_SHA256: 0b12f17dd825254e6e8f959696ae264d19015874ee332143383631c9956032eb
   NODE_OPTIONS: --max-old-space-size=8192
 
 jobs:
@@ -164,7 +164,6 @@ jobs:
 
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \
-            --min-shell-version 0.41.0 \
             --channel rolling \
             --seq "$NEXT_SEQ" \
             --commit-sha "$COMMIT_SHA" \

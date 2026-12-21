@@ -180,6 +180,8 @@ export function packageNshMacos(options, deps = {}) {
 				"package",
 				"--target",
 				"macos",
+				"--sign",
+				"-",
 				"--arch",
 				"arm64",
 				"--id",
