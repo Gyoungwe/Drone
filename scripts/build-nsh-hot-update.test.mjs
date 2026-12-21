@@ -52,7 +52,7 @@ test("buildNshHotUpdate packages, signs with Ed25519, verifies cleanly, and dete
 		assert.equal(parsed.version, "0.40.2");
 		assert.equal(parsed.seq, 40_002);
 		assert.equal(parsed.keyId, "v1");
-		assert.equal(parsed.minShellVersion, "0.41.0");
+		assert.equal(parsed.minShellVersion, "0.42.1");
 		assert.equal(parsed.bundle.filename, "drone-nsh-core-0.40.2.tgz");
 		assert.equal(parsed.notes, "Hotfix release");
 
@@ -189,7 +189,7 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 		});
 
 		assert.equal(result.manifest.channel, "rolling");
-		assert.equal(result.manifest.minShellVersion, "0.41.0");
+		assert.equal(result.manifest.minShellVersion, "0.42.1");
 		assert.equal(result.manifest.commitSha, "a1b2c3d4e5f6");
 		assert.equal(result.manifest.bundle.filename, "drone-nsh-core-0.40.4-seq1765800123.tgz");
 		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.40.4-seq1765800123.tar.gz");

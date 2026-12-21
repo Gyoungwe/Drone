@@ -27,7 +27,13 @@ export function makeSingleFileTarGz(relPath: string, content: string): Buffer {
 	return gzipSync(Buffer.concat([header, data, Buffer.alloc(padLen, 0), Buffer.alloc(TAR_BLOCK * 2, 0)]));
 }
 
-export function signHotManifest(version: string, seq: number, tarball: Buffer, privateKeyPem: string) {
+export function signHotManifest(
+	version: string,
+	seq: number,
+	tarball: Buffer,
+	privateKeyPem: string,
+	minShellVersion = "0.40.0",
+) {
 	const filename = `drone-nsh-core-${version}.tgz`;
 	const sha256 = createHash("sha256").update(tarball).digest("hex");
 	const manifest = {
@@ -36,7 +42,7 @@ export function signHotManifest(version: string, seq: number, tarball: Buffer, p
 		seq,
 		keyId: "v1",
 		publishedAt: "2026-12-15T00:00:00.000Z",
-		minShellVersion: "0.40.0",
+		minShellVersion,
 		bundle: { filename, sha256, bytes: tarball.byteLength },
 		notes: `Release ${version}`,
 	};

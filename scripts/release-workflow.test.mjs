@@ -46,7 +46,7 @@ test("zero workflows rely on github.event_name == 'workflow_call' (use inputs.ta
 	}
 });
 
-test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh 0.9.0", () => {
+test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh 0.10.0", () => {
 	const { raw, parsed } = readWorkflow("release.yml");
 	assert.deepEqual(parsed.permissions, { contents: "read" });
 
@@ -71,14 +71,14 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 
 	// Enforce pinned SHA-256 verification for both macOS and Windows immutable NSH nightly toolchain archives.
 	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "Gyoungwe/drone-nsh");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "nsh-toolchain-0.9.0-nightly.20261214-ec27ee3");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "nsh-toolchain-0.10.0-nightly.20261221-31e5a00");
 	assert.equal(
 		parsed.env?.NSH_MACOS_SHA256,
-		"4739e71492cb33ad5af4dd80ec6209653cc95a6811231515c7151d6db91667a8",
+		"0b12f17dd825254e6e8f959696ae264d19015874ee332143383631c9956032eb",
 	);
 	assert.equal(
 		parsed.env?.NSH_WINDOWS_SHA256,
-		"4ad0127313b9686a4f34a669e3346ffbcdc3298277bd56934a9db066c908d4e4",
+		"b253703838c46f3b2eb93b57550bb449633cad0b9bcade08fce82c8c3043b089",
 	);
 	assert.equal(raw.includes("longbridge/nsh"), false, "release.yml must not download from longbridge/nsh");
 	assert.match(allRunText, /gh release download "\$env:NSH_TOOLCHAIN_TAG" --repo "\$env:NSH_TOOLCHAIN_REPO"/);
@@ -194,18 +194,18 @@ test("release.yml grants post-upload-verify contents: write for draft release do
 	);
 });
 
-test("hot-channel.yml uses immutable NSH nightly toolchain and preserves min-shell-version 0.41.0", () => {
+test("hot-channel.yml uses immutable NSH nightly toolchain and inherits the builder shell minimum", () => {
 	const { raw, parsed } = readWorkflow("hot-channel.yml");
 	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "Gyoungwe/drone-nsh");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "nsh-toolchain-0.9.0-nightly.20261214-ec27ee3");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "nsh-toolchain-0.10.0-nightly.20261221-31e5a00");
 	assert.equal(
 		parsed.env?.NSH_MACOS_SHA256,
-		"4739e71492cb33ad5af4dd80ec6209653cc95a6811231515c7151d6db91667a8",
+		"0b12f17dd825254e6e8f959696ae264d19015874ee332143383631c9956032eb",
 	);
 	assert.equal(
 		raw.includes("longbridge/nsh"),
 		false,
 		"hot-channel.yml must not download from longbridge/nsh",
 	);
-	assert.match(raw, /--min-shell-version\s+0\.41\.0/);
+	assert.doesNotMatch(raw, /--min-shell-version/);
 });

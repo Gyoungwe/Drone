@@ -22,7 +22,7 @@ import { gzipSync } from "node:zlib";
 import { isMainModule } from "./is-main-module.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_MIN_SHELL_VERSION = "0.41.0";
+const DEFAULT_MIN_SHELL_VERSION = "0.42.1";
 const TAR_BLOCK = 512;
 const FORBIDDEN_EXTS = [
 	".node",
