@@ -54,6 +54,10 @@ const RELATIVE_IMPORT_RE =
 	/^(?:import|export)\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s+as\s+\w+)?|\w+(?:\s*,\s*\{[^}]*\})?)\s+from\s+["']\.\/[^"']+["'];?\s*\n?/gm;
 const RELATIVE_REFERENCE_RE = /\bfrom\s+["']\.\.?\/[^"']+["']/g;
 
+function readWithLf(path) {
+	return readFileSync(path, "utf8").replaceAll(/\r\n?/g, "\n");
+}
+
 function stripRelativeImports(source) {
 	return source.replaceAll(RELATIVE_IMPORT_RE, "").trim();
 }
@@ -97,7 +101,7 @@ export function generateProtocolBundle(sourceDir = SOURCE_DIR) {
 		"",
 	];
 	for (const file of ORDERED_MODULES) {
-		const raw = readFileSync(join(sourceDir, file), "utf8").replace(/^\uFEFF/, "");
+		const raw = readWithLf(join(sourceDir, file)).replace(/^\uFEFF/, "");
 		const body = stripRelativeImports(raw);
 		sections.push(`// --- ${file} ---`);
 		sections.push(body);
@@ -166,7 +170,7 @@ function main() {
 			console.error(`DRIFT: ${outputPath} does not exist. Run without --check to generate it.`);
 			process.exit(1);
 		}
-		const current = readFileSync(outputPath, "utf8");
+		const current = readWithLf(outputPath);
 		if (current !== generated) {
 			console.error(`DRIFT: ${outputPath} is out of sync with packages/contracts/src/nsh-protocol/.`);
 			process.exit(1);
