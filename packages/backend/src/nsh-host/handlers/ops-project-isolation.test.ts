@@ -301,7 +301,12 @@ it("resolves and persists projectDir in answerDirectJob from session cwd", async
 				(sid) => (sid === "sess-local-a" ? projA : undefined),
 			),
 		);
-		expect(res).toMatchObject({ ok: true, value: { sessionId: "sess-local-a", projectDir: projA } });
+		if (process.platform === "win32") {
+			// direct-request.ts intentionally disables host="local" on win32.
+			expect(res).toEqual({ ok: false });
+		} else {
+			expect(res).toMatchObject({ ok: true, value: { sessionId: "sess-local-a", projectDir: projA } });
+		}
 	} finally {
 		jobs.close();
 	}

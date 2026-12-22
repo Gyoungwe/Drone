@@ -23,10 +23,16 @@ it("normalizes macOS APFS case, Unicode NFC/NFD, trailing slashes, and symlinks"
 
 	expect(await areSameProjectPaths(realDir, `${realDir}/`)).toBe(true);
 	expect(await areSameProjectPaths(realDir, linkDir)).toBe(true);
-	expect(await areSameProjectPaths(join(root, nfcName), join(root, nfdName), "darwin")).toBe(true);
+	expect(await areSameProjectPaths(`/work/${nfcName}`, `/work/${nfdName}`, "darwin")).toBe(true);
 	expect(
-		await areSameProjectPaths(join(root, nfcName).toUpperCase(), join(root, nfcName).toLowerCase(), "darwin"),
+		await areSameProjectPaths(`/work/${nfcName}`.toUpperCase(), `/work/${nfcName}`.toLowerCase(), "darwin"),
 	).toBe(true);
+	if (process.platform === "darwin" || process.platform === "win32") {
+		expect(await areSameProjectPaths(join(root, nfcName), join(root, nfdName))).toBe(true);
+		expect(
+			await areSameProjectPaths(join(root, nfcName).toUpperCase(), join(root, nfcName).toLowerCase()),
+		).toBe(true);
+	}
 	expect(areSameProjectPathsSync(realDir, linkDir)).toBe(true);
 	expect(normalizeLocalProjectDir(linkDir)).toBe(realDir);
 });
@@ -56,12 +62,20 @@ it("respects Linux case sensitivity and supports injected casefold probe", async
 	expect(foldProjectPath("/work/ProjA", { platform: "linux", foldsCase: () => true })).toBe(
 		foldProjectPath("/work/proja", { platform: "linux", foldsCase: () => true }),
 	);
-	expect(await areSameProjectPaths(upperDir, lowerDir, { platform: "linux", foldsCase: () => false })).toBe(
-		false,
-	);
-	expect(await areSameProjectPaths(upperDir, lowerDir, { platform: "linux", foldsCase: () => true })).toBe(
-		true,
-	);
+	expect(
+		await areSameProjectPaths("/work/ProjA", "/work/proja", { platform: "linux", foldsCase: () => false }),
+	).toBe(false);
+	expect(
+		await areSameProjectPaths("/work/ProjA", "/work/proja", { platform: "linux", foldsCase: () => true }),
+	).toBe(true);
+	if (process.platform !== "win32") {
+		expect(await areSameProjectPaths(upperDir, lowerDir, { platform: "linux", foldsCase: () => false })).toBe(
+			false,
+		);
+		expect(await areSameProjectPaths(upperDir, lowerDir, { platform: "linux", foldsCase: () => true })).toBe(
+			true,
+		);
+	}
 });
 
 it("fails closed on empty, whitespace, relative, prefix-colliding, or NUL paths", async () => {
