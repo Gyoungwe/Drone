@@ -86,7 +86,7 @@ export function packageNshWindows(options, deps = {}) {
 
 		const stageDir = join(tmpWork, "Drone");
 		cpSync(builtDir, stageDir, { recursive: true });
-		if (requiresUpdaterConfig) {
+		if (requiresUpdaterConfig || buildNumber !== undefined) {
 			assertPackagedUpdaterConfig(join(stageDir, "nsh"), "Windows", buildNumber);
 		}
 		const runtimeDir = join(stageDir, "resources", "runtime");

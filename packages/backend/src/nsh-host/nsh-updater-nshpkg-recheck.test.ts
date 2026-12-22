@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -136,6 +145,60 @@ it("rejects trailing newline in HOME and ignores symlink replacement during roll
 		symlinkSync(decoy, applied.targetPath);
 		removeStagedUiNshPackage(applied.targetPath, applied.sha256, applied.stagedIdentity);
 		expect(existsSync(decoy)).toBe(true);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+it("rejects POSIX ancestor symlink containing backslash before mkdir or chmod", () => {
+	if (process.platform === "win32") return;
+	const dir = mkdtempSync(join(tmpdir(), "drone-nshpkg-bs-symlink-"));
+	try {
+		const outside = join(dir, "outside");
+		const existingUpdates = join(outside, "home", DRONE_APP_ID, "updates");
+		mkdirSync(existingUpdates, { recursive: true });
+		chmodSync(existingUpdates, 0o755);
+		const aliasBackslash = join(dir, "user\\name");
+		symlinkSync(outside, aliasBackslash);
+
+		const pkgBuf = Buffer.from("BACKSLASH_SYMLINK_BYTES", "utf8");
+		const expectedSha256 = sha256(pkgBuf);
+		const aliasBase = join(aliasBackslash, "home");
+
+		expect(() =>
+			applyUiNshPackageUpdate(
+				{
+					pkgBuffer: pkgBuf,
+					expectedSha256,
+					baseDir: aliasBase,
+					targetNextPath: join(aliasBase, DRONE_APP_ID, "updates", "next.nshpkg"),
+				},
+				"linux",
+			),
+		).toThrow(/symlink/);
+		expect(lstatSync(existingUpdates).mode & 0o777).toBe(0o755);
+
+		const missingBase = join(aliasBackslash, "new-home");
+		expect(() =>
+			applyUiNshPackageUpdate(
+				{
+					pkgBuffer: pkgBuf,
+					expectedSha256,
+					baseDir: missingBase,
+					targetNextPath: join(missingBase, DRONE_APP_ID, "updates", "next.nshpkg"),
+				},
+				"linux",
+			),
+		).toThrow(/symlink/);
+		expect(existsSync(join(outside, "new-home"))).toBe(false);
+
+		const outsideUi = join(outside, "ui");
+		mkdirSync(join(outsideUi, "assets"), { recursive: true });
+		writeFileSync(
+			join(outsideUi, "assets", "nsh-updater.json"),
+			JSON.stringify({ id: DRONE_APP_ID, packages: { roots: ["rootPub"] } }),
+		);
+		expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: join(aliasBackslash, "ui") }, "linux")).toBe(false);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

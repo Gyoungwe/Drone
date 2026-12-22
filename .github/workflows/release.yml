@@ -139,7 +139,10 @@ jobs:
 
           PREV_HOT_SEQ=0
           TMP_HOT="$(mktemp -d)"
-          if gh release view hot-latest -R "$REPO" --json tagName >/dev/null 2>"$TMP_HOT/view.err"; then
+          HOT_RC=0
+          gh api --include "repos/${REPO}/releases/tags/hot-latest" >"$TMP_HOT/api.out" 2>"$TMP_HOT/api.err" || HOT_RC=$?
+          HOT_STATUS="$(awk '/^\r?$/ { exit } toupper($1) ~ /^HTTP\// { code=$2 } END { print code }' "$TMP_HOT/api.out")"
+          if [ "$HOT_RC" -eq 0 ] && [ "$HOT_STATUS" = "200" ]; then
             if ! gh release download hot-latest -R "$REPO" --pattern "nsh-core-manifest.json" --dir "$TMP_HOT" 2>"$TMP_HOT/dl.err"; then
               cat "$TMP_HOT/dl.err" >&2
               rm -rf "$TMP_HOT"
@@ -164,13 +167,13 @@ jobs:
               echo "Failed to parse hot-latest/nsh-core-manifest.json; aborting release to avoid build rollback." >&2
               exit 1
             fi
-          elif grep -qi "release not found" "$TMP_HOT/view.err"; then
-            echo "::notice::No hot-latest release found yet; starting build_number from current epoch."
+          elif [ "$HOT_STATUS" = "404" ]; then
+            echo "::notice::hot-latest release returned HTTP 404; starting build_number from current epoch."
             PREV_HOT_SEQ=0
           else
-            cat "$TMP_HOT/view.err" >&2
+            cat "$TMP_HOT/api.err" >&2
             rm -rf "$TMP_HOT"
-            echo "Unable to query hot-latest release; aborting release to avoid build rollback." >&2
+            echo "Unable to query hot-latest release (HTTP ${HOT_STATUS:-unknown}, exit ${HOT_RC}); aborting release to avoid build rollback." >&2
             exit 1
           fi
           rm -rf "$TMP_HOT"
@@ -352,9 +355,11 @@ jobs:
 
       - name: Verify macOS NSH release artifacts
         shell: bash
+        env:
+          BUILD_NUM: ${{ needs.resolve.outputs.build_number }}
         run: |
           set -euo pipefail
-          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform macos
+          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform macos --require-updater-config --expected-build-number "$BUILD_NUM"
           cp dist-nsh/SHA256SUMS dist-nsh/SHA256SUMS.macos
 
       - name: Build Ed25519-signed NSH hot-update bundle
@@ -525,9 +530,11 @@ jobs:
 
       - name: Verify Windows NSH release artifacts
         shell: pwsh
+        env:
+          BUILD_NUM: ${{ needs.resolve.outputs.build_number }}
         run: |
           $ErrorActionPreference = 'Stop'
-          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform windows
+          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform windows --require-updater-config --expected-build-number "$env:BUILD_NUM"
           if ($LASTEXITCODE -ne 0) { throw "check-nsh-release-artifacts failed ($LASTEXITCODE)" }
           Copy-Item -LiteralPath dist-nsh/SHA256SUMS -Destination dist-nsh/SHA256SUMS.windows -Force
 

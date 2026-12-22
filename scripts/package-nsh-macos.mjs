@@ -237,7 +237,7 @@ export function packageNshMacos(options, deps = {}) {
 		const appOutPath = join(outDir, "Drone.app");
 		rmSync(appOutPath, { recursive: true, force: true });
 		cpSync(builtApp, appOutPath, { recursive: true });
-		if (requiresUpdaterConfig) {
+		if (requiresUpdaterConfig || buildNumber !== undefined) {
 			assertPackagedUpdaterConfig(join(appOutPath, "Contents", "Resources", "nsh"), "macOS", buildNumber);
 		}
 

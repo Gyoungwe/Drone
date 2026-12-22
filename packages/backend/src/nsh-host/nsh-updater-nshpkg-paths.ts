@@ -35,6 +35,10 @@ function hasAsciiControl(value: string): boolean {
 	return false;
 }
 
+function splitPathSegments(value: string, platform: NodeJS.Platform): string[] {
+	return platform === "win32" ? value.split(/[\\/]+/) : value.split("/");
+}
+
 export function isSafeAbsoluteBase(
 	raw: string | undefined,
 	platform: NodeJS.Platform = process.platform,
@@ -42,7 +46,7 @@ export function isSafeAbsoluteBase(
 	if (typeof raw !== "string") return false;
 	if (!raw || raw.trim() !== raw || hasAsciiControl(raw)) return false;
 	if (raw.startsWith("\\\\") || raw.startsWith("//")) return false;
-	if (raw.split(/[\\/]/).some((seg) => seg === "..")) return false;
+	if (splitPathSegments(raw, platform).some((seg) => seg === "..")) return false;
 	if (platform === "win32") return WINDOWS_DRIVE_RE.test(raw) || isAbsolute(raw);
 	return raw.startsWith("/") && !WINDOWS_DRIVE_RE.test(raw);
 }
@@ -100,7 +104,7 @@ export function inspectExistingPathChain(
 ): { readonly nearestExisting: string; readonly missingSegments: readonly string[] } {
 	const resolved = resolve(absPath);
 	const { root } = parse(resolved);
-	const rest = resolved.slice(root.length).split(/[\\/]/).filter(Boolean);
+	const rest = splitPathSegments(resolved.slice(root.length), platform).filter(Boolean);
 	let current = root;
 	for (let i = 0; i < rest.length; i += 1) {
 		const next = join(current, rest[i] ?? "");
