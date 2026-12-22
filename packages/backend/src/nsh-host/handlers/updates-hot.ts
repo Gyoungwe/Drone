@@ -11,6 +11,7 @@ import {
 	removeStagedUiNshPackage,
 	resolveNshPkgBaseDir,
 	resolveNshPkgNextPath,
+	type StagedFileIdentity,
 } from "../nsh-updater-nshpkg";
 import {
 	type ApplyHotUpdateUiState,
@@ -57,6 +58,7 @@ export interface EvaluatedCheck {
 interface StagedNextPkgRollback {
 	readonly targetPath: string;
 	readonly sha256: string;
+	readonly stagedIdentity: StagedFileIdentity;
 }
 
 async function applyVerifiedUiNshPackage(
@@ -107,7 +109,11 @@ async function applyVerifiedUiNshPackage(
 		steps.push(`ui:nshpkg:${applied.sha256.slice(0, 8)}`);
 		return {
 			uiState: { applied: true, backupDir: null, targetDir: null, bundleSha256: applied.sha256 },
-			stagedNextPkg: { targetPath: applied.targetPath, sha256: applied.sha256 },
+			stagedNextPkg: {
+				targetPath: applied.targetPath,
+				sha256: applied.sha256,
+				stagedIdentity: applied.stagedIdentity,
+			},
 		};
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
@@ -242,8 +248,9 @@ function commitSlotWithUiRollback(
 	stagedNextPkg?: StagedNextPkgRollback,
 ) {
 	const failApply = (reason: string): never => {
-		if (stagedNextPkg) removeStagedUiNshPackage(stagedNextPkg.targetPath, stagedNextPkg.sha256);
-		else if (params.uiState?.applied) {
+		if (stagedNextPkg) {
+			removeStagedUiNshPackage(stagedNextPkg.targetPath, stagedNextPkg.sha256, stagedNextPkg.stagedIdentity);
+		} else if (params.uiState?.applied) {
 			restoreUiFromBackup(params.uiState.backupDir, params.uiState.targetDir);
 		}
 		emitUpdateProgress(ctx, "error", 100, reason, version);

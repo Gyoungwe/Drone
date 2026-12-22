@@ -139,8 +139,39 @@ jobs:
 
           PREV_HOT_SEQ=0
           TMP_HOT="$(mktemp -d)"
-          if gh release download hot-latest -R "$REPO" --pattern "nsh-core-manifest.json" --dir "$TMP_HOT" 2>/dev/null; then
-            PREV_HOT_SEQ="$(node -e "const fs = require('node:fs'); try { const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); const s = Number.isSafeInteger(m.seq) && m.seq > 0 ? m.seq : 0; const b = Number.isSafeInteger(m.uiPackage?.build) && m.uiPackage.build > 0 ? m.uiPackage.build : 0; console.log(Math.max(s, b)); } catch { console.log(0); }" "$TMP_HOT/nsh-core-manifest.json")"
+          if gh release view hot-latest -R "$REPO" --json tagName >/dev/null 2>"$TMP_HOT/view.err"; then
+            if ! gh release download hot-latest -R "$REPO" --pattern "nsh-core-manifest.json" --dir "$TMP_HOT" 2>"$TMP_HOT/dl.err"; then
+              cat "$TMP_HOT/dl.err" >&2
+              rm -rf "$TMP_HOT"
+              echo "Failed to download hot-latest/nsh-core-manifest.json; aborting release to avoid build rollback." >&2
+              exit 1
+            fi
+            if ! PREV_HOT_SEQ="$(node -e '
+              const fs = require("node:fs");
+              const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("manifest must be an object");
+              if (!Number.isSafeInteger(m.seq) || m.seq <= 0) throw new Error("invalid or missing manifest seq");
+              let maxVal = m.seq;
+              if (m.uiPackage !== undefined) {
+                if (!m.uiPackage || !Number.isSafeInteger(m.uiPackage.build) || m.uiPackage.build <= 0) {
+                  throw new Error("invalid uiPackage.build");
+                }
+                if (m.uiPackage.build > maxVal) maxVal = m.uiPackage.build;
+              }
+              console.log(maxVal);
+            ' "$TMP_HOT/nsh-core-manifest.json")"; then
+              rm -rf "$TMP_HOT"
+              echo "Failed to parse hot-latest/nsh-core-manifest.json; aborting release to avoid build rollback." >&2
+              exit 1
+            fi
+          elif grep -qi "release not found" "$TMP_HOT/view.err"; then
+            echo "::notice::No hot-latest release found yet; starting build_number from current epoch."
+            PREV_HOT_SEQ=0
+          else
+            cat "$TMP_HOT/view.err" >&2
+            rm -rf "$TMP_HOT"
+            echo "Unable to query hot-latest release; aborting release to avoid build rollback." >&2
+            exit 1
           fi
           rm -rf "$TMP_HOT"
           NOW_SEC="$(date +%s)"

@@ -11,8 +11,8 @@ import {
 	nshRepoDeclaresUpdater,
 	parseCommonNshPackageArgs,
 	readHostEntrySha256,
+	stageNshRepoWithBuildNumber,
 	validateCommonNshPackageOptions,
-	withPatchedNshBuildNumber,
 } from "./package-nsh-macos.mjs";
 
 export function parseWindowsPackageArgs(argv) {
@@ -56,31 +56,30 @@ export function packageNshWindows(options, deps = {}) {
 	try {
 		const nshOut = join(tmpWork, "nsh-out");
 		mkdirSync(nshOut, { recursive: true });
-		withPatchedNshBuildNumber(nshRepo, buildNumber, () => {
-			runExec(
-				nshBin,
-				[
-					"package",
-					"--target",
-					"windows",
-					"--id",
-					"ai.drone.desktop",
-					"--name",
-					"Drone",
-					"--app-version",
-					version,
-					"--icon",
-					icon,
-					"--out",
-					nshOut,
-					nshRepo,
-				],
-				{
-					env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
-					stdio: "inherit",
-				},
-			);
-		});
+		const packageInputDir = stageNshRepoWithBuildNumber(nshRepo, tmpWork, buildNumber);
+		runExec(
+			nshBin,
+			[
+				"package",
+				"--target",
+				"windows",
+				"--id",
+				"ai.drone.desktop",
+				"--name",
+				"Drone",
+				"--app-version",
+				version,
+				"--icon",
+				icon,
+				"--out",
+				nshOut,
+				packageInputDir,
+			],
+			{
+				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
+				stdio: "inherit",
+			},
+		);
 
 		const builtDir = findWindowsAppDir(nshOut);
 		if (!builtDir) throw new Error(`nsh package did not produce Drone.exe under ${nshOut}`);

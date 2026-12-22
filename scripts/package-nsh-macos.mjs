@@ -18,12 +18,19 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
+import {
+	assertPackagedUpdaterConfig,
+	MAX_NSH_BUILD_NUMBER,
+	nshRepoDeclaresUpdater,
+	POSITIVE_DECIMAL_INT_RE,
+	stageNshRepoWithBuildNumber,
+} from "./lib/nsh-package-build-stage.mjs";
 import { REPO_ROOT } from "./lib/script-utils.mjs";
+
+export { assertPackagedUpdaterConfig, nshRepoDeclaresUpdater, stageNshRepoWithBuildNumber };
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
-const POSITIVE_DECIMAL_INT_RE = /^[1-9]\d*$/;
-const MAX_NSH_BUILD_NUMBER = 0xffffffff;
 
 export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 	const opts = {
@@ -59,73 +66,6 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		}
 	}
 	return opts;
-}
-
-export function nshRepoDeclaresUpdater(nshRepo) {
-	const cfgPath = join(nshRepo, "nsh.json");
-	if (!existsSync(cfgPath)) return false;
-	const parsed = JSON.parse(readFileSync(cfgPath, "utf8"));
-	return Boolean(parsed && typeof parsed === "object" && parsed.updater);
-}
-
-export function assertPackagedUpdaterConfig(nshDir, label, expectedBuildNumber) {
-	const assetsDir = join(nshDir, "assets");
-	const configPath = join(assetsDir, "nsh-updater.json");
-	if (!existsSync(configPath)) {
-		throw new Error(`Missing embedded ${label} updater config: ${configPath}`);
-	}
-	const assetsStat = lstatSync(assetsDir);
-	const st = lstatSync(configPath);
-	if (
-		assetsStat.isSymbolicLink() ||
-		!assetsStat.isDirectory() ||
-		st.isSymbolicLink() ||
-		!st.isFile() ||
-		st.size <= 0
-	) {
-		throw new Error(`Invalid embedded ${label} updater config: ${configPath}`);
-	}
-	const parsed = JSON.parse(readFileSync(configPath, "utf8"));
-	const roots = parsed?.packages?.roots;
-	if (
-		parsed?.id !== "ai.drone.desktop" ||
-		!Array.isArray(roots) ||
-		roots.length === 0 ||
-		!roots.every((r) => typeof r === "string" && r.trim() !== "")
-	) {
-		throw new Error(`Invalid embedded ${label} updater config schema: ${configPath}`);
-	}
-	if (
-		expectedBuildNumber !== undefined &&
-		parsed.build !== undefined &&
-		parsed.build !== expectedBuildNumber
-	) {
-		throw new Error(
-			`Embedded ${label} updater config build mismatch: expected ${expectedBuildNumber}, got ${parsed.build}`,
-		);
-	}
-}
-
-export function withPatchedNshBuildNumber(nshRepo, buildNumber, fn) {
-	if (buildNumber === undefined) return fn();
-	const cfgPath = join(nshRepo, "nsh.json");
-	if (!existsSync(cfgPath)) throw new Error(`Missing nsh.json for --build-number: ${cfgPath}`);
-	const st = lstatSync(cfgPath);
-	if (st.isSymbolicLink() || !st.isFile()) {
-		throw new Error(`nsh.json must be a non-symlink regular file: ${cfgPath}`);
-	}
-	const originalRaw = readFileSync(cfgPath, "utf8");
-	const parsed = JSON.parse(originalRaw);
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new Error(`Invalid nsh.json object: ${cfgPath}`);
-	}
-	const next = { ...parsed, build: buildNumber };
-	writeFileSync(cfgPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
-	try {
-		return fn();
-	} finally {
-		writeFileSync(cfgPath, originalRaw, "utf8");
-	}
 }
 
 export function parseMacPackageArgs(argv) {
@@ -263,35 +203,34 @@ export function packageNshMacos(options, deps = {}) {
 	try {
 		const nshOut = join(tmpWork, "nsh-out");
 		mkdirSync(nshOut, { recursive: true });
-		withPatchedNshBuildNumber(nshRepo, buildNumber, () => {
-			runExec(
-				nshBin,
-				[
-					"package",
-					"--target",
-					"macos",
-					"--sign",
-					"-",
-					"--arch",
-					"arm64",
-					"--id",
-					"ai.drone.desktop",
-					"--name",
-					"Drone",
-					"--app-version",
-					version,
-					"--icon",
-					icon,
-					"--out",
-					nshOut,
-					nshRepo,
-				],
-				{
-					env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
-					stdio: "inherit",
-				},
-			);
-		});
+		const packageInputDir = stageNshRepoWithBuildNumber(nshRepo, tmpWork, buildNumber);
+		runExec(
+			nshBin,
+			[
+				"package",
+				"--target",
+				"macos",
+				"--sign",
+				"-",
+				"--arch",
+				"arm64",
+				"--id",
+				"ai.drone.desktop",
+				"--name",
+				"Drone",
+				"--app-version",
+				version,
+				"--icon",
+				icon,
+				"--out",
+				nshOut,
+				packageInputDir,
+			],
+			{
+				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
+				stdio: "inherit",
+			},
+		);
 		const builtApp = findAppBundle(nshOut);
 		if (!builtApp) throw new Error(`nsh package did not produce a .app bundle under ${nshOut}`);
 

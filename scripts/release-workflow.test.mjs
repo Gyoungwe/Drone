@@ -67,6 +67,13 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 		raw.includes("secrets.DRONE_CORE_UPDATE_PRIVATE_KEY"),
 		"release.yml must reuse secrets.DRONE_CORE_UPDATE_PRIVATE_KEY for NSH hot-update signing",
 	);
+	assert.match(allRunText, /release not found/i);
+	assert.match(allRunText, /aborting release to avoid build rollback/);
+	assert.equal(
+		allRunText.includes("catch { console.log(0); }"),
+		false,
+		"release.yml must fail closed instead of defaulting PREV_HOT_SEQ to 0 on parse failure",
+	);
 	assert.match(allRunText, /generate-homebrew-cask\.mjs[\s\S]*--arm64-only/);
 
 	// Enforce pinned SHA-256 verification for both macOS and Windows immutable NSH nightly toolchain archives.
@@ -215,6 +222,7 @@ test("hot-channel.yml uses immutable NSH nightly toolchain and inherits the buil
 
 test("release.yml computes monotonic u32 build_number from hot-latest seq and uiPackage.build", () => {
 	const { raw } = readWorkflow("release.yml");
-	assert.match(raw, /m\.uiPackage\?\.build/);
+	assert.match(raw, /m\.uiPackage\.build/);
+	assert.match(raw, /invalid uiPackage\.build/);
 	assert.match(raw, /4294967295/);
 });

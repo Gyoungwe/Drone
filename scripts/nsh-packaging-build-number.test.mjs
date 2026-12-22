@@ -55,22 +55,32 @@ function setupMacFixture(dir) {
 	return { nshRepo, outDir, nodeBin, iconPath, hostDir, originalJson };
 }
 
-test("packageNshMacos patches and restores nsh.json --build-number and enforces assets/nsh-updater.json", () => {
+function createMacMockExec(expectedBuildInOutput) {
+	const state = { seenBuild: null, seenInputDir: null, sourceRawDuringRun: null };
+	const mockExec = (cmd, args) => {
+		if (cmd !== "nsh") return;
+		const inputDir = args[args.length - 1];
+		state.seenInputDir = inputDir;
+		state.seenBuild = JSON.parse(readFileSync(join(inputDir, "nsh.json"), "utf8")).build;
+		const appRoot = join(args[args.indexOf("--out") + 1], "Drone.app", "Contents");
+		mkdirSync(join(appRoot, "MacOS"), { recursive: true });
+		mkdirSync(join(appRoot, "Resources", "nsh", "assets"), { recursive: true });
+		writeFileSync(join(appRoot, "MacOS", "Drone"), "fake-macho");
+		const cfg = { id: "ai.drone.desktop", packages: { roots: ["abc"] } };
+		if (expectedBuildInOutput !== undefined) cfg.build = expectedBuildInOutput;
+		writeFileSync(join(appRoot, "Resources", "nsh", "assets", "nsh-updater.json"), JSON.stringify(cfg));
+	};
+	return { state, mockExec };
+}
+
+test("packageNshMacos stages --build-number without mutating input nsh.json and verifies output build", () => {
 	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-buildnum-test-"));
 	try {
 		const f = setupMacFixture(dir);
-		let seenBuild = null;
-		const mockExec = (cmd, args) => {
-			if (cmd !== "nsh") return;
-			seenBuild = JSON.parse(readFileSync(join(f.nshRepo, "nsh.json"), "utf8")).build;
-			const appRoot = join(args[args.indexOf("--out") + 1], "Drone.app", "Contents");
-			mkdirSync(join(appRoot, "MacOS"), { recursive: true });
-			mkdirSync(join(appRoot, "Resources", "nsh", "assets"), { recursive: true });
-			writeFileSync(join(appRoot, "MacOS", "Drone"), "fake-macho");
-			writeFileSync(
-				join(appRoot, "Resources", "nsh", "assets", "nsh-updater.json"),
-				JSON.stringify({ id: "ai.drone.desktop", packages: { roots: ["abc"] } }),
-			);
+		const { state, mockExec } = createMacMockExec(1_798_000_555);
+		const wrapExec = (cmd, args) => {
+			if (cmd === "nsh") state.sourceRawDuringRun = readFileSync(join(f.nshRepo, "nsh.json"), "utf8");
+			mockExec(cmd, args);
 		};
 		const base = {
 			nshRepo: f.nshRepo,
@@ -81,38 +91,62 @@ test("packageNshMacos patches and restores nsh.json --build-number and enforces 
 			icon: f.iconPath,
 			skipDmg: true,
 		};
-		const res = packageNshMacos({ ...base, buildNumber: 1_798_000_555 }, { execFileSync: mockExec });
-		assert.equal(seenBuild, 1_798_000_555);
+		const res = packageNshMacos({ ...base, buildNumber: 1_798_000_555 }, { execFileSync: wrapExec });
+		assert.equal(state.seenBuild, 1_798_000_555);
+		assert.notEqual(state.seenInputDir, f.nshRepo);
+		assert.equal(state.sourceRawDuringRun, f.originalJson);
 		assert.equal(readFileSync(join(f.nshRepo, "nsh.json"), "utf8"), f.originalJson);
 		assert.equal(
-			verifyMacAppStructure(res.appPath, { skipCodesign: true, requireUpdaterConfig: true }).hasUpdaterConfig,
+			verifyMacAppStructure(res.appPath, {
+				skipCodesign: true,
+				requireUpdaterConfig: true,
+				expectedBuildNumber: 1_798_000_555,
+			}).hasUpdaterConfig,
 			true,
 		);
 		for (const badBuild of [0x1_0000_0000, "0123", "0x10", "1e5", "", " 42 ", 0, -5, 1.5]) {
 			assert.throws(
-				() => packageNshMacos({ ...base, buildNumber: badBuild }, { execFileSync: mockExec }),
+				() => packageNshMacos({ ...base, buildNumber: badBuild }, { execFileSync: wrapExec }),
 				/Invalid --build-number/,
 			);
 		}
 		assert.equal(parseMacPackageArgs(["--build-number", "0123"]).buildNumber, "0123");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
-		// Reject invalid embedded updater config schema (empty root string)
-		writeFileSync(
-			join(res.appPath, "Contents", "Resources", "nsh", "assets", "nsh-updater.json"),
-			JSON.stringify({ id: "ai.drone.desktop", packages: { roots: ["   "] } }),
-		);
+test("packageNshMacos fails when output nsh-updater.json omits or mismatches build or input is symlink", () => {
+	const dir = mkdtempSync(join(tmpdir(), "drone-nsh-buildnum-missing-"));
+	try {
+		const f = setupMacFixture(dir);
+		const base = {
+			nshRepo: f.nshRepo,
+			hostDir: f.hostDir,
+			version: "0.43.0",
+			out: f.outDir,
+			nodeBin: f.nodeBin,
+			icon: f.iconPath,
+			skipDmg: true,
+		};
+		const missing = createMacMockExec(undefined);
 		assert.throws(
-			() => verifyMacAppStructure(res.appPath, { skipCodesign: true, requireUpdaterConfig: true }),
-			/Invalid macOS nsh-updater\.json/,
+			() => packageNshMacos({ ...base, buildNumber: 1_798_000_555 }, { execFileSync: missing.mockExec }),
+			/build mismatch: expected 1798000555, got undefined/,
 		);
-
+		const wrong = createMacMockExec(42);
+		assert.throws(
+			() => packageNshMacos({ ...base, buildNumber: 1_798_000_555 }, { execFileSync: wrong.mockExec }),
+			/build mismatch: expected 1798000555, got 42/,
+		);
+		assert.equal(readFileSync(join(f.nshRepo, "nsh.json"), "utf8"), f.originalJson);
 		if (process.platform !== "win32") {
 			const realCfg = join(dir, "real-nsh.json");
 			writeFileSync(realCfg, f.originalJson);
 			rmSync(join(f.nshRepo, "nsh.json"));
 			symlinkSync(realCfg, join(f.nshRepo, "nsh.json"));
 			assert.throws(
-				() => packageNshMacos({ ...base, buildNumber: 123 }, { execFileSync: mockExec }),
+				() => packageNshMacos({ ...base, buildNumber: 123 }, { execFileSync: wrong.mockExec }),
 				/non-symlink regular file/,
 			);
 		}
