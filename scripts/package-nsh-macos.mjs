@@ -22,12 +22,14 @@ import { REPO_ROOT } from "./lib/script-utils.mjs";
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+const MAX_NSH_BUILD_NUMBER = 0xffffffff;
 
 export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 	const opts = {
 		nshRepo: "",
 		hostDir: "",
 		version: "",
+		buildNumber: undefined,
 		out: "",
 		nodeBin: process.execPath,
 		icon: join(REPO_ROOT, "assets/icon.png"),
@@ -38,6 +40,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		"--nsh-repo": "nshRepo",
 		"--host-dir": "hostDir",
 		"--version": "version",
+		"--build-number": "buildNumber",
 		"--out": "out",
 		"--node-bin": "nodeBin",
 		"--icon": "icon",
@@ -48,13 +51,46 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		const key = valueKeys[arg];
 		if (key) {
 			const val = argv[i + 1] ?? "";
-			opts[key] = key === "version" ? val.replace(/^v/, "") : val;
+			opts[key] = key === "version" ? val.replace(/^v/, "") : key === "buildNumber" ? Number(val) : val;
 			i += 1;
 		} else if (arg === "--skip-dmg" && "skipDmg" in opts) {
 			opts.skipDmg = true;
 		}
 	}
 	return opts;
+}
+
+export function nshRepoDeclaresUpdater(nshRepo) {
+	const cfgPath = join(nshRepo, "nsh.json");
+	if (!existsSync(cfgPath)) return false;
+	const parsed = JSON.parse(readFileSync(cfgPath, "utf8"));
+	return Boolean(parsed && typeof parsed === "object" && parsed.updater);
+}
+
+export function assertPackagedUpdaterConfig(nshDir, label) {
+	const configPath = join(nshDir, "assets", "nsh-updater.json");
+	if (!existsSync(configPath)) {
+		throw new Error(`Missing embedded ${label} updater config: ${configPath}`);
+	}
+	const st = lstatSync(configPath);
+	if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) {
+		throw new Error(`Invalid embedded ${label} updater config: ${configPath}`);
+	}
+}
+
+export function withPatchedNshBuildNumber(nshRepo, buildNumber, fn) {
+	if (buildNumber === undefined) return fn();
+	const cfgPath = join(nshRepo, "nsh.json");
+	if (!existsSync(cfgPath)) throw new Error(`Missing nsh.json for --build-number: ${cfgPath}`);
+	const originalRaw = readFileSync(cfgPath, "utf8");
+	const parsed = JSON.parse(originalRaw);
+	const next = { ...parsed, build: buildNumber };
+	writeFileSync(cfgPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+	try {
+		return fn();
+	} finally {
+		writeFileSync(cfgPath, originalRaw, "utf8");
+	}
 }
 
 export function parseMacPackageArgs(argv) {
@@ -159,54 +195,69 @@ export function validateCommonNshPackageOptions(options) {
 	if (!VERSION_RE.test(version)) throw new Error(`Invalid semver --version: "${options.version}"`);
 	if (!existsSync(nodeBin)) throw new Error(`Missing --node-bin binary: ${nodeBin}`);
 	if (!existsSync(icon)) throw new Error(`Missing --icon file: ${icon}`);
-	return { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin: options.nshBin ?? "nsh" };
+	let buildNumber;
+	if (options.buildNumber !== undefined && options.buildNumber !== "") {
+		buildNumber = Number(options.buildNumber);
+		if (!Number.isSafeInteger(buildNumber) || buildNumber <= 0 || buildNumber > MAX_NSH_BUILD_NUMBER) {
+			throw new Error(
+				`Invalid --build-number "${options.buildNumber}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`,
+			);
+		}
+	}
+	return { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin: options.nshBin ?? "nsh" };
 }
 
 export function packageNshMacos(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
 	const makeSymlink = deps.symlinkSync ?? symlinkSync;
-	const { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin } =
+	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
+	const requiresUpdaterConfig = nshRepoDeclaresUpdater(nshRepo);
 	mkdirSync(outDir, { recursive: true });
 	const tmpWork = mkdtempSync(join(tmpdir(), "drone-nsh-mac-"));
 
 	try {
 		const nshOut = join(tmpWork, "nsh-out");
 		mkdirSync(nshOut, { recursive: true });
-		runExec(
-			nshBin,
-			[
-				"package",
-				"--target",
-				"macos",
-				"--sign",
-				"-",
-				"--arch",
-				"arm64",
-				"--id",
-				"ai.drone.desktop",
-				"--name",
-				"Drone",
-				"--app-version",
-				version,
-				"--icon",
-				icon,
-				"--out",
-				nshOut,
-				nshRepo,
-			],
-			{
-				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
-				stdio: "inherit",
-			},
-		);
+		withPatchedNshBuildNumber(nshRepo, buildNumber, () => {
+			runExec(
+				nshBin,
+				[
+					"package",
+					"--target",
+					"macos",
+					"--sign",
+					"-",
+					"--arch",
+					"arm64",
+					"--id",
+					"ai.drone.desktop",
+					"--name",
+					"Drone",
+					"--app-version",
+					version,
+					"--icon",
+					icon,
+					"--out",
+					nshOut,
+					nshRepo,
+				],
+				{
+					env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
+					stdio: "inherit",
+				},
+			);
+		});
 		const builtApp = findAppBundle(nshOut);
 		if (!builtApp) throw new Error(`nsh package did not produce a .app bundle under ${nshOut}`);
 
 		const appOutPath = join(outDir, "Drone.app");
 		rmSync(appOutPath, { recursive: true, force: true });
 		cpSync(builtApp, appOutPath, { recursive: true });
+		if (requiresUpdaterConfig) {
+			assertPackagedUpdaterConfig(join(appOutPath, "Contents", "Resources", "nsh"), "macOS");
+		}
 
 		const runtimeDir = join(appOutPath, "Contents", "Resources", "runtime");
 		const hostOutDir = join(appOutPath, "Contents", "Resources", "host");

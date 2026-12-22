@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
 	accessSync,
+	chmodSync,
 	cpSync,
 	existsSync,
 	constants as fsConstants,
@@ -166,6 +167,39 @@ function replaceDirContentsInPlace(sourceDir: string, targetDir: string): void {
 	}
 }
 
+function normalizeAppBundlePermissions(rootDir: string, platform: NodeJS.Platform = process.platform): void {
+	if (platform === "win32") return;
+	const rootSt = lstatSync(rootDir);
+	if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return;
+	chmodSync(rootDir, 0o755);
+	for (const entry of readdirSync(rootDir)) {
+		const full = join(rootDir, entry);
+		const st = lstatSync(full);
+		if (st.isSymbolicLink()) continue;
+		if (st.isDirectory()) {
+			normalizeAppBundlePermissions(full, platform);
+		} else if (st.isFile()) {
+			chmodSync(full, 0o644);
+		}
+	}
+}
+
+function wrapLockedRenameError(error: unknown, targetDir: string): unknown {
+	const err = error as { code?: unknown; message?: unknown };
+	const code = typeof err?.code === "string" ? err.code : null;
+	if (code === "EBUSY" || code === "EPERM" || code === "EACCES") {
+		const detail = typeof err.message === "string" ? err.message : String(error);
+		return Object.assign(
+			new Error(`UI directory swap blocked by file lock (${code}) at ${targetDir}: ${detail}`),
+			{
+				code,
+				cause: error,
+			},
+		);
+	}
+	return error;
+}
+
 function swapDirectoryAtomic(sourceDir: string, targetDir: string, backupDir: string): void {
 	const parentDir = dirname(targetDir);
 	const canSwapInParent = isRegularNonSymlinkDir(parentDir) && isDirWritable(parentDir);
@@ -176,6 +210,7 @@ function swapDirectoryAtomic(sourceDir: string, targetDir: string, backupDir: st
 		let movedPrev = false;
 		try {
 			cpSync(sourceDir, siblingNext, { recursive: true, dereference: false });
+			normalizeAppBundlePermissions(siblingNext);
 			renameSync(targetDir, siblingPrev);
 			movedPrev = true;
 			renameSync(siblingNext, targetDir);
@@ -187,18 +222,20 @@ function swapDirectoryAtomic(sourceDir: string, targetDir: string, backupDir: st
 				rmSync(targetDir, { recursive: true, force: true });
 				renameSync(siblingPrev, targetDir);
 			}
-			throw error;
+			throw wrapLockedRenameError(error, targetDir);
 		}
 	}
 	try {
 		replaceDirContentsInPlace(sourceDir, targetDir);
+		normalizeAppBundlePermissions(targetDir);
 	} catch (error) {
 		try {
 			replaceDirContentsInPlace(backupDir, targetDir);
+			normalizeAppBundlePermissions(targetDir);
 		} catch {
 			// Best-effort rollback of in-place replacement; rethrow original error.
 		}
-		throw error;
+		throw wrapLockedRenameError(error, targetDir);
 	}
 }
 

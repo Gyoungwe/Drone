@@ -15,6 +15,10 @@ const MACOS_RELAUNCH_SCRIPT = [
 	"  sleep 0.1",
 	"  i=$((i + 1))",
 	"done",
+	'if kill -0 "$DRONE_RELAUNCH_PPID" 2>/dev/null; then',
+	'  echo "[drone-restart] parent PID $DRONE_RELAUNCH_PPID did not exit within 15s; aborting relaunch" >&2',
+	"  exit 1",
+	"fi",
 	'exec /usr/bin/open -n "$DRONE_RELAUNCH_APP"',
 ].join("\n");
 
@@ -24,6 +28,7 @@ const WINDOWS_RELAUNCH_SCRIPT = [
 	"  if (-not (Get-Process -Id $pidNum -ErrorAction SilentlyContinue)) { break }",
 	"  Start-Sleep -Milliseconds 100",
 	"}",
+	'if (Get-Process -Id $pidNum -ErrorAction SilentlyContinue) { [Console]::Error.WriteLine("[drone-restart] parent PID $pidNum did not exit within 15s; aborting relaunch"); exit 1 }',
 	"Start-Process -FilePath $env:DRONE_RELAUNCH_EXE",
 ].join("; ");
 
@@ -111,6 +116,36 @@ function unsupported(reason: string): AppRestartResult {
 	return { ok: false, method: "unsupported", message: UNSUPPORTED_MESSAGE, reason };
 }
 
+function reportRelaunchError(detail: string): void {
+	try {
+		process.stderr.write(`[drone-restart] ${detail}\n`);
+	} catch {
+		// Best-effort stderr diagnostic only.
+	}
+}
+
+function spawnDetachedRelauncher(
+	spawnFn: NonNullable<RestartAppOptions["spawnImpl"]>,
+	cmd: string,
+	args: readonly string[],
+	opts: SpawnOptions,
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+	try {
+		const child = spawnFn(cmd, args, opts);
+		child.on?.("error", (err) => {
+			reportRelaunchError(
+				`relauncher spawn error (${cmd}): ${err instanceof Error ? err.message : String(err)}`,
+			);
+		});
+		child.unref();
+		return { ok: true };
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		reportRelaunchError(`failed to spawn relauncher (${cmd}): ${reason}`);
+		return { ok: false, reason };
+	}
+}
+
 /**
  * Relaunches the packaged Drone app after a hot update. Strictly reads only the
  * trusted `DRONE_APP_EXEC_PATH` environment variable (never accepts RPC arguments).
@@ -136,7 +171,7 @@ export function requestAppRestart(opts: RestartAppOptions = {}): AppRestartResul
 		if (!appPath) {
 			return unsupported("DRONE_APP_EXEC_PATH does not resolve to an existing .app bundle");
 		}
-		const child = spawnFn("/bin/sh", ["-c", MACOS_RELAUNCH_SCRIPT], {
+		const spawned = spawnDetachedRelauncher(spawnFn, "/bin/sh", ["-c", MACOS_RELAUNCH_SCRIPT], {
 			detached: true,
 			stdio: "ignore",
 			env: buildCleanRelaunchEnv(env, {
@@ -144,8 +179,14 @@ export function requestAppRestart(opts: RestartAppOptions = {}): AppRestartResul
 				DRONE_RELAUNCH_PPID: String(parentPid),
 			}),
 		});
-		child.on?.("error", () => undefined);
-		child.unref();
+		if (!spawned.ok) {
+			return {
+				ok: false,
+				method: "unsupported",
+				message: "自动重启启动器拉起失败，请手动重启应用生效",
+				reason: spawned.reason,
+			};
+		}
 		scheduleSignal(parentPid);
 		return { ok: true, method: "macos-open", message: RELAUNCH_MESSAGE };
 	}
@@ -155,7 +196,8 @@ export function requestAppRestart(opts: RestartAppOptions = {}): AppRestartResul
 		if (!exePath) {
 			return unsupported("DRONE_APP_EXEC_PATH does not point to an existing Drone.exe file");
 		}
-		const child = spawnFn(
+		const spawned = spawnDetachedRelauncher(
+			spawnFn,
 			"powershell.exe",
 			["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_RELAUNCH_SCRIPT],
 			{
@@ -168,8 +210,14 @@ export function requestAppRestart(opts: RestartAppOptions = {}): AppRestartResul
 				}),
 			},
 		);
-		child.on?.("error", () => undefined);
-		child.unref();
+		if (!spawned.ok) {
+			return {
+				ok: false,
+				method: "unsupported",
+				message: "自动重启启动器拉起失败，请手动重启应用生效",
+				reason: spawned.reason,
+			};
+		}
 		scheduleSignal(parentPid);
 		return { ok: true, method: "windows-relaunch", message: RELAUNCH_MESSAGE };
 	}

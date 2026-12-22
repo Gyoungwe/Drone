@@ -6,10 +6,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
 import {
+	assertPackagedUpdaterConfig,
 	mergeSha256Sums,
+	nshRepoDeclaresUpdater,
 	parseCommonNshPackageArgs,
 	readHostEntrySha256,
 	validateCommonNshPackageOptions,
+	withPatchedNshBuildNumber,
 } from "./package-nsh-macos.mjs";
 
 export function parseWindowsPackageArgs(argv) {
@@ -43,44 +46,50 @@ function createZipArchive(sourceDir, zipPath, runExec, platform) {
 export function packageNshWindows(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
 	const platform = deps.platform ?? process.platform;
-	const { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin } =
+	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
+	const requiresUpdaterConfig = nshRepoDeclaresUpdater(nshRepo);
 	mkdirSync(outDir, { recursive: true });
 	const tmpWork = mkdtempSync(join(tmpdir(), "drone-nsh-win-"));
 
 	try {
 		const nshOut = join(tmpWork, "nsh-out");
 		mkdirSync(nshOut, { recursive: true });
-		runExec(
-			nshBin,
-			[
-				"package",
-				"--target",
-				"windows",
-				"--id",
-				"ai.drone.desktop",
-				"--name",
-				"Drone",
-				"--app-version",
-				version,
-				"--icon",
-				icon,
-				"--out",
-				nshOut,
-				nshRepo,
-			],
-			{
-				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
-				stdio: "inherit",
-			},
-		);
+		withPatchedNshBuildNumber(nshRepo, buildNumber, () => {
+			runExec(
+				nshBin,
+				[
+					"package",
+					"--target",
+					"windows",
+					"--id",
+					"ai.drone.desktop",
+					"--name",
+					"Drone",
+					"--app-version",
+					version,
+					"--icon",
+					icon,
+					"--out",
+					nshOut,
+					nshRepo,
+				],
+				{
+					env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
+					stdio: "inherit",
+				},
+			);
+		});
 
 		const builtDir = findWindowsAppDir(nshOut);
 		if (!builtDir) throw new Error(`nsh package did not produce Drone.exe under ${nshOut}`);
 
 		const stageDir = join(tmpWork, "Drone");
 		cpSync(builtDir, stageDir, { recursive: true });
+		if (requiresUpdaterConfig) {
+			assertPackagedUpdaterConfig(join(stageDir, "nsh"), "Windows");
+		}
 		const runtimeDir = join(stageDir, "resources", "runtime");
 		const hostOutDir = join(stageDir, "resources", "host");
 		mkdirSync(runtimeDir, { recursive: true });
