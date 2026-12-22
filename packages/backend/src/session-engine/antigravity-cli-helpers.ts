@@ -1,30 +1,41 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, lstatSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const LOGOUT_TIMEOUT_MS = 5_000;
+const KILL_GRACE_MS = 1_000;
 const WIN_CMD_META_RE = /[&|<>^%!;"'`]/;
 const DEFAULT_WIN_COMSPEC = "C:\\Windows\\System32\\cmd.exe";
 const AUTH_CACHE_FILE_RE = /(?:auth|token|oauth|account|onboard)/iu;
 const AUTH_ERROR_RE =
 	/account verification is required|verify your account|SUBSCRIPTION_REQUIRED|eligibility check failed|not eligible|onboarding failed|ineligible/iu;
 
-function hasAsciiControlChar(value: string): boolean {
+export function hasControlChar(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true;
 	}
 	return false;
 }
 
 function resolveSafeComSpec(env: NodeJS.ProcessEnv): string {
 	const raw = env.ComSpec?.trim();
-	if (!raw || hasAsciiControlChar(raw) || WIN_CMD_META_RE.test(raw)) return DEFAULT_WIN_COMSPEC;
+	if (!raw || hasControlChar(raw) || WIN_CMD_META_RE.test(raw)) return DEFAULT_WIN_COMSPEC;
 	if (!/^[a-z]:\\.+\\cmd\.exe$/i.test(raw)) return DEFAULT_WIN_COMSPEC;
 	return raw;
 }
 
-export function killAgyProcessTree(child: ChildProcess, platform: NodeJS.Platform): void {
+function isChildExited(child: ChildProcess): boolean {
+	return typeof child.exitCode === "number" || typeof child.signalCode === "string";
+}
+
+export function killAgyProcessTree(
+	child: ChildProcess,
+	platform: NodeJS.Platform,
+	graceMs = KILL_GRACE_MS,
+): void {
+	if (isChildExited(child)) return;
 	if (platform === "win32" && typeof child.pid === "number" && child.pid > 0) {
 		try {
 			execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
@@ -36,7 +47,37 @@ export function killAgyProcessTree(child: ChildProcess, platform: NodeJS.Platfor
 			// Fall back to direct kill if taskkill fails or process already exited.
 		}
 	}
-	if (!child.killed) child.kill("SIGKILL");
+	if (child.killed) return;
+	let exited = false;
+	let grace: ReturnType<typeof setTimeout> | undefined;
+	const onExited = () => {
+		exited = true;
+		if (grace) clearTimeout(grace);
+		child.off("exit", onExited);
+		child.off("close", onExited);
+	};
+	child.once("exit", onExited);
+	child.once("close", onExited);
+	try {
+		child.kill("SIGTERM");
+	} catch {
+		onExited();
+		return;
+	}
+	if (exited || isChildExited(child)) {
+		onExited();
+		return;
+	}
+	grace = setTimeout(() => {
+		onExited();
+		if (isChildExited(child)) return;
+		try {
+			child.kill("SIGKILL");
+		} catch {
+			// Process already exited.
+		}
+	}, graceMs);
+	grace.unref?.();
 }
 
 export function buildAgySpawnSpec(
@@ -46,12 +87,17 @@ export function buildAgySpawnSpec(
 	env: NodeJS.ProcessEnv,
 	stdio: ["pipe", "pipe", "pipe"] | ["ignore", "ignore", "ignore"] = ["pipe", "pipe", "pipe"],
 ) {
-	if (!agyBin || hasAsciiControlChar(agyBin)) {
+	if (!agyBin || hasControlChar(agyBin)) {
 		throw new Error("Unsafe Windows command wrapper path");
 	}
 	const isWinCmd = platform === "win32" && /\.(?:cmd|bat)$/iu.test(agyBin);
 	if (isWinCmd && WIN_CMD_META_RE.test(agyBin)) {
 		throw new Error("Unsafe Windows command wrapper path");
+	}
+	for (const arg of subArgs) {
+		if (!arg || hasControlChar(arg) || (isWinCmd && (/\s/u.test(arg) || WIN_CMD_META_RE.test(arg)))) {
+			throw new Error("Unsafe agy command argument");
+		}
 	}
 	return {
 		cmd: isWinCmd ? resolveSafeComSpec(env) : agyBin,
@@ -65,12 +111,106 @@ export function buildAgySpawnSpec(
 	};
 }
 
-export function listAgyAuthCacheFiles(cacheDir: string): string[] {
+/** Verify `dirPath` stays within `rootDir` and neither `rootDir` nor any existing ancestor/component is a symlink. */
+export function assertSafeIsolatedDir(rootDir: string, dirPath: string): "ok" | "missing" {
+	const resolvedRoot = resolve(rootDir);
+	const resolvedDir = resolve(dirPath);
+	const rel = relative(resolvedRoot, resolvedDir);
+	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+		throw new Error("Path escapes isolated Antigravity directory");
+	}
+	const inspectDir = (candidate: string): "dir" | "missing" => {
+		try {
+			const info = lstatSync(candidate);
+			if (info.isSymbolicLink() || !info.isDirectory()) {
+				throw new Error("Refusing to traverse symlink outside isolated Antigravity directory");
+			}
+			return "dir";
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return "missing";
+			throw error;
+		}
+	};
+	if (inspectDir(resolvedRoot) === "missing") return "missing";
+	if (!rel) return "ok";
+	let cur = resolvedRoot;
+	for (const seg of rel.split(/[\\/]/u)) {
+		if (!seg || seg === ".") continue;
+		cur = join(cur, seg);
+		if (inspectDir(cur) === "missing") return "missing";
+	}
+	return "ok";
+}
+
+export async function safeUnlinkIsolatedFile(rootDir: string, filePath: string): Promise<void> {
+	if (assertSafeIsolatedDir(rootDir, dirname(filePath)) === "missing") return;
 	try {
-		if (!existsSync(cacheDir)) return [];
-		return readdirSync(cacheDir)
-			.filter((name) => AUTH_CACHE_FILE_RE.test(name) && name.endsWith(".json"))
-			.map((name) => join(cacheDir, name));
+		const info = lstatSync(filePath);
+		if (info.isDirectory()) return;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return;
+		throw error;
+	}
+	await rm(filePath, { force: true });
+}
+
+export function chmodIsolatedRegularFiles(files: readonly string[]): void {
+	for (const file of files) {
+		try {
+			const info = lstatSync(file);
+			if (info.isFile() && !info.isSymbolicLink()) chmodSync(file, 0o600);
+		} catch {
+			// Skip absent or inaccessible token files.
+		}
+	}
+}
+
+export function awaitLoginChild(
+	spawned: ChildProcess,
+	controller: AbortController,
+	onSettled: () => void,
+): Promise<number | null> {
+	return new Promise<number | null>((resolveCode, rejectCode) => {
+		const onExit = () => {
+			if (controller.signal.aborted) {
+				spawned.stdout?.destroy();
+				spawned.stderr?.destroy();
+			}
+		};
+		spawned.once("exit", onExit);
+		spawned.once("error", (err) => {
+			onSettled();
+			spawned.off("exit", onExit);
+			rejectCode(err);
+		});
+		spawned.once("close", (code) => {
+			onSettled();
+			spawned.off("exit", onExit);
+			resolveCode(code);
+		});
+	});
+}
+
+export function listAgyAuthCacheFiles(cacheDir: string, rootDir?: string): string[] {
+	if (rootDir) {
+		if (assertSafeIsolatedDir(rootDir, cacheDir) === "missing") return [];
+	} else {
+		try {
+			const info = lstatSync(cacheDir);
+			if (info.isSymbolicLink() || !info.isDirectory()) return [];
+		} catch {
+			return [];
+		}
+	}
+	try {
+		return readdirSync(cacheDir, { withFileTypes: true })
+			.filter(
+				(entry) =>
+					(entry.isFile() || entry.isSymbolicLink()) &&
+					AUTH_CACHE_FILE_RE.test(entry.name) &&
+					entry.name.endsWith(".json"),
+			)
+			.map((entry) => join(cacheDir, entry.name));
 	} catch {
 		return [];
 	}
@@ -104,9 +244,11 @@ export async function runBestEffortAgyLogout(params: {
 	agyBin: string;
 	env: NodeJS.ProcessEnv;
 	platform: NodeJS.Platform;
+	signal?: AbortSignal;
 	spawnFn?: typeof spawn;
 	timeoutMs?: number;
 }): Promise<void> {
+	if (params.signal?.aborted) return;
 	let spec: ReturnType<typeof buildAgySpawnSpec>;
 	try {
 		spec = buildAgySpawnSpec(params.agyBin, ["logout"], params.platform, params.env, [
@@ -119,18 +261,29 @@ export async function runBestEffortAgyLogout(params: {
 	}
 	await new Promise<void>((resolveDone) => {
 		let settled = false;
+		let child: ChildProcess;
+		try {
+			child = (params.spawnFn ?? spawn)(spec.cmd, spec.args, spec.options);
+		} catch {
+			resolveDone();
+			return;
+		}
 		const finish = () => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			params.signal?.removeEventListener("abort", onAbort);
+			child.off("error", finish);
+			child.off("close", finish);
 			resolveDone();
 		};
-		const child = (params.spawnFn ?? spawn)(spec.cmd, spec.args, spec.options);
-		const timer = setTimeout(() => {
+		const onAbort = () => {
 			killAgyProcessTree(child, params.platform);
 			finish();
-		}, params.timeoutMs ?? LOGOUT_TIMEOUT_MS);
+		};
+		const timer = setTimeout(onAbort, params.timeoutMs ?? LOGOUT_TIMEOUT_MS);
 		timer.unref?.();
+		params.signal?.addEventListener("abort", onAbort, { once: true });
 		child.once("error", finish);
 		child.once("close", finish);
 	});

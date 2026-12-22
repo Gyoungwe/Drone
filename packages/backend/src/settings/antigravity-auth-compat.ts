@@ -1,4 +1,5 @@
 import type { ProviderInfo } from "@drone/shared";
+import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { extractEmailFromIdToken } from "../session-engine/antigravity-account";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
@@ -272,8 +273,17 @@ export async function removeAntigravityAuthKeys(authPath: string): Promise<void>
 
 export async function cleanupAntigravityLogout(agentDir: string, authPath: string): Promise<void> {
 	clearLastAgyModelsError(agentDir);
-	await clearDroneAgyLogin(agentDir, { runCliLogout: true, agyBin: resolveLocalAgyBinary() });
-	await removeAntigravityAuthKeys(authPath);
+	try {
+		await clearDroneAgyLogin(agentDir, { runCliLogout: true, agyBin: resolveLocalAgyBinary() });
+	} finally {
+		await removeAntigravityAuthKeys(authPath);
+	}
+}
+
+export function sanitizeCatalogError(raw?: string): string | undefined {
+	const trimmed = raw?.trim();
+	if (!trimmed) return undefined;
+	return redactSecrets(trimmed, undefined, REDACTED, { highEntropy: false }).trim() || undefined;
 }
 
 export function assertSyncCatalogHealthy(params: {
@@ -283,7 +293,8 @@ export function assertSyncCatalogHealthy(params: {
 	catalogError?: string;
 }): void {
 	if (params.providerId === ANTIGRAVITY_PROVIDER_ID && params.agyError) throw new Error(params.agyError);
-	if (params.total === 0 && params.catalogError) throw new Error(params.catalogError);
+	const safeCatalogError = sanitizeCatalogError(params.catalogError);
+	if (params.total === 0 && safeCatalogError) throw new Error(safeCatalogError);
 }
 
 /** Minimal runtime model descriptors so `testProvider("antigravity")` can probe even without local CLI models. */

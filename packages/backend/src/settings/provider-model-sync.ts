@@ -113,6 +113,7 @@ async function fetchSameOrigin(
 		missingLocationError: () => new Error("同步上游模型失败：重定向缺少目标地址"),
 		tooManyRedirectsError: () => new Error("同步上游模型失败：重定向次数过多"),
 		validateRedirect: (location, current) => {
+			if (hasAsciiControlChars(location)) throw new Error("同步上游模型失败：重定向目标地址无效");
 			let nextUrl: URL;
 			try {
 				nextUrl = new URL(location, current);
@@ -121,6 +122,7 @@ async function fetchSameOrigin(
 			}
 			if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:")
 				throw new Error("拒绝跳转到非 http(s) 协议");
+			if (nextUrl.username || nextUrl.password) throw new Error("拒绝包含内嵌凭据的重定向");
 			if (originUrl.protocol === "https:" && nextUrl.protocol !== "https:")
 				throw new Error("拒绝从 https 降级重定向到 http");
 			if (nextUrl.origin !== originUrl.origin) throw new Error("拒绝跨源重定向，以防 API 凭据泄漏");
@@ -165,6 +167,7 @@ async function fetchUpstreamPayload(
 		let res = await fetchSameOrigin(`${cleanBase}/models`, parsed, headers, fetchImpl, controller.signal);
 		let triedV1 = false;
 		if (res.status === 404 && canFallbackToV1) {
+			await res.body?.cancel().catch(() => undefined);
 			triedV1 = true;
 			res = await fetchSameOrigin(`${cleanBase}/v1/models`, parsed, headers, fetchImpl, controller.signal);
 		}

@@ -28,6 +28,7 @@ import {
 	resolveAntigravityListState,
 	resolveProviderProbeCandidates,
 	runNetworkModelRefresh,
+	sanitizeCatalogError,
 } from "./antigravity-auth-compat";
 import {
 	assertModelsMeaningful,
@@ -165,13 +166,13 @@ export class SettingsService implements SettingsServicePort {
 	}
 
 	async getCatalogError(): Promise<string | undefined> {
-		return (await this.getRuntime()).getError?.()?.trim() || undefined;
+		return sanitizeCatalogError((await this.getRuntime()).getError?.());
 	}
 	private async buildProviderList(forceNetwork: boolean): Promise<ProviderInfo[]> {
 		const runtime = await this.getRuntime();
 		if (forceNetwork) await this.refreshNetworkModels();
 		else await runtime.refresh({ allowNetwork: false });
-		const catalogErr = runtime.getError?.();
+		const catalogErr = sanitizeCatalogError(runtime.getError?.());
 		if (catalogErr) settingsLog.warn("model catalog error", { error: catalogErr });
 		const [customs, usage] = await Promise.all([this.readCustomProviders(), this.usage.collect()]);
 		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
@@ -217,11 +218,6 @@ export class SettingsService implements SettingsServicePort {
 			await this.refreshLocalModels();
 		}
 	}
-	private assertModelsMeaningful(id: string, models: readonly { id: string }[]): void {
-		assertModelsMeaningful(id, models, BUILTIN_PROVIDER_IDS);
-	}
-	private buildCustomEntry = (input: CustomProviderInput, existing?: JsonObject): JsonObject =>
-		buildCustomProviderEntry(input, existing);
 	private async saveOptionalApiKey(providerId: string, rawKey?: string): Promise<void> {
 		const trimmed = rawKey?.trim();
 		if (trimmed)

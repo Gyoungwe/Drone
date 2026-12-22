@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
+import { buildAgySpawnSpec } from "./antigravity-cli-helpers";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
 	buildDroneAgyEnv,
@@ -106,15 +107,17 @@ export async function fetchDroneAgyModelsFallback(
 	};
 	const run =
 		deps.execAgyModels ??
-		((bin, runEnv, runSignal) =>
-			execFileAsync(bin, ["models"], {
+		((bin, runEnv, runSignal) => {
+			const spec = buildAgySpawnSpec(bin, ["models"], process.platform, runEnv);
+			return execFileAsync(spec.cmd, spec.args, {
 				env: runEnv,
 				timeout: AGY_MODELS_FALLBACK_TIMEOUT_MS,
 				signal: runSignal,
 				maxBuffer: 1024 * 1024,
-				shell: process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(bin),
 				windowsHide: true,
-			}));
+				...(spec.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+			});
+		});
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		if (signal?.aborted) return [];
 		try {

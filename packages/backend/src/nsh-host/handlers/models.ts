@@ -174,20 +174,29 @@ async function authorizeAndBroadcast(
 		(item) => item.provider === provider && (kind === undefined || item.authKind === kind),
 	);
 	if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
-	await authorize(ctx.backend, p);
-	settings?.invalidateCatalogCache?.();
-	await refreshAuthorizedProvider(settings, provider, p.authKind);
-	const result = (await listProviders()).find((q) => q.provider === provider);
-	if (!result?.connected) throw new Error("Authorization not confirmed");
-	if (models && typeof provider === "string")
-		await persistFreshDefaults(models, provider, await listModels());
-	invalidateSubscriptionQuota();
-	ctx.emitEvent({
-		type: "auth_changed",
-		provider: typeof provider === "string" ? provider : undefined,
-		action: "login",
-	});
-	return result;
+	try {
+		await authorize(ctx.backend, p);
+		settings?.invalidateCatalogCache?.();
+		await refreshAuthorizedProvider(settings, provider, p.authKind);
+		const result = (await listProviders()).find((q) => q.provider === provider);
+		if (!result?.connected) throw new Error("Authorization not confirmed");
+		if (models && typeof provider === "string")
+			await persistFreshDefaults(models, provider, await listModels());
+		invalidateSubscriptionQuota();
+		ctx.emitEvent({
+			type: "auth_changed",
+			provider: typeof provider === "string" ? provider : undefined,
+			action: "login",
+		});
+		return result;
+	} catch (error) {
+		if (provider === ANTIGRAVITY_PROVIDER_ID) {
+			settings?.invalidateCatalogCache?.();
+			invalidateSubscriptionQuota();
+			ctx.emitEvent({ type: "auth_changed", provider: ANTIGRAVITY_PROVIDER_ID, action: "logout" });
+		}
+		throw error;
+	}
 }
 
 export function modelHandlers(ctx: NshHostContext) {
@@ -205,9 +214,12 @@ export function modelHandlers(ctx: NshHostContext) {
 			if (!provider || !(await listProviders()).some((p) => p.provider === provider)) {
 				throw new NshHostError("INVALID_ARGS", "Unknown provider");
 			}
-			await settings.removeCredential(provider);
-			invalidateSubscriptionQuota();
-			ctx.emitEvent({ type: "auth_changed", provider, action: "logout" });
+			try {
+				await settings.removeCredential(provider);
+			} finally {
+				invalidateSubscriptionQuota();
+				ctx.emitEvent({ type: "auth_changed", provider, action: "logout" });
+			}
 			return listProviders();
 		},
 		"settings.configureModel": async (ref, patch) => {

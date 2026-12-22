@@ -57,15 +57,18 @@ export function resolveLocalAgyBinary(
 	const homeDir = options.homeDir ?? homedir();
 	const win = (options.platform ?? process.platform) === "win32";
 	const names = win ? ["agy.exe", "agy.cmd", "agy"] : ["agy"];
+	const localAppData = env.LOCALAPPDATA?.trim() ?? "";
+	const appData = env.APPDATA?.trim() ?? "";
 	const preferred = win
 		? [
 				env.AGY_BIN?.trim() ?? "",
 				join(homeDir, ".local", "bin", "agy.exe"),
 				join(homeDir, ".local", "bin", "agy.cmd"),
-				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "agy", "bin", "agy.exe") : "",
-				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Programs", "Antigravity", "agy.exe") : "",
-				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Antigravity", "bin", "agy.exe") : "",
-				env.APPDATA ? join(env.APPDATA, "npm", "agy.cmd") : "",
+				localAppData ? join(localAppData, "agy", "bin", "agy.exe") : "",
+				localAppData ? join(localAppData, "Programs", "Antigravity", "agy.exe") : "",
+				localAppData ? join(localAppData, "Antigravity", "bin", "agy.exe") : "",
+				appData ? join(appData, "npm", "agy.cmd") : "",
+				join(homeDir, "AppData", "Local", "agy", "bin", "agy.exe"),
 				join(homeDir, "AppData", "Local", "Programs", "Antigravity", "agy.exe"),
 			]
 		: [env.AGY_BIN?.trim() ?? "", join(homeDir, ".local", "bin", "agy")];

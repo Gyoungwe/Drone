@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { resolveAntigravityAccountEmail } from "../../session-engine/antigravity-account";
-import { hasDroneAgyLogin } from "../../session-engine/antigravity-cli-login";
+import { hasDroneAgyLogin, normalizeAntigravityProviderId } from "../../session-engine/antigravity-cli-login";
 import { SettingsManager } from "../../session-engine/sdk";
 import { getSubscriptionQuota, invalidateSubscriptionQuota } from "../../settings/subscription-quota";
 import { preferences } from "../state";
@@ -37,7 +37,7 @@ function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	return {
 		...modelApi,
 		"settings.syncUpstreamModels": async (rawProvider) => {
-			const provider = String(rawProvider ?? "");
+			const provider = normalizeAntigravityProviderId(String(rawProvider ?? ""));
 			if (!ctx.backend.settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
 			const result = await ctx.backend.settings.syncProviderModels({ providerId: provider });
 			const catalogError = await ctx.backend.settings.getCatalogError?.();

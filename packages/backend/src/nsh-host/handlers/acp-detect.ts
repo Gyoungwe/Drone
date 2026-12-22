@@ -63,11 +63,15 @@ export const ACP_SPECS: readonly AcpProbeSpec[] = [
 		id: "agy",
 		name: "Google Antigravity CLI",
 		binaries: ["agy"],
-		extraPaths: (home, env, win) => [
-			env.AGY_BIN?.trim() ?? "",
-			...(win && env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "agy", "bin", "agy.exe")] : []),
-			join(home, ".local", "bin", win ? "agy.exe" : "agy"),
-		],
+		extraPaths: (home, env, win) => {
+			const localAppData = env.LOCALAPPDATA?.trim() ?? "";
+			return [
+				env.AGY_BIN?.trim() ?? "",
+				...(win && localAppData ? [join(localAppData, "agy", "bin", "agy.exe")] : []),
+				...(win ? [join(home, "AppData", "Local", "agy", "bin", "agy.exe")] : []),
+				join(home, ".local", "bin", win ? "agy.exe" : "agy"),
+			];
+		},
 	},
 ];
 
