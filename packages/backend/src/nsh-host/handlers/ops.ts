@@ -1,7 +1,6 @@
 import type { PermissionAnswer } from "@drone/shared";
 import { DirectJobs, redactDirectOutput } from "../../compute/direct-job";
 import { runRemote } from "../../compute/direct-remote";
-import { normalizeLocalProjectDir } from "../../project/project-path";
 import { mapSharedComputeJob } from "../events-bridge";
 import {
 	type ComputeHost,
@@ -14,10 +13,10 @@ import {
 import { createBotOps } from "./bots";
 import { createJobDeleteOps } from "./ops-job-delete";
 import {
+	assertDirectDraftScope,
 	assertJobBelongsToProject,
 	listScopedJobs,
-	optionalSessionId,
-	resolveSessionProjectDir,
+	resolveDirectProjectScope,
 } from "./ops-job-scope";
 import { createProjectOps } from "./projects";
 
@@ -43,15 +42,16 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 	return {
 		"ops.prepareDirect": async (id, input) => {
 			if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Invalid input");
-			const payload = input as Record<string, unknown>;
-			const sessionId = optionalSessionId(payload.sessionId);
-			const fromSession = await resolveSessionProjectDir(ctx, sessionId);
-			const explicitProject = normalizeLocalProjectDir(payload.projectDir);
-			const projectDir = fromSession ?? explicitProject;
+			const {
+				sessionId: rawSessionId,
+				projectDir: rawProjectDir,
+				...rest
+			} = input as Record<string, unknown>;
+			const { sessionId, projectDir } = await resolveDirectProjectScope(ctx, rawSessionId, rawProjectDir);
 			return jobs.prepare(
 				await profile(id),
 				{
-					...payload,
+					...rest,
 					...(sessionId ? { sessionId } : {}),
 					...(projectDir ? { projectDir } : {}),
 				},
@@ -59,17 +59,11 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 			);
 		},
 		"ops.reviewDirect": async (id, approve, rawOptions) => {
-			if (approve !== true) return jobs.discard(String(id), DIRECT_UI_SCOPE);
-			const opts =
-				rawOptions && typeof rawOptions === "object" && !Array.isArray(rawOptions)
-					? (rawOptions as { sessionId?: unknown; projectDir?: unknown })
-					: {};
-			const sessionId = optionalSessionId(opts.sessionId);
-			const fromSession = await resolveSessionProjectDir(ctx, sessionId);
-			const explicitProject = normalizeLocalProjectDir(opts.projectDir);
-			return jobs.approve(String(id), DIRECT_UI_SCOPE, sessionId, fromSession ?? explicitProject);
+			const draftId = String(id);
+			const scope = await assertDirectDraftScope(ctx, jobs, draftId, DIRECT_UI_SCOPE, rawOptions);
+			if (approve !== true) return jobs.discard(draftId, DIRECT_UI_SCOPE);
+			return jobs.approve(draftId, DIRECT_UI_SCOPE, scope.sessionId, scope.projectDir);
 		},
-		"ops.getJobResult": async (id) => (await jobs.action(String(id), "result")).text,
 		"ops.testHost": async (rawId, accepted) => {
 			const id = String(rawId ?? "");
 			const start = Date.now();
@@ -318,6 +312,11 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 				text: redactDirectOutput(chunk.text ?? "", 262144),
 				cursor: chunk.cursor !== offset ? chunk.cursor : undefined,
 			};
+		},
+		"ops.getJobResult": async (rawId, rawOptions): Promise<string> => {
+			const id = String(rawId ?? "");
+			await assertJobBelongsToProject(ctx, adapter, jobs, id, rawOptions);
+			return (await jobs.action(id, "result")).text;
 		},
 		"ops.getJobLog": async (rawId, rawOptions): Promise<string> => {
 			const id = String(rawId ?? "");

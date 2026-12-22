@@ -169,8 +169,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
 	const sessions = new SessionService({
 		...options,
-		onDirectJob: (gate, event) =>
-			answerDirectJob(gate, event, compute, directJobs, (sessionId) => sessions.registry.get(sessionId)?.cwd),
+		onDirectJob: (gate, event) => answerDirectJob(gate, event, compute, directJobs, resolveSessionCwd),
 		runtime,
 		permissions,
 		inquiryDir: options.inquiryDir,

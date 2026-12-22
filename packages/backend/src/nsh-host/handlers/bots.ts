@@ -14,12 +14,13 @@ import {
 	type ScheduleEntry,
 } from "../types";
 import { botBindings, modelRef, saveBot, storeBotModel } from "./bot-models";
-import { formatRhythm, hydrateScheduleRuns, type ParsedRhythm, parseRhythm } from "./bots-helpers";
+import { formatRhythm, type ParsedRhythm, parseRhythm } from "./bots-helpers";
 import {
 	type BotProjectFilter,
 	buildBotMemberRow,
 	parseBotProjectFilter,
 	parseSchedulePatch,
+	scopedScheduleRuns,
 } from "./bots-project-scope";
 import { modelCatalog } from "./models";
 
@@ -161,10 +162,7 @@ async function schedules(bot: BotSummary, events: readonly DispatchEvent[], filt
 		bot.schedule.map(async (entry, index) => {
 			const id = ids[index] ?? "";
 			const due = entry.enabled ? nextDue(entry, Date.now()) : undefined;
-			const rawRuns = hydrateScheduleRuns(events, bot.id, id, entry.name);
-			const recentRuns = filter?.hasFilter
-				? await filterByProjectDir(rawRuns, filter.projectDir, (r) => r.projectDir)
-				: rawRuns;
+			const recentRuns = await scopedScheduleRuns(events, bot.id, id, entry.name, filter);
 			const latest = recentRuns[0];
 			const row: ScheduleEntry = {
 				id,

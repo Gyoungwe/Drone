@@ -4,7 +4,7 @@ import type { HostProfile } from "@drone/compute";
 import { REDACTED, redactSecrets, stripUrlCredentialsAndQuery } from "@gyoungwe/drone-contracts";
 import { redactDiagnosticText } from "../diagnostics";
 import { JsonStore } from "../json-store";
-import { normalizeLocalProjectDir } from "../project/project-path";
+import { areSameProjectPathsSync, normalizeLocalProjectDir } from "../project/project-path";
 import { type DirectReply, runRemote } from "./direct-remote";
 
 const DRAFT_TTL_MS = 15 * 60 * 1000;
@@ -141,10 +141,13 @@ export class DirectJobs {
 			typeof input.sessionId === "string" && input.sessionId.trim()
 				? lineField(input.sessionId).trim()
 				: undefined;
-		const projectDir =
+		const rawProjectDir =
 			input.projectDir !== undefined && input.projectDir !== null && input.projectDir !== ""
-				? normalizeLocalProjectDir(lineField(input.projectDir))
+				? lineField(input.projectDir)
 				: undefined;
+		const projectDir = rawProjectDir ? normalizeLocalProjectDir(rawProjectDir) : undefined;
+		if (rawProjectDir && (!projectDir || rawProjectDir.split(/[\\/]/).includes("..")))
+			throw Error("Invalid job path or command");
 		const copiedHost: HostProfile = {
 			...host,
 			...(host.jumpHosts ? { jumpHosts: [...host.jumpHosts] } : {}),
@@ -175,6 +178,20 @@ export class DirectJobs {
 			...(projectDir ? { projectDir } : {}),
 		};
 	}
+	getDraft(id: string, scope = "default") {
+		const draft = this.drafts.get(id);
+		if (!draft) return undefined;
+		if (Date.now() - draft.createdAt > DRAFT_TTL_MS) {
+			this.drafts.delete(id);
+			return undefined;
+		}
+		if (draft.scope !== scope) return undefined;
+		return {
+			id: draft.id,
+			...(draft.sessionId ? { sessionId: draft.sessionId } : {}),
+			...(draft.projectDir ? { projectDir: draft.projectDir } : {}),
+		};
+	}
 	discard(id: string, scope = "default") {
 		const draft = this.drafts.get(id);
 		if (draft && draft.scope === scope) this.drafts.delete(id);
@@ -187,6 +204,16 @@ export class DirectJobs {
 			throw Error("Approval expired");
 		}
 		if (draft.scope !== scope) throw Error("Approval scope mismatch");
+		const incomingProjectDir =
+			projectDir !== undefined && projectDir !== "" ? normalizeLocalProjectDir(projectDir) : undefined;
+		if (projectDir !== undefined && projectDir !== "" && !incomingProjectDir)
+			throw Error("Invalid projectDir");
+		if (
+			draft.projectDir &&
+			incomingProjectDir &&
+			!areSameProjectPathsSync(draft.projectDir, incomingProjectDir)
+		)
+			throw Error("Approval project scope mismatch");
 		this.drafts.delete(id);
 		const {
 			command,
@@ -196,8 +223,8 @@ export class DirectJobs {
 			projectDir: draftProjectDir,
 			...details
 		} = draft;
-		const resolvedSessionId = sessionId?.trim() || draftSessionId;
-		const resolvedProjectDir = normalizeLocalProjectDir(projectDir) ?? draftProjectDir;
+		const resolvedSessionId = draftSessionId || sessionId?.trim() || undefined;
+		const resolvedProjectDir = draftProjectDir ?? incomingProjectDir;
 		const entry: RecordEntry = {
 			...details,
 			command: redactDirectOutput(command, 65536),

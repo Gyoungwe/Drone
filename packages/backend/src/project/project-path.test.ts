@@ -39,27 +39,42 @@ it("normalizes Windows slashes, drive case, trailing slashes, and UNC paths whil
 	expect(foldProjectPath("C:\\", "win32")).toBe("c:\\");
 	expect(foldProjectPath("\\\\Server\\Share\\Lab\\", "win32")).toBe("\\\\server\\share\\lab");
 	expect(foldProjectPath("C:\\Users\\Alice\\\\Proj/", "win32")).toBe("c:\\users\\alice\\proj");
+	expect(foldProjectPath("C:\\Users\\Alice\\a\\..\\Proj\\", "win32")).toBe("c:\\users\\alice\\proj");
+	expect(foldProjectPath("/", "linux")).toBe("/");
+	expect(foldProjectPath("///", "linux")).toBe("/");
 });
 
 it("respects Linux case sensitivity and supports injected casefold probe", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-linux-case-")));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const upperDir = join(root, "ProjA");
+	const lowerDir = join(root, "proja");
+	await mkdir(upperDir, { recursive: true });
 	expect(foldProjectPath("/work/ProjA", { platform: "linux", foldsCase: () => false })).not.toBe(
 		foldProjectPath("/work/proja", { platform: "linux", foldsCase: () => false }),
 	);
 	expect(foldProjectPath("/work/ProjA", { platform: "linux", foldsCase: () => true })).toBe(
 		foldProjectPath("/work/proja", { platform: "linux", foldsCase: () => true }),
 	);
-	expect(
-		await areSameProjectPaths("/work/ProjA", "/work/proja", { platform: "linux", foldsCase: () => false }),
-	).toBe(false);
-	expect(
-		await areSameProjectPaths("/work/ProjA", "/work/proja", { platform: "linux", foldsCase: () => true }),
-	).toBe(true);
+	expect(await areSameProjectPaths(upperDir, lowerDir, { platform: "linux", foldsCase: () => false })).toBe(
+		false,
+	);
+	expect(await areSameProjectPaths(upperDir, lowerDir, { platform: "linux", foldsCase: () => true })).toBe(
+		true,
+	);
 });
 
-it("fails closed on empty, whitespace, or NUL paths", async () => {
+it("fails closed on empty, whitespace, relative, prefix-colliding, or NUL paths", async () => {
 	expect(await areSameProjectPaths("", "")).toBe(false);
 	expect(await areSameProjectPaths("/work/a", "")).toBe(false);
 	expect(await areSameProjectPaths("/work/a", "/work/a\0")).toBe(false);
+	expect(await areSameProjectPaths(process.cwd(), ".")).toBe(false);
+	expect(await areSameProjectPaths(process.cwd(), "./")).toBe(false);
+	expect(areSameProjectPathsSync(process.cwd(), ".")).toBe(false);
+	expect(await areSameProjectPaths("/work/proj", "/work/proj-2", "darwin")).toBe(false);
+	expect(foldProjectPath("C:relative", "win32")).toBe("");
+	expect(foldProjectPath("\\drive-relative", "win32")).toBe("");
+	expect(foldProjectPath("\\\\only-host", "win32")).toBe("");
 	expect(normalizeLocalProjectDir("")).toBeUndefined();
 	expect(normalizeLocalProjectDir("relative/path")).toBeUndefined();
 	expect(normalizeLocalProjectDir("/work/a\0b")).toBeUndefined();
@@ -67,12 +82,14 @@ it("fails closed on empty, whitespace, or NUL paths", async () => {
 	const items = [
 		{ id: "1", dir: "/work/a" },
 		{ id: "2", dir: undefined },
-		{ id: "3", dir: "/work/b" },
+		{ id: "3", dir: "/work/ab" },
+		{ id: "4", dir: process.cwd() },
 	];
 	expect(await filterByProjectDir(items, "/work/a/", (x) => x.dir, { platform: "darwin" })).toEqual([
 		{ id: "1", dir: "/work/a" },
 	]);
 	expect(await filterByProjectDir(items, "", (x) => x.dir)).toEqual([]);
+	expect(await filterByProjectDir(items, ".", (x) => x.dir)).toEqual([]);
 });
 
 it("matches saved project metadata lexically and session counts canonically in listProjectsNonBlocking", async () => {

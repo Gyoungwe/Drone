@@ -149,12 +149,23 @@ function makeBotFixture(agentDir: string, projA: string, projB: string) {
 	};
 	const runs = makeBotRuns(now, projA, projB);
 	const handoffs = [
-		makeHandoff("ho-a", "run-a", projA, now - 5_000),
-		makeHandoff("ho-b", "run-b", projB, now - 4_000),
+		makeHandoff("ho-a", "run-a", projA, now - 50_000),
+		...Array.from({ length: 10 }, (_, idx) =>
+			makeHandoff(`ho-b-${idx}`, `run-b-${idx}`, projB, now - (idx + 1) * 1_000),
+		),
 	];
 	const events: DispatchEvent[] = [
-		makeSchedEvent(1, "sched-task-a", "completed", projA, now - 9_000),
-		makeSchedEvent(2, "sched-task-b", "failed", projB, now - 3_000, "proj B failure"),
+		makeSchedEvent(1, "sched-task-a", "completed", projA, now - 50_000),
+		...Array.from({ length: 10 }, (_, idx) =>
+			makeSchedEvent(
+				idx + 2,
+				`sched-task-b-${idx}`,
+				"failed",
+				projB,
+				now - (idx + 1) * 1_000,
+				"proj B failure",
+			),
+		),
 	];
 	const botsPort = {
 		list: vi.fn(async () => [bot]),
@@ -187,6 +198,12 @@ it("projects and fail-closed filters bot runs, handoffs, and schedule runs by pr
 	const filteredSched = (await ops["ops.listSchedules"]?.({ projectDir: projA })) as ScheduleEntry[];
 	expect(filteredSched[0]?.lastOutcome).toBe("passed");
 	expect(filteredSched[0]?.recentRuns?.map((r) => r.id)).toEqual(["sched-task-a"]);
+
+	const relBots = (await ops["ops.listBots"]?.({ projectDir: "." })) as BotSquadronMember[];
+	expect(relBots[0]?.recentRuns).toEqual([]);
+	expect(relBots[0]?.handoffs).toEqual([]);
+	const relSched = (await ops["ops.listSchedules"]?.({ projectDir: "." })) as ScheduleEntry[];
+	expect(relSched[0]?.recentRuns).toEqual([]);
 });
 
 it("filters sessions.list by normalized cwd and includeArchived", async () => {
@@ -224,6 +241,7 @@ it("filters sessions.list by normalized cwd and includeArchived", async () => {
 		((await listSessions({ cwd: projA, includeArchived: false })) as Array<{ id: string }>).map((s) => s.id),
 	).toEqual(["s-a1"]);
 	expect(await listSessions({ cwd: "" })).toEqual([]);
+	expect(await listSessions({ cwd: "." })).toEqual([]);
 });
 
 it("removes auto-open session behavior and raw === cwd matching from mobile-gateway scripts", () => {

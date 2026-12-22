@@ -27,8 +27,11 @@ export async function resolveRawJobProjectDir(
 ): Promise<string | undefined> {
 	const row = asRecord(job);
 	const spec = asRecord(row.spec);
-	const workDir = typeof spec.workDir === "string" && spec.workDir.trim() ? spec.workDir : undefined;
-	if (workDir) return normalizeLocalProjectDir(workDir);
+	const workDir =
+		typeof spec.workDir === "string" && spec.workDir.trim()
+			? normalizeLocalProjectDir(spec.workDir)
+			: undefined;
+	if (workDir) return workDir;
 	if (typeof row.sessionId === "string" && row.sessionId && resolveSessionCwd) {
 		const sessionCwd = await Promise.resolve(resolveSessionCwd(row.sessionId)).catch(() => undefined);
 		return normalizeLocalProjectDir(sessionCwd);

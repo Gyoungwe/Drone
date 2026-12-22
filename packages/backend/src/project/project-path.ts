@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { realpath as fsRealpathNative } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { posix as posixPath, win32 as win32Path } from "node:path";
 import { pathFoldsCase } from "@gyoungwe/drone-contracts/permissions";
 import { canonical, canonicalAsync, DEFAULT_CANONICAL_TIMEOUT_MS } from "./project-roster";
 
@@ -13,6 +13,17 @@ export interface ProjectPathCompareOptions {
 const WIN_DRIVE_ROOT_RE = /^[A-Za-z]:\\$/;
 const WIN_DRIVE_PREFIX_RE = /^[A-Za-z]:\\/;
 const WIN_DRIVE_ONLY_RE = /^[A-Za-z]:$/;
+const WIN_UNC_PREFIX_RE = /^\\\\[^\\]+\\[^\\]+/;
+
+export function isAbsoluteProjectPath(raw: string, platform: NodeJS.Platform = process.platform): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.includes("\0")) return false;
+	if (platform === "win32") {
+		const slashed = trimmed.replaceAll("/", "\\");
+		return WIN_DRIVE_PREFIX_RE.test(slashed) || WIN_UNC_PREFIX_RE.test(slashed);
+	}
+	return trimmed.startsWith("/");
+}
 
 function resolveCompareOptions(options?: NodeJS.Platform | ProjectPathCompareOptions): Required<
 	Pick<ProjectPathCompareOptions, "platform" | "timeoutMs">
@@ -45,26 +56,24 @@ function normalizeSeparatorsAndTrailing(raw: string, platform: NodeJS.Platform):
 	const trimmed = raw.trim();
 	if (!trimmed || trimmed.includes("\0")) return "";
 	if (platform === "win32") {
-		let win = trimmed.replaceAll("/", "\\");
-		// Collapse duplicate internal backslashes while preserving leading UNC `\\`.
-		const isUnc = win.startsWith("\\\\");
-		win = (isUnc ? "\\\\" : "") + (isUnc ? win.slice(2) : win).replaceAll(/\\{2,}/g, "\\");
-		if (WIN_DRIVE_PREFIX_RE.test(win) && !WIN_DRIVE_ROOT_RE.test(win)) {
-			win = win.replace(/\\+$/, "");
-			if (WIN_DRIVE_ONLY_RE.test(win)) win = `${win}\\`;
-		} else if (!WIN_DRIVE_ROOT_RE.test(win) && win.length > 1) {
-			win = win.replace(/\\+$/, "");
-		}
-		return win;
+		const slashed = trimmed.replaceAll("/", "\\");
+		if (!isAbsoluteProjectPath(slashed, "win32")) return "";
+		let win = win32Path.normalize(slashed);
+		if (WIN_DRIVE_ROOT_RE.test(win)) return win;
+		win = win.replace(/\\+$/, "");
+		if (WIN_DRIVE_ONLY_RE.test(win)) win = `${win}\\`;
+		return isAbsoluteProjectPath(win, "win32") ? win : "";
 	}
-	const posix = resolve(trimmed);
+	if (!trimmed.startsWith("/")) return "";
+	const posix = posixPath.normalize(trimmed);
 	return posix.length > 1 ? posix.replace(/\/+$/, "") : posix;
 }
 
 /**
  * Normalizes a project path into a deterministic comparison key across macOS, Windows, and Linux:
- * unifies separators, trims trailing slashes (preserving `/` and `C:\`), normalizes Unicode NFC,
- * and folds case on case-insensitive platforms or filesystems (`pathFoldsCase`).
+ * rejects relative/NUL inputs, unifies separators, collapses `.`/`..`, trims trailing slashes
+ * (preserving `/` and `C:\`), normalizes Unicode NFC, and folds case on case-insensitive platforms
+ * or filesystems (`pathFoldsCase`).
  */
 export function foldProjectPath(raw: string, options?: NodeJS.Platform | ProjectPathCompareOptions): string {
 	const { platform, foldsCase } = resolveCompareOptions(options);
@@ -81,7 +90,7 @@ export function foldProjectPath(raw: string, options?: NodeJS.Platform | Project
 export function normalizeLocalProjectDir(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.includes("\0") || !isAbsolute(trimmed)) return undefined;
+	if (!isAbsoluteProjectPath(trimmed, process.platform)) return undefined;
 	const resolved = canonical(trimmed);
 	return resolved || undefined;
 }
@@ -92,9 +101,10 @@ export function normalizeProjectPathSync(
 	options?: NodeJS.Platform | ProjectPathCompareOptions,
 ): string {
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.includes("\0")) return "";
 	const { platform, foldsCase } = resolveCompareOptions(options);
-	const base = platform === "win32" && /^[A-Za-z]:[\\/]/.test(trimmed) ? trimmed : canonical(trimmed);
+	if (!isAbsoluteProjectPath(trimmed, platform)) return "";
+	const isForeignPlatform = (platform === "win32") !== (process.platform === "win32");
+	const base = isForeignPlatform ? trimmed : canonical(trimmed);
 	return foldProjectPath(base, { platform, foldsCase });
 }
 
@@ -107,14 +117,31 @@ export async function normalizeProjectPathAsync(
 	options?: NodeJS.Platform | ProjectPathCompareOptions,
 ): Promise<string> {
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.includes("\0")) return "";
 	const { platform, foldsCase, timeoutMs } = resolveCompareOptions(options);
-	const resolved =
-		platform === "win32" && process.platform !== "win32" ? trimmed : await canonicalAsync(trimmed, timeoutMs);
+	if (!isAbsoluteProjectPath(trimmed, platform)) return "";
+	const isForeignPlatform = (platform === "win32") !== (process.platform === "win32");
+	const resolved = isForeignPlatform ? trimmed : await canonicalAsync(trimmed, timeoutMs);
 	return foldProjectPath(resolved, { platform, foldsCase });
 }
 
-/** Synchronous cross-platform project path equality (fail-closed on empty/NUL inputs). */
+async function boundedNativeRealpath(raw: string, timeoutMs: number): Promise<string> {
+	const work = fsRealpathNative(raw).catch(() => raw);
+	if (timeoutMs <= 0) return work;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<string>((done) => {
+				timer = setTimeout(() => done(raw), timeoutMs);
+				timer.unref?.();
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/** Synchronous cross-platform project path equality (fail-closed on empty/relative/NUL inputs). */
 export function areSameProjectPathsSync(
 	a: string,
 	b: string,
@@ -131,10 +158,10 @@ export function areSameProjectPathsSync(
 }
 
 /**
- * Cross-platform project path equality (fail-closed on empty/NUL inputs):
+ * Cross-platform project path equality (fail-closed on empty/relative/NUL inputs):
  * normalizes trailing slashes, separators, Unicode NFC, macOS/Windows/casefold casing,
  * symlinks via `canonicalAsync` (`util.promisify(fs.realpath)`), and Windows 8.3 short paths
- * via native realpath fallback.
+ * via bounded native realpath fallback on Windows only.
  */
 export async function areSameProjectPaths(
 	a: string,
@@ -151,29 +178,31 @@ export async function areSameProjectPaths(
 		normalizeProjectPathAsync(b, opts),
 	]);
 	if (realA && realB && realA === realB) return true;
+	if (process.platform !== "win32" || opts.platform !== "win32") return false;
 	const [nativeA, nativeB] = await Promise.all([
-		fsRealpathNative(a).catch(() => a),
-		fsRealpathNative(b).catch(() => b),
+		boundedNativeRealpath(a, opts.timeoutMs),
+		boundedNativeRealpath(b, opts.timeoutMs),
 	]);
 	const foldNativeA = foldProjectPath(nativeA, opts);
 	const foldNativeB = foldProjectPath(nativeB, opts);
 	return Boolean(foldNativeA && foldNativeB && foldNativeA === foldNativeB);
 }
 
-/** Filters items strictly belonging to `targetProjectDir` (fail-closed on missing/invalid paths). */
+/** Filters items strictly belonging to `targetProjectDir` (fail-closed on missing/relative/invalid paths). */
 export async function filterByProjectDir<T>(
 	items: readonly T[],
 	targetProjectDir: string,
 	getProjectDir: (item: T) => string | undefined | null,
 	options?: ProjectPathCompareOptions,
 ): Promise<T[]> {
+	const opts = resolveCompareOptions(options);
 	const target = targetProjectDir.trim();
-	if (!target || target.includes("\0")) return [];
+	if (!isAbsoluteProjectPath(target, opts.platform)) return [];
 	const results = await Promise.all(
 		items.map(async (item) => {
 			const candidate = getProjectDir(item);
 			if (typeof candidate !== "string" || !candidate.trim()) return false;
-			return areSameProjectPaths(candidate, target, options);
+			return areSameProjectPaths(candidate, target, opts);
 		}),
 	);
 	return items.filter((_, idx) => results[idx]);

@@ -1,5 +1,9 @@
 import type { DirectJobs } from "../../compute/direct-job";
-import { areSameProjectPaths, normalizeLocalProjectDir } from "../../project/project-path";
+import {
+	areSameProjectPaths,
+	isAbsoluteProjectPath,
+	normalizeLocalProjectDir,
+} from "../../project/project-path";
 import { mapSharedComputeJob } from "../events-bridge";
 import {
 	type ComputeJob,
@@ -8,13 +12,78 @@ import {
 	type OpsJobScopeOptions,
 	type OpsListJobsFilter,
 } from "../types";
+import { readOnlyWorkspacePath } from "./workspace";
 
 const CONTROL_CHAR_RE = /\p{Cc}/u;
 
 export function optionalSessionId(raw: unknown): string | undefined {
-	if (typeof raw !== "string") return undefined;
+	if (raw === undefined || raw === null || raw === "") return undefined;
+	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid sessionId");
 	const trimmed = raw.trim();
-	return trimmed && !CONTROL_CHAR_RE.test(trimmed) ? trimmed : undefined;
+	if (!trimmed) return undefined;
+	if (CONTROL_CHAR_RE.test(trimmed)) throw new NshHostError("INVALID_ARGS", "Invalid sessionId");
+	return trimmed;
+}
+
+async function resolveExplicitProjectDir(ctx: NshHostContext, raw: unknown): Promise<string | undefined> {
+	if (raw === undefined || raw === null || raw === "") return undefined;
+	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw))
+		throw new NshHostError("INVALID_ARGS", "Invalid projectDir");
+	const trimmed = raw.trim();
+	if (!trimmed) return undefined;
+	if (!isAbsoluteProjectPath(trimmed, process.platform) || trimmed.split(/[\\/]/).includes(".."))
+		throw new NshHostError("INVALID_ARGS", "Invalid projectDir");
+	return readOnlyWorkspacePath(ctx, trimmed);
+}
+
+export async function resolveDirectProjectScope(
+	ctx: NshHostContext,
+	rawSessionId: unknown,
+	rawProjectDir: unknown,
+): Promise<{ readonly sessionId?: string; readonly projectDir?: string }> {
+	const sessionId = optionalSessionId(rawSessionId);
+	if (sessionId) {
+		const fromSession = await resolveSessionProjectDir(ctx, sessionId);
+		if (fromSession) return { sessionId, projectDir: fromSession };
+		if (ctx.backend.sessions) throw new NshHostError("NOT_FOUND", "Unknown session");
+	}
+	const projectDir = await resolveExplicitProjectDir(ctx, rawProjectDir);
+	return { ...(sessionId ? { sessionId } : {}), ...(projectDir ? { projectDir } : {}) };
+}
+
+export async function assertDirectDraftScope(
+	ctx: NshHostContext,
+	jobs: DirectJobs,
+	id: string,
+	scope: string,
+	rawOptions: unknown,
+): Promise<{ readonly sessionId?: string; readonly projectDir?: string }> {
+	if (
+		rawOptions !== undefined &&
+		rawOptions !== null &&
+		(typeof rawOptions !== "object" || Array.isArray(rawOptions))
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid reviewDirect options");
+	const opts = (rawOptions ?? {}) as { sessionId?: unknown; projectDir?: unknown };
+	const callerScope = await resolveDirectProjectScope(ctx, opts.sessionId, opts.projectDir);
+	const draft = jobs.getDraft(id, scope);
+	if (!draft) return callerScope;
+	const draftProjectDir = await resolveJobProjectDir(ctx, draft);
+	if (draftProjectDir && callerScope.projectDir) {
+		if (!(await areSameProjectPaths(draftProjectDir, callerScope.projectDir)))
+			throw new NshHostError("FORBIDDEN", "Direct job draft does not belong to the requested project");
+	} else if (
+		draftProjectDir &&
+		callerScope.sessionId &&
+		draft.sessionId &&
+		callerScope.sessionId !== draft.sessionId
+	) {
+		throw new NshHostError("FORBIDDEN", "Direct job draft does not belong to the requested session");
+	}
+	return {
+		sessionId: draft.sessionId ?? callerScope.sessionId,
+		projectDir: draftProjectDir ?? callerScope.projectDir,
+	};
 }
 
 export async function resolveSessionProjectDir(
@@ -46,7 +115,7 @@ function parseOptionalProjectOption(raw: unknown): {
 		throw new NshHostError("INVALID_ARGS", "Invalid job scope options");
 	const opts = raw as OpsJobScopeOptions;
 	if (opts.projectDir === undefined) return { hasFilter: false, projectDir: "" };
-	if (typeof opts.projectDir !== "string" || !opts.projectDir.trim() || opts.projectDir.includes("\0"))
+	if (typeof opts.projectDir !== "string" || !isAbsoluteProjectPath(opts.projectDir, process.platform))
 		throw new NshHostError("INVALID_ARGS", "Invalid projectDir");
 	return { hasFilter: true, projectDir: opts.projectDir.trim() };
 }

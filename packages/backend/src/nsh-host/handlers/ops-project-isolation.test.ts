@@ -138,7 +138,7 @@ it("filters ops.listJobs fail-closed and blocks cross-project getJobLog/getJobPa
 			cwd: "/remote/run-a",
 			command: "echo A",
 			resources: "",
-			result: "",
+			result: "out.txt",
 			sessionId: "sess-a",
 		})) as { id: string };
 		await ops["ops.reviewDirect"]?.(draftA.id, true, { sessionId: "sess-a" });
@@ -153,8 +153,11 @@ it("filters ops.listJobs fail-closed and blocks cross-project getJobLog/getJobPa
 		const bySession = (await ops["ops.listJobs"]?.({ sessionId: "sess-b" })) as ComputeJob[] | undefined;
 		expect(bySession?.map((j) => j.id)).toEqual(["sched-b"]);
 		expect(await ops["ops.listJobs"]?.({ projectDir: "" })).toEqual([]);
+		expect(await ops["ops.listJobs"]?.({ projectDir: "." })).toEqual([]);
+		expect(await ops["ops.listJobs"]?.({ projectDir: `${projA}-extra` })).toEqual([]);
 
 		expect(await ops["ops.getJobLog"]?.("sched-a", { projectDir: `${linkA}/` })).toBe("log-of-sched-a");
+		expect(await ops["ops.getJobResult"]?.(draftA.id, { projectDir: `${linkA}/` })).toBe("secret-log-line");
 		for (const [jobId, dir] of [
 			["sched-b", projA],
 			["sched-global", projA],
@@ -167,6 +170,65 @@ it("filters ops.listJobs fail-closed and blocks cross-project getJobLog/getJobPa
 				code: "FORBIDDEN",
 			});
 		}
+		await expect(ops["ops.getJobResult"]?.(draftA.id, { projectDir: projB })).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		await expect(ops["ops.getJobLog"]?.("sched-a", { projectDir: "." })).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
+	} finally {
+		directJobs.close();
+	}
+});
+
+it("blocks cross-project reviewDirect hijacking and spoofed/traversal prepareDirect inputs", async () => {
+	const { agentDir, projA, projB } = await makeWorkspacePair("i562-direct-guard-");
+	const { directJobs, ops } = makeJobsFixture(agentDir, projA, projB);
+	try {
+		const draftA = (await ops["ops.prepareDirect"]?.("hpc-01", {
+			root: "/remote",
+			cwd: "/remote/run-a",
+			command: "echo A",
+			resources: "",
+			result: "out.txt",
+			sessionId: "sess-a",
+		})) as { id: string };
+		await expect(ops["ops.reviewDirect"]?.(draftA.id, true, { projectDir: projB })).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		await expect(ops["ops.reviewDirect"]?.(draftA.id, true, { sessionId: "sess-b" })).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		await expect(ops["ops.reviewDirect"]?.(draftA.id, false, { projectDir: projB })).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		// Original project can still approve its untouched draft.
+		const startedA = (await ops["ops.reviewDirect"]?.(draftA.id, true, {
+			sessionId: "sess-a",
+		})) as ComputeJob;
+		expect(startedA).toMatchObject({ id: draftA.id, sessionId: "sess-a", projectDir: projA });
+
+		await expect(
+			ops["ops.prepareDirect"]?.("hpc-01", {
+				root: "/remote",
+				cwd: "/remote/run-x",
+				command: "echo X",
+				resources: "",
+				result: "",
+				sessionId: "unknown-session",
+				projectDir: projB,
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		await expect(
+			ops["ops.prepareDirect"]?.("hpc-01", {
+				root: "/remote",
+				cwd: "/remote/run-x",
+				command: "echo X",
+				resources: "",
+				result: "",
+				projectDir: `${projA}/../project-b`,
+			}),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	} finally {
 		directJobs.close();
 	}

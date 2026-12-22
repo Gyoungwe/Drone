@@ -9,7 +9,14 @@ import type {
 import { filterByProjectDir } from "../../project/project-path";
 import { type BotSquadronMember, NshHostError, type OpsProjectFilter } from "../types";
 import { botSelection } from "./bot-models";
-import { hydrateBotHandoffs, hydrateBotRuns, parseRhythm, resolveBotStatus } from "./bots-helpers";
+import {
+	hydrateBotHandoffs,
+	hydrateBotRuns,
+	hydrateScheduleRuns,
+	MAX_HISTORY_ITEMS,
+	parseRhythm,
+	resolveBotStatus,
+} from "./bots-helpers";
 import type { modelCatalog } from "./models";
 
 export interface BotProjectFilter {
@@ -47,6 +54,20 @@ export function parseBotProjectFilter(raw: unknown): BotProjectFilter {
 	return { hasFilter: true, projectDir: filter.projectDir.trim() };
 }
 
+export async function scopedScheduleRuns(
+	events: readonly DispatchEvent[],
+	botId: string,
+	routineId: string,
+	routineName: string,
+	filter?: BotProjectFilter,
+) {
+	const limit = filter?.hasFilter ? Number.POSITIVE_INFINITY : MAX_HISTORY_ITEMS;
+	const rawRuns = hydrateScheduleRuns(events, botId, routineId, routineName, limit);
+	return filter?.hasFilter
+		? (await filterByProjectDir(rawRuns, filter.projectDir, (r) => r.projectDir)).slice(0, MAX_HISTORY_ITEMS)
+		: rawRuns;
+}
+
 export async function buildBotMemberRow(
 	bot: BotSummary,
 	detail: BotDetail | null | undefined,
@@ -62,13 +83,27 @@ export async function buildBotMemberRow(
 ): Promise<BotSquadronMember> {
 	const hasFilter = Boolean(filter?.hasFilter);
 	const targetProject = filter?.projectDir ?? "";
-	const rawRuns = hydrateBotRuns(rawRunsInput, events, bot.id, bot.name);
+	const rawRuns = hydrateBotRuns(
+		rawRunsInput,
+		events,
+		bot.id,
+		bot.name,
+		hasFilter ? Number.POSITIVE_INFINITY : MAX_HISTORY_ITEMS,
+	);
 	const recentRuns = hasFilter
-		? await filterByProjectDir(rawRuns, targetProject, (r) => r.projectDir)
+		? (await filterByProjectDir(rawRuns, targetProject, (r) => r.projectDir)).slice(0, MAX_HISTORY_ITEMS)
 		: rawRuns;
-	const hydrated = hydrateBotHandoffs(uniqueHandoffs, bot.id, nameById);
+	const hydrated = hydrateBotHandoffs(
+		uniqueHandoffs,
+		bot.id,
+		nameById,
+		hasFilter ? Number.POSITIVE_INFINITY : MAX_HISTORY_ITEMS,
+	);
 	const handoffs = hasFilter
-		? await filterByProjectDir(hydrated.handoffs, targetProject, (h) => h.projectDir)
+		? (await filterByProjectDir(hydrated.handoffs, targetProject, (h) => h.projectDir)).slice(
+				0,
+				MAX_HISTORY_ITEMS,
+			)
 		: hydrated.handoffs;
 	const latest = handoffs[0];
 	const handoffSummary = latest
