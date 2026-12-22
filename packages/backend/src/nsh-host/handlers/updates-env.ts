@@ -22,12 +22,14 @@ import {
 	extractUpdateHttpStatus,
 	resolveLatestReleaseTagViaWebRedirect,
 } from "../nsh-updater-release";
+import type { SlotSelfCheckFn } from "../nsh-updater-self-check";
 import {
 	type HotSlotsState,
 	readHotSlotsState,
 	resolveHotSlotsDir,
 	writeHotSlotsStateAtomic,
 } from "../nsh-updater-slots";
+import type { UiHotSwapParams, UiHotSwapResult } from "../nsh-updater-ui";
 import {
 	type HomebrewUpgradeResult,
 	type InstallMethod,
@@ -53,6 +55,8 @@ export interface UpdateHandlerOptions {
 	readonly shellVersion?: string;
 	readonly cwd?: string;
 	readonly moduleUrl?: string;
+	readonly selfCheckImpl?: SlotSelfCheckFn;
+	readonly uiHotUpdateImpl?: (params: UiHotSwapParams) => UiHotSwapResult;
 }
 
 export interface RemoteHotBundle {
@@ -348,7 +352,7 @@ export async function runHomebrewUpgrade(
 		const { stdout, stderr } = await execFileAsync(brewBin, [...HOMEBREW_UPGRADE_ARGS], {
 			timeout: 180_000,
 			maxBuffer: 4 * 1024 * 1024,
-			env,
+			env: { ...env, HOMEBREW_NO_AUTO_UPDATE: "1" },
 		});
 		const status = buildUpdateStatus(shellVersion, clearHomebrewUpgradeFlag(slotsDir), env, platform);
 		emitUpdateProgress(ctx, "done", 100, "Homebrew Cask upgrade finished");
@@ -363,7 +367,7 @@ export async function runHomebrewUpgrade(
 	} catch (error) {
 		const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
 		const reason = typeof err.message === "string" ? err.message : "Homebrew upgrade failed";
-		const status = buildUpdateStatus(shellVersion, clearHomebrewUpgradeFlag(slotsDir), env, platform);
+		const status = buildUpdateStatus(shellVersion, readHotSlotsState(slotsDir), env, platform);
 		emitUpdateProgress(ctx, "error", 100, reason);
 		return {
 			ok: false,

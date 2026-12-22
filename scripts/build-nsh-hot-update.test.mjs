@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildNshHotUpdate, deriveNshSeqFromSemver } from "./build-nsh-hot-update.mjs";
+import { buildNshHotUpdate, compareSemverBasic, deriveNshSeqFromSemver } from "./build-nsh-hot-update.mjs";
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
@@ -31,7 +32,7 @@ test("buildNshHotUpdate packages, signs with Ed25519, verifies cleanly, and dete
 		const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 
 		const result = buildNshHotUpdate({
-			version: "0.40.2",
+			version: "0.42.1",
 			keyId: "v1",
 			sourceDir,
 			outDir,
@@ -49,18 +50,18 @@ test("buildNshHotUpdate packages, signs with Ed25519, verifies cleanly, and dete
 		const parsed = JSON.parse(rawManifest.toString("utf8"));
 
 		assert.equal(parsed.schemaVersion, 1);
-		assert.equal(parsed.version, "0.40.2");
-		assert.equal(parsed.seq, 40_002);
+		assert.equal(parsed.version, "0.42.1");
+		assert.equal(parsed.seq, 42_001);
 		assert.equal(parsed.keyId, "v1");
 		assert.equal(parsed.minShellVersion, "0.42.1");
-		assert.equal(parsed.bundle.filename, "drone-nsh-core-0.40.2.tgz");
+		assert.equal(parsed.bundle.filename, "drone-nsh-core-0.42.1.tgz");
 		assert.equal(parsed.notes, "Hotfix release");
 
 		// Valid Ed25519 signature verifies
 		assert.equal(verify(null, rawManifest, publicKeyPem, Buffer.from(sigBase64, "base64")), true);
 
 		// Tampered manifest fails Ed25519 verification
-		const tampered = Buffer.from(rawManifest.toString("utf8").replace("0.40.2", "0.40.3"), "utf8");
+		const tampered = Buffer.from(rawManifest.toString("utf8").replace("0.42.1", "0.42.2"), "utf8");
 		assert.equal(verify(null, tampered, publicKeyPem, Buffer.from(sigBase64, "base64")), false);
 
 		// Wrong key fails Ed25519 verification
@@ -91,6 +92,7 @@ test("buildNshHotUpdate signs entry and entrySha256 when nsh-host.mjs is present
 		);
 		const resFull = buildNshHotUpdate({
 			version: "0.40.2",
+			minShellVersion: "0.40.0",
 			sourceDir: srcFull,
 			outDir: join(workDir, "out-full"),
 			privateKeyPem,
@@ -106,6 +108,7 @@ test("buildNshHotUpdate signs entry and entrySha256 when nsh-host.mjs is present
 		writeFileSync(join(srcEntryOnly, "nsh-host.mjs"), entryBytes);
 		const resEntryOnly = buildNshHotUpdate({
 			version: "0.40.2",
+			minShellVersion: "0.40.0",
 			sourceDir: srcEntryOnly,
 			outDir: join(workDir, "out-entry-only"),
 			privateKeyPem,
@@ -131,6 +134,7 @@ test("buildNshHotUpdate blocks build when host-manifest.json is tampered or inva
 		const runBuild = () =>
 			buildNshHotUpdate({
 				version: "0.40.2",
+				minShellVersion: "0.40.0",
 				sourceDir: srcDir,
 				outDir: join(workDir, "out"),
 				privateKeyPem,
@@ -178,7 +182,7 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 		const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 
 		const result = buildNshHotUpdate({
-			version: "0.40.4",
+			version: "0.42.1",
 			seq: 1_765_800_123,
 			channel: "rolling",
 			commitSha: "A1B2C3D4E5F6",
@@ -191,14 +195,58 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 		assert.equal(result.manifest.channel, "rolling");
 		assert.equal(result.manifest.minShellVersion, "0.42.1");
 		assert.equal(result.manifest.commitSha, "a1b2c3d4e5f6");
-		assert.equal(result.manifest.bundle.filename, "drone-nsh-core-0.40.4-seq1765800123.tgz");
-		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.40.4-seq1765800123.tar.gz");
+		assert.equal(result.manifest.bundle.filename, "drone-nsh-core-0.42.1-seq1765800123.tgz");
+		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.42.1-seq1765800123.tar.gz");
 		assert.equal(result.manifest.uiBundle.bundleSha256, sha256(nshcBytes));
 		assert.ok(result.uiTarballPath && existsSync(result.uiTarballPath));
 		assert.equal(
 			verify(null, readFileSync(result.manifestPath), publicKeyPem, Buffer.from(result.sigBase64, "base64")),
 			true,
 		);
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+});
+
+test("buildNshHotUpdate rejects version below minShellVersion (P0 unconsumable manifest guard)", () => {
+	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-minshell-"));
+	try {
+		const sourceDir = join(workDir, "src");
+		mkdirSync(sourceDir, { recursive: true });
+		writeFileSync(join(sourceDir, "index.mjs"), "export const v = '0.42.0';\n");
+		assert.equal(compareSemverBasic("0.42.0", "0.42.1"), -1);
+		assert.equal(compareSemverBasic("0.42.1", "0.42.1"), 0);
+		assert.equal(compareSemverBasic("0.42.2-beta.1", "0.42.2"), -1);
+
+		assert.throws(
+			() =>
+				buildNshHotUpdate({
+					version: "0.42.0",
+					sourceDir,
+					outDir: join(workDir, "out"),
+					dryRunEphemeralKey: true,
+				}),
+			/below minShellVersion 0\.42\.1/,
+		);
+
+		const cli = spawnSync(
+			process.execPath,
+			[
+				new URL("./build-nsh-hot-update.mjs", import.meta.url).pathname,
+				"--version",
+				"0.42.0",
+				"--min-shell-version",
+				"0.42.1",
+				"--source-dir",
+				sourceDir,
+				"--out-dir",
+				join(workDir, "out-cli"),
+				"--dry-run-ephemeral-key",
+			],
+			{ encoding: "utf8" },
+		);
+		assert.notEqual(cli.status, 0);
+		assert.match(cli.stderr, /below minShellVersion 0\.42\.1/);
 	} finally {
 		rmSync(workDir, { recursive: true, force: true });
 	}

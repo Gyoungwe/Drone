@@ -21,6 +21,7 @@ import {
 	type NshHotManifest,
 	verifyTarballBuffer,
 } from "./nsh-updater-crypto";
+import { runSlotSelfCheck, type SlotSelfCheckFn } from "./nsh-updater-self-check";
 import { extractHotTarGzSafe } from "./nsh-updater-tar";
 import { resolveWritableUiTargetDir, restoreUiFromBackup } from "./nsh-updater-ui";
 
@@ -90,6 +91,7 @@ export interface ApplyHotUpdateSlotParams {
 	readonly tarballBytes: Uint8Array;
 	readonly nowIso?: string;
 	readonly uiState?: ApplyHotUpdateUiState;
+	readonly selfCheck?: SlotSelfCheckFn;
 }
 
 export type ApplyHotUpdateSlotResult =
@@ -239,6 +241,7 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 	const stagingDir = join(slotsRoot, `.staging-${params.slotId}-${randomBytes(4).toString("hex")}`);
 	const backupDir = join(slotsRoot, `.backup-${params.slotId}-${randomBytes(4).toString("hex")}`);
 	let movedExistingToBackup = false;
+	let movedStagingToFinal = false;
 
 	try {
 		const extracted = extractHotTarGzSafe(params.tarballBytes, stagingDir);
@@ -255,6 +258,13 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 			movedExistingToBackup = true;
 		}
 		renameSync(stagingDir, finalSlotDir);
+		movedStagingToFinal = true;
+
+		const selfCheck = params.selfCheck ?? runSlotSelfCheck;
+		const checkResult = selfCheck(finalSlotDir, params.manifest);
+		if (!checkResult.ok) {
+			throw new Error(checkResult.reason);
+		}
 
 		const nextState = buildNextHotSlotsState(prevState, params, params.nowIso ?? new Date().toISOString());
 		writeHotSlotsStateAtomic(params.slotsDir, nextState);
@@ -266,6 +276,9 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 		if (movedExistingToBackup && existsSync(backupDir)) {
 			rmSync(finalSlotDir, { recursive: true, force: true });
 			renameSync(backupDir, finalSlotDir);
+			rolledBack = true;
+		} else if (movedStagingToFinal) {
+			rmSync(finalSlotDir, { recursive: true, force: true });
 			rolledBack = true;
 		}
 		return { ok: false, reason: error instanceof Error ? error.message : String(error), rolledBack };

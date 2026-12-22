@@ -119,6 +119,36 @@ function resolveHotEntryMetadata(entries) {
 const hasForbiddenExt = (relPath) =>
 	relPath.split("/").some((seg) => FORBIDDEN_EXTS.some((ext) => seg.toLowerCase().endsWith(ext)));
 
+const SEMVER_PARTS_RE =
+	/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function compareSemverBasic(left, right) {
+	const parse = (v) => {
+		const m = SEMVER_PARTS_RE.exec(String(v ?? "").trim());
+		if (!m) throw new Error(`Invalid semver version: ${v}`);
+		return { nums: [BigInt(m[1]), BigInt(m[2]), BigInt(m[3])], pre: m[4] ? m[4].split(".") : [] };
+	};
+	const a = parse(left);
+	const b = parse(right);
+	for (let i = 0; i < 3; i += 1) {
+		if (a.nums[i] !== b.nums[i]) return a.nums[i] > b.nums[i] ? 1 : -1;
+	}
+	if (a.pre.length === 0 && b.pre.length === 0) return 0;
+	if (a.pre.length === 0) return 1;
+	if (b.pre.length === 0) return -1;
+	for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+		const [x, y] = [a.pre[i], b.pre[i]];
+		if (x === undefined) return -1;
+		if (y === undefined) return 1;
+		if (x === y) continue;
+		const [nx, ny] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+		if (nx && ny) return BigInt(x) > BigInt(y) ? 1 : -1;
+		if (nx !== ny) return nx ? -1 : 1;
+		return x > y ? 1 : -1;
+	}
+	return 0;
+}
+
 export function deriveNshSeqFromSemver(version) {
 	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version ?? "").trim());
 	if (!match) throw new Error(`Invalid semver version: ${version}`);
@@ -295,6 +325,11 @@ export function buildNshHotUpdate(opts) {
 	const minShellVersion = String(opts.minShellVersion || DEFAULT_MIN_SHELL_VERSION)
 		.trim()
 		.replace(/^v/, "");
+	if (compareSemverBasic(version, minShellVersion) < 0) {
+		throw new Error(
+			`Hot-update version ${version} is below minShellVersion ${minShellVersion}; refusing to emit an unconsumable manifest.`,
+		);
+	}
 	const manifest = {
 		schemaVersion: 1,
 		version,
