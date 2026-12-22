@@ -1,9 +1,9 @@
 import { isAbsolute } from "node:path";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { resolveAntigravityAccountEmail } from "../../session-engine/antigravity-account";
-import { hasDroneAgyLogin } from "../../session-engine/antigravity-cli-login";
+import { hasDroneAgyLogin, normalizeAntigravityProviderId } from "../../session-engine/antigravity-cli-login";
 import { SettingsManager } from "../../session-engine/sdk";
-import { getSubscriptionQuota } from "../../settings/subscription-quota";
+import { getSubscriptionQuota, invalidateSubscriptionQuota } from "../../settings/subscription-quota";
 import { preferences } from "../state";
 import {
 	type AccountQuotaProviderItem,
@@ -37,9 +37,13 @@ function createModelSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	return {
 		...modelApi,
 		"settings.syncUpstreamModels": async (rawProvider) => {
-			const provider = String(rawProvider ?? "");
+			const provider = normalizeAntigravityProviderId(String(rawProvider ?? ""));
 			if (!ctx.backend.settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
 			const result = await ctx.backend.settings.syncProviderModels({ providerId: provider });
+			const catalogError = await ctx.backend.settings.getCatalogError?.();
+			if (result.total === 0 && catalogError) throw new Error(catalogError);
+			invalidateSubscriptionQuota();
+			ctx.emitEvent({ type: "auth_changed", provider: provider || undefined, action: "sync" });
 			const models = await modelApi["settings.listModels"]();
 			return { added: result.synced, total: result.total, models };
 		},
@@ -177,8 +181,14 @@ function resolveQuotaAccountName(
 }
 
 function quotaSettings(ctx: NshHostContext): Record<string, RpcHandler> {
-	const readQuota = async (): Promise<AccountQuotaSnapshot> => {
-		const rawProviders = (await getSubscriptionQuota()).providers;
+	const readQuota = async (rawOptions?: unknown): Promise<AccountQuotaSnapshot> => {
+		const force =
+			rawOptions === true ||
+			(Boolean(rawOptions) &&
+				typeof rawOptions === "object" &&
+				(rawOptions as { force?: unknown }).force === true);
+		const rawProviders = (await (force ? getSubscriptionQuota({ force: true }) : getSubscriptionQuota()))
+			.providers;
 		const providers: AccountQuotaProviderItem[] = [];
 		for (const p of rawProviders) {
 			if (!p.groups.length) continue;

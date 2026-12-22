@@ -9,24 +9,32 @@ import type {
 	SyncProviderModelsInput,
 	SyncProviderModelsResult,
 } from "@drone/shared";
+import { createLogger } from "../log";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
-	clearDroneAgyLogin,
 	hasDroneAgyLogin,
 	normalizeAntigravityProviderId,
 } from "../session-engine/antigravity-cli-login";
 import { detectAntigravityStatus } from "../session-engine/antigravity-local";
+import { readLastAgyModelsError } from "../session-engine/provider-entries";
 import { builtinProviders, getAgentDir, type ModelRuntime } from "../session-engine/sdk";
 import {
 	type AntigravityListState,
 	antigravityFallbackModelInfos,
 	assertAntigravitySyncReady,
+	assertSyncCatalogHealthy,
+	cleanupAntigravityLogout,
 	resolveAntigravityAuthView,
 	resolveAntigravityListState,
 	resolveProviderProbeCandidates,
 	runNetworkModelRefresh,
+	sanitizeCatalogError,
 } from "./antigravity-auth-compat";
-import { buildCustomProviderEntry } from "./custom-provider-models";
+import {
+	assertModelsMeaningful,
+	buildCustomProviderEntry,
+	buildUpdatedCustomProviderEntry,
+} from "./custom-provider-models";
 import { type JsonObject, jsonStoreFor, readJsonFile } from "./jsonc";
 import { ProviderCatalogCache } from "./provider-catalog-cache";
 import {
@@ -47,15 +55,13 @@ const INTERACTIVE_CLOUD_AUTH_IDS = new Set(["google-vertex", "amazon-bedrock"]);
 const cloudAuthField = (id: string, customIds: ReadonlySet<string>, login: unknown) =>
 	!customIds.has(id) && INTERACTIVE_CLOUD_AUTH_IDS.has(id) && login ? { apiKeyLogin: true as const } : {};
 
-/** drone 表单管理的字段（用户输入决定，可被清空删除）；其余顶层字段（pi 手写的 apiKey/headers/compat 等）更新时保留，防编辑丢配置 */
-const MANAGED_PROVIDER_FIELDS = ["name", "baseUrl", "api", "models"] as const;
-
-/** 联网刷新模型目录的整体超时（SDK fetchWithRetry 默认无超时，网络不可达时会一直挂） */
 const NETWORK_REFRESH_TIMEOUT_MS = 15_000;
 
+const settingsLog = createLogger("settings");
 /** Provider / 模型可视化配置服务：写 auth.json 与 models.json 后经 ModelRuntime.refresh() 生效。 */
 export interface SettingsServicePort {
 	listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]>;
+	getCatalogError?(): Promise<string | undefined>;
 	invalidateCatalogCache?(): void;
 	saveApiKey(providerId: string, key: string): Promise<void>;
 	removeCredential(providerId: string): Promise<void>;
@@ -100,18 +106,18 @@ export class SettingsService implements SettingsServicePort {
 	}
 	private refreshLocalModels = (): Promise<void> =>
 		this.withCatalogInvalidation(async () => {
-			// Mutations are already durable; network catalog freshness must never block their IPC response.
 			await (await this.getRuntime()).refresh({ allowNetwork: false });
 		});
 	private refreshNetworkModels = (targetProviderId?: string): Promise<void> =>
 		this.withCatalogInvalidation(async () => {
-			await runNetworkModelRefresh({
+			const params = {
 				runtime: await this.getRuntime(),
 				agentDir: getAgentDir(),
 				hasDroneLogin: this.hasDroneLogin,
 				timeoutMs: NETWORK_REFRESH_TIMEOUT_MS,
 				targetProviderId,
-			});
+			};
+			await runNetworkModelRefresh(params);
 		});
 
 	private toProviderInfo(
@@ -159,10 +165,15 @@ export class SettingsService implements SettingsServicePort {
 		};
 	}
 
+	async getCatalogError(): Promise<string | undefined> {
+		return sanitizeCatalogError((await this.getRuntime()).getError?.());
+	}
 	private async buildProviderList(forceNetwork: boolean): Promise<ProviderInfo[]> {
 		const runtime = await this.getRuntime();
 		if (forceNetwork) await this.refreshNetworkModels();
 		else await runtime.refresh({ allowNetwork: false });
+		const catalogErr = sanitizeCatalogError(runtime.getError?.());
+		if (catalogErr) settingsLog.warn("model catalog error", { error: catalogErr });
 		const [customs, usage] = await Promise.all([this.readCustomProviders(), this.usage.collect()]);
 		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
 		const providers = runtime.getProviders();
@@ -193,89 +204,73 @@ export class SettingsService implements SettingsServicePort {
 		await this.refreshLocalModels();
 	}
 
-	/** 移除凭证：走 SDK logout（同步清理运行时内存态与 auth.json；直接删文件会让内存视图残留） */
+	/** 移除凭证：走 SDK logout，并对 antigravity 在 finally 中彻底清理隔离目录与旧兼容键。 */
 	async removeCredential(rawProviderId: string): Promise<void> {
-		const providerId = normalizeAntigravityProviderId(rawProviderId);
-		await (await this.getRuntime()).logout(providerId);
-		if (providerId === ANTIGRAVITY_PROVIDER_ID) await clearDroneAgyLogin(getAgentDir());
-		await this.refreshLocalModels();
+		const id = normalizeAntigravityProviderId(rawProviderId);
+		if (id !== ANTIGRAVITY_PROVIDER_ID) {
+			await (await this.getRuntime()).logout(id);
+			return this.refreshLocalModels();
+		}
+		try {
+			await (await this.getRuntime()).logout(id);
+		} finally {
+			await cleanupAntigravityLogout(getAgentDir(), this.authPath);
+			await this.refreshLocalModels();
+		}
 	}
-
-	/** 覆写内置 provider 时允许留空模型列表以沿用官方模型；全新自定义 provider 必须声明模型。 */
-	private assertModelsMeaningful(id: string, models: readonly { id: string }[]): void {
-		if (models.length > 0 || BUILTIN_PROVIDER_IDS.has(id)) return;
-		throw new Error(
-			`${id} 不是内置 provider，留空模型列表无法使用；覆写内置 provider（如 openai）请用其 ID 并留空模型，即沿用官方模型列表`,
-		);
-	}
-
-	private buildCustomEntry = (input: CustomProviderInput, existing?: JsonObject): JsonObject =>
-		buildCustomProviderEntry(input, existing);
 	private async saveOptionalApiKey(providerId: string, rawKey?: string): Promise<void> {
 		const trimmed = rawKey?.trim();
-		if (!trimmed) return;
-		await jsonStoreFor(this.authPath, 0o600).update((auth) => {
-			auth[providerId] = { type: "api_key", key: trimmed };
-		});
+		if (trimmed)
+			await jsonStoreFor(this.authPath, 0o600).update((a) => {
+				a[providerId] = { type: "api_key", key: trimmed };
+			});
 	}
-
-	/** 写 models.json 自定义 provider；可选把 key 存进 auth.json */
 	async addCustomProvider(input: CustomProviderInput): Promise<void> {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
 		if (!/^[a-z0-9][a-z0-9-_]*$/i.test(id)) throw new Error("Provider ID 只能包含字母、数字、-、_");
-		this.assertModelsMeaningful(
+		assertModelsMeaningful(
 			id,
 			input.models.filter((m) => m.id.trim()),
+			BUILTIN_PROVIDER_IDS,
 		);
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
-			providers[id] = this.buildCustomEntry(input, providers[id] as JsonObject | undefined);
+			providers[id] = buildCustomProviderEntry(input, providers[id] as JsonObject | undefined);
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
 		await this.refreshLocalModels();
 	}
-	/** 更新已存在的自定义 provider（ID 不可改；apiKey 留空保持不变） */
 	async updateCustomProvider(input: CustomProviderUpdateInput): Promise<void> {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
-		this.assertModelsMeaningful(
+		assertModelsMeaningful(
 			id,
 			input.models.filter((m) => m.id.trim()),
+			BUILTIN_PROVIDER_IDS,
 		);
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
 			if (!(id in providers)) throw new Error(`自定义 provider 不存在：${id}`);
-			// 保留 pi TUI 手写的、表单不管理的字段（apiKey/headers/compat/modelOverrides 等）；
-			// 表单管理字段（name/baseUrl/api/models）以表单为准，同时保留同名模型的 compat 与未覆盖字段。
-			const existing = providers[id] as JsonObject;
-			const preserved = { ...existing };
-			for (const field of MANAGED_PROVIDER_FIELDS) delete preserved[field];
-			providers[id] = { ...preserved, ...this.buildCustomEntry(input, existing) };
+			providers[id] = buildUpdatedCustomProviderEntry(input, providers[id] as JsonObject);
 			draft.providers = providers;
 		});
 		await this.saveOptionalApiKey(id, input.apiKey);
 		await this.refreshLocalModels();
 	}
-
-	/** 内置 provider 可选 baseUrl 覆写（空串回官方并保留 modelOverrides；apiKey 非空写 auth.json） */
 	async setProviderBaseUrl(providerId: string, baseUrl: string, apiKey?: string): Promise<void> {
 		const id = providerId.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
-		if (!BUILTIN_PROVIDER_IDS.has(id)) {
+		if (!BUILTIN_PROVIDER_IDS.has(id))
 			throw new Error(`${id} 不是内置 provider，请改用「自定义 Provider」配置`);
-		}
 		const trimmedBase = baseUrl.trim();
-		if (trimmedBase && !/^https?:\/\//i.test(trimmedBase)) {
-			throw new Error("baseUrl 必须以 http(s):// 开头");
-		}
+		if (trimmedBase && !/^https?:\/\//i.test(trimmedBase)) throw new Error("baseUrl 必须以 http(s):// 开头");
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = (draft.providers as JsonObject | undefined) ?? {};
 			const entry = providers[id] as JsonObject | undefined;
-			if (trimmedBase) {
-				providers[id] = { ...entry, baseUrl: trimmedBase };
-			} else if (entry) {
+			if (trimmedBase) providers[id] = { ...entry, baseUrl: trimmedBase };
+			else if (entry) {
 				const kept = keepOverridesOnly(entry);
 				if (kept) providers[id] = kept;
 				else delete providers[id];
@@ -285,13 +280,13 @@ export class SettingsService implements SettingsServicePort {
 		await this.saveOptionalApiKey(id, apiKey);
 		await this.refreshLocalModels();
 	}
-
 	async removeCustomProvider(providerId: string): Promise<void> {
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const providers = draft.providers as JsonObject | undefined;
-			if (!providers || !(providerId in providers)) return;
-			delete providers[providerId];
-			draft.providers = providers;
+			if (providers && providerId in providers) {
+				delete providers[providerId];
+				draft.providers = providers;
+			}
 		});
 		await jsonStoreFor(this.authPath, 0o600).update((draft) => {
 			if (providerId in draft) delete draft[providerId];
@@ -315,14 +310,9 @@ export class SettingsService implements SettingsServicePort {
 	/** 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。 */
 	async syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult> {
 		const providerId = normalizeAntigravityProviderId(input.providerId);
-		assertAntigravitySyncReady(
-			await this.getRuntime(),
-			providerId,
-			input.baseUrl,
-			getAgentDir(),
-			this.hasDroneLogin,
-		);
-		return this.withCatalogInvalidation(() =>
+		const runtime = await this.getRuntime();
+		assertAntigravitySyncReady(runtime, providerId, input.baseUrl, getAgentDir(), this.hasDroneLogin);
+		const result = await this.withCatalogInvalidation(() =>
 			syncUpstreamProviderModels(
 				{
 					builtinIds: BUILTIN_PROVIDER_IDS,
@@ -337,6 +327,13 @@ export class SettingsService implements SettingsServicePort {
 				{ ...input, providerId },
 			),
 		);
+		assertSyncCatalogHealthy({
+			providerId,
+			total: result.total,
+			agyError: readLastAgyModelsError(getAgentDir()),
+			catalogError: runtime.getError?.(),
+		});
+		return result;
 	}
 
 	/** 真实发一个最小请求验证凭证可用 */
@@ -351,16 +348,15 @@ export class SettingsService implements SettingsServicePort {
 			hasDroneLogin: this.hasDroneLogin,
 		});
 		if (!probe.ok) return probe;
-		const candidateModels = probe.models;
 		const preferred = modelId
-			? (runtime.getModel(providerId, modelId) ?? candidateModels.find((m) => m.id === modelId))
+			? (runtime.getModel(providerId, modelId) ?? probe.models.find((m) => m.id === modelId))
 			: undefined;
-		const plan = planProviderProbe(providerId, candidateModels, preferred);
+		const plan = planProviderProbe(providerId, probe.models, preferred);
 		if (!plan.model) return { ok: false, error: "该 provider 下没有可用模型" };
 		const { model, timeoutMs, timeoutLabel, reasoning, onPayload } = plan;
 		const controller = new AbortController();
 		let timeout: ReturnType<typeof setTimeout> | undefined;
-		const deadline = new Promise<never>((_resolve, reject) => {
+		const deadline = new Promise<never>((_r, reject) => {
 			timeout = setTimeout(() => {
 				controller.abort();
 				reject(new Error(timeoutLabel));
@@ -385,10 +381,10 @@ export class SettingsService implements SettingsServicePort {
 			if (response.stopReason === "aborted") return { ok: false, modelId: model.id, error: "模型请求已中断" };
 			if (response.stopReason === "error")
 				return { ok: false, modelId: model.id, error: response.errorMessage || "模型请求失败" };
-			// 拦截 agy 将执行器报错塞入正常文本或空回复导致的假绿灯
 			const executorError = extractExecutorErrorFromAssistant(response, { requireNonEmptyReply: true });
-			if (executorError) return { ok: false, modelId: model.id, error: executorError };
-			return { ok: true, modelId: model.id };
+			return executorError
+				? { ok: false, modelId: model.id, error: executorError }
+				: { ok: true, modelId: model.id };
 		} catch (error) {
 			const errMsg = error instanceof Error ? error.message : String(error);
 			return { ok: false, modelId: model.id, error: controller.signal.aborted ? timeoutLabel : errMsg };

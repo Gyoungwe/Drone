@@ -45,6 +45,7 @@ export interface SubscriptionQuotaDeps {
 
 export interface SubscriptionQuotaService {
 	getSubscriptionQuota(options?: GetSubscriptionQuotaOptions): Promise<SubscriptionQuotaSnapshot>;
+	invalidate(): void;
 }
 
 export const execQuotaCommand = defaultExecFile;
@@ -176,23 +177,26 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 	const now = deps.now ?? (() => Date.now());
 
 	const cacheState: {
+		epoch: number;
 		snapshot: SubscriptionQuotaSnapshot | null;
 		fetchedAt: number;
 		inFlight: Promise<SubscriptionQuotaSnapshot> | null;
 		lastValidByProvider: Map<string, SubscriptionQuotaProvider>;
 	} = {
+		epoch: 0,
 		snapshot: null,
 		fetchedAt: 0,
 		inFlight: null,
 		lastValidByProvider: new Map(),
 	};
 
-	const runFetch = async (): Promise<SubscriptionQuotaSnapshot> => {
+	const runFetch = async (epoch: number): Promise<SubscriptionQuotaSnapshot> => {
 		const providers: SubscriptionQuotaProvider[] = [];
 		let hadUncachedFailure = false;
 		for (const adapter of adapters) {
 			try {
 				const result = await adapter.fetch();
+				if (cacheState.epoch !== epoch) return { providers: [] };
 				if (result) {
 					cacheState.lastValidByProvider.set(adapter.providerId, result);
 					providers.push(result);
@@ -200,6 +204,7 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 					cacheState.lastValidByProvider.delete(adapter.providerId);
 				}
 			} catch (error) {
+				if (cacheState.epoch !== epoch) return { providers: [] };
 				const sanitized = sanitizeQuotaError(error);
 				log.warn("subscription quota fetch failed", { providerId: adapter.providerId, error: sanitized });
 				const previous = cacheState.lastValidByProvider.get(adapter.providerId);
@@ -215,7 +220,7 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 			}
 		}
 		const snapshot: SubscriptionQuotaSnapshot = { providers };
-		if (providers.length > 0 || !hadUncachedFailure) {
+		if (cacheState.epoch === epoch && (providers.length > 0 || !hadUncachedFailure)) {
 			cacheState.snapshot = snapshot;
 			cacheState.fetchedAt = now();
 		}
@@ -231,11 +236,19 @@ export function createSubscriptionQuotaService(deps: SubscriptionQuotaDeps = {})
 			if (cacheState.inFlight) {
 				return cacheState.inFlight;
 			}
-			const pending = runFetch().finally(() => {
+			const epoch = cacheState.epoch;
+			const pending = runFetch(epoch).finally(() => {
 				if (cacheState.inFlight === pending) cacheState.inFlight = null;
 			});
 			cacheState.inFlight = pending;
 			return pending;
+		},
+		invalidate(): void {
+			cacheState.epoch += 1;
+			cacheState.snapshot = null;
+			cacheState.fetchedAt = 0;
+			cacheState.inFlight = null;
+			cacheState.lastValidByProvider.clear();
 		},
 	};
 }
@@ -246,4 +259,9 @@ export function getSubscriptionQuota(
 	options?: GetSubscriptionQuotaOptions,
 ): Promise<SubscriptionQuotaSnapshot> {
 	return defaultQuotaService.getSubscriptionQuota(options);
+}
+
+/** Clear cached subscription quotas and invalidate in-flight fetches (e.g. after login/logout/sync). */
+export function invalidateSubscriptionQuota(): void {
+	defaultQuotaService.invalidate();
 }
