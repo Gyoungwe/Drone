@@ -225,6 +225,7 @@ async function setupRollingUiFixture(onTestFinished: (fn: () => Promise<void>) =
 			...(withUiDir ? { DRONE_NSH_UI_DIR: uiDir } : {}),
 		},
 		platform: "darwin",
+		selfCheckImpl: () => ({ ok: true }),
 	});
 	return { files, handlers, privatePem, slotsDir, uiDir };
 }

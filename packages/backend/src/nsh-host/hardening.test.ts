@@ -73,7 +73,7 @@ it("accepts packaged bundle with --disable-sigusr1 and matching SHA-256", async 
 		});
 		expect(env).toEqual({
 			HOME: "/home/researcher",
-			PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
+			PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
 		});
 
 		const integrity = assertHostIntegrity({

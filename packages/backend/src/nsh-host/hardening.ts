@@ -273,7 +273,7 @@ const allowedLower = new Set([...allowed].map((key) => key.toLowerCase()));
 
 function buildSafePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
 	if (platform !== "win32") {
-		return "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin";
+		return "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin";
 	}
 	const rawRoot = Object.entries(env)
 		.find(([k]) => k.toLowerCase() === "systemroot")?.[1]

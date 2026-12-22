@@ -1,21 +1,12 @@
-import { compareSemver, fetchAllowlistedBytes } from "../nsh-updater";
+import { compareSemver } from "../nsh-updater";
+import { type NshHotManifest, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
 import {
-	MAX_UI_BUNDLE_BYTES,
-	type NshHotManifest,
-	resolveHotUpdatePublicKeys,
-	verifyNshHotManifest,
-} from "../nsh-updater-crypto";
-import {
-	type ApplyHotUpdateUiState,
-	applyHotUpdateToSlot,
 	readHotSlotsState,
 	resolveHotSlotsDir,
 	rollbackHotSlot,
 	writeHotSlotsStateAtomic,
 } from "../nsh-updater-slots";
-import { applyUiHotUpdate, restoreUiFromBackup } from "../nsh-updater-ui";
 import {
-	type HotUpdateApplyResult,
 	type NshHostContext,
 	NshHostError,
 	type RpcHandler,
@@ -28,7 +19,6 @@ import {
 	detectInstallMethod,
 	effectiveHighWaterSeq,
 	effectiveVersion,
-	emitUpdateProgress,
 	fetchRemoteHotBundle,
 	findHomebrewBinary,
 	isHotUpdateEligible,
@@ -37,11 +27,16 @@ import {
 	runHomebrewUpgrade,
 	type UpdateHandlerOptions,
 } from "./updates-env";
+import { type EvaluatedCheck, runApplyHotUpdate } from "./updates-hot";
+import {
+	buildTrustedReleaseUrls,
+	computeShellUpgradeState,
+	formatShellUpgradeReason,
+	TRUSTED_RELEASES_LATEST_URL,
+} from "./updates-policy";
 import { requestAppRestart } from "./updates-restart";
 
 export type { UpdateHandlerOptions } from "./updates-env";
-
-const MAX_TARBALL_BYTES = 128 * 1024 * 1024;
 
 interface PersistCheckParams {
 	readonly slotsDir: string;
@@ -49,8 +44,10 @@ interface PersistCheckParams {
 	readonly checkedAt: string;
 	readonly result: UpdateCheckResult;
 	readonly manifest: NshHotManifest | null;
+	readonly minShellVersion: string | null;
 	readonly latestVersion: string;
 	readonly homebrewUpgradeAvailable: boolean;
+	readonly verificationFailed: boolean;
 }
 
 function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult {
@@ -64,20 +61,32 @@ function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult 
 		params.result.verified && params.manifest
 			? isHotUpdateEligible(params.manifest, latestCurrentVersion, params.shellVersion, latestState, channel)
 			: false;
+	const { shellUpgradeRequired } = computeShellUpgradeState({
+		shellVersion: params.shellVersion,
+		currentVersion: latestCurrentVersion,
+		latestVersion: params.latestVersion,
+		minShellVersion: params.minShellVersion,
+		verified: params.result.verified,
+		hotUpdateAvailable,
+	});
 	const mergedResult: UpdateCheckResult = {
 		...params.result,
 		channel,
 		currentVersion: latestCurrentVersion,
 		hotUpdateAvailable,
-		updateAvailable:
-			hotUpdateAvailable ||
-			params.homebrewUpgradeAvailable ||
-			compareSemver(params.latestVersion, latestCurrentVersion) > 0,
+		shellUpgradeRequired,
+		updateAvailable: params.verificationFailed
+			? false
+			: hotUpdateAvailable ||
+				params.homebrewUpgradeAvailable ||
+				shellUpgradeRequired ||
+				compareSemver(params.latestVersion, latestCurrentVersion) > 0,
 	};
+	const preserveVerified = params.verificationFailed && latestState.lastCheckResult?.verified === true;
 	writeHotSlotsStateAtomic(params.slotsDir, {
 		...latestState,
 		lastCheckedAt: params.checkedAt,
-		lastCheckResult: mergedResult,
+		lastCheckResult: preserveVerified ? latestState.lastCheckResult : mergedResult,
 	});
 	return mergedResult;
 }
@@ -93,28 +102,113 @@ function evaluateRemoteManifest(
 ) {
 	const empty = {
 		verified: false,
+		verificationFailed: false,
 		hotUpdateAvailable: false,
 		assetBytes: null,
-		manifest: null,
-		slotId: null,
+		manifest: null as NshHotManifest | null,
+		slotId: null as string | null,
+		minShellVersion: null as string | null,
 	};
-	if (!raw || !sig) return { ...empty, reason: undefined };
+	if (raw === null && sig === null) return { ...empty, reason: undefined };
+	if (raw === null || !sig || !sig.trim()) {
+		return {
+			...empty,
+			verificationFailed: true,
+			reason: "Hot-update manifest or signature is missing or empty",
+		};
+	}
 	const check = verifyNshHotManifest(raw, sig, {
 		highWaterSeq: effectiveHighWaterSeq(state, channel),
 		shellVersion,
 		publicKeys,
 	});
-	if (!check.ok) return { ...empty, reason: check.reason };
+	if (!check.ok) {
+		if (check.code === "shell-incompatible" && check.manifest) {
+			if (!isManifestChannelCompatible(check.manifest, channel)) {
+				return {
+					...empty,
+					verificationFailed: true,
+					reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
+				};
+			}
+			return {
+				...empty,
+				verified: true,
+				manifest: check.manifest,
+				minShellVersion: check.manifest.minShellVersion,
+				reason: formatShellUpgradeReason(shellVersion, check.manifest.minShellVersion),
+			};
+		}
+		return { ...empty, verificationFailed: true, reason: check.reason };
+	}
 	if (!isManifestChannelCompatible(check.manifest, channel)) {
-		return { ...empty, reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'` };
+		return {
+			...empty,
+			verificationFailed: true,
+			reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
+		};
 	}
 	return {
 		verified: true,
+		verificationFailed: false,
 		hotUpdateAvailable: isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel),
 		assetBytes: check.manifest.bundle.bytes + (check.manifest.uiBundle?.bytes ?? 0),
 		reason: undefined,
 		manifest: check.manifest,
 		slotId: check.slotId,
+		minShellVersion: check.manifest.minShellVersion,
+	};
+}
+
+function buildCheckResult(params: {
+	readonly currentVersion: string;
+	readonly shellVersion: string;
+	readonly latestVersion: string;
+	readonly installMethod: UpdateCheckResult["installMethod"];
+	readonly homebrewUpgradeAvailable: boolean;
+	readonly evaluated: ReturnType<typeof evaluateRemoteManifest>;
+	readonly releaseNotes: string;
+	readonly checkedAt: string;
+	readonly channel: UpdateChannel;
+	readonly platform: NodeJS.Platform;
+}): UpdateCheckResult {
+	const { evaluated, shellVersion, latestVersion, currentVersion, homebrewUpgradeAvailable } = params;
+	const { shellUpgradeRequired } = computeShellUpgradeState({
+		shellVersion,
+		currentVersion,
+		latestVersion,
+		minShellVersion: evaluated.minShellVersion,
+		verified: evaluated.verified,
+		hotUpdateAvailable: evaluated.hotUpdateAvailable,
+	});
+	const { releaseUrl, downloadUrl } = evaluated.verificationFailed
+		? { releaseUrl: TRUSTED_RELEASES_LATEST_URL, downloadUrl: TRUSTED_RELEASES_LATEST_URL }
+		: buildTrustedReleaseUrls(latestVersion, params.platform);
+	return {
+		currentVersion,
+		latestVersion,
+		updateAvailable: evaluated.verificationFailed
+			? false
+			: evaluated.hotUpdateAvailable ||
+				homebrewUpgradeAvailable ||
+				shellUpgradeRequired ||
+				compareSemver(latestVersion, currentVersion) > 0,
+		hotUpdateAvailable: evaluated.hotUpdateAvailable,
+		homebrewUpgradeAvailable,
+		installMethod: params.installMethod,
+		releaseNotes: params.releaseNotes,
+		assetBytes: evaluated.assetBytes,
+		verified: evaluated.verified,
+		...(evaluated.reason ? { reason: evaluated.reason } : {}),
+		checkedAt: params.checkedAt,
+		channel: params.channel,
+		latestSeq: evaluated.manifest?.seq ?? null,
+		latestCommitSha: evaluated.manifest?.commitSha ?? null,
+		hasUiBundle: Boolean(evaluated.manifest?.uiBundle),
+		minShellVersion: evaluated.minShellVersion,
+		shellUpgradeRequired,
+		releaseUrl,
+		downloadUrl,
 	};
 }
 
@@ -124,7 +218,7 @@ async function performUpdateCheck(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 	withPersistLock: <T>(fn: () => T | Promise<T>) => Promise<T> = async (fn) => fn(),
-) {
+): Promise<EvaluatedCheck> {
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
 	const state = readHotSlotsState(slotsDir);
 	const channel: UpdateChannel = state.channel ?? "stable";
@@ -133,7 +227,7 @@ async function performUpdateCheck(
 	const checkedAt = new Date().toISOString();
 	const remote = await fetchRemoteHotBundle(env, opts.fetchImpl, channel);
 	const publicKeys = resolveHotUpdatePublicKeys(remote.loopbackBaseUrl, env);
-	const { verified, hotUpdateAvailable, assetBytes, reason, manifest, slotId } = evaluateRemoteManifest(
+	const evaluated = evaluateRemoteManifest(
 		remote.rawManifestBytes,
 		remote.sigBase64,
 		shellVersion,
@@ -142,196 +236,41 @@ async function performUpdateCheck(
 		channel,
 		publicKeys,
 	);
-	const latestVersion = manifest?.version ?? (remote.latestVersion || currentVersion);
+	const latestVersion = evaluated.verificationFailed
+		? currentVersion
+		: (evaluated.manifest?.version ?? (remote.latestVersion || currentVersion));
+	const installMethod = detectInstallMethod(env, platform);
 	const homebrewUpgradeAvailable =
-		findHomebrewBinary(env, platform) !== null && compareSemver(latestVersion, shellVersion) > 0;
-	const result: UpdateCheckResult = {
+		!evaluated.verificationFailed &&
+		installMethod === "homebrew-cask" &&
+		findHomebrewBinary(env, platform) !== null &&
+		compareSemver(latestVersion, shellVersion) > 0;
+	const result = buildCheckResult({
 		currentVersion,
+		shellVersion,
 		latestVersion,
-		updateAvailable:
-			hotUpdateAvailable || homebrewUpgradeAvailable || compareSemver(latestVersion, currentVersion) > 0,
-		hotUpdateAvailable,
+		installMethod,
 		homebrewUpgradeAvailable,
-		installMethod: detectInstallMethod(env, platform),
-		releaseNotes: remote.releaseNotes,
-		assetBytes,
-		verified,
-		...(reason ? { reason } : {}),
+		evaluated,
+		releaseNotes: evaluated.verificationFailed ? "" : remote.releaseNotes,
 		checkedAt,
 		channel,
-		latestSeq: manifest?.seq ?? null,
-		latestCommitSha: manifest?.commitSha ?? null,
-		hasUiBundle: Boolean(manifest?.uiBundle),
-	};
+		platform,
+	});
 	const persisted = await withPersistLock(() =>
 		persistUpdateCheckState({
 			slotsDir,
 			shellVersion,
 			checkedAt,
 			result,
-			manifest,
+			manifest: evaluated.manifest,
+			minShellVersion: evaluated.minShellVersion,
 			latestVersion,
 			homebrewUpgradeAvailable,
+			verificationFailed: evaluated.verificationFailed,
 		}),
 	);
-	return { result: persisted, remote, manifest, slotId };
-}
-
-async function applyVerifiedUiBundle(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	slotsDir: string,
-	slotId: string,
-	manifest: NshHotManifest,
-	remote: { readonly uiTarballUrl?: string | null; readonly loopbackBaseUrl?: string },
-	steps: string[],
-): Promise<{ readonly uiState?: ApplyHotUpdateUiState; readonly uiSkippedReason?: string }> {
-	if (!manifest.uiBundle) return {};
-	if (!remote.uiTarballUrl) {
-		return { uiSkippedReason: `UI bundle asset URL missing: ${manifest.uiBundle.filename}` };
-	}
-	emitUpdateProgress(ctx, "downloading", 72, `Downloading ${manifest.uiBundle.filename}`, manifest.version);
-	const uiBytes = await fetchAllowlistedBytes(remote.uiTarballUrl, {
-		fetchImpl: opts.fetchImpl,
-		maxBytes: MAX_UI_BUNDLE_BYTES,
-		allowLoopbackBaseUrl: remote.loopbackBaseUrl,
-	});
-	const uiRes = applyUiHotUpdate({
-		slotsDir,
-		slotId,
-		uiBundle: manifest.uiBundle,
-		uiTarballBytes: uiBytes,
-		env,
-	});
-	if (uiRes.applied) {
-		steps.push(`ui:applied:${manifest.uiBundle.bundleSha256.slice(0, 8)}`);
-		return { uiState: uiRes };
-	}
-	steps.push("ui:skipped");
-	return { uiSkippedReason: uiRes.skippedReason };
-}
-
-async function verifyAndDownloadCoreTarball(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	shellVersion: string,
-	highWaterSeq: number,
-	checked: Awaited<ReturnType<typeof performUpdateCheck>>,
-	steps: string[],
-) {
-	const { manifest, remote } = checked;
-	const fail = (code: string, reason: string, version?: string): NshHostError => {
-		emitUpdateProgress(ctx, "error", 100, reason, version);
-		return new NshHostError(code, reason);
-	};
-	if (!checked.result.verified || !manifest || !remote.rawManifestBytes || !remote.sigBase64) {
-		throw fail("UPDATE_VERIFY_FAILED", checked.result.reason ?? "No verified hot-update manifest available");
-	}
-	if (!checked.result.hotUpdateAvailable) {
-		throw fail(
-			"UPDATE_NOT_AVAILABLE",
-			checked.result.reason ?? "No eligible hot update available",
-			manifest.version,
-		);
-	}
-	if (!remote.tarballUrl) {
-		throw fail("UPDATE_ASSET_MISSING", `Tarball asset not found: ${manifest.bundle.filename}`);
-	}
-	emitUpdateProgress(ctx, "downloading", 35, `Downloading ${manifest.bundle.filename}`, manifest.version);
-	const tarballBytes = await fetchAllowlistedBytes(remote.tarballUrl, {
-		fetchImpl: opts.fetchImpl,
-		maxBytes: MAX_TARBALL_BYTES,
-		allowLoopbackBaseUrl: remote.loopbackBaseUrl,
-	});
-	steps.push(`downloaded:${tarballBytes.byteLength}B`);
-	emitUpdateProgress(ctx, "verifying", 65, "Verifying Ed25519 signature and SHA-256", manifest.version);
-	const fullVerify = verifyNshHotManifest(remote.rawManifestBytes, remote.sigBase64, {
-		highWaterSeq,
-		shellVersion,
-		publicKeys: resolveHotUpdatePublicKeys(remote.loopbackBaseUrl, env),
-		expectedTarballBytes: tarballBytes,
-	});
-	if (!fullVerify.ok) throw fail("UPDATE_VERIFY_FAILED", fullVerify.reason, manifest.version);
-	steps.push("verified:ed25519+sha256");
-	return {
-		tarballBytes,
-		fullVerify,
-		rawManifestBytes: remote.rawManifestBytes,
-		sigBase64: remote.sigBase64,
-		remote,
-	};
-}
-
-async function applyHotUpdate(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	platform: NodeJS.Platform,
-): Promise<HotUpdateApplyResult> {
-	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-	const shellVersion = resolveShellVersion(opts, env);
-	const prev = readHotSlotsState(slotsDir);
-	const previousVersion = effectiveVersion(shellVersion, prev);
-	const channel: UpdateChannel = prev.channel ?? "stable";
-	const steps: string[] = [];
-
-	emitUpdateProgress(ctx, "checking", 10, "Checking signed NSH hot-update manifest");
-	const checked = await performUpdateCheck(ctx, opts, env, platform);
-	steps.push(`checked:${checked.result.latestVersion}`);
-
-	const core = await verifyAndDownloadCoreTarball(
-		ctx,
-		opts,
-		env,
-		shellVersion,
-		effectiveHighWaterSeq(prev, channel),
-		checked,
-		steps,
-	);
-	const { fullVerify, tarballBytes, rawManifestBytes, sigBase64, remote } = core;
-	const { uiState, uiSkippedReason } = await applyVerifiedUiBundle(
-		ctx,
-		opts,
-		env,
-		slotsDir,
-		fullVerify.slotId,
-		fullVerify.manifest,
-		remote,
-		steps,
-	);
-	emitUpdateProgress(ctx, "extracting", 80, "Extracting bundle into A/B slot", fullVerify.manifest.version);
-	const applied = applyHotUpdateToSlot({
-		slotsDir,
-		slotId: fullVerify.slotId,
-		manifest: fullVerify.manifest,
-		rawManifestBytes,
-		sigBase64,
-		tarballBytes,
-		...(uiState ? { uiState } : {}),
-	});
-	if (!applied.ok) {
-		if (uiState?.applied) restoreUiFromBackup(uiState.backupDir, uiState.targetDir);
-		emitUpdateProgress(ctx, "error", 100, applied.reason, fullVerify.manifest.version);
-		throw new NshHostError("UPDATE_APPLY_FAILED", applied.reason);
-	}
-	steps.push(`switched:${applied.state.activeSlot}`);
-	const status = buildUpdateStatus(shellVersion, applied.state, env, platform);
-	emitUpdateProgress(ctx, "done", 100, `Updated to ${status.currentVersion}`, status.currentVersion);
-	return {
-		ok: true,
-		previousVersion,
-		activeVersion: status.currentVersion,
-		activeSlot: applied.state.activeSlot,
-		highWaterSeq: status.highWaterSeq,
-		restartRecommended: status.restartRecommended,
-		steps,
-		status,
-		...(fullVerify.manifest.uiBundle
-			? { uiApplied: Boolean(uiState?.applied), ...(uiSkippedReason ? { uiSkippedReason } : {}) }
-			: {}),
-	};
+	return { result: persisted, remote, manifest: evaluated.manifest, slotId: evaluated.slotId };
 }
 
 export function createUpdateHandlers(
@@ -374,7 +313,9 @@ export function createUpdateHandlers(
 			(await performUpdateCheck(ctx, opts, env, platform, (p) => withUpdateLock("checkPersist", p, true)))
 				.result,
 		"updates.applyHotUpdate": () =>
-			withUpdateLock("applyHotUpdate", () => applyHotUpdate(ctx, opts, env, platform)),
+			withUpdateLock("applyHotUpdate", () =>
+				runApplyHotUpdate(ctx, opts, env, platform, () => performUpdateCheck(ctx, opts, env, platform)),
+			),
 		"updates.upgradeHomebrew": () =>
 			withUpdateLock("upgradeHomebrew", () => runHomebrewUpgrade(ctx, opts, env, platform)),
 		"updates.setChannel": (rawChannel: unknown): Promise<UpdateStatusSnapshot> =>

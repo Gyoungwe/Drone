@@ -1,0 +1,105 @@
+import { compareSemver } from "../nsh-updater";
+
+export const UI_DOWNLOAD_TIMEOUT_MS = 60_000;
+export const CORE_DOWNLOAD_TIMEOUT_MS = 120_000;
+
+export const TRUSTED_RELEASES_LATEST_URL = "https://github.com/Gyoungwe/Drone/releases/latest";
+const TRUSTED_RELEASES_TAG_BASE = "https://github.com/Gyoungwe/Drone/releases/tag";
+const TRUSTED_RELEASES_DOWNLOAD_BASE = "https://github.com/Gyoungwe/Drone/releases/download";
+const STRICT_SEMVER_RE =
+	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
+const MAX_VERSION_LEN = 64;
+const WINDOWS_LOCK_ERROR_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+export interface TrustedReleaseUrls {
+	readonly releaseUrl: string;
+	readonly downloadUrl: string;
+}
+
+function hasControlOrWhitespace(raw: string): boolean {
+	for (let i = 0; i < raw.length; i += 1) {
+		const code = raw.charCodeAt(i);
+		if (code <= 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+export function buildTrustedReleaseUrls(
+	latestVersion: string,
+	platform: NodeJS.Platform,
+): TrustedReleaseUrls {
+	if (typeof latestVersion !== "string" || hasControlOrWhitespace(latestVersion)) {
+		return {
+			releaseUrl: TRUSTED_RELEASES_LATEST_URL,
+			downloadUrl: TRUSTED_RELEASES_LATEST_URL,
+		};
+	}
+	const clean = latestVersion.startsWith("v") ? latestVersion.slice(1) : latestVersion;
+	if (!clean || clean.length > MAX_VERSION_LEN || clean.includes("..") || !STRICT_SEMVER_RE.test(clean)) {
+		return {
+			releaseUrl: TRUSTED_RELEASES_LATEST_URL,
+			downloadUrl: TRUSTED_RELEASES_LATEST_URL,
+		};
+	}
+	const releaseUrl = `${TRUSTED_RELEASES_TAG_BASE}/v${clean}`;
+	if (platform === "darwin") {
+		return {
+			releaseUrl,
+			downloadUrl: `${TRUSTED_RELEASES_DOWNLOAD_BASE}/v${clean}/drone-mac-arm64.dmg`,
+		};
+	}
+	if (platform === "win32") {
+		return {
+			releaseUrl,
+			downloadUrl: `${TRUSTED_RELEASES_DOWNLOAD_BASE}/v${clean}/drone-windows-x64.zip`,
+		};
+	}
+	return { releaseUrl, downloadUrl: releaseUrl };
+}
+
+export function formatShellUpgradeReason(shellVersion: string, minShellVersion: string): string {
+	return `当前应用壳版本 (${shellVersion}) 低于热更新要求的最低版本 (${minShellVersion})，请先下载安装新版安装包 / Shell ${shellVersion} is below required minShellVersion ${minShellVersion}`;
+}
+
+export interface ShellUpgradePolicyInput {
+	readonly shellVersion: string;
+	readonly currentVersion?: string;
+	readonly latestVersion: string;
+	readonly minShellVersion: string | null;
+	readonly verified: boolean;
+	readonly hotUpdateAvailable: boolean;
+}
+
+function safeCompareSemver(left: string, right: string): -1 | 0 | 1 | null {
+	try {
+		return compareSemver(left, right);
+	} catch {
+		return null;
+	}
+}
+
+export function computeShellUpgradeState(input: ShellUpgradePolicyInput): {
+	readonly shellIncompatible: boolean;
+	readonly shellUpgradeRequired: boolean;
+} {
+	const shellCmp =
+		input.minShellVersion !== null ? safeCompareSemver(input.shellVersion, input.minShellVersion) : null;
+	const shellIncompatible = shellCmp !== null && shellCmp < 0;
+	const newerThanShell = (safeCompareSemver(input.latestVersion, input.shellVersion) ?? 0) > 0;
+	const newerThanCurrent =
+		(safeCompareSemver(input.latestVersion, input.currentVersion ?? input.shellVersion) ?? 0) > 0;
+	const shellUpgradeRequired =
+		shellIncompatible || (input.verified && newerThanShell && newerThanCurrent && !input.hotUpdateAvailable);
+	return { shellIncompatible, shellUpgradeRequired };
+}
+
+export function isWindowsFileLockError(error: unknown): boolean {
+	if (!error || typeof error !== "object") return false;
+	const err = error as { code?: unknown; cause?: unknown };
+	if (typeof err.code === "string" && WINDOWS_LOCK_ERROR_CODES.has(err.code)) return true;
+	if (err.cause && typeof err.cause === "object") {
+		const causeCode = (err.cause as { code?: unknown }).code;
+		return typeof causeCode === "string" && WINDOWS_LOCK_ERROR_CODES.has(causeCode);
+	}
+	return false;
+}

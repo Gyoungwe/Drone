@@ -119,6 +119,48 @@ function resolveHotEntryMetadata(entries) {
 const hasForbiddenExt = (relPath) =>
 	relPath.split("/").some((seg) => FORBIDDEN_EXTS.some((ext) => seg.toLowerCase().endsWith(ext)));
 
+const MAX_VERSION_LENGTH = 64;
+const hasControlOrWhitespace = (raw) => {
+	for (let i = 0; i < raw.length; i += 1) {
+		const code = raw.charCodeAt(i);
+		if (code <= 0x20 || code === 0x7f) return true;
+	}
+	return /\s/.test(raw);
+};
+const SEMVER_PARTS_RE =
+	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SEMVER_RELEASE_RE =
+	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
+const NUMERIC_ID_RE = /^(?:0|[1-9]\d*)$/;
+
+function validateRawSemver(raw, label, allowBuildMetadata = false) {
+	const invalid = () => new Error(`Invalid ${label}: ${String(raw)}`);
+	if (typeof raw !== "string" || !raw || raw.length > MAX_VERSION_LENGTH) throw invalid();
+	if (raw !== raw.trim() || hasControlOrWhitespace(raw)) throw invalid();
+	const normalized = raw.startsWith("v") ? raw.slice(1) : raw;
+	if (!(allowBuildMetadata ? SEMVER_PARTS_RE : SEMVER_RELEASE_RE).test(normalized)) throw invalid();
+	return normalized;
+}
+
+export function compareSemverBasic(left, right) {
+	const parse = (v) => {
+		const m = SEMVER_PARTS_RE.exec(validateRawSemver(v, "semver version", true));
+		return { nums: [BigInt(m[1]), BigInt(m[2]), BigInt(m[3])], pre: m[4] ? m[4].split(".") : [] };
+	};
+	const [a, b] = [parse(left), parse(right)];
+	for (let i = 0; i < 3; i += 1) if (a.nums[i] !== b.nums[i]) return a.nums[i] > b.nums[i] ? 1 : -1;
+	if (!a.pre.length || !b.pre.length) return a.pre.length === b.pre.length ? 0 : a.pre.length ? -1 : 1;
+	for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+		const [x, y] = [a.pre[i], b.pre[i]];
+		if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+		if (x === y) continue;
+		const [nx, ny] = [NUMERIC_ID_RE.test(x), NUMERIC_ID_RE.test(y)];
+		if (nx !== ny) return nx ? -1 : 1;
+		return nx ? (BigInt(x) > BigInt(y) ? 1 : -1) : x > y ? 1 : -1;
+	}
+	return 0;
+}
+
 export function deriveNshSeqFromSemver(version) {
 	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version ?? "").trim());
 	if (!match) throw new Error(`Invalid semver version: ${version}`);
@@ -260,12 +302,7 @@ function signAndWriteHotUpdate(outDir, tarballName, tarballBytes, uiArtifact, ma
 }
 
 export function buildNshHotUpdate(opts) {
-	const version = String(opts.version ?? "")
-		.trim()
-		.replace(/^v/, "");
-	if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-		throw new Error(`Invalid --version: ${opts.version}`);
-	}
+	const version = validateRawSemver(opts.version, "--version");
 	const keyId = String(opts.keyId || "v1").trim();
 	const outDir = resolve(opts.outDir || join(REPO_ROOT, "dist-nsh/hot-update"));
 	const sourceDir = resolve(opts.sourceDir || defaultSourceDir(REPO_ROOT));
@@ -292,9 +329,15 @@ export function buildNshHotUpdate(opts) {
 	const tarballName =
 		channel === "rolling" ? `drone-nsh-core-${version}-seq${seq}.tgz` : `drone-nsh-core-${version}.tgz`;
 	const uiArtifact = opts.uiDir ? buildUiBundleArtifact(opts.uiDir, version, seq) : null;
-	const minShellVersion = String(opts.minShellVersion || DEFAULT_MIN_SHELL_VERSION)
-		.trim()
-		.replace(/^v/, "");
+	const minShellVersion =
+		opts.minShellVersion === undefined
+			? DEFAULT_MIN_SHELL_VERSION
+			: validateRawSemver(opts.minShellVersion, "--min-shell-version");
+	if (compareSemverBasic(version, minShellVersion) < 0) {
+		throw new Error(
+			`Hot-update version ${version} is below minShellVersion ${minShellVersion}; refusing to emit an unconsumable manifest.`,
+		);
+	}
 	const manifest = {
 		schemaVersion: 1,
 		version,
