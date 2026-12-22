@@ -69,6 +69,7 @@ export {
 export {
 	createSubscriptionQuotaService,
 	getSubscriptionQuota,
+	invalidateSubscriptionQuota,
 	parseAgyUsageOutput,
 	type QuotaExecFile,
 	type SubscriptionQuotaAdapter,

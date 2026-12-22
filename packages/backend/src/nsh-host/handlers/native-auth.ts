@@ -179,7 +179,9 @@ export async function authorize(
 		if (payload.loginId !== id) return;
 		if (payload.kind === "event") {
 			const e = payload.event;
-			if (e.type === "auth_url") await promptUser({ url: e.url }, abort.signal);
+			if (e.type === "auth_url" && !e.instructions?.includes("未自动打开")) {
+				await promptUser({ url: e.url }, abort.signal);
+			}
 			if (e.type === "device_code")
 				await promptUser(
 					{ url: e.verificationUri, message: `${p.label} · ${e.userCode}`, notice: true },

@@ -5,6 +5,7 @@ import {
 	normalizeAntigravityProviderId,
 } from "../../session-engine/antigravity-cli-login";
 import { normalizeAntigravityModelRef } from "../../session-engine/antigravity-credential-compat";
+import { invalidateSubscriptionQuota } from "../../settings/subscription-quota";
 import {
 	type ModelInfo,
 	type NshHostContext,
@@ -159,6 +160,36 @@ async function persistFreshDefaults(
 	if (ids.length > 0) await models.setModelsHidden(provider, ids, false);
 }
 
+async function authorizeAndBroadcast(
+	ctx: NshHostContext,
+	rawProvider: unknown,
+	kind: unknown,
+	listProviders: () => Promise<ProviderAuthInfo[]>,
+	listModels: () => Promise<ModelInfo[]>,
+) {
+	const { settings, models } = ctx.backend;
+	const provider =
+		typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : rawProvider;
+	const p = (await listProviders()).find(
+		(item) => item.provider === provider && (kind === undefined || item.authKind === kind),
+	);
+	if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
+	await authorize(ctx.backend, p);
+	settings?.invalidateCatalogCache?.();
+	await refreshAuthorizedProvider(settings, provider, p.authKind);
+	const result = (await listProviders()).find((q) => q.provider === provider);
+	if (!result?.connected) throw new Error("Authorization not confirmed");
+	if (models && typeof provider === "string")
+		await persistFreshDefaults(models, provider, await listModels());
+	invalidateSubscriptionQuota();
+	ctx.emitEvent({
+		type: "auth_changed",
+		provider: typeof provider === "string" ? provider : undefined,
+		action: "login",
+	});
+	return result;
+}
+
 export function modelHandlers(ctx: NshHostContext) {
 	const { backend } = ctx;
 	const { settings, models } = backend;
@@ -166,22 +197,8 @@ export function modelHandlers(ctx: NshHostContext) {
 	return {
 		"settings.listModels": listModels,
 		"settings.listProviders": listProviders,
-		"settings.authorizeProvider": async (rawProvider, kind?) => {
-			const provider =
-				typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : rawProvider;
-			const p = (await listProviders()).find(
-				(item) => item.provider === provider && (kind === undefined || item.authKind === kind),
-			);
-			if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
-			await authorize(backend, p);
-			settings?.invalidateCatalogCache?.();
-			await refreshAuthorizedProvider(settings, provider, p.authKind);
-			const result = (await listProviders()).find((q) => q.provider === provider);
-			if (!result?.connected) throw new Error("Authorization not confirmed");
-			if (models && typeof provider === "string")
-				await persistFreshDefaults(models, provider, await listModels());
-			return result;
-		},
+		"settings.authorizeProvider": (rawProvider, kind?) =>
+			authorizeAndBroadcast(ctx, rawProvider, kind, listProviders, listModels),
 		"settings.logoutProvider": async (rawProvider): Promise<ProviderAuthInfo[]> => {
 			if (!settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
 			const provider = typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : "";
@@ -189,6 +206,8 @@ export function modelHandlers(ctx: NshHostContext) {
 				throw new NshHostError("INVALID_ARGS", "Unknown provider");
 			}
 			await settings.removeCredential(provider);
+			invalidateSubscriptionQuota();
+			ctx.emitEvent({ type: "auth_changed", provider, action: "logout" });
 			return listProviders();
 		},
 		"settings.configureModel": async (ref, patch) => {

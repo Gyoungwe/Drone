@@ -6,10 +6,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createNshRouter } from "../router";
 import type { NshHostContext } from "../types";
 
-const getSubscriptionQuotaMock = vi.fn<() => Promise<SubscriptionQuotaSnapshot>>();
+const getSubscriptionQuotaMock =
+	vi.fn<(options?: { force?: boolean }) => Promise<SubscriptionQuotaSnapshot>>();
 
 vi.mock("../../settings/subscription-quota", () => ({
-	getSubscriptionQuota: () => getSubscriptionQuotaMock(),
+	getSubscriptionQuota: (options?: { force?: boolean }) => getSubscriptionQuotaMock(options),
+	invalidateSubscriptionQuota: () => undefined,
 }));
 
 async function makeCtx(onTestFinished: (fn: () => Promise<void> | void) => void) {
@@ -76,6 +78,11 @@ it("returns real isolated Antigravity account email for settings.accountQuota an
 	};
 	expect(await router.invoke("settings.accountQuota", [])).toEqual(expected);
 	expect(await router.invoke("statusBar.quota", [])).toEqual(expected);
+	expect(getSubscriptionQuotaMock).toHaveBeenCalledWith(undefined);
+	await router.invoke("statusBar.quota", [{ force: true }]);
+	expect(getSubscriptionQuotaMock).toHaveBeenLastCalledWith({ force: true });
+	await router.invoke("settings.accountQuota", [{ force: true }]);
+	expect(getSubscriptionQuotaMock).toHaveBeenLastCalledWith({ force: true });
 });
 
 it("falls back to provider label when no isolated Antigravity email exists", async ({ onTestFinished }) => {
@@ -91,6 +98,11 @@ it("falls back to provider label when no isolated Antigravity email exists", asy
 	};
 	expect(await router.invoke("settings.accountQuota", [])).toEqual(expected);
 	expect(await router.invoke("statusBar.quota", [])).toEqual(expected);
+	expect(getSubscriptionQuotaMock).toHaveBeenCalledWith(undefined);
+	await router.invoke("statusBar.quota", [{ force: true }]);
+	expect(getSubscriptionQuotaMock).toHaveBeenLastCalledWith({ force: true });
+	await router.invoke("settings.accountQuota", [{ force: true }]);
+	expect(getSubscriptionQuotaMock).toHaveBeenLastCalledWith({ force: true });
 });
 
 it("prefers accountEmail/account on non-Antigravity providers and falls back to label", async ({

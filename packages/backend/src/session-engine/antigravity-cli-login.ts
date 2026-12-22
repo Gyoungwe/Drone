@@ -1,8 +1,17 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { atomicWriteFile } from "../atomic-write";
+import {
+	buildAgySpawnSpec,
+	formatAntigravityCliLoginError,
+	isAntigravityAuthErrorOutput,
+	killAgyProcessTree,
+	listAgyAuthCacheFiles,
+	runBestEffortAgyLogout,
+} from "./antigravity-cli-helpers";
+
+export { formatAntigravityCliLoginError, isAntigravityAuthErrorOutput };
 
 export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 export const LEGACY_ANTIGRAVITY_PROVIDER_ID = "google-antigravity";
@@ -12,6 +21,7 @@ export function normalizeAntigravityProviderId(providerId: string): string {
 	const trimmed = providerId.trim();
 	return trimmed === LEGACY_ANTIGRAVITY_PROVIDER_ID ? ANTIGRAVITY_PROVIDER_ID : trimmed;
 }
+
 const OAUTH_CALLBACK_URL = "https://antigravity.google/oauth-callback";
 const ALLOWED_AUTH_PATHS = new Set(["/o/oauth2/auth", "/o/oauth2/v2/auth"]);
 const MAX_URL_LEN = 16_384;
@@ -34,7 +44,9 @@ export interface DroneAntigravityDirs {
 
 export interface AntigravityCliLoginInteraction {
 	signal?: AbortSignal;
-	notify?: (event: { type: "progress"; message: string } | { type: "auth_url"; url: string }) => void;
+	notify?: (
+		event: { type: "progress"; message: string } | { type: "auth_url"; url: string; nativeBrowser?: boolean },
+	) => void;
 	prompt?: (options: { message: string; placeholder?: string }) => Promise<string>;
 }
 
@@ -42,6 +54,16 @@ export interface AntigravityCliLoginOptions {
 	agyBin: string;
 	agentDir: string;
 	interaction: AntigravityCliLoginInteraction;
+	noBrowser?: boolean;
+	baseEnv?: NodeJS.ProcessEnv;
+	platform?: NodeJS.Platform;
+	spawnFn?: typeof spawn;
+	timeoutMs?: number;
+}
+
+export interface ClearDroneAgyLoginOptions {
+	runCliLogout?: boolean;
+	agyBin?: string | null;
 	baseEnv?: NodeJS.ProcessEnv;
 	platform?: NodeJS.Platform;
 	spawnFn?: typeof spawn;
@@ -52,14 +74,10 @@ export interface AntigravityCliLoginOptions {
 export function droneAntigravityDirs(agentDir: string): DroneAntigravityDirs {
 	const root = join(agentDir, "drone", "antigravity");
 	const geminiDir = join(root, ".gemini");
-	return {
-		root,
-		geminiDir,
-		appDataDir: join(geminiDir, APP_DATA_SUBDIR),
-	};
+	return { root, geminiDir, appDataDir: join(geminiDir, APP_DATA_SUBDIR) };
 }
 
-/** Build isolated env for `agy login --no-browser` using file storage only (zero macOS Keychain access). */
+/** Build isolated env for `agy` using file storage only (zero macOS Keychain access). */
 export function buildDroneAgyEnv(baseEnv: NodeJS.ProcessEnv, agentDir: string): NodeJS.ProcessEnv {
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	const legacyAppDataDir = join(root, "app-data");
@@ -89,10 +107,7 @@ function isNonEmptyJsonFile(filePath: string): boolean {
 }
 
 function hasTokensInDir(dir: string): boolean {
-	for (const name of TOKEN_FILES) {
-		if (isNonEmptyJsonFile(join(dir, name))) return true;
-	}
-	return false;
+	return TOKEN_FILES.some((name) => isNonEmptyJsonFile(join(dir, name)));
 }
 
 /** Whether Drone's isolated Antigravity directory holds a persisted OAuth login state. */
@@ -105,7 +120,7 @@ export function hasDroneAgyLogin(agentDir: string): boolean {
 	);
 }
 
-/** Extract and validate the Google OAuth URL printed by `agy login --no-browser` (Orca protocol). */
+/** Extract and validate the Google OAuth URL printed by `agy login`. */
 export function extractAntigravityLoginUrl(line: string): string | null {
 	const trimmed = line.trim();
 	if (!trimmed || trimmed.length > MAX_URL_LEN || /\s/u.test(trimmed)) return null;
@@ -152,23 +167,6 @@ export function validateAntigravityCallbackInput(raw: string): string | null {
 		: null;
 }
 
-/** Map `agy login --no-browser` stderr/stdout diagnostics to clear user-facing errors. */
-export function formatAntigravityCliLoginError(output: string): string {
-	if (output.includes("SUBSCRIPTION_REQUIRED")) {
-		return "当前 Google 账号未开通可用的 Antigravity 订阅，请更换账号重试。";
-	}
-	if (/onboarding failed|ineligible/iu.test(output)) {
-		return "该 Google 账号暂不支持使用 Antigravity（Onboarding 未通过），请换用其他账号登录。";
-	}
-	if (/invalid_grant/iu.test(output)) {
-		return "Google 未接受该授权码（可能已过期或重复使用），请重新点击登录获取新链接。";
-	}
-	if (/access_denied|denied access|cancelled/iu.test(output)) {
-		return "Google 授权未获批准或已取消，请重新登录。";
-	}
-	return "Google Antigravity 登录未完成，请重新点击登录并粘贴完整授权码或回调链接。";
-}
-
 export function antigravityCredentialPaths(agentDir: string): string[] {
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	const legacyAppDataDir = join(root, "app-data");
@@ -176,28 +174,33 @@ export function antigravityCredentialPaths(agentDir: string): string[] {
 		...TOKEN_FILES.map((name) => join(appDataDir, name)),
 		...TOKEN_FILES.map((name) => join(legacyAppDataDir, name)),
 		join(geminiDir, "oauth_creds.json"),
+		join(geminiDir, "google_accounts.json"),
 	];
 }
-export async function clearDroneAgyLogin(agentDir: string) {
-	await Promise.all(antigravityCredentialPaths(agentDir).map((file) => rm(file, { force: true })));
-	if (hasDroneAgyLogin(agentDir)) throw Error("Antigravity 凭据清理失败");
-}
 
-async function stashDroneTokens(agentDir: string): Promise<() => Promise<void>> {
-	const targets = antigravityCredentialPaths(agentDir);
-	const backups: Array<{ path: string; data: Buffer }> = [];
-	for (const target of targets) {
-		if (!existsSync(target)) continue;
-		backups.push({ path: target, data: await readFile(target) });
-		await rm(target, { force: true });
+export async function clearDroneAgyLogin(
+	agentDir: string,
+	options?: ClearDroneAgyLoginOptions,
+): Promise<void> {
+	if (options?.runCliLogout && options.agyBin) {
+		const platform = options.platform ?? process.platform;
+		const env = buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir);
+		await runBestEffortAgyLogout({
+			agyBin: options.agyBin,
+			env,
+			platform,
+			spawnFn: options.spawnFn,
+			timeoutMs: options.timeoutMs,
+		});
 	}
-	return async () => {
-		for (const item of backups) {
-			if (!existsSync(item.path)) {
-				await atomicWriteFile(item.path, item.data, { mode: 0o600, dirMode: 0o700 });
-			}
-		}
-	};
+	const { root, appDataDir } = droneAntigravityDirs(agentDir);
+	const targets = [
+		...antigravityCredentialPaths(agentDir),
+		...listAgyAuthCacheFiles(join(appDataDir, "cache")),
+		...listAgyAuthCacheFiles(join(root, "app-data", "cache")),
+	];
+	await Promise.all(targets.map((file) => rm(file, { force: true })));
+	if (hasDroneAgyLogin(agentDir)) throw Error("Antigravity 凭据清理失败");
 }
 
 async function promptAndSubmitCode(
@@ -223,6 +226,7 @@ function attachLoginOutputReader(
 	child: ChildProcess,
 	interaction: AntigravityCliLoginInteraction,
 	controller: AbortController,
+	noBrowser: boolean,
 	onPromptError: (err: unknown) => void,
 ): { getOutput: () => string } {
 	let output = "";
@@ -240,11 +244,13 @@ function attachLoginOutputReader(
 				const authUrl = extractAntigravityLoginUrl(line);
 				if (!authUrl) continue;
 				urlHandled = true;
-				interaction.notify?.({ type: "auth_url", url: authUrl });
-				void promptAndSubmitCode(child, interaction, controller.signal).catch((err: unknown) => {
-					onPromptError(err);
-					controller.abort();
-				});
+				interaction.notify?.({ type: "auth_url", url: authUrl, nativeBrowser: !noBrowser });
+				if (noBrowser) {
+					void promptAndSubmitCode(child, interaction, controller.signal).catch((err: unknown) => {
+						onPromptError(err);
+						controller.abort();
+					});
+				}
 			}
 		};
 	};
@@ -253,81 +259,57 @@ function attachLoginOutputReader(
 	return { getOutput: () => output };
 }
 
-const WIN_CMD_META_RE = /[&|<>^%!;"'`]/;
-const DEFAULT_WIN_COMSPEC = "C:\\Windows\\System32\\cmd.exe";
-
-function hasAsciiControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
-function resolveSafeComSpec(env: NodeJS.ProcessEnv): string {
-	const raw = env.ComSpec?.trim();
-	if (!raw || hasAsciiControlChar(raw) || WIN_CMD_META_RE.test(raw)) return DEFAULT_WIN_COMSPEC;
-	if (!/^[a-z]:\\.+\\cmd\.exe$/i.test(raw)) return DEFAULT_WIN_COMSPEC;
-	return raw;
-}
-
-export function buildLoginSpawnSpec(agyBin: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv) {
-	if (!agyBin || hasAsciiControlChar(agyBin)) {
-		throw new Error("Unsafe Windows command wrapper path");
-	}
-	const isWinCmd = platform === "win32" && /\.(?:cmd|bat)$/iu.test(agyBin);
-	if (isWinCmd && WIN_CMD_META_RE.test(agyBin)) {
-		throw new Error("Unsafe Windows command wrapper path");
-	}
-	return {
-		cmd: isWinCmd ? resolveSafeComSpec(env) : agyBin,
-		args: isWinCmd ? ["/d", "/s", "/c", `"${agyBin}" login --no-browser`] : ["login", "--no-browser"],
-		options: {
-			env,
-			stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
-			...(platform === "win32" ? { windowsHide: true } : {}),
-			...(isWinCmd ? { windowsVerbatimArguments: true } : {}),
-		},
-	};
+export function buildLoginSpawnSpec(
+	agyBin: string,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+	options?: { noBrowser?: boolean },
+) {
+	return buildAgySpawnSpec(agyBin, options?.noBrowser ? ["login", "--no-browser"] : ["login"], platform, env);
 }
 
 /**
- * Orca-aligned interactive Google OAuth login via `agy login --no-browser` in Drone's isolated storage directory.
- * Avoids broken loopback `BROWSER` interception and never touches macOS Keychain or `~/.gemini/antigravity-cli`.
+ * Orca-aligned Google OAuth login via native `agy login` (browser + loopback callback).
+ * Always logs out and clears isolated Drone tokens first so switching accounts never reuses stale auth.
+ * Falls back to `--no-browser` paste-code mode only when `DRONE_AGY_NO_BROWSER=1` or `noBrowser: true`.
  */
 export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions) {
 	const { agyBin, agentDir, interaction, timeoutMs = LOGIN_TIMEOUT_MS } = options;
 	if (interaction.signal?.aborted) throw new Error("Login cancelled");
 	const platform = options.platform ?? process.platform;
+	const baseEnv = options.baseEnv ?? process.env;
+	const noBrowser = options.noBrowser ?? baseEnv.DRONE_AGY_NO_BROWSER === "1";
 	const env = {
-		...buildDroneAgyEnv(options.baseEnv ?? process.env, agentDir),
-		BROWSER: platform === "win32" ? "" : "/usr/bin/true",
+		...buildDroneAgyEnv(baseEnv, agentDir),
+		...(noBrowser ? { BROWSER: platform === "win32" ? "" : "/usr/bin/true" } : {}),
 	};
-	const spec = buildLoginSpawnSpec(agyBin, platform, env);
+	const spec = buildLoginSpawnSpec(agyBin, platform, env, { noBrowser });
 	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	chmodSync(root, 0o700);
 	mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
 	mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
-	const restore = await stashDroneTokens(agentDir);
+	await clearDroneAgyLogin(agentDir, {
+		runCliLogout: true,
+		agyBin,
+		baseEnv,
+		platform,
+		spawnFn: options.spawnFn,
+	});
 	const controller = new AbortController();
 	const onExternalAbort = () => controller.abort();
 	interaction.signal?.addEventListener("abort", onExternalAbort, { once: true });
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	const child = (options.spawnFn ?? spawn)(spec.cmd, spec.args, spec.options);
 	child.stdin?.on("error", () => undefined);
-	const killChild = () => {
-		if (!child.killed) child.kill("SIGTERM");
-	};
+	const killChild = () => killAgyProcessTree(child, platform);
 	controller.signal.addEventListener("abort", killChild, { once: true });
-
 	try {
 		interaction.notify?.({ type: "progress", message: "正在启动 Antigravity Google 登录授权…" });
 		let promptError: unknown = null;
-		const reader = attachLoginOutputReader(child, interaction, controller, (err) => {
+		const reader = attachLoginOutputReader(child, interaction, controller, noBrowser, (err) => {
 			promptError = err;
 		});
-
 		const exitCode = await new Promise<number | null>((resolveCode, rejectCode) => {
 			child.once("error", rejectCode);
 			child.once("close", resolveCode);
@@ -349,9 +331,6 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 			refresh: DRONE_AGY_CLI_LOGIN_MARKER,
 			expires: Number.MAX_SAFE_INTEGER,
 		};
-	} catch (error) {
-		await restore();
-		throw error;
 	} finally {
 		clearTimeout(timer);
 		controller.signal.removeEventListener("abort", killChild);

@@ -45,6 +45,17 @@ function mergeCustomModelEntry(m: CustomProviderModelInput, existing: JsonObject
 	return next;
 }
 
+const MANAGED_PROVIDER_FIELDS = ["name", "baseUrl", "api", "models"] as const;
+
+export function assertModelsMeaningful(
+	id: string,
+	models: readonly { id: string }[],
+	builtinIds: ReadonlySet<string>,
+): void {
+	if (models.length > 0 || builtinIds.has(id)) return;
+	throw new Error(`${id} 不是内置 provider，留空模型列表无法使用；覆写内置 provider 请用其 ID 并留空模型`);
+}
+
 /** 校验并构建 models.json 自定义 provider 条目（add/update 共用），保留同名模型的 compat 与扩展字段。 */
 export function buildCustomProviderEntry(input: CustomProviderInput, existingEntry?: JsonObject): JsonObject {
 	if (!input.baseUrl.trim()) throw new Error("baseUrl 不能为空");
@@ -64,4 +75,13 @@ export function buildCustomProviderEntry(input: CustomProviderInput, existingEnt
 				}
 			: {}),
 	};
+}
+
+export function buildUpdatedCustomProviderEntry(
+	input: CustomProviderInput,
+	existing: JsonObject,
+): JsonObject {
+	const preserved = { ...existing };
+	for (const field of MANAGED_PROVIDER_FIELDS) delete preserved[field];
+	return { ...preserved, ...buildCustomProviderEntry(input, existing) };
 }

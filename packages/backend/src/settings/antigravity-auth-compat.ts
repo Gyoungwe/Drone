@@ -2,10 +2,13 @@ import type { ProviderInfo } from "@drone/shared";
 import { extractEmailFromIdToken } from "../session-engine/antigravity-account";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
+	clearDroneAgyLogin,
 	LEGACY_ANTIGRAVITY_PROVIDER_ID,
 } from "../session-engine/antigravity-cli-login";
+import { resolveLocalAgyBinary } from "../session-engine/antigravity-local";
+import { clearLastAgyModelsError } from "../session-engine/provider-entries";
 import type { ModelRuntime } from "../session-engine/sdk";
-import { readJsonFile } from "./jsonc";
+import { jsonStoreFor, readJsonFile } from "./jsonc";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
@@ -257,6 +260,30 @@ export async function resolveProviderProbeCandidates(params: {
 	if (!configured) return { ok: false, error: "未配置凭证" };
 	const models = isAgy && runtimeModels.length === 0 ? antigravityFallbackRuntimeModels() : runtimeModels;
 	return { ok: true, models };
+}
+
+/** Remove Drone's Antigravity sentinel and expired legacy `google-antigravity` key without touching other providers. */
+export async function removeAntigravityAuthKeys(authPath: string): Promise<void> {
+	await jsonStoreFor(authPath, 0o600).update((auth) => {
+		delete auth[ANTIGRAVITY_PROVIDER_ID];
+		delete auth[LEGACY_ANTIGRAVITY_PROVIDER_ID];
+	});
+}
+
+export async function cleanupAntigravityLogout(agentDir: string, authPath: string): Promise<void> {
+	clearLastAgyModelsError(agentDir);
+	await clearDroneAgyLogin(agentDir, { runCliLogout: true, agyBin: resolveLocalAgyBinary() });
+	await removeAntigravityAuthKeys(authPath);
+}
+
+export function assertSyncCatalogHealthy(params: {
+	providerId: string;
+	total: number;
+	agyError?: string;
+	catalogError?: string;
+}): void {
+	if (params.providerId === ANTIGRAVITY_PROVIDER_ID && params.agyError) throw new Error(params.agyError);
+	if (params.total === 0 && params.catalogError) throw new Error(params.catalogError);
 }
 
 /** Minimal runtime model descriptors so `testProvider("antigravity")` can probe even without local CLI models. */

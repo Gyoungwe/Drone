@@ -62,6 +62,7 @@ export function resolveLocalAgyBinary(
 				env.AGY_BIN?.trim() ?? "",
 				join(homeDir, ".local", "bin", "agy.exe"),
 				join(homeDir, ".local", "bin", "agy.cmd"),
+				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "agy", "bin", "agy.exe") : "",
 				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Programs", "Antigravity", "agy.exe") : "",
 				env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Antigravity", "bin", "agy.exe") : "",
 				env.APPDATA ? join(env.APPDATA, "npm", "agy.cmd") : "",

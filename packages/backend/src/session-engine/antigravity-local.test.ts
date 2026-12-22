@@ -246,4 +246,12 @@ it("resolves agy.exe in common Windows LOCALAPPDATA install locations", async ()
 			platform: "win32",
 		}),
 	).toBe(winAgy);
+	const cliAgy = await createFakeBin(join(localAppData, "agy", "bin"), "agy.exe");
+	expect(
+		resolveLocalAgyBinary({
+			homeDir,
+			env: { PATH: "", LOCALAPPDATA: localAppData },
+			platform: "win32",
+		}),
+	).toBe(cliAgy);
 });

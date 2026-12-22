@@ -4,7 +4,9 @@ import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
 	buildDroneAgyEnv,
+	formatAntigravityCliLoginError,
 	hasDroneAgyLogin,
+	isAntigravityAuthErrorOutput,
 	runAntigravityCliLogin,
 } from "./antigravity-cli-login";
 import { ANTIGRAVITY_FALLBACK_MODELS } from "./antigravity-credential-compat";
@@ -80,6 +82,16 @@ export function parseAgyModelsOutput(stdout: string): ProviderModel[] {
 	return parsed;
 }
 
+const lastAgyModelsErrors = new Map<string, string>();
+
+export function readLastAgyModelsError(agentDir: string): string | undefined {
+	return lastAgyModelsErrors.get(agentDir);
+}
+
+export function clearLastAgyModelsError(agentDir: string): void {
+	lastAgyModelsErrors.delete(agentDir);
+}
+
 export async function fetchDroneAgyModelsFallback(
 	agentDir: string,
 	signal?: AbortSignal,
@@ -106,11 +118,25 @@ export async function fetchDroneAgyModelsFallback(
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		if (signal?.aborted) return [];
 		try {
-			const { stdout } = await run(agyBin, env, signal);
+			const { stdout, stderr } = await run(agyBin, env, signal);
 			const models = parseAgyModelsOutput(stdout);
-			if (models.length > 0) return models;
-		} catch {
+			if (models.length > 0) {
+				lastAgyModelsErrors.delete(agentDir);
+				return models;
+			}
+			const diag = `${stdout}\n${stderr}`;
+			if (isAntigravityAuthErrorOutput(diag)) {
+				lastAgyModelsErrors.set(agentDir, formatAntigravityCliLoginError(diag));
+				return [];
+			}
+		} catch (error) {
 			if (signal?.aborted) return [];
+			const rec = error as { stdout?: unknown; stderr?: unknown; message?: unknown } | null;
+			const diag = `${typeof rec?.stdout === "string" ? rec.stdout : ""}\n${typeof rec?.stderr === "string" ? rec.stderr : ""}\n${typeof rec?.message === "string" ? rec.message : ""}`;
+			if (isAntigravityAuthErrorOutput(diag)) {
+				lastAgyModelsErrors.set(agentDir, formatAntigravityCliLoginError(diag));
+				return [];
+			}
 		}
 	}
 	return [];
@@ -142,7 +168,12 @@ function credentials(agentDir: string) {
 					prompt: (options) => callbacks.onPrompt(options),
 					notify: (event) =>
 						event.type === "auth_url"
-							? callbacks.onAuth({ url: event.url })
+							? callbacks.onAuth({
+									url: event.url,
+									...(event.nativeBrowser
+										? { instructions: "如果浏览器未自动打开，请点击此链接完成登录" }
+										: {}),
+								})
 							: callbacks.onProgress?.(event.message),
 				},
 			}),

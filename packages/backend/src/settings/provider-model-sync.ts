@@ -135,6 +135,20 @@ async function readBoundedText(res: BoundedResponse, maxBytes: number, limitErro
 	return bytes.toString("utf8");
 }
 
+async function readJsonPayload(res: BoundedResponse): Promise<{ ok: true; data: unknown } | { ok: false }> {
+	const contentType = res.headers?.get("content-type")?.toLowerCase() ?? "";
+	const bodyText = await readBoundedText(res, MAX_RESPONSE_BYTES, "上游模型列表响应超过 4 MB 上限");
+	if (contentType && !contentType.includes("json")) {
+		const trimmed = bodyText.trimStart();
+		if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return { ok: false };
+	}
+	try {
+		return { ok: true, data: JSON.parse(bodyText) as unknown };
+	} catch {
+		return { ok: false };
+	}
+}
+
 async function fetchUpstreamPayload(
 	baseUrl: string,
 	apiKey: string | undefined,
@@ -144,11 +158,14 @@ async function fetchUpstreamPayload(
 ): Promise<unknown> {
 	const { parsed, cleanBase } = parseSafeBaseUrl(baseUrl);
 	const headers = buildRequestHeaders(parsed, apiKey, api);
+	const canFallbackToV1 = !/\/v\d+(?:beta)?$/i.test(cleanBase);
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
 		let res = await fetchSameOrigin(`${cleanBase}/models`, parsed, headers, fetchImpl, controller.signal);
-		if (res.status === 404 && !/\/v\d+(?:beta)?$/i.test(cleanBase)) {
+		let triedV1 = false;
+		if (res.status === 404 && canFallbackToV1) {
+			triedV1 = true;
 			res = await fetchSameOrigin(`${cleanBase}/v1/models`, parsed, headers, fetchImpl, controller.signal);
 		}
 		if (!res.ok) {
@@ -156,12 +173,24 @@ async function fetchUpstreamPayload(
 			const detail = scrubSecret(rawDetail, apiKey).trim().slice(0, 180);
 			throw new Error(`同步上游模型失败（HTTP ${res.status}${detail ? `：${detail}` : ""}）`);
 		}
-		const bodyText = await readBoundedText(res, MAX_RESPONSE_BYTES, "上游模型列表响应超过 4 MB 上限");
-		try {
-			return JSON.parse(bodyText) as unknown;
-		} catch {
-			throw new Error("上游接口返回了无效的 JSON 响应");
+		const firstParsed = await readJsonPayload(res);
+		if (firstParsed.ok) return firstParsed.data;
+		if (triedV1 || !canFallbackToV1) throw new Error("上游接口返回了无效的 JSON 响应");
+		const fallbackRes = await fetchSameOrigin(
+			`${cleanBase}/v1/models`,
+			parsed,
+			headers,
+			fetchImpl,
+			controller.signal,
+		);
+		if (!fallbackRes.ok) {
+			const rawDetail = await readBoundedText(fallbackRes, MAX_ERROR_BODY_BYTES, "").catch(() => "");
+			const detail = scrubSecret(rawDetail, apiKey).trim().slice(0, 180);
+			throw new Error(`同步上游模型失败（HTTP ${fallbackRes.status}${detail ? `：${detail}` : ""}）`);
 		}
+		const fallbackParsed = await readJsonPayload(fallbackRes);
+		if (!fallbackParsed.ok) throw new Error("上游接口返回了无效的 JSON 响应");
+		return fallbackParsed.data;
 	} catch (error) {
 		if (controller.signal.aborted) throw new Error("同步上游模型列表超时（12 秒）");
 		if (error instanceof Error && apiKey && error.message.includes(apiKey)) {

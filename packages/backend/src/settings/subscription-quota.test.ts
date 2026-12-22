@@ -283,3 +283,41 @@ describe("createSubscriptionQuotaService: initial failure recovery", () => {
 		expect(snapshot.providers[0]?.providerId).toBe("antigravity");
 	});
 });
+
+describe("createSubscriptionQuotaService: invalidation", () => {
+	it("invalidate() clears snapshot/stale cache and prevents in-flight stale fetches from overwriting", async () => {
+		let resolveFirst!: (v: { stdout: string; stderr: string }) => void;
+		const execFile = vi
+			.fn<QuotaExecFile>()
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveFirst = resolve;
+					}),
+			)
+			.mockResolvedValueOnce({ stdout: SAMPLE_AGY_JSON, stderr: "" });
+		const service = createSubscriptionQuotaService({
+			detectAntigravityStatus: vi.fn(async () => LOGGED_IN_STATUS),
+			resolveAgyBinary: () => "/usr/local/bin/agy",
+			hasDroneAgyLogin: () => true,
+			buildDroneAgyEnv: (base) => ({ ...base, GEMINI_HOME: "/tmp/drone-gemini" }),
+			getAgentDir: () => "/tmp/agent",
+			execFile,
+		});
+
+		const stalePending = service.getSubscriptionQuota();
+		await vi.waitFor(() => expect(execFile).toHaveBeenCalledTimes(1));
+		service.invalidate();
+
+		const fresh = await service.getSubscriptionQuota();
+		expect(execFile).toHaveBeenCalledTimes(2);
+		expect(fresh.providers).toHaveLength(1);
+
+		resolveFirst({ stdout: SAMPLE_AGY_JSON, stderr: "" });
+		expect(await stalePending).toEqual({ providers: [] });
+
+		service.invalidate();
+		execFile.mockRejectedValueOnce(new Error("network down"));
+		expect(await service.getSubscriptionQuota()).toEqual({ providers: [] });
+	});
+});

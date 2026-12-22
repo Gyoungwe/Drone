@@ -65,6 +65,7 @@ export const ACP_SPECS: readonly AcpProbeSpec[] = [
 		binaries: ["agy"],
 		extraPaths: (home, env, win) => [
 			env.AGY_BIN?.trim() ?? "",
+			...(win && env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "agy", "bin", "agy.exe")] : []),
 			join(home, ".local", "bin", win ? "agy.exe" : "agy"),
 		],
 	},
