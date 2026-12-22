@@ -1,4 +1,21 @@
 export const MOBILE_WEB_VIEWS_JS = String.raw`
+function normalizeMobileCwd(raw) {
+  let value = String(raw || "").trim().replace(/\\/g, "/");
+  if (!value) return "";
+  if (typeof value.normalize === "function") value = value.normalize("NFC");
+  if (/^[A-Za-z]:\//.test(value)) {
+    value = value.charAt(0).toLowerCase() + value.slice(1);
+    return value.length > 3 ? value.replace(/\/+$/, "").toLowerCase() : value.toLowerCase();
+  }
+  return value.length > 1 ? value.replace(/\/+$/, "") : value;
+}
+
+function sameMobileCwd(a, b) {
+  const na = normalizeMobileCwd(a);
+  const nb = normalizeMobileCwd(b);
+  return Boolean(na && nb && na === nb);
+}
+
 function renderProjectsView() {
   const root = clearEl(els.viewProjects);
   if (!state.projects.length) {
@@ -6,11 +23,11 @@ function renderProjectsView() {
     return;
   }
   const activeCwd = state.activeProjectCwd || state.projects[0].cwd;
-  const activeProj = state.projects.find((p) => p.cwd === activeCwd) || state.projects[0];
+  const activeProj = state.projects.find((p) => sameMobileCwd(p.cwd, activeCwd)) || state.projects[0];
 
   const strip = el("div", { className: "proj-strip" });
   for (const proj of state.projects) {
-    const active = proj.cwd === activeProj.cwd;
+    const active = sameMobileCwd(proj.cwd, activeProj.cwd);
     const projTitle = cleanTitle(proj.name, basename(proj.cwd));
     const pill = el("button", {
       className: "proj-pill" + (active ? " active" : ""),
@@ -29,9 +46,8 @@ function renderProjectsView() {
     el("div", { className: "card-title", text: activeProjTitle }),
     el("span", { className: "pill", text: formatCount(activeProj.sessionCount) + " 会话" }),
   );
-  const enterBtn = el("button", { className: "btn btn-sm btn-primary", text: "进入项目对话" });
-  enterBtn.disabled = state.accessMode !== "collaborate" && !findSessionByCwd(activeProj.cwd);
-  enterBtn.addEventListener("click", () => void openProjectSession(activeProj));
+  const enterBtn = el("button", { className: "btn btn-sm btn-primary", text: "查看项目会话" });
+  enterBtn.addEventListener("click", () => void openProjectSessions(activeProj));
   const row = el("div", { className: "preview-toolbar" });
   row.append(el("span", { className: "card-sub mono", text: basename(activeProj.cwd) }), enterBtn);
   summary.append(head, row);
@@ -43,29 +59,10 @@ function renderProjectsView() {
   renderProjectFileTree(root);
 }
 
-function findSessionByCwd(cwd) {
-  return state.sessions.find((s) => s.cwd === cwd);
-}
-
-async function openProjectSession(proj) {
-  const existing = findSessionByCwd(proj.cwd);
-  if (existing) {
-    await selectSession(existing.id);
-    switchTab("chat");
-    return;
-  }
-  if (state.accessMode !== "collaborate") {
-    showToast("当前为只读模式，无法新建会话");
-    return;
-  }
-  try {
-    const created = await rpc("sessions.create", [{ cwd: proj.cwd, title: proj.name || "新对话" }]);
-    await refreshSessions();
-    if (created && created.id) await selectSession(created.id);
-    switchTab("chat");
-  } catch (err) {
-    showToast(err.message || "创建会话失败");
-  }
+async function openProjectSessions(proj) {
+  await selectProjectWorkspace(proj.cwd, "");
+  renderSessionDrawer();
+  els.sessionSheet.classList.add("open");
 }
 
 function renderKnowledgeView() {
@@ -269,7 +266,7 @@ function resolveMemoryProposalCwd(proposal) {
 function resolveMemoryProposalProjectLabel(proposal) {
   const cwd = resolveMemoryProposalCwd(proposal);
   if (cwd) {
-    const proj = state.projects.find((p) => p.cwd === cwd);
+    const proj = state.projects.find((p) => sameMobileCwd(p.cwd, cwd));
     return cleanTitle(proj && proj.name, basename(cwd));
   }
   if (proposal && proposal.sourceSessionTitle) return proposal.sourceSessionTitle;

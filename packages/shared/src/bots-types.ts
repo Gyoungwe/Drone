@@ -17,6 +17,7 @@ export interface BotApproveInput {
 
 export interface BotRunQuery {
 	botId: string;
+	projectDir?: string;
 	offset?: number;
 	limit?: number;
 }

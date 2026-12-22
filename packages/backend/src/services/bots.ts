@@ -26,6 +26,7 @@ import { serializeDefinition, writeDefinitionFile } from "../bots/definition-fil
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { DispatchServicePort } from "../dispatch/service";
 import type { PiBotsDefinition } from "../extensions/pi-bots-store";
+import { filterByProjectDir } from "../project/project-path";
 import type { ModelSettingsServicePort } from "../settings/models";
 import { mapBotSummary, mapHandoffRecord, mapRunRecord } from "./bots-mappers";
 
@@ -234,7 +235,11 @@ export class BotService implements BotServicePort {
 
 	async runs(query: BotRunQuery): Promise<BotRunPage> {
 		const store = await this.bots.store();
-		const all = store.listRunRecords({ to: query.botId }, this.bots.agentDir());
+		const rawAll = store.listRunRecords({ to: query.botId }, this.bots.agentDir());
+		const all =
+			query.projectDir !== undefined
+				? await filterByProjectDir(rawAll, query.projectDir, (r) => r.cwd)
+				: rawAll;
 		const offset = query.offset ?? 0;
 		const limit = query.limit ?? 50;
 		return {

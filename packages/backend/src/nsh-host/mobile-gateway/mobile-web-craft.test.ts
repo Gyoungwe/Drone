@@ -27,17 +27,18 @@ describe("mobile web break-ui worst-case resilience", () => {
 			}
 			return [];
 		});
+		getEl("btn-sessions").click();
+		const drawerNodes = walkEls(getEl("session-sheet-body"));
+		const sessionRows = drawerNodes.filter((n) => n.tag === "button" && n.className.startsWith("list-row"));
+		expect(sessionRows.length).toBe(80);
+		expect(drawerNodes.some((n) => n.textContent.includes("1,284 条"))).toBe(true);
+		expect(drawerNodes.some((n) => n.textContent.includes("显示更多会话"))).toBe(true);
+		sessionRows[0]?.click();
+		await new Promise((r) => setTimeout(r, 15));
 		emitSse({
 			type: "permission_request",
 			request: { requestId: "p-empty", action: "   ", subject: "   " },
 		});
-		getEl("btn-sessions").click();
-		const drawerNodes = walkEls(getEl("session-sheet-body"));
-		expect(drawerNodes.filter((n) => n.tag === "button" && n.className.startsWith("list-row")).length).toBe(
-			80,
-		);
-		expect(drawerNodes.some((n) => n.textContent.includes("1,284 条"))).toBe(true);
-		expect(drawerNodes.some((n) => n.textContent.includes("显示更多会话"))).toBe(true);
 
 		const alertNodes = walkEls(getEl("chat-alerts"));
 		expect(alertNodes.some((n) => n.textContent === "等你定 · 权限审批")).toBe(true);
@@ -63,6 +64,11 @@ describe("chat file chips with bracketed names", () => {
 			}
 			return [];
 		});
+		getEl("btn-sessions").click();
+		walkEls(getEl("session-sheet-body"))
+			.find((n) => n.tag === "button" && n.className.startsWith("list-row"))
+			?.click();
+		await new Promise((r) => setTimeout(r, 15));
 		const chips = walkEls(getEl("chat-feed"))
 			.filter((n) => n.className === "file-chip")
 			.map((n) => n.getAttribute("title"));

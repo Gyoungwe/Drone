@@ -4,6 +4,7 @@ import type { HostProfile } from "@drone/compute";
 import { REDACTED, redactSecrets, stripUrlCredentialsAndQuery } from "@gyoungwe/drone-contracts";
 import { redactDiagnosticText } from "../diagnostics";
 import { JsonStore } from "../json-store";
+import { areSameProjectPathsSync, normalizeLocalProjectDir } from "../project/project-path";
 import { type DirectReply, runRemote } from "./direct-remote";
 
 const DRAFT_TTL_MS = 15 * 60 * 1000;
@@ -21,9 +22,12 @@ type Draft = {
 	command: string;
 	resources: string;
 	result: string;
+	sessionId?: string;
+	projectDir?: string;
 };
 type RecordEntry = Omit<Draft, "scope" | "createdAt"> & {
 	sessionId?: string;
+	projectDir?: string;
 	finished?: number;
 	started: number;
 	state: DirectReply["state"];
@@ -35,6 +39,7 @@ function summary(entry: RecordEntry) {
 		hostId: entry.host.alias,
 		name: redactDirectOutput(entry.result || entry.cwd, 32768),
 		sessionId: entry.sessionId,
+		...(entry.projectDir ? { projectDir: entry.projectDir } : {}),
 		started: entry.started,
 		finished: entry.finished,
 		cwd: redactDirectOutput(entry.cwd, 32768),
@@ -132,6 +137,17 @@ export class DirectJobs {
 		this.pruneDrafts(now);
 		if (this.drafts.size >= MAX_DRAFTS) throw Error("Too many pending approvals");
 		const id = "direct-" + randomUUID();
+		const sessionId =
+			typeof input.sessionId === "string" && input.sessionId.trim()
+				? lineField(input.sessionId).trim()
+				: undefined;
+		const rawProjectDir =
+			input.projectDir !== undefined && input.projectDir !== null && input.projectDir !== ""
+				? lineField(input.projectDir)
+				: undefined;
+		const projectDir = rawProjectDir ? normalizeLocalProjectDir(rawProjectDir) : undefined;
+		if (rawProjectDir && (!projectDir || rawProjectDir.split(/[\\/]/).includes("..")))
+			throw Error("Invalid job path or command");
 		const copiedHost: HostProfile = {
 			...host,
 			...(host.jumpHosts ? { jumpHosts: [...host.jumpHosts] } : {}),
@@ -146,15 +162,41 @@ export class DirectJobs {
 			command,
 			result,
 			resources,
+			...(sessionId ? { sessionId } : {}),
+			...(projectDir ? { projectDir } : {}),
 		};
 		this.drafts.set(id, draft);
-		return { id, host: host.host, root, cwd, command, result, resources };
+		return {
+			id,
+			host: host.host,
+			root,
+			cwd,
+			command,
+			result,
+			resources,
+			...(sessionId ? { sessionId } : {}),
+			...(projectDir ? { projectDir } : {}),
+		};
+	}
+	getDraft(id: string, scope = "default") {
+		const draft = this.drafts.get(id);
+		if (!draft) return undefined;
+		if (Date.now() - draft.createdAt > DRAFT_TTL_MS) {
+			this.drafts.delete(id);
+			return undefined;
+		}
+		if (draft.scope !== scope) return undefined;
+		return {
+			id: draft.id,
+			...(draft.sessionId ? { sessionId: draft.sessionId } : {}),
+			...(draft.projectDir ? { projectDir: draft.projectDir } : {}),
+		};
 	}
 	discard(id: string, scope = "default") {
 		const draft = this.drafts.get(id);
 		if (draft && draft.scope === scope) this.drafts.delete(id);
 	}
-	async approve(id: string, scope = "default", sessionId?: string) {
+	async approve(id: string, scope = "default", sessionId?: string, projectDir?: string) {
 		const draft = this.drafts.get(id);
 		if (!draft) throw Error("Approval expired");
 		if (Date.now() - draft.createdAt > DRAFT_TTL_MS) {
@@ -162,12 +204,32 @@ export class DirectJobs {
 			throw Error("Approval expired");
 		}
 		if (draft.scope !== scope) throw Error("Approval scope mismatch");
+		const incomingProjectDir =
+			projectDir !== undefined && projectDir !== "" ? normalizeLocalProjectDir(projectDir) : undefined;
+		if (projectDir !== undefined && projectDir !== "" && !incomingProjectDir)
+			throw Error("Invalid projectDir");
+		if (
+			draft.projectDir &&
+			incomingProjectDir &&
+			!areSameProjectPathsSync(draft.projectDir, incomingProjectDir)
+		)
+			throw Error("Approval project scope mismatch");
 		this.drafts.delete(id);
-		const { command, scope: _scope, createdAt: _createdAt, ...details } = draft;
+		const {
+			command,
+			scope: _scope,
+			createdAt: _createdAt,
+			sessionId: draftSessionId,
+			projectDir: draftProjectDir,
+			...details
+		} = draft;
+		const resolvedSessionId = draftSessionId || sessionId?.trim() || undefined;
+		const resolvedProjectDir = draftProjectDir ?? incomingProjectDir;
 		const entry: RecordEntry = {
 			...details,
 			command: redactDirectOutput(command, 65536),
-			sessionId,
+			...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+			...(resolvedProjectDir ? { projectDir: resolvedProjectDir } : {}),
 			state: "running",
 			started: Date.now(),
 		};

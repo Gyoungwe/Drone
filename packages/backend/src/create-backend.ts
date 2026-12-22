@@ -159,11 +159,17 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	void applyStoredZoteroLocalKey();
 	// The compute host registry is created after sessions; ssh tools read it lazily at execute time.
 	let listComputeHosts: (() => Promise<ComputeHost[]>) | null = null;
+	const resolveSessionCwd = async (sessionId: string): Promise<string | undefined> => {
+		const live = sessions.registry.get(sessionId);
+		if (live?.cwd) return live.cwd;
+		const meta = await sessions.findSessionMeta?.(sessionId).catch(() => undefined);
+		return meta?.cwd;
+	};
 	migrateDronePrivateFiles(getAgentDir());
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
 	const sessions = new SessionService({
 		...options,
-		onDirectJob: (gate, event) => answerDirectJob(gate, event, compute, directJobs),
+		onDirectJob: (gate, event) => answerDirectJob(gate, event, compute, directJobs, resolveSessionCwd),
 		runtime,
 		permissions,
 		inquiryDir: options.inquiryDir,
@@ -213,6 +219,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 				? { authorizeRemoteOperation: options.computeAuthorizeRemoteOperation }
 				: {}),
 			...(options.computeSshConfig ? { listSshConfig: options.computeSshConfig } : {}),
+			resolveSessionCwd,
 		});
 	listComputeHosts = () => computeAdapter.listHosts();
 	sessions.onSshActivity = (event) => {

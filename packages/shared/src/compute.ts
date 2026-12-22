@@ -314,6 +314,8 @@ export const ComputeAuthorizationSchema = Type.Object(
 export type ComputeAuthorization = Static<typeof ComputeAuthorizationSchema>;
 
 export type ComputeJobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown";
+const CLOSED = { additionalProperties: false } as const;
+const NON_NEG = Type.Number({ minimum: 0 });
 export const ComputeJobProcessSchema = Type.Object(
 	{
 		name: Type.String({ minLength: 1, maxLength: 256 }),
@@ -325,7 +327,7 @@ export const ComputeJobProcessSchema = Type.Object(
 		failed: Type.Optional(Type.Integer({ minimum: 0 })),
 		cached: Type.Optional(Type.Integer({ minimum: 0 })),
 	},
-	{ additionalProperties: false },
+	CLOSED,
 );
 export type ComputeJobProcess = Static<typeof ComputeJobProcessSchema>;
 
@@ -345,7 +347,7 @@ export const ComputeJobProgressSchema = Type.Object(
 		multiqcPath: Type.Optional(Type.String({ maxLength: 1024 })),
 		failureReason: Type.Optional(Type.String({ maxLength: 1000 })),
 	},
-	{ additionalProperties: false },
+	CLOSED,
 );
 export type ComputeJobProgress = Static<typeof ComputeJobProgressSchema>;
 
@@ -355,6 +357,7 @@ export const ComputeJobSchema = Type.Object(
 		hostId: ComputeIdSchema,
 		taskId: Type.Optional(ComputeIdSchema),
 		sessionId: Type.Optional(ComputeIdSchema),
+		projectDir: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
 		state: Type.Union([
 			Type.Literal("queued"),
 			Type.Literal("running"),
@@ -367,14 +370,7 @@ export const ComputeJobSchema = Type.Object(
 		startedAt: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 		finishedAt: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 		exitCode: Type.Optional(Type.Integer()),
-		budget: Type.Object(
-			{
-				coreHours: Type.Number({ minimum: 0 }),
-				wallMinutes: Type.Number({ minimum: 0 }),
-				diskBytes: Type.Number({ minimum: 0 }),
-			},
-			{ additionalProperties: false },
-		),
+		budget: Type.Object({ coreHours: NON_NEG, wallMinutes: NON_NEG, diskBytes: NON_NEG }, CLOSED),
 		publicSummary: Type.Optional(Type.String({ maxLength: 1000 })),
 		progress: Type.Optional(ComputeJobProgressSchema),
 		artifacts: Type.Array(

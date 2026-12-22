@@ -12,6 +12,12 @@ import {
 } from "../types";
 import { createBotOps } from "./bots";
 import { createJobDeleteOps } from "./ops-job-delete";
+import {
+	assertDirectDraftScope,
+	assertJobBelongsToProject,
+	listScopedJobs,
+	resolveDirectProjectScope,
+} from "./ops-job-scope";
 import { createProjectOps } from "./projects";
 
 function mapPermissionDecision(decision: PermissionDecision): PermissionAnswer {
@@ -36,13 +42,28 @@ function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHan
 	return {
 		"ops.prepareDirect": async (id, input) => {
 			if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Invalid input");
-			return jobs.prepare(await profile(id), input as Record<string, unknown>, DIRECT_UI_SCOPE);
+			const {
+				sessionId: rawSessionId,
+				projectDir: rawProjectDir,
+				...rest
+			} = input as Record<string, unknown>;
+			const { sessionId, projectDir } = await resolveDirectProjectScope(ctx, rawSessionId, rawProjectDir);
+			return jobs.prepare(
+				await profile(id),
+				{
+					...rest,
+					...(sessionId ? { sessionId } : {}),
+					...(projectDir ? { projectDir } : {}),
+				},
+				DIRECT_UI_SCOPE,
+			);
 		},
-		"ops.reviewDirect": async (id, approve) =>
-			approve === true
-				? jobs.approve(String(id), DIRECT_UI_SCOPE)
-				: jobs.discard(String(id), DIRECT_UI_SCOPE),
-		"ops.getJobResult": async (id) => (await jobs.action(String(id), "result")).text,
+		"ops.reviewDirect": async (id, approve, rawOptions) => {
+			const draftId = String(id);
+			const scope = await assertDirectDraftScope(ctx, jobs, draftId, DIRECT_UI_SCOPE, rawOptions);
+			if (approve !== true) return jobs.discard(draftId, DIRECT_UI_SCOPE);
+			return jobs.approve(draftId, DIRECT_UI_SCOPE, scope.sessionId, scope.projectDir);
+		},
 		"ops.testHost": async (rawId, accepted) => {
 			const id = String(rawId ?? "");
 			const start = Date.now();
@@ -271,9 +292,7 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 		...hostCrudOps(adapter, jobs),
 		...directOps(ctx, jobs),
 		...createJobDeleteOps(adapter, jobs),
-		"ops.listJobs": async (): Promise<ComputeJob[]> => {
-			return [...(await jobs.list()), ...(await adapter().listJobs()).map(mapSharedComputeJob)];
-		},
+		"ops.listJobs": (rawFilter): Promise<ComputeJob[]> => listScopedJobs(ctx, adapter, jobs, rawFilter),
 		"ops.cancelJob": async (rawId): Promise<ComputeJob> => {
 			const id = String(rawId ?? "");
 			if (id.startsWith("direct-")) return (await jobs.action(id, "cancel")).job;
@@ -284,8 +303,9 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			if (updated) return mapSharedComputeJob(updated);
 			throw new NshHostError("NOT_FOUND", "Job missing after cancellation");
 		},
-		"ops.getJobPage": async (rawId, cursor) => {
+		"ops.getJobPage": async (rawId, cursor, rawOptions) => {
 			const { id, offset } = validateJobPageArgs(rawId, cursor);
+			await assertJobBelongsToProject(ctx, adapter, jobs, id, rawOptions);
 			if (id.startsWith("direct-")) return jobs.page(id, offset);
 			const chunk = await adapter().getLogs(id, offset);
 			return {
@@ -293,10 +313,15 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 				cursor: chunk.cursor !== offset ? chunk.cursor : undefined,
 			};
 		},
-		"ops.getJobLog": async (rawId): Promise<string> => {
+		"ops.getJobResult": async (rawId, rawOptions): Promise<string> => {
 			const id = String(rawId ?? "");
+			await assertJobBelongsToProject(ctx, adapter, jobs, id, rawOptions);
+			return (await jobs.action(id, "result")).text;
+		},
+		"ops.getJobLog": async (rawId, rawOptions): Promise<string> => {
+			const id = String(rawId ?? "");
+			await assertJobBelongsToProject(ctx, adapter, jobs, id, rawOptions);
 			if (id.startsWith("direct-")) return (await jobs.action(id, "log")).text;
-
 			const chunk = await adapter().getLogs(id);
 			return redactDirectOutput(chunk.text ?? "", 8192);
 		},

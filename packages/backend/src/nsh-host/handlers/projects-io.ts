@@ -1,7 +1,7 @@
 import { opendir } from "node:fs/promises";
 import { basename } from "node:path";
 import type { ProjectMeta, ProjectSpaceItem, SessionMeta } from "@drone/shared";
-import { canonicalAsync } from "../../project/project-roster";
+import { foldProjectPath, normalizeProjectPathAsync } from "../../project/project-path";
 import type { ProjectGoal, ProjectSpace } from "../types";
 
 export const DEFAULT_PROJECT_PROBE_TIMEOUT_MS = 1500;
@@ -113,16 +113,24 @@ export async function listProjectsNonBlocking(input: NonBlockingProjectListInput
 	const sessionCounts = new Map<string, number>();
 
 	const activeMetas = input.metas.filter((m) => !m.archived && !archivedSet.has(m.sessionId) && m.cwd);
-	const metaKeys = await Promise.all(activeMetas.map((m) => canonicalAsync(m.cwd, timeoutMs)));
+	const metaKeys = await Promise.all(activeMetas.map((m) => normalizeProjectPathAsync(m.cwd, { timeoutMs })));
 	for (const key of metaKeys) {
 		if (!key) continue;
 		sessionCounts.set(key, (sessionCounts.get(key) ?? 0) + 1);
 	}
+	// Match saved project metadata lexically (case/slash/NFC) without following symlinks,
+	// so a symlink swap onto an outside directory can never inherit a saved row's identity.
+	const savedByKey = new Map<string, ProjectSpace>();
+	for (const row of input.saved) {
+		const key = foldProjectPath(row.cwd);
+		if (key && !savedByKey.has(key)) savedByKey.set(key, row);
+	}
 
 	return Promise.all(
 		input.projects.map(async (cwd): Promise<ProjectSpace> => {
-			const row = input.saved.find((p) => p.cwd === cwd);
-			const cwdKey = await canonicalAsync(cwd, timeoutMs);
+			const cwdKey = await normalizeProjectPathAsync(cwd, { timeoutMs });
+			const lexKey = foldProjectPath(cwd);
+			const row = (lexKey ? savedByKey.get(lexKey) : undefined) ?? input.saved.find((p) => p.cwd === cwd);
 			const sessionCount = sessionCounts.get(cwdKey) ?? 0;
 			const fallback: ProjectSpace = {
 				id: row?.id ?? cwd,

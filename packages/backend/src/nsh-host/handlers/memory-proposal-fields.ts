@@ -1,10 +1,8 @@
-import { realpath as fsRealpath } from "node:fs";
-import { realpath as fsRealpathNative } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
-import { promisify } from "node:util";
+import { isAbsolute } from "node:path";
+import { areSameProjectPaths, foldProjectPath } from "../../project/project-path";
 import type { MemoryProposalBasis, MemoryProposalType } from "../types";
 
-const realpathAsync: (path: string) => Promise<string> = promisify(fsRealpath);
+export { areSameProjectPaths };
 
 const GLOBAL_SCOPE_HINT =
 	/\b(global|all projects|cross-project|user preference|always use|default style)\b|跨项目|全局|通用偏好|默认规则|默认使用/i;
@@ -31,41 +29,7 @@ export function normalizeAbsoluteCwd(value: unknown): string | undefined {
 }
 
 export function foldProjectPathForCompare(raw: string, platform: NodeJS.Platform = process.platform): string {
-	let normalized = platform === "win32" ? raw.trim().replaceAll("/", "\\") : resolve(raw);
-	if (platform === "win32") {
-		if (/^[A-Za-z]:\\/.test(normalized)) {
-			normalized = normalized.replace(/\\+$/, "");
-			if (/^[A-Za-z]:$/.test(normalized)) normalized = `${normalized}\\`;
-		}
-	} else if (normalized.length > 1) {
-		normalized = normalized.replace(/\/+$/, "");
-	}
-	return platform === "darwin" || platform === "win32"
-		? normalized.normalize("NFC").toLowerCase()
-		: normalized;
-}
-
-/**
- * Cross-platform path equality for `SOURCE_PROJECT_MISMATCH`:
- * normalizes trailing slashes, Unicode NFC, macOS/Windows case-insensitivity, symlinks via
- * `util.promisify(fs.realpath)` (matching `project-roster.ts`), and Windows 8.3 short paths via native realpath.
- */
-export async function areSameProjectPaths(
-	a: string,
-	b: string,
-	platform: NodeJS.Platform = process.platform,
-): Promise<boolean> {
-	if (foldProjectPathForCompare(a, platform) === foldProjectPathForCompare(b, platform)) return true;
-	const [realA, realB] = await Promise.all([
-		realpathAsync(a).catch(() => a),
-		realpathAsync(b).catch(() => b),
-	]);
-	if (foldProjectPathForCompare(realA, platform) === foldProjectPathForCompare(realB, platform)) return true;
-	const [nativeA, nativeB] = await Promise.all([
-		fsRealpathNative(a).catch(() => realA),
-		fsRealpathNative(b).catch(() => realB),
-	]);
-	return foldProjectPathForCompare(nativeA, platform) === foldProjectPathForCompare(nativeB, platform);
+	return foldProjectPath(raw, platform);
 }
 
 export function normalizeUserQuote(value: unknown): string | undefined {

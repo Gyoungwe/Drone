@@ -355,9 +355,12 @@ describe("mobile web path chips & multi-format preview", () => {
 			},
 		);
 
-		const chips = walkEls(getEl("chat-feed")).filter(
-			(n) => n.tag === "button" && n.className === "file-chip",
-		);
+		getEl("btn-sessions").click();
+		walkEls(getEl("session-sheet-body"))
+			.find((n) => n.className.startsWith("list-row"))
+			?.click();
+		await new Promise((r) => setTimeout(r, 15));
+		const chips = walkEls(getEl("chat-feed")).filter((n) => n.className === "file-chip");
 		expect(chips.length).toBe(4);
 
 		chips[0]?.click();

@@ -11,7 +11,7 @@ import {
 } from "@drone/shared";
 import { type BotHandoffRecord, type BotRunRecord, NshHostError, type ScheduleRunRecord } from "../types";
 
-const MAX_HISTORY_ITEMS = 8;
+export const MAX_HISTORY_ITEMS = 8;
 
 const WEEKDAY_ORDER = new Map<BotWeekday, number>(BOT_WEEKDAYS.map((day, idx) => [day, idx]));
 const WEEKDAY_ZH: Record<BotWeekday, string> = {
@@ -175,6 +175,10 @@ function groupDispatchRuns(
 		const finishedAt = status === "done" || status === "failed" || status === "skipped" ? last.at : undefined;
 		const durationMs = finishedAt !== undefined ? Math.max(0, finishedAt - startedEv.at) : undefined;
 		const title = last.routineName?.trim() || last.goal?.trim() || botName;
+		const projectDir = [...group]
+			.reverse()
+			.find((e) => typeof e.project === "string" && e.project.trim())
+			?.project?.trim();
 		out.push({
 			ts: startedEv.at,
 			record: {
@@ -182,6 +186,7 @@ function groupDispatchRuns(
 				title,
 				taskTitle: title,
 				status,
+				...(projectDir ? { projectDir } : {}),
 				startedAt: new Date(startedEv.at).toISOString(),
 				...(finishedAt !== undefined ? { finishedAt: new Date(finishedAt).toISOString() } : {}),
 				...(durationMs !== undefined ? { durationMs, durationText: formatDuration(durationMs) } : {}),
@@ -197,6 +202,7 @@ export function hydrateBotRuns(
 	events: readonly DispatchEvent[],
 	botId: string,
 	botName: string,
+	limit = MAX_HISTORY_ITEMS,
 ): BotRunRecord[] {
 	const seen = new Set<string>();
 	const items: Array<{ ts: number; record: BotRunRecord }> = [];
@@ -205,6 +211,8 @@ export function hydrateBotRuns(
 		seen.add(run.runId);
 		const title = run.task?.trim() || run.summary?.trim() || botName;
 		const durationMs = run.endedAt !== undefined ? Math.max(0, run.endedAt - run.startedAt) : undefined;
+		const projectDir =
+			typeof run.projectDir === "string" && run.projectDir.trim() ? run.projectDir.trim() : undefined;
 		items.push({
 			ts: run.startedAt,
 			record: {
@@ -212,6 +220,7 @@ export function hydrateBotRuns(
 				title,
 				taskTitle: title,
 				status: run.status === "running" ? "running" : run.status === "done" ? "done" : "failed",
+				...(projectDir ? { projectDir } : {}),
 				startedAt: new Date(run.startedAt).toISOString(),
 				...(run.endedAt !== undefined ? { finishedAt: new Date(run.endedAt).toISOString() } : {}),
 				...(durationMs !== undefined ? { durationMs, durationText: formatDuration(durationMs) } : {}),
@@ -222,7 +231,7 @@ export function hydrateBotRuns(
 	items.push(...groupDispatchRuns(events, botId, botName, seen));
 	return items
 		.sort((a, b) => b.ts - a.ts)
-		.slice(0, MAX_HISTORY_ITEMS)
+		.slice(0, limit)
 		.map((i) => i.record);
 }
 
@@ -230,6 +239,7 @@ export function hydrateBotHandoffs(
 	allHandoffs: readonly HandoffRecord[],
 	botId: string,
 	nameById: ReadonlyMap<string, string>,
+	limit = MAX_HISTORY_ITEMS,
 ): { handoffs: BotHandoffRecord[]; handoffSummary?: string } {
 	const items: Array<{ ts: number; record: BotHandoffRecord }> = [];
 	for (const h of allHandoffs) {
@@ -246,6 +256,8 @@ export function hydrateBotHandoffs(
 		const title = h.brief?.goal?.trim() || h.task?.trim() || h.handoffId;
 		const summary = h.report?.summary?.trim() || undefined;
 		const status = h.handled ? "handled" : (h.report?.verdict ?? "pending");
+		const projectDir =
+			typeof h.projectDir === "string" && h.projectDir.trim() ? h.projectDir.trim() : undefined;
 		items.push({
 			ts,
 			record: {
@@ -255,6 +267,7 @@ export function hydrateBotHandoffs(
 				direction,
 				title,
 				status,
+				...(projectDir ? { projectDir } : {}),
 				...(summary ? { summary } : {}),
 				updatedAt,
 				toBotId: h.toBotId,
@@ -264,7 +277,7 @@ export function hydrateBotHandoffs(
 	}
 	const handoffs = items
 		.sort((a, b) => b.ts - a.ts)
-		.slice(0, MAX_HISTORY_ITEMS)
+		.slice(0, limit)
 		.map((i) => i.record);
 	const latest = handoffs[0];
 	const handoffSummary = latest
@@ -296,6 +309,7 @@ export function hydrateScheduleRuns(
 	botId: string,
 	routineId: string,
 	routineName: string,
+	limit = MAX_HISTORY_ITEMS,
 ): ScheduleRunRecord[] {
 	const grouped = new Map<string, DispatchEvent[]>();
 	for (const ev of events) {
@@ -322,6 +336,10 @@ export function hydrateScheduleRuns(
 				: last.kind === "completed"
 					? "passed"
 					: "running";
+		const projectDir = [...group]
+			.reverse()
+			.find((e) => typeof e.project === "string" && e.project.trim())
+			?.project?.trim();
 		rows.push({
 			ts: startedEv.at,
 			record: {
@@ -329,12 +347,13 @@ export function hydrateScheduleRuns(
 				startedAt: new Date(startedEv.at).toISOString(),
 				...(outcome !== "running" ? { finishedAt: new Date(last.at).toISOString() } : {}),
 				outcome,
+				...(projectDir ? { projectDir } : {}),
 				...(last.summary || last.reason ? { summary: last.summary || last.reason } : {}),
 			},
 		});
 	}
 	return rows
 		.sort((a, b) => b.ts - a.ts)
-		.slice(0, MAX_HISTORY_ITEMS)
+		.slice(0, limit)
 		.map((r) => r.record);
 }
