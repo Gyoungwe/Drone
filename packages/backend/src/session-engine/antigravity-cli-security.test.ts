@@ -1,11 +1,11 @@
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
-import { buildAgySpawnSpec, killAgyProcessTree } from "./antigravity-cli-helpers";
+import { buildAgySpawnSpec, killAgyProcessTree, safeUnlinkIsolatedFile } from "./antigravity-cli-helpers";
 import {
 	clearDroneAgyLogin,
 	droneAntigravityDirs,
@@ -166,11 +166,22 @@ it("refuses symlink traversal outside isolated directory and skips auth-named ca
 	const agentDir3 = await makeTempDir();
 	const dirs3 = droneAntigravityDirs(agentDir3);
 	const cacheDir3 = join(dirs3.appDataDir, "cache");
-	await mkdir(join(cacheDir3, "oauth-dir.json"), { recursive: true });
+	const authDirEntry = join(cacheDir3, "oauth-dir.json");
+	await mkdir(authDirEntry, { recursive: true });
 	const leafLink = join(dirs3.appDataDir, "antigravity-oauth-token");
+	const regularToken = join(dirs3.appDataDir, "antigravity-oauth-token-unified");
 	await symlink(externalAuthCache, leafLink);
-	await clearDroneAgyLogin(agentDir3);
-	expect(existsSync(leafLink)).toBe(false);
+	await writeFile(regularToken, JSON.stringify({ ok: true }), "utf8");
+
+	await safeUnlinkIsolatedFile(dirs3.root, leafLink);
+	await safeUnlinkIsolatedFile(dirs3.root, authDirEntry);
+	expect(lstatSync(leafLink).isSymbolicLink()).toBe(true);
 	expect(existsSync(externalAuthCache)).toBe(true);
-	expect(existsSync(join(cacheDir3, "oauth-dir.json"))).toBe(true);
+	expect(existsSync(authDirEntry)).toBe(true);
+
+	await clearDroneAgyLogin(agentDir3);
+	expect(lstatSync(leafLink).isSymbolicLink()).toBe(true);
+	expect(existsSync(externalAuthCache)).toBe(true);
+	expect(existsSync(authDirEntry)).toBe(true);
+	expect(existsSync(regularToken)).toBe(false);
 });

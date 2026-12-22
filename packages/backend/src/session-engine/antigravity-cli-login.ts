@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	assertSafeIsolatedDir,
@@ -102,7 +102,7 @@ export function buildDroneAgyEnv(baseEnv: NodeJS.ProcessEnv, agentDir: string): 
 function isNonEmptyJsonFile(filePath: string): boolean {
 	try {
 		if (!existsSync(filePath)) return false;
-		const info = statSync(filePath);
+		const info = lstatSync(filePath);
 		if (!info.isFile() || info.size === 0 || info.size > 256 * 1024) return false;
 		const raw = readFileSync(filePath, "utf8").trim();
 		return raw.length > 0 && JSON.parse(raw) !== null;

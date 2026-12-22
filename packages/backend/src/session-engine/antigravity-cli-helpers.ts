@@ -146,7 +146,7 @@ export async function safeUnlinkIsolatedFile(rootDir: string, filePath: string):
 	if (assertSafeIsolatedDir(rootDir, dirname(filePath)) === "missing") return;
 	try {
 		const info = lstatSync(filePath);
-		if (info.isDirectory()) return;
+		if (!info.isFile()) return;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return;
 		throw error;
@@ -205,10 +205,7 @@ export function listAgyAuthCacheFiles(cacheDir: string, rootDir?: string): strin
 	try {
 		return readdirSync(cacheDir, { withFileTypes: true })
 			.filter(
-				(entry) =>
-					(entry.isFile() || entry.isSymbolicLink()) &&
-					AUTH_CACHE_FILE_RE.test(entry.name) &&
-					entry.name.endsWith(".json"),
+				(entry) => entry.isFile() && AUTH_CACHE_FILE_RE.test(entry.name) && entry.name.endsWith(".json"),
 			)
 			.map((entry) => join(cacheDir, entry.name));
 	} catch {
