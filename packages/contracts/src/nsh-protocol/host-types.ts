@@ -48,20 +48,7 @@ export interface AccountQuotaSnapshot {
 	providers?: readonly AccountQuotaProviderItem[];
 }
 
-export type {
-	MemoryGroomAction,
-	MemoryGroomApplyInput,
-	MemoryGroomApplyResult,
-	MemoryGroomDiffItem,
-	MemoryGroomPreviewInput,
-	MemoryGroomPreviewResult,
-	MemoryGroomSuggestion,
-	MemoryItem,
-	MemoryProposal,
-	MemoryProposalBasis,
-	MemoryProposalType,
-	ResolveProposalOptions,
-} from "./types-memory.ts";
+export type * from "./types-memory.ts";
 
 export interface BuiltinExtensionInfo {
 	source: string;
