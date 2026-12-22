@@ -36,11 +36,9 @@ function readSafeEnvValue(sourceEnv: NodeJS.ProcessEnv, key: string): string | u
 		}
 	}
 	if (typeof raw !== "string") return undefined;
+	if (raw.includes("\0") || raw.includes("\r") || raw.includes("\n")) return undefined;
 	const trimmed = raw.trim();
-	if (!trimmed || trimmed.includes("\0") || trimmed.includes("\r") || trimmed.includes("\n")) {
-		return undefined;
-	}
-	return trimmed;
+	return trimmed || undefined;
 }
 
 function buildCleanSelfCheckEnv(
@@ -143,12 +141,11 @@ function statSlotEntry(
 		entryStat = lstatSync(entryPath);
 	} catch (error) {
 		const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
-		if (code === "ENOENT" && !manifest.entry && !manifest.entrySha256) return { status: "skip" };
 		return {
 			status: "error",
 			reason:
 				code === "ENOENT"
-					? `Hot-update slot missing declared entry: ${entryName}`
+					? `Hot-update slot missing required entry: ${entryName}`
 					: `Unable to stat hot-update entry: ${entryName}`,
 		};
 	}
@@ -184,8 +181,10 @@ export function runSlotSelfCheck(
 	if (entry.status === "skip") return { ok: true };
 	if (entry.status === "error") return { ok: false, reason: entry.reason };
 
-	const effectiveTimeoutMs =
-		Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : DEFAULT_SELF_CHECK_TIMEOUT_MS;
+	if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+		return { ok: false, reason: "Invalid self-check timeoutMs: expected a positive integer >= 1" };
+	}
+	const effectiveTimeoutMs = timeoutMs;
 	let rawOutput: string;
 	try {
 		rawOutput = execFileSync(process.execPath, ["--disable-sigusr1", entry.entryPath, "--self-check"], {

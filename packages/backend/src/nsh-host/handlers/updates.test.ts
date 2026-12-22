@@ -67,7 +67,11 @@ async function setupLoopbackFixture(
 		DRONE_UPDATE_STATE_DIR: slotsDir,
 		DRONE_INSTALL_METHOD: "homebrew-cask",
 	};
-	const handlers = createUpdateHandlers(ctx, { env, platform: "darwin" });
+	const handlers = createUpdateHandlers(ctx, {
+		env,
+		platform: "darwin",
+		selfCheckImpl: () => ({ ok: true }),
+	});
 	const call = async (method: string) => {
 		const fn = handlers[method];
 		if (!fn) throw new Error(`Missing handler: ${method}`);
@@ -206,6 +210,7 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 		const handlers = createUpdateHandlers(sharedCtx, {
 			env: {
 				DRONE_SHELL_VERSION: "0.40.1",
+				DRONE_INSTALL_METHOD: "homebrew-cask",
 				DRONE_HOMEBREW_TEST_BIN: fakeBrew,
 				DRONE_UPDATE_STATE_DIR: join(workDir, "slots"),
 			},
@@ -242,7 +247,17 @@ async function setupCliHotUpdateServer(onTestFinished: (fn: () => Promise<void>)
 	const outDir = join(workDir, "out");
 	const slotsDir = join(workDir, "slots");
 	await mkdir(sourceDir, { recursive: true });
-	await writeFile(join(sourceDir, "host.mjs"), 'export const hotVersion = "0.40.99";\n', "utf8");
+	const selfCheckHost = [
+		'import { createHash } from "node:crypto";',
+		'import { readFileSync } from "node:fs";',
+		'import { fileURLToPath } from "node:url";',
+		'export const hotVersion = "0.40.99";',
+		'if (process.argv.includes("--self-check")) {',
+		'  const sha = createHash("sha256").update(readFileSync(fileURLToPath(import.meta.url))).digest("hex");',
+		'  process.stdout.write(JSON.stringify({ ok: true, mode: "packaged", entrySha256: sha }) + "\\n");',
+		"}",
+	].join("\n");
+	await writeFile(join(sourceDir, "nsh-host.mjs"), selfCheckHost, "utf8");
 
 	const { privatePem: privateKeyPem, publicPem: publicKeyPem } = makeTestKeyPair();
 
@@ -354,7 +369,7 @@ it("runs real cli.ts process E2E hot-update with buildNshHotUpdate over loopback
 		expect(applied.activeSlot).toMatch(/^0\.40\.99-/);
 		const after = (await rpc("updates.status")) as UpdateStatusSnapshot;
 		expect(after).toMatchObject({ currentVersion: "0.40.99", restartRecommended: true });
-		expect(await readFile(join(slotsDir, "slots", after.activeSlot ?? "", "host.mjs"), "utf8")).toContain(
+		expect(await readFile(join(slotsDir, "slots", after.activeSlot ?? "", "nsh-host.mjs"), "utf8")).toContain(
 			"0.40.99",
 		);
 		expect(requestedUrls).toEqual(

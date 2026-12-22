@@ -109,7 +109,14 @@ function evaluateRemoteManifest(
 		slotId: null as string | null,
 		minShellVersion: null as string | null,
 	};
-	if (!raw || !sig) return { ...empty, reason: undefined };
+	if (raw === null && sig === null) return { ...empty, reason: undefined };
+	if (raw === null || !sig || !sig.trim()) {
+		return {
+			...empty,
+			verificationFailed: true,
+			reason: "Hot-update manifest or signature is missing or empty",
+		};
+	}
 	const check = verifyNshHotManifest(raw, sig, {
 		highWaterSeq: effectiveHighWaterSeq(state, channel),
 		shellVersion,

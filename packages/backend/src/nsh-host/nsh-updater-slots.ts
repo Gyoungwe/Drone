@@ -93,6 +93,7 @@ export interface ApplyHotUpdateSlotParams {
 	readonly nowIso?: string;
 	readonly uiState?: ApplyHotUpdateUiState;
 	readonly selfCheck?: SlotSelfCheckFn;
+	readonly cleanupBackup?: (backupDir: string) => void;
 }
 
 export type ApplyHotUpdateSlotResult =
@@ -130,6 +131,10 @@ function parseChannel(raw: unknown): UpdateChannel {
 	return raw === "rolling" ? "rolling" : "stable";
 }
 
+const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const safeSeq = (v: unknown): number =>
+	typeof v === "number" && Number.isSafeInteger(v) ? Math.max(0, v) : 0;
+
 export function readHotSlotsState(slotsDir: string): HotSlotsState {
 	const filePath = join(slotsDir, STATE_FILENAME);
 	if (!existsSync(filePath)) return defaultHotSlotsState();
@@ -140,29 +145,20 @@ export function readHotSlotsState(slotsDir: string): HotSlotsState {
 		return {
 			schemaVersion: 1,
 			channel: parseChannel(parsed.channel),
-			activeVersion: typeof parsed.activeVersion === "string" ? parsed.activeVersion : null,
-			activeSlot: typeof parsed.activeSlot === "string" ? parsed.activeSlot : null,
-			activeSeq:
-				typeof parsed.activeSeq === "number" && Number.isSafeInteger(parsed.activeSeq)
-					? Math.max(0, parsed.activeSeq)
-					: 0,
-			activeCommitSha: typeof parsed.activeCommitSha === "string" ? parsed.activeCommitSha : null,
-			previousSlot: typeof parsed.previousSlot === "string" ? parsed.previousSlot : null,
-			highWaterSeq:
-				typeof parsed.highWaterSeq === "number" && Number.isSafeInteger(parsed.highWaterSeq)
-					? Math.max(0, parsed.highWaterSeq)
-					: 0,
-			rollingHighWaterSeq:
-				typeof parsed.rollingHighWaterSeq === "number" && Number.isSafeInteger(parsed.rollingHighWaterSeq)
-					? Math.max(0, parsed.rollingHighWaterSeq)
-					: 0,
-			lastCheckedAt: typeof parsed.lastCheckedAt === "string" ? parsed.lastCheckedAt : null,
-			lastAppliedAt: typeof parsed.lastAppliedAt === "string" ? parsed.lastAppliedAt : null,
+			activeVersion: strOrNull(parsed.activeVersion),
+			activeSlot: strOrNull(parsed.activeSlot),
+			activeSeq: safeSeq(parsed.activeSeq),
+			activeCommitSha: strOrNull(parsed.activeCommitSha),
+			previousSlot: strOrNull(parsed.previousSlot),
+			highWaterSeq: safeSeq(parsed.highWaterSeq),
+			rollingHighWaterSeq: safeSeq(parsed.rollingHighWaterSeq),
+			lastCheckedAt: strOrNull(parsed.lastCheckedAt),
+			lastAppliedAt: strOrNull(parsed.lastAppliedAt),
 			lastCheckResult: parsed.lastCheckResult ?? null,
 			uiHotApplied: parsed.uiHotApplied === true,
-			uiBackupDir: typeof parsed.uiBackupDir === "string" ? parsed.uiBackupDir : null,
-			uiTargetDir: typeof parsed.uiTargetDir === "string" ? parsed.uiTargetDir : null,
-			uiBundleSha256: typeof parsed.uiBundleSha256 === "string" ? parsed.uiBundleSha256 : null,
+			uiBackupDir: strOrNull(parsed.uiBackupDir),
+			uiTargetDir: strOrNull(parsed.uiTargetDir),
+			uiBundleSha256: strOrNull(parsed.uiBundleSha256),
 		};
 	} catch {
 		return defaultHotSlotsState();
@@ -225,24 +221,28 @@ function buildNextHotSlotsState(
 }
 
 function resolveSafeSlotPaths(slotsDir: string, slotId: string) {
-	const slotsRoot = join(slotsDir, SLOTS_SUBDIR);
-	mkdirSync(slotsRoot, { recursive: true, mode: 0o700 });
-	const rootStat = lstatSync(slotsRoot);
-	if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-		return { ok: false as const, reason: "Hot-update slots directory must be a non-symlink directory" };
+	try {
+		const slotsRoot = join(slotsDir, SLOTS_SUBDIR);
+		mkdirSync(slotsRoot, { recursive: true, mode: 0o700 });
+		const rootStat = lstatSync(slotsRoot);
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+			return { ok: false as const, reason: "Hot-update slots directory must be a non-symlink directory" };
+		}
+		const realSlotsRoot = realpathSync(slotsRoot);
+		const finalSlotDir = join(realSlotsRoot, slotId);
+		if (!finalSlotDir.startsWith(`${realSlotsRoot}${sep}`)) {
+			return { ok: false as const, reason: "Hot-update slot directory escapes slots root" };
+		}
+		const rand = randomBytes(4).toString("hex");
+		return {
+			ok: true as const,
+			finalSlotDir,
+			stagingDir: join(realSlotsRoot, `.staging-${slotId}-${rand}`),
+			backupDir: join(realSlotsRoot, `.backup-${slotId}-${rand}`),
+		};
+	} catch (error) {
+		return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
 	}
-	const realSlotsRoot = realpathSync(slotsRoot);
-	const finalSlotDir = join(realSlotsRoot, slotId);
-	if (!finalSlotDir.startsWith(`${realSlotsRoot}${sep}`)) {
-		return { ok: false as const, reason: "Hot-update slot directory escapes slots root" };
-	}
-	const rand = randomBytes(4).toString("hex");
-	return {
-		ok: true as const,
-		finalSlotDir,
-		stagingDir: join(realSlotsRoot, `.staging-${slotId}-${rand}`),
-		backupDir: join(realSlotsRoot, `.backup-${slotId}-${rand}`),
-	};
 }
 
 function lstatOrNull(targetPath: string): ReturnType<typeof lstatSync> | null {
@@ -299,6 +299,7 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 	const { finalSlotDir, stagingDir, backupDir } = paths;
 	let movedExistingToBackup = false;
 	let movedStagingToFinal = false;
+	let stateCommitted = false;
 
 	try {
 		const extracted = extractHotTarGzSafe(params.tarballBytes, stagingDir);
@@ -309,7 +310,6 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 		});
 		auditSlotTreeNoSymlinks(stagingDir);
 		chmodSync(stagingDir, 0o700);
-
 		const existingFinalStat = lstatOrNull(finalSlotDir);
 		if (existingFinalStat) {
 			if (existingFinalStat.isSymbolicLink() || !existingFinalStat.isDirectory()) {
@@ -320,23 +320,29 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 		}
 		renameSync(stagingDir, finalSlotDir);
 		movedStagingToFinal = true;
-
-		const selfCheck = params.selfCheck ?? runSlotSelfCheck;
-		const checkResult = selfCheck(finalSlotDir, params.manifest);
+		const checkResult = (params.selfCheck ?? runSlotSelfCheck)(finalSlotDir, params.manifest);
 		if (!checkResult.ok) throw new Error(checkResult.reason);
-
 		const nextState = buildNextHotSlotsState(prevState, params, params.nowIso ?? new Date().toISOString());
 		writeHotSlotsStateAtomic(params.slotsDir, nextState);
-		if (movedExistingToBackup) rmSync(backupDir, { recursive: true, force: true });
+		stateCommitted = true;
+		if (movedExistingToBackup) {
+			try {
+				(params.cleanupBackup ?? ((d) => rmSync(d, { recursive: true, force: true })))(backupDir);
+			} catch {
+				// Best-effort post-commit backup cleanup only; never roll back committed state.
+			}
+		}
 		return { ok: true, slotDir: finalSlotDir, state: nextState, fileCount: extracted.files.length };
 	} catch (error) {
-		const rolledBack = rollbackFailedSlotSwap(
-			stagingDir,
-			finalSlotDir,
-			backupDir,
-			movedExistingToBackup,
-			movedStagingToFinal,
-		);
+		const rolledBack = stateCommitted
+			? false
+			: rollbackFailedSlotSwap(
+					stagingDir,
+					finalSlotDir,
+					backupDir,
+					movedExistingToBackup,
+					movedStagingToFinal,
+				);
 		return { ok: false, reason: error instanceof Error ? error.message : String(error), rolledBack };
 	}
 }
@@ -352,16 +358,10 @@ export function rollbackHotSlot(slotsDir: string, env?: NodeJS.ProcessEnv): HotS
 	let rolledCommitSha: string | null = null;
 	if (existsSync(manifestPath)) {
 		try {
-			const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-				version?: unknown;
-				seq?: unknown;
-				commitSha?: unknown;
-			};
-			if (typeof parsed.version === "string") rolledVersion = parsed.version;
-			if (typeof parsed.seq === "number" && Number.isSafeInteger(parsed.seq) && parsed.seq > 0) {
-				rolledSeq = parsed.seq;
-			}
-			if (typeof parsed.commitSha === "string") rolledCommitSha = parsed.commitSha;
+			const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+			rolledVersion = strOrNull(parsed.version);
+			rolledSeq = safeSeq(parsed.seq);
+			rolledCommitSha = strOrNull(parsed.commitSha);
 		} catch {
 			// Fall back to null if previous slot manifest cannot be parsed.
 		}

@@ -154,6 +154,26 @@ async function verifyAndDownloadCoreTarball(
 	};
 }
 
+function commitSlotWithUiRollback(
+	ctx: NshHostContext,
+	params: Parameters<typeof applyHotUpdateToSlot>[0],
+	version: string,
+) {
+	const failApply = (reason: string): never => {
+		if (params.uiState?.applied) restoreUiFromBackup(params.uiState.backupDir, params.uiState.targetDir);
+		emitUpdateProgress(ctx, "error", 100, reason, version);
+		throw new NshHostError("UPDATE_APPLY_FAILED", reason);
+	};
+	let applied: ReturnType<typeof applyHotUpdateToSlot>;
+	try {
+		applied = applyHotUpdateToSlot(params);
+	} catch (error) {
+		return failApply(error instanceof Error ? error.message : String(error));
+	}
+	if (!applied.ok) return failApply(applied.reason);
+	return applied;
+}
+
 export async function runApplyHotUpdate(
 	ctx: NshHostContext,
 	opts: UpdateHandlerOptions,
@@ -194,21 +214,20 @@ export async function runApplyHotUpdate(
 		steps,
 	);
 	emitUpdateProgress(ctx, "extracting", 80, "Extracting bundle into A/B slot", fullVerify.manifest.version);
-	const applied = applyHotUpdateToSlot({
-		slotsDir,
-		slotId: fullVerify.slotId,
-		manifest: fullVerify.manifest,
-		rawManifestBytes,
-		sigBase64,
-		tarballBytes,
-		...(uiState ? { uiState } : {}),
-		...(opts.selfCheckImpl ? { selfCheck: opts.selfCheckImpl } : {}),
-	});
-	if (!applied.ok) {
-		if (uiState?.applied) restoreUiFromBackup(uiState.backupDir, uiState.targetDir);
-		emitUpdateProgress(ctx, "error", 100, applied.reason, fullVerify.manifest.version);
-		throw new NshHostError("UPDATE_APPLY_FAILED", applied.reason);
-	}
+	const applied = commitSlotWithUiRollback(
+		ctx,
+		{
+			slotsDir,
+			slotId: fullVerify.slotId,
+			manifest: fullVerify.manifest,
+			rawManifestBytes,
+			sigBase64,
+			tarballBytes,
+			...(uiState ? { uiState } : {}),
+			...(opts.selfCheckImpl ? { selfCheck: opts.selfCheckImpl } : {}),
+		},
+		fullVerify.manifest.version,
+	);
 	steps.push(`switched:${applied.state.activeSlot}`);
 	const status = buildUpdateStatus(shellVersion, applied.state, env, platform);
 	emitUpdateProgress(ctx, "done", 100, `Updated to ${status.currentVersion}`, status.currentVersion);

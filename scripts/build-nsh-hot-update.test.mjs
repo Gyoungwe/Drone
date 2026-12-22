@@ -297,3 +297,28 @@ test("buildNshHotUpdate rejects version below minShellVersion (P0 unconsumable m
 		rmSync(workDir, { recursive: true, force: true });
 	}
 });
+
+test("buildNshHotUpdate rejects raw whitespace/newline and >64-char version inputs before trim", () => {
+	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-rawver-"));
+	try {
+		const sourceDir = join(workDir, "src");
+		mkdirSync(sourceDir, { recursive: true });
+		writeFileSync(join(sourceDir, "index.mjs"), "export const v = '0.42.1';\n");
+		const over64 = `0.42.1-${"a".repeat(58)}`;
+		assert.equal(over64.length, 65);
+		for (const bad of ["1.2.3\n", " 1.2.3", over64]) {
+			const run = (version, minShellVersion) =>
+				buildNshHotUpdate({
+					version,
+					minShellVersion,
+					sourceDir,
+					outDir: join(workDir, "out"),
+					dryRunEphemeralKey: true,
+				});
+			assert.throws(() => run(bad, "0.42.1"), /Invalid --version/);
+			assert.throws(() => run("0.42.1", bad), /Invalid --min-shell-version/);
+		}
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+});

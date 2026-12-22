@@ -341,6 +341,12 @@ export async function runHomebrewUpgrade(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 ): Promise<HomebrewUpgradeResult> {
+	if (detectInstallMethod(env, platform) !== "homebrew-cask") {
+		throw new NshHostError(
+			"HOMEBREW_UNAVAILABLE",
+			"Homebrew Cask upgrade is only available for homebrew-cask installations",
+		);
+	}
 	const brewBin = findHomebrewBinary(env, platform);
 	if (!brewBin) {
 		throw new NshHostError("HOMEBREW_UNAVAILABLE", "Homebrew is only available on macOS with brew installed");
