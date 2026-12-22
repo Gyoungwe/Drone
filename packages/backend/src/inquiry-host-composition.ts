@@ -38,7 +38,7 @@ function attachInquiryHostEvents(
 	sessions: InquiryHostSessionSource,
 	compute: ComputeService,
 	options: InquiryHostCompositionOptions,
-	defaultProjectId: string,
+	_defaultProjectId: string,
 ): () => void {
 	let detached = false;
 	const detachCompute = compute.onEvent((event) => {
@@ -48,9 +48,14 @@ function attachInquiryHostEvents(
 			.getJob(event.jobId)
 			.then((job) => {
 				if (detached) return;
-				const projectId = canonicalProjectId(
-					job?.spec.workDir ?? options.inquiryProjectId ?? options.defaultCwd ?? process.cwd(),
-				);
+				const sessionId =
+					(job && "sessionId" in job && typeof job.sessionId === "string" ? job.sessionId : undefined) ??
+					("sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : undefined);
+				const rawProject =
+					(typeof job?.spec.workDir === "string" && job.spec.workDir.trim() ? job.spec.workDir : undefined) ??
+					(sessionId ? sessions.registry.get(sessionId)?.cwd : undefined) ??
+					(options.inquiryProjectId?.trim() ? options.inquiryProjectId : undefined);
+				const projectId = rawProject ? canonicalProjectId(rawProject) : "";
 				sessions.harness.hostEvents.publish("inquiry.compute", {
 					...inquiryEvent,
 					projectId,
@@ -59,9 +64,14 @@ function attachInquiryHostEvents(
 			})
 			.catch(() => {
 				if (detached) return;
+				const sessionId =
+					"sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : undefined;
+				const rawProject =
+					(sessionId ? sessions.registry.get(sessionId)?.cwd : undefined) ??
+					(options.inquiryProjectId?.trim() ? options.inquiryProjectId : undefined);
 				sessions.harness.hostEvents.publish("inquiry.compute", {
 					...inquiryEvent,
-					projectId: defaultProjectId,
+					projectId: rawProject ? canonicalProjectId(rawProject) : "",
 				});
 			});
 	});

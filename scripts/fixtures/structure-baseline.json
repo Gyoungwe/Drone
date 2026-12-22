@@ -5,7 +5,7 @@
 	"file-lines\tpackages/backend/test/permission-extension.test.ts": 532,
 	"file-lines\tpackages/compute/src/dataset.ts": 1017,
 	"file-lines\tpackages/compute/src/types.ts": 675,
-	"file-lines\tpackages/shared/src/compute.ts": 592,
+	"file-lines\tpackages/shared/src/compute.ts": 588,
 	"file-lines\tpackages/shared/src/transcript/reducer.ts": 842,
 	"file-lines\tpackages/shared/src/workflow-catalog.ts": 513,
 	"legacy-file\tpackages/plugin-api/src/legacy-knowledge.ts": 0,

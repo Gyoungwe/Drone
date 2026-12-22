@@ -18,6 +18,12 @@ import type {
 import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import type { ComputeExecutor, ComputeService, ComputeServicePort } from "./compute";
+import {
+	filterProjectedJobs,
+	type JobProjectScopeFilter,
+	resolveRawJobProjectDir,
+	workflowLabel,
+} from "./compute-adapter-scope";
 import * as hostProjection from "./compute-host-projection";
 import { asRecord, statusOf, toUiJobState as toUiState } from "./compute-job-state";
 import {
@@ -28,11 +34,7 @@ import {
 	type SshProbeRunner,
 } from "./compute-ssh-probe";
 
-export interface ComputeJobFilter {
-	states?: readonly ComputeJob["state"][];
-	hostId?: ComputeId;
-	limit?: number;
-}
+export type ComputeJobFilter = JobProjectScopeFilter;
 
 /**
  * Adapter-owned approval context for remote operations that use quota or cannot be undone. Read-only
@@ -55,6 +57,8 @@ export interface ComputeHostAdapterOptions {
 	listSshConfig?: () => Promise<ComputeSshConfigHost[]>;
 	/** Optional pure-SSH probe runner (injected by tests to avoid spawning real `ssh`). */
 	sshProbeRunner?: SshProbeRunner;
+	/** Optional lookup resolving a sessionId to its authoritative local project cwd. */
+	resolveSessionCwd?: (sessionId: string) => Promise<string | undefined> | string | undefined;
 }
 
 export interface ComputeHostAdapter {
@@ -117,15 +121,6 @@ function iso(value: unknown, fallback = new Date().toISOString()): string {
 function unavailable(operation: string, cause?: unknown): Error {
 	const suffix = cause instanceof Error && cause.message ? `: ${cause.message}` : "";
 	return new Error(`Compute service unavailable for ${operation}${suffix}`);
-}
-
-function workflowLabel(job: JobRecord): string | undefined {
-	const workflow = asRecord(asRecord(job).spec).workflow;
-	const row = asRecord(workflow);
-	if (typeof row.name === "string") return row.name;
-	const modules = Array.isArray(row.modules) ? row.modules : [];
-	const first = asRecord(modules[0]);
-	return typeof first.name === "string" ? first.name : undefined;
 }
 
 function nonNegativeInt(value: unknown): number | undefined {
@@ -197,11 +192,12 @@ function operationKey(operation: ComputeRemoteOperation): string {
 	return JSON.stringify(operation);
 }
 
-function computeJob(job: JobRecord): ComputeJob {
+function computeJob(job: JobRecord, resolvedProjectDir?: string): ComputeJob {
 	const row = asRecord(job);
 	const spec = asRecord(row.spec);
 	const resources = asRecord(spec.resources);
 	const startedAt = row.startedAt ?? row.processStartedAt;
+	const projectDir = resolvedProjectDir;
 	const manifest = asRecord(row.artifacts);
 	const entries = Array.isArray(manifest.entries) ? manifest.entries : [];
 	const artifacts = entries.flatMap((entry) => {
@@ -237,6 +233,7 @@ function computeJob(job: JobRecord): ComputeJob {
 		state: toUiState(statusOf(job)),
 		...(typeof row.taskId === "string" ? { taskId: row.taskId } : {}),
 		...(typeof row.sessionId === "string" ? { sessionId: row.sessionId } : {}),
+		...(projectDir ? { projectDir } : {}),
 		...(workflowLabel(job) ? { label: workflowLabel(job) } : {}),
 		...(startedAt !== undefined ? { startedAt: iso(startedAt) } : {}),
 		...(statusOf(job) === "succeeded" || statusOf(job) === "failed" || statusOf(job) === "cancelled"
@@ -274,6 +271,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 	private readonly authorize?: (operation: ComputeRemoteOperation) => Promise<void>;
 	private readonly sshConfig?: () => Promise<ComputeSshConfigHost[]>;
 	private readonly sshProbeRunner?: SshProbeRunner;
+	private readonly resolveSessionCwd?: (sid: string) => Promise<string | undefined> | string | undefined;
 	private unsubscribeService?: () => void;
 	private initPromise?: Promise<void>;
 	private initialized = false;
@@ -284,6 +282,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.authorize = options.authorizeRemoteOperation;
 		this.sshConfig = options.listSshConfig;
 		this.sshProbeRunner = options.sshProbeRunner;
+		this.resolveSessionCwd = options.resolveSessionCwd;
 		const agentDir = options.agentDir ?? getAgentDir();
 		this.computeRoot = join(agentDir, "drone", "compute");
 	}
@@ -498,20 +497,21 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		};
 	}
 
+	private async projectJob(job: JobRecord): Promise<ComputeJob> {
+		return computeJob(job, await resolveRawJobProjectDir(job, this.resolveSessionCwd));
+	}
 	async listJobs(filter?: ComputeJobFilter): Promise<ComputeJob[]> {
 		await this.init();
-		const states = filter?.states ? new Set(filter.states) : undefined;
-		const jobs = (await this.service.listJobs())
-			.map(computeJob)
-			.filter((job) => !states || states.has(job.state))
-			.filter((job) => !filter?.hostId || job.hostId === filter.hostId);
-		return jobs.slice(0, Math.min(filter?.limit ?? 100, 100));
+		return filterProjectedJobs(
+			await Promise.all((await this.service.listJobs()).map((job) => this.projectJob(job))),
+			filter,
+		);
 	}
 
 	async getJob(id: ComputeId): Promise<ComputeJob | null> {
 		await this.init();
 		const job = await this.service.getJob(id);
-		return job ? computeJob(job) : null;
+		return job ? this.projectJob(job) : null;
 	}
 
 	async submitJob(input: ComputeUiJobInput): Promise<ComputeJob> {
@@ -533,7 +533,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 			...(input.writePaths ? { remoteWrite: input.writePaths } : {}),
 			...(input.outputs ? { outputs: input.outputs } : {}),
 		});
-		const projected = computeJob(job);
+		const projected = await this.projectJob(job);
 		this.emitJobValue(projected);
 		return projected;
 	}
@@ -548,7 +548,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		// input references, resource limits and B7 preflight fields.
 		const { jobId: _jobId, idempotencyKey: _idempotencyKey, ...spec } = original.spec;
 		const job = await this.service.submit(spec);
-		const projected = computeJob(job);
+		const projected = await this.projectJob(job);
 		this.emitJobValue(projected);
 		return projected;
 	}
@@ -583,7 +583,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 		await this.requireAuthorization({ kind: "cancel_job", jobId: id });
 		try {
 			const job = await this.service.cancel(id);
-			this.emitJobValue(computeJob(job));
+			this.emitJobValue(await this.projectJob(job));
 		} catch (error) {
 			throw unavailable("job cancellation", error);
 		}
@@ -836,7 +836,7 @@ class ComputeServiceAdapter implements ComputeHostAdapter {
 
 	private async emitJob(id: string): Promise<void> {
 		const job = await this.service.getJob(id);
-		if (job) this.emitJobValue(computeJob(job));
+		if (job) this.emitJobValue(await this.projectJob(job));
 	}
 
 	private emitJobValue(job: ComputeJob): void {

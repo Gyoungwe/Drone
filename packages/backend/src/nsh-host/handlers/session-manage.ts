@@ -1,7 +1,31 @@
 import { readFile } from "node:fs/promises";
 import type { SessionMeta } from "@drone/shared";
-import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
+import { type NshHostContext, NshHostError, type RpcHandler, type SessionsListFilter } from "../types";
 import { workspacePath } from "./workspace";
+
+export function validateThinkingLevel(level: unknown): asserts level is string | undefined {
+	if (
+		level !== undefined &&
+		(typeof level !== "string" ||
+			!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(level))
+	)
+		throw new NshHostError("INVALID_ARGS", "Invalid thinking level");
+}
+
+export function parseSessionsListFilter(raw: unknown): SessionsListFilter | undefined {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw !== "object" || Array.isArray(raw))
+		throw new NshHostError("INVALID_ARGS", "Invalid sessions.list filter");
+	const input = raw as Record<string, unknown>;
+	if (input.cwd !== undefined && typeof input.cwd !== "string")
+		throw new NshHostError("INVALID_ARGS", "Invalid cwd filter");
+	if (input.includeArchived !== undefined && typeof input.includeArchived !== "boolean")
+		throw new NshHostError("INVALID_ARGS", "Invalid includeArchived filter");
+	return {
+		...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+		...(input.includeArchived !== undefined ? { includeArchived: input.includeArchived } : {}),
+	};
+}
 
 const MAX_SESSION_TITLE_LENGTH = 120;
 

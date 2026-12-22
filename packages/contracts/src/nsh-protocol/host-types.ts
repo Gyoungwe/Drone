@@ -93,6 +93,7 @@ export interface ComputeHost {
 
 export interface ComputeJob {
 	sessionId?: string;
+	readonly projectDir?: string;
 	started?: number;
 	finished?: number;
 	exitCode?: number;
@@ -112,6 +113,7 @@ export interface BotRunRecord {
 	readonly title: string;
 	readonly taskTitle?: string;
 	readonly status: "running" | "done" | "failed" | "queued" | "skipped";
+	readonly projectDir?: string;
 	readonly startedAt?: string;
 	readonly finishedAt?: string;
 	readonly durationMs?: number;
@@ -126,6 +128,7 @@ export interface BotHandoffRecord {
 	readonly direction: "in" | "out";
 	readonly title: string;
 	readonly status: string;
+	readonly projectDir?: string;
 	readonly summary?: string;
 	readonly updatedAt?: string;
 	readonly toBotId?: InsectId;
@@ -153,6 +156,7 @@ export interface ScheduleRunRecord {
 	readonly startedAt: string;
 	readonly finishedAt?: string;
 	readonly outcome: "passed" | "failed" | "running" | "skipped";
+	readonly projectDir?: string;
 	readonly summary?: string;
 }
 

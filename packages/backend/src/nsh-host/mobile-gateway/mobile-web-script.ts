@@ -173,8 +173,7 @@ const MOBILE_WEB_CORE_JS = String.raw`
     try {
       const list = await rpc("sessions.list", []);
       state.sessions = Array.isArray(list) ? list : [];
-      if (!state.activeSessionId && state.sessions.length) await selectSession(state.sessions[0].id);
-      else if (state.activeSessionId) renderSessionDrawer();
+      renderSessionDrawer();
     } catch {}
   }
 

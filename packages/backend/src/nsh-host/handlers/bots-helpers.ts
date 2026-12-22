@@ -175,6 +175,8 @@ function groupDispatchRuns(
 		const finishedAt = status === "done" || status === "failed" || status === "skipped" ? last.at : undefined;
 		const durationMs = finishedAt !== undefined ? Math.max(0, finishedAt - startedEv.at) : undefined;
 		const title = last.routineName?.trim() || last.goal?.trim() || botName;
+		const projectDir =
+			typeof last.project === "string" && last.project.trim() ? last.project.trim() : undefined;
 		out.push({
 			ts: startedEv.at,
 			record: {
@@ -182,6 +184,7 @@ function groupDispatchRuns(
 				title,
 				taskTitle: title,
 				status,
+				...(projectDir ? { projectDir } : {}),
 				startedAt: new Date(startedEv.at).toISOString(),
 				...(finishedAt !== undefined ? { finishedAt: new Date(finishedAt).toISOString() } : {}),
 				...(durationMs !== undefined ? { durationMs, durationText: formatDuration(durationMs) } : {}),
@@ -205,6 +208,8 @@ export function hydrateBotRuns(
 		seen.add(run.runId);
 		const title = run.task?.trim() || run.summary?.trim() || botName;
 		const durationMs = run.endedAt !== undefined ? Math.max(0, run.endedAt - run.startedAt) : undefined;
+		const projectDir =
+			typeof run.projectDir === "string" && run.projectDir.trim() ? run.projectDir.trim() : undefined;
 		items.push({
 			ts: run.startedAt,
 			record: {
@@ -212,6 +217,7 @@ export function hydrateBotRuns(
 				title,
 				taskTitle: title,
 				status: run.status === "running" ? "running" : run.status === "done" ? "done" : "failed",
+				...(projectDir ? { projectDir } : {}),
 				startedAt: new Date(run.startedAt).toISOString(),
 				...(run.endedAt !== undefined ? { finishedAt: new Date(run.endedAt).toISOString() } : {}),
 				...(durationMs !== undefined ? { durationMs, durationText: formatDuration(durationMs) } : {}),
@@ -246,6 +252,8 @@ export function hydrateBotHandoffs(
 		const title = h.brief?.goal?.trim() || h.task?.trim() || h.handoffId;
 		const summary = h.report?.summary?.trim() || undefined;
 		const status = h.handled ? "handled" : (h.report?.verdict ?? "pending");
+		const projectDir =
+			typeof h.projectDir === "string" && h.projectDir.trim() ? h.projectDir.trim() : undefined;
 		items.push({
 			ts,
 			record: {
@@ -255,6 +263,7 @@ export function hydrateBotHandoffs(
 				direction,
 				title,
 				status,
+				...(projectDir ? { projectDir } : {}),
 				...(summary ? { summary } : {}),
 				updatedAt,
 				toBotId: h.toBotId,
@@ -322,6 +331,8 @@ export function hydrateScheduleRuns(
 				: last.kind === "completed"
 					? "passed"
 					: "running";
+		const projectDir =
+			typeof last.project === "string" && last.project.trim() ? last.project.trim() : undefined;
 		rows.push({
 			ts: startedEv.at,
 			record: {
@@ -329,6 +340,7 @@ export function hydrateScheduleRuns(
 				startedAt: new Date(startedEv.at).toISOString(),
 				...(outcome !== "running" ? { finishedAt: new Date(last.at).toISOString() } : {}),
 				outcome,
+				...(projectDir ? { projectDir } : {}),
 				...(last.summary || last.reason ? { summary: last.summary || last.reason } : {}),
 			},
 		});

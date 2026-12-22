@@ -134,3 +134,38 @@ it("detaches all host event listeners cleanly", async () => {
 	expect(test.computeHandlers.size).toBe(0);
 	expect(test.sessionHandlers.size).toBe(0);
 });
+
+it("does not fall back to defaultCwd when a compute job has no workDir and no live session", async () => {
+	const root = await mkdtemp(join(tmpdir(), "inquiry-host-no-fallback-"));
+	roots.push(root);
+	const computeHandlers = new Set<(event: ComputeTestEvent) => void>();
+	const hostPayloads: unknown[] = [];
+	const detach = attachInquiryHostComposition(
+		{
+			harness: {
+				hostEvents: { publish: (topic: string, payload: unknown) => hostPayloads.push({ topic, payload }) },
+				setTools: () => undefined,
+			},
+			registry: { get: () => undefined },
+			onEvent: () => () => undefined,
+		} as never,
+		{
+			onEvent: (handler: (event: ComputeTestEvent) => void) => {
+				computeHandlers.add(handler);
+				return () => computeHandlers.delete(handler);
+			},
+			getJob: async () => null,
+		} as never,
+		{} as never,
+		{ defaultCwd: root },
+		root,
+	);
+	try {
+		const unscopedEvent: InquiryComputeEvent = { ...computeEvent, sessionId: undefined };
+		for (const handler of computeHandlers) handler(unscopedEvent);
+		await vi.waitFor(() => expect(hostPayloads).toHaveLength(1));
+		expect((hostPayloads[0] as { payload: { projectId: string } }).payload.projectId).toBe("");
+	} finally {
+		detach();
+	}
+});

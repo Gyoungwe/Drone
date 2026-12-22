@@ -9,16 +9,25 @@ async function respond(
 	raw: Record<string, unknown>,
 	compute: Pick<ComputeServicePort, "getHost">,
 	jobs: DirectJobs,
+	resolveSessionCwd?: (sessionId: string) => Promise<string | undefined> | string | undefined,
 ) {
 	const signal = raw.signal instanceof AbortSignal ? raw.signal : undefined;
 	if (signal?.aborted) throw Error("Rejected");
 	const sessionId = gate.getSessionId();
+	const projectDir =
+		sessionId && resolveSessionCwd
+			? await Promise.resolve(resolveSessionCwd(sessionId)).catch(() => undefined)
+			: undefined;
 	const scope = `session:${sessionId || "unbound"}:${randomUUID()}`;
+	const meta = {
+		...(sessionId ? { sessionId } : {}),
+		...(projectDir ? { projectDir } : {}),
+	};
 	if (raw.host === "local") {
 		if (raw.action === "probe") return { direct: process.platform !== "win32" };
 		if (raw.action !== "submit" || !sessionId || process.platform === "win32") throw Error("Unavailable");
-		const draft = jobs.prepare({ host: "local", alias: "local" }, raw, scope);
-		return jobs.approve(draft.id, scope, sessionId);
+		const draft = jobs.prepare({ host: "local", alias: "local" }, { ...raw, ...meta }, scope);
+		return jobs.approve(draft.id, scope, sessionId, projectDir);
 	}
 	const host = await compute.getHost(String(raw.host));
 	if (!host || host.host === "local") throw Error("Unknown host");
@@ -34,7 +43,7 @@ async function respond(
 	if ("changed" in probe) throw Error("Host key changed");
 	if (raw.action === "probe") return probe;
 	if (raw.action !== "submit" || !("direct" in probe) || !probe.direct) throw Error("Unavailable");
-	const draft = jobs.prepare(host, raw, scope);
+	const draft = jobs.prepare(host, { ...raw, ...meta }, scope);
 	try {
 		const details = [
 			label,
@@ -48,7 +57,7 @@ async function respond(
 		].join("\n");
 		if (!(await confirm("直接后台任务 / Direct background job", details)) || signal?.aborted)
 			throw Error("Rejected");
-		return await jobs.approve(draft.id, scope, sessionId);
+		return await jobs.approve(draft.id, scope, sessionId, projectDir);
 	} finally {
 		jobs.discard(draft.id, scope);
 	}
@@ -58,11 +67,12 @@ export function answerDirectJob(
 	event: unknown,
 	compute: Pick<ComputeServicePort, "getHost">,
 	jobs: DirectJobs,
+	resolveSessionCwd?: (sessionId: string) => Promise<string | undefined> | string | undefined,
 ) {
 	if (!event || typeof event !== "object" || !("reply" in event) || typeof event.reply !== "function") return;
 	const reply = event.reply;
 	if ("claim" in event && typeof event.claim === "function") event.claim();
-	void respond(gate, event as Record<string, unknown>, compute, jobs).then(
+	void respond(gate, event as Record<string, unknown>, compute, jobs, resolveSessionCwd).then(
 		(value) => reply({ ok: true, value }),
 		() => reply({ ok: false }),
 	);

@@ -9,6 +9,7 @@ import type {
 	ResearchPlansListResult,
 	ResearchTicketSnapshot,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { foldProjectPath } from "../../project/project-path";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import {
 	asRec,
@@ -38,8 +39,7 @@ export interface ResearchPlansReadStore {
 export interface ResearchPlanHandlerOptions {
 	readonly store?: ResearchPlansReadStore;
 }
-const foldPath = (p: string): string =>
-	process.platform === "win32" || process.platform === "darwin" ? p.normalize("NFC").toLowerCase() : p;
+const foldPath = (p: string): string => foldProjectPath(p);
 function extractRecordList(raw: unknown): Rec[] {
 	const items = Array.isArray(raw) ? raw : Object.values(asRec(raw) ?? {});
 	return items.flatMap((entry) => {

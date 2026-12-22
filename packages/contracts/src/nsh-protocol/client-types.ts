@@ -7,6 +7,26 @@ export type ConnectionState = "connecting" | "connected" | "reconnecting" | "rev
 export type MobileAccessMode = "readonly" | "collaborate";
 export type PermissionDecision = "deny" | "once" | "session" | "always";
 
+export interface SessionsListFilter {
+	readonly cwd?: string;
+	readonly includeArchived?: boolean;
+}
+
+export interface OpsListJobsFilter {
+	readonly projectDir?: string;
+	readonly sessionId?: string;
+	readonly hostId?: string;
+	readonly includeGlobal?: boolean;
+}
+
+export interface OpsJobScopeOptions {
+	readonly projectDir?: string;
+}
+
+export interface OpsProjectFilter {
+	readonly projectDir?: string;
+}
+
 export interface SessionSummary {
 	thinkingLevel?: string;
 	id: string;

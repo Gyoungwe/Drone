@@ -1,5 +1,6 @@
 import type { SessionMeta } from "@drone/shared";
 import { newPromptIds } from "@drone/shared";
+import { filterByProjectDir } from "../../project/project-path";
 import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
 import { preferences } from "../state";
@@ -24,7 +25,11 @@ import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory 
 import { modelCatalog } from "./models";
 import { resolvePersistedSessionContextWindow } from "./session-context-window";
 import { loadedResourcesHandler } from "./session-loaded-resources";
-import { sessionManageHandlers } from "./session-manage";
+import {
+	parseSessionsListFilter,
+	sessionManageHandlers,
+	validateThinkingLevel as validateLevel,
+} from "./session-manage";
 import { finishLocalSlashCommand, slashCommandHandlers } from "./slash-commands";
 import { resolveSwarmSlash } from "./swarm-slash-fallback";
 import { workspacePath } from "./workspace";
@@ -37,15 +42,6 @@ const assistantIds = new Map([
 	["mantis", "review"],
 	["ant", "knowledge"],
 ]);
-
-function validateLevel(level: unknown): asserts level is string | undefined {
-	if (
-		level !== undefined &&
-		(typeof level !== "string" ||
-			!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(level))
-	)
-		throw new NshHostError("INVALID_ARGS", "Invalid thinking level");
-}
 
 function mapSessionMeta(
 	meta: SessionMeta,
@@ -101,9 +97,13 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 	const fresh = new Map<string, SessionMeta>();
 	const snapshot = sessionSnapshot(ctx, fresh);
 	return {
-		"sessions.list": async (): Promise<SessionSummary[]> => {
+		"sessions.list": async (rawFilter): Promise<SessionSummary[]> => {
+			const filter = parseSessionsListFilter(rawFilter);
 			const { metas, mapper } = await snapshot();
-			return metas.map(await mapper());
+			const scopedMetas =
+				filter?.cwd !== undefined ? await filterByProjectDir(metas, filter.cwd, (m) => m.cwd) : metas;
+			const rows = scopedMetas.map(await mapper());
+			return filter?.includeArchived === false ? rows.filter((row) => !row.archived) : rows;
 		},
 		"sessions.get": async (rawSessionId): Promise<SessionDetail> => {
 			const sessionId = String(rawSessionId ?? "");
