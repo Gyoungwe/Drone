@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
 	chmodSync,
 	closeSync,
-	existsSync,
+	fstatSync,
 	fsyncSync,
 	lstatSync,
 	mkdirSync,
@@ -13,7 +13,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { computeSha256Hex, constantTimeHexEqual, MAX_UI_BUNDLE_BYTES } from "./nsh-updater-crypto";
 
 export const DRONE_APP_ID = "ai.drone.desktop";
@@ -23,11 +23,15 @@ export const NEXT_NSHPKG_FILENAME = "next.nshpkg";
 
 const MAX_UPDATER_CONFIG_BYTES = 256 * 1024;
 const WINDOWS_DRIVE_RE = /^[A-Za-z]:[\\/]/;
+const APP_BUNDLE_CONTENTS_RE = /\.app[\\/]contents(?:[\\/]|$)/i;
 
 export interface ApplyUiNshPackageParams {
 	readonly pkgBuffer: Uint8Array;
 	readonly expectedSha256: string;
+	readonly expectedBytes?: number;
 	readonly targetNextPath: string;
+	readonly baseDir?: string;
+	readonly forbiddenUiDir?: string;
 }
 
 export interface ApplyUiNshPackageResult {
@@ -37,27 +41,40 @@ export interface ApplyUiNshPackageResult {
 	readonly bytes: number;
 }
 
-function isSafeAbsoluteBase(raw: string | undefined): raw is string {
-	const trimmed = raw?.trim() ?? "";
-	if (!trimmed || trimmed.includes("\0") || trimmed.includes("\r") || trimmed.includes("\n")) return false;
-	if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
-	if (trimmed.split(/[\\/]/).some((seg) => seg === "..")) return false;
-	return isAbsolute(trimmed) || WINDOWS_DRIVE_RE.test(trimmed);
+function hasAsciiControl(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
 }
 
-function isRegularNonSymlinkFile(filePath: string): boolean {
+function isSafeAbsoluteBase(
+	raw: string | undefined,
+	platform: NodeJS.Platform = process.platform,
+): raw is string {
+	if (typeof raw !== "string") return false;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed !== raw || hasAsciiControl(trimmed)) return false;
+	if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
+	if (trimmed.split(/[\\/]/).some((seg) => seg === "..")) return false;
+	if (platform === "win32") return WINDOWS_DRIVE_RE.test(trimmed) || isAbsolute(trimmed);
+	return trimmed.startsWith("/") && !WINDOWS_DRIVE_RE.test(trimmed);
+}
+
+function lstatOrNull(targetPath: string): ReturnType<typeof lstatSync> | null {
 	try {
-		const st = lstatSync(filePath);
-		return !st.isSymbolicLink() && st.isFile();
-	} catch {
-		return false;
+		return lstatSync(targetPath);
+	} catch (error) {
+		if ((error as { code?: unknown })?.code === "ENOENT") return null;
+		throw error;
 	}
 }
 
-function isRegularNonSymlinkDir(dirPath: string): boolean {
+function isRegularNonSymlink(targetPath: string, kind: "file" | "dir"): boolean {
 	try {
-		const st = lstatSync(dirPath);
-		return !st.isSymbolicLink() && st.isDirectory();
+		const st = lstatSync(targetPath);
+		return !st.isSymbolicLink() && (kind === "file" ? st.isFile() : st.isDirectory());
 	} catch {
 		return false;
 	}
@@ -67,21 +84,26 @@ function isRegularNonSymlinkDir(dirPath: string): boolean {
  * Read-only check verifying that the running shell embeds a valid `assets/nsh-updater.json`
  * trusting at least one root key for `ai.drone.desktop`.
  */
-export function hasEmbeddedNshPkgTrust(env: NodeJS.ProcessEnv = process.env): boolean {
+export function hasEmbeddedNshPkgTrust(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
 	const rawUiDir = env.DRONE_NSH_UI_DIR?.trim();
-	if (!isSafeAbsoluteBase(rawUiDir)) return false;
+	if (!isSafeAbsoluteBase(rawUiDir, platform)) return false;
 	const uiDir = resolve(rawUiDir);
 	const assetsDir = join(uiDir, "assets");
 	const configPath = join(assetsDir, NSH_UPDATER_CONFIG_FILENAME);
-	if (!isRegularNonSymlinkDir(uiDir) || !isRegularNonSymlinkDir(assetsDir)) return false;
-	if (!isRegularNonSymlinkFile(configPath)) return false;
+	if (!isRegularNonSymlink(uiDir, "dir") || !isRegularNonSymlink(assetsDir, "dir")) return false;
+	if (!isRegularNonSymlink(configPath, "file")) return false;
+	let fd: number | null = null;
 	try {
 		const realUiDir = realpathSync(uiDir);
 		const realConfigPath = realpathSync(configPath);
 		if (!realConfigPath.startsWith(`${realUiDir}${sep}`)) return false;
-		const st = lstatSync(configPath);
-		if (st.size <= 0 || st.size > MAX_UPDATER_CONFIG_BYTES) return false;
-		const parsed = JSON.parse(readFileSync(configPath, "utf8")) as {
+		fd = openSync(realConfigPath, "r");
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size <= 0 || st.size > MAX_UPDATER_CONFIG_BYTES) return false;
+		const parsed = JSON.parse(readFileSync(fd, "utf8")) as {
 			id?: unknown;
 			packages?: { roots?: unknown };
 		};
@@ -93,7 +115,30 @@ export function hasEmbeddedNshPkgTrust(env: NodeJS.ProcessEnv = process.env): bo
 		);
 	} catch {
 		return false;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Ignore close error on read-only check.
+			}
+		}
 	}
+}
+
+export function resolveNshPkgBaseDir(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	const raw =
+		platform === "darwin"
+			? env.HOME?.trim()
+			: platform === "win32"
+				? env.APPDATA?.trim()
+				: platform === "linux"
+					? env.XDG_DATA_HOME?.trim() || env.HOME?.trim()
+					: undefined;
+	return isSafeAbsoluteBase(raw, platform) ? raw : null;
 }
 
 /**
@@ -104,40 +149,99 @@ export function resolveNshPkgNextPath(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): string | null {
+	const baseDir = resolveNshPkgBaseDir(env, platform);
+	if (!baseDir) return null;
 	if (platform === "darwin") {
-		const home = env.HOME?.trim();
-		if (!isSafeAbsoluteBase(home)) return null;
-		return join(home, "Library", "Application Support", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+		return join(
+			baseDir,
+			"Library",
+			"Application Support",
+			DRONE_APP_ID,
+			UPDATES_SUBDIR,
+			NEXT_NSHPKG_FILENAME,
+		);
 	}
 	if (platform === "win32") {
-		const appData = env.APPDATA?.trim();
-		if (!isSafeAbsoluteBase(appData)) return null;
-		return join(appData, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+		return join(baseDir, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 	}
 	if (platform === "linux") {
-		const xdg = env.XDG_DATA_HOME?.trim();
-		if (xdg) {
-			if (!isSafeAbsoluteBase(xdg)) return null;
-			return join(xdg, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+		if (env.XDG_DATA_HOME?.trim()) {
+			return join(baseDir, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 		}
-		const home = env.HOME?.trim();
-		if (!isSafeAbsoluteBase(home)) return null;
-		return join(home, ".local", "share", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+		return join(baseDir, ".local", "share", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 	}
 	return null;
 }
 
-function assertSafeTargetDir(updatesDir: string, platform: NodeJS.Platform): void {
+function ensureDirOrCreate(dirPath: string, mode: number, recursive = false): void {
+	const st = lstatOrNull(dirPath);
+	if (st) {
+		if (st.isSymbolicLink() || !st.isDirectory()) {
+			throw new Error(`Refusing symlink or non-directory in .nshpkg path: ${dirPath}`);
+		}
+		return;
+	}
+	mkdirSync(dirPath, { recursive, mode });
+	if (!isRegularNonSymlink(dirPath, "dir")) {
+		throw new Error(`Refusing symlink or non-directory in .nshpkg path: ${dirPath}`);
+	}
+}
+
+function assertNotInsideAppOrUiDir(realUpdatesDir: string, forbiddenUiDir?: string): void {
+	if (APP_BUNDLE_CONTENTS_RE.test(realUpdatesDir)) {
+		throw new Error(`Refusing .nshpkg write inside app bundle: ${realUpdatesDir}`);
+	}
+	const rawUi = forbiddenUiDir?.trim();
+	if (!rawUi) return;
+	let realUi: string;
+	try {
+		realUi = realpathSync(resolve(rawUi));
+	} catch {
+		return;
+	}
+	if (realUpdatesDir === realUi || realUpdatesDir.startsWith(`${realUi}${sep}`)) {
+		throw new Error(`Refusing .nshpkg write inside DRONE_NSH_UI_DIR: ${realUpdatesDir}`);
+	}
+}
+
+function assertSafeTargetDirChain(
+	updatesDir: string,
+	platform: NodeJS.Platform,
+	baseDir?: string,
+	forbiddenUiDir?: string,
+): string {
 	const appDir = dirname(updatesDir);
-	if (existsSync(appDir) && !isRegularNonSymlinkDir(appDir)) {
-		throw new Error(`Refusing symlink or non-directory app support dir: ${appDir}`);
+	const supportParent = dirname(appDir);
+	if (baseDir !== undefined) {
+		if (!isSafeAbsoluteBase(baseDir, platform)) {
+			throw new Error(`Unsafe base directory for ${NEXT_NSHPKG_FILENAME}`);
+		}
+		const resolvedBase = resolve(baseDir);
+		const rel = relative(resolvedBase, updatesDir);
+		if (!rel || isAbsolute(rel) || rel.startsWith("..") || rel.split(sep).includes("..")) {
+			throw new Error(`Target updates directory escapes baseDir: ${updatesDir}`);
+		}
+		ensureDirOrCreate(resolvedBase, 0o700, true);
+		let current = resolvedBase;
+		for (const seg of rel.split(sep)) {
+			current = join(current, seg);
+			ensureDirOrCreate(current, current === updatesDir ? 0o700 : 0o755);
+		}
+	} else {
+		ensureDirOrCreate(supportParent, 0o755, true);
+		ensureDirOrCreate(appDir, 0o700);
+		ensureDirOrCreate(updatesDir, 0o700);
 	}
-	mkdirSync(updatesDir, { recursive: true, mode: 0o700 });
-	if (!isRegularNonSymlinkDir(updatesDir)) {
-		throw new Error(`Refusing symlink or non-directory updates dir: ${updatesDir}`);
-	}
-	if (platform !== "win32") {
-		chmodSync(updatesDir, 0o700);
+	if (platform !== "win32") chmodSync(updatesDir, 0o700);
+	const realUpdatesDir = realpathSync(updatesDir);
+	assertNotInsideAppOrUiDir(realUpdatesDir, forbiddenUiDir);
+	return realUpdatesDir;
+}
+
+function assertTargetFileNotSymlink(targetPath: string): void {
+	const existing = lstatOrNull(targetPath);
+	if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+		throw new Error(`Refusing symlink or non-regular target file: ${targetPath}`);
 	}
 }
 
@@ -149,25 +253,40 @@ export function applyUiNshPackageUpdate(
 	params: ApplyUiNshPackageParams,
 	platform: NodeJS.Platform = process.platform,
 ): ApplyUiNshPackageResult {
-	const { pkgBuffer, expectedSha256, targetNextPath } = params;
-	if (!isSafeAbsoluteBase(targetNextPath) || !targetNextPath.endsWith(`${sep}${NEXT_NSHPKG_FILENAME}`)) {
+	const { pkgBuffer, expectedSha256, expectedBytes, targetNextPath, baseDir, forbiddenUiDir } = params;
+	if (!isSafeAbsoluteBase(targetNextPath, platform)) {
+		throw new Error(`Unsafe target path for ${NEXT_NSHPKG_FILENAME}`);
+	}
+	const resolvedTarget = resolve(targetNextPath);
+	const updatesDir = dirname(resolvedTarget);
+	const appDir = dirname(updatesDir);
+	if (
+		basename(resolvedTarget) !== NEXT_NSHPKG_FILENAME ||
+		basename(updatesDir) !== UPDATES_SUBDIR ||
+		basename(appDir) !== DRONE_APP_ID
+	) {
 		throw new Error(`Unsafe target path for ${NEXT_NSHPKG_FILENAME}`);
 	}
 	if (pkgBuffer.byteLength <= 0 || pkgBuffer.byteLength > MAX_UI_BUNDLE_BYTES) {
 		throw new Error(`UI .nshpkg size out of bounds: ${pkgBuffer.byteLength}`);
 	}
+	if (
+		expectedBytes !== undefined &&
+		(!Number.isSafeInteger(expectedBytes) || pkgBuffer.byteLength !== expectedBytes)
+	) {
+		throw new Error(
+			`UI .nshpkg size mismatch: expected ${String(expectedBytes)}, got ${pkgBuffer.byteLength}`,
+		);
+	}
 	const actualSha256 = computeSha256Hex(pkgBuffer);
 	if (!constantTimeHexEqual(actualSha256, expectedSha256)) {
 		throw new Error("UI .nshpkg SHA-256 mismatch against signed manifest");
 	}
-	const resolvedTarget = resolve(targetNextPath);
-	const updatesDir = dirname(resolvedTarget);
-	assertSafeTargetDir(updatesDir, platform);
-	if (existsSync(resolvedTarget) && !isRegularNonSymlinkFile(resolvedTarget)) {
-		throw new Error(`Refusing symlink or non-regular target file: ${resolvedTarget}`);
-	}
+	const realUpdatesDir = assertSafeTargetDirChain(updatesDir, platform, baseDir, forbiddenUiDir);
+	const finalTarget = join(realUpdatesDir, NEXT_NSHPKG_FILENAME);
+	assertTargetFileNotSymlink(finalTarget);
 
-	const tmpPath = `${resolvedTarget}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+	const tmpPath = `${finalTarget}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
 	let fd: number | null = null;
 	try {
 		fd = openSync(tmpPath, "wx", 0o600);
@@ -175,7 +294,8 @@ export function applyUiNshPackageUpdate(
 		fsyncSync(fd);
 		closeSync(fd);
 		fd = null;
-		renameSync(tmpPath, resolvedTarget);
+		assertTargetFileNotSymlink(finalTarget);
+		renameSync(tmpPath, finalTarget);
 		return {
 			applied: true,
 			targetPath: resolvedTarget,
@@ -190,12 +310,29 @@ export function applyUiNshPackageUpdate(
 				// Ignore close error during failure cleanup.
 			}
 		}
-		if (existsSync(tmpPath)) {
+		if (lstatOrNull(tmpPath) !== null) {
 			try {
 				rmSync(tmpPath, { force: true });
 			} catch {
 				// Ignore temp cleanup error.
 			}
 		}
+	}
+}
+
+/**
+ * Best-effort rollback cleanup removing a just-staged `next.nshpkg` only if it is still
+ * a non-symlink regular file whose SHA-256 matches `expectedSha256`.
+ */
+export function removeStagedUiNshPackage(targetPath: string, expectedSha256: string): void {
+	try {
+		const st = lstatOrNull(targetPath);
+		if (!st || st.isSymbolicLink() || !st.isFile()) return;
+		const actual = computeSha256Hex(readFileSync(targetPath));
+		if (constantTimeHexEqual(actual, expectedSha256)) {
+			rmSync(targetPath, { force: true });
+		}
+	} catch {
+		// Best-effort rollback cleanup only.
 	}
 }

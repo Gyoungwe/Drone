@@ -20,6 +20,7 @@ export const NSH_HOT_MANIFEST_SIG_FILENAME = "nsh-core-manifest.sig";
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_NSHPKG_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.nshpkg$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 export const MAX_UI_BUNDLE_BYTES = 32 * 1024 * 1024;
 export const MAX_UI_BUILD = 0xffffffff;
@@ -184,7 +185,11 @@ function validateUiBundle(raw: unknown): NshHotManifestUiBundle | string {
 function validateUiPackage(raw: unknown): NshHotManifestUiPackage | string {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "invalid manifest uiPackage";
 	const p = raw as Record<string, unknown>;
-	if (!isSafeBundleFilename(p.filename) || !p.filename.endsWith(".nshpkg")) {
+	if (
+		typeof p.filename !== "string" ||
+		!SAFE_NSHPKG_FILENAME_RE.test(p.filename) ||
+		p.filename.includes("..")
+	) {
 		return "invalid uiPackage filename";
 	}
 	if (typeof p.sha256 !== "string" || !SHA256_HEX_RE.test(p.sha256.toLowerCase())) {

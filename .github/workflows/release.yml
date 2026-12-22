@@ -140,13 +140,17 @@ jobs:
           PREV_HOT_SEQ=0
           TMP_HOT="$(mktemp -d)"
           if gh release download hot-latest -R "$REPO" --pattern "nsh-core-manifest.json" --dir "$TMP_HOT" 2>/dev/null; then
-            PREV_HOT_SEQ="$(node -e "const fs = require('node:fs'); try { const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(Number.isSafeInteger(m.seq) && m.seq > 0 ? m.seq : 0); } catch { console.log(0); }" "$TMP_HOT/nsh-core-manifest.json")"
+            PREV_HOT_SEQ="$(node -e "const fs = require('node:fs'); try { const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); const s = Number.isSafeInteger(m.seq) && m.seq > 0 ? m.seq : 0; const b = Number.isSafeInteger(m.uiPackage?.build) && m.uiPackage.build > 0 ? m.uiPackage.build : 0; console.log(Math.max(s, b)); } catch { console.log(0); }" "$TMP_HOT/nsh-core-manifest.json")"
           fi
           rm -rf "$TMP_HOT"
           NOW_SEC="$(date +%s)"
           BUILD_NUM="$(( PREV_HOT_SEQ + 1 ))"
           if [ "$NOW_SEC" -gt "$BUILD_NUM" ]; then
             BUILD_NUM="$NOW_SEC"
+          fi
+          if [ "$BUILD_NUM" -le 0 ] || [ "$BUILD_NUM" -gt 4294967295 ]; then
+            echo "Computed build_number out of u32 bounds: $BUILD_NUM" >&2
+            exit 1
           fi
 
           {

@@ -208,19 +208,33 @@ function swapDirectoryAtomic(sourceDir: string, targetDir: string, backupDir: st
 		const siblingNext = join(parentDir, `.nsh-ui-next-${rand}`);
 		const siblingPrev = join(parentDir, `.nsh-ui-prev-${rand}`);
 		let movedPrev = false;
+		let movedNext = false;
 		try {
 			cpSync(sourceDir, siblingNext, { recursive: true, dereference: false });
 			normalizeAppBundlePermissions(siblingNext);
 			renameSync(targetDir, siblingPrev);
 			movedPrev = true;
 			renameSync(siblingNext, targetDir);
-			rmSync(siblingPrev, { recursive: true, force: true });
+			movedNext = true;
+			try {
+				rmSync(siblingPrev, { recursive: true, force: true });
+			} catch {
+				// Best-effort cleanup of replaced sibling; new UI is already live.
+			}
 			return;
 		} catch (error) {
-			rmSync(siblingNext, { recursive: true, force: true });
-			if (movedPrev && existsSync(siblingPrev)) {
-				rmSync(targetDir, { recursive: true, force: true });
-				renameSync(siblingPrev, targetDir);
+			try {
+				rmSync(siblingNext, { recursive: true, force: true });
+			} catch {
+				// Best-effort staging cleanup.
+			}
+			if (movedPrev && !movedNext && existsSync(siblingPrev)) {
+				try {
+					rmSync(targetDir, { recursive: true, force: true });
+					renameSync(siblingPrev, targetDir);
+				} catch {
+					// Preserve original lock error below.
+				}
 			}
 			throw wrapLockedRenameError(error, targetDir);
 		}
@@ -282,6 +296,7 @@ export function applyUiHotUpdate(params: UiHotSwapParams): UiHotSwapResult {
 				try {
 					mkdirSync(targetCheck.targetDir, { recursive: true });
 					replaceDirContentsInPlace(backupDir, targetCheck.targetDir);
+					normalizeAppBundlePermissions(targetCheck.targetDir);
 				} catch {
 					// Preserve original swap error.
 				}

@@ -242,19 +242,21 @@ test("buildNshHotUpdate supports --ui-nshpkg and --ui-build alongside legacy --u
 		assert.ok(result.uiPackagePath && existsSync(result.uiPackagePath));
 		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.42.1-seq1798000001.tar.gz");
 
-		assert.throws(
-			() =>
-				buildNshHotUpdate({
-					version: "0.42.1",
-					seq: 10,
-					sourceDir,
-					uiNshpkg: nshpkgPath,
-					uiBuild: 0x1_0000_0000,
-					outDir: join(workDir, "out-bad-build"),
-					dryRunEphemeralKey: true,
-				}),
-			/Invalid --ui-build/,
-		);
+		for (const badBuild of [0x1_0000_0000, "0123", "0x10", "1e5", "", -1]) {
+			assert.throws(
+				() =>
+					buildNshHotUpdate({
+						version: "0.42.1",
+						seq: 10,
+						sourceDir,
+						uiNshpkg: nshpkgPath,
+						uiBuild: badBuild,
+						outDir: join(workDir, "out-bad-build"),
+						dryRunEphemeralKey: true,
+					}),
+				/Invalid --ui-build/,
+			);
+		}
 	} finally {
 		rmSync(workDir, { recursive: true, force: true });
 	}

@@ -22,6 +22,7 @@ import { REPO_ROOT } from "./lib/script-utils.mjs";
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+const POSITIVE_DECIMAL_INT_RE = /^[1-9]\d*$/;
 const MAX_NSH_BUILD_NUMBER = 0xffffffff;
 
 export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
@@ -51,7 +52,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		const key = valueKeys[arg];
 		if (key) {
 			const val = argv[i + 1] ?? "";
-			opts[key] = key === "version" ? val.replace(/^v/, "") : key === "buildNumber" ? Number(val) : val;
+			opts[key] = key === "version" ? val.replace(/^v/, "") : val;
 			i += 1;
 		} else if (arg === "--skip-dmg" && "skipDmg" in opts) {
 			opts.skipDmg = true;
@@ -67,14 +68,41 @@ export function nshRepoDeclaresUpdater(nshRepo) {
 	return Boolean(parsed && typeof parsed === "object" && parsed.updater);
 }
 
-export function assertPackagedUpdaterConfig(nshDir, label) {
-	const configPath = join(nshDir, "assets", "nsh-updater.json");
+export function assertPackagedUpdaterConfig(nshDir, label, expectedBuildNumber) {
+	const assetsDir = join(nshDir, "assets");
+	const configPath = join(assetsDir, "nsh-updater.json");
 	if (!existsSync(configPath)) {
 		throw new Error(`Missing embedded ${label} updater config: ${configPath}`);
 	}
+	const assetsStat = lstatSync(assetsDir);
 	const st = lstatSync(configPath);
-	if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) {
+	if (
+		assetsStat.isSymbolicLink() ||
+		!assetsStat.isDirectory() ||
+		st.isSymbolicLink() ||
+		!st.isFile() ||
+		st.size <= 0
+	) {
 		throw new Error(`Invalid embedded ${label} updater config: ${configPath}`);
+	}
+	const parsed = JSON.parse(readFileSync(configPath, "utf8"));
+	const roots = parsed?.packages?.roots;
+	if (
+		parsed?.id !== "ai.drone.desktop" ||
+		!Array.isArray(roots) ||
+		roots.length === 0 ||
+		!roots.every((r) => typeof r === "string" && r.trim() !== "")
+	) {
+		throw new Error(`Invalid embedded ${label} updater config schema: ${configPath}`);
+	}
+	if (
+		expectedBuildNumber !== undefined &&
+		parsed.build !== undefined &&
+		parsed.build !== expectedBuildNumber
+	) {
+		throw new Error(
+			`Embedded ${label} updater config build mismatch: expected ${expectedBuildNumber}, got ${parsed.build}`,
+		);
 	}
 }
 
@@ -82,8 +110,15 @@ export function withPatchedNshBuildNumber(nshRepo, buildNumber, fn) {
 	if (buildNumber === undefined) return fn();
 	const cfgPath = join(nshRepo, "nsh.json");
 	if (!existsSync(cfgPath)) throw new Error(`Missing nsh.json for --build-number: ${cfgPath}`);
+	const st = lstatSync(cfgPath);
+	if (st.isSymbolicLink() || !st.isFile()) {
+		throw new Error(`nsh.json must be a non-symlink regular file: ${cfgPath}`);
+	}
 	const originalRaw = readFileSync(cfgPath, "utf8");
 	const parsed = JSON.parse(originalRaw);
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error(`Invalid nsh.json object: ${cfgPath}`);
+	}
 	const next = { ...parsed, build: buildNumber };
 	writeFileSync(cfgPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
 	try {
@@ -196,12 +231,20 @@ export function validateCommonNshPackageOptions(options) {
 	if (!existsSync(nodeBin)) throw new Error(`Missing --node-bin binary: ${nodeBin}`);
 	if (!existsSync(icon)) throw new Error(`Missing --icon file: ${icon}`);
 	let buildNumber;
-	if (options.buildNumber !== undefined && options.buildNumber !== "") {
-		buildNumber = Number(options.buildNumber);
+	if (options.buildNumber !== undefined) {
+		const raw = options.buildNumber;
+		if (typeof raw === "string") {
+			if (!POSITIVE_DECIMAL_INT_RE.test(raw)) {
+				throw new Error(`Invalid --build-number "${raw}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`);
+			}
+			buildNumber = Number(raw);
+		} else if (typeof raw === "number") {
+			buildNumber = raw;
+		} else {
+			buildNumber = Number.NaN;
+		}
 		if (!Number.isSafeInteger(buildNumber) || buildNumber <= 0 || buildNumber > MAX_NSH_BUILD_NUMBER) {
-			throw new Error(
-				`Invalid --build-number "${options.buildNumber}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`,
-			);
+			throw new Error(`Invalid --build-number "${raw}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`);
 		}
 	}
 	return { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin: options.nshBin ?? "nsh" };
@@ -256,7 +299,7 @@ export function packageNshMacos(options, deps = {}) {
 		rmSync(appOutPath, { recursive: true, force: true });
 		cpSync(builtApp, appOutPath, { recursive: true });
 		if (requiresUpdaterConfig) {
-			assertPackagedUpdaterConfig(join(appOutPath, "Contents", "Resources", "nsh"), "macOS");
+			assertPackagedUpdaterConfig(join(appOutPath, "Contents", "Resources", "nsh"), "macOS", buildNumber);
 		}
 
 		const runtimeDir = join(appOutPath, "Contents", "Resources", "runtime");

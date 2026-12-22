@@ -137,17 +137,20 @@ export function verifyHostDirIntegrity(hostDir) {
 }
 
 function verifyUpdaterConfigAsset(nshDir, label, requireConfig = false) {
-	const cfgPath = join(nshDir, "assets", "nsh-updater.json");
+	const assetsDir = join(nshDir, "assets");
+	const cfgPath = join(assetsDir, "nsh-updater.json");
 	if (!existsSync(cfgPath)) {
 		if (requireConfig) throw new Error(`Missing required ${label} updater config: ${cfgPath}`);
 		return false;
 	}
+	if (lstatSync(assetsDir).isSymbolicLink()) throw new Error(`Symlink ${label} assets dir: ${assetsDir}`);
 	assertRegularFile(cfgPath, `${label} nsh-updater.json`);
 	const parsed = JSON.parse(readFileSync(cfgPath, "utf8"));
 	const roots = parsed?.packages?.roots;
-	if (parsed?.id !== "ai.drone.desktop" || !Array.isArray(roots) || roots.length === 0) {
+	const okRoots =
+		Array.isArray(roots) && roots.length > 0 && roots.every((r) => typeof r === "string" && r.trim());
+	if (parsed?.id !== "ai.drone.desktop" || !okRoots)
 		throw new Error(`Invalid ${label} nsh-updater.json at ${cfgPath}`);
-	}
 	return true;
 }
 
@@ -157,14 +160,10 @@ export function verifyMacAppStructure(appPath, options = {}) {
 	const hostDir = join(appPath, "Contents", "Resources", "host");
 	assertRegularFile(nodeBin, "macOS bundled node binary");
 	const host = verifyHostDirIntegrity(hostDir);
-	const hasUpdaterConfig = verifyUpdaterConfigAsset(
-		join(appPath, "Contents", "Resources", "nsh"),
-		"macOS",
-		Boolean(options.requireUpdaterConfig),
-	);
-	if (!options.skipCodesign) {
+	const nshDir = join(appPath, "Contents", "Resources", "nsh");
+	const hasUpdaterConfig = verifyUpdaterConfigAsset(nshDir, "macOS", Boolean(options.requireUpdaterConfig));
+	if (!options.skipCodesign)
 		runExec("codesign", ["--verify", "--deep", "--strict", appPath], { stdio: "pipe" });
-	}
 	return { appPath, nodeBin, host, hasUpdaterConfig, codesignVerified: !options.skipCodesign };
 }
 

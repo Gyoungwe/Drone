@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { verifyMacAppStructure } from "./check-nsh-release-artifacts.mjs";
-import { packageNshMacos } from "./package-nsh-macos.mjs";
+import { packageNshMacos, parseMacPackageArgs } from "./package-nsh-macos.mjs";
 
 function createFakeHostDir(rootDir) {
 	const hostDir = join(rootDir, "host");
@@ -88,10 +88,34 @@ test("packageNshMacos patches and restores nsh.json --build-number and enforces 
 			verifyMacAppStructure(res.appPath, { skipCodesign: true, requireUpdaterConfig: true }).hasUpdaterConfig,
 			true,
 		);
-		assert.throws(
-			() => packageNshMacos({ ...base, buildNumber: 0x1_0000_0000 }, { execFileSync: mockExec }),
-			/Invalid --build-number/,
+		for (const badBuild of [0x1_0000_0000, "0123", "0x10", "1e5", "", " 42 ", 0, -5, 1.5]) {
+			assert.throws(
+				() => packageNshMacos({ ...base, buildNumber: badBuild }, { execFileSync: mockExec }),
+				/Invalid --build-number/,
+			);
+		}
+		assert.equal(parseMacPackageArgs(["--build-number", "0123"]).buildNumber, "0123");
+
+		// Reject invalid embedded updater config schema (empty root string)
+		writeFileSync(
+			join(res.appPath, "Contents", "Resources", "nsh", "assets", "nsh-updater.json"),
+			JSON.stringify({ id: "ai.drone.desktop", packages: { roots: ["   "] } }),
 		);
+		assert.throws(
+			() => verifyMacAppStructure(res.appPath, { skipCodesign: true, requireUpdaterConfig: true }),
+			/Invalid macOS nsh-updater\.json/,
+		);
+
+		if (process.platform !== "win32") {
+			const realCfg = join(dir, "real-nsh.json");
+			writeFileSync(realCfg, f.originalJson);
+			rmSync(join(f.nshRepo, "nsh.json"));
+			symlinkSync(realCfg, join(f.nshRepo, "nsh.json"));
+			assert.throws(
+				() => packageNshMacos({ ...base, buildNumber: 123 }, { execFileSync: mockExec }),
+				/non-symlink regular file/,
+			);
+		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

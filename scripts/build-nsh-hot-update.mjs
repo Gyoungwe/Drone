@@ -47,14 +47,27 @@ const SHA256_LOWER_RE = /^[0-9a-f]{64}$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const MAX_UI_BUNDLE_BYTES = 32 * 1024 * 1024;
 const MAX_UI_BUILD = 0xffffffff;
+const POSITIVE_DECIMAL_INT_RE = /^[1-9]\d*$/;
 const REQUIRED_UI_FILES = ["bundle.nshc", "app.json", "capabilities.json"];
 
 const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
 
+function parsePositiveU32(raw, label) {
+	const n = typeof raw === "string" && POSITIVE_DECIMAL_INT_RE.test(raw) ? Number(raw) : raw;
+	if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0 || n > MAX_UI_BUILD) {
+		throw new Error(`Invalid ${label}: ${raw} (expected integer 1..${MAX_UI_BUILD})`);
+	}
+	return n;
+}
+
 function buildUiPackageArtifact(uiNshpkgPath, uiBuildRaw, version, seq) {
 	const resolvedPath = resolve(uiNshpkgPath);
-	if (!existsSync(resolvedPath)) throw new Error(`UI .nshpkg file not found: ${resolvedPath}`);
-	const st = lstatSync(resolvedPath);
+	let st;
+	try {
+		st = lstatSync(resolvedPath);
+	} catch {
+		throw new Error(`UI .nshpkg file not found: ${resolvedPath}`);
+	}
 	if (st.isSymbolicLink() || !st.isFile()) {
 		throw new Error(`UI .nshpkg must be a non-symlink regular file: ${resolvedPath}`);
 	}
@@ -65,10 +78,7 @@ function buildUiPackageArtifact(uiNshpkgPath, uiBuildRaw, version, seq) {
 	if (bytesBuf.byteLength <= 0 || bytesBuf.byteLength > MAX_UI_BUNDLE_BYTES) {
 		throw new Error(`UI .nshpkg size out of bounds (1..${MAX_UI_BUNDLE_BYTES}): ${bytesBuf.byteLength}`);
 	}
-	const build = uiBuildRaw === undefined ? seq : Number(uiBuildRaw);
-	if (!Number.isSafeInteger(build) || build <= 0 || build > MAX_UI_BUILD) {
-		throw new Error(`Invalid --ui-build: ${uiBuildRaw} (expected integer 1..${MAX_UI_BUILD})`);
-	}
+	const build = parsePositiveU32(uiBuildRaw === undefined ? seq : uiBuildRaw, "--ui-build");
 	const filename = `drone-ui-bundle-${version}-seq${seq}.nshpkg`;
 	return {
 		filename,
@@ -354,7 +364,7 @@ export function parseArgs(argv) {
 		else if (arg === "--commit-sha" && next) opts.commitSha = argv[++i];
 		else if (arg === "--ui-dir" && next) opts.uiDir = argv[++i];
 		else if (arg === "--ui-nshpkg" && next) opts.uiNshpkg = argv[++i];
-		else if (arg === "--ui-build" && next) opts.uiBuild = Number(argv[++i]);
+		else if (arg === "--ui-build" && next) opts.uiBuild = argv[++i];
 		else if (arg === "--dry-run-ephemeral-key") opts.dryRunEphemeralKey = true;
 		else throw new Error(`Unknown or incomplete argument: ${arg}`);
 	}

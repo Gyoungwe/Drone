@@ -178,18 +178,24 @@ jobs:
           KEY_TMP=""
           cleanup_keys() {
             if [ -n "${KEY_TMP:-}" ] && [ -d "$KEY_TMP" ]; then rm -rf "$KEY_TMP"; fi
+            KEY_TMP=""
           }
-          trap cleanup_keys EXIT
+          trap cleanup_keys EXIT INT TERM
           if [ -n "${NSH_PKG_RELEASE_KEY:-}" ] && [ -n "${NSH_PKG_RELEASE_CERT:-}" ]; then
             KEY_TMP="$(mktemp -d)"
             chmod 700 "$KEY_TMP"
             (umask 077; printf '%s\n' "$NSH_PKG_RELEASE_KEY" > "$KEY_TMP/release.secret"; printf '%s\n' "$NSH_PKG_RELEASE_CERT" > "$KEY_TMP/release.cert")
             UI_NSHPKG_PATH=".local/nsh-stage/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.nshpkg"
             nsh publish --key "$KEY_TMP/release.secret" --cert "$KEY_TMP/release.cert" --app-version "$VERSION" --build "$NEXT_SEQ" --out "$UI_NSHPKG_PATH" .local/drone-nsh
+            cleanup_keys
             UI_NSHPKG_ARGS=(--ui-nshpkg "$UI_NSHPKG_PATH" --ui-build "$NEXT_SEQ")
+          elif [ -n "${NSH_PKG_RELEASE_KEY:-}" ] || [ -n "${NSH_PKG_RELEASE_CERT:-}" ]; then
+            echo "::error::Both NSH_PKG_RELEASE_KEY and NSH_PKG_RELEASE_CERT must be configured together to sign .nshpkg." >&2
+            exit 1
           else
             echo "::notice::NSH_PKG_RELEASE_KEY/NSH_PKG_RELEASE_CERT not configured; publishing legacy uiBundle only."
           fi
+          unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT
 
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \

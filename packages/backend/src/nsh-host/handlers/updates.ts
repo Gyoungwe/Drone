@@ -1,5 +1,6 @@
 import { compareSemver } from "../nsh-updater";
 import { type NshHotManifest, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
+import { hasEmbeddedNshPkgTrust } from "../nsh-updater-nshpkg";
 import {
 	readHotSlotsState,
 	resolveHotSlotsDir,
@@ -34,7 +35,7 @@ import {
 	formatShellUpgradeReason,
 	TRUSTED_RELEASES_LATEST_URL,
 } from "./updates-policy";
-import { requestAppRestart } from "./updates-restart";
+import { requestAppRestartAsync } from "./updates-restart";
 
 export type { UpdateHandlerOptions } from "./updates-env";
 
@@ -99,6 +100,7 @@ function evaluateRemoteManifest(
 	state: ReturnType<typeof readHotSlotsState>,
 	channel: UpdateChannel,
 	publicKeys: Readonly<Record<string, string>>,
+	preferUiPackage: boolean,
 ) {
 	const empty = {
 		verified: false,
@@ -148,11 +150,15 @@ function evaluateRemoteManifest(
 			reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
 		};
 	}
+	const uiBytes =
+		preferUiPackage && check.manifest.uiPackage
+			? check.manifest.uiPackage.bytes
+			: (check.manifest.uiBundle?.bytes ?? check.manifest.uiPackage?.bytes ?? 0);
 	return {
 		verified: true,
 		verificationFailed: false,
 		hotUpdateAvailable: isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel),
-		assetBytes: check.manifest.bundle.bytes + (check.manifest.uiBundle?.bytes ?? 0),
+		assetBytes: check.manifest.bundle.bytes + uiBytes,
 		reason: undefined,
 		manifest: check.manifest,
 		slotId: check.slotId,
@@ -204,7 +210,7 @@ function buildCheckResult(params: {
 		channel: params.channel,
 		latestSeq: evaluated.manifest?.seq ?? null,
 		latestCommitSha: evaluated.manifest?.commitSha ?? null,
-		hasUiBundle: Boolean(evaluated.manifest?.uiBundle),
+		hasUiBundle: Boolean(evaluated.manifest?.uiBundle || evaluated.manifest?.uiPackage),
 		minShellVersion: evaluated.minShellVersion,
 		shellUpgradeRequired,
 		releaseUrl,
@@ -235,6 +241,7 @@ async function performUpdateCheck(
 		state,
 		channel,
 		publicKeys,
+		hasEmbeddedNshPkgTrust(env, platform),
 	);
 	const latestVersion = evaluated.verificationFailed
 		? currentVersion
@@ -336,6 +343,6 @@ export function createUpdateHandlers(
 				}
 				return buildUpdateStatus(resolveShellVersion(opts, env), rolled, env, platform);
 			}),
-		"updates.restartApp": () => requestAppRestart({ env, platform }),
+		"updates.restartApp": () => requestAppRestartAsync({ env, platform }),
 	};
 }

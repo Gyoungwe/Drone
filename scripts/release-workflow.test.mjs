@@ -110,7 +110,7 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 });
 
 test("all release-related workflows avoid inline GitHub expression interpolation in run steps", () => {
-	for (const name of ["release.yml", "windows-signpath.yml"]) {
+	for (const name of ["release.yml", "windows-signpath.yml", "hot-channel.yml"]) {
 		const { parsed } = readWorkflow(name);
 		for (const { jobName, stepName, run } of collectRunSteps(parsed)) {
 			assert.doesNotMatch(
@@ -208,4 +208,13 @@ test("hot-channel.yml uses immutable NSH nightly toolchain and inherits the buil
 		"hot-channel.yml must not download from longbridge/nsh",
 	);
 	assert.doesNotMatch(raw, /--min-shell-version/);
+	assert.match(raw, /trap cleanup_keys EXIT INT TERM/);
+	assert.match(raw, /Both NSH_PKG_RELEASE_KEY and NSH_PKG_RELEASE_CERT must be configured together/);
+	assert.match(raw, /unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT/);
+});
+
+test("release.yml computes monotonic u32 build_number from hot-latest seq and uiPackage.build", () => {
+	const { raw } = readWorkflow("release.yml");
+	assert.match(raw, /m\.uiPackage\?\.build/);
+	assert.match(raw, /4294967295/);
 });
