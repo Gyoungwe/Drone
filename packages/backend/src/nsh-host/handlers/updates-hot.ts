@@ -62,14 +62,21 @@ async function applyVerifiedUiBundle(
 		return { uiSkippedReason: `UI bundle asset URL missing: ${manifest.uiBundle.filename}` };
 	}
 	emitUpdateProgress(ctx, "downloading", 72, `Downloading ${manifest.uiBundle.filename}`, manifest.version);
-	const applyUi = opts.uiHotUpdateImpl ?? applyUiHotUpdate;
+	let uiBytes: Buffer;
 	try {
-		const uiBytes = await fetchAllowlistedBytes(remote.uiTarballUrl, {
+		uiBytes = await fetchAllowlistedBytes(remote.uiTarballUrl, {
 			fetchImpl: opts.fetchImpl,
 			timeoutMs: UI_DOWNLOAD_TIMEOUT_MS,
 			maxBytes: MAX_UI_BUNDLE_BYTES,
 			allowLoopbackBaseUrl: remote.loopbackBaseUrl,
 		});
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		emitUpdateProgress(ctx, "error", 100, reason, manifest.version);
+		throw error;
+	}
+	const applyUi = opts.uiHotUpdateImpl ?? applyUiHotUpdate;
+	try {
 		const uiRes = applyUi({
 			slotsDir,
 			slotId,

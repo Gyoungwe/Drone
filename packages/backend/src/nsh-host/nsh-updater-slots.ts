@@ -6,11 +6,12 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import type { UpdateChannel, UpdateCheckResult } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFileSync } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
@@ -223,6 +224,64 @@ function buildNextHotSlotsState(
 	};
 }
 
+function resolveSafeSlotPaths(slotsDir: string, slotId: string) {
+	const slotsRoot = join(slotsDir, SLOTS_SUBDIR);
+	mkdirSync(slotsRoot, { recursive: true, mode: 0o700 });
+	const rootStat = lstatSync(slotsRoot);
+	if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+		return { ok: false as const, reason: "Hot-update slots directory must be a non-symlink directory" };
+	}
+	const realSlotsRoot = realpathSync(slotsRoot);
+	const finalSlotDir = join(realSlotsRoot, slotId);
+	if (!finalSlotDir.startsWith(`${realSlotsRoot}${sep}`)) {
+		return { ok: false as const, reason: "Hot-update slot directory escapes slots root" };
+	}
+	const rand = randomBytes(4).toString("hex");
+	return {
+		ok: true as const,
+		finalSlotDir,
+		stagingDir: join(realSlotsRoot, `.staging-${slotId}-${rand}`),
+		backupDir: join(realSlotsRoot, `.backup-${slotId}-${rand}`),
+	};
+}
+
+function lstatOrNull(targetPath: string): ReturnType<typeof lstatSync> | null {
+	try {
+		return lstatSync(targetPath);
+	} catch (error) {
+		if ((error as { code?: unknown })?.code === "ENOENT") return null;
+		throw error;
+	}
+}
+
+function rollbackFailedSlotSwap(
+	stagingDir: string,
+	finalSlotDir: string,
+	backupDir: string,
+	movedExistingToBackup: boolean,
+	movedStagingToFinal: boolean,
+): boolean {
+	try {
+		rmSync(stagingDir, { recursive: true, force: true });
+	} catch {
+		// Best-effort staging cleanup; do not block slot rollback.
+	}
+	try {
+		if (movedExistingToBackup && existsSync(backupDir)) {
+			rmSync(finalSlotDir, { recursive: true, force: true });
+			renameSync(backupDir, finalSlotDir);
+			return true;
+		}
+		if (movedStagingToFinal) {
+			rmSync(finalSlotDir, { recursive: true, force: true });
+			return true;
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
+
 /**
  * Atomically unpacks a verified hot-update tarball into an isolated A/B slot and flips
  * `state.json`. Rolls back cleanly if any step fails.
@@ -235,11 +294,9 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 	if (!tarCheck.ok) return { ok: false, reason: tarCheck.reason, rolledBack: false };
 
 	const prevState = readHotSlotsState(params.slotsDir);
-	const slotsRoot = join(params.slotsDir, SLOTS_SUBDIR);
-	mkdirSync(slotsRoot, { recursive: true, mode: 0o700 });
-	const finalSlotDir = join(slotsRoot, params.slotId);
-	const stagingDir = join(slotsRoot, `.staging-${params.slotId}-${randomBytes(4).toString("hex")}`);
-	const backupDir = join(slotsRoot, `.backup-${params.slotId}-${randomBytes(4).toString("hex")}`);
+	const paths = resolveSafeSlotPaths(params.slotsDir, params.slotId);
+	if (!paths.ok) return { ok: false, reason: paths.reason, rolledBack: false };
+	const { finalSlotDir, stagingDir, backupDir } = paths;
 	let movedExistingToBackup = false;
 	let movedStagingToFinal = false;
 
@@ -253,7 +310,11 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 		auditSlotTreeNoSymlinks(stagingDir);
 		chmodSync(stagingDir, 0o700);
 
-		if (existsSync(finalSlotDir)) {
+		const existingFinalStat = lstatOrNull(finalSlotDir);
+		if (existingFinalStat) {
+			if (existingFinalStat.isSymbolicLink() || !existingFinalStat.isDirectory()) {
+				throw new Error("Existing hot-update slot path must be a non-symlink directory");
+			}
 			renameSync(finalSlotDir, backupDir);
 			movedExistingToBackup = true;
 		}
@@ -262,25 +323,20 @@ export function applyHotUpdateToSlot(params: ApplyHotUpdateSlotParams): ApplyHot
 
 		const selfCheck = params.selfCheck ?? runSlotSelfCheck;
 		const checkResult = selfCheck(finalSlotDir, params.manifest);
-		if (!checkResult.ok) {
-			throw new Error(checkResult.reason);
-		}
+		if (!checkResult.ok) throw new Error(checkResult.reason);
 
 		const nextState = buildNextHotSlotsState(prevState, params, params.nowIso ?? new Date().toISOString());
 		writeHotSlotsStateAtomic(params.slotsDir, nextState);
 		if (movedExistingToBackup) rmSync(backupDir, { recursive: true, force: true });
 		return { ok: true, slotDir: finalSlotDir, state: nextState, fileCount: extracted.files.length };
 	} catch (error) {
-		rmSync(stagingDir, { recursive: true, force: true });
-		let rolledBack = false;
-		if (movedExistingToBackup && existsSync(backupDir)) {
-			rmSync(finalSlotDir, { recursive: true, force: true });
-			renameSync(backupDir, finalSlotDir);
-			rolledBack = true;
-		} else if (movedStagingToFinal) {
-			rmSync(finalSlotDir, { recursive: true, force: true });
-			rolledBack = true;
-		}
+		const rolledBack = rollbackFailedSlotSwap(
+			stagingDir,
+			finalSlotDir,
+			backupDir,
+			movedExistingToBackup,
+			movedStagingToFinal,
+		);
 		return { ok: false, reason: error instanceof Error ? error.message : String(error), rolledBack };
 	}
 }

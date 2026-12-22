@@ -208,16 +208,62 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 	}
 });
 
+test("compareSemverBasic enforces strict SemVer 2.0.0 prerelease, build metadata, and format boundaries", () => {
+	assert.equal(compareSemverBasic("0.42.0", "0.42.1"), -1);
+	assert.equal(compareSemverBasic("0.42.1", "0.42.1"), 0);
+	assert.equal(compareSemverBasic("v0.42.1", "0.42.1"), 0);
+	assert.equal(compareSemverBasic("0.42.2-beta.1", "0.42.2"), -1);
+	assert.equal(compareSemverBasic("0.42.2-alpha.2", "0.42.2-alpha.10"), -1);
+	assert.equal(compareSemverBasic("0.42.2-1", "0.42.2-alpha"), -1);
+	assert.equal(compareSemverBasic("0.42.2+build.1", "0.42.2+build.2"), 0);
+	assert.equal(compareSemverBasic("0.42.2-alpha.1+b1", "0.42.2-alpha.1+b2"), 0);
+	for (const bad of [
+		"01.2.3",
+		"1.02.3",
+		"1.2.03",
+		"1.2.3-01",
+		"1.2.3-alpha..1",
+		"1.2.3-.alpha",
+		"1.2.3-alpha.",
+		"1.2.3+build..1",
+		"vv0.42.1",
+		"0.42",
+		"",
+		"not-semver",
+	]) {
+		assert.throws(() => compareSemverBasic(bad, "0.42.1"), /Invalid semver version/);
+	}
+});
+
 test("buildNshHotUpdate rejects version below minShellVersion (P0 unconsumable manifest guard)", () => {
 	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-minshell-"));
 	try {
 		const sourceDir = join(workDir, "src");
 		mkdirSync(sourceDir, { recursive: true });
 		writeFileSync(join(sourceDir, "index.mjs"), "export const v = '0.42.0';\n");
-		assert.equal(compareSemverBasic("0.42.0", "0.42.1"), -1);
-		assert.equal(compareSemverBasic("0.42.1", "0.42.1"), 0);
-		assert.equal(compareSemverBasic("0.42.2-beta.1", "0.42.2"), -1);
 
+		assert.throws(
+			() =>
+				buildNshHotUpdate({
+					version: "0.42.1-alpha.1",
+					minShellVersion: "0.42.1",
+					sourceDir,
+					outDir: join(workDir, "out-pre"),
+					dryRunEphemeralKey: true,
+				}),
+			/below minShellVersion 0\.42\.1/,
+		);
+		assert.throws(
+			() =>
+				buildNshHotUpdate({
+					version: "0.42.1-alpha..1",
+					minShellVersion: "0.42.1",
+					sourceDir,
+					outDir: join(workDir, "out-badver"),
+					dryRunEphemeralKey: true,
+				}),
+			/Invalid --version/,
+		);
 		assert.throws(
 			() =>
 				buildNshHotUpdate({

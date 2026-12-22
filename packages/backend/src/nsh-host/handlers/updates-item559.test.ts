@@ -117,7 +117,7 @@ it("rejects 0.42.0 shell with shellUpgradeRequired=true and accepts 0.42.1 shell
 	});
 	const oldRes = (await oldHandlers["updates.check"]?.()) as UpdateCheckResult;
 	expect(oldRes).toMatchObject({
-		verified: false,
+		verified: true,
 		hotUpdateAvailable: false,
 		homebrewUpgradeAvailable: false,
 		minShellVersion: "0.42.1",
@@ -176,6 +176,7 @@ it("keeps shellUpgradeRequired=false when signature verification fails", async (
 	const res = (await handlers["updates.check"]?.()) as UpdateCheckResult;
 	expect(res).toMatchObject({
 		verified: false,
+		updateAvailable: false,
 		hotUpdateAvailable: false,
 		minShellVersion: null,
 		shellUpgradeRequired: false,

@@ -32,6 +32,7 @@ import {
 	buildTrustedReleaseUrls,
 	computeShellUpgradeState,
 	formatShellUpgradeReason,
+	TRUSTED_RELEASES_LATEST_URL,
 } from "./updates-policy";
 import { requestAppRestart } from "./updates-restart";
 
@@ -46,6 +47,7 @@ interface PersistCheckParams {
 	readonly minShellVersion: string | null;
 	readonly latestVersion: string;
 	readonly homebrewUpgradeAvailable: boolean;
+	readonly verificationFailed: boolean;
 }
 
 function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult {
@@ -61,6 +63,7 @@ function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult 
 			: false;
 	const { shellUpgradeRequired } = computeShellUpgradeState({
 		shellVersion: params.shellVersion,
+		currentVersion: latestCurrentVersion,
 		latestVersion: params.latestVersion,
 		minShellVersion: params.minShellVersion,
 		verified: params.result.verified,
@@ -72,16 +75,18 @@ function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult 
 		currentVersion: latestCurrentVersion,
 		hotUpdateAvailable,
 		shellUpgradeRequired,
-		updateAvailable:
-			hotUpdateAvailable ||
-			params.homebrewUpgradeAvailable ||
-			shellUpgradeRequired ||
-			compareSemver(params.latestVersion, latestCurrentVersion) > 0,
+		updateAvailable: params.verificationFailed
+			? false
+			: hotUpdateAvailable ||
+				params.homebrewUpgradeAvailable ||
+				shellUpgradeRequired ||
+				compareSemver(params.latestVersion, latestCurrentVersion) > 0,
 	};
+	const preserveVerified = params.verificationFailed && latestState.lastCheckResult?.verified === true;
 	writeHotSlotsStateAtomic(params.slotsDir, {
 		...latestState,
 		lastCheckedAt: params.checkedAt,
-		lastCheckResult: mergedResult,
+		lastCheckResult: preserveVerified ? latestState.lastCheckResult : mergedResult,
 	});
 	return mergedResult;
 }
@@ -97,6 +102,7 @@ function evaluateRemoteManifest(
 ) {
 	const empty = {
 		verified: false,
+		verificationFailed: false,
 		hotUpdateAvailable: false,
 		assetBytes: null,
 		manifest: null as NshHotManifest | null,
@@ -111,24 +117,33 @@ function evaluateRemoteManifest(
 	});
 	if (!check.ok) {
 		if (check.code === "shell-incompatible" && check.manifest) {
+			if (!isManifestChannelCompatible(check.manifest, channel)) {
+				return {
+					...empty,
+					verificationFailed: true,
+					reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
+				};
+			}
 			return {
 				...empty,
+				verified: true,
 				manifest: check.manifest,
 				minShellVersion: check.manifest.minShellVersion,
 				reason: formatShellUpgradeReason(shellVersion, check.manifest.minShellVersion),
 			};
 		}
-		return { ...empty, reason: check.reason };
+		return { ...empty, verificationFailed: true, reason: check.reason };
 	}
 	if (!isManifestChannelCompatible(check.manifest, channel)) {
 		return {
 			...empty,
-			minShellVersion: check.manifest.minShellVersion,
+			verificationFailed: true,
 			reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
 		};
 	}
 	return {
 		verified: true,
+		verificationFailed: false,
 		hotUpdateAvailable: isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel),
 		assetBytes: check.manifest.bundle.bytes + (check.manifest.uiBundle?.bytes ?? 0),
 		reason: undefined,
@@ -153,20 +168,24 @@ function buildCheckResult(params: {
 	const { evaluated, shellVersion, latestVersion, currentVersion, homebrewUpgradeAvailable } = params;
 	const { shellUpgradeRequired } = computeShellUpgradeState({
 		shellVersion,
+		currentVersion,
 		latestVersion,
 		minShellVersion: evaluated.minShellVersion,
 		verified: evaluated.verified,
 		hotUpdateAvailable: evaluated.hotUpdateAvailable,
 	});
-	const { releaseUrl, downloadUrl } = buildTrustedReleaseUrls(latestVersion, params.platform);
+	const { releaseUrl, downloadUrl } = evaluated.verificationFailed
+		? { releaseUrl: TRUSTED_RELEASES_LATEST_URL, downloadUrl: TRUSTED_RELEASES_LATEST_URL }
+		: buildTrustedReleaseUrls(latestVersion, params.platform);
 	return {
 		currentVersion,
 		latestVersion,
-		updateAvailable:
-			evaluated.hotUpdateAvailable ||
-			homebrewUpgradeAvailable ||
-			shellUpgradeRequired ||
-			compareSemver(latestVersion, currentVersion) > 0,
+		updateAvailable: evaluated.verificationFailed
+			? false
+			: evaluated.hotUpdateAvailable ||
+				homebrewUpgradeAvailable ||
+				shellUpgradeRequired ||
+				compareSemver(latestVersion, currentVersion) > 0,
 		hotUpdateAvailable: evaluated.hotUpdateAvailable,
 		homebrewUpgradeAvailable,
 		installMethod: params.installMethod,
@@ -210,9 +229,12 @@ async function performUpdateCheck(
 		channel,
 		publicKeys,
 	);
-	const latestVersion = evaluated.manifest?.version ?? (remote.latestVersion || currentVersion);
+	const latestVersion = evaluated.verificationFailed
+		? currentVersion
+		: (evaluated.manifest?.version ?? (remote.latestVersion || currentVersion));
 	const installMethod = detectInstallMethod(env, platform);
 	const homebrewUpgradeAvailable =
+		!evaluated.verificationFailed &&
 		installMethod === "homebrew-cask" &&
 		findHomebrewBinary(env, platform) !== null &&
 		compareSemver(latestVersion, shellVersion) > 0;
@@ -223,7 +245,7 @@ async function performUpdateCheck(
 		installMethod,
 		homebrewUpgradeAvailable,
 		evaluated,
-		releaseNotes: remote.releaseNotes,
+		releaseNotes: evaluated.verificationFailed ? "" : remote.releaseNotes,
 		checkedAt,
 		channel,
 		platform,
@@ -238,6 +260,7 @@ async function performUpdateCheck(
 			minShellVersion: evaluated.minShellVersion,
 			latestVersion,
 			homebrewUpgradeAvailable,
+			verificationFailed: evaluated.verificationFailed,
 		}),
 	);
 	return { result: persisted, remote, manifest: evaluated.manifest, slotId: evaluated.slotId };

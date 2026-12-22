@@ -120,7 +120,10 @@ const hasForbiddenExt = (relPath) =>
 	relPath.split("/").some((seg) => FORBIDDEN_EXTS.some((ext) => seg.toLowerCase().endsWith(ext)));
 
 const SEMVER_PARTS_RE =
-	/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+	/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SEMVER_RELEASE_RE =
+	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
+const NUMERIC_ID_RE = /^(?:0|[1-9]\d*)$/;
 
 export function compareSemverBasic(left, right) {
 	const parse = (v) => {
@@ -141,7 +144,7 @@ export function compareSemverBasic(left, right) {
 		if (x === undefined) return -1;
 		if (y === undefined) return 1;
 		if (x === y) continue;
-		const [nx, ny] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+		const [nx, ny] = [NUMERIC_ID_RE.test(x), NUMERIC_ID_RE.test(y)];
 		if (nx && ny) return BigInt(x) > BigInt(y) ? 1 : -1;
 		if (nx !== ny) return nx ? -1 : 1;
 		return x > y ? 1 : -1;
@@ -293,7 +296,7 @@ export function buildNshHotUpdate(opts) {
 	const version = String(opts.version ?? "")
 		.trim()
 		.replace(/^v/, "");
-	if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+	if (!SEMVER_RELEASE_RE.test(version)) {
 		throw new Error(`Invalid --version: ${opts.version}`);
 	}
 	const keyId = String(opts.keyId || "v1").trim();
