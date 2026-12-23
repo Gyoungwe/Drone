@@ -1,6 +1,7 @@
 import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
@@ -23,11 +24,17 @@ import {
 } from "../../session-engine/sdk";
 import { activateAllowedDeferredTools, childExtensionOptions } from "./child-extensions";
 import {
+	type BotChildUsageRecord,
+	buildChildUsageRecord,
+	childInlineCalendarExtension,
 	childMcpExtensions,
 	childToolDiscoveryExtensions,
 	resolveChildEffectiveCapabilities,
 	resolveChildSessionTools,
 } from "./child-mcp";
+
+export { type BotChildUsageRecord, buildChildUsageRecord };
+
 import {
 	buildChildPermissionGateOptions,
 	createChildPermissionModeResolver,
@@ -46,25 +53,6 @@ export interface SubagentUsage {
 	totalTokens: { tokens: number };
 }
 
-export interface BotChildUsageRecord {
-	readonly provider: string;
-	readonly model: string;
-	readonly usage: {
-		readonly input: number;
-		readonly output: number;
-		readonly cacheRead: number;
-		readonly cacheWrite: number;
-		readonly totalTokens: number;
-		readonly cost: {
-			readonly input: number;
-			readonly output: number;
-			readonly cacheRead: number;
-			readonly cacheWrite: number;
-			readonly total: number;
-		};
-	};
-}
-
 /** Host handle returned to `@gyoungwe/pi-bots` via `pi-bots:session.spawn/v1`. */
 export interface BotChildSessionHandle {
 	readonly sessionId: string;
@@ -81,29 +69,6 @@ export interface BotChildSessionHandle {
 	getLastErrorMessage(): string | undefined;
 	getTokenUsage(): number;
 	getUsageRecord?(): BotChildUsageRecord | undefined;
-}
-
-/** Build a Pi 1.8 `pi.appendUsage()`-compatible usage summary from child session stats. */
-export function buildChildUsageRecord(
-	stats: {
-		tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
-		cost: number;
-	},
-	model: { provider: string; id: string } | undefined,
-): BotChildUsageRecord | undefined {
-	if (!model || !Number.isFinite(stats.tokens.total) || stats.tokens.total <= 0) return undefined;
-	return {
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: stats.tokens.input,
-			output: stats.tokens.output,
-			cacheRead: stats.tokens.cacheRead,
-			cacheWrite: stats.tokens.cacheWrite,
-			totalTokens: stats.tokens.total,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: stats.cost },
-		},
-	};
 }
 
 export interface SpawnBotChildRequest {
@@ -145,6 +110,7 @@ export interface SpawnBotChildDeps extends LiveChildSessionHostDependencies {
 	readonly parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
 	readonly projectTrust: ChildProjectTrust;
 	readonly agentDir?: string;
+	readonly onScheduleUpdated?: (event: ScheduleUpdatedEvent) => void;
 }
 
 /** Root directory for persisted subagent sessions (isolated from primary session list). */
@@ -280,7 +246,12 @@ export async function spawnBotChildSession(
 	);
 	const bundled = projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
 	const mcpServers = effectiveCaps.mcpServers;
-	const sessionTools = resolveChildSessionTools({ botId: req.botId, tools: req.tools, mcpServers });
+	const sessionTools = resolveChildSessionTools({
+		botId: req.botId,
+		botName: req.botName,
+		tools: req.tools,
+		mcpServers,
+	});
 	const childExt = childExtensionOptions({
 		cwd: canonicalCwd,
 		agentDir,
@@ -314,6 +285,16 @@ export async function spawnBotChildSession(
 	);
 	const inlineFactories = placeFinalPermissionCheckLast([
 		permission.gate,
+		childInlineCalendarExtension({
+			agentDir,
+			cwd: canonicalCwd,
+			botId: req.botId,
+			botName: req.botName,
+			tools: req.tools,
+			tainted: req.tainted,
+			taintSources: req.taintSources,
+			onMutated: deps.onScheduleUpdated,
+		}),
 		...childMcpExtensions(mcpServers, agentDir),
 		...childToolDiscoveryExtensions({ botId: req.botId, mcpServers, tools: req.tools }),
 		...(deps.extensionHarness ? [makeHarnessExtension(deps.extensionHarness.deps(), "bot")] : []),

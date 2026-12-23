@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import type { PiBotsDefinition } from "../../extensions/pi-bots-store";
-
+import { buildChildCalendarExtension, isReadOnlyCalendarBot } from "../../services/session-calendar";
 import { readSessionMcpConfig } from "../../session-engine/mcp-config";
 import {
 	createCodemodeExtension,
@@ -12,6 +13,7 @@ import {
 	parseFrontmatter,
 	TOOL_SEARCH_TOOL_NAME,
 } from "../../session-engine/sdk";
+import { CALENDAR_TOOL_NAME } from "../calendar-tool";
 import { MAX_DIRECT_CHILD_TOOLS } from "./child-extensions";
 
 function normalizeNames(values: readonly string[] | undefined): string[] {
@@ -180,12 +182,26 @@ export function childToolDiscoveryExtensions(options: {
 	return [createToolSearchExtension(), ...(options.mcpServers.length > 0 ? [createCodemodeExtension()] : [])];
 }
 
+export function childInlineCalendarExtension(options: {
+	readonly agentDir: string;
+	readonly cwd: string;
+	readonly botId: string;
+	readonly botName?: string;
+	readonly tools: readonly string[];
+	readonly tainted?: boolean;
+	readonly taintSources?: readonly string[];
+	readonly onMutated?: (event: ScheduleUpdatedEvent) => void;
+}): InlineExtension {
+	return buildChildCalendarExtension(options);
+}
+
 /**
  * Resolve the static `tools` allowlist passed to `createAgentSession` for a child bot, appending
  * `tool_search` (and `codemode` for MCP-enabled non-`review` bots) when discovery is mounted.
  */
 export function resolveChildSessionTools(options: {
 	readonly botId: string;
+	readonly botName?: string;
 	readonly tools: readonly string[];
 	readonly mcpServers: readonly string[];
 }): string[] {
@@ -200,5 +216,50 @@ export function resolveChildSessionTools(options: {
 	if (options.mcpServers.length > 0 && !base.includes("codemode")) {
 		base.push("codemode");
 	}
+	if (!isReadOnlyCalendarBot(options.botId, options.botName, base) && !base.includes(CALENDAR_TOOL_NAME)) {
+		base.push(CALENDAR_TOOL_NAME);
+	}
 	return base;
+}
+
+export interface BotChildUsageRecord {
+	readonly provider: string;
+	readonly model: string;
+	readonly usage: {
+		readonly input: number;
+		readonly output: number;
+		readonly cacheRead: number;
+		readonly cacheWrite: number;
+		readonly totalTokens: number;
+		readonly cost: {
+			readonly input: number;
+			readonly output: number;
+			readonly cacheRead: number;
+			readonly cacheWrite: number;
+			readonly total: number;
+		};
+	};
+}
+
+/** Build a Pi 1.8 `pi.appendUsage()`-compatible usage summary from child session stats. */
+export function buildChildUsageRecord(
+	stats: {
+		tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+		cost: number;
+	},
+	model: { provider: string; id: string } | undefined,
+): BotChildUsageRecord | undefined {
+	if (!model || !Number.isFinite(stats.tokens.total) || stats.tokens.total <= 0) return undefined;
+	return {
+		provider: model.provider,
+		model: model.id,
+		usage: {
+			input: stats.tokens.input,
+			output: stats.tokens.output,
+			cacheRead: stats.tokens.cacheRead,
+			cacheWrite: stats.tokens.cacheWrite,
+			totalTokens: stats.tokens.total,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: stats.cost },
+		},
+	};
 }

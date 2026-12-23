@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { PermissionMode, SessionEvent } from "@drone/shared";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { canonicalJson } from "../bots/signature";
 import type { PermissionGate, PermissionRequestMeta } from "../permissions/gate";
@@ -15,6 +16,21 @@ import { attachSessionSpawn } from "./pi-bots-host-session";
 import { attachPiBotsRunLifecycle } from "./pi-bots-wakeup";
 
 export { PI_BOTS_EVENTS } from "./pi-bots-events";
+
+export function broadcastPiBotsEventOnBuses(
+	buses: Iterable<EventBus>,
+	topic: string,
+	payload: Record<string, unknown>,
+): void {
+	for (const bus of buses) {
+		try {
+			bus.emit(PI_BOTS_EVENTS.eventEmit, { v: 1, topic, payload });
+			if (topic.startsWith("pi-bots:")) bus.emit(topic, { v: 1, ...payload });
+		} catch {
+			/* isolate bus listener failures */
+		}
+	}
+}
 
 import { acquireNativeSubagentSlot, runAsBackground } from "../tools/subagent/slots";
 import type { HarnessHost } from "./harness-host";
@@ -36,6 +52,7 @@ export interface PiBotsHostDeps {
 	readonly onWaitChanged?: (payload: Record<string, unknown>) => void;
 	readonly onWaitTriggered?: (payload: Record<string, unknown>) => void;
 	readonly onItemAnswered?: (payload: Record<string, unknown>) => void;
+	readonly onScheduleUpdated?: (event: ScheduleUpdatedEvent) => void;
 	readonly registerLiveSubagentSession?: (input: {
 		session: AgentSession;
 		cwd: string;

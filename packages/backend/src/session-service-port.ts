@@ -13,6 +13,8 @@ import type {
 	TrustAnswer,
 	TrustRequest,
 } from "@drone/shared";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { McpReloadReceipt } from "./services/session-resources";
 import type { StorageRegistry } from "./storage/registry";
 
 /**
@@ -36,6 +38,7 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	onEvent(handler: (sessionId: string, event: SessionEvent) => void): () => void;
 	onAskRequest(handler: (request: AskRequest) => void): () => void;
 	onAskResolved?(handler: (result: AskResolved) => void): () => void;
+	onScheduleUpdated?(handler: (event: ScheduleUpdatedEvent) => void): () => void;
 	onTrustRequest(handler: (request: TrustRequest) => void): () => void;
 	onLoginEvent(handler: (payload: LoginEventPayload) => void): () => void;
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean;
@@ -65,7 +68,7 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	}>;
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
-	reloadMcpSessions?(cwd?: string): Promise<void>;
+	reloadMcpSessions?(cwd?: string): Promise<McpReloadReceipt | undefined>;
 	appendCustomEntry?(sessionId: string, customType: string, data?: unknown): void;
 	broadcastPiBotsEvent?(topic: string, payload: Record<string, unknown>): void;
 }

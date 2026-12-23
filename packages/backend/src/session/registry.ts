@@ -13,6 +13,9 @@ export interface RegisteredSession {
 	cwd: string;
 	/** 只读会话（subagent 产物检视）：prompt/fork/recall/setModel 等写操作全部拒绝 */
 	readOnly?: boolean;
+	/** Set when the session has consumed untrusted content; blocks silent calendar mutations. */
+	tainted?: boolean;
+	taintSources?: readonly string[];
 	sessionKind?: "main" | "subagent";
 	parentSessionId?: string;
 	botName?: string;

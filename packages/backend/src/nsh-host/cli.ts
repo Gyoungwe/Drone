@@ -19,7 +19,7 @@ const botDigests: Readonly<Record<string, string>> = {
 	"analysis.md": "dc58be1c994e80c257e69bb729885a8218efc18f150025c76936abb1e1c8a40c",
 	"knowledge.md": "c1316f95f96af2201088e58d7f993dbc5ea167e6f51ace4023a0384c52387876",
 	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
-	"main.md": "fc05c3a791de87b8c4e0540d0daeaba9d109e0014fdc96f694d6b061634edb1f",
+	"main.md": "22a8668bc26b2eb07b0eab92d54fc489581999d25094aec347a3d29e491e4e97",
 	"review.md": "cd6bfab78d3160af4d5b4d4b79aaa7a7a064db881c936327f211f46a720d2395",
 };
 
