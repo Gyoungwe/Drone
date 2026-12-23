@@ -2,6 +2,7 @@ import type { SessionEvent } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { createLogger } from "../log";
+import { isMarkedIsolated } from "../nsh-host/handlers/research-plans-board-project";
 import { persistReceipt, resolveReceiptContext } from "../nsh-host/receipt-store";
 import type { SessionRegistry } from "../session/registry";
 import type { EventBus } from "../session-engine/sdk";
@@ -32,16 +33,7 @@ type LifecycleDeps = {
 };
 
 const log = createLogger("pi-bots-wakeup");
-const RUN_STATES = new Set([
-	"queued",
-	"running",
-	"stalled",
-	"parked",
-	"needs_input",
-	"paused",
-	"finished",
-	"cancelled",
-]);
+const RUN_STATES = new Set("queued running stalled parked needs_input paused finished cancelled".split(" "));
 
 function parseRunEvent(value: unknown): RunEvent | undefined {
 	if (!value || typeof value !== "object") return undefined;
@@ -104,6 +96,7 @@ type ReceiptVerification = "signed" | "unverified";
 interface VerifiedReceiptResult {
 	readonly handoff?: PiBotsHandoffRecord;
 	readonly verification: ReceiptVerification;
+	readonly isolated?: boolean;
 }
 
 const WAKEUP_SUMMARY_MAX_CHARS = 600;
@@ -115,6 +108,8 @@ async function readVerifiedReceipt(
 ): Promise<VerifiedReceiptResult> {
 	if (!run.handoffId) return { verification: "unverified" };
 	const handoff = store.readHandoff(run.handoffId, bots.agentDir());
+	if (handoff && isMarkedIsolated(handoff as unknown as Record<string, unknown>))
+		return { verification: "unverified", isolated: true };
 	if (
 		!handoff ||
 		handoff.runId !== run.runId ||
@@ -341,8 +336,8 @@ async function handleRunEvent(
 			(activitySeq > latest.activitySeq || nextLifecycle !== latest.lifecycleState));
 	if (isNewer) {
 		seenState.set(run.runId, { revision: run.revision, activitySeq, lifecycleState: nextLifecycle });
-		const { handoff, verification } = await readVerifiedReceipt(deps.bots, store, run);
-		if (seenState.get(run.runId)?.revision !== run.revision) return;
+		const { handoff, verification, isolated } = await readVerifiedReceipt(deps.bots, store, run);
+		if (isolated || seenState.get(run.runId)?.revision !== run.revision) return;
 		const snapshot = persistReceipt(context, run, handoff, verification, deps.bots.agentDir());
 		const base = makeLifecycleEvent(run, handoff);
 		const lifecycle = snapshot ? Object.assign(base, { receiptSnapshot: snapshot }) : base;
@@ -353,7 +348,8 @@ async function handleRunEvent(
 	if (settledState.accepted.has(key) || settledState.inFlight.has(key)) return;
 	settledState.inFlight.add(key);
 	try {
-		const { handoff, verification } = await readVerifiedReceipt(deps.bots, store, run);
+		const { handoff, verification, isolated } = await readVerifiedReceipt(deps.bots, store, run);
+		if (isolated) return;
 		const accepted = await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, handoff, verification));
 		if (accepted) {
 			settledState.accepted.add(key);

@@ -5,7 +5,9 @@ import type { DroneEvent, ProcessTraceStep, SubagentHandoffSnapshot } from "./ty
 
 export const TOOL_UPDATE_THROTTLE_MS = 1500;
 const MAX_SUMMARY_LENGTH = 140;
+const MAX_RAW_PARTIAL_CHARS = 8192;
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+const FORMAT_CHAR_RE = /\p{Cf}/gu;
 const LOCAL_PATH_RE = /(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp)\/)[^\s]+/gi;
 const SECRET_ASSIGNMENT_RE =
 	/(\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|authorization)\s*[:=]\s*)[^\s,;]+/gi;
@@ -14,9 +16,9 @@ function stripControlChars(text: string): string {
 	let out = "";
 	for (let i = 0; i < text.length; i++) {
 		const code = text.charCodeAt(i);
-		out += code < 0x20 || code === 0x7f ? " " : text[i];
+		out += code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : text[i];
 	}
-	return out;
+	return out.replaceAll(FORMAT_CHAR_RE, "");
 }
 
 export type BridgeTraceEvent = DroneEvent & {
@@ -75,21 +77,22 @@ export function routeHintStep(message: unknown): ProcessTraceStep | null {
 }
 
 function extractPartialText(partialResult: unknown): string {
-	if (typeof partialResult === "string") return partialResult;
+	if (typeof partialResult === "string") return partialResult.slice(0, MAX_RAW_PARTIAL_CHARS);
 	const content = (partialResult as { content?: unknown } | null | undefined)?.content;
 	if (!Array.isArray(content)) return "";
-	return content
-		.map((block) =>
-			block && typeof block === "object" && (block as { type?: unknown }).type === "text"
-				? String((block as { text?: unknown }).text ?? "")
-				: "",
-		)
-		.join("");
+	let out = "";
+	for (const block of content) {
+		if (block && typeof block === "object" && (block as { type?: unknown }).type === "text") {
+			out += String((block as { text?: unknown }).text ?? "");
+			if (out.length >= MAX_RAW_PARTIAL_CHARS) return out.slice(0, MAX_RAW_PARTIAL_CHARS);
+		}
+	}
+	return out;
 }
 
 function firstNonEmptyLine(raw: string): string {
-	const stripped = raw.replaceAll(ANSI_ESCAPE_RE, "");
-	for (const line of stripped.split(/\r?\n/)) {
+	const stripped = raw.slice(0, MAX_RAW_PARTIAL_CHARS).replaceAll(ANSI_ESCAPE_RE, "");
+	for (const line of stripped.split(/\r?\n|\r/)) {
 		const trimmed = line.trim();
 		if (trimmed) return trimmed;
 	}
@@ -174,7 +177,7 @@ export class SessionHeartbeatTracker {
 		const rawText = extractPartialText((event as { partialResult?: unknown }).partialResult);
 		const summary = sanitizeHeartbeatText(rawText);
 		if (!summary) return null;
-		const key = `${sessionId}:${event.toolCallId}`;
+		const key = `${sessionId}\0${event.toolCallId}`;
 		const prev = this.toolUpdates.get(key);
 		const now = this.now();
 		if (prev && (prev.summary === summary || now - prev.at < this.throttleMs)) return null;
@@ -193,7 +196,7 @@ export class SessionHeartbeatTracker {
 	}
 
 	onToolExecutionEnd(sessionId: string, toolCallId: string): void {
-		this.toolUpdates.delete(`${sessionId}:${toolCallId}`);
+		this.toolUpdates.delete(`${sessionId}\0${toolCallId}`);
 		this.waitingEmitted.delete(sessionId);
 	}
 
@@ -225,7 +228,7 @@ export class SessionHeartbeatTracker {
 
 	clear(sessionId: string): void {
 		this.waitingEmitted.delete(sessionId);
-		const prefix = `${sessionId}:`;
+		const prefix = `${sessionId}\0`;
 		for (const key of this.toolUpdates.keys()) {
 			if (key.startsWith(prefix)) this.toolUpdates.delete(key);
 		}

@@ -237,6 +237,7 @@ function readPersistedHandoff(
 	);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
 	const raw = parsed as Record<string, unknown>;
+	if (isMarkedIsolated(raw)) return undefined;
 	if (runId && typeof raw.runId === "string" && raw.runId !== runId) return undefined;
 	return {
 		runId: typeof raw.runId === "string" ? raw.runId : undefined,

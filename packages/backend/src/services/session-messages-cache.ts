@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import type { SessionMessage } from "@drone/shared";
 import { readSessionMessagesFromContent, toSessionMessages } from "../session/messages";
@@ -27,8 +28,10 @@ export interface PersistedMessagesPage {
 }
 
 interface FileStamp {
-	readonly mtimeMs: number;
+	readonly dev: bigint;
+	readonly ino: bigint;
 	readonly mtimeNs: bigint;
+	readonly ctimeNs: bigint;
 	readonly size: number;
 }
 
@@ -44,19 +47,26 @@ interface ParsedWindowLine {
 	readonly message?: { readonly role?: string; readonly toolCallId?: string; readonly content?: unknown };
 }
 
-async function readFileStamp(filePath: string): Promise<FileStamp> {
-	const info = await stat(filePath, { bigint: true });
-	return { mtimeMs: Number(info.mtimeMs), mtimeNs: info.mtimeNs, size: Number(info.size) };
-}
+const toFileStamp = (info: BigIntStats): FileStamp => ({
+	dev: info.dev,
+	ino: info.ino,
+	mtimeNs: info.mtimeNs,
+	ctimeNs: info.ctimeNs,
+	size: Number(info.size),
+});
 
-function matchesStamp(entry: CachedSessionEntry, stamp: FileStamp, mediaAgentDir: string): boolean {
-	return (
-		entry.size === stamp.size &&
-		entry.mtimeNs === stamp.mtimeNs &&
-		entry.mtimeMs === stamp.mtimeMs &&
-		entry.mediaAgentDir === mediaAgentDir
-	);
-}
+const readFileStamp = async (filePath: string): Promise<FileStamp> =>
+	toFileStamp(await stat(filePath, { bigint: true }));
+
+const sameFileStamp = (a: FileStamp, b: FileStamp): boolean =>
+	a.size === b.size &&
+	a.mtimeNs === b.mtimeNs &&
+	a.ctimeNs === b.ctimeNs &&
+	a.ino === b.ino &&
+	a.dev === b.dev;
+
+const matchesStamp = (entry: CachedSessionEntry, stamp: FileStamp, mediaAgentDir: string): boolean =>
+	sameFileStamp(entry, stamp) && entry.mediaAgentDir === mediaAgentDir;
 
 export function sliceMessagesPage(
 	all: readonly SessionMessage[],
@@ -91,7 +101,7 @@ function collectToolCallIds(content: unknown, target: Set<string>): void {
 	}
 }
 
-function parseSafeTailRawMessages(tailText: string): unknown[] | null {
+function parseSafeTailRawMessages(tailText: string): { raws: unknown[]; reachedRoot: boolean } | null {
 	const entries: ParsedWindowLine[] = [];
 	for (const rawLine of tailText.split("\n")) {
 		const trimmed = rawLine.trim();
@@ -109,8 +119,13 @@ function parseSafeTailRawMessages(tailText: string): unknown[] | null {
 	}
 	const branch: ParsedWindowLine[] = [];
 	let cursor: ParsedWindowLine | null = entries.at(-1) ?? null;
+	let reachedRoot = false;
 	while (cursor && cursor.type !== "session") {
 		branch.push(cursor);
+		if (cursor.parentId === null || cursor.parentId === undefined) {
+			reachedRoot = true;
+			break;
+		}
 		cursor = typeof cursor.parentId === "string" ? (byId.get(cursor.parentId) ?? null) : null;
 	}
 	branch.reverse();
@@ -128,29 +143,38 @@ function parseSafeTailRawMessages(tailText: string): unknown[] | null {
 		}
 		raws.push(entry.message);
 	}
-	return raws;
+	return { raws, reachedRoot };
 }
 
 async function tryReadTailWindow(
 	filePath: string,
-	size: number,
+	stamp: FileStamp,
 	limit: number,
 	mediaAgentDir: string,
 ): Promise<PersistedMessagesPage | null> {
-	const tailBytes = Math.min(size, Math.max(32 * 1024, limit * 1536));
-	if (tailBytes >= size) return null;
+	const tailBytes = Math.min(stamp.size, Math.max(32 * 1024, limit * 1536));
+	if (tailBytes >= stamp.size) return null;
 	const fh = await open(filePath, "r");
 	try {
+		const fhStamp = toFileStamp(await fh.stat({ bigint: true }));
+		if (!sameFileStamp(fhStamp, stamp)) return null;
 		const tailBuf = Buffer.allocUnsafe(tailBytes);
-		const tailRead = await fh.read(tailBuf, 0, tailBytes, size - tailBytes);
+		const tailRead = await fh.read(tailBuf, 0, tailBytes, stamp.size - tailBytes);
 		const actualTail = tailBuf.subarray(0, tailRead.bytesRead);
 		const firstNl = actualTail.indexOf(0x0a);
 		if (firstNl === -1 || firstNl + 1 >= actualTail.length) return null;
-		const raws = parseSafeTailRawMessages(actualTail.subarray(firstNl + 1).toString("utf8"));
-		if (!raws) return null;
-		const projected = toSessionMessages(raws, { mediaAgentDir });
+		const parsed = parseSafeTailRawMessages(actualTail.subarray(firstNl + 1).toString("utf8"));
+		if (!parsed) return null;
+		const projected = toSessionMessages(parsed.raws, { mediaAgentDir });
 		if (projected.length < limit) return null;
-		return { messages: projected.slice(-limit), hasMore: true, fromTailFastPath: true };
+		const hasMore = !parsed.reachedRoot || projected.length > limit;
+		return {
+			messages: projected.slice(-limit),
+			...(parsed.reachedRoot ? { totalCount: projected.length } : {}),
+			hasMore,
+			...(parsed.reachedRoot && hasMore ? { nextCursor: projected.length - limit } : {}),
+			fromTailFastPath: true,
+		};
 	} catch {
 		return null;
 	} finally {
@@ -178,6 +202,7 @@ export class PersistedSessionMessagesCache {
 	private readonly fastTailMinFileBytes: number;
 	private readonly entries = new Map<string, CachedSessionEntry>();
 	private readonly inFlight = new Map<string, Promise<SessionMessage[]>>();
+	private generation = 0;
 	private totalBytes = 0;
 
 	constructor(options: SessionMessagesCacheOptions = {}) {
@@ -194,11 +219,12 @@ export class PersistedSessionMessagesCache {
 		const cached = this.getFresh(filePath, stamp, mediaAgentDir);
 		if (cached) return cached.messages.slice();
 
-		const inFlightKey = `${filePath}\0${mediaAgentDir}\0${stamp.mtimeNs}\0${stamp.size}`;
+		const gen = this.generation;
+		const inFlightKey = `${filePath}\0${mediaAgentDir}\0${stamp.dev}\0${stamp.ino}\0${stamp.mtimeNs}\0${stamp.ctimeNs}\0${stamp.size}\0${gen}`;
 		const existing = this.inFlight.get(inFlightKey);
 		if (existing) return (await existing).slice();
 
-		const loadPromise = this.loadAndStore(filePath, stamp, mediaAgentDir).finally(() => {
+		const loadPromise = this.loadAndStore(filePath, stamp, mediaAgentDir, gen).finally(() => {
 			this.inFlight.delete(inFlightKey);
 		});
 		this.inFlight.set(inFlightKey, loadPromise);
@@ -215,13 +241,14 @@ export class PersistedSessionMessagesCache {
 
 		const fastLimit = canUseFastTail(options, stamp.size, this.fastTailMinFileBytes);
 		if (fastLimit !== null) {
-			const fastPage = await tryReadTailWindow(filePath, stamp.size, fastLimit, options.mediaAgentDir);
+			const fastPage = await tryReadTailWindow(filePath, stamp, fastLimit, options.mediaAgentDir);
 			if (fastPage) return fastPage;
 		}
 		return sliceMessagesPage(await this.readAll(filePath, options.mediaAgentDir), options);
 	}
 
 	invalidate(filePath?: string): void {
+		this.generation += 1;
 		if (filePath === undefined) {
 			this.entries.clear();
 			this.totalBytes = 0;
@@ -266,10 +293,27 @@ export class PersistedSessionMessagesCache {
 		filePath: string,
 		stamp: FileStamp,
 		mediaAgentDir: string,
+		gen: number,
 	): Promise<SessionMessage[]> {
-		const content = await readFile(filePath, "utf8");
+		const fh = await open(filePath, "r");
+		let content: string;
+		let beforeStamp: FileStamp;
+		try {
+			beforeStamp = toFileStamp(await fh.stat({ bigint: true }));
+			content = await fh.readFile("utf8");
+		} finally {
+			await fh.close();
+		}
 		const messages = readSessionMessagesFromContent(content, undefined, { mediaAgentDir });
-		this.put(filePath, { ...stamp, mediaAgentDir, messages });
+		const afterStamp = await readFileStamp(filePath).catch(() => null);
+		if (
+			this.generation === gen &&
+			afterStamp &&
+			sameFileStamp(beforeStamp, stamp) &&
+			sameFileStamp(afterStamp, beforeStamp)
+		) {
+			this.put(filePath, { ...afterStamp, mediaAgentDir, messages });
+		}
 		return messages;
 	}
 
@@ -297,7 +341,7 @@ export async function readPersistedSessionMessagesTail(
 	const stamp = await readFileStamp(filePath);
 	const fastLimit = canUseFastTail(options, stamp.size, DEFAULT_FAST_TAIL_MIN_FILE_BYTES);
 	if (fastLimit !== null) {
-		const fastPage = await tryReadTailWindow(filePath, stamp.size, fastLimit, mediaAgentDir);
+		const fastPage = await tryReadTailWindow(filePath, stamp, fastLimit, mediaAgentDir);
 		if (fastPage) return fastPage;
 	}
 	const content = await readFile(filePath, "utf8");

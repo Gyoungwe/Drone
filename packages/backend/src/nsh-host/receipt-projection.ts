@@ -34,12 +34,19 @@ export function isReceiptMarker(message: SessionMessage): boolean {
 	return receiptEntries.has(message) || dispatchResultEntries.has(message);
 }
 
+const FORMAT_CHARS_RE = /\p{Cf}/gu;
+
 export function sanitizeReceiptText(value: unknown, max = 1200): string | undefined {
 	const text = asStr(value);
 	if (!text) return undefined;
-	const cleaned = stripBoardControlChars(text.slice(0, max)).trim();
+	const preBound = Math.max(max * 4, max + 4096);
+	const cleaned = stripBoardControlChars(text.slice(0, preBound)).replaceAll(FORMAT_CHARS_RE, "").trim();
 	if (!cleaned) return undefined;
-	return redactSecrets(cleaned, undefined, "[redacted]", { highEntropy: false });
+	const redacted = redactSecrets(cleaned, undefined, "[redacted]", { highEntropy: false });
+	if (redacted.length <= max) return redacted;
+	const end = redacted.charCodeAt(max - 1);
+	const cut = end >= 0xd800 && end <= 0xdbff ? max - 1 : max;
+	return redacted.slice(0, cut).trim();
 }
 
 export function validateReceiptArtifact(value: unknown, cwd: string): SubBotReceiptArtifact[] {
@@ -50,7 +57,7 @@ export function validateReceiptArtifact(value: unknown, cwd: string): SubBotRece
 		!isAbsolute(cwd) ||
 		rawPath.length > 500 ||
 		stripBoardControlChars(rawPath) !== rawPath ||
-		/[:\\%?#]/u.test(rawPath) ||
+		/[\r\n\t:\\%?#\p{Cf}]/u.test(rawPath) ||
 		rawPath.split("/").includes("..")
 	) {
 		return [];
@@ -161,6 +168,7 @@ export function projectReceiptRow(
 	const core = data ? parseReceiptCore(data, parentSessionId, cwd) : undefined;
 	if (!data || !core) return undefined;
 	const explicitDisplay = sanitizeReceiptText(data.botDisplayName, 200);
+	const fallbackDisplay = sanitizeReceiptText(resolveSubagentRoleName(core.botId), 200) ?? "子助手";
 	const verdict = sanitizeReceiptText(data.verdict, 64);
 	const subject = sanitizeReceiptText(data.subject, 240);
 	const body = sanitizeReceiptText(data.body, 16000);
@@ -173,7 +181,7 @@ export function projectReceiptRow(
 		...(asStr(data.parentMessageId) ? { parentMessageId: asStr(data.parentMessageId) } : {}),
 		childSessionId: core.childSessionId,
 		botId: core.botId,
-		botDisplayName: explicitDisplay ?? resolveSubagentRoleName(core.botId),
+		botDisplayName: explicitDisplay ?? fallbackDisplay,
 		revision: core.revision,
 		createdAt: core.createdAt,
 		outcome: core.outcome,

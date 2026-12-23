@@ -5,10 +5,12 @@ import { areSameProjectPathsSync } from "../project/project-path";
 import { RECEIPT_TYPE } from "../session/custom-entries";
 import type { RegisteredSession } from "../session/registry";
 import type { SubagentHandoffSnapshot } from "./client-types";
-import { loadAllPlansChecked } from "./handlers/research-plans";
 import { asRec, asStr, isMarkedIsolated } from "./handlers/research-plans-board-project";
 import { readJsonBounded } from "./handoff-reconcile";
+import { hasPlanStoreFiles, isRunIsolatedInPlan, loadPlanIsolationIndex } from "./receipt-isolation";
 import { projectReceiptRow } from "./receipt-projection";
+
+export { isRunIsolatedInPlan, loadPlanIsolationIndex } from "./receipt-isolation";
 
 const ANCHOR_TYPE = "drone:subbot-dispatch/v1";
 const MAX_MESSAGES_FILE_BYTES = 8 * 1024 * 1024;
@@ -17,7 +19,9 @@ export interface ReceiptScope {
 	readonly sessionId: string;
 	readonly cwd: string;
 	readonly plansLoaded?: boolean;
+	readonly plansFailed?: boolean;
 	readonly plans?: readonly ResearchPlanSnapshot[];
+	readonly isolatedSessionIds?: ReadonlySet<string>;
 }
 
 export function parseEpochMs(raw: unknown): number | undefined {
@@ -52,23 +56,6 @@ export function findMatchingEnvelope(
 				!isMarkedIsolated(m),
 		);
 	return matches.length === 1 ? matches[0] : undefined;
-}
-
-export function isRunIsolatedInPlan(
-	plan: ResearchPlanSnapshot,
-	run: { to: string; sessionId: string },
-): boolean {
-	const isolatedTickets = plan.tickets.filter((t) => t.blindVisibility === "isolated" && t.status !== "done");
-	if (isolatedTickets.length === 0) return false;
-	const member = plan.members?.find((m) => m.childSessionId === run.sessionId || m.memberId === run.to);
-	for (const ticket of isolatedTickets) {
-		if (ticket.assigneeBotId && ticket.assigneeBotId === run.to) return true;
-		if (ticket.childSessionId && ticket.childSessionId === run.sessionId) return true;
-		if (member?.currentTicketId && member.currentTicketId === ticket.id) return true;
-		if (member && !member.childSessionId && member.memberId === run.to) return true;
-		if (!ticket.assigneeBotId && !member?.childSessionId) return true;
-	}
-	return false;
 }
 
 export function resolveMemberDisplayName(
@@ -159,6 +146,36 @@ export function buildReceiptPayload(params: {
 	};
 }
 
+async function resolvePlanAccess(
+	run: PiBotsRunRecord,
+	planId: string | undefined,
+	agentDir: string,
+	initialDisplay?: string,
+): Promise<{ allowed: boolean; displayName?: string }> {
+	if (!planId && !hasPlanStoreFiles(agentDir)) return { allowed: true, displayName: initialDisplay };
+	const idx = await loadPlanIsolationIndex(agentDir, run.cwd);
+	if (!idx.ok) return { allowed: false };
+	if (planId) {
+		const plan = idx.plans.find((p) => p.planId === planId);
+		if (
+			!plan ||
+			isRunIsolatedInPlan(plan, run, { isolatedSessionIds: idx.isolatedSessionIds, strictUnassigned: true })
+		)
+			return { allowed: false };
+		return { allowed: true, displayName: resolveMemberDisplayName(plan, run) ?? initialDisplay };
+	}
+	if (idx.isolatedSessionIds.has(run.sessionId)) return { allowed: false };
+	let displayName = initialDisplay;
+	for (const plan of idx.plans) {
+		if (
+			isRunIsolatedInPlan(plan, run, { isolatedSessionIds: idx.isolatedSessionIds, strictUnassigned: false })
+		)
+			return { allowed: false };
+		displayName = displayName ?? resolveMemberDisplayName(plan, run);
+	}
+	return { allowed: true, displayName };
+}
+
 export async function resolveReceiptContext(
 	parent: RegisteredSession | undefined,
 	run: PiBotsRunRecord,
@@ -167,14 +184,22 @@ export async function resolveReceiptContext(
 ) {
 	const raw = asRec(run);
 	if (isMarkedIsolated(raw)) return null;
-	if (!parent) return {};
 	if (
-		parent.readOnly ||
-		!areSameProjectPathsSync(parent.cwd, run.cwd) ||
-		parent.session.sessionId !== run.parentSessionId
+		parent &&
+		(parent.readOnly ||
+			!areSameProjectPathsSync(parent.cwd, run.cwd) ||
+			parent.session.sessionId !== run.parentSessionId)
 	) {
 		return null;
 	}
+	const access = await resolvePlanAccess(
+		run,
+		asStr(raw?.planId),
+		agentDir,
+		asStr(raw?.roleName) ?? asStr(raw?.displayName),
+	);
+	if (!access.allowed) return null;
+	if (!parent) return {};
 	const manager = parent.session.sessionManager;
 	const matches = (entry: ReturnType<typeof manager.getBranch>[number]) =>
 		entry.type === "custom" &&
@@ -196,20 +221,7 @@ export async function resolveReceiptContext(
 		anchor = manager.getBranch().find((e) => e.id === id && matches(e));
 	}
 	if (anchor?.type !== "custom") return null;
-	const planId = asStr(raw?.planId);
-	let displayName = asStr(raw?.roleName) ?? asStr(raw?.displayName);
-	if (planId) {
-		const result = await loadAllPlansChecked(agentDir);
-		const plan = result.ok
-			? result.plans.find(
-					(p) =>
-						p.planId === planId && Boolean(p.projectDir && areSameProjectPathsSync(p.projectDir, run.cwd)),
-				)
-			: undefined;
-		if (!plan || isRunIsolatedInPlan(plan, run)) return null;
-		displayName = resolveMemberDisplayName(plan, run) ?? displayName;
-	}
-	displayName = displayName ?? resolveRosterDisplayName(store, run, agentDir);
+	const displayName = access.displayName ?? resolveRosterDisplayName(store, run, agentDir);
 	return {
 		manager,
 		anchorId: anchor.id,
@@ -227,6 +239,7 @@ export function persistReceipt(
 ): SubagentHandoffSnapshot | undefined {
 	const { manager, anchorId, parentMessageId, displayName } = context;
 	if (!manager || !run.parentSessionId) return undefined;
+	if (isMarkedIsolated(asRec(handoff))) return undefined;
 	const branch = manager.getBranch();
 	if (!branch.some((e) => e.id === anchorId)) return undefined;
 	if (run.state !== "finished" && run.state !== "cancelled" && run.outcome !== "blocked") return undefined;

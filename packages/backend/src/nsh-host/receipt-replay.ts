@@ -1,22 +1,19 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionMessage } from "@drone/shared";
 import type { PiBotsHandoffRecord, PiBotsRunRecord } from "../extensions/pi-bots-store";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { dispatchResultEntries, receiptEntries } from "../session/custom-entries";
 import type { ChatMessage } from "./client-types";
-import { loadAllPlansChecked } from "./handlers/research-plans";
 import { asRec, asStr, isMarkedIsolated } from "./handlers/research-plans-board-project";
 import { MAX_HANDOFF_FILE_BYTES, MAX_RUNS_FILE_BYTES, readJsonBounded } from "./handoff-reconcile";
-import { mergeReplayedReceipts, projectReceiptRow } from "./receipt-projection";
 import {
-	buildReceiptPayload,
+	checkLedgerIsolationSync,
+	hasPlanStoreFiles,
 	isRunIsolatedInPlan,
-	type ReceiptScope,
-	resolveMemberDisplayName,
-} from "./receipt-store";
-
-const MAX_LEDGER_FILE_BYTES = 16 * 1024 * 1024;
+	loadPlanIsolationIndex,
+} from "./receipt-isolation";
+import { mergeReplayedReceipts, projectReceiptRow } from "./receipt-projection";
+import { buildReceiptPayload, type ReceiptScope, resolveMemberDisplayName } from "./receipt-store";
 
 function collectReferencedRunKeys(rows: readonly ChatMessage[], raw: readonly SessionMessage[]) {
 	const runIds = new Set<string>();
@@ -51,45 +48,34 @@ function collectReferencedRunKeys(rows: readonly ChatMessage[], raw: readonly Se
 	return { runIds, uniqueLegacyChildren };
 }
 
-function checkLegacyPlanSync(
-	agentDir: string,
-	planId: string,
+function checkRunPlanIsolationSync(
+	agentDir: string | undefined,
+	planId: string | undefined,
 	run: { cwd: string; to: string; sessionId: string },
 	scope: ReceiptScope,
 ): { allowed: boolean; displayName?: string } {
+	if (scope.plansFailed) return { allowed: false };
 	if (scope.plansLoaded) {
-		const plan = scope.plans?.find(
-			(p) => p.planId === planId && Boolean(p.projectDir && areSameProjectPathsSync(p.projectDir, run.cwd)),
-		);
-		if (!plan || isRunIsolatedInPlan(plan, run)) return { allowed: false };
-		return { allowed: true, displayName: resolveMemberDisplayName(plan, run) };
+		const opts = { isolatedSessionIds: scope.isolatedSessionIds, strictUnassigned: Boolean(planId) };
+		if (planId) {
+			const plan = scope.plans?.find(
+				(p) => p.planId === planId && Boolean(p.projectDir && areSameProjectPathsSync(p.projectDir, run.cwd)),
+			);
+			if (!plan || isRunIsolatedInPlan(plan, run, opts)) return { allowed: false };
+			return { allowed: true, displayName: resolveMemberDisplayName(plan, run) };
+		}
+		if (scope.isolatedSessionIds?.has(run.sessionId)) return { allowed: false };
+		let displayName: string | undefined;
+		for (const plan of scope.plans ?? []) {
+			if (!plan.projectDir || !areSameProjectPathsSync(plan.projectDir, run.cwd)) continue;
+			if (isRunIsolatedInPlan(plan, run, opts)) return { allowed: false };
+			displayName = displayName ?? resolveMemberDisplayName(plan, run);
+		}
+		return { allowed: true, displayName };
 	}
-	if (existsSync(join(agentDir, "pi-bots", "plans.sqlite"))) return { allowed: false };
-	const ledger = asRec(
-		readJsonBounded(join(agentDir, "pi-bots", "plans-ledger.json"), MAX_LEDGER_FILE_BYTES, []),
-	);
-	const rawPlans = asRec(ledger?.plans);
-	const rawPlan = rawPlans ? asRec(rawPlans[planId]) : null;
-	if (!rawPlan || !areSameProjectPathsSync(asStr(rawPlan.projectDir ?? rawPlan.project_dir) ?? "", run.cwd)) {
-		return { allowed: false };
-	}
-	const tickets = (Array.isArray(ledger?.tickets) ? ledger.tickets : [])
-		.map(asRec)
-		.filter((t) => asStr(t?.planId ?? t?.plan_id) === planId);
-	if (
-		tickets.some(
-			(t) =>
-				t &&
-				asStr(t.status) !== "done" &&
-				isMarkedIsolated(t) &&
-				(!asStr(t.assigneeBotId) ||
-					asStr(t.assigneeBotId) === run.to ||
-					asStr(t.childSessionId) === run.sessionId),
-		)
-	) {
-		return { allowed: false };
-	}
-	return { allowed: true };
+	if (!agentDir) return { allowed: !planId };
+	if (!planId && !hasPlanStoreFiles(agentDir)) return { allowed: true };
+	return { allowed: checkLedgerIsolationSync(agentDir, planId, run) };
 }
 
 function readLegacyHandoff(
@@ -157,11 +143,9 @@ function collectLegacyStoreReceipts(
 		if (run.state !== "finished" && run.state !== "cancelled" && run.outcome !== "blocked") continue;
 		let displayName = asStr(rawRun.roleName) ?? asStr(rawRun.displayName);
 		const planId = asStr(rawRun.planId);
-		if (planId) {
-			const planCheck = checkLegacyPlanSync(agentDir, planId, run, scope);
-			if (!planCheck.allowed) continue;
-			displayName = planCheck.displayName ?? displayName;
-		}
+		const planCheck = checkRunPlanIsolationSync(agentDir, planId, run, scope);
+		if (!planCheck.allowed) continue;
+		displayName = planCheck.displayName ?? displayName;
 		const handoff = run.handoffId ? readLegacyHandoff(agentDir, run.handoffId, run) : undefined;
 		if (run.handoffId && !handoff) continue;
 		const row = projectReceiptRow(
@@ -174,22 +158,25 @@ function collectLegacyStoreReceipts(
 	return projected;
 }
 
-/** Preloads plan isolation/member metadata when SQLite plans exist and legacy receipts need replay. */
+/** Preloads plan isolation/member metadata when plan stores exist and receipts need replay. */
 export async function preloadReceiptScope(
 	agentDir: string | undefined,
 	raw: readonly SessionMessage[],
 	scope: ReceiptScope,
 ): Promise<ReceiptScope> {
-	if (!agentDir || !existsSync(join(agentDir, "pi-bots", "plans.sqlite"))) return scope;
+	if (!agentDir || !hasPlanStoreFiles(agentDir)) return scope;
 	const needsPlanCheck = raw.some(
 		(m) =>
+			receiptEntries.has(m) ||
 			m.role === "subagent" ||
 			dispatchResultEntries.has(m) ||
 			(m.role === "assistant" && m.tools?.some((t) => t.name === "subagent")),
 	);
 	if (!needsPlanCheck) return scope;
-	const res = await loadAllPlansChecked(agentDir);
-	return res.ok ? { ...scope, plansLoaded: true, plans: res.plans } : scope;
+	const idx = await loadPlanIsolationIndex(agentDir, scope.cwd);
+	return idx.ok
+		? { ...scope, plansLoaded: true, plans: idx.plans, isolatedSessionIds: idx.isolatedSessionIds }
+		: { ...scope, plansFailed: true };
 }
 
 export function replayReceiptsWithStore(
@@ -203,10 +190,19 @@ export function replayReceiptsWithStore(
 	const coveredRunIds = new Set<string>();
 	for (const m of raw) {
 		const row = projectReceiptRow(receiptEntries.get(m), scope.sessionId, scope.cwd);
-		if (row) {
+		const receipt = row?.subagentHandoff?.receipt;
+		if (
+			row &&
+			receipt &&
+			checkRunPlanIsolationSync(
+				agentDir,
+				undefined,
+				{ cwd: scope.cwd, to: receipt.botId, sessionId: receipt.childSessionId },
+				scope,
+			).allowed
+		) {
 			candidates.push(row);
-			const runId = row.subagentHandoff?.receipt?.runId;
-			if (runId) coveredRunIds.add(runId);
+			if (receipt.runId) coveredRunIds.add(receipt.runId);
 		}
 	}
 	if (agentDir) {

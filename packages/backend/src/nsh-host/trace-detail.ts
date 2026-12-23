@@ -301,7 +301,7 @@ function resolveThinkingKey(
 		return `${sessionId}:${delta.contentIndex}`;
 	}
 	const fallbackKey = `${sessionId}:0`;
-	if (delta.type !== "thinking_end" || state.active.has(fallbackKey)) return fallbackKey;
+	if (delta.type === "thinking_start" || state.active.has(fallbackKey)) return fallbackKey;
 	let latestKey: string | undefined;
 	for (const [key, entry] of state.active) {
 		if (entry.sessionId === sessionId) latestKey = key;

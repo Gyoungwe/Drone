@@ -123,7 +123,7 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 				addSafeDirectoryRoot(roots, (row as Record<string, unknown>)[field]);
 	};
 	addField(readJsonFileBounded(join(nshDir, "projects.json")), "cwd");
-	let entries: string[];
+	let entries: string[] = [];
 	try {
 		entries = readdirSync(nshDir);
 	} catch {
@@ -156,6 +156,7 @@ function dedupInvokeKey(method: string, args: unknown[]): string | null {
 
 class StartupCoordinator {
 	private activeInvokes = 0;
+	private readGen = 0;
 	private readonly inFlightReads = new Map<string, Promise<unknown>>();
 	private readonly inFlightPrewarm = new Map<string, Promise<void>>();
 	private readonly warmedKeys = new Set<string>();
@@ -164,28 +165,27 @@ class StartupCoordinator {
 		const warmKey = READ_DEDUP_WARM_KEY[method] ?? (method === "sessions.get" ? "sessions" : null);
 		if (warmKey) this.warmedKeys.add(warmKey);
 		const key = dedupInvokeKey(method, args);
+		if (!key && !Object.hasOwn(READ_DEDUP_WARM_KEY, method)) {
+			this.readGen += 1;
+			this.inFlightReads.clear();
+		}
 		const existing = key ? this.inFlightReads.get(key) : undefined;
 		if (existing) return existing;
 		this.activeInvokes += 1;
-		const promise = this.execTracked(key, exec);
+		const promise = this.execTracked(key, this.readGen, exec);
 		if (key) this.inFlightReads.set(key, promise);
 		return promise;
 	}
 	async runPrewarmStep(key: string, fn: () => unknown, isClosed: () => boolean, quietMs = 0): Promise<void> {
-		const ready = async () =>
-			!isClosed() &&
-			!this.warmedKeys.has(key) &&
-			(await this.waitIdle(isClosed)) &&
-			!this.warmedKeys.has(key);
+		const ok = () => !isClosed() && !this.warmedKeys.has(key);
+		const ready = async () => ok() && (await this.waitIdle(isClosed)) && ok();
 		const wasBusy = this.activeInvokes > 0;
 		if (!(await ready())) return;
 		if (wasBusy && quietMs > 0) {
 			await new Promise<void>((r) => setTimeout(r, quietMs).unref?.());
 			if (!(await ready())) return;
 		}
-		const existing = this.inFlightPrewarm.get(key);
-		if (existing) return existing;
-		const task = this.execPrewarm(key, fn);
+		const task = this.inFlightPrewarm.get(key) ?? this.execPrewarm(key, fn);
 		this.inFlightPrewarm.set(key, task);
 		await task;
 	}
@@ -200,11 +200,11 @@ class StartupCoordinator {
 			? Promise.resolve(true)
 			: new Promise<boolean>((r) => this.idleWaiters.add(() => r(!isClosed())));
 	}
-	private async execTracked(key: string | null, exec: () => Promise<unknown>): Promise<unknown> {
+	private async execTracked(key: string | null, gen: number, exec: () => Promise<unknown>) {
 		try {
 			return await exec();
 		} finally {
-			if (key) this.inFlightReads.delete(key);
+			if (key && this.readGen === gen) this.inFlightReads.delete(key);
 			if (--this.activeInvokes === 0) this.dispose();
 		}
 	}
@@ -212,7 +212,7 @@ class StartupCoordinator {
 		try {
 			await fn();
 		} catch {
-			// Background prewarm failures are non-fatal.
+			// non-fatal
 		} finally {
 			this.inFlightPrewarm.delete(key);
 			this.warmedKeys.add(key);

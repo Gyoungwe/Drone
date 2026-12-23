@@ -12,6 +12,8 @@ interface PendingDeltaBatch {
 	readonly key: string;
 	readonly sessionId: string;
 	readonly messageId: string;
+	readonly activeRunId?: string;
+	readonly runStartedAt?: number;
 	readonly parts: string[];
 	bytes: number;
 }
@@ -37,15 +39,23 @@ function utf8ByteLength(text: string): number {
 		if (code < 0x80) bytes += 1;
 		else if (code < 0x800) bytes += 2;
 		else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
-			bytes += 4;
-			i += 1;
+			const next = text.charCodeAt(i + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				bytes += 4;
+				i += 1;
+			} else bytes += 3;
 		} else bytes += 3;
 	}
 	return bytes;
 }
 
-function streamKey(sessionId: string, messageId: string): string {
-	return `${sessionId}\0${messageId}`;
+function streamKey(
+	sessionId: string,
+	messageId: string,
+	activeRunId?: string,
+	runStartedAt?: number,
+): string {
+	return `${sessionId}\0${messageId}\0${activeRunId ?? ""}\0${runStartedAt ?? ""}`;
 }
 
 /**
@@ -68,7 +78,7 @@ export class StreamDeltaCoalescer {
 		this.windowMs = Math.max(0, options.windowMs ?? DEFAULT_STREAM_COALESCE_WINDOW_MS);
 		const maxFrameBytes = Math.min(MAX_FRAME_BYTES, options.maxFrameBytes ?? MAX_FRAME_BYTES);
 		const configuredBatch = Math.max(1, options.maxBatchBytes ?? DEFAULT_STREAM_COALESCE_MAX_BYTES);
-		this.effectiveMaxBatchBytes = Math.min(configuredBatch, Math.max(1, Math.floor(maxFrameBytes / 4)));
+		this.effectiveMaxBatchBytes = Math.min(configuredBatch, Math.max(1, Math.floor(maxFrameBytes / 8)));
 		this.now = options.now ?? (() => Date.now());
 		this.onEmit = options.onEmit;
 	}
@@ -77,7 +87,10 @@ export class StreamDeltaCoalescer {
 		if (this.windowMs === 0 || !isPlainTextDelta(event)) {
 			this.flush();
 			if (event.type === "stream_delta" && event.done === true) {
-				this.lastEmitAt.delete(streamKey(event.sessionId, event.messageId));
+				const prefix = `${event.sessionId}\0${event.messageId}\0`;
+				for (const key of this.lastEmitAt.keys()) {
+					if (key.startsWith(prefix)) this.lastEmitAt.delete(key);
+				}
 			}
 			this.onEmit(event);
 			return;
@@ -95,6 +108,8 @@ export class StreamDeltaCoalescer {
 			sessionId: batch.sessionId,
 			messageId: batch.messageId,
 			delta,
+			...(batch.activeRunId !== undefined ? { activeRunId: batch.activeRunId } : {}),
+			...(batch.runStartedAt !== undefined ? { runStartedAt: batch.runStartedAt } : {}),
 		});
 		this.recordEmit(batch.key, this.now());
 	}
@@ -114,7 +129,7 @@ export class StreamDeltaCoalescer {
 	}
 
 	private pushPlainDelta(event: PlainStreamDeltaEvent): void {
-		const key = streamKey(event.sessionId, event.messageId);
+		const key = streamKey(event.sessionId, event.messageId, event.activeRunId, event.runStartedAt);
 		const deltaBytes = utf8ByteLength(event.delta);
 		if (this.pending && this.pending.key !== key) {
 			this.flush();
@@ -152,6 +167,8 @@ export class StreamDeltaCoalescer {
 			key,
 			sessionId: event.sessionId,
 			messageId: event.messageId,
+			...(event.activeRunId !== undefined ? { activeRunId: event.activeRunId } : {}),
+			...(event.runStartedAt !== undefined ? { runStartedAt: event.runStartedAt } : {}),
 			parts: [event.delta],
 			bytes: deltaBytes,
 		};
