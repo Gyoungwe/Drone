@@ -37,7 +37,18 @@ describe("deliver_files (plain Pi vs host DeliveryGate contract)", () => {
 			{ cwd } as never,
 		);
 		expect(result.details).toEqual({
-			files: [{ path: filePath, title: "report.pdf", description: "Summary", bytes: 9 }],
+			files: [
+				{
+					path: filePath,
+					relativePath: "report.pdf",
+					title: "report.pdf",
+					description: "Summary",
+					bytes: 9,
+					ext: "PDF",
+					kind: "document",
+					exists: true,
+				},
+			],
 		});
 	});
 

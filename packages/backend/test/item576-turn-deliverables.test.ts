@@ -124,7 +124,7 @@ async function createReplayFixture() {
 	const aliasCwd = join(root, "workspace-link");
 	await mkdir(join(cwd, "reports"), { recursive: true });
 	await mkdir(join(cwd, "tmp"), { recursive: true });
-	await symlink(cwd, aliasCwd, "dir");
+	await symlink(cwd, aliasCwd, process.platform === "win32" ? "junction" : "dir");
 
 	const reportPath = join(cwd, "reports", "final-report.md");
 	const figPath = join(cwd, "reports", "fig1.png");

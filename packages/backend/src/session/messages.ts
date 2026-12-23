@@ -303,12 +303,14 @@ export function toSessionMessages(
 	return out;
 }
 
+export type EntryIdSource = { type: string; id?: string; message?: unknown };
+
 /** 配对消息与会话树 entry id（assistant 供 fork 定位、user 供撤回定位）。 */
-export function assignEntryIds(messages: SessionMessage[], branch: readonly SessionEntry[]): void {
+export function assignEntryIds(messages: SessionMessage[], branch: readonly EntryIdSource[]): void {
 	const assistantByTimestamp = new Map<number, string[]>();
 	const userByTimestamp = new Map<number, string[]>();
 	for (const e of branch) {
-		if (e.type !== "message") continue;
+		if (e.type !== "message" || typeof e.id !== "string" || !e.message) continue;
 		const m = e.message as RawMessage;
 		if (typeof m.timestamp !== "number") continue;
 		const table = m.role === "assistant" ? assistantByTimestamp : m.role === "user" ? userByTimestamp : null;

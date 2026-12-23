@@ -31,7 +31,7 @@ async function makeFixture() {
 		(n) => join(root, n),
 	) as [string, string, string, string];
 	await Promise.all([agentDir, projectA, projectB].map((d) => mkdir(d, { recursive: true })));
-	await symlink(projectA, projectALink);
+	await symlink(projectA, projectALink, process.platform === "win32" ? "junction" : "dir");
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	await createProjectRoster({ agentDir, listSessionCwds: async () => [] }).add(projectB);
 

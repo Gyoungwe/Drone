@@ -239,7 +239,7 @@ it("security: blocks path traversal, escaping symlinks, storage symlinks, and bo
 	await expect(save("ok.md", "x".repeat(2001))).rejects.toMatchObject({ code: "INVALID_ARGS" });
 
 	await mkdir(join(artifactCommentsDir(ctx), ".."), { recursive: true });
-	await symlink(outside, artifactCommentsDir(ctx));
+	await symlink(outside, artifactCommentsDir(ctx), process.platform === "win32" ? "junction" : "dir");
 	await expect(
 		router.invoke("comments.list", [{ projectCwd: workspace, relativePath: "ok.md" }]),
 	).rejects.toMatchObject({ code: "INVALID_PATH" });

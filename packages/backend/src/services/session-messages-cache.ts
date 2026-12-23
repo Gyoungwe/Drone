@@ -1,7 +1,7 @@
 import type { BigIntStats } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import type { SessionMessage } from "@drone/shared";
-import { readSessionMessagesFromContent, toSessionMessages } from "../session/messages";
+import { assignEntryIds, readSessionMessagesFromContent, toSessionMessages } from "../session/messages";
 
 export const DEFAULT_MESSAGES_CACHE_MAX_ENTRIES = 64;
 export const DEFAULT_MESSAGES_CACHE_MAX_BYTES = 32 * 1024 * 1024;
@@ -101,7 +101,11 @@ function collectToolCallIds(content: unknown, target: Set<string>): void {
 	}
 }
 
-function parseSafeTailRawMessages(tailText: string): { raws: unknown[]; reachedRoot: boolean } | null {
+function parseSafeTailRawMessages(tailText: string): {
+	raws: unknown[];
+	branch: Array<{ type: "message"; id: string; message: unknown }>;
+	reachedRoot: boolean;
+} | null {
 	const entries: ParsedWindowLine[] = [];
 	for (const rawLine of tailText.split("\n")) {
 		const trimmed = rawLine.trim();
@@ -117,21 +121,22 @@ function parseSafeTailRawMessages(tailText: string): { raws: unknown[]; reachedR
 	for (const entry of entries) {
 		if (entry.type !== "session" && typeof entry.id === "string") byId.set(entry.id, entry);
 	}
-	const branch: ParsedWindowLine[] = [];
+	const rawBranch: ParsedWindowLine[] = [];
 	let cursor: ParsedWindowLine | null = entries.at(-1) ?? null;
 	let reachedRoot = false;
 	while (cursor && cursor.type !== "session") {
-		branch.push(cursor);
+		rawBranch.push(cursor);
 		if (cursor.parentId === null || cursor.parentId === undefined) {
 			reachedRoot = true;
 			break;
 		}
 		cursor = typeof cursor.parentId === "string" ? (byId.get(cursor.parentId) ?? null) : null;
 	}
-	branch.reverse();
+	rawBranch.reverse();
 	const knownToolCalls = new Set<string>();
 	const raws: unknown[] = [];
-	for (const entry of branch) {
+	const branch: Array<{ type: "message"; id: string; message: unknown }> = [];
+	for (const entry of rawBranch) {
 		if (entry.type !== "message" || !entry.message) return null;
 		if (entry.message.role === "assistant") collectToolCallIds(entry.message.content, knownToolCalls);
 		else if (
@@ -142,8 +147,9 @@ function parseSafeTailRawMessages(tailText: string): { raws: unknown[]; reachedR
 			return null;
 		}
 		raws.push(entry.message);
+		if (typeof entry.id === "string") branch.push({ type: "message", id: entry.id, message: entry.message });
 	}
-	return { raws, reachedRoot };
+	return { raws, branch, reachedRoot };
 }
 
 async function tryReadTailWindow(
@@ -166,6 +172,7 @@ async function tryReadTailWindow(
 		const parsed = parseSafeTailRawMessages(actualTail.subarray(firstNl + 1).toString("utf8"));
 		if (!parsed) return null;
 		const projected = toSessionMessages(parsed.raws, { mediaAgentDir });
+		assignEntryIds(projected, parsed.branch);
 		if (projected.length < limit) return null;
 		const hasMore = !parsed.reachedRoot || projected.length > limit;
 		return {
