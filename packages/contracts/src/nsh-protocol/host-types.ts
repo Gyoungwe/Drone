@@ -1,6 +1,7 @@
 import type {
 	AskRequest,
 	ConnectionState,
+	DeliveredArtifact,
 	InsectId,
 	MobileAccessMode,
 	PermissionDecision,
@@ -347,6 +348,7 @@ export type DroneEvent =
 			delta: string;
 			done?: boolean;
 			todos?: TodoItem[];
+			readonly deliverables?: readonly DeliveredArtifact[];
 	  }
 	| {
 			type: "tool_stage";

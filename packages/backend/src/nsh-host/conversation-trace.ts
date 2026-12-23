@@ -11,6 +11,7 @@ import {
 	resolveSubagentRoleName,
 } from "./subagent-snapshot";
 import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
+import { attachTurnDeliverables } from "./turn-deliverables";
 
 const clean = (text: string) =>
 	sanitizeErrorMessage(text)
@@ -394,5 +395,5 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 			processSteps: orderProcessSteps(pending),
 		});
 	reconcilePersistedHandoffs(rows, agentDir, scope);
-	return replayReceiptsWithStore(rows, raw, scope, agentDir);
+	return attachTurnDeliverables(replayReceiptsWithStore(rows, raw, scope, agentDir), raw, scope?.cwd);
 }
