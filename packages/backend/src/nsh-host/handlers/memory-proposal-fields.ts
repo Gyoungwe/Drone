@@ -38,6 +38,12 @@ export function normalizeUserQuote(value: unknown): string | undefined {
 	return trimmed ? trimmed.slice(0, 500) : undefined;
 }
 
+export function normalizeSessionId(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed || undefined;
+}
+
 export function inferProposalScope(proposal: {
 	readonly cwd?: string;
 	readonly suggestedTitle?: string;

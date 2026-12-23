@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } 
 import {
 	ASK_USER_ANSWERED_TOPIC,
 	buildAskUserMemoryProposal,
+	buildProposalResolutionKey,
 	consumeTrustedAskUserAnsweredEvent,
 	normalizeHostAlias,
 } from "./ask-user-memory-proposal";
@@ -35,6 +36,8 @@ export type PendingMemoryProposal = import("@drone/shared").PendingMemoryProposa
 	userQuote?: string;
 	sourceSessionId?: string;
 	sourceProjectCwd?: string;
+	legacyUnscoped?: boolean;
+	resolutionKey?: string;
 	host?: string;
 	resolve?: (choice?: "project" | "global" | "discard") => void;
 };
@@ -130,27 +133,50 @@ function normalizeProposalContent(value: string): string {
 	return value.replaceAll(/\s+/g, " ").trim();
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function makeProposalResolver(
+	pi: ExtensionAPI,
+	meta: {
+		readonly traceId: string;
+		readonly suggestedTitle: string;
+		readonly suggestedContent: string;
+		readonly cleanGateTraceId?: string;
+		readonly cleanResolutionKey?: string;
+		readonly parsedType?: "user" | "feedback" | "project" | "reference";
+		readonly parsedLayer?: "project" | "global";
+	},
+) {
+	return (choice?: "project" | "global" | "discard") => {
+		const resolutionKey =
+			meta.cleanResolutionKey ??
+			buildProposalResolutionKey({
+				traceId: meta.traceId,
+				name: meta.suggestedTitle,
+				body: meta.suggestedContent,
+				type: meta.parsedType,
+				layer: choice === "project" || choice === "global" ? choice : meta.parsedLayer,
+			});
+		pi.appendEntry("pi-core.memory-resolution.v1", {
+			v: 1,
+			traceId: meta.traceId,
+			resolutionKey,
+			resolvedAt: new Date().toISOString(),
+			...(choice ? { choice } : {}),
+			...(meta.cleanGateTraceId ? { gateTraceId: meta.cleanGateTraceId } : {}),
+		});
+	};
+}
+
 function parseProposalEntry(
 	data: Payload,
 	timestamp: string,
 	ctx: ExtensionContext,
 	pi: ExtensionAPI,
-	currentSessionId: string,
-	currentCwd: string | undefined,
 ): PendingMemoryProposal | null {
-	const {
-		traceId,
-		gateTraceId,
-		suggestedTitle,
-		suggestedContent,
-		suggestedType,
-		suggestedLayer,
-		basis,
-		userQuote,
-		sourceSessionId,
-		sourceProjectCwd,
-		host,
-	} = data;
+	const { traceId, suggestedTitle, suggestedContent } = data;
 	if (
 		typeof traceId !== "string" ||
 		!traceId.trim() ||
@@ -160,21 +186,17 @@ function parseProposalEntry(
 		!suggestedContent.trim()
 	)
 		return null;
-	const cleanGateTraceId =
-		typeof gateTraceId === "string" && gateTraceId.trim() ? gateTraceId.trim() : undefined;
-	const parsedType = parseSuggestedType(suggestedType);
-	const parsedLayer = parseSuggestedLayer(suggestedLayer);
-	const parsedBasis = parseBasis(basis);
-	const cleanQuote =
-		typeof userQuote === "string" && userQuote.trim()
-			? userQuote.trim().slice(0, MAX_USER_QUOTE_LEN)
-			: undefined;
-	const cleanSourceSessionId =
-		typeof sourceSessionId === "string" && sourceSessionId.trim() ? sourceSessionId.trim() : currentSessionId;
-	const cleanSourceProjectCwd = parseAbsolutePath(sourceProjectCwd) ?? currentCwd;
-	const cleanHost = parsedType === "reference" ? normalizeHostAlias(host) : undefined;
+	const cleanGateTraceId = nonEmptyString(data.gateTraceId);
+	const parsedType = parseSuggestedType(data.suggestedType);
+	const parsedLayer = parseSuggestedLayer(data.suggestedLayer);
+	const parsedBasis = parseBasis(data.basis);
+	const cleanQuote = nonEmptyString(data.userQuote)?.slice(0, MAX_USER_QUOTE_LEN);
+	const cleanSourceSessionId = nonEmptyString(data.sourceSessionId);
+	const cleanSourceProjectCwd = parseAbsolutePath(data.sourceProjectCwd);
+	const cleanResolutionKey = nonEmptyString(data.resolutionKey);
+	const cleanHost = parsedType === "reference" ? normalizeHostAlias(data.host) : undefined;
 	return {
-		sessionId: cleanSourceSessionId,
+		sessionId: cleanSourceSessionId ?? "",
 		cwd: cleanSourceProjectCwd ?? ctx.cwd,
 		traceId,
 		...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
@@ -185,33 +207,35 @@ function parseProposalEntry(
 		suggestedContent,
 		...(parsedBasis ? { basis: parsedBasis } : {}),
 		...(cleanQuote ? { userQuote: cleanQuote } : {}),
-		sourceSessionId: cleanSourceSessionId,
+		...(cleanSourceSessionId ? { sourceSessionId: cleanSourceSessionId } : {}),
 		...(cleanSourceProjectCwd ? { sourceProjectCwd: cleanSourceProjectCwd } : {}),
+		...(cleanSourceSessionId === undefined ? { legacyUnscoped: true } : {}),
+		...(cleanResolutionKey ? { resolutionKey: cleanResolutionKey } : {}),
 		...(parsedType ? { suggestedType: parsedType } : {}),
 		...(parsedLayer ? { suggestedLayer: parsedLayer } : {}),
 		...(cleanHost ? { host: cleanHost } : {}),
-		resolve: (choice?: "project" | "global" | "discard") =>
-			pi.appendEntry("pi-core.memory-resolution.v1", {
-				v: 1,
-				traceId,
-				...(choice ? { choice } : {}),
-				...(cleanGateTraceId ? { gateTraceId: cleanGateTraceId } : {}),
-			}),
+		resolve: makeProposalResolver(pi, {
+			traceId,
+			suggestedTitle,
+			suggestedContent,
+			cleanGateTraceId,
+			cleanResolutionKey,
+			parsedType,
+			parsedLayer,
+		}),
 	};
 }
 
 function proposals(ctx: ExtensionContext, pi: ExtensionAPI): PendingMemoryProposal[] {
 	if (!ctx.isProjectTrusted()) return [];
 	const items = new Map<string, PendingMemoryProposal>();
-	const currentSessionId = ctx.sessionManager.getSessionId();
-	const currentCwd = parseAbsolutePath(ctx.cwd);
 	for (const entry of ctx.sessionManager.getBranch()) {
 		if (entry.type !== "custom" || !isPayload(entry.data)) continue;
 		const traceId = entry.data.traceId;
 		if (typeof traceId !== "string" || !traceId.trim()) continue;
 		if (entry.customType === "pi-core.memory-resolution.v1") items.delete(traceId);
 		if (entry.customType !== "pi-core.memory-proposal.v1") continue;
-		const parsed = parseProposalEntry(entry.data, entry.timestamp, ctx, pi, currentSessionId, currentCwd);
+		const parsed = parseProposalEntry(entry.data, entry.timestamp, ctx, pi);
 		if (parsed) items.set(parsed.traceId, parsed);
 	}
 	return [...items.values()];
@@ -244,6 +268,7 @@ function askUserProposalListeners(
 				existing.some(
 					(item) =>
 						item.traceId === entry.traceId ||
+						(item.resolutionKey && item.resolutionKey === entry.resolutionKey) ||
 						normalizeProposalContent(item.suggestedContent ?? "") === normalized,
 				)
 			) {
