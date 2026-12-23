@@ -78,14 +78,26 @@ function readSessionContext(ctx: unknown): { sessionId?: string; cwd?: string } 
 	};
 }
 
-function assertWritableSession(opts: CalendarToolOptions, sessionId?: string): void {
+function isCtxTainted(ctx: unknown): boolean {
+	if (!ctx || typeof ctx !== "object") return false;
+	const raw = (ctx as Record<string, unknown>).__droneTaintContext;
+	if (!raw || typeof raw !== "object") return false;
+	const taint = raw as { tainted?: unknown; taintSources?: unknown };
+	if (taint.tainted === true) return true;
+	return (
+		Array.isArray(taint.taintSources) &&
+		taint.taintSources.some((src) => typeof src === "string" && src.trim().length > 0)
+	);
+}
+
+function assertWritableSession(opts: CalendarToolOptions, sessionId?: string, ctx?: unknown): void {
 	if (opts.allowWrites === false) {
 		throw new CalendarStoreError("FORBIDDEN", "This bot does not have permission to modify calendar items");
 	}
 	if (opts.isReadOnly?.(sessionId)) {
 		throw new CalendarStoreError("FORBIDDEN", "Read-only session cannot modify calendar or reminders");
 	}
-	if (opts.isTainted?.(sessionId)) {
+	if (opts.isTainted?.(sessionId) || isCtxTainted(ctx)) {
 		throw new CalendarStoreError(
 			"FORBIDDEN",
 			"Tainted session cannot silently modify or delete calendar items",
@@ -179,7 +191,7 @@ export function createCalendarTool(opts: CalendarToolOptions): ToolDefinition {
 						: items.map((it) => `- ${it.id}: ${summarizeItem(it)}`).join("\n");
 				return formatResult(summary, { action: "list", count: items.length, items });
 			}
-			assertWritableSession(opts, sessionId);
+			assertWritableSession(opts, sessionId, ctx);
 			if (params.action === "create") {
 				const item = await store.create(buildCreateInput(params, defaultProjectDir), "bot");
 				emitCalendarUpdate(opts, item.id);

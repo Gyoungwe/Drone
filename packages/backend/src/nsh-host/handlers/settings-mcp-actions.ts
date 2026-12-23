@@ -15,6 +15,7 @@ const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 export interface McpActionsDeps {
 	readonly list: (rawCwd?: unknown) => ReturnType<ReturnType<typeof mcpSettings>["list"]>;
 	readonly tools: (name: string, rawCwd?: unknown) => Promise<McpToolInfo[]>;
+	readonly resolveCwd?: (rawCwd?: unknown) => string | undefined;
 	readonly reload: (
 		targetCwd?: string,
 	) => Promise<McpReloadReceipt | undefined> | McpReloadReceipt | undefined;
@@ -78,7 +79,7 @@ export function createMcpActionHandlers(deps: McpActionsDeps): Record<string, Rp
 				const tools = await deps.tools(name, cwd);
 				const reloadCwd =
 					(entry.scope === "project" || entry.override) && typeof cwd === "string" && cwd.trim()
-						? cwd
+						? (deps.resolveCwd?.(cwd) ?? cwd)
 						: undefined;
 				const reload = await Promise.resolve(deps.reload(reloadCwd)).catch(() => undefined);
 				return {

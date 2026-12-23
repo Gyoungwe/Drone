@@ -112,6 +112,13 @@ export async function addMcpServerStructured(
 		throw new NshHostError("INVALID_ARGS", `MCP server already exists: ${name}`);
 	}
 	const requestedTransport = normalizeTransport(input.transport);
+	if (
+		(input.url !== undefined && input.command !== undefined) ||
+		(requestedTransport === "https" && input.command !== undefined) ||
+		(requestedTransport === "stdio" && input.url !== undefined)
+	) {
+		throw new NshHostError("INVALID_ARGS", "Conflicting MCP transport fields");
+	}
 	const transport = requestedTransport ?? (input.command !== undefined ? "stdio" : "https");
 	const exposure = validateExposure(input.exposure);
 	const entryConfig: Record<string, unknown> = { exposure };
@@ -215,19 +222,28 @@ export async function updateMcpServerStructured(
 	const { target } = resolveWriteTarget(agentDir, { ...crudScope, scope: effectiveScope });
 	const requestedTransport = normalizeTransport(patch.transport);
 	if (
+		(patch.url !== undefined && patch.command !== undefined) ||
 		(requestedTransport === "https" && patch.command !== undefined) ||
 		(requestedTransport === "stdio" && patch.url !== undefined)
 	) {
 		throw new NshHostError("INVALID_ARGS", "Conflicting MCP transport fields");
 	}
 
+	const isOverrideOnlyPatch = Object.entries(patch).every(
+		([k, v]) => v === undefined || k === "enabled" || k === "exposure" || k === "scope" || k === "projectCwd",
+	);
 	let nextEnabled = existing.config.enabled !== false;
 	await updateMcpJson(target, (servers) => {
 		const rawCurrent = servers[name];
-		const current =
-			rawCurrent && typeof rawCurrent === "object" && !Array.isArray(rawCurrent)
-				? (rawCurrent as Record<string, unknown>)
-				: ({ ...existing.config } as Record<string, unknown>);
+		let current: Record<string, unknown>;
+		if (rawCurrent && typeof rawCurrent === "object" && !Array.isArray(rawCurrent)) {
+			current = rawCurrent as Record<string, unknown>;
+		} else if (target.scope === "project" && isOverrideOnlyPatch) {
+			// Create a minimal project override stub without copying global plaintext secrets into .pi/mcp.json.
+			current = {};
+		} else {
+			throw new NshHostError("NOT_FOUND", `MCP server "${name}" is not defined in ${target.scope} config`);
+		}
 		const next = applyTransportAndFieldPatch(current, patch, requestedTransport);
 		nextEnabled = next.enabled !== false;
 		return { ...servers, [name]: next };
@@ -236,7 +252,8 @@ export async function updateMcpServerStructured(
 	if (nextEnabled) {
 		ensureBuiltinMcpEnabled(agentDir, readScope?.projectTrusted ? readScope.cwd : undefined);
 	}
-	const updated = api.list().find((s) => s.name === name);
+	const verifyApi = target.scope === "global" ? mcpSettings(agentDir) : api;
+	const updated = verifyApi.list().find((s) => s.name === name);
 	if (!updated) throw new NshHostError("WRITE_FAILED", "MCP server update verification failed");
 	return formatMcpEntry(updated);
 }

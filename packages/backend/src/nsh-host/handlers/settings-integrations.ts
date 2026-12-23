@@ -276,6 +276,7 @@ export function integrationSettings(ctx: NshHostContext): Record<string, RpcHand
 		...createMcpActionHandlers({
 			list: (rawCwd) => scopedApi(ctx, mcpScope(ctx, rawCwd)).list(),
 			tools: (name, rawCwd) => scopedApi(ctx, mcpScope(ctx, rawCwd)).tools(name),
+			resolveCwd: (rawCwd) => (rawCwd ? mcpScope(ctx, rawCwd).cwd : undefined),
 			reload,
 		}),
 		...connectorCatalogHandlers(ctx),

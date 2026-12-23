@@ -3,7 +3,8 @@ import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { InlineExtension } from "../session-engine/sdk";
 import { CALENDAR_TOOL_NAME, createCalendarTool } from "../tools/calendar-tool";
 
-const READONLY_BOT_ROLE_RE = /(?:^|[-_\s])(review|blind[-_\s]?review|readonly|read[-_\s]?only)(?:$|[-_\s])/iu;
+const READONLY_BOT_ROLE_RE =
+	/(?:^|[-_\s])(review(?:er)?|blind[-_\s]?review(?:er)?|readonly|read[-_\s]?only)(?:$|[-_\s])/iu;
 const CALENDAR_WRITE_TOOLS = new Set(["write", "edit", "bash", "powershell", CALENDAR_TOOL_NAME]);
 
 /**

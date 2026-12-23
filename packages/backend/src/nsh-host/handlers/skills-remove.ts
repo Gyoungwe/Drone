@@ -90,6 +90,17 @@ function isProtectedSkillMatch(
 	);
 }
 
+async function resolveTrustedProjectRoot(
+	ctx: NshHostContext,
+	projectCwd: string | undefined,
+): Promise<ScopedRoot> {
+	const { baseRoot, skillsRoot } = await resolveInstallRoots(ctx, "project", projectCwd);
+	if (!ctx.backend.projectTrust?.read(baseRoot).trusted) {
+		throw new NshHostError("UNTRUSTED_PROJECT", "Project directory is not trusted");
+	}
+	return { scope: "project", skillsRoot, projectCwd: baseRoot };
+}
+
 async function resolveScopedRoots(
 	ctx: NshHostContext,
 	scope: "global" | "project" | undefined,
@@ -102,19 +113,24 @@ async function resolveScopedRoots(
 		return [{ scope: "global", skillsRoot: resolve(ctx.agentDir, "skills") }];
 	}
 	if (scope === "project") {
-		const cwd = projectCwd ?? ctx.defaultCwd;
-		const { skillsRoot } = await resolveInstallRoots(ctx, "project", cwd);
-		return [{ scope: "project", skillsRoot, projectCwd: cwd }];
+		return [await resolveTrustedProjectRoot(ctx, projectCwd ?? ctx.defaultCwd)];
 	}
 	const roots: ScopedRoot[] = [{ scope: "global", skillsRoot: resolve(ctx.agentDir, "skills") }];
-	const targetCwd = projectCwd ?? ctx.defaultCwd;
+	if (projectCwd !== undefined) {
+		roots.push(await resolveTrustedProjectRoot(ctx, projectCwd));
+		return roots;
+	}
 	if (
-		targetCwd &&
-		!isProtectedRoot(targetCwd) &&
-		!isProtectedPath(targetCwd) &&
-		(!ctx.backend.projectTrust || ctx.backend.projectTrust.read(targetCwd).trusted)
+		ctx.defaultCwd &&
+		ctx.backend.projectTrust &&
+		!isProtectedRoot(ctx.defaultCwd) &&
+		!isProtectedPath(ctx.defaultCwd)
 	) {
-		roots.push({ scope: "project", skillsRoot: resolve(targetCwd, ".pi", "skills"), projectCwd: targetCwd });
+		try {
+			roots.push(await resolveTrustedProjectRoot(ctx, ctx.defaultCwd));
+		} catch {
+			// Implicit defaultCwd is optional when scope is omitted; fail closed by skipping project root.
+		}
 	}
 	return roots;
 }
@@ -203,13 +219,15 @@ export async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): P
 
 function lockMatchesRepo(lock: DroneSourceLockV1, repoNorm: string, sourceUrlNorm?: string): boolean {
 	const lockRepoNorm = lock.sourceRepo ? normalizeRepoId(lock.sourceRepo) : null;
-	if (lockRepoNorm && lockRepoNorm === repoNorm) {
+	const lockUrlNorm = normalizeSourceUrl(lock.sourceUrl);
+	if (lockRepoNorm) {
+		if (lockRepoNorm !== repoNorm) return false;
 		if (!sourceUrlNorm) return true;
-		return (
-			normalizeSourceUrl(lock.sourceUrl) === sourceUrlNorm || lock.sourceUrl.toLowerCase().includes(repoNorm)
-		);
+		return lockUrlNorm === sourceUrlNorm || lockUrlNorm.startsWith(`${sourceUrlNorm}/`);
 	}
-	if (sourceUrlNorm && normalizeSourceUrl(lock.sourceUrl) === sourceUrlNorm) return true;
+	if (sourceUrlNorm) {
+		return lockUrlNorm === sourceUrlNorm || lockUrlNorm.startsWith(`${sourceUrlNorm}/`);
+	}
 	return false;
 }
 

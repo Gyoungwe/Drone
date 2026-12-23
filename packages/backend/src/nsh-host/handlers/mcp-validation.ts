@@ -62,11 +62,22 @@ export function validateMcpName(rawName: unknown): string {
 	return name;
 }
 
-/** Strict loopback check: only 127.0.0.1, localhost, and ::1 (blocks LAN/metadata/0.0.0.0). */
+/** Strict loopback check: only canonical 127.0.0.1, localhost, and [::1] (blocks LAN/metadata/0.0.0.0/obfuscated forms). */
 export function isLoopbackMcpHost(rawHostname: string): boolean {
-	const host = rawHostname.trim().toLowerCase().replace(/\.+$/, "");
+	const host = rawHostname.trim().toLowerCase();
 	const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 	return bare === "127.0.0.1" || bare === "localhost" || bare === "::1";
+}
+
+function rawAuthorityHost(trimmedUrl: string): string {
+	const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(trimmedUrl);
+	const authority = match?.[1] ?? "";
+	if (authority.startsWith("[")) {
+		const end = authority.indexOf("]");
+		return end >= 0 ? authority.slice(0, end + 1) : "";
+	}
+	const colon = authority.indexOf(":");
+	return colon >= 0 ? authority.slice(0, colon) : authority;
 }
 
 /**
@@ -79,16 +90,17 @@ export function validateHttpsUrl(rawUrl: unknown, options?: { allowLoopback?: bo
 	if (typeof rawUrl !== "string" || !rawUrl.trim() || hasControlChar(rawUrl)) {
 		throw new NshHostError("INVALID_ARGS", "MCP HTTP/HTTPS URL is required");
 	}
+	const trimmed = rawUrl.trim();
 	let parsed: URL;
 	try {
-		parsed = new URL(rawUrl.trim());
+		parsed = new URL(trimmed);
 	} catch {
 		throw new NshHostError("INVALID_ARGS", "Invalid MCP URL");
 	}
 	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
 		throw new NshHostError("INVALID_ARGS", "Expected MCP URL without credentials, query, or hash");
 	}
-	const isLoopback = isLoopbackMcpHost(parsed.hostname);
+	const isLoopback = isLoopbackMcpHost(parsed.hostname) && isLoopbackMcpHost(rawAuthorityHost(trimmed));
 	if (allowLoopback && isLoopback) {
 		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
 			throw new NshHostError("INVALID_ARGS", "Loopback MCP endpoint must use http: or https:");

@@ -204,7 +204,8 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 		remove(id: unknown, options?: { scope?: "global" | "project" }): { scope: "global" | "project" } {
 			const current = find(id);
 			const isProjectTarget =
-				options?.scope === "project" || (scope?.projectTrusted === true && current.scope === "project");
+				options?.scope === "project" ||
+				(options?.scope === undefined && scope?.projectTrusted === true && current.scope === "project");
 			if (options?.scope === "project" && !scope?.projectTrusted) {
 				throw Error("Project must be trusted to remove project MCP servers");
 			}
