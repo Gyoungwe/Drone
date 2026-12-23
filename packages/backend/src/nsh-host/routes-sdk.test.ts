@@ -31,7 +31,8 @@ const methods = {
 	harnessConfig: "get reset rollback save",
 	knowledge:
 		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",
-	memory: "list upsert remove listProposals resolveProposal groomPreview groomApply",
+	memory: "list upsert remove listProposals listRecentAccepted resolveProposal groomPreview groomApply",
+	comments: "list save delete resolve reanchor",
 	literature:
 		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation",
 	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules createSchedule updateSchedule triggerScheduleNow deleteSchedule approveAction",
@@ -143,12 +144,10 @@ it("blocks child follow-ups when parent is archived, turns read-only mid-flight,
 	archivedIds = ["parent"];
 	await expect(send()).rejects.toMatchObject({ code: "SESSION_READ_ONLY" });
 	archivedIds = [];
-
 	// 2. Unauthorized cross-workspace child
 	child.cwd = outside;
 	await expect(send()).rejects.toMatchObject({ code: "WORKSPACE_UNAVAILABLE" });
 	child.cwd = cwd;
-
 	// 3. TOCTOU race: parent becomes read-only after initial check
 	listCalls = 0;
 	flipParentReadOnlyOnSecondList = true;

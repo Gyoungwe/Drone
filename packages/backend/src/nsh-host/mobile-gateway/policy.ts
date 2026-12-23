@@ -42,6 +42,7 @@ export const READONLY_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"knowledge.previewProposal",
 	"memory.list",
 	"memory.listProposals",
+	"memory.listRecentAccepted",
 	"literature.list",
 	"literature.inspect",
 	"literature.previewUrl",

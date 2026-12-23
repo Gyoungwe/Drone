@@ -1,4 +1,5 @@
 import type { TodoItem } from "./shared-types.ts";
+import type { ArtifactCommentRef } from "./types-comments.ts";
 import type { UsageCleanupInput, UsageStatsQuery, UsageStatsReport } from "./types-usage.ts";
 
 export type InsectId = "bee" | "ant" | "beetle" | "butterfly" | "mantis" | (string & {});
@@ -142,6 +143,7 @@ export interface ChatMessage {
 	processSteps?: readonly ProcessTraceStep[];
 	subagentHandoff?: SubagentHandoffSnapshot;
 	readonly deliverables?: readonly DeliveredArtifact[];
+	readonly commentRefs?: readonly ArtifactCommentRef[];
 	stage?: {
 		phase: "running" | "done" | "error";
 		label: string;

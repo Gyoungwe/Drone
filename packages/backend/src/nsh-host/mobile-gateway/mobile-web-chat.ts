@@ -1,7 +1,7 @@
 export const MOBILE_WEB_CHAT_JS = String.raw`
 const CHAT_PATH_EXT_RE = /\.(?:md|markdown|txt|log|csv|tsv|xlsx?|docx|pptx|html?|svg|ipynb|pdf|png|jpe?g|gif|webp|avif|ts|tsx|js|jsx|py|r|json|ya?ml|toml|css|go|rs|java|sh|cpp|c|sql|xml)$/i;
 const CHAT_PATH_GLOB_RE = /[*?{}]/;
-const CHAT_PATH_TOKEN_RE = /(?:^|[\s"'\x60（【：:(\[，、,;；])((?:file:\/\/(?:localhost)?\/|\/|\.\/|~\/)?[\p{L}\p{N}_+\-()\[\]@%&=][\p{L}\p{N}._+\-()\[\]@%&=#]*(?:\/[\p{L}\p{N}._+\-()\[\]@%&=#]+)*\.[A-Za-z0-9]{1,8}[)\]]*)(?=$|[\s}"'\x60（）【】。，、,;；!?！？])/gu;
+const CHAT_PATH_TOKEN_RE = /(?:^|[\s"'\x60（【：:(\[，、,;；])((?:file:\/\/(?:localhost)?\/|\/|\.\/|~\/)?[\p{L}\p{N}_+\-@%&=][\p{L}\p{N}._+\-()\[\]@%&=#]*(?:\/[\p{L}\p{N}._+\-()\[\]@%&=#]+)*\.[A-Za-z0-9]{1,8}[)\]]*)(?=$|[\s}"'\x60（）【】。，、,;；!?！？])/gu;
 
 function trimUnbalancedClosers(candidate) {
   let out = candidate;

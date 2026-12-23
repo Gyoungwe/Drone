@@ -25,7 +25,16 @@ describe("deliver_files tool (P17)", () => {
 			{ cwd } as never,
 		);
 		expect((ok.details as { files: unknown }).files).toEqual([
-			{ path: join(cwd, "report.pdf"), title: "report.pdf", description: "汇总", bytes: 3 },
+			{
+				path: join(cwd, "report.pdf"),
+				relativePath: "report.pdf",
+				title: "report.pdf",
+				description: "汇总",
+				bytes: 3,
+				ext: "PDF",
+				kind: "document",
+				exists: true,
+			},
 		]);
 		await expect(
 			tool.execute("2", { files: [{ path: "nope.csv" }] }, undefined, undefined, { cwd } as never),

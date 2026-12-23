@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SessionMessage } from "@drone/shared";
 import { afterEach, expect, it, vi } from "vitest";
+import { mapSessionMessages } from "../src/nsh-host/conversation-trace";
 import { reanchorComments } from "../src/nsh-host/handlers/artifact-comment-reanchor";
 import {
 	artifactCommentFilePath,
@@ -10,6 +12,7 @@ import {
 	MAX_COMMENTS_PER_FILE,
 } from "../src/nsh-host/handlers/artifact-comments";
 import {
+	buildPromptWithCommentRefs,
 	DRONE_ARTIFACT_COMMENTS_REF_ENTRY,
 	extractSessionCommentRefs,
 	formatArtifactReviewCommentsPrompt,
@@ -28,11 +31,7 @@ async function makeTempEnv() {
 	const workspace = join(root, "project");
 	const agentDir = join(root, "agent");
 	const outside = join(root, "outside");
-	await Promise.all([
-		mkdir(workspace, { recursive: true }),
-		mkdir(agentDir, { recursive: true }),
-		mkdir(outside, { recursive: true }),
-	]);
+	await Promise.all([workspace, agentDir, outside].map((dir) => mkdir(dir, { recursive: true })));
 	const ctx: NshHostContext = {
 		backend: {},
 		agentDir,
@@ -42,9 +41,7 @@ async function makeTempEnv() {
 	};
 	return { root, workspace, agentDir, outside, ctx };
 }
-
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
-
 function makeComment(overrides: Partial<ArtifactComment>): ArtifactComment {
 	return {
 		id: "c-1",
@@ -58,14 +55,12 @@ function makeComment(overrides: Partial<ArtifactComment>): ArtifactComment {
 		...overrides,
 	};
 }
-
 afterEach(async () => {
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop();
 		if (dir) await rm(dir, { recursive: true, force: true });
 	}
 });
-
 it("reanchor L0: hits directly when fileSha256 matches without modifying comment", () => {
 	const text = "Line 1\nTarget sentence here.\nLine 3\n";
 	const hash = sha256(text);
@@ -85,7 +80,6 @@ it("reanchor L0: hits directly when fileSha256 matches without modifying comment
 	expect(res.reanchoredCount).toBe(0);
 	expect(res.comments[0]).toBe(comment);
 });
-
 it("reanchor L1: updates sha256 when file changed elsewhere but exact offset still matches", () => {
 	const text = "Line 1\nTarget sentence here.\nLine 3 edited.\n";
 	const comment = makeComment({
@@ -104,7 +98,6 @@ it("reanchor L1: updates sha256 when file changed elsewhere but exact offset sti
 	expect(res.reanchoredCount).toBe(0);
 	expect(res.comments[0]?.anchor.fileSha256).toBe(sha256(text));
 });
-
 it("reanchor L2: disambiguates duplicate occurrences using prefix/suffix context", () => {
 	const text = [
 		"Intro alpha.",
@@ -130,7 +123,6 @@ it("reanchor L2: disambiguates duplicate occurrences using prefix/suffix context
 	expect(res.comments[0]?.reanchored).toBe(true);
 	expect(res.comments[0]?.anchor.startLine).toBe(5);
 });
-
 it("reanchor L3: fuzzy matches via approx-string-match within 25% edit distance", () => {
 	const original = "The mitochondrial genome exhibits conserved synteny across clades.";
 	const edited =
@@ -152,7 +144,6 @@ it("reanchor L3: fuzzy matches via approx-string-match within 25% edit distance"
 	expect(res.comments[0]?.anchor.startLine).toBe(3);
 	expect(res.comments[0]?.anchor.exact).toBe(original);
 });
-
 it("reanchor fallback: marks outdated when >25% edited, preserves quote, ignores resolved", () => {
 	const text = "Completely rewritten manuscript content with nothing in common.\n";
 	const draft = makeComment({
@@ -174,7 +165,6 @@ it("reanchor fallback: marks outdated when >25% edited, preserves quote, ignores
 	expect(res.comments[0]?.anchor.startLine).toBe(4);
 	expect(res.comments[1]?.status).toBe("resolved");
 });
-
 it("reanchor non-quote: checks line bounds and never falsely invalidates page/image anchors", () => {
 	const text = "Line 1\nLine 2\nLine 3\n";
 	const comments = [
@@ -233,7 +223,6 @@ it("RPC CRUD: save, 0o600 mode, reanchor, resolve, list filter, and delete", asy
 	]);
 	expect(deleted).toEqual({ deleted: true, id: saved.id });
 });
-
 it("security: blocks path traversal, escaping symlinks, storage symlinks, and body limits", async () => {
 	const { workspace, outside, ctx } = await makeTempEnv();
 	await writeFile(join(outside, "secret.txt"), "secret", "utf8");
@@ -276,7 +265,6 @@ it("limits & mobile policy: enforces MAX_COMMENTS_PER_FILE and readonly/collabor
 	expect(isAllowedMobileRpc("collaborate", "comments.delete")).toBe(true);
 	expect(isAllowedMobileRpc("collaborate", "comments.resolve")).toBe(true);
 });
-
 it("sessions.send: escapes XML injection, records custom entry, marks draft submitted", async () => {
 	const { workspace, ctx } = await makeTempEnv();
 	await writeFile(join(workspace, "draft.md"), "Line 1\nLine 2\n", "utf8");
@@ -345,7 +333,6 @@ it("sessions.send: escapes XML injection, records custom entry, marks draft subm
 	expect(after[0]?.status).toBe("submitted");
 	expect(after[0]?.submittedMessageId).toBe("a-msg-1");
 });
-
 it("sessions.send: rejects >30 commentRefs and sorts prompt by file and startLine", async () => {
 	const refs: ArtifactCommentRef[] = [
 		{ id: "c2", relativePath: "b.md", anchor: { kind: "lines", startLine: 20 }, body: "Second file" },
@@ -372,4 +359,36 @@ it("sessions.send: rejects >30 commentRefs and sorts prompt by file and startLin
 	await expect(
 		router.invoke("sessions.send", ["sess-1", "hi", undefined, { commentRefs: tooMany }]),
 	).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+});
+
+it("conversation-trace: strips review block and restores commentRefs on replay", () => {
+	const ref: ArtifactCommentRef = {
+		id: "c-replay",
+		relativePath: "draft.md",
+		anchor: { kind: "quote", startLine: 2, endLine: 2, exact: "Key claim" },
+		body: "Tighten wording.",
+	};
+	const raw = [
+		{
+			role: "user",
+			entryId: "u-msg-1",
+			text: buildPromptWithCommentRefs("Please revise this paragraph.", [ref]),
+			thinking: "",
+			tools: [],
+			images: [],
+			timestamp: 1000,
+		},
+		{
+			customType: DRONE_ARTIFACT_COMMENTS_REF_ENTRY,
+			data: { v: 1, messageId: "u-msg-1", commentRefs: [ref] },
+		},
+	] as unknown as SessionMessage[];
+	expect(mapSessionMessages(raw)).toEqual([
+		expect.objectContaining({
+			id: "u-msg-1",
+			role: "user",
+			content: "Please revise this paragraph.",
+			commentRefs: [ref],
+		}),
+	]);
 });
