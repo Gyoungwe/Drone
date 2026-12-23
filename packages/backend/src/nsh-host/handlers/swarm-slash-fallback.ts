@@ -6,6 +6,12 @@ import type {
 	ResearchSwarmMemberSnapshot,
 	ResearchTicketSnapshot,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
+import {
+	buildBudgetExtendPayload,
+	formatTokenCount,
+	parseSwarmBudgetDelta,
+} from "../../extensions/pi-bots-budget";
+import { PI_BOTS_EVENTS } from "../../extensions/pi-bots-events";
 import { type NshHostContext, NshHostError } from "../types";
 import { createResearchPlanHandlers } from "./research-plans";
 import { clampUtf16, stripBoardControlChars } from "./research-plans-board-project";
@@ -23,6 +29,7 @@ const SWARM_HELP_TEXT = [
 	"- `/swarm status [planId]`（或 `list`）— 查看当前项目研究计划与工单进度（零 Token）",
 	"- `/swarm recover [planId]`（或 `resume`）— 从断点恢复已有研究计划",
 	"- `/swarm handoff [planId]` — 触发跨厂商换班制并生成交接摘要",
+	"- `/swarm budget +<N>m|+k [planId]` — 为当前会话或研究计划追加子助手软上限额度（如 `+2m`、`+500k`）",
 	"- `/swarm help` — 显示本帮助说明",
 ].join("\n");
 
@@ -261,6 +268,44 @@ export async function resolveSwarmSlash(
 ): Promise<SwarmSlashFallbackResult> {
 	const match = SWARM_CMD_RE.exec(text.trim());
 	if (!match) return { handled: false, text };
+
+	const rawArgs = (match[1] ?? "").trim();
+	const firstSpace = rawArgs.search(/\s/u);
+	const sub = (firstSpace === -1 ? rawArgs : rawArgs.slice(0, firstSpace)).toLowerCase();
+	const rest = firstSpace === -1 ? "" : rawArgs.slice(firstSpace).trim();
+
+	const finishLocal = (output: string): SwarmSlashFallbackResult => {
+		finishLocalSlashCommand(ctx, session.sessionId, text, messageId, output);
+		return { handled: true, messageId };
+	};
+
+	if (sub === "budget") {
+		if (await isSubagentSession(sessions, session)) {
+			throw new NshHostError("FORBIDDEN", "Subagent session cannot invoke /swarm");
+		}
+		assertSwarmWriteAccess(session);
+		const parts = rest.split(/\s+/u).filter(Boolean);
+		if (parts.length === 0 || parts.length > 2) {
+			throw new NshHostError(
+				"INVALID_ARGS",
+				"Usage: /swarm budget +<N>m|+k [planId] (e.g. /swarm budget +2m)",
+			);
+		}
+		const parsed = parseSwarmBudgetDelta(parts[0] ?? "");
+		if (!parsed.ok) throw new NshHostError("INVALID_ARGS", parsed.error);
+		const planId = parts[1] ? validateSwarmPlanId(parts[1]) : undefined;
+		const payload = buildBudgetExtendPayload({
+			sessionId: session.sessionId,
+			deltaTokens: parsed.tokens,
+			planId,
+		});
+		sessions.broadcastPiBotsEvent?.(PI_BOTS_EVENTS.budgetExtend, payload);
+		const scope = planId ? `研究计划 \`${planId}\`` : "当前会话";
+		return finishLocal(
+			`已为${scope}追加子助手软上限额度 +${formatTokenCount(parsed.tokens)} tokens（${parsed.label}）。`,
+		);
+	}
+
 	if (await hasExtensionSwarmCommand(sessions, session.sessionId, session.cwd)) {
 		return { handled: false, text };
 	}
@@ -268,16 +313,7 @@ export async function resolveSwarmSlash(
 		throw new NshHostError("FORBIDDEN", "Subagent session cannot invoke /swarm");
 	}
 
-	const rawArgs = (match[1] ?? "").trim();
-	const finishLocal = (output: string): SwarmSlashFallbackResult => {
-		finishLocalSlashCommand(ctx, session.sessionId, text, messageId, output);
-		return { handled: true, messageId };
-	};
 	if (!rawArgs) return finishLocal(SWARM_HELP_TEXT);
-
-	const firstSpace = rawArgs.search(/\s/u);
-	const sub = (firstSpace === -1 ? rawArgs : rawArgs.slice(0, firstSpace)).toLowerCase();
-	const rest = firstSpace === -1 ? "" : rawArgs.slice(firstSpace).trim();
 
 	if (sub === "help" || sub === "-h" || sub === "--help") return finishLocal(SWARM_HELP_TEXT);
 	if (sub === "status" || sub === "list") {

@@ -11,4 +11,7 @@ export const PI_BOTS_EVENTS = Object.freeze({
 	eventEmit: "pi-bots:event.emit/v1",
 	runState: "pi-bots:run.state/v1",
 	runSettled: "pi-bots:run.settled/v1",
+	sessionCompacted: "pi-bots:session.compacted/v1",
+	budgetConfirm: "pi-bots:budget.confirm/v1",
+	budgetExtend: "pi-bots:budget.extend/v1",
 });

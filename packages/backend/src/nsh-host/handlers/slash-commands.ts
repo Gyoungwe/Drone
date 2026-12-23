@@ -23,7 +23,7 @@ const COMMON_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = [
 		name: "swarm",
 		description: "发起多 Bot 科研协作（研究工单账本）",
 		source: "builtin",
-		argumentHint: "<研究目标 | status | recover | handoff>",
+		argumentHint: "<研究目标 | status | recover | handoff | budget +2m>",
 	},
 	{
 		name: "mcp",

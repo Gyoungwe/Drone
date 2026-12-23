@@ -10,11 +10,20 @@ const EXTERNAL_MARKER_TOKENS = 40;
 export const FOLD_BLOCK_MIN_BYTES = 512;
 /** 用户代码块折叠保留头行数 */
 export const FOLD_HEAD_LINES = 5;
+/** read 类免裁门槛：字节 <= 12 KiB 或行数 <= 300 一律完整保留 */
+export const READ_EXEMPT_MAX_BYTES = 12 * 1024;
+export const READ_EXEMPT_MAX_LINES = 300;
 /** read 类 snip 头/尾行数 */
-export const READ_HEAD = 10;
-export const READ_TAIL = 5;
+export const READ_HEAD = 40;
+export const READ_TAIL = 15;
 /** stub 保留尾部行数 */
 export const STUB_TAIL = 5;
+
+export function isReadEvapExempt(text: string, lines?: readonly string[]): boolean {
+	if (Buffer.byteLength(text, "utf8") <= READ_EXEMPT_MAX_BYTES) return true;
+	const lineCount = lines ? lines.length : text.split("\n").length;
+	return lineCount <= READ_EXEMPT_MAX_LINES;
+}
 
 export function sha12(text: string): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -105,9 +114,11 @@ export function toolResultTokens(
 	let tSnip = tFull;
 	let tStub = tFull;
 	if (cls === "read") {
-		const ht = headTailTokens(lines, READ_HEAD, READ_TAIL);
-		tSnip = ht < 0 ? tFull : ht;
-		tStub = MARKER_TOKENS;
+		if (!isReadEvapExempt(text, lines)) {
+			const ht = headTailTokens(lines, READ_HEAD, READ_TAIL);
+			tSnip = ht < 0 ? tFull : ht;
+			tStub = MARKER_TOKENS;
+		}
 	} else if (cls === "command" || cls === "external") {
 		if (text.length > config.headTailThreshold) {
 			const ht = headTailTokens(lines, config.headLines, config.tailLines);
