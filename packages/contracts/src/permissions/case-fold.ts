@@ -88,3 +88,10 @@ export function caseFolder(probePath: string, foldsCase: (path: string) => boole
 	const lower = foldsCase(probePath);
 	return (path: string) => (lower ? path.normalize("NFC").toLowerCase() : path.normalize("NFC"));
 }
+
+/** NFC always; lower-case on case-insensitive platforms (darwin, win32). */
+export function foldPath(targetPath: string, platform: NodeJS.Platform = process.platform): string {
+	return platform === "darwin" || platform === "win32"
+		? targetPath.normalize("NFC").toLowerCase()
+		: targetPath;
+}

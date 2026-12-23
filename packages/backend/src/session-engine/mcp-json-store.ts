@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "../atomic-write";
 import { JsonStore } from "../json-store";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { assertGlobalMcpWrite, assertProjectMcpWrite } from "./mcp-write-guard";
@@ -38,11 +39,21 @@ export function parseMcpJsonStrict(raw: string, path: string): McpDoc {
 	return parsed;
 }
 
+export const UNTRUSTED_PROJECT_MCP_ERROR = "Project must be trusted before writing .pi/mcp.json";
+
+export function trustedProjectMcpTarget(
+	agentDir: string,
+	cwd: string,
+	projectTrusted: boolean,
+	createError: (message: string) => Error = (message) => new Error(message),
+): McpJsonTarget {
+	if (!projectTrusted) throw createError(UNTRUSTED_PROJECT_MCP_ERROR);
+	return { scope: "project", agentDir, cwd, projectTrusted: true };
+}
+
 export function resolveMcpJsonPath(target: McpJsonTarget): string {
 	if (target.scope === "project") {
-		if (!target.projectTrusted) {
-			throw new Error("Project must be trusted before writing .pi/mcp.json");
-		}
+		if (!target.projectTrusted) throw new Error(UNTRUSTED_PROJECT_MCP_ERROR);
 		return join(target.cwd, ".pi", "mcp.json");
 	}
 	return join(target.agentDir, "mcp.json");
@@ -58,7 +69,7 @@ export function assertMcpJsonTarget(target: McpJsonTarget): string {
 	return filePath;
 }
 
-function createMcpJsonStore(filePath: string): JsonStore<McpDoc> {
+export function createMcpJsonStore(filePath: string): JsonStore<McpDoc> {
 	return new JsonStore<McpDoc>({
 		path: filePath,
 		storageId: "agent-mcp",
@@ -68,7 +79,10 @@ function createMcpJsonStore(filePath: string): JsonStore<McpDoc> {
 	});
 }
 
-function extractServers(doc: McpDoc): { key: "mcpServers" | "mcp-servers"; servers: McpServerRecord } {
+export function extractMcpServers(doc: McpDoc): {
+	key: "mcpServers" | "mcp-servers";
+	servers: McpServerRecord;
+} {
 	const key = doc["mcp-servers"] !== undefined && doc.mcpServers === undefined ? "mcp-servers" : "mcpServers";
 	const raw = doc[key];
 	const servers = isPlainObject(raw) ? { ...raw } : {};
@@ -116,7 +130,7 @@ export async function updateMcpJson(
 	const store = createMcpJsonStore(filePath);
 	return store.updateChecked(
 		(draft) => {
-			const { key, servers } = extractServers(draft);
+			const { key, servers } = extractMcpServers(draft);
 			const nextServers = mutator(servers, draft);
 			if (!nextServers) return draft;
 			normalizeLegacyPiServers(nextServers);
@@ -138,15 +152,20 @@ export function updateMcpJsonSync(
 ): { path: string; doc: McpDoc } {
 	const filePath = assertMcpJsonTarget(target);
 	const store = createMcpJsonStore(filePath);
-	const doc = store.updateSync((draft) => {
-		assertMcpJsonTarget(target);
-		const { key, servers } = extractServers(draft);
-		const nextServers = mutator(servers, draft);
-		if (!nextServers) return draft;
-		normalizeLegacyPiServers(nextServers);
-		return { ...draft, [key]: nextServers };
+	const draft = store.readStrictSync();
+	assertMcpJsonTarget(target);
+	const { key, servers } = extractMcpServers(draft);
+	const nextServers = mutator(servers, draft);
+	if (!nextServers) return { path: filePath, doc: draft };
+	normalizeLegacyPiServers(nextServers);
+	const nextDoc: McpDoc = { ...draft, [key]: nextServers };
+	atomicWriteFileSync(filePath, `${JSON.stringify(nextDoc, null, 2)}\n`, {
+		mode: 0o600,
+		beforeCommit: () => {
+			assertMcpJsonTarget(target);
+		},
 	});
-	return { path: filePath, doc };
+	return { path: filePath, doc: nextDoc };
 }
 
 export async function readMcpJsonStrict(target: McpJsonTarget): Promise<McpDoc> {

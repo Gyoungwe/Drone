@@ -3,6 +3,7 @@ import {
 	clearMcpOAuthCredentials,
 	type McpJsonTarget,
 	removeMcpServerInJson,
+	trustedProjectMcpTarget,
 	updateMcpJson,
 	upsertMcpServerInJson,
 } from "../../session-engine/mcp-json-store";
@@ -57,11 +58,13 @@ function resolveWriteTarget(
 		if (!crudScope.cwd) {
 			throw new NshHostError("INVALID_ARGS", "Project cwd is required for project-scoped MCP writes");
 		}
-		if (!crudScope.projectTrusted) {
-			throw new NshHostError("UNTRUSTED_PROJECT", "Project must be trusted before writing .pi/mcp.json");
-		}
 		return {
-			target: { scope: "project", agentDir, cwd: crudScope.cwd, projectTrusted: true },
+			target: trustedProjectMcpTarget(
+				agentDir,
+				crudScope.cwd,
+				Boolean(crudScope.projectTrusted),
+				(msg) => new NshHostError("UNTRUSTED_PROJECT", msg),
+			),
 			readScope: { cwd: crudScope.cwd, projectTrusted: true },
 		};
 	}

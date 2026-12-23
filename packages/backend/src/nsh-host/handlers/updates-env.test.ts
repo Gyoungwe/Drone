@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { makeTestKeyPair, signHotManifest } from "../../../test/helpers/updates-test-helpers";
 import { verifyNshHotManifest } from "../nsh-updater-crypto";
 import { defaultHotSlotsState } from "../nsh-updater-slots";
 import { isHotUpdateEligible, resolveShellVersion } from "./updates-env";
-import { makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../..", import.meta.url));
 const ROOT_VERSION = (

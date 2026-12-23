@@ -5,13 +5,17 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import {
+	makeSingleFileTarGz,
+	makeTestKeyPair,
+	signHotManifest,
+} from "../../../test/helpers/updates-test-helpers";
 import { NSH_HOT_MANIFEST_FILENAME, NSH_HOT_MANIFEST_SIG_FILENAME } from "../nsh-updater-crypto";
 import { DEFAULT_LATEST_DOWNLOAD_BASE_URL, DEFAULT_LATEST_WEB_RELEASE_URL } from "../nsh-updater-release";
 import { readHotSlotsState, writeHotSlotsStateAtomic } from "../nsh-updater-slots";
 import type { NshHostContext, UpdateCheckResult } from "../types";
 import { createUpdateHandlers } from "./updates";
 import { TRUSTED_RELEASES_LATEST_URL } from "./updates-policy";
-import { makeSingleFileTarGz, makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 

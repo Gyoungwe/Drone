@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { bootMobileScript, type MockEl, walkEls } from "../../../test/helpers/mobile-web-test-harness";
 import { renderMobileWebHtml } from "./mobile-web-app";
 import { isMobileDevFixturesEnabled, MOBILE_DEV_FIXTURES_ENV } from "./mobile-web-dev-fixtures";
-import { bootMobileScript, type MockEl, walkEls } from "./mobile-web-test-harness";
 import type { MobileLinkPersisted } from "./policy";
 import { MobileGatewayServer } from "./server";
 

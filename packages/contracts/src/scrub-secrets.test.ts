@@ -1,0 +1,134 @@
+import { expect, it } from "vitest";
+import {
+	REDACTED,
+	redactRecall,
+	redactRecallText,
+	redactSecrets,
+	scrubSecrets,
+	scrubText,
+	stripUrlCredentialsAndQuery,
+} from "./scrub-secrets.ts";
+
+it("preserves Drone rules: Google ya29./1//, pk-/rk-, AUTH_KEY_NAME, and linear PEM tail stripping", () => {
+	const input = [
+		"ya29.a0AfB_byC1234567890",
+		"1//0gRefreshToken_1234567890",
+		"pk-liveSecret123456",
+		"rk-restricted123456",
+		"auth=sec1",
+		"x-auth: sec2",
+		'{"auth":"sec3"}',
+		"author: Alice",
+		"oauth: github",
+		'{"oauth":"github"}',
+	].join(" ");
+	const scrubbed = redactSecrets(input, undefined, REDACTED, { highEntropy: false });
+	for (const leaked of [
+		"ya29.a0AfB_byC1234567890",
+		"1//0gRefreshToken_1234567890",
+		"pk-liveSecret123456",
+		"rk-restricted123456",
+		"sec1",
+		"sec2",
+		"sec3",
+	]) {
+		expect(scrubbed).not.toContain(leaked);
+	}
+	expect(scrubbed).toContain("author: Alice");
+	expect(scrubbed).toContain("oauth: github");
+	expect(scrubbed).toContain('{"oauth":"github"}');
+
+	const pemTail = `prefix\n${"M".repeat(32)}\n${"N".repeat(32)}\n-----END RSA PRIVATE KEY-----`;
+	expect(redactSecrets(pemTail, undefined, REDACTED, { highEntropy: false })).toBe(`prefix\n${REDACTED}`);
+
+	const pemWhitespace = "-----begin rsa\tprivate key-----\nBODY\n-----end rsa\tprivate key-----";
+	expect(redactSecrets(pemWhitespace, undefined, REDACTED, { highEntropy: false })).toBe(REDACTED);
+});
+
+it("absorbs drone-plugins rules: single/double escaped JSON, credential/_value suffixes, and single/double dash flags", () => {
+	const escapedSingle = String.raw`{\"password\":\"my\\\"escaped\\\"pw\",\"api_key_value\":\"val123\",\"svc_credential\":\"cred777\"}`;
+	const escapedDouble = String.raw`{\\"client_secret_raw\\":\\"dbl_secret_42\\",\\"auth_token_1\\":\\"tok_99\\"}`;
+	const escapedSingleQuote = String.raw`{\'db_passwd\':\'sq_secret_55\'} {\'access_key_val\':\'sq_val_66\'}`;
+	const flags =
+		"cli -token single_dash_tok --api_key underscore_val -password mypass --client_secret csec -passin pass:openssl_pw";
+	const quotedEq = `{"AUTH_SECRET"="eq_secret_val","RAW_TOKEN"=raw_tok_val,"CREDENTIAL_TEXT":"ctext_88"}`;
+
+	for (const [sample, leaks] of [
+		[escapedSingle, ["escaped", "val123", "cred777"]],
+		[escapedDouble, ["dbl_secret_42", "tok_99"]],
+		[escapedSingleQuote, ["sq_secret_55", "sq_val_66"]],
+		[flags, ["single_dash_tok", "underscore_val", "mypass", "csec", "openssl_pw"]],
+		[quotedEq, ["eq_secret_val", "raw_tok_val", "ctext_88"]],
+	] as const) {
+		const out = redactSecrets(sample, undefined, REDACTED, { highEntropy: false });
+		for (const leak of leaks) {
+			expect(out).not.toContain(leak);
+		}
+		expect(out).toContain(REDACTED);
+	}
+
+	const benign =
+		'{"passwordPolicy":"strict","tokenCount":42,"maxTokens":4096,"secretCount":0,"hasPassword":true,"publicKey":"ssh-rsa-pub"}';
+	expect(redactSecrets(benign, undefined, REDACTED, { highEntropy: false })).toBe(benign);
+
+	// Quoted-key `=` assignments must preserve surrounding `,` / `}` delimiters and not double-count.
+	let count = 0;
+	expect(
+		redactSecrets(
+			'{"password"="real_secret","RAW_TOKEN"=raw_tok_val,"user"="alice"}',
+			() => {
+				count += 1;
+			},
+			REDACTED,
+			{ highEntropy: false },
+		),
+	).toBe(`{"password"=${REDACTED},"RAW_TOKEN"=${REDACTED},"user"="alice"}`);
+	expect(count).toBe(2);
+
+	// Escaped backslashes before closing `\"` must not swallow subsequent JSON fields.
+	expect(
+		redactSecrets(String.raw`{\"password\":\"abc\\\\\",\"user\":\"alice\"}`, undefined, REDACTED, {
+			highEntropy: false,
+		}),
+	).toBe(String.raw`{\"password\":[REDACTED],\"user\":\"alice\"}`);
+
+	// Colon-separated `pass` / `db_pass` are redacted, while ordinary words like `passed:` / `bypass:` stay intact.
+	expect(
+		redactSecrets("passed: 120 bypass: true compass: north db_pass: s3cr3t pass: p4ss", undefined, REDACTED, {
+			highEntropy: false,
+		}),
+	).toBe(`passed: 120 bypass: true compass: north db_pass: ${REDACTED} pass: ${REDACTED}`);
+});
+
+it("supports keepPrefix option and preserves all exported aliases", () => {
+	expect(scrubSecrets).toBe(redactSecrets);
+	expect(redactRecall).toBe(redactRecallText);
+	expect(
+		redactSecrets("token=abc123", undefined, "[redacted]", { highEntropy: false, keepPrefix: false }),
+	).toBe("[redacted]");
+	expect(scrubText("Authorization: Bearer tok_secret_999\u0000\nnext", 40)).not.toContain("tok_secret_999");
+	expect(stripUrlCredentialsAndQuery("https://u:p@example.com/p?k=1#frag")).toBe("https://example.com/p");
+	expect(redactRecall("https://u:p@example.com/p?k=1#frag -token secret123")).toBe(
+		"https://example.com/p -token [redacted]",
+	);
+});
+
+it("stays strictly linear O(N) on 100KB adversarial inputs (< 500ms)", () => {
+	const adversarialInputs = [
+		"A".repeat(100_000),
+		`${"A".repeat(64)}\n`.repeat(1_600),
+		`{"password":"${"\\".repeat(100_000)}`,
+		`{\\"password\\":\\"${"\\".repeat(100_000)}`,
+		`{\\"password\\":\\"${"a\\".repeat(50_000)}`,
+		`{\\'password\\':\\'${"\\".repeat(100_000)}`,
+		`--token ${"a".repeat(100_000)}`,
+		`curl ${"x".repeat(100_000)} -u user:pass`,
+	];
+
+	const start = performance.now();
+	for (const sample of adversarialInputs) {
+		redactSecrets(sample, undefined, REDACTED, { highEntropy: false });
+	}
+	const elapsedMs = performance.now() - start;
+	expect(elapsedMs).toBeLessThan(500);
+});

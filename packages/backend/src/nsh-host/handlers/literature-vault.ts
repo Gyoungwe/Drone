@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { atomicWriteFile } from "../../atomic-write";
 import { privateState } from "../state";
 import {
@@ -44,10 +45,6 @@ async function resolveBoundVaultRoot(ctx: NshHostContext): Promise<string> {
 
 const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\s*\..*)?$/i;
 const MAX_NOTE_BYTES = 8 * 1024 * 1024;
-
-function foldPath(p: string): string {
-	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
-}
 
 export function sanitizeFileSlug(raw: string): string {
 	const stripped = Array.from(raw, (ch) => {

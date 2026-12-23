@@ -141,12 +141,7 @@ function literatureLibrary(ctx: NshHostContext) {
 		}
 		return hits;
 	}
-	const status = async (): Promise<InstitutionLoginStatus> => {
-		if (!ctx.backend.institutional)
-			throw new NshHostError("SERVICE_UNAVAILABLE", "Institution service unavailable");
-		const s = await ctx.backend.institutional.getStatus();
-		return { loggedIn: s.loggedIn, institution: s.config.institutionName };
-	};
+	const status = async (): Promise<InstitutionLoginStatus> => ({ loggedIn: false });
 	async function replaceRecord(
 		id: string,
 		updater: (cur: LiteratureRecord) => LiteratureRecord,
@@ -357,8 +352,8 @@ export function createLiteratureHandlers(ctx: NshHostContext): Record<string, Rp
 		...aiAndVaultHandlers(ctx, lib),
 		"literature.institutionStatus": lib.status,
 		"literature.toggleInstitutionLogin": async (name) => {
-			if ((await lib.status()).loggedIn) await ctx.backend.institutional?.clear();
-			else if (ctx.callHost) await ctx.callHost("os.institutionLogin", [name]);
+			if ((await lib.status()).loggedIn) return lib.status();
+			if (ctx.callHost) await ctx.callHost("os.institutionLogin", [name]);
 			else throw new NshHostError("HOST_UNAVAILABLE", "Institution login requires a shell");
 			return lib.status();
 		},

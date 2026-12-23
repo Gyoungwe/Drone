@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { makeSingleFileTarGz, makeTestKeyPair } from "../../../test/helpers/updates-test-helpers";
 import { assertSecureNodeRuntime } from "../hardening";
 import { verifyNshHotManifest } from "../nsh-updater-crypto";
 import type { HotSlotsState } from "../nsh-updater-slots";
 import { buildUpdateStatus, detectInstallMethod } from "./updates-env";
-import { makeSingleFileTarGz, makeTestKeyPair } from "./updates-test-helpers";
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 

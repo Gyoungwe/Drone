@@ -1,3 +1,4 @@
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { DirectJobs } from "../../compute/direct-job";
 import {
 	areSameProjectPaths,
@@ -14,20 +15,18 @@ import {
 } from "../types";
 import { readOnlyWorkspacePath } from "./workspace";
 
-const CONTROL_CHAR_RE = /\p{Cc}/u;
-
 export function optionalSessionId(raw: unknown): string | undefined {
 	if (raw === undefined || raw === null || raw === "") return undefined;
 	if (typeof raw !== "string") throw new NshHostError("INVALID_ARGS", "Invalid sessionId");
 	const trimmed = raw.trim();
 	if (!trimmed) return undefined;
-	if (CONTROL_CHAR_RE.test(trimmed)) throw new NshHostError("INVALID_ARGS", "Invalid sessionId");
+	if (hasControlChar(trimmed)) throw new NshHostError("INVALID_ARGS", "Invalid sessionId");
 	return trimmed;
 }
 
 async function resolveExplicitProjectDir(ctx: NshHostContext, raw: unknown): Promise<string | undefined> {
 	if (raw === undefined || raw === null || raw === "") return undefined;
-	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw))
+	if (typeof raw !== "string" || hasControlChar(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid projectDir");
 	const trimmed = raw.trim();
 	if (!trimmed) return undefined;

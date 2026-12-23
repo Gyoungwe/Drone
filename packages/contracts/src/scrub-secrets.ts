@@ -9,24 +9,28 @@ export type TokenKind = "urlCredential" | "knownToken" | "highEntropy";
 
 export const REDACTED = "[REDACTED]";
 
-const DOUBLE_QUOTED = `"(?:\\\\.|[^"\\\\])*"?`;
-const SINGLE_QUOTED = `'(?:\\\\.|[^'\\\\])*'?`;
+const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"?`;
+const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\.[^'\\\\]*)*'?`;
+const ESC_DQ_VALUE = `(?:\\\\){1,2}"[^"\\\\]*(?:(?:\\\\{4}|\\\\{3}"|\\\\{2}(?![\\\\"])|\\\\[^"\\\\])[^"\\\\]*)*(?:(?:\\\\){1,2}")?`;
+const ESC_SQ_VALUE = `(?:\\\\){1,2}'[^'\\\\]*(?:(?:\\\\{4}|\\\\{3}'|\\\\{2}(?![\\\\'])|\\\\[^'\\\\])[^'\\\\]*)*(?:(?:\\\\){1,2}')?`;
 const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
 const QUOTED_OR_NONSPACE = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"']+)`;
 const SECRET_FLAGS =
-	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
+	"password|passwd|pass|token|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|secret[_-]?key|access[_-]?key";
 const SECRET_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const AUTH_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?auth";
+const PASS_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?pass";
 const PRIVATE_KEY_RE =
 	/-----BEGIN\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/gi;
 const PRIVATE_KEY_END_RE = /-----END\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gi;
 const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
-const JSON_SECRET =
-	"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd|cookie|authorization|auth";
+const JSON_SECRET_BASE =
+	"api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|password|passwd|secret|token|credential|credentials|cookie|authorization";
+const JSON_SECRET = `(?:(?:[A-Za-z0-9_-]{0,63}(?:${JSON_SECRET_BASE}))(?:[_-]?(?:value|val|raw|plain|str|string|text|\\d+))?|${AUTH_KEY_NAME})`;
 const CONFIG_SECRET = "[^\\s=]{0,128}(?:secret|token|password|passwd|_auth|key)[^\\s=]{0,128}";
 const TOKENS = [
 	"(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}",
@@ -43,9 +47,10 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 		/\b(Authorization\s*:\s*(?!(?:Bearer|Basic)\s)(?:[A-Za-z][A-Za-z0-9-]{0,19}\s+)?)[^\s"']+/gi,
 	],
 	["authHeader", new RegExp(`\\b(${SECRET_HEADER}\\s*:\\s*)[^\\s"']+`, "gi")],
+	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	[
 		"secretFlag",
-		new RegExp(`(--(?!no-)(?:[a-z]{1,12}-)?(?:${SECRET_FLAGS})(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
+		new RegExp(`((?:^|\\s)--?(?!no-)(?:[a-z]{1,12}-)?(?:${SECRET_FLAGS})(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
 	],
 	[
 		"secretFlag",
@@ -60,7 +65,6 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	["secretFlag", new RegExp(`(\\bsshpass\\s+-p\\s*)${QUOTED_OR_WORD}`, "g")],
 	["secretFlag", new RegExp(`(\\bredis-cli\\b[^\\n;&|]{0,500}?\\s-a\\s+)${QUOTED_OR_WORD}`, "g")],
-	["secretFlag", new RegExp(`(\\s-pass(?:in|out)?\\s+pass:)${QUOTED_OR_WORD}`, "g")],
 	["secretFlag", /(\bcurl\b[^\n;&|]{0,500}?\s(?:-u\s*|--user(?:=|\s+))["']?[^\s:"']{0,128}:)[^\s"']+/g],
 	[
 		"secretFlag",
@@ -72,12 +76,23 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	[
 		"secretAssignment",
-		new RegExp(`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME})\\s*:\\s*)${QUOTED_OR_NONSPACE}`, "gi"),
+		new RegExp(
+			`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME}|${PASS_KEY_NAME})\\s*:\\s*)${QUOTED_OR_NONSPACE}`,
+			"gi",
+		),
 	],
 	[
 		"secretAssignment",
-		new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED})`, "gi"),
+		new RegExp(`(["']${JSON_SECRET}["']\\s*[:=]\\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED})`, "gi"),
 	],
+	[
+		"secretAssignment",
+		new RegExp(
+			`((?:\\\\){1,2}["']${JSON_SECRET}(?:\\\\){1,2}["']\\s*[:=]\\s*)(${ESC_DQ_VALUE}|${ESC_SQ_VALUE})`,
+			"gi",
+		),
+	],
+	["secretAssignment", new RegExp(`(["']${JSON_SECRET}["']\\s*=\\s*)[^\\s"';&|,}]+`, "gi")],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:"']{0,256}:)[^\s/@"']{1,256}(?=@)/gi],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/)[^\s/@:"'[]{20,256}(?=@)/gi],
 	["knownToken", new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS})`, "g")],
@@ -141,9 +156,10 @@ export function redactSecrets(
 	text: string,
 	count?: (kind: SecretKind | TokenKind) => void,
 	placeholder: string | ((kind: SecretKind | TokenKind) => string) = REDACTED,
-	options?: { highEntropy?: boolean },
+	options?: { highEntropy?: boolean; keepPrefix?: boolean },
 ): string {
 	let out = text;
+	const keepPrefix = options?.keepPrefix !== false;
 	const marker = (kind: SecretKind | TokenKind) =>
 		typeof placeholder === "function" ? placeholder(kind) : placeholder;
 	for (const [kind, pattern] of SECRET_RULES) {
@@ -151,9 +167,16 @@ export function redactSecrets(
 		out = out.replace(pattern, (match: string, keep: unknown) => {
 			const kept = typeof keep === "string" ? keep : "";
 			const val = match.slice(kept.length);
-			if (val === token || val === REDACTED || RECALL_SENTINEL_RE.test(val)) return match;
+			if (
+				val === token ||
+				val === REDACTED ||
+				val === `pass:${token}` ||
+				val === `pass:${REDACTED}` ||
+				RECALL_SENTINEL_RE.test(val)
+			)
+				return match;
 			count?.(kind);
-			return `${kept}${token}`;
+			return keepPrefix ? `${kept}${token}` : token;
 		});
 		if (pattern === PRIVATE_KEY_RE) out = redactPrivateKeyTails(out, token, count);
 	}
@@ -227,4 +250,4 @@ export function redactRecallText(text: string): string {
 		.replaceAll("__DRONE_RECALL_VAL__", "[redacted]");
 }
 
-export { redactRecallText as redactRecall };
+export { redactRecallText as redactRecall, redactSecrets as scrubSecrets };

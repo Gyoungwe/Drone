@@ -2,6 +2,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { chmodSync, lstatSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { hasControlChar as hasSharedControlChar } from "@gyoungwe/drone-contracts";
 
 const LOGOUT_TIMEOUT_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
@@ -12,11 +13,7 @@ const AUTH_ERROR_RE =
 	/account verification is required|verify your account|SUBSCRIPTION_REQUIRED|eligibility check failed|not eligible|onboarding failed|ineligible/iu;
 
 export function hasControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true;
-	}
-	return false;
+	return hasSharedControlChar(value, { includeLineSeparators: true });
 }
 
 function resolveSafeComSpec(env: NodeJS.ProcessEnv): string {

@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { dailyWorkspaceDir } from "../../memory/placement";
 import { canonical } from "../../project/project-roster";
 import { protectedRootReason } from "../../project/project-space";
@@ -83,10 +84,6 @@ export function isDirectManagedSubdir(
 		return null;
 	}
 	return resolvedRequested;
-}
-
-function foldPath(p: string): string {
-	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
 }
 
 function assertNotProtectedProjectRoot(dir: string): void {

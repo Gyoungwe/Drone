@@ -17,7 +17,6 @@ export type {
 	PdfPageRenderParams,
 	RenderedPdfPageImage,
 } from "./extensions/pdf-render-bridge";
-export * from "./institutional";
 export {
 	JsonStore,
 	JsonStoreCorruptedError,
@@ -56,7 +55,6 @@ export type {
 	ComputeHostAdapter,
 	ComputeRemoteOperation,
 } from "./services/compute-adapter";
-export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
 export {
 	hasAsciiControlChars,
 	type ParsedGitHubRepo,

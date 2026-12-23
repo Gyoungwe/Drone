@@ -1,6 +1,13 @@
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { mcpSettings } from "../../session-engine/mcp-settings";
 import { type IntegrationToggleEntry, NshHostError } from "../types";
-import { isBlockedEnvKey, isBlockedMcpHost, isPrototypeKey } from "./settings-guards";
+import {
+	isBlockedEnvKey,
+	isBlockedMcpHost,
+	isLoopbackHost,
+	isLoopbackHttpUrl,
+	isPrototypeKey,
+} from "./settings-guards";
 
 const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const UNSAFE_COMMAND_RE = /[;|&$`<>'"!?*]/;
@@ -46,13 +53,7 @@ export interface McpServerInput {
 	projectCwd?: unknown;
 }
 
-export function hasControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
-}
+export { hasControlChar };
 
 export function validateMcpName(rawName: unknown): string {
 	const name = typeof rawName === "string" ? rawName.trim() : "";
@@ -63,22 +64,7 @@ export function validateMcpName(rawName: unknown): string {
 }
 
 /** Strict loopback check: only canonical 127.0.0.1, localhost, and [::1] (blocks LAN/metadata/0.0.0.0/obfuscated forms). */
-export function isLoopbackMcpHost(rawHostname: string): boolean {
-	const host = rawHostname.trim().toLowerCase();
-	const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-	return bare === "127.0.0.1" || bare === "localhost" || bare === "::1";
-}
-
-function rawAuthorityHost(trimmedUrl: string): string {
-	const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(trimmedUrl);
-	const authority = match?.[1] ?? "";
-	if (authority.startsWith("[")) {
-		const end = authority.indexOf("]");
-		return end >= 0 ? authority.slice(0, end + 1) : "";
-	}
-	const colon = authority.indexOf(":");
-	return colon >= 0 ? authority.slice(0, colon) : authority;
-}
+export { isLoopbackHost as isLoopbackMcpHost };
 
 /**
  * Validate MCP HTTP endpoint:
@@ -100,7 +86,7 @@ export function validateHttpsUrl(rawUrl: unknown, options?: { allowLoopback?: bo
 	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
 		throw new NshHostError("INVALID_ARGS", "Expected MCP URL without credentials, query, or hash");
 	}
-	const isLoopback = isLoopbackMcpHost(parsed.hostname) && isLoopbackMcpHost(rawAuthorityHost(trimmed));
+	const isLoopback = isLoopbackHttpUrl(trimmed, parsed);
 	if (allowLoopback && isLoopback) {
 		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
 			throw new NshHostError("INVALID_ARGS", "Loopback MCP endpoint must use http: or https:");

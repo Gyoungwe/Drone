@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
+import { makeSingleFileTarGz, makeTestKeyPair } from "../../../test/helpers/updates-test-helpers";
 import {
 	NSH_HOT_MANIFEST_FILENAME,
 	NSH_HOT_MANIFEST_SIG_FILENAME,
@@ -18,7 +19,6 @@ import type { AppRestartResult, HotUpdateApplyResult, NshHostContext, UpdateStat
 import { createUpdateHandlers } from "./updates";
 import { fetchRemoteHotBundle } from "./updates-env";
 import { requestAppRestart, resolveMacosAppBundlePath, resolveWindowsExePath } from "./updates-restart";
-import { makeSingleFileTarGz, makeTestKeyPair } from "./updates-test-helpers";
 
 const TAR_BLOCK = 512;
 const sha256 = (buf: Uint8Array | string) => createHash("sha256").update(buf).digest("hex");

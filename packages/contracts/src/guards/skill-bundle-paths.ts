@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import type { DroneSourceLockV1 } from "../nsh-protocol/types-skills.ts";
+import { hasControlChar } from "./control-chars.ts";
 
 export const MAX_BUNDLE_FILES = 64;
 export const MAX_BUNDLE_FILE_BYTES = 2 * 1024 * 1024;
@@ -35,13 +36,7 @@ const EXECUTABLE_EXTENSIONS = new Set(
 
 export const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
-export function hasControlChars(value: string): boolean {
-	for (const ch of value) {
-		const cp = ch.codePointAt(0) ?? 0;
-		if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true;
-	}
-	return false;
-}
+export { hasControlChar as hasControlChars } from "./control-chars.ts";
 
 export function isValidSkillSlug(value: string): boolean {
 	return SAFE_SLUG_RE.test(value) && !value.includes("..") && !WINDOWS_RESERVED_NAME_RE.test(value);
@@ -53,7 +48,7 @@ export function isTextBuffer(buf: Buffer): boolean {
 
 export function assertSafeBundleRelativePath(relativePath: string): string {
 	if (
-		hasControlChars(relativePath) ||
+		hasControlChar(relativePath) ||
 		relativePath !== relativePath.trim() ||
 		!relativePath ||
 		relativePath.length > 256

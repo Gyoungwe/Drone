@@ -31,7 +31,6 @@ import type { McpService } from "./mcp/service";
 import { walkProjectFiles } from "./project/files";
 import type { ProjectResourceLoader } from "./project/trust-loader";
 import type { ApprovalDecision, ApprovalService } from "./services/approvals";
-import { InstitutionalService } from "./services/institutional";
 import type { PackageService } from "./services/packages";
 import type { PermissionSettingsService } from "./services/permissions";
 import type { ProjectTrustService } from "./services/project-trust";
@@ -116,7 +115,6 @@ export class SessionService {
 	readonly permissions!: PermissionSettingsService;
 	readonly approvals!: ApprovalService;
 	readonly zotero = new ZoteroService();
-	readonly institutional = new InstitutionalService();
 	readonly sessionPermissions = new SessionPermissionService();
 	private readonly parentMode = (id: string) => this.sessionPermissions.getMode(id);
 	private readonly parentModel = (id: string) => this.registry.get(id)?.session.model;

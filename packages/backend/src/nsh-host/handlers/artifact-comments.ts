@@ -2,7 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import { atomicWriteFile } from "../../atomic-write";
+import { lstatOrNull } from "../../fs-helpers";
 import { areSameProjectPathsSync } from "../../project/project-path";
 import { droneDir } from "../../storage/drone-dir";
 import type {
@@ -32,8 +34,6 @@ export const MAX_COMMENT_BODY_LENGTH = 2_000;
 export const MAX_COMMENT_EXACT_LENGTH = 500;
 export const MAX_REANCHOR_FILE_BYTES = 2 * 1024 * 1024;
 const SHA256_RE = /^[a-f0-9]{64}$/i;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control-character rejection
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const ANCHOR_KINDS = new Set<string>(["lines", "quote", "block", "table_row", "page", "image"]);
 const COMMENT_STATUSES = new Set<string>(["draft", "submitted", "resolved", "outdated"]);
 const writeQueues = new Map<string, Promise<unknown>>();
@@ -60,18 +60,14 @@ async function resolveSafeStoreTarget(
 	const safe = await assertPathWithinRoots(target, [dir]);
 	if (!areSameProjectPathsSync(dirname(safe), await realpath(dir)))
 		throw new NshHostError("INVALID_PATH", "Comment storage path escapes managed directory");
-	const info = await lstat(safe).catch((e: NodeJS.ErrnoException) =>
-		e.code === "ENOENT" ? null : Promise.reject(e),
-	);
+	const info = await lstatOrNull(safe);
 	if (info && (info.isSymbolicLink() || !info.isFile()))
 		throw new NshHostError("INVALID_PATH", "Expected regular comment storage file");
 	return safe;
 }
 
 async function readStoreRaw(safeTarget: string): Promise<ArtifactComment[]> {
-	const info = await lstat(safeTarget).catch((e: NodeJS.ErrnoException) =>
-		e.code === "ENOENT" ? null : Promise.reject(e),
-	);
+	const info = await lstatOrNull(safeTarget);
 	if (!info) return [];
 	if (info.isSymbolicLink() || !info.isFile() || info.size > MAX_REANCHOR_FILE_BYTES)
 		throw new NshHostError("INVALID_PATH", "Invalid artifact comments storage file");
@@ -164,7 +160,7 @@ function parseBody(raw: unknown): string {
 }
 function parseOptId(raw: unknown, field: string): string | undefined {
 	if (raw === undefined) return undefined;
-	if (typeof raw !== "string" || !raw.trim() || raw.length > 128 || CONTROL_CHAR_RE.test(raw))
+	if (typeof raw !== "string" || !raw.trim() || raw.length > 128 || hasControlChar(raw))
 		throw new NshHostError("INVALID_ARGS", `Invalid ${field}`);
 	return raw.trim();
 }
@@ -179,9 +175,7 @@ function parseStatus(raw: unknown): ArtifactCommentStatus {
 	return raw as ArtifactCommentStatus;
 }
 async function readTextForReanchor(absPath: string, strict: boolean) {
-	const info = await lstat(absPath).catch((e: NodeJS.ErrnoException) =>
-		e.code === "ENOENT" ? null : Promise.reject(e),
-	);
+	const info = await lstatOrNull(absPath);
 	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > MAX_REANCHOR_FILE_BYTES) {
 		if (!strict) return null;
 		throw new NshHostError(
