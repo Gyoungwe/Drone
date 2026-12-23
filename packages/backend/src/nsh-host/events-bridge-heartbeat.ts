@@ -112,7 +112,7 @@ export function sanitizeHeartbeatText(raw: string, maxLen = MAX_SUMMARY_LENGTH):
 
 /** Tracks per-session streaming heartbeats, retry status, and throttled tool progress updates. */
 export class SessionHeartbeatTracker {
-	private readonly afterTool = new Set<string>();
+	private readonly waitingEmitted = new Set<string>();
 	private readonly toolUpdates = new Map<string, ToolUpdateThrottleEntry>();
 	private readonly throttleMs: number;
 	private readonly now: () => number;
@@ -194,11 +194,12 @@ export class SessionHeartbeatTracker {
 
 	onToolExecutionEnd(sessionId: string, toolCallId: string): void {
 		this.toolUpdates.delete(`${sessionId}:${toolCallId}`);
-		this.afterTool.add(sessionId);
+		this.waitingEmitted.delete(sessionId);
 	}
 
 	onTurnOrAssistantStart(sessionId: string, messageId: string): BridgeTraceEvent | null {
-		if (!this.afterTool.delete(sessionId)) return null;
+		if (this.waitingEmitted.has(sessionId)) return null;
+		this.waitingEmitted.add(sessionId);
 		return makeStageHeartbeat(sessionId, messageId, "等待模型响应…", "running");
 	}
 
@@ -211,7 +212,11 @@ export class SessionHeartbeatTracker {
 		if (event.type === "model_wait") return this.mapModelWait(sessionId, messageId, event);
 		if (event.type === "auto_retry_start" || event.type === "auto_retry_end")
 			return this.mapAutoRetry(sessionId, messageId, event);
-		if (event.type === "turn_start" || (event.type === "message_start" && event.message.role === "assistant"))
+		if (
+			event.type === "agent_start" ||
+			event.type === "turn_start" ||
+			(event.type === "message_start" && event.message.role === "assistant")
+		)
 			return this.onTurnOrAssistantStart(sessionId, messageId);
 		if (event.type === "tool_execution_update")
 			return this.mapToolExecutionUpdate(sessionId, messageId, event, argsByCall?.get(event.toolCallId));
@@ -219,7 +224,7 @@ export class SessionHeartbeatTracker {
 	}
 
 	clear(sessionId: string): void {
-		this.afterTool.delete(sessionId);
+		this.waitingEmitted.delete(sessionId);
 		const prefix = `${sessionId}:`;
 		for (const key of this.toolUpdates.keys()) {
 			if (key.startsWith(prefix)) this.toolUpdates.delete(key);

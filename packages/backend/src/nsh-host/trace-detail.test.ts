@@ -161,6 +161,9 @@ function createEventHarness() {
 	};
 }
 
+const isStepStage = (e: DroneEvent): e is TraceStageEvent =>
+	e.type === "tool_stage" && "steps" in e && Array.isArray(e.steps) && e.steps.length > 0;
+
 it("streams thinking deltas with durationMs and sanitized detail", () => {
 	vi.useFakeTimers();
 	try {
@@ -183,7 +186,7 @@ it("streams thinking deltas with durationMs and sanitized detail", () => {
 		harness.send({ type: "agent_end", messages: [] });
 		harness.stop();
 
-		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
+		const stages = harness.emitted.filter(isStepStage);
 		expect(stages[0]?.steps?.[0]).toMatchObject({ kind: "thinking", label: "思考中", status: "running" });
 		expect(stages[1]?.steps?.[0]).toMatchObject({
 			kind: "thinking",
@@ -239,7 +242,7 @@ it("emits fallback deep-thinking step when reasoning tokens exist without thinki
 		},
 	});
 	harness.stop();
-	const stage = harness.emitted.find((e): e is TraceStageEvent => e.type === "tool_stage");
+	const stage = harness.emitted.find(isStepStage);
 	expect(stage?.steps?.[0]).toMatchObject({
 		kind: "thinking",
 		label: "深度思考",
@@ -277,7 +280,7 @@ it("finalizes dangling thinking before tool_execution_start without duplicating 
 		harness.send({ type: "agent_end", messages: [] });
 		harness.stop();
 
-		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
+		const stages = harness.emitted.filter(isStepStage);
 		const runningId = stages[0]?.steps?.[0]?.id;
 		expect(runningId).toMatch(/^think-a-.+-0-300$/);
 		expect(stages[2]?.steps?.[0]).toMatchObject({
@@ -316,7 +319,7 @@ it("finalizes dangling thinking on assistant message_end", () => {
 		});
 		harness.stop();
 
-		const stages = harness.emitted.filter((e): e is TraceStageEvent => e.type === "tool_stage");
+		const stages = harness.emitted.filter(isStepStage);
 		const runningId = stages[0]?.steps?.[0]?.id;
 		expect(runningId).toMatch(/^think-a-.+-0-400$/);
 		expect(stages[0]?.steps?.[0]).toMatchObject({

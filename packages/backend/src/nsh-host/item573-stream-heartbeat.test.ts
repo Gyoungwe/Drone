@@ -22,27 +22,43 @@ type ToolStageTraceEvent = Extract<DroneEvent, { type: "tool_stage" }> & {
 	steps?: ProcessTraceStep[];
 };
 
+const isStepStage = (e: DroneEvent): e is ToolStageTraceEvent =>
+	e.type === "tool_stage" && "steps" in e && Array.isArray(e.steps) && e.steps.length > 0;
+const baseRoute = {
+	domains: ["lab-engineering"],
+	source: "jev" as const,
+	engine: "laya-local" as const,
+	named: [],
+	confidence: 0.9,
+	text: "hint text",
+};
+const routeHintMsg = (latencyMs: number, timestamp: number) => ({
+	role: "custom",
+	customType: ROUTE_HINT_CUSTOM_TYPE,
+	content: baseRoute.text,
+	details: { v: 1, ...baseRoute, latencyMs },
+	timestamp,
+});
+
 const noop = () => undefined;
 
-afterEach(() => {
-	vi.useRealTimers();
-});
+afterEach(() => vi.useRealTimers());
 
 function createBridgeFixture() {
 	let listener: ((sessionId: string, event: SessionEvent) => void) | undefined;
 	const emitted: DroneEvent[] = [];
 	const messageIds = new Map<string, string>();
-	const backend = {
-		sessions: {
-			onEvent: (fn: (sessionId: string, event: SessionEvent) => void) => {
-				listener = fn;
-				return () => {
-					listener = undefined;
-				};
-			},
-		},
-	} as unknown as Partial<BackendServices>;
-	const detach = bridgeBackendEvents(backend, (event) => emitted.push(event), messageIds);
+	const onEvent = (fn: (sessionId: string, event: SessionEvent) => void) => {
+		listener = fn;
+		return () => {
+			listener = undefined;
+		};
+	};
+	const detach = bridgeBackendEvents(
+		{ sessions: { onEvent } } as unknown as Partial<BackendServices>,
+		(event) => emitted.push(event),
+		messageIds,
+	);
 	return {
 		emit: (sessionId: string, event: SessionEvent) => listener?.(sessionId, event),
 		emitted,
@@ -208,6 +224,7 @@ it("maps model_wait lifecycle events without leaking secrets", () => {
 	});
 	const stages = emitted.filter((e): e is ToolStageTraceEvent => e.type === "tool_stage");
 	expect(stages.map((s) => ({ phase: s.phase, stage: s.stage }))).toEqual([
+		{ phase: "running", stage: "等待模型响应…" },
 		{ phase: "running", stage: "等待模型响应（已静默 >60s）" },
 		{ phase: "running", stage: "模型已恢复响应" },
 		{ phase: "error", stage: "等待模型响应超时，请重试" },
@@ -234,6 +251,7 @@ it("maps auto_retry lifecycle events without leaking secrets", () => {
 	} as unknown as SessionEvent);
 	const stages = emitted.filter((e): e is ToolStageTraceEvent => e.type === "tool_stage");
 	expect(stages.map((s) => ({ phase: s.phase, stage: s.stage }))).toEqual([
+		{ phase: "running", stage: "等待模型响应…" },
 		{ phase: "running", stage: "连接中断，正在自动重试 (2/3)…" },
 		{ phase: "running", stage: "连接已恢复，等待模型响应…" },
 		{ phase: "error", stage: "ECONNRESET Bearer [REDACTED]" },
@@ -299,7 +317,7 @@ it("emits a single post-tool wait heartbeat on turn_start/message_start and pres
 
 	emit({ type: "turn_start" });
 	emit(assistantStart(10));
-	expect(emitted.filter((e) => e.type === "tool_stage")).toHaveLength(0);
+	expect(emitted.filter((e) => e.type === "tool_stage")).toHaveLength(1);
 
 	emit({ type: "tool_execution_start", toolCallId: "t1", toolName: "codemode", args: { code: "ssh run" } });
 	emit({
@@ -315,7 +333,7 @@ it("emits a single post-tool wait heartbeat on turn_start/message_start and pres
 	emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 500 });
 
 	const stages = emitted.filter((e): e is ToolStageTraceEvent => e.type === "tool_stage");
-	expect(stages.filter((s) => s.stage === "等待模型响应…")).toHaveLength(1);
+	expect(stages.filter((s) => s.stage === "等待模型响应…")).toHaveLength(2);
 	for (const stage of stages) {
 		expect(stage.activeRunId).toBe(run?.activeRunId);
 		expect(stage.runStartedAt).toBe(run?.runStartedAt);
@@ -323,15 +341,39 @@ it("emits a single post-tool wait heartbeat on turn_start/message_start and pres
 	detach();
 });
 
+it("wakes frontend on backend-initiated agent_start before drone-route-hint and 131s silence", () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(1_000_000);
+	const { events, control, emitted, detach } = createClockPipeline();
+	const emit = (ev: unknown) => events.emit("s-clock", ev as SessionEvent);
+	emit({ type: "agent_start" });
+	const run = control.listActiveSessionRuntime()[0];
+	emit({ type: "turn_start" });
+	emit({ type: "message_start", message: { role: "assistant", content: [], timestamp: 1_000_000 } });
+	emit({ type: "message_end", message: routeHintMsg(420, 1_000_100) });
+	vi.advanceTimersByTime(60_000);
+	emit({ type: "model_wait", status: "waiting", lastActivityAt: 1_000_100, timeoutMs: 300_000 });
+	vi.advanceTimersByTime(71_000);
+	emit({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
+
+	const stages = emitted.filter((e): e is ToolStageTraceEvent => e.type === "tool_stage");
+	expect(stages.map((s) => ({ phase: s.phase, stage: s.stage }))).toEqual([
+		{ phase: "running", stage: "等待模型响应…" },
+		{ phase: "done", stage: "任务分配" },
+		{ phase: "running", stage: "等待模型响应（已静默 >60s）" },
+		{ phase: "running", stage: "思考中" },
+	]);
+	const firstMessageId = stages[0]?.messageId;
+	expect(firstMessageId).toBeTruthy();
+	for (const stage of stages) {
+		expect(stage.messageId).toBe(firstMessageId);
+		expect(stage.activeRunId).toBe(run?.activeRunId);
+		expect(stage.runStartedAt).toBe(run?.runStartedAt);
+	}
+	detach();
+});
+
 it("copies valid latencyMs into durationMs in routing() and live message_end events", () => {
-	const baseRoute = {
-		domains: ["lab-engineering"],
-		source: "jev" as const,
-		engine: "laya-local" as const,
-		named: [],
-		confidence: 0.91,
-		text: "private",
-	};
 	expect(routing({ ...baseRoute, latencyMs: 4646.4 }).durationMs).toBe(4646);
 	expect(routing({ ...baseRoute, latencyMs: -5 }).durationMs).toBeUndefined();
 	expect(routing({ ...baseRoute, latencyMs: Number.NaN }).durationMs).toBeUndefined();
@@ -339,25 +381,8 @@ it("copies valid latencyMs into durationMs in routing() and live message_end eve
 
 	const { emit, emitted, detach } = createBridgeFixture();
 	emit("s1", { type: "agent_start" });
-	emit("s1", {
-		type: "message_end",
-		message: {
-			role: "custom",
-			customType: ROUTE_HINT_CUSTOM_TYPE,
-			content: "hint text",
-			details: {
-				v: 1,
-				domains: ["lab-engineering"],
-				source: "jev",
-				engine: "laya-local",
-				confidence: 0.91,
-				named: [],
-				latencyMs: 4646,
-			},
-			timestamp: 100,
-		},
-	} as unknown as SessionEvent);
-	const stage = emitted.find((e): e is ToolStageTraceEvent => e.type === "tool_stage");
+	emit("s1", { type: "message_end", message: routeHintMsg(4646, 100) } as unknown as SessionEvent);
+	const stage = emitted.find(isStepStage);
 	expect(stage?.steps?.[0]).toMatchObject({
 		id: "route",
 		kind: "jev",
