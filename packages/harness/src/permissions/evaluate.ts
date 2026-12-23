@@ -25,7 +25,7 @@ import { confirmViaUi } from "./confirm.ts";
 import { guardHarnessConfigToolCall } from "./harness-config-guard.ts";
 import { suggestPattern, toolTargetPath } from "./paths.ts";
 import { applyRunDirGuard, type RunDirGuardContext } from "./run-dir-guard.ts";
-import { guardTaintedToolCall, readCtxTaintContext } from "./taint-guard.ts";
+import { guardTaintedToolCall, readCtxTaintContext, type TaintTrustTier } from "./taint-guard.ts";
 import { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone.ts";
 import type { WorkspacesConfig } from "./workspaces.ts";
@@ -46,6 +46,7 @@ export interface PermissionEvalDeps {
 	readonly irreversibleMode: () => PermissionMode;
 	readonly confirm?: PermissionConfirm;
 	readonly tainted?: () => boolean;
+	readonly trustTier?: () => TaintTrustTier | undefined;
 	readonly taintSources?: () => readonly string[];
 	readonly interactive?: () => boolean;
 	readonly isChildSession?: () => boolean;
@@ -280,17 +281,17 @@ async function applyTaintGuard(
 	projectRoot: string | null,
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const ctxTaint = readCtxTaintContext(ctx);
-	const tainted = deps.tainted?.() ?? ctxTaint?.tainted ?? false;
-	if (!tainted) return undefined;
+	const trustTier = deps.trustTier?.() ?? ctxTaint?.trustTier;
+	const tainted = deps.tainted?.() ?? ctxTaint?.tainted ?? (Boolean(trustTier) && trustTier !== "internal");
+	if (!tainted && (!trustTier || trustTier === "internal")) return undefined;
 	const taintSources = deps.taintSources?.() ?? ctxTaint?.taintSources ?? [];
-	const depsInteractive = deps.interactive?.();
-	const ctxInteractive = ctxTaint?.interactive;
 	const interactive =
-		depsInteractive === false || ctxInteractive === false
-			? false
-			: ctxInteractive === true || depsInteractive === true;
+		deps.interactive?.() !== false &&
+		ctxTaint?.interactive !== false &&
+		(ctxTaint?.interactive === true || deps.interactive?.() === true);
 	const decision = guardTaintedToolCall(event, {
 		tainted: true,
+		...(trustTier ? { trustTier } : {}),
 		taintSources,
 		interactive,
 		projectRoot,

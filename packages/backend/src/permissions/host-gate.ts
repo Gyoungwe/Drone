@@ -9,6 +9,8 @@ import {
 	type PermissionConfirm,
 	type PermissionMode,
 	type PermissionResult,
+	resolveTrustTier,
+	type TaintTrustTier,
 } from "@gyoungwe/drone-contracts/permissions";
 
 import type { BundledExtensionPackage } from "../extensions/bundled";
@@ -29,7 +31,14 @@ export interface PermissionGateOptions {
 	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. */
 	irreversibleMode?: () => PermissionMode;
 	/** Optional taint state for the session; when tainted, mode-independent taint-guard enforces high-risk tool gates. */
-	getTaint?: () => { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean } | undefined;
+	getTaint?: () =>
+		| {
+				tainted: boolean;
+				trustTier?: TaintTrustTier;
+				taintSources?: readonly string[];
+				interactive?: boolean;
+		  }
+		| undefined;
 	/** True when this permission gate protects a child/subagent session (forbids persistent harness mutations). */
 	isChildSession?: boolean;
 	/** Optional bioinformatics run-dir isolation context for mode-independent L1 path & bash isolation gating. */
@@ -123,7 +132,12 @@ function withCtxOverrides(
 	overrides: {
 		cwd?: string;
 		overrideCwd?: boolean;
-		taintContext?: { tainted: boolean; taintSources?: readonly string[]; interactive: boolean };
+		taintContext?: {
+			tainted: boolean;
+			trustTier?: TaintTrustTier;
+			taintSources?: readonly string[];
+			interactive: boolean;
+		};
 		isChildSession?: boolean;
 		runDirContext?: {
 			runDir?: string;
@@ -147,9 +161,12 @@ function withCtxOverrides(
 
 function buildTaintContext(options: PermissionGateOptions | undefined, interactive: boolean) {
 	const taint = options?.getTaint?.();
-	if (!taint?.tainted) return undefined;
+	if (!taint) return undefined;
+	const trustTier = resolveTrustTier(taint);
+	if (!taint.tainted && trustTier === "internal") return undefined;
 	return {
 		tainted: true,
+		trustTier,
 		...(taint.taintSources?.length ? { taintSources: taint.taintSources } : {}),
 		interactive: taint.interactive !== undefined ? taint.interactive === true : interactive,
 	};

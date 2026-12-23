@@ -1,3 +1,4 @@
+import { mergeTrustTiers, parseTrustTier, resolveTrustTier } from "@gyoungwe/drone-contracts/permissions";
 import { BOT_ID_PATTERN } from "../bots/catalog";
 import { createLogger } from "../log";
 import type { EventBus } from "../session-engine/sdk";
@@ -29,6 +30,7 @@ interface SpawnRunContext {
 	runId?: unknown;
 	resumeSessionFile?: unknown;
 	tainted?: unknown;
+	trustTier?: unknown;
 	taintSources?: unknown;
 	runDir?: unknown;
 	protectedDataDirs?: unknown;
@@ -76,7 +78,13 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	);
 	const resumeSessionFile = nonEmptyStr(raw.resumeSessionFile) ?? nonEmptyStr(runContext.resumeSessionFile);
 	const taintSources = mergeSources(strList(raw.taintSources), strList(runContext.taintSources));
-	const tainted = raw.tainted === true || runContext.tainted === true || taintSources.length > 0;
+	const explicitTier = mergeTrustTiers(parseTrustTier(raw.trustTier), parseTrustTier(runContext.trustTier));
+	const trustTier = resolveTrustTier({
+		tainted: raw.tainted === true || runContext.tainted === true,
+		taintSources,
+		...(explicitTier !== "internal" ? { trustTier: explicitTier } : {}),
+	});
+	const tainted = trustTier !== "internal";
 	const runDir = nonEmptyStr(raw.runDir) ?? nonEmptyStr(runContext.runDir);
 	const protectedDataDirs = mergeSources(
 		strList(raw.protectedDataDirs),
@@ -107,7 +115,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		parentHasUser: runContext.parentHasUser === true && !isBackground && Boolean(deps.gate),
 		permission: (raw.permission === "full" ? "full" : "ask") as "ask" | "full",
 		...(resumeSessionFile ? { resumeSessionFile } : {}),
-		...(tainted ? { tainted: true } : {}),
+		...(tainted ? { tainted: true, trustTier } : {}),
 		...(taintSources.length ? { taintSources } : {}),
 		...(runDir ? { runDir } : {}),
 		...(protectedDataDirs.length ? { protectedDataDirs } : {}),
@@ -181,8 +189,13 @@ function bindSpawnParent(
 			: Math.max(1, parsed.depth);
 	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
 	const mergedTaintSources = mergeSources(parentContext?.taintSources, parsed.taintSources);
-	const effectiveTainted =
-		parsed.tainted === true || parentContext?.tainted === true || mergedTaintSources.length > 0;
+	const mergedExplicitTier = mergeTrustTiers(parentContext?.trustTier, parsed.trustTier);
+	const effectiveTrustTier = resolveTrustTier({
+		tainted: parsed.tainted === true || parentContext?.tainted === true,
+		taintSources: mergedTaintSources,
+		...(mergedExplicitTier !== "internal" ? { trustTier: mergedExplicitTier } : {}),
+	});
+	const effectiveTainted = effectiveTrustTier !== "internal";
 	const effectiveRunDir = parentContext?.runDir ?? parsed.runDir;
 	const mergedProtectedDataDirs = mergeSources(parentContext?.protectedDataDirs, parsed.protectedDataDirs);
 	const parentHasRunDirGuard = Boolean(parentContext?.runDir || parentContext?.protectedDataDirs?.length);
@@ -197,7 +210,7 @@ function bindSpawnParent(
 			depth: effectiveDepth,
 			parentHasUser: effectiveParentHasUser,
 			permission: parentIsTrusted ? parsed.permission : "ask",
-			...(effectiveTainted ? { tainted: true } : {}),
+			...(effectiveTainted ? { tainted: true, trustTier: effectiveTrustTier } : {}),
 			...(mergedTaintSources.length ? { taintSources: mergedTaintSources } : {}),
 			...(effectiveRunDir ? { runDir: effectiveRunDir } : {}),
 			...(mergedProtectedDataDirs.length ? { protectedDataDirs: mergedProtectedDataDirs } : {}),
@@ -231,7 +244,7 @@ function attachChildContext(
 					effectiveMode: session.effectiveMode,
 					getEffectiveMode,
 					...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
-					...(req.tainted ? { tainted: true } : {}),
+					...(req.tainted ? { tainted: true, ...(req.trustTier ? { trustTier: req.trustTier } : {}) } : {}),
 					...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
 					...(req.runDir ? { runDir: req.runDir } : {}),
 					...(req.protectedDataDirs?.length ? { protectedDataDirs: req.protectedDataDirs } : {}),

@@ -172,6 +172,7 @@ export interface PiBotsRunRecord {
 	state: PiBotsRunState | "stalled" | "parked";
 	activitySeq?: number;
 	tainted?: boolean;
+	trustTier?: "internal" | "curated_api" | "untrusted";
 	taintSources?: string[];
 	revision: number;
 	dispatchId?: string;
