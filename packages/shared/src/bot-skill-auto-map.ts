@@ -18,17 +18,45 @@ export interface SkillAutoMapInput {
 
 const MAIN_PLAYBOOK_PATTERN = /^main-/iu;
 
+/**
+ * Core general bioinformatics, statistics, compute, plotting, and bio-database domains
+ * eligible for automatic preload on the `analysis` specialist bot.
+ * Specialized vertical domains (wet-lab, imaging, materials/geo, drug/chem) stay on-demand
+ * via router keyword matching or `skill_search`.
+ */
 const ANALYSIS_DOMAINS = new Set<string>([
 	"single-cell-omics",
 	"genomics",
-	"chem-protein-drug",
 	"stats-ml",
-	"imaging-medical",
-	"physics-geo-materials",
 	"data-compute",
 	"figures-presentation",
 	"bio-databases",
+]);
+
+/** Domains explicitly excluded from unconditional `analysis` preload (even on text hits). */
+const ANALYSIS_ON_DEMAND_DOMAINS = new Set<string>([
 	"lab-engineering",
+	"imaging-medical",
+	"physics-geo-materials",
+	"chem-protein-drug",
+]);
+
+/**
+ * Highly specialized wet-lab, cloud-lab, lab-hardware, and flow-cytometry skills kept on-demand
+ * regardless of domain, repo (`bioskills`), or description keywords.
+ */
+export const ANALYSIS_ON_DEMAND_SKILLS = new Set<string>([
+	"flowkit",
+	"flowio",
+	"adaptyv",
+	"benchling-integration",
+	"ginkgo-cloud-lab",
+	"lab-hardware-cad",
+	"labarchive-integration",
+	"omero-integration",
+	"opentrons-integration",
+	"protocolsio-integration",
+	"pylabrobot",
 ]);
 
 const LITERATURE_DOMAINS = new Set<string>(["literature-web"]);
@@ -67,9 +95,12 @@ export function matchAutoSpecialistBots(skill: SkillAutoMapInput): BuiltinSpecia
 	const domain = skill.domain?.trim().toLowerCase() ?? "";
 	const repo = `${skill.repository ?? ""} ${skill.path ?? ""}`.trim();
 	const text = `${name} ${skill.description ?? ""}`.trim();
+	const skipAnalysis =
+		ANALYSIS_ON_DEMAND_SKILLS.has(name.toLowerCase()) ||
+		(domain !== "" && ANALYSIS_ON_DEMAND_DOMAINS.has(domain));
 
 	if (domain) {
-		if (ANALYSIS_DOMAINS.has(domain)) return ["analysis"];
+		if (ANALYSIS_DOMAINS.has(domain)) return skipAnalysis ? [] : ["analysis"];
 		if (LITERATURE_DOMAINS.has(domain)) return ["literature"];
 		if (KNOWLEDGE_DOMAINS.has(domain)) return ["knowledge"];
 		if (domain === "writing-review") {
@@ -81,12 +112,12 @@ export function matchAutoSpecialistBots(skill: SkillAutoMapInput): BuiltinSpecia
 		}
 	}
 
-	if (ANALYSIS_TEXT_PATTERN.test(text)) matched.add("analysis");
+	if (!skipAnalysis && ANALYSIS_TEXT_PATTERN.test(text)) matched.add("analysis");
 	if (LITERATURE_TEXT_PATTERN.test(text)) matched.add("literature");
 	if (KNOWLEDGE_TEXT_PATTERN.test(text)) matched.add("knowledge");
 	if (REVIEW_TEXT_PATTERN.test(text)) matched.add("review");
 
-	if (matched.size === 0 && ANALYSIS_REPO_PATTERN.test(repo)) {
+	if (!skipAnalysis && matched.size === 0 && ANALYSIS_REPO_PATTERN.test(repo)) {
 		matched.add("analysis");
 	}
 

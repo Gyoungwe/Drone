@@ -10,7 +10,7 @@ import {
 	PI_CORE_ASK_TOPIC,
 } from "../src/extensions/host-bus-handlers";
 import { AskGate } from "../src/session/ask-gate";
-import { activateAllowedDeferredTools } from "../src/tools/subagent/child-extensions";
+import { activateAllowedDeferredTools, MAX_DIRECT_CHILD_TOOLS } from "../src/tools/subagent/child-extensions";
 import { ChildPermissionContextRegistry } from "../src/tools/subagent/child-permission-context";
 
 const SAMPLE_QUESTIONS = [
@@ -312,5 +312,31 @@ describe("activateAllowedDeferredTools (bot child deferred tool compatibility)",
 		]);
 		expect(added).toEqual(["research_search_sources", "knowledge_search", "ssh"]);
 		expect(active).toEqual(["read", "set_status", "research_search_sources", "knowledge_search", "ssh"]);
+	});
+
+	it("caps direct child tools at 8 while reserving tool_search and codemode slots", () => {
+		expect(MAX_DIRECT_CHILD_TOOLS).toBe(8);
+		let active = ["read", "grep", "find", "ls", "write", "edit", "bash", "contact_supervisor"];
+		const all = [...active, "bot_report", "analysis_run", "tool_search", "codemode"];
+		const session = {
+			getAllTools: () => all.map((name) => ({ name })),
+			getActiveToolNames: () => [...active],
+			setActiveToolsByName: (names: string[]) => {
+				active = [...names];
+			},
+		};
+		activateAllowedDeferredTools(session, all);
+		expect(active).toHaveLength(8);
+		expect(active).toEqual([
+			"read",
+			"grep",
+			"write",
+			"edit",
+			"bash",
+			"bot_report",
+			"tool_search",
+			"codemode",
+		]);
+		expect(active).not.toContain("analysis_run");
 	});
 });

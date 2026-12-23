@@ -19,7 +19,11 @@ import {
 	SettingsManager,
 } from "../session-engine/sdk";
 import { SessionService } from "../session-service";
-import { activateAllowedDeferredTools, childExtensionOptions } from "../tools/subagent/child-extensions";
+import {
+	activateAllowedDeferredTools,
+	childExtensionOptions,
+	MAX_DIRECT_CHILD_TOOLS,
+} from "../tools/subagent/child-extensions";
 import { childMcpExtensions, resolveChildMcpServers } from "../tools/subagent/child-mcp";
 
 const HARNESS_AGENTS_DIR = resolve(import.meta.dirname, "../../../harness/agents");
@@ -219,26 +223,26 @@ async function openChildBotSession(botId: string, botFile: string) {
 	return { session, tools };
 }
 
-it("analysis child bot loads full domain entries and receives analysis_run, evidence_capture, bio_environment, ssh", async () => {
+it("analysis child bot loads full domain entries, caps turn-1 active tools <= 8, and defers heavy tools", async () => {
 	const { session, tools } = await openChildBotSession("analysis", "analysis.md");
 	try {
 		expect(tools).toEqual(expect.arrayContaining(["bot_report", "subagent", "memory_save"]));
 		expect(tools).not.toContain("set_status");
 		const active = session.getActiveToolNames();
-		expect(active).toEqual(
-			expect.arrayContaining([
-				"analysis_run",
-				"evidence_capture",
-				"bio_environment",
-				"bio_env_registry",
-				"ssh",
-				"memory_save",
-				"bash",
-				"write",
-				"edit",
-			]),
-		);
+		expect(active.length).toBeLessThanOrEqual(MAX_DIRECT_CHILD_TOOLS);
+		expect(active).toEqual(expect.arrayContaining(["read", "grep", "find", "write", "edit", "bash"]));
+		expect(active).not.toContain("analysis_run");
 		expect(active).not.toContain("set_status");
+		const allTools = session.getAllTools();
+		for (const deferredName of [
+			"analysis_run",
+			"evidence_capture",
+			"bio_environment",
+			"bio_env_registry",
+			"ssh",
+		]) {
+			expect(allTools.find((t) => t.name === deferredName)?.exposure).toBe("deferred");
+		}
 	} finally {
 		session.dispose();
 	}
