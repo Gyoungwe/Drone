@@ -184,11 +184,15 @@ describe("Jev fallback to the rule layer", () => {
 });
 
 describe("Jev turn routing follow-up context", () => {
-	it("attaches a scrubbed <=180-char previous user intent excerpt only for short follow-ups", async () => {
+	it("attaches a scrubbed <=80-char previous user intent excerpt only for short referential follow-ups", async () => {
 		const prevLong = `${"请基于当前差异表达结果表做确定性复核并走证据飞轮闭环验证，使用密码 token=secret-value-12345。".repeat(4)}`;
 		const shortMsg = buildTurnRoutingMessage("继续闭环", prevLong);
-		expect(shortMsg.startsWith("继续闭环\n上一轮用户意图摘录：")).toBe(true);
-		const excerpt = shortMsg.split("上一轮用户意图摘录：")[1] ?? "";
+		expect(
+			shortMsg.startsWith(
+				"Current turn (primary): 继续闭环\nPrior turn context (secondary, ignore if topic changed): ",
+			),
+		).toBe(true);
+		const excerpt = shortMsg.split("Prior turn context (secondary, ignore if topic changed): ")[1] ?? "";
 		expect(excerpt.length).toBeLessThanOrEqual(PREVIOUS_USER_INTENT_LIMIT);
 		expect(shortMsg).not.toContain("secret-value-12345");
 		expect(shortMsg).toContain(REDACTED);
@@ -198,6 +202,10 @@ describe("Jev turn routing follow-up context", () => {
 		expect(longCurrent.length).toBeGreaterThanOrEqual(80);
 		expect(buildTurnRoutingMessage(longCurrent, prevLong)).toBe(longCurrent);
 		expect(buildTurnRoutingMessage("jev路由一下", undefined)).toBe("jev路由一下");
+		// Non-referential short utterance does NOT concatenate prior user intent
+		expect(buildTurnRoutingMessage("jev路由一下", "帮我检查转录组差异表达胶囊并完成复核")).toBe(
+			"jev路由一下",
+		);
 
 		const seen: Record<string, string>[] = [];
 		const jev: JevAccess = {
@@ -207,10 +215,13 @@ describe("Jev turn routing follow-up context", () => {
 				return { choice: "single-cell-omics", confidence: 0.85 };
 			},
 		};
-		const res = await classifyTurn(jev, "jev路由一下", 0.6, "帮我检查转录组差异表达胶囊并完成复核");
+		const res = await classifyTurn(jev, "继续jev路由一下", 0.6, "帮我检查转录组差异表达胶囊并完成复核");
 		expect(res).toEqual({ domain: "single-cell-omics", confidence: 0.85 });
 		expect(seen).toEqual([
-			{ message: "jev路由一下\n上一轮用户意图摘录：帮我检查转录组差异表达胶囊并完成复核" },
+			{
+				message:
+					"Current turn (primary): 继续jev路由一下\nPrior turn context (secondary, ignore if topic changed): 帮我检查转录组差异表达胶囊并完成复核",
+			},
 		]);
 	});
 });

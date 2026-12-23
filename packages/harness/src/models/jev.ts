@@ -1,5 +1,11 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
-import { DOMAINS, isMetaConversation } from "@gyoungwe/drone-contracts";
+import {
+	DOMAINS,
+	hasReferentialCue,
+	isMetaConversation,
+	matchIntentGate,
+	stripNegatedClauses,
+} from "@gyoungwe/drone-contracts";
 import { stripCapabilityInstructions } from "../router/route-carry.ts";
 import { scrub } from "./scrub.ts";
 import type { ModelSettings } from "./settings.ts";
@@ -25,8 +31,8 @@ const DESCRIPTION_LIMIT = 1_000;
 export const TURN_TEXT_LIMIT = 2_000;
 /** Short referential utterances below this length may include a bounded previous user intent excerpt. */
 const SHORT_TURN_CONTEXT_THRESHOLD = 80;
-/** Hard cap for the previous user intent excerpt appended to short follow-ups (no files/memory). */
-export const PREVIOUS_USER_INTENT_LIMIT = 180;
+/** Hard cap for the previous user intent excerpt appended to short referential follow-ups (no files/memory). */
+export const PREVIOUS_USER_INTENT_LIMIT = 80;
 const NO_DOMAIN = "none";
 
 /**
@@ -107,18 +113,24 @@ const TURN_QUESTION = {
 /**
  * Builds the scrubbed outbound `message` for Jev turn routing.
  * Strict data-egress boundary: never includes file contents, sample data, assistant output, or memory.
- * Short referential utterances may receive a scrubbed previous intent excerpt (<= 180 chars); standalone
- * definition questions and meta dialogue never receive one.
+ * Only short referential utterances (not hitting Intent Gate) receive a bounded <= 80-char prior excerpt.
  */
 export function buildTurnRoutingMessage(text: string, previousUserText?: string): string {
 	const cleaned = stripCapabilityInstructions(text).text;
-	const current = scrub(cleaned, TURN_TEXT_LIMIT);
+	if (!cleaned.trim()) return "";
+	if (isMetaConversation(cleaned) || matchIntentGate(cleaned)) return scrub(cleaned, TURN_TEXT_LIMIT);
+	if (cleaned.length >= SHORT_TURN_CONTEXT_THRESHOLD) return scrub(cleaned, TURN_TEXT_LIMIT);
+	const current = scrub(stripNegatedClauses(cleaned), TURN_TEXT_LIMIT);
 	if (!current) return "";
-	if (isMetaConversation(cleaned)) return current;
-	if (current.length >= SHORT_TURN_CONTEXT_THRESHOLD || !previousUserText) return current;
-	const previous = scrub(stripCapabilityInstructions(previousUserText).text, PREVIOUS_USER_INTENT_LIMIT);
+	if (!previousUserText || !hasReferentialCue(cleaned)) {
+		return current;
+	}
+	const previous = scrub(
+		stripNegatedClauses(stripCapabilityInstructions(previousUserText).text),
+		PREVIOUS_USER_INTENT_LIMIT,
+	);
 	if (!previous || previous === current) return current;
-	return `${current}\n上一轮用户意图摘录：${previous}`;
+	return `Current turn (primary): ${current}\nPrior turn context (secondary, ignore if topic changed): ${previous}`;
 }
 
 export interface TurnClassificationDetail {

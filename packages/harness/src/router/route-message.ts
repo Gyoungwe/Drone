@@ -23,7 +23,7 @@ export interface TurnRoute {
 
 export interface RoutingHint {
 	domains: string[];
-	source: "rule" | "jev" | "carry" | "named";
+	source: "rule" | "jev" | "carry" | "named" | "meta";
 	confidence?: number;
 	engine?: string;
 	category?: string;
@@ -118,7 +118,7 @@ export function buildPreTurnMessage(
 	const explicitReview = prompt ? explicitReviewDispatchSuggestion(prompt, canDelegate) : undefined;
 	if (!turn.hint && !recall?.contextBlock && !explicitReview && !planGuidance) return undefined;
 	const parts: string[] = [];
-	if (turn.hint) {
+	if (turn.hint && turn.hint.details.source !== "meta" && turn.hint.domains.length > 0) {
 		const explicitRequest = turn.hint.details.explicitCapabilityRequest === true;
 		const isNamed = turn.hint.details.source === "named";
 		const newDomains = turn.hint.newlyUnlockedDomains ?? [];

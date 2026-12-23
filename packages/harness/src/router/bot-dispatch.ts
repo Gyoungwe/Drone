@@ -1,3 +1,5 @@
+import { matchIntentGate } from "@gyoungwe/drone-contracts";
+
 interface BotDispatchRoute {
 	readonly botId: string;
 	readonly playbook: string;
@@ -9,15 +11,32 @@ const DOMAIN_TO_BOT_ROUTE: Readonly<Record<string, BotDispatchRoute>> = {
 	"knowledge-base": { botId: "knowledge", playbook: "knowledge-search-check" },
 	"single-cell-omics": { botId: "analysis", playbook: "differential-expression" },
 	genomics: { botId: "analysis", playbook: "evidence-flywheel" },
-	"writing-review": { botId: "review", playbook: "result-review" },
 };
 
 export const AVAILABLE_BOT_ROUTES = [
-	...new Set(Object.values(DOMAIN_TO_BOT_ROUTE).map((r) => `${r.botId}/${r.playbook}`)),
+	...new Set([
+		...Object.values(DOMAIN_TO_BOT_ROUTE).map((r) => `${r.botId}/${r.playbook}`),
+		"review/result-review",
+	]),
 ].join(", ");
 
+const DRAFTING_NEW_DOC_RE =
+	/(?:撰写|起草|写一?份|写一?篇|按.{0,12}格式写|基金申请|研究计划书?|不含结果|润色全文|改写|\b(?:draft|write\s+(?:a|the)?\s*(?:grant|proposal|plan|manuscript|section))\b)/iu;
+
+const EXPLICIT_FLYWHEEL_RE =
+	/(?:(?:跑|进行|做|启动|执行)(?:一遍|一次)?(?:证据)?飞轮|\bevidence[- ]?flywheel\b)/iu;
+
+function isActionableReviewPrompt(prompt?: string): boolean {
+	if (!prompt) return false;
+	const cleaned = stripQuotedSegments(prompt).trim();
+	if (!cleaned || NEGATED_REVIEW_RE.test(cleaned) || DRAFTING_NEW_DOC_RE.test(cleaned)) return false;
+	return REVIEW_DELIVERABLE_CUE_RE.test(cleaned) && !PURE_QA_QUESTION_RE.test(cleaned);
+}
+
 /** Maps routed capability domain IDs to a canonical `botId/playbook` route string, or `"none"`. */
-export function domainToBotRoute(domains: readonly string[]): string {
+export function domainToBotRoute(domains: readonly string[], prompt?: string): string {
+	if (prompt && EXPLICIT_FLYWHEEL_RE.test(stripQuotedSegments(prompt))) return "analysis/evidence-flywheel";
+	if (domains.includes("writing-review") && isActionableReviewPrompt(prompt)) return "review/result-review";
 	for (const domain of domains) {
 		const route = DOMAIN_TO_BOT_ROUTE[domain];
 		if (route) return `${route.botId}/${route.playbook}`;
@@ -69,7 +88,7 @@ export const BOT_DISPATCH_MIN_CONFIDENCE = 0.85;
 const SHORT_DIRECT_QUERY_MAX_CHARS = 30;
 
 const MULTI_STEP_WORK_CUE_RE =
-	/(?:(?:帮我|请)?(?:做|跑|执行|进行)(?:一遍|一次|个)?(?:.{0,8}(?:分析|差异|聚类|富集|建模|综述|审稿|复核|终审|核验|流程|管线|脚本|实验))|(?:帮我|请|帮忙)(?:审稿|审核|复核|终审|审查|核验|分析|润色|撰写|起草)|撰写|起草|润色全文|系统综述|文献调研|独立(?:审核|复核|终审|核验)|逐条(?:修改意见|审稿|核对)|\b(?:run|execute|perform|conduct|draft|write|audit|verify|analy[sz]e|(?<!(?:a|an|the|literature|systematic|scoping|narrative|peer)\s+)review)\b.{0,24}\b(?:analysis|pipeline|workflow|review|audit|manuscript|paper|papers|draft|report|results?|outputs?|dataset|data|code|scripts?|benchmark)\b)/iu;
+	/(?:(?:帮我|请)?(?:做|跑|执行|进行|启动)(?:一遍|一次|个)?(?:.{0,8}(?:分析|差异|聚类|富集|建模|综述|审稿|复核|终审|核验|流程|管线|脚本|实验|飞轮))|(?:帮我|请|帮忙)(?:审稿|审核|复核|终审|审查|核验|分析|润色|撰写|起草)|撰写|起草|润色全文|系统综述|文献调研|独立(?:审核|复核|终审|核验)|逐条(?:修改意见|审稿|核对)|\b(?:run|execute|perform|conduct|draft|write|audit|verify|analy[sz]e|(?<!(?:a|an|the|literature|systematic|scoping|narrative|peer)\s+)review)\b.{0,24}\b(?:analysis|pipeline|workflow|review|audit|manuscript|paper|papers|draft|report|results?|outputs?|dataset|data|code|scripts?|benchmark)\b)/iu;
 
 const REVIEW_DELIVERABLE_CUE_RE =
 	/(?:审稿|审核|复核|终审|审查|核验|逐条核对|checklist|\baudit\b|\bverify\b|\b(?<!(?:literature|systematic|scoping|narrative|peer)\s+)review\b.{0,24}\b(?:result|results|output|outputs|plan|script|scripts|manuscript|paper|papers|draft|table|figure|report|code|deliverable)\b)/iu;
@@ -84,15 +103,8 @@ const PURE_QA_QUESTION_RE =
 export function isShortDirectQuery(prompt: string): boolean {
 	const cleaned = stripQuotedSegments(prompt).trim();
 	if (!cleaned || cleaned.length > SHORT_DIRECT_QUERY_MAX_CHARS) return false;
+	if (MULTI_STEP_WORK_CUE_RE.test(cleaned)) return false;
 	if (PURE_QA_QUESTION_RE.test(cleaned)) return true;
-	return !MULTI_STEP_WORK_CUE_RE.test(cleaned);
-}
-
-function isPureQaReviewMismatch(prompt: string): boolean {
-	const cleaned = stripQuotedSegments(prompt).trim();
-	if (!cleaned) return false;
-	if (NEGATED_REVIEW_RE.test(cleaned)) return true;
-	if (REVIEW_DELIVERABLE_CUE_RE.test(cleaned) && !PURE_QA_QUESTION_RE.test(cleaned)) return false;
 	return true;
 }
 
@@ -107,13 +119,21 @@ export function botDispatchSuggestion(
 		if (explicit) return explicit;
 	}
 	if (typeof confidence !== "number" || confidence < BOT_DISPATCH_MIN_CONFIDENCE) return undefined;
-	if (options?.prompt && isShortDirectQuery(options.prompt)) return undefined;
+	if (options?.prompt && (matchIntentGate(options.prompt) || isShortDirectQuery(options.prompt)))
+		return undefined;
+	const conf = ` (confidence ${confidence.toFixed(2)})`;
+	const formatSuggestion = (botId: string, playbook: string) =>
+		`Routing suggestion: consider delegating to the ${botId} bot with playbook ${playbook}${conf}. This is only a suggestion and nothing has been dispatched; decide yourself, and if you delegate, follow the main-delegate playbook.`;
+	if (options?.prompt && EXPLICIT_FLYWHEEL_RE.test(stripQuotedSegments(options.prompt))) {
+		return formatSuggestion("analysis", "evidence-flywheel");
+	}
 	for (const domain of domains) {
+		if (domain === "writing-review") {
+			if (isActionableReviewPrompt(options?.prompt)) return formatSuggestion("review", "result-review");
+			continue;
+		}
 		const route = DOMAIN_TO_BOT_ROUTE[domain];
-		if (!route) continue;
-		if (route.botId === "review" && options?.prompt && isPureQaReviewMismatch(options.prompt)) continue;
-		const conf = ` (confidence ${confidence.toFixed(2)})`;
-		return `Routing suggestion: consider delegating to the ${route.botId} bot with playbook ${route.playbook}${conf}. This is only a suggestion and nothing has been dispatched; decide yourself, and if you delegate, follow the main-delegate playbook.`;
+		if (route) return formatSuggestion(route.botId, route.playbook);
 	}
 	return undefined;
 }
