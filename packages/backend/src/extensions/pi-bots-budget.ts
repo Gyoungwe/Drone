@@ -1,5 +1,6 @@
 import type { PermissionRequestMeta } from "../permissions/gate";
 import type { EventBus, ExtensionContext } from "../session-engine/sdk";
+import { getChildEventCaller } from "./child-event-bus";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 
 export const DEFAULT_BUDGET_EXTEND_TOKENS = 2_000_000;
@@ -22,9 +23,9 @@ export interface PiBotsSessionCompactedPayload {
 export interface PiBotsBudgetExtendPayload extends Record<string, unknown> {
 	readonly v: 1;
 	readonly sessionId: string;
+	readonly approved: true;
 	readonly deltaTokens: number;
 	readonly planId?: string;
-	readonly requestedAt: number;
 }
 
 export type PiBotsBudgetConfirmFn = (
@@ -78,14 +79,13 @@ export function buildBudgetExtendPayload(input: {
 	sessionId: string;
 	deltaTokens: number;
 	planId?: string;
-	requestedAt?: number;
 }): PiBotsBudgetExtendPayload {
 	return {
 		v: 1,
 		sessionId: input.sessionId,
+		approved: true,
 		deltaTokens: input.deltaTokens,
 		...(input.planId ? { planId: input.planId } : {}),
-		requestedAt: input.requestedAt ?? Date.now(),
 	};
 }
 
@@ -123,10 +123,68 @@ export function emitSessionCompacted(
 	return payload;
 }
 
-function resolveSuggestedDelta(raw: unknown): number {
-	const parsed = nonNegativeInt(raw);
-	if (!parsed || parsed <= 0) return DEFAULT_BUDGET_EXTEND_TOKENS;
-	return Math.min(parsed, MAX_BUDGET_EXTEND_TOKENS);
+export interface AttachBudgetConfirmOptions {
+	readonly boundSessionId?: () => string | undefined;
+	readonly isChildSession?: (sessionId: string) => boolean;
+}
+
+type BudgetConfirmDecision = { approved: boolean; deltaTokens: number; reason?: string };
+
+function sanitizePlanId(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	let cleaned = "";
+	for (const ch of raw) {
+		const code = ch.charCodeAt(0);
+		cleaned += code < 0x20 || code === 0x7f ? " " : ch;
+	}
+	const normalized = cleaned.replaceAll(/\s+/gu, " ").trim().slice(0, 128);
+	return normalized || undefined;
+}
+
+function resolveSuggestedDelta(raw: unknown): number | undefined {
+	if (raw === undefined) return DEFAULT_BUDGET_EXTEND_TOKENS;
+	if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw <= 0) return undefined;
+	return Math.min(raw, MAX_BUDGET_EXTEND_TOKENS);
+}
+
+const denyBudgetConfirm = (reason: string) => ({
+	ok: false as const,
+	decision: { approved: false, deltaTokens: 0, reason },
+});
+
+function validateBudgetConfirmRequest(raw: BusPayload, options?: AttachBudgetConfirmOptions) {
+	if (getChildEventCaller(raw) !== undefined) {
+		return denyBudgetConfirm(
+			"subagent-forbidden: child session cannot request budget extension confirmation",
+		);
+	}
+	const sessionId = typeof raw.sessionId === "string" ? raw.sessionId.trim() : "";
+	if (!sessionId) {
+		return denyBudgetConfirm("invalid-budget-confirm-request: missing sessionId");
+	}
+	if (options?.isChildSession?.(sessionId)) {
+		return denyBudgetConfirm(
+			"subagent-forbidden: child session cannot request budget extension confirmation",
+		);
+	}
+	const bound = options?.boundSessionId?.()?.trim();
+	if (bound && sessionId !== bound) {
+		return denyBudgetConfirm(
+			"session-mismatch: budget confirmation sessionId does not match active host session",
+		);
+	}
+	const deltaTokens = resolveSuggestedDelta(raw.suggestedDelta);
+	if (deltaTokens === undefined) {
+		return denyBudgetConfirm("invalid-budget-confirm-request: suggestedDelta must be a positive integer");
+	}
+	return {
+		ok: true as const,
+		sessionId,
+		usedTokens: nonNegativeInt(raw.usedTokens) ?? 0,
+		limitTokens: nonNegativeInt(raw.limitTokens) ?? DEFAULT_BUDGET_EXTEND_TOKENS,
+		deltaTokens,
+		planId: sanitizePlanId(raw.planId),
+	};
 }
 
 function buildBudgetConfirmMessage(input: {
@@ -152,7 +210,7 @@ async function resolveBudgetConfirm(
 		deltaTokens: number;
 		planId?: string;
 	},
-): Promise<{ approved: boolean; deltaTokens: number; reason?: string }> {
+): Promise<BudgetConfirmDecision> {
 	if (!confirm) {
 		return {
 			approved: false,
@@ -179,16 +237,23 @@ async function resolveBudgetConfirm(
 	}
 }
 
-export function attachBudgetConfirm(bus: EventBus, confirm?: PiBotsBudgetConfirmFn): () => void {
-	const inFlight = new Map<string, Promise<{ approved: boolean; deltaTokens: number; reason?: string }>>();
-	return bus.on(PI_BOTS_EVENTS.budgetConfirm, (raw) => {
+export function attachBudgetConfirm(
+	bus: EventBus,
+	confirm?: PiBotsBudgetConfirmFn,
+	options?: AttachBudgetConfirmOptions,
+): () => void {
+	const inFlight = new Map<string, Promise<BudgetConfirmDecision>>();
+	return bus.on(PI_BOTS_EVENTS.budgetExtension, (raw) => {
+		if (!raw || typeof raw !== "object") return;
+		if ((raw as BusPayload).approved === true) return;
 		if (!isV1Reply(raw)) return;
-		const sessionId = typeof raw.sessionId === "string" ? raw.sessionId.trim() : "";
-		const usedTokens = nonNegativeInt(raw.usedTokens) ?? 0;
-		const limitTokens = nonNegativeInt(raw.limitTokens) ?? DEFAULT_BUDGET_EXTEND_TOKENS;
-		const deltaTokens = resolveSuggestedDelta(raw.suggestedDeltaTokens);
-		const planId = typeof raw.planId === "string" && raw.planId.trim() ? raw.planId.trim() : undefined;
-		const key = `${sessionId}\0${limitTokens}\0${deltaTokens}`;
+		const validated = validateBudgetConfirmRequest(raw, options);
+		if (!validated.ok) {
+			raw.reply(validated.decision);
+			return;
+		}
+		const { sessionId, usedTokens, limitTokens, deltaTokens, planId } = validated;
+		const key = `${sessionId}\0${planId ?? ""}\0${limitTokens}\0${deltaTokens}`;
 		const existing = inFlight.get(key);
 		if (existing) {
 			raw.reply(existing);

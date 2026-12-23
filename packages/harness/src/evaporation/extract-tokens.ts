@@ -10,9 +10,10 @@ const EXTERNAL_MARKER_TOKENS = 40;
 export const FOLD_BLOCK_MIN_BYTES = 512;
 /** 用户代码块折叠保留头行数 */
 export const FOLD_HEAD_LINES = 5;
-/** read 类免裁门槛：字节 <= 12 KiB 或行数 <= 300 一律完整保留 */
+/** read 类免裁门槛：字节 <= 12 KiB，或逻辑行数 <= 300 且字节 <= 128 KiB 一律完整保留 */
 export const READ_EXEMPT_MAX_BYTES = 12 * 1024;
 export const READ_EXEMPT_MAX_LINES = 300;
+export const READ_EXEMPT_HARD_MAX_BYTES = 128 * 1024;
 /** read 类 snip 头/尾行数 */
 export const READ_HEAD = 40;
 export const READ_TAIL = 15;
@@ -20,8 +21,11 @@ export const READ_TAIL = 15;
 export const STUB_TAIL = 5;
 
 export function isReadEvapExempt(text: string, lines?: readonly string[]): boolean {
-	if (Buffer.byteLength(text, "utf8") <= READ_EXEMPT_MAX_BYTES) return true;
-	const lineCount = lines ? lines.length : text.split("\n").length;
+	const bytes = Buffer.byteLength(text, "utf8");
+	if (bytes <= READ_EXEMPT_MAX_BYTES) return true;
+	if (bytes > READ_EXEMPT_HARD_MAX_BYTES) return false;
+	const rawCount = lines ? lines.length : text.split("\n").length;
+	const lineCount = text.endsWith("\n") && rawCount > 1 ? rawCount - 1 : rawCount;
 	return lineCount <= READ_EXEMPT_MAX_LINES;
 }
 

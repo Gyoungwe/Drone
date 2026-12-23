@@ -10,7 +10,11 @@ import {
 	PI_CORE_ASK_TOPIC,
 } from "../src/extensions/host-bus-handlers";
 import { AskGate } from "../src/session/ask-gate";
-import { activateAllowedDeferredTools, MAX_DIRECT_CHILD_TOOLS } from "../src/tools/subagent/child-extensions";
+import {
+	activateAllowedDeferredTools,
+	childExtensionOptions,
+	MAX_DIRECT_CHILD_TOOLS,
+} from "../src/tools/subagent/child-extensions";
 import { ChildPermissionContextRegistry } from "../src/tools/subagent/child-permission-context";
 
 const SAMPLE_QUESTIONS = [
@@ -338,5 +342,50 @@ describe("activateAllowedDeferredTools (bot child deferred tool compatibility)",
 			"codemode",
 		]);
 		expect(active).not.toContain("analysis_run");
+	});
+});
+
+describe("childExtensionOptions tool_search reservation", () => {
+	it("reserves tool_search in childExtensionsOverride so displaced extension tools become deferred", () => {
+		const tools = [
+			"read",
+			"grep",
+			"find",
+			"ls",
+			"contact_supervisor",
+			"bot_report",
+			"subagent",
+			"memory_save",
+			"literature_search",
+		];
+		const opts = childExtensionOptions({
+			cwd: "/tmp",
+			agentDir: "/tmp",
+			settings: {} as never,
+			botId: "literature",
+			tools,
+			allow: undefined,
+			bundled: [
+				{
+					key: "pi-core",
+					name: "@gyoungwe/pi-core",
+					root: "/tmp/pi-core",
+					entries: ["/tmp/pi-core/index.readonly.js"],
+				} as never,
+			],
+		});
+		const extTools = new Map<string, { definition: { name: string; exposure: string } }>([
+			["memory_save", { definition: { name: "memory_save", exposure: "direct" } }],
+			["bot_report", { definition: { name: "bot_report", exposure: "direct" } }],
+			["literature_search", { definition: { name: "literature_search", exposure: "direct" } }],
+		]);
+		expect(opts.extensionsOverride).toBeTypeOf("function");
+		opts.extensionsOverride?.({
+			extensions: [{ resolvedPath: "/tmp/pi-core/index.readonly.js", tools: extTools }],
+			errors: [],
+		} as never);
+		expect(extTools.get("bot_report")?.definition.exposure).toBe("direct");
+		expect(extTools.get("memory_save")?.definition.exposure).toBe("deferred");
+		expect(extTools.get("literature_search")?.definition.exposure).toBe("deferred");
 	});
 });

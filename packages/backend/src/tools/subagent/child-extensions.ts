@@ -134,11 +134,15 @@ function childExtensionsOverride(
 ) {
 	const coreGuard = piCoreOwnsMemorySave(bundled);
 	const isReview = botId?.trim().toLowerCase() === "review";
+	const effectiveTools =
+		!isReview && tools && tools.length > MAX_DIRECT_CHILD_TOOLS && !tools.includes("tool_search")
+			? [...tools, "tool_search"]
+			: tools;
 	const directBudget =
-		!isReview && tools && tools.length > MAX_DIRECT_CHILD_TOOLS
-			? new Set(selectDirectChildTools(tools, MAX_DIRECT_CHILD_TOOLS))
+		!isReview && effectiveTools && effectiveTools.length > MAX_DIRECT_CHILD_TOOLS
+			? new Set(selectDirectChildTools(effectiveTools, MAX_DIRECT_CHILD_TOOLS))
 			: undefined;
-	const fullAllow = directBudget ? new Set(tools) : undefined;
+	const fullAllow = directBudget ? new Set(effectiveTools) : undefined;
 	return (result: LoadExtensionsResult): LoadExtensionsResult => {
 		const guarded = coreGuard(result);
 		if (!directBudget || !fullAllow) return guarded;

@@ -279,10 +279,14 @@ export async function resolveSwarmSlash(
 		return { handled: true, messageId };
 	};
 
+	if (await hasExtensionSwarmCommand(sessions, session.sessionId, session.cwd)) {
+		return { handled: false, text };
+	}
+	if (await isSubagentSession(sessions, session)) {
+		throw new NshHostError("FORBIDDEN", "Subagent session cannot invoke /swarm");
+	}
+
 	if (sub === "budget") {
-		if (await isSubagentSession(sessions, session)) {
-			throw new NshHostError("FORBIDDEN", "Subagent session cannot invoke /swarm");
-		}
 		assertSwarmWriteAccess(session);
 		const parts = rest.split(/\s+/u).filter(Boolean);
 		if (parts.length === 0 || parts.length > 2) {
@@ -299,18 +303,14 @@ export async function resolveSwarmSlash(
 			deltaTokens: parsed.tokens,
 			planId,
 		});
-		sessions.broadcastPiBotsEvent?.(PI_BOTS_EVENTS.budgetExtend, payload);
+		if (!sessions.broadcastPiBotsEvent) {
+			throw new NshHostError("SERVICE_UNAVAILABLE", "Budget extension event bus is unavailable");
+		}
+		sessions.broadcastPiBotsEvent(PI_BOTS_EVENTS.budgetExtension, payload);
 		const scope = planId ? `研究计划 \`${planId}\`` : "当前会话";
 		return finishLocal(
 			`已为${scope}追加子助手软上限额度 +${formatTokenCount(parsed.tokens)} tokens（${parsed.label}）。`,
 		);
-	}
-
-	if (await hasExtensionSwarmCommand(sessions, session.sessionId, session.cwd)) {
-		return { handled: false, text };
-	}
-	if (await isSubagentSession(sessions, session)) {
-		throw new NshHostError("FORBIDDEN", "Subagent session cannot invoke /swarm");
 	}
 
 	if (!rawArgs) return finishLocal(SWARM_HELP_TEXT);

@@ -69,10 +69,10 @@ export const BOT_DISPATCH_MIN_CONFIDENCE = 0.85;
 const SHORT_DIRECT_QUERY_MAX_CHARS = 30;
 
 const MULTI_STEP_WORK_CUE_RE =
-	/(?:(?:帮我|请)?(?:做|跑|执行|进行)(?:一遍|一次|个)?(?:.{0,8}(?:分析|差异|聚类|富集|建模|综述|审稿|复核|终审|核验|流程|管线|脚本|实验))|撰写|起草|润色全文|系统综述|文献调研|独立(?:审核|复核|终审|核验)|\b(?:run|execute|perform|conduct|draft|write|audit|verify)\b.{0,24}\b(?:analysis|pipeline|workflow|review|audit|manuscript|report|benchmark)\b)/iu;
+	/(?:(?:帮我|请)?(?:做|跑|执行|进行)(?:一遍|一次|个)?(?:.{0,8}(?:分析|差异|聚类|富集|建模|综述|审稿|复核|终审|核验|流程|管线|脚本|实验))|(?:帮我|请|帮忙)(?:审稿|审核|复核|终审|审查|核验|分析|润色|撰写|起草)|撰写|起草|润色全文|系统综述|文献调研|独立(?:审核|复核|终审|核验)|逐条(?:修改意见|审稿|核对)|\b(?:run|execute|perform|conduct|draft|write|audit|verify|analy[sz]e|(?<!(?:a|an|the|literature|systematic|scoping|narrative|peer)\s+)review)\b.{0,24}\b(?:analysis|pipeline|workflow|review|audit|manuscript|paper|papers|draft|report|results?|outputs?|dataset|data|code|scripts?|benchmark)\b)/iu;
 
 const REVIEW_DELIVERABLE_CUE_RE =
-	/(?:审稿|审核|复核|终审|审查|核验|逐条核对|checklist|\baudit\b|\bverify\b|\breview\b.{0,24}\b(?:result|results|output|outputs|plan|script|scripts|manuscript|draft|table|figure|report|deliverable)\b)/iu;
+	/(?:审稿|审核|复核|终审|审查|核验|逐条核对|checklist|\baudit\b|\bverify\b|\b(?<!(?:literature|systematic|scoping|narrative|peer)\s+)review\b.{0,24}\b(?:result|results|output|outputs|plan|script|scripts|manuscript|paper|papers|draft|table|figure|report|code|deliverable)\b)/iu;
 
 const PURE_QA_QUESTION_RE =
 	/(?:是什么|为什么|怎么理解|有什么区别|有哪些|在哪(?:里|儿)?|什么路径|什么状态|进度(?:如何|怎么样)|多少|\b(?:what|why|where|when|who|which)\s+(?:is|are|was|were)\b)/iu;
@@ -84,6 +84,7 @@ const PURE_QA_QUESTION_RE =
 export function isShortDirectQuery(prompt: string): boolean {
 	const cleaned = stripQuotedSegments(prompt).trim();
 	if (!cleaned || cleaned.length > SHORT_DIRECT_QUERY_MAX_CHARS) return false;
+	if (PURE_QA_QUESTION_RE.test(cleaned)) return true;
 	return !MULTI_STEP_WORK_CUE_RE.test(cleaned);
 }
 

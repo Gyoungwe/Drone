@@ -9,6 +9,7 @@ import { createSessionHandlers } from "./sessions";
 async function createBudgetFixture(
 	onTestFinished: (fn: () => Promise<void> | void) => void,
 	sessionOverride: Partial<SessionMeta & { tainted?: boolean; taintSources?: string[] }> = {},
+	options: { hasExtensionSwarm?: boolean } = {},
 ) {
 	const rawRoot = await mkdtemp(join(tmpdir(), "drone-swarm-budget-"));
 	onTestFinished(() => rm(rawRoot, { recursive: true, force: true }));
@@ -41,9 +42,11 @@ async function createBudgetFixture(
 		listActiveSessionRuntime: () => [{ sessionId: sessionMeta.sessionId, streaming: false }],
 		listArchivedSessionIds: async () => [],
 		listSubagentSessions: async () => [],
-		listSlashCommands: vi.fn(async () => [
-			{ name: "swarm", description: "Ext swarm", source: "extension" as const, supported: true },
-		]),
+		listSlashCommands: vi.fn(async () =>
+			options.hasExtensionSwarm
+				? [{ name: "swarm", description: "Ext swarm", source: "extension" as const, supported: true }]
+				: [],
+		),
 		listSlashCommandsForCwd: vi.fn(async () => []),
 		broadcastPiBotsEvent: broadcastSpy,
 		prompt: promptSpy,
@@ -60,7 +63,7 @@ async function createBudgetFixture(
 	return { ctx, emitted, promptSpy, broadcastSpy };
 }
 
-it("handles /swarm budget +2m and +500k [planId], broadcasts budget.extend event, and rejects invalid/tainted/subagent calls", async ({
+it("handles /swarm budget +2m and +500k [planId] in fallback mode, broadcasts authoritative budget.extension event, and rejects invalid/tainted/subagent calls", async ({
 	onTestFinished,
 }) => {
 	const { ctx, promptSpy, broadcastSpy, emitted } = await createBudgetFixture(onTestFinished);
@@ -71,15 +74,18 @@ it("handles /swarm budget +2m and +500k [planId], broadcasts budget.extend event
 
 	expect(promptSpy).not.toHaveBeenCalled();
 	expect(broadcastSpy).toHaveBeenCalledTimes(2);
-	expect(broadcastSpy.mock.calls[0]?.[0]).toBe("pi-bots:budget.extend/v1");
-	expect(broadcastSpy.mock.calls[0]?.[1]).toMatchObject({
+	expect(broadcastSpy.mock.calls[0]?.[0]).toBe("pi-bots:budget.extension/v1");
+	expect(broadcastSpy.mock.calls[0]?.[1]).toEqual({
 		v: 1,
 		sessionId: "s-swarm",
+		approved: true,
 		deltaTokens: 2_000_000,
 	});
-	expect(broadcastSpy.mock.calls[1]?.[1]).toMatchObject({
+	expect(broadcastSpy.mock.calls[1]?.[0]).toBe("pi-bots:budget.extension/v1");
+	expect(broadcastSpy.mock.calls[1]?.[1]).toEqual({
 		v: 1,
 		sessionId: "s-swarm",
+		approved: true,
 		deltaTokens: 500_000,
 		planId: "plan-alpha",
 	});
@@ -114,4 +120,32 @@ it("handles /swarm budget +2m and +500k [planId], broadcasts budget.extend event
 	await expect(
 		createSessionHandlers(sub.ctx)["sessions.send"]?.("s-swarm", "/swarm budget +2m"),
 	).rejects.toMatchObject({ name: "NshHostError", code: "FORBIDDEN" });
+
+	const ro = await createBudgetFixture(onTestFinished, { readOnly: true });
+	await expect(
+		createSessionHandlers(ro.ctx)["sessions.send"]?.("s-swarm", "/swarm budget +2m"),
+	).rejects.toMatchObject({ name: "NshHostError", code: "SESSION_READ_ONLY" });
+
+	const noBus = await createBudgetFixture(onTestFinished);
+	delete (noBus.ctx.backend.sessions as { broadcastPiBotsEvent?: unknown }).broadcastPiBotsEvent;
+	await expect(
+		createSessionHandlers(noBus.ctx)["sessions.send"]?.("s-swarm", "/swarm budget +2m"),
+	).rejects.toMatchObject({ name: "NshHostError", code: "SERVICE_UNAVAILABLE" });
+});
+
+it("passes /swarm budget through untouched when extension /swarm command is registered", async ({
+	onTestFinished,
+}) => {
+	const { ctx, promptSpy, broadcastSpy } = await createBudgetFixture(
+		onTestFinished,
+		{},
+		{ hasExtensionSwarm: true },
+	);
+	const handlers = createSessionHandlers(ctx);
+
+	await handlers["sessions.send"]?.("s-swarm", "/swarm budget +2m");
+
+	expect(broadcastSpy).not.toHaveBeenCalled();
+	expect(promptSpy).toHaveBeenCalledTimes(1);
+	expect(promptSpy.mock.calls[0]?.slice(0, 2)).toEqual(["s-swarm", "/swarm budget +2m"]);
 });

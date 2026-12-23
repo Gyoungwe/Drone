@@ -334,7 +334,10 @@ export function attachPiBotsHostListeners(bus: EventBus, deps: PiBotsHostDeps): 
 	const offs: Array<() => void> = [
 		attachBundledVerify(bus, deps.bots),
 		attachApprovalConfirm(bus, deps),
-		attachBudgetConfirm(bus, deps.confirm),
+		attachBudgetConfirm(bus, deps.confirm, {
+			boundSessionId: deps.boundSessionId,
+			isChildSession: (sessionId) => Boolean(deps.childContexts?.get(sessionId)),
+		}),
 		attachSlotBridge(bus, deps.cwd),
 		...attachHandoffSigning(bus, deps.bots),
 		attachSessionSpawn(bus, deps),

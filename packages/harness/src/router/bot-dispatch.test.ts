@@ -62,11 +62,30 @@ describe("tightened bot dispatch guards (Wave 2-A)", () => {
 			expect(botDispatchSuggestion(["writing-review"], 0.94, { prompt: q })).toBeUndefined();
 			expect(botDispatchSuggestion(["single-cell-omics"], 0.94, { prompt: q })).toBeUndefined();
 		}
-		// Short prompt with explicit multi-step work cue is NOT suppressed
-		expect(isShortDirectQuery("做一遍单细胞聚类分析")).toBe(false);
+		// Short prompt with explicit multi-step work or review cues is NOT suppressed
+		for (const q of [
+			"做一遍单细胞聚类分析",
+			"请做多步统计分析",
+			"帮我审稿并给逐条修改意见",
+			"review this paper",
+			"review this manuscript",
+			"帮我分析这个单细胞数据",
+		]) {
+			expect(isShortDirectQuery(q), q).toBe(false);
+		}
 		expect(botDispatchSuggestion(["single-cell-omics"], 0.9, { prompt: "做一遍单细胞聚类分析" })).toContain(
 			"analysis bot with playbook differential-expression",
 		);
+		expect(botDispatchSuggestion(["writing-review"], 0.92, { prompt: "帮我审稿并给逐条修改意见" })).toContain(
+			"review bot with playbook result-review",
+		);
+		expect(botDispatchSuggestion(["writing-review"], 0.92, { prompt: "review this paper" })).toContain(
+			"review bot with playbook result-review",
+		);
+		expect(isShortDirectQuery("what is a review paper?")).toBe(true);
+		expect(
+			botDispatchSuggestion(["writing-review"], 0.94, { prompt: "what is a review paper?" }),
+		).toBeUndefined();
 	});
 
 	it("prevents pure Q&A turns from mis-triggering review bot suggestion", () => {

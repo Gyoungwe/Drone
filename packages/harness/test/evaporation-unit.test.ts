@@ -127,6 +127,34 @@ describe("evaporation read exemption (<=300 lines or <=12KiB)", () => {
 		expect(r2.batch.pruned).toBe(0);
 		expect(r2.messages).toBe(wire);
 	});
+
+	it("counts POSIX trailing newline accurately for 300-line exemption and stubs single-line >128KiB blobs at Tier 2", () => {
+		const exact300WithTrailingNl = `${Array.from({ length: 300 }, (_, i) => `L${i + 1}: ${"x".repeat(50)}`).join("\n")}\n`;
+		expect(Buffer.byteLength(exact300WithTrailingNl, "utf8")).toBeGreaterThan(12 * 1024);
+		const giantOneLine = "z".repeat(160 * 1024);
+		const wire: EvapWireMessage[] = [
+			{ role: "user", content: "read files" },
+			{
+				role: "toolResult",
+				toolCallId: "tc-300-nl",
+				toolName: "read",
+				content: [{ type: "text", text: exact300WithTrailingNl }],
+			},
+			{
+				role: "toolResult",
+				toolCallId: "tc-giant-1line",
+				toolName: "read",
+				content: [{ type: "text", text: giantOneLine }],
+			},
+			{ role: "user", content: "tail ".repeat(200) },
+		];
+		const state = createEvapState();
+		const res = evaporateWire(wire, state, cfg, { windowTokens: 2000, usageTokens: 1900 });
+		const parts = inspectParts(wire, state, cfg);
+		expect(parts.find((p) => p.toolCallId === "tc-300-nl")?.level).toBe("full");
+		expect(parts.find((p) => p.toolCallId === "tc-giant-1line")?.level).toBe("stub");
+		expect(res.batch.pruned).toBe(1);
+	});
 });
 
 describe("evaporation recent markdown & image protection", () => {

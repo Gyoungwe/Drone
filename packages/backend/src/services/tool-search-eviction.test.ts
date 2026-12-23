@@ -143,8 +143,8 @@ describe("createDroneToolSearchExtension compact eviction", () => {
 		expect(getActive()).toEqual(["tool_search", "read"]);
 	});
 
-	it("resets tracked MCP state cleanly on session_shutdown", async () => {
-		const { tool, getActive, emit } = setupHarness(["tool_search", "read"]);
+	it("resets tracked MCP state cleanly on session_shutdown and session_start, and sanitizes invalid idleEvictTurns", async () => {
+		const { tool, getActive, emit } = setupHarness(["tool_search", "read"], { idleEvictTurns: 0 });
 		await tool.execute(
 			"shut",
 			{ query: "mcp__alpha__unused_query" } as never,
@@ -152,6 +152,14 @@ describe("createDroneToolSearchExtension compact eviction", () => {
 			undefined,
 			{} as never,
 		);
+		emit("tool_call", { toolName: "mcp__alpha__unused_query" });
+		emit("session_compact");
+		expect(getActive()).toContain("mcp__alpha__unused_query");
+
+		emit("session_start");
+		emit("session_compact");
+		expect(getActive()).toContain("mcp__alpha__unused_query");
+
 		emit("session_shutdown");
 		emit("session_compact");
 		expect(getActive()).toContain("mcp__alpha__unused_query");

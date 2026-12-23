@@ -32,7 +32,8 @@ interface McpEvictionTracker {
 
 const isExternalMcpTool = (name: string): boolean => extractMcpToolNamespace(name) !== undefined;
 
-function createMcpEvictionTracker(idleEvictTurns: number = DRONE_MCP_IDLE_EVICT_TURNS): McpEvictionTracker {
+function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TURNS): McpEvictionTracker {
+	const idleEvictTurns = isPositiveInt(rawIdleTurns) ? rawIdleTurns : DRONE_MCP_IDLE_EVICT_TURNS;
 	const activated = new Set<string>();
 	const lastUsedTurn = new Map<string, number>();
 	let currentTurn = 0;
@@ -86,7 +87,7 @@ function activateTools(
 ): void {
 	const current = pi.getActiveTools();
 	tracker.recordActivated(names, new Set(current));
-	pi.setActiveTools([...current, ...names]);
+	pi.setActiveTools([...new Set([...current, ...names])]);
 }
 
 const tokenizeQuery = (query: string): string[] => [
@@ -375,6 +376,9 @@ export function createDroneToolSearchExtension(options?: DroneToolSearchOptions)
 			});
 			innerFactory(proxy);
 			if (!captured) return;
+			pi.on("session_start", () => {
+				tracker.reset();
+			});
 			pi.on("tool_call", (event) => {
 				tracker.recordUsed(event.toolName);
 			});
