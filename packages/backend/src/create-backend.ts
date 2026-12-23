@@ -159,6 +159,13 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	void applyStoredZoteroLocalKey();
 	// The compute host registry is created after sessions; ssh tools read it lazily at execute time.
 	let listComputeHosts: (() => Promise<ComputeHost[]>) | null = null;
+	let resolveComputeHost:
+		| ((aliasOrHost: string) => Promise<import("@drone/compute").HostProfile | undefined>)
+		| null = null;
+	let computeExecutorRef:
+		| (import("./services/compute").ComputeExecutor &
+				Partial<import("./compute/ssh-transfer-bridge").SshTransferExecutor>)
+		| null = null;
 	const resolveSessionCwd = async (sessionId: string): Promise<string | undefined> => {
 		const live = sessions.registry.get(sessionId);
 		if (live?.cwd) return live.cwd;
@@ -183,6 +190,19 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 					...(host.platform ? { platform: host.platform } : {}),
 					status: host.health.status,
 				})),
+		sshTransfer: {
+			resolveHost: async (aliasOrHost) => (await resolveComputeHost?.(aliasOrHost)) ?? undefined,
+			executor: {
+				uploadFile: async (host, request) => {
+					if (!computeExecutorRef?.uploadFile) throw new Error("SSH upload transport unavailable");
+					await computeExecutorRef.uploadFile(host, request);
+				},
+				downloadFile: async (host, request) => {
+					if (!computeExecutorRef?.downloadFile) throw new Error("SSH download transport unavailable");
+					return await computeExecutorRef.downloadFile(host, request);
+				},
+			},
+		},
 	});
 	if (options.renderPdfPages)
 		sessions.harness.setPdfRender({
@@ -198,17 +218,25 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		(event) => sessions.harness.hostEvents.publish("inquiry.local-execution", event),
 		(dispose) => runtime.registerDisposable?.({ dispose }),
 	);
+	const executor =
+		options.computeExecutor ??
+		createDefaultComputeExecutor({
+			...(options.computeAgentDir ? { agentDir: options.computeAgentDir } : {}),
+		});
+	computeExecutorRef = executor;
 	const compute = new ComputeService({
 		runtime,
 		storage: sessions.getStorageRegistry(),
 		...(options.computeAgentDir ? { agentDir: options.computeAgentDir } : {}),
-		executor:
-			options.computeExecutor ??
-			createDefaultComputeExecutor({
-				...(options.computeAgentDir ? { agentDir: options.computeAgentDir } : {}),
-			}),
+		executor,
 		...(options.computePreflight ? { preflight: options.computePreflight } : {}),
 	});
+	resolveComputeHost = async (aliasOrHost) => {
+		const direct = await compute.getHost(aliasOrHost);
+		if (direct) return direct;
+		const hosts = await compute.listHosts();
+		return hosts.find((h) => h.alias === aliasOrHost || h.host === aliasOrHost);
+	};
 	const computeAdapter =
 		options.compute ??
 		createComputeServiceAdapter({

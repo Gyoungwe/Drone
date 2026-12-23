@@ -56,9 +56,13 @@ describe("reply language", () => {
 	it("zh rule pins user-visible text to Simplified Chinese but keeps code and names verbatim", () => {
 		const zh = replyLanguagePrompt("zh").join("\n");
 		expect(zh).toContain("简体中文");
-		for (const field of ["set_status", "text/detail/next", "todo", "ask_user"]) expect(zh).toContain(field);
+		for (const field of ["todo", "ask_user"]) expect(zh).toContain(field);
+		expect(zh).not.toContain("set_status");
+		expect(zh).not.toContain("text/detail/next");
 		expect(zh).toMatch(/代码.*文件路径.*命令.*专有名词.*保持原文/);
-		expect(replyLanguagePrompt("en").join("\n")).toMatch(/English/);
+		const en = replyLanguagePrompt("en").join("\n");
+		expect(en).toMatch(/English/);
+		expect(en).not.toContain("set_status");
 		expect(replyLanguagePrompt(undefined)).toEqual([]);
 	});
 

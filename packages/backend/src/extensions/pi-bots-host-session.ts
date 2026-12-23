@@ -1,3 +1,4 @@
+import { mergeTrustTiers, parseTrustTier, resolveTrustTier } from "@gyoungwe/drone-contracts/permissions";
 import { BOT_ID_PATTERN } from "../bots/catalog";
 import { createLogger } from "../log";
 import type { EventBus } from "../session-engine/sdk";
@@ -29,6 +30,7 @@ interface SpawnRunContext {
 	runId?: unknown;
 	resumeSessionFile?: unknown;
 	tainted?: unknown;
+	trustTier?: unknown;
 	taintSources?: unknown;
 	runDir?: unknown;
 	protectedDataDirs?: unknown;
@@ -56,6 +58,24 @@ const mergeSources = (...lists: (readonly string[] | undefined)[]): string[] => 
 	return [...seen];
 };
 
+function resolveSpawnTaint(raw: BusPayload, runContext: SpawnRunContext) {
+	const rawSources = strList(raw.taintSources);
+	const ctxSources = strList(runContext.taintSources);
+	const taintSources = mergeSources(rawSources, ctxSources);
+	const rawTier = resolveTrustTier({
+		tainted: raw.tainted === true,
+		taintSources: rawSources,
+		trustTier: parseTrustTier(raw.trustTier),
+	});
+	const ctxTier = resolveTrustTier({
+		tainted: runContext.tainted === true,
+		taintSources: ctxSources,
+		trustTier: parseTrustTier(runContext.trustTier),
+	});
+	const trustTier = mergeTrustTiers(rawTier, ctxTier);
+	return { taintSources, trustTier, tainted: trustTier !== "internal" };
+}
+
 function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	const runContext = (raw.runContext ?? {}) as SpawnRunContext;
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
@@ -75,8 +95,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			promptSegments.at(-1),
 	);
 	const resumeSessionFile = nonEmptyStr(raw.resumeSessionFile) ?? nonEmptyStr(runContext.resumeSessionFile);
-	const taintSources = mergeSources(strList(raw.taintSources), strList(runContext.taintSources));
-	const tainted = raw.tainted === true || runContext.tainted === true || taintSources.length > 0;
+	const { taintSources, trustTier, tainted } = resolveSpawnTaint(raw, runContext);
 	const runDir = nonEmptyStr(raw.runDir) ?? nonEmptyStr(runContext.runDir);
 	const protectedDataDirs = mergeSources(
 		strList(raw.protectedDataDirs),
@@ -107,7 +126,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		parentHasUser: runContext.parentHasUser === true && !isBackground && Boolean(deps.gate),
 		permission: (raw.permission === "full" ? "full" : "ask") as "ask" | "full",
 		...(resumeSessionFile ? { resumeSessionFile } : {}),
-		...(tainted ? { tainted: true } : {}),
+		...(tainted ? { tainted: true, trustTier } : {}),
 		...(taintSources.length ? { taintSources } : {}),
 		...(runDir ? { runDir } : {}),
 		...(protectedDataDirs.length ? { protectedDataDirs } : {}),
@@ -181,8 +200,8 @@ function bindSpawnParent(
 			: Math.max(1, parsed.depth);
 	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
 	const mergedTaintSources = mergeSources(parentContext?.taintSources, parsed.taintSources);
-	const effectiveTainted =
-		parsed.tainted === true || parentContext?.tainted === true || mergedTaintSources.length > 0;
+	const effectiveTrustTier = mergeTrustTiers(resolveTrustTier(parentContext), resolveTrustTier(parsed));
+	const effectiveTainted = effectiveTrustTier !== "internal";
 	const effectiveRunDir = parentContext?.runDir ?? parsed.runDir;
 	const mergedProtectedDataDirs = mergeSources(parentContext?.protectedDataDirs, parsed.protectedDataDirs);
 	const parentHasRunDirGuard = Boolean(parentContext?.runDir || parentContext?.protectedDataDirs?.length);
@@ -197,7 +216,7 @@ function bindSpawnParent(
 			depth: effectiveDepth,
 			parentHasUser: effectiveParentHasUser,
 			permission: parentIsTrusted ? parsed.permission : "ask",
-			...(effectiveTainted ? { tainted: true } : {}),
+			...(effectiveTainted ? { tainted: true, trustTier: effectiveTrustTier } : {}),
 			...(mergedTaintSources.length ? { taintSources: mergedTaintSources } : {}),
 			...(effectiveRunDir ? { runDir: effectiveRunDir } : {}),
 			...(mergedProtectedDataDirs.length ? { protectedDataDirs: mergedProtectedDataDirs } : {}),
@@ -231,7 +250,7 @@ function attachChildContext(
 					effectiveMode: session.effectiveMode,
 					getEffectiveMode,
 					...(req.taskSummary ? { taskSummary: req.taskSummary } : {}),
-					...(req.tainted ? { tainted: true } : {}),
+					...(req.tainted ? { tainted: true, ...(req.trustTier ? { trustTier: req.trustTier } : {}) } : {}),
 					...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
 					...(req.runDir ? { runDir: req.runDir } : {}),
 					...(req.protectedDataDirs?.length ? { protectedDataDirs: req.protectedDataDirs } : {}),

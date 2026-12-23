@@ -13,9 +13,13 @@ const CHILD_ORIGIN_CHANNELS = new Set([
 	"pi-bots:session.spawn/v1",
 	"pi-bots:run.state/v1",
 	"pi-bots:run.settled/v1",
+	"pi-bots:batch.register/v1",
+	"pi-bots:batch.heartbeat/v1",
 	"pi-core:ask.request/v1",
 	"pi-core:ask/v1",
 	"pi-lab-tools:remote-policy/v1",
+	"pi-lab-tools:ssh-upload/v1",
+	"pi-lab-tools:ssh-download/v1",
 ]);
 const childCallers = new WeakMap<object, string>();
 

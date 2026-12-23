@@ -7,6 +7,7 @@ import type {
 } from "@drone/shared";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 import type { SshHostEntry } from "../compute/ssh-host-config";
+import { MAX_SSH_COMMAND_BYTES } from "../compute/ssh-transfer-security";
 import type { PermissionRequestMeta } from "../permissions/gate";
 import { makeRemoteCommandPolicy } from "../permissions/remote-command-policy";
 import { normalizeSshHostTarget } from "../permissions/ssh-host-scope";
@@ -253,6 +254,7 @@ function isValidRemotePolicyRequest(payload: ValidRemotePolicyPayload): boolean 
 		ALLOWED_LAB_REMOTE_TOOLS.has(payload.tool) &&
 		typeof payload.command === "string" &&
 		Boolean(payload.command.trim()) &&
+		Buffer.byteLength(payload.command, "utf8") <= MAX_SSH_COMMAND_BYTES &&
 		(payload.host === undefined || typeof payload.host === "string") &&
 		(payload.username === undefined || typeof payload.username === "string") &&
 		(payload.port === undefined || typeof payload.port === "number")

@@ -1,8 +1,18 @@
 import { lstatSync } from "node:fs";
+import {
+	CURATED_API_TOOL_NAMES,
+	isCuratedApiSource,
+	mergeTrustTiers,
+	resolveTrustTier,
+	type TaintTrustTier,
+} from "@gyoungwe/drone-contracts/permissions";
 import { canonicalizeTargetSync, isInsideRoot, toolTargetPath } from "./paths.ts";
+
+export { CURATED_API_TOOL_NAMES, isCuratedApiSource, mergeTrustTiers, resolveTrustTier, type TaintTrustTier };
 
 export interface TaintContext {
 	readonly tainted?: boolean;
+	readonly trustTier?: TaintTrustTier;
 	readonly taintSources?: readonly string[];
 	readonly interactive?: boolean;
 	readonly projectRoot?: string | null;
@@ -179,11 +189,13 @@ export function guardTaintedToolCall(
 	event: { toolName: string; input?: unknown },
 	context: TaintContext | undefined,
 ): TaintGuardDecision | undefined {
-	if (context?.tainted !== true) return undefined;
+	const trustTier = resolveTrustTier(context);
+	// Security invariant: BOTH `curated_api` and `untrusted` remain strictly gated by taint-guard.
+	if (context?.tainted !== true && trustTier === "internal") return undefined;
 	const input =
 		event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
 	const normalizedTool = event.toolName.trim().toLowerCase();
-	const sources = normalizeSources(context.taintSources);
+	const sources = normalizeSources(context?.taintSources);
 	const sourceText = sources.length > 0 ? sources.join(", ") : "unverified external input";
 	if (HARD_DENY_TAINTED_TOOLS.has(normalizedTool)) {
 		return {
@@ -193,10 +205,10 @@ export function guardTaintedToolCall(
 			sources,
 		};
 	}
-	const category = classifyTaintedRisk(event.toolName, input, context);
+	const category = classifyTaintedRisk(event.toolName, input, context ?? {});
 	if (!category) return undefined;
 
-	const action = context.interactive === true ? "ask" : "deny";
+	const action = context?.interactive === true ? "ask" : "deny";
 	const reason =
 		action === "ask"
 			? `Taint guard requires explicit human confirmation before running ${event.toolName} (${category}) in a tainted session (sources: ${sourceText}).`
@@ -209,4 +221,45 @@ export function readCtxTaintContext(ctx: unknown): TaintContext | undefined {
 	const raw = (ctx as Record<string, unknown>)[TAINT_CONTEXT_PROP];
 	if (!raw || typeof raw !== "object") return undefined;
 	return raw as TaintContext;
+}
+
+export function resolveEffectiveTaint(
+	dep: Pick<TaintContext, "tainted" | "trustTier" | "taintSources">,
+	ctxTaint: TaintContext | undefined,
+): { readonly trustTier: TaintTrustTier; readonly taintSources: readonly string[] } {
+	const trustTier = mergeTrustTiers(resolveTrustTier(dep), resolveTrustTier(ctxTaint));
+	const taintSources = [...new Set([...(dep.taintSources ?? []), ...(ctxTaint?.taintSources ?? [])])];
+	return { trustTier, taintSources };
+}
+
+export function buildEffectiveTaintContext(
+	deps: {
+		readonly tainted?: () => boolean;
+		readonly trustTier?: () => TaintTrustTier | undefined;
+		readonly taintSources?: () => readonly string[];
+		readonly interactive?: () => boolean;
+		readonly getMode: () => string;
+	},
+	ctx: { readonly cwd?: string },
+	projectRoot: string | null,
+): TaintContext | undefined {
+	const ctxTaint = readCtxTaintContext(ctx);
+	const { trustTier, taintSources } = resolveEffectiveTaint(
+		{ tainted: deps.tainted?.(), trustTier: deps.trustTier?.(), taintSources: deps.taintSources?.() },
+		ctxTaint,
+	);
+	if (trustTier === "internal") return undefined;
+	const interactive =
+		deps.interactive?.() !== false &&
+		ctxTaint?.interactive !== false &&
+		(ctxTaint?.interactive === true || deps.interactive?.() === true);
+	return {
+		tainted: true,
+		trustTier,
+		taintSources,
+		interactive,
+		projectRoot,
+		cwd: ctx.cwd,
+		mode: deps.getMode(),
+	};
 }

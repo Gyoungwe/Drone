@@ -10,6 +10,7 @@ import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protoco
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
+import { answerLabToolsSshTransfer, type SshTransferExecutor } from "../compute/ssh-transfer-bridge";
 import type { HarnessHost } from "../extensions/harness-host";
 import {
 	answerHarnessModelSettings,
@@ -25,6 +26,7 @@ import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
+import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
@@ -89,7 +91,14 @@ export interface SessionExtensionDependencies {
 	) => Promise<unknown>;
 	startLiveSubagentSession?: (sessionId: string, parentSessionId: string, text: string) => Promise<void>;
 	stopLiveSubagentSession?: (sessionId: string, parentSessionId: string) => Promise<void>;
-	wakeParentSession?: (sessionId: string, key: string, summary: string) => Promise<boolean>;
+	wakeParentSession?: (
+		sessionId: string,
+		key: string,
+		summary: string,
+		batchMeta?: ChildBatchWakeupMeta,
+	) => Promise<boolean>;
+	registerBatchMember?: (input: ChildBatchMemberRegistration) => void;
+	recordBatchHeartbeat?: (runId: string) => void;
 	registry?: SessionRegistry;
 	bots?: BotHostRuntime;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
@@ -99,6 +108,10 @@ export interface SessionExtensionDependencies {
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
 	listSshHosts?: () => Promise<SshHostEntry[]>;
+	sshTransfer?: {
+		resolveHost: (aliasOrHost: string) => Promise<import("@drone/compute").HostProfile | undefined>;
+		executor: SshTransferExecutor;
+	};
 	onDirectJob?: (gate: PermissionGate, event: unknown) => void;
 	parentMode?: (parentSessionId: string) => PermissionMode;
 	parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
@@ -121,6 +134,48 @@ export interface HostEventBusBridge {
 	askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
+}
+
+function attachLabToolsHostBridges(
+	bus: EventBus,
+	deps: SessionExtensionDependencies,
+	cwd: string,
+	bridge: HostEventBusBridge | undefined,
+	parentMode: (sessionId: string) => PermissionMode,
+	childContext: (
+		sessionId: string | undefined,
+	) => import("../tools/subagent/child-permission-context").ChildPermissionContext | undefined,
+): void {
+	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
+	if (deps.sshTransfer) {
+		answerLabToolsSshTransfer(bus, {
+			agentDir: getAgentDir(),
+			defaultCwd: cwd,
+			mode: (sessionId) => parentMode(sessionId ?? ""),
+			resolveHost: deps.sshTransfer.resolveHost,
+			executor: deps.sshTransfer.executor,
+			expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
+			allowChildSession: true,
+			isReadOnlySession: (sessionId) => Boolean(sessionId && deps.registry?.get(sessionId)?.readOnly),
+			confirm: bridge?.confirm,
+			childContext,
+		});
+	}
+	const gate = bridge?.gate;
+	if (gate) bus.on("pi-lab-tools:direct-job/v1", (event) => deps.onDirectJob?.(gate, event));
+	if (deps.onSshActivity) {
+		bus.on("pi-lab-tools:ssh-activity/v1", (ev) => {
+			deps.onSshActivity?.(ev);
+		});
+	}
+	answerLabToolsRemotePolicy(bus, {
+		agentDir: getAgentDir(),
+		mode: (sessionId) => parentMode(sessionId ?? ""),
+		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
+		allowChildSession: true,
+		confirm: bridge?.confirm,
+		childContext,
+	});
 }
 
 /**
@@ -165,6 +220,8 @@ export function createHostEventBus(
 			startLiveSubagentSession: deps.startLiveSubagentSession,
 			stopLiveSubagentSession: deps.stopLiveSubagentSession,
 			wakeParentSession: deps.wakeParentSession,
+			registerBatchMember: deps.registerBatchMember,
+			recordBatchHeartbeat: deps.recordBatchHeartbeat,
 			registry: deps.registry,
 			emitSessionEvent: deps.onEvent,
 			boundSessionId: () => bridge?.askGate?.boundSessionId?.(),
@@ -178,22 +235,7 @@ export function createHostEventBus(
 			allowChildSession: true,
 			childContext,
 		});
-	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
-	const gate = bridge?.gate;
-	if (gate) bus.on("pi-lab-tools:direct-job/v1", (event) => deps.onDirectJob?.(gate, event));
-	if (deps.onSshActivity) {
-		bus.on("pi-lab-tools:ssh-activity/v1", (ev) => {
-			deps.onSshActivity?.(ev);
-		});
-	}
-	answerLabToolsRemotePolicy(bus, {
-		agentDir: getAgentDir(),
-		mode: (sessionId) => parentMode(sessionId ?? ""),
-		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
-		allowChildSession: true,
-		confirm: bridge?.confirm,
-		childContext,
-	});
+	attachLabToolsHostBridges(bus, deps, cwd, bridge, parentMode, childContext);
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;
 }

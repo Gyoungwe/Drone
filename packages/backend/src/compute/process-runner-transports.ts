@@ -213,6 +213,8 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 		argv: readonly string[],
 		input: Uint8Array | string | undefined,
 		timeoutMs: number,
+		maxOutputBytes?: number,
+		limitMessage = "OpenSSH response exceeds limit",
 	): Promise<TransportExecResult> {
 		if (this.disposed) throw new ComputeTransportError("disposed", "OpenSSH transport is disposed");
 		await this.ensureHostKey();
@@ -222,8 +224,9 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 			input,
 			timeoutMs,
 			"OpenSSH",
-			() => this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
-			"OpenSSH response exceeds limit",
+			() => maxOutputBytes ?? this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+			limitMessage,
+			maxOutputBytes !== undefined,
 		);
 	}
 
@@ -287,13 +290,25 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 		);
 	}
 
+	private quoteRemotePath(remotePath: string): string {
+		return remotePath.startsWith("~/")
+			? `"$HOME"/${shellQuote(remotePath.slice(2))}`
+			: shellQuote(remotePath);
+	}
+
 	async upload(request: Parameters<CollectingTransport["upload"]>[0]): Promise<void> {
 		const destination = safeRemoteAbsolutePath(request.destination);
 		const data = await readUpload(
 			request.source,
 			() => request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
 		);
-		const command = `mkdir -p -- ${shellQuote(dirname(destination))} && base64 -d > ${shellQuote(destination)}`;
+		const parentDir = dirname(destination);
+		const quotedDest = this.quoteRemotePath(destination);
+		const mkdirPrefix =
+			parentDir && parentDir !== "." && parentDir !== "~"
+				? `mkdir -p -- ${this.quoteRemotePath(parentDir)} && `
+				: "";
+		const command = `${mkdirPrefix}base64 -d > ${quotedDest}`;
 		const encoded = data.toString("base64");
 		const result = await this.run(
 			[...this.sshArgs(), command],
@@ -310,10 +325,13 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 
 	async download(request: Parameters<CollectingTransport["download"]>[0]): Promise<Uint8Array> {
 		const source = safeRemoteAbsolutePath(request.source);
+		const maxBytes = request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
 		const result = await this.run(
-			[...this.sshArgs(), `cat -- ${shellQuote(source)}`],
+			[...this.sshArgs(), `cat -- ${this.quoteRemotePath(source)}`],
 			undefined,
 			this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+			maxBytes,
+			"Download exceeds limit",
 		);
 		if (result.exitCode !== 0)
 			throw new ComputeTransportError(
@@ -322,7 +340,7 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 				true,
 			);
 		const output = Buffer.from(result.stdout);
-		if (request.maxBytes !== undefined && output.byteLength > request.maxBytes)
+		if (output.byteLength > maxBytes)
 			throw new ComputeTransportError("download-limit", "Download exceeds limit");
 		if (request.destination) await writeFile(resolve(request.destination), output);
 		return output;

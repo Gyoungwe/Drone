@@ -1,13 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
-import type {
-	PermissionAuditEntry,
-	PermissionConfig,
-	PermissionConfirm,
-	PermissionMode,
-	PermissionRequestMeta,
-} from "@gyoungwe/drone-contracts/permissions";
 import {
 	bashAskTitle,
 	evaluateBashCommand,
@@ -18,6 +11,11 @@ import {
 	matchTextFor,
 	memoryVerdict,
 	type PermissionAction,
+	type PermissionAuditEntry,
+	type PermissionConfig,
+	type PermissionConfirm,
+	type PermissionMode,
+	type PermissionRequestMeta,
 } from "@gyoungwe/drone-contracts/permissions";
 import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
@@ -25,7 +23,7 @@ import { confirmViaUi } from "./confirm.ts";
 import { guardHarnessConfigToolCall } from "./harness-config-guard.ts";
 import { suggestPattern, toolTargetPath } from "./paths.ts";
 import { applyRunDirGuard, type RunDirGuardContext } from "./run-dir-guard.ts";
-import { guardTaintedToolCall, readCtxTaintContext } from "./taint-guard.ts";
+import { buildEffectiveTaintContext, guardTaintedToolCall, type TaintTrustTier } from "./taint-guard.ts";
 import { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone.ts";
 import type { WorkspacesConfig } from "./workspaces.ts";
@@ -46,6 +44,7 @@ export interface PermissionEvalDeps {
 	readonly irreversibleMode: () => PermissionMode;
 	readonly confirm?: PermissionConfirm;
 	readonly tainted?: () => boolean;
+	readonly trustTier?: () => TaintTrustTier | undefined;
 	readonly taintSources?: () => readonly string[];
 	readonly interactive?: () => boolean;
 	readonly isChildSession?: () => boolean;
@@ -279,24 +278,9 @@ async function applyTaintGuard(
 	deps: PermissionEvalDeps,
 	projectRoot: string | null,
 ): Promise<{ block: boolean; reason: string } | undefined> {
-	const ctxTaint = readCtxTaintContext(ctx);
-	const tainted = deps.tainted?.() ?? ctxTaint?.tainted ?? false;
-	if (!tainted) return undefined;
-	const taintSources = deps.taintSources?.() ?? ctxTaint?.taintSources ?? [];
-	const depsInteractive = deps.interactive?.();
-	const ctxInteractive = ctxTaint?.interactive;
-	const interactive =
-		depsInteractive === false || ctxInteractive === false
-			? false
-			: ctxInteractive === true || depsInteractive === true;
-	const decision = guardTaintedToolCall(event, {
-		tainted: true,
-		taintSources,
-		interactive,
-		projectRoot,
-		cwd: ctx.cwd,
-		mode: deps.getMode(),
-	});
+	const taintContext = buildEffectiveTaintContext(deps, ctx, projectRoot);
+	if (!taintContext) return undefined;
+	const decision = guardTaintedToolCall(event, taintContext);
 	if (!decision) return undefined;
 	const input = (event.input ?? {}) as Record<string, unknown>;
 	const matchText = matchTextFor(event.toolName, input);
@@ -322,8 +306,7 @@ async function applyTaintGuard(
 	} catch {
 		allowed = false;
 	}
-	if (allowed) return undefined;
-	return { block: true, reason: decision.reason };
+	return allowed ? undefined : { block: true, reason: decision.reason };
 }
 
 export async function evaluatePermissionCall(

@@ -302,6 +302,41 @@ export class DefaultComputeExecutor implements ComputeExecutor {
 		};
 	}
 
+	async uploadFile(
+		host: HostProfile,
+		request: {
+			readonly source: Uint8Array | string;
+			readonly destination: string;
+			readonly maxBytes?: number;
+		},
+	): Promise<void> {
+		this.lifetime.assertActive();
+		await this.limited(host, async () => {
+			this.lifetime.assertActive();
+			const transport = await this.transport(host);
+			await transport.upload({
+				source: request.source,
+				destination: request.destination,
+				maxBytes: request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+			});
+		});
+	}
+
+	async downloadFile(
+		host: HostProfile,
+		request: { readonly source: string; readonly maxBytes?: number },
+	): Promise<Uint8Array> {
+		this.lifetime.assertActive();
+		return await this.limited(host, async () => {
+			this.lifetime.assertActive();
+			const transport = await this.transport(host);
+			return await transport.download({
+				source: request.source,
+				maxBytes: request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+			});
+		});
+	}
+
 	async dispose(): Promise<void> {
 		await this.lifetime.dispose();
 		for (const transport of this.transports.values()) await transport.close?.();
@@ -309,6 +344,8 @@ export class DefaultComputeExecutor implements ComputeExecutor {
 	}
 }
 
-export function createDefaultComputeExecutor(options: DefaultComputeExecutorOptions = {}): ComputeExecutor {
+export function createDefaultComputeExecutor(
+	options: DefaultComputeExecutorOptions = {},
+): ComputeExecutor & import("./ssh-transfer-bridge").SshTransferExecutor {
 	return new DefaultComputeExecutor(options);
 }

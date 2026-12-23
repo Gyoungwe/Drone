@@ -163,6 +163,9 @@ export class SessionControlService {
 		});
 	enqueueParentWakeup = (...args: Parameters<LiveChildSessionControl["enqueueWakeup"]>) =>
 		this.liveChildren.enqueueWakeup(...args);
+	registerBatchMember = (...args: Parameters<LiveChildSessionControl["registerBatchMember"]>) =>
+		this.liveChildren.registerBatchMember(...args);
+	recordRunHeartbeat = (runId: string) => this.liveChildren.recordRunHeartbeat(runId);
 	flushParentWakeups = (...args: Parameters<LiveChildSessionControl["flushWakeups"]>) =>
 		this.liveChildren.flushWakeups(...args);
 
