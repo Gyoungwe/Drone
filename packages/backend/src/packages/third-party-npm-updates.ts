@@ -11,20 +11,13 @@ import {
 	type ThirdPartyNpmUpdateInfo,
 	type ThirdPartyNpmUpdateResult,
 } from "@drone/shared";
+import { hasControlChar as hasControlChars } from "@gyoungwe/drone-contracts";
 import { BUNDLED_EXTENSIONS } from "../extensions/bundled";
 import type { PackageManager, PackageManagerFactory } from "../services/packages";
 import { isFirstPartyPackageName, isInternalDroneScope } from "./first-party-releases";
 
 const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 const REGISTRY_TIMEOUT_MS = 10_000;
-
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
 
 export interface ThirdPartyNpmUpdateDeps {
 	packageManagerFactory: PackageManagerFactory;

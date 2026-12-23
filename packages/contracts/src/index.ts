@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 export * from "./channel/agent-work.ts";
 export * from "./channel/topic.ts";
+export * from "./guards/control-chars.ts";
 export * from "./guards/skill-scanner.ts";
 export * from "./json-utils.ts";
 export * from "./router/domains.ts";

@@ -1,3 +1,10 @@
+import {
+	emptyUsageStatsSnapshot,
+	USAGE_CATEGORIES,
+	type UsageCounter,
+	type UsageDailyBucket,
+	type UsageStatsSnapshot,
+} from "@gyoungwe/drone-contracts";
 import type * as T from "../types";
 import {
 	type DailyTokenStats,
@@ -5,14 +12,13 @@ import {
 	type SessionTokenUsageSummary,
 } from "./settings-usage-tokens";
 
-export const USAGE_CATEGORIES = [
-	"skills",
-	"mcp",
-	"connectors",
-	"plugins",
-	"tools",
-	"ui",
-] as const satisfies readonly T.UsageCategory[];
+export {
+	emptyUsageStatsSnapshot as emptyUsageSnapshot,
+	USAGE_CATEGORIES,
+	type UsageCounter,
+	type UsageDailyBucket,
+	type UsageStatsSnapshot,
+};
 
 export const HEATMAP_DAYS = 371;
 export const DAILY_RETENTION_DAYS = 375;
@@ -35,23 +41,6 @@ const RETIRE_LABELS: Record<"skills" | "mcp" | "plugins", string> = {
 	plugins: "已安装插件",
 };
 
-export type UsageCounter = { count: number; lastUsedAt: string };
-
-export interface UsageDailyBucket {
-	total: number;
-	skills: number;
-	mcp: number;
-	connectors: number;
-	plugins: number;
-	tools: number;
-	ui: number;
-}
-
-export type UsageStatsSnapshot = {
-	version: 1;
-	daily: Record<string, UsageDailyBucket>;
-} & Record<T.UsageCategory, Record<string, UsageCounter>>;
-
 export interface InstalledUsageCatalog {
 	readonly skills?: readonly string[];
 	readonly mcp?: readonly string[];
@@ -66,17 +55,6 @@ export const emptyDailyBucket = (): UsageDailyBucket => ({
 	plugins: 0,
 	tools: 0,
 	ui: 0,
-});
-
-export const emptyUsageSnapshot = (): UsageStatsSnapshot => ({
-	version: 1,
-	skills: {},
-	mcp: {},
-	connectors: {},
-	plugins: {},
-	tools: {},
-	ui: {},
-	daily: {},
 });
 
 export function toUtcDateKey(date: Date = new Date()): string {

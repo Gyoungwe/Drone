@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type {
 	CalendarDeleteResult,
 	CalendarItem,
@@ -11,25 +12,17 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
+import { lstatOrNull as lstatOrNullRaw } from "../fs-helpers";
 import { JsonStore } from "../json-store";
-import { foldProjectPath } from "../project/project-path";
+import { normalizeProjectPathAsync } from "../project/project-path";
 import { droneDir } from "../storage/drone-dir";
 
 export const CALENDAR_FILE = "calendar-reminders.json";
 export const MAX_CALENDAR_ITEMS = 1000;
 export const MAX_CALENDAR_TITLE_LENGTH = 200;
 export const MAX_CALENDAR_NOTES_LENGTH = 4000;
-const CONTROL_RE = /\p{Cc}/u;
 const SAFE_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z][a-zA-Z0-9-]{0,23})$/u;
 const PRIORITIES = new Set<CalendarItemPriority>(["low", "medium", "high"]);
-
-const hasBadNotesCtrl = (s: string): boolean => {
-	for (let i = 0; i < s.length; i += 1) {
-		const c = s.charCodeAt(i);
-		if ((c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) || c === 0x7f) return true;
-	}
-	return false;
-};
 
 const Base = {
 	id: Type.String({ minLength: 1, maxLength: 128 }),
@@ -103,7 +96,7 @@ const opt = <T>(val: unknown, prev: T | undefined, norm: (v: unknown) => T | und
 	val === null ? undefined : val !== undefined ? norm(val) : prev;
 
 const normStr = (raw: unknown, max: number, label: string, multiline = false): string => {
-	const bad = typeof raw !== "string" || (multiline ? hasBadNotesCtrl(raw) : CONTROL_RE.test(raw));
+	const bad = typeof raw !== "string" || hasControlChar(raw, { allowTabNewline: multiline });
 	if (bad) fail("INVALID_ARGS", `Invalid ${label}`);
 	const out = multiline ? (raw as string) : (raw as string).trim();
 	return (multiline || out) && out.length <= max ? out : fail("INVALID_ARGS", `Invalid ${label} length`);
@@ -127,25 +120,8 @@ const normProjectDir = (raw: unknown): string | undefined => {
 		: fail("INVALID_ARGS", "projectDir must be an absolute path without '..'");
 };
 
-async function foldPath(raw: string): Promise<string> {
-	let cur = resolve(raw);
-	const tail: string[] = [];
-	for (;;) {
-		try {
-			return foldProjectPath(resolve(await realpath(cur), ...tail));
-		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== "ENOENT") return foldProjectPath(resolve(raw));
-			const p = dirname(cur);
-			if (p === cur) return foldProjectPath(resolve(raw));
-			tail.unshift(cur.slice(p.length).replace(/^[\\/]+/u, ""));
-			cur = p;
-		}
-	}
-}
 const lstatOrNull = (target: string) =>
-	lstat(target).catch((e: NodeJS.ErrnoException) =>
-		e.code === "ENOENT" ? null : fail("IO_ERROR", e.message),
-	);
+	lstatOrNullRaw(target).catch((e: NodeJS.ErrnoException) => fail("IO_ERROR", e.message));
 async function assertSafePath(agentDir: string, filePath: string): Promise<void> {
 	const priv = resolve(droneDir(resolve(agentDir)));
 	for (const dir of [resolve(agentDir), priv]) {
@@ -246,14 +222,15 @@ export class CalendarStore {
 		const from = filter?.from !== undefined ? asMs(filter.from, "from") : undefined;
 		const to = filter?.to !== undefined ? asMs(filter.to, "to") : undefined;
 		const target = filter?.projectDir !== undefined ? normProjectDir(filter.projectDir) : undefined;
-		const targetFold = target ? await foldPath(target) : undefined;
+		const targetFold = target ? await normalizeProjectPathAsync(target) : undefined;
 		const out: CalendarItem[] = [];
 		for (const it of state.items) {
 			if (filter?.includeCompleted === false && it.kind === "reminder" && it.completed) continue;
 			if (it.kind === "event") {
 				if ((to !== undefined && it.startAt > to) || (from !== undefined && it.endAt < from)) continue;
 			} else if ((from !== undefined && it.dueAt < from) || (to !== undefined && it.dueAt > to)) continue;
-			if (targetFold && (!it.projectDir || (await foldPath(it.projectDir)) !== targetFold)) continue;
+			if (targetFold && (!it.projectDir || (await normalizeProjectPathAsync(it.projectDir)) !== targetFold))
+				continue;
 			out.push(it);
 		}
 		const ts = (it: CalendarItem) => (it.kind === "event" ? it.startAt : it.dueAt);

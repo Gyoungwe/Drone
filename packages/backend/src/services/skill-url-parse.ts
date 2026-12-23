@@ -1,3 +1,5 @@
+import { hasControlChar as hasAsciiControlChars } from "@gyoungwe/drone-contracts";
+
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const SCP_GIT_RE = /^(?:[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+):([^#\s?]+)$/u;
 const SEG_RE = /^[A-Za-z0-9_.-]+$/u;
@@ -11,13 +13,7 @@ export interface ParsedGitHubRepo {
 	repository: string;
 }
 
-export function hasAsciiControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
-}
+export { hasAsciiControlChars };
 
 export function normalizeHttpUrl(raw: string): string | undefined {
 	if (hasAsciiControlChars(raw) || !URL.canParse(raw)) return undefined;

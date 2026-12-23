@@ -1,5 +1,9 @@
 import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
-import { type McpJsonTarget, updateMcpJson } from "../../session-engine/mcp-json-store";
+import {
+	type McpJsonTarget,
+	trustedProjectMcpTarget,
+	updateMcpJson,
+} from "../../session-engine/mcp-json-store";
 import { type McpSettingsScope, mcpSettings } from "../../session-engine/mcp-settings";
 import {
 	type ConnectorCatalogBrowseParams,
@@ -348,10 +352,12 @@ export async function installCatalogConnector(
 	if (requestedScope === "project") {
 		if (!rawCwd) badArgs("Project cwd is required for project-scoped installation");
 		const resolved = resolveProjectScope(ctx, rawCwd, ctx.agentDir);
-		if (!resolved.projectTrusted) {
-			throw new NshHostError("UNTRUSTED_PROJECT", "Project must be trusted before writing .pi/mcp.json");
-		}
-		target = { scope: "project", agentDir: ctx.agentDir, cwd: resolved.cwd, projectTrusted: true };
+		target = trustedProjectMcpTarget(
+			ctx.agentDir,
+			resolved.cwd,
+			resolved.projectTrusted,
+			(msg) => new NshHostError("UNTRUSTED_PROJECT", msg),
+		);
 		readScope = resolved;
 	}
 

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { McpManifestPreview, McpManifestReceipt, McpManifestServer } from "@drone/shared";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import { decodeUtf8Text, downloadHttps, type HttpsDownloadFetcher, parseHttpsUrl } from "../https-download";
 import { getAgentDir } from "../session-engine/sdk";
 import { mcpConfigStore, serverMapKey } from "./remove-server";
@@ -36,15 +37,8 @@ function objectOf(value: unknown, label: string): ManifestRecord {
 	return value as ManifestRecord;
 }
 
-function hasControl(value: string): boolean {
-	return [...value].some((char) => {
-		const code = char.charCodeAt(0);
-		return code < 0x20 || code === 0x7f;
-	});
-}
-
 function boundedText(value: unknown, label: string, max: number): string {
-	if (typeof value !== "string" || !value.trim() || value.length > max || hasControl(value))
+	if (typeof value !== "string" || !value.trim() || value.length > max || hasControlChar(value))
 		throw new Error(`MCP manifest ${label} is invalid`);
 	return value;
 }
@@ -85,7 +79,7 @@ function serverFrom(name: unknown, entry: ManifestRecord, description: unknown):
 	const rawArgs = entry.args ?? [];
 	if (!Array.isArray(rawArgs) || rawArgs.length > 64) throw new Error("MCP manifest args are invalid");
 	const args = rawArgs.map((arg) => {
-		if (typeof arg !== "string" || arg.length > 1024 || hasControl(arg))
+		if (typeof arg !== "string" || arg.length > 1024 || hasControlChar(arg))
 			throw new Error("MCP manifest args are invalid");
 		return arg;
 	});

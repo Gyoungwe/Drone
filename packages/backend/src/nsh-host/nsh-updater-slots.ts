@@ -14,6 +14,7 @@ import {
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type { UpdateChannel, UpdateCheckResult } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFileSync } from "../atomic-write";
+import { lstatSyncOrNull as lstatOrNull } from "../fs-helpers";
 import { droneDir } from "../storage/drone-dir";
 import { compareSemver } from "./nsh-updater";
 import {
@@ -242,15 +243,6 @@ function resolveSafeSlotPaths(slotsDir: string, slotId: string) {
 		};
 	} catch (error) {
 		return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
-	}
-}
-
-function lstatOrNull(targetPath: string): ReturnType<typeof lstatSync> | null {
-	try {
-		return lstatSync(targetPath);
-	} catch (error) {
-		if ((error as { code?: unknown })?.code === "ENOENT") return null;
-		throw error;
 	}
 }
 

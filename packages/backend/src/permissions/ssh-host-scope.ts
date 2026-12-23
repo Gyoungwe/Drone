@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 
 export interface SshHostTarget {
 	readonly host: string;
@@ -126,7 +127,7 @@ export function normalizeSshHostTarget(input: SshHostTarget | string): string | 
 	const target = targetFromInput(input);
 	if (!target) return undefined;
 	const raw = target.host.replace(/^ssh:\/\//iu, "");
-	if (!raw || /\s/u.test(raw) || hasControlCharacter(raw)) return undefined;
+	if (!raw || /\s/u.test(raw) || hasControlChar(raw)) return undefined;
 	const splitUserTarget = splitUser(raw, target.username?.trim());
 	if (!splitUserTarget) return undefined;
 	const splitHostTarget = splitHostPort(splitUserTarget.host);
@@ -142,13 +143,6 @@ export function normalizeSshHostTarget(input: SshHostTarget | string): string | 
 		return undefined;
 	const port = target.port ?? splitHostTarget.port ?? 22;
 	return `${username ? `${username}@` : ""}${host}:${port}`;
-}
-
-function hasControlCharacter(value: string): boolean {
-	return [...value].some((character) => {
-		const code = character.charCodeAt(0);
-		return code < 0x20 || code === 0x7f;
-	});
 }
 
 export function sshRoutineSessionKey(target: string): string {

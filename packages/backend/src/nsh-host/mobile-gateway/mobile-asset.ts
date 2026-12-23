@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, parse, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { hasControlChars } from "@gyoungwe/drone-contracts";
+import { foldPath as foldCase } from "@gyoungwe/drone-contracts/permissions";
 
 const canonical = realpathSync.native ?? realpathSync;
 const ASSET_PREFIX = "/api/mobile-asset/";
@@ -80,12 +81,6 @@ export function byteRange(header: string, size: number): readonly [number, numbe
 
 function deny(): never {
 	throw new Error("文件不可访问或链接已过期");
-}
-
-function foldCase(filePath: string): string {
-	return process.platform === "darwin" || process.platform === "win32"
-		? filePath.normalize("NFC").toLowerCase()
-		: filePath;
 }
 
 function matchesSensitiveName(part: string, allowBenignDot: boolean): boolean {

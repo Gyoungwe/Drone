@@ -1,9 +1,8 @@
 import { isAbsolute } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import search from "approx-string-match";
 import { type ArtifactComment, type ArtifactCommentAnchor, NshHostError } from "../types";
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control-character rejection
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const CONTEXT_WINDOW = 32;
 const FUZZY_SEARCH_RADIUS = 4_000;
 const FULL_TEXT_FUZZY_LIMIT = 8_000;
@@ -34,7 +33,7 @@ export function normalizeArtifactRelativePath(raw: unknown): string {
 	const bad =
 		!s ||
 		s.length > 512 ||
-		CONTROL_CHAR_RE.test(s) ||
+		hasControlChar(s) ||
 		isAbsolute(s) ||
 		s.startsWith("/") ||
 		s.startsWith("\\") ||

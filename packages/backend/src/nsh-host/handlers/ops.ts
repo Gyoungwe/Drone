@@ -1,4 +1,5 @@
 import type { PermissionAnswer } from "@drone/shared";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import { DirectJobs, redactDirectOutput } from "../../compute/direct-job";
 import { runRemote } from "../../compute/direct-remote";
 import { mapSharedComputeJob } from "../events-bridge";
@@ -29,7 +30,6 @@ function mapPermissionDecision(decision: PermissionDecision): PermissionAnswer {
 }
 
 const DIRECT_UI_SCOPE = "ops-ui";
-const CONTROL_CHAR_RE = /\p{Cc}/u;
 const isReservedLocal = (value: string) => value.trim().toLowerCase() === "local";
 
 function directOps(ctx: NshHostContext, jobs: DirectJobs): Record<string, RpcHandler> {
@@ -95,7 +95,7 @@ const HOST_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 const HOST_ADDRESS_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
 function validateHostId(raw: unknown): string {
-	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw) || /\s/u.test(raw))
+	if (typeof raw !== "string" || hasControlChar(raw) || /\s/u.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host id");
 	if (!raw || raw === "." || raw === ".." || raw.startsWith("-") || !HOST_ID_RE.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host id");
@@ -103,7 +103,7 @@ function validateHostId(raw: unknown): string {
 }
 
 function validateHostLabel(raw: unknown): string {
-	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw))
+	if (typeof raw !== "string" || hasControlChar(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host label");
 	const label = raw.trim();
 	if (!label || label.length > 120) throw new NshHostError("INVALID_ARGS", "Invalid host label");
@@ -111,7 +111,7 @@ function validateHostLabel(raw: unknown): string {
 }
 
 function validateHostAddress(raw: unknown): string {
-	if (typeof raw !== "string" || CONTROL_CHAR_RE.test(raw) || /\s/u.test(raw))
+	if (typeof raw !== "string" || hasControlChar(raw) || /\s/u.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host address");
 	if (!raw || raw === "." || raw === ".." || raw.startsWith("-") || !HOST_ADDRESS_RE.test(raw))
 		throw new NshHostError("INVALID_ARGS", "Invalid host address");
@@ -125,12 +125,12 @@ function validateHostScheduler(raw: unknown, fallback: "slurm" | "ssh"): "slurm"
 }
 
 function validateJobPageArgs(rawId: unknown, cursor: unknown): { id: string; offset?: string } {
-	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || CONTROL_CHAR_RE.test(rawId))
+	if (typeof rawId !== "string" || !rawId || rawId.length > 256 || hasControlChar(rawId))
 		throw new NshHostError("INVALID_ARGS", "Invalid job id");
 	if (
 		cursor !== undefined &&
 		cursor !== null &&
-		(typeof cursor !== "string" || cursor.length > 256 || CONTROL_CHAR_RE.test(cursor))
+		(typeof cursor !== "string" || cursor.length > 256 || hasControlChar(cursor))
 	)
 		throw new NshHostError("INVALID_ARGS", "Invalid cursor");
 	return { id: rawId, offset: typeof cursor === "string" ? cursor : undefined };

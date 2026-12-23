@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { BundledExtensionPackage } from "./bundled";
+import type { UsageStatsSnapshot } from "@gyoungwe/drone-contracts";
+import type { UsageCategory } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 
 /**
  * pi-core's package-root library (README "Contract with Drone"): reads and writes the same memory
@@ -193,6 +195,22 @@ export interface PiCoreLibrary {
 	resolveMemoryProposal?(input: PiCoreResolveMemoryProposalInput): PiCoreResolveMemoryProposalResult;
 	groomPreview?(location: PiCoreLocation, options?: { readonly limit?: number }): PiCoreGroomPreviewResult;
 	groomApply?(location: PiCoreLocation, input: PiCoreGroomApplyInput): PiCoreGroomApplyResult;
+	readUsageStats?(filePath?: string, maxEntries?: number, now?: Date): UsageStatsSnapshot;
+	mutateUsageStats?(
+		filePath: string,
+		maxEntries: number,
+		now: Date,
+		mutator: (snapshot: UsageStatsSnapshot) => void,
+	): UsageStatsSnapshot;
+	recordUsageStat?(
+		category: UsageCategory,
+		name: string,
+		options?: { filePath?: string; now?: Date; maxEntries?: number },
+	): UsageStatsSnapshot;
+	resetUsageStats?(
+		category?: UsageCategory | "all",
+		options?: { filePath?: string; now?: Date; maxEntries?: number },
+	): UsageStatsSnapshot;
 }
 
 async function importLibrary(pkg: BundledExtensionPackage): Promise<PiCoreLibrary> {
@@ -223,4 +241,24 @@ export class PiCoreLibraryLoader implements PiCoreSource {
 		this.library = importLibrary(pkg);
 		return this.library;
 	}
+}
+
+const cachedByRoot = new Map<string, Promise<PiCoreLibrary | undefined>>();
+
+/** Load bundled `@gyoungwe/pi-core` library when present in `extensionRoots` (returns `undefined` in zero-domain mode). */
+export function loadBundledPiCoreLibrary(
+	extensionRoots: readonly string[] | undefined,
+): Promise<PiCoreLibrary | undefined> {
+	const pkg = extensionRoots?.length
+		? readBundledExtensions(extensionRoots).find((entry) => entry.key === "pi-core")
+		: undefined;
+	if (!pkg) return Promise.resolve(undefined);
+	const cached = cachedByRoot.get(pkg.root);
+	if (cached) return cached;
+	const loading = importLibrary(pkg).catch(() => {
+		cachedByRoot.delete(pkg.root);
+		return undefined;
+	});
+	cachedByRoot.set(pkg.root, loading);
+	return loading;
 }
