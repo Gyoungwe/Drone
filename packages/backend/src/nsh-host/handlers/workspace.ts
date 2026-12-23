@@ -14,7 +14,15 @@ import {
 	type RpcHandler,
 	type WorkspaceEntry,
 } from "../types";
+import {
+	matchesCanonicalOrDarwinAlias,
+	normalizeWorkspacePathInput,
+	parseWorkspaceReadArgs,
+	pickUniqueActiveWorkspaceRoot,
+} from "./workspace-path-resolve";
 import { searchWorkspaceFiles } from "./workspace-search";
+
+type WorkspaceListEntry = WorkspaceEntry & { readonly absolutePath?: string };
 
 const writeQueues = new Map<string, Promise<void>>();
 
@@ -220,10 +228,12 @@ async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string
 	for (const row of savedRows) {
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
 		const rec = row as { cwd?: unknown; archived?: unknown };
-		if (typeof rec.cwd !== "string") continue;
+		if (typeof rec.cwd !== "string" || !rec.cwd.trim() || rec.cwd.includes("\0")) continue;
+		const normCwd = isAbsolute(rec.cwd) ? resolve(rec.cwd) : rec.cwd;
 		if (rec.archived) {
 			archivedCwds.add(foldPath(rec.cwd));
-			const canon = canonicalPath(rec.cwd);
+			archivedCwds.add(foldPath(normCwd));
+			const canon = canonicalPath(normCwd);
 			if (canon) archivedCwds.add(foldPath(canon));
 		} else {
 			activeSavedCwds.push(rec.cwd);
@@ -231,33 +241,65 @@ async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string
 	}
 	const candidates = new Set<string>([...rosterPaths, ...activeSavedCwds]);
 	const allowed: string[] = [];
+	const seen = new Set<string>();
 	for (const raw of candidates) {
 		if (typeof raw !== "string" || !raw.trim() || raw.includes("\0") || !isAbsolute(raw)) continue;
-		const info = lstatSync(raw, { throwIfNoEntry: false });
+		const normalized = resolve(raw);
+		const info = lstatSync(normalized, { throwIfNoEntry: false });
 		if (!info || info.isSymbolicLink() || !info.isDirectory()) continue;
 		let real: string;
 		try {
-			real = realpathSync(raw);
+			real = realpathSync(normalized);
 		} catch {
 			continue;
 		}
-		if (real !== raw || archivedCwds.has(foldPath(real)) || isProtectedRoot(real)) continue;
+		if (
+			!matchesCanonicalOrDarwinAlias(normalized, real, foldPath) ||
+			archivedCwds.has(foldPath(real)) ||
+			isProtectedRoot(real)
+		)
+			continue;
 		if (!trust.read(real).trusted) continue;
 		const safe = await publicPath(ctx, real, true).catch(() => "");
-		if (safe) allowed.push(safe);
+		const key = safe ? foldPath(safe) : "";
+		if (safe && !seen.has(key)) {
+			seen.add(key);
+			allowed.push(safe);
+		}
 	}
 	return allowed;
 }
 
 export async function readOnlyWorkspacePath(ctx: NshHostContext, rawPath: string): Promise<string> {
+	const normalized = normalizeWorkspacePathInput(rawPath);
 	try {
-		return await workspacePath(ctx, rawPath);
+		return await workspacePath(ctx, normalized);
 	} catch (error) {
 		if (!(error instanceof NshHostError) || error.code !== "PATH_OUTSIDE_WORKSPACE") throw error;
 		const trustedRoots = await trustedPersistedProjectRoots(ctx);
 		if (trustedRoots.length === 0) throw error;
-		return publicPath(ctx, await assertPathWithinRoots(rawPath, trustedRoots));
+		return publicPath(ctx, await assertPathWithinRoots(normalized, trustedRoots));
 	}
+}
+
+async function resolveReadFilePath(ctx: NshHostContext, rawPath: unknown, rawCwd?: unknown): Promise<string> {
+	const parsed = parseWorkspaceReadArgs(rawPath, rawCwd);
+	const candidate = normalizeWorkspacePathInput(parsed.path);
+	if (isAbsolute(candidate)) {
+		return readOnlyWorkspacePath(ctx, candidate);
+	}
+	if (parsed.cwd !== undefined) {
+		const trustedCwd = await readOnlyWorkspacePath(ctx, parsed.cwd);
+		const target = resolve(trustedCwd, candidate);
+		return publicPath(ctx, await assertPathWithinRoots(target, [trustedCwd]));
+	}
+	const uniqueRoot = pickUniqueActiveWorkspaceRoot(ctx.workspaceRoots);
+	if (uniqueRoot) {
+		const trustedRoot = await readOnlyWorkspacePath(ctx, uniqueRoot);
+		const target = resolve(trustedRoot, candidate);
+		return publicPath(ctx, await assertPathWithinRoots(target, [trustedRoot]));
+	}
+	throw new NshHostError("INVALID_PATH", "Relative workspace path requires cwd or a unique workspace root");
 }
 
 export function buildUnifiedDiff(path: string, before: string, after: string): string {
@@ -289,7 +331,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 				typeof rawSubPath === "string" && rawSubPath.trim() ? resolve(baseRoot, rawSubPath) : baseRoot;
 			const safeDir = await publicPath(ctx, await assertPathWithinRoots(target, [baseRoot]));
 			const dirents = await readdir(safeDir, { withFileTypes: true });
-			const entries: WorkspaceEntry[] = [];
+			const entries: WorkspaceListEntry[] = [];
 			for (const entry of dirents) {
 				if (!entry.isFile() && !entry.isDirectory()) continue;
 				if (entry.name === ".git" || entry.name === "node_modules") continue;
@@ -301,6 +343,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 				}
 				entries.push({
 					path: relative(baseRoot, fullPath) || entry.name,
+					absolutePath: fullPath,
 					name: entry.name,
 					kind,
 					...(size !== undefined ? { size } : {}),
@@ -314,8 +357,8 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 		"workspace.searchFiles": async (rawCwd, rawQuery, rawLimit) =>
 			searchWorkspaceFiles(ctx, rawCwd, rawQuery, rawLimit),
 
-		"workspace.readFile": async (rawPath) => {
-			const safePath = await readOnlyWorkspacePath(ctx, String(rawPath ?? ""));
+		"workspace.readFile": async (rawPath, rawCwd) => {
+			const safePath = await resolveReadFilePath(ctx, rawPath, rawCwd);
 			return readBounded(safePath);
 		},
 

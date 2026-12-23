@@ -1,6 +1,7 @@
 export const MOBILE_WEB_CHAT_JS = String.raw`
-const CHAT_PATH_EXT_RE = /\.(?:md|markdown|txt|log|csv|tsv|pdf|png|jpe?g|gif|webp|avif|ts|tsx|js|jsx|py|r|json|ya?ml|toml|css|go|rs|java|sh|cpp|c|sql|xml)$/i;
-const CHAT_PATH_TOKEN_RE = /(?:^|[\s"'\`（【：:({\[])(\/[A-Za-z0-9._\-\/()\[\]]+|[A-Za-z0-9_\-][A-Za-z0-9_\-()\[\]]*(?:\/[A-Za-z0-9._\-()\[\]]+)*\.[A-Za-z0-9]{1,8}[)\]]*)(?=$|[\s}"'\`（）【】。，、,;!?])/g;
+const CHAT_PATH_EXT_RE = /\.(?:md|markdown|txt|log|csv|tsv|xlsx?|docx|pptx|html?|svg|ipynb|pdf|png|jpe?g|gif|webp|avif|ts|tsx|js|jsx|py|r|json|ya?ml|toml|css|go|rs|java|sh|cpp|c|sql|xml)$/i;
+const CHAT_PATH_GLOB_RE = /[*?{}]/;
+const CHAT_PATH_TOKEN_RE = /(?:^|[\s"'\x60（【：:(\[，、,;；])((?:file:\/\/(?:localhost)?\/|\/|\.\/|~\/)?[\p{L}\p{N}_+\-()\[\]@%&=][\p{L}\p{N}._+\-()\[\]@%&=#]*(?:\/[\p{L}\p{N}._+\-()\[\]@%&=#]+)*\.[A-Za-z0-9]{1,8}[)\]]*)(?=$|[\s}"'\x60（）【】。，、,;；!?！？])/gu;
 
 function trimUnbalancedClosers(candidate) {
   let out = candidate;
@@ -20,6 +21,8 @@ function extractHostFilePaths(text) {
   while ((m = CHAT_PATH_TOKEN_RE.exec(src)) !== null) {
     const candidate = trimUnbalancedClosers(m[1]);
     if (!candidate || candidate.startsWith("//") || /^https?:/i.test(candidate)) continue;
+    if (CHAT_PATH_GLOB_RE.test(candidate)) continue;
+    if (candidate.split("/").includes("..")) continue;
     if (!CHAT_PATH_EXT_RE.test(candidate)) continue;
     if (seen.has(candidate)) continue;
     seen.add(candidate);
