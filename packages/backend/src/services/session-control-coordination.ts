@@ -1,4 +1,25 @@
 import type { ChildWakeupDetails } from "@drone/shared";
+import type { ChildBatchWakeupMeta } from "./child-batch-barrier";
+
+const WAKEUP_LINE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled with outcome ([a-z_]+)\./;
+
+export function buildSingleWakeupDetails(
+	key: string,
+	text: string,
+	batchMeta?: ChildBatchWakeupMeta,
+): ChildWakeupDetails {
+	const match = WAKEUP_LINE_RE.exec(text.trimStart());
+	const runId = batchMeta?.runId ?? match?.[1] ?? key.split(":")[0];
+	const outcome = batchMeta?.outcome ?? match?.[2] ?? batchMeta?.status;
+	return {
+		v: 1,
+		key,
+		kind: "single",
+		...(runId ? { runId } : {}),
+		...(outcome ? { outcome } : {}),
+		...(batchMeta?.botName ? { botName: batchMeta.botName } : {}),
+	};
+}
 
 export interface ParentWakeup {
 	key: string;

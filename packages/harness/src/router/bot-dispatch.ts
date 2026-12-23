@@ -45,10 +45,10 @@ export function domainToBotRoute(domains: readonly string[], prompt?: string): s
 }
 
 const EXPLICIT_REVIEW_RE =
-	/(?:(?:派|委派|叫|让|请|安排|启动|提交|交给|delegate|dispatch|ask|have)\s*.{0,16}(?:(?<!(?:literature|systematic|scoping|narrative|peer)\s+)review(?:\s*bot)?|审核|复核|终审|审查|独立核验)|(?:review\s*bot|审核\s*bot|复核\s*bot|终审|plan-conformance|result-review|独立(?:审核|复核|审查|核验)))/iu;
+	/(?:(?:派|委派|叫|让|请|安排|启动|提交|交给|delegate|dispatch|ask|have)\s{0,4}.{0,16}(?:(?<!(?:literature|systematic|scoping|narrative|peer)\s+)review(?:\s{0,4}bot)?|审核|复核|终审|审查|独立核验)|(?:review\s{0,4}bot|审核\s{0,4}bot|复核\s{0,4}bot|终审|plan-conformance|result-review|独立(?:审核|复核|审查|核验)))/iu;
 
 const NEGATED_REVIEW_RE =
-	/(?:(?:暂|先)?不(?:审核|复核|终审|审查|核验)|(?:不需要|不用|不要|别|无需|暂不|先不|不(?:派|委派|叫|让|启动|进行|做)|没必要|暂缓|暂停|取消|跳过|不必|skip|no need(?:\s+to)?|don['’]?t|do not|never|avoid|without)\s*(?:再|去|派|委派|叫|让|启动|进行|做|run|dispatch|delegate)?\s*.{0,16}(?:review(?:\s*bot)?|审核|复核|终审|审查|核验))/iu;
+	/(?:(?:暂|先)?不(?:审核|复核|终审|审查|核验)|(?:不需要|不用|不要|别|无需|暂不|先不|不(?:派|委派|叫|让|启动|进行|做)|没必要|暂缓|暂停|取消|跳过|不必|skip|no need(?:\s{1,4}to)?|don['’]?t|do not|never|avoid|without)(?:\s{0,4}(?:再|去|派|委派|叫|让|启动|进行|做|run|dispatch|delegate))?\s{0,4}.{0,16}(?:review(?:\s{0,4}bot)?|审核|复核|终审|审查|核验))/iu;
 
 const QUOTED_ONLY_RE = /^[\s"'`“”‘’「」『』<>（）()]+$/u;
 
@@ -78,7 +78,7 @@ export function isExplicitReviewRequest(prompt: string): boolean {
  * wasting a `tool_search` on `subagent`).
  */
 export function explicitReviewDispatchSuggestion(prompt: string, canDelegate: boolean): string | undefined {
-	if (!canDelegate || !isExplicitReviewRequest(prompt)) return undefined;
+	if (!canDelegate || matchIntentGate(prompt) || !isExplicitReviewRequest(prompt)) return undefined;
 	return 'Explicit review requested: `subagent` is already active (do not call `tool_search` for `subagent`). Dispatch the read-only `review` bot directly via `subagent` (`bot: "review"`, `playbook: "result-review"` or `"plan-conformance"`, `review_files` listing the frozen plan/scripts/outputs, `waitMode: "async"`).';
 }
 

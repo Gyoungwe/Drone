@@ -106,21 +106,7 @@ export async function resolveDeliveryProfile(input: {
 	realCwd: string | null;
 	explicitProfiles?: ReadonlyMap<string, DeliveryDocProfile> | Readonly<Record<string, DeliveryDocProfile>>;
 }): Promise<DeliveryDocProfile> {
-	const map = input.explicitProfiles;
-	if (map) {
-		const found = isProfileMap(map)
-			? input.deliveredPaths.map((p) => map.get(p))
-			: input.deliveredPaths.map((p) => (Object.hasOwn(map, p) ? map[p] : undefined));
-		const explicit = strictest(found.filter((p): p is DeliveryDocProfile => Boolean(p)));
-		if (explicit) return explicit;
-	}
-
 	const heads = await Promise.all(input.manuscriptText.map((p) => readHeadConfined(p, input.realCwd)));
-	const fm = strictest(
-		heads.map(parseFrontmatterDocProfile).filter((p): p is DeliveryDocProfile => Boolean(p)),
-	);
-	if (fm) return fm;
-
 	const rels = input.deliveredPaths.map((p) => normRelPath(p, input.cwd));
 	const hasDataOrScript = input.deliveredPaths.some((p) => DATA_OR_SCRIPT_EXT_RE.test(p));
 	const hasEmpiricalContent = heads.some(
@@ -128,11 +114,33 @@ export async function resolveDeliveryProfile(input: {
 	);
 	const inAnalysis = rels.some((r) => ANALYSIS_DIR_RE.test(r));
 	const isManuscript = rels.some((r) => MANUSCRIPT_DIR_RE.test(r) || MANUSCRIPT_NAME_RE.test(basename(r)));
-	if (input.hasFigures || hasDataOrScript || hasEmpiricalContent || inAnalysis || isManuscript) {
-		return !input.hasManuscript || (inAnalysis && !isManuscript)
-			? "empirical_report"
-			: "empirical_manuscript";
+	const hardEmpirical = hasDataOrScript || hasEmpiricalContent || inAnalysis || isManuscript;
+	const inferredEmpirical: DeliveryDocProfile | undefined =
+		input.hasFigures || hardEmpirical
+			? !input.hasManuscript || (inAnalysis && !isManuscript)
+				? "empirical_report"
+				: "empirical_manuscript"
+			: undefined;
+
+	const map = input.explicitProfiles;
+	if (map) {
+		const found = isProfileMap(map)
+			? input.deliveredPaths.map((p) => map.get(p))
+			: input.deliveredPaths.map((p) => (Object.hasOwn(map, p) ? map[p] : undefined));
+		const explicit = strictest(found.filter((p): p is DeliveryDocProfile => Boolean(p)));
+		if (explicit) {
+			if (inferredEmpirical && (hardEmpirical || explicit !== "prospective_proposal")) {
+				return strictest([explicit, inferredEmpirical]) ?? inferredEmpirical;
+			}
+			return explicit;
+		}
 	}
+
+	const fm = strictest(
+		heads.map(parseFrontmatterDocProfile).filter((p): p is DeliveryDocProfile => Boolean(p)),
+	);
+	if (fm) return inferredEmpirical ? (strictest([fm, inferredEmpirical]) ?? inferredEmpirical) : fm;
+	if (inferredEmpirical) return inferredEmpirical;
 
 	const signals = input.manuscriptText.map(
 		(p, i) => `${basename(p)}\n${(heads[i] ?? "").split(/\r?\n/, 80).join("\n")}`,

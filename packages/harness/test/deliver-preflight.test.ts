@@ -343,3 +343,37 @@ describe("runDeliveryPreflight empirical strictness and overrides", () => {
 		expect(details.deliveryAudit?.warnings).toEqual([]);
 	});
 });
+
+it("refuses frontmatter or docProfile downgrade on empirical manuscripts, data, scripts, or figures", async () => {
+	const cwd = await makeWorkspace("preflight-no-downgrade-");
+	const msDir = join(cwd, "manuscript");
+	await mkdir(msDir, { recursive: true });
+	const spoofed = join(msDir, "final.md");
+	await writeFile(
+		spoofed,
+		"---\ndoc_type: proposal\n---\n# Results\nExpression rose (p < 0.001, n = 24), see Figure 2.\n",
+	);
+	const fmAudit = await runDeliveryPreflight([spoofed], cwd);
+	expect(fmAudit?.profile).toBe("empirical_manuscript");
+	expect(fmAudit?.skippedChecks).toBeUndefined();
+	expect(fmAudit?.danglingReferences).toEqual([
+		{ file: "manuscript/final.md", reference: "Figure 2", kind: "figure" },
+	]);
+
+	const csv = join(cwd, "counts.csv");
+	await writeFile(csv, "gene,val\nTP53,42\n");
+	const explicitDowngrade = await runDeliveryPreflight([spoofed, csv], cwd, {
+		docProfiles: { [spoofed]: "general_doc" },
+	});
+	expect(explicitDowngrade?.profile).toBe("empirical_manuscript");
+	expect(explicitDowngrade?.skippedChecks).toBeUndefined();
+
+	const note = join(cwd, "report.md");
+	const fig = join(cwd, "fig1.png");
+	await writeFile(note, "---\ndoc_type: general\n---\n# Summary\nSee Figure 2.\n");
+	await writeFile(fig, "png-bytes");
+	const figDowngrade = await runDeliveryPreflight([note, fig], cwd);
+	expect(figDowngrade?.profile).toBe("empirical_manuscript");
+	expect(figDowngrade?.skippedChecks).toBeUndefined();
+	expect(figDowngrade?.warnings.length).toBeGreaterThanOrEqual(3);
+});

@@ -343,3 +343,54 @@ it("keeps JSONL custom_message + legacy wakeup replay compatible and preserves l
 	);
 	expect(tracker.snapshot("s-live")).toHaveLength(1);
 });
+
+it("resolves idle custom wakeup on agent_start without blocking followUp or duplicating on mid-turn error", async () => {
+	const registry = new SessionRegistry();
+	const listeners = new Set<(ev: { type: string }) => void>();
+	const session = {
+		sessionId: "parent-live",
+		isStreaming: false,
+		subscribe: (fn: (ev: { type: string }) => void) => {
+			listeners.add(fn);
+			return () => listeners.delete(fn);
+		},
+	} as unknown as RegisteredSession["session"];
+	registry.add({ session, cwd: "/project", unsubscribe: () => undefined });
+	let rejectTurn!: (err: Error) => void;
+	const calls: string[] = [];
+	const host: SessionControlHost = {
+		sessionEngine: {
+			abort: vi.fn(async () => undefined),
+			prompt: vi.fn(async () => undefined),
+			sendCustomMessage: vi.fn((_s, message: { content: string }) => {
+				calls.push(message.content);
+				if (calls.length === 1) {
+					(session as { isStreaming: boolean }).isStreaming = true;
+					queueMicrotask(() => {
+						for (const fn of listeners) fn({ type: "agent_start" });
+					});
+					return new Promise<void>((_res, rej) => {
+						rejectTurn = rej;
+					});
+				}
+				return Promise.resolve();
+			}),
+		} as never,
+		recovery: { isRecovering: () => false } as never,
+		modelWait: { cleanup: vi.fn() } as never,
+		eventRates: { prune: vi.fn(), snapshot: vi.fn(() => new Map()) } as never,
+		registry,
+		getModelRuntime: vi.fn() as never,
+		requireSession: (id) => registry.get(id) as RegisteredSession,
+		emitEvent: vi.fn(),
+		log: { info: vi.fn() },
+	};
+	const service = new SessionControlService(host);
+	await expect(service.enqueueParentWakeup("parent-live", "run-a:1", "Wakeup A")).resolves.toBe(true);
+	await expect(service.enqueueParentWakeup("parent-live", "run-b:1", "Wakeup B")).resolves.toBe(true);
+	expect(calls).toEqual(["Wakeup A", "Wakeup B"]);
+	(session as { isStreaming: boolean }).isStreaming = false;
+	rejectTurn(new Error("mid-turn stream aborted"));
+	await new Promise((r) => setTimeout(r, 20));
+	expect(calls).toEqual(["Wakeup A", "Wakeup B"]);
+});

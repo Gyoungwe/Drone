@@ -334,6 +334,16 @@ describe("vision-budget guard read temp-dir and attachedPaths alignment", () => 
 		expect(nonCropTmp.blockedCropBudget).toBe(false);
 		expect(state.originalContextImages).toBe(2);
 		expect(state.derivedCropCount).toBe(1);
+
+		// Truncated/mismatched attachedPaths falls back to input.paths instead of dropping crop paths
+		const mismatch = evaluateVisionToolResult(state, {
+			toolName: "show_image",
+			input: { paths: ["/tmp/crop_m1.png", "/tmp/crop_m2.png"] },
+			details: { attachedPaths: ["results/only_one.png"] },
+			content: [imgBlock(1400, 900, 604), imgBlock(1400, 900, 605)],
+		});
+		expect(mismatch.blockedCropBudget).toBe(false);
+		expect(state.derivedCropCount).toBe(3);
 	});
 });
 

@@ -135,7 +135,7 @@ function mcpReadiness(entry: IndexedEntry): "ready" | "pending" | "configured" {
 }
 
 const EXPLICIT_MCP_ACTION_RE =
-	/(?:连接|调用|打开|同步|拉取|提交到|用|通过|使用|借助)\s*.{0,16}(?:\bmcp\b|连接器|connector|浏览器|notion|slack|github|gitlab|飞书|钉钉|galaxy|zotero|playwright|biomcp|tooluniverse|open[-_]?targets|chembl|string[_-]?mcp|benchling|biorender)/iu;
+	/(?:连接|调用|打开|同步|拉取|提交到|用|通过|使用|借助)\s{0,4}.{0,16}(?:\bmcp\b|连接器|connector|浏览器|notion|slack|github|gitlab|飞书|钉钉|galaxy|zotero|playwright|biomcp|tooluniverse|open[-_]?targets|chembl|string[_-]?mcp|benchling|biorender)/iu;
 
 function matchedNamedMcps(prompt: string, entries: readonly IndexedEntry[]): IndexedEntry[] {
 	const lower = prompt.toLowerCase();

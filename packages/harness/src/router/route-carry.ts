@@ -114,7 +114,7 @@ export function stripCapabilityInstructions(text: string): {
 	explicitCapabilityRequest: boolean;
 } {
 	const instruction =
-		/(?:请|麻烦|记得|别忘了)?\s*(?:加载|载入|启用|调用|用上)\s*(?:(?:一?下|相关|对应|所需)(?:的)?\s*)*能力(?:包)?/giu;
+		/(?:(?:请|麻烦|记得|别忘了)\s{0,4})?(?:加载|载入|启用|调用|用上)\s{0,4}(?:(?:一?下|相关|对应|所需)(?:的)?\s{0,4}){0,6}能力(?:包)?/giu;
 	const explicitCapabilityRequest = instruction.test(text);
 	instruction.lastIndex = 0;
 	if (!explicitCapabilityRequest) return { text, explicitCapabilityRequest: false };

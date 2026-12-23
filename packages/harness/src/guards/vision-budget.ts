@@ -208,8 +208,10 @@ export function evaluateVisionToolResult(
 	event: { toolName: string; input: unknown; details?: unknown; content: readonly ContentBlock[] },
 ): VisionBudgetDecision {
 	if (event.toolName !== "read" && event.toolName !== "show_image") return UNCHANGED;
-	if (!event.content.some((b) => b.type === "image" && typeof b.data === "string")) return UNCHANGED;
-	const attachedPaths = extractAttachedPaths(event.details);
+	const imageCount = event.content.filter((b) => b.type === "image" && typeof b.data === "string").length;
+	if (imageCount === 0) return UNCHANGED;
+	const rawAttached = event.toolName === "show_image" ? extractAttachedPaths(event.details) : [];
+	const attachedPaths = rawAttached.length === imageCount ? rawAttached : [];
 	const paths = extractPaths(event.input);
 	const nextContent: ContentBlock[] = [];
 	const notices: string[] = [];
@@ -220,7 +222,7 @@ export function evaluateVisionToolResult(
 			nextContent.push(block);
 			continue;
 		}
-		const imgPath = attachedPaths.length > 0 ? attachedPaths[imageIdx] : (paths[imageIdx] ?? paths[0]);
+		const imgPath = attachedPaths[imageIdx] ?? paths[imageIdx] ?? paths[0];
 		imageIdx += 1;
 		const res = evaluateImageBlock(state, event.toolName, block.data, imgPath, paths.length);
 		flags = {

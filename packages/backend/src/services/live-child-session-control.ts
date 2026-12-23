@@ -7,6 +7,7 @@ import {
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { QUEUE_FULL_MESSAGE } from "../session/pending-queue";
+import type { RegisteredSession } from "../session/registry";
 import {
 	ChildBatchBarrier,
 	type ChildBatchMemberOutcome,
@@ -14,11 +15,14 @@ import {
 	type ChildBatchWakeupMeta,
 } from "./child-batch-barrier";
 import type { SessionControlHost } from "./session-control";
-import { SessionControlCoordination } from "./session-control-coordination";
+import { buildSingleWakeupDetails, SessionControlCoordination } from "./session-control-coordination";
 
 const log = createLogger("backend");
 const DEFAULT_WAKEUP_RETRY_DELAYS_MS = [1000, 3000, 8000] as const;
-const WAKEUP_LINE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled with outcome ([a-z_]+)\./;
+const redactReason = (err: unknown) =>
+	redactSecrets(err instanceof Error ? err.message : String(err), undefined, "[redacted]", {
+		highEntropy: false,
+	}).slice(0, 200);
 
 export interface LiveChildSessionControlOptions {
 	readonly wakeupRetryDelaysMs?: readonly number[];
@@ -35,24 +39,6 @@ type Prompt = (
 	images?: ImageInput[],
 	requestId?: string,
 ) => Promise<PromptReceipt>;
-
-function buildSingleWakeupDetails(
-	key: string,
-	text: string,
-	batchMeta?: ChildBatchWakeupMeta,
-): ChildWakeupDetails {
-	const match = WAKEUP_LINE_RE.exec(text.trimStart());
-	const runId = batchMeta?.runId ?? match?.[1] ?? key.split(":")[0];
-	const outcome = batchMeta?.outcome ?? match?.[2] ?? batchMeta?.status;
-	return {
-		v: 1,
-		key,
-		kind: "single",
-		...(runId ? { runId } : {}),
-		...(outcome ? { outcome } : {}),
-		...(batchMeta?.botName ? { botName: batchMeta.botName } : {}),
-	};
-}
 
 /** One write queue shared by the parent extension and user controls for each live child. */
 export class LiveChildSessionControl {
@@ -71,7 +57,7 @@ export class LiveChildSessionControl {
 		this.batchBarrier = new ChildBatchBarrier({
 			defaultTimeoutMs: options?.batchTimeoutMs,
 			onTimeoutFlush: (parentSessionId, key, text, batchId, settledCount, totalCount) =>
-				void this.enqueuePreparedWakeup(parentSessionId, key, text, {
+				this.enqueuePreparedWakeup(parentSessionId, key, text, {
 					v: 1,
 					key,
 					kind: "batch",
@@ -79,7 +65,7 @@ export class LiveChildSessionControl {
 					outcome: "timeout",
 					...(settledCount !== undefined ? { settledCount } : {}),
 					...(totalCount !== undefined ? { expectedCount: totalCount } : {}),
-				}),
+				}).then(() => undefined),
 		});
 	}
 
@@ -288,24 +274,19 @@ export class LiveChildSessionControl {
 						throw new Error("Wait for answer recovery to finish or stop it before sending a wakeup");
 					}
 					await this.host.flushPendingReload?.(sessionId);
-					await this.host.sessionEngine.sendCustomMessage(
-						entry.session,
-						{
-							customType: CHILD_WAKEUP_CUSTOM_TYPE,
-							display: false,
-							content: pending.text,
-							details: pending.details,
-						},
-						{ triggerTurn: true, deliverAs: "followUp" },
-					);
+					const current = this.host.registry.get(sessionId);
+					if (!current || current !== entry || current.wakeupSuppressed || current.readOnly) {
+						this.clearWakeupRetry(sessionId);
+						this.coordination.forget(sessionId);
+						return;
+					}
+					await this.dispatchCustomWakeup(sessionId, entry.session, pending);
 				} else {
 					await this.prompt(sessionId, pending.text, "followUp");
 				}
 			} catch (error) {
 				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE))) {
-					const raw = error instanceof Error ? error.message : String(error);
-					const reason = redactSecrets(raw, undefined, "[redacted]", { highEntropy: false }).slice(0, 200);
-					log.info("child completion wakeup deferred", sessionId, { reason });
+					log.info("child completion wakeup deferred", sessionId, { reason: redactReason(error) });
 				}
 				const current = this.host.registry.get(sessionId);
 				if (current && !current.wakeupSuppressed && !current.readOnly && !current.session.isStreaming) {
@@ -323,6 +304,51 @@ export class LiveChildSessionControl {
 		this.clearWakeupRetry(sessionId);
 		this.batchBarrier.forgetSession(sessionId);
 		this.coordination.forget(sessionId);
+	}
+
+	private async dispatchCustomWakeup(
+		sessionId: string,
+		session: RegisteredSession["session"],
+		pending: { key: string; text: string; details: ChildWakeupDetails },
+	): Promise<void> {
+		const engine = this.host.sessionEngine;
+		if (!engine) return;
+		const msg = {
+			customType: CHILD_WAKEUP_CUSTOM_TYPE,
+			display: false as const,
+			content: pending.text,
+			details: pending.details,
+		};
+		const opts = { triggerTurn: true as const, deliverAs: "followUp" as const };
+		if (typeof session.subscribe !== "function" || session.isStreaming) {
+			await engine.sendCustomMessage(session, msg, opts);
+			return;
+		}
+		await new Promise<void>((resolve, reject) => {
+			let settled = false;
+			let unsub: (() => void) | undefined;
+			const done = (fn: () => void) => {
+				if (settled) return;
+				settled = true;
+				unsub?.();
+				fn();
+			};
+			unsub = session.subscribe((ev) => {
+				if (ev.type === "agent_start") done(resolve);
+			});
+			Promise.resolve()
+				.then(() => engine.sendCustomMessage(session, msg, opts))
+				.then(
+					() => done(resolve),
+					(err) => {
+						if (!settled) return done(() => reject(err));
+						log.info("child wakeup run ended with error", sessionId, {
+							key: pending.key,
+							reason: redactReason(err),
+						});
+					},
+				);
+		});
 	}
 
 	private clearWakeupRetry(sessionId: string): void {
