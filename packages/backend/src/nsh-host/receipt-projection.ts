@@ -4,7 +4,12 @@ import type { SessionMessage } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { SubBotReceipt, SubBotReceiptArtifact } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { areSameProjectPathsSync } from "../project/project-path";
-import { commentRefEntries, dispatchResultEntries, receiptEntries } from "../session/custom-entries";
+import {
+	childWakeupEntries,
+	commentRefEntries,
+	dispatchResultEntries,
+	receiptEntries,
+} from "../session/custom-entries";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
 import {
 	asRec,
@@ -20,15 +25,38 @@ export const WAKEUP_USER_MESSAGE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled w
 
 const WAKEUP_OUTCOME_LABELS: Record<string, string> = {
 	succeeded: "已完成",
+	completed: "已完成",
+	all_settled: "全部完成",
 	failed: "执行失败",
 	blocked: "等待输入",
+	needs_input: "等待输入",
 	cancelled: "已取消",
+	aborted: "已取消",
+	timeout: "等待超时",
 	stopped_without_report: "未提交回执",
 };
 
 export function formatWakeupNotice(runId: string, outcome: string): string {
 	const label = WAKEUP_OUTCOME_LABELS[outcome] ?? outcome;
 	return `子助手回执已送达（${runId} · ${label}），已自动唤醒主助手汇总`;
+}
+
+export function isChildWakeupMarker(message: SessionMessage): boolean {
+	return childWakeupEntries.has(message);
+}
+
+export function resolveWakeupNotice(message: SessionMessage): string | undefined {
+	const details = childWakeupEntries.get(message);
+	if (details) {
+		const targetId = details.runId ?? details.batchId ?? details.key;
+		const outcome = details.outcome ?? (details.kind === "batch" ? "all_settled" : "succeeded");
+		return formatWakeupNotice(targetId, outcome);
+	}
+	if (message.role === "user") {
+		const wakeup = WAKEUP_USER_MESSAGE_RE.exec(message.text.trimStart());
+		if (wakeup?.[1] && wakeup[2]) return formatWakeupNotice(wakeup[1], wakeup[2]);
+	}
+	return undefined;
 }
 
 export function isReceiptMarker(message: SessionMessage): boolean {

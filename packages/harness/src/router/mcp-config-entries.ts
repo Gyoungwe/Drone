@@ -45,6 +45,7 @@ const KNOWN_MCP_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	notion: "Notion workspace knowledge base meeting notes lab documents",
 	"google-drive": "Google Drive shared research documents spreadsheets",
 	jupyter: "Jupyter notebook Python data analysis visualization execution",
+	galaxy: "UseGalaxy bioinformatics workflow execution platform tools histories datasets 生信计算",
 	"r-mcptools": "R statistics bioinformatics mcptools ggplot2 analysis",
 	playwright: "Playwright browser web automation page inspection",
 };

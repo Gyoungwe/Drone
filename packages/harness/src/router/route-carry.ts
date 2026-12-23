@@ -1,7 +1,11 @@
-import { DOMAIN_IDS, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
+import { DOMAIN_IDS, matchIntentGate, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
 
 const ROUTE_HINT = "drone-route-hint";
 const EXPANDED_ENTRY = "drone-capability-expanded";
+const REAL_ROUTE_SOURCES = new Set(["rule", "jev", "named"]);
+
+/** Hard cap on consecutive sticky carry hops without a fresh real route or explicit expansion. */
+export const MAX_CARRY_HOPS = 1;
 
 interface BranchEntry {
 	type?: string;
@@ -30,21 +34,47 @@ function validDomains(value: unknown): string[] {
 	);
 }
 
-function hintDomains(entry: BranchEntry): string[] {
-	const record = isRecord(entry.details) ? entry.details : isRecord(entry.data) ? entry.data : undefined;
-	return record ? validDomains(record.domains) : [];
+function hintRecord(entry: BranchEntry): Record<string, unknown> | undefined {
+	return isRecord(entry.details) ? entry.details : isRecord(entry.data) ? entry.data : undefined;
 }
 
 function isUserTurn(entry: BranchEntry): boolean {
 	return entry.type === "message" && entry.message?.role === "user";
 }
 
-/** Replays only route and expansion records within the last two user turns on this branch. */
+function latestTurnBlocksCarry(latestSlice: readonly BranchEntry[]): boolean {
+	let hasRealSignal = false;
+	let sawCarryHint = false;
+	for (const entry of latestSlice) {
+		if (entry.type === "custom" && entry.customType === EXPANDED_ENTRY && isRecord(entry.data)) {
+			if (entry.data.action === "reset") return true;
+			if (entry.data.action !== "unload" && validDomains(entry.data.domains).length > 0) hasRealSignal = true;
+		} else if (entry.customType === ROUTE_HINT) {
+			const record = hintRecord(entry);
+			const source = typeof record?.source === "string" ? record.source : undefined;
+			const domains = record ? validDomains(record.domains) : [];
+			if (source === "meta" || domains.length === 0) return true;
+			if (source === "carry") sawCarryHint = true;
+			else if (!source || REAL_ROUTE_SOURCES.has(source)) hasRealSignal = true;
+		}
+	}
+	if (sawCarryHint && !hasRealSignal) return true;
+	return !hasRealSignal;
+}
+
+/**
+ * Replays only non-carry route and expansion records within a bounded window (`MAX_CARRY_HOPS = 1`).
+ * Any `source === "meta"`, empty-domain no-route turn, or already-carried turn resets carry to `[]`.
+ */
 export function carryDomains(branch: readonly unknown[]): string[] {
 	const entries = branch.filter(isRecord) as BranchEntry[];
 	const recentUserTurns: number[] = [];
 	for (let index = entries.length - 1; index >= 0 && recentUserTurns.length < 2; index -= 1) {
 		if (isUserTurn(entries[index] as BranchEntry)) recentUserTurns.push(index);
+	}
+	if (recentUserTurns.length > 0) {
+		const latestSlice = entries.slice(recentUserTurns[0] ?? 0);
+		if (latestTurnBlocksCarry(latestSlice)) return [];
 	}
 	const start = recentUserTurns.at(-1) ?? 0;
 	const recent = entries.slice(start);
@@ -61,12 +91,14 @@ export function carryDomains(branch: readonly unknown[]): string[] {
 				for (const domain of domains) expanded.set(domain, index);
 			}
 		} else if (entry.customType === ROUTE_HINT) {
-			const record = isRecord(entry.details) ? entry.details : isRecord(entry.data) ? entry.data : undefined;
-			if (record?.source !== "carry") {
-				routed.length = 0;
-				expanded.clear();
-			}
-			for (const domain of hintDomains(entry)) routed.push({ domain, index });
+			const record = hintRecord(entry);
+			const source = typeof record?.source === "string" ? record.source : undefined;
+			if (source === "carry") continue;
+			const domains = record ? validDomains(record.domains) : [];
+			routed.length = 0;
+			expanded.clear();
+			if (source === "meta" || domains.length === 0) continue;
+			for (const domain of domains) routed.push({ domain, index });
 		}
 	}
 	return [...routed, ...[...expanded].map(([domain, index]) => ({ domain, index }))]
@@ -82,7 +114,7 @@ export function stripCapabilityInstructions(text: string): {
 	explicitCapabilityRequest: boolean;
 } {
 	const instruction =
-		/(?:请|麻烦|记得|别忘了)?\s*(?:加载|载入|启用|调用|用上)\s*(?:(?:一?下|相关|对应|所需)(?:的)?\s*)*能力(?:包)?/giu;
+		/(?:(?:请|麻烦|记得|别忘了)\s{0,4})?(?:加载|载入|启用|调用|用上)\s{0,4}(?:(?:一?下|相关|对应|所需)(?:的)?\s{0,4}){0,6}能力(?:包)?/giu;
 	const explicitCapabilityRequest = instruction.test(text);
 	instruction.lastIndex = 0;
 	if (!explicitCapabilityRequest) return { text, explicitCapabilityRequest: false };
@@ -113,9 +145,7 @@ export function prepareRoutePrompt(text: string, branch: readonly unknown[]): Pr
 	};
 }
 
-/** Small talk is excluded from sticky inheritance when Jev has no confident decision. */
+/** Small talk and meta/no-route queries are excluded from sticky inheritance. */
 export function isClearlyUnrelatedText(text: string): boolean {
-	return /^(?:你好|嗨|hello|hi|谢谢|多谢|好的|好吧|ok|okay|收到|再见|晚安|早上好)[！!。.]?$/iu.test(
-		text.trim(),
-	);
+	return matchIntentGate(text) !== undefined;
 }

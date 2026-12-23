@@ -234,7 +234,11 @@ describe("bot dispatch routing (P0-4)", () => {
 		expect(domainToBotRoute(["genomics"])).not.toBe("analysis/differential-expression");
 		expect(domainToBotRoute(["literature-web"])).toBe("literature/literature-quick-check");
 		expect(domainToBotRoute(["knowledge-base"])).toBe("knowledge/knowledge-search-check");
-		expect(domainToBotRoute(["writing-review"])).toBe("review/result-review");
+		expect(domainToBotRoute(["writing-review"])).toBe("none");
+		expect(domainToBotRoute(["writing-review"], "按基金申请格式撰写研究计划，不含结果")).toBe("none");
+		expect(domainToBotRoute(["writing-review"], "请对当前差异表达结果表做完整复核与终审检查")).toBe(
+			"review/result-review",
+		);
 		expect(botDispatchSuggestion(["single-cell-omics"], 0.9)).toContain(
 			"analysis bot with playbook differential-expression",
 		);
@@ -249,13 +253,7 @@ describe("bot dispatch routing (P0-4)", () => {
 			expect(playbook).toBeTruthy();
 			expect(existsSync(join(skillsRoot, playbook ?? "", "SKILL.md"))).toBe(true);
 		}
-		const mapped = new Set([
-			"literature-web",
-			"knowledge-base",
-			"single-cell-omics",
-			"genomics",
-			"writing-review",
-		]);
+		const mapped = new Set(["literature-web", "knowledge-base", "single-cell-omics", "genomics"]);
 		for (const domainId of DOMAIN_IDS) {
 			if (mapped.has(domainId)) {
 				expect(domainToBotRoute([domainId])).not.toBe("none");

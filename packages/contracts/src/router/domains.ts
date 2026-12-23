@@ -73,12 +73,12 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"data-compute": {
 		strong:
-			/\bnextflow\b|nf-core|snakemake|计算资源|\bgpu\b|\bslurm\b|集群作业|hpc|\bssh\b|远程主机|远程计算|远程运行|服务器|集群|\bdell\b|数据探索|探索性.{0,4}分析|exploratory data|数据清洗|data cleaning|polars|dask/i,
+			/\bnextflow\b|nf-core|snakemake|计算资源|\bgpu\b|\bslurm\b|集群作业|hpc|\bssh\b|远程主机|远程计算|远程运行|服务器|集群|\bdell\b|数据探索|探索性.{0,4}分析|exploratory data|数据清洗|data cleaning|polars|dask|干实验|哪台电脑跑|在哪台.{0,4}跑|落盘.{0,6}(?:跑|运行|执行)|生信计算|(?:跑|进行|做|启动|执行)(?:一遍|一次)?(?:证据)?飞轮|\bevidence[- ]?flywheel\b/i,
 		weak: /管线|pipeline|workflow|数据整理|dataframe|pandas|csv|表格|spreadsheet|算力|compute/i,
 	},
 	"figures-presentation": {
 		strong:
-			/科研绘图|论文配图|多面板图|火山图|volcano plot|示意图|流程图|schematic|flow.?chart|graphical abstract|图形摘要|图(?:有点|太)?(?:丑|难看|乱|挤)|配色|字体|排版|重绘图|美化|改好看|出图|改图|幻灯片|\bppt\b|powerpoint|slides?\b|海报|poster|publication.ready (?:plot|figure)/i,
+			/科研绘图|论文配图|多面板图|火山图|volcano plot|示意图|流程图|schematic|flow.?chart|graphical abstract|图形摘要|图(?:有点|太)?(?:丑|难看|乱|挤)|配色|字体|排版|重绘图|美化|改好看|出图|改图|幻灯片|\bppt\b|powerpoint|slides?\b|海报|poster|publication.ready (?:plot|figure)|正刊图|图风格|配图风格|配色配方|主图|子图|nature.{0,8}图|cell.{0,8}图|science.{0,8}图|figure\s*\d/i,
 		weak: /画图|绘图|图表|plot|chart|figure|可视化|visuali[sz]|热图|heatmap|matplotlib|ggplot|seaborn/i,
 	},
 	"literature-web": {
@@ -142,3 +142,5 @@ export function isMetaConversation(text: string): boolean {
 export function domainById(id: string): DomainDefinition | undefined {
 	return id === OTHER_DOMAIN.id ? OTHER_DOMAIN : DOMAINS.find((domain) => domain.id === id);
 }
+
+export * from "./intent-gate.ts";

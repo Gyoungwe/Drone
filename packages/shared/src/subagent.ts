@@ -208,6 +208,40 @@ export interface SubagentDispatchReceipt {
 /** 会话文件里的面板记录：派发条目（custom entry，模型不可见）与结果（custom message 或 entry） */
 export const SUBAGENT_DISPATCH_CUSTOM_TYPE = "drone-subagent-dispatch";
 export const SUBAGENT_RESULT_CUSTOM_TYPE = "drone-subagent-result";
+export const CHILD_WAKEUP_CUSTOM_TYPE = "drone:child-wakeup/v1" as const;
+
+export interface ChildWakeupDetails {
+	readonly v: 1;
+	readonly key: string;
+	readonly kind: "single" | "batch";
+	readonly runId?: string;
+	readonly batchId?: string;
+	readonly outcome?: string;
+	readonly botName?: string;
+	readonly settledCount?: number;
+	readonly expectedCount?: number;
+}
+
+export function childWakeupDetailsFromUnknown(value: unknown): ChildWakeupDetails | null {
+	const rec = value as Partial<ChildWakeupDetails> | null | undefined;
+	if (rec?.v !== 1 || typeof rec.key !== "string" || !rec.key.trim()) return null;
+	if (rec.kind !== "single" && rec.kind !== "batch") return null;
+	return {
+		v: 1,
+		key: rec.key,
+		kind: rec.kind,
+		...(typeof rec.runId === "string" && rec.runId ? { runId: rec.runId } : {}),
+		...(typeof rec.batchId === "string" && rec.batchId ? { batchId: rec.batchId } : {}),
+		...(typeof rec.outcome === "string" && rec.outcome ? { outcome: rec.outcome } : {}),
+		...(typeof rec.botName === "string" && rec.botName ? { botName: rec.botName } : {}),
+		...(typeof rec.settledCount === "number" && Number.isSafeInteger(rec.settledCount)
+			? { settledCount: rec.settledCount }
+			: {}),
+		...(typeof rec.expectedCount === "number" && Number.isSafeInteger(rec.expectedCount)
+			? { expectedCount: rec.expectedCount }
+			: {}),
+	};
+}
 
 export interface SubagentDispatchRecord {
 	v: 1;

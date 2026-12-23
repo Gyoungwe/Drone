@@ -1,5 +1,11 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+	type DeliveryDocProfile,
+	MAX_SCAN_BYTES,
+	resolveConfinedRealPath,
+	resolveDeliveryProfile,
+} from "./doc-profile.ts";
 
 export interface DanglingReference {
 	file: string;
@@ -9,6 +15,8 @@ export interface DanglingReference {
 
 export interface DeliveryAuditSummary {
 	scope: "manuscript-and-figures" | "figures" | "manuscript";
+	profile: DeliveryDocProfile;
+	skippedChecks?: string[];
 	rasterFiguresWithoutVector: string[];
 	hasSourceData: boolean;
 	hasReproducibilityManifest: boolean;
@@ -26,23 +34,24 @@ const FIGURE_NAME_RE =
 const SOURCE_DATA_RE = /source[_ .-]?data/i;
 const REPRO_PATH_RE = /(?:^|\/)reproducibility(?:\/|$)/i;
 const REPRO_NAME_RE = /^reproducibility(?:\.(?:md|json|yaml|yml|txt))?$/i;
-const MAX_SCAN_BYTES = 2 * 1024 * 1024;
-
-const FIG_REF_RE = /\b(Supplementary|Supp\.?|Extended\s+Data)?\s*(?:Figure|Fig\.?)\s*(S?\d+)[a-z]?\b/gi;
-const TAB_REF_RE = /\b(Supplementary|Supp\.?)?\s*Table\s*(S?\d+)\b/gi;
+const FIG_REF_RE =
+	/\b(Supplementary|Supp\.?|Extended[ \t]{1,8}Data)?[ \t]{0,8}(?:Figure|Fig\.?)[ \t]{0,8}(S?\d+)[a-z]?\b/gi;
+const TAB_REF_RE = /\b(Supplementary|Supp\.?)?[ \t]{0,8}Table[ \t]{0,8}(S?\d+)\b/gi;
 const FIG_CAP_RE =
-	/^\s*(?:#{1,6}\s+|\*{1,2}|_{1,2})?(Supplementary|Supp\.?|Extended\s+Data)?\s*(?:Figure|Fig\.?)\s*(S?\d+)\s*(?:\*{1,2}|_{1,2})?\s*[:.—–-]/gim;
+	/^[ \t]{0,16}(?:#{1,6}[ \t]{1,8}|\*{1,2}|_{1,2})?(Supplementary|Supp\.?|Extended[ \t]{1,8}Data)?[ \t]{0,8}(?:Figure|Fig\.?)[ \t]{0,8}(S?\d+)[ \t]{0,8}(?:\*{1,2}|_{1,2})?[ \t]{0,8}[:.—–-]/gim;
 const TAB_CAP_RE =
-	/^\s*(?:#{1,6}\s+|\*{1,2}|_{1,2})?(Supplementary|Supp\.?)?\s*Table\s*(S?\d+)\s*(?:\*{1,2}|_{1,2})?\s*[:.—–-]/gim;
-const MD_IMG_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
-const LATEX_LABEL_RE = /\\label\{\s*(fig|tab)\s*:\s*(s?\d+)\s*\}/gi;
+	/^[ \t]{0,16}(?:#{1,6}[ \t]{1,8}|\*{1,2}|_{1,2})?(Supplementary|Supp\.?)?[ \t]{0,8}Table[ \t]{0,8}(S?\d+)[ \t]{0,8}(?:\*{1,2}|_{1,2})?[ \t]{0,8}[:.—–-]/gim;
+const MD_IMG_RE = /!\[([^\]\r\n]{0,500})\]\(([^)\r\n]{1,1024})\)/g;
+const LATEX_LABEL_RE = /\\label\{[ \t]{0,8}(fig|tab)[ \t]{0,8}:[ \t]{0,8}(s?\d+)[ \t]{0,8}\}/gi;
 const FILE_FIG_RE = /(?:^|[^a-z0-9])(supp(?:lementary)?[_ .-]*)?fig(?:ure)?[_ .-]*?(s?\d+)(?:[^0-9]|$)/i;
 const FILE_TAB_RE = /(?:^|[^a-z0-9])(supp(?:lementary)?[_ .-]*)?tab(?:le)?[_ .-]*?(s?\d+)(?:[^0-9]|$)/i;
+const PROSPECTIVE_LINE_RE =
+	/拟绘制|拟生成|拟制作|拟构建|拟设计|拟增加|拟补充|计划绘制|计划生成|预期.{0,12}(?:figure|fig\.?|table)|\bplanned[ \t]{1,8}(?:figure|fig\.?|table)/i;
+const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i;
 
 function normalizeId(prefix: string | undefined, num: string): string {
 	const clean = num.toUpperCase();
-	if (clean.startsWith("S")) return clean;
-	return prefix && /^supp/i.test(prefix) ? `S${clean}` : clean;
+	return clean.startsWith("S") ? clean : prefix && /^supp/i.test(prefix) ? `S${clean}` : clean;
 }
 
 function isFigurePath(filePath: string): boolean {
@@ -57,33 +66,14 @@ function displayPath(filePath: string, cwd: string): string {
 	return rel && !rel.startsWith("..") ? rel : filePath;
 }
 
-async function resolveConfinedRealPath(targetPath: string, realCwd: string | null): Promise<string | null> {
-	if (!realCwd) return null;
-	try {
-		const realTarget = await realpath(targetPath);
-		return realTarget === realCwd || realTarget.startsWith(`${realCwd}${sep}`) ? realTarget : null;
-	} catch {
-		return null;
-	}
-}
-
-async function listDirSafe(dir: string, realCwd: string | null): Promise<string[]> {
-	const realDir = await resolveConfinedRealPath(dir, realCwd);
-	if (!realDir) return [];
-	try {
-		return await readdir(realDir);
-	} catch {
-		return [];
-	}
-}
-
 async function collectDirEntries(
 	dirs: ReadonlySet<string>,
 	realCwd: string | null,
 ): Promise<Map<string, string[]>> {
 	const map = new Map<string, string[]>();
 	for (const dir of dirs) {
-		map.set(dir, await listDirSafe(dir, realCwd));
+		const realDir = await resolveConfinedRealPath(dir, realCwd);
+		map.set(dir, realDir ? await readdir(realDir).catch(() => []) : []);
 	}
 	return map;
 }
@@ -98,27 +88,59 @@ function collectIdsFromFileNames(names: Iterable<string>, figs: Set<string>, tab
 }
 
 function collectDefinedInText(text: string, figs: Set<string>, tabs: Set<string>): void {
-	for (const m of text.matchAll(FIG_CAP_RE)) {
-		if (m[2]) figs.add(normalizeId(m[1], m[2]));
-	}
-	for (const m of text.matchAll(TAB_CAP_RE)) {
-		if (m[2]) tabs.add(normalizeId(m[1], m[2]));
-	}
+	for (const m of text.matchAll(FIG_CAP_RE)) if (m[2]) figs.add(normalizeId(m[1], m[2]));
+	for (const m of text.matchAll(TAB_CAP_RE)) if (m[2]) tabs.add(normalizeId(m[1], m[2]));
 	for (const m of text.matchAll(MD_IMG_RE)) {
-		const alt = m[1] ?? "";
-		const target = basename(m[2] ?? "");
-		for (const am of alt.matchAll(FIG_REF_RE)) {
-			if (am[2]) figs.add(normalizeId(am[1], am[2]));
-		}
-		const fm = FILE_FIG_RE.exec(target);
+		for (const am of (m[1] ?? "").matchAll(FIG_REF_RE)) if (am[2]) figs.add(normalizeId(am[1], am[2]));
+		const fm = FILE_FIG_RE.exec(basename(m[2] ?? ""));
 		if (fm?.[2]) figs.add(normalizeId(fm[1], fm[2]));
 	}
 	for (const m of text.matchAll(LATEX_LABEL_RE)) {
-		const kind = m[1]?.toLowerCase();
 		const id = m[2]?.toUpperCase();
-		if (kind === "fig" && id) figs.add(id);
-		if (kind === "tab" && id) tabs.add(id);
+		if (id && m[1]?.toLowerCase() === "fig") figs.add(id);
+		if (id && m[1]?.toLowerCase() === "tab") tabs.add(id);
 	}
+}
+
+async function readConfinedText(filePath: string, realCwd: string | null): Promise<string> {
+	const realFile = await resolveConfinedRealPath(filePath, realCwd);
+	const info = realFile ? await stat(realFile).catch(() => null) : null;
+	if (!realFile || !info?.isFile() || info.size > MAX_SCAN_BYTES) return "";
+	return readFile(realFile, "utf8").catch(() => "");
+}
+
+function normalizeImageTarget(rawTarget: string): string | undefined {
+	const t = rawTarget.trim();
+	const raw = t.startsWith("<") ? t.slice(1, Math.max(1, t.indexOf(">"))) : (t.split(/\s+/, 1)[0] ?? "");
+	const target = (raw.split(/[?#]/, 1)[0] ?? "").trim();
+	if (!target || EXTERNAL_URL_RE.test(target)) return undefined;
+	try {
+		return decodeURIComponent(target);
+	} catch {
+		return target;
+	}
+}
+
+async function scanBrokenMarkdownImages(
+	manuscriptFiles: readonly string[],
+	cwd: string,
+	realCwd: string | null,
+): Promise<DanglingReference[]> {
+	const broken: DanglingReference[] = [];
+	for (const filePath of manuscriptFiles) {
+		const text = await readConfinedText(filePath, realCwd);
+		const seen = new Set<string>();
+		for (const m of text.matchAll(MD_IMG_RE)) {
+			const target = normalizeImageTarget(m[2] ?? "");
+			if (!target || seen.has(target)) continue;
+			seen.add(target);
+			const candidate = isAbsolute(target) ? resolve(target) : resolve(dirname(filePath), target);
+			const realTarget = await resolveConfinedRealPath(candidate, realCwd);
+			if (!(realTarget && (await stat(realTarget).catch(() => null))?.isFile()))
+				broken.push({ file: displayPath(filePath, cwd), reference: target, kind: "figure" });
+		}
+	}
+	return broken;
 }
 
 async function scanManuscriptRefs(
@@ -130,11 +152,7 @@ async function scanManuscriptRefs(
 ): Promise<DanglingReference[]> {
 	const dangling: DanglingReference[] = [];
 	for (const filePath of manuscriptFiles) {
-		const realFile = await resolveConfinedRealPath(filePath, realCwd);
-		if (!realFile) continue;
-		const info = await stat(realFile).catch(() => null);
-		if (!info?.isFile() || info.size > MAX_SCAN_BYTES) continue;
-		const text = await readFile(realFile, "utf8").catch(() => "");
+		const text = await readConfinedText(filePath, realCwd);
 		if (!text) continue;
 		const definedFigs = new Set(knownFigs);
 		const definedTabs = new Set(knownTabs);
@@ -145,14 +163,16 @@ async function scanManuscriptRefs(
 			[FIG_REF_RE, "figure", "Figure", definedFigs],
 			[TAB_REF_RE, "table", "Table", definedTabs],
 		];
-		for (const [re, kind, label, defined] of pairs) {
-			for (const m of text.matchAll(re)) {
-				if (!m[2]) continue;
-				const id = normalizeId(m[1], m[2]);
-				const ref = `${label} ${id}`;
-				if (!defined.has(id) && !seen.has(ref)) {
-					seen.add(ref);
-					dangling.push({ file: rel, reference: ref, kind });
+		for (const line of text.split(/\r?\n/)) {
+			if (PROSPECTIVE_LINE_RE.test(line)) continue;
+			for (const [re, kind, label, defined] of pairs) {
+				for (const m of line.matchAll(re)) {
+					const id = m[2] ? normalizeId(m[1], m[2]) : "";
+					const ref = `${label} ${id}`;
+					if (id && !defined.has(id) && !seen.has(ref)) {
+						seen.add(ref);
+						dangling.push({ file: rel, reference: ref, kind });
+					}
 				}
 			}
 		}
@@ -160,29 +180,44 @@ async function scanManuscriptRefs(
 	return dangling;
 }
 
-function buildWarnings(audit: Omit<DeliveryAuditSummary, "warnings">): string[] {
-	const warnings: string[] = [];
-	if (audit.rasterFiguresWithoutVector.length > 0)
-		warnings.push(
-			`Raster figure(s) missing vector (.pdf/.svg) pair: ${audit.rasterFiguresWithoutVector.join(", ")}`,
-		);
-	if (!audit.hasSourceData) warnings.push("No Source Data file or folder found alongside deliverables");
-	if (!audit.hasReproducibilityManifest)
-		warnings.push("No reproducibility/ manifest found alongside deliverables");
-	if (audit.danglingReferences.length > 0)
-		warnings.push(
-			`Dangling cross-reference(s): ${audit.danglingReferences.map((d) => `${d.file}:${d.reference}`).join(", ")}`,
-		);
-	return warnings;
+function findMissingVectors(rasters: readonly string[], entries: ReadonlyMap<string, string[]>, cwd: string) {
+	return rasters
+		.filter((r) => {
+			const stem = basename(r, extname(r)).toLowerCase();
+			return !(entries.get(dirname(r)) ?? []).some((e) => {
+				const ext = extname(e).toLowerCase();
+				return VECTOR_EXTS.has(ext) && basename(e, ext).toLowerCase() === stem;
+			});
+		})
+		.map((r) => displayPath(r, cwd));
 }
 
-/**
- * Preflight completeness audit for manuscript and figure deliverables.
- * Returns `undefined` when the delivery contains neither manuscript drafts nor figure assets.
- */
+function buildWarnings(audit: Omit<DeliveryAuditSummary, "warnings">): string[] {
+	const skipped = new Set(audit.skippedChecks ?? []);
+	const missingVec = audit.rasterFiguresWithoutVector;
+	const dangling = audit.danglingReferences;
+	return [
+		...(missingVec.length
+			? [`Raster figure(s) missing vector (.pdf/.svg) pair: ${missingVec.join(", ")}`]
+			: []),
+		...(!skipped.has("sourceData") && !audit.hasSourceData
+			? ["No Source Data file or folder found alongside deliverables"]
+			: []),
+		...(!skipped.has("reproducibilityManifest") && !audit.hasReproducibilityManifest
+			? ["No reproducibility/ manifest found alongside deliverables"]
+			: []),
+		...(dangling.length
+			? [`Dangling cross-reference(s): ${dangling.map((d) => `${d.file}:${d.reference}`).join(", ")}`]
+			: []),
+	];
+}
+
 export async function runDeliveryPreflight(
 	deliveredPaths: readonly string[],
 	cwd: string,
+	options?: {
+		docProfiles?: ReadonlyMap<string, DeliveryDocProfile> | Readonly<Record<string, DeliveryDocProfile>>;
+	},
 ): Promise<DeliveryAuditSummary | undefined> {
 	const manuscriptText = deliveredPaths.filter((p) => MANUSCRIPT_TEXT_EXTS.has(extname(p).toLowerCase()));
 	const hasManuscript =
@@ -193,44 +228,53 @@ export async function runDeliveryPreflight(
 	if (!hasManuscript && !hasFigures) return undefined;
 
 	const realCwd = await realpath(cwd).catch(() => null);
-	const dirsToScan = new Set<string>([cwd]);
-	for (const p of deliveredPaths) dirsToScan.add(dirname(p));
-	for (const sub of ["figures", "figs", "tables"]) dirsToScan.add(join(cwd, sub));
-	const dirEntries = await collectDirEntries(dirsToScan, realCwd);
-
-	const rasterFiguresWithoutVector: string[] = [];
-	for (const raster of rasterFiles) {
-		const dir = dirname(raster);
-		const stem = basename(raster, extname(raster)).toLowerCase();
-		const siblings = dirEntries.get(dir) ?? [];
-		const hasVector = siblings.some((entry) => {
-			const ext = extname(entry).toLowerCase();
-			return VECTOR_EXTS.has(ext) && basename(entry, ext).toLowerCase() === stem;
-		});
-		if (!hasVector) rasterFiguresWithoutVector.push(displayPath(raster, cwd));
-	}
-
-	const allKnownNames = new Set<string>(deliveredPaths.map((p) => basename(p)));
-	for (const entries of dirEntries.values()) {
-		for (const entry of entries) allKnownNames.add(entry);
-	}
+	const profile = await resolveDeliveryProfile({
+		deliveredPaths,
+		manuscriptText,
+		hasManuscript,
+		hasFigures,
+		cwd,
+		realCwd,
+		explicitProfiles: options?.docProfiles,
+	});
+	const dirs = new Set([
+		cwd,
+		...deliveredPaths.map(dirname),
+		join(cwd, "figures"),
+		join(cwd, "figs"),
+		join(cwd, "tables"),
+	]);
+	const dirEntries = await collectDirEntries(dirs, realCwd);
+	const allKnownNames = new Set([
+		...deliveredPaths.map((p) => basename(p)),
+		...[...dirEntries.values()].flat(),
+	]);
+	const normPaths = deliveredPaths.map((p) => p.replaceAll("\\", "/"));
 	const hasSourceData =
-		deliveredPaths.some((p) => SOURCE_DATA_RE.test(p.replaceAll("\\", "/"))) ||
-		[...allKnownNames].some((name) => SOURCE_DATA_RE.test(name));
+		normPaths.some((p) => SOURCE_DATA_RE.test(p)) || [...allKnownNames].some((n) => SOURCE_DATA_RE.test(n));
 	const hasReproducibilityManifest =
-		deliveredPaths.some((p) => REPRO_PATH_RE.test(p.replaceAll("\\", "/"))) ||
-		[...allKnownNames].some((name) => REPRO_NAME_RE.test(name));
+		normPaths.some((p) => REPRO_PATH_RE.test(p)) || [...allKnownNames].some((n) => REPRO_NAME_RE.test(n));
 
-	const knownFigs = new Set<string>();
-	const knownTabs = new Set<string>();
-	collectIdsFromFileNames(allKnownNames, knownFigs, knownTabs);
-	const danglingReferences = await scanManuscriptRefs(manuscriptText, cwd, realCwd, knownFigs, knownTabs);
-
+	let skippedChecks: string[] | undefined;
+	let danglingReferences: DanglingReference[] = [];
+	if (profile === "empirical_manuscript" || profile === "empirical_report") {
+		const knownFigs = new Set<string>();
+		const knownTabs = new Set<string>();
+		collectIdsFromFileNames(allKnownNames, knownFigs, knownTabs);
+		danglingReferences = await scanManuscriptRefs(manuscriptText, cwd, realCwd, knownFigs, knownTabs);
+	} else if (profile === "prospective_proposal") {
+		skippedChecks = ["sourceData", "reproducibilityManifest", "danglingReferences"];
+	} else {
+		skippedChecks = ["sourceData", "reproducibilityManifest", "proseCrossReferences"];
+		danglingReferences = await scanBrokenMarkdownImages(manuscriptText, cwd, realCwd);
+	}
 	const scope: DeliveryAuditSummary["scope"] =
 		hasManuscript && hasFigures ? "manuscript-and-figures" : hasFigures ? "figures" : "manuscript";
 	const base = {
 		scope,
-		rasterFiguresWithoutVector,
+		profile,
+		...(skippedChecks ? { skippedChecks } : {}),
+		rasterFiguresWithoutVector: findMissingVectors(rasterFiles, dirEntries, cwd),
 		hasSourceData,
 		hasReproducibilityManifest,
 		danglingReferences,
