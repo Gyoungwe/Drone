@@ -77,13 +77,13 @@ async function wakeParentSessionOnHost(
 	sessionId: string,
 	key: string,
 	summary: string,
+	batchMeta?: import("./child-batch-barrier").ChildBatchWakeupMeta,
 ): Promise<boolean> {
 	try {
-		if (!host.registry.get(sessionId)) {
-			const opened = await ensureParentSessionOpen(host, sessionId);
-			if (!opened) return false;
-		}
-		return await host.control.enqueueParentWakeup(sessionId, key, summary);
+		if (!host.registry.get(sessionId) && !(await ensureParentSessionOpen(host, sessionId))) return false;
+		return batchMeta
+			? await host.control.enqueueParentWakeup(sessionId, key, summary, batchMeta)
+			: await host.control.enqueueParentWakeup(sessionId, key, summary);
 	} catch (error) {
 		log.error("wake parent session failed", sessionId, error);
 		return false;
@@ -329,7 +329,9 @@ export function buildSessionExtensionDeps(
 		startLiveSubagentSession: (sessionId, parentSessionId, text) =>
 			host.control.startChildSession(sessionId, parentSessionId, text),
 		stopLiveSubagentSession: (sessionId, parentSessionId) => host.control.abort(sessionId, parentSessionId),
-		wakeParentSession: (sessionId, key, summary) => wakeParentSessionOnHost(host, sessionId, key, summary),
+		wakeParentSession: (sid, key, summary, meta) => wakeParentSessionOnHost(host, sid, key, summary, meta),
+		registerBatchMember: (input) => host.control.registerBatchMember(input),
+		recordBatchHeartbeat: (runId) => host.control.recordRunHeartbeat(runId),
 		registry: host.registry,
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
 		harnessModelSettings: async () => ({ summaryModel: await host.models.getSummaryModel() }),
@@ -343,6 +345,7 @@ export function buildSessionExtensionDeps(
 			};
 		},
 		...(host.options.listSshHosts ? { listSshHosts: host.options.listSshHosts } : {}),
+		...(host.options.sshTransfer ? { sshTransfer: host.options.sshTransfer } : {}),
 		onDirectJob: host.options.onDirectJob,
 		parentMode,
 		parentModel,
@@ -352,9 +355,7 @@ export function buildSessionExtensionDeps(
 		onItemAnswered: (payload) => host.onPiBotsItemAnswered?.(payload),
 		onScheduleUpdated: (event) => host.dispatchScheduleUpdated?.(event),
 		onSshActivity: (event) => host.onSshActivity?.(event),
-		onEventBusCreated: (_cwd, bus) => {
-			host.activeEventBuses.add(bus);
-		},
+		onEventBusCreated: (_cwd, bus) => void host.activeEventBuses.add(bus),
 	};
 }
 

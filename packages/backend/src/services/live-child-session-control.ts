@@ -2,6 +2,12 @@ import type { ImageInput, PromptReceipt } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { QUEUE_FULL_MESSAGE } from "../session/pending-queue";
+import {
+	ChildBatchBarrier,
+	type ChildBatchMemberOutcome,
+	type ChildBatchMemberRegistration,
+	type ChildBatchWakeupMeta,
+} from "./child-batch-barrier";
 import type { SessionControlHost } from "./session-control";
 import { SessionControlCoordination } from "./session-control-coordination";
 
@@ -10,6 +16,7 @@ const DEFAULT_WAKEUP_RETRY_DELAYS_MS = [1000, 3000, 8000] as const;
 
 export interface LiveChildSessionControlOptions {
 	readonly wakeupRetryDelaysMs?: readonly number[];
+	readonly batchTimeoutMs?: number;
 }
 
 type Prompt = (
@@ -26,6 +33,7 @@ export class LiveChildSessionControl {
 	private readonly retryDelays: readonly number[];
 	private readonly wakeupRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly wakeupRetryCounts = new Map<string, number>();
+	private readonly batchBarrier: ChildBatchBarrier;
 
 	constructor(
 		private readonly host: Pick<SessionControlHost, "registry" | "requireSession">,
@@ -33,6 +41,10 @@ export class LiveChildSessionControl {
 		options?: LiveChildSessionControlOptions,
 	) {
 		this.retryDelays = options?.wakeupRetryDelaysMs ?? DEFAULT_WAKEUP_RETRY_DELAYS_MS;
+		this.batchBarrier = new ChildBatchBarrier({
+			defaultTimeoutMs: options?.batchTimeoutMs,
+			onTimeoutFlush: (parentSessionId, key, text) => void this.enqueueWakeup(parentSessionId, key, text),
+		});
 	}
 
 	async send(
@@ -83,7 +95,37 @@ export class LiveChildSessionControl {
 		});
 	}
 
-	async enqueueWakeup(sessionId: string, key: string, text: string): Promise<boolean> {
+	registerBatchMember(input: ChildBatchMemberRegistration): void {
+		this.batchBarrier.registerMember(input);
+	}
+
+	recordBatchHeartbeat(parentSessionId: string, batchId: string, runId: string): boolean {
+		return this.batchBarrier.heartbeat(parentSessionId, batchId, runId);
+	}
+
+	recordRunHeartbeat(runId: string): boolean {
+		return this.batchBarrier.heartbeatByRun(runId);
+	}
+
+	async enqueueBatchWakeup(input: ChildBatchMemberOutcome): Promise<boolean> {
+		return this.enqueueWakeup(input.parentSessionId, input.key, input.summary, {
+			batchId: input.batchId,
+			runId: input.runId,
+			botName: input.botName,
+			status: input.status,
+			verdict: input.verdict,
+			handoffId: input.handoffId,
+			reportPath: input.reportPath,
+			needsInputReason: input.needsInputReason,
+		});
+	}
+
+	async enqueueWakeup(
+		sessionId: string,
+		key: string,
+		text: string,
+		batchMeta?: ChildBatchWakeupMeta,
+	): Promise<boolean> {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry || entry.wakeupSuppressed || entry.readOnly || !text.trim()) {
 			log.info("parent wakeup rejected", sessionId, {
@@ -98,11 +140,54 @@ export class LiveChildSessionControl {
 			});
 			return false;
 		}
-		this.coordination.queueWakeup(sessionId, key, text);
+		const resolved = this.resolveBatchWakeup(sessionId, key, text, batchMeta);
+		if (!resolved) return true;
+		this.coordination.queueWakeup(sessionId, resolved.key, resolved.text);
 		await this.flushWakeups(sessionId);
 		const current = this.host.registry.get(sessionId);
 		if (!current || current.wakeupSuppressed || current.readOnly) return false;
 		return true;
+	}
+
+	private resolveBatchWakeup(
+		sessionId: string,
+		key: string,
+		text: string,
+		batchMeta?: ChildBatchWakeupMeta,
+	): { key: string; text: string } | undefined {
+		if (!batchMeta?.batchId) return { key, text };
+		if (batchMeta.expectedCount && batchMeta.expectedCount > 1) {
+			this.batchBarrier.registerMember({
+				parentSessionId: sessionId,
+				batchId: batchMeta.batchId,
+				runId: batchMeta.runId,
+				botName: batchMeta.botName,
+				expectedCount: batchMeta.expectedCount,
+			});
+		}
+		const settlement = this.batchBarrier.recordSettled({
+			parentSessionId: sessionId,
+			batchId: batchMeta.batchId,
+			runId: batchMeta.runId,
+			key,
+			botName: batchMeta.botName,
+			status: batchMeta.status,
+			summary: text,
+			verdict: batchMeta.verdict,
+			handoffId: batchMeta.handoffId,
+			reportPath: batchMeta.reportPath,
+			needsInputReason: batchMeta.needsInputReason,
+		});
+		if (settlement.action === "buffered") {
+			log.info("child batch completion buffered", sessionId, {
+				batchId: settlement.batchId,
+				runId: batchMeta.runId,
+				settledCount: settlement.settledCount,
+				totalCount: settlement.totalCount,
+			});
+			return undefined;
+		}
+		return { key: settlement.key, text: settlement.text };
 	}
 
 	/** Overlapping flushes (new wakeup + parent agent_settled) drain one at a time so none repeats. */
@@ -146,6 +231,7 @@ export class LiveChildSessionControl {
 
 	forget(sessionId: string): void {
 		this.clearWakeupRetry(sessionId);
+		this.batchBarrier.forgetSession(sessionId);
 		this.coordination.forget(sessionId);
 	}
 
