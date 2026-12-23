@@ -25,6 +25,7 @@ function setupHarness(
 ) {
 	let active = [...initialActive];
 	let registered: ToolDefinition | undefined;
+	const handlers = new Map<string, Array<(event: unknown, ctx?: unknown) => unknown>>();
 	const pi = {
 		getActiveTools: () => [...active],
 		setActiveTools: (next: string[]) => {
@@ -47,6 +48,19 @@ function setupHarness(
 		registerTool: (def: ToolDefinition) => {
 			registered = def;
 		},
+		on: (event: string, handler: (event: unknown, ctx?: unknown) => unknown) => {
+			const list = handlers.get(event) ?? [];
+			list.push(handler);
+			handlers.set(event, list);
+			return () => {
+				const cur = handlers.get(event);
+				if (cur)
+					handlers.set(
+						event,
+						cur.filter((h) => h !== handler),
+					);
+			};
+		},
 	} as unknown as ExtensionAPI;
 
 	const ext = createDroneToolSearchExtension(options);
@@ -56,6 +70,9 @@ function setupHarness(
 	return {
 		tool: registered,
 		getActive: () => active,
+		emit: (event: string, payload: unknown = {}) => {
+			for (const handler of handlers.get(event) ?? []) handler(payload, {});
+		},
 	};
 }
 
