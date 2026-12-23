@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "../atomic-write";
 import { JsonStore } from "../json-store";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { assertGlobalMcpWrite, assertProjectMcpWrite } from "./mcp-write-guard";
@@ -151,15 +152,20 @@ export function updateMcpJsonSync(
 ): { path: string; doc: McpDoc } {
 	const filePath = assertMcpJsonTarget(target);
 	const store = createMcpJsonStore(filePath);
-	const doc = store.updateSync((draft) => {
-		assertMcpJsonTarget(target);
-		const { key, servers } = extractMcpServers(draft);
-		const nextServers = mutator(servers, draft);
-		if (!nextServers) return draft;
-		normalizeLegacyPiServers(nextServers);
-		return { ...draft, [key]: nextServers };
+	const draft = store.readStrictSync();
+	assertMcpJsonTarget(target);
+	const { key, servers } = extractMcpServers(draft);
+	const nextServers = mutator(servers, draft);
+	if (!nextServers) return { path: filePath, doc: draft };
+	normalizeLegacyPiServers(nextServers);
+	const nextDoc: McpDoc = { ...draft, [key]: nextServers };
+	atomicWriteFileSync(filePath, `${JSON.stringify(nextDoc, null, 2)}\n`, {
+		mode: 0o600,
+		beforeCommit: () => {
+			assertMcpJsonTarget(target);
+		},
 	});
-	return { path: filePath, doc };
+	return { path: filePath, doc: nextDoc };
 }
 
 export async function readMcpJsonStrict(target: McpJsonTarget): Promise<McpDoc> {

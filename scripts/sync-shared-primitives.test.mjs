@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -90,4 +98,37 @@ test("--check detects shared constant drift in contract target files", (t) => {
 	const drift = findTargetDrift(targetDir);
 	assert.equal(drift.length, 1);
 	assert.match(drift[0], /TAR_BLOCK_SIZE \(1024\) != Drone \(512\)/);
+});
+
+test("rejects missing --target value, symlink write escape, and missing companion constant targetFile", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "shared-primitives-sec-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+
+	// `--target --check` must exit 2 and never create a `./--check` directory.
+	const badFlag = spawnSync(process.execPath, [SCRIPT, "--target", "--check"], {
+		cwd: root,
+		encoding: "utf8",
+	});
+	assert.equal(badFlag.status, 2);
+	assert.equal(existsSync(join(root, "--check")), false);
+
+	// Symlinked target file (including dangling symlink) must be rejected without writing outside targetRoot.
+	const targetDir = join(root, "target");
+	const outsideFile = join(root, "outside-escape.ts");
+	mkdirSync(join(targetDir, "packages/node-runtime/src"), { recursive: true });
+	symlinkSync(outsideFile, join(targetDir, "packages/node-runtime/src/scrub-secrets.ts"));
+	assert.throws(() => syncToTarget(targetDir), /symlink/i);
+	assert.equal(existsSync(outsideFile), false);
+
+	// Missing companion constant targetFile must be flagged as DRIFT when contract.target exists.
+	const driftDir = join(root, "drift");
+	syncToTarget(driftDir);
+	mkdirSync(join(driftDir, "packages/pi-lab-tools/src"), { recursive: true });
+	writeFileSync(
+		join(driftDir, "packages/pi-lab-tools/src/ssh-transfer.ts"),
+		"const REMOTE_SHELL_META_RE = /[`$|&;><(){}\\\\'\"*?\\[\\]!#]/u;\nexport { MAX_SSH_TRANSFER_BYTES };\n",
+		"utf8",
+	);
+	const drift = findTargetDrift(driftDir);
+	assert.ok(drift.some((msg) => msg.includes("packages/pi-lab-tools/src/contracts.ts does not exist")));
 });

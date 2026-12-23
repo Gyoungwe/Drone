@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { existsSync, symlinkSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
@@ -11,7 +12,12 @@ import {
 } from "../src/nsh-host/handlers/settings-guards";
 import { usageSettings } from "../src/nsh-host/handlers/settings-usage";
 import type { NshHostContext, UsageStatsReport } from "../src/nsh-host/types";
-import { trustedProjectMcpTarget, UNTRUSTED_PROJECT_MCP_ERROR } from "../src/session-engine/mcp-json-store";
+import { migrateMcpConfig } from "../src/session-engine/mcp-config";
+import {
+	trustedProjectMcpTarget,
+	UNTRUSTED_PROJECT_MCP_ERROR,
+	updateMcpJsonSync,
+} from "../src/session-engine/mcp-json-store";
 
 it("checks C0, DEL, C1, optional tab/newline, and optional Unicode line separators", () => {
 	expect(hasControlChar("ok-text")).toBe(false);
@@ -54,8 +60,41 @@ it("validates canonical loopback and private LAN hosts without obfuscation bypas
 	expect(isLoopbackOrPrivateLanHost("192.168.1.5")).toBe(true);
 	expect(isLoopbackOrPrivateLanHost("10.0.0.1")).toBe(true);
 	expect(isLoopbackOrPrivateLanHost("172.16.0.1")).toBe(true);
+	expect(isLoopbackOrPrivateLanHost("010.0.0.1")).toBe(false);
+	expect(isLoopbackOrPrivateLanHost("0177.0.0.1")).toBe(false);
 	expect(isLoopbackOrPrivateLanHost("169.254.169.254")).toBe(false);
 	expect(isLoopbackOrPrivateLanHost("8.8.8.8")).toBe(false);
+});
+
+it("rejects symlinked .pi before migrateMcpConfig reads or backs up, and skips disk rewrite on no-op sync updates", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "drone-mcp-sync-guard-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "project");
+	const outsideDir = join(root, "outside");
+	await Promise.all([
+		mkdir(agentDir, { recursive: true }),
+		mkdir(cwd, { recursive: true }),
+		mkdir(outsideDir, { recursive: true }),
+	]);
+	await writeFile(
+		join(outsideDir, "mcp.json"),
+		JSON.stringify({ mcpServers: { leaked: { command: "node" } } }),
+		"utf8",
+	);
+	symlinkSync(outsideDir, join(cwd, ".pi"));
+
+	expect(() => migrateMcpConfig(agentDir, cwd)).toThrow(/symlink/i);
+	expect(existsSync(join(agentDir, "drone", "mcp-migration"))).toBe(false);
+
+	// No-op updateMcpJsonSync must not rewrite existing bytes on disk.
+	const globalMcp = join(agentDir, "mcp.json");
+	const originalRaw = '{"mcpServers":{"kept":{"command":"node","exposure":"direct"}}}';
+	await writeFile(globalMcp, originalRaw, "utf8");
+	updateMcpJsonSync({ scope: "global", agentDir }, () => undefined);
+	expect(await readFile(globalMcp, "utf8")).toBe(originalRaw);
 });
 
 it("shares the .pi/mcp.json trust error helper", () => {

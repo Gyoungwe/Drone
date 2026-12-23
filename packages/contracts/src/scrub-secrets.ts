@@ -11,8 +11,8 @@ export const REDACTED = "[REDACTED]";
 
 const DOUBLE_QUOTED = `"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"?`;
 const SINGLE_QUOTED = `'[^'\\\\]*(?:\\\\.[^'\\\\]*)*'?`;
-const ESC_DQ_VALUE = `(?:\\\\){1,2}"[^"\\\\]*(?:(?:\\\\{3}"|\\\\{2}(?!")|\\\\[^"\\\\])[^"\\\\]*)*(?:(?:\\\\){1,2}")?`;
-const ESC_SQ_VALUE = `(?:\\\\){1,2}'[^'\\\\]*(?:(?:\\\\{3}'|\\\\{2}(?!')|\\\\[^'\\\\])[^'\\\\]*)*(?:(?:\\\\){1,2}')?`;
+const ESC_DQ_VALUE = `(?:\\\\){1,2}"[^"\\\\]*(?:(?:\\\\{4}|\\\\{3}"|\\\\{2}(?![\\\\"])|\\\\[^"\\\\])[^"\\\\]*)*(?:(?:\\\\){1,2}")?`;
+const ESC_SQ_VALUE = `(?:\\\\){1,2}'[^'\\\\]*(?:(?:\\\\{4}|\\\\{3}'|\\\\{2}(?![\\\\'])|\\\\[^'\\\\])[^'\\\\]*)*(?:(?:\\\\){1,2}')?`;
 const QUOTED_OR_WORD = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"';&|]+)`;
 const QUOTED_OR_NONSPACE = `(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|[^\\s"']+)`;
 const SECRET_FLAGS =
@@ -20,8 +20,9 @@ const SECRET_FLAGS =
 const SECRET_NAME =
 	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const SECRET_COLON_NAME =
-	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTHORIZATION)[A-Za-z0-9_-]{0,63}";
 const AUTH_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?auth";
+const PASS_KEY_NAME = "(?:[A-Za-z0-9_-]{0,62}[_-])?pass";
 const PRIVATE_KEY_RE =
 	/-----BEGIN\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/gi;
 const PRIVATE_KEY_END_RE = /-----END\s+[A-Z0-9 \t\r\n]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----/gi;
@@ -75,7 +76,10 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 	],
 	[
 		"secretAssignment",
-		new RegExp(`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME})\\s*:\\s*)${QUOTED_OR_NONSPACE}`, "gi"),
+		new RegExp(
+			`\\b((?:${SECRET_COLON_NAME}|${AUTH_KEY_NAME}|${PASS_KEY_NAME})\\s*:\\s*)${QUOTED_OR_NONSPACE}`,
+			"gi",
+		),
 	],
 	[
 		"secretAssignment",
@@ -88,7 +92,7 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 			"gi",
 		),
 	],
-	["secretAssignment", new RegExp(`(["']${JSON_SECRET}["']\\s*=\\s*)[^\\s"';&|]+`, "gi")],
+	["secretAssignment", new RegExp(`(["']${JSON_SECRET}["']\\s*=\\s*)[^\\s"';&|,}]+`, "gi")],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:"']{0,256}:)[^\s/@"']{1,256}(?=@)/gi],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/)[^\s/@:"'[]{20,256}(?=@)/gi],
 	["knownToken", new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS})`, "g")],

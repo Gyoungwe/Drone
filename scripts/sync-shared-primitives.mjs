@@ -9,8 +9,8 @@
  *   node scripts/sync-shared-primitives.mjs --target /path/to/drone-plugins [--check]
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
 
@@ -243,7 +243,10 @@ export function findTargetDrift(targetRoot, repoRoot = REPO_ROOT) {
 		for (const item of contract.constants) {
 			const rel = item.targetFile ?? contract.target;
 			const cPath = join(targetRoot, rel);
-			if (!existsSync(cPath)) continue;
+			if (!existsSync(cPath)) {
+				problems.push(`DRIFT: ${rel} does not exist (expected shared constant ${item.name})`);
+				continue;
+			}
 			const src = sourceText.match(item.sourcePattern);
 			const dst = readWithLf(cPath).match(item.targetPattern);
 			if (!src || !dst) {
@@ -258,10 +261,34 @@ export function findTargetDrift(targetRoot, repoRoot = REPO_ROOT) {
 	return problems;
 }
 
+function assertSafeWriteTarget(targetRoot, relPath) {
+	const root = resolve(targetRoot);
+	const outPath = resolve(root, relPath);
+	const rel = relative(root, outPath);
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+		throw new Error(`Refusing to write outside target root: ${relPath}`);
+	}
+	let cur = root;
+	for (const part of rel.split(sep)) {
+		cur = join(cur, part);
+		let st;
+		try {
+			st = lstatSync(cur);
+		} catch (error) {
+			if (error?.code === "ENOENT") continue;
+			throw error;
+		}
+		if (st.isSymbolicLink()) {
+			throw new Error(`Refusing to write through symlink inside target root: ${cur}`);
+		}
+	}
+	return outPath;
+}
+
 export function syncToTarget(targetRoot, repoRoot = REPO_ROOT) {
 	const written = [];
 	for (const entry of SYNC_FILES) {
-		const outPath = join(targetRoot, entry.target);
+		const outPath = assertSafeWriteTarget(targetRoot, entry.target);
 		const content = renderSyncedFile(entry, repoRoot);
 		mkdirSync(dirname(outPath), { recursive: true });
 		writeFileSync(outPath, content, "utf8");
@@ -276,8 +303,14 @@ function parseArgs(argv) {
 	let selfCheck = false;
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
-		if (arg === "--target" && argv[i + 1]) target = argv[++i];
-		else if (arg === "--check") check = true;
+		if (arg === "--target") {
+			const next = argv[++i];
+			if (!next || next.startsWith("-")) {
+				console.error("Error: --target requires a directory path");
+				process.exit(2);
+			}
+			target = next;
+		} else if (arg === "--check") check = true;
 		else if (arg === "--self-check") selfCheck = true;
 		else if (arg === "-h" || arg === "--help") {
 			console.log(

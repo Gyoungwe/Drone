@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
-import { type McpJsonTarget, updateMcpJsonSync } from "./mcp-json-store";
+import { assertMcpJsonTarget, type McpJsonTarget, updateMcpJsonSync } from "./mcp-json-store";
 import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
 
 const log = createLogger("mcp-migration");
@@ -103,9 +103,9 @@ function migrateServer(server: Record<string, unknown>, global?: LoadedMcpConfig
 }
 
 function rewrite(target: McpJsonTarget, path: string, raw: string, globals?: LoadedMcpConfig) {
-	updateMcpJsonSync(target, (currentServers) => {
+	let changed = false;
+	const { doc } = updateMcpJsonSync(target, (currentServers) => {
 		if (readFileSync(path, "utf8") !== raw) throw new Error("MCP configuration changed during migration");
-		let changed = false;
 		const nextServers: Record<string, unknown> = { ...currentServers };
 		for (const [name, server] of Object.entries(currentServers)) {
 			if (!object(server)) continue;
@@ -120,6 +120,9 @@ function rewrite(target: McpJsonTarget, path: string, raw: string, globals?: Loa
 		}
 		return changed ? nextServers : undefined;
 	});
+	if (changed && readFileSync(path, "utf8") !== `${JSON.stringify(doc, null, 2)}\n`) {
+		throw new Error("MCP migration readback failed");
+	}
 }
 
 /** Pi removes exposure when the user selects codemode. Never reapply the old default. */
@@ -132,6 +135,7 @@ export function migrateMcpConfig(agentDir: string, cwd?: string): string | undef
 	const target: McpJsonTarget = cwd
 		? { scope: "project", agentDir, cwd, projectTrusted: true }
 		: { scope: "global", agentDir };
+	assertMcpJsonTarget(target);
 	if (!lstatSync(path).isFile()) throw new Error("MCP migration requires a regular file");
 	const raw = readFileSync(path, "utf8");
 	const servers = parse(raw).mcpServers;

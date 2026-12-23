@@ -70,6 +70,34 @@ it("absorbs drone-plugins rules: single/double escaped JSON, credential/_value s
 	const benign =
 		'{"passwordPolicy":"strict","tokenCount":42,"maxTokens":4096,"secretCount":0,"hasPassword":true,"publicKey":"ssh-rsa-pub"}';
 	expect(redactSecrets(benign, undefined, REDACTED, { highEntropy: false })).toBe(benign);
+
+	// Quoted-key `=` assignments must preserve surrounding `,` / `}` delimiters and not double-count.
+	let count = 0;
+	expect(
+		redactSecrets(
+			'{"password"="real_secret","RAW_TOKEN"=raw_tok_val,"user"="alice"}',
+			() => {
+				count += 1;
+			},
+			REDACTED,
+			{ highEntropy: false },
+		),
+	).toBe(`{"password"=${REDACTED},"RAW_TOKEN"=${REDACTED},"user"="alice"}`);
+	expect(count).toBe(2);
+
+	// Escaped backslashes before closing `\"` must not swallow subsequent JSON fields.
+	expect(
+		redactSecrets(String.raw`{\"password\":\"abc\\\\\",\"user\":\"alice\"}`, undefined, REDACTED, {
+			highEntropy: false,
+		}),
+	).toBe(String.raw`{\"password\":[REDACTED],\"user\":\"alice\"}`);
+
+	// Colon-separated `pass` / `db_pass` are redacted, while ordinary words like `passed:` / `bypass:` stay intact.
+	expect(
+		redactSecrets("passed: 120 bypass: true compass: north db_pass: s3cr3t pass: p4ss", undefined, REDACTED, {
+			highEntropy: false,
+		}),
+	).toBe(`passed: 120 bypass: true compass: north db_pass: ${REDACTED} pass: ${REDACTED}`);
 });
 
 it("supports keepPrefix option and preserves all exported aliases", () => {

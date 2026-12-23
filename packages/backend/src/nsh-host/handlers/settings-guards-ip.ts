@@ -130,7 +130,7 @@ export function isLoopbackHttpUrl(rawUrl: string, parsed: URL): boolean {
 export function isLoopbackOrPrivateLanHost(rawHostname: string): boolean {
 	if (isLoopbackHost(rawHostname)) return true;
 	const parts = rawHostname.split(".");
-	if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return false;
+	if (parts.length !== 4 || parts.some((p) => !/^(?:0|[1-9]\d{0,2})$/.test(p))) return false;
 	const [a = 0, b = 0, c = 0, d = 0] = parts.map(Number);
 	return (
 		a <= 255 &&
