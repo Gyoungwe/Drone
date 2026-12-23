@@ -3,6 +3,8 @@ import { newPromptIds } from "@drone/shared";
 import { filterByProjectDir } from "../../project/project-path";
 import { mapSessionMessages } from "../conversation-trace";
 import { mapAskRequest, mapPermissionRequest } from "../events-bridge";
+import { preloadReceiptScope } from "../receipt-replay";
+import { runningClockMap, streamClock } from "../run-clock";
 import { preferences } from "../state";
 import { buildChildSessionSnapshot } from "../subagent-snapshot";
 import {
@@ -45,7 +47,7 @@ const assistantIds = new Map([
 
 function mapSessionMeta(
 	meta: SessionMeta,
-	runningIds: ReadonlySet<string>,
+	runningIds: ReadonlyMap<string, { activeRunId?: string; runStartedAt?: number }>,
 	archivedIds: ReadonlySet<string>,
 ): SessionSummary {
 	const botId = meta.botId ?? "main";
@@ -59,6 +61,7 @@ function mapSessionMeta(
 		updatedAt,
 		messageCount: typeof meta.messageCount === "number" ? meta.messageCount : 0,
 		running: runningIds.has(meta.sessionId),
+		...streamClock(runningIds.get(meta.sessionId) ?? {}),
 		archived: archivedIds.has(meta.sessionId),
 	};
 }
@@ -84,9 +87,7 @@ function sessionSnapshot(ctx: NshHostContext, fresh: Map<string, SessionMeta>) {
 			return found;
 		}
 		async function mapper() {
-			const running = new Set(
-				active.filter((runtime) => runtime.streaming).map((runtime) => runtime.sessionId),
-			);
+			const running = runningClockMap(active);
 			const archived = new Set(await sessions.listArchivedSessionIds());
 			return (meta: SessionMeta) => mapSessionMeta(meta, running, archived);
 		}
@@ -117,7 +118,7 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 					})
 				: (await snapshot()).find(sessionId);
 			if (!found) throw new NshHostError("NOT_FOUND", "Session missing");
-			const running = new Set(active.filter((r) => r.streaming).map((r) => r.sessionId));
+			const running = runningClockMap(active);
 			const [archivedIds, peeked, todos] = await Promise.all([
 				sessions.listArchivedSessionIds(),
 				sessions.peekSessionMessages?.(sessionId, found) ?? sessions.getSessionMessages(sessionId),
@@ -137,9 +138,10 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const context = found.active
 				? await readLiveContextUsage(sessions, sessionId, resolveMax)
 				: buildPersistedHistoryContextUsage(rawMessages, await resolveMax());
+			const scope = await preloadReceiptScope(ctx.agentDir, rawMessages, found);
 			return {
 				meta: mapSessionMeta(found, running, new Set(archivedIds)),
-				messages: mapSessionMessages(rawMessages, ctx.agentDir),
+				messages: mapSessionMessages(rawMessages, ctx.agentDir, scope),
 				context,
 				todos,
 				pendingAsks,
@@ -197,7 +199,7 @@ function createSessionHandler(ctx: NshHostContext, fresh: Map<string, SessionMet
 		]);
 		ctx.telemetry?.recordSessionMeta(meta.sessionId, input.title ?? meta.name);
 		fresh.set(meta.sessionId, { ...meta, name: input.title ?? meta.name });
-		const summary = mapSessionMeta(meta, new Set(), new Set());
+		const summary = mapSessionMeta(meta, new Map(), new Set());
 		return {
 			...summary,
 			...(input.title ? { title: input.title } : {}),

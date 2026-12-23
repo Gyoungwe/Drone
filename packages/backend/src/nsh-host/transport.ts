@@ -15,6 +15,7 @@ import {
 	PROTOCOL_VERSION,
 	parseClientFrame,
 } from "./protocol";
+import { StreamDeltaCoalescer } from "./stream-coalescer";
 import { type DroneEvent, NshHostError } from "./types";
 
 const MISSING_BUNDLED_PKG_RE =
@@ -61,6 +62,8 @@ export interface NshPipeServerOptions {
 	readonly helloTimeoutMs?: number;
 	readonly maxFrameBytes?: number;
 	readonly eventBufferCapacity?: number;
+	readonly streamCoalesceWindowMs?: number;
+	readonly streamCoalesceMaxBytes?: number;
 }
 
 interface PendingHostCall {
@@ -74,6 +77,7 @@ interface ActivePeer {
 	ready: boolean;
 	closed: boolean;
 	send(frame: HostToClientFrame): void;
+	sendEncoded(encoded: string): void;
 	close(): void;
 }
 
@@ -82,6 +86,7 @@ export class NshPipeServer {
 	private readonly helloTimeoutMs: number;
 	private readonly maxFrameBytes: number;
 	private readonly eventBuffer: EventRingBuffer;
+	private readonly coalescer: StreamDeltaCoalescer;
 	private inFlight = 0;
 	private readonly peers = new Set<ActivePeer>();
 	private readonly pendingHostCalls = new Map<string, PendingHostCall>();
@@ -93,6 +98,12 @@ export class NshPipeServer {
 		this.helloTimeoutMs = options.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS;
 		this.maxFrameBytes = Math.min(MAX_FRAME_BYTES, options.maxFrameBytes ?? MAX_FRAME_BYTES);
 		this.eventBuffer = new EventRingBuffer(options.eventBufferCapacity ?? EVENT_BUFFER_CAPACITY);
+		this.coalescer = new StreamDeltaCoalescer({
+			windowMs: options.streamCoalesceWindowMs,
+			maxBatchBytes: options.streamCoalesceMaxBytes,
+			maxFrameBytes: this.maxFrameBytes,
+			onEmit: (event) => this.emitImmediate(event),
+		});
 	}
 
 	/** Attaches the NDJSON pipe protocol directly to a stdio stream pair. */
@@ -101,16 +112,25 @@ export class NshPipeServer {
 		return this.attachStreams(input, output, onDisconnect);
 	}
 
-	/** Pushes an event into the 512-item ring buffer and broadcasts to all ready peers. */
+	/** Coalesces adjacent plain-text deltas, encodes once, retains in the ring buffer, and broadcasts. */
 	emitEvent(event: DroneEvent): void {
-		const frame = this.eventBuffer.push(event, this.maxFrameBytes);
-		for (const peer of this.peers) {
-			if (peer.ready && !peer.closed) peer.send(frame);
-		}
+		this.coalescer.push(event);
+	}
+
+	/** Synchronously flushes any buffered plain-text delta into the ring buffer and ready peers. */
+	flushEvents(): void {
+		this.coalescer.flush();
 	}
 
 	currentSeq(): number {
 		return this.eventBuffer.currentSeq();
+	}
+
+	private emitImmediate(event: DroneEvent): void {
+		const entry = this.eventBuffer.pushEncoded(event, this.maxFrameBytes);
+		for (const peer of this.peers) {
+			if (peer.ready && !peer.closed) peer.sendEncoded(entry.encoded);
+		}
 	}
 
 	/**
@@ -140,6 +160,7 @@ export class NshPipeServer {
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
+		this.coalescer.dispose();
 		for (const [id, pending] of this.pendingHostCalls) {
 			clearTimeout(pending.timer);
 			pending.reject(new NshHostError("HOST_CLOSED", "NSH host shut down"));
@@ -158,31 +179,54 @@ export class NshPipeServer {
 		return undefined;
 	}
 
+	private writePeerFrame(peer: ActivePeer, output: Writable, frame: HostToClientFrame): void {
+		if (peer.closed) return;
+		const rethrow = frame.type === "result" && frame.ok;
+		let serialized: string;
+		try {
+			serialized = encodeFrame(frame, this.maxFrameBytes);
+		} catch (error) {
+			if (rethrow) throw error;
+			peer.close();
+			return;
+		}
+		this.writePeerSerialized(peer, output, serialized, rethrow);
+	}
+
+	private writePeerSerialized(
+		peer: ActivePeer,
+		output: Writable,
+		serialized: string,
+		rethrow: boolean,
+	): void {
+		if (peer.closed) return;
+		if (output.writableLength > this.maxFrameBytes) {
+			output.destroy();
+			peer.close();
+			return;
+		}
+		try {
+			if (output.destroyed || output.writableEnded) peer.close();
+			else output.write(serialized);
+		} catch (error) {
+			if (rethrow) throw error;
+			peer.close();
+		}
+	}
+
 	private attachStreams(input: Readable, output: Writable, onClosed?: () => void): () => void {
 		const decoder = new NdjsonFrameDecoder(this.maxFrameBytes);
 		const peer: ActivePeer = {
 			ready: false,
 			closed: false,
-			send: (frame) => {
-				if (peer.closed) return;
-				if (output.writableLength > this.maxFrameBytes) {
-					output.destroy();
-					peer.close();
-					return;
-				}
-				try {
-					if (output.destroyed || output.writableEnded) peer.close();
-					else output.write(encodeFrame(frame, this.maxFrameBytes));
-				} catch (error) {
-					if (frame.type === "result" && frame.ok) throw error;
-					peer.close();
-				}
-			},
+			send: (frame) => this.writePeerFrame(peer, output, frame),
+			sendEncoded: (encoded) => this.writePeerSerialized(peer, output, encoded, false),
 			close: () => {
 				if (peer.closed) return;
 				peer.closed = true;
 				clearTimeout(helloTimer);
 				this.peers.delete(peer);
+				if (!this.closed) this.coalescer.flush();
 				input.off("data", onData);
 				input.off("end", onStreamEnd);
 				input.off("close", onStreamEnd);
@@ -274,6 +318,7 @@ export class NshPipeServer {
 			return;
 		}
 		clearTimeout(helloTimer);
+		this.coalescer.flush();
 		peer.ready = true;
 		peer.send({
 			type: "welcome",
@@ -282,8 +327,8 @@ export class NshPipeServer {
 			currentSeq: this.eventBuffer.currentSeq(),
 		});
 		if (frame.lastSeq !== undefined) {
-			for (const missed of this.eventBuffer.since(frame.lastSeq)) {
-				peer.send(missed);
+			for (const missed of this.eventBuffer.sinceEncoded(frame.lastSeq)) {
+				peer.sendEncoded(missed.encoded);
 			}
 		}
 	}

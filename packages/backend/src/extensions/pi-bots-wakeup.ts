@@ -2,6 +2,8 @@ import type { SessionEvent } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { createLogger } from "../log";
+import { isMarkedIsolated } from "../nsh-host/handlers/research-plans-board-project";
+import { persistReceipt, resolveReceiptContext } from "../nsh-host/receipt-store";
 import type { SessionRegistry } from "../session/registry";
 import type { EventBus } from "../session-engine/sdk";
 import { getChildEventCaller } from "./child-event-bus";
@@ -31,16 +33,7 @@ type LifecycleDeps = {
 };
 
 const log = createLogger("pi-bots-wakeup");
-const RUN_STATES = new Set([
-	"queued",
-	"running",
-	"stalled",
-	"parked",
-	"needs_input",
-	"paused",
-	"finished",
-	"cancelled",
-]);
+const RUN_STATES = new Set("queued running stalled parked needs_input paused finished cancelled".split(" "));
 
 function parseRunEvent(value: unknown): RunEvent | undefined {
 	if (!value || typeof value !== "object") return undefined;
@@ -103,6 +96,7 @@ type ReceiptVerification = "signed" | "unverified";
 interface VerifiedReceiptResult {
 	readonly handoff?: PiBotsHandoffRecord;
 	readonly verification: ReceiptVerification;
+	readonly isolated?: boolean;
 }
 
 const WAKEUP_SUMMARY_MAX_CHARS = 600;
@@ -114,7 +108,17 @@ async function readVerifiedReceipt(
 ): Promise<VerifiedReceiptResult> {
 	if (!run.handoffId) return { verification: "unverified" };
 	const handoff = store.readHandoff(run.handoffId, bots.agentDir());
-	if (!handoff || handoff.runId !== run.runId) return { verification: "unverified" };
+	if (handoff && isMarkedIsolated(handoff as unknown as Record<string, unknown>))
+		return { verification: "unverified", isolated: true };
+	if (
+		!handoff ||
+		handoff.runId !== run.runId ||
+		handoff.id !== run.handoffId ||
+		handoff.botId !== run.to ||
+		(handoff.sessionId && handoff.sessionId !== run.sessionId) ||
+		(handoff.dispatchId && handoff.dispatchId !== run.dispatchId)
+	)
+		return { verification: "unverified" };
 	if (!handoff.signed) return { handoff, verification: "unverified" };
 	if (!(await bots.signing.ready())) return { verification: "unverified" };
 	return bots.signing.verifyPayload(signaturePayload(handoff), handoff.signature)
@@ -320,6 +324,10 @@ async function handleRunEvent(
 		(live.sessionKind !== "subagent" || live.runId !== run.runId || live.parentSessionId !== parentId)
 	)
 		return;
+	const verified = await readVerifiedReceipt(deps.bots, store, run);
+	if (verified.isolated) return;
+	const context = await resolveReceiptContext(deps.registry.get(parentId), run, deps.bots.agentDir(), store);
+	if (!context) return;
 	const activitySeq = normalizeActivitySeq(run.activitySeq);
 	const nextLifecycle = lifecycleState(run);
 	const latest = seenState.get(run.runId);
@@ -330,15 +338,19 @@ async function handleRunEvent(
 			(activitySeq > latest.activitySeq || nextLifecycle !== latest.lifecycleState));
 	if (isNewer) {
 		seenState.set(run.runId, { revision: run.revision, activitySeq, lifecycleState: nextLifecycle });
-		const { handoff } = await readVerifiedReceipt(deps.bots, store, run);
-		deps.emitSessionEvent(parentId, makeLifecycleEvent(run, handoff));
+		if (seenState.get(run.runId)?.revision !== run.revision) return;
+		const { handoff, verification } = verified;
+		const snapshot = persistReceipt(context, run, handoff, verification, deps.bots.agentDir());
+		const base = makeLifecycleEvent(run, handoff);
+		const lifecycle = snapshot ? Object.assign(base, { receiptSnapshot: snapshot }) : base;
+		deps.emitSessionEvent(parentId, lifecycle);
 	}
 	if (!settled) return;
 	const key = `${run.runId}:${run.revision}`;
 	if (settledState.accepted.has(key) || settledState.inFlight.has(key)) return;
 	settledState.inFlight.add(key);
 	try {
-		const { handoff, verification } = await readVerifiedReceipt(deps.bots, store, run);
+		const { handoff, verification } = verified;
 		const accepted = await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, handoff, verification));
 		if (accepted) {
 			settledState.accepted.add(key);

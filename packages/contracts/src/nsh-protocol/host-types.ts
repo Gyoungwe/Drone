@@ -340,6 +340,8 @@ export type DroneEvent =
 	| { type: "context_evaporated"; sessionId: string; count: number }
 	| {
 			type: "stream_delta";
+			runStartedAt?: number;
+			activeRunId?: string;
 			sessionId: string;
 			messageId: string;
 			delta: string;
@@ -348,6 +350,8 @@ export type DroneEvent =
 	  }
 	| {
 			type: "tool_stage";
+			runStartedAt?: number;
+			activeRunId?: string;
 			sessionId: string;
 			stage: string;
 			phase: "running" | "done" | "error";
@@ -361,7 +365,13 @@ export type DroneEvent =
 	| { type: "connection_state"; state: ConnectionState; detail?: string }
 	| { type: "access_mode"; mode: MobileAccessMode }
 	| { type: "local_laya_progress"; status: LocalLayaStatusView }
-	| { type: "subagent_handoff"; sessionId: string; handoff: SubagentHandoffSnapshot }
+	| {
+			type: "subagent_handoff";
+			runStartedAt?: number;
+			activeRunId?: string;
+			sessionId: string;
+			handoff: SubagentHandoffSnapshot;
+	  }
 	| {
 			readonly type: "auth_changed";
 			readonly provider?: string;

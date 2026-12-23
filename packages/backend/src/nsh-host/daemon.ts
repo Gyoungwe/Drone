@@ -16,6 +16,7 @@ import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
 import type { NshRouter } from "./router";
+import { StartupCoordinator } from "./startup-coordinator";
 import { NshPipeServer } from "./transport";
 import type { DroneEvent, HostCallInvoker, NshHostContext } from "./types";
 
@@ -31,9 +32,8 @@ export interface NshHostDaemonOptions {
 	readonly helloTimeoutMs?: number;
 	readonly maxFrameBytes?: number;
 	readonly onShutdown?: () => void;
-	/** Optional non-blocking idle prewarm (defaults to true for stdio CLI daemon, false for embedded test streams). */
 	readonly prewarm?: boolean;
-	/** Optional realtime watcher for `<agentDir>/pi-bots/` ledger updates (defaults to true). */
+	readonly prewarmDelayMs?: number;
 	readonly watchResearchPlans?: boolean;
 }
 
@@ -45,19 +45,12 @@ export interface NshHostDaemon {
 	shutdown(): Promise<void>;
 }
 
-/**
- * Builds a reverse `host_call` bridge for native PDF page rendering (`os.renderPdfPages`)
- * so `createBackend({ renderPdfPages })` delegates to the Rust `nshm` shell when attached
- * and fails closed when no shell client is connected.
- */
+/** Reverse `host_call` bridge for native PDF page rendering (`os.renderPdfPages`). */
 export function createHostPdfRenderer(getCallHost: () => HostCallInvoker | null): PdfPageRenderer {
 	return async (params) => {
 		const callHost = getCallHost();
-		if (!callHost) {
-			throw new Error("Native PDF renderer unavailable: no NSH host shell attached");
-		}
-		const { renderStagedPdf } = await import("./pdf");
-		return renderStagedPdf(callHost, params);
+		if (!callHost) throw new Error("Native PDF renderer unavailable: no NSH host shell attached");
+		return (await import("./pdf")).renderStagedPdf(callHost, params);
 	};
 }
 
@@ -65,29 +58,37 @@ const DARWIN_ROOT_LINKS = new Set(["/var", "/tmp", "/etc"]);
 const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function hasSymlinkAncestorSync(rawPath: string): boolean {
-	let cur = resolve(rawPath);
-	for (;;) {
-		const parent = dirname(cur);
-		if (parent === cur) return false;
+	for (
+		let cur = resolve(rawPath), parent = dirname(cur);
+		parent !== cur;
+		cur = parent, parent = dirname(cur)
+	) {
 		if (!(process.platform === "darwin" && DARWIN_ROOT_LINKS.has(cur))) {
-			const info = lstatSync(cur, { throwIfNoEntry: false });
-			if (info?.isSymbolicLink()) return true;
+			if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
 		}
-		cur = parent;
 	}
+	return false;
+}
+
+function isSafeDir(dirPath: string): boolean {
+	const info = lstatSync(dirPath, { throwIfNoEntry: false });
+	return Boolean(info && !info.isSymbolicLink() && info.isDirectory());
 }
 
 function addSafeDirectoryRoot(roots: Set<string>, rawPath: unknown): void {
 	if (typeof rawPath !== "string") return;
 	const trimmed = rawPath.trim();
-	if (!trimmed || trimmed.includes("\0") || !isAbsolute(trimmed)) return;
-	if (hasSymlinkAncestorSync(trimmed)) return;
-	const info = lstatSync(trimmed, { throwIfNoEntry: false });
-	if (!info || info.isSymbolicLink() || !info.isDirectory()) return;
+	if (
+		!trimmed ||
+		trimmed.includes("\0") ||
+		!isAbsolute(trimmed) ||
+		hasSymlinkAncestorSync(trimmed) ||
+		!isSafeDir(trimmed)
+	)
+		return;
 	try {
 		const real = realpathSync(trimmed);
-		if (isProtectedPath(real)) return;
-		roots.add(real);
+		if (!isProtectedPath(real)) roots.add(real);
 	} catch {
 		// Ignore unreadable directory roots during startup discovery.
 	}
@@ -97,9 +98,7 @@ function readJsonFileBounded(filePath: string): unknown {
 	const info = lstatSync(filePath, { throwIfNoEntry: false });
 	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > 1024 * 1024) return null;
 	try {
-		return JSON.parse(readFileSync(filePath, "utf8"), (key, value) =>
-			UNSAFE_JSON_KEYS.has(key) ? undefined : value,
-		) as unknown;
+		return JSON.parse(readFileSync(filePath, "utf8"), (k, v) => (UNSAFE_JSON_KEYS.has(k) ? undefined : v));
 	} catch {
 		return null;
 	}
@@ -109,81 +108,80 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 	const roots = new Set<string>();
 	addSafeDirectoryRoot(roots, homedir());
 	const privDir = droneDir(agentDir);
-	const privInfo = lstatSync(privDir, { throwIfNoEntry: false });
-	if (!privInfo || privInfo.isSymbolicLink() || !privInfo.isDirectory()) return [...roots];
+	if (!isSafeDir(privDir)) return [...roots];
 	const roster = readJsonFileBounded(join(privDir, PROJECT_ROSTER_FILE)) as {
 		v?: unknown;
 		projects?: unknown;
 	} | null;
-	if (roster?.v === 1 && Array.isArray(roster.projects)) {
+	if (roster?.v === 1 && Array.isArray(roster.projects))
 		for (const item of roster.projects) addSafeDirectoryRoot(roots, item);
-	}
 	const nshDir = join(privDir, "nsh");
-	const nshInfo = lstatSync(nshDir, { throwIfNoEntry: false });
-	if (!nshInfo || nshInfo.isSymbolicLink() || !nshInfo.isDirectory()) return [...roots];
-	const savedProjects = readJsonFileBounded(join(nshDir, "projects.json"));
-	if (Array.isArray(savedProjects)) {
-		for (const row of savedProjects) {
-			if (row && typeof row === "object" && !Array.isArray(row) && Object.hasOwn(row, "cwd")) {
-				addSafeDirectoryRoot(roots, (row as { cwd?: unknown }).cwd);
-			}
-		}
-	}
-	let entries: string[];
+	if (!isSafeDir(nshDir)) return [...roots];
+	const addField = (rows: unknown, field: "cwd" | "path") => {
+		if (!Array.isArray(rows)) return;
+		for (const row of rows)
+			if (row && typeof row === "object" && !Array.isArray(row) && Object.hasOwn(row, field))
+				addSafeDirectoryRoot(roots, (row as Record<string, unknown>)[field]);
+	};
+	addField(readJsonFileBounded(join(nshDir, "projects.json")), "cwd");
+	let entries: string[] = [];
 	try {
 		entries = readdirSync(nshDir);
 	} catch {
 		return [...roots];
 	}
-	for (const name of entries) {
-		if (!name.startsWith("vaults-") || !name.endsWith(".json")) continue;
-		const rows = readJsonFileBounded(join(nshDir, name));
-		if (!Array.isArray(rows)) continue;
-		for (const row of rows) {
-			if (row && typeof row === "object" && !Array.isArray(row) && Object.hasOwn(row, "path")) {
-				addSafeDirectoryRoot(roots, (row as { path?: unknown }).path);
-			}
-		}
-	}
+	for (const name of entries)
+		if (name.startsWith("vaults-") && name.endsWith(".json"))
+			addField(readJsonFileBounded(join(nshDir, name)), "path");
 	return [...roots];
 }
 
-function attachDaemonBackgroundTasks(
+interface DaemonInitHooks {
+	callHost: HostCallInvoker;
+	emitEvent: (event: DroneEvent) => void;
+	subscribeEvents: (listener: (event: DroneEvent) => void) => () => void;
+	coordinator: StartupCoordinator;
+	cleanup: Set<() => void>;
+	isClosed: () => boolean;
+}
+
+function scheduleDaemonBackground(
 	options: NshHostDaemonOptions,
-	agentDir: string,
-	defaultCwd: string,
-	backend: Partial<BackendServices>,
-	emitEvent: (event: DroneEvent) => void,
-	cleanup: Set<() => void>,
-	isClosed: () => boolean,
+	ctx: Pick<NshHostContext, "agentDir" | "defaultCwd" | "backend">,
+	hooks: DaemonInitHooks,
 ): void {
-	if (options.watchResearchPlans !== false && !isClosed()) {
-		const plansWatcher = createResearchPlansWatcher({ agentDir, emitEvent });
-		plansWatcher.start();
-		cleanup.add(() => plansWatcher.stop());
+	if (options.watchResearchPlans !== false && !hooks.isClosed()) {
+		const watcher = createResearchPlansWatcher({ agentDir: ctx.agentDir, emitEvent: hooks.emitEvent });
+		watcher.start();
+		hooks.cleanup.add(() => watcher.stop());
 	}
-	const shouldPrewarm = options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin);
-	if (shouldPrewarm && !isClosed()) {
-		const timer = setTimeout(() => {
-			if (isClosed()) return;
-			void Promise.allSettled([
-				Promise.resolve().then(() => backend.settings?.listProviders?.({ forceNetwork: false })),
-				Promise.resolve().then(() => backend.sessions?.listAllSessions?.()),
-				Promise.resolve().then(() => backend.sessions?.listSlashCommandsForCwd?.(defaultCwd)),
-			]);
-		}, 500);
-		timer.unref?.();
-		cleanup.add(() => clearTimeout(timer));
-	}
+	if (!(options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin)) || hooks.isClosed())
+		return;
+	const delayMs = Math.max(0, options.prewarmDelayMs ?? 500);
+	const quietMs = Math.min(delayMs, 50);
+	const steps: Array<readonly [string, () => unknown]> = [
+		["providers", () => ctx.backend.settings?.listProviders?.({ forceNetwork: false })],
+		["sessions", () => ctx.backend.sessions?.listAllSessions?.()],
+		["slash", () => ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd)],
+	];
+	const timer = setTimeout(() => {
+		void (async () => {
+			for (const [key, fn] of steps) {
+				if (!hooks.isClosed()) await hooks.coordinator.runPrewarmStep(key, fn, hooks.isClosed, quietMs);
+			}
+		})();
+	}, delayMs);
+	timer.unref?.();
+	hooks.cleanup.add(() => clearTimeout(timer));
+}
+
+function logBootWarn(label: string, error: unknown): void {
+	process.stderr.write(`[nsh-host] ${label} failed: ${sanitizeErrorMessage(error)}\n`);
 }
 
 async function initializeDaemon(
 	options: NshHostDaemonOptions,
-	callHost: HostCallInvoker,
-	emitEvent: (event: DroneEvent) => void,
-	subscribeEvents: (listener: (event: DroneEvent) => void) => () => void,
-	cleanup: Set<() => void>,
-	isClosed: () => boolean,
+	hooks: DaemonInitHooks,
 ): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void }> {
 	const { createNshRouter } = await import("./router");
 	const defaultCwd = options.defaultCwd ?? process.cwd();
@@ -191,9 +189,10 @@ async function initializeDaemon(
 	try {
 		reclaimDeadKnowledgeLeases(agentDir);
 	} catch (error) {
-		process.stderr.write(`[nsh-host] reclaimDeadKnowledgeLeases failed: ${sanitizeErrorMessage(error)}\n`);
+		logBootWarn("reclaimDeadKnowledgeLeases", error);
 	}
-	const backend = typeof options.backend === "function" ? await options.backend(callHost) : options.backend;
+	const backend =
+		typeof options.backend === "function" ? await options.backend(hooks.callHost) : options.backend;
 	const workspaceRoots = new Set([
 		...(isProtectedPath(defaultCwd) ? [] : [defaultCwd]),
 		...(options.workspaceRoots ?? []),
@@ -203,7 +202,7 @@ async function initializeDaemon(
 	const telemetry = createSessionTelemetryCollector(agentDir);
 	let routesRef: NshRouter | undefined;
 	const ctx: NshHostContext = {
-		onClose: (callback) => cleanup.add(callback),
+		onClose: (cb) => hooks.cleanup.add(cb),
 		backend,
 		extensionRoots: options.extensionRoots,
 		activateVault: options.activateVault,
@@ -211,115 +210,108 @@ async function initializeDaemon(
 		agentDir,
 		defaultCwd,
 		workspaceRoots,
-		emitEvent,
-		subscribeEvents,
-		invokeRpc: (method, args) => {
-			if (!routesRef) return Promise.reject(new Error("NSH router not initialized"));
-			return routesRef.invoke(method, args);
+		emitEvent: hooks.emitEvent,
+		subscribeEvents: hooks.subscribeEvents,
+		invokeRpc: (m, a) => {
+			const routes = routesRef;
+			return routes
+				? hooks.coordinator.runInvoke(m, a, () => routes.invoke(m, a))
+				: Promise.reject(new Error("NSH router not initialized"));
 		},
-		callHost,
+		callHost: hooks.callHost,
 		messageIds,
 		telemetry,
 	};
 	const routes = createNshRouter(ctx);
 	routesRef = routes;
-	if (ctx.activateVault) {
-		const { restoreVault } = await import("./handlers/knowledge");
-		await restoreVault(ctx).catch((error: unknown) => {
-			process.stderr.write(`[nsh-host] restoreVault failed: ${sanitizeErrorMessage(error)}\n`);
-		});
-	}
-	await syncMobileGatewayOnBoot(ctx).catch((error: unknown) => {
-		process.stderr.write(`[nsh-host] syncMobileGatewayOnBoot failed: ${sanitizeErrorMessage(error)}\n`);
-	});
+	if (ctx.activateVault)
+		await (await import("./handlers/knowledge"))
+			.restoreVault(ctx)
+			.catch((e: unknown) => logBootWarn("restoreVault", e));
+	await syncMobileGatewayOnBoot(ctx).catch((e: unknown) => logBootWarn("syncMobileGatewayOnBoot", e));
 	const detachTelemetry = telemetry.attach(backend);
-	cleanup.add(() => {
+	hooks.cleanup.add(() => {
 		detachTelemetry();
 		telemetry.dispose();
 	});
-	const detach = bridgeBackendEvents(backend, emitEvent, messageIds);
-	attachDaemonBackgroundTasks(options, agentDir, defaultCwd, backend, emitEvent, cleanup, isClosed);
+	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds);
+	scheduleDaemonBackground(options, ctx, hooks);
 	return { routes, backend, detach };
 }
 
-/**
- * Starts the pure-Node NSH host daemon over parent/child stdio, wiring `BackendServices` events
- * and all ~40 coarse-grained `DroneClient` RPC methods.
- */
+function notifyLocalListeners(listeners: Set<(event: DroneEvent) => void>, event: DroneEvent): void {
+	for (const listener of listeners) {
+		try {
+			listener(event);
+		} catch {
+			// Isolate local event subscriber errors.
+		}
+	}
+}
+
+/** Starts the pure-Node NSH host daemon over parent/child stdio. */
 export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise<NshHostDaemon> {
-	// Embedded callers with their own streams do not launch the stdio CLI.
 	if (!options.stdio || options.stdio.input === process.stdin) assertHostIntegrity();
 	const eventListeners = new Set<(event: DroneEvent) => void>();
 	const emitEvent = (event: DroneEvent) => {
 		server.emitEvent(event);
-		for (const listener of eventListeners) {
-			try {
-				listener(event);
-			} catch {
-				// Isolate local event subscriber errors from the host event loop.
-			}
-		}
+		notifyLocalListeners(eventListeners, event);
 	};
 	const subscribeEvents = (listener: (event: DroneEvent) => void) => {
 		eventListeners.add(listener);
-		return () => {
-			eventListeners.delete(listener);
-		};
+		return () => void eventListeners.delete(listener);
 	};
 	const callHost: HostCallInvoker = (method, args, timeout) => server.callHost(method, args, timeout);
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
 	let detach: (() => void) | undefined;
-	const cleanup = new Set<() => void>();
-	cleanup.add(() => {
-		eventListeners.clear();
-	});
-	const onUnhandledRejection = (reason: unknown) => {
-		process.stderr.write(`[nsh-host] unhandledRejection: ${sanitizeErrorMessage(reason)}\n`);
-	};
-	process.on("unhandledRejection", onUnhandledRejection);
-	cleanup.add(() => {
-		process.off("unhandledRejection", onUnhandledRejection);
-	});
+	const coordinator = new StartupCoordinator();
+	const cleanup = new Set<() => void>([() => eventListeners.clear(), () => coordinator.dispose()]);
+	const onRejection = (reason: unknown) => logBootWarn("unhandledRejection", reason);
+	process.on("unhandledRejection", onRejection);
+	cleanup.add(() => void process.off("unhandledRejection", onRejection));
 	let loading: Promise<NshRouter> | undefined;
 	let shutdownPromise: Promise<void> | undefined;
 	let closed = false;
 	const drainCleanup = () => {
-		for (const callback of [...cleanup]) {
-			cleanup.delete(callback);
-			callback();
-		}
+		const tasks = [...cleanup];
+		cleanup.clear();
+		for (const cb of tasks) cb();
+	};
+	const hooks: DaemonInitHooks = {
+		callHost,
+		emitEvent,
+		subscribeEvents,
+		coordinator,
+		cleanup,
+		isClosed: () => closed,
 	};
 	const router = () =>
-		(loading ??= initializeDaemon(options, callHost, emitEvent, subscribeEvents, cleanup, () => closed).then(
-			(init) => {
-				backend = init.backend;
-				detach = init.detach;
-				return init.routes;
-			},
-		));
+		(loading ??= initializeDaemon(options, hooks).then((init) => {
+			({ backend, detach } = init);
+			return init.routes;
+		}));
 	const server = new NshPipeServer({
 		...options,
-		onInvoke: async (method, args) => (await router()).invoke(method, args),
+		onInvoke: (m, a) => coordinator.runInvoke(m, a, async () => (await router()).invoke(m, a)),
 	});
-	async function close() {
-		closed = true;
-		drainCleanup();
-		await server.close();
-		try {
-			await loading;
-		} finally {
+	const shutdown = () =>
+		(shutdownPromise ??= (async () => {
+			closed = true;
 			drainCleanup();
-			detach?.();
-			await backend?.dispose?.();
-			options.onShutdown?.();
-		}
-	}
-	const shutdown = () => (shutdownPromise ??= Promise.resolve().then(close));
+			await server.close();
+			try {
+				await loading;
+			} finally {
+				drainCleanup();
+				detach?.();
+				await backend?.dispose?.();
+				options.onShutdown?.();
+			}
+		})());
 	try {
 		if (backend) await router();
-		server.attachStdio(options.stdio?.input ?? process.stdin, options.stdio?.output ?? process.stdout, () => {
-			void shutdown();
-		});
+		const { input = process.stdin, output = process.stdout } = options.stdio ?? {};
+		server.attachStdio(input, output, () => void shutdown());
 	} catch (error) {
 		await shutdown();
 		throw error;

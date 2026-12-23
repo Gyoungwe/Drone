@@ -72,6 +72,18 @@ export class SubagentSnapshotTracker {
 
 	upsert(parentSessionId: string, incoming: SubagentHandoffSnapshot): SubagentHandoffSnapshot {
 		const prev = this.byChild.get(incoming.childSessionId)?.snapshot;
+		if (incoming.receipt) {
+			if (
+				prev?.receipt &&
+				prev.receipt.receiptKey === incoming.receipt.receiptKey &&
+				incoming.receipt.revision < prev.receipt.revision
+			) {
+				return prev;
+			}
+			this.byChild.set(incoming.childSessionId, { parentSessionId, snapshot: incoming });
+			this.pruneIfNeeded();
+			return incoming;
+		}
 		const roleName = resolveSubagentRoleName(
 			incoming.botId,
 			incoming.roleName ?? incoming.title ?? prev?.roleName,
@@ -150,7 +162,10 @@ export function buildLifecycleSnapshot(
 	event: Extract<SessionEvent, { type: "subagent_lifecycle" }>,
 	base: SubagentHandoffSnapshot,
 ): SubagentHandoffSnapshot {
+	if ("receiptSnapshot" in event && event.receiptSnapshot)
+		return event.receiptSnapshot as SubagentHandoffSnapshot;
 	return {
+		runId: event.runId,
 		...base,
 		revision: event.revision,
 		verdict: event.verdict,

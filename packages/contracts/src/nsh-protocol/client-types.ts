@@ -36,6 +36,8 @@ export interface SessionSummary {
 	updatedAt: number;
 	messageCount: number;
 	running: boolean;
+	runStartedAt?: number;
+	activeRunId?: string;
 	archived?: boolean;
 }
 
@@ -52,7 +54,37 @@ export interface ProcessTraceStep {
 	readonly status: "running" | "done" | "error";
 }
 
+export interface SubBotReceiptArtifact {
+	readonly path: string;
+	readonly kind?: string;
+	readonly summary?: string;
+}
+
+export interface SubBotReceipt {
+	readonly receiptKey: string;
+	readonly parentSessionId: string;
+	readonly runId: string;
+	readonly handoffId?: string;
+	readonly dispatchId?: string;
+	readonly parentMessageId?: string;
+	readonly childSessionId: string;
+	readonly botId: string;
+	readonly botDisplayName: string;
+	readonly revision: number;
+	readonly createdAt: number;
+	readonly outcome: "succeeded" | "failed" | "blocked" | "cancelled";
+	readonly verdict?: string;
+	readonly subject?: string;
+	readonly summary: string;
+	readonly body?: string;
+	readonly artifacts: readonly SubBotReceiptArtifact[];
+	readonly isUnreported: boolean;
+	readonly verification: "signed" | "unverified";
+}
+
 export interface SubagentHandoffSnapshot {
+	receipt?: SubBotReceipt;
+	runId?: string;
 	task?: string;
 	roleName?: string;
 	currentStep?: string;

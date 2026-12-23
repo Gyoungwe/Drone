@@ -10,7 +10,13 @@ import {
 } from "@drone/shared";
 import type { RawMessage } from "./messages";
 
+export const RECEIPT_TYPE = "drone:subbot-receipt/v1";
+export const DISPATCH_RESULT_TYPE = "pi-bots.dispatch-result";
+export const receiptEntries = new WeakMap<object, unknown>();
+export const dispatchResultEntries = new WeakMap<object, unknown>();
+
 const CUSTOM_ENTRY_TYPES = new Set<string>([
+	RECEIPT_TYPE,
 	SUBAGENT_DISPATCH_CUSTOM_TYPE,
 	SUBAGENT_RESULT_CUSTOM_TYPE,
 	BOT_PROPOSAL_CUSTOM_TYPE,
@@ -19,23 +25,52 @@ const CUSTOM_ENTRY_TYPES = new Set<string>([
 
 type CustomEntryLike = { type: string; customType?: unknown; data?: unknown; timestamp?: string };
 
-/** 将已登记的 custom session entry（子代理派发/结果、Bot 提议、首轮上下文召回）转为 RawMessage。 */
+/** 将已登记的 custom session entry（子代理派发/结果、Bot 提议、首轮上下文召回、结构化回执）转为 RawMessage。 */
 export function customEntryRawMessage(entry: CustomEntryLike): RawMessage | null {
 	if (entry.type !== "custom" || typeof entry.customType !== "string") return null;
 	if (!CUSTOM_ENTRY_TYPES.has(entry.customType)) return null;
 	const parsedTs = entry.timestamp ? new Date(entry.timestamp).getTime() : Number.NaN;
-	return {
+	const message: RawMessage = {
 		role: "custom",
 		customType: entry.customType,
 		details: entry.data,
 		timestamp: Number.isFinite(parsedTs) ? parsedTs : Date.now(),
 	};
+	if (entry.customType === RECEIPT_TYPE) receiptEntries.set(message, entry.data);
+	return message;
 }
 
-/** 将 taskStatus / routeHint / contextRecall 转为无正文元数据 assistant 消息。 */
+function createHostMarker(timestamp: number): Extract<SessionMessage, { role: "assistant" }> {
+	return {
+		role: "assistant",
+		hostStatus: true,
+		text: "",
+		thinking: "",
+		tools: [],
+		images: [],
+		timestamp,
+	};
+}
+
+/** 将 taskStatus / routeHint / contextRecall / receipt / dispatch-result 转为无正文元数据 assistant 消息。 */
 export function customAssistantMessage(
 	raw: RawMessage,
 ): Extract<SessionMessage, { role: "assistant" }> | null {
+	if (receiptEntries.has(raw)) {
+		const marker = createHostMarker(raw.timestamp ?? 0);
+		receiptEntries.set(marker, receiptEntries.get(raw));
+		return marker;
+	}
+	if (
+		raw.role === "custom" &&
+		raw.customType === DISPATCH_RESULT_TYPE &&
+		raw.details &&
+		typeof raw.details === "object"
+	) {
+		const marker = createHostMarker(raw.timestamp ?? 0);
+		dispatchResultEntries.set(marker, raw.details);
+		return marker;
+	}
 	const report = taskStatusDisplay(raw);
 	const route = report ? null : routeHintDisplay(raw);
 	const recall = report || route ? null : contextRecallDisplay(raw);

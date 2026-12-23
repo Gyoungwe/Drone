@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import type { DroneRuntime, ImageInput, SessionMessage, SessionMeta, TodoItem } from "@drone/shared";
 import {
 	extractTodos,
@@ -15,7 +14,6 @@ import {
 	blockImages,
 	blockText,
 	type RawMessage,
-	readSessionMessagesFromContent,
 	resolveForkEntryId,
 	resolveRecallEntryId,
 	subagentPanelRawMessages,
@@ -23,6 +21,13 @@ import {
 } from "../session/messages";
 import { getAgentDir } from "../session-engine/engine";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
+import {
+	type PersistedMessagesPage,
+	PersistedSessionMessagesCache,
+	type ReadPersistedMessagesOptions,
+	type SessionMessagesCacheOptions,
+	sliceMessagesPage,
+} from "./session-messages-cache";
 
 export interface SessionMessageHost {
 	runtime: DroneRuntime;
@@ -51,7 +56,14 @@ export interface SessionMessageHost {
 export class SessionMessageService {
 	static readonly RECALLED_MARKER_TYPE = "message-recalled";
 
-	constructor(private readonly host: SessionMessageHost) {}
+	private readonly persistedCache: PersistedSessionMessagesCache;
+
+	constructor(
+		private readonly host: SessionMessageHost,
+		cacheOptions?: SessionMessagesCacheOptions,
+	) {
+		this.persistedCache = new PersistedSessionMessagesCache(cacheOptions);
+	}
 
 	async exportSession(sessionId: string, format: "html" | "jsonl"): Promise<string> {
 		const entry = this.host.requireSession(sessionId);
@@ -74,26 +86,55 @@ export class SessionMessageService {
 
 	async peekSubagentMessages(filePath: string): Promise<SessionMessage[]> {
 		if (!isSubagentSessionPath(filePath)) throw new Error("Not a subagent session file");
-		return this.projectPersistedMessages(await readFile(filePath, "utf8"));
+		return this.persistedCache.readAll(filePath, getAgentDir());
 	}
 
 	async peekSessionMessages(sessionId: string, knownMeta?: SessionMeta): Promise<SessionMessage[] | null> {
 		if (this.host.registry.get(sessionId)) return this.getSessionMessages(sessionId);
-		const meta =
-			knownMeta ??
-			(this.host.findSessionMeta
-				? await this.host.findSessionMeta(sessionId)
-				: (await this.host.listAllSessions()).find((item) => item.sessionId === sessionId));
-		if (!meta?.sessionFile) return null;
+		const sessionFile = await this.resolvePersistedSessionFile(sessionId, knownMeta);
+		if (!sessionFile) return null;
 		try {
-			return this.projectPersistedMessages(await readFile(meta.sessionFile, "utf8"));
+			return await this.persistedCache.readAll(sessionFile, getAgentDir());
 		} catch {
 			return null;
 		}
 	}
 
-	private projectPersistedMessages(content: string): SessionMessage[] {
-		return readSessionMessagesFromContent(content, undefined, { mediaAgentDir: getAgentDir() });
+	/** Reads a tail page of a session's messages using the mtime+size LRU cache or fast tail-window parser. */
+	async peekSessionMessagesTail(
+		sessionId: string,
+		options: ReadPersistedMessagesOptions = {},
+		knownMeta?: SessionMeta,
+	): Promise<PersistedMessagesPage | null> {
+		if (this.host.registry.get(sessionId)) {
+			return sliceMessagesPage(await this.getSessionMessages(sessionId), options);
+		}
+		const sessionFile = await this.resolvePersistedSessionFile(sessionId, knownMeta);
+		if (!sessionFile) return null;
+		try {
+			return await this.persistedCache.readTail(sessionFile, {
+				...options,
+				mediaAgentDir: options.mediaAgentDir ?? getAgentDir(),
+			});
+		} catch {
+			return null;
+		}
+	}
+
+	invalidatePersistedCache(filePath?: string): void {
+		this.persistedCache.invalidate(filePath);
+	}
+
+	private async resolvePersistedSessionFile(
+		sessionId: string,
+		knownMeta?: SessionMeta,
+	): Promise<string | undefined> {
+		const meta =
+			knownMeta ??
+			(this.host.findSessionMeta
+				? await this.host.findSessionMeta(sessionId)
+				: (await this.host.listAllSessions()).find((item) => item.sessionId === sessionId));
+		return meta?.sessionFile;
 	}
 
 	async getTodos(sessionId: string): Promise<TodoItem[]> {
@@ -156,13 +197,19 @@ export class SessionMessageService {
 		manager.appendCustomEntry(SessionMessageService.RECALLED_MARKER_TYPE, {
 			recalledEntryId: targetId,
 		});
+		const file = manager.getSessionFile();
+		if (file) this.persistedCache.invalidate(file);
 		this.host.log.info("recall message", sessionId, { targetId });
 		return { text, images };
 	}
 
 	appendCustomEntry(sessionId: string, customType: string, data?: unknown): void {
 		const entry = this.host.registry.get(sessionId);
-		if (entry && !entry.readOnly) entry.session.sessionManager.appendCustomEntry(customType, data);
+		if (entry && !entry.readOnly) {
+			entry.session.sessionManager.appendCustomEntry(customType, data);
+			const file = entry.session.sessionManager.getSessionFile();
+			if (file) this.persistedCache.invalidate(file);
+		}
 	}
 }
 

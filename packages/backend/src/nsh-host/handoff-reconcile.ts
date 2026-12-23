@@ -1,8 +1,11 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "../log";
+import { areSameProjectPathsSync } from "../project/project-path";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
+import { isMarkedIsolated } from "./handlers/research-plans-board-project";
 import { sanitizeErrorMessage } from "./hardening";
+import { checkRunPlanIsolationSync, hasPlanStoreFiles, type PlanIsolationScope } from "./receipt-isolation";
 import { formatSubagentTaskSummary, resolveSubagentRoleName } from "./subagent-snapshot";
 
 const log = createLogger("handoff-reconcile");
@@ -24,6 +27,10 @@ export interface ReconcileHandoffsResult {
 }
 
 interface PersistedRun {
+	parentSessionId?: string;
+	cwd?: string;
+	to?: string;
+	planId?: string;
 	readonly runId?: string;
 	readonly sessionId: string;
 	readonly state:
@@ -102,10 +109,14 @@ function recordTooLarge(
 	return undefined;
 }
 
-function readJsonBounded(filePath: string, maxBytes: number, diagnostics: ReconcileDiagnostic[]): unknown {
+export function readJsonBounded(
+	filePath: string,
+	maxBytes: number,
+	diagnostics: ReconcileDiagnostic[],
+): unknown {
 	let fd: number | undefined;
 	try {
-		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+		fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
 		if (!st.isFile()) return undefined;
 		if (st.size > maxBytes) return recordTooLarge(filePath, st.size, maxBytes, diagnostics);
@@ -132,18 +143,20 @@ function readJsonBounded(filePath: string, maxBytes: number, diagnostics: Reconc
 	}
 }
 
+const RUN_STATES = new Set<PersistedRun["state"]>([
+	"queued",
+	"running",
+	"stalled",
+	"parked",
+	"needs_input",
+	"paused",
+	"finished",
+	"cancelled",
+]);
+
 function normalizeRunState(rawState: unknown, rawStatus: unknown): PersistedRun["state"] {
-	if (
-		rawState === "queued" ||
-		rawState === "running" ||
-		rawState === "stalled" ||
-		rawState === "parked" ||
-		rawState === "needs_input" ||
-		rawState === "paused" ||
-		rawState === "finished" ||
-		rawState === "cancelled"
-	) {
-		return rawState;
+	if (typeof rawState === "string" && RUN_STATES.has(rawState as PersistedRun["state"])) {
+		return rawState as PersistedRun["state"];
 	}
 	if (rawStatus === "aborted") return "cancelled";
 	if (rawStatus === "completed" || rawStatus === "failed") return "finished";
@@ -153,8 +166,12 @@ function normalizeRunState(rawState: unknown, rawStatus: unknown): PersistedRun[
 function parseRunRecord(value: unknown): PersistedRun | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
 	const raw = value as Record<string, unknown>;
-	if (typeof raw.sessionId !== "string" || !raw.sessionId) return undefined;
+	if (isMarkedIsolated(raw) || typeof raw.sessionId !== "string" || !raw.sessionId) return undefined;
 	return {
+		parentSessionId: typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined,
+		cwd: typeof raw.cwd === "string" ? raw.cwd : undefined,
+		to: typeof raw.to === "string" ? raw.to : undefined,
+		planId: typeof raw.planId === "string" ? raw.planId : undefined,
 		runId: typeof raw.runId === "string" ? raw.runId : undefined,
 		sessionId: raw.sessionId,
 		state: normalizeRunState(raw.state, raw.status),
@@ -217,32 +234,35 @@ function readPersistedHandoff(
 	handoffId: string,
 	diagnostics: ReconcileDiagnostic[],
 	runId?: string,
-): PersistedHandoff | undefined {
+): { handoff?: PersistedHandoff; isolated?: boolean } {
 	const safeId = handoffId.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
-	if (!safeId) return undefined;
+	if (!safeId) return {};
 	const parsed = readJsonBounded(
 		join(agentDir, "pi-bots", "handoffs", `${safeId}.json`),
 		MAX_HANDOFF_FILE_BYTES,
 		diagnostics,
 	);
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
 	const raw = parsed as Record<string, unknown>;
-	if (runId && typeof raw.runId === "string" && raw.runId !== runId) return undefined;
+	if (isMarkedIsolated(raw)) return { isolated: true };
+	if (runId && typeof raw.runId === "string" && raw.runId !== runId) return {};
 	return {
-		runId: typeof raw.runId === "string" ? raw.runId : undefined,
-		verdict: typeof raw.verdict === "string" ? raw.verdict : undefined,
-		summary: typeof raw.summary === "string" ? raw.summary : undefined,
-		blockingReason: typeof raw.blockingReason === "string" ? raw.blockingReason : undefined,
-		elapsedMs:
-			typeof raw.elapsedMs === "number" && Number.isFinite(raw.elapsedMs) && raw.elapsedMs >= 0
-				? raw.elapsedMs
+		handoff: {
+			runId: typeof raw.runId === "string" ? raw.runId : undefined,
+			verdict: typeof raw.verdict === "string" ? raw.verdict : undefined,
+			summary: typeof raw.summary === "string" ? raw.summary : undefined,
+			blockingReason: typeof raw.blockingReason === "string" ? raw.blockingReason : undefined,
+			elapsedMs:
+				typeof raw.elapsedMs === "number" && Number.isFinite(raw.elapsedMs) && raw.elapsedMs >= 0
+					? raw.elapsedMs
+					: undefined,
+			stepCount:
+				typeof raw.stepCount === "number" && Number.isFinite(raw.stepCount) ? raw.stepCount : undefined,
+			artifacts: Array.isArray(raw.artifacts) ? raw.artifacts : undefined,
+			checksRun: Array.isArray(raw.checksRun)
+				? raw.checksRun.filter((c): c is { status?: unknown } => Boolean(c) && typeof c === "object")
 				: undefined,
-		stepCount:
-			typeof raw.stepCount === "number" && Number.isFinite(raw.stepCount) ? raw.stepCount : undefined,
-		artifacts: Array.isArray(raw.artifacts) ? raw.artifacts : undefined,
-		checksRun: Array.isArray(raw.checksRun)
-			? raw.checksRun.filter((c): c is { status?: unknown } => Boolean(c) && typeof c === "object")
-			: undefined,
+		},
 	};
 }
 
@@ -283,14 +303,7 @@ function needsReconcile(snapshot: SubagentHandoffSnapshot): boolean {
 }
 
 function shouldApplyRun(run: PersistedRun, current: SubagentHandoffSnapshot): boolean {
-	const settled =
-		run.state === "finished" ||
-		run.state === "cancelled" ||
-		run.state === "needs_input" ||
-		run.state === "paused" ||
-		run.state === "parked" ||
-		run.state === "stalled" ||
-		Boolean(run.stalledSince);
+	const settled = (run.state !== "queued" && run.state !== "running") || Boolean(run.stalledSince);
 	const higherRevision =
 		typeof current.revision === "number" ? run.revision > current.revision : run.revision > 0;
 	return settled || higherRevision;
@@ -336,29 +349,49 @@ function mergeSnapshot(
 }
 
 /** Reconcile stale in-flight subagent handoff snapshots against settled pi-bots store records. */
-export function reconcilePersistedHandoffs(rows: ChatMessage[], agentDir?: string): ReconcileHandoffsResult {
+export function reconcilePersistedHandoffs(
+	rows: ChatMessage[],
+	agentDir?: string,
+	scope?: PlanIsolationScope,
+): ReconcileHandoffsResult {
 	const diagnostics: ReconcileDiagnostic[] = [];
-	if (!agentDir) return { reconciledCount: 0, diagnostics };
+	if (!agentDir || scope?.plansFailed) return { reconciledCount: 0, diagnostics };
 	const targets = new Set<string>();
 	for (const row of rows) {
 		const handoff = row.subagentHandoff;
 		if (handoff && needsReconcile(handoff)) targets.add(handoff.childSessionId);
 	}
 	if (targets.size === 0) return { reconciledCount: 0, diagnostics };
-
 	const runsBySession = loadLatestRunsBySession(agentDir, targets, diagnostics);
 	if (runsBySession.size === 0) return { reconciledCount: 0, diagnostics };
-
+	const hasPlans = hasPlanStoreFiles(agentDir);
 	let reconciledCount = 0;
 	for (const row of rows) {
 		const current = row.subagentHandoff;
-		if (!current || !needsReconcile(current)) continue;
-		const run = runsBySession.get(current.childSessionId);
-		if (!run || !shouldApplyRun(run, current)) continue;
-		const handoff = run.handoffId
+		const run = current && needsReconcile(current) ? runsBySession.get(current.childSessionId) : undefined;
+		if (!current || !run) continue;
+		if (
+			scope &&
+			(run.parentSessionId !== scope.sessionId ||
+				!run.cwd ||
+				!areSameProjectPathsSync(run.cwd, scope.cwd) ||
+				(current.runId && current.runId !== run.runId))
+		)
+			continue;
+		const isolationRun = run.cwd
+			? { cwd: run.cwd, to: run.to ?? current.botId ?? "", sessionId: run.sessionId }
+			: undefined;
+		if (
+			(scope || hasPlans || run.planId) &&
+			(!isolationRun || !checkRunPlanIsolationSync(agentDir, run.planId, isolationRun, scope).allowed)
+		)
+			continue;
+		if (!shouldApplyRun(run, current)) continue;
+		const res = run.handoffId
 			? readPersistedHandoff(agentDir, run.handoffId, diagnostics, run.runId)
 			: undefined;
-		row.subagentHandoff = mergeSnapshot(current, run, handoff);
+		if (res?.isolated) continue;
+		row.subagentHandoff = mergeSnapshot(current, run, res?.handoff);
 		reconciledCount += 1;
 	}
 	return { reconciledCount, diagnostics };
