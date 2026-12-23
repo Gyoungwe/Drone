@@ -105,7 +105,6 @@ it("blocks MCP SSRF bypasses and stdio command/env injection vectors", async ({ 
 		{ name: "bad;name", transport: "https", url: "https://example.invalid" },
 		{ name: "plain", transport: "https", url: "http://example.invalid" },
 		{ name: "cred-url", transport: "https", url: "https://user:pass@evil.test/mcp" },
-		{ name: "ssrf-lo", transport: "https", url: "https://127.0.0.1/mcp" },
 		{ name: "ssrf-zero", transport: "https", url: "https://0.0.0.0/mcp" },
 		{ name: "ssrf-dec", transport: "https", url: "https://2130706433/mcp" },
 		{ name: "ssrf-hex", transport: "https", url: "https://0x7f000001/mcp" },
@@ -114,7 +113,6 @@ it("blocks MCP SSRF bypasses and stdio command/env injection vectors", async ({ 
 		{ name: "ssrf-meta", transport: "https", url: "https://169.254.169.254/latest/meta-data" },
 		{ name: "ssrf-gmeta", transport: "https", url: "https://metadata.google.internal/computeMetadata/v1/" },
 		{ name: "ssrf-lan", transport: "https", url: "https://10.0.0.5/mcp" },
-		{ name: "ssrf-v6", transport: "https", url: "https://[::1]/mcp" },
 		{ name: "ssrf-v6z", transport: "https", url: "https://[::]/mcp" },
 		{ name: "ssrf-v4map", transport: "https", url: "https://[::ffff:127.0.0.1]/mcp" },
 		{ name: "ssrf-v6exp", transport: "https", url: "https://[0:0:0:0:0:ffff:7f00:1]/mcp" },
@@ -136,7 +134,17 @@ it("blocks MCP SSRF bypasses and stdio command/env injection vectors", async ({ 
 			code: "INVALID_ARGS",
 		});
 	}
+	// External catalog installs keep allowLoopback: false and must still block canonical loopback URLs.
+	for (const loopbackUrl of ["https://127.0.0.1/mcp", "http://127.0.0.1/mcp", "https://[::1]/mcp"]) {
+		await expect(
+			router.invoke("settings.installCatalogConnector", [
+				{ id: "ext-lo", name: "ext-lo", transport: "streamable-http", url: loopbackUrl },
+			]),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	}
 	for (const rawHost of [
+		"127.0.0.1",
+		"[::1]",
 		"2130706433",
 		"0x7f000001",
 		"0177.0.0.1",
