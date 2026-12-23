@@ -31,7 +31,7 @@ export {
 export function encodeFrame(frame: WireFrame, maxBytes = MAX_FRAME_BYTES): string {
 	const serialized = `${JSON.stringify(frame)}\n`;
 	const limit = Math.min(MAX_FRAME_BYTES, maxBytes);
-	if (Buffer.byteLength(serialized, "utf8") > limit) {
+	if (serialized.length * 3 > limit && Buffer.byteLength(serialized, "utf8") > limit) {
 		throw new NshHostError("FRAME_TOO_LARGE", `Outbound frame exceeds ${limit} byte limit`);
 	}
 	return serialized;
@@ -168,33 +168,56 @@ export class NdjsonFrameDecoder {
 	}
 }
 
+/** Pre-encoded event entry retained in the ring buffer for zero-reencode broadcast and replay. */
+export interface EncodedEventEntry {
+	readonly frame: EventFrame;
+	readonly encoded: string;
+}
+
 /** Fixed-capacity circular buffer of sequenced `EventFrame` items for reconnect replay. */
 export class EventRingBuffer {
-	private readonly slots: Array<EventFrame | undefined>;
+	private readonly slots: Array<EncodedEventEntry | undefined>;
 	private seq = 0;
 	private count = 0;
 	private head = 0;
 
 	constructor(readonly capacity = EVENT_BUFFER_CAPACITY) {
-		this.slots = new Array<EventFrame | undefined>(capacity);
+		this.slots = new Array<EncodedEventEntry | undefined>(capacity);
 	}
 
-	push(event: DroneEvent, maxBytes = MAX_FRAME_BYTES): EventFrame {
+	/** Encodes once, retains the serialized NDJSON line in the ring buffer, and returns both forms. */
+	pushEncoded(event: DroneEvent, maxBytes = MAX_FRAME_BYTES): EncodedEventEntry {
 		const frame: EventFrame = { type: "event", seq: this.seq + 1, event };
-		encodeFrame(frame, maxBytes);
+		const encoded = encodeFrame(frame, maxBytes);
+		const entry: EncodedEventEntry = { frame, encoded };
 		this.seq = frame.seq;
 		const writeIdx = (this.head + this.count) % this.capacity;
-		this.slots[writeIdx] = frame;
+		this.slots[writeIdx] = entry;
 		if (this.count < this.capacity) {
 			this.count += 1;
 		} else {
 			this.head = (this.head + 1) % this.capacity;
 		}
-		return frame;
+		return entry;
+	}
+
+	push(event: DroneEvent, maxBytes = MAX_FRAME_BYTES): EventFrame {
+		return this.pushEncoded(event, maxBytes).frame;
 	}
 
 	currentSeq(): number {
 		return this.seq;
+	}
+
+	/** Returns all retained pre-encoded events whose `seq` is strictly greater than `lastSeq`. */
+	sinceEncoded(lastSeq: number): EncodedEventEntry[] {
+		if (lastSeq >= this.seq || this.count === 0) return [];
+		const result: EncodedEventEntry[] = [];
+		for (let i = 0; i < this.count; i += 1) {
+			const item = this.slots[(this.head + i) % this.capacity];
+			if (item && item.frame.seq > lastSeq) result.push(item);
+		}
+		return result;
 	}
 
 	/** Returns all retained events whose `seq` is strictly greater than `lastSeq`. */
@@ -203,7 +226,7 @@ export class EventRingBuffer {
 		const result: EventFrame[] = [];
 		for (let i = 0; i < this.count; i += 1) {
 			const item = this.slots[(this.head + i) % this.capacity];
-			if (item && item.seq > lastSeq) result.push(item);
+			if (item && item.frame.seq > lastSeq) result.push(item.frame);
 		}
 		return result;
 	}
