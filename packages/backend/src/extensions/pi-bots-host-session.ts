@@ -139,6 +139,7 @@ export function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => v
 							parentModel: deps.parentModel,
 							projectTrust,
 							agentDir: deps.bots.agentDir(),
+							onScheduleUpdated: deps.onScheduleUpdated,
 							registerLiveSubagentSession: deps.registerLiveSubagentSession,
 							sendLiveSubagentMessage: deps.sendLiveSubagentMessage,
 							startLiveSubagentSession: deps.startLiveSubagentSession,

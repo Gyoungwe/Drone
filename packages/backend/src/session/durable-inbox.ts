@@ -185,3 +185,15 @@ export function observeInbox(
 		// 队列持久化失败不影响会话
 	}
 }
+
+/** 取出可自动恢复的排队消息（最近 24 小时）；取出即清空，避免重复打开时二次投递。 */
+export function restorableInbox(sessionFile: string, windowMs: number) {
+	try {
+		const inbox = inboxFor(sessionFile);
+		const cutoff = Date.now() - windowMs;
+		if (!inbox.pending().some((item) => item.ts > cutoff)) return [];
+		return inbox.drain().filter((item) => item.ts > cutoff);
+	} catch {
+		return [];
+	}
+}

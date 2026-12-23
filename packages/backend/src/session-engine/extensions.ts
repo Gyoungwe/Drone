@@ -6,6 +6,7 @@ import {
 	type SessionEvent,
 } from "@drone/shared";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { PermissionConfirm, PermissionModeRef } from "@gyoungwe/drone-contracts/permissions";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
@@ -105,6 +106,7 @@ export interface SessionExtensionDependencies {
 	onWaitChanged?: (payload: Record<string, unknown>) => void;
 	onWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onItemAnswered?: (payload: Record<string, unknown>) => void;
+	onScheduleUpdated?: (event: ScheduleUpdatedEvent) => void;
 	onSshActivity?: (event: unknown) => void;
 	onEventBusCreated?: (cwd: string, bus: EventBus) => void;
 }
@@ -157,6 +159,7 @@ export function createHostEventBus(
 			onWaitChanged: deps.onWaitChanged,
 			onWaitTriggered: deps.onWaitTriggered,
 			onItemAnswered: deps.onItemAnswered,
+			onScheduleUpdated: deps.onScheduleUpdated,
 			registerLiveSubagentSession: deps.registerLiveSubagentSession,
 			sendLiveSubagentMessage: deps.sendLiveSubagentMessage,
 			startLiveSubagentSession: deps.startLiveSubagentSession,

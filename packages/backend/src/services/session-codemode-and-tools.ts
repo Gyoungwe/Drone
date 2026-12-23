@@ -61,6 +61,7 @@ export const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
 	"deliver_files",
 	"todo",
 	"memory_save",
+	"drone_calendar",
 ];
 
 const DEFAULT_PI_PREAMBLE =

@@ -385,6 +385,7 @@ export function bridgeBackendEvents(
 				emit({ type: "job_updated", job: mapSharedComputeJob(job) }),
 			),
 		);
+	if (backend.sessions?.onScheduleUpdated) unsubs.push(backend.sessions.onScheduleUpdated(emit));
 
 	return () => {
 		for (const unsub of unsubs.splice(0)) {

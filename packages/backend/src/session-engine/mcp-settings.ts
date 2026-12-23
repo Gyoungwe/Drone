@@ -1,12 +1,18 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
-import { ensureBuiltinMcpEnabled, readMcpConfigReadOnly, readSessionMcpConfig } from "./mcp-config";
-import { assertGlobalMcpWrite, assertProjectMcpWrite, type McpWriteRoots } from "./mcp-write-guard";
+import { ensureBuiltinMcpEnabled, readMcpConfigReadOnly } from "./mcp-config";
+import {
+	clearMcpOAuthCredentialsSync,
+	type McpJsonTarget,
+	removeMcpServerInJsonSync,
+	toggleMcpServerInJsonSync,
+} from "./mcp-json-store";
 import type { McpServerEntry, ModelRuntime } from "./sdk";
 
-// Same installed Pi 1.9 managers as builtin:mcp. No session/cwd trust is implied by Settings.
+// Same installed Pi 1.10 managers as builtin:mcp. No session/cwd trust is implied by Settings.
 const pi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
+const MCP_TOOLS_TIMEOUT_MS = 15_000;
 type Entry = McpServerEntry;
 interface McpOAuthSettings {
 	callbackPort?: number;
@@ -37,17 +43,10 @@ interface PiMcpOAuthModule {
 		authorization: { redirectUrl: string; state: string },
 	): { code: string; state: string; iss?: string };
 }
-const config: {
-	addMcpServerConfig(path: string, name: string, config: Entry["config"]): boolean;
-	removeMcpServerConfig(path: string, name: string): boolean;
-	updateMcpServerConfig(
-		path: string,
-		name: string,
-		patch: { enabled: boolean },
-		options?: { override?: boolean },
-	): void;
-	getMcpToolExposure(config: Entry["config"], name: string): string;
-} = pi("./extensions/mcp/config.js");
+const config: { getMcpToolExposure(config: Entry["config"], name: string): string } = pi(
+	"./extensions/mcp/config.js",
+);
+const authStorage: { FileAuthStorageBackend: new (path: string) => unknown } = pi("./core/auth-storage.js");
 const runtime: {
 	McpServerConnection: new (options: {
 		entry: Entry;
@@ -57,7 +56,7 @@ const runtime: {
 		providerToken?: (provider: string) => Promise<string | undefined>;
 		onTools: () => void;
 	}) => Connection;
-	McpOAuthCredentialStore: new () => Credentials;
+	McpOAuthCredentialStore: new (backend?: unknown, lockDir?: string) => Credentials;
 	createDefaultTransport: unknown;
 	signInMcpServer(options: {
 		serverUrl: string;
@@ -71,32 +70,30 @@ const runtime: {
 	}): Promise<void>;
 } = pi("./extensions/mcp/runtime.js");
 const piConfig: { APP_NAME?: string } = pi("./config.js");
-function loadPiMcpOAuth(): Promise<PiMcpOAuthModule> {
-	return import("@earendil-works/pi-mcp/oauth") as unknown as Promise<PiMcpOAuthModule>;
-}
 
-/**
- * Which project Settings reads MCP for. Without it Settings sees the global `mcp.json` only, as
- * before; with it a trusted project's `.pi/mcp.json` servers and overrides join, like the session.
- */
+const loadPiMcpOAuth = (): Promise<PiMcpOAuthModule> =>
+	import("@earendil-works/pi-mcp/oauth") as unknown as Promise<PiMcpOAuthModule>;
+
+const createCredentialStore = (agentDir: string): Credentials =>
+	new runtime.McpOAuthCredentialStore(
+		new authStorage.FileAuthStorageBackend(join(agentDir, "mcp-auth.json")),
+		agentDir,
+	);
+
+/** Project view for Settings MCP reads/actions; without it only global `mcp.json` is visible. */
 export interface McpSettingsScope {
 	readonly cwd: string;
 	readonly projectTrusted: boolean;
-	/** The `/login` token for `"auth": { "provider" }` servers, like the session runtime. */
 	readonly providerToken?: (provider: string) => Promise<string | undefined>;
 }
 
-/**
- * The session runtime's provider token lookup (`ModelRegistry.getApiKeyForProvider`): the token
- * goes straight to the MCP transport and is never returned to Settings callers.
- */
+/** Session runtime provider token lookup (`ModelRegistry.getApiKeyForProvider`); never returned to callers. */
 export function runtimeProviderToken(
 	getRuntime: () => Promise<Pick<ModelRuntime, "getAuth">>,
 ): (provider: string) => Promise<string | undefined> {
 	return async (provider) => {
 		try {
-			const auth = await (await getRuntime()).getAuth(provider);
-			return auth?.auth.apiKey;
+			return (await (await getRuntime()).getAuth(provider))?.auth.apiKey;
 		} catch {
 			return undefined;
 		}
@@ -147,32 +144,43 @@ export function mcpConnectionOptions<C>(
 	};
 }
 
-/** The mcp.json a toggle writes: a project override/definition stays in the project file. */
-function toggleTarget(entry: Entry, globalPath: string): { path: string; override: boolean } {
-	if (entry.override) return { path: entry.override, override: true };
-	if (entry.scope === "project") return { path: entry.source, override: false };
-	return { path: globalPath, override: false };
+function resolveOAuthUrl(entryConfig: Entry["config"]): string | undefined {
+	if (!("url" in entryConfig) || typeof entryConfig.url !== "string" || !entryConfig.url.trim()) {
+		return undefined;
+	}
+	const cfg = entryConfig as { url: string; auth?: unknown; headers?: Record<string, unknown> };
+	if (cfg.auth) return undefined;
+	if (cfg.headers && typeof cfg.headers === "object") {
+		const hasAuthHeader = Object.keys(cfg.headers).some((k) => k.toLowerCase() === "authorization");
+		if (hasAuthHeader) return undefined;
+	}
+	return cfg.url;
 }
 
-function writeMcpToggle(entry: Entry, globalPath: string, enabled: boolean, roots: McpWriteRoots): void {
-	const target = toggleTarget(entry, globalPath);
-	if (target.path === globalPath) {
-		assertGlobalMcpWrite(globalPath, roots);
-		config.updateMcpServerConfig(globalPath, entry.name, { enabled });
-		return;
+function toggleTarget(
+	entry: Entry,
+	agentDir: string,
+	scope?: McpSettingsScope,
+): { target: McpJsonTarget; override: boolean } {
+	if (entry.override && scope) {
+		return {
+			target: { scope: "project", agentDir, cwd: scope.cwd, projectTrusted: scope.projectTrusted },
+			override: true,
+		};
 	}
-	assertProjectMcpWrite(target.path, roots);
-	config.updateMcpServerConfig(target.path, entry.name, { enabled }, { override: target.override });
+	if (entry.scope === "project" && scope) {
+		return {
+			target: { scope: "project", agentDir, cwd: scope.cwd, projectTrusted: scope.projectTrusted },
+			override: false,
+		};
+	}
+	return { target: { scope: "global", agentDir }, override: false };
 }
 
 function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
-	const path = join(agentDir, "mcp.json");
 	const cwd = scope?.cwd ?? agentDir;
-	// A project view reads without migrating (listing never writes the project's or the user's files).
-	const readConfig = () =>
-		scope
-			? readMcpConfigReadOnly(agentDir, cwd, scope.projectTrusted)
-			: readSessionMcpConfig(agentDir, agentDir, false);
+	// Pure read-only load for both global and project views (never writes on read).
+	const readConfig = () => readMcpConfigReadOnly(agentDir, cwd, scope?.projectTrusted ?? false);
 	const list = () => readConfig().servers;
 	const find = (id: unknown) => {
 		const entry = list().find((s) => s.name === id);
@@ -181,7 +189,7 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 	};
 	const connect = (
 		entry: Entry,
-		credentials = new runtime.McpOAuthCredentialStore(),
+		credentials = createCredentialStore(agentDir),
 		trackedSecrets?: Set<string>,
 	) => {
 		const connectScope =
@@ -193,36 +201,31 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 	return {
 		readConfig,
 		list,
-		add(name: string, url: string) {
-			if (
-				!/^[a-zA-Z0-9_-]{1,64}$/.test(name) ||
-				name === "prototype" ||
-				Object.hasOwn(Object.prototype, name) ||
-				list().some((s) => s.name === name)
-			)
-				throw Error("Invalid or duplicate server");
-			const endpoint = new URL(url);
-			if (
-				endpoint.protocol !== "https:" ||
-				endpoint.username ||
-				endpoint.password ||
-				endpoint.search ||
-				endpoint.hash
-			)
-				throw Error("Expected HTTPS endpoint without credentials");
-			config.addMcpServerConfig(path, name, { url: endpoint.href, exposure: "deferred" });
-			ensureBuiltinMcpEnabled(agentDir);
-			return find(name);
-		},
-		remove(id: unknown) {
-			const { name, scope: entryScope, override } = find(id);
-			if (entryScope === "project" || override) throw Error("Project MCP servers are edited in .pi/mcp.json");
-			config.removeMcpServerConfig(path, name);
-			if (list().some((s) => s.name === name)) throw Error("Server removal failed");
+		remove(id: unknown, options?: { scope?: "global" | "project" }): { scope: "global" | "project" } {
+			const current = find(id);
+			const isProjectTarget =
+				options?.scope === "project" ||
+				(options?.scope === undefined && scope?.projectTrusted === true && current.scope === "project");
+			if (options?.scope === "project" && !scope?.projectTrusted) {
+				throw Error("Project must be trusted to remove project MCP servers");
+			}
+			if (!isProjectTarget && (current.scope === "project" || current.override)) {
+				throw Error("Project MCP servers are edited in .pi/mcp.json");
+			}
+			const target: McpJsonTarget = isProjectTarget
+				? { scope: "project", agentDir, cwd, projectTrusted: Boolean(scope?.projectTrusted) }
+				: { scope: "global", agentDir };
+			const { removed } = removeMcpServerInJsonSync(target, current.name);
+			if (!removed) throw Error("Server removal failed");
+			const serverUrl =
+				"url" in current.config && typeof current.config.url === "string" ? current.config.url : undefined;
+			clearMcpOAuthCredentialsSync(agentDir, current.name, serverUrl);
+			return { scope: isProjectTarget ? "project" : "global" };
 		},
 		toggle(id: unknown, enabled: boolean) {
 			const current = find(id);
-			writeMcpToggle(current, path, enabled, { agentDir, cwd });
+			const { target, override } = toggleTarget(current, agentDir, scope);
+			toggleMcpServerInJsonSync(target, current.name, enabled, { override });
 			if (enabled) ensureBuiltinMcpEnabled(agentDir, scope?.projectTrusted ? scope.cwd : undefined);
 			const entry = find(current.name);
 			if ((entry.config.enabled !== false) !== enabled) throw Error("Server update failed");
@@ -232,6 +235,7 @@ function mcpCatalog(agentDir: string, scope?: McpSettingsScope) {
 		connect,
 	};
 }
+
 function assertSafeAuthorizationUrl(rawUrl: string): string {
 	let parsed: URL;
 	try {
@@ -309,50 +313,52 @@ function formatMcpTool(
 async function fetchMcpTools(
 	entry: Entry,
 	connect: (entry: Entry, credentials?: Credentials, trackedSecrets?: Set<string>) => Connection,
+	timeoutMs = MCP_TOOLS_TIMEOUT_MS,
 ) {
 	if (entry.config.enabled === false) throw Error("Disabled MCP server");
 	const seenSecrets = new Set<string>();
 	const client = connect(entry, undefined, seenSecrets);
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		await client.getClient();
+		await Promise.race([
+			client.getClient(),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					reject(Error(`MCP tool probe timed out after ${Math.round(timeoutMs / 1000)}s`));
+				}, timeoutMs);
+			}),
+		]);
 		return client.tools.map((tool) => formatMcpTool(entry.config, tool));
 	} catch (err) {
 		throw sanitizeMcpError(err, seenSecrets, "MCP connection failed");
 	} finally {
-		await client.close();
+		if (timer) clearTimeout(timer);
+		await client.close().catch(() => undefined);
 	}
 }
 
 export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
-	const { readConfig, list, add, remove, toggle, connect, find } = mcpCatalog(agentDir, scope);
+	const { readConfig, list, remove, toggle, connect, find } = mcpCatalog(agentDir, scope);
 	return {
 		readConfig,
 		list,
-		add,
 		remove,
 		toggle,
-		tools: (id: unknown) => fetchMcpTools(find(id), connect),
+		tools: (id: unknown, timeoutMs?: number) => fetchMcpTools(find(id), connect, timeoutMs),
 		async connectors() {
-			const credentials = new runtime.McpOAuthCredentialStore();
-			return Promise.all(
-				list().map(async (entry) => {
-					const client = connect(entry, credentials);
-					try {
-						const url = client.oauthUrl;
-						return url
-							? [
-									{
-										id: entry.name,
-										name: entry.name,
-										connected: Boolean(credentials.tokens(entry.name, url)),
-									},
-								]
-							: [];
-					} finally {
-						await client.close();
-					}
-				}),
-			).then((rows) => rows.flat());
+			const credentials = createCredentialStore(agentDir);
+			return list().flatMap((entry) => {
+				const url = resolveOAuthUrl(entry.config);
+				return url
+					? [
+							{
+								id: entry.name,
+								name: entry.name,
+								connected: Boolean(credentials.tokens(entry.name, url)),
+							},
+						]
+					: [];
+			});
 		},
 		async authorize(
 			id: unknown,
@@ -361,7 +367,7 @@ export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
 			options?: { redirectUri?: string; manualOnly?: boolean },
 		) {
 			const entry = find(id);
-			const credentials = new runtime.McpOAuthCredentialStore();
+			const credentials = createCredentialStore(agentDir);
 			const seenSecrets = new Set<string>();
 			const client = connect(entry, credentials, seenSecrets);
 			const ctrl = new AbortController();
@@ -383,7 +389,7 @@ export function mcpSettings(agentDir: string, scope?: McpSettingsScope) {
 				throw sanitizeMcpError(err, seenSecrets, "OAuth authorization failed");
 			} finally {
 				ctrl.abort();
-				await client.close();
+				await client.close().catch(() => undefined);
 			}
 		},
 	};
