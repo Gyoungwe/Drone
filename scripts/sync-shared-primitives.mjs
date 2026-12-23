@@ -160,6 +160,27 @@ export const SHARED_CONTRACTS = [
 		sourceFingerprints: ["MAX_SSH_TRANSFER_BYTES", "REMOTE_SHELL_META_RE", "validateRemoteTransferPath"],
 		targetFingerprints: ["MAX_SSH_TRANSFER_BYTES", "REMOTE_SHELL_META_RE"],
 	},
+	{
+		id: "taint-tier",
+		source: "packages/contracts/src/permissions/taint-tier.ts",
+		target: "packages/pi-bots/src/types-envelope.ts",
+		constants: [
+			constSpec("UNTRUSTED_DATA_START", /(?:export )?const UNTRUSTED_DATA_START = ("[^"]+");/),
+			constSpec("UNTRUSTED_DATA_END", /(?:export )?const UNTRUSTED_DATA_END = ("[^"]+");/),
+			constSpec(
+				"ZERO_WIDTH_OR_FORMAT_RE",
+				/(?:export )?const ZERO_WIDTH_OR_FORMAT_RE =\s*(\/[^\n]+\/[a-z]*);/,
+			),
+			constSpec("UNTRUSTED_MARKER_RE", /(?:export )?const UNTRUSTED_MARKER_RE =\s*(\/[^\n]+\/[a-z]*);/),
+		],
+		sourceFingerprints: [
+			"CURATED_API_TOOL_NAMES",
+			"resolveTrustTier",
+			"sanitizeUntrustedText",
+			"Default_Ignorable_Code_Point",
+		],
+		targetFingerprints: ["CURATED_API_TOOL_NAMES", "resolveTrustTier", "Default_Ignorable_Code_Point"],
+	},
 ];
 
 function readWithLf(filePath) {
