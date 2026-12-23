@@ -264,7 +264,11 @@ export function modelErrorStep(rawMessage?: string): Step {
 	}
 	return modelError;
 }
-export function routing(route: RouteHint): Step {
+export function routing(route: RouteHint & { latencyMs?: number }): Step {
+	const durationMs =
+		typeof route.latencyMs === "number" && Number.isFinite(route.latencyMs) && route.latencyMs >= 0
+			? Math.round(route.latencyMs)
+			: undefined;
 	return {
 		id: "route",
 		kind: "jev",
@@ -272,6 +276,7 @@ export function routing(route: RouteHint): Step {
 		status: "done",
 		domains: route.domains,
 		detail: formatRouteDetail(route),
+		...(durationMs !== undefined ? { durationMs } : {}),
 	};
 }
 

@@ -292,19 +292,36 @@ export function clearThinkingTraceState(state: ThinkingTraceState, sessionId: st
 	}
 }
 
+function resolveThinkingKey(
+	state: ThinkingTraceState,
+	sessionId: string,
+	delta: { type: "thinking_start" | "thinking_delta" | "thinking_end"; contentIndex?: number },
+): string {
+	if (typeof delta.contentIndex === "number" && Number.isFinite(delta.contentIndex)) {
+		return `${sessionId}:${delta.contentIndex}`;
+	}
+	const fallbackKey = `${sessionId}:0`;
+	if (delta.type !== "thinking_end" || state.active.has(fallbackKey)) return fallbackKey;
+	let latestKey: string | undefined;
+	for (const [key, entry] of state.active) {
+		if (entry.sessionId === sessionId) latestKey = key;
+	}
+	return latestKey ?? fallbackKey;
+}
+
 export function updateThinkingStep(
 	state: ThinkingTraceState,
 	sessionId: string,
 	stepId: string,
 	delta: {
 		type: "thinking_start" | "thinking_delta" | "thinking_end";
-		contentIndex: number;
+		contentIndex?: number;
 		delta?: string;
 		content?: string;
 	},
 	now = Date.now(),
 ): ProcessTraceStep {
-	const key = `${sessionId}:${delta.contentIndex}`;
+	const key = resolveThinkingKey(state, sessionId, delta);
 	state.hasBlock.add(sessionId);
 	if (delta.type === "thinking_start") {
 		state.active.set(key, { key, id: stepId, sessionId, startedAt: now, buffer: "" });

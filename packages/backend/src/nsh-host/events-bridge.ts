@@ -4,7 +4,7 @@ import type {
 	ComputeJob as SharedComputeJob,
 	PermissionRequest as SharedPermissionRequest,
 } from "@drone/shared";
-import { extractTodos, newPromptIds, routeHintDisplay, TODO_TOOL_NAME } from "@drone/shared";
+import { extractTodos, newPromptIds, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import {
 	capabilityStep,
@@ -12,9 +12,14 @@ import {
 	modelErrorStep,
 	panelSnapshot,
 	recallSteps,
-	routing,
 	toolStep,
 } from "./conversation-trace";
+import {
+	makeTraceEvent,
+	routeHintStep,
+	SessionHeartbeatTracker,
+	type BridgeTraceEvent as TraceEvent,
+} from "./events-bridge-heartbeat";
 import { persistTurnTiming, TurnTimingTracker } from "./events-bridge-timing";
 import { streamClock } from "./run-clock";
 import { buildLifecycleSnapshot, SubagentSnapshotTracker } from "./subagent-snapshot";
@@ -103,17 +108,12 @@ export function mapSharedComputeJob(job: SharedComputeJob): ComputeJob {
 	};
 }
 
-type TraceEvent = DroneEvent & {
-	messageId?: string;
-	steps?: ProcessTraceStep[];
-	handoff?: SubagentHandoffSnapshot;
-};
-
 interface SessionTraceState {
 	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
 	readonly thinking: ThinkingTraceState;
 	readonly subagents: SubagentSnapshotTracker;
 	readonly timing: TurnTimingTracker;
+	readonly heartbeat: SessionHeartbeatTracker;
 }
 
 function createSessionTraceState(): SessionTraceState {
@@ -122,6 +122,7 @@ function createSessionTraceState(): SessionTraceState {
 		thinking: createThinkingTraceState(),
 		subagents: new SubagentSnapshotTracker(),
 		timing: new TurnTimingTracker(),
+		heartbeat: new SessionHeartbeatTracker(),
 	};
 }
 
@@ -129,25 +130,7 @@ function clearSessionTraceState(state: SessionTraceState, sessionId: string): vo
 	state.toolArgsBySession.delete(sessionId);
 	clearThinkingTraceState(state.thinking, sessionId);
 	state.timing.clear(sessionId);
-}
-
-function makeTraceEvent(
-	sessionId: string,
-	messageId: string,
-	steps: ProcessTraceStep[],
-	handoff?: SubagentHandoffSnapshot,
-): TraceEvent {
-	return {
-		type: "tool_stage",
-		sessionId,
-		messageId,
-		steps,
-		handoff,
-		stage: steps[0]?.label ?? handoff?.roleName ?? handoff?.title ?? "子助手",
-		phase:
-			steps[0]?.status ??
-			(handoff?.status === "completed" ? "done" : handoff?.status === "failed" ? "error" : "running"),
-	};
+	state.heartbeat.clear(sessionId);
 }
 
 function mapThinkingUpdate(
@@ -160,7 +143,9 @@ function mapThinkingUpdate(
 	if (delta.type !== "thinking_start" && delta.type !== "thinking_delta" && delta.type !== "thinking_end") {
 		return null;
 	}
-	const stepId = `think-${messageId}-${delta.contentIndex}-${blockId}`;
+	const rawIdx = (delta as { contentIndex?: unknown }).contentIndex;
+	const idx = typeof rawIdx === "number" && Number.isFinite(rawIdx) ? rawIdx : 0;
+	const stepId = `think-${messageId}-${idx}-${blockId}`;
 	return updateThinkingStep(state.thinking, sessionId, stepId, delta);
 }
 
@@ -171,8 +156,8 @@ function mapMessageEnd(
 	message: Extract<SessionEvent, { type: "message_end" }>["message"],
 	state: SessionTraceState,
 ): ProcessTraceStep | null {
-	const hint = routeHintDisplay(message);
-	if (hint) return routing(hint.route);
+	const routeStep = routeHintStep(message);
+	if (routeStep) return routeStep;
 	if (message.role === "assistant" && message.stopReason === "error")
 		return modelErrorStep(message.errorMessage);
 	if (
@@ -252,15 +237,22 @@ function mapSessionEvent(
 		if (event.assistantMessageEvent.type === "text_delta")
 			return { type: "stream_delta", sessionId, messageId, delta: event.assistantMessageEvent.delta };
 	}
-	if (event.type === "tool_execution_start" || event.type === "tool_execution_end")
+	const hb = state.heartbeat.mapEvent(sessionId, messageId, event, state.toolArgsBySession.get(sessionId));
+	if (hb) return hb;
+	if (event.type === "tool_execution_start" || event.type === "tool_execution_end") {
+		if (event.type === "tool_execution_end") state.heartbeat.onToolExecutionEnd(sessionId, event.toolCallId);
 		return trace([mapToolExecution(sessionId, event, state)]);
+	}
 	return null;
 }
 
 const ACTIVE_SESSION_EVENTS = new Set([
 	"agent_start",
+	"turn_start",
+	"auto_retry_start",
 	"message_update",
 	"tool_execution_start",
+	"tool_execution_update",
 	"tool_execution_end",
 ]);
 

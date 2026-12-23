@@ -39,9 +39,16 @@ function slimAssistantMessageEvent(e: unknown): Record<string, unknown> {
 			return { type: ev.type, contentIndex: ev.contentIndex, partial: ev.partial };
 		case "toolcall_end":
 			return { type: ev.type, contentIndex: ev.contentIndex, toolCall: ev.toolCall };
+		case "text_start":
+		case "text_end":
+		case "thinking_start":
+		case "thinking_end":
+			return {
+				type: ev.type,
+				...(ev.contentIndex !== undefined ? { contentIndex: ev.contentIndex } : {}),
+			};
 		default:
-			// start / text_start / text_end / thinking_start / thinking_end 等：
-			// reducer 只用 type（部分连 type 都不看），全量 content/partial 剥除
+			// start / error / done 等：reducer 只用 type，全量 content/partial 剥除
 			return ev && typeof ev.type === "string" ? { type: ev.type } : {};
 	}
 }
