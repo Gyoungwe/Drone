@@ -2,6 +2,9 @@ import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from 
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
 import { sanitizeErrorMessage } from "./hardening";
+import { formatWakeupNotice, isReceiptMarker, WAKEUP_USER_MESSAGE_RE } from "./receipt-projection";
+import { replayReceiptsWithStore } from "./receipt-replay";
+import type { ReceiptScope } from "./receipt-store";
 import {
 	extractStartedAtFromRun,
 	formatSubagentTaskSummary,
@@ -284,6 +287,7 @@ function appendHandoffs(
 		const child = run.childSessionId || run.panel?.childSessionId || run.sessionId;
 		if (!child) continue;
 		const snapshot = {
+			runId: run.runId,
 			...childSnapshot(
 				child,
 				run.botName || run.agent,
@@ -300,11 +304,13 @@ function appendHandoffs(
 		snapshot.artifactCount = run.artifacts?.length ?? run.artifactPaths?.length;
 		snapshot.checkCount = run.checksRun?.length;
 		snapshot.failedChecks = run.checksRun?.filter((check) => check.status === "failed").length;
-		const last = rows.find((row) => row.subagentHandoff?.childSessionId === child);
+		const last = rows.find(
+			(row) => row.subagentHandoff?.childSessionId === child && row.subagentHandoff.runId === run.runId,
+		);
 		if (last) last.subagentHandoff = snapshot;
 		else
 			rows.push({
-				id: `${id}-${child}`,
+				id: `${id}-${run.runId ?? child}`,
 				role: "assistant",
 				content: "",
 				createdAt,
@@ -323,24 +329,11 @@ function orderProcessSteps(steps: Step[]): Step[] {
 	return [...jevSteps, ...otherSteps];
 }
 
-const WAKEUP_USER_MESSAGE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled with outcome ([a-z_]+)\./;
-const WAKEUP_OUTCOME_LABELS: Record<string, string> = {
-	succeeded: "已完成",
-	failed: "执行失败",
-	blocked: "等待输入",
-	cancelled: "已取消",
-	stopped_without_report: "未提交回执",
-};
-
-function formatWakeupNotice(runId: string, outcome: string): string {
-	const label = WAKEUP_OUTCOME_LABELS[outcome] ?? outcome;
-	return `子助手回执已送达（${runId} · ${label}），已自动唤醒主助手汇总`;
-}
-
-export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
+export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, scope?: ReceiptScope) {
 	const rows: ChatMessage[] = [];
 	let pending: Step[] = [];
 	for (const [index, m] of raw.entries()) {
+		if (isReceiptMarker(m)) continue;
 		const createdAt = m.timestamp ?? 0;
 		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
 		if (m.role === "user") {
@@ -375,7 +368,8 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
 				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
 			});
 		if (m.stopReason === "error") pending.push(modelErrorStep(m.errorMessage));
-		const hasNextAssistant = raw[index + 1]?.role === "assistant";
+		const nextVisible = raw.slice(index + 1).find((item) => !isReceiptMarker(item));
+		const hasNextAssistant = nextVisible?.role === "assistant";
 		if (!m.text.trim() && (hasNextAssistant || !pending.some((s) => s.status === "error"))) continue;
 		rows.push({
 			id,
@@ -394,6 +388,6 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string) {
 			content: "",
 			processSteps: orderProcessSteps(pending),
 		});
-	reconcilePersistedHandoffs(rows, agentDir);
-	return rows;
+	reconcilePersistedHandoffs(rows, agentDir, scope);
+	return replayReceiptsWithStore(rows, raw, scope, agentDir);
 }

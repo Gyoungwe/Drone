@@ -16,6 +16,7 @@ import {
 	toolStep,
 } from "./conversation-trace";
 import { persistTurnTiming, TurnTimingTracker } from "./events-bridge-timing";
+import { streamClock } from "./run-clock";
 import { buildLifecycleSnapshot, SubagentSnapshotTracker } from "./subagent-snapshot";
 import {
 	clearThinkingTraceState,
@@ -297,7 +298,8 @@ function subscribeSessionEvents(
 					(event.type === "message_end" && event.message.role === "assistant");
 				if (shouldFinalizeThinking) {
 					const finalized = finalizeDanglingThinking(state.thinking, sessionId);
-					if (finalized.length > 0) emit(makeTraceEvent(sessionId, id, finalized));
+					if (finalized.length > 0)
+						emit({ ...makeTraceEvent(sessionId, id, finalized), ...streamClock(event) });
 				}
 				const mapped: TraceEvent | null = isTerminal
 					? { type: "stream_delta", sessionId, messageId: id, delta: "", done: true }
@@ -313,9 +315,9 @@ function subscribeSessionEvents(
 					mapped.messageId = messageIds.get(sessionId) ?? mapped.messageId;
 					if (mapped.done) messageIds.delete(sessionId);
 				}
-				if (mapped) emit(mapped);
+				if (mapped) emit({ ...mapped, ...streamClock(event) });
 				if (mapped && "handoff" in mapped && mapped.handoff)
-					emit({ type: "subagent_handoff", sessionId, handoff: mapped.handoff });
+					emit({ type: "subagent_handoff", sessionId, ...streamClock(event), handoff: mapped.handoff });
 				const childUpdate = state.subagents.applyChildEvent(sessionId, event);
 				if (childUpdate)
 					emit({
@@ -325,7 +327,8 @@ function subscribeSessionEvents(
 					});
 				if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
 					const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
-					if (todos !== null) emit({ type: "stream_delta", sessionId, messageId: id, delta: "", todos });
+					if (todos !== null)
+						emit({ type: "stream_delta", sessionId, messageId: id, delta: "", ...streamClock(event), todos });
 				}
 			}),
 		);

@@ -56,7 +56,13 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	findSessionMeta?(sessionId: string): Promise<SessionMeta | undefined>;
 	invalidateListCache?(): void;
 	invalidateSlashCommandCache?(cwd?: string): void;
-	listActiveSessionRuntime(): Array<{ sessionId: string; streaming: boolean; compacting: boolean }>;
+	listActiveSessionRuntime(): Array<{
+		sessionId: string;
+		streaming: boolean;
+		compacting: boolean;
+		runStartedAt?: number;
+		activeRunId?: string;
+	}>;
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
 	reloadMcpSessions?(cwd?: string): Promise<void>;

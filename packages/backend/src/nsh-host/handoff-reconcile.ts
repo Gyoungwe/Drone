@@ -1,7 +1,9 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "../log";
+import { areSameProjectPathsSync } from "../project/project-path";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
+import { isMarkedIsolated } from "./handlers/research-plans-board-project";
 import { sanitizeErrorMessage } from "./hardening";
 import { formatSubagentTaskSummary, resolveSubagentRoleName } from "./subagent-snapshot";
 
@@ -24,6 +26,8 @@ export interface ReconcileHandoffsResult {
 }
 
 interface PersistedRun {
+	parentSessionId?: string;
+	cwd?: string;
 	readonly runId?: string;
 	readonly sessionId: string;
 	readonly state:
@@ -102,10 +106,14 @@ function recordTooLarge(
 	return undefined;
 }
 
-function readJsonBounded(filePath: string, maxBytes: number, diagnostics: ReconcileDiagnostic[]): unknown {
+export function readJsonBounded(
+	filePath: string,
+	maxBytes: number,
+	diagnostics: ReconcileDiagnostic[],
+): unknown {
 	let fd: number | undefined;
 	try {
-		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+		fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
 		if (!st.isFile()) return undefined;
 		if (st.size > maxBytes) return recordTooLarge(filePath, st.size, maxBytes, diagnostics);
@@ -153,8 +161,10 @@ function normalizeRunState(rawState: unknown, rawStatus: unknown): PersistedRun[
 function parseRunRecord(value: unknown): PersistedRun | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
 	const raw = value as Record<string, unknown>;
-	if (typeof raw.sessionId !== "string" || !raw.sessionId) return undefined;
+	if (isMarkedIsolated(raw) || typeof raw.sessionId !== "string" || !raw.sessionId) return undefined;
 	return {
+		parentSessionId: typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined,
+		cwd: typeof raw.cwd === "string" ? raw.cwd : undefined,
 		runId: typeof raw.runId === "string" ? raw.runId : undefined,
 		sessionId: raw.sessionId,
 		state: normalizeRunState(raw.state, raw.status),
@@ -336,7 +346,11 @@ function mergeSnapshot(
 }
 
 /** Reconcile stale in-flight subagent handoff snapshots against settled pi-bots store records. */
-export function reconcilePersistedHandoffs(rows: ChatMessage[], agentDir?: string): ReconcileHandoffsResult {
+export function reconcilePersistedHandoffs(
+	rows: ChatMessage[],
+	agentDir?: string,
+	scope?: { sessionId: string; cwd: string },
+): ReconcileHandoffsResult {
 	const diagnostics: ReconcileDiagnostic[] = [];
 	if (!agentDir) return { reconciledCount: 0, diagnostics };
 	const targets = new Set<string>();
@@ -354,6 +368,15 @@ export function reconcilePersistedHandoffs(rows: ChatMessage[], agentDir?: strin
 		const current = row.subagentHandoff;
 		if (!current || !needsReconcile(current)) continue;
 		const run = runsBySession.get(current.childSessionId);
+		if (
+			scope &&
+			(!run ||
+				run.parentSessionId !== scope.sessionId ||
+				!run.cwd ||
+				!areSameProjectPathsSync(run.cwd, scope.cwd) ||
+				(current.runId && current.runId !== run.runId))
+		)
+			continue;
 		if (!run || !shouldApplyRun(run, current)) continue;
 		const handoff = run.handoffId
 			? readPersistedHandoff(agentDir, run.handoffId, diagnostics, run.runId)

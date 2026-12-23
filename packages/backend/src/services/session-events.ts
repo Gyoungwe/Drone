@@ -1,6 +1,7 @@
 import type { DroneRuntime, SessionEvent } from "@drone/shared";
 import { sanitizeProviderError } from "@drone/shared";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { runClock } from "../nsh-host/run-clock";
 import { slimBulkyEvent, slimMessageUpdate } from "../session/event-slim";
 import { bridgeHarnessEntry } from "../session/harness-entry-bridge";
 import type { ModelWaitMonitor } from "../session/model-wait";
@@ -43,6 +44,9 @@ export class SessionEventService {
 		this.deps.modelWait.inspect(sessionId, input);
 		const projected = this.deps.projectDelivery ? this.deps.projectDelivery(sessionId, input) : input;
 		if (!projected) return;
+		const observed = runClock(this.deps.eventRates).observe(sessionId, projected);
+		if (observed.stale) return;
+		const timing = observed.clock;
 		let event = projected;
 		if (event.type === "entry_appended") {
 			bridgeHarnessEntry(sessionId, event, this.deps.traces, (sid, derived) => this.emit(sid, derived));
@@ -117,7 +121,7 @@ export class SessionEventService {
 				run: (current, sid) => {
 					for (const handler of this.handlers) {
 						try {
-							handler(sid, current);
+							handler(sid, timing ? { ...current, ...timing } : current);
 						} catch {
 							/* isolated */
 						}

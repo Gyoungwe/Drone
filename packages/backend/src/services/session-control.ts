@@ -12,6 +12,7 @@ import type {
 } from "@drone/shared";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { createLogger } from "../log";
+import { projectActiveRuntime, runClock } from "../nsh-host/run-clock";
 import { ContextBreakdownReader } from "../session/context-breakdown";
 import { inboxFor } from "../session/durable-inbox";
 import type { ModelWaitMonitor } from "../session/model-wait";
@@ -248,8 +249,10 @@ export class SessionControlService {
 		return abortRegisteredSession(this.host, this.commands, sessionId);
 	}
 
-	forgetSession = (...args: Parameters<LiveChildSessionControl["forget"]>) =>
-		this.liveChildren.forget(...args);
+	forgetSession = (id: string) => {
+		runClock(this.host.eventRates).clear(id);
+		this.liveChildren.forget(id);
+	};
 
 	/** Check that a session is writable (registry 直查，无磁盘 IO). */
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only" {
@@ -364,16 +367,8 @@ export class SessionControlService {
 	}
 
 	/** 全部活跃会话的运行态快照（只读观察者用）。 */
-	listActiveSessionRuntime(): {
-		sessionId: string;
-		streaming: boolean;
-		compacting: boolean;
-	}[] {
-		return this.host.registry.list().map(({ session }) => ({
-			sessionId: session.sessionId,
-			streaming: session.isStreaming,
-			compacting: session.isCompacting,
-		}));
+	listActiveSessionRuntime() {
+		return projectActiveRuntime(this.host.eventRates, this.host.registry.list());
 	}
 
 	/** 当前模型上下文使用情况；刚压缩后 tokens 未知（null），会话无模型时 percent 为 null */
