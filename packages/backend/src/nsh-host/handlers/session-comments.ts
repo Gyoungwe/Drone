@@ -196,39 +196,116 @@ export async function recordSessionCommentRefs(
 	await markCommentsSubmitted(ctx, projectCwd, refs, messageId).catch(() => undefined);
 }
 
+interface ParsedCommentRefEntry {
+	readonly index: number;
+	readonly messageId?: string;
+	readonly clientMessageId?: string;
+	readonly refs: readonly ArtifactCommentRef[];
+	readonly block: string;
+}
+
+function parseCommentRefEntry(entry: unknown, index: number): ParsedCommentRefEntry | null {
+	if (!entry || typeof entry !== "object") return null;
+	const mapped = commentRefEntries.get(entry);
+	const rec =
+		mapped !== undefined
+			? { customType: DRONE_ARTIFACT_COMMENTS_REF_ENTRY, data: mapped }
+			: (entry as { customType?: unknown; data?: unknown });
+	if (rec.customType !== DRONE_ARTIFACT_COMMENTS_REF_ENTRY || !rec.data || typeof rec.data !== "object") {
+		return null;
+	}
+	const data = rec.data as {
+		v?: unknown;
+		messageId?: unknown;
+		clientMessageId?: unknown;
+		commentRefs?: unknown;
+	};
+	if (data.v !== 1 || !Array.isArray(data.commentRefs)) return null;
+	let refs: ArtifactCommentRef[];
+	try {
+		refs = sanitizeCommentRefs(data.commentRefs);
+	} catch {
+		return null;
+	}
+	if (refs.length === 0) return null;
+	const messageId = typeof data.messageId === "string" ? data.messageId.trim() || undefined : undefined;
+	const clientMessageId =
+		typeof data.clientMessageId === "string" ? data.clientMessageId.trim() || undefined : undefined;
+	return { index, messageId, clientMessageId, refs, block: formatArtifactReviewCommentsPrompt(refs) };
+}
+
+function extractLeadingReviewBlock(text: string): string | undefined {
+	return REVIEW_BLOCK_RE.exec(text)?.[0].trim() || undefined;
+}
+
 export function extractSessionCommentRefs(
 	entries: readonly unknown[],
 ): ReadonlyMap<string, readonly ArtifactCommentRef[]> {
 	const result = new Map<string, readonly ArtifactCommentRef[]>();
-	for (const entry of entries) {
-		if (!entry || typeof entry !== "object") continue;
-		const mapped = commentRefEntries.get(entry);
-		const rec =
-			mapped !== undefined
-				? { customType: DRONE_ARTIFACT_COMMENTS_REF_ENTRY, data: mapped }
-				: (entry as { customType?: unknown; data?: unknown });
-		if (rec.customType !== DRONE_ARTIFACT_COMMENTS_REF_ENTRY) continue;
-		if (!rec.data || typeof rec.data !== "object") continue;
-		const data = rec.data as {
-			v?: unknown;
-			messageId?: unknown;
-			clientMessageId?: unknown;
-			commentRefs?: unknown;
-		};
-		if (data.v !== 1 || !Array.isArray(data.commentRefs)) continue;
-		let sanitized: ArtifactCommentRef[];
-		try {
-			sanitized = sanitizeCommentRefs(data.commentRefs);
-		} catch {
+	for (const [index, entry] of entries.entries()) {
+		const record = parseCommentRefEntry(entry, index);
+		if (!record) continue;
+		if (record.messageId) result.set(record.messageId, record.refs);
+		if (record.clientMessageId) result.set(record.clientMessageId, record.refs);
+	}
+	return result;
+}
+
+/** Matches comment ref entries to user messages by exact ID first, then exact host review block fingerprint. */
+export function resolveSessionCommentRefs(
+	entries: readonly unknown[],
+): ReadonlyMap<number, readonly ArtifactCommentRef[]> {
+	const records: ParsedCommentRefEntry[] = [];
+	const users: Array<{ index: number; id: string; block?: string }> = [];
+	for (const [index, entry] of entries.entries()) {
+		const record = parseCommentRefEntry(entry, index);
+		if (record) {
+			records.push(record);
 			continue;
 		}
-		if (sanitized.length === 0) continue;
-		if (typeof data.messageId === "string" && data.messageId.trim()) {
-			result.set(data.messageId.trim(), sanitized);
+		if (!entry || typeof entry !== "object") continue;
+		const msg = entry as { role?: unknown; text?: unknown; entryId?: unknown; timestamp?: unknown };
+		if (msg.role !== "user" || typeof msg.text !== "string") continue;
+		const id =
+			typeof msg.entryId === "string" && msg.entryId
+				? msg.entryId
+				: `msg_${index}_${typeof msg.timestamp === "number" ? msg.timestamp : 0}`;
+		users.push({ index, id, block: extractLeadingReviewBlock(msg.text) });
+	}
+	return matchCommentRefEntries(records, users);
+}
+
+function matchCommentRefEntries(
+	records: readonly ParsedCommentRefEntry[],
+	users: readonly { index: number; id: string; block?: string }[],
+): ReadonlyMap<number, readonly ArtifactCommentRef[]> {
+	const result = new Map<number, readonly ArtifactCommentRef[]>();
+	if (records.length === 0 || users.length === 0) return result;
+	const matched = new Set<number>();
+	const assign = (userIndex: number, refs: readonly ArtifactCommentRef[]) => {
+		result.set(userIndex, refs);
+		matched.add(userIndex);
+	};
+	const byBlock: ParsedCommentRefEntry[] = [];
+	for (const rec of records) {
+		const hit = users.find(
+			(u) => !matched.has(u.index) && (u.id === rec.messageId || u.id === rec.clientMessageId),
+		);
+		if (hit) assign(hit.index, rec.refs);
+		else byBlock.push(rec);
+	}
+	const queued: ParsedCommentRefEntry[] = [];
+	for (const rec of byBlock) {
+		let closest: { index: number } | undefined;
+		for (const u of users) {
+			if (u.index < rec.index && !matched.has(u.index) && u.block === rec.block) closest = u;
 		}
-		if (typeof data.clientMessageId === "string" && data.clientMessageId.trim()) {
-			result.set(data.clientMessageId.trim(), sanitized);
-		}
+		if (closest) assign(closest.index, rec.refs);
+		else queued.push(rec);
+	}
+	for (const rec of queued) {
+		const next = users.find((u) => !matched.has(u.index) && u.block === rec.block);
+		if (next) assign(next.index, rec.refs);
 	}
 	return result;
 }

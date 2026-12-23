@@ -188,20 +188,22 @@ export function resolveForkEntryId(
 export type RawMessageProjector = (messages: RawMessage[]) => RawMessage[];
 
 /** 只读解析当前分支，不走可能迁移写盘的 SessionManager.open。 */
-function readRawMessagesFromContent(content: string): RawMessage[] {
+function readBranchAndRawMessages(content: string): {
+	branch: SessionEntry[];
+	raw: RawMessage[];
+} {
 	const entries = parseSessionEntries(content);
-	const byId = new Map<string, (typeof entries)[number]>();
+	const byId = new Map<string, SessionEntry>();
 	for (const entry of entries) {
 		if (entry.type !== "session") byId.set(entry.id, entry);
 	}
-	const branch: (typeof entries)[number][] = [];
-	let cursor = entries.length > 0 ? entries.at(-1) : null;
+	const branch: SessionEntry[] = [];
+	let cursor = entries.at(-1);
 	while (cursor && cursor.type !== "session") {
 		branch.unshift(cursor);
-		cursor = cursor.parentId ? (byId.get(cursor.parentId) ?? null) : null;
+		cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
 	}
 	const raw = branch.flatMap((entry): unknown[] => {
-		if (entry.type === "session") return [];
 		if (entry.type === "message") return [entry.message];
 		if (entry.type === "custom_message")
 			return [{ ...entry, role: "custom", timestamp: new Date(entry.timestamp).getTime() }];
@@ -210,7 +212,7 @@ function readRawMessagesFromContent(content: string): RawMessage[] {
 		const panel = customEntryRawMessage(entry);
 		return panel ? [panel] : [];
 	});
-	return raw as RawMessage[];
+	return { branch, raw: raw as RawMessage[] };
 }
 
 export function readSessionMessagesFromContent(
@@ -218,8 +220,10 @@ export function readSessionMessagesFromContent(
 	project?: RawMessageProjector,
 	options?: ToSessionMessagesOptions,
 ): SessionMessage[] {
-	const raw = readRawMessagesFromContent(content);
-	return toSessionMessages(project ? project(raw) : raw, options);
+	const { branch, raw } = readBranchAndRawMessages(content);
+	const messages = toSessionMessages(project ? project(raw) : raw, options);
+	assignEntryIds(messages, branch);
+	return messages;
 }
 
 export function subagentPanelRawMessages(branch: readonly SessionEntry[]): RawMessage[] {
