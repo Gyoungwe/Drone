@@ -109,8 +109,8 @@ it("resolves updates/next.nshpkg across platforms and rejects unsafe paths", () 
 		"/Users/alice/Library/Application Support/ai.drone.desktop/updates/next.nshpkg",
 	);
 	expect(resolveNshPkgNextPath({ APPDATA: "C:\\Users\\alice\\AppData\\Roaming" }, "win32")).toBe(
-		"C:\\Users\\alice\\AppData\\Roaming/ai.drone.desktop/updates/next.nshpkg".replace(
-			/\//g,
+		"C:\\Users\\alice\\AppData\\Roaming/ai.drone.desktop/updates/next.nshpkg".replaceAll(
+			"/",
 			process.platform === "win32" ? "\\" : "/",
 		),
 	);

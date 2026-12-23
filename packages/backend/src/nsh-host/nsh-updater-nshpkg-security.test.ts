@@ -309,7 +309,7 @@ it("exposes async spawn errors without signaling parent and hardens Windows Powe
 			platform: "win32",
 			parentPid: 8888,
 			spawnImpl: (_cmd, args) => {
-				winScript = String(args[args.length - 1] ?? "");
+				winScript = String(args.at(-1) ?? "");
 				return makeAsyncMockSpawn("spawn")();
 			},
 			scheduleSignal: signalSpy,
