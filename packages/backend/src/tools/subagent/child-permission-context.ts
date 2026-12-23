@@ -1,4 +1,5 @@
 import type { PermissionMode } from "@drone/shared";
+import { resolveTrustTier, type TaintTrustTier } from "@gyoungwe/drone-contracts/permissions";
 import type { PermissionGateOptions } from "../../permissions/host-gate";
 
 export interface ChildPermissionContext {
@@ -9,6 +10,7 @@ export interface ChildPermissionContext {
 	readonly getEffectiveMode?: () => PermissionMode;
 	readonly taskSummary?: string;
 	readonly tainted?: boolean;
+	readonly trustTier?: TaintTrustTier;
 	readonly taintSources?: readonly string[];
 	readonly runDir?: string;
 	readonly protectedDataDirs?: readonly string[];
@@ -87,6 +89,7 @@ export function summarizeChildTask(value: unknown): string | undefined {
 export interface ChildPermissionGateRequest {
 	readonly parentHasUser: boolean;
 	readonly tainted?: boolean;
+	readonly trustTier?: TaintTrustTier;
 	readonly taintSources?: readonly string[];
 	readonly runDir?: string;
 	readonly protectedDataDirs?: readonly string[];
@@ -111,6 +114,8 @@ export function buildChildPermissionGateOptions(
 		(dir): dir is string => typeof dir === "string" && dir.trim().length > 0,
 	);
 	const hasRunDirGuard = Boolean(trimmedRunDir || protectedDataDirs?.length);
+	const trustTier = resolveTrustTier(req);
+	const isTainted = req.tainted === true || trustTier !== "internal";
 	return {
 		bundled: host.bundled,
 		projectRoot: host.projectRoot,
@@ -118,10 +123,11 @@ export function buildChildPermissionGateOptions(
 		getMode: host.getEffectiveMode,
 		irreversibleMode: host.getEffectiveMode,
 		isChildSession: true,
-		...(req.tainted
+		...(isTainted
 			? {
 					getTaint: () => ({
 						tainted: true,
+						trustTier,
 						interactive,
 						...(req.taintSources?.length ? { taintSources: req.taintSources } : {}),
 					}),

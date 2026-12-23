@@ -2,6 +2,7 @@ import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { TaintTrustTier } from "@gyoungwe/drone-contracts/permissions";
 import type { BotHostRuntime } from "../../bots/host-runtime";
 import { createChildEventBus } from "../../extensions/child-event-bus";
 import { makeHarnessExtension } from "../../extensions/harness";
@@ -91,6 +92,7 @@ export interface SpawnBotChildRequest {
 	readonly permission: "ask" | "full";
 	readonly resumeSessionFile?: string;
 	readonly tainted?: boolean;
+	readonly trustTier?: TaintTrustTier;
 	readonly taintSources?: readonly string[];
 	readonly runDir?: string;
 	readonly protectedDataDirs?: readonly string[];

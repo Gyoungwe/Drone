@@ -1,8 +1,18 @@
 import { lstatSync } from "node:fs";
+import {
+	CURATED_API_TOOL_NAMES,
+	isCuratedApiSource,
+	mergeTrustTiers,
+	resolveTrustTier,
+	type TaintTrustTier,
+} from "@gyoungwe/drone-contracts/permissions";
 import { canonicalizeTargetSync, isInsideRoot, toolTargetPath } from "./paths.ts";
+
+export { CURATED_API_TOOL_NAMES, isCuratedApiSource, mergeTrustTiers, resolveTrustTier, type TaintTrustTier };
 
 export interface TaintContext {
 	readonly tainted?: boolean;
+	readonly trustTier?: TaintTrustTier;
 	readonly taintSources?: readonly string[];
 	readonly interactive?: boolean;
 	readonly projectRoot?: string | null;
@@ -179,11 +189,13 @@ export function guardTaintedToolCall(
 	event: { toolName: string; input?: unknown },
 	context: TaintContext | undefined,
 ): TaintGuardDecision | undefined {
-	if (context?.tainted !== true) return undefined;
+	const trustTier = resolveTrustTier(context);
+	// Security invariant: BOTH `curated_api` and `untrusted` remain strictly gated by taint-guard.
+	if (context?.tainted !== true && trustTier === "internal") return undefined;
 	const input =
 		event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
 	const normalizedTool = event.toolName.trim().toLowerCase();
-	const sources = normalizeSources(context.taintSources);
+	const sources = normalizeSources(context?.taintSources);
 	const sourceText = sources.length > 0 ? sources.join(", ") : "unverified external input";
 	if (HARD_DENY_TAINTED_TOOLS.has(normalizedTool)) {
 		return {
@@ -193,10 +205,10 @@ export function guardTaintedToolCall(
 			sources,
 		};
 	}
-	const category = classifyTaintedRisk(event.toolName, input, context);
+	const category = classifyTaintedRisk(event.toolName, input, context ?? {});
 	if (!category) return undefined;
 
-	const action = context.interactive === true ? "ask" : "deny";
+	const action = context?.interactive === true ? "ask" : "deny";
 	const reason =
 		action === "ask"
 			? `Taint guard requires explicit human confirmation before running ${event.toolName} (${category}) in a tainted session (sources: ${sourceText}).`

@@ -277,11 +277,15 @@ it("expands /swarm <goal>, recover, and handoff into valid coordinator prompts w
 
 	expect(promptSpy).toHaveBeenCalledTimes(5);
 	const goalPrompt = promptSpy.mock.calls[0]?.[1] ?? "";
+	expect(goalPrompt.length).toBeLessThanOrEqual(450);
 	expect(goalPrompt).toContain('research_plan(action="create")');
+	expect(goalPrompt).toContain("ticketId");
+	expect(goalPrompt).toContain("kind");
+	expect(goalPrompt).toContain("title");
 	expect(goalPrompt).toContain('research_plan(action="spawn_member")');
 	expect(goalPrompt).toContain("subagent(ephemeralRole=...)");
-	expect(goalPrompt).toContain('research_plan(action="post_board")');
-	expect(goalPrompt).toContain("不可信数据");
+	expect(goalPrompt).not.toContain("post_board");
+	expect(goalPrompt).toContain("不可信");
 	expect(goalPrompt).toContain("param_card");
 	expect(goalPrompt).toContain("blind_review");
 	expect(goalPrompt).toContain("<swarm_goal>\n构建单细胞聚类基准对比\n</swarm_goal>");

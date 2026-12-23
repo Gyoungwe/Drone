@@ -10,6 +10,7 @@ export * from "./config.ts";
 export * from "./download-exec.ts";
 export * from "./irreversible.ts";
 export * from "./pattern.ts";
+export * from "./taint-tier.ts";
 export interface PermissionAuditEntry {
 	/** ISO 时间 */
 	t: string;
