@@ -13,6 +13,7 @@ import type { PiBotsHandoffRecord, PiBotsRunRecord } from "./pi-bots-store";
 import {
 	formatWakeupSummary,
 	type ReceiptVerification,
+	resolveWakeupTrustTier,
 	safeWakeupText as safeText,
 } from "./pi-bots-wakeup-format";
 
@@ -248,13 +249,32 @@ async function handleRunEvent(
 		deps.emitSessionEvent(parentId, lifecycle);
 	}
 	if (!settled) return notifyBatchProgress(deps, parentId, run);
+	await dispatchSettledWakeup(deps, parentId, run, verified, settledState);
+}
+
+async function dispatchSettledWakeup(
+	deps: LifecycleDeps,
+	parentId: string,
+	run: PiBotsRunRecord,
+	verified: VerifiedReceiptResult,
+	settledState: SettledWakeupState,
+): Promise<void> {
 	const key = `${run.runId}:${run.revision}`;
 	if (settledState.accepted.has(key) || settledState.inFlight.has(key)) return;
 	settledState.inFlight.add(key);
 	try {
 		const { handoff, verification } = verified;
 		const summary = formatWakeupSummary(run, handoff, verification);
-		const accepted = await wakeParentWithBatch(deps.wakeParentSession, parentId, key, summary, run, handoff);
+		const tier = resolveWakeupTrustTier(run, verification);
+		const accepted = await wakeParentWithBatch(
+			deps.wakeParentSession,
+			parentId,
+			key,
+			summary,
+			run,
+			handoff,
+			tier,
+		);
 		if (accepted) settledState.accepted.add(key);
 		else
 			log.warn("pi-bots parent wakeup not accepted", {

@@ -112,11 +112,14 @@ export class LiveChildSessionControl {
 			batchId: input.batchId,
 			runId: input.runId,
 			botName: input.botName,
+			expectedCount: input.expectedCount,
 			status: input.status,
 			verdict: input.verdict,
 			handoffId: input.handoffId,
 			reportPath: input.reportPath,
 			needsInputReason: input.needsInputReason,
+			tainted: input.tainted,
+			trustTier: input.trustTier,
 		});
 	}
 
@@ -177,6 +180,8 @@ export class LiveChildSessionControl {
 			handoffId: batchMeta.handoffId,
 			reportPath: batchMeta.reportPath,
 			needsInputReason: batchMeta.needsInputReason,
+			tainted: batchMeta.tainted,
+			trustTier: batchMeta.trustTier,
 		});
 		if (settlement.action === "buffered") {
 			log.info("child batch completion buffered", sessionId, {

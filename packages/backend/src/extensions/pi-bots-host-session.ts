@@ -58,6 +58,24 @@ const mergeSources = (...lists: (readonly string[] | undefined)[]): string[] => 
 	return [...seen];
 };
 
+function resolveSpawnTaint(raw: BusPayload, runContext: SpawnRunContext) {
+	const rawSources = strList(raw.taintSources);
+	const ctxSources = strList(runContext.taintSources);
+	const taintSources = mergeSources(rawSources, ctxSources);
+	const rawTier = resolveTrustTier({
+		tainted: raw.tainted === true,
+		taintSources: rawSources,
+		trustTier: parseTrustTier(raw.trustTier),
+	});
+	const ctxTier = resolveTrustTier({
+		tainted: runContext.tainted === true,
+		taintSources: ctxSources,
+		trustTier: parseTrustTier(runContext.trustTier),
+	});
+	const trustTier = mergeTrustTiers(rawTier, ctxTier);
+	return { taintSources, trustTier, tainted: trustTier !== "internal" };
+}
+
 function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 	const runContext = (raw.runContext ?? {}) as SpawnRunContext;
 	const rawBotId = typeof raw.botId === "string" ? raw.botId : "bot";
@@ -77,14 +95,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			promptSegments.at(-1),
 	);
 	const resumeSessionFile = nonEmptyStr(raw.resumeSessionFile) ?? nonEmptyStr(runContext.resumeSessionFile);
-	const taintSources = mergeSources(strList(raw.taintSources), strList(runContext.taintSources));
-	const explicitTier = mergeTrustTiers(parseTrustTier(raw.trustTier), parseTrustTier(runContext.trustTier));
-	const trustTier = resolveTrustTier({
-		tainted: raw.tainted === true || runContext.tainted === true,
-		taintSources,
-		...(explicitTier !== "internal" ? { trustTier: explicitTier } : {}),
-	});
-	const tainted = trustTier !== "internal";
+	const { taintSources, trustTier, tainted } = resolveSpawnTaint(raw, runContext);
 	const runDir = nonEmptyStr(raw.runDir) ?? nonEmptyStr(runContext.runDir);
 	const protectedDataDirs = mergeSources(
 		strList(raw.protectedDataDirs),
@@ -189,12 +200,7 @@ function bindSpawnParent(
 			: Math.max(1, parsed.depth);
 	const effectiveParentHasUser = parentIsBound && parsed.parentHasUser;
 	const mergedTaintSources = mergeSources(parentContext?.taintSources, parsed.taintSources);
-	const mergedExplicitTier = mergeTrustTiers(parentContext?.trustTier, parsed.trustTier);
-	const effectiveTrustTier = resolveTrustTier({
-		tainted: parsed.tainted === true || parentContext?.tainted === true,
-		taintSources: mergedTaintSources,
-		...(mergedExplicitTier !== "internal" ? { trustTier: mergedExplicitTier } : {}),
-	});
+	const effectiveTrustTier = mergeTrustTiers(resolveTrustTier(parentContext), resolveTrustTier(parsed));
 	const effectiveTainted = effectiveTrustTier !== "internal";
 	const effectiveRunDir = parentContext?.runDir ?? parsed.runDir;
 	const mergedProtectedDataDirs = mergeSources(parentContext?.protectedDataDirs, parsed.protectedDataDirs);

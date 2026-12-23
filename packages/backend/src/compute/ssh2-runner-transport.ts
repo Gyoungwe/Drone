@@ -265,38 +265,53 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 		}
 	}
 
+	private sftpPath(remotePath: string): string {
+		const validated = safeRemoteAbsolutePath(remotePath);
+		return validated.startsWith("~/") ? validated.slice(2) : validated;
+	}
+
 	async upload(request: Parameters<CollectingTransport["upload"]>[0]): Promise<void> {
-		const destination = safeRemoteAbsolutePath(request.destination);
+		const destination = this.sftpPath(request.destination);
 		const data = await readUpload(
 			request.source,
 			() => request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
 		);
 		const sftp = await this.sftp();
-		await this.mkdirp(sftp, dirname(destination));
-		await new Promise<void>((resolveWrite, rejectWrite) => {
-			const stream = sftp.createWriteStream(destination, { mode: 0o700 });
-			stream.once("error", rejectWrite);
-			stream.once("close", () => resolveWrite());
-			stream.end(data);
-		});
+		try {
+			const parentDir = dirname(destination);
+			if (parentDir && parentDir !== ".") await this.mkdirp(sftp, parentDir);
+			await new Promise<void>((resolveWrite, rejectWrite) => {
+				const stream = sftp.createWriteStream(destination, { mode: 0o700 });
+				stream.once("error", rejectWrite);
+				stream.once("close", () => resolveWrite());
+				stream.end(data);
+			});
+		} finally {
+			sftp.end();
+		}
 	}
 
 	async download(request: Parameters<CollectingTransport["download"]>[0]): Promise<Uint8Array> {
-		const source = safeRemoteAbsolutePath(request.source);
+		const source = this.sftpPath(request.source);
 		const sftp = await this.sftp();
-		const data = await new Promise<Buffer>((resolveData, rejectData) => {
-			const chunks: Buffer[] = [];
-			let size = 0;
-			const stream = sftp.createReadStream(source);
-			stream.on("data", (chunk: Buffer) => {
-				size += chunk.byteLength;
-				if (request.maxBytes !== undefined && size > request.maxBytes)
-					stream.destroy(new ComputeTransportError("download-limit", "Download exceeds limit"));
-				else chunks.push(Buffer.from(chunk));
+		let data: Buffer;
+		try {
+			data = await new Promise<Buffer>((resolveData, rejectData) => {
+				const chunks: Buffer[] = [];
+				let size = 0;
+				const stream = sftp.createReadStream(source);
+				stream.on("data", (chunk: Buffer) => {
+					size += chunk.byteLength;
+					if (request.maxBytes !== undefined && size > request.maxBytes)
+						stream.destroy(new ComputeTransportError("download-limit", "Download exceeds limit"));
+					else chunks.push(Buffer.from(chunk));
+				});
+				stream.once("error", rejectData);
+				stream.once("end", () => resolveData(Buffer.concat(chunks)));
 			});
-			stream.once("error", rejectData);
-			stream.once("end", () => resolveData(Buffer.concat(chunks)));
-		});
+		} finally {
+			sftp.end();
+		}
 		if (request.destination) await writeFile(resolve(request.destination), data);
 		return data;
 	}

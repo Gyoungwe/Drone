@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import type { HostProfile } from "@drone/compute";
 import type { PermissionMode, SessionRequestSource } from "@drone/shared";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
+import { resolveTrustTier } from "@gyoungwe/drone-contracts/permissions";
 import { getChildEventCaller } from "../extensions/child-event-bus";
 import type { PermissionRequestMeta } from "../permissions/gate";
 import { makeRemoteCommandPolicy } from "../permissions/remote-command-policy";
@@ -91,15 +92,27 @@ function sha256Hex(data: Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
 }
 
+function isChildTainted(child: ChildPermissionContext | undefined): boolean {
+	if (!child) return false;
+	return child.tainted === true || resolveTrustTier(child) !== "internal";
+}
+
 function resolveRootsForRequest(
 	req: SshTransferRequest,
 	options: SshTransferBridgeOptions,
 	child: ChildPermissionContext | undefined,
 ): readonly string[] {
-	if (child?.tainted && child.runDir) return [child.runDir];
-	if (options.allowedRoots) return options.allowedRoots(req.sessionId, req.cwd);
-	const cwd = typeof req.cwd === "string" && req.cwd.trim() ? req.cwd.trim() : options.defaultCwd;
-	return [cwd];
+	if (isChildTainted(child)) {
+		if (!child?.runDir?.trim()) {
+			throw new SshTransferError(
+				"tainted_session",
+				"Tainted sessions without an isolated run directory cannot download files over SSH",
+			);
+		}
+		return [child.runDir.trim()];
+	}
+	if (options.allowedRoots) return options.allowedRoots(req.sessionId, options.defaultCwd);
+	return [options.defaultCwd];
 }
 
 async function authorizeTransfer(
@@ -112,20 +125,23 @@ async function authorizeTransfer(
 	const evaluate = makeRemoteCommandPolicy({ agentDir: options.agentDir, mode: options.mode });
 	const policyCommand = `sftp ${req.direction} ${remotePath}`;
 	const verdict = evaluate(policyCommand, {
-		projectRoot: req.cwd ?? options.defaultCwd,
+		projectRoot: options.defaultCwd,
 		sessionId: req.sessionId,
 		host: host.host,
 		username: host.username,
 		port: host.port,
 	});
-	if (verdict.action === "allow") return;
+	const tainted = isChildTainted(child);
 	if (verdict.action === "deny") {
 		throw new SshTransferError("policy_denied", verdict.reason);
 	}
+	if (verdict.action === "allow" && !tainted) return;
 	if (!options.confirm) {
 		throw new SshTransferError(
 			"policy_denied",
-			"User approval required for SSH transfer (no interactive confirmation available)",
+			tainted
+				? "Explicit human confirmation required for tainted session SSH transfer (no interactive confirmation available)"
+				: "User approval required for SSH transfer (no interactive confirmation available)",
 		);
 	}
 	const target = normalizeSshHostTarget({ host: host.host, username: host.username, port: host.port });
@@ -134,13 +150,21 @@ async function authorizeTransfer(
 		: undefined;
 	const meta: PermissionRequestMeta = {
 		kind: "command",
-		...(verdict.sessionOnly ? { sessionOnly: true } : {}),
-		...(verdict.explicit ? { explicit: true } : {}),
-		...(verdict.sessionScope ? { sessionScope: verdict.sessionScope } : {}),
+		sessionOnly: true,
+		...(tainted || (verdict.action === "ask" && verdict.explicit) ? { explicit: true } : {}),
+		...(!tainted && verdict.action === "ask" && verdict.sessionScope
+			? { sessionScope: verdict.sessionScope }
+			: {}),
 		...(source ? { source } : {}),
 	};
+	const title =
+		verdict.action === "ask" ? verdict.title : `[Tainted] ssh_${req.direction}: ${target ?? host.alias}`;
+	const reason =
+		verdict.action === "ask"
+			? verdict.reason
+			: "Tainted session requires explicit human confirmation for SSH file transfer.";
 	const message = [
-		verdict.reason,
+		reason,
 		`Host: ${target ?? host.alias}`,
 		`Tool: ssh_${req.direction}`,
 		`Local: ${req.localPath}`,
@@ -148,7 +172,7 @@ async function authorizeTransfer(
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const approved = await options.confirm(verdict.title, message, meta);
+	const approved = await options.confirm(title, message, meta);
 	if (!approved) throw new SshTransferError("policy_denied", "User declined SSH file transfer");
 }
 
@@ -159,6 +183,8 @@ async function performTransfer(
 	remotePath: string,
 	maxBytes: number,
 	executor: SshTransferExecutor,
+	roots: readonly string[],
+	deniedRoots?: readonly string[],
 ): Promise<Extract<SshTransferResult, { ok: true }>> {
 	if (direction === "upload") {
 		const data = await readFile(localPath);
@@ -181,12 +207,13 @@ async function performTransfer(
 		throw new SshTransferError("size_limit_exceeded", `Download exceeds ${maxBytes} bytes limit`);
 	}
 	await mkdir(dirname(localPath), { recursive: true });
-	await writeFile(localPath, data);
+	const verifiedWritePath = await resolveSafeLocalPath(localPath, roots, "write", maxBytes, { deniedRoots });
+	await writeFile(verifiedWritePath, data);
 	return {
 		ok: true,
 		direction,
 		host: host.alias,
-		localPath,
+		localPath: verifiedWritePath,
 		remotePath,
 		bytes: data.byteLength,
 		sha256: sha256Hex(data),
@@ -203,7 +230,7 @@ export async function executeSshTransfer(
 			throw new SshTransferError("readonly_session", "Read-only sessions cannot perform SSH file transfers");
 		}
 		const child = options.childContext?.(req.sessionId);
-		if (child?.tainted && req.direction === "upload") {
+		if (isChildTainted(child) && req.direction === "upload") {
 			throw new SshTransferError(
 				"tainted_session",
 				"Tainted sessions are blocked from uploading workspace files over SSH",
@@ -219,14 +246,25 @@ export async function executeSshTransfer(
 		const remotePath = validateRemoteTransferPath(req.remotePath);
 		const maxBytes = clampTransferMaxBytes(req.maxBytes);
 		const roots = resolveRootsForRequest(req, options, child);
+		const deniedRoots = req.direction === "download" ? child?.protectedDataDirs : undefined;
 		const localPath = await resolveSafeLocalPath(
 			req.localPath,
 			roots,
 			req.direction === "upload" ? "read" : "write",
 			maxBytes,
+			{ baseCwd: req.cwd, deniedRoots },
 		);
 		await authorizeTransfer(req, host, remotePath, options, child);
-		return await performTransfer(req.direction, host, localPath, remotePath, maxBytes, options.executor);
+		return await performTransfer(
+			req.direction,
+			host,
+			localPath,
+			remotePath,
+			maxBytes,
+			options.executor,
+			roots,
+			deniedRoots,
+		);
 	} catch (error) {
 		if (error instanceof SshTransferError) return { ok: false, code: error.code, error: error.message };
 		const msg = error instanceof Error ? error.message : String(error);

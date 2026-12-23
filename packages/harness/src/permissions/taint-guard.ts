@@ -222,3 +222,44 @@ export function readCtxTaintContext(ctx: unknown): TaintContext | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
 	return raw as TaintContext;
 }
+
+export function resolveEffectiveTaint(
+	dep: Pick<TaintContext, "tainted" | "trustTier" | "taintSources">,
+	ctxTaint: TaintContext | undefined,
+): { readonly trustTier: TaintTrustTier; readonly taintSources: readonly string[] } {
+	const trustTier = mergeTrustTiers(resolveTrustTier(dep), resolveTrustTier(ctxTaint));
+	const taintSources = [...new Set([...(dep.taintSources ?? []), ...(ctxTaint?.taintSources ?? [])])];
+	return { trustTier, taintSources };
+}
+
+export function buildEffectiveTaintContext(
+	deps: {
+		readonly tainted?: () => boolean;
+		readonly trustTier?: () => TaintTrustTier | undefined;
+		readonly taintSources?: () => readonly string[];
+		readonly interactive?: () => boolean;
+		readonly getMode: () => string;
+	},
+	ctx: { readonly cwd?: string },
+	projectRoot: string | null,
+): TaintContext | undefined {
+	const ctxTaint = readCtxTaintContext(ctx);
+	const { trustTier, taintSources } = resolveEffectiveTaint(
+		{ tainted: deps.tainted?.(), trustTier: deps.trustTier?.(), taintSources: deps.taintSources?.() },
+		ctxTaint,
+	);
+	if (trustTier === "internal") return undefined;
+	const interactive =
+		deps.interactive?.() !== false &&
+		ctxTaint?.interactive !== false &&
+		(ctxTaint?.interactive === true || deps.interactive?.() === true);
+	return {
+		tainted: true,
+		trustTier,
+		taintSources,
+		interactive,
+		projectRoot,
+		cwd: ctx.cwd,
+		mode: deps.getMode(),
+	};
+}

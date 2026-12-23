@@ -310,11 +310,15 @@ export class DefaultComputeExecutor implements ComputeExecutor {
 			readonly maxBytes?: number;
 		},
 	): Promise<void> {
-		const transport = await this.transport(host);
-		await transport.upload({
-			source: request.source,
-			destination: request.destination,
-			maxBytes: request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+		this.lifetime.assertActive();
+		await this.limited(host, async () => {
+			this.lifetime.assertActive();
+			const transport = await this.transport(host);
+			await transport.upload({
+				source: request.source,
+				destination: request.destination,
+				maxBytes: request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+			});
 		});
 	}
 
@@ -322,10 +326,14 @@ export class DefaultComputeExecutor implements ComputeExecutor {
 		host: HostProfile,
 		request: { readonly source: string; readonly maxBytes?: number },
 	): Promise<Uint8Array> {
-		const transport = await this.transport(host);
-		return await transport.download({
-			source: request.source,
-			maxBytes: request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+		this.lifetime.assertActive();
+		return await this.limited(host, async () => {
+			this.lifetime.assertActive();
+			const transport = await this.transport(host);
+			return await transport.download({
+				source: request.source,
+				maxBytes: request.maxBytes ?? this.options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+			});
 		});
 	}
 

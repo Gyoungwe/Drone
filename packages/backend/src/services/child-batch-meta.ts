@@ -1,3 +1,4 @@
+import type { TaintTrustTier } from "@gyoungwe/drone-contracts/permissions";
 import type {
 	ChildBatchMemberRegistration,
 	ChildBatchTerminalStatus,
@@ -24,6 +25,8 @@ export interface BatchRunShape {
 	readonly outcome?: string;
 	readonly verdict?: string;
 	readonly handoffId?: string;
+	readonly tainted?: boolean;
+	readonly trustTier?: TaintTrustTier;
 }
 
 export interface BatchHandoffShape {
@@ -72,10 +75,12 @@ export async function wakeParentWithBatch(
 	summary: string,
 	run: BatchRunShape,
 	handoff?: BatchHandoffShape,
+	trustTier?: TaintTrustTier,
 ): Promise<boolean> {
 	if (!wakeParentSession) return false;
 	const batchId = resolveBatchId(run);
 	if (!batchId) return await wakeParentSession(parentId, key, summary);
+	const effectiveTier = trustTier ?? run.trustTier;
 	return await wakeParentSession(parentId, key, summary, {
 		batchId,
 		runId: run.runId,
@@ -86,5 +91,7 @@ export async function wakeParentWithBatch(
 		handoffId: run.handoffId ?? handoff?.id,
 		reportPath: handoff?.reportPath,
 		needsInputReason: handoff?.blockingReason,
+		tainted: run.tainted === true || (effectiveTier !== undefined && effectiveTier !== "internal"),
+		...(effectiveTier ? { trustTier: effectiveTier } : {}),
 	});
 }
