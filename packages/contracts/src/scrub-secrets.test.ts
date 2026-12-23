@@ -100,6 +100,39 @@ it("absorbs drone-plugins rules: single/double escaped JSON, credential/_value s
 	).toBe(`passed: 120 bypass: true compass: north db_pass: ${REDACTED} pass: ${REDACTED}`);
 });
 
+it("redacts Authorization headers once without double-redacting scheme via secretAssignment", () => {
+	const cases: ReadonlyArray<readonly [string, string]> = [
+		["Authorization: Bearer tok_secret_999", `Authorization: Bearer ${REDACTED}`],
+		["Authorization: Basic dXNlcjpwYXNz", `Authorization: Basic ${REDACTED}`],
+		["Authorization: token tok_secret_999", `Authorization: token ${REDACTED}`],
+		["Authorization: Digest deadbeef1234", `Authorization: Digest ${REDACTED}`],
+		["Proxy-Authorization: Basic dXNlcjpwYXNz", `Proxy-Authorization: Basic ${REDACTED}`],
+		["Proxy-Authorization: raw_proxy_secret", `Proxy-Authorization: ${REDACTED}`],
+	];
+	for (const [input, expected] of cases) {
+		const counts: Record<string, number> = {};
+		const out = redactSecrets(
+			input,
+			(kind) => {
+				counts[kind] = (counts[kind] ?? 0) + 1;
+			},
+			REDACTED,
+			{ highEntropy: false },
+		);
+		expect(out).toBe(expected);
+		expect(out).not.toContain(`${REDACTED} ${REDACTED}`);
+		expect(counts.authHeader).toBe(1);
+		expect(counts.secretAssignment ?? 0).toBe(0);
+	}
+
+	// JSON and `=` authorization assignments remain redacted.
+	expect(
+		redactSecrets('{"authorization":"json_secret"} authorization=eq_secret', undefined, REDACTED, {
+			highEntropy: false,
+		}),
+	).toBe(`{"authorization":${REDACTED}} authorization=${REDACTED}`);
+});
+
 it("supports keepPrefix option and preserves all exported aliases", () => {
 	expect(scrubSecrets).toBe(redactSecrets);
 	expect(redactRecall).toBe(redactRecallText);
