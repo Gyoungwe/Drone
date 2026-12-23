@@ -88,7 +88,7 @@ export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
 const DERIVED_CROP_NAME_RE =
 	/(?:^|[/_.-])(?:crop|cropped|zoom|zoomed|upscale|upscaled|magnify|magnified|inset[_-]?zoom)(?:[/_.-]|\d|$)/iu;
 
-const TRAVERSAL_TEMP_RE = /(?:^|\/)(?:\.\.\/)+(?:private\/)?(?:tmp|var\/folders)(?:\/|$)/i;
+const TRAVERSAL_TEMP_RE = /^(?:\.\.\/)+(?:private\/)?(?:tmp|var\/folders)(?:\/|$)/i;
 
 function normalizePathSlashes(filePath: string): string {
 	const replaced = filePath.replaceAll("\\", "/").trim();
@@ -96,9 +96,10 @@ function normalizePathSlashes(filePath: string): string {
 }
 
 function canonicalTempAlias(norm: string): string {
-	return norm.startsWith("/private/tmp/") || norm.startsWith("/private/var/folders/")
-		? norm.slice("/private".length)
-		: norm;
+	const unprefixed = TRAVERSAL_TEMP_RE.test(norm) ? `/${norm.replace(/^(?:\.\.\/)+/, "")}` : norm;
+	return unprefixed.startsWith("/private/tmp/") || unprefixed.startsWith("/private/var/folders/")
+		? unprefixed.slice("/private".length)
+		: unprefixed;
 }
 
 function isSystemTempPath(filePath: string | undefined): boolean {

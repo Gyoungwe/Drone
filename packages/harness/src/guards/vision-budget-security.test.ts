@@ -146,3 +146,49 @@ describe("vision-budget guard derived and total byte caps", () => {
 		expect(state.derivedCropCount).toBe(1);
 	});
 });
+
+describe("vision-budget guard R2 traversal ReDoS and temp-alias alignment", () => {
+	it("handles deeply repeated relative ../ segments in linear time", () => {
+		const state = createVisionTurnState();
+		const deepRel = `${"../".repeat(20_000)}x.png`;
+		const t0 = performance.now();
+		const res = evaluateVisionToolResult(state, {
+			toolName: "show_image",
+			input: { paths: [deepRel] },
+			content: [img(90)],
+		});
+		expect(performance.now() - t0).toBeLessThan(500);
+		expect(res.blockedCropBudget).toBe(false);
+		expect(state.derivedCropCount).toBe(0);
+		expect(state.originalContextImages).toBe(1);
+	});
+
+	it("aligns ../../../tmp crops with /private/tmp attachedPaths after a skipped oversized image", () => {
+		const state = createVisionTurnState();
+		const res = evaluateVisionToolResult(state, {
+			toolName: "show_image",
+			input: {
+				paths: [
+					"results/oversized_skipped.png",
+					"../../../tmp/crop_1.png",
+					"../../../tmp/crop_2.png",
+					"../../../tmp/crop_3.png",
+					"../../../tmp/crop_4.png",
+				],
+			},
+			details: {
+				attachedPaths: [
+					"/private/tmp/crop_1.png",
+					"/private/tmp/crop_2.png",
+					"/private/tmp/crop_3.png",
+					"/private/tmp/crop_4.png",
+				],
+			},
+			content: [img(91), img(92), img(93), img(94)],
+		});
+		expect(res.blockedCropBudget).toBe(true);
+		expect(state.derivedCropCount).toBe(3);
+		expect(state.originalContextImages).toBe(0);
+		expect(res.content?.filter((b) => b.type === "image")).toHaveLength(3);
+	});
+});

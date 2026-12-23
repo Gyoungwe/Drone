@@ -21,7 +21,7 @@ export const AVAILABLE_BOT_ROUTES = [
 ].join(", ");
 
 const DRAFTING_NEW_DOC_RE =
-	/(?:撰写|起草|写一?份|写一?篇|按.{0,12}格式写|基金申请|研究计划书?|不含结果|润色全文|改写|\b(?:draft|write\s+(?:a|the)?\s*(?:grant|proposal|plan|manuscript|section))\b)/iu;
+	/(?:撰写|起草|写一?份|写一?篇|按.{0,12}格式写|基金申请|研究计划书?|不含结果|润色全文|改写|\b(?:draft|write\s{1,4}(?:(?:a|the)\s{1,4})?(?:grant|proposal|plan|manuscript|section))\b)/iu;
 
 const EXPLICIT_FLYWHEEL_RE =
 	/(?:(?:跑|进行|做|启动|执行)(?:一遍|一次)?(?:证据)?飞轮|\bevidence[- ]?flywheel\b)/iu;

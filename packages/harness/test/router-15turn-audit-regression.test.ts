@@ -265,3 +265,9 @@ it("keeps multiline quote stripping linear on 100KB newline-heavy inputs", () =>
 	expect(performance.now() - t0).toBeLessThan(500);
 	expect(isExplicitReviewRequest("  > 请派 review bot 审查\n谢谢")).toBe(false);
 });
+
+it("keeps DRAFTING_NEW_DOC_RE linear on 50KB write-whitespace input", () => {
+	const t0 = performance.now();
+	expect(domainToBotRoute(["writing-review"], `write${" ".repeat(50_000)}X`)).toBe("none");
+	expect(performance.now() - t0).toBeLessThan(500);
+});
