@@ -141,6 +141,7 @@ export interface AskUserAnsweredEvent {
 export interface AskUserMemoryProposalEntry {
 	readonly v: 1;
 	readonly traceId: string;
+	readonly resolutionKey: string;
 	readonly suggestedTitle: string;
 	readonly suggestedContent: string;
 	readonly basis: MemoryProposalBasis;
@@ -150,6 +151,29 @@ export interface AskUserMemoryProposalEntry {
 	readonly suggestedType: MemoryProposalType;
 	readonly suggestedLayer: "project" | "global";
 	readonly host?: string;
+}
+
+function normalizeProposalText(text: string): string {
+	return text.replaceAll(/\s+/gu, " ").trim();
+}
+
+/** Matches `@gyoungwe/pi-core`'s `buildProposalResolutionKey` format for cross-entry dedup. */
+export function buildProposalResolutionKey(input: {
+	readonly traceId?: string;
+	readonly name: string;
+	readonly body: string;
+	readonly type?: MemoryProposalType;
+	readonly layer?: "project" | "global";
+}): string {
+	const payload = JSON.stringify({
+		v: 1,
+		traceId: input.traceId?.trim() || null,
+		type: input.type ?? null,
+		layer: input.layer ?? null,
+		name: normalizeProposalText(input.name).toLowerCase(),
+		body: normalizeProposalText(input.body).toLowerCase(),
+	});
+	return `rk_${createHash("sha256").update(payload).digest("hex").slice(0, 24)}`;
 }
 
 export function normalizeHostAlias(value: unknown): string | undefined {
@@ -314,14 +338,17 @@ export function buildAskUserMemoryProposal(input: {
 	const trimmedCwd = input.cwd?.trim();
 	const sourceProjectCwd =
 		trimmedCwd && !trimmedCwd.includes("\0") && isAbsolute(trimmedCwd) ? trimmedCwd : undefined;
-	const hash = createHash("sha256")
-		.update(`${sessionId}\0${input.request.toolCallId}\0${suggestedContent}`)
-		.digest("hex")
-		.slice(0, 16);
-
+	const traceId = `ask-${createHash("sha256").update(`${sessionId}\0${input.request.toolCallId}\0${suggestedContent}`).digest("hex").slice(0, 16)}`;
+	const resolutionKey = buildProposalResolutionKey({
+		name: suggestedTitle,
+		body: suggestedContent,
+		type: suggestedType,
+		layer: suggestedLayer,
+	});
 	return {
 		v: 1,
-		traceId: `ask-${hash}`,
+		traceId,
+		resolutionKey,
 		suggestedTitle,
 		suggestedContent,
 		basis: "ask-user-confirmed",

@@ -10,6 +10,7 @@ import {
 	ProposalResolutionIdempotency,
 	resolveMemoryProposal,
 } from "./memory-proposal-resolve";
+import { listRecentAcceptedMemories } from "./memory-proposal-scope";
 import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./workspace";
 
 function encodeRefId(ref: MemoryEntryRef): string {
@@ -74,7 +75,7 @@ async function resolveMemoryCwd(ctx: NshHostContext, rawPath: string): Promise<s
 }
 
 export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
-	const proposalIdempotency = new ProposalResolutionIdempotency();
+	const proposalIdempotency = new ProposalResolutionIdempotency<MemoryItem>();
 	const proposalDeps = { encodeRefId, resolveMemoryCwd, listFromSingleCwd, upsert };
 	return {
 		"memory.upsert": (raw) => upsert(ctx, raw),
@@ -101,7 +102,8 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			const cwd = await resolveMemoryCwd(ctx, target);
 			await mem.delete(cwd, ref);
 		},
-		"memory.listProposals": () => listMemoryProposals(ctx),
+		"memory.listProposals": (rawFilter) => listMemoryProposals(ctx, rawFilter),
+		"memory.listRecentAccepted": (rawFilter) => listRecentAcceptedMemories(ctx, rawFilter),
 		"memory.resolveProposal": (rawId, rawAction, rawOptions) =>
 			resolveMemoryProposal(ctx, proposalDeps, proposalIdempotency, rawId, rawAction, rawOptions),
 		"memory.groomPreview": (rawInput) => previewMemoryGroom(ctx, proposalDeps, rawInput),

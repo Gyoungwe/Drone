@@ -1,4 +1,5 @@
 import type { TodoItem } from "./shared-types.ts";
+import type { ArtifactCommentRef } from "./types-comments.ts";
 import type { UsageCleanupInput, UsageStatsQuery, UsageStatsReport } from "./types-usage.ts";
 
 export type InsectId = "bee" | "ant" | "beetle" | "butterfly" | "mantis" | (string & {});
@@ -105,6 +106,31 @@ export interface SubagentHandoffSnapshot {
 	readonly childMessages: readonly ChatMessage[];
 }
 
+export type DeliverableKind =
+	| "document"
+	| "report"
+	| "figure"
+	| "table"
+	| "data"
+	| "script"
+	| "notebook"
+	| "other";
+
+export interface DeliveredArtifact {
+	readonly path: string;
+	readonly relativePath?: string;
+	readonly title: string;
+	readonly description?: string;
+	readonly bytes?: number;
+	readonly ext?: string;
+	readonly kind?: DeliverableKind;
+	readonly primary?: boolean;
+	readonly source: "deliver_files" | "subbot_receipt";
+	readonly exists: boolean;
+	readonly review?: { readonly independent: boolean };
+	readonly toolCallId?: string;
+}
+
 export interface ChatMessage {
 	id: string;
 	role: "user" | "assistant" | "system";
@@ -116,6 +142,8 @@ export interface ChatMessage {
 	costUsd?: number;
 	processSteps?: readonly ProcessTraceStep[];
 	subagentHandoff?: SubagentHandoffSnapshot;
+	readonly deliverables?: readonly DeliveredArtifact[];
+	readonly commentRefs?: readonly ArtifactCommentRef[];
 	stage?: {
 		phase: "running" | "done" | "error";
 		label: string;

@@ -1,7 +1,8 @@
 import { join } from "node:path";
+import type { MemoryProposalListFilter } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
+import { areSameProjectPathsSync } from "../project/project-path";
 import type { ToolDefinition } from "../session-engine/sdk";
-import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import type { CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
@@ -9,7 +10,7 @@ import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
-import { MemoryReceiptLedger } from "./memory-receipts";
+import { MemoryReceiptLedger, memoryReceiptsPath } from "./memory-receipts";
 import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { PiBotsStoreLoader } from "./pi-bots-store";
 import { PiCoreLibraryLoader } from "./pi-core-library";
@@ -59,7 +60,7 @@ export class HarnessHost {
 		);
 		this.knowledge = new KnowledgeReader({ agentDir: options.agentDir, bundled: () => this.bundled() });
 		this.receipts = new MemoryReceiptLedger(
-			join(droneDir(options.agentDir()), "drone-memory-receipts.jsonl"),
+			memoryReceiptsPath(options.agentDir()),
 			this.piCore,
 			options.agentDir,
 		);
@@ -82,11 +83,37 @@ export class HarnessHost {
 		this.capabilityAcquire = capabilityAcquire;
 	}
 
-	listPendingMemoryProposals(): readonly PendingMemoryProposal[] {
-		return [...this.proposalSources]
-			.flatMap((read) => read())
-			.sort((a, b) => a.createdAt - b.createdAt)
-			.slice(-50);
+	listPendingMemoryProposals(filter?: MemoryProposalListFilter): readonly PendingMemoryProposal[] {
+		if (filter !== undefined && filter !== null && (typeof filter !== "object" || Array.isArray(filter))) {
+			return [];
+		}
+		const all = [...this.proposalSources].flatMap((read) => read());
+		const hasSessionFilter = filter != null && "sessionId" in filter && filter.sessionId !== undefined;
+		const hasProjectFilter = filter != null && "projectCwd" in filter && filter.projectCwd !== undefined;
+		const targetSessionId = typeof filter?.sessionId === "string" ? filter.sessionId.trim() : "";
+		const targetProjectCwd = typeof filter?.projectCwd === "string" ? filter.projectCwd.trim() : "";
+		const filtered = all.filter((proposal) => {
+			if (hasSessionFilter) {
+				if (!targetSessionId || proposal.legacyUnscoped) return false;
+				const sourceSessionId = proposal.sourceSessionId?.trim() || "";
+				if (!sourceSessionId || sourceSessionId !== targetSessionId) return false;
+				if (hasProjectFilter) {
+					return (
+						Boolean(targetProjectCwd) &&
+						Boolean(proposal.sourceProjectCwd) &&
+						areSameProjectPathsSync(proposal.sourceProjectCwd ?? "", targetProjectCwd)
+					);
+				}
+				return true;
+			}
+			if (hasProjectFilter) {
+				if (!targetProjectCwd || proposal.legacyUnscoped || !proposal.sourceProjectCwd) return false;
+				return areSameProjectPathsSync(proposal.sourceProjectCwd, targetProjectCwd);
+			}
+			if (filter?.includeLegacy === false && proposal.legacyUnscoped) return false;
+			return true;
+		});
+		return filtered.sort((a, b) => a.createdAt - b.createdAt).slice(-50);
 	}
 
 	async resolveDecisionOutcome(
@@ -94,10 +121,15 @@ export class HarnessHost {
 		traceId: string,
 		outcome: Omit<import("@drone/shared").ResolveDecisionOutcomeInput, "question" | "traceId">,
 	): Promise<boolean> {
-		if (question === "memory-write-gate.v1")
-			this.listPendingMemoryProposals()
-				.find((p) => p.traceId === traceId || p.gateTraceId === traceId)
-				?.resolve?.();
+		if (question === "memory-write-gate.v1") {
+			for (const read of this.proposalSources) {
+				const match = read().find((p) => p.traceId === traceId || p.gateTraceId === traceId);
+				if (match) {
+					match.resolve?.();
+					break;
+				}
+			}
+		}
 		return this.feedback?.recordOutcome(question, traceId, outcome) ?? false;
 	}
 

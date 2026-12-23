@@ -4,7 +4,7 @@ import type { SessionMessage } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { SubBotReceipt, SubBotReceiptArtifact } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { areSameProjectPathsSync } from "../project/project-path";
-import { dispatchResultEntries, receiptEntries } from "../session/custom-entries";
+import { commentRefEntries, dispatchResultEntries, receiptEntries } from "../session/custom-entries";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
 import {
 	asRec,
@@ -12,6 +12,7 @@ import {
 	isMarkedIsolated,
 	stripBoardControlChars,
 } from "./handlers/research-plans-board-project";
+import { hasUnsafeControlChars, unwrapLocalFileUri } from "./handlers/workspace-path-resolve";
 import { resolveSubagentRoleName } from "./subagent-snapshot";
 
 export const UNREPORTED_SUMMARY = "已结束，未提交正式回执";
@@ -31,7 +32,7 @@ export function formatWakeupNotice(runId: string, outcome: string): string {
 }
 
 export function isReceiptMarker(message: SessionMessage): boolean {
-	return receiptEntries.has(message) || dispatchResultEntries.has(message);
+	return receiptEntries.has(message) || dispatchResultEntries.has(message) || commentRefEntries.has(message);
 }
 
 const FORMAT_CHARS_RE = /\p{Cf}/gu;
@@ -48,22 +49,58 @@ export function sanitizeReceiptText(value: unknown, max = 1200): string | undefi
 	return redacted.slice(0, cut).trim();
 }
 
+function normalizeArtifactPath(rawPath: string): string | undefined {
+	if (
+		!rawPath ||
+		rawPath.length > 500 ||
+		stripBoardControlChars(rawPath) !== rawPath ||
+		hasUnsafeControlChars(rawPath) ||
+		/[\r\n\t\p{Cf}]/u.test(rawPath)
+	) {
+		return undefined;
+	}
+	const isFileUri = /^file:/i.test(rawPath);
+	let candidate: string;
+	if (isFileUri) {
+		try {
+			candidate = unwrapLocalFileUri(rawPath);
+		} catch {
+			return undefined;
+		}
+		if (
+			!candidate ||
+			candidate.length > 500 ||
+			stripBoardControlChars(candidate) !== candidate ||
+			hasUnsafeControlChars(candidate) ||
+			/[\r\n\t\p{Cf}]/u.test(candidate)
+		) {
+			return undefined;
+		}
+		const hasBadColon =
+			process.platform === "win32" && isAbsolute(candidate)
+				? /^[A-Za-z]:[\\/]/.test(candidate)
+					? candidate.slice(2).includes(":")
+					: true
+				: candidate.includes(":");
+		if (hasBadColon || candidate.split(/[\\/]/).includes("..")) return undefined;
+	} else {
+		if (/[:\\%?#]/u.test(rawPath) || rawPath.split("/").includes("..")) return undefined;
+		candidate = rawPath;
+		while (candidate.startsWith("./")) candidate = candidate.slice(2);
+		if (!candidate) return undefined;
+	}
+	return candidate;
+}
+
 export function validateReceiptArtifact(value: unknown, cwd: string): SubBotReceiptArtifact[] {
 	const rec = asRec(value);
 	const rawPath = asStr(rec?.path);
-	if (
-		!rawPath ||
-		!isAbsolute(cwd) ||
-		rawPath.length > 500 ||
-		stripBoardControlChars(rawPath) !== rawPath ||
-		/[\r\n\t:\\%?#\p{Cf}]/u.test(rawPath) ||
-		rawPath.split("/").includes("..")
-	) {
-		return [];
-	}
+	if (!rawPath || !isAbsolute(cwd)) return [];
+	const candidate = normalizeArtifactPath(rawPath);
+	if (!candidate) return [];
 	try {
 		const root = realpathSync(cwd);
-		const target = realpathSync(isAbsolute(rawPath) ? rawPath : join(root, rawPath));
+		const target = realpathSync(isAbsolute(candidate) ? candidate : join(root, candidate));
 		const local = relative(root, target);
 		const parts = local.split(sep);
 		if (!local || isAbsolute(local) || parts.some((part) => !part || part.startsWith("."))) return [];

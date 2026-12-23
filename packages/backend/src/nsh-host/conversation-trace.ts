@@ -1,5 +1,6 @@
 import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
+import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
 import { sanitizeErrorMessage } from "./hardening";
 import { formatWakeupNotice, isReceiptMarker, WAKEUP_USER_MESSAGE_RE } from "./receipt-projection";
@@ -11,6 +12,7 @@ import {
 	resolveSubagentRoleName,
 } from "./subagent-snapshot";
 import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
+import { attachTurnDeliverables } from "./turn-deliverables";
 
 const clean = (text: string) =>
 	sanitizeErrorMessage(text)
@@ -325,16 +327,11 @@ function appendHandoffs(
 }
 
 function orderProcessSteps(steps: Step[]): Step[] {
-	const jevSteps: Step[] = [];
-	const otherSteps: Step[] = [];
-	for (const step of steps) {
-		if (step.kind === "jev") jevSteps.push(step);
-		else otherSteps.push(step);
-	}
-	return [...jevSteps, ...otherSteps];
+	return [...steps.filter((s) => s.kind === "jev"), ...steps.filter((s) => s.kind !== "jev")];
 }
 
 export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, scope?: ReceiptScope) {
+	const commentRefsByIndex = resolveSessionCommentRefs(raw);
 	const rows: ChatMessage[] = [];
 	let pending: Step[] = [];
 	for (const [index, m] of raw.entries()) {
@@ -347,7 +344,9 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 				rows.push({ id, role: "system", content: formatWakeupNotice(wakeup[1], wakeup[2]), createdAt });
 				continue;
 			}
-			rows.push({ id, role: "user", content: m.text, createdAt });
+			const commentRefs = commentRefsByIndex.get(index);
+			const content = stripArtifactReviewCommentsBlock(m.text);
+			rows.push({ id, role: "user", content, createdAt, ...(commentRefs ? { commentRefs } : {}) });
 			continue;
 		}
 		if (m.role === "subagent") {
@@ -394,5 +393,5 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 			processSteps: orderProcessSteps(pending),
 		});
 	reconcilePersistedHandoffs(rows, agentDir, scope);
-	return replayReceiptsWithStore(rows, raw, scope, agentDir);
+	return attachTurnDeliverables(replayReceiptsWithStore(rows, raw, scope, agentDir), raw, scope?.cwd);
 }

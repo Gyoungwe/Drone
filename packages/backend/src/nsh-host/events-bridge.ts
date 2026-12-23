@@ -33,6 +33,7 @@ import {
 	type ThinkingTraceState,
 	updateThinkingStep,
 } from "./trace-detail";
+import { TurnDeliverablesTracker } from "./turn-deliverables";
 import type {
 	AskRequest,
 	ComputeJob,
@@ -114,6 +115,7 @@ interface SessionTraceState {
 	readonly subagents: SubagentSnapshotTracker;
 	readonly timing: TurnTimingTracker;
 	readonly heartbeat: SessionHeartbeatTracker;
+	readonly deliverables: TurnDeliverablesTracker;
 }
 
 function createSessionTraceState(): SessionTraceState {
@@ -123,6 +125,7 @@ function createSessionTraceState(): SessionTraceState {
 		subagents: new SubagentSnapshotTracker(),
 		timing: new TurnTimingTracker(),
 		heartbeat: new SessionHeartbeatTracker(),
+		deliverables: new TurnDeliverablesTracker(),
 	};
 }
 
@@ -131,6 +134,7 @@ function clearSessionTraceState(state: SessionTraceState, sessionId: string): vo
 	clearThinkingTraceState(state.thinking, sessionId);
 	state.timing.clear(sessionId);
 	state.heartbeat.clear(sessionId);
+	state.deliverables.clear(sessionId);
 }
 
 function mapThinkingUpdate(
@@ -294,7 +298,7 @@ function subscribeSessionEvents(
 						emit({ ...makeTraceEvent(sessionId, id, finalized), ...streamClock(event) });
 				}
 				const mapped: TraceEvent | null = isTerminal
-					? { type: "stream_delta", sessionId, messageId: id, delta: "", done: true }
+					? state.deliverables.terminalDelta(sessionId, id)
 					: mapSessionEvent(sessionId, event, id, blockId, state);
 				const timing = state.timing.observe(sessionId, event);
 				persistTurnTiming(backend.sessions, sessionId, timing);
@@ -322,6 +326,8 @@ function subscribeSessionEvents(
 					if (todos !== null)
 						emit({ type: "stream_delta", sessionId, messageId: id, delta: "", ...streamClock(event), todos });
 				}
+				const deliverableEvent = state.deliverables.observe(sessionId, event, mapped, id);
+				if (deliverableEvent) emit({ ...deliverableEvent, ...streamClock(event) });
 			}),
 		);
 	}

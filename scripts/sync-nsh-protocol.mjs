@@ -45,6 +45,7 @@ const ORDERED_MODULES = [
 	"research-plan-types.ts",
 	"types-harness-config.ts",
 	"types-memory.ts",
+	"types-comments.ts",
 	"types-resource-truth.ts",
 	"frames.ts",
 ];
