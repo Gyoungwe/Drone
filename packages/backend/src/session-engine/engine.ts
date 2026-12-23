@@ -90,6 +90,14 @@ export class SessionEngine {
 		return session.prompt(text, options);
 	}
 
+	sendCustomMessage(
+		session: AgentSession,
+		message: Parameters<AgentSession["sendCustomMessage"]>[0],
+		options?: Parameters<AgentSession["sendCustomMessage"]>[1],
+	): ReturnType<AgentSession["sendCustomMessage"]> {
+		return session.sendCustomMessage(message, options);
+	}
+
 	/** Explicit extension dispatch never falls through to model input. */
 	async command(
 		session: AgentSession,

@@ -10,7 +10,12 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { BridgeTraceEvent } from "./events-bridge-heartbeat";
 import { asRec, isMarkedIsolated, stripBoardControlChars } from "./handlers/research-plans-board-project";
-import { isReceiptMarker, sanitizeReceiptText, WAKEUP_USER_MESSAGE_RE } from "./receipt-projection";
+import {
+	isChildWakeupMarker,
+	isReceiptMarker,
+	sanitizeReceiptText,
+	WAKEUP_USER_MESSAGE_RE,
+} from "./receipt-projection";
 
 export const DELIVER_FILES_TOOL_NAME = "deliver_files" as const;
 const MAX_TURN_DELIVERABLES = 16;
@@ -227,7 +232,7 @@ function collectDeliverFilesByTurn(raw: readonly SessionMessage[], cwd?: string)
 	const byTurn = new Map<number, DeliveredArtifact[]>();
 	let turn = 0;
 	for (const m of raw) {
-		if (isReceiptMarker(m)) continue;
+		if (isReceiptMarker(m) || isChildWakeupMarker(m)) continue;
 		if (m.role === "user") {
 			if (!WAKEUP_USER_MESSAGE_RE.test(m.text.trimStart())) turn += 1;
 			continue;

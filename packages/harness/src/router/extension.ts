@@ -5,6 +5,7 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { matchIntentGate } from "@gyoungwe/drone-contracts";
 import { getTurnHarnessOverride } from "../custom-override/runtime.ts";
 import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
@@ -14,7 +15,7 @@ import { watchCapabilities } from "./capabilities.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, resolveRouterConfig } from "./config.ts";
 import { expandDomains, expandedDomains } from "./expand.ts";
-import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
+import { metaGateHint, namedSkills, ruleHint, ruleRoute, splitPrompt } from "./hint.ts";
 import type { LiveSkillsCache } from "./live-skills.ts";
 import { registerLoadTool } from "./load-tool.ts";
 import { consumePendingPlanGuidance, type PendingPlanPrompt, registerPlanCommand } from "./plan-command.ts";
@@ -26,7 +27,7 @@ import {
 	previousUserIntent,
 	resolveDecisionEngine,
 } from "./recall-telemetry.ts";
-import { isClearlyUnrelatedText, prepareRoutePrompt } from "./route-carry.ts";
+import { prepareRoutePrompt } from "./route-carry.ts";
 import {
 	buildPreTurnMessage,
 	HINT_MESSAGE,
@@ -68,7 +69,7 @@ async function jevHint(
 	if (!answer) return undefined;
 	const engine = resolveDecisionEngine(settings);
 	const domains = answer.domain ? [answer.domain] : [];
-	const route = domainToBotRoute(domains);
+	const route = domainToBotRoute(domains, text);
 	const dispatchTraceId = randomUUID();
 	emitBotDispatchCorpus(pi, {
 		traceId: dispatchTraceId,
@@ -93,15 +94,6 @@ async function jevHint(
 	};
 }
 
-function ruleRoute(rule: NonNullable<ReturnType<typeof ruleHint>>): RoutingHint {
-	return {
-		domains: rule.domains,
-		source: "rule",
-		confidence: rule.confidence,
-		...(rule.category ? { category: rule.category } : {}),
-	};
-}
-
 function weakRuleRoute(
 	rule: NonNullable<ReturnType<typeof ruleHint>>,
 	jev: Awaited<ReturnType<typeof jevHint>>,
@@ -113,9 +105,11 @@ function weakRuleRoute(
 	return rule.domains.length === 1 ? ruleRoute(rule) : undefined;
 }
 
-function carryRoute(domains: readonly string[]): RoutingHint {
-	return { domains: [...domains], source: "carry", carried: true };
-}
+const carryRoute = (domains: readonly string[]): RoutingHint => ({
+	domains: [...domains],
+	source: "carry",
+	carried: true,
+});
 
 function namedSkillRoute(
 	pi: ExtensionAPI,
@@ -124,30 +118,20 @@ function namedSkillRoute(
 	namedNames: Set<string>,
 	named: readonly ReturnType<typeof namedSkills>[number][],
 	explicitCapabilityRequest: boolean,
+	primaryRuleDomains: readonly string[] = [],
 ): TurnRoute {
-	const domains = [...new Set(named.map((entry) => entry.domain))];
+	const domains = [...new Set([...primaryRuleDomains, ...named.map((entry) => entry.domain)])].slice(0, 2);
 	const fresh = domains.filter((id) => !expanded.has(id));
 	if (fresh.length) expandDomains(pi, state.entries, fresh, "named", { explicitSkills: [...namedNames] });
 	for (const id of fresh) expanded.add(id);
-	return hintTurn(
-		namedNames,
-		{
-			domains,
-			source: "named",
-			confidence: 1,
-		},
-		explicitCapabilityRequest,
-		true,
-		[...namedNames],
-		fresh,
-	);
+	const hint: RoutingHint = { domains, source: "named", confidence: primaryRuleDomains.length ? 0.9 : 0.8 };
+	return hintTurn(namedNames, hint, explicitCapabilityRequest, true, [...namedNames], fresh);
 }
 
 function resolveRoutingHint(
 	rule: ReturnType<typeof ruleHint>,
 	jev: Awaited<ReturnType<typeof jevHint>>,
 	prepared: ReturnType<typeof prepareRoutePrompt>,
-	text: string,
 ): RoutingHint | undefined {
 	const chosen =
 		rule?.strength === "weak"
@@ -157,7 +141,6 @@ function resolveRoutingHint(
 				: undefined;
 	return (
 		chosen ??
-		(prepared.domains.length && !isClearlyUnrelatedText(text) ? carryRoute(prepared.domains) : undefined) ??
 		(prepared.explicitCapabilityRequest ? { domains: [], source: "carry", carried: false } : undefined)
 	);
 }
@@ -167,10 +150,10 @@ function finalizeModelOrFallbackRoute(
 	rule: ReturnType<typeof ruleHint>,
 	jev: Awaited<ReturnType<typeof jevHint>>,
 	prepared: ReturnType<typeof prepareRoutePrompt>,
-	text: string,
 	meta: { local: boolean; elapsedMs: number; attemptedEngine: string },
 ): TurnRoute {
 	const { local, elapsedMs, attemptedEngine } = meta;
+	const explicit = prepared.explicitCapabilityRequest;
 	if (local && jev && !jev.belowThreshold) {
 		return hintTurn(
 			namedNames,
@@ -182,7 +165,7 @@ function finalizeModelOrFallbackRoute(
 				fallbackUsed: false,
 				reason: "model-hit",
 			},
-			prepared.explicitCapabilityRequest,
+			explicit,
 		);
 	}
 	const fallbackReason = !jev
@@ -201,10 +184,10 @@ function finalizeModelOrFallbackRoute(
 				fallbackUsed: true,
 				reason: fallbackReason,
 			},
-			prepared.explicitCapabilityRequest,
+			explicit,
 		);
 	}
-	const hint = resolveRoutingHint(rule, local ? undefined : jev, prepared, text);
+	const hint = resolveRoutingHint(rule, local ? undefined : jev, prepared);
 	if (!hint) return { namedNames };
 	const fallbackUsed = hint.source !== "jev";
 	const selectedEngine =
@@ -219,7 +202,7 @@ function finalizeModelOrFallbackRoute(
 			fallbackUsed,
 			reason: fallbackUsed ? fallbackReason : "model-hit",
 		},
-		prepared.explicitCapabilityRequest,
+		explicit,
 	);
 }
 
@@ -231,15 +214,26 @@ async function routeTurn(
 	expanded: Set<string>,
 	branch: readonly unknown[],
 ): Promise<TurnRoute> {
-	const prepared = prepareRoutePrompt(splitPrompt(prompt).text, branch);
+	const split = splitPrompt(prompt);
+	const prepared = prepareRoutePrompt(split.text, branch);
 	const named = namedSkills(prompt, state.entries);
 	const namedNames = new Set(named.map((entry) => entry.name));
-	if (named.length)
-		return namedSkillRoute(pi, state, expanded, namedNames, named, prepared.explicitCapabilityRequest);
-	const text = prepared.text;
-	if (prepared.continuation || !text)
-		return hintTurn(namedNames, carryRoute(prepared.domains), prepared.explicitCapabilityRequest);
-	const rule = ruleHint(text, getTurnHarnessOverride(pi).effective.domainAliases);
+	const { text, explicitCapabilityRequest: explicit } = prepared;
+	const gate = !split.invoked && !named.length ? matchIntentGate(text) : undefined;
+	if (gate) return hintTurn(namedNames, metaGateHint(gate), explicit);
+	const rule = text ? ruleHint(text, getTurnHarnessOverride(pi).effective.domainAliases) : undefined;
+	if (named.length) {
+		return namedSkillRoute(
+			pi,
+			state,
+			expanded,
+			namedNames,
+			named,
+			explicit,
+			rule?.strength === "strong" ? rule.domains : undefined,
+		);
+	}
+	if (prepared.continuation || !text) return hintTurn(namedNames, carryRoute(prepared.domains), explicit);
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
 	const local = settings.jev?.provider === "laya-local";
 	const attemptedEngine = resolveDecisionEngine(settings);
@@ -248,17 +242,13 @@ async function routeTurn(
 		return hintTurn(
 			namedNames,
 			{ ...ruleRoute(rule), selectedEngine: "rules", fallbackUsed: false, reason },
-			prepared.explicitCapabilityRequest,
+			explicit,
 		);
 	}
 	const startedAt = Date.now();
 	const jev = await jevHint(pi, ctx, settings, text, previousUserIntent(branch)).catch(() => undefined);
 	const elapsedMs = jev?.latencyMs ?? Date.now() - startedAt;
-	return finalizeModelOrFallbackRoute(namedNames, rule, jev, prepared, text, {
-		local,
-		elapsedMs,
-		attemptedEngine,
-	});
+	return finalizeModelOrFallbackRoute(namedNames, rule, jev, prepared, { local, elapsedMs, attemptedEngine });
 }
 
 async function beforeAgentStart(

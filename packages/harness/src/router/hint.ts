@@ -1,13 +1,21 @@
-import { DOMAINS, isMetaConversation } from "@gyoungwe/drone-contracts";
+import {
+	DOMAINS,
+	type IntentGateCategory,
+	type IntentGateMatch,
+	isMetaConversation,
+	matchIntentGate,
+	stripNegatedClauses,
+} from "@gyoungwe/drone-contracts";
 import { matchCustomDomainAliases } from "../custom-override/runtime.ts";
 import type { IndexedEntry } from "./classify.ts";
+import type { RoutingHint } from "./route-message.ts";
 
 export interface RuleHint {
 	domains: string[];
 	/** 0.9 for a strong topic or a named skill, 0.5 for broad context words only. */
 	confidence: number;
 	strength: "strong" | "weak" | "meta";
-	category?: "meta-conversation";
+	category?: "meta-conversation" | IntentGateCategory;
 }
 
 const MAX_HINT_DOMAINS = 2;
@@ -16,19 +24,24 @@ const WEAK = 0.5;
 /** Bare names shorter than this, or without a separator, are too common to count as naming a skill. */
 const MIN_BARE_NAME = 5;
 
-/** D4 rule layer: strong topic hits first, then custom aliases, then broad words; at most two domains. */
+/** D4 rule layer: meta/intent-gate first, negation-stripped strong topic hits next, then broad words; at most two domains. */
 export function ruleHint(
 	prompt: string,
 	domainAliases?: Readonly<Record<string, readonly string[]>>,
 ): RuleHint | undefined {
-	const strong = DOMAINS.filter((domain) => domain.strong.test(prompt)).map((domain) => domain.id);
-	const custom = domainAliases ? matchCustomDomainAliases(prompt, domainAliases) : [];
+	if (isMetaConversation(prompt))
+		return { domains: [], confidence: 0.95, strength: "meta", category: "meta-conversation" };
+	const gate = matchIntentGate(prompt);
+	if (gate && gate.category !== "small_talk")
+		return { domains: [], confidence: gate.confidence, strength: "meta", category: gate.category };
+	const sanitized = stripNegatedClauses(prompt);
+	if (!sanitized) return undefined;
+	const strong = DOMAINS.filter((domain) => domain.strong.test(sanitized)).map((domain) => domain.id);
+	const custom = domainAliases ? matchCustomDomainAliases(sanitized, domainAliases) : [];
 	const combinedStrong = [...new Set([...strong, ...custom])];
 	if (combinedStrong.length)
 		return { domains: combinedStrong.slice(0, MAX_HINT_DOMAINS), confidence: STRONG, strength: "strong" };
-	if (isMetaConversation(prompt))
-		return { domains: [], confidence: 0.95, strength: "meta", category: "meta-conversation" };
-	const weak = DOMAINS.filter((domain) => domain.weak?.test(prompt)).map((domain) => domain.id);
+	const weak = DOMAINS.filter((domain) => domain.weak?.test(sanitized)).map((domain) => domain.id);
 	return weak.length
 		? { domains: weak.slice(0, MAX_HINT_DOMAINS), confidence: WEAK, strength: "weak" }
 		: undefined;
@@ -61,3 +74,20 @@ export function namedSkills(prompt: string, entries: readonly IndexedEntry[]): I
 		return new RegExp(`(?:^|[^A-Za-z0-9_-])${escapeRegExp(entry.name)}(?![A-Za-z0-9_-])`, "i").test(text);
 	});
 }
+
+export const ruleRoute = (rule: RuleHint): RoutingHint => ({
+	domains: rule.domains,
+	source: rule.strength === "meta" ? "meta" : "rule",
+	confidence: rule.confidence,
+	...(rule.category ? { category: rule.category } : {}),
+});
+
+export const metaGateHint = (gate: IntentGateMatch): RoutingHint => ({
+	domains: [],
+	source: "meta",
+	confidence: gate.confidence,
+	category: gate.category,
+	selectedEngine: "rules",
+	fallbackUsed: false,
+	reason: gate.reason,
+});

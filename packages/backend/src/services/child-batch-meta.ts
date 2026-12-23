@@ -79,14 +79,14 @@ export async function wakeParentWithBatch(
 ): Promise<boolean> {
 	if (!wakeParentSession) return false;
 	const batchId = resolveBatchId(run);
-	if (!batchId) return await wakeParentSession(parentId, key, summary);
 	const effectiveTier = trustTier ?? run.trustTier;
 	return await wakeParentSession(parentId, key, summary, {
-		batchId,
+		...(batchId ? { batchId } : {}),
 		runId: run.runId,
 		botName: run.to,
-		expectedCount: run.batchSize,
+		...(batchId ? { expectedCount: run.batchSize } : {}),
 		status: mapRunToBatchStatus(run.state, run.outcome),
+		outcome: run.outcome ?? "stopped_without_report",
 		verdict: handoff?.verdict ?? run.verdict,
 		handoffId: run.handoffId ?? handoff?.id,
 		reportPath: handoff?.reportPath,
