@@ -13,7 +13,12 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { matchIntentGate, stripNegatedClauses } from "@gyoungwe/drone-contracts";
 import { expect, it } from "vitest";
 import { HINT_MESSAGE } from "../src/index.ts";
-import { explicitReviewDispatchSuggestion, isExplicitReviewRequest } from "../src/router/bot-dispatch.ts";
+import {
+	botDispatchSuggestion,
+	domainToBotRoute,
+	explicitReviewDispatchSuggestion,
+	isExplicitReviewRequest,
+} from "../src/router/bot-dispatch.ts";
 import { classifyEntry } from "../src/router/classify.ts";
 import { createCapabilityEntry } from "../src/router/entries.ts";
 import { mcpConfigEntries } from "../src/router/mcp-config-entries.ts";
@@ -248,4 +253,15 @@ it("resists ReDoS on adversarial whitespace inputs and blocks meta-audit review 
 	expect(matchIntentGate("用 pubmed mcp 检索最新文献")).toBeUndefined();
 	expect(explicitReviewDispatchSuggestion("请审查一下今天的路由和领域信息是否准确", true)).toBeUndefined();
 	expect(explicitReviewDispatchSuggestion("请独立审查差异表达结果表", true)).toContain("review");
+});
+
+it("keeps multiline quote stripping linear on 100KB newline-heavy inputs", () => {
+	const s100k = `${" \n".repeat(50_000)}X`;
+	const t0 = performance.now();
+	expect(domainToBotRoute(["writing-review"], s100k)).toBe("none");
+	expect(
+		botDispatchSuggestion(["writing-review"], 0.95, { prompt: s100k, canDelegate: true }),
+	).toBeUndefined();
+	expect(performance.now() - t0).toBeLessThan(500);
+	expect(isExplicitReviewRequest("  > 请派 review bot 审查\n谢谢")).toBe(false);
 });

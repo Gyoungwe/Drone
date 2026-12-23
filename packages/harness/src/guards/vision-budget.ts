@@ -1,15 +1,20 @@
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
+import { posix } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const MAX_ORIGINAL_CONTEXT_IMAGES = 9;
 export const MAX_TURN_ORIGINAL_IMAGE_BYTES = 16 * 1024 * 1024;
 export const MAX_DERIVED_CROP_OBSERVATIONS = 3;
+export const MAX_TURN_DERIVED_IMAGE_BYTES = 6 * 1024 * 1024;
+export const MAX_TURN_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024;
 export const SMALL_IMAGE_SHORT_EDGE_PX = 600;
 const MAX_JPEG_HEADER_SCAN_BYTES = 256 * 1024;
 const MAX_JPEG_SEGMENTS = 1024;
 const MAX_HEADER_B64_CHARS = Math.ceil(MAX_JPEG_HEADER_SCAN_BYTES / 3) * 4;
 const MAX_TURN_ORIGINAL_IMAGE_MIB = Math.round(MAX_TURN_ORIGINAL_IMAGE_BYTES / (1024 * 1024));
+const MAX_TURN_DERIVED_IMAGE_MIB = Math.round(MAX_TURN_DERIVED_IMAGE_BYTES / (1024 * 1024));
+const MAX_TURN_TOTAL_IMAGE_MIB = Math.round(MAX_TURN_TOTAL_IMAGE_BYTES / (1024 * 1024));
 
 export interface ImageDimensions {
 	readonly width: number;
@@ -19,6 +24,7 @@ export interface ImageDimensions {
 export interface VisionTurnState {
 	readonly seenHashes: Map<string, { dims?: ImageDimensions; path?: string }>;
 	derivedCropCount: number;
+	derivedCropBytes: number;
 	originalContextImages: number;
 	originalContextBytes: number;
 	totalContextImages: number;
@@ -33,6 +39,7 @@ export function createVisionTurnState(): VisionTurnState {
 	return {
 		seenHashes: new Map(),
 		derivedCropCount: 0,
+		derivedCropBytes: 0,
 		originalContextImages: 0,
 		originalContextBytes: 0,
 		totalContextImages: 0,
@@ -81,18 +88,69 @@ export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
 const DERIVED_CROP_NAME_RE =
 	/(?:^|[/_.-])(?:crop|cropped|zoom|zoomed|upscale|upscaled|magnify|magnified|inset[_-]?zoom)(?:[/_.-]|\d|$)/iu;
 
+const TRAVERSAL_TEMP_RE = /(?:^|\/)(?:\.\.\/)+(?:private\/)?(?:tmp|var\/folders)(?:\/|$)/i;
+
+function normalizePathSlashes(filePath: string): string {
+	const replaced = filePath.replaceAll("\\", "/").trim();
+	return replaced ? posix.normalize(replaced).toLowerCase() : "";
+}
+
+function canonicalTempAlias(norm: string): string {
+	return norm.startsWith("/private/tmp/") || norm.startsWith("/private/var/folders/")
+		? norm.slice("/private".length)
+		: norm;
+}
+
 function isSystemTempPath(filePath: string | undefined): boolean {
 	if (!filePath) return false;
-	const normLower = filePath.replaceAll("\\", "/").toLowerCase();
-	const sysTmpLower = tmpdir().replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
+	const normLower = normalizePathSlashes(filePath);
+	const sysTmpLower = normalizePathSlashes(tmpdir()).replace(/\/+$/u, "");
 	return (
+		normLower === "/tmp" ||
 		normLower.startsWith("/tmp/") ||
+		normLower === "/private/tmp" ||
 		normLower.startsWith("/private/tmp/") ||
+		normLower === "/var/folders" ||
 		normLower.startsWith("/var/folders/") ||
+		normLower === "/private/var/folders" ||
 		normLower.startsWith("/private/var/folders/") ||
-		(sysTmpLower.length > 0 && normLower.startsWith(`${sysTmpLower}/`)) ||
+		(sysTmpLower.length > 0 && (normLower === sysTmpLower || normLower.startsWith(`${sysTmpLower}/`))) ||
+		TRAVERSAL_TEMP_RE.test(normLower) ||
 		/\/temp\//iu.test(normLower)
 	);
+}
+
+function pathsAlign(attached: string, input: string): boolean {
+	const a = canonicalTempAlias(normalizePathSlashes(attached));
+	const b = canonicalTempAlias(normalizePathSlashes(input));
+	if (!a || !b) return false;
+	if (isSystemTempPath(attached) !== isSystemTempPath(input)) return false;
+	if (a === b) return true;
+	if (!b.startsWith("/") && a.endsWith(`/${b}`)) return true;
+	if (!a.startsWith("/") && b.endsWith(`/${a}`)) return true;
+	return false;
+}
+
+function isOrderedAttachedSubsequence(
+	attached: readonly (string | undefined)[],
+	inputs: readonly string[],
+): boolean {
+	if (inputs.length === 0) return false;
+	let cursor = 0;
+	for (const item of attached) {
+		if (!item) return false;
+		let found = -1;
+		for (let i = cursor; i < inputs.length; i += 1) {
+			const candidate = inputs[i];
+			if (candidate && pathsAlign(item, candidate)) {
+				found = i;
+				break;
+			}
+		}
+		if (found === -1) return false;
+		cursor = found + 1;
+	}
+	return true;
 }
 
 function isDerivedCropImage(toolName: string, filePath: string | undefined): boolean {
@@ -169,23 +227,30 @@ function evaluateImageBlock(
 	const derived =
 		isDerivedCropImage(toolName, imgPath) ||
 		(toolName === "read" && state.totalContextImages > 0 && isSmall && inputPathCount <= 1);
+	const imageBytes = Buffer.byteLength(blockData, "base64");
+	const totalBytesAfter = state.originalContextBytes + state.derivedCropBytes + imageBytes;
 	if (derived) {
-		state.derivedCropCount += 1;
-		if (state.derivedCropCount > MAX_DERIVED_CROP_OBSERVATIONS) {
+		if (
+			state.derivedCropCount + 1 > MAX_DERIVED_CROP_OBSERVATIONS ||
+			state.derivedCropBytes + imageBytes > MAX_TURN_DERIVED_IMAGE_BYTES ||
+			totalBytesAfter > MAX_TURN_TOTAL_IMAGE_BYTES
+		) {
 			return blockImage(
 				"blockedCropBudget",
-				`[Vision guard] Vision crop budget reached (${MAX_DERIVED_CROP_OBSERVATIONS} derived/cropped images this turn; ${formatDims(dims)}). Image bytes were not re-injected. Stop cropping/zooming and do not guess unreadable text — answer from available evidence, use OCR if available, or ask the user for a clearer original image.`,
+				`[Vision guard] Vision crop budget reached (${MAX_DERIVED_CROP_OBSERVATIONS} derived/cropped images / ${MAX_TURN_DERIVED_IMAGE_MIB} MiB derived / ${MAX_TURN_TOTAL_IMAGE_MIB} MiB total this turn; ${formatDims(dims)}). Image bytes were not re-injected. Stop cropping/zooming and do not guess unreadable text — answer from available evidence, use OCR if available, or ask the user for a clearer original image.`,
 			);
 		}
+		state.derivedCropCount += 1;
+		state.derivedCropBytes += imageBytes;
 	} else {
-		const imageBytes = Buffer.byteLength(blockData, "base64");
 		if (
 			state.originalContextImages + 1 > MAX_ORIGINAL_CONTEXT_IMAGES ||
-			state.originalContextBytes + imageBytes > MAX_TURN_ORIGINAL_IMAGE_BYTES
+			state.originalContextBytes + imageBytes > MAX_TURN_ORIGINAL_IMAGE_BYTES ||
+			totalBytesAfter > MAX_TURN_TOTAL_IMAGE_BYTES
 		) {
 			return blockImage(
 				"blockedOriginalBudget",
-				`[Vision guard] Turn image context budget reached (${MAX_ORIGINAL_CONTEXT_IMAGES} original images / ${MAX_TURN_ORIGINAL_IMAGE_MIB} MiB this turn; ${formatDims(dims)}). Image bytes were not injected. Summarize from the images already in context or continue in a follow-up turn.`,
+				`[Vision guard] Turn image context budget reached (${MAX_ORIGINAL_CONTEXT_IMAGES} original images / ${MAX_TURN_ORIGINAL_IMAGE_MIB} MiB this turn; ${MAX_TURN_TOTAL_IMAGE_MIB} MiB total cap; ${formatDims(dims)}). Image bytes were not injected. Summarize from the images already in context or continue in a follow-up turn.`,
 			);
 		}
 		state.originalContextImages += 1;
@@ -210,9 +275,10 @@ export function evaluateVisionToolResult(
 	if (event.toolName !== "read" && event.toolName !== "show_image") return UNCHANGED;
 	const imageCount = event.content.filter((b) => b.type === "image" && typeof b.data === "string").length;
 	if (imageCount === 0) return UNCHANGED;
-	const rawAttached = event.toolName === "show_image" ? extractAttachedPaths(event.details) : [];
-	const attachedPaths = rawAttached.length === imageCount ? rawAttached : [];
 	const paths = extractPaths(event.input);
+	const rawAttached = event.toolName === "show_image" ? extractAttachedPaths(event.details) : [];
+	const attachedPaths =
+		rawAttached.length === imageCount && isOrderedAttachedSubsequence(rawAttached, paths) ? rawAttached : [];
 	const nextContent: ContentBlock[] = [];
 	const notices: string[] = [];
 	let imageIdx = 0;

@@ -26,17 +26,16 @@ const DRAFTING_NEW_DOC_RE =
 const EXPLICIT_FLYWHEEL_RE =
 	/(?:(?:跑|进行|做|启动|执行)(?:一遍|一次)?(?:证据)?飞轮|\bevidence[- ]?flywheel\b)/iu;
 
-function isActionableReviewPrompt(prompt?: string): boolean {
-	if (!prompt) return false;
-	const cleaned = stripQuotedSegments(prompt).trim();
+function isActionableReviewCleaned(cleaned?: string): boolean {
 	if (!cleaned || NEGATED_REVIEW_RE.test(cleaned) || DRAFTING_NEW_DOC_RE.test(cleaned)) return false;
 	return REVIEW_DELIVERABLE_CUE_RE.test(cleaned) && !PURE_QA_QUESTION_RE.test(cleaned);
 }
 
 /** Maps routed capability domain IDs to a canonical `botId/playbook` route string, or `"none"`. */
 export function domainToBotRoute(domains: readonly string[], prompt?: string): string {
-	if (prompt && EXPLICIT_FLYWHEEL_RE.test(stripQuotedSegments(prompt))) return "analysis/evidence-flywheel";
-	if (domains.includes("writing-review") && isActionableReviewPrompt(prompt)) return "review/result-review";
+	const cleaned = prompt ? stripQuotedSegments(prompt).trim() : undefined;
+	if (cleaned && EXPLICIT_FLYWHEEL_RE.test(cleaned)) return "analysis/evidence-flywheel";
+	if (domains.includes("writing-review") && isActionableReviewCleaned(cleaned)) return "review/result-review";
 	for (const domain of domains) {
 		const route = DOMAIN_TO_BOT_ROUTE[domain];
 		if (route) return `${route.botId}/${route.playbook}`;
@@ -55,10 +54,16 @@ const QUOTED_ONLY_RE = /^[\s"'`“”‘’「」『』<>（）()]+$/u;
 function stripQuotedSegments(text: string): string {
 	return text
 		.replaceAll(/```[\s\S]*?```/gu, " ")
-		.replaceAll(/^\s*>.*$/gmu, " ")
+		.replaceAll(/^[ \t\f\v]*>[^\r\n]*$/gmu, " ")
 		.replaceAll(/`[^`]*`/gu, " ")
 		.replaceAll(/["“「『][^"”」』\n]{1,400}["”」』]/gu, " ")
 		.replaceAll(/(^|[\s(（[【,:：;；])['‘][^'’\n]{1,400}['’](?=$|[\s)）\]】,.，。:：;；!?！？])/gu, "$1 ");
+}
+
+function isExplicitReviewCleaned(cleaned: string): boolean {
+	if (!cleaned || QUOTED_ONLY_RE.test(cleaned)) return false;
+	if (NEGATED_REVIEW_RE.test(cleaned)) return false;
+	return EXPLICIT_REVIEW_RE.test(cleaned);
 }
 
 /**
@@ -66,11 +71,11 @@ function stripQuotedSegments(text: string): string {
  * excluding negations ("不要审核", "don't review") and quoted mentions.
  */
 export function isExplicitReviewRequest(prompt: string): boolean {
-	const cleaned = stripQuotedSegments(prompt).trim();
-	if (!cleaned || QUOTED_ONLY_RE.test(cleaned)) return false;
-	if (NEGATED_REVIEW_RE.test(cleaned)) return false;
-	return EXPLICIT_REVIEW_RE.test(cleaned);
+	return isExplicitReviewCleaned(stripQuotedSegments(prompt).trim());
 }
+
+const EXPLICIT_REVIEW_SUGGESTION =
+	'Explicit review requested: `subagent` is already active (do not call `tool_search` for `subagent`). Dispatch the read-only `review` bot directly via `subagent` (`bot: "review"`, `playbook: "result-review"` or `"plan-conformance"`, `review_files` listing the frozen plan/scripts/outputs, `waitMode: "async"`).';
 
 /**
  * Returns a direct one-step advisory action when the user explicitly requests review in a
@@ -79,7 +84,7 @@ export function isExplicitReviewRequest(prompt: string): boolean {
  */
 export function explicitReviewDispatchSuggestion(prompt: string, canDelegate: boolean): string | undefined {
 	if (!canDelegate || matchIntentGate(prompt) || !isExplicitReviewRequest(prompt)) return undefined;
-	return 'Explicit review requested: `subagent` is already active (do not call `tool_search` for `subagent`). Dispatch the read-only `review` bot directly via `subagent` (`bot: "review"`, `playbook: "result-review"` or `"plan-conformance"`, `review_files` listing the frozen plan/scripts/outputs, `waitMode: "async"`).';
+	return EXPLICIT_REVIEW_SUGGESTION;
 }
 
 /** Minimum routing confidence required before suggesting specialist bot delegation. */
@@ -96,16 +101,19 @@ const REVIEW_DELIVERABLE_CUE_RE =
 const PURE_QA_QUESTION_RE =
 	/(?:是什么|为什么|怎么理解|有什么区别|有哪些|在哪(?:里|儿)?|什么路径|什么状态|进度(?:如何|怎么样)|多少|\b(?:what|why|where|when|who|which)\s+(?:is|are|was|were)\b)/iu;
 
+function isShortDirectCleaned(cleaned: string): boolean {
+	if (!cleaned || cleaned.length > SHORT_DIRECT_QUERY_MAX_CHARS) return false;
+	if (MULTI_STEP_WORK_CUE_RE.test(cleaned)) return false;
+	if (PURE_QA_QUESTION_RE.test(cleaned)) return true;
+	return true;
+}
+
 /**
  * Returns true when a prompt is a short direct Q&A / status / path lookup (`<= 30` chars)
  * without explicit multi-step analysis, review, or writing cues.
  */
 export function isShortDirectQuery(prompt: string): boolean {
-	const cleaned = stripQuotedSegments(prompt).trim();
-	if (!cleaned || cleaned.length > SHORT_DIRECT_QUERY_MAX_CHARS) return false;
-	if (MULTI_STEP_WORK_CUE_RE.test(cleaned)) return false;
-	if (PURE_QA_QUESTION_RE.test(cleaned)) return true;
-	return true;
+	return isShortDirectCleaned(stripQuotedSegments(prompt).trim());
 }
 
 /** Returns a short advisory suggestion when routed domains match a specialist bot playbook. */
@@ -114,22 +122,23 @@ export function botDispatchSuggestion(
 	confidence?: number,
 	options?: { prompt?: string; canDelegate?: boolean },
 ): string | undefined {
-	if (options?.prompt && options.canDelegate) {
-		const explicit = explicitReviewDispatchSuggestion(options.prompt, options.canDelegate);
-		if (explicit) return explicit;
+	const prompt = options?.prompt;
+	const gated = prompt ? Boolean(matchIntentGate(prompt)) : false;
+	const cleaned = prompt ? stripQuotedSegments(prompt).trim() : undefined;
+	if (cleaned !== undefined && options?.canDelegate && !gated && isExplicitReviewCleaned(cleaned)) {
+		return EXPLICIT_REVIEW_SUGGESTION;
 	}
 	if (typeof confidence !== "number" || confidence < BOT_DISPATCH_MIN_CONFIDENCE) return undefined;
-	if (options?.prompt && (matchIntentGate(options.prompt) || isShortDirectQuery(options.prompt)))
-		return undefined;
+	if (cleaned !== undefined && (gated || isShortDirectCleaned(cleaned))) return undefined;
 	const conf = ` (confidence ${confidence.toFixed(2)})`;
 	const formatSuggestion = (botId: string, playbook: string) =>
 		`Routing suggestion: consider delegating to the ${botId} bot with playbook ${playbook}${conf}. This is only a suggestion and nothing has been dispatched; decide yourself, and if you delegate, follow the main-delegate playbook.`;
-	if (options?.prompt && EXPLICIT_FLYWHEEL_RE.test(stripQuotedSegments(options.prompt))) {
+	if (cleaned && EXPLICIT_FLYWHEEL_RE.test(cleaned)) {
 		return formatSuggestion("analysis", "evidence-flywheel");
 	}
 	for (const domain of domains) {
 		if (domain === "writing-review") {
-			if (isActionableReviewPrompt(options?.prompt)) return formatSuggestion("review", "result-review");
+			if (isActionableReviewCleaned(cleaned)) return formatSuggestion("review", "result-review");
 			continue;
 		}
 		const route = DOMAIN_TO_BOT_ROUTE[domain];

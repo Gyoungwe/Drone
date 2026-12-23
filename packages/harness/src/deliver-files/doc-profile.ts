@@ -25,22 +25,24 @@ const ALIAS_RULES: ReadonlyArray<readonly [DeliveryDocProfile, RegExp]> = [
 ];
 
 const MAX_HEAD_BYTES = 16 * 1024;
+export const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 const DATA_OR_SCRIPT_EXT_RE =
 	/\.(?:csv|tsv|xlsx|xls|ods|json|jsonl|parquet|h5|h5ad|rds|rdata|fasta|fa|fastq|fq|vcf|bed|bam|gff|gtf|py|r|sh|bash|zsh|pl|jl|sql|ipynb)$/i;
 const ANALYSIS_DIR_RE = /(?:^|\/)analysis-results(?:\/|$)/i;
 const MANUSCRIPT_DIR_RE = /(?:^|\/)manuscript(?:\/|$)/i;
 const MANUSCRIPT_NAME_RE = /(?:^|[^a-z])manuscript(?:[^a-z]|$)/i;
 const PROPOSAL_RE =
-	/基金|申请书|计划书|开题|研究计划|\bproposal\b|\bgrant\b|\bstudy\s+plan\b|不含结果|预期结果|拟开展|工作计划/i;
-const SURVEY_RE = /调研|综述|盘点|选型|评估报告|\bliterature\s+review\b|\bsurvey\b|\bscoping\b/i;
+	/基金|申请书|计划书|开题|研究计划|\bproposal\b|\bgrant\b|\bstudy[ \t]{1,8}plan\b|不含结果|预期结果|拟开展|工作计划/i;
+const SURVEY_RE = /调研|综述|盘点|选型|评估报告|\bliterature[ \t]{1,8}review\b|\bsurvey\b|\bscoping\b/i;
 const EMPIRICAL_RESULTS_RE =
-	/^\s*(?:#{1,6}\s*(?:\d+(?:\.\d+)*\.?\s*)?(?:results?|结果|实验结果|分析结果|研究结果)\s*$|\\section\*?\{\s*results?\s*\})/im;
+	/^[ \t]{0,16}(?:#{1,6}[ \t]{0,8}(?:\d+(?:\.\d+)*\.?[ \t]{0,8})?(?:results?|结果|实验结果|分析结果|研究结果)[ \t]{0,16}$|\\section\*?\{[ \t]{0,8}results?[ \t]{0,8}\})/im;
 const EMPIRICAL_CAPTION_RE =
-	/^\s*(?:#{1,6}\s+|\*{1,2}|_{1,2})?(?:Supplementary|Supp\.?|Extended\s+Data)?\s*(?:Figure|Fig\.?|Table)\s*S?\d+\s*(?:\*{1,2}|_{1,2})?\s*[:.—–-]/im;
+	/^[ \t]{0,16}(?:#{1,6}[ \t]{1,8}|\*{1,2}|_{1,2})?(?:Supplementary|Supp\.?|Extended[ \t]{1,8}Data)?[ \t]{0,8}(?:Figure|Fig\.?|Table)[ \t]{0,8}S?\d+[ \t]{0,8}(?:\*{1,2}|_{1,2})?[ \t]{0,8}[:.—–-]/im;
 const EMPIRICAL_STAT_RE =
-	/(?:\bp\s*(?:value)?\s*[<≤=]\s*0?\.\d+|\bfdr\s*[<≤=]\s*0?\.\d+|\bp[._-]?adj\s*[<≤=]\s*0?\.\d+|\bn\s*=\s*\d+\b)/i;
+	/(?:\bp\s{0,4}(?:value)?\s{0,4}[<≤=]\s{0,4}0?\.\d+|\bfdr\s{0,4}[<≤=]\s{0,4}0?\.\d+|\bp[._-]?adj\s{0,4}[<≤=]\s{0,4}0?\.\d+|\bn\s{0,4}=\s{0,4}\d+\b)/i;
 const FRONTMATTER_RE = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const FRONTMATTER_KEY_RE = /^\s*(?:doc_type|doc_profile|docProfile)\s*:\s*["']?([A-Za-z0-9_-]+)["']?\s*$/im;
+const FRONTMATTER_KEY_RE =
+	/^[ \t]{0,16}(?:doc_type|doc_profile|docProfile)[ \t]{0,8}:[ \t]{0,8}["']?([A-Za-z0-9_-]+)["']?[ \t]{0,16}$/im;
 
 export async function resolveConfinedRealPath(targetPath: string, realCwd: string | null) {
 	if (!realCwd) return null;
@@ -106,11 +108,14 @@ export async function resolveDeliveryProfile(input: {
 	realCwd: string | null;
 	explicitProfiles?: ReadonlyMap<string, DeliveryDocProfile> | Readonly<Record<string, DeliveryDocProfile>>;
 }): Promise<DeliveryDocProfile> {
-	const heads = await Promise.all(input.manuscriptText.map((p) => readHeadConfined(p, input.realCwd)));
+	const texts = await Promise.all(
+		input.manuscriptText.map((p) => readHeadConfined(p, input.realCwd, MAX_SCAN_BYTES)),
+	);
+	const heads = texts.map((t) => t.slice(0, MAX_HEAD_BYTES));
 	const rels = input.deliveredPaths.map((p) => normRelPath(p, input.cwd));
 	const hasDataOrScript = input.deliveredPaths.some((p) => DATA_OR_SCRIPT_EXT_RE.test(p));
-	const hasEmpiricalContent = heads.some(
-		(h) => EMPIRICAL_RESULTS_RE.test(h) || EMPIRICAL_CAPTION_RE.test(h) || EMPIRICAL_STAT_RE.test(h),
+	const hasEmpiricalContent = texts.some(
+		(t) => EMPIRICAL_RESULTS_RE.test(t) || EMPIRICAL_CAPTION_RE.test(t) || EMPIRICAL_STAT_RE.test(t),
 	);
 	const inAnalysis = rels.some((r) => ANALYSIS_DIR_RE.test(r));
 	const isManuscript = rels.some((r) => MANUSCRIPT_DIR_RE.test(r) || MANUSCRIPT_NAME_RE.test(basename(r)));
@@ -129,7 +134,10 @@ export async function resolveDeliveryProfile(input: {
 			: input.deliveredPaths.map((p) => (Object.hasOwn(map, p) ? map[p] : undefined));
 		const explicit = strictest(found.filter((p): p is DeliveryDocProfile => Boolean(p)));
 		if (explicit) {
-			if (inferredEmpirical && (hardEmpirical || explicit !== "prospective_proposal")) {
+			if (
+				inferredEmpirical &&
+				(hardEmpirical || !input.hasManuscript || explicit !== "prospective_proposal")
+			) {
 				return strictest([explicit, inferredEmpirical]) ?? inferredEmpirical;
 			}
 			return explicit;

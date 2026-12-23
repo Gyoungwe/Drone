@@ -1,6 +1,11 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { type DeliveryDocProfile, resolveConfinedRealPath, resolveDeliveryProfile } from "./doc-profile.ts";
+import {
+	type DeliveryDocProfile,
+	MAX_SCAN_BYTES,
+	resolveConfinedRealPath,
+	resolveDeliveryProfile,
+} from "./doc-profile.ts";
 
 export interface DanglingReference {
 	file: string;
@@ -29,19 +34,19 @@ const FIGURE_NAME_RE =
 const SOURCE_DATA_RE = /source[_ .-]?data/i;
 const REPRO_PATH_RE = /(?:^|\/)reproducibility(?:\/|$)/i;
 const REPRO_NAME_RE = /^reproducibility(?:\.(?:md|json|yaml|yml|txt))?$/i;
-const MAX_SCAN_BYTES = 2 * 1024 * 1024;
-const FIG_REF_RE = /\b(Supplementary|Supp\.?|Extended\s+Data)?\s*(?:Figure|Fig\.?)\s*(S?\d+)[a-z]?\b/gi;
-const TAB_REF_RE = /\b(Supplementary|Supp\.?)?\s*Table\s*(S?\d+)\b/gi;
+const FIG_REF_RE =
+	/\b(Supplementary|Supp\.?|Extended[ \t]{1,8}Data)?[ \t]{0,8}(?:Figure|Fig\.?)[ \t]{0,8}(S?\d+)[a-z]?\b/gi;
+const TAB_REF_RE = /\b(Supplementary|Supp\.?)?[ \t]{0,8}Table[ \t]{0,8}(S?\d+)\b/gi;
 const FIG_CAP_RE =
-	/^\s*(?:#{1,6}\s+|\*{1,2}|_{1,2})?(Supplementary|Supp\.?|Extended\s+Data)?\s*(?:Figure|Fig\.?)\s*(S?\d+)\s*(?:\*{1,2}|_{1,2})?\s*[:.—–-]/gim;
+	/^[ \t]{0,16}(?:#{1,6}[ \t]{1,8}|\*{1,2}|_{1,2})?(Supplementary|Supp\.?|Extended[ \t]{1,8}Data)?[ \t]{0,8}(?:Figure|Fig\.?)[ \t]{0,8}(S?\d+)[ \t]{0,8}(?:\*{1,2}|_{1,2})?[ \t]{0,8}[:.—–-]/gim;
 const TAB_CAP_RE =
-	/^\s*(?:#{1,6}\s+|\*{1,2}|_{1,2})?(Supplementary|Supp\.?)?\s*Table\s*(S?\d+)\s*(?:\*{1,2}|_{1,2})?\s*[:.—–-]/gim;
-const MD_IMG_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
-const LATEX_LABEL_RE = /\\label\{\s*(fig|tab)\s*:\s*(s?\d+)\s*\}/gi;
+	/^[ \t]{0,16}(?:#{1,6}[ \t]{1,8}|\*{1,2}|_{1,2})?(Supplementary|Supp\.?)?[ \t]{0,8}Table[ \t]{0,8}(S?\d+)[ \t]{0,8}(?:\*{1,2}|_{1,2})?[ \t]{0,8}[:.—–-]/gim;
+const MD_IMG_RE = /!\[([^\]\r\n]{0,500})\]\(([^)\r\n]{1,1024})\)/g;
+const LATEX_LABEL_RE = /\\label\{[ \t]{0,8}(fig|tab)[ \t]{0,8}:[ \t]{0,8}(s?\d+)[ \t]{0,8}\}/gi;
 const FILE_FIG_RE = /(?:^|[^a-z0-9])(supp(?:lementary)?[_ .-]*)?fig(?:ure)?[_ .-]*?(s?\d+)(?:[^0-9]|$)/i;
 const FILE_TAB_RE = /(?:^|[^a-z0-9])(supp(?:lementary)?[_ .-]*)?tab(?:le)?[_ .-]*?(s?\d+)(?:[^0-9]|$)/i;
 const PROSPECTIVE_LINE_RE =
-	/拟绘制|拟生成|拟制作|拟构建|拟设计|拟增加|拟补充|计划绘制|计划生成|预期.{0,12}(?:figure|fig\.?|table)|待绘制|待补充|占位|\bplanned\s+(?:figure|fig\.?|table)|\bto\s+be\s+(?:generated|drawn|plotted|added|prepared)|\bplaceholder\b/i;
+	/拟绘制|拟生成|拟制作|拟构建|拟设计|拟增加|拟补充|计划绘制|计划生成|预期.{0,12}(?:figure|fig\.?|table)|\bplanned[ \t]{1,8}(?:figure|fig\.?|table)/i;
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i;
 
 function normalizeId(prefix: string | undefined, num: string): string {
