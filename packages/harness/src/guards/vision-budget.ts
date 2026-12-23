@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+export const MAX_ORIGINAL_CONTEXT_IMAGES = 9;
+export const MAX_TURN_ORIGINAL_IMAGE_BYTES = 16 * 1024 * 1024;
 export const MAX_DERIVED_CROP_OBSERVATIONS = 3;
 export const SMALL_IMAGE_SHORT_EDGE_PX = 600;
 const MAX_JPEG_HEADER_SCAN_BYTES = 256 * 1024;
 const MAX_JPEG_SEGMENTS = 1024;
 const MAX_HEADER_B64_CHARS = Math.ceil(MAX_JPEG_HEADER_SCAN_BYTES / 3) * 4;
+const MAX_TURN_ORIGINAL_IMAGE_MIB = Math.round(MAX_TURN_ORIGINAL_IMAGE_BYTES / (1024 * 1024));
 
 export interface ImageDimensions {
 	readonly width: number;
@@ -16,34 +19,29 @@ export interface ImageDimensions {
 export interface VisionTurnState {
 	readonly seenHashes: Map<string, { dims?: ImageDimensions; path?: string }>;
 	derivedCropCount: number;
+	originalContextImages: number;
+	originalContextBytes: number;
 	totalContextImages: number;
 }
+
+const PNG_HEADER = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+const isIhdr = (b: Buffer) => b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52;
+const parseDimsFromB64 = (b64: string) =>
+	parseImageDimensions(Buffer.from(b64.slice(0, MAX_HEADER_B64_CHARS), "base64"));
 
 export function createVisionTurnState(): VisionTurnState {
 	return {
 		seenHashes: new Map(),
 		derivedCropCount: 0,
+		originalContextImages: 0,
+		originalContextBytes: 0,
 		totalContextImages: 0,
 	};
 }
 
 /** Pure Node Buffer header parser for PNG (IHDR) and JPEG (SOF) dimensions; zero platform dependencies. */
 export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
-	if (
-		buf.length >= 24 &&
-		buf[0] === 0x89 &&
-		buf[1] === 0x50 &&
-		buf[2] === 0x4e &&
-		buf[3] === 0x47 &&
-		buf[4] === 0x0d &&
-		buf[5] === 0x0a &&
-		buf[6] === 0x1a &&
-		buf[7] === 0x0a &&
-		buf[12] === 0x49 &&
-		buf[13] === 0x48 &&
-		buf[14] === 0x44 &&
-		buf[15] === 0x52
-	) {
+	if (buf.length >= 24 && PNG_HEADER.every((b, i) => buf[i] === b) && isIhdr(buf)) {
 		const width = buf.readUInt32BE(16);
 		const height = buf.readUInt32BE(20);
 		return width > 0 && height > 0 ? { width, height } : undefined;
@@ -80,26 +78,37 @@ export function parseImageDimensions(buf: Buffer): ImageDimensions | undefined {
 	return undefined;
 }
 
-const DERIVED_NAME_RE =
-	/(?:^|[/_.-])(?:crop|tile|zoom|slice|quad|strip|upscale|magnify|roi|patch|zoomed|cropped|t\d+)(?:[/_.-]|\d|$)/iu;
+const DERIVED_CROP_NAME_RE =
+	/(?:^|[/_.-])(?:crop|cropped|zoom|zoomed|upscale|upscaled|magnify|magnified|inset[_-]?zoom)(?:[/_.-]|\d|$)/iu;
 
-function isTempOrDerivedPath(filePath: string | undefined): boolean {
+function isSystemTempPath(filePath: string | undefined): boolean {
 	if (!filePath) return false;
-	const norm = filePath.replaceAll("\\", "/");
-	const normLower = norm.toLowerCase();
+	const normLower = filePath.replaceAll("\\", "/").toLowerCase();
 	const sysTmpLower = tmpdir().replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
-	if (
+	return (
 		normLower.startsWith("/tmp/") ||
 		normLower.startsWith("/private/tmp/") ||
 		normLower.startsWith("/var/folders/") ||
 		normLower.startsWith("/private/var/folders/") ||
-		(sysTmpLower && normLower.startsWith(`${sysTmpLower}/`)) ||
-		/\/temp\//iu.test(norm)
-	) {
-		return true;
-	}
-	const base = norm.split("/").pop() ?? "";
-	return DERIVED_NAME_RE.test(base);
+		(sysTmpLower.length > 0 && normLower.startsWith(`${sysTmpLower}/`)) ||
+		/\/temp\//iu.test(normLower)
+	);
+}
+
+function isDerivedCropImage(toolName: string, filePath: string | undefined): boolean {
+	if (!filePath) return false;
+	const isTemp = isSystemTempPath(filePath);
+	const base = filePath.replaceAll("\\", "/").split("/").pop() ?? "";
+	const matchesCropName = DERIVED_CROP_NAME_RE.test(base);
+	if (toolName === "show_image") return isTemp && matchesCropName;
+	return isTemp || matchesCropName;
+}
+
+function extractAttachedPaths(details: unknown): Array<string | undefined> {
+	if (!details || typeof details !== "object") return [];
+	const raw = (details as Record<string, unknown>).attachedPaths;
+	if (!Array.isArray(raw)) return [];
+	return raw.map((p) => (typeof p === "string" && p.trim().length > 0 ? p.trim() : undefined));
 }
 
 function extractPaths(input: unknown): string[] {
@@ -123,89 +132,109 @@ export interface VisionBudgetDecision {
 	readonly modified: boolean;
 	readonly blockedDuplicate: boolean;
 	readonly blockedCropBudget: boolean;
+	readonly blockedOriginalBudget: boolean;
 	readonly content?: ContentBlock[];
 }
 
-/**
- * Evaluates a `read` / `show_image` tool result against the per-turn vision budget.
- * - Blocks duplicate image content hashes within the same turn (no byte re-injection).
- * - Hard-stops derived/temp crop loops after `MAX_DERIVED_CROP_OBSERVATIONS` (3) context injections.
- * - Leaves UI-only calls (no image blocks in content) and distinct multi-image galleries untouched.
- */
+const UNCHANGED: VisionBudgetDecision = {
+	modified: false,
+	blockedDuplicate: false,
+	blockedCropBudget: false,
+	blockedOriginalBudget: false,
+};
+type BlockFlag = "blockedDuplicate" | "blockedCropBudget" | "blockedOriginalBudget";
+type ImageEvalResult = VisionBudgetDecision & { readonly keep: boolean; readonly notice?: string };
+
+function blockImage(reason: BlockFlag, notice: string): ImageEvalResult {
+	return { ...UNCHANGED, keep: false, modified: true, [reason]: true, notice };
+}
+
+function evaluateImageBlock(
+	state: VisionTurnState,
+	toolName: string,
+	blockData: string,
+	imgPath: string | undefined,
+	inputPathCount: number,
+): ImageEvalResult {
+	const hash = createHash("sha256").update(blockData).digest("hex");
+	const dims = parseDimsFromB64(blockData);
+	const existing = state.seenHashes.get(hash);
+	if (existing) {
+		return blockImage(
+			"blockedDuplicate",
+			`[Vision guard] Duplicate image skipped (${formatDims(existing.dims ?? dims)}): this image is already in the current turn's context. Repeatedly reading or upscaling/cropping will not add clarity — use text extraction/OCR if available, or ask the user for a higher-resolution source image.`,
+		);
+	}
+	const isSmall = dims !== undefined && Math.min(dims.width, dims.height) <= SMALL_IMAGE_SHORT_EDGE_PX;
+	const derived =
+		isDerivedCropImage(toolName, imgPath) ||
+		(toolName === "read" && state.totalContextImages > 0 && isSmall && inputPathCount <= 1);
+	if (derived) {
+		state.derivedCropCount += 1;
+		if (state.derivedCropCount > MAX_DERIVED_CROP_OBSERVATIONS) {
+			return blockImage(
+				"blockedCropBudget",
+				`[Vision guard] Vision crop budget reached (${MAX_DERIVED_CROP_OBSERVATIONS} derived/cropped images this turn; ${formatDims(dims)}). Image bytes were not re-injected. Stop cropping/zooming and do not guess unreadable text — answer from available evidence, use OCR if available, or ask the user for a clearer original image.`,
+			);
+		}
+	} else {
+		const imageBytes = Buffer.byteLength(blockData, "base64");
+		if (
+			state.originalContextImages + 1 > MAX_ORIGINAL_CONTEXT_IMAGES ||
+			state.originalContextBytes + imageBytes > MAX_TURN_ORIGINAL_IMAGE_BYTES
+		) {
+			return blockImage(
+				"blockedOriginalBudget",
+				`[Vision guard] Turn image context budget reached (${MAX_ORIGINAL_CONTEXT_IMAGES} original images / ${MAX_TURN_ORIGINAL_IMAGE_MIB} MiB this turn; ${formatDims(dims)}). Image bytes were not injected. Summarize from the images already in context or continue in a follow-up turn.`,
+			);
+		}
+		state.originalContextImages += 1;
+		state.originalContextBytes += imageBytes;
+	}
+	state.seenHashes.set(hash, { dims, path: imgPath });
+	state.totalContextImages += 1;
+	if (!isSmall || !dims) return { ...UNCHANGED, keep: true };
+	return {
+		...UNCHANGED,
+		keep: true,
+		modified: true,
+		notice: `[Vision note] Image resolution is ${formatDims(dims)}. Upscaling or cropping does not increase legibility; if small text is unreadable, use OCR or request a clearer source image.`,
+	};
+}
+
+/** Evaluates `read` / `show_image` tool results against decoupled original (9 / 16 MiB) and derived crop (3) budgets. */
 export function evaluateVisionToolResult(
 	state: VisionTurnState,
-	event: { toolName: string; input: unknown; content: readonly ContentBlock[] },
+	event: { toolName: string; input: unknown; details?: unknown; content: readonly ContentBlock[] },
 ): VisionBudgetDecision {
-	if (event.toolName !== "read" && event.toolName !== "show_image") {
-		return { modified: false, blockedDuplicate: false, blockedCropBudget: false };
-	}
-	const hasImages = event.content.some((block) => block.type === "image" && typeof block.data === "string");
-	if (!hasImages) {
-		return { modified: false, blockedDuplicate: false, blockedCropBudget: false };
-	}
-
+	if (event.toolName !== "read" && event.toolName !== "show_image") return UNCHANGED;
+	if (!event.content.some((b) => b.type === "image" && typeof b.data === "string")) return UNCHANGED;
+	const attachedPaths = extractAttachedPaths(event.details);
 	const paths = extractPaths(event.input);
 	const nextContent: ContentBlock[] = [];
 	const notices: string[] = [];
 	let imageIdx = 0;
-	let modified = false;
-	let blockedDuplicate = false;
-	let blockedCropBudget = false;
-
+	let flags = { ...UNCHANGED };
 	for (const block of event.content) {
 		if (block.type !== "image" || typeof block.data !== "string") {
 			nextContent.push(block);
 			continue;
 		}
-		const imgPath = paths[imageIdx] ?? paths[0];
+		const imgPath = attachedPaths.length > 0 ? attachedPaths[imageIdx] : (paths[imageIdx] ?? paths[0]);
 		imageIdx += 1;
-		const hash = createHash("sha256").update(block.data).digest("hex");
-		const headerSlice =
-			block.data.length > MAX_HEADER_B64_CHARS ? block.data.slice(0, MAX_HEADER_B64_CHARS) : block.data;
-		const dims = parseImageDimensions(Buffer.from(headerSlice, "base64"));
-
-		const existing = state.seenHashes.get(hash);
-		if (existing) {
-			modified = true;
-			blockedDuplicate = true;
-			notices.push(
-				`[Vision guard] Duplicate image skipped (${formatDims(existing.dims ?? dims)}): this image is already in the current turn's context. Repeatedly reading or upscaling/cropping will not add clarity — use text extraction/OCR if available, or ask the user for a higher-resolution source image.`,
-			);
-			continue;
-		}
-
-		const isSmall = dims !== undefined && Math.min(dims.width, dims.height) <= SMALL_IMAGE_SHORT_EDGE_PX;
-		const derived = isTempOrDerivedPath(imgPath);
-		if (derived || (state.totalContextImages > 0 && isSmall && paths.length <= 1)) {
-			state.derivedCropCount += 1;
-			if (state.derivedCropCount > MAX_DERIVED_CROP_OBSERVATIONS) {
-				modified = true;
-				blockedCropBudget = true;
-				notices.push(
-					`[Vision guard] Vision crop budget reached (${MAX_DERIVED_CROP_OBSERVATIONS} derived/cropped images this turn; ${formatDims(dims)}). Image bytes were not re-injected. Stop cropping/zooming and do not guess unreadable text — answer from available evidence, use OCR if available, or ask the user for a clearer original image.`,
-				);
-				continue;
-			}
-		}
-
-		state.seenHashes.set(hash, { dims, path: imgPath });
-		state.totalContextImages += 1;
-		nextContent.push(block);
-		if (isSmall && dims) {
-			modified = true;
-			notices.push(
-				`[Vision note] Image resolution is ${formatDims(dims)}. Upscaling or cropping does not increase legibility; if small text is unreadable, use OCR or request a clearer source image.`,
-			);
-		}
+		const res = evaluateImageBlock(state, event.toolName, block.data, imgPath, paths.length);
+		flags = {
+			modified: flags.modified || res.modified,
+			blockedDuplicate: flags.blockedDuplicate || res.blockedDuplicate,
+			blockedCropBudget: flags.blockedCropBudget || res.blockedCropBudget,
+			blockedOriginalBudget: flags.blockedOriginalBudget || res.blockedOriginalBudget,
+		};
+		if (res.keep) nextContent.push(block);
+		if (res.notice) notices.push(res.notice);
 	}
-
-	if (!modified) {
-		return { modified: false, blockedDuplicate: false, blockedCropBudget: false };
-	}
-	for (const notice of notices) {
-		nextContent.push({ type: "text", text: notice });
-	}
-	return { modified: true, blockedDuplicate, blockedCropBudget, content: nextContent };
+	if (!flags.modified) return UNCHANGED;
+	for (const notice of notices) nextContent.push({ type: "text", text: notice });
+	return { ...flags, content: nextContent };
 }
 
 /** Registers the per-turn vision hard-budget guard (`read` and `show_image`). */
@@ -224,6 +253,7 @@ export function registerVisionBudgetGuard(pi: ExtensionAPI): void {
 		const decision = evaluateVisionToolResult(state, {
 			toolName: event.toolName,
 			input: event.input,
+			details: event.details,
 			content: (event.content ?? []) as readonly ContentBlock[],
 		});
 		if (!decision.modified || !decision.content) return undefined;
