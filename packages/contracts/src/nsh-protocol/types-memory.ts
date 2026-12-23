@@ -20,6 +20,7 @@ export interface MemoryProposal {
 	sourceSessionId?: string;
 	sourceSessionTitle?: string;
 	sourceProjectCwd?: string;
+	readonly legacyUnscoped?: boolean;
 	title: string;
 	summary: string;
 	basis?: MemoryProposalBasis;
@@ -31,8 +32,34 @@ export interface MemoryProposal {
 	status: "pending" | "accepted" | "dismissed";
 }
 
+export interface MemoryProposalListFilter {
+	readonly sessionId?: string;
+	readonly projectCwd?: string;
+	readonly includeLegacy?: boolean;
+}
+
+export interface RecentAcceptedMemoryFilter {
+	readonly sessionId?: string;
+	readonly projectCwd?: string;
+	readonly scope?: "session" | "project";
+	readonly limit?: number;
+}
+
+export interface RecentAcceptedMemory {
+	readonly id: string;
+	readonly title: string;
+	readonly layer: "project" | "global";
+	readonly file?: string;
+	readonly projectCwd?: string;
+	readonly sessionId?: string;
+	readonly source: "proposal" | "memory_save";
+	readonly acceptedAt: number;
+	readonly revisionId?: string;
+}
+
 export interface ResolveProposalOptions {
 	readonly projectCwd?: string;
+	readonly expectedSessionId?: string;
 	readonly editedTitle?: string;
 	readonly editedContent?: string;
 	readonly suggestedType?: MemoryProposalType;
