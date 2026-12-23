@@ -19,6 +19,7 @@ export interface ChildBatchWakeupMeta {
 	readonly botName?: string;
 	readonly expectedCount?: number;
 	readonly status: ChildBatchTerminalStatus;
+	readonly outcome?: string;
 	readonly verdict?: string;
 	readonly handoffId?: string;
 	readonly reportPath?: string;
@@ -59,6 +60,8 @@ export interface ChildBatchBarrierOptions {
 		key: string,
 		text: string,
 		batchId: string,
+		settledCount?: number,
+		totalCount?: number,
 	) => void | Promise<void>;
 }
 
@@ -369,8 +372,9 @@ export class ChildBatchBarrier {
 			const settledCount = [...batch.members.values()].filter((m) => m.status !== "running").length;
 			const totalCount = Math.max(batch.expectedCount, batch.members.size);
 			const flushed = this.buildFlush(batch, "timeout", settledCount, totalCount, true);
+			const flush = this.onTimeoutFlush;
 			void Promise.resolve(
-				this.onTimeoutFlush?.(batch.parentSessionId, flushed.key, flushed.text, batch.batchId),
+				flush?.(batch.parentSessionId, flushed.key, flushed.text, batch.batchId, settledCount, totalCount),
 			).catch(() => undefined);
 		}, batch.timeoutMs);
 		batch.timer.unref?.();

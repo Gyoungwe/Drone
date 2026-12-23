@@ -1,6 +1,9 @@
 import {
 	BOT_PROPOSAL_CUSTOM_TYPE,
+	CHILD_WAKEUP_CUSTOM_TYPE,
+	type ChildWakeupDetails,
 	CONTEXT_RECALL_CUSTOM_TYPE,
+	childWakeupDetailsFromUnknown,
 	contextRecallDisplay,
 	routeHintDisplay,
 	type SessionMessage,
@@ -16,6 +19,7 @@ export const ARTIFACT_COMMENTS_REF_TYPE = "drone:artifact-comments-ref/v1";
 export const receiptEntries = new WeakMap<object, unknown>();
 export const dispatchResultEntries = new WeakMap<object, unknown>();
 export const commentRefEntries = new WeakMap<object, unknown>();
+export const childWakeupEntries = new WeakMap<object, ChildWakeupDetails>();
 
 const CUSTOM_ENTRY_TYPES = new Set<string>([
 	RECEIPT_TYPE,
@@ -79,6 +83,14 @@ export function customAssistantMessage(
 		const marker = createHostMarker(raw.timestamp ?? 0);
 		dispatchResultEntries.set(marker, raw.details);
 		return marker;
+	}
+	if (raw.role === "custom" && raw.customType === CHILD_WAKEUP_CUSTOM_TYPE) {
+		const details = childWakeupDetailsFromUnknown(raw.details);
+		if (details) {
+			const marker = createHostMarker(raw.timestamp ?? 0);
+			childWakeupEntries.set(marker, details);
+			return marker;
+		}
 	}
 	const report = taskStatusDisplay(raw);
 	const route = report ? null : routeHintDisplay(raw);

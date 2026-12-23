@@ -1,6 +1,9 @@
-interface ParentWakeup {
+import type { ChildWakeupDetails } from "@drone/shared";
+
+export interface ParentWakeup {
 	key: string;
 	text: string;
+	details: ChildWakeupDetails;
 }
 
 /** Serializes every writer of a live child session and retains bounded parent wakeups. */
@@ -27,7 +30,7 @@ export class SessionControlCoordination {
 		}
 	}
 
-	queueWakeup(sessionId: string, key: string, text: string): boolean {
+	queueWakeup(sessionId: string, key: string, text: string, details: ChildWakeupDetails): boolean {
 		if (this.wakeupKeys.has(key)) return false;
 		this.wakeupKeys.add(key);
 		this.wakeupOrder.push(key);
@@ -36,7 +39,7 @@ export class SessionControlCoordination {
 			if (expired) this.wakeupKeys.delete(expired);
 		}
 		const queue = this.wakeups.get(sessionId) ?? [];
-		queue.push({ key, text });
+		queue.push({ key, text, details });
 		this.wakeups.set(sessionId, queue);
 		return true;
 	}
