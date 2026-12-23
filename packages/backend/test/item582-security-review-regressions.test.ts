@@ -8,6 +8,7 @@ import {
 	updateMcpServerStructured,
 	validateHttpsUrl,
 } from "../src/nsh-host/handlers/acp-detect";
+import { installCatalogConnector } from "../src/nsh-host/handlers/connectors-catalog";
 import { createMcpActionHandlers } from "../src/nsh-host/handlers/settings-mcp-actions";
 import { DRONE_SOURCE_LOCK_FILENAME } from "../src/nsh-host/handlers/skills-security";
 import { createNshRouter } from "../src/nsh-host/router";
@@ -214,6 +215,56 @@ it("mcp-validation: rejects conflicting url+command and obfuscated loopback enco
 	]) {
 		expect(() => validateHttpsUrl(obfuscated, { allowLoopback: true })).toThrow();
 	}
+});
+
+it("mcp-crud: allows loopback HTTP in manual add/update while blocking non-loopback and catalog loopback", async () => {
+	const root = await makeTemp();
+	const agentDir = join(root, "agent");
+	await mkdir(agentDir, { recursive: true });
+
+	const added = await addMcpServerStructured(agentDir, {
+		name: "local-ip",
+		transport: "https",
+		url: "http://127.0.0.1:8787/mcp",
+	});
+	expect(added.url).toBe("http://127.0.0.1:8787/mcp");
+
+	const updated = await updateMcpServerStructured(agentDir, "local-ip", {
+		transport: "streamable-http",
+		url: "http://localhost:3000/mcp",
+	});
+	expect(updated.url).toBe("http://localhost:3000/mcp");
+
+	for (const blocked of [
+		"http://169.254.169.254/latest",
+		"http://10.0.0.1/mcp",
+		"http://0x7f000001/mcp",
+		"http://example.com/mcp",
+	]) {
+		await expect(
+			addMcpServerStructured(agentDir, { name: "bad-add", transport: "https", url: blocked }),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
+		await expect(updateMcpServerStructured(agentDir, "local-ip", { url: blocked })).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
+	}
+
+	const ctx: NshHostContext = {
+		backend: {},
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		emitEvent: () => undefined,
+	};
+	await expect(
+		installCatalogConnector(ctx, {
+			id: "ext-loopback",
+			name: "ext-loopback",
+			transport: "streamable-http",
+			url: "http://127.0.0.1:8787/mcp",
+		}),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	expect(() => validateHttpsUrl("http://127.0.0.1:8787/mcp")).toThrow();
 });
 
 it("settings-mcp-actions: canonicalizes project cwd before triggering reload in refreshMcpServer", async () => {

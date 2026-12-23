@@ -123,7 +123,7 @@ export async function addMcpServerStructured(
 	const exposure = validateExposure(input.exposure);
 	const entryConfig: Record<string, unknown> = { exposure };
 	if (transport === "https") {
-		entryConfig.url = validateHttpsUrl(input.url);
+		entryConfig.url = validateHttpsUrl(input.url, { allowLoopback: true });
 		if (input.headers !== undefined) {
 			const headers = validateHttpHeadersPatch(input.headers);
 			if (headers) entryConfig.headers = headers;
@@ -169,7 +169,7 @@ function applyTransportAndFieldPatch(
 		requestedTransport === "stdio" || (patch.command !== undefined && requestedTransport !== "https");
 
 	if (isSwitchToHttps) {
-		next.url = validateHttpsUrl(patch.url ?? current.url);
+		next.url = validateHttpsUrl(patch.url ?? current.url, { allowLoopback: true });
 		clearStdioFields(next);
 	} else if (isSwitchToStdio) {
 		next.command = validateStdioCommand(patch.command ?? current.command);
