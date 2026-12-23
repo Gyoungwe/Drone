@@ -6,7 +6,7 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-models", "models.json", "settings/settings", "secret"],
 	["agent-analysis-evidence", "analysis/evidence", "analysis/evidence", "private"],
 	["agent-settings", "settings.json", "settings/settings", "config"],
-	["agent-npm-packages", "npm/package.json", "packages/admin", "config"],
+	["agent-npm-packages", "npm/package.json", "services/packages", "config"],
 	[
 		"agent-plugin-credentials",
 		"plugin-credentials.json",
@@ -58,7 +58,7 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-global-channel", "drone/channel", "dispatch/channel", "private"],
 	["agent-permissions", "drone/permissions.json", "permissions/settings", "config"],
 	["agent-permission-audit", "drone/permission-audit.jsonl", "permissions/audit", "private"],
-	["agent-institutional", "drone/institutional.json", "institutional/config", "private"],
+	["agent-institutional", "drone/institutional.json", "retired/institutional (rollback copy)", "private"],
 	["agent-trust", "trust.json", "project/trust", "private"],
 	["agent-workspaces", "drone/workspaces.json", "project/workspace-store", "private"],
 	["agent-projects", "drone/drone-projects.json", "project/project-roster", "private"],

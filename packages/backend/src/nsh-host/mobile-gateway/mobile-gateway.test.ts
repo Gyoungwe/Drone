@@ -1,10 +1,10 @@
 import type { NetworkInterfaceInfo } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { bootMobileScript, walkEls } from "../../../test/helpers/mobile-web-test-harness";
 import { resolveGatewayOrigin, scoreGatewayInterfaceAddress } from "../handlers/mobile-link-handler";
 import type { DroneEvent } from "../types";
 import { renderMobileWebHtml } from "./mobile-web-app";
 import { buildMobileWebScript } from "./mobile-web-script";
-import { bootMobileScript, walkEls } from "./mobile-web-test-harness";
 import { hashMobileToken, isAllowedMobileRpc, type MobileLinkPersisted } from "./policy";
 import { MobileGatewayServer } from "./server";
 

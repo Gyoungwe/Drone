@@ -4,8 +4,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PackageService } from "../services/packages";
 import { SessionRegistry } from "../session/registry";
-import { PackageAdmin } from "./admin";
+import { withDefaultPackageDeps } from "./defaults";
 import { fetchGitSnapshot, validateGitRef, validateGitUrl } from "./source-tree";
 
 const roots: string[] = [];
@@ -20,7 +21,9 @@ async function setup() {
 	const agentDir = join(root, "agent");
 	await mkdir(agentDir);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
-	const admin = new PackageAdmin({ registry: new SessionRegistry(), defaultCwd: root });
+	const admin = new PackageService(
+		withDefaultPackageDeps({ registry: new SessionRegistry(), defaultCwd: root }),
+	);
 	return { root, agentDir, admin };
 }
 

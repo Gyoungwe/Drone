@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { bootMobileScript, walkEls } from "../../../test/helpers/mobile-web-test-harness";
 import { byteRange, MobileAssets } from "./mobile-asset";
-import { bootMobileScript, walkEls } from "./mobile-web-test-harness";
 import type { MobileLinkPersisted } from "./policy";
 import { MobileGatewayServer } from "./server";
 

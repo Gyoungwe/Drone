@@ -24,7 +24,6 @@ import {
 	type ComputeRemoteOperation,
 	createComputeServiceAdapter,
 } from "./services/compute-adapter";
-import type { InstitutionalServicePort } from "./services/institutional";
 import type { ItemsServicePort } from "./services/items";
 import { createMemoryServicePort, type MemoryServicePort } from "./services/memory-port";
 import {
@@ -88,8 +87,6 @@ export interface BackendServices {
 	sessionPermissions: SessionPermissionServicePort;
 	/** Zotero integration status service. */
 	zotero: ZoteroServicePort;
-	/** Institutional access configuration and session probe boundary. */
-	institutional: InstitutionalServicePort;
 	/** Session-scoped subagent panel and settings discovery boundary. */
 	subagents: SubagentServicePort;
 	/** Bot roster, definitions, confirmation and run index (renderer Bots page only). */
@@ -328,7 +325,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		approvals: sessions.approvals,
 		sessionPermissions: sessions.sessionPermissions,
 		zotero: sessions.zotero,
-		institutional: sessions.institutional,
 		subagents: sessions.subagents,
 		bots: botService,
 		items,

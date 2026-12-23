@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { bootMobileScript, walkEls } from "../../../test/helpers/mobile-web-test-harness";
 import { renderMobileWebHtml } from "./mobile-web-app";
-import { bootMobileScript, walkEls } from "./mobile-web-test-harness";
 
 describe("mobile web break-ui worst-case resilience", () => {
 	it("formats thousands separators, omits empty optional permission subjects, middle-truncates long filenames, and caps 1,000+ rows at 80", async () => {

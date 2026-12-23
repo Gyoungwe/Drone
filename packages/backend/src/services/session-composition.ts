@@ -4,7 +4,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { HarnessSettingsLatest } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
-import { PackageAdmin } from "../packages/admin";
+import { withDefaultPackageDeps } from "../packages/defaults";
 import { ProjectResourceLoader } from "../project/trust-loader";
 import { addAllowedPattern } from "../project/workspace-store";
 import { createDroneRuntime } from "../runtime";
@@ -27,6 +27,7 @@ import {
 import { createDefaultStorageRegistry } from "../storage/registry";
 import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "./approvals";
 import { registerLiveSubagentSession } from "./live-subagent-registration";
+import { PackageService } from "./packages";
 import { PermissionSettingsService } from "./permissions";
 import { ProjectTrustService } from "./project-trust";
 import { readProjectTrustState } from "./project-trust-remedy";
@@ -59,9 +60,8 @@ async function ensureParentSessionOpen(host: SessionHost, sessionId: string): Pr
 		opening = (async () => {
 			const metas = await host.listAllSessions();
 			const meta = metas.find((item) => item.sessionId === sessionId);
-			if (!meta?.sessionFile || meta.readOnly || meta.archived || meta.sessionKind === "subagent") {
+			if (!meta?.sessionFile || meta.readOnly || meta.archived || meta.sessionKind === "subagent")
 				return false;
-			}
 			await host.openSession(meta.sessionFile);
 			return Boolean(host.registry.get(sessionId));
 		})().finally(() => {
@@ -191,22 +191,22 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		legacyInquiryDir: options.legacyInquiryDir,
 		logDir: process.env.PI_LOG_DIR,
 	});
-	service.projectTrust = new ProjectTrustService({
-		onRequest: (request) => service.dispatchTrustRequest(request),
-	});
+	service.projectTrust = new ProjectTrustService({ onRequest: (r) => service.dispatchTrustRequest(r) });
 	const packageVersions = new SessionPackageVersions(
 		service.runtime.scheduler,
 		options.defaultCwd || process.cwd(),
 	);
-	service.packages = new PackageAdmin({
-		registry: service.registry,
-		defaultCwd: options.defaultCwd,
-		traces: service.traces,
-		packageVersions,
-		isProjectTrusted: (dir) => readProjectTrustState(service, dir).trusted,
-		...(options.isBuiltinPackage ? { isBuiltinPackage: options.isBuiltinPackage } : {}),
-		...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-	});
+	service.packages = new PackageService(
+		withDefaultPackageDeps({
+			registry: service.registry,
+			defaultCwd: options.defaultCwd,
+			traces: service.traces,
+			packageVersions,
+			isProjectTrusted: (dir) => readProjectTrustState(service, dir).trusted,
+			...(options.isBuiltinPackage ? { isBuiltinPackage: options.isBuiltinPackage } : {}),
+			...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+		}),
+	);
 	service.projectLoader = new ProjectResourceLoader({
 		trustStore: service.projectTrust.store,
 		ask: (dir, opts) => service.projectTrust.ask(dir, opts),

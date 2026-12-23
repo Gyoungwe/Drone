@@ -15,9 +15,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
+import { makeSingleFileTarGz, makeTestKeyPair } from "../../test/helpers/updates-test-helpers";
 import { createUpdateHandlers } from "./handlers/updates";
 import { requestAppRestart, resolveMacosAppBundlePath } from "./handlers/updates-restart";
-import { makeSingleFileTarGz, makeTestKeyPair } from "./handlers/updates-test-helpers";
 import { verifyNshHotManifest } from "./nsh-updater-crypto";
 import {
 	applyUiNshPackageUpdate,

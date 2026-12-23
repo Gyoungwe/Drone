@@ -6,11 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
+import {
+	makeSingleFileTarGz,
+	makeTestKeyPair,
+	signHotManifest,
+} from "../../../test/helpers/updates-test-helpers";
 import { runSlotSelfCheck } from "../nsh-updater-self-check";
 import { applyHotUpdateToSlot, readHotSlotsState } from "../nsh-updater-slots";
 import type { DroneEvent, NshHostContext, UpdateCheckResult } from "../types";
 import { createUpdateHandlers } from "./updates";
-import { makeSingleFileTarGz, makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 

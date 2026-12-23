@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { type PackageManager, PackageService, type PackageServiceDependencies } from "../services/packages";
+import type { PackageManager, PackageServiceDependencies } from "../services/packages";
 import { packageHasPiResources } from "../session-engine/package-resources";
 import { DefaultPackageManager, getAgentDir, SettingsManager } from "../session-engine/sdk";
 import { createFirstPartyReleaseResolver } from "./first-party-releases";
@@ -34,25 +34,17 @@ function createSourceInstaller(cwd: string, isBuiltinPackage?: (name: string) =>
 	});
 }
 
-/**
- * @deprecated Import PackageService from `../services/packages` and inject a
- * package-manager factory instead. This adapter keeps the Pi SDK construction
- * in the existing R1 compatibility location during the v2 migration.
- */
-export class PackageAdmin extends PackageService {
-	constructor(
-		deps: Omit<PackageServiceDependencies, "packageManagerFactory"> & {
-			packageManagerFactory?: PackageServiceDependencies["packageManagerFactory"];
-		},
-	) {
-		super({
-			...deps,
-			packageManagerFactory: deps.packageManagerFactory ?? createDefaultPackageManager,
-			firstPartyReleaseResolver:
-				deps.firstPartyReleaseResolver ?? createFirstPartyReleaseResolver(getAgentDir()),
-			sourceInstaller:
-				deps.sourceInstaller ??
-				createSourceInstaller(deps.defaultCwd ?? process.cwd(), deps.isBuiltinPackage),
-		});
-	}
+export function withDefaultPackageDeps(
+	deps: Omit<PackageServiceDependencies, "packageManagerFactory"> & {
+		packageManagerFactory?: PackageServiceDependencies["packageManagerFactory"];
+	},
+): PackageServiceDependencies {
+	return {
+		...deps,
+		packageManagerFactory: deps.packageManagerFactory ?? createDefaultPackageManager,
+		firstPartyReleaseResolver:
+			deps.firstPartyReleaseResolver ?? createFirstPartyReleaseResolver(getAgentDir()),
+		sourceInstaller:
+			deps.sourceInstaller ?? createSourceInstaller(deps.defaultCwd ?? process.cwd(), deps.isBuiltinPackage),
+	};
 }
