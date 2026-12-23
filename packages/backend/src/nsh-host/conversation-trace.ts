@@ -3,7 +3,7 @@ import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as
 import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
 import { sanitizeErrorMessage } from "./hardening";
-import { formatWakeupNotice, isReceiptMarker, WAKEUP_USER_MESSAGE_RE } from "./receipt-projection";
+import { isChildWakeupMarker, isReceiptMarker, resolveWakeupNotice } from "./receipt-projection";
 import { replayReceiptsWithStore } from "./receipt-replay";
 import type { ReceiptScope } from "./receipt-store";
 import {
@@ -338,12 +338,12 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 		if (isReceiptMarker(m)) continue;
 		const createdAt = m.timestamp ?? 0;
 		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
+		const wakeupNotice = resolveWakeupNotice(m);
+		if (wakeupNotice) {
+			rows.push({ id, role: "system", content: wakeupNotice, createdAt });
+			continue;
+		}
 		if (m.role === "user") {
-			const wakeup = WAKEUP_USER_MESSAGE_RE.exec(m.text.trimStart());
-			if (wakeup?.[1] && wakeup[2]) {
-				rows.push({ id, role: "system", content: formatWakeupNotice(wakeup[1], wakeup[2]), createdAt });
-				continue;
-			}
 			const commentRefs = commentRefsByIndex.get(index);
 			const content = stripArtifactReviewCommentsBlock(m.text);
 			rows.push({ id, role: "user", content, createdAt, ...(commentRefs ? { commentRefs } : {}) });
@@ -373,7 +373,7 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 			});
 		if (m.stopReason === "error") pending.push(modelErrorStep(m.errorMessage));
 		const nextVisible = raw.slice(index + 1).find((item) => !isReceiptMarker(item));
-		const hasNextAssistant = nextVisible?.role === "assistant";
+		const hasNextAssistant = nextVisible?.role === "assistant" && !isChildWakeupMarker(nextVisible);
 		if (!m.text.trim() && (hasNextAssistant || !pending.some((s) => s.status === "error"))) continue;
 		rows.push({
 			id,

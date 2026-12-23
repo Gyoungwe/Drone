@@ -1,4 +1,4 @@
-import type { PromptReceipt } from "@drone/shared";
+import { CHILD_WAKEUP_CUSTOM_TYPE, type PromptReceipt } from "@drone/shared";
 import { expect, it, vi } from "vitest";
 import { PendingQueueCoordinator, QUEUE_FULL_MESSAGE } from "../session/pending-queue";
 import type { RegisteredSession } from "../session/registry";
@@ -158,8 +158,17 @@ it("enforces the three-message queue for child controls and uses followUp for pa
 	await expect(fixture.service.enqueueParentWakeup("parent-1", "run-1:4", "Child completed")).resolves.toBe(
 		true,
 	);
-	expect(fixture.streamingBehaviors.at(-1)).toBe("followUp");
-	expect(fixture.pendingQueue.count("parent-1")).toBe(1);
+	expect(fixture.customMessages).toHaveLength(1);
+	expect(fixture.customMessages[0]).toMatchObject({
+		message: {
+			customType: CHILD_WAKEUP_CUSTOM_TYPE,
+			display: false,
+			content: "Child completed",
+			details: { v: 1, key: "run-1:4", kind: "single", runId: "run-1" },
+		},
+		options: { triggerTurn: true, deliverAs: "followUp" },
+	});
+	expect(fixture.pendingQueue.count("parent-1")).toBe(0);
 });
 
 it("wakes an idle parent and does not revive one suppressed by abort", async () => {
@@ -169,7 +178,9 @@ it("wakes an idle parent and does not revive one suppressed by abort", async () 
 	await expect(fixture.service.enqueueParentWakeup("parent-1", "run-1:4", "Child completed")).resolves.toBe(
 		true,
 	);
-	expect(fixture.streamingBehaviors).toEqual(["followUp"]);
+	expect(fixture.customMessages).toHaveLength(1);
+	expect(fixture.customMessages[0]?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
+	expect(fixture.streamingBehaviors).toEqual([]);
 	expect(fixture.pendingQueue.count("parent-1")).toBe(0);
 
 	const stopped = makeSession("stopped-parent", false);
@@ -183,7 +194,7 @@ it("wakes an idle parent and does not revive one suppressed by abort", async () 
 	await expect(
 		fixture.service.enqueueParentWakeup("stopped-parent", "run-2:1", "Do not restart"),
 	).resolves.toBe(false);
-	expect(fixture.streamingBehaviors).toEqual(["followUp"]);
+	expect(fixture.customMessages).toHaveLength(1);
 });
 
 function makeSession(sessionId: string, isStreaming: boolean): RegisteredSession["session"] {
@@ -202,6 +213,7 @@ function makeSessionControlFixture(isStreaming: boolean) {
 	const child = makeSession("child-1", isStreaming);
 	registry.addLiveSubagent(makeEntry({ session: child }));
 	const streamingBehaviors: string[] = [];
+	const customMessages: Array<{ message: unknown; options: unknown }> = [];
 	const pendingQueue = new PendingQueueCoordinator<RegisteredSession["session"]>({
 		clearQueue: () => ({ steering: [], followUp: [] }),
 		steer: async () => undefined,
@@ -215,6 +227,9 @@ function makeSessionControlFixture(isStreaming: boolean) {
 				streamingBehaviors.push(options?.streamingBehavior ?? "followUp");
 				options?.preflightResult?.(isStreaming ? "queued" : "started");
 			}),
+			sendCustomMessage: vi.fn(async (_session, message, options) => {
+				customMessages.push({ message, options });
+			}),
 		} as never,
 		recovery: { isRecovering: () => false } as never,
 		modelWait: { cleanup: vi.fn() } as never,
@@ -226,7 +241,13 @@ function makeSessionControlFixture(isStreaming: boolean) {
 		emitEvent: vi.fn(),
 		log: { info: vi.fn() },
 	};
-	return { registry, pendingQueue, service: new SessionControlService(host), streamingBehaviors };
+	return {
+		registry,
+		pendingQueue,
+		service: new SessionControlService(host),
+		streamingBehaviors,
+		customMessages,
+	};
 }
 
 function failMissingSession(): never {

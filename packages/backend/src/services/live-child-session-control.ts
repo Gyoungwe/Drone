@@ -1,4 +1,9 @@
-import type { ImageInput, PromptReceipt } from "@drone/shared";
+import {
+	CHILD_WAKEUP_CUSTOM_TYPE,
+	type ChildWakeupDetails,
+	type ImageInput,
+	type PromptReceipt,
+} from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { QUEUE_FULL_MESSAGE } from "../session/pending-queue";
@@ -13,11 +18,15 @@ import { SessionControlCoordination } from "./session-control-coordination";
 
 const log = createLogger("backend");
 const DEFAULT_WAKEUP_RETRY_DELAYS_MS = [1000, 3000, 8000] as const;
+const WAKEUP_LINE_RE = /^Child run (run-[A-Za-z0-9_-]+) settled with outcome ([a-z_]+)\./;
 
 export interface LiveChildSessionControlOptions {
 	readonly wakeupRetryDelaysMs?: readonly number[];
 	readonly batchTimeoutMs?: number;
 }
+
+type WakeupHost = Pick<SessionControlHost, "registry" | "requireSession"> &
+	Partial<Pick<SessionControlHost, "sessionEngine" | "recovery" | "flushPendingReload">>;
 
 type Prompt = (
 	sessionId: string,
@@ -26,6 +35,24 @@ type Prompt = (
 	images?: ImageInput[],
 	requestId?: string,
 ) => Promise<PromptReceipt>;
+
+function buildSingleWakeupDetails(
+	key: string,
+	text: string,
+	batchMeta?: ChildBatchWakeupMeta,
+): ChildWakeupDetails {
+	const match = WAKEUP_LINE_RE.exec(text.trimStart());
+	const runId = batchMeta?.runId ?? match?.[1] ?? key.split(":")[0];
+	const outcome = batchMeta?.outcome ?? match?.[2] ?? batchMeta?.status;
+	return {
+		v: 1,
+		key,
+		kind: "single",
+		...(runId ? { runId } : {}),
+		...(outcome ? { outcome } : {}),
+		...(batchMeta?.botName ? { botName: batchMeta.botName } : {}),
+	};
+}
 
 /** One write queue shared by the parent extension and user controls for each live child. */
 export class LiveChildSessionControl {
@@ -36,14 +63,23 @@ export class LiveChildSessionControl {
 	private readonly batchBarrier: ChildBatchBarrier;
 
 	constructor(
-		private readonly host: Pick<SessionControlHost, "registry" | "requireSession">,
+		private readonly host: WakeupHost,
 		private readonly prompt: Prompt,
 		options?: LiveChildSessionControlOptions,
 	) {
 		this.retryDelays = options?.wakeupRetryDelaysMs ?? DEFAULT_WAKEUP_RETRY_DELAYS_MS;
 		this.batchBarrier = new ChildBatchBarrier({
 			defaultTimeoutMs: options?.batchTimeoutMs,
-			onTimeoutFlush: (parentSessionId, key, text) => void this.enqueueWakeup(parentSessionId, key, text),
+			onTimeoutFlush: (parentSessionId, key, text, batchId, settledCount, totalCount) =>
+				void this.enqueuePreparedWakeup(parentSessionId, key, text, {
+					v: 1,
+					key,
+					kind: "batch",
+					batchId,
+					outcome: "timeout",
+					...(settledCount !== undefined ? { settledCount } : {}),
+					...(totalCount !== undefined ? { expectedCount: totalCount } : {}),
+				}),
 		});
 	}
 
@@ -145,7 +181,18 @@ export class LiveChildSessionControl {
 		}
 		const resolved = this.resolveBatchWakeup(sessionId, key, text, batchMeta);
 		if (!resolved) return true;
-		this.coordination.queueWakeup(sessionId, resolved.key, resolved.text);
+		return this.enqueuePreparedWakeup(sessionId, resolved.key, resolved.text, resolved.details);
+	}
+
+	private async enqueuePreparedWakeup(
+		sessionId: string,
+		key: string,
+		text: string,
+		details: ChildWakeupDetails,
+	): Promise<boolean> {
+		const entry = this.host.registry.get(sessionId);
+		if (!entry || entry.wakeupSuppressed || entry.readOnly || !text.trim()) return false;
+		this.coordination.queueWakeup(sessionId, key, text, details);
 		await this.flushWakeups(sessionId);
 		const current = this.host.registry.get(sessionId);
 		if (!current || current.wakeupSuppressed || current.readOnly) return false;
@@ -157,8 +204,10 @@ export class LiveChildSessionControl {
 		key: string,
 		text: string,
 		batchMeta?: ChildBatchWakeupMeta,
-	): { key: string; text: string } | undefined {
-		if (!batchMeta?.batchId) return { key, text };
+	): { key: string; text: string; details: ChildWakeupDetails } | undefined {
+		if (!batchMeta?.batchId) {
+			return { key, text, details: buildSingleWakeupDetails(key, text, batchMeta) };
+		}
 		if (batchMeta.expectedCount && batchMeta.expectedCount > 1) {
 			this.batchBarrier.registerMember({
 				parentSessionId: sessionId,
@@ -192,7 +241,26 @@ export class LiveChildSessionControl {
 			});
 			return undefined;
 		}
-		return { key: settlement.key, text: settlement.text };
+		if (settlement.action === "passthrough") {
+			return {
+				key: settlement.key,
+				text: settlement.text,
+				details: buildSingleWakeupDetails(settlement.key, settlement.text, batchMeta),
+			};
+		}
+		return {
+			key: settlement.key,
+			text: settlement.text,
+			details: {
+				v: 1,
+				key: settlement.key,
+				kind: "batch",
+				batchId: settlement.batchId,
+				outcome: settlement.reason,
+				settledCount: settlement.settledCount,
+				expectedCount: settlement.totalCount,
+			},
+		};
 	}
 
 	/** Overlapping flushes (new wakeup + parent agent_settled) drain one at a time so none repeats. */
@@ -213,9 +281,26 @@ export class LiveChildSessionControl {
 			pending = this.coordination.peekWakeup(sessionId)
 		) {
 			try {
-				if (entry.sessionKind === "subagent")
+				if (entry.sessionKind === "subagent") {
 					await this.send(sessionId, entry.parentSessionId ?? "", pending.text, "followUp", "parent");
-				else await this.prompt(sessionId, pending.text, "followUp");
+				} else if (this.host.sessionEngine) {
+					if (this.host.recovery?.isRecovering(sessionId)) {
+						throw new Error("Wait for answer recovery to finish or stop it before sending a wakeup");
+					}
+					await this.host.flushPendingReload?.(sessionId);
+					await this.host.sessionEngine.sendCustomMessage(
+						entry.session,
+						{
+							customType: CHILD_WAKEUP_CUSTOM_TYPE,
+							display: false,
+							content: pending.text,
+							details: pending.details,
+						},
+						{ triggerTurn: true, deliverAs: "followUp" },
+					);
+				} else {
+					await this.prompt(sessionId, pending.text, "followUp");
+				}
 			} catch (error) {
 				if (!(error instanceof Error && error.message.includes(QUEUE_FULL_MESSAGE))) {
 					const raw = error instanceof Error ? error.message : String(error);
