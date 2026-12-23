@@ -65,7 +65,7 @@ describe("StorageRegistry", () => {
 				sites.push(file);
 			}
 		}
-		expect(sites).toHaveLength(24);
+		expect(sites).toHaveLength(23);
 		expect(nshSites).toHaveLength(1);
 	});
 

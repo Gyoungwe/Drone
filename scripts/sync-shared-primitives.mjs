@@ -139,7 +139,7 @@ export const SHARED_CONTRACTS = [
 	},
 	{
 		id: "url-guard-ip",
-		source: "packages/backend/src/nsh-host/handlers/settings-guards.ts",
+		source: "packages/backend/src/nsh-host/handlers/settings-guards-ip.ts",
 		target: "packages/node-runtime/src/url-guard-ip.ts",
 		constants: [],
 		sourceFingerprints: ["BLOCKED_METADATA_HOSTS", "isPrivateOrReservedIpv4Octets", "198.18.0.0/15"],
