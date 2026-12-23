@@ -299,9 +299,12 @@ it("redacts secrets across truncation boundaries, strips BiDi/ALM from fallback 
 	expect(row?.subagentHandoff?.receipt?.botDisplayName).toBe("evilbot");
 	expect(row?.subagentHandoff?.receipt?.summary).toBe("ok");
 
-	writeFileSync(join(proj, "bad\nname.txt"), "hi", "utf8");
+	// Windows NTFS forbids control chars like \n/\t in filenames; still verify validator rejection on all OSes.
+	if (process.platform !== "win32") writeFileSync(join(proj, "bad\nname.txt"), "hi", "utf8");
 	expect(validateReceiptArtifact({ path: "bad\nname.txt" }, proj)).toEqual([]);
 	expect(validateReceiptArtifact({ path: "bad\tname.txt" }, proj)).toEqual([]);
+	expect(validateReceiptArtifact({ path: "..\\secret.txt" }, proj)).toEqual([]);
+	expect(validateReceiptArtifact({ path: "C:/secret.txt" }, proj)).toEqual([]);
 
 	const zeroWidthSecret = sanitizeReceiptText(`a${"\u200B".repeat(4120)} sk-1234567890abcdefghijklmnop`, 35);
 	expect(zeroWidthSecret).toBe("a [redacted]");

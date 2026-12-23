@@ -383,7 +383,17 @@ it("avoids open-parent anchor leak on isolated handoff and fails closed on dangl
 
 	const symDir = makeDir("drone-rev-sym-agent-");
 	mkdirSync(join(symDir, "pi-bots"), { recursive: true });
-	symlinkSync(join(symDir, "missing-target.sqlite"), join(symDir, "pi-bots", "plans.sqlite"));
-	expect(hasPlanStoreFiles(symDir)).toBe(true);
-	expect(await resolveReceiptContext(undefined, makeRun(projectDir), symDir)).toBeNull();
+	try {
+		symlinkSync(join(symDir, "missing-target.sqlite"), join(symDir, "pi-bots", "plans.sqlite"));
+		expect(hasPlanStoreFiles(symDir)).toBe(true);
+		expect(await resolveReceiptContext(undefined, makeRun(projectDir), symDir)).toBeNull();
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (process.platform !== "win32" || (code !== "EPERM" && code !== "ENOTSUP" && code !== "EACCES"))
+			throw err;
+	}
+	const juncDir = makeDir("drone-rev-junc-agent-");
+	symlinkSync(makeDir("drone-rev-junc-target-"), join(juncDir, "pi-bots"), "junction");
+	expect(hasPlanStoreFiles(juncDir)).toBe(true);
+	expect(await resolveReceiptContext(undefined, makeRun(projectDir), juncDir)).toBeNull();
 });

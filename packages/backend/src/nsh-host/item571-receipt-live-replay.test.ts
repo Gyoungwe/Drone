@@ -81,6 +81,19 @@ function createBus() {
 	};
 }
 
+function tryFileSymlink(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath);
+		return true;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (process.platform === "win32" && (code === "EPERM" || code === "ENOTSUP" || code === "EACCES")) {
+			return false;
+		}
+		throw error;
+	}
+}
+
 function seedArtifactsAndEnvelope(agentDir: string, projectDir: string, reportTs: string) {
 	const outsideDir = makeTempDir("drone-receipt-outside-");
 	mkdirSync(join(agentDir, "pi-bots", "handoffs"), { recursive: true });
@@ -88,7 +101,8 @@ function seedArtifactsAndEnvelope(agentDir: string, projectDir: string, reportTs
 	writeFileSync(join(projectDir, "reports", "result.md"), "# Result\n", "utf8");
 	writeFileSync(join(projectDir, ".env"), "SECRET=1\n", "utf8");
 	writeFileSync(join(outsideDir, "secret.txt"), "top-secret\n", "utf8");
-	symlinkSync(join(outsideDir, "secret.txt"), join(projectDir, "reports", "escape.txt"));
+	tryFileSymlink(join(outsideDir, "secret.txt"), join(projectDir, "reports", "escape.txt"));
+	symlinkSync(outsideDir, join(projectDir, "reports", "escape-dir"), "junction");
 	writeFileSync(
 		join(agentDir, "pi-bots", "messages.json"),
 		JSON.stringify({
@@ -157,6 +171,7 @@ function makeRunAndHandoff(projectDir: string, dispatchTs: string, reportTs: str
 			{ path: "../secret.txt" },
 			{ path: ".env" },
 			{ path: "reports/escape.txt" },
+			{ path: "reports/escape-dir/secret.txt" },
 			{ path: "https://evil.example/a.md" },
 		],
 		evidence: [],
