@@ -78,6 +78,8 @@ jobs:
       # module and keep no sibling reference such as `from "./types-memory.ts"`.
       - name: Self-check NSH protocol generator
         run: node scripts/sync-nsh-protocol.mjs --self-check
+      - name: Self-check shared primitives sync
+        run: node scripts/sync-shared-primitives.mjs --self-check
       - name: Report unused files and exports
         run: npm run knip
       - name: Backend unit tests
