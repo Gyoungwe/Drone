@@ -14,4 +14,6 @@ export const PI_BOTS_EVENTS = Object.freeze({
 	sessionCompacted: "pi-bots:session.compacted/v1",
 	budgetSoftLimit: "pi-bots:budget.soft_limit/v1",
 	budgetExtension: "pi-bots:budget.extension/v1",
+	batchRegister: "pi-bots:batch.register/v1",
+	batchHeartbeat: "pi-bots:batch.heartbeat/v1",
 });

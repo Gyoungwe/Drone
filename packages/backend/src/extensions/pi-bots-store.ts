@@ -167,6 +167,9 @@ export interface PiBotsRunRecord {
 	runId: string;
 	rootRunId: string;
 	parentRunId?: string;
+	batchId?: string;
+	batchRootRunId?: string;
+	batchSize?: number;
 	sessionId: string;
 	parentSessionId?: string;
 	state: PiBotsRunState | "stalled" | "parked";

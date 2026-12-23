@@ -4,6 +4,8 @@ import type { BotHostRuntime } from "../bots/host-runtime";
 import { createLogger } from "../log";
 import { isMarkedIsolated } from "../nsh-host/handlers/research-plans-board-project";
 import { persistReceipt, resolveReceiptContext } from "../nsh-host/receipt-store";
+import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
+import { notifyBatchProgress, wakeParentWithBatch } from "../services/child-batch-meta";
 import type { SessionRegistry } from "../session/registry";
 import type { EventBus } from "../session-engine/sdk";
 import { getChildEventCaller } from "./child-event-bus";
@@ -29,7 +31,14 @@ type LifecycleDeps = {
 	registry?: SessionRegistry;
 	boundSessionId?: () => string | undefined;
 	emitSessionEvent?: (sessionId: string, event: SessionEvent) => void;
-	wakeParentSession?: (sessionId: string, key: string, summary: string) => Promise<boolean>;
+	wakeParentSession?: (
+		sessionId: string,
+		key: string,
+		summary: string,
+		batchMeta?: ChildBatchWakeupMeta,
+	) => Promise<boolean>;
+	registerBatchMember?: (input: ChildBatchMemberRegistration) => void;
+	recordBatchHeartbeat?: (runId: string) => void;
 };
 
 const log = createLogger("pi-bots-wakeup");
@@ -37,19 +46,17 @@ const RUN_STATES = new Set("queued running stalled parked needs_input paused fin
 
 function parseRunEvent(value: unknown): RunEvent | undefined {
 	if (!value || typeof value !== "object") return undefined;
-	const raw = value as Record<string, unknown>;
-	if (
-		raw.v !== 1 ||
-		typeof raw.runId !== "string" ||
-		typeof raw.dispatchId !== "string" ||
-		typeof raw.sessionId !== "string" ||
-		typeof raw.revision !== "number" ||
-		!Number.isSafeInteger(raw.revision) ||
-		typeof raw.state !== "string" ||
-		!RUN_STATES.has(raw.state)
-	)
-		return undefined;
-	return raw as RunEvent;
+	const r = value as Record<string, unknown>;
+	const ok =
+		r.v === 1 &&
+		typeof r.runId === "string" &&
+		typeof r.dispatchId === "string" &&
+		typeof r.sessionId === "string" &&
+		typeof r.revision === "number" &&
+		Number.isSafeInteger(r.revision) &&
+		typeof r.state === "string" &&
+		RUN_STATES.has(r.state);
+	return ok ? (r as RunEvent) : undefined;
 }
 
 function safeText(value: unknown, max = 1200): string | undefined {
@@ -92,13 +99,11 @@ function signaturePayload(record: PiBotsHandoffRecord): Record<string, unknown> 
 }
 
 type ReceiptVerification = "signed" | "unverified";
-
 interface VerifiedReceiptResult {
 	readonly handoff?: PiBotsHandoffRecord;
 	readonly verification: ReceiptVerification;
 	readonly isolated?: boolean;
 }
-
 const WAKEUP_SUMMARY_MAX_CHARS = 600;
 
 async function readVerifiedReceipt(
@@ -291,15 +296,15 @@ function isMatchingRunRecord(
 	event: RunEvent,
 	settled: boolean,
 ): run is PiBotsRunRecord {
-	if (!run) return false;
-	return (
-		run.runId === event.runId &&
-		run.dispatchId === event.dispatchId &&
-		run.sessionId === event.sessionId &&
-		run.revision === event.revision &&
-		run.state === event.state &&
-		(event.sessionFile === undefined || run.sessionFile === event.sessionFile) &&
-		(!settled || SETTLED_STATES.has(run.state))
+	return Boolean(
+		run &&
+			run.runId === event.runId &&
+			run.dispatchId === event.dispatchId &&
+			run.sessionId === event.sessionId &&
+			run.revision === event.revision &&
+			run.state === event.state &&
+			(event.sessionFile === undefined || run.sessionFile === event.sessionFile) &&
+			(!settled || SETTLED_STATES.has(run.state)),
 	);
 }
 
@@ -345,23 +350,22 @@ async function handleRunEvent(
 		const lifecycle = snapshot ? Object.assign(base, { receiptSnapshot: snapshot }) : base;
 		deps.emitSessionEvent(parentId, lifecycle);
 	}
-	if (!settled) return;
+	if (!settled) return notifyBatchProgress(deps, parentId, run);
 	const key = `${run.runId}:${run.revision}`;
 	if (settledState.accepted.has(key) || settledState.inFlight.has(key)) return;
 	settledState.inFlight.add(key);
 	try {
 		const { handoff, verification } = verified;
-		const accepted = await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, handoff, verification));
-		if (accepted) {
-			settledState.accepted.add(key);
-		} else {
+		const summary = wakeupSummary(run, handoff, verification);
+		const accepted = await wakeParentWithBatch(deps.wakeParentSession, parentId, key, summary, run, handoff);
+		if (accepted) settledState.accepted.add(key);
+		else
 			log.warn("pi-bots parent wakeup not accepted", {
 				runId: run.runId,
 				revision: run.revision,
 				parentSessionId: parentId,
 				reason: deps.wakeParentSession ? "rejected_or_unavailable" : "missing_wake_handler",
 			});
-		}
 	} catch (error) {
 		log.warn("pi-bots parent wakeup failed", {
 			runId: run.runId,

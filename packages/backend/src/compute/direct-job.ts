@@ -11,6 +11,7 @@ const DRAFT_TTL_MS = 15 * 60 * 1000;
 const MAX_DRAFTS = 64;
 const RESULT_TAIL_BYTES = 32_768;
 const LOG_TAIL_BYTES = 8_192;
+const MAX_DIRECT_COMMAND_CHARS = 131_072;
 
 type Draft = {
 	id: string;
@@ -43,7 +44,7 @@ function summary(entry: RecordEntry) {
 		started: entry.started,
 		finished: entry.finished,
 		cwd: redactDirectOutput(entry.cwd, 32768),
-		command: entry.command && redactDirectOutput(entry.command, 65536),
+		command: entry.command && redactDirectOutput(entry.command, MAX_DIRECT_COMMAND_CHARS),
 		state: entry.state,
 		progress: entry.state === "running" ? 0 : 1,
 		elapsed: entry.exitCode === undefined ? "…" : `exit ${entry.exitCode}`,
@@ -53,6 +54,16 @@ function summary(entry: RecordEntry) {
 }
 function field(raw: unknown) {
 	if (typeof raw !== "string" || raw.includes("\0") || raw.length > 8192) throw Error("Invalid job field");
+	return raw;
+}
+function commandField(raw: unknown) {
+	if (
+		typeof raw !== "string" ||
+		raw.includes("\0") ||
+		Buffer.byteLength(raw, "utf8") > MAX_DIRECT_COMMAND_CHARS
+	) {
+		throw Error("Invalid job command");
+	}
 	return raw;
 }
 function lineField(raw: unknown) {
@@ -119,7 +130,7 @@ export class DirectJobs {
 	prepare(host: HostProfile, input: Record<string, unknown>, scope = "default") {
 		const root = lineField(input.root),
 			cwd = lineField(input.cwd),
-			command = field(input.command),
+			command = commandField(input.command),
 			result = lineField(input.result),
 			resources = lineField(input.resources);
 		if (
@@ -227,7 +238,7 @@ export class DirectJobs {
 		const resolvedProjectDir = draftProjectDir ?? incomingProjectDir;
 		const entry: RecordEntry = {
 			...details,
-			command: redactDirectOutput(command, 65536),
+			command: redactDirectOutput(command, MAX_DIRECT_COMMAND_CHARS),
 			...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
 			...(resolvedProjectDir ? { projectDir: resolvedProjectDir } : {}),
 			state: "running",

@@ -5,6 +5,7 @@ import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protoco
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { canonicalJson } from "../bots/signature";
 import type { PermissionGate, PermissionRequestMeta } from "../permissions/gate";
+import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
@@ -73,7 +74,14 @@ export interface PiBotsHostDeps {
 		text: string,
 	) => Promise<void>;
 	readonly stopLiveSubagentSession?: (sessionId: string, parentSessionId: string) => Promise<void>;
-	readonly wakeParentSession?: (sessionId: string, key: string, summary: string) => Promise<boolean>;
+	readonly wakeParentSession?: (
+		sessionId: string,
+		key: string,
+		summary: string,
+		batchMeta?: ChildBatchWakeupMeta,
+	) => Promise<boolean>;
+	readonly registerBatchMember?: (input: ChildBatchMemberRegistration) => void;
+	readonly recordBatchHeartbeat?: (runId: string) => void;
 	readonly registry?: SessionRegistry;
 	readonly emitSessionEvent?: (sessionId: string, event: SessionEvent) => void;
 	readonly boundSessionId?: () => string | undefined;
