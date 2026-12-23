@@ -342,7 +342,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 					size = (await stat(fullPath)).size;
 				}
 				entries.push({
-					path: relative(baseRoot, fullPath) || entry.name,
+					path: (relative(baseRoot, fullPath) || entry.name).replaceAll("\\", "/"),
 					absolutePath: fullPath,
 					name: entry.name,
 					kind,

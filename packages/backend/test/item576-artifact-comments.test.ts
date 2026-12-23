@@ -199,7 +199,8 @@ it("RPC CRUD: save, 0o600 mode, reanchor, resolve, list filter, and delete", asy
 	])) as ArtifactComment;
 	expect(saved.status).toBe("draft");
 	expect(saved.anchor.fileSha256).toBe(sha256("Alpha\nBeta target line\nGamma\n"));
-	expect((await stat(artifactCommentFilePath(ctx, saved.projectCwd, "notes.md"))).mode & 0o777).toBe(0o600);
+	if (process.platform !== "win32")
+		expect((await stat(artifactCommentFilePath(ctx, saved.projectCwd, "notes.md"))).mode & 0o777).toBe(0o600);
 
 	await writeFile(targetFile, "New 1\nNew 2\nAlpha\nBeta target line\nGamma\n", "utf8");
 	const reanchored = (await router.invoke("comments.reanchor", [
@@ -226,16 +227,21 @@ it("RPC CRUD: save, 0o600 mode, reanchor, resolve, list filter, and delete", asy
 it("security: blocks path traversal, escaping symlinks, storage symlinks, and body limits", async () => {
 	const { workspace, outside, ctx } = await makeTempEnv();
 	await writeFile(join(outside, "secret.txt"), "secret", "utf8");
-	await symlink(join(outside, "secret.txt"), join(workspace, "escape.txt"));
+	const linked = await symlink(join(outside, "secret.txt"), join(workspace, "escape.txt")).then(
+		() => true,
+		(e: NodeJS.ErrnoException) =>
+			process.platform === "win32" && ["EPERM", "EACCES", "ENOTSUP"].includes(e.code ?? "")
+				? false
+				: Promise.reject(e),
+	);
 	const router = createNshRouter(ctx);
 	const save = (relativePath: string, body = "nope") =>
 		router.invoke("comments.save", [
 			{ projectCwd: workspace, relativePath, anchor: { kind: "lines", startLine: 1 }, body },
 		]);
-
 	await expect(save("../outside/secret.txt")).rejects.toMatchObject({ code: "INVALID_PATH" });
 	await expect(save("/etc/passwd")).rejects.toMatchObject({ code: "INVALID_PATH" });
-	await expect(save("escape.txt")).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
+	if (linked) await expect(save("escape.txt")).rejects.toMatchObject({ code: "PATH_OUTSIDE_WORKSPACE" });
 	await expect(save("ok.md", "x".repeat(2001))).rejects.toMatchObject({ code: "INVALID_ARGS" });
 
 	await mkdir(join(artifactCommentsDir(ctx), ".."), { recursive: true });
@@ -361,7 +367,6 @@ it("sessions.send: rejects >30 commentRefs and sorts prompt by file and startLin
 		router.invoke("sessions.send", ["sess-1", "hi", undefined, { commentRefs: tooMany }]),
 	).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
 });
-
 it("conversation-trace: strips review block and restores commentRefs on replay", () => {
 	const ref: ArtifactCommentRef = {
 		id: "c-replay",
@@ -373,7 +378,7 @@ it("conversation-trace: strips review block and restores commentRefs on replay",
 		{
 			role: "user",
 			entryId: "u-msg-1",
-			text: buildPromptWithCommentRefs("Please revise this paragraph.", [ref]),
+			text: buildPromptWithCommentRefs("Revise.", [ref]),
 			thinking: "",
 			tools: [],
 			images: [],
@@ -385,11 +390,6 @@ it("conversation-trace: strips review block and restores commentRefs on replay",
 		},
 	] as unknown as SessionMessage[];
 	expect(mapSessionMessages(raw)).toEqual([
-		expect.objectContaining({
-			id: "u-msg-1",
-			role: "user",
-			content: "Please revise this paragraph.",
-			commentRefs: [ref],
-		}),
+		expect.objectContaining({ id: "u-msg-1", role: "user", content: "Revise.", commentRefs: [ref] }),
 	]);
 });

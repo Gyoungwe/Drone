@@ -238,18 +238,26 @@ it("H3: fails closed on invalid scope/filter and rejects symlinked receipts ledg
 
 	const receiptsFile = memoryReceiptsPath(agentDir);
 	await mkdir(join(agentDir, "drone"), { recursive: true });
-	await symlink(outside, receiptsFile);
-	await expect(
-		appendProposalReceipt(receiptsFile, {
-			sessionId: "sess-a",
-			projectCwd: proj,
-			title: "Should fail",
-			layer: "project",
-			file: "a.md",
-			proposalTraceId: "t1",
-		}),
-	).rejects.toThrow(/symlink|regular/i);
-	await expect(readMemoryReceipts(receiptsFile)).rejects.toThrow(/symlink|regular/i);
+	const linked = await symlink(outside, receiptsFile).then(
+		() => true,
+		(e: NodeJS.ErrnoException) =>
+			process.platform === "win32" && ["EPERM", "EACCES", "ENOTSUP"].includes(e.code ?? "")
+				? false
+				: Promise.reject(e),
+	);
+	if (linked) {
+		await expect(
+			appendProposalReceipt(receiptsFile, {
+				sessionId: "sess-a",
+				projectCwd: proj,
+				title: "Should fail",
+				layer: "project",
+				file: "a.md",
+				proposalTraceId: "t1",
+			}),
+		).rejects.toThrow(/symlink|regular/i);
+		await expect(readMemoryReceipts(receiptsFile)).rejects.toThrow(/symlink|regular/i);
+	}
 });
 
 it("H4: bounds L3 fuzzy reanchor runtime against repetitive DoS patterns and recovers outdated comments on L0 match", () => {

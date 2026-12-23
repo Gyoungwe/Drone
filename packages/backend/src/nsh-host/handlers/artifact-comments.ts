@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
+import { areSameProjectPathsSync } from "../../project/project-path";
 import { droneDir } from "../../storage/drone-dir";
 import type {
 	ArtifactComment,
@@ -57,7 +58,7 @@ async function resolveSafeStoreTarget(
 	if (createDir) await mkdir(dir, { recursive: true, mode: 0o700 });
 	if (!existsSync(dir)) return target;
 	const safe = await assertPathWithinRoots(target, [dir]);
-	if (dirname(safe) !== (await realpath(dir)))
+	if (!areSameProjectPathsSync(dirname(safe), await realpath(dir)))
 		throw new NshHostError("INVALID_PATH", "Comment storage path escapes managed directory");
 	const info = await lstat(safe).catch((e: NodeJS.ErrnoException) =>
 		e.code === "ENOENT" ? null : Promise.reject(e),

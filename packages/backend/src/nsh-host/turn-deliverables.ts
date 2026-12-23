@@ -107,9 +107,10 @@ function toPosixRelative(filePath: string, cwd?: string): string | undefined {
 }
 function canonicalPathKey(filePath: string, cwd?: string): string {
 	const resolved = isAbsolute(filePath) ? resolve(filePath) : cwd ? resolve(cwd, filePath) : filePath;
-	return isAbsolute(resolved)
+	const key = isAbsolute(resolved)
 		? realpathFallback(resolved).replaceAll("\\", "/")
 		: resolved.replaceAll("\\", "/").replace(/^\.\//, "");
+	return process.platform === "win32" ? key.toLowerCase() : key;
 }
 
 function normalizeDeliverFilesEntry(
