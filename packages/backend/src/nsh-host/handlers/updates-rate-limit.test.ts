@@ -1,12 +1,16 @@
 import { expect, it } from "vitest";
 import {
+	makeSingleFileTarGz,
+	makeTestKeyPair,
+	signHotManifest,
+} from "../../../test/helpers/updates-test-helpers";
+import {
 	NSH_HOT_MANIFEST_FILENAME,
 	NSH_HOT_MANIFEST_SIG_FILENAME,
 	verifyNshHotManifest,
 } from "../nsh-updater-crypto";
 import { DEFAULT_LATEST_DOWNLOAD_BASE_URL, DEFAULT_LATEST_WEB_RELEASE_URL } from "../nsh-updater-release";
 import { fetchRemoteHotBundle } from "./updates-env";
-import { makeSingleFileTarGz, makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 it("fetches hot-update manifest and signature via direct latest/download URLs with zero api.github.com calls", async () => {
 	const { privatePem, publicPem } = makeTestKeyPair();

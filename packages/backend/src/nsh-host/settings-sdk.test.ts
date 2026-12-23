@@ -4,6 +4,7 @@ import { appendFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:f
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it, vi } from "vitest";
+import { pdf } from "../../test/helpers/pdf-fixture";
 import { bundledDigest } from "../bots/catalog";
 import { createBackend } from "../create-backend";
 import { routineIds } from "../dispatch/routines";
@@ -11,7 +12,6 @@ import { readBundledExtensions } from "../extensions/bundled";
 import { mcpSettings } from "../session-engine/mcp-settings";
 import { extensionFilter } from "./extension-state";
 import * as native from "./handlers/native-auth";
-import { pdf } from "./pdf-fixture";
 import { createNshRouter } from "./router";
 
 const home = await vi.hoisted(async () => {

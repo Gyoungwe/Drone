@@ -8,11 +8,15 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import {
+	makeSingleFileTarGz,
+	makeTestKeyPair,
+	signHotManifest,
+} from "../../../test/helpers/updates-test-helpers";
 import { PUBLIC_KEYS, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
 import { readHotSlotsState, rollbackHotSlot } from "../nsh-updater-slots";
 import type { DroneEvent, NshHostContext, UpdateCheckResult, UpdateStatusSnapshot } from "../types";
 import { createUpdateHandlers } from "./updates";
-import { makeSingleFileTarGz, makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 it("locks production PUBLIC_KEYS on non-loopback URLs and allows test PEM only on loopback", () => {
 	const { publicPem: testPem } = makeTestKeyPair();
@@ -72,11 +76,8 @@ async function setupLoopbackFixture(
 		platform: "darwin",
 		selfCheckImpl: () => ({ ok: true }),
 	});
-	const call = async (method: string) => {
-		const fn = handlers[method];
-		if (!fn) throw new Error(`Missing handler: ${method}`);
-		return fn();
-	};
+	const call = (m: string) =>
+		handlers[m] ? handlers[m]() : Promise.reject(new Error(`Missing handler: ${m}`));
 	return { call, events, files, privatePem, slotsDir, tgz1 };
 }
 

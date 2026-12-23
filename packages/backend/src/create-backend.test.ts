@@ -29,8 +29,6 @@ describe("createBackend", () => {
 		expect(services.approvals.listPending).toBeTypeOf("function");
 		expect(services.zotero).toBeDefined();
 		expect(services.zotero.getStatus).toBeTypeOf("function");
-		expect(services.institutional).toBeDefined();
-		expect(services.institutional.testAccess).toBeTypeOf("function");
 		expect(services.projectTrust).toBeDefined();
 		expect(services.subagents).toBeDefined();
 		expect(services.subagents.listAvailable).toBeTypeOf("function");

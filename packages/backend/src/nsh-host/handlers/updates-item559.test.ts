@@ -6,6 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync as zlibGzip } from "node:zlib";
 import { expect, it, vi } from "vitest";
+import {
+	makeSingleFileTarGz,
+	makeTestKeyPair,
+	signHotManifest,
+} from "../../../test/helpers/updates-test-helpers";
 import { runSlotSelfCheck } from "../nsh-updater-self-check";
 import { readHotSlotsState } from "../nsh-updater-slots";
 import type {
@@ -17,7 +22,6 @@ import type {
 } from "../types";
 import { createUpdateHandlers } from "./updates";
 import { buildTrustedReleaseUrls, CORE_DOWNLOAD_TIMEOUT_MS, UI_DOWNLOAD_TIMEOUT_MS } from "./updates-policy";
-import { makeSingleFileTarGz, makeTestKeyPair, signHotManifest } from "./updates-test-helpers";
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
@@ -32,11 +36,7 @@ function makeHostCtx(workDir: string, events: DroneEvent[] = []): NshHostContext
 }
 
 function makeUiTarGz(nshcText: string): Buffer {
-	const files: Record<string, string> = {
-		"bundle.nshc": nshcText,
-		"app.json": '{"name":"Drone"}',
-		"capabilities.json": "{}",
-	};
+	const files = { "bundle.nshc": nshcText, "app.json": '{"name":"Drone"}', "capabilities.json": "{}" };
 	const chunks: Buffer[] = [];
 	for (const [relPath, content] of Object.entries(files)) {
 		const data = Buffer.from(content, "utf8");

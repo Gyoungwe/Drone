@@ -1,4 +1,7 @@
-import { buildMobileWebScript, type MobileWebBuildOptions } from "./mobile-web-script";
+import {
+	buildMobileWebScript,
+	type MobileWebBuildOptions,
+} from "../../src/nsh-host/mobile-gateway/mobile-web-script";
 
 export interface MockEl {
 	tag: string;

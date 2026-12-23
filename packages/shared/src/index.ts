@@ -40,7 +40,6 @@ export * from "./handoff-evidence";
 export * from "./handoffs";
 export * from "./harness";
 export * from "./host-env";
-export * from "./institutional";
 export * from "./items";
 export * from "./knowledge-links";
 export * from "./knowledge-publication";
