@@ -27,13 +27,13 @@ const SCRIPT = fileURLToPath(new URL("./sync-shared-primitives.mjs", import.meta
 test("canonical Drone shared primitives pass source self-check", () => {
 	assert.deepEqual(findSourceProblems(), []);
 	assert.equal(SYNC_FILES.length, 3);
-	assert.equal(SHARED_CONTRACTS.length, 7);
+	assert.equal(SHARED_CONTRACTS.length, 8);
 });
 
 test("--self-check exits 0 without a drone-plugins checkout", () => {
 	const result = spawnSync(process.execPath, [SCRIPT, "--self-check"], { encoding: "utf8" });
 	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, /OK: 3 synced primitives and 7 shared contract fingerprints verified\./);
+	assert.match(result.stdout, /OK: 3 synced primitives and 8 shared contract fingerprints verified\./);
 });
 
 test("--target writes @generated files idempotently, --check passes, and tampering fails", (t) => {
@@ -98,6 +98,25 @@ test("--check detects shared constant drift in contract target files", (t) => {
 	const drift = findTargetDrift(targetDir);
 	assert.equal(drift.length, 1);
 	assert.match(drift[0], /TAR_BLOCK_SIZE \(1024\) != Drone \(512\)/);
+
+	// Also detect taint-tier regex drift in pi-bots/src/types-envelope.ts.
+	const envelopeDir = join(targetDir, "packages/pi-bots/src");
+	mkdirSync(envelopeDir, { recursive: true });
+	writeFileSync(
+		join(envelopeDir, "types-envelope.ts"),
+		[
+			"export const CURATED_API_TOOL_NAMES = new Set(['bio_db']);",
+			'const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";',
+			'const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";',
+			"const ZERO_WIDTH_OR_FORMAT_RE = /[\\p{Default_Ignorable_Code_Point}]+/gu;",
+			"const UNTRUSTED_MARKER_RE = /UNTRUSTED_CHILD_DATA/giu;",
+			"export function resolveTrustTier() {}",
+		].join("\n"),
+		"utf8",
+	);
+	const taintDrift = findTargetDrift(targetDir);
+	assert.ok(taintDrift.some((msg) => msg.includes("constant ZERO_WIDTH_OR_FORMAT_RE")));
+	assert.ok(taintDrift.some((msg) => msg.includes("constant UNTRUSTED_MARKER_RE")));
 });
 
 test("rejects missing --target value, symlink write escape, and missing companion constant targetFile", (t) => {

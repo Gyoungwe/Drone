@@ -100,6 +100,53 @@ it("absorbs drone-plugins rules: single/double escaped JSON, credential/_value s
 	).toBe(`passed: 120 bypass: true compass: north db_pass: ${REDACTED} pass: ${REDACTED}`);
 });
 
+it("redacts Authorization headers once without double-redacting scheme via secretAssignment", () => {
+	const cases: ReadonlyArray<readonly [string, string]> = [
+		["Authorization: Bearer tok_secret_999", `Authorization: Bearer ${REDACTED}`],
+		["Authorization: Basic dXNlcjpwYXNz", `Authorization: Basic ${REDACTED}`],
+		["Authorization: token tok_secret_999", `Authorization: token ${REDACTED}`],
+		["Authorization: Digest deadbeef1234", `Authorization: Digest ${REDACTED}`],
+		["Proxy-Authorization: Basic dXNlcjpwYXNz", `Proxy-Authorization: Basic ${REDACTED}`],
+		["Proxy-Authorization: raw_proxy_secret", `Proxy-Authorization: ${REDACTED}`],
+		[
+			"Authorization: raw-opaque-token\nHost: api.example.com",
+			`Authorization: ${REDACTED}\nHost: api.example.com`,
+		],
+		["Authorization: raw-opaque-token status=401", `Authorization: ${REDACTED} status=401`],
+		[
+			"Proxy-Authorization: raw-proxy-secret\nHost: api.example.com",
+			`Proxy-Authorization: ${REDACTED}\nHost: api.example.com`,
+		],
+	];
+	for (const [input, expected] of cases) {
+		const counts: Record<string, number> = {};
+		const out = redactSecrets(
+			input,
+			(kind) => {
+				counts[kind] = (counts[kind] ?? 0) + 1;
+			},
+			REDACTED,
+			{ highEntropy: false },
+		);
+		expect(out).toBe(expected);
+		expect(out).not.toContain(`${REDACTED} ${REDACTED}`);
+		expect(counts.authHeader).toBe(1);
+		expect(counts.secretAssignment ?? 0).toBe(0);
+	}
+
+	// JSON, YAML/JS quoted, `=`, and prefixed X_AUTHORIZATION assignments remain redacted.
+	expect(
+		redactSecrets(
+			'{"authorization":"json_secret"} authorization=eq_secret authorization: "my_secret" authorization: \'sq_secret\' X_AUTHORIZATION: my_secret',
+			undefined,
+			REDACTED,
+			{ highEntropy: false },
+		),
+	).toBe(
+		`{"authorization":${REDACTED}} authorization=${REDACTED} authorization: ${REDACTED} authorization: ${REDACTED} X_AUTHORIZATION: ${REDACTED}`,
+	);
+});
+
 it("supports keepPrefix option and preserves all exported aliases", () => {
 	expect(scrubSecrets).toBe(redactSecrets);
 	expect(redactRecall).toBe(redactRecallText);
@@ -123,6 +170,8 @@ it("stays strictly linear O(N) on 100KB adversarial inputs (< 500ms)", () => {
 		`{\\'password\\':\\'${"\\".repeat(100_000)}`,
 		`--token ${"a".repeat(100_000)}`,
 		`curl ${"x".repeat(100_000)} -u user:pass`,
+		`Authorization:${" ".repeat(100_000)}Bearer tok`,
+		`Authorization: Bearer${" ".repeat(100_000)}tok`,
 	];
 
 	const start = performance.now();

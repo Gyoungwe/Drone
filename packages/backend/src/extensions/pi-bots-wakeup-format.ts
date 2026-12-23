@@ -1,14 +1,16 @@
-import { redactSecrets } from "@gyoungwe/drone-contracts";
-import { resolveTrustTier, type TaintTrustTier } from "@gyoungwe/drone-contracts/permissions";
+import {
+	redactSecrets,
+	resolveTrustTier,
+	sanitizeUntrustedText,
+	type TaintTrustTier,
+	UNTRUSTED_DATA_END,
+	UNTRUSTED_DATA_START,
+} from "@gyoungwe/drone-contracts";
 import type { PiBotsHandoffRecord, PiBotsRunRecord } from "./pi-bots-store";
 
 export type ReceiptVerification = "signed" | "unverified";
 
 const WAKEUP_SUMMARY_MAX_CHARS = 600;
-const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
-const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
-const UNTRUSTED_MARKER_RE = /\[?\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?\s*\]?/giu;
-const ZERO_WIDTH_OR_FORMAT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}]+/gu;
 
 export function safeWakeupText(value: unknown, max = 1200): string | undefined {
 	if (typeof value !== "string" || !value.trim()) return undefined;
@@ -54,11 +56,7 @@ export function resolveWakeupTrustTier(
 function formatDelimitedSummary(summary: string, budget: number): string {
 	const overhead = UNTRUSTED_DATA_START.length + UNTRUSTED_DATA_END.length + 2;
 	if (budget <= overhead) return "";
-	const sanitized = flattenSingleLine(summary)
-		.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "")
-		.normalize("NFKC")
-		.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]")
-		.slice(0, budget - overhead);
+	const sanitized = sanitizeUntrustedText(flattenSingleLine(summary)).slice(0, budget - overhead);
 	return `${UNTRUSTED_DATA_START} ${sanitized} ${UNTRUSTED_DATA_END}`;
 }
 

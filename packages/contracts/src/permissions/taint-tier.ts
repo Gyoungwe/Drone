@@ -19,6 +19,46 @@ export const CURATED_API_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"citation_verify",
 ]);
 
+export const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
+export const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
+export const UNTRUSTED_MARKER_REPLACEMENT = "[redacted-marker]";
+
+/**
+ * Linear O(N) regex matching unpaired (lone) UTF-16 surrogates under `/u`. Stripping these
+ * before `ZERO_WIDTH_OR_FORMAT_RE` prevents a stripped character from fusing adjacent lone
+ * surrogates (e.g. `\uDB40\u200B\uDC01` -> `\u{E0001}`) into a fresh `Default_Ignorable_Code_Point`
+ * that could bypass single-pass marker matching.
+ */
+const LONE_SURROGATE_RE = /\p{Surrogate}+/gu;
+
+/**
+ * Linear O(N) character-class regex stripping zero-width, Unicode format (`Cf`), and
+ * `Default_Ignorable_Code_Point` characters (e.g. U+FE00, U+034F) used to split forged markers.
+ */
+export const ZERO_WIDTH_OR_FORMAT_RE =
+	/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+
+/**
+ * Linear O(N) regex matching forged `UNTRUSTED_CHILD_DATA` delimiters including fullwidth
+ * brackets (`［`/`］`). Opening whitespace is only matched when anchored by an opening bracket,
+ * avoiding quadratic O(N^2) backtracking on long whitespace runs.
+ */
+export const UNTRUSTED_MARKER_RE =
+	/(?:[[［]\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?|UNTRUSTED_CHILD_DATA(?:_START|_END)?(?:\s*[\]］])?)/giu;
+
+/**
+ * Neutralize forged prompt-injection fence markers inside untrusted text in linear O(N) time.
+ * Uses `replaceAll` (which resets regex matching from index 0) so external `lastIndex` mutation
+ * can never bypass sanitization.
+ */
+export function sanitizeUntrustedText(text: string): string {
+	return text
+		.replaceAll(LONE_SURROGATE_RE, "")
+		.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "")
+		.normalize("NFKC")
+		.replaceAll(UNTRUSTED_MARKER_RE, UNTRUSTED_MARKER_REPLACEMENT);
+}
+
 const TRUST_TIER_RANK: Readonly<Record<TaintTrustTier, number>> = {
 	internal: 0,
 	curated_api: 1,

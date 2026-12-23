@@ -1,5 +1,10 @@
-import { redactSecrets } from "@gyoungwe/drone-contracts";
-import type { TaintTrustTier } from "@gyoungwe/drone-contracts/permissions";
+import {
+	redactSecrets,
+	sanitizeUntrustedText,
+	type TaintTrustTier,
+	UNTRUSTED_DATA_END,
+	UNTRUSTED_DATA_START,
+} from "@gyoungwe/drone-contracts";
 
 export type ChildBatchTerminalStatus = "completed" | "failed" | "aborted" | "needs_input" | "blocked";
 export type ChildBatchFlushReason = "all_settled" | "blocked" | "timeout";
@@ -97,10 +102,6 @@ const MAX_BATCH_SUMMARY_CHARS = 3200;
 const MAX_BATCHES_PER_PARENT = 32;
 const MAX_MEMBERS_PER_BATCH = 64;
 const MAX_SETTLED_HISTORY = 256;
-const UNTRUSTED_DATA_START = "[UNTRUSTED_CHILD_DATA_START]";
-const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
-const UNTRUSTED_MARKER_RE = /\[?\s*UNTRUSTED_CHILD_DATA(?:_START|_END)?\s*\]?/giu;
-const ZERO_WIDTH_OR_FORMAT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\p{Cf}]+/gu;
 
 const normalizeId = (value: string | undefined): string | undefined => {
 	const trimmed = typeof value === "string" ? value.trim() : "";
@@ -115,12 +116,6 @@ const sanitizeLine = (value: string | undefined, maxChars: number): string =>
 				.trim()
 				.slice(0, maxChars)
 		: "";
-
-const sanitizeUntrustedText = (value: string): string =>
-	sanitizeLine(value, 1000)
-		.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "")
-		.normalize("NFKC")
-		.replaceAll(UNTRUSTED_MARKER_RE, "[redacted-marker]");
 
 const isBlockingStatus = (s: ChildBatchTerminalStatus) => s === "needs_input" || s === "blocked";
 const isUntrustedMember = (m: BatchMemberState) =>
@@ -147,7 +142,7 @@ function formatMemberLine(m: BatchMemberState, maxLineChars: number): string {
 		const fenceClose = ` ${UNTRUSTED_DATA_END}`;
 		const payloadBudget = maxLineChars - fenceOpen.length - fenceClose.length;
 		if (payloadBudget <= 0) return prefix.slice(0, maxLineChars);
-		const safeBody = sanitizeUntrustedText(rawParts.join(" | ")).slice(0, payloadBudget);
+		const safeBody = sanitizeUntrustedText(sanitizeLine(rawParts.join(" | "), 1000)).slice(0, payloadBudget);
 		return `${fenceOpen}${safeBody}${fenceClose}`;
 	}
 	const parts = [prefix];
