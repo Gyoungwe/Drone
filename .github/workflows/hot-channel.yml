@@ -125,8 +125,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
           nsh build --release --out .local/nsh-stage/ui .local/drone-nsh
           rm -f .local/nsh-stage/ui/bundle.js .local/nsh-stage/ui/bundle.js.map
+          node -e '
+            const fs = require("node:fs");
+            const path = process.argv[1];
+            const version = process.argv[2];
+            const parsed = JSON.parse(fs.readFileSync(path, "utf8"));
+            const patched = { ...parsed, name: parsed.name || "Drone", version: parsed.version || version };
+            fs.writeFileSync(path, JSON.stringify(patched));
+          ' ".local/nsh-stage/ui/app.json" "$VERSION"
           for req in bundle.nshc app.json capabilities.json; do
             test -f ".local/nsh-stage/ui/${req}" || { echo "Missing UI artifact: ${req}" >&2; exit 1; }
           done
@@ -136,6 +145,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRONE_HOT_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_HOT_UPDATE_PRIVATE_KEY || secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+          NSH_PKG_RELEASE_KEY: ${{ secrets.NSH_PKG_RELEASE_KEY }}
+          NSH_PKG_RELEASE_CERT: ${{ secrets.NSH_PKG_RELEASE_CERT }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -162,6 +173,30 @@ jobs:
           NSH_SHA="$(git -C .local/drone-nsh rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
           NOTES="Rolling hot-update seq ${NEXT_SEQ} (Drone ${SHORT_SHA}, drone-nsh ${NSH_SHA})"
 
+          UI_NSHPKG_ARGS=()
+          UI_NSHPKG_PATH=""
+          KEY_TMP=""
+          cleanup_keys() {
+            if [ -n "${KEY_TMP:-}" ] && [ -d "$KEY_TMP" ]; then rm -rf "$KEY_TMP"; fi
+            KEY_TMP=""
+          }
+          trap cleanup_keys EXIT INT TERM
+          if [ -n "${NSH_PKG_RELEASE_KEY:-}" ] && [ -n "${NSH_PKG_RELEASE_CERT:-}" ]; then
+            KEY_TMP="$(mktemp -d)"
+            chmod 700 "$KEY_TMP"
+            (umask 077; printf '%s\n' "$NSH_PKG_RELEASE_KEY" > "$KEY_TMP/release.secret"; printf '%s\n' "$NSH_PKG_RELEASE_CERT" > "$KEY_TMP/release.cert")
+            UI_NSHPKG_PATH=".local/nsh-stage/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.nshpkg"
+            nsh publish --key "$KEY_TMP/release.secret" --cert "$KEY_TMP/release.cert" --app-version "$VERSION" --build "$NEXT_SEQ" --out "$UI_NSHPKG_PATH" .local/drone-nsh
+            cleanup_keys
+            UI_NSHPKG_ARGS=(--ui-nshpkg "$UI_NSHPKG_PATH" --ui-build "$NEXT_SEQ")
+          elif [ -n "${NSH_PKG_RELEASE_KEY:-}" ] || [ -n "${NSH_PKG_RELEASE_CERT:-}" ]; then
+            echo "::error::Both NSH_PKG_RELEASE_KEY and NSH_PKG_RELEASE_CERT must be configured together to sign .nshpkg." >&2
+            exit 1
+          else
+            echo "::notice::NSH_PKG_RELEASE_KEY/NSH_PKG_RELEASE_CERT not configured; publishing legacy uiBundle only."
+          fi
+          unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT
+
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \
             --channel rolling \
@@ -170,6 +205,7 @@ jobs:
             --key-id v1 \
             --source-dir .local/nsh-stage/host \
             --ui-dir .local/nsh-stage/ui \
+            "${UI_NSHPKG_ARGS[@]}" \
             --notes "$NOTES" \
             --out-dir dist-nsh/hot-rolling
 
@@ -188,15 +224,14 @@ jobs:
 
           CORE_TGZ="dist-nsh/hot-rolling/drone-nsh-core-${VERSION}-seq${NEXT_SEQ}.tgz"
           UI_TGZ="dist-nsh/hot-rolling/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.tar.gz"
-          gh release upload "$HOT_TAG" \
-            "$CORE_TGZ" \
-            "$UI_TGZ" \
-            "dist-nsh/hot-rolling/nsh-core-manifest.json" \
-            "dist-nsh/hot-rolling/nsh-core-manifest.sig" \
-            -R "$REPO" \
-            --clobber
+          UPLOAD_ASSETS=("$CORE_TGZ" "$UI_TGZ" "dist-nsh/hot-rolling/nsh-core-manifest.json" "dist-nsh/hot-rolling/nsh-core-manifest.sig")
+          UI_NSHPKG_OUT="dist-nsh/hot-rolling/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.nshpkg"
+          if [ -f "$UI_NSHPKG_OUT" ]; then
+            UPLOAD_ASSETS+=("$UI_NSHPKG_OUT")
+          fi
+          gh release upload "$HOT_TAG" "${UPLOAD_ASSETS[@]}" -R "$REPO" --clobber
 
-          # Prune rolling core/ui tarballs beyond the 3 most recent sequences
+          # Prune rolling core/ui tarballs and .nshpkg beyond the 3 most recent sequences
           ASSETS_JSON="$(gh release view "$HOT_TAG" -R "$REPO" --json assets)"
           OLD_ASSETS="$(node -e '
             const data = JSON.parse(process.argv[1]);
@@ -211,6 +246,7 @@ jobs:
             const toDelete = [
               ...prune(/^drone-nsh-core-.+-seq(\d+)\.tgz$/),
               ...prune(/^drone-ui-bundle-.+-seq(\d+)\.tar\.gz$/),
+              ...prune(/^drone-ui-bundle-.+-seq(\d+)\.nshpkg$/),
             ];
             for (const name of toDelete) console.log(name);
           ' "$ASSETS_JSON")"

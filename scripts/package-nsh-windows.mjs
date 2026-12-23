@@ -6,9 +6,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
 import {
+	assertPackagedUpdaterConfig,
 	mergeSha256Sums,
+	nshRepoDeclaresUpdater,
 	parseCommonNshPackageArgs,
 	readHostEntrySha256,
+	stageNshRepoWithBuildNumber,
 	validateCommonNshPackageOptions,
 } from "./package-nsh-macos.mjs";
 
@@ -43,15 +46,17 @@ function createZipArchive(sourceDir, zipPath, runExec, platform) {
 export function packageNshWindows(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
 	const platform = deps.platform ?? process.platform;
-	const { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin } =
+	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
+	const requiresUpdaterConfig = nshRepoDeclaresUpdater(nshRepo);
 	mkdirSync(outDir, { recursive: true });
 	const tmpWork = mkdtempSync(join(tmpdir(), "drone-nsh-win-"));
 
 	try {
 		const nshOut = join(tmpWork, "nsh-out");
 		mkdirSync(nshOut, { recursive: true });
+		const packageInputDir = stageNshRepoWithBuildNumber(nshRepo, tmpWork, buildNumber);
 		runExec(
 			nshBin,
 			[
@@ -68,7 +73,7 @@ export function packageNshWindows(options, deps = {}) {
 				icon,
 				"--out",
 				nshOut,
-				nshRepo,
+				packageInputDir,
 			],
 			{
 				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
@@ -81,6 +86,9 @@ export function packageNshWindows(options, deps = {}) {
 
 		const stageDir = join(tmpWork, "Drone");
 		cpSync(builtDir, stageDir, { recursive: true });
+		if (requiresUpdaterConfig || buildNumber !== undefined) {
+			assertPackagedUpdaterConfig(join(stageDir, "nsh"), "Windows", buildNumber);
+		}
 		const runtimeDir = join(stageDir, "resources", "runtime");
 		const hostOutDir = join(stageDir, "resources", "host");
 		mkdirSync(runtimeDir, { recursive: true });

@@ -208,6 +208,60 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 	}
 });
 
+test("buildNshHotUpdate supports --ui-nshpkg and --ui-build alongside legacy --ui-dir", () => {
+	const workDir = mkdtempSync(join(tmpdir(), "drone-nsh-hot-nshpkg-"));
+	try {
+		const sourceDir = join(workDir, "src");
+		const uiDir = join(workDir, "ui");
+		const outDir = join(workDir, "out");
+		const nshpkgPath = join(workDir, "signed.nshpkg");
+		mkdirSync(sourceDir, { recursive: true });
+		mkdirSync(uiDir, { recursive: true });
+		writeFileSync(join(sourceDir, "nsh-host.mjs"), "export const v = 'dual';\n");
+		writeFileSync(join(uiDir, "bundle.nshc"), "LEGACY_UI");
+		writeFileSync(join(uiDir, "app.json"), '{"name":"Drone","version":"0.42.1"}\n');
+		writeFileSync(join(uiDir, "capabilities.json"), "{}\n");
+		const pkgBytes = Buffer.from("NSHPKG_TEST_CONTENT", "utf8");
+		writeFileSync(nshpkgPath, pkgBytes);
+
+		const result = buildNshHotUpdate({
+			version: "0.42.1",
+			seq: 1_798_000_001,
+			channel: "rolling",
+			sourceDir,
+			uiDir,
+			uiNshpkg: nshpkgPath,
+			uiBuild: 1_798_000_001,
+			outDir,
+			dryRunEphemeralKey: true,
+		});
+		assert.equal(result.manifest.uiPackage.filename, "drone-ui-bundle-0.42.1-seq1798000001.nshpkg");
+		assert.equal(result.manifest.uiPackage.sha256, sha256(pkgBytes));
+		assert.equal(result.manifest.uiPackage.bytes, pkgBytes.byteLength);
+		assert.equal(result.manifest.uiPackage.build, 1_798_000_001);
+		assert.ok(result.uiPackagePath && existsSync(result.uiPackagePath));
+		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.42.1-seq1798000001.tar.gz");
+
+		for (const badBuild of [0x1_0000_0000, "0123", "0x10", "1e5", "", -1]) {
+			assert.throws(
+				() =>
+					buildNshHotUpdate({
+						version: "0.42.1",
+						seq: 10,
+						sourceDir,
+						uiNshpkg: nshpkgPath,
+						uiBuild: badBuild,
+						outDir: join(workDir, "out-bad-build"),
+						dryRunEphemeralKey: true,
+					}),
+				/Invalid --ui-build/,
+			);
+		}
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+});
+
 test("compareSemverBasic enforces strict SemVer 2.0.0 prerelease, build metadata, and format boundaries", () => {
 	assert.equal(compareSemverBasic("0.42.0", "0.42.1"), -1);
 	assert.equal(compareSemverBasic("0.42.1", "0.42.1"), 0);

@@ -18,7 +18,16 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
+import {
+	assertPackagedUpdaterConfig,
+	MAX_NSH_BUILD_NUMBER,
+	nshRepoDeclaresUpdater,
+	POSITIVE_DECIMAL_INT_RE,
+	stageNshRepoWithBuildNumber,
+} from "./lib/nsh-package-build-stage.mjs";
 import { REPO_ROOT } from "./lib/script-utils.mjs";
+
+export { assertPackagedUpdaterConfig, nshRepoDeclaresUpdater, stageNshRepoWithBuildNumber };
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -28,6 +37,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		nshRepo: "",
 		hostDir: "",
 		version: "",
+		buildNumber: undefined,
 		out: "",
 		nodeBin: process.execPath,
 		icon: join(REPO_ROOT, "assets/icon.png"),
@@ -38,6 +48,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		"--nsh-repo": "nshRepo",
 		"--host-dir": "hostDir",
 		"--version": "version",
+		"--build-number": "buildNumber",
 		"--out": "out",
 		"--node-bin": "nodeBin",
 		"--icon": "icon",
@@ -159,21 +170,40 @@ export function validateCommonNshPackageOptions(options) {
 	if (!VERSION_RE.test(version)) throw new Error(`Invalid semver --version: "${options.version}"`);
 	if (!existsSync(nodeBin)) throw new Error(`Missing --node-bin binary: ${nodeBin}`);
 	if (!existsSync(icon)) throw new Error(`Missing --icon file: ${icon}`);
-	return { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin: options.nshBin ?? "nsh" };
+	let buildNumber;
+	if (options.buildNumber !== undefined) {
+		const raw = options.buildNumber;
+		if (typeof raw === "string") {
+			if (!POSITIVE_DECIMAL_INT_RE.test(raw)) {
+				throw new Error(`Invalid --build-number "${raw}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`);
+			}
+			buildNumber = Number(raw);
+		} else if (typeof raw === "number") {
+			buildNumber = raw;
+		} else {
+			buildNumber = Number.NaN;
+		}
+		if (!Number.isSafeInteger(buildNumber) || buildNumber <= 0 || buildNumber > MAX_NSH_BUILD_NUMBER) {
+			throw new Error(`Invalid --build-number "${raw}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`);
+		}
+	}
+	return { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin: options.nshBin ?? "nsh" };
 }
 
 export function packageNshMacos(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
 	const makeSymlink = deps.symlinkSync ?? symlinkSync;
-	const { nshRepo, hostDir, outDir, nodeBin, icon, version, nshBin } =
+	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
+	const requiresUpdaterConfig = nshRepoDeclaresUpdater(nshRepo);
 	mkdirSync(outDir, { recursive: true });
 	const tmpWork = mkdtempSync(join(tmpdir(), "drone-nsh-mac-"));
 
 	try {
 		const nshOut = join(tmpWork, "nsh-out");
 		mkdirSync(nshOut, { recursive: true });
+		const packageInputDir = stageNshRepoWithBuildNumber(nshRepo, tmpWork, buildNumber);
 		runExec(
 			nshBin,
 			[
@@ -194,7 +224,7 @@ export function packageNshMacos(options, deps = {}) {
 				icon,
 				"--out",
 				nshOut,
-				nshRepo,
+				packageInputDir,
 			],
 			{
 				env: { ...process.env, DRONE_NSH_HOST_SHA256: entrySha256, DRONE_NSH_SHELL_VERSION: version },
@@ -207,6 +237,9 @@ export function packageNshMacos(options, deps = {}) {
 		const appOutPath = join(outDir, "Drone.app");
 		rmSync(appOutPath, { recursive: true, force: true });
 		cpSync(builtApp, appOutPath, { recursive: true });
+		if (requiresUpdaterConfig || buildNumber !== undefined) {
+			assertPackagedUpdaterConfig(join(appOutPath, "Contents", "Resources", "nsh"), "macOS", buildNumber);
+		}
 
 		const runtimeDir = join(appOutPath, "Contents", "Resources", "runtime");
 		const hostOutDir = join(appOutPath, "Contents", "Resources", "host");

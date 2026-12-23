@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
+import { assertPackagedUpdaterConfig } from "./lib/nsh-package-build-stage.mjs";
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 const SAFE_NAME_RE = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
@@ -136,16 +137,32 @@ export function verifyHostDirIntegrity(hostDir) {
 	return { entry: manifest.entry, entrySha256: actualEntrySha, agentsCount: agentEntries.length };
 }
 
+function verifyUpdaterConfigAsset(nshDir, label, requireConfig = false, expectedBuildNumber = undefined) {
+	const cfgPath = join(nshDir, "assets", "nsh-updater.json");
+	if (!existsSync(cfgPath)) {
+		if (requireConfig) throw new Error(`Missing required ${label} updater config: ${cfgPath}`);
+		return false;
+	}
+	assertPackagedUpdaterConfig(nshDir, label, expectedBuildNumber);
+	return true;
+}
+
 export function verifyMacAppStructure(appPath, options = {}) {
 	const runExec = options.execFileSync ?? execFileSync;
 	const nodeBin = join(appPath, "Contents", "Resources", "runtime", "node");
 	const hostDir = join(appPath, "Contents", "Resources", "host");
 	assertRegularFile(nodeBin, "macOS bundled node binary");
 	const host = verifyHostDirIntegrity(hostDir);
-	if (!options.skipCodesign) {
+	const nshDir = join(appPath, "Contents", "Resources", "nsh");
+	const hasUpdaterConfig = verifyUpdaterConfigAsset(
+		nshDir,
+		"macOS",
+		Boolean(options.requireUpdaterConfig),
+		options.expectedBuildNumber,
+	);
+	if (!options.skipCodesign)
 		runExec("codesign", ["--verify", "--deep", "--strict", appPath], { stdio: "pipe" });
-	}
-	return { appPath, nodeBin, host, codesignVerified: !options.skipCodesign };
+	return { appPath, nodeBin, host, hasUpdaterConfig, codesignVerified: !options.skipCodesign };
 }
 
 function findFileRecursive(rootDir, targetLowerName) {
@@ -266,7 +283,13 @@ export function verifyWindowsZipArtifact(zipPath, options = {}) {
 		const hostDir = join(appRoot, "resources", "host");
 		assertRegularFile(nodeExe, "Windows bundled node.exe");
 		const host = verifyHostDirIntegrity(hostDir);
-		return { zipPath, exePath: realExe, nodeExe, host };
+		const hasUpdaterConfig = verifyUpdaterConfigAsset(
+			join(appRoot, "nsh"),
+			"Windows",
+			Boolean(options.requireUpdaterConfig),
+			options.expectedBuildNumber,
+		);
+		return { zipPath, exePath: realExe, nodeExe, host, hasUpdaterConfig };
 	} finally {
 		rmSync(workDir, { recursive: true, force: true });
 	}
@@ -311,14 +334,7 @@ export function checkNshReleaseArtifacts(options = {}) {
 	if (!options.dir || !existsSync(distDir)) {
 		throw new Error(`Missing --dir/--dist release directory: ${distDir}`);
 	}
-	const report = {
-		ok: true,
-		distDir,
-		sha256Sums: [],
-		macApp: null,
-		macDmg: null,
-		windowsZip: null,
-	};
+	const report = { ok: true, distDir, sha256Sums: [], macApp: null, macDmg: null, windowsZip: null };
 
 	if (existsSync(join(distDir, "SHA256SUMS")) || !options.allowMissingSums) {
 		report.sha256Sums = verifySha256Sums(distDir, { platform });
@@ -332,31 +348,20 @@ export function checkNshReleaseArtifacts(options = {}) {
 	};
 
 	const appPath = join(distDir, "Drone.app");
-	if (existsSync(appPath)) {
-		report.macApp = verifyMacAppStructure(appPath, options);
-	}
-
+	if (existsSync(appPath)) report.macApp = verifyMacAppStructure(appPath, options);
 	const dmgPath = join(distDir, "drone-mac-arm64.dmg");
 	if (existsSync(dmgPath)) {
 		requireCovered("drone-mac-arm64.dmg");
-		if (!options.skipDmgMount) {
-			report.macDmg = verifyMacDmgArtifact(dmgPath, options);
-		}
-	} else if (platform === "macos") {
-		throw new Error(`Missing required macOS release artifact: ${dmgPath}`);
-	}
-
+		if (!options.skipDmgMount) report.macDmg = verifyMacDmgArtifact(dmgPath, options);
+	} else if (platform === "macos") throw new Error(`Missing required macOS release artifact: ${dmgPath}`);
 	const winZipPath = join(distDir, "drone-windows-x64.zip");
 	if (existsSync(winZipPath)) {
 		requireCovered("drone-windows-x64.zip");
 		report.windowsZip = verifyWindowsZipArtifact(winZipPath, options);
-	} else if (platform === "windows") {
+	} else if (platform === "windows")
 		throw new Error(`Missing required Windows release artifact: ${winZipPath}`);
-	}
-
-	if (!report.macApp && !report.macDmg && !report.windowsZip) {
+	if (!report.macApp && !report.macDmg && !report.windowsZip)
 		throw new Error(`No NSH release artifacts found in ${distDir}`);
-	}
 	return report;
 }
 
@@ -367,16 +372,18 @@ function parseArgs(argv) {
 		skipCodesign: false,
 		skipDmgMount: false,
 		allowMissingSums: false,
+		requireUpdaterConfig: false,
+		expectedBuildNumber: undefined,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
-		if (arg === "--dir" || arg === "--dist") {
-			opts.dir = argv[++i] ?? "";
-		} else if (arg === "--platform") {
-			opts.platform = argv[++i] ?? "all";
-		} else if (arg === "--skip-codesign") opts.skipCodesign = true;
+		if (arg === "--dir" || arg === "--dist") opts.dir = argv[++i] ?? "";
+		else if (arg === "--platform") opts.platform = argv[++i] ?? "all";
+		else if (arg === "--expected-build-number") opts.expectedBuildNumber = Number(argv[++i] ?? "");
+		else if (arg === "--skip-codesign") opts.skipCodesign = true;
 		else if (arg === "--skip-dmg-mount") opts.skipDmgMount = true;
 		else if (arg === "--allow-missing-sums") opts.allowMissingSums = true;
+		else if (arg === "--require-updater-config") opts.requireUpdaterConfig = true;
 	}
 	return opts;
 }

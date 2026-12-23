@@ -67,6 +67,12 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 		raw.includes("secrets.DRONE_CORE_UPDATE_PRIVATE_KEY"),
 		"release.yml must reuse secrets.DRONE_CORE_UPDATE_PRIVATE_KEY for NSH hot-update signing",
 	);
+	assert.match(allRunText, /aborting release to avoid build rollback/);
+	assert.equal(
+		allRunText.includes("catch { console.log(0); }"),
+		false,
+		"release.yml must fail closed instead of defaulting PREV_HOT_SEQ to 0 on parse failure",
+	);
 	assert.match(allRunText, /generate-homebrew-cask\.mjs[\s\S]*--arm64-only/);
 
 	// Enforce pinned SHA-256 verification for both macOS and Windows immutable NSH nightly toolchain archives.
@@ -110,7 +116,7 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 });
 
 test("all release-related workflows avoid inline GitHub expression interpolation in run steps", () => {
-	for (const name of ["release.yml", "windows-signpath.yml"]) {
+	for (const name of ["release.yml", "windows-signpath.yml", "hot-channel.yml"]) {
 		const { parsed } = readWorkflow(name);
 		for (const { jobName, stepName, run } of collectRunSteps(parsed)) {
 			assert.doesNotMatch(
@@ -208,4 +214,27 @@ test("hot-channel.yml uses immutable NSH nightly toolchain and inherits the buil
 		"hot-channel.yml must not download from longbridge/nsh",
 	);
 	assert.doesNotMatch(raw, /--min-shell-version/);
+	assert.match(raw, /trap cleanup_keys EXIT INT TERM/);
+	assert.match(raw, /Both NSH_PKG_RELEASE_KEY and NSH_PKG_RELEASE_CERT must be configured together/);
+	assert.match(raw, /unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT/);
+});
+
+test("release.yml computes monotonic u32 build_number from hot-latest seq and uiPackage.build", () => {
+	const { raw, parsed } = readWorkflow("release.yml");
+	const allRunText = collectRunSteps(parsed)
+		.map((entry) => entry.run)
+		.join("\n");
+	assert.match(raw, /m\.uiPackage\.build/);
+	assert.match(raw, /invalid uiPackage\.build/);
+	assert.match(raw, /4294967295/);
+	assert.match(allRunText, /gh api --include "repos\/\$\{REPO\}\/releases\/tags\/hot-latest"/);
+	assert.match(allRunText, /\[ "\$HOT_STATUS" = "404" \]/);
+	assert.match(
+		allRunText,
+		/check-nsh-release-artifacts\.mjs --dist dist-nsh --platform macos --require-updater-config --expected-build-number "\$BUILD_NUM"/,
+	);
+	assert.match(
+		allRunText,
+		/check-nsh-release-artifacts\.mjs --dist dist-nsh --platform windows --require-updater-config --expected-build-number "\$env:BUILD_NUM"/,
+	);
 });

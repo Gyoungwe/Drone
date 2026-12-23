@@ -66,6 +66,7 @@ export interface RemoteHotBundle {
 	readonly sigBase64: string | null;
 	readonly tarballUrl: string | null;
 	readonly uiTarballUrl?: string | null;
+	readonly uiPackageUrl?: string | null;
 	readonly loopbackBaseUrl?: string;
 }
 
@@ -228,8 +229,19 @@ function safeParseManifestPartial(rawManifestBytes: Buffer): Partial<NshHotManif
 
 function sanitizeBundleFilename(raw: unknown): string | null {
 	const name = typeof raw === "string" ? raw.trim() : "";
-	if (!name || !SAFE_FILENAME_RE.test(name) || name === "." || name === "..") return null;
-	return name;
+	return name && SAFE_FILENAME_RE.test(name) && name !== "." && !name.includes("..") ? name : null;
+}
+
+function resolveAssetUrl(
+	baseUrl: string,
+	rawName: unknown,
+	allowLoopback: boolean,
+	suffix?: string,
+): string | null {
+	const name = sanitizeBundleFilename(rawName);
+	if (!name || (suffix && (!name.endsWith(suffix) || name.length <= suffix.length))) return null;
+	const full = `${baseUrl}/${name}`;
+	return allowLoopback ? full : assertAllowedUpdateUrl(full).href;
 }
 
 async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promise<RemoteHotBundle> {
@@ -239,15 +251,15 @@ async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promi
 	const parsed = safeParseManifestPartial(rawManifestBytes);
 	const latestVersion =
 		typeof parsed.version === "string" ? parsed.version.trim().replace(/^v/, "") : "0.0.0";
-	const filename = sanitizeBundleFilename(parsed.bundle?.filename);
-	const uiFilename = sanitizeBundleFilename(parsed.uiBundle?.filename);
+	const uiPackageUrl = resolveAssetUrl(base, parsed.uiPackage?.filename, true, ".nshpkg");
 	return {
 		latestVersion,
 		releaseNotes: typeof parsed.notes === "string" ? parsed.notes : "",
 		rawManifestBytes,
 		sigBase64: sigBytes.toString("utf8").trim(),
-		tarballUrl: filename ? `${base}/${filename}` : null,
-		uiTarballUrl: uiFilename ? `${base}/${uiFilename}` : null,
+		tarballUrl: resolveAssetUrl(base, parsed.bundle?.filename, true),
+		uiTarballUrl: resolveAssetUrl(base, parsed.uiBundle?.filename, true),
+		...(uiPackageUrl ? { uiPackageUrl } : {}),
 		loopbackBaseUrl: base,
 	};
 }
@@ -285,9 +297,7 @@ export async function fetchRemoteHotBundle(
 		}
 		throw manifestRes.reason;
 	}
-	if (sigRes.status === "rejected") {
-		throw sigRes.reason;
-	}
+	if (sigRes.status === "rejected") throw sigRes.reason;
 	const rawManifestBytes = manifestRes.value;
 	const sigBase64 = sigRes.value.toString("utf8").trim();
 	if (!sigBase64) {
@@ -304,19 +314,16 @@ export async function fetchRemoteHotBundle(
 		channel === "rolling"
 			? DEFAULT_ROLLING_DOWNLOAD_BASE_URL
 			: `${DEFAULT_RELEASE_DOWNLOAD_BASE_URL}/v${latestVersion}`;
-	const safeBundleName = sanitizeBundleFilename(parsed.bundle?.filename);
-	const safeUiBundleName = sanitizeBundleFilename(parsed.uiBundle?.filename);
-	const tarballUrl = safeBundleName ? assertAllowedUpdateUrl(`${assetBaseUrl}/${safeBundleName}`).href : null;
-	const uiTarballUrl = safeUiBundleName
-		? assertAllowedUpdateUrl(`${assetBaseUrl}/${safeUiBundleName}`).href
-		: null;
+	const uiTarballUrl = resolveAssetUrl(assetBaseUrl, parsed.uiBundle?.filename, false);
+	const uiPackageUrl = resolveAssetUrl(assetBaseUrl, parsed.uiPackage?.filename, false, ".nshpkg");
 	return {
 		latestVersion,
 		releaseNotes: typeof parsed.notes === "string" ? parsed.notes : "",
 		rawManifestBytes,
 		sigBase64,
-		tarballUrl,
+		tarballUrl: resolveAssetUrl(assetBaseUrl, parsed.bundle?.filename, false),
 		...(uiTarballUrl ? { uiTarballUrl } : {}),
+		...(uiPackageUrl ? { uiPackageUrl } : {}),
 	};
 }
 

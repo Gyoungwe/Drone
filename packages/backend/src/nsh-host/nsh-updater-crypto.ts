@@ -20,8 +20,10 @@ export const NSH_HOT_MANIFEST_SIG_FILENAME = "nsh-core-manifest.sig";
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_NSHPKG_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.nshpkg$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 export const MAX_UI_BUNDLE_BYTES = 32 * 1024 * 1024;
+export const MAX_UI_BUILD = 0xffffffff;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 export interface NshHotManifestBundle {
@@ -37,6 +39,13 @@ export interface NshHotManifestUiBundle {
 	readonly bundleSha256: string;
 }
 
+export interface NshHotManifestUiPackage {
+	readonly filename: string;
+	readonly sha256: string;
+	readonly bytes: number;
+	readonly build: number;
+}
+
 export interface NshHotManifest {
 	readonly schemaVersion: typeof NSH_HOT_MANIFEST_SCHEMA_VERSION;
 	readonly version: string;
@@ -50,6 +59,7 @@ export interface NshHotManifest {
 	readonly entrySha256?: string;
 	readonly bundle: NshHotManifestBundle;
 	readonly uiBundle?: NshHotManifestUiBundle;
+	readonly uiPackage?: NshHotManifestUiPackage;
 	readonly notes: string;
 }
 
@@ -136,17 +146,14 @@ function isValidSemver(value: unknown): value is string {
 	}
 }
 
+function isSafeBundleFilename(value: unknown): value is string {
+	return typeof value === "string" && SAFE_FILENAME_RE.test(value) && value !== "." && value !== "..";
+}
+
 function validateBundle(raw: unknown): NshHotManifestBundle | string {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "missing manifest bundle";
 	const b = raw as Record<string, unknown>;
-	if (
-		typeof b.filename !== "string" ||
-		!SAFE_FILENAME_RE.test(b.filename) ||
-		b.filename === "." ||
-		b.filename === ".."
-	) {
-		return "invalid bundle filename";
-	}
+	if (!isSafeBundleFilename(b.filename)) return "invalid bundle filename";
 	if (typeof b.sha256 !== "string" || !SHA256_HEX_RE.test(b.sha256.toLowerCase())) {
 		return "invalid bundle sha256";
 	}
@@ -159,17 +166,8 @@ function validateBundle(raw: unknown): NshHotManifestBundle | string {
 function validateUiBundle(raw: unknown): NshHotManifestUiBundle | string {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "invalid manifest uiBundle";
 	const b = raw as Record<string, unknown>;
-	if (
-		typeof b.filename !== "string" ||
-		!SAFE_FILENAME_RE.test(b.filename) ||
-		b.filename === "." ||
-		b.filename === ".."
-	) {
-		return "invalid uiBundle filename";
-	}
-	if (typeof b.sha256 !== "string" || !SHA256_HEX_RE.test(b.sha256)) {
-		return "invalid uiBundle sha256";
-	}
+	if (!isSafeBundleFilename(b.filename)) return "invalid uiBundle filename";
+	if (typeof b.sha256 !== "string" || !SHA256_HEX_RE.test(b.sha256)) return "invalid uiBundle sha256";
 	if (typeof b.bundleSha256 !== "string" || !SHA256_HEX_RE.test(b.bundleSha256)) {
 		return "invalid uiBundle bundleSha256";
 	}
@@ -184,6 +182,38 @@ function validateUiBundle(raw: unknown): NshHotManifestUiBundle | string {
 	return { filename: b.filename, sha256: b.sha256, bytes: b.bytes, bundleSha256: b.bundleSha256 };
 }
 
+function validateUiPackage(raw: unknown): NshHotManifestUiPackage | string {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "invalid manifest uiPackage";
+	const p = raw as Record<string, unknown>;
+	if (
+		typeof p.filename !== "string" ||
+		!SAFE_NSHPKG_FILENAME_RE.test(p.filename) ||
+		p.filename.includes("..")
+	) {
+		return "invalid uiPackage filename";
+	}
+	if (typeof p.sha256 !== "string" || !SHA256_HEX_RE.test(p.sha256.toLowerCase())) {
+		return "invalid uiPackage sha256";
+	}
+	if (
+		typeof p.bytes !== "number" ||
+		!Number.isSafeInteger(p.bytes) ||
+		p.bytes <= 0 ||
+		p.bytes > MAX_UI_BUNDLE_BYTES
+	) {
+		return "invalid uiPackage bytes";
+	}
+	if (
+		typeof p.build !== "number" ||
+		!Number.isSafeInteger(p.build) ||
+		p.build <= 0 ||
+		p.build > MAX_UI_BUILD
+	) {
+		return "invalid uiPackage build";
+	}
+	return { filename: p.filename, sha256: p.sha256.toLowerCase(), bytes: p.bytes, build: p.build };
+}
+
 function validateManifestOptionalFields(m: Record<string, unknown>):
 	| {
 			readonly channel?: "stable" | "rolling";
@@ -191,6 +221,7 @@ function validateManifestOptionalFields(m: Record<string, unknown>):
 			readonly entry?: "nsh-host.mjs";
 			readonly entrySha256?: string;
 			readonly uiBundle?: NshHotManifestUiBundle;
+			readonly uiPackage?: NshHotManifestUiPackage;
 	  }
 	| string {
 	let channel: "stable" | "rolling" | undefined;
@@ -200,9 +231,8 @@ function validateManifestOptionalFields(m: Record<string, unknown>):
 	}
 	let commitSha: string | undefined;
 	if (m.commitSha !== undefined) {
-		if (typeof m.commitSha !== "string" || !COMMIT_SHA_RE.test(m.commitSha)) {
+		if (typeof m.commitSha !== "string" || !COMMIT_SHA_RE.test(m.commitSha))
 			return "invalid manifest commitSha";
-		}
 		commitSha = m.commitSha.toLowerCase();
 	}
 	let entryMeta: { readonly entry: "nsh-host.mjs"; readonly entrySha256: string } | undefined;
@@ -222,11 +252,18 @@ function validateManifestOptionalFields(m: Record<string, unknown>):
 		if (typeof checked === "string") return checked;
 		uiBundle = checked;
 	}
+	let uiPackage: NshHotManifestUiPackage | undefined;
+	if (m.uiPackage !== undefined) {
+		const checked = validateUiPackage(m.uiPackage);
+		if (typeof checked === "string") return checked;
+		uiPackage = checked;
+	}
 	return {
 		...(channel ? { channel } : {}),
 		...(commitSha ? { commitSha } : {}),
 		...(entryMeta ?? {}),
 		...(uiBundle ? { uiBundle } : {}),
+		...(uiPackage ? { uiPackage } : {}),
 	};
 }
 
