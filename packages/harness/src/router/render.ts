@@ -134,14 +134,54 @@ function mcpReadiness(entry: IndexedEntry): "ready" | "pending" | "configured" {
 	return entry.readiness === "pending" ? "pending" : "configured";
 }
 
+const MCP_CONNECTOR_DOMAINS = new Set(["bio-databases", "external-apps", "chem-protein-drug"]);
+const EXPLICIT_MCP_RE =
+	/\bmcp\b|连接器|connector|playwright|magpie|biomcp|tooluniverse|string[_-]?mcp|chembl|open[-_]?targets|zotero|obsidian|notion|github|slack|linear/iu;
+
+function isExplicitMcpMention(prompt: string, entries: readonly IndexedEntry[]): boolean {
+	if (EXPLICIT_MCP_RE.test(prompt)) return true;
+	const lower = prompt.toLowerCase();
+	return entries.some(
+		(entry) =>
+			entry.kind === "mcp" &&
+			entry.name.length >= 4 &&
+			(lower.includes(entry.name.toLowerCase()) || lower.includes(canonicalMcpServerName(entry.name))),
+	);
+}
+
+/** Compact delta block listing skills newly unlocked on this turn (keeps systemPromptOptions.skills stable). */
+export function unlockedSkillsHintBlock(
+	entries: readonly IndexedEntry[],
+	skillNames: readonly string[],
+): string | undefined {
+	if (!skillNames.length) return undefined;
+	const byName = new Map(
+		entries.filter((entry) => entry.kind === "skill").map((entry) => [entry.name, entry]),
+	);
+	const lines = skillNames.flatMap((name) => {
+		const entry = byName.get(name);
+		if (!entry) return [];
+		const pathSuffix = entry.path ? ` — ${entry.path}` : "";
+		return [`- ${entry.name} — ${entry.brief}${pathSuffix}`];
+	});
+	if (!lines.length) return undefined;
+	return `本轮新增解锁技能（按路径直接读取 SKILL.md）：\n${lines.join("\n")}`;
+}
+
 /** Compact same-screen hint distinguishing registered, connecting (pending), and configured-only MCP servers. */
 export function mcpHintLine(
 	entries: readonly IndexedEntry[],
 	domains: readonly string[],
 	provider?: string,
+	options?: { prompt?: string; newlyUnlockedDomains?: readonly string[] },
 ): string | undefined {
 	if (!domains.length || !entries.length) return undefined;
-	const domainSet = new Set(domains);
+	const explicitMention = options?.prompt ? isExplicitMcpMention(options.prompt, entries) : false;
+	const targetDomains = explicitMention
+		? domains
+		: (options?.newlyUnlockedDomains ?? domains).filter((domain) => MCP_CONNECTOR_DOMAINS.has(domain));
+	if (!targetDomains.length) return undefined;
+	const domainSet = new Set(targetDomains);
 	const byCanon = new Map<string, IndexedEntry>();
 	for (const entry of entries) {
 		if (entry.kind === "mcp" && domainSet.has(entry.domain)) {

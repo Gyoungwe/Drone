@@ -6,6 +6,9 @@ import { expandDomains, expandedDomains, rankSkills, unlockedSkills } from "./ex
 interface RoutedHint {
 	domains: string[];
 	expanded: boolean;
+	alreadyExpanded?: boolean;
+	newlyUnlockedDomains?: string[];
+	newlyUnlockedSkills?: string[];
 	details: Record<string, unknown>;
 }
 
@@ -58,12 +61,15 @@ export function autoUnlockRoute(
 ): void {
 	if (!hint) return;
 	const domains = validDomains(hint.domains);
-	if (!shouldUnlock(hint, domains)) return;
-
-	const candidates = rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name);
 	const currentBranch = branchEntries(branch);
 	const existingDomains = expandedDomains(currentBranch);
 	const newDomains = domains.filter((domain) => !existingDomains.has(domain));
+	if (!shouldUnlock(hint, domains)) {
+		if (domains.length > 0 && newDomains.length === 0) hint.alreadyExpanded = true;
+		return;
+	}
+
+	const candidates = rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name);
 	const record = newDomains.length
 		? expandDomains(pi, entries, newDomains, "auto", { query, maxSkills: 2 })
 		: undefined;
@@ -72,10 +78,16 @@ export function autoUnlockRoute(
 		...new Set([...candidates.filter((name) => existingSkills.has(name)), ...(record?.skills ?? [])]),
 	];
 	const created = record !== undefined;
-	if (created || newDomains.length === 0) {
+	const explicit = hint.details.explicitCapabilityRequest === true;
+	if (created) {
 		hint.expanded = true;
-		hint.details = { ...hint.details, autoUnlockedSkills: record?.skills ?? skills };
+		hint.newlyUnlockedDomains = record.domains;
+		hint.newlyUnlockedSkills = record.skills ?? [];
+		hint.details = { ...hint.details, autoUnlockedSkills: record.skills ?? [] };
+	} else {
+		hint.alreadyExpanded = true;
+		hint.expanded = explicit;
+		hint.details = { ...hint.details, autoUnlockedSkills: skills };
 	}
-	if (created || hint.details.explicitCapabilityRequest === true)
-		reportLoadedCapabilities(ctx, domains, skills);
+	if (created || explicit) reportLoadedCapabilities(ctx, domains, skills);
 }

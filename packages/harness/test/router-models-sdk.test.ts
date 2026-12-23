@@ -152,7 +152,7 @@ it("skips Jev turn classification when turnRouting is false while keeping catalo
 	expect(session.messages.some((message) => message.role === "custom")).toBe(false);
 });
 
-it("emits a general drone-route-hint (domains: []) when Jev classifies a general question as none", async () => {
+it("suppresses empty drone-route-hint tail when Jev classifies a general question as none", async () => {
 	const prompt = "测试一下jev可用性，你什么时候会用上它";
 	const { session, faux, runtime } = await setup([jevHost("user-key")]);
 	const calls = stubJev(runtime, 0.3, { choice: "none", confidence: 0.95 });
@@ -161,12 +161,7 @@ it("emits a general drone-route-hint (domains: []) when Jev classifies a general
 	const turnCalls = calls.filter((call) => "message" in call.state);
 	expect(turnCalls.map((call) => call.state)).toEqual([{ message: prompt }]);
 	const hints = session.messages.filter((message) => message.role === "custom");
-	expect(hints).toHaveLength(1);
-	expect(hints[0]).toMatchObject({
-		customType: "drone-route-hint",
-		content: "通用问答 · 无需展开专科生信工具域。",
-		details: { v: 1, domains: [], source: "jev", confidence: 0.95, named: [] },
-	});
+	expect(hints).toHaveLength(0);
 	const expanded = session.sessionManager
 		.getBranch()
 		.filter((entry) => entry.type === "custom" && entry.customType === "drone-capability-expand");
@@ -274,7 +269,7 @@ it("T14/T28/T29: routes remote Dell work and informal figure edits after strippi
 	expect(classify).not.toHaveBeenCalled();
 });
 
-it("T15/T18/T23: classifies self-contained concept and process questions as meta conversation", async () => {
+it("T15/T18/T23: classifies self-contained concept and process questions as meta conversation without tail bloat", async () => {
 	const { session, faux, runtime } = await setup([jevHost("user-key")]);
 	const calls = stubJev(runtime, 0.3, { choice: "imaging-medical", confidence: 0.99 });
 	faux.setResponses([fauxAssistantMessage("T15"), fauxAssistantMessage("T18"), fauxAssistantMessage("T23")]);
@@ -284,15 +279,11 @@ it("T15/T18/T23: classifies self-contained concept and process questions as meta
 	const hints = session.messages.filter(
 		(message) => message.role === "custom" && message.customType === "drone-route-hint",
 	);
-	expect(hints.map((message) => (message.role === "custom" ? message.details : undefined))).toMatchObject([
-		{ domains: [], category: "meta-conversation" },
-		{ domains: [], category: "meta-conversation" },
-		{ domains: [], category: "meta-conversation" },
-	]);
+	expect(hints).toHaveLength(0);
 	expect(calls.filter((call) => "message" in call.state)).toEqual([]);
 });
 
-it("T25/T27: carries the recent effective domain through a pure continuation", async () => {
+it("T25/T27: carries the recent effective domain through a pure continuation without re-broadcasting unlocked domain", async () => {
 	const { session, faux, runtime } = await setup();
 	const classify = vi.spyOn(runtime, "classify");
 	faux.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("continued")]);
@@ -301,13 +292,15 @@ it("T25/T27: carries the recent effective domain through a pure continuation", a
 	const hints = session.messages.filter(
 		(message) => message.role === "custom" && message.customType === "drone-route-hint",
 	);
-	expect(hints.at(-1)).toMatchObject({
-		details: { domains: ["data-compute"], source: "carry", carried: true },
+	// Turn 1 unlocked data-compute; Turn 2 carries it silently without re-broadcasting
+	expect(hints).toHaveLength(1);
+	expect(hints[0]).toMatchObject({
+		details: { domains: ["data-compute"], source: "rule" },
 	});
 	expect(classify).not.toHaveBeenCalled();
 });
 
-it("inherits the recent domain after Jev abstains on an unclear referential turn", async () => {
+it("inherits the recent domain after Jev abstains on an unclear referential turn without duplicate hint", async () => {
 	const { session, faux, runtime } = await setup([jevHost("user-key")]);
 	const calls = stubJev(runtime, 0.3, { choice: "none", confidence: 0.35 });
 	faux.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("continued")]);
@@ -316,10 +309,11 @@ it("inherits the recent domain after Jev abstains on an unclear referential turn
 	expect(calls.filter((call) => "message" in call.state).at(-1)?.state).toEqual({
 		message: "这个任务呢\n上一轮用户意图摘录：连接远程主机运行数据清洗",
 	});
-	const hint = session.messages
-		.filter((message) => message.role === "custom" && message.customType === "drone-route-hint")
-		.at(-1);
-	expect(hint).toMatchObject({ details: { domains: ["data-compute"], source: "carry", carried: true } });
+	const hints = session.messages.filter(
+		(message) => message.role === "custom" && message.customType === "drone-route-hint",
+	);
+	expect(hints).toHaveLength(1);
+	expect(hints[0]).toMatchObject({ details: { domains: ["data-compute"], source: "rule" } });
 });
 
 it("T886: host settings landing after session_start still classify the catalog on the next turn", async () => {

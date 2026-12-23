@@ -10,6 +10,7 @@ export {
 	HARNESS_UNIT_ENTRY,
 } from "@gyoungwe/drone-contracts";
 export const ANSWER_MODE_CUSTOM_TYPE = "drone-answer-mode-v1" as const;
+export const ANSWER_MODE_DELTA_CUSTOM_TYPE = "drone-answer-mode-delta-v1" as const;
 
 export type AnswerMode = "auto" | "quick" | "academic";
 export const ANSWER_MODES: readonly AnswerMode[] = ["auto", "quick", "academic"];

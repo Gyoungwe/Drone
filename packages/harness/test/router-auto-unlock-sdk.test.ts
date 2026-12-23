@@ -62,9 +62,12 @@ it("auto-unlocks Top 2 skills, handles L0 requests idempotently, and reports sta
 	expect(firstData[0]).not.toHaveProperty("activated");
 	const skills = (firstData[0] as { skills: string[] }).skills;
 	expect(skills).toHaveLength(2);
-	expect(skillNames(session)).toEqual(expect.arrayContaining(skills));
+	// Prompt Cache stability: systemPromptOptions.skills stays fixed at resident level;
+	// newly unlocked skills are delivered in the turn-level drone-route-hint delta.
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault"]);
 	expect(activeToolChanges).toEqual([]);
 	const routeHint = session.messages.find((message) => message.role === "custom");
+	for (const skill of skills) expect(JSON.stringify(routeHint)).toContain(skill);
 	expect(JSON.stringify(routeHint)).not.toContain("pi_capability_load");
 	expect(JSON.stringify(routeHint)).toContain("capability_load");
 	expect(JSON.stringify(routeHint)).toContain("tool_search");

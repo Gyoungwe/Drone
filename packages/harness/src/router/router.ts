@@ -271,6 +271,8 @@ export function visibleSkills(
 	return result;
 }
 
+const EMPTY_SKILL_SET: ReadonlySet<string> = new Set();
+
 export function visibleSkillsForTurn(
 	skills: readonly Skill[],
 	state: RouterState,
@@ -282,6 +284,20 @@ export function visibleSkillsForTurn(
 		...pinnedSkillNames(state),
 	]);
 	return visibleSkills(skills, state, { ...keep, resident }, provider);
+}
+
+/** Stable Level-0 resident + pinned skills; never mutates `<available_skills>` on domain unlock. */
+export function stableResidentSkills(
+	skills: readonly Skill[],
+	state: RouterState,
+	provider?: string,
+): Skill[] {
+	return visibleSkillsForTurn(
+		skills,
+		state,
+		{ unlocked: EMPTY_SKILL_SET, domains: EMPTY_SKILL_SET, named: EMPTY_SKILL_SET },
+		provider,
+	);
 }
 
 export function formatChange(change: IndexChange | undefined): string {

@@ -13,7 +13,7 @@ import { AVAILABLE_BOT_ROUTES, domainToBotRoute } from "./bot-dispatch.ts";
 import { watchCapabilities } from "./capabilities.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, resolveRouterConfig } from "./config.ts";
-import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
+import { expandDomains, expandedDomains } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import type { LiveSkillsCache } from "./live-skills.ts";
 import { registerLoadTool } from "./load-tool.ts";
@@ -32,6 +32,7 @@ import {
 	HINT_MESSAGE,
 	hintTurn,
 	type RoutingHint,
+	stripOlderRouteHints,
 	type TurnRoute,
 } from "./route-message.ts";
 import {
@@ -41,7 +42,7 @@ import {
 	type RouterState,
 	refreshIndex,
 	requireConfig,
-	visibleSkillsForTurn,
+	stableResidentSkills,
 } from "./router.ts";
 import { allowedLiveSkills } from "./skill-policy.ts";
 import { directorySkillRoot } from "./store.ts";
@@ -138,6 +139,7 @@ function namedSkillRoute(
 		explicitCapabilityRequest,
 		true,
 		[...namedNames],
+		fresh,
 	);
 }
 
@@ -306,13 +308,7 @@ async function beforeAgentStart(
 	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
 	const recallEntry = buildContextRecallEntry(recall);
 	if (recallEntry) pi.appendEntry(CONTEXT_RECALL_ENTRY_TYPE, recallEntry);
-	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
-	options.skills = visibleSkillsForTurn(
-		loaded,
-		state,
-		{ unlocked, domains: expanded, named: turn.namedNames },
-		ctx.model?.provider,
-	);
+	options.skills = stableResidentSkills(loaded, state, ctx.model?.provider);
 	const canDelegate =
 		event.messageType === "user" &&
 		typeof pi.getActiveTools === "function" &&
@@ -363,6 +359,7 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 	pi.on("before_agent_start", (event, ctx) =>
 		beforeAgentStart(pi, state, liveCache, lastTrace, pendingPlan, event, ctx),
 	);
+	pi.on("context", (event) => stripOlderRouteHints(event.messages));
 	pi.on("agent_end", (event) => {
 		const trace = lastTrace.current;
 		lastTrace.current = undefined;
