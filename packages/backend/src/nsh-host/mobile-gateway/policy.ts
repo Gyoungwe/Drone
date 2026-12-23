@@ -47,6 +47,8 @@ export const READONLY_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"literature.previewUrl",
 	"literature.outline",
 	"literature.listAnnotations",
+	"comments.list",
+	"comments.reanchor",
 	"settings.listModels",
 	"settings.listProviders",
 	"statusBar.quota",
@@ -67,6 +69,9 @@ export const COLLABORATE_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"literature.saveAnnotation",
 	"literature.deleteAnnotation",
 	"literature.saveExcerptToVault",
+	"comments.save",
+	"comments.delete",
+	"comments.resolve",
 ]);
 
 export function isAllowedMobileRpc(mode: MobileAccessMode, method: string): boolean {

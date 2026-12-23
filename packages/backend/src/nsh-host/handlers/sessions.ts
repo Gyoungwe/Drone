@@ -25,6 +25,7 @@ import {
 } from "./context-usage-map";
 import { conversationFiles, formatPromptWithAttachments, pick, requireDirectory } from "./conversation-files";
 import { modelCatalog } from "./models";
+import { prepareSessionCommentRefs } from "./session-comments";
 import { resolvePersistedSessionContextWindow } from "./session-context-window";
 import { loadedResourcesHandler } from "./session-loaded-resources";
 import {
@@ -150,7 +151,6 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 				pendingPermission: pendingPermissions[0],
 			};
 		},
-
 		"sessions.create": createSessionHandler(ctx, fresh),
 		...sessionActions(ctx, snapshot, choose),
 		...sessionManageHandlers(ctx, snapshot, fresh),
@@ -219,12 +219,12 @@ function sendSessionHandler(
 	files: ReturnType<typeof conversationFiles>,
 ): RpcHandler {
 	return async (rawSessionId, rawText, attachments, rawConfig) => {
-		const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string };
+		const config = (rawConfig ?? {}) as { modelRef?: string; thinkingLevel?: string; commentRefs?: unknown };
 		validateLevel(config.thinkingLevel);
-		const { images, nonImagePaths } =
-			attachments !== undefined && attachments !== null
-				? await files.load(attachments)
-				: { images: [], nonImagePaths: [] };
+		const comments = prepareSessionCommentRefs(config.commentRefs);
+		const { images, nonImagePaths } = attachments
+			? await files.load(attachments)
+			: { images: [], nonImagePaths: [] };
 		const sessionId = String(rawSessionId ?? "");
 		const text = formatPromptWithAttachments(String(rawText ?? ""), images.length, nonImagePaths);
 		const view = await snapshot();
@@ -271,12 +271,13 @@ function sendSessionHandler(
 		ctx.telemetry?.recordSessionMeta(sessionId, old.name);
 		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
 		const receipt = await sessions
-			.prompt(sessionId, swarm.text, images.length > 0 ? images : undefined, ids)
+			.prompt(sessionId, comments.apply(swarm.text), images.length > 0 ? images : undefined, ids)
 			.catch((error) => {
 				if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
 				return rethrowSessionError(error);
 			});
 		const messageId = receipt.assistantMessageId ?? ids.assistantMessageId;
+		await comments.record(ctx, sessions, sessionId, old.cwd, messageId, ids.clientMessageId);
 		if (receipt.kind === "command") finishLocalSlashCommand(ctx, sessionId, text, messageId);
 		return { messageId };
 	};
@@ -359,15 +360,9 @@ function childActions(
 		]);
 		const child = subs.find((item) => item.sessionId === childId && item.parentSessionId === parent);
 		const owner = metas.find((meta) => meta.sessionId === parent);
-		if (
-			!parent ||
-			!owner ||
-			owner.readOnly ||
-			owner.archived ||
-			archivedIds.includes(parent) ||
-			!child ||
-			child.readOnly
-		)
+		const invalidOwner =
+			!parent || !owner || owner.readOnly || owner.archived || archivedIds.includes(parent);
+		if (invalidOwner || !child || child.readOnly)
 			throw new NshHostError("SESSION_READ_ONLY", "Read-only session");
 		return { owner, child };
 	}
