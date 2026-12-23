@@ -16,6 +16,19 @@ interface BranchEntry {
 	type: string;
 	customType?: string;
 	data?: unknown;
+	details?: unknown;
+}
+
+function previouslyHintedDomains(branch: readonly BranchEntry[]): Set<string> {
+	const hinted = new Set<string>();
+	for (const entry of branch) {
+		if (entry.customType !== "drone-route-hint") continue;
+		const rec = (entry.details ?? entry.data) as { domains?: unknown } | null | undefined;
+		if (!Array.isArray(rec?.domains)) continue;
+		for (const domain of rec.domains)
+			if (typeof domain === "string" && DOMAIN_IDS.has(domain)) hinted.add(domain);
+	}
+	return hinted;
 }
 
 function validDomains(domains: readonly string[]): string[] {
@@ -59,13 +72,17 @@ export function autoUnlockRoute(
 	hint: RoutedHint | undefined,
 	query: string,
 ): void {
-	if (!hint) return;
+	if (!hint || hint.details.source === "meta") return;
 	const domains = validDomains(hint.domains);
+	if (domains.length === 0) return;
 	const currentBranch = branchEntries(branch);
 	const existingDomains = expandedDomains(currentBranch);
 	const newDomains = domains.filter((domain) => !existingDomains.has(domain));
 	if (!shouldUnlock(hint, domains)) {
-		if (domains.length > 0 && newDomains.length === 0) hint.alreadyExpanded = true;
+		const seen = new Set([...existingDomains, ...previouslyHintedDomains(currentBranch)]);
+		const unseen = domains.filter((domain) => !seen.has(domain));
+		if (unseen.length === 0) [hint.alreadyExpanded, hint.newlyUnlockedDomains] = [true, []];
+		else if (unseen.length < domains.length) hint.newlyUnlockedDomains = unseen;
 		return;
 	}
 

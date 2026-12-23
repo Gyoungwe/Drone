@@ -87,7 +87,9 @@ it("D4: with the user's key, only the user's sentence goes to Jev when the rule 
 	const turnCalls = calls.filter((call) => "message" in call.state);
 	expect(turnCalls.map((call) => call.state)).toEqual([
 		{ message: "先打个招呼" },
-		{ message: `${VAGUE}\n上一轮用户意图摘录：先打个招呼` },
+		{
+			message: `Current turn (primary): ${VAGUE}\nPrior turn context (secondary, ignore if topic changed): 先打个招呼`,
+		},
 	]);
 	expect(JSON.stringify(turnCalls)).not.toContain("earlier answer");
 	expect(calls.every((call) => call.apiKey === "user-key")).toBe(true);
@@ -186,7 +188,7 @@ it("passes bounded previous user intent on short follow-ups without leaking assi
 	const turnCalls = calls.filter((call) => "message" in call.state);
 	expect(turnCalls).toHaveLength(2);
 	expect(turnCalls[0]?.state).toEqual({
-		message: `这个结果为什么这样\n上一轮用户意图摘录：${firstPrompt}`,
+		message: `Current turn (primary): 这个结果为什么这样\nPrior turn context (secondary, ignore if topic changed): ${firstPrompt}`,
 	});
 	expect(turnCalls[1]?.state).toEqual({ message: longPrompt });
 	expect(JSON.stringify(turnCalls)).not.toContain("SECRET_ASSISTANT_BODY_DO_NOT_SEND");
@@ -307,7 +309,8 @@ it("inherits the recent domain after Jev abstains on an unclear referential turn
 	await session.prompt("连接远程主机运行数据清洗");
 	await session.prompt("这个任务呢");
 	expect(calls.filter((call) => "message" in call.state).at(-1)?.state).toEqual({
-		message: "这个任务呢\n上一轮用户意图摘录：连接远程主机运行数据清洗",
+		message:
+			"Current turn (primary): 这个任务呢\nPrior turn context (secondary, ignore if topic changed): 连接远程主机运行数据清洗",
 	});
 	const hints = session.messages.filter(
 		(message) => message.role === "custom" && message.customType === "drone-route-hint",

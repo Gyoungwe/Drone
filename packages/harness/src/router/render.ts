@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { DOMAINS, type DomainDefinition, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
+import { DOMAINS, type DomainDefinition, matchIntentGate, OTHER_DOMAIN } from "@gyoungwe/drone-contracts";
 import { estTokens } from "../evaporation/estimate.ts";
 import type { IndexedEntry } from "./classify.ts";
 import { canonicalMcpServerName } from "./entries.ts";
@@ -134,19 +134,17 @@ function mcpReadiness(entry: IndexedEntry): "ready" | "pending" | "configured" {
 	return entry.readiness === "pending" ? "pending" : "configured";
 }
 
-const MCP_CONNECTOR_DOMAINS = new Set(["bio-databases", "external-apps", "chem-protein-drug"]);
-const EXPLICIT_MCP_RE =
-	/\bmcp\b|连接器|connector|playwright|magpie|biomcp|tooluniverse|string[_-]?mcp|chembl|open[-_]?targets|zotero|obsidian|notion|github|slack|linear/iu;
+const EXPLICIT_MCP_ACTION_RE =
+	/(?:连接|调用|打开|同步|拉取|提交到|用|通过|使用|借助)\s*.{0,16}(?:\bmcp\b|连接器|connector|浏览器|notion|slack|github|gitlab|飞书|钉钉|galaxy|zotero|playwright|biomcp|tooluniverse|open[-_]?targets|chembl|string[_-]?mcp|benchling|biorender)/iu;
 
-function isExplicitMcpMention(prompt: string, entries: readonly IndexedEntry[]): boolean {
-	if (EXPLICIT_MCP_RE.test(prompt)) return true;
+function matchedNamedMcps(prompt: string, entries: readonly IndexedEntry[]): IndexedEntry[] {
 	const lower = prompt.toLowerCase();
-	return entries.some(
-		(entry) =>
-			entry.kind === "mcp" &&
-			entry.name.length >= 4 &&
-			(lower.includes(entry.name.toLowerCase()) || lower.includes(canonicalMcpServerName(entry.name))),
-	);
+	return entries.filter((entry) => {
+		if (entry.kind !== "mcp" || entry.name.length < 4) return false;
+		const rawName = entry.name.toLowerCase();
+		const canon = canonicalMcpServerName(entry.name);
+		return lower.includes(rawName) || (canon.length >= 4 && lower.includes(canon));
+	});
 }
 
 /** Compact delta block listing skills newly unlocked on this turn (keeps systemPromptOptions.skills stable). */
@@ -176,17 +174,35 @@ export function mcpHintLine(
 	options?: { prompt?: string; newlyUnlockedDomains?: readonly string[] },
 ): string | undefined {
 	if (!domains.length || !entries.length) return undefined;
-	const explicitMention = options?.prompt ? isExplicitMcpMention(options.prompt, entries) : false;
-	const targetDomains = explicitMention
-		? domains
-		: (options?.newlyUnlockedDomains ?? domains).filter((domain) => MCP_CONNECTOR_DOMAINS.has(domain));
-	if (!targetDomains.length) return undefined;
-	const domainSet = new Set(targetDomains);
 	const byCanon = new Map<string, IndexedEntry>();
-	for (const entry of entries) {
-		if (entry.kind === "mcp" && domainSet.has(entry.domain)) {
-			const canon = canonicalMcpServerName(entry.name);
-			if (!byCanon.has(canon)) byCanon.set(canon, entry);
+	let maxSlots = 5;
+	if (options?.prompt !== undefined) {
+		if (matchIntentGate(options.prompt)) return undefined;
+		maxSlots = 3;
+		const named = matchedNamedMcps(options.prompt, entries);
+		if (named.length > 0) {
+			for (const entry of named) {
+				const canon = canonicalMcpServerName(entry.name);
+				if (!byCanon.has(canon)) byCanon.set(canon, entry);
+			}
+		} else if (EXPLICIT_MCP_ACTION_RE.test(options.prompt)) {
+			const domainSet = new Set(domains);
+			for (const entry of entries) {
+				if (entry.kind === "mcp" && domainSet.has(entry.domain)) {
+					const canon = canonicalMcpServerName(entry.name);
+					if (!byCanon.has(canon)) byCanon.set(canon, entry);
+				}
+			}
+		} else {
+			return undefined;
+		}
+	} else {
+		const domainSet = new Set(domains);
+		for (const entry of entries) {
+			if (entry.kind === "mcp" && domainSet.has(entry.domain)) {
+				const canon = canonicalMcpServerName(entry.name);
+				if (!byCanon.has(canon)) byCanon.set(canon, entry);
+			}
 		}
 	}
 	if (!byCanon.size) return undefined;
@@ -197,7 +213,7 @@ export function mcpHintLine(
 		["pending", "连接中 MCP（可按需等待）", (_e, m) => `${m}, 连接中`],
 		["configured", "已配置等待注册 MCP", (_e, m) => `${m}, 等待注册`],
 	];
-	let slots = 5;
+	let slots = maxSlots;
 	const parts = specs.flatMap(([state, label, detail]) => {
 		const picked = all.filter((e) => mcpReadiness(e) === state).slice(0, slots);
 		slots -= picked.length;

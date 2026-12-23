@@ -198,12 +198,19 @@ it("suppresses idle MCP broadcast on ordinary Q&A and already-unlocked domains",
 		}),
 	).toBeUndefined();
 
+	// No unconditional domain-level MCP broadcast without explicit MCP mention or external-app action
+	expect(
+		mcpHintLine(entries, ["bio-databases"], undefined, {
+			prompt: "查询 TP53 的蛋白互作网络",
+			newlyUnlockedDomains: ["bio-databases"],
+		}),
+	).toBeUndefined();
+
 	const bioHint = mcpHintLine(entries, ["bio-databases"], undefined, {
-		prompt: "查询 TP53 的蛋白互作网络",
+		prompt: "用 biomcp 查询 TP53 的蛋白互作网络",
 		newlyUnlockedDomains: ["bio-databases"],
 	});
 	expect(bioHint).toContain("biomcp");
-	expect(bioHint).toContain("string_mcp");
 	expect(bioHint).not.toContain("playwright_chrome");
 
 	const explicitHint = mcpHintLine(entries, ["external-apps"], undefined, {

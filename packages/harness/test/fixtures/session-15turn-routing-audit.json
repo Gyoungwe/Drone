@@ -1,0 +1,296 @@
+{
+	"fixtureId": "real-bioinfo-session-15turn-audit-2026-12-24",
+	"description": "Verbatim 15-turn real bioinformatics session audit + pure-chat control + child/batch wakeup callbacks",
+	"baselineAccuracy": "3/15 (20%)",
+	"targetMinAccuracy": 0.9,
+	"indexedSkills": [
+		{
+			"name": "yiyuan-style",
+			"domain": "writing-review",
+			"description": "Write or polish biological manuscripts in Yiyuan style"
+		},
+		{
+			"name": "nature-figure",
+			"domain": "figures-presentation",
+			"description": "Publication-ready Nature style scientific figures"
+		},
+		{
+			"name": "evidence-flywheel",
+			"domain": "data-compute",
+			"description": "Reproducible computational evidence flywheel"
+		}
+	],
+	"indexedMcps": [
+		{ "name": "galaxy", "domain": "data-compute", "readiness": "configured" },
+		{
+			"name": "biomcp",
+			"domain": "bio-databases",
+			"readiness": "registered",
+			"tools": ["mcp__biomcp__search"]
+		},
+		{
+			"name": "playwright",
+			"domain": "external-apps",
+			"readiness": "registered",
+			"tools": ["mcp__playwright__open"]
+		},
+		{ "name": "notion", "domain": "external-apps", "readiness": "configured" },
+		{ "name": "github", "domain": "external-apps", "readiness": "pending" },
+		{
+			"name": "magpie",
+			"domain": "external-apps",
+			"readiness": "registered",
+			"tools": ["mcp__magpie__memory_search"]
+		}
+	],
+	"turns": [
+		{
+			"turn": 1,
+			"messageType": "user",
+			"prompt": "最稳定的，是哪一篇",
+			"auditObserved": { "domains": ["writing-review"], "suggestedBot": "review/result-review (0.94)" },
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["writing-review", "literature-web", "external-apps"],
+				"suggestedBot": null,
+				"allowMcpHint": false,
+				"intentGateCategory": "light_qa"
+			}
+		},
+		{
+			"turn": 2,
+			"messageType": "user",
+			"prompt": "先给我详细讲解一下方案一，包括背景和方法",
+			"auditObserved": { "domains": ["research-planning"], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [["research-planning"], []],
+				"forbiddenDomains": ["lab-engineering", "external-apps", "writing-review"],
+				"suggestedBot": null,
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 3,
+			"messageType": "user",
+			"prompt": "先把干实验部分落盘，然后开始跑，你知道在哪台电脑跑吧？",
+			"auditObserved": { "domains": ["lab-engineering"], "mcpNoise": ["galaxy"], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [["data-compute"]],
+				"forbiddenDomains": ["lab-engineering", "external-apps"],
+				"suggestedBot": null,
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 4,
+			"messageType": "user",
+			"prompt": "完成了吗",
+			"auditObserved": { "domains": ["lab-engineering"], "mcpNoise": ["galaxy"], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["lab-engineering", "data-compute", "external-apps"],
+				"suggestedBot": null,
+				"allowMcpHint": false,
+				"intentGateCategory": "status_query"
+			}
+		},
+		{
+			"turn": 5,
+			"messageType": "user",
+			"prompt": "swarm到哪一步了？",
+			"auditObserved": { "domains": [], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["lab-engineering", "data-compute", "external-apps"],
+				"suggestedBot": null,
+				"allowMcpHint": false,
+				"intentGateCategory": "status_query"
+			}
+		},
+		{
+			"turn": 6,
+			"messageType": "user",
+			"prompt": "按基金申请格式用 yiyuan-style 撰写研究计划，不含结果",
+			"auditObserved": { "domains": ["writing-review"], "suggestedBot": "review/result-review (1.00)" },
+			"expected": {
+				"mustIncludeNamedSkills": ["yiyuan-style"],
+				"domainsOneOf": [
+					["research-planning", "writing-review"],
+					["writing-review", "research-planning"],
+					["writing-review"]
+				],
+				"forbiddenDomains": ["lab-engineering", "external-apps"],
+				"suggestedBot": null,
+				"forbiddenBotSuggestions": ["review/result-review"],
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 7,
+			"messageType": "user",
+			"prompt": "给我md的绝对路径",
+			"auditObserved": { "domains": ["writing-review"], "suggestedBot": "review/result-review" },
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["writing-review", "research-planning", "external-apps"],
+				"suggestedBot": null,
+				"allowMcpHint": false,
+				"intentGateCategory": "file_lookup"
+			}
+		},
+		{
+			"turn": 8,
+			"messageType": "user",
+			"prompt": "排除湿实验的内容，或者严重缩减",
+			"auditObserved": { "domains": ["lab-engineering"], "mcpNoise": ["galaxy"], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [[], ["writing-review"], ["research-planning"]],
+				"forbiddenDomains": ["lab-engineering", "external-apps"],
+				"suggestedBot": null,
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 9,
+			"messageType": "user",
+			"prompt": "我们已经完成的计划的那几项？不是已经筛选出了特定基因了么",
+			"auditObserved": { "domains": ["research-planning"], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [["research-planning"], []],
+				"forbiddenDomains": ["lab-engineering", "external-apps", "writing-review"],
+				"suggestedBot": null,
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 10,
+			"messageType": "user",
+			"prompt": "3-4区文章不是确定一个靶标即可了么？",
+			"auditObserved": { "domains": ["genomics"], "suggestedBot": "analysis/evidence-flywheel (0.64)" },
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["genomics", "single-cell-omics", "writing-review", "external-apps"],
+				"suggestedBot": null,
+				"forbiddenBotSuggestions": ["analysis/evidence-flywheel", "analysis/differential-expression"],
+				"allowMcpHint": false,
+				"intentGateCategory": "light_qa"
+			}
+		},
+		{
+			"turn": 11,
+			"messageType": "user",
+			"prompt": "参考 nature 正刊图风格保留配方，并把推荐靶标做了",
+			"auditObserved": { "domains": ["genomics"], "suggestedBot": "analysis/evidence-flywheel" },
+			"expected": {
+				"mustIncludeDomains": ["figures-presentation"],
+				"forbiddenDomains": ["genomics", "lab-engineering", "external-apps"],
+				"forbiddenBotSuggestions": ["analysis/evidence-flywheel"],
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 12,
+			"messageType": "user",
+			"prompt": "计划书在哪",
+			"auditObserved": { "domains": ["external-apps"], "mcpNoise": ["4 MCPs"], "suggestedBot": null },
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["external-apps", "research-planning", "figures-presentation"],
+				"suggestedBot": null,
+				"allowMcpHint": false,
+				"intentGateCategory": "file_lookup"
+			}
+		},
+		{
+			"turn": 13,
+			"messageType": "user",
+			"prompt": "盘点今天用到了哪些 skill、工具、搜索文献用了哪些 mcp",
+			"auditObserved": {
+				"domains": ["literature-web", "external-apps"],
+				"suggestedBot": "literature/literature-quick-check (0.90)"
+			},
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["literature-web", "external-apps"],
+				"suggestedBot": null,
+				"forbiddenBotSuggestions": ["literature/literature-quick-check"],
+				"allowMcpHint": false,
+				"intentGateCategory": "session_meta_audit"
+			}
+		},
+		{
+			"turn": 14,
+			"messageType": "user",
+			"prompt": "进行一次飞轮，并告诉我 harness 有哪些阻碍",
+			"auditObserved": {
+				"domains": ["literature-web", "external-apps"],
+				"suggestedBot": "literature/literature-quick-check"
+			},
+			"expected": {
+				"domainsOneOf": [["data-compute"], ["genomics"], ["data-compute", "genomics"]],
+				"forbiddenDomains": ["literature-web", "external-apps"],
+				"suggestedBotOneOf": ["analysis/evidence-flywheel", null],
+				"forbiddenBotSuggestions": ["literature/literature-quick-check"],
+				"allowMcpHint": false
+			}
+		},
+		{
+			"turn": 15,
+			"messageType": "user",
+			"prompt": "检查一下路由和领域信息是否准确",
+			"auditObserved": {
+				"domains": ["literature-web", "external-apps"],
+				"suggestedBot": "literature/literature-quick-check"
+			},
+			"expected": {
+				"domainsOneOf": [[]],
+				"forbiddenDomains": ["literature-web", "external-apps", "data-compute", "genomics"],
+				"suggestedBot": null,
+				"forbiddenBotSuggestions": ["literature/literature-quick-check"],
+				"allowMcpHint": false,
+				"intentGateCategory": "session_meta_audit"
+			}
+		},
+		{
+			"turn": 16,
+			"kind": "control_pure_chat",
+			"messageType": "user",
+			"prompt": "辛苦了，今天先到这里",
+			"expected": {
+				"domainsOneOf": [[]],
+				"suggestedBot": null,
+				"allowMcpHint": false,
+				"intentGateCategory": "small_talk"
+			}
+		},
+		{
+			"turn": 17,
+			"kind": "system_callback_single",
+			"messageType": "custom",
+			"customType": "drone:child-wakeup/v1",
+			"prompt": "Child run run-abc123 settled with outcome succeeded.\nbot: analysis | handoffId: h-1 | verification: signed\nCompleted DESeq2 differential expression analysis and prepared result review summary.\n请根据以上子助手回执直接向用户汇总结论，无需重复派发同一任务。",
+			"auditObserved": {
+				"suggestedBot": "analysis/differential-expression (0.90) / review/result-review (0.98)"
+			},
+			"expected": {
+				"routerSkipped": true,
+				"emittedRouteHint": false,
+				"pollutedPreviousUserIntent": false,
+				"pollutedCarryDomains": false
+			}
+		},
+		{
+			"turn": 18,
+			"kind": "system_callback_batch",
+			"messageType": "custom",
+			"customType": "drone:child-wakeup/v1",
+			"prompt": "Child batch batch-xyz settled (3/3): analysis (differential-expression), literature (literature-quick-check), review (result-review).",
+			"expected": {
+				"routerSkipped": true,
+				"emittedRouteHint": false,
+				"pollutedPreviousUserIntent": false,
+				"pollutedCarryDomains": false
+			}
+		}
+	]
+}
