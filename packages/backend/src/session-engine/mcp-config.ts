@@ -4,19 +4,16 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	renameSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
-import { assertGlobalMcpWrite, assertProjectMcpWrite } from "./mcp-write-guard";
+import { type McpJsonTarget, updateMcpJsonSync } from "./mcp-json-store";
 import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
 
 const log = createLogger("mcp-migration");
@@ -26,11 +23,9 @@ const log = createLogger("mcp-migration");
 const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
 const {
 	loadMcpConfig,
-	addMcpServerConfig,
 	getMcpToolExposure,
 }: {
 	loadMcpConfig(options: { agentDir: string; cwd: string; projectTrusted: boolean }): LoadedMcpConfig;
-	addMcpServerConfig(path: string, name: string, config: Record<string, unknown>): boolean;
 	getMcpToolExposure(config: Record<string, unknown>, name: string): string;
 } = requirePi("./extensions/mcp/config.js");
 const {
@@ -107,26 +102,24 @@ function migrateServer(server: Record<string, unknown>, global?: LoadedMcpConfig
 	return next;
 }
 
-function rewrite(path: string, raw: string, servers: Record<string, unknown>, globals?: LoadedMcpConfig) {
-	const staging = mkdtempSync(join(dirname(path), ".pi-mcp-"));
-	try {
-		const tmp = join(staging, "mcp.json");
-		writeFileSync(tmp, raw, { mode: 0o600 });
-		for (const [name, server] of Object.entries(servers)) {
+function rewrite(target: McpJsonTarget, path: string, raw: string, globals?: LoadedMcpConfig) {
+	updateMcpJsonSync(target, (currentServers) => {
+		if (readFileSync(path, "utf8") !== raw) throw new Error("MCP configuration changed during migration");
+		let changed = false;
+		const nextServers: Record<string, unknown> = { ...currentServers };
+		for (const [name, server] of Object.entries(currentServers)) {
 			if (!object(server)) continue;
 			const next = migrateServer(
 				structuredClone(server),
 				globals?.servers.find((entry) => entry.name === name),
 			);
-			if (JSON.stringify(server) !== JSON.stringify(next)) addMcpServerConfig(tmp, name, next);
+			if (JSON.stringify(server) !== JSON.stringify(next)) {
+				nextServers[name] = next;
+				changed = true;
+			}
 		}
-		const updated = readFileSync(tmp, "utf8");
-		if (readFileSync(path, "utf8") !== raw) throw new Error("MCP configuration changed during migration");
-		if (updated !== raw) renameSync(tmp, path);
-		if (readFileSync(path, "utf8") !== updated) throw new Error("MCP migration readback failed");
-	} finally {
-		rmSync(staging, { recursive: true, force: true });
-	}
+		return changed ? nextServers : undefined;
+	});
 }
 
 /** Pi removes exposure when the user selects codemode. Never reapply the old default. */
@@ -136,8 +129,9 @@ export function migrateMcpConfig(agentDir: string, cwd?: string): string | undef
 	const dir = join(agentDir, "drone", "mcp-migration", createHash("sha256").update(path).digest("hex"));
 	const marker = join(dir, "completed");
 	if (existsSync(marker)) return;
-	if (cwd) assertProjectMcpWrite(path, { agentDir, cwd });
-	else assertGlobalMcpWrite(path, { agentDir, cwd: agentDir });
+	const target: McpJsonTarget = cwd
+		? { scope: "project", agentDir, cwd, projectTrusted: true }
+		: { scope: "global", agentDir };
 	if (!lstatSync(path).isFile()) throw new Error("MCP migration requires a regular file");
 	const raw = readFileSync(path, "utf8");
 	const servers = parse(raw).mcpServers;
@@ -146,7 +140,7 @@ export function migrateMcpConfig(agentDir: string, cwd?: string): string | undef
 	const original = backup(dir, "mcp.json", raw);
 	// Project-scoped migration must stay strictly inside the project and never mutate global settings.json.
 	if (!cwd) enableSearch(agentDir, dir);
-	rewrite(path, raw, servers, cwd ? loadMcpConfig({ agentDir, cwd, projectTrusted: false }) : undefined);
+	rewrite(target, path, raw, cwd ? loadMcpConfig({ agentDir, cwd, projectTrusted: false }) : undefined);
 	if (process.platform !== "win32") chmodSync(path, 0o600);
 	writeFileSync(marker, "1", { mode: 0o600 });
 	for (const [name, server] of Object.entries(servers)) {

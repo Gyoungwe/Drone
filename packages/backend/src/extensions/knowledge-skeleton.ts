@@ -1,6 +1,7 @@
-import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import type { KnowledgeSkeletonItem, KnowledgeSkeletonResult } from "@drone/shared";
+import { lstatOrNull } from "../fs-helpers";
 
 interface SkeletonSpec {
 	readonly path: string;
@@ -94,15 +95,6 @@ async function assertRealPathInsideVault(
 	const resolved = await realpath(pathToCheck);
 	if (!isWithinRoot(realRoot, resolved, true)) {
 		throw new Error(`Skeleton path resolves outside Vault root via symlink: ${relPath}`);
-	}
-}
-
-async function lstatOrNull(filePath: string) {
-	try {
-		return await lstat(filePath);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-		throw error;
 	}
 }
 

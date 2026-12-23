@@ -11,6 +11,8 @@ import {
 } from "@gyoungwe/drone-contracts";
 import { atomicWriteFileSync } from "../../atomic-write";
 import { readBundledExtensions } from "../../extensions/bundled";
+import { loadBundledPiCoreLibrary } from "../../extensions/pi-core-library";
+import { lstatSyncOrNull } from "../../fs-helpers";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import type * as T from "../types";
 import { NshHostError } from "../types";
@@ -51,15 +53,6 @@ const EXCL_WRITE = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_W
 
 export const usageStatsPath = (agentDir: string): string => join(agentDir, "drone", "usage-stats.json");
 
-function safeLstat(targetPath: string): fs.Stats | undefined {
-	try {
-		return fs.lstatSync(targetPath);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		throw error;
-	}
-}
-
 function tryUnlink(targetPath: string): void {
 	try {
 		fs.unlinkSync(targetPath);
@@ -69,7 +62,7 @@ function tryUnlink(targetPath: string): void {
 }
 
 function assertNoSymlink(targetPath: string, expected?: "file" | "dir"): void {
-	const st = safeLstat(targetPath);
+	const st = lstatSyncOrNull(targetPath);
 	if (!st) return;
 	if (st.isSymbolicLink()) throw new Error(`Refusing symlinked usage-stats path: ${targetPath}`);
 	if (expected === "dir" && !st.isDirectory()) throw new Error(`Expected directory: ${targetPath}`);
@@ -128,12 +121,12 @@ function withFileLock<T>(lockPath: string, fn: () => T): T {
 			try {
 				return fn();
 			} finally {
-				const cur = safeLstat(lockPath);
+				const cur = lstatSyncOrNull(lockPath);
 				if (cur?.isFile() && cur.dev === id.dev && cur.ino === id.ino) tryUnlink(lockPath);
 			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-			const st = safeLstat(lockPath);
+			const st = lstatSyncOrNull(lockPath);
 			if (st?.isSymbolicLink()) throw new Error(`Refusing symlinked usage-stats lock: ${lockPath}`);
 			if (st && !st.isFile()) throw new Error(`Expected regular file for usage-stats lock: ${lockPath}`);
 			if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) tryUnlink(lockPath);
@@ -292,6 +285,12 @@ function readRegisteredProjectNames(agentDir: string): ReadonlyMap<string, strin
 
 export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandler> {
 	const filePath = usageStatsPath(ctx.agentDir);
+	const readStats = async (maxEntries = USAGE_STATS_MAX_ENTRIES, now: Date = new Date()) => {
+		const lib = await loadBundledPiCoreLibrary(ctx.extensionRoots);
+		return lib?.readUsageStats
+			? lib.readUsageStats(filePath, maxEntries, now)
+			: readUsageStats(filePath, maxEntries, now);
+	};
 	const readTokensSafe = async (now: Date, opts: Pick<ReadSessionUsageOptions, "range" | "date"> = {}) => {
 		try {
 			const archivedList = (await ctx.backend.sessions?.listArchivedSessionIds?.().catch(() => [])) ?? [];
@@ -305,11 +304,11 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 		}
 	};
 	return {
-		"settings.cleanupIdleCapability": async (raw) => cleanup(ctx, raw, readUsageStats(filePath)),
+		"settings.cleanupIdleCapability": async (raw) => cleanup(ctx, raw, await readStats()),
 		"settings.getUsageStats": async (raw) => {
 			const query = parseUsageQuery(raw);
 			const now = new Date();
-			const stats = readUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now);
+			const stats = await readStats(USAGE_STATS_MAX_ENTRIES, now);
 			const report = buildUsageReport(
 				stats,
 				await readInstalledCatalog(ctx),
@@ -325,7 +324,10 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 			const safeKey = sanitizeUsageKey(key);
 			if (!isUsageCategory(category) || !safeKey)
 				throw new NshHostError("INVALID_ARGS", "Invalid usage event");
-			const snapshot = recordUsageStat(category, safeKey, { filePath });
+			const lib = await loadBundledPiCoreLibrary(ctx.extensionRoots);
+			const snapshot = lib?.recordUsageStat
+				? lib.recordUsageStat(category, safeKey, { filePath })
+				: recordUsageStat(category, safeKey, { filePath });
 			const entry = Object.hasOwn(snapshot[category], safeKey) ? snapshot[category][safeKey] : undefined;
 			if (!entry) throw new Error("Usage event write verification failed");
 			return { ok: true, category, key: safeKey, count: entry.count, lastUsedAt: entry.lastUsedAt };
@@ -338,13 +340,16 @@ export function usageSettings(ctx: T.NshHostContext): Record<string, T.RpcHandle
 				throw new NshHostError("INVALID_ARGS", "Invalid reset usage category");
 			const target = (cat as T.UsageCategory | "all" | undefined) ?? "all";
 			const now = new Date();
-			const snapshot = mutateUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now, (snap) => {
-				if (target === "all") Object.assign(snap, emptyUsageSnapshot());
-				else {
-					snap[target] = {};
-					resetDailyCategory(snap.daily, target);
-				}
-			});
+			const lib = await loadBundledPiCoreLibrary(ctx.extensionRoots);
+			const snapshot = lib?.resetUsageStats
+				? lib.resetUsageStats(target, { filePath, now })
+				: mutateUsageStats(filePath, USAGE_STATS_MAX_ENTRIES, now, (snap) => {
+						if (target === "all") Object.assign(snap, emptyUsageSnapshot());
+						else {
+							snap[target] = {};
+							resetDailyCategory(snap.daily, target);
+						}
+					});
 			return buildUsageReport(snapshot, await readInstalledCatalog(ctx), now, await readTokensSafe(now));
 		},
 	};

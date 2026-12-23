@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { atomicWriteFile } from "../atomic-write";
+import { isLoopbackOrPrivateLanHost } from "../nsh-host/handlers/settings-guards";
 import type { KeyProtector } from "../storage/host-signing-key";
 
 /** WebDAV secrets match only the normalized origin they were saved for. */
@@ -44,18 +45,9 @@ export function normalizeWebdavOrigin(value: string): string {
 		throw new Error("WebDAV endpoint must be an origin without path, query or fragment");
 	if (url.protocol !== "https:" && url.protocol !== "http:")
 		throw new Error("WebDAV endpoint must be http(s)");
-	if (url.protocol === "http:" && !isLocalHost(url.hostname))
+	if (url.protocol === "http:" && !isLoopbackOrPrivateLanHost(url.hostname))
 		throw new Error("Plain HTTP is allowed only for localhost, loopback or private LAN IPv4 addresses");
 	return url.origin;
-}
-
-function isLocalHost(hostname: string): boolean {
-	if (hostname === "localhost" || hostname === "[::1]") return true;
-	const parts = hostname.split(".").map(Number);
-	if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255))
-		return false;
-	const [a = 0, b = 0] = parts;
-	return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
 /**

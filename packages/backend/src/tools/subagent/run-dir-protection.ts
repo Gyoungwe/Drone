@@ -1,5 +1,6 @@
 import { chmodSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 
 export {
 	buildComputeOperationId,
@@ -38,12 +39,6 @@ interface SavedModeEntry {
 
 export const realpathNative = (targetPath: string): string =>
 	typeof realpathSync.native === "function" ? realpathSync.native(targetPath) : realpathSync(targetPath);
-
-function foldPath(targetPath: string): string {
-	return process.platform === "win32" || process.platform === "darwin"
-		? targetPath.normalize("NFC").toLowerCase()
-		: targetPath;
-}
 
 function isInsideRoot(root: string, target: string): boolean {
 	const rel = relative(foldPath(root), foldPath(target));

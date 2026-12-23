@@ -1,10 +1,11 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { BotDetail, BotScheduleEntry, BotSummary, DispatchEvent } from "@drone/shared";
 import { atomicWriteFile } from "../../atomic-write";
 import { BOT_ID_PATTERN, userBotsDir } from "../../bots/catalog";
 import { nextDue, routineIds } from "../../dispatch/routines";
+import { lstatOrNull as lstatOrNullRaw } from "../../fs-helpers";
 import { filterByProjectDir } from "../../project/project-path";
 import {
 	type BotSquadronMember,
@@ -50,8 +51,7 @@ function resolveBotMemoryPaths(agentDir: string, botId: string) {
 type MemoryPathSet = ReturnType<typeof resolveBotMemoryPaths>;
 
 async function lstatOrNull(target: string) {
-	return lstat(target).catch((error: NodeJS.ErrnoException) => {
-		if (error.code === "ENOENT") return null;
+	return lstatOrNullRaw(target).catch((error: NodeJS.ErrnoException) => {
 		throw new NshHostError("IO_ERROR", `Failed to inspect bot memory path: ${error.message}`);
 	});
 }

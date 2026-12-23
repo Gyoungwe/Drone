@@ -2,6 +2,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { atomicWriteFile } from "../../atomic-write";
 import { dailyWorkspaceDir } from "../../memory/placement";
 import { canonical as canonicalPath, PROJECT_ROSTER_FILE } from "../../project/project-roster";
@@ -152,10 +153,6 @@ const PROTECTED_SYSTEM_ROOTS = new Set([
 	"/users",
 	"/volumes",
 ]);
-
-function foldPath(p: string): string {
-	return process.platform === "darwin" || process.platform === "win32" ? p.normalize("NFC").toLowerCase() : p;
-}
 
 export function isProtectedRoot(root: string): boolean {
 	const normRoot = resolve(root);

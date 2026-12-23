@@ -1,13 +1,9 @@
-import {
-	chmodSync,
-	closeSync,
-	constants as fsConstants,
-	lstatSync,
-	mkdirSync,
-	realpathSync,
-	type Stats,
-} from "node:fs";
+import { chmodSync, closeSync, constants as fsConstants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
+import { lstatSyncOrNull as lstatOrNull } from "../fs-helpers";
+
+export { lstatOrNull };
 
 export const DRONE_APP_ID = "ai.drone.desktop";
 export const UPDATES_SUBDIR = "updates";
@@ -27,14 +23,6 @@ export interface StagedFileIdentity {
 	readonly ino: number;
 }
 
-function hasAsciiControl(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
-
 function splitPathSegments(value: string, platform: NodeJS.Platform): string[] {
 	return platform === "win32" ? value.split(/[\\/]+/) : value.split("/");
 }
@@ -44,20 +32,11 @@ export function isSafeAbsoluteBase(
 	platform: NodeJS.Platform = process.platform,
 ): raw is string {
 	if (typeof raw !== "string") return false;
-	if (!raw || raw.trim() !== raw || hasAsciiControl(raw)) return false;
+	if (!raw || raw.trim() !== raw || hasControlChar(raw)) return false;
 	if (raw.startsWith("\\\\") || raw.startsWith("//")) return false;
 	if (splitPathSegments(raw, platform).some((seg) => seg === "..")) return false;
 	if (platform === "win32") return WINDOWS_DRIVE_RE.test(raw) || isAbsolute(raw);
 	return raw.startsWith("/") && !WINDOWS_DRIVE_RE.test(raw);
-}
-
-export function lstatOrNull(targetPath: string): Stats | null {
-	try {
-		return lstatSync(targetPath);
-	} catch (error) {
-		if ((error as { code?: unknown })?.code === "ENOENT") return null;
-		throw error;
-	}
 }
 
 export function isRegularNonSymlink(targetPath: string, kind: "file" | "dir"): boolean {

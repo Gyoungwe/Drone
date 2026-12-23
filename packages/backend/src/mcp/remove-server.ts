@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { lstat, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { McpConfigServer } from "@drone/shared";
-import { stripBom } from "@gyoungwe/drone-contracts";
-import { JsonStore } from "../json-store";
+import type { JsonStore } from "../json-store";
+import { createMcpJsonStore, extractMcpServers } from "../session-engine/mcp-json-store";
 
 const FORBIDDEN_SERVER_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -24,33 +24,15 @@ export function transportOf(server: RawServer): McpConfigServer["transport"] {
 }
 
 export function serverMapKey(value: Record<string, unknown>): "mcp-servers" | "mcpServers" {
-	return value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
+	return extractMcpServers(value).key;
 }
 
 export function serverMap(value: Record<string, unknown>): Record<string, unknown> {
-	const servers = value.mcpServers ?? value["mcp-servers"];
-	return servers && typeof servers === "object" && !Array.isArray(servers)
-		? (servers as Record<string, unknown>)
-		: {};
-}
-
-function parseMcpConfigObject(raw: string, label: string): Record<string, unknown> {
-	// Windows PowerShell 5 (`Set-Content -Encoding UTF8`) writes a BOM, which JSON.parse rejects.
-	const value: unknown = JSON.parse(stripBom(raw));
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`${label} must contain an object`);
-	}
-	return value as Record<string, unknown>;
+	return extractMcpServers(value).servers;
 }
 
 export function mcpConfigStore(path: string): JsonStore<Record<string, unknown>> {
-	return new JsonStore<Record<string, unknown>>({
-		path,
-		storageId: "agent-mcp",
-		defaultValue: () => ({}),
-		mode: 0o600,
-		parse: (raw) => parseMcpConfigObject(raw, path),
-	});
+	return createMcpJsonStore(path);
 }
 
 export async function readRaw(path: string): Promise<Record<string, unknown>> {

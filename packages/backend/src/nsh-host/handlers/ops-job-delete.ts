@@ -1,8 +1,7 @@
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { DirectJobs } from "../../compute/direct-job";
 import { isActiveJobState } from "../../services/compute-job-state";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-
-const CONTROL_CHAR_RE = /\p{Cc}/u;
 
 export interface OpsDeleteJobResult {
 	readonly deleted: boolean;
@@ -25,7 +24,7 @@ function parseJobIdArg(raw: unknown): string {
 		typeof candidate !== "string" ||
 		!candidate ||
 		candidate.length > 256 ||
-		CONTROL_CHAR_RE.test(candidate) ||
+		hasControlChar(candidate) ||
 		candidate.includes("/") ||
 		candidate.includes("\\") ||
 		candidate.includes("..")
