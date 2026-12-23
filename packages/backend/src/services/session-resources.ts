@@ -31,6 +31,12 @@ import { SlashCommandCwdCache } from "./session-resource-cache";
 import { createSkillDomainResolver } from "./skill-domain-resolver";
 import { createSkillRepositoryResolver } from "./skill-repository-url";
 
+export interface McpReloadReceipt {
+	readonly reloaded: number;
+	readonly deferred: number;
+	readonly failed: readonly { readonly sessionId: string; readonly error: string }[];
+}
+
 export interface SessionResourceHost {
 	readonly options: SessionServiceOptions;
 	readonly registry: SessionRegistry;
@@ -351,7 +357,7 @@ export class SessionResourceService {
 	 * 不传表示改的是用户级配置（影响所有项目），重载全部会话。
 	 * 同一 (sessionId, configGeneration) 合并去重，忙碌会话记入 pendingReloads。
 	 */
-	async reloadMcpSessions(cwd?: string, configGeneration?: number): Promise<void> {
+	async reloadMcpSessions(cwd?: string, configGeneration?: number): Promise<McpReloadReceipt> {
 		this.slashCommandCache.invalidate(cwd);
 		const explicitGen =
 			typeof configGeneration === "number" && Number.isSafeInteger(configGeneration) && configGeneration > 0;
@@ -360,12 +366,16 @@ export class SessionResourceService {
 			: this.configGeneration + 1;
 		const generation = this.configGeneration;
 		const target = cwd ? resolve(cwd) : undefined;
+		let reloaded = 0;
+		let deferred = 0;
+		const failed: Array<{ sessionId: string; error: string }> = [];
 		for (const entry of this.host.registry.list()) {
 			if (target && resolve(entry.cwd) !== target) continue;
 			const { sessionId } = entry.session;
 			if ((this.loadedGenerations.get(sessionId) ?? 0) >= generation) continue;
 			if (entry.session.isStreaming || entry.session.isCompacting) {
 				this.pendingReloads.set(sessionId, Math.max(this.pendingReloads.get(sessionId) ?? 0, generation));
+				deferred += 1;
 				this.host.log.info("defer MCP reload while session busy", sessionId, {
 					cwd: entry.cwd,
 					generation,
@@ -374,7 +384,14 @@ export class SessionResourceService {
 			}
 			const pendingGen = this.pendingReloads.get(sessionId);
 			if (pendingGen !== undefined && pendingGen <= generation) this.pendingReloads.delete(sessionId);
-			await this.runSessionReload(entry, generation, "MCP session reload failed");
+			const ok = await this.runSessionReload(entry, generation, "MCP session reload failed");
+			if (ok) reloaded += 1;
+			else
+				failed.push({
+					sessionId,
+					error: this.lastReloadErrors.get(sessionId) ?? "MCP session reload failed",
+				});
 		}
+		return { reloaded, deferred, failed };
 	}
 }

@@ -6,38 +6,54 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
-import { formatMcpEntry } from "./acp-detect";
+import { formatMcpEntry } from "./mcp-validation";
 import { isPrototypeKey, sanitizeSecretText } from "./settings-guards";
 
 const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export interface McpActionsDeps {
-	readonly list: ReturnType<typeof mcpSettings>["list"];
-	readonly tools: (name: string) => Promise<McpToolInfo[]>;
-	readonly reload: () => Promise<unknown> | unknown;
+	readonly list: (rawCwd?: unknown) => ReturnType<ReturnType<typeof mcpSettings>["list"]>;
+	readonly tools: (name: string, rawCwd?: unknown) => Promise<McpToolInfo[]>;
+	readonly reload: (targetCwd?: string) => Promise<unknown> | unknown;
 }
 
-function parseServerName(rawInput: unknown): string {
-	const raw =
-		typeof rawInput === "string"
-			? rawInput
-			: rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) && "name" in rawInput
-				? (rawInput as { name?: unknown }).name
-				: undefined;
-	const name = typeof raw === "string" ? raw.trim() : "";
+function parseServerRequest(rawInput: unknown, fallbackCwd?: unknown): { name: string; cwd?: unknown } {
+	let rawName: unknown;
+	let cwd = fallbackCwd;
+	if (typeof rawInput === "string") {
+		rawName = rawInput;
+	} else if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+		const rec = rawInput as { name?: unknown; id?: unknown; cwd?: unknown; projectCwd?: unknown };
+		rawName = rec.name ?? rec.id;
+		cwd = rec.cwd ?? rec.projectCwd ?? fallbackCwd;
+	}
+	const name = typeof rawName === "string" ? rawName.trim() : "";
 	if (!MCP_NAME_RE.test(name) || isPrototypeKey(name)) {
 		throw new NshHostError("INVALID_ARGS", "Invalid MCP server name");
 	}
-	return name;
+	return { name, ...(cwd !== undefined ? { cwd } : {}) };
+}
+
+function parseListCwd(rawInput: unknown): unknown {
+	if (typeof rawInput === "string") return rawInput;
+	if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+		const rec = rawInput as { cwd?: unknown; projectCwd?: unknown };
+		return rec.cwd ?? rec.projectCwd;
+	}
+	return undefined;
 }
 
 export function createMcpActionHandlers(deps: McpActionsDeps): Record<string, RpcHandler> {
 	return {
-		"settings.listMcpServers": async (): Promise<IntegrationToggleEntry[]> => deps.list().map(formatMcpEntry),
-		"settings.refreshMcpServer": async (rawInput): Promise<McpServerRefreshResult> => {
-			const name = parseServerName(rawInput);
+		"settings.listMcpServers": async (rawInput): Promise<IntegrationToggleEntry[]> =>
+			deps.list(parseListCwd(rawInput)).map(formatMcpEntry),
+		"settings.refreshMcpServer": async (
+			rawInput,
+			rawCwd,
+		): Promise<McpServerRefreshResult & { readonly reload?: unknown }> => {
+			const { name, cwd } = parseServerRequest(rawInput, rawCwd);
 			const start = Date.now();
-			const entry = deps.list().find((s) => s.name === name);
+			const entry = deps.list(cwd).find((s) => s.name === name);
 			if (!entry) {
 				return {
 					ok: false,
@@ -59,14 +75,19 @@ export function createMcpActionHandlers(deps: McpActionsDeps): Record<string, Rp
 				};
 			}
 			try {
-				const tools = await deps.tools(name);
-				await Promise.resolve(deps.reload()).catch(() => undefined);
+				const tools = await deps.tools(name, cwd);
+				const reloadCwd =
+					(entry.scope === "project" || entry.override) && typeof cwd === "string" && cwd.trim()
+						? cwd
+						: undefined;
+				const reload = await Promise.resolve(deps.reload(reloadCwd)).catch(() => undefined);
 				return {
 					ok: true,
 					name,
 					toolCount: tools.length,
 					tools,
 					latencyMs: Date.now() - start,
+					...(reload ? { reload } : {}),
 				};
 			} catch (error) {
 				return {

@@ -13,6 +13,7 @@ import type {
 	TrustAnswer,
 	TrustRequest,
 } from "@drone/shared";
+import type { McpReloadReceipt } from "./services/session-resources";
 import type { StorageRegistry } from "./storage/registry";
 
 /**
@@ -65,6 +66,6 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	}>;
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
-	reloadMcpSessions?(cwd?: string): Promise<void>;
+	reloadMcpSessions?(cwd?: string): Promise<McpReloadReceipt | undefined>;
 	appendCustomEntry?(sessionId: string, customType: string, data?: unknown): void;
 }

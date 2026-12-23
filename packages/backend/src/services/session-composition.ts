@@ -123,7 +123,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 	);
 	service.permissions = options.permissions ?? new PermissionSettingsService();
 	service.mcp = new McpService({
-		onServerEnabled: (cwd) => service.reloadMcpSessions(cwd),
+		onServerEnabled: (cwd) => service.reloadMcpSessions(cwd).then(() => undefined),
 	});
 	service.approvals = new ApprovalService({
 		onDecision: (decision) => service.persistPermissionDecision(decision),
@@ -242,7 +242,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		toMetaOrThrow: (id) => service.toMetaOrThrow(id),
 		resumeInterrupted: (session, calls) => service.recovery.resumeInterrupted(session, calls),
 		flushParentWakeups: (sessionId) => service.control.flushParentWakeups(sessionId),
-		reloadMcpSessions: (cwd) => service.reloadMcpSessions(cwd),
+		reloadMcpSessions: (cwd) => service.reloadMcpSessions(cwd).then(() => undefined),
 	});
 	service.resources = new SessionResourceService({
 		options: service.options,

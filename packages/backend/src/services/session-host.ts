@@ -102,7 +102,7 @@ export interface SessionHost {
 
 	getModelRuntime(): Promise<ModelRuntime>;
 	sessionExtensionDependencies(): SessionExtensionDependencies;
-	reloadMcpSessions(cwd?: string): Promise<void>;
+	reloadMcpSessions(cwd?: string): Promise<import("./session-resources").McpReloadReceipt | undefined>;
 	emitEvent(sessionId: string, event: SessionEvent): void;
 	abort(sessionId: string): Promise<void>;
 	prompt(sessionId: string, text: string, images?: ImageInput[]): Promise<PromptReceipt>;
