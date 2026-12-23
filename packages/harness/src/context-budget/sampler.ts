@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type ContextManagerMode, DEFAULT_EVAP_CONFIG, type EvapConfig } from "@gyoungwe/drone-contracts";
+import type { ContextManagerMode, EvapConfig } from "@gyoungwe/drone-contracts";
 import { type CompactionBudgetOptions, computePercentageCompactionBudget } from "../compaction/budget.ts";
 
 const PRUNE_HEADROOM_PCT = 5;
@@ -94,9 +94,7 @@ export function sampleContextBudget(
 	const raw = usage?.tokens;
 	const usageTokens = typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
 	const rawContextWindow = positiveInt(usage?.contextWindow) || positiveInt(ctx.model?.contextWindow);
-	const budgetCap = positiveInt(opts.evapBudgetTokens) || DEFAULT_EVAP_CONFIG.budgetTokens;
-	const effectiveWindowTokens =
-		mode === "evaporation" && rawContextWindow > 0 ? Math.min(rawContextWindow, budgetCap) : rawContextWindow;
+	const effectiveWindowTokens = rawContextWindow;
 	const saved = positiveInt(opts.recentEvapSavedTokens);
 	const effectiveUsageTokens = usageTokens === null ? null : Math.max(0, usageTokens - saved);
 	const usageRatio =

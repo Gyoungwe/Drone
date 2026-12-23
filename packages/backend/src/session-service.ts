@@ -193,6 +193,7 @@ export class SessionService {
 		for (const bus of this.activeEventBuses) {
 			try {
 				bus.emit(PI_BOTS_EVENTS.eventEmit, { v: 1, topic, payload });
+				if (topic.startsWith("pi-bots:")) bus.emit(topic, { v: 1, ...payload });
 			} catch {
 				/* isolate bus listener failures */
 			}

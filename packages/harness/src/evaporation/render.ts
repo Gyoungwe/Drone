@@ -37,7 +37,9 @@ function renderReadSnip(text: string): string {
 	const head = lines.slice(0, READ_HEAD);
 	const tail = lines.slice(-READ_TAIL);
 	const cut = lines.length - head.length - tail.length;
-	return `${head.join("\n")}\n…（已截断 ${cut} 行，共 ${lines.length} 行，需要时可用相同参数重读）\n${tail.join("\n")}`;
+	const nextOffset = head.length + 1;
+	const suggestedLimit = Math.min(cut, 200);
+	return `${head.join("\n")}\n…（已截断 ${cut} 行，共 ${lines.length} 行；可用 read(offset=${nextOffset}, limit=${suggestedLimit}) 分页重读中间内容）\n${tail.join("\n")}`;
 }
 
 function renderCmdSnip(text: string, config: EvapConfig, external: boolean): string {
@@ -53,7 +55,7 @@ function renderCmdSnip(text: string, config: EvapConfig, external: boolean): str
 
 function renderReadStub(text: string): string {
 	const lines = text.split("\n");
-	return `[输出已淘汰：${kb(text.length)} / ${lines.length} 行。需要时用相同参数重读即可恢复]`;
+	return `[输出已淘汰：${kb(text.length)} / ${lines.length} 行。需要时可用 read(offset=1, limit=200) 分页重读恢复]`;
 }
 
 function renderCmdStub(text: string): string {

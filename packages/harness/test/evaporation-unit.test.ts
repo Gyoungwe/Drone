@@ -42,8 +42,8 @@ describe("evaporation core & split modules", () => {
 		headTailThreshold: 100,
 	};
 
-	it("snips old read outputs at Tier 1 and upgrades to stub at Tier 2 while protecting tail", () => {
-		const bigRead = Array.from({ length: 60 }, (_, i) => `line-${i + 1}: ${"x".repeat(40)}`).join("\n");
+	it("snips old read outputs (>300 lines & >12KiB) to 40+15 lines with offset/limit hint at Tier 1 and upgrades to stub at Tier 2", () => {
+		const bigRead = Array.from({ length: 360 }, (_, i) => `line-${i + 1}: ${"x".repeat(45)}`).join("\n");
 		const wire: EvapWireMessage[] = [
 			{ role: "user", content: "read the file" },
 			{
@@ -68,14 +68,111 @@ describe("evaporation core & split modules", () => {
 		expect(r1.messages).not.toBe(wire);
 		const snippedText =
 			((r1.messages[1]?.content as Array<{ text: string }> | undefined) ?? [])[0]?.text ?? "";
-		expect(snippedText).toContain("已截断");
+		expect(snippedText).toContain("line-40:");
+		expect(snippedText).not.toContain("line-41:");
+		expect(snippedText).toContain("line-346:");
+		expect(snippedText).toContain("已截断 305 行，共 360 行");
+		expect(snippedText).toContain("read(offset=41, limit=200)");
 
 		// Tier 2 (90% usage) upgrades snip -> stub monotonically
 		const r2 = evaporateWire(wire, state, cfg, { windowTokens: 2000, usageTokens: 1800 });
 		expect(r2.batch.pruned).toBe(1);
 		const stubText = ((r2.messages[1]?.content as Array<{ text: string }> | undefined) ?? [])[0]?.text ?? "";
 		expect(stubText).toContain("输出已淘汰");
+		expect(stubText).toContain("read(offset=1, limit=200)");
 		expect(inspectParts(wire, state, cfg).find((p) => p.toolCallId === "tc-old-read")?.level).toBe("stub");
+	});
+});
+
+describe("evaporation read exemption (<=300 lines or <=12KiB)", () => {
+	const cfg: EvapConfig = {
+		...DEFAULT_EVAP_CONFIG,
+		tiers: { snip: 50, prune: 80, summarize: 95 },
+		budgetTokens: 2000,
+		protectionTokens: 200,
+		headTailThreshold: 100,
+	};
+
+	it("preserves read outputs completely when <= 300 lines (e.g. 200-line Markdown report) or <= 12 KiB", () => {
+		const md200 = Array.from(
+			{ length: 200 },
+			(_, i) => `## Section ${i + 1}: ${"分析内容 ".repeat(18)}`,
+		).join("\n");
+		const short400 = Array.from({ length: 400 }, (_, i) => `k${i}=1`).join("\n");
+		expect(md200.split("\n")).toHaveLength(200);
+		expect(Buffer.byteLength(md200, "utf8")).toBeGreaterThan(12 * 1024);
+		expect(Buffer.byteLength(short400, "utf8")).toBeLessThanOrEqual(12 * 1024);
+		const wire: EvapWireMessage[] = [
+			{ role: "user", content: "read reports" },
+			{
+				role: "toolResult",
+				toolCallId: "tc-md-200",
+				toolName: "read",
+				content: [{ type: "text", text: md200 }],
+			},
+			{
+				role: "toolResult",
+				toolCallId: "tc-short-400",
+				toolName: "read",
+				content: [{ type: "text", text: short400 }],
+			},
+			{ role: "user", content: "tail ".repeat(200) },
+		];
+		const state = createEvapState();
+		const r1 = evaporateWire(wire, state, cfg, { windowTokens: 2000, usageTokens: 1500 });
+		expect(r1.batch.snipped).toBe(0);
+		expect(r1.messages).toBe(wire);
+
+		const r2 = evaporateWire(wire, state, cfg, { windowTokens: 2000, usageTokens: 1900 });
+		expect(r2.batch.pruned).toBe(0);
+		expect(r2.messages).toBe(wire);
+	});
+});
+
+describe("evaporation recent markdown & image protection", () => {
+	const cfg: EvapConfig = {
+		...DEFAULT_EVAP_CONFIG,
+		tiers: { snip: 50, prune: 80, summarize: 95 },
+		budgetTokens: 2000,
+		protectionTokens: 200,
+		headTailThreshold: 100,
+	};
+
+	it("protects large .md reports read in the most recent 2 turns while allowing older .md reads to evaporate", () => {
+		const bigMd = Array.from({ length: 340 }, (_, i) => `# Line ${i + 1}: ${"report ".repeat(8)}`).join("\n");
+		const wire: EvapWireMessage[] = [
+			{ role: "user", content: "turn 1" },
+			{
+				role: "assistant",
+				content: [{ type: "toolCall", id: "tc-md-t1", name: "read", arguments: { path: "docs/old.md" } }],
+			},
+			{
+				role: "toolResult",
+				toolCallId: "tc-md-t1",
+				toolName: "read",
+				content: [{ type: "text", text: bigMd }],
+			},
+			{ role: "user", content: "turn 2" },
+			{
+				role: "assistant",
+				content: [
+					{ type: "toolCall", id: "tc-md-t2", name: "read", arguments: { path: "reports/recent.md" } },
+				],
+			},
+			{
+				role: "toolResult",
+				toolCallId: "tc-md-t2",
+				toolName: "read",
+				content: [{ type: "text", text: bigMd }],
+			},
+			{ role: "user", content: `turn 3 ${"tail ".repeat(100)}` },
+		];
+		const state = createEvapState();
+		const res = evaporateWire(wire, state, cfg, { windowTokens: 2000, usageTokens: 1850 });
+		const parts = inspectParts(wire, state, cfg);
+		expect(parts.find((p) => p.toolCallId === "tc-md-t1")?.level).not.toBe("full");
+		expect(parts.find((p) => p.toolCallId === "tc-md-t2")?.level).toBe("full");
+		expect(((res.messages[5]?.content as Array<{ text: string }> | undefined) ?? [])[0]?.text).toBe(bigMd);
 	});
 
 	it("replaces evicted images with IMAGE_STUB_TEXT at Tier 2", () => {
@@ -153,7 +250,7 @@ describe("evaporation extension (pi-core:host.context-evicted + drone-evap-batch
 		};
 		await handlers.get("session_start")?.({}, ctx);
 
-		const bigRead = Array.from({ length: 50 }, (_, i) => `row-${i}: ${"z".repeat(40)}`).join("\n");
+		const bigRead = Array.from({ length: 350 }, (_, i) => `row-${i}: ${"z".repeat(45)}`).join("\n");
 		const out = await handlers.get("context")?.(
 			{
 				messages: [

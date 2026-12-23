@@ -9,6 +9,7 @@ import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import type { AgentSession, EventBus, ModelRuntime } from "../session-engine/sdk";
 import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
+import { attachBudgetConfirm } from "./pi-bots-budget";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 import { attachSessionSpawn } from "./pi-bots-host-session";
 import { attachPiBotsRunLifecycle } from "./pi-bots-wakeup";
@@ -333,6 +334,7 @@ export function attachPiBotsHostListeners(bus: EventBus, deps: PiBotsHostDeps): 
 	const offs: Array<() => void> = [
 		attachBundledVerify(bus, deps.bots),
 		attachApprovalConfirm(bus, deps),
+		attachBudgetConfirm(bus, deps.confirm),
 		attachSlotBridge(bus, deps.cwd),
 		...attachHandoffSigning(bus, deps.bots),
 		attachSessionSpawn(bus, deps),

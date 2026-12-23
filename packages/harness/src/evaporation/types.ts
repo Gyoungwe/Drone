@@ -97,6 +97,8 @@ export interface EvapPartInfo {
 	toolName?: string;
 	isError?: boolean;
 	pinned?: boolean;
+	turnIndex?: number;
+	isMarkdownRead?: boolean;
 	text?: string;
 	tFull: number;
 	tSnip: number;

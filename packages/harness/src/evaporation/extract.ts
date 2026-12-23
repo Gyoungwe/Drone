@@ -6,8 +6,11 @@ import {
 	foldUserTokens,
 	isEvapImageBlock,
 	isEvapTextBlock,
+	isReadEvapExempt,
 	isToolResultCls,
 	MARKER_TOKENS,
+	READ_EXEMPT_MAX_BYTES,
+	READ_EXEMPT_MAX_LINES,
 	READ_HEAD,
 	READ_TAIL,
 	STUB_TAIL,
@@ -21,7 +24,10 @@ export {
 	FOLD_BLOCK_MIN_BYTES,
 	FOLD_HEAD_LINES,
 	isEvapTextBlock,
+	isReadEvapExempt,
 	isToolResultCls,
+	READ_EXEMPT_MAX_BYTES,
+	READ_EXEMPT_MAX_LINES,
 	READ_HEAD,
 	READ_TAIL,
 	STUB_TAIL,
@@ -104,7 +110,24 @@ function extractUserParts(msg: EvapWireMessage, messageIndex: number): EvapPartI
 	return out;
 }
 
-function extractAssistantParts(msg: EvapWireMessage, messageIndex: number): EvapPartInfo[] {
+function extractReadPath(raw: unknown): string | undefined {
+	if (typeof raw !== "object" || raw === null) return undefined;
+	const rec = raw as { path?: unknown; file_path?: unknown; filePath?: unknown };
+	for (const candidate of [rec.path, rec.file_path, rec.filePath]) {
+		if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
+	}
+	return undefined;
+}
+
+function isMarkdownPath(filePath: string | undefined): boolean {
+	return typeof filePath === "string" && /\.(?:md|markdown)$/iu.test(filePath.trim());
+}
+
+function extractAssistantParts(
+	msg: EvapWireMessage,
+	messageIndex: number,
+	readPaths: Map<string, string>,
+): EvapPartInfo[] {
 	const content = msg.content;
 	const out: EvapPartInfo[] = [];
 	if (!Array.isArray(content)) return out;
@@ -133,6 +156,11 @@ function extractAssistantParts(msg: EvapWireMessage, messageIndex: number): Evap
 			});
 		} else if (t === "toolCall") {
 			const call = b as { id?: unknown; name?: unknown; arguments?: unknown };
+			const toolName = typeof call.name === "string" ? call.name : undefined;
+			if (toolName === "read" && typeof call.id === "string" && call.id.length > 0) {
+				const readPath = extractReadPath(call.arguments);
+				if (readPath) readPaths.set(call.id, readPath);
+			}
 			const argsJson = JSON.stringify(call.arguments ?? {});
 			const tFull = estTokens(argsJson) + MARKER_TOKENS;
 			out.push({
@@ -141,7 +169,7 @@ function extractAssistantParts(msg: EvapWireMessage, messageIndex: number): Evap
 				key: `call:${typeof call.id === "string" ? call.id : sha12(argsJson)}`,
 				messageIndex,
 				blockIndex: i,
-				toolName: typeof call.name === "string" ? call.name : undefined,
+				toolName,
 				tFull,
 				tSnip: 0,
 				tStub: 0,
@@ -163,54 +191,13 @@ function isCodemodePartialFailure(details: unknown): boolean {
 	);
 }
 
-function extractToolResultParts(
-	msg: EvapWireMessage,
+function extractToolResultImageParts(
+	blocks: readonly unknown[],
 	messageIndex: number,
-	config: EvapConfig,
+	toolCallId: string,
+	toolName: string | undefined,
 ): EvapPartInfo[] {
-	const tr = msg as {
-		toolCallId?: unknown;
-		toolName?: unknown;
-		content?: unknown;
-		isError?: unknown;
-		details?: unknown;
-	};
-	const toolName = typeof tr.toolName === "string" ? tr.toolName : undefined;
-	const toolCallId = typeof tr.toolCallId === "string" ? tr.toolCallId : "";
-	const blocks = Array.isArray(tr.content) ? tr.content : [];
-	const pinned =
-		typeof tr.details === "object" &&
-		tr.details !== null &&
-		(tr.details as { compactionProtected?: unknown }).compactionProtected === true;
-	const textBlocks: Array<{ index: number; text: string }> = [];
-	for (let i = 0; i < blocks.length; i++) {
-		const b = blocks[i];
-		if (isEvapTextBlock(b)) textBlocks.push({ index: i, text: b.text });
-	}
-	const text = textBlocks.map((tb) => tb.text).join("\n");
-	const cls = pinned ? "protected" : classifyTool(toolName, config.protectedTools);
-	const { tFull, tSnip, tStub } = toolResultTokens(cls, text, config);
-	const out: EvapPartInfo[] = [
-		{
-			cls,
-			kind: "trText",
-			key: toolCallId ? `tr:${toolCallId}` : `tr:noid:${sha12(text)}`,
-			messageIndex,
-			blockIndex: textBlocks.length > 0 ? (textBlocks[0]?.index ?? -1) : -1,
-			toolCallId,
-			toolName,
-			isError: tr.isError === true || isCodemodePartialFailure(tr.details),
-			pinned,
-			text,
-			tFull,
-			tSnip,
-			tStub,
-			tFold: tFull,
-			tTrim: tFull,
-			stubbable: cls !== "protected",
-			bytes: text.length,
-		},
-	];
+	const out: EvapPartInfo[] = [];
 	let imageIdx = 0;
 	for (let i = 0; i < blocks.length; i++) {
 		if (!isEvapImageBlock(blocks[i])) continue;
@@ -234,22 +221,83 @@ function extractToolResultParts(
 	return out;
 }
 
+function extractToolResultParts(
+	msg: EvapWireMessage,
+	messageIndex: number,
+	config: EvapConfig,
+	turnIndex: number,
+	readPaths: Map<string, string>,
+): EvapPartInfo[] {
+	const tr = msg as {
+		toolCallId?: unknown;
+		toolName?: unknown;
+		content?: unknown;
+		isError?: unknown;
+		details?: unknown;
+	};
+	const toolName = typeof tr.toolName === "string" ? tr.toolName : undefined;
+	const toolCallId = typeof tr.toolCallId === "string" ? tr.toolCallId : "";
+	const blocks = Array.isArray(tr.content) ? tr.content : [];
+	const pinned =
+		typeof tr.details === "object" &&
+		tr.details !== null &&
+		(tr.details as { compactionProtected?: unknown }).compactionProtected === true;
+	const textBlocks: Array<{ index: number; text: string }> = [];
+	for (let i = 0; i < blocks.length; i++) {
+		const b = blocks[i];
+		if (isEvapTextBlock(b)) textBlocks.push({ index: i, text: b.text });
+	}
+	const text = textBlocks.map((tb) => tb.text).join("\n");
+	const cls = pinned ? "protected" : classifyTool(toolName, config.protectedTools);
+	const { tFull, tSnip, tStub } = toolResultTokens(cls, text, config);
+	const readPath = cls === "read" ? (readPaths.get(toolCallId) ?? extractReadPath(tr.details)) : undefined;
+	const readExempt = cls === "read" && isReadEvapExempt(text);
+	const textPart: EvapPartInfo = {
+		cls,
+		kind: "trText",
+		key: toolCallId ? `tr:${toolCallId}` : `tr:noid:${sha12(text)}`,
+		messageIndex,
+		blockIndex: textBlocks.length > 0 ? (textBlocks[0]?.index ?? -1) : -1,
+		toolCallId,
+		toolName,
+		isError: tr.isError === true || isCodemodePartialFailure(tr.details),
+		pinned,
+		turnIndex,
+		isMarkdownRead: cls === "read" && isMarkdownPath(readPath),
+		text,
+		tFull,
+		tSnip,
+		tStub,
+		tFold: tFull,
+		tTrim: tFull,
+		stubbable: cls !== "protected" && !readExempt,
+		bytes: text.length,
+	};
+	return [textPart, ...extractToolResultImageParts(blocks, messageIndex, toolCallId, toolName)];
+}
+
 /** 全 wire → part 静态信息列表（纯函数） */
 export function extractParts(messages: EvapWireMessage[], config: EvapConfig): EvapPartInfo[] {
 	const out: EvapPartInfo[] = [];
+	const readPaths = new Map<string, string>();
+	let turnIndex = 0;
 	for (let i = 0; i < messages.length; i++) {
 		const msg = messages[i];
 		if (!msg) continue;
 		const role = (msg as { role?: unknown }).role;
+		if (role === "user") turnIndex += 1;
 		const extracted =
 			role === "user"
 				? extractUserParts(msg, i)
 				: role === "assistant"
-					? extractAssistantParts(msg, i)
+					? extractAssistantParts(msg, i, readPaths)
 					: role === "toolResult"
-						? extractToolResultParts(msg, i, config)
+						? extractToolResultParts(msg, i, config, turnIndex, readPaths)
 						: [];
-		for (const p of extracted) out.push(p);
+		for (const p of extracted) {
+			if (p.turnIndex === undefined) p.turnIndex = turnIndex;
+			out.push(p);
+		}
 	}
 	return out;
 }

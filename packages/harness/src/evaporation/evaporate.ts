@@ -13,6 +13,8 @@ import type {
 
 /** Tier 内 hysteresis 缓冲：跨线触发后处理到「触发线 − 5%」或候选耗尽 */
 const HYSTERESIS_PCT = 5;
+/** 最近 2 轮读过的 Markdown 报告优先保护，避免过早蒸发 */
+const RECENT_MD_PROTECT_TURNS = 2;
 
 type ResolvedLevel = "full" | EvapLevel;
 
@@ -147,10 +149,21 @@ function buildProtectedSet(parts: EvapPartInfo[], cum: Float64Array, protectionT
 	const protIdx = new Set<number>();
 	for (let i = zoneStartIdx(parts.length, cum, protectionTokens); i < parts.length; i++) protIdx.add(i);
 	let lastErr = -1;
+	let maxTurn = 0;
 	for (let i = 0; i < parts.length; i++) {
-		if (parts[i]?.isError === true) lastErr = i;
+		const part = parts[i];
+		if (!part) continue;
+		if (part.isError === true) lastErr = i;
+		if (typeof part.turnIndex === "number" && part.turnIndex > maxTurn) maxTurn = part.turnIndex;
 	}
 	if (lastErr >= 0) protIdx.add(lastErr);
+	const recentMdFloor = maxTurn - RECENT_MD_PROTECT_TURNS;
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i];
+		if (part?.cls === "read" && part.isMarkdownRead === true && (part.turnIndex ?? 0) > recentMdFloor) {
+			protIdx.add(i);
+		}
+	}
 	return protIdx;
 }
 
