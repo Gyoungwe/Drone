@@ -10,6 +10,7 @@ import type {
 } from "./client-types.ts";
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
+import type { ScheduleUpdatedEvent } from "./types-calendar.ts";
 import type {
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
@@ -233,19 +234,12 @@ export interface McpServerRefreshResult {
 	readonly latencyMs: number;
 }
 
-export interface OpsDeleteJobInput {
-	readonly id: string;
-}
-
-export interface OpsDeleteJobResult {
-	readonly deleted: boolean;
-	readonly id: string;
-}
-
-export interface OpsClearFinishedJobsResult {
+export type OpsDeleteJobInput = { readonly id: string };
+export type OpsDeleteJobResult = { readonly deleted: boolean; readonly id: string };
+export type OpsClearFinishedJobsResult = {
 	readonly deletedCount: number;
 	readonly deletedIds: readonly string[];
-}
+};
 
 export type FastBrainDecisionPointKey =
 	| "catalogClassify"
@@ -380,6 +374,7 @@ export type DroneEvent =
 			readonly action: "login" | "logout" | "sync";
 	  }
 	| ResearchPlanUpdatedEvent
+	| ScheduleUpdatedEvent
 	| UpdateProgressEvent;
 
 export interface NshRpcV0403Methods {
