@@ -1,5 +1,6 @@
 import type { RouteHint } from "@drone/shared";
 import { sanitizeErrorMessage } from "./hardening";
+import { formatDeliverFilesSummary } from "./turn-deliverables";
 import type { ProcessTraceStep } from "./types";
 
 const MAX_INLINE_LENGTH = 220;
@@ -196,6 +197,7 @@ export function formatToolArgsSummary(toolName: string, args: unknown): string |
 		if (name === "subagent" || /subagent|delegate/.test(name)) {
 			return formatSubagent(record);
 		}
+		if (name === "deliver_files") return formatDeliverFilesSummary(record, cleanInline);
 		return formatGenericRecord(record);
 	}
 

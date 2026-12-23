@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
 	AgentToolResult,
 	EventBus,
@@ -49,6 +49,30 @@ export interface DeliveryCheckRequest {
 	claim(): (response: DeliveryCheckResponse) => void;
 }
 
+export type DeliverableKind =
+	| "document"
+	| "report"
+	| "figure"
+	| "table"
+	| "data"
+	| "script"
+	| "notebook"
+	| "other";
+
+const deliverableKindSchema = Type.Union(
+	[
+		Type.Literal("document"),
+		Type.Literal("report"),
+		Type.Literal("figure"),
+		Type.Literal("table"),
+		Type.Literal("data"),
+		Type.Literal("script"),
+		Type.Literal("notebook"),
+		Type.Literal("other"),
+	],
+	{ description: "Artifact category: document, report, figure, table, data, script, notebook, or other" },
+);
+
 export const deliverFilesParams = Type.Object({
 	files: Type.Array(
 		Type.Object({
@@ -62,6 +86,10 @@ export const deliverFilesParams = Type.Object({
 			description: Type.Optional(
 				Type.String({ maxLength: 400, description: "One-sentence summary of the file" }),
 			),
+			kind: Type.Optional(deliverableKindSchema),
+			primary: Type.Optional(
+				Type.Boolean({ description: "Set true for the main report or primary deliverable of this turn" }),
+			),
 		}),
 		{ minItems: 1, maxItems: MAX_DELIVERED_FILES },
 	),
@@ -70,13 +98,96 @@ export const deliverFilesParams = Type.Object({
 export interface DeliverFilesDetails {
 	files: Array<{
 		path: string;
+		relativePath?: string;
 		title: string;
 		description?: string;
 		bytes: number;
+		ext?: string;
+		kind: DeliverableKind;
+		primary?: boolean;
+		exists: true;
 		review?: { independent: boolean };
 	}>;
 	deliveryAudit?: DeliveryAuditSummary;
 	unverifiedDraft?: boolean;
+}
+
+const EXT_TO_KIND: Readonly<Record<string, DeliverableKind>> = {
+	MD: "document",
+	DOCX: "document",
+	DOC: "document",
+	PDF: "document",
+	RTF: "document",
+	ODT: "document",
+	TEX: "document",
+	HTML: "document",
+	HTM: "document",
+	PPTX: "document",
+	PPT: "document",
+	PNG: "figure",
+	SVG: "figure",
+	JPG: "figure",
+	JPEG: "figure",
+	WEBP: "figure",
+	TIF: "figure",
+	TIFF: "figure",
+	EPS: "figure",
+	GIF: "figure",
+	CSV: "table",
+	TSV: "table",
+	XLSX: "table",
+	XLS: "table",
+	ODS: "table",
+	JSON: "data",
+	JSONL: "data",
+	PARQUET: "data",
+	H5: "data",
+	H5AD: "data",
+	RDS: "data",
+	RDATA: "data",
+	FASTA: "data",
+	FA: "data",
+	FASTQ: "data",
+	FQ: "data",
+	VCF: "data",
+	BED: "data",
+	BAM: "data",
+	GFF: "data",
+	GTF: "data",
+	TXT: "data",
+	XML: "data",
+	YAML: "data",
+	YML: "data",
+	ZIP: "data",
+	GZ: "data",
+	TAR: "data",
+	PY: "script",
+	R: "script",
+	SH: "script",
+	BASH: "script",
+	ZSH: "script",
+	TS: "script",
+	TSX: "script",
+	JS: "script",
+	MJS: "script",
+	CJS: "script",
+	PL: "script",
+	JL: "script",
+	SQL: "script",
+	IPYNB: "notebook",
+	RMD: "notebook",
+	QMD: "notebook",
+};
+
+export function inferDeliverableKind(ext?: string): DeliverableKind {
+	if (!ext) return "other";
+	return EXT_TO_KIND[ext.replace(/^\./, "").toUpperCase()] ?? "other";
+}
+
+function toPosixRelativePath(filePath: string, cwd: string): string | undefined {
+	const rel = relative(resolve(cwd), filePath);
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+	return rel.replaceAll("\\", "/");
 }
 
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/g;
@@ -138,7 +249,13 @@ async function checkWithHost(
 }
 
 async function collectDeliverFiles(
-	entries: ReadonlyArray<{ path: string; title?: string; description?: string }>,
+	entries: ReadonlyArray<{
+		path: string;
+		title?: string;
+		description?: string;
+		kind?: DeliverableKind;
+		primary?: boolean;
+	}>,
 	cwd: string,
 ): Promise<DeliverFilesDetails["files"]> {
 	const files: DeliverFilesDetails["files"] = [];
@@ -150,11 +267,18 @@ async function collectDeliverFiles(
 			missing.push(f.path);
 			continue;
 		}
+		const ext = extname(path).replace(/^\./, "").toUpperCase() || undefined;
+		const relativePath = toPosixRelativePath(path, cwd);
 		files.push({
 			path,
+			...(relativePath ? { relativePath } : {}),
 			title: f.title?.trim() || (path.split(/[\\/]/).pop() ?? path),
 			...(f.description ? { description: f.description } : {}),
 			bytes: info.size,
+			...(ext ? { ext } : {}),
+			kind: f.kind ?? inferDeliverableKind(ext),
+			...(typeof f.primary === "boolean" ? { primary: f.primary } : {}),
+			exists: true,
 		});
 	}
 	if (missing.length) throw new Error(`deliver_files: not found or not a file: ${missing.join(", ")}`);
@@ -173,7 +297,7 @@ export function makeDeliverFilesTool(
 		label: "Deliver Files",
 		description:
 			"Hand finished deliverables (reports, figures, tables, notebooks) to the user as cards they can open. Call once at the end of a task with the final files only — not intermediate or scratch files.",
-		promptSnippet: "deliver_files({files:[{path,title,description}]})",
+		promptSnippet: "deliver_files({files:[{path,title,description,kind,primary}]})",
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		parameters: deliverFilesParams,
 		execute: async (
