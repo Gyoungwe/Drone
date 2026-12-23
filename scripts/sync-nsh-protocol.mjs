@@ -37,6 +37,7 @@ const ORDERED_MODULES = [
 	"client-types.ts",
 	"types-updates.ts",
 	"host-types.ts",
+	"types-mcp.ts",
 	"types-connectors.ts",
 	"types-knowledge.ts",
 	"types-skills.ts",

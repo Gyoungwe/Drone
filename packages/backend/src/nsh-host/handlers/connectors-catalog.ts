@@ -10,6 +10,7 @@ import {
 	type InstallCatalogConnectorInput,
 	type InstallCatalogConnectorResult,
 	type IntegrationToggleEntry,
+	type McpReloadReceipt,
 	type NshHostContext,
 	NshHostError,
 	type RpcHandler,
@@ -316,7 +317,7 @@ async function persistConnectorServer(
 export async function installCatalogConnector(
 	ctx: NshHostContext,
 	rawInput: unknown,
-): Promise<InstallCatalogConnectorResult & { readonly reload?: unknown }> {
+): Promise<InstallCatalogConnectorResult> {
 	const rec = asRecord(rawInput);
 	if (!rec) badArgs("Expected connector installation input object");
 	const [rawId, rawName] = [trimmedString(rec.id), trimmedString(rec.name)];
@@ -363,7 +364,7 @@ export async function installCatalogConnector(
 		target,
 		readScope,
 	);
-	const reload = await ctx.backend.sessions?.reloadMcpSessions?.(
+	const reload: McpReloadReceipt | undefined = await ctx.backend.sessions?.reloadMcpSessions?.(
 		target.scope === "project" ? target.cwd : undefined,
 	);
 	return { ok: true, serverName: created.id, exposure, entry: created, ...(reload ? { reload } : {}) };

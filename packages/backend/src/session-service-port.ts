@@ -13,6 +13,7 @@ import type {
 	TrustAnswer,
 	TrustRequest,
 } from "@drone/shared";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { McpReloadReceipt } from "./services/session-resources";
 import type { StorageRegistry } from "./storage/registry";
 
@@ -37,6 +38,7 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	onEvent(handler: (sessionId: string, event: SessionEvent) => void): () => void;
 	onAskRequest(handler: (request: AskRequest) => void): () => void;
 	onAskResolved?(handler: (result: AskResolved) => void): () => void;
+	onScheduleUpdated?(handler: (event: ScheduleUpdatedEvent) => void): () => void;
 	onTrustRequest(handler: (request: TrustRequest) => void): () => void;
 	onLoginEvent(handler: (payload: LoginEventPayload) => void): () => void;
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean;

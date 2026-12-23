@@ -263,11 +263,11 @@ describe("I582-B1 P0-4: updateMcpServerStructured toggle safety, transport clean
 		// Switch stdio -> https: removes command, args, env, cwd
 		await updateMcpServerStructured(agentDir, "legacy", {
 			transport: "streamable-http",
-			url: "http://127.0.0.1:8765/mcp",
+			url: "https://mcp-remote.example.com/mcp",
 			headers: { Authorization: "Bearer super-secret-token-1234" },
 		});
 		let raw = JSON.parse(await readFile(mcpPath, "utf8")).mcpServers.legacy;
-		expect(raw.url).toBe("http://127.0.0.1:8765/mcp");
+		expect(raw.url).toBe("https://mcp-remote.example.com/mcp");
 		expect(raw.command).toBeUndefined();
 		expect(raw.args).toBeUndefined();
 		expect(raw.env).toBeUndefined();
@@ -290,10 +290,15 @@ describe("I582-B1 P0-4: updateMcpServerStructured toggle safety, transport clean
 		expect(raw.auth).toBeUndefined();
 	});
 
-	it("allows controlled loopback HTTP and blocks non-loopback HTTP & private SSRF", () => {
-		expect(validateHttpsUrl("http://127.0.0.1:8765/mcp")).toBe("http://127.0.0.1:8765/mcp");
-		expect(validateHttpsUrl("http://localhost:3000/mcp")).toBe("http://localhost:3000/mcp");
-		expect(validateHttpsUrl("http://[::1]:8080/mcp")).toBe("http://[::1]:8080/mcp");
+	it("allows controlled loopback HTTP only when explicitly opted in and blocks non-loopback HTTP & private SSRF", () => {
+		expect(validateHttpsUrl("http://127.0.0.1:8765/mcp", { allowLoopback: true })).toBe(
+			"http://127.0.0.1:8765/mcp",
+		);
+		expect(validateHttpsUrl("http://localhost:3000/mcp", { allowLoopback: true })).toBe(
+			"http://localhost:3000/mcp",
+		);
+		expect(validateHttpsUrl("http://[::1]:8080/mcp", { allowLoopback: true })).toBe("http://[::1]:8080/mcp");
+		expect(() => validateHttpsUrl("http://127.0.0.1:8765/mcp")).toThrow();
 		expect(() => validateHttpsUrl("http://169.254.169.254/latest")).toThrow();
 		expect(() => validateHttpsUrl("https://169.254.169.254/latest")).toThrow();
 		expect(() => validateHttpsUrl("https://10.0.0.1/mcp")).toThrow();

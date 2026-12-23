@@ -1,7 +1,8 @@
 import type { mcpSettings } from "../../session-engine/mcp-settings";
 import {
 	type IntegrationToggleEntry,
-	type McpServerRefreshResult,
+	type McpReloadReceipt,
+	type McpServerRefreshWithReloadResult,
 	type McpToolInfo,
 	NshHostError,
 	type RpcHandler,
@@ -14,7 +15,9 @@ const MCP_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 export interface McpActionsDeps {
 	readonly list: (rawCwd?: unknown) => ReturnType<ReturnType<typeof mcpSettings>["list"]>;
 	readonly tools: (name: string, rawCwd?: unknown) => Promise<McpToolInfo[]>;
-	readonly reload: (targetCwd?: string) => Promise<unknown> | unknown;
+	readonly reload: (
+		targetCwd?: string,
+	) => Promise<McpReloadReceipt | undefined> | McpReloadReceipt | undefined;
 }
 
 function parseServerRequest(rawInput: unknown, fallbackCwd?: unknown): { name: string; cwd?: unknown } {
@@ -47,10 +50,7 @@ export function createMcpActionHandlers(deps: McpActionsDeps): Record<string, Rp
 	return {
 		"settings.listMcpServers": async (rawInput): Promise<IntegrationToggleEntry[]> =>
 			deps.list(parseListCwd(rawInput)).map(formatMcpEntry),
-		"settings.refreshMcpServer": async (
-			rawInput,
-			rawCwd,
-		): Promise<McpServerRefreshResult & { readonly reload?: unknown }> => {
+		"settings.refreshMcpServer": async (rawInput, rawCwd): Promise<McpServerRefreshWithReloadResult> => {
 			const { name, cwd } = parseServerRequest(rawInput, rawCwd);
 			const start = Date.now();
 			const entry = deps.list(cwd).find((s) => s.name === name);

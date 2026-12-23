@@ -9,6 +9,7 @@ import type {
 	SessionMeta,
 	TrustRequest,
 } from "@drone/shared";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
@@ -115,6 +116,7 @@ export interface SessionHost {
 	registerAskGate(sessionId: string, gate: AskGate): void;
 	dispatchAskRequest(request: AskRequest): boolean;
 	dispatchAskResolved(result: AskResolved): void;
+	dispatchScheduleUpdated?(event: ScheduleUpdatedEvent): void;
 	dispatchTrustRequest(request: TrustRequest): void;
 	persistPermissionDecision(decision: ApprovalDecision): void;
 }

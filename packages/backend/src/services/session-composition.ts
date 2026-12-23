@@ -238,6 +238,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		registerAskGate: (id, gate) => service.registerAskGate(id, gate),
 		dispatchAskRequest: (req) => service.dispatchAskRequest(req),
 		dispatchAskResolved: (result) => service.dispatchAskResolved(result),
+		dispatchScheduleUpdated: (event) => service.dispatchScheduleUpdated?.(event),
 		emitEvent: (id, event) => service.emitEvent(id, event),
 		toMetaOrThrow: (id) => service.toMetaOrThrow(id),
 		resumeInterrupted: (session, calls) => service.recovery.resumeInterrupted(session, calls),
@@ -349,6 +350,7 @@ export function buildSessionExtensionDeps(
 		onWaitChanged: (payload) => host.onPiBotsWaitChanged?.(payload),
 		onWaitTriggered: (payload) => host.onPiBotsWaitTriggered?.(payload),
 		onItemAnswered: (payload) => host.onPiBotsItemAnswered?.(payload),
+		onScheduleUpdated: (event) => host.dispatchScheduleUpdated?.(event),
 		onSshActivity: (event) => host.onSshActivity?.(event),
 		onEventBusCreated: (_cwd, bus) => {
 			host.activeEventBuses.add(bus);

@@ -75,7 +75,7 @@ export function isLoopbackMcpHost(rawHostname: string): boolean {
  * - Controlled local loopback servers (`127.0.0.1`, `localhost`, `[::1]`) may use HTTP or HTTPS.
  */
 export function validateHttpsUrl(rawUrl: unknown, options?: { allowLoopback?: boolean }): string {
-	const allowLoopback = options?.allowLoopback ?? true;
+	const allowLoopback = options?.allowLoopback ?? false;
 	if (typeof rawUrl !== "string" || !rawUrl.trim() || hasControlChar(rawUrl)) {
 		throw new NshHostError("INVALID_ARGS", "MCP HTTP/HTTPS URL is required");
 	}

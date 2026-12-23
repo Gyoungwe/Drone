@@ -1,4 +1,5 @@
 import type { IntegrationToggleEntry } from "./host-types.ts";
+import type { McpConfigScope, McpReloadReceipt } from "./types-mcp.ts";
 
 export type ConnectorCatalogSourceId =
 	| "curated-research"
@@ -49,6 +50,8 @@ export interface ConnectorCatalogBrowseParams {
 	readonly source?: string;
 	readonly query?: string;
 	readonly refresh?: boolean;
+	readonly cwd?: string;
+	readonly projectCwd?: string;
 }
 
 export interface ConnectorCatalogBrowseResult {
@@ -69,6 +72,9 @@ export interface InstallCatalogConnectorInput {
 	readonly args?: readonly string[];
 	readonly env?: Record<string, string>;
 	readonly exposure?: ConnectorCatalogExposure;
+	readonly scope?: McpConfigScope;
+	readonly cwd?: string;
+	readonly projectCwd?: string;
 }
 
 export interface InstallCatalogConnectorResult {
@@ -76,4 +82,5 @@ export interface InstallCatalogConnectorResult {
 	readonly serverName: string;
 	readonly exposure: ConnectorCatalogExposure;
 	readonly entry: IntegrationToggleEntry;
+	readonly reload?: McpReloadReceipt;
 }

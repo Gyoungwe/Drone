@@ -7,6 +7,9 @@ import type {
 	SlashCommandInfo,
 } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
+import type { McpReloadReceipt } from "@gyoungwe/drone-contracts/nsh-protocol";
+
+export type { McpReloadReceipt };
 
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
@@ -30,12 +33,6 @@ import type { SessionPackageVersions } from "./session-package-versions";
 import { SlashCommandCwdCache } from "./session-resource-cache";
 import { createSkillDomainResolver } from "./skill-domain-resolver";
 import { createSkillRepositoryResolver } from "./skill-repository-url";
-
-export interface McpReloadReceipt {
-	readonly reloaded: number;
-	readonly deferred: number;
-	readonly failed: readonly { readonly sessionId: string; readonly error: string }[];
-}
 
 export interface SessionResourceHost {
 	readonly options: SessionServiceOptions;

@@ -25,7 +25,7 @@ import { isProviderEntry } from "./extensions/bundled";
 import { loadFastbrain } from "./extensions/fastbrain";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
-import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
+import { broadcastPiBotsEventOnBuses } from "./extensions/pi-bots-host";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
 import { walkProjectFiles } from "./project/files";
@@ -41,6 +41,7 @@ import {
 	reviewProjectTrustState,
 	revokeProjectAllowed,
 } from "./services/project-trust-remedy";
+import { createScheduleNotifier } from "./services/session-calendar";
 import {
 	buildSessionExtensionDeps,
 	closeSessionOnHost,
@@ -98,6 +99,7 @@ export class SessionService {
 	readonly registry = new SessionRegistry();
 	readonly askHandlers = new Set<(req: AskRequest) => void>();
 	readonly askResolvedHandlers = new Set<(result: AskResolved) => void>();
+	readonly scheduleUpdates = createScheduleNotifier();
 	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
 	readonly activeEventBuses = new Set<EventBus>();
@@ -189,15 +191,8 @@ export class SessionService {
 	}
 
 	sessionExtensionDependencies = () => buildSessionExtensionDeps(this, this.parentMode, this.parentModel);
-	broadcastPiBotsEvent(topic: string, payload: Record<string, unknown>): void {
-		for (const bus of this.activeEventBuses) {
-			try {
-				bus.emit(PI_BOTS_EVENTS.eventEmit, { v: 1, topic, payload });
-			} catch {
-				/* isolate bus listener failures */
-			}
-		}
-	}
+	broadcastPiBotsEvent = (topic: string, payload: Record<string, unknown>) =>
+		broadcastPiBotsEventOnBuses(this.activeEventBuses, topic, payload);
 	getModelRuntime = async (): Promise<ModelRuntime> =>
 		this.modelRuntime ?? this.sessionEngine.getModelRuntime();
 	getEventService = () => this.eventService;
@@ -244,6 +239,8 @@ export class SessionService {
 		if (set && set.size === 0) this.pendingAsks.delete(result.sessionId);
 		this.notify(this.askResolvedHandlers, result);
 	};
+	dispatchScheduleUpdated = this.scheduleUpdates.emit;
+	onScheduleUpdated = this.scheduleUpdates.subscribe;
 	dispatchTrustRequest = (req: TrustRequest) => this.notify(this.trustHandlers, req);
 	private dispatchLoginEvent = (payload: LoginEventPayload) => this.notify(this.loginHandlers, payload);
 	persistPermissionDecision = (decision: ApprovalDecision) => persistPermissionDecisionOnHost(this, decision);

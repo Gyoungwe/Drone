@@ -2,6 +2,7 @@ import type {
 	CalendarItem,
 	CreateCalendarItemInput,
 	DroneEvent,
+	ScheduleUpdatedEvent,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { Type } from "typebox";
 import { CalendarStore, CalendarStoreError } from "../dispatch/calendar-store";
@@ -13,6 +14,7 @@ export interface CalendarToolOptions {
 	readonly agentDir: string;
 	readonly store?: CalendarStore;
 	readonly emitEvent?: (event: DroneEvent) => void;
+	readonly onMutated?: (event: ScheduleUpdatedEvent) => void;
 	readonly isTainted?: (sessionId?: string) => boolean;
 	readonly isReadOnly?: (sessionId?: string) => boolean;
 	readonly allowWrites?: boolean;
@@ -92,12 +94,14 @@ function assertWritableSession(opts: CalendarToolOptions, sessionId?: string): v
 }
 
 function emitCalendarUpdate(opts: CalendarToolOptions, itemId?: string): void {
-	opts.emitEvent?.({
+	const event: ScheduleUpdatedEvent = {
 		type: "schedule_updated",
 		reason: "calendar",
 		...(itemId ? { itemId } : {}),
 		updatedAt: Date.now(),
-	});
+	};
+	opts.onMutated?.(event);
+	opts.emitEvent?.(event);
 }
 
 function buildCreateInput(params: CalendarToolInput, defaultProjectDir?: string): CreateCalendarItemInput {

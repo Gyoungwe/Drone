@@ -6,6 +6,7 @@ import type {
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
 import { agentWorkRoot } from "@gyoungwe/drone-contracts";
+import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
@@ -13,7 +14,7 @@ import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
-import { inboxFor, observeInbox } from "../session/durable-inbox";
+import { observeInbox, restorableInbox } from "../session/durable-inbox";
 import { createSessionExtensionDiagnostics } from "../session/extension-errors";
 import { bindToolIntentJournal, createSessionCausalityContext } from "../session/intent-binding";
 import {
@@ -38,6 +39,7 @@ import type { StorageRegistry } from "../storage/registry";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
 import type { ApprovalService } from "./approvals";
+import { buildMainCalendarExtension } from "./session-calendar";
 import {
 	applyMainBotInitialTools,
 	demoteMainSessionToolsOverride,
@@ -72,6 +74,7 @@ export interface SessionConstructionHost {
 	registerAskGate(sessionId: string, gate: AskGate): void;
 	dispatchAskRequest(req: AskRequest): boolean;
 	dispatchAskResolved?(result: AskResolved): void;
+	dispatchScheduleUpdated?(event: ScheduleUpdatedEvent): void;
 	emitEvent(sessionId: string, event: SessionEvent): void;
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	resumeInterrupted?(session: AgentSession, calls: InterruptedToolCall[]): Promise<unknown>;
@@ -159,6 +162,7 @@ export class SessionConstructionService {
 			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
 			createDroneToolSearchExtension(),
+			buildMainCalendarExtension(this.host, getAgentDir(), cwd, readOnly),
 			...(readOnly
 				? []
 				: [
@@ -348,7 +352,7 @@ export class SessionConstructionService {
 				resumed = this.host.resumeInterrupted?.(session, interrupted)?.catch(onErr) ?? resumed;
 		}
 		if (readOnly || !autoResume) return;
-		const restored = restorableInbox(filePath);
+		const restored = restorableInbox(filePath, AUTO_RESUME_WINDOW_MS);
 		if (!restored.length) return;
 		log.info("restoring queued messages", session.sessionId, { count: restored.length });
 		void resumed.then(async () => {
@@ -384,17 +388,5 @@ export class SessionConstructionService {
 		const cleanupErrors = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
 		if (cleanupErrors.length)
 			throw new AggregateError([error, ...cleanupErrors], "Session creation and cleanup failed");
-	}
-}
-
-/** 取出可自动恢复的排队消息（最近 24 小时）；取出即清空，避免重复打开时二次投递。 */
-function restorableInbox(sessionFile: string) {
-	try {
-		const inbox = inboxFor(sessionFile);
-		const cutoff = Date.now() - AUTO_RESUME_WINDOW_MS;
-		if (!inbox.pending().some((item) => item.ts > cutoff)) return [];
-		return inbox.drain().filter((item) => item.ts > cutoff);
-	} catch {
-		return [];
 	}
 }
