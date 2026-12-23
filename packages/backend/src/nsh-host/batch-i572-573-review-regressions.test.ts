@@ -218,3 +218,114 @@ it("avoids heartbeat clear() prefix collision, strips BiDi/CR, and keeps thinkin
 	expect([s1.id, s2.id, s3.id]).toEqual(["think-m-2-1", "think-m-2-1", "think-m-2-1"]);
 	expect(s3).toMatchObject({ status: "done", durationMs: 20, detail: "hello" });
 });
+
+function createGate() {
+	let open!: () => void;
+	const wait = new Promise<void>((r) => {
+		open = r;
+	});
+	return { wait, open };
+}
+
+async function setupRaceDaemon(root: string) {
+	let mutated = false;
+	const mutationGate = createGate();
+	const staleReadGate = createGate();
+	const p3Gate = createGate();
+	let listCalls = 0;
+	let providerCalls = 0;
+	const listAllSessions = vi.fn(async () => {
+		if (++listCalls === 1) {
+			await staleReadGate.wait;
+			return [];
+		}
+		return mutated ? [{ sessionId: "s-after", name: "after", cwd: root, messageCount: 1, updatedAt: 1 }] : [];
+	});
+	const listProviders = vi.fn(async () => {
+		const call = ++providerCalls;
+		if (call === 1) await staleReadGate.wait;
+		if (call === 2) await p3Gate.wait;
+		return [{ id: `call-${call}` }];
+	});
+	const archiveSession = vi.fn(async () => {
+		await mutationGate.wait;
+		mutated = true;
+	});
+	const stdio = { input: new PassThrough(), output: new PassThrough() };
+	const daemon = await startNshHostDaemon({
+		agentDir: root,
+		defaultCwd: root,
+		workspaceRoots: [root],
+		stdio,
+		watchResearchPlans: false,
+		prewarm: false,
+		backend: {
+			sessions: {
+				listAllSessions,
+				listActiveSessionRuntime: () => [],
+				listArchivedSessionIds: async () => [],
+				archiveSession,
+			} as never,
+			settings: { listProviders } as never,
+		},
+	});
+	cleanups.push(() => daemon.shutdown());
+	const frames: Array<Record<string, unknown>> = [];
+	stdio.output.setEncoding("utf8").on("data", (chunk: string) => {
+		for (const line of chunk.split("\n"))
+			if (line.trim()) frames.push(JSON.parse(line) as Record<string, unknown>);
+	});
+	stdio.input.write(encodeFrame({ type: "hello", protocolVersion: 1 }));
+	await vi.waitFor(() => expect(frames.some((f) => f.type === "welcome")).toBe(true));
+	const send = (id: string, method: string, args: unknown[]) =>
+		stdio.input.write(encodeFrame({ type: "invoke", id, method, args }));
+	return {
+		frames,
+		send,
+		listAllSessions,
+		listProviders,
+		archiveSession,
+		getProviderCalls: () => providerCalls,
+		releaseMutation: mutationGate.open,
+		releaseStaleRead: staleReadGate.open,
+		releaseP3: p3Gate.open,
+	};
+}
+
+it("prevents reads started during a slow mutation from polluting post-mutation reads and invalidates on refresh", async () => {
+	const root = await mkdtemp(join(tmpdir(), "drone-rev-daemon-race-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const h = await setupRaceDaemon(root);
+
+	h.send("m1", "sessions.archive", ["s-after"]);
+	await vi.waitFor(() => expect(h.archiveSession).toHaveBeenCalledTimes(1));
+	h.send("l1", "sessions.list", []);
+	await vi.waitFor(() => expect(h.listAllSessions).toHaveBeenCalledTimes(1));
+	h.send("p1", "settings.listProviders", [{ forceNetwork: false }]);
+	await vi.waitFor(() => expect(h.listProviders).toHaveBeenCalledTimes(1));
+	h.releaseMutation();
+	await vi.waitFor(() => expect(h.frames.some((f) => f.id === "m1")).toBe(true));
+
+	h.send("l2", "sessions.list", []);
+	await vi.waitFor(() => expect(h.frames.some((f) => f.id === "l2")).toBe(true));
+	expect(h.listAllSessions).toHaveBeenCalledTimes(2);
+	expect(JSON.stringify(h.frames.find((f) => f.id === "l2"))).toContain("s-after");
+
+	h.send("p3", "settings.listProviders", [{ forceNetwork: false }]);
+	await vi.waitFor(() => expect(h.getProviderCalls()).toBe(2));
+	h.send("p2", "settings.listProviders", [{ forceNetwork: true }]);
+	await vi.waitFor(() => expect(h.frames.some((f) => f.id === "p2")).toBe(true));
+	expect(h.getProviderCalls()).toBe(3);
+	expect(JSON.stringify(h.frames.find((f) => f.id === "p2"))).toContain("call-3");
+
+	h.send("p4", "settings.listProviders", [{ forceNetwork: false }]);
+	await vi.waitFor(() => expect(h.frames.some((f) => f.id === "p4")).toBe(true));
+	expect(h.getProviderCalls()).toBe(4);
+	expect(JSON.stringify(h.frames.find((f) => f.id === "p4"))).toContain("call-4");
+
+	h.releaseP3();
+	h.releaseStaleRead();
+	await vi.waitFor(() =>
+		expect(["l1", "p1", "p3"].every((id) => h.frames.some((f) => f.id === id))).toBe(true),
+	);
+});

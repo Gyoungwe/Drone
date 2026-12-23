@@ -324,6 +324,8 @@ async function handleRunEvent(
 		(live.sessionKind !== "subagent" || live.runId !== run.runId || live.parentSessionId !== parentId)
 	)
 		return;
+	const verified = await readVerifiedReceipt(deps.bots, store, run);
+	if (verified.isolated) return;
 	const context = await resolveReceiptContext(deps.registry.get(parentId), run, deps.bots.agentDir(), store);
 	if (!context) return;
 	const activitySeq = normalizeActivitySeq(run.activitySeq);
@@ -336,8 +338,8 @@ async function handleRunEvent(
 			(activitySeq > latest.activitySeq || nextLifecycle !== latest.lifecycleState));
 	if (isNewer) {
 		seenState.set(run.runId, { revision: run.revision, activitySeq, lifecycleState: nextLifecycle });
-		const { handoff, verification, isolated } = await readVerifiedReceipt(deps.bots, store, run);
-		if (isolated || seenState.get(run.runId)?.revision !== run.revision) return;
+		if (seenState.get(run.runId)?.revision !== run.revision) return;
+		const { handoff, verification } = verified;
 		const snapshot = persistReceipt(context, run, handoff, verification, deps.bots.agentDir());
 		const base = makeLifecycleEvent(run, handoff);
 		const lifecycle = snapshot ? Object.assign(base, { receiptSnapshot: snapshot }) : base;
@@ -348,8 +350,7 @@ async function handleRunEvent(
 	if (settledState.accepted.has(key) || settledState.inFlight.has(key)) return;
 	settledState.inFlight.add(key);
 	try {
-		const { handoff, verification, isolated } = await readVerifiedReceipt(deps.bots, store, run);
-		if (isolated) return;
+		const { handoff, verification } = verified;
 		const accepted = await deps.wakeParentSession?.(parentId, key, wakeupSummary(run, handoff, verification));
 		if (accepted) {
 			settledState.accepted.add(key);

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { ResearchPlanSnapshot } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { PiBotsHandoffRecord, PiBotsRunRecord, PiBotsStoreLibrary } from "../extensions/pi-bots-store";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { RECEIPT_TYPE } from "../session/custom-entries";
@@ -7,22 +6,21 @@ import type { RegisteredSession } from "../session/registry";
 import type { SubagentHandoffSnapshot } from "./client-types";
 import { asRec, asStr, isMarkedIsolated } from "./handlers/research-plans-board-project";
 import { readJsonBounded } from "./handoff-reconcile";
-import { hasPlanStoreFiles, isRunIsolatedInPlan, loadPlanIsolationIndex } from "./receipt-isolation";
+import {
+	hasPlanStoreFiles,
+	isRunIsolatedInPlan,
+	loadPlanIsolationIndex,
+	type PlanIsolationScope,
+	resolveMemberDisplayName,
+} from "./receipt-isolation";
 import { projectReceiptRow } from "./receipt-projection";
 
-export { isRunIsolatedInPlan, loadPlanIsolationIndex } from "./receipt-isolation";
+export { isRunIsolatedInPlan, loadPlanIsolationIndex, resolveMemberDisplayName } from "./receipt-isolation";
 
 const ANCHOR_TYPE = "drone:subbot-dispatch/v1";
 const MAX_MESSAGES_FILE_BYTES = 8 * 1024 * 1024;
 
-export interface ReceiptScope {
-	readonly sessionId: string;
-	readonly cwd: string;
-	readonly plansLoaded?: boolean;
-	readonly plansFailed?: boolean;
-	readonly plans?: readonly ResearchPlanSnapshot[];
-	readonly isolatedSessionIds?: ReadonlySet<string>;
-}
+export type ReceiptScope = PlanIsolationScope;
 
 export function parseEpochMs(raw: unknown): number | undefined {
 	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
@@ -56,16 +54,6 @@ export function findMatchingEnvelope(
 				!isMarkedIsolated(m),
 		);
 	return matches.length === 1 ? matches[0] : undefined;
-}
-
-export function resolveMemberDisplayName(
-	plan: ResearchPlanSnapshot,
-	run: { to: string; sessionId: string },
-): string | undefined {
-	return (
-		plan.members?.find((m) => m.childSessionId === run.sessionId)?.displayName ??
-		plan.members?.find((m) => m.memberId === run.to)?.displayName
-	);
 }
 
 function resolveRosterDisplayName(

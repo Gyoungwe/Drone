@@ -6,14 +6,9 @@ import { dispatchResultEntries, receiptEntries } from "../session/custom-entries
 import type { ChatMessage } from "./client-types";
 import { asRec, asStr, isMarkedIsolated } from "./handlers/research-plans-board-project";
 import { MAX_HANDOFF_FILE_BYTES, MAX_RUNS_FILE_BYTES, readJsonBounded } from "./handoff-reconcile";
-import {
-	checkLedgerIsolationSync,
-	hasPlanStoreFiles,
-	isRunIsolatedInPlan,
-	loadPlanIsolationIndex,
-} from "./receipt-isolation";
+import { checkRunPlanIsolationSync, hasPlanStoreFiles, loadPlanIsolationIndex } from "./receipt-isolation";
 import { mergeReplayedReceipts, projectReceiptRow } from "./receipt-projection";
-import { buildReceiptPayload, type ReceiptScope, resolveMemberDisplayName } from "./receipt-store";
+import { buildReceiptPayload, type ReceiptScope } from "./receipt-store";
 
 function collectReferencedRunKeys(rows: readonly ChatMessage[], raw: readonly SessionMessage[]) {
 	const runIds = new Set<string>();
@@ -46,36 +41,6 @@ function collectReferencedRunKeys(rows: readonly ChatMessage[], raw: readonly Se
 		[...childCounts.entries()].filter(([, count]) => count === 1).map(([childId]) => childId),
 	);
 	return { runIds, uniqueLegacyChildren };
-}
-
-function checkRunPlanIsolationSync(
-	agentDir: string | undefined,
-	planId: string | undefined,
-	run: { cwd: string; to: string; sessionId: string },
-	scope: ReceiptScope,
-): { allowed: boolean; displayName?: string } {
-	if (scope.plansFailed) return { allowed: false };
-	if (scope.plansLoaded) {
-		const opts = { isolatedSessionIds: scope.isolatedSessionIds, strictUnassigned: Boolean(planId) };
-		if (planId) {
-			const plan = scope.plans?.find(
-				(p) => p.planId === planId && Boolean(p.projectDir && areSameProjectPathsSync(p.projectDir, run.cwd)),
-			);
-			if (!plan || isRunIsolatedInPlan(plan, run, opts)) return { allowed: false };
-			return { allowed: true, displayName: resolveMemberDisplayName(plan, run) };
-		}
-		if (scope.isolatedSessionIds?.has(run.sessionId)) return { allowed: false };
-		let displayName: string | undefined;
-		for (const plan of scope.plans ?? []) {
-			if (!plan.projectDir || !areSameProjectPathsSync(plan.projectDir, run.cwd)) continue;
-			if (isRunIsolatedInPlan(plan, run, opts)) return { allowed: false };
-			displayName = displayName ?? resolveMemberDisplayName(plan, run);
-		}
-		return { allowed: true, displayName };
-	}
-	if (!agentDir) return { allowed: !planId };
-	if (!planId && !hasPlanStoreFiles(agentDir)) return { allowed: true };
-	return { allowed: checkLedgerIsolationSync(agentDir, planId, run) };
 }
 
 function readLegacyHandoff(

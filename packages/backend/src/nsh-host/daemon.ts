@@ -16,6 +16,7 @@ import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
 import type { NshRouter } from "./router";
+import { StartupCoordinator } from "./startup-coordinator";
 import { NshPipeServer } from "./transport";
 import type { DroneEvent, HostCallInvoker, NshHostContext } from "./types";
 
@@ -135,91 +136,6 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 	return [...roots];
 }
 
-const READ_DEDUP_WARM_KEY: Readonly<Record<string, string | null>> = {
-	"settings.listProviders": "providers",
-	"settings.listModels": null,
-	"settings.get": null,
-	"sessions.list": "sessions",
-	"sessions.listSlashCommands": "slash",
-};
-
-function dedupInvokeKey(method: string, args: unknown[]): string | null {
-	if (!Object.hasOwn(READ_DEDUP_WARM_KEY, method)) return null;
-	const first = method === "settings.listProviders" ? (args[0] as Record<string, unknown> | undefined) : null;
-	if (first && (first.forceNetwork === true || first.refresh === true)) return null;
-	try {
-		return `${method}:${JSON.stringify(args)}`;
-	} catch {
-		return null;
-	}
-}
-
-class StartupCoordinator {
-	private activeInvokes = 0;
-	private readGen = 0;
-	private readonly inFlightReads = new Map<string, Promise<unknown>>();
-	private readonly inFlightPrewarm = new Map<string, Promise<void>>();
-	private readonly warmedKeys = new Set<string>();
-	private readonly idleWaiters = new Set<() => void>();
-	runInvoke(method: string, args: unknown[], exec: () => Promise<unknown>): Promise<unknown> {
-		const warmKey = READ_DEDUP_WARM_KEY[method] ?? (method === "sessions.get" ? "sessions" : null);
-		if (warmKey) this.warmedKeys.add(warmKey);
-		const key = dedupInvokeKey(method, args);
-		if (!key && !Object.hasOwn(READ_DEDUP_WARM_KEY, method)) {
-			this.readGen += 1;
-			this.inFlightReads.clear();
-		}
-		const existing = key ? this.inFlightReads.get(key) : undefined;
-		if (existing) return existing;
-		this.activeInvokes += 1;
-		const promise = this.execTracked(key, this.readGen, exec);
-		if (key) this.inFlightReads.set(key, promise);
-		return promise;
-	}
-	async runPrewarmStep(key: string, fn: () => unknown, isClosed: () => boolean, quietMs = 0): Promise<void> {
-		const ok = () => !isClosed() && !this.warmedKeys.has(key);
-		const ready = async () => ok() && (await this.waitIdle(isClosed)) && ok();
-		const wasBusy = this.activeInvokes > 0;
-		if (!(await ready())) return;
-		if (wasBusy && quietMs > 0) {
-			await new Promise<void>((r) => setTimeout(r, quietMs).unref?.());
-			if (!(await ready())) return;
-		}
-		const task = this.inFlightPrewarm.get(key) ?? this.execPrewarm(key, fn);
-		this.inFlightPrewarm.set(key, task);
-		await task;
-	}
-	dispose(): void {
-		const pending = [...this.idleWaiters];
-		this.idleWaiters.clear();
-		for (const wake of pending) wake();
-	}
-	private waitIdle(isClosed: () => boolean): Promise<boolean> {
-		if (isClosed()) return Promise.resolve(false);
-		return this.activeInvokes === 0
-			? Promise.resolve(true)
-			: new Promise<boolean>((r) => this.idleWaiters.add(() => r(!isClosed())));
-	}
-	private async execTracked(key: string | null, gen: number, exec: () => Promise<unknown>) {
-		try {
-			return await exec();
-		} finally {
-			if (key && this.readGen === gen) this.inFlightReads.delete(key);
-			if (--this.activeInvokes === 0) this.dispose();
-		}
-	}
-	private async execPrewarm(key: string, fn: () => unknown): Promise<void> {
-		try {
-			await fn();
-		} catch {
-			// non-fatal
-		} finally {
-			this.inFlightPrewarm.delete(key);
-			this.warmedKeys.add(key);
-		}
-	}
-}
-
 interface DaemonInitHooks {
 	callHost: HostCallInvoker;
 	emitEvent: (event: DroneEvent) => void;
@@ -296,8 +212,12 @@ async function initializeDaemon(
 		workspaceRoots,
 		emitEvent: hooks.emitEvent,
 		subscribeEvents: hooks.subscribeEvents,
-		invokeRpc: (m, a) =>
-			routesRef ? routesRef.invoke(m, a) : Promise.reject(new Error("NSH router not initialized")),
+		invokeRpc: (m, a) => {
+			const routes = routesRef;
+			return routes
+				? hooks.coordinator.runInvoke(m, a, () => routes.invoke(m, a))
+				: Promise.reject(new Error("NSH router not initialized"));
+		},
 		callHost: hooks.callHost,
 		messageIds,
 		telemetry,

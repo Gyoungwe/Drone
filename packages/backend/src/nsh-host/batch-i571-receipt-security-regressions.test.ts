@@ -302,4 +302,13 @@ it("redacts secrets across truncation boundaries, strips BiDi/ALM from fallback 
 	writeFileSync(join(proj, "bad\nname.txt"), "hi", "utf8");
 	expect(validateReceiptArtifact({ path: "bad\nname.txt" }, proj)).toEqual([]);
 	expect(validateReceiptArtifact({ path: "bad\tname.txt" }, proj)).toEqual([]);
+
+	const zeroWidthSecret = sanitizeReceiptText(`a${"\u200B".repeat(4120)} sk-1234567890abcdefghijklmnop`, 35);
+	expect(zeroWidthSecret).toBe("a [redacted]");
+
+	const collapsedSecrets = sanitizeReceiptText(
+		`sk-${"a".repeat(2000)} sk-${"b".repeat(2000)} sk-1234567890abcdefghijklmnop`,
+		40,
+	);
+	expect(collapsedSecrets).toBe("[redacted] [redacted] [redacted]");
 });

@@ -39,8 +39,7 @@ const FORMAT_CHARS_RE = /\p{Cf}/gu;
 export function sanitizeReceiptText(value: unknown, max = 1200): string | undefined {
 	const text = asStr(value);
 	if (!text) return undefined;
-	const preBound = Math.max(max * 4, max + 4096);
-	const cleaned = stripBoardControlChars(text.slice(0, preBound)).replaceAll(FORMAT_CHARS_RE, "").trim();
+	const cleaned = stripBoardControlChars(text).replaceAll(FORMAT_CHARS_RE, "").trim();
 	if (!cleaned) return undefined;
 	const redacted = redactSecrets(cleaned, undefined, "[redacted]", { highEntropy: false });
 	if (redacted.length <= max) return redacted;
