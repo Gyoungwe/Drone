@@ -192,6 +192,8 @@ describe("deliver_files preflight + review-gate synergy", () => {
 		expect(details.files[0]?.review).toEqual({ independent: true });
 		expect(details.files[1]?.review).toEqual({ independent: true });
 		expect(details.deliveryAudit?.rasterFiguresWithoutVector).toEqual(["analysis-results/run-10/fig1.png"]);
+		expect(details.deliveryAudit?.profile).toBe("empirical_manuscript");
+		expect(details.deliveryAudit?.skippedChecks).toBeUndefined();
 		expect(details.deliveryAudit?.danglingReferences).toEqual([
 			{ file: "analysis-results/run-10/manuscript.md", reference: "Figure 3", kind: "figure" },
 		]);
@@ -200,5 +202,144 @@ describe("deliver_files preflight + review-gate synergy", () => {
 		if (firstBlock?.type === "text") {
 			expect(firstBlock.text).toContain("Delivery preflight warnings");
 		}
+	});
+});
+
+describe("runDeliveryPreflight non-empirical profiles", () => {
+	it("produces zero false positives for inferred prospective grant proposals with Figure 1–6", async () => {
+		const cwd = await makeWorkspace("preflight-proposal-");
+		const proposal = join(cwd, "基金申请书_研究计划.md");
+		await writeFile(
+			proposal,
+			[
+				"# 国家自然科学基金申请书（不含结果）",
+				"## 拟开展工作计划与预期结果",
+				"本课题拟绘制 Figure 1–6 展示整体技术路线与预期研究框架，并在 Table 1–2 规划样本量。",
+				"所有 Figure 2 和 Figure 5 均为前瞻规划图，当前阶段无实验结果。",
+			].join("\n"),
+		);
+		const audit = await runDeliveryPreflight([proposal], cwd);
+		expect(audit?.profile).toBe("prospective_proposal");
+		expect(audit?.skippedChecks).toEqual(["sourceData", "reproducibilityManifest", "danglingReferences"]);
+		expect(audit?.warnings).toEqual([]);
+	});
+
+	it("still checks vector pair when a prospective_proposal actually delivers a raster figure", async () => {
+		const cwd = await makeWorkspace("preflight-proposal-fig-");
+		const proposal = join(cwd, "grant_proposal.md");
+		const fig = join(cwd, "roadmap.png");
+		await writeFile(proposal, "# Grant Proposal\nPlanned Figure 1 and Figure 2.\n");
+		await writeFile(fig, "png-bytes");
+		const audit = await runDeliveryPreflight([proposal, fig], cwd, {
+			docProfiles: { [proposal]: "prospective_proposal" },
+		});
+		expect(audit?.profile).toBe("prospective_proposal");
+		expect(audit?.rasterFiguresWithoutVector).toEqual(["roadmap.png"]);
+		expect(audit?.warnings).toEqual(["Raster figure(s) missing vector (.pdf/.svg) pair: roadmap.png"]);
+	});
+
+	it("defaults plain non-empirical markdown to general_doc without source/repro warnings", async () => {
+		const cwd = await makeWorkspace("preflight-general-");
+		const note = join(cwd, "meeting-notes.md");
+		await writeFile(note, "# Weekly Sync\nReviewed agenda items and mentioned Fig. 2 from paper.\n");
+		const audit = await runDeliveryPreflight([note], cwd);
+		expect(audit?.profile).toBe("general_doc");
+		expect(audit?.warnings).toEqual([]);
+	});
+});
+
+describe("runDeliveryPreflight literature surveys", () => {
+	it("skips source/repro/prose-ref warnings and only flags broken or escaped local images", async () => {
+		const cwd = await makeWorkspace("preflight-survey-");
+		const outside = await makeWorkspace("preflight-survey-out-");
+		await writeFile(join(outside, "secret.png"), "outside");
+		await writeFile(join(cwd, "ok.png"), "local-ok");
+		await symlink(join(outside, "secret.png"), join(cwd, "escape.png"));
+		const survey = join(cwd, "工具选型调研报告.md");
+		await writeFile(
+			survey,
+			[
+				"# 单细胞工具选型调研报告",
+				"如 Smith et al. (Fig. 2) 与 Table 3 所述，该方法性能较优。",
+				"![badge](https://example.com/badge.png)",
+				"![valid](./ok.png)",
+			].join("\n"),
+		);
+		const cleanAudit = await runDeliveryPreflight([survey], cwd);
+		expect(cleanAudit?.profile).toBe("literature_survey");
+		expect(cleanAudit?.skippedChecks).toEqual([
+			"sourceData",
+			"reproducibilityManifest",
+			"proseCrossReferences",
+		]);
+		expect(cleanAudit?.warnings).toEqual([]);
+
+		await writeFile(survey, "# 文献综述\n![broken](./missing.png)\n![escape](./escape.png)\n");
+		const brokenAudit = await runDeliveryPreflight([survey], cwd);
+		expect(brokenAudit?.danglingReferences).toEqual([
+			{ file: "工具选型调研报告.md", reference: "./missing.png", kind: "figure" },
+			{ file: "工具选型调研报告.md", reference: "./escape.png", kind: "figure" },
+		]);
+		expect(brokenAudit?.warnings).toHaveLength(1);
+	});
+});
+
+describe("runDeliveryPreflight empirical strictness and overrides", () => {
+	it("keeps strict empirical checks when Results/stats/data exist or prospective lines are mixed", async () => {
+		const cwd = await makeWorkspace("preflight-empirical-strict-");
+		const fig = join(cwd, "fig1.png");
+		await writeFile(fig, "png");
+		expect((await runDeliveryPreflight([fig], cwd))?.profile).toBe("empirical_report");
+
+		const doc = join(cwd, "plan_with_results.md");
+		await writeFile(
+			doc,
+			"# 研究计划与结果\n## Results\nExpression increased (p < 0.001, n = 42), see Figure 2.\n拟绘制 Figure 4 展示下一步验证方案。\n",
+		);
+		const audit = await runDeliveryPreflight([doc], cwd);
+		expect(audit?.profile).toBe("empirical_manuscript");
+		expect(audit?.skippedChecks).toBeUndefined();
+		expect(audit?.danglingReferences).toEqual([
+			{ file: "plan_with_results.md", reference: "Figure 2", kind: "figure" },
+		]);
+		expect(audit?.warnings).toHaveLength(3);
+
+		const proposalWithData = join(cwd, "proposal_only.md");
+		const csv = join(cwd, "counts.csv");
+		await writeFile(proposalWithData, "# Proposal\nPlanned Figure 1.\n");
+		await writeFile(csv, "gene,val\nA,1\n");
+		expect((await runDeliveryPreflight([proposalWithData, csv], cwd))?.profile).toBe("empirical_manuscript");
+	});
+
+	it("honors YAML frontmatter and explicit deliver_files docProfile, ignoring escaped symlinks", async () => {
+		const cwd = await makeWorkspace("preflight-fm-");
+		const outside = await makeWorkspace("preflight-fm-out-");
+		const outsideFile = join(outside, "escaped.md");
+		await writeFile(outsideFile, "---\ndoc_type: proposal\n---\n# Proposal\nFigure 1.\n");
+		const symlinkFile = join(cwd, "link.md");
+		await symlink(outsideFile, symlinkFile);
+		expect((await runDeliveryPreflight([symlinkFile], cwd))?.profile).toBe("general_doc");
+
+		const fmProposal = join(cwd, "draft.md");
+		await writeFile(fmProposal, "---\ndoc_type: proposal\n---\n# Draft\nSee Figure 1 and Table 1.\n");
+		const fmProposalAudit = await runDeliveryPreflight([fmProposal], cwd);
+		expect(fmProposalAudit?.profile).toBe("prospective_proposal");
+		expect(fmProposalAudit?.warnings).toEqual([]);
+
+		const fmManuscript = join(cwd, "summary.md");
+		await writeFile(fmManuscript, "---\ndoc_type: manuscript\n---\n# Summary\nSee Figure 2.\n");
+		expect((await runDeliveryPreflight([fmManuscript], cwd))?.profile).toBe("empirical_manuscript");
+
+		const tool = makeDeliverFilesTool(createEventBus());
+		const res = await tool.execute(
+			"tc-explicit",
+			{ files: [{ path: fmManuscript, docProfile: "prospective_proposal" }] },
+			undefined,
+			undefined,
+			{ cwd } as never,
+		);
+		const details = res.details as DeliverFilesDetails;
+		expect(details.deliveryAudit?.profile).toBe("prospective_proposal");
+		expect(details.deliveryAudit?.warnings).toEqual([]);
 	});
 });
