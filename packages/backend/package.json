@@ -23,6 +23,7 @@
 		"@earendil-works/pi-coding-agent": "1.10.0",
 		"@earendil-works/pi-mcp": "1.10.0",
 		"@gyoungwe/drone-contracts": "0.1.0",
+		"approx-string-match": "2.0.1",
 		"croner": "^11.0.1",
 		"pdfjs-dist": "6.5.438",
 		"ssh2": "^1.17.0",

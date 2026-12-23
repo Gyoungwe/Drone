@@ -1,3 +1,4 @@
+import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
 import { createHarnessConfigHandlers } from "./handlers/harness-config";
 import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
@@ -25,6 +26,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 	const handlers = new Map<string, RpcHandler>(
 		Object.entries({
 			...createSessionHandlers(ctx),
+			...createArtifactCommentHandlers(ctx),
 			...createWorkspaceHandlers(ctx),
 			...createHarnessConfigHandlers(ctx),
 			...createKnowledgeHandlers(ctx),
