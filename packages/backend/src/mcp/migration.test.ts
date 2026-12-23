@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { initLogging } from "../log";
-import { migrateMcpConfig, readSessionMcpConfig } from "../session-engine/mcp-config";
+import {
+	migrateMcpConfig,
+	migrateSessionMcpConfig,
+	readSessionMcpConfig,
+} from "../session-engine/mcp-config";
 import { McpService } from "./service";
 
 const root = mkdtempSync(join(tmpdir(), "drone-mcp-parity-"));
@@ -93,6 +97,7 @@ it("keeps hidden tools hidden when migrating project overrides and preserves exp
 		join(cwd, ".pi/mcp.json"),
 		JSON.stringify({ mcpServers: { vault: { toolExposure: { danger: "direct", safe: "direct" } } } }),
 	);
+	migrateSessionMcpConfig(agentDir, cwd, true);
 	const config = readSessionMcpConfig(agentDir, cwd, true);
 	expect(config.servers[0]?.config).toMatchObject({
 		exposure: "direct",
@@ -113,8 +118,10 @@ it("respects trust before reading or migrating project servers and filters child
 		},
 	});
 	writeFileSync(path, raw);
+	migrateSessionMcpConfig(agentDir, cwd, false);
 	expect(readSessionMcpConfig(agentDir, cwd, false).servers).toEqual([]);
 	expect(readFileSync(path, "utf8")).toBe(raw);
+	migrateSessionMcpConfig(agentDir, cwd, true);
 	expect(readSessionMcpConfig(agentDir, cwd, true, ["local"]).servers).toMatchObject([
 		{ name: "local", config: { enabled: false, exposure: "deferred" } },
 	]);
@@ -130,6 +137,7 @@ it("drops vaultWritePolicy without disabling the server or hiding write tools an
 		path,
 		JSON.stringify({ mcpServers: { [name]: { ...server, vaultWritePolicy: "managed-block-only" } } }),
 	);
+	migrateSessionMcpConfig(agentDir, cwd, true);
 	const config = readSessionMcpConfig(agentDir, cwd, true);
 	expect(config.servers).toMatchObject([{ name, config: server }]);
 	expect(config.servers[0]?.config.enabled).not.toBe(false);

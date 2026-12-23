@@ -29,8 +29,16 @@ function realDir(path: string): string | undefined {
 /** Global writes: `<agentDir>/mcp.json` itself is a regular file whose directory really is agentDir. */
 export function assertGlobalMcpWrite(target: string, roots: McpWriteRoots): void {
 	if (isSymlink(target)) throw Error("Global MCP config must not be a symlink");
-	if (realpathSync(dirname(target)) !== realpathSync(roots.agentDir))
-		throw Error("Global MCP config must live in the agent directory");
+	if (isSymlink(roots.agentDir)) throw Error("Agent directory must not be a symlink");
+	const targetDir = realDir(dirname(target));
+	const agentReal = realDir(roots.agentDir);
+	if (targetDir === undefined || agentReal === undefined) {
+		if (resolve(dirname(target)) !== resolve(roots.agentDir)) {
+			throw Error("Global MCP config must live in the agent directory");
+		}
+		return;
+	}
+	if (targetDir !== agentReal) throw Error("Global MCP config must live in the agent directory");
 }
 
 /**

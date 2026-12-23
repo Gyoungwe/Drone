@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
+import { assertGlobalMcpWrite, assertProjectMcpWrite } from "./mcp-write-guard";
 import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
 
 const log = createLogger("mcp-migration");
@@ -135,14 +136,18 @@ export function migrateMcpConfig(agentDir: string, cwd?: string): string | undef
 	const dir = join(agentDir, "drone", "mcp-migration", createHash("sha256").update(path).digest("hex"));
 	const marker = join(dir, "completed");
 	if (existsSync(marker)) return;
+	if (cwd) assertProjectMcpWrite(path, { agentDir, cwd });
+	else assertGlobalMcpWrite(path, { agentDir, cwd: agentDir });
 	if (!lstatSync(path).isFile()) throw new Error("MCP migration requires a regular file");
 	const raw = readFileSync(path, "utf8");
 	const servers = parse(raw).mcpServers;
 	if (!object(servers) || !Object.keys(servers).length) return;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const original = backup(dir, "mcp.json", raw);
-	enableSearch(agentDir, dir);
+	// Project-scoped migration must stay strictly inside the project and never mutate global settings.json.
+	if (!cwd) enableSearch(agentDir, dir);
 	rewrite(path, raw, servers, cwd ? loadMcpConfig({ agentDir, cwd, projectTrusted: false }) : undefined);
+	if (process.platform !== "win32") chmodSync(path, 0o600);
 	writeFileSync(marker, "1", { mode: 0o600 });
 	for (const [name, server] of Object.entries(servers)) {
 		if (object(server) && Object.hasOwn(server, "vaultWritePolicy"))
@@ -154,14 +159,19 @@ export function migrateMcpConfig(agentDir: string, cwd?: string): string | undef
 	return original;
 }
 
+/** Explicit one-time migration entry point, separated from read-only config loads. */
+export function migrateSessionMcpConfig(agentDir: string, cwd: string, projectTrusted: boolean): void {
+	migrateMcpConfig(agentDir);
+	if (projectTrusted) migrateMcpConfig(agentDir, cwd);
+}
+
+/** Pure read-only view of session MCP config (never writes mcp.json or global settings.json). */
 export function readSessionMcpConfig(
 	agentDir: string,
 	cwd: string,
 	projectTrusted: boolean,
 	allow?: readonly string[],
 ) {
-	migrateMcpConfig(agentDir);
-	if (projectTrusted) migrateMcpConfig(agentDir, cwd);
 	const config = loadMcpConfig({ agentDir, cwd, projectTrusted });
 	if (allow) config.servers = config.servers.filter((server) => allow.includes(server.name));
 	return config;
@@ -179,7 +189,10 @@ export const builtinMcp = {
 	replaceable: true,
 	factory: createMcpExtension({
 		loadConfig(ctx) {
-			const config = readSessionMcpConfig(getAgentDir(), ctx.cwd, ctx.isProjectTrusted());
+			const agentDir = getAgentDir();
+			const trusted = ctx.isProjectTrusted();
+			migrateSessionMcpConfig(agentDir, ctx.cwd, trusted);
+			const config = readSessionMcpConfig(agentDir, ctx.cwd, trusted);
 			const enabled = config.servers.filter((s) => s.config.enabled !== false).length;
 			ctx.ui.setStatus("mcp", config.servers.length ? `MCP ${enabled}/${config.servers.length}` : undefined);
 			return config;

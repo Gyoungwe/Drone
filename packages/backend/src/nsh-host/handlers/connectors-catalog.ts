@@ -1,8 +1,6 @@
-import { join } from "node:path";
-import { normalizeLegacyPiServers } from "../../mcp/config-format";
-import { mcpConfigStore, serverMap, serverMapKey } from "../../mcp/remove-server";
 import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
-import { mcpSettings } from "../../session-engine/mcp-settings";
+import { type McpJsonTarget, updateMcpJson } from "../../session-engine/mcp-json-store";
+import { type McpSettingsScope, mcpSettings } from "../../session-engine/mcp-settings";
 import {
 	type ConnectorCatalogBrowseParams,
 	type ConnectorCatalogBrowseResult,
@@ -16,7 +14,6 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
-import { formatMcpEntry } from "./acp-detect";
 import {
 	BIOCONTEXT_OFFLINE_FALLBACK,
 	CONNECTOR_CATALOG_SOURCES,
@@ -31,7 +28,15 @@ import {
 	parseOfficialRegistryPayload,
 	trimmedString,
 } from "./connectors-registry-parsers";
-import { isBlockedEnvKey, isBlockedMcpHost, isPrototypeKey } from "./settings-guards";
+import {
+	formatMcpEntry,
+	validateHttpsUrl,
+	validateStdioArgs,
+	validateStdioCommand,
+	validateStdioEnvPatch,
+} from "./mcp-validation";
+import { resolveProjectScope } from "./project-scope";
+import { isPrototypeKey } from "./settings-guards";
 import { fetchSafeHttpsBuffer, MAX_REMOTE_API_BYTES, type SafeFetchOptions } from "./skills-fetch";
 
 export {
@@ -45,9 +50,6 @@ const MAX_CACHE_ENTRIES = 64;
 const UNRESOLVED_URL_TEMPLATE_RE = /\{[^}]+\}|<[^>]+>|%7b[^%]+%7d|%3c[^%]+%3e|YOUR_/i;
 const SAFE_MCP_SERVER_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_MCP_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const UNSAFE_CMD_RE = /[;&|`$<>()[\]{}*?~!]/;
-const CMD_TRAVERSAL_RE = /(?:^|[/\\])\.\.(?:$|[/\\])/;
 const VALID_SOURCES = new Set<ConnectorCatalogSourceId>([
 	"curated-research",
 	"biocontext-registry",
@@ -103,10 +105,15 @@ function normUrl(raw?: string | null): string | null {
 }
 
 function hydrateInstalled(
-	agentDir: string,
+	ctx: NshHostContext,
 	items: readonly RawConnectorCatalogItem[],
+	rawCwd?: unknown,
 ): ConnectorCatalogItem[] {
-	const installed = mcpSettings(agentDir).list();
+	const scope =
+		rawCwd !== undefined && rawCwd !== null && rawCwd !== ""
+			? resolveProjectScope(ctx, rawCwd, ctx.agentDir)
+			: undefined;
+	const installed = mcpSettings(ctx.agentDir, scope).list();
 	return items.map((item) => {
 		const itemUrl = normUrl(item.url);
 		const match = installed.find((e) => {
@@ -169,7 +176,7 @@ async function fetchRemoteRegistry(
 
 export async function browseConnectorCatalog(
 	ctx: NshHostContext,
-	rawParams?: ConnectorCatalogBrowseParams,
+	rawParams?: ConnectorCatalogBrowseParams & { cwd?: string; projectCwd?: string },
 	fetchOpts: SafeFetchOptions = {},
 ): Promise<ConnectorCatalogBrowseResult> {
 	const rawSource = trimmedString(rawParams?.source) || "curated-research";
@@ -190,7 +197,7 @@ export async function browseConnectorCatalog(
 						.toLowerCase()
 						.includes(q),
 				);
-	const items = hydrateInstalled(ctx.agentDir, filtered);
+	const items = hydrateInstalled(ctx, filtered, rawParams?.cwd ?? rawParams?.projectCwd);
 	return {
 		sources: CONNECTOR_CATALOG_SOURCES,
 		activeSource,
@@ -249,9 +256,6 @@ function resolveSafeExposure(id: string, rawExposure: unknown): ConnectorCatalog
 	return rawExposure;
 }
 
-const hasCtrl = (v: string): boolean =>
-	[...v].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f);
-
 function buildConnectorMcpConfig(
 	rec: Record<string, unknown>,
 	exposure: ConnectorCatalogExposure,
@@ -260,59 +264,15 @@ function buildConnectorMcpConfig(
 		const rawUrl = typeof rec.url === "string" ? rec.url.trim() : "";
 		if (!rawUrl || UNRESOLVED_URL_TEMPLATE_RE.test(rawUrl))
 			badArgs("Replace placeholder segments in connector URL before installing");
-		let parsed: URL;
-		try {
-			parsed = new URL(rawUrl);
-		} catch {
-			badArgs("Invalid HTTPS URL");
-		}
-		if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash)
-			badArgs("Expected HTTPS endpoint without credentials or query");
-		if (isBlockedMcpHost(parsed.hostname))
-			badArgs("Private, loopback, or local-network MCP HTTPS endpoints are not allowed");
-		return { url: parsed.href, exposure };
+		return { url: validateHttpsUrl(rawUrl, { allowLoopback: false }), exposure };
 	}
-	const cmd = typeof rec.command === "string" ? rec.command.trim() : "";
-	if (
-		!cmd ||
-		cmd.length > 512 ||
-		cmd.startsWith("-") ||
-		hasCtrl(cmd) ||
-		UNSAFE_CMD_RE.test(cmd) ||
-		CMD_TRAVERSAL_RE.test(cmd)
-	)
-		badArgs("Invalid stdio command");
-	let args: string[] | undefined;
-	if (rec.args !== undefined) {
-		if (
-			!Array.isArray(rec.args) ||
-			rec.args.length > 64 ||
-			rec.args.some((a) => typeof a !== "string" || a.length > 4096 || hasCtrl(a))
-		)
-			badArgs("Invalid stdio args");
-		args = rec.args.map(String);
-	}
-	let env: Record<string, string> | undefined;
-	if (rec.env !== undefined) {
-		const envRec = asRecord(rec.env);
-		if (!envRec || Object.keys(envRec).length > 64) badArgs("Invalid stdio env");
-		env = {};
-		for (const [k, v] of Object.entries(envRec)) {
-			if (
-				!ENV_KEY_RE.test(k) ||
-				isBlockedEnvKey(k) ||
-				typeof v !== "string" ||
-				v.length > 4096 ||
-				v.includes("\0")
-			)
-				badArgs(`Invalid env entry: ${k}`);
-			env[k] = v;
-		}
-	}
+	const command = validateStdioCommand(rec.command);
+	const args = rec.args !== undefined ? validateStdioArgs(rec.args) : undefined;
+	const env = rec.env !== undefined ? validateStdioEnvPatch(rec.env) : undefined;
 	return {
-		command: cmd,
+		command,
 		...(args ? { args } : {}),
-		...(env && Object.keys(env).length ? { env } : {}),
+		...(env ? { env } : {}),
 		exposure,
 	};
 }
@@ -321,9 +281,10 @@ async function persistConnectorServer(
 	agentDir: string,
 	serverName: string,
 	entryConfig: Record<string, unknown>,
+	target: McpJsonTarget,
+	readScope?: McpSettingsScope,
 ): Promise<IntegrationToggleEntry> {
-	await mcpConfigStore(join(agentDir, "mcp.json")).update((doc) => {
-		const servers = { ...serverMap(doc) };
+	await updateMcpJson(target, (servers) => {
 		const next: Record<string, unknown> = {
 			...(asRecord(servers[serverName]) ?? {}),
 			...entryConfig,
@@ -333,17 +294,19 @@ async function persistConnectorServer(
 			delete next.command;
 			delete next.args;
 			delete next.env;
+			delete next.cwd;
 		} else {
 			delete next.url;
+			delete next.headers;
+			delete next.oauth;
+			delete next.auth;
 			if (!("args" in entryConfig)) delete next.args;
 			if (!("env" in entryConfig)) delete next.env;
 		}
-		servers[serverName] = next;
-		normalizeLegacyPiServers(servers);
-		doc[serverMapKey(doc)] = servers;
+		return { ...servers, [serverName]: next };
 	});
-	ensureBuiltinMcpEnabled(agentDir);
-	const saved = mcpSettings(agentDir)
+	ensureBuiltinMcpEnabled(agentDir, readScope?.projectTrusted ? readScope.cwd : undefined);
+	const saved = mcpSettings(agentDir, readScope)
 		.list()
 		.find((s) => s.name === serverName);
 	if (!saved) throw new NshHostError("WRITE_FAILED", "MCP server verification failed");
@@ -353,7 +316,7 @@ async function persistConnectorServer(
 export async function installCatalogConnector(
 	ctx: NshHostContext,
 	rawInput: unknown,
-): Promise<InstallCatalogConnectorResult> {
+): Promise<InstallCatalogConnectorResult & { readonly reload?: unknown }> {
 	const rec = asRecord(rawInput);
 	if (!rec) badArgs("Expected connector installation input object");
 	const [rawId, rawName] = [trimmedString(rec.id), trimmedString(rec.name)];
@@ -371,15 +334,39 @@ export async function installCatalogConnector(
 		throw new NshHostError("LICENSE_BLOCKED", "Blocked proprietary connector vendor (Augmented-Nature)");
 	if (rec.transport !== "streamable-http" && rec.transport !== "stdio")
 		badArgs("Unsupported connector transport");
+
+	const requestedScope =
+		rec.scope === "project"
+			? "project"
+			: rec.scope === "global" || rec.scope === undefined
+				? "global"
+				: badArgs("Invalid MCP scope");
+	const rawCwd = rec.cwd ?? rec.projectCwd;
+	let target: McpJsonTarget = { scope: "global", agentDir: ctx.agentDir };
+	let readScope: McpSettingsScope | undefined;
+	if (requestedScope === "project") {
+		if (!rawCwd) badArgs("Project cwd is required for project-scoped installation");
+		const resolved = resolveProjectScope(ctx, rawCwd, ctx.agentDir);
+		if (!resolved.projectTrusted) {
+			throw new NshHostError("UNTRUSTED_PROJECT", "Project must be trusted before writing .pi/mcp.json");
+		}
+		target = { scope: "project", agentDir: ctx.agentDir, cwd: resolved.cwd, projectTrusted: true };
+		readScope = resolved;
+	}
+
 	const serverName = resolveMcpServerName(rawId, rawName);
 	const exposure = resolveSafeExposure(rawId || serverName, rec.exposure);
 	const created = await persistConnectorServer(
 		ctx.agentDir,
 		serverName,
 		buildConnectorMcpConfig(rec, exposure),
+		target,
+		readScope,
 	);
-	await ctx.backend.sessions?.reloadMcpSessions?.();
-	return { ok: true, serverName: created.id, exposure, entry: created };
+	const reload = await ctx.backend.sessions?.reloadMcpSessions?.(
+		target.scope === "project" ? target.cwd : undefined,
+	);
+	return { ok: true, serverName: created.id, exposure, entry: created, ...(reload ? { reload } : {}) };
 }
 
 export function connectorCatalogHandlers(
@@ -388,7 +375,11 @@ export function connectorCatalogHandlers(
 ): Record<string, RpcHandler> {
 	return {
 		"settings.browseConnectorCatalog": (p) =>
-			browseConnectorCatalog(ctx, p as ConnectorCatalogBrowseParams | undefined, fetchOpts),
+			browseConnectorCatalog(
+				ctx,
+				p as (ConnectorCatalogBrowseParams & { cwd?: string; projectCwd?: string }) | undefined,
+				fetchOpts,
+			),
 		"settings.installCatalogConnector": (i: unknown) =>
 			installCatalogConnector(ctx, i as InstallCatalogConnectorInput),
 	};
