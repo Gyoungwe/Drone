@@ -5,8 +5,10 @@ import { boundedText, customRecords } from "./branch.ts";
 import { checkpointFromBranch } from "./checkpoint-builder.ts";
 import {
 	ANSWER_MODE_CUSTOM_TYPE,
+	ANSWER_MODE_DELTA_CUSTOM_TYPE,
 	ANSWER_MODES,
 	type AnswerMode,
+	answerModeContract,
 	checkpointFingerprint,
 	contractFingerprint,
 	HARNESS_CHECKPOINT_CUSTOM_TYPE,
@@ -56,6 +58,7 @@ interface PromptState {
 	activeSessionId: string;
 	shutDown: boolean;
 	answerMode: AnswerMode;
+	turnAnswerMode: Exclude<AnswerMode, "auto">;
 }
 
 function resetPromptState(state: PromptState, ctx: ExtensionContext): void {
@@ -80,6 +83,7 @@ function resetPromptState(state: PromptState, ctx: ExtensionContext): void {
 	state.answerMode = ANSWER_MODES.includes(savedMode?.mode as AnswerMode)
 		? (savedMode?.mode as AnswerMode)
 		: "auto";
+	state.turnAnswerMode = state.answerMode === "academic" ? "academic" : "quick";
 }
 
 interface ContractTool {
@@ -168,14 +172,11 @@ function handlePromptBeforeAgentStart(
 			state.needsCheckpoint = true;
 		}
 	}
+	state.turnAnswerMode = resolveAnswerMode(userPrompt ?? state.objective, state.answerMode);
 	const skills = options.getSkills?.(ctx) ?? [];
 	const family =
 		options.familyPrompt === false ? null : resolveHarnessModelFamily(ctx.model?.provider, ctx.model?.id);
-	const baseLayer = renderHarnessPromptLayer(
-		family,
-		skills,
-		resolveAnswerMode(userPrompt ?? state.objective, state.answerMode),
-	);
+	const baseLayer = renderHarnessPromptLayer(family, skills);
 	const customAppendix = renderCustomPromptAppendix(getTurnHarnessOverride(pi).effective);
 	const layer = [baseLayer, customAppendix].filter(Boolean).join("\n\n");
 	const useSections = Boolean(event.systemPromptOptions?.sections);
@@ -190,12 +191,29 @@ function handlePromptBeforeAgentStart(
 	return useSections ? undefined : { systemPrompt: combinedPrompt };
 }
 
+function buildAnswerModeDeltaMessage(state: PromptState): CachedCheckpointMessage | undefined {
+	if (state.turnAnswerMode !== "academic" && state.answerMode === "auto") return undefined;
+	return {
+		role: "custom",
+		customType: ANSWER_MODE_DELTA_CUSTOM_TYPE,
+		display: false,
+		content: answerModeContract(state.turnAnswerMode),
+		details: { version: 1, mode: state.turnAnswerMode },
+		timestamp: Date.now(),
+	};
+}
+
 function handlePromptContext(
 	pi: ExtensionAPI,
 	state: PromptState,
 	messages: readonly Record<string, unknown>[],
 	ctx: ExtensionContext,
 ) {
+	const cleaned = messages.filter(
+		(message) => !(message.role === "custom" && message.customType === ANSWER_MODE_DELTA_CUSTOM_TYPE),
+	);
+	const stripped = cleaned.length !== messages.length;
+	const modeDelta = buildAnswerModeDeltaMessage(state);
 	const branch = ctx.sessionManager.getBranch();
 	const activeTools = pi.getActiveTools?.();
 	const checkpoint = checkpointFromBranch(
@@ -209,35 +227,41 @@ function handlePromptContext(
 		checkpoint.findings.length > 0 ||
 		(checkpoint.pendingItems?.length ?? 0) > 0 ||
 		(state.objectiveInherited && Boolean(state.objective));
+	let checkpointMessage: CachedCheckpointMessage | undefined;
 	if (state.epoch <= 0 && !hasWork) {
 		state.cachedMessage = undefined;
 		state.needsCheckpoint = false;
-		return undefined;
+	} else {
+		const fingerprint = checkpointFingerprint(checkpoint);
+		if (!state.needsCheckpoint && fingerprint === state.lastCheckpoint && state.cachedMessage) {
+			const present = cleaned.some(
+				(message) =>
+					message.role === "custom" &&
+					message.customType === HARNESS_CHECKPOINT_CUSTOM_TYPE &&
+					(message.details as { fingerprint?: string } | undefined)?.fingerprint === fingerprint,
+			);
+			if (!present) checkpointMessage = state.cachedMessage;
+		} else {
+			state.lastCheckpoint = fingerprint;
+			state.needsCheckpoint = false;
+			const message: CachedCheckpointMessage = {
+				role: "custom",
+				customType: HARNESS_CHECKPOINT_CUSTOM_TYPE,
+				display: false,
+				content: renderHarnessCheckpoint(checkpoint),
+				details: { version: 1, epoch: state.epoch, fingerprint, sources: checkpoint.sources },
+				timestamp: Date.now(),
+			};
+			state.cachedMessage = message;
+			pi.appendEntry(HARNESS_CHECKPOINT_ENTRY, checkpoint);
+			checkpointMessage = message;
+		}
 	}
-	const fingerprint = checkpointFingerprint(checkpoint);
-	if (!state.needsCheckpoint && fingerprint === state.lastCheckpoint && state.cachedMessage) {
-		return messages.some(
-			(message) =>
-				message.role === "custom" &&
-				message.customType === HARNESS_CHECKPOINT_CUSTOM_TYPE &&
-				(message.details as { fingerprint?: string } | undefined)?.fingerprint === fingerprint,
-		)
-			? undefined
-			: { messages: [...messages, state.cachedMessage] };
-	}
-	state.lastCheckpoint = fingerprint;
-	state.needsCheckpoint = false;
-	const message: CachedCheckpointMessage = {
-		role: "custom",
-		customType: HARNESS_CHECKPOINT_CUSTOM_TYPE,
-		display: false,
-		content: renderHarnessCheckpoint(checkpoint),
-		details: { version: 1, epoch: state.epoch, fingerprint, sources: checkpoint.sources },
-		timestamp: Date.now(),
-	};
-	state.cachedMessage = message;
-	pi.appendEntry(HARNESS_CHECKPOINT_ENTRY, checkpoint);
-	return { messages: [...messages, message] };
+	if (!stripped && !checkpointMessage && !modeDelta) return undefined;
+	const appended = [checkpointMessage, modeDelta].filter(
+		(entry): entry is CachedCheckpointMessage => entry !== undefined,
+	);
+	return { messages: [...cleaned, ...appended] };
 }
 
 /**
@@ -255,6 +279,7 @@ export function registerPromptExtension(pi: ExtensionAPI, options: PromptExtensi
 		activeSessionId: "",
 		shutDown: false,
 		answerMode: "auto",
+		turnAnswerMode: "quick",
 	};
 	const sessionId = (ctx: ExtensionContext): string | undefined => {
 		try {
@@ -285,6 +310,7 @@ export function registerPromptExtension(pi: ExtensionAPI, options: PromptExtensi
 					return;
 				}
 				state.answerMode = requested as AnswerMode;
+				if (state.answerMode !== "auto") state.turnAnswerMode = state.answerMode;
 				pi.appendEntry(ANSWER_MODE_CUSTOM_TYPE, { mode: state.answerMode });
 			}
 			ctx.ui?.notify?.(`回答模式：${ANSWER_MODE_LABEL[state.answerMode]}`, "info");
