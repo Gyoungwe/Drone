@@ -257,13 +257,14 @@ it("limits & mobile policy: enforces MAX_COMMENTS_PER_FILE and readonly/collabor
 	await expect(saveLimit("over")).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
 
 	expect(isAllowedMobileRpc("readonly", "comments.list")).toBe(true);
-	expect(isAllowedMobileRpc("readonly", "comments.reanchor")).toBe(true);
+	expect(isAllowedMobileRpc("readonly", "comments.reanchor")).toBe(false);
 	expect(isAllowedMobileRpc("readonly", "comments.save")).toBe(false);
 	expect(isAllowedMobileRpc("readonly", "comments.delete")).toBe(false);
 	expect(isAllowedMobileRpc("readonly", "comments.resolve")).toBe(false);
 	expect(isAllowedMobileRpc("collaborate", "comments.save")).toBe(true);
 	expect(isAllowedMobileRpc("collaborate", "comments.delete")).toBe(true);
 	expect(isAllowedMobileRpc("collaborate", "comments.resolve")).toBe(true);
+	expect(isAllowedMobileRpc("collaborate", "comments.reanchor")).toBe(true);
 });
 it("sessions.send: escapes XML injection, records custom entry, marks draft submitted", async () => {
 	const { workspace, ctx } = await makeTempEnv();

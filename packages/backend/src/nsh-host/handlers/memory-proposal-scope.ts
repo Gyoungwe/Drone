@@ -44,13 +44,7 @@ export interface ParsedProposalFilter {
 export function parseProposalListFilter(rawFilter: unknown): ParsedProposalFilter | undefined {
 	if (rawFilter === undefined || rawFilter === null) return undefined;
 	if (typeof rawFilter !== "object" || Array.isArray(rawFilter)) {
-		return {
-			hasSessionFilter: false,
-			hasProjectFilter: false,
-			sessionId: "",
-			projectCwd: "",
-			invalid: true,
-		};
+		return { hasSessionFilter: false, hasProjectFilter: false, sessionId: "", projectCwd: "", invalid: true };
 	}
 	const obj = rawFilter as Record<string, unknown>;
 	const hasSessionFilter = "sessionId" in obj && obj.sessionId !== undefined;
@@ -203,6 +197,9 @@ export function parseRecentAcceptedFilter(rawFilter: unknown): RecentAcceptedMem
 		return { scope: "session", limit: DEFAULT_RECENT_LIMIT };
 	}
 	const obj = rawFilter as Record<string, unknown>;
+	if (obj.scope !== undefined && obj.scope !== "session" && obj.scope !== "project") {
+		return { scope: "session", limit: 0 };
+	}
 	const scope = obj.scope === "project" ? "project" : "session";
 	const sessionId = normalizeSessionId(obj.sessionId);
 	const projectCwd = normalizeAbsoluteCwd(obj.projectCwd);
@@ -210,12 +207,7 @@ export function parseRecentAcceptedFilter(rawFilter: unknown): RecentAcceptedMem
 		typeof obj.limit === "number" && Number.isFinite(obj.limit) ? Math.floor(obj.limit) : undefined;
 	const limit =
 		rawLimit === undefined ? DEFAULT_RECENT_LIMIT : Math.min(Math.max(rawLimit, 0), MAX_RECENT_LIMIT);
-	return {
-		scope,
-		...(sessionId ? { sessionId } : {}),
-		...(projectCwd ? { projectCwd } : {}),
-		limit,
-	};
+	return { scope, ...(sessionId ? { sessionId } : {}), ...(projectCwd ? { projectCwd } : {}), limit };
 }
 
 export async function recordAcceptedProposalReceipt(
@@ -294,9 +286,9 @@ export interface CompletedProposalResolution<T> {
 	readonly ownerSessionId?: string;
 }
 
-/** In-process per-proposal idempotency lock with owner-session check on replay. */
+/** In-process per-proposal idempotency lock with owner-session check on replay and concurrent joins. */
 export class ProposalResolutionIdempotency<T = unknown> {
-	private readonly inFlight = new Map<string, Promise<T | null>>();
+	private readonly inFlight = new Map<string, Promise<CompletedProposalResolution<T>>>();
 	private readonly completed = new Map<string, CompletedProposalResolution<T>>();
 
 	private rememberCompleted(key: string, entry: CompletedProposalResolution<T>): void {
@@ -329,7 +321,12 @@ export class ProposalResolutionIdempotency<T = unknown> {
 	): Promise<T | null> {
 		const key = `proposal:${proposalId}`;
 		const pending = this.inFlight.get(key);
-		if (pending) return pending;
+		if (pending) {
+			return pending.then((entry) => {
+				this.assertReplaySession(proposalId, expectedSessionId, entry.ownerSessionId);
+				return entry.result;
+			});
+		}
 		const done = this.completed.get(key);
 		if (done) {
 			this.assertReplaySession(proposalId, expectedSessionId, done.ownerSessionId);
@@ -338,12 +335,12 @@ export class ProposalResolutionIdempotency<T = unknown> {
 		const task = execute()
 			.then((entry) => {
 				this.rememberCompleted(key, entry);
-				return entry.result;
+				return entry;
 			})
 			.finally(() => {
 				if (this.inFlight.get(key) === task) this.inFlight.delete(key);
 			});
 		this.inFlight.set(key, task);
-		return task;
+		return task.then((entry) => entry.result);
 	}
 }

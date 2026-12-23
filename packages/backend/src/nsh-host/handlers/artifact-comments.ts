@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
@@ -54,7 +54,7 @@ async function resolveSafeStoreTarget(
 ): Promise<string> {
 	const dir = artifactCommentsDir(ctx);
 	await assertNoSymlinks([droneDir(ctx.agentDir), join(droneDir(ctx.agentDir), "nsh"), dir, target]);
-	if (createDir) await mkdir(dir, { recursive: true });
+	if (createDir) await mkdir(dir, { recursive: true, mode: 0o700 });
 	if (!existsSync(dir)) return target;
 	const safe = await assertPathWithinRoots(target, [dir]);
 	if (dirname(safe) !== (await realpath(dir)))
@@ -68,7 +68,12 @@ async function resolveSafeStoreTarget(
 }
 
 async function readStoreRaw(safeTarget: string): Promise<ArtifactComment[]> {
-	if (!existsSync(safeTarget)) return [];
+	const info = await lstat(safeTarget).catch((e: NodeJS.ErrnoException) =>
+		e.code === "ENOENT" ? null : Promise.reject(e),
+	);
+	if (!info) return [];
+	if (info.isSymbolicLink() || !info.isFile() || info.size > MAX_REANCHOR_FILE_BYTES)
+		throw new NshHostError("INVALID_PATH", "Invalid artifact comments storage file");
 	try {
 		const parsed = JSON.parse(await readFile(safeTarget, "utf8")) as unknown;
 		if (!Array.isArray(parsed)) throw new Error("not-array");
@@ -208,7 +213,8 @@ async function listAllForProject(ctx: Pick<NshHostContext, "agentDir">, canonCwd
 	for (const entry of await readdir(dir, { withFileTypes: true })) {
 		if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
 		const filePath = join(dir, entry.name);
-		if (!(await stat(filePath).catch(() => null))?.isFile()) continue;
+		const info = await lstat(filePath).catch(() => null);
+		if (!info || info.isSymbolicLink() || !info.isFile()) continue;
 		for (const row of await readStoreRaw(filePath).catch(() => []))
 			if (row.projectCwd === canonCwd) results.push(row);
 	}
@@ -260,13 +266,7 @@ async function listComments(ctx: NshHostContext, rawInput: unknown): Promise<Art
 	let list = await readStoreRaw(await resolveSafeStoreTarget(ctx, storePath, false));
 	if (input.reanchor !== false && list.length > 0) {
 		const file = await readTextForReanchor(absPath, false);
-		if (file) {
-			list = await withLockedStore(ctx, storePath, false, async (safe, current) => {
-				const res = reanchorComments(file.text, file.sha256, current);
-				if (res.changed) await writeStore(safe, res.comments);
-				return res.comments;
-			});
-		}
+		if (file) list = reanchorComments(file.text, file.sha256, list).comments;
 	}
 	return filterComments(list, sessionId, status);
 }

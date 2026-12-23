@@ -84,10 +84,12 @@ export class HarnessHost {
 	}
 
 	listPendingMemoryProposals(filter?: MemoryProposalListFilter): readonly PendingMemoryProposal[] {
+		if (filter !== undefined && filter !== null && (typeof filter !== "object" || Array.isArray(filter))) {
+			return [];
+		}
 		const all = [...this.proposalSources].flatMap((read) => read());
-		const hasSessionFilter = filter !== undefined && "sessionId" in filter && filter.sessionId !== undefined;
-		const hasProjectFilter =
-			filter !== undefined && "projectCwd" in filter && filter.projectCwd !== undefined;
+		const hasSessionFilter = filter != null && "sessionId" in filter && filter.sessionId !== undefined;
+		const hasProjectFilter = filter != null && "projectCwd" in filter && filter.projectCwd !== undefined;
 		const targetSessionId = typeof filter?.sessionId === "string" ? filter.sessionId.trim() : "";
 		const targetProjectCwd = typeof filter?.projectCwd === "string" ? filter.projectCwd.trim() : "";
 		const filtered = all.filter((proposal) => {
@@ -119,10 +121,15 @@ export class HarnessHost {
 		traceId: string,
 		outcome: Omit<import("@drone/shared").ResolveDecisionOutcomeInput, "question" | "traceId">,
 	): Promise<boolean> {
-		if (question === "memory-write-gate.v1")
-			this.listPendingMemoryProposals()
-				.find((p) => p.traceId === traceId || p.gateTraceId === traceId)
-				?.resolve?.();
+		if (question === "memory-write-gate.v1") {
+			for (const read of this.proposalSources) {
+				const match = read().find((p) => p.traceId === traceId || p.gateTraceId === traceId);
+				if (match) {
+					match.resolve?.();
+					break;
+				}
+			}
+		}
 		return this.feedback?.recordOutcome(question, traceId, outcome) ?? false;
 	}
 

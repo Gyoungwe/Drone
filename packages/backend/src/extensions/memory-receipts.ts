@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
@@ -9,6 +9,11 @@ import type { PiCoreLocation, PiCoreSource } from "./pi-core-library";
 
 const log = createLogger("memory-receipts");
 const MAX_RECEIPT_TITLE_LEN = 160;
+const MAX_RECEIPTS_FILE_BYTES = 8 * 1024 * 1024;
+const UNSAFE_CONTROL_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: strip C0/DEL/C1 and invisible format/BiDi chars
+	/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
+const receiptWriteQueues = new Map<string, Promise<unknown>>();
 
 export type MemoryReceiptSource = "proposal" | "memory_save";
 
@@ -49,39 +54,75 @@ function normalizeAbsolutePath(value: unknown): string | undefined {
 	return trimmed && !trimmed.includes("\0") && isAbsolute(trimmed) ? trimmed : undefined;
 }
 
+function cleanSingleLineField(raw: unknown, maxLen = 256): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const cleaned = raw.replaceAll(UNSAFE_CONTROL_RE, "").replaceAll(/\s+/g, " ").trim();
+	return cleaned ? cleaned.slice(0, maxLen) : undefined;
+}
+
 export function sanitizeReceiptTitle(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
-	const collapsed = raw.replaceAll(/\s+/g, " ").trim();
+	const collapsed = raw.replaceAll(UNSAFE_CONTROL_RE, "").replaceAll(/\s+/g, " ").trim();
 	if (!collapsed) return undefined;
 	return redactSecrets(collapsed).slice(0, MAX_RECEIPT_TITLE_LEN).trim() || undefined;
 }
 
+async function assertSafeReceiptPath(file: string): Promise<void> {
+	const dir = dirname(file);
+	const dirInfo = await lstat(dir).catch((e: NodeJS.ErrnoException) =>
+		e.code === "ENOENT" ? null : Promise.reject(e),
+	);
+	if (dirInfo && (dirInfo.isSymbolicLink() || !dirInfo.isDirectory())) {
+		throw new Error("Memory receipts directory must be a non-symlink directory");
+	}
+	const fileInfo = await lstat(file).catch((e: NodeJS.ErrnoException) =>
+		e.code === "ENOENT" ? null : Promise.reject(e),
+	);
+	if (fileInfo && (fileInfo.isSymbolicLink() || !fileInfo.isFile())) {
+		throw new Error("Memory receipts ledger must be a regular non-symlink file");
+	}
+}
+
 async function appendReceiptLine(file: string, entry: MemoryReceiptEntry): Promise<void> {
-	const line = JSON.stringify(entry);
-	await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-	await appendFile(file, `${line}\n`, { mode: 0o600 });
-	// Concurrent receipts may append after this one, so look for the whole line, not the last one.
-	if (!(await readFile(file, "utf8")).split("\n").includes(line))
-		throw new Error("Memory receipt ledger read-back mismatch");
+	const prev = receiptWriteQueues.get(file) ?? Promise.resolve();
+	const next = prev.then(async () => {
+		const line = JSON.stringify(entry);
+		await assertSafeReceiptPath(file);
+		await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+		await assertSafeReceiptPath(file);
+		await appendFile(file, `${line}\n`, { mode: 0o600 });
+		// Concurrent receipts may append after this one, so look for the whole line, not the last one.
+		if (!(await readFile(file, "utf8")).split("\n").includes(line))
+			throw new Error("Memory receipt ledger read-back mismatch");
+	});
+	const tracked = next
+		.catch(() => undefined)
+		.finally(() => {
+			if (receiptWriteQueues.get(file) === tracked) receiptWriteQueues.delete(file);
+		});
+	receiptWriteQueues.set(file, tracked);
+	return next;
 }
 
 export async function appendProposalReceipt(file: string, input: ProposalAcceptedReceipt): Promise<void> {
-	const sessionId = input.sessionId?.trim() || undefined;
+	const sessionId = cleanSingleLineField(input.sessionId);
 	const projectCwd = normalizeAbsolutePath(input.projectCwd);
 	const title = sanitizeReceiptTitle(input.title);
+	const cleanFile = cleanSingleLineField(input.file) ?? input.file;
+	const cleanTraceId = cleanSingleLineField(input.proposalTraceId) ?? input.proposalTraceId;
 	await appendReceiptLine(file, {
 		v: 1,
 		at: input.at ?? new Date().toISOString(),
 		...(sessionId ? { sessionId } : {}),
 		action: "accept_proposal",
 		layer: input.layer,
-		file: input.file,
+		file: cleanFile,
 		...(input.revisionId !== undefined ? { revisionId: input.revisionId } : {}),
 		...(input.hash !== undefined ? { hash: input.hash } : {}),
 		...(projectCwd ? { projectCwd } : {}),
 		...(title ? { title } : {}),
 		source: "proposal",
-		proposalTraceId: input.proposalTraceId,
+		proposalTraceId: cleanTraceId,
 	});
 }
 
@@ -96,20 +137,16 @@ function parseReceiptLine(raw: string): MemoryReceiptEntry | null {
 	if (!parsed || typeof parsed !== "object") return null;
 	const obj = parsed as Record<string, unknown>;
 	const layer = obj.layer === "global" ? "global" : obj.layer === "project" ? "project" : null;
-	const at = typeof obj.at === "string" ? obj.at : "";
-	const action = typeof obj.action === "string" ? obj.action : "";
-	const file = typeof obj.file === "string" ? obj.file : "";
+	const at = cleanSingleLineField(obj.at, 64) ?? "";
+	const action = cleanSingleLineField(obj.action, 64) ?? "";
+	const file = cleanSingleLineField(obj.file, 256) ?? "";
 	if (!layer || !at || !action || !file) return null;
-	const sessionId =
-		typeof obj.sessionId === "string" && obj.sessionId.trim() ? obj.sessionId.trim() : undefined;
+	const sessionId = cleanSingleLineField(obj.sessionId, 128);
 	const projectCwd = normalizeAbsolutePath(obj.projectCwd);
 	const title = sanitizeReceiptTitle(obj.title);
 	const source: MemoryReceiptSource | undefined =
 		obj.source === "proposal" || obj.source === "memory_save" ? obj.source : undefined;
-	const proposalTraceId =
-		typeof obj.proposalTraceId === "string" && obj.proposalTraceId.trim()
-			? obj.proposalTraceId.trim()
-			: undefined;
+	const proposalTraceId = cleanSingleLineField(obj.proposalTraceId, 128);
 	const revisionId =
 		typeof obj.revisionId === "number" || typeof obj.revisionId === "string" ? obj.revisionId : undefined;
 	const hash = typeof obj.hash === "string" || obj.hash === null ? obj.hash : undefined;
@@ -132,6 +169,9 @@ function parseReceiptLine(raw: string): MemoryReceiptEntry | null {
 export async function readMemoryReceipts(file: string): Promise<MemoryReceiptEntry[]> {
 	let content: string;
 	try {
+		await assertSafeReceiptPath(file);
+		const info = await lstat(file);
+		if (info.isSymbolicLink() || !info.isFile() || info.size > MAX_RECEIPTS_FILE_BYTES) return [];
 		content = await readFile(file, "utf8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];

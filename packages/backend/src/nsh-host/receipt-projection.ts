@@ -4,7 +4,7 @@ import type { SessionMessage } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { SubBotReceipt, SubBotReceiptArtifact } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { areSameProjectPathsSync } from "../project/project-path";
-import { dispatchResultEntries, receiptEntries } from "../session/custom-entries";
+import { commentRefEntries, dispatchResultEntries, receiptEntries } from "../session/custom-entries";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
 import {
 	asRec,
@@ -32,7 +32,7 @@ export function formatWakeupNotice(runId: string, outcome: string): string {
 }
 
 export function isReceiptMarker(message: SessionMessage): boolean {
-	return receiptEntries.has(message) || dispatchResultEntries.has(message);
+	return receiptEntries.has(message) || dispatchResultEntries.has(message) || commentRefEntries.has(message);
 }
 
 const FORMAT_CHARS_RE = /\p{Cf}/gu;

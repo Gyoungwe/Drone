@@ -10,6 +10,9 @@ const FULL_TEXT_FUZZY_LIMIT = 8_000;
 const MAX_FUZZY_EXACT_LENGTH = 400;
 const MAX_EXACT_OCCURRENCES = 500;
 const MAX_FUZZY_ERROR_RATIO = 0.25;
+const MAX_BATCH_FUZZY_CALLS = 40;
+const MAX_BATCH_FUZZY_MS = 120;
+type FuzzyBudget = { calls: number; readonly deadlineMs: number };
 
 export interface ReanchorBatchResult {
 	readonly comments: ArtifactComment[];
@@ -75,7 +78,6 @@ function offsetToLine(lineStarts: readonly number[], offset: number): number {
 	}
 	return Math.max(1, hi + 1);
 }
-
 function lineRangeToOffsets(
 	text: string,
 	lineStarts: readonly number[],
@@ -90,7 +92,6 @@ function lineRangeToOffsets(
 	if (endOffset > startOffset && text.charCodeAt(endOffset - 1) === 13) endOffset -= 1;
 	return { startOffset, endOffset };
 }
-
 function overlapRatio(actual: string, expected: string, fromEnd: boolean): number {
 	if (!expected) return 0;
 	const len = Math.min(actual.length, expected.length);
@@ -103,7 +104,6 @@ function overlapRatio(actual: string, expected: string, fromEnd: boolean): numbe
 	}
 	return matched / expected.length;
 }
-
 function scoreCandidate(
 	text: string,
 	span: OffsetSpan,
@@ -191,14 +191,30 @@ function tryLevel2ContextSearch(
 	return best;
 }
 
+function isLowEntropyPattern(exact: string): boolean {
+	if (exact.length < 24) return false;
+	const trigrams = new Set<string>();
+	const threshold = Math.min(16, Math.floor((exact.length - 2) * 0.15));
+	for (let i = 0; i <= exact.length - 3; i += 1) {
+		trigrams.add(exact.slice(i, i + 3));
+		if (trigrams.size >= threshold) return false;
+	}
+	return true;
+}
+
 function tryLevel3FuzzySearch(
 	text: string,
 	anchor: ArtifactCommentAnchor,
 	exact: string,
 	expectedOffset: number,
-): OffsetSpan | null {
-	if (!exact || exact.length > MAX_FUZZY_EXACT_LENGTH) return null;
-	const maxErrors = Math.max(1, Math.floor(exact.length * MAX_FUZZY_ERROR_RATIO));
+	budget: FuzzyBudget,
+): { span: OffsetSpan | null; exhausted?: boolean } {
+	const maxErrors = Math.floor(exact.length * MAX_FUZZY_ERROR_RATIO);
+	if (!exact || maxErrors < 1 || exact.length > MAX_FUZZY_EXACT_LENGTH || isLowEntropyPattern(exact))
+		return { span: null };
+	if (budget.calls >= MAX_BATCH_FUZZY_CALLS || performance.now() >= budget.deadlineMs)
+		return { span: null, exhausted: true };
+	budget.calls += 1;
 	const wStart = text.length <= FULL_TEXT_FUZZY_LIMIT ? 0 : Math.max(0, expectedOffset - FUZZY_SEARCH_RADIUS);
 	const wEnd =
 		text.length <= FULL_TEXT_FUZZY_LIMIT
@@ -217,7 +233,7 @@ function tryLevel3FuzzySearch(
 			best = span;
 		}
 	}
-	return best;
+	return { span: best };
 }
 
 function buildUpdatedAnchor(
@@ -240,7 +256,6 @@ function buildUpdatedAnchor(
 		fileSha256,
 	};
 }
-
 const makeResult = (
 	comment: ArtifactComment,
 	changed: boolean,
@@ -252,8 +267,12 @@ const restoreActive = (c: ArtifactComment): ArtifactComment["status"] =>
 function markOutdated(comment: ArtifactComment, now: number): SingleResult {
 	if (comment.status === "resolved") return makeResult(comment, false, false, false);
 	const changed = comment.status !== "outdated";
-	const next = changed ? { ...comment, status: "outdated" as const, updatedAt: now } : comment;
-	return makeResult(next, changed, false, true);
+	return makeResult(
+		changed ? { ...comment, status: "outdated" as const, updatedAt: now } : comment,
+		changed,
+		false,
+		true,
+	);
 }
 function reanchorNonQuote(
 	lineStarts: readonly number[],
@@ -264,17 +283,23 @@ function reanchorNonQuote(
 	const { anchor } = comment;
 	if (anchor.kind === "page" || anchor.kind === "image" || anchor.startLine === undefined) {
 		const changed = anchor.fileSha256 !== fileSha256;
-		const next = changed ? { ...comment, anchor: { ...anchor, fileSha256 }, updatedAt: now } : comment;
-		return makeResult(next, changed, false, comment.status === "outdated");
+		return makeResult(
+			changed ? { ...comment, anchor: { ...anchor, fileSha256 }, updatedAt: now } : comment,
+			changed,
+			false,
+			comment.status === "outdated",
+		);
 	}
 	const endLine = anchor.endLine ?? anchor.startLine;
 	if (anchor.startLine >= 1 && endLine >= anchor.startLine && endLine <= lineStarts.length) {
 		const status = restoreActive(comment);
 		const changed = anchor.fileSha256 !== fileSha256 || status !== comment.status;
-		const next = changed
-			? { ...comment, status, anchor: { ...anchor, fileSha256 }, updatedAt: now }
-			: comment;
-		return makeResult(next, changed, false, false);
+		return makeResult(
+			changed ? { ...comment, status, anchor: { ...anchor, fileSha256 }, updatedAt: now } : comment,
+			changed,
+			false,
+			false,
+		);
 	}
 	return markOutdated(comment, now);
 }
@@ -285,37 +310,35 @@ function reanchorSingle(
 	fileSha256: string,
 	comment: ArtifactComment,
 	now: number,
+	budget: FuzzyBudget,
 ): SingleResult {
 	const { anchor } = comment;
 	if (anchor.fileSha256 && anchor.fileSha256 === fileSha256)
-		return makeResult(comment, false, false, comment.status === "outdated");
+		return comment.status === "outdated"
+			? makeResult({ ...comment, status: restoreActive(comment), updatedAt: now }, true, false, false)
+			: makeResult(comment, false, false, false);
 	if (!anchor.exact) return reanchorNonQuote(lineStarts, fileSha256, comment, now);
+	const accept = (span: OffsetSpan, moved: boolean) =>
+		makeResult(
+			{
+				...comment,
+				status: restoreActive(comment),
+				...(moved ? { reanchored: true } : {}),
+				anchor: buildUpdatedAnchor(text, lineStarts, anchor, span, fileSha256),
+				updatedAt: now,
+			},
+			true,
+			moved,
+			false,
+		);
 	const level1 = tryLevel1Exact(text, lineStarts, anchor, anchor.exact);
-	if (level1) {
-		const nextAnchor = buildUpdatedAnchor(text, lineStarts, anchor, level1, fileSha256);
-		return makeResult(
-			{ ...comment, status: restoreActive(comment), anchor: nextAnchor, updatedAt: now },
-			true,
-			false,
-			false,
-		);
-	}
+	if (level1) return accept(level1, false);
 	const expected = expectedOffsetFor(text, lineStarts, anchor);
-	const moved =
-		tryLevel2ContextSearch(text, anchor, anchor.exact, expected) ??
-		tryLevel3FuzzySearch(text, anchor, anchor.exact, expected);
-	if (moved) {
-		const nextAnchor = buildUpdatedAnchor(text, lineStarts, anchor, moved, fileSha256);
-		return makeResult(
-			{ ...comment, status: restoreActive(comment), reanchored: true, anchor: nextAnchor, updatedAt: now },
-			true,
-			true,
-			false,
-		);
-	}
-	return markOutdated(comment, now);
+	const l2 = tryLevel2ContextSearch(text, anchor, anchor.exact, expected);
+	const l3 = l2 ? { span: l2 } : tryLevel3FuzzySearch(text, anchor, anchor.exact, expected, budget);
+	if (l3.exhausted) return makeResult(comment, false, false, comment.status === "outdated");
+	return l3.span ? accept(l3.span, true) : markOutdated(comment, now);
 }
-
 export function reanchorComments(
 	text: string,
 	fileSha256: string,
@@ -323,12 +346,13 @@ export function reanchorComments(
 	now = Date.now(),
 ): ReanchorBatchResult {
 	const lineStarts = buildLineStarts(text);
+	const budget: FuzzyBudget = { calls: 0, deadlineMs: performance.now() + MAX_BATCH_FUZZY_MS };
 	const nextComments: ArtifactComment[] = [];
 	let changed = false;
 	let reanchoredCount = 0;
 	let outdatedCount = 0;
 	for (const comment of comments) {
-		const res = reanchorSingle(text, lineStarts, fileSha256, comment, now);
+		const res = reanchorSingle(text, lineStarts, fileSha256, comment, now, budget);
 		nextComments.push(res.comment);
 		if (res.changed) changed = true;
 		if (res.reanchored) reanchoredCount += 1;

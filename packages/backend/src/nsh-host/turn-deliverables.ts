@@ -77,7 +77,6 @@ function isSafePathString(raw: unknown): raw is string {
 			(isAbsolute(t) || !t.split(/[\\/]/).includes("..")),
 	);
 }
-
 function isTempArtifactPath(filePath: string, isRel: boolean): boolean {
 	const parts = filePath.split(/[\\/]+/).filter(Boolean);
 	if (parts.length === 0) return true;
@@ -85,7 +84,6 @@ function isTempArtifactPath(filePath: string, isRel: boolean): boolean {
 	const name = parts.at(-1)?.toLowerCase() ?? "";
 	return name.startsWith(".") || name.endsWith(".tmp") || name.endsWith(".bak") || name.endsWith(".log");
 }
-
 function realpathFallback(p: string): string {
 	try {
 		return realpathSync(p);
@@ -93,7 +91,6 @@ function realpathFallback(p: string): string {
 		return p;
 	}
 }
-
 function statFileSafe(filePath: string): { exists: boolean; bytes?: number } | undefined {
 	if (!isAbsolute(filePath)) return undefined;
 	try {
@@ -103,13 +100,11 @@ function statFileSafe(filePath: string): { exists: boolean; bytes?: number } | u
 		return { exists: false };
 	}
 }
-
 function toPosixRelative(filePath: string, cwd?: string): string | undefined {
 	if (!cwd || !isAbsolute(cwd) || !isAbsolute(filePath)) return undefined;
 	const rel = relative(realpathFallback(resolve(cwd)), realpathFallback(resolve(filePath)));
 	return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel.replaceAll("\\", "/") : undefined;
 }
-
 function canonicalPathKey(filePath: string, cwd?: string): string {
 	const resolved = isAbsolute(filePath) ? resolve(filePath) : cwd ? resolve(cwd, filePath) : filePath;
 	return isAbsolute(resolved)
@@ -203,13 +198,19 @@ export function mergeTurnDeliverables(
 ): DeliveredArtifact[] {
 	if (entries.length === 0) return [];
 	const byKey = new Map<string, { item: DeliveredArtifact; order: number }>();
+	const relToKey = new Map<string, string>();
 	for (let i = 0; i < entries.length; i += 1) {
 		const item = entries[i];
 		if (!item) continue;
 		const key = canonicalPathKey(item.path, cwd);
-		const prev = byKey.get(key);
+		const rawRel = item.relativePath ?? (!isAbsolute(item.path) ? item.path : undefined);
+		const relKey = rawRel?.replaceAll("\\", "/").replace(/^\.\//, "") || undefined;
+		const matchedKey = byKey.has(key) ? key : relKey ? relToKey.get(relKey) : undefined;
+		const prev = matchedKey ? byKey.get(matchedKey) : undefined;
 		if (prev?.item.source === "deliver_files" && item.source === "subbot_receipt") continue;
+		if (matchedKey && matchedKey !== key) byKey.delete(matchedKey);
 		byKey.set(key, { item, order: i });
+		if (relKey) relToKey.set(relKey, key);
 	}
 	const rank = (d: DeliveredArtifact) =>
 		(d.source === "deliver_files" ? 0 : 100) +
@@ -284,7 +285,7 @@ export function attachTurnDeliverables(
 function isNonWakeupUserMessage(message: unknown): boolean {
 	const rec = asRec(message);
 	if (rec?.role !== "user") return false;
-	const content = rec.content;
+	const { content } = rec;
 	const text =
 		typeof content === "string"
 			? content
@@ -293,7 +294,6 @@ function isNonWakeupUserMessage(message: unknown): boolean {
 				: "";
 	return !text || !WAKEUP_USER_MESSAGE_RE.test(text.trimStart());
 }
-
 /** Tracks live per-session turn deliverables for streaming projection onto the active assistant message. */
 export class TurnDeliverablesTracker {
 	private readonly bySession = new Map<string, DeliveredArtifact[]>();
@@ -331,8 +331,10 @@ export class TurnDeliverablesTracker {
 						toolCallId: event.toolCallId,
 					})
 				: event.type === "subagent_lifecycle" &&
+						!isMarkedIsolated(asRec(event)) &&
 						mapped &&
 						"handoff" in mapped &&
+						!isMarkedIsolated(asRec(mapped.handoff)) &&
 						mapped.handoff?.receipt?.parentSessionId === sessionId
 					? extractReceiptArtifacts(mapped.handoff.receipt)
 					: [];
