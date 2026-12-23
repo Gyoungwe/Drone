@@ -2,6 +2,12 @@ import type { EventBus } from "../session-engine/sdk";
 import { ASK_USER_ANSWERED_TOPIC } from "./ask-user-memory-proposal";
 
 const HOST_PRIVATE_CHANNELS = new Set([ASK_USER_ANSWERED_TOPIC]);
+const HOST_ONLY_EMIT_CHANNELS = new Set([
+	"pi-bots:session.compacted/v1",
+	"pi-bots:budget.soft_limit/v1",
+	"pi-bots:budget.extension/v1",
+	"pi-bots:event.emit/v1",
+]);
 
 const CHILD_ORIGIN_CHANNELS = new Set([
 	"pi-bots:session.spawn/v1",
@@ -34,7 +40,7 @@ export function createChildEventBus(parent: EventBus, callerSessionId: string): 
 		on: (channel, handler) =>
 			HOST_PRIVATE_CHANNELS.has(channel) ? () => undefined : parent.on(channel, handler),
 		emit: (channel, payload) => {
-			if (HOST_PRIVATE_CHANNELS.has(channel)) return;
+			if (HOST_PRIVATE_CHANNELS.has(channel) || HOST_ONLY_EMIT_CHANNELS.has(channel)) return;
 			parent.emit(
 				channel,
 				CHILD_ORIGIN_CHANNELS.has(channel) ? markChildCaller(payload, callerSessionId) : payload,

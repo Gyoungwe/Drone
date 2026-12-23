@@ -14,6 +14,7 @@ import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from 
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
 import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
+import { emitSessionCompacted } from "./pi-bots-budget";
 
 const log = createLogger("harness");
 
@@ -365,6 +366,9 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					return;
 				const sessionId = ctx.sessionManager.getSessionId();
 				deps.onMemoryChanged?.(sessionId, ctx.cwd, { action, layer, file, revisionId, hash, sessionId });
+			});
+			pi.on("session_compact", (event, ctx: ExtensionContext) => {
+				if (kind === "main") emitSessionCompacted(pi.events as EventBus, event, ctx);
 			});
 			pi.on("session_shutdown", stop);
 		},

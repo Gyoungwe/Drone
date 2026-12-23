@@ -15,9 +15,79 @@ import {
 
 export const DRONE_TOOL_SEARCH_DEFAULT_LIMIT = 3;
 export const DRONE_TOOL_SEARCH_MAX_LIMIT = 5;
+export const DRONE_MCP_IDLE_EVICT_TURNS = 10;
 
 export interface DroneToolSearchOptions {
 	readonly listConfiguredMcpServers?: (cwd?: string) => readonly string[];
+	readonly idleEvictTurns?: number;
+}
+
+interface McpEvictionTracker {
+	recordActivated(names: readonly string[], alreadyActive: ReadonlySet<string>): void;
+	recordUsed(toolName: string): void;
+	nextTurn(): void;
+	evictUnused(pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">): string[];
+	reset(): void;
+}
+
+const isExternalMcpTool = (name: string): boolean => extractMcpToolNamespace(name) !== undefined;
+
+function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TURNS): McpEvictionTracker {
+	const idleEvictTurns = isPositiveInt(rawIdleTurns) ? rawIdleTurns : DRONE_MCP_IDLE_EVICT_TURNS;
+	const activated = new Set<string>();
+	const lastUsedTurn = new Map<string, number>();
+	let currentTurn = 0;
+	return {
+		recordActivated(names, alreadyActive) {
+			for (const name of names) {
+				if (isExternalMcpTool(name) && !alreadyActive.has(name)) {
+					activated.add(name);
+				}
+			}
+		},
+		recordUsed(toolName) {
+			if (activated.has(toolName)) {
+				lastUsedTurn.set(toolName, currentTurn);
+			}
+		},
+		nextTurn() {
+			currentTurn += 1;
+		},
+		evictUnused(pi) {
+			if (!activated.size) return [];
+			const toEvict = new Set<string>();
+			for (const name of activated) {
+				const usedAt = lastUsedTurn.get(name);
+				if (usedAt === undefined || currentTurn - usedAt >= idleEvictTurns) {
+					toEvict.add(name);
+				}
+			}
+			if (!toEvict.size) return [];
+			const current = pi.getActiveTools();
+			const next = current.filter((name) => !toEvict.has(name));
+			for (const name of toEvict) {
+				activated.delete(name);
+				lastUsedTurn.delete(name);
+			}
+			if (next.length !== current.length) pi.setActiveTools(next);
+			return [...toEvict];
+		},
+		reset() {
+			activated.clear();
+			lastUsedTurn.clear();
+			currentTurn = 0;
+		},
+	};
+}
+
+function activateTools(
+	pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">,
+	tracker: McpEvictionTracker,
+	names: readonly string[],
+): void {
+	const current = pi.getActiveTools();
+	tracker.recordActivated(names, new Set(current));
+	pi.setActiveTools([...new Set([...current, ...names])]);
 }
 
 const tokenizeQuery = (query: string): string[] => [
@@ -140,6 +210,7 @@ function formatMissingNamespaceResult(target: TargetMcpNamespace, pending: boole
 
 function executeNamespaceScopedSearch(
 	pi: ExtensionAPI,
+	tracker: McpEvictionTracker,
 	target: TargetMcpNamespace,
 	rawLimit: unknown,
 	pendingNamespaces: ReadonlySet<string>,
@@ -170,7 +241,11 @@ function executeNamespaceScopedSearch(
 		.map((item) => item.tool);
 
 	if (candidates.length > 0) {
-		pi.setActiveTools([...pi.getActiveTools(), ...candidates.map((t) => t.name)]);
+		activateTools(
+			pi,
+			tracker,
+			candidates.map((t) => t.name),
+		);
 		const loadedText = `Loaded ${candidates.length} tool(s) from mcp__${target.namespace}. Available from your next call:\n${candidates.map(formatToolLine).join("\n")}`;
 		return {
 			content: [{ type: "text" as const, text: prependAlreadyAvailable(loadedText, activeMatches) }],
@@ -204,6 +279,7 @@ function executeNamespaceScopedSearch(
 
 function wrapToolSearchExecute(
 	pi: ExtensionAPI,
+	tracker: McpEvictionTracker,
 	baseDef: ToolDefinition,
 	options?: DroneToolSearchOptions,
 ): ToolDefinition["execute"] {
@@ -223,7 +299,7 @@ function wrapToolSearchExecute(
 		if (validLimit && query.trim()) {
 			const exact = findExactDeferredMatch(pi, query);
 			if (exact) {
-				pi.setActiveTools([...pi.getActiveTools(), exact.name]);
+				activateTools(pi, tracker, [exact.name]);
 				const loadedText = `Loaded 1 tool. It is available from your next call:\n${formatToolLine(exact)}`;
 				return {
 					content: [{ type: "text", text: prependAlreadyAvailable(loadedText, alreadyAvailable) }],
@@ -240,7 +316,8 @@ function wrapToolSearchExecute(
 			const targetNs = resolveTargetMcpNamespace(query, pi.getAllTools(), [
 				...new Set([...configured, ...pending.names]),
 			]);
-			if (targetNs) return executeNamespaceScopedSearch(pi, targetNs, params.limit, pending.namespaces);
+			if (targetNs)
+				return executeNamespaceScopedSearch(pi, tracker, targetNs, params.limit, pending.namespaces);
 		}
 
 		const result = await baseDef.execute(
@@ -271,12 +348,15 @@ function wrapToolSearchExecute(
  * 2. Tightens default limit to 3 and clamps explicit limit to 5 to protect prompt cache stability.
  * 3. Loads only the exact tool when the query is an exact deferred tool name.
  * 4. Enforces strict namespace scoping for explicit MCP server/prefix queries with deterministic diagnostics.
+ * 5. Tracks dynamically activated external MCP tools and evicts unused/stale ones on `session_compact`
+ *    (never churning between adjacent turns so Prompt Cache stays warm).
  */
 export function createDroneToolSearchExtension(options?: DroneToolSearchOptions): InlineExtension {
 	const innerFactory = createToolSearchExtension();
 	return {
 		name: "drone-tool-search",
 		factory: (pi) => {
+			const tracker = createMcpEvictionTracker(options?.idleEvictTurns);
 			let captured: ToolDefinition | undefined;
 			const proxy = new Proxy(pi, {
 				get(target, prop, receiver) {
@@ -285,12 +365,36 @@ export function createDroneToolSearchExtension(options?: DroneToolSearchOptions)
 							captured = def;
 						};
 					}
+					if (prop === "setActiveTools") {
+						return (names: string[]) => {
+							tracker.recordActivated(names, new Set(target.getActiveTools()));
+							target.setActiveTools(names);
+						};
+					}
 					return Reflect.get(target, prop, receiver);
 				},
 			});
 			innerFactory(proxy);
 			if (!captured) return;
-			pi.registerTool({ ...captured, execute: wrapToolSearchExecute(pi, captured, options) });
+			pi.on("session_start", () => {
+				tracker.reset();
+			});
+			pi.on("tool_call", (event) => {
+				tracker.recordUsed(event.toolName);
+			});
+			pi.on("tool_execution_start", (event) => {
+				tracker.recordUsed(event.toolName);
+			});
+			pi.on("turn_start", () => {
+				tracker.nextTurn();
+			});
+			pi.on("session_compact", () => {
+				tracker.evictUnused(pi);
+			});
+			pi.on("session_shutdown", () => {
+				tracker.reset();
+			});
+			pi.registerTool({ ...captured, execute: wrapToolSearchExecute(pi, tracker, captured, options) });
 		},
 	};
 }

@@ -245,16 +245,22 @@ export async function spawnBotChildSession(
 		{ ...(deps.bots ? { bots: deps.bots } : {}), projectTrusted },
 	);
 	const bundled = projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
+	const mcpServers = effectiveCaps.mcpServers;
+	const sessionTools = resolveChildSessionTools({
+		botId: req.botId,
+		botName: req.botName,
+		tools: req.tools,
+		mcpServers,
+	});
 	const childExt = childExtensionOptions({
 		cwd: canonicalCwd,
 		agentDir,
 		settings: settingsManager,
 		botId: req.botId,
-		tools: req.tools,
+		tools: sessionTools,
 		allow: effectiveCaps.extensions,
 		bundled,
 	});
-	const mcpServers = effectiveCaps.mcpServers;
 	const getEffectiveMode = createChildPermissionModeResolver(req, deps.parentMode);
 	const effectiveMode = getEffectiveMode();
 	const botLabel = req.botName ?? req.botId;
@@ -319,12 +325,6 @@ export async function spawnBotChildSession(
 	});
 	await loader.reload();
 
-	const sessionTools = resolveChildSessionTools({
-		botId: req.botId,
-		botName: req.botName,
-		tools: req.tools,
-		mcpServers,
-	});
 	const { session } = await createAgentSession({
 		cwd: canonicalCwd,
 		agentDir,

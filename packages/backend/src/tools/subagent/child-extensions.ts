@@ -24,7 +24,45 @@ interface ChildExtensionInput {
 }
 
 /** Maximum number of tools directly activated on turn 1 of a child bot session. */
-export const MAX_DIRECT_CHILD_TOOLS = 20;
+export const MAX_DIRECT_CHILD_TOOLS = 8;
+
+const DISCOVERY_TOOLS = new Set(["tool_search", "codemode"]);
+const ALWAYS_DIRECT_CHILD_TOOLS = new Set(["tool_search", "codemode", "bot_report"]);
+const CORE_CHILD_TOOL_PRIORITY = ["read", "write", "edit", "bash", "grep", "find", "ls"] as const;
+
+/**
+ * Select up to `maxActive` direct tools while reserving essential child tools (`tool_search`,
+ * `codemode`, `bot_report`) and prioritizing core IO/exec tools (`read`/`write`/`edit`/`bash`/`grep`/`find`/`ls`)
+ * so capped child sessions stay lean without deadlocking discovery or completion receipts.
+ */
+function selectDirectChildTools(
+	tools: readonly string[],
+	maxActive: number,
+	requiredDirect: readonly string[] = [],
+): string[] {
+	const unique: string[] = [];
+	const seen = new Set<string>();
+	for (const name of tools) {
+		if (!seen.has(name)) {
+			seen.add(name);
+			unique.push(name);
+		}
+	}
+	if (unique.length <= maxActive) return unique;
+	const chosen: string[] = [];
+	const chosenSet = new Set<string>();
+	const addIfRoom = (name: string) => {
+		if (chosen.length >= maxActive || chosenSet.has(name)) return;
+		chosenSet.add(name);
+		chosen.push(name);
+	};
+	for (const name of requiredDirect) addIfRoom(name);
+	for (const name of unique) if (ALWAYS_DIRECT_CHILD_TOOLS.has(name)) addIfRoom(name);
+	for (const name of CORE_CHILD_TOOL_PRIORITY) if (seen.has(name)) addIfRoom(name);
+	for (const name of unique) addIfRoom(name);
+	const order = new Map(unique.map((name, idx) => [name, idx]));
+	return chosen.sort((a, b) => (order.get(a) ?? unique.length) - (order.get(b) ?? unique.length));
+}
 
 /** Write/execution tools (excluding `memory_save`) that require full domain extension entries in child bots. */
 const CHILD_EXEC_TOOLS = new Set([
@@ -96,20 +134,28 @@ function childExtensionsOverride(
 ) {
 	const coreGuard = piCoreOwnsMemorySave(bundled);
 	const isReview = botId?.trim().toLowerCase() === "review";
+	const effectiveTools =
+		!isReview && tools && tools.length > MAX_DIRECT_CHILD_TOOLS && !tools.includes("tool_search")
+			? [...tools, "tool_search"]
+			: tools;
 	const directBudget =
-		!isReview && tools && tools.length > MAX_DIRECT_CHILD_TOOLS
-			? new Set(tools.slice(0, MAX_DIRECT_CHILD_TOOLS))
+		!isReview && effectiveTools && effectiveTools.length > MAX_DIRECT_CHILD_TOOLS
+			? new Set(selectDirectChildTools(effectiveTools, MAX_DIRECT_CHILD_TOOLS))
 			: undefined;
-	const fullAllow = directBudget ? new Set(tools) : undefined;
+	const fullAllow = directBudget ? new Set(effectiveTools) : undefined;
 	return (result: LoadExtensionsResult): LoadExtensionsResult => {
 		const guarded = coreGuard(result);
 		if (!directBudget || !fullAllow) return guarded;
 		for (const ext of guarded.extensions) {
+			const deferIfOverBudget = (name: string, registered: Parameters<typeof ext.tools.set>[1]) =>
+				fullAllow.has(name) && !directBudget.has(name) && !ALWAYS_DIRECT_CHILD_TOOLS.has(name)
+					? { ...registered, definition: { ...registered.definition, exposure: "deferred" as const } }
+					: registered;
 			for (const [name, registered] of ext.tools) {
-				if (fullAllow.has(name) && !directBudget.has(name)) {
-					registered.definition = { ...registered.definition, exposure: "deferred" };
-				}
+				ext.tools.set(name, deferIfOverBudget(name, registered));
 			}
+			const set = ext.tools.set.bind(ext.tools);
+			ext.tools.set = (name, tool) => set(name, deferIfOverBudget(name, tool));
 		}
 		return guarded;
 	};
@@ -153,34 +199,29 @@ export function childExtensionOptions(input: ChildExtensionInput) {
 export function activateAllowedDeferredTools(
 	session: Pick<AgentSession, "getAllTools" | "getActiveToolNames" | "setActiveToolsByName">,
 	allowlist: readonly string[],
-	maxActive: number = MAX_DIRECT_CHILD_TOOLS,
+	maxActive?: number,
 ): string[] {
 	if (!allowlist.length) return [];
+	const allowHasDiscovery = allowlist.some((name) => DISCOVERY_TOOLS.has(name));
+	const effectiveMax =
+		maxActive ??
+		(!allowHasDiscovery && allowlist.length > MAX_DIRECT_CHILD_TOOLS
+			? allowlist.length
+			: MAX_DIRECT_CHILD_TOOLS);
 	const active = session.getActiveToolNames();
+	const activeSet = new Set(active);
 	const registered = new Set(session.getAllTools().map((tool) => tool.name));
-	const preferred: string[] = [];
-	const seen = new Set<string>();
-	for (const name of allowlist) {
-		if (preferred.length >= maxActive) break;
-		if (registered.has(name) && !seen.has(name)) {
-			seen.add(name);
-			preferred.push(name);
-		}
-	}
-	if (active.length > maxActive) {
-		for (const name of ["tool_search", "codemode"]) {
-			if (registered.has(name) && !seen.has(name)) {
-				if (preferred.length >= maxActive) preferred.pop();
-				seen.add(name);
-				preferred.push(name);
-			}
-		}
+	const registeredAllowed = allowlist.filter((name) => registered.has(name));
+	const allowSet = new Set(registeredAllowed);
+	const requiredDirect = [...ALWAYS_DIRECT_CHILD_TOOLS].filter((name) => allowSet.has(name));
+	const missingRequired = requiredDirect.filter((name) => !activeSet.has(name));
+	const preferred = selectDirectChildTools(registeredAllowed, effectiveMax, requiredDirect);
+	if (active.length > effectiveMax || active.length + missingRequired.length > effectiveMax) {
 		session.setActiveToolsByName(preferred);
 		return [];
 	}
-	const activeSet = new Set(active);
 	const added: string[] = [];
-	const budget = maxActive - active.length;
+	const budget = effectiveMax - active.length;
 	for (const name of preferred) {
 		if (added.length >= budget) break;
 		if (!activeSet.has(name)) {

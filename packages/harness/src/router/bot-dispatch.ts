@@ -63,6 +63,39 @@ export function explicitReviewDispatchSuggestion(prompt: string, canDelegate: bo
 	return 'Explicit review requested: `subagent` is already active (do not call `tool_search` for `subagent`). Dispatch the read-only `review` bot directly via `subagent` (`bot: "review"`, `playbook: "result-review"` or `"plan-conformance"`, `review_files` listing the frozen plan/scripts/outputs, `waitMode: "async"`).';
 }
 
+/** Minimum routing confidence required before suggesting specialist bot delegation. */
+export const BOT_DISPATCH_MIN_CONFIDENCE = 0.85;
+
+const SHORT_DIRECT_QUERY_MAX_CHARS = 30;
+
+const MULTI_STEP_WORK_CUE_RE =
+	/(?:(?:帮我|请)?(?:做|跑|执行|进行)(?:一遍|一次|个)?(?:.{0,8}(?:分析|差异|聚类|富集|建模|综述|审稿|复核|终审|核验|流程|管线|脚本|实验))|(?:帮我|请|帮忙)(?:审稿|审核|复核|终审|审查|核验|分析|润色|撰写|起草)|撰写|起草|润色全文|系统综述|文献调研|独立(?:审核|复核|终审|核验)|逐条(?:修改意见|审稿|核对)|\b(?:run|execute|perform|conduct|draft|write|audit|verify|analy[sz]e|(?<!(?:a|an|the|literature|systematic|scoping|narrative|peer)\s+)review)\b.{0,24}\b(?:analysis|pipeline|workflow|review|audit|manuscript|paper|papers|draft|report|results?|outputs?|dataset|data|code|scripts?|benchmark)\b)/iu;
+
+const REVIEW_DELIVERABLE_CUE_RE =
+	/(?:审稿|审核|复核|终审|审查|核验|逐条核对|checklist|\baudit\b|\bverify\b|\b(?<!(?:literature|systematic|scoping|narrative|peer)\s+)review\b.{0,24}\b(?:result|results|output|outputs|plan|script|scripts|manuscript|paper|papers|draft|table|figure|report|code|deliverable)\b)/iu;
+
+const PURE_QA_QUESTION_RE =
+	/(?:是什么|为什么|怎么理解|有什么区别|有哪些|在哪(?:里|儿)?|什么路径|什么状态|进度(?:如何|怎么样)|多少|\b(?:what|why|where|when|who|which)\s+(?:is|are|was|were)\b)/iu;
+
+/**
+ * Returns true when a prompt is a short direct Q&A / status / path lookup (`<= 30` chars)
+ * without explicit multi-step analysis, review, or writing cues.
+ */
+export function isShortDirectQuery(prompt: string): boolean {
+	const cleaned = stripQuotedSegments(prompt).trim();
+	if (!cleaned || cleaned.length > SHORT_DIRECT_QUERY_MAX_CHARS) return false;
+	if (PURE_QA_QUESTION_RE.test(cleaned)) return true;
+	return !MULTI_STEP_WORK_CUE_RE.test(cleaned);
+}
+
+function isPureQaReviewMismatch(prompt: string): boolean {
+	const cleaned = stripQuotedSegments(prompt).trim();
+	if (!cleaned) return false;
+	if (NEGATED_REVIEW_RE.test(cleaned)) return true;
+	if (REVIEW_DELIVERABLE_CUE_RE.test(cleaned) && !PURE_QA_QUESTION_RE.test(cleaned)) return false;
+	return true;
+}
+
 /** Returns a short advisory suggestion when routed domains match a specialist bot playbook. */
 export function botDispatchSuggestion(
 	domains: readonly string[],
@@ -73,10 +106,13 @@ export function botDispatchSuggestion(
 		const explicit = explicitReviewDispatchSuggestion(options.prompt, options.canDelegate);
 		if (explicit) return explicit;
 	}
+	if (typeof confidence !== "number" || confidence < BOT_DISPATCH_MIN_CONFIDENCE) return undefined;
+	if (options?.prompt && isShortDirectQuery(options.prompt)) return undefined;
 	for (const domain of domains) {
 		const route = DOMAIN_TO_BOT_ROUTE[domain];
 		if (!route) continue;
-		const conf = typeof confidence === "number" ? ` (confidence ${confidence.toFixed(2)})` : "";
+		if (route.botId === "review" && options?.prompt && isPureQaReviewMismatch(options.prompt)) continue;
+		const conf = ` (confidence ${confidence.toFixed(2)})`;
 		return `Routing suggestion: consider delegating to the ${route.botId} bot with playbook ${route.playbook}${conf}. This is only a suggestion and nothing has been dispatched; decide yourself, and if you delegate, follow the main-delegate playbook.`;
 	}
 	return undefined;

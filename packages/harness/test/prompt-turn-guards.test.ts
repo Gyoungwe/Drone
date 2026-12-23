@@ -7,6 +7,7 @@ import {
 } from "../src/guards/index.ts";
 import {
 	ANSWER_MODE_CUSTOM_TYPE,
+	ANSWER_MODE_DELTA_CUSTOM_TYPE,
 	HARNESS_CHECKPOINT_CUSTOM_TYPE,
 	HARNESS_CHECKPOINT_ENTRY,
 	HARNESS_CONTRACT_ENTRY,
@@ -97,7 +98,7 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 		await commands.get("answer-mode")?.handler("academic", ctx);
 		expect(appended).toContainEqual({ type: ANSWER_MODE_CUSTOM_TYPE, data: { mode: "academic" } });
 
-		// before_agent_start mutates systemPromptOptions.sections["drone-harness"]
+		// before_agent_start keeps systemPromptOptions.sections["drone-harness"] cache-stable
 		const sections: Record<string, string> = {};
 		const result = handlers.get("before_agent_start")?.(
 			{
@@ -111,12 +112,19 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 		);
 		expect(result).toBeUndefined();
 		expect(sections[HARNESS_PROMPT_SECTION]).toContain("Research harness contract:");
-		expect(sections[HARNESS_PROMPT_SECTION]).toContain("Answer mode: academic");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Answer mode: academic");
 		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Scientific contract:");
 		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Response contract:");
 		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Harness posture:");
 		expect(appended.some((e) => e.type === HARNESS_CONTRACT_ENTRY)).toBe(true);
 		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
+
+		// Answer mode is delivered as a lightweight turn delta via context hook without mutating system prefix
+		const contextResult = handlers.get("context")?.({ messages: [] }, ctx) as {
+			messages: Array<{ customType?: string; content?: string }>;
+		};
+		expect(contextResult.messages.at(-1)?.customType).toBe(ANSWER_MODE_DELTA_CUSTOM_TYPE);
+		expect(contextResult.messages.at(-1)?.content).toContain("Answer mode: academic");
 	});
 
 	it("skips empty checkpoint skeleton on ordinary Q&A and injects it when branch findings exist", () => {

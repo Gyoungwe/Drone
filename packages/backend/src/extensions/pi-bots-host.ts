@@ -10,6 +10,7 @@ import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import type { AgentSession, EventBus, ModelRuntime } from "../session-engine/sdk";
 import type { ChildPermissionContextRegistry } from "../tools/subagent/child-permission-context";
+import { attachBudgetConfirm } from "./pi-bots-budget";
 import { PI_BOTS_EVENTS } from "./pi-bots-events";
 import { attachSessionSpawn } from "./pi-bots-host-session";
 import { attachPiBotsRunLifecycle } from "./pi-bots-wakeup";
@@ -24,6 +25,7 @@ export function broadcastPiBotsEventOnBuses(
 	for (const bus of buses) {
 		try {
 			bus.emit(PI_BOTS_EVENTS.eventEmit, { v: 1, topic, payload });
+			if (topic.startsWith("pi-bots:")) bus.emit(topic, { v: 1, ...payload });
 		} catch {
 			/* isolate bus listener failures */
 		}
@@ -349,6 +351,10 @@ export function attachPiBotsHostListeners(bus: EventBus, deps: PiBotsHostDeps): 
 	const offs: Array<() => void> = [
 		attachBundledVerify(bus, deps.bots),
 		attachApprovalConfirm(bus, deps),
+		attachBudgetConfirm(bus, deps.confirm, {
+			boundSessionId: deps.boundSessionId,
+			isChildSession: (sessionId) => Boolean(deps.childContexts?.get(sessionId)),
+		}),
 		attachSlotBridge(bus, deps.cwd),
 		...attachHandoffSigning(bus, deps.bots),
 		attachSessionSpawn(bus, deps),

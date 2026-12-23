@@ -8,7 +8,7 @@ import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { expect, it } from "vitest";
 import { registerRouter } from "../src/index.ts";
-import { EXPANDED_ENTRY } from "../src/router/expand.ts";
+import { EXPANDED_ENTRY, unlockedSkills } from "../src/router/expand.ts";
 import { type LiveSkillsCache, resolveLiveSkills } from "../src/router/live-skills.ts";
 import type { PollWatcher } from "../src/router/watch.ts";
 import { readIndexNames, roots, setup, skillNames, writeSkill } from "./sdk-session.ts";
@@ -44,8 +44,9 @@ it("capability_load expands a domain: exact paths come back and its skills are l
 	const result = session.messages.find((message) => message.role === "toolResult");
 	expect(JSON.stringify(result)).toContain(JSON.stringify(scanpy).slice(1, -1));
 	await session.prompt("继续");
-	expect(skillNames(session)).toContain("scanpy-clustering");
-	expect(skillNames(session)).not.toContain("volcano-plot-figures");
+	expect([...unlockedSkills(session.sessionManager.getBranch())]).toContain("scanpy-clustering");
+	expect([...unlockedSkills(session.sessionManager.getBranch())]).not.toContain("volcano-plot-figures");
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
 });
 
 it("rejects unknown domains as a tool error", async () => {
@@ -79,7 +80,10 @@ it("expands the domain of a skill the user names (D7) without a model round trip
 	const { session, faux } = await setup();
 	faux.setResponses([fauxAssistantMessage("ok")]);
 	await session.prompt("用 volcano-plot-figures 画火山图");
-	expect(skillNames(session)).toContain("volcano-plot-figures");
+	expect([...unlockedSkills(session.sessionManager.getBranch())]).toContain("volcano-plot-figures");
+	const routeHint = session.messages.find((message) => message.role === "custom");
+	expect(JSON.stringify(routeHint)).toContain("volcano-plot-figures");
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
 	const expanded = session.sessionManager
 		.getBranch()
 		.filter((entry) => entry.type === "custom" && entry.customType === EXPANDED_ENTRY);
@@ -198,18 +202,18 @@ it("capability_load unlocks at most Top 3 matching skills by query and supports 
 	expect(loadDetails?.skills).toContain("scvelo-velocity");
 
 	await session.prompt("继续");
-	const listedAfterLoad = skillNames(session);
-	const resident = new Set(["capability-directory", "research-vault", "main-delegate"]);
-	const unlockedAfterLoad = listedAfterLoad.filter((name) => !resident.has(name));
+	const unlockedAfterLoad = [...unlockedSkills(session.sessionManager.getBranch())];
 	expect(unlockedAfterLoad.length).toBeLessThanOrEqual(3);
 	expect(unlockedAfterLoad).toContain("scvelo-velocity");
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
 
 	await session.prompt("unload scvelo");
 	await session.prompt("check after unload");
-	expect(skillNames(session)).not.toContain("scvelo-velocity");
+	expect([...unlockedSkills(session.sessionManager.getBranch())]).not.toContain("scvelo-velocity");
 
 	await session.prompt("reset all");
 	await session.prompt("check after reset");
+	expect([...unlockedSkills(session.sessionManager.getBranch())]).toEqual([]);
 	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
 });
 
@@ -252,12 +256,13 @@ it("hot-indexes a newly downloaded skill in homeDir/.agents/skills mid-session w
 
 	await session.prompt("请用 weird-new-skill 帮我处理");
 	expect(await readIndexNames(custom)).toContain("skill:weird-new-skill");
-	expect(skillNames(session)).toContain("weird-new-skill");
 	const loadResult = session.messages.find((m) => m.role === "toolResult");
 	expect(JSON.stringify(loadResult)).toContain(JSON.stringify(skillFile).slice(1, -1));
+	const routeHint = session.messages.find((m) => m.role === "custom");
+	expect(JSON.stringify(routeHint)).toContain("weird-new-skill");
 
 	await session.prompt("继续");
-	expect(skillNames(session)).toContain("weird-new-skill");
+	expect([...unlockedSkills(session.sessionManager.getBranch())]).toContain("weird-new-skill");
 });
 
 it("blocks hot-loading project .pi/skills and .agents/skills for untrusted protected repos while allowing user and trusted projects", async () => {

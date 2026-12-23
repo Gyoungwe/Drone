@@ -87,25 +87,29 @@ describe("sampleContextBudget & resolveCoordinatedThresholds", () => {
 		);
 	});
 
-	it("unifies 1M window denominator to budgetTokens in evaporation mode and keeps 1M raw when off", () => {
+	it("uses real 1M model contextWindow in evaporation mode instead of clamping to 262144", () => {
 		const ctx = makeMockCtx({ contextWindow: 1_000_000, tokens: 230_000, modelId: "claude-1m" });
 		const evapSnap = sampleContextBudget(ctx, {
 			mode: "evaporation",
 			evapBudgetTokens: DEFAULT_EVAP_CONFIG.budgetTokens,
 		});
 		expect(evapSnap.rawContextWindow).toBe(1_000_000);
-		expect(evapSnap.effectiveWindowTokens).toBe(262_144);
+		expect(evapSnap.effectiveWindowTokens).toBe(1_000_000);
+		expect(evapSnap.usageRatio).toBeCloseTo(0.23);
 		const evapThresholds = resolveCoordinatedThresholds(evapSnap, DEFAULT_EVAP_CONFIG);
-		expect(evapThresholds.compactionTriggerTokens).toBe(Math.round(262_144 * 0.9));
-		expect(evapThresholds.reserveTokens).toBe(262_144 - evapThresholds.compactionTriggerTokens);
+		expect(evapThresholds.compactionTriggerTokens).toBe(934_464);
+		expect(evapThresholds.reserveTokens).toBe(65_536);
 
 		const offSnap = sampleContextBudget(ctx, { mode: "off" });
 		expect(offSnap.effectiveWindowTokens).toBe(1_000_000);
-		const offThresholds = resolveCoordinatedThresholds(offSnap, DEFAULT_EVAP_CONFIG);
-		expect(offThresholds.compactionTriggerTokens).toBe(934_464);
-		expect(offThresholds.reserveTokens).toBe(65_536);
+		expect(resolveCoordinatedThresholds(offSnap, DEFAULT_EVAP_CONFIG)).toMatchObject({
+			compactionTriggerTokens: 934_464,
+			reserveTokens: 65_536,
+		});
 	});
+});
 
+describe("sampleContextBudget off-mode & savings deduction", () => {
 	it("keeps default 80% compaction behavior on 200K when mode is off and handles invalid windows safely", () => {
 		const off200k = sampleContextBudget(makeMockCtx({ contextWindow: 200_000, tokens: 160_000 }), {
 			mode: "off",
@@ -220,7 +224,7 @@ describe("SharedBudgetCoordinator cross-module coordination (turn-context & isol
 			Boolean(r && typeof r === "object" && "messages" in r),
 		);
 		const note = turnRes?.messages.find((m) => m.customType === TURN_CONTEXT_CUSTOM_TYPE)?.content ?? "";
-		expect(note).toContain("of 262144 tokens");
+		expect(note).toContain("of 1000000 tokens");
 
 		getBudgetCoordinator(host.pi).recordEvapBatch("sess-1m", 10_000, 1);
 		await host.emit("session_shutdown", {}, ctx1m);

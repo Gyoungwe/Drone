@@ -96,7 +96,7 @@ it("lists real slash commands for active session or cwd, merges builtins, and cl
 		name: "swarm",
 		description: "发起多 Bot 科研协作（研究工单账本）",
 		source: "builtin",
-		argumentHint: "<研究目标 | status | recover | handoff>",
+		argumentHint: "<研究目标 | status | recover | handoff | budget +2m>",
 	});
 	expect(activeCmds.find((c) => c.name === "daily-brief")?.source).toBe("prompt");
 	expect(activeCmds.filter((c) => c.name === "compact")).toHaveLength(1);
@@ -142,6 +142,6 @@ it("deduplicates /swarm when extension registers swarm command", async ({ onTest
 		name: "swarm",
 		description: "Extension swarm coordinator",
 		source: "extension",
-		argumentHint: "<研究目标 | status | recover | handoff>",
+		argumentHint: "<研究目标 | status | recover | handoff | budget +2m>",
 	});
 });

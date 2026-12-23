@@ -205,12 +205,27 @@ it("A1 + A2: review child ignores mcpServers, stays read-only, and receives Phas
 	}
 });
 
-it("A2: literature child receives literature_fulltext and citation_verify", async () => {
-	const { session } = await openAssembledChildSession({
+it("A2: literature child caps turn-1 active tools <= 8 and activates deferred literature_fulltext and citation_verify via tool_search", async () => {
+	const { session, faux } = await openAssembledChildSession({
 		botId: "literature",
 		botFile: "literature.md",
 	});
 	try {
+		const initialActive = session.getActiveToolNames();
+		expect(initialActive.length).toBeLessThanOrEqual(MAX_DIRECT_CHILD_TOOLS);
+		expect(initialActive).toContain("tool_search");
+
+		faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("tool_search", { query: "literature_fulltext" }), {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage(fauxToolCall("tool_search", { query: "citation_verify" }), {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("Activated literature verification tools."),
+		]);
+		await session.prompt("Activate literature_fulltext and citation_verify");
+
 		const active = session.getActiveToolNames();
 		expect(active).toEqual(expect.arrayContaining(["literature_fulltext", "citation_verify"]));
 	} finally {
@@ -218,7 +233,7 @@ it("A2: literature child receives literature_fulltext and citation_verify", asyn
 	}
 });
 
-it("A2: analysis child caps turn-1 active tools <= 20 and activates Phase 2-4 deferred tools via tool_search", async () => {
+it("A2: analysis child caps turn-1 active tools <= 8 and activates Phase 2-4 deferred tools via tool_search", async () => {
 	const { session, faux } = await openAssembledChildSession({
 		botId: "analysis",
 		botFile: "analysis.md",
@@ -226,9 +241,14 @@ it("A2: analysis child caps turn-1 active tools <= 20 and activates Phase 2-4 de
 	try {
 		const initialActive = session.getActiveToolNames();
 		expect(initialActive.length).toBeLessThanOrEqual(MAX_DIRECT_CHILD_TOOLS);
-		expect(initialActive).toEqual(expect.arrayContaining(["tool_search", "omics_fetch"]));
+		expect(initialActive).toContain("tool_search");
+		expect(initialActive).not.toContain("analysis_run");
+		expect(initialActive).not.toContain("omics_fetch");
 
 		faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("tool_search", { query: "omics_fetch" }), {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage(fauxToolCall("tool_search", { query: "discovery kernel export" }), {
 				stopReason: "toolUse",
 			}),
@@ -243,7 +263,7 @@ it("A2: analysis child caps turn-1 active tools <= 20 and activates Phase 2-4 de
 			}),
 			fauxAssistantMessage("All Phase 3-4 deferred tools activated."),
 		]);
-		await session.prompt("Activate kernel, study plan freeze, ledger, and provenance tools");
+		await session.prompt("Activate omics_fetch, kernel, study plan freeze, ledger, and provenance tools");
 
 		expect(session.getActiveToolNames()).toEqual(
 			expect.arrayContaining([

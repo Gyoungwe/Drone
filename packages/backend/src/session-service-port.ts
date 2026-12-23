@@ -70,4 +70,5 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
 	reloadMcpSessions?(cwd?: string): Promise<McpReloadReceipt | undefined>;
 	appendCustomEntry?(sessionId: string, customType: string, data?: unknown): void;
+	broadcastPiBotsEvent?(topic: string, payload: Record<string, unknown>): void;
 }

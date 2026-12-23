@@ -61,6 +61,21 @@ function buildFlywheelDispatchResponses(seenTools: string[][]) {
 				{ stopReason: "toolUse" },
 			),
 		),
+		capture(
+			fauxAssistantMessage(fauxToolCall("tool_search", { query: "analysis_run" }), {
+				stopReason: "toolUse",
+			}),
+		),
+		capture(
+			fauxAssistantMessage(fauxToolCall("tool_search", { query: "evidence_freeze_plan" }), {
+				stopReason: "toolUse",
+			}),
+		),
+		capture(
+			fauxAssistantMessage(fauxToolCall("tool_search", { query: "evidence_capture" }), {
+				stopReason: "toolUse",
+			}),
+		),
 		capture(fauxAssistantMessage("analysis child ok")),
 		capture(
 			fauxAssistantMessage(
@@ -121,11 +136,15 @@ it("plain research directory trusts child bots by default and exposes analysis &
 		await entry.session.prompt("Dispatch analysis then review.");
 
 		const toolResults = entry.session.messages.filter((m) => m.role === "toolResult");
-		expect(seenTools.length, JSON.stringify(toolResults)).toBeGreaterThanOrEqual(4);
-		const analysisTools = seenTools[1] ?? [];
-		const reviewTools = seenTools[3] ?? [];
+		expect(seenTools.length, JSON.stringify(toolResults)).toBeGreaterThanOrEqual(7);
+		const analysisTurn1Tools = seenTools[1] ?? [];
+		const analysisExpandedTools = seenTools[4] ?? [];
+		const reviewTools = seenTools[6] ?? [];
 
-		expect(analysisTools).toEqual(
+		expect(analysisTurn1Tools.length).toBeLessThanOrEqual(8);
+		expect(analysisTurn1Tools).toEqual(expect.arrayContaining(["tool_search", "bot_report"]));
+		expect(analysisTurn1Tools).not.toContain("analysis_run");
+		expect(analysisExpandedTools).toEqual(
 			expect.arrayContaining(["analysis_run", "evidence_freeze_plan", "evidence_capture", "bot_report"]),
 		);
 		expect(reviewTools).toEqual(
