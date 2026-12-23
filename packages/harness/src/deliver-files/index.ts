@@ -22,6 +22,7 @@ import {
 export const DELIVER_TOOL = "deliver_files" as const;
 export const MAX_DELIVERED_FILES = 12;
 export const DELIVERY_CHECK_CHANNEL = "drone:delivery-check/v1" as const;
+export { DELIVERY_DOC_PROFILES, type DeliveryDocProfile } from "./doc-profile.ts";
 export {
 	type DanglingReference,
 	type DeliveryAuditSummary,
@@ -87,6 +88,15 @@ export const deliverFilesParams = Type.Object({
 				Type.String({ maxLength: 400, description: "One-sentence summary of the file" }),
 			),
 			kind: Type.Optional(deliverableKindSchema),
+			docProfile: Type.Optional(
+				Type.Union([
+					Type.Literal("empirical_manuscript"),
+					Type.Literal("empirical_report"),
+					Type.Literal("prospective_proposal"),
+					Type.Literal("literature_survey"),
+					Type.Literal("general_doc"),
+				]),
+			),
 			primary: Type.Optional(
 				Type.Boolean({ description: "Set true for the main report or primary deliverable of this turn" }),
 			),
@@ -326,7 +336,10 @@ export function makeDeliverFilesTool(
 					if (review) file.review = review;
 				}
 			}
-			const deliveryAudit = await runDeliveryPreflight(paths, ctx.cwd);
+			const profiles = Object.fromEntries(
+				params.files.flatMap((e, i) => (paths[i] && e.docProfile ? [[paths[i], e.docProfile]] : [])),
+			);
+			const deliveryAudit = await runDeliveryPreflight(paths, ctx.cwd, { docProfiles: profiles });
 			const unsignedSuffix = piBotsCheck.unsignedReview ? "（未签名复核）" : "";
 			const draftSuffix = piBotsCheck.unverifiedDraft ? "（未验证草稿：无独立审核者，未授予通过标识）" : "";
 			const auditSuffix =
