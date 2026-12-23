@@ -24,6 +24,18 @@ function collectRunSteps(parsed) {
 	return runs;
 }
 
+function assertPublicNshInstallStep(parsed, jobName, label) {
+	const installStep = (parsed.jobs?.[jobName]?.steps ?? []).find((s) =>
+		String(s?.name ?? "").includes("Install nsh toolchain"),
+	);
+	assert.ok(installStep, `${label} must define an Install nsh toolchain step`);
+	assert.match(
+		String(installStep.env?.GH_TOKEN ?? ""),
+		/^\$\{\{\s*github\.token\s*\}\}$/,
+		`${label} must download public longbridge/nsh release assets with github.token`,
+	);
+}
+
 test("all GitHub Actions workflows parse as valid YAML", () => {
 	for (const name of ["ci.yml", "release.yml", "hot-channel.yml", "windows-signpath.yml"]) {
 		const { parsed } = readWorkflow(name);
@@ -46,7 +58,7 @@ test("zero workflows rely on github.event_name == 'workflow_call' (use inputs.ta
 	}
 });
 
-test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh 0.10.0", () => {
+test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh v0.11.0", () => {
 	const { raw, parsed } = readWorkflow("release.yml");
 	assert.deepEqual(parsed.permissions, { contents: "read" });
 
@@ -75,18 +87,20 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 	);
 	assert.match(allRunText, /generate-homebrew-cask\.mjs[\s\S]*--arm64-only/);
 
-	// Enforce pinned SHA-256 verification for both macOS and Windows immutable NSH nightly toolchain archives.
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "Gyoungwe/drone-nsh");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "nsh-toolchain-0.10.0-nightly.20261221-31e5a00");
+	// Enforce pinned SHA-256 verification for both macOS and Windows official longbridge/nsh toolchain archives.
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "longbridge/nsh");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "v0.11.0");
 	assert.equal(
 		parsed.env?.NSH_MACOS_SHA256,
-		"0b12f17dd825254e6e8f959696ae264d19015874ee332143383631c9956032eb",
+		"0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c",
 	);
 	assert.equal(
 		parsed.env?.NSH_WINDOWS_SHA256,
-		"b253703838c46f3b2eb93b57550bb449633cad0b9bcade08fce82c8c3043b089",
+		"3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6",
 	);
-	assert.equal(raw.includes("longbridge/nsh"), false, "release.yml must not download from longbridge/nsh");
+	assert.equal(raw.includes("31e5a00"), false, "release.yml must not reference legacy nightly 31e5a00");
+	assertPublicNshInstallStep(parsed, "build-macos", "release.yml build-macos");
+	assertPublicNshInstallStep(parsed, "build-windows", "release.yml build-windows");
 	assert.match(allRunText, /gh release download "\$env:NSH_TOOLCHAIN_TAG" --repo "\$env:NSH_TOOLCHAIN_REPO"/);
 	assert.equal(
 		raw.includes('$NSH_TOOLCHAIN_TAG" --repo "$NSH_TOOLCHAIN_REPO" --pattern $env:ARCHIVE'),
@@ -200,19 +214,17 @@ test("release.yml grants post-upload-verify contents: write for draft release do
 	);
 });
 
-test("hot-channel.yml uses immutable NSH nightly toolchain and inherits the builder shell minimum", () => {
+test("hot-channel.yml uses official longbridge/nsh v0.11.0 toolchain and inherits the builder shell minimum", () => {
 	const { raw, parsed } = readWorkflow("hot-channel.yml");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "Gyoungwe/drone-nsh");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "nsh-toolchain-0.10.0-nightly.20261221-31e5a00");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "longbridge/nsh");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "v0.11.0");
 	assert.equal(
 		parsed.env?.NSH_MACOS_SHA256,
-		"0b12f17dd825254e6e8f959696ae264d19015874ee332143383631c9956032eb",
+		"0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c",
 	);
-	assert.equal(
-		raw.includes("longbridge/nsh"),
-		false,
-		"hot-channel.yml must not download from longbridge/nsh",
-	);
+	assert.equal(raw.includes("31e5a00"), false, "hot-channel.yml must not reference legacy nightly 31e5a00");
+	assertPublicNshInstallStep(parsed, "publish-hot-latest", "hot-channel.yml");
+	assert.match(raw, /shasum -a 256/);
 	assert.doesNotMatch(raw, /--min-shell-version/);
 	assert.match(raw, /trap cleanup_keys EXIT INT TERM/);
 	assert.match(raw, /Both NSH_PKG_RELEASE_KEY and NSH_PKG_RELEASE_CERT must be configured together/);

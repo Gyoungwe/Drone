@@ -33,10 +33,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NSH_TOOLCHAIN_REPO: "Gyoungwe/drone-nsh"
-  NSH_TOOLCHAIN_TAG: "nsh-toolchain-0.10.0-nightly.20261221-31e5a00"
+  NSH_TOOLCHAIN_REPO: "longbridge/nsh"
+  NSH_TOOLCHAIN_TAG: "v0.11.0"
   NSH_MACOS_ARCHIVE: nsh-macos-arm64.tar.gz
-  NSH_MACOS_SHA256: 0b12f17dd825254e6e8f959696ae264d19015874ee332143383631c9956032eb
+  NSH_MACOS_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
   NODE_OPTIONS: --max-old-space-size=8192
 
 jobs:
@@ -86,10 +86,10 @@ jobs:
           path: ${{ runner.temp }}/nsh-cache
           key: nsh-archive-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ env.NSH_MACOS_SHA256 }}
 
-      - name: Install nsh nightly toolchain (SHA-256 verified)
+      - name: Install nsh toolchain (SHA-256 verified)
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.DRONE_NSH_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           ARCHIVE: ${{ env.NSH_MACOS_ARCHIVE }}
           SHA256: ${{ env.NSH_MACOS_SHA256 }}
         run: |
