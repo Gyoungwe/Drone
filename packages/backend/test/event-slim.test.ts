@@ -45,11 +45,16 @@ describe("slimMessageUpdate", () => {
 		});
 	});
 
-	it("非 delta 变体（text_end 等）：剥除全量 content，只留 type", () => {
+	it("块起止变体（text_end / thinking_end 等）：剥除全量 content，保留 type 与 contentIndex", () => {
 		const slim = slimMessageUpdate(update({ type: "text_end", contentIndex: 0, content: "全文" }));
 		expect(slim).toEqual({
 			type: "message_update",
-			assistantMessageEvent: { type: "text_end" },
+			assistantMessageEvent: { type: "text_end", contentIndex: 0 },
+		});
+		const done = slimMessageUpdate(update({ type: "done", reason: "stop", message: { role: "assistant" } }));
+		expect(done).toEqual({
+			type: "message_update",
+			assistantMessageEvent: { type: "done" },
 		});
 	});
 
