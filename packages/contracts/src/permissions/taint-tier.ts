@@ -24,6 +24,14 @@ export const UNTRUSTED_DATA_END = "[UNTRUSTED_CHILD_DATA_END]";
 export const UNTRUSTED_MARKER_REPLACEMENT = "[redacted-marker]";
 
 /**
+ * Linear O(N) regex matching unpaired (lone) UTF-16 surrogates under `/u`. Stripping these
+ * before `ZERO_WIDTH_OR_FORMAT_RE` prevents a stripped character from fusing adjacent lone
+ * surrogates (e.g. `\uDB40\u200B\uDC01` -> `\u{E0001}`) into a fresh `Default_Ignorable_Code_Point`
+ * that could bypass single-pass marker matching.
+ */
+const LONE_SURROGATE_RE = /\p{Surrogate}+/gu;
+
+/**
  * Linear O(N) character-class regex stripping zero-width, Unicode format (`Cf`), and
  * `Default_Ignorable_Code_Point` characters (e.g. U+FE00, U+034F) used to split forged markers.
  */
@@ -45,6 +53,7 @@ export const UNTRUSTED_MARKER_RE =
  */
 export function sanitizeUntrustedText(text: string): string {
 	return text
+		.replaceAll(LONE_SURROGATE_RE, "")
 		.replaceAll(ZERO_WIDTH_OR_FORMAT_RE, "")
 		.normalize("NFKC")
 		.replaceAll(UNTRUSTED_MARKER_RE, UNTRUSTED_MARKER_REPLACEMENT);
