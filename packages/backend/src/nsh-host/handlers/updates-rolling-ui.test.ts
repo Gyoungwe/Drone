@@ -327,35 +327,37 @@ it("rejects dev mode and invalid or UNC restart paths", () => {
 it("spawns macOS open and Windows PowerShell relaunchers via clean env vars", async ({ onTestFinished }) => {
 	const workDir = await mkdtemp(join(tmpdir(), "drone-restart-test-"));
 	onTestFinished(() => rm(workDir, { recursive: true, force: true }));
-	const macExec = join(workDir, "Drone.app", "Contents", "MacOS", "Drone");
-	await mkdir(join(workDir, "Drone.app", "Contents", "MacOS"), { recursive: true });
-	await writeFile(macExec, "", "utf8");
 	const spawnMock = vi.fn((_c: string, _a: readonly string[], _o: { env?: NodeJS.ProcessEnv }) => ({
 		unref: vi.fn(),
 	}));
 	const signalMock = vi.fn();
-	const macRes: AppRestartResult = requestAppRestart({
-		env: { DRONE_APP_EXEC_PATH: macExec, DRONE_ACTIVE_HOT_SLOT: "stale-slot" },
-		platform: "darwin",
-		parentPid: 4242,
-		spawnImpl: spawnMock,
-		scheduleSignal: signalMock,
-	});
-	expect(macRes).toMatchObject({ ok: true, method: "macos-open" });
-	expect(spawnMock).toHaveBeenCalledWith(
-		"/bin/sh",
-		["-c", expect.stringContaining('exec /usr/bin/open -n "$DRONE_RELAUNCH_APP"')],
-		expect.objectContaining({
-			detached: true,
-			stdio: "ignore",
-			env: expect.objectContaining({
-				DRONE_RELAUNCH_APP: join(workDir, "Drone.app"),
-				DRONE_RELAUNCH_PPID: "4242",
+	if (process.platform !== "win32") {
+		const macExec = join(workDir, "Drone.app", "Contents", "MacOS", "Drone");
+		await mkdir(join(workDir, "Drone.app", "Contents", "MacOS"), { recursive: true });
+		await writeFile(macExec, "", "utf8");
+		const macRes: AppRestartResult = requestAppRestart({
+			env: { DRONE_APP_EXEC_PATH: macExec, DRONE_ACTIVE_HOT_SLOT: "stale-slot" },
+			platform: "darwin",
+			parentPid: 4242,
+			spawnImpl: spawnMock,
+			scheduleSignal: signalMock,
+		});
+		expect(macRes).toMatchObject({ ok: true, method: "macos-open" });
+		expect(spawnMock).toHaveBeenCalledWith(
+			"/bin/sh",
+			["-c", expect.stringContaining('exec /usr/bin/open -n "$DRONE_RELAUNCH_APP"')],
+			expect.objectContaining({
+				detached: true,
+				stdio: "ignore",
+				env: expect.objectContaining({
+					DRONE_RELAUNCH_APP: join(workDir, "Drone.app"),
+					DRONE_RELAUNCH_PPID: "4242",
+				}),
 			}),
-		}),
-	);
-	expect(spawnMock.mock.calls[0]?.[2]?.env?.DRONE_ACTIVE_HOT_SLOT).toBeUndefined();
-	expect(signalMock).toHaveBeenCalledWith(4242);
+		);
+		expect(spawnMock.mock.calls[0]?.[2]?.env?.DRONE_ACTIVE_HOT_SLOT).toBeUndefined();
+		expect(signalMock).toHaveBeenCalledWith(4242);
+	}
 
 	const winExe = join(workDir, "Drone.exe");
 	await writeFile(winExe, "MZ", "utf8");
@@ -363,7 +365,7 @@ it("spawns macOS open and Windows PowerShell relaunchers via clean env vars", as
 	signalMock.mockClear();
 	expect(
 		requestAppRestart({
-			env: { DRONE_APP_EXEC_PATH: winExe },
+			env: { DRONE_APP_EXEC_PATH: winExe, DRONE_ACTIVE_HOT_SLOT: "stale-slot" },
 			platform: "win32",
 			parentPid: 5353,
 			spawnImpl: spawnMock,
@@ -387,5 +389,6 @@ it("spawns macOS open and Windows PowerShell relaunchers via clean env vars", as
 			env: expect.objectContaining({ DRONE_RELAUNCH_EXE: winExe, DRONE_RELAUNCH_PPID: "5353" }),
 		}),
 	);
+	expect(spawnMock.mock.calls[0]?.[2]?.env?.DRONE_ACTIVE_HOT_SLOT).toBeUndefined();
 	expect(signalMock).toHaveBeenCalledWith(5353);
 });

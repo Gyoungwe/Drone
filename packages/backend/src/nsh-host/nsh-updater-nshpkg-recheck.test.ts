@@ -81,12 +81,12 @@ it("rejects ancestor symlinks and trailing newlines in hasEmbeddedNshPkgTrust", 
 			join(outsideUi, "assets", "nsh-updater.json"),
 			JSON.stringify({ id: DRONE_APP_ID, packages: { roots: ["rootPub"] } }),
 		);
-		expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: outsideUi }, "darwin")).toBe(true);
-		expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: `${outsideUi}\n` }, "darwin")).toBe(false);
+		expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: outsideUi }, process.platform)).toBe(true);
+		expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: `${outsideUi}\n` }, process.platform)).toBe(false);
 		if (process.platform !== "win32") {
 			const aliasUi = join(dir, "alias-ui");
 			symlinkSync(outsideUi, aliasUi);
-			expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: aliasUi }, "darwin")).toBe(false);
+			expect(hasEmbeddedNshPkgTrust({ DRONE_NSH_UI_DIR: aliasUi }, process.platform)).toBe(false);
 		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

@@ -109,10 +109,10 @@ it("resolves updates/next.nshpkg across platforms and rejects unsafe paths", () 
 		"/Users/alice/Library/Application Support/ai.drone.desktop/updates/next.nshpkg",
 	);
 	expect(resolveNshPkgNextPath({ APPDATA: "C:\\Users\\alice\\AppData\\Roaming" }, "win32")).toBe(
-		"C:\\Users\\alice\\AppData\\Roaming/ai.drone.desktop/updates/next.nshpkg".replaceAll(
-			"/",
-			process.platform === "win32" ? "\\" : "/",
-		),
+		"C:\\Users\\alice\\AppData\\Roaming\\ai.drone.desktop\\updates\\next.nshpkg",
+	);
+	expect(resolveNshPkgNextPath({ APPDATA: "C:/Users/alice/AppData/Roaming" }, "win32")).toBe(
+		"C:\\Users\\alice\\AppData\\Roaming\\ai.drone.desktop\\updates\\next.nshpkg",
 	);
 	expect(resolveNshPkgNextPath({ HOME: "/home/alice" }, "linux")).toBe(
 		"/home/alice/.local/share/ai.drone.desktop/updates/next.nshpkg",
@@ -264,10 +264,11 @@ async function applyRollingUpdate(
 	publicPem: string,
 	fakeHome: string,
 ) {
+	const baseEnv = process.platform === "win32" ? { APPDATA: fakeHome } : { HOME: fakeHome };
 	const handlers = createUpdateHandlers(makeCtx(workDir), {
-		platform: "darwin",
+		platform: process.platform,
 		env: {
-			HOME: fakeHome,
+			...baseEnv,
 			DRONE_SHELL_VERSION: "0.42.1",
 			DRONE_NSH_UI_DIR: uiDir,
 			DRONE_UPDATE_BASE_URL: baseUrl,
@@ -300,7 +301,11 @@ it("uses .nshpkg without touching Resources/nsh on new shells and normalizes 075
 	expect(newApplied.ok).toBe(true);
 	expect(newApplied.uiApplied).toBe(true);
 	expect(readFileSync(join(newUiDir, "bundle.nshc"), "utf8")).toBe("OLD_SHIPPED_UI");
-	const nextPkgPath = join(fakeHome, "Library/Application Support", DRONE_APP_ID, "updates/next.nshpkg");
+	const nextPkgPath =
+		resolveNshPkgNextPath(
+			process.platform === "win32" ? { APPDATA: fakeHome } : { HOME: fakeHome },
+			process.platform,
+		) ?? "";
 	expect(readFileSync(nextPkgPath).equals(uiPkg)).toBe(true);
 	expect(readHotSlotsState(newSlotsDir)).toMatchObject({
 		uiHotApplied: true,
@@ -332,20 +337,27 @@ it("uses .nshpkg without touching Resources/nsh on new shells and normalizes 075
 it("handles relaunch spawn failures without signaling parent and aborts on exit timeout", () => {
 	const dir = mkdtempSync(join(tmpdir(), "drone-restart-hardening-"));
 	try {
-		const macExec = join(dir, "Drone.app", "Contents", "MacOS", "Drone");
-		mkdirSync(join(dir, "Drone.app", "Contents", "MacOS"), { recursive: true });
-		writeFileSync(macExec, "", "utf8");
-		expect(resolveMacosAppBundlePath(macExec)).toBe(join(dir, "Drone.app"));
+		const isWin = process.platform === "win32";
+		const execPath = isWin ? join(dir, "Drone.exe") : join(dir, "Drone.app", "Contents", "MacOS", "Drone");
+		if (isWin) {
+			writeFileSync(execPath, "MZ", "utf8");
+		} else {
+			mkdirSync(join(dir, "Drone.app", "Contents", "MacOS"), { recursive: true });
+			writeFileSync(execPath, "", "utf8");
+			expect(resolveMacosAppBundlePath(execPath)).toBe(join(dir, "Drone.app"));
+		}
+		const targetPlatform = isWin ? "win32" : "darwin";
+		const launcherName = isWin ? "powershell.exe" : "/bin/sh";
 
 		const signalSpy = vi.fn();
 		const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 		try {
 			const failed = requestAppRestart({
-				env: { DRONE_APP_EXEC_PATH: macExec },
-				platform: "darwin",
+				env: { DRONE_APP_EXEC_PATH: execPath },
+				platform: targetPlatform,
 				parentPid: 9999,
 				spawnImpl: () => {
-					throw new Error("ENOENT /bin/sh");
+					throw new Error(`ENOENT ${launcherName}`);
 				},
 				scheduleSignal: signalSpy,
 			});
@@ -357,11 +369,11 @@ it("handles relaunch spawn failures without signaling parent and aborts on exit 
 			let errorListener: ((err: unknown) => void) | undefined;
 			let capturedScript = "";
 			const okRes = requestAppRestart({
-				env: { DRONE_APP_EXEC_PATH: macExec },
-				platform: "darwin",
+				env: { DRONE_APP_EXEC_PATH: execPath },
+				platform: targetPlatform,
 				parentPid: 9999,
 				spawnImpl: (_cmd, args) => {
-					capturedScript = String(args[1] ?? "");
+					capturedScript = String(args.at(-1) ?? "");
 					return {
 						unref: vi.fn(),
 						on: (event, listener) => {
@@ -373,7 +385,9 @@ it("handles relaunch spawn failures without signaling parent and aborts on exit 
 			});
 			expect(okRes.ok).toBe(true);
 			expect(capturedScript).toContain("aborting relaunch");
-			expect(capturedScript).toContain('if kill -0 "$DRONE_RELAUNCH_PPID"');
+			expect(capturedScript).toContain(
+				isWin ? "Get-Process -Id $pidNum" : 'if kill -0 "$DRONE_RELAUNCH_PPID"',
+			);
 			errorListener?.(new Error("spawn async boom"));
 			expect(stderrSpy.mock.calls.some((c) => String(c[0]).includes("spawn async boom"))).toBe(true);
 		} finally {

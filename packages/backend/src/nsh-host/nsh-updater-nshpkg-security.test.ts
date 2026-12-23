@@ -234,10 +234,11 @@ it("removes staged next.nshpkg when core slot self-check fails during dual-mode 
 		JSON.stringify({ id: DRONE_APP_ID, packages: { roots: ["rootPub"] } }),
 	);
 	const ctx = { agentDir: join(workDir, "agent"), emitEvent: vi.fn() } as unknown as NshHostContext;
+	const baseEnv = process.platform === "win32" ? { APPDATA: fakeHome } : { HOME: fakeHome };
 	const handlers = createUpdateHandlers(ctx, {
-		platform: "darwin",
+		platform: process.platform,
 		env: {
-			HOME: fakeHome,
+			...baseEnv,
 			DRONE_SHELL_VERSION: "0.42.1",
 			DRONE_NSH_UI_DIR: uiDir,
 			DRONE_UPDATE_BASE_URL: baseUrl,
@@ -251,9 +252,13 @@ it("removes staged next.nshpkg when core slot self-check fails during dual-mode 
 	expect(checkRes.hasUiBundle).toBe(true);
 	expect(checkRes.assetBytes).toBe(core.byteLength + uiPkg.byteLength);
 	await expect(handlers["updates.applyHotUpdate"]?.()).rejects.toThrow(/simulated self-check failure/);
-	expect(existsSync(join(fakeHome, "Library/Application Support", DRONE_APP_ID, "updates/next.nshpkg"))).toBe(
-		false,
-	);
+	const nextPkgPath =
+		process.platform === "win32"
+			? join(fakeHome, DRONE_APP_ID, "updates", "next.nshpkg")
+			: process.platform === "linux"
+				? join(fakeHome, ".local", "share", DRONE_APP_ID, "updates", "next.nshpkg")
+				: join(fakeHome, "Library", "Application Support", DRONE_APP_ID, "updates", "next.nshpkg");
+	expect(existsSync(nextPkgPath)).toBe(false);
 });
 
 it("hardens restart PID bounds, control chars, traversal, and symlinked macOS bundle dirs", () => {
@@ -286,23 +291,36 @@ it("exposes async spawn errors without signaling parent and hardens Windows Powe
 	const dir = mkdtempSync(join(tmpdir(), "drone-restart-async-"));
 	const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 	try {
-		const macExec = join(dir, "Drone.app", "Contents", "MacOS", "Drone");
-		mkdirSync(join(dir, "Drone.app", "Contents", "MacOS"), { recursive: true });
-		writeFileSync(macExec, "", "utf8");
 		const signalSpy = vi.fn();
-		const asyncFail = await requestAppRestartAsync({
-			env: { DRONE_APP_EXEC_PATH: macExec },
-			platform: "darwin",
-			parentPid: 9999,
-			spawnImpl: makeAsyncMockSpawn("error", new Error("spawn /bin/sh ENOENT")),
-			scheduleSignal: signalSpy,
-		});
-		expect(asyncFail.ok).toBe(false);
-		expect(asyncFail.reason).toContain("ENOENT");
-		expect(signalSpy).not.toHaveBeenCalled();
+		if (process.platform !== "win32") {
+			const macExec = join(dir, "Drone.app", "Contents", "MacOS", "Drone");
+			mkdirSync(join(dir, "Drone.app", "Contents", "MacOS"), { recursive: true });
+			writeFileSync(macExec, "", "utf8");
+			const asyncFail = await requestAppRestartAsync({
+				env: { DRONE_APP_EXEC_PATH: macExec },
+				platform: "darwin",
+				parentPid: 9999,
+				spawnImpl: makeAsyncMockSpawn("error", new Error("spawn /bin/sh ENOENT")),
+				scheduleSignal: signalSpy,
+			});
+			expect(asyncFail.ok).toBe(false);
+			expect(asyncFail.reason).toContain("ENOENT");
+			expect(signalSpy).not.toHaveBeenCalled();
+		}
 
 		const winExe = join(dir, "Drone.exe");
 		writeFileSync(winExe, "MZ", "utf8");
+		const winAsyncFail = await requestAppRestartAsync({
+			env: { DRONE_APP_EXEC_PATH: winExe },
+			platform: "win32",
+			parentPid: 8888,
+			spawnImpl: makeAsyncMockSpawn("error", new Error("spawn powershell.exe ENOENT")),
+			scheduleSignal: signalSpy,
+		});
+		expect(winAsyncFail.ok).toBe(false);
+		expect(winAsyncFail.reason).toContain("ENOENT");
+		expect(signalSpy).not.toHaveBeenCalled();
+
 		let winScript = "";
 		const asyncOk = await requestAppRestartAsync({
 			env: { DRONE_APP_EXEC_PATH: winExe },

@@ -12,7 +12,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, resolve, sep, win32 } from "node:path";
 import { computeSha256Hex, constantTimeHexEqual, MAX_UI_BUNDLE_BYTES } from "./nsh-updater-crypto";
 import {
 	assertSafeTargetDirChain,
@@ -125,8 +125,9 @@ export function resolveNshPkgNextPath(
 ): string | null {
 	const baseDir = resolveNshPkgBaseDir(env, platform);
 	if (!baseDir) return null;
+	const joinPath = platform === "win32" ? win32.join : posix.join;
 	if (platform === "darwin") {
-		return join(
+		return joinPath(
 			baseDir,
 			"Library",
 			"Application Support",
@@ -136,13 +137,13 @@ export function resolveNshPkgNextPath(
 		);
 	}
 	if (platform === "win32") {
-		return join(baseDir, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+		return joinPath(baseDir, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 	}
 	if (platform === "linux") {
 		if (env.XDG_DATA_HOME !== undefined && env.XDG_DATA_HOME !== "") {
-			return join(baseDir, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+			return joinPath(baseDir, DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 		}
-		return join(baseDir, ".local", "share", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
+		return joinPath(baseDir, ".local", "share", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 	}
 	return null;
 }
