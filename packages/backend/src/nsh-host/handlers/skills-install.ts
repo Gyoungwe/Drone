@@ -9,19 +9,16 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { mkdir, realpath, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
 import {
 	type DroneSourceLockV1,
 	type InstallSkillInput,
 	type InstallSkillResult,
 	type NshHostContext,
 	NshHostError,
-	type RemoveSkillInput,
-	type RemoveSkillResult,
 } from "../types";
-import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
+import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { hydrateSkillsWithUsage } from "./settings-usage";
 import {
 	buildInstalledSkillEntry,
@@ -31,6 +28,7 @@ import {
 import { fetchRemoteSkillBundle, type SafeFetchOptions } from "./skills-fetch";
 import { installPlugin } from "./skills-plugin-bundle";
 import { localPlugin, resolveInstallRoots } from "./skills-plugin-source";
+import { runRemoveSkill } from "./skills-remove";
 import {
 	assertSafeBundleRelativePath,
 	assertUniqueBundlePaths,
@@ -42,9 +40,7 @@ import {
 	scanBundleSecurity,
 	sha256Hex,
 } from "./skills-security";
-import { isProtectedRoot } from "./workspace";
 
-const BUNDLED_KEYS: ReadonlySet<string> = new Set(BUNDLED_EXTENSIONS.map((b) => b.key));
 const NOFOLLOW_FLAG = constants.O_NOFOLLOW ?? 0;
 const NONBLOCK_FLAG = constants.O_NONBLOCK ?? 0;
 const EXCL_WRITE_FLAGS =
@@ -306,68 +302,6 @@ async function installPart(
 		targetPath,
 		installedSkill: hydrateSkillsWithUsage(ctx.agentDir, [entry])[0] ?? entry,
 	};
-}
-
-async function runRemoveSkill(ctx: NshHostContext, rawParams: unknown): Promise<RemoveSkillResult> {
-	if (!rawParams || typeof rawParams !== "object" || Array.isArray(rawParams)) {
-		throw new NshHostError("INVALID_ARGS", "Expected { id }");
-	}
-	const id =
-		typeof (rawParams as RemoveSkillInput).id === "string" ? (rawParams as RemoveSkillInput).id.trim() : "";
-	if (!id || !isValidSkillSlug(id)) throw new NshHostError("INVALID_ARGS", "Invalid skill id");
-	const loaded =
-		(await ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd).catch(() => [])) ?? [];
-	const matched = loaded.find((c) => c.skill?.name === id)?.skill;
-	const rawExtRoots = [...(ctx.extensionRoots ?? []), join(ctx.agentDir, "npm")];
-	const realExtRoots = (await Promise.all(rawExtRoots.map((r) => realpath(r).catch(() => null)))).filter(
-		(r): r is string => Boolean(r),
-	);
-	const extRoots = [...new Set([...rawExtRoots, ...realExtRoots])];
-	if (
-		BUNDLED_KEYS.has(id) ||
-		matched?.source === "builtin" ||
-		matched?.source.startsWith("npm:") ||
-		(matched?.source && BUNDLED_KEYS.has(matched.source)) ||
-		(matched?.path && extRoots.some((r) => isWithinDirectory(matched.path, r)))
-	) {
-		throw new NshHostError("INVALID_ARGS", "Builtin or bundled extension skills cannot be removed");
-	}
-	const roots = [resolve(ctx.agentDir, "skills")];
-	if (
-		!isProtectedRoot(ctx.defaultCwd) &&
-		!isProtectedPath(ctx.defaultCwd) &&
-		(!ctx.backend.projectTrust || ctx.backend.projectTrust.read(ctx.defaultCwd).trusted)
-	) {
-		roots.push(resolve(ctx.defaultCwd, ".pi", "skills"));
-	}
-	for (const root of roots) {
-		const rootSt = lstatSync(root, { throwIfNoEntry: false });
-		if (!rootSt) continue;
-		await assertNoSymlinkAncestors(root);
-		if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
-			throw new NshHostError("INVALID_PATH", "Refused traversing symlinked or non-directory skills root");
-		}
-		const candidate = resolve(root, id);
-		if (!isWithinDirectory(candidate, root) || candidate === root || isProtectedPath(candidate)) continue;
-		const st = lstatSync(candidate, { throwIfNoEntry: false });
-		if (!st) continue;
-		await assertNoSymlinkAncestors(candidate);
-		if (st.isSymbolicLink() || !st.isDirectory()) {
-			throw new NshHostError("INVALID_PATH", "Refused removing symlink or non-directory skill path");
-		}
-		const skillMdSt = lstatSync(join(candidate, "SKILL.md"), { throwIfNoEntry: false });
-		const lockSt = lstatSync(join(candidate, DRONE_SOURCE_LOCK_FILENAME), { throwIfNoEntry: false });
-		const hasManagedMarker =
-			Boolean(skillMdSt && !skillMdSt.isSymbolicLink() && skillMdSt.isFile()) ||
-			Boolean(lockSt && !lockSt.isSymbolicLink() && lockSt.isFile());
-		if (!hasManagedMarker) {
-			throw new NshHostError("INVALID_PATH", "Refused removing unmanaged directory without SKILL.md");
-		}
-		await rm(candidate, { recursive: true, force: false });
-		await ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
-		return { ok: true, removedId: id };
-	}
-	throw new NshHostError("NOT_FOUND", `Managed skill not found: ${id}`);
 }
 
 export function createSkillInstaller(ctx: NshHostContext, fetchOpts: SafeFetchOptions = {}) {

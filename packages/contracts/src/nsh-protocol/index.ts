@@ -3,6 +3,7 @@ export * from "./frames.ts";
 export * from "./host-types.ts";
 export * from "./research-plan-types.ts";
 export * from "./shared-types.ts";
+export * from "./types-calendar.ts";
 export * from "./types-comments.ts";
 export * from "./types-connectors.ts";
 export * from "./types-harness-config.ts";
