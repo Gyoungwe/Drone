@@ -1,4 +1,4 @@
-import { cleanRecallTitles } from "@gyoungwe/drone-contracts/recall-filter";
+import { cleanRecallTitles, isNoisyRecallText } from "@gyoungwe/drone-contracts/recall-filter";
 
 /**
  * First-turn automatic context recall entry (`drone-context-recall`, emitted by backend memory harness
@@ -135,7 +135,10 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 
 	const rawTitles = Array.isArray(d.memoryTitles) ? d.memoryTitles : [];
 	const memoryTitles = cleanRecallTitles(
-		rawTitles.map((item) => cleanString(item, 160)).filter((t): t is string => Boolean(t)),
+		rawTitles
+			.filter((item): item is string => typeof item === "string" && !isNoisyRecallText(item))
+			.map((item) => cleanString(item, 160))
+			.filter((t): t is string => Boolean(t)),
 		MAX_ITEMS,
 	);
 
@@ -153,10 +156,21 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 		if (knowledgeItems.length >= MAX_ITEMS) break;
 	}
 
+	// If explicit titles/items were provided and all were filtered out as noise/invalid,
+	// zero the corresponding aggregate counts so downstream steps do not emit ghost count-only rows.
+	const allTitlesFiltered = rawTitles.length > 0 && memoryTitles.length === 0;
+	const allKnowledgeFiltered = rawKnowledge.length > 0 && knowledgeItems.length === 0;
+	const effectiveDurable = allTitlesFiltered ? 0 : durableCount;
+	const effectiveObservation = allTitlesFiltered ? 0 : observationCount;
+	const effectiveKnowledge = allKnowledgeFiltered ? 0 : knowledgeCount;
+	if (effectiveDurable + effectiveObservation + effectiveKnowledge <= 0 && !recallGate && !recallRerank) {
+		return undefined;
+	}
+
 	return {
-		durableCount,
-		observationCount,
-		knowledgeCount,
+		durableCount: effectiveDurable,
+		observationCount: effectiveObservation,
+		knowledgeCount: effectiveKnowledge,
 		memoryTitles,
 		knowledgeItems,
 		...(engine ? { engine } : {}),

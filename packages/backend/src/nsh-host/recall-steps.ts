@@ -1,5 +1,5 @@
 import type { ContextRecall } from "@drone/shared";
-import { cleanRecallTitles } from "@gyoungwe/drone-contracts/recall-filter";
+import { cleanRecallTitles, isNoisyRecallText } from "@gyoungwe/drone-contracts/recall-filter";
 import type { ProcessTraceStep as Step } from "./client-types";
 import { sanitizeErrorMessage } from "./hardening";
 
@@ -12,7 +12,9 @@ export const cleanTraceText = (text: string) =>
 export function recallSteps(recall: ContextRecall): Step[] {
 	const steps: Step[] = [];
 	const rawTitles = recall.memoryTitles ?? [];
-	const memoryTitles = cleanRecallTitles(rawTitles.map((title) => cleanTraceText(title)));
+	const memoryTitles = cleanRecallTitles(
+		rawTitles.filter((title) => !isNoisyRecallText(title)).map((title) => cleanTraceText(title)),
+	);
 	const memoryCount =
 		rawTitles.length > 0 ? memoryTitles.length : recall.durableCount + recall.observationCount;
 	if (memoryCount > 0)
@@ -29,10 +31,11 @@ export function recallSteps(recall: ContextRecall): Step[] {
 	for (const { title, path } of recall.knowledgeItems ?? []) {
 		const safePath =
 			!/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) && cleanTraceText(path) === path ? path : undefined;
-		const key = safePath ?? cleanTraceText(title);
+		const cleanTitle = cleanTraceText(title).trim();
+		const key = safePath ?? cleanTitle;
 		if (!key || seenPaths.has(key)) continue;
 		seenPaths.add(key);
-		knowledgeSources.push({ title: cleanTraceText(title), ...(safePath ? { path: safePath } : {}) });
+		knowledgeSources.push({ title: cleanTitle || safePath || "", ...(safePath ? { path: safePath } : {}) });
 	}
 	const knowledgeCount =
 		(recall.knowledgeItems?.length ?? 0) > 0 ? knowledgeSources.length : recall.knowledgeCount;
