@@ -11,7 +11,47 @@ const CLUSTER_SUBMIT_RE = /^(?:slurm|hpc|pbs|sge|lsf|cluster|job)_(?:submit|run|
 const PLAN_OPTION = "先出研究计划";
 const EXPLORATORY_OPTION = "直接探索性跑（本会话不再问）";
 
-/** True only for heavy compute dispatch tools (`compute_*` except read-only `compute_route`, `analysis_run`, cluster job submitters, or `analysis` subagent). */
+const NEGATED_WRITE_OR_RUN_RE =
+	/(?:不|不要|禁止|严禁|切勿|无需|不得|without|no|never|do\s+not|don't)\s*(?:修改|写入|编辑|生成|创建|落盘|删除|执行|运行|计算|重计算|modify|edit|write|create|delete|run|execute|compute)/giu;
+
+const HEAVY_OR_WRITE_TASK_RE =
+	/\b(?:run|exec(?:ute)?|compute|fit|model(?:ing|ling)?|train|simul(?:ate|ation)|cluster|integrat(?:e|ion)|normaliz(?:e|ation)|align|assemble|call\s+variants|quantify|differential\s+expression|deseq2|edger|limma|seurat|scanpy|scvi|harmony|umap|tsne|pca|gsea|enrichment|regression|anova|cox|survival|pipeline|workflow|snakemake|nextflow|slurm|hpc|submit|benchmark|rewrite|modify|edit|write|create|generate|save|export|plot|draw|render|install|migrate|refactor|delete|remove)\b|重计算|差异表达|统计拟合|拟合|回归|建模|训练|聚类|整合|归一化|标准化|比对|组装|定量|富集分析|生存分析|跑管线|运行管线|执行管线|运行脚本|执行脚本|跑脚本|跑一遍|重跑|提交作业|写入|修改|编辑|生成|创建|落盘|导出|绘图|画图|出图|渲染|安装|删除/iu;
+
+const READ_ONLY_INSPECTION_RE =
+	/\b(?:read[- ]?only|inspect(?:ion)?|inventory|audit|check|verify|list|read|browse|scan|summariz(?:e|ation)|overview|metadata|probe|status|explore\s+files?)\b|只读|盘点|核查|检查|排查|查看|读取|列举|列出|浏览|摘要|归纳|总结|探查|元数据|目录结构|状态检查/iu;
+
+function extractDispatchTaskText(rec: Record<string, unknown>): string {
+	const fields = [rec.task, rec.prompt, rec.instruction, rec.goal, rec.description, rec.objective, rec.title];
+	return fields
+		.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+		.join(" ")
+		.trim();
+}
+
+function hasExplicitReadOnlyFlag(rec: Record<string, unknown>): boolean {
+	if (rec.readOnly === true || rec.readonly === true) return true;
+	const mode = typeof rec.mode === "string" ? rec.mode.trim().toLowerCase() : "";
+	const access = typeof rec.access === "string" ? rec.access.trim().toLowerCase() : "";
+	return mode === "readonly" || mode === "read-only" || access === "readonly" || access === "read-only";
+}
+
+/** Fail-closed exemption: only explicitly read-only inspection/inventory tasks with zero heavy/write verbs skip the gate. */
+function isExplicitReadOnlyAnalysisTask(rec: Record<string, unknown>): boolean {
+	const text = extractDispatchTaskText(rec);
+	const stripped = text.replaceAll(NEGATED_WRITE_OR_RUN_RE, " ");
+	if (HEAVY_OR_WRITE_TASK_RE.test(stripped)) return false;
+	if (hasExplicitReadOnlyFlag(rec)) return true;
+	if (!text) return false;
+	return READ_ONLY_INSPECTION_RE.test(stripped);
+}
+
+function isHeavyAnalysisDispatchItem(rec: Record<string, unknown>): boolean {
+	const target = rec.bot ?? rec.botId ?? rec.agent ?? rec.targetBot;
+	if (typeof target !== "string" || target.trim().toLowerCase() !== "analysis") return false;
+	return !isExplicitReadOnlyAnalysisTask(rec);
+}
+
+/** True only for heavy compute dispatch tools (`compute_*` except read-only `compute_route`, `analysis_run`, cluster job submitters, or non-read-only `analysis` subagent). */
 export function isHeavyComputeToolCall(toolName: string, input: unknown): boolean {
 	const lower = toolName.trim().toLowerCase();
 	if (lower === "compute_route") return false;
@@ -19,15 +59,14 @@ export function isHeavyComputeToolCall(toolName: string, input: unknown): boolea
 	if (CLUSTER_SUBMIT_RE.test(lower) || lower === "submit_job" || lower === "cluster_submit") return true;
 	if (lower === "subagent" || lower === "bot_dispatch") {
 		const args = input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
-		const target = args?.bot ?? args?.botId ?? args?.agent ?? args?.targetBot;
-		if (typeof target === "string" && target.trim().toLowerCase() === "analysis") return true;
-		if (Array.isArray(args?.tasks)) {
-			return args.tasks.some((item) => {
-				if (!item || typeof item !== "object") return false;
-				const rec = item as Record<string, unknown>;
-				const bot = rec.bot ?? rec.botId ?? rec.agent ?? rec.targetBot;
-				return typeof bot === "string" && bot.trim().toLowerCase() === "analysis";
-			});
+		if (!args) return false;
+		if (isHeavyAnalysisDispatchItem(args)) return true;
+		if (Array.isArray(args.tasks)) {
+			return args.tasks.some(
+				(item) =>
+					Boolean(item && typeof item === "object") &&
+					isHeavyAnalysisDispatchItem(item as Record<string, unknown>),
+			);
 		}
 		return false;
 	}

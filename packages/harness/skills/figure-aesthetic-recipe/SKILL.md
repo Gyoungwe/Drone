@@ -14,10 +14,14 @@ metadata:
 - **读图与代码解析**：
   - 本地图片/PDF 截图：视觉拆解图表类型（`volcano`/`heatmap`/`box-violin`/`umap-spatial`/`kaplan-meier`/`enrichment-dotplot`/`sankey-alluvial`/`multi-panel`）、精确 Hex 色板与色盲安全、字体字号字重、轴脊/网格/点大小/透明度/误差棒、图例、统计标注、宽高比与留白。
   - 论文 URL/DOI/GitHub/Paper2Agent：用 `fetch_content`、`web_search` 或 `paper2agent-remote`（若可用）获取图注、配图与开源代码，反推可复用参数与脚本骨架。
-- **知识库组织与模板**：按用户现有知识库目录规范存入笔记（不假设固定目录），以 `<chart_type>-<slug>.md` 命名并带 `figure-recipe` 标签便于检索。
-  - 强制 YAML frontmatter：`type: figure-recipe`、`chart_type:`、`tags: [figure-recipe, plotting, <chart_type>]`、`palette:`、`source:`、`updated:`。
-  - 必须包含四大节：`## 图表类型与触发场景`、`## 配色与排版硬规则`（含矢量 PDF + 600 DPI PNG 双导出约定）、`## 可复用参考脚本（Python / R）`、`## 审美要点与迭代微调记录`。
-- **安全入库**：仅经 `knowledge_wiki` 写入带 `figure-recipe` 标签的知识库笔记（配合 `knowledge_read` 核对已有配方）；`strict` 模式下生成提案待右栏采纳，绝不私自修改无关笔记。
+- **知识库合法目标路径与模板**：
+  - `knowledge_wiki` 目标路径**必须平铺**为 `Wiki/<chart_type>-<slug>.md` 或 `Projects/<project>/Wiki/<chart_type>-<slug>.md`（**严禁**嵌套子目录如 `Wiki/plotting-recipes/...` 或 `Index.md` 导航页）。
+  - 强制 frontmatter：`type: figure-recipe`、`chart_type:`、`tags: [figure-recipe, plotting, <chart_type>]`、`palette:`、`source:`、`updated:`。
+  - 必备四节：`## 图表类型与触发场景`、`## 配色与排版硬规则`（含矢量 PDF + 600 DPI PNG 双导出）、`## 可复用参考脚本（Python / R）`、`## 审美要点与迭代微调记录`。
+- **安全入库与防重试死循环**：
+  - 仅经 `knowledge_wiki` 写 `figure-recipe` 笔记（`knowledge_read` 核对已有配方）；`strict` 模式生成提案待采纳，不改无关笔记。
+  - **Vault 源**：须先 `knowledge_read` 对应 Vault 相对路径，再作 `source_paths` 提交 `knowledge_wiki`（`propose`）。
+  - **工作区源**：若参考图/代码/片段在工作区且 Vault 无对应 `Sources/` 笔记，**绝不**私自 `write` 到 Vault `Sources/`，也**绝不**用工作区路径重试 `knowledge_wiki`（`propose`）！优先用支持的工作区源字段或先查已有配方；若仅认 Vault 源且无对应源，则在工作区落盘完整配方并 `memory_save` 沉淀摘要，单轮收口，**禁止无限重试循环**。
 
 ## 2. 绘图前召回（Apply Mode）
 

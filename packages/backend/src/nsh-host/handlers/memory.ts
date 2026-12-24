@@ -1,4 +1,5 @@
 import type { MemoryEntryRef } from "@drone/shared";
+import { MEMORY_SANITIZED_FALLBACK, sanitizeMemoryText } from "@gyoungwe/drone-contracts/memory-sanitize";
 import { normalizeHostAlias } from "../../extensions/ask-user-memory-proposal";
 import { createProjectRoster } from "../../project/project-roster";
 import { type MemoryItem, type NshHostContext, NshHostError, type RpcHandler } from "../types";
@@ -84,12 +85,12 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			if (rawProjectCwd !== undefined && rawProjectCwd !== null) {
 				const rawCwd = String(rawProjectCwd).trim();
 				if (!rawCwd) throw new NshHostError("INVALID_PATH", "Invalid memory project path");
-				if (rawCwd !== "*") {
-					const cwd = await resolveMemoryCwd(ctx, rawCwd);
-					return listFromSingleCwd(ctx, cwd, scope);
-				}
+				if (rawCwd === "*") return listAcrossProjects(ctx, scope);
+				const cwd = await resolveMemoryCwd(ctx, rawCwd);
+				return listFromSingleCwd(ctx, cwd, scope);
 			}
-			return listAcrossProjects(ctx, scope);
+			const cwd = await resolveMemoryCwd(ctx, ctx.defaultCwd);
+			return listFromSingleCwd(ctx, cwd, scope);
 		},
 		"memory.remove": async (rawId, rawProjectCwd): Promise<void> => {
 			const id = String(rawId ?? "");
@@ -167,10 +168,15 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 		).ref;
 	try {
 		const saved = (await listFromSingleCwd(ctx, cwd, scope)).find((item) => item.id === encodeRefId(ref));
+		const expectedContent = saved?.editedByUser
+			? content
+			: sanitizeMemoryText(content, {
+					fallback: content.trim() ? MEMORY_SANITIZED_FALLBACK : "",
+				});
 		if (
 			!saved ||
 			normalizeTitle(saved.title) !== normalizeTitle(title) ||
-			normalizeContent(saved.content) !== normalizeContent(content)
+			normalizeContent(saved.content) !== normalizeContent(expectedContent)
 		)
 			throw new Error("Memory write verification failed");
 		return saved;
@@ -198,11 +204,15 @@ function toMemoryItem(
 	const type = normalizeProposalType(entry.type);
 	const host = type === "reference" ? normalizeHostAlias(entry.host) : undefined;
 	const editedByUser = Boolean(entry.editedByUser ?? entry.userEdited);
+	const sanitizedBody = sanitizeMemoryText(entry.body, {
+		editedByUser,
+		fallback: entry.body.trim() ? MEMORY_SANITIZED_FALLBACK : "",
+	});
 	return {
 		id: encodeRefId(entry.ref),
 		scope: entry.layer,
 		title: entry.title,
-		content: entry.body,
+		content: sanitizedBody,
 		...(entry.layer === "project" && projectCwd ? { projectCwd } : {}),
 		...(type ? { type } : {}),
 		...(host ? { host } : {}),

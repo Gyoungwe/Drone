@@ -35,6 +35,7 @@ export interface RecallCandidatesRequest {
 	readonly v: 1;
 	readonly query: string;
 	readonly sessionId?: string;
+	readonly cwd?: string;
 	readonly projectTrusted?: boolean;
 	readonly projectTags?: readonly string[];
 	readonly needVault: boolean;

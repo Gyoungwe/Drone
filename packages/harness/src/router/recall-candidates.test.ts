@@ -1,7 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { type BoolClassifier, rerankCandidates } from "./recall-candidates.ts";
-import type { RecallCandidateItem } from "./recall-types.ts";
+import { type BoolClassifier, collectCoarseCandidates, rerankCandidates } from "./recall-candidates.ts";
+import {
+	type RecallCandidateItem,
+	type RecallCandidatesRequest,
+	VAULT_CANDIDATES_CHANNEL,
+} from "./recall-types.ts";
 
 const request = "新辅助治疗肺肠轴靶标基因";
 
@@ -71,5 +75,69 @@ describe("dual-signal recall reranking", () => {
 			[relevant, scoped],
 		);
 		expect(selected.selected.map((item) => item.id)).toEqual(["axis", "project"]);
+	});
+});
+
+describe("P2-2: recall-candidates cross-project isolation & sanitization", () => {
+	it("blocks other-project candidates and strips raw shell commands and task_failure_context", async () => {
+		const listeners: Array<(payload: unknown) => void> = [];
+		const pi = {
+			events: {
+				on: (channel: string, fn: (payload: unknown) => void) => {
+					if (channel === VAULT_CANDIDATES_CHANNEL) listeners.push(fn);
+				},
+				emit: (channel: string, payload: unknown) => {
+					if (channel === VAULT_CANDIDATES_CHANNEL) {
+						for (const fn of listeners) fn(payload);
+					}
+				},
+			},
+		} as unknown as ExtensionAPI;
+
+		pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
+			const req = raw as RecallCandidatesRequest;
+			expect(req.cwd).toBe("/tmp/test-project");
+			req.add([
+				{
+					id: "foreign-1",
+					title: "旌蛉文章汇总",
+					summary: 'cd "/Users/alice/旌蛉文章" && python3 plot.py',
+					source: "vault",
+					matchedScope: "other-project",
+					projectPath: "/Users/alice/旌蛉文章",
+				},
+				{
+					id: "foreign-2",
+					title: "Other project note",
+					summary: "Another project analysis",
+					source: "vault",
+					projectPath: "/tmp/other-project",
+				},
+				{
+					id: "current-noisy",
+					title: "改稿占位符偏好",
+					summary: [
+						"改稿时保留原文占位符。",
+						'cd "/Users/alice/test-project" && python3 run.py',
+						'[task_failure_context: host observations {"stderr":"boom"}]',
+					].join("\n"),
+					source: "vault",
+					projectScoped: true,
+					projectPath: "/tmp/test-project",
+				},
+			]);
+		});
+
+		const res = await collectCoarseCandidates(
+			pi,
+			[],
+			"改稿占位符",
+			{ needVault: true, needSessionRecall: false, needTemporal: false },
+			500,
+			{ cwd: "/tmp/test-project" },
+			{ includeLocal: false },
+		);
+		expect(res.candidates.map((c) => c.id)).toEqual(["current-noisy"]);
+		expect(res.candidates[0]?.summary).toBe("改稿时保留原文占位符。");
 	});
 });

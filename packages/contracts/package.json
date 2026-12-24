@@ -15,6 +15,7 @@
 		"./nsh-protocol": "./src/nsh-protocol/index.ts",
 		"./nsh-protocol/shared-types": "./src/nsh-protocol/shared-types.ts",
 		"./permissions": "./src/permissions/index.ts",
+		"./memory-sanitize": "./src/router/memory-sanitize.ts",
 		"./recall-filter": "./src/router/recall-filter.ts",
 		"./scrub-secrets": "./src/scrub-secrets.ts",
 		"./usage-stats": "./src/usage-stats.ts"

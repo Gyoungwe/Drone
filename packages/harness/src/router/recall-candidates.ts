@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { sanitizeMemoryText } from "@gyoungwe/drone-contracts";
 import { recallFromBranch } from "../recall/index.ts";
 import { bm25Scores, lexicalCoverage } from "./lexical.ts";
 import { buildCandidateSlotMap, emitBoolDecisionCorpus } from "./recall-corpus-bridge.ts";
@@ -93,23 +94,45 @@ async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Prom
 	}
 }
 
+function normalizeProjectPath(path: string): string {
+	return path.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+}
+
+function isForeignProjectCandidate(item: RecallCandidateItem, currentCwd: string | undefined): boolean {
+	if (item.matchedScope === "other-project") return true;
+	if (item.scope === "project" && item.projectScoped === false) return true;
+	if (currentCwd && item.projectPath?.trim()) {
+		const normalizedCurrent = normalizeProjectPath(currentCwd);
+		const normalizedItem = normalizeProjectPath(item.projectPath);
+		if (normalizedCurrent && normalizedItem && normalizedCurrent !== normalizedItem) return true;
+	}
+	return false;
+}
+
 export async function collectCoarseCandidates(
 	pi: ExtensionAPI,
 	branch: readonly unknown[],
 	query: string,
 	flags: { needVault: boolean; needSessionRecall: boolean; needTemporal: boolean },
 	timeoutMs?: number,
-	requestContext?: { sessionId?: string; projectTrusted?: boolean; projectTags?: readonly string[] },
+	requestContext?: {
+		sessionId?: string;
+		cwd?: string;
+		projectTrusted?: boolean;
+		projectTags?: readonly string[];
+	},
 	options: { includeLocal?: boolean } = {},
 ): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; knowledgeCount?: number }> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
 	let hasVault = false;
 	let knowledgeCount: number | undefined;
+	const currentCwd = requestContext?.cwd;
 	const req: RecallCandidatesRequest = {
 		v: 1,
 		query: doubleScrubRecall(query, 240),
 		...(requestContext?.sessionId ? { sessionId: requestContext.sessionId } : {}),
+		...(currentCwd ? { cwd: currentCwd } : {}),
 		...(requestContext?.projectTrusted !== undefined
 			? { projectTrusted: requestContext.projectTrusted }
 			: {}),
@@ -119,8 +142,12 @@ export async function collectCoarseCandidates(
 		add: (items) => {
 			for (const item of items) {
 				if (item.source !== "vault") continue;
+				if (isForeignProjectCandidate(item, currentCwd)) continue;
 				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
-				if (!candidates.some((candidate) => candidate.id === item.id)) candidates.push(item);
+				if (candidates.some((candidate) => candidate.id === item.id)) continue;
+				const cleanSummary = sanitizeMemoryText(item.summary);
+				if (!cleanSummary && !item.title?.trim()) continue;
+				candidates.push({ ...item, summary: cleanSummary || item.title?.trim() || "" });
 			}
 		},
 		setHasVault: (value) => {
@@ -138,10 +165,12 @@ export async function collectCoarseCandidates(
 		for (const [idx, hit] of recallFromBranch(branch, query, 6).entries()) {
 			const id = hit.sourceId || `session-${idx}`;
 			if (candidates.some((candidate) => candidate.id === id)) continue;
+			const cleanExcerpt = sanitizeMemoryText(hit.excerpt);
+			if (!cleanExcerpt) continue;
 			candidates.push({
 				id,
 				path: hit.path,
-				summary: doubleScrubRecall(hit.excerpt, RERANK_ITEM_MAX_CHARS),
+				summary: doubleScrubRecall(cleanExcerpt, RERANK_ITEM_MAX_CHARS),
 				source: flags.needTemporal ? "temporal" : "session",
 				projectScoped: true,
 			});
@@ -196,6 +225,7 @@ function rankRerankCandidates(
 		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx);
 	const selected = relevant
 		.filter((row) => {
+			if (row.item.matchedScope === "other-project") return false;
 			if (row.item.projectScoped === true) return true;
 			const lexicalText = [row.item.title, row.item.path, row.item.summary].filter(Boolean).join(" ");
 			return (

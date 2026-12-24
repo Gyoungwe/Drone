@@ -33,5 +33,7 @@ updated: YYYY-MM-DD
 - YYYY-MM-DD：初始提取自 `<source>`。
 ```
 
-## 三、检索规范
-通过 `knowledge_search` 按 `figure-recipe` 标签与 `chart_type` 检索用户知识库，不假设固定子目录。
+## 三、入库路径与检索规范
+- **平铺目标路径**：`knowledge_wiki`（`propose`）仅允许平铺写入 `Wiki/<chart_type>-<slug>.md` 或 `Projects/<project>/Wiki/<chart_type>-<slug>.md`，严禁嵌套子目录（如 `Wiki/plotting-recipes/...`）或 `Index.md` 导航页。
+- **源材料边界**：Vault 已有源笔记须先 `knowledge_read` 再填入 `source_paths`；工作区源材料在 Vault 无对应 `Sources/` 笔记时，绝不私自 `write` 到 Vault `Sources/` 目录，也绝不反复重试 `knowledge_wiki`（`propose`），应在工作区落盘完整配方 Markdown 并用 `memory_save` 沉淀摘要，单轮收口。
+- **检索**：通过 `knowledge_search` 按 `figure-recipe` 标签与 `chart_type` 检索用户知识库。
