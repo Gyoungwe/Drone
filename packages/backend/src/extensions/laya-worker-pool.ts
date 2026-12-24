@@ -16,6 +16,7 @@ export interface HostLayaLike {
 export interface HostFastbrainLike {
 	readonly localLaya: HostLayaLike;
 	readonly decisionModel: {
+		getSettings?(): Promise<{ readonly enabled: boolean; readonly engine?: string }>;
 		decide?(request: { question: string; input: Record<string, unknown> }): Promise<unknown>;
 	};
 }
@@ -166,39 +167,51 @@ export async function disposeSharedLayaPool(fastbrain: HostFastbrainLike | undef
 const isObj = (v: unknown): v is Record<string, unknown> =>
 	Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
+function makeSharedLayaClassify(pool: HostLayaWorkerPool, fastbrain: HostFastbrainLike) {
+	return async (model: Record<string, unknown>, context: unknown, options?: { signal?: AbortSignal }) => {
+		if (typeof fastbrain.decisionModel.getSettings === "function") {
+			const saved = await fastbrain.decisionModel.getSettings();
+			if (!saved.enabled || (saved.engine && saved.engine !== "laya-local")) {
+				throw new Error("Inactive classifier");
+			}
+		}
+		return pool.runExclusive(
+			(ep) =>
+				classifyTypesafeSystemOne(
+					{ ...model, id: ep.modelId, baseUrl: ep.baseUrl, headers: undefined } as never,
+					context as never,
+					{
+						signal: options?.signal,
+						apiKey: ep.apiKey,
+						maxRetries: 0,
+						fetch: (url: string | URL, init?: RequestInit) => fetch(url, { ...init, redirect: "error" }),
+					} as never,
+				),
+			{ signal: options?.signal },
+		);
+	};
+}
+
 function wrapLayaProviderConfig(
 	config: Record<string, unknown>,
 	pool: HostLayaWorkerPool,
+	fastbrain: HostFastbrainLike,
 ): Record<string, unknown> {
 	if (config.id !== "laya-local") return config;
+	const sharedClassify = makeSharedLayaClassify(pool, fastbrain);
+	// Compiled Provider instances from `createProvider()` expose top-level `classify` (no `classifiers` map).
+	if (typeof config.classify === "function") {
+		return { ...config, classify: sharedClassify };
+	}
 	const classifiers = isObj(config.classifiers) ? config.classifiers : undefined;
 	const sysOne =
 		classifiers && isObj(classifiers["typesafe-system-one"]) ? classifiers["typesafe-system-one"] : undefined;
 	if (!sysOne || typeof sysOne.classify !== "function") return config;
-
 	return {
 		...config,
 		classifiers: {
 			...classifiers,
-			"typesafe-system-one": {
-				...sysOne,
-				classify: (model: Record<string, unknown>, context: unknown, options?: { signal?: AbortSignal }) =>
-					pool.runExclusive(
-						(ep) =>
-							classifyTypesafeSystemOne(
-								{ ...model, id: ep.modelId, baseUrl: ep.baseUrl, headers: undefined } as never,
-								context as never,
-								{
-									signal: options?.signal,
-									apiKey: ep.apiKey,
-									maxRetries: 0,
-									fetch: (url: string | URL, init?: RequestInit) =>
-										fetch(url, { ...init, redirect: "error" }),
-								} as never,
-							),
-						{ signal: options?.signal },
-					),
-			},
+			"typesafe-system-one": { ...sysOne, classify: sharedClassify },
 		},
 	};
 }
@@ -247,7 +260,7 @@ export function wrapFastbrainExtensionWithSharedLaya(
 				if (prop === "registerProvider") {
 					return (first: unknown, ...rest: unknown[]) => {
 						if (rest.length === 0 && isObj(first)) {
-							return target.registerProvider(wrapLayaProviderConfig(first, pool) as never);
+							return target.registerProvider(wrapLayaProviderConfig(first, pool, fastbrain) as never);
 						}
 						return (target.registerProvider as (...args: unknown[]) => void)(first, ...rest);
 					};

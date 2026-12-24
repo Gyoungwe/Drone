@@ -329,3 +329,54 @@ it("protects long-running in-flight MCP requests from idle TTL eviction and coal
 	expect(spawned).toEqual(["playwright"]);
 	await h.emit("session_shutdown");
 });
+
+it("wakes deferred MCP on semantic tool_search queries, shows /mcp status before wake, and preserves scope (F4)", async () => {
+	const spawned: string[] = [];
+	const closed: string[] = [];
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 60_000,
+		baseFactory: (entry) => {
+			spawned.push(entry.name);
+			return makeFakeTransport(entry.name, closed);
+		},
+	});
+	const h = createFakePiHarness();
+	// Add a built-in deferred tool whose name contains "on" ("citation_verify") to verify no substring starvation.
+	h.registeredTools.set("citation_verify", { name: "citation_verify", exposure: "deferred" });
+
+	const factory = createLazyMcpExtension({
+		transportPool: pool,
+		loadConfig: () => ({
+			servers: [makeDeferredEntry("playwright")],
+			errors: [],
+		}),
+	});
+	factory(h.pi);
+	await h.emit("session_start");
+
+	// Before wake, /mcp status lists playwright as deferred/lazy without spawning it or claiming none configured.
+	await h.commands.get("mcp")?.handler("", h.ctx);
+	const notifyCalls = (h.ctx.ui.notify as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+	expect(notifyCalls[0]).toContain("playwright");
+	expect(notifyCalls[0]).not.toContain("No MCP servers configured");
+	expect(spawned).toEqual([]);
+
+	// Exact deferred tool name does NOT wake playwright.
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "citation_verify" } });
+	expect(spawned).toEqual([]);
+
+	// Natural-language semantic query containing "on" MUST wake playwright (no substring collision starvation).
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "click element on page" } });
+	expect(spawned).toEqual(["playwright"]);
+	expect(h.registeredTools.has("mcp__playwright__ping")).toBe(true);
+
+	// After wake, /mcp status reports connected server with its original global scope (not "extension").
+	await h.commands.get("mcp")?.handler("", h.ctx);
+	const afterStatus = String((h.ctx.ui.notify as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] ?? "");
+	expect(afterStatus).toContain("playwright");
+	expect(afterStatus).toContain("connected");
+	expect(afterStatus).not.toContain("extension");
+
+	await h.emit("session_shutdown");
+	expect(pool.activeCount()).toBe(0);
+});

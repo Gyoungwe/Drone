@@ -132,7 +132,7 @@ function verifySignedSlotManifest(
 		});
 		if (!verified.ok || verified.slotId !== activeSlot) return false;
 		if (
-			verified.manifest.entrySha256 &&
+			!verified.manifest.entrySha256 ||
 			!constantTimeHexEqual(verified.manifest.entrySha256, hostEntrySha256)
 		) {
 			return false;
@@ -143,19 +143,39 @@ function verifySignedSlotManifest(
 	}
 }
 
-function resolveTrustedSlotSubdir(realSlotDir: string, segments: readonly string[]): string | undefined {
-	let current = realSlotDir;
+function resolveTrustedSlotSubdir(
+	slotDir: string,
+	realSlotDir: string,
+	segments: readonly string[],
+): string[] {
+	let lexical = slotDir;
+	let real = realSlotDir;
 	for (const segment of segments) {
-		current = join(current, segment);
-		if (!isRegularNonSymlinkDir(current)) return undefined;
+		lexical = join(lexical, segment);
+		real = join(real, segment);
+		if (!isRegularNonSymlinkDir(lexical) || !isRegularNonSymlinkDir(real)) return [];
 	}
 	try {
-		const realCandidate = realpathNative(current);
+		const realCandidate = realpathNative(real);
 		const rel = relative(realSlotDir, realCandidate).replaceAll("\\", "/");
-		return rel === segments.join("/") ? realCandidate : undefined;
+		if (rel !== segments.join("/")) return [];
+		return lexical === realCandidate ? [realCandidate] : [resolve(lexical), realCandidate];
 	} catch {
-		return undefined;
+		return [];
 	}
+}
+
+function hasSymlinkInRelativePath(root: string, rel: string): boolean {
+	const parts = rel.split(/[\\/]/u).filter(Boolean);
+	let current = root;
+	for (let i = 0; i < parts.length; i += 1) {
+		current = join(current, parts[i] ?? "");
+		const isLast = i === parts.length - 1;
+		if (isLast ? !isRegularNonSymlinkFile(current) : !isRegularNonSymlinkDir(current)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function readActiveHotSlotId(hotSlotsDir: string): string | undefined {
@@ -182,7 +202,7 @@ const SLOT_AGENT_SEGMENTS: readonly (readonly string[])[] = [
  */
 export function resolveActiveHotSlotBundledDirs(
 	agentDir: string,
-	primaryBundledDir: string,
+	_primaryBundledDir: string,
 	env: NodeJS.ProcessEnv = process.env,
 	publicKeys?: Readonly<Record<string, string>>,
 ): string[] {
@@ -210,29 +230,29 @@ export function resolveActiveHotSlotBundledDirs(
 	if (relative(realSlotsRoot, realSlotDir).replaceAll("\\", "/") !== activeSlot) return [];
 	const hostManifest = readValidSlotHostManifest(realSlotDir);
 	if (!hostManifest) return [];
-	let runningFromSlot = false;
-	try {
-		const realPrimary = realpathNative(resolve(primaryBundledDir));
-		runningFromSlot = Boolean(isStrictRelativeChild(realSlotDir, realPrimary));
-	} catch {
-		runningFromSlot = false;
-	}
-	if (
-		!runningFromSlot &&
-		!verifySignedSlotManifest(realSlotDir, activeSlot, hostManifest.entrySha256, publicKeys)
-	) {
+	if (!verifySignedSlotManifest(realSlotDir, activeSlot, hostManifest.entrySha256, publicKeys)) {
 		return [];
 	}
 	const trusted: string[] = [];
 	for (const segments of SLOT_AGENT_SEGMENTS) {
-		const resolved = resolveTrustedSlotSubdir(realSlotDir, segments);
-		if (resolved) trusted.push(resolved);
+		trusted.push(...resolveTrustedSlotSubdir(slotDir, realSlotDir, segments));
 	}
-	return trusted;
+	return [...new Set(trusted)];
 }
 
 function collectTrustedRoots(bundled: BundledBots): string[] {
-	const roots = [bundled.dir, ...(bundled.extraDirs ?? [])];
+	const roots: string[] = [];
+	for (const dir of [bundled.dir, ...(bundled.extraDirs ?? [])]) {
+		const resolved = resolve(dir);
+		roots.push(resolved);
+		if (isRegularNonSymlinkDir(resolved)) {
+			try {
+				roots.push(realpathNative(resolved));
+			} catch {
+				// Ignore unreadable realpath; lexical root remains checked.
+			}
+		}
+	}
 	if (bundled.hotSlotTrust) {
 		roots.push(
 			...resolveActiveHotSlotBundledDirs(
@@ -243,33 +263,16 @@ function collectTrustedRoots(bundled: BundledBots): string[] {
 			),
 		);
 	}
-	return [...new Set(roots.map((dir) => resolve(dir)))];
+	return [...new Set(roots)];
 }
 
 function matchTrustedRoot(
 	bundled: BundledBots,
 	target: string,
 ): { readonly root: string; readonly rel: string } | undefined {
-	const roots = collectTrustedRoots(bundled);
-	for (const root of roots) {
+	for (const root of collectTrustedRoots(bundled)) {
 		const rel = isStrictRelativeChild(root, target);
 		if (rel) return { root, rel };
-	}
-	if (!isRegularNonSymlinkFile(target)) return undefined;
-	let realTarget: string;
-	try {
-		realTarget = realpathNative(target);
-	} catch {
-		return undefined;
-	}
-	for (const root of roots) {
-		try {
-			const realRoot = realpathNative(root);
-			const rel = isStrictRelativeChild(realRoot, realTarget);
-			if (rel) return { root: realRoot, rel };
-		} catch {
-			// Skip unreadable root.
-		}
 	}
 	return undefined;
 }
@@ -320,7 +323,7 @@ export function verifyBundledBotDigest(
 	} catch {
 		return { ok: false, error: `Bundled bot file does not exist: ${sourcePath}` };
 	}
-	if (!isRegularNonSymlinkFile(target)) {
+	if (hasSymlinkInRelativePath(matched.root, matched.rel)) {
 		return { ok: false, error: `Bundled bot symlink escapes shipped directory: ${sourcePath}` };
 	}
 	const realRel = isStrictRelativeChild(realRoot, realTarget);

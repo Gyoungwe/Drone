@@ -232,10 +232,20 @@ it("rejects forged signatures, slotId/entrySha256 mismatches, and unsigned slots
 		withSignedHotManifest: false,
 	});
 	writeHotSlotsState(hotSlotsDir, unsigned.slotId);
+	// F2: Ed25519 signature verification is mandatory even when primaryBundledDir is inside the slot.
 	expect(resolveActiveHotSlotBundledDirs(agentDir, appShippedDir, {}, TEST_PUBLIC_KEYS)).toEqual([]);
-	expect(
-		resolveActiveHotSlotBundledDirs(agentDir, unsigned.harnessAgentsDir, {}, TEST_PUBLIC_KEYS),
-	).toContain(realpathNative(unsigned.extHarnessAgentsDir));
+	expect(resolveActiveHotSlotBundledDirs(agentDir, unsigned.harnessAgentsDir, {}, TEST_PUBLIC_KEYS)).toEqual(
+		[],
+	);
+
+	// F2: Missing entrySha256 in signed manifest must fail closed instead of skipping host-manifest binding.
+	const missingEntrySha = seedHotSlot(hotSlotsDir, {
+		seq: 15,
+		bundleSha256: "66666666".padEnd(64, "6"),
+		manifestEntrySha256: "",
+	});
+	writeHotSlotsState(hotSlotsDir, missingEntrySha.slotId);
+	expect(resolveActiveHotSlotBundledDirs(agentDir, appShippedDir, {}, TEST_PUBLIC_KEYS)).toEqual([]);
 });
 
 it("rejects traversal, Windows reserved names, mismatched DRONE_ACTIVE_HOT_SLOT, and intermediate symlinks", () => {
@@ -284,6 +294,47 @@ it("rejects traversal, Windows reserved names, mismatched DRONE_ACTIVE_HOT_SLOT,
 				hotSlotTrust: { agentDir, env: {}, publicKeys: TEST_PUBLIC_KEYS },
 			},
 			join(valid.slotDir, "harness", "agents", "analysis.md"),
+			ANALYSIS_DIGEST,
+			"analysis",
+		),
+	).toMatchObject({ ok: false });
+});
+
+it("rejects external and unsigned directory symlinks pointing into shipped dirs (F2)", () => {
+	const root = makeTempDir();
+	const agentDir = join(root, "agent");
+	const appShippedDir = join(root, "app", "harness", "agents");
+	mkdirSync(appShippedDir, { recursive: true });
+	const hotSlotsDir = join(agentDir, "drone", "nsh", "hot-slots");
+	mkdirSync(hotSlotsDir, { recursive: true });
+
+	writeFileSync(join(appShippedDir, "analysis.md"), ANALYSIS_CONTENT);
+	const evilWorkspaceBots = join(root, "workspace", ".agents", "bots");
+	mkdirSync(join(root, "workspace", ".agents"), { recursive: true });
+	symlinkSync(appShippedDir, evilWorkspaceBots, "junction");
+
+	const uiStagingLink = join(hotSlotsDir, "ui-staging-agents");
+	symlinkSync(appShippedDir, uiStagingLink, "junction");
+
+	const unsignedSlotDir = join(hotSlotsDir, "slots", "0.99.0-unsigned");
+	mkdirSync(unsignedSlotDir, { recursive: true });
+	symlinkSync(join(root, "app", "harness"), join(unsignedSlotDir, "harness"), "junction");
+
+	const bundled = {
+		dir: appShippedDir,
+		digests: { "analysis.md": ANALYSIS_DIGEST },
+		hotSlotTrust: { agentDir, env: {}, publicKeys: TEST_PUBLIC_KEYS },
+	};
+	expect(
+		verifyBundledBotDigest(bundled, join(evilWorkspaceBots, "analysis.md"), ANALYSIS_DIGEST, "analysis"),
+	).toMatchObject({ ok: false });
+	expect(
+		verifyBundledBotDigest(bundled, join(uiStagingLink, "analysis.md"), ANALYSIS_DIGEST, "analysis"),
+	).toMatchObject({ ok: false });
+	expect(
+		verifyBundledBotDigest(
+			bundled,
+			join(unsignedSlotDir, "harness", "agents", "analysis.md"),
 			ANALYSIS_DIGEST,
 			"analysis",
 		),

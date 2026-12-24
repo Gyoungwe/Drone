@@ -25,33 +25,69 @@ interface TrackedTransport {
 	cleanupListeners?: () => void;
 }
 
+const NON_NEGATIVE_INT_RE = /^(?:0|[1-9]\d*)$/u;
+
 function jsonRpcIdKey(id: unknown): string | undefined {
-	if (typeof id === "string") return `s:${id}`;
 	if (typeof id === "number" && Number.isFinite(id)) return `n:${id}`;
+	if (typeof id === "string") {
+		if (NON_NEGATIVE_INT_RE.test(id)) {
+			const parsed = Number(id);
+			if (Number.isSafeInteger(parsed)) return `n:${parsed}`;
+		}
+		return `s:${id}`;
+	}
 	return undefined;
 }
 
-function outgoingRequestKey(message: unknown): string | undefined {
-	if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
-	const rec = message as Record<string, unknown>;
-	if (typeof rec.method !== "string") return undefined;
-	return jsonRpcIdKey(rec.id);
+function asJsonRpcRecords(message: unknown): Record<string, unknown>[] {
+	const items = Array.isArray(message) ? message : [message];
+	const records: Record<string, unknown>[] = [];
+	for (const item of items) {
+		if (item && typeof item === "object" && !Array.isArray(item)) {
+			records.push(item as Record<string, unknown>);
+		}
+	}
+	return records;
 }
 
-function outgoingCancelledKey(message: unknown): string | undefined {
-	if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
-	const rec = message as Record<string, unknown>;
+function cancelledRequestKey(rec: Record<string, unknown>): string | undefined {
 	if (rec.method !== "notifications/cancelled") return undefined;
 	const params = rec.params;
 	if (!params || typeof params !== "object" || Array.isArray(params)) return undefined;
 	return jsonRpcIdKey((params as Record<string, unknown>).requestId);
 }
 
-function incomingResponseKey(message: unknown): string | undefined {
-	if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
-	const rec = message as Record<string, unknown>;
-	if (typeof rec.method === "string") return undefined;
-	return jsonRpcIdKey(rec.id);
+function extractOutgoingKeys(message: unknown): { reqKeys: string[]; cancelKeys: string[] } {
+	const reqKeys: string[] = [];
+	const cancelKeys: string[] = [];
+	for (const rec of asJsonRpcRecords(message)) {
+		const cancelKey = cancelledRequestKey(rec);
+		if (cancelKey) {
+			cancelKeys.push(cancelKey);
+			continue;
+		}
+		if (typeof rec.method === "string") {
+			const reqKey = jsonRpcIdKey(rec.id);
+			if (reqKey) reqKeys.push(reqKey);
+		}
+	}
+	return { reqKeys, cancelKeys };
+}
+
+function extractIncomingSettledKeys(message: unknown): string[] {
+	const settled: string[] = [];
+	for (const rec of asJsonRpcRecords(message)) {
+		const cancelKey = cancelledRequestKey(rec);
+		if (cancelKey) {
+			settled.push(cancelKey);
+			continue;
+		}
+		if (typeof rec.method !== "string") {
+			const respKey = jsonRpcIdKey(rec.id);
+			if (respKey) settled.push(respKey);
+		}
+	}
+	return settled;
 }
 
 /**
@@ -134,21 +170,19 @@ export class HostMcpTransportPool {
 		};
 		offRawClose = raw.onClose(() => markClosed());
 		offRawMessage = raw.onMessage((message) => {
-			const respKey = incomingResponseKey(message);
-			if (respKey) inFlight.delete(respKey);
+			for (const settledKey of extractIncomingSettledKeys(message)) inFlight.delete(settledKey);
 			touch();
 		});
 		const send = async (message: Parameters<McpTransport["send"]>[0], options?: McpTransportSendOptions) => {
 			pendingSends += 1;
 			clearIdle();
-			const reqKey = outgoingRequestKey(message);
-			if (reqKey) inFlight.add(reqKey);
-			const cancelKey = outgoingCancelledKey(message);
-			if (cancelKey) inFlight.delete(cancelKey);
+			const { reqKeys, cancelKeys } = extractOutgoingKeys(message);
+			for (const reqKey of reqKeys) inFlight.add(reqKey);
+			for (const cancelKey of cancelKeys) inFlight.delete(cancelKey);
 			try {
 				await raw.send(message, options);
 			} catch (error) {
-				if (reqKey) inFlight.delete(reqKey);
+				for (const reqKey of reqKeys) inFlight.delete(reqKey);
 				throw error;
 			} finally {
 				pendingSends = Math.max(0, pendingSends - 1);
@@ -173,7 +207,12 @@ export class HostMcpTransportPool {
 			...(raw.sendsHeaders !== undefined ? { sendsHeaders: raw.sendsHeaders } : {}),
 			...(raw.setProtocolVersion ? { setProtocolVersion: (v: string) => raw.setProtocolVersion?.(v) } : {}),
 			async start() {
-				await raw.start();
+				try {
+					await raw.start();
+				} catch (error) {
+					markClosed();
+					throw error;
+				}
 				touch();
 			},
 			send,
