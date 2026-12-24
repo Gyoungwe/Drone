@@ -124,7 +124,8 @@ it("revealInFolder uses fixed argv on win32 and linux and rejects quotes on win3
 	const subDir = join(ws, "plots");
 	mkdirSync(subDir);
 	const file = join(subDir, "chart $(whoami).png");
-	const badWinFiles = [join(ws, 'bad"name.png'), join(ws, "a,b.png")];
+	const badWinFiles =
+		process.platform === "win32" ? [join(ws, "a,b.png")] : [join(ws, 'bad"name.png'), join(ws, "a,b.png")];
 	writeFileSync(file, TINY_PNG);
 	for (const p of badWinFiles) writeFileSync(p, TINY_PNG);
 
@@ -152,7 +153,6 @@ it("revealInFolder uses fixed argv on win32 and linux and rejects quotes on win3
 	await invoke(linuxHandlers, "workspace.revealInFolder", file);
 	expect(linuxSpy.calls[0]?.file).toBe("xdg-open");
 	expect(linuxSpy.calls[0]?.args).toEqual([subDir]);
-
 	await invoke(linuxHandlers, "workspace.revealInFolder", subDir);
 	expect(linuxSpy.calls[1]?.args).toEqual([subDir]);
 });
@@ -196,7 +196,7 @@ it("revealInFolder rejects missing files, symlinks, .pi private paths, and outsi
 
 it("copyImage copies PNG directly on darwin via osascript argv with special chars uninterpolated", async () => {
 	const { ws, ctx } = createFixture();
-	const pngPath = join(ws, 'fig "1" $(id) `ls`.png');
+	const pngPath = join(ws, process.platform === "win32" ? "fig '1' $(id).png" : 'fig "1" $(id) `ls`.png');
 	writeFileSync(pngPath, TINY_PNG);
 
 	const { calls, spy } = makeExecSpy();
@@ -252,7 +252,7 @@ it("copyImage converts JPEG and WebP via sips in a 0o700 temp dir and cleans up 
 	expect(calls[0]?.args.slice(0, 5)).toEqual(["-s", "format", "png", jpgPath, "--out"]);
 	expect(calls[1]?.file).toBe("/usr/bin/osascript");
 	expect(calls[1]?.args.at(-1)).toBe(calls[0]?.args[5]);
-	expect(capturedMode).toBe(0o700);
+	if (process.platform !== "win32") expect(capturedMode).toBe(0o700);
 	expect(existsSync(capturedTmpDir)).toBe(false);
 
 	let failedTmpDir = "";
@@ -377,7 +377,7 @@ it("rejects intermediate symlink dirs and handles leading-dash and control-char 
 	const dashPng = join(ws, "-rf --out.png");
 	mkdirSync(realDir, { recursive: true });
 	writeFileSync(join(realDir, "fig.png"), TINY_PNG);
-	symlinkSync(realDir, symDir);
+	symlinkSync(realDir, symDir, process.platform === "win32" ? "junction" : undefined);
 	writeFileSync(dashPng, TINY_PNG);
 	const { calls, spy } = makeExecSpy();
 	const h = createWorkspaceOsHandlers(ctx, resolveReadFilePath, { platform: "darwin", runExec: spy });
@@ -385,8 +385,8 @@ it("rejects intermediate symlink dirs and handles leading-dash and control-char 
 	for (const [m, p, code] of [
 		["workspace.revealInFolder", join(symDir, "fig.png"), "INVALID_PATH"],
 		["workspace.copyImage", join(symDir, "fig.png"), "INVALID_FILE"],
-		["workspace.revealInFolder", `${ws}/bad\n$(id).png`, "INVALID_PATH"],
-		["workspace.copyImage", `${ws}/bad\0.png`, "INVALID_PATH"],
+		["workspace.revealInFolder", join(ws, "bad\n$(id).png"), "INVALID_PATH"],
+		["workspace.copyImage", join(ws, "bad\0.png"), "INVALID_PATH"],
 	] as const) {
 		await expect(invoke(h, m, p)).rejects.toMatchObject({ code });
 	}

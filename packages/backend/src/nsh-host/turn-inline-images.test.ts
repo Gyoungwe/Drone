@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent, SessionMessage } from "@drone/shared";
@@ -10,7 +10,7 @@ import type { DroneEvent } from "./types";
 
 const tempDirs: string[] = [];
 function makeTmpDir(): string {
-	const dir = mkdtempSync(join(tmpdir(), "drone-inline-img-"));
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "drone-inline-img-")));
 	tempDirs.push(dir);
 	return dir;
 }

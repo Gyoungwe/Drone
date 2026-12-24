@@ -91,9 +91,11 @@ export async function trustedReadOnlyVaultRoots(ctx: NshHostContext): Promise<st
 }
 
 function isWithinCanonicalRoot(candidate: string, root: string): boolean {
-	if (candidate === root) return true;
-	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-	return candidate.startsWith(prefix);
+	const fCand = foldPath(candidate);
+	const fRoot = foldPath(root);
+	if (fCand === fRoot) return true;
+	const prefix = fRoot.endsWith(sep) ? fRoot : `${fRoot}${sep}`;
+	return fCand.startsWith(prefix);
 }
 
 /**

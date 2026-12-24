@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -18,7 +18,7 @@ const TINY_GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAA
 
 const tempDirs: string[] = [];
 function makeTmpDir(): string {
-	const dir = mkdtempSync(join(tmpdir(), "drone-thumb-test-"));
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "drone-thumb-test-")));
 	tempDirs.push(dir);
 	return dir;
 }

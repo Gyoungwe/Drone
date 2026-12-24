@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ const TINY_PNG = Buffer.from(
 
 const tempDirs: string[] = [];
 function makeTmpDir(): string {
-	const dir = mkdtempSync(join(tmpdir(), "drone-mobile-gallery-"));
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "drone-mobile-gallery-")));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -145,10 +145,11 @@ describe("mobile gateway owning-root confinement security", () => {
 		writeFileSync(hiddenVaultFile, TINY_PNG);
 		writeFileSync(piVaultFile, "{}");
 
+		const dirLinkType = process.platform === "win32" ? "junction" : undefined;
 		const vaultSymDir = join(vault, "symdir");
-		symlinkSync(vaultNested, vaultSymDir);
+		symlinkSync(vaultNested, vaultSymDir, dirLinkType);
 		const outsideSymToVault = join(outside, "vault-link");
-		symlinkSync(vault, outsideSymToVault);
+		symlinkSync(vault, outsideSymToVault, dirLinkType);
 
 		const okSigned = await assets.sign({ path: okNested, projectCwd: ws }, "dev-mobile");
 		expect(okSigned.previewKind).toBe("image");
