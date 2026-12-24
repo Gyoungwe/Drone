@@ -25,6 +25,7 @@ import { isProviderEntry } from "./extensions/bundled";
 import { loadFastbrain } from "./extensions/fastbrain";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
+import { withSharedLayaDesktopIntegration } from "./extensions/laya-worker-pool";
 import { broadcastPiBotsEventOnBuses } from "./extensions/pi-bots-host";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
@@ -174,7 +175,10 @@ export class SessionService {
 			keyDir: () => this.options.userDataDir,
 			piBots: this.harness.piBots,
 		});
-		initializeSessionComposition(this, options);
+		initializeSessionComposition(
+			this,
+			withSharedLayaDesktopIntegration(options, () => this.fastbrain),
+		);
 	}
 
 	get modelPrefs(): ModelSettingsService {
@@ -270,6 +274,7 @@ export class SessionService {
 	stopSubagentSession = (...args: SessionsSchemaTypes["stopSubagentSession"]) => this.control.abort(...args);
 	archiveSession = async (sessionId: string) => {
 		this.archive.archiveSession(sessionId);
+		if (this.registry.get(sessionId)) await this.closeSession(sessionId).catch(() => undefined);
 		this.lifecycle.invalidateListCache();
 	};
 	unarchiveSession = async (sessionId: string) => {

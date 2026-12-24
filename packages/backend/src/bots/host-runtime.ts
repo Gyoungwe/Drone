@@ -103,7 +103,12 @@ export class BotHostRuntime {
 	}
 
 	verifyBundled(sourcePath: string, sha256: string, botId?: string): BundledVerifyResult {
-		return verifyBundledBotDigest(this.bundled(), sourcePath, sha256, botId);
+		const bundled = this.bundled();
+		const effective =
+			bundled && !bundled.hotSlotTrust
+				? { ...bundled, hotSlotTrust: { agentDir: this.agentDir() } }
+				: bundled;
+		return verifyBundledBotDigest(effective, sourcePath, sha256, botId);
 	}
 
 	async readRoster(options: { cwd?: string; projectTrusted?: boolean } = {}): Promise<PiBotsDefinition[]> {
@@ -116,7 +121,7 @@ export class BotHostRuntime {
 			agentDir,
 			...(bundled
 				? {
-						extraBundledDirs: [bundled.dir],
+						extraBundledDirs: [...new Set([bundled.dir, ...(bundled.extraDirs ?? [])])],
 						protectedIds: [...PROTECTED_BUNDLED_BOT_IDS],
 					}
 				: {}),

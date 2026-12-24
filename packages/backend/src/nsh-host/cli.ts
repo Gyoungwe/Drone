@@ -168,16 +168,35 @@ function createBackendLoader(
 		const { localFileKeyProtector } = await import("../storage/host-signing-key");
 		const { extensionFilter } = await import("./extension-state");
 		const { getAgentDir } = await import("../session-engine/engine");
+		const agentDir = getAgentDir();
 		const desktopIntegration = {
 			extensionPackageRoots: extensionRoots,
 			appendSystemPrompt: [],
 			additionalSkillPaths: [],
-			extensionFactoryForPath: extensionFilter(getAgentDir(), extensionRoots),
+			extensionFactoryForPath: extensionFilter(agentDir, extensionRoots),
 		};
+		const extraBundledDirs =
+			layout.mode === "packaged" && layout.bundleDir
+				? [
+						join(
+							layout.bundleDir,
+							"extension-packages",
+							"node_modules",
+							"@gyoungwe",
+							"drone-harness",
+							"agents",
+						),
+					]
+				: undefined;
 		const backend = createBackend({
 			dailyDiscovery: false,
 			hostKeyProtector: localFileKeyProtector,
-			bundledBots: { dir: layout.bundledBotsDir, digests: botDigests },
+			bundledBots: {
+				dir: layout.bundledBotsDir,
+				...(extraBundledDirs ? { extraDirs: extraBundledDirs } : {}),
+				digests: botDigests,
+				hotSlotTrust: { agentDir },
+			},
 			desktopIntegration,
 			renderPdfPages: createHostPdfRenderer(() => callHost),
 		});

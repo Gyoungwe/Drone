@@ -28,6 +28,7 @@ type Service = {
 			id: string,
 			outcome: Omit<ResolveDecisionOutcomeInput, "traceId" | "question">,
 		): Promise<boolean>;
+		decide?(request: { question: string; input: Record<string, unknown> }): Promise<unknown>;
 	};
 	localLaya: {
 		getStatus(): Promise<LocalLayaStatusView>;
@@ -36,6 +37,8 @@ type Service = {
 		uninstall(): Promise<LocalLayaStatusView>;
 		importLocalModelDir(dir: string): Promise<LocalLayaStatusView>;
 		onProgress(cb: (status: LocalLayaStatusView) => void): () => void;
+		resolveActiveEndpoint?(): Promise<{ baseUrl: string; apiKey: string; modelId: string } | null>;
+		getWorkerPid?(): number | null;
 		dispose(): Promise<void>;
 	};
 	screen: RoutineScreen;

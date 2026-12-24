@@ -66,5 +66,11 @@ export interface SessionServiceOptions {
 		/** `node_modules` roots holding the bundled pure Pi extensions (first root that has them wins). */
 		extensionPackageRoots?: string[];
 		additionalPromptTemplatePaths?: string[];
+		extensionFactoryForPath?: (
+			path: string,
+		) =>
+			| Promise<import("./session-engine/sdk").ExtensionFactory | undefined>
+			| import("./session-engine/sdk").ExtensionFactory
+			| undefined;
 	};
 }

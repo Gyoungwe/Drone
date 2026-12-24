@@ -207,6 +207,12 @@ export class ProjectResourceLoader {
 				additionalExtensionPaths?: string[];
 				extensionPackageRoots?: string[];
 				additionalPromptTemplatePaths?: string[];
+				extensionFactoryForPath?: (
+					path: string,
+				) =>
+					| Promise<import("../session-engine/sdk").ExtensionFactory | undefined>
+					| import("../session-engine/sdk").ExtensionFactory
+					| undefined;
 			};
 			/** Bundled pure Pi extensions (main sessions load all their entries). */
 			bundledExtensions?: () => readonly BundledExtensionPackage[];

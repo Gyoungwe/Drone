@@ -12,6 +12,7 @@ import type { CredentialStore } from "@earendil-works/pi-ai";
 
 export type { CredentialStore } from "@earendil-works/pi-ai";
 export { createProvider, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+export { classify as classifyTypesafeSystemOne } from "@earendil-works/pi-ai/api/typesafe-system-one";
 export { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 
 const piCoreRequire = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -40,6 +41,7 @@ export type {
 	McpExtensionOptions,
 	McpServerConfig,
 	McpServerEntry,
+	McpTransportFactory,
 	ProjectTrustUpdate,
 	SessionEntry,
 	ToolDefinition,

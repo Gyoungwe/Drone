@@ -36,6 +36,9 @@ describe("mobile gateway inline image gallery parity", () => {
 		expect(MOBILE_WEB_CSS).toContain(".img-gallery");
 		expect(MOBILE_WEB_CSS).toContain(".img-gallery.cols-3");
 		expect(MOBILE_WEB_CSS).toContain(".img-tile.missing");
+		expect(MOBILE_WEB_CSS).toContain("--user-bubble: #EFE9DD");
+		expect(MOBILE_WEB_CSS).toContain("--user-bubble: #2D2A24");
+		expect(MOBILE_WEB_CSS).toContain("background: var(--user-bubble); color: var(--user-bubble-ink)");
 	});
 
 	it("signs bound Knowledge Vault images when path is outside active projectCwd", async () => {
