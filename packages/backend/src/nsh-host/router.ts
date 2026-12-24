@@ -1,32 +1,17 @@
-import { basename } from "node:path";
 import type {
-	ResearchPlanProjectGroup,
-	ResearchPlanSummaryItem,
 	ResearchPlansListGroupedInput,
 	ResearchPlansListGroupedResult,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { CalendarStore, CalendarStoreError } from "../dispatch/calendar-store";
+import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
 import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
 import { createHarnessConfigHandlers } from "./handlers/harness-config";
 import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
 import { createMemoryHandlers } from "./handlers/memory";
 import { createOpsHandlers } from "./handlers/ops";
-import {
-	buildPlanFilter,
-	canonCached,
-	createResearchPlanHandlers,
-	extractRecordList,
-	foldPlanPath,
-	groupByPlanId,
-	matchesPlanRow,
-	openPlansSqlite,
-	readPlanMeta,
-	readPlansLedgerJson,
-	resolveSafeStoreFile,
-} from "./handlers/research-plans";
-import { asRec, asStr, type Rec } from "./handlers/research-plans-board-project";
-import { mapPlanStatus } from "./handlers/research-plans-project";
+import { createResearchPlanHandlers } from "./handlers/research-plans";
+import { asRec } from "./handlers/research-plans-board-project";
 import { createRsiAuditHandlers } from "./handlers/rsi-audit";
 import { createTelemetryHandlers } from "./handlers/session-telemetry";
 import { createSessionHandlers } from "./handlers/sessions";
@@ -83,129 +68,40 @@ function createCalendarOps(ctx: NshHostContext): Record<string, RpcHandler> {
 	};
 }
 
-function toPlanSummary(
-	row: Rec,
-	ticketCount: number,
-	memberCount: number,
-	storageBackend: "sqlite" | "jsonl",
-): ResearchPlanSummaryItem | null {
-	const planId = asStr(row.planId ?? row.plan_id);
-	if (!planId) return null;
-	const projectDir = asStr(row.projectDir ?? row.project_dir);
-	const { projectName, sessionId } = readPlanMeta(row, projectDir);
-	return {
-		planId,
-		title: asStr(row.title) ?? planId,
-		...(projectDir ? { projectDir } : {}),
-		...(projectName ? { projectName } : {}),
-		...(sessionId ? { sessionId } : {}),
-		status: mapPlanStatus(row.status),
-		storageBackend,
-		ticketCount,
-		memberCount,
-		createdAt: asStr(row.createdAt ?? row.created_at) ?? new Date(0).toISOString(),
-		updatedAt: asStr(row.updatedAt ?? row.updated_at) ?? new Date(0).toISOString(),
-	};
-}
-
-function groupPlanSummaries(items: readonly ResearchPlanSummaryItem[]): ResearchPlanProjectGroup[] {
-	const cache = new Map<string, string | null>();
-	const buckets = new Map<
-		string,
-		{ projectDir: string; projectName: string; plans: ResearchPlanSummaryItem[] }
-	>();
-	for (const item of items) {
-		const key = item.projectDir ? (canonCached(item.projectDir, cache) ?? foldPlanPath(item.projectDir)) : "";
-		const b = buckets.get(key) ?? {
-			projectDir: item.projectDir ?? "",
-			projectName: item.projectName ?? (item.projectDir ? basename(item.projectDir) : "Unassigned"),
-			plans: [],
-		};
-		b.plans.push(item);
-		buckets.set(key, b);
-	}
-	return [...buckets.values()]
-		.map((b) => {
-			b.plans.sort((a, c) => c.updatedAt.localeCompare(a.updatedAt) || a.planId.localeCompare(c.planId));
-			const head = b.plans[0];
-			return {
-				projectDir: head?.projectDir ?? b.projectDir,
-				projectName: head?.projectName ?? b.projectName,
-				updatedAt: head?.updatedAt ?? new Date(0).toISOString(),
-				planCount: b.plans.length,
-				plans: b.plans,
-			};
-		})
-		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.projectDir.localeCompare(b.projectDir));
-}
-
 async function listGroupedPlans(
-	agentDir: string,
+	ctx: NshHostContext,
 	rawInput?: unknown,
 ): Promise<ResearchPlansListGroupedResult> {
+	const store = loadPiBotsStoreSync(ctx.extensionRoots);
+	if (!store) return { groups: [] };
 	const input = asRec(rawInput) as ResearchPlansListGroupedInput | null;
-	const filter = buildPlanFilter(input ?? undefined);
-	if (filter.hasProjectFilter && !filter.targetProject) return { groups: [] };
-	const sqlite = resolveSafeStoreFile(agentDir, "plans.sqlite");
-	if (sqlite) {
-		try {
-			const db = await openPlansSqlite(sqlite.path, sqlite.dir);
-			if (!db) return { groups: [] };
-			try {
-				const rows = (
-					db.prepare("SELECT * FROM plans ORDER BY updated_at DESC, plan_id ASC").all() as Rec[]
-				).filter((r) => matchesPlanRow(r, filter));
-				if (rows.length === 0) return { groups: [] };
-				const hasMembers = Boolean(
-					db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='swarm_members'").get(),
-				);
-				const tc = new Map(
-					(db.prepare("SELECT plan_id, COUNT(*) AS cnt FROM tickets GROUP BY plan_id").all() as Rec[]).map(
-						(r) => [asStr(r.plan_id) ?? "", Number(r.cnt ?? 0)],
-					),
-				);
-				const mc = hasMembers
-					? new Map(
-							(
-								db
-									.prepare("SELECT plan_id, COUNT(*) AS cnt FROM swarm_members GROUP BY plan_id")
-									.all() as Rec[]
-							).map((r) => [asStr(r.plan_id) ?? "", Number(r.cnt ?? 0)]),
-						)
-					: new Map<string, number>();
-				const items = rows.flatMap((r) => {
-					const id = asStr(r.plan_id) ?? "";
-					const s = toPlanSummary(r, tc.get(id) ?? 0, mc.get(id) ?? 0, "sqlite");
-					return s ? [s] : [];
-				});
-				return { groups: groupPlanSummaries(items) };
-			} finally {
-				db.close();
-			}
-		} catch {
-			return { groups: [] };
-		}
-	}
-	const json = resolveSafeStoreFile(agentDir, "plans-ledger.json");
-	if (!json) return { groups: [] };
-	try {
-		const parsed = readPlansLedgerJson(json.path);
-		const rawPlans = asRec(parsed?.plans);
-		if (!rawPlans) return { groups: [] };
-		const tc = groupByPlanId(parsed?.tickets);
-		const mc = groupByPlanId(parsed?.members);
-		const items = Object.values(rawPlans).flatMap((entry) => {
-			const rec = asRec(entry);
-			if (!rec || !matchesPlanRow(rec, filter)) return [];
-			const id = asStr(rec.planId ?? rec.plan_id) ?? "";
-			const mCount = mc.get(id)?.length ?? extractRecordList(rec.members).length;
-			const s = toPlanSummary(rec, tc.get(id)?.length ?? 0, mCount, "jsonl");
-			return s ? [s] : [];
-		});
-		return { groups: groupPlanSummaries(items) };
-	} catch {
-		return { groups: [] };
-	}
+	const hasProject = input !== null && Object.hasOwn(input, "projectDir") && input.projectDir !== undefined;
+	const res = store.readGroupedPlansOverview(
+		ctx.agentDir,
+		hasProject ? { projectDir: input.projectDir } : undefined,
+	);
+	if (!res.ok) return { groups: [] };
+	return {
+		groups: res.groups.map((g) => ({
+			projectDir: g.projectDir,
+			projectName: g.projectName,
+			updatedAt: g.updatedAt,
+			planCount: g.planCount,
+			plans: g.plans.map((p) => ({
+				planId: p.planId,
+				title: p.title,
+				...(p.projectDir ? { projectDir: p.projectDir } : {}),
+				...(p.projectName ? { projectName: p.projectName } : {}),
+				...(p.sessionId ? { sessionId: p.sessionId } : {}),
+				status: p.status,
+				storageBackend: p.storageBackend,
+				ticketCount: p.ticketCount,
+				memberCount: p.memberCount,
+				createdAt: p.createdAt,
+				updatedAt: p.updatedAt,
+			})),
+		})),
+	};
 }
 
 function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcHandler>): void {
@@ -264,7 +160,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...opsHandlers,
 			...createCalendarOps(ctx),
 			...createResearchPlanHandlers(ctx),
-			"researchPlans.listGrouped": (raw) => listGroupedPlans(ctx.agentDir, raw),
+			"researchPlans.listGrouped": (raw) => listGroupedPlans(ctx, raw),
 			...createRsiAuditHandlers(ctx),
 			...createSettingsHandlers(ctx),
 			...createSkillRepoRemover(ctx),

@@ -1,11 +1,10 @@
-import { join } from "node:path";
+import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
 import type { PiBotsHandoffRecord, PiBotsRunRecord, PiBotsStoreLibrary } from "../extensions/pi-bots-store";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { RECEIPT_TYPE } from "../session/custom-entries";
 import type { RegisteredSession } from "../session/registry";
 import type { SubagentHandoffSnapshot } from "./client-types";
 import { asRec, asStr, isMarkedIsolated } from "./handlers/research-plans-board-project";
-import { readJsonBounded } from "./handoff-reconcile";
 import {
 	hasPlanStoreFiles,
 	isRunIsolatedInPlan,
@@ -34,11 +33,16 @@ export function findMatchingEnvelope(
 	run: { runId: string; from?: string; to: string },
 	handoff: { id: string; createdAt?: string; outcome?: string; verdict?: string },
 ) {
-	const index = asRec(
-		readJsonBounded(join(agentDir, "pi-bots", "messages.json"), MAX_MESSAGES_FILE_BYTES, []),
-	);
-	if (index?.v !== 2 || !Array.isArray(index.messages)) return undefined;
-	const matches = index.messages
+	const store = loadPiBotsStoreSync();
+	if (!store) return undefined;
+	const ledger = store.readMessagesLedger(agentDir, {
+		maxBytes: MAX_MESSAGES_FILE_BYTES,
+		kind: "done",
+		from: run.to,
+		...(run.from ? { to: run.from } : {}),
+	});
+	if (!ledger.ok) return undefined;
+	const matches = ledger.messages
 		.map(asRec)
 		.filter(
 			(m) =>
@@ -147,7 +151,11 @@ async function resolvePlanAccess(
 		const plan = idx.plans.find((p) => p.planId === planId);
 		if (
 			!plan ||
-			isRunIsolatedInPlan(plan, run, { isolatedSessionIds: idx.isolatedSessionIds, strictUnassigned: true })
+			isRunIsolatedInPlan(plan, run, {
+				isolatedSessionIds: idx.isolatedSessionIds,
+				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+				strictUnassigned: true,
+			})
 		)
 			return { allowed: false };
 		return { allowed: true, displayName: resolveMemberDisplayName(plan, run) ?? initialDisplay };
@@ -156,7 +164,11 @@ async function resolvePlanAccess(
 	let displayName = initialDisplay;
 	for (const plan of idx.plans) {
 		if (
-			isRunIsolatedInPlan(plan, run, { isolatedSessionIds: idx.isolatedSessionIds, strictUnassigned: false })
+			isRunIsolatedInPlan(plan, run, {
+				isolatedSessionIds: idx.isolatedSessionIds,
+				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+				strictUnassigned: false,
+			})
 		)
 			return { allowed: false };
 		displayName = displayName ?? resolveMemberDisplayName(plan, run);

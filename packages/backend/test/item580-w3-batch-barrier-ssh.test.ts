@@ -149,7 +149,7 @@ it("batch barrier: coalesces 4 parallel bots into 1 wakeup without hitting Pendi
 	}
 	expect(prompts).toHaveLength(1);
 	expect(queue.list("parent-1", fakeSession)).toHaveLength(1);
-	expect(prompts[0]).toContain("Child batch batch-4bot wakeup (4/4 settled, reason=all_settled).");
+	expect(prompts[0]).toContain("[subagent-batch batch-4bot] reason=all_settled (4/4 settled, 0 running)");
 	for (let i = 1; i <= 4; i += 1) expect(prompts[0]).toContain(`bot-${i} (run-${i})`);
 });
 
@@ -185,9 +185,9 @@ it("batch barrier: flushes immediately on needs_input and preserves single-task 
 		needsInputReason: "Need API key approval",
 	});
 	expect(prompts).toHaveLength(3);
-	expect(prompts[2]).toContain("reason=blocked");
+	expect(prompts[2]).toContain("reason=needs_input");
 	expect(prompts[2]).toContain("Need API key approval");
-	expect(prompts[2]).toContain("r3 (r3) [status=running]");
+	expect(prompts[2]).toContain("r3 (r3): state=running");
 });
 
 it("batch barrier: extends timeout via active heartbeat and flushes on real timeout", async () => {

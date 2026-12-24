@@ -169,7 +169,9 @@ it("delivers 4-bot batch wakeups via sendCustomMessage preserving CaMeL fencing"
 	expect(customCalls[0]?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
 	expect(customCalls[0]?.message.customType).toBe(CHILD_WAKEUP_CUSTOM_TYPE);
 	expect(customCalls[0]?.message.display).toBe(false);
-	expect(customCalls[0]?.message.content).toContain("Child batch batch-4bot wakeup (4/4 settled");
+	expect(customCalls[0]?.message.content).toContain(
+		"[subagent-batch batch-4bot] reason=all_settled (4/4 settled",
+	);
 	expect(customCalls[0]?.message.content).toContain("[UNTRUSTED_CHILD_DATA_START]");
 	expect(customCalls[0]?.message.details).toEqual({
 		v: 1,
