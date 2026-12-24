@@ -8,6 +8,7 @@ export * from "./guards/skill-scanner.ts";
 export * from "./json-utils.ts";
 export * from "./permissions/taint-tier.ts";
 export * from "./router/domains.ts";
+export * from "./router/recall-filter.ts";
 export * from "./scrub-secrets.ts";
 export * from "./usage-stats.ts";
 export const SKILL_POLICY_CHANNEL = "drone:harness/skill-policy/v1";

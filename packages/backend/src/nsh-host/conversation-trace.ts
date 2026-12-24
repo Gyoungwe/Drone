@@ -1,8 +1,8 @@
-import type { ContextRecall, RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
+import type { RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
-import { sanitizeErrorMessage } from "./hardening";
+import { cleanTraceText as clean, recallSteps } from "./recall-steps";
 import { isChildWakeupMarker, isReceiptMarker, resolveWakeupNotice } from "./receipt-projection";
 import { replayReceiptsWithStore } from "./receipt-replay";
 import type { ReceiptScope } from "./receipt-store";
@@ -14,37 +14,8 @@ import {
 import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
 import { attachTurnDeliverables } from "./turn-deliverables";
 
-const clean = (text: string) =>
-	sanitizeErrorMessage(text)
-		.replaceAll(/[\r\n\0]/g, " ")
-		.replaceAll(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp)\/)[^\s]+/gi, "[本地路径]")
-		.slice(0, 160);
-export function recallSteps(recall: ContextRecall): Step[] {
-	const steps: Step[] = [];
-	const count = recall.durableCount + recall.observationCount;
-	if (count)
-		steps.push({
-			id: "memory",
-			kind: "memory",
-			label: "召回记忆",
-			status: "done",
-			sourceCount: count,
-			sources: recall.memoryTitles.map((title) => ({ title: clean(title) })),
-		});
-	if (recall.knowledgeCount)
-		steps.push({
-			id: "knowledge",
-			kind: "knowledge",
-			label: "读取知识库",
-			status: "done",
-			sourceCount: recall.knowledgeCount,
-			sources: recall.knowledgeItems.map(({ title, path }) => ({
-				title: clean(title),
-				...(!/^(?:[\\/]|\w:)|\.\.|[\0\r\n]/.test(path) && clean(path) === path ? { path } : {}),
-			})),
-		});
-	return steps;
-}
+export { recallSteps };
+
 const actions = new Map([
 	["tool_search", "查找工具"],
 	["capability_load", "展开能力"],

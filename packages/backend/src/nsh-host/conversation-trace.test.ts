@@ -312,3 +312,77 @@ it("maps internal child wakeup user messages to clean system notices without aff
 		},
 	]);
 });
+
+it("filters noisy commands, deduplicates recall titles, and keeps sourceCount equal to sources.length", () => {
+	const steps = recallSteps({
+		durableCount: 3,
+		observationCount: 2,
+		knowledgeCount: 3,
+		memoryTitles: [
+			"实验记录",
+			"python3 script.py",
+			"chmod +x run.sh",
+			"cd /tmp && ls",
+			"```bash\necho hi\n```",
+			"实验记录",
+			"绘图口径",
+		],
+		knowledgeItems: [
+			{ title: "质控标准", path: "notes/qc.md" },
+			{ title: "质控标准", path: "notes/qc.md" },
+			{ title: "分析流程", path: "notes/pipeline.md" },
+		],
+	});
+	expect(steps).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: 2,
+			sources: [{ title: "实验记录" }, { title: "绘图口径" }],
+		},
+		{
+			id: "knowledge",
+			kind: "knowledge",
+			label: "读取知识库",
+			status: "done",
+			sourceCount: 2,
+			sources: [
+				{ title: "质控标准", path: "notes/qc.md" },
+				{ title: "分析流程", path: "notes/pipeline.md" },
+			],
+		},
+	]);
+
+	// When all memory titles are raw shell commands or code blocks, omit the memory step completely.
+	expect(
+		recallSteps({
+			durableCount: 0,
+			observationCount: 2,
+			knowledgeCount: 0,
+			memoryTitles: ["python3 script.py", "chmod +x run.sh"],
+			knowledgeItems: [],
+		}),
+	).toEqual([]);
+
+	// Count-only recall without titles retains the aggregate count for backwards compatibility.
+	expect(
+		recallSteps({
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 0,
+			memoryTitles: [],
+			knowledgeItems: [],
+		}),
+	).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: 3,
+			sources: [],
+		},
+	]);
+});

@@ -1,3 +1,5 @@
+import { cleanRecallTitles } from "@gyoungwe/drone-contracts/recall-filter";
+
 /**
  * First-turn automatic context recall entry (`drone-context-recall`, emitted by backend memory harness
  * via `pi.appendEntry`): carries durable/observation memory counts, recalled memory titles, and related
@@ -132,20 +134,20 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 	if (durableCount + observationCount + knowledgeCount <= 0 && !recallGate && !recallRerank) return undefined;
 
 	const rawTitles = Array.isArray(d.memoryTitles) ? d.memoryTitles : [];
-	const memoryTitles: string[] = [];
-	for (const item of rawTitles) {
-		const title = cleanString(item, 160);
-		if (title) memoryTitles.push(title);
-		if (memoryTitles.length >= MAX_ITEMS) break;
-	}
+	const memoryTitles = cleanRecallTitles(
+		rawTitles.map((item) => cleanString(item, 160)).filter((t): t is string => Boolean(t)),
+		MAX_ITEMS,
+	);
 
 	const rawKnowledge = Array.isArray(d.knowledgeItems) ? d.knowledgeItems : [];
 	const knowledgeItems: ContextRecallKnowledgeItem[] = [];
+	const seenKnowledgePaths = new Set<string>();
 	for (const item of rawKnowledge) {
 		if (!item || typeof item !== "object") continue;
 		const rec = item as { path?: unknown; title?: unknown };
 		const path = cleanString(rec.path, 240);
-		if (!path) continue;
+		if (!path || seenKnowledgePaths.has(path)) continue;
+		seenKnowledgePaths.add(path);
 		const title = cleanString(rec.title, 160) ?? path;
 		knowledgeItems.push({ path, title });
 		if (knowledgeItems.length >= MAX_ITEMS) break;

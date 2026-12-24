@@ -57,6 +57,41 @@ describe("context-recall codec", () => {
 	});
 });
 
+describe("context-recall noise filtering", () => {
+	it("filters raw shell commands and deduplicates memoryTitles and knowledgeItems", () => {
+		expect(
+			decodeContextRecall({
+				durableCount: 2,
+				observationCount: 1,
+				knowledgeCount: 2,
+				memoryTitles: [
+					"绘图口径",
+					"python3 script.py",
+					"chmod +x run.sh",
+					"cd /tmp && ls",
+					"```bash\npython3 x.py\n```",
+					"绘图口径",
+					"修改 plot.R",
+				],
+				knowledgeItems: [
+					{ path: "notes/a.md", title: "Note A" },
+					{ path: "notes/a.md", title: "Note A" },
+					{ path: "notes/b.md", title: "Note B" },
+				],
+			}),
+		).toEqual({
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 2,
+			memoryTitles: ["绘图口径", "修改 plot.R"],
+			knowledgeItems: [
+				{ path: "notes/a.md", title: "Note A" },
+				{ path: "notes/b.md", title: "Note B" },
+			],
+		});
+	});
+});
+
 describe("context-recall transcript grouping", () => {
 	it("appends context_recall idempotently and groups Jev + recall into a ProcessSegment even without tools", () => {
 		const recall = {
