@@ -94,3 +94,82 @@ it("protects Layer 2 user regression cases against regression", () => {
 	expect(gate.status).toBe("blocked");
 	expect(gate.regressedCaseIds).toContain("l2-short-custom");
 });
+
+it("fails closed on empty/disabled Layer 1, malformed samples, missing expected fields, and invalid types", () => {
+	expect(
+		evaluateSampleOffline(
+			{ id: "empty-exp", question: "bot-dispatch.v1", input: { prompt: "继续" }, expected: {} },
+			BUILTIN_HARNESS_EFFECTIVE,
+		),
+	).toBe(false);
+	expect(
+		evaluateSampleOffline(
+			{
+				id: "bad-type",
+				question: "recall-gate.v1",
+				input: { prompt: "继续" },
+				expected: { needRecall: "false" },
+			},
+			BUILTIN_HARNESS_EFFECTIVE,
+		),
+	).toBe(false);
+	expect(
+		evaluateSampleOffline(
+			{
+				id: "bad-mem",
+				question: "memory-write-gate.v1",
+				input: { text: "记住：默认用 GRCh38" },
+				expected: { shouldWrite: Number.NaN },
+			},
+			BUILTIN_HARNESS_EFFECTIVE,
+		),
+	).toBe(false);
+	expect(evaluateSampleOffline(null as never, BUILTIN_HARNESS_EFFECTIVE)).toBe(false);
+
+	const emptyL1 = evaluateHarnessPatchGate({
+		baseGlobalOverride: {},
+		scope: "global",
+		patch: { domainAliases: { "single-cell-omics": ["seurat-v5-harmony"] } },
+		layer1Cases: [],
+		newFailureCases: [NEW_SEURAT_CASE],
+	});
+	expect(emptyL1.status).toBe("blocked");
+	expect(emptyL1.reasons.some((r) => r.includes("Layer 1 benchmark is empty"))).toBe(true);
+
+	const badScope = evaluateHarnessPatchGate({
+		baseGlobalOverride: {},
+		scope: "admin" as never,
+		patch: {},
+	});
+	expect(badScope.status).toBe("blocked");
+
+	const nonArrayCases = evaluateHarnessPatchGate({
+		baseGlobalOverride: {},
+		scope: "global",
+		patch: {},
+		layer2Cases: "not-an-array" as never,
+	});
+	expect(nonArrayCases.status).toBe("blocked");
+
+	const badInput = evaluateHarnessPatchGate(null as never);
+	expect(badInput.status).toBe("blocked");
+
+	// Layer 1 + Layer 2 ID collision must not mask a Layer 1 regression
+	const collision = evaluateHarnessPatchGate({
+		baseGlobalOverride: {},
+		scope: "global",
+		patch: { domainAliases: { "single-cell-omics": ["继续", "seurat-v5-harmony"] } },
+		layer2Cases: [
+			{
+				id: "short-01",
+				question: "bot-dispatch.v1",
+				input: { prompt: "谢谢" },
+				expected: { route: "none", autoUnlock: false },
+			},
+		],
+		newFailureCases: [NEW_SEURAT_CASE],
+	});
+	expect(collision.status).toBe("blocked");
+	expect(collision.regressions).toBeGreaterThanOrEqual(1);
+	expect(collision.regressedCaseIds).toContain("short-01");
+});

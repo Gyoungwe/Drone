@@ -209,9 +209,15 @@ export function scanDecisionCorpus(
 	anomalies: RsiAuditAnomalies,
 ): { totalRows: number; highConfOverrides: number; fallbackRows: number } {
 	const stats = { totalRows: 0, highConfOverrides: 0, fallbackRows: 0 };
-	const files = listRecentFiles(join(agentDir, "drone", "decision-corpus"), ".jsonl", cutoffMs, false);
+	const files = listRecentFiles(
+		join(agentDir, "drone", "decision-corpus"),
+		".jsonl",
+		cutoffMs,
+		false,
+		agentDir,
+	);
 	for (const item of files) {
-		const raw = readBoundedFile(item.path, budget);
+		const raw = readBoundedFile(item.path, budget, agentDir);
 		if (!raw) continue;
 		for (const line of raw.split("\n")) {
 			if (!line.trim()) continue;
@@ -248,7 +254,7 @@ export function scanBotRuns(
 	projectRoots: readonly string[],
 ): { runId: string; botId: string; summary: string }[] {
 	const verifiedPassRuns: { runId: string; botId: string; summary: string }[] = [];
-	const runsRaw = readBoundedFile(join(agentDir, "pi-bots", "runs.json"), budget);
+	const runsRaw = readBoundedFile(join(agentDir, "pi-bots", "runs.json"), budget, agentDir);
 	if (!runsRaw) return verifiedPassRuns;
 	try {
 		const parsed = JSON.parse(runsRaw) as { runs?: Record<string, unknown>[] } | Record<string, unknown>[];

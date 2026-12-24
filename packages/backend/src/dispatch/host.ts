@@ -36,20 +36,30 @@ export interface ResolvedDispatchBudget {
 	readonly maxTurns: number;
 }
 
-function capDownward(override: number | undefined, fallback: number): number {
-	if (typeof override !== "number" || !Number.isFinite(override) || override <= 0) return fallback;
-	return Math.max(1, Math.min(fallback, Math.floor(override)));
+function capDownward(field: string, override: number | undefined, fallback: number): number {
+	if (override === undefined) return fallback;
+	if (typeof override !== "number" || !Number.isFinite(override) || override < 1) {
+		throw new RangeError(`Invalid dispatch budget override for ${field}: must be a finite number >= 1`);
+	}
+	return Math.min(fallback, Math.floor(override));
 }
 
-/** Clamps optional budget overrides strictly downward (never looser than host defaults). */
+/** Clamps optional budget overrides strictly downward (never looser than host defaults); fails closed on invalid values. */
 export function clampDispatchBudget(overrides?: DispatchBudgetOverrides): ResolvedDispatchBudget {
+	if (
+		overrides !== undefined &&
+		(typeof overrides !== "object" || overrides === null || Array.isArray(overrides))
+	) {
+		throw new RangeError("Invalid dispatch budget overrides: expected an object");
+	}
 	return {
 		maxEffectiveTokens: capDownward(
+			"maxEffectiveTokens",
 			overrides?.maxEffectiveTokens,
 			DEFAULT_DISPATCH_BUDGET.maxEffectiveTokens,
 		),
-		maxWallMs: capDownward(overrides?.maxWallMs, DEFAULT_DISPATCH_BUDGET.maxWallMs),
-		maxTurns: capDownward(overrides?.maxTurns, DEFAULT_DISPATCH_BUDGET.maxTurns),
+		maxWallMs: capDownward("maxWallMs", overrides?.maxWallMs, DEFAULT_DISPATCH_BUDGET.maxWallMs),
+		maxTurns: capDownward("maxTurns", overrides?.maxTurns, DEFAULT_DISPATCH_BUDGET.maxTurns),
 	};
 }
 
@@ -234,6 +244,7 @@ export async function executeBotDispatchCommand(
 	input: DispatchRunInput,
 ): Promise<DispatchRunResult> {
 	const budget = clampDispatchBudget(input.budget);
+	if (input.signal.aborted) return { exitCode: 1, error: "dispatch-aborted" };
 	const startedAt = Date.now();
 	const meta = await sessions.createSession({ cwd: input.cwd });
 	const watchedSessions = new Set<string>([meta.sessionId]);
@@ -247,14 +258,10 @@ export async function executeBotDispatchCommand(
 		void Promise.resolve(sessions.abort?.(meta.sessionId)).catch(() => undefined);
 	};
 	const onSignalAbort = () => triggerAbort("dispatch-aborted");
-	if (input.signal.aborted) onSignalAbort();
-	else input.signal.addEventListener("abort", onSignalAbort, { once: true });
+	input.signal.addEventListener("abort", onSignalAbort, { once: true });
 
-	const wallTimer =
-		budget.maxWallMs < DEFAULT_DISPATCH_BUDGET.maxWallMs
-			? setTimeout(() => triggerAbort("budget-wall-ms-exceeded"), budget.maxWallMs)
-			: undefined;
-	wallTimer?.unref?.();
+	const wallTimer = setTimeout(() => triggerAbort("budget-wall-ms-exceeded"), budget.maxWallMs);
+	wallTimer.unref?.();
 
 	const unsub = sessions.onEvent?.((sessionId, event) => {
 		if (!watchedSessions.has(sessionId)) return;

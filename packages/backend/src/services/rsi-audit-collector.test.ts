@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { collectAuditBundle, RSI_MAX_BUNDLE_BYTES, serializeAuditBundle } from "./rsi-audit-collector";
+import { scrubRsiMarkdown, scrubRsiText, scrubRsiValue } from "./rsi-audit-scrub";
 
 const tempDirs: string[] = [];
 
@@ -13,13 +14,8 @@ function makeTempDir(prefix: string): string {
 	return dir;
 }
 
-function trySymlinkFile(target: string, linkPath: string): boolean {
-	try {
-		symlinkSync(target, linkPath, "file");
-		return true;
-	} catch {
-		return false;
-	}
+function linkDirCrossPlatform(targetDir: string, linkPath: string): void {
+	symlinkSync(targetDir, linkPath, process.platform === "win32" ? "junction" : "dir");
 }
 
 function seedTelemetry(agentDir: string, nowIso: string): void {
@@ -124,10 +120,17 @@ function seedAnomaliesFixture(agentDir: string, projectRoot: string): void {
 			JSON.stringify({ role: "assistant", usage: { totalTokens: 72000 } }),
 		].join("\n"),
 	);
-	const outsideFile = join(projectRoot, "outside.jsonl");
-	writeFileSync(outsideFile, JSON.stringify({ role: "user", content: "OUTSIDE_SECRET_TOKEN" }));
-	trySymlinkFile(outsideFile, join(sessionsDir, "symlinked.jsonl"));
+	const outsideDir = join(projectRoot, "outside-sessions");
+	mkdirSync(outsideDir, { recursive: true });
+	writeFileSync(
+		join(outsideDir, "escaped.jsonl"),
+		JSON.stringify({ role: "user", content: "OUTSIDE_SECRET_TOKEN" }),
+	);
+	linkDirCrossPlatform(outsideDir, join(sessionsDir, "linked-sub"));
+	seedCorpusAndBotRuns(agentDir);
+}
 
+function seedCorpusAndBotRuns(agentDir: string): void {
 	const corpusDir = join(agentDir, "drone", "decision-corpus");
 	mkdirSync(corpusDir, { recursive: true });
 	writeFileSync(
@@ -139,7 +142,6 @@ function seedAnomaliesFixture(agentDir: string, projectRoot: string): void {
 			outcome: { userAction: "overridden" },
 		}),
 	);
-
 	const botsDir = join(agentDir, "pi-bots");
 	mkdirSync(botsDir, { recursive: true });
 	writeFileSync(
@@ -255,4 +257,72 @@ it("enforces <= 32 KiB bundle cap even with oversized anomaly lists", () => {
 		memoryGroom: { supported: false, totalCount: 0, mergeCount: 0, supersedeCount: 0, compressCount: 0 },
 	});
 	expect(Buffer.byteLength(json, "utf8")).toBeLessThanOrEqual(RSI_MAX_BUNDLE_BYTES);
+});
+
+it("blocks parent-directory symlink/junction escape on pi-bots and drone subdirs", async () => {
+	const agentDir = makeTempDir("rsi-parent-sym-");
+	const outside = makeTempDir("rsi-parent-out-");
+	const fakeBots = join(outside, "pi-bots-outside");
+	mkdirSync(fakeBots, { recursive: true });
+	writeFileSync(
+		join(fakeBots, "runs.json"),
+		JSON.stringify({
+			runs: [{ runId: "esc-1", to: "analysis", stallAborted: true, stallReason: "ESCAPED_PARENT_SECRET" }],
+		}),
+	);
+	linkDirCrossPlatform(fakeBots, join(agentDir, "pi-bots"));
+
+	const bundle = await collectAuditBundle({ agentDir });
+	expect(JSON.stringify(bundle)).not.toContain("ESCAPED_PARENT_SECRET");
+});
+
+it("redacts nested secret keys, circular refs, and prototype keys safely", () => {
+	const nested: Record<string, unknown> = JSON.parse(
+		'{"__proto__":{"polluted":true},"constructor":{"bad":1},"headers":{"Authorization":"Bearer hdr_tok_123","x-api-key":"short-secret"},"auth":{"password":"hunter2"},"arr":["https://api.example.com/v1?api_key=qsec&sig=99#frag","wss://ws.example.com/live?token=wssec_123"]}',
+	);
+	nested.self = nested;
+
+	const scrubbed = scrubRsiValue(nested, 500) as Record<string, unknown>;
+	expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+	expect(Object.hasOwn(scrubbed, "__proto__")).toBe(false);
+	expect(Object.hasOwn(scrubbed, "constructor")).toBe(false);
+	expect(scrubbed.self).toBe("[Circular]");
+	const serialized = JSON.stringify(scrubbed);
+	for (const leak of ["hdr_tok_123", "short-secret", "hunter2", "qsec", "wssec_123"]) {
+		expect(serialized).not.toContain(leak);
+	}
+});
+
+it("redacts multiline headers, vendor token prefixes, PGP blocks, and nested project paths", () => {
+	const multi = [
+		"Bearer\n  multiline_bearer_secret_99",
+		"Basic\n  dXNlcjpwYXNz",
+		"hf_abcdefghijklmnopqrstuvwxyz1234",
+		"xapp-1-A0123456-7890-abcdef",
+		"pypi-AgEIcHlwaS5vcmcCJDEyMzQ1Njc4",
+		"rk_live_1234567890abcdef1234",
+		"whsec_1234567890abcdef1234",
+		"SG.abcdefghijklmnop.1234567890abcdef",
+		"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG\nabcdef1234567890\n-----END PGP PRIVATE KEY BLOCK-----",
+	].join("\n");
+	const cleanMd = scrubRsiMarkdown(multi, 4000);
+	for (const leak of [
+		"multiline_bearer_secret_99",
+		"dXNlcjpwYXNz",
+		"hf_abcdefghijklmnopqrstuvwxyz1234",
+		"xapp-1-A0123456-7890-abcdef",
+		"pypi-AgEIcHlwaS5vcmcCJDEyMzQ1Njc4",
+		"rk_live_1234567890abcdef1234",
+		"whsec_1234567890abcdef1234",
+		"SG.abcdefghijklmnop.1234567890abcdef",
+		"BEGIN PGP PRIVATE KEY BLOCK",
+		"abcdef1234567890",
+	]) {
+		expect(cleanMd).not.toContain(leak);
+	}
+
+	const projectInsideHome = join(homedir(), "sensitive-patient-study");
+	expect(
+		scrubRsiText(`failed at ${projectInsideHome.replaceAll("\\", "/")}/a.tsv`, 200, [projectInsideHome]),
+	).toContain("<PROJECT_1>/a.tsv");
 });

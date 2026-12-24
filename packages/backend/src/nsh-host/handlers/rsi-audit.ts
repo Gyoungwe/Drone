@@ -120,6 +120,15 @@ export function createRsiAuditHandlers(
 		"rsi.runAuditNow": (rawInput) =>
 			guard(() => {
 				const input = asRecord(rawInput) as RsiRunAuditNowInput;
+				if (
+					input.windowDays !== undefined &&
+					(typeof input.windowDays !== "number" || !Number.isFinite(input.windowDays))
+				) {
+					throw new NshHostError("INVALID_PARAMS", "windowDays must be a finite number");
+				}
+				if (input.projectCwd !== undefined && typeof input.projectCwd !== "string") {
+					throw new NshHostError("INVALID_PARAMS", "projectCwd must be a string");
+				}
 				return runRsiAudit(deps, { windowDays: input.windowDays, projectCwd: input.projectCwd });
 			}),
 		"rsi.applyProposal": (rawInput) =>
@@ -127,6 +136,22 @@ export function createRsiAuditHandlers(
 				const input = asRecord(rawInput) as Partial<RsiApplyProposalInput>;
 				if (typeof input.runId !== "string" || typeof input.proposalId !== "string") {
 					throw new NshHostError("INVALID_PARAMS", "runId and proposalId are required");
+				}
+				if (
+					input.targetLayer !== undefined &&
+					input.targetLayer !== "project" &&
+					input.targetLayer !== "global"
+				) {
+					throw new NshHostError("INVALID_PARAMS", "targetLayer must be 'project' or 'global'");
+				}
+				if (input.projectCwd !== undefined && typeof input.projectCwd !== "string") {
+					throw new NshHostError("INVALID_PARAMS", "projectCwd must be a string");
+				}
+				if (input.overwriteExisting !== undefined && typeof input.overwriteExisting !== "boolean") {
+					throw new NshHostError("INVALID_PARAMS", "overwriteExisting must be a boolean");
+				}
+				if (input.expectedSha256 !== undefined && typeof input.expectedSha256 !== "string") {
+					throw new NshHostError("INVALID_PARAMS", "expectedSha256 must be a string");
 				}
 				return applyRsiProposal(deps, input as RsiApplyProposalInput);
 			}),

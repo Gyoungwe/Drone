@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
 	type HarnessOverridePayload,
 	type RsiApplyProposalInput,
@@ -8,14 +8,18 @@ import {
 	type RsiAuditReport,
 	type RsiDismissProposalInput,
 	type RsiDismissResult,
+	type RsiEvidencePointer,
 	type RsiProposalCard,
 	scanSkillMarkdown,
 } from "@gyoungwe/drone-contracts";
 import { atomicWriteFileSync } from "@gyoungwe/drone-contracts/atomic-write";
 import type { RsiOrchestratorDeps, RsiReviewCandidate } from "./rsi-audit-orchestrator";
+import { lstatSafe, RSI_MAX_ERROR_CHARS, realpathNativeSafe, scrubRsiText } from "./rsi-audit-scrub";
 import {
 	appendLayaRegressionCases,
+	assertContainedInRoot,
 	assertSafeRsiPath,
+	ensurePrivateDirTree,
 	getAuditReport,
 	readLayaRegressionCases,
 	updateAuditReport,
@@ -24,6 +28,31 @@ import {
 export const RSI_MAX_SKILL_BYTES = 2048;
 export const RSI_MAX_SKILL_DESCRIPTION_CHARS = 350;
 const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+
+export function scrubEvidence(
+	list: readonly RsiEvidencePointer[] | undefined,
+	roots: readonly string[],
+): RsiEvidencePointer[] {
+	if (!Array.isArray(list)) return [];
+	return list.slice(0, 8).map((ev) => ({
+		sessionId: scrubRsiText(String(ev?.sessionId ?? ""), 120, roots),
+		...(typeof ev?.turnIndex === "number" && Number.isFinite(ev.turnIndex)
+			? { turnIndex: Math.trunc(ev.turnIndex) }
+			: {}),
+		...(typeof ev?.toolName === "string" && ev.toolName
+			? { toolName: scrubRsiText(ev.toolName, 80, roots) }
+			: {}),
+		...(typeof ev?.errorSignature === "string" && ev.errorSignature
+			? { errorSignature: scrubRsiText(ev.errorSignature, RSI_MAX_ERROR_CHARS, roots) }
+			: {}),
+		...(typeof ev?.snippet === "string" && ev.snippet
+			? { snippet: scrubRsiText(ev.snippet, RSI_MAX_ERROR_CHARS, roots) }
+			: {}),
+	}));
+}
+
+export const scrubReasons = (reasons: readonly string[], roots: readonly string[]): string[] =>
+	reasons.map((r) => scrubRsiText(String(r), RSI_MAX_ERROR_CHARS, roots));
 
 export class RsiAuditError extends Error {
 	constructor(
@@ -101,11 +130,16 @@ async function applyHarnessPatchProposal(
 		requiresLayaEval: hp.requiresLayaEval,
 		layaOnline: deps.layaOnline ? deps.layaOnline() : false,
 	});
-	if (
-		gate.status !== "passed" &&
-		!(gate.regressions === 0 && gate.reasons.every((r) => r.includes("fixed 0")))
-	) {
-		throw new RsiAuditError("REGRESSION_GATE_BLOCKED", gate.reasons.join("; "));
+	const onlyZeroNewFixes =
+		gate.status === "blocked" &&
+		gate.regressions === 0 &&
+		!(gate.requiresLayaEval && !gate.layaOnline) &&
+		gate.promptCharDelta <= 800 &&
+		gate.maxAliasesInDomain <= 30 &&
+		gate.reasons.length === 1 &&
+		gate.reasons[0] === "Net-gain gate failed: candidate patch fixed 0 failing cases";
+	if (gate.status !== "passed" && !onlyZeroNewFixes) {
+		throw new RsiAuditError("REGRESSION_GATE_BLOCKED", gate.reasons.join("; ") || gate.status);
 	}
 	const baseLayer = hp.scope === "project" ? snapshot.projectOverride : snapshot.globalOverride;
 	const saved = await deps.saveHarnessConfig({
@@ -123,6 +157,39 @@ async function applyHarnessPatchProposal(
 	};
 }
 
+function readSkillLockSnapshot(targetFile: string): {
+	exists: boolean;
+	mtimeMs: number;
+	size: number;
+	sha256: string;
+} {
+	const st = lstatSafe(targetFile);
+	if (!st) return { exists: false, mtimeMs: 0, size: 0, sha256: "" };
+	if (st.isSymbolicLink() || !st.isFile()) {
+		throw new RsiAuditError("INVALID_PATH", `Refusing non-regular skill target: ${targetFile}`);
+	}
+	const content = fs.readFileSync(targetFile, "utf8");
+	return { exists: true, mtimeMs: st.mtimeMs, size: st.size, sha256: sha256Hex(content) };
+}
+
+function assertSkillOptimisticLock(targetFile: string, lock: ReturnType<typeof readSkillLockSnapshot>): void {
+	const cur = lstatSafe(targetFile);
+	if (!lock.exists) {
+		if (cur) throw new RsiAuditError("CONCURRENT_MODIFICATION", "Skill target was created concurrently");
+		return;
+	}
+	if (!cur || cur.isSymbolicLink() || !cur.isFile()) {
+		throw new RsiAuditError("CONCURRENT_MODIFICATION", "Skill target changed concurrently");
+	}
+	if (cur.mtimeMs !== lock.mtimeMs || cur.size !== lock.size) {
+		throw new RsiAuditError("CONCURRENT_MODIFICATION", "Skill target mtime/size changed concurrently");
+	}
+	const curSha = sha256Hex(fs.readFileSync(targetFile, "utf8"));
+	if (curSha !== lock.sha256) {
+		throw new RsiAuditError("CONCURRENT_MODIFICATION", "Skill target content changed concurrently");
+	}
+}
+
 async function applySkillDraftProposal(
 	deps: RsiOrchestratorDeps,
 	report: RsiAuditReport,
@@ -135,28 +202,52 @@ async function applySkillDraftProposal(
 	if (!check.ok) throw new RsiAuditError("SKILL_VALIDATION_FAILED", check.reasons.join("; "));
 	if (
 		check.expectedSha256 !== draft.expectedSha256 ||
-		(input.expectedSha256 && input.expectedSha256 !== check.expectedSha256)
+		(input.expectedSha256 !== undefined && input.expectedSha256 !== check.expectedSha256)
 	) {
 		throw new RsiAuditError("SHA256_MISMATCH", "Skill draft content digest mismatch");
 	}
 	const layer = input.targetLayer ?? draft.targetLayer ?? "global";
-	const targetCwd = input.projectCwd ?? draft.projectCwd ?? deps.defaultCwd ?? "";
-	if (layer === "project" && !targetCwd) {
-		throw new RsiAuditError("INVALID_PARAMS", "projectCwd is required for project-layer skill installation");
+	if (layer !== "project" && layer !== "global") {
+		throw new RsiAuditError("INVALID_PARAMS", "targetLayer must be 'project' or 'global'");
 	}
-	const targetFile =
+	const rawCwd = input.projectCwd ?? draft.projectCwd ?? deps.defaultCwd ?? "";
+	if (layer === "project") {
+		if (!rawCwd || !isAbsolute(rawCwd)) {
+			throw new RsiAuditError("INVALID_PARAMS", "Absolute projectCwd is required for project-layer skills");
+		}
+		assertSafeRsiPath(rawCwd, "dir");
+		const snapshot = await deps.getHarnessConfig(rawCwd);
+		if (!snapshot.projectTrusted) {
+			throw new RsiAuditError(
+				"PROJECT_UNTRUSTED",
+				"Project is not trusted; refusing project-layer skill installation",
+			);
+		}
+	}
+	const rootDir =
 		layer === "project"
-			? join(targetCwd, ".agents", "skills", draft.slug, "SKILL.md")
-			: join(deps.agentDir, "skills", draft.slug, "SKILL.md");
+			? join(realpathNativeSafe(rawCwd) ?? rawCwd, ".agents", "skills")
+			: join(deps.agentDir, "skills");
+	const targetFile = join(rootDir, draft.slug, "SKILL.md");
 	assertSafeRsiPath(targetFile, "file");
-	if (fs.existsSync(targetFile) && input.overwriteExisting !== true) {
+	assertContainedInRoot(rootDir, targetFile);
+	const lock = readSkillLockSnapshot(targetFile);
+	if (lock.exists && input.overwriteExisting !== true) {
 		throw new RsiAuditError(
 			"SKILL_ALREADY_EXISTS",
 			`Skill "${draft.slug}" already exists; explicit overwrite confirmation required`,
 		);
 	}
-	fs.mkdirSync(dirname(targetFile), { recursive: true, mode: 0o700 });
-	atomicWriteFileSync(targetFile, draft.content, { mkdir: false, mode: 0o600 });
+	ensurePrivateDirTree(rootDir, dirname(targetFile));
+	atomicWriteFileSync(targetFile, draft.content, {
+		mkdir: false,
+		mode: 0o600,
+		beforeCommit: () => {
+			assertSafeRsiPath(targetFile, "file");
+			assertContainedInRoot(rootDir, targetFile);
+			assertSkillOptimisticLock(targetFile, lock);
+		},
+	});
 	return {
 		applied: true,
 		runId: report.runId,

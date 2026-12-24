@@ -39,8 +39,13 @@ const promptChars = (eff: HarnessEffective): number =>
 const maxAliasCount = (eff: HarnessEffective): number =>
 	Object.values(eff.domainAliases).reduce((max, list) => Math.max(max, list.length), 0);
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function evalBotDispatchSample(sample: RsiCalibrationSample, effective: HarnessEffective): boolean {
-	const prompt = typeof sample.input.prompt === "string" ? sample.input.prompt : "";
+	if (typeof sample.input.prompt !== "string" || !sample.input.prompt.trim()) return false;
+	const prompt = sample.input.prompt;
 	const rule = ruleHint(prompt, effective.domainAliases);
 	const domains = rule?.domains ?? [];
 	const confidence = rule?.confidence ?? 0;
@@ -55,15 +60,31 @@ function evalBotDispatchSample(sample: RsiCalibrationSample, effective: HarnessE
 			: domainToBotRoute(domains, prompt);
 
 	const exp = sample.expected;
-	if (typeof exp.explicitReview === "boolean" && exp.explicitReview !== explicitReview) return false;
-	if (typeof exp.autoUnlock === "boolean" && exp.autoUnlock !== autoUnlock) return false;
-	if (typeof exp.domain === "string" && !domains.includes(exp.domain)) return false;
-	if (typeof exp.route === "string" && exp.route !== route) return false;
-	return true;
+	let checked = 0;
+	if ("explicitReview" in exp) {
+		if (typeof exp.explicitReview !== "boolean" || exp.explicitReview !== explicitReview) return false;
+		checked += 1;
+	}
+	if ("autoUnlock" in exp) {
+		if (typeof exp.autoUnlock !== "boolean" || exp.autoUnlock !== autoUnlock) return false;
+		checked += 1;
+	}
+	if ("domain" in exp) {
+		if (typeof exp.domain !== "string" || !exp.domain || !domains.includes(exp.domain)) return false;
+		checked += 1;
+	}
+	if ("route" in exp) {
+		if (typeof exp.route !== "string" || !exp.route || exp.route !== route) return false;
+		checked += 1;
+	}
+	return checked > 0;
 }
 
 function evalRecallGateSample(sample: RsiCalibrationSample, effective: HarnessEffective): boolean {
-	const prompt = typeof sample.input.prompt === "string" ? sample.input.prompt : "";
+	if (typeof sample.input.prompt !== "string" || !sample.input.prompt.trim()) return false;
+	if ("hasVault" in sample.input && typeof sample.input.hasVault !== "boolean") return false;
+	if (typeof sample.expected.needRecall !== "boolean") return false;
+	const prompt = sample.input.prompt;
 	const hasVault = sample.input.hasVault === true;
 	const gated = matchIntentGate(prompt);
 	const shortNoCue = isShortDirectQuery(prompt) && !RECALL_NEED_RE.test(prompt);
@@ -73,23 +94,24 @@ function evalRecallGateSample(sample: RsiCalibrationSample, effective: HarnessEf
 		!shortNoCue &&
 		!(gated && gated.category === "small_talk") &&
 		(RECALL_NEED_RE.test(prompt) || (hasVault && hitsKnowledge));
-	const expected = sample.expected.needRecall;
-	return typeof expected === "boolean" ? needRecall === expected : true;
+	return needRecall === sample.expected.needRecall;
 }
 
 function evalMemoryWriteSample(sample: RsiCalibrationSample): boolean {
-	const text = typeof sample.input.text === "string" ? sample.input.text : "";
-	const trimmed = text.trim();
+	if (typeof sample.input.text !== "string" || !sample.input.text.trim()) return false;
+	if (typeof sample.expected.shouldWrite !== "boolean") return false;
+	const trimmed = sample.input.text.trim();
 	const shouldWrite =
 		trimmed.length >= 10 &&
 		!isMetaConversation(trimmed) &&
 		!MEMORY_WRITE_NEGATIVE_RE.test(trimmed) &&
 		MEMORY_WRITE_POSITIVE_RE.test(trimmed);
-	const expected = sample.expected.shouldWrite;
-	return typeof expected === "boolean" ? shouldWrite === expected : true;
+	return shouldWrite === sample.expected.shouldWrite;
 }
 
 export function evaluateSampleOffline(sample: RsiCalibrationSample, effective: HarnessEffective): boolean {
+	if (!isPlainRecord(sample) || typeof sample.id !== "string" || !sample.id.trim()) return false;
+	if (!isPlainRecord(sample.input) || !isPlainRecord(sample.expected)) return false;
 	if (sample.question === "bot-dispatch.v1") return evalBotDispatchSample(sample, effective);
 	if (sample.question === "recall-gate.v1") return evalRecallGateSample(sample, effective);
 	if (sample.question === "memory-write-gate.v1") return evalMemoryWriteSample(sample);
@@ -155,59 +177,115 @@ function scoreSuites(
 	newCases: readonly RsiCalibrationSample[],
 ) {
 	const suite = [...layer1, ...layer2];
-	const basePass = new Set(suite.filter((c) => evaluateSampleOffline(c, baseEff)).map((c) => c.id));
-	const candPass = new Set<string>();
+	let baselinePassed = 0;
+	let candidateSuitePassed = 0;
 	const regressedCaseIds: string[] = [];
-	for (const item of suite) {
-		if (evaluateSampleOffline(item, candEff)) candPass.add(item.id);
-		else if (basePass.has(item.id)) regressedCaseIds.push(item.id);
-	}
 	const fixedCaseIds: string[] = [];
+	for (let i = 0; i < suite.length; i += 1) {
+		const item = suite[i];
+		if (!item) continue;
+		const bOk = evaluateSampleOffline(item, baseEff);
+		const cOk = evaluateSampleOffline(item, candEff);
+		if (bOk) baselinePassed += 1;
+		if (cOk) candidateSuitePassed += 1;
+		if (bOk && !cOk) regressedCaseIds.push(typeof item.id === "string" ? item.id : `suite-${i}`);
+		else if (!bOk && cOk && i >= layer1.length) {
+			fixedCaseIds.push(typeof item.id === "string" ? item.id : `layer2-${i}`);
+		}
+	}
 	let candNewPassed = 0;
-	for (const item of newCases) {
+	for (let i = 0; i < newCases.length; i += 1) {
+		const item = newCases[i];
+		if (!item) continue;
 		const bOk = evaluateSampleOffline(item, baseEff);
 		const cOk = evaluateSampleOffline(item, candEff);
 		if (cOk) candNewPassed += 1;
-		if (!bOk && cOk) fixedCaseIds.push(item.id);
-	}
-	for (const item of layer2) {
-		if (!basePass.has(item.id) && candPass.has(item.id)) fixedCaseIds.push(item.id);
+		if (bOk && !cOk) regressedCaseIds.push(typeof item.id === "string" ? item.id : `new-${i}`);
+		else if (!bOk && cOk) fixedCaseIds.push(typeof item.id === "string" ? item.id : `new-${i}`);
 	}
 	return {
-		baselinePassed: basePass.size,
+		baselinePassed,
 		baselineTotal: suite.length,
-		candidatePassed: candPass.size + candNewPassed,
+		candidateSuitePassed,
+		candidatePassed: candidateSuitePassed + candNewPassed,
 		candidateTotal: suite.length + newCases.length,
 		regressedCaseIds,
 		fixedCaseIds,
 	};
 }
 
+function validateCaseArrays(input: EvaluateHarnessPatchGateInput):
+	| {
+			ok: true;
+			layer1: RsiCalibrationSample[];
+			layer2: RsiCalibrationSample[];
+			newCases: RsiCalibrationSample[];
+	  }
+	| { ok: false; reason: string } {
+	const rawL1 = input.layer1Cases === undefined ? loadCoreRegressionBenchmark() : input.layer1Cases;
+	const rawL2 = input.layer2Cases === undefined ? [] : input.layer2Cases;
+	const rawNew = input.newFailureCases === undefined ? [] : input.newFailureCases;
+	if (!Array.isArray(rawL1) || !Array.isArray(rawL2) || !Array.isArray(rawNew)) {
+		return { ok: false, reason: "Invalid benchmark case list: expected arrays" };
+	}
+	const layer1 = rawL1.filter((c) => isPlainRecord(c) && c.disabled !== true);
+	if (layer1.length === 0) {
+		return { ok: false, reason: "Layer 1 benchmark is empty; 0-regression gate fails closed" };
+	}
+	const layer2 = rawL2.filter((c) => isPlainRecord(c) && c.disabled !== true).slice(0, 200);
+	const newCases = rawNew.filter((c) => isPlainRecord(c) && c.disabled !== true);
+	return { ok: true, layer1, layer2, newCases };
+}
+
+function resolveValidatedOverrides(input: EvaluateHarnessPatchGateInput):
+	| {
+			ok: true;
+			baseGlobal: HarnessOverridePayload;
+			baseProject: HarnessOverridePayload;
+			candidateGlobal: HarnessOverridePayload;
+			candidateProject: HarnessOverridePayload;
+	  }
+	| { ok: false; reason: string } {
+	try {
+		const baseGlobal = validateOverridePayload(input.baseGlobalOverride ?? {});
+		const baseProject = validateOverridePayload(input.baseProjectOverride ?? {});
+		validateOverridePayload(input.patch);
+		const candidateGlobal =
+			input.scope === "project"
+				? baseGlobal
+				: validateOverridePayload(mergeOverridePatch(baseGlobal, input.patch));
+		const candidateProject =
+			input.scope === "project"
+				? validateOverridePayload(mergeOverridePatch(baseProject, input.patch))
+				: baseProject;
+		return { ok: true, baseGlobal, baseProject, candidateGlobal, candidateProject };
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 export function evaluateHarnessPatchGate(input: EvaluateHarnessPatchGateInput): RsiRegressionGateResult {
 	const startedAt = Date.now();
+	if (!isPlainRecord(input)) {
+		return buildGateResult("blocked", startedAt, ["Invalid gate input: expected object"], {
+			requiresLayaEval: false,
+			layaOnline: false,
+		});
+	}
 	const requiresLayaEval = input.requiresLayaEval === true;
 	const layaOnline = input.layaOnline === true;
-	const baseGlobal = input.baseGlobalOverride ?? {};
-	const baseProject = input.baseProjectOverride ?? {};
-
-	let candidateGlobal = baseGlobal;
-	let candidateProject = baseProject;
-	try {
-		validateOverridePayload(input.patch);
-		if (input.scope === "project") {
-			candidateProject = validateOverridePayload(mergeOverridePatch(baseProject, input.patch));
-		} else {
-			candidateGlobal = validateOverridePayload(mergeOverridePatch(baseGlobal, input.patch));
-		}
-	} catch (error) {
-		return buildGateResult("blocked", startedAt, [error instanceof Error ? error.message : String(error)], {
+	if (input.scope !== "global" && input.scope !== "project") {
+		return buildGateResult("blocked", startedAt, [`Invalid harness scope: ${String(input.scope)}`], {
 			requiresLayaEval,
 			layaOnline,
 		});
 	}
-
-	const baseline = enforceInvariants(baseGlobal, baseProject);
-	const candidate = enforceInvariants(candidateGlobal, candidateProject);
+	const validated = resolveValidatedOverrides(input);
+	if (!validated.ok) {
+		return buildGateResult("blocked", startedAt, [validated.reason], { requiresLayaEval, layaOnline });
+	}
+	const baseline = enforceInvariants(validated.baseGlobal, validated.baseProject);
+	const candidate = enforceInvariants(validated.candidateGlobal, validated.candidateProject);
 	const promptCharDelta = promptChars(candidate.effective) - promptChars(baseline.effective);
 	const maxAliasesInDomain = maxAliasCount(candidate.effective);
 
@@ -219,28 +297,37 @@ export function evaluateHarnessPatchGate(input: EvaluateHarnessPatchGateInput): 
 			{ promptCharDelta, maxAliasesInDomain, requiresLayaEval, layaOnline },
 		);
 	}
-
-	const layer1 = (input.layer1Cases ?? loadCoreRegressionBenchmark()).filter((c) => !c.disabled);
-	const layer2 = (input.layer2Cases ?? []).filter((c) => !c.disabled).slice(0, 200);
-	const newCases = (input.newFailureCases ?? []).filter((c) => !c.disabled);
-	const scored = scoreSuites(baseline.effective, candidate.effective, layer1, layer2, newCases);
-
+	const suites = validateCaseArrays(input);
+	if (!suites.ok) {
+		return buildGateResult("blocked", startedAt, [suites.reason], {
+			promptCharDelta,
+			maxAliasesInDomain,
+			requiresLayaEval,
+			layaOnline,
+		});
+	}
+	const scored = scoreSuites(
+		baseline.effective,
+		candidate.effective,
+		suites.layer1,
+		suites.layer2,
+		suites.newCases,
+	);
 	const reasons: string[] = [];
-	if (scored.regressedCaseIds.length > 0) {
+	if (scored.regressedCaseIds.length > 0 || scored.candidateSuitePassed < scored.baselinePassed) {
 		reasons.push(`0-regression gate failed: ${scored.regressedCaseIds.length} case(s) regressed`);
 	}
 	if (scored.fixedCaseIds.length < 1) {
 		reasons.push("Net-gain gate failed: candidate patch fixed 0 failing cases");
 	}
-	if (promptCharDelta > MAX_PROMPT_CHAR_DELTA) {
+	if (!Number.isFinite(promptCharDelta) || promptCharDelta > MAX_PROMPT_CHAR_DELTA) {
 		reasons.push(`Prompt budget exceeded: +${promptCharDelta} chars (max ${MAX_PROMPT_CHAR_DELTA})`);
 	}
-	if (maxAliasesInDomain > MAX_DOMAIN_ALIASES_PER_DOMAIN) {
+	if (!Number.isFinite(maxAliasesInDomain) || maxAliasesInDomain > MAX_DOMAIN_ALIASES_PER_DOMAIN) {
 		reasons.push(
 			`Domain alias budget exceeded: ${maxAliasesInDomain} aliases (max ${MAX_DOMAIN_ALIASES_PER_DOMAIN})`,
 		);
 	}
-
 	return buildGateResult(reasons.length === 0 ? "passed" : "blocked", startedAt, reasons, {
 		...scored,
 		promptCharDelta,

@@ -88,10 +88,59 @@ it("clamps budget overrides strictly downward against host defaults", () => {
 	expect(
 		clampDispatchBudget({ maxEffectiveTokens: 99_999_999, maxWallMs: 999_999_999, maxTurns: 999 }),
 	).toEqual(DEFAULT_DISPATCH_BUDGET);
-	// Invalid/non-positive overrides fall back to defaults
-	expect(clampDispatchBudget({ maxEffectiveTokens: -1, maxWallMs: 0, maxTurns: Number.NaN })).toEqual(
-		DEFAULT_DISPATCH_BUDGET,
+	// Invalid, zero, negative, non-finite, and non-number overrides fail closed (throw RangeError)
+	for (const bad of [
+		{ maxEffectiveTokens: -1 },
+		{ maxEffectiveTokens: 0 },
+		{ maxEffectiveTokens: 0.5 },
+		{ maxWallMs: 0 },
+		{ maxWallMs: -100 },
+		{ maxTurns: Number.NaN },
+		{ maxEffectiveTokens: Number.POSITIVE_INFINITY },
+		{ maxWallMs: Number.NEGATIVE_INFINITY },
+		{ maxTurns: "8" as unknown as number },
+		{ maxEffectiveTokens: null as unknown as number },
+		null as unknown as Record<string, number>,
+		[] as unknown as Record<string, number>,
+	]) {
+		expect(() => clampDispatchBudget(bad)).toThrow(RangeError);
+	}
+});
+
+it("fails closed before session creation on invalid budget or already-aborted signal", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "dispatch-failclosed-"));
+	onTestFinished(() => rm(dir, { recursive: true, force: true }));
+
+	const createSession = vi.fn();
+	const prompt = vi.fn();
+	const runner: DispatchSessionRunner = {
+		createSession,
+		prompt,
+		closeSession: vi.fn(async () => undefined),
+		bots: { store: vi.fn() },
+	};
+
+	await expect(
+		executeBotDispatchCommand(
+			runner,
+			dir,
+			{ get: vi.fn(async () => null) },
+			makeRunInput(dir, { budget: { maxEffectiveTokens: Number.NaN } }),
+		),
+	).rejects.toThrow(RangeError);
+	expect(createSession).not.toHaveBeenCalled();
+
+	const aborted = new AbortController();
+	aborted.abort();
+	const res = await executeBotDispatchCommand(
+		runner,
+		dir,
+		{ get: vi.fn(async () => null) },
+		makeRunInput(dir, { signal: aborted.signal }),
 	);
+	expect(res).toEqual({ exitCode: 1, error: "dispatch-aborted" });
+	expect(createSession).not.toHaveBeenCalled();
+	expect(prompt).not.toHaveBeenCalled();
 });
 
 it("returns real handoff and accumulated parent+child token usage from executeBotDispatchCommand (G3)", async () => {

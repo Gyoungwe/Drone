@@ -64,10 +64,18 @@ export function isVerifiedReadOnlyReviewTemplate(template: ScheduleTemplate): bo
 	);
 }
 
+const ALLOWED_ENABLE_TEMPLATE_KEYS = new Set(["templateId", "cwd", "enableBackground"]);
+
 function parseEnableTemplateInput(raw: unknown): EnableScheduleTemplateInput {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw))
 		throw new NshHostError("INVALID_ARGS", "Template enable payload must be an object");
-	const input = raw as { templateId?: unknown; cwd?: unknown; enableBackground?: unknown };
+	const record = raw as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		if (!ALLOWED_ENABLE_TEMPLATE_KEYS.has(key)) {
+			throw new NshHostError("INVALID_ARGS", `Unsupported schedule template override field: ${key}`);
+		}
+	}
+	const input = record as { templateId?: unknown; cwd?: unknown; enableBackground?: unknown };
 	const templateId = typeof input.templateId === "string" ? input.templateId.trim() : "";
 	if (!templateId) throw new NshHostError("INVALID_ARGS", "Missing templateId");
 	if (input.cwd !== undefined && typeof input.cwd !== "string")
@@ -104,10 +112,17 @@ async function enableTemplate(
 	if (!template) throw new NshHostError("NOT_FOUND", `Unknown schedule template: ${templateId}`);
 	const bots = ops.bots();
 	const bot = await ops.detail(template.botId);
+	if (bot.id !== template.botId) {
+		throw new NshHostError("INVALID_ARGS", `Template bot mismatch: expected ${template.botId}`);
+	}
+	if (bot.approval === "pending") {
+		throw new NshHostError("BOT_UNAPPROVED", "Review the bot before enabling a schedule template");
+	}
 	const existingIdx = bot.schedule.findIndex((entry) => entry.name === template.title);
 	let saved: BotDetail = bot;
 	let targetIndex = existingIdx;
 	let created = false;
+	let mutated = false;
 	if (existingIdx < 0) {
 		const entry: BotScheduleEntry = {
 			name: template.title,
@@ -120,15 +135,19 @@ async function enableTemplate(
 		saved = await saveBot(ctx, { ...bot, schedule: [...bot.schedule, entry] });
 		targetIndex = saved.schedule.length - 1;
 		created = true;
+		mutated = true;
 	} else if (!bot.schedule[existingIdx]?.enabled) {
 		const schedule = bot.schedule.map((item, idx) =>
 			idx === existingIdx ? { ...item, enabled: true } : item,
 		);
 		saved = await saveBot(ctx, { ...bot, schedule });
+		mutated = true;
 	}
 	let approved = saved.approval !== "pending";
 	if (
+		mutated &&
 		isVerifiedReadOnlyReviewTemplate(template) &&
+		saved.id === "review" &&
 		saved.source !== "builtin" &&
 		saved.digest &&
 		typeof bots.approve === "function"

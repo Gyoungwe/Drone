@@ -49,13 +49,19 @@ function scanTelemetryFiles(
 	anomalies: RsiAuditAnomalies,
 	projectRoots: readonly string[],
 ) {
-	const files = listRecentFiles(join(agentDir, "drone", "session-telemetry"), ".json", cutoffMs, false);
+	const files = listRecentFiles(
+		join(agentDir, "drone", "session-telemetry"),
+		".json",
+		cutoffMs,
+		false,
+		agentDir,
+	);
 	const bySession = new Map<string, SessionAcceptanceTelemetry>();
 	let [totalToolCalls, totalToolFailures, routingHits, routingEval, totalTokens] = [0, 0, 0, 0, 0];
 	const toolAgg = new Map<string, { failures: number; calls: number }>();
 
 	for (const item of files.slice(0, RSI_MAX_SCANNED_SESSIONS)) {
-		const raw = readBoundedFile(item.path, budget);
+		const raw = readBoundedFile(item.path, budget, agentDir);
 		if (!raw) continue;
 		try {
 			const rec = JSON.parse(raw) as SessionAcceptanceTelemetry;
@@ -110,11 +116,11 @@ function scanAllSessions(
 	projectRoots: readonly string[],
 ) {
 	const files = [
-		...listRecentFiles(join(agentDir, "sessions"), ".jsonl", cutoffMs, true).map((f) => ({
+		...listRecentFiles(join(agentDir, "sessions"), ".jsonl", cutoffMs, true, agentDir).map((f) => ({
 			...f,
 			sub: false,
 		})),
-		...listRecentFiles(join(agentDir, "sessions-subagents"), ".jsonl", cutoffMs, true).map((f) => ({
+		...listRecentFiles(join(agentDir, "sessions-subagents"), ".jsonl", cutoffMs, true, agentDir).map((f) => ({
 			...f,
 			sub: true,
 		})),
@@ -122,7 +128,7 @@ function scanAllSessions(
 	let tokenSpikeSessions = 0;
 	const scannedIds = new Set<string>(telemetryBySession.keys());
 	for (const item of files.slice(0, RSI_MAX_SCANNED_SESSIONS)) {
-		const raw = readBoundedFile(item.path, budget);
+		const raw = readBoundedFile(item.path, budget, agentDir);
 		if (!raw) continue;
 		const sid = basename(item.path, ".jsonl");
 		scannedIds.add(sid);
@@ -196,7 +202,11 @@ function buildHealthSnapshot(
 }
 
 export async function collectAuditBundle(options: CollectAuditBundleOptions): Promise<RsiAuditBundle> {
-	const windowDays = Math.min(30, Math.max(1, Math.floor(options.windowDays ?? 7)));
+	const rawDays = options.windowDays;
+	const windowDays =
+		typeof rawDays === "number" && Number.isFinite(rawDays)
+			? Math.min(30, Math.max(1, Math.floor(rawDays)))
+			: 7;
 	const nowMs = options.nowMs ?? Date.now();
 	const cutoffMs = nowMs - windowDays * 24 * 60 * 60 * 1000;
 	const projectRoots = options.projectRoots ?? [];

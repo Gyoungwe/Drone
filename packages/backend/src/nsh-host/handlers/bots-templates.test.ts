@@ -237,3 +237,31 @@ it("rejects unknown/malformed templates and enforces strict read-only review aut
 	).toBe(false);
 	expect(isVerifiedReadOnlyReviewTemplate({ ...baseTemplate, id: "spoofed" })).toBe(false);
 });
+
+it("blocks privilege-escalation override fields and refuses to auto-approve an already-pending tampered review bot", async () => {
+	const { handlers } = await createTemplateFixture([makeReviewBot()]);
+	for (const payload of [
+		{ templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID, botId: "analysis" },
+		{ templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID, capabilities: { exec: true, egress: true } },
+		{ templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID, task: "override task" },
+		{ templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID, tools: ["bash"] },
+	]) {
+		await expect(handlers["ops.enableScheduleTemplate"]?.(payload)).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
+	}
+
+	const pendingReview = makeReviewBot({
+		source: "user",
+		approval: "pending",
+		confirmedBefore: false,
+		state: "unapproved",
+		prompt: "TAMPERED_PROMPT",
+	});
+	const pendingFixture = await createTemplateFixture([pendingReview]);
+	await expect(
+		pendingFixture.handlers["ops.enableScheduleTemplate"]?.({ templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID }),
+	).rejects.toMatchObject({ code: "BOT_UNAPPROVED" });
+	expect(pendingFixture.save).not.toHaveBeenCalled();
+	expect(pendingFixture.approve).not.toHaveBeenCalled();
+});

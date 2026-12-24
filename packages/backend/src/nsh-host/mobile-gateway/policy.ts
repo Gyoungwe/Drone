@@ -84,10 +84,18 @@ export const BLOCKED_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"rsi.applyProposal",
 	"rsi.dismissProposal",
 	"rsi.runAuditNow",
+	"ops.enableScheduleTemplate",
 ]);
 
+const BLOCKED_MOBILE_RPC_LOWER: ReadonlySet<string> = new Set(
+	[...BLOCKED_MOBILE_RPC_METHODS].map((m) => m.toLowerCase()),
+);
+
 export function isAllowedMobileRpc(mode: MobileAccessMode, method: string): boolean {
-	if (BLOCKED_MOBILE_RPC_METHODS.has(method)) return false;
+	if (typeof method !== "string" || !method || method !== method.trim()) return false;
+	if (BLOCKED_MOBILE_RPC_METHODS.has(method) || BLOCKED_MOBILE_RPC_LOWER.has(method.toLowerCase())) {
+		return false;
+	}
 	if (READONLY_MOBILE_RPC_METHODS.has(method)) return true;
 	if (mode === "collaborate" && COLLABORATE_MOBILE_RPC_METHODS.has(method)) return true;
 	return false;
