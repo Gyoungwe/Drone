@@ -80,7 +80,14 @@ export const COLLABORATE_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"comments.reanchor",
 ]);
 
+export const BLOCKED_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
+	"rsi.applyProposal",
+	"rsi.dismissProposal",
+	"rsi.runAuditNow",
+]);
+
 export function isAllowedMobileRpc(mode: MobileAccessMode, method: string): boolean {
+	if (BLOCKED_MOBILE_RPC_METHODS.has(method)) return false;
 	if (READONLY_MOBILE_RPC_METHODS.has(method)) return true;
 	if (mode === "collaborate" && COLLABORATE_MOBILE_RPC_METHODS.has(method)) return true;
 	return false;

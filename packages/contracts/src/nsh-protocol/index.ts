@@ -11,6 +11,7 @@ export * from "./types-inline-media.ts";
 export * from "./types-knowledge.ts";
 export * from "./types-mcp.ts";
 export * from "./types-resource-truth.ts";
+export * from "./types-rsi-audit.ts";
 export * from "./types-skills.ts";
 export * from "./types-telemetry.ts";
 export * from "./types-updates.ts";

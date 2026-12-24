@@ -27,6 +27,7 @@ import {
 } from "./handlers/research-plans";
 import { asRec, asStr, type Rec } from "./handlers/research-plans-board-project";
 import { mapPlanStatus } from "./handlers/research-plans-project";
+import { createRsiAuditHandlers } from "./handlers/rsi-audit";
 import { createTelemetryHandlers } from "./handlers/session-telemetry";
 import { createSessionHandlers } from "./handlers/sessions";
 import { createSettingsHandlers } from "./handlers/settings";
@@ -255,6 +256,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createCalendarOps(ctx),
 			...createResearchPlanHandlers(ctx),
 			"researchPlans.listGrouped": (raw) => listGroupedPlans(ctx.agentDir, raw),
+			...createRsiAuditHandlers(ctx),
 			...createSettingsHandlers(ctx),
 			...createSkillRepoRemover(ctx),
 			...createTelemetryHandlers(ctx),
