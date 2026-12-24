@@ -10,7 +10,7 @@ import type {
 } from "./client-types.ts";
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
-import type { ScheduleUpdatedEvent } from "./types-calendar.ts";
+import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type {
 	SkillRepoUpdateCheckResult,
@@ -140,15 +140,6 @@ export interface BotSquadronMember {
 	memoryContent?: string;
 	recentRuns?: readonly BotRunRecord[];
 	handoffs?: readonly BotHandoffRecord[];
-}
-
-export interface ScheduleRunRecord {
-	readonly id: string;
-	readonly startedAt: string;
-	readonly finishedAt?: string;
-	readonly outcome: "passed" | "failed" | "running" | "skipped";
-	readonly projectDir?: string;
-	readonly summary?: string;
 }
 
 export interface ScheduleEntry {
@@ -377,7 +368,7 @@ export type DroneEvent =
 			readonly action: "login" | "logout" | "sync";
 	  }
 	| ResearchPlanUpdatedEvent
-	| ScheduleUpdatedEvent
+	| ScheduleEvent
 	| UpdateProgressEvent;
 
 export interface NshRpcV0403Methods {

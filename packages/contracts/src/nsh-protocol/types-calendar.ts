@@ -1,3 +1,4 @@
+import type { ScheduleEntry } from "./host-types.ts";
 import type {
 	ResearchPlanSnapshot,
 	ResearchPlanStatus,
@@ -89,11 +90,83 @@ export interface CalendarDeleteResult {
 	readonly id: string;
 }
 
+export interface ScheduleRunRecord {
+	readonly id: string;
+	readonly startedAt: string;
+	readonly finishedAt?: string;
+	readonly outcome: "passed" | "failed" | "running" | "skipped";
+	readonly projectDir?: string;
+	readonly summary?: string;
+	readonly handoffId?: string;
+	readonly auditRunId?: string;
+	readonly proposalCount?: number;
+	readonly tokenUsage?: number;
+	readonly durationMs?: number;
+}
+
 export interface ScheduleUpdatedEvent {
 	readonly type: "schedule_updated";
 	readonly reason: "calendar" | "routine";
 	readonly itemId?: string;
 	readonly updatedAt: number;
+}
+
+export interface ScheduleRunUpdatedEvent {
+	readonly type: "schedule_run_updated";
+	readonly scheduleId?: string;
+	readonly botId: string;
+	readonly runId: string;
+	readonly outcome: "running" | "passed" | "failed" | "skipped";
+	readonly handoffId?: string;
+	readonly auditRunId?: string;
+	readonly proposalCount?: number;
+	readonly summary?: string;
+	readonly durationMs?: number;
+	readonly tokenUsage?: number;
+	readonly updatedAt: number;
+}
+
+export type ScheduleEvent = ScheduleUpdatedEvent | ScheduleRunUpdatedEvent;
+
+export interface ScheduleTemplateCapabilities {
+	readonly exec: boolean;
+	readonly egress: boolean;
+}
+
+export interface ScheduleTemplate {
+	readonly id: string;
+	readonly botId: string;
+	readonly title: string;
+	readonly description: string;
+	readonly task: string;
+	readonly rhythm: string;
+	readonly frequency: "daily" | "weekly" | "hourly" | "monthly";
+	readonly weekdays?: readonly ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+	readonly time: string;
+	readonly capabilities: ScheduleTemplateCapabilities;
+	readonly budgetSummary: string;
+	readonly safetyNote: string;
+	readonly enabled?: boolean;
+	readonly scheduleId?: string;
+}
+
+export interface EnableScheduleTemplateInput {
+	readonly templateId: string;
+	readonly cwd?: string;
+	readonly enableBackground?: boolean;
+}
+
+export interface EnableScheduleTemplateResult {
+	readonly templateId: string;
+	readonly schedule: ScheduleEntry;
+	readonly created: boolean;
+	readonly approved: boolean;
+	readonly backgroundEnabled: boolean;
+}
+
+export interface NshRpcScheduleTemplateMethods {
+	"ops.listScheduleTemplates": () => Promise<ScheduleTemplate[]>;
+	"ops.enableScheduleTemplate": (input: EnableScheduleTemplateInput) => Promise<EnableScheduleTemplateResult>;
 }
 
 export interface ScopedResearchPlanSnapshot extends ResearchPlanSnapshot {

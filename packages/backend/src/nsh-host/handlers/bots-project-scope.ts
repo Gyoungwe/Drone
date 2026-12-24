@@ -1,5 +1,6 @@
 import type {
 	BotDetail,
+	BotScheduleEntry,
 	BotSummary,
 	CatchUpItem,
 	DispatchEvent,
@@ -14,10 +15,23 @@ import {
 	hydrateBotRuns,
 	hydrateScheduleRuns,
 	MAX_HISTORY_ITEMS,
+	type ParsedRhythm,
 	parseRhythm,
 	resolveBotStatus,
 } from "./bots-helpers";
 import type { modelCatalog } from "./models";
+
+export function applyRhythm(entry: BotScheduleEntry, rhythm: ParsedRhythm): BotScheduleEntry {
+	const { weekdays: _w, everyHours: _h, monthDay: _m, ...rest } = entry;
+	return {
+		...rest,
+		frequency: rhythm.frequency,
+		time: rhythm.time,
+		...(rhythm.weekdays ? { weekdays: rhythm.weekdays } : {}),
+		...(rhythm.everyHours !== undefined ? { everyHours: rhythm.everyHours } : {}),
+		...(rhythm.monthDay !== undefined ? { monthDay: rhythm.monthDay } : {}),
+	};
+}
 
 export interface BotProjectFilter {
 	readonly hasFilter: boolean;
