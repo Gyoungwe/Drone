@@ -76,3 +76,37 @@ it("handles 200KB adversarial unclosed <script>, <style>, and <!DOCTYPE [ inputs
 	expect(looksLikeSvg(Buffer.from('<?xml version="1.0"?><!DOCTYPE svg><svg/>'))).toBe(true);
 	expect(() => looksLikeSvg(Buffer.from('<!DOCTYPE svg [<!ENTITY a "b">]><svg/>'))).toThrow(/DOCTYPE/i);
 });
+
+it("blocks R2 <style> XML child injection, CSS hex-escape tags, @im@import reconstruction, entities, and image-set", () => {
+	// R2-1A: self-closing active SVG elements inside <style>
+	const xmlInStyle =
+		'<svg xmlns="http://www.w3.org/2000/svg"><style><svg onload="alert(1)"/><script href="data:text/javascript,alert(2)"/></style></svg>';
+	const out1a = sanitizeSvg(xmlInStyle);
+	expect(out1a).not.toMatch(/onload|alert\(|<script/i);
+	expect(out1a).toBe('<svg xmlns="http://www.w3.org/2000/svg"><style></style></svg>');
+
+	// R2-1B: zero-< CSS hex-escape manufacturing <svg onload=.../>
+	const hexTagInStyle =
+		'<svg xmlns="http://www.w3.org/2000/svg"><style>\\3c svg onload="alert(1)"/\\3e</style></svg>';
+	const out1b = sanitizeSvg(hexTagInStyle);
+	expect(out1b).not.toContain("<svg onload");
+	expect(out1b).toContain("&lt;svg");
+
+	// R2-2A: @im@import x;port reconstruction in <style> and style="..."
+	const recombinedImport =
+		'<svg xmlns="http://www.w3.org/2000/svg"><style>@im@import x;port "https://evil.example/pwn.css";</style><rect style="@im@import x;port \'https://evil.example/pwn2.css\'; fill: red"/></svg>';
+	const out2a = sanitizeSvg(recombinedImport);
+	expect(out2a).not.toMatch(/@import/i);
+
+	// R2-2B: #PCDATA XML entities inside <style>
+	const entityInStyle =
+		'<svg xmlns="http://www.w3.org/2000/svg"><style>&#x40;import "https://evil.example/a.css"; rect { fill: &#x75;rl("https://evil.example/b.svg#x"); }</style></svg>';
+	const out2b = sanitizeSvg(entityInStyle);
+	expect(out2b).not.toMatch(/@import|evil\.example|&#x40;|&#x75;/i);
+
+	// R2-2C: image-set() and -webkit-image-set() external URLs
+	const imageSet =
+		"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect style=\"background-image: image-set('https://evil.example/beacon.png' 1x); background: -webkit-image-set('https://evil.example/beacon2.png' 1x)\"/></svg>";
+	const out2c = sanitizeSvg(imageSet);
+	expect(out2c).not.toMatch(/image-set|evil\.example/i);
+});

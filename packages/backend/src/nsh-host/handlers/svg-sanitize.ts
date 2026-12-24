@@ -66,15 +66,44 @@ function decodeCssEscapes(css: string): string {
 		.replaceAll("\\", "");
 }
 
+const UNSAFE_CSS_POST_RE =
+	/@(?:import|charset|namespace)\b|(?:-[a-z]+-)?image-set\s*\(|expression\s*\(|(?:behavior|-moz-binding)\s*:|\\/i;
+
 function sanitizeSvgCss(rawCss: string): string {
-	return decodeCssEscapes(stripCssComments(rawCss))
-		.replaceAll(/@(?:import|charset|namespace)\b[^;{}]*(?:;|$)/gi, "")
+	const out = decodeCssEscapes(stripCssComments(rawCss))
+		.replaceAll(/@(?:import|charset|namespace)\b[^;{}]*(?:;|$)/gi, " ")
+		.replaceAll(/(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)/gi, " ")
 		.replaceAll(/expression\s*\([^)]*\)/gi, "none")
-		.replaceAll(/(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)/gi, "")
+		.replaceAll(/(?:-[a-z]+-)?image-set\s*\([^)]*\)/gi, "none")
 		.replaceAll(/url\s*\(([^)]*)\)/gi, (_, inner: string) => {
 			const ref = inner.trim().replaceAll(/^["']|["']$/g, "");
 			return LOCAL_FRAGMENT_RE.test(ref) ? `url(${ref})` : "none";
 		});
+	return UNSAFE_CSS_POST_RE.test(out) ? "" : out;
+}
+
+function extractStyleText(raw: string): string {
+	let out = "";
+	for (let i = 0; i < raw.length; ) {
+		const lt = raw.indexOf("<", i);
+		if (lt === -1) return out + decodeXmlEntities(raw.slice(i));
+		if (lt > i) out += decodeXmlEntities(raw.slice(i, lt));
+		if (raw.startsWith("<!--", lt)) {
+			const end = raw.indexOf("-->", lt + 4);
+			if (end === -1) return out;
+			i = end + 3;
+		} else if (raw.startsWith("<![CDATA[", lt)) {
+			const end = raw.indexOf("]]>", lt + 9);
+			if (end === -1) throw new NshHostError("INVALID_FILE", "Unclosed CDATA section in SVG");
+			out += raw.slice(lt + 9, end);
+			i = end + 3;
+		} else {
+			const gt = raw.indexOf(">", lt + 1);
+			if (gt === -1) return out;
+			i = gt + 1;
+		}
+	}
+	return out;
 }
 
 function sanitizeAttribute(rawName: string, rawValue: string): string | null {
@@ -93,7 +122,7 @@ function sanitizeAttribute(rawName: string, rawValue: string): string | null {
 		const css = sanitizeSvgCss(decoded).trim();
 		return css ? `style="${escapeXmlAttr(css)}"` : null;
 	}
-	if (FUNCIRI_ATTRS.has(name) && (decoded.includes("\\") || /url\s*\(/i.test(decoded))) {
+	if (FUNCIRI_ATTRS.has(name) && (decoded.includes("\\") || decoded.includes("("))) {
 		const clean = sanitizeSvgCss(decoded).trim();
 		return clean ? `${name}="${escapeXmlAttr(clean)}"` : null;
 	}
@@ -205,9 +234,8 @@ function consumeTag(input: string, lower: string, i: number, skipStack: string[]
 		const closeIdx = lower.indexOf("</style", parsed.end);
 		if (closeIdx === -1) return len;
 		const closeEnd = input.indexOf(">", closeIdx + 7);
-		parts.push(
-			`<style>${sanitizeSvgCss(input.slice(parsed.end, closeIdx)).replaceAll("</", "<\\/")}</style>`,
-		);
+		const cssBody = escapeXmlText(sanitizeSvgCss(extractStyleText(input.slice(parsed.end, closeIdx))));
+		parts.push(`<style>${cssBody}</style>`);
 		return closeEnd === -1 ? len : closeEnd + 1;
 	}
 	const attrStr = parsed.attrs.length > 0 ? ` ${parsed.attrs.join(" ")}` : "";
