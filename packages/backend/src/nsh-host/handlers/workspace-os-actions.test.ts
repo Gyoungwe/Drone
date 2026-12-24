@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 function createFixture() {
-	const root = realpathSync(makeTmpDir());
+	const root = realpathSync.native(makeTmpDir());
 	const ws = join(root, "ws");
 	const vault = join(root, "vault");
 	const outside = join(root, "outside");

@@ -18,7 +18,7 @@ const TINY_PNG = Buffer.from(
 
 const tempDirs: string[] = [];
 function makeTmpDir(): string {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "drone-mobile-gallery-")));
+	const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-mobile-gallery-")));
 	tempDirs.push(dir);
 	return dir;
 }
