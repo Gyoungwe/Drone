@@ -368,3 +368,30 @@ it("blocks both OS action RPCs on mobile gateway in readonly and collaborate mod
 		expect(isAllowedMobileRpc("collaborate", method)).toBe(false);
 	}
 });
+
+it("rejects intermediate symlink dirs and handles leading-dash and control-char paths", async () => {
+	const { ws, ctx } = createFixture();
+	const realDir = join(ws, "realdir");
+	const symDir = join(ws, "symdir");
+	const dashPng = join(ws, "-rf --out.png");
+	mkdirSync(realDir, { recursive: true });
+	writeFileSync(join(realDir, "fig.png"), TINY_PNG);
+	symlinkSync(realDir, symDir);
+	writeFileSync(dashPng, TINY_PNG);
+	const { calls, spy } = makeExecSpy();
+	const h = createWorkspaceOsHandlers(ctx, resolveReadFilePath, { platform: "darwin", runExec: spy });
+
+	for (const [m, p, code] of [
+		["workspace.revealInFolder", join(symDir, "fig.png"), "INVALID_PATH"],
+		["workspace.copyImage", join(symDir, "fig.png"), "INVALID_FILE"],
+		["workspace.revealInFolder", `${ws}/bad\n$(id).png`, "INVALID_PATH"],
+		["workspace.copyImage", `${ws}/bad\0.png`, "INVALID_PATH"],
+	] as const) {
+		await expect(invoke(h, m, p)).rejects.toMatchObject({ code });
+	}
+	expect(calls).toHaveLength(0);
+	expect(await invoke(h, "workspace.revealInFolder", dashPng)).toEqual({ ok: true, path: dashPng });
+	expect(calls[0]?.args).toEqual(["-R", dashPng]);
+	expect(await invoke(h, "workspace.copyImage", dashPng)).toEqual({ ok: true, mimeType: "image/png" });
+	expect(calls[1]?.args.at(-1)).toBe(dashPng);
+});

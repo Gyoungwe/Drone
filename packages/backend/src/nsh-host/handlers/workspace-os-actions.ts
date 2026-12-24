@@ -3,10 +3,12 @@ import { chmodSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { WorkspaceCopyImageResult, WorkspaceRevealResult } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { detectRasterMagic, MAX_RASTER_BYTES, openVerifiedRegularImage } from "./workspace-image-thumbnail";
 import {
 	hasUnsafeControlChars,
+	matchesCanonicalOrDarwinAlias,
 	normalizeWorkspacePathInput,
 	parseWorkspaceReadArgs,
 	pickUniqueActiveWorkspaceRoot,
@@ -50,6 +52,7 @@ function defaultRunExec(file: string, args: readonly string[], options?: OsExecO
 			},
 		);
 		if (options?.input && child.stdin) {
+			child.stdin.on("error", () => undefined);
 			child.stdin.end(options.input);
 		}
 	});
@@ -74,12 +77,13 @@ function assertNotUnresolvedSymlink(
 	ctx: NshHostContext,
 	rawInput: unknown,
 	rawCwd: unknown,
+	canonical: string,
 	errorCode: "INVALID_PATH" | "INVALID_FILE",
 ): void {
 	const unresolved = resolveUnresolvedLeafPath(ctx, rawInput, rawCwd);
 	if (!unresolved) return;
 	const rawInfo = lstatSync(unresolved, { throwIfNoEntry: false });
-	if (rawInfo?.isSymbolicLink()) {
+	if (rawInfo?.isSymbolicLink() || !matchesCanonicalOrDarwinAlias(unresolved, canonical, foldPath)) {
 		throw new NshHostError(errorCode, "Symlink targets are not supported");
 	}
 }
@@ -182,7 +186,7 @@ export function createWorkspaceOsHandlers(
 			if (hasUnsafeControlChars(canonical)) {
 				throw new NshHostError("INVALID_PATH", "Invalid workspace path");
 			}
-			assertNotUnresolvedSymlink(ctx, rawInput, rawCwd, "INVALID_PATH");
+			assertNotUnresolvedSymlink(ctx, rawInput, rawCwd, canonical, "INVALID_PATH");
 			const info = lstatSync(canonical, { throwIfNoEntry: false });
 			if (!info) {
 				throw new NshHostError("NOT_FOUND", "Target path does not exist");
@@ -199,7 +203,7 @@ export function createWorkspaceOsHandlers(
 			if (hasUnsafeControlChars(canonical)) {
 				throw new NshHostError("INVALID_PATH", "Invalid workspace path");
 			}
-			assertNotUnresolvedSymlink(ctx, rawInput, rawCwd, "INVALID_FILE");
+			assertNotUnresolvedSymlink(ctx, rawInput, rawCwd, canonical, "INVALID_FILE");
 			const { buf } = await openImage(canonical, MAX_RASTER_BYTES);
 			const mime = detectRasterMagic(buf);
 			if (!mime) {

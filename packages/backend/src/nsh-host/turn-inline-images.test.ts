@@ -164,3 +164,40 @@ it("formats show_image trace label and array paths summary", () => {
 	expect(step.detail).toBe("fig1.png 等 4 张");
 	expect(formatToolArgsSummary("show_image", { path: "/tmp/single.png" })).toBe("single.png");
 });
+
+it("parses JSON-stringified tool.args during history replay when details are absent or titles are set", () => {
+	const dir = makeTmpDir();
+	const fig = join(dir, "hist.png");
+	writeFileSync(fig, "stub");
+
+	const raw: SessionMessage[] = [
+		{ role: "user", text: "展示历史图", thinking: "", tools: [], images: [], timestamp: 10 },
+		{
+			role: "assistant",
+			text: "已展示。",
+			thinking: "",
+			tools: [
+				{
+					id: "call-str-args",
+					name: "show_image",
+					args: JSON.stringify({ paths: ["hist.png"], titles: ["自定义标题"] }),
+					output: "ok",
+					isError: false,
+				},
+			],
+			images: [],
+			timestamp: 11,
+		},
+	];
+
+	const rows = mapSessionMessages(raw, undefined, { sessionId: "s-str", cwd: dir });
+	const assistant = rows.find((r) => r.role === "assistant");
+	expect(assistant?.images).toHaveLength(1);
+	expect(assistant?.images?.[0]).toMatchObject({
+		path: fig,
+		relativePath: "hist.png",
+		title: "自定义标题",
+		mimeType: "image/png",
+		exists: true,
+	});
+});

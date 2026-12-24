@@ -3,7 +3,7 @@ import { basename, extname, isAbsolute, relative, resolve } from "node:path";
 import type { SessionEvent, SessionMessage } from "@drone/shared";
 import type { ChatInlineImage, ChatMessage, DroneEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { BridgeTraceEvent } from "./events-bridge-heartbeat";
-import { asRec, stripBoardControlChars } from "./handlers/research-plans-board-project";
+import { asRec, parsePayloadJson, stripBoardControlChars } from "./handlers/research-plans-board-project";
 import {
 	isChildWakeupMarker,
 	isReceiptMarker,
@@ -140,7 +140,7 @@ export function extractShowImageEntries(
 	options?: { readonly cwd?: string; readonly toolCallId?: string },
 ): ChatInlineImage[] {
 	const dRec = asRec(details);
-	const aRec = asRec(args);
+	const aRec = asRec(args) ?? parsePayloadJson(args);
 	const mimes = readImageMimeList(dRec ?? undefined);
 	let rawPaths = dRec ? readStringArray(dRec.attachedPaths) : [];
 	if (!rawPaths.length && dRec) rawPaths = readStringArray(dRec.paths);

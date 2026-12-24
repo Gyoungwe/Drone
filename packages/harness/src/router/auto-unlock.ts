@@ -92,20 +92,24 @@ export function autoUnlockRoute(
 	}
 
 	const explicitSkills = readExplicitSkills(hint);
+	const existingSkills = unlockedSkills(currentBranch, entries);
+	const missingExplicit = explicitSkills.filter(
+		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
+	);
 	const candidates = [
 		...new Set([
 			...explicitSkills.filter((name) => entries.some((e) => e.kind === "skill" && e.name === name)),
 			...rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name),
 		]),
 	];
-	const record = newDomains.length
-		? expandDomains(pi, entries, newDomains, "auto", {
-				query,
-				maxSkills: 2,
-				...(explicitSkills.length ? { explicitSkills } : {}),
-			})
-		: undefined;
-	const existingSkills = unlockedSkills(currentBranch, entries);
+	const record =
+		newDomains.length || missingExplicit.length
+			? expandDomains(pi, entries, newDomains.length ? newDomains : domains, "auto", {
+					query,
+					maxSkills: 2,
+					...(explicitSkills.length ? { explicitSkills } : {}),
+				})
+			: undefined;
 	const skills = [
 		...new Set([...candidates.filter((name) => existingSkills.has(name)), ...(record?.skills ?? [])]),
 	];

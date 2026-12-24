@@ -6,6 +6,7 @@ import { basename, dirname, extname, isAbsolute, parse, relative, resolve } from
 import { pipeline } from "node:stream/promises";
 import { hasControlChars } from "@gyoungwe/drone-contracts";
 import { foldPath as foldCase } from "@gyoungwe/drone-contracts/permissions";
+import { matchesCanonicalOrDarwinAlias } from "../handlers/workspace-path-resolve";
 
 const canonical = realpathSync.native ?? realpathSync;
 const ASSET_PREFIX = "/api/mobile-asset/";
@@ -37,7 +38,7 @@ const CODE_EXT_RE =
 	/^(js|jsx|ts|tsx|mjs|cjs|py|r|json|yaml|yml|toml|css|go|rs|java|sh|bash|zsh|cpp|c|h|hpp|sql|xml|ini|conf)$/;
 const SENSITIVE_SECRET_RE =
 	/^(id_(rsa|ed25519|ecdsa|dsa)|authorized_keys$|known_hosts$|_?netrc$)|(^|[._-])credentials|\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx)$|:/i;
-const SENSITIVE_ANCESTOR_RE = /^(\.(git|ssh|gnupg|aws|kube|docker|npm|netrc|npmrc|pypirc|pgpass)$|\.env)/i;
+const SENSITIVE_ANCESTOR_RE = /^(\.(git|ssh|gnupg|aws|kube|docker|npm|netrc|npmrc|pypirc|pgpass|pi)$|\.env)/i;
 
 function classifyAsset(filePath: string): { previewKind: MobilePreviewKind; mimeType: string } {
 	const ext = extname(filePath).slice(1).toLowerCase();
@@ -196,6 +197,30 @@ export function buildContentDisposition(fileName: string, attachment: boolean): 
 	return `${attachment ? "attachment" : "inline"}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
 }
 
+function assertSafeOutsideFallback(root: string, targetPath: string): void {
+	const normTarget = resolve(targetPath);
+	let canonRoot = "";
+	let canonTarget = "";
+	try {
+		[canonRoot, canonTarget] = [canonical(root), canonical(normTarget)];
+	} catch {
+		deny();
+	}
+	if (!matchesCanonicalOrDarwinAlias(normTarget, canonTarget, foldCase)) deny();
+	const isOutside = (r: string) => r.startsWith("..") || isAbsolute(r);
+	if (!isOutside(relative(resolve(root), normTarget)) || !isOutside(relative(canonRoot, canonTarget))) deny();
+	const [rParts, tParts] = [canonRoot, canonTarget].map((p) => p.split(/[\\/]/).filter(Boolean));
+	let common = 0;
+	while (
+		common < (rParts?.length ?? 0) &&
+		common < (tParts?.length ?? 0) &&
+		foldCase(rParts?.[common] ?? "") === foldCase(tParts?.[common] ?? "")
+	)
+		common += 1;
+	const tail = (tParts ?? []).slice(common);
+	if (tail.length === 0 || tail.some((part) => isSensitiveSegment(part, false))) deny();
+}
+
 interface AssetGrant {
 	readonly root: string;
 	readonly path: string;
@@ -306,26 +331,10 @@ export class MobileAssets {
 		try {
 			opened = await this.openChecked(grant);
 		} catch {
-			const relLex = isAbsolute(trimmedPath) ? relative(resolve(root), resolve(trimmedPath)) : "";
-			let relCanon = relLex;
-			if (isAbsolute(trimmedPath)) {
-				try {
-					relCanon = relative(canonical(root), canonical(trimmedPath));
-				} catch {
-					relCanon = relLex;
-				}
-			}
-			const isOutsideRoot =
-				isAbsolute(trimmedPath) &&
-				dirname(trimmedPath) !== root &&
-				(relLex.startsWith("..") || isAbsolute(relLex)) &&
-				(relCanon.startsWith("..") || isAbsolute(relCanon));
-			if (isOutsideRoot) {
-				grant = { root: dirname(trimmedPath), path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
-				opened = await this.openChecked(grant).catch(() => deny());
-			} else {
-				deny();
-			}
+			if (!isAbsolute(trimmedPath) || dirname(trimmedPath) === root) deny();
+			assertSafeOutsideFallback(root, trimmedPath);
+			grant = { root: dirname(trimmedPath), path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
+			opened = await this.openChecked(grant).catch(() => deny());
 		}
 		const { file, sizeBytes } = opened;
 		await file.close();

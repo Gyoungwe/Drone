@@ -150,6 +150,38 @@ it("sanitizes SVG scripts and event handlers while rejecting non-SVG files with 
 	expect(decoded).not.toContain("javascript:");
 	expect(decoded).toContain("<rect");
 
+	const hostileSvg = join(ws, "hostile.svg");
+	writeFileSync(
+		hostileSvg,
+		[
+			`<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>`,
+			`<svg/onload=alert(1) xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">`,
+			`<defs><linearGradient id="g1"/></defs>`,
+			`<scr<script></script>ipt>alert(2)</script >`,
+			`<foreignObject><body onload="alert(3)"/></foreignObject >`,
+			`<animate attributeName="href" to="javascript:alert(4)"/>`,
+			`<use xlink:href="data:image/svg+xml;base64,PHN2Zy8+"/>`,
+			`<a href="&#106;avascript:alert(5)" style="background:url(https://evil.example/t.png)">`,
+			`<rect fill="url(#g1)" width="8" height="8"/>`,
+			`</a><a href=javascript:alert(6)><use href="#g1"/></a>`,
+			`<style>@import url(https://evil.example/x.css); rect { fill: url(#g1); }</style>`,
+			`</svg>`,
+		].join(""),
+	);
+	const hostileRes = (await callHandler(
+		handlers,
+		"workspace.readImageThumbnail",
+		hostileSvg,
+	)) as WorkspaceImageThumbnail;
+	const hostileDecoded = Buffer.from(
+		hostileRes.dataUrl.replace("data:image/svg+xml;base64,", ""),
+		"base64",
+	).toString("utf8");
+	expect(hostileDecoded).not.toMatch(/<!DOCTYPE|<!ENTITY|<script|<foreignObject|<animate/i);
+	expect(hostileDecoded).not.toMatch(/onload|javascript:|data:image\/svg|evil\.example|@import/i);
+	expect(hostileDecoded).toContain('href="#g1"');
+	expect(hostileDecoded).toContain("url(#g1)");
+
 	await expect(callHandler(handlers, "workspace.readImageThumbnail", fakeSvg)).rejects.toThrow(/valid SVG/i);
 });
 

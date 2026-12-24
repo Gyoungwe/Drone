@@ -6,7 +6,7 @@ import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { droneDir } from "../../storage/drone-dir";
 import type { NshHostContext } from "../types";
 import { isProtectedRoot, publicPath } from "./workspace";
-import { matchesCanonicalOrDarwinAlias } from "./workspace-path-resolve";
+import { hasUnsafeControlChars, matchesCanonicalOrDarwinAlias } from "./workspace-path-resolve";
 
 const MAX_VAULT_REGISTRY_BYTES = 1024 * 1024;
 
@@ -64,7 +64,7 @@ export async function trustedReadOnlyVaultRoots(ctx: NshHostContext): Promise<st
 	const allowed: string[] = [];
 	const seen = new Set<string>();
 	for (const raw of candidates) {
-		if (typeof raw !== "string" || !raw.trim() || raw.includes("\0") || !isAbsolute(raw)) continue;
+		if (typeof raw !== "string" || !raw.trim() || hasUnsafeControlChars(raw) || !isAbsolute(raw)) continue;
 		const normalized = resolve(raw);
 		const info = lstatSync(normalized, { throwIfNoEntry: false });
 		if (!info || info.isSymbolicLink() || !info.isDirectory()) continue;

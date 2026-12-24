@@ -101,6 +101,50 @@ describe("aesthetic recipe lexical router wiring", () => {
 		const metaAudit = ruleHint("检查一下刚才的路由准不准");
 		expect(metaAudit?.strength).toBe("meta");
 		expect(metaAudit?.domains).toEqual([]);
+
+		// Negated figure-recipe clause must not hijack another domain.
+		const negated = ruleHint("不要提炼审美配方，帮我做单细胞聚类分析");
+		expect(negated?.domains).toEqual(["single-cell-omics"]);
+		expect(negated?.explicitSkills).toBeUndefined();
+	});
+});
+
+describe("aesthetic recipe multi-turn auto-unlock", () => {
+	it("unlocks figure-aesthetic-recipe on a later turn even if its domains were already expanded", () => {
+		const appended: Array<{ type: string; data: unknown }> = [];
+		const fakePi = {
+			appendEntry: (type: string, data: unknown) => {
+				appended.push({ type, data });
+			},
+		} as unknown as ExtensionAPI;
+		const fakeCtx = { ui: { setStatus: () => undefined } } as unknown as ExtensionContext;
+		const priorBranch = [
+			{
+				type: "custom",
+				customType: EXPANDED_ENTRY,
+				data: {
+					v: 1,
+					action: "load",
+					domains: ["figures-presentation", "knowledge-base"],
+					skills: ["knowledge-base-notes"],
+					via: "auto",
+				},
+			},
+		];
+		const routed: {
+			domains: string[];
+			expanded: boolean;
+			newlyUnlockedSkills?: string[];
+			details: Record<string, unknown>;
+		} = {
+			domains: [...FIGURE_RECIPE_DOMAINS],
+			expanded: false,
+			details: { v: 1, source: "rule", confidence: 0.9, explicitSkills: [FIGURE_RECIPE_SKILL] },
+		};
+		autoUnlockRoute(fakePi, fakeCtx, SAMPLE_ENTRIES, priorBranch, routed, "从这张参考图提炼审美配方");
+		expect(routed.expanded).toBe(true);
+		expect(routed.newlyUnlockedSkills).toContain(FIGURE_RECIPE_SKILL);
+		expect(appended.some((entry) => entry.type === EXPANDED_ENTRY)).toBe(true);
 	});
 });
 

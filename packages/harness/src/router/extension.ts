@@ -223,15 +223,12 @@ async function routeTurn(
 	if (gate) return hintTurn(namedNames, metaGateHint(gate), explicit);
 	const rule = text ? ruleHint(text, getTurnHarnessOverride(pi).effective.domainAliases) : undefined;
 	if (named.length) {
-		return namedSkillRoute(
-			pi,
-			state,
-			expanded,
-			namedNames,
-			named,
-			explicit,
-			rule?.strength === "strong" ? rule.domains : undefined,
-		);
+		const primaryRuleDomains =
+			rule?.strength === "strong" &&
+			(!rule.explicitSkills?.length || rule.explicitSkills.some((skill) => namedNames.has(skill)))
+				? rule.domains
+				: undefined;
+		return namedSkillRoute(pi, state, expanded, namedNames, named, explicit, primaryRuleDomains);
 	}
 	if (prepared.continuation || !text) return hintTurn(namedNames, carryRoute(prepared.domains), explicit);
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
