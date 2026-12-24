@@ -8,6 +8,7 @@ import {
 } from "@gyoungwe/drone-contracts";
 import { matchCustomDomainAliases } from "../custom-override/runtime.ts";
 import type { IndexedEntry } from "./classify.ts";
+import { matchFigureRecipeLexical } from "./lexical.ts";
 import type { RoutingHint } from "./route-message.ts";
 
 export interface RuleHint {
@@ -16,6 +17,7 @@ export interface RuleHint {
 	confidence: number;
 	strength: "strong" | "weak" | "meta";
 	category?: "meta-conversation" | IntentGateCategory;
+	readonly explicitSkills?: readonly string[];
 }
 
 const MAX_HINT_DOMAINS = 2;
@@ -36,6 +38,15 @@ export function ruleHint(
 		return { domains: [], confidence: gate.confidence, strength: "meta", category: gate.category };
 	const sanitized = stripNegatedClauses(prompt);
 	if (!sanitized) return undefined;
+	const recipe = matchFigureRecipeLexical(sanitized);
+	if (recipe.matched) {
+		return {
+			domains: [...recipe.domains],
+			confidence: STRONG,
+			strength: "strong",
+			...(recipe.skill ? { explicitSkills: [recipe.skill] } : {}),
+		};
+	}
 	const strong = DOMAINS.filter((domain) => domain.strong.test(sanitized)).map((domain) => domain.id);
 	const custom = domainAliases ? matchCustomDomainAliases(sanitized, domainAliases) : [];
 	const combinedStrong = [...new Set([...strong, ...custom])];
@@ -80,6 +91,7 @@ export const ruleRoute = (rule: RuleHint): RoutingHint => ({
 	source: rule.strength === "meta" ? "meta" : "rule",
 	confidence: rule.confidence,
 	...(rule.category ? { category: rule.category } : {}),
+	...(rule.explicitSkills?.length ? { explicitSkills: rule.explicitSkills } : {}),
 });
 
 export const metaGateHint = (gate: IntentGateMatch): RoutingHint => ({

@@ -11,6 +11,7 @@ import type {
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
 import type { ScheduleUpdatedEvent } from "./types-calendar.ts";
+import type { ChatInlineImage } from "./types-inline-media.ts";
 import type {
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
@@ -50,6 +51,7 @@ export interface AccountQuotaSnapshot {
 	providers?: readonly AccountQuotaProviderItem[];
 }
 
+export type * from "./types-inline-media.ts";
 export type * from "./types-memory.ts";
 
 export interface BuiltinExtensionInfo {
@@ -343,6 +345,7 @@ export type DroneEvent =
 			done?: boolean;
 			todos?: TodoItem[];
 			readonly deliverables?: readonly DeliveredArtifact[];
+			readonly images?: readonly ChatInlineImage[];
 	  }
 	| {
 			type: "tool_stage";

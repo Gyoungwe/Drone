@@ -301,8 +301,33 @@ export class MobileAssets {
 					: undefined;
 		if (!root || !isAbsolute(root) || hasControlChars(root)) deny();
 
-		const grant: AssetGrant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
-		const { file, sizeBytes } = await this.openChecked(grant).catch(() => deny());
+		let grant: AssetGrant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
+		let opened: Awaited<ReturnType<MobileAssets["openChecked"]>>;
+		try {
+			opened = await this.openChecked(grant);
+		} catch {
+			const relLex = isAbsolute(trimmedPath) ? relative(resolve(root), resolve(trimmedPath)) : "";
+			let relCanon = relLex;
+			if (isAbsolute(trimmedPath)) {
+				try {
+					relCanon = relative(canonical(root), canonical(trimmedPath));
+				} catch {
+					relCanon = relLex;
+				}
+			}
+			const isOutsideRoot =
+				isAbsolute(trimmedPath) &&
+				dirname(trimmedPath) !== root &&
+				(relLex.startsWith("..") || isAbsolute(relLex)) &&
+				(relCanon.startsWith("..") || isAbsolute(relCanon));
+			if (isOutsideRoot) {
+				grant = { root: dirname(trimmedPath), path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
+				opened = await this.openChecked(grant).catch(() => deny());
+			} else {
+				deny();
+			}
+		}
+		const { file, sizeBytes } = opened;
 		await file.close();
 
 		const payload = Buffer.from(JSON.stringify(grant), "utf8").toString("base64url");

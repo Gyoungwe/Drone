@@ -1,7 +1,12 @@
-import { type ModelWaitEvent, routeHintDisplay, type SessionEvent } from "@drone/shared";
+import {
+	type ModelWaitEvent,
+	routeHintDisplay,
+	type SessionEvent,
+	type ComputeJob as SharedComputeJob,
+} from "@drone/shared";
 import { routing, toolStep } from "./conversation-trace";
 import { sanitizeErrorMessage } from "./hardening";
-import type { DroneEvent, ProcessTraceStep, SubagentHandoffSnapshot } from "./types";
+import type { ComputeJob, DroneEvent, ProcessTraceStep, SubagentHandoffSnapshot } from "./types";
 
 export const TOOL_UPDATE_THROTTLE_MS = 1500;
 const MAX_SUMMARY_LENGTH = 140;
@@ -26,6 +31,44 @@ export type BridgeTraceEvent = DroneEvent & {
 	steps?: ProcessTraceStep[];
 	handoff?: SubagentHandoffSnapshot;
 };
+
+function mapJobState(state: string): ComputeJob["state"] {
+	if (state === "queued" || state === "pending") return "queued";
+	if (state === "running") return "running";
+	if (state === "succeeded" || state === "completed") return "succeeded";
+	if (state === "cancelled" || state === "canceled") return "cancelled";
+	return "failed";
+}
+
+export function mapSharedComputeJob(job: SharedComputeJob): ComputeJob {
+	const elapsedSec = job.startedAt
+		? Math.max(
+				0,
+				Math.floor(
+					((job.finishedAt ? Date.parse(job.finishedAt) : Date.now()) - Date.parse(job.startedAt)) / 1000,
+				),
+			)
+		: 0;
+	const progress = job.progress;
+	return {
+		id: job.id,
+		hostId: job.hostId,
+		sessionId: job.sessionId,
+		...(job.projectDir ? { projectDir: job.projectDir } : {}),
+		started: job.startedAt ? Date.parse(job.startedAt) : undefined,
+		finished: job.finishedAt ? Date.parse(job.finishedAt) : undefined,
+		exitCode: job.exitCode,
+		name: job.label ?? job.id,
+		state: mapJobState(String(job.state)),
+		progress: progress?.totalTasks
+			? Math.round((100 * (progress.completedTasks ?? 0)) / progress.totalTasks)
+			: job.state === "succeeded"
+				? 100
+				: 0,
+		elapsed: elapsedSec > 0 ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s` : "0s",
+		logSnippet: job.publicSummary,
+	};
+}
 
 export function makeTraceEvent(
 	sessionId: string,

@@ -237,7 +237,10 @@ async function routeTurn(
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
 	const local = settings.jev?.provider === "laya-local";
 	const attemptedEngine = resolveDecisionEngine(settings);
-	if (rule?.strength === "meta" || (!local && rule?.strength === "strong")) {
+	if (
+		rule?.strength === "meta" ||
+		((!local || rule?.explicitSkills?.length) && rule?.strength === "strong")
+	) {
 		const reason = rule.strength === "meta" ? "meta-rule" : "strong-rule-without-local";
 		return hintTurn(
 			namedNames,

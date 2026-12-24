@@ -15,6 +15,7 @@ import {
 	type RpcHandler,
 	type WorkspaceEntry,
 } from "../types";
+import { readWorkspaceImageThumbnail } from "./workspace-image-thumbnail";
 import {
 	matchesCanonicalOrDarwinAlias,
 	normalizeWorkspacePathInput,
@@ -22,6 +23,7 @@ import {
 	pickUniqueActiveWorkspaceRoot,
 } from "./workspace-path-resolve";
 import { searchWorkspaceFiles } from "./workspace-search";
+import { trustedReadOnlyVaultRoots } from "./workspace-vault-roots";
 
 type WorkspaceListEntry = WorkspaceEntry & { readonly absolutePath?: string };
 
@@ -273,13 +275,21 @@ export async function readOnlyWorkspacePath(ctx: NshHostContext, rawPath: string
 		return await workspacePath(ctx, normalized);
 	} catch (error) {
 		if (!(error instanceof NshHostError) || error.code !== "PATH_OUTSIDE_WORKSPACE") throw error;
-		const trustedRoots = await trustedPersistedProjectRoots(ctx);
+		const [projectRoots, vaultRoots] = await Promise.all([
+			trustedPersistedProjectRoots(ctx),
+			trustedReadOnlyVaultRoots(ctx),
+		]);
+		const trustedRoots = [...projectRoots, ...vaultRoots];
 		if (trustedRoots.length === 0) throw error;
 		return publicPath(ctx, await assertPathWithinRoots(normalized, trustedRoots));
 	}
 }
 
-async function resolveReadFilePath(ctx: NshHostContext, rawPath: unknown, rawCwd?: unknown): Promise<string> {
+export async function resolveReadFilePath(
+	ctx: NshHostContext,
+	rawPath: unknown,
+	rawCwd?: unknown,
+): Promise<string> {
 	const parsed = parseWorkspaceReadArgs(rawPath, rawCwd);
 	const candidate = normalizeWorkspacePathInput(parsed.path);
 	if (isAbsolute(candidate)) {
@@ -358,6 +368,9 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 			const safePath = await resolveReadFilePath(ctx, rawPath, rawCwd);
 			return readBounded(safePath);
 		},
+
+		"workspace.readImageThumbnail": async (rawInput, rawCwd) =>
+			readWorkspaceImageThumbnail(ctx, rawInput, rawCwd),
 
 		"workspace.writeFile": async (rawPath, rawContent) => {
 			if (typeof rawContent !== "string") {

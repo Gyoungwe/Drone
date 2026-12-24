@@ -13,6 +13,7 @@ import {
 } from "./subagent-snapshot";
 import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "./trace-detail";
 import { attachTurnDeliverables } from "./turn-deliverables";
+import { attachTurnInlineImages } from "./turn-inline-images";
 
 const clean = (text: string) =>
 	sanitizeErrorMessage(text)
@@ -54,6 +55,7 @@ const actions = new Map([
 	["bot_roster", "查看助手"],
 	["subagent", "委派子助手"],
 	["subagent_status", "查看子任务"],
+	["show_image", "展示图片"],
 ]);
 function sourceStep(id: string, name: string, value: unknown): Step | undefined {
 	if (!value || typeof value !== "object") return;
@@ -239,30 +241,14 @@ export const modelError: Step = {
 };
 export function modelErrorStep(rawMessage?: string): Step {
 	if (typeof rawMessage === "string" && rawMessage) {
-		if (/额度不足|quota|429|RESOURCE_EXHAUSTED|usage limit/i.test(rawMessage)) {
-			return {
-				...modelError,
-				detail: "当前模型额度已用尽或达到上限，请切换模型/账号或查看额度恢复时间。",
-			};
-		}
-		if (/尚未登录|授权已过期|401|sign in|credential/i.test(rawMessage)) {
-			return {
-				...modelError,
-				detail: "当前提供商授权已过期或未登录，请在设置页重新登录。",
-			};
-		}
-		if (/过长被截断|truncated_pi_tool|max[_ ]?tokens/i.test(rawMessage)) {
-			return {
-				...modelError,
-				detail: "单次工具调用内容过长被截断，请发「继续」让助手分段写入。",
-			};
-		}
-		if (/工具调用格式异常|invalid_pi_tool|malformed tool/i.test(rawMessage)) {
-			return {
-				...modelError,
-				detail: "模型返回的工具调用格式异常，请点「重试」或发「继续」恢复。",
-			};
-		}
+		if (/额度不足|quota|429|RESOURCE_EXHAUSTED|usage limit/i.test(rawMessage))
+			return { ...modelError, detail: "当前模型额度已用尽或达到上限，请切换模型/账号或查看额度恢复时间。" };
+		if (/尚未登录|授权已过期|401|sign in|credential/i.test(rawMessage))
+			return { ...modelError, detail: "当前提供商授权已过期或未登录，请在设置页重新登录。" };
+		if (/过长被截断|truncated_pi_tool|max[_ ]?tokens/i.test(rawMessage))
+			return { ...modelError, detail: "单次工具调用内容过长被截断，请发「继续」让助手分段写入。" };
+		if (/工具调用格式异常|invalid_pi_tool|malformed tool/i.test(rawMessage))
+			return { ...modelError, detail: "模型返回的工具调用格式异常，请点「重试」或发「继续」恢复。" };
 	}
 	return modelError;
 }
@@ -393,5 +379,9 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 			processSteps: orderProcessSteps(pending),
 		});
 	reconcilePersistedHandoffs(rows, agentDir, scope);
-	return attachTurnDeliverables(replayReceiptsWithStore(rows, raw, scope, agentDir), raw, scope?.cwd);
+	return attachTurnInlineImages(
+		attachTurnDeliverables(replayReceiptsWithStore(rows, raw, scope, agentDir), raw, scope?.cwd),
+		raw,
+		scope?.cwd,
+	);
 }
