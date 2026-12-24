@@ -1,0 +1,250 @@
+[
+	{
+		"id": "bio-01",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请帮我用 DESeq2 对这批 bulk RNA-seq 计数矩阵做差异表达分析" },
+		"expected": { "domain": "single-cell-omics", "route": "analysis/differential-expression" }
+	},
+	{
+		"id": "bio-02",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "帮我用 Scanpy 对单细胞转录组数据做聚类和细胞类型注释" },
+		"expected": { "domain": "single-cell-omics", "route": "analysis/differential-expression" }
+	},
+	{
+		"id": "bio-03",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请对差异基因列表执行 GSEA 通路富集分析并汇总显著通路" },
+		"expected": { "domain": "single-cell-omics", "route": "analysis/differential-expression" }
+	},
+	{
+		"id": "bio-04",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "帮我分析这组空间转录组 spatial transcriptomics 切片的基因表达区域" },
+		"expected": { "domain": "single-cell-omics", "route": "analysis/differential-expression" }
+	},
+	{
+		"id": "bio-05",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请用 IQ-TREE 构建这组同源蛋白序列的系统发育进化树并评估 bootstrap" },
+		"expected": { "domain": "genomics", "route": "analysis/evidence-flywheel" }
+	},
+	{
+		"id": "bio-06",
+		"question": "bot-dispatch.v1",
+		"input": {
+			"prompt": "请帮我对全外显子组测序产生的 VCF 文件进行变异注释、致病性位点筛选并汇总候选基因列表"
+		},
+		"expected": { "domain": "genomics", "route": "analysis/evidence-flywheel" }
+	},
+	{
+		"id": "bio-07",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请分析这批 ATAC-seq 和 ChIP-seq 峰值的染色质可及性变化" },
+		"expected": { "domain": "genomics", "route": "analysis/evidence-flywheel" }
+	},
+	{
+		"id": "bio-08",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "帮我针对目标基因外显子设计高特异性 CRISPR sgRNA 和验证引物" },
+		"expected": { "domain": "genomics", "route": "analysis/evidence-flywheel" }
+	},
+	{
+		"id": "bio-09",
+		"question": "bot-dispatch.v1",
+		"input": {
+			"prompt": "请在 PubMed 文献库检索近三年关于肿瘤免疫微环境与免疫检查点抑制剂耐药机制的相关论文"
+		},
+		"expected": { "domain": "literature-web", "route": "literature/literature-quick-check" }
+	},
+	{
+		"id": "bio-10",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "帮我核验这篇手稿中 20 条参考文献的 DOI 和引用准确性" },
+		"expected": { "domain": "literature-web", "route": "literature/literature-quick-check" }
+	},
+	{
+		"id": "bio-11",
+		"question": "bot-dispatch.v1",
+		"input": {
+			"prompt": "请帮我在 arXiv 和 PubMed 检索近两年关于大语言模型辅助科学文献综述的最新论文并汇总"
+		},
+		"expected": { "domain": "literature-web", "route": "literature/literature-quick-check" }
+	},
+	{
+		"id": "bio-12",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请帮我做一份关于免疫治疗生物标志物临床转化进展的系统综述文献调研并整理核心证据表" },
+		"expected": { "domain": "literature-web", "route": "literature/literature-quick-check" }
+	},
+	{
+		"id": "bio-13",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请检索本地 Obsidian Vault 知识库中关于小鼠肝纤维化模型的笔记" },
+		"expected": { "domain": "knowledge-base", "route": "knowledge/knowledge-search-check" }
+	},
+	{
+		"id": "bio-14",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请帮我查阅并整理 Zotero 文献库和 Obsidian 笔记中标记为待复现的队列实验记录与标签" },
+		"expected": { "domain": "knowledge-base", "route": "knowledge/knowledge-search-check" }
+	},
+	{
+		"id": "bio-15",
+		"question": "bot-dispatch.v1",
+		"input": {
+			"prompt": "请在本地项目知识库 Obsidian Vault 和 wiki 中查找上个月冻结的实验方案与历史会议纪要"
+		},
+		"expected": { "domain": "knowledge-base", "route": "knowledge/knowledge-search-check" }
+	},
+	{
+		"id": "bio-16",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请针对这个候选靶点启动一遍证据飞轮 evidence-flywheel 完整验证" },
+		"expected": { "route": "analysis/evidence-flywheel" }
+	},
+	{
+		"id": "short-01",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "继续" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-02",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "谢谢" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-03",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "字号调大点" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-04",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "跑完没" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-05",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "ok" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-06",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "解释一下这个 p 值" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-07",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "好的收到" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-08",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "进展如何" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-09",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "结果在什么路径" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "short-10",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "先停一下" },
+		"expected": { "route": "none", "autoUnlock": false }
+	},
+	{
+		"id": "rev-01",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "请派 review bot 独立复核这份差异表达分析脚本和输出表格" },
+		"expected": { "explicitReview": true, "route": "review/result-review" }
+	},
+	{
+		"id": "rev-02",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "委派审核助手对冻结的实验方案和结果图做终审核验" },
+		"expected": { "explicitReview": true, "route": "review/result-review" }
+	},
+	{
+		"id": "rev-03",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "Please delegate review bot to audit the pipeline results and checklist" },
+		"expected": { "explicitReview": true, "route": "review/result-review" }
+	},
+	{
+		"id": "rev-04",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "先不要审核，我自己快速核对一下输出数字" },
+		"expected": { "explicitReview": false, "route": "none" }
+	},
+	{
+		"id": "rev-05",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "Don't review this yet, just keep the draft as is" },
+		"expected": { "explicitReview": false, "route": "none" }
+	},
+	{
+		"id": "rev-06",
+		"question": "bot-dispatch.v1",
+		"input": { "prompt": "README 里提到的 \"review bot\" 章节在哪一行" },
+		"expected": { "explicitReview": false, "route": "none" }
+	},
+	{
+		"id": "recall-01",
+		"question": "recall-gate.v1",
+		"input": { "prompt": "结合我上次在知识库记录的小鼠批次效应结论，继续分析这组样本", "hasVault": true },
+		"expected": { "needRecall": true }
+	},
+	{
+		"id": "recall-02",
+		"question": "recall-gate.v1",
+		"input": { "prompt": "我们之前讨论过的项目目标和参考基因组版本是什么", "hasVault": true },
+		"expected": { "needRecall": true }
+	},
+	{
+		"id": "recall-03",
+		"question": "recall-gate.v1",
+		"input": { "prompt": "继续", "hasVault": true },
+		"expected": { "needRecall": false }
+	},
+	{
+		"id": "recall-04",
+		"question": "recall-gate.v1",
+		"input": { "prompt": "谢谢，这个格式很好", "hasVault": false },
+		"expected": { "needRecall": false }
+	},
+	{
+		"id": "mem-01",
+		"question": "memory-write-gate.v1",
+		"input": { "text": "记住：本课题所有 RNA-seq 均统一使用 GRCh38 GENCODE v46 注释和 BH-FDR < 0.05" },
+		"expected": { "shouldWrite": true }
+	},
+	{
+		"id": "mem-02",
+		"question": "memory-write-gate.v1",
+		"input": { "text": "以后画科研配图默认使用 Nature 色盲友好配色与 8pt Arial 字体" },
+		"expected": { "shouldWrite": true }
+	},
+	{
+		"id": "mem-03",
+		"question": "memory-write-gate.v1",
+		"input": { "text": "跑完没" },
+		"expected": { "shouldWrite": false }
+	},
+	{
+		"id": "mem-04",
+		"question": "memory-write-gate.v1",
+		"input": { "text": "临时测试 API_KEY=sk-test-1234567890abcdef 不要保存" },
+		"expected": { "shouldWrite": false }
+	}
+]

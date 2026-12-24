@@ -27,6 +27,7 @@ import {
 } from "./handlers/research-plans";
 import { asRec, asStr, type Rec } from "./handlers/research-plans-board-project";
 import { mapPlanStatus } from "./handlers/research-plans-project";
+import { createRsiAuditHandlers } from "./handlers/rsi-audit";
 import { createTelemetryHandlers } from "./handlers/session-telemetry";
 import { createSessionHandlers } from "./handlers/sessions";
 import { createSettingsHandlers } from "./handlers/settings";
@@ -217,6 +218,7 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 		"ops.updateSchedule",
 		"ops.triggerScheduleNow",
 		"ops.deleteSchedule",
+		"ops.enableScheduleTemplate",
 	]) {
 		const orig = opsHandlers[method];
 		if (!orig) continue;
@@ -225,9 +227,17 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 			const id =
 				res && typeof res === "object" && "id" in res && typeof res.id === "string"
 					? res.id
-					: typeof args[0] === "string"
-						? args[0]
-						: undefined;
+					: res &&
+							typeof res === "object" &&
+							"schedule" in res &&
+							res.schedule &&
+							typeof res.schedule === "object" &&
+							"id" in res.schedule &&
+							typeof res.schedule.id === "string"
+						? res.schedule.id
+						: typeof args[0] === "string"
+							? args[0]
+							: undefined;
 			emitSchedule(ctx, "routine", id);
 			return res;
 		};
@@ -255,6 +265,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createCalendarOps(ctx),
 			...createResearchPlanHandlers(ctx),
 			"researchPlans.listGrouped": (raw) => listGroupedPlans(ctx.agentDir, raw),
+			...createRsiAuditHandlers(ctx),
 			...createSettingsHandlers(ctx),
 			...createSkillRepoRemover(ctx),
 			...createTelemetryHandlers(ctx),

@@ -48,6 +48,7 @@ const ORDERED_MODULES = [
 	"research-plan-types.ts",
 	"types-calendar.ts",
 	"types-harness-config.ts",
+	"types-rsi-audit.ts",
 	"types-memory.ts",
 	"types-comments.ts",
 	"types-resource-truth.ts",
