@@ -151,6 +151,7 @@ function scanAllSessions(
 
 async function readMemoryGroomSummary(
 	previewFn: CollectAuditBundleOptions["previewMemoryGroom"],
+	projectRoots: readonly string[],
 ): Promise<RsiMemoryGroomSummary> {
 	if (!previewFn) {
 		return { supported: false, totalCount: 0, mergeCount: 0, supersedeCount: 0, compressCount: 0 };
@@ -162,7 +163,9 @@ async function readMemoryGroomSummary(
 		mergeCount: preview.suggestions.filter((s) => s.action === "merge").length,
 		supersedeCount: preview.suggestions.filter((s) => s.action === "supersede").length,
 		compressCount: preview.suggestions.filter((s) => s.action === "compress").length,
-		...(preview.unsupportedReason ? { unsupportedReason: preview.unsupportedReason } : {}),
+		...(preview.unsupportedReason
+			? { unsupportedReason: scrubRsiText(preview.unsupportedReason, RSI_MAX_ERROR_CHARS, projectRoots) }
+			: {}),
 	};
 }
 
@@ -232,7 +235,7 @@ export async function collectAuditBundle(options: CollectAuditBundleOptions): Pr
 	);
 	const decisionCorpusStats = scanDecisionCorpus(options.agentDir, cutoffMs, budget, anomalies);
 	const verifiedPassRuns = scanBotRuns(options.agentDir, budget, anomalies, projectRoots);
-	const memoryGroom = await readMemoryGroomSummary(options.previewMemoryGroom);
+	const memoryGroom = await readMemoryGroomSummary(options.previewMemoryGroom, projectRoots);
 	const { totalInWindow, health } = buildHealthSnapshot(windowDays, tele, sess, anomalies);
 
 	return {

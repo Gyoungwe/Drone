@@ -228,6 +228,12 @@ export function sanitizeCalibrationSample(
 	} catch {
 		return null;
 	}
+	const safeAddedAt =
+		typeof raw.addedAt === "string" &&
+		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(raw.addedAt) &&
+		Number.isFinite(Date.parse(raw.addedAt))
+			? raw.addedAt
+			: new Date().toISOString();
 	return {
 		id: safeId,
 		question: raw.question,
@@ -240,8 +246,8 @@ export function sanitizeCalibrationSample(
 		...(typeof raw.sourceTraceRef === "string" && raw.sourceTraceRef
 			? { sourceTraceRef: scrubRsiText(raw.sourceTraceRef, 120, projectRoots) }
 			: {}),
-		addedAt: typeof raw.addedAt === "string" ? raw.addedAt : new Date().toISOString(),
-		sourceRunId: typeof raw.sourceRunId === "string" ? raw.sourceRunId : runId,
+		addedAt: safeAddedAt,
+		sourceRunId: sanitizeRsiId(runId),
 		...(raw.disabled === true ? { disabled: true } : {}),
 	};
 }

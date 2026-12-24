@@ -335,3 +335,50 @@ it("records real background spend into p5-spend-ledger.json and emits handoff in
 		cacheWriteTokens: 300,
 	});
 });
+
+it("aborts and closes session without calling prompt when AbortSignal fires during async createSession (Carbon R1 #5)", async () => {
+	const ac = new AbortController();
+	const prompt = vi.fn(async () => undefined);
+	const abort = vi.fn(async () => undefined);
+	const closeSession = vi.fn(async () => undefined);
+	const runner: DispatchSessionRunner = {
+		createSession: async () => {
+			ac.abort();
+			return { sessionId: "s-race", cwd: "/tmp", title: "race", updatedAt: 0 } as never;
+		},
+		prompt,
+		abort,
+		closeSession,
+		bots: {
+			store: async () =>
+				({ listRunRecords: () => [], readHandoff: () => undefined, listHandoffs: () => [] }) as never,
+		},
+	};
+	const res = await executeBotDispatchCommand(
+		runner,
+		"/tmp",
+		{ get: async () => null },
+		{
+			bot: {
+				id: "review",
+				name: "审核助手",
+				enabled: true,
+				bundled: true,
+				bundledVerified: true,
+				idDerived: false,
+				sourcePath: "/tmp/review.md",
+				sha256: "a".repeat(64),
+			},
+			cwd: "/tmp",
+			prompt: "weekly audit",
+			source: "schedule",
+			trigger: { source: "schedule", taskId: "t-race", triggerId: "review.weekly@auto", by: "host" },
+			noProject: false,
+			signal: ac.signal,
+		},
+	);
+	expect(res).toMatchObject({ exitCode: 1, error: "dispatch-aborted" });
+	expect(prompt).not.toHaveBeenCalled();
+	expect(abort).toHaveBeenCalledWith("s-race");
+	expect(closeSession).toHaveBeenCalledWith("s-race");
+});

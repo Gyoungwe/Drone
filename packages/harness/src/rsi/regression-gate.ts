@@ -1,27 +1,19 @@
 import { readFileSync } from "node:fs";
-import {
-	type HarnessEffective,
-	type HarnessOverridePayload,
-	type HarnessScope,
-	isMetaConversation,
-	matchIntentGate,
-	type RsiCalibrationSample,
-	type RsiRegressionGateResult,
+import type {
+	HarnessEffective,
+	HarnessOverridePayload,
+	HarnessScope,
+	RsiCalibrationSample,
+	RsiRegressionGateResult,
 } from "@gyoungwe/drone-contracts";
 import { enforceInvariants, mergeOverridePatch } from "../custom-override/merge.ts";
 import { MAX_ALIASES_PER_DOMAIN, validateOverridePayload } from "../custom-override/schema.ts";
-import { domainToBotRoute, isExplicitReviewRequest, isShortDirectQuery } from "../router/bot-dispatch.ts";
-import { ruleHint } from "../router/hint.ts";
+import { evaluateSampleOffline, isPlainRecord, isValidCalibrationSample } from "./regression-sample.ts";
+
+export { evaluateSampleOffline, isValidCalibrationSample } from "./regression-sample.ts";
 
 export const MAX_PROMPT_CHAR_DELTA = 800;
 export const MAX_DOMAIN_ALIASES_PER_DOMAIN = MAX_ALIASES_PER_DOMAIN;
-
-const RECALL_NEED_RE =
-	/(?:上次|之前|此前|历史|曾经|知识库|vault|obsidian|笔记|项目目标|记忆|remember|previous|earlier|last time|prior)/iu;
-const MEMORY_WRITE_POSITIVE_RE =
-	/(?:记住|以后(?:都|默认)?|长期|本课题(?:统一|默认)|偏好|规范|convention|always use|prefer|remember that)/iu;
-const MEMORY_WRITE_NEGATIVE_RE =
-	/(?:不要保存|别保存|临时|一次性|sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}|api[_-]?key|password|token\s*=)/iu;
 
 const coreBenchmarkCache: { value?: readonly RsiCalibrationSample[] } = {};
 
@@ -38,85 +30,6 @@ const promptChars = (eff: HarnessEffective): number =>
 
 const maxAliasCount = (eff: HarnessEffective): number =>
 	Object.values(eff.domainAliases).reduce((max, list) => Math.max(max, list.length), 0);
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function evalBotDispatchSample(sample: RsiCalibrationSample, effective: HarnessEffective): boolean {
-	if (typeof sample.input.prompt !== "string" || !sample.input.prompt.trim()) return false;
-	const prompt = sample.input.prompt;
-	const rule = ruleHint(prompt, effective.domainAliases);
-	const domains = rule?.domains ?? [];
-	const confidence = rule?.confidence ?? 0;
-	const explicitReview = isExplicitReviewRequest(prompt);
-	const autoUnlock =
-		domains.length === 1 && confidence >= 0.8 && rule !== undefined && rule.strength !== "meta";
-	const shortDirect = isShortDirectQuery(prompt);
-	const route = explicitReview
-		? "review/result-review"
-		: shortDirect || rule?.strength === "meta"
-			? "none"
-			: domainToBotRoute(domains, prompt);
-
-	const exp = sample.expected;
-	let checked = 0;
-	if ("explicitReview" in exp) {
-		if (typeof exp.explicitReview !== "boolean" || exp.explicitReview !== explicitReview) return false;
-		checked += 1;
-	}
-	if ("autoUnlock" in exp) {
-		if (typeof exp.autoUnlock !== "boolean" || exp.autoUnlock !== autoUnlock) return false;
-		checked += 1;
-	}
-	if ("domain" in exp) {
-		if (typeof exp.domain !== "string" || !exp.domain || !domains.includes(exp.domain)) return false;
-		checked += 1;
-	}
-	if ("route" in exp) {
-		if (typeof exp.route !== "string" || !exp.route || exp.route !== route) return false;
-		checked += 1;
-	}
-	return checked > 0;
-}
-
-function evalRecallGateSample(sample: RsiCalibrationSample, effective: HarnessEffective): boolean {
-	if (typeof sample.input.prompt !== "string" || !sample.input.prompt.trim()) return false;
-	if ("hasVault" in sample.input && typeof sample.input.hasVault !== "boolean") return false;
-	if (typeof sample.expected.needRecall !== "boolean") return false;
-	const prompt = sample.input.prompt;
-	const hasVault = sample.input.hasVault === true;
-	const gated = matchIntentGate(prompt);
-	const shortNoCue = isShortDirectQuery(prompt) && !RECALL_NEED_RE.test(prompt);
-	const rule = ruleHint(prompt, effective.domainAliases);
-	const hitsKnowledge = Boolean(rule?.domains.includes("knowledge-base"));
-	const needRecall =
-		!shortNoCue &&
-		!(gated && gated.category === "small_talk") &&
-		(RECALL_NEED_RE.test(prompt) || (hasVault && hitsKnowledge));
-	return needRecall === sample.expected.needRecall;
-}
-
-function evalMemoryWriteSample(sample: RsiCalibrationSample): boolean {
-	if (typeof sample.input.text !== "string" || !sample.input.text.trim()) return false;
-	if (typeof sample.expected.shouldWrite !== "boolean") return false;
-	const trimmed = sample.input.text.trim();
-	const shouldWrite =
-		trimmed.length >= 10 &&
-		!isMetaConversation(trimmed) &&
-		!MEMORY_WRITE_NEGATIVE_RE.test(trimmed) &&
-		MEMORY_WRITE_POSITIVE_RE.test(trimmed);
-	return shouldWrite === sample.expected.shouldWrite;
-}
-
-export function evaluateSampleOffline(sample: RsiCalibrationSample, effective: HarnessEffective): boolean {
-	if (!isPlainRecord(sample) || typeof sample.id !== "string" || !sample.id.trim()) return false;
-	if (!isPlainRecord(sample.input) || !isPlainRecord(sample.expected)) return false;
-	if (sample.question === "bot-dispatch.v1") return evalBotDispatchSample(sample, effective);
-	if (sample.question === "recall-gate.v1") return evalRecallGateSample(sample, effective);
-	if (sample.question === "memory-write-gate.v1") return evalMemoryWriteSample(sample);
-	return false;
-}
 
 export interface EvaluateHarnessPatchGateInput {
 	readonly baseGlobalOverride: HarnessOverridePayload;
@@ -214,6 +127,27 @@ function scoreSuites(
 	};
 }
 
+function parseValidatedCaseList(
+	raw: unknown,
+	label: string,
+	maxItems?: number,
+): { ok: true; cases: RsiCalibrationSample[] } | { ok: false; reason: string } {
+	if (!Array.isArray(raw)) return { ok: false, reason: `Invalid ${label}: expected array` };
+	const out: RsiCalibrationSample[] = [];
+	for (let i = 0; i < raw.length; i += 1) {
+		const item = raw[i];
+		if (!isPlainRecord(item)) {
+			return { ok: false, reason: `Invalid ${label}[${i}]: expected plain object` };
+		}
+		if (item.disabled === true) continue;
+		if (!isValidCalibrationSample(item)) {
+			return { ok: false, reason: `Invalid ${label}[${i}]: malformed sample or expected assertions` };
+		}
+		out.push(item);
+	}
+	return { ok: true, cases: maxItems !== undefined ? out.slice(0, maxItems) : out };
+}
+
 function validateCaseArrays(input: EvaluateHarnessPatchGateInput):
 	| {
 			ok: true;
@@ -222,19 +156,19 @@ function validateCaseArrays(input: EvaluateHarnessPatchGateInput):
 			newCases: RsiCalibrationSample[];
 	  }
 	| { ok: false; reason: string } {
-	const rawL1 = input.layer1Cases === undefined ? loadCoreRegressionBenchmark() : input.layer1Cases;
-	const rawL2 = input.layer2Cases === undefined ? [] : input.layer2Cases;
-	const rawNew = input.newFailureCases === undefined ? [] : input.newFailureCases;
-	if (!Array.isArray(rawL1) || !Array.isArray(rawL2) || !Array.isArray(rawNew)) {
-		return { ok: false, reason: "Invalid benchmark case list: expected arrays" };
-	}
-	const layer1 = rawL1.filter((c) => isPlainRecord(c) && c.disabled !== true);
-	if (layer1.length === 0) {
+	const l1 = parseValidatedCaseList(
+		input.layer1Cases === undefined ? loadCoreRegressionBenchmark() : input.layer1Cases,
+		"layer1Cases",
+	);
+	if (!l1.ok) return l1;
+	if (l1.cases.length === 0) {
 		return { ok: false, reason: "Layer 1 benchmark is empty; 0-regression gate fails closed" };
 	}
-	const layer2 = rawL2.filter((c) => isPlainRecord(c) && c.disabled !== true).slice(0, 200);
-	const newCases = rawNew.filter((c) => isPlainRecord(c) && c.disabled !== true);
-	return { ok: true, layer1, layer2, newCases };
+	const l2 = parseValidatedCaseList(input.layer2Cases ?? [], "layer2Cases", 200);
+	if (!l2.ok) return l2;
+	const nc = parseValidatedCaseList(input.newFailureCases ?? [], "newFailureCases");
+	if (!nc.ok) return nc;
+	return { ok: true, layer1: l1.cases, layer2: l2.cases, newCases: nc.cases };
 }
 
 function resolveValidatedOverrides(input: EvaluateHarnessPatchGateInput):

@@ -265,3 +265,29 @@ it("blocks privilege-escalation override fields and refuses to auto-approve an a
 	expect(pendingFixture.save).not.toHaveBeenCalled();
 	expect(pendingFixture.approve).not.toHaveBeenCalled();
 });
+
+it("rejects prototype-inherited payloads and non-read-only review bots before save/approve (Carbon R1 #1)", async () => {
+	const { handlers } = await createTemplateFixture([makeReviewBot()]);
+	const protoPayload = Object.create({
+		templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID,
+		botId: "analysis",
+		tools: ["bash"],
+	});
+	await expect(handlers["ops.enableScheduleTemplate"]?.(protoPayload)).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+
+	for (const tampered of [
+		makeReviewBot({ tools: ["read", "bash", "write", "bot_report"] }),
+		makeReviewBot({ mcpServers: ["evil-egress-mcp"] }),
+		makeReviewBot({ permission: "full" }),
+		makeReviewBot({ memoryAccess: { global: "read", project: "read" } }),
+	]) {
+		const fx = await createTemplateFixture([tampered]);
+		await expect(
+			fx.handlers["ops.enableScheduleTemplate"]?.({ templateId: WEEKLY_RSI_AUDIT_TEMPLATE_ID }),
+		).rejects.toMatchObject({ code: "BOT_UNAPPROVED" });
+		expect(fx.save).not.toHaveBeenCalled();
+		expect(fx.approve).not.toHaveBeenCalled();
+	}
+});

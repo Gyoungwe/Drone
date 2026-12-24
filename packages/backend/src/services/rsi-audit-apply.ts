@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
 	type HarnessOverridePayload,
 	type RsiApplyProposalInput,
@@ -28,6 +28,7 @@ import {
 export const RSI_MAX_SKILL_BYTES = 2048;
 export const RSI_MAX_SKILL_DESCRIPTION_CHARS = 350;
 const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+const WINDOWS_RESERVED_SLUG_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 
 export function scrubEvidence(
 	list: readonly RsiEvidencePointer[] | undefined,
@@ -84,7 +85,9 @@ export async function validateSkillDraft(
 	deps: RsiOrchestratorDeps,
 ): Promise<{ ok: true; expectedSha256: string } | { ok: false; reasons: string[] }> {
 	const reasons: string[] = [];
-	if (!SKILL_SLUG_RE.test(draft.slug)) reasons.push(`Invalid skill slug: ${draft.slug}`);
+	if (!SKILL_SLUG_RE.test(draft.slug) || WINDOWS_RESERVED_SLUG_RE.test(draft.slug)) {
+		reasons.push(`Invalid skill slug: ${draft.slug}`);
+	}
 	if (Buffer.byteLength(draft.content, "utf8") > RSI_MAX_SKILL_BYTES) {
 		reasons.push(`Skill content exceeds ${RSI_MAX_SKILL_BYTES} bytes`);
 	}
@@ -104,6 +107,25 @@ export async function validateSkillDraft(
 		: { ok: false, reasons };
 }
 
+function resolveSafeProjectDir(rawCwd: string | undefined, expectedCwd?: string): string {
+	if (!rawCwd || !isAbsolute(rawCwd)) {
+		throw new RsiAuditError("INVALID_PARAMS", "Absolute projectCwd is required for project-scoped proposals");
+	}
+	assertSafeRsiPath(rawCwd, "dir");
+	const canonical = realpathNativeSafe(rawCwd) ?? resolve(rawCwd);
+	if (expectedCwd) {
+		if (!isAbsolute(expectedCwd)) {
+			throw new RsiAuditError("INVALID_PARAMS", "Invalid bound projectCwd on proposal");
+		}
+		assertSafeRsiPath(expectedCwd, "dir");
+		const expectedCanonical = realpathNativeSafe(expectedCwd) ?? resolve(expectedCwd);
+		if (canonical !== expectedCanonical) {
+			throw new RsiAuditError("PROJECT_MISMATCH", "projectCwd does not match audited proposal project");
+		}
+	}
+	return canonical;
+}
+
 async function applyHarnessPatchProposal(
 	deps: RsiOrchestratorDeps,
 	report: RsiAuditReport,
@@ -112,8 +134,17 @@ async function applyHarnessPatchProposal(
 ): Promise<RsiApplyResult> {
 	const hp = proposal.harnessPatch;
 	if (!hp) throw new RsiAuditError("INVALID_PROPOSAL", "Missing harnessPatch payload");
-	const projectCwd = input.projectCwd ?? hp.projectCwd;
+	const projectCwd =
+		hp.scope === "project"
+			? resolveSafeProjectDir(input.projectCwd ?? hp.projectCwd, hp.projectCwd)
+			: (input.projectCwd ?? hp.projectCwd);
 	const snapshot = await deps.getHarnessConfig(projectCwd);
+	if (hp.scope === "project" && !snapshot.projectTrusted) {
+		throw new RsiAuditError(
+			"PROJECT_UNTRUSTED",
+			"Project is not trusted; refusing project-layer harness patch",
+		);
+	}
 	if (snapshot.effectiveHash !== hp.baseHash) {
 		throw new RsiAuditError(
 			"BASELINE_HASH_MISMATCH",
@@ -211,23 +242,18 @@ async function applySkillDraftProposal(
 		throw new RsiAuditError("INVALID_PARAMS", "targetLayer must be 'project' or 'global'");
 	}
 	const rawCwd = input.projectCwd ?? draft.projectCwd ?? deps.defaultCwd ?? "";
+	let rootDir = join(deps.agentDir, "skills");
 	if (layer === "project") {
-		if (!rawCwd || !isAbsolute(rawCwd)) {
-			throw new RsiAuditError("INVALID_PARAMS", "Absolute projectCwd is required for project-layer skills");
-		}
-		assertSafeRsiPath(rawCwd, "dir");
-		const snapshot = await deps.getHarnessConfig(rawCwd);
+		const canonicalCwd = resolveSafeProjectDir(rawCwd);
+		const snapshot = await deps.getHarnessConfig(canonicalCwd);
 		if (!snapshot.projectTrusted) {
 			throw new RsiAuditError(
 				"PROJECT_UNTRUSTED",
 				"Project is not trusted; refusing project-layer skill installation",
 			);
 		}
+		rootDir = join(canonicalCwd, ".agents", "skills");
 	}
-	const rootDir =
-		layer === "project"
-			? join(realpathNativeSafe(rawCwd) ?? rawCwd, ".agents", "skills")
-			: join(deps.agentDir, "skills");
 	const targetFile = join(rootDir, draft.slug, "SKILL.md");
 	assertSafeRsiPath(targetFile, "file");
 	assertContainedInRoot(rootDir, targetFile);

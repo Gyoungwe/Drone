@@ -173,3 +173,26 @@ it("fails closed on empty/disabled Layer 1, malformed samples, missing expected 
 	expect(collision.regressions).toBeGreaterThanOrEqual(1);
 	expect(collision.regressedCaseIds).toContain("short-01");
 });
+
+it("fails closed when benchmark arrays contain missing/mistyped expected assertions or corrupt entries (Carbon R1 #2)", () => {
+	const emptyExpected = evaluateHarnessPatchGate({
+		baseGlobalOverride: {},
+		scope: "global",
+		patch: { domainAliases: { "single-cell-omics": ["继续", "seurat-v5-harmony"] } },
+		layer1Cases: [{ id: "short-01", question: "bot-dispatch.v1", input: { prompt: "继续" }, expected: {} }],
+		newFailureCases: [NEW_SEURAT_CASE],
+	});
+	expect(emptyExpected.status).toBe("blocked");
+
+	const mistypedExpected = evaluateHarnessPatchGate({
+		baseGlobalOverride: {},
+		scope: "global",
+		patch: { domainAliases: { "single-cell-omics": ["继续", "seurat-v5-harmony"] } },
+		layer2Cases: [
+			"corrupt-entry" as never,
+			{ id: "l2-bad", question: "bot-dispatch.v1", input: { prompt: "继续" }, expected: { route: 123 } },
+		],
+		newFailureCases: [NEW_SEURAT_CASE],
+	});
+	expect(mistypedExpected.status).toBe("blocked");
+});

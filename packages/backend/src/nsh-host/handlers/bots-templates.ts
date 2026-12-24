@@ -65,27 +65,71 @@ export function isVerifiedReadOnlyReviewTemplate(template: ScheduleTemplate): bo
 }
 
 const ALLOWED_ENABLE_TEMPLATE_KEYS = new Set(["templateId", "cwd", "enableBackground"]);
+const READ_ONLY_REVIEW_TOOLS = new Set([
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"contact_supervisor",
+	"bot_report",
+	"evidence_validate_manifest",
+	"evidence_validate_capsule",
+	"evidence_validate_analysis_plan",
+	"evidence_verify_replay",
+	"bio_db",
+	"citation_verify",
+	"show_image",
+	"provenance_graph_query",
+	"experiment_ledger_read",
+]);
+
+export function isVerifiedReadOnlyReviewBot(bot: BotDetail): boolean {
+	if (bot.id !== "review") return false;
+	if (!Array.isArray(bot.tools) || bot.tools.some((tool) => !READ_ONLY_REVIEW_TOOLS.has(tool))) {
+		return false;
+	}
+	if (bot.permission !== undefined && bot.permission !== "ask") {
+		return false;
+	}
+	if (
+		bot.memoryAccess?.global !== "off" ||
+		(bot.memoryAccess.project !== "read" && bot.memoryAccess.project !== "off")
+	) {
+		return false;
+	}
+	if (Array.isArray(bot.mcpServers) && bot.mcpServers.length > 0) return false;
+	if (Array.isArray(bot.extensions) && bot.extensions.length > 0) return false;
+	const calls = (bot as { calls?: unknown }).calls;
+	if (Array.isArray(calls) && calls.length > 0) return false;
+	return true;
+}
 
 function parseEnableTemplateInput(raw: unknown): EnableScheduleTemplateInput {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw))
 		throw new NshHostError("INVALID_ARGS", "Template enable payload must be an object");
+	const proto = Object.getPrototypeOf(raw);
+	if (proto !== Object.prototype && proto !== null) {
+		throw new NshHostError("INVALID_ARGS", "Template enable payload must be a plain object");
+	}
 	const record = raw as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		if (!ALLOWED_ENABLE_TEMPLATE_KEYS.has(key)) {
-			throw new NshHostError("INVALID_ARGS", `Unsupported schedule template override field: ${key}`);
+	for (const key of Reflect.ownKeys(record)) {
+		if (typeof key !== "string" || !ALLOWED_ENABLE_TEMPLATE_KEYS.has(key)) {
+			throw new NshHostError("INVALID_ARGS", `Unsupported schedule template override field: ${String(key)}`);
 		}
 	}
-	const input = record as { templateId?: unknown; cwd?: unknown; enableBackground?: unknown };
-	const templateId = typeof input.templateId === "string" ? input.templateId.trim() : "";
+	const rawTemplateId = Object.hasOwn(record, "templateId") ? record.templateId : undefined;
+	const rawCwd = Object.hasOwn(record, "cwd") ? record.cwd : undefined;
+	const rawEnableBg = Object.hasOwn(record, "enableBackground") ? record.enableBackground : undefined;
+	const templateId = typeof rawTemplateId === "string" ? rawTemplateId.trim() : "";
 	if (!templateId) throw new NshHostError("INVALID_ARGS", "Missing templateId");
-	if (input.cwd !== undefined && typeof input.cwd !== "string")
+	if (rawCwd !== undefined && typeof rawCwd !== "string")
 		throw new NshHostError("INVALID_ARGS", "cwd must be a string");
-	if (input.enableBackground !== undefined && typeof input.enableBackground !== "boolean")
+	if (rawEnableBg !== undefined && typeof rawEnableBg !== "boolean")
 		throw new NshHostError("INVALID_ARGS", "enableBackground must be a boolean");
 	return {
 		templateId,
-		...(typeof input.cwd === "string" && input.cwd.trim() ? { cwd: input.cwd.trim() } : {}),
-		...(input.enableBackground !== undefined ? { enableBackground: input.enableBackground } : {}),
+		...(typeof rawCwd === "string" && rawCwd.trim() ? { cwd: rawCwd.trim() } : {}),
+		...(rawEnableBg !== undefined ? { enableBackground: rawEnableBg } : {}),
 	};
 }
 
@@ -118,6 +162,9 @@ async function enableTemplate(
 	if (bot.approval === "pending") {
 		throw new NshHostError("BOT_UNAPPROVED", "Review the bot before enabling a schedule template");
 	}
+	if (isVerifiedReadOnlyReviewTemplate(template) && !isVerifiedReadOnlyReviewBot(bot)) {
+		throw new NshHostError("BOT_UNAPPROVED", "Review bot violates read-only template boundary");
+	}
 	const existingIdx = bot.schedule.findIndex((entry) => entry.name === template.title);
 	let saved: BotDetail = bot;
 	let targetIndex = existingIdx;
@@ -147,7 +194,7 @@ async function enableTemplate(
 	if (
 		mutated &&
 		isVerifiedReadOnlyReviewTemplate(template) &&
-		saved.id === "review" &&
+		isVerifiedReadOnlyReviewBot(saved) &&
 		saved.source !== "builtin" &&
 		saved.digest &&
 		typeof bots.approve === "function"

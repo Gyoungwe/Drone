@@ -16,13 +16,16 @@ import type {
 	RsiRegressionGateResult,
 } from "@gyoungwe/drone-contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { validateSkillDraft } from "./rsi-audit-apply";
+import { collectAuditBundle } from "./rsi-audit-collector";
 import {
 	applyRsiProposal,
 	type RsiOrchestratorDeps,
 	type RsiReviewCandidate,
 	runRsiAudit,
 } from "./rsi-audit-orchestrator";
-import { sanitizeRsiId } from "./rsi-audit-store";
+import { scrubRsiValue } from "./rsi-audit-scrub";
+import { sanitizeCalibrationSample, sanitizeRsiId } from "./rsi-audit-store";
 
 const tempDirs: string[] = [];
 
@@ -229,4 +232,109 @@ it("blocks vacuous-truth gate bypass, empty expectedSha256, untrusted projectCwd
 	await expect(applyRsiProposal(deps, { runId: report.runId, proposalId: "p-skill" })).rejects.toThrow(
 		/symlink|escape/i,
 	);
+});
+
+it("blocks Windows reserved slugs, project harness_patch symlink/untrusted/cross-project replay, and scrubs camelCase/DAG/metadata leaks (Carbon R1 #3 & #4)", async () => {
+	const agentDir = makeTempDir("rsi-r1-");
+	const projA = makeTempDir("rsi-proj-a-");
+	const projB = makeTempDir("rsi-proj-b-");
+	const symToB = join(agentDir, "sym-to-b");
+	symlinkSync(projB, symToB, process.platform === "win32" ? "junction" : "dir");
+
+	const baseDeps: RsiOrchestratorDeps = {
+		agentDir,
+		getHarnessConfig: async (cwd) => makeSnapshot("hash-v1", {}, cwd === projA),
+		saveHarnessConfig: vi.fn(async () => makeSnapshot("hash-v2")),
+		evaluateHarnessPatch: async () => PASSED_GATE,
+		verifySkillStatic: async () => ({ ok: true, errors: [] }),
+	};
+
+	for (const reserved of ["con", "nul", "com1", "lpt9"]) {
+		const res = await validateSkillDraft(
+			{ slug: reserved, description: "d", content: `---\nname: ${reserved}\ndescription: d\n---\n` },
+			baseDeps,
+		);
+		expect(res.ok).toBe(false);
+	}
+
+	mkdirSync(join(agentDir, "sessions"), { recursive: true });
+	writeFileSync(join(agentDir, "sessions", "s1.jsonl"), JSON.stringify({ role: "user", content: "ok" }));
+	const report = await runRsiAudit({
+		...baseDeps,
+		runReviewAudit: async () => ({
+			summaryMarkdown: "# Weekly",
+			candidates: [
+				{
+					id: "hp-proj",
+					kind: "harness_patch",
+					title: "Proj patch",
+					benefit: "fix",
+					evidence: [],
+					harnessPatch: {
+						scope: "project",
+						projectCwd: projA,
+						baseHash: "hash-v1",
+						patch: {},
+						unifiedDiff: "",
+					},
+				},
+			],
+		}),
+	});
+	await expect(
+		applyRsiProposal(baseDeps, { runId: report.runId, proposalId: "hp-proj", projectCwd: symToB }),
+	).rejects.toThrow(/symlink/i);
+	await expect(
+		applyRsiProposal(baseDeps, { runId: report.runId, proposalId: "hp-proj", projectCwd: projB }),
+	).rejects.toMatchObject({ code: "PROJECT_MISMATCH" });
+	await expect(
+		applyRsiProposal(
+			{ ...baseDeps, getHarnessConfig: async () => makeSnapshot("hash-v1", {}, false) },
+			{ runId: report.runId, proposalId: "hp-proj", projectCwd: projA },
+		),
+	).rejects.toMatchObject({ code: "PROJECT_UNTRUSTED" });
+});
+
+it("scrubs camelCase & array secret keys without breaking shared DAG refs, and scrubs calibration metadata & groom reason (Carbon R1 #4)", async () => {
+	const agentDir = makeTempDir("rsi-r1-scrub-");
+	const sharedArr = ["safe-value"];
+	const scrubbed = scrubRsiValue(
+		{
+			dbPassword: "hunter2",
+			openaiApiKey: "short_key_123",
+			headers: { cookie: ["sid=secret"], authorization: ["Custom tok"] },
+			a: sharedArr,
+			b: sharedArr,
+		},
+		240,
+	) as Record<string, unknown>;
+	expect(scrubbed.dbPassword).toBe("[REDACTED]");
+	expect(scrubbed.openaiApiKey).toBe("[REDACTED]");
+	expect(scrubbed.headers).toEqual({ cookie: ["[REDACTED]"], authorization: ["[REDACTED]"] });
+	expect(scrubbed.a).toEqual(["safe-value"]);
+	expect(scrubbed.b).toEqual(["safe-value"]);
+
+	const cleanSample = sanitizeCalibrationSample(
+		{
+			id: "s-1",
+			question: "bot-dispatch.v1",
+			input: { prompt: "ok" },
+			expected: { route: "none" },
+			addedAt: "2026-12-24 sk-leakedAddedAtToken1234567890",
+			sourceRunId: "../evil sk-leakedSourceRunToken1234567890",
+		},
+		"run-safe-1",
+	);
+	expect(cleanSample?.sourceRunId).toBe("run-safe-1");
+	expect(cleanSample?.addedAt).not.toContain("sk-leakedAddedAtToken1234567890");
+
+	const bundle = await collectAuditBundle({
+		agentDir,
+		previewMemoryGroom: async () => ({
+			supported: false,
+			unsupportedReason: "Failed with sk-groomLeak1234567890abcdef",
+			suggestions: [],
+		}),
+	});
+	expect(bundle.memoryGroom.unsupportedReason).not.toContain("sk-groomLeak1234567890abcdef");
 });

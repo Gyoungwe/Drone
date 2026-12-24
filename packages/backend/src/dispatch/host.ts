@@ -259,6 +259,7 @@ export async function executeBotDispatchCommand(
 	};
 	const onSignalAbort = () => triggerAbort("dispatch-aborted");
 	input.signal.addEventListener("abort", onSignalAbort, { once: true });
+	if (input.signal.aborted) triggerAbort("dispatch-aborted");
 
 	const wallTimer = setTimeout(() => triggerAbort("budget-wall-ms-exceeded"), budget.maxWallMs);
 	wallTimer.unref?.();
@@ -285,8 +286,10 @@ export async function executeBotDispatchCommand(
 
 	let runError: string | undefined;
 	try {
-		const command = `/bot run ${input.bot.id} --source ${input.source} ${input.prompt}`;
-		await sessions.prompt(meta.sessionId, command);
+		if (!abortReason && !input.signal.aborted) {
+			const command = `/bot run ${input.bot.id} --source ${input.source} ${input.prompt}`;
+			await sessions.prompt(meta.sessionId, command);
+		}
 	} catch (error) {
 		runError = error instanceof Error ? error.message : String(error);
 	} finally {
