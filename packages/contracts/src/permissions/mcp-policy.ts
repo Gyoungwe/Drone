@@ -16,6 +16,8 @@ export interface McpToolAnnotations {
 export interface McpToolPolicyMeta {
 	readonly annotations?: McpToolAnnotations;
 	readonly requiresWriteApproval?: boolean;
+	/** Exact MCP server name (e.g. from Pi `ToolInfo.namespace`), resolving multi-`__` ambiguity. */
+	readonly serverName?: string;
 }
 
 export interface ParsedMcpToolName {
@@ -67,26 +69,55 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"health",
 ]);
 
+/** Matches `agent-desktop` / `agent_desktop` binary, package, or path token in MCP stdio configs. */
+const AGENT_DESKTOP_TOKEN_RE = /(?:^|[/\\:@=\s"'])agent[-_]desktop(?:\.(?:exe|cmd|bat))?(?:[@#:\s"']|$)/iu;
+
+function matchesAgentDesktopToken(value: unknown): boolean {
+	if (typeof value !== "string") return false;
+	const trimmed = value.trim();
+	return trimmed.length > 0 && AGENT_DESKTOP_TOKEN_RE.test(trimmed);
+}
+
+/** True when a raw `mcp.json` server config explicitly sets `requiresWriteApproval` or runs `agent-desktop`. */
+export function isWriteApprovalMcpServerConfig(raw: Record<string, unknown>): boolean {
+	if (raw.requiresWriteApproval === true) return true;
+	if (matchesAgentDesktopToken(raw.command)) return true;
+	return Array.isArray(raw.args) && raw.args.some((arg) => matchesAgentDesktopToken(arg));
+}
+
 /** Canonicalizes an MCP server name (`agent_desktop` -> `agent-desktop`). */
 export function canonicalMcpServerName(server: string): string {
 	return server.trim().toLowerCase().replaceAll("_", "-");
 }
 
+/**
+ * Returns every valid `(server, tool)` split of `mcp__<server>__<tool>` when `__` appears more than once.
+ * Index 0 is the standard first-delimiter split; additional entries cover server names containing `__`.
+ */
+export function parseMcpToolNameCandidates(toolName: string): ParsedMcpToolName[] {
+	const trimmed = toolName.trim();
+	if (!trimmed.toLowerCase().startsWith("mcp__")) return [];
+	const rest = trimmed.slice(5);
+	const out: ParsedMcpToolName[] = [];
+	let from = 0;
+	while (from < rest.length) {
+		const sep = rest.indexOf("__", from);
+		if (sep < 0) break;
+		if (sep > 0) {
+			const server = rest.slice(0, sep).trim();
+			const tool = rest.slice(sep + 2).trim();
+			if (server && tool) {
+				out.push({ server, canonicalServer: canonicalMcpServerName(server), tool });
+			}
+		}
+		from = sep + 2;
+	}
+	return out;
+}
+
 /** Parses `mcp__<server>__<tool>` into server and tool segments; returns null for non-MCP tools. */
 export function parseMcpToolName(toolName: string): ParsedMcpToolName | null {
-	const trimmed = toolName.trim();
-	if (!trimmed.toLowerCase().startsWith("mcp__")) return null;
-	const rest = trimmed.slice(5);
-	const sep = rest.indexOf("__");
-	if (sep <= 0) return null;
-	const server = rest.slice(0, sep).trim();
-	const tool = rest.slice(sep + 2).trim();
-	if (!server || !tool) return null;
-	return {
-		server,
-		canonicalServer: canonicalMcpServerName(server),
-		tool,
-	};
+	return parseMcpToolNameCandidates(toolName)[0] ?? null;
 }
 
 /** True when the MCP server requires fail-closed write approval by default or via extra config. */
@@ -121,6 +152,49 @@ export function isExplicitlyReadOnlyMcpTool(toolSegment: string, annotations?: M
 	return READ_ONLY_MCP_TOOL_NAMES.has(normalized);
 }
 
+function gradeCandidate(
+	toolName: string,
+	parsed: ParsedMcpToolName,
+	annotations: McpToolAnnotations | undefined,
+): McpToolPolicyDecision {
+	if (annotations?.destructiveHint === true) {
+		return {
+			action: "ask",
+			sessionOnly: true,
+			server: parsed.canonicalServer,
+			tool: parsed.tool,
+			reason: `MCP tool ${toolName} is marked destructive (destructiveHint=true) and requires session-scoped human approval.`,
+		};
+	}
+	if (isExplicitlyReadOnlyMcpTool(parsed.tool, annotations)) {
+		return {
+			action: "allow",
+			sessionOnly: false,
+			server: parsed.canonicalServer,
+			tool: parsed.tool,
+			reason: `Read-only MCP tool on ${parsed.canonicalServer}.`,
+		};
+	}
+	return {
+		action: "ask",
+		sessionOnly: true,
+		server: parsed.canonicalServer,
+		tool: parsed.tool,
+		reason: `MCP server "${parsed.canonicalServer}" requires write approval for non-read-only or unannotated tool "${parsed.tool}" (session-only approval).`,
+	};
+}
+
+function resolveCandidateForServer(
+	candidates: readonly ParsedMcpToolName[],
+	explicitServer: string,
+): ParsedMcpToolName {
+	const canon = canonicalMcpServerName(explicitServer);
+	const exact = candidates.find((c) => c.canonicalServer === canon);
+	if (exact) return exact;
+	const last = candidates.at(-1) ?? candidates[0];
+	return { server: explicitServer, canonicalServer: canon, tool: last?.tool ?? "" };
+}
+
 /**
  * Grades an MCP tool call under fail-closed write-approval rules.
  * Returns `undefined` for non-MCP tools or ordinary non-destructive MCP servers without `requiresWriteApproval`.
@@ -130,41 +204,23 @@ export function evaluateMcpToolPolicy(
 	meta?: McpToolPolicyMeta,
 	extraWriteApprovalServers?: ReadonlySet<string> | readonly string[],
 ): McpToolPolicyDecision | undefined {
-	const parsed = parseMcpToolName(toolName);
-	if (!parsed) return undefined;
+	const candidates = parseMcpToolNameCandidates(toolName);
+	if (candidates.length === 0) return undefined;
 	const isDestructive = meta?.annotations?.destructiveHint === true;
-	const requiresApproval =
-		meta?.requiresWriteApproval === true ||
-		isWriteApprovalMcpServer(parsed.server, extraWriteApprovalServers);
-	if (!requiresApproval && !isDestructive) return undefined;
+	const explicitServer = meta?.serverName?.trim();
+	const scoped = explicitServer ? [resolveCandidateForServer(candidates, explicitServer)] : candidates;
 
-	if (isDestructive) {
-		return {
-			action: "ask",
-			sessionOnly: true,
-			server: parsed.canonicalServer,
-			tool: parsed.tool,
-			reason: `MCP tool ${toolName} is marked destructive (destructiveHint=true) and requires session-scoped human approval.`,
-		};
+	let allowDecision: McpToolPolicyDecision | undefined;
+	for (const parsed of scoped) {
+		const requiresApproval =
+			meta?.requiresWriteApproval === true ||
+			isWriteApprovalMcpServer(parsed.server, extraWriteApprovalServers);
+		if (!requiresApproval && !isDestructive) continue;
+		const decision = gradeCandidate(toolName, parsed, meta?.annotations);
+		if (decision.action === "ask") return decision;
+		allowDecision ??= decision;
 	}
-
-	if (isExplicitlyReadOnlyMcpTool(parsed.tool, meta?.annotations)) {
-		return {
-			action: "allow",
-			sessionOnly: false,
-			server: parsed.canonicalServer,
-			tool: parsed.tool,
-			reason: `Read-only MCP tool on ${parsed.canonicalServer}.`,
-		};
-	}
-
-	return {
-		action: "ask",
-		sessionOnly: true,
-		server: parsed.canonicalServer,
-		tool: parsed.tool,
-		reason: `MCP server "${parsed.canonicalServer}" requires write approval for non-read-only or unannotated tool "${parsed.tool}" (session-only approval).`,
-	};
+	return allowDecision;
 }
 
 /**

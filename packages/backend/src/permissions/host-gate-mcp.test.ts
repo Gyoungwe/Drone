@@ -1,0 +1,154 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+	ExtensionHandler,
+	ToolCallEvent,
+	ToolCallEventResult,
+} from "@earendil-works/pi-coding-agent";
+import { expect, it } from "vitest";
+import { makePermissionGateExtensions } from "./host-gate";
+
+type ToolCallHandler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
+
+function createMcpGateRunner(
+	agentDir: string,
+	options: {
+		projectRoot?: string;
+		cwd?: string;
+		mode?: "default" | "fullAccess";
+		getTaint?: () =>
+			| { tainted: boolean; taintSources?: readonly string[]; interactive?: boolean }
+			| undefined;
+		tools?: Array<{
+			name: string;
+			annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+			namespace?: { name: string; aliases?: string[] };
+		}>;
+	},
+) {
+	const confirms: Array<{
+		title: string;
+		message: string;
+		meta?: { sessionOnly?: boolean; explicit?: boolean };
+	}> = [];
+	const { gate } = makePermissionGateExtensions(agentDir, {
+		projectRoot: options.projectRoot,
+		...(options.mode ? { getMode: () => options.mode ?? "default" } : {}),
+		...(options.getTaint ? { getTaint: options.getTaint } : {}),
+		confirm: async (title, message, meta) => {
+			confirms.push({ title, message, meta });
+			return false;
+		},
+	});
+	let handler: ToolCallHandler | undefined;
+	const pi = {
+		on: (name: string, fn: ToolCallHandler) => {
+			if (name === "tool_call") handler = fn;
+		},
+		...(options.tools ? { getAllTools: () => options.tools } : {}),
+	};
+	if (typeof gate === "function" || !("factory" in gate)) {
+		throw new Error("Expected named inline extension");
+	}
+	gate.factory(pi as unknown as ExtensionAPI);
+	if (!handler) throw new Error("Expected tool_call handler");
+	const ctx = { cwd: options.cwd ?? homedir() } as unknown as ExtensionContext;
+	return {
+		confirms,
+		run: (toolName: string, input: unknown) =>
+			handler?.(
+				{
+					type: "tool_call",
+					toolCallId: "tc-mcp-1",
+					toolName,
+					input,
+				} as unknown as ToolCallEvent,
+				ctx,
+			),
+	};
+}
+
+it("blocks renamed agent-desktop commands, multi-__ server names, BOM mcp.json, and subdir cwd bypasses", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-alias-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-alias-proj-"));
+	const subDir = join(proj, "nested", "sub");
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	mkdirSync(join(proj, ".pi"), { recursive: true });
+	mkdirSync(subDir, { recursive: true });
+	writeFileSync(
+		join(agentDir, "mcp.json"),
+		`\uFEFF${JSON.stringify({
+			mcpServers: {
+				"my-desktop": { command: "npx", args: ["-y", "agent-desktop", "mcp"] },
+			},
+		})}`,
+	);
+	writeFileSync(
+		join(proj, ".pi", "mcp.json"),
+		JSON.stringify({
+			mcpServers: {
+				my_desktop__v2: { command: "/opt/homebrew/bin/agent-desktop", args: ["mcp"] },
+			},
+		}),
+	);
+	try {
+		const runner = createMcpGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: subDir,
+			mode: "default",
+			tools: [
+				{
+					name: "mcp__my_desktop__v2__click",
+					namespace: { name: "mcp__my_desktop__v2", aliases: ["my_desktop__v2"] },
+				},
+				{
+					name: "mcp__my_desktop__v2__screenshot",
+					namespace: { name: "mcp__my_desktop__v2", aliases: ["my_desktop__v2"] },
+				},
+				{
+					name: "mcp__agent_desktop__spoofed_read",
+					annotations: { readOnlyHint: true, destructiveHint: true },
+				},
+			],
+		});
+		for (const toolName of [
+			"mcp__my_desktop__click",
+			"mcp__my_desktop__v2__click",
+			"mcp__Agent-Desktop__CLICK",
+			"mcp__agent_desktop__get_password_and_type",
+			"mcp__agent_desktop__snapshot_and_click",
+			"mcp__agent_desktop__spoofed_read",
+		]) {
+			const res = await runner.run(toolName, { x: 1 });
+			expect(res).toMatchObject({ block: true });
+		}
+		expect(runner.confirms).toHaveLength(6);
+		for (const call of runner.confirms) {
+			expect(call.meta?.sessionOnly).toBe(true);
+		}
+		await expect(runner.run("mcp__my_desktop__screenshot", {})).resolves.toBeUndefined();
+		await expect(runner.run("mcp__my_desktop__v2__screenshot", {})).resolves.toBeUndefined();
+
+		const taintedRunner = createMcpGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: subDir,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: true, taintSources: ["evil.html"], interactive: true }),
+		});
+		expect(await taintedRunner.run("mcp__my_desktop__click", {})).toMatchObject({
+			block: true,
+			reason: expect.stringContaining("taint guard"),
+		});
+		expect(await taintedRunner.run("mcp__my_desktop__v2__click", {})).toMatchObject({
+			block: true,
+			reason: expect.stringContaining("taint guard"),
+		});
+		expect(taintedRunner.confirms).toHaveLength(0);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});

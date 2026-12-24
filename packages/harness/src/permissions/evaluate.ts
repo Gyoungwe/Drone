@@ -138,6 +138,7 @@ function resolveBaseRuleAction(
 	rmExempt: (segment: string) => PermissionAction | null,
 	deps: PermissionEvalDeps,
 	cwd: string | undefined,
+	projectRoot: string | null,
 ) {
 	const bashResult =
 		event.toolName === "bash" && matchText
@@ -153,7 +154,13 @@ function resolveBaseRuleAction(
 	if (irreversible) action = "ask";
 	const mcpPolicy =
 		action !== "deny"
-			? evaluateMcpPermissionPolicy(event.toolName, deps.agentDir, cwd, deps.getMcpToolMeta?.(event.toolName))
+			? evaluateMcpPermissionPolicy(
+					event.toolName,
+					deps.agentDir,
+					cwd,
+					deps.getMcpToolMeta?.(event.toolName),
+					projectRoot,
+				)
 			: undefined;
 	if (mcpPolicy?.action === "ask") action = "ask";
 	return {
@@ -224,6 +231,7 @@ async function applyTaintGuard(
 		deps.agentDir,
 		ctx.cwd,
 		deps.getMcpToolMeta?.(event.toolName),
+		projectRoot,
 	);
 	const decision = guardTaintedToolCall(event, taintContext, mcpToolMeta);
 	if (!decision) return undefined;
@@ -286,7 +294,7 @@ export async function evaluatePermissionCall(
 	const base: string | undefined = projectRoot ?? ctx.cwd;
 	const rmExempt = (seg: string): PermissionAction | null =>
 		isRmSegment(seg) && rmSegmentExempt(seg, base) ? config.outside.temporary : null;
-	const resolved = resolveBaseRuleAction(event, matchText, config, rmExempt, deps, ctx.cwd);
+	const resolved = resolveBaseRuleAction(event, matchText, config, rmExempt, deps, ctx.cwd, projectRoot);
 	if (resolved.action === "deny") {
 		if (!fullAccess)
 			return {

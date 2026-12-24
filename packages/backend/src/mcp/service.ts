@@ -258,7 +258,10 @@ export class McpService implements McpServicePort {
 			const isObj = existing && typeof existing === "object" && !Array.isArray(existing);
 			servers[preset.name] =
 				isObj && !isDisableStub(existing)
-					? (({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer)
+					? {
+							...(({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer),
+							...(preset.requiresWriteApproval ? { requiresWriteApproval: true } : {}),
+						}
 					: next;
 			normalizeLegacyPiServers(servers);
 			value[serverMapKey(value)] = servers;

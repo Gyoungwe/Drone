@@ -150,3 +150,42 @@ it("wires into pi context event without modifying turns with <= 3 MCP images", (
 	expect(next).toBeDefined();
 	expect(countImageBlocks(next?.messages ?? [])).toBe(3);
 });
+
+it("handles 30 turns, multiple images in a single message, and preserves optional timestamp without mutating input", () => {
+	const thirty = Array.from({ length: 30 }, (_, i) => ({
+		...makeMcpScreenshotTurn(i + 1, 32 * 1024),
+		timestamp: Date.UTC(2026, 11, 24, 10, i, 0),
+	}));
+	const res30 = evaporateMcpImages(thirty);
+	expect(res30.totalFrames).toBe(30);
+	expect(res30.keptFrames).toBe(3);
+	expect(res30.evaporatedFrames).toBe(27);
+	expect(countImageBlocks(res30.messages)).toBe(3);
+	const firstContent = res30.messages[0]?.content as Array<{ text?: string }> | undefined;
+	const firstPlaceholder = firstContent?.[1]?.text ?? "";
+	expect(firstPlaceholder).toContain("ts=2026-12-24T10:00:00.000Z");
+
+	const multiImgMsg: McpMessageLike = {
+		role: "toolResult",
+		toolName: "mcp__agent-desktop__screenshot",
+		content: [
+			{ type: "text", text: `window: MultiView\n${"x".repeat(50_000)}` },
+			{ type: "image", mimeType: "image/png", data: makeFakeBase64Image(4096, 1) },
+			{ type: "image", mimeType: "image/png", data: makeFakeBase64Image(4096, 2) },
+			{ type: "image", mimeType: "image/png", data: makeFakeBase64Image(4096, 3) },
+			{ type: "image", mimeType: "image/png", data: makeFakeBase64Image(4096, 4) },
+		],
+	};
+	const multiRes = evaporateMcpImages([multiImgMsg], { maxFrames: 2 });
+	expect(multiRes.modified).toBe(true);
+	expect(multiRes.keptFrames).toBe(2);
+	expect(multiRes.evaporatedFrames).toBe(2);
+	expect(countImageBlocks(multiRes.messages)).toBe(2);
+	const blocks = multiRes.messages[0]?.content as Array<{ type: string; text?: string }>;
+	expect(blocks[1]?.type).toBe("text");
+	expect(blocks[2]?.type).toBe("text");
+	expect(blocks[3]?.type).toBe("image");
+	expect(blocks[4]?.type).toBe("image");
+	// Original message remains unmutated with all 4 images intact.
+	expect(countImageBlocks([multiImgMsg])).toBe(4);
+});

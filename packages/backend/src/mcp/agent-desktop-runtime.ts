@@ -1,9 +1,17 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { posix, win32 } from "node:path";
 import { promisify } from "node:util";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 
 const execFileAsync = promisify(nodeExecFile);
+const MIN_PROBE_TIMEOUT_MS = 1_000;
+const MAX_PROBE_TIMEOUT_MS = 30_000;
+const DEFAULT_PROBE_TIMEOUT_MS = 8_000;
+export const MAX_AGENT_DESKTOP_PROBE_BUFFER_BYTES = 256 * 1024;
+const UNSAFE_PATH_CHARS_RE = /[;|&$`<>'!?*]/u;
+const PATH_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/u;
+const WIN_DRIVE_ABS_RE = /^[a-zA-Z]:[\\/]/u;
 
 export interface ResolvedAgentDesktopCommand {
 	readonly command: string;
@@ -43,12 +51,37 @@ function defaultIsExecutable(candidatePath: string, platform: NodeJS.Platform): 
 }
 
 function binaryCandidates(platform: NodeJS.Platform): readonly string[] {
-	return platform === "win32" ? ["agent-desktop.exe", "agent-desktop.cmd"] : ["agent-desktop"];
+	return platform === "win32" ? ["agent-desktop.exe"] : ["agent-desktop"];
+}
+
+function sanitizeAbsolutePathDir(rawEntry: string, platform: NodeJS.Platform): string | null {
+	let dir = rawEntry.trim();
+	if (platform === "win32" && dir.length >= 2 && dir.startsWith('"') && dir.endsWith('"')) {
+		dir = dir.slice(1, -1).trim();
+	}
+	if (
+		!dir ||
+		dir.includes('"') ||
+		hasControlChar(dir) ||
+		UNSAFE_PATH_CHARS_RE.test(dir) ||
+		PATH_TRAVERSAL_RE.test(dir)
+	) {
+		return null;
+	}
+	if (platform === "win32") {
+		return WIN_DRIVE_ABS_RE.test(dir) ? dir : null;
+	}
+	return dir.startsWith("/") ? dir : null;
+}
+
+function clampProbeTimeout(raw: number | undefined): number {
+	if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_PROBE_TIMEOUT_MS;
+	return Math.max(MIN_PROBE_TIMEOUT_MS, Math.min(MAX_PROBE_TIMEOUT_MS, Math.floor(raw)));
 }
 
 /**
- * Safely detects a globally installed `agent-desktop` binary on `PATH` without invoking a shell,
- * falling back to `npx -y agent-desktop mcp`.
+ * Safely detects a globally installed `agent-desktop` binary on absolute `PATH` entries without
+ * invoking a shell (rejecting relative/CWD/traversal entries), falling back to `npx -y agent-desktop mcp`.
  */
 export function resolveAgentDesktopServerCommand(
 	options: AgentDesktopCommandOptions = {},
@@ -56,33 +89,44 @@ export function resolveAgentDesktopServerCommand(
 	const platform = options.platform ?? process.platform;
 	const envPath = options.envPath ?? process.env.PATH ?? "";
 	const isExec = options.isExecutable ?? ((p: string) => defaultIsExecutable(p, platform));
-	const pathDelimiter = platform === "win32" ? ";" : delimiter;
-	const dirs = envPath
-		.split(pathDelimiter)
-		.map((entry) => entry.trim())
-		.filter((entry) => entry.length > 0);
+	const pathDelimiter = platform === "win32" ? ";" : ":";
+	const joinPath = platform === "win32" ? win32.join : posix.join;
 	const names = binaryCandidates(platform);
-	for (const dir of dirs) {
+	for (const rawEntry of envPath.split(pathDelimiter)) {
+		const dir = sanitizeAbsolutePathDir(rawEntry, platform);
+		if (!dir) continue;
 		for (const name of names) {
-			if (isExec(join(dir, name))) {
-				return { command: "agent-desktop", args: ["mcp"], source: "global-binary" };
+			const candidatePath = joinPath(dir, name);
+			if (isExec(candidatePath)) {
+				return { command: candidatePath, args: ["mcp"], source: "global-binary" };
 			}
 		}
 	}
 	return { command: "npx", args: ["-y", "agent-desktop", "mcp"], source: "npx-fallback" };
 }
 
+const DENIED_HINT_RE = /denied|not granted|missing|unauthorized|required|false|disabled|未授权|缺少/iu;
+const ACCESSIBILITY_RE = /accessibility|axuielement|辅助功能/iu;
+const SCREEN_RECORDING_RE = /screen\s*recording|screen\s*capture|屏幕录制/iu;
+
 function detectMissingTccPermissions(output: string): string[] {
 	const missing: string[] = [];
-	const lower = output.toLowerCase();
-	const deniedHint = /denied|not granted|missing|unauthorized|required|false|disabled|未授权|缺少/iu.test(
-		output,
-	);
-	if (deniedHint && /accessibility|axuielement|辅助功能/iu.test(lower)) {
-		missing.push("Accessibility (辅助功能)");
+	const lines = output.split(/\r?\n/u);
+	let accLineMatched = false;
+	let scrLineMatched = false;
+	for (const line of lines) {
+		if (!DENIED_HINT_RE.test(line)) continue;
+		if (ACCESSIBILITY_RE.test(line)) accLineMatched = true;
+		if (SCREEN_RECORDING_RE.test(line)) scrLineMatched = true;
 	}
-	if (deniedHint && /screen\s*recording|screen\s*capture|屏幕录制/iu.test(lower)) {
-		missing.push("Screen Recording (屏幕录制)");
+	if (accLineMatched || scrLineMatched) {
+		if (accLineMatched) missing.push("Accessibility (辅助功能)");
+		if (scrLineMatched) missing.push("Screen Recording (屏幕录制)");
+		return missing;
+	}
+	if (DENIED_HINT_RE.test(output)) {
+		if (ACCESSIBILITY_RE.test(output)) missing.push("Accessibility (辅助功能)");
+		if (SCREEN_RECORDING_RE.test(output)) missing.push("Screen Recording (屏幕录制)");
 	}
 	return missing;
 }
@@ -101,11 +145,11 @@ function formatTccGuidance(missingPermissions: readonly string[], platform: Node
 export type ExecFileLike = (
 	file: string,
 	args: readonly string[],
-	options: { timeout: number; windowsHide: boolean },
+	options: { timeout: number; windowsHide: boolean; shell: false; maxBuffer: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 /**
- * Fixed-args `execFile` status/TCC permission probe for `agent-desktop` (never invokes a shell).
+ * Fixed-args `execFile` status/TCC permission probe for `agent-desktop` (`shell: false`, bounded timeout & buffer).
  * Returns actionable macOS TCC guidance when permissions are missing or the CLI fails.
  */
 export async function probeAgentDesktopStatus(
@@ -116,7 +160,7 @@ export async function probeAgentDesktopStatus(
 ): Promise<AgentDesktopStatusProbe> {
 	const platform = options.platform ?? process.platform;
 	const resolved = resolveAgentDesktopServerCommand(options);
-	const file = resolved.source === "global-binary" ? "agent-desktop" : "npx";
+	const file = resolved.command;
 	const args = resolved.source === "global-binary" ? ["status"] : ["-y", "agent-desktop", "status"];
 	const run: ExecFileLike =
 		options.execFileImpl ??
@@ -124,15 +168,18 @@ export async function probeAgentDesktopStatus(
 			const res = await execFileAsync(cmd, [...cmdArgs], {
 				timeout: opts.timeout,
 				windowsHide: opts.windowsHide,
-				maxBuffer: 256 * 1024,
+				shell: false,
+				maxBuffer: opts.maxBuffer,
 			});
 			return { stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? "") };
 		});
 
 	try {
 		const { stdout, stderr } = await run(file, args, {
-			timeout: options.timeoutMs ?? 8_000,
+			timeout: clampProbeTimeout(options.timeoutMs),
 			windowsHide: true,
+			shell: false,
+			maxBuffer: MAX_AGENT_DESKTOP_PROBE_BUFFER_BYTES,
 		});
 		const combined = `${stdout}\n${stderr}`.trim();
 		const missingPermissions = detectMissingTccPermissions(combined);

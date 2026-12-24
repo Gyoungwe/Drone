@@ -47,6 +47,8 @@ it("routes Computer Use prompts to external-apps and surfaces agent-desktop on d
 		"帮我写一个单细胞差异表达分析脚本",
 		"run vitest on packages/harness and fix failing tests",
 		"解释一下这篇论文里的统计检验方法",
+		"Does this supercomputer use SLURM for job scheduling?",
+		"Write a summary for computer users about RNA-seq normalization",
 	]) {
 		const route = ruleHint(negativePrompt);
 		expect(route?.domains ?? []).not.toContain("external-apps");

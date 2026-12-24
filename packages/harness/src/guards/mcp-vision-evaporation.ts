@@ -20,6 +20,7 @@ export interface McpMessageLike {
 	readonly role?: unknown;
 	readonly toolName?: unknown;
 	readonly content?: unknown;
+	readonly timestamp?: unknown;
 }
 
 export interface McpVisionEvaporationResult<T extends McpMessageLike> {
@@ -37,6 +38,7 @@ interface FrameLocation {
 	readonly toolName: string;
 	readonly bytes: number;
 	readonly summary?: string;
+	readonly timestamp?: number;
 }
 
 function clampMaxFrames(raw: number | undefined): number {
@@ -85,10 +87,12 @@ function extractSiblingSummary(content: readonly unknown[]): string | undefined 
 		if (!item || typeof item !== "object") continue;
 		const block = item as McpContentBlockLike;
 		if (block.type !== "text" || typeof block.text !== "string") continue;
-		const raw = block.text.trim();
+		const raw = block.text.trimStart().slice(0, 2048).trim();
 		if (!raw) continue;
 		const titleMatch = raw.match(/(?:window|title|app)\s*[:=]\s*["']?([^"'\r\n,]{1,80})/iu);
-		const candidate = (titleMatch?.[1] ?? raw.split(/\r?\n/u)[0] ?? "").replaceAll(/\s+/gu, " ").trim();
+		const nl = raw.search(/\r?\n/u);
+		const firstLine = nl >= 0 ? raw.slice(0, nl) : raw;
+		const candidate = (titleMatch?.[1] ?? firstLine).replaceAll(/\s+/gu, " ").trim();
 		if (candidate) {
 			return candidate.length > 80 ? `${candidate.slice(0, 79)}…` : candidate;
 		}
@@ -105,6 +109,7 @@ function formatEvaporatedPlaceholder(
 		"MCP 历史截图已蒸发以节省上下文",
 		`tool=${loc.toolName}`,
 		`frame=#${frameIndex}`,
+		...(loc.timestamp !== undefined ? [`ts=${new Date(loc.timestamp).toISOString()}`] : []),
 		...(loc.summary ? [`summary=${loc.summary}`] : []),
 		`saved=${formatSavedBytes(loc.bytes)}`,
 		`保留最近 ${maxFrames} 帧`,
@@ -128,6 +133,8 @@ export function evaporateMcpImages<T extends McpMessageLike>(
 		const msg = messages[msgIndex];
 		if (!isMcpToolResultMessage(msg)) continue;
 		const summary = extractSiblingSummary(msg.content);
+		const timestamp =
+			typeof msg.timestamp === "number" && Number.isFinite(msg.timestamp) ? msg.timestamp : undefined;
 		for (let blockIndex = 0; blockIndex < msg.content.length; blockIndex += 1) {
 			const block = msg.content[blockIndex];
 			if (!isImageBlock(block)) continue;
@@ -137,6 +144,7 @@ export function evaporateMcpImages<T extends McpMessageLike>(
 				toolName: msg.toolName.trim(),
 				bytes: estimateImageBytes(block),
 				summary,
+				timestamp,
 			});
 		}
 	}

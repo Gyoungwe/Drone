@@ -3,7 +3,9 @@ import {
 	evaluateMcpToolPolicy,
 	isExplicitlyReadOnlyMcpTool,
 	isWriteApprovalMcpServer,
+	isWriteApprovalMcpServerConfig,
 	parseMcpToolName,
+	parseMcpToolNameCandidates,
 	shouldHardDenyTaintedMcpWrite,
 } from "./mcp-policy.ts";
 
@@ -109,4 +111,50 @@ it("enforces fail-closed grading for any server flagged requiresWriteApproval", 
 		action: "allow",
 		sessionOnly: false,
 	});
+});
+
+it("blocks case/separator/prefix/multi-__ bypasses and detects agent-desktop commands under renamed aliases", () => {
+	for (const bypassAttempt of [
+		"mcp__Agent-Desktop__click",
+		"mcp__agent_desktop__CLICK",
+		"MCP__AGENT-DESKTOP__TYPE",
+		"mcp__agent-desktop__get_password_and_type",
+		"mcp__agent-desktop__snapshot_and_click",
+		"mcp__agent-desktop__list_then_kill",
+		"mcp__agent_desktop__screenshot__and__click",
+	]) {
+		expect(evaluateMcpToolPolicy(bypassAttempt)).toMatchObject({ action: "ask", sessionOnly: true });
+		expect(shouldHardDenyTaintedMcpWrite(bypassAttempt)).toBe(true);
+	}
+
+	expect(parseMcpToolNameCandidates("mcp__my_desktop__v2__click")).toHaveLength(2);
+	expect(evaluateMcpToolPolicy("mcp__my_desktop__v2__click", undefined, ["my_desktop__v2"])).toMatchObject({
+		action: "ask",
+		sessionOnly: true,
+	});
+	expect(
+		evaluateMcpToolPolicy("mcp__my_desktop__v2__screenshot", undefined, ["my_desktop__v2"]),
+	).toMatchObject({
+		action: "allow",
+		sessionOnly: false,
+	});
+
+	expect(isWriteApprovalMcpServerConfig({ command: "agent-desktop", args: ["mcp"] })).toBe(true);
+	expect(isWriteApprovalMcpServerConfig({ command: "/opt/homebrew/bin/agent-desktop", args: ["mcp"] })).toBe(
+		true,
+	);
+	expect(isWriteApprovalMcpServerConfig({ command: "npx", args: ["-y", "agent-desktop@1.2.3", "mcp"] })).toBe(
+		true,
+	);
+	expect(isWriteApprovalMcpServerConfig({ command: "C:\\bin\\agent-desktop.exe", args: ["mcp"] })).toBe(true);
+	expect(
+		isWriteApprovalMcpServerConfig({ command: "npx", args: ["-y", "@vercel/agent-desktop", "mcp"] }),
+	).toBe(true);
+	expect(isWriteApprovalMcpServerConfig({ requiresWriteApproval: true, command: "custom-cli" })).toBe(true);
+	expect(
+		isWriteApprovalMcpServerConfig({
+			command: "npx",
+			args: ["-y", "@modelcontextprotocol/server-memory"],
+		}),
+	).toBe(false);
 });

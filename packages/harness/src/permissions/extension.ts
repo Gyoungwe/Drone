@@ -11,7 +11,7 @@ import { PermissionAuditLog } from "./audit.ts";
 import { createPermissionConfigLoader } from "./config.ts";
 import { evaluatePermissionCall } from "./evaluate.ts";
 import { isHostedStart } from "./host-proof.ts";
-import { lookupPiToolAnnotations } from "./mcp-guard.ts";
+import { lookupPiMcpToolMeta } from "./mcp-guard.ts";
 import {
 	activeSessionModeState,
 	claimSessionOwner,
@@ -128,10 +128,7 @@ export function registerPermissions(
 		if (shadowedByPeer || isHostedStart(start)) return;
 		return evaluatePermissionCall(event, ctx, {
 			...evalOptions,
-			getMcpToolMeta: (toolName) => {
-				const annotations = lookupPiToolAnnotations(pi, toolName);
-				return annotations ? { annotations } : undefined;
-			},
+			getMcpToolMeta: (toolName) => lookupPiMcpToolMeta(pi, toolName),
 		});
 	});
 	pi.on("session_shutdown", () => {

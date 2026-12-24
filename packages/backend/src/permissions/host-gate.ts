@@ -201,18 +201,32 @@ function resolveHostMcpToolMeta(
 ): McpToolPolicyMeta | undefined {
 	const explicit = options?.getMcpToolMeta?.(toolName);
 	let piAnnotations: McpToolAnnotations | undefined;
+	let piServerName: string | undefined;
 	if (pi && typeof pi.getAllTools === "function") {
 		try {
-			piAnnotations = pi.getAllTools().find((tool) => tool.name === toolName)?.annotations;
+			const tools = pi.getAllTools();
+			const normalized = toolName.trim().toLowerCase();
+			const match =
+				tools.find((tool) => tool.name === toolName) ??
+				tools.find((tool) => tool.name.trim().toLowerCase() === normalized);
+			piAnnotations = match?.annotations;
+			const ns = match?.namespace;
+			piServerName =
+				ns?.aliases?.[0]?.trim() ||
+				(typeof ns?.name === "string" && ns.name.toLowerCase().startsWith("mcp__")
+					? ns.name.slice(5).trim()
+					: undefined);
 		} catch {
 			// Ignore runtime tool lookup failures; fail-closed policy handles missing annotations.
 		}
 	}
 	const annotations = explicit?.annotations ?? piAnnotations;
+	const serverName = explicit?.serverName ?? piServerName;
 	const requiresWriteApproval = explicit?.requiresWriteApproval;
-	if (!annotations && requiresWriteApproval === undefined) return undefined;
+	if (!annotations && !serverName && requiresWriteApproval === undefined) return undefined;
 	return {
 		...(annotations ? { annotations } : {}),
+		...(serverName ? { serverName } : {}),
 		...(requiresWriteApproval !== undefined ? { requiresWriteApproval } : {}),
 	};
 }
