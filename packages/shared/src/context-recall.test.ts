@@ -57,6 +57,91 @@ describe("context-recall codec", () => {
 	});
 });
 
+describe("context-recall noise filtering", () => {
+	it("filters raw shell commands, long JSON, and multiline noise while deduplicating items", () => {
+		expect(
+			decodeContextRecall({
+				durableCount: 2,
+				observationCount: 1,
+				knowledgeCount: 2,
+				memoryTitles: [
+					"绘图口径",
+					"python3 script.py",
+					"chmod +x run.sh",
+					"cd /tmp && ls",
+					"```bash\npython3 x.py\n```",
+					`{"longJson": "${"a".repeat(180)}"}`,
+					"Summary\npython3 run.py",
+					"绘图口径",
+					"修改 plot.R",
+				],
+				knowledgeItems: [
+					{ path: "notes/a.md", title: "Note A" },
+					{ path: "notes/a.md", title: "Note A" },
+					{ path: "notes/b.md", title: "Note B" },
+				],
+			}),
+		).toEqual({
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 2,
+			memoryTitles: ["绘图口径", "修改 plot.R"],
+			knowledgeItems: [
+				{ path: "notes/a.md", title: "Note A" },
+				{ path: "notes/b.md", title: "Note B" },
+			],
+		});
+	});
+});
+
+describe("context-recall all-noisy and count-only boundaries", () => {
+	it("returns undefined or zeroes memory counts when all explicit memoryTitles are noisy", () => {
+		expect(
+			decodeContextRecall({
+				durableCount: 0,
+				observationCount: 2,
+				knowledgeCount: 0,
+				memoryTitles: ["python3 script.py", "chmod +x run.sh"],
+				knowledgeItems: [],
+			}),
+		).toBeUndefined();
+
+		expect(
+			decodeContextRecall({
+				durableCount: 1,
+				observationCount: 2,
+				knowledgeCount: 1,
+				memoryTitles: ["python3 script.py", "cd /tmp && ls"],
+				knowledgeItems: [{ path: "notes/qc.md", title: "QC 阈值" }],
+			}),
+		).toEqual({
+			durableCount: 0,
+			observationCount: 0,
+			knowledgeCount: 1,
+			memoryTitles: [],
+			knowledgeItems: [{ path: "notes/qc.md", title: "QC 阈值" }],
+		});
+	});
+
+	it("retains aggregate counts on legacy count-only payloads with empty memoryTitles", () => {
+		expect(
+			decodeContextRecall({
+				durableCount: 2,
+				observationCount: 1,
+				knowledgeCount: 0,
+				memoryTitles: [],
+				knowledgeItems: [],
+			}),
+		).toEqual({
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 0,
+			memoryTitles: [],
+			knowledgeItems: [],
+		});
+	});
+});
+
 describe("context-recall transcript grouping", () => {
 	it("appends context_recall idempotently and groups Jev + recall into a ProcessSegment even without tools", () => {
 		const recall = {

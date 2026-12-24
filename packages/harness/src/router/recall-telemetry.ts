@@ -1,3 +1,4 @@
+import { cleanRecallTitles, isNoisyRecallText } from "@gyoungwe/drone-contracts";
 import type { ModelSettings } from "../models/settings.ts";
 import { contentText } from "../prompt/branch.ts";
 import { splitPrompt } from "./hint.ts";
@@ -75,20 +76,35 @@ export function buildContextRecallEntry(
 ): Record<string, unknown> | undefined {
 	if (!recall || (!recall.recallGate && !recall.recallRerank)) return undefined;
 	const injected = recall.trace.injectedCandidates;
-	const vaultItems = injected
-		.filter((item) => item.source === "vault")
-		.map((item) => ({
-			path: doubleScrubRecall(item.path ?? item.id, 240),
+	const vaultItems: Array<{ path: string; title: string }> = [];
+	const seenVaultPaths = new Set<string>();
+	for (const item of injected) {
+		if (item.source !== "vault") continue;
+		const path = doubleScrubRecall(item.path ?? item.id, 240);
+		if (!path || seenVaultPaths.has(path)) continue;
+		seenVaultPaths.add(path);
+		vaultItems.push({
+			path,
 			title: doubleScrubRecall(item.title ?? item.path ?? item.id, 160),
-		}));
-	const memoryItems = injected.filter((item) => item.source === "session" || item.source === "temporal");
-	const memoryTitles = memoryItems
-		.map((item) => doubleScrubRecall(item.title ?? item.summary, 160))
-		.filter(Boolean);
+		});
+	}
+	const curatedTitles: string[] = [];
+	const rawBranchExcerpts: string[] = [];
+	for (const item of injected) {
+		if (item.source !== "session" && item.source !== "temporal") continue;
+		if (item.title?.trim()) {
+			if (!isNoisyRecallText(item.title)) curatedTitles.push(doubleScrubRecall(item.title, 160));
+		} else if (item.summary.trim() && !isNoisyRecallText(item.summary)) {
+			rawBranchExcerpts.push(doubleScrubRecall(item.summary, 160));
+		}
+	}
+	const memoryTitles = cleanRecallTitles(curatedTitles);
+	const sessionExcerpts = cleanRecallTitles(rawBranchExcerpts);
 	const knowledgeCount = recall.knowledgeCount ?? (vaultItems.length || undefined);
 	return {
 		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 		memoryTitles,
+		...(sessionExcerpts.length > 0 ? { sessionExcerpts } : {}),
 		knowledgeItems: vaultItems,
 		...(recall.engine ? { engine: recall.engine } : {}),
 		...(recall.recallGate ? { recallGate: recall.recallGate } : {}),

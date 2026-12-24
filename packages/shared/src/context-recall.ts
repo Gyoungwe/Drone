@@ -1,3 +1,5 @@
+import { cleanRecallTitles, isNoisyRecallText } from "@gyoungwe/drone-contracts/recall-filter";
+
 /**
  * First-turn automatic context recall entry (`drone-context-recall`, emitted by backend memory harness
  * via `pi.appendEntry`): carries durable/observation memory counts, recalled memory titles, and related
@@ -132,29 +134,43 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 	if (durableCount + observationCount + knowledgeCount <= 0 && !recallGate && !recallRerank) return undefined;
 
 	const rawTitles = Array.isArray(d.memoryTitles) ? d.memoryTitles : [];
-	const memoryTitles: string[] = [];
-	for (const item of rawTitles) {
-		const title = cleanString(item, 160);
-		if (title) memoryTitles.push(title);
-		if (memoryTitles.length >= MAX_ITEMS) break;
-	}
+	const memoryTitles = cleanRecallTitles(
+		rawTitles
+			.filter((item): item is string => typeof item === "string" && !isNoisyRecallText(item))
+			.map((item) => cleanString(item, 160))
+			.filter((t): t is string => Boolean(t)),
+		MAX_ITEMS,
+	);
 
 	const rawKnowledge = Array.isArray(d.knowledgeItems) ? d.knowledgeItems : [];
 	const knowledgeItems: ContextRecallKnowledgeItem[] = [];
+	const seenKnowledgePaths = new Set<string>();
 	for (const item of rawKnowledge) {
 		if (!item || typeof item !== "object") continue;
 		const rec = item as { path?: unknown; title?: unknown };
 		const path = cleanString(rec.path, 240);
-		if (!path) continue;
+		if (!path || seenKnowledgePaths.has(path)) continue;
+		seenKnowledgePaths.add(path);
 		const title = cleanString(rec.title, 160) ?? path;
 		knowledgeItems.push({ path, title });
 		if (knowledgeItems.length >= MAX_ITEMS) break;
 	}
 
+	// If explicit titles/items were provided and all were filtered out as noise/invalid,
+	// zero the corresponding aggregate counts so downstream steps do not emit ghost count-only rows.
+	const allTitlesFiltered = rawTitles.length > 0 && memoryTitles.length === 0;
+	const allKnowledgeFiltered = rawKnowledge.length > 0 && knowledgeItems.length === 0;
+	const effectiveDurable = allTitlesFiltered ? 0 : durableCount;
+	const effectiveObservation = allTitlesFiltered ? 0 : observationCount;
+	const effectiveKnowledge = allKnowledgeFiltered ? 0 : knowledgeCount;
+	if (effectiveDurable + effectiveObservation + effectiveKnowledge <= 0 && !recallGate && !recallRerank) {
+		return undefined;
+	}
+
 	return {
-		durableCount,
-		observationCount,
-		knowledgeCount,
+		durableCount: effectiveDurable,
+		observationCount: effectiveObservation,
+		knowledgeCount: effectiveKnowledge,
 		memoryTitles,
 		knowledgeItems,
 		...(engine ? { engine } : {}),
