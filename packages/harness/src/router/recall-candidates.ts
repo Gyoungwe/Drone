@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, posix as posixPath, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sanitizeMemoryText } from "@gyoungwe/drone-contracts";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { recallFromBranch } from "../recall/index.ts";
 import { bm25Scores, lexicalCoverage } from "./lexical.ts";
 import { buildCandidateSlotMap, emitBoolDecisionCorpus } from "./recall-corpus-bridge.ts";
@@ -59,13 +62,15 @@ async function waitForCandidateProviders(
 		// Candidate provider errors degrade cleanly to branch-only recall.
 	}
 	if (pending.length === 0) return;
+	if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) return;
 	const effectiveTimeout =
-		timeoutMs !== undefined ? Math.max(1, Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs)) : CANDIDATES_TIMEOUT_MS;
+		timeoutMs !== undefined ? Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs) : CANDIDATES_TIMEOUT_MS;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	await Promise.race([
 		Promise.allSettled(pending),
 		new Promise<void>((resolve) => {
 			timer = setTimeout(resolve, effectiveTimeout);
+			timer.unref?.();
 		}),
 	]);
 	if (timer) clearTimeout(timer);
@@ -81,12 +86,17 @@ export type BoolClassifier = (
 
 async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T | undefined> {
 	if (timeoutMs === undefined) return promise;
+	if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+		void promise.catch(() => undefined);
+		return undefined;
+	}
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
 			promise,
 			new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => resolve(undefined), Math.max(1, timeoutMs));
+				timer = setTimeout(() => resolve(undefined), timeoutMs);
+				timer.unref?.();
 			}),
 		]);
 	} finally {
@@ -94,18 +104,46 @@ async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Prom
 	}
 }
 
-function normalizeProjectPath(path: string): string {
-	return path.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+function resolveExistingPrefix(absPath: string): string {
+	const trailing: string[] = [];
+	let current = absPath;
+	while (!lstatSync(current, { throwIfNoEntry: false })) {
+		const parent = dirname(current);
+		if (parent === current) return absPath;
+		trailing.unshift(current.slice(parent.length).replace(/^[\\/]+/, ""));
+		current = parent;
+	}
+	try {
+		const realBase = realpathSync.native(current);
+		return trailing.length > 0 ? join(realBase, ...trailing) : realBase;
+	} catch {
+		return absPath;
+	}
+}
+
+function normalizeProjectPath(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.includes("\0")) return "";
+	const slashed = trimmed.replaceAll("\\", "/");
+	const winDrive = /^[A-Za-z]:\//.test(slashed);
+	if (!winDrive && !slashed.startsWith("/")) return "";
+	const base = isAbsolute(trimmed) ? resolveExistingPrefix(resolve(trimmed)) : slashed;
+	const norm = posixPath.normalize(base.replaceAll("\\", "/"));
+	const stripped = norm.length > 1 && !/^[A-Za-z]:\/$/.test(norm) ? norm.replace(/\/+$/, "") : norm;
+	return foldPath(stripped);
 }
 
 function isForeignProjectCandidate(item: RecallCandidateItem, currentCwd: string | undefined): boolean {
 	if (item.matchedScope === "other-project") return true;
 	if (item.scope === "project" && item.projectScoped === false) return true;
-	if (currentCwd && item.projectPath?.trim()) {
+	if (item.projectPath !== undefined) {
+		if (!currentCwd?.trim()) return true;
 		const normalizedCurrent = normalizeProjectPath(currentCwd);
 		const normalizedItem = normalizeProjectPath(item.projectPath);
-		if (normalizedCurrent && normalizedItem && normalizedCurrent !== normalizedItem) return true;
+		if (!normalizedCurrent || !normalizedItem || normalizedCurrent !== normalizedItem) return true;
+		return false;
 	}
+	if (item.scope === "project" && item.projectScoped !== true) return true;
 	return false;
 }
 
@@ -146,8 +184,13 @@ export async function collectCoarseCandidates(
 				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
 				if (candidates.some((candidate) => candidate.id === item.id)) continue;
 				const cleanSummary = sanitizeMemoryText(item.summary);
-				if (!cleanSummary && !item.title?.trim()) continue;
-				candidates.push({ ...item, summary: cleanSummary || item.title?.trim() || "" });
+				const cleanTitle = item.title ? sanitizeMemoryText(item.title) : "";
+				if (!cleanSummary && !cleanTitle) continue;
+				candidates.push({
+					...item,
+					...(item.title !== undefined ? { title: cleanTitle } : {}),
+					summary: cleanSummary || cleanTitle,
+				});
 			}
 		},
 		setHasVault: (value) => {
@@ -226,6 +269,7 @@ function rankRerankCandidates(
 	const selected = relevant
 		.filter((row) => {
 			if (row.item.matchedScope === "other-project") return false;
+			if (row.item.scope === "project" && row.item.projectScoped === false) return false;
 			if (row.item.projectScoped === true) return true;
 			const lexicalText = [row.item.title, row.item.path, row.item.summary].filter(Boolean).join(" ");
 			return (

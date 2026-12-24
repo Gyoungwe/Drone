@@ -46,6 +46,13 @@ export function evaluateRecallGate(
 	};
 }
 
+const NON_RETRYABLE_GATE_ERRORS = new Set<RecallErrorKind>([
+	"model_unavailable",
+	"aborted",
+	"timeout",
+	"budget_exhausted",
+]);
+
 async function runSingleClassify(
 	classify: BoolClassifier,
 	state: Readonly<Record<string, string>>,
@@ -53,15 +60,19 @@ async function runSingleClassify(
 		Record<string, { type: "bool"; instructions: string; criteria: { true: string; false: string } }>
 	>,
 	budgetMs: number,
+	signal?: AbortSignal,
 ): Promise<{ verdicts?: GateVerdicts; errorKind?: RecallErrorKind }> {
+	if (signal?.aborted) return { errorKind: "aborted" };
+	if (!Number.isFinite(budgetMs) || budgetMs <= 0) return { errorKind: "budget_exhausted" };
 	const result = await raceWithBudget(
 		classify(state, questions, budgetMs).then(
 			(value) => ({ value }),
 			(error: unknown) => ({ errorKind: classifyRecallError(error) }),
 		),
 		budgetMs,
+		signal,
 	);
-	if (!result) return { errorKind: "timeout" };
+	if (!result) return { errorKind: signal?.aborted ? "aborted" : "timeout" };
 	if ("errorKind" in result) return { errorKind: result.errorKind };
 	return result.value && Object.keys(result.value).length > 0
 		? { verdicts: result.value }
@@ -75,18 +86,24 @@ async function recoverMissingGateKeys(
 	initialErrorKind: RecallErrorKind | undefined,
 	remainingMs: () => number,
 	maxStepMs: number,
+	signal?: AbortSignal,
 ): Promise<{ verdicts?: GateVerdicts; errorKind?: RecallErrorKind }> {
 	const merged: GateVerdicts = { ...(initialVerdicts ?? {}) };
 	const missingKeys = GATE_KEYS.filter((key) => !merged[key]);
 	let lastError = initialErrorKind;
 	for (const key of missingKeys) {
+		if (signal?.aborted) {
+			lastError = "aborted";
+			break;
+		}
 		const avail = remainingMs();
-		if (avail < MIN_GATE_STEP_MS) break;
+		if (!Number.isFinite(avail) || avail < MIN_GATE_STEP_MS) break;
 		const single = await runSingleClassify(
 			classify,
 			state,
 			{ [key]: GATE_QUESTIONS[key] },
 			Math.min(maxStepMs, avail),
+			signal,
 		);
 		const recovered = single.verdicts?.[key];
 		if (recovered) {
@@ -94,7 +111,7 @@ async function recoverMissingGateKeys(
 			continue;
 		}
 		lastError = single.errorKind ?? lastError ?? "parse_error";
-		if (lastError === "model_unavailable") break;
+		if (NON_RETRYABLE_GATE_ERRORS.has(lastError)) break;
 	}
 	const recoveredCount = Object.keys(merged).length;
 	if (recoveredCount === GATE_KEYS.length) return { verdicts: merged };
@@ -108,15 +125,28 @@ async function classifyGate(
 	remainingMs: () => number,
 	maxStepMs: number,
 	engine: RecallDecisionEngine,
+	signal?: AbortSignal,
 ): Promise<{ verdicts?: GateVerdicts; errorKind?: RecallErrorKind }> {
+	if (signal?.aborted) return { errorKind: "aborted" };
 	if (!classify) return { errorKind: "model_unavailable" };
-	const budgetMs = Math.min(maxStepMs, remainingMs());
+	const avail = remainingMs();
+	const budgetMs = Number.isFinite(avail) ? Math.min(maxStepMs, avail) : 0;
 	if (budgetMs < MIN_GATE_STEP_MS) return { errorKind: "budget_exhausted" };
-	const first = await runSingleClassify(classify, state, GATE_QUESTIONS, budgetMs);
+	const first = await runSingleClassify(classify, state, GATE_QUESTIONS, budgetMs, signal);
 	const hasAllKeys = first.verdicts !== undefined && GATE_KEYS.every((key) => Boolean(first.verdicts?.[key]));
-	if (hasAllKeys) return first;
-	if (engine === "laya-local" && remainingMs() >= MIN_GATE_STEP_MS) {
-		return recoverMissingGateKeys(classify, state, first.verdicts, first.errorKind, remainingMs, maxStepMs);
+	if (hasAllKeys || signal?.aborted) return first;
+	if (first.errorKind && NON_RETRYABLE_GATE_ERRORS.has(first.errorKind)) return first;
+	const nextAvail = remainingMs();
+	if (engine === "laya-local" && Number.isFinite(nextAvail) && nextAvail >= MIN_GATE_STEP_MS) {
+		return recoverMissingGateKeys(
+			classify,
+			state,
+			first.verdicts,
+			first.errorKind,
+			remainingMs,
+			maxStepMs,
+			signal,
+		);
 	}
 	return first;
 }
@@ -142,6 +172,7 @@ export async function runRecallGateEvaluation(
 		readonly branch: readonly unknown[];
 		readonly remainingMs: () => number;
 		readonly maxGateStepMs?: number;
+		readonly signal?: AbortSignal;
 		readonly requestContext?: {
 			sessionId?: string;
 			cwd?: string;
@@ -151,15 +182,21 @@ export async function runRecallGateEvaluation(
 	},
 ): Promise<RecallGateEvaluation> {
 	const startedAt = Date.now();
-	const probe = await collectCoarseCandidates(
-		pi,
-		params.branch,
-		params.promptText,
-		{ needVault: false, needSessionRecall: false, needTemporal: false },
-		Math.min(MAX_COARSE_PROVIDER_WAIT_MS, params.remainingMs()),
-		params.requestContext,
-		{ includeLocal: false },
-	);
+	const probeWaitMs = params.signal?.aborted
+		? 0
+		: Math.min(MAX_COARSE_PROVIDER_WAIT_MS, params.remainingMs());
+	const probe =
+		Number.isFinite(probeWaitMs) && probeWaitMs > 0
+			? await collectCoarseCandidates(
+					pi,
+					params.branch,
+					params.promptText,
+					{ needVault: false, needSessionRecall: false, needTemporal: false },
+					probeWaitMs,
+					params.requestContext,
+					{ includeLocal: false },
+				)
+			: { candidates: [], hasVault: false };
 	const scrubbedReq = doubleScrubRecall(params.promptText, 1_000);
 	const maxStepMs = params.maxGateStepMs ?? MAX_GATE_STEP_MS;
 	const result = await classifyGate(
@@ -168,6 +205,7 @@ export async function runRecallGateEvaluation(
 		params.remainingMs,
 		maxStepMs,
 		params.engine,
+		params.signal,
 	);
 	const decisions = evaluateRecallGate(result.verdicts);
 	const latencyMs = Date.now() - startedAt;

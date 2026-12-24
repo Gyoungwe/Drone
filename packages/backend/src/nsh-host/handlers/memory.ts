@@ -1,3 +1,6 @@
+import { realpath as fsRealpath } from "node:fs";
+import { isAbsolute } from "node:path";
+import { promisify } from "node:util";
 import type { MemoryEntryRef } from "@drone/shared";
 import { MEMORY_SANITIZED_FALLBACK, sanitizeMemoryText } from "@gyoungwe/drone-contracts/memory-sanitize";
 import { normalizeHostAlias } from "../../extensions/ask-user-memory-proposal";
@@ -13,6 +16,8 @@ import {
 } from "./memory-proposal-resolve";
 import { listRecentAcceptedMemories } from "./memory-proposal-scope";
 import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./workspace";
+
+const realpathNative = promisify(fsRealpath.native);
 
 function encodeRefId(ref: MemoryEntryRef): string {
 	if (ref.kind === "file") return `file:${ref.layer}:${ref.file}`;
@@ -69,9 +74,10 @@ async function resolveMemoryCwd(ctx: NshHostContext, rawPath: string): Promise<s
 		throw new NshHostError("INVALID_PATH", "Invalid memory project path");
 	}
 	const roots = await allowedMemoryRoots(ctx);
-	const canonicalTarget = await resolveCanonicalPath(expanded).catch(() => null);
+	const target = isAbsolute(expanded) ? await realpathNative(expanded).catch(() => expanded) : expanded;
+	const canonicalTarget = await resolveCanonicalPath(target).catch(() => null);
 	if (canonicalTarget) await publicPath(ctx, canonicalTarget);
-	const safe = await assertPathWithinRoots(expanded, roots);
+	const safe = await assertPathWithinRoots(target, roots);
 	return publicPath(ctx, safe);
 }
 
@@ -88,6 +94,10 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 				if (rawCwd === "*") return listAcrossProjects(ctx, scope);
 				const cwd = await resolveMemoryCwd(ctx, rawCwd);
 				return listFromSingleCwd(ctx, cwd, scope);
+			}
+			if (!ctx.defaultCwd?.trim()) {
+				if (scope === "project") return [];
+				return listFromSingleCwd(ctx, null, "global");
 			}
 			const cwd = await resolveMemoryCwd(ctx, ctx.defaultCwd);
 			return listFromSingleCwd(ctx, cwd, scope);
@@ -203,7 +213,7 @@ function toMemoryItem(
 ): MemoryItem {
 	const type = normalizeProposalType(entry.type);
 	const host = type === "reference" ? normalizeHostAlias(entry.host) : undefined;
-	const editedByUser = Boolean(entry.editedByUser ?? entry.userEdited);
+	const editedByUser = Boolean(entry.editedByUser || entry.userEdited);
 	const sanitizedBody = sanitizeMemoryText(entry.body, {
 		editedByUser,
 		fallback: entry.body.trim() ? MEMORY_SANITIZED_FALLBACK : "",
@@ -223,14 +233,14 @@ function toMemoryItem(
 
 async function listFromSingleCwd(
 	ctx: NshHostContext,
-	cwd: string,
+	cwd: string | null,
 	scope?: "project" | "global",
 ): Promise<MemoryItem[]> {
 	const mem = ctx.backend.memory;
 	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
 	const entries = await mem.entries(cwd);
 	const all = [...(entries.project ?? []), ...(entries.global ?? [])].map((entry) =>
-		toMemoryItem(entry, cwd),
+		toMemoryItem(entry, cwd ?? undefined),
 	);
 	return scope ? all.filter((item) => item.scope === scope) : all;
 }
@@ -239,11 +249,15 @@ async function listAcrossProjects(ctx: NshHostContext, scope?: "project" | "glob
 	const mem = ctx.backend.memory;
 	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
 	if (scope === "global") {
-		const cwd = await resolveMemoryCwd(ctx, ctx.defaultCwd);
+		const cwd = ctx.defaultCwd?.trim() ? await resolveMemoryCwd(ctx, ctx.defaultCwd) : null;
 		return listFromSingleCwd(ctx, cwd, "global");
 	}
 	const roots = await allowedMemoryRoots(ctx);
-	const targets = roots.length > 0 ? roots : [await resolveMemoryCwd(ctx, ctx.defaultCwd)];
+	const targets =
+		roots.length > 0 ? roots : ctx.defaultCwd?.trim() ? [await resolveMemoryCwd(ctx, ctx.defaultCwd)] : [];
+	if (targets.length === 0) {
+		return scope === "project" ? [] : listFromSingleCwd(ctx, null, "global");
+	}
 	const projectItems: MemoryItem[] = [];
 	const globalItems: MemoryItem[] = [];
 	const seenProject = new Set<string>();

@@ -67,10 +67,33 @@ function isFirstSessionRecallTurn(branch: readonly unknown[]): boolean {
 	return true;
 }
 
+function parseBoolAnswers(
+	questions: Readonly<Record<string, unknown>>,
+	answers: Readonly<Record<string, { type?: string; probability?: number }>> | undefined,
+): Record<string, { value: boolean; confidence: number }> {
+	const out: Record<string, { value: boolean; confidence: number }> = {};
+	for (const key of Object.keys(questions)) {
+		const answer = answers?.[key];
+		if (
+			answer?.type !== "bool" ||
+			typeof answer.probability !== "number" ||
+			!Number.isFinite(answer.probability) ||
+			answer.probability < 0 ||
+			answer.probability > 1
+		)
+			continue;
+		const value = answer.probability >= 0.5;
+		out[key] = { value, confidence: value ? answer.probability : 1 - answer.probability };
+	}
+	if (Object.keys(out).length === 0) throw new SyntaxError("Invalid classifier response");
+	return out;
+}
+
 async function createBoolClassifier(
 	registry: ModelRegistry,
 	settings: ModelSettings,
 	coldStart = false,
+	callerSignal?: AbortSignal,
 ): Promise<BoolClassifier | undefined> {
 	const ref = settings.jev;
 	const model = ref ? registry.findOfType("classifier", ref.provider, ref.model) : undefined;
@@ -84,37 +107,49 @@ async function createBoolClassifier(
 				: LOCAL_RECALL_TIMEOUT_MS
 			: RECALL_TIMEOUT_MS;
 	return async (state, questions, timeoutOverrideMs) => {
+		if (callerSignal?.aborted) {
+			const err = new Error("Classifier aborted");
+			err.name = "AbortError";
+			throw err;
+		}
 		const effectiveTimeoutMs =
 			timeoutOverrideMs !== undefined ? Math.min(defaultTimeoutMs, timeoutOverrideMs) : defaultTimeoutMs;
-		const signal = AbortSignal.timeout(Math.max(1, effectiveTimeoutMs));
+		if (!Number.isFinite(effectiveTimeoutMs) || effectiveTimeoutMs <= 0) {
+			const err = new Error("Classifier timed out: budget exhausted");
+			err.name = "TimeoutError";
+			throw err;
+		}
+		const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
+		const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
 		const res = await registry.classify(
 			model,
 			{ state: { ...state }, questions: { ...questions } },
 			{ apiKey, signal },
 		);
 		if (res.stopReason !== "stop") {
-			if (signal.aborted) {
+			if (callerSignal?.aborted) {
+				const err = new Error("Classifier aborted");
+				err.name = "AbortError";
+				throw err;
+			}
+			if (timeoutSignal.aborted) {
 				const err = new Error(`Classifier timed out after ${effectiveTimeoutMs}ms`);
 				err.name = "TimeoutError";
 				throw err;
 			}
 			throw createClassifierStopError(res.stopReason, (res as { errorMessage?: unknown }).errorMessage);
 		}
-		const out: Record<string, { value: boolean; confidence: number }> = {};
-		for (const key of Object.keys(questions)) {
-			const answer = res.answers?.[key];
-			if (answer?.type !== "bool" || !Number.isFinite(answer.probability)) continue;
-			const value = answer.probability >= 0.5;
-			out[key] = { value, confidence: value ? answer.probability : 1 - answer.probability };
-		}
-		if (Object.keys(out).length === 0) throw new SyntaxError("Invalid classifier response");
-		return out;
+		return parseBoolAnswers(
+			questions,
+			res.answers as Readonly<Record<string, { type?: string; probability?: number }>> | undefined,
+		);
 	};
 }
 
 export interface PreTurnRecallOptions {
 	readonly budgetMs?: number;
 	readonly now?: () => number;
+	readonly signal?: AbortSignal;
 }
 
 async function collectPreTurnCandidates(
@@ -132,12 +167,14 @@ async function collectPreTurnCandidates(
 		readonly gate: Awaited<ReturnType<typeof runRecallGateEvaluation>>;
 		readonly classify: BoolClassifier | undefined;
 		readonly remainingMs: () => number;
+		readonly signal?: AbortSignal;
 	},
 ): Promise<PreTurnRecallResult> {
 	let candidates: Awaited<ReturnType<typeof collectCoarseCandidates>>["candidates"] = [];
 	let knowledgeCount = params.gate.knowledgeCount;
 	const { needVault, needSessionRecall, needTemporal } = params.gate.decisions;
 	if (
+		!params.signal?.aborted &&
 		(needVault || needSessionRecall || needTemporal) &&
 		params.remainingMs() >= PRE_TURN_RECALL_MIN_STEP_MS
 	) {
@@ -161,7 +198,9 @@ async function collectPreTurnCandidates(
 	}
 	const rerankBudget = params.remainingMs();
 	const canRerank =
-		params.settings.jev?.recallRerank !== false && rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
+		!params.signal?.aborted &&
+		params.settings.jev?.recallRerank !== false &&
+		rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
 	const reranked = await rerankCandidates(
 		pi,
 		params.modelLabel,
@@ -207,17 +246,21 @@ export async function runPreTurnRecall(
 		injectedCandidates: [],
 		userPrompt: doubleScrub(promptText, 400),
 	};
-	if (settings.jev?.recallGate === false) return { projectTags, trace: emptyTrace };
+	if (settings.jev?.recallGate === false || options?.signal?.aborted)
+		return { projectTags, trace: emptyTrace };
 	const now = options?.now ?? Date.now;
 	const engine = resolveDecisionEngine(settings);
 	const coldStart = engine === "laya-local" && isFirstSessionRecallTurn(branch);
-	const budgetMs =
+	const rawBudget =
 		options?.budgetMs ?? (coldStart ? LOCAL_RECALL_COLD_START_BUDGET_MS : PRE_TURN_RECALL_BUDGET_MS);
+	const budgetMs = Number.isFinite(rawBudget) ? rawBudget : 0;
 	const deadline = now() + budgetMs;
 	const remainingMs = () => deadline - now();
 	const classify =
 		classifierOverride ??
-		(await createBoolClassifier(ctx.modelRegistry, settings, coldStart).catch(() => undefined));
+		(await createBoolClassifier(ctx.modelRegistry, settings, coldStart, options?.signal).catch(
+			() => undefined,
+		));
 	const modelLabel = resolveModelLabel(settings);
 	const gateTraceId = randomUUID();
 	const gate = await runRecallGateEvaluation(pi, classify, {
@@ -228,6 +271,7 @@ export async function runPreTurnRecall(
 		projectTags,
 		branch,
 		remainingMs,
+		...(options?.signal ? { signal: options.signal } : {}),
 		...(coldStart && options?.budgetMs === undefined
 			? { maxGateStepMs: LOCAL_RECALL_COLD_START_TIMEOUT_MS }
 			: {}),
@@ -252,6 +296,7 @@ export async function runPreTurnRecall(
 		gate,
 		classify,
 		remainingMs,
+		...(options?.signal ? { signal: options.signal } : {}),
 	});
 }
 

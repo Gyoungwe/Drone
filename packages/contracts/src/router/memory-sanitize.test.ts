@@ -38,4 +38,38 @@ describe("P2-2: sanitizeMemoryText", () => {
 		expect(sanitizeMemoryText(raw)).toBe("");
 		expect(sanitizeMemoryText(raw, { fallback: MEMORY_SANITIZED_FALLBACK })).toBe(MEMORY_SANITIZED_FALLBACK);
 	});
+
+	it("handles nested JSON with escaped quotes/brackets, consecutive tags, unclosed quotes/tags, and multiline shell continuations", () => {
+		const nested = [
+			"核心结论A。",
+			'[task_failure_context: {"a":{"b":"x\\"y]z"},"c":[1,2]}][task_progress_context: {"step":3}]',
+			'cd "/Users/alice/proj" && \\',
+			"  python3 scripts/plot.py \\",
+			"  --input /tmp/data.csv",
+			"核心结论B。",
+		].join("\n");
+		expect(sanitizeMemoryText(nested)).toBe("核心结论A。\n核心结论B。");
+
+		const unclosedQuote = '重要结论A。\n[task_failure_context: err "unterminated]\n重要结论B。';
+		expect(sanitizeMemoryText(unclosedQuote)).toBe("重要结论A。\n重要结论B。");
+
+		const truncatedTag = '[task_failure_context: {"msg": "truncated\n\n重要结论C：必须保留。';
+		expect(sanitizeMemoryText(truncatedTag)).toBe("重要结论C：必须保留。");
+	});
+
+	it("stays strictly linear (anti-ReDoS) on 100KB adversarial inputs", () => {
+		const adversarialInputs = [
+			"[task_failure_context: ".repeat(4_500),
+			"[task_failure_context: x\n\n".repeat(4_500),
+			`[task_failure_context: ${"{".repeat(50_000)}${"a".repeat(50_000)}`,
+			`[task_failure_context: ${"[".repeat(100_000)}`,
+			`cd ${" ".repeat(100_000)}/tmp`,
+			`export A=1 ${"B=2 ".repeat(25_000)}foo`,
+		];
+		const t0 = performance.now();
+		for (const input of adversarialInputs) {
+			sanitizeMemoryText(input);
+		}
+		expect(performance.now() - t0).toBeLessThan(200);
+	});
 });

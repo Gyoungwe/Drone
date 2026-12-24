@@ -1,11 +1,19 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { type BoolClassifier, collectCoarseCandidates, rerankCandidates } from "./recall-candidates.ts";
 import {
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
 	VAULT_CANDIDATES_CHANNEL,
 } from "./recall-types.ts";
+
+const tempDirs: string[] = [];
+afterEach(() => {
+	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const request = "新辅助治疗肺肠轴靶标基因";
 
@@ -139,5 +147,113 @@ describe("P2-2: recall-candidates cross-project isolation & sanitization", () =>
 		);
 		expect(res.candidates.map((c) => c.id)).toEqual(["current-noisy"]);
 		expect(res.candidates[0]?.summary).toBe("改稿时保留原文占位符。");
+	});
+});
+
+function makeVaultBus(items: RecallCandidateItem[]): ExtensionAPI {
+	const listeners: Array<(payload: unknown) => void> = [];
+	const pi = {
+		events: {
+			on: (channel: string, fn: (payload: unknown) => void) => {
+				if (channel === VAULT_CANDIDATES_CHANNEL) listeners.push(fn);
+			},
+			emit: (channel: string, payload: unknown) => {
+				if (channel === VAULT_CANDIDATES_CHANNEL) {
+					for (const fn of listeners) fn(payload);
+				}
+			},
+		},
+	} as unknown as ExtensionAPI;
+	pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
+		(raw as RecallCandidatesRequest).add(items);
+	});
+	return pi;
+}
+
+function buildAdversarialCandidates(
+	realProj: string,
+	realSecret: string,
+	symlinkProj: string,
+): RecallCandidateItem[] {
+	return [
+		{
+			id: "prefix-secret",
+			title: "Secret sibling",
+			summary: "Secret sibling data",
+			source: "vault",
+			projectPath: realSecret,
+		},
+		{
+			id: "root-path",
+			title: "Root leaked",
+			summary: "Root path candidate",
+			source: "vault",
+			projectPath: "/",
+		},
+		{
+			id: "unverified-project",
+			title: "Unverified",
+			summary: "Missing projectPath",
+			source: "vault",
+			scope: "project",
+		},
+		{
+			id: "noisy-title-only",
+			title: 'cd "/Users/alice/secret" && python3 leak.py',
+			summary: '[task_failure_context: {"code": 1}]',
+			source: "vault",
+			projectPath: realProj,
+		},
+		{
+			id: "same-via-symlink-slash",
+			title: "Current project note",
+			summary: "Valid note for proj",
+			source: "vault",
+			projectScoped: true,
+			projectPath: `${symlinkProj}/`,
+		},
+		{
+			id: "shared-global",
+			title: "Shared protocol",
+			summary: "Shared global protocol note",
+			source: "vault",
+			scope: "shared",
+		},
+	];
+}
+
+describe("P2-2: recall-candidates boundary isolation", () => {
+	it("blocks prefix-collision (/tmp/proj vs /tmp/proj-secret), root (/), missing cwd, and resolves symlinks/slashes", async () => {
+		const root = mkdtempSync(join(tmpdir(), "recall-iso-"));
+		tempDirs.push(root);
+		const realProj = join(realpathSync.native(root), "proj");
+		const realSecret = join(realpathSync.native(root), "proj-secret");
+		const symlinkProj = join(root, "proj-link");
+		mkdirSync(realProj, { recursive: true });
+		mkdirSync(realSecret, { recursive: true });
+		symlinkSync(realProj, symlinkProj);
+
+		const items = buildAdversarialCandidates(realProj, realSecret, symlinkProj);
+		const res = await collectCoarseCandidates(
+			makeVaultBus(items),
+			[],
+			"proj protocol",
+			{ needVault: true, needSessionRecall: false, needTemporal: false },
+			500,
+			{ cwd: realProj },
+			{ includeLocal: false },
+		);
+		expect(res.candidates.map((c) => c.id).sort()).toEqual(["same-via-symlink-slash", "shared-global"]);
+
+		const noCwdRes = await collectCoarseCandidates(
+			makeVaultBus(items),
+			[],
+			"proj protocol",
+			{ needVault: true, needSessionRecall: false, needTemporal: false },
+			500,
+			{},
+			{ includeLocal: false },
+		);
+		expect(noCwdRes.candidates.map((c) => c.id)).toEqual(["shared-global"]);
 	});
 });

@@ -163,3 +163,97 @@ describe("P1-2: laya-local per-question recovery", () => {
 		});
 	});
 });
+
+describe("P1-2: abort, budget & stopReason hardening", () => {
+	it("stops immediately on pre-aborted or mid-flight AbortSignal without extra calls", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const classifyAborted = vi.fn(async () => ({ needVault: { value: true, confidence: 0.9 } }));
+		const abortedRes = await runRecallGateEvaluation(makePi(), classifyAborted, {
+			gateTraceId: "trace-aborted",
+			modelLabel: "laya-local/drone-laya-zh-en-v1",
+			engine: "laya-local",
+			promptText: "Check notes",
+			projectTags: "project:test",
+			branch: [],
+			remainingMs: () => 5_000,
+			signal: controller.signal,
+		});
+		expect(classifyAborted).not.toHaveBeenCalled();
+		expect(abortedRes.recallGate.errorKind).toBe("aborted");
+
+		const midController = new AbortController();
+		const midClassify = vi.fn(
+			async (
+				_state: Readonly<Record<string, string>>,
+				questions: Readonly<Record<string, unknown>>,
+			): Promise<Record<string, { value: boolean; confidence: number }>> => {
+				if (Object.keys(questions).length === 3) {
+					return { needVault: { value: true, confidence: 0.9 } };
+				}
+				midController.abort();
+				return { needSessionRecall: { value: false, confidence: 0.9 } };
+			},
+		);
+		const midRes = await runRecallGateEvaluation(makePi(), midClassify, {
+			gateTraceId: "trace-mid-abort",
+			modelLabel: "laya-local/drone-laya-zh-en-v1",
+			engine: "laya-local",
+			promptText: "Check notes",
+			projectTags: "project:test",
+			branch: [],
+			remainingMs: () => 5_000,
+			signal: midController.signal,
+		});
+		expect(midClassify).toHaveBeenCalledTimes(2);
+		expect(midRes.recallGate.errorKind).toBe("aborted");
+	});
+
+	it("does not retry non-retryable model_unavailable or invoke classifier on negative budget", async () => {
+		const errClassify = vi.fn(async () => {
+			throw createClassifierStopError("error", "Laya worker 503");
+		});
+		const errRes = await runRecallGateEvaluation(makePi(), errClassify, {
+			gateTraceId: "trace-unavail",
+			modelLabel: "laya-local/drone-laya-zh-en-v1",
+			engine: "laya-local",
+			promptText: "Check notes",
+			projectTags: "project:test",
+			branch: [],
+			remainingMs: () => 5_000,
+		});
+		expect(errClassify).toHaveBeenCalledTimes(1);
+		expect(errRes.recallGate.errorKind).toBe("model_unavailable");
+
+		const zeroClassify = vi.fn(async () => ({ needVault: { value: true, confidence: 0.9 } }));
+		const zeroRes = await runPreTurnRecall(
+			makePi(),
+			{ cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext,
+			{ threshold: 0.6, jev: { provider: "laya-local", model: "drone-laya-zh-en-v1" } },
+			"Check protocol",
+			[],
+			[],
+			zeroClassify,
+			{ budgetMs: -50 },
+		);
+		expect(zeroClassify).not.toHaveBeenCalled();
+		expect(zeroRes.recallGate?.errorKind).toBe("budget_exhausted");
+	});
+});
+
+describe("P1-2: stopReason classification & secret scrubbing", () => {
+	it("classifies timeout, length, max_tokens, unknown stopReasons and scrubs secrets/stacks from error messages", () => {
+		expect(classifyRecallError(createClassifierStopError("timeout", "deadline"))).toBe("timeout");
+		expect(classifyRecallError(createClassifierStopError("length", "truncated"))).toBe("parse_error");
+		expect(classifyRecallError(createClassifierStopError("max_tokens", "truncated"))).toBe("parse_error");
+		expect(classifyRecallError(createClassifierStopError("content_filter", "blocked"))).toBe("unknown");
+		expect(classifyRecallError(createClassifierStopError("", undefined))).toBe("unknown");
+
+		const scrubbed = createClassifierStopError(
+			"error",
+			"Failed with Authorization: Bearer sk-secret-token-1234567890\n    at secretFn (/Users/alice/internal.ts:42:1)",
+		);
+		expect(scrubbed.message).not.toContain("sk-secret-token-1234567890");
+		expect(scrubbed.message).not.toContain("/Users/alice/internal.ts");
+	});
+});

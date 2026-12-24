@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -107,4 +107,97 @@ it("P2-2: isolates project memories by cwd, strips raw shell and task_failure_co
 	const foreignCard = crossProject.find((m) => m.title === "旌蛉文章汇总卡");
 	expect(foreignCard).toBeDefined();
 	expect(foreignCard?.content).toBe("（已省略原始命令与宿主诊断信息）");
+});
+
+async function buildAdversarialFixture() {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "mem-iso-adv-")));
+	const agentDir = join(root, "agent");
+	const projectA = join(root, "project-a");
+	const projectASecret = join(root, "project-a-secret");
+	const outsideLink = join(projectA, "escape-link");
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(projectA, { recursive: true });
+	await mkdir(projectASecret, { recursive: true });
+	await symlink(projectASecret, outsideLink);
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+
+	const projectEntries = [
+		{
+			ref: { kind: "file", layer: "project", file: "u.md" },
+			layer: "project",
+			title: "User edited legacy flag",
+			body: 'cd "/Users/alice/project-a" && python3 check.py',
+			editedByUser: false,
+			userEdited: true,
+			updatedAt: 200,
+		},
+	];
+	const globalEntries = [
+		{
+			ref: { kind: "file", layer: "global", file: "g.md" },
+			layer: "global",
+			title: "Global rule",
+			body: "Always keep 600 DPI.",
+			updatedAt: 201,
+		},
+	];
+	const ctx: NshHostContext = {
+		backend: {
+			memory: {
+				entries: async (cwd: string | null) => ({
+					project: cwd === projectA ? projectEntries : [],
+					global: globalEntries,
+				}),
+			} as unknown as NonNullable<NshHostContext["backend"]["memory"]>,
+		},
+		agentDir,
+		defaultCwd: projectA,
+		workspaceRoots: new Set([projectA]),
+		emitEvent: () => undefined,
+	};
+	return { root, projectA, projectASecret, outsideLink, ctx };
+}
+
+it("P2-2 adversarial: blocks traversal/relative/root/symlink escapes in memory.list", async () => {
+	const { projectA, projectASecret, outsideLink, ctx } = await buildAdversarialFixture();
+	const handlers = createMemoryHandlers(ctx);
+
+	for (const bad of ["   ", ".", "../project-a-secret"]) {
+		await expect(invoke(handlers, "memory.list", "project", bad)).rejects.toMatchObject({
+			code: "INVALID_PATH",
+		});
+	}
+	for (const escaped of [`${projectA}/../project-a-secret`, projectASecret, "/", outsideLink]) {
+		await expect(invoke(handlers, "memory.list", "project", escaped)).rejects.toMatchObject({
+			code: "PATH_OUTSIDE_WORKSPACE",
+		});
+	}
+});
+
+it("P2-2 adversarial: handles trailing slash, macOS case, unset defaultCwd, and userEdited fallback", async () => {
+	const { root, projectA, ctx } = await buildAdversarialFixture();
+	const handlers = createMemoryHandlers(ctx);
+
+	const withSlash = (await invoke(handlers, "memory.list", "project", `${projectA}/`)) as MemoryItem[];
+	expect(withSlash).toHaveLength(1);
+	expect(withSlash[0]?.content).toBe('cd "/Users/alice/project-a" && python3 check.py');
+
+	if (process.platform === "darwin") {
+		const upperRes = (await invoke(
+			handlers,
+			"memory.list",
+			"project",
+			join(root, "PROJECT-A"),
+		)) as MemoryItem[];
+		expect(upperRes).toHaveLength(1);
+	}
+
+	const emptyCwdHandlers = createMemoryHandlers({ ...ctx, defaultCwd: "" });
+	expect(await invoke(emptyCwdHandlers, "memory.list", "project")).toEqual([]);
+	expect(
+		((await invoke(emptyCwdHandlers, "memory.list", "global")) as MemoryItem[]).map((m) => m.title),
+	).toEqual(["Global rule"]);
+	expect(((await invoke(emptyCwdHandlers, "memory.list")) as MemoryItem[]).map((m) => m.title)).toEqual([
+		"Global rule",
+	]);
 });
