@@ -1,9 +1,10 @@
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
+import { hasControlChar, REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { NshHostError } from "../types";
+import { isLoopbackHttpUrl } from "./settings-guards-ip";
 
 export * from "./settings-guards-ip";
 
@@ -185,6 +186,21 @@ export async function assertNoSymlinkAncestors(rawPath: string): Promise<void> {
 		}
 		cur = parent;
 	}
+}
+
+/** Validate an OAuth authorization URL (https or canonical loopback http, no credentials or control chars). */
+export function validateAuthorizationUrl(rawUrl: string): string {
+	if (!rawUrl || rawUrl.length > 16_384 || hasControlChar(rawUrl, { includeLineSeparators: true })) {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	}
+	if (!URL.canParse(rawUrl)) throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	const url = new URL(rawUrl);
+	if (url.username || url.password) throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	const local = url.protocol === "http:" && isLoopbackHttpUrl(rawUrl, url);
+	if (!local && url.protocol !== "https:") {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
+	}
+	return url.toString();
 }
 
 /** Redact tokens, passwords, Bearer/Basic headers, JWTs, JSON secret fields, and URL credentials. */

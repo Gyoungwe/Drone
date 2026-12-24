@@ -11,7 +11,7 @@ import {
 	validateAuthorizationUrl,
 } from "./native-auth";
 
-it("passes visible: true for OAuth manual_code prompts while masking secret and API key prompts", async () => {
+it("never invokes nativePrompt dialogs for OAuth prompts while keeping API key prompts masked", async () => {
 	const promptCalls: NativePromptInput[] = [];
 	let onEvent: ((payload: LoginEventPayload) => void) | null = null;
 	const respond = vi.fn();
@@ -57,16 +57,11 @@ it("passes visible: true for OAuth manual_code prompts while masking secret and 
 	};
 	await authorize(backend, oauthProvider, async (input) => {
 		promptCalls.push(input);
-		return "https://antigravity.google/oauth-callback?code=4/0A-demo";
+		return "should-not-prompt-oauth";
 	});
 
-	expect(promptCalls[0]).toMatchObject({ visible: true });
-	expect(promptCalls[1]).toMatchObject({ visible: false });
-	expect(respond).toHaveBeenCalledWith(
-		expect.any(String),
-		"p-code",
-		"https://antigravity.google/oauth-callback?code=4/0A-demo",
-	);
+	expect(promptCalls).toEqual([]);
+	expect(respond).not.toHaveBeenCalled();
 
 	// API key remains masked (visible: false)
 	promptCalls.length = 0;
