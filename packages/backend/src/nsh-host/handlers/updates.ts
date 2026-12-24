@@ -25,9 +25,9 @@ import {
 	isHotUpdateEligible,
 	isManifestChannelCompatible,
 	resolveShellVersion,
-	runHomebrewUpgrade,
 	type UpdateHandlerOptions,
 } from "./updates-env";
+import { runHomebrewUpgrade } from "./updates-homebrew";
 import { type EvaluatedCheck, runApplyHotUpdate } from "./updates-hot";
 import {
 	buildTrustedReleaseUrls,
