@@ -12,6 +12,8 @@ import type { CapabilityEntry } from "../src/router/entries.ts";
 import { expandDomains } from "../src/router/expand.ts";
 import { namedSkills, ruleHint } from "../src/router/hint.ts";
 import {
+	LOCAL_RECALL_COLD_START_BUDGET_MS,
+	LOCAL_RECALL_COLD_START_TIMEOUT_MS,
 	LOCAL_RECALL_TIMEOUT_MS,
 	PRE_TURN_RECALL_BUDGET_MS,
 	RECALL_TIMEOUT_MS,
@@ -355,13 +357,20 @@ describe("P1-9: local Laya recall timeout budget", () => {
 				},
 			}) as unknown as ExtensionContext;
 		try {
+			const localSettings = { threshold: 0.6, jev: { provider: "laya-local", model: "drone-laya-zh-en-v1" } };
+			await runPreTurnRecall(pi, makeCtx(), localSettings, "Check vault protocol", [], []);
+			expect(timeoutSpy).toHaveBeenCalledWith(LOCAL_RECALL_COLD_START_TIMEOUT_MS);
+			expect(LOCAL_RECALL_COLD_START_TIMEOUT_MS).toBeGreaterThan(LOCAL_RECALL_TIMEOUT_MS);
+			expect(LOCAL_RECALL_COLD_START_TIMEOUT_MS).toBeLessThanOrEqual(LOCAL_RECALL_COLD_START_BUDGET_MS);
+
+			timeoutSpy.mockClear();
 			await runPreTurnRecall(
 				pi,
 				makeCtx(),
-				{ threshold: 0.6, jev: { provider: "laya-local", model: "drone-laya-zh-en-v1" } },
+				localSettings,
 				"Check vault protocol",
 				[],
-				[],
+				[{ type: "message", message: { role: "assistant", content: "prev" } }],
 			);
 			expect(timeoutSpy).toHaveBeenCalledWith(LOCAL_RECALL_TIMEOUT_MS);
 			expect(LOCAL_RECALL_TIMEOUT_MS).toBeLessThanOrEqual(PRE_TURN_RECALL_BUDGET_MS);

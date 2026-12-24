@@ -39,6 +39,17 @@ describe("figure-aesthetic-recipe skill & contract wiring", () => {
 		expect(skillContent).toContain("strict");
 	});
 
+	it("enforces flat knowledge_wiki paths and workspace-source anti-loop constraints in SKILL.md", () => {
+		expect(Buffer.byteLength(skillContent, "utf8")).toBeLessThanOrEqual(3 * 1024);
+		expect(skillContent).toContain("Wiki/<chart_type>-<slug>.md");
+		expect(skillContent).toContain("Projects/<project>/Wiki/<chart_type>-<slug>.md");
+		expect(skillContent).toContain("Index.md");
+		expect(skillContent).toContain("source_paths");
+		expect(skillContent).toContain("Sources/");
+		expect(skillContent).toContain("memory_save");
+		expect(skillContent).toContain("禁止无限重试循环");
+	});
+
 	it("keeps phantom Plotting-Recipes/ directory out of global HARNESS_CONTRACT", () => {
 		expect(HARNESS_CONTRACT).not.toContain("Plotting-Recipes/");
 

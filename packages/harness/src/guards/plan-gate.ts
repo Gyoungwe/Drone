@@ -3,36 +3,15 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { record } from "../prompt/branch.ts";
 import { EXPANDED_ENTRY } from "../router/expand.ts";
+import { isHeavyComputeToolCall } from "./plan-gate-classify.ts";
+
+export { isHeavyComputeToolCall };
 
 export const PLAN_WAIVER_ENTRY = "drone:plan-waiver/v1" as const;
 export const PLAN_GATE_FOOTER = "[未冻结计划（探索性）]" as const;
 
-const CLUSTER_SUBMIT_RE = /^(?:slurm|hpc|pbs|sge|lsf|cluster|job)_(?:submit|run|dispatch|launch|exec)/u;
 const PLAN_OPTION = "先出研究计划";
 const EXPLORATORY_OPTION = "直接探索性跑（本会话不再问）";
-
-/** True only for heavy compute dispatch tools (`compute_*` except read-only `compute_route`, `analysis_run`, cluster job submitters, or `analysis` subagent). */
-export function isHeavyComputeToolCall(toolName: string, input: unknown): boolean {
-	const lower = toolName.trim().toLowerCase();
-	if (lower === "compute_route") return false;
-	if (lower.startsWith("compute_") || lower === "analysis_run") return true;
-	if (CLUSTER_SUBMIT_RE.test(lower) || lower === "submit_job" || lower === "cluster_submit") return true;
-	if (lower === "subagent" || lower === "bot_dispatch") {
-		const args = input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
-		const target = args?.bot ?? args?.botId ?? args?.agent ?? args?.targetBot;
-		if (typeof target === "string" && target.trim().toLowerCase() === "analysis") return true;
-		if (Array.isArray(args?.tasks)) {
-			return args.tasks.some((item) => {
-				if (!item || typeof item !== "object") return false;
-				const rec = item as Record<string, unknown>;
-				const bot = rec.bot ?? rec.botId ?? rec.agent ?? rec.targetBot;
-				return typeof bot === "string" && bot.trim().toLowerCase() === "analysis";
-			});
-		}
-		return false;
-	}
-	return false;
-}
 
 export function hasPlanWaiver(branch: readonly unknown[]): boolean {
 	return branch.some((raw) => {

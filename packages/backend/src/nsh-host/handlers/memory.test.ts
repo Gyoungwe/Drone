@@ -120,12 +120,13 @@ it("lists, upserts, and deletes memories across multiple registered projects whi
 		content: "Always report FDR",
 	})) as MemoryItem;
 
-	const all = (await invoke(handlers, "memory.list")) as MemoryItem[];
+	const defaultScoped = (await invoke(handlers, "memory.list")) as MemoryItem[];
+	expect(defaultScoped.map((i) => i.id)).toEqual([aItem.id, gItem.id]);
+	const all = (await invoke(handlers, "memory.list", undefined, "*")) as MemoryItem[];
 	expect(all).toHaveLength(3);
 	expect(all).toContainEqual(expect.objectContaining({ id: aItem.id, projectCwd: projectA }));
 	expect(all).toContainEqual(expect.objectContaining({ id: bItem.id, projectCwd: projectB }));
 	expect(all.filter((i) => i.scope === "global")).toHaveLength(1);
-
 	const bOnly = (await invoke(handlers, "memory.list", "project", projectB)) as MemoryItem[];
 	expect(bOnly.map((i) => i.id)).toEqual([bItem.id]);
 

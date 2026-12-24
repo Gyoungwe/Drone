@@ -10,9 +10,15 @@ import {
 } from "./recall-candidates.ts";
 import { recallRequestContext } from "./recall-context.ts";
 import { emitTurnOutcomeBackfills } from "./recall-corpus-bridge.ts";
+import { createClassifierStopError } from "./recall-errors.ts";
 import { runRecallGateEvaluation } from "./recall-gate-eval.ts";
 
-import { formatBoundedRecallBlock, inspectTurnMessages, resolveDecisionEngine } from "./recall-telemetry.ts";
+import {
+	CONTEXT_RECALL_ENTRY_TYPE,
+	formatBoundedRecallBlock,
+	inspectTurnMessages,
+	resolveDecisionEngine,
+} from "./recall-telemetry.ts";
 import {
 	buildProjectTags,
 	doubleScrubRecall,
@@ -40,7 +46,9 @@ export {
 
 export const RECALL_TIMEOUT_MS = 4_500;
 export const LOCAL_RECALL_TIMEOUT_MS = 2_500;
+export const LOCAL_RECALL_COLD_START_TIMEOUT_MS = 6_000;
 export const PRE_TURN_RECALL_BUDGET_MS = 3_000;
+export const LOCAL_RECALL_COLD_START_BUDGET_MS = 7_000;
 export const PRE_TURN_RECALL_MIN_STEP_MS = 400;
 
 const resolveModelLabel = (settings: ModelSettings): string =>
@@ -49,9 +57,43 @@ const resolveModelLabel = (settings: ModelSettings): string =>
 		: "jev-latest";
 const doubleScrub = doubleScrubRecall;
 
+function isFirstSessionRecallTurn(branch: readonly unknown[]): boolean {
+	for (const raw of branch) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as { type?: unknown; customType?: unknown; message?: { role?: unknown } };
+		if (entry.type === "custom" && entry.customType === CONTEXT_RECALL_ENTRY_TYPE) return false;
+		if (entry.type === "message" && entry.message?.role === "assistant") return false;
+	}
+	return true;
+}
+
+function parseBoolAnswers(
+	questions: Readonly<Record<string, unknown>>,
+	answers: Readonly<Record<string, { type?: string; probability?: number }>> | undefined,
+): Record<string, { value: boolean; confidence: number }> {
+	const out: Record<string, { value: boolean; confidence: number }> = {};
+	for (const key of Object.keys(questions)) {
+		const answer = answers?.[key];
+		if (
+			answer?.type !== "bool" ||
+			typeof answer.probability !== "number" ||
+			!Number.isFinite(answer.probability) ||
+			answer.probability < 0 ||
+			answer.probability > 1
+		)
+			continue;
+		const value = answer.probability >= 0.5;
+		out[key] = { value, confidence: value ? answer.probability : 1 - answer.probability };
+	}
+	if (Object.keys(out).length === 0) throw new SyntaxError("Invalid classifier response");
+	return out;
+}
+
 async function createBoolClassifier(
 	registry: ModelRegistry,
 	settings: ModelSettings,
+	coldStart = false,
+	callerSignal?: AbortSignal,
 ): Promise<BoolClassifier | undefined> {
 	const ref = settings.jev;
 	const model = ref ? registry.findOfType("classifier", ref.provider, ref.model) : undefined;
@@ -59,30 +101,55 @@ async function createBoolClassifier(
 		ref && model ? (ref.apiKey ?? (await registry.getApiKeyForProvider(ref.provider))) : undefined;
 	if (!model || !apiKey) return undefined;
 	const defaultTimeoutMs =
-		resolveDecisionEngine(settings) === "laya-local" ? LOCAL_RECALL_TIMEOUT_MS : RECALL_TIMEOUT_MS;
+		resolveDecisionEngine(settings) === "laya-local"
+			? coldStart
+				? LOCAL_RECALL_COLD_START_TIMEOUT_MS
+				: LOCAL_RECALL_TIMEOUT_MS
+			: RECALL_TIMEOUT_MS;
 	return async (state, questions, timeoutOverrideMs) => {
+		if (callerSignal?.aborted) {
+			const err = new Error("Classifier aborted");
+			err.name = "AbortError";
+			throw err;
+		}
 		const effectiveTimeoutMs =
 			timeoutOverrideMs !== undefined ? Math.min(defaultTimeoutMs, timeoutOverrideMs) : defaultTimeoutMs;
+		if (!Number.isFinite(effectiveTimeoutMs) || effectiveTimeoutMs <= 0) {
+			const err = new Error("Classifier timed out: budget exhausted");
+			err.name = "TimeoutError";
+			throw err;
+		}
+		const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
+		const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
 		const res = await registry.classify(
 			model,
 			{ state: { ...state }, questions: { ...questions } },
-			{ apiKey, signal: AbortSignal.timeout(Math.max(1, effectiveTimeoutMs)) },
+			{ apiKey, signal },
 		);
-		if (res.stopReason !== "stop") throw new SyntaxError("Invalid classifier response");
-		const out: Record<string, { value: boolean; confidence: number }> = {};
-		for (const key of Object.keys(questions)) {
-			const answer = res.answers[key];
-			if (answer?.type !== "bool") throw new SyntaxError("Invalid classifier response");
-			const value = answer.probability >= 0.5;
-			out[key] = { value, confidence: value ? answer.probability : 1 - answer.probability };
+		if (res.stopReason !== "stop") {
+			if (callerSignal?.aborted) {
+				const err = new Error("Classifier aborted");
+				err.name = "AbortError";
+				throw err;
+			}
+			if (timeoutSignal.aborted) {
+				const err = new Error(`Classifier timed out after ${effectiveTimeoutMs}ms`);
+				err.name = "TimeoutError";
+				throw err;
+			}
+			throw createClassifierStopError(res.stopReason, (res as { errorMessage?: unknown }).errorMessage);
 		}
-		return out;
+		return parseBoolAnswers(
+			questions,
+			res.answers as Readonly<Record<string, { type?: string; probability?: number }>> | undefined,
+		);
 	};
 }
 
 export interface PreTurnRecallOptions {
 	readonly budgetMs?: number;
 	readonly now?: () => number;
+	readonly signal?: AbortSignal;
 }
 
 async function collectPreTurnCandidates(
@@ -100,12 +167,14 @@ async function collectPreTurnCandidates(
 		readonly gate: Awaited<ReturnType<typeof runRecallGateEvaluation>>;
 		readonly classify: BoolClassifier | undefined;
 		readonly remainingMs: () => number;
+		readonly signal?: AbortSignal;
 	},
 ): Promise<PreTurnRecallResult> {
 	let candidates: Awaited<ReturnType<typeof collectCoarseCandidates>>["candidates"] = [];
 	let knowledgeCount = params.gate.knowledgeCount;
 	const { needVault, needSessionRecall, needTemporal } = params.gate.decisions;
 	if (
+		!params.signal?.aborted &&
 		(needVault || needSessionRecall || needTemporal) &&
 		params.remainingMs() >= PRE_TURN_RECALL_MIN_STEP_MS
 	) {
@@ -122,23 +191,24 @@ async function collectPreTurnCandidates(
 					.map((tag) => tag.trim())
 					.filter(Boolean),
 			},
-			{ includeLocal: needTemporal || needSessionRecall },
+			{ includeLocal: needTemporal || needSessionRecall, signal: params.signal },
 		);
 		candidates = rankCoarseCandidates(params.promptText, retrieved.candidates);
 		knowledgeCount = retrieved.knowledgeCount ?? knowledgeCount;
 	}
 	const rerankBudget = params.remainingMs();
-	const canRerank =
-		params.settings.jev?.recallRerank !== false && rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
+	const rerankAllowed = params.settings.jev?.recallRerank !== false;
+	const canRerank = !params.signal?.aborted && rerankAllowed && rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
 	const reranked = await rerankCandidates(
 		pi,
 		params.modelLabel,
 		params.engine,
 		params.classify,
-		canRerank,
+		params.signal?.aborted ? rerankAllowed : canRerank,
 		params.promptText,
 		candidates,
 		canRerank ? rerankBudget : undefined,
+		params.signal,
 	);
 	return {
 		projectTags: params.projectTags,
@@ -175,14 +245,24 @@ export async function runPreTurnRecall(
 		injectedCandidates: [],
 		userPrompt: doubleScrub(promptText, 400),
 	};
-	if (settings.jev?.recallGate === false) return { projectTags, trace: emptyTrace };
+	if (settings.jev?.recallGate === false || options?.signal?.aborted)
+		return { projectTags, trace: emptyTrace };
 	const now = options?.now ?? Date.now;
-	const deadline = now() + (options?.budgetMs ?? PRE_TURN_RECALL_BUDGET_MS);
+	const engine = resolveDecisionEngine(settings);
+	const coldStart = engine === "laya-local" && isFirstSessionRecallTurn(branch);
+	const rawBudget =
+		options?.budgetMs ?? (coldStart ? LOCAL_RECALL_COLD_START_BUDGET_MS : PRE_TURN_RECALL_BUDGET_MS);
+	const budgetMs = Number.isFinite(rawBudget) ? rawBudget : 0;
+	const deadline = now() + budgetMs;
 	const remainingMs = () => deadline - now();
 	const classify =
-		classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
+		budgetMs < PRE_TURN_RECALL_MIN_STEP_MS
+			? undefined
+			: (classifierOverride ??
+				(await createBoolClassifier(ctx.modelRegistry, settings, coldStart, options?.signal).catch(
+					() => undefined,
+				)));
 	const modelLabel = resolveModelLabel(settings);
-	const engine = resolveDecisionEngine(settings);
 	const gateTraceId = randomUUID();
 	const gate = await runRecallGateEvaluation(pi, classify, {
 		gateTraceId,
@@ -192,6 +272,10 @@ export async function runPreTurnRecall(
 		projectTags,
 		branch,
 		remainingMs,
+		...(options?.signal ? { signal: options.signal } : {}),
+		...(coldStart && options?.budgetMs === undefined
+			? { maxGateStepMs: LOCAL_RECALL_COLD_START_TIMEOUT_MS }
+			: {}),
 		requestContext: {
 			...recallRequestContext(ctx),
 			projectTags: projectTags
@@ -213,6 +297,7 @@ export async function runPreTurnRecall(
 		gate,
 		classify,
 		remainingMs,
+		...(options?.signal ? { signal: options.signal } : {}),
 	});
 }
 

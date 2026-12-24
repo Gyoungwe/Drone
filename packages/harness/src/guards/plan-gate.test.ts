@@ -229,3 +229,142 @@ it("registers /plan command (0 tool slots) that expands research-planning and qu
 	expect(buildPlanGuidanceMessage(pendingPlan.current?.topic)).toContain("bio-study-design");
 	expect(buildPlanGuidanceMessage(pendingPlan.current?.topic)).toContain("RNA-seq batch correction");
 });
+
+it("P1-3: exempts explicit read-only analysis inspection swarms while staying fail-closed on heavy/ambiguous compute", async () => {
+	const { pi, branch, emitAsync } = createHarnessMock();
+	registerPlanGate(pi);
+	const select = vi.fn(async () => "先出研究计划");
+	const ctx = makeCtx({ branch, cwd: makeTempDir(), hasUI: true, select });
+
+	const readOnlyCalls = [
+		{
+			toolName: "subagent",
+			input: {
+				tasks: [
+					{ bot: "analysis", task: "只读盘点工作区目录与文件元数据，不修改任何文件" },
+					{ bot: "analysis", task: "read-only inventory of fixture files and summarize schema" },
+				],
+			},
+		},
+		{ toolName: "subagent", input: { bot: "analysis", readOnly: true, task: "盘点样本清单" } },
+		{ toolName: "bot_dispatch", input: { botId: "analysis", mode: "readonly", task: "检查环境变量" } },
+	];
+	for (const call of readOnlyCalls) {
+		expect(isHeavyComputeToolCall(call.toolName, call.input)).toBe(false);
+		expect(await emitAsync("tool_call", call, ctx)).toBeUndefined();
+	}
+	expect(select).not.toHaveBeenCalled();
+
+	const heavyCalls = [
+		{ toolName: "subagent", input: { bot: "analysis", task: "运行差异表达 DESeq2 与统计拟合" } },
+		{ toolName: "subagent", input: { bot: "analysis", readOnly: true, task: "run DESeq2 and fit model" } },
+		{ toolName: "subagent", input: { bot: "analysis", task: "分析一下这批数据" } },
+		{ toolName: "subagent", input: { bot: "analysis" } },
+		{
+			toolName: "subagent",
+			input: {
+				tasks: [
+					{ bot: "analysis", task: "只读盘点目录" },
+					{ bot: "analysis", task: "重跑 RNA-seq 管线并导出结果" },
+				],
+			},
+		},
+		{ toolName: "analysis_run", input: { readOnly: true, task: "read-only check" } },
+		{ toolName: "compute_run", input: { readOnly: true, task: "list files" } },
+	];
+	for (const call of heavyCalls) {
+		expect(isHeavyComputeToolCall(call.toolName, call.input)).toBe(true);
+	}
+});
+
+it("P1-3 adversarial: fails closed on mixed prompts, negation bypasses, hidden exec/brief fields, and nested batches", () => {
+	const adversarialHeavyCalls = [
+		// Mixed Chinese/English & negation bypass attempts
+		{ toolName: "subagent", input: { bot: "analysis", task: "先只读盘点，再运行 Python 分析" } },
+		{ toolName: "subagent", input: { bot: "analysis", task: "不修改原始数据，只拟合新模型并运行管线" } },
+		{
+			toolName: "subagent",
+			input: {
+				bot: "analysis",
+				task: "do not modify raw files, just run DESeq2 / train model / execute script",
+			},
+		},
+		{ toolName: "subagent", input: { bot: "analysis", task: "不修改原始数据，直接计算差异基因" } },
+		{ toolName: "subagent", input: { bot: "analysis", task: "inspect nano run_deseq2" } },
+		{ toolName: "subagent", input: { bot: "analysis", task: "inspect files whenever execute pipeline" } },
+		{ toolName: "subagent", input: { bot: "analysis", task: "read-only check; also run_script" } },
+		// readOnly flag combined with exec/heavy/empty/ambiguous fields
+		{ toolName: "subagent", input: { bot: "analysis", readOnly: true } },
+		{ toolName: "subagent", input: { bot: "analysis", readOnly: true, task: "分析一下这批数据" } },
+		{
+			toolName: "subagent",
+			input: { bot: "analysis", readOnly: true, task: "盘点目录", command: "python3 run_deseq2.py" },
+		},
+		{
+			toolName: "bot_dispatch",
+			input: { botId: "analysis", mode: "readonly", task: "检查文件", script: "fit.R" },
+		},
+		{
+			toolName: "subagent",
+			input: { bot: "analysis", readOnly: true, task: "只读盘点", playbook: "differential-expression" },
+		},
+		{
+			toolName: "subagent",
+			input: { bot: "analysis", readOnly: true, task: "只读盘点", required_tools: ["compute_run"] },
+		},
+		{
+			toolName: "subagent",
+			input: { bot: "analysis", readOnly: true, task: "只读盘点", instructions: "Execute DESeq2 model" },
+		},
+		{
+			toolName: "subagent",
+			input: {
+				bot: "analysis",
+				readOnly: true,
+				task: "只读盘点",
+				brief: {
+					goal: "Fit survival regression model",
+					scope: "cohort",
+					acceptance: "p < 0.05",
+					verify: "check",
+					report: "md",
+				},
+			},
+		},
+		// Batch arrays (steps / subtasks / chain) & parent bot inheritance
+		{
+			toolName: "subagent",
+			input: {
+				steps: [
+					{ bot: "analysis", task: "只读盘点目录" },
+					{ bot: "analysis", task: "执行分析脚本" },
+				],
+			},
+		},
+		{
+			toolName: "subagent",
+			input: {
+				bot: "analysis",
+				subtasks: [{ task: "只读盘点" }, { task: "跑 DESeq2" }],
+			},
+		},
+		{
+			toolName: "subagent",
+			input: {
+				bot: "analysis",
+				tasks: ["unstructured-heavy-string"],
+			},
+		},
+		{
+			toolName: "bot_dispatch",
+			input: { targetBot: { id: "analysis" }, task: "run scanpy clustering" },
+		},
+		// Direct heavy compute tools never exempted by readOnly
+		{ toolName: "slurm_submit", input: { readOnly: true, task: "read-only inventory" } },
+		{ toolName: "submit_job", input: { mode: "readonly", task: "check status" } },
+		{ toolName: "cluster_submit", input: { readOnly: true, task: "list files" } },
+	];
+	for (const call of adversarialHeavyCalls) {
+		expect(isHeavyComputeToolCall(call.toolName, call.input), JSON.stringify(call)).toBe(true);
+	}
+});
