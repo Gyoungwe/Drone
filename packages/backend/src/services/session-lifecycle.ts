@@ -8,6 +8,7 @@ import { sessionSidecarDir } from "../session/intent-journal";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import { TraceRecorder } from "../session/trace";
 import { getAgentDir, type SessionEngine } from "../session-engine/engine";
+import { hostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
 import type { SessionHost } from "./session-host";
 import { type CachedSessionEntry, SessionListCache } from "./session-list-cache";
@@ -199,6 +200,7 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 		if (entry.session.sessionFile) forgetInbox(entry.session.sessionFile);
 	}
 	await host.registry.disposeAll((session) => host.sessionEngine.dispose(session));
+	await hostMcpTransportPool.disposeAll();
 	await host.harness.knowledge.dispose();
 	host.getEventService().clear();
 	host.approvals.dispose();

@@ -14,7 +14,8 @@ import { stripBom } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { assertMcpJsonTarget, type McpJsonTarget, updateMcpJsonSync } from "./mcp-json-store";
-import { createMcpExtension, getAgentDir, type LoadedMcpConfig } from "./sdk";
+import { createLazyMcpExtension } from "./mcp-lazy-extension";
+import { getAgentDir, type LoadedMcpConfig } from "./sdk";
 
 const log = createLogger("mcp-migration");
 
@@ -185,7 +186,7 @@ export const builtinMcp = {
 	builtin: true,
 	// Like Pi's own builtin: a third-party extension that registers `/mcp` (pi-mcp-adapter) replaces it.
 	replaceable: true,
-	factory: createMcpExtension({
+	factory: createLazyMcpExtension({
 		loadConfig(ctx) {
 			const agentDir = getAgentDir();
 			const trusted = ctx.isProjectTrusted();

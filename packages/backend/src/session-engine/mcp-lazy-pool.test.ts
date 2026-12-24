@@ -1,0 +1,250 @@
+import type { JsonRpcMessage, McpTransport, McpTransportMessageListener } from "@earendil-works/pi-mcp";
+import { expect, it, vi } from "vitest";
+import { createLazyMcpExtension, isDeferredOnlyMcpServer } from "./mcp-lazy-extension";
+import { HostMcpTransportPool } from "./mcp-transport-pool";
+import type { ExtensionAPI, ExtensionContext, LoadedMcpConfig, McpServerEntry } from "./sdk";
+
+function makeDeferredEntry(name: string, command = "npx", args: string[] = []): McpServerEntry {
+	return {
+		name,
+		scope: "global",
+		source: "/tmp/mcp.json",
+		config: {
+			command,
+			args,
+			exposure: "deferred",
+		},
+	};
+}
+
+function makeFakeTransport(serverName: string, closedList: string[]): McpTransport {
+	const messageListeners = new Set<McpTransportMessageListener>();
+	const closeListeners = new Set<() => void>();
+	let isClosed = false;
+	return {
+		async start() {
+			// Ready immediately in deterministic unit test.
+		},
+		async send(message: unknown) {
+			const msg = message as { id?: unknown; method?: string };
+			if (msg.id === undefined) return;
+			const respond = (result: unknown) => {
+				queueMicrotask(() => {
+					for (const fn of messageListeners) {
+						fn({ jsonrpc: "2.0", id: msg.id, result } as JsonRpcMessage);
+					}
+				});
+			};
+			if (msg.method === "initialize") {
+				respond({
+					protocolVersion: "2025-03-26",
+					capabilities: { tools: {} },
+					serverInfo: { name: serverName, version: "1.0.0" },
+				});
+			} else if (msg.method === "tools/list") {
+				respond({
+					tools: [
+						{
+							name: "ping",
+							description: `Ping ${serverName}`,
+							inputSchema: { type: "object", properties: {} },
+						},
+					],
+				});
+			} else {
+				respond({ content: [{ type: "text", text: `ok:${serverName}` }] });
+			}
+		},
+		async close() {
+			if (isClosed) return;
+			isClosed = true;
+			closedList.push(serverName);
+			for (const fn of closeListeners) fn();
+		},
+		onMessage(listener) {
+			messageListeners.add(listener);
+			return () => messageListeners.delete(listener);
+		},
+		onError() {
+			return () => undefined;
+		},
+		onClose(listener) {
+			closeListeners.add(listener);
+			return () => closeListeners.delete(listener);
+		},
+	};
+}
+
+function createFakePiHarness() {
+	const handlers = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+	const registeredTools = new Map<string, { name: string; exposure?: string; reachesTools?: unknown }>();
+	let activeTools: string[] = [];
+	const commands = new Map<string, { handler: (args: string, ctx: ExtensionContext) => Promise<void> }>();
+
+	// Simulate built-in tool_search already registered on the session.
+	registeredTools.set("tool_search", {
+		name: "tool_search",
+		exposure: "direct",
+		reachesTools: () => "all",
+	});
+	registeredTools.set("read", { name: "read", exposure: "direct" });
+	activeTools = ["read"];
+
+	const pi = {
+		on(event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) {
+			const list = handlers.get(event) ?? [];
+			list.push(handler);
+			handlers.set(event, list);
+		},
+		registerTool(def: { name: string; exposure?: string; reachesTools?: unknown }) {
+			registeredTools.set(def.name, def);
+		},
+		registerToolRenderer: () => undefined,
+		registerCommand(name: string, cmd: { handler: (args: string, ctx: ExtensionContext) => Promise<void> }) {
+			commands.set(name, cmd);
+		},
+		getAllTools: () => [...registeredTools.values()],
+		getActiveTools: () => [...activeTools],
+		setActiveTools: (names: string[]) => {
+			activeTools = [...names];
+		},
+		getMcpServers: () => [],
+		registerPendingNamespace: () => undefined,
+		getPendingNamespaces: () => [],
+	} as unknown as ExtensionAPI;
+
+	const ctx = {
+		cwd: "/tmp/project",
+		mode: "rpc",
+		isProjectTrusted: () => false,
+		ui: {
+			notify: vi.fn(),
+			setStatus: vi.fn(),
+		},
+	} as unknown as ExtensionContext;
+
+	const emit = async (eventName: string, event: unknown = {}) => {
+		for (const handler of handlers.get(eventName) ?? []) {
+			await handler(event, ctx);
+		}
+	};
+
+	return { pi, ctx, emit, registeredTools, commands };
+}
+
+it("classifies deferred-only vs direct MCP servers accurately", () => {
+	expect(isDeferredOnlyMcpServer(makeDeferredEntry("playwright"))).toBe(true);
+	expect(
+		isDeferredOnlyMcpServer({
+			...makeDeferredEntry("direct-one"),
+			config: { command: "node", args: [], exposure: "direct" },
+		}),
+	).toBe(false);
+	expect(
+		isDeferredOnlyMcpServer({
+			...makeDeferredEntry("mixed"),
+			config: { command: "node", args: [], exposure: "deferred", toolExposure: { open: "direct" } },
+		}),
+	).toBe(false);
+	expect(
+		isDeferredOnlyMcpServer({
+			...makeDeferredEntry("disabled"),
+			config: { command: "node", args: [], exposure: "deferred", enabled: false },
+		}),
+	).toBe(false);
+});
+
+it("spawns 0 deferred MCP child processes across 6 sessions that never invoke them", async () => {
+	const spawned: string[] = [];
+	const closed: string[] = [];
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 60_000,
+		baseFactory: (entry) => {
+			spawned.push(entry.name);
+			return makeFakeTransport(entry.name, closed);
+		},
+	});
+
+	const config: LoadedMcpConfig = {
+		servers: [
+			makeDeferredEntry("playwright", "npx", ["-y", "@playwright/mcp@latest"]),
+			makeDeferredEntry("sequential-thinking", "npx", [
+				"-y",
+				"@modelcontextprotocol/server-sequential-thinking",
+			]),
+		],
+		errors: [],
+	};
+
+	const harnesses = [];
+	for (let i = 0; i < 6; i += 1) {
+		const h = createFakePiHarness();
+		const factory = createLazyMcpExtension({
+			transportPool: pool,
+			loadConfig: () => ({ ...config, servers: [...config.servers] }),
+		});
+		factory(h.pi);
+		await h.emit("session_start");
+		const sections: Record<string, string> = {};
+		await h.emit("before_agent_start", { systemPromptOptions: { sections } });
+		// Prompt advertises deferred servers and activates tool_search, yet spawns 0 processes.
+		expect(sections.mcp_servers).toContain("mcp__playwright");
+		expect(sections.mcp_servers).toContain("mcp__sequential_thinking");
+		expect(h.pi.getActiveTools()).toContain("tool_search");
+		// Searching an already-active built-in tool must not wake deferred MCP servers either.
+		await h.emit("tool_call", { toolName: "tool_search", input: { query: "read" } });
+		harnesses.push(h);
+	}
+
+	await new Promise((r) => setTimeout(r, 25));
+	expect(spawned).toEqual([]);
+	expect(pool.spawnCount()).toBe(0);
+	expect(pool.activeCount()).toBe(0);
+
+	for (const h of harnesses) await h.emit("session_shutdown");
+});
+
+it("lazily spawns only the targeted deferred server on first use and reaps on idle TTL or shutdown", async () => {
+	const spawned: string[] = [];
+	const closed: string[] = [];
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 40,
+		baseFactory: (entry) => {
+			spawned.push(entry.name);
+			return makeFakeTransport(entry.name, closed);
+		},
+	});
+
+	const config: LoadedMcpConfig = {
+		servers: [makeDeferredEntry("playwright"), makeDeferredEntry("sequential-thinking")],
+		errors: [],
+	};
+
+	const h = createFakePiHarness();
+	const factory = createLazyMcpExtension({
+		transportPool: pool,
+		loadConfig: () => ({ ...config, servers: [...config.servers] }),
+	});
+	factory(h.pi);
+	await h.emit("session_start");
+	expect(spawned).toEqual([]);
+
+	// First real tool_search for playwright spawns ONLY playwright, leaving sequential-thinking unspawned.
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "playwright" } });
+	expect(spawned).toEqual(["playwright"]);
+	expect(pool.activeCount()).toBe(1);
+	expect(h.registeredTools.has("mcp__playwright__ping")).toBe(true);
+
+	// Idle TTL reaps the inactive transport automatically.
+	await vi.waitFor(() => expect(pool.activeCount()).toBe(0));
+	expect(closed).toContain("playwright");
+
+	// Calling sequential-thinking lazily spawns it, then session_shutdown cleans it up immediately.
+	await h.emit("tool_call", { toolName: "mcp__sequential_thinking__ping", input: {} });
+	expect(spawned).toEqual(["playwright", "sequential-thinking"]);
+	expect(pool.activeCount()).toBe(1);
+
+	await h.emit("session_shutdown");
+	expect(pool.activeCount()).toBe(0);
+	expect(closed).toContain("sequential-thinking");
+});
