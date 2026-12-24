@@ -140,7 +140,7 @@ it("includes the 13 newly added official remote and verified local research MCPs
 }) => {
 	const { ctx } = await makeCtx(onTestFinished);
 	const res = await browseConnectorCatalog(ctx, { source: "curated-research" });
-	expect(res.items).toHaveLength(35);
+	expect(res.items).toHaveLength(36);
 	expect(res.items.find((i) => i.id === "open-targets")).toMatchObject({
 		transport: "streamable-http",
 		url: "https://mcp.platform.opentargets.org/mcp",

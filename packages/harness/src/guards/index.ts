@@ -25,6 +25,7 @@ export {
 } from "./biosafety-refusal-detector.ts";
 export * from "./codemode-summary.ts";
 export * from "./cost-circuit-breaker.ts";
+export * from "./mcp-vision-evaporation.ts";
 export * from "./plan-gate.ts";
 export * from "./skill-mcp-scanner.ts";
 export * from "./vision-budget.ts";

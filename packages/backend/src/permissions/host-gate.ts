@@ -6,6 +6,7 @@ import {
 	EVALUATE_PERMISSION,
 	type EvaluatePermission,
 	evaluatedText,
+	type McpToolPolicyMeta,
 	type PermissionConfirm,
 	type PermissionMode,
 	type PermissionResult,
@@ -15,6 +16,7 @@ import {
 
 import type { BundledExtensionPackage } from "../extensions/bundled";
 import { harnessRequests, respond } from "../session-engine/harness-requests";
+import { type HostMcpLookupPi, resolveHostMcpToolMeta } from "./host-mcp-meta";
 import { createFinalCheckExtension, registerHostedStart } from "./host-proof";
 
 export { placeFinalPermissionCheckLast } from "./host-proof";
@@ -50,6 +52,8 @@ export interface PermissionGateOptions {
 				interactive?: boolean;
 		  }
 		| undefined;
+	/** Optional MCP tool metadata provider (annotations / requiresWriteApproval) for fail-closed grading. */
+	getMcpToolMeta?: (toolName: string) => McpToolPolicyMeta | undefined;
 }
 
 export interface PermissionGateExtensions {
@@ -75,7 +79,7 @@ export function makePermissionGateExtensions(
 				detachHostState?.();
 				detachHostState = registerHostedStart(ctx);
 			});
-			const { check, dispose } = createCheck(agentDir, options);
+			const { check, dispose } = createCheck(agentDir, options, pi);
 			evaluate = check;
 
 			pi.on("tool_call", async (event, ctx) => {
@@ -188,7 +192,7 @@ function buildRunDirContext(options: PermissionGateOptions | undefined, interact
 	};
 }
 
-function createCheck(agentDir: string, options?: PermissionGateOptions) {
+function createCheck(agentDir: string, options?: PermissionGateOptions, pi?: HostMcpLookupPi) {
 	const projectRoot = options?.projectRoot ? resolve(options.projectRoot) : null;
 	const request = harnessRequests(
 		() => options?.bundled ?? [],
@@ -234,6 +238,7 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 			manualProjectEdits: options?.manualProjectEdits?.() ?? false,
 			irreversibleMode: options?.irreversibleMode?.() ?? mode,
 			interactive,
+			mcpToolMeta: resolveHostMcpToolMeta(event.toolName, pi, options?.getMcpToolMeta),
 		};
 		return withDeadline(request<PermissionResult>(EVALUATE_PERMISSION, data)).catch((error: unknown) => ({
 			block: true,

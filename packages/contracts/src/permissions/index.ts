@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import type { PermissionMode } from "./config.ts";
+import type { McpToolPolicyMeta } from "./mcp-policy.ts";
 import { matchTextFor } from "./pattern.ts";
 
 export * from "./bash-chain.ts";
@@ -9,6 +10,7 @@ export * from "./command-words.ts";
 export * from "./config.ts";
 export * from "./download-exec.ts";
 export * from "./irreversible.ts";
+export * from "./mcp-policy.ts";
 export * from "./pattern.ts";
 export * from "./taint-tier.ts";
 export interface PermissionAuditEntry {
@@ -111,6 +113,7 @@ export interface EvaluatePermission<Event, Context> {
 	manualProjectEdits: boolean;
 	irreversibleMode: PermissionMode;
 	interactive: boolean;
+	mcpToolMeta?: McpToolPolicyMeta;
 }
 export type PermissionResult = { block: boolean; reason: string } | undefined;
 

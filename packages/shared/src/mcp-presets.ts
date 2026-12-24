@@ -13,6 +13,7 @@ export type McpPresetId =
 	| "galaxy"
 	| "playwright"
 	| "playwright-chrome"
+	| "agent-desktop"
 	| "mcp-fetch"
 	| "mcp-filesystem"
 	| "mcp-memory"
@@ -20,16 +21,26 @@ export type McpPresetId =
 	| "mcp-sequential-thinking"
 	| "mcp-time";
 
+export interface McpTccGuidance {
+	readonly macosPermissions: readonly string[];
+	readonly guideCommand: string;
+	readonly statusCommand: string;
+}
+
 export interface McpPreset {
 	id: McpPresetId;
 	name: string;
-	category: "bioinformatics" | "browser" | "reference";
+	category: "bioinformatics" | "browser" | "desktop" | "reference";
 	packageName: string;
 	license?: string;
 	transport: "stdio";
 	label: { zh: string; en: string };
 	description: { zh: string; en: string };
 	permissionsHint?: { zh: string; en: string };
+	/** Requires fail-closed human approval (session-only) for non-read-only MCP actions. */
+	requiresWriteApproval?: boolean;
+	/** Platform TCC/OS permission guidance (e.g. macOS Accessibility & Screen Recording). */
+	tccGuidance?: McpTccGuidance;
 	envHints?: readonly string[];
 	/** Extra steps the user must do outside Drone (e.g. install a browser extension). */
 	setup?: { zh: string; en: string; url: string };
@@ -205,6 +216,39 @@ export const MCP_PRESETS: readonly McpPreset[] = [
 		},
 		homepage: "https://github.com/microsoft/playwright-mcp/tree/main/packages/extension",
 		server: { command: "npx", args: ["-y", "@playwright/mcp@latest", "--extension"] },
+	},
+	{
+		id: "agent-desktop",
+		name: "agent-desktop",
+		category: "desktop",
+		packageName: "agent-desktop",
+		license: "Apache-2.0",
+		transport: "stdio",
+		label: {
+			zh: "桌面控制 Computer Use（agent-desktop）",
+			en: "Desktop Control Computer Use (agent-desktop)",
+		},
+		description: {
+			zh: "基于 vercel-labs/agent-desktop（Apache-2.0）的跨平台桌面自动化 MCP：读取系统无障碍树、截屏并受控执行点击、键盘输入与热键（优先使用全局 agent-desktop，否则回退 npx -y agent-desktop mcp）。所有写/交互操作默认强制逐会话审批。",
+			en: "Cross-platform desktop automation MCP powered by vercel-labs/agent-desktop (Apache-2.0): inspect accessibility trees, capture screenshots, and perform gated clicks/typing/hotkeys (prefers global agent-desktop binary, falls back to npx -y agent-desktop mcp). All write/interactive actions require session-only approval.",
+		},
+		permissionsHint: {
+			zh: "桌面读写 · macOS 需授「辅助功能」与「屏幕录制」 · 写操作强制审批",
+			en: "Desktop read-write · macOS Accessibility & Screen Recording · Write approval",
+		},
+		requiresWriteApproval: true,
+		tccGuidance: {
+			macosPermissions: ["Accessibility (辅助功能)", "Screen Recording (屏幕录制)"],
+			guideCommand: "agent-desktop permissions --guide",
+			statusCommand: "agent-desktop status",
+		},
+		setup: {
+			zh: "macOS 需在「系统设置 → 隐私与安全性」中授予「辅助功能 (Accessibility)」与「屏幕录制 (Screen Recording)」权限；可在终端运行 `agent-desktop permissions --guide` 查看引导，或运行 `agent-desktop status` 检查连通与授权状态。",
+			en: "On macOS, grant Accessibility and Screen Recording in System Settings → Privacy & Security. Run `agent-desktop permissions --guide` for setup steps or `agent-desktop status` to verify connectivity and permissions.",
+			url: "https://github.com/vercel-labs/agent-desktop",
+		},
+		homepage: "https://github.com/vercel-labs/agent-desktop",
+		server: { command: "npx", args: ["-y", "agent-desktop", "mcp"], exposure: "deferred" },
 	},
 	{
 		id: "mcp-fetch",
