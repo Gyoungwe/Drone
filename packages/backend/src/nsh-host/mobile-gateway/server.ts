@@ -12,7 +12,7 @@ import {
 	sendHtml,
 	sendJson,
 } from "./http-utils";
-import { MobileAssets } from "./mobile-asset";
+import { MobileAssets, type OwningRootResolver } from "./mobile-asset";
 import { buildMobileWebManifest, renderMobileWebHtml } from "./mobile-web-app";
 import { isMobileDevFixturesEnabled } from "./mobile-web-dev-fixtures";
 import {
@@ -37,6 +37,7 @@ export interface MobileGatewayStore {
 export interface MobileGatewayOptions {
 	readonly store: MobileGatewayStore;
 	readonly invokeRpc: (method: string, args: unknown[]) => Promise<unknown>;
+	readonly resolveOwningRoot?: OwningRootResolver;
 	readonly subscribeEvents?: (listener: (event: DroneEvent) => void) => () => void;
 	readonly host?: string;
 	readonly portOverride?: number;
@@ -63,7 +64,7 @@ export class MobileGatewayServer {
 	private readonly assets: MobileAssets;
 
 	constructor(private readonly options: MobileGatewayOptions) {
-		this.assets = new MobileAssets(options.invokeRpc);
+		this.assets = new MobileAssets(options.invokeRpc, options.resolveOwningRoot);
 	}
 
 	getAddress(): { host: string; port: number } | null {

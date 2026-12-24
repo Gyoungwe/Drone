@@ -216,7 +216,7 @@ async function readRawSavedProjects(agentDir: string): Promise<unknown[]> {
 	return Array.isArray(parsed) ? parsed : [];
 }
 
-async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string[]> {
+export async function trustedPersistedProjectRoots(ctx: NshHostContext): Promise<string[]> {
 	const trust = ctx.backend.projectTrust;
 	if (!trust) return [];
 	const [rosterPaths, savedRows] = await Promise.all([

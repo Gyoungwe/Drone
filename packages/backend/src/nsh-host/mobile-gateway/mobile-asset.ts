@@ -197,29 +197,10 @@ export function buildContentDisposition(fileName: string, attachment: boolean): 
 	return `${attachment ? "attachment" : "inline"}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
 }
 
-function assertSafeOutsideFallback(root: string, targetPath: string): void {
-	const normTarget = resolve(targetPath);
-	let canonRoot = "";
-	let canonTarget = "";
-	try {
-		[canonRoot, canonTarget] = [canonical(root), canonical(normTarget)];
-	} catch {
-		deny();
-	}
-	if (!matchesCanonicalOrDarwinAlias(normTarget, canonTarget, foldCase)) deny();
-	const isOutside = (r: string) => r.startsWith("..") || isAbsolute(r);
-	if (!isOutside(relative(resolve(root), normTarget)) || !isOutside(relative(canonRoot, canonTarget))) deny();
-	const [rParts, tParts] = [canonRoot, canonTarget].map((p) => p.split(/[\\/]/).filter(Boolean));
-	let common = 0;
-	while (
-		common < (rParts?.length ?? 0) &&
-		common < (tParts?.length ?? 0) &&
-		foldCase(rParts?.[common] ?? "") === foldCase(tParts?.[common] ?? "")
-	)
-		common += 1;
-	const tail = (tParts ?? []).slice(common);
-	if (tail.length === 0 || tail.some((part) => isSensitiveSegment(part, false))) deny();
-}
+export type OwningRootResolver = (
+	rawPath: string,
+	rawCwd?: string,
+) => Promise<{ readonly owningRoot: string; readonly canonicalTarget: string }>;
 
 interface AssetGrant {
 	readonly root: string;
@@ -230,7 +211,10 @@ interface AssetGrant {
 export class MobileAssets {
 	private readonly secret = randomBytes(32);
 
-	constructor(private readonly invoke: (method: string, args: unknown[]) => Promise<unknown>) {}
+	constructor(
+		private readonly invoke: (method: string, args: unknown[]) => Promise<unknown>,
+		private readonly resolveOwningRoot?: OwningRootResolver,
+	) {}
 
 	private mac(payload: string, device: string): string {
 		return createHmac("sha256", this.secret)
@@ -267,6 +251,14 @@ export class MobileAssets {
 		const sub = resolveRelativeInside(root, base, targetInput);
 		assertSafeRelativeSegments(sub);
 		statNoSymlinkFile(base, sub);
+
+		if (this.resolveOwningRoot) {
+			const resolved = await this.resolveOwningRoot(resolve(base, sub), root).catch(() => deny());
+			if (foldCase(resolved.owningRoot) !== foldCase(base)) deny();
+			const verifiedSub = relative(resolved.owningRoot, resolved.canonicalTarget);
+			if (!isContainedRelative(verifiedSub)) deny();
+			assertSafeRelativeSegments(verifiedSub);
+		}
 
 		const parentSub = dirname(sub);
 		const entries = await this.invoke("workspace.listFiles", parentSub === "." ? [root] : [root, parentSub]);
@@ -318,25 +310,36 @@ export class MobileAssets {
 		const { path: rawPath, projectCwd } = (input ?? {}) as { path?: unknown; projectCwd?: unknown };
 		if (typeof rawPath !== "string" || !rawPath.trim() || hasControlChars(rawPath)) deny();
 		const trimmedPath = rawPath.trim();
-		const root =
-			typeof projectCwd === "string" && projectCwd.trim()
+		const rawCwd =
+			typeof projectCwd === "string" && projectCwd.trim() && !hasControlChars(projectCwd)
 				? projectCwd.trim()
-				: isAbsolute(trimmedPath)
-					? dirname(trimmedPath)
-					: undefined;
-		if (!root || !isAbsolute(root) || hasControlChars(root)) deny();
+				: undefined;
 
-		let grant: AssetGrant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
-		let opened: Awaited<ReturnType<MobileAssets["openChecked"]>>;
-		try {
-			opened = await this.openChecked(grant);
-		} catch {
-			if (!isAbsolute(trimmedPath) || dirname(trimmedPath) === root) deny();
-			assertSafeOutsideFallback(root, trimmedPath);
-			grant = { root: dirname(trimmedPath), path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
-			opened = await this.openChecked(grant).catch(() => deny());
+		let grant: AssetGrant;
+		if (this.resolveOwningRoot) {
+			const { owningRoot, canonicalTarget } = await this.resolveOwningRoot(trimmedPath, rawCwd).catch(() =>
+				deny(),
+			);
+			const relPath = relative(owningRoot, canonicalTarget);
+			if (!isContainedRelative(relPath)) deny();
+			assertSafeRelativeSegments(relPath);
+			grant = { root: owningRoot, path: relPath, expires: Date.now() + ASSET_TTL_MS };
+		} else {
+			const root = rawCwd ?? (isAbsolute(trimmedPath) ? dirname(trimmedPath) : undefined);
+			if (!root || !isAbsolute(root) || hasControlChars(root)) deny();
+			if (!rawCwd && isSensitiveSegment(basename(root), false)) deny();
+			const unresolvedAbs = isAbsolute(trimmedPath) ? resolve(trimmedPath) : resolve(root, trimmedPath);
+			let canonTarget = "";
+			try {
+				canonTarget = canonical(unresolvedAbs);
+			} catch {
+				deny();
+			}
+			if (!matchesCanonicalOrDarwinAlias(unresolvedAbs, canonTarget, foldCase)) deny();
+			grant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
 		}
-		const { file, sizeBytes } = opened;
+
+		const { file, sizeBytes } = await this.openChecked(grant).catch(() => deny());
 		await file.close();
 
 		const payload = Buffer.from(JSON.stringify(grant), "utf8").toString("base64url");

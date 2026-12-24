@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { droneDir } from "../../storage/drone-dir";
-import type { NshHostContext } from "../types";
-import { isProtectedRoot, publicPath } from "./workspace";
-import { hasUnsafeControlChars, matchesCanonicalOrDarwinAlias } from "./workspace-path-resolve";
+import { type NshHostContext, NshHostError } from "../types";
+import { isProtectedRoot, publicPath, resolveCanonicalPath, trustedPersistedProjectRoots } from "./workspace";
+import {
+	hasUnsafeControlChars,
+	matchesCanonicalOrDarwinAlias,
+	normalizeWorkspacePathInput,
+	pickUniqueActiveWorkspaceRoot,
+} from "./workspace-path-resolve";
 
 const MAX_VAULT_REGISTRY_BYTES = 1024 * 1024;
 
@@ -83,4 +88,71 @@ export async function trustedReadOnlyVaultRoots(ctx: NshHostContext): Promise<st
 		}
 	}
 	return allowed;
+}
+
+function isWithinCanonicalRoot(candidate: string, root: string): boolean {
+	if (candidate === root) return true;
+	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+	return candidate.startsWith(prefix);
+}
+
+/**
+ * Resolves the canonical target AND its true owning trusted read-only root
+ * (`workspaceRoots`, `trustedPersistedProjectRoots`, or `trustedReadOnlyVaultRoots`).
+ * Enforces `matchesCanonicalOrDarwinAlias` on the raw unresolved path so intermediate
+ * or external symlinks can never masquerade as direct children of a trusted root.
+ */
+export async function resolveTrustedReadOnlyOwningRoot(
+	ctx: NshHostContext,
+	rawPath: string,
+	rawCwd?: string,
+): Promise<{ readonly owningRoot: string; readonly canonicalTarget: string }> {
+	const candidate = normalizeWorkspacePathInput(rawPath);
+	let unresolvedAbs: string;
+	if (isAbsolute(candidate)) {
+		unresolvedAbs = resolve(candidate);
+	} else {
+		const baseCwd =
+			typeof rawCwd === "string" && rawCwd.trim()
+				? normalizeWorkspacePathInput(rawCwd)
+				: pickUniqueActiveWorkspaceRoot(ctx.workspaceRoots);
+		if (!baseCwd || !isAbsolute(baseCwd)) {
+			throw new NshHostError("INVALID_PATH", "Relative path requires an absolute workspace root");
+		}
+		unresolvedAbs = resolve(baseCwd, candidate);
+	}
+
+	const canonicalTarget = await resolveCanonicalPath(unresolvedAbs);
+	if (!matchesCanonicalOrDarwinAlias(unresolvedAbs, canonicalTarget, foldPath)) {
+		throw new NshHostError("INVALID_PATH", "Symlink paths are not allowed for read-only asset access");
+	}
+	await publicPath(ctx, canonicalTarget);
+
+	const activeRoots: string[] = [];
+	for (const rawRoot of ctx.workspaceRoots) {
+		if (!rawRoot || !existsSync(rawRoot)) continue;
+		const realRoot = await realpath(rawRoot).catch(() => "");
+		if (!realRoot) continue;
+		const safe = await publicPath(ctx, realRoot, true).catch(() => "");
+		if (safe) activeRoots.push(safe);
+	}
+	const [projectRoots, vaultRoots] = await Promise.all([
+		trustedPersistedProjectRoots(ctx),
+		trustedReadOnlyVaultRoots(ctx),
+	]);
+	const allRoots = [...activeRoots, ...projectRoots, ...vaultRoots];
+	let bestRoot = "";
+	for (const root of allRoots) {
+		if (
+			isWithinCanonicalRoot(canonicalTarget, root) &&
+			foldPath(canonicalTarget) !== foldPath(root) &&
+			root.length > bestRoot.length
+		) {
+			bestRoot = root;
+		}
+	}
+	if (!bestRoot) {
+		throw new NshHostError("PATH_OUTSIDE_WORKSPACE", `Path is outside allowed roots: ${rawPath}`);
+	}
+	return { owningRoot: bestRoot, canonicalTarget };
 }

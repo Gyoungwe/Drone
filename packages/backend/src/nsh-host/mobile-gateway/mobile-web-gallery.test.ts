@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { droneDir } from "../../storage/drone-dir";
 import { createWorkspaceHandlers } from "../handlers/workspace";
+import { resolveTrustedReadOnlyOwningRoot } from "../handlers/workspace-vault-roots";
 import type { NshHostContext } from "../types";
 import { MobileAssets } from "./mobile-asset";
 import { MOBILE_WEB_CHAT_JS } from "./mobile-web-chat";
@@ -69,11 +70,14 @@ describe("mobile gateway inline image gallery parity", () => {
 			emitEvent: () => undefined,
 		};
 		const wsHandlers = createWorkspaceHandlers(ctx);
-		const assets = new MobileAssets(async (method, args) => {
-			const handler = wsHandlers[method];
-			if (!handler) throw new Error(`Unknown method ${method}`);
-			return handler(...args);
-		});
+		const assets = new MobileAssets(
+			async (method, args) => {
+				const handler = wsHandlers[method];
+				if (!handler) throw new Error(`Unknown method ${method}`);
+				return handler(...args);
+			},
+			(rawPath, rawCwd) => resolveTrustedReadOnlyOwningRoot(ctx, rawPath, rawCwd),
+		);
 
 		const signed = await assets.sign({ path: vaultImg, projectCwd: ws }, "dev-mobile");
 		expect(signed.previewKind).toBe("image");
@@ -113,26 +117,31 @@ function createMobileVaultFixture() {
 		emitEvent: () => undefined,
 	};
 	const wsHandlers = createWorkspaceHandlers(ctx);
-	const assets = new MobileAssets(async (method, args) => {
-		const handler = wsHandlers[method];
-		if (!handler) throw new Error(`Unknown method ${method}`);
-		return handler(...args);
-	});
+	const assets = new MobileAssets(
+		async (method, args) => {
+			const handler = wsHandlers[method];
+			if (!handler) throw new Error(`Unknown method ${method}`);
+			return handler(...args);
+		},
+		(rawPath, rawCwd) => resolveTrustedReadOnlyOwningRoot(ctx, rawPath, rawCwd),
+	);
 	return { ws, wsSub, wsHidden, vault, vaultNested, vaultObsidian, vaultHidden, vaultPi, outside, assets };
 }
 
-describe("mobile gateway outside-root fallback security", () => {
-	it("blocks hidden dirs, .pi, symlinks, and spoofed projectCwd subdir bypasses on outside-root fallback", async () => {
+describe("mobile gateway owning-root confinement security", () => {
+	it("blocks all 7 omitted/spoofed projectCwd, hidden-dir, and symlink bypasses", async () => {
 		const { ws, wsSub, wsHidden, vault, vaultNested, vaultObsidian, vaultHidden, vaultPi, outside, assets } =
 			createMobileVaultFixture();
+		const vaultObsidianPlugins = join(vaultObsidian, "plugins");
+		mkdirSync(vaultObsidianPlugins, { recursive: true });
 		const okNested = join(vaultNested, "fig.png");
 		const hiddenWsFile = join(wsHidden, "secret.png");
-		const obsidianFile = join(vaultObsidian, "app.json");
+		const obsidianFile = join(vaultObsidian, "workspace-secret.json");
 		const hiddenVaultFile = join(vaultHidden, "secret.png");
 		const piVaultFile = join(vaultPi, "auth.json");
 		writeFileSync(okNested, TINY_PNG);
 		writeFileSync(hiddenWsFile, TINY_PNG);
-		writeFileSync(obsidianFile, "{}");
+		writeFileSync(obsidianFile, '{"secret":"OBSIDIAN_TOKEN_123"}');
 		writeFileSync(hiddenVaultFile, TINY_PNG);
 		writeFileSync(piVaultFile, "{}");
 
@@ -143,17 +152,27 @@ describe("mobile gateway outside-root fallback security", () => {
 
 		const okSigned = await assets.sign({ path: okNested, projectCwd: ws }, "dev-mobile");
 		expect(okSigned.previewKind).toBe("image");
+		const okOmittedCwd = await assets.sign({ path: okNested }, "dev-mobile");
+		expect(okOmittedCwd.previewKind).toBe("image");
 
-		await expect(assets.sign({ path: hiddenWsFile, projectCwd: wsSub }, "dev-mobile")).rejects.toThrow();
-		await expect(assets.sign({ path: obsidianFile, projectCwd: ws }, "dev-mobile")).rejects.toThrow();
-		await expect(assets.sign({ path: hiddenVaultFile, projectCwd: ws }, "dev-mobile")).rejects.toThrow();
-		await expect(assets.sign({ path: piVaultFile, projectCwd: ws }, "dev-mobile")).rejects.toThrow();
-		await expect(assets.sign({ path: piVaultFile }, "dev-mobile")).rejects.toThrow();
-		await expect(
-			assets.sign({ path: join(vaultSymDir, "fig.png"), projectCwd: ws }, "dev-mobile"),
-		).rejects.toThrow();
-		await expect(
-			assets.sign({ path: join(outsideSymToVault, "recipes", "fig.png"), projectCwd: ws }, "dev-mobile"),
-		).rejects.toThrow();
+		const blockedInputs = [
+			{ path: obsidianFile },
+			{ path: hiddenVaultFile },
+			{ path: hiddenWsFile },
+			{ path: join(vaultSymDir, "fig.png") },
+			{ path: join(outsideSymToVault, "recipes", "fig.png") },
+			{ path: obsidianFile, projectCwd: vaultObsidian },
+			{ path: obsidianFile, projectCwd: vaultObsidianPlugins },
+			{ path: hiddenWsFile, projectCwd: wsSub },
+			{ path: obsidianFile, projectCwd: ws },
+			{ path: hiddenVaultFile, projectCwd: ws },
+			{ path: piVaultFile, projectCwd: ws },
+			{ path: piVaultFile },
+			{ path: join(vaultSymDir, "fig.png"), projectCwd: ws },
+			{ path: join(outsideSymToVault, "recipes", "fig.png"), projectCwd: ws },
+		];
+		for (const input of blockedInputs) {
+			await expect(assets.sign(input, "dev-mobile")).rejects.toThrow();
+		}
 	});
 });

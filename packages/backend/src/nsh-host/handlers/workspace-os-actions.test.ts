@@ -124,9 +124,9 @@ it("revealInFolder uses fixed argv on win32 and linux and rejects quotes on win3
 	const subDir = join(ws, "plots");
 	mkdirSync(subDir);
 	const file = join(subDir, "chart $(whoami).png");
-	const quotedFile = join(ws, 'bad"name.png');
+	const badWinFiles = [join(ws, 'bad"name.png'), join(ws, "a,b.png")];
 	writeFileSync(file, TINY_PNG);
-	writeFileSync(quotedFile, TINY_PNG);
+	for (const p of badWinFiles) writeFileSync(p, TINY_PNG);
 
 	const winSpy = makeExecSpy();
 	const winHandlers = createWorkspaceOsHandlers(ctx, resolveReadFilePath, {
@@ -139,9 +139,10 @@ it("revealInFolder uses fixed argv on win32 and linux and rejects quotes on win3
 	});
 	expect(winSpy.calls[0]?.file).toBe("explorer.exe");
 	expect(winSpy.calls[0]?.args).toEqual([`/select,${file}`]);
-	await expect(invoke(winHandlers, "workspace.revealInFolder", quotedFile)).rejects.toMatchObject({
-		code: "INVALID_PATH",
-	});
+	for (const p of badWinFiles)
+		await expect(invoke(winHandlers, "workspace.revealInFolder", p)).rejects.toMatchObject({
+			code: "INVALID_PATH",
+		});
 
 	const linuxSpy = makeExecSpy();
 	const linuxHandlers = createWorkspaceOsHandlers(ctx, resolveReadFilePath, {

@@ -99,7 +99,7 @@ async function revealOnPlatform(
 		return;
 	}
 	if (platform === "win32") {
-		if (canonical.includes('"') || hasUnsafeControlChars(canonical)) {
+		if (canonical.includes('"') || canonical.includes(",") || hasUnsafeControlChars(canonical)) {
 			throw new NshHostError("INVALID_PATH", "Path contains unsupported characters for Explorer");
 		}
 		await runExec("explorer.exe", [`/select,${canonical}`], { timeout: OS_ACTION_TIMEOUT_MS });

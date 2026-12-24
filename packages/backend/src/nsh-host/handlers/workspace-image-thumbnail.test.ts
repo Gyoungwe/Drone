@@ -149,12 +149,26 @@ it("sanitizes SVG scripts and event handlers while rejecting non-SVG files with 
 	expect(decoded).not.toContain("onload=");
 	expect(decoded).not.toContain("javascript:");
 	expect(decoded).toContain("<rect");
+	await expect(callHandler(handlers, "workspace.readImageThumbnail", fakeSvg)).rejects.toThrow(/valid SVG/i);
+});
+
+it("rejects SVG DOCTYPE internal subsets and sanitizes hostile SVG payloads", async () => {
+	const root = makeTmpDir();
+	const ws = join(root, "ws");
+	const agent = join(root, "agent");
+	mkdirSync(ws, { recursive: true });
+	mkdirSync(agent, { recursive: true });
+	const handlers = createWorkspaceHandlers(createTestCtx(ws, agent));
+
+	const xxeSvg = join(ws, "xxe.svg");
+	writeFileSync(xxeSvg, '<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>');
+	await expect(callHandler(handlers, "workspace.readImageThumbnail", xxeSvg)).rejects.toThrow(/DOCTYPE/i);
 
 	const hostileSvg = join(ws, "hostile.svg");
 	writeFileSync(
 		hostileSvg,
 		[
-			`<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>`,
+			`<!DOCTYPE svg>`,
 			`<svg/onload=alert(1) xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">`,
 			`<defs><linearGradient id="g1"/></defs>`,
 			`<scr<script></script>ipt>alert(2)</script >`,
@@ -181,8 +195,6 @@ it("sanitizes SVG scripts and event handlers while rejecting non-SVG files with 
 	expect(hostileDecoded).not.toMatch(/onload|javascript:|data:image\/svg|evil\.example|@import/i);
 	expect(hostileDecoded).toContain('href="#g1"');
 	expect(hostileDecoded).toContain("url(#g1)");
-
-	await expect(callHandler(handlers, "workspace.readImageThumbnail", fakeSvg)).rejects.toThrow(/valid SVG/i);
 });
 
 it("allows read-only access to bound Knowledge Vault files but blocks writes", async () => {

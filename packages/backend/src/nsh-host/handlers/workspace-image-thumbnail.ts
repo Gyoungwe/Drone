@@ -9,6 +9,7 @@ import type {
 	WorkspaceReadImageThumbnailInput,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type NshHostContext, NshHostError } from "../types";
+import { looksLikeSvg, sanitizeSvg } from "./svg-sanitize";
 import { resolveReadFilePath } from "./workspace";
 
 const execFileAsync = promisify(execFile);
@@ -182,80 +183,6 @@ function readRasterDimensions(buf: Buffer, mime: RasterMime): { width: number; h
 	if (mime === "image/gif") return readGifDimensions(buf);
 	if (mime === "image/jpeg") return readJpegDimensions(buf);
 	return undefined;
-}
-
-const SVG_STRIP_TAGS =
-	"script|foreignObject|iframe|object|embed|applet|meta|link|base|animate|animateTransform|animateMotion|set|handler|listener";
-const SVG_PAIRED_TAG_RE = new RegExp(
-	`<(?:${SVG_STRIP_TAGS})\\b[^>]*>[\\s\\S]*?<\\/(?:${SVG_STRIP_TAGS})\\s*>`,
-	"gi",
-);
-const SVG_OPEN_TAG_RE = new RegExp(`<\\/?(?:${SVG_STRIP_TAGS})\\b[^>]*\\/?>`, "gi");
-const SVG_EVENT_ATTR_RE = /(?:[\s/]+)on[a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s/>]+)/gi;
-const SVG_URI_ATTR_RE =
-	/(?:[\s/]+)(?:[a-z0-9_-]+:)?(?:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/gi;
-
-function decodeHtmlEntities(raw: string): string {
-	return raw
-		.replaceAll(/&#(x[0-9a-f]+|\d+);?/gi, (_, body: string) => {
-			const cp =
-				body[0]?.toLowerCase() === "x" ? Number.parseInt(body.slice(1), 16) : Number.parseInt(body, 10);
-			return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-		})
-		.replaceAll(/&colon;/gi, ":");
-}
-
-function isSafeSvgHref(rawValue: string): boolean {
-	return /^#[A-Za-z0-9_.:-]+$/.test(decodeHtmlEntities(rawValue).replaceAll(/[\s\p{Cc}]+/gu, ""));
-}
-
-function sanitizeSvgCss(css: string): string {
-	return css
-		.replaceAll(/@import\b[^;]*(?:;|$)/gi, "")
-		.replaceAll(/expression\s*\([^)]*\)/gi, "")
-		.replaceAll(/url\s*\(\s*([^)]*)\)/gi, (m, inner: string) =>
-			isSafeSvgHref(inner.trim().replaceAll(/^["']|["']$/g, "")) ? m : "none",
-		);
-}
-
-function sanitizeSvg(raw: string): string {
-	let out = raw;
-	for (let pass = 0; pass < 6; pass += 1) {
-		const prev = out;
-		out = out
-			.replaceAll(/<!DOCTYPE\b[^[>]*(?:\[[\s\S]*?\])?\s*>/gi, "")
-			.replaceAll(/<!ENTITY\b[^>]*>/gi, "")
-			.replaceAll(SVG_PAIRED_TAG_RE, "")
-			.replaceAll(SVG_OPEN_TAG_RE, "")
-			.replaceAll(SVG_EVENT_ATTR_RE, " ")
-			.replaceAll(SVG_URI_ATTR_RE, (m, dq?: string, sq?: string, bare?: string) =>
-				isSafeSvgHref(dq ?? sq ?? bare ?? "") ? m : " ",
-			)
-			.replaceAll(
-				/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi,
-				(_, css: string) => `<style>${sanitizeSvgCss(css)}</style>`,
-			)
-			.replaceAll(
-				/(?:[\s/]+)style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
-				(_, dq?: string, sq?: string) => ` style="${sanitizeSvgCss(dq ?? sq ?? "").replaceAll('"', "'")}"`,
-			);
-		if (out === prev) break;
-	}
-	return out;
-}
-
-function looksLikeSvg(buf: Buffer): boolean {
-	if (buf.includes(0)) return false;
-	const head = buf
-		.subarray(0, Math.min(buf.length, 2048))
-		.toString("utf8")
-		.replace(/^\uFEFF/, "");
-	const stripped = head
-		.replace(/<\?xml[^>]*\?>/i, "")
-		.replaceAll(/<!--[\s\S]*?-->/g, "")
-		.replace(/<!DOCTYPE\b[^[>]*(?:\[[\s\S]*?\])?\s*>/i, "")
-		.trimStart();
-	return /^<svg(?:\s|>|\/)/i.test(stripped);
 }
 
 export async function openVerifiedRegularImage(
