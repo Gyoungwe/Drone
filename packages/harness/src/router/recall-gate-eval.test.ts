@@ -255,5 +255,95 @@ describe("P1-2: stopReason classification & secret scrubbing", () => {
 		);
 		expect(scrubbed.message).not.toContain("sk-secret-token-1234567890");
 		expect(scrubbed.message).not.toContain("/Users/alice/internal.ts");
+
+		const quotedBearer = createClassifierStopError(
+			"error",
+			'401 Unauthorized: Authorization: Bearer "my-secret-bearer-token-1234567890"',
+		);
+		expect(quotedBearer.message).not.toContain("my-secret-bearer-token-1234567890");
+
+		const secretStopReason = createClassifierStopError(
+			"error: Bearer sk-live-secret1234567890abcdef",
+			undefined,
+		);
+		expect(secretStopReason.message).not.toContain("sk-live-secret1234567890abcdef");
+
+		const bareCrStack = createClassifierStopError(
+			"error",
+			"500 Error\r    at secretFn (/Users/alice/internal.ts:42:1)",
+		);
+		expect(bareCrStack.message).not.toContain("/Users/alice/internal.ts");
+	});
+});
+
+describe("Carbon R1: recall-gate extra keys & budget exhaustion", () => {
+	it("extra keys do not mask missing gate dims, mid-recovery budget exhaustion records errorKind, and zero budget skips getApiKeyForProvider", async () => {
+		let step = 0;
+		const classifyExtra = vi.fn(
+			async (
+				_s: Readonly<Record<string, string>>,
+				q: Readonly<Record<string, unknown>>,
+			): Promise<Record<string, { value: boolean; confidence: number }>> => {
+				step += 1;
+				if (step === 1) {
+					return {
+						needVault: { value: true, confidence: 0.9 },
+						extraNoiseKey: { value: true, confidence: 0.9 },
+					};
+				}
+				if (q.needSessionRecall) return { needSessionRecall: { value: false, confidence: 0.9 } };
+				const err = new Error("timed out");
+				err.name = "TimeoutError";
+				throw err;
+			},
+		);
+		const extraRes = await runRecallGateEvaluation(makePi(), classifyExtra, {
+			gateTraceId: "t-extra",
+			modelLabel: "laya-local/v1",
+			engine: "laya-local",
+			promptText: "check",
+			projectTags: "project:p",
+			branch: [],
+			remainingMs: () => 5_000,
+		});
+		expect(extraRes.recallGate.errorKind).toBe("timeout");
+		expect(extraRes.decisions.uncertain).toContain("needTemporal");
+
+		let clock = 0;
+		const classifyExhaust = vi.fn(async () => {
+			clock += 4_800;
+			return { needVault: { value: true, confidence: 0.9 } };
+		});
+		const exhaustRes = await runRecallGateEvaluation(makePi(), classifyExhaust, {
+			gateTraceId: "t-exhaust",
+			modelLabel: "laya-local/v1",
+			engine: "laya-local",
+			promptText: "check",
+			projectTags: "project:p",
+			branch: [],
+			remainingMs: () => 5_000 - clock,
+		});
+		expect(exhaustRes.recallGate.errorKind).toBe("budget_exhausted");
+
+		const getApiKeyForProvider = vi.fn(async () => "secret-key");
+		const zeroRes = await runPreTurnRecall(
+			makePi(),
+			{
+				cwd: "/tmp/proj",
+				modelRegistry: {
+					findOfType: () => ({ id: "drone-laya-zh-en-v1", provider: "laya-local" }),
+					getApiKeyForProvider,
+					classify: vi.fn(),
+				},
+			} as unknown as ExtensionContext,
+			{ threshold: 0.6, jev: { provider: "laya-local", model: "drone-laya-zh-en-v1" } },
+			"Check protocol",
+			[],
+			[],
+			undefined,
+			{ budgetMs: 0 },
+		);
+		expect(getApiKeyForProvider).not.toHaveBeenCalled();
+		expect(zeroRes.recallGate?.errorKind).toBe("budget_exhausted");
 	});
 });

@@ -200,4 +200,15 @@ it("P2-2 adversarial: handles trailing slash, macOS case, unset defaultCwd, and 
 	expect(((await invoke(emptyCwdHandlers, "memory.list")) as MemoryItem[]).map((m) => m.title)).toEqual([
 		"Global rule",
 	]);
+
+	// Carbon R1: protected root "/" in defaultCwd / workspaceRoots must never grant access to arbitrary paths.
+	const rootCtx: NshHostContext = {
+		...ctx,
+		defaultCwd: "/",
+		workspaceRoots: new Set(["/"]),
+	};
+	const rootHandlers = createMemoryHandlers(rootCtx);
+	await expect(invoke(rootHandlers, "memory.list", "project", "/tmp")).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
 });

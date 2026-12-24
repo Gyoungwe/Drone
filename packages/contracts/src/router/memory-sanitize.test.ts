@@ -22,7 +22,7 @@ describe("P2-2: sanitizeMemoryText", () => {
 			"绘图脚本统一导出 PDF + 600 DPI PNG。",
 			'参考命令 `cd "/Users/alice/proj" && python3 run.py` 已验证。',
 		].join("\n");
-		expect(sanitizeMemoryText(raw)).toBe("绘图脚本统一导出 PDF + 600 DPI PNG。\n参考命令  已验证。");
+		expect(sanitizeMemoryText(raw)).toBe("绘图脚本统一导出 PDF + 600 DPI PNG。\n参考命令 已验证。");
 	});
 
 	it("never alters user-edited memories (editedByUser: true)", () => {
@@ -38,7 +38,9 @@ describe("P2-2: sanitizeMemoryText", () => {
 		expect(sanitizeMemoryText(raw)).toBe("");
 		expect(sanitizeMemoryText(raw, { fallback: MEMORY_SANITIZED_FALLBACK })).toBe(MEMORY_SANITIZED_FALLBACK);
 	});
+});
 
+describe("P2-2 / Carbon R1: sanitizeMemoryText edge cases & ReDoS", () => {
 	it("handles nested JSON with escaped quotes/brackets, consecutive tags, unclosed quotes/tags, and multiline shell continuations", () => {
 		const nested = [
 			"核心结论A。",
@@ -55,6 +57,24 @@ describe("P2-2: sanitizeMemoryText", () => {
 
 		const truncatedTag = '[task_failure_context: {"msg": "truncated\n\n重要结论C：必须保留。';
 		expect(sanitizeMemoryText(truncatedTag)).toBe("重要结论C：必须保留。");
+	});
+
+	it("Carbon R1: preserves single-newline prose, bare inline shell suffix, and strips control/ANSI/CR shell bypasses", () => {
+		const singleNlTruncated =
+			'研究结论A。\n[task_failure_context: {"msg": "truncated single newline\n研究结论B：单换行重要结论。\n研究结论C：必须保留。';
+		expect(sanitizeMemoryText(singleNlTruncated)).toBe(
+			"研究结论A。\n研究结论B：单换行重要结论。\n研究结论C：必须保留。",
+		);
+
+		const bareInline = "在 cd /tmp/proj && python3 run.py 失败后，核心结论：必须保留 600 DPI 导出。";
+		expect(sanitizeMemoryText(bareInline)).toBe("在 失败后，核心结论：必须保留 600 DPI 导出。");
+
+		const controlAndAnsi =
+			'\u0000cd "/Users/alice/proj" && python3 leak.py\n\u001b[32m$ Rscript /tmp/run.R\u001b[0m\n正常结论。';
+		expect(sanitizeMemoryText(controlAndAnsi)).toBe("正常结论。");
+
+		const bareCr = "正常结论A\rpython3 /Users/alice/proj/leak.py --secret";
+		expect(sanitizeMemoryText(bareCr)).toBe("正常结论A");
 	});
 
 	it("stays strictly linear (anti-ReDoS) on 100KB adversarial inputs", () => {

@@ -257,3 +257,74 @@ describe("P2-2: recall-candidates boundary isolation", () => {
 		expect(noCwdRes.candidates.map((c) => c.id)).toEqual(["shared-global"]);
 	});
 });
+
+describe("Carbon R1: recall-candidates root/empty cwd & AbortSignal", () => {
+	it("blocks root cwd '/', empty cwd projectScoped leaks, unverified project rerank, and honors AbortSignal", async () => {
+		const rootAndScoped: RecallCandidateItem[] = [
+			{
+				id: "root-match",
+				title: "Root",
+				summary: "proj protocol",
+				source: "vault",
+				scope: "project",
+				projectPath: "/",
+			},
+			{
+				id: "scoped-no-path",
+				title: "Scoped",
+				summary: "proj protocol",
+				source: "vault",
+				scope: "project",
+				projectScoped: true,
+			},
+			{ id: "shared-ok", title: "Shared", summary: "proj protocol", source: "vault", scope: "shared" },
+		];
+		for (const cwd of ["/", ""]) {
+			const res = await collectCoarseCandidates(
+				makeVaultBus(rootAndScoped),
+				[],
+				"proj protocol",
+				{ needVault: true, needSessionRecall: false, needTemporal: false },
+				500,
+				{ cwd },
+				{ includeLocal: false },
+			);
+			expect(res.candidates.map((c) => c.id)).toEqual(["shared-ok"]);
+		}
+
+		const unverifiedProj: RecallCandidateItem = {
+			id: "unverified-proj",
+			title: "新辅助治疗肺肠轴靶标基因",
+			summary: "新辅助治疗肺肠轴靶标基因",
+			source: "vault",
+			scope: "project",
+		};
+		const reranked = await rerankCandidates(
+			makePi(),
+			"test/model",
+			"hosted-jev",
+			classifier(true, 0.95),
+			true,
+			request,
+			[unverifiedProj],
+		);
+		expect(reranked.selected).toEqual([]);
+
+		const ac = new AbortController();
+		ac.abort();
+		const aborted = await rerankCandidates(
+			makePi(),
+			"test/model",
+			"hosted-jev",
+			classifier(true, 0.95),
+			true,
+			request,
+			[unverifiedProj],
+			1_000,
+			ac.signal,
+		);
+		expect(aborted.selected).toEqual([]);
+		expect(aborted.summary?.fallbackReason).toBe("aborted");
+		expect(aborted.summary?.errorKind).toBe("aborted");
+	});
+});

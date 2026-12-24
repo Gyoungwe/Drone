@@ -7,7 +7,7 @@ import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { recallFromBranch } from "../recall/index.ts";
 import { bm25Scores, lexicalCoverage } from "./lexical.ts";
 import { buildCandidateSlotMap, emitBoolDecisionCorpus } from "./recall-corpus-bridge.ts";
-import { classifyRecallError } from "./recall-errors.ts";
+import { classifyRecallError, raceWithBudget } from "./recall-errors.ts";
 import { buildRerankSummary, packRerankCandidates } from "./recall-telemetry.ts";
 import {
 	doubleScrubRecall,
@@ -55,25 +55,18 @@ async function waitForCandidateProviders(
 	request: RecallCandidatesRequest,
 	pending: readonly Promise<unknown>[],
 	timeoutMs: number | undefined,
+	signal?: AbortSignal,
 ): Promise<void> {
+	if (signal?.aborted) return;
 	try {
 		pi.events.emit(VAULT_CANDIDATES_CHANNEL, request);
 	} catch {
 		// Candidate provider errors degrade cleanly to branch-only recall.
 	}
-	if (pending.length === 0) return;
-	if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) return;
+	if (pending.length === 0 || signal?.aborted) return;
 	const effectiveTimeout =
 		timeoutMs !== undefined ? Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs) : CANDIDATES_TIMEOUT_MS;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	await Promise.race([
-		Promise.allSettled(pending),
-		new Promise<void>((resolve) => {
-			timer = setTimeout(resolve, effectiveTimeout);
-			timer.unref?.();
-		}),
-	]);
-	if (timer) clearTimeout(timer);
+	await raceWithBudget(Promise.allSettled(pending), effectiveTimeout, signal);
 }
 
 export type BoolClassifier = (
@@ -84,23 +77,28 @@ export type BoolClassifier = (
 	timeoutMs?: number,
 ) => Promise<Record<string, { value: boolean; confidence: number }> | undefined>;
 
-async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T | undefined> {
-	if (timeoutMs === undefined) return promise;
-	if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+async function raceWithTimeout<T>(
+	promise: Promise<T>,
+	timeoutMs?: number,
+	signal?: AbortSignal,
+): Promise<T | undefined> {
+	if (signal?.aborted) {
 		void promise.catch(() => undefined);
 		return undefined;
 	}
-	let timer: ReturnType<typeof setTimeout> | undefined;
+	if (timeoutMs !== undefined) return raceWithBudget(promise, timeoutMs, signal);
+	if (!signal) return promise;
+	let onAbort: (() => void) | undefined;
 	try {
 		return await Promise.race([
 			promise,
 			new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => resolve(undefined), timeoutMs);
-				timer.unref?.();
+				onAbort = () => resolve(undefined);
+				signal.addEventListener("abort", onAbort, { once: true });
 			}),
 		]);
 	} finally {
-		if (timer) clearTimeout(timer);
+		if (onAbort) signal.removeEventListener("abort", onAbort);
 	}
 }
 
@@ -129,21 +127,25 @@ function normalizeProjectPath(raw: string): string {
 	if (!winDrive && !slashed.startsWith("/")) return "";
 	const base = isAbsolute(trimmed) ? resolveExistingPrefix(resolve(trimmed)) : slashed;
 	const norm = posixPath.normalize(base.replaceAll("\\", "/"));
-	const stripped = norm.length > 1 && !/^[A-Za-z]:\/$/.test(norm) ? norm.replace(/\/+$/, "") : norm;
-	return foldPath(stripped);
+	if (norm === "/" || /^[A-Za-z]:\/?$/.test(norm)) return "";
+	const stripped = norm.replace(/\/+$/, "");
+	return stripped ? foldPath(stripped) : "";
 }
 
 function isForeignProjectCandidate(item: RecallCandidateItem, currentCwd: string | undefined): boolean {
 	if (item.matchedScope === "other-project") return true;
 	if (item.scope === "project" && item.projectScoped === false) return true;
+	const normalizedCurrent = currentCwd?.trim() ? normalizeProjectPath(currentCwd) : "";
 	if (item.projectPath !== undefined) {
-		if (!currentCwd?.trim()) return true;
-		const normalizedCurrent = normalizeProjectPath(currentCwd);
+		if (!normalizedCurrent) return true;
 		const normalizedItem = normalizeProjectPath(item.projectPath);
-		if (!normalizedCurrent || !normalizedItem || normalizedCurrent !== normalizedItem) return true;
+		if (!normalizedItem || normalizedCurrent !== normalizedItem) return true;
 		return false;
 	}
-	if (item.scope === "project" && item.projectScoped !== true) return true;
+	if (item.scope === "project" || item.projectScoped === true) {
+		if (!normalizedCurrent) return true;
+		if (item.scope === "project" && item.projectScoped !== true) return true;
+	}
 	return false;
 }
 
@@ -159,7 +161,7 @@ export async function collectCoarseCandidates(
 		projectTrusted?: boolean;
 		projectTags?: readonly string[];
 	},
-	options: { includeLocal?: boolean } = {},
+	options: { includeLocal?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; knowledgeCount?: number }> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
@@ -203,7 +205,7 @@ export async function collectCoarseCandidates(
 			pending.push(Promise.resolve(promise).catch(() => undefined));
 		},
 	};
-	await waitForCandidateProviders(pi, req, pending, timeoutMs);
+	await waitForCandidateProviders(pi, req, pending, timeoutMs, options.signal);
 	if (options.includeLocal !== false) {
 		for (const [idx, hit] of recallFromBranch(branch, query, 6).entries()) {
 			const id = hit.sourceId || `session-${idx}`;
@@ -226,37 +228,6 @@ export async function collectCoarseCandidates(
 	};
 }
 
-function emitRerankCorpus(
-	pi: ExtensionAPI,
-	params: {
-		traceId: string;
-		modelLabel: string;
-		engine: RecallDecisionEngine;
-		latencyMs: number;
-		request: string;
-		candidates: string;
-		verdicts: Awaited<ReturnType<BoolClassifier>>;
-		lowConf: boolean;
-		errorKind?: RecallErrorKind;
-		fallbackValues: Readonly<Record<string, boolean>>;
-		candidateSlots: Readonly<Record<string, string>>;
-	},
-): void {
-	emitBoolDecisionCorpus(pi, {
-		traceId: params.traceId,
-		question: "recall-rerank.v1",
-		modelLabel: params.modelLabel,
-		engine: params.engine,
-		latencyMs: params.latencyMs,
-		input: { request: params.request, candidates: params.candidates },
-		verdicts: params.verdicts,
-		lowConf: params.lowConf,
-		errorKind: params.errorKind,
-		fallbackValues: params.fallbackValues,
-		candidateSlots: params.candidateSlots,
-	});
-}
-
 function rankRerankCandidates(
 	included: readonly RecallCandidateItem[],
 	verdicts: Awaited<ReturnType<BoolClassifier>>,
@@ -269,7 +240,7 @@ function rankRerankCandidates(
 	const selected = relevant
 		.filter((row) => {
 			if (row.item.matchedScope === "other-project") return false;
-			if (row.item.scope === "project" && row.item.projectScoped === false) return false;
+			if (row.item.scope === "project" && row.item.projectScoped !== true) return false;
 			if (row.item.projectScoped === true) return true;
 			const lexicalText = [row.item.title, row.item.path, row.item.summary].filter(Boolean).join(" ");
 			return (
@@ -287,75 +258,32 @@ function rankRerankCandidates(
 function unrankedResult(
 	candidateCount: number,
 	reason: string,
+	errorKind?: RecallErrorKind,
 ): {
 	selected: RecallCandidateItem[];
 	summary: RecallRerankSummary;
 } {
 	return {
 		selected: [],
-		summary: buildRerankSummary({ totalCandidates: candidateCount, keptTitles: [], fallbackReason: reason }),
+		summary: buildRerankSummary({
+			totalCandidates: candidateCount,
+			keptTitles: [],
+			fallbackReason: reason,
+			...(errorKind ? { errorKind } : {}),
+		}),
 	};
 }
 
-export async function rerankCandidates(
-	pi: ExtensionAPI,
-	modelLabel: string,
-	engine: RecallDecisionEngine,
-	classify: BoolClassifier | undefined,
-	enabled: boolean,
-	requestText: string,
-	candidates: readonly RecallCandidateItem[],
-	timeoutMs?: number,
-): Promise<{
-	traceId?: string;
-	selected: RecallCandidateItem[];
-	candidateSlots?: Record<string, string>;
-	summary?: RecallRerankSummary;
-}> {
-	if (candidates.length === 0) return { selected: [] };
-	if (!classify || !enabled) {
-		return unrankedResult(candidates.length, !enabled ? "disabled" : "classifier-unavailable");
-	}
-	const capped = candidates.slice(0, RERANK_MAX_CANDIDATES);
-	const { lines, included, questions, candidatesText } = packRerankCandidates(
-		capped,
-		RERANK_ITEM_MAX_CHARS,
-		RERANK_TOTAL_MAX_CHARS,
-	);
-	const traceId = randomUUID();
-	const candidateSlots = buildCandidateSlotMap(included);
-	const scrubbedReq = doubleScrubRecall(requestText, 600);
-	const startedAt = Date.now();
-	const outcome = await raceWithTimeout(
-		classify({ request: scrubbedReq, candidates: candidatesText }, questions, timeoutMs).then(
-			(value) => ({ value }),
-			(error: unknown) => ({ errorKind: classifyRecallError(error) }),
-		),
-		timeoutMs,
-	);
-	const verdicts = outcome && "value" in outcome ? outcome.value : undefined;
-	const errorKind = !outcome
-		? "timeout"
-		: "errorKind" in outcome
-			? outcome.errorKind
-			: verdicts
-				? undefined
-				: "parse_error";
-	const latencyMs = Date.now() - startedAt;
-	const lowConf = !verdicts || !Object.values(verdicts).some((v) => v.confidence >= RECALL_RERANK_THRESHOLD);
-	emitRerankCorpus(pi, {
-		traceId,
-		modelLabel,
-		engine,
-		latencyMs,
-		request: scrubbedReq,
-		candidates: candidatesText,
-		verdicts,
-		lowConf,
-		errorKind,
-		fallbackValues: Object.fromEntries(lines.map((_, i) => [`c${i}`, false])),
-		candidateSlots,
-	});
+function buildFinalRerankResult(
+	traceId: string,
+	included: readonly RecallCandidateItem[],
+	verdicts: Awaited<ReturnType<BoolClassifier>>,
+	scrubbedReq: string,
+	candidateSlots: Record<string, string>,
+	errorKind: RecallErrorKind | undefined,
+	lowConf: boolean,
+	latencyMs: number,
+) {
 	if (!verdicts) {
 		const summary = buildRerankSummary({
 			totalCandidates: included.length,
@@ -375,4 +303,79 @@ export async function rerankCandidates(
 		latencyMs,
 	});
 	return { traceId, selected, candidateSlots, summary };
+}
+
+export async function rerankCandidates(
+	pi: ExtensionAPI,
+	modelLabel: string,
+	engine: RecallDecisionEngine,
+	classify: BoolClassifier | undefined,
+	enabled: boolean,
+	requestText: string,
+	candidates: readonly RecallCandidateItem[],
+	timeoutMs?: number,
+	signal?: AbortSignal,
+): Promise<{
+	traceId?: string;
+	selected: RecallCandidateItem[];
+	candidateSlots?: Record<string, string>;
+	summary?: RecallRerankSummary;
+}> {
+	if (candidates.length === 0) return { selected: [] };
+	if (signal?.aborted) return unrankedResult(candidates.length, "aborted", "aborted");
+	if (!classify || !enabled) {
+		return unrankedResult(candidates.length, !enabled ? "disabled" : "classifier-unavailable");
+	}
+	const { lines, included, questions, candidatesText } = packRerankCandidates(
+		candidates.slice(0, RERANK_MAX_CANDIDATES),
+		RERANK_ITEM_MAX_CHARS,
+		RERANK_TOTAL_MAX_CHARS,
+	);
+	const traceId = randomUUID();
+	const candidateSlots = buildCandidateSlotMap(included);
+	const scrubbedReq = doubleScrubRecall(requestText, 600);
+	const startedAt = Date.now();
+	const outcome = await raceWithTimeout(
+		classify({ request: scrubbedReq, candidates: candidatesText }, questions, timeoutMs).then(
+			(value) => ({ value }),
+			(error: unknown) => ({ errorKind: classifyRecallError(error) }),
+		),
+		timeoutMs,
+		signal,
+	);
+	const verdicts = outcome && "value" in outcome ? outcome.value : undefined;
+	const errorKind = !outcome
+		? signal?.aborted
+			? "aborted"
+			: "timeout"
+		: "errorKind" in outcome
+			? outcome.errorKind
+			: verdicts
+				? undefined
+				: "parse_error";
+	const latencyMs = Date.now() - startedAt;
+	const lowConf = !verdicts || !Object.values(verdicts).some((v) => v.confidence >= RECALL_RERANK_THRESHOLD);
+	emitBoolDecisionCorpus(pi, {
+		traceId,
+		question: "recall-rerank.v1",
+		modelLabel,
+		engine,
+		latencyMs,
+		input: { request: scrubbedReq, candidates: candidatesText },
+		verdicts,
+		lowConf,
+		errorKind,
+		fallbackValues: Object.fromEntries(lines.map((_, i) => [`c${i}`, false])),
+		candidateSlots,
+	});
+	return buildFinalRerankResult(
+		traceId,
+		included,
+		verdicts,
+		scrubbedReq,
+		candidateSlots,
+		errorKind,
+		lowConf,
+		latencyMs,
+	);
 }

@@ -97,7 +97,10 @@ async function recoverMissingGateKeys(
 			break;
 		}
 		const avail = remainingMs();
-		if (!Number.isFinite(avail) || avail < MIN_GATE_STEP_MS) break;
+		if (!Number.isFinite(avail) || avail < MIN_GATE_STEP_MS) {
+			lastError = lastError ?? "budget_exhausted";
+			break;
+		}
 		const single = await runSingleClassify(
 			classify,
 			state,
@@ -113,9 +116,10 @@ async function recoverMissingGateKeys(
 		lastError = single.errorKind ?? lastError ?? "parse_error";
 		if (NON_RETRYABLE_GATE_ERRORS.has(lastError)) break;
 	}
-	const recoveredCount = Object.keys(merged).length;
-	if (recoveredCount === GATE_KEYS.length) return { verdicts: merged };
-	if (recoveredCount > 0) return { verdicts: merged, ...(lastError ? { errorKind: lastError } : {}) };
+	if (GATE_KEYS.every((key) => Boolean(merged[key]))) return { verdicts: merged };
+	if (GATE_KEYS.some((key) => Boolean(merged[key]))) {
+		return { verdicts: merged, ...(lastError ? { errorKind: lastError } : {}) };
+	}
 	return { errorKind: lastError ?? "parse_error" };
 }
 
@@ -128,16 +132,19 @@ async function classifyGate(
 	signal?: AbortSignal,
 ): Promise<{ verdicts?: GateVerdicts; errorKind?: RecallErrorKind }> {
 	if (signal?.aborted) return { errorKind: "aborted" };
-	if (!classify) return { errorKind: "model_unavailable" };
 	const avail = remainingMs();
 	const budgetMs = Number.isFinite(avail) ? Math.min(maxStepMs, avail) : 0;
 	if (budgetMs < MIN_GATE_STEP_MS) return { errorKind: "budget_exhausted" };
+	if (!classify) return { errorKind: "model_unavailable" };
 	const first = await runSingleClassify(classify, state, GATE_QUESTIONS, budgetMs, signal);
 	const hasAllKeys = first.verdicts !== undefined && GATE_KEYS.every((key) => Boolean(first.verdicts?.[key]));
 	if (hasAllKeys || signal?.aborted) return first;
 	if (first.errorKind && NON_RETRYABLE_GATE_ERRORS.has(first.errorKind)) return first;
 	const nextAvail = remainingMs();
-	if (engine === "laya-local" && Number.isFinite(nextAvail) && nextAvail >= MIN_GATE_STEP_MS) {
+	if (engine === "laya-local") {
+		if (!Number.isFinite(nextAvail) || nextAvail < MIN_GATE_STEP_MS) {
+			return { ...first, errorKind: first.errorKind ?? "budget_exhausted" };
+		}
 		return recoverMissingGateKeys(
 			classify,
 			state,
@@ -194,7 +201,7 @@ export async function runRecallGateEvaluation(
 					{ needVault: false, needSessionRecall: false, needTemporal: false },
 					probeWaitMs,
 					params.requestContext,
-					{ includeLocal: false },
+					{ includeLocal: false, signal: params.signal },
 				)
 			: { candidates: [], hasVault: false };
 	const scrubbedReq = doubleScrubRecall(params.promptText, 1_000);

@@ -5,11 +5,15 @@ const TIMEOUT_MESSAGE_RE = /\b(timeout|timed?\s*out|deadline|etimedout)\b/i;
 const ABORT_MESSAGE_RE = /\b(abort(?:ed)?|cancel(?:led|ed)?)\b/i;
 const PARSE_MESSAGE_RE = /\b(json|parse|syntax|malformed|unexpected\s+token|schema)\b/i;
 
+function scrubSingleLine(raw: string): string {
+	const firstLine = raw.split(/[\r\n]/, 1)[0]?.trim() ?? "";
+	return scrubText(firstLine, 160).trim();
+}
+
 function sanitizeClassifierDetail(errorMessage: unknown, fallback: string): string {
-	if (typeof errorMessage !== "string" || !errorMessage.trim()) return fallback;
-	const firstLine = errorMessage.split(/\r?\n/, 1)[0]?.trim() ?? "";
-	const scrubbed = scrubText(firstLine, 160).trim();
-	return scrubbed || fallback;
+	const safeFallback = scrubSingleLine(fallback) || "unknown";
+	if (typeof errorMessage !== "string" || !errorMessage.trim()) return safeFallback;
+	return scrubSingleLine(errorMessage) || safeFallback;
 }
 
 export function createClassifierStopError(stopReason: string, errorMessage?: unknown): Error {

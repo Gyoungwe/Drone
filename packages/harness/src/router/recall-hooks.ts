@@ -191,25 +191,24 @@ async function collectPreTurnCandidates(
 					.map((tag) => tag.trim())
 					.filter(Boolean),
 			},
-			{ includeLocal: needTemporal || needSessionRecall },
+			{ includeLocal: needTemporal || needSessionRecall, signal: params.signal },
 		);
 		candidates = rankCoarseCandidates(params.promptText, retrieved.candidates);
 		knowledgeCount = retrieved.knowledgeCount ?? knowledgeCount;
 	}
 	const rerankBudget = params.remainingMs();
-	const canRerank =
-		!params.signal?.aborted &&
-		params.settings.jev?.recallRerank !== false &&
-		rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
+	const rerankAllowed = params.settings.jev?.recallRerank !== false;
+	const canRerank = !params.signal?.aborted && rerankAllowed && rerankBudget >= PRE_TURN_RECALL_MIN_STEP_MS;
 	const reranked = await rerankCandidates(
 		pi,
 		params.modelLabel,
 		params.engine,
 		params.classify,
-		canRerank,
+		params.signal?.aborted ? rerankAllowed : canRerank,
 		params.promptText,
 		candidates,
 		canRerank ? rerankBudget : undefined,
+		params.signal,
 	);
 	return {
 		projectTags: params.projectTags,
@@ -257,10 +256,12 @@ export async function runPreTurnRecall(
 	const deadline = now() + budgetMs;
 	const remainingMs = () => deadline - now();
 	const classify =
-		classifierOverride ??
-		(await createBoolClassifier(ctx.modelRegistry, settings, coldStart, options?.signal).catch(
-			() => undefined,
-		));
+		budgetMs < PRE_TURN_RECALL_MIN_STEP_MS
+			? undefined
+			: (classifierOverride ??
+				(await createBoolClassifier(ctx.modelRegistry, settings, coldStart, options?.signal).catch(
+					() => undefined,
+				)));
 	const modelLabel = resolveModelLabel(settings);
 	const gateTraceId = randomUUID();
 	const gate = await runRecallGateEvaluation(pi, classify, {

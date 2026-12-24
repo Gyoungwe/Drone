@@ -15,7 +15,7 @@ import {
 	resolveMemoryProposal,
 } from "./memory-proposal-resolve";
 import { listRecentAcceptedMemories } from "./memory-proposal-scope";
-import { assertPathWithinRoots, publicPath, resolveCanonicalPath } from "./workspace";
+import { assertPathWithinRoots, isProtectedRoot, publicPath, resolveCanonicalPath } from "./workspace";
 
 const realpathNative = promisify(fsRealpath.native);
 
@@ -59,7 +59,7 @@ async function allowedMemoryRoots(ctx: NshHostContext): Promise<string[]> {
 	for (const raw of candidates) {
 		if (!raw?.trim()) continue;
 		const canonical = await resolveCanonicalPath(raw).catch(() => "");
-		if (!canonical || seen.has(canonical)) continue;
+		if (!canonical || isProtectedRoot(canonical) || seen.has(canonical)) continue;
 		const safe = await publicPath(ctx, canonical).catch(() => "");
 		if (!safe) continue;
 		seen.add(safe);
