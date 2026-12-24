@@ -1,6 +1,7 @@
 import type { JsonRpcMessage, McpTransport, McpTransportMessageListener } from "@earendil-works/pi-mcp";
 import { expect, it, vi } from "vitest";
 import { createLazyMcpExtension } from "./mcp-lazy-extension";
+import { McpResourceToolAggregator } from "./mcp-lazy-resources";
 import { HostMcpTransportPool } from "./mcp-transport-pool";
 import type {
 	ExtensionAPI,
@@ -171,4 +172,98 @@ it("preserves mcp_servers prompt, aggregates resource tools across eager + 2 laz
 	await vi.waitFor(() => expect(pool.activeCount()).toBe(1));
 	await h.emit("session_shutdown");
 	expect(pool.activeCount()).toBe(0);
+});
+
+it("keeps widest resource exposure (direct > deferred) and preserves structuredContent across lazy wake (R3-F1)", async () => {
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 60_000,
+		baseFactory: (entry) => makeResourceTransport(entry.name),
+	});
+	const servers: McpServerEntry[] = [
+		{
+			name: "eager-direct",
+			scope: "global",
+			source: "/tmp/mcp.json",
+			config: { command: "npx", exposure: "direct" },
+		},
+		{
+			name: "playwright",
+			scope: "global",
+			source: "/tmp/mcp.json",
+			config: { command: "npx", exposure: "deferred" },
+		},
+	];
+	const h = makeHarness();
+	createLazyMcpExtension({
+		transportPool: pool,
+		loadConfig: () => ({ servers: [...servers], errors: [] }),
+	})(h.pi);
+
+	await h.emit("session_start");
+	await vi.waitFor(() => expect(pool.activeCount()).toBe(1));
+	expect(h.tools.get("list_mcp_resources")?.exposure).toBe("direct");
+
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "playwright" } });
+	expect(pool.activeCount()).toBe(2);
+	expect(h.tools.get("list_mcp_resources")?.exposure).toBe("direct");
+
+	const res = (await h.tools.get("list_mcp_resources")?.execute("tc1", {}, undefined, undefined, h.ctx)) as {
+		structuredContent?: { resources?: Array<{ server: string }> };
+	};
+	expect(res.structuredContent?.resources?.map((r) => r.server).sort()).toEqual([
+		"eager-direct",
+		"playwright",
+	]);
+	await h.emit("session_shutdown");
+});
+
+it("recomputes widest exposure on unregisterOwner, skips hidden owners, and merges structuredContent + errors (R3-F1)", async () => {
+	const h = makeHarness();
+	h.pi.setActiveTools(["tool_search", "list_mcp_resources"]);
+	const agg = new McpResourceToolAggregator(h.pi);
+	const hiddenExec = vi.fn(async () => ({
+		content: [{ type: "text" as const, text: '{"resources":[{"uri":"res://hidden"}]}' }],
+		details: {},
+	}));
+	const makeDef = (
+		exposure: ToolDefinition["exposure"],
+		structuredContent: Record<string, unknown>,
+		exec?: ToolDefinition["execute"],
+	): ToolDefinition =>
+		({
+			name: "list_mcp_resources",
+			label: "list_mcp_resources",
+			description: "list",
+			exposure,
+			execute:
+				exec ??
+				(async () => ({
+					content: [{ type: "text" as const, text: "truncated-preview" }],
+					structuredContent,
+					details: {},
+				})),
+		}) as unknown as ToolDefinition;
+
+	agg.register("owner-direct", makeDef("direct", { resources: [{ uri: "res://a" }], errors: ["err-a"] }));
+	agg.register("owner-deferred", makeDef("deferred", { resources: [{ uri: "res://b" }], errors: ["err-b"] }));
+	agg.register("owner-hidden", makeDef("hidden", { resources: [{ uri: "res://h" }] }, hiddenExec));
+	expect(h.tools.get("list_mcp_resources")?.exposure).toBe("direct");
+
+	const merged = (await h.tools
+		.get("list_mcp_resources")
+		?.execute("tc1", {}, undefined, undefined, h.ctx)) as {
+		structuredContent?: { resources?: Array<{ uri: string }>; errors?: string[] };
+	};
+	expect(hiddenExec).not.toHaveBeenCalled();
+	expect(merged.structuredContent).toEqual({
+		resources: [{ uri: "res://a" }, { uri: "res://b" }],
+		errors: ["err-a", "err-b"],
+	});
+
+	agg.unregisterOwner("owner-direct");
+	expect(h.tools.get("list_mcp_resources")?.exposure).toBe("deferred");
+	expect(h.pi.getActiveTools()).not.toContain("list_mcp_resources");
+
+	agg.unregisterOwner("owner-deferred");
+	expect(h.tools.get("list_mcp_resources")?.exposure).toBe("hidden");
 });
