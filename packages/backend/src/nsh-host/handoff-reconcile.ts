@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { loadPiBotsStoreSync, type PiBotsStoreReadDiagnostic } from "../extensions/pi-bots-bridge";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
@@ -78,9 +78,9 @@ function cleanSummary(text: string): string {
 
 function normalizeDiagPath(filePath: string, agentDir: string): string {
 	try {
-		const realBase = realpathSync(agentDir);
+		const realBase = realpathSync.native(agentDir);
 		const rel = relative(realBase, filePath);
-		if (rel && !rel.startsWith("..")) return join(agentDir, rel);
+		if (rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return join(agentDir, rel);
 	} catch {
 		// Fall back to the reported path when agentDir cannot be resolved.
 	}

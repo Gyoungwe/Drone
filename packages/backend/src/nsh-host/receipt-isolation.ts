@@ -12,6 +12,7 @@ export interface PlanIsolationIndex {
 	readonly ok: boolean;
 	readonly plans: readonly ResearchPlanSnapshot[];
 	readonly isolatedSessionIds: ReadonlySet<string>;
+	readonly isolatedAssigneeKeysByPlan?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface PlanIsolationScope {
@@ -21,18 +22,38 @@ export interface PlanIsolationScope {
 	readonly plansFailed?: boolean;
 	readonly plans?: readonly ResearchPlanSnapshot[];
 	readonly isolatedSessionIds?: ReadonlySet<string>;
+	readonly isolatedAssigneeKeysByPlan?: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+function matchesAssigneeKey(assigneeKey: string, runTo: string): boolean {
+	return Boolean(runTo) && (assigneeKey === runTo || assigneeKey.startsWith(`${runTo}:`));
+}
+
+function hasIsolatedAssignee(
+	isolatedAssigneeKeysByPlan: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+	planId: string,
+	runTo: string,
+): boolean {
+	const keys = isolatedAssigneeKeysByPlan?.get(planId);
+	if (!keys || !runTo) return false;
+	for (const key of keys) if (matchesAssigneeKey(key, runTo)) return true;
+	return false;
 }
 
 function entryExistsNoFollow(filePath: string): boolean {
 	return Boolean(lstatSync(filePath, { throwIfNoEntry: false }));
 }
 
-export function hasPlanStoreFiles(agentDir: string): boolean {
-	const store = loadPiBotsStoreSync();
+export function hasPlanStoreFiles(agentDir: string, extensionRoots?: readonly string[]): boolean {
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (store) return store.hasPlanStoreFiles(agentDir);
+	const baseSt = lstatSync(agentDir, { throwIfNoEntry: false });
+	if (baseSt && (baseSt.isSymbolicLink() || !baseSt.isDirectory())) return true;
+	if (!baseSt) return false;
 	const dir = join(agentDir, "pi-bots");
 	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
-	if (dirSt?.isSymbolicLink()) return true;
+	if (dirSt && (dirSt.isSymbolicLink() || !dirSt.isDirectory())) return true;
+	if (!dirSt) return false;
 	return (
 		entryExistsNoFollow(join(dir, "plans.sqlite")) ||
 		entryExistsNoFollow(join(dir, "plans.sqlite-wal")) ||
@@ -41,10 +62,19 @@ export function hasPlanStoreFiles(agentDir: string): boolean {
 	);
 }
 
-export async function loadPlanIsolationIndex(agentDir: string, cwd: string): Promise<PlanIsolationIndex> {
-	const store = loadPiBotsStoreSync();
+export async function loadPlanIsolationIndex(
+	agentDir: string,
+	cwd: string,
+	extensionRoots?: readonly string[],
+): Promise<PlanIsolationIndex> {
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (!store) {
-		return hasPlanStoreFiles(agentDir)
+		return hasPlanStoreFiles(agentDir, extensionRoots)
+			? { ok: false, plans: [], isolatedSessionIds: new Set() }
+			: { ok: true, plans: [], isolatedSessionIds: new Set() };
+	}
+	if (!store.canonicalizeProjectDirSync(cwd)) {
+		return hasPlanStoreFiles(agentDir, extensionRoots)
 			? { ok: false, plans: [], isolatedSessionIds: new Set() }
 			: { ok: true, plans: [], isolatedSessionIds: new Set() };
 	}
@@ -57,6 +87,7 @@ export async function loadPlanIsolationIndex(agentDir: string, cwd: string): Pro
 		ok: true,
 		plans: plansRes.plans.map((p) => adaptProjectedPlanBoard(p, blind)),
 		isolatedSessionIds: blind.sessionIds,
+		isolatedAssigneeKeysByPlan: blind.isolatedAssigneeKeysByPlan,
 	};
 }
 
@@ -73,12 +104,17 @@ export function resolveMemberDisplayName(
 export function isRunIsolatedInPlan(
 	plan: ResearchPlanSnapshot,
 	run: { to: string; sessionId: string },
-	options?: { readonly isolatedSessionIds?: ReadonlySet<string>; readonly strictUnassigned?: boolean },
+	options?: {
+		readonly isolatedSessionIds?: ReadonlySet<string>;
+		readonly isolatedAssigneeKeysByPlan?: ReadonlyMap<string, ReadonlySet<string>>;
+		readonly strictUnassigned?: boolean;
+	},
 ): boolean {
 	if (options?.isolatedSessionIds?.has(run.sessionId)) return true;
+	const runTo = normKey(run.to);
+	if (hasIsolatedAssignee(options?.isolatedAssigneeKeysByPlan, plan.planId, runTo)) return true;
 	const isolatedTickets = plan.tickets.filter((t) => t.blindVisibility === "isolated" && t.status !== "done");
 	if (isolatedTickets.length === 0) return false;
-	const runTo = normKey(run.to);
 	const matchingMembers = (plan.members ?? []).filter(
 		(m) =>
 			m.childSessionId === run.sessionId ||
@@ -88,11 +124,11 @@ export function isRunIsolatedInPlan(
 	for (const ticket of isolatedTickets) {
 		const ticketIdKey = normKey(ticket.id);
 		const ticketAssigneeKey = ticket.assigneeBotId ? normKey(ticket.assigneeBotId) : "";
-		if (ticketAssigneeKey && ticketAssigneeKey === runTo) return true;
+		if (ticketAssigneeKey && matchesAssigneeKey(ticketAssigneeKey, runTo)) return true;
 		if (ticket.childSessionId && ticket.childSessionId === run.sessionId) return true;
 		for (const member of matchingMembers) {
 			if (member.currentTicketId && normKey(member.currentTicketId) === ticketIdKey) return true;
-			if (ticketAssigneeKey && normKey(member.memberId) === ticketAssigneeKey) return true;
+			if (ticketAssigneeKey && matchesAssigneeKey(ticketAssigneeKey, normKey(member.memberId))) return true;
 			if (!member.childSessionId && normKey(member.memberId) === runTo) return true;
 		}
 		if (
@@ -109,9 +145,12 @@ export function checkLedgerIsolationSync(
 	agentDir: string,
 	planId: string | undefined,
 	run: { cwd: string; to: string; sessionId: string },
+	extensionRoots?: readonly string[],
 ): boolean {
-	const store = loadPiBotsStoreSync();
-	if (!store) return !hasPlanStoreFiles(agentDir) && !planId;
+	const store = loadPiBotsStoreSync(extensionRoots);
+	if (!store || !store.canonicalizeProjectDirSync(run.cwd)) {
+		return !hasPlanStoreFiles(agentDir, extensionRoots) && !planId;
+	}
 	const blind = store.readIsolatedBlindSessions(agentDir, {
 		projectDir: run.cwd,
 		...(planId ? { planIds: [planId] } : {}),
@@ -128,11 +167,12 @@ export function checkLedgerIsolationSync(
 	if (plansRes.plans.length === 0) return true;
 	const runTo = normKey(run.to);
 	for (const rawPlan of plansRes.plans) {
-		if (blind.isolatedAssigneeKeysByPlan.get(rawPlan.planId)?.has(runTo)) return false;
+		if (hasIsolatedAssignee(blind.isolatedAssigneeKeysByPlan, rawPlan.planId, runTo)) return false;
 		const plan = adaptProjectedPlanBoard(rawPlan);
 		if (
 			isRunIsolatedInPlan(plan, run, {
 				isolatedSessionIds: blind.sessionIds,
+				isolatedAssigneeKeysByPlan: blind.isolatedAssigneeKeysByPlan,
 				strictUnassigned: Boolean(planId),
 			})
 		) {
@@ -150,7 +190,11 @@ export function checkRunPlanIsolationSync(
 ): { allowed: boolean; displayName?: string } {
 	if (scope?.plansFailed) return { allowed: false };
 	if (scope?.plansLoaded) {
-		const opts = { isolatedSessionIds: scope.isolatedSessionIds, strictUnassigned: Boolean(planId) };
+		const opts = {
+			isolatedSessionIds: scope.isolatedSessionIds,
+			isolatedAssigneeKeysByPlan: scope.isolatedAssigneeKeysByPlan,
+			strictUnassigned: Boolean(planId),
+		};
 		if (planId) {
 			const plan = scope.plans?.find(
 				(p) => p.planId === planId && Boolean(p.projectDir && areSameProjectPathsSync(p.projectDir, run.cwd)),

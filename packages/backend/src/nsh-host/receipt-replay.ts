@@ -148,7 +148,13 @@ export async function preloadReceiptScope(
 	if (!needsPlanCheck) return scope;
 	const idx = await loadPlanIsolationIndex(agentDir, scope.cwd);
 	return idx.ok
-		? { ...scope, plansLoaded: true, plans: idx.plans, isolatedSessionIds: idx.isolatedSessionIds }
+		? {
+				...scope,
+				plansLoaded: true,
+				plans: idx.plans,
+				isolatedSessionIds: idx.isolatedSessionIds,
+				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+			}
 		: { ...scope, plansFailed: true };
 }
 

@@ -120,6 +120,7 @@ function isDuplicateOutcome(existing: BatchMemberState | undefined, input: Child
 		existing &&
 			existing.status !== "running" &&
 			existing.status === input.status &&
+			existing.outcome === input.outcome &&
 			existing.summary === input.summary &&
 			existing.needsInputReason === input.needsInputReason &&
 			existing.handoffId === input.handoffId,

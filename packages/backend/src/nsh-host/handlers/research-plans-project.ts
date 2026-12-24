@@ -125,7 +125,7 @@ function adaptProjectedTicket(raw: Rec): ResearchTicketSnapshot | null {
 	if (!id) return null;
 	const pendingParamCard = projectParamCard(raw.pendingParamCard);
 	const frozenPlanRef = projectFrozenRef(raw.frozenPlanRef);
-	const assigneeBotId = asStr(raw.assigneeBotId);
+	const assigneeBotId = asStr(raw.assigneeBotId) ?? asStr(raw.claimedBy);
 	const childSessionId = asStr(raw.childSessionId);
 	const operationId = asStr(raw.operationId);
 	const retryReason = asStr(raw.retryReason);

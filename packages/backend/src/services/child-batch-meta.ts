@@ -1,4 +1,10 @@
-import { redactSecrets, sanitizeUntrustedText, type TaintTrustTier } from "@gyoungwe/drone-contracts";
+import {
+	redactSecrets,
+	sanitizeUntrustedText,
+	type TaintTrustTier,
+	UNTRUSTED_DATA_END,
+	UNTRUSTED_DATA_START,
+} from "@gyoungwe/drone-contracts";
 import {
 	loadPiBotsBatchProtocolSync,
 	type PiBotsBatchFlushReason,
@@ -14,14 +20,7 @@ import type {
 export function isTerminalBatchState(state: string): boolean {
 	const protocol = loadPiBotsBatchProtocolSync();
 	if (protocol) return protocol.isTerminalBatchState(state);
-	return (
-		state === "finished" ||
-		state === "cancelled" ||
-		state === "needs_input" ||
-		state === "paused" ||
-		state === "parked" ||
-		state === "stalled"
-	);
+	return state !== "running" && state !== "queued";
 }
 
 export function buildBatchWakeupDetails(input: {
@@ -50,7 +49,7 @@ export function buildBatchWakeupDetails(input: {
 
 export function mapRunToBatchStatus(state: string, outcome?: string): ChildBatchTerminalStatus {
 	if (outcome === "cancelled" || state === "cancelled") return "aborted";
-	if (outcome === "failed") return "failed";
+	if (outcome === "failed" || outcome === "stopped_without_report") return "failed";
 	if (state === "needs_input") return "needs_input";
 	if (outcome === "blocked" || state === "paused" || state === "parked" || state === "stalled") {
 		return "blocked";
@@ -138,6 +137,8 @@ export function toBatchMemberSnapshot(
 	};
 }
 
+const BLOCKED_STATES = new Set(["blocked", "paused", "parked", "stalled"]);
+
 export function resolveBatchFlushReasonWithFallback(
 	snapshots: readonly PiBotsBatchMemberSnapshot[],
 	timedOut: boolean,
@@ -147,11 +148,45 @@ export function resolveBatchFlushReasonWithFallback(
 	if (protocol) return protocol.resolveBatchFlushReason(snapshots, { timedOut });
 	if (timedOut) return "timeout";
 	if (snapshots.some((m) => m.state === "needs_input")) return "needs_input";
-	if (snapshots.some((m) => m.status === "blocked" || m.outcome === "blocked" || m.state === "paused")) {
+	if (
+		snapshots.some(
+			(m) =>
+				m.state !== "needs_input" &&
+				(BLOCKED_STATES.has(m.state) || m.status === "blocked" || m.outcome === "blocked"),
+		)
+	) {
 		return "blocked";
 	}
-	if (snapshots.some((m) => m.status === "failed" || m.outcome === "failed")) return "failed";
+	if (
+		snapshots.some(
+			(m) => m.status === "failed" || m.outcome === "failed" || m.outcome === "stopped_without_report",
+		)
+	) {
+		return "failed";
+	}
 	return "all_settled";
+}
+
+function formatFallbackToken(raw: string): string {
+	return sanitizeUntrustedText(raw)
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(/\s+/gu, " ")
+		.trim();
+}
+
+function formatFallbackMemberLine(m: PiBotsBatchMemberSnapshot): string {
+	const meta = [
+		`state=${formatFallbackToken(m.state)}`,
+		`outcome=${formatFallbackToken(m.outcome ?? m.status)}`,
+	];
+	if (m.verdict) meta.push(`verdict=${formatFallbackToken(m.verdict)}`);
+	if (m.handoffId) meta.push(`handoff=${formatFallbackToken(m.handoffId)}`);
+	const notes: string[] = [];
+	if (m.blockingReason) notes.push(`blocking: ${formatFallbackToken(m.blockingReason).slice(0, 120)}`);
+	if (m.summary) notes.push(formatFallbackToken(m.summary).slice(0, 140));
+	if (m.reportPath) notes.push(`report: ${formatFallbackToken(m.reportPath).slice(0, 120)}`);
+	const suffix = notes.length > 0 ? ` — ${notes.join(" | ")}` : "";
+	return `- ${formatFallbackToken(m.botId)} (${formatFallbackToken(m.runId)}): ${meta.join(", ")}${suffix}`;
 }
 
 function buildBatchInstruction(reason: PiBotsBatchFlushReason, hasUntrusted: boolean): string {
@@ -176,24 +211,27 @@ export function formatBatchSummaryWithFallback(input: {
 	readonly extensionRoots?: readonly string[];
 }): string {
 	const runningCount = Math.max(0, input.totalCount - input.settledCount);
-	const protocol = loadPiBotsBatchProtocolSync(input.extensionRoots);
-	const core = protocol
-		? protocol.formatBatchSummary({
-				batchId: input.batchId,
-				reason: input.reason,
-				members: input.snapshots,
-				settledCount: input.settledCount,
-				totalCount: input.totalCount,
-				runningCount,
-			})
-		: [
-				`[subagent-batch ${input.batchId}] reason=${input.reason} (${input.settledCount}/${input.totalCount} settled, ${runningCount} running)`,
-				...input.snapshots.map((m) => {
-					const body = m.summary ? sanitizeUntrustedText(m.summary) : "";
-					return `- ${m.botId} (${m.runId}): state=${m.state}, outcome=${m.outcome ?? m.status}${body ? ` — ${body}` : ""}`;
-				}),
-			].join("\n");
 	const hasUntrusted = input.members.some(isUntrustedMember);
+	const protocol = loadPiBotsBatchProtocolSync(input.extensionRoots);
+	let core: string;
+	if (protocol) {
+		core = protocol.formatBatchSummary({
+			batchId: input.batchId,
+			reason: input.reason,
+			members: input.snapshots,
+			settledCount: input.settledCount,
+			totalCount: input.totalCount,
+			runningCount,
+		});
+	} else {
+		const rawCore = [
+			`[subagent-batch ${formatFallbackToken(input.batchId)}] reason=${input.reason} (${input.settledCount}/${input.totalCount} settled, ${runningCount} running)`,
+			...input.snapshots.map(formatFallbackMemberLine),
+		].join("\n");
+		core = hasUntrusted
+			? `${UNTRUSTED_DATA_START}\n${sanitizeUntrustedText(rawCore)}\n${UNTRUSTED_DATA_END}`
+			: rawCore;
+	}
 	return `${core}\n${buildBatchInstruction(input.reason, hasUntrusted)}`;
 }
 

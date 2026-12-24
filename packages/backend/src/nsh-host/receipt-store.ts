@@ -151,7 +151,11 @@ async function resolvePlanAccess(
 		const plan = idx.plans.find((p) => p.planId === planId);
 		if (
 			!plan ||
-			isRunIsolatedInPlan(plan, run, { isolatedSessionIds: idx.isolatedSessionIds, strictUnassigned: true })
+			isRunIsolatedInPlan(plan, run, {
+				isolatedSessionIds: idx.isolatedSessionIds,
+				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+				strictUnassigned: true,
+			})
 		)
 			return { allowed: false };
 		return { allowed: true, displayName: resolveMemberDisplayName(plan, run) ?? initialDisplay };
@@ -160,7 +164,11 @@ async function resolvePlanAccess(
 	let displayName = initialDisplay;
 	for (const plan of idx.plans) {
 		if (
-			isRunIsolatedInPlan(plan, run, { isolatedSessionIds: idx.isolatedSessionIds, strictUnassigned: false })
+			isRunIsolatedInPlan(plan, run, {
+				isolatedSessionIds: idx.isolatedSessionIds,
+				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+				strictUnassigned: false,
+			})
 		)
 			return { allowed: false };
 		displayName = displayName ?? resolveMemberDisplayName(plan, run);
