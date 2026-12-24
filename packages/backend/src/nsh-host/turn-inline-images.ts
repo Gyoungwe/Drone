@@ -10,6 +10,7 @@ import {
 	sanitizeReceiptText,
 	WAKEUP_USER_MESSAGE_RE,
 } from "./receipt-projection";
+import { isNonWakeupUserMessage } from "./turn-deliverables";
 
 export const SHOW_IMAGE_TOOL_NAME = "show_image" as const;
 const MAX_TURN_IMAGES = 24;
@@ -272,19 +273,6 @@ export function attachTurnInlineImages(
 	}
 	flushTurn(turn);
 	return out;
-}
-
-function isNonWakeupUserMessage(message: unknown): boolean {
-	const rec = asRec(message);
-	if (rec?.role !== "user") return false;
-	const { content } = rec;
-	const text =
-		typeof content === "string"
-			? content
-			: Array.isArray(content)
-				? content.map((b) => (asRec(b)?.type === "text" ? String(asRec(b)?.text ?? "") : "")).join("")
-				: "";
-	return !text || !WAKEUP_USER_MESSAGE_RE.test(text.trimStart());
 }
 
 /** Resolves a live session's cwd synchronously from a `SessionService`-like handle, if available. */

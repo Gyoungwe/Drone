@@ -288,7 +288,7 @@ export function attachTurnDeliverables(
 	return out;
 }
 
-function isNonWakeupUserMessage(message: unknown): boolean {
+export function isNonWakeupUserMessage(message: unknown): boolean {
 	const rec = asRec(message);
 	if (rec?.role !== "user") return false;
 	const { content } = rec;
