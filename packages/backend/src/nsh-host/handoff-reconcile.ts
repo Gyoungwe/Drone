@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { join, relative } from "node:path";
+import { loadPiBotsStoreSync, type PiBotsStoreReadDiagnostic } from "../extensions/pi-bots-bridge";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
 import type { ChatMessage, SubagentHandoffSnapshot } from "./client-types";
@@ -75,71 +76,46 @@ function cleanSummary(text: string): string {
 		.slice(0, 160);
 }
 
-function readBoundedFd(fd: number, maxBytes: number): { text?: string; oversizedBytes?: number } {
-	const chunks: Buffer[] = [];
-	const scratch = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
-	let total = 0;
-	for (;;) {
-		const remaining = maxBytes + 1 - total;
-		const readBytes = readSync(fd, scratch, 0, Math.min(scratch.length, remaining), null);
-		if (readBytes <= 0) break;
-		total += readBytes;
-		if (total > maxBytes) return { oversizedBytes: total };
-		chunks.push(Buffer.from(scratch.subarray(0, readBytes)));
-	}
-	return { text: Buffer.concat(chunks, total).toString("utf8") };
-}
-
-function recordTooLarge(
-	filePath: string,
-	sizeBytes: number,
-	maxBytes: number,
-	diagnostics: ReconcileDiagnostic[],
-): undefined {
-	const diagnostic: ReconcileDiagnostic = {
-		code: "index_too_large",
-		filePath,
-		sizeBytes,
-		maxBytes,
-		excessBytes: sizeBytes - maxBytes,
-		recommendation: `Archive or prune ${filePath} (exceeds ${maxBytes} bytes by ${sizeBytes - maxBytes} bytes) and retry reconciliation.`,
-	};
-	diagnostics.push(diagnostic);
-	log.warn("pi-bots index exceeds reconciliation size limit", diagnostic);
-	return undefined;
-}
-
-export function readJsonBounded(
-	filePath: string,
-	maxBytes: number,
-	diagnostics: ReconcileDiagnostic[],
-): unknown {
-	let fd: number | undefined;
+function normalizeDiagPath(filePath: string, agentDir: string): string {
 	try {
-		fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
-		const st = fstatSync(fd);
-		if (!st.isFile()) return undefined;
-		if (st.size > maxBytes) return recordTooLarge(filePath, st.size, maxBytes, diagnostics);
-		const read = readBoundedFd(fd, maxBytes);
-		if (read.oversizedBytes !== undefined) {
-			return recordTooLarge(filePath, read.oversizedBytes, maxBytes, diagnostics);
-		}
-		return JSON.parse(read.text ?? "") as unknown;
-	} catch (error) {
-		const code = error && typeof error === "object" ? (error as NodeJS.ErrnoException).code : undefined;
-		if (code !== "ENOENT") {
-			const diagnostic: ReconcileDiagnostic = {
+		const realBase = realpathSync(agentDir);
+		const rel = relative(realBase, filePath);
+		if (rel && !rel.startsWith("..")) return join(agentDir, rel);
+	} catch {
+		// Fall back to the reported path when agentDir cannot be resolved.
+	}
+	return filePath;
+}
+
+function appendStoreDiagnostics(
+	storeDiagnostics: readonly PiBotsStoreReadDiagnostic[],
+	diagnostics: ReconcileDiagnostic[],
+	agentDir: string,
+): void {
+	for (const d of storeDiagnostics) {
+		const filePath = normalizeDiagPath(d.filePath, agentDir);
+		if (d.code === "file_too_large") {
+			const excessBytes = d.sizeBytes !== undefined ? Math.max(0, d.sizeBytes - d.maxBytes) : undefined;
+			const diag: ReconcileDiagnostic = {
+				code: "index_too_large",
+				filePath,
+				...(d.sizeBytes !== undefined ? { sizeBytes: d.sizeBytes } : {}),
+				maxBytes: d.maxBytes,
+				...(excessBytes !== undefined ? { excessBytes } : {}),
+				recommendation: `Archive or prune ${filePath} (exceeds ${d.maxBytes} bytes${excessBytes !== undefined ? ` by ${excessBytes} bytes` : ""}) and retry reconciliation.`,
+			};
+			diagnostics.push(diag);
+			log.warn("pi-bots index exceeds reconciliation size limit", diag);
+		} else {
+			const diag: ReconcileDiagnostic = {
 				code: "read_failed",
 				filePath,
-				maxBytes,
-				recommendation: `Inspect or repair ${filePath}: ${sanitizeErrorMessage(error instanceof Error ? error.message : String(error)).slice(0, 160)}`,
+				maxBytes: d.maxBytes,
+				recommendation: `Inspect or repair ${filePath}: ${sanitizeErrorMessage(d.message).slice(0, 160)}`,
 			};
-			diagnostics.push(diagnostic);
-			log.warn("pi-bots index reconciliation read failed", diagnostic);
+			diagnostics.push(diag);
+			log.warn("pi-bots index reconciliation read failed", diag);
 		}
-		return undefined;
-	} finally {
-		if (fd !== undefined) closeSync(fd);
 	}
 }
 
@@ -216,11 +192,14 @@ function loadLatestRunsBySession(
 	diagnostics: ReconcileDiagnostic[],
 ): Map<string, PersistedRun> {
 	const result = new Map<string, PersistedRun>();
-	const parsed = readJsonBounded(join(agentDir, "pi-bots", "runs.json"), MAX_RUNS_FILE_BYTES, diagnostics);
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return result;
-	const runs = (parsed as { v?: unknown; runs?: unknown }).runs;
-	if (!runs || typeof runs !== "object" || Array.isArray(runs)) return result;
-	for (const entry of Object.values(runs as Record<string, unknown>)) {
+	const store = loadPiBotsStoreSync();
+	if (!store) return result;
+	const ledger = store.readRunsLedger(agentDir, {
+		maxBytes: MAX_RUNS_FILE_BYTES,
+		sessionIds: targetSessionIds,
+	});
+	appendStoreDiagnostics(ledger.diagnostics, diagnostics, agentDir);
+	for (const entry of ledger.runs) {
 		const record = parseRunRecord(entry);
 		if (!record || !targetSessionIds.has(record.sessionId)) continue;
 		const prev = result.get(record.sessionId);
@@ -235,15 +214,16 @@ function readPersistedHandoff(
 	diagnostics: ReconcileDiagnostic[],
 	runId?: string,
 ): { handoff?: PersistedHandoff; isolated?: boolean } {
-	const safeId = handoffId.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
-	if (!safeId) return {};
-	const parsed = readJsonBounded(
-		join(agentDir, "pi-bots", "handoffs", `${safeId}.json`),
-		MAX_HANDOFF_FILE_BYTES,
-		diagnostics,
-	);
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-	const raw = parsed as Record<string, unknown>;
+	const store = loadPiBotsStoreSync();
+	if (!store) return {};
+	const res = store.readHandoffLedgerEntry(agentDir, handoffId, {
+		maxBytes: MAX_HANDOFF_FILE_BYTES,
+		...(runId ? { expectedRunId: runId } : {}),
+	});
+	appendStoreDiagnostics(res.diagnostics, diagnostics, agentDir);
+	if (res.isolated) return { isolated: true };
+	const raw = res.handoff as Record<string, unknown> | undefined;
+	if (!raw) return {};
 	if (isMarkedIsolated(raw)) return { isolated: true };
 	if (runId && typeof raw.runId === "string" && raw.runId !== runId) return {};
 	return {
