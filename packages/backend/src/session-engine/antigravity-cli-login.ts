@@ -35,7 +35,7 @@ export function runWithAntigravityLoginOptions<T>(
 	options: { manualCallback?: boolean } | undefined,
 	fn: () => Promise<T>,
 ): Promise<T> {
-	return options?.manualCallback !== undefined ? antigravityLoginOptionsStore.run(options, fn) : fn();
+	return antigravityLoginOptionsStore.run({ manualCallback: options?.manualCallback }, fn);
 }
 
 export function readAmbientAntigravityNoBrowser(): boolean | undefined {
@@ -146,14 +146,16 @@ function isAllowedAntigravityRedirectUri(raw: string): boolean {
 	const port = Number(m?.[2] ?? 0);
 	if (!m || !Number.isInteger(port) || port < 1 || port > 65_535) return false;
 	const rawPath = raw.slice(m[0].endsWith("/") ? m[0].length - 1 : m[0].length).split(/[?#]/, 1)[0] ?? "";
-	if (/\.\.|%2f|%5c|\\/iu.test(rawPath) || !URL.canParse(raw)) return false;
+	if (/\.\.|%2e|%2f|%5c|\\/iu.test(rawPath) || !URL.canParse(raw)) return false;
 	const u = new URL(raw);
 	return (
 		u.protocol === "http:" &&
 		(u.hostname === "localhost" || u.hostname === "127.0.0.1") &&
-		Number(u.port) === port &&
+		(u.port ? Number(u.port) : 80) === port &&
+		(rawPath || "/") === u.pathname &&
 		!u.username &&
 		!u.password &&
+		!u.search &&
 		!u.hash
 	);
 }

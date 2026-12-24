@@ -277,3 +277,94 @@ it("cancels active login and clears pending prompts via settings.cancelAuthorize
 	expect(events.some((e) => e.type === "auth_prompt_cleared")).toBe(true);
 	expect(await handlers["settings.cancelAuthorize"]("antigravity")).toEqual({ ok: true, cancelled: false });
 });
+
+it("blocks cross-provider mismatch, stale promptId fallthrough, and concurrent duplicate loopback relays", async () => {
+	let capturedLoginId = "";
+	const hooks: { finishLogin?: () => void; releaseServer?: () => void } = {};
+	let relayHits = 0;
+	const cbServer = await startLocalServer((_req, res) => {
+		relayHits += 1;
+		hooks.releaseServer = () => {
+			res.writeHead(200);
+			res.end("ok");
+		};
+	});
+	const { backend } = makeLoginHarness(async (loginId, _p, emit) => {
+		capturedLoginId = loginId;
+		emit({
+			loginId,
+			kind: "event",
+			event: {
+				type: "auth_url",
+				url: `https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=${encodeURIComponent(`http://localhost:${cbServer.port}/cb`)}&state=st-ok`,
+			},
+		});
+		await new Promise<void>((resolve) => {
+			hooks.finishLogin = resolve;
+		});
+		return { ok: true };
+	});
+	const mgr = createOAuthSessionManager({ emitEvent: () => undefined, backend });
+	const loginPromise = mgr.authorize(makeProvider("antigravity"), { openBrowser: false });
+	await new Promise((r) => setTimeout(r, 15));
+
+	// Cross-provider mismatch with valid loginId must fail
+	await expect(
+		mgr.respondAuthPrompt({
+			loginId: capturedLoginId,
+			provider: "openai-codex",
+			value: `http://localhost:${cbServer.port}/cb?code=1&state=st-ok`,
+		}),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+	// Explicit stale promptId must never fall through to Channel B loopback relay
+	await expect(
+		mgr.respondAuthPrompt({
+			loginId: capturedLoginId,
+			promptId: `${capturedLoginId}:stale`,
+			value: `http://localhost:${cbServer.port}/cb?code=1&state=st-ok`,
+		}),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+	await expect(
+		mgr.respondAuthPrompt("stale-prompt-only", `http://localhost:${cbServer.port}/cb?code=1&state=st-ok`),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+	expect(relayHits).toBe(0);
+
+	// Concurrent duplicate relay calls: second rejected while first is in-flight
+	const url = `http://localhost:${cbServer.port}/cb?code=once&state=st-ok`;
+	const first = mgr.respondAuthPrompt({ loginId: capturedLoginId, value: url });
+	await new Promise((r) => setTimeout(r, 15));
+	await expect(mgr.respondAuthPrompt({ loginId: capturedLoginId, value: url })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	hooks.releaseServer?.();
+	expect(await first).toEqual({ ok: true, via: "loopback" });
+	expect(relayHits).toBe(1);
+	hooks.finishLogin?.();
+	await loginPromise;
+});
+
+it("redacts secrets from OAuth errors and ignores unsafe auth_url events fail-closed", async () => {
+	const openBrowser = vi.fn(async () => undefined);
+	const { events, backend } = makeLoginHarness(async (loginId, _p, emit) => {
+		emit({ loginId, kind: "event", event: { type: "auth_url", url: "javascript:alert(1)" } });
+		return {
+			ok: false,
+			error:
+				"exchange failed: code=4/0A_SECRET_CODE access_token=ya29.SECRET_TOKEN http://localhost:1234/cb?code=4/0A_URL_SECRET",
+		};
+	});
+	const mgr = createOAuthSessionManager({ emitEvent: (ev) => events.push(ev), backend }, { openBrowser });
+	let caught: unknown;
+	try {
+		await mgr.authorize(makeProvider());
+	} catch (err) {
+		caught = err;
+	}
+	expect(caught).toMatchObject({ code: "AUTH_FAILED" });
+	const msg = (caught as Error).message;
+	expect(msg).not.toContain("4/0A_SECRET_CODE");
+	expect(msg).not.toContain("SECRET_TOKEN");
+	expect(msg).not.toContain("4/0A_URL_SECRET");
+	expect(events.some((e) => e.type === "auth_url")).toBe(false);
+	expect(openBrowser).not.toHaveBeenCalled();
+});

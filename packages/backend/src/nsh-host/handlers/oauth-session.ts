@@ -12,20 +12,16 @@ import {
 } from "../types";
 import {
 	extractAuthUrlState,
+	type LoopbackRelayOptions,
 	type LoopbackTarget,
 	parseLoopbackRedirectTarget,
+	sanitizeAuthError,
 	sendPinnedLoopbackCallback,
 	validateLoopbackCallbackUrl,
 } from "./oauth-callback-relay";
 import { validateAuthorizationUrl } from "./settings-guards";
 
-export {
-	extractAuthUrlState,
-	type LoopbackTarget,
-	parseLoopbackRedirectTarget,
-	sendPinnedLoopbackCallback,
-	validateLoopbackCallbackUrl,
-};
+export * from "./oauth-callback-relay";
 
 const MAX_PROMPT_VALUE_LEN = 16_384;
 
@@ -33,6 +29,10 @@ interface ActiveOAuthSession {
 	readonly loginId: string;
 	readonly provider: string;
 	readonly manualCallback: boolean;
+	readonly controller: AbortController;
+	completed: boolean;
+	cancelled: boolean;
+	relayInFlight: boolean;
 	loopbackTarget?: LoopbackTarget;
 	expectedState?: string;
 	readonly pendingPrompts: Set<string>;
@@ -40,7 +40,31 @@ interface ActiveOAuthSession {
 
 export interface OAuthSessionDeps {
 	readonly openBrowser?: (url: string, signal?: AbortSignal) => Promise<unknown>;
-	readonly relayLoopback?: (target: LoopbackTarget, search: string) => Promise<void>;
+	readonly relayLoopback?: (
+		target: LoopbackTarget,
+		search: string,
+		options?: LoopbackRelayOptions,
+	) => Promise<void>;
+}
+
+function clearSessionPrompts(ctx: Pick<NshHostContext, "emitEvent">, session: ActiveOAuthSession): void {
+	for (const promptId of session.pendingPrompts) {
+		ctx.emitEvent({
+			type: "auth_prompt_cleared",
+			provider: session.provider,
+			loginId: session.loginId,
+			promptId,
+		});
+	}
+	session.pendingPrompts.clear();
+}
+
+function safeAuthorizationUrl(rawUrl: string): string | null {
+	try {
+		return validateAuthorizationUrl(rawUrl);
+	} catch {
+		return null;
+	}
 }
 
 export interface OAuthSessionManager {
@@ -75,7 +99,8 @@ function emitAuthUrlEvent(
 	openBrowser: OAuthSessionDeps["openBrowser"],
 	signal: AbortSignal,
 ): void {
-	const safeUrl = validateAuthorizationUrl(ev.url);
+	const safeUrl = safeAuthorizationUrl(ev.url);
+	if (!safeUrl) return;
 	const loopbackTarget = parseLoopbackRedirectTarget(safeUrl);
 	session.loopbackTarget = loopbackTarget;
 	session.expectedState = extractAuthUrlState(safeUrl);
@@ -103,7 +128,7 @@ function dispatchLoginEvent(
 	openBrowser: OAuthSessionDeps["openBrowser"],
 	signal: AbortSignal,
 ): void {
-	if (payload.loginId !== session.loginId) return;
+	if (session.cancelled || payload.loginId !== session.loginId) return;
 	const base = { provider: session.provider, loginId: session.loginId };
 	if (payload.kind === "event") {
 		const ev = payload.event;
@@ -112,7 +137,8 @@ function dispatchLoginEvent(
 			return;
 		}
 		if (ev.type === "device_code") {
-			const verificationUri = validateAuthorizationUrl(ev.verificationUri);
+			const verificationUri = safeAuthorizationUrl(ev.verificationUri);
+			if (!verificationUri) return;
 			ctx.emitEvent({ type: "auth_device_code", ...base, verificationUri, userCode: ev.userCode });
 			if (openBrowser && options?.openBrowser !== false) {
 				void openBrowser(verificationUri, signal).catch(() => undefined);
@@ -150,12 +176,16 @@ function findActiveSession(
 	active: ReadonlyMap<string, ActiveOAuthSession>,
 	args: { loginId?: string; promptId?: string; provider?: string },
 ): ActiveOAuthSession | undefined {
-	if (args.loginId) return active.get(args.loginId);
-	if (args.promptId) {
-		for (const s of active.values()) if (s.pendingPrompts.has(args.promptId)) return s;
+	const matches = (s: ActiveOAuthSession) => !s.cancelled && (!args.provider || s.provider === args.provider);
+	if (args.loginId) {
+		const s = active.get(args.loginId);
+		return s && matches(s) ? s : undefined;
 	}
-	if (args.provider) return [...active.values()].reverse().find((s) => s.provider === args.provider);
-	return active.size === 1 ? [...active.values()][0] : undefined;
+	if (args.promptId)
+		return [...active.values()].find((s) => matches(s) && s.pendingPrompts.has(args.promptId ?? ""));
+	if (args.provider) return [...active.values()].reverse().find(matches);
+	const live = [...active.values()].filter((s) => !s.cancelled);
+	return live.length === 1 ? live[0] : undefined;
 }
 
 async function runOAuthAuthorize(
@@ -168,14 +198,21 @@ async function runOAuthAuthorize(
 	const { login, sessions } = ctx.backend;
 	if (!login || !sessions) throw new NshHostError("SERVICE_UNAVAILABLE", "Login unavailable");
 	const loginId = randomUUID();
+	const controller = new AbortController();
+	const browserAbort = new AbortController();
+	const onCancel = () => browserAbort.abort();
+	controller.signal.addEventListener("abort", onCancel, { once: true });
 	const session: ActiveOAuthSession = {
 		loginId,
 		provider: p.provider,
 		manualCallback: options?.manualCallback === true,
+		controller,
+		completed: false,
+		cancelled: false,
+		relayInFlight: false,
 		pendingPrompts: new Set(),
 	};
 	active.set(loginId, session);
-	const browserAbort = new AbortController();
 	const off = sessions.onLoginEvent((payload) =>
 		dispatchLoginEvent(ctx, session, payload, options, deps.openBrowser, browserAbort.signal),
 	);
@@ -184,14 +221,20 @@ async function runOAuthAuthorize(
 			options?.manualCallback !== undefined
 				? await login.startLogin(loginId, p.provider, { manualCallback: options.manualCallback })
 				: await login.startLogin(loginId, p.provider);
-		if (!res.ok) throw new NshHostError("AUTH_FAILED", res.error || "Authorization incomplete");
+		if (!res.ok) {
+			throw new NshHostError("AUTH_FAILED", sanitizeAuthError(res.error, "Authorization incomplete"));
+		}
+		session.completed = true;
+	} catch (error) {
+		if (error instanceof NshHostError) throw error;
+		throw new NshHostError("AUTH_FAILED", sanitizeAuthError(error, "Authorization incomplete"));
 	} finally {
 		off();
+		controller.signal.removeEventListener("abort", onCancel);
+		session.cancelled = true;
 		browserAbort.abort();
-		for (const promptId of session.pendingPrompts) {
-			ctx.emitEvent({ type: "auth_prompt_cleared", provider: p.provider, loginId, promptId });
-		}
-		session.pendingPrompts.clear();
+		if (!session.completed) controller.abort();
+		clearSessionPrompts(ctx, session);
 		active.delete(loginId);
 	}
 }
@@ -199,7 +242,7 @@ async function runOAuthAuthorize(
 async function handleRespondAuthPrompt(
 	ctx: Pick<NshHostContext, "backend">,
 	active: ReadonlyMap<string, ActiveOAuthSession>,
-	relayLoopback: (target: LoopbackTarget, search: string) => Promise<void>,
+	relayLoopback: NonNullable<OAuthSessionDeps["relayLoopback"]>,
 	rawInput: unknown,
 	rawValue?: unknown,
 ): Promise<RespondAuthPromptResult> {
@@ -217,8 +260,9 @@ async function handleRespondAuthPrompt(
 	const promptId = args.promptId
 		? session.pendingPrompts.has(args.promptId)
 			? args.promptId
-			: undefined
+			: null
 		: [...session.pendingPrompts].at(-1);
+	if (promptId === null) throw new NshHostError("NOT_FOUND", "该授权提示已失效或已完成");
 	if (promptId) {
 		session.pendingPrompts.delete(promptId);
 		ctx.backend.login?.respond(session.loginId, promptId, trimmed);
@@ -230,8 +274,14 @@ async function handleRespondAuthPrompt(
 			"当前登录未开启本地回调端口，请切换「手动授权码模式」或粘贴有效回调地址",
 		);
 	}
+	if (session.relayInFlight) throw new NshHostError("INVALID_ARGS", "回调正在提交中，请稍候");
 	const { search } = validateLoopbackCallbackUrl(trimmed, session.loopbackTarget, session.expectedState);
-	await relayLoopback(session.loopbackTarget, search);
+	session.relayInFlight = true;
+	try {
+		await relayLoopback(session.loopbackTarget, search, { signal: session.controller.signal });
+	} finally {
+		session.relayInFlight = false;
+	}
 	return { ok: true, via: "loopback" };
 }
 
@@ -246,8 +296,16 @@ export function createOAuthSessionManager(
 			typeof rawProvider === "string" && rawProvider.trim()
 				? normalizeAntigravityProviderId(rawProvider)
 				: undefined;
-		const targets = [...active.values()].filter((s) => !provider || s.provider === provider);
-		for (const session of targets) ctx.backend.login?.cancel(session.loginId);
+		const targets = [...active.values()].filter(
+			(s) => !s.cancelled && (!provider || s.provider === provider),
+		);
+		for (const session of targets) {
+			session.cancelled = true;
+			active.delete(session.loginId);
+			session.controller.abort();
+			clearSessionPrompts(ctx, session);
+			ctx.backend.login?.cancel(session.loginId);
+		}
 		return { ok: true, cancelled: targets.length > 0 };
 	};
 	ctx.onClose?.(() => cancelAuthorize());

@@ -1,16 +1,37 @@
 import { timingSafeEqual } from "node:crypto";
 import { request as httpRequest } from "node:http";
-import { hasControlChar } from "@gyoungwe/drone-contracts";
+import { hasControlChar, REDACTED, stripUrlCredentialsAndQuery } from "@gyoungwe/drone-contracts";
 import { NshHostError } from "../types";
+import { sanitizeSecretText } from "./settings-guards";
 
 const MAX_CALLBACK_URL_LEN = 4_096;
 const LOOPBACK_RELAY_TIMEOUT_MS = 10_000;
+const MAX_LOOPBACK_RESPONSE_BYTES = 64 * 1024;
 const LOOPBACK_AUTHORITY_RE = /^http:\/\/(localhost|127\.0\.0\.1):([1-9]\d{0,4})(?:[/?#]|$)/i;
+const UNSAFE_LOOPBACK_PATH_RE = /\.\.|%2e|%2f|%5c|\\/iu;
+const OAUTH_CODE_ASSIGN_RE =
+	/(\b(?:code|oauth_code|auth_code|authorization_code|state)\s*[:=]\s*)[^\s&"';,]+/gi;
+const GOOGLE_OAUTH_CODE_RE = /(?<![A-Za-z0-9_])4\/0[A-Za-z0-9_-]{4,}/g;
+
+export function sanitizeAuthError(raw: unknown, fallback: string): string {
+	const text = raw instanceof Error ? raw.message : typeof raw === "string" ? raw : "";
+	if (!text.trim()) return fallback;
+	const stripped = stripUrlCredentialsAndQuery(text, "[URL omitted]")
+		.replaceAll(OAUTH_CODE_ASSIGN_RE, `$1${REDACTED}`)
+		.replaceAll(GOOGLE_OAUTH_CODE_RE, REDACTED);
+	return sanitizeSecretText(stripped, fallback);
+}
 
 export interface LoopbackTarget {
 	readonly host: "localhost" | "127.0.0.1";
 	readonly port: number;
 	readonly pathname: string;
+}
+
+export interface LoopbackRelayOptions {
+	readonly signal?: AbortSignal;
+	readonly timeoutMs?: number;
+	readonly maxResponseBytes?: number;
 }
 
 function timingSafeStringEqual(a: string, b: string): boolean {
@@ -29,14 +50,16 @@ function parseStrictLoopbackUrl(raw: string, maxLen: number) {
 	}
 	const pathStart = match[0].endsWith("/") ? match[0].length - 1 : match[0].length;
 	const rawPath = raw.slice(pathStart).split(/[?#]/, 1)[0] ?? "";
-	if (/\.\.|%2f|%5c|\\/iu.test(rawPath) || !URL.canParse(raw)) return null;
+	if (/\s/u.test(rawPath) || UNSAFE_LOOPBACK_PATH_RE.test(rawPath) || !URL.canParse(raw)) return null;
 	const parsed = new URL(raw);
+	const effectivePort = parsed.port ? Number(parsed.port) : 80;
 	if (
 		parsed.protocol !== "http:" ||
 		parsed.username ||
 		parsed.password ||
 		(parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") ||
-		Number(parsed.port) !== port
+		effectivePort !== port ||
+		(rawPath || "/") !== parsed.pathname
 	) {
 		return null;
 	}
@@ -48,7 +71,7 @@ export function parseLoopbackRedirectTarget(authUrl: string): LoopbackTarget | u
 	const redirects = new URL(authUrl).searchParams.getAll("redirect_uri");
 	if (redirects.length !== 1 || !redirects[0]) return undefined;
 	const checked = parseStrictLoopbackUrl(redirects[0], 2_048);
-	return checked && !checked.parsed.hash
+	return checked && !checked.parsed.hash && !checked.parsed.search
 		? { host: checked.host, port: checked.port, pathname: checked.parsed.pathname }
 		: undefined;
 }
@@ -70,37 +93,84 @@ export function validateLoopbackCallbackUrl(
 		throw new NshHostError("INVALID_ARGS", "回调地址端口或路径与当前授权会话不匹配");
 	}
 	const params = checked.parsed.searchParams;
-	if (!params.get("code")?.trim() && !params.get("error")?.trim()) {
-		throw new NshHostError("INVALID_ARGS", "回调地址缺少 code 或 error 参数");
+	const codes = params.getAll("code");
+	const errors = params.getAll("error");
+	const states = params.getAll("state");
+	if (codes.length > 1 || errors.length > 1 || states.length > 1) {
+		throw new NshHostError("INVALID_ARGS", "回调地址包含重复的 OAuth 参数");
 	}
-	if (expectedState && params.has("state")) {
-		const states = params.getAll("state");
-		if (states.length !== 1 || !timingSafeStringEqual(states[0] ?? "", expectedState)) {
-			throw new NshHostError("INVALID_ARGS", "回调地址 state 参数与当前授权会话不匹配");
-		}
+	const hasCode = codes.length === 1;
+	const hasError = errors.length === 1;
+	if ((hasCode && !codes[0]?.trim()) || (hasError && !errors[0]?.trim()) || hasCode === hasError) {
+		throw new NshHostError("INVALID_ARGS", "回调地址缺少有效的 code 或 error 参数");
+	}
+	if (expectedState && (states.length !== 1 || !timingSafeStringEqual(states[0] ?? "", expectedState))) {
+		throw new NshHostError("INVALID_ARGS", "回调地址 state 参数与当前授权会话不匹配");
 	}
 	return { search: checked.parsed.search };
 }
 
-export function sendPinnedLoopbackCallback(target: LoopbackTarget, search: string): Promise<void> {
+export function sendPinnedLoopbackCallback(
+	target: LoopbackTarget,
+	search: string,
+	options?: LoopbackRelayOptions,
+): Promise<void> {
+	if (options?.signal?.aborted) return Promise.reject(new NshHostError("CANCELLED", "授权已取消"));
+	const timeoutMs = options?.timeoutMs ?? LOOPBACK_RELAY_TIMEOUT_MS;
+	const maxBytes = options?.maxResponseBytes ?? MAX_LOOPBACK_RESPONSE_BYTES;
 	return new Promise((resolve, reject) => {
+		let settled = false;
+		let receivedBytes = 0;
+		const cleanup = () => {
+			clearTimeout(timer);
+			options?.signal?.removeEventListener("abort", onAbort);
+		};
+		const succeed = () => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve();
+		};
+		const fail = (err: Error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(err);
+		};
 		const req = httpRequest(
 			{
 				hostname: "127.0.0.1",
+				family: 4,
 				port: target.port,
 				path: `${target.pathname}${search}`,
 				method: "GET",
 				headers: { Host: `${target.host}:${target.port}`, Connection: "close" },
 			},
 			(res) => {
-				res.resume();
-				res.once("end", () => resolve());
-				res.once("error", () => resolve());
+				res.on("data", (chunk: Buffer) => {
+					receivedBytes += chunk.length;
+					if (receivedBytes > maxBytes) {
+						succeed();
+						res.destroy();
+					}
+				});
+				res.once("end", succeed);
+				res.once("close", succeed);
+				res.once("error", succeed);
 			},
 		);
-		req.setTimeout(LOOPBACK_RELAY_TIMEOUT_MS, () => req.destroy(new Error("Loopback callback timeout")));
+		const onAbort = () => {
+			fail(new NshHostError("CANCELLED", "授权已取消"));
+			req.destroy();
+		};
+		const timer = setTimeout(() => {
+			fail(new NshHostError("AUTH_FAILED", "本地回调服务未响应，请重试或切换「手动授权码模式」"));
+			req.destroy();
+		}, timeoutMs);
+		timer.unref?.();
+		options?.signal?.addEventListener("abort", onAbort, { once: true });
 		req.once("error", () =>
-			reject(new NshHostError("AUTH_FAILED", "本地回调服务未响应，请重试或切换「手动授权码模式」")),
+			fail(new NshHostError("AUTH_FAILED", "本地回调服务未响应，请重试或切换「手动授权码模式」")),
 		);
 		req.end();
 	});

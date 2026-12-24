@@ -2,6 +2,7 @@ import type { LoginAuthEvent, LoginAuthPrompt, LoginEventPayload, LoginResult } 
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
 	ANTIGRAVITY_PROVIDER_ID,
+	normalizeAntigravityProviderId,
 	runWithAntigravityLoginOptions,
 } from "../session-engine/antigravity-cli-login";
 
@@ -105,12 +106,14 @@ export class LoginService implements LoginServicePort {
 					: undefined;
 			if (!method) throw new Error(`${provider.name || providerId} 不支持登录`);
 			// 凭证持久化由 SDK models.login 内部完成（auth.json + 运行时可用性同步）
-			await runWithAntigravityLoginOptions(providerId === ANTIGRAVITY_PROVIDER_ID ? options : undefined, () =>
-				runtime.login(providerId, method, {
-					signal: login.abort.signal,
-					notify: (event) => this.notify(login, event),
-					prompt: (prompt) => this.prompt(login, prompt),
-				}),
+			await runWithAntigravityLoginOptions(
+				normalizeAntigravityProviderId(providerId) === ANTIGRAVITY_PROVIDER_ID ? options : undefined,
+				() =>
+					runtime.login(providerId, method, {
+						signal: login.abort.signal,
+						notify: (event) => this.notify(login, event),
+						prompt: (prompt) => this.prompt(login, prompt),
+					}),
 			);
 			return { ok: true };
 		} catch (error) {
