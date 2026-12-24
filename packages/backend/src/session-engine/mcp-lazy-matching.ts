@@ -10,7 +10,11 @@ const piMcpModule: {
 
 export const MCP_SERVERS_SECTION_KEY = piMcpModule.MCP_SERVERS_SECTION;
 
-const RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+export const RESOURCE_TOOLS = new Set([
+	"list_mcp_resources",
+	"list_mcp_resource_templates",
+	"read_mcp_resource",
+]);
 
 function configuredExposures(entry: McpServerEntry): Set<string> {
 	const base = entry.config.exposure ?? "codemode";
@@ -86,22 +90,35 @@ export function matchLazyServerForToolName(
 	return lazyEntries.filter((entry) => normalizeToken(mcpNamespace(entry.name)) === ns);
 }
 
+export function mergeServersSectionText(
+	existing: string | undefined,
+	incoming: string | undefined,
+): string | undefined {
+	if (!incoming) return existing;
+	if (!existing) return incoming;
+	const existingLines = existing.split("\n");
+	const incomingLines = incoming.split("\n");
+	const intro = existingLines[0] ?? "";
+	const incomingIntro = incomingLines[0] ?? "";
+	let nextIntro = intro;
+	if (incomingIntro.includes("`codemode`") && !nextIntro.includes("`codemode`")) {
+		nextIntro = `${nextIntro} Call the tools of \`codemode\` servers from codemode scripts.`;
+	}
+	if (incomingIntro.includes("`tool_search`") && !nextIntro.includes("`tool_search`")) {
+		nextIntro = `${nextIntro} Load the tools of \`tool_search\` servers with \`tool_search\`.`;
+	}
+	const seen = new Set(existingLines.slice(1));
+	const extraBullets = incomingLines.slice(1).filter((line) => !seen.has(line));
+	return [nextIntro, ...existingLines.slice(1), ...extraBullets].join("\n");
+}
+
 export function mergeLazyServersSection(
 	existing: string | undefined,
 	pending: readonly McpServerEntry[],
 ): string | undefined {
+	if (pending.length === 0) return existing;
 	const lazySection = piMcpModule.renderServersSection(pending.map((entry) => ({ entry })));
-	if (!lazySection) return existing;
-	if (!existing) return lazySection;
-	const existingLines = existing.split("\n");
-	const lazyLines = lazySection.split("\n");
-	const intro = existingLines[0] ?? "";
-	const nextIntro = intro.includes("`tool_search`")
-		? intro
-		: `${intro} Load the tools of \`tool_search\` servers with \`tool_search\`.`;
-	const seen = new Set(existingLines.slice(1));
-	const extraBullets = lazyLines.slice(1).filter((line) => !seen.has(line));
-	return [nextIntro, ...existingLines.slice(1), ...extraBullets].join("\n");
+	return mergeServersSectionText(existing, lazySection);
 }
 
 export function formatLazyPendingLines(pending: ReadonlyMap<string, McpServerEntry>): string[] {
@@ -125,4 +142,45 @@ export function selectWakeTargetsForCommand(
 		return [...pending.values()].filter((s) => "url" in s.config && typeof s.config.url === "string");
 	}
 	return [];
+}
+
+export function ensureToolSearchActive(pi: ExtensionAPI): void {
+	const hasToolSearch = pi
+		.getAllTools()
+		.some((tool) => tool.name === TOOL_SEARCH_TOOL_NAME && Boolean(tool.reachesTools));
+	if (!hasToolSearch) return;
+	const active = pi.getActiveTools();
+	if (!active.includes(TOOL_SEARCH_TOOL_NAME)) {
+		pi.setActiveTools([...active, TOOL_SEARCH_TOOL_NAME]);
+	}
+}
+
+export async function formatCombinedMcpStatus(
+	eagerServerCount: number,
+	subCommands: readonly ((args: string, ctx: import("./sdk").ExtensionContext) => Promise<void> | void)[],
+	pending: ReadonlyMap<string, McpServerEntry>,
+	baseHandler: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"],
+	ctx: Parameters<Parameters<ExtensionAPI["registerCommand"]>[1]["handler"]>[1],
+): Promise<void> {
+	const lines: string[] = [];
+	const captureCtx = {
+		...ctx,
+		ui: {
+			...ctx.ui,
+			notify: (msg: string) => {
+				if (!msg.startsWith("No MCP servers configured")) lines.push(msg);
+			},
+		},
+	};
+	if (eagerServerCount > 0) await baseHandler("", captureCtx);
+	for (const cmd of subCommands) await cmd("", captureCtx);
+	const lazyLines = formatLazyPendingLines(pending);
+	if (lazyLines.length > 0) {
+		lines.push(lines.length === 0 ? `MCP servers:\n${lazyLines.join("\n")}` : lazyLines.join("\n"));
+	}
+	if (lines.length === 0) {
+		await baseHandler("", ctx);
+		return;
+	}
+	ctx.ui.notify(lines.join("\n"), "info");
 }

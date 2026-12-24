@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
-	formatLazyPendingLines,
+	ensureToolSearchActive,
+	formatCombinedMcpStatus,
 	isDeferredOnlyMcpServer,
 	MCP_SERVERS_SECTION_KEY,
 	matchLazyServerForToolName,
 	matchLazyServersForQuery,
 	mergeLazyServersSection,
+	mergeServersSectionText,
 	selectWakeTargetsForCommand,
 } from "./mcp-lazy-matching";
+import { McpResourceToolAggregator } from "./mcp-lazy-resources";
 import { HostMcpTransportPool, hostMcpTransportPool } from "./mcp-transport-pool";
 import {
 	createMcpExtension,
@@ -18,6 +21,7 @@ import {
 	type McpExtensionOptions,
 	type McpServerEntry,
 	TOOL_SEARCH_TOOL_NAME,
+	type ToolDefinition,
 } from "./sdk";
 
 export { isDeferredOnlyMcpServer } from "./mcp-lazy-matching";
@@ -31,8 +35,10 @@ type McpCommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler
 type EventHandler = (event: unknown, ctx: ExtensionContext) => unknown;
 
 interface ActivatedSubInstance {
+	readonly ownerKey: string;
 	readonly serverNames: ReadonlySet<string>;
 	readonly shutdownHandlers: EventHandler[];
+	readonly beforeAgentStartHandlers: EventHandler[];
 	mcpCommand?: (args: string, ctx: ExtensionContext) => Promise<void> | void;
 }
 
@@ -41,19 +47,16 @@ interface LazyMcpState {
 	readonly lazyPending: Map<string, McpServerEntry>;
 	readonly inFlightActivations: Map<string, Promise<void>>;
 	readonly subInstances: ActivatedSubInstance[];
+	readonly resources: McpResourceToolAggregator;
 	eagerServerCount: number;
 	projectConfig?: string;
 	autoEnableCodemode?: boolean;
 }
 
-function ensureToolSearchActive(pi: ExtensionAPI): void {
-	const hasToolSearch = pi
-		.getAllTools()
-		.some((tool) => tool.name === TOOL_SEARCH_TOOL_NAME && Boolean(tool.reachesTools));
-	if (!hasToolSearch) return;
-	const active = pi.getActiveTools();
-	if (!active.includes(TOOL_SEARCH_TOOL_NAME)) {
-		pi.setActiveTools([...active, TOOL_SEARCH_TOOL_NAME]);
+async function disposeAllSubInstances(state: LazyMcpState): Promise<void> {
+	for (const sub of state.subInstances.splice(0)) {
+		state.resources.unregisterOwner(sub.ownerKey);
+		for (const handler of sub.shutdownHandlers) await handler({}, {} as ExtensionContext);
 	}
 }
 
@@ -66,8 +69,10 @@ function mountActivatedSubInstance(
 ): { readonly instance: ActivatedSubInstance; readonly startHandlers: EventHandler[] } {
 	const startHandlers: EventHandler[] = [];
 	const instance: ActivatedSubInstance = {
+		ownerKey: `sub-${randomUUID()}`,
 		serverNames: new Set(targets.map((entry) => entry.name)),
 		shutdownHandlers: [],
+		beforeAgentStartHandlers: [],
 	};
 	const subFactory = createMcpExtension({
 		...options,
@@ -82,16 +87,20 @@ function mountActivatedSubInstance(
 	const subPi = new Proxy(pi, {
 		get(target, prop, receiver) {
 			if (prop === "getMcpServers") return () => [];
+			if (prop === "registerTool") {
+				return (def: ToolDefinition) => {
+					if (state.resources.isResourceTool(def.name)) {
+						state.resources.register(instance.ownerKey, def, instance.serverNames);
+						return undefined;
+					}
+					return target.registerTool(def);
+				};
+			}
 			if (prop === "on") {
 				return (eventName: string, handler: EventHandler) => {
-					if (eventName === "session_start") {
-						startHandlers.push(handler);
-						return undefined;
-					}
-					if (eventName === "session_shutdown") {
-						instance.shutdownHandlers.push(handler);
-						return undefined;
-					}
+					if (eventName === "session_start") return void startHandlers.push(handler);
+					if (eventName === "session_shutdown") return void instance.shutdownHandlers.push(handler);
+					if (eventName === "before_agent_start") return void instance.beforeAgentStartHandlers.push(handler);
 					return target.on(eventName as never, handler as never);
 				};
 			}
@@ -147,6 +156,7 @@ async function activateLazyMcpServers(
 			} catch (error) {
 				const idx = state.subInstances.indexOf(instance);
 				if (idx >= 0) state.subInstances.splice(idx, 1);
+				state.resources.unregisterOwner(instance.ownerKey);
 				for (const entry of toStart) state.lazyPending.set(entry.name, entry);
 				throw error;
 			}
@@ -159,36 +169,6 @@ async function activateLazyMcpServers(
 	if (waiters.length > 0) await Promise.all(waiters);
 }
 
-async function handleMcpStatusCommand(
-	state: LazyMcpState,
-	baseHandler: McpCommandHandler,
-	ctx: Parameters<McpCommandHandler>[1],
-): Promise<void> {
-	const lines: string[] = [];
-	const captureCtx = {
-		...ctx,
-		ui: {
-			...ctx.ui,
-			notify: (msg: string) => {
-				if (!msg.startsWith("No MCP servers configured")) lines.push(msg);
-			},
-		},
-	};
-	if (state.eagerServerCount > 0) await baseHandler("", captureCtx);
-	for (const sub of state.subInstances) {
-		if (sub.mcpCommand) await sub.mcpCommand("", captureCtx);
-	}
-	const lazyLines = formatLazyPendingLines(state.lazyPending);
-	if (lazyLines.length > 0) {
-		lines.push(lines.length === 0 ? `MCP servers:\n${lazyLines.join("\n")}` : lazyLines.join("\n"));
-	}
-	if (lines.length === 0) {
-		await baseHandler("", ctx);
-		return;
-	}
-	ctx.ui.notify(lines.join("\n"), "info");
-}
-
 function wrapMcpCommandHandler(
 	pi: ExtensionAPI,
 	state: LazyMcpState,
@@ -199,26 +179,69 @@ function wrapMcpCommandHandler(
 	return async (args: string, ctx) => {
 		const [action, serverName] = args.trim().split(/\s+/u).filter(Boolean);
 		if (!action && ctx.mode !== "tui" && (state.lazyPending.size > 0 || state.subInstances.length > 0)) {
-			await handleMcpStatusCommand(state, baseHandler, ctx);
+			const subCmds = state.subInstances.flatMap((s) => (s.mcpCommand ? [s.mcpCommand] : []));
+			await formatCombinedMcpStatus(state.eagerServerCount, subCmds, state.lazyPending, baseHandler, ctx);
 			return;
 		}
 		const wakeTargets = selectWakeTargetsForCommand(action, serverName, state.lazyPending);
 		if (wakeTargets.length > 0) await activateLazyMcpServers(pi, state, wakeTargets, ctx, pool, options);
 		if (serverName) {
 			const owner = state.subInstances.find((sub) => sub.serverNames.has(serverName));
-			if (owner?.mcpCommand) {
-				await owner.mcpCommand(args, ctx);
-				return;
-			}
+			if (owner?.mcpCommand) return void (await owner.mcpCommand(args, ctx));
+		} else if (action === "reconnect" && state.subInstances.length > 0) {
+			if (state.eagerServerCount > 0) await baseHandler(args, ctx);
+			for (const sub of state.subInstances) if (sub.mcpCommand) await sub.mcpCommand(args, ctx);
+			return;
 		} else if (action && state.eagerServerCount === 0 && state.subInstances.length > 0) {
 			const targetSub = state.subInstances.find((sub) => Boolean(sub.mcpCommand));
-			if (targetSub?.mcpCommand) {
-				await targetSub.mcpCommand(args, ctx);
-				return;
-			}
+			if (targetSub?.mcpCommand) return void (await targetSub.mcpCommand(args, ctx));
 		}
 		await baseHandler(args, ctx);
 	};
+}
+
+function createMainProxyPi(
+	pi: ExtensionAPI,
+	state: LazyMcpState,
+	pool: HostMcpTransportPool,
+	options: LazyMcpExtensionOptions,
+): ExtensionAPI {
+	return new Proxy(pi, {
+		get(target, prop, receiver) {
+			if (prop === "registerTool") {
+				return (def: ToolDefinition) => {
+					if (state.resources.isResourceTool(def.name)) {
+						state.resources.register("main", def);
+						return undefined;
+					}
+					return target.registerTool(def);
+				};
+			}
+			if (prop === "on") {
+				return (eventName: string, handler: EventHandler) => {
+					if (eventName === "session_start") {
+						return target.on("session_start", async (ev, ctx) => {
+							await disposeAllSubInstances(state);
+							state.resources.unregisterOwner("main");
+							await pool.disposeScope(state.scopeId);
+							await handler(ev, ctx);
+						});
+					}
+					return target.on(eventName as never, handler as never);
+				};
+			}
+			if (prop === "registerCommand") {
+				return (name: string, cmd: Parameters<ExtensionAPI["registerCommand"]>[1]) => {
+					if (name !== "mcp") return target.registerCommand(name, cmd);
+					return target.registerCommand(name, {
+						...cmd,
+						handler: wrapMcpCommandHandler(pi, state, cmd.handler, pool, options),
+					});
+				};
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	});
 }
 
 function attachLazyHooks(
@@ -264,49 +287,38 @@ function attachLazyHooks(
 				}
 			: undefined,
 	});
+	innerFactory(createMainProxyPi(pi, state, pool, options));
 
-	const mainProxyPi = new Proxy(pi, {
-		get(target, prop, receiver) {
-			if (prop === "registerCommand") {
-				return (name: string, cmd: Parameters<ExtensionAPI["registerCommand"]>[1]) => {
-					if (name !== "mcp") return target.registerCommand(name, cmd);
-					return target.registerCommand(name, {
-						...cmd,
-						handler: wrapMcpCommandHandler(pi, state, cmd.handler, pool, options),
-					});
-				};
-			}
-			return Reflect.get(target, prop, receiver);
-		},
-	});
-	innerFactory(mainProxyPi);
-
-	pi.on("before_agent_start", (event) => {
-		if (state.lazyPending.size === 0) return;
-		ensureToolSearchActive(pi);
-		const merged = mergeLazyServersSection(event.systemPromptOptions.sections[MCP_SERVERS_SECTION_KEY], [
-			...state.lazyPending.values(),
-		]);
-		if (merged) event.systemPromptOptions.sections[MCP_SERVERS_SECTION_KEY] = merged;
+	pi.on("before_agent_start", async (event, ctx) => {
+		const sections = event.systemPromptOptions.sections;
+		let merged = sections[MCP_SERVERS_SECTION_KEY];
+		for (const sub of state.subInstances) {
+			const subSections: Record<string, string> =
+				sections.codemode !== undefined ? { codemode: sections.codemode } : {};
+			const subEvent = {
+				...event,
+				systemPromptOptions: { ...event.systemPromptOptions, sections: subSections },
+			};
+			for (const handler of sub.beforeAgentStartHandlers) await handler(subEvent, ctx);
+			merged = mergeServersSectionText(merged, subSections[MCP_SERVERS_SECTION_KEY]);
+		}
+		if (state.lazyPending.size > 0) {
+			ensureToolSearchActive(pi);
+			merged = mergeLazyServersSection(merged, [...state.lazyPending.values()]);
+		}
+		if (merged) sections[MCP_SERVERS_SECTION_KEY] = merged;
 	});
 
 	pi.on("session_shutdown", async () => {
 		state.lazyPending.clear();
 		state.inFlightActivations.clear();
-		const subs = state.subInstances.splice(0);
-		for (const sub of subs) {
-			for (const handler of sub.shutdownHandlers) await handler({}, {} as ExtensionContext);
-		}
+		await disposeAllSubInstances(state);
+		state.resources.unregisterOwner("main");
 		await pool.disposeScope(state.scopeId);
 	});
 }
 
-/**
- * Drone wrapper around Pi's built-in `createMcpExtension` that:
- * 1. Defers spawning child processes for `deferred`-only MCP servers until first actual use.
- * 2. Preserves original `scope`/`override` by mounting activated servers via native `loadConfig`.
- * 3. Routes all spawned transports through `HostMcpTransportPool` for idle TTL reaping and clean shutdown.
- */
+/** Lazy MCP wrapper: defers `deferred`-only servers, preserves scope/resources across sub-instances, reaps idle transports. */
 export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): ExtensionFactory {
 	const pool =
 		options.transportPool ??
@@ -320,6 +332,7 @@ export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): E
 			lazyPending: new Map(),
 			inFlightActivations: new Map(),
 			subInstances: [],
+			resources: new McpResourceToolAggregator(pi),
 			eagerServerCount: 0,
 		};
 		attachLazyHooks(pi, state, pool, options);
