@@ -206,7 +206,8 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 	};
 	if (process.platform !== "win32") {
 		const fakeBrew = join(workDir, "fake-brew.sh");
-		await writeFile(fakeBrew, '#!/bin/sh\necho "ARGS:$*"\n', "utf8");
+		const brewScript = '#!/bin/sh\n[ "$1" = "list" ] && echo "drone 0.40.2" || echo "ARGS:$*"\n';
+		await writeFile(fakeBrew, brewScript, "utf8");
 		await chmod(fakeBrew, 0o755);
 		const handlers = createUpdateHandlers(sharedCtx, {
 			env: {
@@ -217,13 +218,15 @@ it("rejects tampered tarball SHA-256 and runs Homebrew upgrade via safe argv arr
 			},
 			platform: "darwin",
 		});
-		const res = await handlers["updates.upgradeHomebrew"]?.();
+		const res = (await handlers["updates.upgradeHomebrew"]?.()) as { stdout: string };
 		expect(res).toMatchObject({
 			ok: true,
 			exitCode: 0,
 			command: [fakeBrew, "upgrade", "--cask", "gyoungwe/drone/drone"],
+			installedVersion: "0.40.2",
 		});
-		expect((res as { stdout: string }).stdout.trim()).toBe("ARGS:upgrade --cask gyoungwe/drone/drone");
+		expect(res.stdout).toContain("ARGS:update");
+		expect(res.stdout).toContain("ARGS:upgrade --cask gyoungwe/drone/drone");
 	}
 	const linuxHandlers = createUpdateHandlers(sharedCtx, { env: {}, platform: "linux" });
 	await expect(linuxHandlers["updates.upgradeHomebrew"]?.()).rejects.toMatchObject({
@@ -293,7 +296,8 @@ async function setupCliHotUpdateServer(onTestFinished: (fn: () => Promise<void>)
 	let fakeBrew: string | undefined;
 	if (process.platform !== "win32") {
 		fakeBrew = join(workDir, "fake-brew.sh");
-		await writeFile(fakeBrew, '#!/bin/sh\necho "CLI_BREW:$*"\n', "utf8");
+		const cliBrew = '#!/bin/sh\n[ "$1" = "list" ] && echo "drone 0.40.99" || echo "CLI_BREW:$*"\n';
+		await writeFile(fakeBrew, cliBrew, "utf8");
 		await chmod(fakeBrew, 0o755);
 	}
 	return { workDir, slotsDir, baseUrl, publicKeyPem, fakeBrew, requestedUrls };
@@ -381,13 +385,10 @@ it("runs real cli.ts process E2E hot-update with buildNshHotUpdate over loopback
 			]),
 		);
 		if (process.platform !== "win32") {
-			const brewRes = (await rpc("updates.upgradeHomebrew")) as {
-				ok: boolean;
-				exitCode: number;
-				stdout: string;
-			};
-			expect(brewRes).toMatchObject({ ok: true, exitCode: 0 });
-			expect(brewRes.stdout.trim()).toBe("CLI_BREW:upgrade --cask gyoungwe/drone/drone");
+			const brewRes = (await rpc("updates.upgradeHomebrew")) as { ok: boolean; stdout: string };
+			expect(brewRes).toMatchObject({ ok: true, exitCode: 0, installedVersion: "0.40.99" });
+			expect(brewRes.stdout).toContain("CLI_BREW:update");
+			expect(brewRes.stdout).toContain("CLI_BREW:upgrade --cask gyoungwe/drone/drone");
 		}
 		child.stdin.end();
 		expect(await closed).toEqual([0, null]);
