@@ -11,6 +11,7 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
+import { resolveTrustedReadOnlyOwningRoot } from "./workspace-vault-roots";
 
 const DEFAULT_GATEWAY_PORT = 8787;
 const PAIRING_TTL_MS = 10 * 60 * 1000;
@@ -161,6 +162,7 @@ function getOrCreateGateway(
 	const gateway = new MobileGatewayServer({
 		store,
 		invokeRpc: ctx.invokeRpc,
+		resolveOwningRoot: (rawPath, rawCwd) => resolveTrustedReadOnlyOwningRoot(ctx, rawPath, rawCwd),
 		subscribeEvents: ctx.subscribeEvents,
 		host: testEnv ? "127.0.0.1" : "0.0.0.0",
 		...(testEnv ? { portOverride: 0 } : {}),

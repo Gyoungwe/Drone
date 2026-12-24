@@ -32,6 +32,73 @@ function extractHostFilePaths(text) {
   return found;
 }
 
+const INLINE_IMG_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
+const signedGalleryCache = new Map();
+
+function collectMessageImages(msg) {
+  const out = [];
+  const seen = new Set();
+  const pushImg = (item) => {
+    if (!item || typeof item.path !== "string" || !item.path.trim()) return;
+    if (seen.has(item.path)) return;
+    seen.add(item.path);
+    out.push(item);
+  };
+  for (const img of Array.isArray(msg && msg.images) ? msg.images : []) pushImg(img);
+  for (const del of Array.isArray(msg && msg.deliverables) ? msg.deliverables : []) {
+    if (del && typeof del.path === "string" && INLINE_IMG_EXT_RE.test(del.path)) {
+      pushImg({ path: del.path, title: del.title, exists: del.exists, source: "deliver_files" });
+    }
+  }
+  return out;
+}
+
+function hydrateGalleryThumb(imgEl, path, cwd) {
+  const cacheKey = (cwd || "") + "\0" + path;
+  const cached = signedGalleryCache.get(cacheKey);
+  if (cached && isSafeAssetUrl(cached)) {
+    imgEl.setAttribute("src", cached);
+    return;
+  }
+  void rpc("mobile.signAsset", [{ path, projectCwd: cwd }])
+    .then((asset) => {
+      if (asset && isSafeAssetUrl(asset.url)) {
+        signedGalleryCache.set(cacheKey, asset.url);
+        imgEl.setAttribute("src", asset.url);
+      } else {
+        imgEl.classList.add("failed");
+      }
+    })
+    .catch(() => {
+      imgEl.classList.add("failed");
+    });
+}
+
+function renderMessageGallery(images, sessionCwd) {
+  const cols = images.length === 1 ? "cols-1" : images.length <= 4 ? "cols-2" : "cols-3";
+  const grid = el("div", { className: "img-gallery " + cols });
+  for (const item of images) {
+    const label = cleanTitle(item.title, basename(item.path));
+    if (item.exists === false) {
+      const miss = el("div", { className: "img-tile missing" });
+      miss.append(el("span", { className: "img-tile-cap", text: "文件已移动 · " + middleTruncateFileName(label, 20) }));
+      grid.append(miss);
+      continue;
+    }
+    const tile = el("button", { className: "img-tile", type: "button" });
+    tile.setAttribute("title", label);
+    const img = el("img");
+    img.setAttribute("alt", label);
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
+    hydrateGalleryThumb(img, item.path, sessionCwd);
+    tile.append(img, el("span", { className: "img-tile-cap", text: middleTruncateFileName(label, 18) }));
+    tile.addEventListener("click", () => void openFilePreview(item.path, sessionCwd));
+    grid.append(tile);
+  }
+  return grid;
+}
+
 function renderChat() {
   const feed = clearEl(els.chatFeed);
   const detail = state.activeSession;
@@ -54,6 +121,8 @@ function renderChat() {
     }
     const content = msg.content || "";
     wrap.append(el("div", { className: "msg-body", text: content }));
+    const galleryImages = collectMessageImages(msg);
+    if (galleryImages.length) wrap.append(renderMessageGallery(galleryImages, sessionCwd));
     const filePaths = extractHostFilePaths(content);
     if (filePaths.length) {
       const chips = el("div", { className: "file-chips" });

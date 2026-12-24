@@ -189,6 +189,24 @@ button, [role="button"], .btn, .icon-btn, .tab-btn, .proj-pill, .file-chip, .cru
 .file-chip:active { background: var(--accent-soft); transform: scale(0.97); transition-duration: 100ms; }
 .file-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
 
+/* Inline Image Gallery in Chat */
+.img-gallery { display: grid; gap: 6px; margin-top: 8px; }
+.img-gallery.cols-1 { grid-template-columns: 1fr; }
+.img-gallery.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.img-gallery.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.img-tile {
+  position: relative; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--bg); overflow: hidden; cursor: pointer; display: flex; flex-direction: column;
+  text-align: left; color: var(--ink-muted); min-height: 72px;
+}
+.img-tile img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--surface-muted); }
+.img-gallery.cols-1 .img-tile img { aspect-ratio: auto; max-height: 220px; object-fit: contain; }
+.img-tile.missing { align-items: center; justify-content: center; padding: 10px; border-style: dashed; cursor: default; }
+.img-tile-cap {
+  font-size: 11px; line-height: 1.3; padding: 4px 6px; width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--surface);
+}
+
 /* Alerts & Slim Cards */
 .chat-alerts {
   flex-shrink: 0; max-height: 46%; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;

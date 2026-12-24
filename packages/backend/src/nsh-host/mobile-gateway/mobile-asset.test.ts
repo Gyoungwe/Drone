@@ -72,7 +72,7 @@ async function signViaRpc(baseUrl: string, cookie: string, root: string, path: s
 
 describe("MobileAssets signing, boundary & security", () => {
 	it("rejects dotfiles, secrets, and dot-directory projectCwd bypasses", async () => {
-		const root = mkdtempSync(join(tmpdir(), "mobile-asset-sec-"));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-sec-")));
 		try {
 			const files = [
 				".env",
@@ -124,7 +124,7 @@ describe("MobileAssets signing, boundary & security", () => {
 
 describe("MobileAssets traversal, symlinks & alias prefix", () => {
 	it("rejects traversal, symlinks, control chars, and allows canonical alias prefix", async () => {
-		const root = mkdtempSync(join(tmpdir(), "mobile-asset-path-"));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-path-")));
 		try {
 			const files = ["escape", "dangling.md", "link-env.txt", "report.md"];
 			const assets = new MobileAssets(async () => files.map((name) => ({ name, kind: "file" })));
@@ -158,7 +158,7 @@ describe("MobileAssets traversal, symlinks & alias prefix", () => {
 
 describe("MobileAssets MIME, HMAC & byteRange", () => {
 	it("downgrades executable MIME types and enforces device, signature, and TTL", async () => {
-		const root = mkdtempSync(join(tmpdir(), "mobile-asset-mime-"));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-mime-")));
 		try {
 			const files = ["index.html", "diagram.svg", "app.ts"];
 			const assets = new MobileAssets(async () => files.map((name) => ({ name, kind: "file" })));
@@ -205,7 +205,7 @@ describe("MobileAssets MIME, HMAC & byteRange", () => {
 
 describe("MobileAssets HTTP streaming", () => {
 	it("streams signed assets over HTTP with auth, Range, download, and CSP headers", async () => {
-		const root = mkdtempSync(join(tmpdir(), "mobile-gw-asset-"));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-gw-asset-")));
 		try {
 			writeFileSync(join(root, "report.md"), "# Title\nHello world\n");
 			writeFileSync(join(root, "survey.pdf"), "%PDF-1.4\n%demo\n");
@@ -248,7 +248,7 @@ describe("MobileAssets HTTP streaming", () => {
 	});
 
 	it("blocks cross-device replay and isolates malicious HTML/filename headers over HTTP", async () => {
-		const root = mkdtempSync(join(tmpdir(), "mobile-gw-sec-"));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-gw-sec-")));
 		try {
 			const evilName = process.platform === "win32" ? "evil'name(1);.html" : 'evil"name(1);.html';
 			writeFileSync(join(root, "report.md"), "# Safe\n");

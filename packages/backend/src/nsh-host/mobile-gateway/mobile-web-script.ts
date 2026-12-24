@@ -155,6 +155,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
       let target = msgs.find((m) => m.id === event.messageId);
       if (!target) { target = { id: event.messageId, role: "assistant", content: "", createdAt: Date.now() }; msgs.push(target); }
       target.content = (target.content || "") + (event.delta || "");
+      if (Array.isArray(event.images)) target.images = event.images;
+      if (Array.isArray(event.deliverables)) target.deliverables = event.deliverables;
       state.activeSession.meta.running = !event.done;
       renderChat();
       return;

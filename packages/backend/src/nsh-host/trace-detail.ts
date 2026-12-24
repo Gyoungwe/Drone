@@ -1,6 +1,7 @@
 import type { RouteHint } from "@drone/shared";
 import { sanitizeErrorMessage } from "./hardening";
 import { formatDeliverFilesSummary } from "./turn-deliverables";
+import { formatShowImageSummary } from "./turn-inline-images";
 import type { ProcessTraceStep } from "./types";
 
 const MAX_INLINE_LENGTH = 220;
@@ -198,6 +199,7 @@ export function formatToolArgsSummary(toolName: string, args: unknown): string |
 			return formatSubagent(record);
 		}
 		if (name === "deliver_files") return formatDeliverFilesSummary(record, cleanInline);
+		if (name === "show_image") return formatShowImageSummary(record, cleanInline);
 		return formatGenericRecord(record);
 	}
 

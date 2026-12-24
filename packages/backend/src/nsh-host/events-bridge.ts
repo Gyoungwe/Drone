@@ -1,7 +1,6 @@
 import type {
 	SessionEvent,
 	AskRequest as SharedAskRequest,
-	ComputeJob as SharedComputeJob,
 	PermissionRequest as SharedPermissionRequest,
 } from "@drone/shared";
 import { extractTodos, newPromptIds, TODO_TOOL_NAME } from "@drone/shared";
@@ -16,6 +15,7 @@ import {
 } from "./conversation-trace";
 import {
 	makeTraceEvent,
+	mapSharedComputeJob,
 	routeHintStep,
 	SessionHeartbeatTracker,
 	type BridgeTraceEvent as TraceEvent,
@@ -34,14 +34,16 @@ import {
 	updateThinkingStep,
 } from "./trace-detail";
 import { TurnDeliverablesTracker } from "./turn-deliverables";
+import { resolveLiveSessionCwd, TurnInlineImagesTracker } from "./turn-inline-images";
 import type {
 	AskRequest,
-	ComputeJob,
 	DroneEvent,
 	PermissionRequest,
 	ProcessTraceStep,
 	SubagentHandoffSnapshot,
 } from "./types";
+
+export { mapSharedComputeJob };
 
 export function mapAskRequest(req: SharedAskRequest): AskRequest {
 	return {
@@ -71,44 +73,6 @@ export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRe
 	};
 }
 
-function mapJobState(state: string): ComputeJob["state"] {
-	if (state === "queued" || state === "pending") return "queued";
-	if (state === "running") return "running";
-	if (state === "succeeded" || state === "completed") return "succeeded";
-	if (state === "cancelled" || state === "canceled") return "cancelled";
-	return "failed";
-}
-
-export function mapSharedComputeJob(job: SharedComputeJob): ComputeJob {
-	const elapsedSec = job.startedAt
-		? Math.max(
-				0,
-				Math.floor(
-					((job.finishedAt ? Date.parse(job.finishedAt) : Date.now()) - Date.parse(job.startedAt)) / 1000,
-				),
-			)
-		: 0;
-	const progress = job.progress;
-	return {
-		id: job.id,
-		hostId: job.hostId,
-		sessionId: job.sessionId,
-		...(job.projectDir ? { projectDir: job.projectDir } : {}),
-		started: job.startedAt ? Date.parse(job.startedAt) : undefined,
-		finished: job.finishedAt ? Date.parse(job.finishedAt) : undefined,
-		exitCode: job.exitCode,
-		name: job.label ?? job.id,
-		state: mapJobState(String(job.state)),
-		progress: progress?.totalTasks
-			? Math.round((100 * (progress.completedTasks ?? 0)) / progress.totalTasks)
-			: job.state === "succeeded"
-				? 100
-				: 0,
-		elapsed: elapsedSec > 0 ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s` : "0s",
-		logSnippet: job.publicSummary,
-	};
-}
-
 interface SessionTraceState {
 	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
 	readonly thinking: ThinkingTraceState;
@@ -116,6 +80,7 @@ interface SessionTraceState {
 	readonly timing: TurnTimingTracker;
 	readonly heartbeat: SessionHeartbeatTracker;
 	readonly deliverables: TurnDeliverablesTracker;
+	readonly inlineImages: TurnInlineImagesTracker;
 }
 
 function createSessionTraceState(): SessionTraceState {
@@ -126,6 +91,7 @@ function createSessionTraceState(): SessionTraceState {
 		timing: new TurnTimingTracker(),
 		heartbeat: new SessionHeartbeatTracker(),
 		deliverables: new TurnDeliverablesTracker(),
+		inlineImages: new TurnInlineImagesTracker(),
 	};
 }
 
@@ -135,6 +101,7 @@ function clearSessionTraceState(state: SessionTraceState, sessionId: string): vo
 	state.timing.clear(sessionId);
 	state.heartbeat.clear(sessionId);
 	state.deliverables.clear(sessionId);
+	state.inlineImages.clear(sessionId);
 }
 
 function mapThinkingUpdate(
@@ -260,6 +227,27 @@ const ACTIVE_SESSION_EVENTS = new Set([
 	"tool_execution_end",
 ]);
 
+function emitTurnSideEffects(
+	sessionId: string,
+	event: SessionEvent,
+	mapped: TraceEvent | null,
+	id: string,
+	cachedToolArgs: unknown,
+	cwd: string | undefined,
+	state: SessionTraceState,
+	emit: (event: DroneEvent) => void,
+) {
+	if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
+		const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
+		if (todos !== null)
+			emit({ type: "stream_delta", sessionId, messageId: id, delta: "", ...streamClock(event), todos });
+	}
+	const deliverableEvent = state.deliverables.observe(sessionId, event, mapped, id);
+	if (deliverableEvent) emit({ ...deliverableEvent, ...streamClock(event) });
+	const imageEvent = state.inlineImages.observe(sessionId, event, cachedToolArgs, id, cwd);
+	if (imageEvent) emit({ ...imageEvent, ...streamClock(event) });
+}
+
 function subscribeSessionEvents(
 	backend: Partial<BackendServices>,
 	emit: (event: DroneEvent) => void,
@@ -269,68 +257,64 @@ function subscribeSessionEvents(
 	const blocks = new Map<string, number>();
 	const active = new Set<string>();
 	const state = createSessionTraceState();
-
-	if (backend.sessions?.onEvent) {
-		unsubs.push(
-			backend.sessions.onEvent((sessionId, event) => {
-				const isAssistantStart = event.type === "message_start" && event.message.role === "assistant";
-				if ((event.type === "agent_start" || isAssistantStart) && !messageIds.has(sessionId))
-					messageIds.set(sessionId, newPromptIds().assistantMessageId);
-				if (isAssistantStart) {
-					blocks.set(sessionId, event.message.timestamp);
-					state.thinking.hasBlock.delete(sessionId);
-				}
-				if (isAssistantStart || ACTIVE_SESSION_EVENTS.has(event.type)) active.add(sessionId);
-				const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
-				const blockId = blocks.get(sessionId) ?? 0;
-				const willRetry = event.type === "agent_end" && Boolean((event as { willRetry?: boolean }).willRetry);
-				const isTerminal =
-					(event.type === "agent_end" && !willRetry) ||
-					(event.type === "agent_settled" && (messageIds.has(sessionId) || active.has(sessionId)));
-				const shouldFinalizeThinking =
-					event.type === "tool_execution_start" ||
-					event.type === "agent_end" ||
-					isTerminal ||
-					(event.type === "message_end" && event.message.role === "assistant");
-				if (shouldFinalizeThinking) {
-					const finalized = finalizeDanglingThinking(state.thinking, sessionId);
-					if (finalized.length > 0)
-						emit({ ...makeTraceEvent(sessionId, id, finalized), ...streamClock(event) });
-				}
-				const mapped: TraceEvent | null = isTerminal
-					? state.deliverables.terminalDelta(sessionId, id)
-					: mapSessionEvent(sessionId, event, id, blockId, state);
-				const timing = state.timing.observe(sessionId, event);
-				persistTurnTiming(backend.sessions, sessionId, timing);
-				if (isTerminal || event.type === "agent_settled") {
-					active.delete(sessionId);
-					blocks.delete(sessionId);
-					clearSessionTraceState(state, sessionId);
-				}
-				if (mapped?.type === "stream_delta") {
-					mapped.messageId = messageIds.get(sessionId) ?? mapped.messageId;
-					if (mapped.done) messageIds.delete(sessionId);
-				}
-				if (mapped) emit({ ...mapped, ...streamClock(event) });
-				if (mapped && "handoff" in mapped && mapped.handoff)
-					emit({ type: "subagent_handoff", sessionId, ...streamClock(event), handoff: mapped.handoff });
-				const childUpdate = state.subagents.applyChildEvent(sessionId, event);
-				if (childUpdate)
-					emit({
-						type: "subagent_handoff",
-						sessionId: childUpdate.parentSessionId,
-						handoff: childUpdate.snapshot,
-					});
-				if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
-					const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
-					if (todos !== null)
-						emit({ type: "stream_delta", sessionId, messageId: id, delta: "", ...streamClock(event), todos });
-				}
-				const deliverableEvent = state.deliverables.observe(sessionId, event, mapped, id);
-				if (deliverableEvent) emit({ ...deliverableEvent, ...streamClock(event) });
-			}),
-		);
-	}
+	if (!backend.sessions?.onEvent) return;
+	unsubs.push(
+		backend.sessions.onEvent((sessionId, event) => {
+			const isAssistantStart = event.type === "message_start" && event.message.role === "assistant";
+			if ((event.type === "agent_start" || isAssistantStart) && !messageIds.has(sessionId))
+				messageIds.set(sessionId, newPromptIds().assistantMessageId);
+			if (isAssistantStart) {
+				blocks.set(sessionId, event.message.timestamp);
+				state.thinking.hasBlock.delete(sessionId);
+			}
+			if (isAssistantStart || ACTIVE_SESSION_EVENTS.has(event.type)) active.add(sessionId);
+			const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
+			const blockId = blocks.get(sessionId) ?? 0;
+			const willRetry = event.type === "agent_end" && Boolean((event as { willRetry?: boolean }).willRetry);
+			const isTerminal =
+				(event.type === "agent_end" && !willRetry) ||
+				(event.type === "agent_settled" && (messageIds.has(sessionId) || active.has(sessionId)));
+			if (
+				event.type === "tool_execution_start" ||
+				event.type === "agent_end" ||
+				isTerminal ||
+				(event.type === "message_end" && event.message.role === "assistant")
+			) {
+				const finalized = finalizeDanglingThinking(state.thinking, sessionId);
+				if (finalized.length > 0)
+					emit({ ...makeTraceEvent(sessionId, id, finalized), ...streamClock(event) });
+			}
+			const cwd = resolveLiveSessionCwd(backend.sessions, sessionId);
+			const cachedToolArgs =
+				event.type === "tool_execution_end"
+					? state.toolArgsBySession.get(sessionId)?.get(event.toolCallId)
+					: undefined;
+			const mapped: TraceEvent | null = isTerminal
+				? state.inlineImages.attachTerminal(state.deliverables.terminalDelta(sessionId, id), sessionId, cwd)
+				: mapSessionEvent(sessionId, event, id, blockId, state);
+			persistTurnTiming(backend.sessions, sessionId, state.timing.observe(sessionId, event));
+			if (isTerminal || event.type === "agent_settled") {
+				active.delete(sessionId);
+				blocks.delete(sessionId);
+				clearSessionTraceState(state, sessionId);
+			}
+			if (mapped?.type === "stream_delta") {
+				mapped.messageId = messageIds.get(sessionId) ?? mapped.messageId;
+				if (mapped.done) messageIds.delete(sessionId);
+			}
+			if (mapped) emit({ ...mapped, ...streamClock(event) });
+			if (mapped && "handoff" in mapped && mapped.handoff)
+				emit({ type: "subagent_handoff", sessionId, ...streamClock(event), handoff: mapped.handoff });
+			const childUpdate = state.subagents.applyChildEvent(sessionId, event);
+			if (childUpdate)
+				emit({
+					type: "subagent_handoff",
+					sessionId: childUpdate.parentSessionId,
+					handoff: childUpdate.snapshot,
+				});
+			emitTurnSideEffects(sessionId, event, mapped, id, cachedToolArgs, cwd, state, emit);
+		}),
+	);
 }
 
 /** Bridges `BackendServices` event streams into `DroneEvent` and returns an idempotent cleanup callback. */

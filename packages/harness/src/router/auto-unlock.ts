@@ -47,11 +47,16 @@ function branchEntries(branch: readonly unknown[]): BranchEntry[] {
 	return branch.filter(isBranchEntry);
 }
 
+function readExplicitSkills(hint: RoutedHint): string[] {
+	const raw = hint.details.explicitSkills;
+	return Array.isArray(raw) ? raw.filter((s): s is string => typeof s === "string" && s.length > 0) : [];
+}
+
 function shouldUnlock(hint: RoutedHint, domains: readonly string[]): boolean {
 	const explicit = hint.details.explicitCapabilityRequest === true;
 	const confidence = hint.details.confidence;
 	const confidentSingleDomain = domains.length === 1 && typeof confidence === "number" && confidence >= 0.8;
-	return domains.length > 0 && (explicit || confidentSingleDomain);
+	return domains.length > 0 && (explicit || confidentSingleDomain || readExplicitSkills(hint).length > 0);
 }
 
 function reportLoadedCapabilities(
@@ -86,11 +91,25 @@ export function autoUnlockRoute(
 		return;
 	}
 
-	const candidates = rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name);
-	const record = newDomains.length
-		? expandDomains(pi, entries, newDomains, "auto", { query, maxSkills: 2 })
-		: undefined;
+	const explicitSkills = readExplicitSkills(hint);
 	const existingSkills = unlockedSkills(currentBranch, entries);
+	const missingExplicit = explicitSkills.filter(
+		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
+	);
+	const candidates = [
+		...new Set([
+			...explicitSkills.filter((name) => entries.some((e) => e.kind === "skill" && e.name === name)),
+			...rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name),
+		]),
+	];
+	const record =
+		newDomains.length || missingExplicit.length
+			? expandDomains(pi, entries, newDomains.length ? newDomains : domains, "auto", {
+					query,
+					maxSkills: 2,
+					...(explicitSkills.length ? { explicitSkills } : {}),
+				})
+			: undefined;
 	const skills = [
 		...new Set([...candidates.filter((name) => existingSkills.has(name)), ...(record?.skills ?? [])]),
 	];

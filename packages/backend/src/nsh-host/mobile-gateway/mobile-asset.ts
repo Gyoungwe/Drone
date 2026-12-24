@@ -6,6 +6,7 @@ import { basename, dirname, extname, isAbsolute, parse, relative, resolve } from
 import { pipeline } from "node:stream/promises";
 import { hasControlChars } from "@gyoungwe/drone-contracts";
 import { foldPath as foldCase } from "@gyoungwe/drone-contracts/permissions";
+import { matchesCanonicalOrDarwinAlias } from "../handlers/workspace-path-resolve";
 
 const canonical = realpathSync.native ?? realpathSync;
 const ASSET_PREFIX = "/api/mobile-asset/";
@@ -37,7 +38,7 @@ const CODE_EXT_RE =
 	/^(js|jsx|ts|tsx|mjs|cjs|py|r|json|yaml|yml|toml|css|go|rs|java|sh|bash|zsh|cpp|c|h|hpp|sql|xml|ini|conf)$/;
 const SENSITIVE_SECRET_RE =
 	/^(id_(rsa|ed25519|ecdsa|dsa)|authorized_keys$|known_hosts$|_?netrc$)|(^|[._-])credentials|\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx)$|:/i;
-const SENSITIVE_ANCESTOR_RE = /^(\.(git|ssh|gnupg|aws|kube|docker|npm|netrc|npmrc|pypirc|pgpass)$|\.env)/i;
+const SENSITIVE_ANCESTOR_RE = /^(\.(git|ssh|gnupg|aws|kube|docker|npm|netrc|npmrc|pypirc|pgpass|pi)$|\.env)/i;
 
 function classifyAsset(filePath: string): { previewKind: MobilePreviewKind; mimeType: string } {
 	const ext = extname(filePath).slice(1).toLowerCase();
@@ -196,6 +197,11 @@ export function buildContentDisposition(fileName: string, attachment: boolean): 
 	return `${attachment ? "attachment" : "inline"}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
 }
 
+export type OwningRootResolver = (
+	rawPath: string,
+	rawCwd?: string,
+) => Promise<{ readonly owningRoot: string; readonly canonicalTarget: string }>;
+
 interface AssetGrant {
 	readonly root: string;
 	readonly path: string;
@@ -205,7 +211,10 @@ interface AssetGrant {
 export class MobileAssets {
 	private readonly secret = randomBytes(32);
 
-	constructor(private readonly invoke: (method: string, args: unknown[]) => Promise<unknown>) {}
+	constructor(
+		private readonly invoke: (method: string, args: unknown[]) => Promise<unknown>,
+		private readonly resolveOwningRoot?: OwningRootResolver,
+	) {}
 
 	private mac(payload: string, device: string): string {
 		return createHmac("sha256", this.secret)
@@ -242,6 +251,14 @@ export class MobileAssets {
 		const sub = resolveRelativeInside(root, base, targetInput);
 		assertSafeRelativeSegments(sub);
 		statNoSymlinkFile(base, sub);
+
+		if (this.resolveOwningRoot) {
+			const resolved = await this.resolveOwningRoot(resolve(base, sub), root).catch(() => deny());
+			if (foldCase(resolved.owningRoot) !== foldCase(base)) deny();
+			const verifiedSub = relative(resolved.owningRoot, resolved.canonicalTarget);
+			if (!isContainedRelative(verifiedSub)) deny();
+			assertSafeRelativeSegments(verifiedSub);
+		}
 
 		const parentSub = dirname(sub);
 		const entries = await this.invoke("workspace.listFiles", parentSub === "." ? [root] : [root, parentSub]);
@@ -293,15 +310,35 @@ export class MobileAssets {
 		const { path: rawPath, projectCwd } = (input ?? {}) as { path?: unknown; projectCwd?: unknown };
 		if (typeof rawPath !== "string" || !rawPath.trim() || hasControlChars(rawPath)) deny();
 		const trimmedPath = rawPath.trim();
-		const root =
-			typeof projectCwd === "string" && projectCwd.trim()
+		const rawCwd =
+			typeof projectCwd === "string" && projectCwd.trim() && !hasControlChars(projectCwd)
 				? projectCwd.trim()
-				: isAbsolute(trimmedPath)
-					? dirname(trimmedPath)
-					: undefined;
-		if (!root || !isAbsolute(root) || hasControlChars(root)) deny();
+				: undefined;
 
-		const grant: AssetGrant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
+		let grant: AssetGrant;
+		if (this.resolveOwningRoot) {
+			const { owningRoot, canonicalTarget } = await this.resolveOwningRoot(trimmedPath, rawCwd).catch(() =>
+				deny(),
+			);
+			const relPath = relative(owningRoot, canonicalTarget);
+			if (!isContainedRelative(relPath)) deny();
+			assertSafeRelativeSegments(relPath);
+			grant = { root: owningRoot, path: relPath, expires: Date.now() + ASSET_TTL_MS };
+		} else {
+			const root = rawCwd ?? (isAbsolute(trimmedPath) ? dirname(trimmedPath) : undefined);
+			if (!root || !isAbsolute(root) || hasControlChars(root)) deny();
+			if (!rawCwd && isSensitiveSegment(basename(root), false)) deny();
+			const unresolvedAbs = isAbsolute(trimmedPath) ? resolve(trimmedPath) : resolve(root, trimmedPath);
+			let canonTarget = "";
+			try {
+				canonTarget = canonical(unresolvedAbs);
+			} catch {
+				deny();
+			}
+			if (!matchesCanonicalOrDarwinAlias(unresolvedAbs, canonTarget, foldCase)) deny();
+			grant = { root, path: trimmedPath, expires: Date.now() + ASSET_TTL_MS };
+		}
+
 		const { file, sizeBytes } = await this.openChecked(grant).catch(() => deny());
 		await file.close();
 

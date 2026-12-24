@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 function createHiddenParentFixture() {
-	const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-hidden-"));
+	const baseTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-hidden-")));
 	const proj = join(baseTmp, ".orca-hidden-parent", "proj");
 	mkdirSync(join(proj, ".git"), { recursive: true });
 	mkdirSync(join(proj, ".hidden"), { recursive: true });
@@ -122,7 +122,7 @@ describe("MobileAssets hidden-parent projects", () => {
 
 describe("MobileAssets sensitive ancestor guards", () => {
 	it("rejects sensitive ancestor directories, root paths, and encoded traversal in projectCwd", async () => {
-		const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-ancestor-"));
+		const baseTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-ancestor-")));
 		try {
 			const assets = new MobileAssets(async () => [{ name: "report.md", kind: "file" }]);
 			for (const badDir of [".ssh", ".gnupg", ".aws", ".kube", ".docker", ".npm", ".env.prod"]) {
@@ -143,7 +143,7 @@ describe("MobileAssets sensitive ancestor guards", () => {
 
 describe("MobileAssets TOCTOU symlink guards", () => {
 	it("rejects intermediate directory symlink swap during workspace.listFiles RPC", async () => {
-		const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-toctou-rpc-"));
+		const baseTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-toctou-rpc-")));
 		try {
 			const proj = join(baseTmp, "proj");
 			const sub = join(proj, "nested");
@@ -165,7 +165,7 @@ describe("MobileAssets TOCTOU symlink guards", () => {
 	});
 
 	it("rejects intermediate dir symlink swap after open and closes fd without leaking", async () => {
-		const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-toctou-dir-"));
+		const baseTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-toctou-dir-")));
 		try {
 			const proj = join(baseTmp, "proj");
 			const sub = join(proj, "nested");
@@ -191,7 +191,7 @@ describe("MobileAssets TOCTOU symlink guards", () => {
 
 describe("MobileAssets TOCTOU dev/ino consistency guards", () => {
 	it("rejects inode swap before open and closes fd without leaking", async () => {
-		const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-toctou-before-"));
+		const baseTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-toctou-before-")));
 		try {
 			const proj = join(baseTmp, "proj");
 			mkdirSync(proj, { recursive: true });
@@ -214,7 +214,7 @@ describe("MobileAssets TOCTOU dev/ino consistency guards", () => {
 
 	const swaps = process.platform === "win32" ? ["stat"] : ["stat", "rename"];
 	it.each(swaps)("rejects inode swap after open (%s) and closes fd without leaking", async (swap) => {
-		const baseTmp = mkdtempSync(join(tmpdir(), "mobile-asset-toctou-after-"));
+		const baseTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "mobile-asset-toctou-after-")));
 		try {
 			const proj = join(baseTmp, "proj");
 			mkdirSync(proj, { recursive: true });

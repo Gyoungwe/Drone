@@ -27,7 +27,7 @@ const methods = {
 	sessions:
 		"list get create send abort respondAsk archive rename delete moveToProject contextUsage getChild sendToChild reselectWorkspace listSlashCommands loadedResources",
 	workspace:
-		"listFiles searchFiles readFile writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
+		"listFiles searchFiles readFile readImageThumbnail revealInFolder copyImage writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	harnessConfig: "get reset rollback save",
 	knowledge:
 		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",

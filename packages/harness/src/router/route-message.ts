@@ -35,6 +35,7 @@ export interface RoutingHint {
 	attemptedEngine?: string;
 	selectedEngine?: string;
 	reason?: string;
+	readonly explicitSkills?: readonly string[];
 }
 
 export function routeDetails(
@@ -58,6 +59,7 @@ export function routeDetails(
 		selectedEngine,
 		...(hint.reason ? { reason: hint.reason } : {}),
 		named: [...namedNames],
+		...(hint.explicitSkills?.length ? { explicitSkills: [...hint.explicitSkills] } : {}),
 		...(explicitCapabilityRequest ? { explicitCapabilityRequest: true } : {}),
 	};
 }
