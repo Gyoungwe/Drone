@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import type { PiBotsRunRecord } from "../extensions/pi-bots-store";
-import { checkLedgerIsolationSync, hasPlanStoreFiles, loadPlanIsolationIndex } from "./receipt-isolation";
+import { loadAllPlans } from "./handlers/research-plans";
+import {
+	checkLedgerIsolationSync,
+	checkRunPlanIsolationSync,
+	hasPlanStoreFiles,
+	loadPlanIsolationIndex,
+} from "./receipt-isolation";
 import { resolveReceiptContext } from "./receipt-store";
 
 const tempDirs: string[] = [];
@@ -168,4 +174,120 @@ it("fails closed in zero-domain mode when agentDir is a symlink or pi-bots is a 
 	writeFileSync(join(fileAgent, "pi-bots"), "not-a-directory");
 	expect(hasPlanStoreFiles(fileAgent, [])).toBe(true);
 	expect((await loadPlanIsolationIndex(fileAgent, root, [])).ok).toBe(false);
+});
+
+it("fails closed on control-char cwd and dangling symlink cwd when plan store exists (Carbon R1 F1)", async () => {
+	const agentDir = makeDir("drone-iso-f1-agent-");
+	const projectDir = makeDir("drone-iso-f1-proj-");
+	seedClaimedBlindSqlite(agentDir, projectDir, "blind-bot");
+
+	for (const badCwd of [`${projectDir}\x07`, `${projectDir}\x1b[31m`, `${projectDir}\n`]) {
+		expect((await loadPlanIsolationIndex(agentDir, badCwd)).ok).toBe(false);
+		expect(
+			checkLedgerIsolationSync(agentDir, undefined, { cwd: badCwd, to: "blind-bot", sessionId: "s1" }),
+		).toBe(false);
+		expect(await resolveReceiptContext(undefined, makeRun(badCwd, "blind-bot", "s1"), agentDir)).toBeNull();
+	}
+
+	const linkParent = makeDir("drone-iso-f1-link-");
+	const brokenLink = join(linkParent, "dangling-proj");
+	symlinkSync(join(linkParent, "nonexistent-target"), brokenLink, DIR_LINK);
+	expect((await loadPlanIsolationIndex(agentDir, brokenLink)).ok).toBe(false);
+	expect(
+		checkLedgerIsolationSync(agentDir, undefined, { cwd: brokenLink, to: "blind-bot", sessionId: "s1" }),
+	).toBe(false);
+});
+
+it("blocks coexisting assigneeBotId+claimedBy bypass and compound-key member childSessionId leak (Carbon R1 F2)", async () => {
+	const agentDir = makeDir("drone-iso-f2-agent-");
+	const projectDir = makeDir("drone-iso-f2-proj-");
+	mkdirSync(join(agentDir, "pi-bots"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "pi-bots", "plans-ledger.json"),
+		JSON.stringify({
+			plans: { "plan-f2": { planId: "plan-f2", projectDir, status: "active" } },
+			tickets: [
+				{
+					ticketId: "t-blind",
+					planId: "plan-f2",
+					kind: "blind_review",
+					status: "running",
+					blindVisibility: "isolated",
+					assigneeBotId: "old-slot",
+					claimedBy: "reviewer-slot-1:t-blind",
+				},
+			],
+			members: [
+				{
+					memberId: "reviewer-slot-1",
+					planId: "plan-f2",
+					presetBotId: "review",
+					status: "working",
+					currentTicketId: "t-done",
+					childSessionId: "SECRET_BLIND_SESS",
+				},
+			],
+		}),
+	);
+
+	expect(
+		checkLedgerIsolationSync(agentDir, undefined, { cwd: projectDir, to: "review", sessionId: "s-unseen" }),
+	).toBe(false);
+	expect(
+		await resolveReceiptContext(undefined, makeRun(projectDir, "review", "s-unseen"), agentDir),
+	).toBeNull();
+
+	const [plan] = await loadAllPlans(agentDir);
+	expect(plan?.members?.[0]?.childSessionId).toBeUndefined();
+	expect(JSON.stringify(plan)).not.toContain("SECRET_BLIND_SESS");
+});
+
+it("enforces blind isolation on legacy .drone-runs/<planId> plans without projectDir under scope (Carbon R1 F3)", async () => {
+	const agentDir = makeDir("drone-iso-f3-agent-");
+	const projectDir = makeDir("drone-iso-f3-proj-");
+	mkdirSync(join(agentDir, "pi-bots"), { recursive: true });
+	mkdirSync(join(projectDir, ".drone-runs", "plan-leg"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "pi-bots", "plans-ledger.json"),
+		JSON.stringify({
+			plans: { "plan-leg": { planId: "plan-leg", status: "active" } },
+			tickets: [
+				{
+					ticketId: "t-blind",
+					planId: "plan-leg",
+					kind: "blind_review",
+					status: "running",
+					blindVisibility: "isolated",
+					claimedBy: "blind-reviewer",
+				},
+			],
+		}),
+	);
+
+	const idx = await loadPlanIsolationIndex(agentDir, projectDir);
+	expect(idx.ok).toBe(true);
+	const scope = {
+		sessionId: "parent-1",
+		cwd: projectDir,
+		plansLoaded: true,
+		plans: idx.plans,
+		isolatedSessionIds: idx.isolatedSessionIds,
+		isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+	};
+	expect(
+		checkRunPlanIsolationSync(
+			agentDir,
+			undefined,
+			{ cwd: projectDir, to: "blind-reviewer", sessionId: "s-blind" },
+			scope,
+		).allowed,
+	).toBe(false);
+	expect(
+		checkRunPlanIsolationSync(
+			agentDir,
+			"plan-leg",
+			{ cwd: projectDir, to: "public-bot", sessionId: "s-public" },
+			scope,
+		).allowed,
+	).toBe(true);
 });

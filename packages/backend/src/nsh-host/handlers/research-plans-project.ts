@@ -125,7 +125,7 @@ function adaptProjectedTicket(raw: Rec): ResearchTicketSnapshot | null {
 	if (!id) return null;
 	const pendingParamCard = projectParamCard(raw.pendingParamCard);
 	const frozenPlanRef = projectFrozenRef(raw.frozenPlanRef);
-	const assigneeBotId = asStr(raw.assigneeBotId) ?? asStr(raw.claimedBy);
+	const assigneeBotId = asStr(raw.claimedBy) ?? asStr(raw.assigneeBotId);
 	const childSessionId = asStr(raw.childSessionId);
 	const operationId = asStr(raw.operationId);
 	const retryReason = asStr(raw.retryReason);
@@ -155,6 +155,19 @@ function adaptProjectedTicket(raw: Rec): ResearchTicketSnapshot | null {
 	};
 }
 
+function matchesIsolatedAssignee(
+	isolatedAssignees: ReadonlySet<string> | undefined,
+	candidate: string | undefined,
+): boolean {
+	if (!isolatedAssignees || !candidate) return false;
+	const key = normKey(candidate);
+	if (!key) return false;
+	for (const entry of isolatedAssignees) {
+		if (entry === key || entry.startsWith(`${key}:`)) return true;
+	}
+	return false;
+}
+
 function adaptProjectedMember(
 	raw: Rec,
 	isolatedSessions?: ReadonlySet<string>,
@@ -169,7 +182,8 @@ function adaptProjectedMember(
 	const rawSessionId = asStr(raw.childSessionId);
 	const hideSession =
 		Boolean(rawSessionId && isolatedSessions?.has(rawSessionId)) ||
-		Boolean(isolatedAssignees?.has(normKey(memberId)));
+		matchesIsolatedAssignee(isolatedAssignees, memberId) ||
+		matchesIsolatedAssignee(isolatedAssignees, presetBotId);
 	const childSessionId = hideSession ? undefined : rawSessionId;
 	const stoppedAt = asStr(raw.stoppedAt);
 	const spawnedAt = asStr(raw.spawnedAt) ?? new Date(0).toISOString();

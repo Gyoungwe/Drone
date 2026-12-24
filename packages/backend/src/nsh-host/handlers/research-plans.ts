@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type {
 	ResearchPlanSnapshot,
 	ResearchPlansGetInput,
@@ -44,10 +45,10 @@ export function resolveSafeStoreDir(agentDir: string): string | null {
 	return base && store && isInsideDir(base, store) ? store : null;
 }
 
-export function canonicalizeProjectDir(raw: unknown): string | null {
+function canonicalizeProjectDir(raw: unknown): string | null {
+	if (typeof raw !== "string" || hasControlChar(raw)) return null;
 	const store = loadPiBotsStoreSync();
 	if (store) return store.canonicalizeProjectDirSync(raw);
-	if (typeof raw !== "string" || raw.includes("\0")) return null;
 	const trimmed = raw.trim();
 	if (!trimmed || !isAbsolute(trimmed)) return null;
 	let cur = resolve(trimmed);

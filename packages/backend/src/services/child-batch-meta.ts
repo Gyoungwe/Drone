@@ -1,4 +1,5 @@
 import {
+	CONTROL_CHAR_ALLOW_TAB_NEWLINE_RE,
 	redactSecrets,
 	sanitizeUntrustedText,
 	type TaintTrustTier,
@@ -71,10 +72,14 @@ export interface BatchMemberProtocolInput {
 	readonly trustTier?: TaintTrustTier;
 }
 
+const CONTROL_CHAR_STRIP_RE = new RegExp(CONTROL_CHAR_ALLOW_TAB_NEWLINE_RE.source, "gu");
+
+const stripC0C1Controls = (value: string): string => value.replaceAll(CONTROL_CHAR_STRIP_RE, "");
+
 const redactLine = (value: string | undefined): string | undefined => {
 	if (!value) return undefined;
-	const cleaned = redactSecrets(value, undefined, "[redacted]", { highEntropy: false })
-		.replaceAll(/[\r\n\0]+/gu, " ")
+	const cleaned = stripC0C1Controls(redactSecrets(value, undefined, "[redacted]", { highEntropy: false }))
+		.replaceAll(/[\r\n\t]+/gu, " ")
 		.replaceAll(/\s{2,}/gu, " ")
 		.trim();
 	return cleaned.length > 0 ? cleaned : undefined;
@@ -168,7 +173,7 @@ export function resolveBatchFlushReasonWithFallback(
 }
 
 function formatFallbackToken(raw: string): string {
-	return sanitizeUntrustedText(raw)
+	return sanitizeUntrustedText(stripC0C1Controls(raw))
 		.replaceAll(/[\r\n\t]+/gu, " ")
 		.replaceAll(/\s+/gu, " ")
 		.trim();

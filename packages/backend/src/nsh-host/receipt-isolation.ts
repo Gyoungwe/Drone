@@ -1,7 +1,8 @@
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { ResearchPlanSnapshot } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
+import { loadPiBotsStoreSync, type PiBotsStoreBridge } from "../extensions/pi-bots-bridge";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { stripBoardControlChars } from "./handlers/research-plans-board-project";
 import { adaptProjectedPlanBoard } from "./handlers/research-plans-project";
@@ -44,6 +45,42 @@ function entryExistsNoFollow(filePath: string): boolean {
 	return Boolean(lstatSync(filePath, { throwIfNoEntry: false }));
 }
 
+function canonicalizeSafeProjectCwd(cwd: string, store: PiBotsStoreBridge): string | null {
+	if (typeof cwd !== "string" || hasControlChar(cwd)) return null;
+	const trimmed = cwd.trim();
+	if (!trimmed || !isAbsolute(trimmed)) return null;
+	const leaf = resolve(trimmed);
+	let cur = leaf;
+	for (;;) {
+		const st = lstatSync(cur, { throwIfNoEntry: false });
+		if (st) {
+			if (st.isSymbolicLink()) {
+				try {
+					realpathSync.native(cur);
+				} catch {
+					return null;
+				}
+			}
+			if (cur === leaf) {
+				try {
+					if (!statSync(cur).isDirectory()) return null;
+				} catch {
+					return null;
+				}
+			}
+			break;
+		}
+		const parent = dirname(cur);
+		if (parent === cur) break;
+		cur = parent;
+	}
+	return store.canonicalizeProjectDirSync(trimmed);
+}
+
+function planMatchesRunCwd(plan: ResearchPlanSnapshot, scopeCwd: string, runCwd: string): boolean {
+	return areSameProjectPathsSync(plan.projectDir ?? scopeCwd, runCwd);
+}
+
 export function hasPlanStoreFiles(agentDir: string, extensionRoots?: readonly string[]): boolean {
 	const store = loadPiBotsStoreSync(extensionRoots);
 	if (store) return store.hasPlanStoreFiles(agentDir);
@@ -73,7 +110,7 @@ export async function loadPlanIsolationIndex(
 			? { ok: false, plans: [], isolatedSessionIds: new Set() }
 			: { ok: true, plans: [], isolatedSessionIds: new Set() };
 	}
-	if (!store.canonicalizeProjectDirSync(cwd)) {
+	if (!canonicalizeSafeProjectCwd(cwd, store)) {
 		return hasPlanStoreFiles(agentDir, extensionRoots)
 			? { ok: false, plans: [], isolatedSessionIds: new Set() }
 			: { ok: true, plans: [], isolatedSessionIds: new Set() };
@@ -129,6 +166,15 @@ export function isRunIsolatedInPlan(
 		for (const member of matchingMembers) {
 			if (member.currentTicketId && normKey(member.currentTicketId) === ticketIdKey) return true;
 			if (ticketAssigneeKey && matchesAssigneeKey(ticketAssigneeKey, normKey(member.memberId))) return true;
+			if (hasIsolatedAssignee(options?.isolatedAssigneeKeysByPlan, plan.planId, normKey(member.memberId))) {
+				return true;
+			}
+			if (
+				member.presetBotId &&
+				hasIsolatedAssignee(options?.isolatedAssigneeKeysByPlan, plan.planId, normKey(member.presetBotId))
+			) {
+				return true;
+			}
 			if (!member.childSessionId && normKey(member.memberId) === runTo) return true;
 		}
 		if (
@@ -148,7 +194,7 @@ export function checkLedgerIsolationSync(
 	extensionRoots?: readonly string[],
 ): boolean {
 	const store = loadPiBotsStoreSync(extensionRoots);
-	if (!store || !store.canonicalizeProjectDirSync(run.cwd)) {
+	if (!store || !canonicalizeSafeProjectCwd(run.cwd, store)) {
 		return !hasPlanStoreFiles(agentDir, extensionRoots) && !planId;
 	}
 	const blind = store.readIsolatedBlindSessions(agentDir, {
@@ -196,16 +242,14 @@ export function checkRunPlanIsolationSync(
 			strictUnassigned: Boolean(planId),
 		};
 		if (planId) {
-			const plan = scope.plans?.find(
-				(p) => p.planId === planId && Boolean(p.projectDir && areSameProjectPathsSync(p.projectDir, run.cwd)),
-			);
+			const plan = scope.plans?.find((p) => p.planId === planId && planMatchesRunCwd(p, scope.cwd, run.cwd));
 			if (!plan || isRunIsolatedInPlan(plan, run, opts)) return { allowed: false };
 			return { allowed: true, displayName: resolveMemberDisplayName(plan, run) };
 		}
 		if (scope.isolatedSessionIds?.has(run.sessionId)) return { allowed: false };
 		let displayName: string | undefined;
 		for (const plan of scope.plans ?? []) {
-			if (!plan.projectDir || !areSameProjectPathsSync(plan.projectDir, run.cwd)) continue;
+			if (!planMatchesRunCwd(plan, scope.cwd, run.cwd)) continue;
 			if (isRunIsolatedInPlan(plan, run, opts)) return { allowed: false };
 			displayName = displayName ?? resolveMemberDisplayName(plan, run);
 		}
