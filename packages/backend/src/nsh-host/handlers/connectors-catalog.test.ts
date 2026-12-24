@@ -66,6 +66,7 @@ const EXPECTED_CURATED_IDS = [
 	"galaxy",
 	"playwright",
 	"playwright-chrome",
+	"agent-desktop",
 	"mcp-fetch",
 	"mcp-filesystem",
 	"mcp-memory",
@@ -74,7 +75,7 @@ const EXPECTED_CURATED_IDS = [
 	"mcp-time",
 ] as const;
 
-it("serves 35 curated research connectors with deferred/codemode defaults and query filtering", async ({
+it("serves 36 curated research connectors with deferred/codemode defaults and query filtering", async ({
 	onTestFinished,
 }) => {
 	const { ctx } = await makeCtx(onTestFinished);
@@ -89,12 +90,23 @@ it("serves 35 curated research connectors with deferred/codemode defaults and qu
 		"official-mcp-registry",
 	]);
 	expect(res.items.map((i) => i.id)).toEqual([...EXPECTED_CURATED_IDS]);
-	expect(res.items).toHaveLength(35);
+	expect(res.items).toHaveLength(36);
 	for (const item of res.items) {
 		expect(["deferred", "codemode"]).toContain(item.defaultExposure);
 		expect(item.installed).toBe(false);
 	}
 	expect(res.items.find((i) => i.id === "tooluniverse")?.defaultExposure).toBe("codemode");
+	expect(res.items.find((i) => i.id === "agent-desktop")).toMatchObject({
+		accessMode: "read-write",
+		defaultExposure: "deferred",
+		requiresWriteApproval: true,
+		license: "Apache-2.0",
+		tccGuidance: {
+			macosPermissions: ["Accessibility (辅助功能)", "Screen Recording (屏幕录制)"],
+			guideCommand: "agent-desktop permissions --guide",
+			statusCommand: "agent-desktop status",
+		},
+	});
 	expect(res.items.find((i) => i.id === "zotero-mcp")?.envHints).toEqual([
 		"ZOTERO_API_KEY",
 		"ZOTERO_LIBRARY_ID",

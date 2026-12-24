@@ -20,6 +20,12 @@ export interface ConnectorCatalogSourceInfo {
 	readonly homepage: string;
 }
 
+export interface ConnectorTccGuidance {
+	readonly macosPermissions: readonly string[];
+	readonly guideCommand: string;
+	readonly statusCommand: string;
+}
+
 export interface ConnectorCatalogItem {
 	readonly id: string;
 	readonly serverName: string;
@@ -38,6 +44,8 @@ export interface ConnectorCatalogItem {
 	readonly authKind: ConnectorAuthKind;
 	readonly accessMode: ConnectorAccessMode;
 	readonly readOnly: boolean;
+	readonly requiresWriteApproval?: boolean;
+	readonly tccGuidance?: ConnectorTccGuidance;
 	readonly license: string;
 	readonly homepage: string;
 	readonly stars?: number;

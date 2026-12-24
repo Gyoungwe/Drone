@@ -11,6 +11,7 @@ import {
 } from "@drone/shared";
 import { ensureBuiltinMcpEnabled } from "../session-engine/mcp-config";
 import { getAgentDir } from "../session-engine/sdk";
+import { resolveAgentDesktopServerCommand } from "./agent-desktop-runtime";
 import {
 	emptyStatus,
 	mergeServer,
@@ -244,12 +245,23 @@ export class McpService implements McpServicePort {
 		await mcpConfigStore(path).update((value) => {
 			const servers = { ...serverMap(value) };
 			const existing = servers[preset.name];
-			const { command, args, exposure } = preset.server;
-			const next = { command, args: [...args], ...(exposure ? { exposure } : {}) };
+			const resolvedServer =
+				preset.id === "agent-desktop" ? resolveAgentDesktopServerCommand() : preset.server;
+			const { command, args } = resolvedServer;
+			const { exposure } = preset.server;
+			const next = {
+				command,
+				args: [...args],
+				...(exposure ? { exposure } : {}),
+				...(preset.requiresWriteApproval ? { requiresWriteApproval: true } : {}),
+			};
 			const isObj = existing && typeof existing === "object" && !Array.isArray(existing);
 			servers[preset.name] =
 				isObj && !isDisableStub(existing)
-					? (({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer)
+					? {
+							...(({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer),
+							...(preset.requiresWriteApproval ? { requiresWriteApproval: true } : {}),
+						}
 					: next;
 			normalizeLegacyPiServers(servers);
 			value[serverMapKey(value)] = servers;

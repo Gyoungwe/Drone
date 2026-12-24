@@ -63,6 +63,7 @@ export default function services(pi: ExtensionAPI) {
 			getMode: () => mode,
 			manualProjectEdits: () => manualProjectEdits,
 			irreversibleMode: () => irreversibleMode,
+			...(q.mcpToolMeta ? { getMcpToolMeta: () => q.mcpToolMeta } : {}),
 		});
 	});
 }

@@ -30,16 +30,28 @@ function createGateRunner(
 					interactive?: boolean;
 			  }
 			| undefined;
+		getMcpToolMeta?: (toolName: string) =>
+			| {
+					annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+					requiresWriteApproval?: boolean;
+			  }
+			| undefined;
+		tools?: Array<{ name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }>;
 	},
 ) {
-	const confirms: Array<{ title: string; message: string }> = [];
+	const confirms: Array<{
+		title: string;
+		message: string;
+		meta?: { sessionOnly?: boolean; explicit?: boolean };
+	}> = [];
 	const { gate } = makePermissionGateExtensions(agentDir, {
 		projectRoot: options.projectRoot,
 		...(options.mode ? { getMode: () => options.mode ?? "default" } : {}),
 		...(options.getTaint ? { getTaint: options.getTaint } : {}),
 		...(options.getRunDir ? { getRunDir: options.getRunDir } : {}),
-		confirm: async (title, message) => {
-			confirms.push({ title, message });
+		...(options.getMcpToolMeta ? { getMcpToolMeta: options.getMcpToolMeta } : {}),
+		confirm: async (title, message, meta) => {
+			confirms.push({ title, message, meta });
 			return false;
 		},
 	});
@@ -48,6 +60,7 @@ function createGateRunner(
 		on: (name: string, fn: ToolCallHandler) => {
 			if (name === "tool_call") handler = fn;
 		},
+		...(options.tools ? { getAllTools: () => options.tools } : {}),
 	};
 	if (typeof gate === "function" || !("factory" in gate)) {
 		throw new Error("Expected named inline extension");
@@ -317,6 +330,64 @@ it("propagates run-dir and protectedDataDirs across host-gate to harness in full
 			reason: expect.stringContaining("fail-closed"),
 		});
 		expect(bgRunner.confirms).toHaveLength(0);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});
+
+it("grades agent-desktop and destructive MCP tools fail-closed (read-only allow, write ask+sessionOnly, tainted hard-deny in fullAccess)", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-mcp-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-mcp-proj-"));
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	// Even if a stale workspaces.json entry tried to remember agent-desktop click, sessionOnly must prevent silent bypass!
+	writeFileSync(
+		join(agentDir, "drone", "workspaces.json"),
+		JSON.stringify({ projects: { [proj]: { allowed: ["mcp__agent-desktop__click"] } } }),
+	);
+	try {
+		const runner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "default",
+			tools: [
+				{ name: "mcp__agent-desktop__screenshot", annotations: { readOnlyHint: true } },
+				{ name: "mcp__agent-desktop__click", annotations: { readOnlyHint: false } },
+				{ name: "mcp__github__delete_repo", annotations: { destructiveHint: true } },
+			],
+		});
+
+		// 1. Read-only agent-desktop actions auto-allow without interrupting the user.
+		await expect(runner.run("mcp__agent-desktop__screenshot", {})).resolves.toBeUndefined();
+		await expect(runner.run("mcp__agent-desktop__get_tree", {})).resolves.toBeUndefined();
+		expect(runner.confirms).toHaveLength(0);
+
+		// 2. Click, type, hotkey, and unannotated unknown actions MUST ask with sessionOnly=true.
+		for (const toolName of [
+			"mcp__agent-desktop__click",
+			"mcp__agent-desktop__type",
+			"mcp__agent-desktop__hotkey",
+			"mcp__agent-desktop__mystery_action",
+			"mcp__github__delete_repo",
+		]) {
+			const res = await runner.run(toolName, { x: 10, y: 20 });
+			expect(res).toMatchObject({ block: true });
+		}
+		expect(runner.confirms).toHaveLength(5);
+		for (const call of runner.confirms) {
+			expect(call.meta?.sessionOnly).toBe(true);
+		}
+
+		// 3. Tainted session MUST hard-deny agent-desktop write actions even in fullAccess + interactive mode!
+		const taintedRunner = createGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: true, taintSources: ["untrusted-web.html"], interactive: true }),
+		});
+		const denied = await taintedRunner.run("mcp__agent-desktop__click", { x: 1, y: 2 });
+		expect(denied).toMatchObject({ block: true, reason: expect.stringContaining("taint guard") });
+		expect(taintedRunner.confirms).toHaveLength(0);
 	} finally {
 		rmSync(agentDir, { recursive: true, force: true });
 		rmSync(proj, { recursive: true, force: true });
