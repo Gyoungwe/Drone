@@ -1,4 +1,5 @@
 import { MCP_PRESETS, type McpPreset } from "@drone/shared";
+import { resolveAgentDesktopServerCommand } from "../../mcp/agent-desktop-runtime";
 import type { ConnectorCatalogItem, ConnectorCatalogSourceInfo, ConnectorCategory } from "../types";
 import { EXTRA_CURATED_RESEARCH_CONNECTORS } from "./connectors-catalog-extra";
 
@@ -11,7 +12,7 @@ export const CONNECTOR_CATALOG_SOURCES: readonly ConnectorCatalogSourceInfo[] = 
 	{
 		id: "curated-research",
 		label: "科研精选连接器",
-		description: "零网络瞬开的 35 项生物医学、文献、实验室 ELN、浏览器与官方参考 MCP 预设",
+		description: "零网络瞬开的 36 项生物医学、文献、实验室 ELN、桌面控制、浏览器与官方参考 MCP 预设",
 		homepage: "https://github.com/Gyoungwe/Drone",
 	},
 	{
@@ -206,6 +207,7 @@ const READ_WRITE_PRESET_IDS = new Set([
 	"r-mcptools",
 	"playwright",
 	"playwright-chrome",
+	"agent-desktop",
 	"mcp-filesystem",
 	"mcp-memory",
 	"mcp-git",
@@ -219,23 +221,28 @@ function mapPresetCategory(preset: McpPreset): ConnectorCategory {
 
 const MERGED_MCP_PRESET_CONNECTORS: readonly RawConnectorCatalogItem[] = MCP_PRESETS.filter(
 	(preset) => !BASE_CURATED_IDS.has(preset.id),
-).map((preset) => ({
-	id: preset.id,
-	name: preset.label.zh,
-	description: preset.description.zh,
-	sourceId: "curated-research",
-	category: mapPresetCategory(preset),
-	transport: "stdio",
-	command: preset.server.command,
-	args: preset.server.args,
-	...(preset.envHints?.length ? { envHints: preset.envHints } : {}),
-	defaultExposure: preset.id === "tooluniverse" ? "codemode" : "deferred",
-	authKind: preset.envHints?.length ? "api-key" : "local-runtime",
-	accessMode: READ_WRITE_PRESET_IDS.has(preset.id) ? "read-write" : "read-only",
-	license: preset.license ?? (preset.category === "browser" ? "Apache-2.0" : "MIT"),
-	homepage: preset.homepage,
-	runtimeNote: preset.setup?.zh ?? preset.permissionsHint?.zh ?? null,
-}));
+).map((preset) => {
+	const resolvedServer = preset.id === "agent-desktop" ? resolveAgentDesktopServerCommand() : preset.server;
+	return {
+		id: preset.id,
+		name: preset.label.zh,
+		description: preset.description.zh,
+		sourceId: "curated-research",
+		category: mapPresetCategory(preset),
+		transport: "stdio",
+		command: resolvedServer.command,
+		args: [...resolvedServer.args],
+		...(preset.envHints?.length ? { envHints: preset.envHints } : {}),
+		defaultExposure: preset.id === "tooluniverse" ? "codemode" : "deferred",
+		authKind: preset.envHints?.length ? "api-key" : "local-runtime",
+		accessMode: READ_WRITE_PRESET_IDS.has(preset.id) ? "read-write" : "read-only",
+		...(preset.requiresWriteApproval ? { requiresWriteApproval: true } : {}),
+		...(preset.tccGuidance ? { tccGuidance: preset.tccGuidance } : {}),
+		license: preset.license ?? (preset.category === "browser" ? "Apache-2.0" : "MIT"),
+		homepage: preset.homepage,
+		runtimeNote: preset.setup?.zh ?? preset.permissionsHint?.zh ?? null,
+	};
+});
 
 export const CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 	...ALL_BASE_CURATED_CONNECTORS,

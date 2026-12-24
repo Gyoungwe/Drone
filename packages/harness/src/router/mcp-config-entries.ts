@@ -48,6 +48,8 @@ const KNOWN_MCP_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	galaxy: "UseGalaxy bioinformatics workflow execution platform tools histories datasets 生信计算",
 	"r-mcptools": "R statistics bioinformatics mcptools ggplot2 analysis",
 	playwright: "Playwright browser web automation page inspection",
+	"agent-desktop":
+		"agent-desktop computer use desktop automation GUI control accessibility macOS Windows Linux 桌面控制 操作桌面应用",
 };
 
 function readExposureString(value: unknown): string {

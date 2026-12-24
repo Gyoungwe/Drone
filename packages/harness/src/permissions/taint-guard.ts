@@ -2,8 +2,10 @@ import { lstatSync } from "node:fs";
 import {
 	CURATED_API_TOOL_NAMES,
 	isCuratedApiSource,
+	type McpToolPolicyMeta,
 	mergeTrustTiers,
 	resolveTrustTier,
+	shouldHardDenyTaintedMcpWrite,
 	type TaintTrustTier,
 } from "@gyoungwe/drone-contracts/permissions";
 import { canonicalizeTargetSync, isInsideRoot, toolTargetPath } from "./paths.ts";
@@ -188,6 +190,7 @@ function classifyTaintedRisk(
 export function guardTaintedToolCall(
 	event: { toolName: string; input?: unknown },
 	context: TaintContext | undefined,
+	mcpToolMeta?: McpToolPolicyMeta,
 ): TaintGuardDecision | undefined {
 	const trustTier = resolveTrustTier(context);
 	// Security invariant: BOTH `curated_api` and `untrusted` remain strictly gated by taint-guard.
@@ -202,6 +205,14 @@ export function guardTaintedToolCall(
 			action: "deny",
 			category: "sensitive-write",
 			reason: `Blocked by taint guard: ${event.toolName} is unconditionally denied while tainted by ${sourceText}.`,
+			sources,
+		};
+	}
+	if (shouldHardDenyTaintedMcpWrite(event.toolName, mcpToolMeta)) {
+		return {
+			action: "deny",
+			category: "exec",
+			reason: `Blocked by taint guard (fail-closed desktop/MCP write protection): ${event.toolName} is denied while tainted by ${sourceText}.`,
 			sources,
 		};
 	}
