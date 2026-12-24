@@ -97,19 +97,10 @@ describe("mobile gateway policy", () => {
 		expect(isAllowedMobileRpc("collaborate", "knowledge.resolveProposal")).toBe(true);
 		expect(isAllowedMobileRpc("collaborate", "literature.askAboutPaper")).toBe(true);
 
-		const hardDenied = [
-			"settings.authorizeProvider",
-			"settings.logoutProvider",
-			"settings.patch",
-			"settings.addMcpServer",
-			"settings.installSkill",
-			"ops.addHost",
-			"ops.prepareDirect",
-			"sessions.delete",
-			"workspace.writeFile",
-			"settings.setMobileLinkPrefs",
-			"settings.revokeMobileDevice",
-		];
+		const hardDenied =
+			"settings.authorizeProvider settings.respondAuthPrompt settings.cancelAuthorize settings.logoutProvider settings.patch settings.addMcpServer settings.installSkill ops.addHost ops.prepareDirect sessions.delete workspace.writeFile settings.setMobileLinkPrefs settings.revokeMobileDevice".split(
+				" ",
+			);
 		for (const method of hardDenied) {
 			expect(isAllowedMobileRpc("readonly", method)).toBe(false);
 			expect(isAllowedMobileRpc("collaborate", method)).toBe(false);

@@ -1,9 +1,14 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import type { LoginEventPayload } from "@drone/shared";
-import { hasControlChar } from "@gyoungwe/drone-contracts";
-import { type NshHostContext, NshHostError, type ProviderAuthInfo } from "../types";
-import { isLoopbackHttpUrl } from "./settings-guards";
+import {
+	type AuthorizeProviderOptions,
+	type NshHostContext,
+	NshHostError,
+	type ProviderAuthInfo,
+} from "../types";
+import { createOAuthSessionManager, type OAuthSessionManager } from "./oauth-session";
+import { validateAuthorizationUrl } from "./settings-guards";
+
+export { validateAuthorizationUrl };
 
 // All dynamic data (including device codes and authorization URLs) travels by anonymous pipe.
 const macDialog = `
@@ -91,32 +96,6 @@ export type NativePromptInput = {
 	notice?: boolean;
 };
 
-const MAX_AUTH_URL_LEN = 16_384;
-
-export function validateAuthorizationUrl(rawUrl: string): string {
-	if (
-		!rawUrl ||
-		rawUrl.length > MAX_AUTH_URL_LEN ||
-		hasControlChar(rawUrl, { includeLineSeparators: true })
-	) {
-		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
-	}
-	let url: URL;
-	try {
-		url = new URL(rawUrl);
-	} catch {
-		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
-	}
-	if (url.username || url.password) {
-		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
-	}
-	const local = url.protocol === "http:" && isLoopbackHttpUrl(rawUrl, url);
-	if (!local && url.protocol !== "https:") {
-		throw new NshHostError("INVALID_ARGS", "Invalid authorization URL");
-	}
-	return url.toString();
-}
-
 export function buildNativePromptCommand(platform: NodeJS.Platform = process.platform): {
 	file: string;
 	args: string[];
@@ -157,62 +136,29 @@ export function nativePrompt(
 	});
 }
 
+export interface AuthorizeOAuthContext {
+	readonly session?: OAuthSessionManager;
+	readonly options?: AuthorizeProviderOptions;
+}
+
 export async function authorize(
 	backend: NshHostContext["backend"],
 	p: ProviderAuthInfo,
 	promptUser = nativePrompt,
+	oauth?: AuthorizeOAuthContext,
 ) {
-	const { settings, login, sessions } = backend;
+	const { settings } = backend;
 	if (p.authKind === "api-key" && settings) {
 		const key = await promptUser({ message: `${p.label} · API Key`, visible: false });
 		if (!key) throw Error("Empty API key");
 		await settings.saveApiKey(p.provider, key);
 		return;
 	}
-	if (!login || !sessions) throw Error("Login unavailable");
-	const id = randomUUID();
-	const prompts = new Map<string, AbortController>();
-	const abort = new AbortController();
-	async function handle(payload: LoginEventPayload) {
-		if (payload.loginId !== id) return;
-		if (payload.kind === "event") {
-			const e = payload.event;
-			if (e.type === "auth_url" && !e.instructions?.includes("未自动打开")) {
-				await promptUser({ url: e.url }, abort.signal);
-			}
-			if (e.type === "device_code")
-				await promptUser(
-					{ url: e.verificationUri, message: `${p.label} · ${e.userCode}`, notice: true },
-					abort.signal,
-				);
-		} else if (payload.kind === "prompt-cancel") {
-			prompts.get(payload.promptId)?.abort();
-		} else {
-			const { prompt, promptId } = payload;
-			const ctrl = new AbortController();
-			prompts.set(promptId, ctrl);
-			const options = prompt.type === "select" ? prompt.options : undefined;
-			const visible = prompt.type !== "secret" && String(prompt.type) !== "password";
-			const result = await promptUser(
-				{ message: `${p.label} · ${prompt.message}`, options: options?.map((o) => o.label), visible },
-				ctrl.signal,
-			).catch((error) => {
-				if (!ctrl.signal.aborted) throw error;
-			});
-			if (result === undefined) return;
-			if (!result) login?.cancel(id);
-			else login?.respond(id, promptId, options?.[Number(result)]?.id ?? result);
-		}
-	}
-	const off = sessions.onLoginEvent((payload) => {
-		void handle(payload).catch(() => login.cancel(id));
-	});
-	try {
-		if (!(await login.startLogin(id, p.provider)).ok)
-			throw new NshHostError("AUTH_FAILED", "Authorization incomplete");
-	} finally {
-		off();
-		abort.abort();
-		for (const ctrl of prompts.values()) ctrl.abort();
-	}
+	const session =
+		oauth?.session ??
+		createOAuthSessionManager(
+			{ backend, emitEvent: () => undefined },
+			{ openBrowser: (url, signal) => promptUser({ url }, signal) },
+		);
+	await session.authorize(p, oauth?.options);
 }

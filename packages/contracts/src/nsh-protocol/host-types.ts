@@ -10,6 +10,7 @@ import type {
 } from "./client-types.ts";
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
+import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type {
@@ -51,6 +52,7 @@ export interface AccountQuotaSnapshot {
 	providers?: readonly AccountQuotaProviderItem[];
 }
 
+export type * from "./types-auth.ts";
 export type * from "./types-inline-media.ts";
 export type * from "./types-memory.ts";
 
@@ -164,14 +166,6 @@ export interface ModelInfo {
 	contextWindow: number;
 	enabled?: boolean;
 	supportsVision?: boolean;
-}
-
-export interface ProviderAuthInfo {
-	readonly provider: string;
-	readonly label: string;
-	readonly authKind: "oauth" | "api-key";
-	readonly connected: boolean;
-	readonly accountHint?: string;
 }
 
 export interface SkillCatalogEntry {
@@ -367,11 +361,12 @@ export type DroneEvent =
 			readonly provider?: string;
 			readonly action: "login" | "logout" | "sync";
 	  }
+	| AuthLoginEvent
 	| ResearchPlanUpdatedEvent
 	| ScheduleEvent
 	| UpdateProgressEvent;
 
-export interface NshRpcV0403Methods {
+export interface NshRpcV0403Methods extends NshAuthRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;
 	"settings.checkSkillRepoUpdates": () => Promise<SkillRepoUpdateCheckResult>;

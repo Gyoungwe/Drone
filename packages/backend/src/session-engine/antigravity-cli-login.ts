@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +28,19 @@ export function normalizeAntigravityProviderId(providerId: string): string {
 }
 
 const OAUTH_CALLBACK_URL = "https://antigravity.google/oauth-callback";
+const LOOPBACK_AUTHORITY_RE = /^http:\/\/(localhost|127\.0\.0\.1):([1-9]\d{0,4})(?:[/?#]|$)/i;
+const antigravityLoginOptionsStore = new AsyncLocalStorage<{ manualCallback?: boolean }>();
+
+export function runWithAntigravityLoginOptions<T>(
+	options: { manualCallback?: boolean } | undefined,
+	fn: () => Promise<T>,
+): Promise<T> {
+	return antigravityLoginOptionsStore.run({ manualCallback: options?.manualCallback }, fn);
+}
+
+export function readAmbientAntigravityNoBrowser(): boolean | undefined {
+	return antigravityLoginOptionsStore.getStore()?.manualCallback;
+}
 const ALLOWED_AUTH_PATHS = new Set(["/o/oauth2/auth", "/o/oauth2/v2/auth"]);
 const MAX_URL_LEN = 16_384;
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
@@ -125,6 +139,27 @@ export function hasDroneAgyLogin(agentDir: string): boolean {
 	);
 }
 
+function isAllowedAntigravityRedirectUri(raw: string): boolean {
+	if (raw === OAUTH_CALLBACK_URL) return true;
+	if (!raw || raw.length > 2048 || /\s/u.test(raw) || hasControlChar(raw)) return false;
+	const m = LOOPBACK_AUTHORITY_RE.exec(raw);
+	const port = Number(m?.[2] ?? 0);
+	if (!m || !Number.isInteger(port) || port < 1 || port > 65_535) return false;
+	const rawPath = raw.slice(m[0].endsWith("/") ? m[0].length - 1 : m[0].length).split(/[?#]/, 1)[0] ?? "";
+	if (/\/\/|\.\.|%2e|%2f|%5c|\\/iu.test(rawPath) || !URL.canParse(raw)) return false;
+	const u = new URL(raw);
+	return (
+		u.protocol === "http:" &&
+		(u.hostname === "localhost" || u.hostname === "127.0.0.1") &&
+		(u.port ? Number(u.port) : 80) === port &&
+		(rawPath || "/") === u.pathname &&
+		!u.username &&
+		!u.password &&
+		!u.search &&
+		!u.hash
+	);
+}
+
 /** Extract and validate the Google OAuth URL printed by `agy login`. */
 export function extractAntigravityLoginUrl(line: string): string | null {
 	const trimmed = line.trim();
@@ -149,7 +184,7 @@ export function extractAntigravityLoginUrl(line: string): string | null {
 		parsed.password ||
 		parsed.hash ||
 		singleParam("response_type") !== "code" ||
-		singleParam("redirect_uri") !== OAUTH_CALLBACK_URL ||
+		!isAllowedAntigravityRedirectUri(singleParam("redirect_uri")) ||
 		!/^\S{1,512}$/u.test(singleParam("state"))
 	) {
 		return null;
