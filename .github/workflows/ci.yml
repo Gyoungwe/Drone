@@ -82,6 +82,26 @@ jobs:
         run: node scripts/sync-shared-primitives.mjs --self-check
       - name: Report unused files and exports
         run: npm run knip
+      # Bundled pure Pi extensions (locked Release assets, SHA-checked) so unit tests
+      # exercising @gyoungwe/pi-bots/store projections and batch protocol run against the
+      # real locked extension bundle while Zero-domain host stays completely unstaged.
+      - name: Cache bundled extension packages
+        if: needs.changes.outputs.code == 'true'
+        id: ext-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            extension-packages/node_modules
+            extension-packages/tarballs
+          key: ext-pkgs-${{ runner.os }}-${{ hashFiles('extension-packages/extensions.lock.json', 'extension-packages/package.json', 'extension-packages/package-lock.json', 'scripts/stage-extension-packages.mjs') }}
+      - name: Stage bundled extension packages
+        if: needs.changes.outputs.code == 'true' && steps.ext-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run stage:extension-packages
+      - name: Verify cached bundled extension packages
+        if: needs.changes.outputs.code == 'true' && steps.ext-cache.outputs.cache-hit == 'true'
+        run: node scripts/stage-extension-packages.mjs --check
       - name: Backend unit tests
         if: needs.changes.outputs.code == 'true'
         run: npm run test:unit

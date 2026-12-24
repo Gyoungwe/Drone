@@ -1,11 +1,11 @@
-import { join } from "node:path";
 import type { SessionMessage } from "@drone/shared";
+import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
 import type { PiBotsHandoffRecord, PiBotsRunRecord } from "../extensions/pi-bots-store";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { dispatchResultEntries, receiptEntries } from "../session/custom-entries";
 import type { ChatMessage } from "./client-types";
 import { asRec, asStr, isMarkedIsolated } from "./handlers/research-plans-board-project";
-import { MAX_HANDOFF_FILE_BYTES, MAX_RUNS_FILE_BYTES, readJsonBounded } from "./handoff-reconcile";
+import { MAX_HANDOFF_FILE_BYTES, MAX_RUNS_FILE_BYTES } from "./handoff-reconcile";
 import { checkRunPlanIsolationSync, hasPlanStoreFiles, loadPlanIsolationIndex } from "./receipt-isolation";
 import { mergeReplayedReceipts, projectReceiptRow } from "./receipt-projection";
 import { buildReceiptPayload, type ReceiptScope } from "./receipt-store";
@@ -48,12 +48,16 @@ function readLegacyHandoff(
 	handoffId: string,
 	run: PiBotsRunRecord,
 ): PiBotsHandoffRecord | undefined {
-	const safeId = handoffId.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
-	if (!safeId) return undefined;
-	const parsed = asRec(
-		readJsonBounded(join(agentDir, "pi-bots", "handoffs", `${safeId}.json`), MAX_HANDOFF_FILE_BYTES, []),
-	);
+	const store = loadPiBotsStoreSync();
+	if (!store) return undefined;
+	const res = store.readHandoffLedgerEntry(agentDir, handoffId, {
+		maxBytes: MAX_HANDOFF_FILE_BYTES,
+		expectedRunId: run.runId,
+	});
+	const parsed = asRec(res.handoff);
 	if (
+		!res.ok ||
+		res.isolated ||
 		!parsed ||
 		isMarkedIsolated(parsed) ||
 		parsed.id !== handoffId ||
@@ -76,10 +80,14 @@ function collectLegacyStoreReceipts(
 ): ChatMessage[] {
 	const { runIds, uniqueLegacyChildren } = collectReferencedRunKeys(rows, raw);
 	if (runIds.size === 0 && uniqueLegacyChildren.size === 0) return [];
-	const parsed = asRec(readJsonBounded(join(agentDir, "pi-bots", "runs.json"), MAX_RUNS_FILE_BYTES, []));
-	const runsObj = asRec(parsed?.runs);
-	if (!runsObj) return [];
-	const matchedRuns = Object.values(runsObj)
+	const store = loadPiBotsStoreSync();
+	if (!store) return [];
+	const ledger = store.readRunsLedger(agentDir, {
+		maxBytes: MAX_RUNS_FILE_BYTES,
+		parentSessionId: scope.sessionId,
+	});
+	if (!ledger.ok) return [];
+	const matchedRuns = ledger.runs
 		.map(asRec)
 		.filter(
 			(r): r is Record<string, unknown> =>
@@ -140,7 +148,13 @@ export async function preloadReceiptScope(
 	if (!needsPlanCheck) return scope;
 	const idx = await loadPlanIsolationIndex(agentDir, scope.cwd);
 	return idx.ok
-		? { ...scope, plansLoaded: true, plans: idx.plans, isolatedSessionIds: idx.isolatedSessionIds }
+		? {
+				...scope,
+				plansLoaded: true,
+				plans: idx.plans,
+				isolatedSessionIds: idx.isolatedSessionIds,
+				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
+			}
 		: { ...scope, plansFailed: true };
 }
 

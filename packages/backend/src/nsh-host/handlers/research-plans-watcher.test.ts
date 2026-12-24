@@ -261,7 +261,7 @@ function makeUpdatedJsonLedger(root: string) {
 			},
 		],
 		boardPosts: [
-			{ seq: 1, planId: "plan-1", authorId: "m-1", kind: "progress", text: "Visible\x00 update" },
+			{ seq: 1, planId: "plan-1", authorId: "coordinator", kind: "progress", text: "Visible\x00 update" },
 			{ seq: 2, planId: "plan-1", authorId: "m-1", kind: "review", ticketId: "T-BLIND", text: "SECRET_POST" },
 		],
 	};

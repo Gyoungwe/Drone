@@ -1,6 +1,6 @@
 {
 	"repo": "Gyoungwe/drone-pi-extensions",
-	"commit": "878b402c1ea121aacf6d00f30a03fbfd21002993",
+	"commit": "2d96c9899eee6675eba7b04ceb39f1024f225483",
 	"packages": {
 		"@gyoungwe/pi-core": {
 			"version": "1.5.0",
@@ -10,11 +10,11 @@
 			"sha256": "cd9e7f6c26cd3fe76631e99b2a5fb9dd411b7e62c59691afcc9e6867ef0c2b27"
 		},
 		"@gyoungwe/pi-bots": {
-			"version": "0.4.6",
-			"tag": "pi-bots-v0.4.6",
-			"commit": "878b402c1ea121aacf6d00f30a03fbfd21002993",
-			"asset": "gyoungwe-pi-bots-0.4.6.tgz",
-			"sha256": "ac4fba889d2f6269a3974e9088085c29e94ada8f28e5b6d6b7c467a470c2fe5e"
+			"version": "0.4.8",
+			"tag": "pi-bots-v0.4.8",
+			"commit": "2d96c9899eee6675eba7b04ceb39f1024f225483",
+			"asset": "gyoungwe-pi-bots-0.4.8.tgz",
+			"sha256": "cf5487f177e24675af3a5d0e1f2dcf80f458a15356044c2ba7531817bd5fb6ea"
 		},
 		"@gyoungwe/pi-lab-tools": {
 			"version": "0.5.5",
@@ -24,11 +24,11 @@
 			"sha256": "7ae56de2bf8a450316fa3b8edea50d4beddf2edbbeaed9cd5705172b47167500"
 		},
 		"@gyoungwe/pi-studio": {
-			"version": "0.3.1",
-			"tag": "pi-studio-v0.3.1",
-			"commit": "f2766413c86d685eb0351cbd00d657f138994cb2",
-			"asset": "gyoungwe-pi-studio-0.3.1.tgz",
-			"sha256": "6cfcaeea849d1079a5b373d7a0aa156fcbc220effdf0a29430ea5df04c400bdd"
+			"version": "0.3.2",
+			"tag": "pi-studio-v0.3.2",
+			"commit": "e52c72bf0394b6f5c44cf5a1bb592c724b4eddb0",
+			"asset": "gyoungwe-pi-studio-0.3.2.tgz",
+			"sha256": "fac578b6d6185b4127f954bfe629cd609a5cfa9f2da73b6ac960ceedc62700d2"
 		},
 		"@gyoungwe/pi-knowledge": {
 			"version": "1.4.2",
@@ -73,11 +73,11 @@
 			"sha256": "36586c81f3bb91467392c1f83ba0aca593bbdb01a8ce84c116a3240ac77e0519"
 		},
 		"@gyoungwe/pi-fastbrain": {
-			"version": "0.2.2",
-			"tag": "pi-fastbrain-v0.2.2",
-			"commit": "00fb8e99159247ff6d28c638ca428aa52fa99ae8",
-			"asset": "gyoungwe-pi-fastbrain-0.2.2.tgz",
-			"sha256": "71c22e4fa3297b874afae8f34bce5aa7e6bb3e95853f890ec1d40564ca67bc4a"
+			"version": "0.2.3",
+			"tag": "pi-fastbrain-v0.2.3",
+			"commit": "e52c72bf0394b6f5c44cf5a1bb592c724b4eddb0",
+			"asset": "gyoungwe-pi-fastbrain-0.2.3.tgz",
+			"sha256": "3dc142eda15a94900478229fe6f6fd12266cedb2aa1345981709d1243e831568"
 		}
 	}
 }
