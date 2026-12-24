@@ -1,6 +1,6 @@
 {
 	"repo": "Gyoungwe/drone-pi-extensions",
-	"commit": "d9ffd8196401ea088dc2fc475a74b79ee0cfff61",
+	"commit": "878b402c1ea121aacf6d00f30a03fbfd21002993",
 	"packages": {
 		"@gyoungwe/pi-core": {
 			"version": "1.5.0",
@@ -10,18 +10,18 @@
 			"sha256": "cd9e7f6c26cd3fe76631e99b2a5fb9dd411b7e62c59691afcc9e6867ef0c2b27"
 		},
 		"@gyoungwe/pi-bots": {
-			"version": "0.4.5",
-			"tag": "pi-bots-v0.4.5",
-			"commit": "d9ffd8196401ea088dc2fc475a74b79ee0cfff61",
-			"asset": "gyoungwe-pi-bots-0.4.5.tgz",
-			"sha256": "98fde1333b9bc1930243d7bba527c02e3deccc4a7cd9d5bee0fe243163f20d94"
+			"version": "0.4.6",
+			"tag": "pi-bots-v0.4.6",
+			"commit": "878b402c1ea121aacf6d00f30a03fbfd21002993",
+			"asset": "gyoungwe-pi-bots-0.4.6.tgz",
+			"sha256": "ac4fba889d2f6269a3974e9088085c29e94ada8f28e5b6d6b7c467a470c2fe5e"
 		},
 		"@gyoungwe/pi-lab-tools": {
-			"version": "0.5.4",
-			"tag": "pi-lab-tools-v0.5.4",
-			"commit": "94c0dcee4d898174b9ed1fafa9132278e65d5bb8",
-			"asset": "gyoungwe-pi-lab-tools-0.5.4.tgz",
-			"sha256": "e5559a023f629ca1af7c0a0e4301c7ab52cfbd37542edc07a99fe32d83f2827e"
+			"version": "0.5.5",
+			"tag": "pi-lab-tools-v0.5.5",
+			"commit": "878b402c1ea121aacf6d00f30a03fbfd21002993",
+			"asset": "gyoungwe-pi-lab-tools-0.5.5.tgz",
+			"sha256": "7ae56de2bf8a450316fa3b8edea50d4beddf2edbbeaed9cd5705172b47167500"
 		},
 		"@gyoungwe/pi-studio": {
 			"version": "0.3.1",
@@ -38,11 +38,11 @@
 			"sha256": "fbb7b301306f224b11a5468ee9239594d9a7fa48e08e305784fadf19e2acd716"
 		},
 		"@gyoungwe/pi-research": {
-			"version": "1.2.2",
-			"tag": "pi-research-v1.2.2",
-			"commit": "cea49c98e0244ac524154466666c02f520b23ef4",
-			"asset": "gyoungwe-pi-research-1.2.2.tgz",
-			"sha256": "f04132738054cca7da269aec91b1de5321ace157d66839508e89f190ab26427c"
+			"version": "1.2.3",
+			"tag": "pi-research-v1.2.3",
+			"commit": "878b402c1ea121aacf6d00f30a03fbfd21002993",
+			"asset": "gyoungwe-pi-research-1.2.3.tgz",
+			"sha256": "0b0c6733430394dbd72da135d1541ef8e67751a6b282356c0ceb60e77c204181"
 		},
 		"@gyoungwe/pi-inquiry": {
 			"version": "1.2.1",

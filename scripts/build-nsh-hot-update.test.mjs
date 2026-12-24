@@ -32,7 +32,7 @@ test("buildNshHotUpdate packages, signs with Ed25519, verifies cleanly, and dete
 		const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 
 		const result = buildNshHotUpdate({
-			version: "0.42.1",
+			version: "0.43.0",
 			keyId: "v1",
 			sourceDir,
 			outDir,
@@ -50,18 +50,18 @@ test("buildNshHotUpdate packages, signs with Ed25519, verifies cleanly, and dete
 		const parsed = JSON.parse(rawManifest.toString("utf8"));
 
 		assert.equal(parsed.schemaVersion, 1);
-		assert.equal(parsed.version, "0.42.1");
-		assert.equal(parsed.seq, 42_001);
+		assert.equal(parsed.version, "0.43.0");
+		assert.equal(parsed.seq, 43_000);
 		assert.equal(parsed.keyId, "v1");
-		assert.equal(parsed.minShellVersion, "0.42.1");
-		assert.equal(parsed.bundle.filename, "drone-nsh-core-0.42.1.tgz");
+		assert.equal(parsed.minShellVersion, "0.43.0");
+		assert.equal(parsed.bundle.filename, "drone-nsh-core-0.43.0.tgz");
 		assert.equal(parsed.notes, "Hotfix release");
 
 		// Valid Ed25519 signature verifies
 		assert.equal(verify(null, rawManifest, publicKeyPem, Buffer.from(sigBase64, "base64")), true);
 
 		// Tampered manifest fails Ed25519 verification
-		const tampered = Buffer.from(rawManifest.toString("utf8").replace("0.42.1", "0.42.2"), "utf8");
+		const tampered = Buffer.from(rawManifest.toString("utf8").replace("0.43.0", "0.43.1"), "utf8");
 		assert.equal(verify(null, tampered, publicKeyPem, Buffer.from(sigBase64, "base64")), false);
 
 		// Wrong key fails Ed25519 verification
@@ -182,7 +182,7 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 		const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 
 		const result = buildNshHotUpdate({
-			version: "0.42.1",
+			version: "0.43.0",
 			seq: 1_765_800_123,
 			channel: "rolling",
 			commitSha: "A1B2C3D4E5F6",
@@ -193,10 +193,10 @@ test("buildNshHotUpdate supports --channel rolling, --commit-sha, and --ui-dir",
 		});
 
 		assert.equal(result.manifest.channel, "rolling");
-		assert.equal(result.manifest.minShellVersion, "0.42.1");
+		assert.equal(result.manifest.minShellVersion, "0.43.0");
 		assert.equal(result.manifest.commitSha, "a1b2c3d4e5f6");
-		assert.equal(result.manifest.bundle.filename, "drone-nsh-core-0.42.1-seq1765800123.tgz");
-		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.42.1-seq1765800123.tar.gz");
+		assert.equal(result.manifest.bundle.filename, "drone-nsh-core-0.43.0-seq1765800123.tgz");
+		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.43.0-seq1765800123.tar.gz");
 		assert.equal(result.manifest.uiBundle.bundleSha256, sha256(nshcBytes));
 		assert.ok(result.uiTarballPath && existsSync(result.uiTarballPath));
 		assert.equal(
@@ -219,13 +219,13 @@ test("buildNshHotUpdate supports --ui-nshpkg and --ui-build alongside legacy --u
 		mkdirSync(uiDir, { recursive: true });
 		writeFileSync(join(sourceDir, "nsh-host.mjs"), "export const v = 'dual';\n");
 		writeFileSync(join(uiDir, "bundle.nshc"), "LEGACY_UI");
-		writeFileSync(join(uiDir, "app.json"), '{"name":"Drone","version":"0.42.1"}\n');
+		writeFileSync(join(uiDir, "app.json"), '{"name":"Drone","version":"0.43.0"}\n');
 		writeFileSync(join(uiDir, "capabilities.json"), "{}\n");
 		const pkgBytes = Buffer.from("NSHPKG_TEST_CONTENT", "utf8");
 		writeFileSync(nshpkgPath, pkgBytes);
 
 		const result = buildNshHotUpdate({
-			version: "0.42.1",
+			version: "0.43.0",
 			seq: 1_798_000_001,
 			channel: "rolling",
 			sourceDir,
@@ -235,18 +235,18 @@ test("buildNshHotUpdate supports --ui-nshpkg and --ui-build alongside legacy --u
 			outDir,
 			dryRunEphemeralKey: true,
 		});
-		assert.equal(result.manifest.uiPackage.filename, "drone-ui-bundle-0.42.1-seq1798000001.nshpkg");
+		assert.equal(result.manifest.uiPackage.filename, "drone-ui-bundle-0.43.0-seq1798000001.nshpkg");
 		assert.equal(result.manifest.uiPackage.sha256, sha256(pkgBytes));
 		assert.equal(result.manifest.uiPackage.bytes, pkgBytes.byteLength);
 		assert.equal(result.manifest.uiPackage.build, 1_798_000_001);
 		assert.ok(result.uiPackagePath && existsSync(result.uiPackagePath));
-		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.42.1-seq1798000001.tar.gz");
+		assert.equal(result.manifest.uiBundle.filename, "drone-ui-bundle-0.43.0-seq1798000001.tar.gz");
 
 		for (const badBuild of [0x1_0000_0000, "0123", "0x10", "1e5", "", -1]) {
 			assert.throws(
 				() =>
 					buildNshHotUpdate({
-						version: "0.42.1",
+						version: "0.43.0",
 						seq: 10,
 						sourceDir,
 						uiNshpkg: nshpkgPath,
@@ -321,12 +321,12 @@ test("buildNshHotUpdate rejects version below minShellVersion (P0 unconsumable m
 		assert.throws(
 			() =>
 				buildNshHotUpdate({
-					version: "0.42.0",
+					version: "0.42.2",
 					sourceDir,
 					outDir: join(workDir, "out"),
 					dryRunEphemeralKey: true,
 				}),
-			/below minShellVersion 0\.42\.1/,
+			/below minShellVersion 0\.43\.0/,
 		);
 
 		const cli = spawnSync(
