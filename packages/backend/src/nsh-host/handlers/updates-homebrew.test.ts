@@ -257,3 +257,101 @@ it("5. falls back to Info.plist version when brew list returns empty output", as
 	const res = (await handlers["updates.upgradeHomebrew"]?.()) as HomebrewUpgradeResult;
 	expect(res).toMatchObject({ ok: true, installedVersion: "0.43.0", tapNotSynced: false });
 });
+
+it("6. ignores non-cask stdout warnings, malformed tokens, 2-segment versions, and prerelease < target", async ({
+	onTestFinished,
+}) => {
+	const rejectCases = [
+		{
+			name: "warning line higher semver",
+			out: "Warning: Homebrew 4.5.0 deprecated\ndrone 0.42.2\n",
+			synced: true,
+		},
+		{ name: "prerelease below stable target", out: "drone 0.43.0-rc.1\n", synced: true },
+		{ name: "trailing hyphen garbage", out: "drone 0.43.0-\n", synced: false },
+		{ name: "4-segment non-semver", out: "drone 0.43.0.1\n", synced: false },
+		{ name: "2-segment version", out: "drone 0.43\n", synced: false },
+		{ name: "path traversal garbage", out: "drone 0.43.0/../../evil\n", synced: false },
+		{ name: "invalid build metadata", out: "drone 0.43.0+bad!!\n", synced: false },
+	];
+	for (const tc of rejectCases) {
+		const execFileImpl: HomebrewExecFileFn = async (_file, args) => {
+			if (args[0] === "update") return { stdout: "Already up-to-date.\n", stderr: "" };
+			if (args[0] === "upgrade") return { stdout: "", stderr: "" };
+			if (args[0] === "list") return { stdout: tc.out, stderr: "" };
+			throw new Error(`Unexpected args: ${args.join(" ")}`);
+		};
+		const { handlers } = await createHomebrewFixture(onTestFinished, { execFileImpl });
+		const res = (await handlers["updates.upgradeHomebrew"]?.()) as HomebrewUpgradeResult;
+		expect(res.ok, tc.name).toBe(false);
+		expect(res.tapNotSynced, tc.name).toBe(tc.synced);
+	}
+});
+
+it("7. parses multi-version, v-prefixed, and valid build-metadata brew list output and rejects URL-injected target", async ({
+	onTestFinished,
+}) => {
+	const okCases = ["  drone   0.42.2   v0.43.0  \r\n", "gyoungwe/drone/drone 0.42.2 0.43.0+20261224\n"];
+	for (const listOut of okCases) {
+		const execFileImpl: HomebrewExecFileFn = async (_file, args) => {
+			if (args[0] === "update") return { stdout: "Updated.\n", stderr: "" };
+			if (args[0] === "upgrade") return { stdout: "Upgraded.\n", stderr: "" };
+			if (args[0] === "list") return { stdout: listOut, stderr: "" };
+			throw new Error(`Unexpected args: ${args.join(" ")}`);
+		};
+		const { handlers } = await createHomebrewFixture(onTestFinished, {
+			execFileImpl,
+			latestVersion: "0.42.2",
+			minShellVersion: "v0.43.0",
+		});
+		const res = (await handlers["updates.upgradeHomebrew"]?.()) as HomebrewUpgradeResult;
+		expect(res).toMatchObject({ ok: true, installedVersion: "0.43.0", targetVersion: "0.43.0" });
+	}
+
+	const injectedExec: HomebrewExecFileFn = async (_file, args) => {
+		if (args[0] === "update") return { stdout: "Already up-to-date.\n", stderr: "" };
+		if (args[0] === "upgrade") return { stdout: "", stderr: "" };
+		if (args[0] === "list") return { stdout: "drone 0.42.2\n", stderr: "" };
+		throw new Error(`Unexpected args: ${args.join(" ")}`);
+	};
+	const { handlers: injHandlers } = await createHomebrewFixture(onTestFinished, {
+		execFileImpl: injectedExec,
+		latestVersion: "0.43.0/../../evil?x=1#frag",
+		minShellVersion: "0.43.0/../../evil?x=1#frag",
+	});
+	const injRes = (await injHandlers["updates.upgradeHomebrew"]?.()) as HomebrewUpgradeResult;
+	expect(injRes).toMatchObject({
+		ok: false,
+		installedVersion: "0.42.2",
+		releaseUrl: "https://github.com/Gyoungwe/Drone/releases/latest",
+	});
+	expect(injRes.targetVersion).toBeUndefined();
+});
+
+it("8. refuses fake green when already on latest version and brew update fails", async ({
+	onTestFinished,
+}) => {
+	const execFileImpl: HomebrewExecFileFn = async (_file, args) => {
+		if (args[0] === "update") {
+			throw Object.assign(new Error("brew update timed out"), { code: null, stdout: "", stderr: "" });
+		}
+		if (args[0] === "upgrade") return { stdout: "", stderr: "Warning: Not upgrading drone\n" };
+		if (args[0] === "list") return { stdout: "drone 0.43.0\n", stderr: "" };
+		throw new Error(`Unexpected args: ${args.join(" ")}`);
+	};
+	const { handlers } = await createHomebrewFixture(onTestFinished, {
+		execFileImpl,
+		shellVersion: "0.43.0",
+		latestVersion: "0.43.0",
+		minShellVersion: "0.43.0",
+	});
+	const res = (await handlers["updates.upgradeHomebrew"]?.()) as HomebrewUpgradeResult;
+	expect(res).toMatchObject({
+		ok: false,
+		exitCode: 1,
+		installedVersion: "0.43.0",
+		tapNotSynced: true,
+		releaseUrl: "https://github.com/Gyoungwe/Drone/releases/latest",
+	});
+	expect(res.stderr).toContain("brew update timed out");
+});

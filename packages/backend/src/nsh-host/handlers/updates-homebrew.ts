@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { promisify } from "node:util";
 import { compareSemver } from "../nsh-updater";
 import {
@@ -27,8 +27,12 @@ export const HOMEBREW_LIST_VERSIONS_ARGS = ["list", "--cask", "--versions", "gyo
 
 const TIMEOUTS_MS = { update: 120_000, upgrade: 180_000, list: 15_000 } as const;
 const MAX_BUFFER = 4 * 1024 * 1024;
+const MAX_VERSION_LEN = 64;
+const MAX_PLIST_BYTES = 256 * 1024;
 const DEFAULT_PLIST = "/Applications/Drone.app/Contents/Info.plist";
-const SEMVER_RE = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g;
+const BREW_CASK_TOKENS = new Set(["drone", "gyoungwe/drone/drone"]);
+const STRICT_SEMVER_TOKEN_RE =
+	/^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?)(?:\+(?:[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const PLIST_VER_RE = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/;
 
 export interface HomebrewExecOutput {
@@ -52,26 +56,42 @@ const defaultExecFile: HomebrewExecFileFn = async (file, args, options) => {
 	return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
 };
 
-function extractSemver(raw: string | null | undefined): string | null {
+function parseStrictSemver(raw: string | null | undefined): string | null {
 	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.length > MAX_VERSION_LEN) return null;
+	const match = STRICT_SEMVER_TOKEN_RE.exec(trimmed);
+	return match?.[1] ?? null;
+}
+
+function pickMaxSemver(tokens: readonly (string | null | undefined)[]): string | null {
 	let best: string | null = null;
-	for (const match of raw.trim().replace(/^v/, "").matchAll(SEMVER_RE)) {
-		const candidate = match[1];
+	for (const token of tokens) {
+		const candidate = parseStrictSemver(token);
 		if (!candidate) continue;
-		try {
-			if (best === null || compareSemver(candidate, best) > 0) best = candidate;
-		} catch {
-			// Ignore malformed semver tokens.
-		}
+		if (best === null || compareSemver(candidate, best) > 0) best = candidate;
 	}
 	return best;
 }
 
+function parseBrewListVersions(stdout: string): string | null {
+	const versionTokens: string[] = [];
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const parts = rawLine.trim().split(/\s+/);
+		if (parts.length < 2) continue;
+		const cask = parts[0]?.toLowerCase();
+		if (!cask || !BREW_CASK_TOKENS.has(cask)) continue;
+		versionTokens.push(...parts.slice(1));
+	}
+	return pickMaxSemver(versionTokens);
+}
+
 function readPlistVersion(plistPath: string): string | null {
-	if (!existsSync(plistPath)) return null;
 	try {
+		const st = statSync(plistPath);
+		if (!st.isFile() || st.size > MAX_PLIST_BYTES) return null;
 		const m = PLIST_VER_RE.exec(readFileSync(plistPath, "utf8"));
-		return m?.[1] ? extractSemver(m[1]) : null;
+		return m?.[1] ? parseStrictSemver(m[1]) : null;
 	} catch {
 		return null;
 	}
@@ -88,12 +108,14 @@ async function runBrewStep(
 		const res = await execImpl(brewBin, args, { timeout, maxBuffer: MAX_BUFFER, env });
 		return { ok: true, stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? ""), exitCode: 0 };
 	} catch (error) {
-		const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown };
+		const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
+		const rawStderr = String(err.stderr ?? "");
+		const fallbackMsg = typeof err.message === "string" ? err.message : "";
 		return {
 			ok: false,
 			stdout: String(err.stdout ?? ""),
-			stderr: String(err.stderr ?? ""),
-			exitCode: typeof err.code === "number" ? err.code : 1,
+			stderr: rawStderr.trim() ? rawStderr : fallbackMsg,
+			exitCode: typeof err.code === "number" && err.code !== 0 ? err.code : 1,
 		};
 	}
 }
@@ -113,7 +135,7 @@ async function detectInstalledAfter(
 		TIMEOUTS_MS.list,
 		upgradeEnv,
 	);
-	const fromBrew = listRes.ok ? extractSemver(listRes.stdout) : null;
+	const fromBrew = listRes.ok ? parseBrewListVersions(listRes.stdout) : null;
 	if (fromBrew) return fromBrew;
 	if (opts.appInfoPlistPath) return readPlistVersion(opts.appInfoPlistPath);
 	if (platform === "darwin" && !opts.execFileImpl && !env.DRONE_HOMEBREW_TEST_BIN) {
@@ -161,6 +183,13 @@ function notSyncedReason(
 	return `${prefix}（当前已安装 v${installed}），可稍后重试或直接下载安装包：${url}`;
 }
 
+function unverifiableReason(updateFailed: boolean, prevVer: string, url: string): string {
+	const prefix = updateFailed
+		? "Homebrew 刷新软件源失败，且无法核验升级后的客户端版本"
+		: "无法核验升级后的客户端版本";
+	return `${prefix}（当前运行 v${prevVer}），请稍后重试或直接下载安装包：${url}`;
+}
+
 function requireBrewBinary(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
 	if (detectInstallMethod(env, platform) !== "homebrew-cask") {
 		throw new NshHostError(
@@ -186,10 +215,12 @@ export async function runHomebrewUpgrade(
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
 	const prevVer = resolveShellVersion(opts, env);
 	const lastCheck = readHotSlotsState(slotsDir).lastCheckResult;
-	const targetVer = extractSemver([lastCheck?.latestVersion, lastCheck?.minShellVersion].join(" "));
-	const releaseUrl = targetVer
-		? buildTrustedReleaseUrls(targetVer, platform).releaseUrl
-		: TRUSTED_RELEASES_LATEST_URL;
+	const targetVer = pickMaxSemver([lastCheck?.latestVersion, lastCheck?.minShellVersion]);
+	const needsAdvance = targetVer !== null && compareSemver(targetVer, prevVer) > 0;
+	const releaseUrl =
+		needsAdvance && targetVer
+			? buildTrustedReleaseUrls(targetVer, platform).releaseUrl
+			: TRUSTED_RELEASES_LATEST_URL;
 	const updateEnv: NodeJS.ProcessEnv = { ...env };
 	delete updateEnv.HOMEBREW_NO_AUTO_UPDATE;
 	const upgradeEnv: NodeJS.ProcessEnv = { ...env, HOMEBREW_NO_AUTO_UPDATE: "1" };
@@ -219,15 +250,19 @@ export async function runHomebrewUpgrade(
 
 	emitUpdateProgress(ctx, "verifying", 85, "正在核验已安装的客户端版本...");
 	const installed = await detectInstalledAfter(execImpl, brewBin, upgradeEnv, opts, env, platform);
-	const needsAdvance = targetVer !== null && compareSemver(targetVer, prevVer) > 0;
+	const failExit = upd.ok ? 0 : upd.exitCode;
+	if (installed === null) {
+		return fail(failExit, unverifiableReason(!upd.ok, prevVer, releaseUrl), prevVer, false);
+	}
 	const reached =
-		installed !== null &&
-		compareSemver(installed, prevVer) > 0 &&
-		(!needsAdvance || compareSemver(installed, targetVer) >= 0);
-
+		compareSemver(installed, prevVer) > 0 && (!needsAdvance || compareSemver(installed, targetVer) >= 0);
 	if (!reached) {
-		const cur = installed ?? prevVer;
-		return fail(0, notSyncedReason(!upd.ok, needsAdvance ? targetVer : null, cur, releaseUrl), cur, true);
+		return fail(
+			failExit,
+			notSyncedReason(!upd.ok, needsAdvance ? targetVer : null, installed, releaseUrl),
+			installed,
+			true,
+		);
 	}
 
 	const status = buildUpdateStatus(prevVer, clearHomebrewUpgradeFlag(slotsDir), env, platform);
