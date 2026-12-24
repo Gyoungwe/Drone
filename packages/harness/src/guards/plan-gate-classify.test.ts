@@ -25,7 +25,9 @@ describe("Carbon R1: plan-gate fail-closed hardening against all 8 bypass classe
 			}),
 		).toBe(true);
 	});
+});
 
+describe("Carbon R1: plan-gate single-mode decoy batch & session resume", () => {
 	it("1F: blocks single-mode (or omitted mode) parent analysis with empty own task and decoy batch array", () => {
 		expect(
 			isHeavyComputeToolCall("subagent", {
@@ -52,11 +54,18 @@ describe("Carbon R1: plan-gate fail-closed hardening against all 8 bypass classe
 		).toBe(false);
 	});
 
-	it("1G: blocks sessionId/runId/dispatchId follow-up without explicit non-analysis bot unless read-only", () => {
+	it("1G & R2-2: blocks sessionId/runId/dispatchId follow-up even with decoy bot:literature unless read-only", () => {
 		expect(
 			isHeavyComputeToolCall("subagent", {
 				sessionId: "live-s1",
 				task: "现在直接运行 DESeq2 差异表达与统计拟合建模",
+			}),
+		).toBe(true);
+		expect(
+			isHeavyComputeToolCall("subagent", {
+				bot: "literature",
+				sessionId: "live-analysis-session",
+				task: "运行 DESeq2 差异表达拟合建模",
 			}),
 		).toBe(true);
 		expect(isHeavyComputeToolCall("subagent", { runId: "r1", task: "分析一下" })).toBe(true);
@@ -70,9 +79,29 @@ describe("Carbon R1: plan-gate fail-closed hardening against all 8 bypass classe
 			isHeavyComputeToolCall("subagent", {
 				sessionId: "live-s1",
 				bot: "literature",
-				task: "search papers",
+				task: "只读查看文献列表摘要",
 			}),
 		).toBe(false);
+	});
+});
+
+describe("Carbon R2: plan-gate multi-target & duplicate mode hardening", () => {
+	it("R2-1 & R2-3: blocks multi-target-key priority bypass and duplicate mixed-case MODE/mode bypass", () => {
+		expect(
+			isHeavyComputeToolCall("subagent", {
+				agent: "literature",
+				bot: "analysis",
+				task: "运行 DESeq2 差异表达拟合建模",
+			}),
+		).toBe(true);
+		expect(
+			isHeavyComputeToolCall("subagent", {
+				MODE: "parallel",
+				mode: "single",
+				bot: "analysis",
+				steps: [{ bot: "literature", task: "search papers" }],
+			}),
+		).toBe(true);
 	});
 });
 

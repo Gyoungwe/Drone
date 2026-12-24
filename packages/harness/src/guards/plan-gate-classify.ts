@@ -130,27 +130,36 @@ function collectDispatchStrings(
 }
 
 function resolveTargetBotId(rec: Record<string, unknown>): string | undefined {
+	let first: string | undefined;
 	for (const [key, candidate] of Object.entries(rec)) {
 		if (!TARGET_BOT_KEYS.has(key.toLowerCase())) continue;
-		if (typeof candidate === "string" && candidate.trim()) return candidate.trim().toLowerCase();
-		if (isPlainRecord(candidate)) {
+		if (typeof candidate === "string" && candidate.trim()) {
+			const norm = candidate.trim().toLowerCase();
+			if (norm === "analysis") return "analysis";
+			first ??= norm;
+		} else if (isPlainRecord(candidate)) {
 			for (const [subKey, subVal] of Object.entries(candidate)) {
 				if (TARGET_OBJECT_ID_KEYS.has(subKey.toLowerCase()) && typeof subVal === "string" && subVal.trim()) {
-					return subVal.trim().toLowerCase();
+					const norm = subVal.trim().toLowerCase();
+					if (norm === "analysis") return "analysis";
+					first ??= norm;
 				}
 			}
 		}
 	}
-	return undefined;
+	return first;
 }
 
 function resolveMode(rec: Record<string, unknown>): string | undefined {
+	let matched: string | undefined;
+	let count = 0;
 	for (const [key, val] of Object.entries(rec)) {
-		if (key.toLowerCase() === "mode" && typeof val === "string" && val.trim()) {
-			return val.trim().toLowerCase();
-		}
+		if (key.toLowerCase() !== "mode") continue;
+		count += 1;
+		if (count > 1 || typeof val !== "string" || !val.trim()) return undefined;
+		matched = val.trim().toLowerCase();
 	}
-	return undefined;
+	return matched;
 }
 
 function hasResumeSessionRef(rec: Record<string, unknown>): boolean {
@@ -179,20 +188,20 @@ function isExplicitReadOnlyAnalysisTask(rec: Record<string, unknown>): boolean {
 function isHeavyAnalysisDispatch(rec: Record<string, unknown>, inheritedTarget?: string, depth = 0): boolean {
 	if (depth > MAX_SCAN_DEPTH || hasCustomPrototype(rec)) return true;
 	const target = resolveTargetBotId(rec) ?? inheritedTarget;
-	const isImplicitResume = target === undefined && hasResumeSessionRef(rec);
+	const isPotentialAnalysisResume = hasResumeSessionRef(rec);
 	let hasBatchItems = false;
 	for (const [key, list] of Object.entries(rec)) {
 		if (!BATCH_ARRAY_KEYS.has(key.toLowerCase()) || !Array.isArray(list) || list.length === 0) continue;
 		hasBatchItems = true;
 		for (const item of list) {
 			if (!isPlainRecord(item)) {
-				if (target === "analysis" || isImplicitResume) return true;
+				if (target === "analysis" || isPotentialAnalysisResume) return true;
 				continue;
 			}
 			if (isHeavyAnalysisDispatch(item, target, depth + 1)) return true;
 		}
 	}
-	if (target !== "analysis" && !isImplicitResume) return false;
+	if (target !== "analysis" && !isPotentialAnalysisResume) return false;
 	const withoutBatches = Object.fromEntries(
 		Object.entries(rec).filter(([k]) => !BATCH_ARRAY_KEYS.has(k.toLowerCase())),
 	);
