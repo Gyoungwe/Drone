@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import {
 	assertAllowedUpdateUrl,
 	compareSemver,
@@ -23,15 +21,9 @@ import {
 	resolveLatestReleaseTagViaWebRedirect,
 } from "../nsh-updater-release";
 import type { SlotSelfCheckFn } from "../nsh-updater-self-check";
-import {
-	type HotSlotsState,
-	readHotSlotsState,
-	resolveHotSlotsDir,
-	writeHotSlotsStateAtomic,
-} from "../nsh-updater-slots";
+import type { HotSlotsState } from "../nsh-updater-slots";
 import type { UiHotSwapParams, UiHotSwapResult } from "../nsh-updater-ui";
 import {
-	type HomebrewUpgradeResult,
 	type InstallMethod,
 	type NshHostContext,
 	NshHostError,
@@ -39,9 +31,7 @@ import {
 	type UpdateProgressStage,
 	type UpdateStatusSnapshot,
 } from "../types";
-
-const execFileAsync = promisify(execFile);
-const HOMEBREW_UPGRADE_ARGS = ["upgrade", "--cask", "gyoungwe/drone/drone"] as const;
+import type { HomebrewExecFileFn } from "./updates-homebrew";
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
@@ -57,6 +47,8 @@ export interface UpdateHandlerOptions {
 	readonly moduleUrl?: string;
 	readonly selfCheckImpl?: SlotSelfCheckFn;
 	readonly uiHotUpdateImpl?: (params: UiHotSwapParams) => UiHotSwapResult;
+	readonly execFileImpl?: HomebrewExecFileFn;
+	readonly appInfoPlistPath?: string;
 }
 
 export interface RemoteHotBundle {
@@ -325,71 +317,4 @@ export async function fetchRemoteHotBundle(
 		...(uiTarballUrl ? { uiTarballUrl } : {}),
 		...(uiPackageUrl ? { uiPackageUrl } : {}),
 	};
-}
-
-function clearHomebrewUpgradeFlag(slotsDir: string): HotSlotsState {
-	const prev = readHotSlotsState(slotsDir);
-	if (!prev.lastCheckResult) return prev;
-	const next: HotSlotsState = {
-		...prev,
-		lastCheckResult: {
-			...prev.lastCheckResult,
-			homebrewUpgradeAvailable: false,
-			updateAvailable: prev.lastCheckResult.hotUpdateAvailable,
-		},
-	};
-	writeHotSlotsStateAtomic(slotsDir, next);
-	return next;
-}
-
-export async function runHomebrewUpgrade(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	platform: NodeJS.Platform,
-): Promise<HomebrewUpgradeResult> {
-	if (detectInstallMethod(env, platform) !== "homebrew-cask") {
-		throw new NshHostError(
-			"HOMEBREW_UNAVAILABLE",
-			"Homebrew Cask upgrade is only available for homebrew-cask installations",
-		);
-	}
-	const brewBin = findHomebrewBinary(env, platform);
-	if (!brewBin) {
-		throw new NshHostError("HOMEBREW_UNAVAILABLE", "Homebrew is only available on macOS with brew installed");
-	}
-	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-	const shellVersion = resolveShellVersion(opts, env);
-	emitUpdateProgress(ctx, "downloading", 30, "Running brew upgrade --cask gyoungwe/drone/drone");
-	try {
-		const { stdout, stderr } = await execFileAsync(brewBin, [...HOMEBREW_UPGRADE_ARGS], {
-			timeout: 180_000,
-			maxBuffer: 4 * 1024 * 1024,
-			env: { ...env, HOMEBREW_NO_AUTO_UPDATE: "1" },
-		});
-		const status = buildUpdateStatus(shellVersion, clearHomebrewUpgradeFlag(slotsDir), env, platform);
-		emitUpdateProgress(ctx, "done", 100, "Homebrew Cask upgrade finished");
-		return {
-			ok: true,
-			command: [brewBin, ...HOMEBREW_UPGRADE_ARGS],
-			stdout: String(stdout ?? ""),
-			stderr: String(stderr ?? ""),
-			exitCode: 0,
-			status,
-		};
-	} catch (error) {
-		const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
-		const reason = typeof err.message === "string" ? err.message : "Homebrew upgrade failed";
-		const status = buildUpdateStatus(shellVersion, readHotSlotsState(slotsDir), env, platform);
-		emitUpdateProgress(ctx, "error", 100, reason);
-		return {
-			ok: false,
-			command: [brewBin, ...HOMEBREW_UPGRADE_ARGS],
-			stdout: String(err.stdout ?? ""),
-			stderr: String(err.stderr ?? ""),
-			exitCode: typeof err.code === "number" ? err.code : 1,
-			status,
-			reason,
-		};
-	}
 }

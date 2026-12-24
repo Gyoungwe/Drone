@@ -90,4 +90,8 @@ export interface HomebrewUpgradeResult {
 	readonly exitCode: number;
 	readonly status: UpdateStatusSnapshot;
 	readonly reason?: string;
+	readonly installedVersion?: string;
+	readonly targetVersion?: string;
+	readonly releaseUrl?: string;
+	readonly tapNotSynced?: boolean;
 }
