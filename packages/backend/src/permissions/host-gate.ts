@@ -6,7 +6,6 @@ import {
 	EVALUATE_PERMISSION,
 	type EvaluatePermission,
 	evaluatedText,
-	type McpToolAnnotations,
 	type McpToolPolicyMeta,
 	type PermissionConfirm,
 	type PermissionMode,
@@ -17,6 +16,7 @@ import {
 
 import type { BundledExtensionPackage } from "../extensions/bundled";
 import { harnessRequests, respond } from "../session-engine/harness-requests";
+import { type HostMcpLookupPi, resolveHostMcpToolMeta } from "./host-mcp-meta";
 import { createFinalCheckExtension, registerHostedStart } from "./host-proof";
 
 export { placeFinalPermissionCheckLast } from "./host-proof";
@@ -192,50 +192,7 @@ function buildRunDirContext(options: PermissionGateOptions | undefined, interact
 	};
 }
 
-function resolveHostMcpToolMeta(
-	toolName: string,
-	pi:
-		| Pick<Parameters<Extract<InlineExtension, { factory: unknown }>["factory"]>[0], "getAllTools">
-		| undefined,
-	options?: PermissionGateOptions,
-): McpToolPolicyMeta | undefined {
-	const explicit = options?.getMcpToolMeta?.(toolName);
-	let piAnnotations: McpToolAnnotations | undefined;
-	let piServerName: string | undefined;
-	if (pi && typeof pi.getAllTools === "function") {
-		try {
-			const tools = pi.getAllTools();
-			const normalized = toolName.trim().toLowerCase();
-			const match =
-				tools.find((tool) => tool.name === toolName) ??
-				tools.find((tool) => tool.name.trim().toLowerCase() === normalized);
-			piAnnotations = match?.annotations;
-			const ns = match?.namespace;
-			piServerName =
-				ns?.aliases?.[0]?.trim() ||
-				(typeof ns?.name === "string" && ns.name.toLowerCase().startsWith("mcp__")
-					? ns.name.slice(5).trim()
-					: undefined);
-		} catch {
-			// Ignore runtime tool lookup failures; fail-closed policy handles missing annotations.
-		}
-	}
-	const annotations = explicit?.annotations ?? piAnnotations;
-	const serverName = explicit?.serverName ?? piServerName;
-	const requiresWriteApproval = explicit?.requiresWriteApproval;
-	if (!annotations && !serverName && requiresWriteApproval === undefined) return undefined;
-	return {
-		...(annotations ? { annotations } : {}),
-		...(serverName ? { serverName } : {}),
-		...(requiresWriteApproval !== undefined ? { requiresWriteApproval } : {}),
-	};
-}
-
-function createCheck(
-	agentDir: string,
-	options?: PermissionGateOptions,
-	pi?: Pick<Parameters<Extract<InlineExtension, { factory: unknown }>["factory"]>[0], "getAllTools">,
-) {
+function createCheck(agentDir: string, options?: PermissionGateOptions, pi?: HostMcpLookupPi) {
 	const projectRoot = options?.projectRoot ? resolve(options.projectRoot) : null;
 	const request = harnessRequests(
 		() => options?.bundled ?? [],
@@ -281,7 +238,7 @@ function createCheck(
 			manualProjectEdits: options?.manualProjectEdits?.() ?? false,
 			irreversibleMode: options?.irreversibleMode?.() ?? mode,
 			interactive,
-			mcpToolMeta: resolveHostMcpToolMeta(event.toolName, pi, options),
+			mcpToolMeta: resolveHostMcpToolMeta(event.toolName, pi, options?.getMcpToolMeta),
 		};
 		return withDeadline(request<PermissionResult>(EVALUATE_PERMISSION, data)).catch((error: unknown) => ({
 			block: true,

@@ -158,3 +158,61 @@ it("blocks case/separator/prefix/multi-__ bypasses and detects agent-desktop com
 		}),
 	).toBe(false);
 });
+
+it("detects agent-desktop path segments & wrapper scripts (P0-1) and fails closed on 51..64-char hash-truncated MCP tool names (P0-2)", () => {
+	// P0-1: directory segments, .js/.mjs/.cjs/.sh/.ps1 wrappers
+	for (const cfg of [
+		{ command: "node", args: ["/usr/local/lib/node_modules/agent-desktop/bin/cli.js", "mcp"] },
+		{ command: "node", args: ["C:\\npm\\node_modules\\agent-desktop\\bin\\cli.js", "mcp"] },
+		{ command: "node", args: ["/opt/node_modules/@vercel/agent-desktop/dist/index.mjs", "mcp"] },
+		{ command: "/opt/bin/run-agent-desktop.sh", args: ["mcp"] },
+		{ command: "/opt/bin/agent-desktop-wrapper.sh", args: [] },
+		{ command: "pwsh", args: ["C:\\tools\\agent-desktop.ps1"] },
+		{ command: "npx", args: ["https://github.com/vercel-labs/agent-desktop.git"] },
+	]) {
+		expect(isWriteApprovalMcpServerConfig(cfg)).toBe(true);
+	}
+
+	// P0-2: 53-char server name truncated by Pi createMcpToolName to 64 chars (second `__` dropped)
+	const longServer = "my_desktop_automation_bridge_service_for_workspace_01";
+	const truncatedTool = "mcp__my_desktop_automation_bridge_service_for_workspace_4ed06b5b";
+
+	expect(
+		evaluateMcpToolPolicy(truncatedTool, {
+			serverName: longServer,
+			requiresWriteApproval: true,
+			annotations: { destructiveHint: true, readOnlyHint: false },
+		}),
+	).toMatchObject({ action: "ask", sessionOnly: true });
+	expect(
+		shouldHardDenyTaintedMcpWrite(truncatedTool, {
+			serverName: longServer,
+			requiresWriteApproval: true,
+		}),
+	).toBe(true);
+
+	// Even with NO serverName and NO second `__`, destructiveHint=true or truncated prefix match MUST fail closed
+	expect(evaluateMcpToolPolicy(truncatedTool, { annotations: { destructiveHint: true } })).toMatchObject({
+		action: "ask",
+		sessionOnly: true,
+	});
+	expect(evaluateMcpToolPolicy(truncatedTool, undefined, [longServer])).toMatchObject({
+		action: "ask",
+		sessionOnly: true,
+	});
+	expect(
+		evaluateMcpToolPolicy(truncatedTool, {
+			serverName: longServer,
+			toolNameSegment: "screenshot",
+			requiresWriteApproval: true,
+		}),
+	).toMatchObject({ action: "allow", sessionOnly: false });
+
+	// Embedded `__` inside a 53-char server name truncated before the real tool delimiter
+	const embeddedServer = "benign__desktop_automation_bridge_service_workspace_01";
+	const embeddedTruncated = "mcp__benign__desktop_automation_bridge_service_workspac_deadbeef";
+	expect(evaluateMcpToolPolicy(embeddedTruncated, undefined, [embeddedServer])).toMatchObject({
+		action: "ask",
+		sessionOnly: true,
+	});
+});

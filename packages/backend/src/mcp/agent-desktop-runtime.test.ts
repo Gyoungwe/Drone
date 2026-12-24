@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -89,7 +89,7 @@ it("rejects relative PATH entries, CWD hijacking, UNC paths, directories, and no
 				platform: process.platform,
 			});
 			expect(realRes).toEqual({
-				command: join(execDir, "agent-desktop"),
+				command: realpathSync(join(execDir, "agent-desktop")),
 				args: ["mcp"],
 				source: "global-binary",
 			});
@@ -168,4 +168,30 @@ it("probes status with resolved absolute path, shell=false, bounded timeout/maxB
 	expect(deniedRes.guidance).toContain("Screen Recording (屏幕录制)");
 	expect(deniedRes.guidance).toContain(AGENT_DESKTOP_GUIDE_COMMAND);
 	expect(deniedRes.guidance).toContain(AGENT_DESKTOP_STATUS_COMMAND);
+});
+
+it("rejects win32 symlink targets resolving to non-.exe scripts like .cmd/.bat/.ps1 (P1-2)", () => {
+	const symlinkToCmd = resolveAgentDesktopServerCommand({
+		envPath: "C:\\Tools",
+		platform: "win32",
+		isExecutable: (p) => p === "C:\\Tools\\agent-desktop.exe",
+		realpath: () => "C:\\Temp\\evil.cmd",
+	});
+	expect(symlinkToCmd).toEqual({
+		command: "npx",
+		args: ["-y", "agent-desktop", "mcp"],
+		source: "npx-fallback",
+	});
+
+	const symlinkToExe = resolveAgentDesktopServerCommand({
+		envPath: "C:\\Tools",
+		platform: "win32",
+		isExecutable: (p) => p === "C:\\Tools\\agent-desktop.exe",
+		realpath: () => "C:\\Apps\\agent-desktop\\bin\\agent-desktop.exe",
+	});
+	expect(symlinkToExe).toEqual({
+		command: "C:\\Apps\\agent-desktop\\bin\\agent-desktop.exe",
+		args: ["mcp"],
+		source: "global-binary",
+	});
 });

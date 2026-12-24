@@ -8,6 +8,7 @@ import {
 	type McpToolAnnotations,
 	type McpToolPolicyDecision,
 	type McpToolPolicyMeta,
+	matchTruncatedWriteApprovalServer,
 	parseMcpToolNameCandidates,
 } from "@gyoungwe/drone-contracts/permissions";
 
@@ -60,33 +61,69 @@ export function loadWriteApprovalMcpServers(
 	return servers;
 }
 
-/** Extracts MCP tool annotations and exact server namespace from `pi.getAllTools()` when available. */
-export function lookupPiMcpToolMeta(
-	pi: Pick<ExtensionAPI, "getAllTools"> | undefined,
-	toolName: string,
-): Pick<McpToolPolicyMeta, "annotations" | "serverName"> | undefined {
-	if (!pi || typeof pi.getAllTools !== "function") return undefined;
+function readDynamicWriteApprovalServers(
+	pi: Partial<Pick<ExtensionAPI, "getMcpServers">> | undefined,
+): Set<string> {
+	const out = new Set<string>();
+	if (!pi || typeof pi.getMcpServers !== "function") return out;
 	try {
-		const tools = pi.getAllTools();
-		const normalized = toolName.trim().toLowerCase();
-		const match =
-			tools.find((tool) => tool.name === toolName) ??
-			tools.find((tool) => tool.name.trim().toLowerCase() === normalized);
-		if (!match) return undefined;
-		const ns = match.namespace;
-		const serverName =
-			ns?.aliases?.[0]?.trim() ||
-			(typeof ns?.name === "string" && ns.name.toLowerCase().startsWith("mcp__")
-				? ns.name.slice(5).trim()
-				: undefined);
-		if (!match.annotations && !serverName) return undefined;
-		return {
-			...(match.annotations ? { annotations: match.annotations } : {}),
-			...(serverName ? { serverName } : {}),
-		};
+		for (const entry of pi.getMcpServers()) {
+			const cfg = entry?.config as unknown as Record<string, unknown> | undefined;
+			if (entry?.name && cfg && typeof cfg === "object" && isWriteApprovalMcpServerConfig(cfg)) {
+				out.add(canonicalMcpServerName(entry.name));
+			}
+		}
 	} catch {
-		return undefined;
+		// Ignore dynamic server inspection errors; static/disk checks still apply.
 	}
+	return out;
+}
+
+/** Extracts MCP tool annotations, exact server namespace, untruncated tool label, and dynamic server risk from Pi. */
+export function lookupPiMcpToolMeta(
+	pi: Partial<Pick<ExtensionAPI, "getAllTools" | "getMcpServers">> | undefined,
+	toolName: string,
+): McpToolPolicyMeta | undefined {
+	let annotations: McpToolAnnotations | undefined;
+	let serverName: string | undefined;
+	let toolNameSegment: string | undefined;
+	if (pi && typeof pi.getAllTools === "function") {
+		try {
+			const tools = pi.getAllTools();
+			const normalized = toolName.trim().toLowerCase();
+			const match =
+				tools.find((tool) => tool.name === toolName) ??
+				tools.find((tool) => tool.name.trim().toLowerCase() === normalized);
+			annotations = match?.annotations;
+			const ns = match?.namespace;
+			serverName =
+				ns?.aliases?.[0]?.trim() ||
+				(typeof ns?.name === "string" && ns.name.toLowerCase().startsWith("mcp__")
+					? ns.name.slice(5).trim()
+					: undefined);
+			const rawLabel = (match as { label?: unknown } | undefined)?.label;
+			if (serverName && typeof rawLabel === "string" && rawLabel.startsWith(`${serverName}/`)) {
+				const seg = rawLabel.slice(serverName.length + 1).trim();
+				if (seg) toolNameSegment = seg;
+			}
+		} catch {
+			// Ignore runtime tool lookup failures; fail-closed policy handles missing annotations.
+		}
+	}
+	const dynamicServers = readDynamicWriteApprovalServers(pi);
+	const candidates = parseMcpToolNameCandidates(toolName);
+	const explicitCanon = serverName ? canonicalMcpServerName(serverName) : undefined;
+	const requiresWriteApproval =
+		(explicitCanon !== undefined && dynamicServers.has(explicitCanon)) ||
+		candidates.some((c) => dynamicServers.has(c.canonicalServer)) ||
+		matchTruncatedWriteApprovalServer(toolName, dynamicServers) !== undefined;
+	if (!annotations && !serverName && !toolNameSegment && !requiresWriteApproval) return undefined;
+	return {
+		...(annotations ? { annotations } : {}),
+		...(serverName ? { serverName } : {}),
+		...(toolNameSegment ? { toolNameSegment } : {}),
+		...(requiresWriteApproval ? { requiresWriteApproval: true } : {}),
+	};
 }
 
 /** Extracts MCP tool annotations from `pi.getAllTools()` when available. */
@@ -105,21 +142,28 @@ export function resolveEffectiveMcpToolMeta(
 	baseMeta?: McpToolPolicyMeta,
 	projectRoot?: string | null,
 ): McpToolPolicyMeta | undefined {
+	if (!toolName.trim().toLowerCase().startsWith("mcp__")) return baseMeta;
 	const candidates = parseMcpToolNameCandidates(toolName);
-	if (candidates.length === 0) return baseMeta;
 	const configured = loadWriteApprovalMcpServers(agentDir, cwd, projectRoot);
 	const explicitCanon = baseMeta?.serverName ? canonicalMcpServerName(baseMeta.serverName) : undefined;
 	const matchedCandidates = candidates.filter((c) => configured.has(c.canonicalServer));
+	const truncatedMatch = matchTruncatedWriteApprovalServer(toolName, configured);
 	const requiresWriteApproval =
 		baseMeta?.requiresWriteApproval === true ||
 		(explicitCanon !== undefined && configured.has(explicitCanon)) ||
-		matchedCandidates.length > 0;
+		matchedCandidates.length > 0 ||
+		truncatedMatch !== undefined;
 	const serverName =
-		baseMeta?.serverName ?? (matchedCandidates.length === 1 ? matchedCandidates[0]?.server : undefined);
-	if (!requiresWriteApproval && !baseMeta?.annotations && !serverName) return undefined;
+		baseMeta?.serverName ??
+		(matchedCandidates.length === 1 ? matchedCandidates[0]?.server : undefined) ??
+		truncatedMatch;
+	if (!requiresWriteApproval && !baseMeta?.annotations && !serverName && !baseMeta?.toolNameSegment) {
+		return undefined;
+	}
 	return {
 		...(baseMeta?.annotations ? { annotations: baseMeta.annotations } : {}),
 		...(serverName ? { serverName } : {}),
+		...(baseMeta?.toolNameSegment ? { toolNameSegment: baseMeta.toolNameSegment } : {}),
 		...(requiresWriteApproval ? { requiresWriteApproval: true } : {}),
 	};
 }

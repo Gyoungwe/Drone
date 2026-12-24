@@ -1,5 +1,5 @@
 import { execFile as nodeExecFile } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { promisify } from "node:util";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
@@ -23,6 +23,7 @@ export interface AgentDesktopCommandOptions {
 	readonly envPath?: string;
 	readonly platform?: NodeJS.Platform;
 	readonly isExecutable?: (candidatePath: string) => boolean;
+	readonly realpath?: (candidatePath: string) => string;
 }
 
 export interface AgentDesktopStatusProbe {
@@ -38,15 +39,35 @@ export interface AgentDesktopStatusProbe {
 export const AGENT_DESKTOP_GUIDE_COMMAND = "agent-desktop permissions --guide";
 export const AGENT_DESKTOP_STATUS_COMMAND = "agent-desktop status";
 
-function defaultIsExecutable(candidatePath: string, platform: NodeJS.Platform): boolean {
+function verifyResolvedTarget(
+	candidatePath: string,
+	platform: NodeJS.Platform,
+	resolveRealpath: (p: string) => string,
+	customIsExec?: (p: string) => boolean,
+): string | null {
+	if (customIsExec) {
+		if (!customIsExec(candidatePath)) return null;
+		let target = candidatePath;
+		try {
+			target = resolveRealpath(candidatePath);
+		} catch {
+			return null;
+		}
+		if (!target || hasControlChar(target)) return null;
+		if (platform === "win32" && !target.toLowerCase().endsWith(".exe")) return null;
+		return target;
+	}
 	try {
-		const stat = statSync(candidatePath);
-		if (!stat.isFile()) return false;
-		if (platform === "win32") return true;
-		accessSync(candidatePath, constants.X_OK);
-		return true;
+		const real = resolveRealpath(candidatePath);
+		if (!real || hasControlChar(real)) return null;
+		if (platform === "win32" && !real.toLowerCase().endsWith(".exe")) return null;
+		const stat = statSync(real);
+		if (!stat.isFile()) return null;
+		if (platform === "win32") return real;
+		accessSync(real, constants.X_OK);
+		return real;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -88,7 +109,7 @@ export function resolveAgentDesktopServerCommand(
 ): ResolvedAgentDesktopCommand {
 	const platform = options.platform ?? process.platform;
 	const envPath = options.envPath ?? process.env.PATH ?? "";
-	const isExec = options.isExecutable ?? ((p: string) => defaultIsExecutable(p, platform));
+	const resolveRealpath = options.realpath ?? (options.isExecutable ? (p: string) => p : realpathSync);
 	const pathDelimiter = platform === "win32" ? ";" : ":";
 	const joinPath = platform === "win32" ? win32.join : posix.join;
 	const names = binaryCandidates(platform);
@@ -97,8 +118,9 @@ export function resolveAgentDesktopServerCommand(
 		if (!dir) continue;
 		for (const name of names) {
 			const candidatePath = joinPath(dir, name);
-			if (isExec(candidatePath)) {
-				return { command: candidatePath, args: ["mcp"], source: "global-binary" };
+			const verified = verifyResolvedTarget(candidatePath, platform, resolveRealpath, options.isExecutable);
+			if (verified) {
+				return { command: verified, args: ["mcp"], source: "global-binary" };
 			}
 		}
 	}

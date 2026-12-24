@@ -16,8 +16,10 @@ export interface McpToolAnnotations {
 export interface McpToolPolicyMeta {
 	readonly annotations?: McpToolAnnotations;
 	readonly requiresWriteApproval?: boolean;
-	/** Exact MCP server name (e.g. from Pi `ToolInfo.namespace`), resolving multi-`__` ambiguity. */
+	/** Exact MCP server name (e.g. from Pi `ToolInfo.namespace`), resolving multi-`__` & truncation ambiguity. */
 	readonly serverName?: string;
+	/** Untruncated MCP tool segment (e.g. from Pi `ToolInfo.label`), used when `toolName` is hash-truncated. */
+	readonly toolNameSegment?: string;
 }
 
 export interface ParsedMcpToolName {
@@ -69,8 +71,11 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"health",
 ]);
 
-/** Matches `agent-desktop` / `agent_desktop` binary, package, or path token in MCP stdio configs. */
-const AGENT_DESKTOP_TOKEN_RE = /(?:^|[/\\:@=\s"'])agent[-_]desktop(?:\.(?:exe|cmd|bat))?(?:[@#:\s"']|$)/iu;
+/**
+ * Matches `agent-desktop` / `agent_desktop` binary, package, directory path segment
+ * (e.g. `node .../agent-desktop/bin/cli.js`), or wrapper script (e.g. `run-agent-desktop.sh`).
+ */
+const AGENT_DESKTOP_TOKEN_RE = /(?:^|[/\\:@=\s"'._-])agent[-_]desktop(?:$|[/\\@#:\s"'._-])/iu;
 
 function matchesAgentDesktopToken(value: unknown): boolean {
 	if (typeof value !== "string") return false;
@@ -184,15 +189,37 @@ function gradeCandidate(
 	};
 }
 
-function resolveCandidateForServer(
-	candidates: readonly ParsedMcpToolName[],
-	explicitServer: string,
-): ParsedMcpToolName {
-	const canon = canonicalMcpServerName(explicitServer);
-	const exact = candidates.find((c) => c.canonicalServer === canon);
-	if (exact) return exact;
-	const last = candidates.at(-1) ?? candidates[0];
-	return { server: explicitServer, canonicalServer: canon, tool: last?.tool ?? "" };
+const TRUNCATED_HASH_SUFFIX_RE = /_[0-9a-f]{8}$/iu;
+const MIN_TRUNCATED_PREFIX_LEN = 16;
+
+/**
+ * Matches a Pi 64-char hash-truncated `mcp__<prefix>_<8hex>` tool name (or any `mcp__*` name missing
+ * a second `__` delimiter) against known write-approval server names.
+ */
+export function matchTruncatedWriteApprovalServer(
+	toolName: string,
+	extraServers?: ReadonlySet<string> | readonly string[],
+): string | undefined {
+	const trimmed = toolName.trim();
+	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
+	const rest = trimmed.slice(5);
+	const isHashTruncated = trimmed.length === 64 && TRUNCATED_HASH_SUFFIX_RE.test(rest);
+	const hasNoSecondDelim = !rest.includes("__");
+	if (!isHashTruncated && !hasNoSecondDelim) return undefined;
+	const prefix = isHashTruncated ? rest.slice(0, -9) : rest;
+	const canonPrefix = canonicalMcpServerName(prefix);
+	if (canonPrefix.length < MIN_TRUNCATED_PREFIX_LEN) return undefined;
+	const pool: string[] = [...DEFAULT_WRITE_APPROVAL_MCP_SERVERS];
+	if (extraServers) {
+		for (const item of extraServers) pool.push(canonicalMcpServerName(item));
+	}
+	for (const server of pool) {
+		if (!server) continue;
+		if (server === canonPrefix || server.startsWith(canonPrefix) || canonPrefix.startsWith(`${server}--`)) {
+			return server;
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -204,19 +231,54 @@ export function evaluateMcpToolPolicy(
 	meta?: McpToolPolicyMeta,
 	extraWriteApprovalServers?: ReadonlySet<string> | readonly string[],
 ): McpToolPolicyDecision | undefined {
-	const candidates = parseMcpToolNameCandidates(toolName);
-	if (candidates.length === 0) return undefined;
+	const trimmed = toolName.trim();
+	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
+	const candidates = parseMcpToolNameCandidates(trimmed);
 	const isDestructive = meta?.annotations?.destructiveHint === true;
 	const explicitServer = meta?.serverName?.trim();
-	const scoped = explicitServer ? [resolveCandidateForServer(candidates, explicitServer)] : candidates;
+	const explicitTool = meta?.toolNameSegment?.trim();
+
+	if (explicitServer) {
+		const canon = canonicalMcpServerName(explicitServer);
+		const requiresApproval =
+			meta?.requiresWriteApproval === true ||
+			isWriteApprovalMcpServer(explicitServer, extraWriteApprovalServers);
+		if (!requiresApproval && !isDestructive) return undefined;
+		const exact = candidates.find((c) => c.canonicalServer === canon);
+		const parsed: ParsedMcpToolName = {
+			server: explicitServer,
+			canonicalServer: canon,
+			tool: explicitTool || exact?.tool || "",
+		};
+		return gradeCandidate(toolName, parsed, meta?.annotations);
+	}
 
 	let allowDecision: McpToolPolicyDecision | undefined;
-	for (const parsed of scoped) {
+	for (const parsed of candidates) {
 		const requiresApproval =
 			meta?.requiresWriteApproval === true ||
 			isWriteApprovalMcpServer(parsed.server, extraWriteApprovalServers);
 		if (!requiresApproval && !isDestructive) continue;
-		const decision = gradeCandidate(toolName, parsed, meta?.annotations);
+		const decision = gradeCandidate(
+			toolName,
+			explicitTool ? { ...parsed, tool: explicitTool } : parsed,
+			meta?.annotations,
+		);
+		if (decision.action === "ask") return decision;
+		allowDecision ??= decision;
+	}
+
+	const truncatedServer = matchTruncatedWriteApprovalServer(trimmed, extraWriteApprovalServers);
+	if (
+		truncatedServer ||
+		(candidates.length === 0 && (isDestructive || meta?.requiresWriteApproval === true))
+	) {
+		const server = truncatedServer ?? trimmed.slice(5);
+		const decision = gradeCandidate(
+			toolName,
+			{ server, canonicalServer: canonicalMcpServerName(server), tool: explicitTool ?? "" },
+			meta?.annotations,
+		);
 		if (decision.action === "ask") return decision;
 		allowDecision ??= decision;
 	}

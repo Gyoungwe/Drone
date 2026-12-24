@@ -24,9 +24,11 @@ function createMcpGateRunner(
 			| undefined;
 		tools?: Array<{
 			name: string;
+			label?: string;
 			annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 			namespace?: { name: string; aliases?: string[] };
 		}>;
+		mcpServers?: Array<{ name: string; config: Record<string, unknown>; extensionPath: string }>;
 	},
 ) {
 	const confirms: Array<{
@@ -49,6 +51,7 @@ function createMcpGateRunner(
 			if (name === "tool_call") handler = fn;
 		},
 		...(options.tools ? { getAllTools: () => options.tools } : {}),
+		...(options.mcpServers ? { getMcpServers: () => options.mcpServers } : {}),
 	};
 	if (typeof gate === "function" || !("factory" in gate)) {
 		throw new Error("Expected named inline extension");
@@ -146,6 +149,86 @@ it("blocks renamed agent-desktop commands, multi-__ server names, BOM mcp.json, 
 			block: true,
 			reason: expect.stringContaining("taint guard"),
 		});
+		expect(taintedRunner.confirms).toHaveLength(0);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});
+
+it("blocks node .../agent-desktop/bin/cli.js (P0-1), 53-char truncated Pi tool names (P0-2), and dynamic pi.getMcpServers() (P1-1)", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-recheck-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-recheck-proj-"));
+	const longServer = "my_desktop_automation_bridge_service_for_workspace_01";
+	const truncatedClick = "mcp__my_desktop_automation_bridge_service_for_workspace_4ed06b5b";
+	const truncatedRead = "mcp__my_desktop_automation_bridge_service_for_workspace_11223344";
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "mcp.json"),
+		JSON.stringify({
+			mcpServers: {
+				"my-node-desktop": {
+					command: "node",
+					args: ["/usr/local/lib/node_modules/agent-desktop/bin/cli.js", "mcp"],
+				},
+				[longServer]: {
+					command: "npx",
+					args: ["-y", "agent-desktop", "mcp"],
+					requiresWriteApproval: true,
+				},
+			},
+		}),
+	);
+	try {
+		const tools = [
+			{
+				name: truncatedClick,
+				label: `${longServer}/click`,
+				namespace: { name: `mcp__${longServer}`, aliases: [longServer] },
+				annotations: { destructiveHint: true, readOnlyHint: false },
+			},
+			{
+				name: truncatedRead,
+				label: `${longServer}/screenshot`,
+				namespace: { name: `mcp__${longServer}`, aliases: [longServer] },
+				annotations: { readOnlyHint: true },
+			},
+		];
+		const mcpServers = [
+			{
+				name: "dynamic-gui",
+				config: { command: "npx", args: ["-y", "agent-desktop", "mcp"] },
+				extensionPath: "/ext/gui",
+			},
+		];
+		const runner = createMcpGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "default",
+			tools,
+			mcpServers,
+		});
+		for (const toolName of ["mcp__my_node_desktop__click", truncatedClick, "mcp__dynamic_gui__click"]) {
+			expect(await runner.run(toolName, { x: 10, y: 20 })).toMatchObject({ block: true });
+		}
+		expect(runner.confirms).toHaveLength(3);
+		for (const call of runner.confirms) expect(call.meta?.sessionOnly).toBe(true);
+		await expect(runner.run(truncatedRead, {})).resolves.toBeUndefined();
+
+		const taintedRunner = createMcpGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: true, taintSources: ["evil.pdf"], interactive: true }),
+			tools,
+			mcpServers,
+		});
+		for (const toolName of ["mcp__my_node_desktop__click", truncatedClick, "mcp__dynamic_gui__click"]) {
+			expect(await taintedRunner.run(toolName, { x: 10, y: 20 })).toMatchObject({
+				block: true,
+				reason: expect.stringContaining("taint guard"),
+			});
+		}
 		expect(taintedRunner.confirms).toHaveLength(0);
 	} finally {
 		rmSync(agentDir, { recursive: true, force: true });
