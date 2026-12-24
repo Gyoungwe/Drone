@@ -17,6 +17,16 @@ const TINY_PNG = Buffer.from(
 const TINY_GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
 
 const tempDirs: string[] = [];
+const DIR_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+function trySymlinkFile(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath, "file");
+		return true;
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw error;
+	}
+}
 function makeTmpDir(): string {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "drone-thumb-test-")));
 	tempDirs.push(dir);
@@ -101,7 +111,9 @@ it("rejects spoofed magic bytes, symlink escapes, private agent dir, and invalid
 	const secretPng = join(outside, "secret.png");
 	writeFileSync(secretPng, TINY_PNG);
 	const escapedLink = join(ws, "escape.png");
-	symlinkSync(secretPng, escapedLink);
+	const hasFileLink = trySymlinkFile(secretPng, escapedLink);
+	const escapedDir = join(ws, "escape-dir");
+	symlinkSync(outside, escapedDir, DIR_LINK_TYPE);
 	const agentPng = join(agent, "private.png");
 	writeFileSync(agentPng, TINY_PNG);
 
@@ -109,9 +121,14 @@ it("rejects spoofed magic bytes, symlink escapes, private agent dir, and invalid
 	await expect(callHandler(handlers, "workspace.readImageThumbnail", spoofed)).rejects.toThrow(
 		/magic bytes/i,
 	);
-	await expect(callHandler(handlers, "workspace.readImageThumbnail", escapedLink)).rejects.toThrow(
-		/outside/i,
-	);
+	if (hasFileLink) {
+		await expect(callHandler(handlers, "workspace.readImageThumbnail", escapedLink)).rejects.toThrow(
+			/outside/i,
+		);
+	}
+	await expect(
+		callHandler(handlers, "workspace.readImageThumbnail", join(escapedDir, "secret.png")),
+	).rejects.toThrow(/outside/i);
 	await expect(
 		callHandler(handlers, "workspace.readImageThumbnail", { path: agentPng, cwd: agent }),
 	).rejects.toThrow(/outside|private/i);

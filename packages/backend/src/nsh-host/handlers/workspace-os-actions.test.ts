@@ -29,6 +29,16 @@ const TINY_WEBP = Buffer.from([
 ]);
 
 const tempDirs: string[] = [];
+const DIR_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+function trySymlinkFile(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath, "file");
+		return true;
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw error;
+	}
+}
 function makeTmpDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "drone-os-actions-test-"));
 	tempDirs.push(dir);
@@ -163,34 +173,29 @@ it("revealInFolder rejects missing files, symlinks, .pi private paths, and outsi
 	const insideLink = join(ws, "link.png");
 	const outsideFile = join(outside, "secret.png");
 	const escapingLink = join(ws, "escape.png");
+	const escapingDir = join(ws, "escape-dir");
 	const privateFile = join(agent, "auth.json");
 	writeFileSync(realFile, TINY_PNG);
-	symlinkSync(realFile, insideLink);
 	writeFileSync(outsideFile, TINY_PNG);
-	symlinkSync(outsideFile, escapingLink);
 	writeFileSync(privateFile, "{}");
+	const hasInside = trySymlinkFile(realFile, insideLink);
+	const hasEscape = trySymlinkFile(outsideFile, escapingLink);
+	symlinkSync(outside, escapingDir, DIR_LINK_TYPE);
 
 	const { calls, spy } = makeExecSpy();
-	const handlers = createWorkspaceOsHandlers(ctx, resolveReadFilePath, {
-		platform: "darwin",
-		runExec: spy,
-	});
+	const handlers = createWorkspaceOsHandlers(ctx, resolveReadFilePath, { platform: "darwin", runExec: spy });
 
-	await expect(invoke(handlers, "workspace.revealInFolder", join(ws, "missing.png"))).rejects.toMatchObject({
-		code: "NOT_FOUND",
-	});
-	await expect(invoke(handlers, "workspace.revealInFolder", insideLink)).rejects.toMatchObject({
-		code: "INVALID_PATH",
-	});
-	await expect(invoke(handlers, "workspace.revealInFolder", escapingLink)).rejects.toMatchObject({
-		code: "PATH_OUTSIDE_WORKSPACE",
-	});
-	await expect(invoke(handlers, "workspace.revealInFolder", outsideFile)).rejects.toMatchObject({
-		code: "PATH_OUTSIDE_WORKSPACE",
-	});
-	await expect(invoke(handlers, "workspace.revealInFolder", privateFile)).rejects.toMatchObject({
-		code: "PRIVATE_PATH",
-	});
+	const cases: Array<[string, string]> = [
+		[join(ws, "missing.png"), "NOT_FOUND"],
+		...(hasInside ? [[insideLink, "INVALID_PATH"] as [string, string]] : []),
+		...(hasEscape ? [[escapingLink, "PATH_OUTSIDE_WORKSPACE"] as [string, string]] : []),
+		[join(escapingDir, "secret.png"), "PATH_OUTSIDE_WORKSPACE"],
+		[outsideFile, "PATH_OUTSIDE_WORKSPACE"],
+		[privateFile, "PRIVATE_PATH"],
+	];
+	for (const [target, code] of cases) {
+		await expect(invoke(handlers, "workspace.revealInFolder", target)).rejects.toMatchObject({ code });
+	}
 	expect(calls).toHaveLength(0);
 });
 
@@ -328,17 +333,14 @@ it("copyImage rejects fake images, SVGs, >20 MiB files, symlinks, TOCTOU, .pi, a
 	writeFileSync(hugePng, TINY_PNG);
 	truncateSync(hugePng, 20 * 1024 * 1024 + 1);
 	writeFileSync(realPng, TINY_PNG);
-	symlinkSync(realPng, symPng);
+	const hasSymPng = trySymlinkFile(realPng, symPng);
 	writeFileSync(outsidePng, TINY_PNG);
 	writeFileSync(privatePng, TINY_PNG);
 
 	const { calls, spy } = makeExecSpy();
-	const handlers = createWorkspaceOsHandlers(ctx, resolveReadFilePath, {
-		platform: "darwin",
-		runExec: spy,
-	});
+	const handlers = createWorkspaceOsHandlers(ctx, resolveReadFilePath, { platform: "darwin", runExec: spy });
 
-	for (const badPath of [fakePng, svgFile, hugePng, symPng]) {
+	for (const badPath of [fakePng, svgFile, hugePng, ...(hasSymPng ? [symPng] : [])]) {
 		await expect(invoke(handlers, "workspace.copyImage", badPath)).rejects.toMatchObject({
 			code: "INVALID_FILE",
 		});
@@ -377,7 +379,7 @@ it("rejects intermediate symlink dirs and handles leading-dash and control-char 
 	const dashPng = join(ws, "-rf --out.png");
 	mkdirSync(realDir, { recursive: true });
 	writeFileSync(join(realDir, "fig.png"), TINY_PNG);
-	symlinkSync(realDir, symDir, process.platform === "win32" ? "junction" : undefined);
+	symlinkSync(realDir, symDir, DIR_LINK_TYPE);
 	writeFileSync(dashPng, TINY_PNG);
 	const { calls, spy } = makeExecSpy();
 	const h = createWorkspaceOsHandlers(ctx, resolveReadFilePath, { platform: "darwin", runExec: spy });
