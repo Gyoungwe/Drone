@@ -7,6 +7,7 @@ import {
 import { normalizeAntigravityModelRef } from "../../session-engine/antigravity-credential-compat";
 import { invalidateSubscriptionQuota } from "../../settings/subscription-quota";
 import {
+	type AuthorizeProviderOptions,
 	type ModelInfo,
 	type NshHostContext,
 	NshHostError,
@@ -14,7 +15,8 @@ import {
 	type RpcHandler,
 } from "../types";
 import { modelRef, unbindModel } from "./bot-models";
-import { authorize } from "./native-auth";
+import { authorize, nativePrompt } from "./native-auth";
+import { createOAuthSessionManager, type OAuthSessionManager } from "./oauth-session";
 import { readPiDefaultModel } from "./pi-default-model";
 import { readPersistedSessionModel } from "./session-context-window";
 
@@ -160,14 +162,35 @@ async function persistFreshDefaults(
 	if (ids.length > 0) await models.setModelsHidden(provider, ids, false);
 }
 
+function parseAuthorizeOptions(raw: unknown): AuthorizeProviderOptions | undefined {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw !== "object" || Array.isArray(raw)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid authorize options");
+	}
+	const rec = raw as Record<string, unknown>;
+	if (rec.manualCallback !== undefined && typeof rec.manualCallback !== "boolean") {
+		throw new NshHostError("INVALID_ARGS", "manualCallback must be boolean");
+	}
+	if (rec.openBrowser !== undefined && typeof rec.openBrowser !== "boolean") {
+		throw new NshHostError("INVALID_ARGS", "openBrowser must be boolean");
+	}
+	return {
+		...(rec.manualCallback !== undefined ? { manualCallback: rec.manualCallback } : {}),
+		...(rec.openBrowser !== undefined ? { openBrowser: rec.openBrowser } : {}),
+	};
+}
+
 async function authorizeAndBroadcast(
 	ctx: NshHostContext,
+	oauth: OAuthSessionManager,
 	rawProvider: unknown,
 	kind: unknown,
+	rawOptions: unknown,
 	listProviders: () => Promise<ProviderAuthInfo[]>,
 	listModels: () => Promise<ModelInfo[]>,
 ) {
 	const { settings, models } = ctx.backend;
+	const options = parseAuthorizeOptions(rawOptions);
 	const provider =
 		typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : rawProvider;
 	const p = (await listProviders()).find(
@@ -175,7 +198,7 @@ async function authorizeAndBroadcast(
 	);
 	if (!p) throw new NshHostError("INVALID_ARGS", "Unknown provider or method");
 	try {
-		await authorize(ctx.backend, p);
+		await authorize(ctx.backend, p, undefined, { session: oauth, options });
 		settings?.invalidateCatalogCache?.();
 		await refreshAuthorizedProvider(settings, provider, p.authKind);
 		const result = (await listProviders()).find((q) => q.provider === provider);
@@ -203,11 +226,16 @@ export function modelHandlers(ctx: NshHostContext) {
 	const { backend } = ctx;
 	const { settings, models } = backend;
 	const { listModels, listProviders, resolve } = modelCatalog(ctx);
+	const oauth = createOAuthSessionManager(ctx, {
+		openBrowser: (url, signal) => nativePrompt({ url }, signal),
+	});
 	return {
 		"settings.listModels": listModels,
 		"settings.listProviders": listProviders,
-		"settings.authorizeProvider": (rawProvider, kind?) =>
-			authorizeAndBroadcast(ctx, rawProvider, kind, listProviders, listModels),
+		"settings.authorizeProvider": (rawProvider, kind?, options?) =>
+			authorizeAndBroadcast(ctx, oauth, rawProvider, kind, options, listProviders, listModels),
+		"settings.respondAuthPrompt": (input, value?) => oauth.respondAuthPrompt(input, value),
+		"settings.cancelAuthorize": (provider?) => oauth.cancelAuthorize(provider),
 		"settings.logoutProvider": async (rawProvider): Promise<ProviderAuthInfo[]> => {
 			if (!settings) throw new NshHostError("SERVICE_UNAVAILABLE", "Settings unavailable");
 			const provider = typeof rawProvider === "string" ? normalizeAntigravityProviderId(rawProvider) : "";

@@ -8,6 +8,7 @@ import {
 	formatAntigravityCliLoginError,
 	hasDroneAgyLogin,
 	isAntigravityAuthErrorOutput,
+	readAmbientAntigravityNoBrowser,
 	runAntigravityCliLogin,
 } from "./antigravity-cli-login";
 import { ANTIGRAVITY_FALLBACK_MODELS } from "./antigravity-credential-compat";
@@ -162,10 +163,12 @@ function credentials(agentDir: string) {
 		};
 		const agyBin = resolveLocalAgyBinary();
 		if (!agyBin) throw Error("请先安装 agy CLI");
+		const ambientNoBrowser = readAmbientAntigravityNoBrowser();
 		reply(
 			runAntigravityCliLogin({
 				agyBin,
 				agentDir,
+				...(ambientNoBrowser !== undefined ? { noBrowser: ambientNoBrowser } : {}),
 				interaction: {
 					signal: callbacks.signal,
 					prompt: (options) => callbacks.onPrompt(options),

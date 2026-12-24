@@ -14,7 +14,9 @@ import {
 	extractAntigravityLoginUrl,
 	formatAntigravityCliLoginError,
 	hasDroneAgyLogin,
+	readAmbientAntigravityNoBrowser,
 	runAntigravityCliLogin,
+	runWithAntigravityLoginOptions,
 	validateAntigravityCallbackInput,
 } from "./antigravity-cli-login";
 
@@ -53,16 +55,77 @@ const VALID_URL =
 	"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc123&prompt=consent";
 
 describe("antigravity-cli-login validators", () => {
-	it("extracts valid Google OAuth callback URLs and rejects unexpected URLs", () => {
+	it("extracts valid Google OAuth callback URLs (manual and loopback) and rejects unexpected URLs", () => {
+		const realAgyLoopback =
+			"https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com&code_challenge=6M8cV6lD8vPKq4tQvTJKHxGqSY3gCDSeJE1Yr1wzEWQ&code_challenge_method=S256&prompt=consent&redirect_uri=http%3A%2F%2Flocalhost%3A54303%2Fauth%2Fcallback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=VITUONXZSesRDMuejROEjQ";
+		const loopbackLocalhost =
+			"https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A48123%2Foauth-callback&state=st-1";
+		const loopbackIpv4 =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2Fcallback&state=st-2";
 		expect(extractAntigravityLoginUrl(`  ${VALID_URL}  `)).toBe(VALID_URL);
+		expect(extractAntigravityLoginUrl(`  ${realAgyLoopback}  `)).toBe(realAgyLoopback);
+		expect(extractAntigravityLoginUrl(loopbackLocalhost)).toBe(loopbackLocalhost);
+		expect(extractAntigravityLoginUrl(loopbackIpv4)).toBe(loopbackIpv4);
 		expect(extractAntigravityLoginUrl("Open this link in a browser:")).toBeNull();
-		expect(
-			extractAntigravityLoginUrl(
-				"https://evil.example/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc",
-			),
-		).toBeNull();
+		for (const bad of [
+			"https://evil.example/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Fevil.example%3A8080%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost.evil.com%3A8080%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%40evil.com%3A8080%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Fuser%3Apass%40localhost%3A8080%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3Aabc%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A0%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A99999%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F%5B%3A%3A1%5D%3A8080%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F0.0.0.0%3A8080%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2F..%2Fadmin&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A45678%2F%2Fevil.com%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A45678%2Fauth%2F%2Fcallback&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2F%252e%252e%2Fadmin&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcb%3Fextra%3D1&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcb%23frag&state=abc",
+			`${loopbackLocalhost}#frag`,
+		]) {
+			expect(extractAntigravityLoginUrl(bad)).toBeNull();
+		}
 	});
 
+	it("propagates ambient manualCallback across EventEmitter and isolates nested/concurrent/error calls", async () => {
+		expect(readAmbientAntigravityNoBrowser()).toBeUndefined();
+		const bus = new EventEmitter();
+		let seenInListener: boolean | undefined;
+		bus.on("login", () => {
+			seenInListener = readAmbientAntigravityNoBrowser();
+		});
+		const [outer, concurrent] = await Promise.all([
+			runWithAntigravityLoginOptions({ manualCallback: true }, async () => {
+				await Promise.resolve();
+				bus.emit("login");
+				const nestedUndefined = await runWithAntigravityLoginOptions(undefined, async () =>
+					readAmbientAntigravityNoBrowser(),
+				);
+				expect(nestedUndefined).toBeUndefined();
+				return readAmbientAntigravityNoBrowser();
+			}),
+			runWithAntigravityLoginOptions({ manualCallback: false }, async () => {
+				await new Promise((r) => setTimeout(r, 5));
+				return readAmbientAntigravityNoBrowser();
+			}),
+		]);
+		expect(outer).toBe(true);
+		expect(seenInListener).toBe(true);
+		expect(concurrent).toBe(false);
+		await expect(
+			runWithAntigravityLoginOptions({ manualCallback: true }, async () => {
+				throw new Error("boom");
+			}),
+		).rejects.toThrow("boom");
+		expect(readAmbientAntigravityNoBrowser()).toBeUndefined();
+	});
+});
+
+describe("antigravity-cli-login callback & error formatters", () => {
 	it("validates raw authorization codes and antigravity.google callback URLs", () => {
 		expect(validateAntigravityCallbackInput("4/0A-valid-code")).toBe("4/0A-valid-code");
 		expect(

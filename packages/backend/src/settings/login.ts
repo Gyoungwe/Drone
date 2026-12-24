@@ -1,5 +1,10 @@
 import type { LoginAuthEvent, LoginAuthPrompt, LoginEventPayload, LoginResult } from "@drone/shared";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import {
+	ANTIGRAVITY_PROVIDER_ID,
+	normalizeAntigravityProviderId,
+	runWithAntigravityLoginOptions,
+} from "../session-engine/antigravity-cli-login";
 
 /**
  * SDK AuthInteraction.prompt 的入参结构（pi-ai 未通过公开导出暴露 AuthPrompt 类型，
@@ -57,8 +62,12 @@ export function filterAuthSelectOptions<TOption extends { id: string; label: str
 	return options.filter((option) => !blocked.includes(option.id));
 }
 
+export interface LoginStartOptions {
+	readonly manualCallback?: boolean;
+}
+
 export interface LoginServicePort {
-	startLogin(loginId: string, providerId: string): Promise<LoginResult>;
+	startLogin(loginId: string, providerId: string, options?: LoginStartOptions): Promise<LoginResult>;
 	respond(loginId: string, promptId: string, value: string): void;
 	cancel(loginId: string): void;
 }
@@ -68,7 +77,7 @@ export class LoginService implements LoginServicePort {
 
 	constructor(private readonly deps: LoginServiceDeps) {}
 
-	async startLogin(loginId: string, providerId: string): Promise<LoginResult> {
+	async startLogin(loginId: string, providerId: string, options?: LoginStartOptions): Promise<LoginResult> {
 		if (!loginId) throw new Error("loginId 不能为空");
 		// 单例登录流：已有进行中的流程时先取消它（renderer 崩溃/刷新后旧 prompt 无人应答会永久占位；
 		// 对话框本身就是模态单例，重新发起必然意味着放弃旧流程），再原子占位。
@@ -97,11 +106,15 @@ export class LoginService implements LoginServicePort {
 					: undefined;
 			if (!method) throw new Error(`${provider.name || providerId} 不支持登录`);
 			// 凭证持久化由 SDK models.login 内部完成（auth.json + 运行时可用性同步）
-			await runtime.login(providerId, method, {
-				signal: login.abort.signal,
-				notify: (event) => this.notify(login, event),
-				prompt: (prompt) => this.prompt(login, prompt),
-			});
+			await runWithAntigravityLoginOptions(
+				normalizeAntigravityProviderId(providerId) === ANTIGRAVITY_PROVIDER_ID ? options : undefined,
+				() =>
+					runtime.login(providerId, method, {
+						signal: login.abort.signal,
+						notify: (event) => this.notify(login, event),
+						prompt: (prompt) => this.prompt(login, prompt),
+					}),
+			);
 			return { ok: true };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
