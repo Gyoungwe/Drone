@@ -11,6 +11,7 @@ import {
 	registerBiosafetyRefusalDetector,
 	registerCostCircuitBreaker,
 	registerGuardExtension,
+	registerMcpVisionEvaporation,
 	registerPlanGate,
 	registerSkillMcpScanner,
 	registerVisionBudgetGuard,
@@ -39,6 +40,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 		registerBiosafetyRefusalDetector(pi);
 		registerSkillMcpScanner(pi);
 		registerVisionBudgetGuard(pi);
+		registerMcpVisionEvaporation(pi);
 	}
 	if (units.deliverFiles) registerDeliverFiles(pi);
 	if (units.capabilityAcquire) registerCapabilityAcquire(pi);

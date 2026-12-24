@@ -112,7 +112,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"external-apps": {
 		strong:
-			/\bmcp\b|连接器|connector|浏览器|\bbrowser\b|playwright|puppeteer|selenium|github|gitlab|slack|notion|google drive|飞书|钉钉/i,
+			/\bmcp\b|连接器|connector|浏览器|\bbrowser\b|playwright|puppeteer|selenium|computer\s*use|桌面控制|操作桌面(?:应用)?|agent-desktop|github|gitlab|slack|notion|google drive|飞书|钉钉/i,
 		weak: /插件|plugin|外部应用|外部服务|integration/i,
 	},
 };

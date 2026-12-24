@@ -1,5 +1,4 @@
-import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import {
 	bashAskTitle,
@@ -8,6 +7,7 @@ import {
 	evaluateRules,
 	irreversibleCommand,
 	irreversibleMessage,
+	type McpToolPolicyMeta,
 	matchTextFor,
 	memoryVerdict,
 	type PermissionAction,
@@ -21,16 +21,14 @@ import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
 import { confirmViaUi } from "./confirm.ts";
 import { guardHarnessConfigToolCall } from "./harness-config-guard.ts";
-import { suggestPattern, toolTargetPath } from "./paths.ts";
+import { evaluateMcpPermissionPolicy, resolveEffectiveMcpToolMeta } from "./mcp-guard.ts";
+import { allowProjectOrTaskWrite, evaluatePathBoundary, PATH_TOOLS } from "./path-boundary.ts";
+import { suggestPattern } from "./paths.ts";
 import { applyRunDirGuard, type RunDirGuardContext } from "./run-dir-guard.ts";
 import { buildEffectiveTaintContext, guardTaintedToolCall, type TaintTrustTier } from "./taint-guard.ts";
-import { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
-import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone.ts";
+import { canonicalTarget } from "./task-consent.ts";
+import { isRmSegment, rmSegmentExempt } from "./tmp-zone.ts";
 import type { WorkspacesConfig } from "./workspaces.ts";
-
-const READ_TOOLS = new Set(["read", "ls", "show_image", "deliver_files"]);
-const WRITE_TOOLS = new Set(["edit", "write"]);
-const PATH_TOOLS = new Set([...READ_TOOLS, ...WRITE_TOOLS]);
 
 export interface PermissionEvalDeps {
 	readonly agentDir: string;
@@ -49,104 +47,27 @@ export interface PermissionEvalDeps {
 	readonly interactive?: () => boolean;
 	readonly isChildSession?: () => boolean;
 	readonly runDirContext?: () => RunDirGuardContext | undefined;
+	readonly getMcpToolMeta?: (toolName: string) => McpToolPolicyMeta | undefined;
 }
 
-interface PathBoundaryResult {
-	action: PermissionAction;
+interface PromptPermissionOpts {
+	projectRoot: string | null;
+	input: Record<string, unknown>;
+	isPath: boolean;
+	matchText: string | null;
 	patternText: string | null;
-	outside: boolean;
-	boundary?: PermissionAuditEntry["boundary"];
-}
-
-function evaluatePathBoundary(
-	toolName: string,
-	matchText: string | null,
-	base: string | undefined,
-	projectRoot: string | null,
-	action: PermissionAction,
-	config: ReturnType<PermissionEvalDeps["loadConfig"]>,
-	deps: PermissionEvalDeps,
-): PathBoundaryResult {
-	let nextAction = action;
-	let patternText: string | null = matchText;
-	let outside = false;
-	let boundary: PermissionAuditEntry["boundary"];
-	if (!PATH_TOOLS.has(toolName) || !matchText) return { action: nextAction, patternText, outside };
-	const abs = toolTargetPath(matchText, base);
-	if (abs !== null && isTemporaryPath(abs)) {
-		patternText = abs;
-		if (nextAction === "allow") {
-			nextAction = config.outside.temporary;
-			if (nextAction !== "allow") boundary = "temporary";
-		}
-	} else if (projectRoot && abs !== null) {
-		const roots = [projectRoot, ...(deps.loadWorkspaces().projects[projectRoot]?.roots ?? [])];
-		const inside = roots.some((root) => {
-			const rel = relative(root, abs);
-			return !rel.startsWith("..") && !isAbsolute(rel);
-		});
-		patternText = abs;
-		if (!inside) {
-			outside = true;
-			if (nextAction === "allow") {
-				nextAction = READ_TOOLS.has(toolName) ? config.outside.read : config.outside.write;
-			}
-			if (nextAction !== "allow") boundary = READ_TOOLS.has(toolName) ? "outside-read" : "outside-write";
-		}
-	}
-	return { action: nextAction, patternText, outside, boundary };
-}
-
-async function allowProjectOrTaskWrite(
-	event: ToolCallEvent,
-	ctx: ExtensionContext,
-	config: ReturnType<PermissionEvalDeps["loadConfig"]>,
-	deps: PermissionEvalDeps,
-	opts: { projectRoot: string | null; patternText: string | null; outside: boolean; mode: PermissionMode },
-): Promise<boolean> {
-	if (!WRITE_TOOLS.has(event.toolName) || !opts.patternText || config.rules[event.toolName] !== "ask") {
-		return false;
-	}
-	const { projectRoot, patternText, outside, mode } = opts;
-	if (
-		config.autoApproveProjectEdits &&
-		!deps.manualProjectEdits() &&
-		(mode as string) !== "strict" &&
-		projectRoot &&
-		!outside &&
-		(!isTemporaryPath(patternText) || config.outside.temporary === "allow") &&
-		(await realpath(projectRoot).then(
-			(root) => taskWriteAllowed([root], patternText),
-			() => false,
-		))
-	) {
-		deps.audit.record({
-			t: new Date().toISOString(),
-			sessionId: ctx.sessionManager?.getSessionId(),
-			tool: event.toolName,
-			action: "ask",
-			text: `[automatic-project-edit] ${patternText}`.slice(0, 500),
-			cwd: ctx.cwd,
-		});
-		return true;
-	}
-	return false;
+	bashResult: { command: string; segment: string } | null;
+	irreversible: ReturnType<typeof irreversibleCommand>;
+	pending: string[] | null;
+	sessionOnly?: boolean;
+	reasonNote?: string;
 }
 
 async function promptForPermission(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
 	deps: PermissionEvalDeps,
-	opts: {
-		projectRoot: string | null;
-		input: Record<string, unknown>;
-		isPath: boolean;
-		matchText: string | null;
-		patternText: string | null;
-		bashResult: { command: string; segment: string } | null;
-		irreversible: ReturnType<typeof irreversibleCommand>;
-		pending: string[] | null;
-	},
+	opts: PromptPermissionOpts,
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const { projectRoot, input, isPath, matchText, patternText, bashResult, irreversible, pending } = opts;
 	const bashAsk = bashResult && bashAskTitle(bashResult.command, pending, bashResult.segment);
@@ -163,13 +84,14 @@ async function promptForPermission(
 			: matchText;
 	const detail = [
 		irreversible && irreversibleMessage(irreversible.kind),
+		opts.reasonNote,
 		target ?? JSON.stringify(input).slice(0, 500),
 	]
 		.filter(Boolean)
 		.join("\n\n");
 	const meta: PermissionRequestMeta = {
 		kind: isPath ? "path" : "command",
-		...(irreversible || bashAsk?.sessionOnly ? { sessionOnly: true } : {}),
+		...(irreversible || bashAsk?.sessionOnly || opts.sessionOnly ? { sessionOnly: true } : {}),
 	};
 	let allowed = false;
 	try {
@@ -215,6 +137,7 @@ function resolveBaseRuleAction(
 	config: ReturnType<PermissionEvalDeps["loadConfig"]>,
 	rmExempt: (segment: string) => PermissionAction | null,
 	deps: PermissionEvalDeps,
+	cwd: string | undefined,
 ) {
 	const bashResult =
 		event.toolName === "bash" && matchText
@@ -228,7 +151,18 @@ function resolveBaseRuleAction(
 			? irreversibleCommand(matchText)
 			: undefined;
 	if (irreversible) action = "ask";
-	return { bashResult, action, irreversible };
+	const mcpPolicy =
+		action !== "deny"
+			? evaluateMcpPermissionPolicy(event.toolName, deps.agentDir, cwd, deps.getMcpToolMeta?.(event.toolName))
+			: undefined;
+	if (mcpPolicy?.action === "ask") action = "ask";
+	return {
+		bashResult,
+		action,
+		irreversible,
+		sessionOnly: mcpPolicy?.sessionOnly === true,
+		reasonNote: mcpPolicy?.action === "ask" ? mcpPolicy.reason : undefined,
+	};
 }
 
 async function resolveAskPermission(
@@ -248,10 +182,15 @@ async function resolveAskPermission(
 		irreversible: ReturnType<typeof irreversibleCommand>;
 		rmExempt: (seg: string) => PermissionAction | null;
 		boundary?: PermissionAuditEntry["boundary"];
+		sessionOnly?: boolean;
+		reasonNote?: string;
 	},
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const remembered =
-		(opts.projectRoot && !opts.irreversible && deps.loadWorkspaces().projects[opts.projectRoot]?.allowed) ||
+		(opts.projectRoot &&
+			!opts.irreversible &&
+			!opts.sessionOnly &&
+			deps.loadWorkspaces().projects[opts.projectRoot]?.allowed) ||
 		[];
 	const ruleAllows = (s: string) => evaluateBashSegment(config.rules, s, "ask", opts.rmExempt) === "allow";
 	const verdict = memoryVerdict(event.toolName, opts.patternText, remembered, ruleAllows);
@@ -280,7 +219,13 @@ async function applyTaintGuard(
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const taintContext = buildEffectiveTaintContext(deps, ctx, projectRoot);
 	if (!taintContext) return undefined;
-	const decision = guardTaintedToolCall(event, taintContext);
+	const mcpToolMeta = resolveEffectiveMcpToolMeta(
+		event.toolName,
+		deps.agentDir,
+		ctx.cwd,
+		deps.getMcpToolMeta?.(event.toolName),
+	);
+	const decision = guardTaintedToolCall(event, taintContext, mcpToolMeta);
 	if (!decision) return undefined;
 	const input = (event.input ?? {}) as Record<string, unknown>;
 	const matchText = matchTextFor(event.toolName, input);
@@ -309,20 +254,28 @@ async function applyTaintGuard(
 	return allowed ? undefined : { block: true, reason: decision.reason };
 }
 
+async function runPreRuleGuards(
+	event: ToolCallEvent,
+	ctx: ExtensionContext,
+	deps: PermissionEvalDeps,
+	projectRoot: string | null,
+): Promise<{ block: boolean; reason: string } | undefined> {
+	return (
+		(await guardHarnessConfigToolCall(event, ctx, deps, projectRoot)) ??
+		(await guardBotToolCall(event, ctx, deps.agentDir, projectRoot)) ??
+		(await applyTaintGuard(event, ctx, deps, projectRoot)) ??
+		(await applyRunDirGuard(event, ctx, deps, projectRoot))
+	);
+}
+
 export async function evaluatePermissionCall(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
 	deps: PermissionEvalDeps,
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const projectRoot = deps.projectRoot();
-	const harnessGuard = await guardHarnessConfigToolCall(event, ctx, deps, projectRoot);
-	if (harnessGuard) return harnessGuard;
-	const bot = await guardBotToolCall(event, ctx, deps.agentDir, projectRoot);
-	if (bot) return bot;
-	const tainted = await applyTaintGuard(event, ctx, deps, projectRoot);
-	if (tainted) return tainted;
-	const runDir = await applyRunDirGuard(event, ctx, deps, projectRoot);
-	if (runDir) return runDir;
+	const preBlocked = await runPreRuleGuards(event, ctx, deps, projectRoot);
+	if (preBlocked) return preBlocked;
 	const config = deps.loadConfig();
 	if (!config.enabled) return;
 
@@ -333,12 +286,8 @@ export async function evaluatePermissionCall(
 	const base: string | undefined = projectRoot ?? ctx.cwd;
 	const rmExempt = (seg: string): PermissionAction | null =>
 		isRmSegment(seg) && rmSegmentExempt(seg, base) ? config.outside.temporary : null;
-	const {
-		bashResult,
-		action: initAction,
-		irreversible,
-	} = resolveBaseRuleAction(event, matchText, config, rmExempt, deps);
-	if (initAction === "deny") {
+	const resolved = resolveBaseRuleAction(event, matchText, config, rmExempt, deps, ctx.cwd);
+	if (resolved.action === "deny") {
 		if (!fullAccess)
 			return {
 				block: true,
@@ -349,12 +298,20 @@ export async function evaluatePermissionCall(
 			ctx,
 			event.toolName,
 			"deny",
-			bashResult?.segment ?? matchText ?? JSON.stringify(input),
+			resolved.bashResult?.segment ?? matchText ?? JSON.stringify(input),
 		);
 		return;
 	}
 	const isPath = PATH_TOOLS.has(event.toolName);
-	const bound = evaluatePathBoundary(event.toolName, matchText, base, projectRoot, initAction, config, deps);
+	const bound = evaluatePathBoundary(
+		event.toolName,
+		matchText,
+		base,
+		projectRoot,
+		resolved.action,
+		config,
+		deps.loadWorkspaces,
+	);
 	if (
 		bound.action === "ask" &&
 		(await allowProjectOrTaskWrite(event, ctx, config, deps, {
@@ -369,13 +326,12 @@ export async function evaluatePermissionCall(
 	if (bound.action === "allow") return;
 	return resolveAskPermission(event, ctx, config, deps, {
 		...bound,
+		...resolved,
 		projectRoot,
 		fullAccess,
 		isPath,
 		matchText,
 		input,
-		bashResult,
-		irreversible,
 		rmExempt,
 	});
 }

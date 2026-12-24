@@ -6,6 +6,8 @@ import {
 	EVALUATE_PERMISSION,
 	type EvaluatePermission,
 	evaluatedText,
+	type McpToolAnnotations,
+	type McpToolPolicyMeta,
 	type PermissionConfirm,
 	type PermissionMode,
 	type PermissionResult,
@@ -50,6 +52,8 @@ export interface PermissionGateOptions {
 				interactive?: boolean;
 		  }
 		| undefined;
+	/** Optional MCP tool metadata provider (annotations / requiresWriteApproval) for fail-closed grading. */
+	getMcpToolMeta?: (toolName: string) => McpToolPolicyMeta | undefined;
 }
 
 export interface PermissionGateExtensions {
@@ -75,7 +79,7 @@ export function makePermissionGateExtensions(
 				detachHostState?.();
 				detachHostState = registerHostedStart(ctx);
 			});
-			const { check, dispose } = createCheck(agentDir, options);
+			const { check, dispose } = createCheck(agentDir, options, pi);
 			evaluate = check;
 
 			pi.on("tool_call", async (event, ctx) => {
@@ -188,7 +192,36 @@ function buildRunDirContext(options: PermissionGateOptions | undefined, interact
 	};
 }
 
-function createCheck(agentDir: string, options?: PermissionGateOptions) {
+function resolveHostMcpToolMeta(
+	toolName: string,
+	pi:
+		| Pick<Parameters<Extract<InlineExtension, { factory: unknown }>["factory"]>[0], "getAllTools">
+		| undefined,
+	options?: PermissionGateOptions,
+): McpToolPolicyMeta | undefined {
+	const explicit = options?.getMcpToolMeta?.(toolName);
+	let piAnnotations: McpToolAnnotations | undefined;
+	if (pi && typeof pi.getAllTools === "function") {
+		try {
+			piAnnotations = pi.getAllTools().find((tool) => tool.name === toolName)?.annotations;
+		} catch {
+			// Ignore runtime tool lookup failures; fail-closed policy handles missing annotations.
+		}
+	}
+	const annotations = explicit?.annotations ?? piAnnotations;
+	const requiresWriteApproval = explicit?.requiresWriteApproval;
+	if (!annotations && requiresWriteApproval === undefined) return undefined;
+	return {
+		...(annotations ? { annotations } : {}),
+		...(requiresWriteApproval !== undefined ? { requiresWriteApproval } : {}),
+	};
+}
+
+function createCheck(
+	agentDir: string,
+	options?: PermissionGateOptions,
+	pi?: Pick<Parameters<Extract<InlineExtension, { factory: unknown }>["factory"]>[0], "getAllTools">,
+) {
 	const projectRoot = options?.projectRoot ? resolve(options.projectRoot) : null;
 	const request = harnessRequests(
 		() => options?.bundled ?? [],
@@ -234,6 +267,7 @@ function createCheck(agentDir: string, options?: PermissionGateOptions) {
 			manualProjectEdits: options?.manualProjectEdits?.() ?? false,
 			irreversibleMode: options?.irreversibleMode?.() ?? mode,
 			interactive,
+			mcpToolMeta: resolveHostMcpToolMeta(event.toolName, pi, options),
 		};
 		return withDeadline(request<PermissionResult>(EVALUATE_PERMISSION, data)).catch((error: unknown) => ({
 			block: true,

@@ -160,4 +160,5 @@ export {
 	type McpPreset,
 	type McpPresetExposure,
 	type McpPresetId,
+	type McpTccGuidance,
 } from "./mcp-presets";
