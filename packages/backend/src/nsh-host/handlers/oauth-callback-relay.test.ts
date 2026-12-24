@@ -1,6 +1,7 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	extractAuthUrlState,
 	parseLoopbackRedirectTarget,
 	sanitizeAuthError,
 	sendPinnedLoopbackCallback,
@@ -63,6 +64,13 @@ it("rejects state omission downgrade bypass and query parameter pollution", () =
 	expect(() =>
 		validateLoopbackCallbackUrl("http://localhost:45678/auth/callback?code=1&state=a&state=b", TARGET),
 	).toThrow();
+	// Empty expectedState fails closed instead of skipping state check
+	expect(() =>
+		validateLoopbackCallbackUrl("http://localhost:45678/auth/callback?code=1&state=any", TARGET, ""),
+	).toThrow();
+	expect(() =>
+		validateLoopbackCallbackUrl("http://localhost:45678/auth/callback?code=1", TARGET, ""),
+	).toThrow();
 });
 
 it("rejects obfuscated IPs, userinfo, port/path mismatches, and encoded traversal", () => {
@@ -78,6 +86,8 @@ it("rejects obfuscated IPs, userinfo, port/path mismatches, and encoded traversa
 		"http://localhost:045678/auth/callback?code=1&state=s",
 		"http://localhost/auth/callback?code=1&state=s",
 		"http://localhost:45678/auth/./callback?code=1&state=s",
+		"http://localhost:45678//evil.com/cb?code=1&state=s",
+		"http://localhost:45678/auth//callback?code=1&state=s",
 		"http://localhost:45678/auth/%2e%2e/auth/callback?code=1&state=s",
 		"http://localhost:45678/auth/callback%2f?code=1&state=s",
 		"http://localhost:45678/auth/callback%5c?code=1&state=s",
@@ -96,6 +106,8 @@ it("rejects query-smuggled, hashed, or traversal redirect_uri targets", () => {
 	for (const badRedirect of [
 		"http://localhost:54303/auth/callback?extra=1",
 		"http://localhost:54303/auth/callback#frag",
+		"http://localhost:54303//evil.com/cb",
+		"http://localhost:54303/auth//callback",
 		"http://localhost:54303/auth/%2e%2e/callback",
 		"http://localhost.evil.com:54303/auth/callback",
 		"http://[::1]:54303/auth/callback",
@@ -106,6 +118,15 @@ it("rejects query-smuggled, hashed, or traversal redirect_uri targets", () => {
 			),
 		).toBeUndefined();
 	}
+	// Duplicate or empty state in auth_url refuses loopback target and yields fail-closed empty sentinel
+	const dupStateUrl =
+		"https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A54303%2Fauth%2Fcallback&state=a&state=b";
+	const emptyStateUrl =
+		"https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A54303%2Fauth%2Fcallback&state=";
+	expect(parseLoopbackRedirectTarget(dupStateUrl)).toBeUndefined();
+	expect(parseLoopbackRedirectTarget(emptyStateUrl)).toBeUndefined();
+	expect(extractAuthUrlState(dupStateUrl)).toBe("");
+	expect(extractAuthUrlState(emptyStateUrl)).toBe("");
 });
 
 describe("sendPinnedLoopbackCallback transport hardening", () => {
@@ -161,17 +182,28 @@ describe("sendPinnedLoopbackCallback transport hardening", () => {
 });
 
 describe("sanitizeAuthError", () => {
-	it("redacts OAuth codes, URL queries, tokens, and secrets while keeping safe messages", () => {
+	it("redacts OAuth codes, quoted/JSON params, PKCE/assertions, encoded 4%2F and 4/1 codes while keeping safe messages", () => {
 		expect(sanitizeAuthError("Login cancelled", "fallback")).toBe("Login cancelled");
 		const scrubbed = sanitizeAuthError(
-			"OAuth failed: code=4/0A_SECRET_CODE state=st_secret access_token=ya29.SECRET_TOK client_secret=topsecret http://localhost:43210/cb?code=4/0A_URL_CODE&state=st2",
+			'OAuth failed: code="my_quoted_code" state=\'my_quoted_state\' {"code":"json_code","state":"json_state","code_verifier":"pkce_secret_123","client_assertion":"jwt_assert_999","device_code":"dev_secret","session_token":"sess_secret"} 4%2F0AeanS0_ENCODED_SECRET 4/1AeanS0_RAW_4_1_SECRET access_token=ya29.SECRET_TOK http://localhost:43210/cb?code=4/0A_URL_CODE&state=st2',
 			"fallback",
 		);
-		expect(scrubbed).not.toContain("4/0A_SECRET_CODE");
-		expect(scrubbed).not.toContain("st_secret");
-		expect(scrubbed).not.toContain("SECRET_TOK");
-		expect(scrubbed).not.toContain("topsecret");
-		expect(scrubbed).not.toContain("4/0A_URL_CODE");
-		expect(scrubbed).not.toContain("st2");
+		for (const leak of [
+			"my_quoted_code",
+			"my_quoted_state",
+			"json_code",
+			"json_state",
+			"pkce_secret_123",
+			"jwt_assert_999",
+			"dev_secret",
+			"sess_secret",
+			"ENCODED_SECRET",
+			"RAW_4_1_SECRET",
+			"SECRET_TOK",
+			"4/0A_URL_CODE",
+			"st2",
+		]) {
+			expect(scrubbed).not.toContain(leak);
+		}
 	});
 });

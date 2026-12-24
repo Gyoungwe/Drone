@@ -80,6 +80,8 @@ describe("antigravity-cli-login validators", () => {
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F%5B%3A%3A1%5D%3A8080%2Fcb&state=abc",
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F0.0.0.0%3A8080%2Fcb&state=abc",
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2F..%2Fadmin&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A45678%2F%2Fevil.com%2Fcb&state=abc",
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A45678%2Fauth%2F%2Fcallback&state=abc",
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2F%252e%252e%2Fadmin&state=abc",
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcb%3Fextra%3D1&state=abc",
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcb%23frag&state=abc",

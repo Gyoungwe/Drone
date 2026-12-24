@@ -8,10 +8,10 @@ const MAX_CALLBACK_URL_LEN = 4_096;
 const LOOPBACK_RELAY_TIMEOUT_MS = 10_000;
 const MAX_LOOPBACK_RESPONSE_BYTES = 64 * 1024;
 const LOOPBACK_AUTHORITY_RE = /^http:\/\/(localhost|127\.0\.0\.1):([1-9]\d{0,4})(?:[/?#]|$)/i;
-const UNSAFE_LOOPBACK_PATH_RE = /\.\.|%2e|%2f|%5c|\\/iu;
+const UNSAFE_LOOPBACK_PATH_RE = /\/\/|\.\.|%2e|%2f|%5c|\\/iu;
 const OAUTH_CODE_ASSIGN_RE =
-	/(\b(?:code|oauth_code|auth_code|authorization_code|state)\s*[:=]\s*)[^\s&"';,]+/gi;
-const GOOGLE_OAUTH_CODE_RE = /(?<![A-Za-z0-9_])4\/0[A-Za-z0-9_-]{4,}/g;
+	/(["']?\b(?:code|oauth_code|auth_code|authorization_code|code_verifier|client_assertion|device_code|user_code|session_token|state)\b["']?\s*[:=]\s*)(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|[^\s&"';,}]+)/gi;
+const GOOGLE_OAUTH_CODE_RE = /(?<![A-Za-z0-9_])4(?:\/|%2f)[0-9][A-Za-z0-9._-]{4,}/gi;
 
 export function sanitizeAuthError(raw: unknown, fallback: string): string {
 	const text = raw instanceof Error ? raw.message : typeof raw === "string" ? raw : "";
@@ -68,8 +68,11 @@ function parseStrictLoopbackUrl(raw: string, maxLen: number) {
 
 export function parseLoopbackRedirectTarget(authUrl: string): LoopbackTarget | undefined {
 	if (!URL.canParse(authUrl)) return undefined;
-	const redirects = new URL(authUrl).searchParams.getAll("redirect_uri");
+	const params = new URL(authUrl).searchParams;
+	const redirects = params.getAll("redirect_uri");
 	if (redirects.length !== 1 || !redirects[0]) return undefined;
+	const states = params.getAll("state");
+	if (states.length > 1 || (states.length === 1 && !states[0]?.trim())) return undefined;
 	const checked = parseStrictLoopbackUrl(redirects[0], 2_048);
 	return checked && !checked.parsed.hash && !checked.parsed.search
 		? { host: checked.host, port: checked.port, pathname: checked.parsed.pathname }
@@ -79,7 +82,8 @@ export function parseLoopbackRedirectTarget(authUrl: string): LoopbackTarget | u
 export function extractAuthUrlState(authUrl: string): string | undefined {
 	if (!URL.canParse(authUrl)) return undefined;
 	const states = new URL(authUrl).searchParams.getAll("state");
-	return states.length === 1 && states[0] ? states[0] : undefined;
+	if (states.length === 0) return undefined;
+	return states.length === 1 && states[0]?.trim() ? states[0] : "";
 }
 
 export function validateLoopbackCallbackUrl(
@@ -104,7 +108,10 @@ export function validateLoopbackCallbackUrl(
 	if ((hasCode && !codes[0]?.trim()) || (hasError && !errors[0]?.trim()) || hasCode === hasError) {
 		throw new NshHostError("INVALID_ARGS", "回调地址缺少有效的 code 或 error 参数");
 	}
-	if (expectedState && (states.length !== 1 || !timingSafeStringEqual(states[0] ?? "", expectedState))) {
+	if (
+		expectedState !== undefined &&
+		(states.length !== 1 || !timingSafeStringEqual(states[0] ?? "", expectedState))
+	) {
 		throw new NshHostError("INVALID_ARGS", "回调地址 state 参数与当前授权会话不匹配");
 	}
 	return { search: checked.parsed.search };
