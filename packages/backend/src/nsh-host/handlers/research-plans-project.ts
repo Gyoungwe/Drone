@@ -236,17 +236,6 @@ export function adaptProjectedPlanBoard(
 	blind?: PiBotsIsolatedBlindSessionsResult,
 ): ScopedResearchPlanSnapshot {
 	const isolatedAssignees = blind?.isolatedAssigneeKeysByPlan.get(board.planId);
-	let extraRedacted = 0;
-	const boardPosts: ResearchSwarmBoardPostSnapshot[] = [];
-	for (const raw of board.boardPosts) {
-		const adapted = adaptProjectedBoardPost(raw);
-		if (!adapted) continue;
-		if (!adapted.ticketId && isolatedAssignees?.has(normKey(adapted.authorId))) {
-			extraRedacted += 1;
-			continue;
-		}
-		boardPosts.push(adapted);
-	}
 	return {
 		planId: board.planId,
 		title: board.title,
@@ -265,8 +254,11 @@ export function adaptProjectedPlanBoard(
 			const adapted = adaptProjectedMember(m, blind?.sessionIds, isolatedAssignees);
 			return adapted ? [adapted] : [];
 		}),
-		boardPosts,
-		redactedBoardPostCount: Math.max(0, Math.floor(asNum(board.redactedBoardPostCount, 0))) + extraRedacted,
+		boardPosts: board.boardPosts.flatMap((p) => {
+			const adapted = adaptProjectedBoardPost(p);
+			return adapted ? [adapted] : [];
+		}),
+		redactedBoardPostCount: Math.max(0, Math.floor(asNum(board.redactedBoardPostCount, 0))),
 		createdAt: board.createdAt,
 		updatedAt: board.updatedAt,
 	};
