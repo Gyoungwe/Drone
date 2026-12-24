@@ -148,6 +148,12 @@ it("classifies deferred-only vs direct MCP servers accurately", () => {
 	).toBe(false);
 	expect(
 		isDeferredOnlyMcpServer({
+			...makeDeferredEntry("mixed-codemode"),
+			config: { command: "node", args: [], exposure: "deferred", toolExposure: { script: "codemode" } },
+		}),
+	).toBe(false);
+	expect(
+		isDeferredOnlyMcpServer({
 			...makeDeferredEntry("disabled"),
 			config: { command: "node", args: [], exposure: "deferred", enabled: false },
 		}),
@@ -247,4 +253,79 @@ it("lazily spawns only the targeted deferred server on first use and reaps on id
 	await h.emit("session_shutdown");
 	expect(pool.activeCount()).toBe(0);
 	expect(closed).toContain("sequential-thinking");
+});
+
+it("protects long-running in-flight MCP requests from idle TTL eviction and coalesces concurrent lazy wakes", async () => {
+	const spawned: string[] = [];
+	const closed: string[] = [];
+	let releaseSlowReply: (() => void) | undefined;
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 30,
+		baseFactory: (entry) => {
+			spawned.push(entry.name);
+			const base = makeFakeTransport(entry.name, closed);
+			const messageListeners = new Set<McpTransportMessageListener>();
+			base.onMessage((msg) => {
+				for (const fn of messageListeners) fn(msg);
+			});
+			return {
+				...base,
+				onMessage(listener) {
+					messageListeners.add(listener);
+					return () => messageListeners.delete(listener);
+				},
+				async send(message: unknown) {
+					const msg = message as { id?: unknown; method?: string };
+					if (msg.method === "tools/call" && msg.id !== undefined) {
+						releaseSlowReply = () => {
+							for (const fn of messageListeners) {
+								fn({
+									jsonrpc: "2.0",
+									id: msg.id,
+									result: { content: [{ type: "text", text: "slow-ok" }] },
+								} as JsonRpcMessage);
+							}
+						};
+						return;
+					}
+					await base.send(message as JsonRpcMessage);
+				},
+			};
+		},
+	});
+
+	// 1. In-flight request lasting > idleTtlMs must NOT be killed mid-flight.
+	const factory = pool.factoryForScope("scope-inflight");
+	const transport = factory(makeDeferredEntry("slow-tool"), "/tmp", undefined);
+	const received: JsonRpcMessage[] = [];
+	transport.onMessage((msg) => received.push(msg));
+	await transport.start();
+	await transport.send({ jsonrpc: "2.0", id: 42, method: "tools/call", params: { name: "slow" } });
+	await new Promise((r) => setTimeout(r, 70));
+	expect(pool.activeCount("scope-inflight")).toBe(1);
+	expect(closed).toEqual([]);
+	// Once response arrives, idle TTL reaps the now-idle transport.
+	releaseSlowReply?.();
+	expect(received).toHaveLength(1);
+	await vi.waitFor(() => expect(pool.activeCount("scope-inflight")).toBe(0));
+	expect(closed).toEqual(["slow-tool"]);
+
+	// 2. Concurrent tool_search & mcp__* calls for the same lazy server coalesce to 1 spawn.
+	spawned.length = 0;
+	const h = createFakePiHarness();
+	const lazyExt = createLazyMcpExtension({
+		transportPool: pool,
+		loadConfig: () => ({
+			servers: [makeDeferredEntry("playwright"), makeDeferredEntry("sequential-thinking")],
+			errors: [],
+		}),
+	});
+	lazyExt(h.pi);
+	await h.emit("session_start");
+	await Promise.all([
+		h.emit("tool_call", { toolName: "tool_search", input: { query: "select:mcp__playwright__ping" } }),
+		h.emit("tool_call", { toolName: "mcp__playwright__ping", input: {} }),
+	]);
+	expect(spawned).toEqual(["playwright"]);
+	await h.emit("session_shutdown");
 });

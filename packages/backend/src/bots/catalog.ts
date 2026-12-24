@@ -1,6 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	constantTimeHexEqual,
+	NSH_HOT_MANIFEST_FILENAME,
+	NSH_HOT_MANIFEST_SIG_FILENAME,
+	PUBLIC_KEYS,
+	verifyNshHotManifest,
+} from "../nsh-host/nsh-updater-crypto";
 import { droneDir } from "../storage/drone-dir";
 
 export const MAIN_BOT_ID = "main";
@@ -8,6 +15,8 @@ export const SCOUT_BOT_ID = "scout";
 export const BOT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 
 const SAFE_HOT_SLOT_RE = /^(?!\.\.?$)[A-Za-z0-9._-]+$/u;
+const WIN_RESERVED_SLOT_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/iu;
 const realpathNative = realpathSync.native ?? realpathSync;
 
 export function generateBotId(): string {
@@ -23,6 +32,8 @@ export const userBotsDir = (agentDir: string): string => join(agentDir, "agents"
 export interface HotSlotTrustOptions {
 	readonly agentDir: string;
 	readonly env?: NodeJS.ProcessEnv;
+	/** Optional Ed25519 verification keys override for unit tests; production uses compiled `PUBLIC_KEYS`. */
+	readonly publicKeys?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -66,23 +77,84 @@ function isRegularNonSymlinkFile(filePath: string): boolean {
 	}
 }
 
-function hasValidSlotHostManifest(slotDir: string): boolean {
+function isSafeHotSlotId(slotId: string): boolean {
+	return (
+		Boolean(slotId) &&
+		SAFE_HOT_SLOT_RE.test(slotId) &&
+		!slotId.includes("..") &&
+		!slotId.endsWith(".") &&
+		!WIN_RESERVED_SLOT_RE.test(slotId)
+	);
+}
+
+function readValidSlotHostManifest(slotDir: string): { readonly entrySha256: string } | undefined {
 	const manifestPath = join(slotDir, "host-manifest.json");
-	if (!isRegularNonSymlinkFile(manifestPath)) return false;
+	if (!isRegularNonSymlinkFile(manifestPath)) return undefined;
 	try {
 		const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
-		return (
-			Boolean(parsed) &&
-			typeof parsed === "object" &&
-			!Array.isArray(parsed) &&
-			parsed.schemaVersion === 1 &&
-			parsed.entry === "nsh-host.mjs" &&
-			Boolean(parsed.agents) &&
-			typeof parsed.agents === "object" &&
-			!Array.isArray(parsed.agents)
-		);
+		if (
+			!parsed ||
+			typeof parsed !== "object" ||
+			Array.isArray(parsed) ||
+			parsed.schemaVersion !== 1 ||
+			parsed.entry !== "nsh-host.mjs" ||
+			typeof parsed.entrySha256 !== "string" ||
+			!SHA256_HEX_RE.test(parsed.entrySha256) ||
+			!parsed.agents ||
+			typeof parsed.agents !== "object" ||
+			Array.isArray(parsed.agents)
+		) {
+			return undefined;
+		}
+		return { entrySha256: parsed.entrySha256.toLowerCase() };
+	} catch {
+		return undefined;
+	}
+}
+
+function verifySignedSlotManifest(
+	realSlotDir: string,
+	activeSlot: string,
+	hostEntrySha256: string,
+	publicKeys?: Readonly<Record<string, string>>,
+): boolean {
+	const manifestPath = join(realSlotDir, NSH_HOT_MANIFEST_FILENAME);
+	const sigPath = join(realSlotDir, NSH_HOT_MANIFEST_SIG_FILENAME);
+	if (!isRegularNonSymlinkFile(manifestPath) || !isRegularNonSymlinkFile(sigPath)) return false;
+	try {
+		const rawBytes = readFileSync(manifestPath);
+		const sigBase64 = readFileSync(sigPath, "utf8").trim();
+		const verified = verifyNshHotManifest(rawBytes, sigBase64, {
+			highWaterSeq: 0,
+			shellVersion: "999.999.999",
+			allowEqualSeq: true,
+			publicKeys: publicKeys ?? PUBLIC_KEYS,
+		});
+		if (!verified.ok || verified.slotId !== activeSlot) return false;
+		if (
+			verified.manifest.entrySha256 &&
+			!constantTimeHexEqual(verified.manifest.entrySha256, hostEntrySha256)
+		) {
+			return false;
+		}
+		return true;
 	} catch {
 		return false;
+	}
+}
+
+function resolveTrustedSlotSubdir(realSlotDir: string, segments: readonly string[]): string | undefined {
+	let current = realSlotDir;
+	for (const segment of segments) {
+		current = join(current, segment);
+		if (!isRegularNonSymlinkDir(current)) return undefined;
+	}
+	try {
+		const realCandidate = realpathNative(current);
+		const rel = relative(realSlotDir, realCandidate).replaceAll("\\", "/");
+		return rel === segments.join("/") ? realCandidate : undefined;
+	} catch {
+		return undefined;
 	}
 }
 
@@ -92,21 +164,27 @@ function readActiveHotSlotId(hotSlotsDir: string): string | undefined {
 	try {
 		const parsed = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
 		const activeSlot = typeof parsed?.activeSlot === "string" ? parsed.activeSlot : "";
-		if (!activeSlot || !SAFE_HOT_SLOT_RE.test(activeSlot) || activeSlot.includes("..")) return undefined;
-		return activeSlot;
+		return isSafeHotSlotId(activeSlot) ? activeSlot : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+const SLOT_AGENT_SEGMENTS: readonly (readonly string[])[] = [
+	["harness", "agents"],
+	["extension-packages", "node_modules", "@gyoungwe", "drone-harness", "agents"],
+];
+
 /**
  * Resolve the shipped agent directories inside the single currently active, verified hot-update slot.
- * Strictly fail-closed: rejects inactive slots, `ui-staging`, symlinks, path traversal, and unsigned slots.
+ * Strictly fail-closed: rejects inactive slots, `ui-staging`, symlinks (including intermediate dirs),
+ * path traversal, Windows reserved names / trailing dots, and unsigned or tampered manifests.
  */
 export function resolveActiveHotSlotBundledDirs(
 	agentDir: string,
 	primaryBundledDir: string,
 	env: NodeJS.ProcessEnv = process.env,
+	publicKeys?: Readonly<Record<string, string>>,
 ): string[] {
 	const override = env.DRONE_UPDATE_STATE_DIR?.trim();
 	const hotSlotsDir =
@@ -117,7 +195,7 @@ export function resolveActiveHotSlotBundledDirs(
 	const activeSlot = readActiveHotSlotId(hotSlotsDir);
 	if (!activeSlot) return [];
 	const envActiveSlot = env.DRONE_ACTIVE_HOT_SLOT?.trim();
-	if (envActiveSlot && envActiveSlot !== activeSlot) return [];
+	if (envActiveSlot && (!isSafeHotSlotId(envActiveSlot) || envActiveSlot !== activeSlot)) return [];
 	const slotsRoot = join(hotSlotsDir, "slots");
 	const slotDir = join(slotsRoot, activeSlot);
 	if (!isRegularNonSymlinkDir(slotsRoot) || !isRegularNonSymlinkDir(slotDir)) return [];
@@ -130,7 +208,8 @@ export function resolveActiveHotSlotBundledDirs(
 		return [];
 	}
 	if (relative(realSlotsRoot, realSlotDir).replaceAll("\\", "/") !== activeSlot) return [];
-	if (!hasValidSlotHostManifest(realSlotDir)) return [];
+	const hostManifest = readValidSlotHostManifest(realSlotDir);
+	if (!hostManifest) return [];
 	let runningFromSlot = false;
 	try {
 		const realPrimary = realpathNative(resolve(primaryBundledDir));
@@ -140,24 +219,14 @@ export function resolveActiveHotSlotBundledDirs(
 	}
 	if (
 		!runningFromSlot &&
-		(!isRegularNonSymlinkFile(join(realSlotDir, "nsh-hot-manifest.json")) ||
-			!isRegularNonSymlinkFile(join(realSlotDir, "nsh-hot-manifest.sig")))
+		!verifySignedSlotManifest(realSlotDir, activeSlot, hostManifest.entrySha256, publicKeys)
 	) {
 		return [];
 	}
-	const candidates = [
-		join(realSlotDir, "harness", "agents"),
-		join(realSlotDir, "extension-packages", "node_modules", "@gyoungwe", "drone-harness", "agents"),
-	];
 	const trusted: string[] = [];
-	for (const candidate of candidates) {
-		if (!isRegularNonSymlinkDir(candidate)) continue;
-		try {
-			const realCandidate = realpathNative(candidate);
-			if (isStrictRelativeChild(realSlotDir, realCandidate)) trusted.push(realCandidate);
-		} catch {
-			// Skip unreadable candidate directories.
-		}
+	for (const segments of SLOT_AGENT_SEGMENTS) {
+		const resolved = resolveTrustedSlotSubdir(realSlotDir, segments);
+		if (resolved) trusted.push(resolved);
 	}
 	return trusted;
 }
@@ -170,6 +239,7 @@ function collectTrustedRoots(bundled: BundledBots): string[] {
 				bundled.hotSlotTrust.agentDir,
 				bundled.dir,
 				bundled.hotSlotTrust.env,
+				bundled.hotSlotTrust.publicKeys,
 			),
 		);
 	}
@@ -180,9 +250,26 @@ function matchTrustedRoot(
 	bundled: BundledBots,
 	target: string,
 ): { readonly root: string; readonly rel: string } | undefined {
-	for (const root of collectTrustedRoots(bundled)) {
+	const roots = collectTrustedRoots(bundled);
+	for (const root of roots) {
 		const rel = isStrictRelativeChild(root, target);
 		if (rel) return { root, rel };
+	}
+	if (!isRegularNonSymlinkFile(target)) return undefined;
+	let realTarget: string;
+	try {
+		realTarget = realpathNative(target);
+	} catch {
+		return undefined;
+	}
+	for (const root of roots) {
+		try {
+			const realRoot = realpathNative(root);
+			const rel = isStrictRelativeChild(realRoot, realTarget);
+			if (rel) return { root: realRoot, rel };
+		} catch {
+			// Skip unreadable root.
+		}
 	}
 	return undefined;
 }
@@ -232,6 +319,9 @@ export function verifyBundledBotDigest(
 		realTarget = realpathNative(target);
 	} catch {
 		return { ok: false, error: `Bundled bot file does not exist: ${sourcePath}` };
+	}
+	if (!isRegularNonSymlinkFile(target)) {
+		return { ok: false, error: `Bundled bot symlink escapes shipped directory: ${sourcePath}` };
 	}
 	const realRel = isStrictRelativeChild(realRoot, realTarget);
 	if (!realRel) {

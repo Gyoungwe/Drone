@@ -20,6 +20,19 @@ export interface HostFastbrainLike {
 	};
 }
 
+interface QueuedWaiter {
+	readonly wake: () => void;
+	readonly reject: (error: Error) => void;
+}
+
+function createAbortError(signal?: AbortSignal): Error {
+	const reason = signal?.reason;
+	if (reason instanceof Error) return reason;
+	const err = new Error(typeof reason === "string" && reason ? reason : "Aborted");
+	err.name = "AbortError";
+	return err;
+}
+
 /**
  * Host-level singleton coordinator for `laya-local` worker access.
  * Serializes concurrent cold-start endpoint resolution and guarantees at most 1 active worker
@@ -28,7 +41,8 @@ export interface HostFastbrainLike {
 export class HostLayaWorkerPool {
 	private inFlightResolve: Promise<LayaEndpoint | null> | null = null;
 	private activeTasks = 0;
-	private waitQueue: Array<() => void> = [];
+	private waitQueue: QueuedWaiter[] = [];
+	private disposed = false;
 	private readonly maxConcurrency: number;
 
 	constructor(
@@ -40,6 +54,7 @@ export class HostLayaWorkerPool {
 
 	/** Resolve the single host Laya endpoint, coalescing concurrent cold-start callers. */
 	resolveEndpoint(): Promise<LayaEndpoint | null> {
+		if (this.disposed) return Promise.resolve(null);
 		const resolver = this.localLaya.resolveActiveEndpoint;
 		if (typeof resolver !== "function") return Promise.resolve(null);
 		if (!this.inFlightResolve) {
@@ -51,11 +66,20 @@ export class HostLayaWorkerPool {
 	}
 
 	/** Run an inference task against the singleton worker, queuing concurrent requests cleanly. */
-	async runExclusive<T>(task: (endpoint: LayaEndpoint) => Promise<T>): Promise<T> {
-		await this.acquireSlot();
+	async runExclusive<T>(
+		task: (endpoint: LayaEndpoint) => Promise<T>,
+		options?: { readonly signal?: AbortSignal },
+	): Promise<T> {
+		const signal = options?.signal;
+		if (this.disposed) throw new Error("Classifier unavailable");
+		if (signal?.aborted) throw createAbortError(signal);
+		await this.acquireSlot(signal);
 		try {
+			if (this.disposed) throw new Error("Classifier unavailable");
+			if (signal?.aborted) throw createAbortError(signal);
 			const endpoint = await this.resolveEndpoint();
-			if (!endpoint) throw new Error("Classifier unavailable");
+			if (this.disposed || !endpoint) throw new Error("Classifier unavailable");
+			if (signal?.aborted) throw createAbortError(signal);
 			return await task(endpoint);
 		} finally {
 			this.releaseSlot();
@@ -67,27 +91,52 @@ export class HostLayaWorkerPool {
 	}
 
 	async dispose(): Promise<void> {
+		this.disposed = true;
 		this.inFlightResolve = null;
+		const queued = this.waitQueue.splice(0);
+		const disposedError = new Error("Classifier unavailable");
+		for (const waiter of queued) waiter.reject(disposedError);
 		await this.localLaya.dispose();
 	}
 
-	private acquireSlot(): Promise<void> {
+	private acquireSlot(signal?: AbortSignal): Promise<void> {
+		if (this.disposed) return Promise.reject(new Error("Classifier unavailable"));
+		if (signal?.aborted) return Promise.reject(createAbortError(signal));
 		if (this.activeTasks < this.maxConcurrency) {
 			this.activeTasks += 1;
 			return Promise.resolve();
 		}
-		return new Promise((resolve) => {
-			this.waitQueue.push(() => {
-				this.activeTasks += 1;
-				resolve();
-			});
+		return new Promise((resolve, reject) => {
+			const cleanup = () => {
+				signal?.removeEventListener("abort", onAbort);
+			};
+			const onAbort = () => {
+				const idx = this.waitQueue.indexOf(waiter);
+				if (idx >= 0) this.waitQueue.splice(idx, 1);
+				cleanup();
+				reject(createAbortError(signal));
+			};
+			const waiter: QueuedWaiter = {
+				wake: () => {
+					cleanup();
+					this.activeTasks += 1;
+					resolve();
+				},
+				reject: (error) => {
+					cleanup();
+					reject(error);
+				},
+			};
+			this.waitQueue.push(waiter);
+			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
 	private releaseSlot(): void {
 		this.activeTasks = Math.max(0, this.activeTasks - 1);
+		if (this.disposed) return;
 		const next = this.waitQueue.shift();
-		if (next) next();
+		if (next) next.wake();
 	}
 }
 
@@ -101,6 +150,17 @@ export function sharedLayaPoolFor(fastbrain: HostFastbrainLike): HostLayaWorkerP
 		poolsByFastbrain.set(fastbrain, pool);
 	}
 	return pool;
+}
+
+/** Dispose the host's shared Laya worker pool (if created) without spawning a new one. */
+export async function disposeSharedLayaPool(fastbrain: HostFastbrainLike | undefined): Promise<void> {
+	if (!fastbrain) return;
+	const pool = poolsByFastbrain.get(fastbrain);
+	if (pool) {
+		await pool.dispose();
+		return;
+	}
+	await fastbrain.localLaya.dispose();
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -123,17 +183,20 @@ function wrapLayaProviderConfig(
 			"typesafe-system-one": {
 				...sysOne,
 				classify: (model: Record<string, unknown>, context: unknown, options?: { signal?: AbortSignal }) =>
-					pool.runExclusive((ep) =>
-						classifyTypesafeSystemOne(
-							{ ...model, id: ep.modelId, baseUrl: ep.baseUrl, headers: undefined } as never,
-							context as never,
-							{
-								signal: options?.signal,
-								apiKey: ep.apiKey,
-								maxRetries: 0,
-								fetch: (url: string | URL, init?: RequestInit) => fetch(url, { ...init, redirect: "error" }),
-							} as never,
-						),
+					pool.runExclusive(
+						(ep) =>
+							classifyTypesafeSystemOne(
+								{ ...model, id: ep.modelId, baseUrl: ep.baseUrl, headers: undefined } as never,
+								context as never,
+								{
+									signal: options?.signal,
+									apiKey: ep.apiKey,
+									maxRetries: 0,
+									fetch: (url: string | URL, init?: RequestInit) =>
+										fetch(url, { ...init, redirect: "error" }),
+								} as never,
+							),
+						{ signal: options?.signal },
 					),
 			},
 		},
@@ -182,8 +245,12 @@ export function wrapFastbrainExtensionWithSharedLaya(
 			get(target, prop, receiver) {
 				if (prop === "events") return proxyEvents;
 				if (prop === "registerProvider") {
-					return (providerConfig: Record<string, unknown>) =>
-						target.registerProvider(wrapLayaProviderConfig(providerConfig, pool) as never);
+					return (first: unknown, ...rest: unknown[]) => {
+						if (rest.length === 0 && isObj(first)) {
+							return target.registerProvider(wrapLayaProviderConfig(first, pool) as never);
+						}
+						return (target.registerProvider as (...args: unknown[]) => void)(first, ...rest);
+					};
 				}
 				return Reflect.get(target, prop, receiver);
 			},

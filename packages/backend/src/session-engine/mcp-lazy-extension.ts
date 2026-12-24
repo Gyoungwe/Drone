@@ -27,13 +27,13 @@ function configuredExposures(entry: McpServerEntry): Set<string> {
 }
 
 /**
- * True when an enabled MCP server exposes deferred tools and has no `direct` tools.
- * Such servers must NOT pre-spawn child processes during session initialization.
+ * True when an enabled MCP server exposes only deferred (and optionally hidden) tools, with neither
+ * `direct` nor `codemode` tools. Such servers must NOT pre-spawn child processes during session init.
  */
 export function isDeferredOnlyMcpServer(entry: McpServerEntry): boolean {
 	if (entry.config.enabled === false) return false;
 	const exposures = configuredExposures(entry);
-	return exposures.has("deferred") && !exposures.has("direct");
+	return exposures.has("deferred") && !exposures.has("direct") && !exposures.has("codemode");
 }
 
 function normalizeToken(value: string): string {
@@ -48,17 +48,18 @@ function matchLazyServersForQuery(
 	if (lazyEntries.length === 0) return [];
 	const trimmed = query.trim().toLowerCase();
 	if (!trimmed) return [...lazyEntries];
+	const effective = trimmed.startsWith("select:") ? trimmed.slice(7).trim() : trimmed;
 
 	// If the query is an exact match for an already active non-MCP tool, do not wake any MCP server.
-	if (!/\s/u.test(trimmed)) {
+	if (!/\s/u.test(effective)) {
 		const activeMatch = pi
 			.getActiveTools()
-			.some((name) => name !== TOOL_SEARCH_TOOL_NAME && name.toLowerCase() === trimmed);
+			.some((name) => name !== TOOL_SEARCH_TOOL_NAME && name.toLowerCase() === effective);
 		if (activeMatch) return [];
 	}
 
-	const normQuery = normalizeToken(trimmed);
-	const tokens = trimmed
+	const normQuery = normalizeToken(effective);
+	const tokens = effective
 		.split(/[^a-z0-9_\u4e00-\u9fff]+/u)
 		.map(normalizeToken)
 		.filter((tok) => tok.length >= 2);
@@ -118,13 +119,30 @@ function ensureToolSearchActive(pi: ExtensionAPI): void {
 	}
 }
 
+function mergeLazyServersSection(
+	existing: string | undefined,
+	pending: readonly McpServerEntry[],
+): string | undefined {
+	const lazySection = piMcpModule.renderServersSection(pending.map((entry) => ({ entry })));
+	if (!lazySection) return existing;
+	if (!existing) return lazySection;
+	const existingLines = existing.split("\n");
+	const lazyLines = lazySection.split("\n");
+	const intro = existingLines[0] ?? "";
+	const nextIntro = intro.includes("`tool_search`")
+		? intro
+		: `${intro} Load the tools of \`tool_search\` servers with \`tool_search\`.`;
+	const seen = new Set(existingLines.slice(1));
+	const extraBullets = lazyLines.slice(1).filter((line) => !seen.has(line));
+	return [nextIntro, ...existingLines.slice(1), ...extraBullets].join("\n");
+}
+
 interface LazyMcpState {
 	readonly scopeId: string;
 	readonly lazyPending: Map<string, McpServerEntry>;
 	readonly activatedLazy: RegisteredMcpEntry[];
 	readonly inFlightActivations: Map<string, Promise<void>>;
 	mcpChangeHandlers: EventHandler[];
-	allConfiguredServers: McpServerEntry[];
 }
 
 async function activateLazyMcpServers(
@@ -146,8 +164,17 @@ async function activateLazyMcpServers(
 		toStart.push(entry);
 	}
 	if (toStart.length > 0) {
+		const startedNames = new Set(toStart.map((entry) => entry.name));
 		const activation = (async () => {
-			for (const handler of state.mcpChangeHandlers) await handler({}, ctx);
+			try {
+				for (const handler of state.mcpChangeHandlers) await handler({}, ctx);
+			} catch (error) {
+				for (const entry of toStart) state.lazyPending.set(entry.name, entry);
+				for (let i = state.activatedLazy.length - 1; i >= 0; i -= 1) {
+					if (startedNames.has(state.activatedLazy[i]?.name ?? "")) state.activatedLazy.splice(i, 1);
+				}
+				throw error;
+			}
 		})().finally(() => {
 			for (const entry of toStart) state.inFlightActivations.delete(entry.name);
 		});
@@ -156,6 +183,8 @@ async function activateLazyMcpServers(
 	}
 	if (waiters.length > 0) await Promise.all(waiters);
 }
+
+const LAZY_WAKE_MCP_ACTIONS = new Set(["reconnect", "login", "logout"]);
 
 function createProxyPi(pi: ExtensionAPI, state: LazyMcpState): ExtensionAPI {
 	return new Proxy(pi, {
@@ -178,10 +207,12 @@ function createProxyPi(pi: ExtensionAPI, state: LazyMcpState): ExtensionAPI {
 						...cmd,
 						handler: async (args: string, ctx) => {
 							const [action, serverName] = args.trim().split(/\s+/u).filter(Boolean);
-							if (action === "reconnect" && state.lazyPending.size > 0) {
+							if (action && LAZY_WAKE_MCP_ACTIONS.has(action) && state.lazyPending.size > 0) {
 								const targets = serverName
 									? [...state.lazyPending.values()].filter((s) => s.name === serverName)
-									: [...state.lazyPending.values()];
+									: action === "reconnect"
+										? [...state.lazyPending.values()]
+										: [];
 								if (targets.length > 0) await activateLazyMcpServers(state, targets, ctx);
 							}
 							return cmd.handler(args, ctx);
@@ -225,8 +256,8 @@ function attachLazyHooks(
 			? (ctx: ExtensionContext): LoadedMcpConfig => {
 					state.lazyPending.clear();
 					state.activatedLazy.length = 0;
+					state.inFlightActivations.clear();
 					const loaded = baseLoadConfig(ctx);
-					state.allConfiguredServers = [...loaded.servers];
 					const eager: McpServerEntry[] = [];
 					for (const entry of loaded.servers) {
 						if (isDeferredOnlyMcpServer(entry)) state.lazyPending.set(entry.name, entry);
@@ -242,8 +273,11 @@ function attachLazyHooks(
 	pi.on("before_agent_start", (event) => {
 		if (state.lazyPending.size === 0) return;
 		ensureToolSearchActive(pi);
-		const section = piMcpModule.renderServersSection(state.allConfiguredServers.map((entry) => ({ entry })));
-		if (section) event.systemPromptOptions.sections[piMcpModule.MCP_SERVERS_SECTION] = section;
+		const merged = mergeLazyServersSection(
+			event.systemPromptOptions.sections[piMcpModule.MCP_SERVERS_SECTION],
+			[...state.lazyPending.values()],
+		);
+		if (merged) event.systemPromptOptions.sections[piMcpModule.MCP_SERVERS_SECTION] = merged;
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -275,7 +309,6 @@ export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): E
 			activatedLazy: [],
 			inFlightActivations: new Map(),
 			mcpChangeHandlers: [],
-			allConfiguredServers: [],
 		};
 		attachLazyHooks(pi, state, pool, options);
 	};

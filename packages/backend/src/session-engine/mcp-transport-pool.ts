@@ -22,6 +22,36 @@ interface TrackedTransport {
 	readonly transport: McpTransport;
 	idleTimer: ReturnType<typeof setTimeout> | null;
 	closed: boolean;
+	cleanupListeners?: () => void;
+}
+
+function jsonRpcIdKey(id: unknown): string | undefined {
+	if (typeof id === "string") return `s:${id}`;
+	if (typeof id === "number" && Number.isFinite(id)) return `n:${id}`;
+	return undefined;
+}
+
+function outgoingRequestKey(message: unknown): string | undefined {
+	if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
+	const rec = message as Record<string, unknown>;
+	if (typeof rec.method !== "string") return undefined;
+	return jsonRpcIdKey(rec.id);
+}
+
+function outgoingCancelledKey(message: unknown): string | undefined {
+	if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
+	const rec = message as Record<string, unknown>;
+	if (rec.method !== "notifications/cancelled") return undefined;
+	const params = rec.params;
+	if (!params || typeof params !== "object" || Array.isArray(params)) return undefined;
+	return jsonRpcIdKey((params as Record<string, unknown>).requestId);
+}
+
+function incomingResponseKey(message: unknown): string | undefined {
+	if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
+	const rec = message as Record<string, unknown>;
+	if (typeof rec.method === "string") return undefined;
+	return jsonRpcIdKey(rec.id);
 }
 
 /**
@@ -65,6 +95,69 @@ export class HostMcpTransportPool {
 		};
 	}
 
+	private createTransportLifecycle(record: TrackedTransport, raw: McpTransport) {
+		const inFlight = new Set<string>();
+		let pendingSends = 0;
+		const clearIdle = () => {
+			if (!record.idleTimer) return;
+			clearTimeout(record.idleTimer);
+			record.idleTimer = null;
+		};
+		let offRawClose: (() => void) | undefined;
+		let offRawMessage: (() => void) | undefined;
+		const cleanupListeners = () => {
+			offRawClose?.();
+			offRawClose = undefined;
+			offRawMessage?.();
+			offRawMessage = undefined;
+		};
+		record.cleanupListeners = cleanupListeners;
+		const markClosed = () => {
+			if (record.closed) return;
+			record.closed = true;
+			clearIdle();
+			inFlight.clear();
+			cleanupListeners();
+			this.active.delete(record);
+		};
+		const touch = () => {
+			if (record.closed || this.idleTtlMs <= 0) return;
+			clearIdle();
+			if (inFlight.size > 0 || pendingSends > 0) return;
+			record.idleTimer = setTimeout(() => {
+				record.idleTimer = null;
+				if (record.closed || inFlight.size > 0 || pendingSends > 0) return;
+				markClosed();
+				void raw.close().catch(() => undefined);
+			}, this.idleTtlMs);
+			record.idleTimer.unref?.();
+		};
+		offRawClose = raw.onClose(() => markClosed());
+		offRawMessage = raw.onMessage((message) => {
+			const respKey = incomingResponseKey(message);
+			if (respKey) inFlight.delete(respKey);
+			touch();
+		});
+		const send = async (message: Parameters<McpTransport["send"]>[0], options?: McpTransportSendOptions) => {
+			pendingSends += 1;
+			clearIdle();
+			const reqKey = outgoingRequestKey(message);
+			if (reqKey) inFlight.add(reqKey);
+			const cancelKey = outgoingCancelledKey(message);
+			if (cancelKey) inFlight.delete(cancelKey);
+			try {
+				await raw.send(message, options);
+			} catch (error) {
+				if (reqKey) inFlight.delete(reqKey);
+				throw error;
+			} finally {
+				pendingSends = Math.max(0, pendingSends - 1);
+				touch();
+			}
+		};
+		return { markClosed, touch, send };
+	}
+
 	private wrapTransport(scopeId: string, serverName: string, raw: McpTransport): McpTransport {
 		const record: TrackedTransport = {
 			scopeId,
@@ -74,34 +167,7 @@ export class HostMcpTransportPool {
 			closed: false,
 		};
 		this.active.add(record);
-
-		const clearIdle = () => {
-			if (record.idleTimer) {
-				clearTimeout(record.idleTimer);
-				record.idleTimer = null;
-			}
-		};
-
-		const markClosed = () => {
-			if (record.closed) return;
-			record.closed = true;
-			clearIdle();
-			this.active.delete(record);
-		};
-
-		const touch = () => {
-			if (record.closed || this.idleTtlMs <= 0) return;
-			clearIdle();
-			record.idleTimer = setTimeout(() => {
-				record.idleTimer = null;
-				if (record.closed) return;
-				markClosed();
-				void raw.close().catch(() => undefined);
-			}, this.idleTtlMs);
-			record.idleTimer.unref?.();
-		};
-
-		raw.onClose(() => markClosed());
+		const { markClosed, touch, send } = this.createTransportLifecycle(record, raw);
 
 		const wrapped: McpTransport = {
 			...(raw.sendsHeaders !== undefined ? { sendsHeaders: raw.sendsHeaders } : {}),
@@ -110,23 +176,13 @@ export class HostMcpTransportPool {
 				await raw.start();
 				touch();
 			},
-			async send(message, options?: McpTransportSendOptions) {
-				touch();
-				try {
-					await raw.send(message, options);
-				} finally {
-					touch();
-				}
-			},
+			send,
 			async close() {
 				markClosed();
 				await raw.close();
 			},
 			onMessage(listener) {
-				return raw.onMessage((message) => {
-					touch();
-					listener(message);
-				});
+				return raw.onMessage(listener);
 			},
 			onError(listener) {
 				return raw.onError(listener);
@@ -161,6 +217,7 @@ export class HostMcpTransportPool {
 					record.idleTimer = null;
 				}
 				record.closed = true;
+				record.cleanupListeners?.();
 				this.active.delete(record);
 				await record.transport.close().catch(() => undefined);
 			}),

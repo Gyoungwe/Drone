@@ -77,6 +77,7 @@ it("routes multi-session pi-fastbrain decide/v1 and laya-local provider to the h
 
 	const perSessionPrivateDecide = vi.fn();
 	const perSessionPrivateClassify = vi.fn();
+	const perSessionLocalDispose = vi.fn(async () => undefined);
 	const fakeFastbrainExt: ExtensionFactory = (pi) => {
 		pi.registerProvider({
 			id: "laya-local",
@@ -89,14 +90,21 @@ it("routes multi-session pi-fastbrain decide/v1 and laya-local provider to the h
 		pi.events.on("pi-fastbrain:decide/v1", (raw: unknown) => {
 			perSessionPrivateDecide(raw);
 		});
+		pi.on("session_shutdown", async () => {
+			await perSessionLocalDispose();
+		});
 	};
 
 	const wrapped = wrapFastbrainExtensionWithSharedLaya(fakeFastbrainExt, hostFastbrain);
 
 	const registeredProviders: Array<Record<string, unknown>> = [];
 	const decideHandlers: Array<(raw: unknown) => void> = [];
+	const shutdownHandlers: Array<() => Promise<void> | void> = [];
 	const fakePi = {
 		registerProvider: (cfg: Record<string, unknown>) => registeredProviders.push(cfg),
+		on: (event: string, handler: () => Promise<void> | void) => {
+			if (event === "session_shutdown") shutdownHandlers.push(handler);
+		},
 		events: {
 			on: (channel: string, handler: (raw: unknown) => void) => {
 				if (channel === "pi-fastbrain:decide/v1") decideHandlers.push(handler);
@@ -124,12 +132,62 @@ it("routes multi-session pi-fastbrain decide/v1 and laya-local provider to the h
 	expect(hostDecide).toHaveBeenCalledTimes(4);
 	expect(perSessionPrivateDecide).not.toHaveBeenCalled();
 
+	// Closing sessions must NEVER dispose the host's shared localLaya singleton.
+	expect(shutdownHandlers).toHaveLength(4);
+	for (const onShutdown of shutdownHandlers) await onShutdown();
+	expect(perSessionLocalDispose).toHaveBeenCalledTimes(4);
+	expect(hostFastbrain.localLaya.dispose).not.toHaveBeenCalled();
+
 	// The wrapped laya-local provider must replace perSessionPrivateClassify.
 	expect(registeredProviders).toHaveLength(4);
 	for (const cfg of registeredProviders) {
 		const classifiers = cfg.classifiers as Record<string, { classify: unknown }>;
 		expect(classifiers["typesafe-system-one"]?.classify).not.toBe(perSessionPrivateClassify);
 	}
+});
+
+it("aborts queued requests cleanly without wedging later callers and blocks respawn after dispose", async () => {
+	let resolveFirst!: () => void;
+	const firstGate = new Promise<void>((r) => {
+		resolveFirst = r;
+	});
+	const resolveCalls = vi.fn(async () => ({
+		baseUrl: "http://127.0.0.1:43212/v1",
+		apiKey: "tok",
+		modelId: "drone-laya-zh-en-v1",
+	}));
+	const pool = new HostLayaWorkerPool({
+		resolveActiveEndpoint: resolveCalls,
+		dispose: vi.fn(async () => undefined),
+	});
+
+	const task1 = pool.runExclusive(async () => {
+		await firstGate;
+		return "first";
+	});
+	const ac = new AbortController();
+	const task2Aborted = pool.runExclusive(async () => "second-should-not-run", { signal: ac.signal });
+	const task3Error = pool.runExclusive(async () => {
+		throw new Error("boom");
+	});
+	const task4After = pool.runExclusive(async () => "fourth-ok");
+
+	// Abort task2 while queued behind task1 -> must reject immediately before task1 completes.
+	ac.abort(new Error("timed-out"));
+	await expect(task2Aborted).rejects.toThrow("timed-out");
+
+	// Release task1; task3 fails cleanly; task4 still runs and returns its own result.
+	resolveFirst();
+	await expect(task1).resolves.toBe("first");
+	await expect(task3Error).rejects.toThrow("boom");
+	await expect(task4After).resolves.toBe("fourth-ok");
+
+	// Disposing rejects queued waiters and prevents any post-dispose worker respawn.
+	await pool.dispose();
+	const callsBefore = resolveCalls.mock.calls.length;
+	await expect(pool.runExclusive(async () => "never")).rejects.toThrow("Classifier unavailable");
+	expect(await pool.resolveEndpoint()).toBeNull();
+	expect(resolveCalls.mock.calls.length).toBe(callsBefore);
 });
 
 it("matches pi-fastbrain main entry paths cross-platform", () => {

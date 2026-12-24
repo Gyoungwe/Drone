@@ -1,6 +1,7 @@
 import { unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { SessionMeta } from "@drone/shared";
+import { disposeSharedLayaPool } from "../extensions/laya-worker-pool";
 import { createLogger } from "../log";
 import { canonicalAsync } from "../project/project-roster";
 import { forgetInbox } from "../session/durable-inbox";
@@ -201,6 +202,7 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 	}
 	await host.registry.disposeAll((session) => host.sessionEngine.dispose(session));
 	await hostMcpTransportPool.disposeAll();
+	await disposeSharedLayaPool(host.fastbrain);
 	await host.harness.knowledge.dispose();
 	host.getEventService().clear();
 	host.approvals.dispose();
