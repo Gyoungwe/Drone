@@ -340,6 +340,8 @@ export function hydrateScheduleRuns(
 			.reverse()
 			.find((e) => typeof e.project === "string" && e.project.trim())
 			?.project?.trim();
+		const durationMs = outcome !== "running" ? Math.max(0, last.at - startedEv.at) : undefined;
+		const handoffId = [...group].reverse().find((e) => e.handoffId)?.handoffId;
 		rows.push({
 			ts: startedEv.at,
 			record: {
@@ -349,6 +351,8 @@ export function hydrateScheduleRuns(
 				outcome,
 				...(projectDir ? { projectDir } : {}),
 				...(last.summary || last.reason ? { summary: last.summary || last.reason } : {}),
+				...(handoffId ? { handoffId } : {}),
+				...(durationMs !== undefined ? { durationMs } : {}),
 			},
 		});
 	}

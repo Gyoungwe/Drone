@@ -218,6 +218,7 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 		"ops.updateSchedule",
 		"ops.triggerScheduleNow",
 		"ops.deleteSchedule",
+		"ops.enableScheduleTemplate",
 	]) {
 		const orig = opsHandlers[method];
 		if (!orig) continue;
@@ -226,9 +227,17 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 			const id =
 				res && typeof res === "object" && "id" in res && typeof res.id === "string"
 					? res.id
-					: typeof args[0] === "string"
-						? args[0]
-						: undefined;
+					: res &&
+							typeof res === "object" &&
+							"schedule" in res &&
+							res.schedule &&
+							typeof res.schedule === "object" &&
+							"id" in res.schedule &&
+							typeof res.schedule.id === "string"
+						? res.schedule.id
+						: typeof args[0] === "string"
+							? args[0]
+							: undefined;
 			emitSchedule(ctx, "routine", id);
 			return res;
 		};

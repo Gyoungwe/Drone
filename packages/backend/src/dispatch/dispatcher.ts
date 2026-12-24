@@ -35,6 +35,12 @@ export interface DispatchBotDescriptor {
 	readonly verificationError?: string;
 }
 
+export interface DispatchBudgetOverrides {
+	readonly maxEffectiveTokens?: number;
+	readonly maxWallMs?: number;
+	readonly maxTurns?: number;
+}
+
 export interface DispatchRunInput {
 	bot: DispatchBotDescriptor;
 	/** Raw prompt text; the host sends `/bot run <botId> --source channel|schedule <prompt>`. */
@@ -46,6 +52,8 @@ export interface DispatchRunInput {
 	noProject: boolean;
 	/** 超时或应用退出时中止这次工作（名额随之释放）。 */
 	signal: AbortSignal;
+	/** Optional tightened budget overrides (strictly capped downward against host defaults). */
+	budget?: DispatchBudgetOverrides;
 }
 
 export interface DispatchRunResult {

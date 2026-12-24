@@ -1,16 +1,19 @@
 import { realpathSync } from "node:fs";
-import type { BotScheduleEntry, DroneRuntime } from "@drone/shared";
+import type { BotScheduleEntry, DroneRuntime, HandoffRecord, SessionEvent } from "@drone/shared";
 import type { BotHostRuntime } from "../bots/host-runtime";
-import type { PiBotsDefinition } from "../extensions/pi-bots-store";
+import type { PiBotsDefinition, PiBotsHandoffRecord, PiBotsRunRecord } from "../extensions/pi-bots-store";
 import { createLogger } from "../log";
 import { dailyWorkspaceDir } from "../memory/placement";
 import { PermissionGate } from "../permissions/gate";
 import type { HandoffServicePort } from "../services/bots";
+import { mapHandoffRecord } from "../services/bots-mappers";
 import { createBackgroundJobsGate } from "../services/p5-background-jobs-service";
 import { getAgentDir, hasTrustRequiringProjectResources } from "../session-engine/sdk";
 import type { SessionService } from "../session-service";
+import type { SubagentUsage } from "../tools/subagent/runner";
 import type {
 	DispatchBotDescriptor,
+	DispatchBudgetOverrides,
 	DispatchHost,
 	DispatchRunInput,
 	DispatchRunResult,
@@ -20,6 +23,35 @@ import type { RoutineBot } from "./intake";
 import { DispatchService } from "./service";
 
 const log = createLogger("dispatch-host");
+
+export const DEFAULT_DISPATCH_BUDGET = {
+	maxEffectiveTokens: 500_000,
+	maxWallMs: 60 * 60 * 1000,
+	maxTurns: 40,
+} as const;
+
+export interface ResolvedDispatchBudget {
+	readonly maxEffectiveTokens: number;
+	readonly maxWallMs: number;
+	readonly maxTurns: number;
+}
+
+function capDownward(override: number | undefined, fallback: number): number {
+	if (typeof override !== "number" || !Number.isFinite(override) || override <= 0) return fallback;
+	return Math.max(1, Math.min(fallback, Math.floor(override)));
+}
+
+/** Clamps optional budget overrides strictly downward (never looser than host defaults). */
+export function clampDispatchBudget(overrides?: DispatchBudgetOverrides): ResolvedDispatchBudget {
+	return {
+		maxEffectiveTokens: capDownward(
+			overrides?.maxEffectiveTokens,
+			DEFAULT_DISPATCH_BUDGET.maxEffectiveTokens,
+		),
+		maxWallMs: capDownward(overrides?.maxWallMs, DEFAULT_DISPATCH_BUDGET.maxWallMs),
+		maxTurns: capDownward(overrides?.maxTurns, DEFAULT_DISPATCH_BUDGET.maxTurns),
+	};
+}
 
 /** 后台工作没有人在场：子会话里需要询问的操作一律拒绝，不弹任何窗。 */
 export function unattendedGate(): PermissionGate {
@@ -88,7 +120,7 @@ export function unattendedProjectTrusted(
 }
 
 /** 宿主能力：名册、本进程内的确认（只读）、后台开关与用量、信任、日常空间、`/bot run` 唤醒。 */
-function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
+export function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 	const backgroundJobs = createBackgroundJobsGate({ agentDir: deps.agentDir, clock: () => new Date() });
 	return {
 		findBot: async (botId) => {
@@ -103,6 +135,175 @@ function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 		...(deps.screen ? { screen: deps.screen } : {}),
 		run: (input) => deps.runBotCommand(input),
 	};
+}
+
+interface UsageAccumulator {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+}
+
+function readNum(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function accumulateMessageUsage(acc: UsageAccumulator, rawUsage: unknown): void {
+	if (!rawUsage || typeof rawUsage !== "object") return;
+	const u = rawUsage as Record<string, unknown>;
+	acc.input += readNum(u.input ?? u.inputTokens);
+	acc.output += readNum(u.output ?? u.outputTokens);
+	acc.cacheRead += readNum(u.cacheRead ?? u.cacheReadTokens);
+	acc.cacheWrite += readNum(u.cacheWrite ?? u.cacheWriteTokens);
+	const rawCost = u.cost;
+	if (typeof rawCost === "number") acc.cost += readNum(rawCost);
+	else if (rawCost && typeof rawCost === "object")
+		acc.cost += readNum((rawCost as Record<string, unknown>).total);
+	else acc.cost += readNum(u.costUsd);
+}
+
+function toSubagentUsage(acc: UsageAccumulator, fallbackTokens: number): SubagentUsage | undefined {
+	let input = acc.input;
+	const total = acc.input + acc.output + acc.cacheRead + acc.cacheWrite;
+	if (total === 0 && fallbackTokens > 0) input = fallbackTokens;
+	const finalTotal = input + acc.output + acc.cacheRead + acc.cacheWrite;
+	if (finalTotal === 0 && acc.cost === 0) return undefined;
+	return {
+		input,
+		output: acc.output,
+		cacheRead: acc.cacheRead,
+		cacheWrite: acc.cacheWrite,
+		cost: acc.cost,
+		totalTokens: { tokens: finalTotal },
+	};
+}
+
+export interface DispatchSessionRunner {
+	createSession: SessionService["createSession"];
+	prompt: (sessionId: string, text: string) => Promise<unknown>;
+	closeSession: SessionService["closeSession"];
+	abort?: (sessionId: string) => Promise<void> | void;
+	onEvent?: (listener: (sessionId: string, event: SessionEvent) => void) => () => void;
+	bots: Pick<BotHostRuntime, "store">;
+}
+
+async function resolveDispatchOutcome(
+	sessions: DispatchSessionRunner,
+	agentDir: string,
+	handoffs: Pick<HandoffServicePort, "get">,
+	parentSessionId: string,
+	botId: string,
+	startedAt: number,
+	observed: { handoffId?: string; runId?: string },
+): Promise<{ handoff: HandoffRecord | null; fallbackTokens: number }> {
+	let matchedRun: PiBotsRunRecord | undefined;
+	let piHandoff: PiBotsHandoffRecord | undefined;
+	let handoff: HandoffRecord | null = null;
+	if (observed.handoffId) handoff = await handoffs.get(observed.handoffId).catch(() => null);
+	try {
+		const store = await sessions.bots.store();
+		const runs = store.listRunRecords({ parentSessionId, to: botId, limit: 5 }, agentDir);
+		matchedRun = (observed.runId ? runs.find((r) => r.runId === observed.runId) : undefined) ?? runs[0];
+		const handoffId = observed.handoffId ?? matchedRun?.handoffId;
+		if (!handoff && handoffId) {
+			handoff = await handoffs.get(handoffId).catch(() => null);
+			if (!handoff) {
+				piHandoff = store.readHandoff(handoffId, agentDir);
+				if (piHandoff) handoff = mapHandoffRecord(piHandoff, matchedRun);
+			}
+		}
+		if (!handoff) {
+			piHandoff = store
+				.listHandoffs({ botId, limit: 5 }, agentDir)
+				.find((h) => (Date.parse(h.createdAt) || 0) >= startedAt - 1_000);
+			if (piHandoff) handoff = mapHandoffRecord(piHandoff, matchedRun);
+		}
+	} catch {
+		// Store read is best-effort; handoff from service port still applies.
+	}
+	const fallbackTokens = readNum(matchedRun?.tokenUsage) || readNum(piHandoff?.tokenUsage);
+	return { handoff, fallbackTokens };
+}
+
+/** Runs `/bot run` in a temporary session, enforcing tightened budgets and returning real handoff + usage. */
+export async function executeBotDispatchCommand(
+	sessions: DispatchSessionRunner,
+	agentDir: string,
+	handoffs: Pick<HandoffServicePort, "get">,
+	input: DispatchRunInput,
+): Promise<DispatchRunResult> {
+	const budget = clampDispatchBudget(input.budget);
+	const startedAt = Date.now();
+	const meta = await sessions.createSession({ cwd: input.cwd });
+	const watchedSessions = new Set<string>([meta.sessionId]);
+	const usageAcc: UsageAccumulator = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+	const observed: { handoffId?: string; runId?: string } = {};
+	let turns = 0;
+	let abortReason: string | undefined;
+
+	const triggerAbort = (reason: string) => {
+		if (!abortReason) abortReason = reason;
+		void Promise.resolve(sessions.abort?.(meta.sessionId)).catch(() => undefined);
+	};
+	const onSignalAbort = () => triggerAbort("dispatch-aborted");
+	if (input.signal.aborted) onSignalAbort();
+	else input.signal.addEventListener("abort", onSignalAbort, { once: true });
+
+	const wallTimer =
+		budget.maxWallMs < DEFAULT_DISPATCH_BUDGET.maxWallMs
+			? setTimeout(() => triggerAbort("budget-wall-ms-exceeded"), budget.maxWallMs)
+			: undefined;
+	wallTimer?.unref?.();
+
+	const unsub = sessions.onEvent?.((sessionId, event) => {
+		if (!watchedSessions.has(sessionId)) return;
+		if (event.type === "subagent_lifecycle") {
+			if (event.childSessionId) watchedSessions.add(event.childSessionId);
+			if (event.runId) observed.runId = event.runId;
+			if (event.handoffId) observed.handoffId = event.handoffId;
+		} else if (event.type === "subagent_run") {
+			const run = event.run as { childSessionId?: string; runId?: string; handoffId?: string } | undefined;
+			if (run?.childSessionId) watchedSessions.add(run.childSessionId);
+			if (run?.runId) observed.runId = run.runId;
+			if (run?.handoffId) observed.handoffId = run.handoffId;
+		} else if (event.type === "message_end" && event.message.role === "assistant") {
+			accumulateMessageUsage(usageAcc, (event.message as { usage?: unknown }).usage);
+			turns += 1;
+			const effectiveTokens = usageAcc.input + usageAcc.output + usageAcc.cacheWrite;
+			if (effectiveTokens > budget.maxEffectiveTokens) triggerAbort("budget-tokens-exceeded");
+			else if (turns > budget.maxTurns) triggerAbort("budget-turns-exceeded");
+		}
+	});
+
+	let runError: string | undefined;
+	try {
+		const command = `/bot run ${input.bot.id} --source ${input.source} ${input.prompt}`;
+		await sessions.prompt(meta.sessionId, command);
+	} catch (error) {
+		runError = error instanceof Error ? error.message : String(error);
+	} finally {
+		if (wallTimer) clearTimeout(wallTimer);
+		input.signal.removeEventListener("abort", onSignalAbort);
+		unsub?.();
+		await sessions.closeSession(meta.sessionId).catch(() => undefined);
+	}
+
+	const { handoff, fallbackTokens } = await resolveDispatchOutcome(
+		sessions,
+		agentDir,
+		handoffs,
+		meta.sessionId,
+		input.bot.id,
+		startedAt,
+		observed,
+	);
+	const usage = toSubagentUsage(usageAcc, fallbackTokens);
+	const error = runError ?? abortReason;
+	if (error) {
+		return { exitCode: 1, error, ...(handoff ? { handoff } : {}), ...(usage ? { usage } : {}) };
+	}
+	return { exitCode: 0, ...(handoff ? { handoff } : {}), ...(usage ? { usage } : {}) };
 }
 
 /**
@@ -120,21 +321,7 @@ export function startHostDispatch(
 		bots: sessions.bots,
 		trustDecision: (dir) => sessions.projectTrust.store.get(dir),
 		screen: sessions.fastbrain?.screen,
-		runBotCommand: async (input) => {
-			const meta = await sessions.createSession({ cwd: input.cwd });
-			try {
-				const command = `/bot run ${input.bot.id} --source ${input.source} ${input.prompt}`;
-				await sessions.prompt(meta.sessionId, command);
-				return { exitCode: 0 };
-			} catch (error) {
-				return {
-					exitCode: 1,
-					error: error instanceof Error ? error.message : String(error),
-				};
-			} finally {
-				await sessions.closeSession(meta.sessionId).catch(() => undefined);
-			}
-		},
+		runBotCommand: (input) => executeBotDispatchCommand(sessions, agentDir, options.handoffs, input),
 	});
 	const service = new DispatchService({
 		agentDir,

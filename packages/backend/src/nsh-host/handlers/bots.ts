@@ -15,14 +15,16 @@ import {
 	type ScheduleEntry,
 } from "../types";
 import { botBindings, modelRef, saveBot, storeBotModel } from "./bot-models";
-import { formatRhythm, type ParsedRhythm, parseRhythm } from "./bots-helpers";
+import { formatRhythm, parseRhythm } from "./bots-helpers";
 import {
+	applyRhythm,
 	type BotProjectFilter,
 	buildBotMemberRow,
 	parseBotProjectFilter,
 	parseSchedulePatch,
 	scopedScheduleRuns,
 } from "./bots-project-scope";
+import { createScheduleTemplateOps, normalizeScheduleBotId } from "./bots-templates";
 import { modelCatalog } from "./models";
 
 export const MAX_BOT_DOC_BYTES = 256 * 1024;
@@ -144,18 +146,6 @@ async function writeBotMemory(agentDir: string, botId: string, text: string): Pr
 	}
 }
 
-function applyRhythm(entry: BotScheduleEntry, rhythm: ParsedRhythm): BotScheduleEntry {
-	const { weekdays: _w, everyHours: _h, monthDay: _m, ...rest } = entry;
-	return {
-		...rest,
-		frequency: rhythm.frequency,
-		time: rhythm.time,
-		...(rhythm.weekdays ? { weekdays: rhythm.weekdays } : {}),
-		...(rhythm.everyHours !== undefined ? { everyHours: rhythm.everyHours } : {}),
-		...(rhythm.monthDay !== undefined ? { monthDay: rhythm.monthDay } : {}),
-	};
-}
-
 async function schedules(bot: BotSummary, events: readonly DispatchEvent[], filter?: BotProjectFilter) {
 	const ids = routineIds(bot.id, bot.schedule);
 	return Promise.all(
@@ -268,7 +258,10 @@ async function hydrateMembers(
 function botOperations(ctx: NshHostContext) {
 	const bots = () => botService(ctx);
 	async function detail(id: unknown) {
-		const bot = await bots().get({ id: String(id) });
+		const rawId = String(id).trim();
+		const normalized = normalizeScheduleBotId(rawId);
+		const direct = await bots().get({ id: normalized });
+		const bot = direct ?? (normalized !== rawId ? await bots().get({ id: rawId }) : null);
 		if (!bot) throw new NshHostError("NOT_FOUND", "Unknown bot");
 		return bot;
 	}
@@ -393,5 +386,6 @@ export function createBotOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			return member;
 		},
 		...createScheduleOps(ctx, ops),
+		...createScheduleTemplateOps(ctx, ops, schedules, () => loadDispatchEvents(ctx)),
 	};
 }
