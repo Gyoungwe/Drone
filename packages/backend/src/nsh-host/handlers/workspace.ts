@@ -16,6 +16,7 @@ import {
 	type WorkspaceEntry,
 } from "../types";
 import { readWorkspaceImageThumbnail } from "./workspace-image-thumbnail";
+import { createWorkspaceOsHandlers } from "./workspace-os-actions";
 import {
 	matchesCanonicalOrDarwinAlias,
 	normalizeWorkspacePathInput,
@@ -371,6 +372,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 
 		"workspace.readImageThumbnail": async (rawInput, rawCwd) =>
 			readWorkspaceImageThumbnail(ctx, rawInput, rawCwd),
+		...createWorkspaceOsHandlers(ctx, resolveReadFilePath),
 
 		"workspace.writeFile": async (rawPath, rawContent) => {
 			if (typeof rawContent !== "string") {

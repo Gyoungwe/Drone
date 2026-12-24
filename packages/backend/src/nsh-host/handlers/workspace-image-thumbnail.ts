@@ -17,7 +17,7 @@ const OPEN_RDONLY_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (co
 const DEFAULT_MAX_WIDTH = 400;
 const MIN_MAX_WIDTH = 64;
 const MAX_MAX_WIDTH = 2400;
-const MAX_RASTER_BYTES = 20 * 1024 * 1024;
+export const MAX_RASTER_BYTES = 20 * 1024 * 1024;
 const MAX_FULL_INLINE_BYTES = 10 * 1024 * 1024;
 const MAX_SVG_BYTES = 2 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 64;
@@ -96,9 +96,9 @@ function parseThumbnailInput(rawInput: unknown, rawCwd?: unknown): ParsedInput {
 	return { path: pathVal, cwd: cwdVal, maxWidth };
 }
 
-type RasterMime = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+export type RasterMime = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
-function detectRasterMagic(buf: Buffer): RasterMime | null {
+export function detectRasterMagic(buf: Buffer): RasterMime | null {
 	if (
 		buf.length >= 8 &&
 		buf[0] === 0x89 &&
@@ -206,7 +206,10 @@ function looksLikeSvg(buf: Buffer): boolean {
 	return /^<svg(?:\s|>|\/)/i.test(stripped);
 }
 
-async function openVerifiedRegularImage(safePath: string): Promise<{
+export async function openVerifiedRegularImage(
+	safePath: string,
+	maxBytesOverride?: number,
+): Promise<{
 	buf: Buffer;
 	mtimeMs: number;
 	size: number;
@@ -216,7 +219,7 @@ async function openVerifiedRegularImage(safePath: string): Promise<{
 		throw new NshHostError("INVALID_FILE", "Target image must be a regular non-symlink file");
 	}
 	const isSvgExt = extname(safePath).toLowerCase() === ".svg";
-	const maxAllowed = isSvgExt ? MAX_SVG_BYTES : MAX_RASTER_BYTES;
+	const maxAllowed = maxBytesOverride ?? (isSvgExt ? MAX_SVG_BYTES : MAX_RASTER_BYTES);
 	if (beforeStat.size > BigInt(maxAllowed)) {
 		throw new NshHostError("INVALID_FILE", "Image exceeds maximum allowed file size");
 	}
