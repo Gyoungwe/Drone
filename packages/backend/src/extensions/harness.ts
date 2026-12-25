@@ -60,7 +60,11 @@ export interface HarnessDeps {
 	/** Host singleton 384-dim local embedder bridge (`__local__`). */
 	readonly localEmbed?: HostLocalEmbedBridge;
 	/** Optional single-transaction access-frequency callback for recalled memory keys. */
-	readonly recordMemoryAccess?: (keys: readonly string[]) => Promise<void> | void;
+	readonly recordMemoryAccess?: (
+		keys: readonly string[],
+		candidates?: readonly Record<string, unknown>[],
+		sessionCwd?: string,
+	) => Promise<void> | void;
 }
 
 type Payload = Record<string, unknown>;
@@ -305,6 +309,32 @@ function skillPolicyListeners(bus: EventBus, deps: HarnessDeps, session: Session
 	];
 }
 
+function attachSessionBridges(
+	bus: EventBus,
+	ctx: ExtensionContext,
+	pi: ExtensionAPI,
+	deps: HarnessDeps,
+	session: Session,
+): (() => void)[] {
+	const rec = deps.recordMemoryAccess;
+	const recordAccess = rec
+		? (keys: readonly string[], cands?: readonly Record<string, unknown>[]) => rec(keys, cands, session.cwd)
+		: undefined;
+	const isMain = session.kind === "main";
+	return [
+		...credentialListeners(bus, deps),
+		...skillPolicyListeners(bus, deps, session),
+		...askUserProposalListeners(bus, ctx, pi, session),
+		...(isMain && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
+		...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
+		...(isMain && deps.capabilityAcquire
+			? [attachCapabilityAcquireBridge(bus, session, deps.capabilityAcquire)]
+			: []),
+		...(deps.localEmbed ? [deps.localEmbed.attachToEventBus(bus, { recordAccess })] : []),
+		...(isMain ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
+	];
+}
+
 /**
  * The harness side of the pure Pi extension contracts (HOST-CUTOVER-PLAN §1), one per session.
  * Identity, cwd and authorization come from the host's own session context, never from payloads;
@@ -331,22 +361,8 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					kind,
 					projectTrusted: ctx.isProjectTrusted?.() === true,
 				};
-				const bus = pi.events as EventBus;
 				auditedEntries = ctx.sessionManager.getBranch().length;
-				detach = [
-					...credentialListeners(bus, deps),
-					...skillPolicyListeners(bus, deps, session),
-					...askUserProposalListeners(bus, ctx, pi, session),
-					...(kind === "main" && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
-					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
-					...(kind === "main" && deps.capabilityAcquire
-						? [attachCapabilityAcquireBridge(bus, session, deps.capabilityAcquire)]
-						: []),
-					...(deps.localEmbed
-						? [deps.localEmbed.attachToEventBus(bus, { recordAccess: deps.recordMemoryAccess })]
-						: []),
-					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
-				];
+				detach = attachSessionBridges(pi.events as EventBus, ctx, pi, deps, session);
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {
 				const branch = ctx.sessionManager.getBranch();

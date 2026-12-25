@@ -1,9 +1,17 @@
 import { join } from "node:path";
+import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
 
+const DEFAULT_STATE_FILE = ".sleep-hygiene-state.json";
+
 export interface HostSleepHygieneLike {
-	shouldRunSleepHygiene?(state: unknown, options?: { readonly now?: Date }): { readonly shouldRun: boolean };
-	readSleepHygieneState?(dir: string): unknown;
+	readonly SLEEP_HYGIENE_STATE_FILE?: string;
+	shouldRunSleepHygiene?(
+		state: unknown,
+		now?: Date,
+		options?: { readonly catchUpAfterMs?: number; readonly force?: boolean },
+	): { readonly due?: boolean; readonly shouldRun?: boolean; readonly reason?: string };
+	readSleepHygieneState?(statePath: string): unknown;
 	runSleepHygiene?(options: {
 		readonly location: { readonly layer: "project" | "global"; readonly globalDir?: string | null };
 		readonly embedTexts?: (
@@ -41,7 +49,7 @@ export class SleepHygieneIdleScheduler {
 	constructor(private readonly options: SleepHygieneIdleSchedulerOptions) {}
 
 	start(): void {
-		if (this.stopped) return;
+		if (this.stopped || this.initialTimer || this.intervalTimer) return;
 		this.initialTimer = setTimeout(
 			() => void this.runIfDue(),
 			Math.max(0, this.options.initialDelayMs ?? 30_000),
@@ -59,13 +67,14 @@ export class SleepHygieneIdleScheduler {
 		this.running = true;
 		try {
 			const lib = await this.options.loadSleepHygiene();
-			if (!lib?.runSleepHygiene) return false;
+			if (this.stopped || !lib?.runSleepHygiene) return false;
 			const now = this.options.now?.() ?? new Date();
-			const globalDir = join(this.options.agentDir, "memory");
+			const globalDir = resolveGlobalMemoryDir({ agentDir: this.options.agentDir });
 			if (lib.shouldRunSleepHygiene && lib.readSleepHygieneState) {
-				if (!lib.shouldRunSleepHygiene(lib.readSleepHygieneState(globalDir), { now }).shouldRun) {
-					return false;
-				}
+				const statePath = join(globalDir, lib.SLEEP_HYGIENE_STATE_FILE ?? DEFAULT_STATE_FILE);
+				const check = lib.shouldRunSleepHygiene(lib.readSleepHygieneState(statePath), now);
+				const due = typeof check?.due === "boolean" ? check.due : Boolean(check?.shouldRun);
+				if (!due) return false;
 			}
 			const embedTexts = this.options.embedBridge?.createSleepEmbedder();
 			const report = await lib.runSleepHygiene({
@@ -77,7 +86,11 @@ export class SleepHygieneIdleScheduler {
 			this.options.onReport?.(report);
 			return true;
 		} catch (error) {
-			this.options.onError?.(error);
+			try {
+				this.options.onError?.(error);
+			} catch {
+				// Never let error telemetry crash host timers with an unhandled rejection.
+			}
 			return false;
 		} finally {
 			this.running = false;

@@ -191,11 +191,11 @@ export async function collectCoarseCandidates(
 		...flags,
 		limit: RERANK_MAX_CANDIDATES,
 		add: (items) => {
+			if (!flags.needVault) return;
 			for (const item of items) {
-				if (item.source !== "vault") continue;
-				if (isForeignProjectCandidate(item, currentCwd)) continue;
+				if (item.source !== "vault" || isForeignProjectCandidate(item, currentCwd)) continue;
 				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
-				if (candidates.some((candidate) => candidate.id === item.id)) continue;
+				if (candidates.some((c) => c.id === item.id)) continue;
 				const cleanSummary = sanitizeMemoryText(item.summary);
 				const cleanTitle = item.title ? sanitizeMemoryText(item.title) : "";
 				if (!cleanSummary && !cleanTitle) continue;
@@ -216,13 +216,13 @@ export async function collectCoarseCandidates(
 			pending.push(Promise.resolve(promise).catch(() => undefined));
 		},
 	};
+	const startedAt = Date.now();
 	await waitForCandidateProviders(pi, req, pending, timeoutMs, options.signal);
 	if (options.includeLocal !== false) {
 		for (const [idx, hit] of recallFromBranch(branch, query, 6).entries()) {
 			const id = hit.sourceId || `session-${idx}`;
-			if (candidates.some((candidate) => candidate.id === id)) continue;
 			const cleanExcerpt = sanitizeMemoryText(hit.excerpt);
-			if (!cleanExcerpt) continue;
+			if (!cleanExcerpt || candidates.some((c) => c.id === id)) continue;
 			candidates.push({
 				id,
 				path: hit.path,
@@ -235,7 +235,7 @@ export async function collectCoarseCandidates(
 	const ranked = await rankCollectedCandidates(pi, query, candidates, {
 		limit: RERANK_MAX_CANDIDATES,
 		embedder: options.embedder,
-		timeoutMs,
+		timeoutMs: timeoutMs !== undefined ? Math.max(0, timeoutMs - (Date.now() - startedAt)) : undefined,
 		signal: options.signal,
 	});
 	return {

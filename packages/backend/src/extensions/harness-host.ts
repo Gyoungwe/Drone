@@ -2,6 +2,8 @@ import { join } from "node:path";
 import type { MemoryProposalListFilter } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
+import { canonicalProjectId } from "../project-id";
+import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
@@ -17,6 +19,50 @@ import { PiBotsStoreLoader } from "./pi-bots-store";
 import { PiCoreLibraryLoader } from "./pi-core-library";
 
 const log = createLogger("harness");
+
+function buildScopedAccessHits(
+	keys: readonly string[],
+	candidates: readonly Record<string, unknown>[] | undefined,
+	sessionCwd: string | undefined,
+	accessedAt: string,
+): Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> {
+	const candidateByKey = new Map<string, Record<string, unknown>>();
+	for (const item of candidates ?? []) {
+		const rawKey =
+			(typeof item.path === "string" && item.path.trim()) ||
+			(typeof item.id === "string" && item.id.trim()) ||
+			"";
+		if (rawKey && !candidateByKey.has(rawKey)) candidateByKey.set(rawKey, item);
+	}
+	const projectNs = sessionCwd?.trim() ? `project:${canonicalProjectId(sessionCwd.trim())}` : undefined;
+	const hits: Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> =
+		[];
+	for (const key of keys) {
+		const candidate = candidateByKey.get(key);
+		if (candidate?.matchedScope === "other-project") continue;
+		if (
+			typeof candidate?.projectPath === "string" &&
+			candidate.projectPath.trim() &&
+			(!sessionCwd?.trim() || !areSameProjectPathsSync(candidate.projectPath, sessionCwd))
+		) {
+			continue;
+		}
+		const isProjectScoped =
+			candidate?.scope === "project" ||
+			candidate?.projectScoped === true ||
+			candidate?.source === "session" ||
+			candidate?.source === "temporal";
+		if (isProjectScoped) {
+			if (!projectNs) continue;
+			const entryKey = key.startsWith(`${projectNs}:`) ? key : `${projectNs}:${key}`;
+			hits.push({ entryKey, namespace: projectNs, accessedAt });
+			continue;
+		}
+		const entryKey = key.startsWith("global:") ? key : `global:${key}`;
+		hits.push({ entryKey, namespace: "global", accessedAt });
+	}
+	return hits;
+}
 
 export interface HarnessHostOptions {
 	/** `node_modules` roots of the bundled extensions, first match wins. */
@@ -143,17 +189,16 @@ export class HarnessHost {
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			...(this.capabilityAcquire ? { capabilityAcquire: this.capabilityAcquire } : {}),
 			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
-			recordMemoryAccess: (keys) => {
+			recordMemoryAccess: (keys, candidates, sessionCwd) => {
 				void this.piCore
 					.lib()
 					.then((lib) => {
 						if (!lib.recordAccessHits || keys.length === 0) return;
-						const dbPath = join(this.options.agentDir(), "memory", ".memory-access-stats.sqlite");
+						const globalDir = resolveGlobalMemoryDir({ agentDir: this.options.agentDir() });
+						const dbPath = join(globalDir, ".memory-access-stats.sqlite");
 						const now = new Date().toISOString();
-						lib.recordAccessHits(
-							dbPath,
-							keys.map((entryKey) => ({ entryKey, namespace: "global", accessedAt: now })),
-						);
+						const hits = buildScopedAccessHits(keys, candidates, sessionCwd, now);
+						if (hits.length > 0) lib.recordAccessHits(dbPath, hits);
 					})
 					.catch(() => undefined);
 			},

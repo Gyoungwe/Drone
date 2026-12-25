@@ -134,3 +134,73 @@ describe("PM-474 cross-process local-embed NSH RPC & event bridge JSON round-tri
 		expect(unloadResult.status.provider).toBe("local");
 	});
 });
+
+describe("local-embed NSH RPC fail-closed security & edge-case normalization", () => {
+	it("fails closed on malicious/invalid RPC params (modelId traversal, prototype keys, remote URL injection)", async () => {
+		const emitted: DroneEvent[] = [];
+		const svc = makeMockLocalEmbedService();
+		const router = createNshRouter(makeTestContext(new HostLocalEmbedBridge(svc), emitted));
+
+		const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+		const badInstallArgs: unknown[][] = [
+			[{ modelId: "../../etc/passwd" }],
+			[{ modelId: "https://evil.example/model.onnx" }],
+			[{ modelId: "__proto__" }],
+			[{ modelId: "constructor" }],
+			[{ modelId: "unapproved-fp32-model" }],
+			[{ downloadUrl: "https://evil.example/model.onnx" }],
+			[{ baseUrl: "http://169.254.169.254/latest" }],
+			[{ modelDir: "/etc" }],
+			[protoPayload],
+			["../evil"],
+			[{ modelId: "multilingual-e5-small" }, "extra-arg"],
+		];
+		for (const args of badInstallArgs) {
+			await expect(router.invoke("settings.localEmbedInstall", args)).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+			await expect(router.invoke("settings.localEmbedUpdate", args)).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+		}
+		await expect(
+			router.invoke("settings.localEmbedStatus", [{ modelId: "multilingual-e5-small" }]),
+		).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
+		await expect(router.invoke("settings.localEmbedUnload", [protoPayload])).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
+		expect(svc.ensureLocalEmbeddingInstalled).not.toHaveBeenCalled();
+
+		// Allowlisted modelId succeeds
+		const okInstall = (await router.invoke("settings.localEmbedInstall", [
+			{ modelId: "multilingual-e5-small" },
+		])) as LocalEmbedStatusSnapshot;
+		expect(okInstall.installed).toBe(true);
+	});
+
+	it("normalizes NaN workerPid / negative dimension / non-error-state error strings for lossless JSON round-trip", async () => {
+		const emitted: DroneEvent[] = [];
+		const edgeService: HostLocalEmbeddingLike = {
+			...makeMockLocalEmbedService(),
+			getLocalEmbeddingStatus: vi.fn(async () => ({
+				installed: false,
+				dimension: -1,
+				state: "not-installed" as const,
+				error: "hf mirror unreachable",
+				diskBytes: -42,
+			})),
+			getWorkerPid: () => Number.NaN,
+		};
+		const router = createNshRouter(makeTestContext(new HostLocalEmbedBridge(edgeService), emitted));
+		const raw = (await router.invoke("settings.localEmbedStatus", [])) as LocalEmbedStatusSnapshot;
+		const wire = JSON.parse(JSON.stringify(raw)) as LocalEmbedStatusSnapshot;
+		expect(wire).toEqual(raw);
+		expect(wire.dimension).toBe(384);
+		expect(wire.workerPid).toBeNull();
+		expect(wire.diskBytes).toBe(0);
+		expect(wire.degradedToLexical).toBe(true);
+		expect(wire.embeddingUnavailableReason).toBe("hf mirror unreachable");
+	});
+});

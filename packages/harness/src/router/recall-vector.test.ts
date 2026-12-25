@@ -273,3 +273,76 @@ it("L2 308-skill prefilter discloses Top-5 (<=8), caches embeddings, respects M3
 	expect(empty.skills).toEqual([]);
 	expect(embedTexts.mock.calls.length).toBe(callsBeforeEmpty);
 });
+
+it("PM-417 & PM-474: aborts embedTexts on timeout, short-circuits <=0ms budget, ignores unsolicited vault probe items, and survives malformed responses", async () => {
+	const candidates: RecallCandidateItem[] = [
+		{ id: "a", summary: "TP53 survival curve", source: "vault", projectScoped: true },
+	];
+	const zeroBudgetEmbed = vi.fn();
+	const zeroRes = await rankCoarseCandidatesHybrid("TP53", candidates, {
+		embedder: { dimension: 384, embedTexts: zeroBudgetEmbed },
+		timeoutMs: 0,
+	});
+	expect(zeroBudgetEmbed).not.toHaveBeenCalled();
+	expect(zeroRes.diagnostics).toMatchObject({
+		degradedToLexical: true,
+		embeddingUnavailableReason: "timeout",
+	});
+
+	const observedSignals: AbortSignal[] = [];
+	const slowEmbedder: RecallVectorEmbedder = {
+		dimension: 384,
+		embedTexts: vi.fn(
+			(_t, opts) =>
+				new Promise<{ readonly vectors: readonly number[][] }>((_r, rej) => {
+					if (!opts?.signal) return;
+					observedSignals.push(opts.signal);
+					opts.signal.addEventListener("abort", () => rej(new Error("aborted after timeout")), {
+						once: true,
+					});
+				}),
+		),
+	};
+	const timedOut = await rankCoarseCandidatesHybrid("TP53", candidates, {
+		embedder: slowEmbedder,
+		timeoutMs: 15,
+	});
+	expect(timedOut.diagnostics).toMatchObject({
+		degradedToLexical: true,
+		embeddingUnavailableReason: "timeout",
+	});
+	expect(observedSignals).toHaveLength(2);
+	expect(observedSignals.every((s) => s.aborted)).toBe(true);
+
+	const malformedEmbedder = {
+		dimension: 384,
+		embedTexts: vi.fn(async () => ({ vectors: undefined as unknown as number[][] })),
+	} as unknown as RecallVectorEmbedder;
+	const degraded = await rankCoarseCandidatesHybrid("TP53", candidates, {
+		embedder: malformedEmbedder,
+		limit: Number.NaN,
+		rrfK: Number.NaN,
+	});
+	expect(degraded.candidates.map((c) => c.id)).toEqual(["a"]);
+	expect(degraded.diagnostics.degradedToLexical).toBe(true);
+
+	const probePi = makeFakePi();
+	const probeEmbed = vi.fn();
+	probePi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
+		const req = raw as { add: (items: RecallCandidateItem[]) => void; setHasVault?: (v: boolean) => void };
+		req.setHasVault?.(true);
+		req.add(candidates);
+	});
+	const probe = await collectCoarseCandidates(
+		probePi,
+		[],
+		"TP53",
+		{ needVault: false, needSessionRecall: false, needTemporal: false },
+		500,
+		undefined,
+		{ includeLocal: false, embedder: { dimension: 384, embedTexts: probeEmbed } },
+	);
+	expect(probe.hasVault).toBe(true);
+	expect(probe.candidates).toEqual([]);
+	expect(probeEmbed).not.toHaveBeenCalled();
+});

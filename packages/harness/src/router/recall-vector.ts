@@ -1,7 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { bm25Scores, lexicalCoverage } from "./lexical.ts";
-import { raceWithBudget } from "./recall-errors.ts";
-import type { RecallCandidateItem } from "./recall-types.ts";
+import { doubleScrubRecall, type RecallCandidateItem } from "./recall-types.ts";
 import { cosineSimilarity, SKILL_EMBEDDING_DIM, type SkillVectorScorer } from "./skill-prefilter.ts";
 
 export const LOCAL_EMBED_BRIDGE_CHANNEL = "drone:harness/local-embed/v1";
@@ -116,8 +115,9 @@ function sanitizeUnavailableReason(error: unknown, signal?: AbortSignal): string
 	if (error instanceof Error) {
 		if (error.name === "AbortError") return "aborted";
 		if (error.name === "TimeoutError" || /timeout|timed out/i.test(error.message)) return "timeout";
-		const msg = error.message.trim().slice(0, 120);
-		return msg || "embedder-error";
+		const firstLine = error.message.split(/[\r\n]/, 1)[0]?.trim() ?? "";
+		const scrubbed = doubleScrubRecall(firstLine, 120).trim();
+		return scrubbed || "embedder-error";
 	}
 	return "embedder-error";
 }
@@ -161,7 +161,7 @@ function fuseLexicalAndVectorRrf(
 	limit: number,
 	rrfK: number,
 ): RecallCandidateItem[] {
-	const k = Math.max(1, rrfK);
+	const k = Number.isFinite(rrfK) && rrfK >= 1 ? rrfK : DEFAULT_RECALL_RRF_K;
 	const lexicalOrder = [...rows]
 		.filter((row) => row.bm25 > 0 || row.coverage > 0)
 		.sort((a, b) => b.bm25 - a.bm25 || b.coverage - a.coverage || a.index - b.index);
@@ -193,15 +193,16 @@ function fuseLexicalAndVectorRrf(
 
 function scoreEmbeddedVectors(
 	unique: readonly RecallCandidateItem[],
-	qVectors: readonly (readonly number[] | Float32Array)[],
-	pVectors: readonly (readonly number[] | Float32Array)[],
+	qVectors: unknown,
+	pVectors: unknown,
 	expectedDim: number,
 ): { readonly scores?: Map<number, number>; readonly reason?: string } {
-	const queryVec = toFiniteFloat32(qVectors[0], expectedDim);
+	if (!Array.isArray(qVectors) || !Array.isArray(pVectors)) return { reason: "invalid-query-vector" };
+	const queryVec = toFiniteFloat32(qVectors[0] as readonly number[] | Float32Array | undefined, expectedDim);
 	if (!queryVec) return { reason: "invalid-query-vector" };
 	const vectorScores = new Map<number, number>();
 	for (let i = 0; i < unique.length; i += 1) {
-		const vec = toFiniteFloat32(pVectors[i], expectedDim);
+		const vec = toFiniteFloat32(pVectors[i] as readonly number[] | Float32Array | undefined, expectedDim);
 		if (!vec) continue;
 		const cos = cosineSimilarity(queryVec, vec);
 		if (Number.isFinite(cos)) vectorScores.set(i, cos);
@@ -209,10 +210,63 @@ function scoreEmbeddedVectors(
 	return vectorScores.size > 0 ? { scores: vectorScores } : { reason: "invalid-candidate-vectors" };
 }
 
+type EmbedPairResult = {
+	readonly qRes?: { readonly vectors?: unknown };
+	readonly pRes?: { readonly vectors?: unknown };
+};
+
+async function runEmbedPairWithBudget(
+	embedder: RecallVectorEmbedder,
+	query: string,
+	passages: readonly string[],
+	timeoutMs: number | undefined,
+	callerSignal: AbortSignal | undefined,
+): Promise<{ readonly value?: EmbedPairResult; readonly error?: unknown; readonly timedOut?: boolean }> {
+	const ac = new AbortController();
+	const onCallerAbort = () => ac.abort(callerSignal?.reason);
+	if (callerSignal) {
+		if (callerSignal.aborted) ac.abort(callerSignal.reason);
+		else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+	}
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const budgetPromise = new Promise<{ readonly timedOut: true }>((resolve) => {
+		if (timeoutMs !== undefined) {
+			timer = setTimeout(() => {
+				ac.abort(new Error(`Recall embedding timed out after ${timeoutMs}ms`));
+				resolve({ timedOut: true });
+			}, timeoutMs);
+			timer.unref?.();
+		}
+		if (callerSignal) ac.signal.addEventListener("abort", () => resolve({ timedOut: true }), { once: true });
+	});
+	const pairPromise = Promise.all([
+		embedder.embedTexts([query], { role: "query", signal: ac.signal, timeoutMs }),
+		embedder.embedTexts(passages, { role: "passage", signal: ac.signal, timeoutMs }),
+	]).then(
+		([qRes, pRes]) => ({ value: { qRes, pRes } }),
+		(error: unknown) => ({ error }),
+	);
+	try {
+		const outcome =
+			timeoutMs !== undefined || callerSignal
+				? await Promise.race([pairPromise, budgetPromise])
+				: await pairPromise;
+		if ("timedOut" in outcome) {
+			void pairPromise.catch(() => undefined);
+			return { timedOut: true };
+		}
+		return outcome;
+	} finally {
+		if (timer) clearTimeout(timer);
+		if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
+	}
+}
+
 /**
  * Hybrid coarse recall ranking combining BM25 lexical scores with 384-dim local embeddings
  * via Reciprocal Rank Fusion (`k=60`).
- * - PM-417: empty candidate sets short-circuit with 0 embedding calls.
+ * - PM-417: empty candidate sets and exhausted budgets short-circuit with 0 embedding calls;
+ *   timeouts abort in-flight embedding requests via linked `AbortSignal`.
  * - PM-474: unavailable, timed-out, aborted, or failing embedders degrade cleanly to pure BM25.
  */
 export async function rankCoarseCandidatesHybrid(
@@ -220,48 +274,39 @@ export async function rankCoarseCandidatesHybrid(
 	candidates: readonly RecallCandidateItem[],
 	options: HybridCoarseRankOptions = {},
 ): Promise<RecallCoarseRankResult> {
-	const limit = Math.max(1, Math.min(12, Math.floor(options.limit ?? 12)));
+	const rawLimit = options.limit ?? 12;
+	const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(12, Math.floor(rawLimit))) : 12;
 	if (candidates.length === 0) {
 		return {
 			candidates: [],
 			diagnostics: { mode: "lexical", degradedToLexical: false, vectorScoredCount: 0 },
 		};
 	}
-	const unique = candidates.filter(
-		(item, index) => candidates.findIndex((candidate) => candidate.id === item.id) === index,
-	);
+	const seenIds = new Set<string>();
+	const unique = candidates.filter((item) => (seenIds.has(item.id) ? false : Boolean(seenIds.add(item.id))));
 	const rows = lexicalRankRows(query, unique);
 	if (options.signal?.aborted) return lexicalTop(rows, limit, "aborted");
 	const embedder = options.embedder;
 	if (!embedder) return lexicalTop(rows, limit, "embedder-unavailable");
+	if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+		return lexicalTop(rows, limit, "timeout");
+	}
 	const expectedDim = embedder.dimension ?? RECALL_VECTOR_EMBED_DIM;
 	const passages = unique.map((item) => [item.title, item.summary].filter(Boolean).join(" "));
-	const embedPair = async () => {
-		const [qRes, pRes] = await Promise.all([
-			embedder.embedTexts([query], { role: "query", signal: options.signal, timeoutMs: options.timeoutMs }),
-			embedder.embedTexts(passages, {
-				role: "passage",
-				signal: options.signal,
-				timeoutMs: options.timeoutMs,
-			}),
-		]);
-		return { qRes, pRes };
-	};
-	let embedded: Awaited<ReturnType<typeof embedPair>> | undefined;
-	try {
-		embedded =
-			options.timeoutMs !== undefined
-				? await raceWithBudget(embedPair(), options.timeoutMs, options.signal)
-				: await embedPair();
-	} catch (error) {
-		return lexicalTop(rows, limit, sanitizeUnavailableReason(error, options.signal));
+	const outcome = await runEmbedPairWithBudget(embedder, query, passages, options.timeoutMs, options.signal);
+	if ("error" in outcome && outcome.error !== undefined) {
+		return lexicalTop(rows, limit, sanitizeUnavailableReason(outcome.error, options.signal));
 	}
-	if (!embedded) return lexicalTop(rows, limit, options.signal?.aborted ? "aborted" : "timeout");
-	const scored = scoreEmbeddedVectors(unique, embedded.qRes.vectors, embedded.pRes.vectors, expectedDim);
+	if (!outcome.value) return lexicalTop(rows, limit, options.signal?.aborted ? "aborted" : "timeout");
+	const scored = scoreEmbeddedVectors(
+		unique,
+		outcome.value.qRes?.vectors,
+		outcome.value.pRes?.vectors,
+		expectedDim,
+	);
 	if (!scored.scores) return lexicalTop(rows, limit, scored.reason ?? "invalid-candidate-vectors");
-	const fused = fuseLexicalAndVectorRrf(rows, scored.scores, limit, options.rrfK ?? DEFAULT_RECALL_RRF_K);
 	return {
-		candidates: fused,
+		candidates: fuseLexicalAndVectorRrf(rows, scored.scores, limit, options.rrfK ?? DEFAULT_RECALL_RRF_K),
 		diagnostics: { mode: "hybrid", degradedToLexical: false, vectorScoredCount: scored.scores.size },
 	};
 }
@@ -280,27 +325,20 @@ export async function rankCollectedCandidates(
 /** Adapts a `RecallVectorEmbedder` (e.g. host 384-dim local embedder) into a `SkillVectorScorer`. */
 export function createSkillVectorScorerFromEmbedder(embedder: RecallVectorEmbedder): SkillVectorScorer {
 	const expectedDim = embedder.dimension ?? RECALL_VECTOR_EMBED_DIM;
+	const embedOne = async (text: string, role: "query" | "passage"): Promise<Float32Array | undefined> => {
+		const trimmed = text.trim();
+		if (!trimmed) return undefined;
+		try {
+			const res = await embedder.embedTexts([trimmed], { role });
+			return toFiniteFloat32(res.vectors[0], expectedDim);
+		} catch {
+			return undefined;
+		}
+	};
 	return {
 		dimension: expectedDim,
-		async embedQuery(query: string): Promise<Float32Array | undefined> {
-			const trimmed = query.trim();
-			if (!trimmed) return undefined;
-			try {
-				const res = await embedder.embedTexts([trimmed], { role: "query" });
-				return toFiniteFloat32(res.vectors[0], expectedDim);
-			} catch {
-				return undefined;
-			}
-		},
-		async embedSkill(skill): Promise<Float32Array | undefined> {
-			const text = [skill.name, skill.description, skill.brief].filter(Boolean).join(" ").trim();
-			if (!text) return undefined;
-			try {
-				const res = await embedder.embedTexts([text], { role: "passage" });
-				return toFiniteFloat32(res.vectors[0], expectedDim);
-			} catch {
-				return undefined;
-			}
-		},
+		embedQuery: (query) => embedOne(query, "query"),
+		embedSkill: (skill) =>
+			embedOne([skill.name, skill.description, skill.brief].filter(Boolean).join(" "), "passage"),
 	};
 }

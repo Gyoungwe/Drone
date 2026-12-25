@@ -32,6 +32,8 @@ export interface ContextRecallRerank {
 	topScore?: number;
 	titles?: string[];
 	fallbackReason?: string;
+	degradedToLexical?: boolean;
+	embeddingUnavailableReason?: string;
 }
 
 export interface ContextRecall {
@@ -43,6 +45,8 @@ export interface ContextRecall {
 	engine?: ContextRecallEngine;
 	recallGate?: ContextRecallGate;
 	recallRerank?: ContextRecallRerank;
+	degradedToLexical?: boolean;
+	embeddingUnavailableReason?: string;
 }
 
 const MAX_ITEMS = 32;
@@ -58,6 +62,13 @@ const cleanString = (value: unknown, max: number): string | undefined => {
 	const trimmed = value.trim();
 	if (!trimmed) return undefined;
 	return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+};
+
+const cleanSingleLine = (value: unknown, max: number): string | undefined => {
+	if (typeof value !== "string") return undefined;
+	const collapsed = value.replaceAll(/\s+/g, " ").trim();
+	if (!collapsed) return undefined;
+	return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed;
 };
 
 function decodeRecallGate(raw: unknown): ContextRecallGate | undefined {
@@ -109,12 +120,16 @@ function decodeRecallRerank(raw: unknown): ContextRecallRerank | undefined {
 				.slice(0, MAX_ITEMS)
 		: undefined;
 	const fallbackReason = cleanString(r.fallbackReason, 120);
+	const degradedToLexical = typeof r.degradedToLexical === "boolean" ? r.degradedToLexical : undefined;
+	const embeddingUnavailableReason = cleanSingleLine(r.embeddingUnavailableReason, 160);
 	return {
 		totalCandidates,
 		keptCount,
 		...(topScore !== undefined ? { topScore } : {}),
 		...(titles && titles.length > 0 ? { titles } : {}),
 		...(fallbackReason ? { fallbackReason } : {}),
+		...(degradedToLexical !== undefined ? { degradedToLexical } : {}),
+		...(embeddingUnavailableReason ? { embeddingUnavailableReason } : {}),
 	};
 }
 
@@ -167,6 +182,9 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 		return undefined;
 	}
 
+	const degradedToLexical = typeof d.degradedToLexical === "boolean" ? d.degradedToLexical : undefined;
+	const embeddingUnavailableReason = cleanSingleLine(d.embeddingUnavailableReason, 160);
+
 	return {
 		durableCount: effectiveDurable,
 		observationCount: effectiveObservation,
@@ -176,6 +194,8 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 		...(engine ? { engine } : {}),
 		...(recallGate ? { recallGate } : {}),
 		...(recallRerank ? { recallRerank } : {}),
+		...(degradedToLexical !== undefined ? { degradedToLexical } : {}),
+		...(embeddingUnavailableReason ? { embeddingUnavailableReason } : {}),
 	};
 }
 

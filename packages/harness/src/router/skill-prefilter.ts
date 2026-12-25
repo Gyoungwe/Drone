@@ -3,36 +3,29 @@ import { DOMAINS, type TurnGatePolicy } from "@gyoungwe/drone-contracts";
 import type { IndexedEntry } from "./classify.ts";
 import { fingerprintOf } from "./entries.ts";
 import { tokenize } from "./lexical.ts";
+import {
+	cosineSimilarity,
+	isFiniteNonZeroVector,
+	resolveCachedSkillVector,
+	SKILL_EMBEDDING_DIM,
+	type SkillEmbeddingCache,
+	type SkillVectorScorer,
+} from "./skill-prefilter-cache.ts";
 import { turnSkillAllow } from "./turn-gate.ts";
 
-export const SKILL_EMBEDDING_DIM = 384;
+export {
+	cosineSimilarity,
+	createSkillEmbeddingCache,
+	SKILL_EMBEDDING_DIM,
+	type SkillEmbeddingCache,
+	type SkillEmbeddingRecord,
+	type SkillVectorScorer,
+} from "./skill-prefilter-cache.ts";
+
 export const DEFAULT_PREFILTER_THRESHOLD = 15;
 export const DEFAULT_PREFILTER_TOP_K = 5;
 export const MAX_TURN_DISCLOSED_SKILLS = 8;
 export const SKILL_VECTOR_SCORER_CHANNEL = "drone:harness/skill-vector-scorer/v1";
-
-export interface SkillEmbeddingRecord {
-	readonly skillId: string;
-	readonly contentHash: string;
-	readonly vector: Float32Array;
-}
-
-export interface SkillEmbeddingCache {
-	get(skillId: string, contentHash: string): Float32Array | undefined;
-	set(skillId: string, contentHash: string, vector: Float32Array): void;
-	has(skillId: string, contentHash: string): boolean;
-	delete(skillId: string): void;
-	clear(): void;
-	readonly size: number;
-}
-
-export interface SkillVectorScorer {
-	readonly dimension?: number;
-	embedQuery(query: string): Promise<Float32Array | undefined> | Float32Array | undefined;
-	embedSkill(
-		skill: Pick<IndexedEntry, "name" | "description" | "brief" | "domain">,
-	): Promise<Float32Array | undefined> | Float32Array | undefined;
-}
 
 export interface SkillVectorScorerRequest {
 	readonly v: 1;
@@ -51,6 +44,7 @@ export interface SkillPrefilterOptions {
 	readonly cache?: SkillEmbeddingCache;
 	readonly lexicalWeight?: number;
 	readonly vectorWeight?: number;
+	readonly signal?: AbortSignal;
 }
 export interface SkillPrefilterResult {
 	readonly skills: IndexedEntry[];
@@ -67,56 +61,13 @@ export const skillContentHash = (
 	entry: Pick<IndexedEntry, "name" | "description" | "brief"> & { readonly fingerprint?: string },
 ): string => entry.fingerprint || fingerprintOf([entry.name, entry.description, entry.brief]);
 
-export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
-	if (a.length === 0 || a.length !== b.length) return 0;
-	let dot = 0;
-	let normA = 0;
-	let normB = 0;
-	for (let i = 0; i < a.length; i += 1) {
-		const va = a[i] ?? 0;
-		const vb = b[i] ?? 0;
-		if (!Number.isFinite(va) || !Number.isFinite(vb)) return 0;
-		dot += va * vb;
-		normA += va * va;
-		normB += vb * vb;
-	}
-	return normA > 0 && normB > 0 ? dot / Math.sqrt(normA * normB) : 0;
-}
-
-export function createSkillEmbeddingCache(
-	maxEntries = 1024,
-	expectedDim = SKILL_EMBEDDING_DIM,
-): SkillEmbeddingCache {
-	const store = new Map<string, SkillEmbeddingRecord>();
-	const cap = Math.max(1, Math.floor(maxEntries));
-	const getValid = (id: string, hash: string): Float32Array | undefined => {
-		const hit = store.get(id);
-		if (!hit || hit.contentHash !== hash) return undefined;
-		return expectedDim > 0 && hit.vector.length !== expectedDim ? undefined : hit.vector;
-	};
-	return {
-		get: getValid,
-		set(skillId, contentHash, vector) {
-			if (expectedDim > 0 && vector.length !== expectedDim) return;
-			if (store.has(skillId)) store.delete(skillId);
-			else if (store.size >= cap) {
-				const oldest = store.keys().next().value;
-				if (oldest !== undefined) store.delete(oldest);
-			}
-			store.set(skillId, { skillId, contentHash, vector });
-		},
-		has: (id, hash) => getValid(id, hash) !== undefined,
-		delete: (id) => void store.delete(id),
-		clear: () => store.clear(),
-		get size() {
-			return store.size;
-		},
-	};
-}
-
 export function resolveSkillVectorScorer(pi: Pick<ExtensionAPI, "events">): SkillVectorScorer | undefined {
 	const request: SkillVectorScorerRequest = { v: 1 };
-	pi.events.emit(SKILL_VECTOR_SCORER_CHANNEL, request);
+	try {
+		pi.events.emit(SKILL_VECTOR_SCORER_CHANNEL, request);
+	} catch {
+		return undefined;
+	}
 	return request.scorer;
 }
 
@@ -179,10 +130,7 @@ function preparePrefilter(entries: readonly IndexedEntry[], options: SkillPrefil
 	const seen = new Set<string>();
 	for (const raw of options.explicitSkills ?? []) {
 		const hit = byLower.get(raw.trim().toLowerCase());
-		if (hit && !seen.has(hit.name)) {
-			seen.add(hit.name);
-			guaranteed.push(hit);
-		}
+		if (hit && !seen.has(hit.name) && seen.add(hit.name)) guaranteed.push(hit);
 	}
 	const domainSet = options.domains?.length ? new Set(options.domains) : undefined;
 	const candidates = domainSet ? allowed.filter((e) => domainSet.has(e.domain)) : allowed;
@@ -268,30 +216,29 @@ export function prefilterSkillsSync(
 	return buildPrefilterOutput(p, ranked, "bm25");
 }
 
+const MAX_CONSECUTIVE_SKILL_EMBED_ERRORS = 3;
+
 async function scoreVectors(
 	candidates: readonly IndexedEntry[],
 	queryVec: Float32Array,
 	expectedDim: number,
 	scorer: SkillVectorScorer,
 	cache?: SkillEmbeddingCache,
+	signal?: AbortSignal,
 ) {
 	const scores = new Map<string, number>();
-	let cacheHits = 0;
-	let cacheMisses = 0;
+	let [cacheHits, cacheMisses, consecutiveErrors] = [0, 0, 0];
 	for (const entry of candidates) {
-		const hash = skillContentHash(entry);
-		let vec = cache?.get(entry.name, hash);
-		if (vec) cacheHits += 1;
-		else {
+		if (signal?.aborted || consecutiveErrors >= MAX_CONSECUTIVE_SKILL_EMBED_ERRORS) break;
+		const res = await resolveCachedSkillVector(entry, skillContentHash(entry), expectedDim, scorer, cache);
+		if (res.hit) {
+			cacheHits += 1;
+			consecutiveErrors = 0;
+		} else {
 			cacheMisses += 1;
-			try {
-				vec = await scorer.embedSkill(entry);
-			} catch {
-				vec = undefined;
-			}
-			if (vec && vec.length === expectedDim) cache?.set(entry.name, hash, vec);
+			consecutiveErrors = res.failed ? consecutiveErrors + 1 : 0;
 		}
-		if (vec && vec.length === expectedDim) scores.set(entry.name, cosineSimilarity(queryVec, vec));
+		if (res.vector) scores.set(entry.name, cosineSimilarity(queryVec, res.vector));
 	}
 	return { scores, cacheHits, cacheMisses };
 }
@@ -306,17 +253,24 @@ export async function prefilterSkills(
 	const bm25 = computeBm25Scores(p.candidates, p.query);
 	const expectedDim = options.scorer?.dimension ?? SKILL_EMBEDDING_DIM;
 	let queryVec: Float32Array | undefined;
-	if (options.scorer) {
+	if (options.scorer && !options.signal?.aborted) {
 		try {
 			queryVec = await options.scorer.embedQuery(p.query);
 		} catch {
 			queryVec = undefined;
 		}
 	}
-	if (!queryVec || queryVec.length !== expectedDim || !options.scorer) {
+	if (!queryVec || !isFiniteNonZeroVector(queryVec, expectedDim) || !options.scorer) {
 		return buildPrefilterOutput(p, rankCombined(p.candidates, bm25, undefined, 1, 0), "bm25");
 	}
-	const vec = await scoreVectors(p.candidates, queryVec, expectedDim, options.scorer, options.cache);
+	const vec = await scoreVectors(
+		p.candidates,
+		queryVec,
+		expectedDim,
+		options.scorer,
+		options.cache,
+		options.signal,
+	);
 	const hasVec = vec.scores.size > 0;
 	const ranked = rankCombined(
 		p.candidates,

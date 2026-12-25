@@ -215,11 +215,13 @@ export interface PiCoreLibrary {
 		dbPath: string,
 		hits: readonly { readonly entryKey: string; readonly namespace: string; readonly accessedAt?: string }[],
 	): { readonly ok: boolean; readonly updated: number; readonly error?: string };
-	readSleepHygieneState?(dir: string): unknown;
+	readonly SLEEP_HYGIENE_STATE_FILE?: string;
+	readSleepHygieneState?(statePath: string): unknown;
 	shouldRunSleepHygiene?(
 		state: unknown,
-		options?: { readonly now?: Date },
-	): { readonly shouldRun: boolean; readonly reason?: string };
+		now?: Date,
+		options?: { readonly catchUpAfterMs?: number; readonly force?: boolean },
+	): { readonly due?: boolean; readonly shouldRun?: boolean; readonly reason?: string };
 	runSleepHygiene?(options: {
 		readonly location: PiCoreLocation;
 		readonly embedTexts?: (
