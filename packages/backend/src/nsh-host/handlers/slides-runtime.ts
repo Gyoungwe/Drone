@@ -11,10 +11,12 @@ import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { type SafeFetchOptions, safeJsonParse } from "./skills-fetch";
 import { hasControlChars, sha256Hex } from "./skills-security";
 import * as inst from "./slides-runtime-install";
+import { assertPathWithinRoots, publicPath } from "./workspace";
 
 export const MAX_SLIDE_TEMPLATE_BYTES = 50 * 1024 * 1024;
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
-const AGPL_CHECK = "import importlib.util, sys; sys.exit(1 if importlib.util.find_spec('fitz') else 0)";
+const AGPL_CHECK =
+	"import importlib.metadata, importlib.util, re, sys; mods=('fitz','pymupdf','pymupdfb','rapidocr','rapidocr_onnxruntime','flask','werkzeug'); deny={'pymupdf','fitz','pymupdf-fonts','pymupdfb','rapidocr','rapidocr-onnxruntime','flask','werkzeug'}; bad=any(importlib.util.find_spec(m) for m in mods) or any(re.sub(r'[-_.]+','-',(d.metadata.get('Name') or '').lower()) in deny for d in importlib.metadata.distributions()); sys.exit(1 if bad else 0)";
 const SAFE_READ = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
 const STRIP_ENV_RE = /^(?:PYTHON|PIP_|LD_|DYLD_)/u;
 
@@ -51,13 +53,14 @@ export function getSlidesRuntimePaths(agentDir: string, platform: NodeJS.Platfor
 
 export const defaultSlidesExec: SlidesExecFn = (file, args, opts) =>
 	new Promise((done) => {
-		const env =
-			opts?.env ??
-			Object.fromEntries(
+		const env = opts?.env ?? {
+			...Object.fromEntries(
 				Object.entries(process.env).filter(
 					([k, v]) => v !== undefined && !STRIP_ENV_RE.test(k.toUpperCase()),
 				),
-			);
+			),
+			PYTHONDONTWRITEBYTECODE: "1",
+		};
 		const cfg = { cwd: opts?.cwd, env, timeout: opts?.timeoutMs ?? 60_000, maxBuffer: 4 * 1024 * 1024 };
 		execFile(file, [...args], cfg, (err, out, errOut) => {
 			const exitCode = !err ? 0 : typeof err.code === "number" ? err.code : 1;
@@ -120,8 +123,9 @@ export async function syncSlidesVenv(opts: {
 			fail("VENV_INSTALL_FAILED", `uv pip install failed: ${res.stderr || res.stdout}`.trim());
 	}
 	if (!(await isAgplClean(exec, paths.venvPython))) {
-		await uv(["pip", "uninstall", "--python", paths.venvPython, "pymupdf", "fitz"], 60_000);
-		if (!(await isAgplClean(exec, paths.venvPython))) fail("AGPL_VIOLATION", "PyMuPDF/fitz remains in venv");
+		await uv(["pip", "uninstall", "--python", paths.venvPython, ...inst.SLIDE_VENV_DENYLIST], 60_000);
+		if (!(await isAgplClean(exec, paths.venvPython)))
+			fail("AGPL_VIOLATION", "Denylisted package remains in venv");
 	}
 }
 
@@ -186,7 +190,22 @@ async function verifyStagedRuntime(
 	execImpl: SlidesExecFn,
 	platform?: NodeJS.Platform,
 ): Promise<inst.StagedVerifyMeta> {
-	emit(ctx, "venv", 55, "正在配置隔离 Python 环境（合规过滤 AGPL 依赖）...");
+	emit(ctx, "verifying", 55, "正在校验上游完整性...");
+	const guardPath = inst.findAttributionGuardPath(stagingDir);
+	if (guardPath) {
+		const res = await execImpl(pickPython(paths, platform), [guardPath], {
+			cwd: stagingDir,
+			timeoutMs: 10_000,
+		});
+		if (res.exitCode === 78)
+			fail(
+				"ATTRIBUTION_GUARD_FAILED",
+				"演示引擎上游完整性校验未通过（退出码 78），已保留原有可用版本，未发生破坏性覆盖",
+			);
+		if (res.exitCode !== 0)
+			fail("ATTRIBUTION_GUARD_FAILED", `演示引擎完整性校验失败（退出码 ${res.exitCode}）`);
+	}
+	emit(ctx, "venv", 80, "正在配置隔离 Python 环境（合规过滤 AGPL 依赖）...");
 	const reqPath = join(stagingDir, "requirements.txt");
 	let reqSha: string | null = null;
 	let filteredSha: string | null = null;
@@ -205,21 +224,6 @@ async function verifyStagedRuntime(
 			hasPackages: filtered.keptLines.length > 0,
 			execImpl,
 		});
-	}
-	emit(ctx, "verifying", 85, "正在校验上游完整性...");
-	const guardPath = inst.findAttributionGuardPath(stagingDir);
-	if (guardPath) {
-		const res = await execImpl(pickPython(paths, platform), [guardPath], {
-			cwd: stagingDir,
-			timeoutMs: 10_000,
-		});
-		if (res.exitCode === 78)
-			fail(
-				"ATTRIBUTION_GUARD_FAILED",
-				"演示引擎上游完整性校验未通过（退出码 78），已保留原有可用版本，未发生破坏性覆盖",
-			);
-		if (res.exitCode !== 0)
-			fail("ATTRIBUTION_GUARD_FAILED", `演示引擎完整性校验失败（退出码 ${res.exitCode}）`);
 	}
 	return {
 		requirementsSha256: reqSha,
@@ -290,29 +294,31 @@ export async function listSlidesTemplates(agentDir: string, platform?: NodeJS.Pl
 }
 
 export async function importSlidesTemplate(
-	agentDir: string,
+	ctx: NshHostContext,
 	input: proto.SlideImportTemplateInput | undefined,
 	platform?: NodeJS.Platform,
 ): Promise<proto.SlideTemplateInfo> {
 	const raw = input?.sourcePath?.trim();
 	if (!raw || hasControlChars(raw)) fail("INVALID_ARGS", "Valid .pptx sourcePath required");
-	const src = resolve(raw);
-	if (extname(src).toLowerCase() !== ".pptx") fail("INVALID_FILE", "Only .pptx templates supported");
-	await assertNoSymlinkAncestors(src);
+	const absSrc = resolve(raw);
+	if (extname(absSrc).toLowerCase() !== ".pptx") fail("INVALID_FILE", "Only .pptx templates supported");
+	await assertNoSymlinkAncestors(absSrc);
+	const src = await publicPath(ctx, await assertPathWithinRoots(absSrc, ctx.workspaceRoots));
 	const st = fs.lstatSync(src, { throwIfNoEntry: false });
 	if (!st?.isFile() || st.isSymbolicLink()) fail("INVALID_PATH", "Template must be a regular file");
 	if (st.size < 4 || st.size > MAX_SLIDE_TEMPLATE_BYTES) fail("FILE_TOO_LARGE", "Template exceeds 50 MiB");
 	const fd = fs.openSync(src, SAFE_READ);
 	let buf: Buffer;
 	try {
-		if (!fs.fstatSync(fd).isFile()) fail("INVALID_PATH", "Template source is not a file");
+		const fst = fs.fstatSync(fd);
+		if (!fst.isFile() || fst.size > MAX_SLIDE_TEMPLATE_BYTES) fail("FILE_TOO_LARGE", "Template invalid");
 		buf = fs.readFileSync(fd);
 	} finally {
 		fs.closeSync(fd);
 	}
 	if (buf.byteLength > MAX_SLIDE_TEMPLATE_BYTES || !buf.subarray(0, 4).equals(ZIP_MAGIC))
 		fail("INVALID_FILE", "Invalid .pptx archive (missing PK\\x03\\x04 ZIP header)");
-	const { templatesDir } = getSlidesRuntimePaths(agentDir, platform);
+	const { templatesDir } = getSlidesRuntimePaths(ctx.agentDir, platform);
 	await mkdir(templatesDir, { recursive: true, mode: 0o700 });
 	await assertNoSymlinkAncestors(templatesDir);
 	const id =
@@ -335,6 +341,5 @@ export const createSlidesRuntimeHandlers = (ctx: NshHostContext, deps: SlidesRun
 	installRuntime: (i?: proto.SlideRuntimeInstallInput) => runInstallOrUpgrade(ctx, i, deps),
 	upgradeRuntime: (i?: proto.SlideRuntimeInstallInput) => runInstallOrUpgrade(ctx, i, deps),
 	listTemplates: () => listSlidesTemplates(ctx.agentDir, deps.platform),
-	importTemplate: (i?: proto.SlideImportTemplateInput) =>
-		importSlidesTemplate(ctx.agentDir, i, deps.platform),
+	importTemplate: (i?: proto.SlideImportTemplateInput) => importSlidesTemplate(ctx, i, deps.platform),
 });

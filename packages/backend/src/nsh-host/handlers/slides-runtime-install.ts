@@ -57,8 +57,9 @@ export interface StagedVerifyMeta {
 }
 
 const HEX_SHA_RE = /^[0-9a-f]{40}$/iu;
-const DENYLIST_FALLBACK_RE =
-	/\b(?:pymupdf|fitz|pymupdf[-_.]?fonts|pymupdfb|rapidocr(?:[-_.]?onnxruntime)?|flask|werkzeug)\b/iu;
+const DENYLIST_TOKEN_RE =
+	/\b(?:pymupdf\w*|fitz|rapidocr(?:[-_.]?onnxruntime)?|flask(?:[-_.]?[a-z0-9]+)?|werkzeug)\b/iu;
+const UNSAFE_REQ_LINE_RE = /:\/\/|git\+|[\\/]|^-/u;
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const EXCL_WRITE = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | NOFOLLOW | NONBLOCK;
@@ -76,22 +77,29 @@ export function normalizeRequirementName(rawLine: string): string | null {
 }
 
 export function filterRequirementsTxt(raw: string) {
+	const joined = raw.replaceAll("\r\n", "\n").replaceAll("\\\n", "");
 	const keptLines: string[] = [];
 	const removed = new Set<string>();
-	for (const line of raw.replaceAll("\r\n", "\n").split("\n")) {
+	for (const line of joined.split("\n")) {
 		const trimmed = line.trim();
 		if (!trimmed || trimmed.startsWith("#")) continue;
-		const normalized = normalizeRequirementName(trimmed);
+		const noComment = trimmed.split("#", 1)[0]?.trim() ?? "";
+		if (!noComment) continue;
+		const normalized = normalizeRequirementName(noComment);
 		if (normalized && SLIDE_VENV_DENYLIST.has(normalized)) {
 			removed.add(normalized);
 			continue;
 		}
-		const hit = !normalized ? DENYLIST_FALLBACK_RE.exec(trimmed)?.[0] : undefined;
-		if (hit) {
-			removed.add(hit.toLowerCase().replaceAll(/[-_.]+/gu, "-"));
+		const tokenHit = DENYLIST_TOKEN_RE.exec(noComment)?.[0];
+		if (tokenHit) {
+			removed.add(tokenHit.toLowerCase().replaceAll(/[-_.]+/gu, "-"));
 			continue;
 		}
-		keptLines.push(trimmed);
+		if (!normalized || UNSAFE_REQ_LINE_RE.test(noComment)) {
+			removed.add("unsafe-spec");
+			continue;
+		}
+		keptLines.push(noComment);
 	}
 	return {
 		filteredText: keptLines.length > 0 ? `${keptLines.join("\n")}\n` : "",
@@ -122,8 +130,11 @@ function parsePax(data: Buffer): { path?: string; size?: number } {
 	for (const line of data.toString("utf8").split("\n")) {
 		const m = /^\d+ (path|size)=(.+)$/u.exec(line);
 		if (m?.[1] === "path") out.path = m[2];
-		else if (m?.[1] === "size" && Number.isFinite(Number.parseInt(m[2] ?? "", 10))) {
-			out.size = Number.parseInt(m[2] ?? "", 10);
+		else if (m?.[1] === "size") {
+			const raw = m[2] ?? "";
+			const parsed = /^\d+$/u.test(raw) ? Number.parseInt(raw, 10) : -1;
+			if (!Number.isSafeInteger(parsed) || parsed < 0) fail("INVALID_ARCHIVE", `Invalid PAX size: ${raw}`);
+			out.size = parsed;
 		}
 	}
 	return out;
@@ -133,12 +144,7 @@ function validateTarPath(rawPath: string): string | null {
 	if (!rawPath || rawPath.includes("\0") || hasControlChars(rawPath)) {
 		fail("INVALID_ARCHIVE", "Archive path contains control or NUL characters");
 	}
-	if (
-		rawPath.startsWith("/") ||
-		rawPath.startsWith("\\") ||
-		/^[A-Za-z]:/u.test(rawPath) ||
-		rawPath.includes("\\")
-	) {
+	if (/^(?:\/|\\|[A-Za-z]:)|\\/u.test(rawPath)) {
 		fail("INVALID_ARCHIVE", `Refused absolute or backslash archive path: ${rawPath}`);
 	}
 	const parts = (rawPath.startsWith("./") ? rawPath.slice(2) : rawPath).split("/").filter(Boolean);
@@ -165,14 +171,18 @@ export function extractPptMasterTarGz(tarGz: Buffer, limits: TarExtractLimits = 
 	let nextPax: { path?: string; size?: number } | null = null;
 	let nextLongName: string | null = null;
 	for (let offset = 0; offset + 512 <= tar.byteLength; ) {
+		const prevOffset = offset;
 		const hdr = tar.subarray(offset, offset + 512);
 		offset += 512;
 		if (hdr.every((b) => b === 0)) break;
 		const type = String.fromCharCode(hdr[156] ?? 0);
 		const size = nextPax?.size ?? readTarNum(hdr, 124, 12);
-		if (offset + size > tar.byteLength) fail("INVALID_ARCHIVE", "Truncated tar entry");
+		if (!Number.isSafeInteger(size) || size < 0 || offset + size > tar.byteLength) {
+			fail("INVALID_ARCHIVE", "Invalid or truncated tar entry");
+		}
 		const payload = tar.subarray(offset, offset + size);
 		offset += Math.ceil(size / 512) * 512;
+		if (offset <= prevOffset) fail("INVALID_ARCHIVE", "Non-monotonic tar offset");
 		if (type === "x" || type === "g") {
 			nextPax = type === "x" ? parsePax(payload) : null;
 			continue;

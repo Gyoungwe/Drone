@@ -34,19 +34,12 @@ function classifyRootChange(filename: string | null): UpdateReason {
 	return "meta";
 }
 
-function safeClose(w: FSWatcher): void {
+function safeClose(w: FSWatcher | null | undefined): void {
 	try {
-		w.close();
+		w?.close();
 	} catch {
 		// Ignore already-closed watcher errors.
 	}
-}
-
-const activeWatchers = new Set<SlidesWatcher>();
-
-export function disposeAllSlidesWatchers(): void {
-	for (const watcher of [...activeWatchers]) watcher.stop();
-	activeWatchers.clear();
 }
 
 function tryWatchDir(
@@ -70,25 +63,74 @@ function tryWatchDir(
 interface ActiveDeckWatch {
 	readonly deckId: string;
 	readonly deckDir: string;
-	readonly watchers: FSWatcher[];
+	rootWatcher: FSWatcher | null;
+	readonly subWatchers: Map<string, FSWatcher>;
 	timer: ReturnType<typeof setTimeout> | null;
 	pendingReason: UpdateReason;
 }
 
-function attachDeckWatchers(
+function syncSubdirWatchers(
 	watchFn: typeof watch,
-	canonical: string,
+	cur: ActiveDeckWatch,
 	onChange: (reason: UpdateReason) => void,
-	onError: (w: FSWatcher) => void,
-): FSWatcher[] {
-	const watchers: FSWatcher[] = [];
-	const rootWatcher = tryWatchDir(watchFn, canonical, (fn) => onChange(classifyRootChange(fn)), onError);
-	if (rootWatcher) watchers.push(rootWatcher);
+): void {
 	for (const [sub, reason] of SUBDIRS) {
-		const subWatcher = tryWatchDir(watchFn, join(canonical, sub), () => onChange(reason), onError);
-		if (subWatcher) watchers.push(subWatcher);
+		if (cur.subWatchers.has(sub)) continue;
+		const subWatcher = tryWatchDir(
+			watchFn,
+			join(cur.deckDir, sub),
+			() => onChange(reason),
+			(w) => {
+				if (cur.subWatchers.get(sub) === w) {
+					cur.subWatchers.delete(sub);
+					safeClose(w);
+				}
+			},
+		);
+		if (subWatcher) cur.subWatchers.set(sub, subWatcher);
 	}
-	return watchers;
+}
+
+function closeWatchState(cur: ActiveDeckWatch | null): null {
+	if (!cur) return null;
+	if (cur.timer) clearTimeout(cur.timer);
+	safeClose(cur.rootWatcher);
+	for (const w of cur.subWatchers.values()) safeClose(w);
+	cur.subWatchers.clear();
+	return null;
+}
+
+function openDeckWatch(
+	watchFn: typeof watch,
+	deckId: string,
+	canonical: string,
+	isActive: (cur: ActiveDeckWatch) => boolean,
+	onChange: (reason: UpdateReason) => void,
+): ActiveDeckWatch {
+	const cur: ActiveDeckWatch = {
+		deckId,
+		deckDir: canonical,
+		rootWatcher: null,
+		subWatchers: new Map(),
+		timer: null,
+		pendingReason: "meta",
+	};
+	cur.rootWatcher = tryWatchDir(
+		watchFn,
+		canonical,
+		(fn) => {
+			if (isActive(cur)) syncSubdirWatchers(watchFn, cur, onChange);
+			onChange(classifyRootChange(fn));
+		},
+		(w) => {
+			if (cur.rootWatcher === w) {
+				cur.rootWatcher = null;
+				safeClose(w);
+			}
+		},
+	);
+	syncSubdirWatchers(watchFn, cur, onChange);
+	return cur;
 }
 
 export function createSlidesWatcher(opts: SlidesWatcherOptions): SlidesWatcher {
@@ -96,13 +138,6 @@ export function createSlidesWatcher(opts: SlidesWatcherOptions): SlidesWatcher {
 	const debounceMs = Math.max(10, opts.debounceMs ?? 180);
 	const revisions = new Map<string, number>();
 	let active: ActiveDeckWatch | null = null;
-
-	const closeActive = () => {
-		if (!active) return;
-		if (active.timer) clearTimeout(active.timer);
-		for (const w of active.watchers) safeClose(w);
-		active = null;
-	};
 
 	const scheduleEmit = (deckId: string, reason: UpdateReason) => {
 		if (!active || active.deckId !== deckId) return;
@@ -129,30 +164,32 @@ export function createSlidesWatcher(opts: SlidesWatcherOptions): SlidesWatcher {
 		cur.timer.unref?.();
 	};
 
-	const api: SlidesWatcher = {
+	return {
 		watchDeck(deckId: string, deckDir: string): number {
 			const canonical = resolve(deckDir);
 			const rev = revisions.get(deckId) ?? 1;
 			revisions.set(deckId, rev);
-			if (active?.deckId === deckId && active.deckDir === canonical) return rev;
-			closeActive();
-			const onErr = (w: FSWatcher) => {
-				if (active?.deckId === deckId) safeClose(w);
-			};
-			const watchers = attachDeckWatchers(watchFn, canonical, (r) => scheduleEmit(deckId, r), onErr);
-			active = { deckId, deckDir: canonical, watchers, timer: null, pendingReason: "meta" };
+			if (active?.deckId === deckId && active.deckDir === canonical) {
+				syncSubdirWatchers(watchFn, active, (r) => scheduleEmit(deckId, r));
+				return rev;
+			}
+			active = closeWatchState(active);
+			active = openDeckWatch(
+				watchFn,
+				deckId,
+				canonical,
+				(c) => active === c,
+				(r) => scheduleEmit(deckId, r),
+			);
 			return rev;
 		},
 		unwatch: (deckId?: string) => {
-			if (active && (!deckId || active.deckId === deckId)) closeActive();
+			if (active && (!deckId || active.deckId === deckId)) active = closeWatchState(active);
 		},
 		stop: () => {
-			closeActive();
-			activeWatchers.delete(api);
+			active = closeWatchState(active);
 		},
 		getRevision: (deckId: string) => revisions.get(deckId) ?? 1,
 		activeDeckId: () => active?.deckId ?? null,
 	};
-	activeWatchers.add(api);
-	return api;
 }

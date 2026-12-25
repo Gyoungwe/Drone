@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { readdir } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import type {
 	SlideDeckRecord,
 	SlideDeckSnapshot,
@@ -9,49 +9,33 @@ import type {
 	SlidePptxFileSummary,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type NshHostContext, NshHostError } from "../types";
-import { assertNoSymlinkAncestors } from "./settings-guards";
 import { assertDeckSubpath } from "./slides-store";
-import { assertPathWithinRoots, publicPath } from "./workspace";
+import {
+	extractSvgTitle,
+	inlineSafeSvgImages,
+	MAX_INLINE_IMAGE_BYTES,
+	MAX_SLIDE_INLINE_TOTAL_BYTES,
+	MAX_SVG_BYTES,
+	readRegularNoFollow,
+} from "./slides-svg";
 import { detectRasterMagic } from "./workspace-image-thumbnail";
 
-export const MAX_SVG_BYTES = 4 * 1024 * 1024;
-export const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
-export const MAX_SLIDE_INLINE_TOTAL_BYTES = 8 * 1024 * 1024;
+export {
+	extractSvgTitle,
+	inlineSafeSvgImages,
+	MAX_INLINE_IMAGE_BYTES,
+	MAX_SLIDE_INLINE_TOTAL_BYTES,
+	MAX_SVG_BYTES,
+};
+
 export const MAX_THUMB_CACHE_ENTRIES = 64;
 export const MAX_THUMB_CACHE_BYTES = 32 * 1024 * 1024;
 
-const SAFE_READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
 const NATURAL_COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-const SVG_IMAGE_HREF_RE = /(<image\b[^>]*?\b(?:xlink:)?href\s*=\s*)(["'])([^"']+)\2/giu;
-const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/iu;
+const TOTAL_NOTES_HEADING_RE = /^#{2,3}\s+(?:slide\s*(\d+)\b|第\s*(\d+)\s*页(?:\s|[：:.\-–—]|$))/iu;
 
 function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
-}
-
-function readRegularNoFollow(filePath: string, maxBytes: number): Buffer {
-	const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-	if (!st || st.isSymbolicLink() || !st.isFile()) fail("INVALID_PATH", "Expected regular non-symlink file");
-	if (st.size > maxBytes) fail("FILE_TOO_LARGE", `File exceeds ${maxBytes} byte limit`);
-	const fd = fs.openSync(filePath, SAFE_READ_FLAGS);
-	try {
-		const fst = fs.fstatSync(fd);
-		if (!fst.isFile() || fst.size > maxBytes) fail("FILE_TOO_LARGE", "File invalid or too large");
-		return fs.readFileSync(fd);
-	} finally {
-		fs.closeSync(fd);
-	}
-}
-
-function extractSvgTitle(svgText: string, fallback: string): string {
-	const titleHit = /<title[^>]*>([^<]+)<\/title>/iu.exec(svgText)?.[1]?.trim();
-	if (titleHit) return titleHit.replaceAll(/\s+/gu, " ").slice(0, 80);
-	const textHit = /<text\b[^>]*>([\s\S]*?)<\/text>/iu
-		.exec(svgText)?.[1]
-		?.replaceAll(/<[^>]+>/gu, " ")
-		.replaceAll(/\s+/gu, " ")
-		.trim();
-	return textHit ? textHit.slice(0, 80) : fallback;
 }
 
 async function listRegularFilesInSubdir(
@@ -74,13 +58,19 @@ async function listRegularFilesInSubdir(
 	return out;
 }
 
-function parseTotalNotesSection(totalText: string, index: number): string {
+function extractLeadingPageNumber(stem: string): number | null {
+	const hit = /(?:slide|page)?[_-]?0*(\d+)/iu.exec(stem)?.[1];
+	if (!hit) return null;
+	const num = Number.parseInt(hit, 10);
+	return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function parseTotalNotesSection(totalText: string, index: number): string {
 	const lines = totalText.replaceAll("\r\n", "\n").split("\n");
-	const headingRe = /^#{2,3}\s+(?:slide\s*(\d+)|第\s*(\d+)\s*页)\b/iu;
 	let collecting = false;
 	const collected: string[] = [];
 	for (const line of lines) {
-		const m = headingRe.exec(line.trim());
+		const m = TOTAL_NOTES_HEADING_RE.exec(line.trim());
 		if (m) {
 			const num = Number.parseInt(m[1] ?? m[2] ?? "", 10);
 			if (collecting) break;
@@ -108,9 +98,14 @@ export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number)
 		NATURAL_COLLATOR.compare(a.name, b.name),
 	);
 	const reviewPngs = await listRegularFilesInSubdir(join(deck.deckDir, "review"), ".png");
-	const reviewByStem = new Map(
-		reviewPngs.map((f) => [f.name.slice(0, -4).toLowerCase(), `review/${f.name}`]),
-	);
+	const reviewByStem = new Map<string, string>();
+	const reviewByNum = new Map<number, string>();
+	for (const f of reviewPngs) {
+		const stem = f.name.slice(0, -4).toLowerCase();
+		reviewByStem.set(stem, `review/${f.name}`);
+		const num = extractLeadingPageNumber(stem);
+		if (num !== null && !reviewByNum.has(num)) reviewByNum.set(num, `review/${f.name}`);
+	}
 	const notesDir = join(deck.deckDir, "notes");
 	const noteFiles = [
 		...(await listRegularFilesInSubdir(notesDir, ".md")),
@@ -131,7 +126,8 @@ export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number)
 		} catch {
 			// Fallback to file stem if SVG is unreadable or oversized.
 		}
-		const reviewPngRelativePath = reviewByStem.get(lower);
+		const pageNum = extractLeadingPageNumber(lower) ?? i + 1;
+		const reviewPngRelativePath = reviewByStem.get(lower) ?? reviewByNum.get(pageNum);
 		const noteRelativePath = noteByStem.get(lower);
 		return {
 			index: i + 1,
@@ -156,49 +152,6 @@ export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number)
 		hasDesignSpec: Boolean(specStat?.isFile() && !specStat.isSymbolicLink()),
 		revision,
 	};
-}
-
-export async function inlineSafeSvgImages(
-	ctx: NshHostContext,
-	deck: SlideDeckRecord,
-	svgAbsPath: string,
-	svgContent: string,
-): Promise<string> {
-	const allowedRoots =
-		deck.bindingMode === "project-bound" ? [deck.deckDir, deck.workspaceCwd] : [deck.deckDir];
-	const svgDir = dirname(svgAbsPath);
-	const matches = [...svgContent.matchAll(SVG_IMAGE_HREF_RE)];
-	if (matches.length === 0) return svgContent;
-	let totalInlined = 0;
-	let out = "";
-	let lastIdx = 0;
-	for (const m of matches) {
-		const start = m.index ?? 0;
-		const [full, prefix = "", quote = '"', rawHref = ""] = m;
-		const href = rawHref.trim();
-		out += svgContent.slice(lastIdx, start);
-		lastIdx = start + full.length;
-		if (SAFE_DATA_IMAGE_RE.test(href)) {
-			out += full;
-			continue;
-		}
-		if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|\\)/iu.test(href) || href.includes("\0") || href.includes("\\")) {
-			fail("INVALID_PATH", `Blocked external or absolute SVG image href: ${href}`);
-		}
-		const target = resolve(svgDir, href);
-		await assertNoSymlinkAncestors(target);
-		const canonical = await assertPathWithinRoots(target, allowedRoots);
-		await publicPath(ctx, canonical);
-		const buf = readRegularNoFollow(canonical, MAX_INLINE_IMAGE_BYTES);
-		const mime = detectRasterMagic(buf);
-		if (!mime) fail("INVALID_FILE", `Unsupported raster image in SVG: ${href}`);
-		totalInlined += buf.byteLength;
-		if (totalInlined > MAX_SLIDE_INLINE_TOTAL_BYTES) {
-			fail("FILE_TOO_LARGE", "Total inlined SVG images exceed 8 MiB limit");
-		}
-		out += `${prefix}${quote}data:${mime};base64,${buf.toString("base64")}${quote}`;
-	}
-	return out + svgContent.slice(lastIdx);
 }
 
 export async function readSlidePreview(

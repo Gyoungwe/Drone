@@ -5,11 +5,16 @@ import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import type * as proto from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import { assertNoSymlinkAncestors } from "./settings-guards";
+import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { hasControlChars } from "./skills-security";
 import { createSlideThumbnailCache, readSlidePreview, scanDeckArtifacts } from "./slides-deck-scanner";
 import { createSlidesRuntimeHandlers, getSlidesRuntimePaths, type SlidesRuntimeDeps } from "./slides-runtime";
-import { assertDeckSubpath, createSlidesStore, type SlidesStoreOptions } from "./slides-store";
+import {
+	assertDeckSubpath,
+	createSlidesStore,
+	normalizeTemplateId,
+	type SlidesStoreOptions,
+} from "./slides-store";
 import { createSlidesWatcher, type SlidesWatcherOptions } from "./slides-watcher";
 import { writeChecked } from "./workspace";
 
@@ -52,6 +57,24 @@ function requirePositiveInt(raw: unknown, field: string): number {
 	return raw;
 }
 
+function sanitizePromptField(raw: string, maxLen = 200): string {
+	return raw
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(/\p{Cc}/gu, "")
+		.trim()
+		.slice(0, maxLen);
+}
+
+function resolveSafeTemplateRoot(templatesDir: string, rawTemplateId: string | undefined): string | null {
+	const id = normalizeTemplateId(rawTemplateId);
+	if (!id) return null;
+	const target = resolve(templatesDir, `${id}.pptx`);
+	if (!isWithinDirectory(target, templatesDir) || target === templatesDir) {
+		fail("INVALID_ARGS", "Template path escapes templates directory");
+	}
+	return target;
+}
+
 function buildInitialDeckPrompt(
 	deck: proto.SlideDeckRecord,
 	pythonEnv: string,
@@ -59,23 +82,25 @@ function buildInitialDeckPrompt(
 	input: proto.CreateSlideDeckInput,
 ): string {
 	const lines = [
-		`[Slide Studio] 请使用 ppt-master 技能为演示《${deck.title}》开展创作。`,
-		`- deck_dir: ${deck.deckDir}`,
+		`[Slide Studio] 请使用 ppt-master 技能为演示《${sanitizePromptField(deck.title, 120)}》开展创作。`,
+		`- deck_dir: ${sanitizePromptField(deck.deckDir, 512)}`,
 		`- binding_mode: ${deck.bindingMode}`,
 		`- aspect_ratio: ${deck.aspectRatio}`,
 		`- mode: ${deck.generationMode}`,
-		`- python_env: ${pythonEnv}`,
+		`- python_env: ${sanitizePromptField(pythonEnv, 512)}`,
 	];
-	if (deck.templateId) {
-		lines.push(`- explicit template root: ${resolve(templatesDir, `${deck.templateId}.pptx`)}`);
-	}
+	const tplRoot = resolveSafeTemplateRoot(templatesDir, deck.templateId);
+	if (tplRoot) lines.push(`- explicit template root: ${tplRoot}`);
 	if (input.assets && input.assets.length > 0) {
 		lines.push("- source_assets:");
 		for (const asset of input.assets.slice(0, 12)) {
-			lines.push(`  * [${asset.kind}] ${asset.label}: ${asset.pathOrId}`);
+			const kind = sanitizePromptField(String(asset.kind ?? ""), 32);
+			const label = sanitizePromptField(String(asset.label ?? ""), 120);
+			const ref = sanitizePromptField(String(asset.pathOrId ?? ""), 320);
+			lines.push(`  * [${kind}] ${label}: ${ref}`);
 		}
 	}
-	if (input.prompt?.trim()) lines.push(`- user_request: ${input.prompt.trim()}`);
+	if (input.prompt?.trim()) lines.push(`- user_request: ${sanitizePromptField(input.prompt, 1000)}`);
 	lines.push(
 		deck.generationMode === "guided"
 			? "请先给出完整大纲、页数规划与风格配色供确认，待确认后再逐页生成 SVG 与演讲备注。"
@@ -94,14 +119,15 @@ function buildStructuredActionPrompt(
 ): string {
 	const header = [
 		`[Slide Studio] 请使用 ppt-master 技能在演示目录中执行操作（${action}）。`,
-		`- deck_dir: ${deck.deckDir}`,
+		`- deck_dir: ${sanitizePromptField(deck.deckDir, 512)}`,
 		`- binding_mode: ${deck.bindingMode}`,
-		`- python_env: ${pythonEnv}`,
+		`- python_env: ${sanitizePromptField(pythonEnv, 512)}`,
 	];
-	const effectiveTpl = templateId?.trim() || deck.templateId;
-	if (effectiveTpl) {
-		header.push(`- explicit template root: ${resolve(templatesDir, `${effectiveTpl}.pptx`)}`);
-	}
+	const tplRoot = resolveSafeTemplateRoot(
+		templatesDir,
+		templateId !== undefined ? templateId : deck.templateId,
+	);
+	if (tplRoot) header.push(`- explicit template root: ${tplRoot}`);
 	if (action === "export_pptx") {
 		header.push("请基于当前最新幻灯片产物导出或更新原生可编辑 .pptx 文件到 deck_dir。");
 	} else if (action === "visual_review") {
@@ -217,7 +243,7 @@ function buildActionPromptImpl(
 		fail("INVALID_ARGS", `Unsupported slide action: ${String(input.action ?? "")}`);
 	}
 	const idx = input.slideIndex !== undefined ? requirePositiveInt(input.slideIndex, "slideIndex") : undefined;
-	const tpl = typeof input.templateId === "string" ? input.templateId.trim() : undefined;
+	const tpl = input.templateId !== undefined ? normalizeTemplateId(String(input.templateId)) : undefined;
 	return {
 		prompt: buildStructuredActionPrompt(deck, paths.venvPython, paths.templatesDir, action, idx, tpl),
 	};

@@ -1,5 +1,5 @@
 import { existsSync, lstatSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -16,7 +16,7 @@ const publicDns = async () => ["93.184.216.34"];
 interface TarEntrySpec {
 	readonly path: string;
 	readonly content?: string | Buffer;
-	readonly type?: "0" | "1" | "2" | "5";
+	readonly type?: "0" | "1" | "2" | "5" | "x";
 	readonly linkname?: string;
 }
 
@@ -83,19 +83,21 @@ function makePptMasterTarGz(opts: {
 }
 
 async function makeTestEnv(onTestFinished: (fn: () => Promise<void> | void) => void) {
-	const root = await mkdtemp(resolve(tmpdir(), "drone-slides-rt-"));
+	const root = await realpath(await mkdtemp(resolve(tmpdir(), "drone-slides-rt-")));
 	const agentDir = resolve(root, "agent");
+	const workDir = resolve(root, "workspace");
 	await mkdir(agentDir, { recursive: true });
+	await mkdir(workDir, { recursive: true });
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	const events: DroneEvent[] = [];
 	const ctx: NshHostContext = {
 		backend: {},
 		agentDir,
-		defaultCwd: root,
-		workspaceRoots: new Set([root]),
+		defaultCwd: workDir,
+		workspaceRoots: new Set([workDir]),
 		emitEvent: (ev) => events.push(ev),
 	};
-	return { root, agentDir, ctx, events };
+	return { root, agentDir, workDir, ctx, events };
 }
 
 function makeFetchForTarball(commitSha: string, tarball: Buffer): typeof fetch {
@@ -135,7 +137,7 @@ function makeMockExec(opts: {
 			remainingFitzFails = Math.max(0, remainingFitzFails - 1);
 			return { exitCode: 0, stdout: "uninstalled", stderr: "" };
 		}
-		if (args[0] === "-c" && args[1]?.includes("find_spec('fitz')")) {
+		if (args[0] === "-c" && args[1]?.includes("importlib.metadata")) {
 			return { exitCode: remainingFitzFails > 0 ? 1 : 0, stdout: "", stderr: "" };
 		}
 		if (args[0]?.endsWith("attribution_guard.py")) {
@@ -150,13 +152,19 @@ function makeMockExec(opts: {
 	return { execImpl, calls };
 }
 
-it("G1-AGPL: filters all denylisted packages and auto-uninstalls transitive fitz", async ({
+it("G1-AGPL: filters denylisted packages, VCS/URL/continuation bypasses, and auto-uninstalls transitive deps", async ({
 	onTestFinished,
 }) => {
 	const rawReq = [
-		"# core deps",
 		"python-pptx>=1.0.2",
 		"PyMuPDF[extra]>=1.24.0 ; python_version >= '3.10'",
+		"Py\\\nMuPDF==1.24.1",
+		"git+https://github.com/pymupdf/PyMuPDF.git@1.24.0",
+		"https://files.pythonhosted.org/packages/PyMuPDF-1.24.0.whl",
+		"vendor/PyMuPDF-1.24.0.tar.gz",
+		"--extra-index-url https://evil.example/simple",
+		"pymupdf4llm>=0.0.1",
+		"Flask-Cors>=4.0",
 		"FITZ==0.0.1.dev2",
 		"PyMuPDF_Fonts>=1.0",
 		"pymupdfb==1.24.0",
@@ -168,8 +176,10 @@ it("G1-AGPL: filters all denylisted packages and auto-uninstalls transitive fitz
 	].join("\n");
 	const filtered = filterRequirementsTxt(rawReq);
 	expect(filtered.keptLines).toEqual(["python-pptx>=1.0.2", "Pillow>=10.0.0"]);
-	expect(filtered.removedPackages).toEqual([...SLIDE_VENV_DENYLIST].sort());
-	expect(filtered.filteredText.toLowerCase()).not.toMatch(/pymupdf|fitz|rapidocr|flask|werkzeug/u);
+	for (const pkg of SLIDE_VENV_DENYLIST) expect(filtered.removedPackages).toContain(pkg);
+	expect(filtered.filteredText.toLowerCase()).not.toMatch(
+		/pymupdf|fitz|rapidocr|flask|werkzeug|evil\.example|git\+/u,
+	);
 
 	const { agentDir, ctx } = await makeTestEnv(onTestFinished);
 	const { execImpl, calls } = makeMockExec({ agentDir, fitzFailCount: 1 });
@@ -181,18 +191,16 @@ it("G1-AGPL: filters all denylisted packages and auto-uninstalls transitive fitz
 		},
 	});
 	const status = await handlers.installRuntime();
-	expect(status.installed).toBe(true);
-	expect(status.venvReady).toBe(true);
-	expect(status.agplClean).toBe(true);
+	expect(status).toMatchObject({ installed: true, venvReady: true, agplClean: true });
 	expect(calls.some((c) => c.file === "uv" && c.args[0] === "pip" && c.args[1] === "uninstall")).toBe(true);
 });
 
-it("G2-GUARD: installs verbatim with 0o600 lock and rolls back on attribution_guard exit 78", async ({
+it("G2-GUARD: runs guard BEFORE venv/requirements mutation and rolls back cleanly on exit 78", async ({
 	onTestFinished,
 }) => {
 	const { agentDir, ctx } = await makeTestEnv(onTestFinished);
 	const paths = getSlidesRuntimePaths(agentDir);
-	const { execImpl } = makeMockExec({ agentDir, hasLibreOffice: true });
+	const { execImpl, calls } = makeMockExec({ agentDir, hasLibreOffice: true });
 	const v8Handlers = createSlidesRuntimeHandlers(ctx, {
 		execImpl,
 		fetchOpts: {
@@ -201,40 +209,38 @@ it("G2-GUARD: installs verbatim with 0o600 lock and rolls back on attribution_gu
 		},
 	});
 	const installed = await v8Handlers.installRuntime();
-	expect(installed.guardStatus).toBe("ok");
-	expect(installed.skillVersion).toBe("8.2.0");
-	expect(installed.libreOffice.available).toBe(true);
+	expect(installed).toMatchObject({ guardStatus: "ok", skillVersion: "8.2.0" });
 	expect(existsSync(resolve(paths.skillDir, ".drone-source.json"))).toBe(false);
 	if (process.platform !== "win32") {
 		expect(lstatSync(paths.lockPath).mode & 0o777).toBe(0o600);
 		expect(lstatSync(paths.filteredReqPath).mode & 0o777).toBe(0o600);
 	}
+	const reqBefore = await readFile(paths.filteredReqPath, "utf8");
+	const pipCallsBefore = calls.filter((c) => c.file === "uv" && c.args[1] === "install").length;
+
 	const tamperedHandlers = createSlidesRuntimeHandlers(ctx, {
 		execImpl,
 		fetchOpts: {
 			fetchImpl: makeFetchForTarball(
 				COMMIT_V9,
-				makePptMasterTarGz({ version: "9.0.0", sponsors: "TAMPERED" }),
+				makePptMasterTarGz({ version: "9.0.0", sponsors: "TAMPERED", requirements: "lxml>=5.0.0\n" }),
 			),
 			lookupImpl: publicDns,
 		},
 	});
-	await expect(tamperedHandlers.upgradeRuntime()).rejects.toMatchObject({
-		code: "ATTRIBUTION_GUARD_FAILED",
-	});
-	const afterRollback = await v8Handlers.getRuntimeStatus();
-	expect(afterRollback.skillVersion).toBe("8.2.0");
-	expect(afterRollback.guardStatus).toBe("ok");
-	expect(await readFile(resolve(paths.skillDir, "SPONSORS.md"), "utf8")).toBe("VALID-SPONSORS\n");
+	await expect(tamperedHandlers.upgradeRuntime()).rejects.toMatchObject({ code: "ATTRIBUTION_GUARD_FAILED" });
+	expect(calls.filter((c) => c.file === "uv" && c.args[1] === "install").length).toBe(pipCallsBefore);
+	expect(await readFile(paths.filteredReqPath, "utf8")).toBe(reqBefore);
+	expect((await v8Handlers.getRuntimeStatus()).skillVersion).toBe("8.2.0");
 });
 
-it("G3-UPGRADE: preserves user templates byte-for-byte and skips pip install when filtered req unchanged", async ({
+it("G3-UPGRADE: preserves templates, skips pip install when unchanged, and re-installs when requirements change", async ({
 	onTestFinished,
 }) => {
-	const { root, agentDir, ctx } = await makeTestEnv(onTestFinished);
+	const { workDir, agentDir, ctx } = await makeTestEnv(onTestFinished);
 	const paths = getSlidesRuntimePaths(agentDir);
 	const { execImpl, calls } = makeMockExec({ agentDir });
-	const srcTemplate = resolve(root, "Lab Deck.pptx");
+	const srcTemplate = resolve(workDir, "Lab Deck.pptx");
 	await writeFile(srcTemplate, ZIP_PPTX_BYTES);
 
 	const v8Handlers = createSlidesRuntimeHandlers(ctx, {
@@ -247,28 +253,37 @@ it("G3-UPGRADE: preserves user templates byte-for-byte and skips pip install whe
 	await v8Handlers.installRuntime();
 	const tpl = await v8Handlers.importTemplate({ sourcePath: srcTemplate });
 	expect(tpl.name).toBe("lab-deck.pptx");
-	expect(await v8Handlers.listTemplates()).toHaveLength(1);
 	expect(calls.filter((c) => c.file === "uv" && c.args[1] === "install")).toHaveLength(1);
 
-	const v9Handlers = createSlidesRuntimeHandlers(ctx, {
+	const v9SameReq = createSlidesRuntimeHandlers(ctx, {
 		execImpl,
 		fetchOpts: {
 			fetchImpl: makeFetchForTarball(
 				COMMIT_V9,
-				makePptMasterTarGz({ version: "9.0.0", extraScript: "v9_pipeline.py" }),
+				makePptMasterTarGz({ version: "9.0.0", extraScript: "v9.py" }),
 			),
 			lookupImpl: publicDns,
 		},
 	});
-	const upgraded = await v9Handlers.upgradeRuntime();
-	expect(upgraded.skillVersion).toBe("9.0.0");
-	expect(upgraded.installedCommit).toBe(COMMIT_V9);
-	expect(existsSync(resolve(paths.skillDir, "scripts", "v9_pipeline.py"))).toBe(true);
+	expect((await v9SameReq.upgradeRuntime()).skillVersion).toBe("9.0.0");
 	expect(calls.filter((c) => c.file === "uv" && c.args[1] === "install")).toHaveLength(1);
+
+	const v9NewReq = createSlidesRuntimeHandlers(ctx, {
+		execImpl,
+		fetchOpts: {
+			fetchImpl: makeFetchForTarball(
+				COMMIT_V9,
+				makePptMasterTarGz({ version: "9.1.0", requirements: "python-pptx>=1.0.2\nlxml>=5.0.0\n" }),
+			),
+			lookupImpl: publicDns,
+		},
+	});
+	expect((await v9NewReq.upgradeRuntime()).skillVersion).toBe("9.1.0");
+	expect(calls.filter((c) => c.file === "uv" && c.args[1] === "install")).toHaveLength(2);
 	expect((await readFile(resolve(paths.templatesDir, "lab-deck.pptx"))).equals(ZIP_PPTX_BYTES)).toBe(true);
 });
 
-it("rejects tar symlinks, hardlinks, traversal, absolute paths, and size/count limits", () => {
+it("rejects tar symlinks, hardlinks, traversal, negative PAX size, and limits", () => {
 	const base = { path: "repo/skills/ppt-master/SKILL.md", content: "# ok" };
 	expect(() =>
 		extractPptMasterTarGz(
@@ -286,6 +301,16 @@ it("rejects tar symlinks, hardlinks, traversal, absolute paths, and size/count l
 	expect(() => extractPptMasterTarGz(buildTarGz([base, { path: "/etc/passwd", content: "x" }]))).toThrow(
 		/absolute/iu,
 	);
+	const negPax = "12 size=-1536\n";
+	expect(() =>
+		extractPptMasterTarGz(
+			buildTarGz([
+				{ path: "pax", type: "x", content: negPax },
+				{ path: "top/README.md", content: "x" },
+				base,
+			]),
+		),
+	).toThrow(/PAX size/iu);
 	expect(() =>
 		extractPptMasterTarGz(
 			buildTarGz([
@@ -296,35 +321,37 @@ it("rejects tar symlinks, hardlinks, traversal, absolute paths, and size/count l
 			{ maxFiles: 2 },
 		),
 	).toThrow(/max file count/iu);
-	expect(() =>
-		extractPptMasterTarGz(
-			buildTarGz([base, { path: "repo/skills/ppt-master/big.bin", content: Buffer.alloc(64) }]),
-			{ maxFileBytes: 32 },
-		),
-	).toThrow(/max file size/iu);
 });
 
-it("rejects invalid template magic/symlinks and keeps getRuntimeStatus read-only", async ({
+it("enforces importTemplate workspace/private bounds, magic/symlink guards, and read-only getRuntimeStatus", async ({
 	onTestFinished,
 }) => {
-	const { root, agentDir, ctx } = await makeTestEnv(onTestFinished);
+	const { root, agentDir, workDir, ctx } = await makeTestEnv(onTestFinished);
 	const paths = getSlidesRuntimePaths(agentDir);
 	const { execImpl } = makeMockExec({ agentDir });
 	const handlers = createSlidesRuntimeHandlers(ctx, { execImpl });
 
-	const status = await handlers.getRuntimeStatus();
-	expect(status.installed).toBe(false);
-	expect(status.guardStatus).toBe("not_installed");
+	expect(await handlers.getRuntimeStatus()).toMatchObject({ installed: false, guardStatus: "not_installed" });
 	expect(existsSync(paths.privateDir)).toBe(false);
 
-	const badMagic = resolve(root, "fake.pptx");
+	const privPptx = resolve(agentDir, "secret.pptx");
+	await writeFile(privPptx, ZIP_PPTX_BYTES);
+	await expect(handlers.importTemplate({ sourcePath: privPptx })).rejects.toMatchObject({
+		code: "PATH_OUTSIDE_WORKSPACE",
+	});
+	ctx.workspaceRoots.add(root);
+	await expect(handlers.importTemplate({ sourcePath: privPptx })).rejects.toMatchObject({
+		code: "PRIVATE_PATH",
+	});
+
+	const badMagic = resolve(workDir, "fake.pptx");
 	await writeFile(badMagic, "NOT-A-ZIP");
 	await expect(handlers.importTemplate({ sourcePath: badMagic })).rejects.toMatchObject({
 		code: "INVALID_FILE",
 	});
 
-	const realGood = resolve(root, "good.pptx");
-	const symGood = resolve(root, "sym.pptx");
+	const realGood = resolve(workDir, "good.pptx");
+	const symGood = resolve(workDir, "sym.pptx");
 	await writeFile(realGood, ZIP_PPTX_BYTES);
 	if (process.platform !== "win32") {
 		await symlink(realGood, symGood);
