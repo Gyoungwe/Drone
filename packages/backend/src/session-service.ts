@@ -132,6 +132,7 @@ export class SessionService {
 	readonly modelWait = new ModelWaitMonitor(
 		(sessionId, event) => this.emitEvent(sessionId, event),
 		(sessionId) => this.abort(sessionId),
+		{ resolveBaseUrl: (id) => this.parentModel(id)?.baseUrl },
 	);
 	readonly eventRates = new EventRateTracker();
 	pendingQueue!: PendingQueueCoordinator<AgentSession>;

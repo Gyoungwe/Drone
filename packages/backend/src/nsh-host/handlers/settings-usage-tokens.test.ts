@@ -318,3 +318,39 @@ it("handles __proto__ model keys, extreme timestamps, depth>4, symlinked dirs/an
 	await symlink(agentDir, linkedAgent, process.platform === "win32" ? "junction" : undefined);
 	expect(readSessionTokenUsage(linkedAgent, now).totals.totalTokens).toBe(0);
 });
+
+it("streams past a >8 MiB poison toolResult line and still aggregates trailing assistant token usage", async ({
+	onTestFinished,
+}) => {
+	const { agentDir } = await makeCtx(onTestFinished);
+	const now = new Date("2026-12-26T12:00:00.000Z");
+	const sessionFile = join(agentDir, "sessions", "poison-usage.jsonl");
+	const poison = `{"type":"message","timestamp":"${now.toISOString()}","message":{"role":"toolResult","content":[{"type":"text","text":"${"B".repeat(10 * 1024 * 1024)}"}]}}`;
+	const assistantLine = JSON.stringify({
+		type: "message",
+		timestamp: now.toISOString(),
+		message: {
+			role: "assistant",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			usage: {
+				input: 600,
+				output: 400,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 1000,
+				cost: { total: 0.05 },
+			},
+		},
+	});
+	await writeFile(
+		sessionFile,
+		`${JSON.stringify({ type: "session", id: "s-poison-usage" })}\n${poison}\n${assistantLine}\n`,
+		"utf8",
+	);
+
+	const res = readSessionTokenUsage(agentDir, now);
+	expect(res.totals.totalTokens).toBe(1000);
+	expect(res.totals.requests).toBe(1);
+	expect(res.models[0]?.key).toBe("anthropic/claude-sonnet-4-5");
+});

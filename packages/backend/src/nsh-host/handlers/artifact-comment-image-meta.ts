@@ -1,17 +1,35 @@
-import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { ArtifactCommentAnchor } from "../types";
-import { detectRasterMagic, type RasterMime } from "./workspace-image-thumbnail";
+import {
+	applyOrientationToDimensions,
+	detectRasterMagic,
+	type ExifOrientation,
+	isValidBmpHeader,
+	isWithinImagePixelBounds,
+	MAX_IMAGE_EDGE,
+	MAX_IMAGE_PIXELS,
+	type RasterDimensions,
+	readJpegExifOrientation,
+	readRawRasterDimensions,
+	resetJpegExifOrientation,
+	type SupportedRasterMime,
+	sipsOrientationArgs,
+} from "./image-exif";
+
+export type { ExifOrientation, RasterDimensions, SupportedRasterMime } from "./image-exif";
 
 export const CROP_MAX_EDGE_REGION = 1280;
 export const CROP_MAX_EDGE_PIN = 1024;
 export const CROP_MIN_EDGE_PIN = 256;
-export const MAX_RASTER_EDGE = 16_384;
-export const MAX_RASTER_PIXELS = 100_000_000;
+export const MAX_RASTER_EDGE = MAX_IMAGE_EDGE;
+export const MAX_RASTER_PIXELS = MAX_IMAGE_PIXELS;
 const PIN_VIEWPORT_RATIO = 0.28;
 const REGION_PADDING_RATIO = 0.04;
-const VALID_BMP_DIB_SIZES = new Set([12, 40, 52, 56, 108, 124]);
-
-export type SupportedRasterMime = RasterMime | "image/bmp";
+const DARWIN_TOOL_TIMEOUT_MS = 10_000;
+const WIN32_TOOL_TIMEOUT_MS = 25_000;
 
 export interface CropRect {
 	readonly x: number;
@@ -20,107 +38,24 @@ export interface CropRect {
 	readonly height: number;
 }
 
-function validRasterDims(width: number, height: number): { width: number; height: number } | undefined {
-	if (
-		!Number.isSafeInteger(width) ||
-		!Number.isSafeInteger(height) ||
-		width < 1 ||
-		height < 1 ||
-		width > MAX_RASTER_EDGE ||
-		height > MAX_RASTER_EDGE ||
-		width * height > MAX_RASTER_PIXELS
-	) {
-		return undefined;
-	}
-	return { width, height };
-}
-
-function isValidBmpHeader(buf: Buffer): boolean {
-	if (buf.length < 26 || buf[0] !== 0x42 || buf[1] !== 0x4d) return false;
-	const pixelOffset = buf.readUInt32LE(10);
-	const dibSize = buf.readUInt32LE(14);
-	if (!VALID_BMP_DIB_SIZES.has(dibSize)) return false;
-	if (buf.length < 14 + dibSize || pixelOffset < 14 + dibSize || pixelOffset > buf.length) return false;
-	const planes = dibSize === 12 ? buf.readUInt16LE(22) : buf.length >= 28 ? buf.readUInt16LE(26) : 0;
-	return planes === 1;
-}
-
 export function detectSupportedRasterMagic(buf: Buffer): SupportedRasterMime | null {
 	const base = detectRasterMagic(buf);
 	if (base) return base;
 	return isValidBmpHeader(buf) ? "image/bmp" : null;
 }
 
-function readWebpDimensions(buf: Buffer): { width: number; height: number } | undefined {
-	if (buf.length < 30) return undefined;
-	const chunk = buf.subarray(12, 16).toString("ascii");
-	if (chunk === "VP8X") {
-		const w = 1 + (buf[24] ?? 0) + ((buf[25] ?? 0) << 8) + ((buf[26] ?? 0) << 16);
-		const h = 1 + (buf[27] ?? 0) + ((buf[28] ?? 0) << 8) + ((buf[29] ?? 0) << 16);
-		return validRasterDims(w, h);
-	}
-	if (chunk === "VP8 " && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
-		return validRasterDims(buf.readUInt16LE(26) & 0x3fff, buf.readUInt16LE(28) & 0x3fff);
-	}
-	if (chunk === "VP8L" && buf[20] === 0x2f) {
-		const bits = buf.readUInt32LE(21);
-		return validRasterDims((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
-	}
-	return undefined;
-}
-
-function readBmpDimensions(buf: Buffer): { width: number; height: number } | undefined {
-	if (!isValidBmpHeader(buf)) return undefined;
-	const dibSize = buf.readUInt32LE(14);
-	if (dibSize === 12) return validRasterDims(buf.readUInt16LE(18), buf.readUInt16LE(20));
-	const width = buf.readInt32LE(18);
-	const rawHeight = buf.readInt32LE(22);
-	if (rawHeight === -2_147_483_648) return undefined;
-	return validRasterDims(width, Math.abs(rawHeight));
-}
-
 export function readSupportedRasterDimensions(
 	buf: Buffer,
 	mime: SupportedRasterMime,
-): { width: number; height: number } | undefined {
-	if (
-		mime === "image/png" &&
-		buf.length >= 33 &&
-		buf.readUInt32BE(8) === 13 &&
-		buf.subarray(12, 16).toString("ascii") === "IHDR"
-	) {
-		return validRasterDims(buf.readUInt32BE(16), buf.readUInt32BE(20));
-	}
-	if (mime === "image/gif" && buf.length >= 10) {
-		return validRasterDims(buf.readUInt16LE(6), buf.readUInt16LE(8));
-	}
-	if (mime === "image/bmp") return readBmpDimensions(buf);
-	if (mime === "image/webp") return readWebpDimensions(buf);
+): RasterDimensions | undefined {
+	const raw = readRawRasterDimensions(buf, mime);
+	if (!raw || !isWithinImagePixelBounds(raw.width, raw.height)) return undefined;
 	if (mime === "image/jpeg") {
-		for (let i = 2; i + 8 < buf.length; ) {
-			if (buf[i] !== 0xff) return undefined;
-			while (i < buf.length && buf[i] === 0xff) i += 1;
-			const m = buf[i++];
-			if (m === undefined || m === 0xd9 || m === 0xda) return undefined;
-			if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) continue;
-			if (i + 2 > buf.length) return undefined;
-			const len = buf.readUInt16BE(i);
-			if (len < 2 || i + len > buf.length) return undefined;
-			const isSof =
-				(m >= 0xc0 && m <= 0xc3) ||
-				(m >= 0xc5 && m <= 0xc7) ||
-				(m >= 0xc9 && m <= 0xcb) ||
-				(m >= 0xcd && m <= 0xcf);
-			if (isSof) {
-				if (len < 8 || i + 8 > buf.length) return undefined;
-				const nf = buf[i + 7] ?? 0;
-				if (nf < 1 || len < 8 + 3 * nf) return undefined;
-				return validRasterDims(buf.readUInt16BE(i + 5), buf.readUInt16BE(i + 3));
-			}
-			i += len;
-		}
+		const orientation = readJpegExifOrientation(buf);
+		const display = applyOrientationToDimensions(raw.width, raw.height, orientation);
+		return { width: display.width, height: display.height, orientation };
 	}
-	return undefined;
+	return raw;
 }
 
 export const MIME_EXT: Record<SupportedRasterMime, string> = {
@@ -132,7 +67,7 @@ export const MIME_EXT: Record<SupportedRasterMime, string> = {
 };
 
 export const WIN32_IMAGE_SCRIPT =
-	"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile($env:DRONE_CROP_IN); try { $x=[int]$env:DRONE_CROP_X; $y=[int]$env:DRONE_CROP_Y; $w=[int]$env:DRONE_CROP_W; $h=[int]$env:DRONE_CROP_H; $m=[int]$env:DRONE_MAX_EDGE; $ow=$w; $oh=$h; if ($m -gt 0 -and [Math]::Max($w,$h) -gt $m) { $s=$m/[double][Math]::Max($w,$h); $ow=[Math]::Max(1,[int][Math]::Round($w*$s)); $oh=[Math]::Max(1,[int][Math]::Round($h*$s)) }; $b=[System.Drawing.Bitmap]::new($ow, $oh); try { $g=[System.Drawing.Graphics]::FromImage($b); try { $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($src, [System.Drawing.Rectangle]::new(0, 0, $ow, $oh), [System.Drawing.Rectangle]::new($x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel) } finally { $g.Dispose() }; if ($env:DRONE_OUT_FMT -eq 'jpeg') { $f=[System.Drawing.Imaging.ImageFormat]::Jpeg } else { $f=[System.Drawing.Imaging.ImageFormat]::Png }; $b.Save($env:DRONE_CROP_OUT, $f) } finally { $b.Dispose() } } finally { $src.Dispose() }";
+	"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile($env:DRONE_CROP_IN); try { if ($src.PropertyIdList -contains 0x0112) { $pv=$src.GetPropertyItem(0x0112).Value; if ($pv -and $pv.Length -ge 2) { $o=[int][System.BitConverter]::ToUInt16($pv,0); $rf=$null; switch ($o) { 2 { $rf=[System.Drawing.RotateFlipType]::RotateNoneFlipX } 3 { $rf=[System.Drawing.RotateFlipType]::Rotate180FlipNone } 4 { $rf=[System.Drawing.RotateFlipType]::RotateNoneFlipY } 5 { $rf=[System.Drawing.RotateFlipType]::Rotate90FlipX } 6 { $rf=[System.Drawing.RotateFlipType]::Rotate90FlipNone } 7 { $rf=[System.Drawing.RotateFlipType]::Rotate270FlipX } 8 { $rf=[System.Drawing.RotateFlipType]::Rotate270FlipNone } }; if ($rf) { $src.RotateFlip($rf) } }; $src.RemovePropertyItem(0x0112) }; $x=[int]$env:DRONE_CROP_X; $y=[int]$env:DRONE_CROP_Y; $w=[int]$env:DRONE_CROP_W; $h=[int]$env:DRONE_CROP_H; if ($w -le 0 -or $h -le 0) { $x=0; $y=0; $w=$src.Width; $h=$src.Height }; $m=[int]$env:DRONE_MAX_EDGE; $ow=$w; $oh=$h; if ($m -gt 0 -and [Math]::Max($w,$h) -gt $m) { $s=$m/[double][Math]::Max($w,$h); $ow=[Math]::Max(1,[int][Math]::Round($w*$s)); $oh=[Math]::Max(1,[int][Math]::Round($h*$s)) }; $b=[System.Drawing.Bitmap]::new($ow, $oh); try { $g=[System.Drawing.Graphics]::FromImage($b); try { $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($src, [System.Drawing.Rectangle]::new(0, 0, $ow, $oh), [System.Drawing.Rectangle]::new($x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel) } finally { $g.Dispose() }; if ($env:DRONE_OUT_FMT -eq 'jpeg') { $f=[System.Drawing.Imaging.ImageFormat]::Jpeg } else { $f=[System.Drawing.Imaging.ImageFormat]::Png }; $b.Save($env:DRONE_CROP_OUT, $f) } finally { $b.Dispose() } } finally { $src.Dispose() }";
 
 const WIN32_SAFE_ENV_KEYS = [
 	"SystemRoot",
@@ -175,13 +110,34 @@ export type CropExecFn = (
 	options?: { readonly env?: NodeJS.ProcessEnv; readonly timeout?: number },
 ) => Promise<void>;
 
+export function defaultRunExec(
+	file: string,
+	args: readonly string[],
+	options?: { readonly env?: NodeJS.ProcessEnv; readonly timeout?: number },
+): Promise<void> {
+	return new Promise((res, rej) => {
+		const child = execFile(
+			file,
+			[...args],
+			{
+				timeout: options?.timeout ?? DARWIN_TOOL_TIMEOUT_MS,
+				windowsHide: true,
+				...(options?.env ? { env: options.env } : {}),
+			},
+			(err) => (err ? rej(err) : res()),
+		);
+		child.stdin?.end();
+	});
+}
+
 type TransformParams = {
 	dir: string;
 	inPath: string;
 	cropPath: string;
 	outPath: string;
 	rect: CropRect;
-	srcDims: { width: number; height: number };
+	srcDims: RasterDimensions;
+	orientation: ExifOrientation;
 	maxEdge: number;
 	outFmt: "png" | "jpeg";
 	platform: "darwin" | "win32";
@@ -190,24 +146,44 @@ type TransformParams = {
 	timeoutMs: number;
 };
 
+async function execDarwinFullImage(
+	p: TransformParams,
+	runSips: (args: string[]) => Promise<void>,
+	orientArgs: readonly string[],
+): Promise<string> {
+	const knownEdge = Math.max(p.srcDims.width, p.srcDims.height);
+	const resize = p.maxEdge > 0 && (knownEdge === 0 || knownEdge > p.maxEdge);
+	if (orientArgs.length > 0 && resize) {
+		const orientedPath = join(p.dir, "oriented.png");
+		await runSips([...orientArgs, "-s", "format", "png", p.inPath, "--out", orientedPath]);
+		await runSips(["-Z", String(p.maxEdge), "-s", "format", p.outFmt, orientedPath, "--out", p.outPath]);
+		return p.outPath;
+	}
+	await runSips([
+		...orientArgs,
+		...(resize ? ["-Z", String(p.maxEdge)] : []),
+		"-s",
+		"format",
+		p.outFmt,
+		p.inPath,
+		"--out",
+		p.outPath,
+	]);
+	return p.outPath;
+}
+
 async function execDarwinTransform(p: TransformParams): Promise<string> {
 	const env = { PATH: "/usr/bin:/bin", TMPDIR: p.dir };
 	const runSips = (args: string[]) => p.runExec("/usr/bin/sips", args, { timeout: p.timeoutMs, env });
-	if (p.fullImage) {
-		const resize = p.maxEdge > 0 && Math.max(p.srcDims.width, p.srcDims.height) > p.maxEdge;
-		await runSips([
-			...(resize ? ["-Z", String(p.maxEdge)] : []),
-			"-s",
-			"format",
-			p.outFmt,
-			p.inPath,
-			"--out",
-			p.outPath,
-		]);
-		return p.outPath;
+	const orientArgs = sipsOrientationArgs(p.orientation);
+	if (p.fullImage) return execDarwinFullImage(p, runSips, orientArgs);
+	let baseSrc = p.inPath;
+	if (orientArgs.length > 0) {
+		baseSrc = join(p.dir, "oriented.png");
+		await runSips([...orientArgs, "-s", "format", "png", p.inPath, "--out", baseSrc]);
 	}
 	// macOS sips triggers zero-offset bugs at both top-left (0,0) and bottom-left (x=0, y+h=srcH); pad +2px and offset (+1,+1).
-	let srcForCrop = p.inPath;
+	let srcForCrop = baseSrc;
 	let offY = p.rect.y;
 	let offX = p.rect.x;
 	if (p.rect.x === 0 && (p.rect.y === 0 || p.rect.y + p.rect.height >= p.srcDims.height)) {
@@ -219,7 +195,7 @@ async function execDarwinTransform(p: TransformParams): Promise<string> {
 			"-s",
 			"format",
 			"png",
-			p.inPath,
+			baseSrc,
 			"--out",
 			srcForCrop,
 		]);
@@ -272,13 +248,85 @@ export function isValidTransformParams(r: CropRect, maxEdge: number): boolean {
 	);
 }
 
+export interface TransformBufferOptions {
+	readonly buf: Buffer;
+	readonly mime: SupportedRasterMime;
+	readonly srcDims?: RasterDimensions;
+	readonly rect?: CropRect;
+	readonly maxEdge: number;
+	readonly outFmt: "png" | "jpeg";
+	readonly fullImage: boolean;
+	readonly maxOutputBytes: number;
+	readonly platform?: NodeJS.Platform;
+	readonly runExec?: CropExecFn;
+}
+
+export async function transformRasterBuffer(
+	opts: TransformBufferOptions,
+): Promise<{ buf: Buffer; mimeType: "image/png" | "image/jpeg"; dims: RasterDimensions } | null> {
+	const platform = opts.platform ?? process.platform;
+	if (platform !== "darwin" && platform !== "win32") return null;
+	if (!opts.srcDims || !isWithinImagePixelBounds(opts.srcDims.width, opts.srcDims.height)) return null;
+	const srcDims: RasterDimensions = opts.srcDims;
+	const orientation = srcDims.orientation ?? 1;
+	const rect: CropRect = opts.rect ?? { x: 0, y: 0, width: srcDims.width, height: srcDims.height };
+	if (opts.fullImage) {
+		if (!Number.isSafeInteger(opts.maxEdge) || opts.maxEdge < 0) return null;
+	} else if (!isValidTransformParams(rect, opts.maxEdge)) {
+		return null;
+	}
+	const dir = resolve(await mkdtemp(join(tmpdir(), "drone-img-")));
+	try {
+		await chmod(dir, 0o700);
+		const ext = opts.outFmt === "jpeg" ? "jpg" : "png";
+		const inPath = join(dir, `in${MIME_EXT[opts.mime]}`);
+		const cropPath = join(dir, `crop.${ext}`);
+		const outPath = join(dir, `out.${ext}`);
+		if (inPath.startsWith("-") || cropPath.startsWith("-") || outPath.startsWith("-")) return null;
+		const inputBytes =
+			platform === "darwin" && opts.mime === "image/jpeg" && orientation !== 1
+				? resetJpegExifOrientation(opts.buf)
+				: opts.buf;
+		await writeFile(inPath, inputBytes, { mode: 0o600 });
+		const finalPath = await execPlatformTransform({
+			dir,
+			inPath,
+			cropPath,
+			outPath,
+			rect,
+			srcDims,
+			orientation,
+			maxEdge: opts.maxEdge,
+			outFmt: opts.outFmt,
+			platform,
+			runExec: opts.runExec ?? defaultRunExec,
+			fullImage: opts.fullImage,
+			timeoutMs: platform === "win32" ? WIN32_TOOL_TIMEOUT_MS : DARWIN_TOOL_TIMEOUT_MS,
+		});
+		const outBuf = await readFile(finalPath);
+		if (outBuf.length === 0 || outBuf.length > opts.maxOutputBytes) return null;
+		const detected = detectRasterMagic(outBuf);
+		if (detected !== "image/png" && detected !== "image/jpeg") return null;
+		const outDims = readSupportedRasterDimensions(outBuf, detected);
+		if (!outDims) return null;
+		const reqMax = Math.max(rect.width, rect.height);
+		const cap = opts.maxEdge > 0 ? (reqMax > 0 ? Math.min(reqMax, opts.maxEdge) : opts.maxEdge) : reqMax;
+		if (cap > 0 && Math.max(outDims.width, outDims.height) > cap + 1) return null;
+		return { buf: outBuf, mimeType: detected, dims: outDims };
+	} catch {
+		return null;
+	} finally {
+		await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+	}
+}
+
 export function computeCropRect(
 	anchor: ArtifactCommentAnchor,
 	imgWidth: number,
 	imgHeight: number,
 ): { readonly crop: CropRect; readonly exactRegion?: CropRect; readonly maxEdge: number } | null {
 	if (
-		!validRasterDims(imgWidth, imgHeight) ||
+		!isWithinImagePixelBounds(imgWidth, imgHeight) ||
 		typeof anchor.x !== "number" ||
 		typeof anchor.y !== "number" ||
 		!Number.isFinite(anchor.x) ||

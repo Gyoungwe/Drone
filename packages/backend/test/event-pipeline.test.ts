@@ -1,5 +1,12 @@
+import type { SessionEvent } from "@drone/shared";
 import { describe, expect, it } from "vitest";
-import { createEventPipeline, runEventPipeline, type Stage } from "../src/session-engine/event-pipeline";
+import type { SilentTruncationReport } from "../src/session/local-endpoint";
+import {
+	createEventPipeline,
+	createSilentTruncationStage,
+	runEventPipeline,
+	type Stage,
+} from "../src/session-engine/event-pipeline";
 
 type Context = { seen: string[] };
 const stage = (
@@ -67,4 +74,92 @@ describe("event pipeline", () => {
 		expect(result).toBeNull();
 		expect(ran).toEqual([]);
 	});
+});
+
+describe("silent context truncation stage", () => {
+	const assistantEnd = (input: number): SessionEvent =>
+		({
+			type: "message_end",
+			message: { role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input } },
+		}) as unknown as SessionEvent;
+
+	it("emits structured warning when estimatedInput=10000 and usage.input=500", () => {
+		const alerts: Array<{ sid: string; report: SilentTruncationReport }> = [];
+		const pipeline = createEventPipeline<SessionEvent, string>([
+			createSilentTruncationStage({
+				estimateInputTokens: () => 10_000,
+				onTruncation: (sid, report) => alerts.push({ sid, report }),
+			}),
+		]);
+		const event = assistantEnd(500);
+		expect(pipeline.run(event, "s1")).toBe(event);
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]?.sid).toBe("s1");
+		expect(alerts[0]?.report.estimatedInputTokens).toBe(10_000);
+		expect(alerts[0]?.report.reportedInputTokens).toBe(500);
+		expect(alerts[0]?.report.message).toContain("num_ctx");
+		expect(alerts[0]?.report.message).toContain("/compact");
+	});
+
+	it("does not warn when usage.input=9500 or estimatedInput=2000", () => {
+		const alerts: SilentTruncationReport[] = [];
+		const healthy = createEventPipeline<SessionEvent, string>([
+			createSilentTruncationStage({
+				estimateInputTokens: () => 10_000,
+				onTruncation: (_sid, report) => alerts.push(report),
+			}),
+		]);
+		healthy.run(assistantEnd(9_500), "s1");
+
+		const small = createEventPipeline<SessionEvent, string>([
+			createSilentTruncationStage({
+				estimateInputTokens: () => 2_000,
+				onTruncation: (_sid, report) => alerts.push(report),
+			}),
+		]);
+		small.run(assistantEnd(500), "s1");
+		expect(alerts).toHaveLength(0);
+	});
+});
+
+it("counts cacheRead and cacheWrite toward reported input tokens so prompt-cached turns do not false-alert", () => {
+	const alerts: SilentTruncationReport[] = [];
+	const pipeline = createEventPipeline<SessionEvent, string>([
+		createSilentTruncationStage({
+			estimateInputTokens: () => 20_000,
+			onTruncation: (_sid, report) => alerts.push(report),
+		}),
+	]);
+	const cachedTurn = {
+		type: "message_end",
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			usage: { input: 1_000, cacheRead: 19_000, cacheWrite: 0 },
+		},
+	} as unknown as SessionEvent;
+	pipeline.run(cachedTurn, "s1");
+
+	const writeCachedTurn = {
+		type: "message_end",
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			usage: { input: 500, cacheRead: -10, cacheWrite: 15_000 },
+		},
+	} as unknown as SessionEvent;
+	pipeline.run(writeCachedTurn, "s1");
+	expect(alerts).toHaveLength(0);
+
+	const trulyTruncated = {
+		type: "message_end",
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			usage: { input: 500, cacheRead: Number.NaN, cacheWrite: -5 },
+		},
+	} as unknown as SessionEvent;
+	pipeline.run(trulyTruncated, "s1");
+	expect(alerts).toHaveLength(1);
+	expect(alerts[0]?.reportedInputTokens).toBe(500);
 });

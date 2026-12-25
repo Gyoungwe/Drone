@@ -227,11 +227,12 @@ export function parseSessionFileDetail(
 	content: string,
 	fallbackMs: number,
 	filePath: string,
+	state?: { lastEventMs?: number },
 ): ParsedSessionFile {
 	const days = new Map<string, ParsedDaySlice>();
 	let sessionId = basename(filePath, ".jsonl");
 	let cwd = "";
-	let lastEventMs: number | undefined;
+	let lastEventMs: number | undefined = state?.lastEventMs;
 	const getSlice = (day: string): ParsedDaySlice => {
 		let s = days.get(day);
 		if (!s) {
@@ -282,5 +283,6 @@ export function parseSessionFileDetail(
 			lastEventMs = dtMs;
 		}
 	}
+	if (state) state.lastEventMs = lastEventMs;
 	return { sessionId, cwd, days };
 }

@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
+import { BoundedTtlMap } from "../storage/bounded-ttl-map";
 
 /** 遍历排除项（重型依赖/构建产物/版本控制目录） */
 const EXCLUDED_DIRS = new Set([
@@ -29,22 +30,29 @@ const EXCLUDED_DIRS = new Set([
 /** 大项目截断上限（超出部分不进入 @ 搜索） */
 const MAX_ENTRIES = 5000;
 const CACHE_TTL_MS = 30_000;
+const MAX_CACHE_ENTRIES = 128;
 
-interface CacheEntry {
-	files: string[];
-	at: number;
+const cache = new BoundedTtlMap<string, string[]>({
+	maxEntries: MAX_CACHE_ENTRIES,
+	ttlMs: CACHE_TTL_MS,
+});
+
+export function clearProjectFilesCache(): void {
+	cache.clear();
 }
 
-const cache = new Map<string, CacheEntry>();
+export function getProjectFilesCacheSize(): number {
+	return cache.size;
+}
 
 /**
  * 递归列出项目相对路径（目录带尾 "/" 供 @ 菜单继续钻取）。
- * 按 cwd 做 TTL 缓存；符号链接不跟随（防环）；无权限目录跳过。
+ * 按 cwd 做有界 LRU + TTL 缓存；符号链接不跟随（防环）；无权限目录跳过。
  */
 export async function walkProjectFiles(cwd: string): Promise<string[]> {
 	const root = resolve(cwd);
 	const hit = cache.get(root);
-	if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.files;
+	if (hit) return hit;
 
 	const out: string[] = [];
 	const walk = async (dir: string): Promise<void> => {
@@ -70,6 +78,6 @@ export async function walkProjectFiles(cwd: string): Promise<string[]> {
 		}
 	};
 	await walk(root);
-	cache.set(root, { files: out, at: Date.now() });
+	cache.set(root, out);
 	return out;
 }

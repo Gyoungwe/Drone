@@ -1,11 +1,28 @@
-import { type ModelWaitEvent, type SessionEvent, sanitizeProviderError } from "@drone/shared";
+import {
+	type ExtensionNotificationEvent,
+	type ModelWaitEvent,
+	type SessionEvent,
+	sanitizeProviderError,
+} from "@drone/shared";
+import { isLocalInferenceEndpoint } from "./local-endpoint";
 
-const MODEL_WAIT_WARNING_MS = 60_000;
-const MODEL_WAIT_TIMEOUT_MS = 300_000;
+export const CLOUD_MODEL_WAIT_WARNING_MS = 60_000;
+export const CLOUD_MODEL_WAIT_TIMEOUT_MS = 300_000;
+export const LOCAL_MODEL_WAIT_WARNING_MS = 120_000;
+export const LOCAL_MODEL_WAIT_TIMEOUT_MS = 1_200_000;
+export const LOCAL_MODEL_PREFILL_HINT = "本地模型正在 Prefill，请耐心等待";
+
+export interface ModelWaitMonitorOptions {
+	resolveBaseUrl?: (sessionId: string) => string | undefined;
+	onLocalHint?: (sessionId: string, message: string) => void;
+}
 
 interface Waiting {
 	lastActivityAt: number;
 	warned: boolean;
+	isLocal: boolean;
+	warningMs: number;
+	timeoutMs: number;
 	timer: ReturnType<typeof setTimeout>;
 }
 
@@ -13,21 +30,29 @@ interface Waiting {
 export class ModelWaitMonitor {
 	private readonly sessions = new Map<string, Waiting>();
 	constructor(
-		private readonly notify: (sessionId: string, event: ModelWaitEvent) => void,
+		private readonly notify: (sessionId: string, event: ModelWaitEvent | ExtensionNotificationEvent) => void,
 		private readonly abort: (sessionId: string) => Promise<void>,
+		private readonly options: ModelWaitMonitorOptions = {},
 	) {}
 
-	inspect(sessionId: string, event: SessionEvent): void {
+	inspect(sessionId: string, event: SessionEvent, baseUrl?: string): void {
 		if (
 			event.type === "turn_start" ||
 			(event.type === "message_start" && event.message.role === "assistant") ||
 			(event.type === "message_update" && this.sessions.has(sessionId))
 		) {
 			this.cleanup(sessionId);
+			const resolvedBaseUrl = baseUrl ?? this.options.resolveBaseUrl?.(sessionId);
+			const isLocal = isLocalInferenceEndpoint(resolvedBaseUrl);
+			const warningMs = isLocal ? LOCAL_MODEL_WAIT_WARNING_MS : CLOUD_MODEL_WAIT_WARNING_MS;
+			const timeoutMs = isLocal ? LOCAL_MODEL_WAIT_TIMEOUT_MS : CLOUD_MODEL_WAIT_TIMEOUT_MS;
 			const state: Waiting = {
 				lastActivityAt: Date.now(),
 				warned: false,
-				timer: setTimeout(() => this.warn(sessionId, state), MODEL_WAIT_WARNING_MS),
+				isLocal,
+				warningMs,
+				timeoutMs,
+				timer: setTimeout(() => this.warn(sessionId, state), warningMs),
 			};
 			state.timer.unref?.();
 			this.sessions.set(sessionId, state);
@@ -53,7 +78,7 @@ export class ModelWaitMonitor {
 				type: "model_wait",
 				status: "stopping",
 				lastActivityAt: state.lastActivityAt,
-				timeoutMs: MODEL_WAIT_TIMEOUT_MS,
+				timeoutMs: state.timeoutMs,
 			});
 			void this.abort(sessionId).then(
 				() =>
@@ -61,25 +86,34 @@ export class ModelWaitMonitor {
 						type: "model_wait",
 						status: "timed-out",
 						lastActivityAt: state.lastActivityAt,
-						timeoutMs: MODEL_WAIT_TIMEOUT_MS,
+						timeoutMs: state.timeoutMs,
 					}),
 				(cause: unknown) =>
 					this.notify(sessionId, {
 						type: "model_wait",
 						status: "stop-failed",
 						lastActivityAt: state.lastActivityAt,
-						timeoutMs: MODEL_WAIT_TIMEOUT_MS,
+						timeoutMs: state.timeoutMs,
 						errorMessage: sanitizeProviderError(cause instanceof Error ? cause.message : String(cause)),
 					}),
 			);
-		}, MODEL_WAIT_TIMEOUT_MS - MODEL_WAIT_WARNING_MS);
+		}, state.timeoutMs - state.warningMs);
 		state.timer.unref?.();
 		this.notify(sessionId, {
 			type: "model_wait",
 			status: "waiting",
 			lastActivityAt: state.lastActivityAt,
-			timeoutMs: MODEL_WAIT_TIMEOUT_MS,
+			timeoutMs: state.timeoutMs,
 		});
+		if (state.isLocal) {
+			if (this.options.onLocalHint) this.options.onLocalHint(sessionId, LOCAL_MODEL_PREFILL_HINT);
+			else
+				this.notify(sessionId, {
+					type: "extension_notification",
+					severity: "info",
+					message: LOCAL_MODEL_PREFILL_HINT,
+				});
+		}
 	}
 
 	cleanup(sessionId: string): void {
@@ -92,7 +126,7 @@ export class ModelWaitMonitor {
 				type: "model_wait",
 				status: "resumed",
 				lastActivityAt: state.lastActivityAt,
-				timeoutMs: MODEL_WAIT_TIMEOUT_MS,
+				timeoutMs: state.timeoutMs,
 			});
 	}
 

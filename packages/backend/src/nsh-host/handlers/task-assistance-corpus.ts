@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { DEFAULT_DECISION_POINTS, type DecisionPointsConfig } from "@drone/shared";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
+import { detachString, forEachJsonlLine } from "../../storage/jsonl-stream";
 import {
 	type FastBrainCorpusClearResult,
 	type FastBrainCorpusExportMode,
@@ -123,22 +124,23 @@ export async function scanLocalCorpusStats(corpusDir: string): Promise<FastBrain
 		const full = join(corpusDir, name);
 		const info = await lstat(full).catch(() => null);
 		if (!info || info.isSymbolicLink() || !info.isFile()) continue;
-		const text = await readFile(full, "utf8").catch(() => "");
-		for (const rawLine of text.split(/\r?\n/)) {
+		const fallbackQuestion = name.replace(/\.jsonl$/, "");
+		await forEachJsonlLine(full, (rawLine) => {
 			const line = rawLine.trim();
-			if (!line) continue;
+			if (!line) return;
 			try {
 				const row = JSON.parse(line) as Record<string, unknown>;
 				total += 1;
-				const q =
-					typeof row.question === "string" && row.question ? row.question : name.replace(/\.jsonl$/, "");
+				const q = detachString(
+					typeof row.question === "string" && row.question ? row.question : fallbackQuestion,
+				);
 				byQuestion[q] = (byQuestion[q] ?? 0) + 1;
 				if (row.teacher !== undefined && row.teacher !== null) withTeacher += 1;
 				if (row.outcome !== undefined && row.outcome !== null) withOutcome += 1;
 			} catch {
 				// Skip malformed JSONL line.
 			}
-		}
+		}).catch(() => undefined);
 	}
 	return { total, withTeacher, withOutcome, byQuestion };
 }
@@ -229,17 +231,17 @@ export async function exportFastBrainCorpus(
 			const full = join(corpusDir, name);
 			const st = await lstat(full).catch(() => null);
 			if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-			for (const rawLine of (await readFile(full, "utf8")).split(/\r?\n/)) {
+			await forEachJsonlLine(full, (rawLine) => {
 				const line = rawLine.trim();
-				if (!line) continue;
+				if (!line) return;
 				try {
 					const parsed = JSON.parse(line) as Record<string, unknown>;
-					if (mode === "clean-open" && (parsed.private === true || parsed.redacted === false)) continue;
+					if (mode === "clean-open" && (parsed.private === true || parsed.redacted === false)) return;
 					lines.push(JSON.stringify(parsed));
 				} catch {
 					// Skip malformed JSONL line.
 				}
-			}
+			});
 		}
 	}
 	await atomicWriteFile(destPath, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600 });

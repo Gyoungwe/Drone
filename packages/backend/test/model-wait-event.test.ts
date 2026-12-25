@@ -5,7 +5,7 @@ import type { SessionRegistry } from "../src/session/registry";
 import { SessionService } from "../src/session-service";
 
 const backends: SessionService[] = [];
-function harness() {
+function harness(baseUrl?: string) {
 	const backend = new SessionService({ defaultCwd: "/tmp", projectTrust: false, permissionGates: false });
 	backends.push(backend);
 	const abort = vi.fn(async () => {});
@@ -14,12 +14,23 @@ function harness() {
 		emitEvent: (sid: string, event: SessionEvent) => void;
 	};
 	internal.registry.add({
-		session: { sessionId: "s1", dispose: () => {}, abort } as unknown as AgentSession,
+		session: {
+			sessionId: "s1",
+			model: baseUrl ? { provider: "custom", id: "local-llm", baseUrl } : undefined,
+			dispose: () => {},
+			abort,
+		} as unknown as AgentSession,
 		unsubscribe: () => {},
 		cwd: "/tmp",
 	});
-	const received: Array<{ type: string; status?: string }> = [];
-	backend.onEvent((_sid, event) => received.push(event));
+	const received: Array<{
+		type: string;
+		status?: string;
+		timeoutMs?: number;
+		severity?: string;
+		message?: string;
+	}> = [];
+	backend.onEvent((_sid, event) => received.push(event as (typeof received)[number]));
 	return {
 		backend,
 		abort,
@@ -133,5 +144,45 @@ describe("model response silence at the backend delivery boundary", () => {
 		await vi.advanceTimersByTimeAsync(600_000);
 		expect(h.abort).toHaveBeenCalledOnce();
 		expect(h.received.some((e) => e.type === "model_wait")).toBe(false);
+	});
+	it("relaxes timeout for local/EasyTier endpoints (120s prefill hint, no abort at 300s, timeout at 1200s)", async () => {
+		const h = harness("http://10.126.126.5:8080/v1");
+		h.emit({ type: "turn_start" });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(h.received.some((e) => e.type === "model_wait")).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(h.received).toContainEqual(
+			expect.objectContaining({ type: "model_wait", status: "waiting", timeoutMs: 1_200_000 }),
+		);
+		expect(h.received).toContainEqual(
+			expect.objectContaining({
+				type: "extension_notification",
+				severity: "info",
+				message: "本地模型正在 Prefill，请耐心等待",
+			}),
+		);
+
+		await vi.advanceTimersByTimeAsync(180_000);
+		expect(h.abort).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(900_000);
+		expect(h.abort).toHaveBeenCalledOnce();
+		expect(h.received).toContainEqual(
+			expect.objectContaining({ type: "model_wait", status: "timed-out", timeoutMs: 1_200_000 }),
+		);
+	});
+	it("keeps 300s timeout for cloud and spoofed hostnames", async () => {
+		const h = harness("https://127.0.0.1.evil.com/v1");
+		h.emit({ type: "turn_start" });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(h.received).toContainEqual(
+			expect.objectContaining({ type: "model_wait", status: "waiting", timeoutMs: 300_000 }),
+		);
+		await vi.advanceTimersByTimeAsync(240_000);
+		expect(h.abort).toHaveBeenCalledOnce();
+		expect(h.received).toContainEqual(
+			expect.objectContaining({ type: "model_wait", status: "timed-out", timeoutMs: 300_000 }),
+		);
 	});
 });

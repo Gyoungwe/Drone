@@ -4,15 +4,26 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { runClock } from "../nsh-host/run-clock";
 import { slimBulkyEvent, slimMessageUpdate } from "../session/event-slim";
 import { bridgeHarnessEntry } from "../session/harness-entry-bridge";
+import { estimateContextChars } from "../session/local-endpoint";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import { getAgentDir } from "../session-engine/engine";
-import { createEventPipeline, type Stage } from "../session-engine/event-pipeline";
+import {
+	createEventPipeline,
+	createSilentTruncationStage,
+	type Stage,
+} from "../session-engine/event-pipeline";
 import { globalToolManifest, type ToolManifest } from "../tools/manifest";
 
 type EventHandler = (sessionId: string, event: SessionEvent) => void;
+
+export interface SessionContextSnapshot {
+	readonly model?: { readonly baseUrl?: string };
+	readonly systemPrompt?: string;
+	readonly messages?: readonly unknown[];
+}
 
 export interface SessionEventServiceDeps {
 	runtime: DroneRuntime;
@@ -22,7 +33,8 @@ export interface SessionEventServiceDeps {
 	modelWait: ModelWaitMonitor;
 	traces: SessionTraces;
 	sessionTools: Map<string, ToolManifest>;
-	hasSession: (sessionId: string) => boolean;
+	hasSession?: (sessionId: string) => boolean;
+	getSession?: (sessionId: string) => SessionContextSnapshot | undefined;
 	abort: (sessionId: string) => Promise<void>;
 	onAgentEnd?: (sessionId: string) => void;
 	onAgentSettled?: (sessionId: string) => void;
@@ -41,7 +53,7 @@ export class SessionEventService {
 
 	emit(sessionId: string, input: SessionEvent): void {
 		// Activity is host metadata; hidden provider deltas must still prevent a false silence timeout.
-		this.deps.modelWait.inspect(sessionId, input);
+		this.deps.modelWait.inspect(sessionId, input, this.deps.getSession?.(sessionId)?.model?.baseUrl);
 		const projected = this.deps.projectDelivery ? this.deps.projectDelivery(sessionId, input) : input;
 		if (!projected) return;
 		const observed = runClock(this.deps.eventRates).observe(sessionId, projected);
@@ -129,6 +141,28 @@ export class SessionEventService {
 					return current;
 				},
 			},
+			createSilentTruncationStage<string>({
+				estimateInputChars: (sid, current) => {
+					const session = this.deps.getSession?.(sid);
+					if (!session) return undefined;
+					const exclude = current.type === "message_end" ? current.message : undefined;
+					return estimateContextChars(session.systemPrompt, session.messages, exclude);
+				},
+				onTruncation: (sid, report) => {
+					this.deps.log.info("silent context truncation detected", sid, report);
+					for (const handler of this.handlers) {
+						try {
+							handler(sid, {
+								type: "extension_notification",
+								severity: "warning",
+								message: report.message,
+							});
+						} catch {
+							/* isolated */
+						}
+					}
+				},
+			}),
 		];
 		createEventPipeline(stages, {
 			onError: ({ stage, error }) =>

@@ -136,7 +136,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			modelWait: service.modelWait,
 			traces: service.traces,
 			sessionTools: service.sessionTools,
-			hasSession: (sessionId) => service.registry.has(sessionId),
+			getSession: (sessionId) => service.registry.get(sessionId)?.session,
 			abort: (sessionId) => service.abort(sessionId),
 			onAgentEnd: (sessionId) => {
 				service.lifecycle.invalidateListCache();

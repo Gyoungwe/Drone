@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionMeta } from "@drone/shared";
 import {
@@ -7,6 +6,7 @@ import {
 	LEGACY_ANTIGRAVITY_PROVIDER_ID,
 	normalizeAntigravityProviderId,
 } from "../../session-engine/antigravity-cli-login";
+import { detachString, forEachJsonlLine } from "../../storage/jsonl-stream";
 import { preferences } from "../state";
 import type { ContextUsageSnapshot, NshHostContext } from "../types";
 
@@ -83,26 +83,24 @@ function readModelsJsonContextWindow(
 
 export async function readPersistedSessionModel(sessionFile: string): Promise<SessionModelRefLike | null> {
 	if (!sessionFile) return null;
-	let content: string;
+	let last: SessionModelRefLike | null = null;
 	try {
-		content = await readFile(sessionFile, "utf8");
+		await forEachJsonlLine(sessionFile, (line) => {
+			const trimmed = line.trim();
+			if (!trimmed.includes('"model_change"')) return;
+			try {
+				const entry: unknown = JSON.parse(trimmed);
+				if (!isRecord(entry) || entry.type !== "model_change") return;
+				if (typeof entry.provider !== "string" || typeof entry.modelId !== "string") return;
+				const provider = detachString(normalizeAntigravityProviderId(entry.provider));
+				const modelId = detachString(entry.modelId.trim());
+				if (provider && modelId) last = { provider, modelId };
+			} catch {
+				// Skip malformed JSONL lines.
+			}
+		});
 	} catch {
 		return null;
-	}
-	let last: SessionModelRefLike | null = null;
-	for (const line of content.split(/\r?\n/u)) {
-		const trimmed = line.trim();
-		if (!trimmed) continue;
-		try {
-			const entry: unknown = JSON.parse(trimmed);
-			if (!isRecord(entry) || entry.type !== "model_change") continue;
-			if (typeof entry.provider !== "string" || typeof entry.modelId !== "string") continue;
-			const provider = normalizeAntigravityProviderId(entry.provider);
-			const modelId = entry.modelId.trim();
-			if (provider && modelId) last = { provider, modelId };
-		} catch {
-			// Skip malformed JSONL lines.
-		}
 	}
 	return last;
 }

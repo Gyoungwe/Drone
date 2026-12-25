@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
-import { dirname, join, parse, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve } from "node:path";
+import { detachString, forEachJsonlLineFromFdSync } from "../../storage/jsonl-stream";
 import type * as T from "../types";
 import {
 	aggregateBentoUsage,
@@ -7,7 +8,10 @@ import {
 	type DailyTokenStats,
 } from "./settings-usage-bento";
 import {
+	addTokenCounts,
+	emptyDaySlice,
 	emptyTokenTotals,
+	type ParsedDaySlice,
 	type ParsedSessionFile,
 	parseSessionFileDetail,
 	roundUsd,
@@ -34,6 +38,7 @@ interface FileMeta {
 
 const MAX_SCAN_DEPTH = 4;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const STREAM_BATCH_BYTES = 512 * 1024;
 const MAX_CACHE_ENTRIES = 2000;
 const HEATMAP_DAYS = 371;
 const NOFOLLOW_FLAG = fs.constants.O_NOFOLLOW ?? 0;
@@ -98,6 +103,80 @@ function scanJsonlFiles(dir: string, depth: number, out: FileMeta[]): void {
 	}
 }
 
+function mergeDaySlice(dst: ParsedDaySlice, src: ParsedDaySlice): void {
+	addTokenCounts(dst.tokens, src.tokens);
+	dst.reasoningTokens += src.reasoningTokens;
+	dst.systemChars += src.systemChars;
+	dst.userChars += src.userChars;
+	dst.toolChars += src.toolChars;
+	dst.turns += src.turns;
+	dst.priced = dst.priced || src.priced;
+	dst.toolCalls += src.toolCalls;
+	dst.toolExecMs += src.toolExecMs;
+	dst.toolErrors += src.toolErrors;
+	dst.modelTotalMs += src.modelTotalMs;
+	dst.otherMs += src.otherMs;
+	dst.granularCount += src.granularCount;
+	dst.firstTokenMs += src.firstTokenMs;
+	dst.thinkingMs += src.thinkingMs;
+	dst.toolArgsMs += src.toolArgsMs;
+	dst.outputMs += src.outputMs;
+	for (const [k, v] of src.models) {
+		const prev = dst.models.get(k);
+		if (prev) {
+			addTokenCounts(prev, v);
+			if (v.lastUsedAt > prev.lastUsedAt) prev.lastUsedAt = detachString(v.lastUsedAt);
+		} else {
+			dst.models.set(detachString(k), { ...v, lastUsedAt: detachString(v.lastUsedAt) });
+		}
+	}
+	for (const [k, v] of src.tools) {
+		const prev = dst.tools.get(k);
+		dst.tools.set(detachString(k), {
+			count: (prev?.count ?? 0) + v.count,
+			lastUsedAt: prev && prev.lastUsedAt > v.lastUsedAt ? prev.lastUsedAt : detachString(v.lastUsedAt),
+		});
+	}
+	for (const [k, count] of src.commands) {
+		dst.commands.set(detachString(k), (dst.commands.get(k) ?? 0) + count);
+	}
+}
+
+function parseSessionFdStreaming(fd: number, fallbackMs: number, filePath: string): ParsedSessionFile {
+	const defaultId = basename(filePath, ".jsonl");
+	const acc: ParsedSessionFile = { sessionId: defaultId, cwd: "", days: new Map() };
+	const parseState: { lastEventMs?: number } = {};
+	let batch: string[] = [];
+	let batchBytes = 0;
+
+	const flushBatch = (): void => {
+		if (batch.length === 0) return;
+		const chunk = parseSessionFileDetail(batch.join("\n"), fallbackMs, filePath, parseState);
+		batch = [];
+		batchBytes = 0;
+		if (chunk.sessionId !== defaultId) acc.sessionId = detachString(chunk.sessionId);
+		if (chunk.cwd) acc.cwd = detachString(chunk.cwd);
+		for (const [day, srcSlice] of chunk.days) {
+			let dstSlice = acc.days.get(day);
+			if (!dstSlice) {
+				dstSlice = emptyDaySlice();
+				acc.days.set(detachString(day), dstSlice);
+			}
+			mergeDaySlice(dstSlice, srcSlice);
+		}
+	};
+
+	forEachJsonlLineFromFdSync(fd, (line) => {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("{")) return;
+		batch.push(trimmed);
+		batchBytes += trimmed.length + 1;
+		if (batchBytes >= STREAM_BATCH_BYTES) flushBatch();
+	});
+	flushBatch();
+	return acc;
+}
+
 function readCachedFile(file: FileMeta): ParsedSessionFile | undefined {
 	const hit = fileCache.get(file.path);
 	if (
@@ -117,19 +196,18 @@ function readCachedFile(file: FileMeta): ParsedSessionFile | undefined {
 	} catch {
 		return undefined;
 	}
-	let content: string;
+	let parsed: ParsedSessionFile;
 	let st: fs.Stats;
 	try {
 		st = fs.fstatSync(fd);
 		if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) return undefined;
-		content = fs.readFileSync(fd, "utf8");
+		parsed = parseSessionFdStreaming(fd, st.mtimeMs, file.path);
 		cacheStats.diskReads += 1;
 	} catch {
 		return undefined;
 	} finally {
 		fs.closeSync(fd);
 	}
-	const parsed = parseSessionFileDetail(content, st.mtimeMs, file.path);
 	if (!fileCache.has(file.path) && fileCache.size >= MAX_CACHE_ENTRIES) {
 		const oldest = fileCache.keys().next().value;
 		if (oldest !== undefined) fileCache.delete(oldest);
