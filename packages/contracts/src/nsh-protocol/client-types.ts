@@ -56,6 +56,8 @@ export interface ProcessTraceStep {
 	readonly detail?: string;
 	readonly durationMs?: number;
 	readonly status: "running" | "done" | "error";
+	readonly degradedToLexical?: boolean;
+	readonly embeddingUnavailableReason?: string;
 }
 
 export interface SubBotReceiptArtifact {

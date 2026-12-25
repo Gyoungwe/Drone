@@ -1,4 +1,16 @@
-import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+	closeSync,
+	existsSync,
+	constants as fsConstants,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type {
@@ -10,6 +22,101 @@ import type {
 import type { RoutineScreen } from "../dispatch/dispatcher";
 import { SettingsManager } from "../session-engine/sdk";
 import type { HostLocalEmbeddingLike } from "./local-embed-host";
+import {
+	ALLOWED_LOCAL_EMBED_MODELS,
+	DEFAULT_LOCAL_EMBED_MODEL,
+	sanitizeLocalEmbedError,
+} from "./local-embed-status";
+
+function isSymlinkPath(path: string): boolean {
+	try {
+		return lstatSync(path).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+export function readSelectedLocalEmbedModel(agentDir: string): string {
+	const droneDir = join(agentDir, "drone");
+	const embedDir = join(droneDir, "local-embed");
+	const filePath = join(embedDir, "selected-model.json");
+	if (isSymlinkPath(droneDir) || isSymlinkPath(embedDir) || isSymlinkPath(filePath)) {
+		return DEFAULT_LOCAL_EMBED_MODEL;
+	}
+	let fd: number | undefined;
+	try {
+		const stat = lstatSync(filePath);
+		if (!stat.isFile() || stat.size > 4096) return DEFAULT_LOCAL_EMBED_MODEL;
+		fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+		const parsed = JSON.parse(readFileSync(fd, "utf8")) as unknown;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return DEFAULT_LOCAL_EMBED_MODEL;
+		}
+		const raw = (parsed as Record<string, unknown>).modelId;
+		if (typeof raw !== "string") return DEFAULT_LOCAL_EMBED_MODEL;
+		const trimmed = raw.trim();
+		return ALLOWED_LOCAL_EMBED_MODELS.has(trimmed) ? trimmed : DEFAULT_LOCAL_EMBED_MODEL;
+	} catch {
+		return DEFAULT_LOCAL_EMBED_MODEL;
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Ignore close errors on read.
+			}
+		}
+	}
+}
+
+export function writeSelectedLocalEmbedModel(agentDir: string, modelId: string): void {
+	const trimmed = modelId.trim();
+	if (!ALLOWED_LOCAL_EMBED_MODELS.has(trimmed)) return;
+	const droneDir = join(agentDir, "drone");
+	const embedDir = join(droneDir, "local-embed");
+	const filePath = join(embedDir, "selected-model.json");
+	if (isSymlinkPath(droneDir) || isSymlinkPath(embedDir) || isSymlinkPath(filePath)) return;
+	let tmpPath: string | undefined;
+	let fd: number | undefined;
+	try {
+		mkdirSync(embedDir, { recursive: true, mode: 0o700 });
+		if (isSymlinkPath(droneDir) || isSymlinkPath(embedDir) || isSymlinkPath(filePath)) return;
+		tmpPath = join(
+			embedDir,
+			`.selected-model.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`,
+		);
+		fd = openSync(
+			tmpPath,
+			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0),
+			0o600,
+		);
+		writeFileSync(fd, `${JSON.stringify({ modelId: trimmed })}\n`, "utf8");
+		closeSync(fd);
+		fd = undefined;
+		renameSync(tmpPath, filePath);
+		tmpPath = undefined;
+	} catch (error) {
+		console.warn(
+			"[local-embed] failed to persist selected model:",
+			sanitizeLocalEmbedError(error, "write-failed"),
+		);
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Ignore close errors.
+			}
+		}
+		if (tmpPath) {
+			try {
+				unlinkSync(tmpPath);
+			} catch {
+				// Ignore cleanup errors.
+			}
+		}
+	}
+}
 
 type Service = {
 	decisionModel: {
@@ -43,7 +150,9 @@ type Service = {
 		dispose(): Promise<void>;
 	};
 	localEmbedding?: HostLocalEmbeddingLike;
-	createLocalEmbedding?: () => HostLocalEmbeddingLike;
+	createLocalEmbedding?: (modelId?: string) => HostLocalEmbeddingLike;
+	saveSelectedModel?: (modelId: string) => void;
+	selectedLocalEmbedModel?: string;
 	screen: RoutineScreen;
 };
 /** Resolve user-installed enabled pi-fastbrain first, falling back to the bundled copy in extensionRoots. */
@@ -106,9 +215,26 @@ export function loadFastbrain(
 	try {
 		const library = load("@gyoungwe/pi-fastbrain/service");
 		const service = library.openService(agentDir);
-		return typeof library.createLocalEmbeddingService === "function"
-			? { ...service, createLocalEmbedding: () => library.createLocalEmbeddingService({ agentDir }) }
-			: service;
+		if (typeof library.createLocalEmbeddingService !== "function") return service;
+		const createLocalEmbedding = (modelId?: string): HostLocalEmbeddingLike =>
+			library.createLocalEmbeddingService({ agentDir, ...(modelId ? { modelId } : {}) });
+		const saveSelectedModel = (modelId: string): void => {
+			writeSelectedLocalEmbedModel(agentDir(), modelId);
+		};
+		const selectedModel = readSelectedLocalEmbedModel(agentDir());
+		let localEmbedding: HostLocalEmbeddingLike | undefined = service.localEmbedding;
+		if (selectedModel !== DEFAULT_LOCAL_EMBED_MODEL) {
+			const previous = localEmbedding;
+			localEmbedding = createLocalEmbedding(selectedModel);
+			void previous?.dispose().catch(() => undefined);
+		}
+		return {
+			...service,
+			localEmbedding,
+			createLocalEmbedding,
+			saveSelectedModel,
+			selectedLocalEmbedModel: selectedModel,
+		};
 	} catch {
 		console.warn("Optional pi-fastbrain service unavailable");
 		return undefined;

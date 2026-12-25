@@ -37,7 +37,9 @@ export type LocalEmbedProgressEvent = {
 
 export interface NshLocalEmbedRpcMethods {
 	"settings.localEmbedStatus": () => Promise<LocalEmbedStatusSnapshot>;
-	"settings.localEmbedInstall": () => Promise<LocalEmbedStatusSnapshot>;
-	"settings.localEmbedUpdate": () => Promise<LocalEmbedStatusSnapshot>;
+	"settings.localEmbedInstall": (options?: {
+		readonly modelId?: string;
+	}) => Promise<LocalEmbedStatusSnapshot>;
+	"settings.localEmbedUpdate": (options?: { readonly modelId?: string }) => Promise<LocalEmbedStatusSnapshot>;
 	"settings.localEmbedUnload": () => Promise<LocalEmbedUnloadResult>;
 }
