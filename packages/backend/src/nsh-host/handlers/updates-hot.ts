@@ -1,25 +1,8 @@
 import { fetchAllowlistedBytes } from "../nsh-updater";
-import {
-	MAX_UI_BUNDLE_BYTES,
-	type NshHotManifest,
-	resolveHotUpdatePublicKeys,
-	verifyNshHotManifest,
-} from "../nsh-updater-crypto";
-import {
-	applyUiNshPackageUpdate,
-	hasEmbeddedNshPkgTrust,
-	removeStagedUiNshPackage,
-	resolveNshPkgBaseDir,
-	resolveNshPkgNextPath,
-	type StagedFileIdentity,
-} from "../nsh-updater-nshpkg";
-import {
-	type ApplyHotUpdateUiState,
-	applyHotUpdateToSlot,
-	readHotSlotsState,
-	resolveHotSlotsDir,
-} from "../nsh-updater-slots";
-import { applyUiHotUpdate, restoreUiFromBackup } from "../nsh-updater-ui";
+import { type NshHotManifest, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
+import { removeStagedUiNshPackage } from "../nsh-updater-nshpkg";
+import { applyHotUpdateToSlot, readHotSlotsState, resolveHotSlotsDir } from "../nsh-updater-slots";
+import { restoreUiFromBackup } from "../nsh-updater-ui";
 import {
 	type HotUpdateApplyResult,
 	type NshHostContext,
@@ -27,19 +10,31 @@ import {
 	type UpdateChannel,
 	type UpdateCheckResult,
 } from "../types";
+import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import {
 	buildUpdateStatus,
 	effectiveHighWaterSeq,
 	effectiveVersion,
-	emitUpdateProgress,
 	resolveShellVersion,
 	type UpdateHandlerOptions,
 } from "./updates-env";
-import { CORE_DOWNLOAD_TIMEOUT_MS, isWindowsFileLockError, UI_DOWNLOAD_TIMEOUT_MS } from "./updates-policy";
+import {
+	applyVerifiedUiBundle,
+	createByteProgressEmitter,
+	emitIfNotSilent,
+	type StagedNextPkgRollback,
+} from "./updates-hot-ui";
+import { countActiveRunningSessions } from "./updates-interrupted";
+import { CORE_DOWNLOAD_TIMEOUT_MS } from "./updates-policy";
 
 const MAX_TARBALL_BYTES = 128 * 1024 * 1024;
-const WINDOWS_UI_LOCK_MESSAGE =
-	"UI 文件正被运行中的进程占用，本次已跳过 UI 热替换，将在重启或升级安装包后生效 / UI files are locked by a running process on Windows";
+
+export interface ApplyHotUpdateRunOptions {
+	readonly silent?: boolean;
+	readonly isBackgroundStage?: boolean;
+	readonly signal?: AbortSignal;
+	readonly prechecked?: EvaluatedCheck;
+}
 
 export interface EvaluatedCheck {
 	readonly result: UpdateCheckResult;
@@ -55,139 +50,6 @@ export interface EvaluatedCheck {
 	readonly slotId: string | null;
 }
 
-interface StagedNextPkgRollback {
-	readonly targetPath: string;
-	readonly sha256: string;
-	readonly stagedIdentity: StagedFileIdentity;
-}
-
-async function applyVerifiedUiNshPackage(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	platform: NodeJS.Platform,
-	manifest: NshHotManifest,
-	remote: { readonly uiPackageUrl?: string | null; readonly loopbackBaseUrl?: string },
-	steps: string[],
-): Promise<{
-	readonly uiState?: ApplyHotUpdateUiState;
-	readonly uiSkippedReason?: string;
-	readonly stagedNextPkg?: StagedNextPkgRollback;
-}> {
-	const uiPkg = manifest.uiPackage;
-	if (!uiPkg) return {};
-	if (!remote.uiPackageUrl) {
-		return { uiSkippedReason: `UI package asset URL missing: ${uiPkg.filename}` };
-	}
-	const targetNextPath = resolveNshPkgNextPath(env, platform);
-	const baseDir = resolveNshPkgBaseDir(env, platform);
-	if (!targetNextPath || !baseDir) {
-		return { uiSkippedReason: `Unable to resolve updates/next.nshpkg path for platform ${platform}` };
-	}
-	emitUpdateProgress(ctx, "downloading", 72, `Downloading ${uiPkg.filename}`, manifest.version);
-	try {
-		const pkgBytes = await fetchAllowlistedBytes(remote.uiPackageUrl, {
-			fetchImpl: opts.fetchImpl,
-			timeoutMs: UI_DOWNLOAD_TIMEOUT_MS,
-			maxBytes: MAX_UI_BUNDLE_BYTES,
-			allowLoopbackBaseUrl: remote.loopbackBaseUrl,
-		});
-		if (pkgBytes.byteLength !== uiPkg.bytes) {
-			throw new Error(`UI .nshpkg size mismatch: expected ${uiPkg.bytes}, got ${pkgBytes.byteLength}`);
-		}
-		const applied = applyUiNshPackageUpdate(
-			{
-				pkgBuffer: pkgBytes,
-				expectedSha256: uiPkg.sha256,
-				expectedBytes: uiPkg.bytes,
-				targetNextPath,
-				baseDir,
-				...(env.DRONE_NSH_UI_DIR ? { forbiddenUiDir: env.DRONE_NSH_UI_DIR } : {}),
-			},
-			platform,
-		);
-		steps.push(`ui:nshpkg:${applied.sha256.slice(0, 8)}`);
-		return {
-			uiState: { applied: true, backupDir: null, targetDir: null, bundleSha256: applied.sha256 },
-			stagedNextPkg: {
-				targetPath: applied.targetPath,
-				sha256: applied.sha256,
-				stagedIdentity: applied.stagedIdentity,
-			},
-		};
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
-		emitUpdateProgress(ctx, "error", 100, reason, manifest.version);
-		throw error;
-	}
-}
-
-async function applyVerifiedUiBundle(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	platform: NodeJS.Platform,
-	slotsDir: string,
-	slotId: string,
-	manifest: NshHotManifest,
-	remote: {
-		readonly uiTarballUrl?: string | null;
-		readonly uiPackageUrl?: string | null;
-		readonly loopbackBaseUrl?: string;
-	},
-	steps: string[],
-): Promise<{
-	readonly uiState?: ApplyHotUpdateUiState;
-	readonly uiSkippedReason?: string;
-	readonly stagedNextPkg?: StagedNextPkgRollback;
-}> {
-	if (!opts.uiHotUpdateImpl && manifest.uiPackage && hasEmbeddedNshPkgTrust(env, platform)) {
-		return applyVerifiedUiNshPackage(ctx, opts, env, platform, manifest, remote, steps);
-	}
-	if (!manifest.uiBundle) return {};
-	if (!remote.uiTarballUrl) {
-		return { uiSkippedReason: `UI bundle asset URL missing: ${manifest.uiBundle.filename}` };
-	}
-	emitUpdateProgress(ctx, "downloading", 72, `Downloading ${manifest.uiBundle.filename}`, manifest.version);
-	let uiBytes: Buffer;
-	try {
-		uiBytes = await fetchAllowlistedBytes(remote.uiTarballUrl, {
-			fetchImpl: opts.fetchImpl,
-			timeoutMs: UI_DOWNLOAD_TIMEOUT_MS,
-			maxBytes: MAX_UI_BUNDLE_BYTES,
-			allowLoopbackBaseUrl: remote.loopbackBaseUrl,
-		});
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
-		emitUpdateProgress(ctx, "error", 100, reason, manifest.version);
-		throw error;
-	}
-	const applyUi = opts.uiHotUpdateImpl ?? applyUiHotUpdate;
-	try {
-		const uiRes = applyUi({
-			slotsDir,
-			slotId,
-			uiBundle: manifest.uiBundle,
-			uiTarballBytes: uiBytes,
-			env,
-		});
-		if (uiRes.applied) {
-			steps.push(`ui:applied:${manifest.uiBundle.bundleSha256.slice(0, 8)}`);
-			return { uiState: uiRes };
-		}
-		steps.push("ui:skipped");
-		return { uiSkippedReason: uiRes.skippedReason };
-	} catch (error) {
-		if (platform === "win32" && isWindowsFileLockError(error)) {
-			steps.push("ui:skipped:locked");
-			return { uiSkippedReason: WINDOWS_UI_LOCK_MESSAGE };
-		}
-		const reason = error instanceof Error ? error.message : String(error);
-		emitUpdateProgress(ctx, "error", 100, reason, manifest.version);
-		throw error;
-	}
-}
-
 async function verifyAndDownloadCoreTarball(
 	ctx: NshHostContext,
 	opts: UpdateHandlerOptions,
@@ -196,10 +58,11 @@ async function verifyAndDownloadCoreTarball(
 	highWaterSeq: number,
 	checked: EvaluatedCheck,
 	steps: string[],
+	runOpts?: ApplyHotUpdateRunOptions,
 ) {
 	const { manifest, remote } = checked;
 	const fail = (code: string, reason: string, version?: string): NshHostError => {
-		emitUpdateProgress(ctx, "error", 100, reason, version);
+		emitIfNotSilent(ctx, runOpts?.silent, "error", 100, reason, version);
 		return new NshHostError(code, reason);
 	};
 	if (!checked.result.verified || !manifest || !remote.rawManifestBytes || !remote.sigBase64) {
@@ -215,15 +78,39 @@ async function verifyAndDownloadCoreTarball(
 	if (!remote.tarballUrl) {
 		throw fail("UPDATE_ASSET_MISSING", `Tarball asset not found: ${manifest.bundle.filename}`);
 	}
-	emitUpdateProgress(ctx, "downloading", 35, `Downloading ${manifest.bundle.filename}`, manifest.version);
+	emitIfNotSilent(
+		ctx,
+		runOpts?.silent,
+		"downloading",
+		35,
+		`Downloading ${manifest.bundle.filename}`,
+		manifest.version,
+	);
 	const tarballBytes = await fetchAllowlistedBytes(remote.tarballUrl, {
 		fetchImpl: opts.fetchImpl,
 		timeoutMs: CORE_DOWNLOAD_TIMEOUT_MS,
+		...(opts.stallTimeoutMs !== undefined ? { stallTimeoutMs: opts.stallTimeoutMs } : {}),
 		maxBytes: MAX_TARBALL_BYTES,
 		allowLoopbackBaseUrl: remote.loopbackBaseUrl,
+		signal: runOpts?.signal,
+		onProgress: createByteProgressEmitter(
+			ctx,
+			manifest.version,
+			`Downloading ${manifest.bundle.filename}`,
+			35,
+			62,
+			runOpts?.silent,
+		),
 	});
 	steps.push(`downloaded:${tarballBytes.byteLength}B`);
-	emitUpdateProgress(ctx, "verifying", 65, "Verifying Ed25519 signature and SHA-256", manifest.version);
+	emitIfNotSilent(
+		ctx,
+		runOpts?.silent,
+		"verifying",
+		65,
+		"Verifying Ed25519 signature and SHA-256",
+		manifest.version,
+	);
 	const fullVerify = verifyNshHotManifest(remote.rawManifestBytes, remote.sigBase64, {
 		highWaterSeq,
 		shellVersion,
@@ -246,6 +133,7 @@ function commitSlotWithUiRollback(
 	params: Parameters<typeof applyHotUpdateToSlot>[0],
 	version: string,
 	stagedNextPkg?: StagedNextPkgRollback,
+	silent?: boolean,
 ) {
 	const failApply = (reason: string): never => {
 		if (stagedNextPkg) {
@@ -253,7 +141,7 @@ function commitSlotWithUiRollback(
 		} else if (params.uiState?.applied) {
 			restoreUiFromBackup(params.uiState.backupDir, params.uiState.targetDir);
 		}
-		emitUpdateProgress(ctx, "error", 100, reason, version);
+		emitIfNotSilent(ctx, silent, "error", 100, reason, version);
 		throw new NshHostError("UPDATE_APPLY_FAILED", reason);
 	};
 	let applied: ReturnType<typeof applyHotUpdateToSlot>;
@@ -266,13 +154,147 @@ function commitSlotWithUiRollback(
 	return applied;
 }
 
+function buildApplyResult(params: {
+	readonly previousVersion: string;
+	readonly status: ReturnType<typeof buildUpdateStatus>;
+	readonly applied: {
+		readonly state: { readonly activeSlot: string | null };
+		readonly superseded?: boolean;
+	};
+	readonly steps: readonly string[];
+	readonly manifest: NshHotManifest;
+	readonly uiApplied: boolean;
+	readonly uiSkippedReason?: string;
+}): HotUpdateApplyResult & { readonly superseded?: boolean } {
+	return {
+		ok: true,
+		previousVersion: params.previousVersion,
+		activeVersion: params.status.currentVersion,
+		activeSlot: params.applied.state.activeSlot,
+		highWaterSeq: params.status.highWaterSeq,
+		restartRecommended: params.status.restartRecommended,
+		steps: params.steps,
+		status: params.status,
+		...(params.applied.superseded ? { superseded: true } : {}),
+		...(params.manifest.uiBundle || params.manifest.uiPackage
+			? {
+					uiApplied: params.uiApplied,
+					...(params.uiSkippedReason ? { uiSkippedReason: params.uiSkippedReason } : {}),
+				}
+			: {}),
+	};
+}
+
+function buildSlotCommitParams(params: {
+	readonly slotsDir: string;
+	readonly slotId: string;
+	readonly manifest: NshHotManifest;
+	readonly rawManifestBytes: Uint8Array;
+	readonly sigBase64: string;
+	readonly tarballBytes: Uint8Array;
+	readonly env: NodeJS.ProcessEnv;
+	readonly checked: EvaluatedCheck;
+	readonly uiState?: Parameters<typeof applyHotUpdateToSlot>[0]["uiState"];
+	readonly stagedNshPkg?: StagedNextPkgRollback;
+	readonly selfCheckImpl?: UpdateHandlerOptions["selfCheckImpl"];
+	readonly runOpts?: ApplyHotUpdateRunOptions;
+}): Parameters<typeof applyHotUpdateToSlot>[0] {
+	return {
+		slotsDir: params.slotsDir,
+		slotId: params.slotId,
+		manifest: params.manifest,
+		rawManifestBytes: params.rawManifestBytes,
+		sigBase64: params.sigBase64,
+		tarballBytes: params.tarballBytes,
+		runningSlot: params.env.DRONE_ACTIVE_HOT_SLOT?.trim() || null,
+		isBackgroundStage: params.runOpts?.isBackgroundStage === true,
+		stagedNotesZh:
+			params.checked.result.notesZh ?? sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+		stagedNotesEn:
+			params.checked.result.notesEn ?? sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+		...(params.checked.result.changelogEntries
+			? { stagedChangelog: params.checked.result.changelogEntries }
+			: {}),
+		...(params.uiState ? { uiState: params.uiState } : {}),
+		...(params.stagedNshPkg ? { stagedNshPkg: params.stagedNshPkg } : {}),
+		...(params.selfCheckImpl ? { selfCheck: params.selfCheckImpl } : {}),
+	};
+}
+
+async function stageVerifiedBundles(params: {
+	readonly ctx: NshHostContext;
+	readonly opts: UpdateHandlerOptions;
+	readonly env: NodeJS.ProcessEnv;
+	readonly platform: NodeJS.Platform;
+	readonly slotsDir: string;
+	readonly shellVersion: string;
+	readonly highWaterSeq: number;
+	readonly checked: EvaluatedCheck;
+	readonly steps: string[];
+	readonly runOpts?: ApplyHotUpdateRunOptions;
+}) {
+	const core = await verifyAndDownloadCoreTarball(
+		params.ctx,
+		params.opts,
+		params.env,
+		params.shellVersion,
+		params.highWaterSeq,
+		params.checked,
+		params.steps,
+		params.runOpts,
+	);
+	const ui = await applyVerifiedUiBundle(
+		params.ctx,
+		params.opts,
+		params.env,
+		params.platform,
+		params.slotsDir,
+		core.fullVerify.slotId,
+		core.fullVerify.manifest,
+		core.remote,
+		params.steps,
+		params.runOpts,
+	);
+	emitIfNotSilent(
+		params.ctx,
+		params.runOpts?.silent,
+		"extracting",
+		80,
+		"Extracting bundle into A/B slot",
+		core.fullVerify.manifest.version,
+	);
+	const slotParams = buildSlotCommitParams({
+		slotsDir: params.slotsDir,
+		slotId: core.fullVerify.slotId,
+		manifest: core.fullVerify.manifest,
+		rawManifestBytes: core.rawManifestBytes,
+		sigBase64: core.sigBase64,
+		tarballBytes: core.tarballBytes,
+		env: params.env,
+		checked: params.checked,
+		uiState: ui.uiState,
+		stagedNshPkg: ui.stagedNextPkg,
+		selfCheckImpl: params.opts.selfCheckImpl,
+		runOpts: params.runOpts,
+	});
+	const applied = commitSlotWithUiRollback(
+		params.ctx,
+		slotParams,
+		core.fullVerify.manifest.version,
+		ui.stagedNextPkg,
+		params.runOpts?.silent,
+	);
+	return { applied, manifest: core.fullVerify.manifest, ui };
+}
+
 export async function runApplyHotUpdate(
 	ctx: NshHostContext,
 	opts: UpdateHandlerOptions,
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 	performCheck: () => Promise<EvaluatedCheck>,
-): Promise<HotUpdateApplyResult> {
+	runOpts?: ApplyHotUpdateRunOptions,
+): Promise<HotUpdateApplyResult & { readonly superseded?: boolean }> {
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
 	const shellVersion = resolveShellVersion(opts, env);
 	const prev = readHotSlotsState(slotsDir);
@@ -280,61 +302,43 @@ export async function runApplyHotUpdate(
 	const channel: UpdateChannel = prev.channel ?? "stable";
 	const steps: string[] = [];
 
-	emitUpdateProgress(ctx, "checking", 10, "Checking signed NSH hot-update manifest");
-	const checked = await performCheck();
+	emitIfNotSilent(ctx, runOpts?.silent, "checking", 10, "Checking signed NSH hot-update manifest");
+	const checked = runOpts?.prechecked ?? (await performCheck());
 	steps.push(`checked:${checked.result.latestVersion}`);
 
-	const core = await verifyAndDownloadCoreTarball(
-		ctx,
-		opts,
-		env,
-		shellVersion,
-		effectiveHighWaterSeq(prev, channel),
-		checked,
-		steps,
-	);
-	const { fullVerify, tarballBytes, rawManifestBytes, sigBase64, remote } = core;
-	const { uiState, uiSkippedReason, stagedNextPkg } = await applyVerifiedUiBundle(
+	const highWaterSeq = effectiveHighWaterSeq(prev, channel);
+	const { applied, manifest, ui } = await stageVerifiedBundles({
 		ctx,
 		opts,
 		env,
 		platform,
 		slotsDir,
-		fullVerify.slotId,
-		fullVerify.manifest,
-		remote,
+		shellVersion,
+		highWaterSeq,
+		checked,
 		steps,
-	);
-	emitUpdateProgress(ctx, "extracting", 80, "Extracting bundle into A/B slot", fullVerify.manifest.version);
-	const applied = commitSlotWithUiRollback(
-		ctx,
-		{
-			slotsDir,
-			slotId: fullVerify.slotId,
-			manifest: fullVerify.manifest,
-			rawManifestBytes,
-			sigBase64,
-			tarballBytes,
-			...(uiState ? { uiState } : {}),
-			...(opts.selfCheckImpl ? { selfCheck: opts.selfCheckImpl } : {}),
-		},
-		fullVerify.manifest.version,
-		stagedNextPkg,
-	);
+		runOpts,
+	});
 	steps.push(`switched:${applied.state.activeSlot}`);
-	const status = buildUpdateStatus(shellVersion, applied.state, env, platform);
-	emitUpdateProgress(ctx, "done", 100, `Updated to ${status.currentVersion}`, status.currentVersion);
-	return {
-		ok: true,
+	const status = buildUpdateStatus(shellVersion, applied.state, env, platform, {
+		slotsDir,
+		activeSessionsCount: countActiveRunningSessions(ctx),
+	});
+	emitIfNotSilent(
+		ctx,
+		runOpts?.silent,
+		"done",
+		100,
+		`Updated to ${status.currentVersion}`,
+		status.currentVersion,
+	);
+	return buildApplyResult({
 		previousVersion,
-		activeVersion: status.currentVersion,
-		activeSlot: applied.state.activeSlot,
-		highWaterSeq: status.highWaterSeq,
-		restartRecommended: status.restartRecommended,
-		steps,
 		status,
-		...(fullVerify.manifest.uiBundle || fullVerify.manifest.uiPackage
-			? { uiApplied: Boolean(uiState?.applied), ...(uiSkippedReason ? { uiSkippedReason } : {}) }
-			: {}),
-	};
+		applied,
+		steps,
+		manifest,
+		uiApplied: Boolean(ui.uiState?.applied),
+		uiSkippedReason: ui.uiSkippedReason,
+	});
 }

@@ -16,6 +16,8 @@ import { syncMobileGatewayOnBoot } from "./handlers/mobile-link-handler";
 import { createResearchPlansWatcher } from "./handlers/research-plans-watcher";
 import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
+import { startBackgroundUpdateScheduler } from "./handlers/updates";
+import { captureInterruptedSessionsSnapshot } from "./handlers/updates-interrupted";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
 import type { NshRouter } from "./router";
 import { StartupCoordinator } from "./startup-coordinator";
@@ -37,6 +39,8 @@ export interface NshHostDaemonOptions {
 	readonly prewarm?: boolean;
 	readonly prewarmDelayMs?: number;
 	readonly watchResearchPlans?: boolean;
+	readonly autoUpdateCheck?: boolean;
+	readonly autoUpdateInitialDelayMs?: number;
 }
 
 export interface NshHostDaemon {
@@ -149,13 +153,23 @@ interface DaemonInitHooks {
 
 function scheduleDaemonBackground(
 	options: NshHostDaemonOptions,
-	ctx: Pick<NshHostContext, "agentDir" | "defaultCwd" | "backend">,
+	ctx: NshHostContext,
 	hooks: DaemonInitHooks,
 ): void {
 	if (options.watchResearchPlans !== false && !hooks.isClosed()) {
 		const watcher = createResearchPlansWatcher({ agentDir: ctx.agentDir, emitEvent: hooks.emitEvent });
 		watcher.start();
 		hooks.cleanup.add(() => watcher.stop());
+	}
+	if (
+		(options.autoUpdateCheck ?? (!options.stdio || options.stdio.input === process.stdin)) &&
+		!hooks.isClosed()
+	) {
+		startBackgroundUpdateScheduler(
+			ctx,
+			{ autoUpdateInitialDelayMs: options.autoUpdateInitialDelayMs },
+			(msg) => logBootWarn("autoUpdate", msg),
+		);
 	}
 	if (!hooks.isClosed() && options.prewarm !== false) {
 		const sleepScheduler = new SleepHygieneIdleScheduler({
@@ -197,7 +211,7 @@ function logBootWarn(label: string, error: unknown): void {
 async function initializeDaemon(
 	options: NshHostDaemonOptions,
 	hooks: DaemonInitHooks,
-): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void }> {
+): Promise<{ routes: NshRouter; backend: Partial<BackendServices>; detach: () => void; agentDir: string }> {
 	const { createNshRouter } = await import("./router");
 	const defaultCwd = options.defaultCwd ?? process.cwd();
 	const agentDir = options.agentDir ?? (await import("../session-engine/engine")).getAgentDir();
@@ -251,7 +265,7 @@ async function initializeDaemon(
 	});
 	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds);
 	scheduleDaemonBackground(options, ctx, hooks);
-	return { routes, backend, detach };
+	return { routes, backend, detach, agentDir };
 }
 
 function notifyLocalListeners(listeners: Set<(event: DroneEvent) => void>, event: DroneEvent): void {
@@ -278,6 +292,7 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	};
 	const callHost: HostCallInvoker = (method, args, timeout) => server.callHost(method, args, timeout);
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
+	let daemonAgentDir = options.agentDir;
 	let detach: (() => void) | undefined;
 	const coordinator = new StartupCoordinator();
 	const cleanup = new Set<() => void>([() => eventListeners.clear(), () => coordinator.dispose()]);
@@ -303,6 +318,7 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	const router = () =>
 		(loading ??= initializeDaemon(options, hooks).then((init) => {
 			({ backend, detach } = init);
+			daemonAgentDir = init.agentDir;
 			return init.routes;
 		}));
 	const server = new NshPipeServer({
@@ -317,6 +333,12 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 			try {
 				await loading;
 			} finally {
+				if (backend && daemonAgentDir) {
+					await captureInterruptedSessionsSnapshot(
+						{ agentDir: daemonAgentDir, backend },
+						{ reason: "shutdown" },
+					).catch(() => undefined);
+				}
 				drainCleanup();
 				detach?.();
 				await backend?.dispose?.();

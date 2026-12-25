@@ -10,31 +10,82 @@ const WINDOWS_EXE_RE = /(?:^|[\\/])Drone\.exe$/i;
 const EXIT_SIGNAL_DELAY_MS = 150;
 const MAX_PID = 0x7fffffff;
 
-const MACOS_RELAUNCH_SCRIPT = [
-	"i=0",
-	'while [ "$i" -lt 150 ]; do',
-	'  kill -0 "$DRONE_RELAUNCH_PPID" 2>/dev/null || break',
-	"  sleep 0.1",
-	"  i=$((i + 1))",
-	"done",
-	'if kill -0 "$DRONE_RELAUNCH_PPID" 2>/dev/null; then',
-	'  echo "[drone-restart] parent PID $DRONE_RELAUNCH_PPID did not exit within 15s; aborting relaunch" >&2',
-	"  exit 1",
-	"fi",
-	'exec /usr/bin/open -n "$DRONE_RELAUNCH_APP"',
-].join("\n");
+const MACOS_OPEN_MAX_ATTEMPTS = 5;
+const WINDOWS_RELAUNCH_MAX_ATTEMPTS = 3;
 
-const WINDOWS_RELAUNCH_SCRIPT = [
-	"$ErrorActionPreference = 'Stop'",
-	"$pidNum = [int]$env:DRONE_RELAUNCH_PPID",
-	"if ($pidNum -le 1) { exit 1 }",
-	"for ($i = 0; $i -lt 150; $i++) {",
-	"  if (-not (Get-Process -Id $pidNum -ErrorAction SilentlyContinue)) { break }",
-	"  Start-Sleep -Milliseconds 100",
-	"}",
-	'if (Get-Process -Id $pidNum -ErrorAction SilentlyContinue) { [Console]::Error.WriteLine("[drone-restart] parent PID $pidNum did not exit within 15s; aborting relaunch"); exit 1 }',
-	"Start-Process -FilePath $env:DRONE_RELAUNCH_EXE",
-].join("; ");
+/**
+ * Builds the detached macOS relaunch shell script:
+ * 1. Waits for parent PID exit while verifying process name via `ps -o comm=` to prevent PID reuse false positives.
+ * 2. Waits 200ms for LaunchServices registration cleanup.
+ * 3. Retries `open -n` up to 5 times (300ms-500ms backoff) to survive transient `-600` / `-10810` errors.
+ */
+export function buildMacosRelaunchScript(openBin = "/usr/bin/open", retryDelaySec = "0.35"): string {
+	return [
+		'proc_match="$DRONE_RELAUNCH_PROC_MATCH"',
+		'[ -n "$proc_match" ] || proc_match="Drone"',
+		"is_parent_alive() {",
+		'  kill -0 "$DRONE_RELAUNCH_PPID" 2>/dev/null || return 1',
+		'  comm=$(/bin/ps -p "$DRONE_RELAUNCH_PPID" -o comm= 2>/dev/null || true)',
+		'  [ -n "$comm" ] || return 1',
+		'  case "$comm" in',
+		'    *"$proc_match"*) return 0 ;;',
+		"    *) return 1 ;;",
+		"  esac",
+		"}",
+		"i=0",
+		'while [ "$i" -lt 150 ]; do',
+		"  is_parent_alive || break",
+		"  sleep 0.1",
+		"  i=$((i + 1))",
+		"done",
+		"if is_parent_alive; then",
+		'  echo "[drone-restart] parent PID $DRONE_RELAUNCH_PPID did not exit within 15s; aborting relaunch" >&2',
+		"  exit 1",
+		"fi",
+		"sleep 0.2",
+		"attempt=1",
+		`while [ "$attempt" -le ${MACOS_OPEN_MAX_ATTEMPTS} ]; do`,
+		`  if "${openBin}" -n "$DRONE_RELAUNCH_APP"; then`,
+		"    exit 0",
+		"  fi",
+		`  if [ "$attempt" -lt ${MACOS_OPEN_MAX_ATTEMPTS} ]; then`,
+		`    sleep ${retryDelaySec}`,
+		"  fi",
+		"  attempt=$((attempt + 1))",
+		"done",
+		`echo "[drone-restart] ${openBin} -n failed after ${MACOS_OPEN_MAX_ATTEMPTS} attempts for $DRONE_RELAUNCH_APP" >&2`,
+		"exit 1",
+	].join("\n");
+}
+
+/**
+ * Builds the detached Windows PowerShell relaunch script with PID process-name verification,
+ * 200ms stability wait, and up to 3 Start-Process retry attempts.
+ */
+export function buildWindowsRelaunchScript(): string {
+	return [
+		"$ErrorActionPreference = 'Stop'",
+		"$pidNum = [int]$env:DRONE_RELAUNCH_PPID",
+		"if ($pidNum -le 1) { exit 1 }",
+		"$procMatch = if ($env:DRONE_RELAUNCH_PROC_MATCH) { $env:DRONE_RELAUNCH_PROC_MATCH } else { 'Drone' }",
+		'function Test-TargetAlive { $p = Get-Process -Id $pidNum -ErrorAction SilentlyContinue; return ($null -ne $p -and $p.ProcessName -like "*$procMatch*") }',
+		"for ($i = 0; $i -lt 150; $i++) {",
+		"  if (-not (Test-TargetAlive)) { break }",
+		"  Start-Sleep -Milliseconds 100",
+		"}",
+		'if (Test-TargetAlive) { [Console]::Error.WriteLine("[drone-restart] parent PID $pidNum did not exit within 15s; aborting relaunch"); exit 1 }',
+		"Start-Sleep -Milliseconds 200",
+		`for ($attempt = 1; $attempt -le ${WINDOWS_RELAUNCH_MAX_ATTEMPTS}; $attempt++) {`,
+		"  try { Start-Process -FilePath $env:DRONE_RELAUNCH_EXE; exit 0 } catch {",
+		`    if ($attempt -ge ${WINDOWS_RELAUNCH_MAX_ATTEMPTS}) { [Console]::Error.WriteLine("[drone-restart] Start-Process failed after ${WINDOWS_RELAUNCH_MAX_ATTEMPTS} attempts: $_"); exit 1 }`,
+		"    Start-Sleep -Milliseconds 350",
+		"  }",
+		"}",
+	].join("; ");
+}
+
+const MACOS_RELAUNCH_SCRIPT = buildMacosRelaunchScript();
+const WINDOWS_RELAUNCH_SCRIPT = buildWindowsRelaunchScript();
 
 type SpawnChildLike = {
 	unref(): void;
@@ -183,6 +234,7 @@ function resolveLaunchPlan(opts: RestartAppOptions): ResolvedLaunchPlan | AppRes
 				env: buildCleanRelaunchEnv(env, {
 					DRONE_RELAUNCH_APP: appPath,
 					DRONE_RELAUNCH_PPID: String(parentPid),
+					DRONE_RELAUNCH_PROC_MATCH: basename(rawExecPath),
 				}),
 			},
 			parentPid,
@@ -202,6 +254,7 @@ function resolveLaunchPlan(opts: RestartAppOptions): ResolvedLaunchPlan | AppRes
 				env: buildCleanRelaunchEnv(env, {
 					DRONE_RELAUNCH_EXE: exePath,
 					DRONE_RELAUNCH_PPID: String(parentPid),
+					DRONE_RELAUNCH_PROC_MATCH: "Drone",
 				}),
 			},
 			parentPid,

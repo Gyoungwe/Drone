@@ -385,9 +385,7 @@ it("handles relaunch spawn failures without signaling parent and aborts on exit 
 			});
 			expect(okRes.ok).toBe(true);
 			expect(capturedScript).toContain("aborting relaunch");
-			expect(capturedScript).toContain(
-				isWin ? "Get-Process -Id $pidNum" : 'if kill -0 "$DRONE_RELAUNCH_PPID"',
-			);
+			expect(capturedScript).toContain(isWin ? "Get-Process -Id $pidNum" : 'kill -0 "$DRONE_RELAUNCH_PPID"');
 			errorListener?.(new Error("spawn async boom"));
 			expect(stderrSpy.mock.calls.some((c) => String(c[0]).includes("spawn async boom"))).toBe(true);
 		} finally {

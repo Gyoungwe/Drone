@@ -18,6 +18,7 @@ export const ALLOWED_UPDATE_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+export const DEFAULT_STALL_TIMEOUT_MS = 45_000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -206,7 +207,10 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 export interface AllowlistedFetchOptions {
 	readonly fetchImpl?: UpdateFetch;
 	readonly timeoutMs?: number;
+	readonly stallTimeoutMs?: number;
 	readonly maxBytes?: number;
+	readonly signal?: AbortSignal;
+	readonly onProgress?: (loadedBytes: number, totalBytes: number | null) => void;
 	/** Explicit loopback base URL (`http://127.0.0.1:<port>` or `http://localhost:<port>`) for local E2E testing. */
 	readonly allowLoopbackBaseUrl?: string;
 	readonly env?: NodeJS.ProcessEnv;
@@ -233,17 +237,52 @@ function assertAllowedUrlOrLoopback(rawUrl: string, allowLoopbackBaseUrl?: strin
 	return assertAllowedUpdateUrl(rawUrl);
 }
 
+function buildAllowlistedHopHeaders(
+	url: URL,
+	hop: number,
+	baseHeaders: Record<string, string>,
+	env?: NodeJS.ProcessEnv,
+): Record<string, string> {
+	const isApiGithub =
+		url.hostname.toLowerCase() === "api.github.com" &&
+		url.protocol === "https:" &&
+		(!url.port || url.port === "443");
+	const tokenSource = env ?? process.env;
+	const rawToken =
+		isApiGithub && hop === 0 ? tokenSource.GITHUB_TOKEN?.trim() || tokenSource.GH_TOKEN?.trim() || "" : "";
+	const token =
+		rawToken && !rawToken.includes("\r") && !rawToken.includes("\n") && !rawToken.includes("\0")
+			? rawToken
+			: "";
+	return {
+		...baseHeaders,
+		Accept: isApiGithub ? "application/vnd.github+json" : "*/*",
+		...(token ? { Authorization: `Bearer ${token}` } : {}),
+	};
+}
+
 export async function fetchAllowlistedBytes(
 	rawUrl: string,
 	options: AllowlistedFetchOptions = {},
 ): Promise<Buffer> {
 	const fetchFn = (options.fetchImpl ?? fetch) as unknown as HttpsDownloadFetcher;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 	const start = assertAllowedUrlOrLoopback(rawUrl, options.allowLoopbackBaseUrl);
 
+	if (options.signal?.aborted) {
+		throw new NshHostError("UPDATE_ABORTED", "Update download aborted");
+	}
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	let timedOut = false;
+	const onExternalAbort = () => controller.abort(options.signal?.reason);
+	options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+	const timer = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutMs);
+	timer.unref?.();
 	try {
 		const { response } = await followRedirects(start, {
 			fetcher: fetchFn,
@@ -251,26 +290,8 @@ export async function fetchAllowlistedBytes(
 			signal: controller.signal,
 			maxRedirects: MAX_REDIRECTS,
 			headers: { "User-Agent": "Drone-NSH-Updater/1.0" },
-			resolveHeaders: (url, hop, baseHeaders) => {
-				const isApiGithub =
-					url.hostname.toLowerCase() === "api.github.com" &&
-					url.protocol === "https:" &&
-					(!url.port || url.port === "443");
-				const tokenSource = options.env ?? process.env;
-				const rawToken =
-					isApiGithub && hop === 0
-						? tokenSource.GITHUB_TOKEN?.trim() || tokenSource.GH_TOKEN?.trim() || ""
-						: "";
-				const token =
-					rawToken && !rawToken.includes("\r") && !rawToken.includes("\n") && !rawToken.includes("\0")
-						? rawToken
-						: "";
-				return {
-					...baseHeaders,
-					Accept: isApiGithub ? "application/vnd.github+json" : "*/*",
-					...(token ? { Authorization: `Bearer ${token}` } : {}),
-				};
-			},
+			resolveHeaders: (url, hop, baseHeaders) =>
+				buildAllowlistedHopHeaders(url, hop, baseHeaders, options.env),
 			validateRedirect: (location, currentUrl) => {
 				let nextUrl: string;
 				try {
@@ -293,9 +314,28 @@ export async function fetchAllowlistedBytes(
 			response,
 			maxBytes,
 			() => new NshHostError("UPDATE_RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} byte limit`),
+			{
+				stallTimeoutMs,
+				signal: controller.signal,
+				onProgress: options.onProgress,
+				onStallTimeout: () =>
+					new NshHostError(
+						"UPDATE_STALL_TIMEOUT",
+						`Update download stalled after ${stallTimeoutMs}ms without data`,
+					),
+			},
 		);
+	} catch (error) {
+		if (!controller.signal.aborted) controller.abort();
+		if (error instanceof NshHostError) throw error;
+		if (options.signal?.aborted) throw new NshHostError("UPDATE_ABORTED", "Update download aborted");
+		if (timedOut) {
+			throw new NshHostError("UPDATE_TIMEOUT", `Update download timed out and aborted after ${timeoutMs}ms`);
+		}
+		throw error;
 	} finally {
 		clearTimeout(timer);
+		options.signal?.removeEventListener("abort", onExternalAbort);
 	}
 }
 

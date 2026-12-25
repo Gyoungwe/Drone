@@ -345,7 +345,7 @@ it("spawns macOS open and Windows PowerShell relaunchers via clean env vars", as
 		expect(macRes).toMatchObject({ ok: true, method: "macos-open" });
 		expect(spawnMock).toHaveBeenCalledWith(
 			"/bin/sh",
-			["-c", expect.stringContaining('exec /usr/bin/open -n "$DRONE_RELAUNCH_APP"')],
+			["-c", expect.stringContaining('"/usr/bin/open" -n "$DRONE_RELAUNCH_APP"')],
 			expect.objectContaining({
 				detached: true,
 				stdio: "ignore",

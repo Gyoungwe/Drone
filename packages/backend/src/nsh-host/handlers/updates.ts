@@ -1,298 +1,53 @@
-import { compareSemver } from "../nsh-updater";
-import { type NshHotManifest, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
-import { hasEmbeddedNshPkgTrust } from "../nsh-updater-nshpkg";
 import {
 	readHotSlotsState,
+	readHotSlotsStateWithStatus,
 	resolveHotSlotsDir,
 	rollbackHotSlot,
 	writeHotSlotsStateAtomic,
 } from "../nsh-updater-slots";
+import { syncBootedSlotState } from "../nsh-updater-staged";
 import {
+	type AppRestartResult,
 	type NshHostContext,
 	NshHostError,
 	type RpcHandler,
-	type UpdateChannel,
-	type UpdateCheckResult,
 	type UpdateStatusSnapshot,
 } from "../types";
-import {
-	buildUpdateStatus,
-	detectInstallMethod,
-	effectiveHighWaterSeq,
-	effectiveVersion,
-	fetchRemoteHotBundle,
-	findHomebrewBinary,
-	isHotUpdateEligible,
-	isManifestChannelCompatible,
-	resolveShellVersion,
-	type UpdateHandlerOptions,
-} from "./updates-env";
+import { performUpdateCheck } from "./updates-check";
+import { buildUpdateStatus, resolveShellVersion, type UpdateHandlerOptions } from "./updates-env";
 import { runHomebrewUpgrade } from "./updates-homebrew";
-import { type EvaluatedCheck, runApplyHotUpdate } from "./updates-hot";
+import { runApplyHotUpdate } from "./updates-hot";
 import {
-	buildTrustedReleaseUrls,
-	computeShellUpgradeState,
-	formatShellUpgradeReason,
-	TRUSTED_RELEASES_LATEST_URL,
-} from "./updates-policy";
+	captureInterruptedSessionsSnapshot,
+	clearInterruptedOnRestartSnapshot,
+	countActiveRunningSessions,
+	readInterruptedOnRestartSnapshot,
+} from "./updates-interrupted";
 import { requestAppRestartAsync } from "./updates-restart";
+import {
+	buildUpdateStateChangedEvent,
+	createUpdateScheduler,
+	getUpdateScheduler,
+	persistPreferencesPatch,
+	persistSkipVersion,
+	registerUpdateScheduler,
+	type UpdateSchedulerHandle,
+	unregisterUpdateScheduler,
+} from "./updates-scheduler";
 
 export type { UpdateHandlerOptions } from "./updates-env";
 
-interface PersistCheckParams {
-	readonly slotsDir: string;
-	readonly shellVersion: string;
-	readonly checkedAt: string;
-	readonly result: UpdateCheckResult;
-	readonly manifest: NshHotManifest | null;
-	readonly minShellVersion: string | null;
-	readonly latestVersion: string;
-	readonly homebrewUpgradeAvailable: boolean;
-	readonly verificationFailed: boolean;
-}
+type UpdateLockFn = <T>(name: string, fn: () => Promise<T> | T, wait?: boolean) => Promise<T>;
 
-function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult {
-	const latestState = readHotSlotsState(params.slotsDir);
-	const channel: UpdateChannel = latestState.channel ?? "stable";
-	if (params.result.channel && params.result.channel !== channel) {
-		return params.result;
-	}
-	const latestCurrentVersion = effectiveVersion(params.shellVersion, latestState);
-	const hotUpdateAvailable =
-		params.result.verified && params.manifest
-			? isHotUpdateEligible(params.manifest, latestCurrentVersion, params.shellVersion, latestState, channel)
-			: false;
-	const { shellUpgradeRequired } = computeShellUpgradeState({
-		shellVersion: params.shellVersion,
-		currentVersion: latestCurrentVersion,
-		latestVersion: params.latestVersion,
-		minShellVersion: params.minShellVersion,
-		verified: params.result.verified,
-		hotUpdateAvailable,
-	});
-	const mergedResult: UpdateCheckResult = {
-		...params.result,
-		channel,
-		currentVersion: latestCurrentVersion,
-		hotUpdateAvailable,
-		shellUpgradeRequired,
-		updateAvailable: params.verificationFailed
-			? false
-			: hotUpdateAvailable ||
-				params.homebrewUpgradeAvailable ||
-				shellUpgradeRequired ||
-				compareSemver(params.latestVersion, latestCurrentVersion) > 0,
-	};
-	const preserveVerified = params.verificationFailed && latestState.lastCheckResult?.verified === true;
-	writeHotSlotsStateAtomic(params.slotsDir, {
-		...latestState,
-		lastCheckedAt: params.checkedAt,
-		lastCheckResult: preserveVerified ? latestState.lastCheckResult : mergedResult,
-	});
-	return mergedResult;
-}
+const lockRegistry = new WeakMap<NshHostContext, UpdateLockFn>();
+const restartInFlightRegistry = new WeakMap<NshHostContext, Promise<AppRestartResult>>();
 
-function evaluateRemoteManifest(
-	raw: Buffer | null,
-	sig: string | null,
-	shellVersion: string,
-	currentVersion: string,
-	state: ReturnType<typeof readHotSlotsState>,
-	channel: UpdateChannel,
-	publicKeys: Readonly<Record<string, string>>,
-	preferUiPackage: boolean,
-) {
-	const empty = {
-		verified: false,
-		verificationFailed: false,
-		hotUpdateAvailable: false,
-		assetBytes: null,
-		manifest: null as NshHotManifest | null,
-		slotId: null as string | null,
-		minShellVersion: null as string | null,
-	};
-	if (raw === null && sig === null) return { ...empty, reason: undefined };
-	if (raw === null || !sig || !sig.trim()) {
-		return {
-			...empty,
-			verificationFailed: true,
-			reason: "Hot-update manifest or signature is missing or empty",
-		};
-	}
-	const check = verifyNshHotManifest(raw, sig, {
-		highWaterSeq: effectiveHighWaterSeq(state, channel),
-		shellVersion,
-		publicKeys,
-	});
-	if (!check.ok) {
-		if (check.code === "shell-incompatible" && check.manifest) {
-			if (!isManifestChannelCompatible(check.manifest, channel)) {
-				return {
-					...empty,
-					verificationFailed: true,
-					reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
-				};
-			}
-			return {
-				...empty,
-				verified: true,
-				manifest: check.manifest,
-				minShellVersion: check.manifest.minShellVersion,
-				reason: formatShellUpgradeReason(shellVersion, check.manifest.minShellVersion),
-			};
-		}
-		return { ...empty, verificationFailed: true, reason: check.reason };
-	}
-	if (!isManifestChannelCompatible(check.manifest, channel)) {
-		return {
-			...empty,
-			verificationFailed: true,
-			reason: `manifest channel '${check.manifest.channel ?? "stable"}' != '${channel}'`,
-		};
-	}
-	const uiBytes =
-		preferUiPackage && check.manifest.uiPackage
-			? check.manifest.uiPackage.bytes
-			: (check.manifest.uiBundle?.bytes ?? check.manifest.uiPackage?.bytes ?? 0);
-	return {
-		verified: true,
-		verificationFailed: false,
-		hotUpdateAvailable: isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel),
-		assetBytes: check.manifest.bundle.bytes + uiBytes,
-		reason: undefined,
-		manifest: check.manifest,
-		slotId: check.slotId,
-		minShellVersion: check.manifest.minShellVersion,
-	};
-}
-
-function buildCheckResult(params: {
-	readonly currentVersion: string;
-	readonly shellVersion: string;
-	readonly latestVersion: string;
-	readonly installMethod: UpdateCheckResult["installMethod"];
-	readonly homebrewUpgradeAvailable: boolean;
-	readonly evaluated: ReturnType<typeof evaluateRemoteManifest>;
-	readonly releaseNotes: string;
-	readonly checkedAt: string;
-	readonly channel: UpdateChannel;
-	readonly platform: NodeJS.Platform;
-}): UpdateCheckResult {
-	const { evaluated, shellVersion, latestVersion, currentVersion, homebrewUpgradeAvailable } = params;
-	const { shellUpgradeRequired } = computeShellUpgradeState({
-		shellVersion,
-		currentVersion,
-		latestVersion,
-		minShellVersion: evaluated.minShellVersion,
-		verified: evaluated.verified,
-		hotUpdateAvailable: evaluated.hotUpdateAvailable,
-	});
-	const { releaseUrl, downloadUrl } = evaluated.verificationFailed
-		? { releaseUrl: TRUSTED_RELEASES_LATEST_URL, downloadUrl: TRUSTED_RELEASES_LATEST_URL }
-		: buildTrustedReleaseUrls(latestVersion, params.platform);
-	return {
-		currentVersion,
-		latestVersion,
-		updateAvailable: evaluated.verificationFailed
-			? false
-			: evaluated.hotUpdateAvailable ||
-				homebrewUpgradeAvailable ||
-				shellUpgradeRequired ||
-				compareSemver(latestVersion, currentVersion) > 0,
-		hotUpdateAvailable: evaluated.hotUpdateAvailable,
-		homebrewUpgradeAvailable,
-		installMethod: params.installMethod,
-		releaseNotes: params.releaseNotes,
-		assetBytes: evaluated.assetBytes,
-		verified: evaluated.verified,
-		...(evaluated.reason ? { reason: evaluated.reason } : {}),
-		checkedAt: params.checkedAt,
-		channel: params.channel,
-		latestSeq: evaluated.manifest?.seq ?? null,
-		latestCommitSha: evaluated.manifest?.commitSha ?? null,
-		hasUiBundle: Boolean(evaluated.manifest?.uiBundle || evaluated.manifest?.uiPackage),
-		minShellVersion: evaluated.minShellVersion,
-		shellUpgradeRequired,
-		releaseUrl,
-		downloadUrl,
-	};
-}
-
-async function performUpdateCheck(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions,
-	env: NodeJS.ProcessEnv,
-	platform: NodeJS.Platform,
-	withPersistLock: <T>(fn: () => T | Promise<T>) => Promise<T> = async (fn) => fn(),
-): Promise<EvaluatedCheck> {
-	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-	const state = readHotSlotsState(slotsDir);
-	const channel: UpdateChannel = state.channel ?? "stable";
-	const shellVersion = resolveShellVersion(opts, env);
-	const currentVersion = effectiveVersion(shellVersion, state);
-	const checkedAt = new Date().toISOString();
-	const remote = await fetchRemoteHotBundle(env, opts.fetchImpl, channel);
-	const publicKeys = resolveHotUpdatePublicKeys(remote.loopbackBaseUrl, env);
-	const evaluated = evaluateRemoteManifest(
-		remote.rawManifestBytes,
-		remote.sigBase64,
-		shellVersion,
-		currentVersion,
-		state,
-		channel,
-		publicKeys,
-		hasEmbeddedNshPkgTrust(env, platform),
-	);
-	const latestVersion = evaluated.verificationFailed
-		? currentVersion
-		: (evaluated.manifest?.version ?? (remote.latestVersion || currentVersion));
-	const installMethod = detectInstallMethod(env, platform);
-	const homebrewUpgradeAvailable =
-		!evaluated.verificationFailed &&
-		installMethod === "homebrew-cask" &&
-		findHomebrewBinary(env, platform) !== null &&
-		compareSemver(latestVersion, shellVersion) > 0;
-	const result = buildCheckResult({
-		currentVersion,
-		shellVersion,
-		latestVersion,
-		installMethod,
-		homebrewUpgradeAvailable,
-		evaluated,
-		releaseNotes: evaluated.verificationFailed ? "" : remote.releaseNotes,
-		checkedAt,
-		channel,
-		platform,
-	});
-	const persisted = await withPersistLock(() =>
-		persistUpdateCheckState({
-			slotsDir,
-			shellVersion,
-			checkedAt,
-			result,
-			manifest: evaluated.manifest,
-			minShellVersion: evaluated.minShellVersion,
-			latestVersion,
-			homebrewUpgradeAvailable,
-			verificationFailed: evaluated.verificationFailed,
-		}),
-	);
-	return { result: persisted, remote, manifest: evaluated.manifest, slotId: evaluated.slotId };
-}
-
-export function createUpdateHandlers(
-	ctx: NshHostContext,
-	opts: UpdateHandlerOptions = {},
-): Record<string, RpcHandler> {
-	const env = opts.env ?? process.env;
-	const platform = opts.platform ?? process.platform;
-	const status = () => {
-		const state = readHotSlotsState(resolveHotSlotsDir(ctx.agentDir, env));
-		return buildUpdateStatus(resolveShellVersion(opts, env), state, env, platform);
-	};
+function getOrCreateUpdateLock(ctx: NshHostContext): UpdateLockFn {
+	const existing = lockRegistry.get(ctx);
+	if (existing) return existing;
 	let activeMutation: string | null = null;
 	let activeMutationDone: Promise<void> = Promise.resolve();
-	const withUpdateLock = async <T>(name: string, fn: () => Promise<T> | T, wait = false): Promise<T> => {
+	const withUpdateLock: UpdateLockFn = async (name, fn, wait = false) => {
 		while (activeMutation) {
 			if (!wait) {
 				throw new NshHostError(
@@ -303,7 +58,7 @@ export function createUpdateHandlers(
 			await activeMutationDone;
 		}
 		activeMutation = name;
-		let release!: () => void;
+		let release: (() => void) | undefined;
 		activeMutationDone = new Promise<void>((resolve) => {
 			release = resolve;
 		});
@@ -311,38 +66,197 @@ export function createUpdateHandlers(
 			return await fn();
 		} finally {
 			activeMutation = null;
-			release();
+			release?.();
 		}
 	};
+	lockRegistry.set(ctx, withUpdateLock);
+	return withUpdateLock;
+}
+
+export function startBackgroundUpdateScheduler(
+	ctx: NshHostContext,
+	opts: UpdateHandlerOptions = {},
+	onDiagnostic?: (message: string) => void,
+): UpdateSchedulerHandle {
+	const env = opts.env ?? process.env;
+	const platform = opts.platform ?? process.platform;
+	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
+	const loaded = readHotSlotsStateWithStatus(slotsDir);
+	if (!loaded.corrupt) {
+		const synced = syncBootedSlotState(loaded.state, env);
+		if (synced.changed) writeHotSlotsStateAtomic(slotsDir, synced.state);
+	}
+	const withUpdateLock = getOrCreateUpdateLock(ctx);
+	const getStatus = () =>
+		buildUpdateStatus(resolveShellVersion(opts, env), readHotSlotsState(slotsDir), env, platform, {
+			slotsDir,
+			activeSessionsCount: countActiveRunningSessions(ctx),
+		});
+	const scheduler = createUpdateScheduler({
+		ctx,
+		env,
+		platform,
+		initialDelayMs: opts.autoUpdateInitialDelayMs,
+		onDiagnostic,
+		getStatus,
+		checkUpdate: (signal) =>
+			performUpdateCheck(ctx, opts, env, platform, (p) => withUpdateLock("bgCheckPersist", p, true), {
+				signal,
+			}),
+		stageHotUpdate: (checked, signal) =>
+			withUpdateLock("backgroundStage", async () => {
+				const res = await runApplyHotUpdate(ctx, opts, env, platform, () => Promise.resolve(checked), {
+					silent: true,
+					isBackgroundStage: true,
+					signal,
+					prechecked: checked,
+				});
+				return { status: res.status, superseded: res.superseded === true };
+			}),
+	});
+	registerUpdateScheduler(ctx, scheduler);
+	scheduler.start();
+	ctx.onClose?.(() => {
+		scheduler.stop();
+		unregisterUpdateScheduler(ctx);
+	});
+	return scheduler;
+}
+
+async function handleRestartApp(
+	ctx: NshHostContext,
+	snap: UpdateStatusSnapshot,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+): Promise<AppRestartResult> {
+	const existing = restartInFlightRegistry.get(ctx);
+	if (existing) return existing;
+	const run = (async (): Promise<AppRestartResult> => {
+		const captured = await captureInterruptedSessionsSnapshot(ctx, {
+			reason: "update-restart",
+			targetVersion: snap.stagedVersion ?? snap.currentVersion,
+		}).catch(() => null);
+		const result = await requestAppRestartAsync({ env, platform });
+		if (!result.ok) {
+			if (captured) clearInterruptedOnRestartSnapshot(ctx.agentDir);
+			restartInFlightRegistry.delete(ctx);
+			return result;
+		}
+		ctx.emitEvent(
+			buildUpdateStateChangedEvent({
+				stage: "restarting",
+				snapshot: snap,
+				activeSessionsCount: countActiveRunningSessions(ctx),
+				notify: false,
+			}),
+		);
+		return result;
+	})();
+	restartInFlightRegistry.set(ctx, run);
+	return run;
+}
+
+function createChannelAndPrefHandlers(params: {
+	readonly ctx: NshHostContext;
+	readonly slotsDir: string;
+	readonly env: NodeJS.ProcessEnv;
+	readonly withUpdateLock: UpdateLockFn;
+	readonly status: () => UpdateStatusSnapshot;
+	readonly emitSync: (snapshot: UpdateStatusSnapshot) => void;
+}): Record<string, RpcHandler> {
+	const { ctx, slotsDir, env, withUpdateLock, status, emitSync } = params;
+	return {
+		"updates.setChannel": async (rawChannel: unknown): Promise<UpdateStatusSnapshot> => {
+			if (rawChannel !== "stable" && rawChannel !== "rolling") {
+				throw new NshHostError("INVALID_ARGUMENT", "Update channel must be 'stable' or 'rolling'");
+			}
+			getUpdateScheduler(ctx)?.abortActiveDownload();
+			return withUpdateLock(
+				"setChannel",
+				() => {
+					writeHotSlotsStateAtomic(slotsDir, { ...readHotSlotsState(slotsDir), channel: rawChannel });
+					const snapshot = status();
+					getUpdateScheduler(ctx)?.reschedule();
+					emitSync(snapshot);
+					return snapshot;
+				},
+				true,
+			);
+		},
+		"updates.setPreferences": (rawPatch: unknown): Promise<UpdateStatusSnapshot> =>
+			withUpdateLock("setPreferences", () => {
+				persistPreferencesPatch(slotsDir, rawPatch);
+				const snapshot = status();
+				getUpdateScheduler(ctx)?.reschedule();
+				emitSync(snapshot);
+				return snapshot;
+			}),
+		"updates.skipVersion": (rawInput: unknown): Promise<UpdateStatusSnapshot> =>
+			withUpdateLock("skipVersion", () => {
+				persistSkipVersion(slotsDir, rawInput);
+				const snapshot = status();
+				emitSync(snapshot);
+				return snapshot;
+			}),
+		"updates.rollback": (): Promise<UpdateStatusSnapshot> => {
+			getUpdateScheduler(ctx)?.abortActiveDownload();
+			return withUpdateLock(
+				"rollback",
+				() => {
+					if (!rollbackHotSlot(slotsDir, env)) {
+						throw new NshHostError("UPDATE_ROLLBACK_UNAVAILABLE", "No previous hot-update slot available");
+					}
+					return status();
+				},
+				true,
+			);
+		},
+	};
+}
+
+export function createUpdateHandlers(
+	ctx: NshHostContext,
+	opts: UpdateHandlerOptions = {},
+): Record<string, RpcHandler> {
+	const env = opts.env ?? process.env;
+	const platform = opts.platform ?? process.platform;
+	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
+	const withUpdateLock = getOrCreateUpdateLock(ctx);
+	const status = () =>
+		buildUpdateStatus(resolveShellVersion(opts, env), readHotSlotsState(slotsDir), env, platform, {
+			slotsDir,
+			activeSessionsCount: countActiveRunningSessions(ctx),
+		});
+	const emitSync = (snapshot: UpdateStatusSnapshot) =>
+		ctx.emitEvent(
+			buildUpdateStateChangedEvent({
+				stage: snapshot.stage ?? "idle",
+				snapshot,
+				activeSessionsCount: countActiveRunningSessions(ctx),
+				notify: false,
+			}),
+		);
 	return {
 		"updates.status": status,
 		"updates.check": async () =>
-			(await performUpdateCheck(ctx, opts, env, platform, (p) => withUpdateLock("checkPersist", p, true)))
-				.result,
-		"updates.applyHotUpdate": () =>
-			withUpdateLock("applyHotUpdate", () =>
-				runApplyHotUpdate(ctx, opts, env, platform, () => performUpdateCheck(ctx, opts, env, platform)),
-			),
+			(
+				await performUpdateCheck(ctx, opts, env, platform, (p) => withUpdateLock("checkPersist", p, true), {
+					clearSkip: true,
+				})
+			).result,
+		"updates.applyHotUpdate": () => {
+			getUpdateScheduler(ctx)?.abortActiveDownload();
+			return withUpdateLock(
+				"applyHotUpdate",
+				() => runApplyHotUpdate(ctx, opts, env, platform, () => performUpdateCheck(ctx, opts, env, platform)),
+				true,
+			);
+		},
 		"updates.upgradeHomebrew": () =>
 			withUpdateLock("upgradeHomebrew", () => runHomebrewUpgrade(ctx, opts, env, platform)),
-		"updates.setChannel": (rawChannel: unknown): Promise<UpdateStatusSnapshot> =>
-			withUpdateLock("setChannel", () => {
-				if (rawChannel !== "stable" && rawChannel !== "rolling") {
-					throw new NshHostError("INVALID_ARGUMENT", "Update channel must be 'stable' or 'rolling'");
-				}
-				const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-				const next = { ...readHotSlotsState(slotsDir), channel: rawChannel as UpdateChannel };
-				writeHotSlotsStateAtomic(slotsDir, next);
-				return buildUpdateStatus(resolveShellVersion(opts, env), next, env, platform);
-			}),
-		"updates.rollback": (): Promise<UpdateStatusSnapshot> =>
-			withUpdateLock("rollback", () => {
-				const rolled = rollbackHotSlot(resolveHotSlotsDir(ctx.agentDir, env), env);
-				if (!rolled) {
-					throw new NshHostError("UPDATE_ROLLBACK_UNAVAILABLE", "No previous hot-update slot available");
-				}
-				return buildUpdateStatus(resolveShellVersion(opts, env), rolled, env, platform);
-			}),
-		"updates.restartApp": () => requestAppRestartAsync({ env, platform }),
+		...createChannelAndPrefHandlers({ ctx, slotsDir, env, withUpdateLock, status, emitSync }),
+		"updates.getInterruptedOnRestart": () => readInterruptedOnRestartSnapshot(ctx.agentDir),
+		"updates.clearInterruptedOnRestart": () => clearInterruptedOnRestartSnapshot(ctx.agentDir),
+		"updates.restartApp": () => handleRestartApp(ctx, status(), env, platform),
 	};
 }

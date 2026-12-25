@@ -22,15 +22,23 @@ import {
 } from "../nsh-updater-release";
 import type { SlotSelfCheckFn } from "../nsh-updater-self-check";
 import type { HotSlotsState } from "../nsh-updater-slots";
+import {
+	isUpdateSkipped,
+	readRunningSlotInfo,
+	resolveStagedSlotInfo,
+	resolveUpdatePreferences,
+} from "../nsh-updater-staged";
 import type { UiHotSwapParams, UiHotSwapResult } from "../nsh-updater-ui";
 import {
 	type InstallMethod,
 	type NshHostContext,
 	NshHostError,
 	type UpdateChannel,
+	type UpdateLifecycleStage,
 	type UpdateProgressStage,
 	type UpdateStatusSnapshot,
 } from "../types";
+import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import type { HomebrewExecFileFn } from "./updates-homebrew";
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -49,6 +57,8 @@ export interface UpdateHandlerOptions {
 	readonly uiHotUpdateImpl?: (params: UiHotSwapParams) => UiHotSwapResult;
 	readonly execFileImpl?: HomebrewExecFileFn;
 	readonly appInfoPlistPath?: string;
+	readonly stallTimeoutMs?: number;
+	readonly autoUpdateInitialDelayMs?: number;
 }
 
 export interface RemoteHotBundle {
@@ -85,7 +95,7 @@ export function resolveShellVersion(opts: UpdateHandlerOptions, env: NodeJS.Proc
 	try {
 		candidates.push(fileURLToPath(new URL("../../../../../package.json", opts.moduleUrl ?? import.meta.url)));
 	} catch {
-		// Non-file module URL; fall through to cwd candidates and default fallback.
+		// Non-file module URL; fall through to cwd candidates.
 	}
 	const baseCwd = opts.cwd ?? process.cwd();
 	for (const rel of ["package.json", "../package.json", "../../package.json", "../../../package.json"]) {
@@ -101,31 +111,23 @@ export function resolveShellVersion(opts: UpdateHandlerOptions, env: NodeJS.Proc
 export function findHomebrewBinary(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
 	const testBin = env.DRONE_HOMEBREW_TEST_BIN?.trim();
 	if (testBin && existsSync(testBin)) return testBin;
-	if (platform !== "darwin") return null;
-	return BREW_PATHS.find((p) => existsSync(p)) ?? null;
+	return platform === "darwin" ? (BREW_PATHS.find((p) => existsSync(p)) ?? null) : null;
 }
 
+const VALID_METHODS = new Set<InstallMethod>(["homebrew-cask", "dmg-portable", "windows-portable", "dev"]);
+
 export function detectInstallMethod(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): InstallMethod {
-	const override = env.DRONE_INSTALL_METHOD?.trim();
-	if (
-		override === "homebrew-cask" ||
-		override === "dmg-portable" ||
-		override === "windows-portable" ||
-		override === "dev"
-	) {
-		return override;
-	}
+	const override = env.DRONE_INSTALL_METHOD?.trim() as InstallMethod | undefined;
+	if (override && VALID_METHODS.has(override)) return override;
 	if (platform === "darwin") {
 		if (CASKROOM_DIRS.some((dir) => existsSync(dir))) return "homebrew-cask";
 		if (env.DRONE_NSH_PACKAGED === "1" || process.execPath.includes(".app/Contents/")) return "dmg-portable";
 	}
-	if (platform === "win32") {
-		if (
-			env.DRONE_NSH_PACKAGED === "1" ||
-			/[\\/]resources[\\/]runtime[\\/]node\.exe$/i.test(process.execPath)
-		) {
-			return "windows-portable";
-		}
+	if (
+		platform === "win32" &&
+		(env.DRONE_NSH_PACKAGED === "1" || /[\\/]resources[\\/]runtime[\\/]node\.exe$/i.test(process.execPath))
+	) {
+		return "windows-portable";
 	}
 	return "dev";
 }
@@ -164,20 +166,71 @@ export function isHotUpdateEligible(
 	return channel === "rolling" && cmpCurrent === 0;
 }
 
+function deriveLifecycleStage(
+	state: HotSlotsState,
+	channel: UpdateChannel,
+	restartRecommended: boolean,
+): UpdateLifecycleStage {
+	if (restartRecommended) return "ready";
+	const last = state.lastCheckResult;
+	if (!last || isUpdateSkipped(state, channel, last.latestVersion, last.latestSeq)) return "idle";
+	if (last.shellUpgradeRequired || (last.updateAvailable && !last.hotUpdateAvailable)) {
+		return "cold-update-available";
+	}
+	return last.verified && last.hotUpdateAvailable ? "available" : "idle";
+}
+
+function resolveRunningInfoFallback(
+	shellVersion: string,
+	state: HotSlotsState,
+	runningHotSlot: string | null,
+	currentVersion: string,
+	env: NodeJS.ProcessEnv,
+	slotsDir?: string,
+) {
+	if (slotsDir) return readRunningSlotInfo(slotsDir, shellVersion, state, env);
+	const matched = Boolean(runningHotSlot && state.activeSlot === runningHotSlot);
+	return {
+		runningSlot: runningHotSlot,
+		runningVersion: matched ? currentVersion : shellVersion,
+		runningSeq: matched ? (state.activeSeq ?? 0) : 0,
+		runningCommitSha: matched ? (state.activeCommitSha ?? null) : null,
+	};
+}
+
 export function buildUpdateStatus(
 	shellVersion: string,
 	state: HotSlotsState,
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
+	extra?: { readonly slotsDir?: string; readonly activeSessionsCount?: number },
 ): UpdateStatusSnapshot {
 	const currentVersion = effectiveVersion(shellVersion, state);
 	const runningHotSlot = env.DRONE_ACTIVE_HOT_SLOT?.trim() || null;
 	const channel: UpdateChannel = state.channel ?? "stable";
-	const hasNewerVersion = compareSemver(currentVersion, shellVersion) > 0;
-	const hasPendingRollingSlot =
-		channel === "rolling" &&
-		state.activeVersion !== null &&
-		compareSemver(state.activeVersion, shellVersion) >= 0;
+	const hasPendingSlot =
+		compareSemver(currentVersion, shellVersion) > 0 ||
+		(channel === "rolling" &&
+			Boolean(state.activeVersion) &&
+			compareSemver(state.activeVersion ?? "0.0.0", shellVersion) >= 0);
+	const restartRecommended = Boolean(
+		state.activeSlot && hasPendingSlot && runningHotSlot !== state.activeSlot,
+	);
+	const running = resolveRunningInfoFallback(
+		shellVersion,
+		state,
+		runningHotSlot,
+		currentVersion,
+		env,
+		extra?.slotsDir,
+	);
+	const staged = resolveStagedSlotInfo(state, running);
+	const lastCheck = state.lastCheckResult ?? null;
+	const notesZh =
+		state.stagedNotesZh ?? lastCheck?.notesZh ?? sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
+	const notesEn =
+		state.stagedNotesEn ?? lastCheck?.notesEn ?? sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
+	const changelogEntries = state.stagedChangelog ?? lastCheck?.changelogEntries;
 	return {
 		currentVersion,
 		shellVersion,
@@ -189,14 +242,22 @@ export function buildUpdateStatus(
 		lastCheckedAt: state.lastCheckedAt,
 		lastAppliedAt: state.lastAppliedAt,
 		lastResult: state.lastCheckResult ?? null,
-		restartRecommended:
-			state.activeSlot !== null &&
-			(hasNewerVersion || hasPendingRollingSlot) &&
-			runningHotSlot !== state.activeSlot,
+		restartRecommended,
 		channel,
 		activeSeq: state.activeSeq ?? 0,
 		activeCommitSha: state.activeCommitSha ?? null,
 		uiHotApplied: state.uiHotApplied ?? false,
+		stage: deriveLifecycleStage(state, channel, restartRecommended),
+		...running,
+		...staged,
+		notesZh,
+		notesEn,
+		changelogMarkdown: notesZh || notesEn,
+		...(changelogEntries ? { changelogEntries } : {}),
+		preferences: resolveUpdatePreferences(state),
+		skippedVersion: state.skippedVersion ?? null,
+		skippedSeq: state.skippedSeq ?? null,
+		...(extra?.activeSessionsCount !== undefined ? { activeSessionsCount: extra.activeSessionsCount } : {}),
 	};
 }
 
@@ -236,8 +297,19 @@ function resolveAssetUrl(
 	return allowLoopback ? full : assertAllowedUpdateUrl(full).href;
 }
 
-async function fetchLoopbackBundle(base: string, fetchImpl?: UpdateFetch): Promise<RemoteHotBundle> {
-	const fetchOpts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES, allowLoopbackBaseUrl: base };
+async function fetchLoopbackBundle(
+	base: string,
+	fetchImpl?: UpdateFetch,
+	signal?: AbortSignal,
+	stallTimeoutMs?: number,
+): Promise<RemoteHotBundle> {
+	const fetchOpts = {
+		fetchImpl,
+		maxBytes: MAX_MANIFEST_BYTES,
+		allowLoopbackBaseUrl: base,
+		...(signal ? { signal } : {}),
+		...(stallTimeoutMs !== undefined ? { stallTimeoutMs } : {}),
+	};
 	const rawManifestBytes = await fetchAllowlistedBytes(`${base}/${NSH_HOT_MANIFEST_FILENAME}`, fetchOpts);
 	const sigBytes = await fetchAllowlistedBytes(`${base}/${NSH_HOT_MANIFEST_SIG_FILENAME}`, fetchOpts);
 	const parsed = safeParseManifestPartial(rawManifestBytes);
@@ -260,12 +332,19 @@ export async function fetchRemoteHotBundle(
 	env: NodeJS.ProcessEnv,
 	fetchImpl?: UpdateFetch,
 	channel: UpdateChannel = "stable",
+	extra?: { readonly signal?: AbortSignal; readonly stallTimeoutMs?: number },
 ): Promise<RemoteHotBundle> {
 	const rawBase = env.DRONE_UPDATE_BASE_URL?.trim();
 	if (rawBase && isLoopbackUpdateBaseUrl(rawBase)) {
-		return fetchLoopbackBundle(rawBase.replace(/\/+$/, ""), fetchImpl);
+		return fetchLoopbackBundle(rawBase.replace(/\/+$/, ""), fetchImpl, extra?.signal, extra?.stallTimeoutMs);
 	}
-	const opts = { fetchImpl, maxBytes: MAX_MANIFEST_BYTES, env };
+	const opts = {
+		fetchImpl,
+		maxBytes: MAX_MANIFEST_BYTES,
+		env,
+		...(extra?.signal ? { signal: extra.signal } : {}),
+		...(extra?.stallTimeoutMs !== undefined ? { stallTimeoutMs: extra.stallTimeoutMs } : {}),
+	};
 	const manifestBaseUrl =
 		channel === "rolling" ? DEFAULT_ROLLING_DOWNLOAD_BASE_URL : DEFAULT_LATEST_DOWNLOAD_BASE_URL;
 	const [manifestRes, sigRes] = await Promise.allSettled([
