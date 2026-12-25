@@ -17,6 +17,7 @@ import { buildMobileWebManifest, renderMobileWebHtml } from "./mobile-web-app";
 import { isMobileDevFixturesEnabled } from "./mobile-web-dev-fixtures";
 import {
 	buildSessionCookie,
+	collectAllowedGatewayHosts,
 	findAuthenticatedDevice,
 	generateMobileToken,
 	hashMobileToken,
@@ -26,6 +27,8 @@ import {
 	parseMobileToken,
 	sanitizeDeviceName,
 	timingSafeCodeEqual,
+	validateFetchSite,
+	validateGatewayHost,
 	validatePostHeaders,
 } from "./policy";
 
@@ -175,8 +178,21 @@ export class MobileGatewayServer {
 
 	private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
 		try {
-			const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
 			const method = (req.method || "GET").toUpperCase();
+			const rawPath = (req.url || "/").split("?", 1)[0] ?? "/";
+			const isNav =
+				method === "GET" && (rawPath === "/" || rawPath === "/pair" || rawPath === "/manifest.json");
+			const hostCheck = validateGatewayHost(
+				req.headers.host,
+				collectAllowedGatewayHosts(),
+				this.listeningPort ?? 0,
+			);
+			const guard = hostCheck.ok ? validateFetchSite(req.headers, isNav) : hostCheck;
+			if (!guard.ok) {
+				sendJson(res, 403, { ok: false, code: "FORBIDDEN", error: guard.reason });
+				return;
+			}
+			const url = new URL(req.url || "/", `http://${req.headers.host}`);
 			if (method === "GET" && (url.pathname === "/" || url.pathname === "/pair")) {
 				sendHtml(res, this.html);
 				return;
