@@ -3,6 +3,7 @@ export {
 	type BoundCompactionResult,
 	type BoundCompactionStats,
 	boundCompactionMessages,
+	boundCompactionPreparation,
 	boundCompactionText,
 	buildBoundedCompactionInstructions,
 	type CompactionBudget,
@@ -19,7 +20,37 @@ export {
 	DEFAULT_TRIGGER_RATIO,
 	estimatePreparationInputTokens,
 } from "./budget.ts";
+export {
+	type BuildCompactionCheckpointOptions,
+	buildCompactionCheckpointInstructions,
+	COMPACTION_SECTION_HEADINGS,
+	COMPACTION_SKELETON_INSTRUCTIONS,
+	HARD_FACTS_SUBHEADING,
+} from "./checkpoint.ts";
+export {
+	type FinalizeCompactionSummaryInput,
+	type FinalizeCompactionSummaryResult,
+	finalizeCompactionSummary,
+	parseSectionLines,
+} from "./gaps.ts";
 export { registerCompactionGuard } from "./guard.ts";
+export {
+	type CompactionIdentifier,
+	type CompactionIdentifiersResult,
+	type ExtractConstraintsOptions,
+	type ExtractIdentifiersOptions,
+	extractCompactionIdentifiers,
+	extractUserConstraints,
+	formatIdentifiersXml,
+	type IdentifierCategory,
+	MAX_COMPACTION_IDENTIFIERS,
+	MAX_CONSTRAINT_LENGTH,
+	MAX_IDENTIFIER_LENGTH,
+	MAX_USER_CONSTRAINTS,
+	normalizeConstraintKey,
+	sanitizeUrl,
+	type UserConstraint,
+} from "./identifiers.ts";
 export {
 	type BoundedCompactRunner,
 	COMPACTION_GUARD_ENTRY,

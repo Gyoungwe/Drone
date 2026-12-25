@@ -1,7 +1,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
+import { DOMAIN_IDS, type TurnGatePolicy } from "@gyoungwe/drone-contracts";
 import type { IndexedEntry } from "./classify.ts";
 import { expandDomains, expandedDomains, rankSkills, unlockedSkills } from "./expand.ts";
+import {
+	DEFAULT_PREFILTER_THRESHOLD,
+	DEFAULT_PREFILTER_TOP_K,
+	MAX_TURN_DISCLOSED_SKILLS,
+	prefilterSkills,
+	prefilterSkillsSync,
+	resolveSkillVectorScorer,
+	type SkillEmbeddingCache,
+} from "./skill-prefilter.ts";
+import { gateSearchableCatalog } from "./turn-gate.ts";
 
 interface RoutedHint {
 	domains: string[];
@@ -68,50 +78,68 @@ function reportLoadedCapabilities(
 	ctx.ui?.setStatus?.("drone-capability", `已加载能力：${domains.join("、")}${names}`);
 }
 
-/** Auto-unlock relevant skills after routing; branch records make repeated routes idempotent. */
-export function autoUnlockRoute(
+function pickSyncSkills(
+	entries: readonly IndexedEntry[],
+	domains: readonly string[],
+	query: string,
+	explicitSkills: readonly string[],
+	policy?: TurnGatePolicy,
+): { skills: string[]; prefiltered: boolean } {
+	const domainSet = new Set(domains);
+	const domainSkillCount = entries.filter((e) => e.kind === "skill" && domainSet.has(e.domain)).length;
+	if (domainSkillCount > DEFAULT_PREFILTER_THRESHOLD) {
+		const res = prefilterSkillsSync(entries, {
+			domains,
+			query,
+			explicitSkills,
+			policy,
+			threshold: DEFAULT_PREFILTER_THRESHOLD,
+			topK: DEFAULT_PREFILTER_TOP_K,
+			maxDisclosed: MAX_TURN_DISCLOSED_SKILLS,
+		});
+		return { skills: res.skills.map((entry) => entry.name), prefiltered: true };
+	}
+	return {
+		skills: [
+			...new Set([
+				...explicitSkills.filter((name) => entries.some((e) => e.kind === "skill" && e.name === name)),
+				...rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name),
+			]),
+		],
+		prefiltered: false,
+	};
+}
+
+function applyUnlockSelection(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	entries: readonly IndexedEntry[],
-	branch: readonly unknown[],
-	hint: RoutedHint | undefined,
+	currentBranch: readonly BranchEntry[],
+	hint: RoutedHint,
+	domains: readonly string[],
+	newDomains: readonly string[],
 	query: string,
+	explicitSkills: readonly string[],
+	selected: { skills: string[]; prefiltered: boolean },
 ): void {
-	if (!hint || hint.details.source === "meta") return;
-	const domains = validDomains(hint.domains);
-	if (domains.length === 0) return;
-	const currentBranch = branchEntries(branch);
-	const existingDomains = expandedDomains(currentBranch);
-	const newDomains = domains.filter((domain) => !existingDomains.has(domain));
-	if (!shouldUnlock(hint, domains)) {
-		const seen = new Set([...existingDomains, ...previouslyHintedDomains(currentBranch)]);
-		const unseen = domains.filter((domain) => !seen.has(domain));
-		if (unseen.length === 0) [hint.alreadyExpanded, hint.newlyUnlockedDomains] = [true, []];
-		else if (unseen.length < domains.length) hint.newlyUnlockedDomains = unseen;
-		return;
-	}
-
-	const explicitSkills = readExplicitSkills(hint);
 	const existingSkills = unlockedSkills(currentBranch, entries);
 	const missingExplicit = explicitSkills.filter(
 		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
 	);
-	const candidates = [
-		...new Set([
-			...explicitSkills.filter((name) => entries.some((e) => e.kind === "skill" && e.name === name)),
-			...rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name),
-		]),
-	];
 	const record =
 		newDomains.length || missingExplicit.length
 			? expandDomains(pi, entries, newDomains.length ? newDomains : domains, "auto", {
 					query,
-					maxSkills: 2,
-					...(explicitSkills.length ? { explicitSkills } : {}),
+					maxSkills: selected.prefiltered ? selected.skills.length : 2,
+					...(selected.prefiltered
+						? { explicitSkills: selected.skills }
+						: explicitSkills.length
+							? { explicitSkills }
+							: {}),
 				})
 			: undefined;
 	const skills = [
-		...new Set([...candidates.filter((name) => existingSkills.has(name)), ...(record?.skills ?? [])]),
+		...new Set([...selected.skills.filter((name) => existingSkills.has(name)), ...(record?.skills ?? [])]),
 	];
 	const created = record !== undefined;
 	const explicit = hint.details.explicitCapabilityRequest === true;
@@ -126,4 +154,110 @@ export function autoUnlockRoute(
 		hint.details = { ...hint.details, autoUnlockedSkills: skills };
 	}
 	if (created || explicit) reportLoadedCapabilities(ctx, domains, skills);
+}
+
+function prepareAutoUnlock(
+	branch: readonly unknown[],
+	hint: RoutedHint | undefined,
+):
+	| { domains: string[]; currentBranch: BranchEntry[]; newDomains: string[]; explicitSkills: string[] }
+	| undefined {
+	if (!hint || hint.details.source === "meta") return undefined;
+	const domains = validDomains(hint.domains);
+	if (domains.length === 0) return undefined;
+	const currentBranch = branchEntries(branch);
+	const existingDomains = expandedDomains(currentBranch);
+	const newDomains = domains.filter((domain) => !existingDomains.has(domain));
+	if (!shouldUnlock(hint, domains)) {
+		const seen = new Set([...existingDomains, ...previouslyHintedDomains(currentBranch)]);
+		const unseen = domains.filter((domain) => !seen.has(domain));
+		if (unseen.length === 0) [hint.alreadyExpanded, hint.newlyUnlockedDomains] = [true, []];
+		else if (unseen.length < domains.length) hint.newlyUnlockedDomains = unseen;
+		return undefined;
+	}
+	return { domains, currentBranch, newDomains, explicitSkills: readExplicitSkills(hint) };
+}
+
+/** Auto-unlock relevant skills after routing (sync path using BM25 / L2 sync prefilter). */
+export function autoUnlockRoute(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	entries: readonly IndexedEntry[],
+	branch: readonly unknown[],
+	hint: RoutedHint | undefined,
+	query: string,
+	options?: { readonly policy?: TurnGatePolicy },
+): void {
+	if (options?.policy?.skillsEnabled === false) return;
+	const prep = prepareAutoUnlock(branch, hint);
+	if (!prep || !hint) return;
+	const gatedEntries = options?.policy ? gateSearchableCatalog(entries, options.policy) : entries;
+	const allowedExplicit = prep.explicitSkills.filter((name) =>
+		gatedEntries.some((e) => e.kind === "skill" && e.name === name),
+	);
+	const selected = pickSyncSkills(gatedEntries, prep.domains, query, allowedExplicit, options?.policy);
+	applyUnlockSelection(
+		pi,
+		ctx,
+		gatedEntries,
+		prep.currentBranch,
+		hint,
+		prep.domains,
+		prep.newDomains,
+		query,
+		allowedExplicit,
+		selected,
+	);
+}
+
+/** Async auto-unlock enabling L2 384-dim hybrid vector prefiltering when >15 skills sit in the unlocked domain. */
+export async function autoUnlockRouteAsync(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	entries: readonly IndexedEntry[],
+	branch: readonly unknown[],
+	hint: RoutedHint | undefined,
+	query: string,
+	options?: { readonly policy?: TurnGatePolicy; readonly embeddingCache?: SkillEmbeddingCache },
+): Promise<void> {
+	if (options?.policy?.skillsEnabled === false) return;
+	const prep = prepareAutoUnlock(branch, hint);
+	if (!prep || !hint) return;
+	const gatedEntries = options?.policy ? gateSearchableCatalog(entries, options.policy) : entries;
+	const allowedExplicit = prep.explicitSkills.filter((name) =>
+		gatedEntries.some((e) => e.kind === "skill" && e.name === name),
+	);
+	const domainSet = new Set(prep.domains);
+	const domainSkillCount = gatedEntries.filter((e) => e.kind === "skill" && domainSet.has(e.domain)).length;
+	const selected =
+		domainSkillCount > DEFAULT_PREFILTER_THRESHOLD
+			? {
+					skills: (
+						await prefilterSkills(gatedEntries, {
+							domains: prep.domains,
+							query,
+							explicitSkills: allowedExplicit,
+							policy: options?.policy,
+							threshold: DEFAULT_PREFILTER_THRESHOLD,
+							topK: DEFAULT_PREFILTER_TOP_K,
+							maxDisclosed: MAX_TURN_DISCLOSED_SKILLS,
+							scorer: resolveSkillVectorScorer(pi),
+							cache: options?.embeddingCache,
+						})
+					).skills.map((e) => e.name),
+					prefiltered: true,
+				}
+			: pickSyncSkills(gatedEntries, prep.domains, query, allowedExplicit, options?.policy);
+	applyUnlockSelection(
+		pi,
+		ctx,
+		gatedEntries,
+		prep.currentBranch,
+		hint,
+		prep.domains,
+		prep.newDomains,
+		query,
+		allowedExplicit,
+		selected,
+	);
 }

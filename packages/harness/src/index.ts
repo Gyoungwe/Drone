@@ -150,7 +150,48 @@ export {
 } from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export { excludedSkillNames, SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "./router/skill-policy.ts";
+export {
+	cosineSimilarity,
+	createSkillEmbeddingCache,
+	DEFAULT_PREFILTER_THRESHOLD,
+	DEFAULT_PREFILTER_TOP_K,
+	MAX_TURN_DISCLOSED_SKILLS,
+	prefilterSkills,
+	prefilterSkillsSync,
+	resolveSkillVectorScorer,
+	SKILL_EMBEDDING_DIM,
+	SKILL_VECTOR_SCORER_CHANNEL,
+	type SkillEmbeddingCache,
+	type SkillEmbeddingRecord,
+	type SkillPrefilterOptions,
+	type SkillPrefilterResult,
+	type SkillVectorScorer,
+	type SkillVectorScorerRequest,
+	skillContentHash,
+} from "./router/skill-prefilter.ts";
 export { indexFile, projectIndexDir } from "./router/store.ts";
+export {
+	applyTurnGate,
+	evaluateToolCallGate,
+	gateChosenTools,
+	gateSearchableCatalog,
+	gateSkillTool,
+	hasActiveTurnGatePolicy,
+	isForbiddenPrototypeKey,
+	isMcpServerAllowedByPolicy,
+	isSkillAllowedByPolicy,
+	isToolAllowedByPolicy,
+	isToolSearchQueryBlocked,
+	normalizeGateName,
+	registerTurnGateHook,
+	resolveTurnGatePolicy,
+	type SearchableCatalogEntry,
+	SKILL_ENTRY_TOOLS,
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+	turnSkillAllow,
+} from "./router/turn-gate.ts";
 export {
 	registerTurnContext,
 	TURN_CONTEXT_CUSTOM_TYPE,

@@ -1,6 +1,17 @@
 import { randomUUID } from "node:crypto";
 import {
+	hasActiveTurnGatePolicy,
+	isMcpServerAllowedByPolicy,
+	isToolAllowedByPolicy,
+	isToolSearchQueryBlocked,
+	stripPiPrefix,
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
+import {
 	ensureToolSearchActive,
+	filterServersSectionByPolicy,
 	formatCombinedMcpStatus,
 	isDeferredOnlyMcpServer,
 	MCP_SERVERS_SECTION_KEY,
@@ -48,6 +59,7 @@ interface LazyMcpState {
 	readonly inFlightActivations: Map<string, Promise<void>>;
 	readonly subInstances: ActivatedSubInstance[];
 	readonly resources: McpResourceToolAggregator;
+	readonly eagerServerNames: Set<string>;
 	eagerServerCount: number;
 	projectConfig?: string;
 	autoEnableCodemode?: boolean;
@@ -211,7 +223,7 @@ function createMainProxyPi(
 			if (prop === "registerTool") {
 				return (def: ToolDefinition) => {
 					if (state.resources.isResourceTool(def.name)) {
-						state.resources.register("main", def);
+						state.resources.register("main", def, state.eagerServerNames);
 						return undefined;
 					}
 					return target.registerTool(def);
@@ -244,6 +256,42 @@ function createMainProxyPi(
 	});
 }
 
+function readLazyGatePolicy(pi: ExtensionAPI, ctx: ExtensionContext): TurnGatePolicy | undefined {
+	const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+	if (!sessionId || typeof pi.events?.emit !== "function") return undefined;
+	const gateReq: TurnGatePolicyRequest = { v: 1, sessionId };
+	pi.events.emit(TURN_GATE_POLICY_CHANNEL, gateReq);
+	return gateReq.policy;
+}
+
+async function handleLazyToolCall(
+	pi: ExtensionAPI,
+	state: LazyMcpState,
+	event: { toolName: string; input?: unknown },
+	ctx: ExtensionContext,
+	pool: HostMcpTransportPool,
+	options: LazyMcpExtensionOptions,
+): Promise<void> {
+	if (state.lazyPending.size === 0) return;
+	const policy = readLazyGatePolicy(pi, ctx);
+	if (policy && !isToolAllowedByPolicy(event.toolName, policy)) return;
+	const allPending = [...state.lazyPending.values()];
+	const baseName = stripPiPrefix(event.toolName.trim().toLowerCase());
+	let matched: McpServerEntry[];
+	if (baseName === TOOL_SEARCH_TOOL_NAME) {
+		const rawQuery =
+			event.input && typeof event.input === "object" ? (event.input as { query?: unknown }).query : undefined;
+		const queryStr = typeof rawQuery === "string" ? rawQuery : "";
+		if (policy && isToolSearchQueryBlocked(queryStr, policy)) return;
+		const allowWakeAllFallback = !hasActiveTurnGatePolicy(policy);
+		matched = matchLazyServersForQuery(queryStr, allPending, pi, { allowWakeAllFallback });
+	} else {
+		matched = matchLazyServerForToolName(event.toolName, allPending, event.input);
+	}
+	const targets = matched.filter((entry) => isMcpServerAllowedByPolicy(entry.name, policy));
+	if (targets.length > 0) await activateLazyMcpServers(pi, state, targets, ctx, pool, options);
+}
+
 function attachLazyHooks(
 	pi: ExtensionAPI,
 	state: LazyMcpState,
@@ -251,19 +299,7 @@ function attachLazyHooks(
 	options: LazyMcpExtensionOptions,
 ): void {
 	pi.on("tool_call", async (event, ctx) => {
-		if (state.lazyPending.size === 0) return;
-		const pendingList = [...state.lazyPending.values()];
-		let targets: McpServerEntry[];
-		if (event.toolName === TOOL_SEARCH_TOOL_NAME) {
-			const rawQuery =
-				event.input && typeof event.input === "object"
-					? (event.input as { query?: unknown }).query
-					: undefined;
-			targets = matchLazyServersForQuery(typeof rawQuery === "string" ? rawQuery : "", pendingList, pi);
-		} else {
-			targets = matchLazyServerForToolName(event.toolName, pendingList);
-		}
-		if (targets.length > 0) await activateLazyMcpServers(pi, state, targets, ctx, pool, options);
+		await handleLazyToolCall(pi, state, event, ctx, pool, options);
 	});
 
 	const baseLoadConfig = options.loadConfig;
@@ -274,13 +310,17 @@ function attachLazyHooks(
 			? (ctx: ExtensionContext): LoadedMcpConfig => {
 					state.lazyPending.clear();
 					state.inFlightActivations.clear();
+					state.eagerServerNames.clear();
 					const loaded = baseLoadConfig(ctx);
 					state.projectConfig = loaded.projectConfig;
 					state.autoEnableCodemode = loaded.autoEnableCodemode;
 					const eager: McpServerEntry[] = [];
 					for (const entry of loaded.servers) {
 						if (isDeferredOnlyMcpServer(entry)) state.lazyPending.set(entry.name, entry);
-						else eager.push(entry);
+						else {
+							eager.push(entry);
+							state.eagerServerNames.add(entry.name);
+						}
 					}
 					state.eagerServerCount = eager.length;
 					return { ...loaded, servers: eager };
@@ -290,6 +330,7 @@ function attachLazyHooks(
 	innerFactory(createMainProxyPi(pi, state, pool, options));
 
 	pi.on("before_agent_start", async (event, ctx) => {
+		const policy = readLazyGatePolicy(pi, ctx);
 		const sections = event.systemPromptOptions.sections;
 		let merged = sections[MCP_SERVERS_SECTION_KEY];
 		for (const sub of state.subInstances) {
@@ -303,10 +344,19 @@ function attachLazyHooks(
 			merged = mergeServersSectionText(merged, subSections[MCP_SERVERS_SECTION_KEY]);
 		}
 		if (state.lazyPending.size > 0) {
-			ensureToolSearchActive(pi);
-			merged = mergeLazyServersSection(merged, [...state.lazyPending.values()]);
+			const allowedPending = [...state.lazyPending.values()].filter((entry) =>
+				isMcpServerAllowedByPolicy(entry.name, policy),
+			);
+			if (allowedPending.length > 0) {
+				if (isToolAllowedByPolicy(TOOL_SEARCH_TOOL_NAME, policy)) ensureToolSearchActive(pi);
+				merged = mergeLazyServersSection(merged, allowedPending);
+			}
+		}
+		if (policy) {
+			merged = filterServersSectionByPolicy(merged, (srv) => isMcpServerAllowedByPolicy(srv, policy));
 		}
 		if (merged) sections[MCP_SERVERS_SECTION_KEY] = merged;
+		else delete sections[MCP_SERVERS_SECTION_KEY];
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -333,6 +383,7 @@ export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): E
 			inFlightActivations: new Map(),
 			subInstances: [],
 			resources: new McpResourceToolAggregator(pi),
+			eagerServerNames: new Set(),
 			eagerServerCount: 0,
 		};
 		attachLazyHooks(pi, state, pool, options);

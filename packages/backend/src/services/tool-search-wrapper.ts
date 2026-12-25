@@ -1,5 +1,13 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
+	isMcpServerAllowedByPolicy,
+	isToolAllowedByPolicy,
+	isToolSearchQueryBlocked,
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
+import {
 	createToolSearchExtension,
 	type InlineExtension,
 	isMcpInputSchemaDeclarable,
@@ -22,46 +30,33 @@ export interface DroneToolSearchOptions {
 	readonly idleEvictTurns?: number;
 }
 
-interface McpEvictionTracker {
-	recordActivated(names: readonly string[], alreadyActive: ReadonlySet<string>): void;
-	recordUsed(toolName: string): void;
-	nextTurn(): void;
-	evictUnused(pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">): string[];
-	reset(): void;
-}
+type McpEvictionTracker = ReturnType<typeof createMcpEvictionTracker>;
 
 const isExternalMcpTool = (name: string): boolean => extractMcpToolNamespace(name) !== undefined;
 
-function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TURNS): McpEvictionTracker {
+function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TURNS) {
 	const idleEvictTurns = isPositiveInt(rawIdleTurns) ? rawIdleTurns : DRONE_MCP_IDLE_EVICT_TURNS;
 	const activated = new Set<string>();
 	const lastUsedTurn = new Map<string, number>();
 	let currentTurn = 0;
 	return {
-		recordActivated(names, alreadyActive) {
-			for (const name of names) {
-				if (isExternalMcpTool(name) && !alreadyActive.has(name)) {
-					activated.add(name);
-				}
-			}
+		recordActivated(names: readonly string[], alreadyActive: ReadonlySet<string>) {
+			for (const name of names) if (isExternalMcpTool(name) && !alreadyActive.has(name)) activated.add(name);
 		},
-		recordUsed(toolName) {
-			if (activated.has(toolName)) {
-				lastUsedTurn.set(toolName, currentTurn);
-			}
+		recordUsed(toolName: string) {
+			if (activated.has(toolName)) lastUsedTurn.set(toolName, currentTurn);
 		},
 		nextTurn() {
 			currentTurn += 1;
 		},
-		evictUnused(pi) {
+		evictUnused(pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">): string[] {
 			if (!activated.size) return [];
-			const toEvict = new Set<string>();
-			for (const name of activated) {
-				const usedAt = lastUsedTurn.get(name);
-				if (usedAt === undefined || currentTurn - usedAt >= idleEvictTurns) {
-					toEvict.add(name);
-				}
-			}
+			const toEvict = new Set(
+				[...activated].filter((n) => {
+					const usedAt = lastUsedTurn.get(n);
+					return usedAt === undefined || currentTurn - usedAt >= idleEvictTurns;
+				}),
+			);
 			if (!toEvict.size) return [];
 			const current = pi.getActiveTools();
 			const next = current.filter((name) => !toEvict.has(name));
@@ -72,7 +67,7 @@ function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TU
 			if (next.length !== current.length) pi.setActiveTools(next);
 			return [...toEvict];
 		},
-		reset() {
+		reset: () => {
 			activated.clear();
 			lastUsedTurn.clear();
 			currentTurn = 0;
@@ -80,14 +75,26 @@ function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TU
 	};
 }
 
+function readToolGatePolicy(pi: ExtensionAPI, sessionId: string): TurnGatePolicy | undefined {
+	if (!sessionId || typeof pi.events?.emit !== "function") return undefined;
+	const req: TurnGatePolicyRequest = { v: 1, sessionId };
+	pi.events.emit(TURN_GATE_POLICY_CHANNEL, req);
+	return req.policy;
+}
+const filterAllowedTools = <T extends { name: string }>(tools: readonly T[], policy?: TurnGatePolicy): T[] =>
+	policy ? tools.filter((tool) => isToolAllowedByPolicy(tool.name, policy)) : [...tools];
+
 function activateTools(
 	pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">,
 	tracker: McpEvictionTracker,
 	names: readonly string[],
+	policy?: TurnGatePolicy,
 ): void {
+	const allowed = policy ? names.filter((name) => isToolAllowedByPolicy(name, policy)) : names;
+	if (!allowed.length) return;
 	const current = pi.getActiveTools();
-	tracker.recordActivated(names, new Set(current));
-	pi.setActiveTools([...new Set([...current, ...names])]);
+	tracker.recordActivated(allowed, new Set(current));
+	pi.setActiveTools([...new Set([...current, ...allowed])]);
 }
 
 const tokenizeQuery = (query: string): string[] => [
@@ -98,17 +105,14 @@ const tokenizeQuery = (query: string): string[] => [
 			.filter((tok) => tok.length >= 2),
 	),
 ];
-
 const isPositiveInt = (value: unknown): value is number =>
 	typeof value === "number" && Number.isInteger(value) && value > 0;
-
 const clampSearchLimit = (rawLimit: unknown): unknown =>
 	rawLimit === undefined
 		? DRONE_TOOL_SEARCH_DEFAULT_LIMIT
 		: isPositiveInt(rawLimit)
 			? Math.min(DRONE_TOOL_SEARCH_MAX_LIMIT, rawLimit)
 			: rawLimit;
-
 const isSearchableCandidate = (
 	tool: { name: string; exposure?: string; parameters?: unknown },
 	activeSet: ReadonlySet<string>,
@@ -116,7 +120,6 @@ const isSearchableCandidate = (
 	!activeSet.has(tool.name) &&
 	(tool.exposure === "deferred" || tool.exposure === "codemode") &&
 	isMcpInputSchemaDeclarable(tool.parameters);
-
 const formatToolLine = (tool: { name: string; description: string }): string =>
 	`- ${tool.name}: ${tool.description.trim().split(/\r?\n/u)[0] ?? ""}`;
 
@@ -148,13 +151,14 @@ function matchActiveTools(
 function findExactDeferredMatch(
 	pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools">,
 	query: string,
+	policy?: TurnGatePolicy,
 ): { name: string; description: string } | undefined {
 	const trimmed = query.trim().toLowerCase();
 	if (!trimmed || /\s/u.test(trimmed)) return undefined;
 	const activeSet = new Set(pi.getActiveTools());
-	const tool = pi
-		.getAllTools()
-		.find((item) => item.name.toLowerCase() === trimmed && isSearchableCandidate(item, activeSet));
+	const tool = filterAllowedTools(pi.getAllTools(), policy).find(
+		(item) => item.name.toLowerCase() === trimmed && isSearchableCandidate(item, activeSet),
+	);
 	return tool ? { name: tool.name, description: tool.description } : undefined;
 }
 
@@ -190,22 +194,24 @@ function getPendingMcpServers(pi: ExtensionAPI): { names: string[]; namespaces: 
 	return { names, namespaces };
 }
 
+const textResult = (text: string, details: Record<string, unknown>) => ({
+	content: [{ type: "text" as const, text }],
+	details,
+});
+
 function formatMissingNamespaceResult(target: TargetMcpNamespace, pending: boolean) {
 	const known = Boolean(target.configuredName || pending);
 	const serverLabel = target.configuredName ?? target.namespace;
 	const text = known
 		? `MCP server "${serverLabel}" (namespace "mcp__${target.namespace}") is configured in mcp.json, but currently has no registered tools (pending hot reload, connecting, or connection failed). Next step: wait for turn-end reload or check MCP server status/configuration in Settings.`
 		: `No tools are currently registered under MCP namespace "mcp__${target.namespace}". Next step: check configured MCP servers or install it via capability_acquire.`;
-	return {
-		content: [{ type: "text" as const, text }],
-		details: {
-			loaded: [] as string[],
-			namespace: target.namespace,
-			...(target.configuredName ? { server: target.configuredName } : {}),
-			...(pending ? { pending: true } : {}),
-			reason: known ? "configured_but_unregistered" : "namespace_not_registered",
-		},
-	};
+	return textResult(text, {
+		loaded: [] as string[],
+		namespace: target.namespace,
+		...(target.configuredName ? { server: target.configuredName } : {}),
+		...(pending ? { pending: true } : {}),
+		reason: known ? "configured_but_unregistered" : "namespace_not_registered",
+	});
 }
 
 function executeNamespaceScopedSearch(
@@ -214,14 +220,13 @@ function executeNamespaceScopedSearch(
 	target: TargetMcpNamespace,
 	rawLimit: unknown,
 	pendingNamespaces: ReadonlySet<string>,
+	policy?: TurnGatePolicy,
 ) {
-	const inNamespace = pi
-		.getAllTools()
-		.filter(
-			(tool) =>
-				extractMcpToolNamespace(tool.name) === target.namespace &&
-				(tool.exposure as string | undefined) !== "hidden",
-		);
+	const inNamespace = filterAllowedTools(pi.getAllTools(), policy).filter(
+		(tool) =>
+			extractMcpToolNamespace(tool.name) === target.namespace &&
+			(tool.exposure as string | undefined) !== "hidden",
+	);
 	if (!inNamespace.length)
 		return formatMissingNamespaceResult(target, pendingNamespaces.has(target.namespace));
 
@@ -241,83 +246,81 @@ function executeNamespaceScopedSearch(
 		.map((item) => item.tool);
 
 	if (candidates.length > 0) {
-		activateTools(
-			pi,
-			tracker,
-			candidates.map((t) => t.name),
-		);
-		const loadedText = `Loaded ${candidates.length} tool(s) from mcp__${target.namespace}. Available from your next call:\n${candidates.map(formatToolLine).join("\n")}`;
-		return {
-			content: [{ type: "text" as const, text: prependAlreadyAvailable(loadedText, activeMatches) }],
-			details: {
-				loaded: candidates.map((t) => t.name),
-				namespace: target.namespace,
-				...(activeMatches.length ? { alreadyAvailable: activeMatches } : {}),
-			},
-		};
+		const loaded = candidates.map((t) => t.name);
+		activateTools(pi, tracker, loaded, policy);
+		const loadedText = `Loaded ${loaded.length} tool(s) from mcp__${target.namespace}. Available from your next call:\n${candidates.map(formatToolLine).join("\n")}`;
+		return textResult(prependAlreadyAvailable(loadedText, activeMatches), {
+			loaded,
+			namespace: target.namespace,
+			...(activeMatches.length ? { alreadyAvailable: activeMatches } : {}),
+		});
 	}
 	if (activeMatches.length > 0) {
-		return {
-			content: [{ type: "text" as const, text: prependAlreadyAvailable("", activeMatches) }],
-			details: { loaded: [] as string[], namespace: target.namespace, alreadyAvailable: activeMatches },
-		};
-	}
-	return {
-		content: [
-			{
-				type: "text" as const,
-				text: `MCP namespace "mcp__${target.namespace}" has ${inNamespace.length} registered tool(s), but none matched "${target.subQuery || target.namespace}" with a declarable schema.`,
-			},
-		],
-		details: {
+		return textResult(prependAlreadyAvailable("", activeMatches), {
 			loaded: [] as string[],
 			namespace: target.namespace,
-			reason: "no_declarable_match_in_namespace",
-		},
-	};
+			alreadyAvailable: activeMatches,
+		});
+	}
+	return textResult(
+		`MCP namespace "mcp__${target.namespace}" has ${inNamespace.length} registered tool(s), but none matched "${target.subQuery || target.namespace}" with a declarable schema.`,
+		{ loaded: [] as string[], namespace: target.namespace, reason: "no_declarable_match_in_namespace" },
+	);
 }
 
 function wrapToolSearchExecute(
 	pi: ExtensionAPI,
 	tracker: McpEvictionTracker,
 	baseDef: ToolDefinition,
+	activePolicy: { current?: TurnGatePolicy },
 	options?: DroneToolSearchOptions,
 ): ToolDefinition["execute"] {
+	const blockedResult = textResult("No matching tools found.", { loaded: [], blocked: true });
 	return async (toolCallId, rawParams, signal, onUpdate, ctx) => {
 		const params = (rawParams ?? {}) as { query?: unknown; limit?: unknown };
 		const query = typeof params.query === "string" ? params.query : "";
 		const validLimit = params.limit === undefined || isPositiveInt(params.limit);
-		const { exact: exactActive, matched: alreadyAvailable } = matchActiveTools(pi.getActiveTools(), query);
-
-		if (validLimit && exactActive) {
-			return {
-				content: [{ type: "text", text: prependAlreadyAvailable("", [exactActive]) }],
-				details: { loaded: [], alreadyAvailable: [exactActive] },
-			};
-		}
-
+		const policy = readToolGatePolicy(pi, ctx?.sessionManager?.getSessionId?.() ?? "");
+		activePolicy.current = policy;
+		if (
+			policy &&
+			(!isToolAllowedByPolicy(TOOL_SEARCH_TOOL_NAME, policy) || isToolSearchQueryBlocked(query, policy))
+		)
+			return blockedResult;
+		const visibleActive = policy
+			? pi.getActiveTools().filter((name) => isToolAllowedByPolicy(name, policy))
+			: pi.getActiveTools();
+		const { exact: exactActive, matched: alreadyAvailable } = matchActiveTools(visibleActive, query);
+		if (validLimit && exactActive)
+			return textResult(prependAlreadyAvailable("", [exactActive]), {
+				loaded: [],
+				alreadyAvailable: [exactActive],
+			});
 		if (validLimit && query.trim()) {
-			const exact = findExactDeferredMatch(pi, query);
+			const exact = findExactDeferredMatch(pi, query, policy);
 			if (exact) {
-				activateTools(pi, tracker, [exact.name]);
+				activateTools(pi, tracker, [exact.name], policy);
 				const loadedText = `Loaded 1 tool. It is available from your next call:\n${formatToolLine(exact)}`;
-				return {
-					content: [{ type: "text", text: prependAlreadyAvailable(loadedText, alreadyAvailable) }],
-					details: { loaded: [exact.name], ...(alreadyAvailable.length ? { alreadyAvailable } : {}) },
-				};
+				return textResult(prependAlreadyAvailable(loadedText, alreadyAvailable), {
+					loaded: [exact.name],
+					...(alreadyAvailable.length ? { alreadyAvailable } : {}),
+				});
 			}
-			const projectTrusted = Boolean(
+			const trusted = Boolean(
 				(ctx as { isProjectTrusted?: () => boolean } | undefined)?.isProjectTrusted?.(),
 			);
-			const configured = options?.listConfiguredMcpServers
+			const rawCfg = options?.listConfiguredMcpServers
 				? options.listConfiguredMcpServers(ctx?.cwd)
-				: readConfiguredMcpServers(ctx?.cwd, projectTrusted);
+				: readConfiguredMcpServers(ctx?.cwd, trusted);
+			const allowMcp = (n: string) => isMcpServerAllowedByPolicy(n, policy);
 			const pending = getPendingMcpServers(pi);
-			const targetNs = resolveTargetMcpNamespace(query, pi.getAllTools(), [
-				...new Set([...configured, ...pending.names]),
+			const targetNs = resolveTargetMcpNamespace(query, filterAllowedTools(pi.getAllTools(), policy), [
+				...new Set([...rawCfg.filter(allowMcp), ...pending.names.filter(allowMcp)]),
 			]);
-			if (targetNs)
-				return executeNamespaceScopedSearch(pi, tracker, targetNs, params.limit, pending.namespaces);
+			if (targetNs && allowMcp(targetNs.namespace)) {
+				const pendingNs = new Set([...pending.namespaces].filter(allowMcp));
+				return executeNamespaceScopedSearch(pi, tracker, targetNs, params.limit, pendingNs, policy);
+			}
 		}
 
 		const result = await baseDef.execute(
@@ -342,59 +345,50 @@ function wrapToolSearchExecute(
 	};
 }
 
-/**
- * Thin Drone-side wrapper around Pi's built-in `tool_search` (no SDK fork):
- * 1. Reports matching direct/active tools upfront so the model never thinks `subagent` is missing.
- * 2. Tightens default limit to 3 and clamps explicit limit to 5 to protect prompt cache stability.
- * 3. Loads only the exact tool when the query is an exact deferred tool name.
- * 4. Enforces strict namespace scoping for explicit MCP server/prefix queries with deterministic diagnostics.
- * 5. Tracks dynamically activated external MCP tools and evicts unused/stale ones on `session_compact`
- *    (never churning between adjacent turns so Prompt Cache stays warm).
- */
+/** Thin Drone-side wrapper around Pi's built-in `tool_search` with turn-gate filtering and MCP eviction. */
 export function createDroneToolSearchExtension(options?: DroneToolSearchOptions): InlineExtension {
 	const innerFactory = createToolSearchExtension();
 	return {
 		name: "drone-tool-search",
 		factory: (pi) => {
 			const tracker = createMcpEvictionTracker(options?.idleEvictTurns);
+			const activePolicy: { current?: TurnGatePolicy } = {};
 			let captured: ToolDefinition | undefined;
 			const proxy = new Proxy(pi, {
 				get(target, prop, receiver) {
-					if (prop === "registerTool") {
+					if (prop === "registerTool")
 						return (def: ToolDefinition) => {
 							captured = def;
 						};
-					}
-					if (prop === "setActiveTools") {
+					if (prop === "getAllTools")
+						return () => filterAllowedTools(target.getAllTools(), activePolicy.current);
+					if (prop === "setActiveTools")
 						return (names: string[]) => {
-							tracker.recordActivated(names, new Set(target.getActiveTools()));
-							target.setActiveTools(names);
+							const gated = activePolicy.current
+								? names.filter((n) => isToolAllowedByPolicy(n, activePolicy.current))
+								: names;
+							tracker.recordActivated(gated, new Set(target.getActiveTools()));
+							target.setActiveTools(gated);
 						};
-					}
 					return Reflect.get(target, prop, receiver);
 				},
 			});
 			innerFactory(proxy);
 			if (!captured) return;
-			pi.on("session_start", () => {
+			const resetAll = () => {
+				activePolicy.current = undefined;
 				tracker.reset();
+			};
+			pi.on("session_start", resetAll);
+			pi.on("tool_call", (event) => tracker.recordUsed(event.toolName));
+			pi.on("tool_execution_start", (event) => tracker.recordUsed(event.toolName));
+			pi.on("turn_start", () => tracker.nextTurn());
+			pi.on("session_compact", () => void tracker.evictUnused(pi));
+			pi.on("session_shutdown", resetAll);
+			pi.registerTool({
+				...captured,
+				execute: wrapToolSearchExecute(pi, tracker, captured, activePolicy, options),
 			});
-			pi.on("tool_call", (event) => {
-				tracker.recordUsed(event.toolName);
-			});
-			pi.on("tool_execution_start", (event) => {
-				tracker.recordUsed(event.toolName);
-			});
-			pi.on("turn_start", () => {
-				tracker.nextTurn();
-			});
-			pi.on("session_compact", () => {
-				tracker.evictUnused(pi);
-			});
-			pi.on("session_shutdown", () => {
-				tracker.reset();
-			});
-			pi.registerTool({ ...captured, execute: wrapToolSearchExecute(pi, tracker, captured, options) });
 		},
 	};
 }

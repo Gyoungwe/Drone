@@ -4,6 +4,7 @@ import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import type { RouterConfig } from "./config.ts";
 import { isUnderDir, type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
 import { type RouterState, requireConfig } from "./router.ts";
+import { isSkillAllowedByPolicy, resolveTurnGatePolicy, turnSkillAllow } from "./turn-gate.ts";
 
 export { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 
@@ -47,14 +48,14 @@ export function allowedLiveSkills(
 	sessionId: string,
 ): Skill[] {
 	const config = requireConfig(state);
-	const excluded = excludedSkillNames(pi, sessionId);
+	const policy = resolveTurnGatePolicy(pi, sessionId);
 	const resolved = resolveLiveSkills(skills, config, cwd, dirty, cache);
-	const allowed = resolved.filter(
-		(skill) => !excluded.has(skill.name) && isAllowedSkillLocation(skill, config, cwd),
-	);
+	const locationAllowed = resolved.filter((skill) => isAllowedSkillLocation(skill, config, cwd));
+	const allowed = turnSkillAllow(locationAllowed, policy);
 	const allowedNames = new Set(allowed.map((skill) => skill.name));
 	state.entries = state.entries.filter(
-		(entry) => entry.kind !== "skill" || (!excluded.has(entry.name) && allowedNames.has(entry.name)),
+		(entry) =>
+			entry.kind !== "skill" || (isSkillAllowedByPolicy(entry.name, policy) && allowedNames.has(entry.name)),
 	);
 	return allowed;
 }

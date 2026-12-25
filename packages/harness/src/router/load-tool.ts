@@ -9,6 +9,7 @@ import {
 } from "./expand.ts";
 import { renderUnlockedSelection } from "./render.ts";
 import { LOAD_TOOL, type RouterState } from "./router.ts";
+import { gateSearchableCatalog, resolveTurnGatePolicy } from "./turn-gate.ts";
 
 export function domainsOf(ids: Iterable<string>) {
 	return [...ids].flatMap((id) => {
@@ -32,6 +33,7 @@ function executeCapabilityLoad(
 	state: RouterState,
 	params: LoadToolParams,
 	provider?: string,
+	sessionId = "",
 ) {
 	const action = params.action ?? "load";
 	const domains = [
@@ -55,18 +57,26 @@ function executeCapabilityLoad(
 				: "none";
 		return { content: [{ type: "text" as const, text: `Unloaded ${what}.` }], details };
 	}
+	const policy = sessionId ? resolveTurnGatePolicy(pi, sessionId) : undefined;
+	if (policy?.skillsEnabled === false) {
+		return {
+			content: [{ type: "text" as const, text: "Skills are disabled for this session." }],
+			details: { v: 1, action: "load", domains: [], skills: [], via: "capability_load", blocked: true },
+		};
+	}
+	const gatedEntries = policy ? gateSearchableCatalog(state.entries, policy) : state.entries;
 	const query = (params.query ?? params.task ?? "").trim();
 	if (!domains.length && !query) throw new Error("capability_load requires at least one domain or a query");
-	const record = expandDomains(pi, state.entries, domains, "capability_load", {
+	const record = expandDomains(pi, gatedEntries, domains, "capability_load", {
 		query,
 		maxSkills: params.maxSkills,
 	});
 	const selectedSet = new Set(record.skills ?? []);
 	const domainIds = new Set(record.domains);
 	const text = renderUnlockedSelection(
-		state.entries.filter((e) => e.kind === "skill" && selectedSet.has(e.name)),
+		gatedEntries.filter((e) => e.kind === "skill" && selectedSet.has(e.name)),
 		domainsOf(record.domains),
-		state.entries.filter((e) => e.kind !== "skill" && domainIds.has(e.domain)),
+		gatedEntries.filter((e) => e.kind !== "skill" && domainIds.has(e.domain)),
 		provider,
 	);
 	return { content: [{ type: "text" as const, text }], details: record };
@@ -104,7 +114,13 @@ export function registerLoadTool(pi: ExtensionAPI, state: RouterState): void {
 			task: Type.Optional(Type.String({ description: "Alias for query: what the capability is needed for" })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			return executeCapabilityLoad(pi, state, params, ctx.model?.provider);
+			return executeCapabilityLoad(
+				pi,
+				state,
+				params,
+				ctx.model?.provider,
+				ctx.sessionManager?.getSessionId?.() ?? "",
+			);
 		},
 	});
 }
