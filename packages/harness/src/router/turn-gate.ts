@@ -1,23 +1,28 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { ExtensionAPI, Skill, ToolInfo } from "@earendil-works/pi-coding-agent";
 import {
 	hasActiveTurnGatePolicy,
 	isForbiddenPrototypeKey,
+	isMcpServerAllowedByPolicy,
 	isToolAllowedByPolicy,
+	isToolSearchQueryBlocked,
 	normalizeGateName,
 	SKILL_POLICY_CHANNEL,
 	TURN_GATE_POLICY_CHANNEL,
 	type TurnGatePolicy,
 	type TurnGatePolicyRequest,
 } from "@gyoungwe/drone-contracts";
-import { canonicalMcpServerName } from "./entries.ts";
 import { DIRECTORY_SKILL } from "./render.ts";
 import { LOAD_TOOL, type RouterState } from "./router.ts";
 
 export {
 	hasActiveTurnGatePolicy,
 	isForbiddenPrototypeKey,
+	isMcpServerAllowedByPolicy,
 	isToolAllowedByPolicy,
+	isToolSearchQueryBlocked,
 	normalizeGateName,
 	TURN_GATE_POLICY_CHANNEL,
 	type TurnGatePolicy,
@@ -116,13 +121,7 @@ export function gateSkillTool(
 }
 
 function isMcpEntryAllowed(entry: SearchableCatalogEntry, policy?: TurnGatePolicy): boolean {
-	if (!normalizeGateName(entry.name)) return false;
-	const canon = canonicalMcpServerName(entry.name);
-	return (
-		isToolAllowedByPolicy(entry.name, policy) &&
-		isToolAllowedByPolicy(`mcp__${entry.name}`, policy) &&
-		isToolAllowedByPolicy(`mcp__${canon}`, policy)
-	);
+	return isMcpServerAllowedByPolicy(entry.name, policy);
 }
 
 /** Filters searchable catalog entries (`IndexedEntry` or `ToolInfo`) for `tool_search` and `capability_load`. */
@@ -188,12 +187,25 @@ export function resolveTurnGatePolicy(
 function readStringField(input: unknown, keys: readonly string[]): string | undefined {
 	if (!input || typeof input !== "object") return undefined;
 	const rec = input as Record<string, unknown>;
-	for (const key of keys) {
-		const value = rec[key];
-		if (typeof value === "string" && value.trim()) return value.trim();
-	}
+	for (const key of keys) if (typeof rec[key] === "string" && rec[key].trim()) return rec[key].trim();
 	return undefined;
 }
+
+function resolveCandidatePath(rawPath: string, cwd?: string): string {
+	const expanded =
+		rawPath === "~" ? homedir() : rawPath.startsWith("~/") ? resolve(homedir(), rawPath.slice(2)) : rawPath;
+	return cwd ? resolve(cwd, expanded) : resolve(expanded);
+}
+
+function safeRealpath(filePath: string): string | undefined {
+	try {
+		return realpathSync(filePath);
+	} catch {
+		return undefined;
+	}
+}
+
+const blockCall = (reason: string): { block: true; reason: string } => ({ block: true, reason });
 
 function checkBlockedSkillInput(
 	input: unknown,
@@ -207,13 +219,11 @@ function checkBlockedSkillInput(
 		...(typeof rec.name === "string" ? [rec.name] : []),
 		...(Array.isArray(rec.skills) ? rec.skills.filter((s): s is string => typeof s === "string") : []),
 	];
-	for (const skill of requested) {
-		const norm = normalizeGateName(skill);
-		if (!norm || !isSkillAllowedByPolicy(skill, policy) || runtime?.blockedSkillNames.has(norm)) {
-			return {
-				block: true,
-				reason: `技能门控已拦截加载（${skill}）：该技能已被禁用或未列入当前会话允许集。`,
-			};
+	for (const rawSkill of requested) {
+		const stripped = rawSkill.trim().replace(/^\/skill:/iu, "");
+		const norm = normalizeGateName(stripped);
+		if (!norm || !isSkillAllowedByPolicy(stripped, policy) || runtime?.blockedSkillNames.has(norm)) {
+			return blockCall(`技能门控已拦截加载（${rawSkill}）：该技能已被禁用或未列入当前会话允许集。`);
 		}
 	}
 	return undefined;
@@ -225,46 +235,43 @@ export function evaluateToolCallGate(
 	input: unknown,
 	policy: TurnGatePolicy | undefined,
 	runtime?: Pick<TurnGateRuntimeState, "availableSkillCount" | "blockedSkillNames" | "blockedSkillPaths">,
+	cwd?: string,
 ): { block: true; reason: string } | undefined {
 	const normalized = normalizeGateName(toolName);
-	if (!normalized) {
-		return {
-			block: true,
-			reason: `工具门控已拦截非法工具名调用（${JSON.stringify(toolName)}）：名称为空或命中保留原型键。`,
-		};
-	}
-	if (!isToolAllowedByPolicy(toolName, policy)) {
-		return {
-			block: true,
-			reason: `工具门控已拦截（${toolName}）：该工具已在当前会话/回合策略中禁用或未列入允许集，不可绕过调用。`,
-		};
-	}
+	if (!normalized)
+		return blockCall(
+			`工具门控已拦截非法工具名调用（${JSON.stringify(toolName)}）：名称为空或命中保留原型键。`,
+		);
+	if (!isToolAllowedByPolicy(toolName, policy))
+		return blockCall(
+			`工具门控已拦截（${toolName}）：该工具已在当前会话/回合策略中禁用或未列入允许集，不可绕过调用。`,
+		);
 	if (SKILL_ENTRY_TOOLS.has(normalized)) {
 		if (policy?.skillsEnabled === false || (runtime !== undefined && runtime.availableSkillCount === 0)) {
-			return {
-				block: true,
-				reason: `技能门控已拦截（${toolName}）：当前会话已关闭或清空全部可用技能，技能发现/加载入口不可用。`,
-			};
+			return blockCall(
+				`技能门控已拦截（${toolName}）：当前会话已关闭或清空全部可用技能，技能发现/加载入口不可用。`,
+			);
 		}
 		return checkBlockedSkillInput(input, policy, runtime);
 	}
 	if (normalized === "tool_search" || normalized === "pi_tool_search") {
 		const query = readStringField(input, ["query"]);
-		if (query && !/\s/u.test(query) && !isToolAllowedByPolicy(query, policy)) {
-			return {
-				block: true,
-				reason: `工具门控已拦截 tool_search（${query}）：目标工具已被当前会话策略禁用，禁止搜索或唤醒。`,
-			};
-		}
+		if (query && isToolSearchQueryBlocked(query, policy))
+			return blockCall(
+				`工具门控已拦截 tool_search（${query}）：目标工具已被当前会话策略禁用，禁止搜索或唤醒。`,
+			);
 	}
 	if (FILE_READ_TOOLS.has(normalized) && runtime?.blockedSkillPaths.size) {
 		const rawPath = readStringField(input, ["path", "file_path", "filePath"]);
-		const blockedSkill = rawPath ? runtime.blockedSkillPaths.get(resolve(rawPath)) : undefined;
-		if (blockedSkill) {
-			return {
-				block: true,
-				reason: `技能门控已拦截读取（${blockedSkill}）：该技能已在当前会话中禁用，禁止按路径直接读入。`,
-			};
+		if (rawPath) {
+			const resolved = resolveCandidatePath(rawPath, cwd);
+			const real = safeRealpath(resolved);
+			const blockedSkill =
+				runtime.blockedSkillPaths.get(resolved) ?? (real ? runtime.blockedSkillPaths.get(real) : undefined);
+			if (blockedSkill)
+				return blockCall(
+					`技能门控已拦截读取（${blockedSkill}）：该技能已在当前会话中禁用，禁止按路径直接读入。`,
+				);
 		}
 	}
 	return undefined;
@@ -291,7 +298,12 @@ export function applyTurnGate(
 		if (!norm || norm === DIRECTORY_SKILL || allowedNameSet.has(norm)) continue;
 		if (!isSkillAllowedByPolicy(skill.name, policy)) {
 			blockedSkillNames.add(norm);
-			if (skill.filePath) blockedSkillPaths.set(resolve(skill.filePath), skill.name);
+			if (skill.filePath) {
+				const abs = resolve(skill.filePath);
+				blockedSkillPaths.set(abs, skill.name);
+				const real = safeRealpath(abs);
+				if (real) blockedSkillPaths.set(real, skill.name);
+			}
 		}
 	}
 	runtimeByPi.set(pi, {
@@ -311,12 +323,7 @@ export function applyTurnGate(
 	if (shouldGateTools && Array.isArray(options.selectedTools)) {
 		options.selectedTools = gateSkillTool(options.selectedTools, allowedRealSkills, policy);
 	}
-	if (
-		policy?.skillsEnabled === false ||
-		(policy?.allowedSkills !== undefined && allowedRealSkills.length === 0)
-	) {
-		options.skills = [];
-	}
+	if (policy && allowedRealSkills.length === 0) options.skills = [];
 	return policy;
 }
 
@@ -325,11 +332,11 @@ export function registerTurnGateHook(pi: ExtensionAPI): void {
 	pi.on("tool_call", (event, ctx) => {
 		const runtime = runtimeByPi.get(pi);
 		const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
-		const policy = runtime?.policy ?? (sessionId ? resolveTurnGatePolicy(pi, sessionId) : undefined);
+		const policy = (sessionId ? resolveTurnGatePolicy(pi, sessionId) : undefined) ?? runtime?.policy;
 		if (!policy && !runtime && !isForbiddenPrototypeKey(event.toolName) && event.toolName.trim().length > 0) {
 			return undefined;
 		}
-		return evaluateToolCallGate(event.toolName, event.input, policy, runtime);
+		return evaluateToolCallGate(event.toolName, event.input, policy, runtime, ctx.cwd);
 	});
 	pi.on("session_shutdown", () => {
 		runtimeByPi.delete(pi);

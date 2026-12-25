@@ -24,12 +24,31 @@ function escapeRegExp(value: string): string {
 	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function hasSectionHeading(markdown: string, heading: string): boolean {
-	const pattern = new RegExp(`^${escapeRegExp(heading)}\\s*$`, "im");
-	return pattern.test(markdown);
+function updateFenceState(
+	trimmed: string,
+	fence: string | undefined,
+): { fence: string | undefined; isFence: boolean } {
+	const match = trimmed.match(/^(`{3,}|~{3,})/);
+	if (!match?.[1]) return { fence, isFence: false };
+	const ch = match[1][0];
+	if (!fence) return { fence: ch, isFence: true };
+	return ch === fence ? { fence: undefined, isFence: true } : { fence, isFence: false };
 }
 
-/** Extract bullet item lines under a specific Markdown heading (`## ...` or `### ...`). */
+function hasSectionHeading(markdown: string, heading: string): boolean {
+	const pattern = new RegExp(`^${escapeRegExp(heading)}\\s*$`, "i");
+	let fence: string | undefined;
+	for (const line of markdown.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		const state = updateFenceState(trimmed, fence);
+		fence = state.fence;
+		if (state.isFence || fence) continue;
+		if (pattern.test(trimmed)) return true;
+	}
+	return false;
+}
+
+/** Extract bullet item lines under a specific Markdown heading (`## ...` or `### ...`), ignoring fenced code. */
 export function parseSectionLines(markdown: string, heading: string): string[] {
 	const lines = markdown.split(/\r?\n/);
 	const level = heading.startsWith("###") ? 3 : 2;
@@ -37,9 +56,13 @@ export function parseSectionLines(markdown: string, heading: string): string[] {
 	const stopPattern = level === 3 ? /^#{2,3}\s+/ : /^##\s+/;
 	const out: string[] = [];
 	let active = false;
+	let fence: string | undefined;
 
 	for (const line of lines) {
 		const trimmed = line.trim();
+		const state = updateFenceState(trimmed, fence);
+		fence = state.fence;
+		if (state.isFence || fence) continue;
 		if (headingPattern.test(trimmed)) {
 			active = true;
 			continue;
@@ -56,9 +79,9 @@ export function parseSectionLines(markdown: string, heading: string): string[] {
 }
 
 function normalizeIdentifierForCheck(raw: string): string {
-	const trimmed = raw.trim();
-	if (/^https?:\/\//i.test(trimmed)) return sanitizeUrl(trimmed);
-	return trimmed;
+	const singleLine = raw.replaceAll(/[\r\n]+/g, " ").trim();
+	if (/^https?:\/\//i.test(singleLine)) return sanitizeUrl(singleLine);
+	return singleLine;
 }
 
 function isIdentifierPresent(summary: string, identifier: string): boolean {
@@ -117,11 +140,12 @@ function collectExpectedIdentifiers(input: FinalizeCompactionSummaryInput): stri
 }
 
 function parseConstraintEntry(raw: string): UserConstraint {
-	const dated = raw.trim().match(/^\[(\d{4}-\d{2}-\d{2})\]\s*(.+)$/);
+	const cleaned = raw.replaceAll(/[\r\n]+/g, " ").trim();
+	const dated = cleaned.match(/^\[(\d{4}-\d{2}-\d{2})\]\s*(.+)$/);
 	if (dated?.[1] && dated[2]) {
 		return { date: dated[1], text: dated[2].trim() };
 	}
-	return { text: raw.trim() };
+	return { text: cleaned };
 }
 
 function collectExpectedConstraints(input: FinalizeCompactionSummaryInput): UserConstraint[] {
@@ -143,7 +167,14 @@ function collectExpectedConstraints(input: FinalizeCompactionSummaryInput): User
 		}
 	}
 	for (const entry of input.constraints ?? []) {
-		add(typeof entry === "string" ? parseConstraintEntry(entry) : entry);
+		add(
+			typeof entry === "string"
+				? parseConstraintEntry(entry)
+				: {
+						...(entry.date ? { date: entry.date } : {}),
+						text: entry.text.replaceAll(/[\r\n]+/g, " ").trim(),
+					},
+		);
 	}
 	return [...dedup.values()];
 }
@@ -151,8 +182,11 @@ function collectExpectedConstraints(input: FinalizeCompactionSummaryInput): User
 function isConstraintPresent(summary: string, constraint: UserConstraint): boolean {
 	const key = normalizeConstraintKey(constraint.text);
 	if (!key) return true;
-	const normalizedSummary = summary.replaceAll(/\s+/g, " ").toLowerCase();
-	return normalizedSummary.includes(key);
+	const sectionLines = parseSectionLines(summary, "## Constraints");
+	return sectionLines.some((line) => {
+		const norm = normalizeConstraintKey(line);
+		return norm === key || norm.includes(key);
+	});
 }
 
 function healSkeletonSections(summary: string): { text: string; healed: string[] } {
@@ -174,6 +208,41 @@ function healSkeletonSections(summary: string): { text: string; healed: string[]
 	return { text, healed };
 }
 
+function findHeadingLineIndex(
+	lines: readonly string[],
+	pattern: RegExp,
+	start = 0,
+	end = lines.length,
+): number {
+	let fence: string | undefined;
+	for (let i = start; i < end; i++) {
+		const trimmed = lines[i]?.trim() ?? "";
+		const state = updateFenceState(trimmed, fence);
+		fence = state.fence;
+		if (state.isFence || fence) continue;
+		if (pattern.test(trimmed)) return i;
+	}
+	return -1;
+}
+
+function insertBeforeTrailingBlanks(
+	lines: string[],
+	startIdx: number,
+	endIdx: number,
+	formatted: readonly string[],
+): string {
+	const slice = lines.slice(startIdx + 1, endIdx);
+	const placeholderIdx = slice.findIndex((l) => l.trim() === "- (none recorded)");
+	if (placeholderIdx >= 0) {
+		lines.splice(startIdx + 1 + placeholderIdx, 1, ...formatted);
+		return lines.join("\n");
+	}
+	let insertAt = endIdx;
+	while (insertAt > startIdx + 1 && lines[insertAt - 1]?.trim() === "") insertAt -= 1;
+	lines.splice(insertAt, 0, ...formatted);
+	return lines.join("\n");
+}
+
 function insertBulletsUnderHeading(
 	markdown: string,
 	heading: string,
@@ -182,54 +251,27 @@ function insertBulletsUnderHeading(
 ): string {
 	if (bullets.length === 0) return markdown;
 	const lines = markdown.split(/\r?\n/);
-	const headingPattern = new RegExp(`^${escapeRegExp(heading)}\\s*$`, "i");
-	const headingIdx = lines.findIndex((line) => headingPattern.test(line.trim()));
+	const headingIdx = findHeadingLineIndex(lines, new RegExp(`^${escapeRegExp(heading)}\\s*$`, "i"));
 	if (headingIdx < 0) return markdown;
+	const nextHeading = findHeadingLineIndex(lines, /^##\s+/, headingIdx + 1);
+	const sectionEnd = nextHeading >= 0 ? nextHeading : lines.length;
+	const formatted = bullets.map((item) => `- ${item.replaceAll(/[\r\n]+/g, " ").trim()}`);
+	if (!subHeading) return insertBeforeTrailingBlanks(lines, headingIdx, sectionEnd, formatted);
 
-	let sectionEnd = lines.length;
-	for (let i = headingIdx + 1; i < lines.length; i++) {
-		if (/^##\s+/.test(lines[i]?.trim() ?? "")) {
-			sectionEnd = i;
-			break;
-		}
-	}
-
-	const formatted = bullets.map((item) => `- ${item}`);
-	if (!subHeading) {
-		// Replace placeholder "- (none recorded)" if it is the only content in section.
-		const slice = lines.slice(headingIdx + 1, sectionEnd);
-		const placeholderIdx = slice.findIndex((l) => l.trim() === "- (none recorded)");
-		if (placeholderIdx >= 0) {
-			lines.splice(headingIdx + 1 + placeholderIdx, 1, ...formatted);
-			return lines.join("\n");
-		}
-		lines.splice(sectionEnd, 0, ...formatted);
-		return lines.join("\n");
-	}
-
-	const subPattern = new RegExp(`^${escapeRegExp(subHeading)}\\s*$`, "i");
-	let subIdx = -1;
-	for (let i = headingIdx + 1; i < sectionEnd; i++) {
-		if (subPattern.test(lines[i]?.trim() ?? "")) {
-			subIdx = i;
-			break;
-		}
-	}
-
+	const subIdx = findHeadingLineIndex(
+		lines,
+		new RegExp(`^${escapeRegExp(subHeading)}\\s*$`, "i"),
+		headingIdx + 1,
+		sectionEnd,
+	);
 	if (subIdx < 0) {
-		lines.splice(sectionEnd, 0, "", subHeading, ...formatted);
+		let insertAt = sectionEnd;
+		while (insertAt > headingIdx + 1 && lines[insertAt - 1]?.trim() === "") insertAt -= 1;
+		lines.splice(insertAt, 0, "", subHeading, ...formatted);
 		return lines.join("\n");
 	}
-
-	let subEnd = sectionEnd;
-	for (let i = subIdx + 1; i < sectionEnd; i++) {
-		if (/^#{2,3}\s+/.test(lines[i]?.trim() ?? "")) {
-			subEnd = i;
-			break;
-		}
-	}
-	lines.splice(subEnd, 0, ...formatted);
-	return lines.join("\n");
+	const nextSub = findHeadingLineIndex(lines, /^#{2,3}\s+/, subIdx + 1, sectionEnd);
+	return insertBeforeTrailingBlanks(lines, subIdx, nextSub >= 0 ? nextSub : sectionEnd, formatted);
 }
 
 /**

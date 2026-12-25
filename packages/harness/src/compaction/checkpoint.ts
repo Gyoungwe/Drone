@@ -36,9 +36,20 @@ export interface BuildCompactionCheckpointOptions {
 	constraints?: readonly UserConstraint[];
 }
 
+function sanitizePromptTagText(value: string): string {
+	return value
+		.replaceAll(/[\r\n]+/g, " ")
+		.replaceAll(/<\/user_constraints/gi, "&lt;/user_constraints")
+		.replaceAll(/<\/identifiers/gi, "&lt;/identifiers")
+		.trim();
+}
+
 function formatConstraintsPromptBlock(constraints: readonly UserConstraint[] | undefined): string {
 	if (!constraints || constraints.length === 0) return "";
-	const lines = constraints.map((item) => (item.date ? `- [${item.date}] ${item.text}` : `- ${item.text}`));
+	const lines = constraints.map((item) => {
+		const text = sanitizePromptTagText(item.text);
+		return item.date ? `- [${item.date}] ${text}` : `- ${text}`;
+	});
 	return [
 		"<user_constraints>",
 		"Preserve every constraint verbatim under `## Constraints`:",

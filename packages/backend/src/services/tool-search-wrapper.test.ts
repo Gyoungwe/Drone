@@ -80,8 +80,11 @@ function setupHarness(
 	if (typeof ext === "function") ext(pi);
 	else ext.factory(pi);
 	if (!registered) throw new Error("tool_search was not registered");
+	const tool = registered;
 	return {
-		tool: registered,
+		tool,
+		run: (params: Record<string, unknown>, ctx: Record<string, unknown> = {}) =>
+			tool.execute("call", params as never, undefined as never, undefined, ctx as never),
 		getActive: () => active,
 		emit: (event: string, payload: unknown = {}) => {
 			for (const handler of handlers.get(event) ?? []) handler(payload, {});
@@ -97,7 +100,7 @@ describe("createDroneToolSearchExtension", () => {
 	}));
 
 	it("prepends already-available direct/active tools when searching for subagent", async () => {
-		const { tool } = setupHarness(
+		const { run } = setupHarness(
 			[
 				{ name: "subagent", description: "Dispatch child specialist bots", exposure: "direct" },
 				{ name: "bot_roster", description: "List available bots", exposure: "direct" },
@@ -106,14 +109,7 @@ describe("createDroneToolSearchExtension", () => {
 			],
 			["tool_search", "subagent", "bot_roster", "knowledge_search"],
 		);
-
-		const result = await tool.execute(
-			"call-1",
-			{ query: "subagent delegate knowledge bot" } as never,
-			undefined as never,
-			undefined,
-			{} as never,
-		);
+		const result = await run({ query: "subagent delegate knowledge bot" });
 		const text = result.content[0]?.type === "text" ? result.content[0].text : "";
 		expect(text.split("\n")[0]).toContain("Already available (direct/active, no load needed):");
 		expect(text.split("\n")[0]).toContain("subagent");
@@ -121,32 +117,22 @@ describe("createDroneToolSearchExtension", () => {
 	});
 
 	it("defaults limit to 3 and clamps explicit limit to 5", async () => {
-		const { tool, getActive } = setupHarness(deferredTools, ["tool_search"]);
-		const res1 = await tool.execute(
-			"call-2",
-			{ query: "bioinformatics analysis genomics" } as never,
-			undefined as never,
-			undefined,
-			{} as never,
-		);
-		const loaded1 = (res1.details as { loaded: string[] }).loaded;
+		const { run, getActive } = setupHarness(deferredTools, ["tool_search"]);
+		const loaded1 = (
+			(await run({ query: "bioinformatics analysis genomics" })).details as { loaded: string[] }
+		).loaded;
 		expect(loaded1.length).toBeLessThanOrEqual(DRONE_TOOL_SEARCH_DEFAULT_LIMIT);
 		expect(getActive().length).toBe(1 + loaded1.length);
 
-		const { tool: tool2 } = setupHarness(deferredTools, ["tool_search"]);
-		const res2 = await tool2.execute(
-			"call-3",
-			{ query: "bioinformatics analysis genomics", limit: 20 } as never,
-			undefined as never,
-			undefined,
-			{} as never,
+		const { run: run2 } = setupHarness(deferredTools, ["tool_search"]);
+		const res2 = await run2({ query: "bioinformatics analysis genomics", limit: 20 });
+		expect((res2.details as { loaded: string[] }).loaded.length).toBeLessThanOrEqual(
+			DRONE_TOOL_SEARCH_MAX_LIMIT,
 		);
-		const loaded2 = (res2.details as { loaded: string[] }).loaded;
-		expect(loaded2.length).toBeLessThanOrEqual(DRONE_TOOL_SEARCH_MAX_LIMIT);
 	});
 
 	it("loads only the single exact deferred tool on exact name query", async () => {
-		const { tool, getActive } = setupHarness(
+		const { run, getActive } = setupHarness(
 			[
 				{
 					name: "evidence_freeze_plan",
@@ -158,14 +144,7 @@ describe("createDroneToolSearchExtension", () => {
 			],
 			["tool_search"],
 		);
-
-		const res = await tool.execute(
-			"call-4",
-			{ query: "evidence_freeze_plan" } as never,
-			undefined as never,
-			undefined,
-			{} as never,
-		);
+		const res = await run({ query: "evidence_freeze_plan" });
 		expect((res.details as { loaded: string[] }).loaded).toEqual(["evidence_freeze_plan"]);
 		expect(getActive()).toEqual(["tool_search", "evidence_freeze_plan"]);
 	});
@@ -374,25 +353,42 @@ describe("createDroneToolSearchExtension pending & configured MCP discovery", ()
 });
 
 describe("createDroneToolSearchExtension turn-gate filtering", () => {
-	it("filters disabled tools out of exact, fuzzy, and MCP namespace searches", async () => {
-		const { tool, getActive } = setupHarness(
+	it("filters disabled tools out of exact, select:, fuzzy, and MCP namespace searches", async () => {
+		const { run, getActive } = setupHarness(
 			[
 				{ name: "mcp__biomcp__variant_query", description: "ClinVar variants", exposure: "deferred" },
 				{ name: "mcp__open_targets__search", description: "OpenTargets", exposure: "deferred" },
 			],
 			["tool_search"],
-			{ listConfiguredMcpServers: () => [] },
+			{ listConfiguredMcpServers: () => ["biomcp", "open-targets"] },
 			undefined,
 			{ disabledTools: ["mcp__biomcp"] },
 		);
-		const ctx = { sessionManager: { getSessionId: () => "sess-1" } } as never;
-		const run = (q: string) => tool.execute(q, { query: q } as never, undefined as never, undefined, ctx);
+		const ctx = { sessionManager: { getSessionId: () => "sess-1" } };
 		expect(
-			((await run("mcp__biomcp__variant_query")).details as { loaded?: string[] })?.loaded ?? [],
+			((await run({ query: "mcp__biomcp__variant_query" }, ctx)).details as { loaded?: string[] })?.loaded ??
+				[],
 		).toEqual([]);
-		await run("ClinVar variants");
+		expect(
+			((await run({ query: "select:mcp__biomcp__variant_query" }, ctx)).details as { blocked?: boolean })
+				?.blocked,
+		).toBe(true);
+		expect((await run({ query: "biomcp" }, ctx)).details as { blocked?: boolean }).toMatchObject({
+			blocked: true,
+		});
+		await run({ query: "ClinVar variants" }, ctx);
 		expect(getActive()).not.toContain("mcp__biomcp__variant_query");
-		await run("OpenTargets");
+		await run({ query: "OpenTargets" }, ctx);
 		expect(getActive()).toContain("mcp__open_targets__search");
+		const disabledSelf = setupHarness(
+			[{ name: "mcp__open_targets__search", description: "OpenTargets", exposure: "deferred" }],
+			["tool_search"],
+			{ listConfiguredMcpServers: () => [] },
+			undefined,
+			{ disabledTools: ["tool_search"] },
+		);
+		expect(
+			((await disabledSelf.run({ query: "OpenTargets" }, ctx)).details as { blocked?: boolean })?.blocked,
+		).toBe(true);
 	});
 });

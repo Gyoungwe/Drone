@@ -27,6 +27,7 @@ import {
 	previousUserIntent,
 	resolveDecisionEngine,
 } from "./recall-telemetry.ts";
+import { DIRECTORY_SKILL } from "./render.ts";
 import { prepareRoutePrompt } from "./route-carry.ts";
 import {
 	buildPreTurnMessage,
@@ -48,7 +49,7 @@ import {
 import { allowedLiveSkills } from "./skill-policy.ts";
 import { createSkillEmbeddingCache, type SkillEmbeddingCache } from "./skill-prefilter.ts";
 import { directorySkillRoot } from "./store.ts";
-import { applyTurnGate, registerTurnGateHook } from "./turn-gate.ts";
+import { applyTurnGate, normalizeGateName, registerTurnGateHook } from "./turn-gate.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
 export { HINT_MESSAGE };
@@ -269,7 +270,8 @@ async function beforeAgentStart(
 	const sessionId = ctx.sessionManager.getSessionId();
 	const loaded = allowedLiveSkills(pi, state, liveCache, rawSkills, ctx.cwd, state.dirty, sessionId);
 	await refreshIndex(pi, state, loaded, ctx.modelRegistry, false, ctx.cwd);
-	const gatePolicy = applyTurnGate(pi, state, options, loaded, rawSkills, sessionId);
+	const allBeforeGate = liveCache.skills?.length ? [...rawSkills, ...liveCache.skills] : rawSkills;
+	const gatePolicy = applyTurnGate(pi, state, options, loaded, allBeforeGate, sessionId);
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
 	const branch = ctx.sessionManager.getBranch();
 	const expanded = expandedDomains(branch);
@@ -297,10 +299,9 @@ async function beforeAgentStart(
 	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
 	const recallEntry = buildContextRecallEntry(recall);
 	if (recallEntry) pi.appendEntry(CONTEXT_RECALL_ENTRY_TYPE, recallEntry);
+	const hasRealSkills = loaded.some((s) => normalizeGateName(s.name) !== DIRECTORY_SKILL);
 	options.skills =
-		gatePolicy?.skillsEnabled === false || (gatePolicy?.allowedSkills !== undefined && loaded.length === 0)
-			? []
-			: stableResidentSkills(loaded, state, ctx.model?.provider);
+		gatePolicy && !hasRealSkills ? [] : stableResidentSkills(loaded, state, ctx.model?.provider);
 	const canDelegate =
 		event.messageType === "user" &&
 		typeof pi.getActiveTools === "function" &&

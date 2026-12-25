@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
+	isMcpServerAllowedByPolicy,
 	isToolAllowedByPolicy,
+	isToolSearchQueryBlocked,
 	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
 	type TurnGatePolicyRequest,
 } from "@gyoungwe/drone-contracts";
 import {
@@ -249,6 +252,40 @@ function createMainProxyPi(
 	});
 }
 
+function readLazyGatePolicy(pi: ExtensionAPI, ctx: ExtensionContext): TurnGatePolicy | undefined {
+	const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+	if (!sessionId || typeof pi.events?.emit !== "function") return undefined;
+	const gateReq: TurnGatePolicyRequest = { v: 1, sessionId };
+	pi.events.emit(TURN_GATE_POLICY_CHANNEL, gateReq);
+	return gateReq.policy;
+}
+
+async function handleLazyToolCall(
+	pi: ExtensionAPI,
+	state: LazyMcpState,
+	event: { toolName: string; input?: unknown },
+	ctx: ExtensionContext,
+	pool: HostMcpTransportPool,
+	options: LazyMcpExtensionOptions,
+): Promise<void> {
+	if (state.lazyPending.size === 0) return;
+	const policy = readLazyGatePolicy(pi, ctx);
+	if (policy && !isToolAllowedByPolicy(event.toolName, policy)) return;
+	const allPending = [...state.lazyPending.values()];
+	let matched: McpServerEntry[];
+	if (event.toolName === TOOL_SEARCH_TOOL_NAME) {
+		const rawQuery =
+			event.input && typeof event.input === "object" ? (event.input as { query?: unknown }).query : undefined;
+		const queryStr = typeof rawQuery === "string" ? rawQuery : "";
+		if (policy && isToolSearchQueryBlocked(queryStr, policy)) return;
+		matched = matchLazyServersForQuery(queryStr, allPending, pi);
+	} else {
+		matched = matchLazyServerForToolName(event.toolName, allPending);
+	}
+	const targets = matched.filter((entry) => isMcpServerAllowedByPolicy(entry.name, policy));
+	if (targets.length > 0) await activateLazyMcpServers(pi, state, targets, ctx, pool, options);
+}
+
 function attachLazyHooks(
 	pi: ExtensionAPI,
 	state: LazyMcpState,
@@ -256,27 +293,7 @@ function attachLazyHooks(
 	options: LazyMcpExtensionOptions,
 ): void {
 	pi.on("tool_call", async (event, ctx) => {
-		if (state.lazyPending.size === 0) return;
-		const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
-		const gateReq: TurnGatePolicyRequest = { v: 1, sessionId };
-		if (sessionId && typeof pi.events?.emit === "function") {
-			pi.events.emit(TURN_GATE_POLICY_CHANNEL, gateReq);
-		}
-		const pendingList = [...state.lazyPending.values()].filter((entry) =>
-			isToolAllowedByPolicy(`mcp__${entry.name}`, gateReq.policy),
-		);
-		if (pendingList.length === 0) return;
-		let targets: McpServerEntry[];
-		if (event.toolName === TOOL_SEARCH_TOOL_NAME) {
-			const rawQuery =
-				event.input && typeof event.input === "object"
-					? (event.input as { query?: unknown }).query
-					: undefined;
-			targets = matchLazyServersForQuery(typeof rawQuery === "string" ? rawQuery : "", pendingList, pi);
-		} else {
-			targets = matchLazyServerForToolName(event.toolName, pendingList);
-		}
-		if (targets.length > 0) await activateLazyMcpServers(pi, state, targets, ctx, pool, options);
+		await handleLazyToolCall(pi, state, event, ctx, pool, options);
 	});
 
 	const baseLoadConfig = options.loadConfig;
@@ -316,8 +333,14 @@ function attachLazyHooks(
 			merged = mergeServersSectionText(merged, subSections[MCP_SERVERS_SECTION_KEY]);
 		}
 		if (state.lazyPending.size > 0) {
-			ensureToolSearchActive(pi);
-			merged = mergeLazyServersSection(merged, [...state.lazyPending.values()]);
+			const policy = readLazyGatePolicy(pi, ctx);
+			const allowedPending = [...state.lazyPending.values()].filter((entry) =>
+				isMcpServerAllowedByPolicy(entry.name, policy),
+			);
+			if (allowedPending.length > 0) {
+				if (isToolAllowedByPolicy(TOOL_SEARCH_TOOL_NAME, policy)) ensureToolSearchActive(pi);
+				merged = mergeLazyServersSection(merged, allowedPending);
+			}
 		}
 		if (merged) sections[MCP_SERVERS_SECTION_KEY] = merged;
 	});

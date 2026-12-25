@@ -1,4 +1,9 @@
 import type { JsonRpcMessage, McpTransport, McpTransportMessageListener } from "@earendil-works/pi-mcp";
+import {
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
 import { expect, it, vi } from "vitest";
 import { createLazyMcpExtension } from "./mcp-lazy-extension";
 import { McpResourceToolAggregator } from "./mcp-lazy-resources";
@@ -266,4 +271,59 @@ it("recomputes widest exposure on unregisterOwner, skips hidden owners, and merg
 
 	agg.unregisterOwner("owner-deferred");
 	expect(h.tools.get("list_mcp_resources")?.exposure).toBe("hidden");
+});
+
+it("enforces TurnGatePolicy in before_agent_start and tool_call without leaking or waking disabled lazy MCP servers", async () => {
+	const h = makeHarness();
+	let activePolicy: TurnGatePolicy = { disabledTools: ["tool_search", "mcp__open-targets"] };
+	(h.pi as unknown as { events: { emit: (ch: string, payload: unknown) => void } }).events = {
+		emit: (ch: string, payload: unknown) => {
+			if (ch === TURN_GATE_POLICY_CHANNEL) (payload as TurnGatePolicyRequest).policy = activePolicy;
+		},
+	};
+	(h.ctx as unknown as { sessionManager: { getSessionId: () => string } }).sessionManager = {
+		getSessionId: () => "sess-lazy-gate",
+	};
+	h.pi.setActiveTools(["read"]);
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 60_000,
+		baseFactory: (entry) => makeResourceTransport(entry.name),
+	});
+	createLazyMcpExtension({
+		transportPool: pool,
+		loadConfig: () => ({
+			servers: [
+				{
+					name: "open_targets",
+					scope: "global",
+					source: "/tmp/mcp.json",
+					config: { command: "npx", exposure: "deferred" },
+				},
+				{
+					name: "playwright",
+					scope: "global",
+					source: "/tmp/mcp.json",
+					config: { command: "npx", exposure: "deferred" },
+				},
+			],
+			errors: [],
+		}),
+	})(h.pi);
+
+	await h.emit("session_start");
+	const sections: Record<string, string> = {};
+	await h.emit("before_agent_start", { systemPromptOptions: { sections } });
+	expect(h.pi.getActiveTools()).not.toContain("tool_search");
+	expect(sections.mcp_servers ?? "").not.toContain("open_targets");
+	expect(sections.mcp_servers ?? "").toContain("playwright");
+
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "playwright" } });
+	expect(pool.activeCount()).toBe(0);
+
+	activePolicy = { allowedTools: ["tool_search", "mcp__playwright__playwright_run"] };
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "open_targets" } });
+	expect(pool.activeCount()).toBe(0);
+	await h.emit("tool_call", { toolName: "tool_search", input: { query: "playwright" } });
+	expect(pool.activeCount()).toBe(1);
+	await h.emit("session_shutdown");
 });
