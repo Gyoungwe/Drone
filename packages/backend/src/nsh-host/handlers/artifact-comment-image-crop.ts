@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import type { ImageInput } from "@drone/shared";
 import type { ArtifactCommentRef, NshHostContext } from "../types";
@@ -14,16 +12,14 @@ import {
 	type CropExecFn,
 	type CropRect,
 	computeCropRect,
+	defaultRunExec,
 	detectSupportedRasterMagic,
-	execPlatformTransform,
-	isValidTransformParams,
-	MIME_EXT,
 	readSupportedRasterDimensions,
-	type SupportedRasterMime,
+	transformRasterBuffer,
 } from "./artifact-comment-image-meta";
 import { normalizeArtifactRelativePath } from "./artifact-comment-reanchor";
 import { assertPathWithinRoots, publicPath, readOnlyWorkspacePath } from "./workspace";
-import { detectRasterMagic, MAX_RASTER_BYTES, openVerifiedRegularImage } from "./workspace-image-thumbnail";
+import { MAX_RASTER_BYTES, openVerifiedRegularImage } from "./workspace-image-thumbnail";
 
 export {
 	CROP_MAX_EDGE_PIN,
@@ -32,6 +28,8 @@ export {
 	type CropRect,
 	computeCropRect,
 	detectSupportedRasterMagic,
+	type ExifOrientation,
+	type RasterDimensions,
 	readSupportedRasterDimensions,
 	type SupportedRasterMime,
 } from "./artifact-comment-image-meta";
@@ -39,8 +37,6 @@ export {
 export const MAX_DERIVED_IMAGES_PER_TURN = 6;
 export const OVERVIEW_MAX_EDGE = 960;
 const MAX_DERIVED_IMAGE_BYTES = 4 * 1024 * 1024;
-const TOOL_TIMEOUT_MS = 10_000;
-const WIN32_TOOL_TIMEOUT_MS = 25_000;
 
 export interface VisualRefContext {
 	readonly index: number;
@@ -62,77 +58,6 @@ export interface ImageCropOptions {
 	readonly maxImages?: number;
 	readonly platform?: NodeJS.Platform;
 	readonly runExec?: CropExecFn;
-}
-
-function defaultRunExec(
-	file: string,
-	args: readonly string[],
-	options?: { readonly env?: NodeJS.ProcessEnv; readonly timeout?: number },
-): Promise<void> {
-	return new Promise((res, rej) => {
-		const child = execFile(
-			file,
-			[...args],
-			{
-				timeout: options?.timeout ?? TOOL_TIMEOUT_MS,
-				windowsHide: true,
-				...(options?.env ? { env: options.env } : {}),
-			},
-			(err) => (err ? rej(err) : res()),
-		);
-		child.stdin?.end();
-	});
-}
-
-async function runImageTransform(
-	srcBuf: Buffer,
-	mime: SupportedRasterMime,
-	rect: CropRect,
-	srcDims: { width: number; height: number },
-	maxEdge: number,
-	outFmt: "png" | "jpeg",
-	platform: NodeJS.Platform,
-	runExec: CropExecFn,
-	fullImage = false,
-): Promise<{ buf: Buffer; mimeType: "image/png" | "image/jpeg" } | null> {
-	if ((platform !== "darwin" && platform !== "win32") || !isValidTransformParams(rect, maxEdge)) return null;
-	const dir = resolve(await mkdtemp(join(tmpdir(), "drone-crop-")));
-	try {
-		await chmod(dir, 0o700);
-		const ext = outFmt === "jpeg" ? "jpg" : "png";
-		const inPath = join(dir, `in${MIME_EXT[mime]}`);
-		const cropPath = join(dir, `crop.${ext}`);
-		const outPath = join(dir, `out.${ext}`);
-		if (inPath.startsWith("-") || cropPath.startsWith("-") || outPath.startsWith("-")) return null;
-		await writeFile(inPath, srcBuf, { mode: 0o600 });
-		const finalPath = await execPlatformTransform({
-			dir,
-			inPath,
-			cropPath,
-			outPath,
-			rect,
-			srcDims,
-			maxEdge,
-			outFmt,
-			platform,
-			runExec,
-			fullImage,
-			timeoutMs: platform === "win32" ? WIN32_TOOL_TIMEOUT_MS : TOOL_TIMEOUT_MS,
-		});
-		const outBuf = await readFile(finalPath);
-		if (outBuf.length === 0 || outBuf.length > MAX_DERIVED_IMAGE_BYTES) return null;
-		const detected = detectRasterMagic(outBuf);
-		if (detected !== "image/png" && detected !== "image/jpeg") return null;
-		const outDims = readSupportedRasterDimensions(outBuf, detected);
-		const reqMax = Math.max(rect.width, rect.height);
-		const cap = maxEdge > 0 ? Math.min(reqMax, maxEdge) : reqMax;
-		if (!outDims || Math.max(outDims.width, outDims.height) > cap + 1) return null;
-		return { buf: outBuf, mimeType: detected };
-	} catch {
-		return null;
-	} finally {
-		await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-	}
 }
 
 async function loadSafeRasterFile(ctx: NshHostContext, canonCwd: string, relPath: string) {
@@ -189,17 +114,18 @@ async function processImageFile(
 				? annotatePngOverview(loaded.buf, markers)
 				: null;
 		if (!overviewBuf) {
-			const overviewRes = await runImageTransform(
-				loaded.buf,
-				loaded.mime,
-				{ x: 0, y: 0, width: dims.width, height: dims.height },
-				dims,
-				OVERVIEW_MAX_EDGE,
-				"png",
+			const overviewRes = await transformRasterBuffer({
+				buf: loaded.buf,
+				mime: loaded.mime,
+				srcDims: dims,
+				rect: { x: 0, y: 0, width: dims.width, height: dims.height },
+				maxEdge: OVERVIEW_MAX_EDGE,
+				outFmt: "png",
+				fullImage: true,
+				maxOutputBytes: MAX_DERIVED_IMAGE_BYTES,
 				platform,
 				runExec,
-				true,
-			);
+			});
 			if (overviewRes) overviewBuf = annotatePngOverview(overviewRes.buf, markers) ?? overviewRes.buf;
 		}
 		if (overviewBuf && overviewBuf.length <= MAX_DERIVED_IMAGE_BYTES) {
@@ -212,16 +138,18 @@ async function processImageFile(
 		const plan = computeCropRect(ref.anchor, dims.width, dims.height);
 		let hasCrop = false;
 		if (plan && images.length < maxImages) {
-			const cropped = await runImageTransform(
-				loaded.buf,
-				loaded.mime,
-				plan.crop,
-				dims,
-				plan.maxEdge,
-				loaded.mime === "image/jpeg" ? "jpeg" : "png",
+			const cropped = await transformRasterBuffer({
+				buf: loaded.buf,
+				mime: loaded.mime,
+				srcDims: dims,
+				rect: plan.crop,
+				maxEdge: plan.maxEdge,
+				outFmt: loaded.mime === "image/jpeg" ? "jpeg" : "png",
+				fullImage: false,
+				maxOutputBytes: MAX_DERIVED_IMAGE_BYTES,
 				platform,
 				runExec,
-			);
+			});
 			if (cropped) {
 				images.push({ data: cropped.buf.toString("base64"), mimeType: cropped.mimeType });
 				hasCrop = true;

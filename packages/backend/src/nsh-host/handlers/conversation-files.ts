@@ -17,6 +17,11 @@ import { promisify } from "node:util";
 import type { ImageInput } from "@drone/shared";
 import { type NshHostContext, NshHostError } from "../types";
 import {
+	type CropExecFn,
+	readSupportedRasterDimensions,
+	transformRasterBuffer,
+} from "./artifact-comment-image-meta";
+import {
 	assertAllowedAttachmentLocation,
 	detectImageMime,
 	isImageExtension,
@@ -24,6 +29,7 @@ import {
 	MAX_IMAGE_COUNT,
 	MAX_TOTAL_IMAGE_BYTES,
 } from "./conversation-file-guards";
+import { exceedsImagePixelLimit, readJpegExifOrientation } from "./image-exif";
 import { publicPath, workspacePath } from "./workspace";
 
 export {
@@ -84,7 +90,7 @@ function readSingleAttachment(
 	openFlags: number,
 	currentCount: number,
 	totalBytes: number,
-): { image?: ImageInput; byteLength: number } {
+): { rawBuf?: Buffer; mimeType?: ImageInput["mimeType"]; byteLength: number } {
 	const { fd, finfo } = openVerifiedRegularFile(canonical, linfo, openFlags);
 	try {
 		const header = Buffer.alloc(16);
@@ -113,15 +119,24 @@ function readSingleAttachment(
 		const limit = singleTighter ? MAX_IMAGE_BYTES : remainingTotal;
 		const msg = singleTighter ? "单张图片大小不能超过 10 MiB" : "单次消息图片总大小不能超过 12 MiB";
 		const data = readBoundedFd(fd, limit, msg);
-		return { image: { data: data.toString("base64"), mimeType }, byteLength: data.length };
+		if (exceedsImagePixelLimit(data, mimeType)) {
+			throw new NshHostError("INVALID_ARGS", "图片分辨率超出最大像素上限（100MP）");
+		}
+		return { rawBuf: data, mimeType, byteLength: data.length };
 	} finally {
 		closeSync(fd);
 	}
 }
 
+export interface AttachmentLoadOptions {
+	readonly platform?: NodeJS.Platform;
+	readonly runExec?: CropExecFn;
+}
+
 export async function loadValidatedImageAttachments(
 	ctx: NshHostContext,
 	paths: readonly string[],
+	options?: AttachmentLoadOptions,
 ): Promise<{ images: ImageInput[]; nonImagePaths: string[] }> {
 	const images: ImageInput[] = [];
 	const nonImagePaths: string[] = [];
@@ -147,9 +162,29 @@ export async function loadValidatedImageAttachments(
 		await publicPath(ctx, canonical);
 		assertAllowedAttachmentLocation(canonical);
 		const read = readSingleAttachment(canonical, linfo, ATTACHMENT_OPEN_FLAGS, images.length, totalBytes);
-		if (read.image) {
-			images.push(read.image);
-			totalBytes += read.byteLength;
+		if (read.rawBuf && read.mimeType) {
+			let finalBuf = read.rawBuf;
+			if (read.mimeType === "image/jpeg") {
+				const orientation = readJpegExifOrientation(read.rawBuf);
+				if (orientation !== 1) {
+					const srcDims = readSupportedRasterDimensions(read.rawBuf, "image/jpeg");
+					const maxOut = Math.min(MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES - totalBytes);
+					const oriented = await transformRasterBuffer({
+						buf: read.rawBuf,
+						mime: "image/jpeg",
+						srcDims: srcDims ?? { width: 0, height: 0, orientation },
+						maxEdge: 0,
+						outFmt: "jpeg",
+						fullImage: true,
+						maxOutputBytes: maxOut,
+						platform: options?.platform,
+						runExec: options?.runExec,
+					});
+					if (oriented) finalBuf = oriented.buf;
+				}
+			}
+			images.push({ data: finalBuf.toString("base64"), mimeType: read.mimeType });
+			totalBytes += finalBuf.length;
 		} else {
 			nonImagePaths.push(canonical);
 		}
