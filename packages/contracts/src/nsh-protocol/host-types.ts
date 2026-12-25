@@ -21,17 +21,13 @@ import type {
 	SkillTranslateInput,
 	SkillTranslateResult,
 } from "./types-skills.ts";
+
 import type {
 	NshSlidesRpcMethods,
 	SlideDeckUpdatedEvent,
 	SlideRuntimeProgressEvent,
 } from "./types-slides.ts";
-import type {
-	AppRestartResult,
-	UpdateChannel,
-	UpdateProgressEvent,
-	UpdateStatusSnapshot,
-} from "./types-updates.ts";
+import type { NshUpdatesRpcMethods, UpdateProgressEvent, UpdateStateChangedEvent } from "./types-updates.ts";
 
 export interface StatusBarItem {
 	readonly id: string;
@@ -372,10 +368,15 @@ export type DroneEvent =
 	| ResearchPlanUpdatedEvent
 	| ScheduleEvent
 	| UpdateProgressEvent
+	| UpdateStateChangedEvent
 	| SlideDeckUpdatedEvent
 	| SlideRuntimeProgressEvent;
 
-export interface NshRpcV0403Methods extends NshAuthRpcMethods, NshLocalEmbedRpcMethods, NshSlidesRpcMethods {
+export interface NshRpcV0403Methods
+	extends NshAuthRpcMethods,
+		NshLocalEmbedRpcMethods,
+		NshSlidesRpcMethods,
+		NshUpdatesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;
 	"settings.checkSkillRepoUpdates": () => Promise<SkillRepoUpdateCheckResult>;
@@ -385,8 +386,6 @@ export interface NshRpcV0403Methods extends NshAuthRpcMethods, NshLocalEmbedRpcM
 	"settings.refreshMcpServer": (input: { name: string } | string) => Promise<McpServerRefreshResult>;
 	"settings.checkLocalLayaUpdate": () => Promise<LocalLayaUpdateCheckResult>;
 	"settings.updateLocalLaya": () => Promise<LocalLayaStatusView>;
-	"updates.setChannel": (channel: UpdateChannel) => Promise<UpdateStatusSnapshot>;
-	"updates.restartApp": () => Promise<AppRestartResult>;
 }
 
 export type HostCallInvoker = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;

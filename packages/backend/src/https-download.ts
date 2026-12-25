@@ -102,16 +102,82 @@ export async function followRedirects(
 	}
 }
 
-/** Read a response body with a strict byte ceiling, supporting both ReadableStream and buffered responses. */
+export interface ReadBoundedBytesOptions {
+	readonly stallTimeoutMs?: number;
+	readonly signal?: AbortSignal;
+	readonly onProgress?: (loadedBytes: number, totalBytes: number | null) => void;
+	readonly onStallTimeout?: () => Error;
+}
+
+type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
+
+function readNextChunkBounded(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+	options?: ReadBoundedBytesOptions,
+): Promise<StreamReadResult> {
+	const stallMs =
+		typeof options?.stallTimeoutMs === "number" && options.stallTimeoutMs > 0 ? options.stallTimeoutMs : 0;
+	const signal = options?.signal;
+	if (!stallMs && !signal) return reader.read();
+	if (signal?.aborted) {
+		return Promise.reject(
+			signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+		);
+	}
+	return new Promise<StreamReadResult>((resolve, reject) => {
+		let settled = false;
+		let stallTimer: ReturnType<typeof setTimeout> | null = null;
+		const cleanup = () => {
+			if (stallTimer !== null) clearTimeout(stallTimer);
+			signal?.removeEventListener("abort", onAbort);
+		};
+		const fail = (err: unknown) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			void reader.cancel().catch(() => undefined);
+			reject(err);
+		};
+		const onAbort = () => {
+			fail(signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+		};
+		if (signal) signal.addEventListener("abort", onAbort, { once: true });
+		if (stallMs > 0) {
+			stallTimer = setTimeout(() => {
+				fail(options?.onStallTimeout?.() ?? new Error(`Download stalled after ${stallMs}ms`));
+			}, stallMs);
+			stallTimer.unref?.();
+		}
+		reader.read().then(
+			(chunk) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				resolve(chunk);
+			},
+			(err: unknown) => fail(err),
+		);
+	});
+}
+
+/** Read a response body with a strict byte ceiling, supporting stall timeouts, AbortSignal, and byte progress. */
 export async function readBoundedBytes(
 	response: BoundedResponse,
 	maxBytes: number,
 	onOverflow: () => Error = () => new Error(`Download exceeds the ${maxBytes}-byte limit`),
+	options?: ReadBoundedBytesOptions,
 ): Promise<Buffer> {
 	const declared = Number(response.headers?.get("content-length") ?? "0");
+	const totalBytes = Number.isFinite(declared) && declared > 0 ? declared : null;
 	if (Number.isFinite(declared) && declared > maxBytes) {
 		await response.body?.cancel().catch(() => undefined);
 		throw onOverflow();
+	}
+	if (options?.signal?.aborted) {
+		await response.body?.cancel().catch(() => undefined);
+		throw options.signal.reason instanceof Error
+			? options.signal.reason
+			: new DOMException("Aborted", "AbortError");
 	}
 	if (response.body) {
 		const reader = response.body.getReader();
@@ -119,7 +185,7 @@ export async function readBoundedBytes(
 		let length = 0;
 		try {
 			for (;;) {
-				const { done, value } = await reader.read();
+				const { done, value } = await readNextChunkBounded(reader, options);
 				if (done) return Buffer.concat(chunks, length);
 				length += value.byteLength;
 				if (length > maxBytes) {
@@ -127,6 +193,7 @@ export async function readBoundedBytes(
 					throw onOverflow();
 				}
 				chunks.push(value);
+				options?.onProgress?.(length, totalBytes);
 			}
 		} finally {
 			reader.releaseLock();
@@ -135,12 +202,15 @@ export async function readBoundedBytes(
 	if (response.arrayBuffer) {
 		const bytes = await response.arrayBuffer();
 		if (bytes.byteLength > maxBytes) throw onOverflow();
-		return Buffer.from(bytes);
+		const buf = Buffer.from(bytes);
+		options?.onProgress?.(buf.byteLength, totalBytes ?? buf.byteLength);
+		return buf;
 	}
 	if (response.text) {
 		const text = await response.text();
 		const buf = Buffer.from(text, "utf8");
 		if (buf.byteLength > maxBytes) throw onOverflow();
+		options?.onProgress?.(buf.byteLength, totalBytes ?? buf.byteLength);
 		return buf;
 	}
 	throw new Error("Download returned no content");

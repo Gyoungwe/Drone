@@ -45,9 +45,9 @@ const methods = {
 	extensions: "listBuiltin listLocal listDiscovered addLocal removeLocal",
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
-	updates: "status check applyHotUpdate upgradeHomebrew setChannel rollback restartApp",
+	updates:
+		"status check applyHotUpdate upgradeHomebrew setChannel setPreferences skipVersion getInterruptedOnRestart clearInterruptedOnRestart rollback restartApp",
 };
-
 async function workspace() {
 	const cwd = await mkdtemp(join(tmpdir(), "rpc-"));
 	const agentDir = join(cwd, "agent");
