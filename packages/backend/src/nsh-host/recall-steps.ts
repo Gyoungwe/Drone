@@ -12,6 +12,12 @@ export const cleanTraceText = (text: string) =>
 
 export function recallSteps(recall: ContextRecall): Step[] {
 	const steps: Step[] = [];
+	const degraded = recall.degradedToLexical === true || recall.recallRerank?.degradedToLexical === true;
+	const rawReason = recall.embeddingUnavailableReason ?? recall.recallRerank?.embeddingUnavailableReason;
+	const reason = typeof rawReason === "string" ? cleanTraceText(rawReason).trim() : "";
+	const degradationFields = degraded
+		? { degradedToLexical: true as const, ...(reason ? { embeddingUnavailableReason: reason } : {}) }
+		: {};
 	const rawTitles = recall.memoryTitles ?? [];
 	const memoryTitles = cleanRecallTitles(
 		rawTitles.filter((title) => !isNoisyRecallText(title)).map((title) => cleanTraceText(title)),
@@ -26,6 +32,7 @@ export function recallSteps(recall: ContextRecall): Step[] {
 			status: "done",
 			sourceCount: memoryCount,
 			sources: memoryTitles.map((title) => ({ title })),
+			...degradationFields,
 		});
 	const seenPaths = new Set<string>();
 	const knowledgeSources: Array<NonNullable<Step["sources"]>[number]> = [];
@@ -48,6 +55,16 @@ export function recallSteps(recall: ContextRecall): Step[] {
 			status: "done",
 			sourceCount: knowledgeCount,
 			sources: knowledgeSources,
+			...degradationFields,
+		});
+	if (degraded && steps.length === 0)
+		steps.push({
+			id: "memory",
+			kind: "memory",
+			label: "关键词检索",
+			status: "done",
+			sourceCount: 0,
+			...degradationFields,
 		});
 	return steps;
 }

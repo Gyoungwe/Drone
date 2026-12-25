@@ -9,11 +9,11 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const ALLOWED_LOCAL_EMBED_MODELS = new Set(["multilingual-e5-small", "bge-small-zh-v1.5"]);
 const SAFE_MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
-function assertPlainOptions(args: readonly unknown[], allowModelId: boolean): void {
-	if (args.length === 0) return;
+function assertPlainOptions(args: readonly unknown[], allowModelId: boolean): { readonly modelId?: string } {
+	if (args.length === 0) return {};
 	if (args.length > 1) throw new NshHostError("INVALID_ARGS", "Unexpected extra arguments");
 	const raw = args[0];
-	if (raw === undefined) return;
+	if (raw === undefined) return {};
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		throw new NshHostError("INVALID_ARGS", "Expected options object");
 	}
@@ -32,9 +32,9 @@ function assertPlainOptions(args: readonly unknown[], allowModelId: boolean): vo
 			throw new NshHostError("INVALID_ARGS", `Unsupported parameter: ${key}`);
 		}
 	}
-	if (!allowModelId || !Object.hasOwn(raw, "modelId")) return;
+	if (!allowModelId || !Object.hasOwn(raw, "modelId")) return {};
 	const modelId = (raw as Record<string, unknown>).modelId;
-	if (modelId === undefined) return;
+	if (modelId === undefined) return {};
 	if (typeof modelId !== "string") throw new NshHostError("INVALID_ARGS", "modelId must be a string");
 	const trimmed = modelId.trim();
 	if (
@@ -53,6 +53,7 @@ function assertPlainOptions(args: readonly unknown[], allowModelId: boolean): vo
 			`Invalid or unsupported local embed modelId: ${trimmed.slice(0, 64)}`,
 		);
 	}
+	return { modelId: trimmed };
 }
 
 function resolveBridge(ctx: NshHostContext) {
@@ -76,16 +77,16 @@ export function createLocalEmbedHandlers(ctx: NshHostContext): Record<string, Rp
 			return bridge ? bridge.getStatusSnapshot() : unavailableLocalEmbedStatus("service-unavailable");
 		},
 		"settings.localEmbedInstall": async (...args): Promise<LocalEmbedStatusSnapshot> => {
-			assertPlainOptions(args, true);
+			const opts = assertPlainOptions(args, true);
 			const bridge = resolveBridge(ctx);
 			if (!bridge) return unavailableLocalEmbedStatus("service-unavailable");
-			return bridge.install(emitProgress);
+			return bridge.install(emitProgress, opts);
 		},
 		"settings.localEmbedUpdate": async (...args): Promise<LocalEmbedStatusSnapshot> => {
-			assertPlainOptions(args, true);
+			const opts = assertPlainOptions(args, true);
 			const bridge = resolveBridge(ctx);
 			if (!bridge) return unavailableLocalEmbedStatus("service-unavailable");
-			return bridge.update(emitProgress);
+			return bridge.update(emitProgress, opts);
 		},
 		"settings.localEmbedUnload": async (...args): Promise<LocalEmbedUnloadResult> => {
 			assertPlainOptions(args, false);

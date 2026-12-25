@@ -26,15 +26,34 @@ export const MEMORY_ACCESS_RECORD_CHANNEL = "drone:harness/memory-access/v1";
 export const PI_KNOWLEDGE_LOCAL_EMBED_CHANNEL = "pi-knowledge:local-embed/v1";
 const DEFAULT_SKILL_EMBED_TIMEOUT_MS = 1_500;
 
+function sanitizeInstallError(error: unknown): string {
+	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "install-failed";
+	const cleaned = Array.from(raw, (ch) => (ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f ? " " : ch))
+		.join("")
+		.replaceAll(/\s+/g, " ")
+		.trim();
+	return (cleaned || "install-failed").slice(0, 200);
+}
+
+function safeInvoke(fn: (() => void) | null | undefined): void {
+	try {
+		fn?.();
+	} catch {
+		/* isolate callback/cleanup failures */
+	}
+}
+
+type EmbedTextOptions = {
+	readonly role?: "query" | "passage";
+	readonly signal?: AbortSignal;
+	readonly timeoutMs?: number;
+};
+
 export interface HostRecallVectorEmbedder {
 	readonly dimension?: number;
 	embedTexts(
 		texts: readonly string[],
-		options?: {
-			readonly role?: "query" | "passage";
-			readonly signal?: AbortSignal;
-			readonly timeoutMs?: number;
-		},
+		options?: EmbedTextOptions,
 	): Promise<{
 		readonly vectors: readonly (readonly number[] | Float32Array)[];
 		readonly dimension?: number;
@@ -56,11 +75,7 @@ export interface HostSkillVectorScorer {
 export interface HostLocalEmbeddingLike {
 	embedTexts(
 		texts: readonly string[],
-		options?: {
-			readonly role?: "query" | "passage";
-			readonly signal?: AbortSignal;
-			readonly timeoutMs?: number;
-		},
+		options?: EmbedTextOptions,
 	): Promise<{ readonly vectors: number[][]; readonly dimension?: number; readonly model?: string }>;
 	getLocalEmbeddingStatus(): Promise<HostLocalEmbeddingRawStatus>;
 	getDiagnostics?(): HostLocalEmbedDiagnostics;
@@ -75,23 +90,93 @@ export interface HostLocalEmbeddingLike {
 /** Host-level singleton bridge for the local 384-dim embedding worker (`__local__`). */
 export class HostLocalEmbedBridge {
 	private inFlightInstall: Promise<LocalEmbedStatusSnapshot> | null = null;
+	private inFlightModelId: string | null = null;
 	private inFlightUnload: Promise<LocalEmbedUnloadResult> | null = null;
 	private activeUnsub: (() => void) | null = null;
 	private readonly progressListeners = new Set<(status: LocalEmbedStatusSnapshot) => void>();
 	private disposed = false;
 	private unloaded = false;
+	private currentModelId: string | undefined;
 
 	constructor(
 		private service: HostLocalEmbeddingLike | undefined,
-		private readonly createService?: () => HostLocalEmbeddingLike,
+		private readonly createService?: (modelId?: string) => HostLocalEmbeddingLike,
+		private readonly saveSelectedModel?: (modelId: string) => void,
 	) {}
 
-	private snapshotFrom(raw: HostLocalEmbeddingRawStatus): LocalEmbedStatusSnapshot {
-		return toLocalEmbedStatusSnapshot(
-			raw,
+	private snapshotFrom(raw: HostLocalEmbeddingRawStatus, fallbackModelId?: string): LocalEmbedStatusSnapshot {
+		const normalizedRaw =
+			fallbackModelId && !raw.modelId?.trim() ? { ...raw, modelId: fallbackModelId } : raw;
+		const snap = toLocalEmbedStatusSnapshot(
+			normalizedRaw,
 			this.service?.getDiagnostics?.(),
 			this.service?.getWorkerPid?.() ?? null,
 		);
+		if (snap.modelId) this.currentModelId = snap.modelId;
+		return snap;
+	}
+
+	private emitProgress(snap: LocalEmbedStatusSnapshot): void {
+		if (this.disposed) return;
+		for (const cb of this.progressListeners) safeInvoke(() => cb(snap));
+	}
+
+	private async switchServiceIfNeeded(requestedModelId?: string): Promise<void> {
+		if (this.inFlightUnload) await this.inFlightUnload.catch(() => undefined);
+		if (this.disposed || !this.createService) return;
+		if (requestedModelId) {
+			const active =
+				this.currentModelId ??
+				(await this.service?.getLocalEmbeddingStatus().catch(() => undefined))?.modelId?.trim() ??
+				DEFAULT_LOCAL_EMBED_MODEL;
+			if (!this.unloaded && active === requestedModelId) {
+				this.currentModelId = active;
+				return;
+			}
+			await this.service?.dispose().catch(() => undefined);
+			if (this.disposed) return;
+			this.currentModelId = requestedModelId;
+		} else if (!this.unloaded) {
+			return;
+		}
+		this.service = this.createService(this.currentModelId);
+		this.unloaded = false;
+	}
+
+	private async executeInstallOp(
+		mode: "install" | "update",
+		targetModelId: string,
+		requestedModelId: string | undefined,
+		needsAsyncPrep: boolean,
+	): Promise<LocalEmbedStatusSnapshot> {
+		try {
+			if (needsAsyncPrep) {
+				await this.switchServiceIfNeeded(requestedModelId);
+				if (this.disposed) return unavailableLocalEmbedStatus("disposed");
+				this.activeUnsub =
+					this.service?.onProgress?.((raw) => this.emitProgress(this.snapshotFrom(raw, targetModelId))) ??
+					null;
+			}
+			const svc = this.service;
+			const action =
+				mode === "update"
+					? (svc?.updateLocalEmbedding ?? svc?.ensureLocalEmbeddingInstalled)
+					: svc?.ensureLocalEmbeddingInstalled;
+			if (this.disposed || !svc || !action) {
+				return unavailableLocalEmbedStatus(mode === "update" ? "update-unavailable" : "install-unavailable");
+			}
+			const snap = this.snapshotFrom(await action.call(svc), targetModelId);
+			this.unloaded = false;
+			if (snap.installed && !snap.downloadError) safeInvoke(() => this.saveSelectedModel?.(snap.modelId));
+			return snap;
+		} catch (error) {
+			const errSnap = this.snapshotFrom(
+				{ installed: false, state: "error", modelId: targetModelId, error: sanitizeInstallError(error) },
+				targetModelId,
+			);
+			this.emitProgress(errSnap);
+			return errSnap;
+		}
 	}
 
 	async getStatusSnapshot(): Promise<LocalEmbedStatusSnapshot> {
@@ -101,68 +186,64 @@ export class HostLocalEmbedBridge {
 		try {
 			return this.snapshotFrom(await this.service.getLocalEmbeddingStatus());
 		} catch (error) {
-			const msg = error instanceof Error ? error.message.slice(0, 160) : "status-error";
-			return unavailableLocalEmbedStatus(msg || "status-error");
+			return unavailableLocalEmbedStatus(
+				(error instanceof Error ? error.message.slice(0, 160) : "") || "status-error",
+			);
 		}
 	}
 
 	private async runInstallOp(
-		op: () => Promise<HostLocalEmbeddingRawStatus>,
+		mode: "install" | "update",
 		onProgress?: (status: LocalEmbedStatusSnapshot) => void,
+		requestedModelId?: string,
 	): Promise<LocalEmbedStatusSnapshot> {
-		if (this.inFlightUnload) await this.inFlightUnload.catch(() => undefined);
-		if (this.disposed) return unavailableLocalEmbedStatus("disposed");
-		if (onProgress) this.progressListeners.add(onProgress);
-		try {
-			if (!this.inFlightInstall) {
-				const unsub =
-					this.service?.onProgress?.((raw) => {
-						if (this.disposed) return;
-						const snap = this.snapshotFrom(raw);
-						for (const cb of this.progressListeners) {
-							try {
-								cb(snap);
-							} catch {
-								// Isolate progress listener failures.
-							}
-						}
-					}) ?? null;
-				this.activeUnsub = unsub;
-				this.inFlightInstall = Promise.resolve()
-					.then(op)
-					.then((raw) => {
-						this.unloaded = false;
-						return this.snapshotFrom(raw);
-					})
-					.finally(() => {
-						const off = this.activeUnsub;
-						this.activeUnsub = null;
-						this.inFlightInstall = null;
-						try {
-							off?.();
-						} catch {
-							// Isolate unsubscribe failures so settled installs never reject.
-						}
-					});
+		while (this.inFlightInstall) {
+			if (!requestedModelId || !this.inFlightModelId || requestedModelId === this.inFlightModelId) {
+				if (onProgress) this.progressListeners.add(onProgress);
+				try {
+					return await this.inFlightInstall;
+				} finally {
+					if (onProgress) this.progressListeners.delete(onProgress);
+				}
 			}
+			await this.inFlightInstall.catch(() => undefined);
+		}
+		if (this.disposed) return unavailableLocalEmbedStatus("disposed");
+		const targetModelId = requestedModelId ?? this.currentModelId ?? DEFAULT_LOCAL_EMBED_MODEL;
+		const needsAsyncPrep = Boolean(
+			this.inFlightUnload || this.unloaded || (requestedModelId && this.createService),
+		);
+		if (onProgress) this.progressListeners.add(onProgress);
+		this.inFlightModelId = targetModelId;
+		if (!needsAsyncPrep) {
+			this.activeUnsub =
+				this.service?.onProgress?.((raw) => this.emitProgress(this.snapshotFrom(raw, targetModelId))) ?? null;
+		}
+		this.inFlightInstall = this.executeInstallOp(
+			mode,
+			targetModelId,
+			requestedModelId,
+			needsAsyncPrep,
+		).finally(() => {
+			const off = this.activeUnsub;
+			this.activeUnsub = null;
+			this.inFlightInstall = null;
+			this.inFlightModelId = null;
+			safeInvoke(off);
+		});
+		try {
 			return await this.inFlightInstall;
 		} finally {
 			if (onProgress) this.progressListeners.delete(onProgress);
 		}
 	}
 
-	async install(onProgress?: (status: LocalEmbedStatusSnapshot) => void): Promise<LocalEmbedStatusSnapshot> {
-		const svc = this.service;
-		const installer = svc?.ensureLocalEmbeddingInstalled;
-		if (this.disposed || !svc || !installer) return unavailableLocalEmbedStatus("install-unavailable");
-		return this.runInstallOp(() => installer.call(svc), onProgress);
+	install(onProgress?: (s: LocalEmbedStatusSnapshot) => void, options?: { readonly modelId?: string }) {
+		return this.runInstallOp("install", onProgress, options?.modelId?.trim() || undefined);
 	}
 
-	async update(onProgress?: (status: LocalEmbedStatusSnapshot) => void): Promise<LocalEmbedStatusSnapshot> {
-		const svc = this.service;
-		const updater = svc?.updateLocalEmbedding ?? svc?.ensureLocalEmbeddingInstalled;
-		if (this.disposed || !svc || !updater) return unavailableLocalEmbedStatus("update-unavailable");
-		return this.runInstallOp(() => updater.call(svc), onProgress);
+	update(onProgress?: (s: LocalEmbedStatusSnapshot) => void, options?: { readonly modelId?: string }) {
+		return this.runInstallOp("update", onProgress, options?.modelId?.trim() || undefined);
 	}
 
 	async unload(): Promise<LocalEmbedUnloadResult> {
@@ -174,12 +255,8 @@ export class HostLocalEmbedBridge {
 			this.inFlightUnload = (async () => {
 				svc.clearCache?.();
 				await svc.dispose();
-				if (this.createService && !this.disposed) {
-					this.service = this.createService();
-					this.unloaded = false;
-				} else {
-					this.unloaded = true;
-				}
+				this.unloaded = !(this.createService && !this.disposed);
+				if (!this.unloaded) this.service = this.createService?.(this.currentModelId);
 				return { unloaded: true, status: await this.getStatusSnapshot() };
 			})().finally(() => {
 				this.inFlightUnload = null;
@@ -188,17 +265,20 @@ export class HostLocalEmbedBridge {
 		return this.inFlightUnload;
 	}
 
+	private requireActiveService(): HostLocalEmbeddingLike {
+		if (this.disposed || this.unloaded || !this.service) {
+			throw new Error("Local embedding service unavailable");
+		}
+		return this.service;
+	}
+
+	private embedWithActive(texts: readonly string[], options?: EmbedTextOptions) {
+		return Promise.resolve().then(() => this.requireActiveService().embedTexts(texts, options));
+	}
+
 	createRecallEmbedder(): HostRecallVectorEmbedder | undefined {
 		if (!this.service || this.disposed) return undefined;
-		return {
-			dimension: DEFAULT_LOCAL_EMBED_DIM,
-			embedTexts: (texts, options) => {
-				if (this.disposed || this.unloaded || !this.service) {
-					return Promise.reject(new Error("Local embedding service unavailable"));
-				}
-				return this.service.embedTexts(texts, options);
-			},
-		};
+		return { dimension: DEFAULT_LOCAL_EMBED_DIM, embedTexts: (t, o) => this.embedWithActive(t, o) };
 	}
 
 	createSkillVectorScorer(): HostSkillVectorScorer | undefined {
@@ -206,10 +286,7 @@ export class HostLocalEmbedBridge {
 		const embedOne = async (text: string, role: "query" | "passage"): Promise<Float32Array | undefined> => {
 			const trimmed = text.trim();
 			if (!trimmed) return undefined;
-			if (this.disposed || this.unloaded || !this.service) {
-				throw new Error("Local embedding service unavailable");
-			}
-			const res = await this.service.embedTexts([trimmed], {
+			const res = await this.requireActiveService().embedTexts([trimmed], {
 				role,
 				timeoutMs: DEFAULT_SKILL_EMBED_TIMEOUT_MS,
 			});
@@ -225,21 +302,14 @@ export class HostLocalEmbedBridge {
 
 	createKnowledgeLocalEmbedder() {
 		if (!this.service || this.disposed) return undefined;
-		return (texts: string[], options: { model: string; role: "query" | "passage"; signal?: AbortSignal }) => {
-			if (this.disposed || this.unloaded || !this.service) {
-				return Promise.reject(new Error("Local embedding service unavailable"));
-			}
-			return this.service.embedTexts(texts, { role: options.role, signal: options.signal });
-		};
+		return (t: string[], o: { model: string; role: "query" | "passage"; signal?: AbortSignal }) =>
+			this.embedWithActive(t, { role: o.role, signal: o.signal });
 	}
 
 	createSleepEmbedder() {
 		if (!this.service || this.disposed) return undefined;
 		return async (texts: readonly string[], options: { readonly role: "passage" }) => {
-			if (this.disposed || this.unloaded || !this.service) {
-				throw new Error("Local embedding service unavailable");
-			}
-			const res = await this.service.embedTexts(texts, { role: options.role });
+			const res = await this.requireActiveService().embedTexts(texts, { role: options.role });
 			const dim = res.dimension ?? res.vectors[0]?.length ?? DEFAULT_LOCAL_EMBED_DIM;
 			return {
 				vectors: res.vectors.map((vec) => Float32Array.from(vec)),
@@ -260,27 +330,30 @@ export class HostLocalEmbedBridge {
 	): () => void {
 		const isObj = (v: unknown): v is Record<string, unknown> =>
 			Boolean(v) && typeof v === "object" && !Array.isArray(v);
+		const onV1 = (ch: string, fn: (raw: Record<string, unknown>) => void) =>
+			bus.on(ch, (raw) => {
+				if (isObj(raw) && raw.v === 1) fn(raw);
+			});
+		const bindings: Array<[string, string, () => unknown]> = [
+			[LOCAL_EMBED_BRIDGE_CHANNEL, "embedder", () => this.createRecallEmbedder()],
+			[SKILL_VECTOR_SCORER_CHANNEL, "scorer", () => this.createSkillVectorScorer()],
+			[PI_KNOWLEDGE_LOCAL_EMBED_CHANNEL, "embedder", () => this.createKnowledgeLocalEmbedder()],
+		];
 		const offs = [
-			bus.on(LOCAL_EMBED_BRIDGE_CHANNEL, (raw) => {
-				if (isObj(raw) && raw.v === 1) raw.embedder = this.createRecallEmbedder();
-			}),
-			bus.on(SKILL_VECTOR_SCORER_CHANNEL, (raw) => {
-				if (isObj(raw) && raw.v === 1) raw.scorer = this.createSkillVectorScorer();
-			}),
-			bus.on(PI_KNOWLEDGE_LOCAL_EMBED_CHANNEL, (raw) => {
-				if (isObj(raw) && raw.v === 1) raw.embedder = this.createKnowledgeLocalEmbedder();
-			}),
-			bus.on(MEMORY_ACCESS_RECORD_CHANNEL, (raw) => {
-				if (!options?.recordAccess || !isObj(raw) || raw.v !== 1 || !Array.isArray(raw.keys)) return;
-				const keys = raw.keys.filter((k): k is string => typeof k === "string" && k.length > 0);
+			...bindings.map(([ch, key, getter]) =>
+				onV1(ch, (r) => {
+					r[key] = getter();
+				}),
+			),
+			onV1(MEMORY_ACCESS_RECORD_CHANNEL, (r) => {
+				if (!options?.recordAccess || !Array.isArray(r.keys)) return;
+				const keys = r.keys.filter((k): k is string => typeof k === "string" && k.length > 0);
 				if (keys.length === 0) return;
-				const candidates = Array.isArray(raw.candidates) ? raw.candidates.filter(isObj) : undefined;
-				try {
-					const call = candidates ? options.recordAccess(keys, candidates) : options.recordAccess(keys);
+				const cands = Array.isArray(r.candidates) ? r.candidates.filter(isObj) : undefined;
+				safeInvoke(() => {
+					const call = cands ? options.recordAccess?.(keys, cands) : options.recordAccess?.(keys);
 					void Promise.resolve(call).catch(() => undefined);
-				} catch {
-					// Isolate access-stats persistence errors.
-				}
+				});
 			}),
 		];
 		return () => {
@@ -290,13 +363,8 @@ export class HostLocalEmbedBridge {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
-		const off = this.activeUnsub;
+		safeInvoke(this.activeUnsub);
 		this.activeUnsub = null;
-		try {
-			off?.();
-		} catch {
-			// Isolate unsubscribe failures on dispose.
-		}
 		this.progressListeners.clear();
 		await this.service?.dispose().catch(() => undefined);
 	}
@@ -304,20 +372,20 @@ export class HostLocalEmbedBridge {
 
 const bridgesByFastbrain = new WeakMap<object, HostLocalEmbedBridge>();
 
-export function sharedLocalEmbedBridgeFor(
-	fastbrain:
-		| {
-				readonly localEmbedding?: HostLocalEmbeddingLike;
-				readonly createLocalEmbedding?: () => HostLocalEmbeddingLike;
-		  }
-		| undefined,
-): HostLocalEmbedBridge {
+export function sharedLocalEmbedBridgeFor(fastbrain?: {
+	readonly localEmbedding?: HostLocalEmbeddingLike;
+	readonly createLocalEmbedding?: (modelId?: string) => HostLocalEmbeddingLike;
+	readonly saveSelectedModel?: (modelId: string) => void;
+}): HostLocalEmbedBridge {
 	if (!fastbrain) return new HostLocalEmbedBridge(undefined);
-	let bridge = bridgesByFastbrain.get(fastbrain);
-	if (!bridge) {
-		bridge = new HostLocalEmbedBridge(fastbrain.localEmbedding, fastbrain.createLocalEmbedding);
-		bridgesByFastbrain.set(fastbrain, bridge);
-	}
+	const existing = bridgesByFastbrain.get(fastbrain);
+	if (existing) return existing;
+	const bridge = new HostLocalEmbedBridge(
+		fastbrain.localEmbedding,
+		fastbrain.createLocalEmbedding,
+		fastbrain.saveSelectedModel,
+	);
+	bridgesByFastbrain.set(fastbrain, bridge);
 	return bridge;
 }
 

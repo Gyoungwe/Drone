@@ -5,6 +5,7 @@ import type { EventBus } from "./host-events";
 import {
 	HostLocalEmbedBridge,
 	type HostLocalEmbeddingLike,
+	type HostLocalEmbeddingRawStatus,
 	type HostSleepHygieneLike,
 	LOCAL_EMBED_BRIDGE_CHANNEL,
 	MEMORY_ACCESS_RECORD_CHANNEL,
@@ -315,4 +316,79 @@ describe("HarnessHost recordMemoryAccess isolation", () => {
 		]);
 		expect(hits.some((h) => h.entryKey.includes("foreign.md"))).toBe(false);
 	});
+});
+
+it("Item #627 P0-b: converts install errors into sanitized error snapshots, broadcasts progress, and allows retry", async () => {
+	let attempt = 0;
+	const svc: HostLocalEmbeddingLike = {
+		...makeMockEmbeddingService(),
+		ensureLocalEmbeddingInstalled: vi.fn(async (): Promise<HostLocalEmbeddingRawStatus> => {
+			if (++attempt === 1) throw new Error(`network\n\r\tfail ${"x".repeat(250)}`);
+			return { installed: true, state: "ready-idle", modelId: "multilingual-e5-small", dimension: 384 };
+		}),
+	};
+	const bridge = new HostLocalEmbedBridge(svc);
+	const progress: Array<{ state?: string; downloadError?: string }> = [];
+	const errSnap = await bridge.install((s) =>
+		progress.push({ state: s.state, downloadError: s.downloadError }),
+	);
+	expect(errSnap).toMatchObject({
+		state: "error",
+		installed: false,
+		degradedToLexical: true,
+		modelId: "multilingual-e5-small",
+	});
+	expect(errSnap.downloadError?.length).toBeLessThanOrEqual(200);
+	expect(errSnap.downloadError).not.toMatch(/[\r\n\t]/);
+	expect(errSnap.embeddingUnavailableReason).toBe(errSnap.downloadError);
+	expect(progress).toEqual([{ state: "error", downloadError: errSnap.downloadError }]);
+	expect(await bridge.install()).toMatchObject({
+		installed: true,
+		state: "ready-idle",
+		degradedToLexical: false,
+	});
+});
+
+it("Item #627 P0-c: switches service via createService(modelId), persists selected model, and serializes different-model installs", async () => {
+	let finishFirst!: () => void;
+	let markFirstStarted!: () => void;
+	const firstStarted = new Promise<void>((r) => {
+		markFirstStarted = r;
+	});
+	const zhRaw: HostLocalEmbeddingRawStatus = {
+		installed: true,
+		state: "ready-idle",
+		modelId: "bge-small-zh-v1.5",
+		dimension: 384,
+	};
+	const firstSvc: HostLocalEmbeddingLike = {
+		...makeMockEmbeddingService(),
+		ensureLocalEmbeddingInstalled: vi.fn(
+			() =>
+				new Promise<HostLocalEmbeddingRawStatus>((r) => {
+					finishFirst = () =>
+						r({ installed: true, state: "ready-idle", modelId: "multilingual-e5-small", dimension: 384 });
+					markFirstStarted();
+				}),
+		),
+	};
+	const zhSvc: HostLocalEmbeddingLike = {
+		...makeMockEmbeddingService(),
+		getLocalEmbeddingStatus: vi.fn(async () => zhRaw),
+		ensureLocalEmbeddingInstalled: vi.fn(async () => zhRaw),
+	};
+	const createService = vi.fn((modelId?: string) => (modelId === "bge-small-zh-v1.5" ? zhSvc : firstSvc));
+	const saveSelectedModel = vi.fn();
+	const bridge = new HostLocalEmbedBridge(firstSvc, createService, saveSelectedModel);
+	const pDefault = bridge.install(undefined, { modelId: "multilingual-e5-small" });
+	const zhProgress = vi.fn();
+	const pZh = bridge.install(zhProgress, { modelId: "bge-small-zh-v1.5" });
+	await firstStarted;
+	finishFirst();
+	const [resDefault, resZh] = await Promise.all([pDefault, pZh]);
+	expect([resDefault.modelId, resZh.modelId]).toEqual(["multilingual-e5-small", "bge-small-zh-v1.5"]);
+	expect(createService).toHaveBeenCalledWith("bge-small-zh-v1.5");
+	expect(firstSvc.dispose).toHaveBeenCalledTimes(1);
+	expect(saveSelectedModel).toHaveBeenLastCalledWith("bge-small-zh-v1.5");
+	expect(zhProgress).not.toHaveBeenCalled();
 });

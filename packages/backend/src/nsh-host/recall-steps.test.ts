@@ -157,3 +157,142 @@ it("omits empty memory steps across both live and replay paths when all memoryTi
 		},
 	]);
 });
+
+it("forwards top-level and recallRerank degradedToLexical + reason across live and replay paths", () => {
+	const topLevelPayload = {
+		durableCount: 1,
+		observationCount: 0,
+		knowledgeCount: 1,
+		memoryTitles: ["Python 环境约定"],
+		knowledgeItems: [{ path: "notes/qc.md", title: "QC 阈值" }],
+		degradedToLexical: true,
+		embeddingUnavailableReason: "not-installed\n/Users/alice/secret.onnx",
+	};
+	const liveTop = runLiveRecall("s-recall-degraded-top", topLevelPayload);
+	expect(liveTop).toEqual(runReplayRecall(topLevelPayload));
+	expect(liveTop).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: 1,
+			sources: [{ title: "Python 环境约定" }],
+			degradedToLexical: true,
+			embeddingUnavailableReason: "not-installed [本地路径]",
+		},
+		{
+			id: "knowledge",
+			kind: "knowledge",
+			label: "读取知识库",
+			status: "done",
+			sourceCount: 1,
+			sources: [{ title: "QC 阈值", path: "notes/qc.md" }],
+			degradedToLexical: true,
+			embeddingUnavailableReason: "not-installed [本地路径]",
+		},
+	]);
+
+	const rerankPayload = {
+		durableCount: 1,
+		observationCount: 0,
+		knowledgeCount: 0,
+		memoryTitles: ["实验记录规范"],
+		knowledgeItems: [],
+		recallRerank: {
+			totalCandidates: 4,
+			keptCount: 1,
+			degradedToLexical: true,
+			embeddingUnavailableReason: "worker-timeout",
+		},
+	};
+	const liveRerank = runLiveRecall("s-recall-degraded-rerank", rerankPayload);
+	expect(liveRerank).toEqual(runReplayRecall(rerankPayload));
+	expect(liveRerank).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: 1,
+			sources: [{ title: "实验记录规范" }],
+			degradedToLexical: true,
+			embeddingUnavailableReason: "worker-timeout",
+		},
+	]);
+});
+
+it("emits a compact degraded step when memoryCount and knowledgeCount are both 0", () => {
+	expect(
+		recallSteps({
+			durableCount: 0,
+			observationCount: 0,
+			knowledgeCount: 0,
+			memoryTitles: [],
+			knowledgeItems: [],
+			degradedToLexical: true,
+			embeddingUnavailableReason: "not-installed",
+		}),
+	).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "关键词检索",
+			status: "done",
+			sourceCount: 0,
+			degradedToLexical: true,
+			embeddingUnavailableReason: "not-installed",
+		},
+	]);
+
+	const zeroCountV2Payload = {
+		durableCount: 0,
+		observationCount: 0,
+		knowledgeCount: 0,
+		memoryTitles: [],
+		knowledgeItems: [],
+		recallRerank: {
+			totalCandidates: 2,
+			keptCount: 0,
+			degradedToLexical: true,
+			embeddingUnavailableReason: "not-installed",
+		},
+	};
+	const liveZero = runLiveRecall("s-recall-degraded-zero", zeroCountV2Payload);
+	expect(liveZero).toEqual(runReplayRecall(zeroCountV2Payload));
+	expect(liveZero).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "关键词检索",
+			status: "done",
+			sourceCount: 0,
+			degradedToLexical: true,
+			embeddingUnavailableReason: "not-installed",
+		},
+	]);
+});
+
+it("omits degradedToLexical and embeddingUnavailableReason when recall is not degraded", () => {
+	const steps = recallSteps({
+		durableCount: 1,
+		observationCount: 0,
+		knowledgeCount: 0,
+		memoryTitles: ["普通记忆"],
+		knowledgeItems: [],
+		degradedToLexical: false,
+		embeddingUnavailableReason: "ignored-when-not-degraded",
+	});
+	expect(steps).toEqual([
+		{
+			id: "memory",
+			kind: "memory",
+			label: "召回记忆",
+			status: "done",
+			sourceCount: 1,
+			sources: [{ title: "普通记忆" }],
+		},
+	]);
+	expect(Object.hasOwn(steps[0] ?? {}, "degradedToLexical")).toBe(false);
+	expect(Object.hasOwn(steps[0] ?? {}, "embeddingUnavailableReason")).toBe(false);
+});

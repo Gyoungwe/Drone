@@ -1,9 +1,13 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type {
 	DroneEvent,
 	LocalEmbedStatusSnapshot,
 	LocalEmbedUnloadResult,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { describe, expect, it, vi } from "vitest";
+import { readSelectedLocalEmbedModel, writeSelectedLocalEmbedModel } from "../../extensions/fastbrain";
 import {
 	HostLocalEmbedBridge,
 	type HostLocalEmbeddingLike,
@@ -216,4 +220,96 @@ describe("local-embed NSH RPC fail-closed security & edge-case normalization", (
 			router.invoke("settings.localEmbedStatus", [{ [Symbol("forged")]: "bypass" }]),
 		).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	});
+});
+
+it("returns error snapshot instead of rejecting when install throws and recovers on retry", async () => {
+	const emitted: DroneEvent[] = [];
+	let shouldFail = true;
+	const svc: HostLocalEmbeddingLike = {
+		...makeMockLocalEmbedService(),
+		ensureLocalEmbeddingInstalled: vi.fn(async () => {
+			if (shouldFail) throw new Error("HF mirror timeout\nplease retry");
+			return READY_STATUS;
+		}),
+	};
+	const router = createNshRouter(makeTestContext(new HostLocalEmbedBridge(svc), emitted));
+
+	const failed = (await router.invoke("settings.localEmbedInstall", [])) as LocalEmbedStatusSnapshot;
+	expect(failed.state).toBe("error");
+	expect(failed.installed).toBe(false);
+	expect(failed.degradedToLexical).toBe(true);
+	expect(failed.downloadError).toBe("HF mirror timeout please retry");
+	expect(failed.embeddingUnavailableReason).toBe("HF mirror timeout please retry");
+	expect(emitted.at(-1)).toMatchObject({
+		type: "local_embed_progress",
+		status: { state: "error", downloadError: "HF mirror timeout please retry" },
+	});
+
+	shouldFail = false;
+	const recovered = (await router.invoke("settings.localEmbedInstall", [])) as LocalEmbedStatusSnapshot;
+	expect(recovered.installed).toBe(true);
+	expect(recovered.state).toBe("ready-idle");
+	expect(recovered.degradedToLexical).toBe(false);
+});
+
+it("forwards allowlisted modelId to createLocalEmbedding and persists selection", async () => {
+	const emitted: DroneEvent[] = [];
+	const defaultSvc = makeMockLocalEmbedService();
+	const zhSvc: HostLocalEmbeddingLike = {
+		...makeMockLocalEmbedService(),
+		getLocalEmbeddingStatus: vi.fn(async () => ({ ...READY_STATUS, modelId: "bge-small-zh-v1.5" })),
+		ensureLocalEmbeddingInstalled: vi.fn(async () => ({ ...READY_STATUS, modelId: "bge-small-zh-v1.5" })),
+	};
+	const createLocalEmbedding = vi.fn((modelId?: string) =>
+		modelId === "bge-small-zh-v1.5" ? zhSvc : defaultSvc,
+	);
+	const saveSelectedModel = vi.fn();
+	const router = createNshRouter(
+		makeTestContext(new HostLocalEmbedBridge(defaultSvc, createLocalEmbedding, saveSelectedModel), emitted),
+	);
+
+	const switched = (await router.invoke("settings.localEmbedInstall", [
+		{ modelId: "bge-small-zh-v1.5" },
+	])) as LocalEmbedStatusSnapshot;
+	expect(createLocalEmbedding).toHaveBeenCalledWith("bge-small-zh-v1.5");
+	expect(switched.modelId).toBe("bge-small-zh-v1.5");
+	expect(switched.installed).toBe(true);
+	expect(saveSelectedModel).toHaveBeenCalledWith("bge-small-zh-v1.5");
+
+	await expect(
+		router.invoke("settings.localEmbedInstall", [{ modelId: "not-allowed-model" }]),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+});
+
+it("persists selected-model.json safely and falls back on corrupt JSON, invalid modelId, or symlinks", () => {
+	const root = mkdtempSync(join(tmpdir(), "drone-selected-model-"));
+	try {
+		expect(readSelectedLocalEmbedModel(root)).toBe("multilingual-e5-small");
+		writeSelectedLocalEmbedModel(root, "bge-small-zh-v1.5");
+		expect(readSelectedLocalEmbedModel(root)).toBe("bge-small-zh-v1.5");
+		writeSelectedLocalEmbedModel(root, "../evil");
+		expect(readSelectedLocalEmbedModel(root)).toBe("bge-small-zh-v1.5");
+
+		const filePath = resolve(root, "drone", "local-embed", "selected-model.json");
+		writeFileSync(filePath, "{broken", "utf8");
+		expect(readSelectedLocalEmbedModel(root)).toBe("multilingual-e5-small");
+		writeFileSync(filePath, JSON.stringify({ modelId: "evil-model" }), "utf8");
+		expect(readSelectedLocalEmbedModel(root)).toBe("multilingual-e5-small");
+
+		const linkRoot = mkdtempSync(join(tmpdir(), "drone-selected-symlink-"));
+		try {
+			const targetFile = resolve(linkRoot, "target.json");
+			writeFileSync(targetFile, JSON.stringify({ modelId: "bge-small-zh-v1.5" }), "utf8");
+			const embedDir = resolve(linkRoot, "drone", "local-embed");
+			mkdirSync(embedDir, { recursive: true });
+			symlinkSync(targetFile, resolve(embedDir, "selected-model.json"));
+			expect(readSelectedLocalEmbedModel(linkRoot)).toBe("multilingual-e5-small");
+			writeSelectedLocalEmbedModel(linkRoot, "multilingual-e5-small");
+			expect(readSelectedLocalEmbedModel(linkRoot)).toBe("multilingual-e5-small");
+		} finally {
+			rmSync(linkRoot, { recursive: true, force: true });
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
