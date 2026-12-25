@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
+import { isIPv6 } from "node:net";
+import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import type { MobileAccessMode, MobileLinkDevice } from "../types";
 
 export const MOBILE_SESSION_COOKIE = "drone_mobile_sid";
@@ -7,6 +9,10 @@ const COOKIE_MAX_AGE_SECONDS = 2_592_000;
 const PAIR_WINDOW_MS = 10 * 60 * 1000;
 const PAIR_MAX_FAILURES = 8;
 const CODE_RE = /^\d{6}$/;
+const IPV6_HOST_HEADER_RE = /^\[([0-9a-fA-F:]+)\](?::([1-9]\d{0,4}))?$/;
+const PLAIN_HOST_HEADER_RE = /^([a-zA-Z0-9.-]+)(?::([1-9]\d{0,4}))?$/;
+
+export type GatewayHeaderCheck = { ok: true } | { ok: false; reason: string };
 
 export interface MobilePersistedDevice extends MobileLinkDevice {
 	tokenHash?: string;
@@ -161,6 +167,116 @@ export function parseMobileToken(headers: IncomingHttpHeaders): string | null {
 
 export function buildSessionCookie(token: string): string {
 	return `${MOBILE_SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}`;
+}
+
+function normalizeIpv6Address(raw: string): string | null {
+	const base = raw.split("%", 1)[0]?.toLowerCase() ?? "";
+	if (!base || !isIPv6(base)) return null;
+	try {
+		const hostname = new URL(`http://[${base}]/`).hostname;
+		return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+	} catch {
+		return null;
+	}
+}
+
+function normalizeAllowedHostEntry(entry: string): string | null {
+	const trimmed = entry.trim();
+	if (!trimmed) return null;
+	if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+		return normalizeIpv6Address(trimmed.slice(1, -1));
+	}
+	if (trimmed.includes(":")) {
+		return normalizeIpv6Address(trimmed);
+	}
+	return trimmed.toLowerCase();
+}
+
+export function collectAllowedGatewayHosts(
+	interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): Set<string> {
+	const allowed = new Set<string>(["localhost", "127.0.0.1", "::1"]);
+	for (const list of Object.values(interfaces)) {
+		if (!list) continue;
+		for (const info of list) {
+			if (!info.address) continue;
+			const normalized = info.address.includes(":")
+				? normalizeIpv6Address(info.address)
+				: info.address.toLowerCase();
+			if (normalized) allowed.add(normalized);
+		}
+	}
+	return allowed;
+}
+
+function isHostInAllowlist(host: string, isIpv6Literal: boolean, allowedHosts: ReadonlySet<string>): boolean {
+	if (allowedHosts.has(host)) return true;
+	if (isIpv6Literal && allowedHosts.has(`[${host}]`)) return true;
+	for (const entry of allowedHosts) {
+		if (normalizeAllowedHostEntry(entry) === host) return true;
+	}
+	return false;
+}
+
+export function validateGatewayHost(
+	hostHeader: string | readonly string[] | undefined,
+	allowedHosts: ReadonlySet<string>,
+	boundPort: number,
+): GatewayHeaderCheck {
+	if (!Number.isInteger(boundPort) || boundPort < 1 || boundPort > 65535) {
+		return { ok: false, reason: "Invalid bound port" };
+	}
+	const hostValues = typeof hostHeader === "string" ? [hostHeader] : (hostHeader ?? []);
+	if (hostValues.length > 1) return { ok: false, reason: "Multiple Host headers" };
+	const host = hostValues[0];
+	if (typeof host !== "string" || host.length === 0) {
+		return { ok: false, reason: "Missing Host header" };
+	}
+	let normalizedHost: string | null = null;
+	let portStr: string | undefined;
+	let isIpv6Literal = false;
+
+	const ipv6Match = IPV6_HOST_HEADER_RE.exec(host);
+	if (ipv6Match) {
+		isIpv6Literal = true;
+		normalizedHost = normalizeIpv6Address(ipv6Match[1] ?? "");
+		portStr = ipv6Match[2];
+	} else {
+		const plainMatch = PLAIN_HOST_HEADER_RE.exec(host);
+		if (plainMatch) {
+			normalizedHost = (plainMatch[1] ?? "").toLowerCase();
+			portStr = plainMatch[2];
+		}
+	}
+	if (!normalizedHost) {
+		return { ok: false, reason: "Invalid Host header" };
+	}
+	const port = portStr === undefined ? 80 : Number(portStr);
+	if (!Number.isInteger(port) || port < 1 || port > 65535 || port !== boundPort) {
+		return { ok: false, reason: "Host port mismatch" };
+	}
+	if (!isHostInAllowlist(normalizedHost, isIpv6Literal, allowedHosts)) {
+		return { ok: false, reason: "Host not allowed" };
+	}
+	return { ok: true };
+}
+
+export function validateFetchSite(
+	headers: NodeJS.Dict<string | readonly string[]>,
+	isNavigation: boolean,
+): GatewayHeaderCheck {
+	if (isNavigation) return { ok: true };
+	const raw = headers["sec-fetch-site"];
+	if (raw === undefined) return { ok: true };
+	const values: readonly string[] = typeof raw === "string" ? [raw] : raw;
+	for (const val of values) {
+		for (const part of val.split(",")) {
+			if (part.trim().toLowerCase() === "cross-site") {
+				return { ok: false, reason: "Cross-site request rejected" };
+			}
+		}
+	}
+	return { ok: true };
 }
 
 export function validatePostHeaders(
