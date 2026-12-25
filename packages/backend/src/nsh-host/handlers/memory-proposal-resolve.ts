@@ -73,12 +73,6 @@ export interface ProposalResolveDeps {
 	) => Promise<MemoryItem>;
 }
 
-/**
- * In-process idempotency tracker for `memory.resolveProposal`.
- * Deduplicates both concurrent double-clicks (in-flight lock) and repeated calls
- * after completion, scoped strictly per `proposalId` so an `idempotencyKey` reused
- * across different proposals can never hijack or swallow another proposal.
- */
 type CompletedResolution = CompletedProposalResolution<MemoryItem>;
 
 interface PiCoreResolveParams {
@@ -211,17 +205,21 @@ async function resolveProposalTargetCwd(
 		};
 	}
 	if (choice === "global") {
+		const fallback = rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd;
 		const resolved =
-			opts.projectCwd !== undefined
+			opts.projectCwd !== undefined && opts.projectCwd !== null
 				? await deps.resolveMemoryCwd(ctx, opts.projectCwd)
-				: await deps
-						.resolveMemoryCwd(ctx, rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd)
-						.catch(() => "");
+				: fallback
+					? await deps.resolveMemoryCwd(ctx, fallback).catch((error) => {
+							if (error instanceof NshHostError) return "";
+							throw error;
+						})
+					: "";
 		return { cwd: resolved, ...(rawSourceCwd ? { sourceProjectCwd: rawSourceCwd } : {}) };
 	}
 	if (rawSourceCwd) {
 		const lockedCwd = await deps.resolveMemoryCwd(ctx, rawSourceCwd);
-		if (opts.projectCwd !== undefined) {
+		if (opts.projectCwd !== undefined && opts.projectCwd !== null) {
 			const requestedCwd = await deps.resolveMemoryCwd(ctx, opts.projectCwd);
 			if (!(await areSameProjectPaths(lockedCwd, requestedCwd))) {
 				throw new NshHostError(

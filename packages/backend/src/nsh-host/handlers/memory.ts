@@ -68,9 +68,20 @@ async function allowedMemoryRoots(ctx: NshHostContext): Promise<string[]> {
 	return roots;
 }
 
-async function resolveMemoryCwd(ctx: NshHostContext, rawPath: string): Promise<string> {
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+async function resolveMemoryCwd(ctx: NshHostContext, rawPath: unknown): Promise<string> {
+	if (typeof rawPath !== "string" || hasControlChar(rawPath)) {
+		throw new NshHostError("INVALID_PATH", "Invalid memory project path");
+	}
 	const expanded = expandHomePath(rawPath);
-	if (!expanded || expanded.includes("\0")) {
+	if (!expanded) {
 		throw new NshHostError("INVALID_PATH", "Invalid memory project path");
 	}
 	const roots = await allowedMemoryRoots(ctx);
@@ -99,7 +110,10 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 		"memory.list": async (rawScope, rawProjectCwd): Promise<MemoryItem[]> => {
 			const scope = rawScope === "project" || rawScope === "global" ? rawScope : undefined;
 			if (rawProjectCwd !== undefined && rawProjectCwd !== null) {
-				const rawCwd = String(rawProjectCwd).trim();
+				if (typeof rawProjectCwd !== "string" || hasControlChar(rawProjectCwd)) {
+					throw new NshHostError("INVALID_PATH", "Invalid memory project path");
+				}
+				const rawCwd = rawProjectCwd.trim();
 				if (!rawCwd) throw new NshHostError("INVALID_PATH", "Invalid memory project path");
 				if (rawCwd === "*") return listAcrossProjects(ctx, scope);
 				const cwd = await resolveMemoryCwd(ctx, rawCwd);
@@ -129,7 +143,7 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			const cwd =
 				!hasExplicitCwd && ref.layer === "global"
 					? null
-					: await resolveMemoryCwd(ctx, hasExplicitCwd ? String(rawProjectCwd) : ctx.defaultCwd);
+					: await resolveMemoryCwd(ctx, hasExplicitCwd ? rawProjectCwd : ctx.defaultCwd);
 			await mem.delete(cwd, ref);
 		},
 		"memory.listProposals": (rawFilter) => listMemoryProposals(ctx, rawFilter),
@@ -160,7 +174,7 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 	const cwd =
 		!hasExplicitCwd && scope === "global"
 			? null
-			: await resolveMemoryCwd(ctx, hasExplicitCwd ? String(input.projectCwd) : ctx.defaultCwd);
+			: await resolveMemoryCwd(ctx, hasExplicitCwd ? input.projectCwd : ctx.defaultCwd);
 	const title = String(input.title ?? "").trim();
 	const content = String(input.content ?? "");
 	if (!title) throw new NshHostError("INVALID_ARGS", "Memory title is required");
@@ -281,10 +295,12 @@ async function listAcrossProjects(ctx: NshHostContext, scope?: "project" | "glob
 	const globalItems: MemoryItem[] = [];
 	const seenProject = new Set<string>();
 	const seenGlobal = new Set<string>();
+	let readAnyRoot = false;
 
 	for (const root of targets) {
 		const entries = await mem.entries(root).catch(() => null);
 		if (!entries) continue;
+		readAnyRoot = true;
 		for (const entry of entries.project ?? []) {
 			const id = encodeRefId(entry.ref);
 			const key = `${root}::${id}`;
@@ -300,5 +316,7 @@ async function listAcrossProjects(ctx: NshHostContext, scope?: "project" | "glob
 			globalItems.push(toMemoryItem(entry));
 		}
 	}
-	return scope === "project" ? projectItems : [...projectItems, ...globalItems];
+	if (scope === "project") return projectItems;
+	if (!readAnyRoot) return listFromSingleCwd(ctx, null, "global");
+	return [...projectItems, ...globalItems];
 }
