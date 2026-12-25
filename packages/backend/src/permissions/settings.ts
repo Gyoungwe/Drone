@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
 	PermissionAuditTailEntry,
@@ -83,15 +83,17 @@ export function readPermissionSettings(agentDir: string): PermissionSettingsSnap
 
 function writeAtomically(path: string, content: string): void {
 	const dir = dirname(path);
-	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+	if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 	if (existsSync(path)) {
+		const backupPath = `${path}.bak`;
 		try {
-			copyFileSync(path, `${path}.bak`);
+			// Temp + rename: a planted `.bak` symlink is replaced, never followed or chmod-ed.
+			atomicWriteFileSync(backupPath, readFileSync(path), { mkdir: false, mode: 0o600 });
 		} catch (err) {
 			log.warn("permissions.json.bak 备份失败（继续写入）", err);
 		}
 	}
-	atomicWriteFileSync(path, content, { mkdir: false });
+	atomicWriteFileSync(path, content, { mkdir: false, mode: 0o600 });
 }
 
 /**

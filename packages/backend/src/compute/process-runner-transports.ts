@@ -9,6 +9,7 @@ import type {
 	TransportExecRequest,
 	TransportExecResult,
 } from "@drone/compute";
+import { atomicWriteFile } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError, resolveInside, safeRelativePath } from "./compute-operation-lifetime";
 import {
@@ -134,7 +135,8 @@ export class LocalRunnerTransport implements CollectingTransport {
 		const destination = resolve(request.destination);
 		const data = await readUpload(request.source, () => request.maxBytes ?? this.maxUploadBytes);
 		await mkdir(dirname(destination), { recursive: true });
-		await writeFile(destination, data, { mode: 0o600 });
+		// Temp + rename replaces a planted symlink instead of writing/chmod-ing its target.
+		await atomicWriteFile(destination, data, { mkdir: false, mode: 0o600 });
 	}
 
 	async download(request: Parameters<CollectingTransport["download"]>[0]): Promise<Uint8Array> {

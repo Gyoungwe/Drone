@@ -1,9 +1,20 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { McpService } from "../mcp/service";
 import { installCatalogConnector } from "../nsh-host/handlers/connectors-catalog";
+import { createNshRouter } from "../nsh-host/router";
 import type { NshHostContext } from "../nsh-host/types";
 import { ensureBuiltinMcpEnabled } from "./mcp-config";
 
@@ -208,4 +219,90 @@ it("self-heals before onServerEnabled when enabling a server via McpService", as
 
 	expect(onServerEnabled).toHaveBeenCalledTimes(1);
 	expect(healedBeforeReload).toBe(true);
+});
+
+it("seals one-time migration with 0600 marker and never silently removes user -builtin:mcp or !builtin:mcp afterwards", async () => {
+	const agentDir = makeTempAgentDir();
+	const settingsPath = resolve(agentDir, "settings.json");
+	const markerPath = resolve(agentDir, "drone", "mcp-migration", "builtin-heal.done");
+
+	// Initial one-time migration on a clean settings.json seals the marker.
+	writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }), "utf8");
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(existsSync(markerPath)).toBe(true);
+	if (process.platform !== "win32") {
+		expect(statSync(markerPath).mode & 0o777).toBe(0o600);
+	}
+
+	// User explicitly disables builtin MCP after migration seal.
+	writeFileSync(settingsPath, JSON.stringify({ extensions: ["-builtin:mcp"], theme: "dark" }), "utf8");
+	writeFileSync(
+		join(agentDir, "mcp.json"),
+		JSON.stringify({ mcpServers: { demo: { url: "https://example.com/mcp", enabled: false } } }),
+		"utf8",
+	);
+
+	// Direct heal call must be a no-op.
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["-builtin:mcp"]);
+
+	// Connector install, McpService toggle, and settings RPC must all preserve -builtin:mcp.
+	const ctx: NshHostContext = {
+		agentDir,
+		defaultCwd: agentDir,
+		workspaceRoots: new Set([agentDir]),
+		extensionRoots: [],
+		emitEvent: () => undefined,
+		backend: {
+			sessions: {
+				reloadMcpSessions: vi.fn(async () => undefined),
+			} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
+		},
+	};
+	await installCatalogConnector(ctx, {
+		id: "context7",
+		name: "context7",
+		transport: "streamable-http",
+		url: "https://mcp.context7.com/mcp",
+	});
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["-builtin:mcp"]);
+
+	const service = new McpService({ agentDir, homeDir: agentDir });
+	await service.setServerEnabled("demo", true);
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["-builtin:mcp"]);
+
+	const router = createNshRouter(ctx);
+	await router.invoke("settings.toggleIntegration", ["demo", true]);
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["-builtin:mcp"]);
+
+	// Same protection for !builtin:mcp.
+	writeFileSync(settingsPath, JSON.stringify({ extensions: ["!builtin:mcp"] }), "utf8");
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["!builtin:mcp"]);
+});
+
+it("seals on a fresh agentDir without settings.json so a later user -builtin:mcp is preserved", () => {
+	const agentDir = makeTempAgentDir();
+	const settingsPath = join(agentDir, "settings.json");
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(existsSync(join(agentDir, "drone", "mcp-migration", "builtin-heal.done"))).toBe(true);
+
+	writeFileSync(settingsPath, JSON.stringify({ extensions: ["-builtin:mcp"] }), "utf8");
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["-builtin:mcp"]);
+});
+
+it.runIf(process.platform !== "win32")("writes the seal marker without following a planted symlink", () => {
+	const agentDir = makeTempAgentDir();
+	const markerDir = join(agentDir, "drone", "mcp-migration");
+	const markerPath = join(markerDir, "builtin-heal.done");
+	const outside = join(agentDir, "outside-marker");
+	mkdirSync(markerDir, { recursive: true });
+	symlinkSync(outside, markerPath);
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }), "utf8");
+
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(existsSync(outside)).toBe(false);
+	expect(lstatSync(markerPath).isFile()).toBe(true);
+	expect(statSync(markerPath).mode & 0o777).toBe(0o600);
 });

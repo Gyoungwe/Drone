@@ -1,14 +1,17 @@
 import {
+	chmodSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	statSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_PERMISSION_CONFIG,
@@ -223,6 +226,53 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 		expect(restored.effective.enabled).toBe(false);
 		expect(JSON.parse(readFileSync(path, "utf-8")).enabled).toBe(false);
 	});
+
+	it("tightens pre-existing 0644 permissions.json and .bak to 0600 on save", () => {
+		const dir = makeAgentDir();
+		const path = resolve(dir, "drone", "permissions.json");
+		const backupPath = resolve(dir, "drone", "permissions.json.bak");
+		writeFileSync(path, JSON.stringify({ outside: { read: "ask" } }), { mode: 0o644 });
+		writeFileSync(backupPath, "{}", { mode: 0o644 });
+		if (process.platform !== "win32") {
+			chmodSync(path, 0o644);
+			chmodSync(backupPath, 0o644);
+		}
+		const snapshot = readPermissionSettings(dir);
+		const next = clone(snapshot.effective);
+		next.outside.write = "deny";
+		const saved = writePermissionSettings(dir, { settings: next, expectedMtimeMs: snapshot.mtimeMs });
+		expect(saved.ok).toBe(true);
+		expect(resolve(readPermissionSettings(dir).path)).toBe(path);
+		if (process.platform !== "win32") {
+			expect(statSync(path).mode & 0o777).toBe(0o600);
+			expect(statSync(backupPath).mode & 0o777).toBe(0o600);
+		}
+	});
+
+	it.runIf(process.platform !== "win32")(
+		"replaces a symlinked .bak without touching the outside target",
+		() => {
+			const dir = makeAgentDir();
+			const path = resolve(dir, "drone", "permissions.json");
+			const backupPath = `${path}.bak`;
+			const outside = resolve(dir, "outside.txt");
+			writeFileSync(path, JSON.stringify({ outside: { read: "ask" } }));
+			writeFileSync(outside, "outside", { mode: 0o644 });
+			chmodSync(outside, 0o644);
+			symlinkSync(outside, backupPath);
+			const snapshot = readPermissionSettings(dir);
+			const next = clone(snapshot.effective);
+			next.outside.write = "deny";
+			expect(writePermissionSettings(dir, { settings: next, expectedMtimeMs: snapshot.mtimeMs }).ok).toBe(
+				true,
+			);
+			expect(readFileSync(outside, "utf8")).toBe("outside");
+			expect(statSync(outside).mode & 0o777).toBe(0o644);
+			expect(lstatSync(backupPath).isFile()).toBe(true);
+			expect(statSync(backupPath).mode & 0o777).toBe(0o600);
+			expect(JSON.parse(readFileSync(backupPath, "utf8"))).toEqual({ outside: { read: "ask" } });
+		},
+	);
 });
 
 describe("probePermission", () => {
