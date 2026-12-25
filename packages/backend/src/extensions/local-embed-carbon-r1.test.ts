@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { HarnessHost } from "./harness-host";
+import { buildScopedAccessHits, HarnessHost } from "./harness-host";
 import {
 	HostLocalEmbedBridge,
 	type HostLocalEmbeddingLike,
@@ -156,5 +156,71 @@ describe("Carbon R1 CF-3 & CF-4: strict access-stats isolation and host scorer e
 		await expect(
 			scorer?.embedSkill({ name: "s", description: "d", brief: "b", domain: "biomed" }),
 		).rejects.toThrow("worker crashed mid-turn");
+	});
+});
+
+describe("Windows path & backslash normalization in buildScopedAccessHits", () => {
+	it("normalizes Windows project paths and backslash relative keys while rejecting traversal, UNC, and foreign drives", () => {
+		const hits = buildScopedAccessHits(
+			[
+				"notes\\plan.md",
+				"..\\proj-b\\secret.md",
+				"\\\\server\\share\\leak.md",
+				"D:\\abs\\leak.md",
+				"other-drive.md",
+			],
+			[
+				{
+					id: "notes\\plan.md",
+					path: "notes\\plan.md",
+					scope: "project",
+					projectScoped: true,
+					projectPath: "c:/users/dev/proj-a/",
+					source: "vault",
+				},
+				{
+					id: "..\\proj-b\\secret.md",
+					path: "..\\proj-b\\secret.md",
+					scope: "project",
+					projectScoped: true,
+					projectPath: "C:\\Users\\dev\\proj-a",
+					source: "vault",
+				},
+				{
+					id: "\\\\server\\share\\leak.md",
+					path: "\\\\server\\share\\leak.md",
+					scope: "project",
+					projectScoped: true,
+					projectPath: "C:\\Users\\dev\\proj-a",
+					source: "vault",
+				},
+				{
+					id: "D:\\abs\\leak.md",
+					path: "D:\\abs\\leak.md",
+					scope: "project",
+					projectScoped: true,
+					projectPath: "C:\\Users\\dev\\proj-a",
+					source: "vault",
+				},
+				{
+					id: "other-drive.md",
+					path: "other-drive.md",
+					scope: "project",
+					projectScoped: true,
+					projectPath: "D:\\Users\\dev\\proj-a",
+					source: "vault",
+				},
+			],
+			"C:\\Users\\dev\\proj-a",
+			"2026-12-26T00:00:00Z",
+			"win32",
+		);
+		expect(hits).toEqual([
+			{
+				entryKey: "project:c:/users/dev/proj-a:notes/plan.md",
+				namespace: "project:c:/users/dev/proj-a",
+				accessedAt: "2026-12-26T00:00:00Z",
+			},
+		]);
 	});
 });

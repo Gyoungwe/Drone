@@ -275,6 +275,8 @@ describe("HarnessHost recordMemoryAccess isolation", () => {
 			recordAccessHits,
 		} as unknown as Awaited<ReturnType<typeof host.piCore.lib>>);
 		const deps = host.deps();
+		const projA = resolve("/tmp/proj-a");
+		const projB = resolve("/tmp/proj-b");
 		deps.recordMemoryAccess?.(
 			["shared.md", "plan.md", "foreign.md"],
 			[
@@ -284,18 +286,18 @@ describe("HarnessHost recordMemoryAccess isolation", () => {
 					path: "plan.md",
 					scope: "project",
 					projectScoped: true,
-					projectPath: "/tmp/proj-a",
+					projectPath: projA,
 					source: "vault",
 				},
 				{
 					id: "foreign.md",
 					path: "foreign.md",
 					matchedScope: "other-project",
-					projectPath: "/tmp/proj-b",
+					projectPath: projB,
 					source: "vault",
 				},
 			],
-			"/tmp/proj-a",
+			projA,
 		);
 		await new Promise((r) => setTimeout(r, 10));
 		expect(recordAccessHits).toHaveBeenCalledTimes(1);
@@ -307,7 +309,7 @@ describe("HarnessHost recordMemoryAccess isolation", () => {
 		expect(hits.map((h) => ({ entryKey: h.entryKey, namespace: h.namespace }))).toEqual([
 			{ entryKey: "global:shared.md", namespace: "global" },
 			{
-				entryKey: expect.stringMatching(/^project:[^:]+:plan\.md$/),
+				entryKey: expect.stringMatching(/^project:.+:plan\.md$/),
 				namespace: expect.stringMatching(/^project:/),
 			},
 		]);

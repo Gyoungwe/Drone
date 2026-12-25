@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { MemoryProposalListFilter } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
-import { canonicalProjectId } from "../project-id";
+import { canonicalProjectId, normalizeProjectId } from "../project-id";
 import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
@@ -35,6 +35,7 @@ function isForeignAccessCandidate(
 	candidate: Record<string, unknown>,
 	sessionCwd: string | undefined,
 	currentProjectId: string | undefined,
+	platform: NodeJS.Platform = process.platform,
 ): boolean {
 	if (candidate.matchedScope === "other-project") return true;
 	if (candidate.scope === "project" && candidate.projectScoped === false) return true;
@@ -43,7 +44,7 @@ function isForeignAccessCandidate(
 			typeof candidate.projectPath !== "string" ||
 			!candidate.projectPath.trim() ||
 			!sessionCwd?.trim() ||
-			!areSameProjectPathsSync(candidate.projectPath, sessionCwd)
+			!areSameProjectPathsSync(candidate.projectPath, sessionCwd, platform)
 		) {
 			return true;
 		}
@@ -61,22 +62,28 @@ function isForeignAccessCandidate(
 	return false;
 }
 
-function buildScopedAccessHits(
+export function buildScopedAccessHits(
 	keys: readonly string[],
 	candidates: readonly Record<string, unknown>[] | undefined,
 	sessionCwd: string | undefined,
 	accessedAt: string,
+	platform: NodeJS.Platform = process.platform,
 ): Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> {
-	const currentProjectId = sessionCwd?.trim() ? canonicalProjectId(sessionCwd.trim()) : undefined;
+	const trimmedCwd = sessionCwd?.trim();
+	const currentProjectId = trimmedCwd
+		? platform === process.platform
+			? canonicalProjectId(trimmedCwd)
+			: normalizeProjectId(trimmedCwd, platform === "win32" ? "win32" : "posix")
+		: undefined;
 	const projectNs = currentProjectId ? `project:${currentProjectId}` : undefined;
 	const candidateByKey = new Map<string, Record<string, unknown>>();
 	const poisonedKeys = new Set<string>();
 	for (const item of candidates ?? []) {
 		const itemKeys = [item.path, item.id]
 			.filter((v): v is string => typeof v === "string")
-			.map((v) => v.trim())
+			.map((v) => v.trim().replaceAll("\\", "/"))
 			.filter(Boolean);
-		const foreign = isForeignAccessCandidate(item, sessionCwd, currentProjectId);
+		const foreign = isForeignAccessCandidate(item, sessionCwd, currentProjectId, platform);
 		for (const k of itemKeys) {
 			if (foreign) poisonedKeys.add(k);
 			else if (!candidateByKey.has(k)) candidateByKey.set(k, item);
@@ -85,7 +92,8 @@ function buildScopedAccessHits(
 	const hits: Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> =
 		[];
 	for (const rawKey of keys) {
-		const key = rawKey.trim();
+		const trimmed = rawKey.trim();
+		const key = trimmed.replaceAll("\\", "/");
 		if (!key || poisonedKeys.has(key)) continue;
 		if (key.startsWith("project:") && (!projectNs || !key.startsWith(`${projectNs}:`))) continue;
 		const rel =
@@ -104,12 +112,10 @@ function buildScopedAccessHits(
 			candidate?.source === "temporal";
 		if (isProjectScoped) {
 			if (!projectNs) continue;
-			const entryKey = key.startsWith(`${projectNs}:`) ? key : `${projectNs}:${key}`;
-			hits.push({ entryKey, namespace: projectNs, accessedAt });
+			hits.push({ entryKey: `${projectNs}:${rel}`, namespace: projectNs, accessedAt });
 			continue;
 		}
-		const entryKey = key.startsWith("global:") ? key : `global:${key}`;
-		hits.push({ entryKey, namespace: "global", accessedAt });
+		hits.push({ entryKey: `global:${rel}`, namespace: "global", accessedAt });
 	}
 	return hits;
 }
