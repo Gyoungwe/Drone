@@ -60,7 +60,8 @@ describe("Carbon R1 CF-1: unload recovery, progressPct NaN safety, and dispose c
 			progress: { downloadedBytes: Number.NaN, totalBytes: 100 },
 		});
 		expect(snap.progressPct).toBeUndefined();
-		expect(JSON.parse(JSON.stringify(snap))).toEqual(snap);
+		const wire = JSON.stringify(snap);
+		expect(JSON.parse(wire)).toEqual(snap);
 	});
 
 	it("unsubscribes pending install progress on dispose and isolates sync unsub throw", async () => {

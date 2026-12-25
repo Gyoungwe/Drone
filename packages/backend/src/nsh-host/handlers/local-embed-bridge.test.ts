@@ -75,6 +75,11 @@ function makeMockLocalEmbedService(): HostLocalEmbeddingLike {
 	};
 }
 
+function jsonWireRoundTrip<T>(value: T): T {
+	const wire = JSON.stringify(value);
+	return JSON.parse(wire) as T;
+}
+
 function makeTestContext(bridge: HostLocalEmbedBridge, emitted: DroneEvent[]): NshHostContext {
 	return {
 		backend: { localEmbed: bridge },
@@ -82,7 +87,7 @@ function makeTestContext(bridge: HostLocalEmbedBridge, emitted: DroneEvent[]): N
 		defaultCwd: "/tmp/drone-test-cwd",
 		workspaceRoots: new Set(["/tmp/drone-test-cwd"]),
 		emitEvent: (ev) => {
-			emitted.push(JSON.parse(JSON.stringify(ev)) as DroneEvent);
+			emitted.push(jsonWireRoundTrip(ev));
 		},
 	};
 }
@@ -95,7 +100,7 @@ describe("PM-474 cross-process local-embed NSH RPC & event bridge JSON round-tri
 		);
 
 		const rawStatus = (await router.invoke("settings.localEmbedStatus", [])) as LocalEmbedStatusSnapshot;
-		const wireStatus = JSON.parse(JSON.stringify(rawStatus)) as LocalEmbedStatusSnapshot;
+		const wireStatus = jsonWireRoundTrip(rawStatus);
 		expect(wireStatus).toEqual({ ...DEGRADED_STATUS, workerPid: 9876 });
 	});
 
@@ -105,9 +110,9 @@ describe("PM-474 cross-process local-embed NSH RPC & event bridge JSON round-tri
 			makeTestContext(new HostLocalEmbedBridge(makeMockLocalEmbedService()), emitted),
 		);
 
-		const installResult = JSON.parse(
-			JSON.stringify(await router.invoke("settings.localEmbedInstall", [])),
-		) as LocalEmbedStatusSnapshot;
+		const installResult = jsonWireRoundTrip(
+			(await router.invoke("settings.localEmbedInstall", [])) as LocalEmbedStatusSnapshot,
+		);
 		expect(installResult.installed).toBe(true);
 		expect(installResult.degradedToLexical).toBe(false);
 		expect(emitted).toHaveLength(1);
@@ -122,14 +127,14 @@ describe("PM-474 cross-process local-embed NSH RPC & event bridge JSON round-tri
 			},
 		});
 
-		const updateResult = JSON.parse(
-			JSON.stringify(await router.invoke("settings.localEmbedUpdate", [])),
-		) as LocalEmbedStatusSnapshot;
+		const updateResult = jsonWireRoundTrip(
+			(await router.invoke("settings.localEmbedUpdate", [])) as LocalEmbedStatusSnapshot,
+		);
 		expect(updateResult.installed).toBe(true);
 
-		const unloadResult = JSON.parse(
-			JSON.stringify(await router.invoke("settings.localEmbedUnload", [])),
-		) as LocalEmbedUnloadResult;
+		const unloadResult = jsonWireRoundTrip(
+			(await router.invoke("settings.localEmbedUnload", [])) as LocalEmbedUnloadResult,
+		);
 		expect(unloadResult.unloaded).toBe(true);
 		expect(unloadResult.status.degradedToLexical).toBe(true);
 		expect(unloadResult.status.embeddingUnavailableReason).toBe("unloaded");
@@ -196,7 +201,7 @@ describe("local-embed NSH RPC fail-closed security & edge-case normalization", (
 		};
 		const router = createNshRouter(makeTestContext(new HostLocalEmbedBridge(edgeService), emitted));
 		const raw = (await router.invoke("settings.localEmbedStatus", [])) as LocalEmbedStatusSnapshot;
-		const wire = JSON.parse(JSON.stringify(raw)) as LocalEmbedStatusSnapshot;
+		const wire = jsonWireRoundTrip(raw);
 		expect(wire).toEqual(raw);
 		expect(wire.dimension).toBe(384);
 		expect(wire.workerPid).toBeNull();
