@@ -9,7 +9,7 @@ import { matchIntentGate } from "@gyoungwe/drone-contracts";
 import { getTurnHarnessOverride } from "../custom-override/runtime.ts";
 import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
-import { autoUnlockRoute } from "./auto-unlock.ts";
+import { autoUnlockRouteAsync } from "./auto-unlock.ts";
 import { AVAILABLE_BOT_ROUTES, domainToBotRoute } from "./bot-dispatch.ts";
 import { watchCapabilities } from "./capabilities.ts";
 import { diagnosticLines } from "./classify.ts";
@@ -46,7 +46,9 @@ import {
 	stableResidentSkills,
 } from "./router.ts";
 import { allowedLiveSkills } from "./skill-policy.ts";
+import { createSkillEmbeddingCache, type SkillEmbeddingCache } from "./skill-prefilter.ts";
 import { directorySkillRoot } from "./store.ts";
+import { applyTurnGate, registerTurnGateHook } from "./turn-gate.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
 export { HINT_MESSAGE };
@@ -255,6 +257,7 @@ async function beforeAgentStart(
 	pi: ExtensionAPI,
 	state: RouterState,
 	liveCache: LiveSkillsCache,
+	embeddingCache: SkillEmbeddingCache,
 	lastTrace: { current?: TurnRecallTrace },
 	pendingPlan: PendingPlanPrompt,
 	event: BeforeAgentStartEvent,
@@ -262,16 +265,11 @@ async function beforeAgentStart(
 ): Promise<BeforeAgentStartEventResult | undefined> {
 	ctx.ui?.setStatus?.("drone-capability", undefined);
 	const options = event.systemPromptOptions;
-	const loaded = allowedLiveSkills(
-		pi,
-		state,
-		liveCache,
-		options.skills ?? [],
-		ctx.cwd,
-		state.dirty,
-		ctx.sessionManager.getSessionId(),
-	);
+	const rawSkills = options.skills ?? [];
+	const sessionId = ctx.sessionManager.getSessionId();
+	const loaded = allowedLiveSkills(pi, state, liveCache, rawSkills, ctx.cwd, state.dirty, sessionId);
 	await refreshIndex(pi, state, loaded, ctx.modelRegistry, false, ctx.cwd);
+	const gatePolicy = applyTurnGate(pi, state, options, loaded, rawSkills, sessionId);
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
 	const branch = ctx.sessionManager.getBranch();
 	const expanded = expandedDomains(branch);
@@ -286,19 +284,23 @@ async function beforeAgentStart(
 				])
 			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
 	if (event.messageType === "user") {
-		autoUnlockRoute(
+		await autoUnlockRouteAsync(
 			pi,
 			ctx,
 			state.entries,
 			ctx.sessionManager.getBranch(),
 			turn.hint,
 			prepareRoutePrompt(splitPrompt(event.prompt).text, branch).text,
+			{ policy: gatePolicy, embeddingCache },
 		);
 	}
 	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
 	const recallEntry = buildContextRecallEntry(recall);
 	if (recallEntry) pi.appendEntry(CONTEXT_RECALL_ENTRY_TYPE, recallEntry);
-	options.skills = stableResidentSkills(loaded, state, ctx.model?.provider);
+	options.skills =
+		gatePolicy?.skillsEnabled === false || (gatePolicy?.allowedSkills !== undefined && loaded.length === 0)
+			? []
+			: stableResidentSkills(loaded, state, ctx.model?.provider);
 	const canDelegate =
 		event.messageType === "user" &&
 		typeof pi.getActiveTools === "function" &&
@@ -320,7 +322,9 @@ async function beforeAgentStart(
 export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): void {
 	const state = createRouterState();
 	watchCapabilities(pi, state);
+	registerTurnGateHook(pi);
 	const liveCache: LiveSkillsCache = {};
+	const embeddingCache = createSkillEmbeddingCache();
 	const lastTrace: { current?: TurnRecallTrace } = {};
 	const pendingPlan: PendingPlanPrompt = {};
 	pi.on("session_start", async (_event, ctx) => {
@@ -347,7 +351,7 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		return root ? { skillPaths: [root] } : undefined;
 	});
 	pi.on("before_agent_start", (event, ctx) =>
-		beforeAgentStart(pi, state, liveCache, lastTrace, pendingPlan, event, ctx),
+		beforeAgentStart(pi, state, liveCache, embeddingCache, lastTrace, pendingPlan, event, ctx),
 	);
 	pi.on("context", (event) => stripOlderRouteHints(event.messages));
 	pi.on("agent_end", (event) => {

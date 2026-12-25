@@ -10,6 +10,7 @@ export * from "./permissions/taint-tier.ts";
 export * from "./router/domains.ts";
 export * from "./router/memory-sanitize.ts";
 export * from "./router/recall-filter.ts";
+export * from "./router/turn-gate-policy.ts";
 export * from "./scrub-secrets.ts";
 export * from "./usage-stats.ts";
 export const SKILL_POLICY_CHANNEL = "drone:harness/skill-policy/v1";

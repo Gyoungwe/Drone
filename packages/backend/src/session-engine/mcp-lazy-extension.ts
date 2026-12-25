@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
+	isToolAllowedByPolicy,
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
+import {
 	ensureToolSearchActive,
 	formatCombinedMcpStatus,
 	isDeferredOnlyMcpServer,
@@ -252,7 +257,15 @@ function attachLazyHooks(
 ): void {
 	pi.on("tool_call", async (event, ctx) => {
 		if (state.lazyPending.size === 0) return;
-		const pendingList = [...state.lazyPending.values()];
+		const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+		const gateReq: TurnGatePolicyRequest = { v: 1, sessionId };
+		if (sessionId && typeof pi.events?.emit === "function") {
+			pi.events.emit(TURN_GATE_POLICY_CHANNEL, gateReq);
+		}
+		const pendingList = [...state.lazyPending.values()].filter((entry) =>
+			isToolAllowedByPolicy(`mcp__${entry.name}`, gateReq.policy),
+		);
+		if (pendingList.length === 0) return;
 		let targets: McpServerEntry[];
 		if (event.toolName === TOOL_SEARCH_TOOL_NAME) {
 			const rawQuery =

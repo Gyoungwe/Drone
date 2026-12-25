@@ -2,6 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, PendingNamespace, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { readConfiguredMcpServers } from "./tool-search-namespace";
@@ -22,11 +27,19 @@ function setupHarness(
 	initialActive: string[],
 	options?: DroneToolSearchOptions,
 	pendingNamespaces?: PendingNamespace[],
+	turnGatePolicy?: TurnGatePolicy,
 ) {
 	let active = [...initialActive];
 	let registered: ToolDefinition | undefined;
 	const handlers = new Map<string, Array<(event: unknown, ctx?: unknown) => unknown>>();
 	const pi = {
+		events: {
+			emit: (channel: string, payload: unknown) => {
+				if (channel === TURN_GATE_POLICY_CHANNEL && turnGatePolicy) {
+					(payload as TurnGatePolicyRequest).policy = turnGatePolicy;
+				}
+			},
+		},
 		getActiveTools: () => [...active],
 		setActiveTools: (next: string[]) => {
 			active = [...next];
@@ -357,5 +370,29 @@ describe("createDroneToolSearchExtension pending & configured MCP discovery", ()
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("createDroneToolSearchExtension turn-gate filtering", () => {
+	it("filters disabled tools out of exact, fuzzy, and MCP namespace searches", async () => {
+		const { tool, getActive } = setupHarness(
+			[
+				{ name: "mcp__biomcp__variant_query", description: "ClinVar variants", exposure: "deferred" },
+				{ name: "mcp__open_targets__search", description: "OpenTargets", exposure: "deferred" },
+			],
+			["tool_search"],
+			{ listConfiguredMcpServers: () => [] },
+			undefined,
+			{ disabledTools: ["mcp__biomcp"] },
+		);
+		const ctx = { sessionManager: { getSessionId: () => "sess-1" } } as never;
+		const run = (q: string) => tool.execute(q, { query: q } as never, undefined as never, undefined, ctx);
+		expect(
+			((await run("mcp__biomcp__variant_query")).details as { loaded?: string[] })?.loaded ?? [],
+		).toEqual([]);
+		await run("ClinVar variants");
+		expect(getActive()).not.toContain("mcp__biomcp__variant_query");
+		await run("OpenTargets");
+		expect(getActive()).toContain("mcp__open_targets__search");
 	});
 });
