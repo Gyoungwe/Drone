@@ -1,10 +1,12 @@
 import {
 	chmodSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	statSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -246,6 +248,31 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 			expect(statSync(backupPath).mode & 0o777).toBe(0o600);
 		}
 	});
+
+	it.runIf(process.platform !== "win32")(
+		"replaces a symlinked .bak without touching the outside target",
+		() => {
+			const dir = makeAgentDir();
+			const path = resolve(dir, "drone", "permissions.json");
+			const backupPath = `${path}.bak`;
+			const outside = resolve(dir, "outside.txt");
+			writeFileSync(path, JSON.stringify({ outside: { read: "ask" } }));
+			writeFileSync(outside, "outside", { mode: 0o644 });
+			chmodSync(outside, 0o644);
+			symlinkSync(outside, backupPath);
+			const snapshot = readPermissionSettings(dir);
+			const next = clone(snapshot.effective);
+			next.outside.write = "deny";
+			expect(writePermissionSettings(dir, { settings: next, expectedMtimeMs: snapshot.mtimeMs }).ok).toBe(
+				true,
+			);
+			expect(readFileSync(outside, "utf8")).toBe("outside");
+			expect(statSync(outside).mode & 0o777).toBe(0o644);
+			expect(lstatSync(backupPath).isFile()).toBe(true);
+			expect(statSync(backupPath).mode & 0o777).toBe(0o600);
+			expect(JSON.parse(readFileSync(backupPath, "utf8"))).toEqual({ outside: { read: "ask" } });
+		},
+	);
 });
 
 describe("probePermission", () => {

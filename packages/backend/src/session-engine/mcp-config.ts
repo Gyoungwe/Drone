@@ -6,11 +6,13 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	type Stats,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
+import { atomicWriteFileSync } from "../atomic-write";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { assertMcpJsonTarget, type McpJsonTarget, updateMcpJsonSync } from "./mcp-json-store";
@@ -263,9 +265,12 @@ function builtinHealMarkerPath(agentDir: string): string {
 }
 
 function writeBuiltinHealMarker(markerPath: string): void {
-	mkdirSync(dirname(markerPath), { recursive: true, mode: 0o700 });
-	writeFileSync(markerPath, "1\n", { mode: 0o600 });
-	if (process.platform !== "win32") chmodSync(markerPath, 0o600);
+	try {
+		// Temp + rename (0o600): a planted symlink at the marker path is replaced, never followed.
+		atomicWriteFileSync(markerPath, "1\n", { mode: 0o600, dirMode: 0o700 });
+	} catch (error) {
+		log.warn("写入 builtin-heal.done 标记失败", { markerPath, error: String(error) });
+	}
 }
 
 /**
@@ -278,17 +283,27 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 	const markerPath = builtinHealMarkerPath(agentDir);
 	if (existsSync(markerPath)) return false;
 	const settingsPath = join(agentDir, "settings.json");
+	let info: Stats | undefined;
 	try {
-		if (!lstatSync(settingsPath).isFile()) return false;
+		info = lstatSync(settingsPath, { throwIfNoEntry: false });
 	} catch {
 		return false;
 	}
+	// No settings.json means no legacy flag to heal: seal now so a later user opt-out is never reverted.
+	if (!info) {
+		writeBuiltinHealMarker(markerPath);
+		return false;
+	}
+	if (!info.isFile()) return false;
 	let changed = false;
 	let completed = false;
 	const storage = new FileSettingsStorage(agentDir, agentDir);
 	try {
 		storage.withLock("global", (text) => {
-			if (text === undefined) return;
+			if (text === undefined) {
+				completed = true;
+				return;
+			}
 			const settings = parse(text);
 			if (
 				!Array.isArray(settings.extensions) ||
@@ -320,12 +335,6 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 		if (process.platform !== "win32") chmodSync(settingsPath, 0o600);
 		log.info("已自动移除过时的 -builtin:mcp 禁用项以启用内置 MCP", { settingsPath });
 	}
-	if (completed) {
-		try {
-			writeBuiltinHealMarker(markerPath);
-		} catch (error) {
-			log.warn("写入 builtin-heal.done 标记失败", { markerPath, error: String(error) });
-		}
-	}
+	if (completed) writeBuiltinHealMarker(markerPath);
 	return changed;
 }

@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
 	PermissionAuditTailEntry,
@@ -87,8 +87,8 @@ function writeAtomically(path: string, content: string): void {
 	if (existsSync(path)) {
 		const backupPath = `${path}.bak`;
 		try {
-			copyFileSync(path, backupPath);
-			if (process.platform !== "win32") chmodSync(backupPath, 0o600);
+			// Temp + rename: a planted `.bak` symlink is replaced, never followed or chmod-ed.
+			atomicWriteFileSync(backupPath, readFileSync(path), { mkdir: false, mode: 0o600 });
 		} catch (err) {
 			log.warn("permissions.json.bak 备份失败（继续写入）", err);
 		}

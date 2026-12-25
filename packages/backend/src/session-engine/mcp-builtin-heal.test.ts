@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -269,4 +279,30 @@ it("seals one-time migration with 0600 marker and never silently removes user -b
 	writeFileSync(settingsPath, JSON.stringify({ extensions: ["!builtin:mcp"] }), "utf8");
 	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
 	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["!builtin:mcp"]);
+});
+
+it("seals on a fresh agentDir without settings.json so a later user -builtin:mcp is preserved", () => {
+	const agentDir = makeTempAgentDir();
+	const settingsPath = join(agentDir, "settings.json");
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(existsSync(join(agentDir, "drone", "mcp-migration", "builtin-heal.done"))).toBe(true);
+
+	writeFileSync(settingsPath, JSON.stringify({ extensions: ["-builtin:mcp"] }), "utf8");
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(JSON.parse(readFileSync(settingsPath, "utf8")).extensions).toEqual(["-builtin:mcp"]);
+});
+
+it.runIf(process.platform !== "win32")("writes the seal marker without following a planted symlink", () => {
+	const agentDir = makeTempAgentDir();
+	const markerDir = join(agentDir, "drone", "mcp-migration");
+	const markerPath = join(markerDir, "builtin-heal.done");
+	const outside = join(agentDir, "outside-marker");
+	mkdirSync(markerDir, { recursive: true });
+	symlinkSync(outside, markerPath);
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }), "utf8");
+
+	expect(ensureBuiltinMcpEnabled(agentDir)).toBe(false);
+	expect(existsSync(outside)).toBe(false);
+	expect(lstatSync(markerPath).isFile()).toBe(true);
+	expect(statSync(markerPath).mode & 0o777).toBe(0o600);
 });
