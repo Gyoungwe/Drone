@@ -18,11 +18,13 @@ function assertPlainOptions(args: readonly unknown[], allowModelId: boolean): vo
 		throw new NshHostError("INVALID_ARGS", "Expected options object");
 	}
 	const proto = Object.getPrototypeOf(raw);
-	if (proto !== Object.prototype && proto !== null) {
+	if (proto !== Object.prototype) {
 		throw new NshHostError("INVALID_ARGS", "Invalid options prototype");
 	}
-	const ownKeys = Object.getOwnPropertyNames(raw);
-	for (const key of ownKeys) {
+	for (const key of Reflect.ownKeys(raw)) {
+		if (typeof key !== "string") {
+			throw new NshHostError("INVALID_ARGS", "Unsupported symbol property");
+		}
 		if (FORBIDDEN_KEYS.has(key)) {
 			throw new NshHostError("INVALID_ARGS", `Forbidden property key: ${key}`);
 		}

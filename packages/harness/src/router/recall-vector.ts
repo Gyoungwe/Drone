@@ -76,7 +76,7 @@ export function recordRecalledMemoryAccess(
 	callback?: (keys: readonly string[]) => Promise<void> | void,
 ): void {
 	if (candidates.length === 0) return;
-	const keys = [...new Set(candidates.map((item) => item.path || item.id).filter(Boolean))];
+	const keys = [...new Set(candidates.map((item) => item.path?.trim() || item.id.trim()).filter(Boolean))];
 	if (keys.length === 0) return;
 	if (callback) {
 		try {
@@ -224,29 +224,34 @@ async function runEmbedPairWithBudget(
 ): Promise<{ readonly value?: EmbedPairResult; readonly error?: unknown; readonly timedOut?: boolean }> {
 	const ac = new AbortController();
 	const onCallerAbort = () => ac.abort(callerSignal?.reason);
-	if (callerSignal) {
-		if (callerSignal.aborted) ac.abort(callerSignal.reason);
-		else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
-	}
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const budgetPromise = new Promise<{ readonly timedOut: true }>((resolve) => {
-		if (timeoutMs !== undefined) {
-			timer = setTimeout(() => {
-				ac.abort(new Error(`Recall embedding timed out after ${timeoutMs}ms`));
-				resolve({ timedOut: true });
-			}, timeoutMs);
-			timer.unref?.();
-		}
-		if (callerSignal) ac.signal.addEventListener("abort", () => resolve({ timedOut: true }), { once: true });
-	});
-	const pairPromise = Promise.all([
-		embedder.embedTexts([query], { role: "query", signal: ac.signal, timeoutMs }),
-		embedder.embedTexts(passages, { role: "passage", signal: ac.signal, timeoutMs }),
-	]).then(
-		([qRes, pRes]) => ({ value: { qRes, pRes } }),
-		(error: unknown) => ({ error }),
-	);
 	try {
+		if (callerSignal) {
+			if (callerSignal.aborted) ac.abort(callerSignal.reason);
+			else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+		}
+		const budgetPromise = new Promise<{ readonly timedOut: true }>((resolve) => {
+			if (timeoutMs !== undefined) {
+				timer = setTimeout(() => {
+					ac.abort(new Error(`Recall embedding timed out after ${timeoutMs}ms`));
+					resolve({ timedOut: true });
+				}, timeoutMs);
+				timer.unref?.();
+			}
+			if (callerSignal)
+				ac.signal.addEventListener("abort", () => resolve({ timedOut: true }), { once: true });
+		});
+		const pairPromise = Promise.all([
+			Promise.resolve().then(() =>
+				embedder.embedTexts([query], { role: "query", signal: ac.signal, timeoutMs }),
+			),
+			Promise.resolve().then(() =>
+				embedder.embedTexts(passages, { role: "passage", signal: ac.signal, timeoutMs }),
+			),
+		]).then(
+			([qRes, pRes]) => ({ value: { qRes, pRes } }),
+			(error: unknown) => ({ error }),
+		);
 		const outcome =
 			timeoutMs !== undefined || callerSignal
 				? await Promise.race([pairPromise, budgetPromise])
@@ -256,6 +261,8 @@ async function runEmbedPairWithBudget(
 			return { timedOut: true };
 		}
 		return outcome;
+	} catch (error) {
+		return { error };
 	} finally {
 		if (timer) clearTimeout(timer);
 		if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
@@ -328,12 +335,8 @@ export function createSkillVectorScorerFromEmbedder(embedder: RecallVectorEmbedd
 	const embedOne = async (text: string, role: "query" | "passage"): Promise<Float32Array | undefined> => {
 		const trimmed = text.trim();
 		if (!trimmed) return undefined;
-		try {
-			const res = await embedder.embedTexts([trimmed], { role });
-			return toFiniteFloat32(res.vectors[0], expectedDim);
-		} catch {
-			return undefined;
-		}
+		const res = await embedder.embedTexts([trimmed], { role });
+		return toFiniteFloat32(res?.vectors?.[0], expectedDim);
 	};
 	return {
 		dimension: expectedDim,

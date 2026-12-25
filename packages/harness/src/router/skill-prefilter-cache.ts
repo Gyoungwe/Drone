@@ -59,7 +59,8 @@ export function createSkillEmbeddingCache(
 ): SkillEmbeddingCache {
 	const store = new Map<string, SkillEmbeddingRecord>();
 	const cap = Number.isFinite(maxEntries) ? Math.max(1, Math.floor(maxEntries)) : 1024;
-	const isSafeId = (id: string) => Boolean(id) && !isForbiddenPrototypeKey(id);
+	const isSafeId = (id: unknown): id is string =>
+		typeof id === "string" && id.length > 0 && !isForbiddenPrototypeKey(id);
 	const peekValid = (id: string, hash: string): SkillEmbeddingRecord | undefined => {
 		if (!isSafeId(id)) return undefined;
 		const hit = store.get(id);
@@ -93,7 +94,7 @@ export function createSkillEmbeddingCache(
 }
 
 interface CacheConcurrencyState {
-	readonly inFlight: Map<string, Promise<Float32Array | undefined>>;
+	readonly inFlight: Map<string, Promise<{ readonly vector?: Float32Array; readonly failed: boolean }>>;
 	readonly latestHash: Map<string, string>;
 }
 
@@ -142,7 +143,6 @@ export async function resolveCachedSkillVector(
 	const state = getCacheConcurrency(cache);
 	trackLatestHash(state.latestHash, entry.name, hash);
 	const key = `${entry.name}\0${hash}`;
-	let failed = false;
 	let pending = state.inFlight.get(key);
 	if (!pending) {
 		pending = Promise.resolve()
@@ -150,16 +150,14 @@ export async function resolveCachedSkillVector(
 			.then((vec) => {
 				const valid = vec && isFiniteNonZeroVector(vec, expectedDim) ? new Float32Array(vec) : undefined;
 				if (valid && state.latestHash.get(entry.name) === hash) cache.set(entry.name, hash, valid);
-				return valid;
+				return { vector: valid, failed: false };
 			})
-			.catch(() => {
-				failed = true;
-				return undefined;
-			})
+			.catch(() => ({ failed: true }))
 			.finally(() => {
 				if (state.inFlight.get(key) === pending) state.inFlight.delete(key);
 			});
 		state.inFlight.set(key, pending);
 	}
-	return { vector: await pending, hit: false, failed };
+	const settled = await pending;
+	return { ...(settled.vector ? { vector: settled.vector } : {}), hit: false, failed: settled.failed };
 }

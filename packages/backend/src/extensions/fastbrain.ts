@@ -43,6 +43,7 @@ type Service = {
 		dispose(): Promise<void>;
 	};
 	localEmbedding?: HostLocalEmbeddingLike;
+	createLocalEmbedding?: () => HostLocalEmbeddingLike;
 	screen: RoutineScreen;
 };
 /** Resolve user-installed enabled pi-fastbrain first, falling back to the bundled copy in extensionRoots. */
@@ -104,7 +105,10 @@ export function loadFastbrain(
 	if (!load) return;
 	try {
 		const library = load("@gyoungwe/pi-fastbrain/service");
-		return library.openService(agentDir);
+		const service = library.openService(agentDir);
+		return typeof library.createLocalEmbeddingService === "function"
+			? { ...service, createLocalEmbedding: () => library.createLocalEmbeddingService({ agentDir }) }
+			: service;
 	} catch {
 		console.warn("Optional pi-fastbrain service unavailable");
 		return undefined;

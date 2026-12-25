@@ -76,10 +76,15 @@ export interface HostLocalEmbeddingLike {
 export class HostLocalEmbedBridge {
 	private inFlightInstall: Promise<LocalEmbedStatusSnapshot> | null = null;
 	private inFlightUnload: Promise<LocalEmbedUnloadResult> | null = null;
+	private activeUnsub: (() => void) | null = null;
 	private readonly progressListeners = new Set<(status: LocalEmbedStatusSnapshot) => void>();
 	private disposed = false;
+	private unloaded = false;
 
-	constructor(private readonly service: HostLocalEmbeddingLike | undefined) {}
+	constructor(
+		private service: HostLocalEmbeddingLike | undefined,
+		private readonly createService?: () => HostLocalEmbeddingLike,
+	) {}
 
 	private snapshotFrom(raw: HostLocalEmbeddingRawStatus): LocalEmbedStatusSnapshot {
 		return toLocalEmbedStatusSnapshot(
@@ -92,6 +97,7 @@ export class HostLocalEmbedBridge {
 	async getStatusSnapshot(): Promise<LocalEmbedStatusSnapshot> {
 		if (this.disposed) return unavailableLocalEmbedStatus("disposed");
 		if (!this.service) return unavailableLocalEmbedStatus("service-unavailable");
+		if (this.unloaded) return unavailableLocalEmbedStatus("unloaded");
 		try {
 			return this.snapshotFrom(await this.service.getLocalEmbeddingStatus());
 		} catch (error) {
@@ -109,24 +115,33 @@ export class HostLocalEmbedBridge {
 		if (onProgress) this.progressListeners.add(onProgress);
 		try {
 			if (!this.inFlightInstall) {
-				const unsub = this.service?.onProgress?.((raw) => {
-					const snap = this.snapshotFrom(raw);
-					for (const cb of this.progressListeners) {
-						try {
-							cb(snap);
-						} catch {
-							// Isolate progress listener failures.
+				const unsub =
+					this.service?.onProgress?.((raw) => {
+						if (this.disposed) return;
+						const snap = this.snapshotFrom(raw);
+						for (const cb of this.progressListeners) {
+							try {
+								cb(snap);
+							} catch {
+								// Isolate progress listener failures.
+							}
 						}
-					}
-				});
+					}) ?? null;
+				this.activeUnsub = unsub;
 				this.inFlightInstall = Promise.resolve()
 					.then(op)
-					.then((raw) => this.snapshotFrom(raw))
+					.then((raw) => {
+						this.unloaded = false;
+						return this.snapshotFrom(raw);
+					})
 					.finally(() => {
+						const off = this.activeUnsub;
+						this.activeUnsub = null;
+						this.inFlightInstall = null;
 						try {
-							unsub?.();
-						} finally {
-							this.inFlightInstall = null;
+							off?.();
+						} catch {
+							// Isolate unsubscribe failures so settled installs never reject.
 						}
 					});
 			}
@@ -159,6 +174,12 @@ export class HostLocalEmbedBridge {
 			this.inFlightUnload = (async () => {
 				svc.clearCache?.();
 				await svc.dispose();
+				if (this.createService && !this.disposed) {
+					this.service = this.createService();
+					this.unloaded = false;
+				} else {
+					this.unloaded = true;
+				}
 				return { unloaded: true, status: await this.getStatusSnapshot() };
 			})().finally(() => {
 				this.inFlightUnload = null;
@@ -168,26 +189,31 @@ export class HostLocalEmbedBridge {
 	}
 
 	createRecallEmbedder(): HostRecallVectorEmbedder | undefined {
-		const svc = this.service;
-		if (!svc || this.disposed) return undefined;
+		if (!this.service || this.disposed) return undefined;
 		return {
 			dimension: DEFAULT_LOCAL_EMBED_DIM,
-			embedTexts: (texts, options) => svc.embedTexts(texts, options),
+			embedTexts: (texts, options) => {
+				if (this.disposed || this.unloaded || !this.service) {
+					return Promise.reject(new Error("Local embedding service unavailable"));
+				}
+				return this.service.embedTexts(texts, options);
+			},
 		};
 	}
 
 	createSkillVectorScorer(): HostSkillVectorScorer | undefined {
-		const svc = this.service;
-		if (!svc || this.disposed) return undefined;
+		if (!this.service || this.disposed) return undefined;
 		const embedOne = async (text: string, role: "query" | "passage"): Promise<Float32Array | undefined> => {
 			const trimmed = text.trim();
 			if (!trimmed) return undefined;
-			try {
-				const res = await svc.embedTexts([trimmed], { role, timeoutMs: DEFAULT_SKILL_EMBED_TIMEOUT_MS });
-				return toFiniteFloat32Vector(res?.vectors?.[0], DEFAULT_LOCAL_EMBED_DIM);
-			} catch {
-				return undefined;
+			if (this.disposed || this.unloaded || !this.service) {
+				throw new Error("Local embedding service unavailable");
 			}
+			const res = await this.service.embedTexts([trimmed], {
+				role,
+				timeoutMs: DEFAULT_SKILL_EMBED_TIMEOUT_MS,
+			});
+			return toFiniteFloat32Vector(res?.vectors?.[0], DEFAULT_LOCAL_EMBED_DIM);
 		};
 		return {
 			dimension: DEFAULT_LOCAL_EMBED_DIM,
@@ -198,17 +224,22 @@ export class HostLocalEmbedBridge {
 	}
 
 	createKnowledgeLocalEmbedder() {
-		const svc = this.service;
-		if (!svc || this.disposed) return undefined;
-		return (texts: string[], options: { model: string; role: "query" | "passage"; signal?: AbortSignal }) =>
-			svc.embedTexts(texts, { role: options.role, signal: options.signal });
+		if (!this.service || this.disposed) return undefined;
+		return (texts: string[], options: { model: string; role: "query" | "passage"; signal?: AbortSignal }) => {
+			if (this.disposed || this.unloaded || !this.service) {
+				return Promise.reject(new Error("Local embedding service unavailable"));
+			}
+			return this.service.embedTexts(texts, { role: options.role, signal: options.signal });
+		};
 	}
 
 	createSleepEmbedder() {
-		const svc = this.service;
-		if (!svc || this.disposed) return undefined;
+		if (!this.service || this.disposed) return undefined;
 		return async (texts: readonly string[], options: { readonly role: "passage" }) => {
-			const res = await svc.embedTexts(texts, { role: options.role });
+			if (this.disposed || this.unloaded || !this.service) {
+				throw new Error("Local embedding service unavailable");
+			}
+			const res = await this.service.embedTexts(texts, { role: options.role });
 			const dim = res.dimension ?? res.vectors[0]?.length ?? DEFAULT_LOCAL_EMBED_DIM;
 			return {
 				vectors: res.vectors.map((vec) => Float32Array.from(vec)),
@@ -259,6 +290,14 @@ export class HostLocalEmbedBridge {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		const off = this.activeUnsub;
+		this.activeUnsub = null;
+		try {
+			off?.();
+		} catch {
+			// Isolate unsubscribe failures on dispose.
+		}
+		this.progressListeners.clear();
 		await this.service?.dispose().catch(() => undefined);
 	}
 }
@@ -266,12 +305,17 @@ export class HostLocalEmbedBridge {
 const bridgesByFastbrain = new WeakMap<object, HostLocalEmbedBridge>();
 
 export function sharedLocalEmbedBridgeFor(
-	fastbrain: { readonly localEmbedding?: HostLocalEmbeddingLike } | undefined,
+	fastbrain:
+		| {
+				readonly localEmbedding?: HostLocalEmbeddingLike;
+				readonly createLocalEmbedding?: () => HostLocalEmbeddingLike;
+		  }
+		| undefined,
 ): HostLocalEmbedBridge {
 	if (!fastbrain) return new HostLocalEmbedBridge(undefined);
 	let bridge = bridgesByFastbrain.get(fastbrain);
 	if (!bridge) {
-		bridge = new HostLocalEmbedBridge(fastbrain.localEmbedding);
+		bridge = new HostLocalEmbedBridge(fastbrain.localEmbedding, fastbrain.createLocalEmbedding);
 		bridgesByFastbrain.set(fastbrain, bridge);
 	}
 	return bridge;

@@ -20,33 +20,83 @@ import { PiCoreLibraryLoader } from "./pi-core-library";
 
 const log = createLogger("harness");
 
+function isSafeRelativeAccessPath(raw: string): boolean {
+	if (!raw) return false;
+	for (let i = 0; i < raw.length; i += 1) {
+		const code = raw.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return false;
+	}
+	const norm = raw.replaceAll("\\", "/");
+	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) return false;
+	return !norm.split("/").some((seg) => seg === "..");
+}
+
+function isForeignAccessCandidate(
+	candidate: Record<string, unknown>,
+	sessionCwd: string | undefined,
+	currentProjectId: string | undefined,
+): boolean {
+	if (candidate.matchedScope === "other-project") return true;
+	if (candidate.scope === "project" && candidate.projectScoped === false) return true;
+	if ("projectPath" in candidate && candidate.projectPath !== undefined) {
+		if (
+			typeof candidate.projectPath !== "string" ||
+			!candidate.projectPath.trim() ||
+			!sessionCwd?.trim() ||
+			!areSameProjectPathsSync(candidate.projectPath, sessionCwd)
+		) {
+			return true;
+		}
+	}
+	if ("projectId" in candidate && candidate.projectId !== undefined && candidate.matchedScope !== "shared") {
+		if (
+			typeof candidate.projectId !== "string" ||
+			!candidate.projectId.trim() ||
+			!currentProjectId ||
+			candidate.projectId.trim() !== currentProjectId
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function buildScopedAccessHits(
 	keys: readonly string[],
 	candidates: readonly Record<string, unknown>[] | undefined,
 	sessionCwd: string | undefined,
 	accessedAt: string,
 ): Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> {
+	const currentProjectId = sessionCwd?.trim() ? canonicalProjectId(sessionCwd.trim()) : undefined;
+	const projectNs = currentProjectId ? `project:${currentProjectId}` : undefined;
 	const candidateByKey = new Map<string, Record<string, unknown>>();
+	const poisonedKeys = new Set<string>();
 	for (const item of candidates ?? []) {
-		const rawKey =
-			(typeof item.path === "string" && item.path.trim()) ||
-			(typeof item.id === "string" && item.id.trim()) ||
-			"";
-		if (rawKey && !candidateByKey.has(rawKey)) candidateByKey.set(rawKey, item);
+		const itemKeys = [item.path, item.id]
+			.filter((v): v is string => typeof v === "string")
+			.map((v) => v.trim())
+			.filter(Boolean);
+		const foreign = isForeignAccessCandidate(item, sessionCwd, currentProjectId);
+		for (const k of itemKeys) {
+			if (foreign) poisonedKeys.add(k);
+			else if (!candidateByKey.has(k)) candidateByKey.set(k, item);
+		}
 	}
-	const projectNs = sessionCwd?.trim() ? `project:${canonicalProjectId(sessionCwd.trim())}` : undefined;
 	const hits: Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> =
 		[];
-	for (const key of keys) {
+	for (const rawKey of keys) {
+		const key = rawKey.trim();
+		if (!key || poisonedKeys.has(key)) continue;
+		if (key.startsWith("project:") && (!projectNs || !key.startsWith(`${projectNs}:`))) continue;
+		const rel =
+			projectNs && key.startsWith(`${projectNs}:`)
+				? key.slice(projectNs.length + 1)
+				: key.startsWith("global:")
+					? key.slice("global:".length)
+					: key;
+		if (!isSafeRelativeAccessPath(rel)) continue;
 		const candidate = candidateByKey.get(key);
-		if (candidate?.matchedScope === "other-project") continue;
-		if (
-			typeof candidate?.projectPath === "string" &&
-			candidate.projectPath.trim() &&
-			(!sessionCwd?.trim() || !areSameProjectPathsSync(candidate.projectPath, sessionCwd))
-		) {
-			continue;
-		}
+		if (candidates !== undefined && !candidate) continue;
 		const isProjectScoped =
 			candidate?.scope === "project" ||
 			candidate?.projectScoped === true ||

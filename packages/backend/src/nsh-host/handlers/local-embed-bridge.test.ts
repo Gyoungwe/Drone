@@ -131,7 +131,8 @@ describe("PM-474 cross-process local-embed NSH RPC & event bridge JSON round-tri
 			JSON.stringify(await router.invoke("settings.localEmbedUnload", [])),
 		) as LocalEmbedUnloadResult;
 		expect(unloadResult.unloaded).toBe(true);
-		expect(unloadResult.status.provider).toBe("local");
+		expect(unloadResult.status.degradedToLexical).toBe(true);
+		expect(unloadResult.status.embeddingUnavailableReason).toBe("unloaded");
 	});
 });
 
@@ -202,5 +203,12 @@ describe("local-embed NSH RPC fail-closed security & edge-case normalization", (
 		expect(wire.diskBytes).toBe(0);
 		expect(wire.degradedToLexical).toBe(true);
 		expect(wire.embeddingUnavailableReason).toBe("hf mirror unreachable");
+
+		await expect(router.invoke("settings.localEmbedStatus", [Object.create(null)])).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
+		await expect(
+			router.invoke("settings.localEmbedStatus", [{ [Symbol("forged")]: "bypass" }]),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	});
 });

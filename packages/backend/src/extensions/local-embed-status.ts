@@ -70,7 +70,14 @@ function computeProgressPct(raw: HostLocalEmbeddingRawStatus): number | undefine
 	const p = raw.progress;
 	if (!p) return undefined;
 	if (typeof p.percent === "number" && Number.isFinite(p.percent)) return clampPct(p.percent);
-	if (typeof p.downloadedBytes === "number" && typeof p.totalBytes === "number" && p.totalBytes > 0) {
+	if (
+		typeof p.downloadedBytes === "number" &&
+		Number.isFinite(p.downloadedBytes) &&
+		p.downloadedBytes >= 0 &&
+		typeof p.totalBytes === "number" &&
+		Number.isFinite(p.totalBytes) &&
+		p.totalBytes > 0
+	) {
 		return clampPct((p.downloadedBytes / p.totalBytes) * 100);
 	}
 	return undefined;

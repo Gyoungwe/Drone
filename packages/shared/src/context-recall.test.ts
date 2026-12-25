@@ -206,6 +206,45 @@ describe("context-recall PM-474 degradation fields", () => {
 	});
 });
 
+describe("context-recall Harness V2 & control-char stripping", () => {
+	it("decodes Harness V2 buildContextRecallEntry payloads without durableCount/observationCount and strips ANSI/C0", () => {
+		expect(
+			decodeContextRecall({
+				knowledgeCount: 1,
+				memoryTitles: ["血管瘤偏好"],
+				knowledgeItems: [{ path: "notes/ih.md", title: "IH involution pathways" }],
+				engine: "laya-local",
+				recallGate: { needVault: true, needSessionRecall: true, needTemporal: false },
+				recallRerank: {
+					totalCandidates: 3,
+					keptCount: 1,
+					titles: ["IH involution pathways"],
+					degradedToLexical: true,
+					embeddingUnavailableReason: "err\u0000nul\u001b[31mansi\u007fdel",
+				},
+				degradedToLexical: true,
+				embeddingUnavailableReason: "\u0000\u001b[31m\u007f",
+			}),
+		).toEqual({
+			durableCount: 1,
+			observationCount: 0,
+			knowledgeCount: 1,
+			memoryTitles: ["血管瘤偏好"],
+			knowledgeItems: [{ path: "notes/ih.md", title: "IH involution pathways" }],
+			engine: "laya-local",
+			recallGate: { needVault: true, needSessionRecall: true, needTemporal: false },
+			recallRerank: {
+				totalCandidates: 3,
+				keptCount: 1,
+				titles: ["IH involution pathways"],
+				degradedToLexical: true,
+				embeddingUnavailableReason: "errnulansidel",
+			},
+			degradedToLexical: true,
+		});
+	});
+});
+
 describe("context-recall transcript grouping", () => {
 	it("appends context_recall idempotently and groups Jev + recall into a ProcessSegment even without tools", () => {
 		const recall = {
