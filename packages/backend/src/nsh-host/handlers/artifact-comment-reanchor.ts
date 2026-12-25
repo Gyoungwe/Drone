@@ -280,7 +280,14 @@ function reanchorNonQuote(
 	now: number,
 ): SingleResult {
 	const { anchor } = comment;
-	if (anchor.kind === "page" || anchor.kind === "image" || anchor.startLine === undefined) {
+	if (
+		anchor.kind === "page" ||
+		anchor.kind === "image" ||
+		anchor.kind === "image_pin" ||
+		anchor.kind === "image_region" ||
+		anchor.kind === "web_element" ||
+		anchor.startLine === undefined
+	) {
 		const changed = anchor.fileSha256 !== fileSha256;
 		return makeResult(
 			changed ? { ...comment, anchor: { ...anchor, fileSha256 }, updatedAt: now } : comment,
@@ -316,7 +323,13 @@ function reanchorSingle(
 		return comment.status === "outdated"
 			? makeResult({ ...comment, status: restoreActive(comment), updatedAt: now }, true, false, false)
 			: makeResult(comment, false, false, false);
-	if (!anchor.exact) return reanchorNonQuote(lineStarts, fileSha256, comment, now);
+	if (
+		anchor.kind === "image_pin" ||
+		anchor.kind === "image_region" ||
+		anchor.kind === "web_element" ||
+		!anchor.exact
+	)
+		return reanchorNonQuote(lineStarts, fileSha256, comment, now);
 	const accept = (span: OffsetSpan, moved: boolean) =>
 		makeResult(
 			{

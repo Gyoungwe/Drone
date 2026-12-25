@@ -270,8 +270,10 @@ function sendSessionHandler(
 		if (swarm.handled) return { messageId: swarm.messageId };
 		ctx.telemetry?.recordSessionMeta(sessionId, old.name);
 		if (!ctx.messageIds?.has(sessionId)) ctx.messageIds?.set(sessionId, ids.assistantMessageId);
+		const v = { allModels, botId: old.botId ?? "main", current: old.model, modelRef: config.modelRef };
+		const resolved = await comments.resolveForPrompt(ctx, old.cwd, images, v);
 		const receipt = await sessions
-			.prompt(sessionId, comments.apply(swarm.text), images.length > 0 ? images : undefined, ids)
+			.prompt(sessionId, comments.apply(swarm.text, resolved.visual), resolved.images, ids)
 			.catch((error) => {
 				if (ctx.messageIds?.get(sessionId) === ids.assistantMessageId) ctx.messageIds.delete(sessionId);
 				return rethrowSessionError(error);

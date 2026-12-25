@@ -19,6 +19,7 @@ import type {
 	RpcHandler,
 } from "../types";
 import { NshHostError } from "../types";
+import { applyExtendedAnchorFields } from "./artifact-comment-anchor";
 import {
 	normalizeArtifactRelativePath,
 	optInt,
@@ -34,7 +35,17 @@ export const MAX_COMMENT_BODY_LENGTH = 2_000;
 export const MAX_COMMENT_EXACT_LENGTH = 500;
 export const MAX_REANCHOR_FILE_BYTES = 2 * 1024 * 1024;
 const SHA256_RE = /^[a-f0-9]{64}$/i;
-const ANCHOR_KINDS = new Set<string>(["lines", "quote", "block", "table_row", "page", "image"]);
+const ANCHOR_KINDS = new Set<string>([
+	"lines",
+	"quote",
+	"block",
+	"table_row",
+	"page",
+	"image",
+	"image_pin",
+	"image_region",
+	"web_element",
+]);
 const COMMENT_STATUSES = new Set<string>(["draft", "submitted", "resolved", "outdated"]);
 const writeQueues = new Map<string, Promise<unknown>>();
 export const artifactCommentsDir = (ctx: Pick<NshHostContext, "agentDir">): string =>
@@ -148,6 +159,7 @@ export function parseArtifactCommentAnchor(raw: unknown): ArtifactCommentAnchor 
 		if (v !== undefined) out[k] = v;
 	}
 	if (typeof a.fileSha256 === "string") out.fileSha256 = a.fileSha256.toLowerCase();
+	applyExtendedAnchorFields(out.kind, a, out);
 	return out;
 }
 
