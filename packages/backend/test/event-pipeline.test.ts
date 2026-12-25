@@ -121,3 +121,45 @@ describe("silent context truncation stage", () => {
 		expect(alerts).toHaveLength(0);
 	});
 });
+
+it("counts cacheRead and cacheWrite toward reported input tokens so prompt-cached turns do not false-alert", () => {
+	const alerts: SilentTruncationReport[] = [];
+	const pipeline = createEventPipeline<SessionEvent, string>([
+		createSilentTruncationStage({
+			estimateInputTokens: () => 20_000,
+			onTruncation: (_sid, report) => alerts.push(report),
+		}),
+	]);
+	const cachedTurn = {
+		type: "message_end",
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			usage: { input: 1_000, cacheRead: 19_000, cacheWrite: 0 },
+		},
+	} as unknown as SessionEvent;
+	pipeline.run(cachedTurn, "s1");
+
+	const writeCachedTurn = {
+		type: "message_end",
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			usage: { input: 500, cacheRead: -10, cacheWrite: 15_000 },
+		},
+	} as unknown as SessionEvent;
+	pipeline.run(writeCachedTurn, "s1");
+	expect(alerts).toHaveLength(0);
+
+	const trulyTruncated = {
+		type: "message_end",
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			usage: { input: 500, cacheRead: Number.NaN, cacheWrite: -5 },
+		},
+	} as unknown as SessionEvent;
+	pipeline.run(trulyTruncated, "s1");
+	expect(alerts).toHaveLength(1);
+	expect(alerts[0]?.reportedInputTokens).toBe(500);
+});

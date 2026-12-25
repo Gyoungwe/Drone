@@ -59,4 +59,26 @@ describe("BoundedTtlMap", () => {
 		expect(map.size).toBe(0);
 		map.dispose();
 	});
+
+	it("safely clamps NaN/non-finite maxEntries and ttlMs so entries never become unbounded or immortal", () => {
+		let now = 5_000;
+		const map = new BoundedTtlMap<string, number>({
+			maxEntries: Number.NaN,
+			ttlMs: Number.NaN,
+			now: () => now,
+		});
+		map.set("a", 1);
+		map.set("b", 2);
+		expect(map.size).toBeLessThanOrEqual(1);
+		// NaN ttlMs clamps to 0 -> immediately expired at now.
+		expect(map.get("b")).toBeUndefined();
+		expect(map.size).toBe(0);
+
+		const normal = new BoundedTtlMap<string, number>({ maxEntries: 4, ttlMs: 10_000, now: () => now });
+		normal.set("c", 3, Number.NaN);
+		expect(normal.get("c")).toBeUndefined();
+		expect(normal.size).toBe(0);
+		now += 1;
+		expect(normal.size).toBe(0);
+	});
 });

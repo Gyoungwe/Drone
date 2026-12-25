@@ -25,7 +25,9 @@ export function detachString(value: string): string {
 }
 
 function normalizeLimit(raw: number | undefined, fallback: number): number {
-	return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+	if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+	const floored = Math.floor(raw);
+	return floored >= 1 ? floored : fallback;
 }
 
 class LineScanner {

@@ -23,11 +23,17 @@ export class BoundedTtlMap<K, V> {
 	private sweepTimer: ReturnType<typeof setInterval> | undefined;
 
 	constructor(options: BoundedTtlMapOptions) {
-		this.maxEntries = Math.max(1, Math.floor(options.maxEntries));
-		this.ttlMs = Math.max(0, options.ttlMs);
+		const rawMax = options.maxEntries;
+		this.maxEntries =
+			typeof rawMax === "number" && Number.isFinite(rawMax) && Math.floor(rawMax) >= 1
+				? Math.floor(rawMax)
+				: 1;
+		const rawTtl = options.ttlMs;
+		this.ttlMs = typeof rawTtl === "number" && Number.isFinite(rawTtl) && rawTtl >= 0 ? rawTtl : 0;
+		const rawSweep = options.sweepIntervalMs;
 		this.sweepIntervalMs =
-			options.sweepIntervalMs !== undefined && options.sweepIntervalMs > 0
-				? Math.floor(options.sweepIntervalMs)
+			typeof rawSweep === "number" && Number.isFinite(rawSweep) && Math.floor(rawSweep) >= 1
+				? Math.floor(rawSweep)
 				: 0;
 		this.now = options.now ?? (() => Date.now());
 	}
@@ -73,7 +79,12 @@ export class BoundedTtlMap<K, V> {
 				this.entries.delete(oldest);
 			}
 		}
-		const ttl = ttlMsOverride !== undefined ? Math.max(0, ttlMsOverride) : this.ttlMs;
+		const ttl =
+			ttlMsOverride === undefined
+				? this.ttlMs
+				: typeof ttlMsOverride === "number" && Number.isFinite(ttlMsOverride) && ttlMsOverride >= 0
+					? ttlMsOverride
+					: 0;
 		this.entries.set(key, { value, expiresAt: currentNow + ttl });
 		this.ensureSweepTimer();
 		return this;

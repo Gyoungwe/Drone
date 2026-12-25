@@ -37,6 +37,7 @@ interface FileMeta {
 }
 
 const MAX_SCAN_DEPTH = 4;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const STREAM_BATCH_BYTES = 512 * 1024;
 const MAX_CACHE_ENTRIES = 2000;
 const HEATMAP_DAYS = 371;
@@ -96,7 +97,7 @@ function scanJsonlFiles(dir: string, depth: number, out: FileMeta[]): void {
 		const st = safeLstat(full);
 		if (!st || st.isSymbolicLink()) continue;
 		if (st.isDirectory()) scanJsonlFiles(full, depth + 1, out);
-		else if (st.isFile() && name.endsWith(".jsonl") && st.size > 0) {
+		else if (st.isFile() && name.endsWith(".jsonl") && st.size > 0 && st.size <= MAX_FILE_BYTES) {
 			out.push({ path: full, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino });
 		}
 	}
@@ -144,12 +145,13 @@ function mergeDaySlice(dst: ParsedDaySlice, src: ParsedDaySlice): void {
 function parseSessionFdStreaming(fd: number, fallbackMs: number, filePath: string): ParsedSessionFile {
 	const defaultId = basename(filePath, ".jsonl");
 	const acc: ParsedSessionFile = { sessionId: defaultId, cwd: "", days: new Map() };
+	const parseState: { lastEventMs?: number } = {};
 	let batch: string[] = [];
 	let batchBytes = 0;
 
 	const flushBatch = (): void => {
 		if (batch.length === 0) return;
-		const chunk = parseSessionFileDetail(batch.join("\n"), fallbackMs, filePath);
+		const chunk = parseSessionFileDetail(batch.join("\n"), fallbackMs, filePath, parseState);
 		batch = [];
 		batchBytes = 0;
 		if (chunk.sessionId !== defaultId) acc.sessionId = detachString(chunk.sessionId);
@@ -198,7 +200,7 @@ function readCachedFile(file: FileMeta): ParsedSessionFile | undefined {
 	let st: fs.Stats;
 	try {
 		st = fs.fstatSync(fd);
-		if (!st.isFile() || st.size === 0) return undefined;
+		if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) return undefined;
 		parsed = parseSessionFdStreaming(fd, st.mtimeMs, file.path);
 		cacheStats.diskReads += 1;
 	} catch {

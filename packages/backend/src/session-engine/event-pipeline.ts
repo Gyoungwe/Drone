@@ -75,6 +75,10 @@ export interface SilentTruncationStageOptions<Context = string> {
 	onTruncation: (context: Context, report: SilentTruncationReport) => void;
 }
 
+function nonNegativeFinite(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 function extractAssistantUsageInput(event: SessionEvent): number | undefined {
 	if (event.type !== "message_end") return undefined;
 	const msg = event.message as unknown;
@@ -83,8 +87,12 @@ function extractAssistantUsageInput(event: SessionEvent): number | undefined {
 	if (rec.role !== "assistant") return undefined;
 	const usage = rec.usage;
 	if (!usage || typeof usage !== "object") return undefined;
-	const input = (usage as Record<string, unknown>).input;
-	return typeof input === "number" && Number.isFinite(input) ? input : undefined;
+	const u = usage as Record<string, unknown>;
+	const input = nonNegativeFinite(u.input);
+	const cacheRead = nonNegativeFinite(u.cacheRead);
+	const cacheWrite = nonNegativeFinite(u.cacheWrite);
+	if (input === undefined && cacheRead === undefined && cacheWrite === undefined) return undefined;
+	return (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
 }
 
 /**

@@ -181,8 +181,11 @@ export async function readWorkspaceImageThumbnail(
 		throw new NshHostError("INVALID_FILE", "Image dimensions exceed maximum allowed pixel limit (100MP)");
 	}
 	const origDims = readSupportedRasterDimensions(buf, mime);
-	const needsOrient = mime === "image/jpeg" && (origDims?.orientation ?? 1) !== 1;
-	const needsResize = maxWidth > 0 && (!origDims || Math.max(origDims.width, origDims.height) > maxWidth);
+	if (!origDims) {
+		throw new NshHostError("INVALID_FILE", "Image dimensions could not be verified safely");
+	}
+	const needsOrient = mime === "image/jpeg" && (origDims.orientation ?? 1) !== 1;
+	const needsResize = maxWidth > 0 && Math.max(origDims.width, origDims.height) > maxWidth;
 	if (needsResize || needsOrient) {
 		const transformed = await transformRasterBuffer({
 			buf,

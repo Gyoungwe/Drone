@@ -290,7 +290,12 @@ export function readRawRasterDimensions(
 	return undefined;
 }
 
-export function exceedsImagePixelLimit(buf: Buffer, mime: string): boolean {
+export function exceedsImagePixelLimit(
+	buf: Buffer,
+	mime: string,
+	options?: { readonly failClosed?: boolean },
+): boolean {
 	const raw = readRawRasterDimensions(buf, mime);
-	return raw !== undefined && !isWithinImagePixelBounds(raw.width, raw.height);
+	if (raw === undefined) return options?.failClosed !== false;
+	return !isWithinImagePixelBounds(raw.width, raw.height);
 }

@@ -119,7 +119,7 @@ function readSingleAttachment(
 		const limit = singleTighter ? MAX_IMAGE_BYTES : remainingTotal;
 		const msg = singleTighter ? "单张图片大小不能超过 10 MiB" : "单次消息图片总大小不能超过 12 MiB";
 		const data = readBoundedFd(fd, limit, msg);
-		if (exceedsImagePixelLimit(data, mimeType)) {
+		if (exceedsImagePixelLimit(data, mimeType, { failClosed: false })) {
 			throw new NshHostError("INVALID_ARGS", "图片分辨率超出最大像素上限（100MP）");
 		}
 		return { rawBuf: data, mimeType, byteLength: data.length };
@@ -168,19 +168,21 @@ export async function loadValidatedImageAttachments(
 				const orientation = readJpegExifOrientation(read.rawBuf);
 				if (orientation !== 1) {
 					const srcDims = readSupportedRasterDimensions(read.rawBuf, "image/jpeg");
-					const maxOut = Math.min(MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES - totalBytes);
-					const oriented = await transformRasterBuffer({
-						buf: read.rawBuf,
-						mime: "image/jpeg",
-						srcDims: srcDims ?? { width: 0, height: 0, orientation },
-						maxEdge: 0,
-						outFmt: "jpeg",
-						fullImage: true,
-						maxOutputBytes: maxOut,
-						platform: options?.platform,
-						runExec: options?.runExec,
-					});
-					if (oriented) finalBuf = oriented.buf;
+					if (srcDims) {
+						const maxOut = Math.min(MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES - totalBytes);
+						const oriented = await transformRasterBuffer({
+							buf: read.rawBuf,
+							mime: "image/jpeg",
+							srcDims,
+							maxEdge: 0,
+							outFmt: "jpeg",
+							fullImage: true,
+							maxOutputBytes: maxOut,
+							platform: options?.platform,
+							runExec: options?.runExec,
+						});
+						if (oriented) finalBuf = oriented.buf;
+					}
 				}
 			}
 			images.push({ data: finalBuf.toString("base64"), mimeType: read.mimeType });

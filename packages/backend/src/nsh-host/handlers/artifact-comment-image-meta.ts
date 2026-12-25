@@ -266,7 +266,8 @@ export async function transformRasterBuffer(
 ): Promise<{ buf: Buffer; mimeType: "image/png" | "image/jpeg"; dims: RasterDimensions } | null> {
 	const platform = opts.platform ?? process.platform;
 	if (platform !== "darwin" && platform !== "win32") return null;
-	const srcDims: RasterDimensions = opts.srcDims ?? { width: 0, height: 0 };
+	if (!opts.srcDims || !isWithinImagePixelBounds(opts.srcDims.width, opts.srcDims.height)) return null;
+	const srcDims: RasterDimensions = opts.srcDims;
 	const orientation = srcDims.orientation ?? 1;
 	const rect: CropRect = opts.rect ?? { x: 0, y: 0, width: srcDims.width, height: srcDims.height };
 	if (opts.fullImage) {
