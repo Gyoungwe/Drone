@@ -358,7 +358,12 @@ it("I622-A security: rejects intra-workspace symlink dirs, oversized PNG headers
 		expect(winExec).toHaveBeenCalledTimes(1);
 		const scriptArg = String(winExec.mock.calls[0]?.[1]?.[3] ?? "");
 		expect(scriptArg).toContain("$ErrorActionPreference='Stop';");
+		expect(scriptArg).toContain("[System.Drawing.Bitmap]::new($ow, $oh)");
+		expect(scriptArg).toContain("[System.Drawing.Rectangle]::new(0, 0, $ow, $oh)");
+		expect(scriptArg).toContain("[System.Drawing.Rectangle]::new($x, $y, $w, $h)");
+		expect(scriptArg).not.toContain("New-Object System.Drawing.");
 		expect(scriptArg).not.toContain("-leading-dash.png");
+		expect(winExec.mock.calls[0]?.[2]?.timeout).toBe(25_000);
 		expect(winRes.images.length).toBe(2);
 	} finally {
 		if (prevSecret === undefined) delete process.env.OPENAI_API_KEY;

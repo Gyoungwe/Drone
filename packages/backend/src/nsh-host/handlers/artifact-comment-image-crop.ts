@@ -40,6 +40,7 @@ export const MAX_DERIVED_IMAGES_PER_TURN = 6;
 export const OVERVIEW_MAX_EDGE = 960;
 const MAX_DERIVED_IMAGE_BYTES = 4 * 1024 * 1024;
 const TOOL_TIMEOUT_MS = 10_000;
+const WIN32_TOOL_TIMEOUT_MS = 25_000;
 
 export interface VisualRefContext {
 	readonly index: number;
@@ -116,7 +117,7 @@ async function runImageTransform(
 			platform,
 			runExec,
 			fullImage,
-			timeoutMs: TOOL_TIMEOUT_MS,
+			timeoutMs: platform === "win32" ? WIN32_TOOL_TIMEOUT_MS : TOOL_TIMEOUT_MS,
 		});
 		const outBuf = await readFile(finalPath);
 		if (outBuf.length === 0 || outBuf.length > MAX_DERIVED_IMAGE_BYTES) return null;

@@ -132,20 +132,25 @@ export const MIME_EXT: Record<SupportedRasterMime, string> = {
 };
 
 export const WIN32_IMAGE_SCRIPT =
-	"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile($env:DRONE_CROP_IN); try { $x=[int]$env:DRONE_CROP_X; $y=[int]$env:DRONE_CROP_Y; $w=[int]$env:DRONE_CROP_W; $h=[int]$env:DRONE_CROP_H; $m=[int]$env:DRONE_MAX_EDGE; $ow=$w; $oh=$h; if ($m -gt 0 -and [Math]::Max($w,$h) -gt $m) { $s=$m/[double][Math]::Max($w,$h); $ow=[Math]::Max(1,[int][Math]::Round($w*$s)); $oh=[Math]::Max(1,[int][Math]::Round($h*$s)) }; $b=New-Object System.Drawing.Bitmap($ow,$oh); try { $g=[System.Drawing.Graphics]::FromImage($b); try { $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($src,(New-Object System.Drawing.Rectangle(0,0,$ow,$oh)),(New-Object System.Drawing.Rectangle($x,$y,$w,$h)),[System.Drawing.GraphicsUnit]::Pixel) } finally { $g.Dispose() }; $f=if($env:DRONE_OUT_FMT -eq 'jpeg'){[System.Drawing.Imaging.ImageFormat]::Jpeg}else{[System.Drawing.Imaging.ImageFormat]::Png}; $b.Save($env:DRONE_CROP_OUT,$f) } finally { $b.Dispose() } } finally { $src.Dispose() }";
+	"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile($env:DRONE_CROP_IN); try { $x=[int]$env:DRONE_CROP_X; $y=[int]$env:DRONE_CROP_Y; $w=[int]$env:DRONE_CROP_W; $h=[int]$env:DRONE_CROP_H; $m=[int]$env:DRONE_MAX_EDGE; $ow=$w; $oh=$h; if ($m -gt 0 -and [Math]::Max($w,$h) -gt $m) { $s=$m/[double][Math]::Max($w,$h); $ow=[Math]::Max(1,[int][Math]::Round($w*$s)); $oh=[Math]::Max(1,[int][Math]::Round($h*$s)) }; $b=[System.Drawing.Bitmap]::new($ow, $oh); try { $g=[System.Drawing.Graphics]::FromImage($b); try { $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($src, [System.Drawing.Rectangle]::new(0, 0, $ow, $oh), [System.Drawing.Rectangle]::new($x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel) } finally { $g.Dispose() }; if ($env:DRONE_OUT_FMT -eq 'jpeg') { $f=[System.Drawing.Imaging.ImageFormat]::Jpeg } else { $f=[System.Drawing.Imaging.ImageFormat]::Png }; $b.Save($env:DRONE_CROP_OUT, $f) } finally { $b.Dispose() } } finally { $src.Dispose() }";
 
 const WIN32_SAFE_ENV_KEYS = [
 	"SystemRoot",
+	"SystemDrive",
 	"WINDIR",
+	"OS",
 	"TEMP",
 	"TMP",
 	"PATH",
 	"PATHEXT",
+	"PSModulePath",
 	"COMSPEC",
 	"USERPROFILE",
 	"APPDATA",
 	"LOCALAPPDATA",
 	"ProgramData",
+	"ProgramFiles",
+	"CommonProgramFiles",
 ] as const;
 
 export function buildWin32CropEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
