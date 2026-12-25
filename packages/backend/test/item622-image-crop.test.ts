@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
 import { annotatePngOverview } from "../src/nsh-host/handlers/artifact-comment-image-annotate";
@@ -105,10 +106,10 @@ it("I622-A: computes exact pixel crop boxes with 4% region padding and 28% pin v
 	expect(pinPlan?.crop.width).toBeLessThanOrEqual(CROP_MAX_EDGE_PIN);
 });
 
-it("I622-A: generates real cropped PNG/JPEG + annotated overview, cleans temp dirs, and enforces 6-image budget", async () => {
+it("I622-A: generates real OS cropped PNG/JPEG + annotated overview", async () => {
 	const { workspace, ctx } = await makeTempEnv();
-	await writeFile(join(workspace, "panel.png"), makeSolidPng(1600, 1200, 230, 235, 240));
 	if (process.platform === "darwin") {
+		await writeFile(join(workspace, "panel.png"), makeSolidPng(1600, 1200, 230, 235, 240));
 		execFileSync("/usr/bin/sips", [
 			"-s",
 			"format",
@@ -117,51 +118,93 @@ it("I622-A: generates real cropped PNG/JPEG + annotated overview, cleans temp di
 			"--out",
 			join(workspace, "panel.jpg"),
 		]);
+		const visual = await buildCommentVisualContext(ctx, workspace, [
+			{
+				id: "r1",
+				relativePath: "panel.png",
+				anchor: { kind: "image_region", x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+				body: "Check panel B",
+			},
+			{
+				id: "p1",
+				relativePath: "panel.png",
+				anchor: { kind: "image_pin", x: 0.8, y: 0.2 },
+				body: "Check legend",
+			},
+		]);
+		expect(visual.images.length).toBe(3);
+		const overviewDims = readSupportedRasterDimensions(
+			Buffer.from(visual.images[0]?.data ?? "", "base64"),
+			"image/png",
+		);
+		expect(Math.max(overviewDims?.width ?? 0, overviewDims?.height ?? 0)).toBeLessThanOrEqual(
+			OVERVIEW_MAX_EDGE,
+		);
+		expect(visual.byRefId.get("r1")).toMatchObject({ index: 1, hasCrop: true, hasOverview: true });
+
+		const jpgVis = await buildCommentVisualContext(ctx, workspace, [
+			{ id: "j1", relativePath: "panel.jpg", anchor: { kind: "image_pin", x: 0.5, y: 0.5 }, body: "JPEG" },
+		]);
+		expect(jpgVis.images.length).toBe(2);
+		expect(jpgVis.images[1]?.mimeType).toBe("image/jpeg");
+		return;
 	}
-	const refs: ArtifactCommentRef[] = [
-		{
-			id: "r1",
-			relativePath: "panel.png",
-			anchor: { kind: "image_region", x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
-			body: "Check panel B",
+	if (process.platform === "win32") {
+		await writeFile(join(workspace, "small.png"), makeSolidPng(640, 480, 230, 235, 240));
+		const visual = await buildCommentVisualContext(ctx, workspace, [
+			{
+				id: "w1",
+				relativePath: "small.png",
+				anchor: { kind: "image_region", x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+				body: "Win crop",
+			},
+		]);
+		expect(visual.images.length).toBe(2);
+		expect(visual.byRefId.get("w1")).toMatchObject({ index: 1, hasCrop: true, hasOverview: true });
+	}
+}, 60_000);
+
+it("I622-A: enforces 6-image budget and cleans isolated temp dirs on success and failure", async () => {
+	const { workspace, ctx } = await makeTempEnv();
+	await writeFile(join(workspace, "panel.png"), makeSolidPng(1600, 1200, 230, 235, 240));
+	const tinyPng = makeSolidPng(64, 64, 180, 190, 200);
+	const seenDirs = new Set<string>();
+	const fastExec = vi.fn(
+		async (_file: string, args: readonly string[], opts?: { readonly env?: NodeJS.ProcessEnv }) => {
+			const outIdx = args.indexOf("--out");
+			const outPath = outIdx >= 0 ? args[outIdx + 1] : opts?.env?.DRONE_CROP_OUT;
+			if (!outPath) throw new Error("missing outPath");
+			seenDirs.add(dirname(outPath));
+			await writeFile(outPath, tinyPng);
 		},
-		{
-			id: "p1",
-			relativePath: "panel.png",
-			anchor: { kind: "image_pin", x: 0.8, y: 0.2 },
-			body: "Check legend",
-		},
-	];
-	const beforeTmp = new Set((await readdir(tmpdir())).filter((n) => n.startsWith("drone-crop-")));
-	const visual = await buildCommentVisualContext(ctx, workspace, refs);
-	const afterTmp = (await readdir(tmpdir())).filter((n) => n.startsWith("drone-crop-") && !beforeTmp.has(n));
-	expect(afterTmp).toEqual([]);
-	if (process.platform !== "darwin") return;
-
-	expect(visual.images.length).toBe(3);
-	const overviewDims = readSupportedRasterDimensions(
-		Buffer.from(visual.images[0]?.data ?? "", "base64"),
-		"image/png",
 	);
-	expect(Math.max(overviewDims?.width ?? 0, overviewDims?.height ?? 0)).toBeLessThanOrEqual(
-		OVERVIEW_MAX_EDGE,
-	);
-	expect(visual.byRefId.get("r1")).toMatchObject({ index: 1, hasCrop: true, hasOverview: true });
-
-	const jpgVis = await buildCommentVisualContext(ctx, workspace, [
-		{ id: "j1", relativePath: "panel.jpg", anchor: { kind: "image_pin", x: 0.5, y: 0.5 }, body: "JPEG pin" },
-	]);
-	expect(jpgVis.images.length).toBe(2);
-	expect(jpgVis.images[1]?.mimeType).toBe("image/jpeg");
-
 	const manyRefs: ArtifactCommentRef[] = Array.from({ length: 10 }, (_, i) => ({
 		id: `m-${i}`,
 		relativePath: "panel.png",
 		anchor: { kind: "image_pin", x: 0.1 + i * 0.08, y: 0.5 },
 		body: `Pin ${i}`,
 	}));
-	const capped = await buildCommentVisualContext(ctx, workspace, manyRefs);
+	const capped = await buildCommentVisualContext(ctx, workspace, manyRefs, {
+		platform: "darwin",
+		runExec: fastExec,
+	});
 	expect(capped.images.length).toBe(MAX_DERIVED_IMAGES_PER_TURN);
+	expect(seenDirs.size).toBeGreaterThan(0);
+	for (const d of seenDirs) expect(existsSync(d)).toBe(false);
+
+	const failDirs = new Set<string>();
+	const failExec = vi.fn(async (_file: string, args: readonly string[]) => {
+		const outIdx = args.indexOf("--out");
+		if (outIdx >= 0 && args[outIdx + 1]) failDirs.add(dirname(args[outIdx + 1] as string));
+		throw new Error("boom");
+	});
+	const failed = await buildCommentVisualContext(ctx, workspace, [manyRefs[0] as ArtifactCommentRef], {
+		platform: "darwin",
+		runExec: failExec,
+	});
+	expect(failed.images).toEqual([]);
+	expect(failDirs.size).toBeGreaterThan(0);
+	for (const d of failDirs) expect(existsSync(d)).toBe(false);
 });
 
 it("I622-A: blocks symlinks, SVG, fake extensions, and degrades gracefully on tool failure", async () => {

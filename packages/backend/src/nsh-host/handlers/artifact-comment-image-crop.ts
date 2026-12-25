@@ -69,12 +69,17 @@ function defaultRunExec(
 	options?: { readonly env?: NodeJS.ProcessEnv; readonly timeout?: number },
 ): Promise<void> {
 	return new Promise((res, rej) => {
-		execFile(
+		const child = execFile(
 			file,
 			[...args],
-			{ timeout: options?.timeout ?? TOOL_TIMEOUT_MS, ...(options?.env ? { env: options.env } : {}) },
+			{
+				timeout: options?.timeout ?? TOOL_TIMEOUT_MS,
+				windowsHide: true,
+				...(options?.env ? { env: options.env } : {}),
+			},
 			(err) => (err ? rej(err) : res()),
 		);
+		child.stdin?.end();
 	});
 }
 
