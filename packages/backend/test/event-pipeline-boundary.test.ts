@@ -30,6 +30,42 @@ describe("SessionService event pipeline boundaries", () => {
 		expect(received).toEqual([event]);
 		backend.dispose();
 	});
+
+	it("emits a warning notification on SessionService when assistant usage.input is silently truncated", async () => {
+		const backend = new SessionService({ defaultCwd: "/tmp", projectTrust: false, permissionGates: false });
+		const internal = backend as unknown as {
+			registry: { add: (entry: unknown) => void };
+		};
+		const assistantMsg = {
+			role: "assistant",
+			content: [{ type: "text", text: "truncated reply" }],
+			usage: { input: 500 },
+		};
+		internal.registry.add({
+			session: {
+				sessionId: "s1",
+				systemPrompt: "a".repeat(35_000),
+				messages: [{ role: "user", content: "hello" }, assistantMsg],
+				dispose: () => undefined,
+				abort: async () => undefined,
+			},
+			unsubscribe: () => undefined,
+			cwd: "/tmp",
+		});
+		const received: SessionEvent[] = [];
+		backend.onEvent((_sessionId, event) => received.push(event));
+
+		emit(backend, { type: "message_end", message: assistantMsg });
+
+		expect(received).toContainEqual(
+			expect.objectContaining({
+				type: "extension_notification",
+				severity: "warning",
+				message: expect.stringContaining("num_ctx"),
+			}),
+		);
+		await backend.dispose();
+	});
 });
 
 describe("stream guard pipeline stage", () => {

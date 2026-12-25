@@ -7,6 +7,7 @@ import {
 	readBoundedBytes,
 } from "../https-download";
 import { hasAsciiControlChars } from "../services/skill-url-parse";
+import { isLocalInferenceEndpoint } from "../session/local-endpoint";
 import { isPlainObject as isObject, type JsonObject } from "./json-record";
 import { mergeSyncedModels, parseUpstreamModels } from "./provider-model-parser";
 
@@ -25,7 +26,9 @@ export interface ProviderModelSyncDeps {
 	timeoutMs?: number;
 }
 
-const SYNC_TIMEOUT_MS = 12_000;
+export const SYNC_TIMEOUT_MS = 12_000;
+export const LOCAL_SYNC_TIMEOUT_MS = 30_000;
+const LOCAL_SYNC_PROVIDERS = new Set(["ollama", "lmstudio"]);
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 8 * 1024;
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-_]*$/i;
@@ -195,7 +198,10 @@ async function fetchUpstreamPayload(
 		if (!fallbackParsed.ok) throw new Error("上游接口返回了无效的 JSON 响应");
 		return fallbackParsed.data;
 	} catch (error) {
-		if (controller.signal.aborted) throw new Error("同步上游模型列表超时（12 秒）");
+		if (controller.signal.aborted) {
+			const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+			throw new Error(`同步上游模型列表超时（${seconds} 秒）`);
+		}
 		if (error instanceof Error && apiKey && error.message.includes(apiKey)) {
 			throw new Error(scrubSecret(error.message, apiKey));
 		}
@@ -234,14 +240,11 @@ export async function syncUpstreamProviderModels(
 	const authEntry = Object.hasOwn(authDoc, providerId) ? authDoc[providerId] : undefined;
 	const apiKey = resolveCredential(authEntry, input.apiKey);
 	const api = input.api?.trim() || (typeof stored?.api === "string" ? stored.api : undefined);
+	const isLocalEndpoint =
+		LOCAL_SYNC_PROVIDERS.has(providerId.toLowerCase()) || isLocalInferenceEndpoint(baseUrl);
+	const timeoutMs = deps.timeoutMs ?? (isLocalEndpoint ? LOCAL_SYNC_TIMEOUT_MS : SYNC_TIMEOUT_MS);
 	const synced = parseUpstreamModels(
-		await fetchUpstreamPayload(
-			baseUrl,
-			apiKey,
-			api,
-			deps.fetchImpl ?? fetch,
-			deps.timeoutMs ?? SYNC_TIMEOUT_MS,
-		),
+		await fetchUpstreamPayload(baseUrl, apiKey, api, deps.fetchImpl ?? fetch, timeoutMs),
 	);
 	if (synced.length === 0) throw new Error("上游接口未返回任何可用模型");
 	await deps.updateModels((draft) => {
