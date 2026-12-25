@@ -100,27 +100,19 @@ function unfilterPngRgba(inflated: Buffer, width: number, height: number, bpp: n
 	return rgba;
 }
 
-function parsePngIhdr(buf: Buffer, start: number): { width: number; height: number; bpp: number } | null {
-	const width = buf.readUInt32BE(start);
-	const height = buf.readUInt32BE(start + 4);
-	const colorType = buf[start + 9] ?? -1;
-	const valid =
-		buf[start + 8] === 8 &&
-		(colorType === 2 || colorType === 6) &&
-		buf[start + 10] === 0 &&
-		buf[start + 11] === 0 &&
-		buf[start + 12] === 0 &&
-		width > 0 &&
-		height > 0 &&
-		width <= MAX_ANNOTATE_EDGE &&
-		height <= MAX_ANNOTATE_EDGE &&
-		width * height <= MAX_ANNOTATE_PIXELS;
-	return valid ? { width, height, bpp: colorType === 6 ? 4 : 3 } : null;
-}
-
-function decodePngRgba(buf: Buffer): { width: number; height: number; rgba: Uint8Array } | null {
+function scanPngChunks(buf: Buffer): {
+	readonly width: number;
+	readonly height: number;
+	readonly bitDepth: number;
+	readonly colorType: number;
+	readonly interlace: number;
+	readonly idatParts: readonly Buffer[];
+	readonly idatBytes: number;
+} | null {
 	if (buf.length < 33 || !buf.subarray(0, 8).equals(PNG_SIG)) return null;
-	let ihdr: { width: number; height: number; bpp: number } | null = null;
+	let hdr: { width: number; height: number; bitDepth: number; colorType: number; interlace: number } | null =
+		null;
+	let sawIend = false;
 	let chunkCount = 0;
 	let idatBytes = 0;
 	const idatParts: Buffer[] = [];
@@ -132,31 +124,71 @@ function decodePngRgba(buf: Buffer): { width: number; height: number; rgba: Uint
 		const dataStart = offset + 8;
 		const dataEnd = dataStart + len;
 		if (dataEnd + 4 > buf.length) return null;
+		if (crc32(buf.subarray(offset + 4, dataEnd)) !== buf.readUInt32BE(dataEnd)) return null;
 		if (chunkCount === 1 && (type !== "IHDR" || len !== 13)) return null;
 		if (type === "IHDR") {
-			if (ihdr || len !== 13) return null;
-			ihdr = parsePngIhdr(buf, dataStart);
-			if (!ihdr) return null;
+			if (hdr || len !== 13) return null;
+			const width = buf.readUInt32BE(dataStart);
+			const height = buf.readUInt32BE(dataStart + 4);
+			if (width < 1 || height < 1 || buf[dataStart + 10] !== 0 || buf[dataStart + 11] !== 0) return null;
+			hdr = {
+				width,
+				height,
+				bitDepth: buf[dataStart + 8] ?? 0,
+				colorType: buf[dataStart + 9] ?? -1,
+				interlace: buf[dataStart + 12] ?? -1,
+			};
 		} else if (type === "IDAT") {
 			idatBytes += len;
 			if (idatBytes > MAX_IDAT_BYTES) return null;
 			idatParts.push(buf.subarray(dataStart, dataEnd));
 		} else if (type === "IEND") {
+			if (len !== 0) return null;
+			sawIend = true;
 			break;
 		}
 		offset = dataEnd + 4;
 	}
-	if (!ihdr || idatParts.length === 0) return null;
-	const expectedBytes = ihdr.height * (ihdr.width * ihdr.bpp + 1);
-	let inflated: Buffer;
+	return sawIend && hdr && idatParts.length > 0 ? { ...hdr, idatParts, idatBytes } : null;
+}
+
+function inflateIdat(
+	idatParts: readonly Buffer[],
+	idatBytes: number,
+	maxOutputLength: number,
+): Buffer | null {
 	try {
-		inflated = inflateSync(Buffer.concat(idatParts, idatBytes), { maxOutputLength: expectedBytes });
+		return inflateSync(Buffer.concat(idatParts, idatBytes), { maxOutputLength });
 	} catch {
 		return null;
 	}
-	if (inflated.length !== expectedBytes) return null;
-	const rgba = unfilterPngRgba(inflated, ihdr.width, ihdr.height, ihdr.bpp);
-	return rgba ? { width: ihdr.width, height: ihdr.height, rgba } : null;
+}
+
+/** Validates PNG container integrity (CRC, IEND, chunk cap, IDAT cap, and decompression bomb bound). */
+export function validatePngContainer(buf: Buffer): boolean {
+	const s = scanPngChunks(buf);
+	if (!s) return false;
+	const maxRaw = Math.min(64 * 1024 * 1024, s.height * (s.width * 8 + 1));
+	const inflated = inflateIdat(s.idatParts, s.idatBytes, maxRaw);
+	if (!inflated) return false;
+	if (s.bitDepth === 8 && s.interlace === 0 && (s.colorType === 2 || s.colorType === 6)) {
+		return inflated.length === s.height * (s.width * (s.colorType === 6 ? 4 : 3) + 1);
+	}
+	return inflated.length > 0;
+}
+
+function decodePngRgba(buf: Buffer): { width: number; height: number; rgba: Uint8Array } | null {
+	const s = scanPngChunks(buf);
+	if (!s) return null;
+	if (s.bitDepth !== 8 || s.interlace !== 0 || (s.colorType !== 2 && s.colorType !== 6)) return null;
+	if (s.width > MAX_ANNOTATE_EDGE || s.height > MAX_ANNOTATE_EDGE || s.width * s.height > MAX_ANNOTATE_PIXELS)
+		return null;
+	const bpp = s.colorType === 6 ? 4 : 3;
+	const expectedBytes = s.height * (s.width * bpp + 1);
+	const inflated = inflateIdat(s.idatParts, s.idatBytes, expectedBytes);
+	if (!inflated || inflated.length !== expectedBytes) return null;
+	const rgba = unfilterPngRgba(inflated, s.width, s.height, bpp);
+	return rgba ? { width: s.width, height: s.height, rgba } : null;
 }
 
 function encodePngRgba(width: number, height: number, rgba: Uint8Array): Buffer {

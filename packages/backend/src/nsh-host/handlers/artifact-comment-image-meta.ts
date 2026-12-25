@@ -83,7 +83,12 @@ export function readSupportedRasterDimensions(
 	buf: Buffer,
 	mime: SupportedRasterMime,
 ): { width: number; height: number } | undefined {
-	if (mime === "image/png" && buf.length >= 24 && buf.subarray(12, 16).toString("ascii") === "IHDR") {
+	if (
+		mime === "image/png" &&
+		buf.length >= 33 &&
+		buf.readUInt32BE(8) === 13 &&
+		buf.subarray(12, 16).toString("ascii") === "IHDR"
+	) {
 		return validRasterDims(buf.readUInt32BE(16), buf.readUInt32BE(20));
 	}
 	if (mime === "image/gif" && buf.length >= 10) {
@@ -106,7 +111,10 @@ export function readSupportedRasterDimensions(
 				(m >= 0xc5 && m <= 0xc7) ||
 				(m >= 0xc9 && m <= 0xcb) ||
 				(m >= 0xcd && m <= 0xcf);
-			if (isSof && len >= 7) {
+			if (isSof) {
+				if (len < 8 || i + 8 > buf.length) return undefined;
+				const nf = buf[i + 7] ?? 0;
+				if (nf < 1 || len < 8 + 3 * nf) return undefined;
 				return validRasterDims(buf.readUInt16BE(i + 5), buf.readUInt16BE(i + 3));
 			}
 			i += len;
@@ -156,6 +164,102 @@ export function resolvePowerShellExe(): string {
 		: "powershell.exe";
 }
 
+export type CropExecFn = (
+	file: string,
+	args: readonly string[],
+	options?: { readonly env?: NodeJS.ProcessEnv; readonly timeout?: number },
+) => Promise<void>;
+
+type TransformParams = {
+	dir: string;
+	inPath: string;
+	cropPath: string;
+	outPath: string;
+	rect: CropRect;
+	srcDims: { width: number; height: number };
+	maxEdge: number;
+	outFmt: "png" | "jpeg";
+	platform: "darwin" | "win32";
+	runExec: CropExecFn;
+	fullImage: boolean;
+	timeoutMs: number;
+};
+
+async function execDarwinTransform(p: TransformParams): Promise<string> {
+	const env = { PATH: "/usr/bin:/bin", TMPDIR: p.dir };
+	const runSips = (args: string[]) => p.runExec("/usr/bin/sips", args, { timeout: p.timeoutMs, env });
+	if (p.fullImage) {
+		const resize = p.maxEdge > 0 && Math.max(p.srcDims.width, p.srcDims.height) > p.maxEdge;
+		await runSips([
+			...(resize ? ["-Z", String(p.maxEdge)] : []),
+			"-s",
+			"format",
+			p.outFmt,
+			p.inPath,
+			"--out",
+			p.outPath,
+		]);
+		return p.outPath;
+	}
+	// macOS sips treats --cropOffset 0 0 as center-crop sentinel; pad +2px and crop from (1,1) for exact top-left.
+	let srcForCrop = p.inPath;
+	let offY = p.rect.y;
+	let offX = p.rect.x;
+	if (p.rect.x === 0 && p.rect.y === 0) {
+		srcForCrop = join(p.dir, "pad.png");
+		await runSips([
+			"--padToHeightWidth",
+			String(p.srcDims.height + 2),
+			String(p.srcDims.width + 2),
+			"-s",
+			"format",
+			"png",
+			p.inPath,
+			"--out",
+			srcForCrop,
+		]);
+		offY = 1;
+		offX = 1;
+	}
+	await runSips([
+		"--cropOffset",
+		String(offY),
+		String(offX),
+		"--cropToHeightWidth",
+		String(p.rect.height),
+		String(p.rect.width),
+		"-s",
+		"format",
+		p.outFmt,
+		srcForCrop,
+		"--out",
+		p.cropPath,
+	]);
+	if (p.maxEdge > 0 && Math.max(p.rect.width, p.rect.height) > p.maxEdge) {
+		await runSips(["-Z", String(p.maxEdge), "-s", "format", p.outFmt, p.cropPath, "--out", p.outPath]);
+		return p.outPath;
+	}
+	return p.cropPath;
+}
+
+export async function execPlatformTransform(p: TransformParams): Promise<string> {
+	if (p.platform === "darwin") return execDarwinTransform(p);
+	await p.runExec(resolvePowerShellExe(), ["-NoProfile", "-NonInteractive", "-Command", WIN32_IMAGE_SCRIPT], {
+		timeout: p.timeoutMs,
+		env: buildWin32CropEnv({
+			DRONE_CROP_IN: p.inPath,
+			DRONE_CROP_OUT: p.outPath,
+			DRONE_CROP_X: String(p.rect.x),
+			DRONE_CROP_Y: String(p.rect.y),
+			DRONE_CROP_W: String(p.rect.width),
+			DRONE_CROP_H: String(p.rect.height),
+			DRONE_MAX_EDGE: String(p.maxEdge),
+			DRONE_OUT_FMT: p.outFmt,
+		}),
+	});
+	return p.outPath;
+}
+
 export function isValidTransformParams(r: CropRect, maxEdge: number): boolean {
 	const vals = [r.x, r.y, r.width, r.height, maxEdge];
 	return (
@@ -168,8 +272,32 @@ export function computeCropRect(
 	imgWidth: number,
 	imgHeight: number,
 ): { readonly crop: CropRect; readonly exactRegion?: CropRect; readonly maxEdge: number } | null {
-	if (imgWidth <= 0 || imgHeight <= 0 || anchor.x === undefined || anchor.y === undefined) return null;
-	if (anchor.kind === "image_region" && anchor.width !== undefined && anchor.height !== undefined) {
+	if (
+		!validRasterDims(imgWidth, imgHeight) ||
+		typeof anchor.x !== "number" ||
+		typeof anchor.y !== "number" ||
+		!Number.isFinite(anchor.x) ||
+		!Number.isFinite(anchor.y) ||
+		anchor.x < 0 ||
+		anchor.x > 1 ||
+		anchor.y < 0 ||
+		anchor.y > 1
+	) {
+		return null;
+	}
+	if (anchor.kind === "image_region") {
+		if (
+			typeof anchor.width !== "number" ||
+			typeof anchor.height !== "number" ||
+			!Number.isFinite(anchor.width) ||
+			!Number.isFinite(anchor.height) ||
+			anchor.width <= 0 ||
+			anchor.width > 1 ||
+			anchor.height <= 0 ||
+			anchor.height > 1
+		) {
+			return null;
+		}
 		const rx = Math.max(0, Math.min(imgWidth - 1, Math.round(anchor.x * imgWidth)));
 		const ry = Math.max(0, Math.min(imgHeight - 1, Math.round(anchor.y * imgHeight)));
 		const rw = Math.max(1, Math.min(imgWidth - rx, Math.round(anchor.width * imgWidth)));

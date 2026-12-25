@@ -5,18 +5,21 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import type { ImageInput } from "@drone/shared";
 import type { ArtifactCommentRef, NshHostContext } from "../types";
-import { annotatePngOverview, type OverviewMarker } from "./artifact-comment-image-annotate";
 import {
-	buildWin32CropEnv,
+	annotatePngOverview,
+	type OverviewMarker,
+	validatePngContainer,
+} from "./artifact-comment-image-annotate";
+import {
+	type CropExecFn,
 	type CropRect,
 	computeCropRect,
 	detectSupportedRasterMagic,
+	execPlatformTransform,
 	isValidTransformParams,
 	MIME_EXT,
 	readSupportedRasterDimensions,
-	resolvePowerShellExe,
 	type SupportedRasterMime,
-	WIN32_IMAGE_SCRIPT,
 } from "./artifact-comment-image-meta";
 import { normalizeArtifactRelativePath } from "./artifact-comment-reanchor";
 import { assertPathWithinRoots, publicPath, readOnlyWorkspacePath } from "./workspace";
@@ -52,11 +55,7 @@ export interface CommentVisualContext {
 	readonly byRefId: ReadonlyMap<string, VisualRefContext>;
 }
 
-export type CropExecFn = (
-	file: string,
-	args: readonly string[],
-	options?: { readonly env?: NodeJS.ProcessEnv; readonly timeout?: number },
-) => Promise<void>;
+export type { CropExecFn };
 
 export interface ImageCropOptions {
 	readonly maxImages?: number;
@@ -79,80 +78,11 @@ function defaultRunExec(
 	});
 }
 
-async function execPlatformTransform(params: {
-	dir: string;
-	inPath: string;
-	cropPath: string;
-	outPath: string;
-	rect: CropRect;
-	maxEdge: number;
-	outFmt: "png" | "jpeg";
-	platform: "darwin" | "win32";
-	runExec: CropExecFn;
-	fullImage: boolean;
-}): Promise<string> {
-	const { dir, inPath, cropPath, outPath, rect, maxEdge, outFmt, platform, runExec, fullImage } = params;
-	if (platform === "darwin") {
-		const env = { PATH: "/usr/bin:/bin", TMPDIR: dir };
-		if (fullImage && maxEdge > 0) {
-			await runExec(
-				"/usr/bin/sips",
-				["-Z", String(maxEdge), "-s", "format", outFmt, inPath, "--out", outPath],
-				{
-					timeout: TOOL_TIMEOUT_MS,
-					env,
-				},
-			);
-			return outPath;
-		}
-		const cropArgs = [
-			"--cropOffset",
-			String(rect.y),
-			String(rect.x),
-			"--cropToHeightWidth",
-			String(rect.height),
-			String(rect.width),
-			"-s",
-			"format",
-			outFmt,
-			inPath,
-			"--out",
-			cropPath,
-		];
-		await runExec("/usr/bin/sips", cropArgs, { timeout: TOOL_TIMEOUT_MS, env });
-		if (maxEdge > 0 && Math.max(rect.width, rect.height) > maxEdge) {
-			await runExec(
-				"/usr/bin/sips",
-				["-Z", String(maxEdge), "-s", "format", outFmt, cropPath, "--out", outPath],
-				{
-					timeout: TOOL_TIMEOUT_MS,
-					env,
-				},
-			);
-			return outPath;
-		}
-		return cropPath;
-	}
-	await runExec(resolvePowerShellExe(), ["-NoProfile", "-NonInteractive", "-Command", WIN32_IMAGE_SCRIPT], {
-		timeout: TOOL_TIMEOUT_MS,
-		env: buildWin32CropEnv({
-			DRONE_CROP_IN: inPath,
-			DRONE_CROP_OUT: outPath,
-			DRONE_CROP_X: String(rect.x),
-			DRONE_CROP_Y: String(rect.y),
-			DRONE_CROP_W: String(rect.width),
-			DRONE_CROP_H: String(rect.height),
-			DRONE_MAX_EDGE: String(maxEdge),
-			DRONE_OUT_FMT: outFmt,
-		}),
-	});
-	return outPath;
-}
-
 async function runImageTransform(
 	srcBuf: Buffer,
 	mime: SupportedRasterMime,
 	rect: CropRect,
+	srcDims: { width: number; height: number },
 	maxEdge: number,
 	outFmt: "png" | "jpeg",
 	platform: NodeJS.Platform,
@@ -175,11 +105,13 @@ async function runImageTransform(
 			cropPath,
 			outPath,
 			rect,
+			srcDims,
 			maxEdge,
 			outFmt,
 			platform,
 			runExec,
 			fullImage,
+			timeoutMs: TOOL_TIMEOUT_MS,
 		});
 		const outBuf = await readFile(finalPath);
 		if (outBuf.length === 0 || outBuf.length > MAX_DERIVED_IMAGE_BYTES) return null;
@@ -211,8 +143,9 @@ async function loadSafeRasterFile(ctx: NshHostContext, canonCwd: string, relPath
 		return null;
 	const { buf } = await openVerifiedRegularImage(safePath, MAX_RASTER_BYTES);
 	const mime = detectSupportedRasterMagic(buf);
-	const dims = mime ? readSupportedRasterDimensions(buf, mime) : undefined;
-	return mime && dims ? { buf, mime, dims } : null;
+	if (!mime || (mime === "image/png" && !validatePngContainer(buf))) return null;
+	const dims = readSupportedRasterDimensions(buf, mime);
+	return dims ? { buf, mime, dims } : null;
 }
 
 async function processImageFile(
@@ -233,35 +166,37 @@ async function processImageFile(
 	const remaining = maxImages - images.length;
 	let overviewAttached = false;
 	if (remaining >= 2 || (remaining === 1 && items.length > 1)) {
-		const overviewRes =
+		const markers: OverviewMarker[] = items
+			.filter(({ ref }) => ref.anchor.x !== undefined && ref.anchor.y !== undefined)
+			.map(({ ref, index }) => ({
+				index,
+				kind: ref.anchor.kind as "image_pin" | "image_region",
+				x: ref.anchor.x as number,
+				y: ref.anchor.y as number,
+				width: ref.anchor.width,
+				height: ref.anchor.height,
+			}));
+		let overviewBuf: Buffer | null =
 			loaded.mime === "image/png" && Math.max(dims.width, dims.height) <= OVERVIEW_MAX_EDGE
-				? { buf: loaded.buf, mimeType: "image/png" as const }
-				: await runImageTransform(
-						loaded.buf,
-						loaded.mime,
-						{ x: 0, y: 0, width: dims.width, height: dims.height },
-						OVERVIEW_MAX_EDGE,
-						"png",
-						platform,
-						runExec,
-						true,
-					);
-		if (overviewRes) {
-			const markers: OverviewMarker[] = items
-				.filter(({ ref }) => ref.anchor.x !== undefined && ref.anchor.y !== undefined)
-				.map(({ ref, index }) => ({
-					index,
-					kind: ref.anchor.kind as "image_pin" | "image_region",
-					x: ref.anchor.x as number,
-					y: ref.anchor.y as number,
-					width: ref.anchor.width,
-					height: ref.anchor.height,
-				}));
-			const annotated = annotatePngOverview(overviewRes.buf, markers) ?? overviewRes.buf;
-			if (annotated.length <= MAX_DERIVED_IMAGE_BYTES) {
-				images.push({ data: annotated.toString("base64"), mimeType: "image/png" });
-				overviewAttached = true;
-			}
+				? annotatePngOverview(loaded.buf, markers)
+				: null;
+		if (!overviewBuf) {
+			const overviewRes = await runImageTransform(
+				loaded.buf,
+				loaded.mime,
+				{ x: 0, y: 0, width: dims.width, height: dims.height },
+				dims,
+				OVERVIEW_MAX_EDGE,
+				"png",
+				platform,
+				runExec,
+				true,
+			);
+			if (overviewRes) overviewBuf = annotatePngOverview(overviewRes.buf, markers) ?? overviewRes.buf;
+		}
+		if (overviewBuf && overviewBuf.length <= MAX_DERIVED_IMAGE_BYTES) {
+			images.push({ data: overviewBuf.toString("base64"), mimeType: "image/png" });
+			overviewAttached = true;
 		}
 	}
 
@@ -273,6 +208,7 @@ async function processImageFile(
 				loaded.buf,
 				loaded.mime,
 				plan.crop,
+				dims,
 				plan.maxEdge,
 				loaded.mime === "image/jpeg" ? "jpeg" : "png",
 				platform,
