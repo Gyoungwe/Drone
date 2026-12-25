@@ -366,16 +366,40 @@ jobs:
         shell: bash
         env:
           DRONE_CORE_UPDATE_PRIVATE_KEY: ${{ secrets.DRONE_CORE_UPDATE_PRIVATE_KEY }}
+          BUILD_NUM: ${{ needs.resolve.outputs.build_number }}
+          NSH_PKG_RELEASE_KEY: ${{ secrets.NSH_PKG_RELEASE_KEY }}
+          NSH_PKG_RELEASE_CERT: ${{ secrets.NSH_PKG_RELEASE_CERT }}
         run: |
           set -euo pipefail
           if [ -z "${DRONE_CORE_UPDATE_PRIVATE_KEY:-}" ]; then
             echo "::notice::DRONE_CORE_UPDATE_PRIVATE_KEY not set; skipping NSH signed hot-update bundle."
             exit 0
           fi
+          UI_NSHPKG_ARGS=()
+          KEY_TMP=""
+          cleanup_keys() {
+            if [ -n "${KEY_TMP:-}" ] && [ -d "$KEY_TMP" ]; then rm -rf "$KEY_TMP"; fi
+            KEY_TMP=""
+          }
+          trap cleanup_keys EXIT INT TERM
+          if [ -n "${NSH_PKG_RELEASE_KEY:-}" ] && [ -n "${NSH_PKG_RELEASE_CERT:-}" ]; then
+            KEY_TMP="$(mktemp -d)"
+            chmod 700 "$KEY_TMP"
+            (umask 077; printf '%s\n' "$NSH_PKG_RELEASE_KEY" > "$KEY_TMP/release.secret"; printf '%s\n' "$NSH_PKG_RELEASE_CERT" > "$KEY_TMP/release.cert")
+            UI_NSHPKG_PATH=".local/nsh-stage/drone-ui-bundle-${VERSION}.nshpkg"
+            nsh publish --key "$KEY_TMP/release.secret" --cert "$KEY_TMP/release.cert" --app-version "$VERSION" --build "$BUILD_NUM" --out "$UI_NSHPKG_PATH" .local/drone-nsh
+            cleanup_keys
+            UI_NSHPKG_ARGS=(--ui-nshpkg "$UI_NSHPKG_PATH" --ui-build "$BUILD_NUM")
+          else
+            echo "::notice::NSH_PKG_RELEASE_KEY/NSH_PKG_RELEASE_CERT not configured; skipping optional stable .nshpkg."
+          fi
+          unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \
+            --channel stable \
             --key-id v1 \
             --source-dir .local/nsh-stage/host \
+            "${UI_NSHPKG_ARGS[@]}" \
             --out-dir dist-nsh/hot-update
 
       - name: Upload NSH hot-update artifacts (when signed)
@@ -619,11 +643,45 @@ jobs:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
       REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
       - uses: actions/download-artifact@v4
         with:
           pattern: nsh-release-*
           path: release-assets
           merge-multiple: true
+
+      - name: Generate bilingual release-notes.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          TMP_NOTES="$(mktemp -d)"
+          trap 'rm -rf "$TMP_NOTES"' EXIT
+          gh release download -R "$REPO" --pattern "release-notes.json" --dir "$TMP_NOTES" 2>/dev/null || true
+          BODY_FILE="docs/releases/${RELEASE_TAG}.md"
+          if [ ! -f "$BODY_FILE" ]; then
+            BODY_FILE="$TMP_NOTES/release-body.md"
+            gh release view "$RELEASE_TAG" -R "$REPO" --json body --jq '.body' > "$BODY_FILE" || : > "$BODY_FILE"
+          fi
+          NOTES_ARGS=(
+            --mode stable
+            --version "$VERSION"
+            --body-file "$BODY_FILE"
+            --out "release-assets/release-notes.json"
+          )
+          if [ -f "$TMP_NOTES/release-notes.json" ]; then
+            NOTES_ARGS+=(--prev-changelog "$TMP_NOTES/release-notes.json")
+          fi
+          node scripts/generate-update-changelog.mjs "${NOTES_ARGS[@]}"
 
       - name: Merge SHA256SUMS and verify all core NSH assets
         run: |
@@ -667,9 +725,23 @@ jobs:
         run: |
           set -uo pipefail
           UPLOAD_NAMES=(drone-mac-arm64.dmg drone-windows-x64.zip SHA256SUMS)
+          if [ -f "release-assets/release-notes.json" ]; then
+            UPLOAD_NAMES+=(release-notes.json)
+          fi
           HOT_TGZ="drone-nsh-core-${VERSION}.tgz"
           if [ -f "release-assets/${HOT_TGZ}" ] && [ -f "release-assets/nsh-core-manifest.json" ] && [ -f "release-assets/nsh-core-manifest.sig" ]; then
             UPLOAD_NAMES+=("$HOT_TGZ" nsh-core-manifest.json nsh-core-manifest.sig)
+            UI_NSHPKG_NAME="$(node -e '
+              const fs = require("node:fs");
+              const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              const name = m?.uiPackage?.filename;
+              if (typeof name === "string" && /^drone-ui-bundle-[A-Za-z0-9._-]+\.nshpkg$/.test(name)) {
+                console.log(name);
+              }
+            ' "release-assets/nsh-core-manifest.json")"
+            if [ -n "$UI_NSHPKG_NAME" ] && [ -f "release-assets/${UI_NSHPKG_NAME}" ]; then
+              UPLOAD_NAMES+=("$UI_NSHPKG_NAME")
+            fi
           else
             echo "::notice::Signed NSH hot-update assets not present; uploading base release assets only."
           fi

@@ -63,6 +63,7 @@ jobs:
       - name: Checkout Gyoungwe/Drone
         uses: actions/checkout@v6
         with:
+          fetch-depth: 100
           persist-credentials: false
 
       - name: Checkout Gyoungwe/drone-nsh
@@ -72,6 +73,7 @@ jobs:
           ref: ${{ env.NSH_REF }}
           path: .local/drone-nsh
           token: ${{ secrets.DRONE_NSH_TOKEN || github.token }}
+          fetch-depth: 100
           persist-credentials: false
 
       - uses: actions/setup-node@v6
@@ -157,11 +159,25 @@ jobs:
 
           VERSION="$(node -p "require('./package.json').version")"
           PREV_SEQ=0
+          PREV_DRONE_SHA=""
           TMP_PREV="$(mktemp -d)"
+          KEY_TMP=""
+          cleanup_keys() {
+            if [ -n "${KEY_TMP:-}" ] && [ -d "$KEY_TMP" ]; then rm -rf "$KEY_TMP"; fi
+            KEY_TMP=""
+          }
+          cleanup_all() {
+            cleanup_keys
+            if [ -n "${TMP_PREV:-}" ] && [ -d "$TMP_PREV" ]; then rm -rf "$TMP_PREV"; fi
+            TMP_PREV=""
+          }
+          trap cleanup_all EXIT INT TERM
+
           if gh release download "$HOT_TAG" -R "$REPO" --pattern "nsh-core-manifest.json" --dir "$TMP_PREV" 2>/dev/null; then
             PREV_SEQ="$(node -e "const fs = require('node:fs'); try { const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(Number.isSafeInteger(m.seq) && m.seq > 0 ? m.seq : 0); } catch { console.log(0); }" "$TMP_PREV/nsh-core-manifest.json")"
+            PREV_DRONE_SHA="$(node -e "const fs = require('node:fs'); try { const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(typeof m.commitSha === 'string' ? m.commitSha : ''); } catch { console.log(''); }" "$TMP_PREV/nsh-core-manifest.json")"
           fi
-          rm -rf "$TMP_PREV"
+          gh release download "$HOT_TAG" -R "$REPO" --pattern "hot-changelog.json" --dir "$TMP_PREV" 2>/dev/null || true
 
           NOW_SEC="$(date +%s)"
           NEXT_SEQ="$(( PREV_SEQ + 1 ))"
@@ -169,17 +185,31 @@ jobs:
             NEXT_SEQ="$NOW_SEC"
           fi
 
-          SHORT_SHA="${COMMIT_SHA:0:12}"
-          NSH_SHA="$(git -C .local/drone-nsh rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
-          NOTES="Rolling hot-update seq ${NEXT_SEQ} (Drone ${SHORT_SHA}, drone-nsh ${NSH_SHA})"
+          NSH_SHA="$(git -C .local/drone-nsh rev-parse --short=12 HEAD 2>/dev/null || echo "")"
+          CHANGELOG_ARGS=(
+            --mode rolling
+            --version "$VERSION"
+            --seq "$NEXT_SEQ"
+            --drone-dir "."
+            --nsh-dir ".local/drone-nsh"
+            --commit-sha "$COMMIT_SHA"
+            --out "dist-nsh/hot-rolling/hot-changelog.json"
+            --notes-out "$TMP_PREV/rolling-notes.md"
+          )
+          if [ -n "$NSH_SHA" ]; then
+            CHANGELOG_ARGS+=(--nsh-commit-sha "$NSH_SHA")
+          fi
+          if [ -n "$PREV_DRONE_SHA" ]; then
+            CHANGELOG_ARGS+=(--prev-drone-sha "$PREV_DRONE_SHA")
+          fi
+          if [ -f "$TMP_PREV/hot-changelog.json" ]; then
+            CHANGELOG_ARGS+=(--prev-changelog "$TMP_PREV/hot-changelog.json")
+          fi
+          node scripts/generate-update-changelog.mjs "${CHANGELOG_ARGS[@]}"
+          NOTES="$(cat "$TMP_PREV/rolling-notes.md")"
 
           UI_NSHPKG_ARGS=()
           UI_NSHPKG_PATH=""
-          KEY_TMP=""
-          cleanup_keys() {
-            if [ -n "${KEY_TMP:-}" ] && [ -d "$KEY_TMP" ]; then rm -rf "$KEY_TMP"; fi
-            KEY_TMP=""
-          }
           trap cleanup_keys EXIT INT TERM
           if [ -n "${NSH_PKG_RELEASE_KEY:-}" ] && [ -n "${NSH_PKG_RELEASE_CERT:-}" ]; then
             KEY_TMP="$(mktemp -d)"
@@ -196,6 +226,7 @@ jobs:
             echo "::notice::NSH_PKG_RELEASE_KEY/NSH_PKG_RELEASE_CERT not configured; publishing legacy uiBundle only."
           fi
           unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT
+          trap cleanup_all EXIT INT TERM
 
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \
@@ -224,18 +255,24 @@ jobs:
 
           CORE_TGZ="dist-nsh/hot-rolling/drone-nsh-core-${VERSION}-seq${NEXT_SEQ}.tgz"
           UI_TGZ="dist-nsh/hot-rolling/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.tar.gz"
-          UPLOAD_ASSETS=("$CORE_TGZ" "$UI_TGZ" "dist-nsh/hot-rolling/nsh-core-manifest.json" "dist-nsh/hot-rolling/nsh-core-manifest.sig")
+          UPLOAD_ASSETS=(
+            "$CORE_TGZ"
+            "$UI_TGZ"
+            "dist-nsh/hot-rolling/nsh-core-manifest.json"
+            "dist-nsh/hot-rolling/nsh-core-manifest.sig"
+            "dist-nsh/hot-rolling/hot-changelog.json"
+          )
           UI_NSHPKG_OUT="dist-nsh/hot-rolling/drone-ui-bundle-${VERSION}-seq${NEXT_SEQ}.nshpkg"
           if [ -f "$UI_NSHPKG_OUT" ]; then
             UPLOAD_ASSETS+=("$UI_NSHPKG_OUT")
           fi
           gh release upload "$HOT_TAG" "${UPLOAD_ASSETS[@]}" -R "$REPO" --clobber
 
-          # Prune rolling core/ui tarballs and .nshpkg beyond the 3 most recent sequences
+          # Prune rolling core/ui tarballs and .nshpkg beyond the 3 most recent sequences (never prune hot-changelog.json)
           ASSETS_JSON="$(gh release view "$HOT_TAG" -R "$REPO" --json assets)"
           OLD_ASSETS="$(node -e '
             const data = JSON.parse(process.argv[1]);
-            const names = (data.assets || []).map((a) => a.name);
+            const names = (data.assets || []).map((a) => a.name).filter((name) => name !== "hot-changelog.json");
             const prune = (re) => {
               const matched = names
                 .map((name) => ({ name, m: re.exec(name) }))
