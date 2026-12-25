@@ -164,6 +164,14 @@ function formatSubagent(record: Record<string, unknown>): string | undefined {
 	return cleanTask ?? (cleanBot ? `@${cleanBot}` : undefined);
 }
 
+function formatResearchPlan(record: Record<string, unknown>): string | undefined {
+	const a = pickString(record, "action");
+	const p = pickString(record, "planId", "plan_id");
+	const action = a && /^[\p{L}\p{N}_-]{1,48}$/u.test(a) && cleanInline(a, 48) === a ? a : undefined;
+	const planId = p && /^[\p{L}\p{N}_.:-]{1,80}$/u.test(p) && cleanInline(p, 80) === p ? p : undefined;
+	return action && planId ? `${action} · planId=${planId}` : planId ? `planId=${planId}` : action;
+}
+
 function formatGenericRecord(record: Record<string, unknown>): string | undefined {
 	for (const key of GENERIC_ARG_KEYS) {
 		const value = pickString(record, key);
@@ -198,12 +206,14 @@ export function formatToolArgsSummary(toolName: string, args: unknown): string |
 		if (name === "subagent" || /subagent|delegate/.test(name)) {
 			return formatSubagent(record);
 		}
+		if (name === "research_plan") return formatResearchPlan(record);
 		if (name === "deliver_files") return formatDeliverFilesSummary(record, cleanInline);
 		if (name === "show_image") return formatShowImageSummary(record, cleanInline);
 		return formatGenericRecord(record);
 	}
 
 	if (rawString) {
+		if (name === "research_plan") return undefined;
 		if (name === "bash" || name === "exec") return cleanInline(`$ ${rawString}`);
 		if (name === "read" || name === "write" || name === "edit") return shortenPath(rawString);
 		return cleanInline(rawString);
