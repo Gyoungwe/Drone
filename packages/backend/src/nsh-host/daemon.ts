@@ -16,6 +16,7 @@ import { syncMobileGatewayOnBoot } from "./handlers/mobile-link-handler";
 import { createResearchPlansWatcher } from "./handlers/research-plans-watcher";
 import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
+import { disposeAllSlidesWatchers } from "./handlers/slides-watcher";
 import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
 import type { NshRouter } from "./router";
 import { StartupCoordinator } from "./startup-coordinator";
@@ -280,7 +281,11 @@ export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise
 	let backend = typeof options.backend === "function" ? undefined : options.backend;
 	let detach: (() => void) | undefined;
 	const coordinator = new StartupCoordinator();
-	const cleanup = new Set<() => void>([() => eventListeners.clear(), () => coordinator.dispose()]);
+	const cleanup = new Set<() => void>([
+		() => eventListeners.clear(),
+		() => coordinator.dispose(),
+		disposeAllSlidesWatchers,
+	]);
 	const onRejection = (reason: unknown) => logBootWarn("unhandledRejection", reason);
 	process.on("unhandledRejection", onRejection);
 	cleanup.add(() => void process.off("unhandledRejection", onRejection));

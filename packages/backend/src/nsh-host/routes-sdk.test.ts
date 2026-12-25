@@ -19,9 +19,9 @@ const sandbox = await vi.hoisted(async () => {
 	vi.stubEnv("PI_CODING_AGENT_DIR", `${home}/agent`);
 	return home;
 });
-afterAll(async () => {
+afterAll(() => {
 	vi.unstubAllEnvs();
-	await rm(sandbox, { recursive: true, force: true });
+	return rm(sandbox, { recursive: true, force: true });
 });
 const methods = {
 	sessions:
@@ -40,6 +40,8 @@ const methods = {
 	rsi: "listReports getReport runAuditNow applyProposal dismissProposal",
 	settings:
 		"get patch getFastBrain setFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain exportFastBrainCorpus clearFastBrainCorpus getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir checkLocalLayaUpdate updateLocalLaya localEmbedStatus localEmbedInstall localEmbedUpdate localEmbedUnload listModels listProviders authorizeProvider respondAuthPrompt cancelAuthorize logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpServers refreshMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills translateSkills browseSkillCatalog installSkill removeSkill removeSkillRepo updateSkill checkSkillRepoUpdates updateSkillRepo getUsageStats recordUsageEvent resetUsageStats cleanupIdleCapability listIntegrations getMcpStatus enableBuiltinMcp toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
+	slides:
+		"getRuntimeStatus installRuntime upgradeRuntime listTemplates importTemplate listDecks createDeck updateDeck getDeckSnapshot unwatchDeck readSlidePreview readSlideThumbnail saveSlideNote openPptx buildActionPrompt",
 	extensions: "listBuiltin listLocal listDiscovered addLocal removeLocal",
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
@@ -386,11 +388,7 @@ it("disposes only once on parent EOF and concurrent shutdown", async () => {
 	const daemon = await startNshHostDaemon({
 		...ctx,
 		workspaceRoots: [cwd],
-		backend: {
-			dispose: async () => {
-				disposed++;
-			},
-		},
+		backend: { dispose: async () => void disposed++ },
 		stdio: { input, output: new PassThrough() },
 	});
 	input.end();
