@@ -6,10 +6,23 @@ export const MAX_TAG_NAME_LENGTH = 64;
 export const MAX_ELEMENT_TEXT_LENGTH = 500;
 const REGION_SUM_TOLERANCE = 1.001;
 const TAG_NAME_RE = /^[a-zA-Z][a-zA-Z0-9:_-]*$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip C0/C1 and BiDi/invisible format chars
-const STRIP_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\p{Cf}]/gu;
+const FORBIDDEN_KEYS = ["__proto__", "constructor", "prototype"] as const;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip C0/C1, line/paragraph separators, and BiDi/invisible format chars
+const STRIP_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/gu;
 
 type MutableAnchor = { -readonly [K in keyof ArtifactCommentAnchor]: ArtifactCommentAnchor[K] };
+
+export function assertNoForbiddenKeys(obj: Record<string, unknown>, label: string): void {
+	for (const key of FORBIDDEN_KEYS) {
+		if (Object.hasOwn(obj, key)) {
+			throw new NshHostError("INVALID_ARGS", `Forbidden ${label} key: ${key}`);
+		}
+	}
+}
+
+function own(obj: Record<string, unknown>, key: string): unknown {
+	return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
 
 function parseUnitCoord(raw: unknown, field: string, requirePositive = false): number {
 	if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 1) {
@@ -18,7 +31,7 @@ function parseUnitCoord(raw: unknown, field: string, requirePositive = false): n
 	if (requirePositive && raw <= 0) {
 		throw new NshHostError("INVALID_ARGS", `Invalid anchor ${field}`);
 	}
-	return raw;
+	return raw === 0 ? 0 : raw;
 }
 
 function parseOptionalImageDim(raw: unknown, field: string): number | undefined {
@@ -61,25 +74,25 @@ function parseSanitizedText(
 }
 
 function applyImageDims(a: Record<string, unknown>, out: MutableAnchor): void {
-	const imageWidth = parseOptionalImageDim(a.imageWidth, "imageWidth");
-	const imageHeight = parseOptionalImageDim(a.imageHeight, "imageHeight");
+	const imageWidth = parseOptionalImageDim(own(a, "imageWidth"), "imageWidth");
+	const imageHeight = parseOptionalImageDim(own(a, "imageHeight"), "imageHeight");
 	if (imageWidth !== undefined) out.imageWidth = imageWidth;
 	if (imageHeight !== undefined) out.imageHeight = imageHeight;
 }
 
 function applyImagePin(a: Record<string, unknown>, out: MutableAnchor): void {
-	out.x = parseUnitCoord(a.x, "x");
-	out.y = parseUnitCoord(a.y, "y");
-	parseZeroOrUndefined(a.width, "width");
-	parseZeroOrUndefined(a.height, "height");
+	out.x = parseUnitCoord(own(a, "x"), "x");
+	out.y = parseUnitCoord(own(a, "y"), "y");
+	parseZeroOrUndefined(own(a, "width"), "width");
+	parseZeroOrUndefined(own(a, "height"), "height");
 	applyImageDims(a, out);
 }
 
 function applyImageRegion(a: Record<string, unknown>, out: MutableAnchor): void {
-	const x = parseUnitCoord(a.x, "x");
-	const y = parseUnitCoord(a.y, "y");
-	const rawWidth = parseUnitCoord(a.width, "width", true);
-	const rawHeight = parseUnitCoord(a.height, "height", true);
+	const x = parseUnitCoord(own(a, "x"), "x");
+	const y = parseUnitCoord(own(a, "y"), "y");
+	const rawWidth = parseUnitCoord(own(a, "width"), "width", true);
+	const rawHeight = parseUnitCoord(own(a, "height"), "height", true);
 	if (x + rawWidth > REGION_SUM_TOLERANCE || y + rawHeight > REGION_SUM_TOLERANCE) {
 		throw new NshHostError("INVALID_ARGS", "Invalid image_region bounds");
 	}
@@ -96,29 +109,30 @@ function applyImageRegion(a: Record<string, unknown>, out: MutableAnchor): void 
 }
 
 function applyWebElement(a: Record<string, unknown>, out: MutableAnchor): void {
-	const selector = parseSanitizedText(a.selector, "selector", MAX_SELECTOR_LENGTH, false);
+	const selector = parseSanitizedText(own(a, "selector"), "selector", MAX_SELECTOR_LENGTH, false);
+	const rawTag = own(a, "tagName");
 	let tagName: string | undefined;
-	if (a.tagName !== undefined) {
-		if (
-			typeof a.tagName !== "string" ||
-			a.tagName.length > MAX_TAG_NAME_LENGTH ||
-			!TAG_NAME_RE.test(a.tagName)
-		) {
+	if (rawTag !== undefined) {
+		if (typeof rawTag !== "string" || rawTag.length > MAX_TAG_NAME_LENGTH || !TAG_NAME_RE.test(rawTag)) {
 			throw new NshHostError("INVALID_ARGS", "Invalid anchor tagName");
 		}
-		tagName = a.tagName;
+		tagName = rawTag;
 	}
 	if (!selector && !tagName) {
 		throw new NshHostError("INVALID_ARGS", "web_element anchor requires selector or tagName");
 	}
 	if (selector !== undefined) out.selector = selector;
 	if (tagName !== undefined) out.tagName = tagName;
-	const elementText = parseSanitizedText(a.elementText, "elementText", MAX_ELEMENT_TEXT_LENGTH, true);
+	const elementText = parseSanitizedText(own(a, "elementText"), "elementText", MAX_ELEMENT_TEXT_LENGTH, true);
 	if (elementText !== undefined) out.elementText = elementText;
-	const x = a.x !== undefined ? parseUnitCoord(a.x, "x") : undefined;
-	const y = a.y !== undefined ? parseUnitCoord(a.y, "y") : undefined;
-	let width = a.width !== undefined ? parseUnitCoord(a.width, "width") : undefined;
-	let height = a.height !== undefined ? parseUnitCoord(a.height, "height") : undefined;
+	const rawX = own(a, "x");
+	const rawY = own(a, "y");
+	const rawW = own(a, "width");
+	const rawH = own(a, "height");
+	const x = rawX !== undefined ? parseUnitCoord(rawX, "x") : undefined;
+	const y = rawY !== undefined ? parseUnitCoord(rawY, "y") : undefined;
+	let width = rawW !== undefined ? parseUnitCoord(rawW, "width") : undefined;
+	let height = rawH !== undefined ? parseUnitCoord(rawH, "height") : undefined;
 	if (x !== undefined && width !== undefined) {
 		if (x + width > REGION_SUM_TOLERANCE) {
 			throw new NshHostError("INVALID_ARGS", "Invalid web_element horizontal bounds");
@@ -211,6 +225,14 @@ export function formatWebElementLine(
 		attrs.push(`box="${escapeAttr(box)}"`);
 	}
 	const attrStr = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
-	if (anchor.elementText) return `      <element${attrStr}>${escapeText(anchor.elementText)}</element>`;
+	if (anchor.elementText) {
+		const singleLine = anchor.elementText
+			.replaceAll("\r\n", " ")
+			.replaceAll("\r", " ")
+			.replaceAll("\n", " ")
+			.replaceAll(STRIP_CONTROL_RE, "")
+			.trim();
+		if (singleLine) return `      <element${attrStr}>${escapeText(singleLine)}</element>`;
+	}
 	return `      <element${attrStr} />`;
 }

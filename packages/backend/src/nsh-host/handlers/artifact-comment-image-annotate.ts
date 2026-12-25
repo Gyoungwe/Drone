@@ -14,6 +14,9 @@ const RED: Rgb = [225, 29, 72];
 const WHITE: Rgb = [255, 255, 255];
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_ANNOTATE_PIXELS = 4_000_000;
+const MAX_ANNOTATE_EDGE = 4_096;
+const MAX_PNG_CHUNKS = 4_096;
+const MAX_IDAT_BYTES = 16 * 1024 * 1024;
 
 const FONT_5X7: Readonly<Record<string, readonly string[]>> = {
 	"#": ["01010", "11111", "01010", "01010", "11111", "01010", "00000"],
@@ -97,51 +100,63 @@ function unfilterPngRgba(inflated: Buffer, width: number, height: number, bpp: n
 	return rgba;
 }
 
+function parsePngIhdr(buf: Buffer, start: number): { width: number; height: number; bpp: number } | null {
+	const width = buf.readUInt32BE(start);
+	const height = buf.readUInt32BE(start + 4);
+	const colorType = buf[start + 9] ?? -1;
+	const valid =
+		buf[start + 8] === 8 &&
+		(colorType === 2 || colorType === 6) &&
+		buf[start + 10] === 0 &&
+		buf[start + 11] === 0 &&
+		buf[start + 12] === 0 &&
+		width > 0 &&
+		height > 0 &&
+		width <= MAX_ANNOTATE_EDGE &&
+		height <= MAX_ANNOTATE_EDGE &&
+		width * height <= MAX_ANNOTATE_PIXELS;
+	return valid ? { width, height, bpp: colorType === 6 ? 4 : 3 } : null;
+}
+
 function decodePngRgba(buf: Buffer): { width: number; height: number; rgba: Uint8Array } | null {
 	if (buf.length < 33 || !buf.subarray(0, 8).equals(PNG_SIG)) return null;
-	let width = 0;
-	let height = 0;
-	let colorType = -1;
+	let ihdr: { width: number; height: number; bpp: number } | null = null;
+	let chunkCount = 0;
+	let idatBytes = 0;
 	const idatParts: Buffer[] = [];
-	let offset = 8;
-	while (offset + 12 <= buf.length) {
+	for (let offset = 8; offset + 12 <= buf.length; ) {
+		chunkCount += 1;
+		if (chunkCount > MAX_PNG_CHUNKS) return null;
 		const len = buf.readUInt32BE(offset);
 		const type = buf.subarray(offset + 4, offset + 8).toString("ascii");
 		const dataStart = offset + 8;
 		const dataEnd = dataStart + len;
 		if (dataEnd + 4 > buf.length) return null;
-		if (type === "IHDR" && len === 13) {
-			width = buf.readUInt32BE(dataStart);
-			height = buf.readUInt32BE(dataStart + 4);
-			colorType = buf[dataStart + 9] ?? -1;
-			if (
-				buf[dataStart + 8] !== 8 ||
-				(colorType !== 2 && colorType !== 6) ||
-				buf[dataStart + 10] !== 0 ||
-				buf[dataStart + 11] !== 0 ||
-				buf[dataStart + 12] !== 0
-			)
-				return null;
+		if (chunkCount === 1 && (type !== "IHDR" || len !== 13)) return null;
+		if (type === "IHDR") {
+			if (ihdr || len !== 13) return null;
+			ihdr = parsePngIhdr(buf, dataStart);
+			if (!ihdr) return null;
 		} else if (type === "IDAT") {
+			idatBytes += len;
+			if (idatBytes > MAX_IDAT_BYTES) return null;
 			idatParts.push(buf.subarray(dataStart, dataEnd));
 		} else if (type === "IEND") {
 			break;
 		}
 		offset = dataEnd + 4;
 	}
-	if (width <= 0 || height <= 0 || width * height > MAX_ANNOTATE_PIXELS || idatParts.length === 0)
-		return null;
-	const bpp = colorType === 6 ? 4 : 3;
-	const expectedBytes = height * (width * bpp + 1);
+	if (!ihdr || idatParts.length === 0) return null;
+	const expectedBytes = ihdr.height * (ihdr.width * ihdr.bpp + 1);
 	let inflated: Buffer;
 	try {
-		inflated = inflateSync(Buffer.concat(idatParts), { maxOutputLength: expectedBytes });
+		inflated = inflateSync(Buffer.concat(idatParts, idatBytes), { maxOutputLength: expectedBytes });
 	} catch {
 		return null;
 	}
 	if (inflated.length !== expectedBytes) return null;
-	const rgba = unfilterPngRgba(inflated, width, height, bpp);
-	return rgba ? { width, height, rgba } : null;
+	const rgba = unfilterPngRgba(inflated, ihdr.width, ihdr.height, ihdr.bpp);
+	return rgba ? { width: ihdr.width, height: ihdr.height, rgba } : null;
 }
 
 function encodePngRgba(width: number, height: number, rgba: Uint8Array): Buffer {
@@ -261,29 +276,40 @@ function drawBadge(rgba: Uint8Array, w: number, h: number, rawX: number, rawY: n
 /** Draws high-contrast numbered red pins/boxes onto an 8-bit RGB/RGBA PNG overview buffer. */
 export function annotatePngOverview(pngBuf: Buffer, markers: readonly OverviewMarker[]): Buffer | null {
 	if (markers.length === 0) return pngBuf;
-	const decoded = decodePngRgba(pngBuf);
-	if (!decoded) return null;
-	const { width, height, rgba } = decoded;
-	const stroke = Math.max(2, Math.min(4, Math.round(Math.min(width, height) / 220)));
-	for (const m of markers) {
-		if (m.kind === "image_region" && m.width !== undefined && m.height !== undefined) {
-			const rx = Math.round(m.x * width);
-			const ry = Math.round(m.y * height);
-			const rw = Math.max(6, Math.round(m.width * width));
-			const rh = Math.max(6, Math.round(m.height * height));
-			strokeRect(rgba, width, height, rx - 1, ry - 1, rw + 2, rh + 2, stroke + 2, WHITE);
-			strokeRect(rgba, width, height, rx, ry, rw, rh, stroke, RED);
-			drawBadge(rgba, width, height, rx, Math.max(2, ry - 22), m.index);
-		} else {
-			const cx = Math.round(m.x * width);
-			const cy = Math.round(m.y * height);
-			const radius = Math.max(10, Math.min(20, Math.round(Math.min(width, height) * 0.024)));
-			drawCircle(rgba, width, height, cx, cy, radius, stroke + 2, WHITE);
-			drawCircle(rgba, width, height, cx, cy, radius, stroke, RED);
-			fillRect(rgba, width, height, cx - 2, cy - 2, 5, 5, WHITE);
-			fillRect(rgba, width, height, cx - 1, cy - 1, 3, 3, RED);
-			drawBadge(rgba, width, height, cx + radius + 3, cy - radius, m.index);
+	try {
+		const decoded = decodePngRgba(pngBuf);
+		if (!decoded) return null;
+		const { width, height, rgba } = decoded;
+		const stroke = Math.max(2, Math.min(4, Math.round(Math.min(width, height) / 220)));
+		for (const m of markers) {
+			if (!Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+			if (
+				m.kind === "image_region" &&
+				m.width !== undefined &&
+				m.height !== undefined &&
+				Number.isFinite(m.width) &&
+				Number.isFinite(m.height)
+			) {
+				const rx = Math.round(m.x * width);
+				const ry = Math.round(m.y * height);
+				const rw = Math.max(6, Math.round(m.width * width));
+				const rh = Math.max(6, Math.round(m.height * height));
+				strokeRect(rgba, width, height, rx - 1, ry - 1, rw + 2, rh + 2, stroke + 2, WHITE);
+				strokeRect(rgba, width, height, rx, ry, rw, rh, stroke, RED);
+				drawBadge(rgba, width, height, rx, Math.max(2, ry - 22), m.index);
+			} else {
+				const cx = Math.round(m.x * width);
+				const cy = Math.round(m.y * height);
+				const radius = Math.max(10, Math.min(20, Math.round(Math.min(width, height) * 0.024)));
+				drawCircle(rgba, width, height, cx, cy, radius, stroke + 2, WHITE);
+				drawCircle(rgba, width, height, cx, cy, radius, stroke, RED);
+				fillRect(rgba, width, height, cx - 2, cy - 2, 5, 5, WHITE);
+				fillRect(rgba, width, height, cx - 1, cy - 1, 3, 3, RED);
+				drawBadge(rgba, width, height, cx + radius + 3, cy - radius, m.index);
+			}
 		}
+		return encodePngRgba(width, height, rgba);
+	} catch {
+		return null;
 	}
-	return encodePngRgba(width, height, rgba);
 }

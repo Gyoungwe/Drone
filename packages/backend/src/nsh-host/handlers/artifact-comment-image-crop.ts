@@ -7,6 +7,22 @@ import type { ImageInput } from "@drone/shared";
 import type { ArtifactCommentRef, NshHostContext } from "../types";
 import { annotatePngOverview, type OverviewMarker } from "./artifact-comment-image-annotate";
 import {
+	buildWin32CropEnv,
+	type CropRect,
+	computeCropRect,
+	detectSupportedRasterMagic,
+	isValidTransformParams,
+	MIME_EXT,
+	readSupportedRasterDimensions,
+	resolvePowerShellExe,
+	type SupportedRasterMime,
+	WIN32_IMAGE_SCRIPT,
+} from "./artifact-comment-image-meta";
+import { normalizeArtifactRelativePath } from "./artifact-comment-reanchor";
+import { assertPathWithinRoots, publicPath, readOnlyWorkspacePath } from "./workspace";
+import { detectRasterMagic, MAX_RASTER_BYTES, openVerifiedRegularImage } from "./workspace-image-thumbnail";
+
+export {
 	CROP_MAX_EDGE_PIN,
 	CROP_MAX_EDGE_REGION,
 	CROP_MIN_EDGE_PIN,
@@ -16,19 +32,6 @@ import {
 	readSupportedRasterDimensions,
 	type SupportedRasterMime,
 } from "./artifact-comment-image-meta";
-import { normalizeArtifactRelativePath } from "./artifact-comment-reanchor";
-import { assertPathWithinRoots, publicPath, readOnlyWorkspacePath } from "./workspace";
-import { detectRasterMagic, MAX_RASTER_BYTES, openVerifiedRegularImage } from "./workspace-image-thumbnail";
-
-export type { CropRect, SupportedRasterMime };
-export {
-	CROP_MAX_EDGE_PIN,
-	CROP_MAX_EDGE_REGION,
-	CROP_MIN_EDGE_PIN,
-	computeCropRect,
-	detectSupportedRasterMagic,
-	readSupportedRasterDimensions,
-};
 
 export const MAX_DERIVED_IMAGES_PER_TURN = 6;
 export const OVERVIEW_MAX_EDGE = 960;
@@ -61,17 +64,6 @@ export interface ImageCropOptions {
 	readonly runExec?: CropExecFn;
 }
 
-const WIN32_IMAGE_SCRIPT =
-	"Add-Type -AssemblyName System.Drawing; $src=[System.Drawing.Image]::FromFile($env:DRONE_CROP_IN); try { $x=[int]$env:DRONE_CROP_X; $y=[int]$env:DRONE_CROP_Y; $w=[int]$env:DRONE_CROP_W; $h=[int]$env:DRONE_CROP_H; $m=[int]$env:DRONE_MAX_EDGE; $ow=$w; $oh=$h; if ($m -gt 0 -and [Math]::Max($w,$h) -gt $m) { $s=$m/[double][Math]::Max($w,$h); $ow=[Math]::Max(1,[int][Math]::Round($w*$s)); $oh=[Math]::Max(1,[int][Math]::Round($h*$s)) }; $b=New-Object System.Drawing.Bitmap($ow,$oh); try { $g=[System.Drawing.Graphics]::FromImage($b); try { $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($src,(New-Object System.Drawing.Rectangle(0,0,$ow,$oh)),(New-Object System.Drawing.Rectangle($x,$y,$w,$h)),[System.Drawing.GraphicsUnit]::Pixel) } finally { $g.Dispose() }; $f=if($env:DRONE_OUT_FMT -eq 'jpeg'){[System.Drawing.Imaging.ImageFormat]::Jpeg}else{[System.Drawing.Imaging.ImageFormat]::Png}; $b.Save($env:DRONE_CROP_OUT,$f) } finally { $b.Dispose() } } finally { $src.Dispose() }";
-
-const MIME_EXT: Record<SupportedRasterMime, string> = {
-	"image/jpeg": ".jpg",
-	"image/gif": ".gif",
-	"image/webp": ".webp",
-	"image/bmp": ".bmp",
-	"image/png": ".png",
-};
-
 function defaultRunExec(
 	file: string,
 	args: readonly string[],
@@ -87,6 +79,76 @@ function defaultRunExec(
 	});
 }
 
+async function execPlatformTransform(params: {
+	dir: string;
+	inPath: string;
+	cropPath: string;
+	outPath: string;
+	rect: CropRect;
+	maxEdge: number;
+	outFmt: "png" | "jpeg";
+	platform: "darwin" | "win32";
+	runExec: CropExecFn;
+	fullImage: boolean;
+}): Promise<string> {
+	const { dir, inPath, cropPath, outPath, rect, maxEdge, outFmt, platform, runExec, fullImage } = params;
+	if (platform === "darwin") {
+		const env = { PATH: "/usr/bin:/bin", TMPDIR: dir };
+		if (fullImage && maxEdge > 0) {
+			await runExec(
+				"/usr/bin/sips",
+				["-Z", String(maxEdge), "-s", "format", outFmt, inPath, "--out", outPath],
+				{
+					timeout: TOOL_TIMEOUT_MS,
+					env,
+				},
+			);
+			return outPath;
+		}
+		const cropArgs = [
+			"--cropOffset",
+			String(rect.y),
+			String(rect.x),
+			"--cropToHeightWidth",
+			String(rect.height),
+			String(rect.width),
+			"-s",
+			"format",
+			outFmt,
+			inPath,
+			"--out",
+			cropPath,
+		];
+		await runExec("/usr/bin/sips", cropArgs, { timeout: TOOL_TIMEOUT_MS, env });
+		if (maxEdge > 0 && Math.max(rect.width, rect.height) > maxEdge) {
+			await runExec(
+				"/usr/bin/sips",
+				["-Z", String(maxEdge), "-s", "format", outFmt, cropPath, "--out", outPath],
+				{
+					timeout: TOOL_TIMEOUT_MS,
+					env,
+				},
+			);
+			return outPath;
+		}
+		return cropPath;
+	}
+	await runExec(resolvePowerShellExe(), ["-NoProfile", "-NonInteractive", "-Command", WIN32_IMAGE_SCRIPT], {
+		timeout: TOOL_TIMEOUT_MS,
+		env: buildWin32CropEnv({
+			DRONE_CROP_IN: inPath,
+			DRONE_CROP_OUT: outPath,
+			DRONE_CROP_X: String(rect.x),
+			DRONE_CROP_Y: String(rect.y),
+			DRONE_CROP_W: String(rect.width),
+			DRONE_CROP_H: String(rect.height),
+			DRONE_MAX_EDGE: String(maxEdge),
+			DRONE_OUT_FMT: outFmt,
+		}),
+	});
+	return outPath;
+}
+
 async function runImageTransform(
 	srcBuf: Buffer,
 	mime: SupportedRasterMime,
@@ -95,65 +157,37 @@ async function runImageTransform(
 	outFmt: "png" | "jpeg",
 	platform: NodeJS.Platform,
 	runExec: CropExecFn,
+	fullImage = false,
 ): Promise<{ buf: Buffer; mimeType: "image/png" | "image/jpeg" } | null> {
-	if (platform !== "darwin" && platform !== "win32") return null;
-	const dir = await mkdtemp(join(tmpdir(), "drone-crop-"));
+	if ((platform !== "darwin" && platform !== "win32") || !isValidTransformParams(rect, maxEdge)) return null;
+	const dir = resolve(await mkdtemp(join(tmpdir(), "drone-crop-")));
 	try {
 		await chmod(dir, 0o700);
-		const inPath = join(dir, `in${MIME_EXT[mime]}`);
 		const ext = outFmt === "jpeg" ? "jpg" : "png";
+		const inPath = join(dir, `in${MIME_EXT[mime]}`);
 		const cropPath = join(dir, `crop.${ext}`);
 		const outPath = join(dir, `out.${ext}`);
+		if (inPath.startsWith("-") || cropPath.startsWith("-") || outPath.startsWith("-")) return null;
 		await writeFile(inPath, srcBuf, { mode: 0o600 });
-		let finalPath = cropPath;
-		if (platform === "darwin") {
-			await runExec(
-				"/usr/bin/sips",
-				[
-					"--cropOffset",
-					String(rect.y),
-					String(rect.x),
-					"--cropToHeightWidth",
-					String(rect.height),
-					String(rect.width),
-					"-s",
-					"format",
-					outFmt,
-					inPath,
-					"--out",
-					cropPath,
-				],
-				{ timeout: TOOL_TIMEOUT_MS },
-			);
-			if (maxEdge > 0 && Math.max(rect.width, rect.height) > maxEdge) {
-				await runExec(
-					"/usr/bin/sips",
-					["-Z", String(maxEdge), "-s", "format", outFmt, cropPath, "--out", outPath],
-					{ timeout: TOOL_TIMEOUT_MS },
-				);
-				finalPath = outPath;
-			}
-		} else {
-			await runExec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN32_IMAGE_SCRIPT], {
-				timeout: TOOL_TIMEOUT_MS,
-				env: {
-					...process.env,
-					DRONE_CROP_IN: inPath,
-					DRONE_CROP_OUT: outPath,
-					DRONE_CROP_X: String(rect.x),
-					DRONE_CROP_Y: String(rect.y),
-					DRONE_CROP_W: String(rect.width),
-					DRONE_CROP_H: String(rect.height),
-					DRONE_MAX_EDGE: String(maxEdge),
-					DRONE_OUT_FMT: outFmt,
-				},
-			});
-			finalPath = outPath;
-		}
+		const finalPath = await execPlatformTransform({
+			dir,
+			inPath,
+			cropPath,
+			outPath,
+			rect,
+			maxEdge,
+			outFmt,
+			platform,
+			runExec,
+			fullImage,
+		});
 		const outBuf = await readFile(finalPath);
 		if (outBuf.length === 0 || outBuf.length > MAX_DERIVED_IMAGE_BYTES) return null;
 		const detected = detectRasterMagic(outBuf);
-		return detected === "image/png" || detected === "image/jpeg" ? { buf: outBuf, mimeType: detected } : null;
+		if (detected !== "image/png" && detected !== "image/jpeg") return null;
+		const outDims = readSupportedRasterDimensions(outBuf, detected);
+		if (!outDims || (maxEdge > 0 && Math.max(outDims.width, outDims.height) > maxEdge + 1)) return null;
+		return { buf: outBuf, mimeType: detected };
 	} catch {
 		return null;
 	} finally {
@@ -162,16 +196,23 @@ async function runImageTransform(
 }
 
 async function loadSafeRasterFile(ctx: NshHostContext, canonCwd: string, relPath: string) {
-	const unresolved = resolve(canonCwd, normalizeArtifactRelativePath(relPath));
-	if (extname(unresolved).toLowerCase() === ".svg") return null;
-	const rawInfo = lstatSync(unresolved, { throwIfNoEntry: false });
-	if (!rawInfo || rawInfo.isSymbolicLink() || !rawInfo.isFile()) return null;
+	const normRel = normalizeArtifactRelativePath(relPath);
+	let cur = canonCwd;
+	let leafInfo: ReturnType<typeof lstatSync> | undefined;
+	for (const seg of normRel.split("/")) {
+		cur = join(cur, seg);
+		leafInfo = lstatSync(cur, { throwIfNoEntry: false });
+		if (!leafInfo || leafInfo.isSymbolicLink()) return null;
+	}
+	const unresolved = resolve(canonCwd, normRel);
+	if (extname(unresolved).toLowerCase() === ".svg" || !leafInfo?.isFile()) return null;
 	const safePath = await publicPath(ctx, await assertPathWithinRoots(unresolved, [canonCwd]));
-	if ((await realpath(safePath).catch(() => "")) !== safePath) return null;
+	if (extname(safePath).toLowerCase() === ".svg" || (await realpath(safePath).catch(() => "")) !== safePath)
+		return null;
 	const { buf } = await openVerifiedRegularImage(safePath, MAX_RASTER_BYTES);
 	const mime = detectSupportedRasterMagic(buf);
-	if (!mime) return null;
-	return { buf, mime, dims: readSupportedRasterDimensions(buf, mime) };
+	const dims = mime ? readSupportedRasterDimensions(buf, mime) : undefined;
+	return mime && dims ? { buf, mime, dims } : null;
 }
 
 async function processImageFile(
@@ -187,13 +228,7 @@ async function processImageFile(
 ): Promise<void> {
 	const loaded = await loadSafeRasterFile(ctx, canonCwd, relPath).catch(() => null);
 	if (!loaded) return;
-	const first = items[0]?.ref.anchor;
-	const dims =
-		loaded.dims ??
-		(first?.imageWidth && first?.imageHeight
-			? { width: first.imageWidth, height: first.imageHeight }
-			: undefined);
-	if (!dims) return;
+	const { dims } = loaded;
 
 	const remaining = maxImages - images.length;
 	let overviewAttached = false;
@@ -209,6 +244,7 @@ async function processImageFile(
 						"png",
 						platform,
 						runExec,
+						true,
 					);
 		if (overviewRes) {
 			const markers: OverviewMarker[] = items
@@ -295,7 +331,17 @@ export async function buildCommentVisualContext(
 	const images: ImageInput[] = [];
 	for (const [relPath, items] of byFile) {
 		if (images.length >= maxImages) break;
-		await processImageFile(ctx, canonCwd, relPath, items, images, byRefId, maxImages, platform, runExec);
+		await processImageFile(
+			ctx,
+			canonCwd,
+			relPath,
+			items,
+			images,
+			byRefId,
+			maxImages,
+			platform,
+			runExec,
+		).catch(() => undefined);
 	}
 	return { images, byRefId };
 }

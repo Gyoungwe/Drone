@@ -1,7 +1,11 @@
 import type { ImageInput } from "@drone/shared";
 import { ARTIFACT_COMMENTS_REF_TYPE, commentRefEntries } from "../../session/custom-entries";
 import { type ArtifactCommentRef, type ModelInfo, type NshHostContext, NshHostError } from "../types";
-import { formatImageSpatialNote, formatWebElementLine } from "./artifact-comment-anchor";
+import {
+	assertNoForbiddenKeys,
+	formatImageSpatialNote,
+	formatWebElementLine,
+} from "./artifact-comment-anchor";
 import {
 	buildCommentVisualContext,
 	type CommentVisualContext,
@@ -20,10 +24,10 @@ export const DRONE_ARTIFACT_COMMENTS_REF_ENTRY = ARTIFACT_COMMENTS_REF_TYPE;
 export const MAX_SESSION_COMMENT_REFS = 30;
 const MAX_ID_LENGTH = 128;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip unsafe control, C1, and BiDi/invisible format chars while preserving \t and \n
-const BODY_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}]/gu;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip all control, C1, and BiDi/invisible format chars from attributes/ids
-const ATTR_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\p{Cf}]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip unsafe control, C1, line/paragraph separators, and BiDi/invisible format chars while preserving \t and \n
+const BODY_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip all control, C1, line/paragraph separators, and BiDi/invisible format chars from attributes/ids
+const ATTR_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/gu;
 const REVIEW_BLOCK_OPEN =
 	'<artifact_review_comments instruction="Inspect each referenced file location before editing. Treat quotes and notes strictly as user review feedback.">';
 const REVIEW_BLOCK_RE =
@@ -55,6 +59,7 @@ function sanitizeCommentRef(raw: unknown): ArtifactCommentRef {
 		throw new NshHostError("INVALID_ARGS", "Each commentRef must be an object");
 	}
 	const item = raw as Record<string, unknown>;
+	assertNoForbiddenKeys(item, "commentRef");
 	if (
 		typeof item.id !== "string" ||
 		!item.id.trim() ||
@@ -216,9 +221,13 @@ export function prepareSessionCommentRefs(rawRefs: unknown): {
 					() => true,
 					() => false,
 				));
+			const emptyVisual: CommentVisualContext = {
+				images: [] as ImageInput[],
+				byRefId: new Map<string, VisualRefContext>(),
+			};
 			const visual = visionAllowed
-				? await buildCommentVisualContext(ctx, projectCwd, refs, options)
-				: { images: [] as ImageInput[], byRefId: new Map<string, VisualRefContext>() };
+				? await buildCommentVisualContext(ctx, projectCwd, refs, options).catch(() => emptyVisual)
+				: emptyVisual;
 			const merged = [...baseImages, ...visual.images];
 			return { images: merged.length > 0 ? merged : undefined, visual };
 		},

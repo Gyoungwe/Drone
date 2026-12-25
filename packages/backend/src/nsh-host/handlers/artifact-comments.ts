@@ -19,7 +19,7 @@ import type {
 	RpcHandler,
 } from "../types";
 import { NshHostError } from "../types";
-import { applyExtendedAnchorFields } from "./artifact-comment-anchor";
+import { applyExtendedAnchorFields, assertNoForbiddenKeys } from "./artifact-comment-anchor";
 import {
 	normalizeArtifactRelativePath,
 	optInt,
@@ -127,6 +127,7 @@ export function parseArtifactCommentAnchor(raw: unknown): ArtifactCommentAnchor 
 	if (!raw || typeof raw !== "object" || Array.isArray(raw))
 		throw new NshHostError("INVALID_ARGS", "Comment anchor must be an object");
 	const a = raw as Record<string, unknown>;
+	assertNoForbiddenKeys(a, "anchor");
 	if (typeof a.kind !== "string" || !ANCHOR_KINDS.has(a.kind as ArtifactCommentAnchorKind))
 		throw new NshHostError("INVALID_ARGS", "Invalid comment anchor kind");
 	const startLine = optInt(a.startLine, "startLine", 1);

@@ -9,6 +9,7 @@ import { reanchorComments } from "../src/nsh-host/handlers/artifact-comment-rean
 import { parseArtifactCommentAnchor } from "../src/nsh-host/handlers/artifact-comments";
 import {
 	formatArtifactReviewCommentsPrompt,
+	sanitizeCommentRefs,
 	stripArtifactReviewCommentsBlock,
 } from "../src/nsh-host/handlers/session-comments";
 import { createNshRouter } from "../src/nsh-host/router";
@@ -281,4 +282,108 @@ it("I622-A: formats sanitized web_element metadata and preserves legacy anchor f
 	const legacyOnly = formatArtifactReviewCommentsPrompt([legacyRef]);
 	expect(legacyOnly).not.toContain("<location>");
 	expect(legacyOnly).not.toContain("<element");
+});
+
+it("I622-A security: rejects prototype pollution keys, inherited coords, float image dims, and strips U+2028/U+2029", () => {
+	const protoAnchor = JSON.parse('{"kind":"image_pin","x":0.5,"y":0.5,"__proto__":{"polluted":true}}');
+	const ctorAnchor = JSON.parse('{"kind":"web_element","tagName":"div","constructor":{"x":1}}');
+	const prototypeAnchor = JSON.parse('{"kind":"lines","startLine":1,"prototype":{}}');
+	expect(() => parseArtifactCommentAnchor(protoAnchor)).toThrowError(/Forbidden/);
+	expect(() => parseArtifactCommentAnchor(ctorAnchor)).toThrowError(/Forbidden/);
+	expect(() => parseArtifactCommentAnchor(prototypeAnchor)).toThrowError(/Forbidden/);
+
+	const protoRef = JSON.parse(
+		'[{"id":"c1","relativePath":"a.png","anchor":{"kind":"image_pin","x":0.5,"y":0.5},"body":"hi","__proto__":{"x":1}}]',
+	);
+	expect(() => sanitizeCommentRefs(protoRef)).toThrowError(/Forbidden/);
+
+	const inherited = Object.assign(Object.create({ x: 0.5, y: 0.5 }), { kind: "image_pin" });
+	expect(() => parseArtifactCommentAnchor(inherited)).toThrowError(/Invalid anchor x/);
+
+	expect(() =>
+		parseArtifactCommentAnchor({ kind: "image_pin", x: 0.5, y: 0.5, imageWidth: 120.5 }),
+	).toThrowError(/Invalid anchor imageWidth/);
+
+	const negZero = parseArtifactCommentAnchor({ kind: "image_pin", x: -0, y: -0 });
+	expect(Object.is(negZero.x, 0)).toBe(true);
+	expect(Object.is(negZero.y, 0)).toBe(true);
+
+	const web = parseArtifactCommentAnchor({
+		kind: "web_element",
+		selector: 'div[data-x="1"]\u2028\u2029</element>',
+		tagName: "div",
+		elementText: "line1\u2028line2\u2029</artifact_review_comments>",
+	});
+	expect(web.selector).not.toMatch(/[\u2028\u2029]/);
+	expect(web.elementText).not.toMatch(/[\u2028\u2029]/);
+	const block = formatArtifactReviewCommentsPrompt([
+		{ id: "w-sec", relativePath: "chart.html", anchor: web, body: "Fix\u2028spacing" },
+	]);
+	expect(block).not.toMatch(/[\u2028\u2029]/);
+	expect(block).toContain("&quot;");
+	expect(block).toContain("&lt;/artifact_review_comments&gt;");
+});
+
+it("I622-A security: degrades gracefully without images when active model does not support vision", async () => {
+	const { workspace, ctx } = await makeTempEnv();
+	await writeFile(join(workspace, "fig2.png"), makeTinyPng(600, 400));
+	const promptMock = vi.fn().mockResolvedValue({ kind: "agent", assistantMessageId: "a-novision" });
+	const meta = {
+		sessionId: "s-novision",
+		cwd: workspace,
+		name: "TextOnly",
+		createdAt: 1000,
+		active: true,
+		readOnly: false,
+		model: { provider: "openai", modelId: "text-only" },
+	};
+	const router = createNshRouter({
+		...ctx,
+		backend: {
+			settings: {
+				listProviders: vi.fn().mockResolvedValue([
+					{
+						id: "openai",
+						name: "OpenAI",
+						configured: true,
+						models: [{ id: "text-only", name: "Text Only", imageInput: false, contextWindow: 128000 }],
+					},
+				]),
+			} as unknown as NonNullable<NshHostContext["backend"]["settings"]>,
+			models: {
+				getPrefs: vi.fn().mockResolvedValue({
+					hiddenProviders: [],
+					hiddenModels: {},
+					configuredProviders: ["openai"],
+				}),
+			} as unknown as NonNullable<NshHostContext["backend"]["models"]>,
+			sessions: {
+				listAllSessions: vi.fn().mockResolvedValue([meta]),
+				listActiveSessionRuntime: vi.fn().mockReturnValue([{ sessionId: "s-novision", streaming: false }]),
+				listArchivedSessionIds: vi.fn().mockResolvedValue([]),
+				prompt: promptMock,
+				appendCustomEntry: vi.fn(),
+			} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
+		},
+	});
+	await router.invoke("sessions.send", [
+		"s-novision",
+		"Check pin.",
+		undefined,
+		{
+			commentRefs: [
+				{
+					id: "p-nv",
+					relativePath: "fig2.png",
+					anchor: { kind: "image_pin", x: 0.5, y: 0.5, imageWidth: 600, imageHeight: 400 },
+					body: "Check center.",
+				},
+			],
+		},
+	]);
+	const sentPrompt = String(promptMock.mock.calls[0]?.[1] ?? "");
+	const sentImages = promptMock.mock.calls[0]?.[2];
+	expect(sentImages).toBeUndefined();
+	expect(sentPrompt).toContain("[图片批注 #1 · 定点坐标 x=50%, y=50%（原图 300, 200 px）]");
+	expect(sentPrompt).not.toContain("已附");
 });

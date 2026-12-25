@@ -11,6 +11,7 @@ import {
 	CROP_MAX_EDGE_REGION,
 	CROP_MIN_EDGE_PIN,
 	computeCropRect,
+	detectSupportedRasterMagic,
 	MAX_DERIVED_IMAGES_PER_TURN,
 	OVERVIEW_MAX_EDGE,
 	readSupportedRasterDimensions,
@@ -217,4 +218,107 @@ it("I622-A: blocks symlinks, SVG, fake extensions, and degrades gracefully on to
 		width: 320,
 		height: 240,
 	});
+});
+
+it("I622-A security: rejects fake BMP text, oversized dimensions, PNG decompression bombs, and chunk floods", () => {
+	const fakeBmpText = Buffer.from("BM: this plain text file should never pass BMP magic validation!");
+	expect(detectSupportedRasterMagic(fakeBmpText)).toBeNull();
+	expect(readSupportedRasterDimensions(fakeBmpText, "image/bmp")).toBeUndefined();
+
+	const makeCustomPng = (w: number, h: number, idat: Buffer, extraChunks = 0) => {
+		const ihdr = Buffer.alloc(13);
+		ihdr.writeUInt32BE(w, 0);
+		ihdr.writeUInt32BE(h, 4);
+		ihdr[8] = 8;
+		ihdr[9] = 2;
+		const mk = (type: string, data: Buffer) => {
+			const len = Buffer.alloc(4);
+			len.writeUInt32BE(data.length, 0);
+			return Buffer.concat([len, Buffer.from(type, "ascii"), data, Buffer.alloc(4)]);
+		};
+		const chunks: Buffer[] = [
+			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+			mk("IHDR", ihdr),
+		];
+		for (let i = 0; i < extraChunks; i += 1) chunks.push(mk("tEXt", Buffer.alloc(0)));
+		chunks.push(mk("IDAT", idat), mk("IEND", Buffer.alloc(0)));
+		return Buffer.concat(chunks);
+	};
+
+	const hugeHeaderPng = makeCustomPng(20_000, 20_000, deflateSync(Buffer.alloc(16)));
+	expect(readSupportedRasterDimensions(hugeHeaderPng, "image/png")).toBeUndefined();
+
+	const bombPng = makeCustomPng(10, 10, deflateSync(Buffer.alloc(512 * 1024, 0)));
+	expect(annotatePngOverview(bombPng, [{ index: 1, kind: "image_pin", x: 0.5, y: 0.5 }])).toBeNull();
+
+	const skinnyPng = makeCustomPng(1, 4_000_000, deflateSync(Buffer.alloc(16)));
+	expect(annotatePngOverview(skinnyPng, [{ index: 1, kind: "image_pin", x: 0.5, y: 0.5 }])).toBeNull();
+
+	const floodPng = makeCustomPng(4, 4, deflateSync(Buffer.alloc(4 * 13)), 4100);
+	expect(annotatePngOverview(floodPng, [{ index: 1, kind: "image_pin", x: 0.5, y: 0.5 }])).toBeNull();
+});
+
+it("I622-A security: rejects intra-workspace symlink dirs, oversized PNG headers, and isolates win32 PowerShell env", async () => {
+	const { workspace, ctx } = await makeTempEnv();
+	await mkdir(join(workspace, "real-dir"), { recursive: true });
+	await writeFile(join(workspace, "real-dir", "ok.png"), makeSolidPng(400, 300));
+	await writeFile(join(workspace, "-leading-dash.png"), makeSolidPng(400, 300));
+	const hugeIhdr = Buffer.alloc(13);
+	hugeIhdr.writeUInt32BE(20_000, 0);
+	hugeIhdr.writeUInt32BE(20_000, 4);
+	hugeIhdr[8] = 8;
+	hugeIhdr[9] = 2;
+	const hugeHeaderPng = Buffer.concat([
+		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]),
+		Buffer.from("IHDR", "ascii"),
+		hugeIhdr,
+		Buffer.alloc(4),
+	]);
+	await writeFile(join(workspace, "huge-header.png"), hugeHeaderPng);
+	const dirLinked = await symlink(join(workspace, "real-dir"), join(workspace, "link-dir")).then(
+		() => true,
+		() => false,
+	);
+	if (dirLinked) {
+		const symDirRes = await buildCommentVisualContext(ctx, workspace, [
+			{ id: "sd", relativePath: "link-dir/ok.png", anchor: { kind: "image_pin", x: 0.5, y: 0.5 }, body: "x" },
+		]);
+		expect(symDirRes.images).toEqual([]);
+	}
+	const hugeRes = await buildCommentVisualContext(ctx, workspace, [
+		{ id: "hg", relativePath: "huge-header.png", anchor: { kind: "image_pin", x: 0.5, y: 0.5 }, body: "x" },
+	]);
+	expect(hugeRes.images).toEqual([]);
+
+	const prevSecret = process.env.OPENAI_API_KEY;
+	process.env.OPENAI_API_KEY = "sk-secret-do-not-leak";
+	try {
+		const winExec = vi.fn().mockImplementation(async (_file, _args, opts) => {
+			expect(opts?.env?.OPENAI_API_KEY).toBeUndefined();
+			expect(opts?.env?.DRONE_CROP_IN).toMatch(/in\.png$/);
+			expect(opts?.env?.DRONE_CROP_OUT).toMatch(/out\.png$/);
+			await writeFile(String(opts?.env?.DRONE_CROP_OUT), makeSolidPng(200, 150));
+		});
+		const winRes = await buildCommentVisualContext(
+			ctx,
+			workspace,
+			[
+				{
+					id: "w1",
+					relativePath: "-leading-dash.png",
+					anchor: { kind: "image_pin", x: 0.5, y: 0.5 },
+					body: "dash file",
+				},
+			],
+			{ platform: "win32", runExec: winExec },
+		);
+		expect(winExec).toHaveBeenCalledTimes(1);
+		const scriptArg = String(winExec.mock.calls[0]?.[1]?.[3] ?? "");
+		expect(scriptArg).toContain("$ErrorActionPreference='Stop';");
+		expect(scriptArg).not.toContain("-leading-dash.png");
+		expect(winRes.images.length).toBe(2);
+	} finally {
+		if (prevSecret === undefined) delete process.env.OPENAI_API_KEY;
+		else process.env.OPENAI_API_KEY = prevSecret;
+	}
 });
