@@ -7,6 +7,7 @@ import type {
 	UpdateStateChangedEvent,
 	UpdateStatusSnapshot,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { compareSemver } from "../nsh-updater";
 import { hasEmbeddedNshPkgTrust } from "../nsh-updater-nshpkg";
 import {
 	type HotSlotsState,
@@ -16,6 +17,7 @@ import {
 } from "../nsh-updater-slots";
 import { isUpdateSkipped, resolveUpdatePreferences } from "../nsh-updater-staged";
 import { type NshHostContext, NshHostError } from "../types";
+import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import type { EvaluatedCheck } from "./updates-hot";
 import { countActiveRunningSessions } from "./updates-interrupted";
 
@@ -27,6 +29,10 @@ export const UPDATE_CHECK_INTERVAL_MS: Readonly<Record<UpdateCheckInterval, numb
 	manual: null,
 };
 export const UPDATE_BACKOFF_MS: readonly number[] = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
+const VALID_INTERVALS = new Set<UpdateCheckInterval>(["auto", "hours", "daily", "manual"]);
+const PREF_ALLOWED_KEYS = new Set(["autoDownloadUpdates", "checkInterval"]);
+const SKIP_ALLOWED_KEYS = new Set(["version", "seq", "clear"]);
+const MAX_VERSION_LEN = 64;
 
 export interface UpdateSchedulerHandle {
 	start(): void;
@@ -63,13 +69,40 @@ export function unregisterUpdateScheduler(ctx: NshHostContext): void {
 	schedulerRegistry.delete(ctx);
 }
 
-const VALID_INTERVALS = new Set<UpdateCheckInterval>(["auto", "hours", "daily", "manual"]);
+export function getUpdateScheduler(ctx: NshHostContext): UpdateSchedulerHandle | undefined {
+	return schedulerRegistry.get(ctx);
+}
+
+function assertStrictPlainObject(
+	raw: unknown,
+	allowedKeys: ReadonlySet<string>,
+	label: string,
+): Record<string, unknown> {
+	if (
+		!raw ||
+		typeof raw !== "object" ||
+		Array.isArray(raw) ||
+		Object.getPrototypeOf(raw) !== Object.prototype
+	) {
+		throw new NshHostError("INVALID_ARGUMENT", `${label} must be a plain object`);
+	}
+	if (Object.getOwnPropertySymbols(raw).length > 0) {
+		throw new NshHostError("INVALID_ARGUMENT", `${label} must not contain symbol keys`);
+	}
+	for (const key of Object.keys(raw)) {
+		if (!allowedKeys.has(key)) {
+			throw new NshHostError("INVALID_ARGUMENT", `Unknown ${label} key: ${key}`);
+		}
+	}
+	return raw as Record<string, unknown>;
+}
 
 export function persistPreferencesPatch(slotsDir: string, rawPatch: unknown): HotSlotsState {
-	if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch)) {
-		throw new NshHostError("INVALID_ARGUMENT", "Preferences patch must be an object");
-	}
-	const patch = rawPatch as UpdatePreferencesPatch;
+	const patch = assertStrictPlainObject(
+		rawPatch,
+		PREF_ALLOWED_KEYS,
+		"preferences patch",
+	) as UpdatePreferencesPatch;
 	if (patch.autoDownloadUpdates !== undefined && typeof patch.autoDownloadUpdates !== "boolean") {
 		throw new NshHostError("INVALID_ARGUMENT", "autoDownloadUpdates must be a boolean");
 	}
@@ -86,40 +119,66 @@ export function persistPreferencesPatch(slotsDir: string, rawPatch: unknown): Ho
 	return next;
 }
 
+function validateSkipVersionValue(rawVersion: unknown, prev: HotSlotsState): string | null {
+	if (rawVersion === undefined) return prev.lastCheckResult?.latestVersion ?? prev.activeVersion ?? null;
+	if (rawVersion === null) return null;
+	if (typeof rawVersion !== "string") {
+		throw new NshHostError("INVALID_ARGUMENT", "skipVersion.version must be a string or null");
+	}
+	const clean = rawVersion.trim().replace(/^v/, "");
+	let hasBadChar = false;
+	for (let i = 0; i < clean.length; i += 1) {
+		const code = clean.charCodeAt(i);
+		if (code <= 0x20 || code === 0x7f) {
+			hasBadChar = true;
+			break;
+		}
+	}
+	if (!clean || clean.length > MAX_VERSION_LEN || hasBadChar) {
+		throw new NshHostError("INVALID_ARGUMENT", "skipVersion.version must be a valid semver string");
+	}
+	compareSemver(clean, "0.0.0");
+	if (prev.lastCheckResult?.latestVersion && compareSemver(clean, prev.lastCheckResult.latestVersion) > 0) {
+		throw new NshHostError("INVALID_ARGUMENT", "Cannot skip a future version newer than latestVersion");
+	}
+	return clean;
+}
+
+function validateSkipSeqValue(rawSeq: unknown, prev: HotSlotsState): number | null {
+	if (rawSeq === undefined) return prev.lastCheckResult?.latestSeq ?? prev.activeSeq ?? null;
+	if (rawSeq === null) return null;
+	if (typeof rawSeq !== "number" || !Number.isSafeInteger(rawSeq) || rawSeq < 0) {
+		throw new NshHostError("INVALID_ARGUMENT", "skipVersion.seq must be a non-negative integer or null");
+	}
+	const knownMaxSeq = prev.lastCheckResult?.latestSeq;
+	if (typeof knownMaxSeq === "number" && knownMaxSeq > 0 && rawSeq > knownMaxSeq) {
+		throw new NshHostError("INVALID_ARGUMENT", "Cannot skip a future seq newer than latestSeq");
+	}
+	return rawSeq;
+}
+
 export function persistSkipVersion(slotsDir: string, rawInput: unknown): HotSlotsState {
 	const input =
-		rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as UpdateSkipInput) : {};
+		rawInput === undefined
+			? ({} as UpdateSkipInput)
+			: (assertStrictPlainObject(rawInput, SKIP_ALLOWED_KEYS, "skipVersion input") as UpdateSkipInput);
+	if (input.clear !== undefined && typeof input.clear !== "boolean") {
+		throw new NshHostError("INVALID_ARGUMENT", "skipVersion.clear must be a boolean");
+	}
 	const prev = readHotSlotsState(slotsDir);
 	if (input.clear === true) {
-		const cleared: HotSlotsState = {
-			...prev,
-			skippedVersion: null,
-			skippedSeq: null,
-			skippedAt: null,
-		};
+		const cleared: HotSlotsState = { ...prev, skippedVersion: null, skippedSeq: null, skippedAt: null };
 		writeHotSlotsStateAtomic(slotsDir, cleared);
 		return cleared;
 	}
-	const targetVersion =
-		typeof input.version === "string" && input.version.trim()
-			? input.version.trim().replace(/^v/, "")
-			: (prev.lastCheckResult?.latestVersion ?? prev.activeVersion ?? null);
-	const targetSeq =
-		typeof input.seq === "number" && Number.isSafeInteger(input.seq) && input.seq >= 0
-			? input.seq
-			: (prev.lastCheckResult?.latestSeq ?? prev.activeSeq ?? null);
 	const next: HotSlotsState = {
 		...prev,
-		skippedVersion: targetVersion,
-		skippedSeq: targetSeq,
+		skippedVersion: validateSkipVersionValue(input.version, prev),
+		skippedSeq: validateSkipSeqValue(input.seq, prev),
 		skippedAt: new Date().toISOString(),
 	};
 	writeHotSlotsStateAtomic(slotsDir, next);
 	return next;
-}
-
-export function getUpdateScheduler(ctx: NshHostContext): UpdateSchedulerHandle | undefined {
-	return schedulerRegistry.get(ctx);
 }
 
 export function buildUpdateStateChangedEvent(params: {
@@ -133,8 +192,9 @@ export function buildUpdateStateChangedEvent(params: {
 	const channel: UpdateChannel = snapshot.channel ?? "stable";
 	const version = snapshot.stagedVersion ?? snapshot.lastResult?.latestVersion ?? snapshot.currentVersion;
 	const seq = snapshot.stagedSeq ?? snapshot.lastResult?.latestSeq ?? snapshot.activeSeq ?? 0;
-	const notesZh = snapshot.notesZh ?? snapshot.lastResult?.notesZh ?? snapshot.lastResult?.releaseNotes ?? "";
-	const notesEn = snapshot.notesEn ?? snapshot.lastResult?.notesEn ?? snapshot.lastResult?.releaseNotes ?? "";
+	const fallback = sanitizeChangelogMarkdown(snapshot.lastResult?.releaseNotes ?? "");
+	const notesZh = snapshot.notesZh ?? snapshot.lastResult?.notesZh ?? fallback;
+	const notesEn = snapshot.notesEn ?? snapshot.lastResult?.notesEn ?? fallback;
 	const changelogMarkdown = snapshot.changelogMarkdown ?? (notesZh || notesEn);
 	const changelogCount =
 		snapshot.changelogEntries?.length ?? snapshot.lastResult?.changelogEntries?.length ?? 0;
@@ -154,23 +214,22 @@ export function buildUpdateStateChangedEvent(params: {
 		activeSessionsCount,
 		notify,
 		...(superseded ? { superseded: true } : {}),
-		snapshot: {
-			...snapshot,
-			stage,
-			activeSessionsCount,
-			...(superseded ? { superseded: true } : {}),
-		},
+		snapshot: { ...snapshot, stage, activeSessionsCount, ...(superseded ? { superseded: true } : {}) },
 	};
 }
 
-function shouldSkipWindowsLegacyUiBackground(
+/**
+ * Returns true on Windows when a manifest carries legacy `uiBundle` and cannot use the safe
+ * atomic `updates/next.nshpkg` path (either `uiPackage` is absent OR shell lacks embedded trust).
+ */
+export function shouldSkipWindowsLegacyUiBackground(
 	checked: EvaluatedCheck,
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 ): boolean {
 	const manifest = checked.manifest;
 	if (!manifest || platform !== "win32") return false;
-	return Boolean(manifest.uiBundle && !manifest.uiPackage && !hasEmbeddedNshPkgTrust(env, platform));
+	return Boolean(manifest.uiBundle && (!manifest.uiPackage || !hasEmbeddedNshPkgTrust(env, platform)));
 }
 
 function computeTargetKey(channel: UpdateChannel, version: string, seq: number): string {
@@ -229,6 +288,15 @@ async function processCheckedUpdate(
 	emitStage("ready", staged.status, notify, staged.superseded);
 }
 
+function resolveConfiguredIntervalMs(deps: UpdateSchedulerDeps): number | null {
+	const slotsDir = resolveHotSlotsDir(deps.ctx.agentDir, deps.env);
+	const prefs = resolveUpdatePreferences(readHotSlotsState(slotsDir));
+	if (deps.intervalMsOverride && prefs.checkInterval in deps.intervalMsOverride) {
+		return deps.intervalMsOverride[prefs.checkInterval] ?? null;
+	}
+	return UPDATE_CHECK_INTERVAL_MS[prefs.checkInterval];
+}
+
 export function createUpdateScheduler(deps: UpdateSchedulerDeps): UpdateSchedulerHandle {
 	const initialDelayMs = Math.max(0, deps.initialDelayMs ?? INITIAL_AUTO_UPDATE_DELAY_MS);
 	const backoffSteps = deps.backoffStepsMs ?? UPDATE_BACKOFF_MS;
@@ -239,22 +307,9 @@ export function createUpdateScheduler(deps: UpdateSchedulerDeps): UpdateSchedule
 	let stopped = false;
 	let consecutiveFailures = 0;
 
-	const clearTimer = () => {
-		if (timer !== null) {
-			clearTimeout(timer);
-			timer = null;
-		}
-	};
-	const readIntervalMs = (): number | null => {
-		const slotsDir = resolveHotSlotsDir(deps.ctx.agentDir, deps.env);
-		const prefs = resolveUpdatePreferences(readHotSlotsState(slotsDir));
-		if (deps.intervalMsOverride && prefs.checkInterval in deps.intervalMsOverride) {
-			return deps.intervalMsOverride[prefs.checkInterval] ?? null;
-		}
-		return UPDATE_CHECK_INTERVAL_MS[prefs.checkInterval];
-	};
 	const scheduleNext = (delayMs: number | null) => {
-		clearTimer();
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
 		if (stopped || delayMs === null) return;
 		timer = setTimeout(() => {
 			timer = null;
@@ -263,7 +318,7 @@ export function createUpdateScheduler(deps: UpdateSchedulerDeps): UpdateSchedule
 		timer.unref?.();
 	};
 	const runOnce = async (): Promise<void> => {
-		if (stopped || running || readIntervalMs() === null) return;
+		if (stopped || running || resolveConfiguredIntervalMs(deps) === null) return;
 		running = true;
 		const controller = new AbortController();
 		activeAbort = controller;
@@ -272,7 +327,7 @@ export function createUpdateScheduler(deps: UpdateSchedulerDeps): UpdateSchedule
 			if (stopped || controller.signal.aborted) return;
 			await processCheckedUpdate(deps, checked, controller.signal, notifiedRef);
 			consecutiveFailures = 0;
-			scheduleNext(readIntervalMs());
+			scheduleNext(resolveConfiguredIntervalMs(deps));
 		} catch (error) {
 			if (!stopped && !controller.signal.aborted) {
 				consecutiveFailures += 1;
@@ -287,18 +342,19 @@ export function createUpdateScheduler(deps: UpdateSchedulerDeps): UpdateSchedule
 	};
 	return {
 		start: () => {
-			if (!stopped && readIntervalMs() !== null) scheduleNext(initialDelayMs);
+			if (!stopped && resolveConfiguredIntervalMs(deps) !== null) scheduleNext(initialDelayMs);
 		},
 		stop: () => {
 			stopped = true;
-			clearTimer();
+			if (timer !== null) clearTimeout(timer);
+			timer = null;
 			activeAbort?.abort();
 			activeAbort = null;
 		},
 		reschedule: () => {
 			if (stopped) return;
 			consecutiveFailures = 0;
-			scheduleNext(readIntervalMs());
+			scheduleNext(resolveConfiguredIntervalMs(deps));
 		},
 		abortActiveDownload: () => {
 			activeAbort?.abort();

@@ -62,7 +62,7 @@ export interface UpdateChangelogEntry {
 export interface InterruptedRestartSession {
 	readonly sessionId: string;
 	readonly title?: string;
-	readonly cwd?: string;
+	readonly workspaceLabel?: string;
 	readonly runStartedAt?: number;
 	readonly activeRunId?: string;
 	readonly streaming: boolean;

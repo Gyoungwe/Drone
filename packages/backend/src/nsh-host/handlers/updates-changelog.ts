@@ -10,115 +10,16 @@ import { compareSemver, fetchAllowlistedBytes, type UpdateFetch } from "../nsh-u
 import { DEFAULT_LATEST_DOWNLOAD_BASE_URL, DEFAULT_ROLLING_DOWNLOAD_BASE_URL } from "../nsh-updater-release";
 import type { HotSlotsState } from "../nsh-updater-slots";
 import { readRunningSlotInfo } from "../nsh-updater-staged";
+import { sanitizeChangelogMarkdown, truncateUtf8 } from "./updates-changelog-sanitize";
+
+export { sanitizeChangelogMarkdown } from "./updates-changelog-sanitize";
 
 export const MAX_CHANGELOG_BYTES = 256 * 1024;
 export const CHANGELOG_TIMEOUT_MS = 8_000;
 const MAX_CHANGELOG_ENTRIES = 30;
-const MAX_ENTRY_TEXT_BYTES = 8 * 1024;
 const MAX_MERGED_BYTES = 32 * 1024;
 const MAX_ROLLING_DISPLAY = 10;
 const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-function truncateUtf8(text: string, maxBytes: number): string {
-	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
-	let out = text;
-	while (out.length > 0 && Buffer.byteLength(out, "utf8") > maxBytes) {
-		out = out.slice(0, Math.max(0, out.length - Math.ceil((Buffer.byteLength(out, "utf8") - maxBytes) / 2)));
-	}
-	return out.trimEnd();
-}
-
-/** Remove `<tag>...</tag>` blocks for dangerous containers linearly (ReDoS-safe). */
-function stripDangerousBlocks(input: string): string {
-	let text = input;
-	for (const tag of ["script", "style", "iframe", "object", "embed"]) {
-		const openNeedle = `<${tag}`;
-		const closeNeedle = `</${tag}`;
-		for (let pass = 0; pass < 16; pass += 1) {
-			const lower = text.toLowerCase();
-			const start = lower.indexOf(openNeedle);
-			if (start === -1) break;
-			const closeIdx = lower.indexOf(closeNeedle, start + openNeedle.length);
-			if (closeIdx === -1) {
-				const openEnd = text.indexOf(">", start + openNeedle.length);
-				const cutEnd = openEnd !== -1 ? openEnd + 1 : text.length;
-				text = text.slice(0, start) + text.slice(cutEnd);
-				continue;
-			}
-			const closeEnd = text.indexOf(">", closeIdx + closeNeedle.length);
-			text = closeEnd === -1 ? text.slice(0, start) : text.slice(0, start) + text.slice(closeEnd + 1);
-		}
-	}
-	return text;
-}
-
-/** Strip raw HTML tags iteratively to a fixed point so nested constructs like `<<script>script>` cannot survive. */
-function stripHtmlTagsFixedPoint(input: string): string {
-	let prev = input;
-	for (let pass = 0; pass < 6; pass += 1) {
-		let next = "";
-		let i = 0;
-		while (i < prev.length) {
-			if (prev[i] === "<") {
-				const close = prev.indexOf(">", i + 1);
-				if (close !== -1) {
-					const inner = prev.slice(i + 1, close);
-					if (/^[!/a-zA-Z?]/.test(inner.trimStart())) {
-						i = close + 1;
-						continue;
-					}
-				}
-			}
-			next += prev[i];
-			i += 1;
-		}
-		if (next === prev) return next;
-		prev = next;
-	}
-	return prev;
-}
-
-/** Neutralize markdown links whose href is not strictly `https://` (linear scan, ReDoS-safe). */
-function sanitizeMarkdownLinks(input: string): string {
-	let out = "";
-	let i = 0;
-	while (i < input.length) {
-		if (input[i] === "[") {
-			const closeBracket = input.indexOf("]", i + 1);
-			if (closeBracket !== -1 && input[closeBracket + 1] === "(") {
-				const closeParen = input.indexOf(")", closeBracket + 2);
-				if (closeParen !== -1) {
-					const label = input.slice(i + 1, closeBracket);
-					const rawHref = input.slice(closeBracket + 2, closeParen).trim();
-					const href = rawHref.split(/\s+/)[0] ?? "";
-					const safe = /^https:\/\/[^\s<>"]+$/i.test(href);
-					out += safe ? `[${label}](${href})` : label;
-					i = closeParen + 1;
-					continue;
-				}
-			}
-		}
-		out += input[i];
-		i += 1;
-	}
-	return out;
-}
-
-/**
- * Idempotently sanitizes untrusted changelog Markdown for read-only display:
- * strips raw HTML tags/blocks and non-`https://` link protocols without catastrophic regexes.
- */
-export function sanitizeChangelogMarkdown(raw: string): string {
-	const normalized = String(raw ?? "")
-		.replaceAll("\r\n", "\n")
-		.replaceAll("\r", "\n")
-		.replaceAll("\0", "");
-	const withoutBlocks = stripDangerousBlocks(normalized);
-	const withoutTags = stripHtmlTagsFixedPoint(withoutBlocks);
-	const safeLinks = sanitizeMarkdownLinks(withoutTags);
-	const withoutUnsafeSchemes = safeLinks.replaceAll(/\b(?:javascript|vbscript|data|file):/gi, "");
-	return truncateUtf8(withoutUnsafeSchemes.trim(), MAX_ENTRY_TEXT_BYTES);
-}
 
 function safeParseJsonNoProto(rawText: string): unknown {
 	return JSON.parse(rawText, (key, value) => (UNSAFE_JSON_KEYS.has(key) ? undefined : value));
@@ -171,12 +72,8 @@ export function parseChangelogPayload(rawText: string, channel: UpdateChannel): 
 	return entries;
 }
 
-function formatDateShort(iso: string): string {
-	return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "";
-}
-
 function formatEntryBlock(entry: UpdateChangelogEntry, channel: UpdateChannel, lang: "zh" | "en"): string {
-	const date = formatDateShort(entry.publishedAt);
+	const date = /^\d{4}-\d{2}-\d{2}/.test(entry.publishedAt) ? entry.publishedAt.slice(0, 10) : "";
 	const seqPart = channel === "rolling" && entry.seq ? ` (#${entry.seq})` : "";
 	const datePart = date ? (lang === "zh" ? `（${date}）` : ` (${date})`) : "";
 	const body = (lang === "zh" ? entry.notesZh || entry.notesEn : entry.notesEn || entry.notesZh).trim();

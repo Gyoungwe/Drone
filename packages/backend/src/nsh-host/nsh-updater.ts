@@ -275,9 +275,13 @@ export async function fetchAllowlistedBytes(
 		throw new NshHostError("UPDATE_ABORTED", "Update download aborted");
 	}
 	const controller = new AbortController();
+	let timedOut = false;
 	const onExternalAbort = () => controller.abort(options.signal?.reason);
 	options.signal?.addEventListener("abort", onExternalAbort, { once: true });
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const timer = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutMs);
 	timer.unref?.();
 	try {
 		const { response } = await followRedirects(start, {
@@ -322,8 +326,12 @@ export async function fetchAllowlistedBytes(
 			},
 		);
 	} catch (error) {
+		if (!controller.signal.aborted) controller.abort();
 		if (error instanceof NshHostError) throw error;
 		if (options.signal?.aborted) throw new NshHostError("UPDATE_ABORTED", "Update download aborted");
+		if (timedOut) {
+			throw new NshHostError("UPDATE_TIMEOUT", `Update download timed out and aborted after ${timeoutMs}ms`);
+		}
 		throw error;
 	} finally {
 		clearTimeout(timer);

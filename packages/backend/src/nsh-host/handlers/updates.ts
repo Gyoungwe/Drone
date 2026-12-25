@@ -1,11 +1,18 @@
 import {
 	readHotSlotsState,
+	readHotSlotsStateWithStatus,
 	resolveHotSlotsDir,
 	rollbackHotSlot,
 	writeHotSlotsStateAtomic,
 } from "../nsh-updater-slots";
 import { syncBootedSlotState } from "../nsh-updater-staged";
-import { type NshHostContext, NshHostError, type RpcHandler, type UpdateStatusSnapshot } from "../types";
+import {
+	type AppRestartResult,
+	type NshHostContext,
+	NshHostError,
+	type RpcHandler,
+	type UpdateStatusSnapshot,
+} from "../types";
 import { performUpdateCheck } from "./updates-check";
 import { buildUpdateStatus, resolveShellVersion, type UpdateHandlerOptions } from "./updates-env";
 import { runHomebrewUpgrade } from "./updates-homebrew";
@@ -33,6 +40,7 @@ export type { UpdateHandlerOptions } from "./updates-env";
 type UpdateLockFn = <T>(name: string, fn: () => Promise<T> | T, wait?: boolean) => Promise<T>;
 
 const lockRegistry = new WeakMap<NshHostContext, UpdateLockFn>();
+const restartInFlightRegistry = new WeakMap<NshHostContext, Promise<AppRestartResult>>();
 
 function getOrCreateUpdateLock(ctx: NshHostContext): UpdateLockFn {
 	const existing = lockRegistry.get(ctx);
@@ -50,7 +58,7 @@ function getOrCreateUpdateLock(ctx: NshHostContext): UpdateLockFn {
 			await activeMutationDone;
 		}
 		activeMutation = name;
-		let release!: () => void;
+		let release: (() => void) | undefined;
 		activeMutationDone = new Promise<void>((resolve) => {
 			release = resolve;
 		});
@@ -58,7 +66,7 @@ function getOrCreateUpdateLock(ctx: NshHostContext): UpdateLockFn {
 			return await fn();
 		} finally {
 			activeMutation = null;
-			release();
+			release?.();
 		}
 	};
 	lockRegistry.set(ctx, withUpdateLock);
@@ -73,8 +81,11 @@ export function startBackgroundUpdateScheduler(
 	const env = opts.env ?? process.env;
 	const platform = opts.platform ?? process.platform;
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
-	const synced = syncBootedSlotState(readHotSlotsState(slotsDir), env);
-	if (synced.changed) writeHotSlotsStateAtomic(slotsDir, synced.state);
+	const loaded = readHotSlotsStateWithStatus(slotsDir);
+	if (!loaded.corrupt) {
+		const synced = syncBootedSlotState(loaded.state, env);
+		if (synced.changed) writeHotSlotsStateAtomic(slotsDir, synced.state);
+	}
 	const withUpdateLock = getOrCreateUpdateLock(ctx);
 	const getStatus = () =>
 		buildUpdateStatus(resolveShellVersion(opts, env), readHotSlotsState(slotsDir), env, platform, {
@@ -117,20 +128,90 @@ async function handleRestartApp(
 	snap: UpdateStatusSnapshot,
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
-) {
-	await captureInterruptedSessionsSnapshot(ctx, {
-		reason: "update-restart",
-		targetVersion: snap.stagedVersion ?? snap.currentVersion,
-	}).catch(() => undefined);
-	ctx.emitEvent(
-		buildUpdateStateChangedEvent({
-			stage: "restarting",
-			snapshot: snap,
-			activeSessionsCount: countActiveRunningSessions(ctx),
-			notify: false,
-		}),
-	);
-	return requestAppRestartAsync({ env, platform });
+): Promise<AppRestartResult> {
+	const existing = restartInFlightRegistry.get(ctx);
+	if (existing) return existing;
+	const run = (async (): Promise<AppRestartResult> => {
+		const captured = await captureInterruptedSessionsSnapshot(ctx, {
+			reason: "update-restart",
+			targetVersion: snap.stagedVersion ?? snap.currentVersion,
+		}).catch(() => null);
+		const result = await requestAppRestartAsync({ env, platform });
+		if (!result.ok) {
+			if (captured) clearInterruptedOnRestartSnapshot(ctx.agentDir);
+			restartInFlightRegistry.delete(ctx);
+			return result;
+		}
+		ctx.emitEvent(
+			buildUpdateStateChangedEvent({
+				stage: "restarting",
+				snapshot: snap,
+				activeSessionsCount: countActiveRunningSessions(ctx),
+				notify: false,
+			}),
+		);
+		return result;
+	})();
+	restartInFlightRegistry.set(ctx, run);
+	return run;
+}
+
+function createChannelAndPrefHandlers(params: {
+	readonly ctx: NshHostContext;
+	readonly slotsDir: string;
+	readonly env: NodeJS.ProcessEnv;
+	readonly withUpdateLock: UpdateLockFn;
+	readonly status: () => UpdateStatusSnapshot;
+	readonly emitSync: (snapshot: UpdateStatusSnapshot) => void;
+}): Record<string, RpcHandler> {
+	const { ctx, slotsDir, env, withUpdateLock, status, emitSync } = params;
+	return {
+		"updates.setChannel": async (rawChannel: unknown): Promise<UpdateStatusSnapshot> => {
+			if (rawChannel !== "stable" && rawChannel !== "rolling") {
+				throw new NshHostError("INVALID_ARGUMENT", "Update channel must be 'stable' or 'rolling'");
+			}
+			getUpdateScheduler(ctx)?.abortActiveDownload();
+			return withUpdateLock(
+				"setChannel",
+				() => {
+					writeHotSlotsStateAtomic(slotsDir, { ...readHotSlotsState(slotsDir), channel: rawChannel });
+					const snapshot = status();
+					getUpdateScheduler(ctx)?.reschedule();
+					emitSync(snapshot);
+					return snapshot;
+				},
+				true,
+			);
+		},
+		"updates.setPreferences": (rawPatch: unknown): Promise<UpdateStatusSnapshot> =>
+			withUpdateLock("setPreferences", () => {
+				persistPreferencesPatch(slotsDir, rawPatch);
+				const snapshot = status();
+				getUpdateScheduler(ctx)?.reschedule();
+				emitSync(snapshot);
+				return snapshot;
+			}),
+		"updates.skipVersion": (rawInput: unknown): Promise<UpdateStatusSnapshot> =>
+			withUpdateLock("skipVersion", () => {
+				persistSkipVersion(slotsDir, rawInput);
+				const snapshot = status();
+				emitSync(snapshot);
+				return snapshot;
+			}),
+		"updates.rollback": (): Promise<UpdateStatusSnapshot> => {
+			getUpdateScheduler(ctx)?.abortActiveDownload();
+			return withUpdateLock(
+				"rollback",
+				() => {
+					if (!rollbackHotSlot(slotsDir, env)) {
+						throw new NshHostError("UPDATE_ROLLBACK_UNAVAILABLE", "No previous hot-update slot available");
+					}
+					return status();
+				},
+				true,
+			);
+		},
+	};
 }
 
 export function createUpdateHandlers(
@@ -163,48 +244,19 @@ export function createUpdateHandlers(
 					clearSkip: true,
 				})
 			).result,
-		"updates.applyHotUpdate": () =>
-			withUpdateLock("applyHotUpdate", () =>
-				runApplyHotUpdate(ctx, opts, env, platform, () => performUpdateCheck(ctx, opts, env, platform)),
-			),
+		"updates.applyHotUpdate": () => {
+			getUpdateScheduler(ctx)?.abortActiveDownload();
+			return withUpdateLock(
+				"applyHotUpdate",
+				() => runApplyHotUpdate(ctx, opts, env, platform, () => performUpdateCheck(ctx, opts, env, platform)),
+				true,
+			);
+		},
 		"updates.upgradeHomebrew": () =>
 			withUpdateLock("upgradeHomebrew", () => runHomebrewUpgrade(ctx, opts, env, platform)),
-		"updates.setChannel": (rawChannel: unknown): Promise<UpdateStatusSnapshot> =>
-			withUpdateLock("setChannel", () => {
-				if (rawChannel !== "stable" && rawChannel !== "rolling") {
-					throw new NshHostError("INVALID_ARGUMENT", "Update channel must be 'stable' or 'rolling'");
-				}
-				getUpdateScheduler(ctx)?.abortActiveDownload();
-				writeHotSlotsStateAtomic(slotsDir, { ...readHotSlotsState(slotsDir), channel: rawChannel });
-				const snapshot = status();
-				getUpdateScheduler(ctx)?.reschedule();
-				emitSync(snapshot);
-				return snapshot;
-			}),
-		"updates.setPreferences": (rawPatch: unknown): Promise<UpdateStatusSnapshot> =>
-			withUpdateLock("setPreferences", () => {
-				persistPreferencesPatch(slotsDir, rawPatch);
-				const snapshot = status();
-				getUpdateScheduler(ctx)?.reschedule();
-				emitSync(snapshot);
-				return snapshot;
-			}),
-		"updates.skipVersion": (rawInput: unknown): Promise<UpdateStatusSnapshot> =>
-			withUpdateLock("skipVersion", () => {
-				persistSkipVersion(slotsDir, rawInput);
-				const snapshot = status();
-				emitSync(snapshot);
-				return snapshot;
-			}),
+		...createChannelAndPrefHandlers({ ctx, slotsDir, env, withUpdateLock, status, emitSync }),
 		"updates.getInterruptedOnRestart": () => readInterruptedOnRestartSnapshot(ctx.agentDir),
 		"updates.clearInterruptedOnRestart": () => clearInterruptedOnRestartSnapshot(ctx.agentDir),
-		"updates.rollback": (): Promise<UpdateStatusSnapshot> =>
-			withUpdateLock("rollback", () => {
-				if (!rollbackHotSlot(slotsDir, env)) {
-					throw new NshHostError("UPDATE_ROLLBACK_UNAVAILABLE", "No previous hot-update slot available");
-				}
-				return status();
-			}),
 		"updates.restartApp": () => handleRestartApp(ctx, status(), env, platform),
 	};
 }

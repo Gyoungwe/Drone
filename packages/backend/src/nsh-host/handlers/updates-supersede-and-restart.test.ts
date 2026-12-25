@@ -217,11 +217,12 @@ it("T5: retries macOS open -n until 3rd attempt succeeds, checks PID process nam
 	expect(winScript).toContain("attempt -le 3");
 });
 
-it("W4-A: captures running sessions with 0600 permissions, reads/clears via RPC, and refuses symlinks", async ({
+it("W4-A: captures running sessions with 0600 permissions, sanitizes cwd to workspaceLabel, reads/clears via RPC, and refuses symlinks", async ({
 	onTestFinished,
 }) => {
 	const tmp = mkdtempSync(join(tmpdir(), "drone-w4a-snap-"));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
+	const events: DroneEvent[] = [];
 	const ctx: NshHostContext = {
 		agentDir: tmp,
 		defaultCwd: tmp,
@@ -239,27 +240,33 @@ it("W4-A: captures running sessions with 0600 permissions, reads/clears via RPC,
 					{ sessionId: "s-idle", streaming: false, compacting: false },
 				],
 				findSessionMeta: async (id: string) =>
-					id === "s-run" ? ({ name: "AlphaGenome Analysis", cwd: tmp } as never) : undefined,
+					id === "s-run"
+						? ({ name: "AlphaGenome Analysis", cwd: join(tmp, "lab-project") } as never)
+						: undefined,
 			} as unknown as NshHostContext["backend"]["sessions"],
 		},
-		emitEvent: () => undefined,
+		emitEvent: (ev) => events.push(ev),
 	};
 	const handlers = createUpdateHandlers(ctx, { env: {}, platform: "darwin", shellVersion: "0.43.0" });
-	await handlers["updates.restartApp"]?.();
+	expect(await handlers["updates.restartApp"]?.()).toMatchObject({ ok: false, method: "unsupported" });
+	expect(readInterruptedOnRestartSnapshot(tmp)).toBeNull();
+	expect(events.some((e) => e.type === "update_state_changed" && e.stage === "restarting")).toBe(false);
 
+	await captureInterruptedSessionsSnapshot(ctx, { reason: "update-restart", targetVersion: "0.43.1" });
 	const snapPath = resolveInterruptedOnRestartPath(tmp);
 	expect(existsSync(snapPath)).toBe(true);
 	if (process.platform !== "win32") expect(statSync(snapPath).mode & 0o777).toBe(0o600);
 	const loaded = (await handlers[
 		"updates.getInterruptedOnRestart"
 	]?.()) as InterruptedOnRestartSnapshot | null;
-	expect(loaded?.reason).toBe("update-restart");
-	expect(loaded?.sessions).toHaveLength(1);
+	expect(loaded).toMatchObject({ reason: "update-restart", targetVersion: "0.43.1" });
 	expect(loaded?.sessions[0]).toMatchObject({
 		sessionId: "s-run",
 		title: "AlphaGenome Analysis",
+		workspaceLabel: "lab-project",
 		streaming: true,
 	});
+	expect("cwd" in (loaded?.sessions[0] ?? {})).toBe(false);
 
 	expect(await handlers["updates.clearInterruptedOnRestart"]?.()).toEqual({ cleared: true });
 	expect(readInterruptedOnRestartSnapshot(tmp)).toBeNull();

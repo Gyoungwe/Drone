@@ -1,7 +1,7 @@
 import { compareSemver } from "../nsh-updater";
 
-export const UI_DOWNLOAD_TIMEOUT_MS = 60_000;
-export const CORE_DOWNLOAD_TIMEOUT_MS = 120_000;
+export const UI_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+export const CORE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 export const TRUSTED_RELEASES_LATEST_URL = "https://github.com/Gyoungwe/Drone/releases/latest";
 const TRUSTED_RELEASES_TAG_BASE = "https://github.com/Gyoungwe/Drone/releases/tag";

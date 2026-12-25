@@ -10,6 +10,7 @@ import {
 	type UpdateChannel,
 	type UpdateCheckResult,
 } from "../types";
+import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import {
 	buildUpdateStatus,
 	effectiveHighWaterSeq,
@@ -194,6 +195,7 @@ function buildSlotCommitParams(params: {
 	readonly env: NodeJS.ProcessEnv;
 	readonly checked: EvaluatedCheck;
 	readonly uiState?: Parameters<typeof applyHotUpdateToSlot>[0]["uiState"];
+	readonly stagedNshPkg?: StagedNextPkgRollback;
 	readonly selfCheckImpl?: UpdateHandlerOptions["selfCheckImpl"];
 	readonly runOpts?: ApplyHotUpdateRunOptions;
 }): Parameters<typeof applyHotUpdateToSlot>[0] {
@@ -206,12 +208,15 @@ function buildSlotCommitParams(params: {
 		tarballBytes: params.tarballBytes,
 		runningSlot: params.env.DRONE_ACTIVE_HOT_SLOT?.trim() || null,
 		isBackgroundStage: params.runOpts?.isBackgroundStage === true,
-		stagedNotesZh: params.checked.result.notesZh ?? params.checked.result.releaseNotes,
-		stagedNotesEn: params.checked.result.notesEn ?? params.checked.result.releaseNotes,
+		stagedNotesZh:
+			params.checked.result.notesZh ?? sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+		stagedNotesEn:
+			params.checked.result.notesEn ?? sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
 		...(params.checked.result.changelogEntries
 			? { stagedChangelog: params.checked.result.changelogEntries }
 			: {}),
 		...(params.uiState ? { uiState: params.uiState } : {}),
+		...(params.stagedNshPkg ? { stagedNshPkg: params.stagedNshPkg } : {}),
 		...(params.selfCheckImpl ? { selfCheck: params.selfCheckImpl } : {}),
 	};
 }
@@ -268,6 +273,7 @@ async function stageVerifiedBundles(params: {
 		env: params.env,
 		checked: params.checked,
 		uiState: ui.uiState,
+		stagedNshPkg: ui.stagedNextPkg,
 		selfCheckImpl: params.opts.selfCheckImpl,
 		runOpts: params.runOpts,
 	});

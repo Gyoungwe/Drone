@@ -38,6 +38,7 @@ import {
 	type UpdateProgressStage,
 	type UpdateStatusSnapshot,
 } from "../types";
+import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import type { HomebrewExecFileFn } from "./updates-homebrew";
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -225,8 +226,10 @@ export function buildUpdateStatus(
 	);
 	const staged = resolveStagedSlotInfo(state, running);
 	const lastCheck = state.lastCheckResult ?? null;
-	const notesZh = state.stagedNotesZh ?? lastCheck?.notesZh ?? lastCheck?.releaseNotes ?? "";
-	const notesEn = state.stagedNotesEn ?? lastCheck?.notesEn ?? lastCheck?.releaseNotes ?? "";
+	const notesZh =
+		state.stagedNotesZh ?? lastCheck?.notesZh ?? sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
+	const notesEn =
+		state.stagedNotesEn ?? lastCheck?.notesEn ?? sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
 	const changelogEntries = state.stagedChangelog ?? lastCheck?.changelogEntries;
 	return {
 		currentVersion,
