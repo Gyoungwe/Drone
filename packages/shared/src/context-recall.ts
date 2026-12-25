@@ -32,6 +32,8 @@ export interface ContextRecallRerank {
 	topScore?: number;
 	titles?: string[];
 	fallbackReason?: string;
+	degradedToLexical?: boolean;
+	embeddingUnavailableReason?: string;
 }
 
 export interface ContextRecall {
@@ -43,6 +45,8 @@ export interface ContextRecall {
 	engine?: ContextRecallEngine;
 	recallGate?: ContextRecallGate;
 	recallRerank?: ContextRecallRerank;
+	degradedToLexical?: boolean;
+	embeddingUnavailableReason?: string;
 }
 
 const MAX_ITEMS = 32;
@@ -53,11 +57,48 @@ const nonNegInt = (value: unknown): number | undefined =>
 const unitNum = (value: unknown): number | undefined =>
 	typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 
+function stripControlAndAnsi(value: string, singleLine: boolean): string {
+	let out = "";
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code === 0x1b && value.charCodeAt(i + 1) === 0x5b) {
+			let j = i + 2;
+			while (
+				j < value.length &&
+				((value.charCodeAt(j) >= 0x30 && value.charCodeAt(j) <= 0x3f) ||
+					(value.charCodeAt(j) >= 0x20 && value.charCodeAt(j) <= 0x2f))
+			) {
+				j += 1;
+			}
+			if (j < value.length && value.charCodeAt(j) >= 0x40 && value.charCodeAt(j) <= 0x7e) {
+				i = j;
+				continue;
+			}
+			continue;
+		}
+		if (code === 0x7f || (code >= 0x80 && code <= 0x9f)) continue;
+		if (code < 0x20) {
+			if (!singleLine && (code === 0x09 || code === 0x0a)) out += value[i];
+			else if (singleLine && (code === 0x09 || code === 0x0a || code === 0x0d)) out += " ";
+			continue;
+		}
+		out += value[i];
+	}
+	return out;
+}
+
 const cleanString = (value: unknown, max: number): string | undefined => {
 	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
+	const trimmed = stripControlAndAnsi(value, false).trim();
 	if (!trimmed) return undefined;
 	return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+};
+
+const cleanSingleLine = (value: unknown, max: number): string | undefined => {
+	if (typeof value !== "string") return undefined;
+	const collapsed = stripControlAndAnsi(value, true).replaceAll(/\s+/g, " ").trim();
+	if (!collapsed) return undefined;
+	return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed;
 };
 
 function decodeRecallGate(raw: unknown): ContextRecallGate | undefined {
@@ -109,29 +150,54 @@ function decodeRecallRerank(raw: unknown): ContextRecallRerank | undefined {
 				.slice(0, MAX_ITEMS)
 		: undefined;
 	const fallbackReason = cleanString(r.fallbackReason, 120);
+	const degradedToLexical = typeof r.degradedToLexical === "boolean" ? r.degradedToLexical : undefined;
+	const embeddingUnavailableReason = cleanSingleLine(r.embeddingUnavailableReason, 160);
 	return {
 		totalCandidates,
 		keptCount,
 		...(topScore !== undefined ? { topScore } : {}),
 		...(titles && titles.length > 0 ? { titles } : {}),
 		...(fallbackReason ? { fallbackReason } : {}),
+		...(degradedToLexical !== undefined ? { degradedToLexical } : {}),
+		...(embeddingUnavailableReason ? { embeddingUnavailableReason } : {}),
 	};
+}
+
+function decodeKnowledgeItems(raw: unknown): ContextRecallKnowledgeItem[] {
+	const list = Array.isArray(raw) ? raw : [];
+	const items: ContextRecallKnowledgeItem[] = [];
+	const seen = new Set<string>();
+	for (const item of list) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as { path?: unknown; title?: unknown };
+		const path = cleanString(rec.path, 240);
+		if (!path || seen.has(path)) continue;
+		seen.add(path);
+		items.push({ path, title: cleanString(rec.title, 160) ?? path });
+		if (items.length >= MAX_ITEMS) break;
+	}
+	return items;
 }
 
 /** Decodes a `drone-context-recall` payload; returns undefined if malformed or empty. */
 export function decodeContextRecall(details: unknown): ContextRecall | undefined {
 	if (!details || typeof details !== "object") return undefined;
 	const d = details as Record<string, unknown>;
-	const durableCount = nonNegInt(d.durableCount);
-	const observationCount = nonNegInt(d.observationCount);
-	const knowledgeCount = nonNegInt(d.knowledgeCount);
-	if (durableCount === undefined || observationCount === undefined || knowledgeCount === undefined)
+	const rawDurable = d.durableCount !== undefined ? nonNegInt(d.durableCount) : undefined;
+	const rawObs = d.observationCount !== undefined ? nonNegInt(d.observationCount) : undefined;
+	const rawKnow = d.knowledgeCount !== undefined ? nonNegInt(d.knowledgeCount) : undefined;
+	if (
+		(d.durableCount !== undefined && rawDurable === undefined) ||
+		(d.observationCount !== undefined && rawObs === undefined) ||
+		(d.knowledgeCount !== undefined && rawKnow === undefined)
+	)
 		return undefined;
 	const engine: ContextRecallEngine | undefined =
 		d.engine === "laya-local" || d.engine === "hosted-jev" ? d.engine : undefined;
 	const recallGate = decodeRecallGate(d.recallGate);
 	const recallRerank = decodeRecallRerank(d.recallRerank);
-	if (durableCount + observationCount + knowledgeCount <= 0 && !recallGate && !recallRerank) return undefined;
+	const hasV2 = Boolean(recallGate || recallRerank);
+	if (!hasV2 && (rawDurable === undefined || rawObs === undefined || rawKnow === undefined)) return undefined;
 
 	const rawTitles = Array.isArray(d.memoryTitles) ? d.memoryTitles : [];
 	const memoryTitles = cleanRecallTitles(
@@ -141,32 +207,18 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 			.filter((t): t is string => Boolean(t)),
 		MAX_ITEMS,
 	);
-
 	const rawKnowledge = Array.isArray(d.knowledgeItems) ? d.knowledgeItems : [];
-	const knowledgeItems: ContextRecallKnowledgeItem[] = [];
-	const seenKnowledgePaths = new Set<string>();
-	for (const item of rawKnowledge) {
-		if (!item || typeof item !== "object") continue;
-		const rec = item as { path?: unknown; title?: unknown };
-		const path = cleanString(rec.path, 240);
-		if (!path || seenKnowledgePaths.has(path)) continue;
-		seenKnowledgePaths.add(path);
-		const title = cleanString(rec.title, 160) ?? path;
-		knowledgeItems.push({ path, title });
-		if (knowledgeItems.length >= MAX_ITEMS) break;
-	}
+	const knowledgeItems = decodeKnowledgeItems(rawKnowledge);
+	const durableCount = rawDurable ?? (rawObs === undefined ? memoryTitles.length : 0);
+	const observationCount = rawObs ?? 0;
+	const knowledgeCount = rawKnow ?? knowledgeItems.length;
+	const effectiveDurable = rawTitles.length > 0 && memoryTitles.length === 0 ? 0 : durableCount;
+	const effectiveObservation = rawTitles.length > 0 && memoryTitles.length === 0 ? 0 : observationCount;
+	const effectiveKnowledge = rawKnowledge.length > 0 && knowledgeItems.length === 0 ? 0 : knowledgeCount;
+	if (effectiveDurable + effectiveObservation + effectiveKnowledge <= 0 && !hasV2) return undefined;
 
-	// If explicit titles/items were provided and all were filtered out as noise/invalid,
-	// zero the corresponding aggregate counts so downstream steps do not emit ghost count-only rows.
-	const allTitlesFiltered = rawTitles.length > 0 && memoryTitles.length === 0;
-	const allKnowledgeFiltered = rawKnowledge.length > 0 && knowledgeItems.length === 0;
-	const effectiveDurable = allTitlesFiltered ? 0 : durableCount;
-	const effectiveObservation = allTitlesFiltered ? 0 : observationCount;
-	const effectiveKnowledge = allKnowledgeFiltered ? 0 : knowledgeCount;
-	if (effectiveDurable + effectiveObservation + effectiveKnowledge <= 0 && !recallGate && !recallRerank) {
-		return undefined;
-	}
-
+	const degradedToLexical = typeof d.degradedToLexical === "boolean" ? d.degradedToLexical : undefined;
+	const embeddingUnavailableReason = cleanSingleLine(d.embeddingUnavailableReason, 160);
 	return {
 		durableCount: effectiveDurable,
 		observationCount: effectiveObservation,
@@ -176,6 +228,8 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 		...(engine ? { engine } : {}),
 		...(recallGate ? { recallGate } : {}),
 		...(recallRerank ? { recallRerank } : {}),
+		...(degradedToLexical !== undefined ? { degradedToLexical } : {}),
+		...(embeddingUnavailableReason ? { embeddingUnavailableReason } : {}),
 	};
 }
 

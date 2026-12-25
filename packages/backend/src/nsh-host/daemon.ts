@@ -4,7 +4,9 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { BackendServices } from "../create-backend";
 import { reclaimDeadKnowledgeLeases } from "../extensions/knowledge-reader";
+import { SleepHygieneIdleScheduler } from "../extensions/local-embed-host";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
+import { loadBundledPiCoreLibrary } from "../extensions/pi-core-library";
 import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
 import { droneDir } from "../storage/drone-dir";
@@ -154,6 +156,19 @@ function scheduleDaemonBackground(
 		const watcher = createResearchPlansWatcher({ agentDir: ctx.agentDir, emitEvent: hooks.emitEvent });
 		watcher.start();
 		hooks.cleanup.add(() => watcher.stop());
+	}
+	if (!hooks.isClosed() && options.prewarm !== false) {
+		const sleepScheduler = new SleepHygieneIdleScheduler({
+			agentDir: ctx.agentDir,
+			isIdle: () =>
+				!hooks.isClosed() &&
+				(ctx.backend.sessions?.listActiveSessionRuntime?.() ?? []).every((rt) => !rt.streaming),
+			loadSleepHygiene: () => loadBundledPiCoreLibrary(options.extensionRoots),
+			embedBridge: ctx.backend.localEmbed,
+			onError: (err) => logBootWarn("sleepHygiene", err),
+		});
+		sleepScheduler.start();
+		hooks.cleanup.add(() => sleepScheduler.stop());
 	}
 	if (!(options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin)) || hooks.isClosed())
 		return;

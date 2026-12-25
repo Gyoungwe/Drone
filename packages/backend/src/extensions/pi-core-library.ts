@@ -211,6 +211,30 @@ export interface PiCoreLibrary {
 		category?: UsageCategory | "all",
 		options?: { filePath?: string; now?: Date; maxEntries?: number },
 	): UsageStatsSnapshot;
+	recordAccessHits?(
+		dbPath: string,
+		hits: readonly { readonly entryKey: string; readonly namespace: string; readonly accessedAt?: string }[],
+	): { readonly ok: boolean; readonly updated: number; readonly error?: string };
+	readonly SLEEP_HYGIENE_STATE_FILE?: string;
+	readSleepHygieneState?(statePath: string): unknown;
+	shouldRunSleepHygiene?(
+		state: unknown,
+		now?: Date,
+		options?: { readonly catchUpAfterMs?: number; readonly force?: boolean },
+	): { readonly due?: boolean; readonly shouldRun?: boolean; readonly reason?: string };
+	runSleepHygiene?(options: {
+		readonly location: PiCoreLocation;
+		readonly embedTexts?: (
+			texts: readonly string[],
+			options: { readonly role: "passage" },
+		) => Promise<{
+			readonly vectors: readonly Float32Array[];
+			readonly fingerprint: string;
+			readonly dimension: number;
+		}>;
+		readonly enableL3GrayZone?: boolean;
+		readonly now?: Date;
+	}): Promise<unknown>;
 }
 
 async function importLibrary(pkg: BundledExtensionPackage): Promise<PiCoreLibrary> {

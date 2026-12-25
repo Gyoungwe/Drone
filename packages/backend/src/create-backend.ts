@@ -12,6 +12,7 @@ import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
 import { createHostResourceBriefs, type ResourceBriefServicePort } from "./extensions/harness-briefs";
+import { type HostLocalEmbedBridge, sharedLocalEmbedBridgeFor } from "./extensions/local-embed-host";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
 import { canonicalProjectId } from "./project-id";
@@ -103,6 +104,7 @@ export interface BackendServices {
 	backgroundJobs: BackgroundJobsServicePort;
 	decisionModel?: Omit<NonNullable<SessionService["fastbrain"]>["decisionModel"], "recordOutcome">;
 	localLaya?: NonNullable<SessionService["fastbrain"]>["localLaya"];
+	localEmbed?: HostLocalEmbedBridge;
 	/** Pending pi-core proposals & user-outcome feedback bridge (HarnessHost). */
 	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
 	/** Renderer-facing projection over the durable B1 compute service. */
@@ -299,6 +301,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		dispatch,
 		(cwd) => sessions.projectTrust.store.get(cwd) ?? options.projectTrust === false,
 	);
+	const localEmbed = sharedLocalEmbedBridgeFor(sessions.fastbrain);
+	sessions.harness.localEmbed = localEmbed;
 	const resolveUnifiedSummaryModel = async () =>
 		(await sessions.models.getSummaryModel())?.trim() ||
 		(await sessions.models.getTranslationModel())?.trim() ||
@@ -334,6 +338,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		backgroundJobs,
 		decisionModel: sessions.fastbrain?.decisionModel,
 		localLaya: sessions.fastbrain?.localLaya,
+		localEmbed,
 		decisionFeedback: sessions.harness,
 		memory: createMemoryServicePort(sessions.harness.piCore, { agentDir: () => getAgentDir() }),
 		computeAdapter,
@@ -353,6 +358,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			detachInquiryComputeEvents();
 			await sessions.harness.knowledge.dispose().catch(() => undefined);
 			await sessions.dispose();
+			await localEmbed.dispose();
 			await sessions.fastbrain?.localLaya.dispose();
 			await compute.dispose();
 			await computeAdapter.dispose?.();

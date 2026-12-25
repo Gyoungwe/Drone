@@ -18,6 +18,7 @@ import {
 } from "../types";
 import { extensionDiscovery, type LocalExtensionRow } from "./extensions-discovery";
 import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensions-update";
+import { createLocalEmbedHandlers } from "./local-embed";
 import { mobileLinkHandlers } from "./mobile-link-handler";
 import { modelHandlers } from "./models";
 import { sanitizeSecretText } from "./settings-guards";
@@ -334,6 +335,7 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 		...integrationSettings(ctx),
 		...webdavHandlers(ctx),
 		...mobileLinkHandlers(ctx),
+		...createLocalEmbedHandlers(ctx),
 		...quotaSettings(ctx),
 	};
 }

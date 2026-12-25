@@ -58,6 +58,8 @@ export function buildRerankSummary(params: {
 	readonly fallbackReason?: string;
 	readonly errorKind?: RecallErrorKind;
 	readonly latencyMs?: number;
+	readonly degradedToLexical?: boolean;
+	readonly embeddingUnavailableReason?: string;
 }): RecallRerankSummary {
 	return {
 		totalCandidates: params.totalCandidates,
@@ -67,6 +69,10 @@ export function buildRerankSummary(params: {
 		...(params.fallbackReason ? { fallbackReason: params.fallbackReason } : {}),
 		...(params.errorKind ? { errorKind: params.errorKind } : {}),
 		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
+		...(params.degradedToLexical !== undefined ? { degradedToLexical: params.degradedToLexical } : {}),
+		...(params.embeddingUnavailableReason
+			? { embeddingUnavailableReason: params.embeddingUnavailableReason }
+			: {}),
 	};
 }
 
@@ -109,6 +115,10 @@ export function buildContextRecallEntry(
 		...(recall.engine ? { engine: recall.engine } : {}),
 		...(recall.recallGate ? { recallGate: recall.recallGate } : {}),
 		...(recall.recallRerank ? { recallRerank: recall.recallRerank } : {}),
+		...(recall.degradedToLexical !== undefined ? { degradedToLexical: recall.degradedToLexical } : {}),
+		...(recall.embeddingUnavailableReason
+			? { embeddingUnavailableReason: recall.embeddingUnavailableReason }
+			: {}),
 	};
 }
 

@@ -142,6 +142,109 @@ describe("context-recall all-noisy and count-only boundaries", () => {
 	});
 });
 
+describe("context-recall PM-474 degradation fields", () => {
+	it("preserves degradedToLexical and embeddingUnavailableReason with strict type guards", () => {
+		expect(
+			decodeContextRecall({
+				durableCount: 0,
+				observationCount: 0,
+				knowledgeCount: 1,
+				memoryTitles: [],
+				knowledgeItems: [{ path: "notes/ih.md", title: "IH involution" }],
+				degradedToLexical: true,
+				embeddingUnavailableReason: "  model weights\nnot downloaded  ",
+				recallRerank: {
+					totalCandidates: 4,
+					keptCount: 1,
+					degradedToLexical: true,
+					embeddingUnavailableReason: "timeout",
+				},
+			}),
+		).toEqual({
+			durableCount: 0,
+			observationCount: 0,
+			knowledgeCount: 1,
+			memoryTitles: [],
+			knowledgeItems: [{ path: "notes/ih.md", title: "IH involution" }],
+			degradedToLexical: true,
+			embeddingUnavailableReason: "model weights not downloaded",
+			recallRerank: {
+				totalCandidates: 4,
+				keptCount: 1,
+				degradedToLexical: true,
+				embeddingUnavailableReason: "timeout",
+			},
+		});
+
+		expect(
+			decodeContextRecall({
+				durableCount: 1,
+				observationCount: 0,
+				knowledgeCount: 0,
+				memoryTitles: ["偏好"],
+				knowledgeItems: [],
+				degradedToLexical: "yes",
+				embeddingUnavailableReason: "   ",
+				recallRerank: {
+					totalCandidates: 2,
+					keptCount: 1,
+					degradedToLexical: 1,
+					embeddingUnavailableReason: 404,
+				},
+			}),
+		).toEqual({
+			durableCount: 1,
+			observationCount: 0,
+			knowledgeCount: 0,
+			memoryTitles: ["偏好"],
+			knowledgeItems: [],
+			recallRerank: {
+				totalCandidates: 2,
+				keptCount: 1,
+			},
+		});
+	});
+});
+
+describe("context-recall Harness V2 & control-char stripping", () => {
+	it("decodes Harness V2 buildContextRecallEntry payloads without durableCount/observationCount and strips ANSI/C0", () => {
+		expect(
+			decodeContextRecall({
+				knowledgeCount: 1,
+				memoryTitles: ["血管瘤偏好"],
+				knowledgeItems: [{ path: "notes/ih.md", title: "IH involution pathways" }],
+				engine: "laya-local",
+				recallGate: { needVault: true, needSessionRecall: true, needTemporal: false },
+				recallRerank: {
+					totalCandidates: 3,
+					keptCount: 1,
+					titles: ["IH involution pathways"],
+					degradedToLexical: true,
+					embeddingUnavailableReason: "err\u0000nul\u001b[31mansi\u007fdel",
+				},
+				degradedToLexical: true,
+				embeddingUnavailableReason: "\u0000\u001b[31m\u007f",
+			}),
+		).toEqual({
+			durableCount: 1,
+			observationCount: 0,
+			knowledgeCount: 1,
+			memoryTitles: ["血管瘤偏好"],
+			knowledgeItems: [{ path: "notes/ih.md", title: "IH involution pathways" }],
+			engine: "laya-local",
+			recallGate: { needVault: true, needSessionRecall: true, needTemporal: false },
+			recallRerank: {
+				totalCandidates: 3,
+				keptCount: 1,
+				titles: ["IH involution pathways"],
+				degradedToLexical: true,
+				embeddingUnavailableReason: "errnulansidel",
+			},
+			degradedToLexical: true,
+		});
+	});
+});
+
 describe("context-recall transcript grouping", () => {
 	it("appends context_recall idempotently and groups Jev + recall into a ProcessSegment even without tools", () => {
 		const recall = {

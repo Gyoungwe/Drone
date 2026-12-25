@@ -27,6 +27,7 @@ export interface RecallCandidateItem {
 	readonly matchedScope?: "project" | "shared" | "other-project";
 	readonly projectId?: string;
 	readonly lexicalScore?: number;
+	readonly vectorScore?: number;
 	readonly projectTag?: string;
 	readonly projectPath?: string;
 }
@@ -79,6 +80,8 @@ export interface RecallGateSummary {
 	readonly fallbackReason?: string;
 	readonly errorKind?: RecallErrorKind;
 	readonly latencyMs?: number;
+	readonly degradedToLexical?: boolean;
+	readonly embeddingUnavailableReason?: string;
 }
 
 export interface RecallRerankSummary {
@@ -89,6 +92,8 @@ export interface RecallRerankSummary {
 	readonly fallbackReason?: string;
 	readonly errorKind?: RecallErrorKind;
 	readonly latencyMs?: number;
+	readonly degradedToLexical?: boolean;
+	readonly embeddingUnavailableReason?: string;
 }
 
 export interface TurnRecallTrace {
@@ -108,6 +113,8 @@ export interface PreTurnRecallResult {
 	readonly recallGate?: RecallGateSummary;
 	readonly recallRerank?: RecallRerankSummary;
 	readonly knowledgeCount?: number;
+	readonly degradedToLexical?: boolean;
+	readonly embeddingUnavailableReason?: string;
 	readonly trace: TurnRecallTrace;
 }
 

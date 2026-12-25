@@ -10,6 +10,7 @@ export * from "./types-connectors.ts";
 export * from "./types-harness-config.ts";
 export * from "./types-inline-media.ts";
 export * from "./types-knowledge.ts";
+export * from "./types-local-embed.ts";
 export * from "./types-mcp.ts";
 export * from "./types-resource-truth.ts";
 export * from "./types-rsi-audit.ts";

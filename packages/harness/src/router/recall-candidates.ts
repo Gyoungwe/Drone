@@ -18,6 +18,12 @@ import {
 	type RecallRerankSummary,
 	VAULT_CANDIDATES_CHANNEL,
 } from "./recall-types.ts";
+import {
+	RECALL_VECTOR_DUAL_SIGNAL_FLOOR,
+	type RecallVectorDiagnostics,
+	type RecallVectorEmbedder,
+	rankCollectedCandidates,
+} from "./recall-vector.ts";
 
 export const RERANK_TOP_K = 3;
 const RECALL_RERANK_THRESHOLD = 0.65;
@@ -161,8 +167,13 @@ export async function collectCoarseCandidates(
 		projectTrusted?: boolean;
 		projectTags?: readonly string[];
 	},
-	options: { includeLocal?: boolean; signal?: AbortSignal } = {},
-): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; knowledgeCount?: number }> {
+	options: { includeLocal?: boolean; signal?: AbortSignal; embedder?: RecallVectorEmbedder } = {},
+): Promise<{
+	candidates: RecallCandidateItem[];
+	hasVault: boolean;
+	knowledgeCount?: number;
+	coarseDiagnostics?: RecallVectorDiagnostics;
+}> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
 	let hasVault = false;
@@ -180,11 +191,11 @@ export async function collectCoarseCandidates(
 		...flags,
 		limit: RERANK_MAX_CANDIDATES,
 		add: (items) => {
+			if (!flags.needVault) return;
 			for (const item of items) {
-				if (item.source !== "vault") continue;
-				if (isForeignProjectCandidate(item, currentCwd)) continue;
+				if (item.source !== "vault" || isForeignProjectCandidate(item, currentCwd)) continue;
 				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
-				if (candidates.some((candidate) => candidate.id === item.id)) continue;
+				if (candidates.some((c) => c.id === item.id)) continue;
 				const cleanSummary = sanitizeMemoryText(item.summary);
 				const cleanTitle = item.title ? sanitizeMemoryText(item.title) : "";
 				if (!cleanSummary && !cleanTitle) continue;
@@ -205,13 +216,13 @@ export async function collectCoarseCandidates(
 			pending.push(Promise.resolve(promise).catch(() => undefined));
 		},
 	};
+	const startedAt = Date.now();
 	await waitForCandidateProviders(pi, req, pending, timeoutMs, options.signal);
 	if (options.includeLocal !== false) {
 		for (const [idx, hit] of recallFromBranch(branch, query, 6).entries()) {
 			const id = hit.sourceId || `session-${idx}`;
-			if (candidates.some((candidate) => candidate.id === id)) continue;
 			const cleanExcerpt = sanitizeMemoryText(hit.excerpt);
-			if (!cleanExcerpt) continue;
+			if (!cleanExcerpt || candidates.some((c) => c.id === id)) continue;
 			candidates.push({
 				id,
 				path: hit.path,
@@ -221,9 +232,16 @@ export async function collectCoarseCandidates(
 			});
 		}
 	}
+	const ranked = await rankCollectedCandidates(pi, query, candidates, {
+		limit: RERANK_MAX_CANDIDATES,
+		embedder: options.embedder,
+		timeoutMs: timeoutMs !== undefined ? Math.max(0, timeoutMs - (Date.now() - startedAt)) : undefined,
+		signal: options.signal,
+	});
 	return {
-		candidates: rankCoarseCandidates(query, candidates),
+		candidates: ranked.candidates,
 		hasVault,
+		coarseDiagnostics: ranked.diagnostics,
 		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 	};
 }
@@ -244,6 +262,7 @@ function rankRerankCandidates(
 			if (row.item.projectScoped === true) return true;
 			const lexicalText = [row.item.title, row.item.path, row.item.summary].filter(Boolean).join(" ");
 			return (
+				(row.item.vectorScore ?? 0) >= RECALL_VECTOR_DUAL_SIGNAL_FLOOR ||
 				lexicalCoverage(requestText, lexicalText) >= 0.18 ||
 				(bm25Scores(requestText, [lexicalText])[0] ?? 0) >= 0.16
 			);

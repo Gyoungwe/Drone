@@ -236,3 +236,94 @@ describe("skill-prefilter: static prefix invariance and lazy MCP", () => {
 		expect(deferredMcp.tools).toEqual([]);
 	});
 });
+
+describe("skill-prefilter: cache safety & LRU", () => {
+	it("rejects prototype/NaN/zero entries, enforces LRU eviction, and deduplicates concurrent in-flight embeds", async () => {
+		const catalog = makeLargeSkillCatalog(20);
+		const cache = createSkillEmbeddingCache(3, SKILL_EMBEDDING_DIM);
+		const v1 = makeBasisVector(1);
+		cache.set("__proto__", "h1", v1);
+		cache.set("constructor", "h1", v1);
+		cache.set("prototype", "h1", v1);
+		cache.set("nan-skill", "h1", new Float32Array(SKILL_EMBEDDING_DIM).fill(Number.NaN));
+		cache.set("zero-skill", "h1", new Float32Array(SKILL_EMBEDDING_DIM));
+		expect(cache.size).toBe(0);
+
+		cache.set("s1", "h1", v1);
+		cache.set("s2", "h1", v1);
+		cache.set("s3", "h1", v1);
+		expect(cache.get("s1", "h1")).toBeDefined();
+		cache.set("s4", "h1", v1);
+		expect(cache.has("s1", "h1")).toBe(true);
+		expect(cache.has("s2", "h1")).toBe(false);
+
+		const sharedCache = createSkillEmbeddingCache(64, SKILL_EMBEDDING_DIM);
+		const embedSkill = vi.fn(async () => {
+			await new Promise((r) => setTimeout(r, 5));
+			return v1;
+		});
+		const scorer: SkillVectorScorer = {
+			dimension: SKILL_EMBEDDING_DIM,
+			embedQuery: async () => v1,
+			embedSkill,
+		};
+		await Promise.all([
+			prefilterSkills(catalog, { domains: ["single-cell-omics"], query: "QC", scorer, cache: sharedCache }),
+			prefilterSkills(catalog, { domains: ["single-cell-omics"], query: "QC", scorer, cache: sharedCache }),
+		]);
+		expect(embedSkill).toHaveBeenCalledTimes(20);
+	});
+});
+
+describe("skill-prefilter: stale-write protection & failure breaker", () => {
+	it("blocks stale cache overwrite races and trips consecutive error circuit breaker", async () => {
+		const catalog = makeLargeSkillCatalog(50);
+		const base = catalog[0];
+		expect(base).toBeDefined();
+		if (!base) return;
+		const v1 = makeBasisVector(1);
+		const v2 = makeBasisVector(2);
+		const raceCache = createSkillEmbeddingCache(64, SKILL_EMBEDDING_DIM);
+		let releaseV1: ((vec: Float32Array) => void) | undefined;
+		const raceScorer: SkillVectorScorer = {
+			dimension: SKILL_EMBEDDING_DIM,
+			embedQuery: async () => v2,
+			embedSkill: (skill) =>
+				skill.description.includes("OLD_DESC")
+					? new Promise<Float32Array>((resolve) => {
+							releaseV1 = resolve;
+						})
+					: Promise.resolve(v2),
+		};
+		const itemV1 = { ...base, description: "OLD_DESC", fingerprint: "fp-v1" };
+		const itemV2 = { ...base, description: "NEW_DESC", fingerprint: "fp-v2" };
+		const pSlow = prefilterSkills([itemV1], {
+			domains: ["single-cell-omics"],
+			query: "x",
+			scorer: raceScorer,
+			cache: raceCache,
+		});
+		const pFast = prefilterSkills([itemV2], {
+			domains: ["single-cell-omics"],
+			query: "x",
+			scorer: raceScorer,
+			cache: raceCache,
+		});
+		await pFast;
+		releaseV1?.(v1);
+		await pSlow;
+		expect(raceCache.has(itemV2.name, "fp-v2")).toBe(true);
+		expect(raceCache.has(itemV1.name, "fp-v1")).toBe(false);
+
+		const failEmbed = vi.fn(async () => {
+			throw new Error("worker crashed");
+		});
+		const breakerRes = await prefilterSkills(catalog, {
+			domains: ["single-cell-omics"],
+			query: "Scanpy",
+			scorer: { dimension: SKILL_EMBEDDING_DIM, embedQuery: async () => v1, embedSkill: failEmbed },
+		});
+		expect(breakerRes.mode).toBe("bm25");
+		expect(failEmbed).toHaveBeenCalledTimes(3);
+	});
+});

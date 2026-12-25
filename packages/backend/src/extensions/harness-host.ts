@@ -2,6 +2,8 @@ import { join } from "node:path";
 import type { MemoryProposalListFilter } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
+import { canonicalProjectId, normalizeProjectId } from "../project-id";
+import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
@@ -10,12 +12,113 @@ import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
+import type { HostLocalEmbedBridge } from "./local-embed-host";
 import { MemoryReceiptLedger, memoryReceiptsPath } from "./memory-receipts";
 import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { PiBotsStoreLoader } from "./pi-bots-store";
 import { PiCoreLibraryLoader } from "./pi-core-library";
 
 const log = createLogger("harness");
+
+function isSafeRelativeAccessPath(raw: string): boolean {
+	if (!raw) return false;
+	for (let i = 0; i < raw.length; i += 1) {
+		const code = raw.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return false;
+	}
+	const norm = raw.replaceAll("\\", "/");
+	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) return false;
+	return !norm.split("/").some((seg) => seg === "..");
+}
+
+function isForeignAccessCandidate(
+	candidate: Record<string, unknown>,
+	sessionCwd: string | undefined,
+	currentProjectId: string | undefined,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (candidate.matchedScope === "other-project") return true;
+	if (candidate.scope === "project" && candidate.projectScoped === false) return true;
+	if ("projectPath" in candidate && candidate.projectPath !== undefined) {
+		if (
+			typeof candidate.projectPath !== "string" ||
+			!candidate.projectPath.trim() ||
+			!sessionCwd?.trim() ||
+			!areSameProjectPathsSync(candidate.projectPath, sessionCwd, platform)
+		) {
+			return true;
+		}
+	}
+	if ("projectId" in candidate && candidate.projectId !== undefined && candidate.matchedScope !== "shared") {
+		if (
+			typeof candidate.projectId !== "string" ||
+			!candidate.projectId.trim() ||
+			!currentProjectId ||
+			candidate.projectId.trim() !== currentProjectId
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+export function buildScopedAccessHits(
+	keys: readonly string[],
+	candidates: readonly Record<string, unknown>[] | undefined,
+	sessionCwd: string | undefined,
+	accessedAt: string,
+	platform: NodeJS.Platform = process.platform,
+): Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> {
+	const trimmedCwd = sessionCwd?.trim();
+	const currentProjectId = trimmedCwd
+		? platform === process.platform
+			? canonicalProjectId(trimmedCwd)
+			: normalizeProjectId(trimmedCwd, platform === "win32" ? "win32" : "posix")
+		: undefined;
+	const projectNs = currentProjectId ? `project:${currentProjectId}` : undefined;
+	const candidateByKey = new Map<string, Record<string, unknown>>();
+	const poisonedKeys = new Set<string>();
+	for (const item of candidates ?? []) {
+		const itemKeys = [item.path, item.id]
+			.filter((v): v is string => typeof v === "string")
+			.map((v) => v.trim().replaceAll("\\", "/"))
+			.filter(Boolean);
+		const foreign = isForeignAccessCandidate(item, sessionCwd, currentProjectId, platform);
+		for (const k of itemKeys) {
+			if (foreign) poisonedKeys.add(k);
+			else if (!candidateByKey.has(k)) candidateByKey.set(k, item);
+		}
+	}
+	const hits: Array<{ readonly entryKey: string; readonly namespace: string; readonly accessedAt: string }> =
+		[];
+	for (const rawKey of keys) {
+		const trimmed = rawKey.trim();
+		const key = trimmed.replaceAll("\\", "/");
+		if (!key || poisonedKeys.has(key)) continue;
+		if (key.startsWith("project:") && (!projectNs || !key.startsWith(`${projectNs}:`))) continue;
+		const rel =
+			projectNs && key.startsWith(`${projectNs}:`)
+				? key.slice(projectNs.length + 1)
+				: key.startsWith("global:")
+					? key.slice("global:".length)
+					: key;
+		if (!isSafeRelativeAccessPath(rel)) continue;
+		const candidate = candidateByKey.get(key);
+		if (candidates !== undefined && !candidate) continue;
+		const isProjectScoped =
+			candidate?.scope === "project" ||
+			candidate?.projectScoped === true ||
+			candidate?.source === "session" ||
+			candidate?.source === "temporal";
+		if (isProjectScoped) {
+			if (!projectNs) continue;
+			hits.push({ entryKey: `${projectNs}:${rel}`, namespace: projectNs, accessedAt });
+			continue;
+		}
+		hits.push({ entryKey: `global:${rel}`, namespace: "global", accessedAt });
+	}
+	return hits;
+}
 
 export interface HarnessHostOptions {
 	/** `node_modules` roots of the bundled extensions, first match wins. */
@@ -49,6 +152,7 @@ export class HarnessHost {
 		NonNullable<ReturnType<typeof import("./fastbrain").loadFastbrain>>["decisionModel"],
 		"recordOutcome"
 	>;
+	localEmbed?: HostLocalEmbedBridge;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
@@ -140,6 +244,20 @@ export class HarnessHost {
 			tools: this.tools,
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			...(this.capabilityAcquire ? { capabilityAcquire: this.capabilityAcquire } : {}),
+			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
+			recordMemoryAccess: (keys, candidates, sessionCwd) => {
+				void this.piCore
+					.lib()
+					.then((lib) => {
+						if (!lib.recordAccessHits || keys.length === 0) return;
+						const globalDir = resolveGlobalMemoryDir({ agentDir: this.options.agentDir() });
+						const dbPath = join(globalDir, ".memory-access-stats.sqlite");
+						const now = new Date().toISOString();
+						const hits = buildScopedAccessHits(keys, candidates, sessionCwd, now);
+						if (hits.length > 0) lib.recordAccessHits(dbPath, hits);
+					})
+					.catch(() => undefined);
+			},
 			watchProposals: (read) => {
 				this.proposalSources.add(read);
 				return () => this.proposalSources.delete(read);

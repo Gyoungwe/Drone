@@ -38,6 +38,7 @@ const ORDERED_MODULES = [
 	"client-types.ts",
 	"types-updates.ts",
 	"types-auth.ts",
+	"types-local-embed.ts",
 	"host-types.ts",
 	"types-mcp.ts",
 	"types-connectors.ts",
