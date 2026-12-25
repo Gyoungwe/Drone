@@ -226,20 +226,23 @@ export function validateGatewayHost(
 	if (!Number.isInteger(boundPort) || boundPort < 1 || boundPort > 65535) {
 		return { ok: false, reason: "Invalid bound port" };
 	}
-	if (typeof hostHeader !== "string" || hostHeader.length === 0) {
+	const hostValues = typeof hostHeader === "string" ? [hostHeader] : (hostHeader ?? []);
+	if (hostValues.length > 1) return { ok: false, reason: "Multiple Host headers" };
+	const host = hostValues[0];
+	if (typeof host !== "string" || host.length === 0) {
 		return { ok: false, reason: "Missing Host header" };
 	}
 	let normalizedHost: string | null = null;
 	let portStr: string | undefined;
 	let isIpv6Literal = false;
 
-	const ipv6Match = IPV6_HOST_HEADER_RE.exec(hostHeader);
+	const ipv6Match = IPV6_HOST_HEADER_RE.exec(host);
 	if (ipv6Match) {
 		isIpv6Literal = true;
 		normalizedHost = normalizeIpv6Address(ipv6Match[1] ?? "");
 		portStr = ipv6Match[2];
 	} else {
-		const plainMatch = PLAIN_HOST_HEADER_RE.exec(hostHeader);
+		const plainMatch = PLAIN_HOST_HEADER_RE.exec(host);
 		if (plainMatch) {
 			normalizedHost = (plainMatch[1] ?? "").toLowerCase();
 			portStr = plainMatch[2];
@@ -258,13 +261,15 @@ export function validateGatewayHost(
 	return { ok: true };
 }
 
-export function validateFetchSite(headers: IncomingHttpHeaders, isNavigation: boolean): GatewayHeaderCheck {
+export function validateFetchSite(
+	headers: NodeJS.Dict<string | readonly string[]>,
+	isNavigation: boolean,
+): GatewayHeaderCheck {
 	if (isNavigation) return { ok: true };
 	const raw = headers["sec-fetch-site"];
 	if (raw === undefined) return { ok: true };
-	const values = Array.isArray(raw) ? raw : [raw];
+	const values: readonly string[] = typeof raw === "string" ? [raw] : raw;
 	for (const val of values) {
-		if (typeof val !== "string") continue;
 		for (const part of val.split(",")) {
 			if (part.trim().toLowerCase() === "cross-site") {
 				return { ok: false, reason: "Cross-site request rejected" };

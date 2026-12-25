@@ -1,4 +1,5 @@
 import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -180,6 +181,41 @@ describe("validateGatewayHost & validateFetchSite unit guards", () => {
 		expect(validateFetchSite({ "sec-fetch-site": "none" }, false)).toEqual({ ok: true });
 		expect(validateFetchSite({}, false)).toEqual({ ok: true });
 		expect(validateFetchSite({ "sec-fetch-site": "cross-site" }, true)).toEqual({ ok: true });
+		expect(validateFetchSite({ "sec-fetch-site": ["same-origin", "cross-site"] }, false).ok).toBe(false);
+	});
+
+	it("treats headersDistinct Host arrays strictly: exactly one value", () => {
+		expect(validateGatewayHost(["127.0.0.1:8787"], allowed, 8787)).toEqual({ ok: true });
+		expect(validateGatewayHost([], allowed, 8787).ok).toBe(false);
+		expect(validateGatewayHost(["127.0.0.1:8787", "127.0.0.1:8787"], allowed, 8787).ok).toBe(false);
+	});
+});
+
+function rawSocketStatus(port: number, headerLines: string[]): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const sock = connect(port, "127.0.0.1", () => {
+			sock.write(`GET /api/health HTTP/1.1\r\n${headerLines.join("\r\n")}\r\nConnection: close\r\n\r\n`);
+		});
+		let data = "";
+		sock.on("data", (chunk: Buffer) => {
+			data += chunk.toString("utf8");
+		});
+		sock.on("end", () => resolve(data.split("\r\n", 1)[0] ?? ""));
+		sock.on("error", reject);
+	});
+}
+
+describe("MobileGatewayServer duplicate header lines", () => {
+	it("rejects duplicate Host lines and split Sec-Fetch-Site lines", async () => {
+		const { port } = await startTestGateway();
+		const ok = `Host: 127.0.0.1:${port}`;
+		const evil = `Host: rebind.evil:${port}`;
+		expect(await rawSocketStatus(port, [ok])).toContain(" 200 ");
+		expect(await rawSocketStatus(port, [ok, evil])).toContain(" 403 ");
+		expect(await rawSocketStatus(port, [evil, ok])).toContain(" 403 ");
+		expect(await rawSocketStatus(port, [ok, ok])).toContain(" 403 ");
+		const split = [ok, "Sec-Fetch-Site: same-origin", "Sec-Fetch-Site: cross-site"];
+		expect(await rawSocketStatus(port, split)).toContain(" 403 ");
 	});
 });
 

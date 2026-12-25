@@ -183,11 +183,11 @@ export class MobileGatewayServer {
 			const isNav =
 				method === "GET" && (rawPath === "/" || rawPath === "/pair" || rawPath === "/manifest.json");
 			const hostCheck = validateGatewayHost(
-				req.headers.host,
+				req.headersDistinct.host,
 				collectAllowedGatewayHosts(),
 				this.listeningPort ?? 0,
 			);
-			const guard = hostCheck.ok ? validateFetchSite(req.headers, isNav) : hostCheck;
+			const guard = hostCheck.ok ? validateFetchSite(req.headersDistinct, isNav) : hostCheck;
 			if (!guard.ok) {
 				sendJson(res, 403, { ok: false, code: "FORBIDDEN", error: guard.reason });
 				return;
