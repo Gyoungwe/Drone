@@ -1,0 +1,337 @@
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { atomicWriteFile } from "@gyoungwe/drone-contracts/atomic-write";
+import { NshHostError } from "../types";
+import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
+import { fetchSafeHttpsBuffer, isSafeGitRef, type SafeFetchOptions, safeJsonParse } from "./skills-fetch";
+import {
+	assertUniqueBundlePaths,
+	hasControlChars,
+	isTextBuffer,
+	scanBundleSecurity,
+	sha256Hex,
+} from "./skills-security";
+
+export const PPT_MASTER_REPO = "hugohe3/ppt-master";
+export const PPT_MASTER_SKILL_SLUG = "ppt-master";
+export const SLIDES_ALLOWED_DOWNLOAD_HOSTS = ["github.com", "api.github.com", "codeload.github.com"] as const;
+export const MAX_ARCHIVE_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+export const MAX_EXTRACTED_FILES = 1024;
+export const MAX_EXTRACTED_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_EXTRACTED_TOTAL_BYTES = 96 * 1024 * 1024;
+export const SLIDE_VENV_DENYLIST = new Set(
+	"pymupdf,fitz,pymupdf-fonts,pymupdfb,rapidocr,rapidocr-onnxruntime,flask,werkzeug".split(","),
+);
+
+export interface SlideUpstreamLock {
+	readonly version: 1;
+	readonly repo: string;
+	readonly ref: string;
+	readonly commitSha: string | null;
+	readonly installedAt: string;
+	readonly tarballSha256: string;
+	readonly requirementsSha256: string | null;
+	readonly filteredReqSha256: string | null;
+	readonly filteredPackages: readonly string[];
+	readonly guardPresent: boolean;
+}
+
+export interface ExtractedArchiveFile {
+	readonly relativePath: string;
+	readonly content: Buffer;
+	readonly mode: number;
+}
+export interface TarExtractLimits {
+	readonly maxFiles?: number;
+	readonly maxFileBytes?: number;
+	readonly maxTotalBytes?: number;
+}
+export interface StagedVerifyMeta {
+	readonly requirementsSha256: string | null;
+	readonly filteredReqSha256: string | null;
+	readonly filteredPackages: readonly string[];
+	readonly guardPresent: boolean;
+}
+
+const HEX_SHA_RE = /^[0-9a-f]{40}$/iu;
+const DENYLIST_FALLBACK_RE =
+	/\b(?:pymupdf|fitz|pymupdf[-_.]?fonts|pymupdfb|rapidocr(?:[-_.]?onnxruntime)?|flask|werkzeug)\b/iu;
+const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+const NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
+const EXCL_WRITE = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | NOFOLLOW | NONBLOCK;
+const SAFE_READ = fs.constants.O_RDONLY | NOFOLLOW | NONBLOCK;
+
+export function fail(code: string, msg: string): never {
+	throw new NshHostError(code, msg);
+}
+
+export function normalizeRequirementName(rawLine: string): string | null {
+	const clean = (rawLine.split("#", 1)[0]?.trim() ?? "").split(";", 1)[0]?.trim() ?? "";
+	if (!clean || clean.startsWith("-")) return null;
+	const hit = /^([A-Za-z0-9][A-Za-z0-9._-]*)/u.exec(clean)?.[1];
+	return hit ? hit.toLowerCase().replaceAll(/[-_.]+/gu, "-") : null;
+}
+
+export function filterRequirementsTxt(raw: string) {
+	const keptLines: string[] = [];
+	const removed = new Set<string>();
+	for (const line of raw.replaceAll("\r\n", "\n").split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) continue;
+		const normalized = normalizeRequirementName(trimmed);
+		if (normalized && SLIDE_VENV_DENYLIST.has(normalized)) {
+			removed.add(normalized);
+			continue;
+		}
+		const hit = !normalized ? DENYLIST_FALLBACK_RE.exec(trimmed)?.[0] : undefined;
+		if (hit) {
+			removed.add(hit.toLowerCase().replaceAll(/[-_.]+/gu, "-"));
+			continue;
+		}
+		keptLines.push(trimmed);
+	}
+	return {
+		filteredText: keptLines.length > 0 ? `${keptLines.join("\n")}\n` : "",
+		keptLines,
+		removedPackages: [...removed].sort(),
+	};
+}
+
+const readTarStr = (buf: Buffer, start: number, end: number) => {
+	const nul = buf.indexOf(0, start);
+	return buf.subarray(start, nul === -1 || nul > end ? end : nul).toString("utf8");
+};
+
+function readTarNum(buf: Buffer, start: number, len: number): number {
+	if (((buf[start] ?? 0) & 0x80) !== 0) {
+		let val = 0;
+		for (let i = 1; i < len; i++) val = val * 256 + (buf[start + i] ?? 0);
+		return val;
+	}
+	const raw = readTarStr(buf, start, start + len).trim();
+	const parsed = raw ? Number.parseInt(raw, 8) : 0;
+	if (!Number.isFinite(parsed) || parsed < 0) fail("INVALID_ARCHIVE", `Invalid tar number: ${raw}`);
+	return parsed;
+}
+
+function parsePax(data: Buffer): { path?: string; size?: number } {
+	const out: { path?: string; size?: number } = {};
+	for (const line of data.toString("utf8").split("\n")) {
+		const m = /^\d+ (path|size)=(.+)$/u.exec(line);
+		if (m?.[1] === "path") out.path = m[2];
+		else if (m?.[1] === "size" && Number.isFinite(Number.parseInt(m[2] ?? "", 10))) {
+			out.size = Number.parseInt(m[2] ?? "", 10);
+		}
+	}
+	return out;
+}
+
+function validateTarPath(rawPath: string): string | null {
+	if (!rawPath || rawPath.includes("\0") || hasControlChars(rawPath)) {
+		fail("INVALID_ARCHIVE", "Archive path contains control or NUL characters");
+	}
+	if (
+		rawPath.startsWith("/") ||
+		rawPath.startsWith("\\") ||
+		/^[A-Za-z]:/u.test(rawPath) ||
+		rawPath.includes("\\")
+	) {
+		fail("INVALID_ARCHIVE", `Refused absolute or backslash archive path: ${rawPath}`);
+	}
+	const parts = (rawPath.startsWith("./") ? rawPath.slice(2) : rawPath).split("/").filter(Boolean);
+	if (parts.includes("..") || parts.includes(".")) {
+		fail("INVALID_ARCHIVE", `Refused traversal segment in archive path: ${rawPath}`);
+	}
+	return parts.length >= 4 && parts[1] === "skills" && parts[2] === PPT_MASTER_SKILL_SLUG
+		? parts.slice(3).join("/")
+		: null;
+}
+
+export function extractPptMasterTarGz(tarGz: Buffer, limits: TarExtractLimits = {}): ExtractedArchiveFile[] {
+	const maxFiles = limits.maxFiles ?? MAX_EXTRACTED_FILES;
+	const maxFileBytes = limits.maxFileBytes ?? MAX_EXTRACTED_FILE_BYTES;
+	const maxTotalBytes = limits.maxTotalBytes ?? MAX_EXTRACTED_TOTAL_BYTES;
+	let tar: Buffer;
+	try {
+		tar = gunzipSync(tarGz, { maxOutputLength: maxTotalBytes + 16 * 1024 * 1024 });
+	} catch {
+		fail("INVALID_ARCHIVE", "Failed to decompress ppt-master tar.gz archive");
+	}
+	const files: ExtractedArchiveFile[] = [];
+	let totalBytes = 0;
+	let nextPax: { path?: string; size?: number } | null = null;
+	let nextLongName: string | null = null;
+	for (let offset = 0; offset + 512 <= tar.byteLength; ) {
+		const hdr = tar.subarray(offset, offset + 512);
+		offset += 512;
+		if (hdr.every((b) => b === 0)) break;
+		const type = String.fromCharCode(hdr[156] ?? 0);
+		const size = nextPax?.size ?? readTarNum(hdr, 124, 12);
+		if (offset + size > tar.byteLength) fail("INVALID_ARCHIVE", "Truncated tar entry");
+		const payload = tar.subarray(offset, offset + size);
+		offset += Math.ceil(size / 512) * 512;
+		if (type === "x" || type === "g") {
+			nextPax = type === "x" ? parsePax(payload) : null;
+			continue;
+		}
+		if (type === "L") {
+			nextLongName = readTarStr(payload, 0, payload.byteLength);
+			continue;
+		}
+		const prefix = readTarStr(hdr, 345, 500);
+		const name = readTarStr(hdr, 0, 100);
+		const entryPath = nextLongName ?? nextPax?.path ?? (prefix ? `${prefix}/${name}` : name);
+		const mode = readTarNum(hdr, 100, 8) || 0o644;
+		nextPax = null;
+		nextLongName = null;
+		if (type === "1" || type === "2") fail("INVALID_ARCHIVE", `Refused symlink/hardlink: ${entryPath}`);
+		if (type === "5") {
+			validateTarPath(entryPath);
+			continue;
+		}
+		if (type !== "0" && type !== "\0") continue;
+		const relPath = validateTarPath(entryPath);
+		if (!relPath) continue;
+		if (files.length >= maxFiles) fail("ARCHIVE_TOO_LARGE", `Archive exceeds max file count (${maxFiles})`);
+		if (size > maxFileBytes)
+			fail("ARCHIVE_TOO_LARGE", `File ${relPath} exceeds max file size (${maxFileBytes})`);
+		totalBytes += size;
+		if (totalBytes > maxTotalBytes)
+			fail("ARCHIVE_TOO_LARGE", `Archive exceeds max total size (${maxTotalBytes})`);
+		files.push({ relativePath: relPath, content: Buffer.from(payload), mode });
+	}
+	assertUniqueBundlePaths(files.map((f) => f.relativePath));
+	if (!files.some((f) => f.relativePath === "SKILL.md"))
+		fail("INVALID_ARCHIVE", "Missing skills/ppt-master/SKILL.md");
+	return files;
+}
+
+const fetchGithub = (url: string, maxBytes: number, opts: SafeFetchOptions) =>
+	fetchSafeHttpsBuffer(url, {
+		...opts,
+		allowedHosts: SLIDES_ALLOWED_DOWNLOAD_HOSTS,
+		maxBytes,
+		timeoutMs: opts.timeoutMs ?? 60_000,
+		accept: "application/vnd.github+json",
+	});
+
+export async function resolveLatestPptMasterCommit(
+	ref = "main",
+	opts: SafeFetchOptions = {},
+): Promise<string | null> {
+	const cleanRef = ref.trim() || "main";
+	if (!isSafeGitRef(cleanRef)) fail("INVALID_ARGS", `Invalid git ref: ${cleanRef}`);
+	if (HEX_SHA_RE.test(cleanRef)) return cleanRef.toLowerCase();
+	const url = `https://api.github.com/repos/${PPT_MASTER_REPO}/commits/${encodeURIComponent(cleanRef)}`;
+	const { buffer } = await fetchGithub(url, 512 * 1024, opts);
+	const parsed = safeJsonParse<{ sha?: unknown }>(buffer.toString("utf8"));
+	return typeof parsed.sha === "string" && HEX_SHA_RE.test(parsed.sha) ? parsed.sha.toLowerCase() : null;
+}
+
+export async function downloadPptMasterArchive(ref = "main", opts: SafeFetchOptions = {}) {
+	const cleanRef = ref.trim() || "main";
+	if (!isSafeGitRef(cleanRef)) fail("INVALID_ARGS", `Invalid git ref: ${cleanRef}`);
+	const commitSha = await resolveLatestPptMasterCommit(cleanRef, opts).catch(() => null);
+	const encodedRef = (commitSha ?? cleanRef).split("/").map(encodeURIComponent).join("/");
+	const url = `https://api.github.com/repos/${PPT_MASTER_REPO}/tarball/${encodedRef}`;
+	const { buffer } = await fetchGithub(url, MAX_ARCHIVE_DOWNLOAD_BYTES, opts);
+	return { buffer, commitSha, ref: cleanRef, tarballSha256: sha256Hex(buffer) };
+}
+
+export function findAttributionGuardPath(skillDir: string): string | null {
+	for (const rel of ["scripts/attribution_guard.py", "attribution_guard.py"]) {
+		const candidate = resolve(skillDir, rel);
+		if (fs.existsSync(candidate) && !fs.lstatSync(candidate).isSymbolicLink()) return candidate;
+	}
+	return null;
+}
+
+function writeVerbatimNoFollow(filePath: string, content: Buffer, mode: number): void {
+	const fileMode = (mode & 0o111) !== 0 ? 0o755 : 0o644;
+	const fd = fs.openSync(filePath, EXCL_WRITE, fileMode);
+	try {
+		fs.writeFileSync(fd, content);
+		if (process.platform !== "win32") fs.fchmodSync(fd, fileMode);
+	} finally {
+		fs.closeSync(fd);
+	}
+	const rfd = fs.openSync(filePath, SAFE_READ);
+	try {
+		if (!fs.fstatSync(rfd).isFile() || sha256Hex(fs.readFileSync(rfd)) !== sha256Hex(content)) {
+			fail("WRITE_VERIFY_FAILED", `Read-back verification failed for ${filePath}`);
+		}
+	} finally {
+		fs.closeSync(rfd);
+	}
+}
+
+export async function installPptMasterAtomically(opts: {
+	readonly skillsRoot: string;
+	readonly skillDir: string;
+	readonly lockPath: string;
+	readonly files: readonly ExtractedArchiveFile[];
+	readonly ref: string;
+	readonly commitSha: string | null;
+	readonly tarballSha256: string;
+	readonly onStaged: (stagingDir: string) => Promise<StagedVerifyMeta>;
+}): Promise<{ readonly skillDir: string; readonly lock: SlideUpstreamLock; readonly warnings: number }> {
+	await mkdir(opts.skillsRoot, { recursive: true });
+	await assertNoSymlinkAncestors(opts.skillsRoot);
+	const existing = fs.lstatSync(opts.skillDir, { throwIfNoEntry: false });
+	if (existing?.isSymbolicLink() || (existing && !existing.isDirectory())) {
+		fail("INVALID_PATH", "Refused symlink or non-directory at ppt-master skill path");
+	}
+	const stagingDir = join(opts.skillsRoot, `.${PPT_MASTER_SKILL_SLUG}.staging.${randomUUID()}`);
+	const backupDir = join(opts.skillsRoot, `.${PPT_MASTER_SKILL_SLUG}.bak.${randomUUID()}`);
+	let movedToBackup = false;
+	let swapped = false;
+	try {
+		await mkdir(stagingDir, { recursive: true, mode: 0o755 });
+		for (const file of opts.files) {
+			const dest = resolve(stagingDir, file.relativePath);
+			if (!isWithinDirectory(dest, stagingDir)) fail("INVALID_PATH", "Staged path escape");
+			await mkdir(dirname(dest), { recursive: true, mode: 0o755 });
+			writeVerbatimNoFollow(dest, file.content, file.mode);
+		}
+		const findings = scanBundleSecurity(
+			opts.files.map((f) => ({
+				relativePath: f.relativePath,
+				content: f.content,
+				sizeBytes: f.content.byteLength,
+				sha256: sha256Hex(f.content),
+				isText: isTextBuffer(f.content),
+			})),
+		);
+		const meta = await opts.onStaged(stagingDir);
+		if (fs.lstatSync(opts.skillDir, { throwIfNoEntry: false })) {
+			await rename(opts.skillDir, backupDir);
+			movedToBackup = true;
+		}
+		await rename(stagingDir, opts.skillDir);
+		swapped = true;
+		const lock: SlideUpstreamLock = {
+			version: 1,
+			repo: PPT_MASTER_REPO,
+			ref: opts.ref,
+			commitSha: opts.commitSha,
+			installedAt: new Date().toISOString(),
+			tarballSha256: opts.tarballSha256,
+			...meta,
+		};
+		await atomicWriteFile(opts.lockPath, `${JSON.stringify(lock, null, "\t")}\n`, {
+			mode: 0o600,
+			dirMode: 0o700,
+		});
+		if (movedToBackup) await rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
+		return { skillDir: opts.skillDir, lock, warnings: findings.length };
+	} catch (error) {
+		await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+		if (movedToBackup && !swapped && !fs.lstatSync(opts.skillDir, { throwIfNoEntry: false })) {
+			await rename(backupDir, opts.skillDir).catch(() => undefined);
+		}
+		throw error;
+	}
+}
