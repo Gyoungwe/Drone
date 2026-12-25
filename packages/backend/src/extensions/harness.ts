@@ -13,6 +13,7 @@ import {
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
+import type { HostLocalEmbedBridge } from "./local-embed-host";
 import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { emitSessionCompacted } from "./pi-bots-budget";
 
@@ -56,6 +57,10 @@ export interface HarnessDeps {
 	readonly capabilityAcquire?: CapabilityAcquireBridgeDeps;
 	/** Main bot skills removed by its runtime capability policy; queried by the router over pi.events. */
 	readonly excludedSkillNames?: readonly string[];
+	/** Host singleton 384-dim local embedder bridge (`__local__`). */
+	readonly localEmbed?: HostLocalEmbedBridge;
+	/** Optional single-transaction access-frequency callback for recalled memory keys. */
+	readonly recordMemoryAccess?: (keys: readonly string[]) => Promise<void> | void;
 }
 
 type Payload = Record<string, unknown>;
@@ -336,6 +341,9 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 					...(kind === "main" && deps.capabilityAcquire
 						? [attachCapabilityAcquireBridge(bus, session, deps.capabilityAcquire)]
+						: []),
+					...(deps.localEmbed
+						? [deps.localEmbed.attachToEventBus(bus, { recordAccess: deps.recordMemoryAccess })]
 						: []),
 					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
 				];

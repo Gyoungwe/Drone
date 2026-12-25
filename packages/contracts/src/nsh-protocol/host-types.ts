@@ -13,6 +13,7 @@ import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
+import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
 import type {
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
@@ -349,6 +350,7 @@ export type DroneEvent =
 	| { type: "connection_state"; state: ConnectionState; detail?: string }
 	| { type: "access_mode"; mode: MobileAccessMode }
 	| { type: "local_laya_progress"; status: LocalLayaStatusView }
+	| LocalEmbedProgressEvent
 	| {
 			type: "subagent_handoff";
 			runStartedAt?: number;
@@ -366,7 +368,7 @@ export type DroneEvent =
 	| ScheduleEvent
 	| UpdateProgressEvent;
 
-export interface NshRpcV0403Methods extends NshAuthRpcMethods {
+export interface NshRpcV0403Methods extends NshAuthRpcMethods, NshLocalEmbedRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;
 	"settings.checkSkillRepoUpdates": () => Promise<SkillRepoUpdateCheckResult>;

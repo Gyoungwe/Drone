@@ -148,6 +148,23 @@ export {
 	type TurnRecallTrace,
 	VAULT_CANDIDATES_CHANNEL,
 } from "./router/recall-hooks.ts";
+export {
+	createSkillVectorScorerFromEmbedder,
+	DEFAULT_RECALL_RRF_K,
+	type HybridCoarseRankOptions,
+	LOCAL_EMBED_BRIDGE_CHANNEL,
+	MEMORY_ACCESS_RECORD_CHANNEL,
+	type MemoryAccessRecordEvent,
+	RECALL_VECTOR_DUAL_SIGNAL_FLOOR,
+	RECALL_VECTOR_EMBED_DIM,
+	type RecallCoarseRankResult,
+	type RecallVectorDiagnostics,
+	type RecallVectorEmbedder,
+	type RecallVectorEmbedderRequest,
+	rankCoarseCandidatesHybrid,
+	recordRecalledMemoryAccess,
+	resolveRecallVectorEmbedder,
+} from "./router/recall-vector.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export { excludedSkillNames, SKILL_POLICY_CHANNEL, type SkillPolicyRequest } from "./router/skill-policy.ts";
 export {

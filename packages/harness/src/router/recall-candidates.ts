@@ -18,6 +18,12 @@ import {
 	type RecallRerankSummary,
 	VAULT_CANDIDATES_CHANNEL,
 } from "./recall-types.ts";
+import {
+	RECALL_VECTOR_DUAL_SIGNAL_FLOOR,
+	type RecallVectorDiagnostics,
+	type RecallVectorEmbedder,
+	rankCollectedCandidates,
+} from "./recall-vector.ts";
 
 export const RERANK_TOP_K = 3;
 const RECALL_RERANK_THRESHOLD = 0.65;
@@ -161,8 +167,13 @@ export async function collectCoarseCandidates(
 		projectTrusted?: boolean;
 		projectTags?: readonly string[];
 	},
-	options: { includeLocal?: boolean; signal?: AbortSignal } = {},
-): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean; knowledgeCount?: number }> {
+	options: { includeLocal?: boolean; signal?: AbortSignal; embedder?: RecallVectorEmbedder } = {},
+): Promise<{
+	candidates: RecallCandidateItem[];
+	hasVault: boolean;
+	knowledgeCount?: number;
+	coarseDiagnostics?: RecallVectorDiagnostics;
+}> {
 	const candidates: RecallCandidateItem[] = [];
 	const pending: Promise<unknown>[] = [];
 	let hasVault = false;
@@ -221,9 +232,16 @@ export async function collectCoarseCandidates(
 			});
 		}
 	}
+	const ranked = await rankCollectedCandidates(pi, query, candidates, {
+		limit: RERANK_MAX_CANDIDATES,
+		embedder: options.embedder,
+		timeoutMs,
+		signal: options.signal,
+	});
 	return {
-		candidates: rankCoarseCandidates(query, candidates),
+		candidates: ranked.candidates,
 		hasVault,
+		coarseDiagnostics: ranked.diagnostics,
 		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
 	};
 }
@@ -244,6 +262,7 @@ function rankRerankCandidates(
 			if (row.item.projectScoped === true) return true;
 			const lexicalText = [row.item.title, row.item.path, row.item.summary].filter(Boolean).join(" ");
 			return (
+				(row.item.vectorScore ?? 0) >= RECALL_VECTOR_DUAL_SIGNAL_FLOOR ||
 				lexicalCoverage(requestText, lexicalText) >= 0.18 ||
 				(bm25Scores(requestText, [lexicalText])[0] ?? 0) >= 0.16
 			);

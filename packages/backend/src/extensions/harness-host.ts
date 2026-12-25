@@ -10,6 +10,7 @@ import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
+import type { HostLocalEmbedBridge } from "./local-embed-host";
 import { MemoryReceiptLedger, memoryReceiptsPath } from "./memory-receipts";
 import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { PiBotsStoreLoader } from "./pi-bots-store";
@@ -49,6 +50,7 @@ export class HarnessHost {
 		NonNullable<ReturnType<typeof import("./fastbrain").loadFastbrain>>["decisionModel"],
 		"recordOutcome"
 	>;
+	localEmbed?: HostLocalEmbedBridge;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
@@ -140,6 +142,21 @@ export class HarnessHost {
 			tools: this.tools,
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			...(this.capabilityAcquire ? { capabilityAcquire: this.capabilityAcquire } : {}),
+			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
+			recordMemoryAccess: (keys) => {
+				void this.piCore
+					.lib()
+					.then((lib) => {
+						if (!lib.recordAccessHits || keys.length === 0) return;
+						const dbPath = join(this.options.agentDir(), "memory", ".memory-access-stats.sqlite");
+						const now = new Date().toISOString();
+						lib.recordAccessHits(
+							dbPath,
+							keys.map((entryKey) => ({ entryKey, namespace: "global", accessedAt: now })),
+						);
+					})
+					.catch(() => undefined);
+			},
 			watchProposals: (read) => {
 				this.proposalSources.add(read);
 				return () => this.proposalSources.delete(read);

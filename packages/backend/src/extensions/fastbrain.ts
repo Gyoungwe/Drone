@@ -9,6 +9,7 @@ import type {
 } from "@drone/shared";
 import type { RoutineScreen } from "../dispatch/dispatcher";
 import { SettingsManager } from "../session-engine/sdk";
+import type { HostLocalEmbeddingLike } from "./local-embed-host";
 
 type Service = {
 	decisionModel: {
@@ -41,6 +42,7 @@ type Service = {
 		getWorkerPid?(): number | null;
 		dispose(): Promise<void>;
 	};
+	localEmbedding?: HostLocalEmbeddingLike;
 	screen: RoutineScreen;
 };
 /** Resolve user-installed enabled pi-fastbrain first, falling back to the bundled copy in extensionRoots. */

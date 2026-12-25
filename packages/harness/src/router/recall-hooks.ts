@@ -5,7 +5,6 @@ import {
 	type BoolClassifier,
 	collectCoarseCandidates,
 	RERANK_TOP_K,
-	rankCoarseCandidates,
 	rerankCandidates,
 } from "./recall-candidates.ts";
 import { recallRequestContext } from "./recall-context.ts";
@@ -26,6 +25,11 @@ import {
 	type RecallDecisionEngine,
 	type TurnRecallTrace,
 } from "./recall-types.ts";
+import {
+	type RecallVectorDiagnostics,
+	type RecallVectorEmbedder,
+	recordRecalledMemoryAccess,
+} from "./recall-vector.ts";
 
 export { DECISION_CORPUS_CHANNEL, type DecisionCorpusEvent } from "./recall-corpus-bridge.ts";
 export type {
@@ -150,6 +154,49 @@ export interface PreTurnRecallOptions {
 	readonly budgetMs?: number;
 	readonly now?: () => number;
 	readonly signal?: AbortSignal;
+	readonly embedder?: RecallVectorEmbedder;
+	readonly recordMemoryAccess?: (keys: readonly string[]) => Promise<void> | void;
+}
+
+function buildPreTurnRecallResult(
+	params: {
+		readonly projectTags: string;
+		readonly engine: RecallDecisionEngine;
+		readonly gate: Awaited<ReturnType<typeof runRecallGateEvaluation>>;
+		readonly gateTraceId: string;
+		readonly emptyTrace: TurnRecallTrace;
+	},
+	knowledgeCount: number | undefined,
+	coarseDiagnostics: RecallVectorDiagnostics | undefined,
+	reranked: Awaited<ReturnType<typeof rerankCandidates>>,
+): PreTurnRecallResult {
+	const degradedMeta = coarseDiagnostics
+		? {
+				degradedToLexical: coarseDiagnostics.degradedToLexical,
+				...(coarseDiagnostics.embeddingUnavailableReason
+					? { embeddingUnavailableReason: coarseDiagnostics.embeddingUnavailableReason }
+					: {}),
+			}
+		: undefined;
+	const rerankSummary = reranked.summary ? { ...reranked.summary, ...(degradedMeta ?? {}) } : undefined;
+	return {
+		projectTags: params.projectTags,
+		engine: params.engine,
+		recallGate: params.gate.recallGate,
+		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
+		...(rerankSummary ? { recallRerank: rerankSummary } : {}),
+		...(degradedMeta ?? {}),
+		...(reranked.selected.length
+			? { contextBlock: formatBoundedRecallBlock(reranked.selected, RERANK_TOP_K) }
+			: {}),
+		trace: {
+			gateTraceId: params.gateTraceId,
+			rerankTraceId: reranked.traceId,
+			injectedCandidates: reranked.selected,
+			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
+			userPrompt: params.emptyTrace.userPrompt,
+		},
+	};
 }
 
 async function collectPreTurnCandidates(
@@ -168,9 +215,12 @@ async function collectPreTurnCandidates(
 		readonly classify: BoolClassifier | undefined;
 		readonly remainingMs: () => number;
 		readonly signal?: AbortSignal;
+		readonly embedder?: RecallVectorEmbedder;
+		readonly recordMemoryAccess?: (keys: readonly string[]) => Promise<void> | void;
 	},
 ): Promise<PreTurnRecallResult> {
 	let candidates: Awaited<ReturnType<typeof collectCoarseCandidates>>["candidates"] = [];
+	let coarseDiagnostics: RecallVectorDiagnostics | undefined;
 	let knowledgeCount = params.gate.knowledgeCount;
 	const { needVault, needSessionRecall, needTemporal } = params.gate.decisions;
 	if (
@@ -191,9 +241,14 @@ async function collectPreTurnCandidates(
 					.map((tag) => tag.trim())
 					.filter(Boolean),
 			},
-			{ includeLocal: needTemporal || needSessionRecall, signal: params.signal },
+			{
+				includeLocal: needTemporal || needSessionRecall,
+				signal: params.signal,
+				...(params.embedder ? { embedder: params.embedder } : {}),
+			},
 		);
-		candidates = rankCoarseCandidates(params.promptText, retrieved.candidates);
+		candidates = retrieved.candidates;
+		coarseDiagnostics = retrieved.coarseDiagnostics;
 		knowledgeCount = retrieved.knowledgeCount ?? knowledgeCount;
 	}
 	const rerankBudget = params.remainingMs();
@@ -210,23 +265,10 @@ async function collectPreTurnCandidates(
 		canRerank ? rerankBudget : undefined,
 		params.signal,
 	);
-	return {
-		projectTags: params.projectTags,
-		engine: params.engine,
-		recallGate: params.gate.recallGate,
-		...(knowledgeCount !== undefined ? { knowledgeCount } : {}),
-		...(reranked.summary ? { recallRerank: reranked.summary } : {}),
-		...(reranked.selected.length
-			? { contextBlock: formatBoundedRecallBlock(reranked.selected, RERANK_TOP_K) }
-			: {}),
-		trace: {
-			gateTraceId: params.gateTraceId,
-			rerankTraceId: reranked.traceId,
-			injectedCandidates: reranked.selected,
-			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
-			userPrompt: params.emptyTrace.userPrompt,
-		},
-	};
+	if (reranked.selected.length > 0) {
+		recordRecalledMemoryAccess(pi, reranked.selected, params.recordMemoryAccess);
+	}
+	return buildPreTurnRecallResult(params, knowledgeCount, coarseDiagnostics, reranked);
 }
 
 /** Pre-turn recall runs cheap scoped candidates before the gate and independently protects Vault access. */
@@ -298,6 +340,8 @@ export async function runPreTurnRecall(
 		classify,
 		remainingMs,
 		...(options?.signal ? { signal: options.signal } : {}),
+		...(options?.embedder ? { embedder: options.embedder } : {}),
+		...(options?.recordMemoryAccess ? { recordMemoryAccess: options.recordMemoryAccess } : {}),
 	});
 }
 
