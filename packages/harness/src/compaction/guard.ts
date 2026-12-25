@@ -21,8 +21,7 @@ import {
 } from "../prompt/checkpoint-builder.ts";
 import { HARNESS_CHECKPOINT_CUSTOM_TYPE } from "../prompt/contract.ts";
 import {
-	type BoundCompactionStats,
-	boundCompactionMessages,
+	boundCompactionPreparation,
 	buildBoundedCompactionInstructions,
 	type CompactionPreparation,
 	DEFAULT_MAX_ITEM_CHARS,
@@ -30,6 +29,9 @@ import {
 	DEFAULT_MIN_SUMMARY_TOKENS,
 	estimatePreparationInputTokens,
 } from "./budget.ts";
+import { buildCompactionCheckpointInstructions } from "./checkpoint.ts";
+import { finalizeCompactionSummary } from "./gaps.ts";
+import { extractCompactionIdentifiers, extractUserConstraints } from "./identifiers.ts";
 import {
 	appendSkipEntry,
 	type CompactionGuardOptions,
@@ -61,33 +63,6 @@ async function defaultRunBoundedCompact(
 	const headers = normalizeHeaders(auth.headers);
 	if (!auth.apiKey && !headers) return undefined;
 	return compact(preparation, model, auth.apiKey, headers, customInstructions, signal);
-}
-
-function boundPreparation(
-	preparation: CompactionPreparation,
-	maxItemChars: number,
-	maxTotalChars: number,
-): { preparation: CompactionPreparation; stats: BoundCompactionStats } {
-	const history = boundCompactionMessages(preparation.messagesToSummarize, { maxItemChars, maxTotalChars });
-	const remainingForPrefix = Math.max(maxItemChars, maxTotalChars - history.boundedChars);
-	const prefix = boundCompactionMessages(preparation.turnPrefixMessages, {
-		maxItemChars,
-		maxTotalChars: remainingForPrefix,
-	});
-	const stats: BoundCompactionStats = {
-		truncatedItems: history.truncatedItems + prefix.truncatedItems,
-		droppedItems: history.droppedItems + prefix.droppedItems,
-		originalChars: history.originalChars + prefix.originalChars,
-		boundedChars: history.boundedChars + prefix.boundedChars,
-	};
-	return {
-		preparation: {
-			...preparation,
-			messagesToSummarize: history.messages,
-			turnPrefixMessages: prefix.messages,
-		},
-		stats,
-	};
 }
 
 function handleAgentSettled(
@@ -241,26 +216,46 @@ async function maybeRunBoundedCompact(
 ): Promise<SessionBeforeCompactResult | undefined> {
 	const maxItemChars = options.maxItemChars ?? DEFAULT_MAX_ITEM_CHARS;
 	const maxTotalChars = options.maxTotalChars ?? DEFAULT_MAX_TOTAL_CHARS;
-	const { preparation: boundedPrep, stats } = boundPreparation(
+	const allMessages = [...event.preparation.messagesToSummarize, ...event.preparation.turnPrefixMessages];
+	const identifiers = extractCompactionIdentifiers(allMessages, event.preparation.previousSummary);
+	const constraints = extractUserConstraints(allMessages, event.preparation.previousSummary);
+	const { preparation: boundedPrep, stats } = boundCompactionPreparation(
 		event.preparation,
 		maxItemChars,
 		maxTotalChars,
 	);
-	if (stats.truncatedItems === 0 && stats.droppedItems === 0) {
-		return undefined;
-	}
+	const needsBounded = stats.truncatedItems > 0 || stats.droppedItems > 0;
+	const hasHardFacts =
+		identifiers.values.length > 0 || constraints.length > 0 || Boolean(event.preparation.previousSummary);
+	if (!needsBounded && !hasHardFacts) return undefined;
+
 	const branch = ctx.sessionManager?.getBranch?.() ?? [];
 	const activeTools = pi.getActiveTools?.();
 	const protectedBlock = buildProtectedStateBlock(
 		checkpointFromBranch("", 1, branch, activeTools),
 		activeTools,
 	);
-	const baseInstructions = buildBoundedCompactionInstructions(event.customInstructions, stats);
-	const instructions = [baseInstructions, protectedBlock].filter(Boolean).join("\n\n");
+	const instructions = buildCompactionCheckpointInstructions({
+		customInstructions: event.customInstructions,
+		boundedNote: buildBoundedCompactionInstructions(undefined, stats),
+		protectedStateBlock: protectedBlock,
+		identifiers,
+		constraints,
+	});
 	const runner = options.runBoundedCompact ?? defaultRunBoundedCompact;
 	try {
 		const compaction = await runner(boundedPrep, ctx, event.signal, instructions);
-		return compaction ? { compaction } : undefined;
+		if (!compaction) return undefined;
+		const finalized = finalizeCompactionSummary({
+			summary: compaction.summary,
+			previousSummary: event.preparation.previousSummary,
+			identifiers: identifiers.items,
+			constraints,
+		});
+		return {
+			compaction:
+				finalized.summary === compaction.summary ? compaction : { ...compaction, summary: finalized.summary },
+		};
 	} catch (err) {
 		if (event.signal.aborted) throw err;
 		return undefined;

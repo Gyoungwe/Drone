@@ -307,6 +307,33 @@ export function buildBoundedCompactionInstructions(
 	return trimmed ? `${trimmed}\n\n${note}` : note;
 }
 
+/** Bound both history and turn-prefix messages in a compaction preparation. */
+export function boundCompactionPreparation(
+	preparation: CompactionPreparation,
+	maxItemChars: number,
+	maxTotalChars: number,
+): { preparation: CompactionPreparation; stats: BoundCompactionStats } {
+	const history = boundCompactionMessages(preparation.messagesToSummarize, { maxItemChars, maxTotalChars });
+	const remainingForPrefix = Math.max(maxItemChars, maxTotalChars - history.boundedChars);
+	const prefix = boundCompactionMessages(preparation.turnPrefixMessages, {
+		maxItemChars,
+		maxTotalChars: remainingForPrefix,
+	});
+	return {
+		preparation: {
+			...preparation,
+			messagesToSummarize: history.messages,
+			turnPrefixMessages: prefix.messages,
+		},
+		stats: {
+			truncatedItems: history.truncatedItems + prefix.truncatedItems,
+			droppedItems: history.droppedItems + prefix.droppedItems,
+			originalChars: history.originalChars + prefix.originalChars,
+			boundedChars: history.boundedChars + prefix.boundedChars,
+		},
+	};
+}
+
 /** Estimate total input tokens scheduled for summarization in a preparation. */
 export function estimatePreparationInputTokens(
 	preparation: Pick<CompactionPreparation, "messagesToSummarize" | "turnPrefixMessages">,
