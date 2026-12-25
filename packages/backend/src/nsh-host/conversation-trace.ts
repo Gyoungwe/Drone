@@ -77,7 +77,7 @@ function sourceStep(id: string, name: string, value: unknown): Step | undefined 
 function replayDetails(tool: { name: string; details?: unknown; output: string }) {
 	if (tool.details !== undefined) return tool.details;
 	if (
-		!["memory_save", "research_read_knowledge", "research_plan"].includes(tool.name) ||
+		!["memory_save", "research_read_knowledge", "research_plan"].includes(tool.name.toLowerCase()) ||
 		tool.output.length > 65536
 	)
 		return;
@@ -87,13 +87,27 @@ function replayDetails(tool: { name: string; details?: unknown; output: string }
 		return undefined;
 	}
 }
+function asObj(v: unknown): Record<string, unknown> | undefined {
+	return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
 function extractResearchPlanId(value: unknown): string | undefined {
-	if (!value || typeof value !== "object") return;
-	const rec = value as Record<string, unknown>;
-	const plan = rec.plan && typeof rec.plan === "object" ? (rec.plan as Record<string, unknown>) : undefined;
-	const raw = rec.planId ?? rec.plan_id ?? plan?.planId ?? plan?.plan_id;
-	const id = typeof raw === "string" ? clean(raw) : "";
-	return /^[\p{L}\p{N}_.:-]{1,80}$/u.test(id) ? id : undefined;
+	const rec = asObj(value);
+	if (!rec) return;
+	const plan = asObj(rec.plan);
+	const snap = asObj(rec.snapshot);
+	const candidates = [
+		rec.planId,
+		rec.plan_id,
+		plan?.planId,
+		plan?.plan_id,
+		snap?.planId,
+		asObj(snap?.plan)?.planId,
+		asObj(rec.ticket)?.planId,
+	];
+	for (const raw of candidates) {
+		const id = typeof raw === "string" ? raw.trim() : "";
+		if (id && /^[\p{L}\p{N}_.:-]{1,80}$/u.test(id) && clean(id) === id) return id;
+	}
 }
 
 export function toolStep(
@@ -105,6 +119,7 @@ export function toolStep(
 ): Step {
 	const source = status === "done" && sourceStep(id, name, details);
 	if (source) return source;
+	const lower = name.toLowerCase();
 	const kind = /memory|recall/.test(name)
 		? "memory"
 		: /knowledge|vault/.test(name)
@@ -121,16 +136,16 @@ export function toolStep(
 					? "委派子助手"
 					: /read/.test(name)
 						? "读取文件"
-						: /(?:^|[_-])(?:search|grep|find)(?:$|[_-])/.test(name)
+						: /(?:^|[_-])(?:search|grep|find)(?:$|[_-])/i.test(name)
 							? "检索资料"
 							: /write|edit/.test(name)
 								? "更新文件"
 								: /bash|exec/.test(name)
 									? "执行分析"
 									: "调用研究工具";
-	const label = actions.get(name) ?? fallbackLabel;
+	const label = actions.get(lower) ?? fallbackLabel;
 	let argSummary = formatToolArgsSummary(name, args);
-	if (name === "research_plan" && !argSummary?.includes("planId=")) {
+	if (lower === "research_plan" && !argSummary?.includes("planId=")) {
 		const planId = extractResearchPlanId(details);
 		if (planId) argSummary = argSummary ? `${argSummary} · planId=${planId}` : `planId=${planId}`;
 	}
@@ -277,7 +292,12 @@ function upsertStep(steps: Step[], step: Step): void {
 function hasNextVisibleAssistant(raw: SessionMessage[], index: number): boolean {
 	const next = raw
 		.slice(index + 1)
-		.find((item) => !isReceiptMarker(item) && !capabilityLoadedEntries.has(item));
+		.find(
+			(item) =>
+				!isReceiptMarker(item) &&
+				!capabilityLoadedEntries.has(item) &&
+				!(item.role === "assistant" && item.stopReason === "session_event" && !item.text.trim()),
+		);
 	return next?.role === "assistant" && !isChildWakeupMarker(next);
 }
 function applyCapabilityReplay(

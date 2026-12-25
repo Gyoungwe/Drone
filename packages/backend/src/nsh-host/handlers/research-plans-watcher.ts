@@ -7,7 +7,6 @@ import { loadAllPlansChecked, resolveSafeDir, resolveSafeStoreDir } from "./rese
 const WATCHED_FILES = new Set([
 	"plans.sqlite",
 	"plans.sqlite-wal",
-	"plans.sqlite-shm",
 	"plans.sqlite-journal",
 	"plans-ledger.json",
 ]);
@@ -27,6 +26,11 @@ export interface ResearchPlansWatcher {
 	stop(): void;
 }
 
+interface DirectFileWatch {
+	readonly watcher: FSWatcher;
+	readonly key: string;
+}
+
 interface WatcherCtx {
 	readonly opts: ResearchPlansWatcherOptions;
 	readonly watchFn: typeof watch;
@@ -34,7 +38,7 @@ interface WatcherCtx {
 	readonly retryMs: number;
 	readonly pollMs: number;
 	readonly lastFingerprints: Map<string, string>;
-	readonly fileWatchers: Map<string, FSWatcher>;
+	readonly fileWatchers: Map<string, DirectFileWatch>;
 	store: FSWatcher | null;
 	watched: { dir: string; key: string } | null;
 	parent: FSWatcher | null;
@@ -63,9 +67,17 @@ function closeWatcher(watcher: FSWatcher | null): null {
 	return null;
 }
 
+function safeLstatSync(path: string) {
+	try {
+		return lstatSync(path, { throwIfNoEntry: false }) ?? null;
+	} catch {
+		return null;
+	}
+}
+
 function statSafeStoreDir(agentDir: string): { dir: string; key: string } | null {
 	const dir = resolveSafeStoreDir(agentDir);
-	const st = dir ? lstatSync(dir, { throwIfNoEntry: false }) : null;
+	const st = dir ? safeLstatSync(dir) : null;
 	return dir && st && !st.isSymbolicLink() && st.isDirectory() ? { dir, key: `${st.dev}:${st.ino}` } : null;
 }
 
@@ -85,36 +97,46 @@ function openDirWatcher(
 	}
 }
 
-function computeStoreStatSignature(dir: string): string {
+function computeStoreStatSignature(dir: string): string | null {
 	const parts: string[] = [];
 	for (const name of WATCHED_FILES) {
-		const st = lstatSync(join(dir, name), { bigint: true, throwIfNoEntry: false });
-		if (st && !st.isSymbolicLink() && st.isFile()) {
-			parts.push(`${name}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`);
+		let st: ReturnType<typeof lstatSync> | undefined;
+		try {
+			st = lstatSync(join(dir, name), { bigint: true, throwIfNoEntry: false });
+		} catch {
+			return null;
+		}
+		if (st && !st.isSymbolicLink() && st.isFile() && !(name === "plans.sqlite-wal" && st.size === 0n)) {
+			parts.push(`${name}:${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`);
 		}
 	}
 	return parts.join("|");
 }
 
 function closeFileWatchers(ctx: WatcherCtx): void {
-	for (const watcher of ctx.fileWatchers.values()) closeWatcher(watcher);
+	for (const entry of ctx.fileWatchers.values()) closeWatcher(entry.watcher);
 	ctx.fileWatchers.clear();
 }
 
 function syncDirectFileWatchers(ctx: WatcherCtx, dir: string): void {
+	if (ctx.stopped) return;
 	for (const name of DIRECT_FILE_WATCHES) {
 		const filePath = join(dir, name);
-		const st = lstatSync(filePath, { throwIfNoEntry: false });
-		const validFile = Boolean(st && !st.isSymbolicLink() && st.isFile());
-		if (!validFile) {
-			const existing = ctx.fileWatchers.get(name);
+		const st = safeLstatSync(filePath);
+		const key = st && !st.isSymbolicLink() && st.isFile() ? `${st.dev}:${st.ino}` : null;
+		const existing = ctx.fileWatchers.get(name);
+		if (!key) {
 			if (existing) {
-				closeWatcher(existing);
+				closeWatcher(existing.watcher);
 				ctx.fileWatchers.delete(name);
 			}
 			continue;
 		}
-		if (ctx.fileWatchers.has(name)) continue;
+		if (existing?.key === key) continue;
+		if (existing) {
+			closeWatcher(existing.watcher);
+			ctx.fileWatchers.delete(name);
+		}
 		const watcher = openDirWatcher(
 			ctx.watchFn,
 			filePath,
@@ -122,13 +144,13 @@ function syncDirectFileWatchers(ctx: WatcherCtx, dir: string): void {
 				if (!ctx.stopped) armTimer(ctx, "scan");
 			},
 			(w) => {
-				if (ctx.fileWatchers.get(name) === w) {
+				if (ctx.fileWatchers.get(name)?.watcher === w) {
 					closeWatcher(w);
 					ctx.fileWatchers.delete(name);
 				}
 			},
 		);
-		if (watcher) ctx.fileWatchers.set(name, watcher);
+		if (watcher) ctx.fileWatchers.set(name, { watcher, key });
 	}
 }
 
@@ -171,8 +193,14 @@ async function scanAndEmitPlans(ctx: WatcherCtx, emitChanges: boolean): Promise<
 	try {
 		verifyStoreInode(ctx);
 		const live = statSafeStoreDir(ctx.opts.agentDir);
-		ctx.lastStatSig = live ? computeStoreStatSignature(live.dir) : null;
-		const result = await loadAllPlansChecked(ctx.opts.agentDir);
+		if (live && ctx.store) syncDirectFileWatchers(ctx, live.dir);
+		const scannedSig = live ? computeStoreStatSignature(live.dir) : null;
+		let result: Awaited<ReturnType<typeof loadAllPlansChecked>>;
+		try {
+			result = await loadAllPlansChecked(ctx.opts.agentDir);
+		} catch {
+			result = { ok: false };
+		}
 		if (ctx.stopped) return;
 		if (!result.ok) {
 			if (ctx.retries < MAX_TRANSIENT_RETRIES) {
@@ -182,8 +210,10 @@ async function scanAndEmitPlans(ctx: WatcherCtx, emitChanges: boolean): Promise<
 			return;
 		}
 		ctx.retries = 0;
+		ctx.lastStatSig = scannedSig;
 		const seenIds = new Set<string>();
 		for (const plan of result.plans) {
+			if (ctx.stopped) return;
 			seenIds.add(plan.planId);
 			const nextFp = fingerprintPlan(plan);
 			const prevFp = ctx.lastFingerprints.get(plan.planId);
@@ -194,6 +224,7 @@ async function scanAndEmitPlans(ctx: WatcherCtx, emitChanges: boolean): Promise<
 				} catch {
 					// Isolate subscriber errors so remaining plans still update.
 				}
+				if (ctx.stopped) return;
 			}
 		}
 		for (const id of [...ctx.lastFingerprints.keys()]) if (!seenIds.has(id)) ctx.lastFingerprints.delete(id);
@@ -250,7 +281,7 @@ function pollStoreChanges(ctx: WatcherCtx): void {
 	}
 	syncDirectFileWatchers(ctx, info.dir);
 	const nextSig = computeStoreStatSignature(info.dir);
-	if (nextSig === ctx.lastStatSig) return;
+	if (nextSig === null || nextSig === ctx.lastStatSig) return;
 	void scanAndEmitPlans(ctx, true);
 }
 
@@ -282,7 +313,7 @@ export function createResearchPlansWatcher(opts: ResearchPlansWatcherOptions): R
 		retryMs: Math.max(25, opts.retryMs ?? 500),
 		pollMs: Math.max(25, opts.pollMs ?? 1000),
 		lastFingerprints: new Map<string, string>(),
-		fileWatchers: new Map<string, FSWatcher>(),
+		fileWatchers: new Map<string, DirectFileWatch>(),
 		store: null,
 		watched: null,
 		parent: null,

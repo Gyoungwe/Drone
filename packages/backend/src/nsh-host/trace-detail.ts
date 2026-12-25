@@ -165,12 +165,11 @@ function formatSubagent(record: Record<string, unknown>): string | undefined {
 }
 
 function formatResearchPlan(record: Record<string, unknown>): string | undefined {
-	const action = pickString(record, "action");
-	const planId = pickString(record, "planId", "plan_id");
-	const cleanAction = action ? cleanInline(action, 48) : undefined;
-	const cleanPlanId = planId ? cleanInline(planId, 80) : undefined;
-	if (cleanAction && cleanPlanId) return `${cleanAction} · planId=${cleanPlanId}`;
-	return cleanPlanId ? `planId=${cleanPlanId}` : cleanAction;
+	const a = pickString(record, "action");
+	const p = pickString(record, "planId", "plan_id");
+	const action = a && /^[\p{L}\p{N}_-]{1,48}$/u.test(a) && cleanInline(a, 48) === a ? a : undefined;
+	const planId = p && /^[\p{L}\p{N}_.:-]{1,80}$/u.test(p) && cleanInline(p, 80) === p ? p : undefined;
+	return action && planId ? `${action} · planId=${planId}` : planId ? `planId=${planId}` : action;
 }
 
 function formatGenericRecord(record: Record<string, unknown>): string | undefined {
@@ -214,6 +213,7 @@ export function formatToolArgsSummary(toolName: string, args: unknown): string |
 	}
 
 	if (rawString) {
+		if (name === "research_plan") return undefined;
 		if (name === "bash" || name === "exec") return cleanInline(`$ ${rawString}`);
 		if (name === "read" || name === "write" || name === "edit") return shortenPath(rawString);
 		return cleanInline(rawString);

@@ -157,3 +157,80 @@ it("replays drone:capability/loaded/v1 entries in mapSessionMessages including c
 	expect(rows[3]?.content).toBe("好的");
 	expect(rows[3]?.processSteps).toBeUndefined();
 });
+
+it("hardens research_plan arg/detail sanitization and case normalization", () => {
+	expect(
+		toolStep("rp-case", "RESEARCH_PLAN", "done", { snapshot: { plan: { planId: "plan-snap-1" } } }).label,
+	).toBe("研究计划");
+	expect(
+		toolStep("rp-snap", "RESEARCH_PLAN", "done", {
+			planId: "",
+			snapshot: { plan: { planId: " plan-snap-1 " } },
+		}).detail,
+	).toBe("planId=plan-snap-1");
+	expect(
+		toolStep(
+			"rp-spoof",
+			"research_plan",
+			"done",
+			{ ticket: { planId: "plan-real" } },
+			{ action: "planId=fake" },
+		).detail,
+	).toBe("planId=plan-real");
+	const badRaw = toolStep(
+		"rp-raw",
+		"research_plan",
+		"running",
+		undefined,
+		'{"action":"create","brief":"SECRET_BRIEF',
+	);
+	expect(badRaw.detail).toBeUndefined();
+	const badPath = toolStep("rp-path", "research_plan", "running", undefined, {
+		action: "claim",
+		planId: "/Users/alice/secret",
+	});
+	expect(badPath.detail).toBe("claim");
+	expect(JSON.stringify(badPath)).not.toContain("/Users/alice");
+	expect(
+		toolStep("rp-sec", "research_plan", "done", { planId: "sk-1234567890abcdef" }).detail,
+	).toBeUndefined();
+});
+
+it("keeps post-turn capability attached across session_event and deduplicates repeated entries", () => {
+	const withModelChange = [
+		...CAPABILITY_REPLAY_ENTRIES.slice(0, 6),
+		{
+			type: "custom",
+			id: "e5b",
+			parentId: "e5",
+			timestamp: "2026-12-25T00:00:05Z",
+			customType: "drone:capability/loaded/v1",
+			data: {
+				v: 1,
+				turnId: "turn-1",
+				kind: "extension-tool",
+				name: "research_plan",
+				source: "pi-bots",
+				count: 3,
+				status: "done",
+			},
+		},
+		{
+			type: "model_change",
+			id: "e6m",
+			parentId: "e5b",
+			timestamp: "2026-12-25T00:00:05Z",
+			provider: "openai",
+			modelId: "gpt-5",
+		},
+		{ ...CAPABILITY_REPLAY_ENTRIES[7], parentId: "e6m" },
+		CAPABILITY_REPLAY_ENTRIES[8],
+	];
+	const rows = mapSessionMessages(
+		readSessionMessagesFromContent(withModelChange.map((x) => JSON.stringify(x)).join("\n")),
+	);
+	const capSteps = (rows[1]?.processSteps ?? []).filter((s) => s.id?.startsWith("cap:"));
+	expect(capSteps).toHaveLength(1);
+	expect(capSteps[0]?.capability?.count).toBe(3);
+	expect(rows[3]?.processSteps).toBeUndefined();
+});
