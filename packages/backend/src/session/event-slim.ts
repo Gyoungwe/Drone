@@ -1,4 +1,5 @@
 import type { ImageInput, SessionEvent } from "@drone/shared";
+import { detachString } from "../storage/jsonl-stream";
 import { externalizeDisplayImage } from "./session-media";
 
 /**
@@ -125,7 +126,7 @@ function slimToolResult(r: unknown): unknown {
 		}
 		if (block.type === "text" && typeof block.text === "string" && block.text.length > TEXT_TRUNCATE_AT) {
 			changed = true;
-			const head = block.text.slice(0, TEXT_KEEP_HEAD);
+			const head = detachString(block.text.slice(0, TEXT_KEEP_HEAD));
 			return { ...block, text: `${head}\n[tool output truncated: kept 4KB of ${block.text.length}B]` };
 		}
 		return b;

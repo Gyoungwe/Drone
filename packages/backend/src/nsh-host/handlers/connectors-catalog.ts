@@ -1,4 +1,5 @@
 import { mcpSettings } from "../../session-engine/mcp-settings";
+import { BoundedTtlMap } from "../../storage/bounded-ttl-map";
 import {
 	type ConnectorCatalogBrowseParams,
 	type ConnectorCatalogBrowseResult,
@@ -70,13 +71,16 @@ const REMOTE_META: Record<
 interface CacheEntry {
 	readonly items: readonly RawConnectorCatalogItem[];
 	readonly warning: string | null;
-	readonly expiresAt: number;
 }
-const catalogCache = new Map<string, CacheEntry>();
+const catalogCache = new BoundedTtlMap<string, CacheEntry>({
+	maxEntries: MAX_CACHE_ENTRIES,
+	ttlMs: CACHE_TTL_MS,
+});
 function badArgs(msg: string): never {
 	throw new NshHostError("INVALID_ARGS", msg);
 }
 export const clearConnectorCatalogCache = (): void => catalogCache.clear();
+export const getConnectorCatalogCacheSize = (): number => catalogCache.size;
 
 function normUrl(raw?: string | null): string | null {
 	if (!raw) return null;
@@ -128,9 +132,8 @@ async function fetchRemoteRegistry(
 ): Promise<{ items: readonly RawConnectorCatalogItem[]; cached: boolean; warning: string | null }> {
 	const q = query.trim();
 	const key = source === "biocontext-registry" ? source : `${source}:${q.toLowerCase()}`;
-	const now = Date.now();
 	const hit = !refresh ? catalogCache.get(key) : undefined;
-	if (hit && hit.expiresAt > now) return { items: hit.items, cached: true, warning: hit.warning };
+	if (hit) return { items: hit.items, cached: true, warning: hit.warning };
 	const meta = REMOTE_META[source];
 	try {
 		const { buffer } = await fetchSafeHttpsBuffer(meta.url(q), {
@@ -143,11 +146,7 @@ async function fetchRemoteRegistry(
 		const fallback = source === "biocontext-registry" && parsed.length === 0;
 		const items = fallback ? BIOCONTEXT_OFFLINE_FALLBACK : parsed;
 		const warning = fallback ? meta.warn : null;
-		if (catalogCache.size >= MAX_CACHE_ENTRIES) {
-			const oldest = catalogCache.keys().next().value;
-			if (oldest !== undefined) catalogCache.delete(oldest);
-		}
-		catalogCache.set(key, { items, warning, expiresAt: now + CACHE_TTL_MS });
+		catalogCache.set(key, { items, warning });
 		return { items, cached: false, warning };
 	} catch {
 		return {
