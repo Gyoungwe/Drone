@@ -16,6 +16,7 @@ import {
 	readRepoCommits,
 	runCli,
 	safeJsonParse,
+	sanitizeMarkdown,
 } from "./generate-update-changelog.mjs";
 
 const GIT_ENV = {
@@ -229,4 +230,52 @@ test("runCli supports rolling and stable modes end-to-end", () => {
 		rmSync(droneDir, { recursive: true, force: true });
 		rmSync(nshDir, { recursive: true, force: true });
 	}
+});
+
+test("sanitizeMarkdown blocks tag recombination, obfuscated or non-https links, and stays idempotent", () => {
+	const attacks = [
+		"<<a>img src=x onerror=alert(1)>",
+		"<scr<b>ipt>alert(1)</scr<b>ipt>",
+		"[x](<javascript:alert(1)>)",
+		"<javascript:alert(1)>",
+		"[x](&#106;avascript:alert(1))",
+		"[x](javascript&colon;alert(1))",
+		"[x][1]\n\n[1]: javascript:alert(1)",
+		"[](javascript:alert(1))",
+		"[a [b] c](javascript:alert(1))",
+		"[x](javascript\\:alert(1))",
+		"[x](ms-msdt:/id PCWDiagnostic)",
+		"[x](data:text/html,hi)",
+	];
+	for (const input of attacks) {
+		const out = sanitizeMarkdown(input);
+		assert.doesNotMatch(out, /<[a-z/]/i, input);
+		assert.doesNotMatch(
+			out,
+			/\]\(\s*<?(?!https:)[a-z][\w+.\\-]*:|^\s*\[[^\]]*\]:\s*[a-z]+:|&#|&colon;/im,
+			input,
+		);
+		assert.equal(sanitizeMarkdown(out), out, `not idempotent: ${input}`);
+	}
+	assert.equal(
+		sanitizeMarkdown("[docs](https://example.com/a) &amp; `a < b`"),
+		"[docs](https://example.com/a) &amp; `a < b`",
+	);
+});
+
+test("sanitizeMarkdown, cleanCommitSubject and parseBilingualReleaseBody run in linear time", () => {
+	const n = 120_000;
+	const inputs = [
+		`<a${" ".repeat(n)}`,
+		"<!--".repeat(n / 4),
+		"[".repeat(n),
+		`<script${"<script".repeat(n / 7)}`,
+	];
+	const started = performance.now();
+	for (const input of inputs) sanitizeMarkdown(input);
+	buildRollingNotes([`feat: a${"-".repeat(n)}b`], []);
+	parseBilingualReleaseBody(
+		`<details ${"lang=zh-cn ".repeat(n / 11)}${'<details lang="zh-CN">'.repeat(n / 22)}`,
+	);
+	assert.ok(performance.now() - started < 1500, "pathological inputs must not backtrack quadratically");
 });

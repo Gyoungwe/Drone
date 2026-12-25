@@ -17,7 +17,23 @@ const NOISE_RE = /^(?:chore|ci|test|docs|style|build)(?:\([^)]*\))?!?:\s*|^Merge
 const CONV_RE = /^([a-z]+)(?:\(([^)]*)\))?(!)?:\s*(.+)$/i;
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const ZH_DETAILS_RE = /<details\b[^>]*\blang\s*=\s*(?:"zh-cn"|'zh-cn'|zh-cn)[^>]*>([\s\S]*?)<\/details>/i;
+// All HTML/link patterns are linear-time: attribute runs stop at `<`/`[`/newline, closers are searched once.
+const TAG_RE = /<!--|<(\/?)([a-z][a-z0-9-]*)(?:\s[^<>]*)?\/?>/gi;
+const RESIDUAL_TAG_RE = /<(?=\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>)/gi;
+const DROP_TAGS = new Set("script style iframe object embed svg math noscript template summary".split(" "));
+const CONTROL_CHARS_RE = /[^\P{Cc}\t\n]/gu;
+const CHAR_REF_RE = /&(?!(?:amp|lt|gt|quot);)(?=#\d|#x[0-9a-f]|[a-z][a-z0-9]*;)/gi;
+const DETAILS_OPEN_RE = /<details(\s[^<>]*)?>/gi;
+const ZH_LANG_RE = /\blang\s*=\s*["']?zh-cn(?![\w-])/i;
+const NON_HTTPS_SCHEME = String.raw`(?!https:)[a-z][a-z0-9+.\\-]*:`;
+const LINK_RULES = [
+	[/\]\(\s*</g, "]("],
+	[/^( {0,3}\[[^[\]\n]*\]:\s*)</gim, "$1"],
+	[new RegExp(String.raw`\[([^\[\]\n]*)\]\(\s*${NON_HTTPS_SCHEME}[^)\n[]*\)+`, "gi"), "$1"],
+	[new RegExp(String.raw`\]\(\s*${NON_HTTPS_SCHEME}`, "gi"), "] ("],
+	[new RegExp(String.raw`^ {0,3}\[[^\[\]\n]*\]:\s*${NON_HTTPS_SCHEME}\S*`, "gim"), ""],
+	[new RegExp(String.raw`<${NON_HTTPS_SCHEME}[^<>\s]*>`, "gi"), ""],
+];
 const BUCKET_DEFS = [
 	["feat", "能力增强", "Enhancements"],
 	["fix", "问题修复与性能优化", "Fixes & Performance"],
@@ -48,14 +64,40 @@ export function truncateUtf8Bytes(text, maxBytes) {
 	return `${out.trimEnd()}${limit > 0 ? "..." : ""}`;
 }
 
+function findBlockEnd(text, from, name, unclosed) {
+	if (unclosed.has(name)) return -1;
+	const closer = name === "!--" ? /-->/g : new RegExp(String.raw`<\/${name}\s*>`, "gi");
+	closer.lastIndex = from;
+	const hit = closer.exec(text);
+	if (!hit) unclosed.add(name);
+	return hit ? hit.index + hit[0].length : -1;
+}
+
+function stripHtml(text) {
+	const re = new RegExp(TAG_RE.source, "gi");
+	const unclosed = new Set();
+	const parts = [];
+	let cursor = 0;
+	for (let m = re.exec(text); m; m = re.exec(text)) {
+		const name = m[0] === "<!--" ? "!--" : m[2].toLowerCase();
+		const isBlock = name === "!--" || (!m[1] && DROP_TAGS.has(name));
+		const end = isBlock ? findBlockEnd(text, re.lastIndex, name, unclosed) : re.lastIndex;
+		if (end < 0 && name === "!--") continue;
+		parts.push(text.slice(cursor, m.index));
+		cursor = end < 0 ? re.lastIndex : end;
+		re.lastIndex = cursor;
+	}
+	parts.push(text.slice(cursor));
+	return parts.join("").replaceAll(RESIDUAL_TAG_RE, "&lt;");
+}
+
 export function sanitizeMarkdown(raw) {
-	return String(raw ?? "")
+	const base = String(raw ?? "")
+		.slice(0, MAX_JSON_BYTES)
 		.replaceAll(/\r\n?/g, "\n")
-		.replaceAll(/<!--[\s\S]*?-->/g, "")
-		.replaceAll(/<(script|style|iframe|object|embed|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-		.replaceAll(/<(script|style|iframe|object|embed|svg)\b[^>]*\/?>/gi, "")
-		.replaceAll(/<\/?[a-z][a-z0-9-]*(?:\s+[^<>]*)?\/?>/gi, "")
-		.replaceAll(/\[([^\]]+)\]\(\s*(?:javascript|data|file|vbscript):[^)]*\)/gi, "$1")
+		.replaceAll(CONTROL_CHARS_RE, "")
+		.replaceAll(CHAR_REF_RE, "&amp;");
+	return LINK_RULES.reduce((acc, [re, to]) => acc.replaceAll(re, to), stripHtml(base))
 		.split("\n")
 		.map((line) => line.trimEnd())
 		.join("\n")
@@ -68,10 +110,10 @@ export function cleanCommitSubject(raw) {
 		.replaceAll(/\s+/g, " ")
 		.replaceAll(/\s*\(#\d+\)\s*$/g, "")
 		.replaceAll(/\s*\(\s*(?:Item\s*#?\d+|I\d{3,}|T\d{2,}|PM-\d+)[^()]*\)/gi, "")
-		.replaceAll(/\s*\[\s*(?:Item\s*#?\d+|I\d{3,}|T\d{2,}|PM-\d+)[^\]]*\]/gi, "")
+		.replaceAll(/\s*\[\s*(?:Item\s*#?\d+|I\d{3,}|T\d{2,}|PM-\d+)[^[\]]*\]/gi, "")
 		.replace(/^(?:Item\s*#?\d+|I\d{3,}|T\d{2,}|PM-\d+)\s*[:-]\s*/i, "")
 		.replaceAll(/\s{2,}/g, " ")
-		.replaceAll(/[\s\-:]+$/g, "")
+		.replace(/(?<![\s:-])[\s:-]+$/, "")
 		.trim();
 }
 
@@ -121,13 +163,25 @@ export function buildRollingNotes(droneCommits, nshCommits) {
 	};
 }
 
+function findZhDetails(input) {
+	const re = new RegExp(DETAILS_OPEN_RE.source, "gi");
+	for (let m = re.exec(input); m; m = re.exec(input)) {
+		if (!ZH_LANG_RE.test(m[1] ?? "")) continue;
+		const close = /<\/details\s*>/gi;
+		close.lastIndex = re.lastIndex;
+		const hit = close.exec(input);
+		if (!hit) return null;
+		return { start: m.index, end: hit.index + hit[0].length, inner: input.slice(re.lastIndex, hit.index) };
+	}
+	return null;
+}
+
 export function parseBilingualReleaseBody(rawMarkdown) {
 	const input = String(rawMarkdown ?? "").replaceAll(/\r\n?/g, "\n");
-	const zhMatch = ZH_DETAILS_RE.exec(input);
+	const zhMatch = findZhDetails(input);
 	if (zhMatch) {
-		const zhInner = zhMatch[1].replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/i, "");
-		const enRaw = `${input.slice(0, zhMatch.index)}\n${input.slice(zhMatch.index + zhMatch[0].length)}`;
-		const notesZh = sanitizeMarkdown(zhInner);
+		const enRaw = `${input.slice(0, zhMatch.start)}\n${input.slice(zhMatch.end)}`;
+		const notesZh = sanitizeMarkdown(zhMatch.inner);
 		const notesEn = sanitizeMarkdown(enRaw);
 		return { notesZh: notesZh || notesEn || FALLBACK_ZH, notesEn: notesEn || notesZh || FALLBACK_EN };
 	}
