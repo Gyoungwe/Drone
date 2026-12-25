@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type {
 	HostProfile,
@@ -135,6 +135,7 @@ export class LocalRunnerTransport implements CollectingTransport {
 		const data = await readUpload(request.source, () => request.maxBytes ?? this.maxUploadBytes);
 		await mkdir(dirname(destination), { recursive: true });
 		await writeFile(destination, data, { mode: 0o600 });
+		if (process.platform !== "win32") await chmod(destination, 0o600);
 	}
 
 	async download(request: Parameters<CollectingTransport["download"]>[0]): Promise<Uint8Array> {

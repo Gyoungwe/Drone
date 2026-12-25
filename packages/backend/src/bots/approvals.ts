@@ -53,6 +53,7 @@ export class BotApprovalStore {
 			path: join(droneDir(agentDir), BOT_APPROVALS_FILE),
 			storageId: "agent-bot-approvals",
 			defaultValue: empty,
+			mode: 0o600,
 		});
 	}
 

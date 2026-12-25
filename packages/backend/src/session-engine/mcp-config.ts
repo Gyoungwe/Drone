@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { stripBom } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { normalizeLegacyPiServers } from "../mcp/config-format";
@@ -256,12 +256,27 @@ export function hasThirdPartyMcpExtension(
 }
 
 const BUILTIN_MCP_DISABLE_ENTRIES = new Set(["-builtin:mcp", "!builtin:mcp"]);
+const BUILTIN_HEAL_MARKER = "builtin-heal.done";
+
+function builtinHealMarkerPath(agentDir: string): string {
+	return join(agentDir, "drone", "mcp-migration", BUILTIN_HEAL_MARKER);
+}
+
+function writeBuiltinHealMarker(markerPath: string): void {
+	mkdirSync(dirname(markerPath), { recursive: true, mode: 0o700 });
+	writeFileSync(markerPath, "1\n", { mode: 0o600 });
+	if (process.platform !== "win32") chmodSync(markerPath, 0o600);
+}
 
 /**
- * Self-heal stale `"-builtin:mcp"` / `"!builtin:mcp"` disable flags left over from legacy
- * `pi-mcp-adapter` setups when no competing third-party MCP extension is active.
+ * One-time migration to self-heal stale `"-builtin:mcp"` / `"!builtin:mcp"` disable flags left over
+ * from legacy `pi-mcp-adapter` setups when no competing third-party MCP extension is active.
+ * Seals with `<agentDir>/drone/mcp-migration/builtin-heal.done` (`0o600`) so subsequent user
+ * opt-outs are never silently reverted.
  */
 export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean {
+	const markerPath = builtinHealMarkerPath(agentDir);
+	if (existsSync(markerPath)) return false;
 	const settingsPath = join(agentDir, "settings.json");
 	try {
 		if (!lstatSync(settingsPath).isFile()) return false;
@@ -269,6 +284,7 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 		return false;
 	}
 	let changed = false;
+	let completed = false;
 	const storage = new FileSettingsStorage(agentDir, agentDir);
 	try {
 		storage.withLock("global", (text) => {
@@ -280,6 +296,7 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 					(entry) => typeof entry === "string" && BUILTIN_MCP_DISABLE_ENTRIES.has(entry),
 				)
 			) {
+				completed = true;
 				return;
 			}
 			if (hasThirdPartyMcpExtension(agentDir, settings, cwd)) {
@@ -293,6 +310,7 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 			if (remaining.length > 0) next.extensions = remaining;
 			else delete next.extensions;
 			changed = true;
+			completed = true;
 			return `${JSON.stringify(next, null, 2)}\n`;
 		});
 	} catch {
@@ -301,6 +319,13 @@ export function ensureBuiltinMcpEnabled(agentDir: string, cwd?: string): boolean
 	if (changed) {
 		if (process.platform !== "win32") chmodSync(settingsPath, 0o600);
 		log.info("已自动移除过时的 -builtin:mcp 禁用项以启用内置 MCP", { settingsPath });
+	}
+	if (completed) {
+		try {
+			writeBuiltinHealMarker(markerPath);
+		} catch (error) {
+			log.warn("写入 builtin-heal.done 标记失败", { markerPath, error: String(error) });
+		}
 	}
 	return changed;
 }

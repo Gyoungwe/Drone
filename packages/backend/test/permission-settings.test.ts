@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -8,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_PERMISSION_CONFIG,
@@ -222,6 +223,28 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 		expect(restored.effective.outside.write).toBe("ask");
 		expect(restored.effective.enabled).toBe(false);
 		expect(JSON.parse(readFileSync(path, "utf-8")).enabled).toBe(false);
+	});
+
+	it("tightens pre-existing 0644 permissions.json and .bak to 0600 on save", () => {
+		const dir = makeAgentDir();
+		const path = resolve(dir, "drone", "permissions.json");
+		const backupPath = resolve(dir, "drone", "permissions.json.bak");
+		writeFileSync(path, JSON.stringify({ outside: { read: "ask" } }), { mode: 0o644 });
+		writeFileSync(backupPath, "{}", { mode: 0o644 });
+		if (process.platform !== "win32") {
+			chmodSync(path, 0o644);
+			chmodSync(backupPath, 0o644);
+		}
+		const snapshot = readPermissionSettings(dir);
+		const next = clone(snapshot.effective);
+		next.outside.write = "deny";
+		const saved = writePermissionSettings(dir, { settings: next, expectedMtimeMs: snapshot.mtimeMs });
+		expect(saved.ok).toBe(true);
+		expect(resolve(readPermissionSettings(dir).path)).toBe(path);
+		if (process.platform !== "win32") {
+			expect(statSync(path).mode & 0o777).toBe(0o600);
+			expect(statSync(backupPath).mode & 0o777).toBe(0o600);
+		}
 	});
 });
 

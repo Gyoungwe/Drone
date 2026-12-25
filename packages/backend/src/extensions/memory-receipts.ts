@@ -1,4 +1,4 @@
-import { appendFile, lstat, mkdir, readFile } from "node:fs/promises";
+import { appendFile, chmod, lstat, mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
@@ -91,6 +91,7 @@ async function appendReceiptLine(file: string, entry: MemoryReceiptEntry): Promi
 		await mkdir(dirname(file), { recursive: true, mode: 0o700 });
 		await assertSafeReceiptPath(file);
 		await appendFile(file, `${line}\n`, { mode: 0o600 });
+		if (process.platform !== "win32") await chmod(file, 0o600);
 		// Concurrent receipts may append after this one, so look for the whole line, not the last one.
 		if (!(await readFile(file, "utf8")).split("\n").includes(line))
 			throw new Error("Memory receipt ledger read-back mismatch");
