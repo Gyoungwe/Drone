@@ -216,28 +216,38 @@ function decodePngPixels(buf: Buffer): { width: number; height: number; bpp: num
 	return { width, height, bpp, raw };
 }
 
-it("Carbon R1 F3: macOS sips (0,0) top-left crop preserves top-left red pixels instead of center-cropping", async () => {
+it("Carbon R1/R2 F3: macOS sips crops all 4 corners accurately (top-left, top-right, bottom-left, bottom-right)", async () => {
 	if (process.platform !== "darwin") return;
 	const { workspace, ctx } = await makeTempEnv();
 	await writeFile(join(workspace, "quad.png"), makeQuadrantPng(400));
-	const vis = await buildCommentVisualContext(ctx, workspace, [
-		{
-			id: "tl",
+	const corners: Array<{ id: string; x: number; y: number; rgb: readonly [number, number, number] }> = [
+		{ id: "tl", x: 0, y: 0, rgb: [255, 0, 0] },
+		{ id: "tr", x: 0.75, y: 0, rgb: [0, 255, 0] },
+		{ id: "bl", x: 0, y: 0.75, rgb: [0, 0, 255] },
+		{ id: "br", x: 0.75, y: 0.75, rgb: [255, 255, 0] },
+	];
+	const vis = await buildCommentVisualContext(
+		ctx,
+		workspace,
+		corners.map((c) => ({
+			id: c.id,
 			relativePath: "quad.png",
-			anchor: { kind: "image_region", x: 0, y: 0, width: 0.25, height: 0.25 },
-			body: "Panel A",
-		},
-	]);
-	expect(vis.images.length).toBe(2);
-	const cropBuf = Buffer.from(vis.images[1]?.data ?? "", "base64");
-	const { width, height, bpp, raw } = decodePngPixels(cropBuf);
-	expect({ width, height }).toEqual({ width: 104, height: 104 });
-
-	let redPixels = 0;
-	for (let i = 0; i < raw.length; i += bpp) {
-		if (raw[i] === 255 && raw[i + 1] === 0 && raw[i + 2] === 0) redPixels += 1;
+			anchor: { kind: "image_region", x: c.x, y: c.y, width: 0.25, height: 0.25 },
+			body: c.id,
+		})),
+	);
+	expect(vis.images.length).toBe(5); // 1 overview + 4 corner crops
+	for (let idx = 0; idx < corners.length; idx += 1) {
+		const c = corners[idx];
+		const cropBuf = Buffer.from(vis.images[idx + 1]?.data ?? "", "base64");
+		const { width, height, bpp, raw } = decodePngPixels(cropBuf);
+		expect({ id: c?.id, width, height }).toEqual({ id: c?.id, width: 104, height: 104 });
+		let matched = 0;
+		for (let i = 0; i < raw.length; i += bpp) {
+			if (raw[i] === c?.rgb[0] && raw[i + 1] === c?.rgb[1] && raw[i + 2] === c?.rgb[2]) matched += 1;
+		}
+		expect(matched).toBe(104 * 104);
 	}
-	expect(redPixels).toBe(104 * 104);
 });
 
 it("Carbon R1 F4: computeCropRect rejects NaN/out-of-range and JPEG/PNG dimension parsers fail closed", () => {

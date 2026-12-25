@@ -118,7 +118,9 @@ async function runImageTransform(
 		const detected = detectRasterMagic(outBuf);
 		if (detected !== "image/png" && detected !== "image/jpeg") return null;
 		const outDims = readSupportedRasterDimensions(outBuf, detected);
-		if (!outDims || (maxEdge > 0 && Math.max(outDims.width, outDims.height) > maxEdge + 1)) return null;
+		const reqMax = Math.max(rect.width, rect.height);
+		const cap = maxEdge > 0 ? Math.min(reqMax, maxEdge) : reqMax;
+		if (!outDims || Math.max(outDims.width, outDims.height) > cap + 1) return null;
 		return { buf: outBuf, mimeType: detected };
 	} catch {
 		return null;

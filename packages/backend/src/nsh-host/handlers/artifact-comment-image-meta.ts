@@ -201,11 +201,11 @@ async function execDarwinTransform(p: TransformParams): Promise<string> {
 		]);
 		return p.outPath;
 	}
-	// macOS sips treats --cropOffset 0 0 as center-crop sentinel; pad +2px and crop from (1,1) for exact top-left.
+	// macOS sips triggers zero-offset bugs at both top-left (0,0) and bottom-left (x=0, y+h=srcH); pad +2px and offset (+1,+1).
 	let srcForCrop = p.inPath;
 	let offY = p.rect.y;
 	let offX = p.rect.x;
-	if (p.rect.x === 0 && p.rect.y === 0) {
+	if (p.rect.x === 0 && (p.rect.y === 0 || p.rect.y + p.rect.height >= p.srcDims.height)) {
 		srcForCrop = join(p.dir, "pad.png");
 		await runSips([
 			"--padToHeightWidth",
@@ -218,8 +218,8 @@ async function execDarwinTransform(p: TransformParams): Promise<string> {
 			"--out",
 			srcForCrop,
 		]);
-		offY = 1;
-		offX = 1;
+		offY = p.rect.y + 1;
+		offX = p.rect.x + 1;
 	}
 	await runSips([
 		"--cropOffset",
