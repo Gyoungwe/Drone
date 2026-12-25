@@ -57,7 +57,7 @@ export interface ProposalResolveDeps {
 	readonly resolveMemoryCwd: (ctx: NshHostContext, rawPath: string) => Promise<string>;
 	readonly listFromSingleCwd: (
 		ctx: NshHostContext,
-		cwd: string,
+		cwd: string | null,
 		scope?: "project" | "global",
 	) => Promise<MemoryItem[]>;
 	readonly upsert: (
@@ -73,12 +73,6 @@ export interface ProposalResolveDeps {
 	) => Promise<MemoryItem>;
 }
 
-/**
- * In-process idempotency tracker for `memory.resolveProposal`.
- * Deduplicates both concurrent double-clicks (in-flight lock) and repeated calls
- * after completion, scoped strictly per `proposalId` so an `idempotencyKey` reused
- * across different proposals can never hijack or swallow another proposal.
- */
 type CompletedResolution = CompletedProposalResolution<MemoryItem>;
 
 interface PiCoreResolveParams {
@@ -174,7 +168,7 @@ async function resolveProposalViaPiCore(p: PiCoreResolveParams): Promise<PiCoreR
 		? deps.encodeRefId({ kind: "file", layer: result.saved.layer, file: result.saved.file })
 		: null;
 	const listed = savedRef
-		? (await deps.listFromSingleCwd(ctx, cwd, choice)).find((item) => item.id === savedRef)
+		? (await deps.listFromSingleCwd(ctx, cwd || null, choice)).find((item) => item.id === savedRef)
 		: undefined;
 	const item = listed ?? {
 		id: savedRef ?? `file:${choice}:${found.traceId}`,
@@ -211,15 +205,21 @@ async function resolveProposalTargetCwd(
 		};
 	}
 	if (choice === "global") {
-		const rawCwd = opts.projectCwd?.trim() || rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd;
-		return {
-			cwd: await deps.resolveMemoryCwd(ctx, rawCwd),
-			...(rawSourceCwd ? { sourceProjectCwd: rawSourceCwd } : {}),
-		};
+		const fallback = rawSourceCwd || found.cwd?.trim() || ctx.defaultCwd;
+		const resolved =
+			opts.projectCwd !== undefined && opts.projectCwd !== null
+				? await deps.resolveMemoryCwd(ctx, opts.projectCwd)
+				: fallback
+					? await deps.resolveMemoryCwd(ctx, fallback).catch((error) => {
+							if (error instanceof NshHostError) return "";
+							throw error;
+						})
+					: "";
+		return { cwd: resolved, ...(rawSourceCwd ? { sourceProjectCwd: rawSourceCwd } : {}) };
 	}
 	if (rawSourceCwd) {
 		const lockedCwd = await deps.resolveMemoryCwd(ctx, rawSourceCwd);
-		if (opts.projectCwd !== undefined) {
+		if (opts.projectCwd !== undefined && opts.projectCwd !== null) {
 			const requestedCwd = await deps.resolveMemoryCwd(ctx, opts.projectCwd);
 			if (!(await areSameProjectPaths(lockedCwd, requestedCwd))) {
 				throw new NshHostError(
@@ -282,7 +282,7 @@ async function resolveWithoutPiCore(
 		scope: choice,
 		title,
 		content,
-		projectCwd: cwd,
+		...(cwd ? { projectCwd: cwd } : {}),
 		...(suggestedType ? { type: suggestedType } : {}),
 		...(host ? { host } : {}),
 	});
