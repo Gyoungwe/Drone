@@ -3,10 +3,10 @@ import type {
 	LocalEmbedUnloadResult,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { unavailableLocalEmbedStatus } from "../../extensions/local-embed-host";
+import { ALLOWED_LOCAL_EMBED_MODELS } from "../../extensions/local-embed-status";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const ALLOWED_LOCAL_EMBED_MODELS = new Set(["multilingual-e5-small", "bge-small-zh-v1.5"]);
 const SAFE_MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
 function assertPlainOptions(args: readonly unknown[], allowModelId: boolean): { readonly modelId?: string } {

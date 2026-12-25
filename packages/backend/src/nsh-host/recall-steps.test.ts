@@ -296,3 +296,25 @@ it("omits degradedToLexical and embeddingUnavailableReason when recall is not de
 	expect(Object.hasOwn(steps[0] ?? {}, "degradedToLexical")).toBe(false);
 	expect(Object.hasOwn(steps[0] ?? {}, "embeddingUnavailableReason")).toBe(false);
 });
+
+it("falls back to recallRerank.embeddingUnavailableReason when top-level reason is whitespace-only", () => {
+	const steps = recallSteps({
+		durableCount: 1,
+		observationCount: 0,
+		knowledgeCount: 0,
+		memoryTitles: ["空白原因回退"],
+		knowledgeItems: [],
+		degradedToLexical: true,
+		embeddingUnavailableReason: "   \n\t  ",
+		recallRerank: {
+			totalCandidates: 3,
+			keptCount: 1,
+			degradedToLexical: true,
+			embeddingUnavailableReason: "rerank-fallback-reason",
+		},
+	});
+	expect(steps[0]).toMatchObject({
+		degradedToLexical: true,
+		embeddingUnavailableReason: "rerank-fallback-reason",
+	});
+});

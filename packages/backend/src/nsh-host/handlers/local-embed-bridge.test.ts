@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
@@ -296,18 +296,22 @@ it("persists selected-model.json safely and falls back on corrupt JSON, invalid 
 		writeFileSync(filePath, JSON.stringify({ modelId: "evil-model" }), "utf8");
 		expect(readSelectedLocalEmbedModel(root)).toBe("multilingual-e5-small");
 
-		const linkRoot = mkdtempSync(join(tmpdir(), "drone-selected-symlink-"));
-		try {
-			const targetFile = resolve(linkRoot, "target.json");
-			writeFileSync(targetFile, JSON.stringify({ modelId: "bge-small-zh-v1.5" }), "utf8");
-			const embedDir = resolve(linkRoot, "drone", "local-embed");
-			mkdirSync(embedDir, { recursive: true });
-			symlinkSync(targetFile, resolve(embedDir, "selected-model.json"));
-			expect(readSelectedLocalEmbedModel(linkRoot)).toBe("multilingual-e5-small");
-			writeSelectedLocalEmbedModel(linkRoot, "multilingual-e5-small");
-			expect(readSelectedLocalEmbedModel(linkRoot)).toBe("multilingual-e5-small");
-		} finally {
-			rmSync(linkRoot, { recursive: true, force: true });
+		if (process.platform !== "win32") {
+			const linkRoot = mkdtempSync(join(tmpdir(), "drone-selected-symlink-"));
+			try {
+				const originalContent = JSON.stringify({ modelId: "bge-small-zh-v1.5" });
+				const targetFile = resolve(linkRoot, "target.json");
+				writeFileSync(targetFile, originalContent, "utf8");
+				const embedDir = resolve(linkRoot, "drone", "local-embed");
+				mkdirSync(embedDir, { recursive: true });
+				symlinkSync(targetFile, resolve(embedDir, "selected-model.json"));
+				expect(readSelectedLocalEmbedModel(linkRoot)).toBe("multilingual-e5-small");
+				writeSelectedLocalEmbedModel(linkRoot, "multilingual-e5-small");
+				expect(readSelectedLocalEmbedModel(linkRoot)).toBe("multilingual-e5-small");
+				expect(readFileSync(targetFile, "utf8")).toBe(originalContent);
+			} finally {
+				rmSync(linkRoot, { recursive: true, force: true });
+			}
 		}
 	} finally {
 		rmSync(root, { recursive: true, force: true });

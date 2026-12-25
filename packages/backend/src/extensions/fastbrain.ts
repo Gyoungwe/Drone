@@ -22,9 +22,11 @@ import type {
 import type { RoutineScreen } from "../dispatch/dispatcher";
 import { SettingsManager } from "../session-engine/sdk";
 import type { HostLocalEmbeddingLike } from "./local-embed-host";
-import { DEFAULT_LOCAL_EMBED_MODEL } from "./local-embed-status";
-
-const ALLOWED_LOCAL_EMBED_MODELS = new Set(["multilingual-e5-small", "bge-small-zh-v1.5"]);
+import {
+	ALLOWED_LOCAL_EMBED_MODELS,
+	DEFAULT_LOCAL_EMBED_MODEL,
+	sanitizeLocalEmbedError,
+} from "./local-embed-status";
 
 function isSymlinkPath(path: string): boolean {
 	try {
@@ -93,8 +95,11 @@ export function writeSelectedLocalEmbedModel(agentDir: string, modelId: string):
 		fd = undefined;
 		renameSync(tmpPath, filePath);
 		tmpPath = undefined;
-	} catch {
-		// Best-effort persistence; never fail install/update on disk edge cases.
+	} catch (error) {
+		console.warn(
+			"[local-embed] failed to persist selected model:",
+			sanitizeLocalEmbedError(error, "write-failed"),
+		);
 	} finally {
 		if (fd !== undefined) {
 			try {
@@ -147,6 +152,7 @@ type Service = {
 	localEmbedding?: HostLocalEmbeddingLike;
 	createLocalEmbedding?: (modelId?: string) => HostLocalEmbeddingLike;
 	saveSelectedModel?: (modelId: string) => void;
+	selectedLocalEmbedModel?: string;
 	screen: RoutineScreen;
 };
 /** Resolve user-installed enabled pi-fastbrain first, falling back to the bundled copy in extensionRoots. */
@@ -227,6 +233,7 @@ export function loadFastbrain(
 			localEmbedding,
 			createLocalEmbedding,
 			saveSelectedModel,
+			selectedLocalEmbedModel: selectedModel,
 		};
 	} catch {
 		console.warn("Optional pi-fastbrain service unavailable");

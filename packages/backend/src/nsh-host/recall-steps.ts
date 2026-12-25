@@ -13,8 +13,15 @@ export const cleanTraceText = (text: string) =>
 export function recallSteps(recall: ContextRecall): Step[] {
 	const steps: Step[] = [];
 	const degraded = recall.degradedToLexical === true || recall.recallRerank?.degradedToLexical === true;
-	const rawReason = recall.embeddingUnavailableReason ?? recall.recallRerank?.embeddingUnavailableReason;
-	const reason = typeof rawReason === "string" ? cleanTraceText(rawReason).trim() : "";
+	const topReason =
+		typeof recall.embeddingUnavailableReason === "string"
+			? cleanTraceText(recall.embeddingUnavailableReason).trim()
+			: "";
+	const rerankReason =
+		typeof recall.recallRerank?.embeddingUnavailableReason === "string"
+			? cleanTraceText(recall.recallRerank.embeddingUnavailableReason).trim()
+			: "";
+	const reason = topReason || rerankReason;
 	const degradationFields = degraded
 		? { degradedToLexical: true as const, ...(reason ? { embeddingUnavailableReason: reason } : {}) }
 		: {};
