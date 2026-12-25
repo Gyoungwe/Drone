@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { HarnessHost } from "./harness-host";
 import type { EventBus } from "./host-events";
@@ -238,11 +239,13 @@ describe("SleepHygiene real pi-core contract & HarnessHost access isolation", ()
 		});
 
 		expect(await scheduler.runIfDue()).toBe(true);
-		expect(readState).toHaveBeenCalledWith("/tmp/drone-agent-real/pi-core/memory/.sleep-hygiene-state.json");
+		expect(readState).toHaveBeenCalledWith(
+			resolve("/tmp/drone-agent-real", "pi-core", "memory", ".sleep-hygiene-state.json"),
+		);
 		expect(shouldRun).toHaveBeenCalledWith(expect.any(Object), now);
 		expect(runSleepHygiene).toHaveBeenCalledWith(
 			expect.objectContaining({
-				location: { layer: "global", globalDir: "/tmp/drone-agent-real/pi-core/memory" },
+				location: { layer: "global", globalDir: resolve("/tmp/drone-agent-real", "pi-core", "memory") },
 				enableL3GrayZone: false,
 				now,
 			}),
@@ -300,7 +303,7 @@ describe("HarnessHost recordMemoryAccess isolation", () => {
 			string,
 			Array<{ entryKey: string; namespace: string }>,
 		];
-		expect(dbPath).toBe("/tmp/drone-agent-iso/pi-core/memory/.memory-access-stats.sqlite");
+		expect(dbPath).toBe(resolve("/tmp/drone-agent-iso", "pi-core", "memory", ".memory-access-stats.sqlite"));
 		expect(hits.map((h) => ({ entryKey: h.entryKey, namespace: h.namespace }))).toEqual([
 			{ entryKey: "global:shared.md", namespace: "global" },
 			{
