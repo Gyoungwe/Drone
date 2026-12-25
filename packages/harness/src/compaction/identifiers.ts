@@ -1,5 +1,15 @@
-import { REDACTED, redactSecrets } from "@gyoungwe/drone-contracts";
 import type { CompactionMessage } from "./budget.ts";
+import {
+	escapeXmlPromptText,
+	hasSecretValue,
+	LINE_SPLIT_RE,
+	type MarkdownFenceState,
+	nextMarkdownFence,
+	sanitizeUrl,
+	trimTrailingPunctuation,
+} from "./sanitize.ts";
+
+export { sanitizeUrl } from "./sanitize.ts";
 
 export const MAX_COMPACTION_IDENTIFIERS = 80;
 export const MAX_IDENTIFIER_LENGTH = 200;
@@ -35,27 +45,21 @@ export interface ExtractConstraintsOptions {
 const BIO_IDENTIFIER_PATTERNS: readonly RegExp[] = [
 	/\b(?:GSE|GSM|SRR|SRX|SRP|PRJNA|PRJEB|PRJDB|PMC)\d+\b/g,
 	/\bPMID[:\s]*\d+\b/gi,
-	/\b10\.\d{4,9}\/[^\s)\]>,"'`<]{1,200}/g,
+	/\b10\.\d{4,9}\/[^\s)\]>,"'`<?#]{1,200}/g,
 	/\b(?:ENSG|ENST|ENSMUSG)\d{6,}(?:\.\d+)?\b/g,
 	/\brs\d{3,}\b/g,
 ];
-const URL_PATTERN = /https?:\/\/(?:\[REDACTED\]|[^\s<>"'`)\]]){1,2048}/g;
+const URL_PATTERN =
+	/https?:\/\/(?:[^\s<>"'`)\]/]*@)?(?:\[[0-9a-f:.]+\])?(?:\[REDACTED\]|[^\s<>"'`)\]]){1,2048}/gi;
 const FILE_EXTS =
 	"R|r|py|tsv|csv|h5ad|rds|bam|vcf|fastq\\.gz|fq\\.gz|pdf|png|svg|md|json|yaml|yml|sh|txt|bed|gtf|gff|fa|fasta";
 const FILE_PATH_PATTERN = new RegExp(
 	`(?:^|[\\s(\\[{"'=\`])((?:\\.{1,2}\\/|\\/|~\\/|[A-Za-z0-9_.-]{1,120}\\/)?[A-Za-z0-9_./-]{1,220}\\.(?:${FILE_EXTS}))(?=[\\s)\\]},"'\`:;!?]|$)`,
 	"g",
 );
-const BACKTICK_PATTERN = /`([^`\r\n]{2,120})`/g;
-const FENCED_CODE_BLOCK_PATTERN = /```[\s\S]*?```/g;
+const BACKTICK_PATTERN = /`([^`\r\n\u2028\u2029]{2,120})`/g;
 const INJECTED_TAG_OR_HEADING_RE =
-	/<\/?(?:identifiers|user_constraints|system|instructions|prompt|tool_call|assistant|user)\b|^\s*#{1,6}\s/i;
-const SENSITIVE_KEY_LOWER_RE =
-	/(?:^|[_-])(?:api[_-]?key|access[_-]?(?:token|key)|refresh[_-]?token|auth(?:orization|[_-]?token|[_-]?header)?|id[_-]?token|bearer|token|secret|password|passwd|pwd|key|sig|signature|credential|credentials|session|cookie|jwt)(?:[_-]?\d+)?$/i;
-const SENSITIVE_KEY_CAMEL_RE =
-	/(?:Token|Key|Secret|Password|Passwd|Signature|Credential|Credentials|Authorization|Cookie|Jwt)(?:\d+)?$/;
-const SENSITIVE_PAIR_FALLBACK_RE =
-	/([?&#](?:[^=&#\s]{0,40}(?:api[_-]?key|token|secret|password|passwd|pwd|auth|key|sig|signature|credential|cookie|jwt)[^=&#\s]{0,12})=)[^&#\s]+/gi;
+	/<\s*\/?\s*(?:identifiers|user_constraints|system|instructions|prompt|tool_call|assistant|user)\b|^\s*#{1,6}\s/i;
 const CODE_NOISE_WORDS = new Set(
 	"true false null none undefined yes no ok todo done error warn info debug".split(" "),
 );
@@ -70,64 +74,15 @@ interface TrackedIdentifier {
 	lastOrder: number;
 }
 
-function trimTrailingPunctuation(raw: string): string {
-	let value = raw.trim();
-	while (value.length > 0) {
-		const last = value.at(-1);
-		if (!last) break;
-		const head = value.slice(0, -1);
-		const unbalanced = (last === ")" && !head.includes("(")) || (last === "]" && !head.includes("["));
-		if (!".,;:!?\"'`>".includes(last) && !unbalanced) break;
-		value = head;
+function stripFencedCodeLines(text: string): string {
+	const kept: string[] = [];
+	let fence: MarkdownFenceState | undefined;
+	for (const line of text.split(LINE_SPLIT_RE)) {
+		const state = nextMarkdownFence(line, fence);
+		fence = state.fence;
+		if (!state.isFence && !fence) kept.push(line);
 	}
-	return value;
-}
-
-const isSensitiveParamKey = (key: string): boolean =>
-	SENSITIVE_KEY_LOWER_RE.test(key) || SENSITIVE_KEY_CAMEL_RE.test(key);
-const hasSecretValue = (value: string): boolean =>
-	redactSecrets(value, undefined, REDACTED, { highEntropy: false }) !== value;
-
-function sanitizeParamList(raw: string): { text: string; changed: boolean } {
-	const pairs: string[] = [];
-	let changed = false;
-	for (const [k, v] of new URLSearchParams(raw).entries()) {
-		const sensitive = isSensitiveParamKey(k) || hasSecretValue(v);
-		if (sensitive) changed = true;
-		pairs.push(`${encodeURIComponent(k)}=${sensitive ? REDACTED : encodeURIComponent(v)}`);
-	}
-	return { text: pairs.join("&"), changed };
-}
-
-function sanitizeHashPart(hash: string): { text: string; changed: boolean } {
-	if (hash.length <= 1) return { text: hash, changed: false };
-	const raw = hash.slice(1);
-	if (raw.includes("=")) {
-		const h = sanitizeParamList(raw);
-		return { text: h.changed ? `#${h.text}` : hash, changed: h.changed };
-	}
-	if (!hasSecretValue(raw)) return { text: hash, changed: false };
-	return { text: `#${redactSecrets(raw, undefined, REDACTED, { highEntropy: false })}`, changed: true };
-}
-
-/** Sanitize a URL by stripping userinfo/trailing punctuation and redacting sensitive query/hash tokens. */
-export function sanitizeUrl(rawUrl: string): string {
-	const cleaned = trimTrailingPunctuation(rawUrl);
-	if (!cleaned) return "";
-	try {
-		const parsed = new URL(cleaned);
-		const q = parsed.search ? sanitizeParamList(parsed.search.slice(1)) : { text: "", changed: false };
-		const h = sanitizeHashPart(parsed.hash || "");
-		const changed = Boolean(parsed.username || parsed.password) || q.changed || h.changed;
-		if (!changed) return cleaned;
-		const queryPart = parsed.search ? (q.changed ? `?${q.text}` : parsed.search) : "";
-		return `${parsed.origin}${parsed.pathname}${queryPart}${h.text}`;
-	} catch {
-		const stripped = cleaned
-			.replace(/^(https?:\/\/)[^/\s@]+@/i, "$1")
-			.replaceAll(SENSITIVE_PAIR_FALLBACK_RE, `$1${REDACTED}`);
-		return redactSecrets(stripped, undefined, REDACTED, { highEntropy: false });
-	}
+	return kept.join("\n");
 }
 
 function extractTextFromMessage(message: CompactionMessage): string {
@@ -159,6 +114,7 @@ function recordCandidate(
 ): void {
 	const value = category === "url" ? sanitizeUrl(rawValue) : trimTrailingPunctuation(rawValue);
 	if (!value || value.length > maxItemLength) return;
+	if (category !== "url" && hasSecretValue(value)) return;
 	const key = normalizeIdentifierKey(value, category);
 	const existing = tracked.get(key);
 	if (!existing) {
@@ -188,20 +144,20 @@ function scanTextForIdentifiers(
 	maxItemLength: number,
 ): number {
 	let order = baseOrder;
-	for (const pattern of BIO_IDENTIFIER_PATTERNS) {
-		pattern.lastIndex = 0;
-		for (const match of text.matchAll(pattern))
-			if (match[0]) recordCandidate(tracked, match[0], "bio", order++, maxItemLength);
-	}
 	URL_PATTERN.lastIndex = 0;
 	for (const match of text.matchAll(URL_PATTERN))
 		if (match[0]) recordCandidate(tracked, match[0], "url", order++, maxItemLength);
 	const withoutUrls = text.replaceAll(URL_PATTERN, " ");
+	for (const pattern of BIO_IDENTIFIER_PATTERNS) {
+		pattern.lastIndex = 0;
+		for (const match of withoutUrls.matchAll(pattern))
+			if (match[0]) recordCandidate(tracked, match[0], "bio", order++, maxItemLength);
+	}
 	FILE_PATH_PATTERN.lastIndex = 0;
 	for (const match of withoutUrls.matchAll(FILE_PATH_PATTERN))
 		if (match[1] && !match[1].startsWith("10."))
 			recordCandidate(tracked, match[1], "path", order++, maxItemLength);
-	const withoutFences = withoutUrls.replaceAll(FENCED_CODE_BLOCK_PATTERN, " ");
+	const withoutFences = stripFencedCodeLines(withoutUrls);
 	BACKTICK_PATTERN.lastIndex = 0;
 	for (const match of withoutFences.matchAll(BACKTICK_PATTERN)) {
 		const raw = match[1]?.trim();
@@ -209,7 +165,7 @@ function scanTextForIdentifiers(
 		if (CODE_NOISE_WORDS.has(raw.toLowerCase()) || !/[A-Za-z0-9]/.test(raw)) continue;
 		if (INJECTED_TAG_OR_HEADING_RE.test(raw)) continue;
 		const isUrl = /^https?:\/\//i.test(raw);
-		if (!isUrl && hasSecretValue(raw)) continue;
+		if (!isUrl && (/[<>]/.test(raw) || hasSecretValue(raw))) continue;
 		recordCandidate(tracked, raw, isUrl ? "url" : "code", order++, maxItemLength);
 	}
 	return order;
@@ -232,9 +188,7 @@ function selectBoundedIdentifiers(
 
 export function formatIdentifiersXml(items: readonly CompactionIdentifier[]): string {
 	if (items.length === 0) return "";
-	const safe = (v: string) =>
-		v.replaceAll(/[\r\n]+/g, " ").replaceAll(/<\/(identifiers|user_constraints)/gi, "&lt;/$1");
-	return `<identifiers>\n${items.map((item) => `- [${item.category}] ${safe(item.value)}`).join("\n")}\n</identifiers>`;
+	return `<identifiers>\n${items.map((item) => `- [${item.category}] ${escapeXmlPromptText(item.value)}`).join("\n")}\n</identifiers>`;
 }
 
 /** Deterministically pre-scan compaction messages and previous summary for verbatim hard facts. */
@@ -281,20 +235,17 @@ export const normalizeConstraintKey = (text: string): string =>
 function parsePreviousConstraints(previousSummary: string): UserConstraint[] {
 	const out: UserConstraint[] = [];
 	let inSection = false;
-	let fence: string | undefined;
-	for (const line of previousSummary.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		const fm = trimmed.match(/^(`{3,}|~{3,})/);
-		if (fm?.[1]) {
-			fence = !fence ? fm[1][0] : fm[1][0] === fence ? undefined : fence;
-			continue;
-		}
-		if (fence) continue;
-		if (/^##\s+Constraints\b/i.test(trimmed)) {
+	let fence: MarkdownFenceState | undefined;
+	for (const line of previousSummary.split(LINE_SPLIT_RE)) {
+		const state = nextMarkdownFence(line, fence);
+		fence = state.fence;
+		if (state.isFence || fence) continue;
+		if (/^ {0,3}##\s+Constraints\b/i.test(line)) {
 			inSection = true;
 			continue;
 		}
-		if (inSection && /^##\s+/.test(trimmed)) break;
+		if (inSection && /^ {0,3}##\s+/.test(line)) break;
+		const trimmed = line.trim();
 		const raw = inSection ? trimmed.match(/^[-*]\s+(.+)$/)?.[1]?.trim() : undefined;
 		if (!raw || raw === "(none recorded)") continue;
 		const dated = raw.match(/^\[(\d{4}-\d{2}-\d{2})\]\s*(.+)$/);
@@ -337,7 +288,7 @@ export function extractUserConstraints(
 		if (!text) continue;
 		remaining -= text.length;
 		const date = formatDateTag(record.timestamp);
-		for (const segment of text.split(/(?:\r?\n|[。；;]+)/)) {
+		for (const segment of text.split(/(?:\r?\n|[\u2028\u2029]|[。；;]+)/)) {
 			const trimmed = segment.trim();
 			if (trimmed.length >= 6 && CONSTRAINT_SIGNAL_PATTERN.test(trimmed)) add(trimmed, date);
 		}

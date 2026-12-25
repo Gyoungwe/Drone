@@ -1,6 +1,3 @@
-import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { resolve } from "node:path";
 import type { ExtensionAPI, Skill, ToolInfo } from "@earendil-works/pi-coding-agent";
 import {
 	hasActiveTurnGatePolicy,
@@ -10,12 +7,14 @@ import {
 	isToolSearchQueryBlocked,
 	normalizeGateName,
 	SKILL_POLICY_CHANNEL,
+	stripPiPrefix,
 	TURN_GATE_POLICY_CHANNEL,
 	type TurnGatePolicy,
 	type TurnGatePolicyRequest,
 } from "@gyoungwe/drone-contracts";
 import { DIRECTORY_SKILL } from "./render.ts";
 import { LOAD_TOOL, type RouterState } from "./router.ts";
+import { checkBlockedSkillRead, registerBlockedSkillPaths } from "./turn-gate-path.ts";
 
 export {
 	hasActiveTurnGatePolicy,
@@ -36,7 +35,12 @@ export const SKILL_ENTRY_TOOLS: ReadonlySet<string> = new Set([
 	"skill",
 	"pi_skill",
 ]);
-const FILE_READ_TOOLS: ReadonlySet<string> = new Set(["read", "pi_read"]);
+const FILE_READ_TOOLS: ReadonlySet<string> = new Set(["read"]);
+const MCP_RESOURCE_TOOLS: ReadonlySet<string> = new Set([
+	"list_mcp_resources",
+	"list_mcp_resource_templates",
+	"read_mcp_resource",
+]);
 
 export interface SearchableCatalogEntry {
 	readonly kind?: "skill" | "tool" | "mcp" | "connector";
@@ -50,6 +54,7 @@ export interface TurnGateRuntimeState {
 	availableSkillCount: number;
 	blockedSkillNames: Set<string>;
 	blockedSkillPaths: Map<string, string>;
+	blockedSkillDirs?: Map<string, string>;
 }
 
 const runtimeByPi = new WeakMap<ExtensionAPI, TurnGateRuntimeState>();
@@ -117,7 +122,7 @@ export function gateSkillTool(
 	);
 	const gated = gateChosenTools(activeTools, policy);
 	if (policy?.skillsEnabled !== false && realAllowed.length > 0) return gated;
-	return gated.filter((name) => !SKILL_ENTRY_TOOLS.has(name.toLowerCase()));
+	return gated.filter((name) => !SKILL_ENTRY_TOOLS.has(stripPiPrefix(name.toLowerCase())));
 }
 
 function isMcpEntryAllowed(entry: SearchableCatalogEntry, policy?: TurnGatePolicy): boolean {
@@ -191,20 +196,6 @@ function readStringField(input: unknown, keys: readonly string[]): string | unde
 	return undefined;
 }
 
-function resolveCandidatePath(rawPath: string, cwd?: string): string {
-	const expanded =
-		rawPath === "~" ? homedir() : rawPath.startsWith("~/") ? resolve(homedir(), rawPath.slice(2)) : rawPath;
-	return cwd ? resolve(cwd, expanded) : resolve(expanded);
-}
-
-function safeRealpath(filePath: string): string | undefined {
-	try {
-		return realpathSync(filePath);
-	} catch {
-		return undefined;
-	}
-}
-
 const blockCall = (reason: string): { block: true; reason: string } => ({ block: true, reason });
 
 function checkBlockedSkillInput(
@@ -229,12 +220,15 @@ function checkBlockedSkillInput(
 	return undefined;
 }
 
-/** Fail-closed `tool_call` gate preventing direct calls, disabled skill reads, or disabled `tool_search` bypasses. */
+/** Fail-closed `tool_call` gate preventing direct calls, disabled skill reads, MCP resource reads, or `tool_search` bypasses. */
 export function evaluateToolCallGate(
 	toolName: string,
 	input: unknown,
 	policy: TurnGatePolicy | undefined,
-	runtime?: Pick<TurnGateRuntimeState, "availableSkillCount" | "blockedSkillNames" | "blockedSkillPaths">,
+	runtime?: Pick<
+		TurnGateRuntimeState,
+		"availableSkillCount" | "blockedSkillNames" | "blockedSkillPaths" | "blockedSkillDirs"
+	>,
 	cwd?: string,
 ): { block: true; reason: string } | undefined {
 	const normalized = normalizeGateName(toolName);
@@ -246,7 +240,8 @@ export function evaluateToolCallGate(
 		return blockCall(
 			`工具门控已拦截（${toolName}）：该工具已在当前会话/回合策略中禁用或未列入允许集，不可绕过调用。`,
 		);
-	if (SKILL_ENTRY_TOOLS.has(normalized)) {
+	const baseName = stripPiPrefix(normalized);
+	if (SKILL_ENTRY_TOOLS.has(baseName)) {
 		if (policy?.skillsEnabled === false || (runtime !== undefined && runtime.availableSkillCount === 0)) {
 			return blockCall(
 				`技能门控已拦截（${toolName}）：当前会话已关闭或清空全部可用技能，技能发现/加载入口不可用。`,
@@ -254,25 +249,28 @@ export function evaluateToolCallGate(
 		}
 		return checkBlockedSkillInput(input, policy, runtime);
 	}
-	if (normalized === "tool_search" || normalized === "pi_tool_search") {
+	if (baseName === "tool_search") {
 		const query = readStringField(input, ["query"]);
 		if (query && isToolSearchQueryBlocked(query, policy))
 			return blockCall(
 				`工具门控已拦截 tool_search（${query}）：目标工具已被当前会话策略禁用，禁止搜索或唤醒。`,
 			);
 	}
-	if (FILE_READ_TOOLS.has(normalized) && runtime?.blockedSkillPaths.size) {
-		const rawPath = readStringField(input, ["path", "file_path", "filePath"]);
-		if (rawPath) {
-			const resolved = resolveCandidatePath(rawPath, cwd);
-			const real = safeRealpath(resolved);
-			const blockedSkill =
-				runtime.blockedSkillPaths.get(resolved) ?? (real ? runtime.blockedSkillPaths.get(real) : undefined);
-			if (blockedSkill)
-				return blockCall(
-					`技能门控已拦截读取（${blockedSkill}）：该技能已在当前会话中禁用，禁止按路径直接读入。`,
-				);
+	if (MCP_RESOURCE_TOOLS.has(baseName) && policy) {
+		const server = readStringField(input, ["server"]);
+		if (server && !isMcpServerAllowedByPolicy(server, policy)) {
+			return blockCall(
+				`工具门控已拦截（${toolName}）：目标 MCP 服务器 ${server} 已被当前会话策略禁用，禁止访问资源。`,
+			);
 		}
+	}
+	if (FILE_READ_TOOLS.has(baseName) && (runtime?.blockedSkillPaths.size || runtime?.blockedSkillDirs?.size)) {
+		return checkBlockedSkillRead(
+			readStringField(input, ["path", "file_path", "filePath"]),
+			cwd,
+			runtime.blockedSkillPaths,
+			runtime.blockedSkillDirs,
+		);
 	}
 	return undefined;
 }
@@ -293,17 +291,19 @@ export function applyTurnGate(
 	);
 	const blockedSkillNames = new Set<string>();
 	const blockedSkillPaths = new Map<string, string>();
+	const blockedSkillDirs = new Map<string, string>();
 	for (const skill of allSkillsBeforeGate) {
 		const norm = normalizeGateName(skill.name);
 		if (!norm || norm === DIRECTORY_SKILL || allowedNameSet.has(norm)) continue;
 		if (!isSkillAllowedByPolicy(skill.name, policy)) {
 			blockedSkillNames.add(norm);
-			if (skill.filePath) {
-				const abs = resolve(skill.filePath);
-				blockedSkillPaths.set(abs, skill.name);
-				const real = safeRealpath(abs);
-				if (real) blockedSkillPaths.set(real, skill.name);
-			}
+			registerBlockedSkillPaths(
+				skill.name,
+				skill.filePath,
+				skill.baseDir,
+				blockedSkillPaths,
+				blockedSkillDirs,
+			);
 		}
 	}
 	runtimeByPi.set(pi, {
@@ -311,6 +311,7 @@ export function applyTurnGate(
 		availableSkillCount: allowedRealSkills.length,
 		blockedSkillNames,
 		blockedSkillPaths,
+		blockedSkillDirs,
 	});
 	if (policy) state.entries = gateSearchableCatalog(state.entries, policy);
 	const shouldGateTools = Boolean(policy) || allowedRealSkills.length === 0;

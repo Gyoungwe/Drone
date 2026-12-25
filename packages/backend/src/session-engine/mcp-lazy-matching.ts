@@ -39,11 +39,13 @@ export function matchLazyServersForQuery(
 	query: string,
 	lazyEntries: readonly McpServerEntry[],
 	pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools">,
+	options?: { readonly allowWakeAllFallback?: boolean },
 ): McpServerEntry[] {
 	if (lazyEntries.length === 0) return [];
+	const allowFallback = options?.allowWakeAllFallback !== false;
 	const trimmed = query.trim().toLowerCase();
-	if (!trimmed) return [...lazyEntries];
-	const effective = trimmed.startsWith("select:") ? trimmed.slice(7).trim() : trimmed;
+	if (!trimmed) return allowFallback ? [...lazyEntries] : [];
+	const effective = trimmed.replace(/^select\s*:/u, "").trim();
 
 	// Skip waking MCP servers only when the query is an exact match for an already-known tool name.
 	if (!/\s/u.test(effective)) {
@@ -74,20 +76,55 @@ export function matchLazyServersForQuery(
 				(tok.length >= 4 && (nameNorm.includes(tok) || nsNorm.includes(tok))),
 		);
 	});
-	return targeted.length > 0 ? targeted : [...lazyEntries];
+	return targeted.length > 0 ? targeted : allowFallback ? [...lazyEntries] : [];
 }
 
 export function matchLazyServerForToolName(
 	toolName: string,
 	lazyEntries: readonly McpServerEntry[],
+	input?: unknown,
 ): McpServerEntry[] {
-	if (RESOURCE_TOOLS.has(toolName)) return [...lazyEntries];
-	if (!toolName.startsWith("mcp__")) return [];
-	const rest = toolName.slice(5);
+	const base = toolName
+		.trim()
+		.toLowerCase()
+		.replace(/^(?:pi_)+/u, "");
+	if (RESOURCE_TOOLS.has(base)) {
+		const server =
+			input && typeof input === "object" && typeof (input as { server?: unknown }).server === "string"
+				? (input as { server: string }).server.trim()
+				: "";
+		if (server) {
+			const normTarget = normalizeToken(server);
+			return lazyEntries.filter(
+				(entry) =>
+					normalizeToken(entry.name) === normTarget ||
+					normalizeToken(mcpNamespace(entry.name)) === normTarget,
+			);
+		}
+		return [...lazyEntries];
+	}
+	if (!base.startsWith("mcp__")) return [];
+	const rest = base.slice(5);
 	const sepIdx = rest.indexOf("__");
 	if (sepIdx <= 0) return [];
 	const ns = normalizeToken(`mcp__${rest.slice(0, sepIdx)}`);
 	return lazyEntries.filter((entry) => normalizeToken(mcpNamespace(entry.name)) === ns);
+}
+
+export function filterServersSectionByPolicy(
+	section: string | undefined,
+	isAllowed: (server: string) => boolean,
+): string | undefined {
+	if (!section) return undefined;
+	const lines = section.split("\n");
+	const intro = lines[0] ?? "";
+	const keptBullets = lines.slice(1).filter((line) => {
+		const match = line.match(/^\s*[-*]\s+(mcp__\S+)/iu);
+		if (!match?.[1]) return true;
+		return isAllowed(match[1]);
+	});
+	const hasAnyServerLine = keptBullets.some((line) => /^\s*[-*]\s+mcp__/iu.test(line));
+	return hasAnyServerLine ? [intro, ...keptBullets].join("\n") : undefined;
 }
 
 export function mergeServersSectionText(

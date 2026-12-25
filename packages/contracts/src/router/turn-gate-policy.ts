@@ -29,32 +29,51 @@ const PROTOTYPE_POLLUTION_KEYS: ReadonlySet<string> = new Set([
 	"__definesetter__",
 	"__lookupgetter__",
 	"__lookupsetter__",
+	"tostring",
+	"tolocalestring",
+	"valueof",
+	"hasownproperty",
+	"isprototypeof",
+	"propertyisenumerable",
 ]);
 
+const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF\u2060]/gu;
 const MCP_TOOL_PREFIX_RE = /^mcp__([^_].*?)__(.+)$/u;
 const MCP_SERVER_PREFIX_RE = /^mcp__([^_].+)$/u;
+const TOKEN_EDGE_PUNCT_RE = /^[*+?,;:!()[\]{}"'`]+|[*+?,;:!()[\]{}"'`]+$/gu;
 
-function stripPiPrefix(lower: string): string {
-	return lower.startsWith("pi_") && lower.length > 3 ? lower.slice(3) : lower;
+function stripInvisible(raw: string): string {
+	return raw.replaceAll(ZERO_WIDTH_RE, "").trim();
+}
+
+/** Strips all leading `pi_` ACP prefixes repeatedly (e.g. `pi_pi_bash` -> `bash`). */
+export function stripPiPrefix(lower: string): string {
+	let cur = lower;
+	while (cur.startsWith("pi_") && cur.length > 3) cur = cur.slice(3);
+	return cur;
 }
 
 /** Returns true if a key is a prototype-chain property that must always be rejected fail-closed. */
 export function isForbiddenPrototypeKey(raw: string): boolean {
-	const normalized = raw.trim().toLowerCase();
+	const normalized = stripInvisible(raw).toLowerCase();
 	return PROTOTYPE_POLLUTION_KEYS.has(normalized) || PROTOTYPE_POLLUTION_KEYS.has(stripPiPrefix(normalized));
 }
 
-/** Normalizes a tool or skill identifier (trim + lowercase) and rejects empty or prototype-chain keys. */
+/** Normalizes a tool or skill identifier (strip zero-width + trim + lowercase) and rejects empty/prototype keys. */
 export function normalizeGateName(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
-	const normalized = raw.trim().toLowerCase();
+	const normalized = stripInvisible(raw).toLowerCase();
 	if (!normalized || PROTOTYPE_POLLUTION_KEYS.has(normalized)) return undefined;
 	if (PROTOTYPE_POLLUTION_KEYS.has(stripPiPrefix(normalized))) return undefined;
 	return normalized;
 }
 
-function canonicalMcpSegment(value: string): string {
-	return value.trim().toLowerCase().replaceAll(/[-_]+/gu, "_");
+/** Canonicalizes an MCP server segment (`:` / `.` / `-` / `_` -> `_`) matching `@earendil-works/pi-mcp`. */
+export function canonicalMcpSegment(value: string): string {
+	return stripInvisible(value)
+		.toLowerCase()
+		.replaceAll(/[^a-z0-9]+/gu, "_")
+		.replaceAll(/^_+|_+$/gu, "");
 }
 
 function parseMcpIdentifier(lowerNoPi: string): { server: string; tool?: string } | undefined {
@@ -152,47 +171,69 @@ export function isMcpServerAllowedByPolicy(serverName: string, policy?: TurnGate
 	return false;
 }
 
+function isSelectTargetBlocked(
+	rawTarget: string,
+	policy: TurnGatePolicy | undefined,
+	denyOnly: TurnGatePolicy | undefined,
+): boolean {
+	const target = stripInvisible(rawTarget).replaceAll(TOKEN_EDGE_PUNCT_RE, "");
+	if (!target) return false;
+	if (isForbiddenPrototypeKey(target)) return true;
+	if (!policy) return false;
+	const parsed = parseMcpIdentifier(stripPiPrefix(target.toLowerCase()));
+	if (parsed && !parsed.tool) return !isMcpServerAllowedByPolicy(target, policy);
+	if (!isToolAllowedByPolicy(target, policy)) return true;
+	return Boolean(denyOnly && !isMcpServerAllowedByPolicy(target, denyOnly));
+}
+
 /**
  * Checks whether a `tool_search` query targets a disabled/disallowed tool or MCP namespace.
- * Handles `select:` lists, `mcp__<server>` prefixes, ACP `pi_` aliases, bare disabled server names,
- * and prototype keys without falsely blocking legitimate keyword searches under `allowedTools`.
+ * Handles `select:` (including `select :`), embedded `select:<target>`, multi-word queries,
+ * `mcp__<server>` prefixes, repeated `pi_` aliases, wildcard-wrapped names, bare disabled servers,
+ * zero-width characters, and prototype keys without falsely blocking legitimate keyword searches.
  */
 export function isToolSearchQueryBlocked(query: string, policy?: TurnGatePolicy): boolean {
-	const trimmed = query.trim();
+	const trimmed = stripInvisible(query);
 	if (!trimmed) return false;
-	if (/^select:/iu.test(trimmed)) {
-		const targets = trimmed
-			.slice(7)
-			.split(/[\s,]+/u)
-			.map((t) => t.trim())
-			.filter(Boolean);
-		if (!targets.length) return false;
-		const denyOnly = policy?.disabledTools ? { disabledTools: policy.disabledTools } : undefined;
-		for (const target of targets) {
-			if (isForbiddenPrototypeKey(target)) return true;
-			if (!policy) continue;
-			const parsed = parseMcpIdentifier(stripPiPrefix(target.toLowerCase()));
-			if (parsed && !parsed.tool) {
-				if (!isMcpServerAllowedByPolicy(target, policy)) return true;
-			} else if (!isToolAllowedByPolicy(target, policy)) {
-				return true;
-			} else if (denyOnly && !isMcpServerAllowedByPolicy(target, denyOnly)) {
-				return true;
-			}
+	const denyOnly = policy?.disabledTools?.length ? { disabledTools: policy.disabledTools } : undefined;
+	const selectMatch = trimmed.match(/^select\s*:(.*)$/iu);
+	if (selectMatch) {
+		const targets = (selectMatch[1] ?? "").split(/[\s,]+/u).filter(Boolean);
+		return targets.some((target) => isSelectTargetBlocked(target, policy, denyOnly));
+	}
+	if (isForbiddenPrototypeKey(trimmed)) return true;
+	const rawTokens = trimmed.split(/[\s,]+/u).filter(Boolean);
+	for (let i = 0; i < rawTokens.length; i++) {
+		const rawToken = rawTokens[i] ?? "";
+		if (/^select:/iu.test(rawToken)) {
+			const tail = rawToken.slice(7);
+			if (tail && isSelectTargetBlocked(tail, policy, denyOnly)) return true;
+			continue;
 		}
-		return false;
+		if (rawToken.toLowerCase() === "select" && rawTokens[i + 1]?.startsWith(":")) {
+			const next = rawTokens[i + 1]?.slice(1) || rawTokens[i + 2] || "";
+			if (next && isSelectTargetBlocked(next, policy, denyOnly)) return true;
+			continue;
+		}
+		const clean = rawToken.replaceAll(TOKEN_EDGE_PUNCT_RE, "");
+		if (!clean) continue;
+		if (isForbiddenPrototypeKey(clean)) return true;
+		if (!policy) continue;
+		const stripped = stripPiPrefix(clean.toLowerCase());
+		if (stripped.startsWith("mcp__")) {
+			const parsed = parseMcpIdentifier(stripped);
+			const ok = parsed?.tool
+				? isToolAllowedByPolicy(clean, policy)
+				: isMcpServerAllowedByPolicy(clean, policy);
+			if (!ok) return true;
+			continue;
+		}
+		if (
+			denyOnly &&
+			(!isToolAllowedByPolicy(clean, denyOnly) || !isMcpServerAllowedByPolicy(clean, denyOnly))
+		) {
+			return true;
+		}
 	}
-	const tokens = trimmed.split(/\s+/u);
-	const head = tokens[0] ?? "";
-	if (isForbiddenPrototypeKey(trimmed) || isForbiddenPrototypeKey(head)) return true;
-	if (!policy) return false;
-	const strippedHead = stripPiPrefix(head.toLowerCase());
-	if (strippedHead.startsWith("mcp__")) {
-		const parsed = parseMcpIdentifier(strippedHead);
-		return parsed?.tool ? !isToolAllowedByPolicy(head, policy) : !isMcpServerAllowedByPolicy(head, policy);
-	}
-	if (!policy.disabledTools?.length) return false;
-	const denyOnly: TurnGatePolicy = { disabledTools: policy.disabledTools };
-	if (tokens.length === 1 && !isToolAllowedByPolicy(trimmed, denyOnly)) return true;
-	return !isMcpServerAllowedByPolicy(head, denyOnly);
+	return false;
 }

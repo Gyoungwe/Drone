@@ -1,3 +1,10 @@
+import {
+	isMcpServerAllowedByPolicy,
+	isToolAllowedByPolicy,
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
 import { RESOURCE_TOOLS } from "./mcp-lazy-matching";
 import type { ExtensionAPI, ToolDefinition } from "./sdk";
 
@@ -55,11 +62,58 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
 	}
 }
 
-function mergeListResults(toolName: string, results: readonly ToolResult[]): ToolResult {
+function readResourceGatePolicy(pi: ExtensionAPI, ctx: unknown): TurnGatePolicy | undefined {
+	const sm = (ctx as { sessionManager?: { getSessionId?: () => string } } | undefined)?.sessionManager;
+	const sessionId = sm?.getSessionId?.() ?? "";
+	if (!sessionId || typeof pi.events?.emit !== "function") return undefined;
+	const req: TurnGatePolicyRequest = { v: 1, sessionId };
+	pi.events.emit(TURN_GATE_POLICY_CHANNEL, req);
+	return req.policy;
+}
+
+function isOwnerAllowedByPolicy(owner: RegisteredResourceOwner, policy?: TurnGatePolicy): boolean {
+	if (!policy || !owner.serverNames?.size) return true;
+	for (const serverName of owner.serverNames) {
+		if (isMcpServerAllowedByPolicy(serverName, policy)) return true;
+	}
+	return false;
+}
+
+function filterListResultByPolicy(toolName: string, result: ToolResult, policy?: TurnGatePolicy): ToolResult {
+	if (!policy) return result;
+	const field = toolName === "list_mcp_resource_templates" ? "resourceTemplates" : "resources";
+	const obj = readStructuredObject(result) ?? parseJsonObject(extractText(result));
+	if (!obj || !Array.isArray(obj[field])) return result;
+	const filtered = obj[field].filter((item) => {
+		const server =
+			item && typeof item === "object" && typeof (item as { server?: unknown }).server === "string"
+				? (item as { server: string }).server
+				: undefined;
+		return !server || isMcpServerAllowedByPolicy(server, policy);
+	});
+	if (filtered.length === obj[field].length) return result;
+	const payload = { ...obj, [field]: filtered } as StructuredContent;
+	return {
+		...result,
+		content: [{ type: "text", text: JSON.stringify(payload) }],
+		structuredContent: payload,
+		details:
+			Array.isArray(obj.errors) && obj.errors.length > 0
+				? { count: filtered.length, errorCount: obj.errors.length }
+				: { count: filtered.length },
+	};
+}
+
+function mergeListResults(
+	toolName: string,
+	results: readonly ToolResult[],
+	policy?: TurnGatePolicy,
+): ToolResult {
 	const field = toolName === "list_mcp_resource_templates" ? "resourceTemplates" : "resources";
 	const merged: unknown[] = [];
 	const errors: unknown[] = [];
-	for (const result of results) {
+	for (const rawResult of results) {
+		const result = filterListResultByPolicy(toolName, rawResult, policy);
 		const obj = readStructuredObject(result) ?? parseJsonObject(extractText(result));
 		if (Array.isArray(obj?.[field])) merged.push(...obj[field]);
 		if (Array.isArray(obj?.errors)) errors.push(...obj.errors);
@@ -85,14 +139,15 @@ function findOwnerForServer(
 }
 
 async function executeComposite(
+	pi: ExtensionAPI,
 	toolName: string,
 	ownersMap: ReadonlyMap<string, RegisteredResourceOwner>,
 	args: Parameters<ToolDefinition["execute"]>,
 ): Promise<ToolResult> {
 	const [toolCallId, rawParams, signal, onUpdate, ctx] = args;
-	const owners = [...ownersMap.values()].filter((o) => normalizeExposure(o.def.exposure) !== "hidden");
-	if (owners.length === 0) {
-		return { content: [{ type: "text", text: "No MCP resource servers connected." }], details: {} };
+	const policy = readResourceGatePolicy(pi, ctx);
+	if (policy && !isToolAllowedByPolicy(toolName, policy)) {
+		throw new Error(`MCP resource tool "${toolName}" is disabled by turn gate policy.`);
 	}
 	const serverParam =
 		rawParams &&
@@ -100,6 +155,18 @@ async function executeComposite(
 		typeof (rawParams as { server?: unknown }).server === "string"
 			? (rawParams as { server: string }).server.trim()
 			: "";
+	if (policy && serverParam && !isMcpServerAllowedByPolicy(serverParam, policy)) {
+		throw new Error(`MCP server "${serverParam}" is disabled by turn gate policy.`);
+	}
+	const owners = [...ownersMap.values()].filter(
+		(o) => normalizeExposure(o.def.exposure) !== "hidden" && isOwnerAllowedByPolicy(o, policy),
+	);
+	if (owners.length === 0) {
+		if (toolName === "read_mcp_resource") {
+			throw new Error("No allowed MCP resource servers connected.");
+		}
+		return { content: [{ type: "text", text: "No MCP resource servers connected." }], details: {} };
+	}
 	if (toolName === "read_mcp_resource") {
 		if (serverParam) {
 			const target = findOwnerForServer(owners, serverParam);
@@ -117,12 +184,17 @@ async function executeComposite(
 	}
 	if (serverParam) {
 		const target = findOwnerForServer(owners, serverParam);
-		if (target) return target.def.execute(toolCallId, rawParams, signal, onUpdate, ctx);
+		if (target) {
+			const res = await target.def.execute(toolCallId, rawParams, signal, onUpdate, ctx);
+			return filterListResultByPolicy(toolName, res, policy);
+		}
 	}
 	const results = await Promise.all(
 		owners.map((owner) => owner.def.execute(toolCallId, rawParams, signal, onUpdate, ctx)),
 	);
-	return results.length === 1 && results[0] ? results[0] : mergeListResults(toolName, results);
+	return results.length === 1 && results[0]
+		? filterListResultByPolicy(toolName, results[0], policy)
+		: mergeListResults(toolName, results, policy);
 }
 
 /**
@@ -166,7 +238,7 @@ export class McpResourceToolAggregator {
 		this.pi.registerTool({
 			...template,
 			exposure,
-			execute: (...args) => executeComposite(toolName, ownersMap, args),
+			execute: (...args) => executeComposite(this.pi, toolName, ownersMap, args),
 		});
 		if (exposure !== "direct") {
 			const active = this.pi.getActiveTools();

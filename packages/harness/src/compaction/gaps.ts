@@ -5,6 +5,7 @@ import {
 	sanitizeUrl,
 	type UserConstraint,
 } from "./identifiers.ts";
+import { LINE_BREAK_RE, LINE_SPLIT_RE, type MarkdownFenceState, nextMarkdownFence } from "./sanitize.ts";
 
 export interface FinalizeCompactionSummaryInput {
 	summary: string;
@@ -24,52 +25,39 @@ function escapeRegExp(value: string): string {
 	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function updateFenceState(
-	trimmed: string,
-	fence: string | undefined,
-): { fence: string | undefined; isFence: boolean } {
-	const match = trimmed.match(/^(`{3,}|~{3,})/);
-	if (!match?.[1]) return { fence, isFence: false };
-	const ch = match[1][0];
-	if (!fence) return { fence: ch, isFence: true };
-	return ch === fence ? { fence: undefined, isFence: true } : { fence, isFence: false };
-}
-
 function hasSectionHeading(markdown: string, heading: string): boolean {
-	const pattern = new RegExp(`^${escapeRegExp(heading)}\\s*$`, "i");
-	let fence: string | undefined;
-	for (const line of markdown.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		const state = updateFenceState(trimmed, fence);
+	const pattern = new RegExp(`^ {0,3}${escapeRegExp(heading)}\\s*$`, "i");
+	let fence: MarkdownFenceState | undefined;
+	for (const line of markdown.split(LINE_SPLIT_RE)) {
+		const state = nextMarkdownFence(line, fence);
 		fence = state.fence;
 		if (state.isFence || fence) continue;
-		if (pattern.test(trimmed)) return true;
+		if (pattern.test(line)) return true;
 	}
 	return false;
 }
 
 /** Extract bullet item lines under a specific Markdown heading (`## ...` or `### ...`), ignoring fenced code. */
 export function parseSectionLines(markdown: string, heading: string): string[] {
-	const lines = markdown.split(/\r?\n/);
+	const lines = markdown.split(LINE_SPLIT_RE);
 	const level = heading.startsWith("###") ? 3 : 2;
-	const headingPattern = new RegExp(`^${escapeRegExp(heading)}\\s*$`, "i");
-	const stopPattern = level === 3 ? /^#{2,3}\s+/ : /^##\s+/;
+	const headingPattern = new RegExp(`^ {0,3}${escapeRegExp(heading)}\\s*$`, "i");
+	const stopPattern = level === 3 ? /^ {0,3}#{2,3}\s+/ : /^ {0,3}##\s+/;
 	const out: string[] = [];
 	let active = false;
-	let fence: string | undefined;
+	let fence: MarkdownFenceState | undefined;
 
 	for (const line of lines) {
-		const trimmed = line.trim();
-		const state = updateFenceState(trimmed, fence);
+		const state = nextMarkdownFence(line, fence);
 		fence = state.fence;
 		if (state.isFence || fence) continue;
-		if (headingPattern.test(trimmed)) {
+		if (headingPattern.test(line)) {
 			active = true;
 			continue;
 		}
-		if (active && stopPattern.test(trimmed)) break;
+		if (active && stopPattern.test(line)) break;
 		if (!active) continue;
-		const match = trimmed.match(/^[-*]\s+(.+)$/);
+		const match = line.trim().match(/^[-*]\s+(.+)$/);
 		if (match?.[1]) {
 			const item = match[1].trim();
 			if (item && item !== "(none recorded)") out.push(item);
@@ -79,7 +67,7 @@ export function parseSectionLines(markdown: string, heading: string): string[] {
 }
 
 function normalizeIdentifierForCheck(raw: string): string {
-	const singleLine = raw.replaceAll(/[\r\n]+/g, " ").trim();
+	const singleLine = raw.replaceAll(LINE_BREAK_RE, " ").trim();
 	if (/^https?:\/\//i.test(singleLine)) return sanitizeUrl(singleLine);
 	return singleLine;
 }
@@ -140,7 +128,7 @@ function collectExpectedIdentifiers(input: FinalizeCompactionSummaryInput): stri
 }
 
 function parseConstraintEntry(raw: string): UserConstraint {
-	const cleaned = raw.replaceAll(/[\r\n]+/g, " ").trim();
+	const cleaned = raw.replaceAll(LINE_BREAK_RE, " ").trim();
 	const dated = cleaned.match(/^\[(\d{4}-\d{2}-\d{2})\]\s*(.+)$/);
 	if (dated?.[1] && dated[2]) {
 		return { date: dated[1], text: dated[2].trim() };
@@ -172,7 +160,7 @@ function collectExpectedConstraints(input: FinalizeCompactionSummaryInput): User
 				? parseConstraintEntry(entry)
 				: {
 						...(entry.date ? { date: entry.date } : {}),
-						text: entry.text.replaceAll(/[\r\n]+/g, " ").trim(),
+						text: entry.text.replaceAll(LINE_BREAK_RE, " ").trim(),
 					},
 		);
 	}
@@ -214,13 +202,13 @@ function findHeadingLineIndex(
 	start = 0,
 	end = lines.length,
 ): number {
-	let fence: string | undefined;
+	let fence: MarkdownFenceState | undefined;
 	for (let i = start; i < end; i++) {
-		const trimmed = lines[i]?.trim() ?? "";
-		const state = updateFenceState(trimmed, fence);
+		const line = lines[i] ?? "";
+		const state = nextMarkdownFence(line, fence);
 		fence = state.fence;
 		if (state.isFence || fence) continue;
-		if (pattern.test(trimmed)) return i;
+		if (pattern.test(line)) return i;
 	}
 	return -1;
 }
@@ -250,17 +238,17 @@ function insertBulletsUnderHeading(
 	subHeading?: string,
 ): string {
 	if (bullets.length === 0) return markdown;
-	const lines = markdown.split(/\r?\n/);
-	const headingIdx = findHeadingLineIndex(lines, new RegExp(`^${escapeRegExp(heading)}\\s*$`, "i"));
+	const lines = markdown.split(LINE_SPLIT_RE);
+	const headingIdx = findHeadingLineIndex(lines, new RegExp(`^ {0,3}${escapeRegExp(heading)}\\s*$`, "i"));
 	if (headingIdx < 0) return markdown;
-	const nextHeading = findHeadingLineIndex(lines, /^##\s+/, headingIdx + 1);
+	const nextHeading = findHeadingLineIndex(lines, /^ {0,3}##\s+/, headingIdx + 1);
 	const sectionEnd = nextHeading >= 0 ? nextHeading : lines.length;
-	const formatted = bullets.map((item) => `- ${item.replaceAll(/[\r\n]+/g, " ").trim()}`);
+	const formatted = bullets.map((item) => `- ${item.replaceAll(LINE_BREAK_RE, " ").trim()}`);
 	if (!subHeading) return insertBeforeTrailingBlanks(lines, headingIdx, sectionEnd, formatted);
 
 	const subIdx = findHeadingLineIndex(
 		lines,
-		new RegExp(`^${escapeRegExp(subHeading)}\\s*$`, "i"),
+		new RegExp(`^ {0,3}${escapeRegExp(subHeading)}\\s*$`, "i"),
 		headingIdx + 1,
 		sectionEnd,
 	);
@@ -270,7 +258,7 @@ function insertBulletsUnderHeading(
 		lines.splice(insertAt, 0, "", subHeading, ...formatted);
 		return lines.join("\n");
 	}
-	const nextSub = findHeadingLineIndex(lines, /^#{2,3}\s+/, subIdx + 1, sectionEnd);
+	const nextSub = findHeadingLineIndex(lines, /^ {0,3}#{2,3}\s+/, subIdx + 1, sectionEnd);
 	return insertBeforeTrailingBlanks(lines, subIdx, nextSub >= 0 ? nextSub : sectionEnd, formatted);
 }
 

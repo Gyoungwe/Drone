@@ -1,4 +1,5 @@
 import type { CompactionIdentifiersResult, UserConstraint } from "./identifiers.ts";
+import { escapeXmlPromptText } from "./sanitize.ts";
 
 export const COMPACTION_SECTION_HEADINGS = [
 	"## Active work",
@@ -37,11 +38,7 @@ export interface BuildCompactionCheckpointOptions {
 }
 
 function sanitizePromptTagText(value: string): string {
-	return value
-		.replaceAll(/[\r\n]+/g, " ")
-		.replaceAll(/<\/user_constraints/gi, "&lt;/user_constraints")
-		.replaceAll(/<\/identifiers/gi, "&lt;/identifiers")
-		.trim();
+	return escapeXmlPromptText(value);
 }
 
 function formatConstraintsPromptBlock(constraints: readonly UserConstraint[] | undefined): string {
