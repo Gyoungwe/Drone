@@ -6,6 +6,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -65,7 +66,7 @@ function signRollingManifest(seq: number, tgz: Buffer, privateKeyPem: string) {
 }
 
 async function setupSupersedeFixture(onTestFinished: (fn: () => void | Promise<void>) => void) {
-	const tmp = mkdtempSync(join(tmpdir(), "drone-u2-supersede-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-u2-supersede-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const { publicPem, privatePem } = makeTestKeyPair();
 	const slotsDir = resolveHotSlotsDir(tmp, {});
@@ -177,7 +178,7 @@ it("T5: retries macOS open -n until 3rd attempt succeeds, checks PID process nam
 	onTestFinished,
 }) => {
 	if (process.platform === "win32") return;
-	const tmp = mkdtempSync(join(tmpdir(), "drone-u2-relaunch-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-u2-relaunch-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const countFile = join(tmp, "attempts.txt");
 	const mockOpen = join(tmp, "mock-open.sh");
@@ -220,7 +221,7 @@ it("T5: retries macOS open -n until 3rd attempt succeeds, checks PID process nam
 it("W4-A: captures running sessions with 0600 permissions, sanitizes cwd to workspaceLabel, reads/clears via RPC, and refuses symlinks", async ({
 	onTestFinished,
 }) => {
-	const tmp = mkdtempSync(join(tmpdir(), "drone-w4a-snap-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-w4a-snap-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const events: DroneEvent[] = [];
 	const ctx: NshHostContext = {

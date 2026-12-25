@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -129,7 +129,7 @@ it("T4: idempotently strips XSS HTML, nested tags, non-https links, proto pollut
 it("T4: merges notesSince descending for stable semver and folds rolling updates beyond 10, with 0600 cache fallback", async ({
 	onTestFinished,
 }) => {
-	const tmp = mkdtempSync(join(tmpdir(), "drone-u2-changelog-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-u2-changelog-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 
 	const stableEntries = parseChangelogPayload(

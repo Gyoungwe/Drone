@@ -216,7 +216,7 @@ it("Neon P1-2 & Opus P2-5: embedded-shell supersede keeps previousSlot=null and 
 			targetNextPath: nextPath,
 			baseDir: tmp,
 		},
-		"darwin",
+		process.platform,
 	);
 	writeHotSlotsStateAtomic(slotsDir, {
 		...readHotSlotsState(slotsDir),

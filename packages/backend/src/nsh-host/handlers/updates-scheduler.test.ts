@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -42,7 +42,7 @@ async function startFixtureServer(
 it("T2: checks after initial delay, stages verified hot update silently, emits ready(notify=true), and never auto-restarts", async ({
 	onTestFinished,
 }) => {
-	const tmp = mkdtempSync(join(tmpdir(), "drone-u2-sched-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-u2-sched-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const { publicPem, privatePem } = makeTestKeyPair();
 	const tgz = makeSingleFileTarGz("host/index.mjs", 'export const v = "0.43.1";\n');
@@ -114,7 +114,7 @@ it("T2: checks after initial delay, stages verified hot update silently, emits r
 });
 
 it("T2: persists preferences and skipVersion state", async ({ onTestFinished }) => {
-	const tmp = mkdtempSync(join(tmpdir(), "drone-u2-prefs-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-u2-prefs-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const ctx: NshHostContext = {
 		agentDir: tmp,
@@ -145,7 +145,7 @@ it("T2: persists preferences and skipVersion state", async ({ onTestFinished }) 
 it("T2: backs off silently on background failure and aborts in-flight check on abortActiveDownload", async ({
 	onTestFinished,
 }) => {
-	const tmp = mkdtempSync(join(tmpdir(), "drone-u2-backoff-"));
+	const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-u2-backoff-")));
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const events: DroneEvent[] = [];
 	const ctx: NshHostContext = {
