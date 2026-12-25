@@ -1,5 +1,6 @@
 import type { ContextRecall } from "@drone/shared";
 import { cleanRecallTitles, isNoisyRecallText } from "@gyoungwe/drone-contracts/recall-filter";
+import { CAPABILITY_LOADED_TYPE } from "../session/custom-entries";
 import type { ProcessTraceStep as Step } from "./client-types";
 import { sanitizeErrorMessage } from "./hardening";
 
@@ -49,4 +50,35 @@ export function recallSteps(recall: ContextRecall): Step[] {
 			sources: knowledgeSources,
 		});
 	return steps;
+}
+
+const CAP_KINDS = new Set(["skill", "connector", "extension-tool", "mcp"]);
+const isCapToken = (v: unknown): v is string =>
+	typeof v === "string" && /^[\p{L}\p{N}_.@-]{1,80}$/u.test(v) && cleanTraceText(v) === v;
+
+export function capabilityStep(entry: unknown): Step | undefined {
+	if (!entry || typeof entry !== "object") return;
+	const { customType, data } = entry as { customType?: unknown; data?: unknown };
+	if (customType !== CAPABILITY_LOADED_TYPE || !data || typeof data !== "object") return;
+	const { v, turnId, kind, name, source, count, status } = data as Record<string, unknown>;
+	if (
+		v !== 1 ||
+		!isCapToken(turnId) ||
+		!isCapToken(name) ||
+		!isCapToken(source) ||
+		!isCapToken(kind) ||
+		!CAP_KINDS.has(kind) ||
+		typeof count !== "number" ||
+		!Number.isSafeInteger(count) ||
+		count < 1 ||
+		(status !== "running" && status !== "done" && status !== "error")
+	)
+		return;
+	return {
+		id: ["cap", turnId, kind, source, name].join(":"),
+		kind: "tool",
+		label: name,
+		status,
+		capability: { kind, name, source, count },
+	};
 }

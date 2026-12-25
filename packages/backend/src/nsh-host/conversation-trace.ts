@@ -1,8 +1,9 @@
 import type { RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
+import { CAPABILITY_LOADED_TYPE, capabilityLoadedEntries } from "../session/custom-entries";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
-import { cleanTraceText as clean, recallSteps } from "./recall-steps";
+import { capabilityStep, cleanTraceText as clean, recallSteps } from "./recall-steps";
 import { isChildWakeupMarker, isReceiptMarker, resolveWakeupNotice } from "./receipt-projection";
 import { replayReceiptsWithStore } from "./receipt-replay";
 import type { ReceiptScope } from "./receipt-store";
@@ -15,7 +16,7 @@ import { formatRouteDetail, formatThinkingDetail, formatToolArgsSummary } from "
 import { attachTurnDeliverables } from "./turn-deliverables";
 import { attachTurnInlineImages } from "./turn-inline-images";
 
-export { recallSteps };
+export { capabilityStep, recallSteps };
 
 const actions = new Map([
 	["tool_search", "查找工具"],
@@ -24,6 +25,7 @@ const actions = new Map([
 	["memory_save", "保存记忆"],
 	["ask_user", "询问用户"],
 	["bot_roster", "查看助手"],
+	["research_plan", "研究计划"],
 	["subagent", "委派子助手"],
 	["subagent_status", "查看子任务"],
 	["show_image", "展示图片"],
@@ -74,48 +76,24 @@ function sourceStep(id: string, name: string, value: unknown): Step | undefined 
 }
 function replayDetails(tool: { name: string; details?: unknown; output: string }) {
 	if (tool.details !== undefined) return tool.details;
-	if (!["memory_save", "research_read_knowledge"].includes(tool.name) || tool.output.length > 65536) return;
+	if (
+		!["memory_save", "research_read_knowledge", "research_plan"].includes(tool.name) ||
+		tool.output.length > 65536
+	)
+		return;
 	try {
 		return JSON.parse(tool.output) as unknown;
 	} catch {
 		return undefined;
 	}
 }
-
-export function capabilityStep(entry: unknown): Step | undefined {
-	if (
-		!entry ||
-		typeof entry !== "object" ||
-		!("customType" in entry) ||
-		entry.customType !== "drone:capability/loaded/v1" ||
-		!("data" in entry) ||
-		!entry.data ||
-		typeof entry.data !== "object"
-	)
-		return;
-	const { v, turnId, kind, name, source, count, status } = entry.data as Record<string, unknown>;
-	const valid = (value: unknown): value is string =>
-		typeof value === "string" && /^[\p{L}\p{N}_.@-]{1,80}$/u.test(value) && clean(value) === value;
-	if (
-		v !== 1 ||
-		!valid(turnId) ||
-		!valid(name) ||
-		!valid(source) ||
-		!valid(kind) ||
-		!["skill", "connector", "extension-tool", "mcp"].includes(kind) ||
-		typeof count !== "number" ||
-		!Number.isSafeInteger(count) ||
-		count < 1 ||
-		(status !== "running" && status !== "done" && status !== "error")
-	)
-		return;
-	return {
-		id: ["cap", turnId, kind, source, name].join(":"),
-		kind: "tool",
-		label: name,
-		status,
-		capability: { kind, name, source, count },
-	};
+function extractResearchPlanId(value: unknown): string | undefined {
+	if (!value || typeof value !== "object") return;
+	const rec = value as Record<string, unknown>;
+	const plan = rec.plan && typeof rec.plan === "object" ? (rec.plan as Record<string, unknown>) : undefined;
+	const raw = rec.planId ?? rec.plan_id ?? plan?.planId ?? plan?.plan_id;
+	const id = typeof raw === "string" ? clean(raw) : "";
+	return /^[\p{L}\p{N}_.:-]{1,80}$/u.test(id) ? id : undefined;
 }
 
 export function toolStep(
@@ -134,7 +112,7 @@ export function toolStep(
 			: /subagent|delegate/.test(name)
 				? "jev"
 				: "tool";
-	const label =
+	const fallbackLabel =
 		kind === "memory"
 			? "查询记忆"
 			: kind === "knowledge"
@@ -143,20 +121,25 @@ export function toolStep(
 					? "委派子助手"
 					: /read/.test(name)
 						? "读取文件"
-						: /search|grep|find/.test(name)
+						: /(?:^|[_-])(?:search|grep|find)(?:$|[_-])/.test(name)
 							? "检索资料"
 							: /write|edit/.test(name)
 								? "更新文件"
 								: /bash|exec/.test(name)
 									? "执行分析"
 									: "调用研究工具";
-	const argSummary = formatToolArgsSummary(name, args);
+	const label = actions.get(name) ?? fallbackLabel;
+	let argSummary = formatToolArgsSummary(name, args);
+	if (name === "research_plan" && !argSummary?.includes("planId=")) {
+		const planId = extractResearchPlanId(details);
+		if (planId) argSummary = argSummary ? `${argSummary} · planId=${planId}` : `planId=${planId}`;
+	}
 	const errorMsg = `${label}失败，请检查输入和访问权限。`;
 	const detail = status === "error" ? (argSummary ? `${argSummary}\n${errorMsg}` : errorMsg) : argSummary;
 	return {
 		id,
 		kind,
-		label: actions.get(name) ?? label,
+		label,
 		status,
 		...(detail ? { detail } : {}),
 	};
@@ -286,6 +269,40 @@ function appendHandoffs(
 function orderProcessSteps(steps: Step[]): Step[] {
 	return [...steps.filter((s) => s.kind === "jev"), ...steps.filter((s) => s.kind !== "jev")];
 }
+function upsertStep(steps: Step[], step: Step): void {
+	const idx = steps.findIndex((s) => s.id === step.id);
+	if (idx >= 0) steps[idx] = step;
+	else steps.push(step);
+}
+function hasNextVisibleAssistant(raw: SessionMessage[], index: number): boolean {
+	const next = raw
+		.slice(index + 1)
+		.find((item) => !isReceiptMarker(item) && !capabilityLoadedEntries.has(item));
+	return next?.role === "assistant" && !isChildWakeupMarker(next);
+}
+function applyCapabilityReplay(
+	data: unknown,
+	raw: SessionMessage[],
+	index: number,
+	rows: ChatMessage[],
+	pending: Step[],
+): void {
+	const cap = capabilityStep({ customType: CAPABILITY_LOADED_TYPE, data });
+	if (!cap) return;
+	if (!hasNextVisibleAssistant(raw, index) && pending.length === 0) {
+		for (let i = rows.length - 1; i >= 0; i -= 1) {
+			const row = rows[i];
+			if (!row || row.role === "user") break;
+			if (row.role === "assistant" && !row.subagentHandoff) {
+				const steps = [...(row.processSteps ?? [])];
+				upsertStep(steps, cap);
+				row.processSteps = orderProcessSteps(steps);
+				return;
+			}
+		}
+	}
+	upsertStep(pending, cap);
+}
 
 export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, scope?: ReceiptScope) {
 	const commentRefsByIndex = resolveSessionCommentRefs(raw);
@@ -293,6 +310,10 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 	let pending: Step[] = [];
 	for (const [index, m] of raw.entries()) {
 		if (isReceiptMarker(m)) continue;
+		if (capabilityLoadedEntries.has(m)) {
+			applyCapabilityReplay(capabilityLoadedEntries.get(m), raw, index, rows, pending);
+			continue;
+		}
 		const createdAt = m.timestamp ?? 0;
 		const id = ("entryId" in m && m.entryId) || `msg_${index}_${createdAt}`;
 		const wakeupNotice = resolveWakeupNotice(m);
@@ -329,9 +350,8 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 				durationMs: tool.endedAt && tool.startedAt ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
 			});
 		if (m.stopReason === "error") pending.push(modelErrorStep(m.errorMessage));
-		const nextVisible = raw.slice(index + 1).find((item) => !isReceiptMarker(item));
-		const hasNextAssistant = nextVisible?.role === "assistant" && !isChildWakeupMarker(nextVisible);
-		if (!m.text.trim() && (hasNextAssistant || !pending.some((s) => s.status === "error"))) continue;
+		if (!m.text.trim() && (hasNextVisibleAssistant(raw, index) || !pending.some((s) => s.status === "error")))
+			continue;
 		rows.push({
 			id,
 			role: "assistant",

@@ -16,14 +16,17 @@ import type { RawMessage } from "./messages";
 export const RECEIPT_TYPE = "drone:subbot-receipt/v1";
 export const DISPATCH_RESULT_TYPE = "pi-bots.dispatch-result";
 export const ARTIFACT_COMMENTS_REF_TYPE = "drone:artifact-comments-ref/v1";
+export const CAPABILITY_LOADED_TYPE = "drone:capability/loaded/v1";
 export const receiptEntries = new WeakMap<object, unknown>();
 export const dispatchResultEntries = new WeakMap<object, unknown>();
 export const commentRefEntries = new WeakMap<object, unknown>();
 export const childWakeupEntries = new WeakMap<object, ChildWakeupDetails>();
+export const capabilityLoadedEntries = new WeakMap<object, unknown>();
 
 const CUSTOM_ENTRY_TYPES = new Set<string>([
 	RECEIPT_TYPE,
 	ARTIFACT_COMMENTS_REF_TYPE,
+	CAPABILITY_LOADED_TYPE,
 	SUBAGENT_DISPATCH_CUSTOM_TYPE,
 	SUBAGENT_RESULT_CUSTOM_TYPE,
 	BOT_PROPOSAL_CUSTOM_TYPE,
@@ -45,6 +48,7 @@ export function customEntryRawMessage(entry: CustomEntryLike): RawMessage | null
 	};
 	if (entry.customType === RECEIPT_TYPE) receiptEntries.set(message, entry.data);
 	if (entry.customType === ARTIFACT_COMMENTS_REF_TYPE) commentRefEntries.set(message, entry.data);
+	if (entry.customType === CAPABILITY_LOADED_TYPE) capabilityLoadedEntries.set(message, entry.data);
 	return message;
 }
 
@@ -72,6 +76,14 @@ export function customAssistantMessage(
 	if (commentRefEntries.has(raw)) {
 		const marker = createHostMarker(raw.timestamp ?? 0);
 		commentRefEntries.set(marker, commentRefEntries.get(raw));
+		return marker;
+	}
+	if (
+		capabilityLoadedEntries.has(raw) ||
+		(raw.role === "custom" && raw.customType === CAPABILITY_LOADED_TYPE && raw.details !== undefined)
+	) {
+		const marker = createHostMarker(raw.timestamp ?? 0);
+		capabilityLoadedEntries.set(marker, capabilityLoadedEntries.get(raw) ?? raw.details);
 		return marker;
 	}
 	if (

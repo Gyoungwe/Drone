@@ -164,6 +164,15 @@ function formatSubagent(record: Record<string, unknown>): string | undefined {
 	return cleanTask ?? (cleanBot ? `@${cleanBot}` : undefined);
 }
 
+function formatResearchPlan(record: Record<string, unknown>): string | undefined {
+	const action = pickString(record, "action");
+	const planId = pickString(record, "planId", "plan_id");
+	const cleanAction = action ? cleanInline(action, 48) : undefined;
+	const cleanPlanId = planId ? cleanInline(planId, 80) : undefined;
+	if (cleanAction && cleanPlanId) return `${cleanAction} · planId=${cleanPlanId}`;
+	return cleanPlanId ? `planId=${cleanPlanId}` : cleanAction;
+}
+
 function formatGenericRecord(record: Record<string, unknown>): string | undefined {
 	for (const key of GENERIC_ARG_KEYS) {
 		const value = pickString(record, key);
@@ -198,6 +207,7 @@ export function formatToolArgsSummary(toolName: string, args: unknown): string |
 		if (name === "subagent" || /subagent|delegate/.test(name)) {
 			return formatSubagent(record);
 		}
+		if (name === "research_plan") return formatResearchPlan(record);
 		if (name === "deliver_files") return formatDeliverFilesSummary(record, cleanInline);
 		if (name === "show_image") return formatShowImageSummary(record, cleanInline);
 		return formatGenericRecord(record);
