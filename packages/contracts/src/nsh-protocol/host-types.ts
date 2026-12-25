@@ -22,6 +22,11 @@ import type {
 	SkillTranslateResult,
 } from "./types-skills.ts";
 import type {
+	NshSlidesRpcMethods,
+	SlideDeckUpdatedEvent,
+	SlideRuntimeProgressEvent,
+} from "./types-slides.ts";
+import type {
 	AppRestartResult,
 	UpdateChannel,
 	UpdateProgressEvent,
@@ -366,9 +371,11 @@ export type DroneEvent =
 	| AuthLoginEvent
 	| ResearchPlanUpdatedEvent
 	| ScheduleEvent
-	| UpdateProgressEvent;
+	| UpdateProgressEvent
+	| SlideDeckUpdatedEvent
+	| SlideRuntimeProgressEvent;
 
-export interface NshRpcV0403Methods extends NshAuthRpcMethods, NshLocalEmbedRpcMethods {
+export interface NshRpcV0403Methods extends NshAuthRpcMethods, NshLocalEmbedRpcMethods, NshSlidesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;
 	"settings.checkSkillRepoUpdates": () => Promise<SkillRepoUpdateCheckResult>;

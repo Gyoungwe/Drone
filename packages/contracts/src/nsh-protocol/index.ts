@@ -15,6 +15,7 @@ export * from "./types-mcp.ts";
 export * from "./types-resource-truth.ts";
 export * from "./types-rsi-audit.ts";
 export * from "./types-skills.ts";
+export * from "./types-slides.ts";
 export * from "./types-telemetry.ts";
 export * from "./types-updates.ts";
 export * from "./types-usage.ts";

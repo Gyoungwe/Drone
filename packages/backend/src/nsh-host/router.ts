@@ -17,6 +17,7 @@ import { createTelemetryHandlers } from "./handlers/session-telemetry";
 import { createSessionHandlers } from "./handlers/sessions";
 import { createSettingsHandlers } from "./handlers/settings";
 import { createSkillRepoRemover } from "./handlers/skills-remove";
+import { createSlidesHandlers } from "./handlers/slides";
 import { createUpdateHandlers } from "./handlers/updates";
 import { createWorkspaceHandlers } from "./handlers/workspace";
 import { type NshHostContext, NshHostError, type RpcHandler } from "./types";
@@ -164,6 +165,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createRsiAuditHandlers(ctx),
 			...createSettingsHandlers(ctx),
 			...createSkillRepoRemover(ctx),
+			...createSlidesHandlers(ctx),
 			...createTelemetryHandlers(ctx),
 			...createUpdateHandlers(ctx),
 		}),
