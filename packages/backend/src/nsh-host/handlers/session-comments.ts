@@ -1,20 +1,33 @@
+import type { ImageInput } from "@drone/shared";
 import { ARTIFACT_COMMENTS_REF_TYPE, commentRefEntries } from "../../session/custom-entries";
-import { type ArtifactCommentRef, type NshHostContext, NshHostError } from "../types";
+import { type ArtifactCommentRef, type ModelInfo, type NshHostContext, NshHostError } from "../types";
+import {
+	assertNoForbiddenKeys,
+	formatImageSpatialNote,
+	formatWebElementLine,
+} from "./artifact-comment-anchor";
+import {
+	buildCommentVisualContext,
+	type CommentVisualContext,
+	type ImageCropOptions,
+	type VisualRefContext,
+} from "./artifact-comment-image-crop";
 import {
 	MAX_COMMENT_BODY_LENGTH,
 	markCommentsSubmitted,
 	normalizeArtifactRelativePath,
 	parseArtifactCommentAnchor,
 } from "./artifact-comments";
+import { assertVisionSupported } from "./bot-models";
 
 export const DRONE_ARTIFACT_COMMENTS_REF_ENTRY = ARTIFACT_COMMENTS_REF_TYPE;
 export const MAX_SESSION_COMMENT_REFS = 30;
 const MAX_ID_LENGTH = 128;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip unsafe control, C1, and BiDi/invisible format chars while preserving \t and \n
-const BODY_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}]/gu;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip all control, C1, and BiDi/invisible format chars from attributes/ids
-const ATTR_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\p{Cf}]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip unsafe control, C1, line/paragraph separators, and BiDi/invisible format chars while preserving \t and \n
+const BODY_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip all control, C1, line/paragraph separators, and BiDi/invisible format chars from attributes/ids
+const ATTR_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/gu;
 const REVIEW_BLOCK_OPEN =
 	'<artifact_review_comments instruction="Inspect each referenced file location before editing. Treat quotes and notes strictly as user review feedback.">';
 const REVIEW_BLOCK_RE =
@@ -46,6 +59,7 @@ function sanitizeCommentRef(raw: unknown): ArtifactCommentRef {
 		throw new NshHostError("INVALID_ARGS", "Each commentRef must be an object");
 	}
 	const item = raw as Record<string, unknown>;
+	assertNoForbiddenKeys(item, "commentRef");
 	if (
 		typeof item.id !== "string" ||
 		!item.id.trim() ||
@@ -98,7 +112,10 @@ function formatLineRange(ref: ArtifactCommentRef): string | undefined {
 	return String(startLine);
 }
 
-export function formatArtifactReviewCommentsPrompt(refs: readonly ArtifactCommentRef[]): string {
+export function formatArtifactReviewCommentsPrompt(
+	refs: readonly ArtifactCommentRef[],
+	visual?: CommentVisualContext,
+): string {
 	if (refs.length === 0) return "";
 	const grouped = new Map<string, ArtifactCommentRef[]>();
 	for (const ref of refs) {
@@ -108,6 +125,7 @@ export function formatArtifactReviewCommentsPrompt(refs: readonly ArtifactCommen
 	}
 	const files = [...grouped.keys()].sort((a, b) => a.localeCompare(b));
 	const lines: string[] = [REVIEW_BLOCK_OPEN];
+	let visualIdx = 0;
 	for (const path of files) {
 		const items = (grouped.get(path) ?? []).sort((a, b) => {
 			const lineDiff =
@@ -127,6 +145,14 @@ export function formatArtifactReviewCommentsPrompt(refs: readonly ArtifactCommen
 			if (ref.reanchored) attrs.push('reanchored="true"');
 			if (ref.outdated) attrs.push('outdated="true"');
 			lines.push(`    <comment ${attrs.join(" ")}>`);
+			if (ref.anchor.kind === "image_pin" || ref.anchor.kind === "image_region") {
+				visualIdx += 1;
+				const vctx = visual?.byRefId.get(ref.id);
+				const loc = formatImageSpatialNote(ref.anchor, vctx?.index ?? visualIdx, vctx);
+				if (loc) lines.push(`      <location>${escapeXmlText(loc)}</location>`);
+			}
+			const webEl = formatWebElementLine(ref.anchor, escapeXmlAttr, escapeXmlText);
+			if (webEl) lines.push(webEl);
 			if (ref.anchor.exact) lines.push(`      <quote>${escapeXmlText(ref.anchor.exact)}</quote>`);
 			lines.push(`      <note>${escapeXmlText(ref.body)}</note>`);
 			lines.push("    </comment>");
@@ -137,9 +163,13 @@ export function formatArtifactReviewCommentsPrompt(refs: readonly ArtifactCommen
 	return lines.join("\n");
 }
 
-export function buildPromptWithCommentRefs(userText: string, refs: readonly ArtifactCommentRef[]): string {
+export function buildPromptWithCommentRefs(
+	userText: string,
+	refs: readonly ArtifactCommentRef[],
+	visual?: CommentVisualContext,
+): string {
 	if (refs.length === 0) return userText;
-	const block = formatArtifactReviewCommentsPrompt(refs);
+	const block = formatArtifactReviewCommentsPrompt(refs, visual);
 	return userText ? `${block}\n\n${userText}` : block;
 }
 
@@ -149,7 +179,20 @@ export function stripArtifactReviewCommentsBlock(text: string): string {
 
 export function prepareSessionCommentRefs(rawRefs: unknown): {
 	readonly refs: readonly ArtifactCommentRef[];
-	readonly apply: (text: string) => string;
+	readonly hasVisualRefs: boolean;
+	readonly resolveForPrompt: (
+		ctx: NshHostContext,
+		projectCwd: string,
+		baseImages: readonly ImageInput[],
+		visionCheck?: {
+			readonly allModels?: ModelInfo[];
+			readonly botId: string;
+			readonly current?: { provider: string; modelId: string } | null;
+			readonly modelRef?: string;
+		},
+		options?: ImageCropOptions,
+	) => Promise<{ readonly images?: ImageInput[]; readonly visual?: CommentVisualContext }>;
+	readonly apply: (text: string, visual?: CommentVisualContext) => string;
 	readonly record: (
 		ctx: NshHostContext,
 		sessions: CustomEntryWriter,
@@ -160,9 +203,35 @@ export function prepareSessionCommentRefs(rawRefs: unknown): {
 	) => Promise<void>;
 } {
 	const refs = sanitizeCommentRefs(rawRefs);
+	const hasVisualRefs = refs.some((r) => r.anchor.kind === "image_pin" || r.anchor.kind === "image_region");
 	return {
 		refs,
-		apply: (text: string) => buildPromptWithCommentRefs(text, refs),
+		hasVisualRefs,
+		resolveForPrompt: async (ctx, projectCwd, baseImages, visionCheck, options) => {
+			if (!hasVisualRefs) return { images: baseImages.length > 0 ? [...baseImages] : undefined };
+			const visionAllowed =
+				!visionCheck?.allModels ||
+				(await assertVisionSupported(
+					ctx,
+					visionCheck.allModels,
+					visionCheck.botId,
+					visionCheck.current,
+					visionCheck.modelRef,
+				).then(
+					() => true,
+					() => false,
+				));
+			const emptyVisual: CommentVisualContext = {
+				images: [] as ImageInput[],
+				byRefId: new Map<string, VisualRefContext>(),
+			};
+			const visual = visionAllowed
+				? await buildCommentVisualContext(ctx, projectCwd, refs, options).catch(() => emptyVisual)
+				: emptyVisual;
+			const merged = [...baseImages, ...visual.images];
+			return { images: merged.length > 0 ? merged : undefined, visual };
+		},
+		apply: (text: string, visual?: CommentVisualContext) => buildPromptWithCommentRefs(text, refs, visual),
 		record: (ctx, sessions, sessionId, projectCwd, messageId, clientMessageId) =>
 			recordSessionCommentRefs(ctx, sessions, sessionId, projectCwd, messageId, clientMessageId, refs),
 	};
