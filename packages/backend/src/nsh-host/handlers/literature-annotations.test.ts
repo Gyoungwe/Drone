@@ -216,7 +216,16 @@ it("fails closed on invalid paperId, out-of-bounds rects, and 500-annotation lim
 	const { ctx, router } = await createFixture();
 	const validId = "c".repeat(64);
 
-	for (const badId of ["", "   ", "bad\0id", "../../etc/passwd", "paper..id"]) {
+	for (const badId of [
+		"",
+		"   ",
+		"bad\0id",
+		"../../etc/passwd",
+		"paper..id",
+		"a/b",
+		"a\\b",
+		"x".repeat(257),
+	]) {
 		await expect(router.invoke("literature.annotations.list", [badId])).rejects.toMatchObject({
 			code: "INVALID_ARGS",
 		});

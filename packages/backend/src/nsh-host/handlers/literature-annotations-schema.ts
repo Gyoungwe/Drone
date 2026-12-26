@@ -99,6 +99,32 @@ export function sortAnnotations(items: readonly LiteratureAnnotation[]): Literat
 	return [...items].sort((a, b) => a.sortIndex.localeCompare(b.sortIndex) || a.createdAt - b.createdAt);
 }
 
+function parseStoredRects(raw: unknown): readonly LiteratureAnnotationRect[] | undefined {
+	if (raw === undefined) return undefined;
+	if (!Array.isArray(raw)) throw new NshHostError("INVALID_DATA", "Corrupted annotation rects");
+	const out: LiteratureAnnotationRect[] = [];
+	for (const entry of raw) {
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+			throw new NshHostError("INVALID_DATA", "Corrupted annotation rect entry");
+		}
+		const { x, y, w, h } = entry as Record<string, unknown>;
+		if (
+			typeof x !== "number" ||
+			typeof y !== "number" ||
+			typeof w !== "number" ||
+			typeof h !== "number" ||
+			!Number.isFinite(x) ||
+			!Number.isFinite(y) ||
+			!Number.isFinite(w) ||
+			!Number.isFinite(h)
+		) {
+			throw new NshHostError("INVALID_DATA", "Corrupted annotation rect coordinates");
+		}
+		out.push({ x, y, w, h });
+	}
+	return out.length ? out : undefined;
+}
+
 export function normalizeStoredAnnotation(raw: unknown): LiteratureAnnotation {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		throw new NshHostError("INVALID_DATA", "Invalid literature annotation entry");
@@ -106,7 +132,7 @@ export function normalizeStoredAnnotation(raw: unknown): LiteratureAnnotation {
 	const item = raw as Record<string, unknown>;
 	const page =
 		typeof item.page === "number" && Number.isSafeInteger(item.page) && item.page >= 1 ? item.page : 1;
-	const rects = Array.isArray(item.rects) ? (item.rects as LiteratureAnnotationRect[]) : undefined;
+	const rects = parseStoredRects(item.rects);
 	const sortIndex =
 		typeof item.sortIndex === "string" && item.sortIndex.trim()
 			? item.sortIndex.trim()
@@ -164,8 +190,18 @@ function resolveCommentPatch(
 	input: Record<string, unknown>,
 	fallback: string | undefined,
 ): string | undefined {
-	if (input.comment !== undefined) return parseText(input.comment, "comment", true) || undefined;
-	if (input.note !== undefined) return parseText(input.note, "note", true) || undefined;
+	const hasComment = input.comment !== undefined;
+	const hasNote = input.note !== undefined;
+	if (hasComment && hasNote) {
+		const nextComment = parseText(input.comment, "comment", true) || undefined;
+		const nextNote = parseText(input.note, "note", true) || undefined;
+		if (fallback !== undefined && nextComment === fallback && nextNote !== nextComment) {
+			return nextNote;
+		}
+		return nextComment;
+	}
+	if (hasComment) return parseText(input.comment, "comment", true) || undefined;
+	if (hasNote) return parseText(input.note, "note", true) || undefined;
 	return fallback;
 }
 

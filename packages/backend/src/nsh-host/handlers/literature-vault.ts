@@ -64,7 +64,7 @@ async function resolveBoundVaultRoot(ctx: NshHostContext): Promise<string> {
 }
 
 const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\s*\..*)?$/i;
-const MAX_NOTE_BYTES = 8 * 1024 * 1024;
+export const MAX_NOTE_BYTES = 8 * 1024 * 1024;
 
 export function sanitizeFileSlug(raw: string): string {
 	const stripped = Array.from(raw, (ch) => {
@@ -263,6 +263,9 @@ async function writeLiteratureVaultNote(
 		existing !== null
 			? `${existing.trimEnd()}\n\n---\n\n${section}\n`
 			: buildNewNoteMarkdown(record, noteTitle, section, tags);
+	if (Buffer.byteLength(nextContent, "utf8") > MAX_NOTE_BYTES) {
+		throw new NshHostError("INVALID_FILE", "Only regular files up to 8 MiB are supported");
+	}
 	await atomicWriteFile(absPath, nextContent, {
 		mode: 0o600,
 		beforeCommit: async () => {

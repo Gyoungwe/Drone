@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { createNshRouter } from "../router";
 import type { LiteratureAnnotation, LiteratureRecord, NshHostContext } from "../types";
+import { MAX_NOTE_BYTES } from "./literature-vault";
 
 async function makeVaultFixture() {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "lit-vault-")));
@@ -102,4 +103,21 @@ it("exports all or selected annotations in sortIndex order with color/kind metad
 	const filteredMd = await readFile(join(vaultDir, filtered.path), "utf8");
 	expect(filteredMd).toContain("Follow up on Fig 4C");
 	expect(filteredMd).not.toContain(early.quote);
+});
+
+it("refuses to write vault note exceeding MAX_NOTE_BYTES without corrupting existing file", async () => {
+	const { vaultDir, paperId, router } = await makeVaultFixture();
+	await router.invoke("literature.annotations.create", [
+		paperId,
+		{ page: 1, kind: "highlight", color: "yellow", quote: "Important", comment: "Note" },
+	]);
+	const notePath = join(vaultDir, "Literature", "Oversized Target.md");
+	await mkdir(join(vaultDir, "Literature"), { recursive: true });
+	const nearLimit = `${"a".repeat(MAX_NOTE_BYTES - 16)}\n`;
+	await writeFile(notePath, nearLimit);
+
+	await expect(
+		router.invoke("literature.annotations.exportToVault", [paperId, { title: "Oversized Target" }]),
+	).rejects.toMatchObject({ code: "INVALID_FILE" });
+	expect(await readFile(notePath, "utf8")).toBe(nearLimit);
 });

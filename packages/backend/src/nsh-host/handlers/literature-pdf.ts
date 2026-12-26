@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
 import { type LiteratureRecord, type NshHostContext, NshHostError } from "../types";
+import { deletePdfPageMetricsForSha } from "./literature-pdf-metrics";
 import { removeDiskRenderCacheForSha } from "./literature-render-cache";
 import { assertPathWithinRoots, publicPath } from "./workspace";
 
@@ -20,13 +21,28 @@ interface PdfJsAssets {
 }
 
 interface FileStamp {
+	readonly dev: number;
+	readonly ino: number;
+	readonly size: number;
 	readonly mtimeMs: number;
 	readonly ctimeMs: number;
-	readonly size: number;
-	readonly ino: number;
 }
 interface VerifiedShaEntry extends FileStamp {
 	readonly sha256: string;
+}
+
+function toFileStamp(s: FileStamp): FileStamp {
+	return { dev: s.dev, ino: s.ino, size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs };
+}
+
+function sameFileStamp(a: FileStamp, b: FileStamp): boolean {
+	return (
+		a.dev === b.dev &&
+		a.ino === b.ino &&
+		a.size === b.size &&
+		a.mtimeMs === b.mtimeMs &&
+		a.ctimeMs === b.ctimeMs
+	);
 }
 
 const pdfAssetsCache = new Map<"default", PdfJsAssets>();
@@ -52,15 +68,7 @@ function setLruEntry<K, V>(map: Map<K, V>, key: K, value: V, limit: number): voi
 
 function getCachedSha(filePath: string, s: FileStamp): string | undefined {
 	const hit = verifiedShaCache.get(filePath);
-	if (
-		!hit ||
-		hit.mtimeMs !== s.mtimeMs ||
-		hit.ctimeMs !== s.ctimeMs ||
-		hit.size !== s.size ||
-		hit.ino !== s.ino
-	) {
-		return undefined;
-	}
+	if (!hit || !sameFileStamp(hit, s)) return undefined;
 	verifiedShaCache.delete(filePath);
 	verifiedShaCache.set(filePath, hit);
 	return hit.sha256;
@@ -120,6 +128,8 @@ export async function storeManagedPdf(
 	await mkdir(dir, { recursive: true });
 	await atomicWriteFile(target, data, { mode: 0o600 });
 	verifiedShaCache.delete(target);
+	const realTarget = await realpath(target).catch(() => null);
+	if (realTarget) verifiedShaCache.delete(realTarget);
 	return target;
 }
 
@@ -161,6 +171,7 @@ export async function removeManagedFiles(
 		}
 	}
 	verifiedShaCache.delete(safePdf);
+	deletePdfPageMetricsForSha(sha256);
 	await Promise.all([
 		rm(safePdf, { force: true }),
 		rm(safeCache, { force: true }),
@@ -168,7 +179,10 @@ export async function removeManagedFiles(
 	]);
 }
 
-export async function readPdfBytes(path: string, maxBytes = MAX_PDF_FILE_BYTES): Promise<Buffer> {
+async function readPdfBytesWithStamp(
+	path: string,
+	maxBytes = MAX_PDF_FILE_BYTES,
+): Promise<{ data: Buffer; stamp: FileStamp }> {
 	let handle: Awaited<ReturnType<typeof open>>;
 	try {
 		const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -194,10 +208,14 @@ export async function readPdfBytes(path: string, maxBytes = MAX_PDF_FILE_BYTES):
 		}
 		if (data.toString("ascii", 0, 5) !== "%PDF-")
 			throw new NshHostError("PDF_PARSE_FAILED", "File is not a valid PDF document");
-		return data;
+		return { data, stamp: toFileStamp(stat) };
 	} finally {
 		await handle.close();
 	}
+}
+
+export async function readPdfBytes(path: string, maxBytes = MAX_PDF_FILE_BYTES): Promise<Buffer> {
+	return (await readPdfBytesWithStamp(path, maxBytes)).data;
 }
 
 export function resolvePdfJsAssets(): PdfJsAssets {
@@ -236,19 +254,13 @@ export async function openPdfDocument(data: Buffer) {
 async function computeOrReuseSha(
 	filePath: string,
 	s: FileStamp,
-	preloaded?: Buffer,
-): Promise<{ sha256: string; data?: Buffer }> {
+): Promise<{ sha256: string; stamp: FileStamp; data?: Buffer }> {
 	const cached = getCachedSha(filePath, s);
-	if (cached) return { sha256: cached, data: preloaded };
-	const data = preloaded ?? (await readPdfBytes(filePath));
+	if (cached) return { sha256: cached, stamp: toFileStamp(s) };
+	const { data, stamp } = await readPdfBytesWithStamp(filePath);
 	const sha256 = createHash("sha256").update(data).digest("hex");
-	setLruEntry(
-		verifiedShaCache,
-		filePath,
-		{ mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, size: s.size, ino: s.ino, sha256 },
-		VERIFIED_SHA_CACHE_LIMIT,
-	);
-	return { sha256, data };
+	setLruEntry(verifiedShaCache, filePath, { ...stamp, sha256 }, VERIFIED_SHA_CACHE_LIMIT);
+	return { sha256, stamp, data };
 }
 
 async function verifySourceUntampered(
@@ -284,22 +296,34 @@ async function verifyRegularPdfFile(
 	filePath: string,
 	expectedSha: string | null,
 	mismatchMsg: string,
-): Promise<{ safePath: string; sha256: string; data?: Buffer }> {
+): Promise<{
+	safePath: string;
+	sha256: string;
+	stamp: FileStamp;
+	expectedSha: string | null;
+	data?: Buffer;
+}> {
 	const info = await lstat(filePath).catch((err) => mapFsError(err, "Local PDF file not found"));
 	if (info.isSymbolicLink() || !info.isFile())
 		throw new NshHostError("INVALID_PATH", "Select regular PDF files");
-	const { sha256, data } = await computeOrReuseSha(filePath, info);
+	const { sha256, stamp, data } = await computeOrReuseSha(filePath, info);
 	if (expectedSha && sha256 !== expectedSha) {
 		verifiedShaCache.delete(filePath);
 		throw new NshHostError("INVALID_PATH", mismatchMsg);
 	}
-	return { safePath: filePath, sha256, data };
+	return { safePath: filePath, sha256, stamp, expectedSha, data };
 }
 
 export async function verifyRecordPdfSha(
 	ctx: NshHostContext,
 	record: LiteratureRecord,
-): Promise<{ safePath: string; sha256: string; data?: Buffer }> {
+): Promise<{
+	safePath: string;
+	sha256: string;
+	stamp: FileStamp;
+	expectedSha: string | null;
+	data?: Buffer;
+}> {
 	if (record.previewKind !== "pdf") throw new NshHostError("INVALID_PATH", "Record is not a local PDF");
 	const filesDir = literatureFilesDir(ctx);
 	const expectedSha = resolveRecordSha(record);
@@ -338,12 +362,23 @@ export async function readRecordPdfWithPath(
 	record: LiteratureRecord,
 ): Promise<VerifiedRecordPdf> {
 	const verified = await verifyRecordPdfSha(ctx, record);
-	const data = verified.data ?? (await readPdfBytes(verified.safePath));
-	return { data, safePath: verified.safePath, sha256: verified.sha256 };
+	if (verified.data) return { data: verified.data, safePath: verified.safePath, sha256: verified.sha256 };
+	const { data, stamp } = await readPdfBytesWithStamp(verified.safePath);
+	if (sameFileStamp(stamp, verified.stamp)) {
+		return { data, safePath: verified.safePath, sha256: verified.sha256 };
+	}
+	verifiedShaCache.delete(verified.safePath);
+	const actualSha = createHash("sha256").update(data).digest("hex");
+	if (verified.expectedSha && actualSha !== verified.expectedSha) {
+		throw new NshHostError("INVALID_PATH", "PDF content changed during read");
+	}
+	setLruEntry(verifiedShaCache, verified.safePath, { ...stamp, sha256: actualSha }, VERIFIED_SHA_CACHE_LIMIT);
+	return { data, safePath: verified.safePath, sha256: actualSha };
 }
 
 export async function readRecordPdf(ctx: NshHostContext, record: LiteratureRecord): Promise<Buffer> {
 	return (await readRecordPdfWithPath(ctx, record)).data;
 }
 
-export { getPdfPageMetrics, previewPage } from "./literature-pdf-render";
+export { getPdfPageMetrics } from "./literature-pdf-metrics";
+export { previewPage } from "./literature-pdf-render";

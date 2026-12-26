@@ -204,14 +204,16 @@ function mutateHandlers(ctx: NshHostContext, lib: Library): Record<string, RpcHa
 			lib.results.delete(targetId);
 			const sha = existing ? resolveRecordSha(existing) : null;
 			const stillReferenced = sha ? remaining.some((r) => resolveRecordSha(r) === sha) : false;
+			let shaUnreferenced = false;
 			if (!stillReferenced && sha) {
 				const latest = await lib.records.read();
-				if (!latest.some((r) => resolveRecordSha(r) === sha)) {
+				shaUnreferenced = !latest.some((r) => resolveRecordSha(r) === sha);
+				if (shaUnreferenced) {
 					await removeManagedFiles(ctx, sha);
 				}
 			}
 			await removePaperAnnotations(ctx, targetId);
-			if (sha && sha !== targetId.toLowerCase()) await removePaperAnnotations(ctx, sha);
+			if (shaUnreferenced && sha && sha !== targetId.toLowerCase()) await removePaperAnnotations(ctx, sha);
 			return { removed: true, id: targetId };
 		},
 	};

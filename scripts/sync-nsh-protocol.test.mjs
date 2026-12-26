@@ -18,7 +18,19 @@ import { findBundleProblems, generateProtocolBundle } from "./sync-nsh-protocol.
 const SCRIPT = fileURLToPath(new URL("./sync-nsh-protocol.mjs", import.meta.url));
 
 test("generated NSH protocol bundle is self-contained", () => {
-	assert.deepEqual(findBundleProblems(generateProtocolBundle()), []);
+	const bundle = generateProtocolBundle();
+	assert.deepEqual(findBundleProblems(bundle), []);
+	assert.match(bundle, /interface NshRpcV0403Methods[\s\S]*?NshKnowledgeRpcMethods/);
+	for (const method of [
+		"literature.pageMetrics",
+		"literature.annotations.list",
+		"literature.annotations.create",
+		"literature.annotations.update",
+		"literature.annotations.delete",
+		"literature.annotations.exportToVault",
+	]) {
+		assert.match(bundle, new RegExp(`"${method.replaceAll(".", "\\.")}"`));
+	}
 });
 
 test("bundle problems flag sibling references and unlisted modules", () => {

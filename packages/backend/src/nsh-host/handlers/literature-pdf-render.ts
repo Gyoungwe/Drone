@@ -6,8 +6,6 @@ import { sanitizeErrorMessage } from "../hardening";
 import { MAX_FRAME_BYTES } from "../protocol";
 import {
 	type HostCallInvoker,
-	type LiteraturePageDimension,
-	type LiteraturePageMetricsResult,
 	type LiteraturePreviewOptions,
 	type LiteraturePreviewResult,
 	type LiteratureRecord,
@@ -16,6 +14,7 @@ import {
 } from "../types";
 import { openPdfDocument, readPdfBytes, verifyRecordPdfSha } from "./literature-pdf";
 import { type ExtractedPageLayout, extractStructuredPageLayout } from "./literature-pdf-layout";
+import { clearPdfPageMetricsCache } from "./literature-pdf-metrics";
 import { readDiskRenderCache, writeDiskRenderCache } from "./literature-render-cache";
 
 interface RenderTier {
@@ -56,14 +55,12 @@ interface PreviewCacheEntry {
 const previewCache = new Map<string, PreviewCacheEntry>();
 const previewCacheStats = { bytes: 0 };
 const inFlightRenders = new Map<string, Promise<LiteraturePreviewResult>>();
-const PAGE_METRICS_CACHE_LIMIT = 64;
-const pageMetricsCache = new Map<string, readonly LiteraturePageDimension[]>();
 
 export function clearPreviewPageCache(): void {
 	previewCache.clear();
 	previewCacheStats.bytes = 0;
 	inFlightRenders.clear();
-	pageMetricsCache.clear();
+	clearPdfPageMetricsCache();
 }
 
 function estimatePreviewBytes(value: LiteraturePreviewResult): number {
@@ -348,50 +345,5 @@ export async function previewPage(
 		if (inFlightRenders.get(cacheKey) === renderPromise) {
 			inFlightRenders.delete(cacheKey);
 		}
-	}
-}
-
-export async function getPdfPageMetrics(
-	ctx: NshHostContext,
-	record: LiteratureRecord,
-): Promise<LiteraturePageMetricsResult> {
-	const verified = await verifyRecordPdfSha(ctx, record);
-	const cached = pageMetricsCache.get(verified.sha256);
-	if (cached) {
-		pageMetricsCache.delete(verified.sha256);
-		pageMetricsCache.set(verified.sha256, cached);
-		return { paperId: record.id, pageCount: cached.length, pages: cached };
-	}
-	const data = verified.data ?? (await readPdfBytes(verified.safePath));
-	let task: Awaited<ReturnType<typeof openPdfDocument>>["task"] | undefined;
-	try {
-		const opened = await openPdfDocument(data);
-		task = opened.task;
-		const doc = await task.promise;
-		const pages: LiteraturePageDimension[] = [];
-		for (let i = 1; i <= doc.numPages; i += 1) {
-			const page = await doc.getPage(i);
-			try {
-				const vp = page.getViewport({ scale: 1 });
-				pages.push({
-					page: i,
-					width: Math.round(vp.width * 100) / 100,
-					height: Math.round(vp.height * 100) / 100,
-				});
-			} finally {
-				page.cleanup();
-			}
-		}
-		if (pageMetricsCache.size >= PAGE_METRICS_CACHE_LIMIT) {
-			const oldest = pageMetricsCache.keys().next().value;
-			if (oldest !== undefined) pageMetricsCache.delete(oldest);
-		}
-		pageMetricsCache.set(verified.sha256, pages);
-		return { paperId: record.id, pageCount: pages.length, pages };
-	} catch (err) {
-		if (err instanceof NshHostError) throw err;
-		throw new NshHostError("PDF_PARSE_FAILED", "Failed to read PDF page metrics");
-	} finally {
-		await task?.destroy().catch(() => undefined);
 	}
 }

@@ -6,6 +6,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createNshRouter } from "../router";
 import type { LiteraturePageMetricsResult, LiteratureRecord, NshHostContext } from "../types";
 import * as pdfModule from "./literature-pdf";
+import { MAX_METRICS_PAGES } from "./literature-pdf-metrics";
 import { clearPreviewPageCache } from "./literature-pdf-render";
 
 const MINIMAL_PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
@@ -118,4 +119,52 @@ it("returns all page dimensions via literature.pageMetrics and caches results pe
 	const second = (await router.invoke("literature.pageMetrics", [record.id])) as LiteraturePageMetricsResult;
 	expect(second).toEqual(first);
 	expect(openSpy).toHaveBeenCalledTimes(1);
+});
+
+it("deduplicates concurrent pageMetrics requests and rejects PDFs exceeding MAX_METRICS_PAGES", async () => {
+	const { record, router } = await makePdfFixture();
+	let release: (() => void) | undefined;
+	const gate = new Promise<void>((r) => {
+		release = r;
+	});
+	const openSpy = vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(
+		async () =>
+			({
+				pdf: {} as never,
+				task: {
+					promise: gate.then(() => ({
+						numPages: 2,
+						getPage: async () => ({ getViewport: () => ({ width: 600, height: 800 }), cleanup: vi.fn() }),
+					})),
+					destroy: vi.fn(async () => undefined),
+				},
+			}) as unknown as Awaited<ReturnType<typeof pdfModule.openPdfDocument>>,
+	);
+
+	const reqs = [
+		router.invoke("literature.pageMetrics", [record.id]),
+		router.invoke("literature.pageMetrics", [record.id]),
+		router.invoke("literature.pageMetrics", [record.id]),
+	];
+	release?.();
+	const [a, b, c] = (await Promise.all(reqs)) as LiteraturePageMetricsResult[];
+	expect(openSpy).toHaveBeenCalledTimes(1);
+	expect(a).toEqual(b);
+	expect(b).toEqual(c);
+
+	// Exceeding MAX_METRICS_PAGES fails closed with INVALID_FILE
+	clearPreviewPageCache();
+	openSpy.mockImplementationOnce(
+		async () =>
+			({
+				pdf: {} as never,
+				task: {
+					promise: Promise.resolve({ numPages: MAX_METRICS_PAGES + 1, getPage: vi.fn() }),
+					destroy: vi.fn(async () => undefined),
+				},
+			}) as unknown as Awaited<ReturnType<typeof pdfModule.openPdfDocument>>,
+	);
+	await expect(router.invoke("literature.pageMetrics", [record.id])).rejects.toMatchObject({
+		code: "INVALID_FILE",
+	});
 });
