@@ -129,6 +129,7 @@ export function buildReceiptPayload(params: {
 		createdAt,
 		outcome,
 		verdict: handoff?.verdict,
+		scientificVerdict: handoff?.scientificVerdict,
 		subject: message?.subject,
 		summary: handoff?.summary,
 		body: message?.body,

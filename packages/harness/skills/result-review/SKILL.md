@@ -21,7 +21,7 @@ Attach concrete evidence pointers to every step. Call `bot_report` with `verdict
 - **Independent unit**: Biological replicate / donor / patient locked (no single-cell or technical pseudoreplicates as `n`).
 - **Null-First control**: Full-pipeline permutation (`>= 20`) or synthetic null passed (or explicit waiver); `passed: false` blocks `verdict: "pass"`.
 - **Tests examined**: Report `testsExaminedCount` and distinguish pre-registered vs post-hoc tests.
-- **Null discipline**: For `no_signal_detected`, confirm no fabricated mechanism diagram (`no_fabricated_mechanism` check passed).
+- **Null discipline**: For `scientificVerdict: "no_signal_detected"`, confirm no fabricated mechanism diagram (`no_fabricated_mechanism` check passed).
 
 ## Verdict & reporting
 

@@ -184,6 +184,18 @@ function isValidOutcome(value: unknown): value is SubBotReceipt["outcome"] {
 	return value === "succeeded" || value === "failed" || value === "cancelled" || value === "blocked";
 }
 
+function parseScientificVerdict(value: unknown): SubBotReceipt["scientificVerdict"] {
+	switch (value) {
+		case "signal_detected":
+		case "no_signal_detected":
+		case "not_tested":
+		case "not_applicable":
+			return value;
+		default:
+			return undefined;
+	}
+}
+
 function parseReceiptCore(data: Record<string, unknown>, parentSessionId: string, cwd: string) {
 	if (
 		data.v !== 1 ||
@@ -234,6 +246,7 @@ export function projectReceiptRow(
 	const explicitDisplay = sanitizeReceiptText(data.botDisplayName, 200);
 	const fallbackDisplay = sanitizeReceiptText(resolveSubagentRoleName(core.botId), 200) ?? "子助手";
 	const verdict = sanitizeReceiptText(data.verdict, 64);
+	const scientificVerdict = parseScientificVerdict(data.scientificVerdict);
 	const subject = sanitizeReceiptText(data.subject, 240);
 	const body = sanitizeReceiptText(data.body, 16000);
 	const receipt: SubBotReceipt = {
@@ -250,6 +263,7 @@ export function projectReceiptRow(
 		createdAt: core.createdAt,
 		outcome: core.outcome,
 		...(verdict ? { verdict } : {}),
+		...(scientificVerdict ? { scientificVerdict } : {}),
 		...(subject ? { subject } : {}),
 		summary: core.isUnreported ? UNREPORTED_SUMMARY : (sanitizeReceiptText(data.summary) ?? ""),
 		...(body ? { body } : {}),

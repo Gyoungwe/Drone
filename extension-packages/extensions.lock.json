@@ -1,6 +1,6 @@
 {
 	"repo": "Gyoungwe/drone-pi-extensions",
-	"commit": "359892acff95f60abfe31d6f68e72925e3d31d4e",
+	"commit": "81b143e031f3c19d01f0fb1ce28e924f25397595",
 	"packages": {
 		"@gyoungwe/pi-core": {
 			"version": "1.6.1",
@@ -10,11 +10,11 @@
 			"sha256": "71d2d02fb3bf1ddba1a048f51f3750c369232af13f62288e1e66f9327e3503d0"
 		},
 		"@gyoungwe/pi-bots": {
-			"version": "0.4.8",
-			"tag": "pi-bots-v0.4.8",
-			"commit": "2d96c9899eee6675eba7b04ceb39f1024f225483",
-			"asset": "gyoungwe-pi-bots-0.4.8.tgz",
-			"sha256": "cf5487f177e24675af3a5d0e1f2dcf80f458a15356044c2ba7531817bd5fb6ea"
+			"version": "0.5.0",
+			"tag": "pi-bots-v0.5.0",
+			"commit": "81b143e031f3c19d01f0fb1ce28e924f25397595",
+			"asset": "gyoungwe-pi-bots-0.5.0.tgz",
+			"sha256": "df5b40b60085a82f6d924eb517e8077e94534902139bbd91b038cb5ddaff5a8f"
 		},
 		"@gyoungwe/pi-lab-tools": {
 			"version": "0.5.5",
@@ -45,11 +45,11 @@
 			"sha256": "0b0c6733430394dbd72da135d1541ef8e67751a6b282356c0ceb60e77c204181"
 		},
 		"@gyoungwe/pi-inquiry": {
-			"version": "1.2.1",
-			"tag": "pi-inquiry-v1.2.1",
-			"commit": "f2766413c86d685eb0351cbd00d657f138994cb2",
-			"asset": "gyoungwe-pi-inquiry-1.2.1.tgz",
-			"sha256": "d0bb249f20ad3b4ba4621c8508c0174486f270af2c0599f63780a902c29764e8"
+			"version": "1.3.0",
+			"tag": "pi-inquiry-v1.3.0",
+			"commit": "81b143e031f3c19d01f0fb1ce28e924f25397595",
+			"asset": "gyoungwe-pi-inquiry-1.3.0.tgz",
+			"sha256": "f992b7687d376b706ee1cc1edb0662b9bf8bceba8b3ef63da679b459c0dfd536"
 		},
 		"@gyoungwe/pi-discovery": {
 			"version": "1.2.1",

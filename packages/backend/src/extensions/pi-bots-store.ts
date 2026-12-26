@@ -131,6 +131,7 @@ export type PiBotsHandoffRecord = (
 	isReview: boolean;
 	bundledReview: boolean;
 	verdict: PiBotsHandoffVerdict;
+	scientificVerdict?: "signal_detected" | "no_signal_detected" | "not_tested" | "not_applicable";
 	reportSource?: "child" | "system";
 	artifacts?: { path: string; kind?: string; summary?: string }[];
 	checksRun?: { name: string; status: "passed" | "failed" | "skipped"; summary?: string }[];
