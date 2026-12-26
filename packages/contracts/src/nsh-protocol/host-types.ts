@@ -13,6 +13,7 @@ import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
+import type { NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
 import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
 import type {
@@ -376,6 +377,7 @@ export type DroneEvent =
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
+		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
 		NshResearchLedgerRpcMethods,
 		NshSlidesRpcMethods,

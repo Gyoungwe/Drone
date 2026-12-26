@@ -6,7 +6,11 @@ import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { atomicWriteFile } from "../../atomic-write";
 import { privateState } from "../state";
 import {
+	type LiteratureAnnotation,
+	type LiteratureAnnotationColor,
+	type LiteratureAnnotationKind,
 	type LiteratureExcerptPayload,
+	type LiteratureExportAnnotationsOptions,
 	type LiteratureRecord,
 	type NshHostContext,
 	NshHostError,
@@ -19,6 +23,22 @@ interface VaultEntry {
 	path: string;
 	active: boolean;
 }
+
+const COLOR_LABELS: Record<LiteratureAnnotationColor, string> = {
+	yellow: "Yellow · Key Finding",
+	green: "Green · Method",
+	blue: "Blue · Reference",
+	pink: "Pink · Caveat",
+	purple: "Purple · Idea",
+};
+
+const KIND_LABELS: Record<LiteratureAnnotationKind, string> = {
+	highlight: "Highlight",
+	area: "Area",
+	note: "Note",
+	underline: "Underline",
+	bookmark: "Bookmark",
+};
 
 async function resolveBoundVaultRoot(ctx: NshHostContext): Promise<string> {
 	const vaults = privateState<VaultEntry[]>(
@@ -44,7 +64,7 @@ async function resolveBoundVaultRoot(ctx: NshHostContext): Promise<string> {
 }
 
 const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\s*\..*)?$/i;
-const MAX_NOTE_BYTES = 8 * 1024 * 1024;
+export const MAX_NOTE_BYTES = 8 * 1024 * 1024;
 
 export function sanitizeFileSlug(raw: string): string {
 	const stripped = Array.from(raw, (ch) => {
@@ -75,6 +95,13 @@ function yamlString(value: string): string {
 	return JSON.stringify(cleanSingleLine(value));
 }
 
+function quoteLines(text: string): string[] {
+	return text
+		.trim()
+		.split(/\r\n|\r|\n/)
+		.map((l) => `> ${l}`);
+}
+
 function buildExcerptSection(payload: LiteratureExcerptPayload): string {
 	const lines: string[] = [];
 	const pageLabel =
@@ -82,15 +109,7 @@ function buildExcerptSection(payload: LiteratureExcerptPayload): string {
 			? ` (p.${payload.page})`
 			: "";
 	if (payload.quote?.trim()) {
-		lines.push(
-			`## Excerpt${pageLabel}`,
-			"",
-			...payload.quote
-				.trim()
-				.split(/\r\n|\r|\n/)
-				.map((l) => `> ${l}`),
-			"",
-		);
+		lines.push(`## Excerpt${pageLabel}`, "", ...quoteLines(payload.quote), "");
 	}
 	if (payload.translation?.trim()) {
 		lines.push("## Translation", "", payload.translation.trim(), "");
@@ -101,13 +120,40 @@ function buildExcerptSection(payload: LiteratureExcerptPayload): string {
 	return lines.join("\n").trim();
 }
 
+function buildAnnotationsSection(
+	record: LiteratureRecord,
+	annotations: readonly LiteratureAnnotation[],
+	includeAbstract: boolean,
+): string {
+	const lines: string[] = [];
+	if (includeAbstract) {
+		const abstractText = record.abstractZh?.trim() || record.abstractEn?.trim();
+		if (abstractText) lines.push("## Abstract", "", abstractText, "");
+	}
+	lines.push("## Annotations", "");
+	for (const ann of annotations) {
+		const kindLabel = KIND_LABELS[ann.kind] ?? ann.kind;
+		const colorLabel = COLOR_LABELS[ann.color] ?? ann.color;
+		lines.push(`### p.${ann.page} · [${kindLabel}] (${colorLabel})`, "");
+		if (ann.quote.trim()) {
+			lines.push(...quoteLines(ann.quote), "");
+		}
+		const body = (ann.comment ?? ann.note ?? "").trim();
+		if (body) {
+			lines.push(body, "");
+		}
+	}
+	return lines.join("\n").trim();
+}
+
 function buildNewNoteMarkdown(
 	record: LiteratureRecord,
 	noteTitle: string,
-	payload: LiteratureExcerptPayload,
+	section: string,
+	rawTags?: readonly string[],
 ): string {
-	const extraTags = Array.isArray(payload.tags)
-		? payload.tags
+	const extraTags = Array.isArray(rawTags)
+		? rawTags
 				.filter((t): t is string => typeof t === "string")
 				.map((t) => cleanSingleLine(t).slice(0, 64))
 				.filter(Boolean)
@@ -123,7 +169,6 @@ function buildNewNoteMarkdown(
 		`tags: [${uniqueTags.map(yamlString).join(", ")}]`,
 		"---",
 	].join("\n");
-	const section = buildExcerptSection(payload);
 	return `${frontmatter}\n\n# ${noteTitle}\n\n${section}\n`;
 }
 
@@ -184,32 +229,17 @@ async function readNoteNoFollow(absPath: string): Promise<string | null> {
 	}
 }
 
-function parseExcerptPayload(rawPayload: unknown): LiteratureExcerptPayload {
-	const src = (rawPayload && typeof rawPayload === "object" ? rawPayload : {}) as Record<string, unknown>;
-	return {
-		...(typeof src.title === "string" ? { title: src.title } : {}),
-		...(typeof src.quote === "string" ? { quote: src.quote } : {}),
-		...(typeof src.translation === "string" ? { translation: src.translation } : {}),
-		...(typeof src.qaSummary === "string" ? { qaSummary: src.qaSummary } : {}),
-		...(typeof src.page === "number" ? { page: src.page } : {}),
-		...(Array.isArray(src.tags) ? { tags: src.tags.filter((t): t is string => typeof t === "string") } : {}),
-	};
-}
-
-export async function saveExcerptToVault(
+async function writeLiteratureVaultNote(
 	ctx: NshHostContext,
 	record: LiteratureRecord,
-	rawPayload: unknown,
+	rawTitle: string | undefined,
+	section: string,
+	tags?: readonly string[],
 ): Promise<{ path: string; title: string }> {
-	const payload = parseExcerptPayload(rawPayload);
-	const hasContent = Boolean(
-		payload.quote?.trim() || payload.translation?.trim() || payload.qaSummary?.trim(),
-	);
-	if (!hasContent) throw new NshHostError("INVALID_ARGS", "Provide quote, translation, or qaSummary to save");
 	const vaultRoot = await resolveBoundVaultRoot(ctx);
 	await mkdir(vaultRoot, { recursive: true });
-	const rawTitle = payload.title?.trim() || record.title || "Literature Note";
-	const noteTitle = cleanSingleLine(rawTitle) || "Literature Note";
+	const noteTitle =
+		cleanSingleLine(rawTitle?.trim() || record.title || "Literature Note") || "Literature Note";
 	const target = resolve(vaultRoot, join("Literature", `${sanitizeFileSlug(noteTitle)}.md`));
 	let absPath: string;
 	try {
@@ -231,8 +261,11 @@ export async function saveExcerptToVault(
 	const existing = await readNoteNoFollow(absPath);
 	const nextContent =
 		existing !== null
-			? `${existing.trimEnd()}\n\n---\n\n${buildExcerptSection(payload)}\n`
-			: buildNewNoteMarkdown(record, noteTitle, payload);
+			? `${existing.trimEnd()}\n\n---\n\n${section}\n`
+			: buildNewNoteMarkdown(record, noteTitle, section, tags);
+	if (Buffer.byteLength(nextContent, "utf8") > MAX_NOTE_BYTES) {
+		throw new NshHostError("INVALID_FILE", "Only regular files up to 8 MiB are supported");
+	}
 	await atomicWriteFile(absPath, nextContent, {
 		mode: 0o600,
 		beforeCommit: async () => {
@@ -246,4 +279,67 @@ export async function saveExcerptToVault(
 		throw new Error("Write verification failed");
 	}
 	return { path: toPosixPath(relative(vaultRoot, absPath)), title: noteTitle };
+}
+
+function parseExcerptPayload(rawPayload: unknown): LiteratureExcerptPayload {
+	const src = (rawPayload && typeof rawPayload === "object" ? rawPayload : {}) as Record<string, unknown>;
+	return {
+		...(typeof src.title === "string" ? { title: src.title } : {}),
+		...(typeof src.quote === "string" ? { quote: src.quote } : {}),
+		...(typeof src.translation === "string" ? { translation: src.translation } : {}),
+		...(typeof src.qaSummary === "string" ? { qaSummary: src.qaSummary } : {}),
+		...(typeof src.page === "number" ? { page: src.page } : {}),
+		...(Array.isArray(src.tags) ? { tags: src.tags.filter((t): t is string => typeof t === "string") } : {}),
+	};
+}
+
+function parseExportOptions(rawOptions: unknown): LiteratureExportAnnotationsOptions {
+	if (rawOptions === undefined || rawOptions === null) return {};
+	if (typeof rawOptions !== "object" || Array.isArray(rawOptions)) {
+		throw new NshHostError("INVALID_ARGS", "Export options must be an object");
+	}
+	const src = rawOptions as Record<string, unknown>;
+	if (src.annotationIds !== undefined) {
+		if (!Array.isArray(src.annotationIds) || !src.annotationIds.every((id) => typeof id === "string")) {
+			throw new NshHostError("INVALID_ARGS", "annotationIds must be an array of strings");
+		}
+	}
+	return {
+		...(Array.isArray(src.annotationIds) ? { annotationIds: src.annotationIds as string[] } : {}),
+		...(typeof src.includeAbstract === "boolean" ? { includeAbstract: src.includeAbstract } : {}),
+		...(typeof src.title === "string" ? { title: src.title } : {}),
+		...(Array.isArray(src.tags) ? { tags: src.tags.filter((t): t is string => typeof t === "string") } : {}),
+	};
+}
+
+export async function saveExcerptToVault(
+	ctx: NshHostContext,
+	record: LiteratureRecord,
+	rawPayload: unknown,
+): Promise<{ path: string; title: string }> {
+	const payload = parseExcerptPayload(rawPayload);
+	const hasContent = Boolean(
+		payload.quote?.trim() || payload.translation?.trim() || payload.qaSummary?.trim(),
+	);
+	if (!hasContent) throw new NshHostError("INVALID_ARGS", "Provide quote, translation, or qaSummary to save");
+	return writeLiteratureVaultNote(ctx, record, payload.title, buildExcerptSection(payload), payload.tags);
+}
+
+export async function exportAnnotationsToVault(
+	ctx: NshHostContext,
+	record: LiteratureRecord,
+	annotations: readonly LiteratureAnnotation[],
+	rawOptions?: unknown,
+): Promise<{ path: string; title: string }> {
+	const options = parseExportOptions(rawOptions);
+	const filterIds = options.annotationIds ? new Set(options.annotationIds) : null;
+	const selected = [...annotations]
+		.filter((ann) => !filterIds || filterIds.has(ann.id))
+		.sort((a, b) => a.sortIndex.localeCompare(b.sortIndex) || a.createdAt - b.createdAt);
+	if (selected.length === 0) {
+		throw new NshHostError("INVALID_ARGS", "No annotations to export");
+	}
+	const section = buildAnnotationsSection(record, selected, options.includeAbstract === true);
+	const tags = ["annotations", ...(options.tags ?? [])];
+	return writeLiteratureVaultNote(ctx, record, options.title, section, tags);
 }

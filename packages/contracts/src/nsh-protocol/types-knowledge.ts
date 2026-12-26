@@ -95,8 +95,27 @@ export interface LiteraturePreviewResult {
 	blocks?: LiteratureRefinedBlock[];
 }
 
-export type LiteratureAnnotationKind = "highlight" | "underline" | "note" | "bookmark";
-export type LiteratureAnnotationColor = "yellow" | "green" | "blue" | "pink";
+export interface LiteraturePageDimension {
+	readonly page: number;
+	readonly width: number;
+	readonly height: number;
+}
+
+export interface LiteraturePageMetricsResult {
+	readonly paperId: string;
+	readonly pageCount: number;
+	readonly pages: readonly LiteraturePageDimension[];
+}
+
+export interface LiteratureAnnotationRect {
+	readonly x: number;
+	readonly y: number;
+	readonly w: number;
+	readonly h: number;
+}
+
+export type LiteratureAnnotationKind = "highlight" | "area" | "note" | "underline" | "bookmark";
+export type LiteratureAnnotationColor = "yellow" | "green" | "blue" | "pink" | "purple";
 
 export interface LiteratureAnnotation {
 	readonly id: string;
@@ -104,10 +123,86 @@ export interface LiteratureAnnotation {
 	readonly page: number;
 	readonly kind: LiteratureAnnotationKind;
 	readonly color: LiteratureAnnotationColor;
+	readonly rects?: readonly LiteratureAnnotationRect[];
+	readonly sortIndex: string;
 	readonly quote: string;
+	readonly comment?: string;
 	readonly note?: string;
 	readonly createdAt: number;
 	readonly updatedAt: number;
+}
+
+export interface CreateLiteratureAnnotationInput {
+	readonly id?: string;
+	readonly page: number;
+	readonly kind: LiteratureAnnotationKind;
+	readonly color: LiteratureAnnotationColor;
+	readonly rects?: readonly LiteratureAnnotationRect[];
+	readonly quote?: string;
+	readonly comment?: string;
+	readonly note?: string;
+}
+
+export interface UpdateLiteratureAnnotationPatch {
+	readonly page?: number;
+	readonly kind?: LiteratureAnnotationKind;
+	readonly color?: LiteratureAnnotationColor;
+	readonly rects?: readonly LiteratureAnnotationRect[];
+	readonly quote?: string;
+	readonly comment?: string;
+	readonly note?: string;
+}
+
+export interface LiteratureExportAnnotationsOptions {
+	readonly annotationIds?: readonly string[];
+	readonly includeAbstract?: boolean;
+	readonly title?: string;
+	readonly tags?: readonly string[];
+}
+
+export interface LiteratureSaveExcerptResult {
+	readonly path: string;
+	readonly title: string;
+}
+
+export interface LiteratureDeleteAnnotationResult {
+	readonly deleted: boolean;
+	readonly id: string;
+}
+
+export interface NshKnowledgeRpcMethods {
+	"literature.pageMetrics": (paperId: string) => Promise<LiteraturePageMetricsResult>;
+	"literature.annotations.list": (paperId: string) => Promise<LiteratureAnnotation[]>;
+	"literature.annotations.create": (
+		paperId: string,
+		input: CreateLiteratureAnnotationInput,
+	) => Promise<LiteratureAnnotation>;
+	"literature.annotations.update": (
+		paperId: string,
+		annotationId: string,
+		patch: UpdateLiteratureAnnotationPatch,
+	) => Promise<LiteratureAnnotation>;
+	"literature.annotations.delete": (
+		paperId: string,
+		annotationId: string,
+	) => Promise<LiteratureDeleteAnnotationResult>;
+	"literature.annotations.exportToVault": (
+		paperId: string,
+		options?: LiteratureExportAnnotationsOptions,
+	) => Promise<LiteratureSaveExcerptResult>;
+	"literature.listAnnotations": (paperId: string) => Promise<LiteratureAnnotation[]>;
+	"literature.saveAnnotation": (
+		paperId: string,
+		input: CreateLiteratureAnnotationInput | (UpdateLiteratureAnnotationPatch & { readonly id: string }),
+	) => Promise<LiteratureAnnotation>;
+	"literature.deleteAnnotation": (
+		paperId: string,
+		annotationId: string,
+	) => Promise<LiteratureDeleteAnnotationResult>;
+	"literature.saveExcerptToVault": (
+		paperId: string,
+		payload: LiteratureExcerptPayload,
+	) => Promise<LiteratureSaveExcerptResult>;
 }
 
 export interface KnowledgeRelationItem {

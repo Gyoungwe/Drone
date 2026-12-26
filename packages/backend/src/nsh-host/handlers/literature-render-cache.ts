@@ -5,7 +5,7 @@ import { atomicWriteFile } from "../../atomic-write";
 import { droneDir } from "../../storage/drone-dir";
 import { type LiteraturePreviewResult, type NshHostContext, NshHostError } from "../types";
 
-const RENDER_CACHE_FORMAT_VERSION = 2;
+const RENDER_CACHE_FORMAT_VERSION = 3;
 const MAX_DISK_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_DISK_CACHE_ENTRIES = 64;
 const MAX_DISK_CACHE_TOTAL_BYTES = 128 * 1024 * 1024;
