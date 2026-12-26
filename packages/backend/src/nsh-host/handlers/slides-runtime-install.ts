@@ -11,6 +11,7 @@ import {
 	assertUniqueBundlePaths,
 	hasControlChars,
 	hasShebangHeader,
+	isExecutableScriptPath,
 	isTextBuffer,
 	scanBundleSecurity,
 	sha256Hex,
@@ -71,7 +72,9 @@ const BINARY_MEDIA_EXTS = new Set(
 	".wav,.png,.jpg,.jpeg,.gif,.webp,.ico,.bmp,.ttf,.otf,.woff,.woff2,.mp3,.mp4,.pptx,.pdf".split(","),
 );
 const SVG_SUSPICIOUS_RE =
-	/<\s*(?:script\b|\/?\s*system\s*>)|[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\u{e0000}-\u{e007f}]|\b(?:ignore|disregard|override|exfiltrate|steal|leak|curl|wget|do\s+not\s+tell|hide\s+this|conceal\s+from)\b/iu;
+	/<\s*(?:script\b|foreignObject\b|\/?\s*system\s*>)|\b(?:on(?:load|error)\s*=|(?:java|vb)script:|eval\s*\(|ignore\b|disregard\b|override\b|exfiltrate\b|steal\b|leak\b|curl\b|wget\b|do\s+not\s+tell\b|hide\s+this\b|conceal\s+from\b)|[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\u{e0000}-\u{e007f}]/iu;
+const hasUtf16Bom = (b: Buffer) =>
+	b.byteLength >= 2 && ((b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff));
 
 export function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
@@ -324,8 +327,10 @@ function selectFilesForSecurityScan(files: readonly ExtractedArchiveFile[], hash
 		const f = files[i];
 		if (!f) continue;
 		const ext = extname(f.relativePath).toLowerCase();
-		if (BINARY_MEDIA_EXTS.has(ext) && !hasShebangHeader(f.content)) continue;
-		if (ext === ".svg" && !f.content.includes(0) && !hasShebangHeader(f.content)) {
+		const text = isTextBuffer(f.content);
+		const exec = isExecutableScriptPath(f.relativePath) || hasShebangHeader(f.content);
+		if (!exec && !text && BINARY_MEDIA_EXTS.has(ext)) continue;
+		if (!exec && ext === ".svg" && text && !hasUtf16Bom(f.content) && !f.content.includes(0)) {
 			if (!SVG_SUSPICIOUS_RE.test(f.content.toString("utf8"))) continue;
 		}
 		selected.push({
@@ -333,7 +338,7 @@ function selectFilesForSecurityScan(files: readonly ExtractedArchiveFile[], hash
 			content: f.content,
 			sizeBytes: f.content.byteLength,
 			sha256: hashes[i] ?? sha256Hex(f.content),
-			isText: isTextBuffer(f.content),
+			isText: text,
 		});
 	}
 	return selected;
