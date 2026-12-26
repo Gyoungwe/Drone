@@ -1,13 +1,16 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import type * as proto from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
+import { isWithinDirectory } from "./settings-guards";
 import { hasControlChars } from "./skills-security";
 import { createSlideThumbnailCache, readSlidePreview, scanDeckArtifacts } from "./slides-deck-scanner";
+import { createSlideEditRpcHandlers } from "./slides-edit-rpc";
+import type { SlidesExportDeps } from "./slides-export";
+import { ensureHistoryInitialized, withDeckWriteLock } from "./slides-history";
+import { createSlidesMutationService } from "./slides-mutation-service";
 import { createSlidesRuntimeHandlers, getSlidesRuntimePaths, type SlidesRuntimeDeps } from "./slides-runtime";
 import {
 	assertDeckSubpath,
@@ -16,9 +19,7 @@ import {
 	type SlidesStoreOptions,
 } from "./slides-store";
 import { createSlidesWatcher, type SlidesWatcherOptions } from "./slides-watcher";
-import { writeChecked } from "./workspace";
 
-const MAX_NOTE_BYTES = 256 * 1024;
 const OS_OPEN_TIMEOUT_MS = 10_000;
 
 export type SlidesOsOpenFn = (file: string, args: readonly string[]) => Promise<void>;
@@ -27,6 +28,7 @@ export interface SlidesHandlerDeps {
 	readonly runtime?: SlidesRuntimeDeps;
 	readonly store?: SlidesStoreOptions;
 	readonly watcher?: Omit<SlidesWatcherOptions, "emitEvent">;
+	readonly exportDeps?: SlidesExportDeps;
 	readonly openExec?: SlidesOsOpenFn;
 	readonly platform?: NodeJS.Platform;
 	readonly createSession?: (cwd: string, title?: string) => Promise<string>;
@@ -169,28 +171,6 @@ async function openPathOnOs(
 	fail("UNSUPPORTED_PLATFORM", `openPptx is not supported on ${platform}`);
 }
 
-async function saveSlideNoteImpl(
-	ctx: NshHostContext,
-	deck: proto.SlideDeckRecord,
-	revision: number,
-	input: Record<string, unknown>,
-) {
-	const index = requirePositiveInt(input.index, "index");
-	if (typeof input.content !== "string") fail("INVALID_ARGS", "content must be a string");
-	if (Buffer.byteLength(input.content, "utf8") > MAX_NOTE_BYTES) {
-		fail("FILE_TOO_LARGE", `Slide note exceeds ${MAX_NOTE_BYTES} bytes`);
-	}
-	const page = (await scanDeckArtifacts(deck, revision)).slides.find((s) => s.index === index);
-	if (!page) fail("NOT_FOUND", `Slide #${index} not found in deck ${deck.id}`);
-	const relativePath = `notes/${page.id}.md`;
-	const notesDir = join(deck.deckDir, "notes");
-	await assertNoSymlinkAncestors(notesDir);
-	await mkdir(notesDir, { recursive: true });
-	const targetPath = await assertDeckSubpath(ctx, deck, relativePath);
-	await writeChecked(targetPath, input.content, [deck.deckDir]);
-	return { saved: true as const, relativePath };
-}
-
 async function openPptxImpl(
 	ctx: NshHostContext,
 	deck: proto.SlideDeckRecord,
@@ -254,25 +234,23 @@ function buildActionPromptImpl(
 	};
 }
 
-export function createSlidesHandlers(
-	ctx: NshHostContext,
-	deps: SlidesHandlerDeps = {},
-): Record<string, RpcHandler> {
-	const platform = deps.platform ?? process.platform;
-	const runtime = createSlidesRuntimeHandlers(ctx, { ...deps.runtime, platform });
-	const store = createSlidesStore(ctx, deps.store);
-	const thumbCache = createSlideThumbnailCache();
-	const watcher = createSlidesWatcher({ ...deps.watcher, emitEvent: ctx.emitEvent });
-	const openExec = deps.openExec ?? defaultOpenExec;
-	const paths = getSlidesRuntimePaths(ctx.agentDir, platform);
+function createSlideBaseHandlers(args: {
+	readonly ctx: NshHostContext;
+	readonly deps: SlidesHandlerDeps;
+	readonly runtime: ReturnType<typeof createSlidesRuntimeHandlers>;
+	readonly store: ReturnType<typeof createSlidesStore>;
+	readonly thumbCache: ReturnType<typeof createSlideThumbnailCache>;
+	readonly watcher: ReturnType<typeof createSlidesWatcher>;
+	readonly mutation: ReturnType<typeof createSlidesMutationService>;
+	readonly paths: ReturnType<typeof getSlidesRuntimePaths>;
+	readonly platform: NodeJS.Platform;
+	readonly openExec: SlidesOsOpenFn;
+}): Record<string, RpcHandler> {
+	const { ctx, deps, runtime, store, thumbCache, watcher, mutation, paths, platform, openExec } = args;
 	const deckOf = (raw: unknown) => {
 		const input = asObj(raw);
 		return { input, deck: store.getDeck(String(input.deckId ?? "")) };
 	};
-	ctx.onClose?.(() => {
-		watcher.stop();
-		thumbCache.clear();
-	});
 	return {
 		"slides.getRuntimeStatus": () => runtime.getRuntimeStatus(),
 		"slides.installRuntime": (raw) => runtime.installRuntime(asObj(raw) as proto.SlideRuntimeInstallInput),
@@ -311,9 +289,15 @@ export function createSlidesHandlers(
 				watcher.getRevision(deck.id),
 			);
 		},
-		"slides.saveSlideNote": (raw) => {
-			const { input, deck } = deckOf(raw);
-			return saveSlideNoteImpl(ctx, deck, watcher.getRevision(deck.id), input);
+		"slides.saveSlideNote": async (raw) => {
+			const input = asObj(raw);
+			const res = await mutation.updateNotes({
+				deckId: String(input.deckId ?? ""),
+				slideIndex: requirePositiveInt(input.index, "index"),
+				content: input.content as string,
+				actor: "user",
+			});
+			return { saved: res.saved, relativePath: res.relativePath };
 		},
 		"slides.openPptx": (raw) => {
 			const { input, deck } = deckOf(raw);
@@ -323,5 +307,50 @@ export function createSlidesHandlers(
 			const { input, deck } = deckOf(raw);
 			return buildActionPromptImpl(deck, paths, input);
 		},
+	};
+}
+
+export function createSlidesHandlers(
+	ctx: NshHostContext,
+	deps: SlidesHandlerDeps = {},
+): Record<string, RpcHandler> {
+	const platform = deps.platform ?? process.platform;
+	const runtime = createSlidesRuntimeHandlers(ctx, { ...deps.runtime, platform });
+	const store = createSlidesStore(ctx, deps.store);
+	const thumbCache = createSlideThumbnailCache();
+	const watcher = createSlidesWatcher({
+		...deps.watcher,
+		emitEvent: ctx.emitEvent,
+		onExternalChange: async (_deckId, deckDir, reason) => {
+			if (reason === "slides" || reason === "notes") {
+				await withDeckWriteLock(deckDir, () => ensureHistoryInitialized(deckDir)).catch(() => undefined);
+			}
+		},
+	});
+	const openExec = deps.openExec ?? defaultOpenExec;
+	const paths = getSlidesRuntimePaths(ctx.agentDir, platform);
+	const mutation = createSlidesMutationService(ctx, {
+		getDeck: (id) => store.getDeck(id),
+		watcher,
+		exportDeps: deps.exportDeps ?? { platform, execImpl: deps.runtime?.execImpl },
+	});
+	ctx.onClose?.(() => {
+		watcher.stop();
+		thumbCache.clear();
+	});
+	return {
+		...createSlideBaseHandlers({
+			ctx,
+			deps,
+			runtime,
+			store,
+			thumbCache,
+			watcher,
+			mutation,
+			paths,
+			platform,
+			openExec,
+		}),
+		...createSlideEditRpcHandlers(mutation),
 	};
 }

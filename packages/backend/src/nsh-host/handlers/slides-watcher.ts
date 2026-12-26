@@ -6,6 +6,11 @@ export interface SlidesWatcherOptions {
 	readonly emitEvent: (event: DroneEvent) => void;
 	readonly debounceMs?: number;
 	readonly watchFn?: typeof watch;
+	readonly onExternalChange?: (
+		deckId: string,
+		deckDir: string,
+		reason: SlideDeckUpdatedEvent["reason"],
+	) => void | Promise<void>;
 }
 
 export interface SlidesWatcher {
@@ -13,6 +18,7 @@ export interface SlidesWatcher {
 	unwatch(deckId?: string): void;
 	stop(): void;
 	getRevision(deckId: string): number;
+	bumpRevision(deckId: string, reason: SlideDeckUpdatedEvent["reason"]): number;
 	activeDeckId(): string | null;
 }
 
@@ -26,7 +32,17 @@ const SUBDIRS: ReadonlyArray<readonly [string, UpdateReason]> = [
 	["exports", "pptx"],
 ];
 
-function classifyRootChange(filename: string | null): UpdateReason {
+export function shouldIgnoreSlideWatchFilename(filename: string | null): boolean {
+	if (!filename) return false;
+	const parts = filename.replaceAll("\\", "/").split("/").filter(Boolean);
+	if (parts.length === 0) return false;
+	if (parts.some((p) => p === ".drone-history" || p.startsWith("."))) return true;
+	const leaf = parts.at(-1)?.toLowerCase() ?? "";
+	return leaf.includes(".tmp") || leaf.endsWith(".part") || leaf.endsWith("~") || leaf.endsWith(".swp");
+}
+
+export function classifyRootChange(filename: string | null): UpdateReason | null {
+	if (shouldIgnoreSlideWatchFilename(filename)) return null;
 	const name = (filename ?? "").toLowerCase();
 	if (name === "exports" || name.endsWith(".pptx")) return "pptx";
 	if (name.endsWith(".svg") || name === "svg_final" || name === "svg_output") return "slides";
@@ -80,7 +96,9 @@ function syncSubdirWatchers(
 		const subWatcher = tryWatchDir(
 			watchFn,
 			join(cur.deckDir, sub),
-			() => onChange(reason),
+			(fn) => {
+				if (!shouldIgnoreSlideWatchFilename(fn)) onChange(reason);
+			},
 			(w) => {
 				if (cur.subWatchers.get(sub) === w) {
 					cur.subWatchers.delete(sub);
@@ -121,7 +139,8 @@ function openDeckWatch(
 		canonical,
 		(fn) => {
 			if (isActive(cur)) syncSubdirWatchers(watchFn, cur, onChange);
-			onChange(classifyRootChange(fn));
+			const classified = classifyRootChange(fn);
+			if (classified) onChange(classified);
 		},
 		(w) => {
 			if (cur.rootWatcher === w) {
@@ -132,6 +151,19 @@ function openDeckWatch(
 	);
 	syncSubdirWatchers(watchFn, cur, onChange);
 	return cur;
+}
+
+function emitDeckUpdatedSafe(
+	emitEvent: (event: DroneEvent) => void,
+	deckId: string,
+	reason: UpdateReason,
+	revision: number,
+): void {
+	try {
+		emitEvent({ type: "slide_deck_updated", deckId, reason, revision, updatedAt: Date.now() });
+	} catch {
+		// Isolate subscriber errors so watcher state remains consistent.
+	}
 }
 
 export function createSlidesWatcher(opts: SlidesWatcherOptions): SlidesWatcher {
@@ -150,16 +182,14 @@ export function createSlidesWatcher(opts: SlidesWatcherOptions): SlidesWatcher {
 			cur.timer = null;
 			const nextRev = (revisions.get(deckId) ?? 0) + 1;
 			revisions.set(deckId, nextRev);
-			try {
-				opts.emitEvent({
-					type: "slide_deck_updated",
-					deckId,
-					reason: cur.pendingReason,
-					revision: nextRev,
-					updatedAt: Date.now(),
-				});
-			} catch {
-				// Isolate subscriber errors so watcher state remains consistent.
+			const pending = cur.pendingReason;
+			const done = () => emitDeckUpdatedSafe(opts.emitEvent, deckId, pending, nextRev);
+			if (opts.onExternalChange) {
+				Promise.resolve(opts.onExternalChange(deckId, cur.deckDir, pending))
+					.catch(() => undefined)
+					.finally(done);
+			} else {
+				done();
 			}
 		}, debounceMs);
 		cur.timer.unref?.();
@@ -191,6 +221,12 @@ export function createSlidesWatcher(opts: SlidesWatcherOptions): SlidesWatcher {
 			active = closeWatchState(active);
 		},
 		getRevision: (deckId: string) => revisions.get(deckId) ?? 1,
+		bumpRevision(deckId: string, reason: UpdateReason): number {
+			const nextRev = (revisions.get(deckId) ?? 0) + 1;
+			revisions.set(deckId, nextRev);
+			emitDeckUpdatedSafe(opts.emitEvent, deckId, reason, nextRev);
+			return nextRev;
+		},
 		activeDeckId: () => active?.deckId ?? null,
 	};
 }
