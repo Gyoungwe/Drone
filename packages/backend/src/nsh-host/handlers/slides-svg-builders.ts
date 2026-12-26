@@ -10,6 +10,22 @@ function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
 }
 
+function requireFiniteNum(raw: unknown, label: string): number {
+	if (typeof raw !== "number" || !Number.isFinite(raw)) {
+		fail("INVALID_ARGS", `${label} must be a finite number`);
+	}
+	return raw;
+}
+
+function assertValidBbox(bbox: SlideBbox): SlideBbox {
+	return {
+		x: requireFiniteNum(bbox.x, "bbox.x"),
+		y: requireFiniteNum(bbox.y, "bbox.y"),
+		w: requireFiniteNum(bbox.w, "bbox.w"),
+		h: requireFiniteNum(bbox.h, "bbox.h"),
+	};
+}
+
 export function assertSafeNativePayload(
 	kind: SlideNativePayloadKind,
 	payload: Readonly<Record<string, unknown>>,
@@ -87,12 +103,13 @@ export function buildNativeGroupSvg(
 	bbox: SlideBbox,
 	nativeJson: Readonly<Record<string, unknown>>,
 ): string {
+	const safeBbox = assertValidBbox(bbox);
 	assertSafeNativePayload(kind, nativeJson);
 	const merged: Record<string, unknown> = {
-		x: bbox.x,
-		y: bbox.y,
-		width: bbox.w,
-		height: bbox.h,
+		x: safeBbox.x,
+		y: safeBbox.y,
+		width: safeBbox.w,
+		height: safeBbox.h,
 		...nativeJson,
 	};
 	if (kind === "table") {
@@ -100,14 +117,14 @@ export function buildNativeGroupSvg(
 	}
 	if (kind === "formula") {
 		merged.display = merged.display ?? "block";
-		merged.font_size = merged.font_size ?? 36;
+		merged.font_size = merged.font_size !== undefined ? requireFiniteNum(merged.font_size, "font_size") : 36;
 		merged.color = merged.color ?? "#173B57";
 		merged.align = merged.align ?? "center";
 	}
-	const boundsAttr = `${bbox.x} ${bbox.y} ${bbox.w} ${bbox.h}`;
-	const fallback = buildNativeFallbackSvg(kind, bbox, merged);
+	const boundsAttr = `${safeBbox.x} ${safeBbox.y} ${safeBbox.w} ${safeBbox.h}`;
+	const fallback = buildNativeFallbackSvg(kind, safeBbox, merged);
 	const authorityAttr = kind === "table" || kind === "chart" ? ' data-pptx-native-authority="json"' : "";
-	return `<g id="${escapeXmlAttr(id)}" data-pptx-replace-with="${kind}"${authorityAttr} data-pptx-x="${bbox.x}" data-pptx-y="${bbox.y}" data-pptx-width="${bbox.w}" data-pptx-height="${bbox.h}" data-pptx-bounds="${boundsAttr}"><metadata type="application/json"><![CDATA[${JSON.stringify(merged)}]]></metadata>${fallback}</g>`;
+	return `<g id="${escapeXmlAttr(id)}" data-pptx-replace-with="${kind}"${authorityAttr} data-pptx-x="${safeBbox.x}" data-pptx-y="${safeBbox.y}" data-pptx-width="${safeBbox.w}" data-pptx-height="${safeBbox.h}" data-pptx-bounds="${boundsAttr}"><metadata type="application/json"><![CDATA[${JSON.stringify(merged)}]]></metadata>${fallback}</g>`;
 }
 
 export function buildInsertedElementSvg(
@@ -117,8 +134,9 @@ export function buildInsertedElementSvg(
 	props: Readonly<Record<string, unknown>> = {},
 	nativeJson?: Readonly<Record<string, unknown>>,
 ): string {
+	const safeBbox = assertValidBbox(bbox);
 	if (kind === "table" || kind === "chart" || kind === "formula") {
-		return buildNativeGroupSvg(id, kind, bbox, nativeJson ?? {});
+		return buildNativeGroupSvg(id, kind, safeBbox, nativeJson ?? {});
 	}
 	const fill = typeof props.fill === "string" ? props.fill : kind === "text" ? "#1E293B" : "#E2E8F0";
 	const stroke = typeof props.stroke === "string" ? props.stroke : "#334155";
@@ -126,19 +144,19 @@ export function buildInsertedElementSvg(
 	assertSafeValue(stroke, "stroke");
 	if (kind === "text") {
 		const text = typeof props.text === "string" ? props.text : "New Text";
-		const fontSize = typeof props.fontSize === "number" ? props.fontSize : 24;
-		return `<text id="${escapeXmlAttr(id)}" x="${bbox.x}" y="${bbox.y + fontSize}" font-size="${fontSize}" fill="${escapeXmlAttr(fill)}">${escapeXmlText(text)}</text>`;
+		const fontSize = props.fontSize !== undefined ? requireFiniteNum(props.fontSize, "fontSize") : 24;
+		return `<text id="${escapeXmlAttr(id)}" x="${safeBbox.x}" y="${safeBbox.y + fontSize}" font-size="${fontSize}" fill="${escapeXmlAttr(fill)}">${escapeXmlText(text)}</text>`;
 	}
 	if (kind === "shape") {
-		const rx = typeof props.rx === "number" ? ` rx="${props.rx}"` : "";
-		return `<rect id="${escapeXmlAttr(id)}" x="${bbox.x}" y="${bbox.y}" width="${bbox.w}" height="${bbox.h}" fill="${escapeXmlAttr(fill)}" stroke="${escapeXmlAttr(stroke)}" stroke-width="1"${rx}/>`;
+		const rx = props.rx !== undefined ? ` rx="${requireFiniteNum(props.rx, "rx")}"` : "";
+		return `<rect id="${escapeXmlAttr(id)}" x="${safeBbox.x}" y="${safeBbox.y}" width="${safeBbox.w}" height="${safeBbox.h}" fill="${escapeXmlAttr(fill)}" stroke="${escapeXmlAttr(stroke)}" stroke-width="1"${rx}/>`;
 	}
 	if (kind === "image") {
 		const href = typeof props.href === "string" ? props.href.trim() : "";
 		if (!href) fail("INVALID_ARGS", "Image insert requires props.href");
 		assertSafeValue(href, "href");
-		return `<image id="${escapeXmlAttr(id)}" x="${bbox.x}" y="${bbox.y}" width="${bbox.w}" height="${bbox.h}" href="${escapeXmlAttr(href)}"/>`;
+		return `<image id="${escapeXmlAttr(id)}" x="${safeBbox.x}" y="${safeBbox.y}" width="${safeBbox.w}" height="${safeBbox.h}" href="${escapeXmlAttr(href)}"/>`;
 	}
-	const sw = typeof props.strokeWidth === "number" ? props.strokeWidth : 2;
-	return `<line id="${escapeXmlAttr(id)}" x1="${bbox.x}" y1="${bbox.y}" x2="${bbox.x + bbox.w}" y2="${bbox.y + bbox.h}" stroke="${escapeXmlAttr(stroke)}" stroke-width="${sw}"/>`;
+	const sw = props.strokeWidth !== undefined ? requireFiniteNum(props.strokeWidth, "strokeWidth") : 2;
+	return `<line id="${escapeXmlAttr(id)}" x1="${safeBbox.x}" y1="${safeBbox.y}" x2="${safeBbox.x + safeBbox.w}" y2="${safeBbox.y + safeBbox.h}" stroke="${escapeXmlAttr(stroke)}" stroke-width="${sw}"/>`;
 }

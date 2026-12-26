@@ -159,3 +159,53 @@ it("fails closed on forbidden SVG tags, event handlers, dangerous URIs, and Tier
 	]);
 	expect(overflow.warnings.some((w) => w.includes("oob-rect") && w.includes("viewBox"))).toBe(true);
 });
+
+it("P1-3, P2-3, P3-2: blocks namespaced forbidden tags, entity-encoded URIs, vbscript, non-finite numbers, and non-editable container deletes", async () => {
+	const { classifyElementTier, escapeXmlAttr } = await import("./slides-svg-xml");
+	expect(classifyElementTier("svg:script")).toBe(3);
+	expect(classifyElementTier("svg:foreignObject")).toBe(3);
+	expect(escapeXmlAttr("a'b\"c")).toBe("a&apos;b&quot;c");
+
+	expect(() =>
+		patchSlideSvg(
+			'<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script><text id="t1">Hi</text></svg>',
+			[{ op: "update_text", elementId: "t1", text: "New" }],
+		),
+	).toThrow(/forbidden tag/i);
+
+	expect(() =>
+		patchSlideSvg(
+			'<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:foreignObject><div/></svg:foreignObject><text id="t1">Hi</text></svg>',
+			[{ op: "update_text", elementId: "t1", text: "New" }],
+		),
+	).toThrow(/forbidden tag/i);
+
+	expect(() =>
+		patchSlideSvg('<svg><a xlink:href="&#x6a;avascript:alert(1)"><text id="t1">x</text></a></svg>', [
+			{ op: "update_text", elementId: "t1", text: "New" },
+		]),
+	).toThrow(/forbidden URI|Disallowed/i);
+
+	expect(() =>
+		patchSlideSvg('<svg><a href="vbscript:msgbox(1)"><text id="t1">x</text></a></svg>', [
+			{ op: "update_text", elementId: "t1", text: "New" },
+		]),
+	).toThrow(/forbidden URI|Disallowed/i);
+
+	// P2-3: non-finite numeric attributes rejected
+	expect(() =>
+		patchSlideSvg(SAMPLE_SVG, [
+			{
+				op: "update_text",
+				elementId: "hero-title",
+				text: "x",
+				runs: [{ text: "x", fontSize: Number.NaN }],
+			},
+		]),
+	).toThrow(/finite number/i);
+
+	// P3-2: nodeIndexPath cannot target or delete <defs> / <metadata>
+	expect(() => patchSlideSvg(SAMPLE_SVG, [{ op: "delete", elementId: "svg/0" }])).toThrow(
+		/Element not found/i,
+	);
+});

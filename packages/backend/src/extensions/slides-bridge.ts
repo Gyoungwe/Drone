@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { resolve } from "node:path";
+import type { PermissionMode } from "@drone/shared";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 import type * as proto from "@gyoungwe/drone-contracts/nsh-protocol";
 import { foldPath } from "@gyoungwe/drone-contracts/permissions";
@@ -13,6 +14,8 @@ import {
 import { createSlidesStore } from "../nsh-host/handlers/slides-store";
 import { createSlidesWatcher } from "../nsh-host/handlers/slides-watcher";
 import { type NshHostContext, NshHostError } from "../nsh-host/types";
+import type { ChildPermissionContext } from "../tools/subagent/child-permission-context";
+import { getChildEventCaller } from "./child-event-bus";
 import { asNonEmptyStr, runSlidesEditAction, runSlidesInspectAction } from "./slides-bridge-actions";
 
 export const SLIDES_COMMAND_TOPIC = "drone:slides/command/v1";
@@ -40,6 +43,10 @@ export interface AnswerSlidesCommandOptions {
 	readonly defaultCwd?: string;
 	readonly host?: SlidesBridgeHost;
 	readonly timeoutMs?: number;
+	readonly expectedSessionId?: () => string | undefined;
+	readonly isReadOnlySession?: (sessionId: string | undefined) => boolean;
+	readonly mode?: (sessionId: string | undefined) => PermissionMode | "plan" | "readOnly";
+	readonly childContext?: (sessionId: string | undefined) => ChildPermissionContext | undefined;
 }
 
 interface RawSlidesCommandPayload {
@@ -84,14 +91,37 @@ function createFallbackHost(agentDir: string, defaultCwd: string): SlidesBridgeH
 	};
 }
 
+function isDeckWithinTrustedCwd(deck: proto.SlideDeckRecord, trustedCwd: string): boolean {
+	if (!trustedCwd.trim()) return false;
+	const root = resolve(trustedCwd);
+	const deckDir = resolve(deck.deckDir);
+	const wsDir = resolve(deck.workspaceCwd);
+	const rootFold = foldPath(root);
+	if (foldPath(deckDir) === rootFold || isWithinDirectory(deckDir, root)) return true;
+	if (deck.bindingMode === "standalone") {
+		return isWithinDirectory(root, deckDir);
+	}
+	return foldPath(wsDir) === rootFold || isWithinDirectory(wsDir, root);
+}
+
+function assertDeckAuthorized(deck: proto.SlideDeckRecord, trustedCwd: string): void {
+	if (!isDeckWithinTrustedCwd(deck, trustedCwd)) {
+		throw new NshHostError("FORBIDDEN_PATH", "Slide deck is outside the current session workspace");
+	}
+}
+
 async function resolveDeckId(
 	host: SlidesBridgeHost,
 	params: Readonly<Record<string, unknown>>,
-	sessionCwd: string,
+	trustedCwd: string,
 ): Promise<string> {
+	if (!trustedCwd.trim()) {
+		throw new NshHostError("FORBIDDEN_PATH", "Trusted session workspace is required");
+	}
 	const explicitId = asNonEmptyStr(params.deckId);
 	if (explicitId) {
 		const deck = host.getDeck(explicitId);
+		assertDeckAuthorized(deck, trustedCwd);
 		await assertNoSymlinkAncestors(deck.deckDir);
 		return deck.id;
 	}
@@ -101,7 +131,7 @@ async function resolveDeckId(
 		if (rawDeckDir.includes("\0") || hasControlChars(rawDeckDir)) {
 			throw new NshHostError("INVALID_PATH", "deckDir contains invalid characters");
 		}
-		const candidate = resolve(sessionCwd, rawDeckDir);
+		const candidate = resolve(trustedCwd, rawDeckDir);
 		await assertNoSymlinkAncestors(candidate);
 		const st = fs.lstatSync(candidate, { throwIfNoEntry: false });
 		if (!st || st.isSymbolicLink() || !st.isDirectory()) {
@@ -109,22 +139,39 @@ async function resolveDeckId(
 		}
 		const targetFolded = foldPath(candidate);
 		const matched = allDecks.find((d) => foldPath(resolve(d.deckDir)) === targetFolded);
-		if (matched) return matched.id;
-		if (!sessionCwd || !isWithinDirectory(candidate, resolve(sessionCwd))) {
+		if (matched) {
+			assertDeckAuthorized(matched, trustedCwd);
+			return matched.id;
+		}
+		if (!isWithinDirectory(candidate, resolve(trustedCwd))) {
 			throw new NshHostError("INVALID_PATH", "Refused unregistered deckDir outside session workspace");
 		}
 		throw new NshHostError("NOT_FOUND", `No registered Slide Studio deck found at ${rawDeckDir}`);
 	}
-	if (sessionCwd) {
-		const cwdFolded = foldPath(resolve(sessionCwd));
-		const exact = allDecks.find((d) => foldPath(resolve(d.deckDir)) === cwdFolded);
-		if (exact) return exact.id;
-		const byWorkspace = allDecks.filter(
-			(d) => !d.archived && foldPath(resolve(d.workspaceCwd)) === cwdFolded,
-		);
-		if (byWorkspace.length === 1 && byWorkspace[0]) return byWorkspace[0].id;
-	}
+	const cwdFolded = foldPath(resolve(trustedCwd));
+	const exact = allDecks.find((d) => foldPath(resolve(d.deckDir)) === cwdFolded);
+	if (exact) return exact.id;
+	const byWorkspace = allDecks.filter((d) => !d.archived && foldPath(resolve(d.workspaceCwd)) === cwdFolded);
+	if (byWorkspace.length === 1 && byWorkspace[0]) return byWorkspace[0].id;
 	throw new NshHostError("INVALID_ARGS", "Specify deckId or deckDir to target a Slide Studio deck");
+}
+
+function assertWritePermission(
+	options: AnswerSlidesCommandOptions,
+	callerSessionId: string | undefined,
+): void {
+	const sessionId = callerSessionId ?? options.expectedSessionId?.();
+	if (options.isReadOnlySession?.(sessionId)) {
+		throw new NshHostError("READ_ONLY_SESSION", "slide_edit is forbidden in a read-only session");
+	}
+	const child = callerSessionId ? options.childContext?.(callerSessionId) : undefined;
+	if (child?.botName.toLowerCase() === "review") {
+		throw new NshHostError("READ_ONLY_SESSION", "slide_edit is forbidden for the read-only review bot");
+	}
+	const mode = options.mode?.(sessionId);
+	if (mode === "plan" || mode === "readOnly") {
+		throw new NshHostError("READ_ONLY_MODE", "slide_edit is forbidden in plan/read-only mode");
+	}
 }
 
 function toBridgeError(err: unknown): SlidesBridgeResponse {
@@ -169,15 +216,17 @@ async function executeSlidesCommand(
 	options: AnswerSlidesCommandOptions,
 	tool: "slide_inspect" | "slide_edit",
 	action: string,
-	cwd: string,
+	callerSessionId: string | undefined,
 	params: Readonly<Record<string, unknown>>,
 ): Promise<SlidesBridgeResponse> {
 	try {
+		if (tool === "slide_edit") assertWritePermission(options, callerSessionId);
+		const trustedCwd = options.defaultCwd?.trim() ?? "";
 		const host =
 			options.host ??
 			activeHostsByAgentDir.get(resolve(options.agentDir)) ??
-			createFallbackHost(options.agentDir, cwd || options.defaultCwd || process.cwd());
-		const deckId = await resolveDeckId(host, params, cwd || options.defaultCwd || "");
+			createFallbackHost(options.agentDir, trustedCwd || process.cwd());
+		const deckId = await resolveDeckId(host, params, trustedCwd);
 		const timeoutMs =
 			options.timeoutMs ?? (action === "export_pptx" ? EXPORT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
 		const task =
@@ -193,7 +242,7 @@ async function executeSlidesCommand(
 
 /**
  * Bridge `@gyoungwe/drone-harness`'s `drone:slides/command/v1` requests to Drone's `SlidesMutationService`.
- * Fails closed on invalid payloads, unauthorized actions, or out-of-scope paths.
+ * Always scopes deck access to the host-trusted `options.defaultCwd` and enforces read-only session/mode boundaries.
  */
 export function answerSlidesCommand(bus: EventBus, options: AnswerSlidesCommandOptions): () => void {
 	return bus.on(SLIDES_COMMAND_TOPIC, (raw: unknown) => {
@@ -215,14 +264,14 @@ export function answerSlidesCommand(bus: EventBus, options: AnswerSlidesCommandO
 			return;
 		}
 		if (!claimed) return;
+		const callerSessionId = getChildEventCaller(raw);
 		const params =
 			payload.params && typeof payload.params === "object" && !Array.isArray(payload.params)
 				? (payload.params as Readonly<Record<string, unknown>>)
 				: {};
-		const cwd = typeof payload.cwd === "string" ? payload.cwd : "";
 		const reply = payload.reply as (res: Promise<SlidesBridgeResponse>) => void;
 		try {
-			reply(executeSlidesCommand(options, payload.tool, payload.action, cwd, params));
+			reply(executeSlidesCommand(options, payload.tool, payload.action, callerSessionId, params));
 		} catch {
 			// Ignore reply callback failures from closed callers.
 		}

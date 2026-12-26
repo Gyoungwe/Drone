@@ -7,12 +7,14 @@ import { assertNoSymlinkAncestors } from "./settings-guards";
 import { MAX_SVG_BYTES, scanDeckArtifacts } from "./slides-deck-scanner";
 import { assertUserEditGuards } from "./slides-history";
 import { readRegularNoFollowStrict, writeVerifiedFile } from "./slides-history-store";
-import { escapeXmlText } from "./slides-svg-xml";
+import { escapeXmlAttr, escapeXmlText } from "./slides-svg-xml";
 
 const MAX_NOTE_BYTES = 256 * 1024;
+const VALID_PAGE_ROLES = new Set(["cover", "toc", "section", "content", "ending"]);
 
 interface SlideEntry {
 	readonly id: string;
+	readonly originId?: string;
 	readonly svg: Buffer;
 	readonly note: Buffer | null;
 }
@@ -23,7 +25,13 @@ function fail(code: string, msg: string): never {
 
 function makeBlankSlideSvg(aspectRatio: "16:9" | "4:3", title: string, pageRole?: string): string {
 	const [w, h] = aspectRatio === "4:3" ? [1024, 768] : [1280, 720];
-	const roleAttr = pageRole ? ` data-pptx-page-role="${pageRole}"` : "";
+	let roleAttr = "";
+	if (pageRole !== undefined) {
+		if (!VALID_PAGE_ROLES.has(pageRole)) {
+			fail("INVALID_ARGS", `Unsupported pageRole: ${String(pageRole).slice(0, 64)}`);
+		}
+		roleAttr = ` data-pptx-page-role="${escapeXmlAttr(pageRole)}"`;
+	}
 	const safeTitle = escapeXmlText(title || "New Slide");
 	return [
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"${roleAttr}>`,
@@ -66,6 +74,17 @@ function computeNextSlides(
 			ordered.push(item);
 		}
 		if (ordered.length !== curList.length) fail("INVALID_ARGS", "reorder order must include all slides");
+		for (let i = 0; i < ordered.length; i++) {
+			const moved = ordered[i];
+			if (moved && curList[i]?.id !== moved.id) {
+				assertUserEditGuards(opts.manifest, {
+					actor: opts.actor,
+					slideStem: moved.id,
+					wholeSlide: true,
+					acknowledgeUserEditRev: opts.acknowledgeUserEditRev,
+				});
+			}
+		}
 		return { nextList: ordered, source: "slide_reorder", summary: summary || "调整幻灯片页序" };
 	}
 	const nextList = [...curList];
@@ -107,6 +126,7 @@ export async function applySlideManageOp(opts: {
 	readonly summary?: string;
 }): Promise<{
 	readonly touchedSlides: readonly string[];
+	readonly guardStemRemap: Readonly<Record<string, string>>;
 	readonly source: proto.SlideRevisionSource;
 	readonly summary: string;
 }> {
@@ -117,6 +137,7 @@ export async function applySlideManageOp(opts: {
 	await mkdir(svgDir, { recursive: true, mode: 0o700 });
 	const curList: SlideEntry[] = snap.slides.map((s) => ({
 		id: s.id,
+		originId: s.id,
 		svg: readRegularNoFollowStrict(resolve(svgDir, `${s.id}.svg`), MAX_SVG_BYTES),
 		note: fs.existsSync(resolve(notesDir, `${s.id}.md`))
 			? readRegularNoFollowStrict(resolve(notesDir, `${s.id}.md`), MAX_NOTE_BYTES)
@@ -135,16 +156,18 @@ export async function applySlideManageOp(opts: {
 		await unlink(resolve(notesDir, `${item.id}.md`)).catch(() => undefined);
 	}
 	const touchedSlides: string[] = [];
+	const guardStemRemap: Record<string, string> = {};
 	for (let i = 0; i < nextList.length; i++) {
 		const item = nextList[i];
 		if (!item) continue;
 		const newStem = buildOrderedSlideStem(i + 1, item.id);
 		touchedSlides.push(newStem);
+		if (item.originId) guardStemRemap[item.originId] = newStem;
 		await writeVerifiedFile(resolve(svgDir, `${newStem}.svg`), item.svg);
 		if (item.note) {
 			await mkdir(notesDir, { recursive: true, mode: 0o700 });
 			await writeVerifiedFile(resolve(notesDir, `${newStem}.md`), item.note);
 		}
 	}
-	return { touchedSlides, source, summary };
+	return { touchedSlides, guardStemRemap, source, summary };
 }

@@ -110,6 +110,58 @@ it("assembles CLI args safely, detects roundtrip, and returns clear errors when 
 	expect(res.warnings).toEqual(["Warning: minor font fallback"]);
 });
 
+it("P2-2: readZipEntries enforces entryFilter and maxEntryBytes against oversized ZIP entries", async () => {
+	const { deflateRawSync } = await import("node:zlib");
+	const makeStoredZip = (files: ReadonlyArray<readonly [string, Buffer, boolean]>) => {
+		const locals: Buffer[] = [];
+		const centrals: Buffer[] = [];
+		let offset = 0;
+		for (const [name, raw, deflate] of files) {
+			const nameBuf = Buffer.from(name, "utf8");
+			const payload = deflate ? deflateRawSync(raw) : raw;
+			const lh = Buffer.alloc(30 + nameBuf.length);
+			lh.writeUInt32LE(0x04034b50, 0);
+			lh.writeUInt16LE(deflate ? 8 : 0, 8);
+			lh.writeUInt32LE(payload.length, 18);
+			lh.writeUInt32LE(raw.length, 22);
+			lh.writeUInt16LE(nameBuf.length, 26);
+			nameBuf.copy(lh, 30);
+			locals.push(lh, payload);
+			const cd = Buffer.alloc(46 + nameBuf.length);
+			cd.writeUInt32LE(0x02014b50, 0);
+			cd.writeUInt16LE(deflate ? 8 : 0, 10);
+			cd.writeUInt32LE(payload.length, 20);
+			cd.writeUInt32LE(raw.length, 24);
+			cd.writeUInt16LE(nameBuf.length, 28);
+			cd.writeUInt32LE(offset, 42);
+			nameBuf.copy(cd, 46);
+			centrals.push(cd);
+			offset += lh.length + payload.length;
+		}
+		const cdBuf = Buffer.concat(centrals);
+		const eocd = Buffer.alloc(22);
+		eocd.writeUInt32LE(0x06054b50, 0);
+		eocd.writeUInt32LE(cdBuf.length, 12);
+		eocd.writeUInt32LE(offset, 16);
+		return Buffer.concat([...locals, cdBuf, eocd]);
+	};
+
+	const zipBuf = makeStoredZip([
+		["ppt/slides/slide1.xml", Buffer.from("<a:tbl/>"), true],
+		["ppt/media/huge.png", Buffer.alloc(4096, 0x41), true],
+		["ppt/slides/slide2.xml", Buffer.alloc(8192, 0x42), true],
+	]);
+
+	const filtered = readZipEntries(zipBuf, {
+		entryFilter: /^ppt\/slides\/slide\d+\.xml$/iu,
+		maxEntryBytes: 1024,
+	});
+	expect(filtered.has("ppt/slides/slide1.xml")).toBe(true);
+	expect(filtered.has("ppt/media/huge.png")).toBe(false);
+	// slide2.xml exceeds maxEntryBytes (1024) and is safely skipped without crashing
+	expect(filtered.has("ppt/slides/slide2.xml")).toBe(false);
+});
+
 const REAL_AGENT_DIR =
 	process.env.DRONE_REAL_PPT_MASTER_AGENT_DIR ?? join(userInfo().homedir, ".pi", "agent");
 const REAL_PATHS = getSlidesRuntimePaths(REAL_AGENT_DIR);

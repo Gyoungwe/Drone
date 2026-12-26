@@ -18,6 +18,18 @@ const EXPORT_TIMEOUT_MS = 180_000;
 const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP_CD_SIG = 0x02014b50;
 const ZIP_LH_SIG = 0x04034b50;
+export const MAX_PPTX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_ZIP_ENTRIES = 4096;
+export const MAX_ZIP_ENTRY_BYTES = 4 * 1024 * 1024;
+export const MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024;
+const PPTX_INSPECT_ENTRY_RE = /^ppt\/(?:slides\/slide|charts\/chart(?:Ex)?)\d+\.xml$/iu;
+
+export interface ReadZipOptions {
+	readonly entryFilter?: RegExp;
+	readonly maxEntryBytes?: number;
+	readonly maxTotalBytes?: number;
+	readonly maxEntries?: number;
+}
 
 export interface SlidesExportDeps {
 	readonly execImpl?: SlidesExecFn;
@@ -69,9 +81,12 @@ export function buildSvgToPptxArgs(opts: {
 	return args;
 }
 
-/** Read UTF-8 entries from a ZIP/PPTX buffer using only node:zlib (zero external deps). */
-export function readZipEntries(buf: Buffer): Map<string, Buffer> {
+/** Read bounded UTF-8 entries from a ZIP/PPTX buffer using only node:zlib (zero external deps). */
+export function readZipEntries(buf: Buffer, opts: ReadZipOptions = {}): Map<string, Buffer> {
 	const entries = new Map<string, Buffer>();
+	const maxEntries = opts.maxEntries ?? MAX_ZIP_ENTRIES;
+	const maxEntryBytes = opts.maxEntryBytes ?? MAX_ZIP_ENTRY_BYTES;
+	const maxTotalBytes = opts.maxTotalBytes ?? MAX_ZIP_TOTAL_BYTES;
 	let eocdOffset = -1;
 	const minOffset = Math.max(0, buf.length - 65_557);
 	for (let i = buf.length - 22; i >= minOffset; i--) {
@@ -85,25 +100,41 @@ export function readZipEntries(buf: Buffer): Map<string, Buffer> {
 	const cdOffset = buf.readUInt32LE(eocdOffset + 16);
 	let pos = cdOffset;
 	const end = Math.min(buf.length, cdOffset + cdSize);
+	let seenEntries = 0;
+	let totalBytes = 0;
 	while (pos + 46 <= end && buf.readUInt32LE(pos) === ZIP_CD_SIG) {
+		seenEntries += 1;
+		if (seenEntries > maxEntries) break;
 		const method = buf.readUInt16LE(pos + 10);
 		const compSize = buf.readUInt32LE(pos + 20);
 		const nameLen = buf.readUInt16LE(pos + 28);
 		const extraLen = buf.readUInt16LE(pos + 30);
 		const commentLen = buf.readUInt16LE(pos + 32);
 		const localOffset = buf.readUInt32LE(pos + 42);
+		if (pos + 46 + nameLen > end) break;
 		const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
 		pos += 46 + nameLen + extraLen + commentLen;
+		if (opts.entryFilter && !opts.entryFilter.test(name)) continue;
 		if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== ZIP_LH_SIG) continue;
 		const lhNameLen = buf.readUInt16LE(localOffset + 26);
 		const lhExtraLen = buf.readUInt16LE(localOffset + 28);
 		const dataStart = localOffset + 30 + lhNameLen + lhExtraLen;
+		if (dataStart < 0 || compSize < 0 || dataStart + compSize > buf.length) continue;
 		const compressed = buf.subarray(dataStart, dataStart + compSize);
 		try {
-			if (method === 0) entries.set(name, compressed);
-			else if (method === 8) entries.set(name, inflateRawSync(compressed));
+			let data: Buffer | null = null;
+			if (method === 0) {
+				if (compressed.byteLength > maxEntryBytes) continue;
+				data = compressed;
+			} else if (method === 8) {
+				data = inflateRawSync(compressed, { maxOutputLength: maxEntryBytes });
+			}
+			if (!data) continue;
+			if (totalBytes + data.byteLength > maxTotalBytes) break;
+			totalBytes += data.byteLength;
+			entries.set(name, data);
 		} catch {
-			// Skip unreadable entries while preserving inspection of remaining XML parts.
+			// Skip unreadable or oversized entries while preserving inspection of remaining XML parts.
 		}
 	}
 	return entries;
@@ -115,8 +146,12 @@ export function inspectPptxNativeObjects(pptxPath: string): {
 	readonly formulas: number;
 } {
 	try {
+		const st = fs.lstatSync(pptxPath, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_PPTX_FILE_BYTES) {
+			return { tables: 0, charts: 0, formulas: 0 };
+		}
 		const buf = fs.readFileSync(pptxPath);
-		const entries = readZipEntries(buf);
+		const entries = readZipEntries(buf, { entryFilter: PPTX_INSPECT_ENTRY_RE });
 		let tables = 0;
 		let charts = 0;
 		let formulas = 0;

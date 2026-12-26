@@ -262,7 +262,21 @@ export interface CommitRevisionParams {
 	readonly baseRevision?: string;
 	readonly checkpointLabel?: string;
 	readonly staleDerived?: readonly SlideStaleDerivedKind[];
+	readonly guardStemRemap?: Readonly<Record<string, string>>;
 	readonly gcLimits?: HistoryGcLimits;
+}
+
+function remapUserEditGuards(
+	existing: Readonly<Record<string, SlideUserEditGuard>>,
+	remap: Readonly<Record<string, string>> | undefined,
+): Record<string, SlideUserEditGuard> {
+	if (!remap) return { ...existing };
+	const out: Record<string, SlideUserEditGuard> = {};
+	for (const [oldStem, guard] of Object.entries(existing)) {
+		const mapped = remap[oldStem];
+		if (mapped) out[mapped] = guard;
+	}
+	return out;
 }
 
 export async function commitWorkspaceRevision(
@@ -289,7 +303,8 @@ export async function commitWorkspaceRevision(
 		createdAt: now,
 	};
 	await writeRevisionRecord(deckDir, { version: 1, summary: revision, files: hashes });
-	const nextGuards = updateGuardsForCommit(manifest.userEditGuards, {
+	const remappedGuards = remapUserEditGuards(manifest.userEditGuards, params.guardStemRemap);
+	const nextGuards = updateGuardsForCommit(remappedGuards, {
 		actor: params.actor,
 		revId,
 		touchedSlides: params.touchedSlides,

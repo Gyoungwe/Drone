@@ -240,7 +240,14 @@ export function createHostEventBus(
 		});
 	attachLabToolsHostBridges(bus, deps, cwd, bridge, parentMode, childContext);
 	answerLiteratureLookupText(bus, getAgentDir());
-	answerSlidesCommand(bus, { agentDir: getAgentDir(), defaultCwd: cwd });
+	answerSlidesCommand(bus, {
+		agentDir: getAgentDir(),
+		defaultCwd: cwd,
+		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
+		isReadOnlySession: (sessionId) => Boolean(sessionId && deps.registry?.get(sessionId)?.readOnly),
+		mode: (sessionId) => parentMode(sessionId ?? ""),
+		childContext,
+	});
 	bridgeResearchLedgerUpdated(bus, cwd);
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;

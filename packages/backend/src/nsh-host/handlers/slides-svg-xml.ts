@@ -76,19 +76,25 @@ export const VALID_SEMANTIC_ROLES = new Set<SlideSemanticRole>([
 	"watermark",
 ]);
 
-const FORBIDDEN_URI_RE = /^\s*(?:javascript:|vbscript:|data\s*:\s*text\/html)/iu;
+const FORBIDDEN_URI_RE = /(?:javascript\s*:|vbscript\s*:|data\s*:\s*text\/html)/iu;
 const EVENT_ATTR_RE = /\bon[a-z]+\s*=/iu;
 const FORBIDDEN_TAG_RE =
-	/<\s*\/?\s*(?:script|foreignobject|animate|animatemotion|animatetransform|set|iframe|object|embed)\b/iu;
+	/<\s*\/?\s*(?:[a-z0-9_-]+\s*:\s*)?(?:script|foreignobject|animate|animatemotion|animatetransform|set|iframe|object|embed)\b/iu;
 
 function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
+}
+
+export function stripTagPrefix(tag: string): string {
+	const idx = tag.indexOf(":");
+	return (idx >= 0 ? tag.slice(idx + 1) : tag).trim().toLowerCase();
 }
 
 export function escapeXmlAttr(value: string): string {
 	return value
 		.replaceAll("&", "&amp;")
 		.replaceAll('"', "&quot;")
+		.replaceAll("'", "&apos;")
 		.replaceAll("<", "&lt;")
 		.replaceAll(">", "&gt;");
 }
@@ -97,31 +103,72 @@ export function escapeXmlText(value: string): string {
 	return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-export function unescapeXml(value: string): string {
+export function decodeXmlEntities(value: string): string {
 	return value
+		.replaceAll(/&#x([0-9a-f]+);?/giu, (m, hex: string) => {
+			const cp = Number.parseInt(hex, 16);
+			return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+		})
+		.replaceAll(/&#(\d+);?/gu, (m, dec: string) => {
+			const cp = Number.parseInt(dec, 10);
+			return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+		})
 		.replaceAll("&lt;", "<")
 		.replaceAll("&gt;", ">")
 		.replaceAll("&quot;", '"')
 		.replaceAll("&apos;", "'")
+		.replaceAll("&colon;", ":")
+		.replaceAll("&tab;", "\t")
+		.replaceAll("&newline;", "\n")
 		.replaceAll("&amp;", "&");
 }
 
+export const unescapeXml = decodeXmlEntities;
+
+function normalizeForUriCheck(value: string): string {
+	return decodeXmlEntities(decodeXmlEntities(value)).replaceAll(/[\p{Cc}\s]+/gu, "");
+}
+
 export function assertSafeValue(value: string, label: string): void {
-	if (FORBIDDEN_URI_RE.test(value) || FORBIDDEN_TAG_RE.test(value)) {
+	const decoded = decodeXmlEntities(decodeXmlEntities(value));
+	if (
+		FORBIDDEN_URI_RE.test(decoded) ||
+		FORBIDDEN_URI_RE.test(normalizeForUriCheck(value)) ||
+		FORBIDDEN_TAG_RE.test(decoded)
+	) {
 		fail("UNSAFE_SVG", `Disallowed content in ${label}`);
 	}
 }
 
 export function assertSafeSvgFragment(fragment: string): void {
-	if (FORBIDDEN_TAG_RE.test(fragment)) {
+	const decoded = decodeXmlEntities(fragment);
+	if (FORBIDDEN_TAG_RE.test(fragment) || FORBIDDEN_TAG_RE.test(decoded)) {
 		fail("UNSAFE_SVG", "SVG contains forbidden tag (<script>, <foreignObject>, <animate*>, or <set>)");
 	}
-	if (EVENT_ATTR_RE.test(fragment)) {
+	if (EVENT_ATTR_RE.test(fragment) || EVENT_ATTR_RE.test(decoded)) {
 		fail("UNSAFE_SVG", "SVG contains forbidden inline event handler attribute");
 	}
-	if (/javascript:|data\s*:\s*text\/html/iu.test(fragment)) {
+	if (
+		FORBIDDEN_URI_RE.test(fragment) ||
+		FORBIDDEN_URI_RE.test(decoded) ||
+		FORBIDDEN_URI_RE.test(normalizeForUriCheck(fragment))
+	) {
 		fail("UNSAFE_SVG", "SVG contains forbidden URI scheme");
 	}
+}
+
+export function assertSafeSvgTree(root: SvgNode): void {
+	const walk = (node: SvgNode) => {
+		if (FORBIDDEN_SVG_TAGS.has(stripTagPrefix(node.tag)))
+			fail("UNSAFE_SVG", `SVG contains forbidden tag <${node.tag}>`);
+		for (const [attrName, span] of node.attrs) {
+			const lower = attrName.toLowerCase();
+			if (/^on[a-z]+$/u.test(lower)) fail("UNSAFE_SVG", `SVG contains forbidden event attribute ${attrName}`);
+			if (lower === "href" || lower.endsWith(":href")) assertSafeValue(span.value, attrName);
+		}
+		for (const child of node.children) walk(child);
+	};
+	walk(root);
 }
 
 function parseAttributes(src: string, start: number, end: number): Map<string, SvgAttrSpan> {
@@ -288,7 +335,7 @@ export function extractNodeText(svg: string, node: SvgNode): string {
 }
 
 export function classifyElementTier(tag: string, nativeKind?: SlideNativePayloadKind): SlidePptxTier {
-	const lower = tag.toLowerCase();
+	const lower = stripTagPrefix(tag);
 	if (FORBIDDEN_SVG_TAGS.has(lower)) return 3;
 	if (nativeKind) return 1;
 	if (["text", "rect", "circle", "ellipse", "polygon", "line", "polyline", "image"].includes(lower)) {

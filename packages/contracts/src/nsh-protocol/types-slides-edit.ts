@@ -281,6 +281,7 @@ export interface SlideRollbackParams {
 	readonly scope: "deck" | "slide";
 	readonly slideIndex?: number;
 	readonly expectedHeadRev?: string;
+	readonly acknowledgeUserEditRev?: string;
 	readonly summary?: string;
 	readonly actor?: SlideRevisionActor;
 }

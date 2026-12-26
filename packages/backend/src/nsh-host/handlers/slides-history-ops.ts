@@ -9,6 +9,7 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import {
 	assertOptimisticLock,
+	assertUserEditGuards,
 	commitWorkspaceRevision,
 	ensureHistoryInitialized,
 	mergeStaleDerived,
@@ -118,6 +119,7 @@ export async function rollbackSlideRevision(
 		readonly scope: "deck" | "slide";
 		readonly slideStem?: string;
 		readonly expectedHeadRev?: string;
+		readonly acknowledgeUserEditRev?: string;
 		readonly summary?: string;
 		readonly actor?: SlideRevisionActor;
 		readonly gcLimits?: HistoryGcLimits;
@@ -127,6 +129,34 @@ export async function rollbackSlideRevision(
 	assertOptimisticLock(manifest, params.expectedHeadRev);
 	const targetRec = await readRevisionRecord(deckDir, params.targetRev);
 	const targetFiles = await loadRevisionFiles(deckDir, targetRec);
+	const actor = params.actor ?? "user";
+	if (actor === "agent") {
+		if (params.scope === "slide") {
+			if (!params.slideStem) {
+				throw new SlidesHistoryError("INVALID_ARGS", "slideStem is required for slide-scoped rollback");
+			}
+			assertUserEditGuards(manifest, {
+				actor,
+				slideStem: params.slideStem,
+				wholeSlide: true,
+				acknowledgeUserEditRev: params.acknowledgeUserEditRev,
+			});
+		} else {
+			const stemsToCheck = new Set<string>(Object.keys(manifest.userEditGuards));
+			for (const rel of targetFiles.keys()) {
+				const stem = slideStemFromRel(rel);
+				if (stem) stemsToCheck.add(stem);
+			}
+			for (const stem of stemsToCheck) {
+				assertUserEditGuards(manifest, {
+					actor,
+					slideStem: stem,
+					wholeSlide: true,
+					acknowledgeUserEditRev: params.acknowledgeUserEditRev,
+				});
+			}
+		}
+	}
 	await applyWorkspaceFiles(deckDir, targetFiles, params.scope, params.slideStem);
 	const touchedSlides =
 		params.scope === "slide" && params.slideStem
@@ -135,7 +165,7 @@ export async function rollbackSlideRevision(
 					...new Set([...targetFiles.keys()].map(slideStemFromRel).filter((x): x is string => Boolean(x))),
 				].sort();
 	return commitWorkspaceRevision(deckDir, manifest, {
-		actor: params.actor ?? "user",
+		actor,
 		source: "rollback",
 		summary:
 			params.summary?.trim() ||

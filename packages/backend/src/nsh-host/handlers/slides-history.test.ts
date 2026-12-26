@@ -266,3 +266,47 @@ it("supports undo/redo, slide-scoped and deck-scoped rollback, and structured el
 	});
 	expect((await readManifestFile(deckDir))?.revisions.length).toBeGreaterThanOrEqual(5);
 });
+
+it("P2-1 & P3-1: byte-budget GC evicts only enough revisions to fit budget and slide rollback cleans absent notes", async ({
+	onTestFinished,
+}) => {
+	const deckDir = await makeDeckDir(onTestFinished);
+	let manifest = await ensureHistoryInitialized(deckDir);
+
+	// Create 4 revisions with distinct incompressible-ish payloads
+	for (let i = 1; i <= 4; i++) {
+		const noise = Array.from({ length: 400 }, (_, k) =>
+			String.fromCharCode(65 + ((i * 31 + k * 17) % 26)),
+		).join("");
+		await writeFile(
+			join(deckDir, "svg_output", "slide_01_intro.svg"),
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><text id="el_t01">${noise}</text></svg>`,
+		);
+		({ manifest } = await commitWorkspaceRevision(deckDir, manifest, {
+			actor: "user",
+			source: "canvas_edit",
+			summary: `Payload ${i}`,
+			touchedSlides: ["slide_01_intro"],
+		}));
+	}
+	// Trigger byte-budget GC that requires evicting only 1-2 revisions (not wiping all unprotected revisions)
+	const { runHistoryGc } = await import("./slides-history-store");
+	const afterGc = await runHistoryGc(deckDir, manifest, { maxRevisions: 50, maxHistoryBytes: 3500 });
+	expect(afterGc.revisions.length).toBeGreaterThan(2);
+	expect(afterGc.revisions.length).toBeLessThan(manifest.revisions.length);
+
+	// P3-1: Add a note in latest revision, then slide-rollback to r0001 (which had no note) -> note removed
+	await mkdir(join(deckDir, "notes"), { recursive: true });
+	const notePath = join(deckDir, "notes", "slide_01_intro.md");
+	await writeFile(notePath, "Temporary speaker note", "utf8");
+	await commitWorkspaceRevision(deckDir, afterGc, {
+		actor: "user",
+		source: "notes_edit",
+		summary: "Add note",
+		touchedSlides: ["slide_01_intro"],
+		touchedElements: ["__notes__"],
+	});
+	expect(existsSync(notePath)).toBe(true);
+	await rollbackSlideRevision(deckDir, { targetRev: "r0001", scope: "slide", slideStem: "slide_01_intro" });
+	expect(existsSync(notePath)).toBe(false);
+});

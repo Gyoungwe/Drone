@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { mkdir, readdir, readFile, unlink } from "node:fs/promises";
+import { mkdir, readdir, unlink } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { atomicWriteFile } from "@gyoungwe/drone-contracts/atomic-write";
@@ -101,7 +101,7 @@ export async function writeVerifiedFile(filePath: string, content: string | Buff
 	await assertNoSymlinkAncestors(dirname(filePath));
 	const expected = typeof content === "string" ? Buffer.from(content, "utf8") : content;
 	await atomicWriteFile(filePath, expected, { mode: 0o600, dirMode: 0o700 });
-	const actual = await readFile(filePath);
+	const actual = readRegularNoFollowStrict(filePath, Math.max(expected.byteLength, 1));
 	if (!actual.equals(expected)) {
 		fail("WRITE_VERIFY_FAILED", `Write verification failed for ${filePath}`);
 	}
@@ -130,7 +130,7 @@ export async function readContentObject(deckDir: string, hash: string): Promise<
 	if (!SHA256_RE.test(hash)) fail("INVALID_ARGS", `Invalid object hash: ${hash}`);
 	const objPath = await assertHistorySubpath(deckDir, "objects", hash.slice(0, 2), `${hash}.gz`);
 	const gz = readRegularNoFollowStrict(objPath, MAX_HISTORY_OBJECT_BYTES);
-	const raw = gunzipSync(gz);
+	const raw = gunzipSync(gz, { maxOutputLength: MAX_HISTORY_OBJECT_BYTES });
 	if (sha256Buffer(raw) !== hash) {
 		fail("HISTORY_CORRUPT", `History object checksum mismatch for ${hash}`);
 	}
@@ -246,14 +246,22 @@ export async function applyWorkspaceFiles(
 	}
 	if (!slideStem) fail("INVALID_ARGS", "slideStem is required for slide-scoped restore");
 	const svgRel = `svg_output/${slideStem}.svg`;
+	const svgDest = resolve(deckDir, svgRel);
+	if (!isWithinDirectory(svgDest, deckDir)) fail("INVALID_PATH", `Unsafe workspace path: ${svgRel}`);
 	const svgBuf = targetFiles.get(svgRel);
 	if (!svgBuf) fail("NOT_FOUND", `Slide ${slideStem} does not exist in target revision`);
-	await writeVerifiedFile(resolve(deckDir, svgRel), svgBuf);
-	const noteRel = `notes/${slideStem}.md`;
-	const noteBuf = targetFiles.get(noteRel);
-	if (noteBuf) {
-		await mkdir(notesDir, { recursive: true, mode: 0o700 });
-		await writeVerifiedFile(resolve(deckDir, noteRel), noteBuf);
+	await writeVerifiedFile(svgDest, svgBuf);
+	for (const ext of [".md", ".txt"] as const) {
+		const noteRel = `notes/${slideStem}${ext}`;
+		const noteDest = resolve(deckDir, noteRel);
+		if (!isWithinDirectory(noteDest, deckDir)) fail("INVALID_PATH", `Unsafe workspace path: ${noteRel}`);
+		const noteBuf = targetFiles.get(noteRel);
+		if (noteBuf) {
+			await mkdir(notesDir, { recursive: true, mode: 0o700 });
+			await writeVerifiedFile(noteDest, noteBuf);
+		} else if (fs.existsSync(noteDest)) {
+			await unlink(noteDest).catch(() => undefined);
+		}
 	}
 }
 
@@ -271,6 +279,24 @@ async function computeHistoryBytes(deckDir: string): Promise<number> {
 	};
 	await walk(histRoot);
 	return total;
+}
+
+async function indexRevisionObjects(
+	deckDir: string,
+	revisions: readonly SlideRevisionSummary[],
+): Promise<{
+	revHashes: Map<string, Set<string>>;
+	refCount: Map<string, number>;
+}> {
+	const revHashes = new Map<string, Set<string>>();
+	const refCount = new Map<string, number>();
+	for (const rev of revisions) {
+		const rec = await readRevisionRecord(deckDir, rev.revId).catch(() => null);
+		const hashes = new Set(rec ? Object.values(rec.files) : []);
+		revHashes.set(rev.revId, hashes);
+		for (const h of hashes) refCount.set(h, (refCount.get(h) ?? 0) + 1);
+	}
+	return { revHashes, refCount };
 }
 
 export async function runHistoryGc(
@@ -291,6 +317,8 @@ export async function runHistoryGc(
 	}
 	const kept = [...manifest.revisions];
 	let totalBytes = await computeHistoryBytes(deckDir);
+	if (kept.length <= maxRevs && totalBytes <= maxBytes) return manifest;
+	const { revHashes, refCount } = await indexRevisionObjects(deckDir, kept);
 	let removedAny = false;
 	while (kept.length > maxRevs || totalBytes > maxBytes) {
 		const evictIdx = kept.findIndex((r) => !protectedIds.has(r.revId));
@@ -298,27 +326,22 @@ export async function runHistoryGc(
 		const [evicted] = kept.splice(evictIdx, 1);
 		if (!evicted) break;
 		const revPath = await assertHistorySubpath(deckDir, "revisions", `${evicted.revId}.json`);
+		const revSize = fs.lstatSync(revPath, { throwIfNoEntry: false })?.size ?? 0;
 		await unlink(revPath).catch(() => undefined);
+		totalBytes = Math.max(0, totalBytes - revSize);
 		removedAny = true;
-		totalBytes = await computeHistoryBytes(deckDir);
-	}
-	if (!removedAny) return manifest;
-	const liveHashes = new Set<string>();
-	for (const rev of kept) {
-		const rec = await readRevisionRecord(deckDir, rev.revId);
-		for (const hash of Object.values(rec.files)) liveHashes.add(hash);
-	}
-	const objectsRoot = await assertHistorySubpath(deckDir, "objects");
-	if (fs.existsSync(objectsRoot)) {
-		for (const bucket of await readdir(objectsRoot, { withFileTypes: true })) {
-			if (!bucket.isDirectory() || bucket.isSymbolicLink()) continue;
-			const bucketDir = join(objectsRoot, bucket.name);
-			for (const f of await readdir(bucketDir, { withFileTypes: true })) {
-				if (!f.isFile() || f.isSymbolicLink() || !f.name.endsWith(".gz")) continue;
-				const hash = f.name.slice(0, -3);
-				if (!liveHashes.has(hash)) await unlink(join(bucketDir, f.name)).catch(() => undefined);
+		for (const hash of revHashes.get(evicted.revId) ?? []) {
+			const nextCount = (refCount.get(hash) ?? 1) - 1;
+			if (nextCount <= 0) {
+				refCount.delete(hash);
+				const objPath = await assertHistorySubpath(deckDir, "objects", hash.slice(0, 2), `${hash}.gz`);
+				const objSize = fs.lstatSync(objPath, { throwIfNoEntry: false })?.size ?? 0;
+				await unlink(objPath).catch(() => undefined);
+				totalBytes = Math.max(0, totalBytes - objSize);
+			} else {
+				refCount.set(hash, nextCount);
 			}
 		}
 	}
-	return { ...manifest, revisions: kept };
+	return removedAny ? { ...manifest, revisions: kept } : manifest;
 }

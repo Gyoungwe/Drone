@@ -161,6 +161,7 @@ export async function runSlidesEditAction(
 			scope,
 			...(scope === "slide" ? { slideIndex: requirePositiveInt(params.slideIndex, "slideIndex") } : {}),
 			expectedHeadRev,
+			...(acknowledgeUserEditRev ? { acknowledgeUserEditRev } : {}),
 			summary,
 			actor: "agent",
 		});

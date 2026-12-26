@@ -202,6 +202,7 @@ async function updateNotesImpl(
 			source: "notes_edit",
 			summary: params.summary?.trim() || `更新第 ${params.slideIndex} 页演讲备注`,
 			touchedSlides: [page.id],
+			touchedElements: ["__notes__"],
 			staleDerived: ["pptx"],
 			gcLimits: deps.gcLimits,
 		});
@@ -230,6 +231,7 @@ async function manageSlidesImpl(deps: SlidesMutationServiceDeps, params: proto.S
 			source: applied.source,
 			summary: applied.summary,
 			touchedSlides: applied.touchedSlides,
+			guardStemRemap: applied.guardStemRemap,
 			gcLimits: deps.gcLimits,
 		});
 		deps.watcher.bumpRevision(deck.id, "slides");
@@ -250,6 +252,7 @@ async function rollbackImpl(deps: SlidesMutationServiceDeps, params: proto.Slide
 			scope: params.scope,
 			slideStem,
 			expectedHeadRev: params.expectedHeadRev,
+			acknowledgeUserEditRev: params.acknowledgeUserEditRev,
 			summary: params.summary,
 			actor: params.actor,
 			gcLimits: deps.gcLimits,

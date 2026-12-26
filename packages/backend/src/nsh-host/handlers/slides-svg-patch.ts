@@ -13,11 +13,15 @@ import {
 } from "./slides-svg-inspect";
 import {
 	assertSafeSvgFragment,
+	assertSafeSvgTree,
+	assertSafeValue,
 	escapeXmlAttr,
 	escapeXmlText,
+	NON_EDITABLE_CONTAINERS,
 	parseSvgTree,
 	type SvgNode,
 	setAttrInOpenTag,
+	stripTagPrefix,
 	VALID_SEMANTIC_ROLES,
 } from "./slides-svg-xml";
 
@@ -57,9 +61,17 @@ export function ensureStableElementIds(svg: string): { readonly svg: string; rea
 	return { svg: out, changed: true };
 }
 
+function requireFinite(val: unknown, label: string): number {
+	if (typeof val !== "number" || !Number.isFinite(val)) {
+		fail("INVALID_ARGS", `${label} must be a finite number`);
+	}
+	return val;
+}
+
 function findNodeByIdOrPath(root: SvgNode, elementId: string): SvgNode | null {
 	const walk = (n: SvgNode): SvgNode | null => {
-		if (n.attrs.get("id")?.value === elementId || n.nodeIndexPath === elementId) return n;
+		if (NON_EDITABLE_CONTAINERS.has(stripTagPrefix(n.tag))) return null;
+		if (n !== root && (n.attrs.get("id")?.value === elementId || n.nodeIndexPath === elementId)) return n;
 		for (const c of n.children) {
 			const hit = walk(c);
 			if (hit) return hit;
@@ -83,8 +95,11 @@ function applyUpdateTextOp(
 				const attrs: string[] = [];
 				if (r.bold) attrs.push('font-weight="bold"');
 				if (r.italic) attrs.push('font-style="italic"');
-				if (r.fill) attrs.push(`fill="${escapeXmlAttr(r.fill)}"`);
-				if (r.fontSize) attrs.push(`font-size="${r.fontSize}"`);
+				if (r.fill) {
+					assertSafeValue(r.fill, "fill");
+					attrs.push(`fill="${escapeXmlAttr(r.fill)}"`);
+				}
+				if (r.fontSize !== undefined) attrs.push(`font-size="${requireFinite(r.fontSize, "fontSize")}"`);
 				const attrStr = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
 				return `<tspan${attrStr}>${escapeXmlText(r.text)}</tspan>`;
 			})
@@ -169,6 +184,8 @@ export function patchSlideSvg(
 	readonly warnings: readonly string[];
 } {
 	assertSafeSvgFragment(inputSvg);
+	const initialRoot = parseSvgTree(inputSvg);
+	if (initialRoot) assertSafeSvgTree(initialRoot);
 	if (ops.length === 0) fail("INVALID_ARGS", "At least one SlideElementOp is required");
 	let svg = ensureStableElementIds(inputSvg).svg;
 	const touched = new Set<string>();
@@ -215,6 +232,7 @@ export function patchSlideSvg(
 	assertSafeSvgFragment(svg);
 	const finalRoot = parseSvgTree(svg);
 	if (finalRoot) {
+		assertSafeSvgTree(finalRoot);
 		const vb = parseSvgViewBox(finalRoot);
 		for (const el of inspectSlideSvg(svg).elements) {
 			if (!touched.has(el.id)) continue;
