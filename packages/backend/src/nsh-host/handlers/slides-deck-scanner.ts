@@ -11,93 +11,31 @@ import type {
 import { type NshHostContext, NshHostError } from "../types";
 import { assertDeckSubpath } from "./slides-store";
 import {
+	extractSvgTitle,
 	inlineSafeSvgImages,
 	MAX_INLINE_IMAGE_BYTES,
 	MAX_SLIDE_INLINE_TOTAL_BYTES,
 	MAX_SVG_BYTES,
 	readRegularNoFollow,
+	sanitizeSvgForThumbnail,
 } from "./slides-svg";
 import { detectRasterMagic } from "./workspace-image-thumbnail";
 
-export { inlineSafeSvgImages, MAX_INLINE_IMAGE_BYTES, MAX_SLIDE_INLINE_TOTAL_BYTES, MAX_SVG_BYTES };
+export {
+	extractSvgTitle,
+	inlineSafeSvgImages,
+	MAX_INLINE_IMAGE_BYTES,
+	MAX_SLIDE_INLINE_TOTAL_BYTES,
+	MAX_SVG_BYTES,
+};
 
 export const MAX_THUMB_CACHE_ENTRIES = 64;
 export const MAX_THUMB_CACHE_BYTES = 32 * 1024 * 1024;
 export const MAX_SVG_THUMB_BYTES = 2 * 1024 * 1024;
 
-const MAX_TITLE_SCAN_BYTES = 64 * 1024;
-const MAX_TAG_LEN = 16 * 1024;
-const MAX_TEXT_CANDIDATES = 24;
 const NATURAL_COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const TOTAL_NOTES_HEADING_RE = /^#{2,3}\s+(?:slide\s*(\d+)\b|第\s*(\d+)\s*页(?:\s|[：:.\-–—]|$))/iu;
-const PAGE_COUNTER_RE =
-	/^(?:(?:slide|page|p\.?|第)\s*)?\d+(?:\s*页)?(?:\s*(?:[/·\-–—]|of)\s*(?:共\s*)?\d+(?:\s*页)?)?$/iu;
-const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", colon: ":" };
-
-function decodeXmlEntities(raw: string): string {
-	return raw.replaceAll(/&#x([0-9a-f]+);|&#(\d+);|&(amp|lt|gt|quot|apos|colon);/giu, (m, hex, dec, named) =>
-		hex
-			? String.fromCodePoint(Number.parseInt(hex, 16) & 0x10ffff)
-			: dec
-				? String.fromCodePoint(Number.parseInt(dec, 10) & 0x10ffff)
-				: (XML_ENTITIES[String(named ?? "").toLowerCase()] ?? m),
-	);
-}
-
-function findMeaningfulTagText(slice: string, tagName: string): string | null {
-	const lower = slice.toLowerCase();
-	const openPrefix = `<${tagName}`;
-	const closeTag = `</${tagName}>`;
-	let pos = 0;
-	let checked = 0;
-	while (pos < lower.length && checked < MAX_TEXT_CANDIDATES) {
-		const start = lower.indexOf(openPrefix, pos);
-		if (start < 0) return null;
-		const after = lower[start + openPrefix.length];
-		if (after && !/[\s/>]/u.test(after)) {
-			pos = start + openPrefix.length;
-			continue;
-		}
-		const gt = lower.indexOf(">", start + openPrefix.length);
-		if (gt < 0 || gt - start > MAX_TAG_LEN) return null;
-		if (slice[gt - 1] === "/") {
-			pos = gt + 1;
-			continue;
-		}
-		const end = lower.indexOf(closeTag, gt + 1);
-		if (end < 0) return null;
-		pos = end + closeTag.length;
-		const raw = slice.slice(gt + 1, end).replaceAll(/<[^>]*>/gu, " ");
-		const text = decodeXmlEntities(raw.replaceAll(/\s+/gu, " ").trim()).slice(0, 80);
-		if (!text) continue;
-		checked++;
-		if (/[\p{L}\p{N}]/u.test(text) && !PAGE_COUNTER_RE.test(text)) return text;
-	}
-	return null;
-}
-
-export function extractSvgTitle(svgText: string, fallback: string): string {
-	const head = svgText.length > MAX_TITLE_SCAN_BYTES ? svgText.slice(0, MAX_TITLE_SCAN_BYTES) : svgText;
-	return findMeaningfulTagText(head, "title") ?? findMeaningfulTagText(head, "text") ?? fallback;
-}
-
-function sanitizeSvgForThumbnail(raw: string): string {
-	let out = "";
-	const lower = raw.toLowerCase();
-	for (let pos = 0; pos < raw.length; ) {
-		const idx = lower.indexOf("<script", pos);
-		if (idx < 0) {
-			out += raw.slice(pos);
-			break;
-		}
-		out += raw.slice(pos, idx);
-		const gt = lower.indexOf(">", idx + 7);
-		if (gt < 0) break;
-		const end = raw[gt - 1] === "/" ? gt + 1 : lower.indexOf("</script>", gt + 1);
-		pos = raw[gt - 1] === "/" ? end : end < 0 ? raw.length : end + 9;
-	}
-	return out.replaceAll(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, "");
-}
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 async function scanPptxFiles(deckDir: string): Promise<SlidePptxFileSummary[]> {
 	const out: SlidePptxFileSummary[] = [];
@@ -285,9 +223,12 @@ async function loadThumbDataUrl(
 		return mime ? `data:${mime};base64,${buf.toString("base64")}` : null;
 	}
 	try {
-		const rawSvg = readRegularNoFollow(filePath, MAX_SVG_THUMB_BYTES).toString("utf8");
-		const inlined = await inlineSafeSvgImages(ctx, deck, filePath, rawSvg);
-		const buf = Buffer.from(sanitizeSvgForThumbnail(inlined), "utf8");
+		const rawBuf = readRegularNoFollow(filePath, MAX_SVG_THUMB_BYTES);
+		const rawSvg = UTF8_FATAL_DECODER.decode(rawBuf);
+		const sanitized = sanitizeSvgForThumbnail(rawSvg);
+		if (!sanitized) return null;
+		const inlined = await inlineSafeSvgImages(ctx, deck, filePath, sanitized);
+		const buf = Buffer.from(inlined, "utf8");
 		if (buf.byteLength > MAX_SVG_THUMB_BYTES) return null;
 		return `data:image/svg+xml;base64,${buf.toString("base64")}`;
 	} catch {

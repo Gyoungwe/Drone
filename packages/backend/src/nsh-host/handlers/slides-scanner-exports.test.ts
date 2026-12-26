@@ -145,7 +145,7 @@ it("P2-2: readThumbnail falls back to sanitized SVG data URL with LRU caching an
 	const svgDir = join(deck.deckDir, "svg_final");
 	await mkdir(svgDir, { recursive: true });
 	const cleanSvg =
-		'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>evil()</script><text>组会快速模板</text></svg>';
+		'<svg/onload="alert(1)" xmlns="http://www.w3.org/2000/svg"><rect x="0"onclick="alert(2)"/><text>组会快速模板</text></svg>';
 	await writeFile(join(svgDir, "01_cover.svg"), cleanSvg, "utf8");
 	const hugeSvg = `<svg><text>Big</text><!--${"x".repeat(MAX_SVG_THUMB_BYTES + 128)}--></svg>`;
 	await writeFile(join(svgDir, "02_huge.svg"), hugeSvg, "utf8");
@@ -162,8 +162,8 @@ it("P2-2: readThumbnail falls back to sanitized SVG data URL with LRU caching an
 	expect(first.dataUrl).toMatch(/^data:image\/svg\+xml;base64,/u);
 	const decoded = Buffer.from(String(first.dataUrl).split(",")[1] ?? "", "base64").toString("utf8");
 	expect(decoded).toContain("组会快速模板");
-	expect(decoded).not.toContain("<script");
 	expect(decoded).not.toContain("onload=");
+	expect(decoded).not.toContain("onclick=");
 	expect(cache.size().entries).toBe(1);
 
 	// Second read hits LRU cache without growing entry count
@@ -199,4 +199,41 @@ it("P2-4a: extractSvgTitle skips pure page-counter labels and extracts meaningfu
 
 	const onlyCounters = "<svg><text>01 / 02</text><text>Slide 1 of 2</text></svg>";
 	expect(extractSvgTitle(onlyCounters, "01_cover")).toBe("01_cover");
+});
+
+it("P1/P2/P3-5: rejects symlinked exports dir, dangerous SVG payloads, oversized tags, and invalid UTF-8", async ({
+	onTestFinished,
+}) => {
+	const { root, ctx, deck } = await makeFixture(onTestFinished);
+	if (process.platform !== "win32") {
+		const extExports = join(root, "outside-exports");
+		await mkdir(extExports, { recursive: true });
+		await writeFile(join(extExports, "leak.pptx"), VALID_PPTX);
+		await symlink(extExports, join(deck.deckDir, "exports"));
+		const snap = await scanDeckArtifacts(deck as never, 1);
+		expect(snap.pptxFiles).toEqual([]);
+	}
+
+	const svgDir = join(deck.deckDir, "svg_output");
+	await mkdir(svgDir, { recursive: true });
+	const payloads: Array<[string, string | Buffer]> = [
+		["01_ns_script.svg", "<svg><svg:script>alert(1)</svg:script></svg>"],
+		["02_foreign.svg", "<svg><foreignObject><iframe src='x'/></foreignObject></svg>"],
+		["03_smil.svg", '<svg><set attributeName="href" to="javascript:alert(1)"/></svg>'],
+		["04_xhrf.svg", '<svg xmlns:x="http://www.w3.org/1999/xlink"><a x:href="javascript:alert(1)"/></svg>'],
+		["05_long_tag.svg", `<svg><rect data-x="${"a".repeat(17_000)}"/></svg>`],
+		[
+			"06_bad_utf8.svg",
+			Buffer.from([0x3c, 0x73, 0x76, 0x67, 0x3e, 0xff, 0xfe, 0x3c, 0x2f, 0x73, 0x76, 0x67, 0x3e]),
+		],
+		["07_non_svg.svg", "<html><body>not svg</body></html>"],
+		["08_unicode_script.svg", '<svg><text>\u0130\u0130</text><script data-x="/>">alert(1)</script ></svg>'],
+	];
+	for (const [name, content] of payloads) await writeFile(join(svgDir, name), content);
+
+	const cache = createSlideThumbnailCache(16, 8 * 1024 * 1024);
+	for (let i = 1; i <= payloads.length; i++) {
+		const res = await cache.readThumbnail(ctx, deck as never, i, 1);
+		expect(res.dataUrl, `payload #${i} (${payloads[i - 1]?.[0]}) must fail closed`).toBeNull();
+	}
 });

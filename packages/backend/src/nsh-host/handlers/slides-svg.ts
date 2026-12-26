@@ -12,9 +12,22 @@ export const MAX_SLIDE_INLINE_TOTAL_BYTES = 8 * 1024 * 1024;
 
 const MAX_TITLE_SCAN_BYTES = 64 * 1024;
 const MAX_TAG_LEN = 16 * 1024;
+const MAX_TEXT_CANDIDATES = 24;
 const SAFE_READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/iu;
 const SCHEME_OR_ABS_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|\\)/iu;
+const PAGE_COUNTER_RE =
+	/^(?:(?:slide|page|p\.?|第)\s*)?\d+(?:\s*页)?(?:\s*(?:[/·\-–—]|of)\s*(?:共\s*)?\d+(?:\s*页)?)?$/iu;
+const FORBIDDEN_SVG_TAGS = new Set(
+	"script,foreignobject,iframe,object,embed,animate,set,animatemotion,animatetransform".split(","),
+);
+const URI_ATTR_LOCAL_NAMES = new Set(["href", "src", "to", "from", "values"]);
+const DANGEROUS_URI_RE = /^(?:javascript|vbscript):|^data:text\/html/iu;
+
+function localXmlName(raw: string): string {
+	const lower = raw.toLowerCase();
+	return lower.includes(":") ? (lower.split(":").at(-1) ?? lower) : lower;
+}
 
 function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
@@ -69,7 +82,8 @@ function findTagTextLinear(slice: string, tagName: string): string | null {
 	const openPrefix = `<${tagName}`;
 	const closeTag = `</${tagName}>`;
 	let pos = 0;
-	while (pos < lower.length) {
+	let checked = 0;
+	while (pos < lower.length && checked < MAX_TEXT_CANDIDATES) {
 		const start = lower.indexOf(openPrefix, pos);
 		if (start < 0) return null;
 		const after = lower[start + openPrefix.length];
@@ -85,9 +99,11 @@ function findTagTextLinear(slice: string, tagName: string): string | null {
 		}
 		const end = lower.indexOf(closeTag, gt + 1);
 		if (end < 0) return null;
-		const text = stripTagsLinear(slice.slice(gt + 1, end));
-		if (text) return decodeXmlEntities(text).slice(0, 80);
 		pos = end + closeTag.length;
+		const text = decodeXmlEntities(stripTagsLinear(slice.slice(gt + 1, end))).slice(0, 80);
+		if (!text) continue;
+		checked++;
+		if (/[\p{L}\p{N}]/u.test(text) && !PAGE_COUNTER_RE.test(text)) return text;
 	}
 	return null;
 }
@@ -95,6 +111,113 @@ function findTagTextLinear(slice: string, tagName: string): string | null {
 export function extractSvgTitle(svgText: string, fallback: string): string {
 	const head = svgText.length > MAX_TITLE_SCAN_BYTES ? svgText.slice(0, MAX_TITLE_SCAN_BYTES) : svgText;
 	return findTagTextLinear(head, "title") ?? findTagTextLinear(head, "text") ?? fallback;
+}
+
+function findTagEndLinear(src: string, lt: number): number {
+	const limit = Math.min(src.length, lt + MAX_TAG_LEN + 1);
+	let quote = "";
+	for (let i = lt + 1; i < limit; i++) {
+		const ch = src[i];
+		if (quote) {
+			if (ch === quote) quote = "";
+		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === ">") return i;
+	}
+	return -1;
+}
+
+function isUnsafeAttrValue(localAttr: string, rawVal: string): boolean {
+	const norm = decodeXmlEntities(rawVal).replaceAll(/[\s\p{Cc}]+/gu, "");
+	if (URI_ATTR_LOCAL_NAMES.has(localAttr) && DANGEROUS_URI_RE.test(norm)) return true;
+	if (localAttr !== "style") return false;
+	const lower = norm.toLowerCase();
+	return lower.includes("@import") || lower.includes("javascript:") || lower.includes("vbscript:");
+}
+
+function sanitizeOpenTagAttrs(tag: string, nameEnd: number): string | null {
+	const selfClose = tag.endsWith("/>");
+	const limit = selfClose ? tag.length - 2 : tag.length - 1;
+	let out = tag.slice(0, nameEnd);
+	for (let i = nameEnd; i < limit; ) {
+		while (i < limit && /[\s/]/u.test(tag[i] ?? "")) i++;
+		if (i >= limit) break;
+		const keyStart = i;
+		while (i < limit && !/[\s=/>]/u.test(tag[i] ?? "")) i++;
+		const rawAttrName = tag.slice(keyStart, i);
+		if (!rawAttrName) {
+			i++;
+			continue;
+		}
+		const lowerAttr = rawAttrName.toLowerCase();
+		const localAttr = localXmlName(rawAttrName);
+		while (i < limit && /\s/u.test(tag[i] ?? "")) i++;
+		let hasValue = false;
+		let rawVal = "";
+		let quote = "";
+		if (tag[i] === "=") {
+			hasValue = true;
+			i++;
+			while (i < limit && /\s/u.test(tag[i] ?? "")) i++;
+			const q = tag[i];
+			if (q === '"' || q === "'") {
+				quote = q;
+				const close = tag.indexOf(q, i + 1);
+				if (close < 0 || close >= limit) return null;
+				rawVal = tag.slice(i + 1, close);
+				i = close + 1;
+			} else {
+				const valStart = i;
+				while (i < limit && !/[\s/>]/u.test(tag[i] ?? "")) i++;
+				rawVal = tag.slice(valStart, i);
+			}
+		}
+		if (lowerAttr.startsWith("on") || localAttr.startsWith("on")) continue;
+		if (hasValue && isUnsafeAttrValue(localAttr, rawVal)) return null;
+		out += hasValue ? ` ${rawAttrName}=${quote}${rawVal}${quote}` : ` ${rawAttrName}`;
+	}
+	return `${out}${selfClose ? "/>" : ">"}`;
+}
+
+export function sanitizeSvgForThumbnail(raw: string): string | null {
+	let out = "";
+	let hasSvgRoot = false;
+	for (let cursor = 0; cursor < raw.length; ) {
+		const lt = raw.indexOf("<", cursor);
+		if (lt < 0) return hasSvgRoot ? out + raw.slice(cursor) : null;
+		out += raw.slice(cursor, lt);
+		if (raw.startsWith("<!--", lt) || raw.startsWith("<![CDATA[", lt)) {
+			const isCdata = raw.startsWith("<![CDATA[", lt);
+			const end = raw.indexOf(isCdata ? "]]>" : "-->", lt + (isCdata ? 9 : 4));
+			if (end < 0) return null;
+			out += raw.slice(lt, end + 3);
+			cursor = end + 3;
+			continue;
+		}
+		const gt = findTagEndLinear(raw, lt);
+		if (gt < 0) return null;
+		const tag = raw.slice(lt, gt + 1);
+		cursor = gt + 1;
+		const first = tag[1] ?? "";
+		if (first === "?" || first === "!") {
+			out += tag;
+			continue;
+		}
+		if (first === "/") {
+			const local = localXmlName(tag.slice(2, -1).trim());
+			if (!local || FORBIDDEN_SVG_TAGS.has(local)) return null;
+			out += tag;
+			continue;
+		}
+		let nameEnd = 1;
+		while (nameEnd < tag.length - 1 && !/[\s/>]/u.test(tag[nameEnd] ?? "")) nameEnd++;
+		const localName = localXmlName(tag.slice(1, nameEnd));
+		if (!localName || FORBIDDEN_SVG_TAGS.has(localName)) return null;
+		if (localName === "svg") hasSvgRoot = true;
+		const cleaned = sanitizeOpenTagAttrs(tag, nameEnd);
+		if (cleaned === null) return null;
+		out += cleaned;
+	}
+	return hasSvgRoot ? out : null;
 }
 
 function assertSafeStyleUrls(styleText: string): void {
