@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { assertSafeNativePayload, buildNativeFallbackSvg } from "./slides-svg-builders";
 import {
 	diffSlideSvgElements,
 	ensureStableElementIds,
@@ -208,4 +209,124 @@ it("P1-3, P2-3, P3-2: blocks namespaced forbidden tags, entity-encoded URIs, vbs
 	expect(() => patchSlideSvg(SAMPLE_SVG, [{ op: "delete", elementId: "svg/0" }])).toThrow(
 		/Element not found/i,
 	);
+});
+
+it("P0-1 & P0-2: validates ppt-master v8.2.0 table and chart contracts", () => {
+	expect(() =>
+		assertSafeNativePayload("table", {
+			schema: "ppt-master.semantic-table.v2",
+			hasHeader: true,
+			columns: ["Gene", "Value"],
+			rows: [["TP53", "2.4"]],
+		}),
+	).toThrow(/unsupported field\(s\): hasHeader/i);
+
+	expect(() =>
+		assertSafeNativePayload("table", {
+			headers: ["Gene", "Value"],
+			rows: [["TP53", "2.4"]],
+		}),
+	).toThrow(/unsupported field\(s\): headers/i);
+
+	expect(() =>
+		assertSafeNativePayload("table", {
+			schema: "ppt-master.semantic-table.v2",
+			columns: ["Gene", "Fold Change"],
+			rows: [
+				["TP53", "2.4x"],
+				["BRCA1", "1.8x"],
+			],
+		}),
+	).not.toThrow();
+
+	expect(() =>
+		assertSafeNativePayload("table", {
+			schema: "ppt-master.semantic-table.v2",
+			header_rows: 0,
+			rows: [
+				["Alpha", "10"],
+				["Beta", "20"],
+			],
+		}),
+	).not.toThrow();
+
+	for (const badType of ["clustered_column", "stacked_column", "stacked_bar", "column3d"]) {
+		expect(() =>
+			assertSafeNativePayload("chart", {
+				type: badType,
+				categories: ["A", "B"],
+				series: [{ name: "S1", values: [1, 2] }],
+			}),
+		).toThrow(/not supported/i);
+	}
+
+	expect(() =>
+		assertSafeNativePayload("chart", {
+			type: "column",
+			grouping: "clustered",
+			categories: ["Ctrl", "Treat"],
+			series: [{ name: "Cohort A", values: [12, 26] }],
+		}),
+	).not.toThrow();
+});
+
+it("P0-1 & P0-2: buildNativeFallbackSvg renders table cells and chart bar/line geometry", () => {
+	const tableSvg = buildNativeFallbackSvg(
+		"table",
+		{ x: 40, y: 80, w: 500, h: 180 },
+		{
+			schema: "ppt-master.semantic-table.v2",
+			columns: ["Gene", "Fold Change"],
+			rows: [
+				["TP53", "2.4x"],
+				["BRCA1", "1.8x"],
+			],
+		},
+	);
+	expect(tableSvg).toContain("Gene");
+	expect(tableSvg).toContain("TP53");
+	expect(tableSvg).toContain("BRCA1");
+	expect(tableSvg).not.toContain("Col 1");
+
+	const headlessTableSvg = buildNativeFallbackSvg(
+		"table",
+		{ x: 40, y: 80, w: 500, h: 140 },
+		{
+			schema: "ppt-master.semantic-table.v2",
+			header_rows: 0,
+			rows: [["RowOne", "42"]],
+		},
+	);
+	expect(headlessTableSvg).toContain("RowOne");
+	expect(headlessTableSvg).not.toContain('fill="#1E3A5F"');
+
+	const colChartSvg = buildNativeFallbackSvg(
+		"chart",
+		{ x: 600, y: 80, w: 520, h: 280 },
+		{
+			type: "column",
+			grouping: "clustered",
+			title: "Expression <A&B>",
+			categories: ["Ctrl", "Treat"],
+			series: [{ name: "Cohort A", values: [14, 28] }],
+		},
+	);
+	expect(colChartSvg).toContain("Expression &lt;A&amp;B&gt;");
+	expect(colChartSvg).toContain("<line ");
+	expect(colChartSvg).toContain('fill="#2563EB"');
+	expect(colChartSvg).toContain("Ctrl");
+	expect(colChartSvg).not.toContain("<script");
+
+	const lineChartSvg = buildNativeFallbackSvg(
+		"chart",
+		{ x: 600, y: 80, w: 520, h: 280 },
+		{
+			type: "line",
+			title: "Trend",
+			categories: ["T0", "T1", "T2"],
+			series: [{ name: "Rate", values: [5, 12, 18] }],
+		},
+	);
+	expect(lineChartSvg).toContain("<polyline ");
+	expect(lineChartSvg).toContain("<circle ");
 });

@@ -171,18 +171,74 @@ export function inspectPptxNativeObjects(pptxPath: string): {
 	}
 }
 
-function extractWarnings(stdout: string, stderr: string): string[] {
+const ROUTINE_EXPORT_NOTICE_PATTERNS: readonly RegExp[] = [
+	/\bquality_gate=not-provided\b/iu,
+	/\bdangerous_nonconforming_svg_export(?:=enabled)?\b/iu,
+	/\bdangerous nonconforming SVG export\b/iu,
+	/--enable-dangerous-nonconforming-svg-export\b/iu,
+	/--native-charts-and-tables\s+replaces\s+shape-based\s+SVG\s+fallbacks\b/iu,
+	/\bno deck language declared\b/iu,
+	/^\s*\[POSTFLIGHT\]\s+status=.*\bwarning_categories=\d+/iu,
+];
+
+function isRoutineExportNotice(line: string): boolean {
+	if (ROUTINE_EXPORT_NOTICE_PATTERNS.some((re) => re.test(line))) return true;
+	if (
+		/--native-charts-and-tables\b/iu.test(line) &&
+		!/\b(?:error|fail(?:ed)?|block(?:s|ed)?|invalid|cannot|unsupported|missing|fallback|degraded)\b/iu.test(
+			line,
+		)
+	) {
+		return true;
+	}
+	return false;
+}
+
+export function extractWarnings(stdout: string, stderr: string): string[] {
 	const out: string[] = [];
+	const seen = new Set<string>();
 	const combined = `${stdout}\n${stderr}`.split(/\r?\n/u);
 	for (const raw of combined) {
 		const line = raw.trim();
-		if (!line) continue;
+		if (!line || isRoutineExportNotice(line)) continue;
 		if (/\b(?:warn(?:ing)?|fallback|degraded)\b/iu.test(line)) {
-			out.push(line.slice(0, 240));
-			if (out.length >= 20) break;
+			const clipped = line.slice(0, 240);
+			if (seen.has(clipped)) continue;
+			seen.add(clipped);
+			out.push(clipped);
+			if (out.length >= 12) break;
 		}
 	}
 	return out;
+}
+
+const ERROR_LINE_RE =
+	/^(?:error|fatal|svgnativeconversionerror|runtimeerror|valueerror|typeerror|keyerror|nativemarkerattributeerror|formulacompileerror)\s*:|\b(?:SvgNativeConversionError|RuntimeError|ValueError|TypeError|KeyError|NativeMarkerAttributeError|FormulaCompileError)\s*:/iu;
+
+export function formatExportFailure(stdout: string, stderr: string, exitCode: number): string {
+	const lines = `${stderr}\n${stdout}`
+		.split(/\r?\n/u)
+		.map((l) => l.trim())
+		.filter(Boolean);
+	const errorLines: string[] = [];
+	const otherLines: string[] = [];
+	const warningLines: string[] = [];
+	for (const line of lines) {
+		if (/^warning\s*:/iu.test(line)) {
+			if (!isRoutineExportNotice(line)) warningLines.push(line);
+			continue;
+		}
+		if (ERROR_LINE_RE.test(line)) {
+			errorLines.push(line);
+			continue;
+		}
+		if (!isRoutineExportNotice(line)) {
+			otherLines.push(line);
+		}
+	}
+	const prioritized = [...errorLines, ...otherLines, ...warningLines];
+	const message = (prioritized.length > 0 ? prioritized : lines).join("\n").slice(0, 600);
+	return message || `exit code ${exitCode}`;
 }
 
 export async function exportDeckToNativePptx(
@@ -237,7 +293,7 @@ export async function exportDeckToNativePptx(
 		timeoutMs: deps.timeoutMs ?? EXPORT_TIMEOUT_MS,
 	});
 	if (res.exitCode !== 0) {
-		const diag = (res.stderr || res.stdout).trim().slice(0, 600) || `exit code ${res.exitCode}`;
+		const diag = formatExportFailure(res.stdout, res.stderr, res.exitCode);
 		fail("EXPORT_FAILED", `PPTX 导出失败：${diag}`);
 	}
 	const outStat = fs.lstatSync(outputPath, { throwIfNoEntry: false });
