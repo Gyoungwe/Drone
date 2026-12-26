@@ -7,8 +7,8 @@ export function buildMobileWebManifest(): string {
 		short_name: "Drone",
 		start_url: "/",
 		display: "standalone",
-		background_color: "#F7F6F2",
-		theme_color: "#F7F6F2",
+		background_color: "#FAF8F3",
+		theme_color: "#FAF8F3",
 	});
 }
 
@@ -22,7 +22,7 @@ export function renderMobileWebHtml(options: MobileWebBuildOptions = {}): string
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F6F2">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAF8F3">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141412">
 <link rel="manifest" href="/manifest.json">
 <title>Drone Mobile</title>

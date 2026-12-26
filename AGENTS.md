@@ -35,9 +35,13 @@
 
 2.我在这个worktree工作时，设计完直接重启让我看
 
-## 前端与视觉规范说明
+## 前端视觉与移动 Web 网关设计规范
 
-前端 UI 已整体迁至 `Gyoungwe/drone-nsh`；本仓不再包含旧 Electron `packages/desktop` 渲染器代码。视觉规范参考 [visual-language.md](docs/design/visual-language.md) 与 [splash.md](docs/design/splash.md)，跨仓前端界面修改请在 `Gyoungwe/drone-nsh` 中执行并验收。
+- **唯一设计规范事实源**：原生桌面前端 UI 已整体迁至 `Gyoungwe/drone-nsh`（本仓不再包含旧 Electron `packages/desktop` 渲染器代码）。全套科研工作台视觉与交互规范以 `../drone-nsh/DESIGN.md` 为唯一事实源，跨工具执行指引见 [drone-ui-design](.agents/skills/drone-ui-design/SKILL.md)（历史参考见 [visual-language.md](docs/design/visual-language.md) 与 [splash.md](docs/design/splash.md)）；严禁在本仓复制整份 Token 表造成双轨漂移，桌面端界面改动请在 `Gyoungwe/drone-nsh` 中执行并验收。
+- **移动 Web 网关强制约束**：修改 `packages/backend/src/nsh-host/mobile-gateway/mobile-web-styles*.ts` 及本仓任何移动 Web / WebView 视图时，必须满足以下三项：
+  1. **同源 Token 与断点对齐**：色彩（Warm Alabaster 精确色值，零冷蓝）、圆角（`RADIUS` 8 级）、4px 间距与 M3 5 档断点（`@media (min-width: 600px / 840px)`）严格与 `../drone-nsh/DESIGN.md` 同源对齐。
+  2. **正交 Web 校验**：结合 `modern-web-guidance` 校验浏览器现代 CSS/HTML 最佳实践（仅作用于 Web 视图，与 `drone-nsh` 原生 TSX 正交）。
+  3. **实机双端对比验收**：验收必须交付手机（`390×844`）与平板（`768×1024`）2× Retina Before/After 对比图。
 
 ## 反膨胀红线（必须遵守）
 

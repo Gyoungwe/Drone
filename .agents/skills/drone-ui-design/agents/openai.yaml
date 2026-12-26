@@ -1,0 +1,4 @@
+interface:
+  display_name: "Drone UI design (cross-repo)"
+  short_description: "Align Drone mobile Web gateway styles with ../drone-nsh/DESIGN.md"
+  default_prompt: "Use $drone-ui-design to align mobile-gateway/ or WebView HTML/CSS in Drone with ../drone-nsh/DESIGN.md and modern-web-guidance."
