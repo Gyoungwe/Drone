@@ -4,7 +4,60 @@ import type {
 	SlideNativePayloadKind,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { NshHostError } from "../types";
+import { buildNativeFallbackSvg } from "./slides-svg-fallback";
 import { assertSafeValue, escapeXmlAttr, escapeXmlText, FORBIDDEN_CHART_TYPES } from "./slides-svg-xml";
+
+export { buildNativeFallbackSvg };
+
+export const SEMANTIC_TABLE_SCHEMA = "ppt-master.semantic-table.v2";
+
+export const ALLOWED_TABLE_TOP_LEVEL_KEYS = new Set([
+	"schema",
+	"name",
+	"x",
+	"y",
+	"width",
+	"height",
+	"strict_grid",
+	"header_rows",
+	"column_widths",
+	"row_heights",
+	"style",
+	"defaults",
+	"cell_styles",
+	"columns",
+	"rows",
+]);
+
+export const ALLOWED_CHART_TYPES = new Set([
+	"area",
+	"bar",
+	"box_whisker",
+	"bubble",
+	"column",
+	"combo",
+	"doughnut",
+	"funnel",
+	"histogram",
+	"line",
+	"of_pie",
+	"pareto",
+	"pie",
+	"radar",
+	"scatter",
+	"stock",
+	"sunburst",
+	"treemap",
+	"waterfall",
+]);
+
+export const ALLOWED_CHART_GROUPINGS = new Set([
+	"clustered",
+	"stacked",
+	"percent_stacked",
+	"percentStacked",
+	"standard",
+]);
 
 function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
@@ -26,6 +79,57 @@ function assertValidBbox(bbox: SlideBbox): SlideBbox {
 	};
 }
 
+function validateChartPayload(payload: Readonly<Record<string, unknown>>): void {
+	const chartType = typeof payload.type === "string" ? payload.type.trim().toLowerCase() : "";
+	if (!chartType) fail("INVALID_ARGS", "Chart nativeJson requires a non-empty 'type'");
+	if (FORBIDDEN_CHART_TYPES.has(chartType) || !ALLOWED_CHART_TYPES.has(chartType)) {
+		fail("UNSUPPORTED_CHART_TYPE", `Chart type '${chartType}' is not supported in native PowerPoint export`);
+	}
+	if (payload.grouping !== undefined) {
+		const grouping = typeof payload.grouping === "string" ? payload.grouping.trim() : "";
+		if (!grouping || !ALLOWED_CHART_GROUPINGS.has(grouping)) {
+			fail("INVALID_ARGS", `Chart grouping '${String(payload.grouping)}' is not supported`);
+		}
+		if ((chartType === "bar" || chartType === "column") && grouping === "standard") {
+			fail("INVALID_ARGS", `Chart type '${chartType}' does not support grouping 'standard'`);
+		}
+		if ((chartType === "area" || chartType === "line") && grouping === "clustered") {
+			fail("INVALID_ARGS", `Chart type '${chartType}' does not support grouping 'clustered'`);
+		}
+	}
+}
+
+function validateTablePayload(payload: Readonly<Record<string, unknown>>): void {
+	if (payload.schema !== undefined && payload.schema !== SEMANTIC_TABLE_SCHEMA) {
+		fail("INVALID_ARGS", `Table nativeJson schema must be '${SEMANTIC_TABLE_SCHEMA}'`);
+	}
+	const unknown = Object.keys(payload)
+		.filter((key) => !ALLOWED_TABLE_TOP_LEVEL_KEYS.has(key))
+		.sort();
+	if (unknown.length > 0) {
+		fail("INVALID_ARGS", `Table nativeJson contains unsupported field(s): ${unknown.join(", ")}`);
+	}
+	if (payload.header_rows !== undefined) {
+		const hr = payload.header_rows;
+		if (typeof hr !== "number" || !Number.isInteger(hr) || hr < 0) {
+			fail("INVALID_ARGS", "Table nativeJson 'header_rows' must be a non-negative integer");
+		}
+	}
+	if (payload.columns !== undefined && !Array.isArray(payload.columns)) {
+		fail("INVALID_ARGS", "Table nativeJson 'columns' must be an array");
+	}
+	if (payload.rows !== undefined) {
+		if (!Array.isArray(payload.rows) || payload.rows.some((r) => !Array.isArray(r))) {
+			fail("INVALID_ARGS", "Table nativeJson 'rows' must be an array of row arrays");
+		}
+	}
+	const hasCols = Array.isArray(payload.columns) && payload.columns.length > 0;
+	const hasRows = Array.isArray(payload.rows) && payload.rows.length > 0;
+	if (!hasCols && !hasRows) {
+		fail("INVALID_ARGS", "Table nativeJson requires non-empty 'columns' or 'rows'");
+	}
+}
+
 export function assertSafeNativePayload(
 	kind: SlideNativePayloadKind,
 	payload: Readonly<Record<string, unknown>>,
@@ -38,63 +142,13 @@ export function assertSafeNativePayload(
 		fail("UNSAFE_SVG", "Native JSON payload must not contain CDATA terminator ']]>'");
 	}
 	if (kind === "chart") {
-		const chartType = typeof payload.type === "string" ? payload.type.trim().toLowerCase() : "";
-		if (!chartType) fail("INVALID_ARGS", "Chart nativeJson requires a non-empty 'type'");
-		if (FORBIDDEN_CHART_TYPES.has(chartType)) {
-			fail(
-				"UNSUPPORTED_CHART_TYPE",
-				`Chart type '${chartType}' is not supported in native PowerPoint export`,
-			);
-		}
+		validateChartPayload(payload);
 	} else if (kind === "table") {
-		const hasCols = Array.isArray(payload.columns) && payload.columns.length > 0;
-		const hasRows = Array.isArray(payload.rows) && payload.rows.length > 0;
-		if (!hasCols && !hasRows) {
-			fail("INVALID_ARGS", "Table nativeJson requires non-empty 'columns' or 'rows'");
-		}
+		validateTablePayload(payload);
 	} else if (kind === "formula") {
 		const latex = typeof payload.latex === "string" ? payload.latex.trim() : "";
 		if (!latex) fail("INVALID_ARGS", "Formula nativeJson requires non-empty 'latex'");
 	}
-}
-
-function buildNativeFallbackSvg(
-	kind: SlideNativePayloadKind,
-	bbox: SlideBbox,
-	payload: Readonly<Record<string, unknown>>,
-): string {
-	const { x, y, w, h } = bbox;
-	if (kind === "formula") {
-		const latex = String(payload.latex ?? "");
-		const fontSize = typeof payload.font_size === "number" ? payload.font_size : 36;
-		const color = typeof payload.color === "string" ? payload.color : "#173B57";
-		const cx = Math.round(x + w / 2);
-		const cy = Math.round(y + h / 2 + fontSize * 0.35);
-		const preview =
-			typeof payload.preview === "string" && payload.preview.trim()
-				? payload.preview.trim()
-				: latex.replaceAll("\\", "");
-		return `<text x="${cx}" y="${cy}" text-anchor="middle" font-size="${fontSize}" fill="${escapeXmlAttr(color)}">${escapeXmlText(preview || "formula")}</text>`;
-	}
-	if (kind === "table") {
-		const cols = Array.isArray(payload.columns) ? payload.columns.map(String) : ["Col 1", "Col 2"];
-		const rows = Array.isArray(payload.rows) ? payload.rows : [];
-		const colW = Math.max(20, Math.round(w / Math.max(1, cols.length)));
-		const rowCount = Math.max(1, rows.length + 1);
-		const rowH = Math.max(20, Math.round(h / rowCount));
-		const parts = [
-			`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>`,
-			`<rect x="${x}" y="${y}" width="${w}" height="${rowH}" fill="#1E3A5F"/>`,
-		];
-		cols.forEach((col, ci) => {
-			parts.push(
-				`<text x="${x + ci * colW + 10}" y="${y + Math.round(rowH * 0.65)}" font-size="14" font-weight="bold" fill="#FFFFFF">${escapeXmlText(col)}</text>`,
-			);
-		});
-		return parts.join("");
-	}
-	const title = typeof payload.title === "string" ? payload.title : "Chart";
-	return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/><text x="${x + 16}" y="${y + 28}" font-size="16" font-weight="bold" fill="#1E293B">${escapeXmlText(title)}</text>`;
 }
 
 export function buildNativeGroupSvg(
@@ -113,7 +167,7 @@ export function buildNativeGroupSvg(
 		...nativeJson,
 	};
 	if (kind === "table") {
-		merged.schema = merged.schema ?? "ppt-master.semantic-table.v2";
+		merged.schema = merged.schema ?? SEMANTIC_TABLE_SCHEMA;
 	}
 	if (kind === "formula") {
 		merged.display = merged.display ?? "block";
