@@ -116,13 +116,52 @@ describe("emil-design-eng craft polish", () => {
 		expect(outsideTokens).not.toMatch(/#[0-9a-f]{3,6}\b|rgba?\(/i);
 	});
 
-	it("ships semi-transparent hairline borders, sheet drag grabber with momentum velocity dismissal (>0.11), and visibility-aware toast timer pause", () => {
+	it("ships Warm Alabaster hairline borders, sheet drag grabber with momentum velocity dismissal (>0.11), and visibility-aware toast timer pause", () => {
 		const html = renderMobileWebHtml();
-		expect(html).toContain("--line: rgba(28, 27, 24, 0.09)");
+		expect(html).toContain("--line: #DDD9CE");
+		expect(html).toContain("--line-strong: #C9C4B6");
 		expect(html).toContain('class="sheet-grabber"');
 		expect(html).toContain("SHEET_FLICK_VELOCITY = 0.11");
 		expect(html).toContain("SHEET_OVERDRAG_DAMPING = 0.18");
 		expect(html).toContain("setPointerCapture");
 		expect(html).toContain("visibilitychange");
+	});
+});
+
+describe("Warm Alabaster design-system alignment & M3 tablet breakpoints", () => {
+	it("aligns Warm Alabaster colors, RADIUS 8-level grammar, integer font scale, and :focus-visible ring", () => {
+		const html = renderMobileWebHtml();
+		const css = html.slice(html.indexOf("<style>") + 7, html.indexOf("</style>"));
+		expect(css).toContain("--shell-backdrop: #EAE7DF");
+		expect(css).toContain("--bg: #FAF8F3");
+		expect(css).toContain("--surface: #F4F2EB");
+		expect(css).toContain("--surface-muted: #ECE9E0");
+		expect(css).toContain("--ink: #1F1E1A");
+		expect(css).toContain("--ink-muted: #5A574E");
+		expect(css).toContain("--ink-subtle: #7A766B");
+		expect(css).toContain("--accent: #2F6655");
+		expect(css).toContain("--accent-soft: #E2EDE8");
+		expect(css).toContain("--warn: #B47422");
+		expect(css).toContain("--warn-soft: #F7EFE2");
+		expect(css).toContain("--danger: #B83B3B");
+		expect(css).toContain("--danger-soft: #F9ECEC");
+		expect(css).toContain("--radius-dialog: 18px");
+		expect(css).toContain("--radius-lg: 14px");
+		expect(css).toContain("--radius-md: 8px");
+		expect(css).toContain("--radius-sm: 6px");
+		expect(css).not.toMatch(/\d+\.5px/);
+		expect(css).toContain(":focus-visible");
+		expect(css).toContain("outline: 2px solid var(--accent)");
+		expect(css).toContain("outline-offset: 2px");
+	});
+
+	it("ships M3 Medium (600px) centered tablet stage and M3 Expanded (840px) two-pane session rail", () => {
+		const html = renderMobileWebHtml();
+		const css = html.slice(html.indexOf("<style>") + 7, html.indexOf("</style>"));
+		expect(css).toContain("@media (min-width: 600px)");
+		expect(css).toContain("max-width: 680px");
+		expect(css).toContain("@media (min-width: 840px)");
+		expect(css).toContain("width: 280px");
+		expect(css).toContain("max-width: 760px");
 	});
 });
