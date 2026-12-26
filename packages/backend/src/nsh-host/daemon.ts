@@ -110,7 +110,23 @@ function readJsonFileBounded(filePath: string): unknown {
 	}
 }
 
-function collectPersistedWorkspaceRoots(agentDir: string): string[] {
+function addSlideDeckRoots(roots: Set<string>, privDir: string): void {
+	const raw = readJsonFileBounded(join(privDir, "slides", "decks.json"));
+	const rows = Array.isArray(raw)
+		? raw
+		: raw && typeof raw === "object" && Array.isArray((raw as { decks?: unknown }).decks)
+			? (raw as { decks: unknown[] }).decks
+			: null;
+	if (!rows) return;
+	for (const row of rows) {
+		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+		const rec = row as Record<string, unknown>;
+		addSafeDirectoryRoot(roots, rec.deckDir);
+		addSafeDirectoryRoot(roots, rec.workspaceCwd);
+	}
+}
+
+export function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 	const roots = new Set<string>();
 	addSafeDirectoryRoot(roots, homedir());
 	const privDir = droneDir(agentDir);
@@ -121,6 +137,7 @@ function collectPersistedWorkspaceRoots(agentDir: string): string[] {
 	} | null;
 	if (roster?.v === 1 && Array.isArray(roster.projects))
 		for (const item of roster.projects) addSafeDirectoryRoot(roots, item);
+	addSlideDeckRoots(roots, privDir);
 	const nshDir = join(privDir, "nsh");
 	if (!isSafeDir(nshDir)) return [...roots];
 	const addField = (rows: unknown, field: "cwd" | "path") => {

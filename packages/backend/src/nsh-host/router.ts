@@ -149,9 +149,19 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 export function createNshRouter(ctx: NshHostContext): NshRouter {
 	const opsHandlers = createOpsHandlers(ctx);
 	wireRoutineEvents(ctx, opsHandlers);
+	const sessionHandlers = createSessionHandlers(ctx);
+	const createSlideSession = async (cwd: string, title?: string): Promise<string> => {
+		const summary = await sessionHandlers["sessions.create"]?.({ cwd, title });
+		const id =
+			summary && typeof summary === "object" && "id" in summary && typeof summary.id === "string"
+				? summary.id.trim()
+				: "";
+		if (!id) throw new NshHostError("INTERNAL_ERROR", "Failed to create slide session");
+		return id;
+	};
 	const handlers = new Map<string, RpcHandler>(
 		Object.entries({
-			...createSessionHandlers(ctx),
+			...sessionHandlers,
 			...createArtifactCommentHandlers(ctx),
 			...createWorkspaceHandlers(ctx),
 			...createHarnessConfigHandlers(ctx),
@@ -165,7 +175,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createRsiAuditHandlers(ctx),
 			...createSettingsHandlers(ctx),
 			...createSkillRepoRemover(ctx),
-			...createSlidesHandlers(ctx),
+			...createSlidesHandlers(ctx, { createSession: createSlideSession }),
 			...createTelemetryHandlers(ctx),
 			...createUpdateHandlers(ctx),
 		}),

@@ -29,6 +29,7 @@ export interface SlidesHandlerDeps {
 	readonly watcher?: Omit<SlidesWatcherOptions, "emitEvent">;
 	readonly openExec?: SlidesOsOpenFn;
 	readonly platform?: NodeJS.Platform;
+	readonly createSession?: (cwd: string, title?: string) => Promise<string>;
 }
 
 function fail(code: string, msg: string): never {
@@ -216,12 +217,16 @@ async function createDeckImpl(
 	ctx: NshHostContext,
 	store: ReturnType<typeof createSlidesStore>,
 	paths: ReturnType<typeof getSlidesRuntimePaths>,
+	createSession: SlidesHandlerDeps["createSession"],
 	raw: unknown,
 ) {
 	const input = asObj(raw) as unknown as proto.CreateSlideDeckInput;
 	const deck = await store.createDeckRecord(input, async (workspaceCwd) => {
 		if (input.bindingMode === "project-bound" && input.reuseSourceSession && input.sourceSessionId?.trim()) {
 			return input.sourceSessionId.trim();
+		}
+		if (createSession) {
+			return createSession(workspaceCwd, input.title.trim());
 		}
 		if (ctx.backend.sessions?.createSession) {
 			const meta = await ctx.backend.sessions.createSession({ cwd: workspaceCwd });
@@ -275,7 +280,7 @@ export function createSlidesHandlers(
 		"slides.listTemplates": () => runtime.listTemplates(),
 		"slides.importTemplate": (raw) => runtime.importTemplate(asObj(raw) as proto.SlideImportTemplateInput),
 		"slides.listDecks": (raw) => store.listDecks(asObj(raw) as Parameters<typeof store.listDecks>[0]),
-		"slides.createDeck": (raw) => createDeckImpl(ctx, store, paths, raw),
+		"slides.createDeck": (raw) => createDeckImpl(ctx, store, paths, deps.createSession, raw),
 		"slides.updateDeck": (raw) =>
 			store.updateDeckRecord(asObj(raw) as Parameters<typeof store.updateDeckRecord>[0]),
 		"slides.getDeckSnapshot": (raw) => {
