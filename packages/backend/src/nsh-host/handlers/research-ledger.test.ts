@@ -179,17 +179,8 @@ function seedExportWorkspace(): { root: string; projectDir: string } {
 
 function extractAndVerifyZip(zipPath: string, extractDir: string): void {
 	if (process.platform === "win32") {
-		const escapedZip = zipPath.replaceAll("'", "''");
-		const escapedOut = extractDir.replaceAll("'", "''");
-		execFileSync(
-			"powershell",
-			[
-				"-NoProfile",
-				"-Command",
-				`Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedOut}' -Force`,
-			],
-			{ encoding: "utf8" },
-		);
+		mkdirSync(extractDir, { recursive: true });
+		execFileSync("tar", ["-xf", zipPath, "-C", extractDir], { encoding: "utf8" });
 		return;
 	}
 	const unzipTest = execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" });

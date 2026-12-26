@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,17 +13,8 @@ afterEach(() => {
 
 function extractAndVerifyZip(zipPath: string, outDir: string): void {
 	if (process.platform === "win32") {
-		const escapedZip = zipPath.replaceAll("'", "''");
-		const escapedOut = outDir.replaceAll("'", "''");
-		execFileSync(
-			"powershell",
-			[
-				"-NoProfile",
-				"-Command",
-				`Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedOut}' -Force`,
-			],
-			{ encoding: "utf8" },
-		);
+		mkdirSync(outDir, { recursive: true });
+		execFileSync("tar", ["-xf", zipPath, "-C", outDir], { encoding: "utf8" });
 		return;
 	}
 	const testOut = execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" });
