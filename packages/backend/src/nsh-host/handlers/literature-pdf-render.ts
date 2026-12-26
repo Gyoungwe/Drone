@@ -6,19 +6,16 @@ import { sanitizeErrorMessage } from "../hardening";
 import { MAX_FRAME_BYTES } from "../protocol";
 import {
 	type HostCallInvoker,
+	type LiteraturePageDimension,
+	type LiteraturePageMetricsResult,
 	type LiteraturePreviewOptions,
 	type LiteraturePreviewResult,
 	type LiteratureRecord,
 	type NshHostContext,
 	NshHostError,
 } from "../types";
-import { openPdfDocument, readRecordPdfWithPath } from "./literature-pdf";
-import {
-	attachPageFigureBlock,
-	detectPageHasEmbeddedImages,
-	type ExtractedPageLayout,
-	extractStructuredPageLayout,
-} from "./literature-pdf-layout";
+import { openPdfDocument, readPdfBytes, verifyRecordPdfSha } from "./literature-pdf";
+import { type ExtractedPageLayout, extractStructuredPageLayout } from "./literature-pdf-layout";
 import { readDiskRenderCache, writeDiskRenderCache } from "./literature-render-cache";
 
 interface RenderTier {
@@ -59,11 +56,14 @@ interface PreviewCacheEntry {
 const previewCache = new Map<string, PreviewCacheEntry>();
 const previewCacheStats = { bytes: 0 };
 const inFlightRenders = new Map<string, Promise<LiteraturePreviewResult>>();
+const PAGE_METRICS_CACHE_LIMIT = 64;
+const pageMetricsCache = new Map<string, readonly LiteraturePageDimension[]>();
 
 export function clearPreviewPageCache(): void {
 	previewCache.clear();
 	previewCacheStats.bytes = 0;
 	inFlightRenders.clear();
+	pageMetricsCache.clear();
 }
 
 function estimatePreviewBytes(value: LiteraturePreviewResult): number {
@@ -152,12 +152,7 @@ const EMPTY_LAYOUT: ExtractedPageLayout = { spans: [], text: "", blocks: [], has
 async function extractPageTextLayer(
 	data: Buffer,
 	pageNumber: number,
-): Promise<{
-	layout: ExtractedPageLayout;
-	hasEmbeddedImages: boolean;
-	textExtractFailed?: boolean;
-	knownNumPages?: number;
-}> {
+): Promise<{ layout: ExtractedPageLayout; knownNumPages?: number }> {
 	let task: Awaited<ReturnType<typeof openPdfDocument>>["task"] | undefined;
 	try {
 		const opened = await openPdfDocument(data);
@@ -167,20 +162,17 @@ async function extractPageTextLayer(
 		const page = (await doc.getPage(pageNumber)) as unknown as PdfPageLike & { cleanup(): void };
 		try {
 			const size = page.getViewport({ scale: 1 });
-			const [content, hasEmbeddedImages] = await Promise.all([
-				page.getTextContent().catch(() => null),
-				detectPageHasEmbeddedImages(page, (opened.pdf as { OPS?: Record<string, number> }).OPS),
-			]);
+			const content = await page.getTextContent().catch(() => null);
 			const layout = content
 				? extractStructuredPageLayout(content, size, opened.pdf.Util?.transform)
 				: EMPTY_LAYOUT;
-			return { layout, hasEmbeddedImages, knownNumPages: doc.numPages };
+			return { layout, knownNumPages: doc.numPages };
 		} finally {
 			page.cleanup();
 		}
 	} catch (err) {
 		if (err instanceof NshHostError) throw err;
-		return { layout: EMPTY_LAYOUT, hasEmbeddedImages: false, textExtractFailed: true };
+		return { layout: EMPTY_LAYOUT };
 	} finally {
 		await task?.destroy().catch(() => undefined);
 	}
@@ -212,18 +204,9 @@ async function readStagedPng(outputDir: string, candidatePath: string): Promise<
 	}
 }
 
-function readPngDimensions(png: Buffer): { width?: number; height?: number } {
-	if (png.length < 24 || png.toString("ascii", 12, 16) !== "IHDR") return {};
-	const width = png.readUInt32BE(16);
-	const height = png.readUInt32BE(20);
-	return width > 0 && height > 0 ? { width, height } : {};
-}
-
 interface NativePngResult {
 	imageUrl: string;
 	pageCount: number | undefined;
-	width?: number;
-	height?: number;
 }
 
 async function renderNativePngTier(
@@ -256,23 +239,15 @@ async function renderNativePngTier(
 	const pngPath = typeof entryPath === "string" ? entryPath : join(outputDir, `page-${pageNumber}.png`);
 	const png = await readStagedPng(outputDir, pngPath);
 	if (!png) return null;
-	const { width, height } = readPngDimensions(png);
 	return {
 		imageUrl: `data:image/png;base64,${png.toString("base64")}`,
 		pageCount,
-		width,
-		height,
 	};
 }
 
 function assemblePreviewResult(
 	nativePng: NativePngResult,
-	textResult: {
-		layout: ExtractedPageLayout;
-		hasEmbeddedImages: boolean;
-		textExtractFailed?: boolean;
-		knownNumPages?: number;
-	},
+	textResult: { layout: ExtractedPageLayout; knownNumPages?: number },
 	pageNumber: number,
 ): LiteraturePreviewResult | null {
 	const pageCount = nativePng.pageCount ?? textResult.knownNumPages;
@@ -280,18 +255,7 @@ function assemblePreviewResult(
 	if (pageNumber > pageCount) throw new NshHostError("INVALID_ARGS", "Page number out of range");
 	const html = buildPreviewHtml(nativePng.imageUrl, textResult.layout.spans);
 	if (Buffer.byteLength(html) > HARD_HTML_LIMIT) return null;
-	const includeFigure =
-		textResult.hasEmbeddedImages ||
-		textResult.layout.hasFigureCaption ||
-		textResult.textExtractFailed === true;
-	const blocks = includeFigure
-		? attachPageFigureBlock(textResult.layout.blocks, {
-				imageUrl: nativePng.imageUrl,
-				width: nativePng.width,
-				height: nativePng.height,
-				pageNumber,
-			})
-		: textResult.layout.blocks;
+	const blocks = textResult.layout.blocks;
 	const result: LiteraturePreviewResult = {
 		html,
 		pages: pageCount,
@@ -346,7 +310,8 @@ export async function previewPage(
 	if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1) {
 		throw new NshHostError("INVALID_ARGS", "Page number must be a positive integer");
 	}
-	const { data, safePath, sha256 } = await readRecordPdfWithPath(ctx, record);
+	const verified = await verifyRecordPdfSha(ctx, record);
+	const { safePath, sha256 } = verified;
 	const { tierKey, tiers } = resolveRenderPlan(rawOptions);
 	const cacheKey = `${sha256}:${number}:${tierKey}`;
 	const memHit = getCachedPreview(cacheKey);
@@ -364,6 +329,7 @@ export async function previewPage(
 			throw new NshHostError("PDF_PARSE_FAILED", "Native PDF renderer is unavailable");
 		}
 		try {
+			const data = verified.data ?? (await readPdfBytes(safePath));
 			const result = await renderPageFresh(ctx.callHost, data, safePath, number, tiers);
 			setCachedPreview(cacheKey, result);
 			await writeDiskRenderCache(ctx, sha256, number, tierKey, result);
@@ -382,5 +348,50 @@ export async function previewPage(
 		if (inFlightRenders.get(cacheKey) === renderPromise) {
 			inFlightRenders.delete(cacheKey);
 		}
+	}
+}
+
+export async function getPdfPageMetrics(
+	ctx: NshHostContext,
+	record: LiteratureRecord,
+): Promise<LiteraturePageMetricsResult> {
+	const verified = await verifyRecordPdfSha(ctx, record);
+	const cached = pageMetricsCache.get(verified.sha256);
+	if (cached) {
+		pageMetricsCache.delete(verified.sha256);
+		pageMetricsCache.set(verified.sha256, cached);
+		return { paperId: record.id, pageCount: cached.length, pages: cached };
+	}
+	const data = verified.data ?? (await readPdfBytes(verified.safePath));
+	let task: Awaited<ReturnType<typeof openPdfDocument>>["task"] | undefined;
+	try {
+		const opened = await openPdfDocument(data);
+		task = opened.task;
+		const doc = await task.promise;
+		const pages: LiteraturePageDimension[] = [];
+		for (let i = 1; i <= doc.numPages; i += 1) {
+			const page = await doc.getPage(i);
+			try {
+				const vp = page.getViewport({ scale: 1 });
+				pages.push({
+					page: i,
+					width: Math.round(vp.width * 100) / 100,
+					height: Math.round(vp.height * 100) / 100,
+				});
+			} finally {
+				page.cleanup();
+			}
+		}
+		if (pageMetricsCache.size >= PAGE_METRICS_CACHE_LIMIT) {
+			const oldest = pageMetricsCache.keys().next().value;
+			if (oldest !== undefined) pageMetricsCache.delete(oldest);
+		}
+		pageMetricsCache.set(verified.sha256, pages);
+		return { paperId: record.id, pageCount: pages.length, pages };
+	} catch (err) {
+		if (err instanceof NshHostError) throw err;
+		throw new NshHostError("PDF_PARSE_FAILED", "Failed to read PDF page metrics");
+	} finally {
+		await task?.destroy().catch(() => undefined);
 	}
 }

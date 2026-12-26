@@ -229,9 +229,7 @@ it("deduplicates concurrent renders, hits disk cache after memory clear, support
 	expect(r2).toEqual(r3);
 	expect(callHost).toHaveBeenCalledTimes(1);
 	expect(openSpy).toHaveBeenCalledTimes(1);
-	expect(
-		r1.blocks?.some((b) => b.kind === "figure" && b.imageUrl?.startsWith("data:image/png;base64,")),
-	).toBe(true);
+	expect(r1.blocks?.some((b) => b.kind === "figure")).toBe(false);
 	expect(r1.blocks?.some((b) => b.kind === "caption")).toBe(true);
 
 	// 2. Disk cache survives memory cache clear
@@ -246,15 +244,15 @@ it("deduplicates concurrent renders, hits disk cache after memory clear, support
 	expect(capturedPayloads.at(-1)).toEqual({ dpi: 110, maxEdgePx: 1100 });
 });
 
-it("releases in-flight dedup key after failure so retries succeed, and downgrades figure pages exceeding frame budget", async () => {
+it("releases in-flight dedup key after failure so retries succeed, and omits duplicate figure PNG from blocks", async () => {
 	let attempt = 0;
 	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
 		attempt += 1;
 		if (attempt === 1) throw new Error("Transient renderer error");
 		const payload = args[0] as { outputDir: string; pages: number[]; maxEdgePx: number };
 		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
-		// Tier 1 produces 3.2 MiB PNG (~4.27 MiB base64): HTML alone < 5 MB, but HTML + figure block > MAX_FRAME_BYTES!
-		const buf = payload.maxEdgePx >= 1800 ? Buffer.alloc(3_200_000, 0x41) : MINIMAL_PNG;
+		// Tier 1 produces 3.9 MiB PNG (~5.2 MiB base64 HTML > HARD_HTML_LIMIT) so tier 2 is used
+		const buf = payload.maxEdgePx >= 1800 ? Buffer.alloc(3_900_000, 0x41) : MINIMAL_PNG;
 		await writeFile(pngPath, buf);
 		return { totalPages: 2, pages: [{ page: payload.pages[0], path: pngPath }] };
 	});
@@ -272,11 +270,11 @@ it("releases in-flight dedup key after failure so retries succeed, and downgrade
 	expect(failed.every((r) => r.status === "rejected")).toBe(true);
 	expect(callHost).toHaveBeenCalledTimes(1);
 
-	// Subsequent retry succeeds and downgrades tier 1 -> tier 2 to stay under MAX_FRAME_BYTES
+	// Subsequent retry succeeds, downgrades tier 1 -> tier 2, and does not duplicate PNG in blocks
 	const recovered = await previewPage(ctx, record, 1);
 	expect(Buffer.byteLength(JSON.stringify(recovered))).toBeLessThan(MAX_FRAME_BYTES);
 	expect(callHost).toHaveBeenCalledTimes(3);
-	expect(recovered.blocks?.some((b) => b.kind === "figure")).toBe(true);
+	expect(recovered.blocks?.some((b) => b.kind === "figure")).toBe(false);
 });
 
 it("rejects poisoned disk cache figure URLs and prunes disk cache by LRU/bytes without removing .tmp files", async () => {
@@ -295,7 +293,7 @@ it("rejects poisoned disk cache figure URLs and prunes disk cache by LRU/bytes w
 	await writeFile(
 		poisonedFile,
 		JSON.stringify({
-			formatVersion: 2,
+			formatVersion: 3,
 			result: {
 				html: "<html>poison</html>",
 				pages: 2,
@@ -305,10 +303,29 @@ it("rejects poisoned disk cache figure URLs and prunes disk cache by LRU/bytes w
 		}),
 	);
 
-	// Poisoned disk entry must be ignored and re-rendered cleanly
+	// Poisoned disk entry and stale v2 cache must be ignored and re-rendered cleanly
 	const fresh = await previewPage(ctx, record, 1);
 	expect(callHost).toHaveBeenCalledTimes(1);
 	expect(fresh.html).toContain("data:image/png;base64,");
+	expect(fresh.blocks?.some((b) => b.kind === "figure")).toBe(false);
+
+	clearPreviewPageCache();
+	await writeFile(
+		poisonedFile,
+		JSON.stringify({
+			formatVersion: 2,
+			result: {
+				html: "<html>stale-v2</html>",
+				pages: 2,
+				pageCount: 2,
+				blocks: [{ kind: "figure", imageUrl: `data:image/png;base64,${MINIMAL_PNG.toString("base64")}` }],
+			},
+		}),
+	);
+	const refreshed = await previewPage(ctx, record, 1);
+	expect(callHost).toHaveBeenCalledTimes(2);
+	expect(refreshed.html).not.toContain("stale-v2");
+	expect(refreshed.blocks?.some((b) => b.kind === "figure")).toBe(false);
 
 	// Disk LRU + total byte pruning preserves active .tmp files and newest .json files
 	const oldJson = join(cacheDir, `${"a".repeat(64)}-p1-fast.json`);

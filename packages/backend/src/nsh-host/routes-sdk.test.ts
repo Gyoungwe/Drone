@@ -34,7 +34,7 @@ const methods = {
 	memory: "list upsert remove listProposals listRecentAccepted resolveProposal groomPreview groomApply",
 	comments: "list save delete resolve reanchor",
 	literature:
-		"search list inspect previewUrl outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation",
+		"search list inspect previewUrl pageMetrics outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation annotations.list annotations.create annotations.update annotations.delete annotations.exportToVault",
 	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
 	researchLedger: "get exportBundle",
 	researchPlans: "list get listGrouped",

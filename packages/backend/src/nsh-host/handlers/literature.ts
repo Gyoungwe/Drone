@@ -15,13 +15,15 @@ import {
 } from "../types";
 import { applyVerificationHit, importPdfs, previewPage, withTimeout } from "./import-pdf";
 import {
+	createPaperAnnotation,
 	deletePaperAnnotation,
 	listPaperAnnotations,
 	removePaperAnnotations,
 	savePaperAnnotation,
+	updatePaperAnnotation,
 } from "./literature-annotations";
 import { normalizeDoi, prioritizeExactDoi, sanitizeCustomTerms } from "./literature-helpers";
-import { removeManagedFiles, resolveRecordSha } from "./literature-pdf";
+import { getPdfPageMetrics, removeManagedFiles, resolveRecordSha } from "./literature-pdf";
 import {
 	buildAskContext,
 	extractCitations,
@@ -34,7 +36,7 @@ import {
 	cleanLiteratureRecord,
 	cleanLiteratureTitle,
 } from "./literature-text-clean";
-import { saveExcerptToVault } from "./literature-vault";
+import { exportAnnotationsToVault, saveExcerptToVault } from "./literature-vault";
 
 const REVERIFY_TIMEOUT_MS = 8_000;
 
@@ -341,8 +343,19 @@ export function createLiteratureHandlers(ctx: NshHostContext): Record<string, Rp
 			const record = await lib.find(id);
 			return page === undefined ? record.previewPath : previewPage(ctx, record, page, options);
 		},
+		"literature.pageMetrics": async (id) => getPdfPageMetrics(ctx, await lib.find(id)),
 		"literature.outline": async (id) => extractOutline(ctx, await lib.find(id)),
 		"literature.searchInPaper": async (id, query) => searchInPaper(ctx, await lib.find(id), query),
+		"literature.annotations.list": async (paperId) => listPaperAnnotations(ctx, paperId),
+		"literature.annotations.create": async (paperId, input) => createPaperAnnotation(ctx, paperId, input),
+		"literature.annotations.update": async (paperId, annotationId, patch) =>
+			updatePaperAnnotation(ctx, paperId, annotationId, patch),
+		"literature.annotations.delete": async (paperId, annotationId) =>
+			deletePaperAnnotation(ctx, paperId, annotationId),
+		"literature.annotations.exportToVault": async (id, options) => {
+			const paper = await lib.find(id);
+			return exportAnnotationsToVault(ctx, paper, await listPaperAnnotations(ctx, paper.id), options);
+		},
 		"literature.listAnnotations": async (paperId) => listPaperAnnotations(ctx, paperId),
 		"literature.saveAnnotation": async (paperId, input) => savePaperAnnotation(ctx, paperId, input),
 		"literature.deleteAnnotation": async (paperId, annotationId) =>

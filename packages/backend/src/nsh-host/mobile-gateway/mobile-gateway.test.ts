@@ -88,6 +88,14 @@ describe("mobile gateway policy", () => {
 		expect(isAllowedMobileRpc("readonly", "mobile.signAsset")).toBe(true);
 		expect(isAllowedMobileRpc("readonly", "knowledge.read")).toBe(true);
 		expect(isAllowedMobileRpc("readonly", "literature.list")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "literature.pageMetrics")).toBe(true);
+		expect(isAllowedMobileRpc("readonly", "literature.annotations.list")).toBe(true);
+		const litWrite = ["create", "update", "delete", "exportToVault"].map(
+			(a) => `literature.annotations.${a}`,
+		);
+		expect(
+			litWrite.every((m) => !isAllowedMobileRpc("readonly", m) && isAllowedMobileRpc("collaborate", m)),
+		).toBe(true);
 		expect(isAllowedMobileRpc("readonly", "sessions.send")).toBe(false);
 		expect(isAllowedMobileRpc("readonly", "ops.approveAction")).toBe(false);
 		expect(isAllowedMobileRpc("readonly", "knowledge.resolveProposal")).toBe(false);
