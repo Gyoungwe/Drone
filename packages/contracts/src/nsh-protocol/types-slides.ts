@@ -1,3 +1,18 @@
+import type {
+	SlideExportNativeParams,
+	SlideExportNativeResult,
+	SlideInspectResult,
+	SlideManageSlidesParams,
+	SlideMutationResult,
+	SlidePatchElementsParams,
+	SlideRevisionDiffResult,
+	SlideRevisionManifest,
+	SlideRevisionSummary,
+	SlideRollbackParams,
+	SlideSetLockParams,
+	SlideStaleDerivedKind,
+} from "./types-slides-edit.ts";
+
 export type SlideBindingMode = "project-bound" | "standalone";
 export type SlideGenerationMode = "quick" | "guided";
 export type SlideRuntimeGuardStatus = "ok" | "failed" | "missing" | "not_installed";
@@ -78,6 +93,8 @@ export interface SlideDeckSnapshot {
 	readonly pptxFiles: readonly SlidePptxFileSummary[];
 	readonly hasDesignSpec: boolean;
 	readonly revision: number;
+	readonly headRevId?: string;
+	readonly staleDerived?: readonly SlideStaleDerivedKind[];
 }
 
 export interface SlidePagePreviewResult {
@@ -184,4 +201,49 @@ export interface NshSlidesRpcMethods {
 		readonly slideIndex?: number;
 		readonly templateId?: string;
 	}) => Promise<{ readonly prompt: string }>;
+	"slides.inspectSlide": (input: {
+		readonly deckId: string;
+		readonly slideIndex: number;
+	}) => Promise<SlideInspectResult>;
+	"slides.listHistory": (input: {
+		readonly deckId: string;
+		readonly limit?: number;
+		readonly slideId?: string;
+	}) => Promise<{
+		readonly headRevId: string;
+		readonly undoCursorRevId: string;
+		readonly canUndo: boolean;
+		readonly canRedo: boolean;
+		readonly revisions: readonly SlideRevisionSummary[];
+		readonly userEditGuards: SlideRevisionManifest["userEditGuards"];
+	}>;
+	"slides.diffRevisions": (input: {
+		readonly deckId: string;
+		readonly fromRev: string;
+		readonly toRev: string;
+		readonly slideId?: string;
+	}) => Promise<SlideRevisionDiffResult>;
+	"slides.patchElements": (input: SlidePatchElementsParams) => Promise<SlideMutationResult>;
+	"slides.manageSlides": (input: SlideManageSlidesParams) => Promise<SlideMutationResult>;
+	"slides.undo": (input: {
+		readonly deckId: string;
+		readonly expectedHeadRev?: string;
+	}) => Promise<SlideMutationResult>;
+	"slides.redo": (input: {
+		readonly deckId: string;
+		readonly expectedHeadRev?: string;
+	}) => Promise<SlideMutationResult>;
+	"slides.rollback": (input: SlideRollbackParams) => Promise<SlideMutationResult>;
+	"slides.checkpoint": (input: {
+		readonly deckId: string;
+		readonly label: string;
+		readonly expectedHeadRev?: string;
+		readonly actor?: "user" | "agent" | "system";
+	}) => Promise<SlideMutationResult>;
+	"slides.setSlideLock": (input: SlideSetLockParams) => Promise<{
+		readonly deckId: string;
+		readonly slideId: string;
+		readonly locked: boolean;
+	}>;
+	"slides.exportPptx": (input: SlideExportNativeParams) => Promise<SlideExportNativeResult>;
 }

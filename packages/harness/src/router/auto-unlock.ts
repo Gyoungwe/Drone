@@ -1,5 +1,8 @@
+import { lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DOMAIN_IDS, type TurnGatePolicy } from "@gyoungwe/drone-contracts";
+import { DOMAIN_IDS, isToolAllowedByPolicy, type TurnGatePolicy } from "@gyoungwe/drone-contracts";
+import { SLIDES_TOOLS } from "../slides/params.ts";
 import type { IndexedEntry } from "./classify.ts";
 import { expandDomains, expandedDomains, rankSkills, unlockedSkills } from "./expand.ts";
 import {
@@ -12,6 +15,61 @@ import {
 	type SkillEmbeddingCache,
 } from "./skill-prefilter.ts";
 import { gateSearchableCatalog } from "./turn-gate.ts";
+
+/** Deferred domain tools automatically unlocked when a turn routes into the matching domain. */
+export const DOMAIN_AUTO_UNLOCK_TOOLS: Readonly<Record<string, readonly string[]>> = {
+	"figures-presentation": SLIDES_TOOLS,
+};
+
+/** Detect whether `cwd` itself is a Slide Studio deck directory (`.drone-history/manifest.json` or `svg_output/*.svg`). */
+export function isSlideDeckWorkspace(cwd: string | undefined): boolean {
+	if (!cwd?.trim()) return false;
+	try {
+		const hist = lstatSync(join(cwd, ".drone-history", "manifest.json"), { throwIfNoEntry: false });
+		if (hist?.isFile() && !hist.isSymbolicLink()) return true;
+		const svgDir = join(cwd, "svg_output");
+		const dirStat = lstatSync(svgDir, { throwIfNoEntry: false });
+		if (dirStat?.isDirectory() && !dirStat.isSymbolicLink()) {
+			return readdirSync(svgDir).some((name) => name.endsWith(".svg"));
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
+
+/** Unlock deferred tools belonging to matched domains (or Slide Studio workspace) while honoring turn policy. */
+export function unlockDeferredDomainTools(
+	pi: ExtensionAPI,
+	domains: readonly string[],
+	cwd: string | undefined,
+	policy?: TurnGatePolicy,
+): string[] {
+	const candidateDomains = new Set(domains);
+	if (isSlideDeckWorkspace(cwd)) candidateDomains.add("figures-presentation");
+	const wanted: string[] = [];
+	for (const domain of candidateDomains) {
+		const mapped = DOMAIN_AUTO_UNLOCK_TOOLS[domain];
+		if (mapped) wanted.push(...mapped);
+	}
+	if (wanted.length === 0) return [];
+	if (
+		typeof pi.getAllTools !== "function" ||
+		typeof pi.getActiveTools !== "function" ||
+		typeof pi.setActiveTools !== "function"
+	) {
+		return [];
+	}
+	const registered = new Set(pi.getAllTools().map((t) => t.name));
+	const active = pi.getActiveTools();
+	const activeSet = new Set(active);
+	const toUnlock = [...new Set(wanted)].filter(
+		(name) => registered.has(name) && !activeSet.has(name) && isToolAllowedByPolicy(name, policy),
+	);
+	if (toUnlock.length === 0) return [];
+	pi.setActiveTools([...active, ...toUnlock]);
+	return toUnlock;
+}
 
 interface RoutedHint {
 	domains: string[];
@@ -121,7 +179,9 @@ function applyUnlockSelection(
 	query: string,
 	explicitSkills: readonly string[],
 	selected: { skills: string[]; prefiltered: boolean },
+	policy?: TurnGatePolicy,
 ): void {
+	const unlockedTools = unlockDeferredDomainTools(pi, domains, ctx.cwd, policy);
 	const existingSkills = unlockedSkills(currentBranch, entries);
 	const missingExplicit = explicitSkills.filter(
 		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
@@ -147,11 +207,19 @@ function applyUnlockSelection(
 		hint.expanded = true;
 		hint.newlyUnlockedDomains = record.domains;
 		hint.newlyUnlockedSkills = record.skills ?? [];
-		hint.details = { ...hint.details, autoUnlockedSkills: record.skills ?? [] };
+		hint.details = {
+			...hint.details,
+			autoUnlockedSkills: record.skills ?? [],
+			...(unlockedTools.length ? { autoUnlockedTools: unlockedTools } : {}),
+		};
 	} else {
 		hint.alreadyExpanded = true;
 		hint.expanded = explicit;
-		hint.details = { ...hint.details, autoUnlockedSkills: skills };
+		hint.details = {
+			...hint.details,
+			autoUnlockedSkills: skills,
+			...(unlockedTools.length ? { autoUnlockedTools: unlockedTools } : {}),
+		};
 	}
 	if (created || explicit) reportLoadedCapabilities(ctx, domains, skills);
 }
@@ -188,9 +256,15 @@ export function autoUnlockRoute(
 	query: string,
 	options?: { readonly policy?: TurnGatePolicy },
 ): void {
-	if (options?.policy?.skillsEnabled === false) return;
+	if (options?.policy?.skillsEnabled === false) {
+		unlockDeferredDomainTools(pi, hint?.domains ?? [], ctx.cwd, options?.policy);
+		return;
+	}
 	const prep = prepareAutoUnlock(branch, hint);
-	if (!prep || !hint) return;
+	if (!prep || !hint) {
+		unlockDeferredDomainTools(pi, [], ctx.cwd, options?.policy);
+		return;
+	}
 	const gatedEntries = options?.policy ? gateSearchableCatalog(entries, options.policy) : entries;
 	const allowedExplicit = prep.explicitSkills.filter((name) =>
 		gatedEntries.some((e) => e.kind === "skill" && e.name === name),
@@ -207,6 +281,7 @@ export function autoUnlockRoute(
 		query,
 		allowedExplicit,
 		selected,
+		options?.policy,
 	);
 }
 
@@ -220,9 +295,15 @@ export async function autoUnlockRouteAsync(
 	query: string,
 	options?: { readonly policy?: TurnGatePolicy; readonly embeddingCache?: SkillEmbeddingCache },
 ): Promise<void> {
-	if (options?.policy?.skillsEnabled === false) return;
+	if (options?.policy?.skillsEnabled === false) {
+		unlockDeferredDomainTools(pi, hint?.domains ?? [], ctx.cwd, options?.policy);
+		return;
+	}
 	const prep = prepareAutoUnlock(branch, hint);
-	if (!prep || !hint) return;
+	if (!prep || !hint) {
+		unlockDeferredDomainTools(pi, [], ctx.cwd, options?.policy);
+		return;
+	}
 	const gatedEntries = options?.policy ? gateSearchableCatalog(entries, options.policy) : entries;
 	const allowedExplicit = prep.explicitSkills.filter((name) =>
 		gatedEntries.some((e) => e.kind === "skill" && e.name === name),
@@ -259,5 +340,6 @@ export async function autoUnlockRouteAsync(
 		query,
 		allowedExplicit,
 		selected,
+		options?.policy,
 	);
 }

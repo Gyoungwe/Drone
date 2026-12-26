@@ -7,6 +7,7 @@ import type {
 	SlidePagePreviewResult,
 	SlidePageSummary,
 	SlidePptxFileSummary,
+	SlideStaleDerivedKind,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type NshHostContext, NshHostError } from "../types";
 import { assertDeckSubpath } from "./slides-store";
@@ -96,20 +97,61 @@ export function parseTotalNotesSection(totalText: string, index: number): string
 	return collected.join("\n").trim();
 }
 
-export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number): Promise<SlideDeckSnapshot> {
-	const finalSvgs = await listRegularFilesInSubdir(join(deck.deckDir, "svg_final"), ".svg");
-	const draftSvgs =
-		finalSvgs.length > 0 ? [] : await listRegularFilesInSubdir(join(deck.deckDir, "svg_output"), ".svg");
-	const rootSvgs =
-		finalSvgs.length === 0 && draftSvgs.length === 0
-			? (await listRegularFilesInSubdir(deck.deckDir, ".svg")).filter((f) => f.name.startsWith("slide_"))
+export interface ScanDeckOptions {
+	readonly preferSource?: boolean;
+}
+
+interface HistoryScanMeta {
+	readonly headRevId?: string;
+	readonly staleDerived: readonly SlideStaleDerivedKind[];
+}
+
+function readHistoryMetaSafe(deckDir: string): HistoryScanMeta | null {
+	const histDir = join(deckDir, ".drone-history");
+	const dirSt = fs.lstatSync(histDir, { throwIfNoEntry: false });
+	if (!dirSt || dirSt.isSymbolicLink() || !dirSt.isDirectory()) return null;
+	const manifestPath = join(histDir, "manifest.json");
+	const st = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
+	if (!st || st.isSymbolicLink() || !st.isFile() || st.size > 2 * 1024 * 1024) return null;
+	try {
+		const parsed = JSON.parse(readRegularNoFollow(manifestPath, 2 * 1024 * 1024).toString("utf8")) as {
+			headRevId?: unknown;
+			staleDerived?: unknown;
+		};
+		const headRevId = typeof parsed.headRevId === "string" ? parsed.headRevId : undefined;
+		const staleDerived = Array.isArray(parsed.staleDerived)
+			? parsed.staleDerived.filter(
+					(x): x is SlideStaleDerivedKind => x === "svg_final" || x === "review" || x === "pptx",
+				)
 			: [];
-	const stage: "final" | "draft" = finalSvgs.length > 0 ? "final" : "draft";
-	const subdirPrefix = finalSvgs.length > 0 ? "svg_final/" : draftSvgs.length > 0 ? "svg_output/" : "";
-	const svgs = (finalSvgs.length > 0 ? finalSvgs : draftSvgs.length > 0 ? draftSvgs : rootSvgs).sort((a, b) =>
-		NATURAL_COLLATOR.compare(a.name, b.name),
-	);
-	const reviewPngs = await listRegularFilesInSubdir(join(deck.deckDir, "review"), ".png");
+		return { ...(headRevId ? { headRevId } : {}), staleDerived };
+	} catch {
+		return null;
+	}
+}
+
+function shouldPreferSvgOutput(
+	outputSvgs: ReadonlyArray<{ name: string; mtimeMs: number }>,
+	finalSvgs: ReadonlyArray<{ name: string; mtimeMs: number }>,
+	historyMeta: HistoryScanMeta | null,
+	preferSource: boolean,
+): boolean {
+	if (outputSvgs.length === 0) return false;
+	if (preferSource || historyMeta !== null || finalSvgs.length === 0) return true;
+	const finalByName = new Map(finalSvgs.map((f) => [f.name.toLowerCase(), f.mtimeMs]));
+	return outputSvgs.some((f) => {
+		const finalMtime = finalByName.get(f.name.toLowerCase());
+		return finalMtime === undefined || f.mtimeMs > finalMtime;
+	});
+}
+
+async function buildSlideSummaries(
+	deckDir: string,
+	svgs: ReadonlyArray<{ name: string; fullPath: string; mtimeMs: number; size: number }>,
+	stage: "final" | "draft",
+	subdirPrefix: string,
+): Promise<SlidePageSummary[]> {
+	const reviewPngs = await listRegularFilesInSubdir(join(deckDir, "review"), ".png");
 	const reviewByStem = new Map<string, string>();
 	const reviewByNum = new Map<number, string>();
 	for (const f of reviewPngs) {
@@ -118,7 +160,7 @@ export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number)
 		const num = extractLeadingPageNumber(stem);
 		if (num !== null && !reviewByNum.has(num)) reviewByNum.set(num, `review/${f.name}`);
 	}
-	const notesDir = join(deck.deckDir, "notes");
+	const notesDir = join(deckDir, "notes");
 	const noteFiles = [
 		...(await listRegularFilesInSubdir(notesDir, ".md")),
 		...(await listRegularFilesInSubdir(notesDir, ".txt")),
@@ -129,7 +171,7 @@ export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number)
 		if (stem !== "total" && !noteByStem.has(stem)) noteByStem.set(stem, `notes/${nf.name}`);
 	}
 	const hasTotalNotes = noteFiles.some((f) => f.name.toLowerCase() === "total.md");
-	const slides: SlidePageSummary[] = svgs.map((f, i) => {
+	return svgs.map((f, i) => {
 		const id = f.name.slice(0, -4);
 		const lower = id.toLowerCase();
 		let title = id;
@@ -153,10 +195,40 @@ export async function scanDeckArtifacts(deck: SlideDeckRecord, revision: number)
 			updatedAt: f.mtimeMs,
 		};
 	});
+}
+
+export async function scanDeckArtifacts(
+	deck: SlideDeckRecord,
+	revision: number,
+	opts: ScanDeckOptions = {},
+): Promise<SlideDeckSnapshot> {
+	const historyMeta = readHistoryMetaSafe(deck.deckDir);
+	const outputSvgs = await listRegularFilesInSubdir(join(deck.deckDir, "svg_output"), ".svg");
+	const finalSvgs = await listRegularFilesInSubdir(join(deck.deckDir, "svg_final"), ".svg");
+	const useOutput = shouldPreferSvgOutput(outputSvgs, finalSvgs, historyMeta, Boolean(opts.preferSource));
+	const rootSvgs =
+		outputSvgs.length === 0 && finalSvgs.length === 0
+			? (await listRegularFilesInSubdir(deck.deckDir, ".svg")).filter((f) => f.name.startsWith("slide_"))
+			: [];
+	const useFinal = !useOutput && finalSvgs.length > 0;
+	const stage: "final" | "draft" = useFinal ? "final" : "draft";
+	const subdirPrefix = useFinal ? "svg_final/" : useOutput ? "svg_output/" : "";
+	const svgs = (useFinal ? finalSvgs : useOutput ? outputSvgs : rootSvgs).sort((a, b) =>
+		NATURAL_COLLATOR.compare(a.name, b.name),
+	);
+	const slides = await buildSlideSummaries(deck.deckDir, svgs, stage, subdirPrefix);
 	const pptxFiles = await scanPptxFiles(deck.deckDir);
 	const specStat = fs.lstatSync(join(deck.deckDir, "design_spec.md"), { throwIfNoEntry: false });
 	const hasDesignSpec = Boolean(specStat?.isFile() && !specStat.isSymbolicLink());
-	return { deck, slides, pptxFiles, hasDesignSpec, revision };
+	return {
+		deck,
+		slides,
+		pptxFiles,
+		hasDesignSpec,
+		revision,
+		...(historyMeta?.headRevId ? { headRevId: historyMeta.headRevId } : {}),
+		...(historyMeta ? { staleDerived: historyMeta.staleDerived } : {}),
+	};
 }
 
 export async function readSlidePreview(
@@ -164,8 +236,9 @@ export async function readSlidePreview(
 	deck: SlideDeckRecord,
 	index: number,
 	revision: number,
+	opts: ScanDeckOptions = {},
 ): Promise<SlidePagePreviewResult> {
-	const snapshot = await scanDeckArtifacts(deck, revision);
+	const snapshot = await scanDeckArtifacts(deck, revision, opts);
 	const page = snapshot.slides.find((s) => s.index === index);
 	if (!page) fail("NOT_FOUND", `Slide #${index} not found in deck ${deck.id}`);
 	const svgAbsPath = await assertDeckSubpath(ctx, deck, page.svgRelativePath);
@@ -264,14 +337,20 @@ export function createSlideThumbnailCache(
 
 	return {
 		async readThumbnail(ctx, deck, index, revision) {
-			const page = (await scanDeckArtifacts(deck, revision)).slides.find((s) => s.index === index);
+			const snapshot = await scanDeckArtifacts(deck, revision);
+			const page = snapshot.slides.find((s) => s.index === index);
 			if (!page) fail("NOT_FOUND", `Slide #${index} not found in deck ${deck.id}`);
-			const kind: "png" | "svg" = page.reviewPngRelativePath ? "png" : "svg";
-			const targetPath = await assertDeckSubpath(
-				ctx,
-				deck,
-				page.reviewPngRelativePath ?? page.svgRelativePath,
-			);
+			const reviewStale = snapshot.staleDerived?.includes("review") ?? false;
+			let useReviewPng = Boolean(page.reviewPngRelativePath) && !reviewStale;
+			if (useReviewPng && page.reviewPngRelativePath) {
+				const revAbs = await assertDeckSubpath(ctx, deck, page.reviewPngRelativePath);
+				const revSt = fs.lstatSync(revAbs, { throwIfNoEntry: false });
+				if (!revSt || Math.trunc(revSt.mtimeMs) < page.updatedAt) useReviewPng = false;
+			}
+			const kind: "png" | "svg" = useReviewPng ? "png" : "svg";
+			const targetRel =
+				useReviewPng && page.reviewPngRelativePath ? page.reviewPngRelativePath : page.svgRelativePath;
+			const targetPath = await assertDeckSubpath(ctx, deck, targetRel);
 			const st = fs.lstatSync(targetPath, { throwIfNoEntry: false });
 			const maxSize = kind === "png" ? MAX_INLINE_IMAGE_BYTES : MAX_SVG_THUMB_BYTES;
 			if (!st || st.isSymbolicLink() || !st.isFile() || st.size > maxSize) {

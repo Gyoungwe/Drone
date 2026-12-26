@@ -22,6 +22,14 @@ export {
 	RESEARCH_LEDGER_UPDATED_TOPIC,
 	subscribeResearchLedgerUpdated,
 } from "./research-ledger-events";
+export {
+	type AnswerSlidesCommandOptions,
+	answerSlidesCommand,
+	registerActiveSlidesBridgeHost,
+	SLIDES_COMMAND_TOPIC,
+	type SlidesBridgeHost,
+	type SlidesBridgeResponse,
+} from "./slides-bridge";
 
 export const PI_CORE_ASK_TOPIC = "pi-core:ask/v1";
 export const LAB_TOOLS_SSH_HOSTS_TOPIC = "pi-lab-tools:ssh-hosts/v1";

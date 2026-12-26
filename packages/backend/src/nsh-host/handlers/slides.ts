@@ -1,13 +1,17 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import type * as proto from "@gyoungwe/drone-contracts/nsh-protocol";
+import { registerActiveSlidesBridgeHost } from "../../extensions/slides-bridge";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { hasControlChars } from "./skills-security";
 import { createSlideThumbnailCache, readSlidePreview, scanDeckArtifacts } from "./slides-deck-scanner";
+import { createSlideEditRpcHandlers } from "./slides-edit-rpc";
+import type { SlidesExportDeps } from "./slides-export";
+import { ensureHistoryInitialized, withDeckWriteLock } from "./slides-history";
+import { createSlidesMutationService } from "./slides-mutation-service";
+import { buildInitialDeckPrompt, buildStructuredActionPrompt } from "./slides-prompt";
 import { createSlidesRuntimeHandlers, getSlidesRuntimePaths, type SlidesRuntimeDeps } from "./slides-runtime";
 import {
 	assertDeckSubpath,
@@ -16,9 +20,7 @@ import {
 	type SlidesStoreOptions,
 } from "./slides-store";
 import { createSlidesWatcher, type SlidesWatcherOptions } from "./slides-watcher";
-import { writeChecked } from "./workspace";
 
-const MAX_NOTE_BYTES = 256 * 1024;
 const OS_OPEN_TIMEOUT_MS = 10_000;
 
 export type SlidesOsOpenFn = (file: string, args: readonly string[]) => Promise<void>;
@@ -27,6 +29,7 @@ export interface SlidesHandlerDeps {
 	readonly runtime?: SlidesRuntimeDeps;
 	readonly store?: SlidesStoreOptions;
 	readonly watcher?: Omit<SlidesWatcherOptions, "emitEvent">;
+	readonly exportDeps?: SlidesExportDeps;
 	readonly openExec?: SlidesOsOpenFn;
 	readonly platform?: NodeJS.Platform;
 	readonly createSession?: (cwd: string, title?: string) => Promise<string>;
@@ -58,93 +61,6 @@ function requirePositiveInt(raw: unknown, field: string): number {
 	return raw;
 }
 
-function sanitizePromptField(raw: string, maxLen = 200): string {
-	return raw
-		.replaceAll(/[\r\n\t]+/gu, " ")
-		.replaceAll(/\p{Cc}/gu, "")
-		.trim()
-		.slice(0, maxLen);
-}
-
-function resolveSafeTemplateRoot(templatesDir: string, rawTemplateId: string | undefined): string | null {
-	const id = normalizeTemplateId(rawTemplateId);
-	if (!id) return null;
-	const target = resolve(templatesDir, `${id}.pptx`);
-	if (!isWithinDirectory(target, templatesDir) || target === templatesDir) {
-		fail("INVALID_ARGS", "Template path escapes templates directory");
-	}
-	return target;
-}
-
-function buildInitialDeckPrompt(
-	deck: proto.SlideDeckRecord,
-	pythonEnv: string,
-	templatesDir: string,
-	input: proto.CreateSlideDeckInput,
-): string {
-	const lines = [
-		`[Slide Studio] 请使用 ppt-master 技能为演示《${sanitizePromptField(deck.title, 120)}》开展创作。`,
-		`- deck_dir: ${sanitizePromptField(deck.deckDir, 512)}`,
-		`- binding_mode: ${deck.bindingMode}`,
-		`- aspect_ratio: ${deck.aspectRatio}`,
-		`- mode: ${deck.generationMode}`,
-		`- python_env: ${sanitizePromptField(pythonEnv, 512)}`,
-	];
-	const tplRoot = resolveSafeTemplateRoot(templatesDir, deck.templateId);
-	if (tplRoot) lines.push(`- explicit template root: ${tplRoot}`);
-	if (input.assets && input.assets.length > 0) {
-		lines.push("- source_assets:");
-		for (const asset of input.assets.slice(0, 12)) {
-			const kind = sanitizePromptField(String(asset.kind ?? ""), 32);
-			const label = sanitizePromptField(String(asset.label ?? ""), 120);
-			const ref = sanitizePromptField(String(asset.pathOrId ?? ""), 320);
-			lines.push(`  * [${kind}] ${label}: ${ref}`);
-		}
-	}
-	if (input.prompt?.trim()) lines.push(`- user_request: ${sanitizePromptField(input.prompt, 1000)}`);
-	lines.push(
-		deck.generationMode === "guided"
-			? "请先给出完整大纲、页数规划与风格配色供确认，待确认后再逐页生成 SVG 与演讲备注。"
-			: "请直接规划结构并在 deck_dir 下完成全部 SVG 页面、演讲备注与可编辑 .pptx 输出。",
-	);
-	return lines.join("\n");
-}
-
-function buildStructuredActionPrompt(
-	deck: proto.SlideDeckRecord,
-	pythonEnv: string,
-	templatesDir: string,
-	action: proto.SlideActionKind,
-	slideIndex?: number,
-	templateId?: string,
-): string {
-	const header = [
-		`[Slide Studio] 请使用 ppt-master 技能在演示目录中执行操作（${action}）。`,
-		`- deck_dir: ${sanitizePromptField(deck.deckDir, 512)}`,
-		`- binding_mode: ${deck.bindingMode}`,
-		`- python_env: ${sanitizePromptField(pythonEnv, 512)}`,
-	];
-	const tplRoot = resolveSafeTemplateRoot(
-		templatesDir,
-		templateId !== undefined ? templateId : deck.templateId,
-	);
-	if (tplRoot) header.push(`- explicit template root: ${tplRoot}`);
-	if (action === "export_pptx") {
-		header.push("请基于当前最新幻灯片产物导出或更新原生可编辑 .pptx 文件到 deck_dir。");
-	} else if (action === "visual_review") {
-		header.push("请对当前演示进行视觉审阅并更新 review/ 审阅图与改进建议。");
-	} else if (action === "apply_template") {
-		header.push("请按上述 explicit template root 统一套用母版风格并更新页面与备注。");
-	} else if (action === "regenerate_slide") {
-		header.push(
-			slideIndex
-				? `请重新设计与生成第 ${slideIndex} 页幻灯片及其对应演讲备注，保持与其他页面风格一致。`
-				: "请重新优化当前页面布局与视觉层级，保持整套演示风格一致。",
-		);
-	}
-	return header.join("\n");
-}
-
 async function openPathOnOs(
 	targetPath: string,
 	revealOnly: boolean,
@@ -167,28 +83,6 @@ async function openPathOnOs(
 		return;
 	}
 	fail("UNSUPPORTED_PLATFORM", `openPptx is not supported on ${platform}`);
-}
-
-async function saveSlideNoteImpl(
-	ctx: NshHostContext,
-	deck: proto.SlideDeckRecord,
-	revision: number,
-	input: Record<string, unknown>,
-) {
-	const index = requirePositiveInt(input.index, "index");
-	if (typeof input.content !== "string") fail("INVALID_ARGS", "content must be a string");
-	if (Buffer.byteLength(input.content, "utf8") > MAX_NOTE_BYTES) {
-		fail("FILE_TOO_LARGE", `Slide note exceeds ${MAX_NOTE_BYTES} bytes`);
-	}
-	const page = (await scanDeckArtifacts(deck, revision)).slides.find((s) => s.index === index);
-	if (!page) fail("NOT_FOUND", `Slide #${index} not found in deck ${deck.id}`);
-	const relativePath = `notes/${page.id}.md`;
-	const notesDir = join(deck.deckDir, "notes");
-	await assertNoSymlinkAncestors(notesDir);
-	await mkdir(notesDir, { recursive: true });
-	const targetPath = await assertDeckSubpath(ctx, deck, relativePath);
-	await writeChecked(targetPath, input.content, [deck.deckDir]);
-	return { saved: true as const, relativePath };
 }
 
 async function openPptxImpl(
@@ -238,7 +132,7 @@ async function createDeckImpl(
 	return { deck, initialPrompt: buildInitialDeckPrompt(deck, paths.venvPython, paths.templatesDir, input) };
 }
 
-function buildActionPromptImpl(
+async function buildActionPromptImpl(
 	deck: proto.SlideDeckRecord,
 	paths: ReturnType<typeof getSlidesRuntimePaths>,
 	input: Record<string, unknown>,
@@ -250,29 +144,27 @@ function buildActionPromptImpl(
 	const idx = input.slideIndex !== undefined ? requirePositiveInt(input.slideIndex, "slideIndex") : undefined;
 	const tpl = input.templateId !== undefined ? normalizeTemplateId(String(input.templateId)) : undefined;
 	return {
-		prompt: buildStructuredActionPrompt(deck, paths.venvPython, paths.templatesDir, action, idx, tpl),
+		prompt: await buildStructuredActionPrompt(deck, paths.venvPython, paths.templatesDir, action, idx, tpl),
 	};
 }
 
-export function createSlidesHandlers(
-	ctx: NshHostContext,
-	deps: SlidesHandlerDeps = {},
-): Record<string, RpcHandler> {
-	const platform = deps.platform ?? process.platform;
-	const runtime = createSlidesRuntimeHandlers(ctx, { ...deps.runtime, platform });
-	const store = createSlidesStore(ctx, deps.store);
-	const thumbCache = createSlideThumbnailCache();
-	const watcher = createSlidesWatcher({ ...deps.watcher, emitEvent: ctx.emitEvent });
-	const openExec = deps.openExec ?? defaultOpenExec;
-	const paths = getSlidesRuntimePaths(ctx.agentDir, platform);
+function createSlideBaseHandlers(args: {
+	readonly ctx: NshHostContext;
+	readonly deps: SlidesHandlerDeps;
+	readonly runtime: ReturnType<typeof createSlidesRuntimeHandlers>;
+	readonly store: ReturnType<typeof createSlidesStore>;
+	readonly thumbCache: ReturnType<typeof createSlideThumbnailCache>;
+	readonly watcher: ReturnType<typeof createSlidesWatcher>;
+	readonly mutation: ReturnType<typeof createSlidesMutationService>;
+	readonly paths: ReturnType<typeof getSlidesRuntimePaths>;
+	readonly platform: NodeJS.Platform;
+	readonly openExec: SlidesOsOpenFn;
+}): Record<string, RpcHandler> {
+	const { ctx, deps, runtime, store, thumbCache, watcher, mutation, paths, platform, openExec } = args;
 	const deckOf = (raw: unknown) => {
 		const input = asObj(raw);
 		return { input, deck: store.getDeck(String(input.deckId ?? "")) };
 	};
-	ctx.onClose?.(() => {
-		watcher.stop();
-		thumbCache.clear();
-	});
 	return {
 		"slides.getRuntimeStatus": () => runtime.getRuntimeStatus(),
 		"slides.installRuntime": (raw) => runtime.installRuntime(asObj(raw) as proto.SlideRuntimeInstallInput),
@@ -311,9 +203,15 @@ export function createSlidesHandlers(
 				watcher.getRevision(deck.id),
 			);
 		},
-		"slides.saveSlideNote": (raw) => {
-			const { input, deck } = deckOf(raw);
-			return saveSlideNoteImpl(ctx, deck, watcher.getRevision(deck.id), input);
+		"slides.saveSlideNote": async (raw) => {
+			const input = asObj(raw);
+			const res = await mutation.updateNotes({
+				deckId: String(input.deckId ?? ""),
+				slideIndex: requirePositiveInt(input.index, "index"),
+				content: input.content as string,
+				actor: "user",
+			});
+			return { saved: res.saved, relativePath: res.relativePath };
 		},
 		"slides.openPptx": (raw) => {
 			const { input, deck } = deckOf(raw);
@@ -323,5 +221,56 @@ export function createSlidesHandlers(
 			const { input, deck } = deckOf(raw);
 			return buildActionPromptImpl(deck, paths, input);
 		},
+	};
+}
+
+export function createSlidesHandlers(
+	ctx: NshHostContext,
+	deps: SlidesHandlerDeps = {},
+): Record<string, RpcHandler> {
+	const platform = deps.platform ?? process.platform;
+	const runtime = createSlidesRuntimeHandlers(ctx, { ...deps.runtime, platform });
+	const store = createSlidesStore(ctx, deps.store);
+	const thumbCache = createSlideThumbnailCache();
+	const watcher = createSlidesWatcher({
+		...deps.watcher,
+		emitEvent: ctx.emitEvent,
+		onExternalChange: async (_deckId, deckDir, reason) => {
+			if (reason === "slides" || reason === "notes") {
+				await withDeckWriteLock(deckDir, () => ensureHistoryInitialized(deckDir)).catch(() => undefined);
+			}
+		},
+	});
+	const openExec = deps.openExec ?? defaultOpenExec;
+	const paths = getSlidesRuntimePaths(ctx.agentDir, platform);
+	const mutation = createSlidesMutationService(ctx, {
+		getDeck: (id) => store.getDeck(id),
+		watcher,
+		exportDeps: deps.exportDeps ?? { platform, execImpl: deps.runtime?.execImpl },
+	});
+	const unregisterBridge = registerActiveSlidesBridgeHost(ctx.agentDir, {
+		mutation,
+		listDecks: () => store.listDecks({ includeArchived: true }),
+		getDeck: (id) => store.getDeck(id),
+	});
+	ctx.onClose?.(() => {
+		unregisterBridge();
+		watcher.stop();
+		thumbCache.clear();
+	});
+	return {
+		...createSlideBaseHandlers({
+			ctx,
+			deps,
+			runtime,
+			store,
+			thumbCache,
+			watcher,
+			mutation,
+			paths,
+			platform,
+			openExec,
+		}),
+		...createSlideEditRpcHandlers(mutation),
 	};
 }
