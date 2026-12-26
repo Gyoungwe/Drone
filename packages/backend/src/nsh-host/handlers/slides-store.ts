@@ -14,6 +14,7 @@ import { hasControlChars } from "./skills-security";
 import { assertPathWithinRoots, isProtectedRoot, publicPath, resolveCanonicalPath } from "./workspace";
 
 const DECKS_SCHEMA_VERSION = 1;
+const MAX_PROJECTS_JSON_BYTES = 512 * 1024;
 const SAFE_READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
 const SAFE_TEMPLATE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/iu;
 const writeQueues = new Map<string, Promise<void>>();
@@ -188,6 +189,46 @@ async function assertTrustedPublicDir(
 	return canonical;
 }
 
+export function resolveProjectDisplayName(agentDir: string, projectId: string | undefined, cwd: string) {
+	const fallback = basename(cwd);
+	const file = resolve(droneDir(resolve(agentDir)), "nsh", "projects.json");
+	const st = fs.lstatSync(file, { throwIfNoEntry: false });
+	if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_PROJECTS_JSON_BYTES) return fallback;
+	let rows: unknown;
+	let fd: number | undefined;
+	try {
+		fd = fs.openSync(file, SAFE_READ_FLAGS);
+		const fst = fs.fstatSync(fd);
+		if (fst.isFile() && fst.size <= MAX_PROJECTS_JSON_BYTES)
+			rows = safeJsonParse(fs.readFileSync(fd, "utf8"));
+	} catch {
+		return fallback;
+	} finally {
+		if (fd !== undefined) fs.closeSync(fd);
+	}
+	if (!Array.isArray(rows)) return fallback;
+	const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+	const norm = (p: string) => {
+		try {
+			return foldPath(fs.realpathSync(resolve(p)));
+		} catch {
+			return foldPath(resolve(p));
+		}
+	};
+	const pid = projectId?.trim();
+	const target = norm(cwd);
+	let byPath = "";
+	for (const r of rows) {
+		if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+		const { id, name, cwd: rowCwd } = r as Record<string, unknown>;
+		const label = str(name);
+		if (!label) continue;
+		if (pid && str(id) === pid) return label;
+		if (!byPath && str(rowCwd) && norm(str(rowCwd)) === target) byPath = label;
+	}
+	return byPath || fallback;
+}
+
 export async function resolveAndPrepareDeckWorkspace(
 	ctx: NshHostContext,
 	input: CreateSlideDeckInput,
@@ -198,7 +239,7 @@ export async function resolveAndPrepareDeckWorkspace(
 		const projectCwd = input.projectCwd?.trim();
 		if (!projectCwd) fail("INVALID_ARGS", "project-bound deck requires projectCwd");
 		const workspaceCwd = await assertTrustedPublicDir(ctx, projectCwd, true);
-		const projectName = basename(workspaceCwd);
+		const projectName = resolveProjectDisplayName(ctx.agentDir, input.projectId, workspaceCwd);
 		const deckTarget = resolve(workspaceCwd, "presentations", slug);
 		if (!isWithinDirectory(deckTarget, workspaceCwd)) fail("INVALID_PATH", "Deck path escapes project");
 		await assertNoSymlinkAncestors(deckTarget);
