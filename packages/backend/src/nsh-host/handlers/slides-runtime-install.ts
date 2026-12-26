@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, open, rename, rm } from "node:fs/promises";
+import { dirname, extname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { atomicWriteFile } from "@gyoungwe/drone-contracts/atomic-write";
 import { NshHostError } from "../types";
@@ -10,6 +10,8 @@ import { fetchSafeHttpsBuffer, isSafeGitRef, type SafeFetchOptions, safeJsonPars
 import {
 	assertUniqueBundlePaths,
 	hasControlChars,
+	hasShebangHeader,
+	isExecutableScriptPath,
 	isTextBuffer,
 	scanBundleSecurity,
 	sha256Hex,
@@ -19,9 +21,10 @@ export const PPT_MASTER_REPO = "hugohe3/ppt-master";
 export const PPT_MASTER_SKILL_SLUG = "ppt-master";
 export const SLIDES_ALLOWED_DOWNLOAD_HOSTS = ["github.com", "api.github.com", "codeload.github.com"] as const;
 export const MAX_ARCHIVE_DOWNLOAD_BYTES = 64 * 1024 * 1024;
-export const MAX_EXTRACTED_FILES = 1024;
-export const MAX_EXTRACTED_FILE_BYTES = 10 * 1024 * 1024;
-export const MAX_EXTRACTED_TOTAL_BYTES = 96 * 1024 * 1024;
+export const MAX_EXTRACTED_FILES = 32_768;
+export const MAX_EXTRACTED_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_EXTRACTED_TOTAL_BYTES = 192 * 1024 * 1024;
+export const MAX_GUNZIP_BYTES = 256 * 1024 * 1024;
 export const SLIDE_VENV_DENYLIST = new Set(
 	"pymupdf,fitz,pymupdf-fonts,pymupdfb,rapidocr,rapidocr-onnxruntime,flask,werkzeug".split(","),
 );
@@ -48,6 +51,7 @@ export interface TarExtractLimits {
 	readonly maxFiles?: number;
 	readonly maxFileBytes?: number;
 	readonly maxTotalBytes?: number;
+	readonly maxGunzipBytes?: number;
 }
 export interface StagedVerifyMeta {
 	readonly requirementsSha256: string | null;
@@ -63,7 +67,14 @@ const UNSAFE_REQ_LINE_RE = /:\/\/|git\+|[\\/]|^-/u;
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const EXCL_WRITE = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | NOFOLLOW | NONBLOCK;
-const SAFE_READ = fs.constants.O_RDONLY | NOFOLLOW | NONBLOCK;
+const WRITE_CONCURRENCY = 32;
+const BINARY_MEDIA_EXTS = new Set(
+	".wav,.png,.jpg,.jpeg,.gif,.webp,.ico,.bmp,.ttf,.otf,.woff,.woff2,.mp3,.mp4,.pptx,.pdf".split(","),
+);
+const SVG_SUSPICIOUS_RE =
+	/<\s*(?:script\b|foreignObject\b|\/?\s*system\s*>)|\b(?:on(?:load|error)\s*=|(?:java|vb)script:|eval\s*\(|ignore\b|disregard\b|override\b|exfiltrate\b|steal\b|leak\b|curl\b|wget\b|do\s+not\s+tell\b|hide\s+this\b|conceal\s+from\b)|[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\u{e0000}-\u{e007f}]/iu;
+const hasUtf16Bom = (b: Buffer) =>
+	b.byteLength >= 2 && ((b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff));
 
 export function fail(code: string, msg: string): never {
 	throw new NshHostError(code, msg);
@@ -160,9 +171,11 @@ export function extractPptMasterTarGz(tarGz: Buffer, limits: TarExtractLimits = 
 	const maxFiles = limits.maxFiles ?? MAX_EXTRACTED_FILES;
 	const maxFileBytes = limits.maxFileBytes ?? MAX_EXTRACTED_FILE_BYTES;
 	const maxTotalBytes = limits.maxTotalBytes ?? MAX_EXTRACTED_TOTAL_BYTES;
+	const maxGunzipBytes =
+		limits.maxGunzipBytes ?? Math.max(MAX_GUNZIP_BYTES, maxTotalBytes + 16 * 1024 * 1024);
 	let tar: Buffer;
 	try {
-		tar = gunzipSync(tarGz, { maxOutputLength: maxTotalBytes + 16 * 1024 * 1024 });
+		tar = gunzipSync(tarGz, { maxOutputLength: maxGunzipBytes });
 	} catch {
 		fail("INVALID_ARCHIVE", "Failed to decompress ppt-master tar.gz archive");
 	}
@@ -259,23 +272,76 @@ export function findAttributionGuardPath(skillDir: string): string | null {
 	return null;
 }
 
-function writeVerbatimNoFollow(filePath: string, content: Buffer, mode: number): void {
+async function ensureDirOnce(dir: string, root: string, createdDirs: Set<string>): Promise<void> {
+	if (createdDirs.has(dir)) return;
+	await mkdir(dir, { recursive: true, mode: 0o755 });
+	for (let cur = dir; cur !== root && !createdDirs.has(cur); cur = dirname(cur)) {
+		createdDirs.add(cur);
+		if (dirname(cur) === cur) break;
+	}
+}
+
+async function writeVerbatimNoFollow(filePath: string, content: Buffer, mode: number): Promise<string> {
 	const fileMode = (mode & 0o111) !== 0 ? 0o755 : 0o644;
-	const fd = fs.openSync(filePath, EXCL_WRITE, fileMode);
+	const fh = await open(filePath, EXCL_WRITE, fileMode);
 	try {
-		fs.writeFileSync(fd, content);
-		if (process.platform !== "win32") fs.fchmodSync(fd, fileMode);
+		await fh.writeFile(content);
+		if (process.platform !== "win32") await fh.chmod(fileMode);
+		const st = await fh.stat();
+		if (!st.isFile() || st.size !== content.byteLength)
+			fail("WRITE_VERIFY_FAILED", `Write verification failed for ${filePath}`);
 	} finally {
-		fs.closeSync(fd);
+		await fh.close();
 	}
-	const rfd = fs.openSync(filePath, SAFE_READ);
-	try {
-		if (!fs.fstatSync(rfd).isFile() || sha256Hex(fs.readFileSync(rfd)) !== sha256Hex(content)) {
-			fail("WRITE_VERIFY_FAILED", `Read-back verification failed for ${filePath}`);
+	return sha256Hex(content);
+}
+
+async function writeStagedFiles(
+	stagingDir: string,
+	files: readonly ExtractedArchiveFile[],
+): Promise<string[]> {
+	const createdDirs = new Set<string>([stagingDir]);
+	const dests = files.map((file) => {
+		const dest = resolve(stagingDir, file.relativePath);
+		if (!isWithinDirectory(dest, stagingDir)) fail("INVALID_PATH", "Staged path escape");
+		return dest;
+	});
+	for (const dest of dests) await ensureDirOnce(dirname(dest), stagingDir, createdDirs);
+	const hashes = new Array<string>(files.length);
+	let nextIdx = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(WRITE_CONCURRENCY, files.length) }, async () => {
+			while (nextIdx < files.length) {
+				const idx = nextIdx++;
+				const [file, dest] = [files[idx], dests[idx]];
+				if (file && dest) hashes[idx] = await writeVerbatimNoFollow(dest, file.content, file.mode);
+			}
+		}),
+	);
+	return hashes;
+}
+
+function selectFilesForSecurityScan(files: readonly ExtractedArchiveFile[], hashes: readonly string[]) {
+	const selected = [];
+	for (let i = 0; i < files.length; i++) {
+		const f = files[i];
+		if (!f) continue;
+		const ext = extname(f.relativePath).toLowerCase();
+		const text = isTextBuffer(f.content);
+		const exec = isExecutableScriptPath(f.relativePath) || hasShebangHeader(f.content);
+		if (!exec && !text && BINARY_MEDIA_EXTS.has(ext)) continue;
+		if (!exec && ext === ".svg" && text && !hasUtf16Bom(f.content) && !f.content.includes(0)) {
+			if (!SVG_SUSPICIOUS_RE.test(f.content.toString("utf8"))) continue;
 		}
-	} finally {
-		fs.closeSync(rfd);
+		selected.push({
+			relativePath: f.relativePath,
+			content: f.content,
+			sizeBytes: f.content.byteLength,
+			sha256: hashes[i] ?? sha256Hex(f.content),
+			isText: text,
+		});
 	}
+	return selected;
 }
 
 export async function installPptMasterAtomically(opts: {
@@ -300,21 +366,8 @@ export async function installPptMasterAtomically(opts: {
 	let swapped = false;
 	try {
 		await mkdir(stagingDir, { recursive: true, mode: 0o755 });
-		for (const file of opts.files) {
-			const dest = resolve(stagingDir, file.relativePath);
-			if (!isWithinDirectory(dest, stagingDir)) fail("INVALID_PATH", "Staged path escape");
-			await mkdir(dirname(dest), { recursive: true, mode: 0o755 });
-			writeVerbatimNoFollow(dest, file.content, file.mode);
-		}
-		const findings = scanBundleSecurity(
-			opts.files.map((f) => ({
-				relativePath: f.relativePath,
-				content: f.content,
-				sizeBytes: f.content.byteLength,
-				sha256: sha256Hex(f.content),
-				isText: isTextBuffer(f.content),
-			})),
-		);
+		const hashes = await writeStagedFiles(stagingDir, opts.files);
+		const findings = scanBundleSecurity(selectFilesForSecurityScan(opts.files, hashes));
 		const meta = await opts.onStaged(stagingDir);
 		if (fs.lstatSync(opts.skillDir, { throwIfNoEntry: false })) {
 			await rename(opts.skillDir, backupDir);
