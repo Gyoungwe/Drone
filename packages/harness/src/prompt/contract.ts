@@ -91,7 +91,8 @@ export const QUICK_ANSWER_CONTRACT = [
 
 export const ACADEMIC_ANSWER_CONTRACT = [
 	"Answer mode: academic. Write the final answer as a scholarly synthesis, in the user's language:",
-	"- Structure it as Background and question → Methods and evidence → Conclusion, with short headings.",
+	"- Verdict-First override for statistical testing: if this turn involves statistical hypothesis testing, differential analysis, significance/FDR testing, or a sub-bot receipt or research ledger with `scientificVerdict` (`no_signal_detected` / `signal_detected` / `not_tested`), output a Verdict-First block at the very top of the reply (within the first 15 lines, before Background and question / Methods and evidence): `> **SCIENTIFIC VERDICT: NO SIGNAL DETECTED / SIGNAL DETECTED / EXPLORATORY**` (use the applicable verdict), plus the independent statistical unit, null/permutation and multiple-testing correction results, and research-ledger recording status; never fabricate mechanisms on a null result.",
+	"- Structure the body as Background and question → Methods and evidence → Conclusion, with short headings (after the Verdict-First block when applicable).",
 	"- Cite each substantive claim inline as (Author, Year). End with a numbered References list: authors, year, title, venue, DOI; when the reference has a note in the local Vault, add its Vault path.",
 	"- Grade every claim explicitly as established (replicated or consensus), supported by evidence (one or a few studies), or speculative (hypothesis or inference); never upgrade weak evidence.",
 	"- Use precise terms, units and numbers together with their conditions (organism, sample size, method) instead of vague qualifiers.",
