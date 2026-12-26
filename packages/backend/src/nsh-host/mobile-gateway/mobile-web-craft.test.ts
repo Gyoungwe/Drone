@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bootMobileScript, walkEls } from "../../../test/helpers/mobile-web-test-harness";
-import { renderMobileWebHtml } from "./mobile-web-app";
+import { buildMobileWebManifest, renderMobileWebHtml } from "./mobile-web-app";
 
 describe("mobile web break-ui worst-case resilience", () => {
 	it("formats thousands separators, omits empty optional permission subjects, middle-truncates long filenames, and caps 1,000+ rows at 80", async () => {
@@ -157,11 +157,27 @@ describe("Warm Alabaster design-system alignment & M3 tablet breakpoints", () =>
 
 	it("ships M3 Medium (600px) centered tablet stage and M3 Expanded (840px) two-pane session rail", () => {
 		const html = renderMobileWebHtml();
+		const manifest = buildMobileWebManifest();
 		const css = html.slice(html.indexOf("<style>") + 7, html.indexOf("</style>"));
+		const responsiveCss = css.slice(css.indexOf("@media (min-width: 600px)"));
 		expect(css).toContain("@media (min-width: 600px)");
 		expect(css).toContain("max-width: 680px");
 		expect(css).toContain("@media (min-width: 840px)");
 		expect(css).toContain("width: 280px");
 		expect(css).toContain("max-width: 760px");
+		expect(responsiveCss).toMatch(/html,\s*body\s*\{\s*background:\s*var\(--shell-backdrop\)/);
+		expect(responsiveCss).toContain("display: flow-root");
+		expect(responsiveCss).toContain("env(safe-area-inset-top, 0px)");
+		expect(responsiveCss).toContain("env(safe-area-inset-right, 0px)");
+		expect(responsiveCss).toContain("env(safe-area-inset-bottom, 0px)");
+		expect(responsiveCss).toContain("env(safe-area-inset-left, 0px)");
+		expect(responsiveCss).toMatch(/#btn-sessions\s*\{\s*display:\s*none;/);
+		expect(html).toContain('media="(prefers-color-scheme: light)" content="#FAF8F3"');
+		expect(html).not.toContain("#F7F6F2");
+		expect(manifest).toContain('"background_color":"#FAF8F3"');
+		expect(manifest).toContain('"theme_color":"#FAF8F3"');
+		expect(html).toContain('window.matchMedia("(min-width: 840px)")');
+		expect(html).toContain('els.sessionSheet.setAttribute("aria-modal", "false")');
+		expect(html).toContain("closeSheet(els.sessionSheet)");
 	});
 });

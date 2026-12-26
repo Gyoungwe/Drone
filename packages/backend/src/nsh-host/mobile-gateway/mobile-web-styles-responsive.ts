@@ -2,11 +2,23 @@
 export const MOBILE_WEB_RESPONSIVE_CSS = `
 /* M3 Medium (600px - 839px): Portrait tablet reading stage */
 @media (min-width: 600px) {
+  html,
   body {
     background: var(--shell-backdrop);
   }
+  body {
+    display: flow-root;
+    box-sizing: border-box;
+    height: 100dvh;
+    padding:
+      max(12px, env(safe-area-inset-top, 0px))
+      max(12px, env(safe-area-inset-right, 0px))
+      max(12px, env(safe-area-inset-bottom, 0px))
+      max(12px, env(safe-area-inset-left, 0px));
+  }
   .pair-screen {
-    padding: 32px 24px;
+    min-height: 100%;
+    padding: 20px 12px;
   }
   .pair-card {
     max-width: 420px;
@@ -15,8 +27,8 @@ export const MOBILE_WEB_RESPONSIVE_CSS = `
   .app-screen {
     width: 100%;
     max-width: 680px;
-    height: calc(100dvh - 24px);
-    margin: 12px auto;
+    height: 100%;
+    margin: 0 auto;
     background: var(--bg);
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
@@ -45,7 +57,11 @@ export const MOBILE_WEB_RESPONSIVE_CSS = `
   .sheet {
     align-items: center;
     justify-content: center;
-    padding: 20px;
+    padding:
+      calc(env(safe-area-inset-top, 0px) + 20px)
+      calc(env(safe-area-inset-right, 0px) + 20px)
+      calc(env(safe-area-inset-bottom, 0px) + 20px)
+      calc(env(safe-area-inset-left, 0px) + 20px);
   }
   .sheet-panel {
     max-width: 640px;
@@ -60,15 +76,29 @@ export const MOBILE_WEB_RESPONSIVE_CSS = `
 
 /* M3 Expanded (>= 840px): Persistent 280px session rail + centered 760px reading column */
 @media (min-width: 840px) {
+  body {
+    padding:
+      max(16px, env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px))
+      max(16px, env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-left, 0px));
+  }
   .app-screen {
-    width: min(760px, calc(100% - 328px));
+    width: min(760px, calc(100% - 296px));
     max-width: 760px;
-    height: calc(100dvh - 32px);
-    margin: 16px auto 16px max(312px, calc(50% - 240px));
+    height: 100%;
+    margin: 0 auto 0 max(296px, calc(50% - 232px));
+  }
+  #btn-sessions {
+    display: none;
   }
   #app-screen:not([hidden]) ~ #session-sheet {
     position: fixed;
-    inset: 16px auto 16px 16px;
+    inset:
+      max(16px, env(safe-area-inset-top, 0px))
+      auto
+      max(16px, env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-left, 0px));
     width: 280px;
     background: transparent;
     display: flex;

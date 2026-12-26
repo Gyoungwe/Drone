@@ -101,6 +101,8 @@ const MOBILE_WEB_CORE_JS = String.raw`
   function enterPairMode(message) {
     state.paired = false;
     if (state.sse) { state.sse.close(); state.sse = null; }
+    closeSheet(els.sessionSheet);
+    closeSheet(els.fileSheet);
     els.appScreen.hidden = true;
     els.pairScreen.hidden = false;
     els.pairError.textContent = message || "";
@@ -245,10 +247,28 @@ const MOBILE_WEB_CORE_JS = String.raw`
     for (const btn of document.querySelectorAll(".tab-btn")) btn.classList.toggle("active", btn.getAttribute("data-tab") === next);
   }
 
+  function syncSessionSheetMode(isExpanded) {
+    if (isExpanded) {
+      els.sessionSheet.setAttribute("aria-modal", "false");
+      els.sessionSheet.setAttribute("role", "complementary");
+      closeSheet(els.sessionSheet);
+    } else {
+      els.sessionSheet.setAttribute("aria-modal", "true");
+      els.sessionSheet.setAttribute("role", "dialog");
+    }
+  }
+
   function bindEvents() {
     els.pairForm.addEventListener("submit", (e) => { e.preventDefault(); void submitPair(els.pairCode.value, els.pairDevice.value); });
     els.btnSessions.addEventListener("click", () => { renderSessionDrawer(); els.sessionSheet.classList.add("open"); });
     bindSheetsAndToast();
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      const mq = window.matchMedia("(min-width: 840px)");
+      syncSessionSheetMode(Boolean(mq.matches));
+      const onMediaChange = (ev) => syncSessionSheetMode(Boolean(ev.matches));
+      if (typeof mq.addEventListener === "function") mq.addEventListener("change", onMediaChange);
+      else if (typeof mq.addListener === "function") mq.addListener(onMediaChange);
+    }
     els.btnNewChat.addEventListener("click", async () => {
       try {
         const cwd = state.activeSession && state.activeSession.meta ? state.activeSession.meta.cwd : undefined;
