@@ -7,15 +7,8 @@ import { atomicWriteFile } from "@gyoungwe/drone-contracts/atomic-write";
 import { NshHostError } from "../types";
 import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { fetchSafeHttpsBuffer, isSafeGitRef, type SafeFetchOptions, safeJsonParse } from "./skills-fetch";
-import {
-	assertUniqueBundlePaths,
-	hasControlChars,
-	hasShebangHeader,
-	isExecutableScriptPath,
-	isTextBuffer,
-	scanBundleSecurity,
-	sha256Hex,
-} from "./skills-security";
+import * as sec from "./skills-security";
+import * as slidesPaths from "./slides-runtime-paths";
 
 export const PPT_MASTER_REPO = "hugohe3/ppt-master";
 export const PPT_MASTER_SKILL_SLUG = "ppt-master";
@@ -152,7 +145,7 @@ function parsePax(data: Buffer): { path?: string; size?: number } {
 }
 
 function validateTarPath(rawPath: string): string | null {
-	if (!rawPath || rawPath.includes("\0") || hasControlChars(rawPath)) {
+	if (!rawPath || rawPath.includes("\0") || sec.hasControlChars(rawPath)) {
 		fail("INVALID_ARCHIVE", "Archive path contains control or NUL characters");
 	}
 	if (/^(?:\/|\\|[A-Za-z]:)|\\/u.test(rawPath)) {
@@ -224,9 +217,10 @@ export function extractPptMasterTarGz(tarGz: Buffer, limits: TarExtractLimits = 
 		totalBytes += size;
 		if (totalBytes > maxTotalBytes)
 			fail("ARCHIVE_TOO_LARGE", `Archive exceeds max total size (${maxTotalBytes})`);
-		files.push({ relativePath: relPath, content: Buffer.from(payload), mode });
+		const safePath = slidesPaths.assertSafePptMasterRelativePath(relPath);
+		files.push({ relativePath: safePath, content: Buffer.from(payload), mode });
 	}
-	assertUniqueBundlePaths(files.map((f) => f.relativePath));
+	slidesPaths.assertUniquePptMasterArchivePaths(files.map((f) => f.relativePath));
 	if (!files.some((f) => f.relativePath === "SKILL.md"))
 		fail("INVALID_ARCHIVE", "Missing skills/ppt-master/SKILL.md");
 	return files;
@@ -261,7 +255,7 @@ export async function downloadPptMasterArchive(ref = "main", opts: SafeFetchOpti
 	const encodedRef = (commitSha ?? cleanRef).split("/").map(encodeURIComponent).join("/");
 	const url = `https://api.github.com/repos/${PPT_MASTER_REPO}/tarball/${encodedRef}`;
 	const { buffer } = await fetchGithub(url, MAX_ARCHIVE_DOWNLOAD_BYTES, opts);
-	return { buffer, commitSha, ref: cleanRef, tarballSha256: sha256Hex(buffer) };
+	return { buffer, commitSha, ref: cleanRef, tarballSha256: sec.sha256Hex(buffer) };
 }
 
 export function findAttributionGuardPath(skillDir: string): string | null {
@@ -293,7 +287,7 @@ async function writeVerbatimNoFollow(filePath: string, content: Buffer, mode: nu
 	} finally {
 		await fh.close();
 	}
-	return sha256Hex(content);
+	return sec.sha256Hex(content);
 }
 
 async function writeStagedFiles(
@@ -327,17 +321,17 @@ function selectFilesForSecurityScan(files: readonly ExtractedArchiveFile[], hash
 		const f = files[i];
 		if (!f) continue;
 		const ext = extname(f.relativePath).toLowerCase();
-		const text = isTextBuffer(f.content);
-		const exec = isExecutableScriptPath(f.relativePath) || hasShebangHeader(f.content);
+		const text = sec.isTextBuffer(f.content);
+		const exec = sec.isExecutableScriptPath(f.relativePath) || sec.hasShebangHeader(f.content);
 		if (!exec && !text && BINARY_MEDIA_EXTS.has(ext)) continue;
 		if (!exec && ext === ".svg" && text && !hasUtf16Bom(f.content) && !f.content.includes(0)) {
 			if (!SVG_SUSPICIOUS_RE.test(f.content.toString("utf8"))) continue;
 		}
 		selected.push({
-			relativePath: f.relativePath,
+			relativePath: slidesPaths.toSecurityScanAliasPath(f.relativePath, i),
 			content: f.content,
 			sizeBytes: f.content.byteLength,
-			sha256: hashes[i] ?? sha256Hex(f.content),
+			sha256: hashes[i] ?? sec.sha256Hex(f.content),
 			isText: text,
 		});
 	}
@@ -367,7 +361,7 @@ export async function installPptMasterAtomically(opts: {
 	try {
 		await mkdir(stagingDir, { recursive: true, mode: 0o755 });
 		const hashes = await writeStagedFiles(stagingDir, opts.files);
-		const findings = scanBundleSecurity(selectFilesForSecurityScan(opts.files, hashes));
+		const findings = sec.scanBundleSecurity(selectFilesForSecurityScan(opts.files, hashes));
 		const meta = await opts.onStaged(stagingDir);
 		if (fs.lstatSync(opts.skillDir, { throwIfNoEntry: false })) {
 			await rename(opts.skillDir, backupDir);
