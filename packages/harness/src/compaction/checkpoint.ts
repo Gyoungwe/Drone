@@ -33,6 +33,7 @@ export interface BuildCompactionCheckpointOptions {
 	customInstructions?: string;
 	boundedNote?: string;
 	protectedStateBlock?: string;
+	researchLedgerBlock?: string;
 	identifiers?: CompactionIdentifiersResult;
 	constraints?: readonly UserConstraint[];
 }
@@ -55,6 +56,17 @@ function formatConstraintsPromptBlock(constraints: readonly UserConstraint[] | u
 	].join("\n");
 }
 
+function formatResearchLedgerPromptBlock(researchLedgerBlock: string | undefined): string {
+	const trimmed = researchLedgerBlock?.trim();
+	if (!trimmed) return "";
+	return [
+		"<research_ledger>",
+		"Preserve every rejected hypothesis verbatim under `## Decisions` using the `✗ <attempt> — don't retry: <reason>` format, and preserve all `H/F/N` ledger IDs and `currentVerdict` verbatim under `### Hard facts (verbatim)`:",
+		sanitizePromptTagText(trimmed),
+		"</research_ledger>",
+	].join("\n");
+}
+
 /**
  * Build structured compaction instructions combining the fixed four-section
  * research handoff skeleton, pre-scanned `<identifiers>`, verbatim user
@@ -73,6 +85,11 @@ export function buildCompactionCheckpointInstructions(options: BuildCompactionCh
 	const constraintsBlock = formatConstraintsPromptBlock(options.constraints);
 	if (constraintsBlock) {
 		parts.push(constraintsBlock);
+	}
+
+	const ledgerBlock = formatResearchLedgerPromptBlock(options.researchLedgerBlock);
+	if (ledgerBlock) {
+		parts.push(ledgerBlock);
 	}
 
 	const boundedNote = options.boundedNote?.trim();

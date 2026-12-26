@@ -12,6 +12,7 @@ export * from "./types-inline-media.ts";
 export * from "./types-knowledge.ts";
 export * from "./types-local-embed.ts";
 export * from "./types-mcp.ts";
+export * from "./types-research-ledger.ts";
 export * from "./types-resource-truth.ts";
 export * from "./types-rsi-audit.ts";
 export * from "./types-skills.ts";

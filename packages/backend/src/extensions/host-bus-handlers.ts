@@ -16,6 +16,13 @@ import type { ChildPermissionContext } from "../tools/subagent/child-permission-
 import { ASK_USER_ANSWERED_TOPIC, markAskUserAnsweredEvent } from "./ask-user-memory-proposal";
 import { getChildEventCaller } from "./child-event-bus";
 
+export { answerLiteratureLookupText, LITERATURE_LOOKUP_TEXT_TOPIC } from "./literature-lookup-bridge";
+export {
+	bridgeResearchLedgerUpdated,
+	RESEARCH_LEDGER_UPDATED_TOPIC,
+	subscribeResearchLedgerUpdated,
+} from "./research-ledger-events";
+
 export const PI_CORE_ASK_TOPIC = "pi-core:ask/v1";
 export const LAB_TOOLS_SSH_HOSTS_TOPIC = "pi-lab-tools:ssh-hosts/v1";
 export const LAB_TOOLS_REMOTE_POLICY_TOPIC = "pi-lab-tools:remote-policy/v1";

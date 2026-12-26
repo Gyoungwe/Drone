@@ -49,6 +49,8 @@ const BIO_IDENTIFIER_PATTERNS: readonly RegExp[] = [
 	/\b(?:ENSG|ENST|ENSMUSG)\d{6,}(?:\.\d+)?\b/g,
 	/\brs\d{3,}\b/g,
 ];
+const RESEARCH_LEDGER_CONTEXT_RE = /\b(?:hypothesis|finding|verdict|ledger)\b|假说|发现|裁决/i;
+const RESEARCH_LEDGER_ID_PATTERN = /\b[HFN]\d{3,4}\b/g;
 const URL_PATTERN =
 	/https?:\/\/(?:[^\s<>"'`)\]/]*@)?(?:\[[0-9a-f:.]+\])?(?:\[REDACTED\]|[^\s<>"'`)\]]){1,2048}/gi;
 const FILE_EXTS =
@@ -151,6 +153,11 @@ function scanTextForIdentifiers(
 	for (const pattern of BIO_IDENTIFIER_PATTERNS) {
 		pattern.lastIndex = 0;
 		for (const match of withoutUrls.matchAll(pattern))
+			if (match[0]) recordCandidate(tracked, match[0], "bio", order++, maxItemLength);
+	}
+	if (RESEARCH_LEDGER_CONTEXT_RE.test(withoutUrls)) {
+		RESEARCH_LEDGER_ID_PATTERN.lastIndex = 0;
+		for (const match of withoutUrls.matchAll(RESEARCH_LEDGER_ID_PATTERN))
 			if (match[0]) recordCandidate(tracked, match[0], "bio", order++, maxItemLength);
 	}
 	FILE_PATH_PATTERN.lastIndex = 0;

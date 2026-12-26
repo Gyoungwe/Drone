@@ -14,6 +14,7 @@ import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
+import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
 import type {
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
@@ -366,6 +367,7 @@ export type DroneEvent =
 	  }
 	| AuthLoginEvent
 	| ResearchPlanUpdatedEvent
+	| ResearchLedgerUpdatedEvent
 	| ScheduleEvent
 	| UpdateProgressEvent
 	| UpdateStateChangedEvent
@@ -375,6 +377,7 @@ export type DroneEvent =
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
 		NshLocalEmbedRpcMethods,
+		NshResearchLedgerRpcMethods,
 		NshSlidesRpcMethods,
 		NshUpdatesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;

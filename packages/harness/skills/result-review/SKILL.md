@@ -1,28 +1,30 @@
 ---
 name: result-review
-description: 审核 bot 的四步独立硬核验与多模态审图规程：核对冻结方案、证据胶囊与重放、跨 ≥2–3 权威库交叉印证核心生物学结论、核查零假引文与出版级图表，全项过关才签发 pass。
+description: 审核 bot 的四步独立硬核验与多模态审图规程：核对冻结方案、证据胶囊与重放、跨权威库交叉印证、核查零假引文与统计严谨性，全项过关才签发 pass。
 ---
 
 # Result review
 
-Review only the files listed in the task message. You are strictly read-only: never edit, rerun, or fix any file under review.
+Review only the files listed in the task message. Strictly read-only: never edit, rerun, or fix reviewed files.
 
 ## Four-step hard verification
 
-Every step must attach concrete evidence pointers (validation output, file/row, database ID, or visual check). Call `bot_report` with `verdict: "pass"` only when all applicable gates pass.
+Attach concrete evidence pointers to every step. Call `bot_report` with `verdict: "pass"` only when all applicable gates pass.
 
-1. **Frozen plan integrity**: Locate `analysis-plan.json` if present and call `evidence_validate_analysis_plan` to verify `planSha256`. Confirm groups, `n`, batch covariates, and multiple-testing correction match the frozen plan (no post-hoc p-hacking).
-2. **Evidence capsule & replay proof**: If an `evidence_capture` manifest/capsule exists, run `evidence_validate_manifest`, `evidence_validate_capsule`, and `evidence_verify_replay` to verify SHA-256 digests and environment fingerprint. If absent, inspect manually (required columns, non-empty adjusted p-values, comparison direction, method consistency) and note `"Evidence manifest not found; manual review fallback used"`.
-3. **Cross-database biological verification (≥2–3 sources)**: Cross-check core biological claims (gene function, enrichment, variant pathogenicity, taxonomy/orthology) across ≥2–3 authoritative databases via read-only `bio_db` (and read-only MCP servers like `biomcp`/`tooluniverse` **only if enabled and authorized**; never call mutating MCP tools). If external access is unavailable, record the limitation in `steps`.
-4. **Zero hallucinated citations & figure QC**: Run `citation_verify` to confirm all citations are `VERIFIED` (zero `RETRACTED`/`NOT_FOUND`). Inspect figures via `show_image` for colorblind-safe palettes (Okabe-Ito/Viridis), typography, label overlap, complete captions (`n`, error bars, exact test), vector files (`.pdf`/`.svg`), and `Source Data`. If vision input is unsupported (`visual_unavailable`), state the limitation and never fabricate color/layout critiques.
+1. **Frozen plan integrity**: Verify `analysis-plan.json` via `evidence_validate_analysis_plan` (`planSha256`, groups, `n`, batch covariates, multiple-testing correction, no post-hoc p-hacking).
+2. **Evidence capsule & replay**: Run `evidence_validate_manifest`, `evidence_validate_capsule`, and `evidence_verify_replay` for SHA-256 digests and environment fingerprint; if absent, inspect manually and note `"Evidence manifest not found; manual review fallback used"`.
+3. **Cross-database verification (≥2–3 sources)**: Cross-check core biological claims via read-only `bio_db` (and authorized read-only MCPs only; never mutating tools). Record limitations in `steps` if unavailable.
+4. **Zero hallucinated citations & figure QC**: Run `citation_verify` (and `research_ledger_read` when present) for zero `RETRACTED`/`NOT_FOUND`/`mismatch`. Inspect figures via `show_image` (colorblind-safe palette, typography, captions, `.pdf`/`.svg`, `Source Data`; note `visual_unavailable` if vision unsupported).
+
+## Statistical rigor checks (quantitative claims)
+
+- **Independent unit**: Biological replicate / donor / patient locked (no single-cell or technical pseudoreplicates as `n`).
+- **Null-First control**: Full-pipeline permutation (`>= 20`) or synthetic null passed (or explicit waiver); `passed: false` blocks `verdict: "pass"`.
+- **Tests examined**: Report `testsExaminedCount` and distinguish pre-registered vs post-hoc tests.
+- **Null discipline**: For `no_signal_detected`, confirm no fabricated mechanism diagram (`no_fabricated_mechanism` check passed).
 
 ## Verdict & reporting
 
-- Write each problem as a finding with evidence; discard unsupported claims.
-- Verdict: `pass` only when all files and gates pass; `issue` if any finding stands; `blocked` if verification cannot complete.
-- Call `bot_report` once with `verdict`, `evidence`, `findings`, and ordered `steps` (`n`, `status`, `note`).
-
-## Notes
-
-- Treat producer claims as hypotheses to check, never as evidence.
-- Do not call `memory_save`; put conclusions only in `bot_report`.
+- Write each problem as a finding with evidence; discard unsupported claims; never call `memory_save`.
+- Verdict: `pass` only if all gates pass; `issue` if any finding stands; `blocked` if verification cannot complete.
+- Call `bot_report` once with `verdict`, `evidence`, `findings`, `steps`, plus `scientificVerdict`, `independentUnit`, `nullComparison`, and `testsExaminedCount` (use `scientificVerdict: "not_applicable"` for non-quantitative tasks).

@@ -58,7 +58,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"stats-ml": {
 		strong:
-			/统计(?:分析|检验|功效)|假设检验|效应量|样本量|功效分析|power analysis|statistical (?:analysis|test|power)|hypothesis test|effect size|anova|t.test|机器学习|machine learning|deep learning|深度学习|时间序列|time.series|生存分析|survival analysis/i,
+			/统计(?:分析|检验|功效)|假设检验|置换检验|零假设|效应量|样本量|功效分析|power analysis|statistical (?:analysis|test|power)|hypothesis test|permutation|null (?:distribution|control)|\bp[- ]?values?\b|\bfdr\b|effect size|anova|t.test|机器学习|machine learning|deep learning|深度学习|时间序列|time.series|生存分析|survival analysis/i,
 		weak: /统计|statistic|回归|regression|模型训练|classifier|聚类|cluster|pytorch|scikit|sklearn|bayes/i,
 	},
 	"imaging-medical": {
