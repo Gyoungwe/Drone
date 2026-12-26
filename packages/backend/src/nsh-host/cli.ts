@@ -16,7 +16,7 @@ import { type HostCallInvoker, NshHostError } from "./types";
 // Pin the five harness definitions independently of the files loaded at runtime.
 // The pure Node host cannot import the desktop build's generated main-process module.
 const botDigests: Readonly<Record<string, string>> = {
-	"analysis.md": "ce3b3d0f528247029c78db3adfbbdadbe6a4192bc5f76692ea9041811236a9bc",
+	"analysis.md": "24269eafddc325fb314ef338be8fa9073f51626397b1270e380e7ae4e811f330",
 	"knowledge.md": "c1316f95f96af2201088e58d7f993dbc5ea167e6f51ace4023a0384c52387876",
 	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
 	"main.md": "976d11e68c9a7e8862607d99680f5378c369378ccdf62c0cfccc7d3b0586e8b8",

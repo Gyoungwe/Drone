@@ -151,6 +151,11 @@ function addBundleEntry(acc: BundleAccumulator, name: string, data: Buffer): voi
 	acc.manifest[name] = { sha256: sha256Hex(data), bytes: data.length };
 }
 
+function prefixBundlePath(prefix: "figures" | "scripts", rel: string): string {
+	const head = `${prefix}/`;
+	return rel.toLowerCase().startsWith(head) && rel.length > head.length ? rel : `${head}${rel}`;
+}
+
 async function appendScriptEntries(
 	acc: BundleAccumulator,
 	realProjectDir: string,
@@ -173,7 +178,7 @@ async function appendScriptEntries(
 			acc.skippedFiles.push({ path: rel, reason: res.reason });
 			continue;
 		}
-		const entryName = `scripts/${res.normalizedRel}`;
+		const entryName = prefixBundlePath("scripts", res.normalizedRel);
 		if (Object.hasOwn(acc.manifest, entryName)) continue;
 		const red = redactTextForBundle(res.data.toString("utf8"));
 		const buf = Buffer.from(red.text, "utf8");
@@ -214,7 +219,7 @@ async function appendFigureEntries(
 			acc.skippedFiles.push({ path: rel, reason: res.reason });
 			continue;
 		}
-		const entryName = `figures/${res.normalizedRel}`;
+		const entryName = prefixBundlePath("figures", res.normalizedRel);
 		if (Object.hasOwn(acc.manifest, entryName)) continue;
 		let buf = res.data;
 		if (ext === ".svg") {

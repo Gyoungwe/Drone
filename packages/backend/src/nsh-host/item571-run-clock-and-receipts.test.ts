@@ -13,6 +13,7 @@ import { SessionTraces } from "../session/traces";
 import { bridgeBackendEvents } from "./events-bridge";
 import { createSessionHandlers } from "./handlers/sessions";
 import { projectReceiptRow, UNREPORTED_SUMMARY } from "./receipt-projection";
+import { buildReceiptPayload } from "./receipt-store";
 import { RunClock, runClock } from "./run-clock";
 import { SubagentSnapshotTracker } from "./subagent-snapshot";
 import type { DroneEvent, NshHostContext, SessionDetail, SessionSummary } from "./types";
@@ -268,4 +269,94 @@ it("prevents SubagentSnapshotTracker revision downgrade on out-of-order receipt"
 		expect(kept.revision).toBe(2);
 		expect(kept.receipt?.summary).toBe(newer.receipt?.summary);
 	}
+});
+
+it("passes through whitelisted SubBotReceipt.scientificVerdict and filters invalid or missing values", () => {
+	const projectDir = makeTempDir("drone-sci-verdict-proj-");
+	const base = {
+		v: 1,
+		parentSessionId: "p-1",
+		cwd: projectDir,
+		runId: "run-sci",
+		handoffId: "ho-sci",
+		childSessionId: "c-sci",
+		botId: "review",
+		botDisplayName: "审稿助手",
+		revision: 1,
+		createdAt: 2100,
+		outcome: "succeeded",
+		summary: "完成统计审稿",
+	};
+
+	const validValues = ["signal_detected", "no_signal_detected", "not_tested", "not_applicable"] as const;
+	for (const sv of validValues) {
+		const row = projectReceiptRow({ ...base, scientificVerdict: sv }, "p-1", projectDir);
+		expect(row?.subagentHandoff?.receipt?.scientificVerdict).toBe(sv);
+	}
+
+	const legacy = projectReceiptRow(base, "p-1", projectDir)?.subagentHandoff?.receipt;
+	expect(legacy).toBeTruthy();
+	expect(legacy?.scientificVerdict).toBeUndefined();
+	expect(legacy && "scientificVerdict" in legacy).toBe(false);
+
+	const badValues = [
+		"",
+		"SIGNAL_DETECTED",
+		"supported",
+		"exploratory",
+		123,
+		null,
+		{ value: "signal_detected" },
+	];
+	for (const bad of badValues) {
+		const receipt = projectReceiptRow({ ...base, scientificVerdict: bad }, "p-1", projectDir)?.subagentHandoff
+			?.receipt;
+		expect(receipt).toBeTruthy();
+		expect(receipt?.scientificVerdict).toBeUndefined();
+		expect(receipt && "scientificVerdict" in receipt).toBe(false);
+	}
+});
+
+it("propagates handoff.scientificVerdict through buildReceiptPayload into projectReceiptRow", () => {
+	const projectDir = makeTempDir("drone-sci-e2e-proj-");
+	const agentDir = makeTempDir("drone-sci-e2e-agent-");
+	const payload = buildReceiptPayload({
+		run: {
+			cwd: projectDir,
+			parentSessionId: "p-1",
+			runId: "run-sci-e2e",
+			sessionId: "c-sci-e2e",
+			handoffId: "ho-sci-e2e",
+			from: "main",
+			to: "review",
+			revision: 1,
+			state: "finished",
+			outcome: "succeeded",
+			finishedAt: "2026-12-26T08:00:00.000Z",
+		},
+		handoff: {
+			v: 2,
+			id: "ho-sci-e2e",
+			runId: "run-sci-e2e",
+			rootRunId: "run-sci-e2e",
+			botId: "review",
+			isReview: true,
+			bundledReview: true,
+			verdict: "pass",
+			scientificVerdict: "no_signal_detected",
+			outcome: "succeeded",
+			summary: "零假设检验未检出信号",
+			evidence: [],
+			findings: [],
+			droppedWithoutEvidence: 0,
+			candidates: [],
+			reviewedFiles: [],
+			signed: true,
+			createdAt: "2026-12-26T08:00:00.000Z",
+		},
+		verification: "signed",
+		agentDir,
+	});
+	const projected = projectReceiptRow(payload, "p-1", projectDir)?.subagentHandoff?.receipt;
+	expect(projected?.scientificVerdict).toBe("no_signal_detected");
 });

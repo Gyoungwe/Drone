@@ -19,6 +19,7 @@ export interface PlanIsolationIndex {
 export interface PlanIsolationScope {
 	readonly sessionId: string;
 	readonly cwd: string;
+	readonly extensionRoots?: readonly string[];
 	readonly plansLoaded?: boolean;
 	readonly plansFailed?: boolean;
 	readonly plans?: readonly ResearchPlanSnapshot[];
@@ -81,8 +82,23 @@ function planMatchesRunCwd(plan: ResearchPlanSnapshot, scopeCwd: string, runCwd:
 	return areSameProjectPathsSync(plan.projectDir ?? scopeCwd, runCwd);
 }
 
-export function hasPlanStoreFiles(agentDir: string, extensionRoots?: readonly string[]): boolean {
-	const store = loadPiBotsStoreSync(extensionRoots);
+function isStoreBridge(value: unknown): value is PiBotsStoreBridge {
+	if (!value || typeof value !== "object") return false;
+	const rec = value as Record<string, unknown>;
+	return (
+		typeof rec.hasPlanStoreFiles === "function" &&
+		typeof rec.canonicalizeProjectDirSync === "function" &&
+		typeof rec.readIsolatedBlindSessions === "function" &&
+		typeof rec.listPlanBoardProjections === "function"
+	);
+}
+
+export function hasPlanStoreFiles(
+	agentDir: string,
+	extensionRoots?: readonly string[],
+	storeOverride?: Partial<PiBotsStoreBridge>,
+): boolean {
+	const store = isStoreBridge(storeOverride) ? storeOverride : loadPiBotsStoreSync(extensionRoots);
 	if (store) return store.hasPlanStoreFiles(agentDir);
 	const baseSt = lstatSync(agentDir, { throwIfNoEntry: false });
 	if (baseSt && (baseSt.isSymbolicLink() || !baseSt.isDirectory())) return true;
@@ -103,15 +119,16 @@ export async function loadPlanIsolationIndex(
 	agentDir: string,
 	cwd: string,
 	extensionRoots?: readonly string[],
+	storeOverride?: Partial<PiBotsStoreBridge>,
 ): Promise<PlanIsolationIndex> {
-	const store = loadPiBotsStoreSync(extensionRoots);
+	const store = isStoreBridge(storeOverride) ? storeOverride : loadPiBotsStoreSync(extensionRoots);
 	if (!store) {
-		return hasPlanStoreFiles(agentDir, extensionRoots)
+		return hasPlanStoreFiles(agentDir, extensionRoots, storeOverride)
 			? { ok: false, plans: [], isolatedSessionIds: new Set() }
 			: { ok: true, plans: [], isolatedSessionIds: new Set() };
 	}
 	if (!canonicalizeSafeProjectCwd(cwd, store)) {
-		return hasPlanStoreFiles(agentDir, extensionRoots)
+		return hasPlanStoreFiles(agentDir, extensionRoots, storeOverride)
 			? { ok: false, plans: [], isolatedSessionIds: new Set() }
 			: { ok: true, plans: [], isolatedSessionIds: new Set() };
 	}
@@ -233,6 +250,7 @@ export function checkRunPlanIsolationSync(
 	planId: string | undefined,
 	run: { cwd: string; to: string; sessionId: string },
 	scope?: PlanIsolationScope,
+	extensionRoots?: readonly string[],
 ): { allowed: boolean; displayName?: string } {
 	if (scope?.plansFailed) return { allowed: false };
 	if (scope?.plansLoaded) {
@@ -256,6 +274,7 @@ export function checkRunPlanIsolationSync(
 		return { allowed: true, displayName };
 	}
 	if (!agentDir) return { allowed: !planId };
-	if (!planId && !hasPlanStoreFiles(agentDir)) return { allowed: true };
-	return { allowed: checkLedgerIsolationSync(agentDir, planId, run) };
+	const roots = extensionRoots ?? scope?.extensionRoots;
+	if (!planId && !hasPlanStoreFiles(agentDir, roots)) return { allowed: true };
+	return { allowed: checkLedgerIsolationSync(agentDir, planId, run, roots) };
 }

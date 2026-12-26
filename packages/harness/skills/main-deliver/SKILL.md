@@ -16,6 +16,7 @@ Use this when you are about to hand files to the user with `deliver_files`. Anal
 5. Call `deliver_files` once right before your final summary reply with only the core final deliverables (main report, key figures, summary tables): mark the main report with `primary: true`, provide clear Chinese/English `title` values, and keep intermediate scripts or temp/scratch files out. If core files were produced by sub-bots, include them in this final `deliver_files` call so the user gets one unified delivery at the end of the turn. If the delivery gate refuses, report its reason and next step to the user word for word and do not work around it.
 6. Check `deliveryAudit` in the `deliver_files` result: if any warnings remain (missing vector figures, missing `Source Data`/`reproducibility/`, or dangling cross-references), surface them clearly so the user can close the gaps.
 7. Tell the user what was delivered, which review covered it, and whether the review was signed/independent.
+8. For statistical hypothesis-testing deliverables or sub-bot receipts with `scientificVerdict`, keep a Verdict-First block at the very top of the final reply (within the first 15 lines, before Background/Methods/Conclusion) starting with `> **SCIENTIFIC VERDICT: NO SIGNAL DETECTED / SIGNAL DETECTED / EXPLORATORY**`; on null results, state `NO SIGNAL DETECTED` plainly and never fabricate mechanisms.
 
 ## Notes
 
