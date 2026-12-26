@@ -1,6 +1,6 @@
 ---
 name: scientific-rigor-null-first
-description: 统计发现与假设检验前执行 Null-First（独立统计单元锁定、≥20次全流程置换零假设对照、可选植入 MDE）并在报告顶部强制输出 Verdict-First 裁决块。
+description: 统计发现与假设检验前执行 Null-First（独立统计单元锁定、≥20次全流程置换零假设对照、可选植入 MDE）并在报告顶部强制输出 Verdict-First 裁决块。Applicable to differential expression, p-value, FDR, multiple testing, hypothesis testing, permutation, null-first, Verdict-First, NO SIGNAL DETECTED.
 metadata:
   domain: stats-ml
 ---

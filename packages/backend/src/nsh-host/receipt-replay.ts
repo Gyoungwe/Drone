@@ -47,8 +47,9 @@ function readLegacyHandoff(
 	agentDir: string,
 	handoffId: string,
 	run: PiBotsRunRecord,
+	extensionRoots?: readonly string[],
 ): PiBotsHandoffRecord | undefined {
-	const store = loadPiBotsStoreSync();
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (!store) return undefined;
 	const res = store.readHandoffLedgerEntry(agentDir, handoffId, {
 		maxBytes: MAX_HANDOFF_FILE_BYTES,
@@ -77,10 +78,11 @@ function collectLegacyStoreReceipts(
 	scope: ReceiptScope,
 	agentDir: string,
 	coveredRunIds: ReadonlySet<string>,
+	extensionRoots?: readonly string[],
 ): ChatMessage[] {
 	const { runIds, uniqueLegacyChildren } = collectReferencedRunKeys(rows, raw);
 	if (runIds.size === 0 && uniqueLegacyChildren.size === 0) return [];
-	const store = loadPiBotsStoreSync();
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (!store) return [];
 	const ledger = store.readRunsLedger(agentDir, {
 		maxBytes: MAX_RUNS_FILE_BYTES,
@@ -116,13 +118,22 @@ function collectLegacyStoreReceipts(
 		if (run.state !== "finished" && run.state !== "cancelled" && run.outcome !== "blocked") continue;
 		let displayName = asStr(rawRun.roleName) ?? asStr(rawRun.displayName);
 		const planId = asStr(rawRun.planId);
-		const planCheck = checkRunPlanIsolationSync(agentDir, planId, run, scope);
+		const planCheck = checkRunPlanIsolationSync(agentDir, planId, run, scope, extensionRoots);
 		if (!planCheck.allowed) continue;
 		displayName = planCheck.displayName ?? displayName;
-		const handoff = run.handoffId ? readLegacyHandoff(agentDir, run.handoffId, run) : undefined;
+		const handoff = run.handoffId
+			? readLegacyHandoff(agentDir, run.handoffId, run, extensionRoots)
+			: undefined;
 		if (run.handoffId && !handoff) continue;
 		const row = projectReceiptRow(
-			buildReceiptPayload({ run, handoff, verification: "unverified", agentDir, displayName }),
+			buildReceiptPayload({
+				run,
+				handoff,
+				verification: "unverified",
+				agentDir,
+				displayName,
+				extensionRoots,
+			}),
 			scope.sessionId,
 			scope.cwd,
 		);
@@ -136,8 +147,11 @@ export async function preloadReceiptScope(
 	agentDir: string | undefined,
 	raw: readonly SessionMessage[],
 	scope: ReceiptScope,
+	extensionRoots?: readonly string[],
 ): Promise<ReceiptScope> {
-	if (!agentDir || !hasPlanStoreFiles(agentDir)) return scope;
+	const roots = extensionRoots ?? scope.extensionRoots;
+	const base: ReceiptScope = roots ? { ...scope, extensionRoots: roots } : scope;
+	if (!agentDir || !hasPlanStoreFiles(agentDir, roots)) return base;
 	const needsPlanCheck = raw.some(
 		(m) =>
 			receiptEntries.has(m) ||
@@ -145,17 +159,17 @@ export async function preloadReceiptScope(
 			dispatchResultEntries.has(m) ||
 			(m.role === "assistant" && m.tools?.some((t) => t.name === "subagent")),
 	);
-	if (!needsPlanCheck) return scope;
-	const idx = await loadPlanIsolationIndex(agentDir, scope.cwd);
+	if (!needsPlanCheck) return base;
+	const idx = await loadPlanIsolationIndex(agentDir, scope.cwd, roots);
 	return idx.ok
 		? {
-				...scope,
+				...base,
 				plansLoaded: true,
 				plans: idx.plans,
 				isolatedSessionIds: idx.isolatedSessionIds,
 				isolatedAssigneeKeysByPlan: idx.isolatedAssigneeKeysByPlan,
 			}
-		: { ...scope, plansFailed: true };
+		: { ...base, plansFailed: true };
 }
 
 export function replayReceiptsWithStore(
@@ -163,8 +177,10 @@ export function replayReceiptsWithStore(
 	raw: readonly SessionMessage[],
 	scope?: ReceiptScope,
 	agentDir?: string,
+	extensionRoots?: readonly string[],
 ): ChatMessage[] {
 	if (!scope) return rows;
+	const roots = extensionRoots ?? scope.extensionRoots;
 	const candidates: ChatMessage[] = [];
 	const coveredRunIds = new Set<string>();
 	for (const m of raw) {
@@ -178,6 +194,7 @@ export function replayReceiptsWithStore(
 				undefined,
 				{ cwd: scope.cwd, to: receipt.botId, sessionId: receipt.childSessionId },
 				scope,
+				roots,
 			).allowed
 		) {
 			candidates.push(row);
@@ -185,7 +202,7 @@ export function replayReceiptsWithStore(
 		}
 	}
 	if (agentDir) {
-		candidates.push(...collectLegacyStoreReceipts(rows, raw, scope, agentDir, coveredRunIds));
+		candidates.push(...collectLegacyStoreReceipts(rows, raw, scope, agentDir, coveredRunIds, roots));
 	}
 	return mergeReplayedReceipts(rows, candidates);
 }

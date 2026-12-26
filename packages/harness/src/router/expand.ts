@@ -120,6 +120,27 @@ function scoreSkillDoc(
 	return strongOrNameMatch ? score : 0;
 }
 
+/** Cross-domain tool aliases surfaced in a domain's `capability_load` tool directory. */
+const EXTRA_DOMAIN_TOOLS: Readonly<Record<string, readonly string[]>> = {
+	"stats-ml": ["research_ledger", "research_ledger_read"],
+};
+
+/** Select non-skill domain tools & MCP pointers for `capability_load`, including cross-domain aliases. */
+export function domainCatalogEntries(
+	entries: readonly IndexedEntry[],
+	domains: ReadonlySet<string>,
+): IndexedEntry[] {
+	const extraTools = new Set<string>();
+	for (const domain of domains) {
+		for (const name of EXTRA_DOMAIN_TOOLS[domain] ?? []) extraTools.add(name);
+	}
+	return entries.filter(
+		(entry) =>
+			entry.kind !== "skill" &&
+			(domains.has(entry.domain) || (entry.kind === "tool" && extraTools.has(entry.name))),
+	);
+}
+
 /**
  * Rank candidate skills by BM25-weighted term relevance over name, description/brief and domain,
  * returning at most `clampMaxSkills(maxSkills)` (hard cap 3) skills.
@@ -163,10 +184,31 @@ export function rankSkills(
 		.sort((a, bItem) => bItem.score - a.score || a.entry.name.localeCompare(bItem.entry.name))
 		.slice(0, limit)
 		.map((item) => item.entry);
-	if (ranked.length > 0 || !domainSet || onlyWeakTokens) return ranked;
-	// Cross-lingual/topic fallback: when an explicit domain was already routed for a non-weak query
-	// (e.g. Chinese topic query against English/vault skills), prefer declared domain skills rather than 0.
-	return candidates.filter((entry) => entry.domainSource === "declared").slice(0, limit);
+	if (!domainSet || onlyWeakTokens) return ranked;
+	const missingDomains = [...domainSet].filter((domain) => !ranked.some((entry) => entry.domain === domain));
+	if (!missingDomains.length) return ranked;
+	// Cross-lingual/multi-domain fallback: for each explicitly requested domain with 0 hits on a non-weak
+	// query, surface its declared skill(s) so one matching domain cannot starve another explicit domain.
+	if (ranked.length === 0) {
+		return candidates.filter((entry) => entry.domainSource === "declared").slice(0, limit);
+	}
+	const result = [...ranked];
+	for (const domain of missingDomains) {
+		const fallback = candidates.find((entry) => entry.domain === domain && entry.domainSource === "declared");
+		if (!fallback) continue;
+		if (result.length < limit) {
+			result.push(fallback);
+		} else {
+			const counts = new Map<string, number>();
+			for (const item of result) counts.set(item.domain, (counts.get(item.domain) ?? 0) + 1);
+			const dropIdx = result.findLastIndex((item) => (counts.get(item.domain) ?? 0) > 1);
+			if (dropIdx >= 0) {
+				result.splice(dropIdx, 1);
+				result.push(fallback);
+			}
+		}
+	}
+	return result;
 }
 
 function* expandedRecords(branch: readonly BranchEntry[]): Iterable<ExpandedRecord> {

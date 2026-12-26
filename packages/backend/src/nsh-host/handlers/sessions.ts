@@ -139,7 +139,7 @@ export function createSessionHandlers(ctx: NshHostContext, choose = pick): Recor
 			const context = found.active
 				? await readLiveContextUsage(sessions, sessionId, resolveMax)
 				: buildPersistedHistoryContextUsage(rawMessages, await resolveMax());
-			const scope = await preloadReceiptScope(ctx.agentDir, rawMessages, found);
+			const scope = await preloadReceiptScope(ctx.agentDir, rawMessages, found, ctx.extensionRoots);
 			return {
 				meta: mapSessionMeta(found, running, new Set(archivedIds)),
 				messages: mapSessionMessages(rawMessages, ctx.agentDir, scope),

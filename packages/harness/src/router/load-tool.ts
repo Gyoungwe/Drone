@@ -3,6 +3,7 @@ import { domainById } from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
 import {
 	assertDomainIds,
+	domainCatalogEntries,
 	expandDomains,
 	MAX_UNLOCKED_SKILLS_PER_LOAD,
 	unloadCapabilities,
@@ -76,7 +77,7 @@ function executeCapabilityLoad(
 	const text = renderUnlockedSelection(
 		gatedEntries.filter((e) => e.kind === "skill" && selectedSet.has(e.name)),
 		domainsOf(record.domains),
-		gatedEntries.filter((e) => e.kind !== "skill" && domainIds.has(e.domain)),
+		domainCatalogEntries(gatedEntries, domainIds),
 		provider,
 	);
 	return { content: [{ type: "text" as const, text }], details: record };

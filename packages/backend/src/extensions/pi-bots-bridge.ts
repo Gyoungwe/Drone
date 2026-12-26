@@ -251,21 +251,28 @@ export interface PiBotsStoreBridge {
 const storeCache = new Map<string, PiBotsStoreBridge>();
 const batchCache = new Map<string, PiBotsBatchProtocolBridge>();
 
-function defaultExtensionRoots(): string[] {
+export function defaultExtensionRoots(selfDir = dirname(fileURLToPath(import.meta.url))): string[] {
 	const roots: string[] = [];
+	const push = (root: string) => {
+		const resolved = resolve(root);
+		if (!roots.includes(resolved)) roots.push(resolved);
+	};
+	// Packaged layout: nsh-host.mjs sits beside extension-packages/node_modules and node_modules
+	// even after hardening.ts sanitizeEnv() strips DRONE_NSH_HOST_BUNDLE_DIR.
+	push(join(selfDir, "extension-packages", "node_modules"));
+	push(join(selfDir, "node_modules"));
 	const bundleDir = process.env.DRONE_NSH_HOST_BUNDLE_DIR?.trim();
 	if (bundleDir) {
-		roots.push(join(resolve(bundleDir), "extension-packages", "node_modules"));
-		roots.push(join(resolve(bundleDir), "node_modules"));
+		push(join(resolve(bundleDir), "extension-packages", "node_modules"));
+		push(join(resolve(bundleDir), "node_modules"));
 	}
 	const resources = (process as NodeJS.Process & { readonly resourcesPath?: string }).resourcesPath;
 	if (resources) {
-		roots.push(join(resources, "extension-packages", "node_modules"));
-		roots.push(join(resources, "harness-package", "node_modules"));
+		push(join(resources, "extension-packages", "node_modules"));
+		push(join(resources, "harness-package", "node_modules"));
 	}
-	const selfDir = dirname(fileURLToPath(import.meta.url));
-	roots.push(resolve(selfDir, "../../../../extension-packages/node_modules"));
-	roots.push(resolve(selfDir, "../../../../node_modules"));
+	push(resolve(selfDir, "../../../../extension-packages/node_modules"));
+	push(resolve(selfDir, "../../../../node_modules"));
 	return roots;
 }
 

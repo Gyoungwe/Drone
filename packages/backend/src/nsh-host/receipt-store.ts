@@ -1,4 +1,4 @@
-import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
+import { loadPiBotsStoreSync, type PiBotsStoreBridge } from "../extensions/pi-bots-bridge";
 import type { PiBotsHandoffRecord, PiBotsRunRecord, PiBotsStoreLibrary } from "../extensions/pi-bots-store";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { RECEIPT_TYPE } from "../session/custom-entries";
@@ -32,8 +32,9 @@ export function findMatchingEnvelope(
 	agentDir: string,
 	run: { runId: string; from?: string; to: string },
 	handoff: { id: string; createdAt?: string; outcome?: string; verdict?: string },
+	extensionRoots?: readonly string[],
 ) {
-	const store = loadPiBotsStoreSync();
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (!store) return undefined;
 	const ledger = store.readMessagesLedger(agentDir, {
 		maxBytes: MAX_MESSAGES_FILE_BYTES,
@@ -97,11 +98,14 @@ export function buildReceiptPayload(params: {
 	displayName?: string;
 	parentMessageId?: string;
 	fallbackNow?: number;
+	extensionRoots?: readonly string[];
 }) {
-	const { run, handoff, verification, agentDir, displayName, parentMessageId, fallbackNow } = params;
+	const { run, handoff, verification, agentDir, displayName, parentMessageId, fallbackNow, extensionRoots } =
+		params;
 	const isUnreported =
 		!handoff || handoff.reportSource === "system" || run.outcome === "stopped_without_report";
-	const message = handoff && !isUnreported ? findMatchingEnvelope(agentDir, run, handoff) : undefined;
+	const message =
+		handoff && !isUnreported ? findMatchingEnvelope(agentDir, run, handoff, extensionRoots) : undefined;
 	const createdAt =
 		parseEpochMs(handoff?.createdAt) ??
 		parseEpochMs(message?.createdAt) ??
@@ -144,9 +148,12 @@ async function resolvePlanAccess(
 	planId: string | undefined,
 	agentDir: string,
 	initialDisplay?: string,
+	extensionRoots?: readonly string[],
+	store?: Partial<PiBotsStoreBridge>,
 ): Promise<{ allowed: boolean; displayName?: string }> {
-	if (!planId && !hasPlanStoreFiles(agentDir)) return { allowed: true, displayName: initialDisplay };
-	const idx = await loadPlanIsolationIndex(agentDir, run.cwd);
+	if (!planId && !hasPlanStoreFiles(agentDir, extensionRoots, store))
+		return { allowed: true, displayName: initialDisplay };
+	const idx = await loadPlanIsolationIndex(agentDir, run.cwd, extensionRoots, store);
 	if (!idx.ok) return { allowed: false };
 	if (planId) {
 		const plan = idx.plans.find((p) => p.planId === planId);
@@ -181,7 +188,8 @@ export async function resolveReceiptContext(
 	parent: RegisteredSession | undefined,
 	run: PiBotsRunRecord,
 	agentDir: string,
-	store?: Pick<PiBotsStoreLibrary, "readBotRoster">,
+	store?: Pick<PiBotsStoreLibrary, "readBotRoster"> & Partial<PiBotsStoreBridge>,
+	extensionRoots?: readonly string[],
 ) {
 	const raw = asRec(run);
 	if (isMarkedIsolated(raw)) return null;
@@ -198,6 +206,8 @@ export async function resolveReceiptContext(
 		asStr(raw?.planId),
 		agentDir,
 		asStr(raw?.roleName) ?? asStr(raw?.displayName),
+		extensionRoots,
+		store,
 	);
 	if (!access.allowed) return null;
 	if (!parent) return {};
@@ -237,6 +247,7 @@ export function persistReceipt(
 	handoff: PiBotsHandoffRecord | undefined,
 	verification: string,
 	agentDir: string,
+	extensionRoots?: readonly string[],
 ): SubagentHandoffSnapshot | undefined {
 	const { manager, anchorId, parentMessageId, displayName } = context;
 	if (!manager || !run.parentSessionId) return undefined;
@@ -254,6 +265,7 @@ export function persistReceipt(
 			displayName,
 			parentMessageId,
 			fallbackNow: Date.now(),
+			extensionRoots,
 		}),
 		run.parentSessionId,
 		run.cwd,

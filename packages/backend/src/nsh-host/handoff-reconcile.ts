@@ -190,9 +190,10 @@ function loadLatestRunsBySession(
 	agentDir: string,
 	targetSessionIds: ReadonlySet<string>,
 	diagnostics: ReconcileDiagnostic[],
+	extensionRoots?: readonly string[],
 ): Map<string, PersistedRun> {
 	const result = new Map<string, PersistedRun>();
-	const store = loadPiBotsStoreSync();
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (!store) return result;
 	const ledger = store.readRunsLedger(agentDir, {
 		maxBytes: MAX_RUNS_FILE_BYTES,
@@ -213,8 +214,9 @@ function readPersistedHandoff(
 	handoffId: string,
 	diagnostics: ReconcileDiagnostic[],
 	runId?: string,
+	extensionRoots?: readonly string[],
 ): { handoff?: PersistedHandoff; isolated?: boolean } {
-	const store = loadPiBotsStoreSync();
+	const store = loadPiBotsStoreSync(extensionRoots);
 	if (!store) return {};
 	const res = store.readHandoffLedgerEntry(agentDir, handoffId, {
 		maxBytes: MAX_HANDOFF_FILE_BYTES,
@@ -342,9 +344,10 @@ export function reconcilePersistedHandoffs(
 		if (handoff && needsReconcile(handoff)) targets.add(handoff.childSessionId);
 	}
 	if (targets.size === 0) return { reconciledCount: 0, diagnostics };
-	const runsBySession = loadLatestRunsBySession(agentDir, targets, diagnostics);
+	const roots = scope?.extensionRoots;
+	const runsBySession = loadLatestRunsBySession(agentDir, targets, diagnostics, roots);
 	if (runsBySession.size === 0) return { reconciledCount: 0, diagnostics };
-	const hasPlans = hasPlanStoreFiles(agentDir);
+	const hasPlans = hasPlanStoreFiles(agentDir, roots);
 	let reconciledCount = 0;
 	for (const row of rows) {
 		const current = row.subagentHandoff;
@@ -363,12 +366,12 @@ export function reconcilePersistedHandoffs(
 			: undefined;
 		if (
 			(scope || hasPlans || run.planId) &&
-			(!isolationRun || !checkRunPlanIsolationSync(agentDir, run.planId, isolationRun, scope).allowed)
+			(!isolationRun || !checkRunPlanIsolationSync(agentDir, run.planId, isolationRun, scope, roots).allowed)
 		)
 			continue;
 		if (!shouldApplyRun(run, current)) continue;
 		const res = run.handoffId
-			? readPersistedHandoff(agentDir, run.handoffId, diagnostics, run.runId)
+			? readPersistedHandoff(agentDir, run.handoffId, diagnostics, run.runId, roots)
 			: undefined;
 		if (res?.isolated) continue;
 		row.subagentHandoff = mergeSnapshot(current, run, res?.handoff);
