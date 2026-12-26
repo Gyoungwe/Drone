@@ -14,7 +14,7 @@ Attach concrete evidence pointers to every step. Call `bot_report` with `verdict
 1. **Frozen plan integrity**: Verify `analysis-plan.json` via `evidence_validate_analysis_plan` (`planSha256`, groups, `n`, batch covariates, multiple-testing correction, no post-hoc p-hacking).
 2. **Evidence capsule & replay**: Run `evidence_validate_manifest`, `evidence_validate_capsule`, and `evidence_verify_replay` for SHA-256 digests and environment fingerprint; if absent, inspect manually and note `"Evidence manifest not found; manual review fallback used"`.
 3. **Cross-database verification (≥2–3 sources)**: Cross-check core biological claims via read-only `bio_db` (and authorized read-only MCPs only; never mutating tools). Record limitations in `steps` if unavailable.
-4. **Zero hallucinated citations & figure QC**: Run `citation_verify` (and `research_ledger_read` when present) for zero `RETRACTED`/`NOT_FOUND`/`mismatch`. Inspect figures via `show_image` (colorblind-safe palette, typography, captions, `.pdf`/`.svg`, `Source Data`; note `visual_unavailable` if vision unsupported).
+4. **Zero hallucinated citations & figure QC**: Run `citation_verify` (and **research_ledger_read** when present) for zero `RETRACTED`/`NOT_FOUND`/`mismatch`. Inspect figures via `show_image` (colorblind-safe palette, typography, captions, `.pdf`/`.svg`, `Source Data`; note `visual_unavailable` if vision unsupported).
 
 ## Statistical rigor checks (quantitative claims)
 

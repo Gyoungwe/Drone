@@ -1,6 +1,3 @@
-export const RESEARCH_LEDGER_TOOL = "research_ledger";
-export const RESEARCH_LEDGER_READ_TOOL = "research_ledger_read";
-
 export type ResearchLedgerHypothesisStatus = "pending" | "testing" | "supported" | "rejected";
 export type ResearchLedgerFindingVerdictClass = "supported" | "exploratory";
 export type ResearchLedgerCitationValidationStatus =

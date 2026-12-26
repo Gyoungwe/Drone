@@ -20,7 +20,7 @@ metadata:
    - 指定阳性对照 marker/通路与阴性对照（管家基因/spike-in/空载），给出可量化的开跑后验收阈值。
 4. **精确统计模型、多重校正与 Null-First 对照**
    - 锁定检验模型（DESeq2 Wald / edgeR QL-F / Wilcoxon / mixed-effects 等）与多重校正（BH-FDR / Bonferroni / permutation）及阈值（如 `padj < 0.05`）。
-   - 正式统计发现须规划 **Null-First 对照**（`>= 20` 次全流程置换或合成零数据集，及可选植入效应 MDE）并登记 `research_ledger`（探索性快跑标注 `exploratory` / `not_tested`，不阻塞）。
+   - 正式统计发现须规划 **Null-First 对照**（`>= 20` 次全流程置换或合成零数据集，及可选植入效应 MDE）并登记 **research_ledger**（探索性快跑标注 `exploratory` / `not_tested`，不阻塞）。
 5. **负样本台账预检与方案哈希冻结**
    - 先查 **experiment_ledger_read** 排除本课题已证伪或失败的负样本路线；无冲突后调用 **evidence_freeze_plan**（配合 `evidence_validate_analysis_plan` 校验结构）生成 `analysis-plan.json` 与 `planSha256`。
 
