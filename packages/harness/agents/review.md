@@ -7,7 +7,7 @@ memory: project
 memory-access: { project: read, global: off }
 permission: ask
 calls: []
-tools: [read, grep, find, ls, contact_supervisor, bot_report, evidence_validate_manifest, evidence_validate_capsule, evidence_validate_analysis_plan, evidence_verify_replay, bio_db, citation_verify, show_image, provenance_graph_query, experiment_ledger_read]
+tools: [read, grep, find, ls, contact_supervisor, bot_report, evidence_validate_manifest, evidence_validate_capsule, evidence_validate_analysis_plan, evidence_verify_replay, bio_db, citation_verify, show_image, provenance_graph_query, experiment_ledger_read, research_ledger_read]
 skills: [result-review, evidence-flywheel]
 schedule: []
 enabled: true

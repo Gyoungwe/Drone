@@ -10,6 +10,7 @@ import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
 import { createMemoryHandlers } from "./handlers/memory";
 import { createOpsHandlers } from "./handlers/ops";
+import { createResearchLedgerHandlers } from "./handlers/research-ledger";
 import { createResearchPlanHandlers } from "./handlers/research-plans";
 import { asRec } from "./handlers/research-plans-board-project";
 import { createRsiAuditHandlers } from "./handlers/rsi-audit";
@@ -170,6 +171,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createLiteratureHandlers(ctx),
 			...opsHandlers,
 			...createCalendarOps(ctx),
+			...createResearchLedgerHandlers(ctx),
 			...createResearchPlanHandlers(ctx),
 			"researchPlans.listGrouped": (raw) => listGroupedPlans(ctx, raw),
 			...createRsiAuditHandlers(ctx),

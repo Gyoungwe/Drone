@@ -40,6 +40,7 @@ const ORDERED_MODULES = [
 	"types-auth.ts",
 	"types-local-embed.ts",
 	"types-slides.ts",
+	"types-research-ledger.ts",
 	"host-types.ts",
 	"types-mcp.ts",
 	"types-connectors.ts",

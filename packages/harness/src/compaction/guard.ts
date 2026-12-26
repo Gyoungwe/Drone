@@ -32,6 +32,7 @@ import {
 import { buildCompactionCheckpointInstructions } from "./checkpoint.ts";
 import { finalizeCompactionSummary } from "./gaps.ts";
 import { extractCompactionIdentifiers, extractUserConstraints } from "./identifiers.ts";
+import { queryResearchLedgerSummary } from "./research-ledger-block.ts";
 import {
 	appendSkipEntry,
 	type CompactionGuardOptions,
@@ -224,9 +225,13 @@ async function maybeRunBoundedCompact(
 		maxItemChars,
 		maxTotalChars,
 	);
+	const researchLedgerBlock = await queryResearchLedgerSummary(pi);
 	const needsBounded = stats.truncatedItems > 0 || stats.droppedItems > 0;
 	const hasHardFacts =
-		identifiers.values.length > 0 || constraints.length > 0 || Boolean(event.preparation.previousSummary);
+		identifiers.values.length > 0 ||
+		constraints.length > 0 ||
+		Boolean(researchLedgerBlock) ||
+		Boolean(event.preparation.previousSummary);
 	if (!needsBounded && !hasHardFacts) return undefined;
 
 	const branch = ctx.sessionManager?.getBranch?.() ?? [];
@@ -239,6 +244,7 @@ async function maybeRunBoundedCompact(
 		customInstructions: event.customInstructions,
 		boundedNote: buildBoundedCompactionInstructions(undefined, stats),
 		protectedStateBlock: protectedBlock,
+		researchLedgerBlock,
 		identifiers,
 		constraints,
 	});

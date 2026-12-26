@@ -20,7 +20,9 @@ import {
 import {
 	answerLabToolsRemotePolicy,
 	answerLabToolsSshHosts,
+	answerLiteratureLookupText,
 	answerPiCoreAsk,
+	bridgeResearchLedgerUpdated,
 } from "../extensions/host-bus-handlers";
 import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
@@ -236,6 +238,8 @@ export function createHostEventBus(
 			childContext,
 		});
 	attachLabToolsHostBridges(bus, deps, cwd, bridge, parentMode, childContext);
+	answerLiteratureLookupText(bus, getAgentDir());
+	bridgeResearchLedgerUpdated(bus, cwd);
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;
 }
