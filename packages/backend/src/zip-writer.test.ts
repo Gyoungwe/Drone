@@ -11,8 +11,28 @@ afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+function extractAndVerifyZip(zipPath: string, outDir: string): void {
+	if (process.platform === "win32") {
+		const escapedZip = zipPath.replaceAll("'", "''");
+		const escapedOut = outDir.replaceAll("'", "''");
+		execFileSync(
+			"powershell",
+			[
+				"-NoProfile",
+				"-Command",
+				`Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedOut}' -Force`,
+			],
+			{ encoding: "utf8" },
+		);
+		return;
+	}
+	const testOut = execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" });
+	expect(testOut).toContain("No errors detected");
+	execFileSync("unzip", ["-q", "-o", zipPath, "-d", outDir], { encoding: "utf8" });
+}
+
 describe("zip-writer", () => {
-	it("produces a valid PKZIP 2.0 archive verified by system unzip -t", () => {
+	it("produces a valid PKZIP 2.0 archive verified by system unzip -t / Expand-Archive", () => {
 		const dir = mkdtempSync(join(tmpdir(), "drone-zip-"));
 		tempDirs.push(dir);
 		const longText = "Null-First scientific rigor verification line.\n".repeat(120);
@@ -27,11 +47,8 @@ describe("zip-writer", () => {
 		const zipPath = join(dir, "bundle.zip");
 		const outDir = join(dir, "out");
 		writeFileSync(zipPath, archive);
+		extractAndVerifyZip(zipPath, outDir);
 
-		const testOut = execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" });
-		expect(testOut).toContain("No errors detected");
-
-		execFileSync("unzip", ["-q", "-o", zipPath, "-d", outDir], { encoding: "utf8" });
 		expect(readFileSync(join(outDir, "REPORT.md"), "utf8")).toBe(longText);
 		expect(readFileSync(join(outDir, "scripts/分析_script.py"), "utf8")).toBe("print('ok')\n");
 		expect(readFileSync(join(outDir, "figures/plot.png")).equals(binary)).toBe(true);

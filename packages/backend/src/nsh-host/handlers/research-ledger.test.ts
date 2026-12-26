@@ -177,6 +177,26 @@ function seedExportWorkspace(): { root: string; projectDir: string } {
 	return { root, projectDir };
 }
 
+function extractAndVerifyZip(zipPath: string, extractDir: string): void {
+	if (process.platform === "win32") {
+		const escapedZip = zipPath.replaceAll("'", "''");
+		const escapedOut = extractDir.replaceAll("'", "''");
+		execFileSync(
+			"powershell",
+			[
+				"-NoProfile",
+				"-Command",
+				`Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedOut}' -Force`,
+			],
+			{ encoding: "utf8" },
+		);
+		return;
+	}
+	const unzipTest = execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" });
+	expect(unzipTest).toContain("No errors detected");
+	execFileSync("unzip", ["-q", "-o", zipPath, "-d", extractDir], { encoding: "utf8" });
+}
+
 it("exports a verified ZIP with Verdict-First REPORT.md, exact SHA-256 manifest, deduplicates whitespace paths, skips unsafe files, and redacts secrets", async () => {
 	const { root, projectDir } = seedExportWorkspace();
 	const handlers = createResearchLedgerHandlers(makeCtx(projectDir));
@@ -205,11 +225,8 @@ it("exports a verified ZIP with Verdict-First REPORT.md, exact SHA-256 manifest,
 	);
 	expect(sha256(readFileSync(exported.zipPath))).toBe(exported.sha256);
 
-	const unzipTest = execFileSync("unzip", ["-t", exported.zipPath], { encoding: "utf8" });
-	expect(unzipTest).toContain("No errors detected");
-
 	const extractDir = join(root, "extracted");
-	execFileSync("unzip", ["-q", "-o", exported.zipPath, "-d", extractDir], { encoding: "utf8" });
+	extractAndVerifyZip(exported.zipPath, extractDir);
 
 	const top15 = readFileSync(join(extractDir, "REPORT.md"), "utf8").split("\n").slice(0, 15).join("\n");
 	expect(top15).toContain("SCIENTIFIC VERDICT: SIGNAL DETECTED");
