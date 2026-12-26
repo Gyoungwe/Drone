@@ -22,6 +22,7 @@ import {
 	answerLabToolsSshHosts,
 	answerLiteratureLookupText,
 	answerPiCoreAsk,
+	answerSlidesCommand,
 	bridgeResearchLedgerUpdated,
 } from "../extensions/host-bus-handlers";
 import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
@@ -239,6 +240,7 @@ export function createHostEventBus(
 		});
 	attachLabToolsHostBridges(bus, deps, cwd, bridge, parentMode, childContext);
 	answerLiteratureLookupText(bus, getAgentDir());
+	answerSlidesCommand(bus, { agentDir: getAgentDir(), defaultCwd: cwd });
 	bridgeResearchLedgerUpdated(bus, cwd);
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;

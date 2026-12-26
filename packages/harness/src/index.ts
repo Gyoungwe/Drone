@@ -210,6 +210,20 @@ export {
 	turnSkillAllow,
 } from "./router/turn-gate.ts";
 export {
+	makeSlideEditTool,
+	makeSlideInspectTool,
+	registerSlidesTools,
+	SLIDE_EDIT_TOOL,
+	SLIDE_INSPECT_TOOL,
+	SLIDES_COMMAND_TOPIC,
+	SLIDES_DOMAIN_NAMESPACE,
+	SLIDES_TOOLS,
+	type SlideEditParams,
+	type SlideInspectParams,
+	type SlidesCommandRequest,
+	type SlidesCommandResponse,
+} from "./slides/index.ts";
+export {
 	registerTurnContext,
 	TURN_CONTEXT_CUSTOM_TYPE,
 	TURN_META_ENTRY,

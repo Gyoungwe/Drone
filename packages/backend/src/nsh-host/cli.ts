@@ -20,7 +20,7 @@ const botDigests: Readonly<Record<string, string>> = {
 	"knowledge.md": "c1316f95f96af2201088e58d7f993dbc5ea167e6f51ace4023a0384c52387876",
 	"literature.md": "bbbe567348827493b6267558491ecaf4d6bd0c3654179d7765e689b2d37dee84",
 	"main.md": "976d11e68c9a7e8862607d99680f5378c369378ccdf62c0cfccc7d3b0586e8b8",
-	"review.md": "aabcd44cd8814b703c685806169650196e802d5fd01addfc4f913e03bb4a34a4",
+	"review.md": "058607e6d5cf739d375ba8958b5e9434e74768515d4264fb6adf1a6081e75908",
 };
 
 export type CliMode = "stdio" | "self-check";

@@ -20,6 +20,7 @@ import { registerPermissions } from "./permissions/extension.ts";
 import { registerPromptExtension } from "./prompt/index.ts";
 import { registerRecallTool } from "./recall/index.ts";
 import { registerRouter } from "./router/extension.ts";
+import { registerSlidesTools } from "./slides/index.ts";
 import { registerTurnContext } from "./turn-context/index.ts";
 import { resolvePackageHarnessUnits } from "./units.ts";
 
@@ -27,7 +28,10 @@ import { resolvePackageHarnessUnits } from "./units.ts";
 export default function droneHarness(pi: ExtensionAPI): void {
 	const { units } = resolvePackageHarnessUnits();
 	if (units.router || units.context || units.evap) registerCustomOverride(pi);
-	if (units.router) registerRouter(pi);
+	if (units.router) {
+		registerRouter(pi);
+		registerSlidesTools(pi);
+	}
 	if (units.context) {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
 		registerTurnContext(pi);
