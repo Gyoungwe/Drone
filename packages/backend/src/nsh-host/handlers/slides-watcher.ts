@@ -23,11 +23,12 @@ const SUBDIRS: ReadonlyArray<readonly [string, UpdateReason]> = [
 	["svg_output", "slides"],
 	["notes", "notes"],
 	["review", "review"],
+	["exports", "pptx"],
 ];
 
 function classifyRootChange(filename: string | null): UpdateReason {
 	const name = (filename ?? "").toLowerCase();
-	if (name.endsWith(".pptx")) return "pptx";
+	if (name === "exports" || name.endsWith(".pptx")) return "pptx";
 	if (name.endsWith(".svg") || name === "svg_final" || name === "svg_output") return "slides";
 	if (name === "notes" || name.endsWith(".md") || name.endsWith(".txt")) return "notes";
 	if (name === "review" || name.endsWith(".png")) return "review";
