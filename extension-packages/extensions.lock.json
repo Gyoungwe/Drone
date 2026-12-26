@@ -1,13 +1,13 @@
 {
 	"repo": "Gyoungwe/drone-pi-extensions",
-	"commit": "4fbcbc39af6ec2ee1ae6949ee8fbf29b17165c0c",
+	"commit": "1eed03d81776e99b9b82fae297b588597112b2e2",
 	"packages": {
 		"@gyoungwe/pi-core": {
-			"version": "1.6.0",
-			"tag": "pi-core-v1.6.0",
-			"commit": "4fbcbc39af6ec2ee1ae6949ee8fbf29b17165c0c",
-			"asset": "gyoungwe-pi-core-1.6.0.tgz",
-			"sha256": "4d3ce3dcfe1fc9e7e9cd25b2d1f1b19b5e3d9cebc9bf843343e58694ffd506fa"
+			"version": "1.6.1",
+			"tag": "pi-core-v1.6.1",
+			"commit": "1eed03d81776e99b9b82fae297b588597112b2e2",
+			"asset": "gyoungwe-pi-core-1.6.1.tgz",
+			"sha256": "71d2d02fb3bf1ddba1a048f51f3750c369232af13f62288e1e66f9327e3503d0"
 		},
 		"@gyoungwe/pi-bots": {
 			"version": "0.4.8",
@@ -73,11 +73,11 @@
 			"sha256": "36586c81f3bb91467392c1f83ba0aca593bbdb01a8ce84c116a3240ac77e0519"
 		},
 		"@gyoungwe/pi-fastbrain": {
-			"version": "0.3.0",
-			"tag": "pi-fastbrain-v0.3.0",
-			"commit": "4fbcbc39af6ec2ee1ae6949ee8fbf29b17165c0c",
-			"asset": "gyoungwe-pi-fastbrain-0.3.0.tgz",
-			"sha256": "8ac3be76dff242f02f3aeafdd853e7bb777a5a71cec4601344e6a9f13df85269"
+			"version": "0.3.1",
+			"tag": "pi-fastbrain-v0.3.1",
+			"commit": "1eed03d81776e99b9b82fae297b588597112b2e2",
+			"asset": "gyoungwe-pi-fastbrain-0.3.1.tgz",
+			"sha256": "018e9470e53b48ec2f0a5e2102477b895fc7b54847a35a83070c25c167148a5d"
 		}
 	}
 }
