@@ -14,7 +14,15 @@ afterEach(() => {
 function extractAndVerifyZip(zipPath: string, outDir: string): void {
 	if (process.platform === "win32") {
 		mkdirSync(outDir, { recursive: true });
-		execFileSync("tar", ["-xf", zipPath, "-C", outDir], { encoding: "utf8" });
+		execFileSync(
+			"pwsh",
+			[
+				"-NoProfile",
+				"-Command",
+				"$ErrorActionPreference = 'Stop'; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:ZIP_SRC, $env:ZIP_OUT, [System.Text.Encoding]::UTF8, $true)",
+			],
+			{ encoding: "utf8", env: { ...process.env, ZIP_SRC: zipPath, ZIP_OUT: outDir } },
+		);
 		return;
 	}
 	const testOut = execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" });
