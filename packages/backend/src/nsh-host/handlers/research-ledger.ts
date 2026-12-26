@@ -14,6 +14,7 @@ import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { assertAllowedAttachmentLocation } from "./conversation-file-guards";
 import { buildDiscoveryBundleZip } from "./research-ledger-bundle";
 import { isInsideDir } from "./research-plans";
+import { resolveShellVersion } from "./updates-env";
 import { assertPathWithinRoots, publicPath } from "./workspace";
 
 const LEDGER_SEGMENTS = [".pi", "drone", "inquiry", "research-ledger.json"] as const;
@@ -290,7 +291,7 @@ export function createResearchLedgerHandlers(ctx: NshHostContext): Record<string
 				snapshot,
 				includeScripts: rec.includeScripts !== false,
 				includeFigures: rec.includeFigures !== false,
-				droneVersion: process.env.npm_package_version ?? "0.0.0",
+				droneVersion: resolveShellVersion({}, process.env),
 			});
 			await atomicWriteFile(zipPath, built.zipBuffer, { mode: 0o600, beforeCommit });
 			return {

@@ -298,3 +298,90 @@ it("emits research_ledger_updated on cold-start first write via host event bus b
 		expect(updated.snapshot?.currentVerdict).toBe("signal_detected");
 	}
 });
+
+it("records DRONE_SHELL_VERSION in provenance.json when npm_package_version is unset", async () => {
+	const { root, projectDir } = seedExportWorkspace();
+	const prevShellVersion = process.env.DRONE_SHELL_VERSION;
+	const prevNpmVersion = process.env.npm_package_version;
+	process.env.DRONE_SHELL_VERSION = "0.43.0";
+	delete process.env.npm_package_version;
+	try {
+		const handlers = createResearchLedgerHandlers(makeCtx(projectDir));
+		const exported = (await handlers["researchLedger.exportBundle"]?.({
+			projectDir,
+			includeScripts: false,
+			includeFigures: false,
+		})) as ResearchLedgerExportBundleResult;
+
+		const extractDir = join(root, "extracted-version");
+		extractAndVerifyZip(exported.zipPath, extractDir);
+		const provenance = JSON.parse(readFileSync(join(extractDir, "provenance.json"), "utf8")) as {
+			droneVersion: string;
+		};
+		expect(provenance.droneVersion).toBe("0.43.0");
+	} finally {
+		if (prevShellVersion === undefined) delete process.env.DRONE_SHELL_VERSION;
+		else process.env.DRONE_SHELL_VERSION = prevShellVersion;
+		if (prevNpmVersion === undefined) delete process.env.npm_package_version;
+		else process.env.npm_package_version = prevNpmVersion;
+	}
+});
+
+it("avoids double figures/ and scripts/ prefixes in ZIP entries and provenance.json", async () => {
+	const root = mkdtempSync(join(tmpdir(), "drone-ledger-prefix-"));
+	tempDirs.push(root);
+	const projectDir = join(root, "study-prefix");
+	mkdirSync(join(projectDir, "figures"), { recursive: true });
+	mkdirSync(join(projectDir, "plots"), { recursive: true });
+	mkdirSync(join(projectDir, "scripts"), { recursive: true });
+	mkdirSync(join(projectDir, "analysis"), { recursive: true });
+
+	const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+	writeFileSync(join(projectDir, "figures", "volcano.png"), pngBytes);
+	writeFileSync(join(projectDir, "plots", "extra.png"), pngBytes);
+	writeFileSync(join(projectDir, "scripts", "run.py"), "print('run')\n", "utf8");
+	writeFileSync(join(projectDir, "analysis", "other.py"), "print('other')\n", "utf8");
+
+	const baseSnapshot = makeSampleSnapshot(projectDir);
+	const firstFinding = baseSnapshot.findings[0];
+	if (!firstFinding) throw new Error("expected sample finding");
+	const snapshot: ResearchLedgerSnapshot = {
+		...baseSnapshot,
+		findings: [
+			{
+				...firstFinding,
+				figurePaths: ["figures/volcano.png", "plots/extra.png"],
+				scriptPaths: ["scripts/run.py", "analysis/other.py"],
+			},
+		],
+		nullChecks: [],
+	};
+	writeLedger(projectDir, snapshot);
+
+	const handlers = createResearchLedgerHandlers(makeCtx(projectDir));
+	const exported = (await handlers["researchLedger.exportBundle"]?.({
+		projectDir,
+		includeScripts: true,
+		includeFigures: true,
+	})) as ResearchLedgerExportBundleResult;
+
+	const extractDir = join(root, "extracted-prefix");
+	extractAndVerifyZip(exported.zipPath, extractDir);
+
+	const provenance = JSON.parse(readFileSync(join(extractDir, "provenance.json"), "utf8")) as {
+		files: Record<string, { sha256: string; bytes: number }>;
+	};
+	const expectedPaths = [
+		"figures/volcano.png",
+		"figures/plots/extra.png",
+		"scripts/run.py",
+		"scripts/analysis/other.py",
+	];
+	for (const rel of expectedPaths) {
+		expect(Object.hasOwn(provenance.files, rel)).toBe(true);
+		const content = readFileSync(join(extractDir, rel));
+		expect(sha256(content)).toBe(provenance.files[rel]?.sha256);
+	}
+	expect(Object.hasOwn(provenance.files, "figures/figures/volcano.png")).toBe(false);
+	expect(Object.hasOwn(provenance.files, "scripts/scripts/run.py")).toBe(false);
+});
