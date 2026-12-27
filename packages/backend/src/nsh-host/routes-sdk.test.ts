@@ -51,17 +51,20 @@ const methods = {
 		"status check applyHotUpdate upgradeHomebrew setChannel setPreferences skipVersion getInterruptedOnRestart clearInterruptedOnRestart rollback restartApp",
 };
 async function workspace() {
-	const cwd = await mkdtemp(join(tmpdir(), "rpc-"));
-	const agentDir = join(cwd, "agent");
-	await mkdir(agentDir);
+	const [cwd, closers] = [await mkdtemp(join(tmpdir(), "rpc-")), [] as Array<() => void>];
+	await mkdir(join(cwd, "agent"));
 	const ctx: NshHostContext = {
+		onClose: (cb) => void closers.push(cb),
 		backend: {},
-		agentDir,
+		agentDir: join(cwd, "agent"),
 		defaultCwd: cwd,
 		workspaceRoots: new Set([cwd]),
 		emitEvent: () => undefined,
 	};
-	onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+	onTestFinished(() => {
+		for (const cb of closers) cb();
+		return rm(cwd, { recursive: true, force: true });
+	});
 	return { ctx, cwd, router: createNshRouter(ctx) };
 }
 it("rejects a missing private project folder before checking directory availability", async () => {
@@ -348,44 +351,41 @@ it("dispatches to a real isolated backend, including unsaved sessions", async ()
 	try {
 		await backend.sessions.init();
 		const routes = createNshRouter({ ...ctx, backend, extensionRoots: roots });
-		const probe = vi.spyOn(backend.settings, "testProvider").mockResolvedValueOnce({
-			ok: false,
-			error: "api_key=private-fixture",
-		});
-		const result = await routes.invoke("settings.testProvider", ["fixture"]);
+		const call = (m: string, a: unknown[] = []) => routes.invoke(m, a);
+		const probe = vi
+			.spyOn(backend.settings, "testProvider")
+			.mockResolvedValueOnce({ ok: false, error: "api_key=private-fixture" });
+		const result = await call("settings.testProvider", ["fixture"]);
 		probe.mockRestore();
 		expect(result).toMatchObject({ ok: false });
 		expect(JSON.stringify(result)).not.toContain("private-fixture");
-		const session = (await routes.invoke("sessions.create", [{ cwd, title: "NSH" }])) as { id: string };
-		expect(await routes.invoke("sessions.list", [])).toContainEqual(
+		const session = (await call("sessions.create", [{ cwd, title: "NSH" }])) as { id: string };
+		expect(await call("sessions.list")).toContainEqual(
 			expect.objectContaining({ id: session.id, title: "NSH" }),
 		);
-		expect(await routes.invoke("sessions.get", [session.id])).toMatchObject({ messages: [] });
-		expect(
-			await routes.invoke("ops.createProject", [{ name: "Study", cwd, background: "Background" }]),
-		).toMatchObject({ background: "Background" });
-		const item = (await routes.invoke("memory.upsert", [
-			{ scope: "global", title: "Example", content: "Note" },
-		])) as { id: string };
-		expect(await routes.invoke("memory.list", ["global"])).toContainEqual(
-			expect.objectContaining({ id: item.id }),
+		expect(await call("sessions.get", [session.id])).toMatchObject({ messages: [] });
+		expect(await call("ops.createProject", [{ name: "Study", cwd, background: "Background" }])).toMatchObject(
+			{
+				background: "Background",
+			},
 		);
-		await routes.invoke("memory.remove", [item.id]);
-		expect(await routes.invoke("memory.list", [])).toBeInstanceOf(Array);
-		expect(await routes.invoke("ops.listHosts", [])).toBeInstanceOf(Array);
-		expect(await routes.invoke("extensions.listBuiltin", [])).toContainEqual(
-			expect.objectContaining({ id: "pi-core" }),
-		);
-		expect(await routes.invoke("literature.list", [])).toEqual([]);
-		expect(await routes.invoke("settings.get", [])).toMatchObject({ permissionMode: "default" });
-		expect(await routes.invoke("workspace.listFiles", [cwd])).toBeInstanceOf(Array);
+		const item = (await call("memory.upsert", [{ scope: "global", title: "Example", content: "Note" }])) as {
+			id: string;
+		};
+		expect(await call("memory.list", ["global"])).toContainEqual(expect.objectContaining({ id: item.id }));
+		await call("memory.remove", [item.id]);
+		expect(await call("memory.list")).toBeInstanceOf(Array);
+		expect(await call("ops.listHosts")).toBeInstanceOf(Array);
+		expect(await call("extensions.listBuiltin")).toContainEqual(expect.objectContaining({ id: "pi-core" }));
+		expect(await call("literature.list")).toEqual([]);
+		expect(await call("settings.get")).toMatchObject({ permissionMode: "default" });
+		expect(await call("workspace.listFiles", [cwd])).toBeInstanceOf(Array);
 	} finally {
 		await backend.dispose();
 	}
 });
 it("disposes only once on parent EOF and concurrent shutdown", async () => {
-	const { cwd, ctx } = await workspace();
-	const input = new PassThrough();
+	const [{ cwd, ctx }, input] = [await workspace(), new PassThrough()];
 	let disposed = 0;
 	const daemon = await startNshHostDaemon({
 		...ctx,
@@ -394,7 +394,7 @@ it("disposes only once on parent EOF and concurrent shutdown", async () => {
 		stdio: { input, output: new PassThrough() },
 	});
 	input.end();
-	await new Promise((resolve) => input.once("end", resolve));
+	await new Promise((r) => input.once("end", r));
 	await Promise.all([daemon.shutdown(), daemon.shutdown()]);
 	expect(disposed).toBe(1);
 });

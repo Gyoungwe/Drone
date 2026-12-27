@@ -291,6 +291,7 @@ export class MemoryVectorCache {
 	): Promise<RefreshMemoryVectorResult> {
 		const pHash = entry.layer === "project" ? (entry.projectHash ?? "") : "";
 		const entryKey = buildMemoryVectorKey(entry.layer, pHash, entry.file);
+		if (this.closed) return { status: "skipped-unavailable", entryKey, reason: "closed" };
 		if (!entry.text.trim()) return { status: "skipped-unavailable", entryKey, reason: "empty-content" };
 		const res = await this.refreshMemoryVectorsBatch([entry], embedFn, options);
 		if (res.status === "indexed") return { status: "indexed", entryKey, cached: res.cachedCount > 0 };
@@ -302,6 +303,7 @@ export class MemoryVectorCache {
 		options: RefreshMemoryVectorOptions = {},
 	): Promise<BatchRefreshMemoryVectorsResult> {
 		if (entries.length === 0) return { status: "indexed", indexedCount: 0, cachedCount: 0, skippedCount: 0 };
+		if (this.closed) return skipBatch(0, entries.length, "closed");
 		if (options.signal?.aborted) return skipBatch(0, entries.length, "aborted");
 		const dim = options.expectedDimension ?? MEMORY_VECTOR_DIM;
 		const { stale, cachedCount, skippedCount } = this.collectStale(entries, dim, options.fingerprint ?? "");
@@ -314,6 +316,7 @@ export class MemoryVectorCache {
 			options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			options.signal,
 		);
+		if (this.closed) return skipBatch(cachedCount, skippedCount + stale.length, "closed");
 		if (!out.value)
 			return skipBatch(cachedCount, skippedCount + stale.length, out.reason ?? "embedder-unavailable");
 		const res = this.persistBatch(

@@ -31,11 +31,17 @@ export type MemoryVectorLookupFn = (
 	entries: readonly MemoryVectorLookupEntry[],
 ) => ReadonlyMap<string, Float32Array>;
 
+function stripTrailingSep(raw: string): string {
+	const trimmed = raw.trim();
+	if (/^[A-Za-z]:[\\/]?$/.test(trimmed) || trimmed === "/") return trimmed;
+	return trimmed.replace(/[/\\]+$/, "");
+}
+
 function canonicalizePath(raw: string): string {
-	const trimmed = raw.trim().replace(/\/+$/, "");
+	const trimmed = stripTrailingSep(raw);
 	if (!trimmed) return "";
 	try {
-		return realpathSync.native(trimmed).replace(/\/+$/, "");
+		return stripTrailingSep(realpathSync.native(trimmed));
 	} catch {
 		return trimmed;
 	}
@@ -200,20 +206,26 @@ export function attachMemoryHostBridges(
 	];
 }
 
-/** Lazy per-handler `MemoryVectorCache` holder with clean close hook. */
+/** Lazy per-handler `MemoryVectorCache` holder with clean close hook (never reopens after close). */
 export function createOwnedVectorCacheGetter(
 	agentDir: string,
 	onClose?: (cb: () => void) => void,
 ): (createIfMissing?: boolean) => MemoryVectorCache | undefined {
 	let owned: MemoryVectorCache | undefined;
+	let closed = false;
+	onClose?.(() => {
+		closed = true;
+		owned?.close();
+		owned = undefined;
+	});
 	return (createIfMissing = true) => {
+		if (closed) return undefined;
 		if (owned) return owned;
 		if (!createIfMissing && !existsSync(join(agentDir, "drone", MEMORY_VECTORS_DB_FILENAME))) {
 			return undefined;
 		}
 		try {
 			owned = new MemoryVectorCache(agentDir);
-			onClose?.(() => owned?.close());
 			return owned;
 		} catch {
 			return undefined;

@@ -49,7 +49,7 @@ export interface MemoryLifecycleDeps {
 	readonly upsert: (ctx: Nsh.NshHostContext, rawItem: unknown) => Promise<Nsh.MemoryItem>;
 	readonly syncBus?: SyncBus.MemorySyncBus;
 	readonly vectorCache?: MemoryVectorCache;
-	readonly getVectorCache?: () => MemoryVectorCache | undefined;
+	readonly getVectorCache?: (createIfMissing?: boolean) => MemoryVectorCache | undefined;
 	readonly loadPiCore?: () => Promise<PiCoreLifecycleApi | undefined>;
 }
 export type LifecycleRuntime = ReturnType<typeof makeLifecycleRuntime>;
@@ -260,14 +260,20 @@ async function undoActivity(rt: LifecycleRuntime, raw: unknown) {
 function makeLifecycleRuntime(ctx: Nsh.NshHostContext, deps: MemoryLifecycleDeps) {
 	const syncBus = deps.syncBus ?? new SyncBus.MemorySyncBus((ev) => ctx.emitEvent(ev));
 	let owned: MemoryVectorCache | undefined;
+	let closed = false;
+	ctx.onClose?.(() => {
+		closed = true;
+		owned?.close();
+		owned = undefined;
+	});
 	const getCache = (createIfMissing = true) => {
+		if (closed) return undefined;
 		if (deps.vectorCache) return deps.vectorCache;
-		if (deps.getVectorCache) return createIfMissing ? deps.getVectorCache() : undefined;
+		if (deps.getVectorCache) return deps.getVectorCache(createIfMissing);
 		if (owned) return owned;
 		if (!createIfMissing) return undefined;
 		try {
 			owned = new MemoryVectorCache(ctx.agentDir);
-			ctx.onClose?.(() => owned?.close());
 			return owned;
 		} catch {
 			return undefined;
