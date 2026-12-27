@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { foldProjectPath, normalizeProjectPathSync } from "../project/project-path";
 import { assertNotSymlinkPath, sha256Hex } from "./memory-fallback-fs";
 
 export const MEMORY_VECTOR_DIM = 384;
@@ -76,7 +77,13 @@ type StaleItem = {
 
 export const buildMemoryVectorKey = (layer: MemoryVectorLayer, projectHash: string, file: string) =>
 	`${layer}:${projectHash}:${file}`;
-export const hashMemoryProjectPath = (cwd: string) => (cwd ? sha256Hex(cwd).slice(0, 24) : "");
+export function hashMemoryProjectPath(cwd: string): string {
+	const trimmed = cwd.trim();
+	if (!trimmed) return "";
+	const normalized =
+		normalizeProjectPathSync(trimmed) || foldProjectPath(trimmed) || trimmed.normalize("NFC");
+	return sha256Hex(normalized).slice(0, 24);
+}
 export const hashMemoryContent = (text: string) => sha256Hex(text);
 function toValidFloat32(raw: readonly number[] | Float32Array | undefined, dim: number) {
 	if (!raw || raw.length !== dim || dim <= 0) return undefined;

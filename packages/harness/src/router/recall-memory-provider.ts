@@ -37,6 +37,13 @@ export interface ScannedMemoryEntry {
 	readonly sentAt?: string;
 	readonly projectPath?: string;
 }
+export type MemoryVectorLookupFn = (
+	entries: readonly ScannedMemoryEntry[],
+) => ReadonlyMap<string, Float32Array> | Promise<ReadonlyMap<string, Float32Array>>;
+export interface MemoryVectorLookupRequest {
+	readonly v: 1;
+	vectorLookup?: MemoryVectorLookupFn;
+}
 export interface MemoryRecallProviderOptions {
 	readonly globalMemoryDir?: string;
 	readonly projectCwd?: string;
@@ -44,9 +51,7 @@ export interface MemoryRecallProviderOptions {
 	readonly needTemporal?: boolean;
 	readonly frozenCoreProfileIds?: Iterable<string>;
 	readonly frozenCoreProfileTexts?: Iterable<string>;
-	readonly vectorLookup?: (
-		entries: readonly ScannedMemoryEntry[],
-	) => ReadonlyMap<string, Float32Array> | Promise<ReadonlyMap<string, Float32Array>>;
+	readonly vectorLookup?: MemoryVectorLookupFn;
 	readonly embedder?: RecallVectorEmbedder;
 	readonly capPerSource?: number;
 	readonly timeoutMs?: number;
@@ -97,8 +102,9 @@ function scanMemoryDir(dirPath: string, layer: "global" | "project", normCwd?: s
 	}
 	const out: ScannedMemoryEntry[] = [];
 	for (const name of names) {
-		const lower = name.toLowerCase();
-		if (name.startsWith(".") || !lower.endsWith(".md") || EXCLUDED_FILES.has(lower)) continue;
+		const normName = name.normalize("NFC");
+		const lower = normName.toLowerCase();
+		if (normName.startsWith(".") || !lower.endsWith(".md") || EXCLUDED_FILES.has(lower)) continue;
 		const full = join(dirPath, name);
 		const st = lstatSync(full, { throwIfNoEntry: false });
 		if (!st || st.isSymbolicLink() || !st.isFile()) continue;
@@ -110,13 +116,13 @@ function scanMemoryDir(dirPath: string, layer: "global" | "project", normCwd?: s
 			continue;
 		}
 		const { meta, body } = parseMarkdown(raw);
-		const title = sanitizeMemoryText(meta.name || basename(name, ".md"));
+		const title = sanitizeMemoryText(meta.name || basename(normName, ".md"));
 		const text = sanitizeMemoryText([meta.description, body].filter(Boolean).join(" — ")) || title;
 		if (!text) continue;
 		out.push({
-			id: meta.id || `memory:${layer}:${name}`,
+			id: meta.id || `memory:${layer}:${normName}`,
 			layer,
-			file: name,
+			file: normName,
 			title,
 			summary: doubleScrubRecall(text, SUMMARY_MAX_CHARS),
 			rawText: text,
@@ -128,11 +134,7 @@ function scanMemoryDir(dirPath: string, layer: "global" | "project", normCwd?: s
 	return out;
 }
 
-function isFrozenDuplicate(
-	entry: ScannedMemoryEntry,
-	ids: ReadonlySet<string>,
-	texts: readonly string[],
-): boolean {
+function isFrozenDuplicate(entry: ScannedMemoryEntry, ids: ReadonlySet<string>, texts: readonly string[]) {
 	if (ids.has(entry.id) || ids.has(entry.file)) return true;
 	if (texts.length === 0) return false;
 	const [body, summary, title] = [normDedup(entry.rawText), normDedup(entry.summary), normDedup(entry.title)];
@@ -144,17 +146,12 @@ function isFrozenDuplicate(
 			(f.length >= 8 && (body.includes(f) || (body.length >= 8 && f.includes(body)))),
 	);
 }
-
 const recencyScore = (entry: ScannedMemoryEntry, nowMs: number): number => {
 	const ts = Date.parse(entry.sentAt || entry.savedAt || "");
 	const days = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86_400_000) : -1;
 	return days >= 0 ? Math.exp(-Math.LN2 * (days / TEMPORAL_HALF_LIFE_DAYS)) : 0;
 };
-
-function toFiniteVec(
-	raw: readonly number[] | Float32Array | undefined,
-	dim: number,
-): Float32Array | undefined {
+function toFiniteVec(raw: readonly number[] | Float32Array | undefined, dim: number) {
 	if (!raw || raw.length !== dim) return undefined;
 	const out = raw instanceof Float32Array ? raw : new Float32Array(raw);
 	let sq = 0;
@@ -165,7 +162,6 @@ function toFiniteVec(
 	}
 	return sq > 0 ? out : undefined;
 }
-
 async function computeVectorScores(
 	query: string,
 	entries: readonly ScannedMemoryEntry[],
@@ -177,10 +173,9 @@ async function computeVectorScores(
 	const embedder = options.embedder;
 	if (!embedder) return { degraded: true, reason: "embedder-unavailable" };
 	const dim = embedder.dimension ?? RECALL_VECTOR_EMBED_DIM;
-	const empty = new Map<string, Float32Array>();
 	const cached = options.vectorLookup
-		? await Promise.resolve(options.vectorLookup(entries)).catch(() => empty)
-		: empty;
+		? await Promise.resolve(options.vectorLookup(entries)).catch(() => new Map<string, Float32Array>())
+		: new Map<string, Float32Array>();
 	const [missingIdx, missingTexts, vecs] = [[] as number[], [] as string[], new Map<number, Float32Array>()];
 	for (let i = 0; i < entries.length; i += 1) {
 		const e = entries[i];
@@ -286,7 +281,7 @@ export async function collectMemoryRecallCandidates(
 		try {
 			base = realpathSync.native(rawCwd);
 		} catch {
-			base = rawCwd;
+			// keep rawCwd when realpath is unavailable
 		}
 		scanned.push(...scanMemoryDir(join(base, ".pi", "pi-core", "memory"), "project", normCwd));
 	}
@@ -301,12 +296,12 @@ export async function collectMemoryRecallCandidates(
 	const [bm25, vecOut] = [bm25Scores(query, texts), await computeVectorScores(query, eligible, options)];
 	const vecScores = vecOut.scores ?? new Map<number, number>();
 	const [nowMs, needTmp, rrf] = [Date.now(), Boolean(options.needTemporal), new Map<number, number>()];
-	const arms: Array<readonly [Array<{ i: number; s: number; c?: number }>, number]> = [
-		[eligible.map((_, i) => ({ i, s: bm25[i] ?? 0, c: lexicalCoverage(query, texts[i] ?? "") })), 1.0],
-		[eligible.map((_, i) => ({ i, s: vecScores.get(i) ?? 0 })), 1.0],
-		[eligible.map((e, i) => ({ i, s: recencyScore(e, nowMs) })), needTmp ? 0.75 : 0.15],
-	];
-	for (const [arm, w] of arms) addRrfArm(rrf, arm, w);
+	const bmArm = eligible.map((_, i) => ({ i, s: bm25[i] ?? 0, c: lexicalCoverage(query, texts[i] ?? "") }));
+	const vecArm = eligible.map((_, i) => ({ i, s: vecScores.get(i) ?? 0 }));
+	const recArm = eligible.map((e, i) => ({ i, s: recencyScore(e, nowMs) }));
+	addRrfArm(rrf, bmArm, 1.0);
+	addRrfArm(rrf, vecArm, 1.0);
+	addRrfArm(rrf, recArm, needTmp ? 0.75 : 0.15);
 	const candidates = eligible
 		.map((entry, i) => ({ entry, i, score: rrf.get(i) ?? 0, bm25: bm25[i] ?? 0, vec: vecScores.get(i) }))
 		.filter((r) => r.bm25 > 0 || (r.vec ?? 0) > 0 || (needTmp && recencyScore(r.entry, nowMs) > 0))
@@ -316,28 +311,15 @@ export async function collectMemoryRecallCandidates(
 	const reason = vecOut.reason ? { embeddingUnavailableReason: vecOut.reason } : {};
 	return { candidates, degradedToLexical: vecOut.degraded, ...reason, vectorScoredCount: vecScores.size };
 }
-export type MemoryVectorLookupFn = (
-	entries: readonly ScannedMemoryEntry[],
-) => ReadonlyMap<string, Float32Array> | Promise<ReadonlyMap<string, Float32Array>>;
-
-export interface MemoryVectorLookupRequest {
-	readonly v: 1;
-	vectorLookup?: MemoryVectorLookupFn;
-}
-
-/** Resolves the host-injected read-only `memory-vectors.sqlite` lookup over `pi.events`, if registered. */
-export function resolveMemoryVectorLookup(
-	pi: Pick<ExtensionAPI, "events">,
-): MemoryVectorLookupFn | undefined {
-	const request: MemoryVectorLookupRequest = { v: 1 };
+export function resolveMemoryVectorLookup(pi: Pick<ExtensionAPI, "events">) {
+	const req: MemoryVectorLookupRequest = { v: 1 };
 	try {
-		pi.events.emit(MEMORY_VECTOR_LOOKUP_CHANNEL, request);
+		pi.events.emit(MEMORY_VECTOR_LOOKUP_CHANNEL, req);
 	} catch {
 		return undefined;
 	}
-	return typeof request.vectorLookup === "function" ? request.vectorLookup : undefined;
+	return typeof req.vectorLookup === "function" ? req.vectorLookup : undefined;
 }
-
 /** Registers a `pi-core` Layer 1 memory recall provider on `VAULT_CANDIDATES_CHANNEL`. */
 export function registerMemoryRecallProvider(
 	pi: ExtensionAPI,
@@ -347,26 +329,20 @@ export function registerMemoryRecallProvider(
 	const off = bus.on?.(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		const req = raw as RecallCandidatesRequest | undefined;
 		if (req?.v !== 1 || typeof req.add !== "function") return;
-		const embedder = baseOptions.embedder ?? resolveRecallVectorEmbedder(pi);
 		const vectorLookup = baseOptions.vectorLookup ?? resolveMemoryVectorLookup(pi);
-		const opts = {
+		const work = collectMemoryRecallCandidates(req.query, {
 			...baseOptions,
 			projectCwd: req.cwd,
 			projectTrusted: req.projectTrusted,
 			needTemporal: req.needTemporal,
-			embedder,
+			embedder: baseOptions.embedder ?? resolveRecallVectorEmbedder(pi),
 			...(vectorLookup ? { vectorLookup } : {}),
-		};
-		const work = collectMemoryRecallCandidates(req.query, opts)
-			.then((res) => {
-				if (res.candidates.length > 0) req.add(res.candidates);
-			})
+		})
+			.then((res) => res.candidates.length > 0 && req.add(res.candidates))
 			.catch(() => undefined);
-		if (req.waitUntil) req.waitUntil(work);
+		req.waitUntil?.(work);
 	});
-	const dispose = () => {
-		if (typeof off === "function") off();
-	};
+	const dispose = () => void (typeof off === "function" && off());
 	(pi as { on?: (ev: string, fn: () => void) => void }).on?.("session_shutdown", dispose);
 	return dispose;
 }

@@ -208,4 +208,17 @@ describe("MemoryVectorCache scope pruning", () => {
 		expect(cache.listByScope("global")).toEqual([]);
 		expect(cache.invalidateByFile("global", "", "hung.md")).toBe(false);
 	});
+
+	it("P1-13: hashMemoryProjectPath canonicalizes symlinks, trailing slashes, and NFC/NFD equivalents", () => {
+		const root = makeAgentDir();
+		const realProj = join(root, "real-proj");
+		const linkedProj = join(root, "link-proj");
+		mkdirSync(realProj, { recursive: true });
+		symlinkSync(realProj, linkedProj, process.platform === "win32" ? "junction" : "dir");
+		expect(hashMemoryProjectPath(realProj)).toBe(hashMemoryProjectPath(linkedProj));
+		expect(hashMemoryProjectPath(realProj)).toBe(hashMemoryProjectPath(`${realProj}/`));
+		expect(hashMemoryProjectPath(join(root, "cafe\u0301"))).toBe(
+			hashMemoryProjectPath(join(root, "caf\u00e9")),
+		);
+	});
 });

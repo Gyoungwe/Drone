@@ -1,17 +1,17 @@
-import { lstatSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { areSameProjectPathsSync } from "../../project/project-path";
 import * as ActivityLog from "../../services/memory-activity-log";
-import * as Conflicts from "../../services/memory-conflicts-store";
-import {
-	hasLockedFrontmatter,
-	isSafeMemoryEntryFile,
-	removeCoreProfileItemFallback,
-	writeDemotedCoreProfileFile,
-} from "../../services/memory-fallback-fs";
+import { hasLockedFrontmatter, isSafeMemoryEntryFile } from "../../services/memory-fallback-fs";
 import type * as Nsh from "../types";
 import { NshHostError } from "../types";
-import { CORE_FILE, CORE_ID_RE, type LifecycleRuntime, layerDir } from "./memory-lifecycle";
+import {
+	CORE_FILE,
+	CORE_ID_RE,
+	type LifecycleRuntime,
+	layerDir,
+	piCoreUnavailable,
+} from "./memory-lifecycle";
 
 const asObj = <T>(v: unknown): T => (v && typeof v === "object" ? v : {}) as T;
 const LOCK_CACHE_MAX = 512;
@@ -22,12 +22,11 @@ type LockStateCache = {
 };
 const runtimeLockCaches = new WeakMap<LifecycleRuntime, LockStateCache>();
 const getLockCache = (rt: LifecycleRuntime): LockStateCache => {
-	let cache = runtimeLockCaches.get(rt);
-	if (!cache) {
-		cache = { files: new Map(), cores: new Map() };
-		runtimeLockCaches.set(rt, cache);
-	}
-	return cache;
+	const existing = runtimeLockCaches.get(rt);
+	if (existing) return existing;
+	const created: LockStateCache = { files: new Map(), cores: new Map() };
+	runtimeLockCaches.set(rt, created);
+	return created;
 };
 function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
 	map.delete(key);
@@ -37,24 +36,18 @@ function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
 	}
 	map.set(key, value);
 }
-export const invalidateCoreLockCache = (rt: LifecycleRuntime, dir: string): void => {
-	runtimeLockCaches.get(rt)?.cores.delete(join(dir, CORE_FILE));
-};
-const invalidateFileLockCache = (rt: LifecycleRuntime, dir: string, file: string): void => {
-	runtimeLockCaches.get(rt)?.files.delete(join(dir, file));
-};
-function statSafeRegularFile(
-	dir: string,
-	full: string,
-): { readonly mtimeMs: number; readonly size: number } | "symlink" | "missing" {
+export const invalidateCoreLockCache = (rt: LifecycleRuntime, dir: string) =>
+	void runtimeLockCaches.get(rt)?.cores.delete(join(dir, CORE_FILE));
+const invalidateFileLockCache = (rt: LifecycleRuntime, dir: string, file: string) =>
+	void runtimeLockCaches.get(rt)?.files.delete(join(dir, file));
+function statSafeRegularFile(dir: string, full: string) {
 	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
-	if (dirSt?.isSymbolicLink()) return "symlink";
-	if (!dirSt?.isDirectory()) return "missing";
+	if (dirSt?.isSymbolicLink()) return "symlink" as const;
+	if (!dirSt?.isDirectory()) return "missing" as const;
 	const st = lstatSync(full, { throwIfNoEntry: false });
-	if (st?.isSymbolicLink()) return "symlink";
-	return st?.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : "missing";
+	if (st?.isSymbolicLink()) return "symlink" as const;
+	return st?.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : ("missing" as const);
 }
-
 export type ResolvedActivityLockTarget =
 	| {
 			readonly kind: "core";
@@ -109,30 +102,7 @@ export async function resolveActivityLockTarget(
 	return { kind: "file", file, ...scope };
 }
 
-function removeCoreItemWithCompensation(
-	rt: LifecycleRuntime,
-	lib: Awaited<ReturnType<LifecycleRuntime["getPiCore"]>>,
-	layer: "global" | "project",
-	cwd: string | undefined,
-	dir: string,
-	id: string,
-	targetPath: string,
-): Omit<Nsh.CoreProfileItem, "layer" | "projectCwd"> | null {
-	try {
-		if (!lib?.removeCoreProfileItem) return removeCoreProfileItemFallback(dir, layer, id, cwd);
-		try {
-			return lib.removeCoreProfileItem(rt.makeLoc(layer, cwd), id, "user");
-		} catch (err) {
-			if ((err as { code?: unknown })?.code === "ITEM_NOT_FOUND") return null;
-			throw err;
-		}
-	} catch (err) {
-		rmSync(join(dir, targetPath), { force: true });
-		throw err;
-	}
-}
-
-/** Write-first demotion: writes unique Layer 1 file before removing Core Profile item, compensating on failure. */
+/** Demotes a Core Profile item to Layer 1 Markdown via `pi-core`'s locked `demoteCoreProfileItem`. */
 export async function demoteCoreProfile(
 	rt: LifecycleRuntime,
 	raw: unknown,
@@ -156,37 +126,36 @@ export async function demoteCoreProfile(
 					? ["project", "global"]
 					: ["global"];
 	const lib = await rt.getPiCore();
+	if (!lib?.demoteCoreProfileItem) throw piCoreUnavailable();
 	for (const layer of layers) {
 		const cwd = layer === "project" ? projectCwd : undefined;
 		const dir = layerDir(rt.ctx.agentDir, layer, cwd);
-		const items = lib?.readCoreProfile
-			? lib.readCoreProfile(rt.makeLoc(layer, cwd)).items
-			: Conflicts.readCoreProfileFallback(dir, layer, cwd);
-		const existing = items.find((it) => it.id === id);
-		if (!existing) continue;
-		const targetPath = writeDemotedCoreProfileFile(dir, existing);
-		const removed = removeCoreItemWithCompensation(rt, lib, layer, cwd, dir, id, targetPath);
-		if (!removed) {
-			rmSync(join(dir, targetPath), { force: true });
-			continue;
-		}
+		const demoted = lib.demoteCoreProfileItem(rt.makeLoc(layer, cwd), id, { actor: "user" });
+		if (!demoted) continue;
 		invalidateCoreLockCache(rt, dir);
-		invalidateFileLockCache(rt, dir, targetPath);
+		invalidateFileLockCache(rt, dir, demoted.file);
 		const act = await ActivityLog.appendMemoryActivity(rt.ctx.agentDir, {
 			layer: "core_profile",
 			...(cwd ? { projectCwd: cwd } : {}),
 			riskTier: "L1_AUTO",
 			origin: "user_manual",
 			action: "demote_core",
-			summary: `降级核心画像：${removed.text.slice(0, 80)}`,
-			targetId: rt.deps.encodeRefId({ kind: "file", layer, file: targetPath }),
-			affectedFiles: [targetPath],
+			summary: `降级核心画像：${demoted.item.text.slice(0, 80)}`,
+			targetId: rt.deps.encodeRefId({ kind: "file", layer, file: demoted.file }),
+			affectedFiles: [demoted.file],
+			archiveIds: [demoted.archiveId],
 			memoryDir: dir,
 		});
-		rt.emitSync("core_profile", "update", `降级核心画像：${removed.text.slice(0, 60)}`, cwd, act.activityId);
+		rt.emitSync(
+			"core_profile",
+			"update",
+			`降级核心画像：${demoted.item.text.slice(0, 60)}`,
+			cwd,
+			act.activityId,
+		);
 		rt.syncVector(layer, CORE_FILE, null, cwd);
-		rt.syncVector(layer, targetPath, removed.text, cwd);
-		return { demoted: true, id: removed.id, targetPath };
+		rt.syncVector(layer, demoted.file, demoted.item.text, cwd);
+		return { demoted: true, id: demoted.item.id, targetPath: demoted.file };
 	}
 	throw new NshHostError("NOT_FOUND", `Core profile item not found: ${id}`);
 }
@@ -195,7 +164,6 @@ export async function toggleCoreProfileLockById(
 	rt: LifecycleRuntime,
 	id: string,
 	locked: boolean,
-	updatedAt: string,
 	projectCwd?: string,
 	explicitLayer?: "global" | "project",
 ): Promise<void> {
@@ -209,25 +177,19 @@ export async function toggleCoreProfileLockById(
 			? ["project", "global"]
 			: ["global"];
 	const lib = await rt.getPiCore();
+	if (!lib?.toggleCoreProfileLock) throw piCoreUnavailable();
 	for (const layer of layers) {
 		const cwd = layer === "project" ? projectCwd : undefined;
 		const dir = layerDir(rt.ctx.agentDir, layer, cwd);
-		let ok = false;
-		if (!lib?.toggleCoreProfileLock)
-			ok = Conflicts.toggleCoreProfileLockFallback(dir, layer, id, locked, updatedAt, cwd);
-		else
-			try {
-				lib.toggleCoreProfileLock(rt.makeLoc(layer, cwd), id, locked);
-				ok = true;
-			} catch (err) {
-				if ((err as { code?: unknown })?.code === "ITEM_NOT_FOUND") ok = false;
-				else throw err;
-			}
-		if (ok) {
-			invalidateCoreLockCache(rt, dir);
-			rt.emitSync("core_profile", "lock", `${locked ? "加锁" : "解锁"}核心铁律 ${id}`, cwd);
-			return;
+		try {
+			lib.toggleCoreProfileLock(rt.makeLoc(layer, cwd), id, locked);
+		} catch (err) {
+			if ((err as { code?: unknown })?.code === "ITEM_NOT_FOUND") continue;
+			throw err;
 		}
+		invalidateCoreLockCache(rt, dir);
+		rt.emitSync("core_profile", "lock", `${locked ? "加锁" : "解锁"}核心铁律 ${id}`, cwd);
+		return;
 	}
 	throw new NshHostError("NOT_FOUND", `Core profile item not found: ${id}`);
 }
@@ -245,8 +207,8 @@ export async function toggleLayer1FileLock(
 		layer === "project" ? await rt.deps.resolveMemoryCwd(rt.ctx, projectCwd ?? rt.ctx.defaultCwd) : undefined;
 	const dir = layerDir(rt.ctx.agentDir, layer, targetCwd);
 	const lib = await rt.getPiCore();
-	if (lib?.toggleMemoryLock) lib.toggleMemoryLock(rt.makeLoc(layer, targetCwd), file, locked);
-	else Conflicts.toggleLayer1LockFallback(dir, file, locked);
+	if (!lib?.toggleMemoryLock) throw piCoreUnavailable();
+	lib.toggleMemoryLock(rt.makeLoc(layer, targetCwd), file.normalize("NFC"), locked);
 	invalidateFileLockCache(rt, dir, file);
 	rt.emitSync(layer, "lock", `${locked ? "加锁" : "解锁"}记忆 ${file}`, targetCwd);
 }
@@ -304,9 +266,8 @@ function readSafeCoreLocks(
 			setBounded(coresCache, corePath, cached);
 			return cached.value;
 		}
-		const items = lib?.readCoreProfile
-			? lib.readCoreProfile(rt.makeLoc(layer, cwd)).items
-			: Conflicts.readCoreProfileFallback(dir, layer, cwd);
+		if (!lib?.readCoreProfile) return new Map();
+		const items = lib.readCoreProfile(rt.makeLoc(layer, cwd)).items;
 		const locks = new Map(items.map((it) => [it.id, Boolean(it.locked)]));
 		setBounded(coresCache, corePath, { mtimeMs: st.mtimeMs, size: st.size, value: locks });
 		return locks;
@@ -352,11 +313,7 @@ export async function enrichActivitiesWithLockState(
 		cwdCache.set(raw, resolved);
 		return resolved;
 	};
-	const readCoreLock = (
-		layer: "global" | "project",
-		cwd: string | undefined,
-		id: string,
-	): boolean | undefined => {
+	const readCoreLock = (layer: "global" | "project", cwd: string | undefined, id: string) => {
 		const key = `${layer}\0${cwd ?? ""}`;
 		let map = coreCache.get(key);
 		if (!map) {
@@ -376,8 +333,7 @@ export async function enrichActivitiesWithLockState(
 			out.push(row);
 			continue;
 		}
-		const layer: "global" | "project" = cwd ? "project" : "global";
-		const locked = resolveRowLocked(rt, row, layer, cwd, readCoreLock, fileCache);
+		const locked = resolveRowLocked(rt, row, cwd ? "project" : "global", cwd, readCoreLock, fileCache);
 		out.push(typeof locked === "boolean" ? { ...row, locked } : row);
 	}
 	return out;

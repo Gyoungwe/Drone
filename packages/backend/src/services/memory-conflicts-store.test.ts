@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -8,9 +8,9 @@ import {
 	memoryConflictsPath,
 	readMemoryPolicy,
 	resolveMemoryConflict,
-	toggleLayer1LockFallback,
 	writeMemoryPolicy,
 } from "./memory-conflicts-store";
+import { isSafeMemoryEntryFile } from "./memory-fallback-fs";
 
 const tempDirs: string[] = [];
 
@@ -84,20 +84,16 @@ it("reads default auto_reversible policy and persists strict_approval", () => {
 	expect(readMemoryPolicy(agentDir)).toEqual({ mode: "strict_approval" });
 });
 
-it("refuses symlinked drone dir or Layer 1 files and rejects reserved files", () => {
+it("refuses symlinked drone dir and enforces NFC + case-insensitive reserved filename guard", () => {
 	const agentDir = makeTempDir();
 	const outside = makeTempDir();
 	symlinkSync(outside, join(agentDir, "drone"));
 	expect(() => writeMemoryPolicy(agentDir, { mode: "strict_approval" })).toThrow(/symlink/i);
 
-	const cleanAgent = makeTempDir();
-	const memDir = join(cleanAgent, "pi-core", "memory");
-	mkdirSync(memDir, { recursive: true });
-	expect(() => toggleLayer1LockFallback(memDir, "core-profile.md", true)).toThrow(/Unsupported/);
-	const target = join(outside, "victim.md");
-	writeFileSync(target, "---\nname: Victim\n---\nbody\n", "utf8");
-	symlinkSync(target, join(memDir, "linked.md"));
-	expect(() => toggleLayer1LockFallback(memDir, "linked.md", true)).toThrow(/symlink/i);
+	expect(isSafeMemoryEntryFile("core-profile.md")).toBe(false);
+	expect(isSafeMemoryEntryFile("CORE-PROFILE.MD")).toBe(false);
+	expect(isSafeMemoryEntryFile("Memory.md")).toBe(false);
+	expect(isSafeMemoryEntryFile("feedback_cafe\u0301.md")).toBe(true);
 });
 
 it("redacts secrets in candidateMeta and deduplicates equivalent project paths", async () => {

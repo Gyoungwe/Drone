@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DroneEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
@@ -12,7 +12,6 @@ import {
 	MEMORY_SYNC_MAX_TOKENS,
 	MemorySyncBus,
 	routeAskUserMemoryProposal,
-	upsertCoreProfileFallback,
 } from "./memory-sync-bus";
 
 it("increments monotonic ledgerVersion and isolates project broadcasts with zero cross-project leak", () => {
@@ -146,7 +145,7 @@ it("routes ask_user preferences through L1/L2 auto-apply, locked L3 conflict, an
 	}
 });
 
-it("blocks /proj vs /proj-secret prefix collision, rejects invalid core_profile projectCwd, and demotes overflow items without data loss", () => {
+it("blocks /proj vs /proj-secret prefix collision and rejects invalid core_profile projectCwd", () => {
 	const root = mkdtempSync(join(tmpdir(), "drone-sync-iso-"));
 	try {
 		const projA = join(root, "proj");
@@ -173,23 +172,6 @@ it("blocks /proj vs /proj-secret prefix collision, rejects invalid core_profile 
 			}),
 		).toThrow(/Invalid projectCwd/);
 		offA();
-
-		const memDir = join(root, "proj-mem");
-		for (let i = 0; i < 10; i += 1) {
-			upsertCoreProfileFallback(memDir, "project", {
-				category: "style",
-				text: `Project rule ${i}`,
-				locked: i > 0,
-				projectCwd: projA,
-			});
-		}
-		const overflow = upsertCoreProfileFallback(memDir, "project", {
-			category: "style",
-			text: "Project rule 10",
-			projectCwd: projA,
-		});
-		expect(overflow.demoted?.file).toMatch(/^user_demoted_cp_[0-9a-f]{8}\.md$/);
-		expect(existsSync(join(memDir, overflow.demoted?.file ?? ""))).toBe(true);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

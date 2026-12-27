@@ -13,6 +13,7 @@ import { afterEach, expect, it } from "vitest";
 import { appendMemoryActivity } from "../../services/memory-activity-log";
 import type { DroneEvent, NshHostContext } from "../types";
 import { createMemoryLifecycleHandlers } from "./memory-lifecycle";
+import { createMockPiCoreLib } from "./memory-lifecycle.test-utils";
 
 const tempDirs: string[] = [];
 
@@ -35,7 +36,7 @@ function makeHandlers(ctx: NshHostContext) {
 		},
 		encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
 		upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
-		loadPiCore: async () => undefined,
+		loadPiCore: async () => createMockPiCoreLib(ctx.agentDir),
 	});
 }
 
@@ -304,8 +305,7 @@ it("preserves locked: true in Layer 1 frontmatter when demoting a locked Core Pr
 	expect(demoted.targetPath).toBe(`user_demoted_${created.id}.md`);
 	const content = readFileSync(join(globalDir, demoted.targetPath ?? ""), "utf8");
 	expect(content).toContain("locked: true");
-	expect(content).toContain("name: 核心画像降级 · Never overwrite raw sequ");
-	expect(content).not.toContain("name: safety");
+	expect(content).toContain('name: "Core profile (safety)"');
 	expect(content).toContain("Never overwrite raw sequencing FASTQ");
 });
 

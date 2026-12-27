@@ -9,16 +9,11 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { droneDir } from "../storage/drone-dir";
-import { assertNotSymlinkPath, atomicWriteTextFile, MemoryFsError } from "./memory-fallback-fs";
-
-export {
-	atomicWriteTextFile,
-	nextCoreProfileId,
-	readArchiveFallback,
-	readCoreProfileFallback,
-	toggleCoreProfileLockFallback,
-	toggleLayer1LockFallback,
-	writeCoreProfileFallback,
+import {
+	assertNotSymlinkPath,
+	enqueueFileWrite,
+	MemoryFsError,
+	writePrivateTextFile,
 } from "./memory-fallback-fs";
 
 export const MEMORY_CONFLICTS_FILE = "memory-conflicts.json";
@@ -28,7 +23,6 @@ const MAX_TEXT_CHARS = 1000;
 const UNSAFE_CONTROL_RE =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: strip C0/DEL/C1 and invisible BiDi chars
 	/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
-const writeQueues = new Map<string, Promise<unknown>>();
 
 export type MemoryConflictErrorCode = "NOT_FOUND" | "ALREADY_RESOLVED" | "SYMLINK_REFUSED" | "INVALID_ARGS";
 
@@ -118,19 +112,8 @@ function readAllConflicts(filePath: string): MemoryConflictItem[] {
 
 const atomicWriteConflicts = (filePath: string, items: readonly MemoryConflictItem[]) =>
 	rethrowConflictFs(() =>
-		atomicWriteTextFile(filePath, `${JSON.stringify({ v: 1, items: [...items] }, null, 2)}\n`),
+		writePrivateTextFile(filePath, `${JSON.stringify({ v: 1, items: [...items] }, null, 2)}\n`),
 	);
-
-function enqueue<T>(key: string, task: () => T | Promise<T>): Promise<T> {
-	const next = (writeQueues.get(key) ?? Promise.resolve()).then(task);
-	const tracked = next
-		.catch(() => undefined)
-		.finally(() => {
-			if (writeQueues.get(key) === tracked) writeQueues.delete(key);
-		});
-	writeQueues.set(key, tracked);
-	return next;
-}
 
 function capConflicts(items: MemoryConflictItem[]): MemoryConflictItem[] {
 	if (items.length <= MAX_STORED_CONFLICTS) return items;
@@ -161,7 +144,7 @@ export function addMemoryConflict(
 	input: AddMemoryConflictInput,
 ): Promise<MemoryConflictItem> {
 	const filePath = memoryConflictsPath(agentDir);
-	return enqueue(filePath, () => {
+	return enqueueFileWrite(filePath, () => {
 		const items = readAllConflicts(filePath);
 		const projectCwd =
 			input.projectCwd?.trim() && isAbsolute(input.projectCwd.trim()) ? input.projectCwd.trim() : undefined;
@@ -206,7 +189,7 @@ export function resolveMemoryConflict(
 	if (decision !== "keep_existing" && decision !== "adopt_new" && decision !== "keep_both")
 		return Promise.reject(new MemoryConflictError("INVALID_ARGS", `Invalid conflict decision: ${decision}`));
 	const filePath = memoryConflictsPath(agentDir);
-	return enqueue(filePath, async () => {
+	return enqueueFileWrite(filePath, async () => {
 		const items = readAllConflicts(filePath);
 		const idx = items.findIndex((item) => item.conflictId === conflictId);
 		const target = idx >= 0 ? items[idx] : undefined;
@@ -245,7 +228,7 @@ export function writeMemoryPolicy(agentDir: string, input: MemoryPolicySettings)
 		throw new MemoryConflictError("INVALID_ARGS", `Invalid memory policy mode: ${String(input?.mode)}`);
 	const next: MemoryPolicySettings = { mode: input.mode };
 	rethrowConflictFs(() =>
-		atomicWriteTextFile(join(droneDir(agentDir), MEMORY_POLICY_FILE), `${JSON.stringify(next, null, 2)}\n`),
+		writePrivateTextFile(join(droneDir(agentDir), MEMORY_POLICY_FILE), `${JSON.stringify(next, null, 2)}\n`),
 	);
 	return next;
 }

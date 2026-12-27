@@ -1,5 +1,5 @@
 import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { sanitizeMemoryText, TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
+import { estimateSyncTokens, sanitizeMemoryText, TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
 import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
 import { normalizeProjectPath } from "../router/recall-memory-provider.ts";
 
@@ -51,16 +51,7 @@ export const remainingTokens = (
 	window: number | null | undefined,
 ): number | null => (used == null || !window || window <= 0 ? null : Math.max(0, window - used));
 
-/** Conservative token estimator (CJK/non-ASCII = 1 tok, ASCII ~3.5 chars/tok). */
-export function estimateSyncTokens(text: string): number {
-	let nonAscii = 0;
-	let ascii = 0;
-	for (const ch of text) {
-		if ((ch.codePointAt(0) ?? 0) > 0x7f) nonAscii += 1;
-		else ascii += 1;
-	}
-	return nonAscii + Math.ceil(ascii / 3.5);
-}
+export { estimateSyncTokens };
 
 const fitsSyncBudget = (text: string): boolean =>
 	text.length <= MEMORY_SYNC_MAX_CHARS && estimateSyncTokens(text) <= MEMORY_SYNC_MAX_TOKENS;

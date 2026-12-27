@@ -188,13 +188,13 @@ export function normalizeHostAlias(value: unknown): string | undefined {
 	return HOST_ALIAS_RE.test(trimmed) && !trimmed.includes("..") ? trimmed : undefined;
 }
 
+/** True for actual credential values, unsafe control/BiDi characters, or XML/HTML tags (allows benign words like "token"). */
+export function containsSecretOrUnsafeContent(text: string): boolean {
+	return containsSecretValue(text) || hasUnsafeControlOrInvisibleChar(text) || TAG_ESCAPE_RE.test(text);
+}
+
 export function containsSensitiveOrUnsafeContent(text: string): boolean {
-	return (
-		SENSITIVE_FIELD_RE.test(text) ||
-		containsSecretValue(text) ||
-		hasUnsafeControlOrInvisibleChar(text) ||
-		TAG_ESCAPE_RE.test(text)
-	);
+	return SENSITIVE_FIELD_RE.test(text) || containsSecretOrUnsafeContent(text);
 }
 
 interface AnsweredItem {

@@ -7,13 +7,12 @@ import { areSameProjectPathsSync } from "../project/project-path";
 import { droneDir } from "../storage/drone-dir";
 import {
 	assertNotSymlinkPath,
-	atomicWriteTextFile,
 	enqueueFileWrite,
 	hasLockedFrontmatter,
 	isSafeMemoryEntryFile,
 	MemoryFsError,
-	preflightArchiveFallback,
 	sha256Hex,
+	writePrivateTextFile,
 } from "./memory-fallback-fs";
 import { resolveGlobalMemoryDir } from "./memory-global-dir";
 
@@ -32,7 +31,8 @@ export type MemoryActivityErrorCode =
 	| "CONFLICT"
 	| "NOT_REVERSIBLE"
 	| "SYMLINK_REFUSED"
-	| "INVALID_ARGS";
+	| "INVALID_ARGS"
+	| "SERVICE_UNAVAILABLE";
 export class MemoryActivityError extends Error {
 	constructor(
 		readonly code: MemoryActivityErrorCode,
@@ -197,7 +197,7 @@ export function appendMemoryActivity(
 			throw new MemoryActivityError("INVALID_ARGS", "Activity row exceeds 512 KiB limit");
 		const next = trimRingBuffer([...readAllRows(filePath), row]);
 		rethrowActivityFs(() =>
-			atomicWriteTextFile(filePath, `${next.map((r) => JSON.stringify(r)).join("\n")}\n`),
+			writePrivateTextFile(filePath, `${next.map((r) => JSON.stringify(r)).join("\n")}\n`),
 		);
 		const { fileHashes: _h, ...pub } = row;
 		return pub;
@@ -226,13 +226,6 @@ export function listMemoryActivity(
 		.slice(0, limit)
 		.map(({ fileHashes: _h, ...pub }) => pub);
 }
-export function restoreArchiveFileFallback(dir: string, archiveId: string): string {
-	return rethrowActivityFs(() => {
-		const plan = preflightArchiveFallback(dir, archiveId);
-		if (!plan.skipWrite) atomicWriteTextFile(join(dir, plan.originalFile), plan.originalContent);
-		return plan.originalFile;
-	});
-}
 function preflightCheckRemovals(dir: string, row: StoredActivityRow): string[] {
 	if (row.action === "archive" || row.action === "demote_core") return [];
 	rethrowActivityFs(() => assertNotSymlinkPath(dir, true));
@@ -256,7 +249,6 @@ interface UndoRowPlan {
 	readonly row: StoredActivityRow;
 	readonly dir: string;
 	readonly toRemove: readonly string[];
-	readonly fallbackArchives?: readonly ReturnType<typeof preflightArchiveFallback>[];
 }
 async function buildUndoPlan(
 	row: StoredActivityRow,
@@ -266,38 +258,36 @@ async function buildUndoPlan(
 ): Promise<UndoRowPlan> {
 	const dir = await resolveDir(row.layer, row.projectCwd);
 	const toRemove = preflightCheckRemovals(dir, row);
-	const useFb =
-		!(targetGroup && row.archiveIds.length > 0 && options.piCore?.restoreArchiveGroup) &&
-		!options.piCore?.restoreArchiveEntry;
-	return {
-		row,
-		dir,
-		toRemove,
-		fallbackArchives: useFb
-			? row.archiveIds.map((aid) =>
-					rethrowActivityFs(() => preflightArchiveFallback(dir, aid, new Set(toRemove))),
-				)
-			: undefined,
-	};
+	if (row.archiveIds.length > 0) {
+		const canRestoreGroup = Boolean(targetGroup && options.piCore?.restoreArchiveGroup);
+		const canRestoreEntry = Boolean(options.piCore?.restoreArchiveEntry);
+		if (!canRestoreGroup && !canRestoreEntry) {
+			throw new MemoryActivityError(
+				"SERVICE_UNAVAILABLE",
+				"Memory library (@gyoungwe/pi-core) is not available to restore archived entries",
+			);
+		}
+	}
+	return { row, dir, toRemove };
 }
 function executeUndoPlan(plan: UndoRowPlan, options: UndoMemoryActivityOptions, targetGroup?: string) {
-	const { row, dir, toRemove, fallbackArchives } = plan;
+	const { row, dir, toRemove } = plan;
 	const [rowRemoved, rowRestored] = [[] as string[], [] as string[]];
+	const backups = toRemove.map((file) => [file, readFileSync(join(dir, file), "utf8")] as const);
 	for (const file of toRemove) {
 		rmSync(join(dir, file), { force: true });
 		rowRemoved.push(file);
 	}
-	if (targetGroup && row.archiveIds.length > 0 && options.piCore?.restoreArchiveGroup)
-		rowRestored.push(...options.piCore.restoreArchiveGroup(dir, targetGroup, "user").restoredFiles);
-	else if (options.piCore?.restoreArchiveEntry)
-		for (const aid of row.archiveIds)
-			rowRestored.push(options.piCore.restoreArchiveEntry(dir, aid, "user").file);
-	else
-		for (const p of fallbackArchives ?? []) {
-			if (!p.skipWrite)
-				rethrowActivityFs(() => atomicWriteTextFile(join(dir, p.originalFile), p.originalContent));
-			rowRestored.push(p.originalFile);
-		}
+	try {
+		if (targetGroup && row.archiveIds.length > 0 && options.piCore?.restoreArchiveGroup)
+			rowRestored.push(...options.piCore.restoreArchiveGroup(dir, targetGroup, "user").restoredFiles);
+		else if (options.piCore?.restoreArchiveEntry)
+			for (const aid of row.archiveIds)
+				rowRestored.push(options.piCore.restoreArchiveEntry(dir, aid, "user").file);
+	} catch (err) {
+		for (const [file, content] of backups) writePrivateTextFile(join(dir, file), content);
+		throw err;
+	}
 	options.onRowUndone?.({
 		layer: row.layer,
 		...(row.projectCwd ? { projectCwd: row.projectCwd } : {}),
@@ -337,7 +327,7 @@ export function undoMemoryActivity(
 		}
 		const [now, undoneIds] = [new Date().toISOString(), new Set(pending.map((r) => r.activityId))];
 		const nextText = `${rows.map((r) => JSON.stringify(undoneIds.has(r.activityId) ? { ...r, undoneAt: now } : r)).join("\n")}\n`;
-		rethrowActivityFs(() => atomicWriteTextFile(filePath, nextText));
+		rethrowActivityFs(() => writePrivateTextFile(filePath, nextText));
 		return {
 			undone: true,
 			restoredFiles: [...new Set(restoredFiles)],

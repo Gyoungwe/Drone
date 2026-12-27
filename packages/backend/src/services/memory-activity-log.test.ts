@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { createMockPiCoreLib } from "../nsh-host/handlers/memory-lifecycle.test-utils";
 import {
 	appendMemoryActivity,
 	listMemoryActivity,
@@ -137,22 +138,29 @@ it("undoes added files, restores archived files, and rejects concurrent edits wi
 		archiveIds: ["arc_1"],
 		memoryDir: memDir,
 	});
+	const piCore = createMockPiCoreLib(agentDir);
 	writeFileSync(join(memDir, newFile), "---\nname: New\n---\nUser edited manually\n", "utf8");
 	await expect(
-		undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+		undoMemoryActivity({ agentDir, activityId: act.activityId, piCore, resolveLayerDir: () => memDir }),
 	).rejects.toThrow(MemoryActivityError);
 	expect(existsSync(join(memDir, newFile))).toBe(true);
 	writeFileSync(join(memDir, newFile), "---\nname: New\n---\nArial 8pt\n", "utf8");
+	// Without piCore, archive restore must fail-closed with SERVICE_UNAVAILABLE
+	await expect(
+		undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+	).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+	expect(existsSync(join(memDir, newFile))).toBe(true);
 	const undone = await undoMemoryActivity({
 		agentDir,
 		activityId: act.activityId,
+		piCore,
 		resolveLayerDir: () => memDir,
 	});
 	expect(undone).toEqual({ undone: true, restoredFiles: [oldFile], removedFiles: [newFile] });
 	expect(existsSync(join(memDir, newFile))).toBe(false);
 	expect(readFileSync(join(memDir, oldFile), "utf8")).toContain("Helvetica 10pt");
 	expect(
-		await undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+		await undoMemoryActivity({ agentDir, activityId: act.activityId, piCore, resolveLayerDir: () => memDir }),
 	).toEqual({
 		undone: true,
 		restoredFiles: [],
@@ -190,8 +198,9 @@ it("keeps undo atomic on archive CONFLICT without deleting newly created files",
 		archiveIds: ["arc_conflict"],
 		memoryDir: memDir,
 	});
+	const piCore = createMockPiCoreLib(agentDir);
 	await expect(
-		undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+		undoMemoryActivity({ agentDir, activityId: act.activityId, piCore, resolveLayerDir: () => memDir }),
 	).rejects.toMatchObject({ code: "CONFLICT" });
 	expect(existsSync(join(memDir, newFile))).toBe(true);
 });
@@ -237,8 +246,9 @@ it("refuses locked files and reserved archive filenames on undo", async () => {
 		archiveIds: ["arc_reserved"],
 		memoryDir: memDir,
 	});
+	const piCore = createMockPiCoreLib(agentDir);
 	await expect(
-		undoMemoryActivity({ agentDir, activityId: badAct.activityId, resolveLayerDir: () => memDir }),
+		undoMemoryActivity({ agentDir, activityId: badAct.activityId, piCore, resolveLayerDir: () => memDir }),
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
 });
 
@@ -261,8 +271,9 @@ it("R2-NEW-P0: supports CJK Layer 1 filenames on undoActivity (delete + external
 	});
 	// External modification must trigger CONFLICT and preserve the file
 	writeFileSync(join(memDir, cjkFile), `${orig}用户手动补充\n`, "utf8");
+	const piCore = createMockPiCoreLib(agentDir);
 	await expect(
-		undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+		undoMemoryActivity({ agentDir, activityId: act.activityId, piCore, resolveLayerDir: () => memDir }),
 	).rejects.toMatchObject({ code: "CONFLICT" });
 	expect(existsSync(join(memDir, cjkFile))).toBe(true);
 

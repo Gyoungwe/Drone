@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { UsageStatsSnapshot } from "@gyoungwe/drone-contracts";
-import type { UsageCategory } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { MemoryArchiveEntry, UsageCategory } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 
 /**
@@ -177,6 +177,33 @@ export interface PiCoreResolveMemoryProposalResult {
 	};
 }
 
+export interface PiCoreCoreProfileItem {
+	readonly id: string;
+	readonly locked: boolean;
+	readonly category: string;
+	readonly origin: string;
+	readonly updatedAt: string;
+	readonly text: string;
+}
+
+export interface PiCoreDemotedCoreItem {
+	readonly item: PiCoreCoreProfileItem;
+	readonly file: string;
+	readonly archiveId: string;
+}
+
+export interface PiCoreDemoteCoreProfileOptions {
+	readonly actor?: string;
+	readonly undoGroupId?: string;
+	readonly name?: string;
+}
+
+export interface PiCoreMemoryWriteValidationResult {
+	readonly ok: boolean;
+	readonly category?: "credential" | "unicode" | "tag";
+	readonly reason?: string;
+}
+
 export interface PiCoreLibrary {
 	readonly FASTBRAIN_OUTCOME_TOPIC?: string;
 	projectMemoryCount(projectPath: string): number;
@@ -216,6 +243,47 @@ export interface PiCoreLibrary {
 		dbPath: string,
 		hits: readonly { readonly entryKey: string; readonly namespace: string; readonly accessedAt?: string }[],
 	): { readonly ok: boolean; readonly updated: number; readonly error?: string };
+	readCoreProfile?(location: PiCoreLocation): { readonly items: readonly PiCoreCoreProfileItem[] };
+	upsertCoreProfile?(
+		location: PiCoreLocation,
+		input: Record<string, unknown>,
+		options?: { readonly actor?: string },
+	): {
+		readonly item: PiCoreCoreProfileItem;
+		readonly demoted?: { readonly file: string; readonly archiveId: string };
+	};
+	removeCoreProfileItem?(location: PiCoreLocation, id: string, actor?: string): PiCoreCoreProfileItem | null;
+	demoteCoreProfileItem?(
+		location: PiCoreLocation,
+		id: string,
+		options?: PiCoreDemoteCoreProfileOptions,
+	): PiCoreDemotedCoreItem | null;
+	toggleCoreProfileLock?(location: PiCoreLocation, id: string, locked: boolean): PiCoreCoreProfileItem;
+	toggleMemoryLock?(
+		location: PiCoreLocation,
+		file: string,
+		locked: boolean,
+	): { readonly file: string; readonly locked: boolean };
+	listArchiveEntries?(
+		dir: string,
+		options?: { readonly limit?: number },
+	): readonly Omit<MemoryArchiveEntry, "layer" | "projectCwd">[];
+	restoreArchiveEntry?(
+		dir: string,
+		archiveId: string,
+		actor?: string,
+	): { readonly file: string; readonly alreadyPresent?: boolean };
+	restoreArchiveGroup?(
+		dir: string,
+		undoGroupId: string,
+		actor?: string,
+	): { readonly restoredFiles: readonly string[] };
+	overlapsLockedRuleText?(candidateText: string, ruleText: string): boolean;
+	validateMemoryWrite?(fields: {
+		readonly name?: string;
+		readonly description?: string;
+		readonly body?: string;
+	}): PiCoreMemoryWriteValidationResult;
 	readonly SLEEP_HYGIENE_STATE_FILE?: string;
 	readSleepHygieneState?(statePath: string): unknown;
 	shouldRunSleepHygiene?(

@@ -13,6 +13,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { appendMemoryActivity } from "../../services/memory-activity-log";
 import type { MemoryArchiveEntry, NshHostContext } from "../types";
 import { createMemoryLifecycleHandlers } from "./memory-lifecycle";
+import { createMockPiCoreLib } from "./memory-lifecycle.test-utils";
 
 vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
@@ -61,7 +62,7 @@ function createHandlers(agentDir: string, root: string, loadPiCore?: () => Promi
 		},
 		encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
 		upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
-		loadPiCore: loadPiCore ?? (async () => undefined),
+		loadPiCore: loadPiCore ?? (async () => createMockPiCoreLib(agentDir)),
 	});
 }
 
