@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { extname, resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
 import type * as proto from "@gyoungwe/drone-contracts/nsh-protocol";
 import { registerActiveSlidesBridgeHost } from "../../extensions/slides-bridge";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
@@ -22,6 +23,43 @@ import {
 import { createSlidesWatcher, type SlidesWatcherOptions } from "./slides-watcher";
 
 const OS_OPEN_TIMEOUT_MS = 10_000;
+const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+async function ensureDeckSessionReady(ctx: NshHostContext, deck: proto.SlideDeckRecord): Promise<void> {
+	const sessionId = deck.sessionId?.trim();
+	if (!sessionId || sessionId.includes("..") || !SAFE_SESSION_ID_RE.test(sessionId)) return;
+	const sessions = ctx.backend.sessions;
+	if (!sessions) return;
+	if (sessions.listActiveSessionRuntime?.().some((rt) => rt.sessionId === sessionId)) return;
+	if (sessions.findSessionMeta && (await sessions.findSessionMeta(sessionId).catch(() => undefined))) return;
+	if (
+		!sessions.findSessionMeta &&
+		sessions.listAllSessions &&
+		(await sessions.listAllSessions().catch(() => [])).some((m) => m.sessionId === sessionId)
+	)
+		return;
+	const safeCwd = `--${resolve(deck.workspaceCwd)
+		.replace(/^[/\\]/u, "")
+		.replaceAll(/[/\\:]/gu, "-")}--`;
+	const dir = join(ctx.agentDir, "sessions", safeCwd);
+	const iso = new Date(deck.createdAt || Date.now()).toISOString();
+	const filePath = join(dir, `${iso.replaceAll(/[:.]/gu, "-")}_${sessionId}.jsonl`);
+	const header = JSON.stringify({
+		type: "session",
+		version: 3,
+		id: sessionId,
+		timestamp: iso,
+		cwd: deck.workspaceCwd,
+	});
+	const title = deck.title.replaceAll(/[\r\n]+/gu, " ").trim();
+	const info = title
+		? `\n${JSON.stringify({ type: "session_info", id: randomUUID().slice(0, 8), parentId: null, timestamp: iso, name: title })}`
+		: "";
+	await mkdir(dir, { recursive: true });
+	await writeFile(filePath, `${header}${info}\n`, { flag: "wx", mode: 0o600 }).catch((err: unknown) => {
+		if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+	});
+}
 
 export type SlidesOsOpenFn = (file: string, args: readonly string[]) => Promise<void>;
 
@@ -122,6 +160,12 @@ async function createDeckImpl(
 		if (createSession) {
 			return createSession(workspaceCwd, input.title.trim());
 		}
+		if (ctx.invokeRpc && ctx.backend.sessions?.createSession) {
+			const created = (await ctx.invokeRpc("sessions.create", [
+				{ cwd: workspaceCwd, title: input.title.trim() },
+			])) as { id?: string } | undefined;
+			if (created?.id) return created.id;
+		}
 		if (ctx.backend.sessions?.createSession) {
 			const meta = await ctx.backend.sessions.createSession({ cwd: workspaceCwd });
 			await ctx.backend.sessions.setSessionName?.(meta.sessionId, input.title.trim()).catch(() => undefined);
@@ -175,8 +219,9 @@ function createSlideBaseHandlers(args: {
 		"slides.createDeck": (raw) => createDeckImpl(ctx, store, paths, deps.createSession, raw),
 		"slides.updateDeck": (raw) =>
 			store.updateDeckRecord(asObj(raw) as Parameters<typeof store.updateDeckRecord>[0]),
-		"slides.getDeckSnapshot": (raw) => {
+		"slides.getDeckSnapshot": async (raw) => {
 			const { input, deck } = deckOf(raw);
+			await ensureDeckSessionReady(ctx, deck);
 			const rev = input.watch ? watcher.watchDeck(deck.id, deck.deckDir) : watcher.getRevision(deck.id);
 			return scanDeckArtifacts(deck, rev);
 		},

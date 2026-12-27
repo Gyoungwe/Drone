@@ -21,7 +21,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Single-source development integrity pins (env override captured before sanitizeEnv).
-export const DEV_ENTRY_SHA256 = "2f653e8d3a2d2537217806afca7d393eb0b58f9a9e80734d25c6c3e8663494ac";
+export const DEV_ENTRY_SHA256 = "79352cb789cae19978ab48f151559a1aca649f7d4a46662bef7107805d7a5208";
 export const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const envEntrySha = process.env.DRONE_NSH_DEV_ENTRY_SHA256?.trim();
 const envPreloadSha = process.env.DRONE_NSH_DEV_PRELOAD_SHA256?.trim();
@@ -206,6 +206,15 @@ export function readHostManifest(manifestPath: string): HostManifest {
 	};
 }
 
+const verifiedIntegrity = new WeakSet<HostIntegrityResult>();
+function markVerified(result: HostIntegrityResult): HostIntegrityResult {
+	verifiedIntegrity.add(result);
+	return result;
+}
+export function isVerifiedHostIntegrity(result: HostIntegrityResult | undefined): boolean {
+	return result !== undefined && verifiedIntegrity.has(result);
+}
+
 export function assertHostIntegrity(
 	readOrOptions?: ((url: URL) => Buffer) | HostIntegrityOptions,
 ): HostIntegrityResult {
@@ -232,12 +241,12 @@ export function assertHostIntegrity(
 		if (options.expectedSha256 !== undefined && !sha256Equal(actualSha256, options.expectedSha256)) {
 			throw new NshHostError("INSECURE_RUNTIME", "Host entry SHA-256 mismatch against DRONE_NSH_HOST_SHA256");
 		}
-		return { mode: "packaged", entrySha256: actualSha256, manifest };
+		return markVerified({ mode: "packaged", entrySha256: actualSha256, manifest });
 	}
 
 	if (skipHashes && !options.read) {
 		process.stderr.write("[nsh-host] development only, skipping entry SHA-256 checks\n");
-		return { mode: "development", entrySha256: null, manifest: null };
+		return markVerified({ mode: "development", entrySha256: null, manifest: null });
 	}
 	const read = options.read ?? readFileSync;
 	for (const [url, digest] of devManifest) {
@@ -246,29 +255,14 @@ export function assertHostIntegrity(
 			throw new NshHostError("INSECURE_RUNTIME", "Host entry SHA-256 mismatch");
 		}
 	}
-	return { mode: "development", entrySha256: activeDevEntrySha, manifest: null };
+	return markVerified({ mode: "development", entrySha256: activeDevEntrySha, manifest: null });
 }
 
-const allowed = new Set([
-	"HOME",
-	"USER",
-	"LOGNAME",
-	"TMPDIR",
-	"LANG",
-	"LC_ALL",
-	"LC_CTYPE",
-	"TZ",
-	"USERPROFILE",
-	"SystemRoot",
-	"ComSpec",
-	"TEMP",
-	"TMP",
-	"APPDATA",
-	"LOCALAPPDATA",
-	"HOMEDRIVE",
-	"HOMEPATH",
-	"PATHEXT",
-]);
+const allowed = new Set(
+	"HOME USER LOGNAME TMPDIR LANG LC_ALL LC_CTYPE TZ USERPROFILE SystemRoot ComSpec TEMP TMP APPDATA LOCALAPPDATA HOMEDRIVE HOMEPATH PATHEXT".split(
+		" ",
+	),
+);
 const allowedLower = new Set([...allowed].map((key) => key.toLowerCase()));
 
 function buildSafePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {

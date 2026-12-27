@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { startNshHostDaemon } from "./daemon";
 import {
 	assertHostIntegrity,
 	assertSecureNodeRuntime,
+	isVerifiedHostIntegrity,
 	readHostManifest,
 	resolveHostLayout,
 	sanitizeErrorMessage,
@@ -83,6 +86,9 @@ it("accepts packaged bundle with --disable-sigusr1 and matching SHA-256", async 
 		});
 		expect(integrity.mode).toBe("packaged");
 		expect(integrity.entrySha256).toBe(entrySha256);
+		expect(isVerifiedHostIntegrity(integrity)).toBe(true);
+		expect(isVerifiedHostIntegrity({ ...integrity })).toBe(false);
+		expect(isVerifiedHostIntegrity(undefined)).toBe(false);
 		expect(readHostManifest(join(dir, "host-manifest.json")).entry).toBe("nsh-host.mjs");
 	} finally {
 		await rm(dir, { recursive: true, force: true });
@@ -283,5 +289,49 @@ it("preserves loopback update env vars while stripping non-loopback overrides an
 		expect(prodEvilEnv.DRONE_HOMEBREW_TEST_BIN).toBeUndefined();
 	} finally {
 		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+it("defers heavy slash prewarm until 2500ms by default while keeping providers/sessions at 500ms", async () => {
+	vi.useFakeTimers();
+	const root = await mkdtemp(join(tmpdir(), "drone-slash-defer-"));
+	let daemon: Awaited<ReturnType<typeof startNshHostDaemon>> | undefined;
+	try {
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "proj");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(cwd, { recursive: true });
+		const listProviders = vi.fn(async () => []);
+		const listAllSessions = vi.fn(async () => []);
+		const listSlashCommandsForCwd = vi.fn(async () => []);
+		daemon = await startNshHostDaemon({
+			agentDir,
+			defaultCwd: cwd,
+			workspaceRoots: [cwd],
+			stdio: { input: new PassThrough(), output: new PassThrough() },
+			watchResearchPlans: false,
+			prewarm: true,
+			backend: {
+				sessions: {
+					listAllSessions,
+					listActiveSessionRuntime: () => [],
+					listArchivedSessionIds: async () => [],
+					listSlashCommandsForCwd,
+				} as never,
+				settings: { listProviders } as never,
+			},
+		});
+
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(listProviders).toHaveBeenCalledTimes(1);
+		expect(listAllSessions).toHaveBeenCalledTimes(1);
+		expect(listSlashCommandsForCwd).toHaveBeenCalledTimes(0);
+
+		await vi.advanceTimersByTimeAsync(1600);
+		expect(listSlashCommandsForCwd).toHaveBeenCalledTimes(1);
+	} finally {
+		await daemon?.shutdown();
+		vi.useRealTimers();
+		await rm(root, { recursive: true, force: true });
 	}
 });

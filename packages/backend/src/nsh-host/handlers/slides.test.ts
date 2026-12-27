@@ -307,3 +307,64 @@ it("dynamically attaches subdir watchers on empty Deck creation and enforces bou
 	expect(lru.size().entries).toBe(1);
 	for (const cb of closeHooks) cb();
 });
+
+it("P1-5: uses sessions.create when invokeRpc is present and materializes missing empty deck session JSONL on snapshot", async ({
+	onTestFinished,
+}) => {
+	const { agentDir, projectCwd, standaloneRoot, ctx, closeHooks } = await makeFixture(onTestFinished);
+	const invokeRpc = vi.fn(async (method: string, args: unknown[]) => {
+		if (method === "sessions.create") {
+			const input = args[0] as { cwd: string; title?: string };
+			return { id: `rpc-${input.title?.toLowerCase().replaceAll(/\s+/gu, "-")}` };
+		}
+		return null;
+	});
+	const findSessionMeta = vi.fn(async () => undefined);
+	const listActiveSessionRuntime = vi.fn(() => []);
+	const enrichedCtx: NshHostContext = {
+		...ctx,
+		invokeRpc,
+		backend: {
+			...ctx.backend,
+			sessions: {
+				...ctx.backend.sessions,
+				findSessionMeta,
+				listActiveSessionRuntime,
+			} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
+		},
+	};
+	const handlers = createSlidesHandlers(enrichedCtx, {
+		store: { standaloneRoot },
+		watcher: { debounceMs: 20 },
+		platform: "darwin",
+	});
+	const created = (await handlers["slides.createDeck"]?.({
+		title: "Empty Deck Talk",
+		bindingMode: "project-bound",
+		projectCwd,
+	})) as { deck: { id: string; sessionId: string; workspaceCwd: string } };
+	expect(invokeRpc).toHaveBeenCalledWith("sessions.create", [{ cwd: projectCwd, title: "Empty Deck Talk" }]);
+	expect(created.deck.sessionId).toBe("rpc-empty-deck-talk");
+
+	// Opening snapshot when session is neither live nor persisted materializes a valid Pi v3 JSONL header once.
+	await handlers["slides.getDeckSnapshot"]?.({ deckId: created.deck.id });
+	await handlers["slides.getDeckSnapshot"]?.({ deckId: created.deck.id });
+	const safeCwd = `--${resolve(projectCwd)
+		.replace(/^[/\\]/u, "")
+		.replaceAll(/[/\\:]/gu, "-")}--`;
+	const sessionsDir = join(agentDir, "sessions", safeCwd);
+	const files = (await readdir(sessionsDir)).filter((f) => f.endsWith(`_${created.deck.sessionId}.jsonl`));
+	expect(files).toHaveLength(1);
+	const lines = (await readFile(join(sessionsDir, files[0] ?? ""), "utf8")).trim().split("\n");
+	expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+		type: "session",
+		version: 3,
+		id: created.deck.sessionId,
+		cwd: projectCwd,
+	});
+	expect(JSON.parse(lines[1] ?? "{}")).toMatchObject({
+		type: "session_info",
+		name: "Empty Deck Talk",
+	});
+	for (const cb of closeHooks) cb();
+});

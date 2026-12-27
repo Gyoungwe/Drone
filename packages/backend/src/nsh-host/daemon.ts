@@ -23,7 +23,12 @@ import { createSessionTelemetryCollector } from "./handlers/session-telemetry";
 import { isProtectedPath } from "./handlers/settings-guards";
 import { startBackgroundUpdateScheduler } from "./handlers/updates";
 import { captureInterruptedSessionsSnapshot } from "./handlers/updates-interrupted";
-import { assertHostIntegrity, sanitizeErrorMessage } from "./hardening";
+import {
+	assertHostIntegrity,
+	type HostIntegrityResult,
+	isVerifiedHostIntegrity,
+	sanitizeErrorMessage,
+} from "./hardening";
 import type { NshRouter } from "./router";
 import { StartupCoordinator } from "./startup-coordinator";
 import { NshPipeServer } from "./transport";
@@ -43,6 +48,7 @@ export interface NshHostDaemonOptions {
 	readonly onShutdown?: () => void;
 	readonly prewarm?: boolean;
 	readonly prewarmDelayMs?: number;
+	readonly verifiedIntegrity?: HostIntegrityResult;
 	readonly watchResearchPlans?: boolean;
 	readonly autoUpdateCheck?: boolean;
 	readonly autoUpdateInitialDelayMs?: number;
@@ -87,16 +93,9 @@ function isSafeDir(dirPath: string): boolean {
 }
 
 function addSafeDirectoryRoot(roots: Set<string>, rawPath: unknown): void {
-	if (typeof rawPath !== "string") return;
-	const trimmed = rawPath.trim();
-	if (
-		!trimmed ||
-		trimmed.includes("\0") ||
-		!isAbsolute(trimmed) ||
-		hasSymlinkAncestorSync(trimmed) ||
-		!isSafeDir(trimmed)
-	)
-		return;
+	const trimmed = typeof rawPath === "string" ? rawPath.trim() : "";
+	if (!trimmed || trimmed.includes("\0") || !isAbsolute(trimmed)) return;
+	if (hasSymlinkAncestorSync(trimmed) || !isSafeDir(trimmed)) return;
 	try {
 		const real = realpathSync(trimmed);
 		if (!isProtectedPath(real)) roots.add(real);
@@ -117,17 +116,12 @@ function readJsonFileBounded(filePath: string): unknown {
 
 function addSlideDeckRoots(roots: Set<string>, privDir: string): void {
 	const raw = readJsonFileBounded(join(privDir, "slides", "decks.json"));
-	const rows = Array.isArray(raw)
-		? raw
-		: raw && typeof raw === "object" && Array.isArray((raw as { decks?: unknown }).decks)
-			? (raw as { decks: unknown[] }).decks
-			: null;
-	if (!rows) return;
+	const rows = Array.isArray(raw) ? raw : (raw as { decks?: unknown } | null)?.decks;
+	if (!Array.isArray(rows)) return;
 	for (const row of rows) {
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-		const rec = row as Record<string, unknown>;
-		addSafeDirectoryRoot(roots, rec.deckDir);
-		addSafeDirectoryRoot(roots, rec.workspaceCwd);
+		addSafeDirectoryRoot(roots, (row as Record<string, unknown>).deckDir);
+		addSafeDirectoryRoot(roots, (row as Record<string, unknown>).workspaceCwd);
 	}
 }
 
@@ -173,24 +167,46 @@ interface DaemonInitHooks {
 	isClosed: () => boolean;
 }
 
+function schedulePrewarm(options: NshHostDaemonOptions, ctx: NshHostContext, hooks: DaemonInitHooks): void {
+	const delayMs = Math.max(0, options.prewarmDelayMs ?? 500);
+	const quietMs = Math.min(delayMs, 50);
+	const slashDelayMs = options.prewarmDelayMs === undefined ? 2500 : delayMs;
+	const run = (key: string, fn: () => unknown) =>
+		hooks.isClosed() ? undefined : hooks.coordinator.runPrewarmStep(key, fn, hooks.isClosed, quietMs);
+	let lightDone = Promise.resolve();
+	const timer = setTimeout(() => {
+		lightDone = (async () => {
+			await run("providers", () => ctx.backend.settings?.listProviders?.({ forceNetwork: false }));
+			await run("sessions", () => ctx.backend.sessions?.listAllSessions?.());
+		})();
+	}, delayMs);
+	const slashTimer = setTimeout(() => {
+		void lightDone.then(() =>
+			run("slash", () => ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd)),
+		);
+	}, slashDelayMs);
+	timer.unref?.();
+	slashTimer.unref?.();
+	hooks.cleanup.add(() => {
+		clearTimeout(timer);
+		clearTimeout(slashTimer);
+	});
+}
+
 function scheduleDaemonBackground(
 	options: NshHostDaemonOptions,
 	ctx: NshHostContext,
 	hooks: DaemonInitHooks,
 ): void {
+	const interactive = !options.stdio || options.stdio.input === process.stdin;
 	if (options.watchResearchPlans !== false && !hooks.isClosed()) {
 		const watcher = createResearchPlansWatcher({ agentDir: ctx.agentDir, emitEvent: hooks.emitEvent });
 		watcher.start();
 		hooks.cleanup.add(() => watcher.stop());
 	}
-	if (
-		(options.autoUpdateCheck ?? (!options.stdio || options.stdio.input === process.stdin)) &&
-		!hooks.isClosed()
-	) {
-		startBackgroundUpdateScheduler(
-			ctx,
-			{ autoUpdateInitialDelayMs: options.autoUpdateInitialDelayMs },
-			(msg) => logBootWarn("autoUpdate", msg),
+	if ((options.autoUpdateCheck ?? interactive) && !hooks.isClosed()) {
+		startBackgroundUpdateScheduler(ctx, { autoUpdateInitialDelayMs: options.autoUpdateInitialDelayMs }, (m) =>
+			logBootWarn("autoUpdate", m),
 		);
 	}
 	if (!hooks.isClosed() && options.prewarm !== false) {
@@ -219,24 +235,7 @@ function scheduleDaemonBackground(
 		sleepScheduler.start();
 		hooks.cleanup.add(() => sleepScheduler.stop());
 	}
-	if (!(options.prewarm ?? (!options.stdio || options.stdio.input === process.stdin)) || hooks.isClosed())
-		return;
-	const delayMs = Math.max(0, options.prewarmDelayMs ?? 500);
-	const quietMs = Math.min(delayMs, 50);
-	const steps: Array<readonly [string, () => unknown]> = [
-		["providers", () => ctx.backend.settings?.listProviders?.({ forceNetwork: false })],
-		["sessions", () => ctx.backend.sessions?.listAllSessions?.()],
-		["slash", () => ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd)],
-	];
-	const timer = setTimeout(() => {
-		void (async () => {
-			for (const [key, fn] of steps) {
-				if (!hooks.isClosed()) await hooks.coordinator.runPrewarmStep(key, fn, hooks.isClosed, quietMs);
-			}
-		})();
-	}, delayMs);
-	timer.unref?.();
-	hooks.cleanup.add(() => clearTimeout(timer));
+	if ((options.prewarm ?? interactive) && !hooks.isClosed()) schedulePrewarm(options, ctx, hooks);
 }
 
 function logBootWarn(label: string, error: unknown): void {
@@ -316,9 +315,14 @@ function notifyLocalListeners(listeners: Set<(event: DroneEvent) => void>, event
 	}
 }
 
+function assertStdioIntegrity({ stdio, verifiedIntegrity }: NshHostDaemonOptions): void {
+	if ((!stdio || stdio.input === process.stdin) && !isVerifiedHostIntegrity(verifiedIntegrity))
+		assertHostIntegrity();
+}
+
 /** Starts the pure-Node NSH host daemon over parent/child stdio. */
 export async function startNshHostDaemon(options: NshHostDaemonOptions): Promise<NshHostDaemon> {
-	if (!options.stdio || options.stdio.input === process.stdin) assertHostIntegrity();
+	assertStdioIntegrity(options);
 	const eventListeners = new Set<(event: DroneEvent) => void>();
 	const emitEvent = (event: DroneEvent) => {
 		server.emitEvent(event);
