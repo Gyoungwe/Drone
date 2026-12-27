@@ -3,7 +3,14 @@ import { dirname, resolve } from "node:path";
 import type { SlideDeckRecord } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { type NshHostContext, NshHostError } from "../types";
 import { assertNoSymlinkAncestors } from "./settings-guards";
-import { decodeXmlEntities, findDeclEndLinear, findUnsafeStyleReason } from "./slides-svg-security";
+import {
+	consumeInlineSvgSpecial,
+	decodeXmlEntities,
+	extractStyleElement,
+	FUNCIRI_ATTR_LOCAL_NAMES,
+	findDeclEndLinear,
+	findUnsafeStyleReason,
+} from "./slides-svg-security";
 import { assertPathWithinRoots, publicPath } from "./workspace";
 import { detectRasterMagic } from "./workspace-image-thumbnail";
 
@@ -106,6 +113,7 @@ function findTagEndLinear(src: string, lt: number): number {
 		if (quote) {
 			if (ch === quote) quote = "";
 		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === "<") return -1;
 		else if (ch === ">") return i;
 	}
 	return -1;
@@ -114,7 +122,10 @@ function findTagEndLinear(src: string, lt: number): number {
 function isUnsafeAttrValue(localAttr: string, rawVal: string): boolean {
 	const norm = decodeXmlEntities(rawVal).replaceAll(/[\s\p{Cc}]+/gu, "");
 	if (URI_ATTR_LOCAL_NAMES.has(localAttr) && DANGEROUS_URI_RE.test(norm)) return true;
-	return localAttr === "style" && findUnsafeStyleReason(rawVal) !== null;
+	return (
+		(localAttr === "style" || FUNCIRI_ATTR_LOCAL_NAMES.has(localAttr)) &&
+		findUnsafeStyleReason(rawVal) !== null
+	);
 }
 
 function sanitizeOpenTagAttrs(tag: string, nameEnd: number): string | null {
@@ -181,6 +192,12 @@ export function sanitizeSvgForThumbnail(raw: string): string | null {
 			cursor = end + 3;
 			continue;
 		}
+		if (raw.startsWith("<?", lt)) {
+			const end = raw.indexOf("?>", lt + 2);
+			if (end < 0) return null;
+			cursor = end + 2;
+			continue;
+		}
 		if (raw.startsWith("<!", lt)) {
 			const declEnd = findDeclEndLinear(raw, lt, MAX_TAG_LEN);
 			if (declEnd < 0) return null;
@@ -192,10 +209,6 @@ export function sanitizeSvgForThumbnail(raw: string): string | null {
 		const tag = raw.slice(lt, gt + 1);
 		cursor = gt + 1;
 		const first = tag[1] ?? "";
-		if (first === "?") {
-			out += tag;
-			continue;
-		}
 		if (first === "/") {
 			const local = localXmlName(tag.slice(2, -1).trim());
 			if (!local || FORBIDDEN_SVG_TAGS.has(local)) return null;
@@ -212,13 +225,11 @@ export function sanitizeSvgForThumbnail(raw: string): string | null {
 		if (cleaned === null) return null;
 		out += cleaned;
 		if (localName === "style" && !cleaned.endsWith("/>")) {
-			const closeTag = `</${rawTagName}>`;
-			const closeIdx = raw.toLowerCase().indexOf(closeTag, cursor);
-			if (closeIdx < 0) return null;
-			const styleBody = raw.slice(cursor, closeIdx).replaceAll(/<!\[CDATA\[|\]\]>/gu, "");
-			if (findUnsafeStyleReason(styleBody) !== null) return null;
-			out += `${styleBody}${raw.slice(closeIdx, closeIdx + closeTag.length)}`;
-			cursor = closeIdx + closeTag.length;
+			const extracted = extractStyleElement(raw, cursor, rawTagName);
+			if (!extracted || findUnsafeStyleReason(extracted.cssText) !== null) return null;
+			const safeCss = extracted.cssText.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+			out += `${safeCss}${raw.slice(extracted.closeStart, extracted.closeEnd)}`;
+			cursor = extracted.closeEnd;
 		}
 	}
 	return hasSvgRoot ? out : null;
@@ -285,7 +296,8 @@ async function rewriteTagAttrs(
 	let rewritten = "";
 	let tagPos = 0;
 	for (const attr of attrs) {
-		if (attr.name === "style") {
+		const localAttr = localXmlName(attr.name);
+		if (localAttr === "style" || FUNCIRI_ATTR_LOCAL_NAMES.has(localAttr)) {
 			assertSafeStyleUrls(attr.value);
 			continue;
 		}
@@ -336,28 +348,29 @@ export async function inlineSafeSvgImages(
 		const lt = svgContent.indexOf("<", cursor);
 		if (lt < 0) return out + svgContent.slice(cursor);
 		out += svgContent.slice(cursor, lt);
-		if (svgContent.startsWith("<!--", lt)) {
-			const end = svgContent.indexOf("-->", lt + 4);
-			const next = end < 0 ? svgContent.length : end + 3;
-			out += svgContent.slice(lt, next);
-			cursor = next;
+		const special = consumeInlineSvgSpecial(svgContent, lt, MAX_TAG_LEN);
+		if (special) {
+			out += special.chunk;
+			cursor = special.next;
 			continue;
 		}
 		const gt = findTagEndLinear(svgContent, lt);
-		if (gt < 0) return out + svgContent.slice(lt);
+		if (gt < 0) fail("INVALID_PATH", "Unclosed or oversized SVG tag");
 		const tag = svgContent.slice(lt, gt + 1);
 		cursor = gt + 1;
 		let nameEnd = 1;
 		while (nameEnd < tag.length - 1 && !/[\s/>]/u.test(tag[nameEnd] ?? "")) nameEnd++;
 		const rawTagName = tag.slice(1, nameEnd).toLowerCase();
-		const localName = rawTagName.includes(":") ? (rawTagName.split(":").at(-1) ?? rawTagName) : rawTagName;
-		if (localName === "style") {
-			const closeIdx = svgContent.toLowerCase().indexOf(`</${rawTagName}>`, cursor);
-			assertSafeStyleUrls(svgContent.slice(cursor, closeIdx < 0 ? svgContent.length : closeIdx));
-			out += tag;
+		const localName = localXmlName(rawTagName);
+		if (localName === "style" && !tag.endsWith("/>")) {
+			const extracted = extractStyleElement(svgContent, cursor, rawTagName);
+			if (!extracted) fail("INVALID_PATH", "Unclosed <style> block in SVG");
+			assertSafeStyleUrls(extracted.cssText);
+			out += tag + svgContent.slice(cursor, extracted.closeEnd);
+			cursor = extracted.closeEnd;
 			continue;
 		}
-		if (rawTagName.startsWith("/") || rawTagName.startsWith("!") || rawTagName.startsWith("?")) {
+		if (rawTagName.startsWith("/")) {
 			out += tag;
 			continue;
 		}

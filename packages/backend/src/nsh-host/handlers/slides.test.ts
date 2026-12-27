@@ -208,7 +208,9 @@ it("G4-SEC-PATH & ReDoS: linear O(N) SVG scan (<30ms on 140KB) and blocks all ex
 	const evilImg = "<image ".repeat(20_000);
 	const evilTxt = "<text ".repeat(20_000);
 	const t0 = performance.now();
-	await inlineSafeSvgImages(ctx, deck as never, svgPath, evilImg);
+	await expect(inlineSafeSvgImages(ctx, deck as never, svgPath, evilImg)).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
 	extractSvgTitle(evilTxt, "fallback");
 	expect(performance.now() - t0).toBeLessThan(process.platform === "win32" ? 250 : 100);
 

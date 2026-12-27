@@ -360,34 +360,41 @@ it("clamps high and custom tiers to native Rust bounds, uses privatePdfStage, an
 	const { ctx, record } = await makeFixture(callHost);
 	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({ numPages: 3 }));
 
-	// 1. quality: "high" must start at <= 2048 px / <= 220 dpi and use a fresh stage dir on downgrade.
-	const highRes = await previewPage(ctx, record, 1, { quality: "high" });
-	expect(highRes.html).toContain("data:image/png;base64,");
-	expect(attempts.map(({ maxEdgePx, dpi }) => ({ maxEdgePx, dpi }))).toEqual([
+	const tiersOf = () => attempts.map(({ maxEdgePx, dpi }) => ({ maxEdgePx, dpi }));
+	const assertIsolated = () => {
+		expect(attempts[0]?.outputDir).not.toBe(attempts[1]?.outputDir);
+		expect(attempts.every((a) => !existsSync(a.outputDir))).toBe(true);
+	};
+
+	// 1. quality: "high" starts at <= 2048 px / <= 220 dpi and isolates downgrade stage dirs.
+	expect((await previewPage(ctx, record, 1, { quality: "high" })).html).toContain("data:image/png;base64,");
+	expect(tiersOf()).toEqual([
 		{ maxEdgePx: 2048, dpi: 220 },
 		{ maxEdgePx: 1800, dpi: 180 },
 	]);
-	expect(attempts[0]?.outputDir).not.toBe(attempts[1]?.outputDir);
-	expect(existsSync(attempts[0]?.outputDir ?? "")).toBe(false);
-	expect(existsSync(attempts[1]?.outputDir ?? "")).toBe(false);
+	assertIsolated();
 	expect(stageSpy).toHaveBeenCalledTimes(2);
 
-	// 2. Oversized custom dpi/maxEdgePx must be clamped to <= 220 / <= 2048, and downgrade dir isolated.
+	// 2. Oversized custom dpi/maxEdgePx clamped to <= 220 / <= 2048 with isolated downgrade dir.
 	attempts.length = 0;
-	const customRes = await previewPage(ctx, record, 2, { dpi: 300, maxEdgePx: 3200 });
-	expect(customRes.html).toContain("data:image/png;base64,");
-	expect(attempts.map(({ maxEdgePx, dpi }) => ({ maxEdgePx, dpi }))).toEqual([
+	const custom = await previewPage(ctx, record, 2, { dpi: 300, maxEdgePx: 3200 });
+	expect(custom.html).toContain("data:image/png;base64,");
+	expect(tiersOf()).toEqual([
 		{ maxEdgePx: 2048, dpi: 220 },
 		{ maxEdgePx: 1200, dpi: 144 },
 	]);
-	expect(attempts[0]?.outputDir).not.toBe(attempts[1]?.outputDir);
-	expect(existsSync(attempts[0]?.outputDir ?? "")).toBe(false);
-	expect(existsSync(attempts[1]?.outputDir ?? "")).toBe(false);
+	assertIsolated();
 	expect(stageSpy).toHaveBeenCalledTimes(4);
 
-	// 3. Undersized custom dpi/maxEdgePx must be clamped to >= 72 / >= 512.
-	attempts.length = 0;
-	await previewPage(ctx, record, 3, { dpi: 30, maxEdgePx: 200 });
-	expect(attempts.map(({ maxEdgePx, dpi }) => ({ maxEdgePx, dpi }))).toEqual([{ maxEdgePx: 512, dpi: 72 }]);
-	expect(stageSpy).toHaveBeenCalledTimes(5);
+	// 3. Undersized, negative, and non-finite custom dpi/maxEdgePx safely clamped.
+	for (const c of [
+		{ dpi: 30, maxEdgePx: 200, outDpi: 72, outEdge: 512 },
+		{ dpi: Number.NaN, maxEdgePx: Number.POSITIVE_INFINITY, outDpi: 180, outEdge: 1800 },
+		{ dpi: -100, maxEdgePx: Number.NEGATIVE_INFINITY, outDpi: 72, outEdge: 1800 },
+	]) {
+		attempts.length = 0;
+		await previewPage(ctx, record, 3, { dpi: c.dpi, maxEdgePx: c.maxEdgePx });
+		expect(tiersOf()).toEqual([{ maxEdgePx: c.outEdge, dpi: c.outDpi }]);
+	}
+	expect(stageSpy).toHaveBeenCalledTimes(7);
 });

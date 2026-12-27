@@ -40,6 +40,14 @@ describe("buildUnifiedDiff", () => {
 		const deleted = buildUnifiedDiff("old.txt", "alpha\nbeta", "");
 		expect(deleted).toContain("@@ -1,2 +0,0 @@");
 		expect(deleted).toContain("-alpha\n-beta");
+
+		const addedTrailingNl = buildUnifiedDiff("nl.txt", "alpha\nbeta", "alpha\nbeta\n");
+		expect(addedTrailingNl).toContain("@@ -1,2 +1,3 @@");
+		expect(addedTrailingNl).toContain(" beta\n+");
+
+		const removedTrailingNl = buildUnifiedDiff("nl.txt", "alpha\nbeta\n", "alpha\nbeta");
+		expect(removedTrailingNl).toContain("@@ -1,3 +1,2 @@");
+		expect(removedTrailingNl).toContain(" beta\n-");
 	});
 
 	it("degrades gracefully without OOM on oversized divergent files", () => {

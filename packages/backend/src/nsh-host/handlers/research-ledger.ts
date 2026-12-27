@@ -10,6 +10,7 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFile } from "../../atomic-write";
 import { subscribeResearchLedgerUpdated } from "../../extensions/host-bus-handlers";
+import { foldProjectPath } from "../../project/project-path";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { assertAllowedAttachmentLocation } from "./conversation-file-guards";
 import { buildDiscoveryBundleZip } from "./research-ledger-bundle";
@@ -133,22 +134,32 @@ async function assertNoSymlinkSegmentsFromRoot(baseDir: string, candidate: strin
 	}
 }
 
-function canonicalizeWithNearestAncestor(targetPath: string): string {
-	const abs = resolve(targetPath);
-	const trailing: string[] = [];
-	let current = abs;
-	while (!lstatSync(current, { throwIfNoEntry: false })) {
+function rebaseOntoCanonicalRoot(
+	realRoot: string,
+	candidate: string,
+): { readonly root: string; readonly candidate: string } | null {
+	const foldedRoot = foldProjectPath(realRoot);
+	let current = resolve(candidate);
+	const tail: string[] = [];
+	let shallowestTail: string[] | null = null;
+	for (;;) {
+		if (lstatSync(current, { throwIfNoEntry: false })) {
+			try {
+				if (foldProjectPath(realpathSync.native(current)) === foldedRoot) {
+					shallowestTail = [...tail];
+				}
+			} catch {
+				// Dangling symlink or inaccessible intermediate path; keep walking up to check ancestors.
+			}
+		}
 		const parent = dirname(current);
 		if (parent === current) break;
-		trailing.unshift(current.slice(parent.length).replace(/^[\\/]+/, ""));
+		const segment = current.slice(parent.length).replace(/^[\\/]+/, "");
+		if (segment) tail.unshift(segment);
 		current = parent;
 	}
-	try {
-		const realBase = realpathSync.native(current);
-		return trailing.length > 0 ? join(realBase, ...trailing) : realBase;
-	} catch {
-		return abs;
-	}
+	if (!shallowestTail || shallowestTail.length === 0) return null;
+	return { root: realRoot, candidate: join(realRoot, ...shallowestTail) };
 }
 
 async function findContainingRoot(
@@ -156,23 +167,20 @@ async function findContainingRoot(
 	roots: readonly string[],
 	candidate: string,
 ): Promise<{ readonly root: string; readonly candidate: string } | null> {
-	const candidates = [realProjectDir, ...roots.map((r) => resolve(r))];
-	const canonicalCandidate = canonicalizeWithNearestAncestor(candidate);
-	for (const root of candidates) {
-		if (isInsideDir(root, candidate) && resolve(root) !== resolve(candidate)) {
-			return { root, candidate };
+	const rawRoots = [realProjectDir, ...roots.map((r) => resolve(r))];
+	const seenRealRoots = new Set<string>();
+	for (const root of rawRoots) {
+		let realRoot: string;
+		try {
+			realRoot = realpathSync.native(root);
+		} catch {
+			continue;
 		}
-		const realRoot = await realpath(root).catch(() => null);
-		if (realRoot && isInsideDir(realRoot, candidate) && resolve(realRoot) !== resolve(candidate)) {
-			return { root: realRoot, candidate };
-		}
-		if (
-			realRoot &&
-			isInsideDir(realRoot, canonicalCandidate) &&
-			resolve(realRoot) !== resolve(canonicalCandidate)
-		) {
-			return { root: realRoot, candidate: canonicalCandidate };
-		}
+		const key = foldProjectPath(realRoot);
+		if (seenRealRoots.has(key)) continue;
+		seenRealRoots.add(key);
+		const rebased = rebaseOntoCanonicalRoot(realRoot, candidate);
+		if (rebased) return rebased;
 	}
 	return null;
 }
