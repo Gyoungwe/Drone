@@ -7,6 +7,7 @@ import * as ActivityLog from "../../services/memory-activity-log";
 import * as Conflicts from "../../services/memory-conflicts-store";
 import { resolveGlobalMemoryDir } from "../../services/memory-global-dir";
 import * as SyncBus from "../../services/memory-sync-bus";
+import { hashMemoryProjectPath, MemoryVectorCache } from "../../services/memory-vector-cache";
 import type * as Nsh from "../types";
 import { NshHostError } from "../types";
 
@@ -14,6 +15,7 @@ const CORE_FILE = "core-profile.md";
 const CORE_MAX_GLOBAL = 30;
 const CORE_MAX_CHARS = 120;
 const CATEGORY_RE = /^[a-z0-9_-]{1,24}$/u;
+const asObj = <T>(v: unknown): T => (v && typeof v === "object" ? v : {}) as T;
 
 type CoreLoc = { layer: "global" | "project"; projectPath?: string; globalDir?: string };
 type RawCore = Omit<Nsh.CoreProfileItem, "layer" | "projectCwd">;
@@ -37,22 +39,10 @@ export interface MemoryLifecycleDeps {
 	readonly encodeRefId: (ref: MemoryEntryRef) => string;
 	readonly upsert: (ctx: Nsh.NshHostContext, rawItem: unknown) => Promise<Nsh.MemoryItem>;
 	readonly syncBus?: SyncBus.MemorySyncBus;
+	readonly vectorCache?: MemoryVectorCache;
 	readonly loadPiCore?: () => Promise<PiCoreLifecycleApi | undefined>;
 }
-interface LifecycleRuntime {
-	readonly ctx: Nsh.NshHostContext;
-	readonly deps: MemoryLifecycleDeps;
-	readonly getPiCore: () => Promise<PiCoreLifecycleApi | undefined>;
-	readonly optCwd: (raw?: string) => Promise<string | undefined>;
-	readonly makeLoc: (layer: "global" | "project", cwd?: string) => CoreLoc;
-	readonly emitSync: (
-		scope: SyncBus.MemorySyncScope,
-		kind: SyncBus.MemorySyncDeltaKind,
-		summary: string,
-		cwd?: string,
-		activityId?: string,
-	) => void;
-}
+type LifecycleRuntime = ReturnType<typeof makeLifecycleRuntime>;
 const layerDir = (agentDir: string, layer: "global" | "project", cwd?: string): string =>
 	layer === "project" && cwd ? join(cwd, ".pi", "pi-core", "memory") : resolveGlobalMemoryDir({ agentDir });
 function mapError(err: unknown): never {
@@ -66,20 +56,12 @@ function mapError(err: unknown): never {
 	throw new NshHostError(code, err instanceof Error ? err.message : String(err));
 }
 const wrap = <T>(fn: () => Promise<T>): Promise<T> => fn().catch(mapError);
-
-async function readCore(
-	rt: LifecycleRuntime,
-	layer: "global" | "project",
-	cwd?: string,
-): Promise<Nsh.CoreProfileItem[]> {
+async function readCore(rt: LifecycleRuntime, layer: "global" | "project", cwd?: string) {
 	const lib = await rt.getPiCore();
-	if (lib?.readCoreProfile) {
-		return lib.readCoreProfile(rt.makeLoc(layer, cwd)).items.map((it) => ({
-			...it,
-			layer,
-			...(layer === "project" && cwd ? { projectCwd: cwd } : {}),
-		}));
-	}
+	if (lib?.readCoreProfile)
+		return lib
+			.readCoreProfile(rt.makeLoc(layer, cwd))
+			.items.map((it) => ({ ...it, layer, ...(layer === "project" && cwd ? { projectCwd: cwd } : {}) }));
 	return Conflicts.readCoreProfileFallback(layerDir(rt.ctx.agentDir, layer, cwd), layer, cwd);
 }
 
@@ -97,32 +79,26 @@ async function upsertCore(
 		.replaceAll(/\s+/g, " ")
 		.trim();
 	if (!CATEGORY_RE.test(category)) throw new NshHostError("INVALID_ARGS", `Invalid category: ${category}`);
-	if (!text || text.length > CORE_MAX_CHARS) {
+	if (!text || text.length > CORE_MAX_CHARS)
 		throw new NshHostError("INVALID_ARGS", "Core profile text must be 1..120 chars");
-	}
-	if (containsSensitiveOrUnsafeContent(text)) {
+	if (containsSensitiveOrUnsafeContent(text))
 		throw new NshHostError("INVALID_ARGS", "Unsafe core profile content");
-	}
 	const lib = await rt.getPiCore();
-	let saved: Nsh.CoreProfileItem;
-	let demoted: { file: string; archiveId: string } | undefined;
-	if (lib?.upsertCoreProfile) {
-		const res = lib.upsertCoreProfile(
-			rt.makeLoc(layer, cwd),
-			{ id: input.id, category, text, locked: input.locked, origin: "user_manual" },
-			{ actor: "user" },
-		);
-		saved = { ...res.item, layer, ...(cwd ? { projectCwd: cwd } : {}) };
-		demoted = res.demoted;
-	} else {
-		saved = SyncBus.upsertCoreProfileFallback(layerDir(rt.ctx.agentDir, layer, cwd), layer, {
-			id: input.id,
-			category,
-			text,
-			locked: input.locked,
-			projectCwd: cwd,
-		});
-	}
+	const res = lib?.upsertCoreProfile?.(
+		rt.makeLoc(layer, cwd),
+		{ id: input.id, category, text, locked: input.locked, origin: "user_manual" },
+		{ actor: "user" },
+	);
+	const saved: Nsh.CoreProfileItem = res
+		? { ...res.item, layer, ...(cwd ? { projectCwd: cwd } : {}) }
+		: SyncBus.upsertCoreProfileFallback(layerDir(rt.ctx.agentDir, layer, cwd), layer, {
+				id: input.id,
+				category,
+				text,
+				locked: input.locked,
+				projectCwd: cwd,
+			});
+	const demoted = res?.demoted;
 	const act = await ActivityLog.appendMemoryActivity(rt.ctx.agentDir, {
 		layer: "core_profile",
 		...(cwd ? { projectCwd: cwd } : {}),
@@ -134,6 +110,8 @@ async function upsertCore(
 		archiveIds: demoted ? [demoted.archiveId] : [],
 	});
 	rt.emitSync("core_profile", "update", `核心画像更新：${saved.text.slice(0, 60)}`, cwd, act.activityId);
+	rt.syncVector(layer, CORE_FILE, saved.text, cwd);
+	if (demoted) rt.syncVector(layer, demoted.file, null, cwd);
 	return saved;
 }
 
@@ -148,6 +126,7 @@ async function toggleLock(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Toggl
 	if (id.startsWith("cp_")) {
 		for (const layer of projectCwd ? (["project", "global"] as const) : (["global"] as const)) {
 			const cwd = layer === "project" ? projectCwd : undefined;
+			const dir = layerDir(rt.ctx.agentDir, layer, cwd);
 			let matched = false;
 			if (lib?.toggleCoreProfileLock) {
 				try {
@@ -156,16 +135,7 @@ async function toggleLock(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Toggl
 				} catch {
 					matched = false;
 				}
-			} else {
-				matched = Conflicts.toggleCoreProfileLockFallback(
-					layerDir(rt.ctx.agentDir, layer, cwd),
-					layer,
-					id,
-					locked,
-					updatedAt,
-					cwd,
-				);
-			}
+			} else matched = Conflicts.toggleCoreProfileLockFallback(dir, layer, id, locked, updatedAt, cwd);
 			if (matched) {
 				rt.emitSync("core_profile", "lock", `${locked ? "加锁" : "解锁"}核心铁律 ${id}`, cwd);
 				return { id, locked, updatedAt };
@@ -186,20 +156,19 @@ async function toggleLock(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Toggl
 }
 
 async function listArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.MemoryArchiveEntry[]> {
-	const input = (raw && typeof raw === "object" ? raw : {}) as Nsh.ListMemoryArchiveInput;
+	const input = asObj<Nsh.ListMemoryArchiveInput>(raw);
 	const limit =
 		typeof input.limit === "number" && input.limit > 0 ? Math.min(Math.floor(input.limit), 200) : 50;
 	const lib = await rt.getPiCore();
 	const out: Nsh.MemoryArchiveEntry[] = [];
 	const add = (layer: "global" | "project", cwd?: string) => {
 		const dir = layerDir(rt.ctx.agentDir, layer, cwd);
-		out.push(
-			...(lib?.listArchiveEntries
-				? lib
-						.listArchiveEntries(dir, { limit })
-						.map((r) => ({ ...r, layer, ...(cwd ? { projectCwd: cwd } : {}) }))
-				: Conflicts.readArchiveFallback(dir, layer, cwd, limit)),
-		);
+		const rows = lib?.listArchiveEntries
+			? lib
+					.listArchiveEntries(dir, { limit })
+					.map((r) => ({ ...r, layer, ...(cwd ? { projectCwd: cwd } : {}) }))
+			: Conflicts.readArchiveFallback(dir, layer, cwd, limit);
+		out.push(...rows);
 	};
 	if (input.scope !== "project") add("global");
 	if (input.scope !== "global") {
@@ -212,7 +181,7 @@ async function listArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Memo
 }
 
 async function restoreArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.MemoryItem> {
-	const input = (raw ?? {}) as Nsh.RestoreMemoryArchiveInput;
+	const input = asObj<Nsh.RestoreMemoryArchiveInput>(raw);
 	const archiveId = String(input.archiveId ?? "").trim();
 	if (!archiveId) throw new NshHostError("INVALID_ARGS", "archiveId is required");
 	const cwd = await rt.optCwd(input.projectCwd);
@@ -222,19 +191,21 @@ async function restoreArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.M
 	const file = lib?.restoreArchiveEntry
 		? lib.restoreArchiveEntry(dir, archiveId, "user").file
 		: ActivityLog.restoreArchiveFileFallback(dir, archiveId);
+	const content = existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "";
 	rt.emitSync(layer, "undo", `从归档恢复记忆 ${file}`, cwd);
+	rt.syncVector(layer, file, content, cwd);
 	return {
 		id: rt.deps.encodeRefId({ kind: "file", layer, file }),
 		scope: layer,
 		title: file.replace(/\.md$/, ""),
-		content: existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "",
+		content,
 		...(cwd ? { projectCwd: cwd } : {}),
 		updatedAt: Date.now(),
 	};
 }
 
 async function resolveConflict(rt: LifecycleRuntime, raw: unknown): Promise<{ resolved: true }> {
-	const { conflictId: rawId, decision } = (raw ?? {}) as Nsh.ResolveMemoryConflictInput;
+	const { conflictId: rawId, decision } = asObj<Nsh.ResolveMemoryConflictInput>(raw);
 	const conflictId = String(rawId ?? "").trim();
 	if (!conflictId) throw new NshHostError("INVALID_ARGS", "conflictId is required");
 	const res = await Conflicts.resolveMemoryConflict(rt.ctx.agentDir, conflictId, decision, async (c, dec) => {
@@ -250,7 +221,7 @@ async function resolveConflict(rt: LifecycleRuntime, raw: unknown): Promise<{ re
 			});
 			return;
 		}
-		await rt.deps.upsert(rt.ctx, {
+		const saved = await rt.deps.upsert(rt.ctx, {
 			...(dec === "adopt_new" && c.existingFile
 				? { id: rt.deps.encodeRefId({ kind: "file", layer: c.layer, file: c.existingFile }) }
 				: {}),
@@ -260,53 +231,84 @@ async function resolveConflict(rt: LifecycleRuntime, raw: unknown): Promise<{ re
 			content: c.candidateText,
 			type: c.candidateMeta?.type ?? "feedback",
 		});
+		const ref = rt.deps.decodeRefId(saved.id);
+		if (ref?.kind === "file") rt.syncVector(ref.layer, ref.file, saved.content, saved.projectCwd);
 	});
 	rt.emitSync(res.conflict.layer, "update", `已解决记忆冲突 (${decision})`, res.conflict.projectCwd);
 	return { resolved: true };
 }
 
 async function undoActivity(rt: LifecycleRuntime, raw: unknown) {
-	const input = (raw && typeof raw === "object" ? raw : {}) as Nsh.UndoMemoryActivityInput;
+	const { activityId, undoGroupId } = asObj<Nsh.UndoMemoryActivityInput>(raw);
 	const res = await ActivityLog.undoMemoryActivity({
 		agentDir: rt.ctx.agentDir,
-		activityId: input.activityId,
-		undoGroupId: input.undoGroupId,
+		activityId,
+		undoGroupId,
 		piCore: await rt.getPiCore(),
 	});
-	rt.emitSync(
-		"global",
-		"undo",
-		`撤销记忆变更（恢复 ${res.restoredFiles.length} / 移除 ${res.removedFiles.length}）`,
-		undefined,
-		input.activityId,
-	);
+	const summary = `撤销记忆变更（恢复 ${res.restoredFiles.length} / 移除 ${res.removedFiles.length}）`;
+	rt.emitSync("global", "undo", summary, undefined, activityId);
+	for (const file of res.removedFiles) rt.syncVector("global", file, null);
+	for (const file of res.restoredFiles) {
+		const fp = join(layerDir(rt.ctx.agentDir, "global"), file);
+		rt.syncVector("global", file, existsSync(fp) ? readFileSync(fp, "utf8") : null);
+	}
 	return res;
 }
 
-function makeLifecycleRuntime(ctx: Nsh.NshHostContext, deps: MemoryLifecycleDeps): LifecycleRuntime {
+function makeLifecycleRuntime(ctx: Nsh.NshHostContext, deps: MemoryLifecycleDeps) {
 	const syncBus = deps.syncBus ?? new SyncBus.MemorySyncBus((ev) => ctx.emitEvent(ev));
+	let owned: MemoryVectorCache | undefined;
+	const getCache = (): MemoryVectorCache | undefined => {
+		if (deps.vectorCache || owned) return deps.vectorCache ?? owned;
+		try {
+			owned = new MemoryVectorCache(ctx.agentDir);
+			ctx.onClose?.(() => owned?.close());
+			return owned;
+		} catch {
+			return undefined;
+		}
+	};
 	return {
 		ctx,
 		deps,
 		getPiCore: async () =>
-			deps.loadPiCore
-				? deps.loadPiCore()
-				: ((await loadBundledPiCoreLibrary(ctx.extensionRoots).catch(() => undefined)) as
-						| PiCoreLifecycleApi
-						| undefined),
+			(deps.loadPiCore
+				? await deps.loadPiCore()
+				: await loadBundledPiCoreLibrary(ctx.extensionRoots).catch(() => undefined)) as
+				| PiCoreLifecycleApi
+				| undefined,
 		optCwd: async (raw?: string) => (raw?.trim() ? await deps.resolveMemoryCwd(ctx, raw) : undefined),
-		makeLoc: (layer, cwd) =>
+		makeLoc: (layer: "global" | "project", cwd?: string): CoreLoc =>
 			layer === "project"
 				? { layer, projectPath: cwd }
 				: { layer, globalDir: resolveGlobalMemoryDir({ agentDir: ctx.agentDir }) },
-		emitSync: (scope, kind, deltaSummary, cwd, activityId) =>
+		emitSync: (
+			scope: SyncBus.MemorySyncScope,
+			kind: SyncBus.MemorySyncDeltaKind,
+			deltaSummary: string,
+			projectCwd?: string,
+			activityId?: string,
+		) =>
 			syncBus.publishChange({
 				scope,
 				kind,
 				deltaSummary,
-				...(cwd ? { projectCwd: cwd } : {}),
+				...(projectCwd ? { projectCwd } : {}),
 				...(activityId ? { activityId } : {}),
 			}),
+		syncVector: (layer: "global" | "project", file: string, text: string | null, cwd?: string) => {
+			const projectHash = layer === "project" ? hashMemoryProjectPath(cwd ?? "") : "";
+			if (text === null) {
+				if (deps.vectorCache || owned) getCache()?.invalidateByFile(layer, projectHash, file);
+				return;
+			}
+			const embedFn = ctx.backend.localEmbed?.createRecallEmbedder()?.embedTexts;
+			if (!embedFn && !deps.vectorCache) return;
+			void Promise.resolve()
+				.then(() => getCache()?.refreshMemoryVector({ layer, projectHash, file, text }, embedFn))
+				.catch(() => undefined);
+		},
 	};
 }
 
@@ -317,18 +319,17 @@ export function createMemoryLifecycleHandlers(
 	const rt = makeLifecycleRuntime(ctx, deps);
 	return {
 		"memory.listCoreProfile": async (raw): Promise<Nsh.CoreProfileSnapshot> => {
-			const cwd = await rt.optCwd(((raw ?? {}) as Nsh.ListCoreProfileInput).projectCwd);
+			const cwd = await rt.optCwd(asObj<Nsh.ListCoreProfileInput>(raw).projectCwd);
 			return {
 				global: await readCore(rt, "global"),
 				project: cwd ? await readCore(rt, "project", cwd) : [],
 				maxTotal: CORE_MAX_GLOBAL,
 			};
 		},
-		"memory.upsertCoreProfile": (raw) =>
-			wrap(() => upsertCore(rt, (raw ?? {}) as Nsh.UpsertCoreProfileInput)),
+		"memory.upsertCoreProfile": (raw) => wrap(() => upsertCore(rt, asObj<Nsh.UpsertCoreProfileInput>(raw))),
 		"memory.toggleLock": (raw) => wrap(() => toggleLock(rt, raw)),
 		"memory.listActivity": async (raw) => {
-			const input = (raw && typeof raw === "object" ? raw : {}) as Nsh.ListMemoryActivityInput;
+			const input = asObj<Nsh.ListMemoryActivityInput>(raw);
 			const cwd = await rt.optCwd(input.projectCwd);
 			return ActivityLog.listMemoryActivity(ctx.agentDir, { ...input, ...(cwd ? { projectCwd: cwd } : {}) });
 		},
@@ -336,12 +337,12 @@ export function createMemoryLifecycleHandlers(
 		"memory.listArchive": (raw) => listArchive(rt, raw),
 		"memory.restoreArchive": (raw) => wrap(() => restoreArchive(rt, raw)),
 		"memory.listConflicts": async (raw) => {
-			const cwd = await rt.optCwd(((raw ?? {}) as Nsh.ListMemoryConflictsInput).projectCwd);
+			const cwd = await rt.optCwd(asObj<Nsh.ListMemoryConflictsInput>(raw).projectCwd);
 			return Conflicts.listMemoryConflicts(ctx.agentDir, { ...(cwd ? { projectCwd: cwd } : {}) });
 		},
 		"memory.resolveConflict": (raw) => wrap(() => resolveConflict(rt, raw)),
 		"memory.getPolicy": async () => Conflicts.readMemoryPolicy(ctx.agentDir),
 		"memory.setPolicy": (raw) =>
-			wrap(async () => Conflicts.writeMemoryPolicy(ctx.agentDir, (raw ?? {}) as Nsh.MemoryPolicySettings)),
+			wrap(async () => Conflicts.writeMemoryPolicy(ctx.agentDir, asObj<Nsh.MemoryPolicySettings>(raw))),
 	};
 }

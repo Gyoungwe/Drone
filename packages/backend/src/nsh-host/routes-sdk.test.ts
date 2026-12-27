@@ -30,8 +30,9 @@ const methods = {
 		"listFiles searchFiles readFile readImageThumbnail revealInFolder copyImage writeFile diff pickAttachment validateAttachments pickProjectFolder pickLiterature",
 	harnessConfig: "get reset rollback save",
 	knowledge:
-		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal",
-	memory: "list upsert remove listProposals listRecentAccepted resolveProposal groomPreview groomApply",
+		"tree read search applyPatch createNote renameNote deleteNote relations listVaults bindVault pickVaultFolder runTidy listProposals previewProposal resolveProposal listProposalHistory undoProposal resolveProposalBatch",
+	memory:
+		"list upsert remove listProposals listRecentAccepted resolveProposal groomPreview groomApply listCoreProfile upsertCoreProfile toggleLock listActivity undoActivity listArchive restoreArchive listConflicts resolveConflict getPolicy setPolicy",
 	comments: "list save delete resolve reanchor",
 	literature:
 		"search list inspect previewUrl pageMetrics outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation annotations.list annotations.create annotations.update annotations.delete annotations.exportToVault",

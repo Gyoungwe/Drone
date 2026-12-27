@@ -211,7 +211,13 @@ export interface NshKnowledgeRpcMethods {
 		id: string,
 		expectedHash: string,
 		projectCwd?: string,
-	) => Promise<{ readonly undone: true; readonly id: string; readonly relPath?: string }>;
+	) => Promise<{
+		readonly undone: true;
+		readonly id: string;
+		readonly status?: "reverted";
+		readonly relPath?: string;
+		readonly tier?: KnowledgeProposalTier;
+	}>;
 	"knowledge.resolveProposalBatch": (
 		items: readonly KnowledgeBatchResolveItem[],
 	) => Promise<KnowledgeBatchResolveResult>;
@@ -292,6 +298,7 @@ export interface KnowledgeProposalHistoryItem {
 	readonly summary?: string;
 	readonly reversible: boolean;
 	readonly batchId?: string;
+	readonly sourceProjectCwd?: string;
 }
 
 export interface KnowledgeChangeSet {
@@ -313,6 +320,7 @@ export interface KnowledgeBatchResolveResult {
 		readonly id: string;
 		readonly ok: boolean;
 		readonly status?: string;
+		readonly targetPath?: string;
 		readonly code?: string;
 		readonly error?: string;
 	}>;
@@ -321,11 +329,14 @@ export interface KnowledgeBatchResolveResult {
 export interface KnowledgeActivityEvent {
 	readonly type: "knowledge_activity";
 	readonly action: "k1_created" | "k2_appended" | "k3_staged" | "reverted" | "batch_resolved";
-	readonly proposalId: string;
-	readonly relPath: string;
-	readonly title: string;
-	readonly tier: KnowledgeProposalTier;
+	readonly id?: string;
+	readonly proposalId?: string;
+	readonly relPath?: string;
+	readonly title?: string;
+	readonly tier?: KnowledgeProposalTier;
 	readonly projectCwd?: string;
 	readonly afterHash?: string | null;
-	readonly summary: string;
+	readonly summary?: string;
+	readonly count?: number;
+	readonly succeededIds?: readonly string[];
 }

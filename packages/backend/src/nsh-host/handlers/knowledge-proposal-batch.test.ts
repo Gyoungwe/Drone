@@ -1,15 +1,15 @@
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type {
+	KnowledgeActivityEvent,
+	KnowledgeBatchResolveResult,
+	KnowledgeProposalHistoryItem,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NshHostContext, RpcHandler } from "../types";
 import { createKnowledgeHandlers } from "./knowledge";
-import type {
-	KnowledgeActivityEvent,
-	KnowledgeProposalHistoryItem,
-	ResolveKnowledgeProposalBatchResult,
-	UndoKnowledgeProposalResult,
-} from "./knowledge-proposal-batch";
+import type { UndoKnowledgeProposalResult } from "./knowledge-proposal-batch";
 
 const UUID_1 = "550e8400-e29b-41d4-a716-446655440101";
 const UUID_2 = "550e8400-e29b-41d4-a716-446655440102";
@@ -179,36 +179,32 @@ it("undoes clean K1 auto-created and K2 appended notes, emits knowledge_activity
 	ctx.backend.knowledgeRead = mockKb(createUndoQuery(liveHashes), act);
 	const handlers = createKnowledgeHandlers(ctx);
 
-	const k1Res = (await invoke(handlers, "knowledge.undoProposal", {
+	const undo = (args: unknown[]) =>
+		invoke(handlers, "knowledge.undoProposal", ...args) as Promise<UndoKnowledgeProposalResult>;
+	const rev = (id: string, relPath: string, tier: "K1" | "K2"): KnowledgeActivityEvent => ({
+		type: "knowledge_activity",
+		action: "reverted",
+		id,
+		relPath,
+		tier,
+		projectCwd: projA,
+	});
+	expect(await undo([{ id: UUID_1, projectCwd: projA }])).toMatchObject({
+		undone: true,
 		id: UUID_1,
-		projectCwd: projA,
-	})) as UndoKnowledgeProposalResult;
-	expect(k1Res).toEqual({ id: UUID_1, status: "reverted", relPath: "Wiki/K1New.md", tier: "K1" });
+		status: "reverted",
+		relPath: "Wiki/K1New.md",
+		tier: "K1",
+	});
 	expect(act).toHaveBeenCalledWith("reviewUndo", { revision: 12, id: UUID_1, expectedHash: "sha-k1" }, projA);
-	const k2Res = (await invoke(handlers, "knowledge.undoProposal", {
+	expect(await undo([UUID_2, "sha-k2", projA])).toMatchObject({
+		undone: true,
 		id: UUID_2,
-		expectedHash: "sha-k2",
-		projectCwd: projA,
-	})) as UndoKnowledgeProposalResult;
-	expect(k2Res).toEqual({ id: UUID_2, status: "reverted", relPath: "Wiki/K2Appended.md", tier: "K2" });
-	expect(events).toEqual([
-		{
-			type: "knowledge_activity",
-			action: "reverted",
-			id: UUID_1,
-			relPath: "Wiki/K1New.md",
-			tier: "K1",
-			projectCwd: projA,
-		},
-		{
-			type: "knowledge_activity",
-			action: "reverted",
-			id: UUID_2,
-			relPath: "Wiki/K2Appended.md",
-			tier: "K2",
-			projectCwd: projA,
-		},
-	] satisfies KnowledgeActivityEvent[]);
+		status: "reverted",
+		relPath: "Wiki/K2Appended.md",
+		tier: "K2",
+	});
+	expect(events).toEqual([rev(UUID_1, "Wiki/K1New.md", "K1"), rev(UUID_2, "Wiki/K2Appended.md", "K2")]);
 
 	act.mockClear();
 	events.length = 0;
@@ -256,13 +252,11 @@ it("processes resolveProposalBatch sequentially with mixed partial success witho
 	ctx.backend.knowledgeRead = mockKb(query, act);
 	const handlers = createKnowledgeHandlers(ctx);
 
-	const res = (await invoke(handlers, "knowledge.resolveProposalBatch", {
-		items: [
-			{ id: UUID_1, proposalHash: "h-1", decision: "approve", projectCwd: projA },
-			{ id: UUID_2, proposalHash: "h-2-stale", decision: "approve", projectCwd: projA },
-			{ id: UUID_3, proposalHash: "h-3", decision: "reject", projectCwd: projA },
-		],
-	})) as ResolveKnowledgeProposalBatchResult;
+	const res = (await invoke(handlers, "knowledge.resolveProposalBatch", [
+		{ id: UUID_1, proposalHash: "h-1", decision: "approve", projectCwd: projA },
+		{ id: UUID_2, proposalHash: "h-2-stale", decision: "approve", projectCwd: projA },
+		{ id: UUID_3, proposalHash: "h-3", decision: "reject", projectCwd: projA },
+	])) as KnowledgeBatchResolveResult;
 
 	expect(res.results[0]).toEqual({ id: UUID_1, ok: true, status: "applied", targetPath: "Wiki/One.md" });
 	expect(res.results[1]).toMatchObject({ id: UUID_2, ok: false, code: "CONFLICT" });
@@ -280,7 +274,7 @@ it("processes resolveProposalBatch sequentially with mixed partial success witho
 	events.length = 0;
 	const allFailed = (await invoke(handlers, "knowledge.resolveProposalBatch", {
 		items: [{ id: UUID_2, proposalHash: "wrong-hash", decision: "approve", projectCwd: projA }],
-	})) as ResolveKnowledgeProposalBatchResult;
+	})) as KnowledgeBatchResolveResult;
 	expect(allFailed.results[0]).toMatchObject({ id: UUID_2, ok: false, code: "CONFLICT" });
 	expect(events).toHaveLength(0);
 });

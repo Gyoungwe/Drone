@@ -1,4 +1,11 @@
 import { basename } from "node:path";
+import type {
+	KnowledgeActivityEvent,
+	KnowledgeBatchResolveItem,
+	KnowledgeBatchResolveResult,
+	KnowledgeProposalHistoryItem,
+	KnowledgeProposalTier,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { KnowledgeReader } from "../../extensions/knowledge-reader";
 import {
 	type KnowledgeProposalResolution,
@@ -7,57 +14,17 @@ import {
 	type RpcHandler,
 } from "../types";
 
-export type KnowledgeProposalTier = "K1" | "K2" | "K3";
 export type KnowledgeProposalTierMeta = {
 	tier: KnowledgeProposalTier;
 	batchId?: string;
 	autoApplied?: boolean;
 };
-export interface KnowledgeProposalHistoryItem {
-	id: string;
-	relPath: string;
-	title: string;
-	tier: KnowledgeProposalTier;
-	status: "applied" | "rejected" | "reverted";
-	autoApplied: boolean;
-	reviewedAt: string;
-	afterHash: string;
-	beforeHash: string | null;
-	summary: string;
-	reversible: boolean;
-	batchId?: string;
-	sourceProjectCwd?: string;
-}
 export type UndoKnowledgeProposalResult = {
-	id: string;
-	status: "reverted";
-	relPath: string;
-	tier: KnowledgeProposalTier;
-};
-export type ResolveKnowledgeProposalBatchItem = {
-	id: string;
-	proposalHash: string;
-	decision: "approve" | "reject";
-	projectCwd?: string;
-};
-export type ResolveKnowledgeProposalBatchItemResult = {
-	id: string;
-	ok: boolean;
-	status?: "applied" | "rejected";
-	targetPath?: string;
-	code?: string;
-	error?: string;
-};
-export type ResolveKnowledgeProposalBatchResult = { results: ResolveKnowledgeProposalBatchItemResult[] };
-export type KnowledgeActivityEvent = {
-	readonly type: "knowledge_activity";
-	readonly action: "reverted" | "batch_resolved";
-	readonly id?: string;
-	readonly relPath?: string;
-	readonly tier?: KnowledgeProposalTier;
-	readonly projectCwd?: string;
-	readonly count?: number;
-	readonly succeededIds?: readonly string[];
+	readonly undone: true;
+	readonly id: string;
+	readonly status: "reverted";
+	readonly relPath: string;
+	readonly tier: KnowledgeProposalTier;
 };
 export interface KnowledgeProposalBatchDeps {
 	assertId: (raw: unknown) => string;
@@ -111,8 +78,7 @@ export async function fetchBindingRevision(service: KnowledgeReader, cwd: string
 	return typeof ov?.revision === "number" ? ov.revision : b && asStr(b.vault) ? 1 : null;
 }
 
-const emitKnowledgeActivity = (ctx: NshHostContext, event: KnowledgeActivityEvent) =>
-	Reflect.apply(ctx.emitEvent, ctx, [event]);
+const emitKnowledgeActivity = (ctx: NshHostContext, event: KnowledgeActivityEvent) => ctx.emitEvent(event);
 
 function assertHashString(raw: unknown, field: string): string {
 	if (typeof raw !== "string" || !raw.trim() || /[\s\0]/.test(raw))
@@ -264,7 +230,7 @@ async function undoProposal(
 			tier,
 			projectCwd: loc.cwd,
 		});
-		return { id, status: "reverted", relPath: finalPath, tier };
+		return { undone: true, id, status: "reverted", relPath: finalPath, tier };
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
 		if ((error as { code?: unknown } | null)?.code === "CONFLICT" || UNDO_CONFLICT_RE.test(msg))
@@ -276,13 +242,13 @@ async function undoProposal(
 function validateBatchItems(
 	deps: KnowledgeProposalBatchDeps,
 	rawParams: unknown,
-): ResolveKnowledgeProposalBatchItem[] {
-	const rec = asRec(rawParams);
-	if (!rec || !Array.isArray(rec.items))
+): KnowledgeBatchResolveItem[] {
+	const rawItems = Array.isArray(rawParams) ? rawParams : asRec(rawParams)?.items;
+	if (!Array.isArray(rawItems))
 		throw new NshHostError("INVALID_ARGS", "resolveProposalBatch requires an items array");
-	if (rec.items.length > MAX_BATCH_SIZE)
+	if (rawItems.length > MAX_BATCH_SIZE)
 		throw new NshHostError("INVALID_ARGS", `Batch size exceeds maximum limit of ${MAX_BATCH_SIZE}`);
-	return rec.items.map((entry) => {
+	return rawItems.map((entry) => {
 		const item = asRec(entry);
 		if (!item) throw new NshHostError("INVALID_ARGS", "Each batch item must be an object");
 		if (item.decision !== "approve" && item.decision !== "reject")
@@ -302,9 +268,9 @@ async function resolveProposalBatch(
 	ctx: NshHostContext,
 	deps: KnowledgeProposalBatchDeps,
 	rawParams: unknown,
-): Promise<ResolveKnowledgeProposalBatchResult> {
+): Promise<KnowledgeBatchResolveResult> {
 	const items = validateBatchItems(deps, rawParams);
-	const results: ResolveKnowledgeProposalBatchItemResult[] = [];
+	const results: KnowledgeBatchResolveResult["results"] = [];
 	const succeededIds: string[] = [];
 	for (const item of items) {
 		try {

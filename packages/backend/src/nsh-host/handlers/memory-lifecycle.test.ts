@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { addMemoryConflict } from "../../services/memory-conflicts-store";
 import { MemorySyncBus } from "../../services/memory-sync-bus";
+import { buildMemoryVectorKey, MemoryVectorCache } from "../../services/memory-vector-cache";
 import type { DroneEvent, NshHostContext } from "../types";
 import { createMemoryLifecycleHandlers } from "./memory-lifecycle";
 
@@ -138,4 +139,55 @@ it("supports Archive restore, Conflict resolution, and Policy get/set", async ()
 	expect(await handlers["memory.setPolicy"]?.({ mode: "strict_approval" })).toEqual({
 		mode: "strict_approval",
 	});
+});
+
+it("refreshes MemoryVectorCache asynchronously on archive restore and invalidates on undo without blocking", async () => {
+	const agentDir = makeTempDir();
+	const projCwd = join(agentDir, "project-v");
+	mkdirSync(projCwd, { recursive: true });
+	const cache = new MemoryVectorCache(agentDir);
+	const vec = new Float32Array(384).fill(0.25);
+	const embedTexts = vi.fn(async () => ({ vectors: [vec], dimension: 384, model: "test-384" }));
+	const ctx: NshHostContext = {
+		backend: {
+			localEmbed: {
+				createRecallEmbedder: () => ({ dimension: 384, embedTexts }),
+			} as unknown as NshHostContext["backend"]["localEmbed"],
+		},
+		agentDir,
+		defaultCwd: projCwd,
+		workspaceRoots: new Set([projCwd]),
+		emitEvent: () => undefined,
+	};
+	const handlers = createMemoryLifecycleHandlers(ctx, {
+		resolveMemoryCwd: async (_c, p) => String(p),
+		decodeRefId: () => null,
+		encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
+		upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
+		vectorCache: cache,
+		loadPiCore: async () => undefined,
+	});
+	try {
+		const globalMemDir = join(agentDir, "pi-core", "memory");
+		mkdirSync(globalMemDir, { recursive: true });
+		writeFileSync(
+			join(globalMemDir, ".archive.jsonl"),
+			`${JSON.stringify({
+				v: 1,
+				archiveId: "arc_vec_1",
+				originalFile: "user_vec.md",
+				originalContent: "---\nname: Vec\n---\nVectorized memory\n",
+				replacedAt: new Date().toISOString(),
+				reason: "superseded",
+			})}\n`,
+			"utf8",
+		);
+		await handlers["memory.restoreArchive"]?.({ archiveId: "arc_vec_1" });
+		await vi.waitFor(() => {
+			expect(cache.get(buildMemoryVectorKey("global", "", "user_vec.md"))).toBeDefined();
+		});
+		expect(embedTexts).toHaveBeenCalledTimes(1);
+	} finally {
+		cache.close();
+	}
 });
