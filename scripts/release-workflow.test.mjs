@@ -250,3 +250,79 @@ test("release.yml computes monotonic u32 build_number from hot-latest seq and ui
 		/check-nsh-release-artifacts\.mjs --dist dist-nsh --platform windows --require-updater-config --expected-build-number "\$env:BUILD_NUM"/,
 	);
 });
+
+test("release.yml resolves nsh_ref to an immutable 40-char nsh_sha and checks it out on both platforms", () => {
+	const { parsed } = readWorkflow("release.yml");
+	const resolveJob = parsed.jobs?.resolve;
+	assert.match(
+		String(resolveJob?.outputs?.nsh_sha ?? ""),
+		/^\$\{\{\s*steps\.pick\.outputs\.nsh_sha\s*\}\}$/,
+		"resolve job must expose nsh_sha output",
+	);
+	const pickStep = (resolveJob?.steps ?? []).find((s) => s?.id === "pick");
+	assert.ok(pickStep && typeof pickStep.run === "string", "resolve job must define pick step");
+	assert.match(
+		String(pickStep.env?.NSH_TOKEN ?? ""),
+		/secrets\.DRONE_NSH_TOKEN\s*\|\|\s*github\.token/,
+		"resolve pick step must pass DRONE_NSH_TOKEN with github.token fallback",
+	);
+	assert.match(pickStep.run, /\^\[0-9a-fA-F\]\{40\}\$/);
+	assert.match(pickStep.run, /gh api "repos\/Gyoungwe\/drone-nsh\/commits\/\$\{NSH_REF\}" --jq '\.sha'/);
+	assert.match(pickStep.run, /\^\[0-9a-f\]\{40\}\$/);
+	assert.match(pickStep.run, /echo "nsh_sha=\$NSH_SHA"/);
+
+	for (const jobName of ["build-macos", "build-windows"]) {
+		const checkout = (parsed.jobs?.[jobName]?.steps ?? []).find(
+			(s) => s?.with?.repository === "Gyoungwe/drone-nsh",
+		);
+		assert.ok(checkout, `${jobName} must checkout Gyoungwe/drone-nsh`);
+		assert.match(
+			String(checkout.with?.ref ?? ""),
+			/^\$\{\{\s*needs\.resolve\.outputs\.nsh_sha\s*\}\}$/,
+			`${jobName} must checkout resolved immutable nsh_sha instead of mutable nsh_ref`,
+		);
+	}
+});
+
+test("release.yml seeds nsh Cargo.lock and enforces sync-nsh-protocol --check before packaging on both platforms", () => {
+	const { parsed } = readWorkflow("release.yml");
+	for (const [jobName, pkgScript] of [
+		["build-macos", "package-nsh-macos.mjs"],
+		["build-windows", "package-nsh-windows.mjs"],
+	]) {
+		const steps = parsed.jobs?.[jobName]?.steps ?? [];
+		const checkoutIdx = steps.findIndex((s) => s?.with?.repository === "Gyoungwe/drone-nsh");
+		const cacheIdx = steps.findIndex((s) =>
+			String(s?.name ?? "").includes("Cache nsh and Rust build artifacts"),
+		);
+		const gateIdx = steps.findIndex(
+			(s) =>
+				typeof s?.run === "string" &&
+				s.run.includes("node .local/drone-nsh/scripts/seed-nsh-cargo-lock.mjs") &&
+				s.run.includes("node scripts/sync-nsh-protocol.mjs --target .local/drone-nsh --check"),
+		);
+		const pkgIdx = steps.findIndex((s) => String(s?.run ?? "").includes(pkgScript));
+		assert.ok(checkoutIdx >= 0, `${jobName} must checkout drone-nsh`);
+		assert.ok(cacheIdx > checkoutIdx, `${jobName} must restore Rust build cache after checkout`);
+		assert.ok(
+			gateIdx > cacheIdx && gateIdx < pkgIdx,
+			`${jobName} must run seed-nsh-cargo-lock.mjs and sync-nsh-protocol.mjs --check after cache restore and before ${pkgScript}`,
+		);
+		if (jobName === "build-windows") {
+			assert.match(steps[gateIdx].run, /\$LASTEXITCODE\s+-ne\s+0/);
+		}
+	}
+});
+
+test("windows-signpath.yml post-sign verification enforces --require-updater-config and hot-channel.yml prefers Drone version", () => {
+	const win = readWorkflow("windows-signpath.yml");
+	assert.match(
+		win.raw,
+		/node scripts\/check-nsh-release-artifacts\.mjs --dist windows-signed-dist --platform windows --require-updater-config/,
+	);
+	assert.match(win.raw, /inputs\.tag\s*!=\s*''/);
+
+	const hot = readWorkflow("hot-channel.yml");
+	assert.match(hot.raw, /version:\s*version\s*\|\|\s*parsed\.version/);
+	assert.doesNotMatch(hot.raw, /version:\s*parsed\.version\s*\|\|\s*version/);
+});
