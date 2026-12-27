@@ -6,6 +6,7 @@ import { loadBundledPiCoreLibrary } from "../../extensions/pi-core-library";
 import * as ActivityLog from "../../services/memory-activity-log";
 import * as Conflicts from "../../services/memory-conflicts-store";
 import {
+	formatArchiveExcerpt,
 	isSafeMemoryEntryFile,
 	MemoryFsError,
 	validateCoreProfileInput,
@@ -18,6 +19,7 @@ import { NshHostError } from "../types";
 import {
 	demoteCoreProfile,
 	enrichActivitiesWithLockState,
+	invalidateCoreLockCache,
 	resolveActivityLockTarget,
 	toggleCoreProfileLockById,
 	toggleLayer1FileLock,
@@ -101,6 +103,7 @@ async function upsertCore(rt: LifecycleRuntime, input: Nsh.UpsertCoreProfileInpu
 		{ actor: "user" },
 	);
 	const fb = res ? undefined : SyncBus.upsertCoreProfileFallback(dir, layer, { ...payload, projectCwd: cwd });
+	invalidateCoreLockCache(rt, dir);
 	const saved: Nsh.CoreProfileItem = res
 		? { ...res.item, layer, ...(cwd ? { projectCwd: cwd } : {}) }
 		: (fb as NonNullable<typeof fb>).item;
@@ -155,7 +158,13 @@ async function listArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Memo
 		const rows = lib?.listArchiveEntries
 			? lib.listArchiveEntries(dir, { limit }).map((r) => {
 					const { projectCwd: _drop, ...rest } = r as Nsh.MemoryArchiveEntry;
-					return { ...rest, layer, ...(layer === "project" && cwd ? { projectCwd: cwd } : {}) };
+					const excerpt = formatArchiveExcerpt(rest.originalContent ?? "");
+					return {
+						...rest,
+						...(excerpt ? { excerpt } : {}),
+						layer,
+						...(layer === "project" && cwd ? { projectCwd: cwd } : {}),
+					};
 				})
 			: Conflicts.readArchiveFallback(dir, layer, cwd, limit);
 		out.push(...rows);

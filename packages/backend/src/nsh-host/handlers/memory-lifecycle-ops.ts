@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { areSameProjectPathsSync } from "../../project/project-path";
 import * as ActivityLog from "../../services/memory-activity-log";
@@ -14,6 +14,46 @@ import { NshHostError } from "../types";
 import { CORE_FILE, CORE_ID_RE, type LifecycleRuntime, layerDir } from "./memory-lifecycle";
 
 const asObj = <T>(v: unknown): T => (v && typeof v === "object" ? v : {}) as T;
+const LOCK_CACHE_MAX = 512;
+type MtimeEntry<V> = { readonly mtimeMs: number; readonly size: number; readonly value: V };
+type LockStateCache = {
+	readonly files: Map<string, MtimeEntry<boolean>>;
+	readonly cores: Map<string, MtimeEntry<ReadonlyMap<string, boolean>>>;
+};
+const runtimeLockCaches = new WeakMap<LifecycleRuntime, LockStateCache>();
+const getLockCache = (rt: LifecycleRuntime): LockStateCache => {
+	let cache = runtimeLockCaches.get(rt);
+	if (!cache) {
+		cache = { files: new Map(), cores: new Map() };
+		runtimeLockCaches.set(rt, cache);
+	}
+	return cache;
+};
+function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
+	map.delete(key);
+	if (map.size >= LOCK_CACHE_MAX) {
+		const oldest = map.keys().next().value;
+		if (oldest !== undefined) map.delete(oldest);
+	}
+	map.set(key, value);
+}
+export const invalidateCoreLockCache = (rt: LifecycleRuntime, dir: string): void => {
+	runtimeLockCaches.get(rt)?.cores.delete(join(dir, CORE_FILE));
+};
+const invalidateFileLockCache = (rt: LifecycleRuntime, dir: string, file: string): void => {
+	runtimeLockCaches.get(rt)?.files.delete(join(dir, file));
+};
+function statSafeRegularFile(
+	dir: string,
+	full: string,
+): { readonly mtimeMs: number; readonly size: number } | "symlink" | "missing" {
+	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
+	if (dirSt?.isSymbolicLink()) return "symlink";
+	if (!dirSt?.isDirectory()) return "missing";
+	const st = lstatSync(full, { throwIfNoEntry: false });
+	if (st?.isSymbolicLink()) return "symlink";
+	return st?.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : "missing";
+}
 
 export type ResolvedActivityLockTarget =
 	| {
@@ -51,45 +91,22 @@ export async function resolveActivityLockTarget(
 		resolvedRowCwd = await rt.deps.resolveMemoryCwd(rt.ctx, row.projectCwd);
 	}
 	const targetLayer: "global" | "project" = resolvedRowCwd ? "project" : "global";
+	const scope = { layer: targetLayer, ...(resolvedRowCwd ? { projectCwd: resolvedRowCwd } : {}) };
 	if (row.targetId) {
-		if (CORE_ID_RE.test(row.targetId)) {
-			return {
-				kind: "core",
-				id: row.targetId,
-				layer: targetLayer,
-				...(resolvedRowCwd ? { projectCwd: resolvedRowCwd } : {}),
-			};
-		}
+		if (CORE_ID_RE.test(row.targetId)) return { kind: "core", id: row.targetId, ...scope };
 		const ref = rt.deps.decodeRefId(row.targetId);
 		if (ref?.kind === "file" && isSafeMemoryEntryFile(ref.file)) {
 			if (ref.layer !== targetLayer) {
 				throw new NshHostError("INVALID_ARGS", `Activity target layer mismatch: ${activityId}`);
 			}
-			return {
-				kind: "file",
-				layer: targetLayer,
-				file: ref.file,
-				...(resolvedRowCwd ? { projectCwd: resolvedRowCwd } : {}),
-			};
+			return { kind: "file", file: ref.file, ...scope };
 		}
 	}
 	const coreId = row.affectedFiles.find((f) => CORE_ID_RE.test(f));
-	if (coreId) {
-		return {
-			kind: "core",
-			id: coreId,
-			layer: targetLayer,
-			...(resolvedRowCwd ? { projectCwd: resolvedRowCwd } : {}),
-		};
-	}
+	if (coreId) return { kind: "core", id: coreId, ...scope };
 	const file = row.affectedFiles.find((f) => isSafeMemoryEntryFile(f));
 	if (!file) throw new NshHostError("INVALID_ARGS", `Activity has no lockable memory target: ${activityId}`);
-	return {
-		kind: "file",
-		layer: targetLayer,
-		file,
-		...(resolvedRowCwd ? { projectCwd: resolvedRowCwd } : {}),
-	};
+	return { kind: "file", file, ...scope };
 }
 
 function removeCoreItemWithCompensation(
@@ -153,6 +170,8 @@ export async function demoteCoreProfile(
 			rmSync(join(dir, targetPath), { force: true });
 			continue;
 		}
+		invalidateCoreLockCache(rt, dir);
+		invalidateFileLockCache(rt, dir, targetPath);
 		const act = await ActivityLog.appendMemoryActivity(rt.ctx.agentDir, {
 			layer: "core_profile",
 			...(cwd ? { projectCwd: cwd } : {}),
@@ -205,6 +224,7 @@ export async function toggleCoreProfileLockById(
 				else throw err;
 			}
 		if (ok) {
+			invalidateCoreLockCache(rt, dir);
 			rt.emitSync("core_profile", "lock", `${locked ? "加锁" : "解锁"}核心铁律 ${id}`, cwd);
 			return;
 		}
@@ -223,38 +243,77 @@ export async function toggleLayer1FileLock(
 		throw new NshHostError("INVALID_ARGS", `Unsupported Layer 1 memory file: ${file}`);
 	const targetCwd =
 		layer === "project" ? await rt.deps.resolveMemoryCwd(rt.ctx, projectCwd ?? rt.ctx.defaultCwd) : undefined;
+	const dir = layerDir(rt.ctx.agentDir, layer, targetCwd);
 	const lib = await rt.getPiCore();
 	if (lib?.toggleMemoryLock) lib.toggleMemoryLock(rt.makeLoc(layer, targetCwd), file, locked);
-	else Conflicts.toggleLayer1LockFallback(layerDir(rt.ctx.agentDir, layer, targetCwd), file, locked);
+	else Conflicts.toggleLayer1LockFallback(dir, file, locked);
+	invalidateFileLockCache(rt, dir, file);
 	rt.emitSync(layer, "lock", `${locked ? "加锁" : "解锁"}记忆 ${file}`, targetCwd);
 }
 
 function readSafeFileLocked(
+	rt: LifecycleRuntime,
 	dir: string,
 	file: string,
-	cache: Map<string, boolean | undefined>,
+	callCache: Map<string, boolean | undefined>,
 ): boolean | undefined {
-	const key = `${dir}\0${file}`;
-	if (cache.has(key)) return cache.get(key);
-	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
-	if (!dirSt || dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
-		cache.set(key, undefined);
+	const full = join(dir, file);
+	if (callCache.has(full)) return callCache.get(full);
+	const filesCache = getLockCache(rt).files;
+	const st = statSafeRegularFile(dir, full);
+	if (typeof st === "string") {
+		filesCache.delete(full);
+		callCache.set(full, undefined);
 		return undefined;
 	}
-	const full = join(dir, file);
-	const st = lstatSync(full, { throwIfNoEntry: false });
-	if (!st || st.isSymbolicLink() || !st.isFile() || !existsSync(full)) {
-		cache.set(key, undefined);
-		return undefined;
+	const cached = filesCache.get(full);
+	if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+		setBounded(filesCache, full, cached);
+		callCache.set(full, cached.value);
+		return cached.value;
 	}
 	try {
 		const locked = hasLockedFrontmatter(readFileSync(full, "utf8"));
-		cache.set(key, locked);
+		setBounded(filesCache, full, { mtimeMs: st.mtimeMs, size: st.size, value: locked });
+		callCache.set(full, locked);
 		return locked;
 	} catch {
-		cache.set(key, undefined);
+		filesCache.delete(full);
+		callCache.set(full, undefined);
 		return undefined;
 	}
+}
+
+function readSafeCoreLocks(
+	rt: LifecycleRuntime,
+	lib: Awaited<ReturnType<LifecycleRuntime["getPiCore"]>>,
+	layer: "global" | "project",
+	cwd: string | undefined,
+): ReadonlyMap<string, boolean> {
+	const coresCache = getLockCache(rt).cores;
+	const dir = layerDir(rt.ctx.agentDir, layer, cwd);
+	const corePath = join(dir, CORE_FILE);
+	const st = statSafeRegularFile(dir, corePath);
+	if (st === "symlink") {
+		coresCache.delete(corePath);
+		return new Map();
+	}
+	if (st !== "missing") {
+		const cached = coresCache.get(corePath);
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			setBounded(coresCache, corePath, cached);
+			return cached.value;
+		}
+		const items = lib?.readCoreProfile
+			? lib.readCoreProfile(rt.makeLoc(layer, cwd)).items
+			: Conflicts.readCoreProfileFallback(dir, layer, cwd);
+		const locks = new Map(items.map((it) => [it.id, Boolean(it.locked)]));
+		setBounded(coresCache, corePath, { mtimeMs: st.mtimeMs, size: st.size, value: locks });
+		return locks;
+	}
+	coresCache.delete(corePath);
+	const items = lib?.readCoreProfile ? lib.readCoreProfile(rt.makeLoc(layer, cwd)).items : [];
+	return new Map(items.map((it) => [it.id, Boolean(it.locked)]));
 }
 
 function resolveRowLocked(
@@ -268,12 +327,12 @@ function resolveRowLocked(
 	if (row.targetId && CORE_ID_RE.test(row.targetId)) return readCoreLock(layer, cwd, row.targetId);
 	const ref = row.targetId ? rt.deps.decodeRefId(row.targetId) : null;
 	if (ref?.kind === "file" && ref.layer === layer && isSafeMemoryEntryFile(ref.file)) {
-		return readSafeFileLocked(layerDir(rt.ctx.agentDir, layer, cwd), ref.file, fileCache);
+		return readSafeFileLocked(rt, layerDir(rt.ctx.agentDir, layer, cwd), ref.file, fileCache);
 	}
 	const coreId = row.affectedFiles.find((f) => CORE_ID_RE.test(f));
 	if (coreId) return readCoreLock(layer, cwd, coreId);
 	const file = row.affectedFiles.find((f) => isSafeMemoryEntryFile(f));
-	return file ? readSafeFileLocked(layerDir(rt.ctx.agentDir, layer, cwd), file, fileCache) : undefined;
+	return file ? readSafeFileLocked(rt, layerDir(rt.ctx.agentDir, layer, cwd), file, fileCache) : undefined;
 }
 
 /** Resolves live `locked` state for each activity row from its target core-profile item or Layer 1 file. */
@@ -283,7 +342,7 @@ export async function enrichActivitiesWithLockState(
 ): Promise<Nsh.MemoryActivityEntry[]> {
 	if (rows.length === 0) return [];
 	const lib = await rt.getPiCore();
-	const coreCache = new Map<string, Map<string, boolean>>();
+	const coreCache = new Map<string, ReadonlyMap<string, boolean>>();
 	const fileCache = new Map<string, boolean | undefined>();
 	const cwdCache = new Map<string, string | undefined>();
 	const resolveRowCwd = async (raw?: string): Promise<string | undefined> => {
@@ -301,11 +360,7 @@ export async function enrichActivitiesWithLockState(
 		const key = `${layer}\0${cwd ?? ""}`;
 		let map = coreCache.get(key);
 		if (!map) {
-			const dir = layerDir(rt.ctx.agentDir, layer, cwd);
-			const items = lib?.readCoreProfile
-				? lib.readCoreProfile(rt.makeLoc(layer, cwd)).items
-				: Conflicts.readCoreProfileFallback(dir, layer, cwd);
-			map = new Map(items.map((it) => [it.id, Boolean(it.locked)]));
+			map = readSafeCoreLocks(rt, lib, layer, cwd);
 			coreCache.set(key, map);
 		}
 		return map.get(id);

@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import type { CoreProfileItem, MemoryArchiveEntry } from "@gyoungwe/drone-contracts/nsh-protocol";
 
 const ARCHIVE_FILE = ".archive.jsonl";
+const ARCHIVE_EXCERPT_MAX_CHARS = 200;
 const SAFE_ENTRY_FILE_RE = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,127}\.md$/u;
 const RESERVED_MEMORY_FILES = new Set(["core-profile.md", "memory.md"]);
 const CORE_LINE_RE =
@@ -245,6 +246,32 @@ export function toggleLayer1LockFallback(dir: string, file: string, locked: bool
 	atomicWriteTextFile(path, `---\n${fmLines.join("\n")}\n---\n${m[2]}`);
 }
 
+export function formatArchiveExcerpt(originalContent: string): string {
+	const raw = String(originalContent ?? "");
+	const fmMatch = /^---\r?\n([\s\S]*?)(?:\r?\n)?---(?:\r?\n|$)([\s\S]*)$/u.exec(raw);
+	let name = "";
+	let body = raw;
+	if (fmMatch) {
+		body = fmMatch[2] ?? "";
+		const nameMatch = /^\s*name\s*:\s*(.+?)\s*$/imu.exec(fmMatch[1] ?? "");
+		if (nameMatch?.[1]) {
+			name = nameMatch[1]
+				.replaceAll(/^['"]|['"]$/gu, "")
+				.replaceAll(/\s+/g, " ")
+				.trim();
+		}
+	}
+	const cleanBody = body.replaceAll(/\s+/g, " ").trim();
+	let combined = cleanBody;
+	if (name && cleanBody) {
+		combined = cleanBody.toLowerCase().startsWith(name.toLowerCase()) ? cleanBody : `${name} — ${cleanBody}`;
+	} else if (name) {
+		combined = name;
+	}
+	if (combined.length <= ARCHIVE_EXCERPT_MAX_CHARS) return combined;
+	return `${combined.slice(0, ARCHIVE_EXCERPT_MAX_CHARS - 1).trimEnd()}…`;
+}
+
 export function readArchiveFallback(
 	dir: string,
 	layer: "global" | "project",
@@ -261,11 +288,14 @@ export function readArchiveFallback(
 		try {
 			const p = JSON.parse(line) as Partial<MemoryArchiveEntry>;
 			if (p?.v !== 1 || typeof p.archiveId !== "string" || typeof p.originalFile !== "string") continue;
+			const originalContent = String(p.originalContent ?? "");
+			const excerpt = formatArchiveExcerpt(originalContent);
 			rows.push({
 				v: 1,
 				archiveId: p.archiveId,
 				originalFile: p.originalFile,
-				originalContent: String(p.originalContent ?? ""),
+				originalContent,
+				...(excerpt ? { excerpt } : {}),
 				...(p.entrySnapshot ? { entrySnapshot: p.entrySnapshot } : {}),
 				replacedAt: String(p.replacedAt ?? ""),
 				...(p.replacedBy ? { replacedBy: p.replacedBy } : {}),

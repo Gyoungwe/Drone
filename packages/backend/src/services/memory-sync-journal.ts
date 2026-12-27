@@ -131,6 +131,9 @@ export class MemorySyncJournal {
 			this.recordSeen(entry.entryId);
 			const line = `${JSON.stringify(entry)}\n`;
 			const st = this.readStat();
+			const wasSynced = st
+				? st.mtimeMs === this.lastMtimeMs && st.size === this.lastSize && st.ino === this.lastIno
+				: this.lastSize === -1;
 			if (st && st.size + Buffer.byteLength(line, "utf8") > MEMORY_SYNC_JOURNAL_MAX_BYTES) {
 				const existing = readFileSync(this.filePath, "utf8")
 					.split("\n")
@@ -142,7 +145,7 @@ export class MemorySyncJournal {
 				appendFileSync(this.filePath, line, { encoding: "utf8", mode: 0o600 });
 				if (process.platform !== "win32") chmodSync(this.filePath, 0o600);
 			}
-			this.updateStat();
+			if (wasSynced) this.updateStat();
 		} catch {
 			// Journal persistence must never break in-process memory sync.
 		}
