@@ -305,7 +305,9 @@ function attachSessionBridges(
 		...credentialListeners(bus, deps),
 		...skillPolicyListeners(bus, deps, session),
 		...askUserProposalListeners(bus, ctx, pi, deps, session),
-		...(deps.memorySyncBus ? [deps.memorySyncBus.attachSession(session.id, session.cwd, bus)] : []),
+		...(deps.memorySyncBus
+			? [deps.memorySyncBus.attachSession(session.id, session.projectTrusted ? session.cwd : undefined, bus)]
+			: []),
 		...(isMain && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 		...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 		...(isMain && deps.capabilityAcquire

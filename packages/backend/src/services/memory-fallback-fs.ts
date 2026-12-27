@@ -120,6 +120,33 @@ export function writeCoreProfileFallback(
 	atomicWriteTextFile(join(dir, "core-profile.md"), raw);
 }
 
+export function writeDemotedCoreProfileFile(
+	dir: string,
+	item: Pick<CoreProfileItem, "id" | "category" | "origin" | "text">,
+): string {
+	if (!CORE_ID_RE.test(item.id))
+		throw new MemoryFsError("INVALID_ARGS", `Invalid core profile id: ${item.id}`);
+	const file = `user_demoted_${item.id}.md`;
+	const md = `---\nname: ${item.category}\ntype: user\norigin: ${item.origin}\nsavedAt: ${new Date().toISOString()}\n---\n${item.text}\n`;
+	atomicWriteTextFile(join(dir, file), md);
+	return file;
+}
+
+export function removeCoreProfileItemFallback(
+	dir: string,
+	layer: "global" | "project",
+	id: string,
+	projectCwd?: string,
+): CoreProfileItem | null {
+	const items = readCoreProfileFallback(dir, layer, projectCwd);
+	const idx = items.findIndex((it) => it.id === id);
+	if (idx < 0) return null;
+	const [removed] = items.splice(idx, 1);
+	if (!removed) return null;
+	writeCoreProfileFallback(dir, layer === "project" ? 10 : 30, items);
+	return removed;
+}
+
 export function upsertCoreProfileFallback(
 	dir: string,
 	layer: "global" | "project",
@@ -150,9 +177,7 @@ export function upsertCoreProfileFallback(
 			if (victimIdx < 0) throw new MemoryFsError("INVALID_ARGS", "All core profile items are locked");
 			const [victim] = items.splice(victimIdx, 1);
 			if (victim) {
-				const file = `user_demoted_${victim.id}.md`;
-				const md = `---\nname: ${victim.category}\ntype: user\norigin: ${victim.origin}\nsavedAt: ${new Date().toISOString()}\n---\n${victim.text}\n`;
-				atomicWriteTextFile(join(dir, file), md);
+				const file = writeDemotedCoreProfileFile(dir, victim);
 				demoted = { file, archiveId: `arc_${randomUUID().slice(0, 12)}` };
 			}
 		}

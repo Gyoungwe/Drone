@@ -159,6 +159,7 @@ export interface MemoryActivityEntry {
 	readonly origin: MemoryActivityOrigin;
 	readonly action: MemoryActivityAction;
 	readonly summary: string;
+	readonly targetId?: string;
 	readonly affectedFiles: string[];
 	readonly archiveIds: string[];
 	readonly revisionIds: number[];
@@ -223,6 +224,18 @@ export interface UpsertCoreProfileInput {
 	readonly locked?: boolean;
 }
 
+export interface DemoteCoreProfileInput {
+	readonly id: string;
+	readonly scope?: "global" | "project";
+	readonly projectCwd?: string;
+}
+
+export interface DemoteCoreProfileResult {
+	readonly demoted: true;
+	readonly id: string;
+	readonly targetPath?: string;
+}
+
 export interface ToggleMemoryLockInput {
 	readonly id: string;
 	readonly locked: boolean;
@@ -279,6 +292,7 @@ export interface ResolveMemoryConflictResult {
 export interface NshMemoryLifecycleRpcMethods {
 	"memory.listCoreProfile": (input?: ListCoreProfileInput) => Promise<CoreProfileSnapshot>;
 	"memory.upsertCoreProfile": (input: UpsertCoreProfileInput) => Promise<CoreProfileItem>;
+	"memory.demoteCoreProfile": (input: DemoteCoreProfileInput) => Promise<DemoteCoreProfileResult>;
 	"memory.toggleLock": (input: ToggleMemoryLockInput) => Promise<ToggleMemoryLockResult>;
 	"memory.listActivity": (input?: ListMemoryActivityInput) => Promise<MemoryActivityEntry[]>;
 	"memory.undoActivity": (input: UndoMemoryActivityInput) => Promise<UndoMemoryActivityResult>;

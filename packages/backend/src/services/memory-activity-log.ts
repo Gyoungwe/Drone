@@ -56,6 +56,7 @@ export interface AppendMemoryActivityInput {
 	readonly origin: Nsh.MemoryActivityOrigin;
 	readonly action: Nsh.MemoryActivityAction;
 	readonly summary: string;
+	readonly targetId?: string;
 	readonly affectedFiles?: readonly string[];
 	readonly archiveIds?: readonly string[];
 	readonly revisionIds?: readonly number[];
@@ -185,6 +186,7 @@ export function appendMemoryActivity(
 			origin: input.origin,
 			action: input.action,
 			summary: sanitizeSummary(input.summary),
+			...(input.targetId?.trim() ? { targetId: input.targetId.trim().slice(0, MAX_ID_CHARS) } : {}),
 			affectedFiles,
 			archiveIds: capStrList(input.archiveIds),
 			revisionIds: (input.revisionIds ?? []).filter((n) => Number.isFinite(n)).slice(0, MAX_LIST_ITEMS),

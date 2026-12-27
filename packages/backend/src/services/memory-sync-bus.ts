@@ -288,6 +288,7 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 		origin: "ask_user",
 		action: archiveIds.length > 0 ? "supersede" : "add",
 		summary: entry.suggestedTitle,
+		targetId: `file:${entry.suggestedLayer}:${applied.file}`,
 		affectedFiles: [applied.file],
 		archiveIds,
 		revisionIds: typeof applied.revisionId === "number" ? [applied.revisionId] : [],

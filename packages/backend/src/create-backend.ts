@@ -18,6 +18,7 @@ import type { McpServicePort } from "./mcp/service";
 import { canonicalProjectId } from "./project-id";
 import { createDroneRuntime } from "./runtime";
 import type { ApprovalService } from "./services/approvals";
+import { createAskUserAutoApplyDeps } from "./services/ask-user-memory-bridge";
 import { BotService, type BotServicePort } from "./services/bots";
 import { type ComputeExecutor, ComputeService, type ComputeServicePort } from "./services/compute";
 import {
@@ -107,6 +108,8 @@ export interface BackendServices {
 	localEmbed?: HostLocalEmbedBridge;
 	/** Pending pi-core proposals & user-outcome feedback bridge (HarnessHost). */
 	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
+	/** Injects the daemon's shared memory sync bus & ask_user auto-apply handler into HarnessHost. */
+	attachMemorySyncBus?: (syncBus: import("./services/memory-sync-bus").MemorySyncBus) => void;
 	/** Renderer-facing projection over the durable B1 compute service. */
 	computeAdapter: ComputeHostAdapter;
 	completeSummary?: SummaryCompletion;
@@ -340,6 +343,12 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		localLaya: sessions.fastbrain?.localLaya,
 		localEmbed,
 		decisionFeedback: sessions.harness,
+		attachMemorySyncBus: (syncBus) => {
+			sessions.harness.setMemorySyncBus(syncBus);
+			sessions.harness.setAskUserMemory(
+				createAskUserAutoApplyDeps({ agentDir: getAgentDir(), piCore: sessions.harness.piCore, syncBus }),
+			);
+		},
 		memory: createMemoryServicePort(sessions.harness.piCore, { agentDir: () => getAgentDir() }),
 		computeAdapter,
 		completeSummary: summaryCompleter(() => sessions.getModelRuntime(), resolveUnifiedSummaryModel),

@@ -222,3 +222,42 @@ describe("recall-memory-provider: Cross-Project Isolation Red-Team", () => {
 		expect(degraded.candidates.map((c) => c.title)).toEqual(["Project A rule"]);
 	});
 });
+
+it("activates registerMemoryRecallProvider via packages/harness/src/extension.ts default entry", async () => {
+	const root = makeTempDir("ext-mem-recall-");
+	const globalDir = join(root, "global-mem");
+	writeMemFile(
+		globalDir,
+		"global_workflow.md",
+		"---\nname: Global RNA-seq workflow\n---\nAlways run Salmon quantification before DESeq2",
+	);
+	const prevGlobal = process.env.PI_CORE_GLOBAL_MEMORY_DIR;
+	process.env.PI_CORE_GLOBAL_MEMORY_DIR = globalDir;
+	try {
+		const { default: droneHarness } = await import("../extension.ts");
+		const pi = makeEventBusPi();
+		Object.assign(pi, {
+			on: () => undefined,
+			registerTool: () => undefined,
+			registerCommand: () => undefined,
+			appendEntry: () => undefined,
+			getActiveTools: () => [],
+		});
+		droneHarness(pi);
+		const coarse = await collectCoarseCandidates(
+			pi,
+			[],
+			"Salmon quantification DESeq2 workflow",
+			{ needVault: false, needSessionRecall: true, needTemporal: false },
+			500,
+			{ cwd: root, projectTrusted: false },
+			{ includeLocal: false },
+		);
+		expect(
+			coarse.candidates.some((c) => c.title === "Global RNA-seq workflow" && c.source === "memory"),
+		).toBe(true);
+	} finally {
+		if (prevGlobal === undefined) delete process.env.PI_CORE_GLOBAL_MEMORY_DIR;
+		else process.env.PI_CORE_GLOBAL_MEMORY_DIR = prevGlobal;
+	}
+});

@@ -4,6 +4,7 @@ import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { canonicalProjectId, normalizeProjectId } from "../project-id";
 import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
+import type { AskUserAutoApplyDeps, MemorySyncBus } from "../services/memory-sync-bus";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
@@ -153,6 +154,8 @@ export class HarnessHost {
 		"recordOutcome"
 	>;
 	localEmbed?: HostLocalEmbedBridge;
+	private memorySyncBus: MemorySyncBus | undefined;
+	private askUserMemory: AskUserAutoApplyDeps | undefined;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
@@ -185,6 +188,14 @@ export class HarnessHost {
 
 	setCapabilityAcquire(capabilityAcquire: CapabilityAcquireBridgeDeps | undefined): void {
 		this.capabilityAcquire = capabilityAcquire;
+	}
+
+	setMemorySyncBus(memorySyncBus: MemorySyncBus | undefined): void {
+		this.memorySyncBus = memorySyncBus;
+	}
+
+	setAskUserMemory(askUserMemory: AskUserAutoApplyDeps | undefined): void {
+		this.askUserMemory = askUserMemory;
 	}
 
 	listPendingMemoryProposals(filter?: MemoryProposalListFilter): readonly PendingMemoryProposal[] {
@@ -245,6 +256,8 @@ export class HarnessHost {
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			...(this.capabilityAcquire ? { capabilityAcquire: this.capabilityAcquire } : {}),
 			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
+			...(this.memorySyncBus ? { memorySyncBus: this.memorySyncBus } : {}),
+			...(this.askUserMemory ? { askUserMemory: this.askUserMemory } : {}),
 			recordMemoryAccess: (keys, candidates, sessionCwd) => {
 				void this.piCore
 					.lib()

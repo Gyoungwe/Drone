@@ -15,10 +15,16 @@ import * as SyncBus from "../../services/memory-sync-bus";
 import { hashMemoryProjectPath, MemoryVectorCache } from "../../services/memory-vector-cache";
 import type * as Nsh from "../types";
 import { NshHostError } from "../types";
+import {
+	demoteCoreProfile,
+	resolveActivityLockTarget,
+	toggleCoreProfileLockById,
+	toggleLayer1FileLock,
+} from "./memory-lifecycle-ops";
 
-const CORE_FILE = "core-profile.md";
+export const CORE_FILE = "core-profile.md";
 const CORE_MAX_GLOBAL = 30;
-const CORE_ID_RE = /^cp_[0-9a-f]{8}$/u;
+export const CORE_ID_RE = /^cp_[0-9a-f]{8}$/u;
 const asObj = <T>(v: unknown): T => (v && typeof v === "object" ? v : {}) as T;
 
 type CoreLoc = { layer: "global" | "project"; projectPath?: string; globalDir?: string };
@@ -27,6 +33,7 @@ type CoreUpsertRes = { item: RawCore; demoted?: { file: string; archiveId: strin
 interface PiCoreLifecycleApi extends ActivityLog.UndoArchiveBridge {
 	readCoreProfile?(loc: CoreLoc): { items: readonly RawCore[] };
 	upsertCoreProfile?(loc: CoreLoc, input: Record<string, unknown>, opts?: { actor?: string }): CoreUpsertRes;
+	removeCoreProfileItem?(loc: CoreLoc, id: string, actor?: string): RawCore | null;
 	toggleCoreProfileLock?(loc: CoreLoc, id: string, locked: boolean): RawCore;
 	toggleMemoryLock?(loc: CoreLoc, file: string, locked: boolean): { file: string; locked: boolean };
 	listArchiveEntries?(
@@ -43,8 +50,8 @@ export interface MemoryLifecycleDeps {
 	readonly vectorCache?: MemoryVectorCache;
 	readonly loadPiCore?: () => Promise<PiCoreLifecycleApi | undefined>;
 }
-type LifecycleRuntime = ReturnType<typeof makeLifecycleRuntime>;
-const layerDir = (agentDir: string, layer: "global" | "project", cwd?: string) =>
+export type LifecycleRuntime = ReturnType<typeof makeLifecycleRuntime>;
+export const layerDir = (agentDir: string, layer: "global" | "project", cwd?: string) =>
 	layer === "project" && cwd ? join(cwd, ".pi", "pi-core", "memory") : resolveGlobalMemoryDir({ agentDir });
 const mapError = (err: unknown): never => {
 	if (err instanceof NshHostError) throw err;
@@ -94,6 +101,7 @@ async function upsertCore(rt: LifecycleRuntime, input: Nsh.UpsertCoreProfileInpu
 		origin: "user_manual",
 		action: demoted ? "demote_core" : "promote_core",
 		summary: `核心画像：${saved.text.slice(0, 80)}`,
+		targetId: saved.id,
 		affectedFiles: demoted ? [CORE_FILE, demoted.file] : [CORE_FILE],
 		archiveIds: demoted ? [demoted.archiveId] : [],
 	});
@@ -107,43 +115,22 @@ async function toggleLock(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Toggl
 	const id = String(rawId ?? "").trim();
 	if (!id || typeof locked !== "boolean")
 		throw new NshHostError("INVALID_ARGS", "id and boolean locked are required");
-	const [projectCwd, lib, updatedAt] = [
-		await rt.optCwd(rawCwd),
-		await rt.getPiCore(),
-		new Date().toISOString(),
-	];
+	const [projectCwd, updatedAt] = [await rt.optCwd(rawCwd), new Date().toISOString()];
+	if (id.startsWith("act_")) {
+		const target = await resolveActivityLockTarget(rt, id, projectCwd);
+		if (target.kind === "core")
+			await toggleCoreProfileLockById(rt, target.id, locked, updatedAt, target.projectCwd);
+		else await toggleLayer1FileLock(rt, target.layer, target.file, locked, target.projectCwd);
+		return { id, locked, updatedAt };
+	}
 	if (id.startsWith("cp_")) {
-		if (!CORE_ID_RE.test(id)) throw new NshHostError("INVALID_ARGS", `Invalid core profile id: ${id}`);
-		for (const layer of projectCwd ? (["project", "global"] as const) : (["global"] as const)) {
-			const cwd = layer === "project" ? projectCwd : undefined;
-			const dir = layerDir(rt.ctx.agentDir, layer, cwd);
-			let ok = false;
-			if (!lib?.toggleCoreProfileLock)
-				ok = Conflicts.toggleCoreProfileLockFallback(dir, layer, id, locked, updatedAt, cwd);
-			else
-				try {
-					lib.toggleCoreProfileLock(rt.makeLoc(layer, cwd), id, locked);
-					ok = true;
-				} catch (err) {
-					if ((err as { code?: unknown })?.code === "SYMLINK_REFUSED") throw err;
-				}
-			if (ok) {
-				rt.emitSync("core_profile", "lock", `${locked ? "加锁" : "解锁"}核心铁律 ${id}`, cwd);
-				return { id, locked, updatedAt };
-			}
-		}
-		throw new NshHostError("NOT_FOUND", `Core profile item not found: ${id}`);
+		await toggleCoreProfileLockById(rt, id, locked, updatedAt, projectCwd);
+		return { id, locked, updatedAt };
 	}
 	const ref = rt.deps.decodeRefId(id);
 	if (ref?.kind !== "file" || !isSafeMemoryEntryFile(ref.file))
 		throw new NshHostError("INVALID_ARGS", `Unsupported lock id: ${id}`);
-	const targetCwd =
-		ref.layer === "project"
-			? await rt.deps.resolveMemoryCwd(rt.ctx, projectCwd ?? rt.ctx.defaultCwd)
-			: undefined;
-	if (lib?.toggleMemoryLock) lib.toggleMemoryLock(rt.makeLoc(ref.layer, targetCwd), ref.file, locked);
-	else Conflicts.toggleLayer1LockFallback(layerDir(rt.ctx.agentDir, ref.layer, targetCwd), ref.file, locked);
-	rt.emitSync(ref.layer, "lock", `${locked ? "加锁" : "解锁"}记忆 ${ref.file}`, targetCwd);
+	await toggleLayer1FileLock(rt, ref.layer, ref.file, locked, projectCwd);
 	return { id, locked, updatedAt };
 }
 async function listArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.MemoryArchiveEntry[]> {
@@ -326,6 +313,7 @@ export function createMemoryLifecycleHandlers(
 			return { global, project, maxTotal: CORE_MAX_GLOBAL };
 		},
 		"memory.upsertCoreProfile": (r) => upsertCore(rt, asObj<Nsh.UpsertCoreProfileInput>(r)),
+		"memory.demoteCoreProfile": (r) => demoteCoreProfile(rt, r),
 		"memory.toggleLock": (r) => toggleLock(rt, r),
 		"memory.listActivity": async (r) => {
 			const i = asObj<Nsh.ListMemoryActivityInput>(r);
