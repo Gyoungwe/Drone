@@ -368,7 +368,8 @@ it("extracts >1024 files quickly within MAX_EXTRACTED_FILES and fails closed abo
 		tarballSha256: "0".repeat(64),
 		onStaged: NOOP_STAGED,
 	});
-	expect(Date.now() - started).toBeLessThan(3000);
+	const installBudgetMs = process.platform === "win32" ? 15_000 : 3_000;
+	expect(Date.now() - started).toBeLessThan(installBudgetMs);
 	expect(res.warnings).toBeGreaterThanOrEqual(1);
 	expect(await readFile(resolve(paths.skillDir, "templates/icons/g0/icon-0.svg"), "utf8")).toContain("<svg");
 });

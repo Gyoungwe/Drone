@@ -30,6 +30,16 @@ function makeTempDir(): string {
 	return dir;
 }
 
+function tryFileSymlinkSync(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath);
+		return true;
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw err;
+	}
+}
+
 afterEach(() => {
 	vi.mocked(readFileSync).mockClear();
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -127,14 +137,15 @@ it("caches Layer 1 and Core Profile lock state by (path, mtimeMs, size), invalid
 	const outside = join(root, "outside.md");
 	writeFileSync(outside, "---\nlocked: true\n---\nSecret\n", "utf8");
 	unlinkSync(layer1Path);
-	symlinkSync(outside, layer1Path);
-	vi.mocked(readFileSync).mockClear();
-	const afterSymlink = (await handlers["memory.listActivity"]?.({ limit: 10 })) as Array<{
-		activityId: string;
-		locked?: boolean;
-	}>;
-	expect(afterSymlink.find((r) => r.activityId === actFile.activityId)?.locked).toBeUndefined();
-	expect(readCallsFor(layer1Path)).toBe(0);
+	if (tryFileSymlinkSync(outside, layer1Path)) {
+		vi.mocked(readFileSync).mockClear();
+		const afterSymlink = (await handlers["memory.listActivity"]?.({ limit: 10 })) as Array<{
+			activityId: string;
+			locked?: boolean;
+		}>;
+		expect(afterSymlink.find((r) => r.activityId === actFile.activityId)?.locked).toBeUndefined();
+		expect(readCallsFor(layer1Path)).toBe(0);
+	}
 });
 
 it("strips YAML frontmatter into a clean archive excerpt while restoreArchive preserves exact original bytes", async () => {

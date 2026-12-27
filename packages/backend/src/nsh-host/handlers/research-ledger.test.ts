@@ -134,7 +134,17 @@ function makeSampleSnapshot(projectDir: string): ResearchLedgerSnapshot {
 	};
 }
 
-function seedExportWorkspace(): { root: string; projectDir: string } {
+function tryFileSymlinkSync(target: string, path: string): boolean {
+	try {
+		symlinkSync(target, path);
+		return true;
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw err;
+	}
+}
+
+function seedExportWorkspace(): { root: string; projectDir: string; hasEscapeSymlink: boolean } {
 	const root = mkdtempSync(join(tmpdir(), "drone-ledger-export-"));
 	tempDirs.push(root);
 	const projectDir = join(root, "study-alpha");
@@ -168,13 +178,13 @@ function seedExportWorkspace(): { root: string; projectDir: string } {
 	writeFileSync(join(projectDir, "reads.fastq"), "@SEQ_ID\nACGT\n+\nIIII\n");
 	writeFileSync(join(projectDir, "DATA.FASTQ"), "@SEQ\nACGT\n+\nIIII\n");
 	writeFileSync(join(projectDir, "variants.VCF.GZ"), "gz");
-	symlinkSync(outsideFile, join(projectDir, "analysis", "escape_link.py"));
+	const hasEscapeSymlink = tryFileSymlinkSync(outsideFile, join(projectDir, "analysis", "escape_link.py"));
 	writeFileSync(
 		join(projectDir, "figs", "volcano.png"),
 		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]),
 	);
 	writeLedger(projectDir, makeSampleSnapshot(projectDir));
-	return { root, projectDir };
+	return { root, projectDir, hasEscapeSymlink };
 }
 
 function extractAndVerifyZip(zipPath: string, extractDir: string): void {
@@ -189,7 +199,7 @@ function extractAndVerifyZip(zipPath: string, extractDir: string): void {
 }
 
 it("exports a verified ZIP with Verdict-First REPORT.md, exact SHA-256 manifest, deduplicates whitespace paths, skips unsafe files, and redacts secrets", async () => {
-	const { root, projectDir } = seedExportWorkspace();
+	const { root, projectDir, hasEscapeSymlink } = seedExportWorkspace();
 	const handlers = createResearchLedgerHandlers(makeCtx(projectDir));
 	const loaded = (await handlers["researchLedger.get"]?.({ projectDir })) as ResearchLedgerSnapshot | null;
 	expect(loaded?.currentVerdict).toBe("signal_detected");
@@ -203,15 +213,8 @@ it("exports a verified ZIP with Verdict-First REPORT.md, exact SHA-256 manifest,
 	expect(exported.redactedCount).toBeGreaterThan(0);
 	expect(exported.skippedFiles.map((s) => s.path)).toEqual(
 		expect.arrayContaining([
-			"analysis/escape_link.py",
-			".env",
-			"sub/.env.local",
-			".envrc",
-			"KEY.PEM",
-			".GIT/config",
-			"reads.fastq",
-			"DATA.FASTQ",
-			"variants.VCF.GZ",
+			...(hasEscapeSymlink ? ["analysis/escape_link.py"] : []),
+			...`.env,sub/.env.local,.envrc,KEY.PEM,.GIT/config,reads.fastq,DATA.FASTQ,variants.VCF.GZ`.split(","),
 		]),
 	);
 	expect(sha256(readFileSync(exported.zipPath))).toBe(exported.sha256);
@@ -246,17 +249,21 @@ it("rejects in-project symlink targets and symlink export directories without ov
 	const originalReadme = "# Do not overwrite\n";
 	writeFileSync(readmePath, originalReadme, "utf8");
 	mkdirSync(join(projectDir, "exports"), { recursive: true });
-	symlinkSync(readmePath, join(projectDir, "exports", "out.zip"));
-
 	const handlers = createResearchLedgerHandlers(makeCtx(projectDir));
-	await expect(
-		handlers["researchLedger.exportBundle"]?.({ projectDir, outputPath: "exports/out.zip" }),
-	).rejects.toMatchObject({ code: "INVALID_PATH" });
-	expect(readFileSync(readmePath, "utf8")).toBe(originalReadme);
+	if (tryFileSymlinkSync(readmePath, join(projectDir, "exports", "out.zip"))) {
+		await expect(
+			handlers["researchLedger.exportBundle"]?.({ projectDir, outputPath: "exports/out.zip" }),
+		).rejects.toMatchObject({ code: "INVALID_PATH" });
+		expect(readFileSync(readmePath, "utf8")).toBe(originalReadme);
+	}
 
 	const otherDir = join(projectDir, "otherDir");
 	mkdirSync(otherDir, { recursive: true });
-	symlinkSync(otherDir, join(projectDir, "exports-link"));
+	symlinkSync(
+		otherDir,
+		join(projectDir, "exports-link"),
+		process.platform === "win32" ? "junction" : undefined,
+	);
 	await expect(
 		handlers["researchLedger.exportBundle"]?.({ projectDir, outputPath: "exports-link/bundle.zip" }),
 	).rejects.toMatchObject({ code: "INVALID_PATH" });

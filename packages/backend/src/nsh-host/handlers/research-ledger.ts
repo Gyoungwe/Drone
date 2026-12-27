@@ -1,4 +1,4 @@
-import { constants, type FSWatcher, watch } from "node:fs";
+import { constants, type FSWatcher, lstatSync, realpathSync, watch } from "node:fs";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
@@ -133,17 +133,45 @@ async function assertNoSymlinkSegmentsFromRoot(baseDir: string, candidate: strin
 	}
 }
 
+function canonicalizeWithNearestAncestor(targetPath: string): string {
+	const abs = resolve(targetPath);
+	const trailing: string[] = [];
+	let current = abs;
+	while (!lstatSync(current, { throwIfNoEntry: false })) {
+		const parent = dirname(current);
+		if (parent === current) break;
+		trailing.unshift(current.slice(parent.length).replace(/^[\\/]+/, ""));
+		current = parent;
+	}
+	try {
+		const realBase = realpathSync.native(current);
+		return trailing.length > 0 ? join(realBase, ...trailing) : realBase;
+	} catch {
+		return abs;
+	}
+}
+
 async function findContainingRoot(
 	realProjectDir: string,
 	roots: readonly string[],
 	candidate: string,
-): Promise<string | null> {
+): Promise<{ readonly root: string; readonly candidate: string } | null> {
 	const candidates = [realProjectDir, ...roots.map((r) => resolve(r))];
+	const canonicalCandidate = canonicalizeWithNearestAncestor(candidate);
 	for (const root of candidates) {
-		if (isInsideDir(root, candidate) && resolve(root) !== resolve(candidate)) return root;
+		if (isInsideDir(root, candidate) && resolve(root) !== resolve(candidate)) {
+			return { root, candidate };
+		}
 		const realRoot = await realpath(root).catch(() => null);
 		if (realRoot && isInsideDir(realRoot, candidate) && resolve(realRoot) !== resolve(candidate)) {
-			return realRoot;
+			return { root: realRoot, candidate };
+		}
+		if (
+			realRoot &&
+			isInsideDir(realRoot, canonicalCandidate) &&
+			resolve(realRoot) !== resolve(canonicalCandidate)
+		) {
+			return { root: realRoot, candidate: canonicalCandidate };
 		}
 	}
 	return null;
@@ -168,12 +196,13 @@ async function resolveSafeExportZipPath(
 		candidate = isAbsolute(trimmed) ? resolve(trimmed) : resolve(realProjectDir, trimmed);
 	}
 	const roots = allowedWorkspaceRoots(ctx);
-	const baseRoot = await findContainingRoot(realProjectDir, roots, candidate);
-	if (!baseRoot) {
+	const matched = await findContainingRoot(realProjectDir, roots, candidate);
+	if (!matched) {
 		throw new NshHostError("PATH_OUTSIDE_WORKSPACE", `Export path is outside workspace roots: ${candidate}`);
 	}
-	await assertNoSymlinkSegmentsFromRoot(baseRoot, candidate);
-	const checked = await assertPathWithinRoots(candidate, roots);
+	const { root: baseRoot, candidate: effectiveCandidate } = matched;
+	await assertNoSymlinkSegmentsFromRoot(baseRoot, effectiveCandidate);
+	const checked = await assertPathWithinRoots(effectiveCandidate, roots);
 	await publicPath(ctx, checked);
 	assertAllowedAttachmentLocation(checked);
 
@@ -186,7 +215,7 @@ async function resolveSafeExportZipPath(
 	const zipPath = join(realParent, basename(checked));
 
 	const beforeCommit = async () => {
-		await assertNoSymlinkSegmentsFromRoot(baseRoot, candidate);
+		await assertNoSymlinkSegmentsFromRoot(baseRoot, effectiveCandidate);
 		const verified = await assertPathWithinRoots(zipPath, roots);
 		await publicPath(ctx, verified);
 		assertAllowedAttachmentLocation(verified);

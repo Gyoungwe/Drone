@@ -3,4 +3,6 @@ export {
 	type AtomicWriteSyncOptions,
 	atomicWriteFile,
 	atomicWriteFileSync,
+	renameSyncWithWinRetry,
+	renameWithWinRetry,
 } from "@gyoungwe/drone-contracts/atomic-write";

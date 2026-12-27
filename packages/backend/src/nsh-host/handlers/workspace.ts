@@ -15,6 +15,7 @@ import {
 	type RpcHandler,
 	type WorkspaceEntry,
 } from "../types";
+import { buildUnifiedDiff } from "./unified-diff";
 import { readWorkspaceImageThumbnail } from "./workspace-image-thumbnail";
 import { createWorkspaceOsHandlers } from "./workspace-os-actions";
 import {
@@ -130,32 +131,11 @@ export async function workspacePath(ctx: NshHostContext, path: string, recursive
 	return publicPath(ctx, await assertPathWithinRoots(path, ctx.workspaceRoots), recursive);
 }
 
-const PROTECTED_SYSTEM_ROOTS = new Set([
-	"/",
-	"/etc",
-	"/usr",
-	"/bin",
-	"/sbin",
-	"/var",
-	"/tmp",
-	"/opt",
-	"/dev",
-	"/proc",
-	"/sys",
-	"/boot",
-	"/lib",
-	"/root",
-	"/home",
-	"/private",
-	"/private/etc",
-	"/private/var",
-	"/private/tmp",
-	"/system",
-	"/library",
-	"/applications",
-	"/users",
-	"/volumes",
-]);
+const PROTECTED_SYSTEM_ROOTS = new Set(
+	"/,/etc,/usr,/bin,/sbin,/var,/tmp,/opt,/dev,/proc,/sys,/boot,/lib,/root,/home,/private,/private/etc,/private/var,/private/tmp,/system,/library,/applications,/users,/volumes".split(
+		",",
+	),
+);
 
 export function isProtectedRoot(root: string): boolean {
 	const normRoot = resolve(root);
@@ -310,25 +290,7 @@ export async function resolveReadFilePath(
 	throw new NshHostError("INVALID_PATH", "Relative workspace path requires cwd or a unique workspace root");
 }
 
-export function buildUnifiedDiff(path: string, before: string, after: string): string {
-	if (before === after) return "";
-	const beforeLines = before.split("\n");
-	const afterLines = after.split("\n");
-	const header = [`--- a/${path}`, `+++ b/${path}`, `@@ -1,${beforeLines.length} +1,${afterLines.length} @@`];
-	const body: string[] = [];
-	const maxLen = Math.max(beforeLines.length, afterLines.length);
-	for (let i = 0; i < maxLen; i += 1) {
-		const prev = beforeLines[i];
-		const next = afterLines[i];
-		if (prev === next) {
-			if (prev !== undefined) body.push(` ${prev}`);
-		} else {
-			if (prev !== undefined) body.push(`-${prev}`);
-			if (next !== undefined) body.push(`+${next}`);
-		}
-	}
-	return [...header, ...body].join("\n");
-}
+export { buildUnifiedDiff };
 
 export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	return {
