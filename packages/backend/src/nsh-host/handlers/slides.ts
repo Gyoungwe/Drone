@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import type * as proto from "@gyoungwe/drone-contracts/nsh-protocol";
 import { registerActiveSlidesBridgeHost } from "../../extensions/slides-bridge";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
+import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { hasControlChars } from "./skills-security";
 import { createSlideThumbnailCache, readSlidePreview, scanDeckArtifacts } from "./slides-deck-scanner";
 import { createSlideEditRpcHandlers } from "./slides-edit-rpc";
@@ -22,6 +24,67 @@ import {
 import { createSlidesWatcher, type SlidesWatcherOptions } from "./slides-watcher";
 
 const OS_OPEN_TIMEOUT_MS = 10_000;
+const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+async function hasPersistedDeckSession(
+	sessions: NonNullable<NshHostContext["backend"]["sessions"]>,
+	sessionId: string,
+): Promise<boolean> {
+	if (sessions.listActiveSessionRuntime?.().some((rt) => rt.sessionId === sessionId)) return true;
+	try {
+		if (sessions.findSessionMeta) return Boolean(await sessions.findSessionMeta(sessionId));
+		if (sessions.listAllSessions) {
+			return (await sessions.listAllSessions()).some((m) => m.sessionId === sessionId);
+		}
+		return false;
+	} catch {
+		// Fail closed on lookup error: never risk creating a duplicate JSONL for an existing session.
+		return true;
+	}
+}
+
+async function ensureDeckSessionReady(ctx: NshHostContext, deck: proto.SlideDeckRecord): Promise<void> {
+	const sessionId = deck.sessionId?.trim();
+	if (!sessionId || sessionId === "." || sessionId.includes("..") || !SAFE_SESSION_ID_RE.test(sessionId))
+		return;
+	if (typeof deck.workspaceCwd !== "string" || !deck.workspaceCwd.trim() || deck.workspaceCwd.includes("\0"))
+		return;
+	const sessions = ctx.backend.sessions;
+	if (!sessions || (await hasPersistedDeckSession(sessions, sessionId))) return;
+	const safeCwd = `--${resolve(deck.workspaceCwd)
+		.replace(/^[/\\]/u, "")
+		.replaceAll(/[/\\:]/gu, "-")}--`;
+	const sessionsRoot = resolve(ctx.agentDir, "sessions");
+	const dir = resolve(sessionsRoot, safeCwd);
+	if (!isWithinDirectory(dir, sessionsRoot)) return;
+	await assertNoSymlinkAncestors(dir);
+	await mkdir(dir, { recursive: true, mode: 0o700 });
+	const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+	if (!dirStat?.isDirectory() || dirStat.isSymbolicLink()) return;
+	if (!isWithinDirectory(fs.realpathSync(dir), fs.realpathSync(sessionsRoot))) return;
+	const suffix = `_${sessionId}.jsonl`;
+	if ((await readdir(dir)).some((name) => name.endsWith(suffix))) return;
+	const createdMs =
+		typeof deck.createdAt === "number" && Number.isFinite(deck.createdAt) ? deck.createdAt : Date.now();
+	const parsedDate = new Date(createdMs);
+	const iso = Number.isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString();
+	const filePath = resolve(dir, `${iso.replaceAll(/[:.]/gu, "-")}${suffix}`);
+	if (!isWithinDirectory(filePath, dir)) return;
+	const header = JSON.stringify({
+		type: "session",
+		version: 3,
+		id: sessionId,
+		timestamp: iso,
+		cwd: deck.workspaceCwd,
+	});
+	const title = typeof deck.title === "string" ? deck.title.replaceAll(/[\r\n]+/gu, " ").trim() : "";
+	const info = title
+		? `\n${JSON.stringify({ type: "session_info", id: randomUUID().slice(0, 8), parentId: null, timestamp: iso, name: title })}`
+		: "";
+	await writeFile(filePath, `${header}${info}\n`, { flag: "wx", mode: 0o600 }).catch((err: unknown) => {
+		if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+	});
+}
 
 export type SlidesOsOpenFn = (file: string, args: readonly string[]) => Promise<void>;
 
@@ -122,6 +185,12 @@ async function createDeckImpl(
 		if (createSession) {
 			return createSession(workspaceCwd, input.title.trim());
 		}
+		if (ctx.invokeRpc && ctx.backend.sessions?.createSession) {
+			const created = (await ctx.invokeRpc("sessions.create", [
+				{ cwd: workspaceCwd, title: input.title.trim() },
+			])) as { id?: string } | undefined;
+			if (created?.id) return created.id;
+		}
 		if (ctx.backend.sessions?.createSession) {
 			const meta = await ctx.backend.sessions.createSession({ cwd: workspaceCwd });
 			await ctx.backend.sessions.setSessionName?.(meta.sessionId, input.title.trim()).catch(() => undefined);
@@ -175,8 +244,9 @@ function createSlideBaseHandlers(args: {
 		"slides.createDeck": (raw) => createDeckImpl(ctx, store, paths, deps.createSession, raw),
 		"slides.updateDeck": (raw) =>
 			store.updateDeckRecord(asObj(raw) as Parameters<typeof store.updateDeckRecord>[0]),
-		"slides.getDeckSnapshot": (raw) => {
+		"slides.getDeckSnapshot": async (raw) => {
 			const { input, deck } = deckOf(raw);
+			await ensureDeckSessionReady(ctx, deck);
 			const rev = input.watch ? watcher.watchDeck(deck.id, deck.deckDir) : watcher.getRevision(deck.id);
 			return scanDeckArtifacts(deck, rev);
 		},

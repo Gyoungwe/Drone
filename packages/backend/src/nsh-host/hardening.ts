@@ -21,7 +21,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Single-source development integrity pins (env override captured before sanitizeEnv).
-export const DEV_ENTRY_SHA256 = "2f653e8d3a2d2537217806afca7d393eb0b58f9a9e80734d25c6c3e8663494ac";
+export const DEV_ENTRY_SHA256 = "79352cb789cae19978ab48f151559a1aca649f7d4a46662bef7107805d7a5208";
 export const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const envEntrySha = process.env.DRONE_NSH_DEV_ENTRY_SHA256?.trim();
 const envPreloadSha = process.env.DRONE_NSH_DEV_PRELOAD_SHA256?.trim();
@@ -89,38 +89,32 @@ function sha256Equal(actualHex: string, expectedHex: string): boolean {
 	return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function assertRegularFile(filePath: string, label: string): void {
-	let st: ReturnType<typeof lstatSync>;
-	try {
-		st = lstatSync(filePath);
-	} catch {
-		throw new NshHostError("INSECURE_RUNTIME", `${label} is missing: ${filePath}`);
-	}
-	if (st.isSymbolicLink() || !st.isFile()) {
-		throw new NshHostError("INSECURE_RUNTIME", `${label} must be a non-symlink regular file`);
-	}
+function failRuntime(message: string): never {
+	throw new NshHostError("INSECURE_RUNTIME", message);
 }
 
-function assertRegularDir(dirPath: string, label: string): void {
-	let st: ReturnType<typeof lstatSync>;
-	try {
-		st = lstatSync(dirPath);
-	} catch {
-		throw new NshHostError("INSECURE_RUNTIME", `${label} is missing: ${dirPath}`);
-	}
-	if (st.isSymbolicLink() || !st.isDirectory()) {
-		throw new NshHostError("INSECURE_RUNTIME", `${label} must be a non-symlink directory`);
-	}
+function getEnv(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
+	if (platform !== "win32") return env[key];
+	const lower = key.toLowerCase();
+	return Object.entries(env).find(([k]) => k.toLowerCase() === lower)?.[1];
+}
+
+function assertRegularEntry(targetPath: string, kind: "file" | "dir", label: string): void {
+	const st = lstatSync(targetPath, { throwIfNoEntry: false });
+	if (!st) failRuntime(`${label} is missing: ${targetPath}`);
+	if (st.isSymbolicLink() || (kind === "file" ? !st.isFile() : !st.isDirectory()))
+		failRuntime(`${label} must be a non-symlink ${kind === "file" ? "regular file" : "directory"}`);
 }
 
 function sameFilePath(actualPath: string, expectedPath: string, platform: NodeJS.Platform): boolean {
 	const normalize = (p: string): string => {
-		let resolved: string;
-		try {
-			resolved = realpathSync(p);
-		} catch {
-			resolved = resolve(p);
-		}
+		const resolved = (() => {
+			try {
+				return realpathSync(p);
+			} catch {
+				return resolve(p);
+			}
+		})();
 		return platform === "win32" ? resolved.toLowerCase() : resolved;
 	};
 	return normalize(actualPath) === normalize(expectedPath);
@@ -128,21 +122,16 @@ function sameFilePath(actualPath: string, expectedPath: string, platform: NodeJS
 
 export function resolveHostLayout(options: ResolveHostLayoutOptions = {}): HostLayout {
 	const env = options.env ?? process.env;
-	const checkExists = options.exists ?? existsSync;
 	const rawEntryUrl = options.entryUrl ?? import.meta.url;
-	const selfPath = fileURLToPath(rawEntryUrl);
-	const selfDir = dirname(selfPath);
+	const selfDir = dirname(fileURLToPath(rawEntryUrl));
 	const explicitBundleDir = env.DRONE_NSH_HOST_BUNDLE_DIR?.trim();
-	const hasSiblingManifest = checkExists(join(selfDir, "host-manifest.json"));
-	const isPackaged = env.DRONE_NSH_PACKAGED === "1" || Boolean(explicitBundleDir) || hasSiblingManifest;
-
-	if (isPackaged) {
+	const hasSibling = (options.exists ?? existsSync)(join(selfDir, "host-manifest.json"));
+	if (env.DRONE_NSH_PACKAGED === "1" || Boolean(explicitBundleDir) || hasSibling) {
 		const bundleDir = explicitBundleDir ? resolve(explicitBundleDir) : selfDir;
-		const manifestPath = join(bundleDir, "host-manifest.json");
 		return {
 			mode: "packaged",
 			bundleDir,
-			manifestPath,
+			manifestPath: join(bundleDir, "host-manifest.json"),
 			entryPath: join(bundleDir, "nsh-host.mjs"),
 			extensionRoots: [
 				join(bundleDir, "extension-packages", "node_modules"),
@@ -151,7 +140,6 @@ export function resolveHostLayout(options: ResolveHostLayoutOptions = {}): HostL
 			bundledBotsDir: join(bundleDir, "harness", "agents"),
 		};
 	}
-
 	const baseUrl = new URL(rawEntryUrl);
 	return {
 		mode: "development",
@@ -166,16 +154,14 @@ export function resolveHostLayout(options: ResolveHostLayoutOptions = {}): HostL
 }
 
 export function readHostManifest(manifestPath: string): HostManifest {
-	assertRegularFile(manifestPath, "Host manifest");
+	assertRegularEntry(manifestPath, "file", "Host manifest");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
 	} catch {
-		throw new NshHostError("INSECURE_RUNTIME", "Host manifest is not valid JSON");
+		failRuntime("Host manifest is not valid JSON");
 	}
-	if (!parsed || typeof parsed !== "object") {
-		throw new NshHostError("INSECURE_RUNTIME", "Host manifest must be an object");
-	}
+	if (!parsed || typeof parsed !== "object") failRuntime("Host manifest must be an object");
 	const record = parsed as Record<string, unknown>;
 	if (
 		record.schemaVersion !== 1 ||
@@ -187,14 +173,12 @@ export function readHostManifest(manifestPath: string): HostManifest {
 		!record.agents ||
 		typeof record.agents !== "object" ||
 		Array.isArray(record.agents)
-	) {
-		throw new NshHostError("INSECURE_RUNTIME", "Host manifest schema is invalid");
-	}
+	)
+		failRuntime("Host manifest schema is invalid");
 	const agents: Record<string, string> = {};
 	for (const [name, digest] of Object.entries(record.agents as Record<string, unknown>)) {
-		if (!SAFE_ENTRY_RE.test(name) || typeof digest !== "string" || !SHA256_RE.test(digest)) {
-			throw new NshHostError("INSECURE_RUNTIME", `Host manifest agent digest is invalid: ${name}`);
-		}
+		if (!SAFE_ENTRY_RE.test(name) || typeof digest !== "string" || !SHA256_RE.test(digest))
+			failRuntime(`Host manifest agent digest is invalid: ${name}`);
 		agents[name] = digest.toLowerCase();
 	}
 	return {
@@ -204,6 +188,51 @@ export function readHostManifest(manifestPath: string): HostManifest {
 		agents,
 		builtAt: record.builtAt,
 	};
+}
+
+interface VerifiedIntegrityRecord {
+	readonly mode: HostRuntimeMode;
+	readonly entryPath: string;
+	readonly entrySha256: string | null;
+	readonly skippedHashes: boolean;
+}
+const verifiedIntegrity = new WeakMap<HostIntegrityResult, VerifiedIntegrityRecord>();
+const envExpectedSha256 = () =>
+	Object.hasOwn(process.env, "DRONE_NSH_HOST_SHA256")
+		? (process.env.DRONE_NSH_HOST_SHA256?.trim() ?? "")
+		: undefined;
+function freezeIntegrity(result: HostIntegrityResult): HostIntegrityResult {
+	if (result.manifest) Object.freeze(Object.freeze(result.manifest).agents);
+	return Object.freeze(result);
+}
+function markVerified(result: HostIntegrityResult, rec: VerifiedIntegrityRecord): HostIntegrityResult {
+	const frozen = freezeIntegrity(result);
+	verifiedIntegrity.set(frozen, rec);
+	return frozen;
+}
+export function isVerifiedHostIntegrity(
+	result: HostIntegrityResult | undefined,
+	expected: Omit<HostIntegrityOptions, "read"> = {},
+): boolean {
+	const rec = result ? verifiedIntegrity.get(result) : undefined;
+	if (!rec) return false;
+	const layout = resolveHostLayout({ entryUrl: expected.entryUrl });
+	const mode = expected.mode ?? layout.mode;
+	if (rec.mode !== mode || rec.skippedHashes !== (mode === "development" && skipHashes)) return false;
+	const bundleDir = expected.bundleDir ?? layout.bundleDir;
+	const entryPath =
+		mode === "packaged" ? (bundleDir ? join(bundleDir, "nsh-host.mjs") : null) : layout.entryPath;
+	if (!entryPath || !sameFilePath(rec.entryPath, entryPath, process.platform)) return false;
+	const wantSha = expected.expectedSha256 ?? envExpectedSha256();
+	return wantSha === undefined || (rec.entrySha256 !== null && sha256Equal(rec.entrySha256, wantSha));
+}
+export function consumeVerifiedHostIntegrity(
+	result: HostIntegrityResult | undefined,
+	expected?: Omit<HostIntegrityOptions, "read">,
+): boolean {
+	if (!result || !isVerifiedHostIntegrity(result, expected)) return false;
+	verifiedIntegrity.delete(result);
+	return true;
 }
 
 export function assertHostIntegrity(
@@ -218,74 +247,58 @@ export function assertHostIntegrity(
 
 	if (mode === "packaged") {
 		const bundleDir = options.bundleDir ?? layout.bundleDir;
-		if (!bundleDir) {
-			throw new NshHostError("INSECURE_RUNTIME", "Packaged host bundle directory is required");
-		}
-		assertRegularDir(bundleDir, "Host bundle directory");
+		if (!bundleDir) failRuntime("Packaged host bundle directory is required");
+		assertRegularEntry(bundleDir, "dir", "Host bundle directory");
 		const manifest = readHostManifest(join(bundleDir, "host-manifest.json"));
 		const entryPath = join(bundleDir, manifest.entry);
-		assertRegularFile(entryPath, "Host entry");
+		assertRegularEntry(entryPath, "file", "Host entry");
 		const actualSha256 = createHash("sha256").update(readFileSync(entryPath)).digest("hex");
-		if (!sha256Equal(actualSha256, manifest.entrySha256)) {
-			throw new NshHostError("INSECURE_RUNTIME", "Host entry SHA-256 mismatch against host-manifest.json");
-		}
-		if (options.expectedSha256 !== undefined && !sha256Equal(actualSha256, options.expectedSha256)) {
-			throw new NshHostError("INSECURE_RUNTIME", "Host entry SHA-256 mismatch against DRONE_NSH_HOST_SHA256");
-		}
-		return { mode: "packaged", entrySha256: actualSha256, manifest };
+		if (!sha256Equal(actualSha256, manifest.entrySha256))
+			failRuntime("Host entry SHA-256 mismatch against host-manifest.json");
+		const expectedSha256 = options.expectedSha256 ?? envExpectedSha256();
+		if (expectedSha256 !== undefined && !sha256Equal(actualSha256, expectedSha256))
+			failRuntime("Host entry SHA-256 mismatch against DRONE_NSH_HOST_SHA256");
+		return markVerified(
+			{ mode: "packaged", entrySha256: actualSha256, manifest },
+			{ mode: "packaged", entryPath, entrySha256: actualSha256, skippedHashes: false },
+		);
 	}
 
 	if (skipHashes && !options.read) {
 		process.stderr.write("[nsh-host] development only, skipping entry SHA-256 checks\n");
-		return { mode: "development", entrySha256: null, manifest: null };
+		return markVerified(
+			{ mode: "development", entrySha256: null, manifest: null },
+			{ mode: "development", entryPath: layout.entryPath, entrySha256: null, skippedHashes: true },
+		);
 	}
 	const read = options.read ?? readFileSync;
 	for (const [url, digest] of devManifest) {
 		const actual = createHash("sha256").update(read(url)).digest("hex");
-		if (!sha256Equal(actual, digest)) {
-			throw new NshHostError("INSECURE_RUNTIME", "Host entry SHA-256 mismatch");
-		}
+		if (!sha256Equal(actual, digest)) failRuntime("Host entry SHA-256 mismatch");
 	}
-	return { mode: "development", entrySha256: activeDevEntrySha, manifest: null };
+	const result: HostIntegrityResult = { mode: "development", entrySha256: activeDevEntrySha, manifest: null };
+	return options.read
+		? freezeIntegrity(result)
+		: markVerified(result, {
+				mode: "development",
+				entryPath: layout.entryPath,
+				entrySha256: activeDevEntrySha,
+				skippedHashes: false,
+			});
 }
 
-const allowed = new Set([
-	"HOME",
-	"USER",
-	"LOGNAME",
-	"TMPDIR",
-	"LANG",
-	"LC_ALL",
-	"LC_CTYPE",
-	"TZ",
-	"USERPROFILE",
-	"SystemRoot",
-	"ComSpec",
-	"TEMP",
-	"TMP",
-	"APPDATA",
-	"LOCALAPPDATA",
-	"HOMEDRIVE",
-	"HOMEPATH",
-	"PATHEXT",
-]);
+const allowed = new Set(
+	"HOME USER LOGNAME TMPDIR LANG LC_ALL LC_CTYPE TZ USERPROFILE SystemRoot ComSpec TEMP TMP APPDATA LOCALAPPDATA HOMEDRIVE HOMEPATH PATHEXT".split(
+		" ",
+	),
+);
 const allowedLower = new Set([...allowed].map((key) => key.toLowerCase()));
 
 function buildSafePath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
-	if (platform !== "win32") {
-		return "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin";
-	}
-	const rawRoot = Object.entries(env)
-		.find(([k]) => k.toLowerCase() === "systemroot")?.[1]
-		?.trim();
-	const systemRoot =
-		rawRoot && WIN_SYSTEM_ROOT_RE.test(rawRoot) ? rawRoot.replace(/\\+$/, "") : "C:\\Windows";
-	return [
-		`${systemRoot}\\System32`,
-		systemRoot,
-		`${systemRoot}\\System32\\Wbem`,
-		`${systemRoot}\\System32\\WindowsPowerShell\\v1.0`,
-	].join(";");
+	if (platform !== "win32") return "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin";
+	const rawRoot = getEnv(env, "SystemRoot", platform)?.trim();
+	const root = rawRoot && WIN_SYSTEM_ROOT_RE.test(rawRoot) ? rawRoot.replace(/\\+$/, "") : "C:\\Windows";
+	return `${root}\\System32;${root};${root}\\System32\\Wbem;${root}\\System32\\WindowsPowerShell\\v1.0`;
 }
 
 const INSTALL_METHODS = new Set(["homebrew-cask", "dmg-portable", "windows-portable", "dev"]);
@@ -313,11 +326,7 @@ function shouldKeepUpdateEnv(
 }
 
 function sanitizeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, mode: HostRuntimeMode): void {
-	const rawBase =
-		platform === "win32"
-			? Object.entries(env).find(([k]) => k.toLowerCase() === "drone_update_base_url")?.[1]
-			: env.DRONE_UPDATE_BASE_URL;
-	const loopback = isLoopbackUpdateBaseUrl(rawBase);
+	const loopback = isLoopbackUpdateBaseUrl(getEnv(env, "DRONE_UPDATE_BASE_URL", platform));
 	for (const key of Object.keys(env)) {
 		const keepBase = platform === "win32" ? allowedLower.has(key.toLowerCase()) : allowed.has(key);
 		const normalizedKey = platform === "win32" ? key.toUpperCase() : key;
@@ -334,29 +343,21 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 	const platform = options.platform ?? process.platform;
 	const layout = resolveHostLayout({ env, entryUrl: options.entryUrl });
 	const mode = options.mode ?? layout.mode;
-	const nodeOptions = (
-		platform === "win32"
-			? Object.entries(env).find(([k]) => k.toLowerCase() === "node_options")?.[1]
-			: env.NODE_OPTIONS
-	)?.trim();
+	const nodeOptions = getEnv(env, "NODE_OPTIONS", platform)?.trim();
 	sanitizeEnv(env, platform, mode);
 
-	if (nodeOptions || !entry) {
-		throw new NshHostError("INSECURE_RUNTIME", "Unexpected Node runtime or entry");
-	}
+	if (nodeOptions || !entry) failRuntime("Unexpected Node runtime or entry");
 
 	if (mode === "packaged") {
 		const bundleDir = options.bundleDir ?? layout.bundleDir;
-		if (!bundleDir || flags.length !== 1 || flags[0] !== "--disable-sigusr1") {
-			throw new NshHostError("INSECURE_RUNTIME", "Unexpected packaged Node runtime flags");
-		}
-		assertRegularDir(bundleDir, "Host bundle directory");
+		if (!bundleDir || flags.length !== 1 || flags[0] !== "--disable-sigusr1")
+			failRuntime("Unexpected packaged Node runtime flags");
+		assertRegularEntry(bundleDir, "dir", "Host bundle directory");
 		const manifest = readHostManifest(join(bundleDir, "host-manifest.json"));
 		const expectedEntry = join(bundleDir, manifest.entry);
-		assertRegularFile(entry, "Host entry");
-		if (!sameFilePath(entry, expectedEntry, platform)) {
-			throw new NshHostError("INSECURE_RUNTIME", "Packaged host entry does not match bundle manifest");
-		}
+		assertRegularEntry(entry, "file", "Host entry");
+		if (!sameFilePath(entry, expectedEntry, platform))
+			failRuntime("Packaged host entry does not match bundle manifest");
 		return;
 	}
 
@@ -369,16 +370,13 @@ export function assertSecureNodeRuntime(options: HardeningCheckOptions = {}): vo
 		flags[1] !== "--import" ||
 		!validPreload ||
 		!sameFilePath(entry, fileURLToPath(devEntryUrl), platform)
-	) {
-		throw new NshHostError("INSECURE_RUNTIME", "Unexpected Node runtime or entry");
-	}
+	)
+		failRuntime("Unexpected Node runtime or entry");
 }
 
 function safeErrorText(error: unknown): string {
 	try {
-		if (error instanceof Error) {
-			return typeof error.message === "string" ? error.message : "Unknown error";
-		}
+		if (error instanceof Error) return typeof error.message === "string" ? error.message : "Unknown error";
 		if (error === null || error === undefined) return "Unknown error";
 		if (typeof error === "string") return error;
 		if (typeof error === "symbol") return error.description ? `Symbol(${error.description})` : "Symbol";

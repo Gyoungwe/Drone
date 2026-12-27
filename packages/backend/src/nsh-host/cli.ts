@@ -225,7 +225,7 @@ export async function runNshHostCli(
 		bundleDir: layout.bundleDir ?? undefined,
 		entryUrl: import.meta.url,
 	});
-	assertHostIntegrity({
+	const integrity = assertHostIntegrity({
 		mode: layout.mode,
 		bundleDir: layout.bundleDir ?? undefined,
 		entryUrl: import.meta.url,
@@ -243,6 +243,7 @@ export async function runNshHostCli(
 	let resetKnowledge: (() => Promise<unknown>) | undefined;
 	const daemon = await startNshHostDaemon({
 		extensionRoots: [...layout.extensionRoots],
+		verifiedIntegrity: integrity,
 		stdio: { input: process.stdin, output },
 		backend: createBackendLoader(layout, createHostPdfRenderer, (fn) => {
 			resetKnowledge = fn;

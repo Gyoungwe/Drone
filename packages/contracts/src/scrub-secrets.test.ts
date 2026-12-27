@@ -147,6 +147,66 @@ it("redacts Authorization headers once without double-redacting scheme via secre
 	);
 });
 
+it("preserves benign English Basic phrases and Bearer token meta-words while strictly redacting real credentials", () => {
+	for (const benign of [
+		"Basic visualization defaults: warm paper backdrop, colorblind-safe Okabe-Ito palette",
+		"Basic bioinformatics workflow",
+		"basic statistical analysis",
+		"Basic Visualization Defaults",
+		"Basic Bioinformatics Workflow",
+		"Basic Colorblind-safe Palette",
+		"Basic scRNA-seq pipeline",
+		"body contains a authorization header or Bearer token",
+		"Use Bearer tokens when calling the API",
+		"See Bearer token.",
+		"Use (Bearer token) for auth",
+		'{"hint": "requires Bearer token"}',
+	]) {
+		expect(redactSecrets(benign, undefined, REDACTED, { highEntropy: false })).toBe(benign);
+	}
+
+	const sensitive: ReadonlyArray<readonly [string, string]> = [
+		["Basic dXNlcjpwYXNz", `Basic ${REDACTED}`],
+		["Basic dXNlcjpwYXNzMTIzNA==", `Basic ${REDACTED}`],
+		["basic dXNlcjpwYXNzMTIzNA==", `basic ${REDACTED}`],
+		["BASIC\tdXNlcjpwYXNz", `BASIC\t${REDACTED}`],
+		["Basic   YWJj_ZGVm-1234", `Basic   ${REDACTED}`],
+		['Basic "abc"', `Basic ${REDACTED}`],
+		["Basic 'abc'", `Basic ${REDACTED}`],
+		[String.raw`Basic \"abc\"`, `Basic ${REDACTED}`],
+		[String.raw`Basic \\"abc\\"`, `Basic ${REDACTED}`],
+		["Authorization: Basic dXNlcjpwYXNz", `Authorization: Basic ${REDACTED}`],
+		["authorization:   basic\tdXNlcjpwYXNz", `authorization:   basic\t${REDACTED}`],
+		["Proxy-Authorization: Basic dXNlcjpwYXNz", `Proxy-Authorization: Basic ${REDACTED}`],
+		["Proxy-Authorization: Bearer sk-live-12345678", `Proxy-Authorization: Bearer ${REDACTED}`],
+		['Authorization: Basic "abc"', `Authorization: Basic ${REDACTED}`],
+		[String.raw`Authorization: Basic \"abc\"`, `Authorization: Basic ${REDACTED}`],
+		["Authorization: Basic visualization", `Authorization: Basic ${REDACTED}`],
+		["Bearer sk-live-12345678", `Bearer ${REDACTED}`],
+		["bearer\tsk-live-12345678", `bearer\t${REDACTED}`],
+		["Bearer abc12345", `Bearer ${REDACTED}`],
+		["Bearer token-123", `Bearer ${REDACTED}`],
+		["Bearer token.secret12345", `Bearer ${REDACTED}`],
+		["Bearer tokens.secret12345", `Bearer ${REDACTED}`],
+		["Bearer token:secret12345", `Bearer ${REDACTED}`],
+		["Bearer token!secret12345", `Bearer ${REDACTED}`],
+		["Bearer token)secret123", `Bearer ${REDACTED}`],
+		["Bearer token]secret123", `Bearer ${REDACTED}`],
+		["Bearer token}secret123", `Bearer ${REDACTED}`],
+		['Bearer "token"', `Bearer ${REDACTED}`],
+		[String.raw`Bearer \"token\"`, `Bearer ${REDACTED}`],
+		['Bearer "eyJhbGci..."', `Bearer ${REDACTED}`],
+		[String.raw`Bearer \"eyJhbGci...\"`, `Bearer ${REDACTED}`],
+		[String.raw`Bearer \\"eyJhbGci...\\"`, `Bearer ${REDACTED}`],
+		["Authorization: Bearer token", `Authorization: Bearer ${REDACTED}`],
+		["Authorization: Bearer tokens", `Authorization: Bearer ${REDACTED}`],
+		['{"header": "Basic dXNlcjpwYXNz"}', `{"header": "Basic ${REDACTED}"}`],
+	];
+	for (const [input, expected] of sensitive) {
+		expect(redactSecrets(input, undefined, REDACTED, { highEntropy: false })).toBe(expected);
+	}
+});
+
 it("supports keepPrefix option and preserves all exported aliases", () => {
 	expect(scrubSecrets).toBe(redactSecrets);
 	expect(redactRecall).toBe(redactRecallText);
@@ -172,6 +232,14 @@ it("stays strictly linear O(N) on 100KB adversarial inputs (< 500ms)", () => {
 		`curl ${"x".repeat(100_000)} -u user:pass`,
 		`Authorization:${" ".repeat(100_000)}Bearer tok`,
 		`Authorization: Bearer${" ".repeat(100_000)}tok`,
+		`Basic ${"a".repeat(100_000)}`,
+		`Basic ${"A".repeat(100_000)}`,
+		`Basic${" ".repeat(50_000)}${"a".repeat(50_000)}`,
+		"Basic ".repeat(15_000),
+		String.raw`Basic \"${"\\".repeat(50_000)}`,
+		`Bearer${" ".repeat(50_000)}token`,
+		"Bearer token ".repeat(10_000),
+		String.raw`Bearer \"${"a\\".repeat(50_000)}`,
 	];
 
 	const start = performance.now();
