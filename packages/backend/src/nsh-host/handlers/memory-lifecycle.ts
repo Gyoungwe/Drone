@@ -17,6 +17,7 @@ import type * as Nsh from "../types";
 import { NshHostError } from "../types";
 import {
 	demoteCoreProfile,
+	enrichActivitiesWithLockState,
 	resolveActivityLockTarget,
 	toggleCoreProfileLockById,
 	toggleLayer1FileLock,
@@ -142,9 +143,10 @@ async function listArchive(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Memo
 	const add = (layer: "global" | "project", cwd?: string) => {
 		const dir = layerDir(rt.ctx.agentDir, layer, cwd);
 		const rows = lib?.listArchiveEntries
-			? lib
-					.listArchiveEntries(dir, { limit })
-					.map((r) => ({ ...r, layer, ...(cwd ? { projectCwd: cwd } : {}) }))
+			? lib.listArchiveEntries(dir, { limit }).map((r) => {
+					const { projectCwd: _drop, ...rest } = r as Nsh.MemoryArchiveEntry;
+					return { ...rest, layer, ...(layer === "project" && cwd ? { projectCwd: cwd } : {}) };
+				})
 			: Conflicts.readArchiveFallback(dir, layer, cwd, limit);
 		out.push(...rows);
 	};
@@ -318,7 +320,11 @@ export function createMemoryLifecycleHandlers(
 		"memory.listActivity": async (r) => {
 			const i = asObj<Nsh.ListMemoryActivityInput>(r);
 			const cwd = await rt.optCwd(i.projectCwd);
-			return ActivityLog.listMemoryActivity(ctx.agentDir, { ...i, ...(cwd ? { projectCwd: cwd } : {}) });
+			const rows = ActivityLog.listMemoryActivity(ctx.agentDir, {
+				...i,
+				...(cwd ? { projectCwd: cwd } : {}),
+			});
+			return enrichActivitiesWithLockState(rt, rows);
 		},
 		"memory.undoActivity": (r) => undoActivity(rt, r),
 		"memory.listArchive": (r) => listArchive(rt, r),

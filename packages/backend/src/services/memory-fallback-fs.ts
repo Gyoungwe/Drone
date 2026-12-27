@@ -120,6 +120,15 @@ export function writeCoreProfileFallback(
 	atomicWriteTextFile(join(dir, "core-profile.md"), raw);
 }
 
+function formatDemotedCoreProfileTitle(item: Pick<CoreProfileItem, "category" | "text">): string {
+	const cleaned = item.text
+		.replaceAll(/\p{Cc}/gu, " ")
+		.replaceAll(/\s+/g, " ")
+		.trim();
+	const snippet = cleaned.slice(0, 24).trim();
+	return snippet ? `核心画像降级 · ${snippet}` : `核心画像降级 · ${item.category}`;
+}
+
 export function writeDemotedCoreProfileFile(
 	dir: string,
 	item: Pick<CoreProfileItem, "id" | "category" | "origin" | "text"> & { readonly locked?: boolean },
@@ -128,8 +137,9 @@ export function writeDemotedCoreProfileFile(
 		throw new MemoryFsError("INVALID_ARGS", `Invalid core profile id: ${item.id}`);
 	assertNotSymlinkPath(dir, true);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const title = formatDemotedCoreProfileTitle(item);
 	const lockedLine = item.locked ? "locked: true\n" : "";
-	const md = `---\nname: ${item.category}\ntype: user\norigin: ${item.origin}\n${lockedLine}savedAt: ${new Date().toISOString()}\n---\n${item.text}\n`;
+	const md = `---\nname: ${title}\ntype: user\norigin: ${item.origin}\n${lockedLine}savedAt: ${new Date().toISOString()}\n---\n${item.text}\n`;
 	for (let attempt = 0; attempt < 32; attempt += 1) {
 		const suffix =
 			attempt === 0 ? "" : attempt < 16 ? `_${attempt + 1}` : `_${randomBytes(3).toString("hex")}`;

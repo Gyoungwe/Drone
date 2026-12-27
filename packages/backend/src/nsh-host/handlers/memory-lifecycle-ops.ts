@@ -1,9 +1,10 @@
-import { rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { areSameProjectPathsSync } from "../../project/project-path";
 import * as ActivityLog from "../../services/memory-activity-log";
 import * as Conflicts from "../../services/memory-conflicts-store";
 import {
+	hasLockedFrontmatter,
 	isSafeMemoryEntryFile,
 	removeCoreProfileItemFallback,
 	writeDemotedCoreProfileFile,
@@ -226,4 +227,103 @@ export async function toggleLayer1FileLock(
 	if (lib?.toggleMemoryLock) lib.toggleMemoryLock(rt.makeLoc(layer, targetCwd), file, locked);
 	else Conflicts.toggleLayer1LockFallback(layerDir(rt.ctx.agentDir, layer, targetCwd), file, locked);
 	rt.emitSync(layer, "lock", `${locked ? "加锁" : "解锁"}记忆 ${file}`, targetCwd);
+}
+
+function readSafeFileLocked(
+	dir: string,
+	file: string,
+	cache: Map<string, boolean | undefined>,
+): boolean | undefined {
+	const key = `${dir}\0${file}`;
+	if (cache.has(key)) return cache.get(key);
+	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
+	if (!dirSt || dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
+		cache.set(key, undefined);
+		return undefined;
+	}
+	const full = join(dir, file);
+	const st = lstatSync(full, { throwIfNoEntry: false });
+	if (!st || st.isSymbolicLink() || !st.isFile() || !existsSync(full)) {
+		cache.set(key, undefined);
+		return undefined;
+	}
+	try {
+		const locked = hasLockedFrontmatter(readFileSync(full, "utf8"));
+		cache.set(key, locked);
+		return locked;
+	} catch {
+		cache.set(key, undefined);
+		return undefined;
+	}
+}
+
+function resolveRowLocked(
+	rt: LifecycleRuntime,
+	row: Nsh.MemoryActivityEntry,
+	layer: "global" | "project",
+	cwd: string | undefined,
+	readCoreLock: (layer: "global" | "project", cwd: string | undefined, id: string) => boolean | undefined,
+	fileCache: Map<string, boolean | undefined>,
+): boolean | undefined {
+	if (row.targetId && CORE_ID_RE.test(row.targetId)) return readCoreLock(layer, cwd, row.targetId);
+	const ref = row.targetId ? rt.deps.decodeRefId(row.targetId) : null;
+	if (ref?.kind === "file" && ref.layer === layer && isSafeMemoryEntryFile(ref.file)) {
+		return readSafeFileLocked(layerDir(rt.ctx.agentDir, layer, cwd), ref.file, fileCache);
+	}
+	const coreId = row.affectedFiles.find((f) => CORE_ID_RE.test(f));
+	if (coreId) return readCoreLock(layer, cwd, coreId);
+	const file = row.affectedFiles.find((f) => isSafeMemoryEntryFile(f));
+	return file ? readSafeFileLocked(layerDir(rt.ctx.agentDir, layer, cwd), file, fileCache) : undefined;
+}
+
+/** Resolves live `locked` state for each activity row from its target core-profile item or Layer 1 file. */
+export async function enrichActivitiesWithLockState(
+	rt: LifecycleRuntime,
+	rows: readonly Nsh.MemoryActivityEntry[],
+): Promise<Nsh.MemoryActivityEntry[]> {
+	if (rows.length === 0) return [];
+	const lib = await rt.getPiCore();
+	const coreCache = new Map<string, Map<string, boolean>>();
+	const fileCache = new Map<string, boolean | undefined>();
+	const cwdCache = new Map<string, string | undefined>();
+	const resolveRowCwd = async (raw?: string): Promise<string | undefined> => {
+		if (!raw) return undefined;
+		if (cwdCache.has(raw)) return cwdCache.get(raw);
+		const resolved = await rt.optCwd(raw).catch(() => undefined);
+		cwdCache.set(raw, resolved);
+		return resolved;
+	};
+	const readCoreLock = (
+		layer: "global" | "project",
+		cwd: string | undefined,
+		id: string,
+	): boolean | undefined => {
+		const key = `${layer}\0${cwd ?? ""}`;
+		let map = coreCache.get(key);
+		if (!map) {
+			const dir = layerDir(rt.ctx.agentDir, layer, cwd);
+			const items = lib?.readCoreProfile
+				? lib.readCoreProfile(rt.makeLoc(layer, cwd)).items
+				: Conflicts.readCoreProfileFallback(dir, layer, cwd);
+			map = new Map(items.map((it) => [it.id, Boolean(it.locked)]));
+			coreCache.set(key, map);
+		}
+		return map.get(id);
+	};
+	const out: Nsh.MemoryActivityEntry[] = [];
+	for (const row of rows) {
+		if (row.layer === "project" && !row.projectCwd) {
+			out.push(row);
+			continue;
+		}
+		const cwd = row.projectCwd ? await resolveRowCwd(row.projectCwd) : undefined;
+		if (row.projectCwd && !cwd) {
+			out.push(row);
+			continue;
+		}
+		const layer: "global" | "project" = cwd ? "project" : "global";
+		const locked = resolveRowLocked(rt, row, layer, cwd, readCoreLock, fileCache);
+		out.push(typeof locked === "boolean" ? { ...row, locked } : row);
+	}
+	return out;
 }

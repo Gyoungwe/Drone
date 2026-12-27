@@ -262,3 +262,75 @@ it("scopes project undoActivity sync & vector invalidation strictly to projectCw
 		cache.close();
 	}
 });
+
+function seedArchiveFixture() {
+	const agentDir = makeTempDir();
+	const projA = join(agentDir, "proj-a");
+	const globalMemDir = join(agentDir, "pi-core", "memory");
+	const projAMemDir = join(projA, ".pi", "pi-core", "memory");
+	mkdirSync(globalMemDir, { recursive: true });
+	mkdirSync(projAMemDir, { recursive: true });
+	const writeRow = (dir: string, archiveId: string, originalFile: string, replacedAt: string) =>
+		writeFileSync(
+			join(dir, ".archive.jsonl"),
+			`${JSON.stringify({ v: 1, archiveId, originalFile, originalContent: "---\nname: Archived\ntype: user\n---\nBody\n", replacedAt, reason: "superseded" })}\n`,
+			"utf8",
+		);
+	writeRow(globalMemDir, "arc_global_only", "user_global_archived.md", "2026-12-27T10:00:00.000Z");
+	writeRow(projAMemDir, "arc_proj_only", "proj_a_archived.md", "2026-12-27T11:00:00.000Z");
+	const ctx: NshHostContext = {
+		backend: {},
+		agentDir,
+		defaultCwd: projA,
+		workspaceRoots: new Set([projA]),
+		emitEvent: () => undefined,
+	};
+	const handlers = createMemoryLifecycleHandlers(ctx, {
+		resolveMemoryCwd: async (_c, p) => String(p),
+		decodeRefId: () => null,
+		encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
+		upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
+		loadPiCore: async () => undefined,
+	});
+	return { projA, globalMemDir, projAMemDir, handlers };
+}
+
+it("keeps listArchive and restoreArchive strictly scoped between global (undefined projectCwd) and project layers", async () => {
+	const { projA, globalMemDir, projAMemDir, handlers } = seedArchiveFixture();
+	const listed = (await handlers["memory.listArchive"]?.({ projectCwd: projA })) as Array<{
+		archiveId: string;
+		layer: string;
+		projectCwd?: string;
+	}>;
+	const globalRow = listed.find((r) => r.archiveId === "arc_global_only");
+	expect(globalRow).toMatchObject({ archiveId: "arc_global_only", layer: "global" });
+	expect(globalRow?.projectCwd).toBeUndefined();
+	expect(listed.find((r) => r.archiveId === "arc_proj_only")).toMatchObject({
+		archiveId: "arc_proj_only",
+		layer: "project",
+		projectCwd: projA,
+	});
+
+	await expect(
+		handlers["memory.restoreArchive"]?.({ archiveId: "arc_global_only", projectCwd: projA }),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+	const restoredGlobal = (await handlers["memory.restoreArchive"]?.({
+		archiveId: "arc_global_only",
+	})) as { id: string; scope: string; projectCwd?: string };
+	expect(restoredGlobal).toMatchObject({ id: "file:global:user_global_archived.md", scope: "global" });
+	expect(restoredGlobal.projectCwd).toBeUndefined();
+	expect(existsSync(join(globalMemDir, "user_global_archived.md"))).toBe(true);
+	expect(existsSync(join(projAMemDir, "user_global_archived.md"))).toBe(false);
+
+	const restoredProj = (await handlers["memory.restoreArchive"]?.({
+		archiveId: "arc_proj_only",
+		projectCwd: projA,
+	})) as { id: string; scope: string; projectCwd?: string };
+	expect(restoredProj).toMatchObject({
+		id: "file:project:proj_a_archived.md",
+		scope: "project",
+		projectCwd: projA,
+	});
+	expect(existsSync(join(projAMemDir, "proj_a_archived.md"))).toBe(true);
+});

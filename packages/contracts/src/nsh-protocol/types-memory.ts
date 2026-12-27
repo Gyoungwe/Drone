@@ -11,6 +11,7 @@ export interface MemoryItem {
 	type?: MemoryProposalType;
 	host?: string;
 	editedByUser?: boolean;
+	locked?: boolean;
 	updatedAt: number;
 }
 
@@ -164,6 +165,7 @@ export interface MemoryActivityEntry {
 	readonly archiveIds: string[];
 	readonly revisionIds: number[];
 	readonly reversible: boolean;
+	readonly locked?: boolean;
 	readonly undoneAt?: string;
 }
 

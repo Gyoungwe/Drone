@@ -249,6 +249,7 @@ function toMemoryItem(
 		host?: string;
 		userEdited?: boolean;
 		editedByUser?: boolean;
+		locked?: boolean;
 		updatedAt?: number;
 		createdAt?: number;
 	},
@@ -270,6 +271,7 @@ function toMemoryItem(
 		...(type ? { type } : {}),
 		...(host ? { host } : {}),
 		...(editedByUser ? { editedByUser: true } : {}),
+		...(entry.locked ? { locked: true } : {}),
 		updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
 	};
 }

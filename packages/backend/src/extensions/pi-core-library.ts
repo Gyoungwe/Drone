@@ -39,6 +39,7 @@ export interface PiCoreEntry {
 	claim: "fact" | "judgment" | null;
 	host?: string | null;
 	editedByUser?: boolean;
+	locked?: boolean;
 	sources?: PiCoreMemorySource[];
 	externallyModified: boolean;
 	hash: string;

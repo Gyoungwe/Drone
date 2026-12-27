@@ -304,5 +304,56 @@ it("preserves locked: true in Layer 1 frontmatter when demoting a locked Core Pr
 	expect(demoted.targetPath).toBe(`user_demoted_${created.id}.md`);
 	const content = readFileSync(join(globalDir, demoted.targetPath ?? ""), "utf8");
 	expect(content).toContain("locked: true");
+	expect(content).toContain("name: 核心画像降级 · Never overwrite raw sequ");
+	expect(content).not.toContain("name: safety");
 	expect(content).toContain("Never overwrite raw sequencing FASTQ");
+});
+
+it("reflects live locked state in memory.listActivity after toggleLock(true) and toggleLock(false)", async () => {
+	const root = makeTempDir();
+	const agentDir = join(root, "agent");
+	const globalDir = join(agentDir, "pi-core", "memory");
+	mkdirSync(globalDir, { recursive: true });
+	const layer1File = "user_deseq2_shrinkage.md";
+	writeFileSync(
+		join(globalDir, layer1File),
+		"---\nname: DESeq2 Shrinkage\ntype: user\n---\nUse apeglm shrinkage\n",
+		"utf8",
+	);
+	const act = await appendMemoryActivity(agentDir, {
+		layer: "global",
+		riskTier: "L1_AUTO",
+		origin: "auto_chat",
+		action: "add",
+		summary: "DESeq2 shrinkage preference",
+		affectedFiles: [layer1File],
+		memoryDir: globalDir,
+	});
+	const handlers = makeHandlers({
+		backend: {},
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		emitEvent: () => undefined,
+	});
+
+	const before = (await handlers["memory.listActivity"]?.({ limit: 10 })) as Array<{
+		activityId: string;
+		locked?: boolean;
+	}>;
+	expect(before.find((a) => a.activityId === act.activityId)?.locked).toBe(false);
+
+	await handlers["memory.toggleLock"]?.({ id: act.activityId, locked: true });
+	const afterLock = (await handlers["memory.listActivity"]?.({ limit: 10 })) as Array<{
+		activityId: string;
+		locked?: boolean;
+	}>;
+	expect(afterLock.find((a) => a.activityId === act.activityId)?.locked).toBe(true);
+
+	await handlers["memory.toggleLock"]?.({ id: act.activityId, locked: false });
+	const afterUnlock = (await handlers["memory.listActivity"]?.({ limit: 10 })) as Array<{
+		activityId: string;
+		locked?: boolean;
+	}>;
+	expect(afterUnlock.find((a) => a.activityId === act.activityId)?.locked).toBe(false);
 });
