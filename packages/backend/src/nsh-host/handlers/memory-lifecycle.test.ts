@@ -191,3 +191,74 @@ it("refreshes MemoryVectorCache asynchronously on archive restore and invalidate
 		cache.close();
 	}
 });
+
+it("scopes project undoActivity sync & vector invalidation strictly to projectCwd and rejects invalid lock/upsert inputs", async () => {
+	const agentDir = makeTempDir();
+	const projA = join(agentDir, "proj-a");
+	const projAMem = join(projA, ".pi", "pi-core", "memory");
+	mkdirSync(projAMem, { recursive: true });
+	const events: DroneEvent[] = [];
+	const cache = new MemoryVectorCache(agentDir);
+	const { appendMemoryActivity } = await import("../../services/memory-activity-log");
+	const { hashMemoryProjectPath } = await import("../../services/memory-vector-cache");
+	try {
+		const file = "project_rule.md";
+		writeFileSync(join(projAMem, file), "---\nname: Rule\n---\nUse GRCh38\n", "utf8");
+		const pHash = hashMemoryProjectPath(projA);
+		cache.upsert({
+			entryKey: buildMemoryVectorKey("project", pHash, file),
+			layer: "project",
+			projectHash: pHash,
+			file,
+			contentHash: "h1",
+			fingerprint: "fp1",
+			vector: new Float32Array(384).fill(0.5),
+		});
+		const act = await appendMemoryActivity(agentDir, {
+			layer: "project",
+			projectCwd: projA,
+			riskTier: "L1_AUTO",
+			origin: "ask_user",
+			action: "add",
+			summary: "Project rule",
+			affectedFiles: [file],
+			memoryDir: projAMem,
+		});
+		const ctx: NshHostContext = {
+			backend: {},
+			agentDir,
+			defaultCwd: projA,
+			workspaceRoots: new Set([projA]),
+			emitEvent: (ev) => events.push(ev),
+		};
+		const handlers = createMemoryLifecycleHandlers(ctx, {
+			resolveMemoryCwd: async (_c, p) => String(p),
+			decodeRefId: (id) => {
+				const [, layer, f] = id.split(":");
+				return (layer === "global" || layer === "project") && f ? { kind: "file", layer, file: f } : null;
+			},
+			encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
+			upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
+			vectorCache: cache,
+			loadPiCore: async () => undefined,
+		});
+
+		await handlers["memory.undoActivity"]?.({ activityId: act.activityId });
+		expect(existsSync(join(projAMem, file))).toBe(false);
+		expect(cache.get(buildMemoryVectorKey("project", pHash, file))).toBeUndefined();
+		const syncEv = events.find((e) => e.type === "memory_ledger_changed");
+		expect(syncEv).toMatchObject({ type: "memory_ledger_changed", scope: "project", projectCwd: projA });
+
+		await expect(
+			handlers["memory.toggleLock"]?.({ id: "file:global:core-profile.md", locked: true }),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
+		await expect(
+			handlers["memory.toggleLock"]?.({ id: "file:global:feedback.md", locked: "yes" }),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
+		await expect(
+			handlers["memory.upsertCoreProfile"]?.({ layer: "bad", category: "style", text: "Hello" }),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	} finally {
+		cache.close();
+	}
+});

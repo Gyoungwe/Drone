@@ -159,4 +159,29 @@ describe("turn-context: Overflow compression & Cross-Project Isolation", () => {
 		expect(tailContent).toContain("VALID_PROJECT_A_RULE");
 		expect(tailContent).not.toContain("SECRET_PROJECT_B_DATA");
 	});
+
+	it("unsubscribes ledger listener and clears buffered events on session_shutdown", () => {
+		let unsubscribed = false;
+		const listeners: Array<(payload: unknown) => void> = [];
+		const hooks = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+		const pi = {
+			events: {
+				on: (_ch: string, fn: (payload: unknown) => void) => {
+					listeners.push(fn);
+					return () => {
+						unsubscribed = true;
+						listeners.length = 0;
+					};
+				},
+			},
+			on: (name: string, fn: (event?: unknown, ctx?: unknown) => unknown) => hooks.set(name, fn),
+			appendEntry: () => undefined,
+		} as unknown as ExtensionAPI;
+
+		registerTurnContext(pi, { now: () => new Date("2026-12-27T04:30:00Z") });
+		expect(listeners).toHaveLength(1);
+		hooks.get("session_shutdown")?.();
+		expect(unsubscribed).toBe(true);
+		expect(listeners).toHaveLength(0);
+	});
 });

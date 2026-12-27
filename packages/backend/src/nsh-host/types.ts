@@ -29,4 +29,5 @@ export interface NshHostContext {
 	readonly invokeRpc?: (method: string, args: unknown[]) => Promise<unknown>;
 	readonly callHost?: HostCallInvoker;
 	readonly telemetry?: import("./handlers/session-telemetry").SessionTelemetryCollector;
+	readonly memorySyncBus?: import("../services/memory-sync-bus").MemorySyncBus;
 }

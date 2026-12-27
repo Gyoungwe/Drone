@@ -159,3 +159,85 @@ it("undoes added files, restores archived files, and rejects concurrent edits wi
 		removedFiles: [],
 	});
 });
+
+it("keeps undo atomic on archive CONFLICT without deleting newly created files", async () => {
+	const agentDir = makeTempDir();
+	const memDir = join(agentDir, "pi-core", "memory");
+	mkdirSync(memDir, { recursive: true });
+	const newFile = "feedback_atomic_new.md";
+	const oldFile = "feedback_atomic_old.md";
+	writeFileSync(join(memDir, newFile), "---\nname: New\n---\nFresh\n", "utf8");
+	writeFileSync(join(memDir, oldFile), "---\nname: Old\n---\nUser rewrote this\n", "utf8");
+	writeFileSync(
+		join(memDir, ".archive.jsonl"),
+		`${JSON.stringify({
+			v: 1,
+			archiveId: "arc_conflict",
+			originalFile: oldFile,
+			originalContent: "---\nname: Old\n---\nOriginal archived\n",
+			replacedAt: new Date().toISOString(),
+			reason: "superseded",
+		})}\n`,
+		"utf8",
+	);
+	const act = await appendMemoryActivity(agentDir, {
+		layer: "global",
+		riskTier: "L2_AUTO_ARCHIVE",
+		origin: "ask_user",
+		action: "supersede",
+		summary: "Supersede with conflict",
+		affectedFiles: [newFile],
+		archiveIds: ["arc_conflict"],
+		memoryDir: memDir,
+	});
+	await expect(
+		undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+	).rejects.toMatchObject({ code: "CONFLICT" });
+	expect(existsSync(join(memDir, newFile))).toBe(true);
+});
+
+it("refuses locked files and reserved archive filenames on undo", async () => {
+	const agentDir = makeTempDir();
+	const memDir = join(agentDir, "pi-core", "memory");
+	mkdirSync(memDir, { recursive: true });
+	const lockedFile = "feedback_locked.md";
+	writeFileSync(join(memDir, lockedFile), "---\nname: Locked\nlocked: true\n---\nPinned\n", "utf8");
+	writeFileSync(
+		join(memDir, ".archive.jsonl"),
+		`${JSON.stringify({
+			v: 1,
+			archiveId: "arc_reserved",
+			originalFile: "core-profile.md",
+			originalContent: "evil overwrite",
+			replacedAt: new Date().toISOString(),
+			reason: "superseded",
+		})}\n`,
+		"utf8",
+	);
+	const lockedAct = await appendMemoryActivity(agentDir, {
+		layer: "global",
+		riskTier: "L1_AUTO",
+		origin: "auto_chat",
+		action: "add",
+		summary: "Locked file",
+		affectedFiles: [lockedFile],
+		memoryDir: memDir,
+	});
+	await expect(
+		undoMemoryActivity({ agentDir, activityId: lockedAct.activityId, resolveLayerDir: () => memDir }),
+	).rejects.toMatchObject({ code: "CONFLICT" });
+	expect(existsSync(join(memDir, lockedFile))).toBe(true);
+
+	const badAct = await appendMemoryActivity(agentDir, {
+		layer: "global",
+		riskTier: "L2_AUTO_ARCHIVE",
+		origin: "auto_chat",
+		action: "archive",
+		summary: "Bad archive target",
+		archiveIds: ["arc_reserved"],
+		memoryDir: memDir,
+	});
+	await expect(
+		undoMemoryActivity({ agentDir, activityId: badAct.activityId, resolveLayerDir: () => memDir }),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+});

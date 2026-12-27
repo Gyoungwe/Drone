@@ -153,7 +153,13 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			resolveMemoryProposal(ctx, proposalDeps, proposalIdempotency, rawId, rawAction, rawOptions),
 		"memory.groomPreview": (rawInput) => previewMemoryGroom(ctx, proposalDeps, rawInput),
 		"memory.groomApply": (rawInput) => applyMemoryGroom(ctx, proposalDeps, rawInput),
-		...createMemoryLifecycleHandlers(ctx, { resolveMemoryCwd, decodeRefId, encodeRefId, upsert }),
+		...createMemoryLifecycleHandlers(ctx, {
+			resolveMemoryCwd,
+			decodeRefId,
+			encodeRefId,
+			upsert,
+			syncBus: ctx.memorySyncBus,
+		}),
 	};
 }
 

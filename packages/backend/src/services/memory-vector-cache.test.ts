@@ -189,4 +189,21 @@ describe("MemoryVectorCache scope pruning", () => {
 		expect(cache.pruneScope("global", "", new Set(["a.md"]))).toBe(1);
 		expect(cache.listByScope("global", "").map((r) => r.file)).toEqual(["a.md"]);
 	});
+
+	it("PM-474: settles on hung embedder ignoring signal and handles repeated close / post-close calls safely", async () => {
+		const cache = new MemoryVectorCache(makeAgentDir());
+		const hungEmbed: MemoryVectorEmbedFn = () => new Promise(() => undefined);
+		const res = await cache.refreshMemoryVector(
+			{ layer: "global", file: "hung.md", text: "Never resolves" },
+			hungEmbed,
+			{ timeoutMs: 30 },
+		);
+		expect(res).toMatchObject({ status: "skipped-unavailable", reason: "timeout" });
+
+		cache.close();
+		expect(() => cache.close()).not.toThrow();
+		expect(cache.get("global::hung.md")).toBeUndefined();
+		expect(cache.listByScope("global")).toEqual([]);
+		expect(cache.invalidateByFile("global", "", "hung.md")).toBe(false);
+	});
 });

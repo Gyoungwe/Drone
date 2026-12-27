@@ -1,20 +1,11 @@
 import { isAbsolute } from "node:path";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
-import type {
-	CoreProfileItem,
-	DroneEvent,
-	MemoryLedgerChangedEvent,
-} from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { DroneEvent, MemoryLedgerChangedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { appendMemoryActivity } from "./memory-activity-log";
-import {
-	addMemoryConflict,
-	MemoryConflictError,
-	nextCoreProfileId,
-	readCoreProfileFallback,
-	readMemoryPolicy,
-	writeCoreProfileFallback,
-} from "./memory-conflicts-store";
+import { addMemoryConflict, readMemoryPolicy } from "./memory-conflicts-store";
+
+export { upsertCoreProfileFallback } from "./memory-fallback-fs";
 
 export const MEMORY_LEDGER_CHANGED_TOPIC = "drone:memory-ledger-changed/v1";
 export const MEMORY_SYNC_MAX_TOKENS = 180;
@@ -74,18 +65,15 @@ function matchesScope(
 }
 
 function kindPrefix(kind: MemorySyncDeltaKind): string {
-	switch (kind) {
-		case "add":
-			return "+新增";
-		case "undo":
-			return "-已撤销";
-		case "tidy":
-			return "~整理";
-		case "lock":
-			return "~加锁";
-		default:
-			return "~更新";
-	}
+	return kind === "add"
+		? "+新增"
+		: kind === "undo"
+			? "-已撤销"
+			: kind === "tidy"
+				? "~整理"
+				: kind === "lock"
+					? "~加锁"
+					: "~更新";
 }
 
 export function formatMemorySyncDiff(
@@ -154,7 +142,11 @@ export class MemorySyncBus {
 	}
 
 	publishChange(input: PublishMemoryChangeInput): MemoryLedgerChangedEvent {
-		const projectCwd = normalizeProjectCwd(input.projectCwd);
+		const rawCwd = input.projectCwd?.trim();
+		const projectCwd = normalizeProjectCwd(rawCwd);
+		if (rawCwd && !projectCwd) {
+			throw new Error("Invalid projectCwd for memory sync event");
+		}
 		if (input.scope === "project" && !projectCwd) {
 			throw new Error("projectCwd is required for project-scoped memory sync events");
 		}
@@ -256,6 +248,10 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 		options.emitProposal(entry);
 		return { route: "proposal", reason: "strict_approval_mode_enabled" };
 	}
+	if (entry.suggestedLayer === "project" && !normalizeProjectCwd(entry.sourceProjectCwd)) {
+		options.emitProposal(entry);
+		return { route: "proposal", reason: "missing_project_cwd" };
+	}
 	const locked = await auto.findConflictingLocked?.(entry);
 	if (locked) {
 		const conflict = await addMemoryConflict(auto.agentDir, {
@@ -304,36 +300,4 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 		activityId: activity.activityId,
 	});
 	return { route: "auto_applied", reason: "user_ask_confirmed", activityId: activity.activityId };
-}
-
-export function upsertCoreProfileFallback(
-	dir: string,
-	layer: "global" | "project",
-	input: { id?: string; category: string; text: string; locked?: boolean; projectCwd?: string },
-): CoreProfileItem {
-	const max = layer === "project" ? 10 : 30;
-	const items = readCoreProfileFallback(dir, layer, input.projectCwd);
-	const idx = input.id ? items.findIndex((it) => it.id === input.id) : -1;
-	const prev = idx >= 0 ? items[idx] : undefined;
-	const saved: CoreProfileItem = {
-		id: prev ? prev.id : nextCoreProfileId(),
-		layer,
-		category: input.category,
-		text: input.text,
-		locked: input.locked ?? prev?.locked ?? false,
-		origin: prev?.origin ?? "user_manual",
-		updatedAt: new Date().toISOString().slice(0, 10),
-		...(input.projectCwd ? { projectCwd: input.projectCwd } : {}),
-	};
-	if (idx >= 0) items[idx] = saved;
-	else {
-		if (items.length >= max) {
-			const victim = items.findIndex((it) => !it.locked);
-			if (victim < 0) throw new MemoryConflictError("INVALID_ARGS", "All core profile items are locked");
-			items.splice(victim, 1);
-		}
-		items.push(saved);
-	}
-	writeCoreProfileFallback(dir, max, items);
-	return saved;
 }

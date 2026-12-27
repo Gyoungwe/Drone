@@ -43,6 +43,16 @@ export interface KnowledgeProposalBatchDeps {
 const MAX_BATCH_SIZE = 50;
 const UNDO_CONFLICT_RE = /refresh wiki history|conflict|changed|overwritten|mismatch/i;
 
+function isSafeVaultRelPath(raw: unknown): boolean {
+	if (typeof raw !== "string") return false;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.includes("\0")) return false;
+	const slashed = trimmed.replaceAll("\\", "/");
+	if (slashed.startsWith("/") || /^[A-Za-z]:/.test(slashed)) return false;
+	const segs = slashed.split("/").filter(Boolean);
+	return segs.length > 0 && !segs.some((seg) => seg === "." || seg === "..");
+}
+
 type Rec = Record<string, unknown>;
 export const asRec = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null);
 export const asStr = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -106,9 +116,9 @@ async function fetchHistoryItems(service: KnowledgeReader, cwd: string) {
 }
 
 async function checkNoteLiveHash(service: KnowledgeReader, cwd: string, revision: number, relPath: string) {
-	if (!relPath) return { exists: true, hash: "" };
+	if (!relPath) return { exists: false, hash: "" };
 	const note = asRec(await service.query("readNote", { revision, path: relPath }, cwd).catch(() => null));
-	return note ? { exists: note.missing !== true, hash: asStr(note.hash) } : { exists: true, hash: "" };
+	return note ? { exists: note.missing !== true, hash: asStr(note.hash) } : { exists: false, hash: "" };
 }
 
 async function toHistoryItem(
@@ -118,14 +128,16 @@ async function toHistoryItem(
 ): Promise<KnowledgeProposalHistoryItem> {
 	const { cwd, revision, item, reviewedAt } = row;
 	const [id, afterHash, batchId] = [asStr(item.id), asStr(item.afterHash), asStr(item.batchId) || undefined];
-	const relPath = deps.normalizePosixTargetPath(item.relPath ?? item.path ?? item.targetPath);
+	const rawRelPath = item.relPath ?? item.path ?? item.targetPath;
+	const safeRelPath = isSafeVaultRelPath(rawRelPath);
+	const relPath = safeRelPath ? deps.normalizePosixTargetPath(rawRelPath) : "";
 	const title = asStr(item.title) || basename(relPath, ".md") || id;
 	const status = item.status === "rejected" || item.status === "reverted" ? item.status : "applied";
 	let reversible =
 		status === "applied" && Boolean(afterHash) && item.reversible !== false && Boolean(relPath);
 	if (reversible) {
 		const live = await checkNoteLiveHash(service, cwd, revision, relPath);
-		reversible = live.exists && (!live.hash || live.hash === afterHash);
+		reversible = live.exists && Boolean(live.hash) && live.hash === afterHash;
 	}
 	return {
 		id,
@@ -210,18 +222,22 @@ async function undoProposal(
 	const effectiveHash = expectedHash ?? afterHash;
 	if (!effectiveHash)
 		throw new NshHostError("INVALID_ARGS", "expectedHash is required when proposal history lacks afterHash");
-	const relPath = deps.normalizePosixTargetPath(loc.item.relPath ?? loc.item.path ?? loc.item.targetPath);
+	const rawRelPath = loc.item.relPath ?? loc.item.path ?? loc.item.targetPath;
+	if (!isSafeVaultRelPath(rawRelPath))
+		throw new NshHostError("CONFLICT", "Target note path is unsafe; refusing undo");
+	const relPath = deps.normalizePosixTargetPath(rawRelPath);
 	const [live, tier] = [
 		await checkNoteLiveHash(service, loc.cwd, loc.revision, relPath),
 		normalizeProposalTier(loc.item.tier),
 	];
-	if (!live.exists || (live.hash && live.hash !== effectiveHash))
-		throw new NshHostError("CONFLICT", "Target note changed or missing; refusing blind undo");
+	if (!live.exists || !live.hash || live.hash !== effectiveHash)
+		throw new NshHostError("CONFLICT", "Target note changed, missing, or unreadable; refusing blind undo");
 	try {
 		const res = asRec(
 			await service.act("reviewUndo", { revision: loc.revision, id, expectedHash: effectiveHash }, loc.cwd),
 		);
-		const finalPath = deps.normalizePosixTargetPath(res?.path ?? relPath);
+		const rawFinal = res?.path ?? relPath;
+		const finalPath = isSafeVaultRelPath(rawFinal) ? deps.normalizePosixTargetPath(rawFinal) : relPath;
 		emitKnowledgeActivity(ctx, {
 			type: "knowledge_activity",
 			action: "reverted",

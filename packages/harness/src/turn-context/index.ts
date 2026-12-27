@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { sanitizeMemoryText, TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
 import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
 import { normalizeProjectPath } from "../router/recall-memory-provider.ts";
@@ -134,6 +134,61 @@ export function turnContextNote(input: {
 	return input.memorySyncDiff ? `${base}\n${input.memorySyncDiff}` : base;
 }
 
+function buildContextMessages(
+	pi: ExtensionAPI,
+	event: ContextEvent,
+	ctx: ExtensionContext,
+	bufferedEvents: readonly MemoryLedgerChangedEvent[],
+	sessionWatermarks: Map<string, number>,
+	options: TurnContextOptions,
+) {
+	try {
+		const coordinator = getBudgetCoordinator(pi);
+		const sessionId = ctx.sessionManager?.getSessionId?.() ?? "default";
+		const evapSession = coordinator.getEvapSession(sessionId);
+		const savings = evapSession?.mode === "evaporation" ? coordinator.peekEvapSavings(sessionId) : undefined;
+		const snapshot = sampleContextBudget(ctx, {
+			mode: evapSession?.mode ?? "off",
+			evapBudgetTokens: evapSession?.config.budgetTokens,
+			recentEvapSavedTokens: savings?.savedEstTokens,
+		});
+		const rawCwd = (ctx as { cwd?: string }).cwd ?? options.getProjectCwd?.() ?? "";
+		const sessionCwd = rawCwd ? normalizeProjectPath(rawCwd) : "";
+		const appliedVersion = sessionWatermarks.get(sessionId) ?? 0;
+		const pending = bufferedEvents
+			.filter((evt) => evt.version > appliedVersion && matchesSessionScope(evt, sessionCwd))
+			.sort((a, b) => a.version - b.version);
+		const memorySyncDiff = formatMemorySyncDiff(pending);
+		const lastPending = pending.at(-1);
+		if (lastPending) sessionWatermarks.set(sessionId, lastPending.version);
+		const content = turnContextNote({
+			usedTokens: snapshot.effectiveUsageTokens,
+			contextWindow: snapshot.effectiveWindowTokens || null,
+			now: options.now?.() ?? new Date(),
+			timeZone: options.timeZone?.(),
+			memorySyncDiff,
+		});
+		const messages = event.messages.filter(
+			(m) => !(m.role === "custom" && m.customType === TURN_CONTEXT_CUSTOM_TYPE),
+		);
+		return {
+			messages: [
+				...messages,
+				{
+					role: "custom" as const,
+					customType: TURN_CONTEXT_CUSTOM_TYPE,
+					display: false,
+					content,
+					details: undefined,
+					timestamp: Date.now(),
+				},
+			],
+		};
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Registers the per-turn context note (`context` hook), multi-window tail memory sync diff
  * (`drone:memory-ledger-changed/v1`), and `drone-turn-meta` entries on `before_agent_start`.
@@ -142,13 +197,20 @@ export function registerTurnContext(pi: ExtensionAPI, options: TurnContextOption
 	const bufferedEvents: MemoryLedgerChangedEvent[] = [];
 	const sessionWatermarks = new Map<string, number>();
 
-	pi.events?.on?.(MEMORY_LEDGER_CHANGED_CHANNEL, (raw: unknown) => {
+	const offLedger = (
+		pi.events as { on?: (ch: string, fn: (raw: unknown) => void) => (() => void) | undefined } | undefined
+	)?.on?.(MEMORY_LEDGER_CHANGED_CHANNEL, (raw: unknown) => {
 		const evt = parseLedgerEvent(raw);
 		if (!evt) return;
 		bufferedEvents.push(evt);
 		if (bufferedEvents.length > MAX_BUFFERED_LEDGER_EVENTS) {
 			bufferedEvents.splice(0, bufferedEvents.length - MAX_BUFFERED_LEDGER_EVENTS);
 		}
+	});
+	pi.on("session_shutdown", () => {
+		if (typeof offLedger === "function") offLedger();
+		bufferedEvents.length = 0;
+		sessionWatermarks.clear();
 	});
 
 	pi.on("before_agent_start", (_event, ctx) => {
@@ -169,52 +231,7 @@ export function registerTurnContext(pi: ExtensionAPI, options: TurnContextOption
 		return undefined;
 	});
 
-	pi.on("context", (event, ctx) => {
-		try {
-			const coordinator = getBudgetCoordinator(pi);
-			const sessionId = ctx.sessionManager?.getSessionId?.() ?? "default";
-			const evapSession = coordinator.getEvapSession(sessionId);
-			const savings =
-				evapSession?.mode === "evaporation" ? coordinator.peekEvapSavings(sessionId) : undefined;
-			const snapshot = sampleContextBudget(ctx, {
-				mode: evapSession?.mode ?? "off",
-				evapBudgetTokens: evapSession?.config.budgetTokens,
-				recentEvapSavedTokens: savings?.savedEstTokens,
-			});
-			const rawCwd = (ctx as { cwd?: string }).cwd ?? options.getProjectCwd?.() ?? "";
-			const sessionCwd = rawCwd ? normalizeProjectPath(rawCwd) : "";
-			const appliedVersion = sessionWatermarks.get(sessionId) ?? 0;
-			const pending = bufferedEvents
-				.filter((evt) => evt.version > appliedVersion && matchesSessionScope(evt, sessionCwd))
-				.sort((a, b) => a.version - b.version);
-			const memorySyncDiff = formatMemorySyncDiff(pending);
-			const lastPending = pending.at(-1);
-			if (lastPending) sessionWatermarks.set(sessionId, lastPending.version);
-			const content = turnContextNote({
-				usedTokens: snapshot.effectiveUsageTokens,
-				contextWindow: snapshot.effectiveWindowTokens || null,
-				now: options.now?.() ?? new Date(),
-				timeZone: options.timeZone?.(),
-				memorySyncDiff,
-			});
-			const messages = event.messages.filter(
-				(m) => !(m.role === "custom" && m.customType === TURN_CONTEXT_CUSTOM_TYPE),
-			);
-			return {
-				messages: [
-					...messages,
-					{
-						role: "custom" as const,
-						customType: TURN_CONTEXT_CUSTOM_TYPE,
-						display: false,
-						content,
-						details: undefined,
-						timestamp: Date.now(),
-					},
-				],
-			};
-		} catch {
-			return undefined;
-		}
-	});
+	pi.on("context", (event, ctx) =>
+		buildContextMessages(pi, event, ctx, bufferedEvents, sessionWatermarks, options),
+	);
 }

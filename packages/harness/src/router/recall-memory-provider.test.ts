@@ -201,5 +201,24 @@ describe("recall-memory-provider: Cross-Project Isolation Red-Team", () => {
 		expect(coarse.candidates[0]?.source).toBe("memory");
 		// Ensure VAULT_CANDIDATES_CHANNEL listener didn't leak foreign project candidates
 		expect(VAULT_CANDIDATES_CHANNEL).toBe("pi-knowledge:recall-candidates/v1");
+
+		// Omitted projectTrusted must fail closed and never scan project memory
+		const omittedTrust = await collectMemoryRecallCandidates("target gene TP53", { projectCwd: projA });
+		expect(omittedTrust.candidates).toEqual([]);
+
+		// Hung embedder ignoring AbortSignal must degrade cleanly to BM25 on timeoutMs
+		const hungEmbedder: RecallVectorEmbedder = {
+			dimension: RECALL_VECTOR_EMBED_DIM,
+			embedTexts: () => new Promise(() => undefined),
+		};
+		const degraded = await collectMemoryRecallCandidates("target gene TP53", {
+			projectCwd: projA,
+			projectTrusted: true,
+			embedder: hungEmbedder,
+			timeoutMs: 30,
+		});
+		expect(degraded.degradedToLexical).toBe(true);
+		expect(degraded.embeddingUnavailableReason).toBe("timeout");
+		expect(degraded.candidates.map((c) => c.title)).toEqual(["Project A rule"]);
 	});
 });

@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sanitizeMemoryText } from "@gyoungwe/drone-contracts";
 import { bm25Scores, lexicalCoverage } from "./lexical.ts";
+import { raceWithBudget } from "./recall-errors.ts";
 import {
 	doubleScrubRecall,
 	isForeignProjectCandidate,
@@ -35,7 +36,6 @@ export interface ScannedMemoryEntry {
 	readonly sentAt?: string;
 	readonly projectPath?: string;
 }
-
 export interface MemoryRecallProviderOptions {
 	readonly globalMemoryDir?: string;
 	readonly projectCwd?: string;
@@ -51,14 +51,12 @@ export interface MemoryRecallProviderOptions {
 	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
 }
-
 export interface MemoryRecallResult {
 	readonly candidates: RecallCandidateItem[];
 	readonly degradedToLexical: boolean;
 	readonly embeddingUnavailableReason?: string;
 	readonly vectorScoredCount: number;
 }
-
 export { isForeignProjectCandidate, normalizeProjectPath };
 
 const normDedup = (s: string) =>
@@ -66,7 +64,6 @@ const normDedup = (s: string) =>
 		.toLowerCase()
 		.replaceAll(/[\s\p{P}]+/gu, " ")
 		.trim();
-
 function parseMarkdown(raw: string): { meta: Record<string, string>; body: string } {
 	const meta: Record<string, string> = {};
 	const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
@@ -113,15 +110,15 @@ function scanMemoryDir(dirPath: string, layer: "global" | "project", normCwd?: s
 		}
 		const { meta, body } = parseMarkdown(raw);
 		const title = sanitizeMemoryText(meta.name || basename(name, ".md"));
-		const combined = sanitizeMemoryText([meta.description, body].filter(Boolean).join(" — "));
-		if (!combined && !title) continue;
+		const text = sanitizeMemoryText([meta.description, body].filter(Boolean).join(" — ")) || title;
+		if (!text) continue;
 		out.push({
 			id: meta.id || `memory:${layer}:${name}`,
 			layer,
 			file: name,
 			title,
-			summary: doubleScrubRecall(combined || title, SUMMARY_MAX_CHARS),
-			rawText: combined || title,
+			summary: doubleScrubRecall(text, SUMMARY_MAX_CHARS),
+			rawText: text,
 			...(meta.savedAt ? { savedAt: meta.savedAt } : {}),
 			...(meta.sentAt ? { sentAt: meta.sentAt } : {}),
 			...(layer === "project" && normCwd ? { projectPath: normCwd } : {}),
@@ -137,20 +134,21 @@ function isFrozenDuplicate(
 ): boolean {
 	if (ids.has(entry.id) || ids.has(entry.file)) return true;
 	if (texts.length === 0) return false;
-	const body = normDedup(entry.rawText);
-	const summary = normDedup(entry.summary);
-	const title = normDedup(entry.title);
+	const [body, summary, title] = [normDedup(entry.rawText), normDedup(entry.summary), normDedup(entry.title)];
 	return texts.some(
 		(f) =>
-			f === body || f === summary || f === title || (f.length >= 8 && (body.includes(f) || f.includes(body))),
+			f === body ||
+			f === summary ||
+			f === title ||
+			(f.length >= 8 && (body.includes(f) || (body.length >= 8 && f.includes(body)))),
 	);
 }
 
-function recencyScore(entry: ScannedMemoryEntry, nowMs: number): number {
+const recencyScore = (entry: ScannedMemoryEntry, nowMs: number): number => {
 	const ts = Date.parse(entry.sentAt || entry.savedAt || "");
 	const days = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86_400_000) : -1;
 	return days >= 0 ? Math.exp(-Math.LN2 * (days / TEMPORAL_HALF_LIFE_DAYS)) : 0;
-}
+};
 
 function toFiniteVec(
 	raw: readonly number[] | Float32Array | undefined,
@@ -173,9 +171,8 @@ async function computeVectorScores(
 	options: MemoryRecallProviderOptions,
 ): Promise<{ scores?: Map<number, number>; degraded: boolean; reason?: string }> {
 	if (options.signal?.aborted) return { degraded: true, reason: "aborted" };
-	if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+	if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0))
 		return { degraded: true, reason: "timeout" };
-	}
 	const embedder = options.embedder;
 	if (!embedder) return { degraded: true, reason: "embedder-unavailable" };
 	const dim = embedder.dimension ?? RECALL_VECTOR_EMBED_DIM;
@@ -183,31 +180,38 @@ async function computeVectorScores(
 	const cached = options.vectorLookup
 		? await Promise.resolve(options.vectorLookup(entries)).catch(() => empty)
 		: empty;
-	const missingIdx: number[] = [];
-	const missingTexts: string[] = [];
-	const vecs = new Map<number, Float32Array>();
+	const [missingIdx, missingTexts, vecs] = [[] as number[], [] as string[], new Map<number, Float32Array>()];
 	for (let i = 0; i < entries.length; i += 1) {
 		const e = entries[i];
 		if (!e) continue;
-		const hit = toFiniteVec(cached.get(e.id) ?? cached.get(e.file), dim);
+		const hit = toFiniteVec(
+			cached.get(e.id) ?? cached.get(`${e.layer}:${e.file}`) ?? cached.get(e.file),
+			dim,
+		);
 		if (hit) vecs.set(i, hit);
 		else {
 			missingIdx.push(i);
 			missingTexts.push([e.title, e.summary].filter(Boolean).join(" "));
 		}
 	}
+	const runEmbed = <T>(p: Promise<T>) =>
+		options.timeoutMs === undefined && !options.signal
+			? p
+			: raceWithBudget(p, options.timeoutMs ?? 30_000, options.signal).then((r) => {
+					if (r !== undefined) return r;
+					throw new Error(options.signal?.aborted ? "aborted" : "timeout");
+				});
 	try {
 		const opts = { signal: options.signal, timeoutMs: options.timeoutMs };
-		const qRes = await embedder.embedTexts([query], { role: "query", ...opts });
+		const qRes = await runEmbed(embedder.embedTexts([query], { role: "query", ...opts }));
 		const qVec = toFiniteVec(qRes?.vectors?.[0], dim);
 		if (!qVec) return { degraded: true, reason: "invalid-query-vector" };
 		if (missingTexts.length > 0) {
-			const pRes = await embedder.embedTexts(missingTexts, { role: "passage", ...opts });
-			for (let j = 0; j < missingIdx.length; j += 1) {
-				const idx = missingIdx[j];
+			const pRes = await runEmbed(embedder.embedTexts(missingTexts, { role: "passage", ...opts }));
+			missingIdx.forEach((idx, j) => {
 				const vec = toFiniteVec(pRes?.vectors?.[j], dim);
-				if (idx !== undefined && vec) vecs.set(idx, vec);
-			}
+				if (vec) vecs.set(idx, vec);
+			});
 		}
 		const scores = new Map<number, number>();
 		for (const [idx, vec] of vecs) {
@@ -219,11 +223,12 @@ async function computeVectorScores(
 			: { degraded: true, reason: "invalid-candidate-vectors" };
 	} catch (err) {
 		const timedOut = err instanceof Error && /timeout|timed out/i.test(err.message);
-		const reason = options.signal?.aborted ? "aborted" : timedOut ? "timeout" : "embedder-error";
-		return { degraded: true, reason };
+		return {
+			degraded: true,
+			reason: options.signal?.aborted ? "aborted" : timedOut ? "timeout" : "embedder-error",
+		};
 	}
 }
-
 function toCandidate(
 	entry: ScannedMemoryEntry,
 	lexicalScore: number,
@@ -245,21 +250,17 @@ function toCandidate(
 		...(entry.sentAt ? { sentAt: entry.sentAt } : {}),
 	};
 }
-
 function addRrfArm(
 	rrf: Map<number, number>,
 	scored: readonly { i: number; s: number; c?: number }[],
 	w: number,
-): void {
+) {
 	const sorted = scored
 		.filter((r) => r.s > 0 || (r.c ?? 0) > 0)
 		.sort((a, b) => b.s - a.s || (b.c ?? 0) - (a.c ?? 0) || a.i - b.i);
-	for (let r = 0; r < sorted.length; r += 1) {
-		const row = sorted[r];
-		if (row) rrf.set(row.i, (rrf.get(row.i) ?? 0) + w / (DEFAULT_RECALL_RRF_K + r + 1));
-	}
+	for (const [r, row] of sorted.entries())
+		rrf.set(row.i, (rrf.get(row.i) ?? 0) + w / (DEFAULT_RECALL_RRF_K + r + 1));
 }
-
 /** Scans Layer 1 Markdown entries, deduplicates Core Profile, enforces isolation, scores & caps at 2. */
 export async function collectMemoryRecallCandidates(
 	query: string,
@@ -276,13 +277,18 @@ export async function collectMemoryRecallCandidates(
 			vectorScoredCount: 0,
 		};
 	}
-	const scanned: ScannedMemoryEntry[] = [];
-	if (options.globalMemoryDir) scanned.push(...scanMemoryDir(options.globalMemoryDir, "global"));
-	const normCwd = options.projectCwd?.trim() ? normalizeProjectPath(options.projectCwd) : "";
-	if (normCwd && options.projectTrusted !== false) {
-		scanned.push(...scanMemoryDir(join(normCwd, ".pi", "pi-core", "memory"), "project", normCwd));
+	const scanned = options.globalMemoryDir ? scanMemoryDir(options.globalMemoryDir, "global") : [];
+	const rawCwd = options.projectCwd?.trim() ?? "";
+	const normCwd = rawCwd ? normalizeProjectPath(rawCwd) : "";
+	if (normCwd && options.projectTrusted === true) {
+		let base = rawCwd;
+		try {
+			base = realpathSync.native(rawCwd);
+		} catch {
+			base = rawCwd;
+		}
+		scanned.push(...scanMemoryDir(join(base, ".pi", "pi-core", "memory"), "project", normCwd));
 	}
-	if (scanned.length === 0) return { candidates: [], degradedToLexical: false, vectorScoredCount: 0 };
 	const ids = new Set(options.frozenCoreProfileIds ?? []);
 	const frozen = [...(options.frozenCoreProfileTexts ?? [])].map(normDedup).filter(Boolean);
 	const eligible = scanned.filter(
@@ -291,59 +297,51 @@ export async function collectMemoryRecallCandidates(
 	);
 	if (eligible.length === 0) return { candidates: [], degradedToLexical: false, vectorScoredCount: 0 };
 	const texts = eligible.map((e) => [e.title, e.summary].filter(Boolean).join(" "));
-	const bm25 = bm25Scores(query, texts);
-	const vecOut = await computeVectorScores(query, eligible, options);
+	const [bm25, vecOut] = [bm25Scores(query, texts), await computeVectorScores(query, eligible, options)];
 	const vecScores = vecOut.scores ?? new Map<number, number>();
-	const nowMs = Date.now();
-	const needTmp = Boolean(options.needTemporal);
-	const rrf = new Map<number, number>();
-	addRrfArm(
-		rrf,
-		eligible.map((_, i) => ({ i, s: bm25[i] ?? 0, c: lexicalCoverage(query, texts[i] ?? "") })),
-		1.0,
-	);
-	addRrfArm(
-		rrf,
-		eligible.map((_, i) => ({ i, s: vecScores.get(i) ?? 0 })),
-		1.0,
-	);
-	addRrfArm(
-		rrf,
-		eligible.map((e, i) => ({ i, s: recencyScore(e, nowMs) })),
-		needTmp ? 0.75 : 0.15,
-	);
+	const [nowMs, needTmp, rrf] = [Date.now(), Boolean(options.needTemporal), new Map<number, number>()];
+	const arms: Array<readonly [Array<{ i: number; s: number; c?: number }>, number]> = [
+		[eligible.map((_, i) => ({ i, s: bm25[i] ?? 0, c: lexicalCoverage(query, texts[i] ?? "") })), 1.0],
+		[eligible.map((_, i) => ({ i, s: vecScores.get(i) ?? 0 })), 1.0],
+		[eligible.map((e, i) => ({ i, s: recencyScore(e, nowMs) })), needTmp ? 0.75 : 0.15],
+	];
+	for (const [arm, w] of arms) addRrfArm(rrf, arm, w);
 	const candidates = eligible
 		.map((entry, i) => ({ entry, i, score: rrf.get(i) ?? 0, bm25: bm25[i] ?? 0, vec: vecScores.get(i) }))
 		.filter((r) => r.bm25 > 0 || (r.vec ?? 0) > 0 || (needTmp && recencyScore(r.entry, nowMs) > 0))
 		.sort((a, b) => b.score - a.score || (b.vec ?? 0) - (a.vec ?? 0) || b.bm25 - a.bm25 || a.i - b.i)
 		.slice(0, cap)
 		.map((r) => toCandidate(r.entry, r.bm25, r.vec));
-	return {
-		candidates,
-		degradedToLexical: vecOut.degraded,
-		...(vecOut.reason ? { embeddingUnavailableReason: vecOut.reason } : {}),
-		vectorScoredCount: vecScores.size,
-	};
+	const reason = vecOut.reason ? { embeddingUnavailableReason: vecOut.reason } : {};
+	return { candidates, degradedToLexical: vecOut.degraded, ...reason, vectorScoredCount: vecScores.size };
 }
-
 /** Registers a `pi-core` Layer 1 memory recall provider on `VAULT_CANDIDATES_CHANNEL`. */
 export function registerMemoryRecallProvider(
 	pi: ExtensionAPI,
 	baseOptions: Omit<MemoryRecallProviderOptions, "projectCwd" | "projectTrusted" | "needTemporal"> = {},
-): void {
-	pi.events.on(VAULT_CANDIDATES_CHANNEL, (raw) => {
+): () => void {
+	const bus = pi.events as { on?: (ch: string, fn: (raw: unknown) => void) => (() => void) | undefined };
+	const off = bus.on?.(VAULT_CANDIDATES_CHANNEL, (raw) => {
 		const req = raw as RecallCandidatesRequest | undefined;
 		if (req?.v !== 1 || typeof req.add !== "function") return;
-		const work = collectMemoryRecallCandidates(req.query, {
+		const embedder = baseOptions.embedder ?? resolveRecallVectorEmbedder(pi);
+		const opts = {
 			...baseOptions,
 			projectCwd: req.cwd,
 			projectTrusted: req.projectTrusted,
 			needTemporal: req.needTemporal,
-			embedder: baseOptions.embedder ?? resolveRecallVectorEmbedder(pi),
-		}).then((res) => {
-			if (res.candidates.length > 0) req.add(res.candidates);
-		});
+			embedder,
+		};
+		const work = collectMemoryRecallCandidates(req.query, opts)
+			.then((res) => {
+				if (res.candidates.length > 0) req.add(res.candidates);
+			})
+			.catch(() => undefined);
 		if (req.waitUntil) req.waitUntil(work);
-		else void work.catch(() => undefined);
 	});
+	const dispose = () => {
+		if (typeof off === "function") off();
+	};
+	(pi as { on?: (ev: string, fn: () => void) => void }).on?.("session_shutdown", dispose);
+	return dispose;
 }

@@ -286,27 +286,15 @@ it("rejects traversal IDs, invalid decisions, invalid hashes, and oversized batc
 
 	for (const badId of ["../evil", "../../etc/passwd", "a/b", "not-a-uuid", `${UUID_1}\n`]) {
 		await expectErr(invoke(handlers, "knowledge.undoProposal", { id: badId }), "INVALID_ARGS");
-		await expectErr(
-			invoke(handlers, "knowledge.resolveProposalBatch", {
-				items: [{ id: badId, proposalHash: "h-1", decision: "approve" }],
-			}),
-			"INVALID_ARGS",
-		);
+		const badBatch = { items: [{ id: badId, proposalHash: "h-1", decision: "approve" }] };
+		await expectErr(invoke(handlers, "knowledge.resolveProposalBatch", badBatch), "INVALID_ARGS");
 	}
 	for (const badDecision of ["accept", "delete", "", null, 42]) {
-		await expectErr(
-			invoke(handlers, "knowledge.resolveProposalBatch", {
-				items: [{ id: UUID_1, proposalHash: "h-1", decision: badDecision }],
-			}),
-			"INVALID_ARGS",
-		);
+		const badBatch = { items: [{ id: UUID_1, proposalHash: "h-1", decision: badDecision }] };
+		await expectErr(invoke(handlers, "knowledge.resolveProposalBatch", badBatch), "INVALID_ARGS");
 	}
-	await expectErr(
-		invoke(handlers, "knowledge.resolveProposalBatch", {
-			items: [{ id: UUID_1, proposalHash: "has space", decision: "approve" }],
-		}),
-		"INVALID_ARGS",
-	);
+	const spaceHash = { items: [{ id: UUID_1, proposalHash: "has space", decision: "approve" }] };
+	await expectErr(invoke(handlers, "knowledge.resolveProposalBatch", spaceHash), "INVALID_ARGS");
 	const oversized = Array.from({ length: 51 }, (_, idx) => ({
 		id: `550e8400-e29b-41d4-a716-44665544${String(idx).padStart(4, "0")}`,
 		proposalHash: `h-${idx}`,
@@ -317,72 +305,77 @@ it("rejects traversal IDs, invalid decisions, invalid hashes, and oversized batc
 
 it("surfaces tier, batchId, and autoApplied on listProposals and previewProposal with K3 fallback for legacy proposals", async () => {
 	const { ctx, projA } = await createFixture();
+	const reviewItems = [
+		{
+			id: UUID_1,
+			path: "Wiki/Tiered.md",
+			title: "Tiered K2",
+			proposalHash: "h-t1",
+			status: "pending",
+			summary: "Appended K2 note",
+			tier: "K2",
+			batchId: "batch-9",
+			autoApplied: false,
+			createdAt: "2026-12-27T10:00:00.000Z",
+		},
+		{
+			id: UUID_2,
+			path: "Wiki/Legacy.md",
+			title: "Legacy Proposal",
+			proposalHash: "h-t2",
+			status: "pending",
+			summary: "Legacy without tier",
+			createdAt: "2026-12-27T09:00:00.000Z",
+		},
+	];
 	const query = vi.fn(async (q: string, input: Record<string, unknown>) => {
 		if (q === "binding") return { vault: "/vault", revision: 8 };
-		if (q === "reviews")
-			return {
-				items: [
-					{
-						id: UUID_1,
-						path: "Wiki/Tiered.md",
-						title: "Tiered K2",
-						proposalHash: "h-t1",
-						status: "pending",
-						summary: "Appended K2 note",
-						tier: "K2",
-						batchId: "batch-9",
-						autoApplied: false,
-						createdAt: "2026-12-27T10:00:00.000Z",
-					},
-					{
-						id: UUID_2,
-						path: "Wiki/Legacy.md",
-						title: "Legacy Proposal",
-						proposalHash: "h-t2",
-						status: "pending",
-						summary: "Legacy without tier",
-						createdAt: "2026-12-27T09:00:00.000Z",
-					},
-				],
-			};
+		if (q === "reviews") return { items: reviewItems };
 		if (q === "previewReview")
 			return input.id === UUID_1
-				? {
-						id: UUID_1,
-						path: "Wiki/Tiered.md",
-						title: "Tiered K2",
-						proposalHash: "h-t1",
-						before: "old",
-						after: "old\nnew",
-						tier: "K2",
-						batchId: "batch-9",
-						autoApplied: false,
-					}
-				: {
-						id: UUID_2,
-						path: "Wiki/Legacy.md",
-						title: "Legacy Proposal",
-						proposalHash: "h-t2",
-						before: "old",
-						after: "rewritten",
-					};
+				? { ...reviewItems[0], before: "old", after: "old\nnew" }
+				: { ...reviewItems[1], before: "old", after: "rewritten" };
 		return null;
 	});
 	ctx.backend.knowledgeRead = mockKb(query);
 	const handlers = createKnowledgeHandlers(ctx);
-
 	const listed = (await invoke(handlers, "knowledge.listProposals", projA)) as Array<Record<string, unknown>>;
 	expect(listed[0]).toMatchObject({ id: UUID_1, tier: "K2", batchId: "batch-9", autoApplied: false });
 	expect(listed[1]).toMatchObject({ id: UUID_2, tier: "K3" });
 	expect(listed[1]).not.toHaveProperty("batchId");
-	expect(await invoke(handlers, "knowledge.previewProposal", UUID_1, projA)).toMatchObject({
-		id: UUID_1,
-		tier: "K2",
-		batchId: "batch-9",
-		autoApplied: false,
-	});
+	const prev1 = await invoke(handlers, "knowledge.previewProposal", UUID_1, projA);
+	expect(prev1).toMatchObject({ id: UUID_1, tier: "K2", batchId: "batch-9", autoApplied: false });
 	expect(await invoke(handlers, "knowledge.previewProposal", UUID_2, projA)).toMatchObject({
 		id: UUID_2,
 		tier: "K3",
 	});
+});
+
+it("fails closed with CONFLICT on undoProposal when readNote fails (symlink/error), returns empty hash, or path has traversal", async () => {
+	const { ctx, projA, events } = await createFixture();
+	const act = vi.fn(async () => ({ status: "reverted" }));
+	const query = vi.fn(async (q: string, input: Record<string, unknown>) => {
+		if (q === "binding") return { vault: "/vault", revision: 21 };
+		if (q === "reviewHistory")
+			return {
+				items: [
+					histItem(UUID_1, "Wiki/Symlinked.md", "K1", "sha-sym", "2026-12-27T10:00:00.000Z"),
+					histItem(UUID_2, "Wiki/NoHash.md", "K1", "sha-nohash", "2026-12-27T09:00:00.000Z"),
+					histItem(UUID_3, "../outside/Escape.md", "K1", "sha-esc", "2026-12-27T08:00:00.000Z"),
+				],
+			};
+		if (q === "readNote" && input.path === "Wiki/Symlinked.md") throw new Error("SYMLINK_REFUSED");
+		if (q === "readNote" && input.path === "Wiki/NoHash.md") return { missing: false };
+		return null;
+	});
+	ctx.backend.knowledgeRead = mockKb(query, act);
+	const handlers = createKnowledgeHandlers(ctx);
+	const history = (await invoke(handlers, "knowledge.listProposalHistory", {
+		projectCwd: projA,
+	})) as KnowledgeProposalHistoryItem[];
+	expect(history.every((item) => item.reversible === false)).toBe(true);
+	for (const id of [UUID_1, UUID_2, UUID_3])
+		await expectErr(invoke(handlers, "knowledge.undoProposal", { id, projectCwd: projA }), "CONFLICT");
+	expect(act).not.toHaveBeenCalled();
+	expect(events).toHaveLength(0);
 });

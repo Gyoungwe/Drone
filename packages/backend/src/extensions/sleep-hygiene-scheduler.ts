@@ -1,3 +1,4 @@
+import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DroneEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { appendMemoryActivity } from "../services/memory-activity-log";
@@ -8,6 +9,43 @@ import type { HostLocalEmbedBridge } from "./local-embed-host";
 
 const DEFAULT_STATE_FILE = ".sleep-hygiene-state.json";
 export const MAX_SLEEP_HYGIENE_PROJECTS = 5;
+export const SLEEP_HYGIENE_ACTIVE_WINDOW_MS = 7 * 86_400_000;
+
+export function selectRecentTrustedProjects(
+	sessions: readonly { readonly cwd?: string; readonly modifiedAt?: number; readonly createdAt?: number }[],
+	opts: {
+		readonly nowMs?: number;
+		readonly maxProjects?: number;
+		readonly isProtected?: (dir: string) => boolean;
+		readonly isTrusted?: (dir: string) => boolean;
+	} = {},
+): string[] {
+	const nowMs = opts.nowMs ?? Date.now();
+	const cutoff = nowMs - SLEEP_HYGIENE_ACTIVE_WINDOW_MS;
+	const max = opts.maxProjects ?? MAX_SLEEP_HYGIENE_PROJECTS;
+	const latestByReal = new Map<string, number>();
+	for (const s of sessions) {
+		const raw = typeof s.cwd === "string" ? s.cwd.trim() : "";
+		const ts = Number(s.modifiedAt ?? s.createdAt ?? 0);
+		if (!raw || raw.includes("\0") || !isAbsolute(raw) || !Number.isFinite(ts) || ts < cutoff) continue;
+		const st = lstatSync(raw, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+		let real: string;
+		try {
+			real = realpathSync(raw);
+		} catch {
+			continue;
+		}
+		if (opts.isProtected?.(real)) continue;
+		if (opts.isTrusted && !opts.isTrusted(real)) continue;
+		const prev = latestByReal.get(real) ?? -1;
+		if (ts > prev) latestByReal.set(real, ts);
+	}
+	return [...latestByReal.entries()]
+		.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+		.slice(0, max)
+		.map(([dir]) => dir);
+}
 
 export interface SleepHygieneReportContext {
 	readonly layer: "global" | "project";
@@ -193,24 +231,32 @@ export class SleepHygieneIdleScheduler {
 			];
 			let ranAny = false;
 			for (const t of targets) {
-				if (this.stopped) break;
-				if (lib.shouldRunSleepHygiene && lib.readSleepHygieneState) {
-					const st = lib.readSleepHygieneState(
-						join(t.ctx.memoryDir, lib.SLEEP_HYGIENE_STATE_FILE ?? DEFAULT_STATE_FILE),
-					);
-					const chk = lib.shouldRunSleepHygiene(st, now);
-					if (!(typeof chk?.due === "boolean" ? chk.due : Boolean(chk?.shouldRun))) continue;
+				if (this.stopped || !this.options.isIdle()) break;
+				try {
+					if (lib.shouldRunSleepHygiene && lib.readSleepHygieneState) {
+						const st = lib.readSleepHygieneState(
+							join(t.ctx.memoryDir, lib.SLEEP_HYGIENE_STATE_FILE ?? DEFAULT_STATE_FILE),
+						);
+						const chk = lib.shouldRunSleepHygiene(st, now);
+						if (!(typeof chk?.due === "boolean" ? chk.due : Boolean(chk?.shouldRun))) continue;
+					}
+					const report = await lib.runSleepHygiene({
+						location: t.loc,
+						...(embedTexts ? { embedTexts } : {}),
+						enableL3GrayZone: false,
+						policyMode: policy.mode,
+						autoApply: policy.mode !== "strict_approval",
+						now,
+					});
+					ranAny = true;
+					await this.options.onReport?.(report, t.ctx);
+				} catch (error) {
+					try {
+						this.options.onError?.(error);
+					} catch {
+						// Isolate error handler failures so remaining projects still run.
+					}
 				}
-				const report = await lib.runSleepHygiene({
-					location: t.loc,
-					...(embedTexts ? { embedTexts } : {}),
-					enableL3GrayZone: false,
-					policyMode: policy.mode,
-					autoApply: policy.mode !== "strict_approval",
-					now,
-				});
-				ranAny = true;
-				await this.options.onReport?.(report, t.ctx);
 			}
 			return ranAny;
 		} catch (error) {

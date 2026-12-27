@@ -7,9 +7,13 @@ import { reclaimDeadKnowledgeLeases } from "../extensions/knowledge-reader";
 import { SleepHygieneIdleScheduler } from "../extensions/local-embed-host";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import { loadBundledPiCoreLibrary } from "../extensions/pi-core-library";
-import { MAX_SLEEP_HYGIENE_PROJECTS, persistSleepHygieneReport } from "../extensions/sleep-hygiene-scheduler";
+import {
+	persistSleepHygieneReport,
+	selectRecentTrustedProjects,
+} from "../extensions/sleep-hygiene-scheduler";
 import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
+import { MemorySyncBus } from "../services/memory-sync-bus";
 import { droneDir } from "../storage/drone-dir";
 
 import { bridgeBackendEvents } from "./events-bridge";
@@ -190,7 +194,6 @@ function scheduleDaemonBackground(
 		);
 	}
 	if (!hooks.isClosed() && options.prewarm !== false) {
-		const home = homedir();
 		const sleepScheduler = new SleepHygieneIdleScheduler({
 			agentDir: ctx.agentDir,
 			isIdle: () =>
@@ -199,14 +202,18 @@ function scheduleDaemonBackground(
 			loadSleepHygiene: () => loadBundledPiCoreLibrary(options.extensionRoots),
 			listProjectCwds: async () => {
 				const sessions = (await ctx.backend.sessions?.listAllSessions?.().catch(() => [])) ?? [];
-				const cwds = [...sessions.map((s) => s.cwd), ...ctx.workspaceRoots];
-				return cwds
-					.filter((p) => Boolean(p) && p !== home && !isProtectedPath(p))
-					.slice(0, MAX_SLEEP_HYGIENE_PROJECTS);
+				return selectRecentTrustedProjects(sessions, {
+					isProtected: (dir) => isProtectedPath(dir) || hasSymlinkAncestorSync(dir),
+					isTrusted: (dir) => !ctx.backend.projectTrust || ctx.backend.projectTrust.read(dir).trusted,
+				});
 			},
 			embedBridge: ctx.backend.localEmbed,
 			onReport: (report, meta) =>
-				persistSleepHygieneReport({ agentDir: ctx.agentDir, emitEvent: hooks.emitEvent }, report, meta),
+				persistSleepHygieneReport(
+					{ agentDir: ctx.agentDir, syncBus: ctx.memorySyncBus, emitEvent: hooks.emitEvent },
+					report,
+					meta,
+				),
 			onError: (err) => logBootWarn("sleepHygiene", err),
 		});
 		sleepScheduler.start();
@@ -278,6 +285,7 @@ async function initializeDaemon(
 		callHost: hooks.callHost,
 		messageIds,
 		telemetry,
+		memorySyncBus: new MemorySyncBus(hooks.emitEvent),
 	};
 	const routes = createNshRouter(ctx);
 	routesRef = routes;

@@ -135,7 +135,10 @@ describe("HostLocalEmbedBridge & SleepHygieneIdleScheduler", () => {
 		};
 		expect(callArg.enableL3GrayZone).toBe(false);
 		expect(typeof callArg.embedTexts).toBe("function");
-		expect(onReport).toHaveBeenCalledWith({ l1Folded: 1, l2Proposals: 2 });
+		expect(onReport).toHaveBeenCalledWith(
+			{ l1Folded: 1, l2Proposals: 2 },
+			expect.objectContaining({ layer: "global" }),
+		);
 
 		// Error isolation -> never throws into host process
 		runSleepHygiene.mockRejectedValueOnce(new Error("sqlite busy"));
