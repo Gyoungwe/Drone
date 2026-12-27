@@ -79,11 +79,15 @@ it("delegates to pi-core overlapsLockedRuleText and routes locked-rule conflicts
 	const conflicts = listMemoryConflicts(agentDir);
 	expect(conflicts).toHaveLength(1);
 	expect(conflicts[0]).toMatchObject({
+		layer: "core_profile",
 		reason: "touches_locked_rule",
 		existingId: "cp_deadbeef",
+		existingFile: "core-profile.md",
 		existingLocked: true,
 		candidateOrigin: "ask_user",
+		candidateMeta: expect.objectContaining({ category: "bio" }),
 	});
+	expect(conflicts[0]?.projectCwd).toBeUndefined();
 });
 
 it("fails closed with SERVICE_UNAVAILABLE when pi-core library cannot be loaded", async () => {

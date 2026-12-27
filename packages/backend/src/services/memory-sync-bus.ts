@@ -239,14 +239,20 @@ export interface AskUserRouteEntryLike {
 	readonly suggestedLayer: "project" | "global";
 }
 
+export interface ConflictingLockedMatch {
+	readonly layer?: MemorySyncScope;
+	readonly projectCwd?: string;
+	readonly id?: string;
+	readonly file?: string;
+	readonly category?: string;
+	readonly text: string;
+}
+
 export interface AskUserAutoApplyDeps<T extends AskUserRouteEntryLike = AskUserRouteEntryLike> {
 	readonly agentDir: string;
 	readonly findConflictingLocked?: (
 		entry: T,
-	) =>
-		| Promise<{ readonly id?: string; readonly file?: string; readonly text: string } | null>
-		| { readonly id?: string; readonly file?: string; readonly text: string }
-		| null;
+	) => Promise<ConflictingLockedMatch | null> | ConflictingLockedMatch | null;
 	readonly applyEntry: (entry: T) => Promise<{
 		readonly file: string;
 		readonly revisionId?: number;
@@ -285,9 +291,15 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 	}
 	const locked = await auto.findConflictingLocked?.(entry);
 	if (locked) {
+		const conflictLayer = locked.layer ?? entry.suggestedLayer;
+		const conflictProjectCwd = locked.layer
+			? locked.projectCwd
+			: conflictLayer === "project"
+				? entry.sourceProjectCwd
+				: undefined;
 		const conflict = await addMemoryConflict(auto.agentDir, {
-			layer: entry.suggestedLayer,
-			...(entry.sourceProjectCwd ? { projectCwd: entry.sourceProjectCwd } : {}),
+			layer: conflictLayer,
+			...(conflictProjectCwd ? { projectCwd: conflictProjectCwd } : {}),
 			reason: "touches_locked_rule",
 			...(locked.id ? { existingId: locked.id } : {}),
 			...(locked.file ? { existingFile: locked.file } : {}),
@@ -298,12 +310,13 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 			candidateMeta: {
 				title: entry.suggestedTitle,
 				type: entry.suggestedType,
+				...(locked.category ? { category: locked.category } : {}),
 				traceId: entry.traceId,
 			},
 		});
 		auto.syncBus?.publishChange({
-			scope: entry.suggestedLayer,
-			...(entry.sourceProjectCwd ? { projectCwd: entry.sourceProjectCwd } : {}),
+			scope: conflictLayer,
+			...(conflictProjectCwd ? { projectCwd: conflictProjectCwd } : {}),
 			kind: "update",
 			deltaSummary: `触碰已加锁铁律：${entry.suggestedTitle}`,
 		});

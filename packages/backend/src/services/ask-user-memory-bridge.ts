@@ -113,7 +113,16 @@ export function createAskUserAutoApplyDeps(options: {
 						: [["global", undefined]];
 				for (const [layer, cwd] of coreLayers) {
 					for (const item of lib.readCoreProfile(resolveLocation(options.agentDir, layer, cwd)).items) {
-						if (item.locked && overlap(candidate, item.text)) return { id: item.id, text: item.text };
+						if (item.locked && overlap(candidate, item.text)) {
+							return {
+								layer: "core_profile" as const,
+								...(layer === "project" && cwd ? { projectCwd: cwd } : {}),
+								id: item.id,
+								file: "core-profile.md",
+								category: item.category,
+								text: item.text,
+							};
+						}
 					}
 				}
 			}
@@ -124,7 +133,14 @@ export function createAskUserAutoApplyDeps(options: {
 						item.locked === true &&
 						(overlap(entry.suggestedTitle, item.name) || overlap(candidate, item.body))
 					) {
-						return { file: item.file, text: item.body };
+						return {
+							layer: entry.suggestedLayer,
+							...(entry.suggestedLayer === "project" && entry.sourceProjectCwd
+								? { projectCwd: entry.sourceProjectCwd }
+								: {}),
+							file: item.file,
+							text: item.body,
+						};
 					}
 				}
 			}

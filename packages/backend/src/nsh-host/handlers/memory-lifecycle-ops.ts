@@ -39,7 +39,7 @@ function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
 export const invalidateCoreLockCache = (rt: LifecycleRuntime, dir: string) =>
 	void runtimeLockCaches.get(rt)?.cores.delete(join(dir, CORE_FILE));
 const invalidateFileLockCache = (rt: LifecycleRuntime, dir: string, file: string) =>
-	void runtimeLockCaches.get(rt)?.files.delete(join(dir, file));
+	void runtimeLockCaches.get(rt)?.files.delete(join(dir, file.normalize("NFC")));
 function statSafeRegularFile(dir: string, full: string) {
 	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
 	if (dirSt?.isSymbolicLink()) return "symlink" as const;
@@ -219,7 +219,7 @@ function readSafeFileLocked(
 	file: string,
 	callCache: Map<string, boolean | undefined>,
 ): boolean | undefined {
-	const full = join(dir, file);
+	const full = join(dir, file.normalize("NFC"));
 	if (callCache.has(full)) return callCache.get(full);
 	const filesCache = getLockCache(rt).files;
 	const st = statSafeRegularFile(dir, full);

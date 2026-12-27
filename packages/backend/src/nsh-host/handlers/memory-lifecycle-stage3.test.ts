@@ -78,22 +78,95 @@ it("P0-3: fails closed with SERVICE_UNAVAILABLE when pi-core library is unavaila
 
 it("P1-2: allows benign technical rules mentioning token/secret/password while rejecting real credentials", async () => {
 	const { handlers } = createFixture(true);
-	const benign = (await handlers["memory.upsertCoreProfile"]?.({
-		layer: "global",
-		category: "workflow",
-		text: "Prompt cache max 180 tokens; rotate secret password every 90 days",
-	})) as { id: string; text: string };
-	expect(benign.text).toContain("180 tokens");
+	for (const okText of [
+		"Prompt cache max 180 tokens; rotate secret password every 90 days",
+		"Token budget: 180 for recall context",
+		"Basic plotting defaults with Primary key: gene_id and bypass=false",
+		"Basic visualization defaults",
+		"Basic bioinformatics workflow",
+	]) {
+		const benign = (await handlers["memory.upsertCoreProfile"]?.({
+			layer: "global",
+			category: "workflow",
+			text: okText,
+		})) as { id: string; text: string };
+		expect(benign.text).toBe(okText);
+	}
 
 	for (const bad of [
 		"Use key sk-proj-1234567890abcdefghijklmnop123456",
 		"GitHub PAT ghp_1234567890abcdefghij1234567890abcdef",
 		"Header Authorization: Bearer supersecretvalue1234567890",
+		"Bearer sk-proj-1234567890abcdefghijklmnop123456",
+		"Bearer opaque-prod-token-987654321",
+		'bearer "quoted secret token"',
+		"Basic dXNlcjpwYXNz",
+		"Basic dXNlcjpwYXNzMTIzNA==",
+		"X-Api-Key: my-live-key-12345",
+		"OPENAI_API_KEY=sk-proj-1234567890abcdefghijklmnop123456",
+		"ANTHROPIC_API_KEY = 'sk-ant-1234567890abcdef'",
+		"DB_PASSWORD=mysecretpassword",
+		'{"client_secret": "topsecret123"}',
+		"AWS_KEY=AKIA1234567890ABCDEF",
+		"-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----",
+		"API_KEY\n=\nsecret123",
+		"Rule\uFEFFhidden",
+		"Rule\u202Eevil",
+		"Rule\u0000nul",
 	]) {
 		await expect(
 			handlers["memory.upsertCoreProfile"]?.({ layer: "global", category: "workflow", text: bad }),
 		).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	}
+});
+
+it("P1-2 ReDoS & P0-1 unsafe existingFile guard: linear-time secret check and traversal/Windows-reserved existingFile stripping", async () => {
+	const { containsSecretOrUnsafeContent } = await import("../../extensions/ask-user-memory-proposal");
+	const start = performance.now();
+	expect(containsSecretOrUnsafeContent(`${"a_".repeat(4000)}end`)).toBe(false);
+	expect(performance.now() - start).toBeLessThan(100);
+
+	const { agentDir, projCwd, handlers } = createFixture(true);
+	const listeners = new Set<(p: unknown) => void>();
+	const bus = {
+		on: (_ch: string, fn: (p: unknown) => void) => {
+			listeners.add(fn);
+			return () => listeners.delete(fn);
+		},
+		emit: (p: unknown) => {
+			for (const fn of listeners) fn(p);
+		},
+	};
+	const off = attachMemoryConflictBridge(
+		bus as never,
+		{ isProjectTrusted: () => true } as never,
+		{ agentDir },
+		{ cwd: projCwd, projectTrusted: true },
+	);
+	try {
+		for (const [idx, badFile] of ["../evil.md", "CON.md", "NUL.md", "bad\u202E.md", "a\u0000.md"].entries()) {
+			bus.emit({
+				v: 1,
+				layer: "project",
+				projectCwd: projCwd,
+				reason: "touches_locked_rule",
+				existingFile: badFile,
+				existingText: "Existing rule",
+				existingLocked: true,
+				candidateText: `Candidate ${idx}`,
+				candidateOrigin: "observation",
+			});
+		}
+	} finally {
+		off();
+	}
+	await vi.waitFor(async () => {
+		const listed = (await handlers["memory.listConflicts"]?.({ projectCwd: projCwd })) as Array<{
+			existingFile?: string;
+		}>;
+		expect(listed).toHaveLength(5);
+		expect(listed.every((c) => c.existingFile === undefined)).toBe(true);
+	});
 });
 
 function emitP01Conflicts(agentDir: string, projCwd: string, globalId: string, projId: string) {
@@ -209,4 +282,51 @@ it("P0-1: end-to-end auto_chat L3 conflict (global & project core_profile + Laye
 		scope: "project",
 		projectCwd: realpathSync.native(projCwd),
 	});
+});
+
+it("P0-1/P0-2 e2e: ask_user conflict against locked global core_profile overwrites target cp_* on adopt_new without creating Layer 1 duplicate", async () => {
+	const { createAskUserAutoApplyDeps } = await import("../../services/ask-user-memory-bridge");
+	const { routeAskUserMemoryProposal } = await import("../../services/memory-sync-bus");
+	const { agentDir, projCwd, upserted, handlers } = createFixture(true);
+	const mockLib = createMockPiCoreLib(agentDir);
+	const created = (await handlers["memory.upsertCoreProfile"]?.({
+		layer: "global",
+		category: "bio",
+		text: "RNA-seq 差异表达统一使用 DESeq2",
+		locked: true,
+	})) as { id: string };
+	const autoApply = createAskUserAutoApplyDeps({
+		agentDir,
+		piCore: { lib: async () => mockLib as never },
+	});
+	const routed = await routeAskUserMemoryProposal(
+		{
+			traceId: "tr-ask-core-1",
+			suggestedTitle: "差异表达工具",
+			suggestedContent: "差异分析改用 edgeR 替代 DESeq2",
+			sourceSessionId: "sess-ask-core",
+			sourceProjectCwd: projCwd,
+			suggestedType: "project",
+			suggestedLayer: "project",
+		},
+		{ autoApply, emitProposal: vi.fn() },
+	);
+	expect(routed.route).toBe("conflict");
+	expect(routed.conflictId).toBeTruthy();
+
+	await handlers["memory.resolveConflict"]?.({ conflictId: routed.conflictId, decision: "adopt_new" });
+	const snap = (await handlers["memory.listCoreProfile"]?.({ projectCwd: projCwd })) as {
+		global: Array<{ id: string; category: string; text: string; locked: boolean }>;
+		project: Array<{ id: string; category: string; text: string; locked: boolean }>;
+	};
+	expect(snap.global).toEqual([
+		expect.objectContaining({
+			id: created.id,
+			category: "bio",
+			text: "差异分析改用 edgeR 替代 DESeq2",
+			locked: true,
+		}),
+	]);
+	expect(snap.project).toEqual([]);
+	expect(upserted).toHaveLength(0);
 });

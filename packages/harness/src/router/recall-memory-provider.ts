@@ -22,7 +22,28 @@ import { cosineSimilarity } from "./skill-prefilter.ts";
 
 export const MEMORY_CAP_PER_SOURCE = 2;
 export const MEMORY_VECTOR_LOOKUP_CHANNEL = "drone:harness/memory-vector-lookup/v1";
-const EXCLUDED_FILES = new Set(["core-profile.md", "memory.md"]);
+const RESERVED_RE = /^(?:core-profile\.md|memory\.md|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))/iu;
+const UNSAFE_NAME_RE =
+	/[\p{Cc}\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+const isSafeRecallFile = (n: string) =>
+	!n.startsWith(".") &&
+	!n.includes("..") &&
+	n.toLowerCase().endsWith(".md") &&
+	!RESERVED_RE.test(n) &&
+	!UNSAFE_NAME_RE.test(n);
+const tryOr = <T>(fn: () => T): T | undefined => {
+	try {
+		return fn();
+	} catch {
+		return undefined;
+	}
+};
+const emptyResult = (reason?: string): MemoryRecallResult => ({
+	candidates: [],
+	degradedToLexical: Boolean(reason),
+	...(reason ? { embeddingUnavailableReason: reason } : {}),
+	vectorScoredCount: 0,
+});
 const SUMMARY_MAX_CHARS = 220;
 const TEMPORAL_HALF_LIFE_DAYS = 30;
 
@@ -90,31 +111,23 @@ function parseMarkdown(raw: string): { meta: Record<string, string>; body: strin
 function scanMemoryDir(dirPath: string, layer: "global" | "project", normCwd?: string): ScannedMemoryEntry[] {
 	const dirSt = lstatSync(dirPath, { throwIfNoEntry: false });
 	if (!dirSt || dirSt.isSymbolicLink() || !dirSt.isDirectory()) return [];
-	let realDir = "";
-	let names: string[];
-	try {
-		realDir = normalizeProjectPath(realpathSync.native(dirPath));
-		if (!realDir || (layer === "project" && normCwd && realDir !== `${normCwd}/.pi/pi-core/memory`))
-			return [];
-		names = readdirSync(dirPath);
-	} catch {
-		return [];
-	}
+	const realDirRaw = tryOr(() => realpathSync.native(dirPath));
+	const realDir = realDirRaw ? normalizeProjectPath(realDirRaw) : "";
+	const names =
+		realDir && (layer !== "project" || !normCwd || realDir === `${normCwd}/.pi/pi-core/memory`)
+			? tryOr(() => readdirSync(dirPath))
+			: undefined;
+	if (!names) return [];
 	const out: ScannedMemoryEntry[] = [];
 	for (const name of names) {
 		const normName = name.normalize("NFC");
-		const lower = normName.toLowerCase();
-		if (normName.startsWith(".") || !lower.endsWith(".md") || EXCLUDED_FILES.has(lower)) continue;
+		if (!isSafeRecallFile(normName)) continue;
 		const full = join(dirPath, name);
 		const st = lstatSync(full, { throwIfNoEntry: false });
-		if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-		let raw = "";
-		try {
-			if (!normalizeProjectPath(realpathSync.native(full))?.startsWith(`${realDir}/`)) continue;
-			raw = readFileSync(full, "utf8");
-		} catch {
-			continue;
-		}
+		const realFull = st && !st.isSymbolicLink() && st.isFile() ? tryOr(() => realpathSync.native(full)) : "";
+		if (!realFull || !normalizeProjectPath(realFull)?.startsWith(`${realDir}/`)) continue;
+		const raw = tryOr(() => readFileSync(full, "utf8"));
+		if (raw === undefined) continue;
 		const { meta, body } = parseMarkdown(raw);
 		const title = sanitizeMemoryText(meta.name || basename(normName, ".md"));
 		const text = sanitizeMemoryText([meta.description, body].filter(Boolean).join(" — ")) || title;
@@ -263,26 +276,14 @@ export async function collectMemoryRecallCandidates(
 	options: MemoryRecallProviderOptions = {},
 ): Promise<MemoryRecallResult> {
 	const cap = Math.max(0, options.capPerSource ?? MEMORY_CAP_PER_SOURCE);
-	if (!query.trim() || cap === 0 || options.signal?.aborted)
-		return { candidates: [], degradedToLexical: false, vectorScoredCount: 0 };
-	if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
-		return {
-			candidates: [],
-			degradedToLexical: true,
-			embeddingUnavailableReason: "timeout",
-			vectorScoredCount: 0,
-		};
-	}
+	if (!query.trim() || cap === 0 || options.signal?.aborted) return emptyResult();
+	if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0))
+		return emptyResult("timeout");
 	const scanned = options.globalMemoryDir ? scanMemoryDir(options.globalMemoryDir, "global") : [];
 	const rawCwd = options.projectCwd?.trim() ?? "";
 	const normCwd = rawCwd ? normalizeProjectPath(rawCwd) : "";
 	if (normCwd && options.projectTrusted === true) {
-		let base = rawCwd;
-		try {
-			base = realpathSync.native(rawCwd);
-		} catch {
-			// keep rawCwd when realpath is unavailable
-		}
+		const base = tryOr(() => realpathSync.native(rawCwd)) ?? rawCwd;
 		scanned.push(...scanMemoryDir(join(base, ".pi", "pi-core", "memory"), "project", normCwd));
 	}
 	const ids = new Set(options.frozenCoreProfileIds ?? []);
@@ -291,7 +292,7 @@ export async function collectMemoryRecallCandidates(
 		(e) =>
 			!isFrozenDuplicate(e, ids, frozen) && !isForeignProjectCandidate(toCandidate(e, 0), options.projectCwd),
 	);
-	if (eligible.length === 0) return { candidates: [], degradedToLexical: false, vectorScoredCount: 0 };
+	if (eligible.length === 0) return emptyResult();
 	const texts = eligible.map((e) => [e.title, e.summary].filter(Boolean).join(" "));
 	const [bm25, vecOut] = [bm25Scores(query, texts), await computeVectorScores(query, eligible, options)];
 	const vecScores = vecOut.scores ?? new Map<number, number>();

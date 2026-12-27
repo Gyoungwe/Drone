@@ -209,7 +209,7 @@ describe("MemoryVectorCache scope pruning", () => {
 		expect(cache.invalidateByFile("global", "", "hung.md")).toBe(false);
 	});
 
-	it("P1-13: hashMemoryProjectPath canonicalizes symlinks, trailing slashes, and NFC/NFD equivalents", () => {
+	it("P1-13: hashMemoryProjectPath canonicalizes symlinks, trailing slashes, Windows casing/slashes, and NFC/NFD equivalents", () => {
 		const root = makeAgentDir();
 		const realProj = join(root, "real-proj");
 		const linkedProj = join(root, "link-proj");
@@ -219,6 +219,12 @@ describe("MemoryVectorCache scope pruning", () => {
 		expect(hashMemoryProjectPath(realProj)).toBe(hashMemoryProjectPath(`${realProj}/`));
 		expect(hashMemoryProjectPath(join(root, "cafe\u0301"))).toBe(
 			hashMemoryProjectPath(join(root, "caf\u00e9")),
+		);
+		expect(hashMemoryProjectPath("C:/Users/Alice/Proj/")).toBe(
+			hashMemoryProjectPath("c:\\users\\alice\\proj"),
+		);
+		expect(buildMemoryVectorKey("global", "", "feedback_cafe\u0301.md")).toBe(
+			buildMemoryVectorKey("global", "", "feedback_caf\u00e9.md"),
 		);
 	});
 });

@@ -76,12 +76,16 @@ type StaleItem = {
 };
 
 export const buildMemoryVectorKey = (layer: MemoryVectorLayer, projectHash: string, file: string) =>
-	`${layer}:${projectHash}:${file}`;
+	`${layer}:${projectHash}:${file.normalize("NFC")}`;
+const WIN_ABS_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/;
 export function hashMemoryProjectPath(cwd: string): string {
 	const trimmed = cwd.trim();
 	if (!trimmed) return "";
+	const platform: NodeJS.Platform = WIN_ABS_PATH_RE.test(trimmed) ? "win32" : process.platform;
 	const normalized =
-		normalizeProjectPathSync(trimmed) || foldProjectPath(trimmed) || trimmed.normalize("NFC");
+		normalizeProjectPathSync(trimmed, { platform }) ||
+		foldProjectPath(trimmed, { platform }) ||
+		trimmed.normalize("NFC");
 	return sha256Hex(normalized).slice(0, 24);
 }
 export const hashMemoryContent = (text: string) => sha256Hex(text);
@@ -220,8 +224,19 @@ export class MemoryVectorCache {
 		const v = r.vector;
 		const blob = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
 		const ts = r.updatedAt ?? new Date().toISOString();
+		const normFile = r.file.normalize("NFC");
 		const s = this.db.prepare(UPSERT_SQL);
-		s.run(r.entryKey, r.layer, r.projectHash, r.file, r.contentHash, r.fingerprint, v.length, blob, ts);
+		s.run(
+			r.entryKey.normalize("NFC"),
+			r.layer,
+			r.projectHash,
+			normFile,
+			r.contentHash,
+			r.fingerprint,
+			v.length,
+			blob,
+			ts,
+		);
 	}
 	invalidate(entryKey: string): boolean {
 		return this.safe(false, () => {
@@ -233,9 +248,10 @@ export class MemoryVectorCache {
 		return this.invalidate(buildMemoryVectorKey(layer, projectHash, file));
 	}
 	pruneScope(layer: MemoryVectorLayer, projectHash: string, liveFiles: ReadonlySet<string>): number {
+		const liveNfc = new Set([...liveFiles].map((f) => f.normalize("NFC")));
 		let removed = 0;
 		for (const r of this.listByScope(layer, projectHash))
-			if (!liveFiles.has(r.file) && this.invalidate(r.entryKey)) removed += 1;
+			if (!liveNfc.has(r.file.normalize("NFC")) && this.invalidate(r.entryKey)) removed += 1;
 		return removed;
 	}
 	private collectStale(entries: readonly MemoryVectorEntryInput[], dim: number, defaultFp: string) {

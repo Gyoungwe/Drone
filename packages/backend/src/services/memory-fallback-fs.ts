@@ -6,6 +6,7 @@ import { atomicWriteFileSync } from "@gyoungwe/drone-contracts/atomic-write";
 const ARCHIVE_EXCERPT_MAX_CHARS = 200;
 const SAFE_ENTRY_FILE_RE = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,127}\.md$/u;
 const RESERVED_MEMORY_FILES = new Set(["core-profile.md", "memory.md"]);
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 const CORE_ID_RE = /^cp_[0-9a-f]{8}$/u;
 const CATEGORY_RE = /^[a-z0-9_-]{1,24}$/u;
 const fileWriteQueues = new Map<string, Promise<unknown>>();
@@ -41,12 +42,13 @@ export function isSafeMemoryEntryFile(file: string): boolean {
 	return (
 		SAFE_ENTRY_FILE_RE.test(normalized) &&
 		!normalized.includes("..") &&
-		!RESERVED_MEMORY_FILES.has(normalized.toLowerCase())
+		!RESERVED_MEMORY_FILES.has(normalized.toLowerCase()) &&
+		!WINDOWS_RESERVED_NAME_RE.test(normalized)
 	);
 }
 
 export const hasLockedFrontmatter = (content: string): boolean => {
-	const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content);
+	const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content);
 	return Boolean(m?.[1] && /^locked\s*:\s*true\s*$/mu.test(m[1]));
 };
 
@@ -106,12 +108,12 @@ export function validateCoreProfileInput(
 	const category = String(input.category ?? "general")
 		.trim()
 		.toLowerCase();
-	const text = String(input.text ?? "")
-		.replaceAll(/\s+/g, " ")
-		.trim();
+	const rawText = String(input.text ?? "");
+	const text = rawText.replaceAll(/\s+/g, " ").trim();
 	if (!CATEGORY_RE.test(category)) throw new MemoryFsError("INVALID_ARGS", `Invalid category: ${category}`);
 	if (!text || text.length > 120)
 		throw new MemoryFsError("INVALID_ARGS", "Core profile text must be 1..120 chars");
-	if (isUnsafe(text)) throw new MemoryFsError("INVALID_ARGS", "Unsafe core profile content");
+	if (isUnsafe(rawText) || isUnsafe(text))
+		throw new MemoryFsError("INVALID_ARGS", "Unsafe core profile content");
 	return { layer: input.layer, category, text };
 }

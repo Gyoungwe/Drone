@@ -93,6 +93,22 @@ it("refuses symlinked drone dir and enforces NFC + case-insensitive reserved fil
 	expect(isSafeMemoryEntryFile("core-profile.md")).toBe(false);
 	expect(isSafeMemoryEntryFile("CORE-PROFILE.MD")).toBe(false);
 	expect(isSafeMemoryEntryFile("Memory.md")).toBe(false);
+	for (const winReserved of [
+		"CON.md",
+		"con.md",
+		"NUL.md",
+		"PRN.md",
+		"AUX.md",
+		"COM1.md",
+		"LPT1.md",
+		"con.foo.md",
+		"LPT9.backup.md",
+		"bad\u0000.md",
+		"bad\u202E.md",
+	]) {
+		expect(isSafeMemoryEntryFile(winReserved), winReserved).toBe(false);
+	}
+	expect(isSafeMemoryEntryFile("connect.md")).toBe(true);
 	expect(isSafeMemoryEntryFile("feedback_cafe\u0301.md")).toBe(true);
 });
 
