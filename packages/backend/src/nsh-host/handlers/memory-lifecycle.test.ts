@@ -7,6 +7,7 @@ import { MemorySyncBus } from "../../services/memory-sync-bus";
 import { buildMemoryVectorKey, MemoryVectorCache } from "../../services/memory-vector-cache";
 import type { DroneEvent, NshHostContext } from "../types";
 import { createMemoryLifecycleHandlers } from "./memory-lifecycle";
+import { createMockPiCoreLib } from "./memory-lifecycle.test-utils";
 
 const tempDirs: string[] = [];
 
@@ -53,7 +54,7 @@ function createFixture() {
 			};
 		},
 		syncBus: new MemorySyncBus((ev) => events.push(ev)),
-		loadPiCore: async () => undefined,
+		loadPiCore: async () => createMockPiCoreLib(agentDir),
 	});
 	return { agentDir, projCwd, events, upserted, handlers };
 }
@@ -165,7 +166,7 @@ it("refreshes MemoryVectorCache asynchronously on archive restore and invalidate
 		encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
 		upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
 		vectorCache: cache,
-		loadPiCore: async () => undefined,
+		loadPiCore: async () => createMockPiCoreLib(agentDir),
 	});
 	try {
 		const globalMemDir = join(agentDir, "pi-core", "memory");
@@ -290,7 +291,7 @@ function seedArchiveFixture() {
 		decodeRefId: () => null,
 		encodeRefId: (ref) => (ref.kind === "file" ? `file:${ref.layer}:${ref.file}` : ""),
 		upsert: async () => ({ id: "", scope: "global", title: "", content: "", updatedAt: 0 }),
-		loadPiCore: async () => undefined,
+		loadPiCore: async () => createMockPiCoreLib(agentDir),
 	});
 	return { projA, globalMemDir, projAMemDir, handlers };
 }

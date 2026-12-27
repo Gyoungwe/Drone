@@ -1,16 +1,14 @@
-import { redactSecrets } from "@gyoungwe/drone-contracts";
+import { estimateSyncTokens, redactSecrets } from "@gyoungwe/drone-contracts";
 import type { DroneEvent, MemoryLedgerChangedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { areSameProjectPathsSync, isAbsoluteProjectPath } from "../project/project-path";
 import { appendMemoryActivity } from "./memory-activity-log";
 import { addMemoryConflict, readMemoryPolicy } from "./memory-conflicts-store";
 import { MemorySyncJournal } from "./memory-sync-journal";
 
-export { upsertCoreProfileFallback } from "./memory-fallback-fs";
-
+export { estimateSyncTokens };
 export const MEMORY_LEDGER_CHANGED_TOPIC = "drone:memory-ledger-changed/v1";
 export const MEMORY_SYNC_MAX_TOKENS = 180;
 const MAX_DELTA_HISTORY = 100;
-const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 export type MemorySyncScope = "global" | "project" | "core_profile";
 export type MemorySyncDeltaKind = "add" | "update" | "undo" | "tidy" | "lock";
@@ -43,11 +41,6 @@ interface AttachedSession {
 	readonly bus: SessionEventEmitterLike;
 }
 
-export function estimateSyncTokens(text: string): number {
-	const cjk = text.match(CJK_RE)?.length ?? 0;
-	return cjk + Math.ceil(Math.max(0, text.length - cjk) / 4);
-}
-
 function normalizeProjectCwd(raw?: string): string | undefined {
 	const trimmed = raw?.trim();
 	return trimmed && isAbsoluteProjectPath(trimmed) ? trimmed : undefined;
@@ -64,17 +57,13 @@ function matchesScope(
 	return areSameProjectPathsSync(delta.projectCwd, sessionProjectCwd);
 }
 
-function kindPrefix(kind: MemorySyncDeltaKind): string {
-	return kind === "add"
-		? "+新增"
-		: kind === "undo"
-			? "-已撤销"
-			: kind === "tidy"
-				? "~整理"
-				: kind === "lock"
-					? "~加锁"
-					: "~更新";
-}
+const KIND_PREFIX: Record<MemorySyncDeltaKind, string> = {
+	add: "+新增",
+	undo: "-已撤销",
+	tidy: "~整理",
+	lock: "~加锁",
+	update: "~更新",
+};
 
 export function formatMemorySyncDiff(
 	deltas: readonly MemorySyncDeltaRecord[],
@@ -88,7 +77,7 @@ export function formatMemorySyncDiff(
 	const latestVersion = last ? last.version : sinceVersion;
 	if (relevant.length === 0) return { latestVersion, text: null };
 
-	const parts = relevant.map((d) => `${kindPrefix(d.kind)} ${d.summary}`);
+	const parts = relevant.map((d) => `${KIND_PREFIX[d.kind]} ${d.summary}`);
 	const full = `[记忆同步 v${latestVersion}: ${parts.join(" | ")}]`;
 	if (estimateSyncTokens(full) <= maxTokens) {
 		return { latestVersion, text: full };
@@ -134,22 +123,15 @@ export class MemorySyncBus {
 		private readonly emitDaemonEvent?: (event: DroneEvent) => void,
 		options?: MemorySyncBusOptions,
 	) {
-		if (options?.agentDir?.trim()) {
-			this.journal = new MemorySyncJournal(options.agentDir);
-		}
+		if (options?.agentDir?.trim()) this.journal = new MemorySyncJournal(options.agentDir);
 	}
-
 	get version(): number {
 		return this.ledgerVersion;
 	}
-
 	attachSession(sessionId: string, projectCwd: string | undefined, bus: SessionEventEmitterLike): () => void {
-		const normalizedCwd = normalizeProjectCwd(projectCwd);
-		this.sessions.set(sessionId, { sessionId, projectCwd: normalizedCwd, bus });
+		this.sessions.set(sessionId, { sessionId, projectCwd: normalizeProjectCwd(projectCwd), bus });
 		return () => {
-			if (this.sessions.get(sessionId)?.bus === bus) {
-				this.sessions.delete(sessionId);
-			}
+			if (this.sessions.get(sessionId)?.bus === bus) this.sessions.delete(sessionId);
 		};
 	}
 
@@ -257,14 +239,20 @@ export interface AskUserRouteEntryLike {
 	readonly suggestedLayer: "project" | "global";
 }
 
+export interface ConflictingLockedMatch {
+	readonly layer?: MemorySyncScope;
+	readonly projectCwd?: string;
+	readonly id?: string;
+	readonly file?: string;
+	readonly category?: string;
+	readonly text: string;
+}
+
 export interface AskUserAutoApplyDeps<T extends AskUserRouteEntryLike = AskUserRouteEntryLike> {
 	readonly agentDir: string;
 	readonly findConflictingLocked?: (
 		entry: T,
-	) =>
-		| Promise<{ readonly id?: string; readonly file?: string; readonly text: string } | null>
-		| { readonly id?: string; readonly file?: string; readonly text: string }
-		| null;
+	) => Promise<ConflictingLockedMatch | null> | ConflictingLockedMatch | null;
 	readonly applyEntry: (entry: T) => Promise<{
 		readonly file: string;
 		readonly revisionId?: number;
@@ -303,9 +291,15 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 	}
 	const locked = await auto.findConflictingLocked?.(entry);
 	if (locked) {
+		const conflictLayer = locked.layer ?? entry.suggestedLayer;
+		const conflictProjectCwd = locked.layer
+			? locked.projectCwd
+			: conflictLayer === "project"
+				? entry.sourceProjectCwd
+				: undefined;
 		const conflict = await addMemoryConflict(auto.agentDir, {
-			layer: entry.suggestedLayer,
-			...(entry.sourceProjectCwd ? { projectCwd: entry.sourceProjectCwd } : {}),
+			layer: conflictLayer,
+			...(conflictProjectCwd ? { projectCwd: conflictProjectCwd } : {}),
 			reason: "touches_locked_rule",
 			...(locked.id ? { existingId: locked.id } : {}),
 			...(locked.file ? { existingFile: locked.file } : {}),
@@ -316,12 +310,13 @@ export async function routeAskUserMemoryProposal<T extends AskUserRouteEntryLike
 			candidateMeta: {
 				title: entry.suggestedTitle,
 				type: entry.suggestedType,
+				...(locked.category ? { category: locked.category } : {}),
 				traceId: entry.traceId,
 			},
 		});
 		auto.syncBus?.publishChange({
-			scope: entry.suggestedLayer,
-			...(entry.sourceProjectCwd ? { projectCwd: entry.sourceProjectCwd } : {}),
+			scope: conflictLayer,
+			...(conflictProjectCwd ? { projectCwd: conflictProjectCwd } : {}),
 			kind: "update",
 			deltaSummary: `触碰已加锁铁律：${entry.suggestedTitle}`,
 		});

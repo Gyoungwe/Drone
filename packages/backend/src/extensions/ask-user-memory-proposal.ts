@@ -54,10 +54,24 @@ const SECRET_VALUE_KINDS = new Set<SecretKind | TokenKind>([
 	"urlCredential",
 	"secretFlag",
 ]);
-const AUTH_HEADER_VALUE_RE = /\bauthorization\s*[:=]\s*\S+/i;
+const KNOWN_TOKEN_RE =
+	/(?<![A-Za-z0-9])(?:(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[abposr]-[A-Za-z0-9-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{10,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{36}|ya29\.[A-Za-z0-9._-]+|1\/\/[A-Za-z0-9._-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)/;
+const AUTH_HEADER_VALUE_RE =
+	/(?<![A-Za-z0-9])(?:authorization[ \t]*[:=][ \t]*\S+|bearer[ \t]+(?:"[^"\r\n]{1,512}"|'[^'\r\n]{1,512}'|[^\s,;'"`]+))/i;
+const BASIC_AUTH_VALUE_RE =
+	/(?<![A-Za-z0-9])[Bb][Aa][Ss][Ii][Cc][ \t]+(?:"[^"\r\n]{1,512}"|'[^'\r\n]{1,512}'|(?=[A-Za-z0-9+/=_-]*[0-9+/=])[A-Za-z0-9+/=_-]{4,512}|(?=[A-Za-z0-9+/=_-]*[a-z])(?=[A-Za-z0-9+/=_-]*[A-Z])[A-Za-z0-9+/=_-]{12,512})/;
+const CREDENTIAL_ASSIGNMENT_RE =
+	/(?<![A-Za-z0-9_-])(?:[A-Za-z0-9]{1,24}[_-]){0,4}(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|auth[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|session[_-]?token|password|passwd|passphrase|secret|token|credential|cookie|authorization)(?:[_-][A-Za-z0-9]{1,24}){0,2}["']?[ \t]*[:=][ \t]*(?:"[^"\r\n]{1,512}"|'[^'\r\n]{1,512}'|[^\s,;'"`}\]]+)/i;
 
 function containsSecretValue(text: string): boolean {
-	if (AUTH_HEADER_VALUE_RE.test(text)) return true;
+	if (
+		KNOWN_TOKEN_RE.test(text) ||
+		AUTH_HEADER_VALUE_RE.test(text) ||
+		BASIC_AUTH_VALUE_RE.test(text) ||
+		CREDENTIAL_ASSIGNMENT_RE.test(text)
+	) {
+		return true;
+	}
 	let found = false;
 	redactSecrets(
 		text,
@@ -188,13 +202,13 @@ export function normalizeHostAlias(value: unknown): string | undefined {
 	return HOST_ALIAS_RE.test(trimmed) && !trimmed.includes("..") ? trimmed : undefined;
 }
 
+/** True for actual credential values, unsafe control/BiDi characters, or XML/HTML tags (allows benign words like "token"). */
+export function containsSecretOrUnsafeContent(text: string): boolean {
+	return containsSecretValue(text) || hasUnsafeControlOrInvisibleChar(text) || TAG_ESCAPE_RE.test(text);
+}
+
 export function containsSensitiveOrUnsafeContent(text: string): boolean {
-	return (
-		SENSITIVE_FIELD_RE.test(text) ||
-		containsSecretValue(text) ||
-		hasUnsafeControlOrInvisibleChar(text) ||
-		TAG_ESCAPE_RE.test(text)
-	);
+	return SENSITIVE_FIELD_RE.test(text) || containsSecretOrUnsafeContent(text);
 }
 
 interface AnsweredItem {

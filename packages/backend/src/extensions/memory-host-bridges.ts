@@ -5,6 +5,7 @@ import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { addMemoryConflict } from "../services/memory-conflicts-store";
+import { isSafeMemoryEntryFile } from "../services/memory-fallback-fs";
 import type { MemorySyncBus } from "../services/memory-sync-bus";
 import {
 	buildMemoryVectorKey,
@@ -58,24 +59,17 @@ export function createMemoryVectorLookup(
 		if (!cache) return result;
 		for (const entry of entries) {
 			if (!entry || (entry.layer !== "global" && entry.layer !== "project") || !entry.file) continue;
-			const hashes: string[] = [];
-			if (entry.layer === "global") {
-				hashes.push("");
-			} else if (entry.projectPath?.trim()) {
-				const rawTrimmed = entry.projectPath.trim().replace(/\/+$/, "");
-				const canon = canonicalizePath(rawTrimmed);
-				hashes.push(hashMemoryProjectPath(canon));
-				if (rawTrimmed && rawTrimmed !== canon) hashes.push(hashMemoryProjectPath(rawTrimmed));
-			} else {
-				continue;
-			}
-			for (const projectHash of hashes) {
-				const rec = cache.get(buildMemoryVectorKey(entry.layer, projectHash, entry.file));
-				if (!rec) continue;
-				result.set(`${entry.layer}:${entry.file}`, rec.vector);
-				if (entry.id) result.set(entry.id, rec.vector);
-				break;
-			}
+			const projectHash =
+				entry.layer === "global"
+					? ""
+					: entry.projectPath?.trim()
+						? hashMemoryProjectPath(entry.projectPath)
+						: undefined;
+			if (projectHash === undefined) continue;
+			const rec = cache.get(buildMemoryVectorKey(entry.layer, projectHash, entry.file.normalize("NFC")));
+			if (!rec) continue;
+			result.set(`${entry.layer}:${entry.file}`, rec.vector);
+			if (entry.id) result.set(entry.id, rec.vector);
 		}
 		return result;
 	};
@@ -146,9 +140,11 @@ export function attachMemoryConflictBridge(
 			typeof payload.existingId === "string" && payload.existingId.trim()
 				? payload.existingId.trim()
 				: undefined;
+		const rawExistingFile =
+			typeof payload.existingFile === "string" ? payload.existingFile.trim().normalize("NFC") : "";
 		const existingFile =
-			typeof payload.existingFile === "string" && payload.existingFile.trim()
-				? payload.existingFile.trim()
+			rawExistingFile && (rawExistingFile === "core-profile.md" || isSafeMemoryEntryFile(rawExistingFile))
+				? rawExistingFile
 				: undefined;
 		const candidateMeta =
 			payload.candidateMeta &&

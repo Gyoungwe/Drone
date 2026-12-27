@@ -1,5 +1,16 @@
 export const MEMORY_SANITIZED_FALLBACK = "（已省略原始命令与宿主诊断信息）";
 
+/** Conservative token estimator (CJK/non-ASCII = 1 tok, ASCII ~3.5 chars/tok). */
+export function estimateSyncTokens(text: string): number {
+	let nonAscii = 0;
+	let ascii = 0;
+	for (const ch of text) {
+		if ((ch.codePointAt(0) ?? 0) > 0x7f) nonAscii += 1;
+		else ascii += 1;
+	}
+	return nonAscii + Math.ceil(ascii / 3.5);
+}
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escapes and control chars is intentional.
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping C0/C1 control chars except tab/newline is intentional.

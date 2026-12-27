@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, lstatSync, mkdirSync, readFileSync } from "n
 import { join } from "node:path";
 import { isAbsoluteProjectPath } from "../project/project-path";
 import { droneDir } from "../storage/drone-dir";
-import { assertNotSymlinkPath, atomicWriteTextFile } from "./memory-fallback-fs";
+import { assertNotSymlinkPath, writePrivateTextFile } from "./memory-fallback-fs";
 import type { MemorySyncDeltaKind, MemorySyncScope } from "./memory-sync-bus";
 
 export const MEMORY_SYNC_JOURNAL_FILE = "memory-sync-journal.jsonl";
@@ -140,7 +140,7 @@ export class MemorySyncJournal {
 					.filter((row) => row.trim().length > 0);
 				const kept = existing.slice(-Math.max(1, Math.floor(existing.length / 2)));
 				kept.push(line.trimEnd());
-				atomicWriteTextFile(this.filePath, `${kept.join("\n")}\n`);
+				writePrivateTextFile(this.filePath, `${kept.join("\n")}\n`);
 			} else {
 				appendFileSync(this.filePath, line, { encoding: "utf8", mode: 0o600 });
 				if (process.platform !== "win32") chmodSync(this.filePath, 0o600);

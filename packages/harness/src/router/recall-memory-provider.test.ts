@@ -308,3 +308,26 @@ it("P3-B: resolves host vectorLookup over MEMORY_VECTOR_LOOKUP_CHANNEL and avoid
 	expect(coarse.candidates[0]?.vectorScore).toBeCloseTo(1, 5);
 	expect(coarse.coarseDiagnostics?.degradedToLexical).toBe(false);
 });
+
+it("P1-12: normalizes NFD filenames to NFC and excludes case-variant, Windows-reserved, and BiDi files", async () => {
+	const root = makeTempDir("mem-nfc-");
+	const globalDir = join(root, "global-mem");
+	writeMemFile(globalDir, "CORE-PROFILE.MD", "---\nname: Reserved\n---\nShould never be scanned");
+	writeMemFile(globalDir, "Memory.md", "---\nname: Reserved Index\n---\nShould never be scanned");
+	if (process.platform !== "win32") {
+		writeMemFile(globalDir, "CON.md", "---\nname: Win Reserved\n---\ncalibrate spectrometer");
+		writeMemFile(globalDir, "LPT1.md", "---\nname: Win Reserved 2\n---\ncalibrate spectrometer");
+		writeMemFile(globalDir, "bad_\u202E.md", "---\nname: BiDi\n---\ncalibrate spectrometer");
+	}
+	writeMemFile(
+		globalDir,
+		"feedback_cafe\u0301.md",
+		"---\nname: Café protocol\n---\nAlways calibrate spectrometer before café run",
+	);
+	const res = await collectMemoryRecallCandidates("calibrate spectrometer", {
+		globalMemoryDir: globalDir,
+	});
+	expect(res.candidates).toHaveLength(1);
+	expect(res.candidates[0]?.path).toBe("memory:global/feedback_caf\u00e9.md");
+	expect(res.candidates[0]?.id).toBe("memory:global:feedback_caf\u00e9.md");
+});
