@@ -264,7 +264,7 @@ async function initializeDaemon(
 	]);
 	const messageIds = new Map<string, string>();
 	const telemetry = createSessionTelemetryCollector(agentDir);
-	const memorySyncBus = new MemorySyncBus(hooks.emitEvent);
+	const memorySyncBus = new MemorySyncBus(hooks.emitEvent, { agentDir });
 	backend.attachMemorySyncBus?.(memorySyncBus);
 	let routesRef: NshRouter | undefined;
 	const ctx: NshHostContext = {

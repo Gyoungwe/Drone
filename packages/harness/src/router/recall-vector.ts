@@ -293,28 +293,57 @@ export async function rankCoarseCandidatesHybrid(
 	const unique = candidates.filter((item) => (seenIds.has(item.id) ? false : Boolean(seenIds.add(item.id))));
 	const rows = lexicalRankRows(query, unique);
 	if (options.signal?.aborted) return lexicalTop(rows, limit, "aborted");
+	const precomputed = new Map<number, number>();
+	const missingIdx: number[] = [];
+	for (let i = 0; i < unique.length; i += 1) {
+		const score = unique[i]?.vectorScore;
+		if (typeof score === "number" && Number.isFinite(score)) precomputed.set(i, score);
+		else missingIdx.push(i);
+	}
+	if (missingIdx.length === 0) {
+		return {
+			candidates: fuseLexicalAndVectorRrf(rows, precomputed, limit, options.rrfK ?? DEFAULT_RECALL_RRF_K),
+			diagnostics: { mode: "hybrid", degradedToLexical: false, vectorScoredCount: precomputed.size },
+		};
+	}
 	const embedder = options.embedder;
-	if (!embedder) return lexicalTop(rows, limit, "embedder-unavailable");
+	if (!embedder) {
+		if (precomputed.size > 0) {
+			return {
+				candidates: fuseLexicalAndVectorRrf(rows, precomputed, limit, options.rrfK ?? DEFAULT_RECALL_RRF_K),
+				diagnostics: { mode: "hybrid", degradedToLexical: false, vectorScoredCount: precomputed.size },
+			};
+		}
+		return lexicalTop(rows, limit, "embedder-unavailable");
+	}
 	if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
 		return lexicalTop(rows, limit, "timeout");
 	}
 	const expectedDim = embedder.dimension ?? RECALL_VECTOR_EMBED_DIM;
-	const passages = unique.map((item) => [item.title, item.summary].filter(Boolean).join(" "));
+	const missingItems = missingIdx.map((idx) => unique[idx] as RecallCandidateItem);
+	const passages = missingItems.map((item) => [item.title, item.summary].filter(Boolean).join(" "));
 	const outcome = await runEmbedPairWithBudget(embedder, query, passages, options.timeoutMs, options.signal);
 	if ("error" in outcome && outcome.error !== undefined) {
 		return lexicalTop(rows, limit, sanitizeUnavailableReason(outcome.error, options.signal));
 	}
 	if (!outcome.value) return lexicalTop(rows, limit, options.signal?.aborted ? "aborted" : "timeout");
 	const scored = scoreEmbeddedVectors(
-		unique,
+		missingItems,
 		outcome.value.qRes?.vectors,
 		outcome.value.pRes?.vectors,
 		expectedDim,
 	);
-	if (!scored.scores) return lexicalTop(rows, limit, scored.reason ?? "invalid-candidate-vectors");
+	const merged = new Map(precomputed);
+	if (scored.scores) {
+		for (const [j, score] of scored.scores) {
+			const origIdx = missingIdx[j];
+			if (origIdx !== undefined) merged.set(origIdx, score);
+		}
+	}
+	if (merged.size === 0) return lexicalTop(rows, limit, scored.reason ?? "invalid-candidate-vectors");
 	return {
-		candidates: fuseLexicalAndVectorRrf(rows, scored.scores, limit, options.rrfK ?? DEFAULT_RECALL_RRF_K),
-		diagnostics: { mode: "hybrid", degradedToLexical: false, vectorScoredCount: scored.scores.size },
+		candidates: fuseLexicalAndVectorRrf(rows, merged, limit, options.rrfK ?? DEFAULT_RECALL_RRF_K),
+		diagnostics: { mode: "hybrid", degradedToLexical: false, vectorScoredCount: merged.size },
 	};
 }
 

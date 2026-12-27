@@ -5,6 +5,7 @@ import { areSameProjectPathsSync } from "../project/project-path";
 import { canonicalProjectId, normalizeProjectId } from "../project-id";
 import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { AskUserAutoApplyDeps, MemorySyncBus } from "../services/memory-sync-bus";
+import { MemoryVectorCache } from "../services/memory-vector-cache";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
@@ -14,6 +15,7 @@ import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
+import { createMemoryVectorLookup } from "./memory-host-bridges";
 import { MemoryReceiptLedger, memoryReceiptsPath } from "./memory-receipts";
 import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { PiBotsStoreLoader } from "./pi-bots-store";
@@ -155,6 +157,7 @@ export class HarnessHost {
 	>;
 	localEmbed?: HostLocalEmbedBridge;
 	private memorySyncBus: MemorySyncBus | undefined;
+	private memoryVectorCache: MemoryVectorCache | undefined;
 	private askUserMemory: AskUserAutoApplyDeps | undefined;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
@@ -196,6 +199,25 @@ export class HarnessHost {
 
 	setAskUserMemory(askUserMemory: AskUserAutoApplyDeps | undefined): void {
 		this.askUserMemory = askUserMemory;
+	}
+
+	setMemoryVectorCache(cache: MemoryVectorCache | undefined): void {
+		this.memoryVectorCache = cache;
+	}
+
+	getMemoryVectorCache(): MemoryVectorCache | undefined {
+		if (this.memoryVectorCache) return this.memoryVectorCache;
+		try {
+			this.memoryVectorCache = new MemoryVectorCache(this.options.agentDir());
+			return this.memoryVectorCache;
+		} catch {
+			return undefined;
+		}
+	}
+
+	disposeMemoryVectorCache(): void {
+		this.memoryVectorCache?.close();
+		this.memoryVectorCache = undefined;
 	}
 
 	listPendingMemoryProposals(filter?: MemoryProposalListFilter): readonly PendingMemoryProposal[] {
@@ -258,6 +280,8 @@ export class HarnessHost {
 			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
 			...(this.memorySyncBus ? { memorySyncBus: this.memorySyncBus } : {}),
 			...(this.askUserMemory ? { askUserMemory: this.askUserMemory } : {}),
+			agentDir: this.options.agentDir(),
+			memoryVectorLookup: createMemoryVectorLookup(() => this.getMemoryVectorCache()),
 			recordMemoryAccess: (keys, candidates, sessionCwd) => {
 				void this.piCore
 					.lib()

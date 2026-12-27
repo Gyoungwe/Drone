@@ -3,6 +3,7 @@ import type { DroneEvent, MemoryLedgerChangedEvent } from "@gyoungwe/drone-contr
 import { areSameProjectPathsSync, isAbsoluteProjectPath } from "../project/project-path";
 import { appendMemoryActivity } from "./memory-activity-log";
 import { addMemoryConflict, readMemoryPolicy } from "./memory-conflicts-store";
+import { MemorySyncJournal } from "./memory-sync-journal";
 
 export { upsertCoreProfileFallback } from "./memory-fallback-fs";
 
@@ -119,12 +120,24 @@ export function formatMemorySyncDiff(
 	};
 }
 
+export interface MemorySyncBusOptions {
+	readonly agentDir?: string;
+}
+
 export class MemorySyncBus {
 	private ledgerVersion = 0;
 	private readonly history: MemorySyncDeltaRecord[] = [];
 	private readonly sessions = new Map<string, AttachedSession>();
+	private readonly journal?: MemorySyncJournal;
 
-	constructor(private readonly emitDaemonEvent?: (event: DroneEvent) => void) {}
+	constructor(
+		private readonly emitDaemonEvent?: (event: DroneEvent) => void,
+		options?: MemorySyncBusOptions,
+	) {
+		if (options?.agentDir?.trim()) {
+			this.journal = new MemorySyncJournal(options.agentDir);
+		}
+	}
 
 	get version(): number {
 		return this.ledgerVersion;
@@ -160,11 +173,20 @@ export class MemorySyncBus {
 			...(input.activityId ? { activityId: input.activityId } : {}),
 			createdAt: new Date().toISOString(),
 		};
-		this.history.push(record);
-		if (this.history.length > MAX_DELTA_HISTORY) {
-			this.history.splice(0, this.history.length - MAX_DELTA_HISTORY);
-		}
-		const event: MemoryLedgerChangedEvent = {
+		this.recordAndBroadcast(record);
+		this.journal?.append({
+			scope: record.scope,
+			...(record.projectCwd ? { projectCwd: record.projectCwd } : {}),
+			kind: record.kind,
+			summary: record.summary,
+			...(record.activityId ? { activityId: record.activityId } : {}),
+			createdAt: record.createdAt,
+		});
+		return this.toEvent(record);
+	}
+
+	private toEvent(record: MemorySyncDeltaRecord): MemoryLedgerChangedEvent {
+		return {
 			type: "memory_ledger_changed",
 			version: record.version,
 			scope: record.scope,
@@ -172,6 +194,14 @@ export class MemorySyncBus {
 			deltaSummary: record.summary,
 			...(record.activityId ? { activityId: record.activityId } : {}),
 		};
+	}
+
+	private recordAndBroadcast(record: MemorySyncDeltaRecord): void {
+		this.history.push(record);
+		if (this.history.length > MAX_DELTA_HISTORY) {
+			this.history.splice(0, this.history.length - MAX_DELTA_HISTORY);
+		}
+		const event = this.toEvent(record);
 		try {
 			this.emitDaemonEvent?.(event);
 		} catch {
@@ -185,7 +215,26 @@ export class MemorySyncBus {
 				// Isolate per-session event bus errors.
 			}
 		}
-		return event;
+	}
+
+	/** Microsecond statSync check for cross-process writes in the shared sync journal. */
+	pollExternalChanges(): number {
+		if (!this.journal) return 0;
+		const incoming = this.journal.pollExternal();
+		for (const entry of incoming) {
+			this.ledgerVersion += 1;
+			const record: MemorySyncDeltaRecord = {
+				version: this.ledgerVersion,
+				scope: entry.scope,
+				...(entry.projectCwd ? { projectCwd: entry.projectCwd } : {}),
+				kind: entry.kind,
+				summary: redactSecrets(entry.summary).slice(0, 120) || "记忆已更新",
+				...(entry.activityId ? { activityId: entry.activityId } : {}),
+				createdAt: entry.createdAt || new Date().toISOString(),
+			};
+			this.recordAndBroadcast(record);
+		}
+		return incoming.length;
 	}
 
 	formatDiffSince(
@@ -193,6 +242,7 @@ export class MemorySyncBus {
 		projectCwd?: string,
 		maxTokens = MEMORY_SYNC_MAX_TOKENS,
 	): { readonly latestVersion: number; readonly text: string | null } {
+		this.pollExternalChanges();
 		return formatMemorySyncDiff(this.history, sinceVersion, projectCwd, maxTokens);
 	}
 }

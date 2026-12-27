@@ -82,6 +82,15 @@ async function upsertCore(rt: LifecycleRuntime, input: Nsh.UpsertCoreProfileInpu
 		layer === "project"
 			? await rt.deps.resolveMemoryCwd(rt.ctx, input.projectCwd ?? rt.ctx.defaultCwd)
 			: undefined;
+	if (input.id) {
+		const current = (await readCore(rt, layer, cwd)).find((it) => it.id === input.id);
+		if (current?.locked === true && current.text !== text && input.confirmLockedOverwrite !== true) {
+			throw new NshHostError(
+				"LOCKED_ITEM",
+				`Core profile item ${current.id} is locked; unlock it or pass confirmLockedOverwrite: true`,
+			);
+		}
+	}
 	const lib = await rt.getPiCore();
 	const payload = { id: input.id, category, text, locked: input.locked };
 	const dir = layerDir(rt.ctx.agentDir, layer, cwd);
@@ -197,6 +206,7 @@ async function resolveConflict(rt: LifecycleRuntime, raw: unknown): Promise<{ re
 				category: String(c.candidateMeta?.category ?? "general"),
 				text: c.candidateText.slice(0, 120),
 				locked: dec === "adopt_new" ? c.existingLocked : false,
+				...(dec === "adopt_new" ? { confirmLockedOverwrite: true } : {}),
 			});
 			return;
 		}

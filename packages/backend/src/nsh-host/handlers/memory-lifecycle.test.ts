@@ -334,3 +334,51 @@ it("keeps listArchive and restoreArchive strictly scoped between global (undefin
 	});
 	expect(existsSync(join(projAMemDir, "proj_a_archived.md"))).toBe(true);
 });
+
+it("P2-B: rejects silent overwrite of locked Core Profile items with LOCKED_ITEM while preserving disk bytes until unlocked or explicitly confirmed", async () => {
+	const { agentDir, handlers } = createFixture();
+	const created = (await handlers["memory.upsertCoreProfile"]?.({
+		layer: "global",
+		category: "style",
+		text: "所有图表默认使用 Okabe-Ito 配色",
+		locked: true,
+	})) as { id: string; locked: boolean; text: string };
+	expect(created.locked).toBe(true);
+
+	const corePath = join(agentDir, "pi-core", "memory", "core-profile.md");
+	const bytesBefore = readFileSync(corePath);
+
+	// Silent overwrite on locked item MUST fail with LOCKED_ITEM and leave disk bytes 100% untouched
+	await expect(
+		handlers["memory.upsertCoreProfile"]?.({
+			id: created.id,
+			layer: "global",
+			category: "style",
+			text: "改用红绿彩虹色",
+		}),
+	).rejects.toMatchObject({ code: "LOCKED_ITEM" });
+	expect(readFileSync(corePath).equals(bytesBefore)).toBe(true);
+
+	// Explicit confirmLockedOverwrite: true is allowed
+	const confirmed = (await handlers["memory.upsertCoreProfile"]?.({
+		id: created.id,
+		layer: "global",
+		category: "style",
+		text: "所有图表默认使用 Okabe-Ito 色盲友好配色",
+		confirmLockedOverwrite: true,
+	})) as { id: string; text: string; locked: boolean };
+	expect(confirmed.id).toBe(created.id);
+	expect(confirmed.text).toBe("所有图表默认使用 Okabe-Ito 色盲友好配色");
+	expect(confirmed.locked).toBe(true);
+
+	// Unlocking first also allows normal overwrite
+	await handlers["memory.toggleLock"]?.({ id: created.id, locked: false });
+	const afterUnlock = (await handlers["memory.upsertCoreProfile"]?.({
+		id: created.id,
+		layer: "global",
+		category: "style",
+		text: "解锁后允许改写",
+	})) as { id: string; text: string; locked: boolean };
+	expect(afterUnlock.text).toBe("解锁后允许改写");
+	expect(afterUnlock.locked).toBe(false);
+});

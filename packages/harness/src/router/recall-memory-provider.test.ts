@@ -7,6 +7,8 @@ import { collectCoarseCandidates } from "./recall-candidates.ts";
 import {
 	collectMemoryRecallCandidates,
 	MEMORY_CAP_PER_SOURCE,
+	MEMORY_VECTOR_LOOKUP_CHANNEL,
+	type MemoryVectorLookupRequest,
 	registerMemoryRecallProvider,
 } from "./recall-memory-provider.ts";
 import { VAULT_CANDIDATES_CHANNEL } from "./recall-types.ts";
@@ -260,4 +262,49 @@ it("activates registerMemoryRecallProvider via packages/harness/src/extension.ts
 		if (prevGlobal === undefined) delete process.env.PI_CORE_GLOBAL_MEMORY_DIR;
 		else process.env.PI_CORE_GLOBAL_MEMORY_DIR = prevGlobal;
 	}
+});
+
+it("P3-B: resolves host vectorLookup over MEMORY_VECTOR_LOOKUP_CHANNEL and avoids redundant passage embedding", async () => {
+	const root = makeTempDir("mem-bus-vec-");
+	const globalDir = join(root, "global-mem");
+	writeMemFile(
+		globalDir,
+		"cluster_pref.md",
+		"---\nid: mem_cached_1\nname: Compute node\nsavedAt: 2026-12-27T00:00:00Z\n---\nAlways run jobs on 10.2.151.153",
+	);
+	const pi = makeEventBusPi();
+	const cachedVec = makeUnitVec(11);
+	const lookupSpy = vi.fn(() => new Map([["global:cluster_pref.md", cachedVec]]));
+	pi.events.on(MEMORY_VECTOR_LOOKUP_CHANNEL, (raw) => {
+		const req = raw as MemoryVectorLookupRequest;
+		if (req.v === 1) req.vectorLookup = lookupSpy;
+	});
+	const embedTexts = vi.fn<RecallVectorEmbedder["embedTexts"]>(async (texts) => ({
+		vectors: texts.map(() => cachedVec),
+		dimension: RECALL_VECTOR_EMBED_DIM,
+	}));
+	registerMemoryRecallProvider(pi, {
+		globalMemoryDir: globalDir,
+		embedder: { dimension: RECALL_VECTOR_EMBED_DIM, embedTexts },
+	});
+
+	const coarse = await collectCoarseCandidates(
+		pi,
+		[],
+		"where to submit compute jobs",
+		{ needVault: false, needSessionRecall: true, needTemporal: false },
+		500,
+		{ cwd: root, projectTrusted: false },
+		{ includeLocal: false, embedder: { dimension: RECALL_VECTOR_EMBED_DIM, embedTexts } },
+	);
+	expect(lookupSpy).toHaveBeenCalledTimes(1);
+	// Only the query was embedded inside collectMemoryRecallCandidates; 0 passage re-embeddings!
+	expect(embedTexts).toHaveBeenCalledTimes(1);
+	expect(embedTexts).toHaveBeenCalledWith(
+		["where to submit compute jobs"],
+		expect.objectContaining({ role: "query" }),
+	);
+	expect(coarse.candidates).toHaveLength(1);
+	expect(coarse.candidates[0]?.vectorScore).toBeCloseTo(1, 5);
+	expect(coarse.coarseDiagnostics?.degradedToLexical).toBe(false);
 });

@@ -17,6 +17,7 @@ import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from 
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
+import { attachMemoryHostBridges, type MemoryVectorLookupFn } from "./memory-host-bridges";
 import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { emitSessionCompacted } from "./pi-bots-budget";
 
@@ -72,6 +73,10 @@ export interface HarnessDeps {
 	readonly askUserMemory?: AskUserAutoApplyDeps;
 	/** Optional multi-window memory sync bus attached to active sessions. */
 	readonly memorySyncBus?: MemorySyncBus;
+	/** Host agent directory used for persisting `drone:memory-conflict/v1` events. */
+	readonly agentDir?: string;
+	/** Read-only `memory-vectors.sqlite` lookup injected into Layer 1 semantic recall. */
+	readonly memoryVectorLookup?: MemoryVectorLookupFn;
 }
 
 type Payload = Record<string, unknown>;
@@ -314,6 +319,7 @@ function attachSessionBridges(
 			? [attachCapabilityAcquireBridge(bus, session, deps.capabilityAcquire)]
 			: []),
 		...(deps.localEmbed ? [deps.localEmbed.attachToEventBus(bus, { recordAccess })] : []),
+		...attachMemoryHostBridges(bus, ctx, deps, session),
 		...(isMain ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
 	];
 }
@@ -346,6 +352,9 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				};
 				auditedEntries = ctx.sessionManager.getBranch().length;
 				detach = attachSessionBridges(pi.events as EventBus, ctx, pi, deps, session);
+			});
+			pi.on("before_agent_start", () => {
+				deps.memorySyncBus?.pollExternalChanges();
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {
 				const branch = ctx.sessionManager.getBranch();

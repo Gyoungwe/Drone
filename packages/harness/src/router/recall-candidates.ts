@@ -12,7 +12,11 @@ import {
 	type MemoryRecallProviderOptions,
 	normalizeProjectPath,
 } from "./recall-memory-provider.ts";
-import { buildRerankSummary, packRerankCandidates } from "./recall-telemetry.ts";
+import {
+	buildPassthroughRerankResult,
+	buildRerankSummary,
+	packRerankCandidates,
+} from "./recall-telemetry.ts";
 import {
 	doubleScrubRecall,
 	type RecallCandidateItem,
@@ -74,8 +78,7 @@ async function waitForCandidateProviders(
 		// Candidate provider errors degrade cleanly to branch-only recall.
 	}
 	if (pending.length === 0 || signal?.aborted) return;
-	const effectiveTimeout =
-		timeoutMs !== undefined ? Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs) : CANDIDATES_TIMEOUT_MS;
+	const effectiveTimeout = timeoutMs ?? CANDIDATES_TIMEOUT_MS;
 	await raceWithBudget(Promise.allSettled(pending), effectiveTimeout, signal);
 }
 
@@ -262,16 +265,9 @@ function rankRerankCandidates(
 	};
 }
 
-function unrankedResult(
-	candidateCount: number,
-	reason: string,
-	errorKind?: RecallErrorKind,
-): {
-	selected: RecallCandidateItem[];
-	summary: RecallRerankSummary;
-} {
+function unrankedResult(candidateCount: number, reason: string, errorKind?: RecallErrorKind) {
 	return {
-		selected: [],
+		selected: [] as RecallCandidateItem[],
 		summary: buildRerankSummary({
 			totalCandidates: candidateCount,
 			keptTitles: [],
@@ -322,6 +318,7 @@ export async function rerankCandidates(
 	candidates: readonly RecallCandidateItem[],
 	timeoutMs?: number,
 	signal?: AbortSignal,
+	options?: { readonly degradedToLexical?: boolean; readonly maxSelected?: number },
 ): Promise<{
 	traceId?: string;
 	selected: RecallCandidateItem[];
@@ -330,8 +327,13 @@ export async function rerankCandidates(
 }> {
 	if (candidates.length === 0) return { selected: [] };
 	if (signal?.aborted) return unrankedResult(candidates.length, "aborted", "aborted");
-	if (!classify || !enabled) {
-		return unrankedResult(candidates.length, !enabled ? "disabled" : "classifier-unavailable");
+	if (!enabled) return unrankedResult(candidates.length, "disabled");
+	if (!classify) {
+		return buildPassthroughRerankResult(requestText, candidates, {
+			degradedToLexical: options?.degradedToLexical,
+			maxSelected: options?.maxSelected ?? RERANK_TOP_K,
+			capPerSource: MEMORY_CAP_PER_SOURCE,
+		});
 	}
 	const { lines, included, questions, candidatesText } = packRerankCandidates(
 		candidates.slice(0, RERANK_MAX_CANDIDATES),

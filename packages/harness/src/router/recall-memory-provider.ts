@@ -21,6 +21,7 @@ import {
 import { cosineSimilarity } from "./skill-prefilter.ts";
 
 export const MEMORY_CAP_PER_SOURCE = 2;
+export const MEMORY_VECTOR_LOOKUP_CHANNEL = "drone:harness/memory-vector-lookup/v1";
 const EXCLUDED_FILES = new Set(["core-profile.md", "memory.md"]);
 const SUMMARY_MAX_CHARS = 220;
 const TEMPORAL_HALF_LIFE_DAYS = 30;
@@ -315,6 +316,28 @@ export async function collectMemoryRecallCandidates(
 	const reason = vecOut.reason ? { embeddingUnavailableReason: vecOut.reason } : {};
 	return { candidates, degradedToLexical: vecOut.degraded, ...reason, vectorScoredCount: vecScores.size };
 }
+export type MemoryVectorLookupFn = (
+	entries: readonly ScannedMemoryEntry[],
+) => ReadonlyMap<string, Float32Array> | Promise<ReadonlyMap<string, Float32Array>>;
+
+export interface MemoryVectorLookupRequest {
+	readonly v: 1;
+	vectorLookup?: MemoryVectorLookupFn;
+}
+
+/** Resolves the host-injected read-only `memory-vectors.sqlite` lookup over `pi.events`, if registered. */
+export function resolveMemoryVectorLookup(
+	pi: Pick<ExtensionAPI, "events">,
+): MemoryVectorLookupFn | undefined {
+	const request: MemoryVectorLookupRequest = { v: 1 };
+	try {
+		pi.events.emit(MEMORY_VECTOR_LOOKUP_CHANNEL, request);
+	} catch {
+		return undefined;
+	}
+	return typeof request.vectorLookup === "function" ? request.vectorLookup : undefined;
+}
+
 /** Registers a `pi-core` Layer 1 memory recall provider on `VAULT_CANDIDATES_CHANNEL`. */
 export function registerMemoryRecallProvider(
 	pi: ExtensionAPI,
@@ -325,12 +348,14 @@ export function registerMemoryRecallProvider(
 		const req = raw as RecallCandidatesRequest | undefined;
 		if (req?.v !== 1 || typeof req.add !== "function") return;
 		const embedder = baseOptions.embedder ?? resolveRecallVectorEmbedder(pi);
+		const vectorLookup = baseOptions.vectorLookup ?? resolveMemoryVectorLookup(pi);
 		const opts = {
 			...baseOptions,
 			projectCwd: req.cwd,
 			projectTrusted: req.projectTrusted,
 			needTemporal: req.needTemporal,
 			embedder,
+			...(vectorLookup ? { vectorLookup } : {}),
 		};
 		const work = collectMemoryRecallCandidates(req.query, opts)
 			.then((res) => {

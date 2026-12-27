@@ -54,6 +54,8 @@ export const LOCAL_RECALL_COLD_START_TIMEOUT_MS = 6_000;
 export const PRE_TURN_RECALL_BUDGET_MS = 3_000;
 export const LOCAL_RECALL_COLD_START_BUDGET_MS = 7_000;
 export const PRE_TURN_RECALL_MIN_STEP_MS = 400;
+export const COARSE_RECALL_WARM_BUDGET_MS = 900;
+export const COARSE_RECALL_COLD_START_BUDGET_MS = 2_000;
 
 const resolveModelLabel = (settings: ModelSettings): string =>
 	settings.jev
@@ -213,6 +215,7 @@ async function collectPreTurnCandidates(
 		readonly engine: RecallDecisionEngine;
 		readonly gate: Awaited<ReturnType<typeof runRecallGateEvaluation>>;
 		readonly classify: BoolClassifier | undefined;
+		readonly coarseColdStart: boolean;
 		readonly remainingMs: () => number;
 		readonly signal?: AbortSignal;
 		readonly embedder?: RecallVectorEmbedder;
@@ -228,12 +231,15 @@ async function collectPreTurnCandidates(
 		(needVault || needSessionRecall || needTemporal) &&
 		params.remainingMs() >= PRE_TURN_RECALL_MIN_STEP_MS
 	) {
+		const coarseCapMs = params.coarseColdStart
+			? COARSE_RECALL_COLD_START_BUDGET_MS
+			: COARSE_RECALL_WARM_BUDGET_MS;
 		const retrieved = await collectCoarseCandidates(
 			pi,
 			params.branch,
 			params.promptText,
 			params.gate.decisions,
-			Math.min(700, params.remainingMs()),
+			Math.min(coarseCapMs, params.remainingMs()),
 			{
 				...recallRequestContext(params.ctx),
 				projectTags: params.projectTags
@@ -264,6 +270,7 @@ async function collectPreTurnCandidates(
 		candidates,
 		canRerank ? rerankBudget : undefined,
 		params.signal,
+		{ degradedToLexical: coarseDiagnostics?.degradedToLexical },
 	);
 	if (reranked.selected.length > 0) {
 		recordRecalledMemoryAccess(pi, reranked.selected, params.recordMemoryAccess);
@@ -291,7 +298,8 @@ export async function runPreTurnRecall(
 		return { projectTags, trace: emptyTrace };
 	const now = options?.now ?? Date.now;
 	const engine = resolveDecisionEngine(settings);
-	const coldStart = engine === "laya-local" && isFirstSessionRecallTurn(branch);
+	const firstTurn = isFirstSessionRecallTurn(branch);
+	const coldStart = engine === "laya-local" && firstTurn;
 	const rawBudget =
 		options?.budgetMs ?? (coldStart ? LOCAL_RECALL_COLD_START_BUDGET_MS : PRE_TURN_RECALL_BUDGET_MS);
 	const budgetMs = Number.isFinite(rawBudget) ? rawBudget : 0;
@@ -338,6 +346,7 @@ export async function runPreTurnRecall(
 		engine,
 		gate,
 		classify,
+		coarseColdStart: coldStart || firstTurn,
 		remainingMs,
 		...(options?.signal ? { signal: options.signal } : {}),
 		...(options?.embedder ? { embedder: options.embedder } : {}),

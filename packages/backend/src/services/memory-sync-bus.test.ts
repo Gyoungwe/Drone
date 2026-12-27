@@ -194,3 +194,60 @@ it("blocks /proj vs /proj-secret prefix collision, rejects invalid core_profile 
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+it("P1-A: detects cross-process writes via shared disk journal, isolates /projA vs /projA-secret, and stays <= 180 tokens", () => {
+	const root = mkdtempSync(join(tmpdir(), "drone-sync-xproc-"));
+	try {
+		const agentDir = join(root, "agent");
+		const projA = join(root, "projA");
+		const projASecret = join(root, "projA-secret");
+		const busA = new MemorySyncBus(undefined, { agentDir });
+		const busB = new MemorySyncBus(undefined, { agentDir });
+
+		const sessAEvents: unknown[] = [];
+		const sessSecretEvents: unknown[] = [];
+		const offA = busA.attachSession("sess-a", projA, {
+			emit: (topic, payload) => {
+				if (topic === MEMORY_LEDGER_CHANGED_TOPIC) sessAEvents.push(payload);
+			},
+		});
+		const offSecret = busA.attachSession("sess-secret", projASecret, {
+			emit: (topic, payload) => {
+				if (topic === MEMORY_LEDGER_CHANGED_TOPIC) sessSecretEvents.push(payload);
+			},
+		});
+
+		// Process B writes a global memory and a /projA memory
+		busB.publishChange({ scope: "global", kind: "add", deltaSummary: "全局图例字号 8pt" });
+		busB.publishChange({
+			scope: "project",
+			projectCwd: projA,
+			kind: "add",
+			deltaSummary: "ProjA 专属参数 alpha=0.05",
+		});
+
+		// Process A polls external changes immediately
+		const imported = busA.pollExternalChanges();
+		expect(imported).toBe(2);
+		expect(sessAEvents).toHaveLength(2);
+		expect(sessSecretEvents).toHaveLength(1);
+		expect((sessSecretEvents[0] as { deltaSummary: string }).deltaSummary).toBe("全局图例字号 8pt");
+
+		// Second poll with no new writes is a zero-import no-op
+		expect(busA.pollExternalChanges()).toBe(0);
+
+		const diffA = busA.formatDiffSince(0, projA);
+		expect(diffA.text).toContain("全局图例字号 8pt");
+		expect(diffA.text).toContain("ProjA 专属参数 alpha=0.05");
+		expect(estimateSyncTokens(diffA.text ?? "")).toBeLessThanOrEqual(MEMORY_SYNC_MAX_TOKENS);
+
+		const diffSecret = busA.formatDiffSince(0, projASecret);
+		expect(diffSecret.text).toContain("全局图例字号 8pt");
+		expect(diffSecret.text).not.toContain("ProjA 专属参数");
+
+		offA();
+		offSecret();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

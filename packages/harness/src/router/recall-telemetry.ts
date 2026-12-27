@@ -2,6 +2,7 @@ import { cleanRecallTitles, isNoisyRecallText } from "@gyoungwe/drone-contracts"
 import type { ModelSettings } from "../models/settings.ts";
 import { contentText } from "../prompt/branch.ts";
 import { splitPrompt } from "./hint.ts";
+import { bm25Scores, lexicalCoverage } from "./lexical.ts";
 import { isTemporalRecallTool } from "./recall-corpus-bridge.ts";
 import {
 	boolQuestion,
@@ -204,6 +205,72 @@ export function previousUserIntent(branch: readonly unknown[]): string | undefin
 		if (text) return text;
 	}
 	return undefined;
+}
+
+export const RECALL_PASSTHROUGH_VECTOR_THRESHOLD = 0.32;
+const RECALL_PASSTHROUGH_LEXICAL_COVERAGE = 0.35;
+const RECALL_PASSTHROUGH_BM25_THRESHOLD = 0.45;
+
+/** Deterministic high-confidence passthrough when fast-brain classifier is unavailable. */
+export function selectClassifierUnavailablePassthrough(
+	requestText: string,
+	candidates: readonly RecallCandidateItem[],
+	options: {
+		readonly degradedToLexical?: boolean;
+		readonly maxSelected?: number;
+		readonly capPerSource?: number;
+	} = {},
+): RecallCandidateItem[] {
+	const maxSelected = Math.max(0, options.maxSelected ?? 3);
+	const capPerSource = Math.max(1, options.capPerSource ?? 2);
+	if (maxSelected === 0 || candidates.length === 0) return [];
+	const rows = candidates
+		.map((item, idx) => {
+			if (item.matchedScope === "other-project") return null;
+			if (item.scope === "project" && item.projectScoped !== true) return null;
+			const hasSemantic = !options.degradedToLexical && typeof item.vectorScore === "number";
+			const vec = hasSemantic ? (item.vectorScore as number) : -1;
+			if (hasSemantic) {
+				return vec >= RECALL_PASSTHROUGH_VECTOR_THRESHOLD ? { item, score: vec, idx } : null;
+			}
+			const text = [item.title, item.path, item.summary].filter(Boolean).join(" ");
+			const cov = lexicalCoverage(requestText, text);
+			const bm25 = Math.max(item.lexicalScore ?? 0, bm25Scores(requestText, [text])[0] ?? 0);
+			const ok = cov >= RECALL_PASSTHROUGH_LEXICAL_COVERAGE || bm25 >= RECALL_PASSTHROUGH_BM25_THRESHOLD;
+			return ok ? { item, score: bm25 + cov, idx } : null;
+		})
+		.filter((row): row is { item: RecallCandidateItem; score: number; idx: number } => row !== null)
+		.sort((a, b) => b.score - a.score || a.idx - b.idx);
+	const selected: RecallCandidateItem[] = [];
+	const perSource = new Map<string, number>();
+	for (const row of rows) {
+		if (selected.length >= maxSelected) break;
+		const used = perSource.get(row.item.source) ?? 0;
+		if (used >= capPerSource) continue;
+		perSource.set(row.item.source, used + 1);
+		selected.push(row.item);
+	}
+	return selected;
+}
+
+export function buildPassthroughRerankResult(
+	requestText: string,
+	candidates: readonly RecallCandidateItem[],
+	options?: {
+		readonly degradedToLexical?: boolean;
+		readonly maxSelected?: number;
+		readonly capPerSource?: number;
+	},
+) {
+	const selected = selectClassifierUnavailablePassthrough(requestText, candidates, options);
+	return {
+		selected,
+		summary: buildRerankSummary({
+			totalCandidates: candidates.length,
+			keptTitles: selected.map((item) => item.title || item.path || item.id),
+			fallbackReason: selected.length > 0 ? "classifier-unavailable-passthrough" : "classifier-unavailable",
+		}),
+	};
 }
 
 export function packRerankCandidates(

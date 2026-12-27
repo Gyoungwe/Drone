@@ -11,12 +11,101 @@ const normText = (value: string): string =>
 		.replaceAll(/[\s\p{P}]+/gu, " ")
 		.trim();
 
-function overlapsLockedText(candidate: string, existing: string): boolean {
+const EN_STOPWORDS = new Set([
+	"the",
+	"and",
+	"for",
+	"with",
+	"use",
+	"using",
+	"all",
+	"not",
+	"dont",
+	"don",
+	"from",
+	"that",
+	"this",
+	"are",
+	"was",
+	"were",
+	"will",
+	"should",
+	"default",
+	"please",
+	"always",
+	"never",
+	"prefer",
+	"only",
+	"into",
+	"when",
+	"instead",
+	"replace",
+	"switch",
+	"avoid",
+	"forbid",
+	"ban",
+]);
+const CJK_STOPCHARS = new Set([
+	..."的了在是和与或为把被将对于中上下这那也都就而及以可会要有无个一所做用使严禁不要不用不得改换替默全每请总".split(
+		"",
+	),
+]);
+const NEGATION_OR_SWITCH_RE =
+	/(?:严禁|禁止|不要|不用|不得|避免|取消|放弃|改用|改为|换成|替换|替代|切换|instead|replace|switch|avoid|never|forbid|ban|stop\s+using|don'?t\s+use|do\s+not\s+use)/iu;
+const DOMAIN_TOPIC_RE =
+	/(?:图表|配色|色板|颜色|彩虹|字体|语言|模型|阈值|格式|单位|引用|代码|风格|导出|主题|缩进|chart|plot|palette|color|font|language|model|threshold|format|citation|style|export)/giu;
+
+function extractMeaningfulTokens(raw: string): Set<string> {
+	const lower = raw.toLowerCase();
+	const tokens = new Set<string>();
+	for (const match of lower.matchAll(/[a-z0-9][a-z0-9_-]{1,}/gu)) {
+		const word = match[0];
+		if (!EN_STOPWORDS.has(word)) tokens.add(word);
+		for (const part of word.split(/[-_]+/)) {
+			if (part.length >= 2 && !EN_STOPWORDS.has(part)) tokens.add(part);
+		}
+	}
+	for (const match of lower.matchAll(/\p{Script=Han}+/gu)) {
+		const filtered = [...match[0]].filter((ch) => !CJK_STOPCHARS.has(ch));
+		for (let i = 0; i + 1 < filtered.length; i += 1) {
+			tokens.add(`${filtered[i]}${filtered[i + 1]}`);
+		}
+	}
+	return tokens;
+}
+
+function extractTopics(raw: string): Set<string> {
+	const topics = new Set<string>();
+	for (const match of raw.toLowerCase().matchAll(DOMAIN_TOPIC_RE)) {
+		topics.add(match[0]);
+	}
+	return topics;
+}
+
+/** Detects direct inclusion, keyword/CJK-bigram overlap, or polarity-reversal on a shared topic. */
+export function overlapsLockedText(candidate: string, existing: string): boolean {
 	const a = normText(candidate);
 	const b = normText(existing);
 	if (!a || !b) return false;
 	if (a === b) return true;
 	if (a.length >= 8 && b.length >= 8 && (a.includes(b) || b.includes(a))) return true;
+	const tokensA = extractMeaningfulTokens(candidate);
+	const tokensB = extractMeaningfulTokens(existing);
+	if (tokensA.size === 0 || tokensB.size === 0) return false;
+	let sharedCount = 0;
+	for (const tok of tokensA) {
+		if (tokensB.has(tok)) sharedCount += 1;
+	}
+	const minSize = Math.min(tokensA.size, tokensB.size);
+	if (sharedCount >= 3 || (sharedCount >= 2 && sharedCount / minSize >= 0.25)) return true;
+	if (NEGATION_OR_SWITCH_RE.test(candidate) || NEGATION_OR_SWITCH_RE.test(existing)) {
+		if (sharedCount >= 2) return true;
+		const topicsA = extractTopics(candidate);
+		const topicsB = extractTopics(existing);
+		for (const topic of topicsA) {
+			if (topicsB.has(topic)) return true;
+		}
+	}
 	return false;
 }
 
