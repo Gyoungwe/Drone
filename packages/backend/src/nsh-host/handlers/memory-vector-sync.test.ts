@@ -1,12 +1,15 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { HarnessHost } from "../../extensions/harness-host";
 import { createMemoryVectorLookup } from "../../extensions/memory-host-bridges";
 import { MemorySyncBus } from "../../services/memory-sync-bus";
 import {
 	buildMemoryVectorKey,
 	hashMemoryProjectPath,
+	MEMORY_VECTORS_DB_FILENAME,
 	MemoryVectorCache,
 } from "../../services/memory-vector-cache";
 import type { MemoryItem, NshHostContext, RpcHandler } from "../types";
@@ -105,4 +108,29 @@ it("P3-B & P1-B: memory.upsert/remove refresh & invalidate memory-vectors.sqlite
 		readerCache.close();
 		for (const cb of cleanups) cb();
 	}
+});
+
+it("keeps memory-vectors.sqlite strictly lazy on createMemoryHandlers and read-only HarnessHost lookup", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "mem-vec-lazy-")));
+	const [agentDir, proj] = [join(root, "agent"), join(root, "proj")];
+	await Promise.all([mkdir(agentDir, { recursive: true }), mkdir(proj, { recursive: true })]);
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+
+	const dbPath = join(agentDir, "drone", MEMORY_VECTORS_DB_FILENAME);
+	createMemoryHandlers({
+		backend: {
+			memory: createFakeMemoryPort() as unknown as NonNullable<NshHostContext["backend"]["memory"]>,
+		},
+		agentDir,
+		defaultCwd: proj,
+		workspaceRoots: new Set([proj]),
+		emitEvent: () => undefined,
+	});
+	expect(existsSync(dbPath)).toBe(false);
+
+	const host = new HarnessHost({ roots: () => [], agentDir: () => agentDir, keyProtector: () => undefined });
+	const hits = host.deps().memoryVectorLookup?.([{ id: "m1", layer: "global", file: "missing.md" }]);
+	expect(hits?.size).toBe(0);
+	expect(existsSync(dbPath)).toBe(false);
+	host.disposeMemoryVectorCache();
 });

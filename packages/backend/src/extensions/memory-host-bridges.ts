@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { MemoryEntryRef } from "@drone/shared";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import { createLogger } from "../log";
@@ -9,6 +9,7 @@ import type { MemorySyncBus } from "../services/memory-sync-bus";
 import {
 	buildMemoryVectorKey,
 	hashMemoryProjectPath,
+	MEMORY_VECTORS_DB_FILENAME,
 	MemoryVectorCache,
 } from "../services/memory-vector-cache";
 import type { ExtensionContext } from "../session-engine/sdk";
@@ -203,10 +204,13 @@ export function attachMemoryHostBridges(
 export function createOwnedVectorCacheGetter(
 	agentDir: string,
 	onClose?: (cb: () => void) => void,
-): () => MemoryVectorCache | undefined {
+): (createIfMissing?: boolean) => MemoryVectorCache | undefined {
 	let owned: MemoryVectorCache | undefined;
-	return () => {
+	return (createIfMissing = true) => {
 		if (owned) return owned;
+		if (!createIfMissing && !existsSync(join(agentDir, "drone", MEMORY_VECTORS_DB_FILENAME))) {
+			return undefined;
+		}
 		try {
 			owned = new MemoryVectorCache(agentDir);
 			onClose?.(() => owned?.close());
@@ -219,7 +223,7 @@ export function createOwnedVectorCacheGetter(
 
 /** Non-blocking PM-474 vector refresh/invalidation + `MemorySyncBus` broadcast for Layer 1 RPC mutations. */
 export function notifyLayer1MemoryMutation(params: {
-	readonly getCache?: () => MemoryVectorCache | undefined;
+	readonly getCache?: (createIfMissing?: boolean) => MemoryVectorCache | undefined;
 	readonly embedTexts?: Parameters<MemoryVectorCache["refreshMemoryVector"]>[1];
 	readonly syncBus?: MemorySyncBus;
 	readonly ref: MemoryEntryRef;
@@ -233,14 +237,14 @@ export function notifyLayer1MemoryMutation(params: {
 		const projectHash = ref.layer === "project" ? hashMemoryProjectPath(cwd ?? "") : "";
 		if (vectorText === null) {
 			try {
-				getCache()?.invalidateByFile(ref.layer, projectHash, ref.file);
+				getCache(false)?.invalidateByFile(ref.layer, projectHash, ref.file);
 			} catch {
 				// PM-474: ignore vector cache invalidation failure
 			}
-		} else if (embedTexts) {
+		} else if (embedTexts && vectorText.trim()) {
 			void Promise.resolve()
 				.then(() =>
-					getCache()?.refreshMemoryVector(
+					getCache(true)?.refreshMemoryVector(
 						{ layer: ref.layer, projectHash, file: ref.file, text: vectorText },
 						embedTexts,
 					),

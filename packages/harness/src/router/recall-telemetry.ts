@@ -233,6 +233,8 @@ export function selectClassifierUnavailablePassthrough(
 			if (hasSemantic) {
 				return vec >= RECALL_PASSTHROUGH_VECTOR_THRESHOLD ? { item, score: vec, idx } : null;
 			}
+			// Never echo in-branch session/temporal history back as a new route hint under lexical fallback.
+			if (item.source !== "memory" && item.source !== "vault") return null;
 			const text = [item.title, item.path, item.summary].filter(Boolean).join(" ");
 			const cov = lexicalCoverage(requestText, text);
 			const bm25 = Math.max(item.lexicalScore ?? 0, bm25Scores(requestText, [text])[0] ?? 0);

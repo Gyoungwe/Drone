@@ -49,6 +49,7 @@ export interface MemoryLifecycleDeps {
 	readonly upsert: (ctx: Nsh.NshHostContext, rawItem: unknown) => Promise<Nsh.MemoryItem>;
 	readonly syncBus?: SyncBus.MemorySyncBus;
 	readonly vectorCache?: MemoryVectorCache;
+	readonly getVectorCache?: () => MemoryVectorCache | undefined;
 	readonly loadPiCore?: () => Promise<PiCoreLifecycleApi | undefined>;
 }
 export type LifecycleRuntime = ReturnType<typeof makeLifecycleRuntime>;
@@ -259,8 +260,11 @@ async function undoActivity(rt: LifecycleRuntime, raw: unknown) {
 function makeLifecycleRuntime(ctx: Nsh.NshHostContext, deps: MemoryLifecycleDeps) {
 	const syncBus = deps.syncBus ?? new SyncBus.MemorySyncBus((ev) => ctx.emitEvent(ev));
 	let owned: MemoryVectorCache | undefined;
-	const getCache = () => {
-		if (deps.vectorCache || owned) return deps.vectorCache ?? owned;
+	const getCache = (createIfMissing = true) => {
+		if (deps.vectorCache) return deps.vectorCache;
+		if (deps.getVectorCache) return createIfMissing ? deps.getVectorCache() : undefined;
+		if (owned) return owned;
+		if (!createIfMissing) return undefined;
 		try {
 			owned = new MemoryVectorCache(ctx.agentDir);
 			ctx.onClose?.(() => owned?.close());
@@ -299,7 +303,10 @@ function makeLifecycleRuntime(ctx: Nsh.NshHostContext, deps: MemoryLifecycleDeps
 			const projectHash = layer === "project" ? hashMemoryProjectPath(cwd ?? "") : "";
 			if (text === null) {
 				try {
-					if (deps.vectorCache || owned) getCache()?.invalidateByFile(layer, projectHash, file);
+					const dbPath = join(ctx.agentDir, "drone", "memory-vectors.sqlite");
+					if (deps.vectorCache || owned || existsSync(dbPath)) {
+						getCache(true)?.invalidateByFile(layer, projectHash, file);
+					}
 				} catch {
 					return;
 				}
@@ -308,7 +315,7 @@ function makeLifecycleRuntime(ctx: Nsh.NshHostContext, deps: MemoryLifecycleDeps
 			const embedFn = ctx.backend.localEmbed?.createRecallEmbedder()?.embedTexts;
 			if (!embedFn && !deps.vectorCache) return;
 			void Promise.resolve()
-				.then(() => getCache()?.refreshMemoryVector({ layer, projectHash, file, text }, embedFn))
+				.then(() => getCache(true)?.refreshMemoryVector({ layer, projectHash, file, text }, embedFn))
 				.catch(() => undefined);
 		},
 	};

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryProposalListFilter } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
@@ -5,7 +6,7 @@ import { areSameProjectPathsSync } from "../project/project-path";
 import { canonicalProjectId, normalizeProjectId } from "../project-id";
 import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
 import type { AskUserAutoApplyDeps, MemorySyncBus } from "../services/memory-sync-bus";
-import { MemoryVectorCache } from "../services/memory-vector-cache";
+import { MEMORY_VECTORS_DB_FILENAME, MemoryVectorCache } from "../services/memory-vector-cache";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
@@ -205,10 +206,14 @@ export class HarnessHost {
 		this.memoryVectorCache = cache;
 	}
 
-	getMemoryVectorCache(): MemoryVectorCache | undefined {
+	getMemoryVectorCache(createIfMissing = false): MemoryVectorCache | undefined {
 		if (this.memoryVectorCache) return this.memoryVectorCache;
+		const agentDir = this.options.agentDir();
+		if (!createIfMissing && !existsSync(join(agentDir, "drone", MEMORY_VECTORS_DB_FILENAME))) {
+			return undefined;
+		}
 		try {
-			this.memoryVectorCache = new MemoryVectorCache(this.options.agentDir());
+			this.memoryVectorCache = new MemoryVectorCache(agentDir);
 			return this.memoryVectorCache;
 		} catch {
 			return undefined;

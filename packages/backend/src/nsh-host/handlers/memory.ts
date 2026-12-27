@@ -154,7 +154,7 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			encodeRefId,
 			upsert: upsertWithSideEffects,
 			syncBus: ctx.memorySyncBus,
-			vectorCache: getVectorCache(),
+			getVectorCache,
 		}),
 	};
 }
