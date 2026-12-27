@@ -25,8 +25,8 @@ import { startBackgroundUpdateScheduler } from "./handlers/updates";
 import { captureInterruptedSessionsSnapshot } from "./handlers/updates-interrupted";
 import {
 	assertHostIntegrity,
+	consumeVerifiedHostIntegrity,
 	type HostIntegrityResult,
-	isVerifiedHostIntegrity,
 	sanitizeErrorMessage,
 } from "./hardening";
 import type { NshRouter } from "./router";
@@ -181,9 +181,9 @@ function schedulePrewarm(options: NshHostDaemonOptions, ctx: NshHostContext, hoo
 		})();
 	}, delayMs);
 	const slashTimer = setTimeout(() => {
-		void lightDone.then(() =>
-			run("slash", () => ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd)),
-		);
+		void lightDone
+			.catch(() => undefined)
+			.then(() => run("slash", () => ctx.backend.sessions?.listSlashCommandsForCwd?.(ctx.defaultCwd)));
 	}, slashDelayMs);
 	timer.unref?.();
 	slashTimer.unref?.();
@@ -316,7 +316,7 @@ function notifyLocalListeners(listeners: Set<(event: DroneEvent) => void>, event
 }
 
 function assertStdioIntegrity({ stdio, verifiedIntegrity }: NshHostDaemonOptions): void {
-	if ((!stdio || stdio.input === process.stdin) && !isVerifiedHostIntegrity(verifiedIntegrity))
+	if ((!stdio || stdio.input === process.stdin) && !consumeVerifiedHostIntegrity(verifiedIntegrity))
 		assertHostIntegrity();
 }
 

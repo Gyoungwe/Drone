@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { startNshHostDaemon } from "./daemon";
 import {
 	assertHostIntegrity,
 	assertSecureNodeRuntime,
+	consumeVerifiedHostIntegrity,
 	isVerifiedHostIntegrity,
 	readHostManifest,
 	resolveHostLayout,
@@ -86,9 +88,46 @@ it("accepts packaged bundle with --disable-sigusr1 and matching SHA-256", async 
 		});
 		expect(integrity.mode).toBe("packaged");
 		expect(integrity.entrySha256).toBe(entrySha256);
-		expect(isVerifiedHostIntegrity(integrity)).toBe(true);
-		expect(isVerifiedHostIntegrity({ ...integrity })).toBe(false);
+		expect(Object.isFrozen(integrity)).toBe(true);
+		expect(Object.isFrozen(integrity.manifest)).toBe(true);
+		expect(
+			isVerifiedHostIntegrity(integrity, { mode: "packaged", bundleDir: dir, expectedSha256: entrySha256 }),
+		).toBe(true);
+		// Rejects forged/cloned objects, mismatched mode/path/hash, and mock-reader tokens.
+		expect(isVerifiedHostIntegrity({ ...integrity }, { mode: "packaged", bundleDir: dir })).toBe(false);
+		expect(isVerifiedHostIntegrity(Object.create(integrity), { mode: "packaged", bundleDir: dir })).toBe(
+			false,
+		);
 		expect(isVerifiedHostIntegrity(undefined)).toBe(false);
+		expect(isVerifiedHostIntegrity(integrity)).toBe(false);
+		expect(isVerifiedHostIntegrity(integrity, { mode: "development" })).toBe(false);
+		expect(isVerifiedHostIntegrity(integrity, { mode: "packaged", bundleDir: join(dir, "other") })).toBe(
+			false,
+		);
+		expect(
+			isVerifiedHostIntegrity(integrity, {
+				mode: "packaged",
+				bundleDir: dir,
+				expectedSha256: "0".repeat(64),
+			}),
+		).toBe(false);
+		const mockVerified = assertHostIntegrity((url) => readFileSync(url));
+		expect(isVerifiedHostIntegrity(mockVerified)).toBe(false);
+		// Single-use consumption rejects replay across calls.
+		expect(
+			consumeVerifiedHostIntegrity(integrity, {
+				mode: "packaged",
+				bundleDir: dir,
+				expectedSha256: entrySha256,
+			}),
+		).toBe(true);
+		expect(
+			consumeVerifiedHostIntegrity(integrity, {
+				mode: "packaged",
+				bundleDir: dir,
+				expectedSha256: entrySha256,
+			}),
+		).toBe(false);
 		expect(readHostManifest(join(dir, "host-manifest.json")).entry).toBe("nsh-host.mjs");
 	} finally {
 		await rm(dir, { recursive: true, force: true });
@@ -292,46 +331,58 @@ it("preserves loopback update env vars while stripping non-loopback overrides an
 	}
 });
 
-it("defers heavy slash prewarm until 2500ms by default while keeping providers/sessions at 500ms", async () => {
+async function startPrewarmDaemon(prefix: string) {
+	const root = await mkdtemp(join(tmpdir(), prefix));
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "proj");
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(cwd, { recursive: true });
+	const listProviders = vi.fn(async () => []);
+	const listAllSessions = vi.fn(async () => []);
+	const listSlashCommandsForCwd = vi.fn(async () => []);
+	const daemon = await startNshHostDaemon({
+		agentDir,
+		defaultCwd: cwd,
+		workspaceRoots: [cwd],
+		stdio: { input: new PassThrough(), output: new PassThrough() },
+		watchResearchPlans: false,
+		prewarm: true,
+		backend: {
+			sessions: {
+				listAllSessions,
+				listActiveSessionRuntime: () => [],
+				listArchivedSessionIds: async () => [],
+				listSlashCommandsForCwd,
+			} as never,
+			settings: { listProviders } as never,
+		},
+	});
+	return { root, daemon, listProviders, listAllSessions, listSlashCommandsForCwd };
+}
+
+it("defers heavy slash prewarm until 2500ms by default and cancels cleanly on shutdown", async () => {
 	vi.useFakeTimers();
-	const root = await mkdtemp(join(tmpdir(), "drone-slash-defer-"));
-	let daemon: Awaited<ReturnType<typeof startNshHostDaemon>> | undefined;
+	const run1 = await startPrewarmDaemon("drone-slash-defer-");
 	try {
-		const agentDir = join(root, "agent");
-		const cwd = join(root, "proj");
-		await mkdir(agentDir, { recursive: true });
-		await mkdir(cwd, { recursive: true });
-		const listProviders = vi.fn(async () => []);
-		const listAllSessions = vi.fn(async () => []);
-		const listSlashCommandsForCwd = vi.fn(async () => []);
-		daemon = await startNshHostDaemon({
-			agentDir,
-			defaultCwd: cwd,
-			workspaceRoots: [cwd],
-			stdio: { input: new PassThrough(), output: new PassThrough() },
-			watchResearchPlans: false,
-			prewarm: true,
-			backend: {
-				sessions: {
-					listAllSessions,
-					listActiveSessionRuntime: () => [],
-					listArchivedSessionIds: async () => [],
-					listSlashCommandsForCwd,
-				} as never,
-				settings: { listProviders } as never,
-			},
-		});
-
 		await vi.advanceTimersByTimeAsync(1000);
-		expect(listProviders).toHaveBeenCalledTimes(1);
-		expect(listAllSessions).toHaveBeenCalledTimes(1);
-		expect(listSlashCommandsForCwd).toHaveBeenCalledTimes(0);
-
+		expect(run1.listProviders).toHaveBeenCalledTimes(1);
+		expect(run1.listAllSessions).toHaveBeenCalledTimes(1);
+		expect(run1.listSlashCommandsForCwd).toHaveBeenCalledTimes(0);
 		await vi.advanceTimersByTimeAsync(1600);
-		expect(listSlashCommandsForCwd).toHaveBeenCalledTimes(1);
+		expect(run1.listSlashCommandsForCwd).toHaveBeenCalledTimes(1);
 	} finally {
-		await daemon?.shutdown();
+		await run1.daemon.shutdown();
+		await rm(run1.root, { recursive: true, force: true });
+	}
+	const run2 = await startPrewarmDaemon("drone-slash-cancel-");
+	try {
+		await vi.advanceTimersByTimeAsync(1000);
+		await run2.daemon.shutdown();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(run2.listSlashCommandsForCwd).toHaveBeenCalledTimes(0);
+	} finally {
+		await run2.daemon.shutdown();
 		vi.useRealTimers();
-		await rm(root, { recursive: true, force: true });
+		await rm(run2.root, { recursive: true, force: true });
 	}
 });

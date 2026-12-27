@@ -366,5 +366,8 @@ it("P1-5: uses sessions.create when invokeRpc is present and materializes missin
 		type: "session_info",
 		name: "Empty Deck Talk",
 	});
+	if (process.platform !== "win32") {
+		expect(lstatSync(join(sessionsDir, files[0] ?? "")).mode & 0o777).toBe(0o600);
+	}
 	for (const cb of closeHooks) cb();
 });
