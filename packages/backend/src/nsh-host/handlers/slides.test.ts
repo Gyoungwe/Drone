@@ -285,14 +285,11 @@ it("dynamically attaches subdir watchers on empty Deck creation and enforces bou
 	watchedDirs.get(resolve(d1.deckDir))?.("rename", "svg_output");
 	expect(watchedDirs.has(resolve(d1.deckDir, "svg_output"))).toBe(true);
 	watchedDirs.get(resolve(d1.deckDir, "svg_output"))?.("change", "slide_01.svg");
-	await vi.waitFor(
-		() => {
-			expect(
-				events.some((e) => e.type === "slide_deck_updated" && e.deckId === d1.id && e.reason === "slides"),
-			).toBe(true);
-		},
-		{ timeout: 2_000 },
-	);
+	await vi.waitFor(() => {
+		expect(
+			events.some((e) => e.type === "slide_deck_updated" && e.deckId === d1.id && e.reason === "slides"),
+		).toBe(true);
+	});
 
 	watcher.unwatch(d1.id);
 	expect(closeSpy).toHaveBeenCalled();

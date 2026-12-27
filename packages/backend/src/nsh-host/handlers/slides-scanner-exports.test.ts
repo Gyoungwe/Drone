@@ -131,14 +131,11 @@ it("P1-1: slides-watcher dynamically attaches exports/ and emits pptx update eve
 	expect(watchedDirs.has(resolve(deck.deckDir, "exports"))).toBe(true);
 
 	watchedDirs.get(resolve(deck.deckDir, "exports"))?.("change", "deck.pptx");
-	await vi.waitFor(
-		() => {
-			expect(
-				events.some((e) => e.type === "slide_deck_updated" && e.deckId === deck.id && e.reason === "pptx"),
-			).toBe(true);
-		},
-		{ timeout: 2_000 },
-	);
+	await vi.waitFor(() => {
+		expect(
+			events.some((e) => e.type === "slide_deck_updated" && e.deckId === deck.id && e.reason === "pptx"),
+		).toBe(true);
+	});
 	watcher.stop();
 });
 
