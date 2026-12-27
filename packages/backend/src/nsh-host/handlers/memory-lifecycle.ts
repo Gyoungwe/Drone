@@ -119,7 +119,7 @@ async function toggleLock(rt: LifecycleRuntime, raw: unknown): Promise<Nsh.Toggl
 	if (id.startsWith("act_")) {
 		const target = await resolveActivityLockTarget(rt, id, projectCwd);
 		if (target.kind === "core")
-			await toggleCoreProfileLockById(rt, target.id, locked, updatedAt, target.projectCwd);
+			await toggleCoreProfileLockById(rt, target.id, locked, updatedAt, target.projectCwd, target.layer);
 		else await toggleLayer1FileLock(rt, target.layer, target.file, locked, target.projectCwd);
 		return { id, locked, updatedAt };
 	}

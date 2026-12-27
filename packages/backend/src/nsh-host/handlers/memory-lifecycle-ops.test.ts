@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -146,4 +154,155 @@ it("resolves act_* activityId in memory.toggleLock for Layer 1 & Core Profile an
 	await expect(
 		handlers["memory.toggleLock"]?.({ id: actUnsafe.activityId, locked: true }),
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+});
+
+it("does not overwrite existing locked user_demoted_<id>.md and allocates a unique Layer 1 filename", async () => {
+	const root = makeTempDir();
+	const agentDir = join(root, "agent");
+	const globalDir = join(agentDir, "pi-core", "memory");
+	mkdirSync(globalDir, { recursive: true });
+	const handlers = makeHandlers({
+		backend: {},
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		emitEvent: () => undefined,
+	});
+	const created = (await handlers["memory.upsertCoreProfile"]?.({
+		layer: "global",
+		category: "workflow",
+		text: "Prefer strict reproducibility",
+	})) as { id: string };
+	const existingLocked = `user_demoted_${created.id}.md`;
+	const existingBody = "---\nname: user\nlocked: true\n---\nPre-existing locked note\n";
+	writeFileSync(join(globalDir, existingLocked), existingBody, "utf8");
+
+	const demoted = (await handlers["memory.demoteCoreProfile"]?.({
+		id: created.id,
+		scope: "global",
+	})) as { demoted: true; id: string; targetPath?: string };
+	expect(demoted.targetPath).toBe(`user_demoted_${created.id}_2.md`);
+	expect(readFileSync(join(globalDir, existingLocked), "utf8")).toBe(existingBody);
+	expect(readFileSync(join(globalDir, demoted.targetPath ?? ""), "utf8")).toContain(
+		"Prefer strict reproducibility",
+	);
+});
+
+it("keeps core-profile.md item intact when Layer 1 demote write hits a symlink", async () => {
+	const root = makeTempDir();
+	const agentDir = join(root, "agent");
+	const globalDir = join(agentDir, "pi-core", "memory");
+	const outside = join(root, "outside.md");
+	mkdirSync(globalDir, { recursive: true });
+	writeFileSync(outside, "do not touch", "utf8");
+	const handlers = makeHandlers({
+		backend: {},
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		emitEvent: () => undefined,
+	});
+	const created = (await handlers["memory.upsertCoreProfile"]?.({
+		layer: "global",
+		category: "workflow",
+		text: "Must survive symlink write failure",
+	})) as { id: string };
+	symlinkSync(outside, join(globalDir, `user_demoted_${created.id}.md`));
+
+	await expect(
+		handlers["memory.demoteCoreProfile"]?.({ id: created.id, scope: "global" }),
+	).rejects.toMatchObject({ code: "SYMLINK_REFUSED" });
+	const listed = (await handlers["memory.listCoreProfile"]?.({})) as { global: Array<{ id: string }> };
+	expect(listed.global.map((i) => i.id)).toContain(created.id);
+	expect(readFileSync(outside, "utf8")).toBe("do not touch");
+});
+
+it("keeps global act_* strictly scoped to global even when projectCwd is passed, and rejects cross-project act_*", async () => {
+	const root = makeTempDir();
+	const agentDir = join(root, "agent");
+	const globalDir = join(agentDir, "pi-core", "memory");
+	const projA = join(root, "proj-a");
+	const projB = join(root, "proj-b");
+	mkdirSync(globalDir, { recursive: true });
+	mkdirSync(join(projA, ".pi", "pi-core", "memory"), { recursive: true });
+	mkdirSync(join(projB, ".pi", "pi-core", "memory"), { recursive: true });
+	const handlers = makeHandlers({
+		backend: {},
+		agentDir,
+		defaultCwd: projA,
+		workspaceRoots: new Set([projA, projB]),
+		emitEvent: () => undefined,
+	});
+	const globalCp = (await handlers["memory.upsertCoreProfile"]?.({
+		layer: "global",
+		category: "style",
+		text: "Global iron rule",
+	})) as { id: string };
+	// Seed same ID in projA core-profile.md to verify zero cross-layer misbinding!
+	writeFileSync(
+		join(projA, ".pi", "pi-core", "memory", "core-profile.md"),
+		`---\nv: 1\nkind: core-profile\nmaxItems: 10\n---\n- [id:${globalCp.id}] [locked:false] [cat:style] [src:user_manual] [at:2026-12-27] Project A rule\n`,
+		"utf8",
+	);
+	const acts = (await handlers["memory.listActivity"]?.({ limit: 10 })) as Array<{
+		activityId: string;
+		targetId?: string;
+	}>;
+	const globalAct = acts.find((a) => a.targetId === globalCp.id);
+	expect(globalAct).toBeDefined();
+
+	await handlers["memory.toggleLock"]?.({ id: globalAct?.activityId, locked: true, projectCwd: projA });
+	const snap = (await handlers["memory.listCoreProfile"]?.({ projectCwd: projA })) as {
+		global: Array<{ id: string; locked: boolean }>;
+		project: Array<{ id: string; locked: boolean }>;
+	};
+	expect(snap.global.find((i) => i.id === globalCp.id)?.locked).toBe(true);
+	expect(snap.project.find((i) => i.id === globalCp.id)?.locked).toBe(false);
+
+	// Project B activity must fail-closed when projectCwd is omitted or mismatches
+	const projBAct = await appendMemoryActivity(agentDir, {
+		layer: "project",
+		projectCwd: projB,
+		riskTier: "L1_AUTO",
+		origin: "ask_user",
+		action: "add",
+		summary: "Proj B rule",
+		affectedFiles: ["proj_b.md"],
+		memoryDir: join(projB, ".pi", "pi-core", "memory"),
+	});
+	await expect(
+		handlers["memory.toggleLock"]?.({ id: projBAct.activityId, locked: true }),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+	await expect(
+		handlers["memory.toggleLock"]?.({ id: projBAct.activityId, locked: true, projectCwd: projA }),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
+it("preserves locked: true in Layer 1 frontmatter when demoting a locked Core Profile item", async () => {
+	const root = makeTempDir();
+	const agentDir = join(root, "agent");
+	const globalDir = join(agentDir, "pi-core", "memory");
+	mkdirSync(globalDir, { recursive: true });
+	const handlers = makeHandlers({
+		backend: {},
+		agentDir,
+		defaultCwd: root,
+		workspaceRoots: new Set([root]),
+		emitEvent: () => undefined,
+	});
+	const created = (await handlers["memory.upsertCoreProfile"]?.({
+		layer: "global",
+		category: "safety",
+		text: "Never overwrite raw sequencing FASTQ",
+		locked: true,
+	})) as { id: string };
+
+	const demoted = (await handlers["memory.demoteCoreProfile"]?.({
+		id: created.id,
+		scope: "global",
+	})) as { demoted: true; id: string; targetPath?: string };
+	expect(demoted.targetPath).toBe(`user_demoted_${created.id}.md`);
+	const content = readFileSync(join(globalDir, demoted.targetPath ?? ""), "utf8");
+	expect(content).toContain("locked: true");
+	expect(content).toContain("Never overwrite raw sequencing FASTQ");
 });

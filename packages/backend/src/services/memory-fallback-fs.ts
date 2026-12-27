@@ -122,14 +122,30 @@ export function writeCoreProfileFallback(
 
 export function writeDemotedCoreProfileFile(
 	dir: string,
-	item: Pick<CoreProfileItem, "id" | "category" | "origin" | "text">,
+	item: Pick<CoreProfileItem, "id" | "category" | "origin" | "text"> & { readonly locked?: boolean },
 ): string {
 	if (!CORE_ID_RE.test(item.id))
 		throw new MemoryFsError("INVALID_ARGS", `Invalid core profile id: ${item.id}`);
-	const file = `user_demoted_${item.id}.md`;
-	const md = `---\nname: ${item.category}\ntype: user\norigin: ${item.origin}\nsavedAt: ${new Date().toISOString()}\n---\n${item.text}\n`;
-	atomicWriteTextFile(join(dir, file), md);
-	return file;
+	assertNotSymlinkPath(dir, true);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const lockedLine = item.locked ? "locked: true\n" : "";
+	const md = `---\nname: ${item.category}\ntype: user\norigin: ${item.origin}\n${lockedLine}savedAt: ${new Date().toISOString()}\n---\n${item.text}\n`;
+	for (let attempt = 0; attempt < 32; attempt += 1) {
+		const suffix =
+			attempt === 0 ? "" : attempt < 16 ? `_${attempt + 1}` : `_${randomBytes(3).toString("hex")}`;
+		const file = `user_demoted_${item.id}${suffix}.md`;
+		const filePath = join(dir, file);
+		assertNotSymlinkPath(filePath, false);
+		try {
+			writeFileSync(filePath, md, { encoding: "utf8", mode: 0o600, flag: "wx" });
+			if (process.platform !== "win32") chmodSync(filePath, 0o600);
+			return file;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code === "EEXIST") continue;
+			throw err;
+		}
+	}
+	throw new MemoryFsError("CONFLICT", `Unable to allocate unique demoted file for ${item.id}`);
 }
 
 export function removeCoreProfileItemFallback(
