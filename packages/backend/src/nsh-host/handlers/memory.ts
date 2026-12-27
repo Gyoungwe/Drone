@@ -8,6 +8,7 @@ import { createProjectRoster } from "../../project/project-roster";
 import { type MemoryItem, type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { expandHomePath } from "./knowledge-helpers";
 import { applyMemoryGroom, previewMemoryGroom } from "./memory-groom";
+import { createMemoryLifecycleHandlers } from "./memory-lifecycle";
 import {
 	listMemoryProposals,
 	normalizeProposalType,
@@ -152,6 +153,7 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			resolveMemoryProposal(ctx, proposalDeps, proposalIdempotency, rawId, rawAction, rawOptions),
 		"memory.groomPreview": (rawInput) => previewMemoryGroom(ctx, proposalDeps, rawInput),
 		"memory.groomApply": (rawInput) => applyMemoryGroom(ctx, proposalDeps, rawInput),
+		...createMemoryLifecycleHandlers(ctx, { resolveMemoryCwd, decodeRefId, encodeRefId, upsert }),
 	};
 }
 

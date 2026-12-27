@@ -7,6 +7,7 @@ import { reclaimDeadKnowledgeLeases } from "../extensions/knowledge-reader";
 import { SleepHygieneIdleScheduler } from "../extensions/local-embed-host";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import { loadBundledPiCoreLibrary } from "../extensions/pi-core-library";
+import { MAX_SLEEP_HYGIENE_PROJECTS, persistSleepHygieneReport } from "../extensions/sleep-hygiene-scheduler";
 import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
 import { droneDir } from "../storage/drone-dir";
@@ -189,13 +190,23 @@ function scheduleDaemonBackground(
 		);
 	}
 	if (!hooks.isClosed() && options.prewarm !== false) {
+		const home = homedir();
 		const sleepScheduler = new SleepHygieneIdleScheduler({
 			agentDir: ctx.agentDir,
 			isIdle: () =>
 				!hooks.isClosed() &&
 				(ctx.backend.sessions?.listActiveSessionRuntime?.() ?? []).every((rt) => !rt.streaming),
 			loadSleepHygiene: () => loadBundledPiCoreLibrary(options.extensionRoots),
+			listProjectCwds: async () => {
+				const sessions = (await ctx.backend.sessions?.listAllSessions?.().catch(() => [])) ?? [];
+				const cwds = [...sessions.map((s) => s.cwd), ...ctx.workspaceRoots];
+				return cwds
+					.filter((p) => Boolean(p) && p !== home && !isProtectedPath(p))
+					.slice(0, MAX_SLEEP_HYGIENE_PROJECTS);
+			},
 			embedBridge: ctx.backend.localEmbed,
+			onReport: (report, meta) =>
+				persistSleepHygieneReport({ agentDir: ctx.agentDir, emitEvent: hooks.emitEvent }, report, meta),
 			onError: (err) => logBootWarn("sleepHygiene", err),
 		});
 		sleepScheduler.start();

@@ -117,3 +117,175 @@ export interface MemoryGroomApplyResult {
 	readonly affectedIds: readonly string[];
 	readonly revisionIds: readonly number[];
 }
+
+export type MemoryRiskTier = "L1_AUTO" | "L2_AUTO_ARCHIVE";
+export type MemoryActivityOrigin = "auto_chat" | "ask_user" | "sleep_tidy" | "tool_save" | "user_manual";
+export type MemoryActivityAction =
+	| "add"
+	| "supersede"
+	| "consolidate"
+	| "archive"
+	| "promote_core"
+	| "demote_core";
+export type MemoryConflictDecision = "keep_existing" | "adopt_new" | "keep_both";
+export type MemoryPolicyMode = "auto_reversible" | "strict_approval";
+
+export interface CoreProfileItem {
+	readonly id: string;
+	readonly layer: "global" | "project";
+	readonly category: string;
+	readonly text: string;
+	readonly locked: boolean;
+	readonly origin: string;
+	readonly updatedAt: string;
+	readonly projectCwd?: string;
+}
+
+export interface CoreProfileSnapshot {
+	readonly global: CoreProfileItem[];
+	readonly project: CoreProfileItem[];
+	readonly maxTotal: number;
+}
+
+export interface MemoryActivityEntry {
+	readonly v: 1;
+	readonly activityId: string;
+	readonly undoGroupId?: string;
+	readonly createdAt: string;
+	readonly sessionId?: string;
+	readonly projectCwd?: string;
+	readonly layer: "global" | "project" | "core_profile";
+	readonly riskTier: MemoryRiskTier;
+	readonly origin: MemoryActivityOrigin;
+	readonly action: MemoryActivityAction;
+	readonly summary: string;
+	readonly affectedFiles: string[];
+	readonly archiveIds: string[];
+	readonly revisionIds: number[];
+	readonly reversible: boolean;
+	readonly undoneAt?: string;
+}
+
+export interface MemoryArchiveEntry {
+	readonly v: 1;
+	readonly archiveId: string;
+	readonly originalFile: string;
+	readonly originalContent: string;
+	readonly entrySnapshot?: Record<string, unknown>;
+	readonly replacedAt: string;
+	readonly replacedBy?: string;
+	readonly reason: string;
+	readonly undoGroupId?: string;
+	readonly layer: "global" | "project";
+	readonly projectCwd?: string;
+}
+
+export interface MemoryConflictItem {
+	readonly conflictId: string;
+	readonly createdAt: string;
+	readonly layer: "global" | "project" | "core_profile";
+	readonly projectCwd?: string;
+	readonly reason: string;
+	readonly existingId?: string;
+	readonly existingFile?: string;
+	readonly existingText: string;
+	readonly existingLocked: boolean;
+	readonly candidateText: string;
+	readonly candidateOrigin: string;
+	readonly candidateMeta?: Record<string, unknown>;
+	readonly resolvedAt?: string;
+	readonly decision?: MemoryConflictDecision;
+}
+
+export interface MemoryPolicySettings {
+	readonly mode: MemoryPolicyMode;
+}
+
+export interface MemoryLedgerChangedEvent {
+	readonly type: "memory_ledger_changed";
+	readonly version: number;
+	readonly scope: "global" | "project" | "core_profile";
+	readonly projectCwd?: string;
+	readonly deltaSummary: string;
+	readonly activityId?: string;
+}
+
+export interface ListCoreProfileInput {
+	readonly projectCwd?: string;
+}
+
+export interface UpsertCoreProfileInput {
+	readonly id?: string;
+	readonly layer: "global" | "project";
+	readonly projectCwd?: string;
+	readonly category: string;
+	readonly text: string;
+	readonly locked?: boolean;
+}
+
+export interface ToggleMemoryLockInput {
+	readonly id: string;
+	readonly locked: boolean;
+	readonly projectCwd?: string;
+}
+
+export interface ToggleMemoryLockResult {
+	readonly id: string;
+	readonly locked: boolean;
+	readonly updatedAt: string;
+}
+
+export interface ListMemoryActivityInput {
+	readonly sessionId?: string;
+	readonly projectCwd?: string;
+	readonly limit?: number;
+}
+
+export interface UndoMemoryActivityInput {
+	readonly activityId?: string;
+	readonly undoGroupId?: string;
+}
+
+export interface UndoMemoryActivityResult {
+	readonly undone: true;
+	readonly restoredFiles: string[];
+	readonly removedFiles: string[];
+}
+
+export interface ListMemoryArchiveInput {
+	readonly scope?: "global" | "project";
+	readonly projectCwd?: string;
+	readonly limit?: number;
+}
+
+export interface RestoreMemoryArchiveInput {
+	readonly archiveId: string;
+	readonly projectCwd?: string;
+}
+
+export interface ListMemoryConflictsInput {
+	readonly projectCwd?: string;
+}
+
+export interface ResolveMemoryConflictInput {
+	readonly conflictId: string;
+	readonly decision: MemoryConflictDecision;
+}
+
+export interface ResolveMemoryConflictResult {
+	readonly resolved: true;
+}
+
+export interface NshMemoryLifecycleRpcMethods {
+	"memory.listCoreProfile": (input?: ListCoreProfileInput) => Promise<CoreProfileSnapshot>;
+	"memory.upsertCoreProfile": (input: UpsertCoreProfileInput) => Promise<CoreProfileItem>;
+	"memory.toggleLock": (input: ToggleMemoryLockInput) => Promise<ToggleMemoryLockResult>;
+	"memory.listActivity": (input?: ListMemoryActivityInput) => Promise<MemoryActivityEntry[]>;
+	"memory.undoActivity": (input: UndoMemoryActivityInput) => Promise<UndoMemoryActivityResult>;
+	"memory.listArchive": (input?: ListMemoryArchiveInput) => Promise<MemoryArchiveEntry[]>;
+	"memory.restoreArchive": (input: RestoreMemoryArchiveInput) => Promise<MemoryItem>;
+	"memory.listConflicts": (input?: ListMemoryConflictsInput) => Promise<MemoryConflictItem[]>;
+	"memory.resolveConflict": (input: ResolveMemoryConflictInput) => Promise<ResolveMemoryConflictResult>;
+	"memory.getPolicy": () => Promise<MemoryPolicySettings>;
+	"memory.setPolicy": (input: MemoryPolicySettings) => Promise<MemoryPolicySettings>;
+}

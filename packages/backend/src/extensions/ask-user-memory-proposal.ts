@@ -4,6 +4,12 @@ import type { AskQuestion, AskRequest, AskResponse } from "@drone/shared";
 import { REDACTED, redactSecrets, type SecretKind, type TokenKind } from "@gyoungwe/drone-contracts";
 import type { MemoryProposalBasis, MemoryProposalType } from "@gyoungwe/drone-contracts/nsh-protocol";
 
+export {
+	type AskUserAutoApplyDeps,
+	type AskUserMemoryRouteResult,
+	routeAskUserMemoryProposal,
+} from "../services/memory-sync-bus";
+
 export const ASK_USER_ANSWERED_TOPIC = "drone:ask-user-answered/v1";
 
 const HOST_ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

@@ -2,13 +2,16 @@ import { isAbsolute } from "node:path";
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import type { MemoryProposalBasis } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
+import type { MemorySyncBus } from "../services/memory-sync-bus";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import {
 	ASK_USER_ANSWERED_TOPIC,
+	type AskUserAutoApplyDeps,
 	buildAskUserMemoryProposal,
 	buildProposalResolutionKey,
 	consumeTrustedAskUserAnsweredEvent,
 	normalizeHostAlias,
+	routeAskUserMemoryProposal,
 } from "./ask-user-memory-proposal";
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import type { HostCredentialVault } from "./credential-vault";
@@ -65,6 +68,10 @@ export interface HarnessDeps {
 		candidates?: readonly Record<string, unknown>[],
 		sessionCwd?: string,
 	) => Promise<void> | void;
+	/** Optional auto-apply handler for confirmed `ask_user` preferences (L1/L2/L3 risk routing). */
+	readonly askUserMemory?: AskUserAutoApplyDeps;
+	/** Optional multi-window memory sync bus attached to active sessions. */
+	readonly memorySyncBus?: MemorySyncBus;
 }
 
 type Payload = Record<string, unknown>;
@@ -86,21 +93,10 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 	return [
 		bus.on("pi-knowledge:credential", (raw) => {
 			if (!isPayload(raw) || raw.kind !== "webdav" || typeof raw.endpoint !== "string") return;
-			const reply = replyOf(raw);
-			const endpoint = raw.endpoint;
-			reply?.(
+			replyOf(raw)?.(
 				vault
-					.webdav(endpoint)
-					.then((found) =>
-						found
-							? {
-									[KNOWLEDGE_CREDENTIAL_BRAND]: true,
-									v: 1,
-									username: found.username,
-									password: found.password,
-								}
-							: null,
-					)
+					.webdav(raw.endpoint)
+					.then((found) => (found ? { [KNOWLEDGE_CREDENTIAL_BRAND]: true, v: 1, ...found } : null))
 					.catch(() => null),
 			);
 		}),
@@ -119,33 +115,17 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 const VALID_PROPOSAL_TYPES = new Set(["user", "feedback", "project", "reference"]);
 const MAX_USER_QUOTE_LEN = 500;
 
-function parseSuggestedType(value: unknown): "user" | "feedback" | "project" | "reference" | undefined {
-	return typeof value === "string" && VALID_PROPOSAL_TYPES.has(value)
-		? (value as "user" | "feedback" | "project" | "reference")
+const parseSuggestedType = (v: unknown) =>
+	typeof v === "string" && VALID_PROPOSAL_TYPES.has(v)
+		? (v as "user" | "feedback" | "project" | "reference")
 		: undefined;
-}
-
-function parseSuggestedLayer(value: unknown): "project" | "global" | undefined {
-	return value === "project" || value === "global" ? value : undefined;
-}
-
-function parseBasis(value: unknown): MemoryProposalBasis | undefined {
-	return value === "user-stated" || value === "ask-user-confirmed" ? value : undefined;
-}
-
-function parseAbsolutePath(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed && !trimmed.includes("\0") && isAbsolute(trimmed) ? trimmed : undefined;
-}
-
-function normalizeProposalContent(value: string): string {
-	return value.replaceAll(/\s+/g, " ").trim();
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-	return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
+const parseSuggestedLayer = (v: unknown) => (v === "project" || v === "global" ? v : undefined);
+const parseBasis = (v: unknown): MemoryProposalBasis | undefined =>
+	v === "user-stated" || v === "ask-user-confirmed" ? v : undefined;
+const parseAbsolutePath = (v: unknown) =>
+	typeof v === "string" && v.trim() && !v.includes("\0") && isAbsolute(v.trim()) ? v.trim() : undefined;
+const normalizeProposalContent = (v: string) => v.replaceAll(/\s+/g, " ").trim();
+const nonEmptyString = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 function makeProposalResolver(
 	pi: ExtensionAPI,
@@ -255,36 +235,36 @@ function askUserProposalListeners(
 	bus: EventBus,
 	ctx: ExtensionContext,
 	pi: ExtensionAPI,
+	deps: HarnessDeps,
 	session: Session,
 ): (() => void)[] {
 	if (session.kind !== "main") return [];
 	return [
 		bus.on(ASK_USER_ANSWERED_TOPIC, (raw) => {
 			const trusted = consumeTrustedAskUserAnsweredEvent(raw, session.id);
-			if (!trusted) return;
-			if (!ctx.isProjectTrusted?.()) return;
-			const { request, response } = trusted;
-			if (!request || !response || !Array.isArray(request.questions)) return;
+			if (!trusted || !ctx.isProjectTrusted?.() || !Array.isArray(trusted.request?.questions)) return;
 			const entry = buildAskUserMemoryProposal({
 				sessionId: session.id,
 				cwd: session.cwd,
-				request,
-				response,
+				request: trusted.request,
+				response: trusted.response,
 			});
 			if (!entry) return;
 			const existing = proposals(ctx, pi);
-			const normalized = normalizeProposalContent(entry.suggestedContent);
+			const norm = normalizeProposalContent(entry.suggestedContent);
 			if (
 				existing.some(
-					(item) =>
-						item.traceId === entry.traceId ||
-						(item.resolutionKey && item.resolutionKey === entry.resolutionKey) ||
-						normalizeProposalContent(item.suggestedContent ?? "") === normalized,
+					(i) =>
+						i.traceId === entry.traceId ||
+						(i.resolutionKey && i.resolutionKey === entry.resolutionKey) ||
+						normalizeProposalContent(i.suggestedContent ?? "") === norm,
 				)
-			) {
+			)
 				return;
-			}
-			pi.appendEntry("pi-core.memory-proposal.v1", entry);
+			void routeAskUserMemoryProposal(entry, {
+				autoApply: deps.askUserMemory,
+				emitProposal: (e) => pi.appendEntry("pi-core.memory-proposal.v1", e),
+			}).catch((err) => log.warn("ask_user memory route failed", { error: String(err) }));
 		}),
 	];
 }
@@ -324,7 +304,8 @@ function attachSessionBridges(
 	return [
 		...credentialListeners(bus, deps),
 		...skillPolicyListeners(bus, deps, session),
-		...askUserProposalListeners(bus, ctx, pi, session),
+		...askUserProposalListeners(bus, ctx, pi, deps, session),
+		...(deps.memorySyncBus ? [deps.memorySyncBus.attachSession(session.id, session.cwd, bus)] : []),
 		...(isMain && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 		...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 		...(isMain && deps.capabilityAcquire
