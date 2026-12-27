@@ -59,7 +59,7 @@ it("P1-5: preserves existing session history on lookup errors and handles malfor
 		.replace(/^[/\\]/u, "")
 		.replaceAll(/[/\\:]/gu, "-")}--`;
 	const sessionsDir = join(agentDir, "sessions", safeCwd);
-	const [existingFile] = (await readdir(sessionsDir)).filter((f) =>
+	const existingFile = (await readdir(sessionsDir)).find((f) =>
 		f.endsWith(`_${created.deck.sessionId}.jsonl`),
 	);
 	const existingPath = join(sessionsDir, existingFile ?? "");
