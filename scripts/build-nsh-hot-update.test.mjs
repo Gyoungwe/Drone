@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildNshHotUpdate, compareSemverBasic, deriveNshSeqFromSemver } from "./build-nsh-hot-update.mjs";
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -332,7 +333,7 @@ test("buildNshHotUpdate rejects version below minShellVersion (P0 unconsumable m
 		const cli = spawnSync(
 			process.execPath,
 			[
-				new URL("./build-nsh-hot-update.mjs", import.meta.url).pathname,
+				fileURLToPath(new URL("./build-nsh-hot-update.mjs", import.meta.url)),
 				"--version",
 				"0.42.0",
 				"--min-shell-version",

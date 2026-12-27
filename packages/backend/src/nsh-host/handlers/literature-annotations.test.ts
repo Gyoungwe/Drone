@@ -297,13 +297,24 @@ it("rejects symlink file and symlink directory attacks", async () => {
 	const outsideFile = join(outside, "evil.json");
 	await writeFile(outsideFile, "[]");
 	const symlinkPaperId = "e".repeat(64);
-	await symlink(outsideFile, annotationFilePath(ctx, symlinkPaperId));
-	await expect(router.invoke("literature.annotations.list", [symlinkPaperId])).rejects.toMatchObject({
-		code: "INVALID_PATH",
-	});
+	let fileSymlinkCreated = true;
+	try {
+		await symlink(outsideFile, annotationFilePath(ctx, symlinkPaperId));
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
+			fileSymlinkCreated = false;
+		} else {
+			throw err;
+		}
+	}
+	if (fileSymlinkCreated) {
+		await expect(router.invoke("literature.annotations.list", [symlinkPaperId])).rejects.toMatchObject({
+			code: "INVALID_PATH",
+		});
+	}
 	const annDir = literatureAnnotationsDir(ctx);
 	await rm(annDir, { recursive: true, force: true });
-	await symlink(outside, annDir);
+	await symlink(outside, annDir, process.platform === "win32" ? "junction" : undefined);
 	await expect(router.invoke("literature.annotations.list", [validId])).rejects.toMatchObject({
 		code: "INVALID_PATH",
 	});

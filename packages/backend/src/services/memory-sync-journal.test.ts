@@ -101,9 +101,20 @@ it("does not swallow concurrent external writes after local append and refuses s
 	mkdirSync(dronePath, { recursive: true });
 	const outside = join(symlinkRoot, "outside.jsonl");
 	writeFileSync(outside, '{"v":1}\n', "utf8");
-	symlinkSync(outside, join(dronePath, MEMORY_SYNC_JOURNAL_FILE));
-	const busSym = new MemorySyncBus(undefined, { agentDir: symlinkAgent });
-	vi.mocked(readFileSync).mockClear();
-	expect(busSym.pollExternalChanges()).toBe(0);
-	expect(vi.mocked(readFileSync)).not.toHaveBeenCalled();
+	let symlinkCreated = true;
+	try {
+		symlinkSync(outside, join(dronePath, MEMORY_SYNC_JOURNAL_FILE));
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
+			symlinkCreated = false;
+		} else {
+			throw err;
+		}
+	}
+	if (symlinkCreated) {
+		const busSym = new MemorySyncBus(undefined, { agentDir: symlinkAgent });
+		vi.mocked(readFileSync).mockClear();
+		expect(busSym.pollExternalChanges()).toBe(0);
+		expect(vi.mocked(readFileSync)).not.toHaveBeenCalled();
+	}
 });

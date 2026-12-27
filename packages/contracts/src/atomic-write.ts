@@ -31,7 +31,7 @@ function isRetryableWinRename(err: unknown): boolean {
 	return WIN_RENAME_RETRY_CODES.has(String((err as NodeJS.ErrnoException).code));
 }
 
-async function renameWithWinRetry(from: string, to: string): Promise<void> {
+export async function renameWithWinRetry(from: string, to: string): Promise<void> {
 	for (let attempt = 0; ; attempt += 1) {
 		try {
 			await rename(from, to);
@@ -44,7 +44,7 @@ async function renameWithWinRetry(from: string, to: string): Promise<void> {
 	}
 }
 
-function renameSyncWithWinRetry(from: string, to: string): void {
+export function renameSyncWithWinRetry(from: string, to: string): void {
 	let sleepBuf: Int32Array | undefined;
 	for (let attempt = 0; ; attempt += 1) {
 		try {

@@ -171,7 +171,7 @@ jobs:
             (New-Object System.Text.UTF8Encoding($false))
           )
 
-          node scripts/check-nsh-release-artifacts.mjs --dist windows-signed-dist --platform windows
+          node scripts/check-nsh-release-artifacts.mjs --dist windows-signed-dist --platform windows --require-updater-config
           if ($LASTEXITCODE -ne 0) { throw "Post-sign NSH Windows artifact verification failed ($LASTEXITCODE)" }
 
       - name: Upload signed Windows NSH archive artifact

@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
-import { chmod, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { sanitizeErrorMessage } from "../hardening";
+import { privatePdfStage } from "../private-dir";
 import { MAX_FRAME_BYTES } from "../protocol";
 import {
 	type HostCallInvoker,
@@ -30,8 +30,13 @@ const STANDARD_RENDER_TIERS: readonly RenderTier[] = [
 	{ maxEdgePx: 1800, dpi: 180 },
 	{ maxEdgePx: 1200, dpi: 144 },
 ];
+const MAX_NATIVE_DPI = 220;
+const MIN_NATIVE_DPI = 72;
+const MAX_NATIVE_EDGE_PX = 2048;
+const MIN_NATIVE_EDGE_PX = 512;
+
 const HIGH_RENDER_TIERS: readonly RenderTier[] = [
-	{ maxEdgePx: 2400, dpi: 220 },
+	{ maxEdgePx: MAX_NATIVE_EDGE_PX, dpi: MAX_NATIVE_DPI },
 	{ maxEdgePx: 1800, dpi: 180 },
 	{ maxEdgePx: 1200, dpi: 144 },
 ];
@@ -112,11 +117,11 @@ function resolveRenderPlan(rawOptions: unknown): { tierKey: string; tiers: reado
 	if (typeof opts.dpi === "number" || typeof opts.maxEdgePx === "number") {
 		const dpi =
 			typeof opts.dpi === "number" && Number.isFinite(opts.dpi)
-				? Math.min(300, Math.max(72, Math.round(opts.dpi)))
+				? Math.min(MAX_NATIVE_DPI, Math.max(MIN_NATIVE_DPI, Math.round(opts.dpi)))
 				: 180;
 		const maxEdgePx =
 			typeof opts.maxEdgePx === "number" && Number.isFinite(opts.maxEdgePx)
-				? Math.min(3200, Math.max(600, Math.round(opts.maxEdgePx)))
+				? Math.min(MAX_NATIVE_EDGE_PX, Math.max(MIN_NATIVE_EDGE_PX, Math.round(opts.maxEdgePx)))
 				: 1800;
 		return {
 			tierKey: `custom_${dpi}_${maxEdgePx}`,
@@ -209,37 +214,43 @@ interface NativePngResult {
 async function renderNativePngTier(
 	callHost: HostCallInvoker,
 	safePdfPath: string,
-	outputDir: string,
 	pageNumber: number,
 	tier: RenderTier,
 ): Promise<NativePngResult | null> {
-	const raw = await callHost("os.renderPdfPages", [
-		{
-			path: safePdfPath,
-			outputDir,
-			pages: [pageNumber],
-			format: "png",
-			dpi: tier.dpi,
-			maxEdgePx: tier.maxEdgePx,
-		},
-	]);
-	if (!raw || typeof raw !== "object") throw new Error("Invalid os.renderPdfPages response");
-	const { totalPages, pages } = raw as { totalPages?: unknown; pages?: unknown };
-	const pageCount =
-		typeof totalPages === "number" && Number.isSafeInteger(totalPages) && totalPages > 0
-			? totalPages
-			: undefined;
-	if (!Array.isArray(pages) || !pages.length) throw new Error("Missing rendered PDF pages");
-	if (pageCount && pageNumber > pageCount) throw new NshHostError("INVALID_ARGS", "Page number out of range");
-	const entry = pages.find((x) => (x as { page?: unknown } | null)?.page === pageNumber) ?? pages[0];
-	const entryPath = (entry as { path?: unknown } | null)?.path;
-	const pngPath = typeof entryPath === "string" ? entryPath : join(outputDir, `page-${pageNumber}.png`);
-	const png = await readStagedPng(outputDir, pngPath);
-	if (!png) return null;
-	return {
-		imageUrl: `data:image/png;base64,${png.toString("base64")}`,
-		pageCount,
-	};
+	const stage = await privatePdfStage();
+	const outputDir = stage.dir;
+	try {
+		const raw = await callHost("os.renderPdfPages", [
+			{
+				path: safePdfPath,
+				outputDir,
+				pages: [pageNumber],
+				format: "png",
+				dpi: tier.dpi,
+				maxEdgePx: tier.maxEdgePx,
+			},
+		]);
+		if (!raw || typeof raw !== "object") throw new Error("Invalid os.renderPdfPages response");
+		const { totalPages, pages } = raw as { totalPages?: unknown; pages?: unknown };
+		const pageCount =
+			typeof totalPages === "number" && Number.isSafeInteger(totalPages) && totalPages > 0
+				? totalPages
+				: undefined;
+		if (!Array.isArray(pages) || !pages.length) throw new Error("Missing rendered PDF pages");
+		if (pageCount && pageNumber > pageCount)
+			throw new NshHostError("INVALID_ARGS", "Page number out of range");
+		const entry = pages.find((x) => (x as { page?: unknown } | null)?.page === pageNumber) ?? pages[0];
+		const entryPath = (entry as { path?: unknown } | null)?.path;
+		const pngPath = typeof entryPath === "string" ? entryPath : join(outputDir, `page-${pageNumber}.png`);
+		const png = await readStagedPng(outputDir, pngPath);
+		if (!png) return null;
+		return {
+			imageUrl: `data:image/png;base64,${png.toString("base64")}`,
+			pageCount,
+		};
+	} finally {
+		await stage.remove();
+	}
 }
 
 function assemblePreviewResult(
@@ -271,31 +282,25 @@ async function renderPageFresh(
 	pageNumber: number,
 	tiers: readonly RenderTier[],
 ): Promise<LiteraturePreviewResult> {
-	const outputDir = await mkdtemp(join(tmpdir(), "drone-pdf-"));
-	await chmod(outputDir, 0o700);
-	try {
-		const [firstTier, ...fallbackTiers] = tiers;
-		if (!firstTier) throw new NshHostError("INVALID_FILE", "No render tier configured");
-		const [textSettled, pngSettled] = await Promise.allSettled([
-			extractPageTextLayer(data, pageNumber),
-			renderNativePngTier(callHost, safePdfPath, outputDir, pageNumber, firstTier),
-		]);
-		if (textSettled.status === "rejected") throw textSettled.reason;
-		if (pngSettled.status === "rejected") throw pngSettled.reason;
-		const textResult = textSettled.value;
-		const firstPng = pngSettled.value;
-		const firstAssembled = firstPng ? assemblePreviewResult(firstPng, textResult, pageNumber) : null;
-		if (firstAssembled) return firstAssembled;
-		for (const tier of fallbackTiers) {
-			const png = await renderNativePngTier(callHost, safePdfPath, outputDir, pageNumber, tier);
-			if (!png) continue;
-			const assembled = assemblePreviewResult(png, textResult, pageNumber);
-			if (assembled) return assembled;
-		}
-		throw new NshHostError("INVALID_FILE", "Rendered page exceeds response limit");
-	} finally {
-		await rm(outputDir, { recursive: true, force: true });
+	const [firstTier, ...fallbackTiers] = tiers;
+	if (!firstTier) throw new NshHostError("INVALID_FILE", "No render tier configured");
+	const [textSettled, pngSettled] = await Promise.allSettled([
+		extractPageTextLayer(data, pageNumber),
+		renderNativePngTier(callHost, safePdfPath, pageNumber, firstTier),
+	]);
+	if (textSettled.status === "rejected") throw textSettled.reason;
+	if (pngSettled.status === "rejected") throw pngSettled.reason;
+	const textResult = textSettled.value;
+	const firstPng = pngSettled.value;
+	const firstAssembled = firstPng ? assemblePreviewResult(firstPng, textResult, pageNumber) : null;
+	if (firstAssembled) return firstAssembled;
+	for (const tier of fallbackTiers) {
+		const png = await renderNativePngTier(callHost, safePdfPath, pageNumber, tier);
+		if (!png) continue;
+		const assembled = assemblePreviewResult(png, textResult, pageNumber);
+		if (assembled) return assembled;
 	}
+	throw new NshHostError("INVALID_FILE", "Rendered page exceeds response limit");
 }
 
 export async function previewPage(

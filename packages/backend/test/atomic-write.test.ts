@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { atomicWriteFile, atomicWriteFileSync } from "../src/atomic-write";
+import {
+	atomicWriteFile,
+	atomicWriteFileSync,
+	renameSyncWithWinRetry,
+	renameWithWinRetry,
+} from "../src/atomic-write";
 
 const dirs: string[] = [];
 
@@ -72,5 +77,22 @@ describe("atomicWriteFile / atomicWriteFileSync", () => {
 
 		expect(() => atomicWriteFileSync(targetAsDir, "content")).toThrow();
 		expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+	});
+
+	it("propagates missing-directory errors from renameWithWinRetry and renameSyncWithWinRetry without swallowing", async () => {
+		const dir = makeDir();
+		const src = join(dir, "src.txt");
+		await atomicWriteFile(src, "hello");
+		const missingDest = join(dir, "does-not-exist", "dst.txt");
+
+		await expect(renameWithWinRetry(src, missingDest)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(() => renameSyncWithWinRetry(src, missingDest)).toThrow(/ENOENT/);
+
+		const okDest = join(dir, "dst.txt");
+		await renameWithWinRetry(src, okDest);
+		expect(readFileSync(okDest, "utf8")).toBe("hello");
+		const okDest2 = join(dir, "dst2.txt");
+		renameSyncWithWinRetry(okDest, okDest2);
+		expect(readFileSync(okDest2, "utf8")).toBe("hello");
 	});
 });

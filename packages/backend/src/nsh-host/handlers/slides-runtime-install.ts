@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { atomicWriteFile } from "@gyoungwe/drone-contracts/atomic-write";
+import { atomicWriteFile, renameWithWinRetry } from "@gyoungwe/drone-contracts/atomic-write";
 import { NshHostError } from "../types";
 import { assertNoSymlinkAncestors, isWithinDirectory } from "./settings-guards";
 import { fetchSafeHttpsBuffer, isSafeGitRef, type SafeFetchOptions, safeJsonParse } from "./skills-fetch";
@@ -364,10 +364,10 @@ export async function installPptMasterAtomically(opts: {
 		const findings = sec.scanBundleSecurity(selectFilesForSecurityScan(opts.files, hashes));
 		const meta = await opts.onStaged(stagingDir);
 		if (fs.lstatSync(opts.skillDir, { throwIfNoEntry: false })) {
-			await rename(opts.skillDir, backupDir);
+			await renameWithWinRetry(opts.skillDir, backupDir);
 			movedToBackup = true;
 		}
-		await rename(stagingDir, opts.skillDir);
+		await renameWithWinRetry(stagingDir, opts.skillDir);
 		swapped = true;
 		const lock: SlideUpstreamLock = {
 			version: 1,
@@ -387,7 +387,7 @@ export async function installPptMasterAtomically(opts: {
 	} catch (error) {
 		await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
 		if (movedToBackup && !swapped && !fs.lstatSync(opts.skillDir, { throwIfNoEntry: false })) {
-			await rename(backupDir, opts.skillDir).catch(() => undefined);
+			await renameWithWinRetry(backupDir, opts.skillDir).catch(() => undefined);
 		}
 		throw error;
 	}

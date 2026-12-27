@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { atomicWriteFile } from "@gyoungwe/drone-contracts/atomic-write";
+import { atomicWriteFile, renameSyncWithWinRetry } from "@gyoungwe/drone-contracts/atomic-write";
 import type { CreateSlideDeckInput, SlideDeckRecord } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { droneDir } from "../../storage/drone-dir";
@@ -97,7 +97,7 @@ async function withSerializedWrite<T>(key: string, fn: () => Promise<T>): Promis
 function quarantineCorruptDecks(filePath: string): void {
 	const backupPath = `${filePath}.corrupt.${Date.now()}`;
 	try {
-		fs.renameSync(filePath, backupPath);
+		renameSyncWithWinRetry(filePath, backupPath);
 	} catch {
 		// Leave original file in place if rename fails; caller still throws STORE_CORRUPT.
 	}

@@ -69,8 +69,19 @@ it("rejects symlink escapes and safely returns null on missing or malformed file
 
 	const outside = join(agentDir, "outside.json");
 	writeFileSync(outside, JSON.stringify([{ id: "x", doi: "10.1000/evil", abstractEn: "secret" }]));
-	symlinkSync(outside, join(agentDir, "drone", "nsh", "literature.json"));
-	expect(await lookupLiteratureVaultText(agentDir, "doi:10.1000/evil")).toBeNull();
+	let symlinkCreated = true;
+	try {
+		symlinkSync(outside, join(agentDir, "drone", "nsh", "literature.json"));
+	} catch (err) {
+		if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
+			symlinkCreated = false;
+		} else {
+			throw err;
+		}
+	}
+	if (symlinkCreated) {
+		expect(await lookupLiteratureVaultText(agentDir, "doi:10.1000/evil")).toBeNull();
+	}
 
 	const agentDir2 = makeAgentDir();
 	writeFileSync(join(agentDir2, "drone", "nsh", "literature.json"), "{not-valid-json");

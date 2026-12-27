@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import * as privateDirModule from "../private-dir";
 import { MAX_FRAME_BYTES } from "../protocol";
 import type { LiteratureRecord, NshHostContext } from "../types";
 import * as pdfModule from "./literature-pdf";
@@ -342,4 +343,58 @@ it("rejects poisoned disk cache figure URLs and prunes disk cache by LRU/bytes w
 	const remaining = await readdir(cacheDir);
 	expect(remaining).toContain("inflight.tmp");
 	expect(remaining.filter((f) => f.endsWith(".json")).length).toBeLessThanOrEqual(1);
+});
+
+it("clamps high and custom tiers to native Rust bounds, uses privatePdfStage, and isolates downgrade dirs", async () => {
+	const stageSpy = vi.spyOn(privateDirModule, "privatePdfStage");
+	const attempts: Array<{ outputDir: string; maxEdgePx: number; dpi: number }> = [];
+	const callHost = vi.fn(async (_method: string, args: unknown[]) => {
+		const payload = args[0] as { outputDir: string; pages: number[]; dpi: number; maxEdgePx: number };
+		attempts.push({ outputDir: payload.outputDir, maxEdgePx: payload.maxEdgePx, dpi: payload.dpi });
+		const pngPath = join(payload.outputDir, `page-${payload.pages[0]}.png`);
+		// Use exclusive create ("wx") to mirror Rust AlreadyExists rejection on reused outputDir.
+		const buf = payload.maxEdgePx >= 2048 ? Buffer.alloc(4_000_000, 0x41) : MINIMAL_PNG;
+		await writeFile(pngPath, buf, { flag: "wx" });
+		return { totalPages: 3, pages: [{ page: payload.pages[0], path: pngPath }] };
+	});
+	const { ctx, record } = await makeFixture(callHost);
+	vi.spyOn(pdfModule, "openPdfDocument").mockImplementation(async () => mockPdfTextDoc({ numPages: 3 }));
+
+	const tiersOf = () => attempts.map(({ maxEdgePx, dpi }) => ({ maxEdgePx, dpi }));
+	const assertIsolated = () => {
+		expect(attempts[0]?.outputDir).not.toBe(attempts[1]?.outputDir);
+		expect(attempts.every((a) => !existsSync(a.outputDir))).toBe(true);
+	};
+
+	// 1. quality: "high" starts at <= 2048 px / <= 220 dpi and isolates downgrade stage dirs.
+	expect((await previewPage(ctx, record, 1, { quality: "high" })).html).toContain("data:image/png;base64,");
+	expect(tiersOf()).toEqual([
+		{ maxEdgePx: 2048, dpi: 220 },
+		{ maxEdgePx: 1800, dpi: 180 },
+	]);
+	assertIsolated();
+	expect(stageSpy).toHaveBeenCalledTimes(2);
+
+	// 2. Oversized custom dpi/maxEdgePx clamped to <= 220 / <= 2048 with isolated downgrade dir.
+	attempts.length = 0;
+	const custom = await previewPage(ctx, record, 2, { dpi: 300, maxEdgePx: 3200 });
+	expect(custom.html).toContain("data:image/png;base64,");
+	expect(tiersOf()).toEqual([
+		{ maxEdgePx: 2048, dpi: 220 },
+		{ maxEdgePx: 1200, dpi: 144 },
+	]);
+	assertIsolated();
+	expect(stageSpy).toHaveBeenCalledTimes(4);
+
+	// 3. Undersized, negative, and non-finite custom dpi/maxEdgePx safely clamped.
+	for (const c of [
+		{ dpi: 30, maxEdgePx: 200, outDpi: 72, outEdge: 512 },
+		{ dpi: Number.NaN, maxEdgePx: Number.POSITIVE_INFINITY, outDpi: 180, outEdge: 1800 },
+		{ dpi: -100, maxEdgePx: Number.NEGATIVE_INFINITY, outDpi: 72, outEdge: 1800 },
+	]) {
+		attempts.length = 0;
+		await previewPage(ctx, record, 3, { dpi: c.dpi, maxEdgePx: c.maxEdgePx });
+		expect(tiersOf()).toEqual([{ maxEdgePx: c.outEdge, dpi: c.outDpi }]);
+	}
+	expect(stageSpy).toHaveBeenCalledTimes(7);
 });

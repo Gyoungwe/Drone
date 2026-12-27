@@ -135,7 +135,7 @@ jobs:
             const path = process.argv[1];
             const version = process.argv[2];
             const parsed = JSON.parse(fs.readFileSync(path, "utf8"));
-            const patched = { ...parsed, name: parsed.name || "Drone", version: parsed.version || version };
+            const patched = { ...parsed, name: parsed.name || "Drone", version: version || parsed.version };
             fs.writeFileSync(path, JSON.stringify(patched));
           ' ".local/nsh-stage/ui/app.json" "$VERSION"
           for req in bundle.nshc app.json capabilities.json; do

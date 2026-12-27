@@ -1,4 +1,4 @@
-import { constants, type FSWatcher, watch } from "node:fs";
+import { constants, type FSWatcher, lstatSync, realpathSync, watch } from "node:fs";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
@@ -10,6 +10,7 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFile } from "../../atomic-write";
 import { subscribeResearchLedgerUpdated } from "../../extensions/host-bus-handlers";
+import { foldProjectPath } from "../../project/project-path";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { assertAllowedAttachmentLocation } from "./conversation-file-guards";
 import { buildDiscoveryBundleZip } from "./research-ledger-bundle";
@@ -133,18 +134,53 @@ async function assertNoSymlinkSegmentsFromRoot(baseDir: string, candidate: strin
 	}
 }
 
+function rebaseOntoCanonicalRoot(
+	realRoot: string,
+	candidate: string,
+): { readonly root: string; readonly candidate: string } | null {
+	const foldedRoot = foldProjectPath(realRoot);
+	let current = resolve(candidate);
+	const tail: string[] = [];
+	let shallowestTail: string[] | null = null;
+	for (;;) {
+		if (lstatSync(current, { throwIfNoEntry: false })) {
+			try {
+				if (foldProjectPath(realpathSync.native(current)) === foldedRoot) {
+					shallowestTail = [...tail];
+				}
+			} catch {
+				// Dangling symlink or inaccessible intermediate path; keep walking up to check ancestors.
+			}
+		}
+		const parent = dirname(current);
+		if (parent === current) break;
+		const segment = current.slice(parent.length).replace(/^[\\/]+/, "");
+		if (segment) tail.unshift(segment);
+		current = parent;
+	}
+	if (!shallowestTail || shallowestTail.length === 0) return null;
+	return { root: realRoot, candidate: join(realRoot, ...shallowestTail) };
+}
+
 async function findContainingRoot(
 	realProjectDir: string,
 	roots: readonly string[],
 	candidate: string,
-): Promise<string | null> {
-	const candidates = [realProjectDir, ...roots.map((r) => resolve(r))];
-	for (const root of candidates) {
-		if (isInsideDir(root, candidate) && resolve(root) !== resolve(candidate)) return root;
-		const realRoot = await realpath(root).catch(() => null);
-		if (realRoot && isInsideDir(realRoot, candidate) && resolve(realRoot) !== resolve(candidate)) {
-			return realRoot;
+): Promise<{ readonly root: string; readonly candidate: string } | null> {
+	const rawRoots = [realProjectDir, ...roots.map((r) => resolve(r))];
+	const seenRealRoots = new Set<string>();
+	for (const root of rawRoots) {
+		let realRoot: string;
+		try {
+			realRoot = realpathSync.native(root);
+		} catch {
+			continue;
 		}
+		const key = foldProjectPath(realRoot);
+		if (seenRealRoots.has(key)) continue;
+		seenRealRoots.add(key);
+		const rebased = rebaseOntoCanonicalRoot(realRoot, candidate);
+		if (rebased) return rebased;
 	}
 	return null;
 }
@@ -168,12 +204,13 @@ async function resolveSafeExportZipPath(
 		candidate = isAbsolute(trimmed) ? resolve(trimmed) : resolve(realProjectDir, trimmed);
 	}
 	const roots = allowedWorkspaceRoots(ctx);
-	const baseRoot = await findContainingRoot(realProjectDir, roots, candidate);
-	if (!baseRoot) {
+	const matched = await findContainingRoot(realProjectDir, roots, candidate);
+	if (!matched) {
 		throw new NshHostError("PATH_OUTSIDE_WORKSPACE", `Export path is outside workspace roots: ${candidate}`);
 	}
-	await assertNoSymlinkSegmentsFromRoot(baseRoot, candidate);
-	const checked = await assertPathWithinRoots(candidate, roots);
+	const { root: baseRoot, candidate: effectiveCandidate } = matched;
+	await assertNoSymlinkSegmentsFromRoot(baseRoot, effectiveCandidate);
+	const checked = await assertPathWithinRoots(effectiveCandidate, roots);
 	await publicPath(ctx, checked);
 	assertAllowedAttachmentLocation(checked);
 
@@ -186,7 +223,7 @@ async function resolveSafeExportZipPath(
 	const zipPath = join(realParent, basename(checked));
 
 	const beforeCommit = async () => {
-		await assertNoSymlinkSegmentsFromRoot(baseRoot, candidate);
+		await assertNoSymlinkSegmentsFromRoot(baseRoot, effectiveCandidate);
 		const verified = await assertPathWithinRoots(zipPath, roots);
 		await publicPath(ctx, verified);
 		assertAllowedAttachmentLocation(verified);

@@ -88,7 +88,7 @@ it("filters recent 7-day trusted projects without duplicate starvation", () => {
 		join(root, d),
 	) as [string, string, string, string, string];
 	for (const d of [p1, p2, pUntrusted, pOld]) mkdirSync(d, { recursive: true });
-	symlinkSync(p1, pLink);
+	symlinkSync(p1, pLink, process.platform === "win32" ? "junction" : undefined);
 
 	const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0);
 	const selected = selectRecentTrustedProjects(
