@@ -241,3 +241,51 @@ it("refuses locked files and reserved archive filenames on undo", async () => {
 		undoMemoryActivity({ agentDir, activityId: badAct.activityId, resolveLayerDir: () => memDir }),
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
 });
+
+it("R2-NEW-P0: supports CJK Layer 1 filenames on undoActivity (delete + external edit CONFLICT) while rejecting traversal/BiDi", async () => {
+	const agentDir = makeTempDir();
+	const memDir = join(agentDir, "pi-core", "memory");
+	mkdirSync(memDir, { recursive: true });
+	const cjkFile = "feedback_昆虫线粒体过滤新规则.md";
+	const orig = "---\nname: 昆虫线粒体过滤新规则\ntype: feedback\n---\n过滤阈值 < 5%\n";
+	writeFileSync(join(memDir, cjkFile), orig, "utf8");
+	const act = await appendMemoryActivity(agentDir, {
+		layer: "global",
+		riskTier: "L1_AUTO",
+		origin: "auto_chat",
+		action: "add",
+		summary: "新增中文规则",
+		targetId: `file:global:${cjkFile}`,
+		affectedFiles: [cjkFile],
+		memoryDir: memDir,
+	});
+	// External modification must trigger CONFLICT and preserve the file
+	writeFileSync(join(memDir, cjkFile), `${orig}用户手动补充\n`, "utf8");
+	await expect(
+		undoMemoryActivity({ agentDir, activityId: act.activityId, resolveLayerDir: () => memDir }),
+	).rejects.toMatchObject({ code: "CONFLICT" });
+	expect(existsSync(join(memDir, cjkFile))).toBe(true);
+
+	// Restoring original content allows clean undo deletion
+	writeFileSync(join(memDir, cjkFile), orig, "utf8");
+	const undone = await undoMemoryActivity({
+		agentDir,
+		activityId: act.activityId,
+		resolveLayerDir: () => memDir,
+	});
+	expect(undone).toEqual({ undone: true, restoredFiles: [], removedFiles: [cjkFile] });
+	expect(existsSync(join(memDir, cjkFile))).toBe(false);
+
+	const { isSafeMemoryEntryFile } = await import("./memory-fallback-fs");
+	expect(isSafeMemoryEntryFile(cjkFile)).toBe(true);
+	for (const unsafe of [
+		"../evil.md",
+		"sub/a.md",
+		".hidden.md",
+		"bad\u202E.md",
+		"core-profile.md",
+		"MEMORY.md",
+	]) {
+		expect(isSafeMemoryEntryFile(unsafe)).toBe(false);
+	}
+});

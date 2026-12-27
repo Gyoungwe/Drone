@@ -335,50 +335,64 @@ it("keeps listArchive and restoreArchive strictly scoped between global (undefin
 	expect(existsSync(join(projAMemDir, "proj_a_archived.md"))).toBe(true);
 });
 
-it("P2-B: rejects silent overwrite of locked Core Profile items with LOCKED_ITEM while preserving disk bytes until unlocked or explicitly confirmed", async () => {
+it("P2-B: rejects silent overwrite of locked Core Profile items with LOCKED_ITEM until unlocked or confirmed", async () => {
 	const { agentDir, handlers } = createFixture();
-	const created = (await handlers["memory.upsertCoreProfile"]?.({
-		layer: "global",
-		category: "style",
-		text: "所有图表默认使用 Okabe-Ito 配色",
-		locked: true,
-	})) as { id: string; locked: boolean; text: string };
-	expect(created.locked).toBe(true);
-
+	const up = (p: Record<string, unknown>) =>
+		handlers["memory.upsertCoreProfile"]?.(p) as Promise<{ id: string; locked: boolean; text: string }>;
+	const created = await up({ layer: "global", category: "style", text: "使用 Okabe-Ito 配色", locked: true });
 	const corePath = join(agentDir, "pi-core", "memory", "core-profile.md");
 	const bytesBefore = readFileSync(corePath);
-
-	// Silent overwrite on locked item MUST fail with LOCKED_ITEM and leave disk bytes 100% untouched
 	await expect(
-		handlers["memory.upsertCoreProfile"]?.({
-			id: created.id,
-			layer: "global",
-			category: "style",
-			text: "改用红绿彩虹色",
-		}),
-	).rejects.toMatchObject({ code: "LOCKED_ITEM" });
+		up({ id: created.id, layer: "global", category: "style", text: "改用彩虹色" }),
+	).rejects.toMatchObject({
+		code: "LOCKED_ITEM",
+	});
 	expect(readFileSync(corePath).equals(bytesBefore)).toBe(true);
-
-	// Explicit confirmLockedOverwrite: true is allowed
-	const confirmed = (await handlers["memory.upsertCoreProfile"]?.({
+	const confirmed = await up({
 		id: created.id,
 		layer: "global",
 		category: "style",
-		text: "所有图表默认使用 Okabe-Ito 色盲友好配色",
+		text: "使用 Okabe-Ito 色盲友好配色",
 		confirmLockedOverwrite: true,
-	})) as { id: string; text: string; locked: boolean };
-	expect(confirmed.id).toBe(created.id);
-	expect(confirmed.text).toBe("所有图表默认使用 Okabe-Ito 色盲友好配色");
-	expect(confirmed.locked).toBe(true);
-
-	// Unlocking first also allows normal overwrite
+	});
+	expect(confirmed).toMatchObject({ id: created.id, text: "使用 Okabe-Ito 色盲友好配色", locked: true });
 	await handlers["memory.toggleLock"]?.({ id: created.id, locked: false });
-	const afterUnlock = (await handlers["memory.upsertCoreProfile"]?.({
-		id: created.id,
-		layer: "global",
-		category: "style",
+	expect(
+		await up({ id: created.id, layer: "global", category: "style", text: "解锁后允许改写" }),
+	).toMatchObject({
 		text: "解锁后允许改写",
-	})) as { id: string; text: string; locked: boolean };
-	expect(afterUnlock.text).toBe("解锁后允许改写");
-	expect(afterUnlock.locked).toBe(false);
+		locked: false,
+	});
+});
+
+it("R2-NEW-P0: supports CJK Layer 1 filenames in toggleLock (file ref & act_*) and undoActivity", async () => {
+	const { agentDir, handlers } = createFixture();
+	const { appendMemoryActivity } = await import("../../services/memory-activity-log");
+	const memDir = join(agentDir, "pi-core", "memory");
+	const file = "feedback_昆虫线粒体过滤新规则.md";
+	mkdirSync(memDir, { recursive: true });
+	writeFileSync(
+		join(memDir, file),
+		"---\nname: 昆虫线粒体过滤新规则\ntype: feedback\n---\n阈值 < 5%\n",
+		"utf8",
+	);
+	const act = await appendMemoryActivity(agentDir, {
+		layer: "global",
+		riskTier: "L1_AUTO",
+		origin: "auto_chat",
+		action: "add",
+		summary: "新增中文规则",
+		targetId: `file:global:${file}`,
+		affectedFiles: [file],
+		memoryDir: memDir,
+	});
+	await handlers["memory.toggleLock"]?.({ id: `file:global:${file}`, locked: true });
+	expect(readFileSync(join(memDir, file), "utf8")).toContain("locked: true");
+	await handlers["memory.toggleLock"]?.({ id: act.activityId, locked: false });
+	expect(readFileSync(join(memDir, file), "utf8")).not.toContain("locked: true");
+	expect(await handlers["memory.undoActivity"]?.({ activityId: act.activityId })).toMatchObject({
+		undone: true,
+		removedFiles: [file],
+	});
+	expect(existsSync(join(memDir, file))).toBe(false);
 });

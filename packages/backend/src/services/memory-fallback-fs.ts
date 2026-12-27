@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import type { CoreProfileItem, MemoryArchiveEntry } from "@gyoungwe/drone-contracts/nsh-protocol";
 
 const ARCHIVE_FILE = ".archive.jsonl";
-const SAFE_ENTRY_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/;
+const SAFE_ENTRY_FILE_RE = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,127}\.md$/u;
 const RESERVED_MEMORY_FILES = new Set(["core-profile.md", "memory.md"]);
 const CORE_LINE_RE =
 	/^-\s+\[id:(cp_[0-9a-f]{8})\]\s+\[locked:(true|false)\]\s+\[cat:([a-z0-9_-]{1,24})\]\s+\[src:([a-z_]+)\]\s+\[at:(\d{4}-\d{2}-\d{2})\]\s+(.+)$/u;

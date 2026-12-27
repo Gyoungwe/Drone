@@ -98,7 +98,7 @@ export function buildContextRecallEntry(
 	const curatedTitles: string[] = [];
 	const rawBranchExcerpts: string[] = [];
 	for (const item of injected) {
-		if (item.source !== "session" && item.source !== "temporal") continue;
+		if (item.source !== "memory" && item.source !== "session" && item.source !== "temporal") continue;
 		if (item.title?.trim()) {
 			if (!isNoisyRecallText(item.title)) curatedTitles.push(doubleScrubRecall(item.title, 160));
 		} else if (item.summary.trim() && !isNoisyRecallText(item.summary)) {
