@@ -42,8 +42,10 @@ describe("MemoryVectorCache (Layer 3 memory-vectors.sqlite)", () => {
 		const cache = new MemoryVectorCache(agentDir);
 		openCaches.push(cache);
 
-		const mode = statSync(cache.dbPath).mode & 0o777;
-		expect(mode).toBe(0o600);
+		if (process.platform !== "win32") {
+			const mode = statSync(cache.dbPath).mode & 0o777;
+			expect(mode).toBe(0o600);
+		}
 
 		const embedFn = vi.fn<MemoryVectorEmbedFn>(async (texts) => ({
 			vectors: texts.map((_, idx) => makeUnitVector(idx + 3)),

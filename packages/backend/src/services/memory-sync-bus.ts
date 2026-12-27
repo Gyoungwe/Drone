@@ -1,7 +1,6 @@
-import { isAbsolute } from "node:path";
 import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { DroneEvent, MemoryLedgerChangedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { areSameProjectPathsSync } from "../project/project-path";
+import { areSameProjectPathsSync, isAbsoluteProjectPath } from "../project/project-path";
 import { appendMemoryActivity } from "./memory-activity-log";
 import { addMemoryConflict, readMemoryPolicy } from "./memory-conflicts-store";
 
@@ -50,7 +49,7 @@ export function estimateSyncTokens(text: string): number {
 
 function normalizeProjectCwd(raw?: string): string | undefined {
 	const trimmed = raw?.trim();
-	return trimmed && !trimmed.includes("\0") && isAbsolute(trimmed) ? trimmed : undefined;
+	return trimmed && isAbsoluteProjectPath(trimmed) ? trimmed : undefined;
 }
 
 function matchesScope(

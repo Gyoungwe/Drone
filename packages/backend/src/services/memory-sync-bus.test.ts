@@ -16,17 +16,19 @@ import {
 } from "./memory-sync-bus";
 
 it("increments monotonic ledgerVersion and isolates project broadcasts with zero cross-project leak", () => {
+	const projA = join(tmpdir(), "drone-sync-workspace", "proj-a");
+	const projB = join(tmpdir(), "drone-sync-workspace", "proj-b");
 	const daemonEvents: DroneEvent[] = [];
 	const bus = new MemorySyncBus((ev) => daemonEvents.push(ev));
 
 	const sessAEvents: unknown[] = [];
 	const sessBEvents: unknown[] = [];
-	const detachA = bus.attachSession("sess-a", "/workspace/proj-a", {
+	const detachA = bus.attachSession("sess-a", projA, {
 		emit: (topic, payload) => {
 			if (topic === MEMORY_LEDGER_CHANGED_TOPIC) sessAEvents.push(payload);
 		},
 	});
-	const detachB = bus.attachSession("sess-b", "/workspace/proj-b", {
+	const detachB = bus.attachSession("sess-b", projB, {
 		emit: (topic, payload) => {
 			if (topic === MEMORY_LEDGER_CHANGED_TOPIC) sessBEvents.push(payload);
 		},
@@ -40,7 +42,7 @@ it("increments monotonic ledgerVersion and isolates project broadcasts with zero
 	});
 	const ev2 = bus.publishChange({
 		scope: "project",
-		projectCwd: "/workspace/proj-a",
+		projectCwd: projA,
 		kind: "add",
 		deltaSummary: "本项目使用 GRCh38 参考基因组",
 		activityId: "act_2",
@@ -55,12 +57,12 @@ it("increments monotonic ledgerVersion and isolates project broadcasts with zero
 	expect((sessBEvents[0] as { deltaSummary: string }).deltaSummary).toBe("图表字体默认 Arial 8pt");
 
 	// formatDiffSince also strictly isolates projects
-	const diffA = bus.formatDiffSince(0, "/workspace/proj-a");
+	const diffA = bus.formatDiffSince(0, projA);
 	expect(diffA.latestVersion).toBe(2);
 	expect(diffA.text).toContain("GRCh38");
 	expect(diffA.text).toContain("Arial 8pt");
 
-	const diffB = bus.formatDiffSince(0, "/workspace/proj-b");
+	const diffB = bus.formatDiffSince(0, projB);
 	expect(diffB.latestVersion).toBe(1);
 	expect(diffB.text).toContain("Arial 8pt");
 	expect(diffB.text).not.toContain("GRCh38");
@@ -89,7 +91,7 @@ it("routes ask_user preferences through L1/L2 auto-apply, locked L3 conflict, an
 	try {
 		const entry = buildAskUserMemoryProposal({
 			sessionId: "sess-route",
-			cwd: "/workspace/bio",
+			cwd: join(tmpdir(), "drone-sync-workspace", "bio"),
 			request: {
 				toolCallId: "tc-route",
 				title: "Figure font preference",
