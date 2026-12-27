@@ -22,6 +22,7 @@ import {
 	type BridgeTraceEvent as TraceEvent,
 } from "./events-bridge-heartbeat";
 import { persistTurnTiming, TurnTimingTracker } from "./events-bridge-timing";
+import { KnowledgeActivityBridge } from "./knowledge-activity-bridge";
 import { streamClock } from "./run-clock";
 import { buildLifecycleSnapshot, SubagentSnapshotTracker } from "./subagent-snapshot";
 import {
@@ -236,6 +237,7 @@ function emitTurnSideEffects(
 	cachedToolArgs: unknown,
 	cwd: string | undefined,
 	state: SessionTraceState,
+	knowledgeActivity: KnowledgeActivityBridge,
 	emit: (event: DroneEvent) => void,
 ) {
 	if (event.type === "tool_execution_end" && event.toolName === TODO_TOOL_NAME && !event.isError) {
@@ -243,6 +245,8 @@ function emitTurnSideEffects(
 		if (todos !== null)
 			emit({ type: "stream_delta", sessionId, messageId: id, delta: "", ...streamClock(event), todos });
 	}
+	const knowledgeEvent = knowledgeActivity.observe(event, cachedToolArgs, cwd);
+	if (knowledgeEvent) emit(knowledgeEvent);
 	const deliverableEvent = state.deliverables.observe(sessionId, event, mapped, id);
 	if (deliverableEvent) emit({ ...deliverableEvent, ...streamClock(event) });
 	const imageEvent = state.inlineImages.observe(sessionId, event, cachedToolArgs, id, cwd);
@@ -258,6 +262,7 @@ function subscribeSessionEvents(
 	const blocks = new Map<string, number>();
 	const active = new Set<string>();
 	const state = createSessionTraceState();
+	const knowledgeActivity = new KnowledgeActivityBridge();
 	if (!backend.sessions?.onEvent) return;
 	unsubs.push(
 		backend.sessions.onEvent((sessionId, event) => {
@@ -313,7 +318,7 @@ function subscribeSessionEvents(
 					sessionId: childUpdate.parentSessionId,
 					handoff: childUpdate.snapshot,
 				});
-			emitTurnSideEffects(sessionId, event, mapped, id, cachedToolArgs, cwd, state, emit);
+			emitTurnSideEffects(sessionId, event, mapped, id, cachedToolArgs, cwd, state, knowledgeActivity, emit);
 		}),
 	);
 }

@@ -4,10 +4,16 @@ import { promisify } from "node:util";
 import type { MemoryEntryRef } from "@drone/shared";
 import { MEMORY_SANITIZED_FALLBACK, sanitizeMemoryText } from "@gyoungwe/drone-contracts/memory-sanitize";
 import { normalizeHostAlias } from "../../extensions/ask-user-memory-proposal";
+import {
+	createOwnedVectorCacheGetter,
+	notifyLayer1MemoryMutation,
+} from "../../extensions/memory-host-bridges";
 import { createProjectRoster } from "../../project/project-roster";
+import type { MemoryVectorCache } from "../../services/memory-vector-cache";
 import { type MemoryItem, type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { expandHomePath } from "./knowledge-helpers";
 import { applyMemoryGroom, previewMemoryGroom } from "./memory-groom";
+import { createMemoryLifecycleHandlers } from "./memory-lifecycle";
 import {
 	listMemoryProposals,
 	normalizeProposalType,
@@ -104,9 +110,11 @@ async function tryResolveDefaultMemoryCwd(ctx: NshHostContext): Promise<string |
 
 export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	const proposalIdempotency = new ProposalResolutionIdempotency<MemoryItem>();
-	const proposalDeps = { encodeRefId, resolveMemoryCwd, listFromSingleCwd, upsert };
+	const getVectorCache = createOwnedVectorCacheGetter(ctx.agentDir, ctx.onClose);
+	const upsertWithSideEffects = (c: NshHostContext, raw: unknown) => upsert(c, raw, getVectorCache);
+	const proposalDeps = { encodeRefId, resolveMemoryCwd, listFromSingleCwd, upsert: upsertWithSideEffects };
 	return {
-		"memory.upsert": (raw) => upsert(ctx, raw),
+		"memory.upsert": (raw) => upsertWithSideEffects(ctx, raw),
 		"memory.list": async (rawScope, rawProjectCwd): Promise<MemoryItem[]> => {
 			const scope = rawScope === "project" || rawScope === "global" ? rawScope : undefined;
 			if (rawProjectCwd !== undefined && rawProjectCwd !== null) {
@@ -133,26 +141,50 @@ export function createMemoryHandlers(ctx: NshHostContext): Record<string, RpcHan
 			const cwd = await tryResolveDefaultMemoryCwd(ctx);
 			return listFromSingleCwd(ctx, cwd, cwd ? undefined : "global");
 		},
-		"memory.remove": async (rawId, rawProjectCwd): Promise<void> => {
-			const id = String(rawId ?? "");
-			const mem = ctx.backend.memory;
-			if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
-			const ref = decodeRefId(id);
-			if (!ref) throw new NshHostError("INVALID_ARGS", `Invalid memory ref id: ${id}`);
-			const hasExplicitCwd = rawProjectCwd !== undefined && rawProjectCwd !== null;
-			const cwd =
-				!hasExplicitCwd && ref.layer === "global"
-					? null
-					: await resolveMemoryCwd(ctx, hasExplicitCwd ? rawProjectCwd : ctx.defaultCwd);
-			await mem.delete(cwd, ref);
-		},
+		"memory.remove": (rawId, rawProjectCwd) => removeMemory(ctx, getVectorCache, rawId, rawProjectCwd),
 		"memory.listProposals": (rawFilter) => listMemoryProposals(ctx, rawFilter),
 		"memory.listRecentAccepted": (rawFilter) => listRecentAcceptedMemories(ctx, rawFilter),
 		"memory.resolveProposal": (rawId, rawAction, rawOptions) =>
 			resolveMemoryProposal(ctx, proposalDeps, proposalIdempotency, rawId, rawAction, rawOptions),
 		"memory.groomPreview": (rawInput) => previewMemoryGroom(ctx, proposalDeps, rawInput),
 		"memory.groomApply": (rawInput) => applyMemoryGroom(ctx, proposalDeps, rawInput),
+		...createMemoryLifecycleHandlers(ctx, {
+			resolveMemoryCwd,
+			decodeRefId,
+			encodeRefId,
+			upsert: upsertWithSideEffects,
+			syncBus: ctx.memorySyncBus,
+			getVectorCache,
+		}),
 	};
+}
+
+async function removeMemory(
+	ctx: NshHostContext,
+	getVectorCache: () => MemoryVectorCache | undefined,
+	rawId: unknown,
+	rawProjectCwd: unknown,
+): Promise<void> {
+	const id = String(rawId ?? "");
+	const mem = ctx.backend.memory;
+	if (!mem) throw new NshHostError("SERVICE_UNAVAILABLE", "Memory unavailable");
+	const ref = decodeRefId(id);
+	if (!ref) throw new NshHostError("INVALID_ARGS", `Invalid memory ref id: ${id}`);
+	const hasExplicitCwd = rawProjectCwd !== undefined && rawProjectCwd !== null;
+	const cwd =
+		!hasExplicitCwd && ref.layer === "global"
+			? null
+			: await resolveMemoryCwd(ctx, hasExplicitCwd ? rawProjectCwd : ctx.defaultCwd);
+	await mem.delete(cwd, ref);
+	notifyLayer1MemoryMutation({
+		getCache: getVectorCache,
+		syncBus: ctx.memorySyncBus,
+		ref,
+		cwd,
+		kind: "undo",
+		deltaSummary: `删除记忆：${ref.kind === "file" ? ref.file : String(ref.id)}`,
+		vectorText: null,
+	});
 }
 
 function normalizeTitle(value: string): string {
@@ -163,7 +195,49 @@ function normalizeContent(value: string): string {
 	return value.replaceAll(/\r\n?/g, "\n").trim().normalize("NFC");
 }
 
-async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem> {
+async function verifyAndNotifyUpsert(
+	ctx: NshHostContext,
+	getVectorCache: (() => MemoryVectorCache | undefined) | undefined,
+	params: {
+		readonly ref: MemoryEntryRef;
+		readonly existingRef: MemoryEntryRef | null;
+		readonly cwd: string | null;
+		readonly scope: "project" | "global";
+		readonly title: string;
+		readonly content: string;
+	},
+): Promise<MemoryItem> {
+	const { ref, existingRef, cwd, scope, title, content } = params;
+	const saved = (await listFromSingleCwd(ctx, cwd, scope)).find((item) => item.id === encodeRefId(ref));
+	const expectedContent = saved?.editedByUser
+		? content
+		: sanitizeMemoryText(content, {
+				fallback: content.trim() ? MEMORY_SANITIZED_FALLBACK : "",
+			});
+	if (
+		!saved ||
+		normalizeTitle(saved.title) !== normalizeTitle(title) ||
+		normalizeContent(saved.content) !== normalizeContent(expectedContent)
+	)
+		throw new Error("Memory write verification failed");
+	notifyLayer1MemoryMutation({
+		getCache: getVectorCache,
+		embedTexts: ctx.backend.localEmbed?.createRecallEmbedder()?.embedTexts,
+		syncBus: ctx.memorySyncBus,
+		ref,
+		cwd,
+		kind: existingRef ? "update" : "add",
+		deltaSummary: `${existingRef ? "更新" : "新增"}记忆：${saved.title.slice(0, 60)}`,
+		vectorText: [saved.title, saved.content].filter(Boolean).join(" "),
+	});
+	return saved;
+}
+
+async function upsert(
+	ctx: NshHostContext,
+	rawItem: unknown,
+	getVectorCache?: () => MemoryVectorCache | undefined,
+): Promise<MemoryItem> {
 	const input = (rawItem ?? {}) as Omit<MemoryItem, "id" | "updatedAt"> & {
 		id?: string;
 		type?: unknown;
@@ -212,19 +286,14 @@ async function upsert(ctx: NshHostContext, rawItem: unknown): Promise<MemoryItem
 			})
 		).ref;
 	try {
-		const saved = (await listFromSingleCwd(ctx, cwd, scope)).find((item) => item.id === encodeRefId(ref));
-		const expectedContent = saved?.editedByUser
-			? content
-			: sanitizeMemoryText(content, {
-					fallback: content.trim() ? MEMORY_SANITIZED_FALLBACK : "",
-				});
-		if (
-			!saved ||
-			normalizeTitle(saved.title) !== normalizeTitle(title) ||
-			normalizeContent(saved.content) !== normalizeContent(expectedContent)
-		)
-			throw new Error("Memory write verification failed");
-		return saved;
+		return await verifyAndNotifyUpsert(ctx, getVectorCache, {
+			ref,
+			existingRef,
+			cwd,
+			scope,
+			title,
+			content,
+		});
 	} catch (error) {
 		if (!existingRef) await mem.delete?.(cwd, ref)?.catch(() => undefined);
 		throw error;
@@ -241,6 +310,7 @@ function toMemoryItem(
 		host?: string;
 		userEdited?: boolean;
 		editedByUser?: boolean;
+		locked?: boolean;
 		updatedAt?: number;
 		createdAt?: number;
 	},
@@ -262,6 +332,7 @@ function toMemoryItem(
 		...(type ? { type } : {}),
 		...(host ? { host } : {}),
 		...(editedByUser ? { editedByUser: true } : {}),
+		...(entry.locked ? { locked: true } : {}),
 		updatedAt: entry.updatedAt ?? entry.createdAt ?? Date.now(),
 	};
 }

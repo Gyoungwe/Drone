@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryProposalListFilter } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
 import { areSameProjectPathsSync } from "../project/project-path";
 import { canonicalProjectId, normalizeProjectId } from "../project-id";
 import { resolveGlobalMemoryDir } from "../services/memory-global-dir";
+import type { AskUserAutoApplyDeps, MemorySyncBus } from "../services/memory-sync-bus";
+import { MEMORY_VECTORS_DB_FILENAME, MemoryVectorCache } from "../services/memory-vector-cache";
 import type { ToolDefinition } from "../session-engine/sdk";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
@@ -13,6 +16,7 @@ import type { HarnessDeps, PendingMemoryProposal } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
+import { createMemoryVectorLookup } from "./memory-host-bridges";
 import { MemoryReceiptLedger, memoryReceiptsPath } from "./memory-receipts";
 import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { PiBotsStoreLoader } from "./pi-bots-store";
@@ -153,6 +157,9 @@ export class HarnessHost {
 		"recordOutcome"
 	>;
 	localEmbed?: HostLocalEmbedBridge;
+	private memorySyncBus: MemorySyncBus | undefined;
+	private memoryVectorCache: MemoryVectorCache | undefined;
+	private askUserMemory: AskUserAutoApplyDeps | undefined;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
@@ -185,6 +192,37 @@ export class HarnessHost {
 
 	setCapabilityAcquire(capabilityAcquire: CapabilityAcquireBridgeDeps | undefined): void {
 		this.capabilityAcquire = capabilityAcquire;
+	}
+
+	setMemorySyncBus(memorySyncBus: MemorySyncBus | undefined): void {
+		this.memorySyncBus = memorySyncBus;
+	}
+
+	setAskUserMemory(askUserMemory: AskUserAutoApplyDeps | undefined): void {
+		this.askUserMemory = askUserMemory;
+	}
+
+	setMemoryVectorCache(cache: MemoryVectorCache | undefined): void {
+		this.memoryVectorCache = cache;
+	}
+
+	getMemoryVectorCache(createIfMissing = false): MemoryVectorCache | undefined {
+		if (this.memoryVectorCache) return this.memoryVectorCache;
+		const agentDir = this.options.agentDir();
+		if (!createIfMissing && !existsSync(join(agentDir, "drone", MEMORY_VECTORS_DB_FILENAME))) {
+			return undefined;
+		}
+		try {
+			this.memoryVectorCache = new MemoryVectorCache(agentDir);
+			return this.memoryVectorCache;
+		} catch {
+			return undefined;
+		}
+	}
+
+	disposeMemoryVectorCache(): void {
+		this.memoryVectorCache?.close();
+		this.memoryVectorCache = undefined;
 	}
 
 	listPendingMemoryProposals(filter?: MemoryProposalListFilter): readonly PendingMemoryProposal[] {
@@ -245,6 +283,10 @@ export class HarnessHost {
 			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			...(this.capabilityAcquire ? { capabilityAcquire: this.capabilityAcquire } : {}),
 			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
+			...(this.memorySyncBus ? { memorySyncBus: this.memorySyncBus } : {}),
+			...(this.askUserMemory ? { askUserMemory: this.askUserMemory } : {}),
+			agentDir: this.options.agentDir(),
+			memoryVectorLookup: createMemoryVectorLookup(() => this.getMemoryVectorCache()),
 			recordMemoryAccess: (keys, candidates, sessionCwd) => {
 				void this.piCore
 					.lib()

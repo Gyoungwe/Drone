@@ -1,5 +1,7 @@
-import { basename } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, posix as posixPath, resolve } from "node:path";
 import { scrubText } from "@gyoungwe/drone-contracts";
+import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { redactRecall } from "../recall/index.ts";
 
 export const VAULT_CANDIDATES_CHANNEL = "pi-knowledge:recall-candidates/v1";
@@ -20,7 +22,7 @@ export interface RecallCandidateItem {
 	readonly title?: string;
 	readonly path?: string;
 	readonly summary: string;
-	readonly source: "vault" | "session" | "temporal";
+	readonly source: "vault" | "session" | "temporal" | "memory";
 	/** Set only by a provider that has already verified the candidate's current-project ownership. */
 	readonly projectScoped?: boolean;
 	readonly scope?: "project" | "shared";
@@ -30,6 +32,8 @@ export interface RecallCandidateItem {
 	readonly vectorScore?: number;
 	readonly projectTag?: string;
 	readonly projectPath?: string;
+	readonly savedAt?: string;
+	readonly sentAt?: string;
 }
 
 export interface RecallCandidatesRequest {
@@ -151,4 +155,50 @@ export function buildProjectTags(cwd: string, expandedDomains: Iterable<string>)
 	const domains = [...expandedDomains].slice(0, 8);
 	const parts = [dirName ? `project:${dirName}` : "", ...domains.map((d) => `domain:${d}`)].filter(Boolean);
 	return doubleScrubRecall(parts.join(", "), 300);
+}
+
+function resolveExistingPrefix(absPath: string): string {
+	const tail: string[] = [];
+	let cur = absPath;
+	while (!lstatSync(cur, { throwIfNoEntry: false })) {
+		const parent = dirname(cur);
+		if (parent === cur) return absPath;
+		tail.unshift(cur.slice(parent.length).replace(/^[\\/]+/, ""));
+		cur = parent;
+	}
+	try {
+		const real = realpathSync.native(cur);
+		return tail.length > 0 ? join(real, ...tail) : real;
+	} catch {
+		return absPath;
+	}
+}
+
+export function normalizeProjectPath(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.includes("\0")) return "";
+	const slashed = trimmed.replaceAll("\\", "/");
+	if (!/^[A-Za-z]:\//.test(slashed) && !slashed.startsWith("/")) return "";
+	const base = isAbsolute(trimmed) ? resolveExistingPrefix(resolve(trimmed)) : slashed;
+	const norm = posixPath.normalize(base.replaceAll("\\", "/"));
+	if (norm === "/" || /^[A-Za-z]:\/?$/.test(norm)) return "";
+	const stripped = norm.replace(/\/+$/, "");
+	return stripped ? foldPath(stripped) : "";
+}
+
+export function isForeignProjectCandidate(
+	item: RecallCandidateItem,
+	currentCwd: string | undefined,
+): boolean {
+	if (item.matchedScope === "other-project") return true;
+	if (item.scope === "project" && item.projectScoped === false) return true;
+	const cur = currentCwd?.trim() ? normalizeProjectPath(currentCwd) : "";
+	if (item.projectPath !== undefined) {
+		const itemPath = cur ? normalizeProjectPath(item.projectPath) : "";
+		return !itemPath || cur !== itemPath;
+	}
+	if (item.scope === "project" || item.projectScoped === true) {
+		return !cur || (item.scope === "project" && item.projectScoped !== true);
+	}
+	return false;
 }

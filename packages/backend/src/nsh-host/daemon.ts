@@ -7,8 +7,13 @@ import { reclaimDeadKnowledgeLeases } from "../extensions/knowledge-reader";
 import { SleepHygieneIdleScheduler } from "../extensions/local-embed-host";
 import type { PdfPageRenderer } from "../extensions/pdf-render-bridge";
 import { loadBundledPiCoreLibrary } from "../extensions/pi-core-library";
+import {
+	persistSleepHygieneReport,
+	selectRecentTrustedProjects,
+} from "../extensions/sleep-hygiene-scheduler";
 import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
+import { MemorySyncBus } from "../services/memory-sync-bus";
 import { droneDir } from "../storage/drone-dir";
 
 import { bridgeBackendEvents } from "./events-bridge";
@@ -195,7 +200,20 @@ function scheduleDaemonBackground(
 				!hooks.isClosed() &&
 				(ctx.backend.sessions?.listActiveSessionRuntime?.() ?? []).every((rt) => !rt.streaming),
 			loadSleepHygiene: () => loadBundledPiCoreLibrary(options.extensionRoots),
+			listProjectCwds: async () => {
+				const sessions = (await ctx.backend.sessions?.listAllSessions?.().catch(() => [])) ?? [];
+				return selectRecentTrustedProjects(sessions, {
+					isProtected: (dir) => isProtectedPath(dir) || hasSymlinkAncestorSync(dir),
+					isTrusted: (dir) => !ctx.backend.projectTrust || ctx.backend.projectTrust.read(dir).trusted,
+				});
+			},
 			embedBridge: ctx.backend.localEmbed,
+			onReport: (report, meta) =>
+				persistSleepHygieneReport(
+					{ agentDir: ctx.agentDir, syncBus: ctx.memorySyncBus, emitEvent: hooks.emitEvent },
+					report,
+					meta,
+				),
 			onError: (err) => logBootWarn("sleepHygiene", err),
 		});
 		sleepScheduler.start();
@@ -246,6 +264,8 @@ async function initializeDaemon(
 	]);
 	const messageIds = new Map<string, string>();
 	const telemetry = createSessionTelemetryCollector(agentDir);
+	const memorySyncBus = new MemorySyncBus(hooks.emitEvent, { agentDir });
+	backend.attachMemorySyncBus?.(memorySyncBus);
 	let routesRef: NshRouter | undefined;
 	const ctx: NshHostContext = {
 		onClose: (cb) => hooks.cleanup.add(cb),
@@ -267,6 +287,7 @@ async function initializeDaemon(
 		callHost: hooks.callHost,
 		messageIds,
 		telemetry,
+		memorySyncBus,
 	};
 	const routes = createNshRouter(ctx);
 	routesRef = routes;

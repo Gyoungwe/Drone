@@ -3,11 +3,11 @@
 	"commit": "81b143e031f3c19d01f0fb1ce28e924f25397595",
 	"packages": {
 		"@gyoungwe/pi-core": {
-			"version": "1.6.1",
-			"tag": "pi-core-v1.6.1",
-			"commit": "1eed03d81776e99b9b82fae297b588597112b2e2",
-			"asset": "gyoungwe-pi-core-1.6.1.tgz",
-			"sha256": "71d2d02fb3bf1ddba1a048f51f3750c369232af13f62288e1e66f9327e3503d0"
+			"version": "1.7.1",
+			"tag": "pi-core-v1.7.1",
+			"commit": "7565fe8211eb906f3108c926ec9663df8d18530e",
+			"asset": "gyoungwe-pi-core-1.7.1.tgz",
+			"sha256": "6543363609e8cff8a66da14e5802934dc82aa92d32ab66d44fc8ac69f74373ac"
 		},
 		"@gyoungwe/pi-bots": {
 			"version": "0.5.0",
@@ -31,11 +31,11 @@
 			"sha256": "fac578b6d6185b4127f954bfe629cd609a5cfa9f2da73b6ac960ceedc62700d2"
 		},
 		"@gyoungwe/pi-knowledge": {
-			"version": "1.5.0",
-			"tag": "pi-knowledge-v1.5.0",
-			"commit": "4fbcbc39af6ec2ee1ae6949ee8fbf29b17165c0c",
-			"asset": "gyoungwe-pi-knowledge-1.5.0.tgz",
-			"sha256": "4700c0dd55e7ae1d94bfd36113f1e287e34d500a2efd3baaa2b46f01646cb344"
+			"version": "1.6.1",
+			"tag": "pi-knowledge-v1.6.1",
+			"commit": "7565fe8211eb906f3108c926ec9663df8d18530e",
+			"asset": "gyoungwe-pi-knowledge-1.6.1.tgz",
+			"sha256": "6e69ee0a407854f0d1cabb1d10d7545de3f6c981879dc72821557ce598cb41ca"
 		},
 		"@gyoungwe/pi-research": {
 			"version": "1.2.3",

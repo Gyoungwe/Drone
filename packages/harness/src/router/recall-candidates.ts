@@ -1,14 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, posix as posixPath, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sanitizeMemoryText } from "@gyoungwe/drone-contracts";
-import { foldPath } from "@gyoungwe/drone-contracts/permissions";
 import { recallFromBranch } from "../recall/index.ts";
 import { bm25Scores, lexicalCoverage } from "./lexical.ts";
 import { buildCandidateSlotMap, emitBoolDecisionCorpus } from "./recall-corpus-bridge.ts";
 import { classifyRecallError, raceWithBudget } from "./recall-errors.ts";
-import { buildRerankSummary, packRerankCandidates } from "./recall-telemetry.ts";
+import {
+	collectMemoryRecallCandidates,
+	isForeignProjectCandidate,
+	MEMORY_CAP_PER_SOURCE,
+	type MemoryRecallProviderOptions,
+	normalizeProjectPath,
+} from "./recall-memory-provider.ts";
+import {
+	buildPassthroughRerankResult,
+	buildRerankSummary,
+	packRerankCandidates,
+} from "./recall-telemetry.ts";
 import {
 	doubleScrubRecall,
 	type RecallCandidateItem,
@@ -70,8 +78,7 @@ async function waitForCandidateProviders(
 		// Candidate provider errors degrade cleanly to branch-only recall.
 	}
 	if (pending.length === 0 || signal?.aborted) return;
-	const effectiveTimeout =
-		timeoutMs !== undefined ? Math.min(CANDIDATES_TIMEOUT_MS, timeoutMs) : CANDIDATES_TIMEOUT_MS;
+	const effectiveTimeout = timeoutMs ?? CANDIDATES_TIMEOUT_MS;
 	await raceWithBudget(Promise.allSettled(pending), effectiveTimeout, signal);
 }
 
@@ -108,51 +115,30 @@ async function raceWithTimeout<T>(
 	}
 }
 
-function resolveExistingPrefix(absPath: string): string {
-	const trailing: string[] = [];
-	let current = absPath;
-	while (!lstatSync(current, { throwIfNoEntry: false })) {
-		const parent = dirname(current);
-		if (parent === current) return absPath;
-		trailing.unshift(current.slice(parent.length).replace(/^[\\/]+/, ""));
-		current = parent;
-	}
-	try {
-		const realBase = realpathSync.native(current);
-		return trailing.length > 0 ? join(realBase, ...trailing) : realBase;
-	} catch {
-		return absPath;
-	}
-}
+export { isForeignProjectCandidate, normalizeProjectPath };
 
-function normalizeProjectPath(raw: string): string {
-	const trimmed = raw.trim();
-	if (!trimmed || trimmed.includes("\0")) return "";
-	const slashed = trimmed.replaceAll("\\", "/");
-	const winDrive = /^[A-Za-z]:\//.test(slashed);
-	if (!winDrive && !slashed.startsWith("/")) return "";
-	const base = isAbsolute(trimmed) ? resolveExistingPrefix(resolve(trimmed)) : slashed;
-	const norm = posixPath.normalize(base.replaceAll("\\", "/"));
-	if (norm === "/" || /^[A-Za-z]:\/?$/.test(norm)) return "";
-	const stripped = norm.replace(/\/+$/, "");
-	return stripped ? foldPath(stripped) : "";
-}
-
-function isForeignProjectCandidate(item: RecallCandidateItem, currentCwd: string | undefined): boolean {
-	if (item.matchedScope === "other-project") return true;
-	if (item.scope === "project" && item.projectScoped === false) return true;
-	const normalizedCurrent = currentCwd?.trim() ? normalizeProjectPath(currentCwd) : "";
-	if (item.projectPath !== undefined) {
-		if (!normalizedCurrent) return true;
-		const normalizedItem = normalizeProjectPath(item.projectPath);
-		if (!normalizedItem || normalizedCurrent !== normalizedItem) return true;
-		return false;
-	}
-	if (item.scope === "project" || item.projectScoped === true) {
-		if (!normalizedCurrent) return true;
-		if (item.scope === "project" && item.projectScoped !== true) return true;
-	}
-	return false;
+function createCandidatePusher(
+	candidates: RecallCandidateItem[],
+	needVault: boolean,
+	currentCwd: string | undefined,
+): (item: RecallCandidateItem) => void {
+	let memoryAdded = 0;
+	return (item) => {
+		if (isForeignProjectCandidate(item, currentCwd)) return;
+		if (item.source === "memory") {
+			if (memoryAdded >= MEMORY_CAP_PER_SOURCE) return;
+		} else if (item.source !== "vault" || !needVault) return;
+		if (candidates.length >= RERANK_MAX_CANDIDATES * 2 || candidates.some((c) => c.id === item.id)) return;
+		const cleanSummary = sanitizeMemoryText(item.summary);
+		const cleanTitle = item.title ? sanitizeMemoryText(item.title) : "";
+		if (!cleanSummary && !cleanTitle) return;
+		if (item.source === "memory") memoryAdded += 1;
+		candidates.push({
+			...item,
+			...(item.title !== undefined ? { title: cleanTitle } : {}),
+			summary: cleanSummary || cleanTitle,
+		});
+	};
 }
 
 export async function collectCoarseCandidates(
@@ -167,7 +153,12 @@ export async function collectCoarseCandidates(
 		projectTrusted?: boolean;
 		projectTags?: readonly string[];
 	},
-	options: { includeLocal?: boolean; signal?: AbortSignal; embedder?: RecallVectorEmbedder } = {},
+	options: {
+		includeLocal?: boolean;
+		signal?: AbortSignal;
+		embedder?: RecallVectorEmbedder;
+		memoryProvider?: MemoryRecallProviderOptions;
+	} = {},
 ): Promise<{
 	candidates: RecallCandidateItem[];
 	hasVault: boolean;
@@ -179,6 +170,7 @@ export async function collectCoarseCandidates(
 	let hasVault = false;
 	let knowledgeCount: number | undefined;
 	const currentCwd = requestContext?.cwd;
+	const pushCandidate = createCandidatePusher(candidates, flags.needVault, currentCwd);
 	const req: RecallCandidatesRequest = {
 		v: 1,
 		query: doubleScrubRecall(query, 240),
@@ -191,20 +183,7 @@ export async function collectCoarseCandidates(
 		...flags,
 		limit: RERANK_MAX_CANDIDATES,
 		add: (items) => {
-			if (!flags.needVault) return;
-			for (const item of items) {
-				if (item.source !== "vault" || isForeignProjectCandidate(item, currentCwd)) continue;
-				if (candidates.length >= RERANK_MAX_CANDIDATES * 2) break;
-				if (candidates.some((c) => c.id === item.id)) continue;
-				const cleanSummary = sanitizeMemoryText(item.summary);
-				const cleanTitle = item.title ? sanitizeMemoryText(item.title) : "";
-				if (!cleanSummary && !cleanTitle) continue;
-				candidates.push({
-					...item,
-					...(item.title !== undefined ? { title: cleanTitle } : {}),
-					summary: cleanSummary || cleanTitle,
-				});
-			}
+			for (const item of items) pushCandidate(item);
 		},
 		setHasVault: (value) => {
 			hasVault = value;
@@ -218,6 +197,18 @@ export async function collectCoarseCandidates(
 	};
 	const startedAt = Date.now();
 	await waitForCandidateProviders(pi, req, pending, timeoutMs, options.signal);
+	if (options.memoryProvider && !options.signal?.aborted) {
+		const memRes = await collectMemoryRecallCandidates(query, {
+			...options.memoryProvider,
+			projectCwd: options.memoryProvider.projectCwd ?? currentCwd,
+			projectTrusted: options.memoryProvider.projectTrusted ?? requestContext?.projectTrusted,
+			needTemporal: options.memoryProvider.needTemporal ?? flags.needTemporal,
+			embedder: options.memoryProvider.embedder ?? options.embedder,
+			timeoutMs: timeoutMs !== undefined ? Math.max(0, timeoutMs - (Date.now() - startedAt)) : undefined,
+			signal: options.signal,
+		});
+		for (const item of memRes.candidates) pushCandidate(item);
+	}
 	if (options.includeLocal !== false) {
 		for (const [idx, hit] of recallFromBranch(branch, query, 6).entries()) {
 			const id = hit.sourceId || `session-${idx}`;
@@ -274,16 +265,9 @@ function rankRerankCandidates(
 	};
 }
 
-function unrankedResult(
-	candidateCount: number,
-	reason: string,
-	errorKind?: RecallErrorKind,
-): {
-	selected: RecallCandidateItem[];
-	summary: RecallRerankSummary;
-} {
+function unrankedResult(candidateCount: number, reason: string, errorKind?: RecallErrorKind) {
 	return {
-		selected: [],
+		selected: [] as RecallCandidateItem[],
 		summary: buildRerankSummary({
 			totalCandidates: candidateCount,
 			keptTitles: [],
@@ -334,6 +318,7 @@ export async function rerankCandidates(
 	candidates: readonly RecallCandidateItem[],
 	timeoutMs?: number,
 	signal?: AbortSignal,
+	options?: { readonly degradedToLexical?: boolean; readonly maxSelected?: number },
 ): Promise<{
 	traceId?: string;
 	selected: RecallCandidateItem[];
@@ -342,8 +327,13 @@ export async function rerankCandidates(
 }> {
 	if (candidates.length === 0) return { selected: [] };
 	if (signal?.aborted) return unrankedResult(candidates.length, "aborted", "aborted");
-	if (!classify || !enabled) {
-		return unrankedResult(candidates.length, !enabled ? "disabled" : "classifier-unavailable");
+	if (!enabled) return unrankedResult(candidates.length, "disabled");
+	if (!classify) {
+		return buildPassthroughRerankResult(requestText, candidates, {
+			degradedToLexical: options?.degradedToLexical,
+			maxSelected: options?.maxSelected ?? RERANK_TOP_K,
+			capPerSource: MEMORY_CAP_PER_SOURCE,
+		});
 	}
 	const { lines, included, questions, candidatesText } = packRerankCandidates(
 		candidates.slice(0, RERANK_MAX_CANDIDATES),

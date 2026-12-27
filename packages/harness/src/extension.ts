@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
 import { registerCapabilityAcquire } from "./capability-acquire/index.ts";
@@ -20,9 +22,17 @@ import { registerPermissions } from "./permissions/extension.ts";
 import { registerPromptExtension } from "./prompt/index.ts";
 import { registerRecallTool } from "./recall/index.ts";
 import { registerRouter } from "./router/extension.ts";
+import { registerMemoryRecallProvider } from "./router/recall-memory-provider.ts";
 import { registerSlidesTools } from "./slides/index.ts";
 import { registerTurnContext } from "./turn-context/index.ts";
 import { resolvePackageHarnessUnits } from "./units.ts";
+
+function resolveDefaultGlobalMemoryDir(): string {
+	const override = process.env.PI_CORE_GLOBAL_MEMORY_DIR?.trim();
+	if (override) return override;
+	const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+	return join(agentDir, "pi-core", "memory");
+}
 
 /** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
 export default function droneHarness(pi: ExtensionAPI): void {
@@ -30,6 +40,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.router || units.context || units.evap) registerCustomOverride(pi);
 	if (units.router) {
 		registerRouter(pi);
+		registerMemoryRecallProvider(pi, { globalMemoryDir: resolveDefaultGlobalMemoryDir() });
 		registerSlidesTools(pi);
 	}
 	if (units.context) {

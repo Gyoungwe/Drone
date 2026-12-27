@@ -13,8 +13,9 @@ import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
-import type { NshKnowledgeRpcMethods } from "./types-knowledge.ts";
+import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
+import type { MemoryLedgerChangedEvent, NshMemoryLifecycleRpcMethods } from "./types-memory.ts";
 import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
 import type {
 	SkillRepoUpdateCheckResult,
@@ -23,7 +24,6 @@ import type {
 	SkillTranslateInput,
 	SkillTranslateResult,
 } from "./types-skills.ts";
-
 import type {
 	NshSlidesRpcMethods,
 	SlideDeckUpdatedEvent,
@@ -373,12 +373,15 @@ export type DroneEvent =
 	| UpdateProgressEvent
 	| UpdateStateChangedEvent
 	| SlideDeckUpdatedEvent
-	| SlideRuntimeProgressEvent;
+	| SlideRuntimeProgressEvent
+	| MemoryLedgerChangedEvent
+	| KnowledgeActivityEvent;
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
 		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
+		NshMemoryLifecycleRpcMethods,
 		NshResearchLedgerRpcMethods,
 		NshSlidesRpcMethods,
 		NshUpdatesRpcMethods {

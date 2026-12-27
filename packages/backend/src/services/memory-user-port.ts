@@ -1,3 +1,5 @@
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type {
 	MemoryCreateInput,
 	MemoryEditPatch,
@@ -15,6 +17,7 @@ import type {
 } from "../extensions/pi-core-library";
 import { authorKind, botIdOf, type MemoryAuthor, type MemoryClaim, USER_AUTHOR } from "../memory/author";
 import { projectLayerAvailable } from "../memory/placement";
+import { hasLockedFrontmatter, isSafeMemoryEntryFile } from "./memory-fallback-fs";
 import { resolveGlobalMemoryDir } from "./memory-global-dir";
 
 export interface MemoryUserPortOptions {
@@ -25,6 +28,7 @@ export interface MemoryUserPortOptions {
 export type MemoryEntryViewWithMeta = MemoryEntryView & {
 	host?: string;
 	editedByUser?: boolean;
+	locked?: boolean;
 };
 
 export interface MemoryEntriesWithMeta {
@@ -66,11 +70,30 @@ function provenance(author: MemoryAuthor, claim: MemoryClaim | null | undefined)
 	};
 }
 
+function resolveEntryLocked(entry: PiCoreEntry, dir?: string): boolean | undefined {
+	if (typeof entry.locked === "boolean") return entry.locked;
+	if (!dir || !isSafeMemoryEntryFile(entry.file)) return undefined;
+	const full = join(dir, entry.file);
+	const st = lstatSync(full, { throwIfNoEntry: false });
+	if (!st || st.isSymbolicLink() || !st.isFile()) return undefined;
+	try {
+		return hasLockedFrontmatter(readFileSync(full, "utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+function locationDir(location: PiCoreLocation): string | undefined {
+	if (location.layer === "global") return location.globalDir ?? undefined;
+	return location.projectPath ? join(location.projectPath, ".pi", "pi-core", "memory") : undefined;
+}
+
 /** 时间与“用户改过”取自 pi-core 的改动记录（文件头没有时间字段）。 */
 function fileView(
 	layer: "project" | "global",
 	entry: PiCoreEntry,
 	history: PiCoreRevision[],
+	dir?: string,
 ): MemoryEntryViewWithMeta {
 	const own = history.filter((revision) => revision.file === entry.file);
 	const created = own.find((revision) => revision.action === "save" && revision.before === null);
@@ -81,6 +104,7 @@ function fileView(
 			(revision) => revision.actor === USER_AUTHOR && revision.action === "save" && revision.before !== null,
 		);
 	const host = entry.type === "reference" ? normalizeHostAlias(entry.host) : undefined;
+	const locked = resolveEntryLocked(entry, dir);
 	return {
 		ref: { layer, kind: "file", file: entry.file },
 		layer,
@@ -93,6 +117,7 @@ function fileView(
 		externallyModified: entry.externallyModified,
 		userEdited,
 		editedByUser: userEdited,
+		...(locked ? { locked: true } : {}),
 		...(host ? { host } : {}),
 		...(created ? { createdAt: Date.parse(created.at) } : {}),
 		...(updated ? { updatedAt: Date.parse(updated.at) } : {}),
@@ -142,9 +167,10 @@ async function findEntriesBySource(
 	const results: MemoryEntryViewWithMeta[] = [];
 	const searchLayer = (layer: "project" | "global") => {
 		const location = locate(layer, cwd, resolveGlobalDir);
+		const dir = locationDir(location);
 		const { revisions } = lib.memoryHistory(location);
 		for (const entry of lib.findMemoriesBySource(location, query).matches) {
-			results.push(fileView(layer, entry, revisions));
+			results.push(fileView(layer, entry, revisions, dir));
 		}
 	};
 	if (cwd !== null && projectLayerAvailable(cwd)) searchLayer("project");
@@ -166,8 +192,9 @@ export function createMemoryUserPort(
 	const layerViews = async (layer: "project" | "global", cwd: string | null) => {
 		const lib = await piCore.lib();
 		const location = locate(layer, cwd, resolveGlobalDir);
+		const dir = locationDir(location);
 		const { revisions } = lib.memoryHistory(location);
-		const files = lib.listMemories(location).entries.map((entry) => fileView(layer, entry, revisions));
+		const files = lib.listMemories(location).entries.map((entry) => fileView(layer, entry, revisions, dir));
 		return files;
 	};
 	const saveFile = async (

@@ -17,15 +17,21 @@ import {
 	type RpcHandler,
 } from "../types";
 import { expandHomePath } from "./knowledge-helpers";
+import {
+	asRec,
+	asStr,
+	createKnowledgeProposalBatchHandlers,
+	extractProposalTierMeta,
+	fetchBindingRevision,
+	type KnowledgeProposalTierMeta,
+	parseIsoTimestamp,
+} from "./knowledge-proposal-batch";
 import { assertPathWithinRoots, buildUnifiedDiff, publicPath, resolveCanonicalPath } from "./workspace";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONFLICT_RE = /changed|hash|conflict|already reviewed|expired|mismatch|disappeared|overwritten/i;
 const PROMPT = "将以下 Wiki 提案说明整理为 1-2 句简洁中文摘要，保留关键事实，仅输出正文。";
 type Rec = Record<string, unknown>;
-
-const asRec = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null);
-const asStr = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const rawStr = (v: unknown) => (typeof v === "string" ? v : "");
 const WIN_PROTECTED_RE =
 	/^[a-z]:\\(?:$|windows(?:\\|$)|program files(?: \(x86\))?(?:\\|$)|programdata(?:\\|$)|users$)/i;
@@ -178,26 +184,11 @@ function modelReviewText(rec: Rec): string | undefined {
 	return asStr(rec.modelReviewSummary) || detail || undefined;
 }
 
-function resolveCreatedAt(rec: Rec): string {
-	const raw = rec.createdAt;
-	const ms =
-		typeof raw === "string"
-			? Date.parse(raw)
-			: typeof raw === "number"
-				? raw
-				: typeof rec.expiresAt === "number"
-					? rec.expiresAt - 86_400_000
-					: 0;
-	return new Date(Number.isFinite(ms) ? ms : 0).toISOString();
-}
+const resolveCreatedAt = (rec: Rec) =>
+	parseIsoTimestamp(rec.createdAt, typeof rec.expiresAt === "number" ? rec.expiresAt - 86_400_000 : 0);
 
 async function fetchReviews(service: KnowledgeReader, cwd: string) {
-	const b = asRec(await service.query("binding", {}, cwd).catch(() => null));
-	const ov =
-		typeof b?.revision === "number"
-			? b
-			: asRec(asRec(await service.query("overview", {}, cwd).catch(() => null))?.binding);
-	const revision = typeof ov?.revision === "number" ? ov.revision : b && asStr(b.vault) ? 1 : null;
+	const revision = await fetchBindingRevision(service, cwd);
 	if (revision === null) return { revision: null as number | null, items: [] as Rec[] };
 	const items: Rec[] = [];
 	for (let page = 0, offset = 0; page < 4; page += 1) {
@@ -239,12 +230,12 @@ async function listProposals(
 	ctx: NshHostContext,
 	cache: Map<string, string>,
 	rawCwd: unknown,
-): Promise<KnowledgeProposal[]> {
+): Promise<Array<KnowledgeProposal & KnowledgeProposalTierMeta>> {
 	const cwdArg = await resolveCwd(ctx, rawCwd);
 	const service = ctx.backend.knowledgeRead;
 	if (!service) return [];
 	const seen = new Set<string>();
-	const out: KnowledgeProposal[] = [];
+	const out: Array<KnowledgeProposal & KnowledgeProposalTierMeta> = [];
 	for (const cwd of cwdArg ? [cwdArg] : await allowedRoots(ctx)) {
 		const { revision, items } = await fetchReviews(service, cwd).catch(() => ({ revision: null, items: [] }));
 		if (revision === null) continue;
@@ -286,6 +277,7 @@ async function listProposals(
 				...(diffPreview ? { diffPreview } : {}),
 				createdAt: resolveCreatedAt(item),
 				status: item.status === "applied" || item.status === "rejected" ? item.status : "pending",
+				...extractProposalTierMeta(item, prev),
 			});
 		}
 	}
@@ -303,7 +295,7 @@ async function previewProposal(
 	ctx: NshHostContext,
 	rawId: unknown,
 	rawCwd: unknown,
-): Promise<KnowledgeProposalPreview> {
+): Promise<KnowledgeProposalPreview & KnowledgeProposalTierMeta> {
 	const [id, cwdArg] = [assertId(rawId), await resolveCwd(ctx, rawCwd)];
 	const service = ctx.backend.knowledgeRead;
 	if (!service) throw new NshHostError("SERVICE_UNAVAILABLE", "Knowledge service unavailable");
@@ -330,6 +322,7 @@ async function previewProposal(
 		...(currentMarkdown ? { currentMarkdown } : {}),
 		...(modelReviewSummary ? { modelReviewSummary } : {}),
 		...(warnings.length ? { warnings } : {}),
+		...extractProposalTierMeta(prev, loc.item),
 	};
 }
 
@@ -383,10 +376,19 @@ async function resolveProposal(
 
 export function createKnowledgeProposalHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
 	const cache = new Map<string, string>();
+	const batchDeps = {
+		assertId,
+		resolveCwd,
+		allowedRoots,
+		normalizePosixTargetPath,
+		resolveProposal,
+		rethrowConflict,
+	};
 	return {
 		"knowledge.listProposals": (rawCwd) => listProposals(ctx, cache, rawCwd),
 		"knowledge.previewProposal": (rawId, rawCwd) => previewProposal(ctx, rawId, rawCwd),
 		"knowledge.resolveProposal": (rawId, rawDecision, rawOpts) =>
 			resolveProposal(ctx, rawId, rawDecision, rawOpts),
+		...createKnowledgeProposalBatchHandlers(ctx, batchDeps),
 	};
 }

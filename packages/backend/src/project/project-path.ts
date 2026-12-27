@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { realpath as fsRealpathNative } from "node:fs/promises";
 import { posix as posixPath, win32 as win32Path } from "node:path";
 import { pathFoldsCase } from "@gyoungwe/drone-contracts/permissions";
@@ -154,7 +154,18 @@ export function areSameProjectPathsSync(
 	if (keyA === keyB) return true;
 	const canonA = normalizeProjectPathSync(a, opts);
 	const canonB = normalizeProjectPathSync(b, opts);
-	return Boolean(canonA && canonB && canonA === canonB);
+	if (canonA && canonB && canonA === canonB) return true;
+	if (process.platform !== "win32" || opts.platform !== "win32") return false;
+	const nativePath = (raw: string) => {
+		try {
+			return realpathSync.native(raw);
+		} catch {
+			return raw;
+		}
+	};
+	const foldNativeA = foldProjectPath(nativePath(a), opts);
+	const foldNativeB = foldProjectPath(nativePath(b), opts);
+	return Boolean(foldNativeA && foldNativeB && foldNativeA === foldNativeB);
 }
 
 /**
