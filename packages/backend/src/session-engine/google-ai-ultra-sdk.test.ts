@@ -18,21 +18,26 @@ const GOOGLE_AI_ULTRA_MODELS = [
 	"gemini-4-carbon",
 	"gemini-4-hydrogen",
 	"gemini-4-neon",
+	"gemini-helium",
 ];
 
-it("registers Google AI Ultra and its four 1M Gemini models in ModelRuntime.create", async () => {
+it("registers Google AI Ultra and its five 1M Gemini models in ModelRuntime.create", async () => {
 	const runtime = await ModelRuntime.create();
-	const provider = runtime.getProvider("google-ai-ultra");
-	const models = runtime.getModels("google-ai-ultra");
-	const settings = new SettingsService(async () => runtime);
-	const listedProvider = (await settings.listProviders()).find((item) => item.id === "google-ai-ultra");
+	try {
+		const provider = runtime.getProvider("google-ai-ultra");
+		const models = runtime.getModels("google-ai-ultra");
+		const settings = new SettingsService(async () => runtime);
+		const listedProvider = (await settings.listProviders()).find((item) => item.id === "google-ai-ultra");
 
-	expect(provider?.auth.oauth?.loginLabel).toBe("Sign in with Google (AI Ultra)");
-	expect(provider?.auth.oauth?.isSubscription).toBe(true);
-	expect(models.map((model) => model.id).toSorted()).toEqual(GOOGLE_AI_ULTRA_MODELS);
-	expect(models.every((model) => model.contextWindow === 1_048_576)).toBe(true);
-	expect(listedProvider?.oauth?.loginLabel).toBe("Sign in with Google (AI Ultra)");
-	expect(listedProvider?.models.map((model) => model.id).toSorted()).toEqual(GOOGLE_AI_ULTRA_MODELS);
+		expect(provider?.auth.oauth?.loginLabel).toBe("Sign in with Google (AI Ultra)");
+		expect(provider?.auth.oauth?.isSubscription).toBe(true);
+		expect(models.map((model) => model.id).toSorted()).toEqual(GOOGLE_AI_ULTRA_MODELS);
+		expect(models.every((model) => model.contextWindow === 1_048_576)).toBe(true);
+		expect(listedProvider?.oauth?.loginLabel).toBe("Sign in with Google (AI Ultra)");
+		expect(listedProvider?.models.map((model) => model.id).toSorted()).toEqual(GOOGLE_AI_ULTRA_MODELS);
+	} finally {
+		await runtime.dispose();
+	}
 });
 
 it("uses the native OAuth LoginService path for Google AI Ultra without a live credential", async () => {
@@ -45,16 +50,20 @@ it("uses the native OAuth LoginService path for Google AI Ultra without a live c
 	});
 	const service = new LoginService({ getRuntime: async () => runtime, send: vi.fn() });
 
-	await expect(service.startLogin("ultra-login", "google-ai-ultra")).resolves.toEqual({ ok: true });
-	expect(login).toHaveBeenCalledWith(
-		"google-ai-ultra",
-		"oauth",
-		expect.objectContaining({
-			notify: expect.any(Function),
-			prompt: expect.any(Function),
-		}),
-	);
-	login.mockRestore();
+	try {
+		await expect(service.startLogin("ultra-login", "google-ai-ultra")).resolves.toEqual({ ok: true });
+		expect(login).toHaveBeenCalledWith(
+			"google-ai-ultra",
+			"oauth",
+			expect.objectContaining({
+				notify: expect.any(Function),
+				prompt: expect.any(Function),
+			}),
+		);
+	} finally {
+		login.mockRestore();
+		await runtime.dispose();
+	}
 });
 
 it("routes extension paths through the installed host proxy seam", async () => {
@@ -88,7 +97,7 @@ it("routes extension paths through the installed host proxy seam", async () => {
 	}
 });
 
-it("keeps the 1.10.0 package-manager script guard in the patched install", async () => {
+it("keeps the 1.12.0 package-manager script guard in the patched install", async () => {
 	const packageManager = await readFile(
 		new URL(
 			"../../../../node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js",

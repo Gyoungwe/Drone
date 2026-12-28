@@ -200,7 +200,17 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 	for (const entry of host.registry.list()) {
 		if (entry.session.sessionFile) forgetInbox(entry.session.sessionFile);
 	}
-	await host.registry.disposeAll((session) => host.sessionEngine.dispose(session));
+	let disposeError: unknown;
+	try {
+		await host.registry.disposeAll((session) => host.sessionEngine.dispose(session));
+	} catch (error) {
+		disposeError = error;
+	}
+	try {
+		await host.sessionEngine.disposeModelRuntime?.();
+	} catch (error) {
+		log.warn("disposeModelRuntime failed during host shutdown", error);
+	}
 	await hostMcpTransportPool.disposeAll();
 	await disposeSharedLayaPool(host.fastbrain);
 	await host.harness.knowledge.dispose();
@@ -220,4 +230,5 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 	host.traces.disposeAll();
 	await host.runtime.dispose();
 	log.info("backend disposed");
+	if (disposeError !== undefined) throw disposeError;
 }

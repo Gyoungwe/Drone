@@ -105,14 +105,19 @@ it("finishes every cleanup step and reports shutdown, abort and disposal failure
 	expect(dispose).toHaveBeenCalledOnce();
 });
 
+function createMockModelRuntime(dispose: () => Promise<void> = vi.fn(async () => undefined)): ModelRuntime {
+	return {
+		getRegisteredProviderIds: vi.fn(() => []),
+		registerNativeProvider: vi.fn(),
+		unregisterProvider: vi.fn(),
+		refresh: vi.fn(async () => ({})),
+		dispose,
+	} as unknown as ModelRuntime;
+}
+
 describe("SessionEngine ModelRuntime recovery", () => {
 	it("clears rejected modelPromise so subsequent getModelRuntime() retries and succeeds", async () => {
-		const fakeRuntime = {
-			getRegisteredProviderIds: vi.fn(() => []),
-			registerNativeProvider: vi.fn(),
-			unregisterProvider: vi.fn(),
-			refresh: vi.fn(async () => ({})),
-		} as unknown as ModelRuntime;
+		const fakeRuntime = createMockModelRuntime();
 		const createSpy = vi
 			.spyOn(ModelRuntime, "create")
 			.mockRejectedValueOnce(new Error("cold boot boom"))
@@ -122,6 +127,100 @@ describe("SessionEngine ModelRuntime recovery", () => {
 			await expect(engine.getModelRuntime()).rejects.toThrow("cold boot boom");
 			expect(await engine.getModelRuntime()).toBe(fakeRuntime);
 			expect(createSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
+
+	it("keeps shared ModelRuntime alive across single-session dispose and retires it only on host shutdown", async () => {
+		const firstRuntime = createMockModelRuntime();
+		const secondRuntime = createMockModelRuntime();
+		const createSpy = vi
+			.spyOn(ModelRuntime, "create")
+			.mockResolvedValueOnce(firstRuntime)
+			.mockResolvedValueOnce(secondRuntime);
+		const sessionA = {
+			abort: vi.fn(async () => undefined),
+			dispose: vi.fn(),
+		} as unknown as AgentSession;
+		try {
+			const engine = new SessionEngine();
+			const runtimeForA = await engine.getModelRuntime();
+			expect(runtimeForA).toBe(firstRuntime);
+
+			// Disposing session A must NOT retire the shared ModelRuntime; session B keeps using it.
+			await engine.dispose(sessionA);
+			expect(firstRuntime.dispose).not.toHaveBeenCalled();
+			expect(await engine.getModelRuntime()).toBe(firstRuntime);
+
+			// Retiring on host shutdown disposes the shared runtime and never hands it out again.
+			await engine.disposeModelRuntime();
+			expect(firstRuntime.dispose).toHaveBeenCalledOnce();
+			expect(await engine.getModelRuntime()).toBe(secondRuntime);
+			expect(createSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
+});
+
+describe("SessionEngine ModelRuntime disposal concurrency", () => {
+	it("never hands out a retired runtime when disposeModelRuntime races with initialization", async () => {
+		let resolveCreate!: (runtime: ModelRuntime) => void;
+		const firstRuntime = createMockModelRuntime();
+		const createSpy = vi.spyOn(ModelRuntime, "create").mockImplementationOnce(
+			() =>
+				new Promise<ModelRuntime>((resolve) => {
+					resolveCreate = resolve;
+				}),
+		);
+		try {
+			const engine = new SessionEngine();
+			const pendingGet = engine.getModelRuntime();
+			const pendingDispose = engine.disposeModelRuntime();
+
+			resolveCreate(firstRuntime);
+
+			await expect(pendingGet).rejects.toThrow("ModelRuntime disposed during initialization");
+			await expect(pendingDispose).resolves.toBeUndefined();
+			expect(firstRuntime.dispose).toHaveBeenCalledOnce();
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
+
+	it("coalesces concurrent disposeModelRuntime calls and stays idempotent after completion", async () => {
+		let finishDispose!: () => void;
+		const dispose = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishDispose = resolve;
+				}),
+		);
+		const runtime = createMockModelRuntime(dispose);
+		const createSpy = vi.spyOn(ModelRuntime, "create").mockResolvedValueOnce(runtime);
+		try {
+			const engine = new SessionEngine();
+			await engine.getModelRuntime();
+
+			let secondResolved = false;
+			const firstCall = engine.disposeModelRuntime();
+			const secondCall = engine.disposeModelRuntime().then(() => {
+				secondResolved = true;
+			});
+
+			await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+			await Promise.resolve();
+			expect(secondResolved).toBe(false);
+
+			finishDispose();
+			await Promise.all([firstCall, secondCall]);
+			expect(secondResolved).toBe(true);
+			expect(dispose).toHaveBeenCalledOnce();
+
+			// Subsequent dispose calls are safe no-ops.
+			await engine.disposeModelRuntime();
+			expect(dispose).toHaveBeenCalledOnce();
 		} finally {
 			createSpy.mockRestore();
 		}
