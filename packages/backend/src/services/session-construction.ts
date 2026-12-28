@@ -222,8 +222,8 @@ export class SessionConstructionService {
 					cwd,
 					getSessionId: () => created?.sessionId,
 					bashOptions: {
-						commandPrefix: settingsManager.getShellCommandPrefix(),
-						shellPath: settingsManager.getShellPath(),
+						commandPrefix: settingsManager.getShellCommandPrefix?.(),
+						shellPath: settingsManager.getShellPath?.(),
 					},
 				}),
 			});

@@ -1,8 +1,24 @@
 import type { SlashCommandInfo } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { BUILTIN_RESERVED_SLASH_COMMANDS } from "../nsh-host/handlers/slash-commands";
 import { PluginCommandIndex } from "./command-index";
 import { computePluginAvailability, PluginRegistryStore } from "./registry";
 import { getHostPluginSecurityContext } from "./session-skill-env";
+
+/** Built-in slash command names reserved by the host/Pi runtime (never preempted by plugin commands). */
+export const BUILTIN_RESERVED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+	"compact",
+	"reload",
+	"bot",
+	"swarm",
+	"mcp",
+	"name",
+	"export",
+	"settings",
+	"help",
+	"clear",
+	"login",
+	"logout",
+	"model",
+]);
 
 function buildEnabledCommandIndex(agentDir: string, cwd?: string): PluginCommandIndex | null {
 	let doc: ReturnType<PluginRegistryStore["read"]>;

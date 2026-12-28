@@ -328,27 +328,33 @@ export function buildSessionExtensionFactories(
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);
-	if (permission) factories.push(permission.finalCheck);
 	const agentDir = getAgentDir();
-	factories.push((pi) => {
-		pi.on("input", (event) => {
-			if (event.source === "extension" || !event.text.trimStart().startsWith("/")) return undefined;
-			const reserved = new Set(pi.getCommands().map((c) => c.name.toLowerCase()));
-			const expanded = expandPluginSlashCommand(agentDir, cwd, event.text, reserved);
-			return expanded ? { action: "transform" as const, text: expanded } : undefined;
-		});
+	factories.push({
+		name: "plugin-slash-commands",
+		factory: (pi) => {
+			pi.on("input", (event) => {
+				if (event.source === "extension" || !event.text.trimStart().startsWith("/")) return undefined;
+				const reserved = new Set(pi.getCommands().map((c) => c.name.toLowerCase()));
+				const expanded = expandPluginSlashCommand(agentDir, cwd, event.text, reserved);
+				return expanded ? { action: "transform" as const, text: expanded } : undefined;
+			});
+		},
 	});
 	const securityCtx = getHostPluginSecurityContext(agentDir);
 	if (securityCtx) {
 		const redactor = securityCtx.redactor;
-		factories.push((pi) => {
-			pi.on("tool_result", (event) => {
-				return redactToolResultEvent(event, redactor) as
-					| { content?: typeof event.content; details?: unknown }
-					| undefined;
-			});
+		factories.push({
+			name: "plugin-tool-result-redactor",
+			factory: (pi) => {
+				pi.on("tool_result", (event) => {
+					return redactToolResultEvent(event, redactor) as
+						| { content?: typeof event.content; details?: unknown }
+						| undefined;
+				});
+			},
 		});
 	}
+	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }
 

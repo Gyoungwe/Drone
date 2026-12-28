@@ -1,6 +1,11 @@
 import type { SlashCommandInfo as SharedSlashCommandInfo } from "@drone/shared";
-import { collectEnabledPluginSlashCommands } from "../../plugins/plugin-slash-commands";
+import {
+	BUILTIN_RESERVED_SLASH_COMMANDS,
+	collectEnabledPluginSlashCommands,
+} from "../../plugins/plugin-slash-commands";
 import { type NshHostContext, NshHostError, type RpcHandler, type SlashCommandInfo } from "../types";
+
+export { BUILTIN_RESERVED_SLASH_COMMANDS };
 
 const COMMON_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = [
 	{
@@ -38,18 +43,6 @@ const COMMON_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = [
 		argumentHint: "<name>",
 	},
 ];
-
-/** Built-in slash command names reserved by the host/Pi runtime (never preempted by plugin commands). */
-export const BUILTIN_RESERVED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
-	...COMMON_BUILTIN_COMMANDS.map((cmd) => cmd.name.toLowerCase()),
-	"export",
-	"settings",
-	"help",
-	"clear",
-	"login",
-	"logout",
-	"model",
-]);
 
 function normalizeCommandName(raw: string): string {
 	return raw.trim().replace(/^\/+/u, "");
