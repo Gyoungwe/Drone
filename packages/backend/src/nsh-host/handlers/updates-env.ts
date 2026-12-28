@@ -13,6 +13,7 @@ import {
 	NSH_HOT_MANIFEST_SIG_FILENAME,
 	type NshHotManifest,
 } from "../nsh-updater-crypto";
+import { readEmbeddedShellBuildNumber } from "../nsh-updater-nshpkg";
 import {
 	DEFAULT_LATEST_DOWNLOAD_BASE_URL,
 	DEFAULT_RELEASE_DOWNLOAD_BASE_URL,
@@ -22,24 +23,24 @@ import {
 } from "../nsh-updater-release";
 import type { SlotSelfCheckFn } from "../nsh-updater-self-check";
 import type { HotSlotsState } from "../nsh-updater-slots";
-import {
-	isUpdateSkipped,
-	readRunningSlotInfo,
-	resolveStagedSlotInfo,
-	resolveUpdatePreferences,
-} from "../nsh-updater-staged";
+import { readRunningSlotInfo, resolveStagedSlotInfo, resolveUpdatePreferences } from "../nsh-updater-staged";
 import type { UiHotSwapParams, UiHotSwapResult } from "../nsh-updater-ui";
 import {
 	type InstallMethod,
 	type NshHostContext,
 	NshHostError,
 	type UpdateChannel,
-	type UpdateLifecycleStage,
 	type UpdateProgressStage,
 	type UpdateStatusSnapshot,
 } from "../types";
 import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import type { HomebrewExecFileFn } from "./updates-homebrew";
+import {
+	deriveLifecycleStage,
+	firstNonEmpty,
+	type HotEligibilityRuntime,
+	isSameShellRollingRedundant,
+} from "./updates-policy";
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
@@ -156,28 +157,17 @@ export function isHotUpdateEligible(
 	shellVersion: string,
 	state: HotSlotsState,
 	channel: UpdateChannel,
+	runtime?: HotEligibilityRuntime,
 ): boolean {
 	if (!isManifestChannelCompatible(manifest, channel)) return false;
 	if (compareSemver(shellVersion, manifest.minShellVersion) < 0) return false;
 	if (compareSemver(manifest.version, shellVersion) < 0) return false;
+	if (runtime?.runningVersion && compareSemver(manifest.version, runtime.runningVersion) < 0) return false;
 	if (manifest.seq <= effectiveHighWaterSeq(state, channel)) return false;
+	if (isSameShellRollingRedundant(manifest, shellVersion, channel, runtime)) return false;
 	const cmpCurrent = compareSemver(manifest.version, currentVersion);
 	if (cmpCurrent > 0) return true;
 	return channel === "rolling" && cmpCurrent === 0;
-}
-
-function deriveLifecycleStage(
-	state: HotSlotsState,
-	channel: UpdateChannel,
-	restartRecommended: boolean,
-): UpdateLifecycleStage {
-	if (restartRecommended) return "ready";
-	const last = state.lastCheckResult;
-	if (!last || isUpdateSkipped(state, channel, last.latestVersion, last.latestSeq)) return "idle";
-	if (last.shellUpgradeRequired || (last.updateAvailable && !last.hotUpdateAvailable)) {
-		return "cold-update-available";
-	}
-	return last.verified && last.hotUpdateAvailable ? "available" : "idle";
 }
 
 function resolveRunningInfoFallback(
@@ -186,14 +176,19 @@ function resolveRunningInfoFallback(
 	runningHotSlot: string | null,
 	currentVersion: string,
 	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
 	slotsDir?: string,
 ) {
-	if (slotsDir) return readRunningSlotInfo(slotsDir, shellVersion, state, env);
+	if (slotsDir) return readRunningSlotInfo(slotsDir, shellVersion, state, env, platform);
 	const matched = Boolean(runningHotSlot && state.activeSlot === runningHotSlot);
 	return {
 		runningSlot: runningHotSlot,
 		runningVersion: matched ? currentVersion : shellVersion,
-		runningSeq: matched ? (state.activeSeq ?? 0) : 0,
+		runningSeq: matched
+			? (state.activeSeq ?? 0)
+			: runningHotSlot
+				? 0
+				: readEmbeddedShellBuildNumber(env, platform),
 		runningCommitSha: matched ? (state.activeCommitSha ?? null) : null,
 	};
 }
@@ -208,29 +203,34 @@ export function buildUpdateStatus(
 	const currentVersion = effectiveVersion(shellVersion, state);
 	const runningHotSlot = env.DRONE_ACTIVE_HOT_SLOT?.trim() || null;
 	const channel: UpdateChannel = state.channel ?? "stable";
-	const hasPendingSlot =
-		compareSemver(currentVersion, shellVersion) > 0 ||
-		(channel === "rolling" &&
-			Boolean(state.activeVersion) &&
-			compareSemver(state.activeVersion ?? "0.0.0", shellVersion) >= 0);
-	const restartRecommended = Boolean(
-		state.activeSlot && hasPendingSlot && runningHotSlot !== state.activeSlot,
-	);
 	const running = resolveRunningInfoFallback(
 		shellVersion,
 		state,
 		runningHotSlot,
 		currentVersion,
 		env,
+		platform,
 		extra?.slotsDir,
 	);
-	const staged = resolveStagedSlotInfo(state, running);
+	const staged = resolveStagedSlotInfo(state, running, shellVersion);
+	const restartRecommended = Boolean(staged.stagedSlot && runningHotSlot !== staged.stagedSlot);
+	const stage = deriveLifecycleStage(state, channel, restartRecommended, shellVersion, staged.stagedVersion);
 	const lastCheck = state.lastCheckResult ?? null;
-	const notesZh =
-		state.stagedNotesZh ?? lastCheck?.notesZh ?? sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
-	const notesEn =
-		state.stagedNotesEn ?? lastCheck?.notesEn ?? sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
-	const changelogEntries = state.stagedChangelog ?? lastCheck?.changelogEntries;
+	const useStagedNotes = Boolean(staged.stagedSlot) && stage !== "cold-update-available";
+	const fallbackNotes = sanitizeChangelogMarkdown(lastCheck?.releaseNotes ?? "");
+	const notesZh = firstNonEmpty(
+		useStagedNotes ? state.stagedNotesZh : null,
+		lastCheck?.notesZh,
+		fallbackNotes,
+	);
+	const notesEn = firstNonEmpty(
+		useStagedNotes ? state.stagedNotesEn : null,
+		lastCheck?.notesEn,
+		fallbackNotes,
+	);
+	const changelogEntries =
+		(useStagedNotes && state.stagedChangelog?.length ? state.stagedChangelog : undefined) ??
+		lastCheck?.changelogEntries;
 	return {
 		currentVersion,
 		shellVersion,
@@ -241,18 +241,18 @@ export function buildUpdateStatus(
 		homebrewAvailable: findHomebrewBinary(env, platform) !== null,
 		lastCheckedAt: state.lastCheckedAt,
 		lastAppliedAt: state.lastAppliedAt,
-		lastResult: state.lastCheckResult ?? null,
+		lastResult: lastCheck,
 		restartRecommended,
 		channel,
 		activeSeq: state.activeSeq ?? 0,
 		activeCommitSha: state.activeCommitSha ?? null,
 		uiHotApplied: state.uiHotApplied ?? false,
-		stage: deriveLifecycleStage(state, channel, restartRecommended),
+		stage,
 		...running,
 		...staged,
 		notesZh,
 		notesEn,
-		changelogMarkdown: notesZh || notesEn,
+		changelogMarkdown: firstNonEmpty(notesZh, notesEn),
 		...(changelogEntries ? { changelogEntries } : {}),
 		preferences: resolveUpdatePreferences(state),
 		skippedVersion: state.skippedVersion ?? null,

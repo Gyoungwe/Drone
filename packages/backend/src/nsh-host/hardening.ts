@@ -126,7 +126,7 @@ export function resolveHostLayout(options: ResolveHostLayoutOptions = {}): HostL
 	const selfDir = dirname(fileURLToPath(rawEntryUrl));
 	const explicitBundleDir = env.DRONE_NSH_HOST_BUNDLE_DIR?.trim();
 	const hasSibling = (options.exists ?? existsSync)(join(selfDir, "host-manifest.json"));
-	if (env.DRONE_NSH_PACKAGED === "1" || Boolean(explicitBundleDir) || hasSibling) {
+	if (env.DRONE_NSH_PACKAGED === "1" || explicitBundleDir || hasSibling) {
 		const bundleDir = explicitBundleDir ? resolve(explicitBundleDir) : selfDir;
 		return {
 			mode: "packaged",
@@ -314,6 +314,7 @@ function shouldKeepUpdateEnv(
 	if (key === "DRONE_SHELL_VERSION") return /^v?\d+\.\d+\.\d+/.test(trimmed);
 	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
 	if (key === "DRONE_ACTIVE_HOT_SLOT") return SAFE_ENTRY_RE.test(trimmed) && !trimmed.includes("..");
+	if (key === "DRONE_NSH_HOST_SHA256") return /^[0-9a-f]{64}$/i.test(trimmed);
 	if (key === "DRONE_NSH_UI_DIR" || key === "DRONE_APP_EXEC_PATH") {
 		if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
 		const abs = isAbsolute(trimmed) || /^[A-Za-z]:[\\/]/.test(trimmed);

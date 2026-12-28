@@ -11,6 +11,7 @@ import { DEFAULT_LATEST_DOWNLOAD_BASE_URL, DEFAULT_ROLLING_DOWNLOAD_BASE_URL } f
 import type { HotSlotsState } from "../nsh-updater-slots";
 import { readRunningSlotInfo } from "../nsh-updater-staged";
 import { sanitizeChangelogMarkdown, truncateUtf8 } from "./updates-changelog-sanitize";
+import { firstNonEmpty } from "./updates-policy";
 
 export { sanitizeChangelogMarkdown } from "./updates-changelog-sanitize";
 
@@ -20,6 +21,8 @@ const MAX_CHANGELOG_ENTRIES = 30;
 const MAX_MERGED_BYTES = 32 * 1024;
 const MAX_ROLLING_DISPLAY = 10;
 const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const PLACEHOLDER_ZH = "常规稳定性维护与底层依赖优化";
+const PLACEHOLDER_EN = "Routine stability improvements and maintenance";
 
 function safeParseJsonNoProto(rawText: string): unknown {
 	return JSON.parse(rawText, (key, value) => (UNSAFE_JSON_KEYS.has(key) ? undefined : value));
@@ -103,7 +106,13 @@ export function notesSince(
 	const matched = entries.filter((entry) => {
 		if (channel === "rolling") {
 			const seq = entry.seq ?? 0;
-			return seq > fromSeq && (toSeq <= 0 || seq <= toSeq);
+			if (!(seq > fromSeq && (toSeq <= 0 || seq <= toSeq))) return false;
+			try {
+				if (compareSemver(entry.version, fromVersion) < 0) return false;
+				return toSeq > 0 || !toVersion || compareSemver(entry.version, toVersion) <= 0;
+			} catch {
+				return false;
+			}
 		}
 		try {
 			return compareSemver(entry.version, fromVersion) > 0 && compareSemver(entry.version, toVersion) <= 0;
@@ -199,6 +208,55 @@ export async function fetchChangelogEntries(params: {
 	}
 }
 
+function isPlaceholderRollingEntry(entry: UpdateChangelogEntry): boolean {
+	const zh = entry.notesZh.trim();
+	const en = entry.notesEn.trim();
+	const zhPlaceholder = !zh || zh === PLACEHOLDER_ZH;
+	const enPlaceholder = !en || en === PLACEHOLDER_EN;
+	return zhPlaceholder && enPlaceholder;
+}
+
+function mergeCrossReleaseChangelog(
+	stableEntries: readonly UpdateChangelogEntry[],
+	rollingMatched: readonly UpdateChangelogEntry[],
+	lang: "zh" | "en",
+): { readonly markdown: string; readonly entries: readonly UpdateChangelogEntry[] } {
+	const maxStableVersion = stableEntries[0]?.version ?? null;
+	const seenBodies = new Set(stableEntries.map((e) => `${e.notesZh.trim()}\u0000${e.notesEn.trim()}`));
+	const filteredRolling = rollingMatched.filter((entry) => {
+		if (isPlaceholderRollingEntry(entry)) return false;
+		if (maxStableVersion) {
+			try {
+				if (compareSemver(entry.version, maxStableVersion) < 0) return false;
+			} catch {
+				return false;
+			}
+		}
+		const key = `${entry.notesZh.trim()}\u0000${entry.notesEn.trim()}`;
+		if (seenBodies.has(key)) return false;
+		seenBodies.add(key);
+		return true;
+	});
+	const combined = [...stableEntries, ...filteredRolling];
+	const blocks = [
+		...stableEntries.map((e) => formatEntryBlock(e, "stable", lang)),
+		...filteredRolling.map((e) => formatEntryBlock(e, "rolling", lang)),
+	];
+	return {
+		markdown: truncateUtf8(blocks.join("\n\n").trim(), MAX_MERGED_BYTES),
+		entries: combined,
+	};
+}
+
+function isCrossStableUpgrade(baseResult: UpdateCheckResult, fromVersion: string): boolean {
+	if (baseResult.shellUpgradeRequired) return true;
+	try {
+		return compareSemver(baseResult.latestVersion, fromVersion) > 0;
+	} catch {
+		return false;
+	}
+}
+
 export async function enrichCheckWithChangelog(params: {
 	readonly baseResult: UpdateCheckResult;
 	readonly slotsDir: string;
@@ -206,13 +264,20 @@ export async function enrichCheckWithChangelog(params: {
 	readonly state: HotSlotsState;
 	readonly channel: UpdateChannel;
 	readonly env: NodeJS.ProcessEnv;
+	readonly platform?: NodeJS.Platform;
 	readonly fetchImpl?: UpdateFetch;
 	readonly loopbackBaseUrl?: string;
 	readonly releaseNotes: string;
 	readonly toSeq: number;
 	readonly signal?: AbortSignal;
 }): Promise<UpdateCheckResult> {
-	const running = readRunningSlotInfo(params.slotsDir, params.shellVersion, params.state, params.env);
+	const running = readRunningSlotInfo(
+		params.slotsDir,
+		params.shellVersion,
+		params.state,
+		params.env,
+		params.platform,
+	);
 	const entries = await fetchChangelogEntries({
 		slotsDir: params.slotsDir,
 		channel: params.channel,
@@ -226,11 +291,33 @@ export async function enrichCheckWithChangelog(params: {
 	const zh = notesSince(entries, fv, fs, toV, params.toSeq, params.channel, "zh");
 	const en = notesSince(entries, fv, fs, toV, params.toSeq, params.channel, "en");
 	const fallback = sanitizeChangelogMarkdown(params.releaseNotes);
+	if (params.channel === "rolling" && isCrossStableUpgrade(params.baseResult, fv)) {
+		const stableRaw = await fetchChangelogEntries({
+			slotsDir: params.slotsDir,
+			channel: "stable",
+			env: params.env,
+			fetchImpl: params.fetchImpl,
+			loopbackBaseUrl: params.loopbackBaseUrl,
+			signal: params.signal,
+		}).catch(() => []);
+		const stableZh = notesSince(stableRaw, fv, 0, toV, 0, "stable", "zh");
+		if (stableZh.entries.length > 0) {
+			const mergedZh = mergeCrossReleaseChangelog(stableZh.entries, zh.entries, "zh");
+			const mergedEn = mergeCrossReleaseChangelog(stableZh.entries, en.entries, "en");
+			return {
+				...params.baseResult,
+				notesZh: firstNonEmpty(mergedZh.markdown, fallback),
+				notesEn: firstNonEmpty(mergedEn.markdown, fallback),
+				changelogMarkdown: firstNonEmpty(mergedZh.markdown, mergedEn.markdown, fallback),
+				changelogEntries: mergedZh.entries,
+			};
+		}
+	}
 	return {
 		...params.baseResult,
-		notesZh: zh.markdown || fallback,
-		notesEn: en.markdown || fallback,
-		changelogMarkdown: zh.markdown || en.markdown || fallback,
+		notesZh: firstNonEmpty(zh.markdown, fallback),
+		notesEn: firstNonEmpty(en.markdown, fallback),
+		changelogMarkdown: firstNonEmpty(zh.markdown, en.markdown, fallback),
 		...(zh.entries.length > 0 ? { changelogEntries: zh.entries } : {}),
 	};
 }

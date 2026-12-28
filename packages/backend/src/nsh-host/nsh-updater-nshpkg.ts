@@ -13,7 +13,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, posix, resolve, sep, win32 } from "node:path";
-import { computeSha256Hex, constantTimeHexEqual, MAX_UI_BUNDLE_BYTES } from "./nsh-updater-crypto";
+import {
+	computeSha256Hex,
+	constantTimeHexEqual,
+	MAX_UI_BUILD,
+	MAX_UI_BUNDLE_BYTES,
+} from "./nsh-updater-crypto";
 import {
 	assertSafeTargetDirChain,
 	assertTargetFileNotSymlink,
@@ -34,6 +39,14 @@ export { DRONE_APP_ID, NEXT_NSHPKG_FILENAME, type StagedFileIdentity, UPDATES_SU
 export const NSH_UPDATER_CONFIG_FILENAME = "nsh-updater.json";
 
 const MAX_UPDATER_CONFIG_BYTES = 256 * 1024;
+const APP_BUNDLE_CONTENTS_RE = /\.app[\\/]contents(?:[\\/]|$)/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+export interface RemoveStagedUiNshPackageOptions {
+	readonly platform?: NodeJS.Platform;
+	readonly allowedNextPath?: string | null;
+	readonly forbiddenUiDir?: string;
+}
 
 export interface ApplyUiNshPackageParams {
 	readonly pkgBuffer: Uint8Array;
@@ -52,6 +65,47 @@ export interface ApplyUiNshPackageResult {
 	readonly stagedIdentity: StagedFileIdentity;
 }
 
+interface EmbeddedUpdaterConfig {
+	readonly id?: unknown;
+	readonly build?: unknown;
+	readonly packages?: { readonly roots?: unknown };
+}
+
+function readEmbeddedUpdaterConfig(
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+): EmbeddedUpdaterConfig | null {
+	const rawUiDir = env.DRONE_NSH_UI_DIR;
+	if (!isSafeAbsoluteBase(rawUiDir, platform)) return null;
+	const uiDir = resolve(rawUiDir);
+	const assetsDir = join(uiDir, "assets");
+	const configPath = join(assetsDir, NSH_UPDATER_CONFIG_FILENAME);
+	let fd: number | null = null;
+	try {
+		const chain = inspectExistingPathChain(configPath, platform);
+		if (chain.missingSegments.length > 0) return null;
+		if (!isRegularNonSymlink(uiDir, "dir") || !isRegularNonSymlink(assetsDir, "dir")) return null;
+		const preStat = lstatSync(configPath);
+		if (preStat.isSymbolicLink() || !preStat.isFile()) return null;
+		if (preStat.size <= 0 || preStat.size > MAX_UPDATER_CONFIG_BYTES) return null;
+		const realUiDir = realpathSync(uiDir);
+		const realConfigPath = realpathSync(configPath);
+		if (!realConfigPath.startsWith(`${realUiDir}${sep}`)) return null;
+		fd = openSync(configPath, OPEN_READ_NOFOLLOW);
+		const fdStat = fstatSync(fd);
+		if (!fdStat.isFile() || fdStat.size <= 0 || fdStat.size > MAX_UPDATER_CONFIG_BYTES) return null;
+		if (!sameFileIdentity(preStat, fdStat)) return null;
+		const parsed = JSON.parse(readFileSync(fd, "utf8")) as EmbeddedUpdaterConfig;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+		if (parsed.id !== DRONE_APP_ID) return null;
+		return parsed;
+	} catch {
+		return null;
+	} finally {
+		closeQuietly(fd);
+	}
+}
+
 /**
  * Read-only check verifying that the running shell embeds a valid `assets/nsh-updater.json`
  * trusting at least one root key for `ai.drone.desktop`, using symlink-safe ancestor checks,
@@ -61,41 +115,28 @@ export function hasEmbeddedNshPkgTrust(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): boolean {
-	const rawUiDir = env.DRONE_NSH_UI_DIR;
-	if (!isSafeAbsoluteBase(rawUiDir, platform)) return false;
-	const uiDir = resolve(rawUiDir);
-	const assetsDir = join(uiDir, "assets");
-	const configPath = join(assetsDir, NSH_UPDATER_CONFIG_FILENAME);
-	let fd: number | null = null;
-	try {
-		const chain = inspectExistingPathChain(configPath, platform);
-		if (chain.missingSegments.length > 0) return false;
-		if (!isRegularNonSymlink(uiDir, "dir") || !isRegularNonSymlink(assetsDir, "dir")) return false;
-		const preStat = lstatSync(configPath);
-		if (preStat.isSymbolicLink() || !preStat.isFile()) return false;
-		if (preStat.size <= 0 || preStat.size > MAX_UPDATER_CONFIG_BYTES) return false;
-		const realUiDir = realpathSync(uiDir);
-		const realConfigPath = realpathSync(configPath);
-		if (!realConfigPath.startsWith(`${realUiDir}${sep}`)) return false;
-		fd = openSync(configPath, OPEN_READ_NOFOLLOW);
-		const fdStat = fstatSync(fd);
-		if (!fdStat.isFile() || fdStat.size <= 0 || fdStat.size > MAX_UPDATER_CONFIG_BYTES) return false;
-		if (!sameFileIdentity(preStat, fdStat)) return false;
-		const parsed = JSON.parse(readFileSync(fd, "utf8")) as {
-			id?: unknown;
-			packages?: { roots?: unknown };
-		};
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-		if (parsed.id !== DRONE_APP_ID) return false;
-		const roots = parsed.packages?.roots;
-		return (
-			Array.isArray(roots) && roots.length > 0 && roots.every((r) => typeof r === "string" && r.trim() !== "")
-		);
-	} catch {
-		return false;
-	} finally {
-		closeQuietly(fd);
-	}
+	const parsed = readEmbeddedUpdaterConfig(env, platform);
+	if (!parsed) return false;
+	const roots = parsed.packages?.roots;
+	return (
+		Array.isArray(roots) && roots.length > 0 && roots.every((r) => typeof r === "string" && r.trim() !== "")
+	);
+}
+
+/**
+ * Reads the embedded positive u32 `build` number from `DRONE_NSH_UI_DIR/assets/nsh-updater.json`
+ * using the same symlink-safe `O_NOFOLLOW` + `(dev, ino)` verification. Returns `0` if absent/invalid.
+ */
+export function readEmbeddedShellBuildNumber(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): number {
+	const parsed = readEmbeddedUpdaterConfig(env, platform);
+	if (!parsed) return 0;
+	const build = parsed.build;
+	return typeof build === "number" && Number.isSafeInteger(build) && build > 0 && build <= MAX_UI_BUILD
+		? build
+		: 0;
 }
 
 export function resolveNshPkgBaseDir(
@@ -228,32 +269,107 @@ function restoreQuarantinedWithoutClobber(quarantinePath: string, targetPath: st
 	}
 }
 
+function isValidStagedNextPkgPath(resolvedTarget: string): boolean {
+	const updatesDir = dirname(resolvedTarget);
+	return (
+		basename(resolvedTarget) === NEXT_NSHPKG_FILENAME &&
+		basename(updatesDir) === UPDATES_SUBDIR &&
+		basename(dirname(updatesDir)) === DRONE_APP_ID
+	);
+}
+
+function resolveConfinedRemovalTarget(
+	targetPath: string,
+	opts?: RemoveStagedUiNshPackageOptions,
+): string | null {
+	const platform = opts?.platform ?? process.platform;
+	if (!isSafeAbsoluteBase(targetPath, platform)) return null;
+	const resolvedTarget = resolve(targetPath);
+	if (!isValidStagedNextPkgPath(resolvedTarget)) return null;
+	const chain = inspectExistingPathChain(resolvedTarget, platform);
+	if (chain.missingSegments.length > 0) return null;
+	const realUpdatesDir = realpathSync(dirname(resolvedTarget));
+	if (APP_BUNDLE_CONTENTS_RE.test(realUpdatesDir) || APP_BUNDLE_CONTENTS_RE.test(resolvedTarget)) {
+		return null;
+	}
+	if (opts?.forbiddenUiDir) {
+		if (!isSafeAbsoluteBase(opts.forbiddenUiDir, platform)) return null;
+		const resolvedUi = resolve(opts.forbiddenUiDir);
+		if (lstatOrNull(resolvedUi)) {
+			inspectExistingPathChain(resolvedUi, platform);
+			const realUi = realpathSync(resolvedUi);
+			if (realUpdatesDir === realUi || realUpdatesDir.startsWith(`${realUi}${sep}`)) return null;
+		} else if (realUpdatesDir === resolvedUi || realUpdatesDir.startsWith(`${resolvedUi}${sep}`)) {
+			return null;
+		}
+	}
+	if (opts?.allowedNextPath !== undefined) {
+		if (!opts.allowedNextPath || !isSafeAbsoluteBase(opts.allowedNextPath, platform)) return null;
+		const resolvedAllowed = resolve(opts.allowedNextPath);
+		if (!isValidStagedNextPkgPath(resolvedAllowed)) return null;
+		inspectExistingPathChain(resolvedAllowed, platform);
+		if (realpathSync(dirname(resolvedAllowed)) !== realUpdatesDir) return null;
+	}
+	return join(realUpdatesDir, NEXT_NSHPKG_FILENAME);
+}
+
 /**
- * Rollback cleanup removing a just-staged `next.nshpkg` only after atomically moving it
- * into a private quarantine name and proving exact `(dev, ino)` identity and SHA-256 match.
+ * Rollback cleanup removing a just-staged `next.nshpkg` only after verifying path confinement,
+ * symlink-free ancestors, size bounds, atomic quarantine move, exact `(dev, ino)` identity,
+ * and SHA-256 match.
  */
 export function removeStagedUiNshPackage(
 	targetPath: string,
 	expectedSha256: string,
 	stagedIdentity: StagedFileIdentity,
+	opts?: RemoveStagedUiNshPackageOptions,
 ): void {
-	const quarantinePath = `${targetPath}.rollback-${process.pid}-${randomBytes(4).toString("hex")}`;
+	if (!SHA256_HEX_RE.test(expectedSha256)) return;
+	let safeTarget: string | null = null;
+	try {
+		safeTarget = resolveConfinedRemovalTarget(targetPath, opts);
+	} catch {
+		return;
+	}
+	if (!safeTarget) return;
+	const quarantinePath = `${safeTarget}.rollback-${process.pid}-${randomBytes(4).toString("hex")}`;
 	let fd: number | null = null;
 	try {
-		const pre = lstatOrNull(targetPath);
-		if (!pre || pre.isSymbolicLink() || !pre.isFile() || !sameFileIdentity(pre, stagedIdentity)) return;
-		renameSync(targetPath, quarantinePath);
+		const pre = lstatOrNull(safeTarget);
+		if (
+			!pre ||
+			pre.isSymbolicLink() ||
+			!pre.isFile() ||
+			pre.size <= 0 ||
+			pre.size > MAX_UI_BUNDLE_BYTES ||
+			!sameFileIdentity(pre, stagedIdentity)
+		) {
+			return;
+		}
+		renameSync(safeTarget, quarantinePath);
 		const qStat = lstatOrNull(quarantinePath);
-		if (!qStat || qStat.isSymbolicLink() || !qStat.isFile() || !sameFileIdentity(qStat, stagedIdentity)) {
-			restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+		if (
+			!qStat ||
+			qStat.isSymbolicLink() ||
+			!qStat.isFile() ||
+			qStat.size <= 0 ||
+			qStat.size > MAX_UI_BUNDLE_BYTES ||
+			!sameFileIdentity(qStat, stagedIdentity)
+		) {
+			restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 			return;
 		}
 		fd = openSync(quarantinePath, OPEN_READ_NOFOLLOW);
 		const fdStat = fstatSync(fd);
-		if (!fdStat.isFile() || !sameFileIdentity(fdStat, stagedIdentity)) {
+		if (
+			!fdStat.isFile() ||
+			fdStat.size <= 0 ||
+			fdStat.size > MAX_UI_BUNDLE_BYTES ||
+			!sameFileIdentity(fdStat, stagedIdentity)
+		) {
 			closeQuietly(fd);
 			fd = null;
-			restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+			restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 			return;
 		}
 		const actual = computeSha256Hex(readFileSync(fd));
@@ -262,10 +378,10 @@ export function removeStagedUiNshPackage(
 		if (constantTimeHexEqual(actual, expectedSha256)) {
 			rmSync(quarantinePath, { force: true });
 		} else {
-			restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+			restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 		}
 	} catch {
 		closeQuietly(fd);
-		if (lstatOrNull(quarantinePath) !== null) restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+		if (lstatOrNull(quarantinePath) !== null) restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 	}
 }

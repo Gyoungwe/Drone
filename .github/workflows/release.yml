@@ -413,11 +413,25 @@ jobs:
             echo "::notice::NSH_PKG_RELEASE_KEY/NSH_PKG_RELEASE_CERT not configured; skipping optional stable .nshpkg."
           fi
           unset NSH_PKG_RELEASE_KEY NSH_PKG_RELEASE_CERT
+          STABLE_NOTES="$(node --input-type=module -e '
+            import fs from "node:fs";
+            import { parseBilingualReleaseBody, buildCompactNotes } from "./scripts/generate-update-changelog.mjs";
+            const [version, tag] = process.argv.slice(1);
+            let raw = "";
+            if (/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag ?? "")) {
+              const file = `docs/releases/${tag}.md`;
+              const st = fs.lstatSync(file, { throwIfNoEntry: false });
+              if (st && !st.isSymbolicLink() && st.isFile()) raw = fs.readFileSync(file, "utf8");
+            }
+            const notesZh = raw ? parseBilingualReleaseBody(raw).notesZh : "";
+            process.stdout.write(buildCompactNotes({ version, notesZh }, 1800));
+          ' "$VERSION" "$RELEASE_TAG")"
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \
             --channel stable \
             --key-id v1 \
             --source-dir .local/nsh-stage/host \
+            --notes "$STABLE_NOTES" \
             "${UI_NSHPKG_ARGS[@]}" \
             --out-dir dist-nsh/hot-update
 
