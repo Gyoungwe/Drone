@@ -6,6 +6,7 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { DronePluginManifest } from "./manifest";
 import { SCIENCE_PACKS, type SciencePackDefinition } from "./science-packs";
+import { getScienceSkillLabel } from "./science-skill-labels";
 
 export interface IndexedPluginCommand {
 	readonly command: string;
@@ -115,6 +116,10 @@ export function toPackMcpDtos(pack: SciencePackDefinition): readonly PluginMcpSe
 	}));
 }
 
+function packRequiresAccount(pack: SciencePackDefinition): boolean {
+	return pack.requiresAccount === true || pack.providers.some((p) => p.required);
+}
+
 export function filterCatalogPacks(
 	installedByKey: ReadonlyMap<string, string>,
 	input?: PluginsCatalogInput,
@@ -123,7 +128,7 @@ export function filterCatalogPacks(
 	const cat = input?.category?.trim().toLowerCase() ?? "";
 	return SCIENCE_PACKS.filter((pack) => {
 		if (cat && !pack.category.some((c) => c.toLowerCase().includes(cat)) && pack.packId !== cat) return false;
-		if (input?.requiresAccount === false && pack.providers.some((p) => p.required)) return false;
+		if (input?.requiresAccount === false && packRequiresAccount(pack)) return false;
 		if (input?.hasViews === true && pack.views.length === 0) return false;
 		if (!q) return true;
 		const hay = [
@@ -132,6 +137,7 @@ export function filterCatalogPacks(
 			...pack.category,
 			...pack.description,
 			pack.sourcesSummary,
+			pack.sourceDisplay,
 			...pack.commands.map((c) => c.name),
 			...pack.skills,
 		]
@@ -147,14 +153,16 @@ export function filterCatalogPacks(
 		category: pack.category,
 		description: pack.description,
 		sourcesSummary: pack.sourcesSummary,
+		sourceDisplay: pack.sourceDisplay,
 		version: pack.version,
 		license: pack.license,
 		prompts: pack.prompts,
+		promptItems: pack.promptItems,
 		commands: pack.commands,
 		skillCount: pack.skills.length,
 		mcpCount: pack.mcpServers.length,
 		viewCount: pack.views.length,
-		requiresAccount: pack.providers.some((p) => p.required),
+		requiresAccount: packRequiresAccount(pack),
 		installed: installedByKey.has(pack.pluginKey),
 		...(installedByKey.has(pack.pluginKey) ? { installId: installedByKey.get(pack.pluginKey) } : {}),
 	}));
@@ -184,13 +192,16 @@ export function buildBuiltinPackManifest(pack: SciencePackDefinition): DronePlug
 		license: pack.license,
 		prompts: pack.prompts,
 		commands: pack.commands,
-		skills: pack.skills.map((id) => ({
-			id,
-			name: id,
-			relativePath: `skills/${id}`,
-			hasScripts: false,
-			license: pack.license,
-		})),
+		skills: pack.skills.map((id) => {
+			const label = getScienceSkillLabel(id);
+			return {
+				id,
+				name: label ? label.name[0] : id,
+				relativePath: `skills/${id}`,
+				hasScripts: false,
+				license: pack.license,
+			};
+		}),
 		providers: pack.providers,
 		mcpServers: pack.mcpServers.map((s) => ({
 			id: s.id,

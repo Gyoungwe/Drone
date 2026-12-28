@@ -227,7 +227,13 @@ describe("SidecarSecurityProxy isolation, artifacts, and shutdown", () => {
 		const reviewRes = await sendHttp(started.port, {
 			method: "POST",
 			path: "/_sidecar/send-message",
-			headers: { Host: host, Origin: started.origin, Cookie: cookie, "X-Drone-CSRF": ticket.csrfToken },
+			headers: {
+				Host: host,
+				Origin: started.origin,
+				Cookie: cookie,
+				"Content-Type": "application/json",
+				"X-Drone-CSRF": ticket.csrfToken,
+			},
 			body: JSON.stringify({ reviewSnippet: "Verify p.14 claim", locator: "p.14", viewId: "citations" }),
 		});
 		expect(reviewRes.statusCode).toBe(200);

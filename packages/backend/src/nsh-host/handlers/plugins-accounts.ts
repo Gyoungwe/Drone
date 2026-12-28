@@ -24,7 +24,7 @@ import { GrantService } from "../../plugins/grant-service";
 import { OAuthBroker } from "../../plugins/oauth-broker";
 import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import { PluginRegistryStore } from "../../plugins/registry";
-import type { PluginSecurityRuntime } from "../../plugins/runtime-wiring";
+import { type PluginSecurityRuntime, resolveServerIdsForConsumer } from "../../plugins/runtime-wiring";
 import { getSciencePack } from "../../plugins/science-packs";
 import { hostMcpTransportPool } from "../../session-engine/mcp-transport-pool";
 import { localFileKeyProtector } from "../../storage/host-signing-key";
@@ -63,10 +63,35 @@ function emitChanged(
 		readonly provider?: string;
 		readonly accountId?: string;
 		readonly grantId?: string;
-		readonly status?: PluginGrantStatus;
+		readonly status?: PluginGrantStatus | "failed";
+		readonly error?: string;
 	},
 ): void {
 	ctx.emitEvent({ type: "accounts.changed", ...p });
+}
+
+function normalizeConsumerId(agentDir: string, rawConsumerId: string | undefined): string | undefined {
+	const trimmed = rawConsumerId?.trim();
+	if (!trimmed) return undefined;
+	const rec = new PluginRegistryStore(agentDir)
+		.read()
+		.plugins.find((p) => p.installId === trimmed || p.pluginKey === trimmed);
+	return rec ? rec.pluginKey : trimmed;
+}
+
+async function disposeServersForConsumers(
+	agentDir: string,
+	consumerIds: Iterable<string>,
+	provider?: string,
+): Promise<void> {
+	const registry = new PluginRegistryStore(agentDir);
+	const serverIds = new Set<string>();
+	for (const cid of consumerIds) {
+		for (const sid of resolveServerIdsForConsumer(registry, cid, provider)) {
+			serverIds.add(sid);
+		}
+	}
+	for (const sid of serverIds) await hostMcpTransportPool.disposeServer(sid);
 }
 
 function deriveStatus(required: readonly string[], grants: readonly GrantSummaryDto[]): PluginAccountStatus {
@@ -85,15 +110,27 @@ export function createPluginAccountResolver(
 	const registry = new PluginRegistryStore(agentDir);
 	return {
 		async resolve(pluginKey: string, cwd?: string) {
-			const record = registry.read().plugins.find((p) => p.pluginKey === pluginKey);
-			const pack = getSciencePack(pluginKey);
+			const record = registry
+				.read()
+				.plugins.find((p) => p.pluginKey === pluginKey || p.installId === pluginKey);
+			const canonicalKey = record?.pluginKey ?? pluginKey;
+			const pack = getSciencePack(canonicalKey);
 			const reqs = record?.manifest.providers ?? [];
 			const providerIds = new Set<string>(reqs.map((p) => canonicalizeProviderId(p.provider)));
 			if (providerIds.size === 0 && pack)
 				for (const id of pack.providerIds) providerIds.add(canonicalizeProviderId(id));
-			const grants = deps.grantService
-				.listGrants({ consumerId: pluginKey, projectCwd: cwd })
-				.grants.filter((g) => providerIds.size === 0 || providerIds.has(g.provider));
+			const consumerIds = new Set<string>([canonicalKey, pluginKey]);
+			if (record?.installId) consumerIds.add(record.installId);
+			const seenGrantIds = new Set<string>();
+			const grants: GrantSummaryDto[] = [];
+			for (const cid of consumerIds) {
+				for (const g of deps.grantService.listGrants({ consumerId: cid, projectCwd: cwd }).grants) {
+					if (seenGrantIds.has(g.grantId)) continue;
+					if (providerIds.size > 0 && !providerIds.has(g.provider)) continue;
+					seenGrantIds.add(g.grantId);
+					grants.push(g);
+				}
+			}
 			const accounts = (await deps.accountStore.listAccounts()).accounts.filter((a) =>
 				providerIds.has(a.provider),
 			);
@@ -119,6 +156,7 @@ async function handleConnect(
 	if (!provider) throw new NshHostError("INVALID_ARGS", "provider is required");
 	const policy = getTrustedProvider(provider);
 
+	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId);
 	if (input.method === "oauth" && !input.secret?.trim()) {
 		return startPluginOAuthLoopbackConnect(
 			ctx,
@@ -131,7 +169,7 @@ async function handleConnect(
 				onChanged: (payload) => emitChanged(ctx, payload),
 			},
 			provider,
-			input,
+			{ ...input, ...(normalizedConsumerId ? { consumerId: normalizedConsumerId } : {}) },
 		);
 	}
 
@@ -150,12 +188,12 @@ async function handleConnect(
 					? { accessToken: secretVal }
 					: { apiKey: secretVal, ...(input.metadata ? { extra: input.metadata } : {}) },
 	});
-	const grant = input.consumerId?.trim()
+	const grant = normalizedConsumerId
 		? await deps.grantService.createGrant({
 				accountId: saved.account.accountId,
 				provider,
 				consumerKind: input.consumerKind ?? "plugin",
-				consumerId: input.consumerId.trim(),
+				consumerId: normalizedConsumerId,
 				scope: input.scope ?? (input.projectCwd ? "project" : "global"),
 				projectCwd: input.projectCwd ?? null,
 				domains: input.domains?.length ? input.domains : (policy?.allowedDomains ?? []),
@@ -217,7 +255,7 @@ async function handleDisconnect(
 		}
 		revokedGrantIds.push(...(await deps.grantService.revokeGrants({ provider })));
 	}
-	for (const cid of affectedConsumers) await hostMcpTransportPool.disposeServer(cid);
+	await disposeServersForConsumers(ctx.agentDir, affectedConsumers, provider);
 	emitChanged(ctx, {
 		scope: "global",
 		revision: await deps.accountStore.getRevision(),
@@ -271,9 +309,20 @@ async function handleSwitch(
 			`Account "${acct.accountId}" belongs to provider "${acct.provider}", not "${requestedProvider}"`,
 		);
 	}
-	const switched = await deps.grantService.switchAccount(input);
+	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId) ?? input.consumerId;
+	const existingDirect = deps.grantService.listGrants({
+		provider: requestedProvider,
+		consumerId: input.consumerId,
+		projectCwd: input.projectCwd,
+	}).grants;
+	const targetConsumerId = existingDirect.length > 0 ? input.consumerId : normalizedConsumerId;
+	const switched = await deps.grantService.switchAccount({ ...input, consumerId: targetConsumerId });
 	await deps.securityRuntime?.warmAccount(switched.grant.accountId);
-	await hostMcpTransportPool.disposeServer(input.consumerId);
+	await disposeServersForConsumers(
+		ctx.agentDir,
+		[input.consumerId, targetConsumerId],
+		switched.grant.provider,
+	);
 	emitChanged(ctx, {
 		scope: switched.grant.scope,
 		revision: switched.generation,
@@ -301,7 +350,7 @@ export function createPluginAccountHandlers(
 			const consumers = new Set(deps.grantService.listGrants(input).grants.map((g) => g.consumerId));
 			if (input.consumerId) consumers.add(input.consumerId);
 			const revokedGrantIds = await deps.grantService.revokeGrants(input);
-			for (const cid of consumers) await hostMcpTransportPool.disposeServer(cid);
+			await disposeServersForConsumers(ctx.agentDir, consumers, input.provider);
 			emitChanged(ctx, {
 				scope: input.projectCwd ? "project" : "global",
 				revision: deps.grantService.getGeneration(),

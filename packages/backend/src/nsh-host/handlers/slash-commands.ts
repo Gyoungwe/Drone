@@ -1,5 +1,11 @@
 import type { SlashCommandInfo as SharedSlashCommandInfo } from "@drone/shared";
+import {
+	BUILTIN_RESERVED_SLASH_COMMANDS,
+	collectEnabledPluginSlashCommands,
+} from "../../plugins/plugin-slash-commands";
 import { type NshHostContext, NshHostError, type RpcHandler, type SlashCommandInfo } from "../types";
+
+export { BUILTIN_RESERVED_SLASH_COMMANDS };
 
 const COMMON_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = [
 	{
@@ -47,7 +53,10 @@ function mapSource(source: SharedSlashCommandInfo["source"]): SlashCommandInfo["
 	return source;
 }
 
-function mergeSlashCommands(rawCommands: readonly SharedSlashCommandInfo[]): SlashCommandInfo[] {
+function mergeSlashCommands(
+	rawCommands: readonly SharedSlashCommandInfo[],
+	pluginCommands: readonly SlashCommandInfo[] = [],
+): SlashCommandInfo[] {
 	const merged = new Map<string, SlashCommandInfo>();
 	for (const cmd of COMMON_BUILTIN_COMMANDS) {
 		merged.set(cmd.name.toLowerCase(), cmd);
@@ -65,6 +74,13 @@ function mergeSlashCommands(rawCommands: readonly SharedSlashCommandInfo[]): Sla
 			source: mapSource(raw.source),
 			...(argumentHint ? { argumentHint } : {}),
 		});
+	}
+	for (const cmd of pluginCommands) {
+		const name = normalizeCommandName(cmd.name);
+		if (!name) continue;
+		const key = name.toLowerCase();
+		if (merged.has(key)) continue;
+		merged.set(key, { ...cmd, name });
 	}
 	return [...merged.values()];
 }
@@ -102,13 +118,14 @@ export function slashCommandHandlers(ctx: NshHostContext): Record<string, RpcHan
 			}
 			const sessionId = typeof rawSessionId === "string" ? rawSessionId.trim() : "";
 			const cwd = typeof rawCwd === "string" && rawCwd.trim() ? rawCwd.trim() : ctx.defaultCwd;
-			const isActive =
-				Boolean(sessionId) &&
-				sessions.listActiveSessionRuntime().some((runtime) => runtime.sessionId === sessionId);
-			const rawCommands = isActive
+			const activeRuntime = sessionId
+				? sessions.listActiveSessionRuntime().find((runtime) => runtime.sessionId === sessionId)
+				: undefined;
+			const rawCommands = activeRuntime
 				? await sessions.listSlashCommands(sessionId)
 				: await sessions.listSlashCommandsForCwd(cwd);
-			return mergeSlashCommands(rawCommands ?? []);
+			const pluginCommands = ctx.agentDir ? collectEnabledPluginSlashCommands(ctx.agentDir, cwd) : [];
+			return mergeSlashCommands(rawCommands ?? [], pluginCommands);
 		},
 	};
 }

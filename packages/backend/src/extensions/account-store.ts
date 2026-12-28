@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { AccountSummaryDto, PluginAuthMethod } from "@gyoungwe/drone-contracts/nsh-protocol";
 import {
@@ -191,6 +191,30 @@ export class AccountStore {
 	}
 
 	/** Internal host-only lookup returning decrypted secret material. Never return to UI/RPC. */
+	/** Synchronously resolve a stored account secret (used by synchronous transport/bash hooks). */
+	resolveSecretSync(accountId: string): ResolvedAccountSecret | null {
+		if (!existsSync(this.companionFile)) return null;
+		const protector = resolveUsableProtector(this.vault.getProtector());
+		if (!protector) return null;
+		try {
+			const raw = readFileSync(this.companionFile);
+			const parsed: unknown = JSON.parse(protector.decryptString(raw));
+			if (!isCompanionDoc(parsed)) return null;
+			const found = parsed.accounts.find((a) => a.accountId === accountId);
+			if (!found) return null;
+			return {
+				accountId: found.accountId,
+				provider: found.provider,
+				method: found.method,
+				secret: found.secret,
+				...(found.metadata ? { metadata: found.metadata } : {}),
+				source: "companion",
+			};
+		} catch {
+			return null;
+		}
+	}
+
 	async resolveSecret(accountId: string): Promise<ResolvedAccountSecret | null> {
 		if (accountId === ZOTERO_V1_ACCOUNT_ID) {
 			const zotero = await this.vault.zotero();

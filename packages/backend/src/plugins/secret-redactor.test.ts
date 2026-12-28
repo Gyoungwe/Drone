@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +8,9 @@ import { HostCredentialVault } from "../extensions/credential-vault";
 import { HostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { localFileKeyProtector } from "../storage/host-signing-key";
 import { GrantService } from "./grant-service";
+import { PluginRegistryStore } from "./registry";
 import { buildSanitizedChildEnv, SecretInjector } from "./secret-injector";
-import { ControlledSkillRunner } from "./skill-runner";
+import { buildSessionSkillChildEnv } from "./session-skill-env";
 import { REDACTED_PLACEHOLDER, SecretRedactor } from "./stream-redactor";
 
 const CANARY = "sk_canary_9xA7/+=secret_2026!";
@@ -168,21 +170,22 @@ it("enforces 0 injection when grant is paused_domain_drift and blocks unauthoriz
 	).toThrow(/paused_domain_drift/);
 });
 
-it("runs verified package skill script with sanitized env and 0-leak streaming redaction", async ({
+it("builds sanitized skill child env and achieves 0-leak streaming redaction on child stdout", async ({
 	onTestFinished,
 }) => {
-	const dir = await mkdtemp(join(tmpdir(), "drone-skill-runner-"));
+	const dir = await mkdtemp(join(tmpdir(), "drone-skill-env-stream-"));
 	onTestFinished(() => rm(dir, { recursive: true, force: true }));
 	await writeFile(
 		join(dir, "echo-secret.mjs"),
-		`const k = process.env.NCBI_API_KEY || "";\nfor (const ch of "KEY=" + k + "\\n") process.stdout.write(ch);\n`,
+		`const k = process.env.NCBI_API_KEY || "";\nprocess.stdout.write("KEY=" + k + "\\n");\n`,
 		"utf8",
 	);
 	const vault = new HostCredentialVault(join(dir, "vault.enc"), () => localFileKeyProtector);
 	const store = new AccountStore(vault);
 	const grants = new GrantService(dir);
 	const redactor = new SecretRedactor();
-	const runner = new ControlledSkillRunner(new SecretInjector(store, grants, redactor), grants, redactor);
+	const injector = new SecretInjector(store, grants, redactor);
+	const registry = new PluginRegistryStore(dir);
 	const saved = await store.saveAccount({
 		provider: "ncbi",
 		label: "NCBI",
@@ -199,27 +202,26 @@ it("runs verified package skill script with sanitized env and 0-leak streaming r
 		delivery: "env",
 		envKeys: ["NCBI_API_KEY"],
 	});
-	const result = await runner.run({
-		pluginRevisionDir: dir,
-		entryRelativePath: "echo-secret.mjs",
-		command: process.execPath,
-		args: [],
-		cwd: dir,
-		consumerId: "pack-1",
-		provider: "ncbi",
-	});
-	expect(result.exitCode).toBe(0);
-	expect(result.injectedCount).toBe(1);
-	expect(result.stdout).not.toContain(CANARY);
-	expect(result.stdout).toContain(REDACTED_PLACEHOLDER);
-	await expect(
-		runner.run({
-			pluginRevisionDir: dir,
-			entryRelativePath: "../outside.mjs",
-			command: process.execPath,
-			args: [],
-			cwd: dir,
-			consumerId: "pack-1",
-		}),
-	).rejects.toThrow(/escapes/i);
+	const built = await buildSessionSkillChildEnv(
+		dir,
+		dir,
+		{ PATH: process.env.PATH, NODE_OPTIONS: "--require /evil.js" },
+		{ accountStore: store, grantService: grants, injector, redactor, registry },
+	);
+	try {
+		expect(built.injectedCount).toBe(1);
+		expect(built.env.NODE_OPTIONS).toBeUndefined();
+		const rawStdout = execFileSync(process.execPath, [join(dir, "echo-secret.mjs")], {
+			env: built.env,
+			encoding: "utf8",
+		});
+		const stream = redactor.createChunkRedactor();
+		let scrubbed = "";
+		for (const ch of rawStdout) scrubbed += stream.push(ch);
+		scrubbed += stream.flush();
+		expect(scrubbed).not.toContain(CANARY);
+		expect(scrubbed).toContain(REDACTED_PLACEHOLDER);
+	} finally {
+		built.release();
+	}
 });

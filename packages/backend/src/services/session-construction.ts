@@ -218,7 +218,14 @@ export class SessionConstructionService {
 					: [...excludedBuiltinTools(), ...MAIN_SESSION_RETIRED_TOOLS],
 				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
 				tools: readOnly ? [`+${TOOL_SEARCH_TOOL_NAME}`] : [...MAIN_SESSION_DEFAULT_TOOL_MODIFIERS],
-				customTools: buildSessionCustomTools(deps, { cwd, getSessionId: () => created?.sessionId }),
+				customTools: buildSessionCustomTools(deps, {
+					cwd,
+					getSessionId: () => created?.sessionId,
+					bashOptions: {
+						commandPrefix: settingsManager.getShellCommandPrefix?.(),
+						shellPath: settingsManager.getShellPath?.(),
+					},
+				}),
 			});
 			created = session;
 			this.host.sessionTools.set(session.sessionId, new ToolManifest(session));

@@ -23,22 +23,18 @@ import {
 	type DronePluginManifest,
 	filterCatalogPacks,
 	getSciencePack,
-	materializeBuiltinPackFiles,
 	PluginInstallTransactionManager,
-	parsePluginManifestFromTree,
 	readPluginSkillDoc,
-	readSafeSourceTree,
-	type SafeSourceFile,
 	SCIENCE_CATALOG_REVISION,
+	type ScienceArchiveFetcher,
 	type ScienceSkillFetcher,
 	toInstalledSummaryDto,
-	validateSourceTreeEntries,
 } from "../../plugins";
+import type { GrantService } from "../../plugins/grant-service";
+import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import { assertNoSymlinkAncestors, assertNotProtectedDir } from "./settings-guards";
-import { fetchRemoteSkillBundle } from "./skills-fetch";
+import { resolvePluginSource } from "./plugins-source";
 import { resolveInstallRoots } from "./skills-plugin-source";
-import { assertPathWithinRoots, isProtectedRoot, publicPath } from "./workspace";
 
 export interface PluginHandlerDeps {
 	readonly accountResolver?: {
@@ -61,7 +57,9 @@ export interface PluginHandlerDeps {
 	readonly sidecarResolver?: {
 		resolve(pluginKey: string, cwd?: string): Promise<readonly PluginUiViewDto[]>;
 	};
+	readonly grantService?: GrantService;
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
+	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
@@ -84,65 +82,50 @@ function emitChanged(
 	});
 }
 
-async function resolvePluginSource(
-	ctx: NshHostContext,
-	source: string,
-	subPackage?: string,
-	deps: PluginHandlerDeps = {},
-): Promise<{ readonly manifest: DronePluginManifest; readonly files: readonly SafeSourceFile[] }> {
-	const trimmed = source.trim();
-	if (!trimmed) throw new NshHostError("INVALID_ARGS", "Plugin source is required");
-	const builtinPack = getSciencePack(trimmed);
-	if (builtinPack) {
-		const materialized = await materializeBuiltinPackFiles(ctx.agentDir, builtinPack, {
-			fetcher: deps.sciencePackFetcher,
-			allowOfflineDegrade: !deps.sciencePackFetcher,
+async function freezeDriftedGrantsOnUpdate(
+	grantService: GrantService | undefined,
+	pluginKey: string,
+	installId: string,
+	prevManifest: DronePluginManifest,
+	nextManifest: DronePluginManifest,
+): Promise<void> {
+	if (!grantService) return;
+	const consumerIds = new Set<string>([
+		pluginKey,
+		installId,
+		...prevManifest.mcpServers.map((m) => m.id),
+		...nextManifest.mcpServers.map((m) => m.id),
+	]);
+	const seen = new Set<string>();
+	const grants = [...consumerIds]
+		.flatMap((cid) => grantService.listGrants({ consumerId: cid }).grants)
+		.filter((g) => {
+			if (seen.has(g.grantId)) return false;
+			seen.add(g.grantId);
+			return g.status === "active" || g.status === "paused_domain_drift";
 		});
-		const manifest = buildBuiltinPackManifest(builtinPack);
-		const risks = materialized.degradedReason
-			? [
-					...manifest.risks,
-					{
-						severity: "warn" as const,
-						code: "SCIENCE_SKILLS_OFFLINE",
-						message: materialized.degradedReason,
-					},
-				]
-			: manifest.risks;
-		return { manifest: { ...manifest, risks }, files: materialized.files };
-	}
+	if (grants.length === 0) return;
 
-	if (/^https?:\/\//iu.test(trimmed) || /^[^/\s@]+\/[^/\s@]+@/u.test(trimmed)) {
-		const bundle = await fetchRemoteSkillBundle(trimmed);
-		const files = validateSourceTreeEntries(
-			bundle.files.map((f) => ({ relativePath: f.relativePath, content: f.content })),
-		);
-		const sourceKey = bundle.sourceRepo
-			? `github:${bundle.sourceRepo}${bundle.subdirPath && bundle.subdirPath !== "." ? `/${bundle.subdirPath}` : ""}`
-			: `remote:${bundle.sourceUrl}`;
-		return {
-			manifest: parsePluginManifestFromTree({ sourceKind: "github", sourceKey, files, subPackage }),
-			files,
-		};
+	const providerByCanon = new Map(nextManifest.providers.map((p) => [canonicalizeProviderId(p.provider), p]));
+	for (const grant of grants) {
+		const provDecl = providerByCanon.get(canonicalizeProviderId(grant.provider));
+		const policy = getTrustedProvider(grant.provider);
+		const domains = provDecl
+			? provDecl.domains
+			: nextManifest.domains.length > 0
+				? nextManifest.domains
+				: grant.domains;
+		const envKeys = provDecl ? provDecl.envKeys : grant.envKeys;
+		const delivery = provDecl ? provDecl.delivery : grant.delivery;
+		await grantService.checkDeclarationAndFreeze(grant.grantId, {
+			domains,
+			envKeys,
+			delivery,
+			...(policy?.issuer ? { issuer: policy.issuer } : {}),
+			...(policy?.audience ? { audience: policy.audience } : {}),
+			scope: grant.scope,
+		});
 	}
-
-	await assertNoSymlinkAncestors(trimmed);
-	const realRoot = await assertPathWithinRoots(trimmed, ctx.workspaceRoots);
-	assertNotProtectedDir(realRoot);
-	if (isProtectedRoot(realRoot)) {
-		throw new NshHostError("INVALID_PATH", "Protected directory cannot be used as plugin source");
-	}
-	await publicPath(ctx, realRoot, true);
-	const files = await readSafeSourceTree(realRoot);
-	return {
-		manifest: parsePluginManifestFromTree({
-			sourceKind: "local_dir",
-			sourceKey: `local:${realRoot}`,
-			files,
-			subPackage,
-		}),
-		files,
-	};
 }
 
 async function listPlugins(tx: PluginInstallTransactionManager, deps: PluginHandlerDeps, raw?: unknown) {
@@ -220,6 +203,7 @@ async function runInstall(
 		String(input.source ?? ""),
 		input.subPackage,
 		deps,
+		{ allowOfflineDegrade: false },
 	);
 	const res = await tx.install({
 		manifest,
@@ -239,6 +223,32 @@ async function runInstall(
 	};
 }
 
+export function parseUpdateSourceFromSourceKey(sourceKey: string): {
+	readonly source: string;
+	readonly subPackage?: string;
+} {
+	if (sourceKey.startsWith("local:")) return { source: sourceKey.slice("local:".length) };
+	if (sourceKey.startsWith("drone-builtin://")) {
+		return { source: sourceKey.slice("drone-builtin://".length) };
+	}
+	if (sourceKey.startsWith("remote:")) return { source: sourceKey.slice("remote:".length) };
+	if (sourceKey.startsWith("github:")) {
+		const rest = sourceKey.slice("github:".length).replaceAll(/^\/+|\/+$/gu, "");
+		const parts = rest.split("/").filter(Boolean);
+		if (parts.length >= 3) {
+			return {
+				source: `https://github.com/${parts[0]}/${parts[1]}`,
+				subPackage: parts.slice(2).join("/"),
+			};
+		}
+		if (parts.length === 2) {
+			return { source: `https://github.com/${parts[0]}/${parts[1]}` };
+		}
+		return { source: rest };
+	}
+	return { source: sourceKey };
+}
+
 async function runUpdate(
 	ctx: NshHostContext,
 	tx: PluginInstallTransactionManager,
@@ -248,8 +258,10 @@ async function runUpdate(
 	const input = asObj<PluginsUpdateInput>(raw);
 	const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 	if (!existing) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
-	const src = input.source ?? existing.sourceKey.replace(/^local:/u, "").replace(/^drone-builtin:\/\//u, "");
-	const { manifest, files } = await resolvePluginSource(ctx, src, undefined, deps);
+	const parsed = input.source ? { source: input.source } : parseUpdateSourceFromSourceKey(existing.sourceKey);
+	const { manifest, files } = await resolvePluginSource(ctx, parsed.source, parsed.subPackage, deps, {
+		allowOfflineDegrade: false,
+	});
 	const res = await tx.install({
 		manifest,
 		files,
@@ -258,6 +270,13 @@ async function runUpdate(
 		expectedPreviewDigest: input.previewDigest,
 		installId: existing.installId,
 	});
+	await freezeDriftedGrantsOnUpdate(
+		deps.grantService,
+		res.record.pluginKey,
+		res.record.installId,
+		existing.manifest,
+		manifest,
+	);
 	emitChanged(
 		ctx,
 		existing.scope,
@@ -298,6 +317,7 @@ export function createPluginHandlers(
 				String(input.source ?? ""),
 				input.subPackage,
 				deps,
+				{ allowOfflineDegrade: !deps.sciencePackFetcher && !deps.scienceArchiveFetcher },
 			);
 			const digest = computePreviewDigest({ manifest, files, scope, projectCwd: input.projectCwd });
 			return buildPluginPreviewResult(

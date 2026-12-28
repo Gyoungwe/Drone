@@ -1,109 +1,227 @@
 import type { GrantSummaryDto } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { AccountStore, ResolvedAccountSecret } from "../extensions/account-store";
-import { isLoopbackHttpUrl } from "../nsh-host/handlers/settings-guards";
 import type { HostMcpTransportPool, McpTransportAuthDecision } from "../session-engine/mcp-transport-pool";
 import type { McpServerEntry } from "../session-engine/sdk";
-import { type GrantService, normalizeGrantDomain } from "./grant-service";
-import { buildSanitizedChildEnv, isHijackEnvKey, SecretInjector } from "./secret-injector";
+import type { GrantService } from "./grant-service";
+import { canonicalizeProviderId } from "./provider-registry";
+import { PluginRegistryStore } from "./registry";
+import { buildSanitizedChildEnv, SecretInjector } from "./secret-injector";
 import { SecretRedactor } from "./stream-redactor";
 
 export interface PluginSecurityRuntimeOptions {
 	readonly accountStore: AccountStore;
 	readonly grantService: GrantService;
 	readonly pool: HostMcpTransportPool;
+	readonly agentDir?: string;
+	readonly registry?: PluginRegistryStore;
 	readonly redactor?: SecretRedactor;
 }
 
 export interface PluginSecurityRuntime {
 	readonly injector: SecretInjector;
 	readonly redactor: SecretRedactor;
+	readonly ready: Promise<void>;
 	warmAccount(accountId: string): Promise<void>;
 	warmAllActiveAccounts(): Promise<void>;
 	purgeAccount(accountId: string): void;
 	dispose(): void;
 }
 
+interface ConsumerCandidate {
+	readonly consumerId: string;
+	readonly provider?: string;
+}
+
+function resolveCandidatesForServer(
+	registry: PluginRegistryStore | undefined,
+	serverName: string,
+): readonly ConsumerCandidate[] {
+	const out: ConsumerCandidate[] = [{ consumerId: serverName }];
+	if (!registry) return out;
+	const seen = new Set<string>([`${serverName}\0`]);
+	for (const plugin of registry.read().plugins) {
+		for (const mcp of plugin.manifest.mcpServers) {
+			if (mcp.id !== serverName) continue;
+			const provider = mcp.provider ? canonicalizeProviderId(mcp.provider) : undefined;
+			for (const cid of [plugin.pluginKey, plugin.installId]) {
+				const key = `${cid}\0${provider ?? ""}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				out.push({ consumerId: cid, ...(provider ? { provider } : {}) });
+			}
+		}
+	}
+	return out;
+}
+
+export function resolveServerIdsForConsumer(
+	registry: PluginRegistryStore | undefined,
+	consumerId: string,
+	provider?: string,
+): readonly string[] {
+	const ids = new Set<string>([consumerId]);
+	if (!registry) return [...ids];
+	const normProvider = provider ? canonicalizeProviderId(provider) : undefined;
+	for (const plugin of registry.read().plugins) {
+		const pluginMatch = plugin.pluginKey === consumerId || plugin.installId === consumerId;
+		if (!pluginMatch && !normProvider) continue;
+		for (const mcp of plugin.manifest.mcpServers) {
+			const mcpProvider = mcp.provider ? canonicalizeProviderId(mcp.provider) : undefined;
+			if (pluginMatch && (!normProvider || !mcpProvider || mcpProvider === normProvider)) {
+				ids.add(mcp.id);
+			} else if (!pluginMatch && normProvider && mcpProvider === normProvider) {
+				ids.add(mcp.id);
+			}
+		}
+	}
+	return [...ids];
+}
+
 function pickHighestPriorityGrant(grants: readonly GrantSummaryDto[]): GrantSummaryDto | undefined {
 	return (
 		grants.find((g) => g.status === "paused_domain_drift") ??
 		grants.find((g) => g.status === "active") ??
+		grants.find((g) => g.status === "revoked") ??
+		grants.find((g) => g.status === "expired") ??
 		grants[0]
 	);
 }
 
 function selectRelevantGrant(
 	grants: readonly GrantSummaryDto[],
-	serverName: string,
+	candidates: readonly ConsumerCandidate[],
 	cwd: string,
 ): GrantSummaryDto | undefined {
-	const matching = grants.filter(
-		(g) => g.consumerId === serverName && (g.scope === "global" || !g.projectCwd || g.projectCwd === cwd),
-	);
+	const matching = grants.filter((g) => {
+		if (g.scope === "project" && g.projectCwd && g.projectCwd !== cwd) return false;
+		return candidates.some(
+			(c) =>
+				c.consumerId === g.consumerId && (!c.provider || canonicalizeProviderId(g.provider) === c.provider),
+		);
+	});
 	if (matching.length === 0) return undefined;
 	const projectGrants = matching.filter((g) => g.scope === "project" && g.projectCwd === cwd);
 	if (projectGrants.length > 0) return pickHighestPriorityGrant(projectGrants);
 	return pickHighestPriorityGrant(matching);
 }
 
+function collectRedactionSecrets(secret: ResolvedAccountSecret["secret"]): string[] {
+	const out: string[] = [];
+	for (const raw of [secret.apiKey, secret.accessToken, secret.refreshToken, secret.email]) {
+		if (raw) out.push(raw);
+	}
+	for (const [k, v] of Object.entries(secret.extra ?? {})) {
+		if (v && !k.endsWith("_LIBRARY_ID") && !k.endsWith("_LIBRARY_TYPE")) out.push(v);
+	}
+	return out;
+}
+
+function mergeInjectedHeaders(
+	base: Readonly<Record<string, string>> | undefined,
+	injected: Readonly<Record<string, string>>,
+): Record<string, string> {
+	const injectedLower = new Set(Object.keys(injected).map((k) => k.toLowerCase()));
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(base ?? {})) {
+		if (!injectedLower.has(k.toLowerCase())) out[k] = v;
+	}
+	return { ...out, ...injected };
+}
+
 function applyGrantToEntry(
 	entry: McpServerEntry,
 	grant: GrantSummaryDto,
 	secret: ResolvedAccountSecret,
-	redactor: SecretRedactor,
+	injector: SecretInjector,
 ): McpTransportAuthDecision {
 	const cfg = entry.config;
+	const targetUrl = "url" in cfg && cfg.url ? cfg.url : undefined;
+	const injected = injector.buildInjectionFromResolved(grant, secret, {
+		...(targetUrl ? { targetUrl } : {}),
+	});
+	if (!injected.allowed) {
+		return { allowed: false, reason: injected.reason, injectedCount: 0 };
+	}
 	if ("url" in cfg && cfg.url) {
-		let host: string;
-		try {
-			const parsed = new URL(cfg.url);
-			if (parsed.username || parsed.password) {
-				return { allowed: false, reason: "invalid_target_url", injectedCount: 0 };
-			}
-			if (parsed.protocol === "http:" && !isLoopbackHttpUrl(cfg.url, parsed)) {
-				return { allowed: false, reason: "invalid_target_url", injectedCount: 0 };
-			}
-			host = normalizeGrantDomain(parsed.origin);
-		} catch {
-			return { allowed: false, reason: "invalid_target_url", injectedCount: 0 };
-		}
-		if (!grant.domains.includes(host)) {
-			return { allowed: false, reason: "target_domain_not_in_grant", injectedCount: 0 };
-		}
-		const token = secret.secret.accessToken ?? secret.secret.apiKey;
-		if (!token) return { allowed: false, reason: "account_secret_missing", injectedCount: 0 };
-		redactor.register(token, `grant:${grant.grantId}:token`);
-		const headerName = grant.delivery === "header" ? "X-API-Key" : "Authorization";
-		const headerVal = grant.delivery === "header" ? token : `Bearer ${token}`;
 		const nextEntry: McpServerEntry = {
 			...entry,
-			config: { ...cfg, headers: { ...(cfg.headers ?? {}), [headerName]: headerVal } },
+			config: { ...cfg, headers: mergeInjectedHeaders(cfg.headers, injected.headers) },
 		};
-		return { allowed: true, entry: nextEntry, injectedCount: 1 };
+		return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
 	}
-
-	const injectedEnv: Record<string, string> = {};
-	const primary =
-		grant.delivery === "email_param"
-			? (secret.secret.email ?? secret.secret.apiKey)
-			: (secret.secret.apiKey ?? secret.secret.accessToken);
-	for (const key of grant.envKeys) {
-		if (isHijackEnvKey(key)) continue;
-		const val =
-			secret.secret.extra?.[key] ??
-			(key.endsWith("_LIBRARY_ID") || key.endsWith("_LIBRARY_TYPE") ? undefined : primary);
-		if (!val) continue;
-		injectedEnv[key] = val;
-		if (!key.endsWith("_LIBRARY_ID") && !key.endsWith("_LIBRARY_TYPE")) {
-			redactor.register(val, `grant:${grant.grantId}:env:${key}`);
-		}
-	}
-	const count = Object.keys(injectedEnv).length;
 	const baseEnv = "env" in cfg ? (cfg.env ?? {}) : {};
 	const nextEntry: McpServerEntry =
 		"command" in cfg
-			? { ...entry, config: { ...cfg, env: buildSanitizedChildEnv(baseEnv, injectedEnv) } }
+			? { ...entry, config: { ...cfg, env: buildSanitizedChildEnv(baseEnv, injected.env) } }
 			: entry;
-	return { allowed: true, entry: nextEntry, injectedCount: count };
+	return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
+}
+
+function createAuthorizeTransportHook(deps: {
+	readonly registry: PluginRegistryStore | undefined;
+	readonly grantService: GrantService;
+	readonly accountStore: AccountStore;
+	readonly injector: SecretInjector;
+	readonly secretCache: Map<string, ResolvedAccountSecret>;
+	readonly cacheResolvedAccount: (accountId: string, resolved: ResolvedAccountSecret) => void;
+}) {
+	return ({ serverName, entry, cwd }: { serverName: string; entry: McpServerEntry; cwd: string }) => {
+		const candidates = resolveCandidatesForServer(deps.registry, serverName);
+		const { grants } = deps.grantService.listGrants({ projectCwd: cwd });
+		const grant = selectRelevantGrant(grants, candidates, cwd);
+		if (!grant) return { allowed: true };
+		if (grant.status !== "active") {
+			return { allowed: false, reason: grant.status, injectedCount: 0 };
+		}
+		let secret = deps.secretCache.get(grant.accountId);
+		if (!secret) {
+			const loaded = deps.accountStore.resolveSecretSync(grant.accountId);
+			if (loaded) {
+				deps.cacheResolvedAccount(grant.accountId, loaded);
+				secret = loaded;
+			}
+		}
+		if (!secret) {
+			return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
+		}
+		return applyGrantToEntry(entry, grant, secret, deps.injector);
+	};
+}
+
+function createAccountSecretCache(accountStore: AccountStore, redactor: SecretRedactor) {
+	const secretCache = new Map<string, ResolvedAccountSecret>();
+	const redactorUnregisters = new Map<string, Array<() => void>>();
+
+	const purgeAccount = (accountId: string): void => {
+		const cached = secretCache.get(accountId);
+		if (cached) {
+			for (const raw of collectRedactionSecrets(cached.secret)) redactor.retainRetired(raw);
+		}
+		secretCache.delete(accountId);
+		const fns = redactorUnregisters.get(accountId);
+		if (fns) {
+			for (const fn of fns) fn();
+			redactorUnregisters.delete(accountId);
+		}
+	};
+
+	const cacheResolvedAccount = (accountId: string, resolved: ResolvedAccountSecret): void => {
+		purgeAccount(accountId);
+		secretCache.set(accountId, resolved);
+		const fns = collectRedactionSecrets(resolved.secret).map((raw, idx) =>
+			redactor.register(raw, `acct:${accountId}:${idx}`),
+		);
+		redactorUnregisters.set(accountId, fns);
+	};
+
+	const warmAccount = async (accountId: string): Promise<void> => {
+		purgeAccount(accountId);
+		const resolved = await accountStore.resolveSecret(accountId);
+		if (!resolved) return;
+		cacheResolvedAccount(accountId, resolved);
+	};
+
+	return { secretCache, purgeAccount, cacheResolvedAccount, warmAccount };
 }
 
 /**
@@ -114,35 +232,11 @@ function applyGrantToEntry(
 export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): PluginSecurityRuntime {
 	const redactor = opts.redactor ?? new SecretRedactor();
 	const injector = new SecretInjector(opts.accountStore, opts.grantService, redactor);
-	const secretCache = new Map<string, ResolvedAccountSecret>();
-	const redactorUnregisters = new Map<string, Array<() => void>>();
-
-	const purgeAccount = (accountId: string): void => {
-		const cached = secretCache.get(accountId);
-		if (cached) {
-			for (const raw of [cached.secret.apiKey, cached.secret.accessToken, cached.secret.refreshToken]) {
-				if (raw) redactor.retainRetired(raw);
-			}
-		}
-		secretCache.delete(accountId);
-		const fns = redactorUnregisters.get(accountId);
-		if (fns) {
-			for (const fn of fns) fn();
-			redactorUnregisters.delete(accountId);
-		}
-	};
-
-	const warmAccount = async (accountId: string): Promise<void> => {
-		purgeAccount(accountId);
-		const resolved = await opts.accountStore.resolveSecret(accountId);
-		if (!resolved) return;
-		secretCache.set(accountId, resolved);
-		const fns: Array<() => void> = [];
-		for (const raw of [resolved.secret.apiKey, resolved.secret.accessToken, resolved.secret.refreshToken]) {
-			if (raw) fns.push(redactor.register(raw));
-		}
-		redactorUnregisters.set(accountId, fns);
-	};
+	const registry = opts.registry ?? (opts.agentDir ? new PluginRegistryStore(opts.agentDir) : undefined);
+	const { secretCache, purgeAccount, cacheResolvedAccount, warmAccount } = createAccountSecretCache(
+		opts.accountStore,
+		redactor,
+	);
 
 	const warmAllActiveAccounts = async (): Promise<void> => {
 		const { grants } = opts.grantService.listGrants();
@@ -151,22 +245,21 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 	};
 
 	opts.pool.setRedactor(redactor);
-	opts.pool.setAuthorizeTransport(({ serverName, entry, cwd }) => {
-		const { grants } = opts.grantService.listGrants({ consumerId: serverName, projectCwd: cwd });
-		const grant = selectRelevantGrant(grants, serverName, cwd);
-		if (!grant) return { allowed: true };
-		if (grant.status !== "active") {
-			return { allowed: false, reason: grant.status, injectedCount: 0 };
-		}
-		const secret = secretCache.get(grant.accountId);
-		if (!secret) {
-			return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
-		}
-		return applyGrantToEntry(entry, grant, secret, redactor);
-	});
+	opts.pool.setAuthorizeTransport(
+		createAuthorizeTransportHook({
+			registry,
+			grantService: opts.grantService,
+			accountStore: opts.accountStore,
+			injector,
+			secretCache,
+			cacheResolvedAccount,
+		}),
+	);
 
 	const offFreeze = opts.grantService.onFreezeOrRotate((ev) => {
-		void opts.pool.disposeServer(ev.consumerId);
+		for (const sid of resolveServerIdsForConsumer(registry, ev.consumerId, ev.provider)) {
+			void opts.pool.disposeServer(sid);
+		}
 		if (ev.reason === "revoked" || ev.reason === "expired" || ev.reason === "domain_drift") {
 			const remaining = opts.grantService.listGrants().grants.filter((g) => g.status === "active");
 			const activeAccountIds = new Set(remaining.map((g) => g.accountId));
@@ -176,11 +269,12 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 		}
 	});
 
-	void warmAllActiveAccounts();
+	const ready = warmAllActiveAccounts();
 
 	return {
 		injector,
 		redactor,
+		ready,
 		warmAccount,
 		warmAllActiveAccounts,
 		purgeAccount,

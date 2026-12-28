@@ -29,6 +29,9 @@ import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
+import { expandPluginSlashCommand } from "../plugins/plugin-slash-commands";
+import { getHostPluginSecurityContext, resolveSessionSkillEnvSync } from "../plugins/session-skill-env";
+import { redactToolResultEvent } from "../plugins/tool-result-redactor";
 import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
@@ -39,6 +42,7 @@ import {
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
 import {
+	createBashToolDefinition,
 	createEventBus,
 	type EventBus,
 	getAgentDir,
@@ -137,10 +141,23 @@ export interface SessionExtensionDependencies {
 /** Build host-owned tools once per session (subagent & handoff_candidates are owned by @gyoungwe/pi-bots). */
 export function buildSessionCustomTools(
 	deps: SessionExtensionDependencies,
-	scope?: { readonly cwd?: string; readonly getSessionId?: () => string | undefined },
+	scope?: {
+		readonly cwd?: string;
+		readonly getSessionId?: () => string | undefined;
+		readonly bashOptions?: {
+			readonly commandPrefix?: string;
+			readonly shellPath?: string;
+			readonly operations?: Parameters<typeof createBashToolDefinition>[1] extends infer O
+				? O extends { operations?: infer Ops }
+					? Ops
+					: never
+				: never;
+		};
+	},
 ): ToolDefinition[] {
 	const tools = [...(deps.customTools ?? [])];
-	const supervisor = getHostSidecarSupervisor(getAgentDir());
+	const agentDir = getAgentDir();
+	const supervisor = getHostSidecarSupervisor(agentDir);
 	if (supervisor && scope?.cwd) {
 		tools.push(
 			...createScienceViewerTools({
@@ -148,6 +165,22 @@ export function buildSessionCustomTools(
 				cwd: scope.cwd,
 				getSessionId: scope.getSessionId ?? (() => undefined),
 			}),
+		);
+	}
+	if (scope?.cwd && getHostPluginSecurityContext(agentDir) && !tools.some((t) => t.name === "bash")) {
+		const sessionCwd = scope.cwd;
+		const bashOpts = scope.bashOptions;
+		tools.push(
+			createBashToolDefinition(sessionCwd, {
+				...(bashOpts?.commandPrefix ? { commandPrefix: bashOpts.commandPrefix } : {}),
+				...(bashOpts?.shellPath ? { shellPath: bashOpts.shellPath } : {}),
+				...(bashOpts?.operations ? { operations: bashOpts.operations } : {}),
+				spawnHook: (ctx) => {
+					const resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd);
+					if (resolved.injectedCount === 0) return ctx;
+					return { ...ctx, env: { ...ctx.env, ...resolved.env } };
+				},
+			}) as unknown as ToolDefinition,
 		);
 	}
 	return tools;
@@ -295,6 +328,32 @@ export function buildSessionExtensionFactories(
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);
+	const agentDir = getAgentDir();
+	factories.push({
+		name: "plugin-slash-commands",
+		factory: (pi) => {
+			pi.on("input", (event) => {
+				if (event.source === "extension" || !event.text.trimStart().startsWith("/")) return undefined;
+				const reserved = new Set(pi.getCommands().map((c) => c.name.toLowerCase()));
+				const expanded = expandPluginSlashCommand(agentDir, cwd, event.text, reserved);
+				return expanded ? { action: "transform" as const, text: expanded } : undefined;
+			});
+		},
+	});
+	const securityCtx = getHostPluginSecurityContext(agentDir);
+	if (securityCtx) {
+		const redactor = securityCtx.redactor;
+		factories.push({
+			name: "plugin-tool-result-redactor",
+			factory: (pi) => {
+				pi.on("tool_result", (event) => {
+					return redactToolResultEvent(event, redactor) as
+						| { content?: typeof event.content; details?: unknown }
+						| undefined;
+				});
+			},
+		});
+	}
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }

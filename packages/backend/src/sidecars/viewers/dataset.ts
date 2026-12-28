@@ -2,8 +2,8 @@ import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { StructuredReviewPayload } from "../preload-bridge";
 import {
 	buildSafeCsv,
-	EMPTY_SESSION_PROMPT_EN,
-	EMPTY_SESSION_PROMPT_ZH,
+	EMPTY_DATASET_PROMPT_EN,
+	EMPTY_DATASET_PROMPT_ZH,
 	isSameViewerScope,
 	sanitizeText,
 	ViewerEventHub,
@@ -39,10 +39,13 @@ export interface DatasetViewConfig {
 	readonly filters: Readonly<Record<string, string>>;
 }
 
+export type DatasetColumnInput = string | { readonly key: string; readonly label?: string };
+
 export interface OpenDatasetRunInput {
 	readonly runId?: string;
 	readonly title?: string;
-	readonly columns?: readonly string[];
+	readonly columns?: readonly DatasetColumnInput[];
+	readonly columnLabels?: Readonly<Record<string, string>>;
 	readonly rows?: readonly Partial<DatasetRowRecord>[];
 	readonly total?: number;
 	readonly completed?: number;
@@ -73,6 +76,7 @@ export interface DatasetViewerState {
 	readonly sessionId?: string;
 	readonly progress: DatasetProgressDto;
 	readonly columns: readonly string[];
+	readonly columnLabels?: Readonly<Record<string, string>>;
 	readonly view: DatasetViewConfig;
 	readonly rows: readonly DatasetRowRecord[];
 	readonly totalRowCount: number;
@@ -123,16 +127,36 @@ function normalizeRows(raw: readonly Partial<DatasetRowRecord>[] | undefined): D
 	});
 }
 
-function inferColumns(explicit: readonly string[] | undefined, rows: readonly DatasetRowRecord[]): string[] {
-	const out: string[] = [];
-	for (const col of explicit ?? []) {
-		const clean = sanitizeText(col, 128);
-		if (clean && !out.includes(clean)) out.push(clean);
+function normalizeColumnsAndLabels(
+	explicit: readonly DatasetColumnInput[] | undefined,
+	explicitLabels: Readonly<Record<string, string>> | undefined,
+	rows: readonly DatasetRowRecord[],
+): { readonly columns: string[]; readonly columnLabels: Record<string, string> } {
+	const columns: string[] = [];
+	const columnLabels: Record<string, string> = {};
+	for (const item of explicit ?? []) {
+		const rawKey = typeof item === "string" ? item : item?.key;
+		const clean = sanitizeText(rawKey, 128);
+		if (!clean || isPrototypeKey(clean)) continue;
+		if (!columns.includes(clean)) columns.push(clean);
+		if (typeof item === "object" && item && typeof item.label === "string") {
+			const lbl = sanitizeText(item.label, 128);
+			if (lbl) columnLabels[clean] = lbl;
+		}
+	}
+	if (explicitLabels && typeof explicitLabels === "object") {
+		for (const [k, v] of Object.entries(explicitLabels)) {
+			const ck = sanitizeText(k, 128);
+			const cv = sanitizeText(v, 128);
+			if (ck && cv && !isPrototypeKey(ck)) columnLabels[ck] = cv;
+		}
 	}
 	for (const row of rows) {
-		for (const key of Object.keys(row.values)) if (!out.includes(key)) out.push(key);
+		for (const key of Object.keys(row.values)) {
+			if (!isPrototypeKey(key) && !columns.includes(key)) columns.push(key);
+		}
 	}
-	return out;
+	return { columns, columnLabels };
 }
 
 export class CuratedDatasetViewerEngine {
@@ -147,6 +171,7 @@ export class CuratedDatasetViewerEngine {
 	private total = 0;
 	private message: string | undefined;
 	private columns: string[] = [];
+	private columnLabels: Record<string, string> = {};
 	private rows: DatasetRowRecord[] = [];
 	private view: DatasetViewConfig = { search: "", sortDir: "asc", filters: {} };
 
@@ -173,7 +198,9 @@ export class CuratedDatasetViewerEngine {
 		this.runId = sanitizeText(input.runId, 64) || `run-${Date.now()}`;
 		this.title = sanitizeText(input.title, 200) || "Curated Dataset";
 		this.rows = normalizeRows(input.rows);
-		this.columns = inferColumns(input.columns, this.rows);
+		const normalized = normalizeColumnsAndLabels(input.columns, input.columnLabels, this.rows);
+		this.columns = normalized.columns;
+		this.columnLabels = normalized.columnLabels;
 		this.total = typeof input.total === "number" && input.total >= 0 ? input.total : this.rows.length;
 		this.completed =
 			typeof input.completed === "number" && input.completed >= 0 ? input.completed : this.rows.length;
@@ -201,7 +228,7 @@ export class CuratedDatasetViewerEngine {
 				throw new Error("Dataset row count exceeds limit (2000)");
 			}
 			this.rows = [...byId.values()];
-			this.columns = inferColumns(this.columns, this.rows);
+			this.columns = normalizeColumnsAndLabels(this.columns, this.columnLabels, this.rows).columns;
 		}
 		if (input.removeRowIds?.length) {
 			const removeSet = new Set(input.removeRowIds);
@@ -318,8 +345,8 @@ export class CuratedDatasetViewerEngine {
 		return {
 			viewId: "dataset",
 			empty: this.runId === null,
-			emptyPrompt: EMPTY_SESSION_PROMPT_ZH,
-			emptyPromptEn: EMPTY_SESSION_PROMPT_EN,
+			emptyPrompt: EMPTY_DATASET_PROMPT_ZH,
+			emptyPromptEn: EMPTY_DATASET_PROMPT_EN,
 			runId: this.runId,
 			title: this.title,
 			revision: this.revision,
@@ -328,6 +355,7 @@ export class CuratedDatasetViewerEngine {
 			...(this.scope.sessionId ? { sessionId: this.scope.sessionId } : {}),
 			progress: this.getProgress(),
 			columns: this.columns,
+			...(Object.keys(this.columnLabels).length > 0 ? { columnLabels: this.columnLabels } : {}),
 			view: this.view,
 			rows: this.filteredRows(),
 			totalRowCount: this.rows.length,
@@ -341,6 +369,7 @@ export class CuratedDatasetViewerEngine {
 		this.runId = null;
 		this.rows = [];
 		this.columns = [];
+		this.columnLabels = {};
 		this.completed = 0;
 		this.total = 0;
 		this.status = "idle";

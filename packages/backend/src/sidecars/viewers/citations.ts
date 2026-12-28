@@ -41,12 +41,19 @@ export interface CitationAuditSummary {
 	readonly unverified: number;
 }
 
+export interface CitationManuscriptPage {
+	readonly page: number;
+	readonly text: string;
+}
+
 export interface CitationsAuditPayload {
 	readonly title?: string;
 	readonly manuscriptName?: string;
+	readonly manuscriptTitle?: string;
 	readonly artifactId?: string;
 	readonly claims?: readonly Partial<CitationClaimItem>[];
 	readonly references?: readonly Partial<CitationReferenceItem>[];
+	readonly pages?: readonly Partial<CitationManuscriptPage>[];
 }
 
 export interface CitationsViewerState {
@@ -60,12 +67,14 @@ export interface CitationsViewerState {
 	readonly sessionId?: string;
 	readonly title: string;
 	readonly manuscriptName?: string;
+	readonly manuscriptTitle?: string;
 	readonly artifactId?: string;
 	readonly summary: CitationAuditSummary;
 	readonly filter: { readonly verdict?: CitationVerdict; readonly query: string };
 	readonly selectedClaimId?: string;
 	readonly claims: readonly CitationClaimItem[];
 	readonly references: readonly CitationReferenceItem[];
+	readonly pages: readonly CitationManuscriptPage[];
 }
 
 const VALID_VERDICTS = new Set<CitationVerdict>(["supported", "partial", "contradicted", "unverified"]);
@@ -125,6 +134,31 @@ function normalizeReferences(
 	});
 }
 
+const MAX_MANUSCRIPT_PAGES = 200;
+const MAX_MANUSCRIPT_PAGE_CHARS = 65_536;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip non-whitespace control chars from manuscript text
+const PAGE_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu;
+
+function normalizePages(
+	raw: readonly Partial<CitationManuscriptPage>[] | undefined,
+): CitationManuscriptPage[] {
+	if (!Array.isArray(raw)) return [];
+	const byPage = new Map<number, string>();
+	for (const item of raw.slice(0, MAX_MANUSCRIPT_PAGES)) {
+		if (!item || typeof item !== "object") continue;
+		const page = item.page;
+		if (typeof page !== "number" || !Number.isInteger(page) || page < 1 || page > 100_000) continue;
+		if (typeof item.text !== "string") continue;
+		const cleaned = item.text
+			.replaceAll("\r\n", "\n")
+			.replaceAll("\r", "\n")
+			.replaceAll(PAGE_CONTROL_RE, "")
+			.slice(0, MAX_MANUSCRIPT_PAGE_CHARS);
+		byPage.set(page, cleaned);
+	}
+	return [...byPage.entries()].sort((a, b) => a[0] - b[0]).map(([page, text]) => ({ page, text }));
+}
+
 function summarizeClaims(claims: readonly CitationClaimItem[]): CitationAuditSummary {
 	let supported = 0;
 	let partial = 0;
@@ -147,9 +181,11 @@ export class CitationsViewerEngine {
 	private loaded = false;
 	private title = "Citations Audit";
 	private manuscriptName: string | undefined;
+	private manuscriptTitle: string | undefined;
 	private artifactId: string | undefined;
 	private claims: CitationClaimItem[] = [];
 	private references: CitationReferenceItem[] = [];
+	private pages: CitationManuscriptPage[] = [];
 	private filterVerdict: CitationVerdict | undefined;
 	private filterQuery = "";
 	private selectedClaimId: string | undefined;
@@ -171,8 +207,10 @@ export class CitationsViewerEngine {
 		}
 		this.claims = normalizeClaims(payload.claims);
 		this.references = normalizeReferences(payload.references);
+		this.pages = normalizePages(payload.pages);
 		this.title = sanitizeText(payload.title, 200) || "Citations Audit";
 		this.manuscriptName = sanitizeText(payload.manuscriptName, 200) || undefined;
+		this.manuscriptTitle = sanitizeText(payload.manuscriptTitle, 200) || undefined;
 		const cleanArtId = sanitizeText(payload.artifactId, 64);
 		this.artifactId =
 			cleanArtId && /^[A-Za-z0-9_.-]{1,64}$/u.test(cleanArtId) && !cleanArtId.includes("..")
@@ -255,6 +293,7 @@ export class CitationsViewerEngine {
 			...(this.scope.sessionId ? { sessionId: this.scope.sessionId } : {}),
 			title: this.title,
 			...(this.manuscriptName ? { manuscriptName: this.manuscriptName } : {}),
+			...(this.manuscriptTitle ? { manuscriptTitle: this.manuscriptTitle } : {}),
 			...(this.artifactId ? { artifactId: this.artifactId } : {}),
 			summary: summarizeClaims(this.claims),
 			filter: {
@@ -264,6 +303,7 @@ export class CitationsViewerEngine {
 			...(this.selectedClaimId ? { selectedClaimId: this.selectedClaimId } : {}),
 			claims: filteredClaims,
 			references: this.references,
+			pages: this.pages,
 		};
 	}
 
@@ -272,8 +312,13 @@ export class CitationsViewerEngine {
 			throw new Error("Cross-project or cross-session audit clear is forbidden");
 		}
 		this.loaded = false;
+		this.title = "Citations Audit";
+		this.manuscriptName = undefined;
+		this.manuscriptTitle = undefined;
+		this.artifactId = undefined;
 		this.claims = [];
 		this.references = [];
+		this.pages = [];
 		this.selectedClaimId = undefined;
 		this.filterVerdict = undefined;
 		this.filterQuery = "";

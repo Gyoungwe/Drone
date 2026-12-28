@@ -4,6 +4,7 @@ import {
 	type SessionEvent,
 	type ComputeJob as SharedComputeJob,
 } from "@drone/shared";
+import { getHostPluginSecurityContext } from "../plugins/session-skill-env";
 import { routing, toolStep } from "./conversation-trace";
 import { sanitizeErrorMessage } from "./hardening";
 import type { ComputeJob, DroneEvent, ProcessTraceStep, SubagentHandoffSnapshot } from "./types";
@@ -142,8 +143,13 @@ function firstNonEmptyLine(raw: string): string {
 	return "";
 }
 
-export function sanitizeHeartbeatText(raw: string, maxLen = MAX_SUMMARY_LENGTH): string | undefined {
-	const line = firstNonEmptyLine(raw);
+export function sanitizeHeartbeatText(
+	raw: string,
+	maxLen = MAX_SUMMARY_LENGTH,
+	redactor?: { redactString(input: string): string },
+): string | undefined {
+	const preRedacted = redactor ? redactor.redactString(raw) : raw;
+	const line = firstNonEmptyLine(preRedacted);
 	if (!line) return undefined;
 	const redacted = stripControlChars(
 		sanitizeErrorMessage(line)
@@ -162,10 +168,16 @@ export class SessionHeartbeatTracker {
 	private readonly toolUpdates = new Map<string, ToolUpdateThrottleEntry>();
 	private readonly throttleMs: number;
 	private readonly now: () => number;
+	private readonly agentDir?: string;
 
-	constructor(options: { throttleMs?: number; now?: () => number } = {}) {
+	constructor(options: { throttleMs?: number; now?: () => number; agentDir?: string } = {}) {
 		this.throttleMs = options.throttleMs ?? TOOL_UPDATE_THROTTLE_MS;
 		this.now = options.now ?? (() => Date.now());
+		this.agentDir = options.agentDir;
+	}
+
+	private activeRedactor(): { redactString(input: string): string } | undefined {
+		return this.agentDir ? getHostPluginSecurityContext(this.agentDir)?.redactor : undefined;
 	}
 
 	mapModelWait(sessionId: string, messageId: string, event: ModelWaitEvent): BridgeTraceEvent {
@@ -179,7 +191,9 @@ export class SessionHeartbeatTracker {
 			case "timed-out":
 				return makeStageHeartbeat(sessionId, messageId, "等待模型响应超时，请重试", "error");
 			case "stop-failed": {
-				const detail = event.errorMessage ? sanitizeHeartbeatText(event.errorMessage) : undefined;
+				const detail = event.errorMessage
+					? sanitizeHeartbeatText(event.errorMessage, MAX_SUMMARY_LENGTH, this.activeRedactor())
+					: undefined;
 				return makeStageHeartbeat(sessionId, messageId, detail || "模型响应超时且中止失败，请重试", "error");
 			}
 		}
@@ -207,7 +221,10 @@ export class SessionHeartbeatTracker {
 			return makeStageHeartbeat(sessionId, messageId, "连接已恢复，等待模型响应…", "running");
 		}
 		const rawError = (event as { finalError?: unknown }).finalError;
-		const finalError = typeof rawError === "string" ? sanitizeHeartbeatText(rawError) : undefined;
+		const finalError =
+			typeof rawError === "string"
+				? sanitizeHeartbeatText(rawError, MAX_SUMMARY_LENGTH, this.activeRedactor())
+				: undefined;
 		return makeStageHeartbeat(sessionId, messageId, finalError || "连接中断，自动重试失败，请重试", "error");
 	}
 
@@ -218,7 +235,7 @@ export class SessionHeartbeatTracker {
 		cachedArgs?: unknown,
 	): BridgeTraceEvent | null {
 		const rawText = extractPartialText((event as { partialResult?: unknown }).partialResult);
-		const summary = sanitizeHeartbeatText(rawText);
+		const summary = sanitizeHeartbeatText(rawText, MAX_SUMMARY_LENGTH, this.activeRedactor());
 		if (!summary) return null;
 		const key = `${sessionId}\0${event.toolCallId}`;
 		const prev = this.toolUpdates.get(key);

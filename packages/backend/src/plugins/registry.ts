@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type {
 	AccountSummaryDto,
 	GrantSummaryDto,
@@ -22,6 +22,7 @@ import { toPackMcpDtos } from "./command-index";
 import { type ComponentOwnersTable, getComponentOwnerCount, makeComponentKey } from "./component-owners";
 import type { DronePluginManifest } from "./manifest";
 import type { SciencePackDefinition } from "./science-packs";
+import { getScienceSkillLabel, readSkillMetadataFromDir } from "./science-skill-labels";
 
 export interface InstalledPluginRecord {
 	readonly installId: string;
@@ -271,6 +272,44 @@ export function buildPluginPreviewResult(
 	};
 }
 
+function formatSourceDisplay(manifest: DronePluginManifest, pack?: SciencePackDefinition): string {
+	if (pack?.sourceDisplay) return pack.sourceDisplay;
+	if (manifest.sourceKey.startsWith("local:")) {
+		return `local · ${basename(manifest.sourceKey.slice("local:".length))}`;
+	}
+	return manifest.sourceKey;
+}
+
+function buildSkillItemDtos(
+	manifest: DronePluginManifest,
+	registry: PluginRegistryDocument,
+	revDir: string | undefined,
+	disabledSkills: ReadonlySet<string>,
+): PluginDetailDto["skills"] {
+	return manifest.skills.map((s) => {
+		const label = getScienceSkillLabel(s.id);
+		const skillDir = revDir ? join(revDir, s.relativePath) : undefined;
+		const readableDoc = Boolean(skillDir && existsSync(join(skillDir, "SKILL.md")));
+		const dirMeta = skillDir ? readSkillMetadataFromDir(skillDir) : { hasScripts: false };
+		const name = label ? label.name[0] : (dirMeta.name ?? s.name);
+		const nameEn = label ? label.name[1] : (dirMeta.name ?? s.name);
+		const description = label ? label.summary[0] : dirMeta.description;
+		const descriptionEn = label ? label.summary[1] : dirMeta.description;
+		return {
+			id: s.id,
+			name,
+			nameEn,
+			enabled: !disabledSkills.has(s.id),
+			hasScripts: s.hasScripts || dirMeta.hasScripts,
+			...(description ? { description, summary: description } : {}),
+			...(descriptionEn ? { descriptionEn } : {}),
+			...(s.license ? { license: s.license } : {}),
+			readableDoc,
+			ownerCount: getComponentOwnerCount(registry.componentOwners, makeComponentKey("skill", s.id)),
+		};
+	});
+}
+
 export function buildPluginDetailDto(input: {
 	readonly rootDir: string;
 	readonly registry: PluginRegistryDocument;
@@ -297,6 +336,7 @@ export function buildPluginDetailDto(input: {
 		category: manifest.category,
 		description: manifest.description,
 		sourcesSummary: pack?.sourcesSummary ?? manifest.domains.join(" · "),
+		sourceDisplay: formatSourceDisplay(manifest, pack),
 		version: manifest.version,
 		license: manifest.license,
 		availability: computePluginAvailability(record, {
@@ -304,19 +344,17 @@ export function buildPluginDetailDto(input: {
 			...(acc?.accountStatus ? { accountStatus: acc.accountStatus } : {}),
 		}),
 		prompts: manifest.prompts,
+		promptItems:
+			pack?.promptItems ??
+			manifest.prompts.map((text) => ({
+				text,
+				...(manifest.sidecars[0] ? { viewId: manifest.sidecars[0].id } : {}),
+			})),
 		commands: manifest.commands,
 		providers: manifest.providers,
 		accounts: acc?.accounts ?? [],
 		grants: acc?.grants ?? [],
-		skills: manifest.skills.map((s) => ({
-			id: s.id,
-			name: s.name,
-			enabled: !disabledSkills.has(s.id),
-			hasScripts: s.hasScripts,
-			...(s.license ? { license: s.license } : {}),
-			readableDoc: Boolean(revDir && existsSync(join(revDir, s.relativePath, "SKILL.md"))),
-			ownerCount: getComponentOwnerCount(registry.componentOwners, makeComponentKey("skill", s.id)),
-		})),
+		skills: buildSkillItemDtos(manifest, registry, revDir, disabledSkills),
 		mcpServers: pack
 			? toPackMcpDtos(pack)
 			: manifest.mcpServers.map((m) => ({

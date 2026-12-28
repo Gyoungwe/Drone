@@ -219,7 +219,8 @@ export interface AccountsChangedEvent {
 	readonly provider?: string;
 	readonly accountId?: string;
 	readonly grantId?: string;
-	readonly status?: PluginGrantStatus;
+	readonly status?: PluginGrantStatus | "failed";
+	readonly error?: string;
 }
 
 export interface NshPluginAccountsRpcMethods {

@@ -48,6 +48,7 @@ export type {
 } from "@earendil-works/pi-coding-agent";
 export {
 	createAgentSession,
+	createBashToolDefinition,
 	createCodemodeExtension,
 	createEventBus,
 	createMcpExtension,

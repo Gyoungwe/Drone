@@ -249,6 +249,10 @@ export class SidecarSecurityProxy {
 	private async handleMutate(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
 		const originErr = this.verifyOrigin(req, true);
 		if (originErr) return this.sendJson(res, 403, { error: originErr });
+		const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "";
+		if (!/^application\/json(?:\s*;|$)/iu.test(contentType.trim())) {
+			return this.sendJson(res, 415, { error: "Content-Type must be application/json" });
+		}
 		const session = this.ticketStore.verifySessionCookie(req.headers.cookie);
 		if (!session) return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
 		const csrf = typeof req.headers["x-drone-csrf"] === "string" ? req.headers["x-drone-csrf"] : undefined;
@@ -280,14 +284,34 @@ export class SidecarSecurityProxy {
 	private async handleGet(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
 		const originErr = this.verifyOrigin(req, false);
 		if (originErr) return this.sendJson(res, 403, { error: originErr });
-		if (!this.ticketStore.verifySessionCookie(req.headers.cookie)) {
+		const session = this.ticketStore.verifySessionCookie(req.headers.cookie);
+		if (!session) {
 			return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
 		}
 		const nonce = generateCspNonce();
 		if (pathname === "/") {
-			res.writeHead(200, this.secHeaders(nonce, "text/html; charset=utf-8"));
-			res.end(renderViewerHtml({ viewId: this.options.viewId, instanceId: this.instanceId, nonce }));
+			res.writeHead(
+				200,
+				this.secHeaders(nonce, "text/html; charset=utf-8", { "X-Drone-CSRF": session.csrfToken }),
+			);
+			res.end(
+				renderViewerHtml({
+					viewId: this.options.viewId,
+					instanceId: this.instanceId,
+					nonce,
+					csrfToken: session.csrfToken,
+				}),
+			);
 			return;
+		}
+		if (pathname === "/api/csrf") {
+			const site =
+				typeof req.headers["sec-fetch-site"] === "string"
+					? req.headers["sec-fetch-site"].trim().toLowerCase()
+					: "";
+			if (site && site !== "same-origin")
+				return this.sendJson(res, 403, { error: "Same-origin Sec-Fetch-Site required" });
+			return this.sendJson(res, 200, { csrfToken: session.csrfToken, instanceId: this.instanceId });
 		}
 		if (pathname === "/api/state") return this.sendJson(res, 200, this.options.getState());
 		if (pathname === "/api/stream") {

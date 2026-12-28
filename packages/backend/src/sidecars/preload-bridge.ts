@@ -55,7 +55,7 @@ export const SIDECAR_THEME_PRESETS: Record<SidecarThemePreset, Readonly<Record<s
 };
 
 export function resolveThemePreset(raw: unknown): SidecarThemePreset {
-	return raw === "soft-light-glass" ? "soft-light-glass" : "warm-alabaster";
+	return raw === "soft-light-glass" || raw === "glass" ? "soft-light-glass" : "warm-alabaster";
 }
 
 /** Filter CSS custom properties strictly to whitelisted `--agys-*` and `--canvas-*` names and safe values. */
@@ -122,61 +122,99 @@ export function validateReviewBridgePayload(raw: unknown): StructuredReviewPaylo
 	};
 }
 
+const PRELOAD_RUNTIME_LINES = [
+	"var ALLOWED_VAR=/^--(?:agys|canvas)-[a-z0-9-]+$/;",
+	"var SAFE_VAL=/^[#a-zA-Z0-9(),.%\\s/_-]{1,120}$/;",
+	"var BAD_VAL=/(?:url\\s*\\(|expression\\s*\\(|javascript:|data:|@import|<|>|;|\\{|\\})/i;",
+	"var csrfToken='';",
+	"var THEME_ALIASES={canvas:'--canvas-bg',bg:'--canvas-bg',surface:'--canvas-surface',ink:'--canvas-ink',text:'--canvas-ink',muted:'--canvas-muted',border:'--canvas-border',primary:'--agys-primary',primarySoft:'--agys-primary-soft',accent:'--agys-accent',danger:'--agys-danger',warning:'--agys-warning',radiusPanel:'--agys-radius-panel',radiusControl:'--agys-radius-control'};",
+	"function applyTheme(vars){",
+	"  if(!vars||typeof vars!=='object')return;",
+	"  var src=vars.variables&&typeof vars.variables==='object'?vars.variables:vars;",
+	"  var root=document.documentElement;",
+	"  Object.keys(src).forEach(function(k){",
+	"    var cssKey=Object.prototype.hasOwnProperty.call(THEME_ALIASES,k)?THEME_ALIASES[k]:k;",
+	"    var v=src[k];",
+	"    if(ALLOWED_VAR.test(cssKey)&&typeof v==='string'&&SAFE_VAL.test(v)&&!BAD_VAL.test(v)){",
+	"      root.style.setProperty(cssKey,v.trim());",
+	"    }",
+	"  });",
+	"}",
+	"applyTheme(INITIAL_VARS);",
+	"function postToHost(payload){",
+	"  if(window.nsh&&typeof window.nsh.postMessage==='function'){",
+	"    window.nsh.postMessage(JSON.stringify(payload));",
+	"  }",
+	"}",
+	"window.addEventListener('message',function(ev){",
+	"  if(ev&&ev.origin&&ev.origin!=='null'&&ev.origin!==window.location.origin)return;",
+	"  var msg=ev&&ev.data;",
+	"  if(typeof msg==='string'){try{msg=JSON.parse(msg);}catch(_e){return;}}",
+	"  if(!msg||typeof msg!=='object')return;",
+	"  if(msg.type==='sidecar:theme'){",
+	"    if(msg.variables)applyTheme(msg.variables);",
+	"    else if(msg.theme)applyTheme(msg.theme);",
+	"  }",
+	"  if(msg.type==='sidecar:bootstrap'){",
+	"    if(msg.theme)applyTheme(msg.theme);",
+	"    if(typeof msg.csrfToken==='string')csrfToken=msg.csrfToken;",
+	"    window.dispatchEvent(new CustomEvent('drone-sidecar-bootstrap',{detail:msg}));",
+	"  }",
+	"});",
+	"function cleanLine(v,max){return typeof v==='string'?v.replace(/[\\x00-\\x1f\\x7f]/g,'').trim().slice(0,max):'';}",
+	"window.__droneSidecarBridge={",
+	"  instanceId:INSTANCE_ID,",
+	"  applyTheme:applyTheme,",
+	"  postToHost:postToHost,",
+	"  getCsrfToken:function(){return csrfToken;},",
+	"  setCsrfToken:function(t){if(typeof t==='string')csrfToken=t;},",
+	"  exportCsv:function(){",
+	"    postToHost({type:'sidecar:export_csv',instanceId:INSTANCE_ID});",
+	"  },",
+	"  sendReview:function(payload){",
+	"    if(!payload||typeof payload!=='object'||Array.isArray(payload))return Promise.reject(new Error('Invalid review payload'));",
+	"    var text=typeof payload.reviewSnippet==='string'?payload.reviewSnippet.replace(/\\r\\n/g,'\\n').replace(/[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]/g,'').trim().slice(0,4000):'';",
+	"    var locator=cleanLine(payload.locator,512);",
+	"    if(!text||!locator)return Promise.reject(new Error('Invalid review payload'));",
+	"    var clean={reviewSnippet:text,locator:locator};",
+	"    var viewId=cleanLine(payload.viewId,64);if(viewId)clean.viewId=viewId;",
+	"    var recordId=cleanLine(payload.recordId,128);if(recordId)clean.recordId=recordId;",
+	"    var sourceId=cleanLine(payload.sourceId,128);if(sourceId)clean.sourceId=sourceId;",
+	"    postToHost({",
+	"      type:'sidecar:review_snippet',",
+	"      text:text,",
+	"      locator:locator,",
+	"      viewId:viewId||undefined,",
+	"      recordId:recordId||undefined,",
+	"      sourceId:sourceId||undefined,",
+	"      instanceId:INSTANCE_ID",
+	"    });",
+	"    return fetch('/_sidecar/send-message',{",
+	"      method:'POST',",
+	"      credentials:'same-origin',",
+	"      headers:{'Content-Type':'application/json','X-Drone-CSRF':csrfToken,'X-Drone-Instance':INSTANCE_ID},",
+	"      body:JSON.stringify(clean)",
+	"    }).then(function(r){return r.json();});",
+	"  }",
+	"};",
+] as const;
+
+function safeJsLiteral(value: unknown): string {
+	return JSON.stringify(value)
+		.replaceAll("<", "\\u003c")
+		.replaceAll(">", "\\u003e")
+		.replaceAll("\u2028", "\\u2028")
+		.replaceAll("\u2029", "\\u2029");
+}
+
 /** Render the same-origin `/preload.js` theme & host-bridge runtime (zero eval, zero external deps). */
 export function renderPreloadScript(instanceId: string, initialTheme: SidecarThemeTokens): string {
-	const safeInstanceId = JSON.stringify(instanceId);
-	const safeThemeJson = JSON.stringify(initialTheme.variables);
 	return [
 		"(function(){",
 		"'use strict';",
-		`var INSTANCE_ID=${safeInstanceId};`,
-		`var INITIAL_VARS=${safeThemeJson};`,
-		"var ALLOWED_VAR=/^--(?:agys|canvas)-[a-z0-9-]+$/;",
-		"var SAFE_VAL=/^[#a-zA-Z0-9(),.%\\s/_-]{1,120}$/;",
-		"var BAD_VAL=/(?:url\\s*\\(|expression\\s*\\(|javascript:|data:|@import|<|>|;|\\{|\\})/i;",
-		"var csrfToken='';",
-		"function applyTheme(vars){",
-		"  if(!vars||typeof vars!=='object')return;",
-		"  var root=document.documentElement;",
-		"  Object.keys(vars).forEach(function(k){",
-		"    var v=vars[k];",
-		"    if(ALLOWED_VAR.test(k)&&typeof v==='string'&&SAFE_VAL.test(v)&&!BAD_VAL.test(v)){",
-		"      root.style.setProperty(k,v.trim());",
-		"    }",
-		"  });",
-		"}",
-		"applyTheme(INITIAL_VARS);",
-		"function postToHost(payload){",
-		"  if(window.nsh&&typeof window.nsh.postMessage==='function'){",
-		"    window.nsh.postMessage(JSON.stringify(payload));",
-		"  }",
-		"}",
-		"window.addEventListener('message',function(ev){",
-		"  var msg=ev&&ev.data;",
-		"  if(typeof msg==='string'){try{msg=JSON.parse(msg);}catch(_e){return;}}",
-		"  if(!msg||typeof msg!=='object')return;",
-		"  if(msg.type==='sidecar:theme'&&msg.variables){applyTheme(msg.variables);}",
-		"  if(msg.type==='sidecar:bootstrap'){",
-		"    if(msg.theme&&msg.theme.variables)applyTheme(msg.theme.variables);",
-		"    if(typeof msg.csrfToken==='string')csrfToken=msg.csrfToken;",
-		"    window.dispatchEvent(new CustomEvent('drone-sidecar-bootstrap',{detail:msg}));",
-		"  }",
-		"});",
-		"window.__droneSidecarBridge={",
-		"  instanceId:INSTANCE_ID,",
-		"  applyTheme:applyTheme,",
-		"  postToHost:postToHost,",
-		"  getCsrfToken:function(){return csrfToken;},",
-		"  setCsrfToken:function(t){if(typeof t==='string')csrfToken=t;},",
-		"  sendReview:function(payload){",
-		"    return fetch('/_sidecar/send-message',{",
-		"      method:'POST',",
-		"      credentials:'same-origin',",
-		"      headers:{'Content-Type':'application/json','X-Drone-CSRF':csrfToken,'X-Drone-Instance':INSTANCE_ID},",
-		"      body:JSON.stringify(payload)",
-		"    }).then(function(r){return r.json();});",
-		"  }",
-		"};",
+		`var INSTANCE_ID=${safeJsLiteral(instanceId)};`,
+		`var INITIAL_VARS=${safeJsLiteral(initialTheme.variables)};`,
+		...PRELOAD_RUNTIME_LINES,
 		"})();",
 	].join("\n");
 }

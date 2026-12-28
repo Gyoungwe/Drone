@@ -15,6 +15,7 @@ import {
 import type { PluginSecurityRuntime } from "../../plugins/runtime-wiring";
 import { type NshHostContext, NshHostError } from "../types";
 import { startOAuthLoopbackServer } from "./oauth-loopback";
+import { sanitizeSecretText } from "./settings-guards";
 
 export interface PluginOAuthFlowDeps {
 	readonly oauthBroker: OAuthBroker;
@@ -28,7 +29,8 @@ export interface PluginOAuthFlowDeps {
 		readonly provider?: string;
 		readonly accountId?: string;
 		readonly grantId?: string;
-		readonly status?: PluginGrantStatus;
+		readonly status?: PluginGrantStatus | "failed";
+		readonly error?: string;
 	}) => void;
 }
 
@@ -42,7 +44,7 @@ function resolveConfiguredOAuthClientId(
 	if (!clientId) {
 		throw new NshHostError(
 			"OAUTH_CLIENT_NOT_CONFIGURED",
-			`OAuth clientId is not configured for provider "${provider}". Set ${envKey} or provide metadata.clientId.`,
+			`当前尚未配置 "${provider}" 的 OAuth 应用凭据，请先在账号设置中完成 OAuth 配置或改用 API Key 连接。 / OAuth app credentials for "${provider}" are not configured yet; configure OAuth in account settings or connect with an API key.`,
 		);
 	}
 	if (clientId.length > 256 || hasControlChar(clientId, { includeLineSeparators: true })) {
@@ -92,7 +94,18 @@ function attachLoopbackCompletion(
 				...(grant ? { grantId: grant.grantId, status: grant.status } : {}),
 			});
 		})
-		.catch(() => undefined)
+		.catch(async (err: unknown) => {
+			const rawMsg = err instanceof Error ? err.message : String(err);
+			const message = sanitizeSecretText(rawMsg, "OAuth authorization failed");
+			const revision = await deps.getRevision().catch(() => 0);
+			deps.onChanged({
+				scope: input.scope ?? (input.projectCwd ? "project" : "global"),
+				revision,
+				provider,
+				status: "failed",
+				error: message,
+			});
+		})
 		.finally(() => {
 			void loopback.close();
 		});
